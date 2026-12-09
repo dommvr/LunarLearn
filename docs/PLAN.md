@@ -140,8 +140,8 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 
 | ID | Typ | Zadanie | Kryterium ukończenia | Prompt |
 |---|---|---|---|---|
-| F1.1 | N [PLAN] | Importy: K-001, K-002, K-016, K-017, K-018, K-019, K-028; `Stateful` do `core` | `test_imports` zielony dla wszystkich podpakietów | §6.5 |
-| F1.2 | T+N | Backend i config: K-005, K-006, K-007 (wg Q-2), K-012 (`enable_grad`), K-031 | testy backendu zielone | §6.6 |
+| F1.1 | N [PLAN] | Importy: K-001, K-002, K-016, K-017, K-018, K-019, K-028; `Stateful` do `core`; eksport nieeksportowanych modeli (D-015, K-030) | `test_imports` zielony dla wszystkich podpakietów | §6.5 |
+| F1.2 | T+N | Backend i config: K-005, K-006, K-007 (`mixed_precision` domyślnie `false`, D-013), K-012 (`enable_grad`), K-031 | testy backendu zielone | §6.6 |
 | F1.3 | T | Semantyka autogradu (Tensor, Parameter, backward, akumulacja, aliasowanie, no_grad, hooki, głęboki graf) | testy napisane, porażki → K | §6.7 |
 | F1.3N | N | Naprawa autogradu: K-003, K-008, K-009, K-010 + nowe | testy F1.3 zielone | §5.2 |
 | F1.4 | T | Rejestr specyfikacji op-ów + testy tabelaryczne: **grupa A** — elementwise, porównania, logiczne | testy + K | §6.8 |
@@ -152,8 +152,8 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 | F1.6N | N | Naprawa grupy C | zielone | §5.2 |
 | F1.7 | T | Op-y **grupa D** — reszta: aktywacje i straty w `ops`, losowe, `elu`/`stop_gradient` (K-011, K-013) | testy + K | §6.8 |
 | F1.7N | N | Naprawa grupy D | zielone | §5.2 |
-| F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, Q-3, K-027): nowy wzorzec dostępu do backendu, `Tensor.to()`, mechaniczna zamiana w ~235 plikach, testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | §6.9 |
-| F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`, `layers/spectralnorm.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024 | testy zielone; brak martwych importów | §6.10 |
+| F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, D-014): nowy wzorzec dostępu do backendu, `Tensor.to()`, mechaniczna zamiana w ~235 plikach, naprawa i eksport `core/backend/context.py`, testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | §6.9 |
+| F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024 | testy zielone; brak martwych importów | §6.10 |
 | F1.10 | T+N | `amp/`: dispatch dtype, master/compute w `Parameter`, loss scalery (static/dynamic: backoff, growth, inf/nan) | testy zielone | §5.1 + §5.2 |
 | F1.11 | R | Punkt kontrolny F1 → potwierdzenie M0, rozpisanie F2 i F3 | plan zaktualizowany | §5.5 |
 
@@ -189,7 +189,9 @@ Proponowane grupy (każda T + N), w kolejności:
 5. Pozostałe straty: Focal, Huber, KL, Dice, Triplet (YOLOLoss → F7).
 6. Wszystkie 23 optymalizatory — tabelarycznie; torch gdzie istnieje odpowiednik, inaczej wzór z publikacji.
 7. 22 schedulery (sekwencja LR vs `torch.optim.lr_scheduler` lub wzór) + LR finder.
-8. Regularyzatory (bez zamrożonych) + `nn/normalization/` (SpectralNorm, WeightNorm; wymaga decyzji co do K-015).
+8. Regularyzatory (bez zamrożonych) + `nn/normalization/` (SpectralNorm, WeightNorm; wymaga decyzji co do K-015)
+   + dokończenie warstwy-wrappera `nn/layers/spectralnorm.py` (typ F, D-007): `SpectralNorm(layer)` korzysta
+   z `nn/normalization/spectralnorm.py`, wywołuje opakowaną warstwę raz; wyrocznia: `torch.nn.utils.spectral_norm`.
 9. ResBlocki, Inception, DeepSupervision — kształty, przepływ gradientu, przeuczenie batcha.
 10. Transformer: kernele attention vs `torch.nn.functional.scaled_dot_product_attention`, MHA vs
     `torch.nn.MultiheadAttention`, maski, rotary, bloki encoder/decoder, ViT, Swin.
@@ -221,7 +223,7 @@ Może iść równolegle z F3–F5 (zależy tylko od rdzenia).
 
 Wszystkie modele: test L1 (forward na małym wejściu, kształt wyjścia, liczba parametrów vs publikacja,
 gdzie ma sens). Po jednym na rodzinę do L3: ResNet, GPT-2 (mały), U-Net, DDPM (dane 2D), GAN (mieszanina
-gaussów), LoRA (finetuning). Detekcja: box utils, NMS, YOLOLoss. Rozstrzygnięcie Q-4.
+gaussów), LoRA (finetuning). Detekcja: box utils, NMS, YOLOLoss; FasterRCNN, GoogLeNet, Swin (eksportowane w F1.1, D-015) — L1.
 Naprawa skryptów w `examples/` (K-026).
 
 ### F8 — Nowe funkcje  *(szkic)*
@@ -274,6 +276,8 @@ Zasady:
   sztucznego clippingu. Jeśli ten sam błąd występuje w innych miejscach w zakresie — napraw go wszędzie.
 - Jeśli naprawa wymaga zmian poza zakresem, zmiany publicznego API albo decyzji architektonicznej —
   zatrzymaj się i opisz warianty.
+- Naprawiaj w miejscu, w stylu istniejącego kodu (AGENTS.md §6.1) — bez przepisywania od zera.
+  Docstringi i komentarze po angielsku (AGENTS.md §6.2): uzupełnij je w kodzie, który naprawiasz.
 - W opisie commita wyjaśnij dla każdego K: na czym polegał błąd, dlaczego dawał zły wynik
   (z matematyką, jeśli dotyczy), co zmieniłeś.
 Na koniec: pełny szybki zestaw `pytest`, `ruff check`, STATUS.md (K → naprawione + sha, poziomy modułów),
@@ -286,9 +290,12 @@ commit, raport wg AGENTS.md §7.
 Zadanie {ID} (typ F — nowa funkcja). Przeczytaj docs/STATUS.md i opis zadania w docs/PLAN.md.
 Funkcja: {opis, oczekiwane API w stylu PyTorcha, gdzie ma mieszkać}.
 
-1. Najpierw przedstaw krótko projekt API (sygnatury, kształty, gdzie w pakiecie) i poczekaj na akceptację.
+1. Sprawdź, co już istnieje w repo (częściowa implementacja, klasa bazowa, pomocnik, podobna klasa
+   w tej samej rodzinie) — nowa funkcja ma powstać na tym szkielecie (AGENTS.md §6.1).
+   Przedstaw krótko projekt API (sygnatury, kształty, gdzie w pakiecie, na czym bazujesz) i poczekaj na akceptację.
 2. Po akceptacji: napisz testy z wyrocznią ({torch/wzór/...}) → commit „{ID}: tests”.
-3. Zaimplementuj czytelnie, z docstringiem zawierającym wzór → testy zielone → commit „{ID}: implement”.
+3. Zaimplementuj czytelnie, w stylu sąsiednich plików, z angielskim docstringiem (wzór, kształty, przykład)
+   i komentarzami (AGENTS.md §6.2) → testy zielone → commit „{ID}: implement”.
 4. Eksport w __init__.py, STATUS.md, raport wg AGENTS.md §7.
 ```
 
@@ -434,7 +441,9 @@ Najpierw przedstaw plan i poczekaj na akceptację. Plan ma zawierać:
   i listę plików, które zmienisz;
 - jak rozwiążesz K-017 (nieistniejący InceptionBranch — usunięcie eksportu i wpis w STATUS.md)
   i K-018 (eksport gradient_check; klasa GradientChecker to przyszła funkcja z backlogu);
-- jak sprawdzisz K-028 (importy w train/trainer.py).
+- jak sprawdzisz K-028 (importy w train/trainer.py);
+- eksport nieeksportowanych modeli (D-015): FasterRCNN (+ publiczne komponenty z faster_rcnn.py),
+  GoogLeNet, Swin/SwinTiny/SwinSmall/SwinBase — w __init__.py i __all__, tak jak ich sąsiedzi.
 
 Po akceptacji: zmieniaj tylko importy/eksporty i przenosiny — bez naprawiania logiki. Każdy nowy błąd,
 który wyjdzie po odblokowaniu importów (np. AttributeError przy imporcie), zapisz jako K; napraw tylko,
@@ -446,7 +455,7 @@ jeśli blokuje import. Usuń xfaile z tests/test_imports.py dla naprawionych K. 
 
 ```text
 Zadanie F1.2 (typ T+N: najpierw commit z testami, potem commit z naprawą). Przeczytaj docs/STATUS.md
-(K-005, K-006, K-007, K-012, K-031, Q-2) i opis F1.2 w docs/PLAN.md.
+(K-005, K-006, K-007, K-012, K-031, D-013) i opis F1.2 w docs/PLAN.md.
 Zakres: LunarLearn/core/backend/ (backend.py, config.py), lunar_config.yaml, core/tensor/utils.py:156.
 Nie ruszaj jeszcze wzorca `xp = backend.xp` w innych plikach — to zadanie F1.8.
 
@@ -454,8 +463,8 @@ Testy: set_seed → powtarzalność; set_dtype (float32/float64, odrzucanie inny
 (zagnieżdżanie, przywracanie stanu po wyjątku); config: kolejność źródeł (zmienna LUNAR_CONFIG → plik
 w katalogu roboczym → domyślny plik w pakiecie), klucz `autograd`; import biblioteki nie parsuje sys.argv
 (np. uruchom import w subprocess z dziwnymi argumentami); spójność dtype z configu.
-Naprawa: wg testów. Parsowanie CLI zostaw jako jawnie wywoływaną funkcję. Domyślne mixed_precision —
-zgodnie z decyzją Q-2 w STATUS.md (jeśli nierozstrzygnięta — zapytaj mnie przed zmianą).
+Naprawa: wg testów. Parsowanie CLI zostaw jako jawnie wywoływaną funkcję. Domyślne mixed_precision
+zmień na false w lunar_config.yaml i backend.py (D-013) — z testem domyślnej wartości.
 Raport wg AGENTS.md §7.
 ```
 
@@ -499,7 +508,7 @@ wzór/ręczny przykład + check_grad. Porażki → K + xfail(strict=True) wg sza
 ### 6.9. F1.8 — przełączanie CPU/GPU w runtime [PLAN]
 
 ```text
-Zadanie F1.8 (typ N, [PLAN]). Przeczytaj docs/STATUS.md (K-004, D-002, Q-3, K-027) i opis F1.8
+Zadanie F1.8 (typ N, [PLAN]). Przeczytaj docs/STATUS.md (K-004, D-002, D-014, K-027) i opis F1.8
 w docs/PLAN.md. Testy op-ów z F1.4–F1.7 są siatką bezpieczeństwa — muszą być zielone przed i po.
 
 Cel (D-002): użytkownik robi `import LunarLearn...`, potem `use_gpu()`, potem tworzy model —
@@ -515,7 +524,10 @@ Najpierw przedstaw plan i poczekaj na akceptację. Oczekuję w nim:
    Porównaj 1–2 warianty pod kątem czytelności (to kod edukacyjny) i wydajności.
 2. Zachowania przy mieszaniu urządzeń (tensor CPU + tensor GPU) — czytelny błąd.
 3. Tensor.to()/cpu()/cuda() i Module.to(device) (przeniesienie parametrów i stanu optymalizatora).
-4. Losu core/backend/context.py (Q-3) — jeśli nierozstrzygnięte, zapytaj.
+4. Naprawy i eksportu core/backend/context.py (D-014): zachowaj istniejące klasy i nazwy, napraw
+   błędy wymienione w D-014, oprzyj je na nowym wzorcu backendu i setterach z backend.py; testy:
+   stan wewnątrz bloku, pełne przywrócenie stanu po wyjściu (także po wyjątku), brak resetu seeda.
+   Ewentualne uproszczenia (np. usunięcie precision_and_device) — tylko jako propozycja do akceptacji.
 5. Planu mechanicznej zamiany w ~235 plikach w paczkach (po katalogach), z testami po każdej paczce
    i osobnym commitem na paczkę.
 
@@ -537,7 +549,7 @@ K-024, K-025) i opis F1.9 w docs/PLAN.md. Każdy punkt to osobny commit.
    LunarLearn/utils/serialization.py (z testami round-trip), popraw importy w amp/loss_scaler.py
    i utils/loggers/history.py (K-020), usuń core/engine/.
 2. Usuń nn/layers/conv2d.py i conv2d_transpose.py (D-006) — najpierw potwierdź grep-em, że nic ich nie
-   importuje. Usuń nn/layers/spectralnorm.py (D-007), jeśli Q-1 rozstrzygnięte; inaczej pomiń i zgłoś.
+   importuje. NIE usuwaj nn/layers/spectralnorm.py — zostanie dokończona jako wrapper w F3 (D-007).
 3. Przenieś train/models/detection/train_yolo.py, train/models/hybrid/train_clip.py,
    train/scripts/train_dino.py do examples/ (D-011); usuń pusty train/scripts/. Nie naprawiaj ich (K-026).
 4. pretrained=True → `raise NotImplementedError("Pretrained weights are not available for <Model> yet.")`
@@ -553,3 +565,4 @@ Pełny `pytest`, STATUS.md, raport wg AGENTS.md §7.
 | Data | Zmiana | Powód |
 |---|---|---|
 | 2026-12-09 | Utworzenie planu (F0–F9, prompty dla F0–F1). | Start przeróbki po analizie repo. |
+| 2026-12-09 | Odpowiedzi na Q-1…Q-4 (D-007 zmienione, D-013–D-015) wpięte w F1.1, F1.2, F1.8, F1.9, F3, F7; zasady stylu i angielskich komentarzy (D-016, D-017) dodane do AGENTS.md §6.1–6.2 i szablonów N/F. | Decyzje właściciela. |

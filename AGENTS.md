@@ -103,9 +103,48 @@ Dopóki F0 nie jest skończone, tych komend może jeszcze nie być — sprawdź 
   Nie dodawaj innych bez zgody właściciela.
 - **Publiczne API** (nazwy klas/funkcji/argumentów eksportowanych w `__init__.py`): zachowuj. Jeśli zmiana
   jest konieczna — zapisz ją w STATUS.md w „Dzienniku decyzji” i zgłoś w raporcie.
-- **Docstringi** w stylu istniejącego kodu (NumPy-style): co robi, kształty wejścia/wyjścia, wzór
-  matematyczny dla operacji i strat. Komentarze wyjaśniają *dlaczego*, nie *co*.
 - Ignoruj plik `LunarLearn/tekst.txt` (śmieci właściciela) — nie czytaj, nie edytuj, nie usuwaj.
+
+### 6.1. Spójność ze stylem istniejącego kodu (D-016)
+
+Projekt ma gotowy szkielet. **Rozbudowuj go i naprawiaj w miejscu — nie wymyślaj od nowa.**
+
+- Zanim napiszesz lub naprawisz klasę, przeczytaj 1–2 sąsiednie pliki z tej samej rodziny (inna warstwa,
+  inny optymalizator, inny scheduler, inny estymator `ml`) i naśladuj je:
+  - strukturę klasy i klasę bazową (np. warstwy: `BaseLayer`, walidacja argumentów w `__init__` z czytelnym
+    `ValueError`, leniwe `initialize(input_shape)`, `forward`; optymalizatory: `BaseOptimizer`;
+    estymatory: `Estimator` + mixiny z `ml/base.py`);
+  - nazewnictwo argumentów i atrybutów (`nodes`, `w_init`, `keep_prob`, `W`, `b`, `fit`/`predict`/`transform`…);
+  - sposób eksportu (import w `__init__.py` + wpis w `__all__`);
+  - użycie `ops` / `Tensor` / `Parameter` zamiast surowych tablic tam, gdzie robi tak reszta rodziny.
+- Naprawa ma być minimalna i celowana: zachowaj istniejącą strukturę, nazwy i podpisy funkcji.
+  Nie przepisuj pliku od zera, nie zmieniaj formatowania niezwiązanego z poprawką.
+- **Zmiana stylu lub struktury jest dozwolona**, gdy wyraźnie upraszcza kod, poprawia logikę/poprawność
+  albo wydajność. Wtedy: uzasadnij ją w opisie commita. Jeśli taka zmiana objęłaby wiele plików
+  (np. całą rodzinę klas) — nie rób jej sam, tylko opisz w raporcie jako propozycję osobnego zadania.
+- Nowa funkcja (typ F) też powstaje na istniejącym szkielecie: najpierw sprawdź, czy w repo nie ma już
+  częściowej implementacji, klasy bazowej albo pomocnika, który można wykorzystać.
+
+### 6.2. Komentarze, docstringi i komunikaty — po angielsku (D-017)
+
+Wszystko, co trafia do kodu, jest **po angielsku**: docstringi, komentarze, komunikaty błędów i ostrzeżeń,
+`print`. (Dokumenty w `docs/` — STATUS, PLAN — zostają po polsku.)
+
+- **Docstringi = dokumentacja dla użytkownika** (widoczna w `help()`, podpowiedziach IDE, a później na stronie).
+  Każda publiczna klasa, metoda i funkcja ją ma. Zawartość: co robi (1–2 zdania), argumenty z typami
+  i wartościami domyślnymi, kształty wejścia/wyjścia, co zwraca, jakie wyjątki rzuca, wzór matematyczny
+  dla operacji, warstw i strat; krótki przykład użycia, gdy pomaga.
+  Format: taki jak w danej rodzinie plików — warstwy używają NumPy-style (`Parameters` / `Attributes` /
+  `Methods`, np. `nn/layers/dense.py`), operacje i `Tensor` — `Args:` / `Returns:` (np. `core/tensor/ops.py`).
+  Nie przerabiaj masowo istniejących docstringów na inny format.
+- **Komentarze ułatwiające przeglądanie kodu** (kod będzie czytany na stronie edukacyjnej):
+  - nagłówki sekcji w dłuższych plikach, jak w `core/tensor/tensor.py` (`# ====…` + nazwa sekcji);
+  - przy nieoczywistych krokach — *dlaczego* i matematyka (np. `# d(a*b)/da = b, so grad_a = grad_out * b`);
+  - kształty po nietrywialnych reshape/transpose (np. `# (N, C, H, W) -> (N, H*W, C)`);
+  - bez komentarzy powtarzających kod (`# add a and b`).
+- **Komunikaty dla użytkownika** (wyjątki, ostrzeżenia): co jest nie tak, jaka była wartość i jak to naprawić,
+  np. `ValueError(f"keep_prob must be in the range (0, 1], got {keep_prob}")`.
+- Napotkane polskie komentarze w kodzie, którego dotyczy zadanie, przetłumacz; poza zakresem zadania — zostaw.
 
 ## 7. Koniec zadania — obowiązkowy raport
 
