@@ -1,0 +1,197 @@
+# STATUS — stan projektu LunarLearn
+
+> Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
+> Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
+
+Ostatnia aktualizacja: 2026-12-09 — utworzenie dokumentu (stan wyjściowy, przed F0).
+
+---
+
+## 1. Gdzie jesteśmy
+
+| | |
+|---|---|
+| Gałąź robocza | `rework` (od commita `d381ff3`) |
+| Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
+| Bieżąca faza | **F0 — infrastruktura** (nie rozpoczęta) |
+| Następne zadanie | F0.1 |
+| Testy | brak (`tests/` nie istnieje) |
+| Import biblioteki | ✗ — importuje się tylko `LunarLearn.tokenizer` |
+
+### Kamienie milowe
+
+| ID | Kryterium | Status |
+|---|---|---|
+| M0 | Wszystkie podpakiety się importują; rdzeń (ops + autograd) zgodny z PyTorchem; przełączanie CPU/GPU działa | ✗ |
+| M1 | MLP na MNIST ≥ 97% test accuracy, na CPU i GPU, przez `Trainer` | ✗ |
+| M2 | Mała CNN na CIFAR-10 ≥ 70% test accuracy (GPU) | ✗ |
+| M3 | Mały GPT na poziomie znaków generuje sensowny tekst (np. Tiny Shakespeare) | ✗ |
+| M4 | Wszystkie estymatory `ml` zgodne ze scikit-learn | ✗ |
+| M5 | Portfolio-ready: README, przykłady, benchmarki, `rework` zmergowany do `main` | ✗ |
+
+---
+
+## 2. Poziomy ukończenia
+
+| Poziom | Znaczenie |
+|---|---|
+| — | nic nie zweryfikowano |
+| L0 | moduł się importuje |
+| L1 | forward / podstawowe wywołanie działa, kształty poprawne (test) |
+| L2 | wyniki (forward **i** backward) zgodne z wyrocznią: PyTorch / sklearn / gradient numeryczny / wzór |
+| L3 | trenuje: przeucza mały batch lub zbiega na prostym zadaniu (test `slow`) |
+| L4 | L2/L3 potwierdzone także na GPU (CuPy), zgodność CPU↔GPU |
+| L5 | udokumentowany (docstringi + przykład) |
+
+Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożony** (nie ruszać do odwołania) · **Usunąć**.
+
+---
+
+## 3. Moduły
+
+| Obszar | Ścieżka | Status | Cel | Teraz | Uwagi / problemy |
+|---|---|---|---|---|---|
+| Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | — | K-004, K-005, K-006, K-007, K-027, K-031 |
+| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | — | K-001, K-002, K-003, K-008, K-009, K-010, K-012, K-015 |
+| Operacje (110 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | — | K-011, K-013 |
+| Mixed precision | `amp/` | Rdzeń | L4 | — | K-020 |
+| Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |
+| Module, kontenery, Stateful | `nn/*.py` | Rdzeń | L4 | — | K-002 |
+| Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | — | |
+| Warstwy | `nn/layers/` | Rdzeń | L4 | — | K-024; `conv2d.py`, `conv2d_transpose.py`, `spectralnorm.py` → usunąć (D-006, D-007) |
+| Funkcje strat | `nn/loss/` | Rdzeń | L4 | — | YOLOLoss zależy od `train/models/detection/utils.py` |
+| Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | — | |
+| Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | — | K-016 |
+| Regularyzatory | `nn/regularizers/` | Zostaje | L2 | — | jacobian, hessian_trace (i inne wymagające pochodnych 2. rzędu — do ustalenia w F3) **zamrożone** (D-008, K-014) |
+| Reparametryzacje wag | `nn/normalization/` | Zostaje | L2 | — | K-015 |
+| ResBlocki, Inception, DeepSupervision | `nn/resblocks/`, `nn/inception/`, `nn/deepsupervision/` | Zostaje | L3 | — | K-017 |
+| Transformer, attention | `nn/transformer/` | Zostaje | L3 | — | K-013 (expand_dims, elu); brak `__init__.py` w `transformer/utils/` |
+| GAN | `nn/gans/` | Zostaje | L3 | — | K-019 |
+| Trainer | `train/trainer.py` | Rdzeń | L3 | — | K-028 |
+| Callbacki, metryki, grad processor, scheduler manager, freeze manager | `train/callbacks/`, `metrics/`, `gradient_processor/`, `scheduler_manager/`, `freezemanager/`, `utils/` | Zostaje | L2 | — | K-018, K-023 |
+| Finetuning (LoRA, adaptery…) | `train/finetuning/` | Zostaje | L3 | — | |
+| Zoo: vision | `train/models/vision/` | Zostaje | L1 (ResNet: L3) | — | K-025, K-030 |
+| Zoo: nlp | `train/models/nlp/` | Zostaje | L1 (GPT-2 mały: L3) | — | K-025 |
+| Zoo: segmentation | `train/models/segmentation/` | Zostaje | L1 (U-Net: L3) | — | K-025 |
+| Zoo: detection | `train/models/detection/` | Zostaje | L1 | — | K-030 (FasterRCNN nieeksportowany) |
+| Zoo: diffusion, hybrid | `train/models/diffusion/`, `hybrid/` | Zostaje | L1 (DDPM toy: L3) | — | |
+| Skrypty treningowe | `train/models/detection/train_yolo.py`, `train/models/hybrid/train_clip.py`, `train/scripts/train_dino.py` | **Przenieść do `examples/`** | — | — | D-011, K-026 |
+| DataLoader, splity, collate | `data/dataloader/` | Rdzeń | L3 | — | |
+| Pobieranie zbiorów | `data/datasets/` | Zostaje | L2 | — | testy `network` |
+| Augmentacje | `data/augmentation/` | Zostaje | L2 | — | |
+| Generatory syntetyczne | `data/synthetic/` | Zostaje | L2 | — | K-030 (`train_test_split_interactions.py`) |
+| Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | — | K-019 (cluster) |
+| Tokenizery | `tokenizer/` | Zostaje | L2 | L0 | K-022 |
+| Logi, pasek postępu | `utils/` | Zostaje | L2 | — | K-020 |
+| Kwantyzacja | `quantization/` | **Zamrożony** | — | — | D-009, K-021 |
+
+---
+
+## 4. Dziennik decyzji właściciela
+
+| ID | Data | Decyzja |
+|---|---|---|
+| D-001 | 2026-12-09 | Cel: edukacja + portfolio. Biblioteka ma realnie działać (wytrenować użyteczny model), ale nie konkuruje z PyTorchem. Czytelność > wydajność. Później powstanie strona edukacyjna oparta na tym kodzie. |
+| D-002 | 2026-12-09 | Przełączanie CPU/GPU **musi działać w runtime**: użytkownik importuje bibliotekę, woła `use_gpu()`, tworzy model → model liczy na GPU. Właściciel ma kartę NVIDIA. (Naprawa: K-004, zadanie F1.8.) |
+| D-003 | 2026-12-09 | Wyrocznie w testach: PyTorch (CPU) i scikit-learn — **tylko jako zależności testowe**. |
+| D-004 | 2026-12-09 | Agenci: Codex i Claude Code zamiennie. Źródło instrukcji: `AGENTS.md`; `CLAUDE.md` go importuje. |
+| D-005 | 2026-12-09 | `core/engine/` — usunąć. Funkcje bez odpowiednika (`serialize_value`, `deserialize_value`, `load_from_config`, `object_from_config`) przenieść do `LunarLearn/utils/serialization.py`. Mapa odpowiedników niżej (§4.1). |
+| D-006 | 2026-12-09 | Konwolucje: dwa osobne pliki — `nn/layers/conv_nd.py` (Conv1D/2D/3D) i `nn/layers/conv_transpose_nd.py` (Conv1D/2D/3DTranspose). **Oba już istnieją** i obsługują `groups` i `dilation`. Usunąć samodzielne `conv2d.py` i `conv2d_transpose.py` (nic ich nie importuje; jedyne użycia brakujących op-ów `im2col_grouped` itd. — K-013 — znikną razem z nimi). |
+| D-007 | 2026-12-09 | SpectralNorm: zostaje wersja z `nn/normalization/`. Wersja `nn/layers/spectralnorm.py` (wrapper na warstwę, woła warstwę 2×) — usunąć. **Do potwierdzenia: Q-1** (regularyzator i helper). |
+| D-008 | 2026-12-09 | Pochodne drugiego rzędu — na sam koniec (F8). Do tego czasu regularyzatory, które ich wymagają, są zamrożone. |
+| D-009 | 2026-12-09 | `quantization/` zamrożone. |
+| D-010 | 2026-12-09 | `pretrained=True` w modelach → czytelny błąd (`NotImplementedError` z komunikatem, że wag nie ma). Decyzja o usunięciu argumentu — później. |
+| D-011 | 2026-12-09 | Skrypty treningowe (`train_yolo.py`, `train_clip.py`, `train_dino.py`) → katalog `examples/`. |
+| D-012 | 2026-12-09 | Praca na gałęzi `rework`; `main` nietknięty do czasu świadomego merge'a; tag `pre-rework` jako punkt powrotu. |
+
+### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (do weryfikacji w F1.9)
+
+| Funkcje w `engine.py` | Odpowiednik w nowej strukturze |
+|---|---|
+| `initialize_weights`, `initialize_layers`, `initialize_parameters` | `nn/initializations/`, leniwa inicjalizacja w warstwach |
+| `activation`, `activation_derivative` | `nn/activations/` + autograd |
+| `random_mini_batches`, `order_mini_batches` | `data/dataloader/` (`DataLoader`) |
+| `learning_rate_decay` | `nn/optim/schedulers/` |
+| `forward_propagation`, `backward_propagation`, `compute_loss`, `compute_loss_derivative`, `dW_regularization` | `Module.forward` + autograd + `nn/loss/` + `nn/regularizers/` |
+| `n_correct_outputs`, `accuracy` | `train/utils/utils.py` (`accuracy`), `train/metrics/` |
+| `print_epoch_info`, `add_history` | `utils/bar/`, `utils/loggers/history.py` |
+| `zero_padding`, `conv2D_kernel_operation`, `create_mask_from_window`, `distribute_value`, `im2col*`, `col2im*`, `safe_batch_size` | `core/tensor/ops.py`, `core/tensor/utils.py` |
+| `unscale_grads` | `amp/` (loss scaler) |
+| `check_for_fusion`, `fuse` | sprawdzić w F1.9, czy fuzja softmax+CE / sigmoid+BCE istnieje w `nn/loss` / `ops` (np. `binary_cross_entropy_with_logits`) |
+| `iou` | `train/models/detection/utils.py` (`box_iou`) |
+| **`serialize_value`, `deserialize_value`, `load_from_config`, `object_from_config`** | **brak — przenieść do `utils/serialization.py`** (używane przez `amp/loss_scaler.py:21`, `utils/loggers/history.py:34`) |
+
+### 4.2. Otwarte pytania do właściciela
+
+| ID | Pytanie | Propozycja agenta |
+|---|---|---|
+| Q-1 | SpectralNorm: (a) `nn/regularizers/spectralnorm.py` to **kara** λ·σ(W) dodawana do straty — inne pojęcie niż reparametryzacja, nie duplikat. Zostawić? (b) Punkt z TODO „spectralnorm layer” zrealizować jako helper `spectral_norm(layer)` (jak `torch.nn.utils.spectral_norm`), który podpina wersję z `normalization` pod `layer.W`? | (a) zostawić, (b) tak — w F8 |
+| Q-2 | Domyślne `mixed_precision` jest dziś `true` (yaml i `backend.py:51`). Zmienić domyślne na `false` (opt-in, jak w PyTorchu)? | tak |
+| Q-3 | `core/backend/context.py` (`gpu_scope`, `mixed_precision`, …) — nieużywany i nieeksportowany. Naprawić i eksportować (`with lunar.gpu_scope(): …`) czy usunąć? | naprawić i eksportować w F1.8 |
+| Q-4 | Nieeksportowane modele: `FasterRCNN`, `GoogLeNet`, `Swin` (obok `nn/transformer/swin_transformer.py`). Eksportować / usunąć / zostawić? | rozstrzygnąć w F7 |
+
+---
+
+## 5. Konwencje (uzupełniane w trakcie)
+
+Ustalane w zadaniach F0–F1; agent dopisuje tu wzorce, które obowiązują w całym kodzie.
+
+- *(F0.2)* helpery testowe: `tests/helpers/…` — opis API `check_grad`, `assert_close_torch`, tolerancje.
+- *(F1.1)* gdzie mieszka `Stateful` i jak importować bazowe klasy bez cykli.
+- *(F1.8)* jak kod biblioteki ma pobierać `xp` / `DTYPE` / flagi backendu (wzorzec zamiast `xp = backend.xp`).
+
+---
+
+## 6. Znane problemy
+
+Format: `K-xxx` — `plik:linia` — objaw — (podejrzana) przyczyna. Jeden wpis na **jedną przyczynę**, nie na test.
+Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na końcu z kolejnym numerem.
+Ścieżki względem `LunarLearn/`.
+
+| ID | Status | Miejsce | Opis |
+|---|---|---|---|
+| K-001 | otwarte | `core/tensor/tensor.py:3,23` | `from ops import …`, `from utils import …` — import bez kropki (nie działa w Pythonie 3). `ModuleNotFoundError: No module named 'ops'`. |
+| K-002 | otwarte | `core/tensor/tensor.py:2`, `core/tensor/parameter.py:3`, `nn/module.py:3`, `nn/layers/base_layer.py:2` | Cykl importów `core ↔ nn`: `core.tensor` importuje `Stateful` z pakietu `LunarLearn.nn`, co uruchamia całe `nn/__init__.py`. `ImportError: cannot import name 'Module' from partially initialized module`. 11 plików importuje `Stateful` z `LunarLearn.nn`. `nn/stateful.py` nie ma żadnych importów — może trafić do `core`. |
+| K-003 | otwarte | `core/tensor/tensor.py` (klasa `Tensor`), np. `core/tensor/ops.py:620` | `Tensor` definiuje `__eq__` bez `__hash__` → Python ustawia `__hash__ = None` → `out._prev = {a, b}` rzuca `TypeError: unhashable type`. **Każda operacja na tensorach** padnie po naprawie importów. Też `visited = set()` w `backward`. |
+| K-004 | otwarte | ~235 plików: `xp = backend.xp` na poziomie modułu; także `DTYPE`, `C_DTYPE`, `MIXED_PRECISION` | Wartość kopiowana w chwili importu. Ponieważ `from LunarLearn.core import use_gpu` importuje najpierw `ops.py` i resztę, `use_gpu()` / `set_dtype()` / `set_mixed_precision()` wywołane po imporcie **nie mają efektu** w tych modułach. Działało w starym płaskim układzie (`import LunarLearn.backend` nie ładował reszty). Wybór `device: gpu` w yaml działa (dzieje się przy imporcie backendu). Zweryfikowane na modelu zabawkowym. |
+| K-005 | otwarte | `core/backend/config.py:6`, `parse_cli_args()` | Config szukany względem bieżącego katalogu roboczego (`lunar_config.yaml`), nie pakietu → „No config found”. Przy imporcie biblioteka parsuje `sys.argv` programu użytkownika (`parse_known_args`). |
+| K-006 | otwarte | `core/backend/backend.py:55` | Czyta klucz `autograd_enable`, a yaml i CLI używają `autograd` → ustawienie ignorowane. |
+| K-007 | otwarte | `lunar_config.yaml`, `core/backend/backend.py:51` | `mixed_precision` domyślnie `true` — patrz Q-2. |
+| K-008 | otwarte | `core/tensor/ops.py:596-612` (`elementwise_op`), prawdopodobnie też inne op-y | Aliasowanie gradientów: `a.grad = grad_a`, gdzie `grad_a` może być **tą samą tablicą** co `out.grad` (np. `add`, gdy kształty równe — `unbroadcast` zwraca wejście). Późniejsze `a.grad += …` modyfikuje w miejscu gradient innego tensora. |
+| K-009 | otwarte | `core/tensor/tensor.py:496` | `build_topo` rekurencyjne → `RecursionError` dla głębokich grafów (RNN na długich sekwencjach, głębokie sieci). |
+| K-010 | podejrzenie | `core/tensor/ops.py:575` | `elementwise_op` liczy w typie promowanym, ale tworzy wynik z `dtype=a.dtype` → promocja typu tracona (np. int + float → int). Zweryfikować testem. |
+| K-011 | otwarte | `core/tensor/ops.py:1990`, `:2513`, `:3720` | Niezdefiniowane nazwy (ruff F821): `out` (×2), `b` w `_dice_impl`. |
+| K-012 | otwarte | `core/tensor/utils.py:204`, `:156` | Niezdefiniowane `scatter_add`; `backend.enable_grad` — w backendzie funkcja nazywa się `enabled_grad`. |
+| K-013 | otwarte | różne | Brakujące op-y wołane jako `ops.*`: `expand_dims` (`nn/transformer/attention/causal_scaled_dot_product_attention.py:30`), `elu` (`nn/transformer/attention/linear_attention.py:15`), `stop_gradient` (`nn/regularizers/sharpness_aware.py:50`), `grad` (`nn/regularizers/jacobian.py:62`, → K-014); `im2col_grouped`, `im2col_transpose`, `col2im_transpose`, `im2col_transpose_grouped`, `col2im_transpose_grouped` — używane tylko w plikach do usunięcia (D-006). |
+| K-014 | zamrożone | `nn/regularizers/jacobian.py:62`, `nn/regularizers/hessian_trace.py:67` | Autograd nie wspiera pochodnych 2. rzędu (`ops.grad`, `backend.BACKWARD_CREATE_GRAPH`). D-008. |
+| K-015 | otwarte | `core/tensor/tensor.py:65`, `nn/normalization/spectralnorm.py:62` | Flaga `skip_grad` istnieje, ale autograd jej nie obsługuje (punkt z TODO). `SpectralNorm` z `normalization` na niej polega → gradient przez W/σ niepoprawny. |
+| K-016 | otwarte | `nn/optim/schedulers/__init__.py:6` | `from cyclic_lr import CyclicLR` — brak kropki. |
+| K-017 | otwarte | `nn/inception/__init__.py:2` | Import nieistniejącego `.inception_branch` / `InceptionBranch`. |
+| K-018 | otwarte | `train/callbacks/__init__.py:7` | `__all__` zawiera `GradientChecker` (nie istnieje — to punkt z TODO); funkcja `gradient_check` jest importowana, ale nie ma jej w `__all__`. |
+| K-019 | otwarte | `nn/gans/gan.py:3`, `ml/cluster/gaussian_mixture.py:3` | Moduł importuje z `__init__.py` własnego pakietu nazwy, które nie są jeszcze związane (kolejność w `__init__`). |
+| K-020 | otwarte | `amp/loss_scaler.py:21`, `utils/loggers/history.py:34` | `from LunarLearn.engine import serialize_value` — stara ścieżka. Rozwiązuje D-005 / F1.9. |
+| K-021 | zamrożone | `quantization/quantized_model.py:8`, `quantization/quantization.py:24` | `super.__init__()` zamiast `super().__init__()`; niezdefiniowane `model`; `Tensor._activation_hooks` jako globalny hook. |
+| K-022 | otwarte | `tokenizer/bpe.py:227`, `tokenizer/unigram.py:42,49,304` | Brak `import re`. Nazwa pliku `tokenizer/utlis.py` z literówką. |
+| K-023 | otwarte | `train/metrics/utils.py:327`, `:477` | Niezdefiniowane `ops`, `box_iou`. |
+| K-024 | otwarte | `nn/layers/base_layer.py:134`, `:250` | `get_submodule` zdefiniowane dwa razy — druga definicja nadpisuje pierwszą. |
+| K-025 | otwarte | 18 plików w `train/models/**` (np. `vision/alexnet.py:104`, `nlp/gpt2.py:35`) | `if pretrained: self.load_state_dict(None)` — wywali się. D-010. |
+| K-026 | otwarte | `train/models/hybrid/train_clip.py:45,55`, `train/scripts/train_dino.py` | Niezdefiniowane nazwy (`optimizer`; `ops`, `DINO`, `VisionTransformer`, `AdamW`, `multi_crop_loader`). Naprawa po przeniesieniu do `examples/` (F7). |
+| K-027 | otwarte | `core/backend/context.py:97,103` | `backend.CUPY_AVAILABLE` (w backendzie jest `_CUPY_AVAILABLE`); moduł nieużywany. Q-3. |
+| K-028 | do weryfikacji | `train/trainer.py:1-7` | W snapshocie `d381ff3` importy przeniesiono z funkcji na górę modułu — wcześniej były lokalne, być może celowo (unikanie cykli). Sprawdzić w F1.1. |
+| K-029 | otwarte | repo | Brak `.gitignore`, `pyproject.toml`, testów; 130 śledzonych śmieci (`__pycache__`, `.DS_Store`). F0.1. |
+| K-030 | otwarte | `train/models/detection/faster_rcnn.py`, `vision/googlenet.py`, `vision/swin.py`, `data/synthetic/train_test_split_interactions.py` | Moduły nieeksportowane w `__init__.py`. Q-4. |
+| K-031 | otwarte | `core/backend/backend.py:150-155` vs `:231-243` | `_set_default_dtype` przyjmuje `float16` jako główny dtype z configu, a `set_dtype` go odrzuca — niespójność. |
+
+Dodatkowo ruff zgłasza 27× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
+
+---
+
+## 7. Backlog nowych funkcji (z `TODO.txt`)
+
+Realizowane w F8 (chyba że punkt kontrolny przesunie je wcześniej):
+`skip_grad` (K-015, możliwe wcześniej) · `ops.expand_dims` (K-013, wcześniej — F1) · zapis/odczyt modelu (F4) ·
+metryki w trainerze/bar/callbackach (F4) · FreezeManager w trainerze (F4) · `requires_grad=False` vs pomijanie
+w optymalizatorze dla zamrożonych parametrów (F4) · optymalizacja `zero_grad()` · compute hooks · GradientChecker
+(K-018) · warstwa/helper SpectralNorm (Q-1) · DropConnect · Inception Score · Crop2D · CNN-LSTM 1/2/3D ·
+Bidirectional RNN · zmiana `epsilon` → `eps` (zmiana API!) · łańcuchy Markowa i HMM (forward-backward, Viterbi,
+Baum-Welch) · remapowanie etykiet w ML · pochodne 2. rzędu (K-014) · kwantyzacja (odmrożenie).

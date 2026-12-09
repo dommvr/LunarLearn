@@ -1,0 +1,555 @@
+# PLAN — dokończenie i przetestowanie LunarLearn
+
+> Dla właściciela projektu: co robić, w jakiej kolejności i jakim promptem.
+> Zasady dla agentów: `AGENTS.md`. Stan i problemy: `docs/STATUS.md`.
+
+---
+
+## 0. Jak działa ten plan (i dlaczego się zmienia)
+
+Projekt ma ~45 tys. linii, które nigdy nie były uruchomione w obecnej strukturze. Nie da się z góry
+przewidzieć, ile błędów kryje się w każdym module — to pokażą dopiero testy. Dlatego plan jest **żywy**
+i ma trzy poziomy o różnej stabilności:
+
+| Poziom | Stabilność | Kto zmienia |
+|---|---|---|
+| **Fazy** (F0–F9) i **kamienie milowe** (M0–M5) | stałe; kolejność zmieniaj tylko z ważnego powodu | Ty |
+| **Zadania** w fazie | szczegółowo rozpisane tylko dla bieżącej i następnej fazy; dalsze to szkic | agent proponuje w punkcie kontrolnym, Ty akceptujesz |
+| **Prompty** | szablony (§5) + gotowe prompty dla F0–F2 (§6) | doprecyzowywane przy rozpisywaniu zadań |
+
+### Kiedy zmieniać plan
+
+Zmień plan (prompt **R — punkt kontrolny**, §5.5), gdy:
+
+1. **Kończy się faza** — zawsze. Ostatnie zadanie każdej fazy to punkt kontrolny.
+2. **Zadanie T ujawnia jedną przyczynę dla dużej części porażek** (np. > 30% testów pada z tego samego
+   powodu) — przerwij, zrób najpierw celowaną naprawę tej przyczyny, potem wróć do testów.
+3. **Agent dwa–trzy razy nie radzi sobie z tym samym** albo zgłasza problem architektoniczny —
+   zrób diagnozę (prompt **D**, §5.6), podejmij decyzję, zapisz ją w STATUS.md (dziennik decyzji).
+4. **Zadanie okazuje się za duże** — diff > ~800 linii (poza zmianami mechanicznymi) albo > ~15 plików,
+   albo agent gubi wątek → podziel zadanie.
+5. **Podejmujesz nową decyzję** (zakres, API, zamrożenie) → wpis D-xxx w STATUS.md + aktualizacja planu.
+6. **Agent w raporcie proponuje zmianę planu** (AGENTS.md §7) — rozważ ją przed kolejnym zadaniem.
+
+Każda zmiana planu = commit `plan: <co i dlaczego>` + wpis w „Historii zmian planu” (§7).
+
+---
+
+## 1. Gałęzie i powrót do poprzedniego stanu
+
+Stan na start:
+- `main` — commit `d381ff3` (snapshot sprzed prac), oznaczony tagiem **`pre-rework`**.
+- **`rework`** — gałąź robocza; tu trafiają wszystkie zmiany.
+
+| Chcę… | Komenda |
+|---|---|
+| zobaczyć stan sprzed prac | `git switch --detach pre-rework` (powrót: `git switch rework`) |
+| porzucić niezacommitowane zmiany bieżącego zadania | `git restore . && git clean -fd -n` (podgląd), potem `git clean -fd` |
+| cofnąć jedno zakończone zadanie | `git revert <sha>` (bezpieczne, zostawia historię) |
+| cofnąć `rework` do konkretnego commita | `git reset --hard <sha>` (**nieodwracalne dla późniejszych commitów** — najpierw `git branch backup-<data>`) |
+| zacząć całkiem od nowa | `git switch main && git branch -m rework rework-old && git switch -c rework` |
+| przenieść postęp na `main` (po M1 lub później) | `git switch main && git merge --no-ff rework` |
+
+Ryzykowne zadania (oznaczone **[PLAN]**) możesz robić na gałęzi pomocniczej:
+`git switch -c rework-F1.8` → po akceptacji `git switch rework && git merge --no-ff rework-F1.8`.
+
+Push na GitHub (`origin`) — tylko gdy zechcesz; agent sam nie pushuje.
+
+---
+
+## 2. Cykl pracy nad jednym zadaniem
+
+```
+ ┌───────────────────────────────────────────────────────────────────────────┐
+ │ 1. Nowa sesja agenta  (Claude Code: /clear · Codex: nowy czat)            │
+ │ 2. Wklej prompt zadania (§6 lub szablon z §5 uzupełniony z tabeli zadań)  │
+ │ 3. Agent pracuje → raport (AGENTS.md §7) + commit na `rework`             │
+ │ 4. TY: przeglądasz                                                        │
+ │    • typ T: czytasz testy — czy sprawdzają to, co trzeba? (tu się uczysz) │
+ │    • typ N: czytasz diff i opis commita — czy rozumiesz naprawę?          │
+ │ 5. (opcjonalnie) przegląd krzyżowy drugim agentem — prompt C (§5.4)       │
+ │ 6. Akceptujesz → następne zadanie.  Odrzucasz → git revert / poprawka     │
+ │ 7. Raz na fazę: punkt kontrolny (prompt R) → aktualizacja planu           │
+ └───────────────────────────────────────────────────────────────────────────┘
+```
+
+### Typy zadań
+
+| Typ | Co robi agent | Czego NIE robi |
+|---|---|---|
+| **S** — setup / mechaniczne | infrastruktura, przenosiny, usuwanie wg decyzji | nie naprawia logiki biblioteki |
+| **T** — testy | pisze testy z wyrocznią, rejestruje porażki jako `K-xxx` + `xfail(strict=True)` | **nie rusza kodu biblioteki** |
+| **N** — naprawa | naprawia kod, aż testy przejdą | **nie rusza testów** (poza usunięciem xfail naprawionych K) |
+| **F** — nowa funkcja | TDD: najpierw testy, potem implementacja (dwa commity) | nie wychodzi poza funkcję |
+| **R** — punkt kontrolny | analizuje wyniki, proponuje zmiany planu | nie rusza kodu ani testów |
+| **D** — diagnoza | ustala przyczynę problemu, proponuje warianty | nie naprawia |
+
+Oznaczenie **[PLAN]** = zadanie architektoniczne. W Claude Code uruchom je w trybie planowania
+(Shift+Tab → plan mode); w Codexie prompt zawiera polecenie „najpierw przedstaw plan i czekaj”.
+
+**Dlaczego T i N są rozdzielone (i w osobnych sesjach):** agent, który pisze test i kod jednocześnie,
+ma pokusę dopasować test do kodu. Rozdzielenie + Twój przegląd testów pomiędzy to główna ochrona
+przed „zielonymi testami, które niczego nie sprawdzają”.
+
+**Każde zadanie T ma bliźniacze zadanie N** o tym samym numerze z sufiksem `N` (np. F2.3 → F2.3N),
+chyba że T nie znalazło żadnych problemów.
+
+### Który agent do czego
+
+Oba się nadają. Praktyczna rada: używaj **drugiego agenta do przeglądu** (prompt C) pracy pierwszego —
+różne modele łapią różne błędy. Zadania [PLAN] wygodniej robić w Claude Code (tryb planowania).
+
+---
+
+## 3. Kamienie milowe
+
+| ID | Kryterium | Faza |
+|---|---|---|
+| M0 | Wszystkie podpakiety się importują; ops + autograd zgodne z PyTorchem; `use_gpu()` po imporcie działa | koniec F1 |
+| M1 | MLP na MNIST ≥ 97% test acc. przez `Trainer`, na CPU i GPU | koniec F2 |
+| M2 | Mała CNN na CIFAR-10 ≥ 70% test acc. | F3 |
+| M3 | Mały GPT na poziomie znaków generuje sensowny tekst | F3 |
+| M4 | Estymatory `ml` zgodne ze scikit-learn | F5 |
+| M5 | Portfolio-ready, `rework` → `main` | F9 |
+
+Po M1 rozważ merge `rework` → `main` — od tego momentu biblioteka „działa” i warto mieć to na `main`.
+
+---
+
+## 4. Fazy i zadania
+
+Ścieżki modułów względem `LunarLearn/`. Kolumna „Prompt” wskazuje gotowy prompt (§6) albo szablon (§5).
+
+### F0 — Infrastruktura  *(szczegółowo)*
+
+Cel: da się zainstalować pakiet i uruchomić `pytest`; workflow przećwiczony na małym module.
+
+| ID | Typ | Zadanie | Kryterium ukończenia | Prompt |
+|---|---|---|---|---|
+| F0.1 | S | `.gitignore`, usunięcie śmieci z gita, `pyproject.toml`, środowisko conda `lunarlearn` | `pip install -e ".[dev]"` działa; `git ls-files` bez `__pycache__`/`.DS_Store` | §6.1 |
+| F0.2 | S | Szkielet testów: `conftest.py`, helpery (`check_grad`, `assert_close_torch`), markery, test importów, test-strażnik K-004 | `pytest` działa; helpery same przetestowane; testy importu = xfail z K-001/K-002 | §6.2 |
+| F0.3 | T | Pilotaż: testy `tokenizer/` | testy BPE, Unigram, budowania wzorca regex | §6.3 |
+| F0.3N | N | Naprawa `tokenizer/` (K-022 i znalezione w F0.3) | testy zielone; tokenizer = L2 | §6.4 |
+| F0.4 | R | Punkt kontrolny F0: czy workflow działa? poprawki w AGENTS.md; doprecyzowanie F1 | plan zaktualizowany | §5.5 |
+
+### F1 — Rdzeń: importy, autograd, operacje, GPU  *(szczegółowo)*
+
+Cel: **M0**. Najważniejsza i najtrudniejsza faza — wszystko inne stoi na rdzeniu.
+Kolejność ma znaczenie: refaktor GPU (F1.8) robimy **po** napisaniu testów op-ów, żeby mechaniczna
+zmiana 235 plików była pod siatką bezpieczeństwa testów.
+
+| ID | Typ | Zadanie | Kryterium ukończenia | Prompt |
+|---|---|---|---|---|
+| F1.1 | N [PLAN] | Importy: K-001, K-002, K-016, K-017, K-018, K-019, K-028; `Stateful` do `core` | `test_imports` zielony dla wszystkich podpakietów | §6.5 |
+| F1.2 | T+N | Backend i config: K-005, K-006, K-007 (wg Q-2), K-012 (`enable_grad`), K-031 | testy backendu zielone | §6.6 |
+| F1.3 | T | Semantyka autogradu (Tensor, Parameter, backward, akumulacja, aliasowanie, no_grad, hooki, głęboki graf) | testy napisane, porażki → K | §6.7 |
+| F1.3N | N | Naprawa autogradu: K-003, K-008, K-009, K-010 + nowe | testy F1.3 zielone | §5.2 |
+| F1.4 | T | Rejestr specyfikacji op-ów + testy tabelaryczne: **grupa A** — elementwise, porównania, logiczne | testy + K | §6.8 |
+| F1.4N | N | Naprawa grupy A | zielone | §5.2 |
+| F1.5 | T | Op-y **grupa B** — redukcje, kształt, indeksowanie, slicing, konkatenacja | testy + K | §6.8 (zmień grupę) |
+| F1.5N | N | Naprawa grupy B (+ dodać `expand_dims`, K-013) | zielone | §5.2 |
+| F1.6 | T | Op-y **grupa C** — algebra liniowa, conv/pool/im2col/col2im, upsample | testy + K | §6.8 |
+| F1.6N | N | Naprawa grupy C | zielone | §5.2 |
+| F1.7 | T | Op-y **grupa D** — reszta: aktywacje i straty w `ops`, losowe, `elu`/`stop_gradient` (K-011, K-013) | testy + K | §6.8 |
+| F1.7N | N | Naprawa grupy D | zielone | §5.2 |
+| F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, Q-3, K-027): nowy wzorzec dostępu do backendu, `Tensor.to()`, mechaniczna zamiana w ~235 plikach, testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | §6.9 |
+| F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`, `layers/spectralnorm.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024 | testy zielone; brak martwych importów | §6.10 |
+| F1.10 | T+N | `amp/`: dispatch dtype, master/compute w `Parameter`, loss scalery (static/dynamic: backoff, growth, inf/nan) | testy zielone | §5.1 + §5.2 |
+| F1.11 | R | Punkt kontrolny F1 → potwierdzenie M0, rozpisanie F2 i F3 | plan zaktualizowany | §5.5 |
+
+*Uwaga:* podział op-ów na grupy A–D jest wstępny. F1.4 tworzy rejestr wszystkich 110 op-ów — jeśli
+po jego utworzeniu inny podział ma więcej sensu, agent go zaproponuje, a Ty zaktualizujesz tabelę.
+
+### F2 — Pierwszy działający model  *(szczegółowo — do potwierdzenia w F1.11)*
+
+Cel: **M1**. Minimalna ścieżka end-to-end, zanim zaczniemy szerokość.
+
+| ID | Typ | Zakres | Wyrocznia | Kryterium |
+|---|---|---|---|---|
+| F2.1 | T (+N) | `nn/module.py`, `nn/container.py`, `nn/layers/base_layer.py`: `parameters()`, `named_parameters`, `train/eval`, leniwa inicjalizacja, `state_dict` round-trip, `Sequential` | właściwości | L2 |
+| F2.2 | T (+N) | `nn/activations/`, `nn/initializations/` | torch (aktywacje fwd+bwd), statystyki rozkładów vs wzory (He/Xavier/LeCun/Orthogonal) | L2 |
+| F2.3 | T (+N) | `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU`, `Identity` | `torch.nn.Linear` z przekopiowanymi wagami, fwd+bwd | L2 |
+| F2.4 | T (+N) | straty: CrossEntropy (+ z logitów), MSE, BCE (+ z logitów) | `torch.nn.functional` | L2 |
+| F2.5 | T (+N) | `SGD` (momentum, nesterov, weight decay), `Adam`, `AdamW`, `BaseOptimizer` (`zero_grad`, clipping) | `torch.optim` — te same wagi i gradienty, 5 kroków | L2 |
+| F2.6 | T (+N) | `DataLoader` (batching, shuffle z seedem, `drop_last`), `load_mnist` | właściwości; `network` dla pobierania | L2 |
+| F2.7 | T (+N) | `Trainer` minimalny: `train`, `evaluate`, `History`, `bar`, SchedulerManager bez schedulerów | strata maleje na syntetycznych danych; przeuczenie 1 batcha (`slow`) | L3 |
+| F2.8 | S | `examples/01_mlp_mnist.py` — trening CPU, potem to samo z `use_gpu()`; czasy do STATUS.md | ≥ 97% na CPU i GPU → **M1** | §5.3 (F) |
+| F2.9 | R | Punkt kontrolny F2 → rozpisanie F3 | | §5.5 |
+
+Prompty: §5.1 (T) i §5.2 (N) z zakresem i wyrocznią z tabeli.
+
+### F3 — Pełne `nn`  *(szkic — rozpisze punkt kontrolny F2)*
+
+Proponowane grupy (każda T + N), w kolejności:
+1. `conv_nd`, `conv_transpose_nd`, pooling (vs `torch.nn.functional.conv{1,2,3}d`, `conv_transpose*`,
+   stride/padding/groups/dilation), `DepthwiseSeparableConv2DTranspose`.
+2. Normalizacje warstw: BatchNorm 1/2/3D (running stats train/eval), LayerNorm, GroupNorm, InstanceNorm, RMSNorm.
+3. Embedding, positional encoding, patch embedding/merging, `Reshape`, `Concat`, `LambdaLayer`, `DropPath`, `CheckpointBlock`.
+4. Rekurencyjne: RNN/LSTM/GRU (komórki i wrappery) vs torch — **uwaga na kolejność bramek przy kopiowaniu wag**; ConvLSTM.
+5. Pozostałe straty: Focal, Huber, KL, Dice, Triplet (YOLOLoss → F7).
+6. Wszystkie 23 optymalizatory — tabelarycznie; torch gdzie istnieje odpowiednik, inaczej wzór z publikacji.
+7. 22 schedulery (sekwencja LR vs `torch.optim.lr_scheduler` lub wzór) + LR finder.
+8. Regularyzatory (bez zamrożonych) + `nn/normalization/` (SpectralNorm, WeightNorm; wymaga decyzji co do K-015).
+9. ResBlocki, Inception, DeepSupervision — kształty, przepływ gradientu, przeuczenie batcha.
+10. Transformer: kernele attention vs `torch.nn.functional.scaled_dot_product_attention`, MHA vs
+    `torch.nn.MultiheadAttention`, maski, rotary, bloki encoder/decoder, ViT, Swin.
+11. Przykłady: `examples/02_cnn_cifar10.py` (**M2**), `examples/03_char_gpt.py` (**M3**).
+
+### F4 — Ekosystem treningu  *(szkic)*
+
+Pełny `Trainer`: metryki (vs `sklearn.metrics` gdzie się da), callbacki (EarlyStopping, ModelCheckpoint),
+FreezeManager (+ decyzja: `requires_grad=False` czy pomijanie w optymalizatorze), GradientProcessor,
+SchedulerManager, GradsLogger, History (zapis/odczyt/wykres); **zapis i odczyt modelu + optymalizatora**
+(punkt z TODO), wznowienie treningu; AMP w trenerze; benchmark CPU vs GPU. Opcjonalnie: GitHub Actions
+uruchamiające szybkie testy na CPU.
+
+### F5 — Klasyczne ML  *(szkic)*
+
+Każdy podpakiet `ml/` (linear, tree, ensemble, svm, naive_bayes, neighbors, cluster, decomp, recommender,
+preprocessing) jako para T/N; wyrocznia: scikit-learn na danych syntetycznych i iris/wine/diabetes
+(z `sklearn.datasets`, w testach). Dla modeli losowych (las, k-means) porównuj jakość (accuracy, inertia)
+z tolerancją, nie dokładne wartości. Punkty ML z TODO. → **M4**.
+
+### F6 — Dane  *(szkic)*
+
+`data/dataloader` (collate, splity vs `sklearn.model_selection`), `data/datasets` (testy `network`,
+checksumy, cache), `data/augmentation` (właściwości: kształty, zakresy, determinizm z seedem, odwracalność
+gdzie ma sens), `data/synthetic` (kształty, seedy, porównanie z `sklearn.datasets.make_*` gdzie analogiczne).
+Może iść równolegle z F3–F5 (zależy tylko od rdzenia).
+
+### F7 — Zoo modeli i rzeczy zaawansowane  *(szkic)*
+
+Wszystkie modele: test L1 (forward na małym wejściu, kształt wyjścia, liczba parametrów vs publikacja,
+gdzie ma sens). Po jednym na rodzinę do L3: ResNet, GPT-2 (mały), U-Net, DDPM (dane 2D), GAN (mieszanina
+gaussów), LoRA (finetuning). Detekcja: box utils, NMS, YOLOLoss. Rozstrzygnięcie Q-4.
+Naprawa skryptów w `examples/` (K-026).
+
+### F8 — Nowe funkcje  *(szkic)*
+
+Backlog z STATUS.md §7, każda funkcja jako zadanie F (TDD). Na końcu: pochodne 2. rzędu (K-014) →
+odmrożenie regularyzatorów; kwantyzacja (odmrożenie, K-021).
+
+### F9 — Portfolio  *(szkic)*
+
+README (cel, architektura, przykład w stylu PyTorcha), dokumentacja API, przykłady/notebooki, tabela
+wyników (dokładność i czas vs PyTorch), zmiana nazwy `epsilon`→`eps` jeśli wybrana, merge do `main`,
+tag wersji. Potem — osobny projekt: strona edukacyjna.
+
+---
+
+## 5. Szablony promptów
+
+Fragmenty w `{klamrach}` uzupełnij z tabeli zadań. Każdy prompt zaczyna się od odesłania do STATUS/PLAN —
+`AGENTS.md` agent wczytuje sam (Codex natywnie, Claude Code przez `CLAUDE.md`).
+
+### 5.1. T — pisanie testów
+
+```text
+Zadanie {ID} (typ T — tylko testy). Przeczytaj docs/STATUS.md i opis zadania {ID} w docs/PLAN.md.
+Zakres: {moduły/pliki}. Wyrocznia: {torch / sklearn / gradient numeryczny / wzór}.
+
+1. Przeczytaj kod z zakresu i ustal publiczne API do przetestowania.
+2. Napisz testy w tests/ (struktura lustrzana do pakietu), porównujące z wyrocznią — nigdy z aktualnym
+   wynikiem testowanego kodu. Pokryj: typowe przypadki, kształty brzegowe i broadcasting, wszystkie
+   argumenty opcjonalne, backward (check_grad w float64 i/lub porównanie gradientów z torch).
+   Dla rodzin obiektów użyj testów tabelarycznych (parametrize po rejestrze specyfikacji).
+3. Uruchom testy. NIE zmieniaj kodu biblioteki.
+4. Dla każdej porażki ustal przyczynę główną, czytając kod. Dopisz do docs/STATUS.md §6 wpis K-xxx
+   (plik:linia, objaw, przyczyna) — jeden K na jedną przyczynę, nie na test — i oznacz testy
+   @pytest.mark.xfail(strict=True, reason="K-xxx"). Zanim oznaczysz xfail, upewnij się niezależnie,
+   że to kod, a nie test, jest błędny.
+5. Jeśli > ~30% testów pada z jednej przyczyny — zatrzymaj się i zgłoś to, zamiast pisać dalej.
+6. Zaktualizuj STATUS.md, zacommituj, raport wg AGENTS.md §7 + tabela: grupa testów → wynik → K-xxx.
+```
+
+### 5.2. N — naprawa
+
+```text
+Zadanie {ID}N (typ N — naprawa). Przeczytaj docs/STATUS.md i opis zadania {ID} w docs/PLAN.md.
+Napraw: {lista K-xxx | wszystkie xfaile w tests/...}. Zakres zmian: {pliki/katalogi}.
+
+Zasady:
+- Nie modyfikuj testów; jedyny wyjątek to usunięcie markera xfail dla K, który naprawiłeś.
+- Naprawiaj przyczynę, nie objaw: żadnych specjalnych przypadków pod test, try/except maskujących błąd,
+  sztucznego clippingu. Jeśli ten sam błąd występuje w innych miejscach w zakresie — napraw go wszędzie.
+- Jeśli naprawa wymaga zmian poza zakresem, zmiany publicznego API albo decyzji architektonicznej —
+  zatrzymaj się i opisz warianty.
+- W opisie commita wyjaśnij dla każdego K: na czym polegał błąd, dlaczego dawał zły wynik
+  (z matematyką, jeśli dotyczy), co zmieniłeś.
+Na koniec: pełny szybki zestaw `pytest`, `ruff check`, STATUS.md (K → naprawione + sha, poziomy modułów),
+commit, raport wg AGENTS.md §7.
+```
+
+### 5.3. F — nowa funkcja (TDD)
+
+```text
+Zadanie {ID} (typ F — nowa funkcja). Przeczytaj docs/STATUS.md i opis zadania w docs/PLAN.md.
+Funkcja: {opis, oczekiwane API w stylu PyTorcha, gdzie ma mieszkać}.
+
+1. Najpierw przedstaw krótko projekt API (sygnatury, kształty, gdzie w pakiecie) i poczekaj na akceptację.
+2. Po akceptacji: napisz testy z wyrocznią ({torch/wzór/...}) → commit „{ID}: tests”.
+3. Zaimplementuj czytelnie, z docstringiem zawierającym wzór → testy zielone → commit „{ID}: implement”.
+4. Eksport w __init__.py, STATUS.md, raport wg AGENTS.md §7.
+```
+
+### 5.4. C — przegląd krzyżowy (uruchom w drugim agencie)
+
+```text
+Zrób przegląd zmian {ostatniego commita | zakresu <sha>..HEAD} na gałęzi rework. Nie edytuj plików.
+Kontekst: AGENTS.md, docs/STATUS.md, zadanie {ID} w docs/PLAN.md.
+Sprawdź:
+1. Czy testy porównują z niezależną wyrocznią, a nie z wynikiem testowanego kodu? Czy tolerancje są
+   uzasadnione? Czy czegoś ważnego nie pominięto (backward, broadcasting, argumenty opcjonalne)?
+2. Czy naprawy są poprawne matematycznie i usuwają przyczynę (a nie maskują: try/except, przypadki
+   specjalne pod test, poluzowane tolerancje)?
+3. Czy zmiany wychodzą poza zakres zadania albo zmieniają publiczne API bez wpisu w STATUS.md?
+4. Czy opis commita poprawnie wyjaśnia błąd?
+Wynik: lista uwag (poważne / drobne) z plik:linia i uzasadnieniem. Jeśli nie ma uwag — napisz to wprost.
+```
+
+### 5.5. R — punkt kontrolny / aktualizacja planu
+
+```text
+Punkt kontrolny po {fazie Fx | zadaniu ID}. Typ R: nie edytuj kodu biblioteki ani testów.
+
+1. Przeczytaj docs/STATUS.md, docs/PLAN.md i `git log` od ostatniego punktu kontrolnego.
+   Uruchom `pytest -m "not network"` (oraz `pytest -m gpu`, jeśli CuPy jest dostępne) i zbierz statystyki:
+   passed / failed / xfailed per obszar.
+2. Oceń:
+   - co osiągnięto vs kryteria fazy i kamienia milowego;
+   - otwarte K: które blokują następną fazę, jakie wzorce błędów się powtarzają (kandydaci na jedno
+     zadanie mechaniczne);
+   - które zadania okazały się za duże/za małe, co poszło źle w workflow;
+   - czy jakaś decyzja z STATUS.md wymaga rewizji; nowe pytania do mnie.
+3. Zaproponuj zmiany w docs/PLAN.md:
+   - rozpisz szczegółowo zadania następnej fazy (ID, typ, zakres plików, wyrocznia, kryterium ukończenia)
+     i przygotuj dla nich gotowe prompty na bazie szablonów z §5;
+   - popraw szkic dalszych faz; dodaj zadania wynikające z nowych K;
+   - zaproponuj poprawki do AGENTS.md, jeśli agenci powtarzają ten sam błąd procesu.
+4. Pokaż mi propozycję (podsumowanie + pytania). Po mojej akceptacji wprowadź zmiany, dopisz wpis
+   w PLAN.md §7 „Historia zmian planu”, zaktualizuj STATUS.md §1 i zacommituj: "plan: checkpoint {Fx}".
+```
+
+### 5.6. D — diagnoza
+
+```text
+Typ D — diagnoza, bez naprawiania. Przeczytaj docs/STATUS.md.
+Problem: {objaw, test, komunikat błędu, K-xxx}.
+Ustal przyczynę główną (możesz uruchamiać kod i pisać tymczasowe skrypty poza repo). Przedstaw:
+przyczynę z plik:linia, zasięg (gdzie jeszcze występuje ten wzorzec), 1–3 warianty naprawy z wadami
+i zaletami, rekomendację. Zapisz/uzupełnij wpis K-xxx w STATUS.md i zacommituj tylko STATUS.md.
+```
+
+---
+
+## 6. Gotowe prompty dla F0–F1
+
+### 6.1. F0.1 — infrastruktura repo
+
+```text
+Zadanie F0.1 (typ S). Przeczytaj docs/STATUS.md i opis F0.1 w docs/PLAN.md. Nie zmieniaj kodu w LunarLearn/.
+
+1. Utwórz .gitignore (Python: __pycache__/, *.pyc, *.egg-info/, build/, dist/, .pytest_cache/,
+   .mypy_cache/, .ruff_cache/; .DS_Store; .claude/settings.local.json; katalog cache pobieranych zbiorów
+   danych — sprawdź w LunarLearn/data/datasets/utils.py, gdzie jest zapisywany).
+2. Usuń z indeksu gita śledzone śmieci (`git rm -r --cached` dla __pycache__, *.pyc, .DS_Store) —
+   pliki na dysku mogą zostać. NIE usuwaj LunarLearn/tekst.txt.
+3. Utwórz pyproject.toml (setuptools): nazwa `lunarlearn`, requires-python >= 3.10, pakiety z
+   katalogu LunarLearn (z lunar_config.yaml jako package data), zależności: numpy, pyyaml.
+   Extras: `gpu` = [cupy-cuda12x], `regex` = [regex], `dev` = [pytest, ruff, scikit-learn, torch, regex].
+   Sekcja [tool.pytest.ini_options]: testpaths = ["tests"], markery slow/gpu/network,
+   domyślnie `-m "not slow and not gpu and not network"`. Sekcja [tool.ruff] z rozsądnymi regułami (E9, F, B).
+4. Utwórz środowisko: `conda create -n lunarlearn python=3.12 -y`, w nim `pip install -e ".[dev]"`.
+   Torch w wersji CPU: `pip install torch --index-url https://download.pytorch.org/whl/cpu`.
+   Sprawdź `nvidia-smi` i wersję CUDA; jeśli jest karta — zainstaluj właściwy wariant CuPy i sprawdź
+   `python -c "import cupy; print(cupy.cuda.runtime.getDeviceCount())"`. Wynik zapisz w STATUS.md.
+5. Zaktualizuj AGENTS.md §4, jeśli komendy różnią się od opisanych. STATUS.md: K-029 → naprawione,
+   §1 → następne zadanie F0.2. Commit „F0.1: …”. Raport wg AGENTS.md §7.
+```
+
+### 6.2. F0.2 — szkielet testów
+
+```text
+Zadanie F0.2 (typ S). Przeczytaj docs/STATUS.md i opis F0.2 w docs/PLAN.md. Nie zmieniaj kodu w LunarLearn/.
+Biblioteka jeszcze się nie importuje (K-001, K-002) — wszystko, co importuje LunarLearn, rób leniwie
+(wewnątrz fixture/testu), żeby samo zbieranie testów nie wybuchało.
+
+1. tests/helpers/ (zwykły pakiet z __init__.py), niezależny od LunarLearn:
+   - numeric_grad(f, *arrays, eps) — gradient metodą różnic centralnych na tablicach NumPy float64;
+   - check_grad(fn, inputs, ...) — uruchamia fn na tensorach LunarLearn, robi backward z losowym
+     gradientem wyjścia, porównuje z numeric_grad; czytelny komunikat różnicy (max abs/rel err, indeks);
+   - assert_close_torch(ours, theirs, rtol, atol) — akceptuje Tensor LunarLearn / numpy / cupy / torch;
+   - to_torch(...)/from_torch(...) do kopiowania wag między implementacjami.
+   Domyślne tolerancje: float64 rtol=1e-6 atol=1e-8; float32 rtol=1e-4 atol=1e-5 — w jednym miejscu.
+2. tests/helpers/test_helpers.py — przetestuj helpery na czystym NumPy (np. f(x)=sum(x**3), znany gradient),
+   żeby helpery same były wiarygodne.
+3. tests/conftest.py: fixture autouse ustawiające seed; fixture `lunar` (leniwy import + CPU + float64
+   + mixed precision wyłączone + przywrócenie stanu backendu po teście); fixture `gpu` (skip, gdy brak CuPy).
+   Zarejestruj automatyczny skip testów z markerem gpu, gdy CuPy niedostępne.
+4. tests/test_imports.py — parametrize po wszystkich podpakietach (lista z docs/arch/00-inventory.md §3,
+   bez core.engine) — każdy w osobnym procesie (subprocess), żeby błąd jednego nie psuł reszty.
+   Obecne porażki oznacz xfail(strict=True) z odpowiednim K.
+5. tests/test_backend_guard.py — test-strażnik: żaden plik w LunarLearn/ nie zawiera na poziomie modułu
+   przypisań `xp = backend.xp`, `DTYPE = backend.DTYPE`, `C_DTYPE = backend.C_DTYPE`,
+   `MIXED_PRECISION = backend.MIXED_PRECISION` (analiza AST). xfail(strict=True, reason="K-004").
+6. Opisz API helperów w STATUS.md §5 (Konwencje). Commit, raport wg AGENTS.md §7.
+```
+
+### 6.3. F0.3 — pilotaż: testy tokenizera
+
+```text
+Zadanie F0.3 (typ T — tylko testy). Przeczytaj docs/STATUS.md i opis F0.3 w docs/PLAN.md.
+Zakres: LunarLearn/tokenizer/ (bpe.py, unigram.py, utlis.py). Ten pakiet nie zależy od reszty biblioteki.
+Wyrocznia: małe przykłady policzone ręcznie (pokaż obliczenia w komentarzu testu) i właściwości.
+
+Przetestuj m.in.: trening BPE na małym korpusie — kolejność pierwszych merge'y zgadza się z ręcznym
+wyliczeniem; encode→decode zwraca tekst wejściowy; tokeny specjalne; nieznane znaki; determinizm;
+Unigram — encode/decode, sensowność segmentacji (np. częste słowo = 1 token); builder wzorca regex
+(wszystkie kombinacje flag dają poprawne wyrażenie, tryb `unicode=True` z modułem `regex`).
+Postępuj wg szablonu T (docs/PLAN.md §5.1, punkty 3–6). Znane: K-022.
+```
+
+### 6.4. F0.3N — pilotaż: naprawa tokenizera
+
+```text
+Zadanie F0.3N (typ N). Szablon: docs/PLAN.md §5.2.
+Napraw: K-022 i wszystkie xfaile w tests/tokenizer/. Zakres zmian: LunarLearn/tokenizer/.
+Literówkę w nazwie pliku utlis.py → utils.py popraw tylko, jeśli nic poza tokenizer/ go nie importuje
+(sprawdź) — zanotuj w STATUS.md.
+Po zakończeniu dopisz w raporcie 2–3 zdania: co w workflow T→N zadziałało, a co było niejasne
+(to wejście do punktu kontrolnego F0.4).
+```
+
+### 6.5. F1.1 — importy i cykle [PLAN]
+
+```text
+Zadanie F1.1 (typ N, [PLAN]). Przeczytaj docs/STATUS.md (K-001, K-002, K-016–K-019, K-028),
+docs/arch/00-inventory.md §1 i §4 oraz opis F1.1 w docs/PLAN.md.
+Cel: wszystkie podpakiety LunarLearn importują się bez błędów (tests/test_imports.py zielony).
+
+Najpierw przedstaw plan i poczekaj na akceptację. Plan ma zawierać:
+- gdzie przeniesiesz Stateful (propozycja: LunarLearn/core/stateful.py) i jak zachowasz zgodność
+  `from LunarLearn.nn import Stateful` (re-eksport);
+- regułę importów bez cykli (import z modułu definiującego, nie z __init__ własnego pakietu)
+  i listę plików, które zmienisz;
+- jak rozwiążesz K-017 (nieistniejący InceptionBranch — usunięcie eksportu i wpis w STATUS.md)
+  i K-018 (eksport gradient_check; klasa GradientChecker to przyszła funkcja z backlogu);
+- jak sprawdzisz K-028 (importy w train/trainer.py).
+
+Po akceptacji: zmieniaj tylko importy/eksporty i przenosiny — bez naprawiania logiki. Każdy nowy błąd,
+który wyjdzie po odblokowaniu importów (np. AttributeError przy imporcie), zapisz jako K; napraw tylko,
+jeśli blokuje import. Usuń xfaile z tests/test_imports.py dla naprawionych K. Uzupełnij STATUS.md §5
+(konwencja importów). Commit, raport wg AGENTS.md §7.
+```
+
+### 6.6. F1.2 — backend i config
+
+```text
+Zadanie F1.2 (typ T+N: najpierw commit z testami, potem commit z naprawą). Przeczytaj docs/STATUS.md
+(K-005, K-006, K-007, K-012, K-031, Q-2) i opis F1.2 w docs/PLAN.md.
+Zakres: LunarLearn/core/backend/ (backend.py, config.py), lunar_config.yaml, core/tensor/utils.py:156.
+Nie ruszaj jeszcze wzorca `xp = backend.xp` w innych plikach — to zadanie F1.8.
+
+Testy: set_seed → powtarzalność; set_dtype (float32/float64, odrzucanie innych); no_grad/enabled_grad
+(zagnieżdżanie, przywracanie stanu po wyjątku); config: kolejność źródeł (zmienna LUNAR_CONFIG → plik
+w katalogu roboczym → domyślny plik w pakiecie), klucz `autograd`; import biblioteki nie parsuje sys.argv
+(np. uruchom import w subprocess z dziwnymi argumentami); spójność dtype z configu.
+Naprawa: wg testów. Parsowanie CLI zostaw jako jawnie wywoływaną funkcję. Domyślne mixed_precision —
+zgodnie z decyzją Q-2 w STATUS.md (jeśli nierozstrzygnięta — zapytaj mnie przed zmianą).
+Raport wg AGENTS.md §7.
+```
+
+### 6.7. F1.3 — testy semantyki autogradu
+
+```text
+Zadanie F1.3 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1.
+Zakres: LunarLearn/core/tensor/tensor.py, parameter.py, utils.py (topo-sort, unbroadcast, ensure_tensor).
+Wyrocznia: PyTorch (te same obliczenia na torch.Tensor z requires_grad) + check_grad.
+Znane: K-003, K-008, K-009, K-010, K-015.
+
+Przetestuj co najmniej: tworzenie tensora (skalar, lista, numpy, dtype, requires_grad przy no_grad);
+Tensor jako klucz w set/dict (tożsamość); backward skalara i nieskalara z gradientem; akumulację, gdy
+tensor użyty wielokrotnie (x*x, y=a+b; z=y+a; ten sam tensor w kilku gałęziach); brak aliasowania
+(zmiana a.grad nie zmienia gradientu innego tensora); broadcasting w backward; detach, clone, retain_grad,
+zero_grad; requires_grad_ i propagację requires_grad; hooki gradientu i aktywacji; graf o głębokości
+5000 operacji (bez RecursionError); Parameter: master/compute, gradient trafia do master;
+state_dict/load_state_dict; operatory Pythona (+, -, *, /, **, @, porównania, negacja, r-operatory).
+```
+
+### 6.8. F1.4 / F1.5 / F1.6 / F1.7 — testy operacji (grupa {A|B|C|D})
+
+```text
+Zadanie {F1.4|F1.5|F1.6|F1.7} (typ T — tylko testy). Szablon: docs/PLAN.md §5.1.
+Zakres: LunarLearn/core/tensor/ops.py — grupa {A: elementwise, porównania, logiczne |
+B: redukcje, kształt, indeksowanie, slicing, konkatenacja | C: algebra liniowa, conv/pool/im2col/col2im,
+upsample | D: pozostałe — aktywacje i straty w ops, funkcje losowe, reszta}.
+Wyrocznia: PyTorch + check_grad (float64).
+
+{Tylko w F1.4:} Najpierw utwórz tests/core/ops_registry.py — rejestr WSZYSTKICH publicznych funkcji
+z ops.py: nazwa, grupa (A–D), odpowiednik w torch (lub None), generator wejść (małe kształty, w tym
+przypadki z broadcastingiem), czy różniczkowalna, po których argumentach. Jeśli podział na grupy z planu
+jest niewygodny — zaproponuj lepszy w raporcie.
+
+Następnie tests/core/test_ops_{grupa}.py: dla każdej funkcji z grupy, parametryzowane po rejestrze:
+(1) forward vs torch, (2) backward vs torch i vs check_grad, (3) broadcasting, (4) zachowanie dtype
+(float32 i float64), (5) argumenty opcjonalne (axis, keepdims, …). Funkcje bez odpowiednika w torch:
+wzór/ręczny przykład + check_grad. Porażki → K + xfail(strict=True) wg szablonu.
+```
+
+### 6.9. F1.8 — przełączanie CPU/GPU w runtime [PLAN]
+
+```text
+Zadanie F1.8 (typ N, [PLAN]). Przeczytaj docs/STATUS.md (K-004, D-002, Q-3, K-027) i opis F1.8
+w docs/PLAN.md. Testy op-ów z F1.4–F1.7 są siatką bezpieczeństwa — muszą być zielone przed i po.
+
+Cel (D-002): użytkownik robi `import LunarLearn...`, potem `use_gpu()`, potem tworzy model —
+i wszystko liczy się na GPU. To samo dla set_dtype / set_mixed_precision.
+
+Najpierw przedstaw plan i poczekaj na akceptację. Oczekuję w nim:
+1. Wzorca dostępu do backendu w czasie wywołania, np.:
+   - operacje na istniejących tensorach biorą moduł tablicowy z danych wejściowych
+     (odpowiednik cupy.get_array_module), więc liczą tam, gdzie leżą dane — jak w PyTorchu;
+   - funkcje tworzące nowe tablice (zeros, randn, inicjalizacja wag, buffory optymalizatora)
+     czytają bieżący backend.xp / dtype w momencie wywołania;
+   - flagi (DTYPE, C_DTYPE, MIXED_PRECISION) czytane przez backend w czasie wywołania, nie kopiowane.
+   Porównaj 1–2 warianty pod kątem czytelności (to kod edukacyjny) i wydajności.
+2. Zachowania przy mieszaniu urządzeń (tensor CPU + tensor GPU) — czytelny błąd.
+3. Tensor.to()/cpu()/cuda() i Module.to(device) (przeniesienie parametrów i stanu optymalizatora).
+4. Losu core/backend/context.py (Q-3) — jeśli nierozstrzygnięte, zapytaj.
+5. Planu mechanicznej zamiany w ~235 plikach w paczkach (po katalogach), z testami po każdej paczce
+   i osobnym commitem na paczkę.
+
+Po akceptacji: wykonaj. Na końcu: test-strażnik K-004 zielony (usuń xfail); nowe testy `gpu`:
+use_gpu() po imporcie → wyniki op-ów są tablicami CuPy; parametryzacja rejestru op-ów: CPU vs GPU
+zgodne (float32); prosty model Dense na GPU robi krok treningu. Uruchom `pytest -m gpu`.
+Uzupełnij STATUS.md §5 o obowiązujący wzorzec i zaktualizuj AGENTS.md §6 (sekcja Backend).
+```
+
+### 6.10. F1.9 — sprzątanie według decyzji
+
+```text
+Zadanie F1.9 (typ S). Przeczytaj docs/STATUS.md (D-005, D-006, D-007, D-010, D-011, §4.1, K-020,
+K-024, K-025) i opis F1.9 w docs/PLAN.md. Każdy punkt to osobny commit.
+
+1. core/engine: zweryfikuj mapę §4.1 (dla każdej funkcji wskaż konkretny odpowiednik). Jeśli
+   którakolwiek funkcja NIE ma odpowiednika (poza 4 funkcjami serializacji) — zatrzymaj się i zgłoś.
+   Przenieś serialize_value, deserialize_value, load_from_config, object_from_config do
+   LunarLearn/utils/serialization.py (z testami round-trip), popraw importy w amp/loss_scaler.py
+   i utils/loggers/history.py (K-020), usuń core/engine/.
+2. Usuń nn/layers/conv2d.py i conv2d_transpose.py (D-006) — najpierw potwierdź grep-em, że nic ich nie
+   importuje. Usuń nn/layers/spectralnorm.py (D-007), jeśli Q-1 rozstrzygnięte; inaczej pomiń i zgłoś.
+3. Przenieś train/models/detection/train_yolo.py, train/models/hybrid/train_clip.py,
+   train/scripts/train_dino.py do examples/ (D-011); usuń pusty train/scripts/. Nie naprawiaj ich (K-026).
+4. pretrained=True → `raise NotImplementedError("Pretrained weights are not available for <Model> yet.")`
+   we wszystkich modelach (K-025, D-010); test parametryzowany po modelach z argumentem pretrained.
+5. K-024 (podwójne get_submodule): ustal, która wersja jest właściwa (sprawdź użycia), zostaw jedną.
+Pełny `pytest`, STATUS.md, raport wg AGENTS.md §7.
+```
+
+---
+
+## 7. Historia zmian planu
+
+| Data | Zmiana | Powód |
+|---|---|---|
+| 2026-12-09 | Utworzenie planu (F0–F9, prompty dla F0–F1). | Start przeróbki po analizie repo. |

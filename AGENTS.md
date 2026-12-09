@@ -1,0 +1,124 @@
+# AGENTS.md — instrukcje dla agentów kodujących (Codex, Claude Code)
+
+Ten plik czytają wszyscy agenci pracujący w tym repo. `CLAUDE.md` tylko go importuje.
+Jeśli coś tu jest sprzeczne z poleceniem właściciela w bieżącej sesji — wygrywa polecenie właściciela.
+
+## 1. Czym jest projekt
+
+**LunarLearn** to biblioteka deep learningu i klasycznego ML napisana od zera w Pythonie na NumPy (CPU)
+i CuPy (GPU), z API w stylu PyTorcha. Cel jest **edukacyjny i portfolio**: biblioteka ma realnie działać
+(dać się wytrenować użyteczny model na CPU i GPU), ale ważniejsze od wydajności są:
+
+1. **Poprawność** — każdy wynik i gradient zweryfikowany testem.
+2. **Czytelność** — kod będzie później pokazywany na stronie edukacyjnej, która tłumaczy, jak działa
+   biblioteka DL. Wybieraj prostą, jasną implementację zamiast sprytnej mikrooptymalizacji.
+
+To nie jest zamiennik PyTorcha. Nie dodawaj funkcji „na zapas”.
+
+## 2. Stan projektu — przeczytaj przed każdym zadaniem
+
+- **`docs/STATUS.md`** — aktualny stan każdego modułu, decyzje właściciela, lista znanych problemów (`K-xxx`).
+  To jest pamięć projektu między sesjami. **Czytaj go na starcie, aktualizuj na końcu każdego zadania.**
+- **`docs/PLAN.md`** — fazy, zadania i prompty. Wykonuj tylko zadanie, które dostałeś.
+- **`docs/arch/00-inventory.md`** — mapa architektury (API, graf importów, cykle). Wygenerowana statycznie
+  na commicie `681c9c4`; dobra jako mapa, ale **nie wykrywa błędów runtime** i może być nieaktualna.
+
+Na starcie przeróbki (tag `pre-rework`) **biblioteka się nie importuje** i nie ma żadnych testów.
+Cały istniejący kod traktuj jako *niezweryfikowany*: wygląda sensownie, ale nikt go nie uruchomił.
+Nie zakładaj, że coś działa, dopóki test tego nie pokaże.
+
+## 3. Gałęzie i commity
+
+- Pracujemy na gałęzi **`rework`**. **Nigdy nie commituj na `main`.** Tag `pre-rework` = stan sprzed prac.
+- Jedno zadanie z PLAN.md = jeden (czasem kilka) commit. Nie mieszaj tematów w jednym commicie.
+- Wiadomość commita po angielsku (jak reszta historii), format:
+  ```
+  <ID zadania>: <krótki opis>
+
+  <Co było nie tak / czego brakowało i dlaczego — 2–6 zdań, łącznie z matematyką, jeśli dotyczy.>
+  <Co zostało zmienione.>
+  Fixes: K-012, K-015      (jeśli dotyczy)
+  ```
+  Treść „dlaczego” jest ważna — posłuży jako materiał edukacyjny.
+- Nie pushuj, nie twórz PR-ów, nie zmieniaj historii (`rebase`, `reset --hard`, `push --force`)
+  bez wyraźnej prośby właściciela.
+
+## 4. Środowisko i komendy
+
+System: Windows 10, Python w condzie. Środowisko projektu (tworzone w zadaniu F0.1): **`lunarlearn`**.
+
+```bash
+conda activate lunarlearn
+pip install -e ".[dev]"                                   # instalacja w trybie edytowalnym
+pytest                                                     # szybkie testy (domyślnie bez slow/gpu/network)
+pytest -m gpu                                              # testy GPU (wymagają CuPy + karty NVIDIA)
+pytest -m slow                                             # testy zbieżności / treningu
+pytest tests/core/test_ops.py -k matmul -x                 # wąsko, podczas pracy
+ruff check LunarLearn tests                                # lint
+```
+
+Dopóki F0 nie jest skończone, tych komend może jeszcze nie być — sprawdź STATUS.md.
+
+## 5. Zasady testowania (najważniejsza sekcja)
+
+1. **Nie zmieniaj testów po to, żeby przeszły.** Nie luzuj tolerancji, nie dodawaj `skip`/`xfail`,
+   nie usuwaj asercji. Jeśli uważasz, że test jest błędny: przerwij, wyjaśnij dlaczego (z dowodem,
+   np. wzorem lub wynikiem PyTorcha) i poczekaj na decyzję właściciela.
+2. Wyjątek: w zadaniach typu **T (pisanie testów)** tworzysz i poprawiasz testy, ale **nie ruszasz kodu
+   biblioteki**. W zadaniach typu **N (naprawa)** ruszasz kod biblioteki, ale **nie ruszasz testów**.
+3. Testy porównują z **wyrocznią** (biblioteką referencyjną), nie z tym, „co aktualnie zwraca kod”:
+   - gradient numeryczny (różnice skończone) w **float64** — `tests/helpers` (`check_grad`);
+   - **PyTorch (CPU)** dla operacji, warstw, funkcji strat, optymalizatorów, schedulerów (`assert_close_torch`);
+   - **scikit-learn** dla `LunarLearn.ml`;
+   - wartości wyliczone ręcznie / wzory z publikacji, gdy nie ma odpowiednika;
+   - testy właściwości: kształty, determinizm przy stałym seedzie, niezmienniki.
+   Nigdy nie wpisuj do testu „oczekiwanej” wartości skopiowanej z wyjścia testowanego kodu.
+4. `torch` i `sklearn` są **wyłącznie zależnościami testowymi** — nigdy nie importuj ich w `LunarLearn/`.
+5. Małe kształty, stały seed, CPU i float64 domyślnie (fixtures w `tests/conftest.py`). Mixed precision
+   testujemy tylko w testach `amp`.
+6. Markery pytest: `slow` (> ~2 s, trening/zbieżność), `gpu` (wymaga CuPy), `network` (pobiera dane).
+   Domyślny `pytest` ma działać w < 2 min.
+7. Struktura `tests/` odzwierciedla pakiet: `LunarLearn/nn/layers/dense.py` → `tests/nn/layers/test_dense.py`.
+   Dla dużych rodzin (110 operacji, optymalizatory, schedulery) używaj testów tabelarycznych
+   (`pytest.mark.parametrize` po rejestrze specyfikacji).
+8. Test, który nie przechodzi z powodu znanego, jeszcze nienaprawionego problemu, oznacz
+   `@pytest.mark.xfail(strict=True, reason="K-0xx")` **tylko w zadaniu typu T** i dopisz problem do STATUS.md.
+   `strict=True` sprawia, że po naprawie test „zaświeci się” i trzeba będzie usunąć xfail.
+   **Jedyna dozwolona zmiana testów w zadaniu typu N:** usunięcie markera `xfail` z problemem `K-xxx`,
+   który właśnie naprawiłeś.
+
+## 6. Zasady pisania kodu
+
+- **Zakres zadania.** Zmieniaj tylko to, czego dotyczy zadanie. Błędy znalezione poza zakresem **zapisz**
+  w STATUS.md (sekcja „Znane problemy”, nowy `K-xxx` z `plik:linia`), nie naprawiaj ich „przy okazji”.
+- **Moduły zamrożone** (lista w STATUS.md) — nie modyfikuj, chyba że zadanie mówi inaczej.
+- **Nie usuwaj kodu**, chyba że zadanie lub decyzja w STATUS.md na to pozwala.
+- **Backend CPU/GPU.** Nie dodawaj nowych wystąpień `xp = backend.xp`, `DTYPE = backend.DTYPE`,
+  `C_DTYPE = ...`, `MIXED_PRECISION = ...` na poziomie modułu — kopiują wartość w chwili importu, przez co
+  `use_gpu()` / `set_dtype()` wywołane później nie działają (K-004). Po zadaniu F1.8 obowiązuje wzorzec
+  opisany w STATUS.md (sekcja „Konwencje”).
+- **Importy.** Absolutne (`from LunarLearn.nn.layers.dense import Dense`) lub względne z kropką.
+  Wewnątrz pakietu importuj z modułu definiującego, nie z `__init__.py` własnego pakietu (to źródło cykli).
+- **Zależności runtime:** tylko `numpy`, `pyyaml`; opcjonalnie `cupy`, `regex`, `matplotlib`, `graphviz`.
+  Nie dodawaj innych bez zgody właściciela.
+- **Publiczne API** (nazwy klas/funkcji/argumentów eksportowanych w `__init__.py`): zachowuj. Jeśli zmiana
+  jest konieczna — zapisz ją w STATUS.md w „Dzienniku decyzji” i zgłoś w raporcie.
+- **Docstringi** w stylu istniejącego kodu (NumPy-style): co robi, kształty wejścia/wyjścia, wzór
+  matematyczny dla operacji i strat. Komentarze wyjaśniają *dlaczego*, nie *co*.
+- Ignoruj plik `LunarLearn/tekst.txt` (śmieci właściciela) — nie czytaj, nie edytuj, nie usuwaj.
+
+## 7. Koniec zadania — obowiązkowy raport
+
+Zanim skończysz:
+1. Uruchom szybkie testy (`pytest`) i `ruff check`. Podaj wynik (liczby passed/failed/xfailed).
+2. Zaktualizuj `docs/STATUS.md`: poziomy modułów, zamknięte/nowe `K-xxx`, dziennik decyzji.
+3. Zacommituj (sekcja 3).
+4. W odpowiedzi do właściciela napisz krótko:
+   - co zrobiłeś i co zostało niezrobione,
+   - wynik testów,
+   - nowe problemy znalezione po drodze,
+   - **sugestie zmian w planie** (np. „zadanie F3.2 jest za duże — podzielić na…”, „wzorzec błędu X
+     powtarza się w 20 plikach — warto zrobić jedno zadanie mechaniczne”). Właściciel wprowadzi je do PLAN.md.
+
+Jeśli utkniesz (ten sam test nie przechodzi po 2–3 podejściach, albo naprawa wymaga zmiany architektury):
+**przerwij i zgłoś**, zamiast obchodzić problem.
