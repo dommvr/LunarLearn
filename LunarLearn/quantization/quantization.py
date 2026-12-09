@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from LunarLearn.core import Tensor
 from LunarLearn.quantization.utils import fake_quantize_4bit
 
+@contextmanager
 def quantization_autocast(bits: int = 4, block_size: int = 64, enabled: bool = True):
     """
     Context for QAT: Applies fake quant to activations/weights in forward.

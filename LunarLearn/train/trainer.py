@@ -1,12 +1,13 @@
 import LunarLearn.core.backend.backend as backend
-
-MIXED_PRECISION = backend.MIXED_PRECISION
-SCALING_FACTOR = backend.SCALING_FACTOR
+from LunarLearn.train.scheduler_manager import SchedulerManager 
+from LunarLearn.train.gradient_processor import GradientProcessor
+from LunarLearn.utils.loggers import History
+from LunarLearn.utils.bar import bar
+from LunarLearn.train.utils import accuracy
+from LunarLearn.amp import amp
 
 class Trainer:
     def __init__(self, model, optimizer, loss_fn):
-        from LunarLearn.train.scheduler_manager import SchedulerManager 
-        from LunarLearn.train.gradient_processor import GradientProcessor
         self.model = model
         self.optimizer = optimizer
         self.loss_fn = loss_fn
@@ -70,11 +71,6 @@ class Trainer:
         self.normalizer = norm
 
     def train(self, train_loader, val_loader=None, epochs=1, train_amp=True, eval_amp=True):
-        from LunarLearn.utils.loggers import History
-        from LunarLearn.utils.bar import bar
-        from LunarLearn.train.utils import accuracy
-        from LunarLearn.amp import amp
-        
         self.model.train()
         if not hasattr(self, "history") or self.history is None:
             self.history = History()
@@ -177,9 +173,6 @@ class Trainer:
         Returns:
             tuple: (mean_loss, mean_accuracy)
         """
-        from LunarLearn.train.utils import accuracy
-        from LunarLearn.amp import amp
-
         total_loss = 0.0
         total_correct = 0
         total_samples = 0
