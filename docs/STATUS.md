@@ -186,8 +186,8 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-029 | otwarte | repo | Brak `.gitignore`, `pyproject.toml`, testów; 130 śledzonych śmieci (`__pycache__`, `.DS_Store`). F0.1. |
 | K-030 | otwarte | `train/models/detection/faster_rcnn.py`, `vision/googlenet.py`, `vision/swin.py`, `data/synthetic/train_test_split_interactions.py` | Moduły nieeksportowane w `__init__.py`. Modele → eksportować (D-015), F1.1. `train_test_split_interactions.py` → F6. |
 | K-031 | otwarte | `core/backend/backend.py:150-155` vs `:231-243` | `_set_default_dtype` przyjmuje `float16` jako główny dtype z configu, a `set_dtype` go odrzuca — niespójność. |
-| K-032 | otwarte | `core/backend/backend.py:8` | Przykład w docstringu używa nieistniejącej ścieżki `lunarlearn.backend`. Moduł backendu jest w `lunarlearn.core.backend.backend`. |
-| K-033 | otwarte | `nn/layers/activation.py:16,21` | Docstring wskazuje `lunarlearn.activations.ACTIVATIONS`. Rejestr jest eksportowany z `lunarlearn.nn.activations`. |
+| K-032 | otwarte | `core/backend/backend.py:8` | Przykład w docstringu używa nieistniejącej ścieżki `lunarlearn.backend`. Moduł backendu jest w `lunarlearn.core.backend.backend`. Zadanie: F1.2. |
+| K-033 | otwarte | `nn/layers/activation.py:16,21` | Docstring wskazuje `lunarlearn.activations.ACTIVATIONS`. Rejestr jest eksportowany z `lunarlearn.nn.activations`. Zadanie: F2.3 (N). |
 
 Dodatkowo ruff zgłasza 27× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -216,3 +216,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 
 | ID | Data | Zgłosił (zadanie, agent) | Propozycja i uzasadnienie | Status |
 |---|---|---|---|---|
+| Z-001 | 2026-12-10 | F0.0, Codex | Naprawić błędne ścieżki w docstringach (K-032, K-033) przy pracach nad backendem i warstwami, a nie w osobnym zadaniu. | przyjęta → K-032 dołączone do F1.2 (tabela i prompt §6.6), K-033 do F2.3 (N) |

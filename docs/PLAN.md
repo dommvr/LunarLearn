@@ -202,7 +202,7 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 | ID | Typ | Zadanie | Kryterium ukończenia | Agent · effort | Prompt |
 |---|---|---|---|---|---|
 | F1.1 | N [PLAN] | Importy: K-001, K-002, K-016, K-017, K-018, K-019, K-028; `Stateful` do `core`; eksport nieeksportowanych modeli (D-015, K-030) | `test_imports` zielony dla wszystkich podpakietów | P: Claude Code · xhigh<br>E: Codex · high | §6.5 (P, E) |
-| F1.2 | T+N | Backend i config: K-005, K-006, K-007 (`mixed_precision` domyślnie `false`, D-013), K-012 (`enable_grad`), K-031 | testy backendu zielone | Codex · high | §6.6 |
+| F1.2 | T+N | Backend i config: K-005, K-006, K-007 (`mixed_precision` domyślnie `false`, D-013), K-012 (`enable_grad`), K-031, K-032 (docstring) | testy backendu zielone | Codex · high | §6.6 |
 | F1.3 | T | Semantyka autogradu (Tensor, Parameter, backward, akumulacja, aliasowanie, no_grad, hooki, głęboki graf) | testy napisane, porażki → K | Codex · xhigh | §6.7 |
 | F1.3N | N | Naprawa autogradu: K-003, K-008, K-009, K-010 + nowe | testy F1.3 zielone | **Claude Code** · xhigh *(inny model niż testy, §2)* | §5.2 |
 | F1.4 | T | Rejestr specyfikacji op-ów + testy tabelaryczne: **grupa A** — elementwise, porównania, logiczne | testy + K | Codex · xhigh *(projekt rejestru dla 110 op-ów)* | §6.8 |
@@ -232,7 +232,7 @@ Cel: **M1**. Minimalna ścieżka end-to-end, zanim zaczniemy szerokość.
 |---|---|---|---|---|---|
 | F2.1 | T (+N) | `nn/module.py`, `nn/container.py`, `nn/layers/base_layer.py`: `parameters()`, `named_parameters`, `train/eval`, leniwa inicjalizacja, `state_dict` round-trip, `Sequential` | właściwości | L2 | Codex · high / high |
 | F2.2 | T (+N) | `nn/activations/`, `nn/initializations/` | torch (aktywacje fwd+bwd), statystyki rozkładów vs wzory (He/Xavier/LeCun/Orthogonal) | L2 | Codex · high / high |
-| F2.3 | T (+N) | `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU`, `Identity` | `torch.nn.Linear` z przekopiowanymi wagami, fwd+bwd | L2 | Codex · high / high |
+| F2.3 | T (+N) | `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU`, `Identity`; w N także K-033 (docstring) | `torch.nn.Linear` z przekopiowanymi wagami, fwd+bwd | L2 | Codex · high / high |
 | F2.4 | T (+N) | straty: CrossEntropy (+ z logitów), MSE, BCE (+ z logitów) | `torch.nn.functional` | L2 | Codex · high / high |
 | F2.5 | T (+N) | `SGD` (momentum, nesterov, weight decay), `Adam`, `AdamW`, `BaseOptimizer` (`zero_grad`, clipping) | `torch.optim` — te same wagi i gradienty, 5 kroków | L2 | Codex · high / high |
 | F2.6 | T (+N) | `DataLoader` (batching, shuffle z seedem, `drop_last`), `load_mnist` | właściwości; `network` dla pobierania | L2 | Codex · medium / high |
@@ -679,7 +679,7 @@ dla naprawionych K. W ostatniej sesji: uzupełnij STATUS.md §5 (konwencja impor
 
 ```text
 Zadanie F1.2 (typ T+N: najpierw commit z testami, potem commit z naprawą). Przeczytaj docs/STATUS.md
-(K-005, K-006, K-007, K-012, K-031, D-013) i opis F1.2 w docs/PLAN.md.
+(K-005, K-006, K-007, K-012, K-031, K-032, D-013) i opis F1.2 w docs/PLAN.md.
 Zakres: lunarlearn/core/backend/ (backend.py, config.py), lunar_config.yaml, core/tensor/utils.py:156.
 Nie ruszaj jeszcze wzorca `xp = backend.xp` w innych plikach — to zadanie F1.8.
 
@@ -827,3 +827,4 @@ Pełny `pytest`, STATUS.md, raport wg AGENTS.md §7.
 | 2026-12-10 | Podział ról między agentami i effort (D-018): §2 „Który agent i jaki effort”, kolumna „Agent · effort” w tabelach F0–F2, linia „Agent · effort” nad każdym szablonem i gotowym promptem. Zadania [PLAN] dzielone na etapy P (Claude Code) i E (Codex) z planem w pliku `docs/plans/<ID>.md`: nowe szablony §5.7–5.8, `docs/plans/README.md`, AGENTS.md §8, CLAUDE.md; prompty F1.1 i F1.8 rozbite na P + E. F1.3N przeniesione do Claude Code (inny model niż testy rdzenia). | Planowanie w Claude Code, kodowanie w Codexie; plan musi przechodzić między agentami bez pamięci rozmowy. |
 | 2026-12-10 | Nowe zadanie F0.0 (przed F0.1): zmiana nazwy pakietu `LunarLearn` → `lunarlearn` (D-019), prompt §6.0. | Decyzja właściciela; zmiana najtańsza przed powstaniem `pyproject.toml` i testów. |
 | 2026-12-10 | Sugestie zmian planu jako `Z-xxx` w STATUS.md §8 (D-020): AGENTS.md §7, §0 pkt 6, cykl pracy w §2 (kontrola STATUS po zadaniu, „jedno zadanie = jeden czat”, bez wklejania raportów), szablon R rozpatruje otwarte Z. | Sugestie z raportów ginęły razem z zamkniętym czatem; R nie czyta raportów, tylko repo. |
+| 2026-12-10 | K-032 dołączone do F1.2, K-033 do F2.3 (Z-001). | Propozycja agenta z F0.0. |
