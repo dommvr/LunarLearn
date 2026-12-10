@@ -152,14 +152,19 @@ Wszystko, co trafia do kodu, jest **po angielsku**: docstringi, komentarze, komu
 
 Zanim skończysz:
 1. Uruchom szybkie testy (`pytest`) i `ruff check`. Podaj wynik (liczby passed/failed/xfailed).
-2. Zaktualizuj `docs/STATUS.md`: poziomy modułów, zamknięte/nowe `K-xxx`, dziennik decyzji.
+2. Zaktualizuj `docs/STATUS.md`: §1 (następne zadanie), poziomy modułów, zamknięte/nowe `K-xxx`,
+   dziennik decyzji, pytania do właściciela (§4.2, `Q-xxx`) oraz **sugestie zmian planu (§8, `Z-xxx`)**,
+   np. „zadanie F3.2 jest za duże — podzielić na…”, „wzorzec błędu X powtarza się w 20 plikach — warto zrobić
+   jedno zadanie mechaniczne”. Sugestię, która dotyczy następnego zadania, oznacz statusem `pilna`.
+   Nie zmieniaj sam `docs/PLAN.md` (wyjątek: zadanie R albo prompt, który wprost to zleca).
+   Zasada: następny agent nie zobaczy Twojego raportu — wszystko, co ma przetrwać, musi być w STATUS.md,
+   w opisie commita albo w `docs/plans/`.
 3. Zacommituj (sekcja 3).
 4. W odpowiedzi do właściciela napisz krótko:
    - co zrobiłeś i co zostało niezrobione,
    - wynik testów,
-   - nowe problemy znalezione po drodze,
-   - **sugestie zmian w planie** (np. „zadanie F3.2 jest za duże — podzielić na…”, „wzorzec błędu X
-     powtarza się w 20 plikach — warto zrobić jedno zadanie mechaniczne”). Właściciel wprowadzi je do PLAN.md.
+   - nowe problemy znalezione po drodze (numery `K-xxx`),
+   - sugestie zmian planu — numery `Z-xxx` z jednym zdaniem każda, **pilne na początku listy**.
 
 Jeśli utkniesz (ten sam test nie przechodzi po 2–3 podejściach, albo naprawa wymaga zmiany architektury):
 **przerwij i zgłoś**, zamiast obchodzić problem.

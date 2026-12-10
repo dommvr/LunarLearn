@@ -29,7 +29,9 @@ Zmień plan (prompt **R — punkt kontrolny**, §5.5), gdy:
 4. **Zadanie okazuje się za duże** — diff > ~800 linii (poza zmianami mechanicznymi) albo > ~15 plików,
    albo agent gubi wątek → podziel zadanie.
 5. **Podejmujesz nową decyzję** (zakres, API, zamrożenie) → wpis D-xxx w STATUS.md + aktualizacja planu.
-6. **Agent w raporcie proponuje zmianę planu** (AGENTS.md §7) — rozważ ją przed kolejnym zadaniem.
+6. **Agent zgłasza propozycję zmiany planu** — zapisuje ją w STATUS.md §8 jako `Z-xxx` (AGENTS.md §7).
+   Propozycje `pilne` (dotyczą następnego zadania) rozstrzygnij przed kolejnym zadaniem; pozostałe zbiera
+   i rozpatruje punkt kontrolny R.
 
 Każda zmiana planu = commit `plan: <co i dlaczego>` + wpis w „Historii zmian planu” (§7).
 
@@ -68,11 +70,24 @@ Push na GitHub (`origin`) — tylko gdy zechcesz; agent sam nie pushuje.
  │ 4. TY: przeglądasz                                                        │
  │    • typ T: czytasz testy — czy sprawdzają to, co trzeba? (tu się uczysz) │
  │    • typ N: czytasz diff i opis commita — czy rozumiesz naprawę?          │
+ │    • `git show --stat HEAD`: czy commit zawiera docs/STATUS.md; czy §1    │
+ │      wskazuje następne zadanie, nowe problemy mają K, sugestie mają Z     │
+ │    Poprawki tego samego zadania — w tym samym czacie.                     │
  │ 5. (opcjonalnie) przegląd krzyżowy drugim agentem — prompt C (§5.4)       │
- │ 6. Akceptujesz → następne zadanie.  Odrzucasz → git revert / poprawka     │
- │ 7. Raz na fazę: punkt kontrolny (prompt R) → aktualizacja planu           │
+ │ 6. Rozstrzygasz pilne Z (STATUS §8), decyzje zapisujesz jako D-xxx        │
+ │ 7. Akceptujesz → zamykasz czat → następne zadanie.                        │
+ │    Odrzucasz → git revert / poprawka                                      │
+ │ 8. Raz na fazę: punkt kontrolny (prompt R) → otwarte Z → zmiany planu     │
  └───────────────────────────────────────────────────────────────────────────┘
 ```
+
+**Jedno zadanie = jeden nowy czat.** Raportu agenta nie wklejasz do następnego promptu — następny agent
+czyta stan z repo: STATUS.md (stan, K, decyzje, Z), opisy commitów i `docs/plans/`. Jeśli czegoś z raportu
+brakuje w STATUS.md, poproś o dopisanie w tym samym czacie, zanim go zamkniesz. Decyzję podjętą po
+przeczytaniu raportu, która dotyczy kolejnego zadania, zapisz jako D-xxx w STATUS.md (sam albo
+poleceniem w tym czacie), a w następnym prompcie wystarczy jedno zdanie z odesłaniem do niej.
+Ten sam czat przez kilka zadań nie daje „pełnego kontekstu”: długa rozmowa jest automatycznie streszczana
+(gubi szczegóły), a świeży kontekst jest warunkiem rozdzielenia T/N, przeglądu C i etapu E.
 
 ### Typy zadań
 
@@ -389,8 +404,10 @@ Punkt kontrolny po {fazie Fx | zadaniu ID}. Typ R: nie edytuj kodu biblioteki an
    - otwarte K: które blokują następną fazę, jakie wzorce błędów się powtarzają (kandydaci na jedno
      zadanie mechaniczne);
    - które zadania okazały się za duże/za małe, co poszło źle w workflow;
-   - czy jakaś decyzja z STATUS.md wymaga rewizji; nowe pytania do mnie.
-3. Zaproponuj zmiany w docs/PLAN.md:
+   - czy jakaś decyzja z STATUS.md wymaga rewizji; nowe pytania do mnie;
+   - KAŻDĄ otwartą propozycję z STATUS.md §8 (`Z-xxx`, statusy `otwarta` i `pilna`): przyjąć, odrzucić
+     czy zmodyfikować — z uzasadnieniem.
+3. Zaproponuj zmiany w docs/PLAN.md (uwzględniając przyjęte `Z-xxx`):
    - rozpisz szczegółowo zadania następnej fazy (ID, typ, zakres plików, wyrocznia, kryterium ukończenia,
      agent i effort wg zasad z §2) i przygotuj dla nich gotowe prompty na bazie szablonów z §5 — każdy
      z linią „Agent · effort” nad promptem; zadania architektoniczne oznacz [PLAN] i daj im parę promptów P + E;
@@ -398,8 +415,9 @@ Punkt kontrolny po {fazie Fx | zadaniu ID}. Typ R: nie edytuj kodu biblioteki an
      xhigh; zadania xhigh, które były proste → high) i zaproponuj korektę zasad w §2;
    - popraw szkic dalszych faz; dodaj zadania wynikające z nowych K;
    - zaproponuj poprawki do AGENTS.md, jeśli agenci powtarzają ten sam błąd procesu.
-4. Pokaż mi propozycję (podsumowanie + pytania). Po mojej akceptacji wprowadź zmiany, dopisz wpis
-   w PLAN.md §7 „Historia zmian planu”, zaktualizuj STATUS.md §1 i zacommituj: "plan: checkpoint {Fx}".
+4. Pokaż mi propozycję (podsumowanie, tabela Z-xxx → rekomendacja, pytania). Po mojej akceptacji wprowadź
+   zmiany, dopisz wpis w PLAN.md §7 „Historia zmian planu”, zaktualizuj STATUS.md §1 i statusy w §8
+   (`przyjęta → <co zmieniono>` / `odrzucona — <powód>`) i zacommituj: "plan: checkpoint {Fx}".
 ```
 
 ### 5.6. D — diagnoza
@@ -808,3 +826,4 @@ Pełny `pytest`, STATUS.md, raport wg AGENTS.md §7.
 | 2026-12-09 | Odpowiedzi na Q-1…Q-4 (D-007 zmienione, D-013–D-015) wpięte w F1.1, F1.2, F1.8, F1.9, F3, F7; zasady stylu i angielskich komentarzy (D-016, D-017) dodane do AGENTS.md §6.1–6.2 i szablonów N/F. | Decyzje właściciela. |
 | 2026-12-10 | Podział ról między agentami i effort (D-018): §2 „Który agent i jaki effort”, kolumna „Agent · effort” w tabelach F0–F2, linia „Agent · effort” nad każdym szablonem i gotowym promptem. Zadania [PLAN] dzielone na etapy P (Claude Code) i E (Codex) z planem w pliku `docs/plans/<ID>.md`: nowe szablony §5.7–5.8, `docs/plans/README.md`, AGENTS.md §8, CLAUDE.md; prompty F1.1 i F1.8 rozbite na P + E. F1.3N przeniesione do Claude Code (inny model niż testy rdzenia). | Planowanie w Claude Code, kodowanie w Codexie; plan musi przechodzić między agentami bez pamięci rozmowy. |
 | 2026-12-10 | Nowe zadanie F0.0 (przed F0.1): zmiana nazwy pakietu `LunarLearn` → `lunarlearn` (D-019), prompt §6.0. | Decyzja właściciela; zmiana najtańsza przed powstaniem `pyproject.toml` i testów. |
+| 2026-12-10 | Sugestie zmian planu jako `Z-xxx` w STATUS.md §8 (D-020): AGENTS.md §7, §0 pkt 6, cykl pracy w §2 (kontrola STATUS po zadaniu, „jedno zadanie = jeden czat”, bez wklejania raportów), szablon R rozpatruje otwarte Z. | Sugestie z raportów ginęły razem z zamkniętym czatem; R nie czyta raportów, tylko repo. |
