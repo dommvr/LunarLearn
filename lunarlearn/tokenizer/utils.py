@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+import re
 from typing import Optional, Tuple, Literal
 
 Engine = Literal["re", "regex"]
@@ -48,7 +50,7 @@ def build_regex(
 
     Notes:
       - If unicode=True, pattern uses \p{L} and \p{N}, which requires the `regex` module.
-      - Order matters: contractions first, then letter/digit/punct, then whitespace/newlines.
+      - Order matters: contractions first, then letters, digits, punctuation, newlines and whitespace.
     """
 
     parts: list[str] = []
@@ -103,11 +105,8 @@ def build_regex(
 
     # --- whitespace ---
     if keep_whitespace:
-        # match whitespace chunks (includes newlines unless split_newlines True handled earlier)
-        parts.append(r"\s+")
-    else:
-        # if not keeping whitespace, DO NOTHING. findall() will skip it naturally.
-        pass
+        # A run of whitespace must stop before CR or LF when they are separate tokens.
+        parts.append(r"[^\S\r\n]+" if split_newlines else r"\s+")
 
     # If nothing was requested, default to "characters" style (caller can handle None too)
     if not parts:
@@ -122,6 +121,18 @@ def compile_pattern(pack: PatternPack):
         import regex as rx
         return rx.compile(pattern)
     if engine == "re":
-        import re
         return re.compile(pattern)
     raise ValueError(f"Unknown engine: {engine}")
+
+
+def _restore_pattern(pattern, engine):
+    if pattern is None:
+        return None
+    if engine is not None:
+        return compile_pattern((engine, pattern))
+
+    # Older models saved only the pattern. Some patterns use regex-only constructs.
+    try:
+        return re.compile(pattern)
+    except re.error:
+        return compile_pattern(("regex", pattern))

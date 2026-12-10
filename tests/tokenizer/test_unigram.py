@@ -80,7 +80,6 @@ def test_unseen_character_maps_to_one_unknown_token(trained_unigram):
     ]
 
 
-@pytest.mark.xfail(strict=True, reason="K-043")
 def test_known_suffix_keeps_its_segmentation_after_unknown_character(trained_unigram):
     # The snowman has no vocabulary piece. Both surrounding ▁ala pieces are known.
     ids = trained_unigram.encode("ala☃ ala")
@@ -92,7 +91,6 @@ def test_known_suffix_keeps_its_segmentation_after_unknown_character(trained_uni
     ]
 
 
-@pytest.mark.xfail(strict=True, reason="K-022")
 def test_default_normalization_collapses_whitespace():
     tokenizer = UnigramTokenizer()
     tokenizer.train(["ala kot"])
@@ -100,7 +98,6 @@ def test_default_normalization_collapses_whitespace():
     assert tokenizer.decode(tokenizer.encode("  ALA\t  kot  ")) == "ala kot"
 
 
-@pytest.mark.xfail(strict=True, reason="K-022")
 def test_training_corpus_can_be_a_string():
     tokenizer = UnigramTokenizer(regex_pattern=("re", r".+"))
     tokenizer.train("ala. kot!\nala?")
@@ -108,7 +105,6 @@ def test_training_corpus_can_be_a_string():
     assert tokenizer.decode(tokenizer.encode("ala kot")) == "ala kot"
 
 
-@pytest.mark.xfail(strict=True, reason="K-044")
 def test_regex_pretokenization_preserves_existing_spaces_and_punctuation():
     tokenizer = UnigramTokenizer(regex_pattern=get_regex("wordpunct"), lowercase=False)
     text = "ala, kot"
@@ -118,7 +114,6 @@ def test_regex_pretokenization_preserves_existing_spaces_and_punctuation():
     assert tokenizer.decode(tokenizer.encode(text)) == text
 
 
-@pytest.mark.xfail(strict=True, reason="K-022")
 def test_save_and_load_preserve_regex_and_segmentation(trained_unigram, tmp_path):
     path = tmp_path / "unigram.json"
     trained_unigram.save(path)

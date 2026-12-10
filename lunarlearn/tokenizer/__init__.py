@@ -1,6 +1,6 @@
 from .bpe import BPETokenizer
 from .unigram import UnigramTokenizer
-from .utlis import (
+from .utils import (
     get_regex,
     build_regex,
     compile_pattern

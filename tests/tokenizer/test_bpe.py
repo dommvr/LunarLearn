@@ -5,13 +5,7 @@ import pytest
 from lunarlearn.tokenizer import BPETokenizer, get_regex
 
 
-@pytest.mark.parametrize(
-    "mode",
-    [
-        pytest.param("naive", marks=pytest.mark.xfail(strict=True, reason="K-037")),
-        pytest.param("heap", marks=pytest.mark.xfail(strict=True, reason="K-038")),
-    ],
-)
+@pytest.mark.parametrize("mode", ["naive", "heap"])
 def test_training_merges_most_frequent_pairs_in_order(mode):
     tokenizer = BPETokenizer(type="characters", vocab_size=4, add_special_tokens=False)
     tokenizer.train("ababab", mode=mode)
@@ -26,7 +20,6 @@ def test_training_merges_most_frequent_pairs_in_order(mode):
     assert merges == [("a", "b", "ab"), ("ab", "ab", "abab")]
 
 
-@pytest.mark.xfail(strict=True, reason="K-039")
 def test_encode_applies_learned_merges():
     tokenizer = BPETokenizer(type="characters", vocab_size=3, add_special_tokens=False)
     tokenizer.train("ababab", mode="heap")
@@ -41,9 +34,7 @@ def test_encode_applies_learned_merges():
     [
         "",
         "Ala,  kot!\n",
-        pytest.param(
-            "\x00\x01\x02\x03", marks=pytest.mark.xfail(strict=True, reason="K-040")
-        ),
+        "\x00\x01\x02\x03",
     ],
 )
 def test_bytes_round_trip_preserves_input(text):
@@ -53,7 +44,6 @@ def test_bytes_round_trip_preserves_input(text):
     assert tokenizer.decode(tokenizer.encode(text)) == text
 
 
-@pytest.mark.xfail(strict=True, reason="K-040")
 def test_character_round_trip_preserves_input():
     tokenizer = BPETokenizer(
         type="characters", vocab_size=9, lowercase=False, freq_threshold=2
@@ -74,7 +64,6 @@ def test_byte_alphabet_covers_unseen_unicode():
     assert tokenizer.decode(ids) == "é"
 
 
-@pytest.mark.xfail(strict=True, reason="K-041")
 def test_character_mode_uses_unknown_token_for_unseen_character():
     tokenizer = BPETokenizer(type="characters", vocab_size=5)
     tokenizer.train("a")
@@ -99,7 +88,6 @@ def test_batch_special_tokens_wrap_each_sequence_and_decode_strips_them():
     assert tokenizer.decode_batch([[pad, bos, *plain, eos], [bos, eos]]) == ["A", ""]
 
 
-@pytest.mark.xfail(strict=True, reason="K-042")
 def test_special_tokens_can_be_disabled():
     tokenizer = BPETokenizer(vocab_size=256, add_special_tokens=False)
     tokenizer.train("a")
@@ -131,7 +119,6 @@ def test_regex_and_lowercase_normalize_the_input():
     assert tokenizer.decode(tokenizer.encode("ALA,  KOT!")) == "ala,  kot!"
 
 
-@pytest.mark.xfail(strict=True, reason="K-022")
 def test_save_and_load_preserve_pretokenization(tmp_path):
     tokenizer = BPETokenizer(vocab_size=260, regex_pattern=("re", r"[A-Za-z]+"))
     tokenizer.train("x")

@@ -1,8 +1,9 @@
 import math
 import heapq
 import json
+import re
 from collections import defaultdict
-from .utlis import compile_pattern
+from .utils import _restore_pattern, compile_pattern
 
 
 class UnigramTokenizer:
@@ -36,7 +37,7 @@ class UnigramTokenizer:
         # 2. Apply regex pattern if provided (token-level segmentation)
         if self.regex is not None:
             tokens = self.regex.findall(text)
-            text = " ".join(tokens)  # rebuild text with spaces preserved
+            text = "".join(tokens)
         else:
             # Default: keep spaces for visible marker encoding
             text = re.sub(r"\s+", " ", text.strip())
@@ -224,12 +225,13 @@ class UnigramTokenizer:
             prev_log_likelihood = total_log_likelihood
 
     def encode(self, sentence, add_bos=False, add_eos=False):
-        """Segment a sentence into most probable sequence of tokens using Viterbi."""
+        """Return the most probable token IDs, using Viterbi and optional BOS or EOS IDs."""
         sentence = self._normalize_text(sentence)
         N = len(sentence)
         best_logprob = [-float("inf")] * (N + 1)
         best_logprob[0] = 0.0
         best_seg = [-1] * (N + 1)
+        unknown_logprob = math.log(self.probs.get("<unk>", 1e-8))
 
         # DP forward pass
         for i in range(1, N + 1):
@@ -240,19 +242,17 @@ class UnigramTokenizer:
                     if logp > best_logprob[i]:
                         best_logprob[i] = logp
                         best_seg[i] = j
+            if best_seg[i] == -1:
+                # Consume one unknown character so known pieces after it remain reachable.
+                best_seg[i] = i - 1
+                best_logprob[i] = best_logprob[i - 1] + unknown_logprob
 
         # Backtrack for best segmentation
         tokens = []
         i = N
         while i > 0:
             j = best_seg[i]
-            if j == -1:
-                # unknown token fallback — use single char
-                j = i - 1
-                sub = sentence[j:i]
-            else:
-                sub = sentence[j:i]
-            tokens.append(sub)
+            tokens.append(sentence[j:i])
             i = j
         tokens.reverse()
 
@@ -280,11 +280,15 @@ class UnigramTokenizer:
         return [self.decode(ids, strip_specials=strip_specials) for ids in batch_ids]
     
     def save(self, path):
+        """Save the vocabulary, piece probabilities and encoding settings to JSON."""
         with open(path, "w", encoding="utf-8") as f:
             json.dump({
                 "vocab_size": self.vocab_size,
                 "max_len": self.max_len,
-                "regex_pattern": self.regex.pattern if self.regex else None,
+                "regex_pattern": self.regex.pattern if self.regex is not None else None,
+                "regex_engine": None if self.regex is None else (
+                    "re" if isinstance(self.regex, re.Pattern) else "regex"
+                ),
                 "lowercase": self.lowercase,
                 "add_special_tokens": self.add_special_tokens,
                 "id2sym": self.id2sym,
@@ -292,6 +296,7 @@ class UnigramTokenizer:
             }, f, ensure_ascii=False)
 
     def load(self, path):
+        """Restore the vocabulary, piece probabilities and encoding settings from JSON."""
         with open(path, "r", encoding="utf-8") as f:
             obj = json.load(f)
 
@@ -301,8 +306,8 @@ class UnigramTokenizer:
             self.lowercase = obj.get("lowercase", True)
             self.add_special_tokens = obj.get("add_special_tokens", True)
             pattern = obj.get("regex_pattern")
-            self.regex = re.compile(pattern) if pattern else None
+            self.regex = _restore_pattern(pattern, obj.get("regex_engine"))
 
             self.id2sym = obj["id2sym"]
             self.sym2id = {s: i for i, s in enumerate(self.id2sym)}
-            self.probs = {s: p for s, p in zip(self.id2sym, obj["probs"])}
+            self.probs = dict(zip(self.id2sym, obj["probs"], strict=False))

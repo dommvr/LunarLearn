@@ -86,7 +86,6 @@ def test_unicode_engine_matches_non_ascii_letters_and_numbers():
     assert pattern.findall("Łódź ١٢٣٤ 猫🙂") == ["Łódź", " ١٢٣", "٤", " 猫", "🙂"]
 
 
-@pytest.mark.xfail(strict=True, reason="K-045")
 def test_newlines_are_split_after_other_whitespace():
     pattern = compile_pattern(build_regex(unicode=False, split_newlines=True))
 
