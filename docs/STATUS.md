@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-10 — F0.3, testy tokenizerów i budowania wzorców regex.
+Ostatnia aktualizacja: 2026-12-10 — F0.3N, naprawy BPE, Unigram i budowania wzorców regex.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-10 — F0.3, testy tokenizerów i budowania wzorc
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F0 — infrastruktura** (w toku) |
-| Następne zadanie | F0.3N — naprawa tokenizera (K-022 i xfaile z F0.3) |
-| Testy | `pytest`: 45 passed, 0 failed, 73 xfailed, 1 deselected (93 s). `pytest -m gpu`: 1 passed w F0.2. |
+| Następne zadanie | F0.4 — punkt kontrolny F0 i doprecyzowanie F1 |
+| Testy | `pytest`: 59 passed, 0 failed, 59 xfailed, 1 deselected (96,80 s). `pytest -m gpu`: 1 passed w F0.2. |
 | Import biblioteki | Importują się pakiet główny i `lunarlearn.tokenizer`. 18 podpakietów zatrzymuje K-001, 40 zatrzymuje K-002. |
 
 ### Środowisko F0.1
@@ -50,6 +50,19 @@ Ostatnia aktualizacja: 2026-12-10 — F0.3, testy tokenizerów i budowania wzorc
 - Builder sprawdza wszystkie 512 kombinacji flag logicznych dla grupowania cyfr `None`, `1` i `3`. Oddzielny test sprawdza dopasowania liter i cyfr spoza ASCII przez moduł `regex`.
 - Pełne `pytest` zgłasza znane ostrzeżenie `SyntaxWarning` z K-036.
 - `ruff check tests` przechodzi. `ruff check lunarlearn tests` zgłasza 183 problemy w kodzie biblioteki, tyle samo co w F0.2.
+
+### Weryfikacja F0.3N
+
+| Grupa | Wynik | Naprawione problemy |
+|---|---|---|
+| BPE | 14 passed | K-022, K-037–K-042 |
+| Unigram | 11 passed | K-022, K-043, K-044 |
+| Builder regex | 18 passed | K-045 |
+
+- Przed zmianami `pytest tests/tokenizer --runxfail` odtworzył 14 porażek. Po naprawach wszystkie 43 przypadki przeszły z tą samą opcją. Usunięto 14 markerów przy zachowaniu asercji i danych testowych.
+- Dodatkowe próby objęły zapis i odczyt wzorców Unicode, starszy format JSON, kolizje identyfikatorów w modelu bajtowym BPE i ponowny trening BPE. W starszych plikach BPE kolidujące identyfikatory tokenów specjalnych są przydzielane ponownie, a identyfikatory danych i scaleń są zachowywane. Przy braku zapisanego silnika wzorzec jest sprawdzany najpierw przez `re`.
+- `ruff check lunarlearn/tokenizer tests/tokenizer` przechodzi. `ruff check lunarlearn tests` zgłasza 175 istniejących problemów poza tokenizerem (wcześniej 183 łącznie). `pytest` nadal zgłasza ostrzeżenie K-036.
+- Wejście do F0.4. Identyfikatory K w markerach `xfail(strict=True)` i ręcznie wyliczone wyniki pozwoliły odtworzyć usterki oraz zweryfikować naprawy na tych samych asercjach. Niejasne było, czy otwarta sugestia Z-003 rozszerza zakres zadania N o K-036, który nie ma markera (Z-004).
 
 ### Kamienie milowe
 
@@ -114,7 +127,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Augmentacje | `data/augmentation/` | Zostaje | L2 | — | |
 | Generatory syntetyczne | `data/synthetic/` | Zostaje | L2 | — | K-030 (`train_test_split_interactions.py`) |
 | Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | — | K-019 (cluster) |
-| Tokenizery | `tokenizer/` | Zostaje | L2 | L1 | Podstawowe kodowanie i dekodowanie oraz oba silniki regex sprawdzone. K-022, K-036–K-045. |
+| Tokenizery | `tokenizer/` | Zostaje | L2 | L2 | Scalenia BPE i prawdopodobieństwa Unigram potwierdzone obliczeniami ręcznymi. Sprawdzono segmentację, zapis i odczyt oraz oba silniki regex. Otwarte K-036, K-046. |
 | Logi, pasek postępu | `utils/` | Zostaje | L2 | — | K-020 |
 | Kwantyzacja | `quantization/` | **Zamrożony** | — | — | D-009, K-021 |
 
@@ -144,6 +157,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-018 | 2026-12-10 | **Podział pracy między agentami i przekazywanie planów.** Claude Code (Opus 5.5): planowanie zadań [PLAN] (etap P), punkty kontrolne R, diagnozy D, przeglądy C pracy Codexa. Codex (GPT 6.2 sol): zadania S, T, N, F i realizacja planów (etap E). Każde zadanie i gotowy prompt w PLAN.md ma podanego agenta i effort (medium / high / xhigh); domyślnie high, xhigh dla rdzenia, backendu/GPU, trudnych numerycznie backwardów, AMP, R i D; medium dla zadań mechanicznych. Plan zadania [PLAN] przechodzi między agentami jako plik `docs/plans/<ID>.md` (AGENTS.md §8, `docs/plans/README.md`). W rdzeniu autogradu testy (F1.3) i naprawę (F1.3N) robią różne modele. Szczegóły: PLAN.md §2. |
 | D-019 | 2026-12-10 | **Nazwa pakietu: `lunarlearn`** (małe litery, PEP 8) — katalog, importy (`import lunarlearn`, `from lunarlearn.nn import …`), ścieżki i odwołania do modułów w kodzie i dokumentacji. **Nazwa projektu w tekście zostaje „LunarLearn”** (jak „PyTorch” / `torch`): proza w docs/ i docstringach, prefiks komunikatów `[LunarLearn]`. Nazwa dystrybucji w `pyproject.toml`: `lunarlearn`. Repo na GitHubie i folder projektu na dysku — bez zmian. Wdrożono w F0.0. |
 | D-020 | 2026-12-10 | **Sugestie zmian planu zapisywane w repo.** Każdą sugestię zmiany planu z raportu agent dopisuje do STATUS.md §8 jako `Z-xxx` (z oznaczeniem „pilna”, gdy dotyczy następnego zadania). Agent nie zmienia sam PLAN.md; otwarte `Z` rozpatruje punkt kontrolny R lub właściciel. Raportu agenta nie wkleja się do kolejnego promptu — ciągłość zapewniają STATUS.md, commity i `docs/plans/`. Szczegóły: AGENTS.md §7, PLAN.md §2. |
+| D-021 | 2026-12-10 | W F0.3N, zgodnie ze zleceniem właściciela, zmieniono nazwę `tokenizer/utlis.py` na `tokenizer/utils.py`. Wyszukanie `utlis` w repozytorium wskazało trzy importy, wszystkie w `lunarlearn/tokenizer/`. Funkcje nadal są dostępne przez `lunarlearn.tokenizer`. |
 
 ### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (do weryfikacji w F1.9)
 
@@ -226,7 +240,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-019 | otwarte | `nn/gans/gan.py:3`, `ml/cluster/gaussian_mixture.py:3` | Moduł importuje z `__init__.py` własnego pakietu nazwy, które nie są jeszcze związane (kolejność w `__init__`). |
 | K-020 | otwarte | `amp/loss_scaler.py:21`, `utils/loggers/history.py:34` | `from lunarlearn.engine import serialize_value` — stara ścieżka. Rozwiązuje D-005 / F1.9. |
 | K-021 | zamrożone | `quantization/quantized_model.py:8`, `quantization/quantization.py:24` | `super.__init__()` zamiast `super().__init__()`; niezdefiniowane `model`; `Tensor._activation_hooks` jako globalny hook. |
-| K-022 | otwarte | `tokenizer/bpe.py:227`, `tokenizer/unigram.py:42,49,304` | Brak `import re`. Nazwa pliku `tokenizer/utlis.py` z literówką. |
+| K-022 | naprawione (`1a0ff40`) | `tokenizer/bpe.py`, `tokenizer/unigram.py`, `tokenizer/utils.py` | Dodano obsługę `re` podczas normalizacji i wczytywania modeli oraz zapis silnika wyrażenia. Poprawiono literówkę w nazwie modułu (D-021). |
 | K-023 | otwarte | `train/metrics/utils.py:327`, `:477` | Niezdefiniowane `ops`, `box_iou`. |
 | K-024 | otwarte | `nn/layers/base_layer.py:134`, `:250` | `get_submodule` zdefiniowane dwa razy — druga definicja nadpisuje pierwszą. |
 | K-025 | otwarte | 18 plików w `train/models/**` (np. `vision/alexnet.py:104`, `nlp/gpt2.py:35`) | `if pretrained: self.load_state_dict(None)` — wywali się. D-010. |
@@ -240,16 +254,17 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-033 | otwarte | `nn/layers/activation.py:16,21` | Docstring wskazuje `lunarlearn.activations.ACTIVATIONS`. Rejestr jest eksportowany z `lunarlearn.nn.activations`. Zadanie: F2.3 (N). |
 | K-034 | otwarte | `nn/layers/conv_nd.py:173,194`, `nn/layers/conv_transpose_nd.py:153,176` | Rozpakowanie `*` bezpośrednio w indeksie powoduje `SyntaxError` na deklarowanym Pythonie 3.10. Składnia jest dostępna od 3.11 (PEP 646), co potwierdza Ruff z `target-version = "py310"`. |
 | K-035 | otwarte | `nn/transformer/swin_transformer.py:12-13,23-24`, `train/models/vision/swin.py:12-13,24-25` | Domyślne `depths` i `num_heads` to listy zachowywane w atrybutach bez kopiowania. Zmiana listy w jednej instancji może zmienić konfigurację innych instancji utworzonych z wartościami domyślnymi. |
-| K-036 | otwarte | `tokenizer/utlis.py:50` | Docstring zawiera nieucieczone `\p{L}` i `\p{N}`. Kompilacja źródła przy imporcie na Pythonie 3.12 zgłasza `SyntaxWarning: invalid escape sequence '\p'`. |
-| K-037 | otwarte | `tokenizer/bpe.py:61` | Trening BPE w trybie `naive` na `ababab` kończy się `IndexError`. Warunek sprawdza granicę dla `i+1`, a porównuje `ids[i+2]` z drugim symbolem pary. |
-| K-038 | otwarte | `tokenizer/bpe.py:104,121-122` | Tryb `heap` wykonuje jedno z dwóch możliwych scaleń dla `ababab` i słownika o rozmiarze 4. Warunek pętli uwzględnia każde scalenie dwukrotnie, przez wzrost licznika `merges` i zmniejszenie budżetu przy zwiększaniu `next_id`. |
-| K-039 | otwarte | `tokenizer/bpe.py:167` | Kodowanie BPE pomija wyuczone scalenia. Pętla uruchamia się wyłącznie dla pustej sekwencji, w której żadna para nie występuje. |
-| K-040 | otwarte | `tokenizer/bpe.py:14,32-43,188-192` | Dekodowanie BPE usuwa bajty 0–3 i pierwsze cztery symbole alfabetu znakowego. Dane i tokeny specjalne współdzielą identyfikatory, które dekoder bezwarunkowo pomija. |
-| K-041 | otwarte | `tokenizer/bpe.py:49,164` | BPE w trybie znakowym zgłasza `KeyError` dla nieznanego znaku przy włączonych tokenach specjalnych. Wyszukiwanie w `sym2id` nie ma ścieżki zastępczej dla `<unk>`. |
-| K-042 | otwarte | `tokenizer/bpe.py:13-14,180-181` | BPE dodaje `<bos>` i `<eos>` na żądanie mimo `add_special_tokens=False`. Kodowanie pomija flagę z konstruktora. |
-| K-043 | otwarte | `tokenizer/unigram.py:230-254` | Nieznany znak blokuje segmentację znanych wieloznakowych tokenów w dalszej części wejścia, np. `▁ala` po `☃`. Obsługa nieznanego znaku działa dopiero podczas odtwarzania ścieżki, więc w przejściu Viterbiego pozostałe pozycje są nieosiągalne. |
-| K-044 | otwarte | `tokenizer/unigram.py:38-39` | Gdy wzorzec regex zachowuje wszystkie znaki, Unigram nadal zmienia `ala, kot` w `ala ,   kot`. Łączenie dopasowań przez `" ".join(tokens)` wstawia dodatkowe spacje. |
-| K-045 | otwarte | `tokenizer/utlis.py:102-107` | Przy `split_newlines=True` i `keep_whitespace=True` wcześniejsza spacja lub tabulator pozwalają gałęzi `\s+` pochłonąć znaki nowej linii, mimo że osobna gałąź rozpoznaje CRLF, LF i CR. |
+| K-036 | otwarte | `tokenizer/utils.py:52` | Docstring zawiera nieucieczone `\p{L}` i `\p{N}`. Kompilacja źródła przy imporcie na Pythonie 3.12 zgłasza `SyntaxWarning: invalid escape sequence '\p'`. |
+| K-037 | naprawione (`1a0ff40`) | `tokenizer/bpe.py`, `_merge_once` | Sprawdzano granicę dla `i+1`, a odczytywano `ids[i+2]`. Poprawiono indeks drugiego symbolu i użyto wspólnego scalania w obu trybach. |
+| K-038 | naprawione (`1a0ff40`) | `tokenizer/bpe.py`, `_train_heap` | Dwa liczniki uwzględniały każde scalenie, przez co pętla kończyła się za wcześnie. Rozmiar słownika śledzi teraz `next_id`. |
+| K-039 | naprawione (`1a0ff40`) | `tokenizer/bpe.py`, `encode` | Warunek pętli wykluczał sekwencje zawierające pary. Kodowanie stosuje scalenia w kolejności treningu do wyczerpania pasujących par. |
+| K-040 | naprawione (`1a0ff40`) | `tokenizer/bpe.py`, `_init_alphabet`, `decode`, `load` | Kolizje identyfikatorów usuwały bajty 0–3 i pierwsze symbole alfabetu. Identyfikatory specjalne nie pokrywają się z identyfikatorami danych także po wczytaniu starszego modelu. |
+| K-041 | naprawione (`1a0ff40`) | `tokenizer/bpe.py`, `_tokens_to_ids` | Nieznany znak zgłaszał `KeyError` przy włączonych tokenach specjalnych. W tym trybie otrzymuje teraz identyfikator `<unk>`. |
+| K-042 | naprawione (`1a0ff40`) | `tokenizer/bpe.py`, `encode`, `save`, `load` | Kodowanie pomijało flagę `add_special_tokens`. Flaga jest stosowana i zapisywana w pliku modelu. |
+| K-043 | naprawione (`1a0ff40`) | `tokenizer/unigram.py`, `encode` | Obsługa nieznanego znaku dopiero przy odtwarzaniu ścieżki blokowała dalszą segmentację. Przejście Viterbiego uwzględnia teraz nieznany znak podczas obliczania ścieżki. |
+| K-044 | naprawione (`1a0ff40`) | `tokenizer/unigram.py`, `_normalize_text` | Łączenie dopasowań regex wstawiało dodatkowe spacje. Dopasowania są łączone bez separatora. |
+| K-045 | naprawione (`1a0ff40`) | `tokenizer/utils.py`, `build_regex` | `\s+` mogło pochłonąć znaki nowej linii po spacji lub tabulatorze. Przy `split_newlines=True` gałąź białych znaków pomija CR i LF. |
+| K-046 | otwarte | `tokenizer/unigram.py:276` | `decode()` usuwa początkowe i końcowe białe znaki przez `.strip()`, także te zachowane przez pretokenizer. W dodatkowej próbie z `wordpunct` po treningu na `[" ala "]` cykl encode/decode zwraca `"ala"`. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -281,3 +296,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-001 | 2026-12-10 | F0.0, Codex | Naprawić błędne ścieżki w docstringach (K-032, K-033) przy pracach nad backendem i warstwami, a nie w osobnym zadaniu. | przyjęta → K-032 dołączone do F1.2 (tabela i prompt §6.6), K-033 do F2.3 (N) |
 | Z-002 | 2026-12-10 | F0.1, Codex | Uwzględnić K-034 w F1.1 i zweryfikować składnię pod Pythonem 3.10, ponieważ błąd blokuje import warstw na minimalnej deklarowanej wersji Pythona. | otwarta |
 | Z-003 | 2026-12-10 | F0.1, Codex | Włączyć korektę docstringa K-036 do napraw tokenizera w F0.3N. | otwarta |
+| Z-004 | 2026-12-10 | F0.3N, Codex | W F0.4 doprecyzować, kiedy propozycja z §8 rozszerza zakres zadania N. Zatwierdzone problemy bez markera `xfail` wpisywać wprost do promptu zadania. | pilna |
