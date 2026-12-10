@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-10 — zakończono F0.0, zmiana nazwy pakietu na `lunarlearn` (D-019).
+Ostatnia aktualizacja: 2026-12-10 — F0.1, konfiguracja repozytorium i środowiska.
 
 ---
 
@@ -14,9 +14,22 @@ Ostatnia aktualizacja: 2026-12-10 — zakończono F0.0, zmiana nazwy pakietu na 
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F0 — infrastruktura** (w toku) |
-| Następne zadanie | F0.1 |
-| Testy | brak (`tests/` nie istnieje) |
+| Następne zadanie | F0.2 |
+| Testy | Konfiguracja pytest gotowa. Szkielet `tests/` powstanie w F0.2. |
 | Import biblioteki | ✗ — importuje się tylko `lunarlearn.tokenizer` |
+
+### Środowisko F0.1
+
+- Conda `lunarlearn`, Python 3.12.16. Zainstalowano `lunarlearn` 0.1.0 przez `pip install -e ".[dev]"`
+  i PyTorch 2.15.0+cpu z indeksu CPU. Sprawdzono import tokenizera spoza repozytorium i obliczenie na CPU w PyTorchu.
+- Wheel zawiera `lunarlearn/lunar_config.yaml` i moduły z podpakietu `nn/transformer/utils/`.
+- `nvidia-smi` wykrył NVIDIA GeForce GTX 1060 6GB, sterownik 560.94 i obsługę CUDA 12.6.
+- CuPy 14.2.0 zainstalowano poleceniem `pip install "cupy-cuda12x[ctk]" "cuda-toolkit[nvjitlink]==12.6.2"`.
+  `cupy.cuda.runtime.getDeviceCount()` zwróciło `1`. Na koncie właściciela sprawdzono kompilację kernela
+  przez NVRTC 12.6 i mnożenie macierzy przez cuBLAS z domyślnym cache. CuPy zgłasza ostrzeżenie o braku `CUDA_PATH`.
+- `pip check` potwierdził spójność zainstalowanych zależności.
+- `pytest` zebrał 0 testów (kod wyjścia 5). Na tymczasowych testach sprawdzono domyślny filtr i każdą z trzech opcji `-m`.
+- `ruff check lunarlearn` (Ruff 0.17.6) zgłosił 183 problemy w istniejącym kodzie, w tym 4 błędy składni dla Pythona 3.10 (K-034).
 
 ### Kamienie milowe
 
@@ -58,19 +71,19 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |
 | Module, kontenery, Stateful | `nn/*.py` | Rdzeń | L4 | — | K-002 |
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | — | |
-| Warstwy | `nn/layers/` | Rdzeń | L4 | — | K-024; `conv2d.py`, `conv2d_transpose.py` → usunąć (D-006); `spectralnorm.py` → dokończyć jako wrapper (D-007) |
+| Warstwy | `nn/layers/` | Rdzeń | L4 | — | K-024, K-034; `conv2d.py`, `conv2d_transpose.py` → usunąć (D-006); `spectralnorm.py` → dokończyć jako wrapper (D-007) |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | — | YOLOLoss zależy od `train/models/detection/utils.py` |
 | Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | — | |
 | Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | — | K-016 |
 | Regularyzatory | `nn/regularizers/` | Zostaje | L2 | — | jacobian, hessian_trace (i inne wymagające pochodnych 2. rzędu — do ustalenia w F3) **zamrożone** (D-008, K-014) |
 | Reparametryzacje wag | `nn/normalization/` | Zostaje | L2 | — | K-015 |
 | ResBlocki, Inception, DeepSupervision | `nn/resblocks/`, `nn/inception/`, `nn/deepsupervision/` | Zostaje | L3 | — | K-017 |
-| Transformer, attention | `nn/transformer/` | Zostaje | L3 | — | K-013 (expand_dims, elu); brak `__init__.py` w `transformer/utils/` |
+| Transformer, attention | `nn/transformer/` | Zostaje | L3 | — | K-013 (expand_dims, elu), K-035; brak `__init__.py` w `transformer/utils/` |
 | GAN | `nn/gans/` | Zostaje | L3 | — | K-019 |
 | Trainer | `train/trainer.py` | Rdzeń | L3 | — | K-028 |
 | Callbacki, metryki, grad processor, scheduler manager, freeze manager | `train/callbacks/`, `metrics/`, `gradient_processor/`, `scheduler_manager/`, `freezemanager/`, `utils/` | Zostaje | L2 | — | K-018, K-023 |
 | Finetuning (LoRA, adaptery…) | `train/finetuning/` | Zostaje | L3 | — | |
-| Zoo: vision | `train/models/vision/` | Zostaje | L1 (ResNet: L3) | — | K-025, K-030 |
+| Zoo: vision | `train/models/vision/` | Zostaje | L1 (ResNet: L3) | — | K-025, K-030, K-035 |
 | Zoo: nlp | `train/models/nlp/` | Zostaje | L1 (GPT-2 mały: L3) | — | K-025 |
 | Zoo: segmentation | `train/models/segmentation/` | Zostaje | L1 (U-Net: L3) | — | K-025 |
 | Zoo: detection | `train/models/detection/` | Zostaje | L1 | — | K-030 (FasterRCNN nieeksportowany → eksportować, D-015) |
@@ -81,7 +94,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Augmentacje | `data/augmentation/` | Zostaje | L2 | — | |
 | Generatory syntetyczne | `data/synthetic/` | Zostaje | L2 | — | K-030 (`train_test_split_interactions.py`) |
 | Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | — | K-019 (cluster) |
-| Tokenizery | `tokenizer/` | Zostaje | L2 | L0 | K-022 |
+| Tokenizery | `tokenizer/` | Zostaje | L2 | L0 | K-022, K-036 |
 | Logi, pasek postępu | `utils/` | Zostaje | L2 | — | K-020 |
 | Kwantyzacja | `quantization/` | **Zamrożony** | — | — | D-009, K-021 |
 
@@ -183,13 +196,16 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-026 | otwarte | `train/models/hybrid/train_clip.py:45,55`, `train/scripts/train_dino.py` | Niezdefiniowane nazwy (`optimizer`; `ops`, `DINO`, `VisionTransformer`, `AdamW`, `multi_crop_loader`). Naprawa po przeniesieniu do `examples/` (F7). |
 | K-027 | otwarte | `core/backend/context.py:97,103` | `backend.CUPY_AVAILABLE` (w backendzie jest `_CUPY_AVAILABLE`); moduł nieużywany. Naprawić i eksportować (D-014), F1.8. |
 | K-028 | do weryfikacji | `train/trainer.py:1-7` | W snapshocie `d381ff3` importy przeniesiono z funkcji na górę modułu — wcześniej były lokalne, być może celowo (unikanie cykli). Sprawdzić w F1.1. |
-| K-029 | otwarte | repo | Brak `.gitignore`, `pyproject.toml`, testów; 130 śledzonych śmieci (`__pycache__`, `.DS_Store`). F0.1. |
+| K-029 | naprawione (F0.1) | repo | Dodano `.gitignore` i `pyproject.toml`. Usunięto z indeksu 127 plików `.pyc` i trzy `.DS_Store`. Testy są osobnym zadaniem (F0.2). |
 | K-030 | otwarte | `train/models/detection/faster_rcnn.py`, `vision/googlenet.py`, `vision/swin.py`, `data/synthetic/train_test_split_interactions.py` | Moduły nieeksportowane w `__init__.py`. Modele → eksportować (D-015), F1.1. `train_test_split_interactions.py` → F6. |
 | K-031 | otwarte | `core/backend/backend.py:150-155` vs `:231-243` | `_set_default_dtype` przyjmuje `float16` jako główny dtype z configu, a `set_dtype` go odrzuca — niespójność. |
 | K-032 | otwarte | `core/backend/backend.py:8` | Przykład w docstringu używa nieistniejącej ścieżki `lunarlearn.backend`. Moduł backendu jest w `lunarlearn.core.backend.backend`. Zadanie: F1.2. |
 | K-033 | otwarte | `nn/layers/activation.py:16,21` | Docstring wskazuje `lunarlearn.activations.ACTIVATIONS`. Rejestr jest eksportowany z `lunarlearn.nn.activations`. Zadanie: F2.3 (N). |
+| K-034 | otwarte | `nn/layers/conv_nd.py:173,194`, `nn/layers/conv_transpose_nd.py:153,176` | Rozpakowanie `*` bezpośrednio w indeksie powoduje `SyntaxError` na deklarowanym Pythonie 3.10. Składnia jest dostępna od 3.11 (PEP 646), co potwierdza Ruff z `target-version = "py310"`. |
+| K-035 | otwarte | `nn/transformer/swin_transformer.py:12-13,23-24`, `train/models/vision/swin.py:12-13,24-25` | Domyślne `depths` i `num_heads` to listy zachowywane w atrybutach bez kopiowania. Zmiana listy w jednej instancji może zmienić konfigurację innych instancji utworzonych z wartościami domyślnymi. |
+| K-036 | otwarte | `tokenizer/utlis.py:50` | Docstring zawiera nieucieczone `\p{L}` i `\p{N}`. Kompilacja źródła przy imporcie na Pythonie 3.12 zgłasza `SyntaxWarning: invalid escape sequence '\p'`. |
 
-Dodatkowo ruff zgłasza 27× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
+Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
 ---
 
@@ -217,3 +233,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | ID | Data | Zgłosił (zadanie, agent) | Propozycja i uzasadnienie | Status |
 |---|---|---|---|---|
 | Z-001 | 2026-12-10 | F0.0, Codex | Naprawić błędne ścieżki w docstringach (K-032, K-033) przy pracach nad backendem i warstwami, a nie w osobnym zadaniu. | przyjęta → K-032 dołączone do F1.2 (tabela i prompt §6.6), K-033 do F2.3 (N) |
+| Z-002 | 2026-12-10 | F0.1, Codex | Uwzględnić K-034 w F1.1 i zweryfikować składnię pod Pythonem 3.10, ponieważ błąd blokuje import warstw na minimalnej deklarowanej wersji Pythona. | otwarta |
+| Z-003 | 2026-12-10 | F0.1, Codex | Włączyć korektę docstringa K-036 do napraw tokenizera w F0.3N. | otwarta |

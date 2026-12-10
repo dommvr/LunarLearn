@@ -47,10 +47,13 @@ Nie zakładaj, że coś działa, dopóki test tego nie pokaże.
 
 ## 4. Środowisko i komendy
 
-System: Windows 10, Python w condzie. Środowisko projektu (tworzone w zadaniu F0.1): **`lunarlearn`**.
+System: Windows 10, środowisko conda **`lunarlearn`** z Pythonem 3.12. Przy pierwszej instalacji
+zainstaluj PyTorch z indeksu CPU przed instalacją `.[dev]`.
 
 ```bash
+conda create -n lunarlearn python=3.12 -y
 conda activate lunarlearn
+python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -e ".[dev]"                                   # instalacja w trybie edytowalnym
 pytest                                                     # szybkie testy (domyślnie bez slow/gpu/network)
 pytest -m gpu                                              # testy GPU (wymagają CuPy + karty NVIDIA)
@@ -59,7 +62,9 @@ pytest tests/core/test_ops.py -k matmul -x                 # wąsko, podczas pra
 ruff check lunarlearn tests                                # lint
 ```
 
-Dopóki F0 nie jest skończone, tych komend może jeszcze nie być — sprawdź STATUS.md.
+Szkielet testów powstaje w F0.2. W środowisku z bibliotekami CUDA 12 pakiet CuPy można doinstalować
+poleceniem `pip install -e ".[gpu]"`. Polecenie użyte na stanowisku oraz wynik weryfikacji GPU są w
+`docs/STATUS.md`.
 
 ## 5. Zasady testowania (najważniejsza sekcja)
 

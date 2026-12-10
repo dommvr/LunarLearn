@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+.DS_Store
+/.claude/settings.local.json
+
+# The dataset cache defaults to ~/.cache/myml/datasets.
+# Ignore the same path when MYML_DATA points to a cache in the repository.
+/.cache/myml/datasets/
