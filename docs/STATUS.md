@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-10 — F0.2, szkielet testów i helpery referencyjne.
+Ostatnia aktualizacja: 2026-12-10 — F0.3, testy tokenizerów i budowania wzorców regex.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-10 — F0.2, szkielet testów i helpery referency
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F0 — infrastruktura** (w toku) |
-| Następne zadanie | F0.3 — testy tokenizera |
-| Testy | `pytest`: 16 passed, 0 failed, 59 xfailed, 1 deselected (113 s). `pytest -m gpu`: 1 passed. |
+| Następne zadanie | F0.3N — naprawa tokenizera (K-022 i xfaile z F0.3) |
+| Testy | `pytest`: 45 passed, 0 failed, 73 xfailed, 1 deselected (93 s). `pytest -m gpu`: 1 passed w F0.2. |
 | Import biblioteki | Importują się pakiet główny i `lunarlearn.tokenizer`. 18 podpakietów zatrzymuje K-001, 40 zatrzymuje K-002. |
 
 ### Środowisko F0.1
@@ -37,6 +37,19 @@ Ostatnia aktualizacja: 2026-12-10 — F0.2, szkielet testów i helpery referency
 - `ruff check tests` przechodzi. `ruff check lunarlearn tests` zgłasza 183 problemy w kodzie biblioteki.
 - `pytest -m gpu` sprawdza przeniesienie wag z CuPy na CPU. Przy symulowanym braku CuPy marker `gpu` daje `skip`.
 - `check_grad` zweryfikowano na tensorze testowym z tablicami NumPy i znaną pochodną. Uruchomienie na tensorach LunarLearn blokują K-001 i K-002.
+
+### Weryfikacja F0.3
+
+| Grupa | Wynik | Problemy potwierdzone testami |
+|---|---|---|
+| BPE | 6 passed, 8 xfailed | K-022, K-037–K-042 |
+| Unigram | 6 passed, 5 xfailed | K-022, K-043, K-044 |
+| Builder regex | 17 passed, 1 xfailed | K-045 |
+
+- Pierwszy przebieg bez markerów dał 29 zaliczeń i 14 porażek. Cztery porażki K-022 zniknęły po udostępnieniu `re` w oddzielnym procesie diagnostycznym. Wszystkie potwierdzone porażki mają marker `xfail(strict=True)`.
+- Builder sprawdza wszystkie 512 kombinacji flag logicznych dla grupowania cyfr `None`, `1` i `3`. Oddzielny test sprawdza dopasowania liter i cyfr spoza ASCII przez moduł `regex`.
+- Pełne `pytest` zgłasza znane ostrzeżenie `SyntaxWarning` z K-036.
+- `ruff check tests` przechodzi. `ruff check lunarlearn tests` zgłasza 183 problemy w kodzie biblioteki, tyle samo co w F0.2.
 
 ### Kamienie milowe
 
@@ -101,7 +114,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Augmentacje | `data/augmentation/` | Zostaje | L2 | — | |
 | Generatory syntetyczne | `data/synthetic/` | Zostaje | L2 | — | K-030 (`train_test_split_interactions.py`) |
 | Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | — | K-019 (cluster) |
-| Tokenizery | `tokenizer/` | Zostaje | L2 | L0 | K-022, K-036 |
+| Tokenizery | `tokenizer/` | Zostaje | L2 | L1 | Podstawowe kodowanie i dekodowanie oraz oba silniki regex sprawdzone. K-022, K-036–K-045. |
 | Logi, pasek postępu | `utils/` | Zostaje | L2 | — | K-020 |
 | Kwantyzacja | `quantization/` | **Zamrożony** | — | — | D-009, K-021 |
 
@@ -228,6 +241,15 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-034 | otwarte | `nn/layers/conv_nd.py:173,194`, `nn/layers/conv_transpose_nd.py:153,176` | Rozpakowanie `*` bezpośrednio w indeksie powoduje `SyntaxError` na deklarowanym Pythonie 3.10. Składnia jest dostępna od 3.11 (PEP 646), co potwierdza Ruff z `target-version = "py310"`. |
 | K-035 | otwarte | `nn/transformer/swin_transformer.py:12-13,23-24`, `train/models/vision/swin.py:12-13,24-25` | Domyślne `depths` i `num_heads` to listy zachowywane w atrybutach bez kopiowania. Zmiana listy w jednej instancji może zmienić konfigurację innych instancji utworzonych z wartościami domyślnymi. |
 | K-036 | otwarte | `tokenizer/utlis.py:50` | Docstring zawiera nieucieczone `\p{L}` i `\p{N}`. Kompilacja źródła przy imporcie na Pythonie 3.12 zgłasza `SyntaxWarning: invalid escape sequence '\p'`. |
+| K-037 | otwarte | `tokenizer/bpe.py:61` | Trening BPE w trybie `naive` na `ababab` kończy się `IndexError`. Warunek sprawdza granicę dla `i+1`, a porównuje `ids[i+2]` z drugim symbolem pary. |
+| K-038 | otwarte | `tokenizer/bpe.py:104,121-122` | Tryb `heap` wykonuje jedno z dwóch możliwych scaleń dla `ababab` i słownika o rozmiarze 4. Warunek pętli uwzględnia każde scalenie dwukrotnie, przez wzrost licznika `merges` i zmniejszenie budżetu przy zwiększaniu `next_id`. |
+| K-039 | otwarte | `tokenizer/bpe.py:167` | Kodowanie BPE pomija wyuczone scalenia. Pętla uruchamia się wyłącznie dla pustej sekwencji, w której żadna para nie występuje. |
+| K-040 | otwarte | `tokenizer/bpe.py:14,32-43,188-192` | Dekodowanie BPE usuwa bajty 0–3 i pierwsze cztery symbole alfabetu znakowego. Dane i tokeny specjalne współdzielą identyfikatory, które dekoder bezwarunkowo pomija. |
+| K-041 | otwarte | `tokenizer/bpe.py:49,164` | BPE w trybie znakowym zgłasza `KeyError` dla nieznanego znaku przy włączonych tokenach specjalnych. Wyszukiwanie w `sym2id` nie ma ścieżki zastępczej dla `<unk>`. |
+| K-042 | otwarte | `tokenizer/bpe.py:13-14,180-181` | BPE dodaje `<bos>` i `<eos>` na żądanie mimo `add_special_tokens=False`. Kodowanie pomija flagę z konstruktora. |
+| K-043 | otwarte | `tokenizer/unigram.py:230-254` | Nieznany znak blokuje segmentację znanych wieloznakowych tokenów w dalszej części wejścia, np. `▁ala` po `☃`. Obsługa nieznanego znaku działa dopiero podczas odtwarzania ścieżki, więc w przejściu Viterbiego pozostałe pozycje są nieosiągalne. |
+| K-044 | otwarte | `tokenizer/unigram.py:38-39` | Gdy wzorzec regex zachowuje wszystkie znaki, Unigram nadal zmienia `ala, kot` w `ala ,   kot`. Łączenie dopasowań przez `" ".join(tokens)` wstawia dodatkowe spacje. |
+| K-045 | otwarte | `tokenizer/utlis.py:102-107` | Przy `split_newlines=True` i `keep_whitespace=True` wcześniejsza spacja lub tabulator pozwalają gałęzi `\s+` pochłonąć znaki nowej linii, mimo że osobna gałąź rozpoznaje CRLF, LF i CR. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
