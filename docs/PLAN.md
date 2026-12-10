@@ -171,6 +171,7 @@ Cel: da się zainstalować pakiet i uruchomić `pytest`; workflow przećwiczony 
 
 | ID | Typ | Zadanie | Kryterium ukończenia | Agent · effort | Prompt |
 |---|---|---|---|---|---|
+| F0.0 | S | Zmiana nazwy pakietu `LunarLearn` → `lunarlearn` (D-019): katalog, importy, ścieżki w dokumentacji; nazwa projektu w tekście zostaje „LunarLearn” | `git grep` nie znajduje `LunarLearn.` ani `LunarLearn/` w kodzie i ścieżkach; `import lunarlearn.tokenizer` działa | Codex · medium | §6.0 |
 | F0.1 | S | `.gitignore`, usunięcie śmieci z gita, `pyproject.toml`, środowisko conda `lunarlearn` | `pip install -e ".[dev]"` działa; `git ls-files` bez `__pycache__`/`.DS_Store` | Codex · medium | §6.1 |
 | F0.2 | S | Szkielet testów: `conftest.py`, helpery (`check_grad`, `assert_close_torch`), markery, test importów, test-strażnik K-004 | `pytest` działa; helpery same przetestowane; testy importu = xfail z K-001/K-002 | Codex · high *(helpery to wyrocznia całego projektu)* | §6.2 |
 | F0.3 | T | Pilotaż: testy `tokenizer/` | testy BPE, Unigram, budowania wzorca regex | Codex · high | §6.3 |
@@ -477,6 +478,53 @@ Na końcu sesji: pełny szybki `pytest`, `ruff check`, STATUS.md. Jeśli to osta
 Nad każdym promptem: **Agent · effort** — gdzie go uruchomić i z jakim effortem (tej linii nie wklejasz).
 Zadania [PLAN] mają dwa prompty: **P** (Claude Code, plan mode) i **E** (Codex, po jednej sesji planu).
 
+### 6.0. F0.0 — zmiana nazwy pakietu na `lunarlearn`
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F0.0 (typ S — mechaniczne). Przeczytaj docs/STATUS.md (D-019) i opis F0.0 w docs/PLAN.md.
+Cel: pakiet importuje się jako `lunarlearn` (małe litery, PEP 8). Nazwa projektu w zwykłym tekście
+zostaje „LunarLearn” — jak „PyTorch” / `torch`. Nie naprawiaj żadnej logiki, nie zmieniaj niczego poza nazwą.
+
+Reguła: małe litery wszędzie, gdzie nazwa jest kodem albo ścieżką — katalog, `import`/`from`, ścieżki
+(`lunarlearn/nn/...`), nazwy modułów w backtickach i w przykładach kodu (`lunarlearn.core.use_gpu`).
+„LunarLearn” zostaje w prozie: nagłówki i opisy w docs/, zdania w docstringach („Core tensor object for
+LunarLearn.”), prefiks komunikatów `[LunarLearn]`, opis argparse.
+
+1. Sprawdź, że drzewo robocze jest czyste. Zmień nazwę katalogu dwuetapowo — Windows i git z
+   core.ignorecase=true nie zauważą samej zmiany wielkości liter:
+     git mv LunarLearn lunarlearn_tmp
+     git mv lunarlearn_tmp lunarlearn
+   Sprawdź `git status`: pliki mają być widoczne jako przeniesione (renamed), a katalog na dysku
+   ma nazwę `lunarlearn`. Plik tekst.txt przenosi się razem z katalogiem — to jedyna dozwolona operacja
+   na nim (nie czytaj go, nie edytuj, nie usuwaj).
+2. Zamień importy w lunarlearn/ (pomijając tekst.txt i pliki .pyc): `from LunarLearn` → `from lunarlearn`,
+   `import LunarLearn` → `import lunarlearn` (ok. 1070 linii w ~320 plikach). Zachowaj kodowanie i końce
+   linii plików — diff ma zawierać tylko zmienione linie.
+3. Pozostałe wystąpienia w lunarlearn/ (ok. 9: docstringi w core/backend/backend.py, core/tensor/tensor.py,
+   core/engine/engine.py, nn/layers/activation.py, train/callbacks/gradient_check.py; komunikaty
+   w core/backend/config.py) — rozstrzygnij wg reguły wyżej. Odwołania do modułów
+   (np. `LunarLearn.activations.ACTIVATIONS`) → małe litery, nie poprawiaj przy tym ich treści
+   (np. błędnej ścieżki `LunarLearn.backend` w backend.py:8 — zapisz ją jako K w STATUS.md).
+4. Dokumentacja: AGENTS.md, CLAUDE.md, docs/STATUS.md, docs/PLAN.md, docs/plans/README.md — ścieżki,
+   importy i komendy (np. `ruff check lunarlearn tests`, `lunarlearn/tekst.txt`) wg tej samej reguły.
+   docs/arch/00-inventory.md to wygenerowany snapshot — nie przepisuj go; dopisz pod tytułem notkę:
+   „Od zadania F0.0 pakiet nazywa się `lunarlearn`; ścieżki `LunarLearn/…` w tym dokumencie czytaj
+   jako `lunarlearn/…`”. TODO.txt zostaw bez zmian.
+5. Weryfikacja:
+   - `git grep -nE "(from|import) LunarLearn|LunarLearn[./]" -- . ":!lunarlearn/tekst.txt" ":!docs/arch/00-inventory.md"`
+     zwraca tylko pliki .pyc (zostaną usunięte z gita w F0.1) — każde inne trafienie wyjaśnij lub popraw;
+   - `python -c "import lunarlearn.tokenizer"` działa (przed zmianą importował się tylko tokenizer —
+     pozostałe podpakiety nadal mają się nie importować z dotychczasowych powodów K-001/K-002,
+     ale komunikat błędu nie może dotyczyć nazwy `LunarLearn`);
+   - `python -c "import LunarLearn"` → ModuleNotFoundError (stara nazwa zniknęła).
+6. STATUS.md: §1 → następne zadanie F0.1; ewentualne nowe K. Jeden commit z samą zmianą nazwy
+   „F0.0: rename package LunarLearn -> lunarlearn” (w opisie: dlaczego PEP 8, reguła proza vs kod,
+   że stare zapisane pliki serializacji z `LunarLearn.` w `module` nie wczytają się — dziś żadnych nie ma).
+   Raport wg AGENTS.md §7.
+```
+
 ### 6.1. F0.1 — infrastruktura repo
 
 **Agent · effort:** Codex · medium
@@ -759,3 +807,4 @@ Pełny `pytest`, STATUS.md, raport wg AGENTS.md §7.
 | 2026-12-09 | Utworzenie planu (F0–F9, prompty dla F0–F1). | Start przeróbki po analizie repo. |
 | 2026-12-09 | Odpowiedzi na Q-1…Q-4 (D-007 zmienione, D-013–D-015) wpięte w F1.1, F1.2, F1.8, F1.9, F3, F7; zasady stylu i angielskich komentarzy (D-016, D-017) dodane do AGENTS.md §6.1–6.2 i szablonów N/F. | Decyzje właściciela. |
 | 2026-12-10 | Podział ról między agentami i effort (D-018): §2 „Który agent i jaki effort”, kolumna „Agent · effort” w tabelach F0–F2, linia „Agent · effort” nad każdym szablonem i gotowym promptem. Zadania [PLAN] dzielone na etapy P (Claude Code) i E (Codex) z planem w pliku `docs/plans/<ID>.md`: nowe szablony §5.7–5.8, `docs/plans/README.md`, AGENTS.md §8, CLAUDE.md; prompty F1.1 i F1.8 rozbite na P + E. F1.3N przeniesione do Claude Code (inny model niż testy rdzenia). | Planowanie w Claude Code, kodowanie w Codexie; plan musi przechodzić między agentami bez pamięci rozmowy. |
+| 2026-12-10 | Nowe zadanie F0.0 (przed F0.1): zmiana nazwy pakietu `LunarLearn` → `lunarlearn` (D-019), prompt §6.0. | Decyzja właściciela; zmiana najtańsza przed powstaniem `pyproject.toml` i testów. |
