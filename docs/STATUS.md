@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-10 — F0.1, konfiguracja repozytorium i środowiska.
+Ostatnia aktualizacja: 2026-12-10 — F0.2, szkielet testów i helpery referencyjne.
 
 ---
 
@@ -14,9 +14,9 @@ Ostatnia aktualizacja: 2026-12-10 — F0.1, konfiguracja repozytorium i środowi
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F0 — infrastruktura** (w toku) |
-| Następne zadanie | F0.2 |
-| Testy | Konfiguracja pytest gotowa. Szkielet `tests/` powstanie w F0.2. |
-| Import biblioteki | ✗ — importuje się tylko `lunarlearn.tokenizer` |
+| Następne zadanie | F0.3 — testy tokenizera |
+| Testy | `pytest`: 16 passed, 0 failed, 59 xfailed, 1 deselected (113 s). `pytest -m gpu`: 1 passed. |
+| Import biblioteki | Importują się pakiet główny i `lunarlearn.tokenizer`. 18 podpakietów zatrzymuje K-001, 40 zatrzymuje K-002. |
 
 ### Środowisko F0.1
 
@@ -30,6 +30,13 @@ Ostatnia aktualizacja: 2026-12-10 — F0.1, konfiguracja repozytorium i środowi
 - `pip check` potwierdził spójność zainstalowanych zależności.
 - `pytest` zebrał 0 testów (kod wyjścia 5). Na tymczasowych testach sprawdzono domyślny filtr i każdą z trzech opcji `-m`.
 - `ruff check lunarlearn` (Ruff 0.17.6) zgłosił 183 problemy w istniejącym kodzie, w tym 4 błędy składni dla Pythona 3.10 (K-034).
+
+### Weryfikacja F0.2
+
+- `pytest --collect-only` zbiera testy bez importowania LunarLearn. Strażnik AST wykrywa K-004.
+- `ruff check tests` przechodzi. `ruff check lunarlearn tests` zgłasza 183 problemy w kodzie biblioteki.
+- `pytest -m gpu` sprawdza przeniesienie wag z CuPy na CPU. Przy symulowanym braku CuPy marker `gpu` daje `skip`.
+- `check_grad` zweryfikowano na tensorze testowym z tablicami NumPy i znaną pochodną. Uruchomienie na tensorach LunarLearn blokują K-001 i K-002.
 
 ### Kamienie milowe
 
@@ -154,7 +161,24 @@ Rozstrzygnięte: Q-1 → D-007 · Q-2 → D-013 · Q-3 → D-014 · Q-4 → D-01
 
 Ustalane w zadaniach F0–F1; agent dopisuje tu wzorce, które obowiązują w całym kodzie.
 
-- *(F0.2)* helpery testowe: `tests/helpers/…` — opis API `check_grad`, `assert_close_torch`, tolerancje.
+- Helpery importujemy z `tests.helpers`. Tolerancje są wspólne: float64 `rtol=1e-6`, `atol=1e-8`,
+  float32 `rtol=1e-4`, `atol=1e-5`.
+  - `numeric_grad(f, *arrays, eps=1e-6)` liczy różnice centralne dla skalarnej funkcji `f`.
+    Zwraca krotkę gradientów NumPy float64 o kształtach wejść.
+  - `check_grad(fn, inputs, *, eps=1e-6, rtol=None, atol=None, seed=0)` leniwie importuje `Tensor`.
+    `fn(*inputs)` ma zwracać jeden tensor. Helper porównuje `backward(v)` dla ustalonego losowego
+    `v` z różnicami centralnymi skalara `sum(fn(*inputs) * v)` w float64. Komunikat podaje wejście,
+    maksymalne błędy bezwzględny i względny oraz ich indeksy. Funkcje sprawdzane numerycznie muszą być deterministyczne.
+  - `assert_close_torch(ours, theirs, rtol=None, atol=None)` porównuje kształty i wartości Tensorów
+    LunarLearn, NumPy, CuPy lub PyTorcha po sprowadzeniu na CPU. Używa tolerancji float32, gdy co
+    najmniej jedna strona jest float32, a w pozostałych przypadkach tolerancji float64.
+  - `to_torch(value, *, dtype=None, device="cpu", requires_grad=False)` zwraca niezależną kopię
+    w PyTorchu. `from_torch(tensor)` zwraca odłączoną kopię NumPy na CPU do przypisania wag lub
+    utworzenia tensora LunarLearn.
+- Fixture `lunar` zwraca `lunarlearn.core`, ustawia CPU, float64, włącza autograd, wyłącza
+  mixed precision i przywraca stan backendu oraz generatora NumPy po teście. Fixture autouse
+  ustawia seed dla `random`, NumPy i PyTorcha na CPU. Fixture `gpu` zwraca CuPy z ustawionym seedem.
+  Testy oznaczone `gpu` są pomijane, gdy CuPy lub urządzenie CUDA są niedostępne.
 - *(F1.1)* gdzie mieszka `Stateful` i jak importować bazowe klasy bez cykli.
 - *(F1.8)* jak kod biblioteki ma pobierać `xp` / `DTYPE` / flagi backendu (wzorzec zamiast `xp = backend.xp`).
 
