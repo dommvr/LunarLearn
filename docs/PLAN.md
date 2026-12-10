@@ -31,7 +31,9 @@ Zmień plan (prompt **R — punkt kontrolny**, §5.5), gdy:
 5. **Podejmujesz nową decyzję** (zakres, API, zamrożenie) → wpis D-xxx w STATUS.md + aktualizacja planu.
 6. **Agent zgłasza propozycję zmiany planu** — zapisuje ją w STATUS.md §8 jako `Z-xxx` (AGENTS.md §7).
    Propozycje `pilne` (dotyczą następnego zadania) rozstrzygnij przed kolejnym zadaniem; pozostałe zbiera
-   i rozpatruje punkt kontrolny R.
+   i rozpatruje punkt kontrolny R. **Przyjęta propozycja, która rozszerza zakres zadania (zwłaszcza N),
+   działa dopiero po wpisaniu numerów K do tabeli w §4 i do promptu zadania w §6** — agent N naprawia tylko
+   K z markerów `xfail` w swoim zakresie i K wymienione w prompcie (AGENTS.md §5 pkt 9).
 
 Każda zmiana planu = commit `plan: <co i dlaczego>` + wpis w „Historii zmian planu” (§7).
 
@@ -200,10 +202,11 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 
 | ID | Typ | Zadanie | Kryterium ukończenia | Agent · effort | Prompt |
 |---|---|---|---|---|---|
-| F1.1 | N [PLAN] | Importy: K-001, K-002, K-016, K-017, K-018, K-019, K-028; `Stateful` do `core`; eksport nieeksportowanych modeli (D-015, K-030) | `test_imports` zielony dla wszystkich podpakietów | P: Claude Code · xhigh<br>E: Codex · high | §6 |
-| F1.2 | T+N | Backend i config: K-005, K-006, K-007 (`mixed_precision` domyślnie `false`, D-013), K-012 (`enable_grad`), K-031, K-032 (docstring) | testy backendu zielone | Codex · high | §6 |
+| F1.1 | N [PLAN] | Importy: K-001, K-002, K-016, K-017, K-018, K-019, K-028, K-034, K-047–K-052; `Stateful` do `core`; reguła „import z modułu definiującego” w całym pakiecie (K-051, ~194 importy); leniwe zależności opcjonalne (K-052); eksport nieeksportowanych modeli (D-015, K-030); przyspieszenie `test_imports` (D-023) | `test_imports` zielony dla wszystkich podpakietów; `ruff` bez `invalid-syntax`; domyślny `pytest` < 2 min | P: Claude Code · xhigh<br>E: Codex · high *(sesja mechaniczna K-051: medium)* | §6 |
+| F1.2 | T+N | Backend i config: K-005, K-006, K-007 (`mixed_precision` domyślnie `false`, D-013), K-012 (`enable_grad`), K-031, K-032 (docstring), K-054 (efekty uboczne importu, D-022); import bez CuPy; testowy config float64 w `conftest` | testy backendu zielone; fixture `lunar` sprawdzona na żywym backendzie | Codex · high | §6 |
+| F1.3a | T+N | Odblokowanie autogradu: K-003 (`Tensor` bez `__hash__`); smoke test helperów `check_grad` / `assert_close_torch` na prawdziwych tensorach | testy zielone; operacje budują graf | Codex · high | §6 |
 | F1.3 | T | Semantyka autogradu (Tensor, Parameter, backward, akumulacja, aliasowanie, no_grad, hooki, głęboki graf) | testy napisane, porażki → K | Codex · xhigh | §6 |
-| F1.3N | N | Naprawa autogradu: K-003, K-008, K-009, K-010 + nowe | testy F1.3 zielone | **Claude Code** · xhigh *(inny model niż testy, §2)* | §6 |
+| F1.3N | N | Naprawa autogradu: K-008, K-009, K-010 + nowe z F1.3 | testy F1.3 zielone | **Claude Code** · xhigh *(inny model niż testy, §2)* | §6 |
 | F1.4 | T | Rejestr specyfikacji op-ów + testy tabelaryczne: **grupa A** — elementwise, porównania, logiczne | testy + K | Codex · xhigh *(projekt rejestru dla 110 op-ów)* | §6 |
 | F1.4N | N | Naprawa grupy A | zielone | Codex · high | §6 |
 | F1.5 | T | Op-y **grupa B** — redukcje, kształt, indeksowanie, slicing, konkatenacja | testy + K | Codex · high | §6 |
@@ -212,12 +215,18 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 | F1.6N | N | Naprawa grupy C | zielone | Codex · xhigh | §6 |
 | F1.7 | T | Op-y **grupa D** — reszta: aktywacje i straty w `ops`, losowe, `elu`/`stop_gradient` (K-011, K-013) | testy + K | Codex · high | §6 |
 | F1.7N | N | Naprawa grupy D | zielone | Codex · high | §6 |
-| F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, D-014): nowy wzorzec dostępu do backendu, `Tensor.to()`, mechaniczna zamiana w ~235 plikach, naprawa i eksport `core/backend/context.py`, testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | P: Claude Code · xhigh<br>E: Codex · wg sesji planu *(rdzeń xhigh, paczki plików medium)* | §6 |
-| F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024 | testy zielone; brak martwych importów | Codex · medium | §6 |
+| F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, K-055, D-014): nowy wzorzec dostępu do backendu, `Tensor.to()`, mechaniczna zamiana w ~235 plikach, naprawa i eksport `core/backend/context.py`, testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | P: Claude Code · xhigh<br>E: Codex · wg sesji planu *(rdzeń xhigh, paczki plików medium)* | §6 |
+| F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024; K-036 (docstring); K-053 (nazwa pliku testów) | testy zielone; brak martwych importów | Codex · medium | §6 |
 | F1.10 | T+N | `amp/`: dispatch dtype, master/compute w `Parameter`, loss scalery (static/dynamic: backoff, growth, inf/nan) | testy zielone | Codex · xhigh | §6 |
 | F1.11 | R | Punkt kontrolny F1 → potwierdzenie M0, rozpisanie F2 i F3 | plan zaktualizowany | Claude Code · xhigh | §6 |
-Przegląd krzyżowy (C, Claude Code · high) zalecany po F1.2, F1.4N–F1.7N, F1.10 i po każdej sesji E w F1.1/F1.8.
+Przegląd krzyżowy (C, Claude Code · high) zalecany po F1.2, F1.3a, F1.4N–F1.7N, F1.10 i po każdej sesji E w F1.1/F1.8.
 Po F1.3N przegląd robi Codex (autorem naprawy jest Claude Code).
+
+*Kolejność F1.1 → F1.2 → F1.3a (punkt kontrolny F0.4):* sonda importów na kopii pakietu pokazała, że za
+K-001/K-002 stoją kolejne warstwy (K-047–K-052), więc F1.1 obejmuje wszystkie blokady importu. F1.2 ustawia
+testowy config float64 przed importem biblioteki — inaczej `Tensor`/`ops` używałyby `DTYPE` skopiowanego przy
+imporcie (float32, K-004) mimo `set_dtype("float64")` w fixture `lunar`. F1.3a usuwa K-003, który wysypuje każdą
+operację — bez tego F1.3 zatrzymałoby się na regule „> 30% porażek z jednej przyczyny” (§0 pkt 2).
 
 *Uwaga:* podział op-ów na grupy A–D jest wstępny. F1.4 tworzy rejestr wszystkich 110 op-ów — jeśli
 po jego utworzeniu inny podział ma więcej sensu, agent go zaproponuje, a Ty zaktualizujesz tabelę.
@@ -256,7 +265,8 @@ Proponowane grupy (każda T + N), w kolejności:
    z `nn/normalization/spectralnorm.py`, wywołuje opakowaną warstwę raz; wyrocznia: `torch.nn.utils.spectral_norm`.
 9. ResBlocki, Inception, DeepSupervision — kształty, przepływ gradientu, przeuczenie batcha.
 10. Transformer: kernele attention vs `torch.nn.functional.scaled_dot_product_attention`, MHA vs
-    `torch.nn.MultiheadAttention`, maski, rotary, bloki encoder/decoder, ViT, Swin.
+    `torch.nn.MultiheadAttention`, maski, rotary, bloki encoder/decoder, ViT, Swin (K-035).
+    Przed przykładem M3: tokenizer — T+N dla K-046 (Unigram `decode()` obcina białe znaki; cykl encode/decode).
 11. Przykłady: `examples/02_cnn_cifar10.py` (**M2**), `examples/03_char_gpt.py` (**M3**).
 
 ### F4 — Ekosystem treningu  *(szkic)*
@@ -339,6 +349,8 @@ Zadanie {ID}N (typ N — naprawa). Przeczytaj docs/STATUS.md i opis zadania {ID}
 Napraw: {lista K-xxx | wszystkie xfaile w tests/...}. Zakres zmian: {pliki/katalogi}.
 
 Zasady:
+- Zakres = K z markerów xfail w testach z zakresu + K wymienione wyżej (AGENTS.md §5 pkt 9). Inne otwarte K
+  (także z propozycji Z w STATUS.md §8) tylko odnotuj w raporcie.
 - Nie modyfikuj testów; jedyny wyjątek to usunięcie markera xfail dla K, który naprawiłeś.
 - Naprawiaj przyczynę, nie objaw: żadnych specjalnych przypadków pod test, try/except maskujących błąd,
   sztucznego clippingu. Jeśli ten sam błąd występuje w innych miejscach w zakresie — napraw go wszędzie.
@@ -396,7 +408,8 @@ Punkt kontrolny po {fazie Fx | zadaniu ID}. Typ R: nie edytuj kodu biblioteki an
 
 1. Przeczytaj docs/STATUS.md, docs/PLAN.md i `git log` od ostatniego punktu kontrolnego.
    Uruchom `pytest -m "not network"` (oraz `pytest -m gpu`, jeśli CuPy jest dostępne) i zbierz statystyki:
-   passed / failed / xfailed per obszar.
+   passed / failed / xfailed per obszar, czas domyślnego `pytest` (budżet < 2 min) oraz
+   `ruff check lunarlearn --statistics` (trend vs poprzedni punkt kontrolny).
 2. Oceń:
    - co osiągnięto vs kryteria fazy i kamienia milowego;
    - otwarte K: które blokują następną fazę, jakie wzorce błędów się powtarzają (kandydaci na jedno
@@ -670,28 +683,49 @@ Commit: "plan: checkpoint F0".
 
 ```text
 Zadanie F1.1 — etap P (planowanie, [PLAN]; typ N). Pracujesz w trybie planowania: nie zmieniaj kodu ani testów.
-Przeczytaj docs/STATUS.md (K-001, K-002, K-016–K-019, K-028, D-015), docs/arch/00-inventory.md §1 i §4,
-opis F1.1 w docs/PLAN.md, AGENTS.md §8 i docs/plans/README.md.
-Cel: wszystkie podpakiety LunarLearn importują się bez błędów (tests/test_imports.py zielony).
-Zweryfikuj stan importów, uruchamiając tests/test_imports.py i `python -c "import lunarlearn.<pakiet>"` —
-inventory może być nieaktualne.
+Przeczytaj docs/STATUS.md (K-001, K-002, K-016–K-019, K-028, K-030, K-034, K-047–K-052, D-015, D-023, D-024),
+docs/arch/00-inventory.md §1 i §4, opis F1.1 w docs/PLAN.md, AGENTS.md §6 i §8 oraz docs/plans/README.md.
+Cel: wszystkie podpakiety LunarLearn importują się bez błędów (tests/test_imports.py zielony), także bez
+zależności opcjonalnych (matplotlib, CuPy), a domyślny `pytest` mieści się w 2 min.
+
+Stan wyjściowy (punkt kontrolny F0.4, sonda na kopii pakietu poza repo): za K-001/K-002 stoją kolejne warstwy
+blokad — K-047 (cykl tensor ↔ ops), K-048 (alias `backend` w amp/loss_scaler.py), K-049 (cykl core ↔ amp),
+K-050 (cykl Module ↔ BaseLayer przez isinstance), K-051 (~194 importy z __init__ własnego pakietu
+w ~170 plikach), K-052 (twardy import matplotlib i cupy). Sondę możesz powtórzyć tą samą metodą: skopiuj
+lunarlearn/ do katalogu tymczasowego, nanoś tam poprawki warstwa po warstwie i importuj każdy podpakiet
+w osobnym procesie. Nie zmieniaj plików w repo. Zweryfikuj też tests/test_imports.py — inventory może być nieaktualne.
 
 Przedstaw plan i poczekaj na akceptację. Plan ma zawierać:
 - gdzie przeniesiesz Stateful (propozycja: lunarlearn/core/stateful.py) i jak zachowasz zgodność
   `from lunarlearn.nn import Stateful` (re-eksport);
-- regułę importów bez cykli (import z modułu definiującego, nie z __init__ własnego pakietu)
-  i listę plików, które zmienisz;
+- rozwiązanie każdego prawdziwego cyklu (K-047, K-049, K-050) z odrzuconymi wariantami (np. import na dole
+  modułu, import leniwy w funkcji, przeniesienie wspólnej zależności niżej) — kryterium: czytelność
+  dla strony edukacyjnej i brak zależności od kolejności importów;
+- regułę importów z AGENTS.md §6 (moduł definiujący, nie __init__ własnego pakietu) zastosowaną mechanicznie
+  do WSZYSTKICH ~194 miejsc (K-051, w tym K-019): reguła + komenda/skrypt AST, który je znajduje, 2–3 przykłady
+  „przed → po”, osobna sesja z effortem medium. Importy `from lunarlearn.core import Tensor` spoza core
+  (~190 plików) zostaw, chyba że uczestniczą w cyklu — uzasadnij;
+- leniwe importy zależności opcjonalnych (K-052) wg AGENTS.md §6;
+- K-034: zamiana rozpakowania `*` w indeksie na jawną krotkę (Python ≥ 3.10 zostaje, D-024); weryfikacja:
+  `ruff check lunarlearn` bez `invalid-syntax`;
 - jak rozwiążesz K-017 (nieistniejący InceptionBranch — usunięcie eksportu i wpis w STATUS.md)
   i K-018 (eksport gradient_check; klasa GradientChecker to przyszła funkcja z backlogu);
 - jak sprawdzisz K-028 (importy w train/trainer.py);
 - eksport nieeksportowanych modeli (D-015): FasterRCNN (+ publiczne komponenty z faster_rcnn.py),
   GoogLeNet, Swin/SwinTiny/SwinSmall/SwinBase — w __init__.py i __all__, tak jak ich sąsiedzi;
+- obsługę markerów w tests/test_imports.py (D-023): xfaile są przypięte do dokładnego komunikatu błędu
+  (`_KNOWN_ERRORS`), więc po naprawie jednej warstwy test zmienia się w FAIL z następnym błędem. Plan wskazuje,
+  jak wykonawca przepina wyłącznie tabele `_K00x_PACKAGES` / `_KNOWN_ERRORS` na bieżącą blokadę (K z STATUS.md),
+  bez zmiany asercji, tak by każda sesja kończyła się bez FAIL;
+- przyspieszenie test_imports (D-023): domyślnie jeden podproces importujący wszystkie podpakiety i raportujący
+  każdy z osobna; wariant „każdy pakiet w osobnym procesie” z markerem `slow`; zmierz czas domyślnego `pytest`;
 - kolejność kroków tak, by po każdym kroku dało się uruchomić test_imports (które podpakiety zielenieją);
 - punkt stopu: błąd, który wychodzi po odblokowaniu importu i wymaga naprawy logiki, a nie importu.
 
 Ograniczenia dla wykonawcy, które mają się znaleźć w planie (§5–§6 szablonu): zmieniać tylko importy,
-eksporty i przenosiny — bez naprawiania logiki; każdy nowy błąd wykryty po odblokowaniu importów
-(np. AttributeError przy imporcie) zapisać jako K i naprawiać tylko wtedy, gdy blokuje import.
+eksporty i przenosiny — bez naprawiania logiki; jedyne dozwolone zmiany testów to te z D-023; każdy nowy
+błąd wykryty po odblokowaniu importów (np. AttributeError przy imporcie) zapisać jako K i naprawiać tylko
+wtedy, gdy blokuje import.
 
 Po akceptacji: zapisz plan do docs/plans/F1.1.md (sesje z agentem i effortem — wykonawca: Codex),
 zacommituj sam plik "plan: F1.1 implementation plan". Nie implementuj.
@@ -704,8 +738,9 @@ zacommituj sam plik "plan: F1.1 implementation plan". Nie implementuj.
 ```text
 Zadanie F1.1 — etap E: realizacja planu docs/plans/F1.1.md, sesja {N}. Szablon: docs/PLAN.md §5.8 — obowiązuje w całości.
 Przypomnienie zakresu: tylko importy, eksporty i przenosiny, bez naprawiania logiki. Nowe błędy po odblokowaniu
-importów → wpis K w STATUS.md; naprawiaj tylko, jeśli blokuje import. Usuwaj xfaile z tests/test_imports.py
-dla naprawionych K. W ostatniej sesji: uzupełnij STATUS.md §5 (konwencja importów).
+importów → wpis K w STATUS.md; naprawiaj tylko, jeśli blokuje import. Zmiany w tests/test_imports.py — tylko
+te, które plan dopuszcza na mocy D-023 (przepinanie tabel markerów, przyspieszenie testu); poza tym usuwasz
+xfaile dla naprawionych K. W ostatniej sesji: uzupełnij STATUS.md §5 (konwencja importów, gdzie mieszka Stateful).
 ```
 
 > ↳ **Przegląd C (zalecany)** — Claude Code · high: szablon §5.4, `{ID}` = F1.1 (sesja {N}), zakres = commity zadania F1.1 (sesja {N}). Po każdej sesji E albo raz po ostatniej. Uwagi poważne → poprawka w nowym czacie autora lub wpis K.
@@ -716,20 +751,62 @@ dla naprawionych K. W ostatniej sesji: uzupełnij STATUS.md §5 (konwencja impor
 
 ```text
 Zadanie F1.2 (typ T+N: najpierw commit z testami, potem commit z naprawą). Przeczytaj docs/STATUS.md
-(K-005, K-006, K-007, K-012, K-031, K-032, D-013) i opis F1.2 w docs/PLAN.md.
-Zakres: lunarlearn/core/backend/ (backend.py, config.py), lunar_config.yaml, core/tensor/utils.py:156.
-Nie ruszaj jeszcze wzorca `xp = backend.xp` w innych plikach — to zadanie F1.8.
+(K-004, K-005, K-006, K-007, K-012, K-031, K-032, K-054, D-013, D-022) i opis F1.2 w docs/PLAN.md.
+Zakres: lunarlearn/core/backend/ (backend.py, config.py), lunar_config.yaml, core/tensor/utils.py:156
+(K-012), tests/conftest.py i nowe testy w tests/core/backend/.
+Nie ruszaj jeszcze wzorca `xp = backend.xp` w innych plikach — to zadanie F1.8. `scatter_add` z
+core/tensor/utils.py:204 to K-055 (F1.8) — nie w tym zadaniu.
 
-Testy: set_seed → powtarzalność; set_dtype (float32/float64, odrzucanie innych); no_grad/enabled_grad
-(zagnieżdżanie, przywracanie stanu po wyjątku); config: kolejność źródeł (zmienna LUNAR_CONFIG → plik
-w katalogu roboczym → domyślny plik w pakiecie), klucz `autograd`; import biblioteki nie parsuje sys.argv
-(np. uruchom import w subprocess z dziwnymi argumentami); spójność dtype z configu.
-Naprawa: wg testów. Parsowanie CLI zostaw jako jawnie wywoływaną funkcję. Domyślne mixed_precision
-zmień na false w lunar_config.yaml i backend.py (D-013) — z testem domyślnej wartości.
+0. Infrastruktura testów (część T, pierwszy commit):
+   - fixture `lunar` i helpery z F0.2 nigdy nie działały na prawdziwym backendzie — uruchom je najpierw;
+     błąd w fixture popraw i opisz w commicie;
+   - testowy config: w tests/conftest.py, zanim cokolwiek zaimportuje lunarlearn, ustaw LUNAR_CONFIG na
+     plik w tests/ (device cpu, dtype float64, mixed_precision false, seed 997). Powód: do F1.8 Tensor i ops
+     używają DTYPE skopiowanego przy imporcie (K-004), więc `set_dtype("float64")` w fixture nie zmienia
+     domyślnego dtype nowych tensorów. Dodaj test, że w sesji testowej `Tensor([1.0]).dtype` to float64.
+     Strażnik K-004 zostaje xfail — on pilnuje właściwej naprawy w F1.8.
+1. Testy: set_seed → powtarzalność; set_dtype (float32/float64, odrzucanie innych); no_grad/enabled_grad
+   (zagnieżdżanie, przywracanie stanu po wyjątku); config: kolejność źródeł (zmienna LUNAR_CONFIG → plik
+   w katalogu roboczym → domyślny plik w pakiecie), klucz `autograd`; import biblioteki nie parsuje sys.argv
+   (np. uruchom import w subprocess z dziwnymi argumentami); spójność dtype z configu (K-031).
+   Config jest wczytywany przy imporcie — warianty configu testuj w subprocess.
+   D-022 / K-054: import nic nie drukuje (subprocess, puste stdout); use_cpu()/use_gpu() nie zmieniają
+   stanu globalnego RNG NumPy (porównaj np.random.get_state przed i po); seed z configu ustawiany raz przy imporcie.
+   Brak CuPy: w subprocess zablokuj moduł (`sys.modules["cupy"] = None`) → `import lunarlearn` i pakiety
+   z tests/test_imports.py działają, gpu_available() == False, use_gpu() rzuca czytelny ImportError.
+2. Naprawa (część N, drugi commit): wg testów. Parsowanie CLI zostaw jako jawnie wywoływaną funkcję.
+   Domyślne mixed_precision zmień na false w lunar_config.yaml i backend.py (D-013) — z testem domyślnej
+   wartości. K-032: popraw ścieżkę w docstringu backend.py (weryfikacja: przykład z docstringu działa).
+Między commitami przeczytaj własne testy jak recenzent: czy porównują z wyrocznią, a nie z wynikiem kodu.
 Raport wg AGENTS.md §7.
 ```
 
 > ↳ **Przegląd C (zalecany)** — Claude Code · high: szablon §5.4, `{ID}` = F1.2, zakres = commity zadania F1.2. Uwagi poważne → poprawka w nowym czacie autora lub wpis K.
+
+#### F1.3a — odblokowanie autogradu: K-003
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F1.3a (typ T+N: najpierw commit z testami, potem commit z naprawą). Przeczytaj docs/STATUS.md
+(K-003, §5 Konwencje) i opis F1.3a w docs/PLAN.md. Szablony: §5.1 (testy), §5.2 (naprawa).
+Zakres zmian w bibliotece: tylko to, co wymaga K-003 (core/tensor/tensor.py, ewentualnie parameter.py).
+Napraw: K-003. Inne problemy, które wyjdą po drodze → nowe K (zostaną dla F1.3/F1.3N), nie naprawiaj ich.
+
+Dlaczego osobno: Tensor definiuje __eq__ (porównanie elementowe), więc Python ustawia __hash__ = None,
+a każda operacja buduje `out._prev = {a, b}` → TypeError. Bez tej poprawki testy F1.3 padłyby w ~100%
+z jednej przyczyny.
+1. Testy (tests/core/tensor/): Tensor da się umieścić w set/dict, a tożsamość decyduje o równości kluczy
+   (jak w PyTorchu: hash z id obiektu); `a == b` nadal zwraca Tensor elementowy (vs torch); prosta operacja
+   (`a + b`, `a * b`) buduje graf i backward daje gradient zgodny z torch.
+2. Smoke test helperów na prawdziwych tensorach (pierwsze takie użycie): check_grad i assert_close_torch
+   dla 1–2 prostych funkcji (np. sum(x * x)). Jeśli porażka wynika z błędu op-a, a nie helpera — K + xfail,
+   a helper zweryfikuj na innej funkcji. Jeśli błędny jest helper — zatrzymaj się i zgłoś (to wyrocznia projektu).
+3. Naprawa K-003 w stylu istniejącego kodu, z komentarzem „dlaczego” (to materiał edukacyjny).
+Raport wg AGENTS.md §7.
+```
+
+> ↳ **Przegląd C (zalecany)** — Claude Code · high: szablon §5.4, `{ID}` = F1.3a, zakres = commity zadania F1.3a. Uwagi poważne → poprawka w nowym czacie autora lub wpis K.
 
 #### F1.3 — testy semantyki autogradu
 
@@ -739,7 +816,8 @@ Raport wg AGENTS.md §7.
 Zadanie F1.3 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1.
 Zakres: lunarlearn/core/tensor/tensor.py, parameter.py, utils.py (topo-sort, unbroadcast, ensure_tensor).
 Wyrocznia: PyTorch (te same obliczenia na torch.Tensor z requires_grad) + check_grad.
-Znane: K-003, K-008, K-009, K-010, K-015.
+Znane: K-008, K-009, K-010, K-015. K-003 naprawiono w F1.3a; domyślny dtype w testach to float64 dzięki
+testowemu configowi z F1.2 (K-004 do F1.8) — testy zależne od set_dtype() po imporcie oznacz xfail K-004.
 
 Przetestuj co najmniej: tworzenie tensora (skalar, lista, numpy, dtype, requires_grad przy no_grad);
 Tensor jako klucz w set/dict (tożsamość); backward skalara i nieskalara z gradientem; akumulację, gdy
@@ -756,7 +834,7 @@ state_dict/load_state_dict; operatory Pythona (+, -, *, /, **, @, porównania, n
 
 ```text
 Zadanie F1.3N (typ N — naprawa). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
-Napraw: K-003, K-008, K-009, K-010 oraz wszystkie xfaile dodane w F1.3 (testy autogradu; lista K w STATUS.md §6
+Napraw: K-008, K-009, K-010 oraz wszystkie xfaile dodane w F1.3 (poza K-004 — to F1.8) (testy autogradu; lista K w STATUS.md §6
 i w markerach xfail). Zakres zmian: lunarlearn/core/tensor/ (tensor.py, parameter.py, utils.py) oraz wspólny
 mechanizm autogradu w ops.py (np. elementwise_op), jeśli tam leży przyczyna.
 
@@ -909,7 +987,7 @@ merge do `rework` po ostatniej sesji.
 
 ```text
 Zadanie F1.8 — etap P (planowanie, [PLAN]; typ N). Pracujesz w trybie planowania: nie zmieniaj kodu ani testów.
-Przeczytaj docs/STATUS.md (K-004, D-002, D-014, K-027), opis F1.8 w docs/PLAN.md, AGENTS.md §8
+Przeczytaj docs/STATUS.md (K-004, D-002, D-014, D-022, K-027, K-055), opis F1.8 w docs/PLAN.md, AGENTS.md §8
 i docs/plans/README.md. Testy op-ów z F1.4–F1.7 są siatką bezpieczeństwa — muszą być zielone przed i po;
 sprawdź ich stan na starcie.
 
@@ -937,6 +1015,11 @@ Przedstaw plan i poczekaj na akceptację. Oczekuję w nim:
    → wyniki op-ów są tablicami CuPy; parametryzacja rejestru op-ów: CPU vs GPU zgodne (float32); prosty
    model Dense na GPU robi krok treningu; `pytest -m gpu`. Ostatni krok: STATUS.md §5 (obowiązujący wzorzec)
    i AGENTS.md §6 (sekcja Backend).
+7. K-055: ścieżka CuPy w core/tensor/utils.py (`_scatter_add_flat` woła niezdefiniowane `scatter_add`) —
+   naprawa z testem `gpu` (np. col2im CPU vs GPU).
+8. Testowy config float64 z F1.2 (LUNAR_CONFIG w tests/conftest.py) maskuje K-004 w testach CPU: po naprawie
+   sprawdź, że fixture `lunar` z `set_dtype("float64")` wystarcza (testy przechodzą także z domyślnym configiem),
+   i zdecyduj w planie, czy testowy config zostaje.
 
 Podział na sesje (sugestia, popraw, jeśli trzeba): sesja 1 — wzorzec w rdzeniu (backend, Tensor, ops),
 Tensor.to(), błąd mieszania urządzeń (Codex · xhigh); sesja 2 — context.py + testy (Codex · xhigh);
@@ -965,7 +1048,7 @@ Testy op-ów z F1.4–F1.7 muszą być zielone przed sesją i po każdym kroku. 
 
 ```text
 Zadanie F1.9 (typ S). Przeczytaj docs/STATUS.md (D-005, D-006, D-007, D-010, D-011, §4.1, K-020,
-K-024, K-025) i opis F1.9 w docs/PLAN.md. Każdy punkt to osobny commit.
+K-024, K-025, K-036, K-053) i opis F1.9 w docs/PLAN.md. Każdy punkt to osobny commit.
 
 1. core/engine: zweryfikuj mapę §4.1 (dla każdej funkcji wskaż konkretny odpowiednik). Jeśli
    którakolwiek funkcja NIE ma odpowiednika (poza 4 funkcjami serializacji) — zatrzymaj się i zgłoś.
@@ -979,6 +1062,11 @@ K-024, K-025) i opis F1.9 w docs/PLAN.md. Każdy punkt to osobny commit.
 4. pretrained=True → `raise NotImplementedError("Pretrained weights are not available for <Model> yet.")`
    we wszystkich modelach (K-025, D-010); test parametryzowany po modelach z argumentem pretrained.
 5. K-024 (podwójne get_submodule): ustal, która wersja jest właściwa (sprawdź użycia), zostaw jedną.
+6. K-036: docstring w lunarlearn/tokenizer/utils.py:52 — usuń nieucieczone `\p` (surowy docstring albo `\\p`);
+   weryfikacja: `python -W error::SyntaxWarning -c "import lunarlearn.tokenizer"` z usuniętym __pycache__
+   i brak ostrzeżenia K-036 w `pytest`.
+7. K-053: `git mv tests/tokenizer/test_utlis.py tests/tokenizer/test_utils.py` (moduł przemianowano w F0.3N,
+   D-021) — bez zmian treści testów; liczba zebranych testów tokenizera bez zmian (43).
 Pełny `pytest`, STATUS.md, raport wg AGENTS.md §7.
 ```
 
@@ -1017,7 +1105,9 @@ Dodatkowo:
   (z wpisami w §6), zamiast ogłaszać M0;
 - rozpisz F2 (tabela w §4 jest wstępna) i dopisz do §6 sekcję „Faza F2” z gotowymi promptami dla KAŻDEGO
   zadania F2 w kolejności wykonania: T i N jako osobne wpisy, linie przeglądów C, na końcu punkt kontrolny F2.9;
-- uszczegółów szkic F3 na tyle, by F2.9 mógł go rozpisać.
+- uszczegółów szkic F3 na tyle, by F2.9 mógł go rozpisać;
+- rozstrzygnij Z-005: czy po F1.8 i F1.9 zrobić zadanie mechaniczne S na pozostałe problemy ruff
+  (B904, B905, F401 poza __init__) — na podstawie `ruff check lunarlearn --statistics`.
 Commit: "plan: checkpoint F1".
 ```
 
@@ -1039,3 +1129,4 @@ nie ma — F1.11 nie został wykonany albo nie dokończył zadania.
 | 2026-12-10 | Sugestie zmian planu jako `Z-xxx` w STATUS.md §8 (D-020): AGENTS.md §7, §0 pkt 6, cykl pracy w §2 (kontrola STATUS po zadaniu, „jedno zadanie = jeden czat”, bez wklejania raportów), szablon R rozpatruje otwarte Z. | Sugestie z raportów ginęły razem z zamkniętym czatem; R nie czyta raportów, tylko repo. |
 | 2026-12-10 | K-032 dołączone do F1.2, K-033 do F2.3 (Z-001). | Propozycja agenta z F0.0. |
 | 2026-12-10 | §6 przebudowane w pełną kolejkę zadań: wpis dla każdego zadania F0–F1 w kolejności wykonania, w tym nowe prompty F0.4, F1.3N, F1.4N–F1.7N (osobne T i N), F1.10, F1.11 oraz linie zalecanych przeglądów C; nagłówki po ID zadania zamiast numerów 6.x; kolumna „Prompt” w tabelach → §6; szablon R dopisuje kolejkę następnej fazy łącznie z jej punktem kontrolnym. | F0.4 nie miał wpisu w §6 i łatwo go było pominąć, idąc po kolei po promptach. |
+| 2026-12-10 | Punkt kontrolny F0 (F0.4): F1.1 rozszerzone o K-034 i K-047–K-052 (sonda importów), regułę importów w całym pakiecie, leniwe zależności opcjonalne i przyspieszenie `test_imports` (D-023, D-024); F1.2 rozszerzone o K-054 (D-022), import bez CuPy i testowy config float64; nowe zadanie F1.3a (K-003 + smoke test helperów) przed F1.3; K-003 zdjęte z F1.3N; K-055 do F1.8; K-036 i K-053 do F1.9; K-046 do szkicu F3; reguła zakresu zadania N (Z-004) w §0, §5.2 i AGENTS.md §5; reguły ruff i zależności opcjonalnych w AGENTS.md §6; `--basetemp` w AGENTS.md §4; szablon R zbiera czas `pytest` i statystyki ruff. | Wnioski z pilotażu T→N, otwarte Z-002–Z-004, sonda importów pokazała kolejne warstwy blokad za K-001/K-002. |

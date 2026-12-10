@@ -66,6 +66,9 @@ Szkielet testów powstaje w F0.2. W środowisku z bibliotekami CUDA 12 pakiet Cu
 poleceniem `pip install -e ".[gpu]"`. Polecenie użyte na stanowisku oraz wynik weryfikacji GPU są w
 `docs/STATUS.md`.
 
+Jeśli `pytest` zgłasza `PermissionError` dla katalogu `pytest-of-<użytkownik>` (np. w sandboksie Claude Code),
+uruchom go z `--basetemp=<katalog tymczasowy sesji>`; nie zmieniaj z tego powodu testów ani konfiguracji.
+
 ## 5. Zasady testowania (najważniejsza sekcja)
 
 1. **Nie zmieniaj testów po to, żeby przeszły.** Nie luzuj tolerancji, nie dodawaj `skip`/`xfail`,
@@ -93,6 +96,10 @@ poleceniem `pip install -e ".[gpu]"`. Polecenie użyte na stanowisku oraz wynik 
    `strict=True` sprawia, że po naprawie test „zaświeci się” i trzeba będzie usunąć xfail.
    **Jedyna dozwolona zmiana testów w zadaniu typu N:** usunięcie markera `xfail` z problemem `K-xxx`,
    który właśnie naprawiłeś.
+9. **Zakres zadania N** = K z markerów `xfail` w testach z zakresu zadania **+** K wymienione wprost
+   w tabeli i prompcie tego zadania w `docs/PLAN.md`. Inne otwarte K (także te, których dotyczy przyjęta
+   propozycja `Z-xxx` w STATUS.md §8, dopóki jej numery K nie trafiły do PLAN.md) agent N tylko odnotowuje.
+   K bez markera `xfail` (np. docstring) zweryfikuj sposobem opisanym we wpisie K albo w prompcie.
 
 ## 6. Zasady pisania kodu
 
@@ -107,7 +114,11 @@ poleceniem `pip install -e ".[gpu]"`. Polecenie użyte na stanowisku oraz wynik 
 - **Importy.** Absolutne (`from lunarlearn.nn.layers.dense import Dense`) lub względne z kropką.
   Wewnątrz pakietu importuj z modułu definiującego, nie z `__init__.py` własnego pakietu (to źródło cykli).
 - **Zależności runtime:** tylko `numpy`, `pyyaml`; opcjonalnie `cupy`, `regex`, `matplotlib`, `graphviz`.
-  Nie dodawaj innych bez zgody właściciela.
+  Nie dodawaj innych bez zgody właściciela. Zależności opcjonalne importuj leniwie (wewnątrz funkcji
+  albo `try/except ImportError` z czytelnym błędem przy użyciu) — biblioteka musi się importować bez nich.
+- **Ruff.** Nie zwiększaj liczby problemów `ruff check` w plikach, które zmieniasz; nowe pliki mają być
+  czyste. Istniejących problemów poza zakresem nie poprawiaj masowo (np. `--fix`) — część (F841, F821)
+  może wskazywać błędy, które mają ujawnić testy; podejrzane miejsca zapisz jako K.
 - **Publiczne API** (nazwy klas/funkcji/argumentów eksportowanych w `__init__.py`): zachowuj. Jeśli zmiana
   jest konieczna — zapisz ją w STATUS.md w „Dzienniku decyzji” i zgłoś w raporcie.
 - Ignoruj plik `lunarlearn/tekst.txt` (śmieci właściciela) — nie czytaj, nie edytuj, nie usuwaj.
