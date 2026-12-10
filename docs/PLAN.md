@@ -162,7 +162,7 @@ Po M1 rozważ merge `rework` → `main` — od tego momentu biblioteka „dział
 
 ## 4. Fazy i zadania
 
-Ścieżki modułów względem `LunarLearn/`. Kolumna „Prompt” wskazuje gotowy prompt (§6) albo szablon (§5),
+Ścieżki modułów względem `lunarlearn/`. Kolumna „Prompt” wskazuje gotowy prompt (§6) albo szablon (§5),
 kolumna „Agent · effort” — gdzie i z jakim effortem uruchomić zadanie (zasady: §2).
 
 ### F0 — Infrastruktura  *(szczegółowo)*
@@ -171,7 +171,7 @@ Cel: da się zainstalować pakiet i uruchomić `pytest`; workflow przećwiczony 
 
 | ID | Typ | Zadanie | Kryterium ukończenia | Agent · effort | Prompt |
 |---|---|---|---|---|---|
-| F0.0 | S | Zmiana nazwy pakietu `LunarLearn` → `lunarlearn` (D-019): katalog, importy, ścieżki w dokumentacji; nazwa projektu w tekście zostaje „LunarLearn” | `git grep` nie znajduje `LunarLearn.` ani `LunarLearn/` w kodzie i ścieżkach; `import lunarlearn.tokenizer` działa | Codex · medium | §6.0 |
+| F0.0 | S | Zmiana nazwy pakietu `LunarLearn` → `lunarlearn` (D-019): katalog, importy, ścieżki w dokumentacji; nazwa projektu w tekście zostaje „LunarLearn” | `git grep` nie znajduje odwołań do starej nazwy pakietu w kodzie ani w bieżących ścieżkach; `import lunarlearn.tokenizer` działa | Codex · medium | §6.0 |
 | F0.1 | S | `.gitignore`, usunięcie śmieci z gita, `pyproject.toml`, środowisko conda `lunarlearn` | `pip install -e ".[dev]"` działa; `git ls-files` bez `__pycache__`/`.DS_Store` | Codex · medium | §6.1 |
 | F0.2 | S | Szkielet testów: `conftest.py`, helpery (`check_grad`, `assert_close_torch`), markery, test importów, test-strażnik K-004 | `pytest` działa; helpery same przetestowane; testy importu = xfail z K-001/K-002 | Codex · high *(helpery to wyrocznia całego projektu)* | §6.2 |
 | F0.3 | T | Pilotaż: testy `tokenizer/` | testy BPE, Unigram, budowania wzorca regex | Codex · high | §6.3 |
@@ -505,8 +505,8 @@ LunarLearn.”), prefiks komunikatów `[LunarLearn]`, opis argparse.
 3. Pozostałe wystąpienia w lunarlearn/ (ok. 9: docstringi w core/backend/backend.py, core/tensor/tensor.py,
    core/engine/engine.py, nn/layers/activation.py, train/callbacks/gradient_check.py; komunikaty
    w core/backend/config.py) — rozstrzygnij wg reguły wyżej. Odwołania do modułów
-   (np. `LunarLearn.activations.ACTIVATIONS`) → małe litery, nie poprawiaj przy tym ich treści
-   (np. błędnej ścieżki `LunarLearn.backend` w backend.py:8 — zapisz ją jako K w STATUS.md).
+   (np. `lunarlearn.activations.ACTIVATIONS`) → małe litery, nie poprawiaj przy tym ich treści
+   (np. błędnej ścieżki `lunarlearn.backend` w backend.py:8 — zapisz ją jako K w STATUS.md).
 4. Dokumentacja: AGENTS.md, CLAUDE.md, docs/STATUS.md, docs/PLAN.md, docs/plans/README.md — ścieżki,
    importy i komendy (np. `ruff check lunarlearn tests`, `lunarlearn/tekst.txt`) wg tej samej reguły.
    docs/arch/00-inventory.md to wygenerowany snapshot — nie przepisuj go; dopisz pod tytułem notkę:
@@ -530,15 +530,15 @@ LunarLearn.”), prefiks komunikatów `[LunarLearn]`, opis argparse.
 **Agent · effort:** Codex · medium
 
 ```text
-Zadanie F0.1 (typ S). Przeczytaj docs/STATUS.md i opis F0.1 w docs/PLAN.md. Nie zmieniaj kodu w LunarLearn/.
+Zadanie F0.1 (typ S). Przeczytaj docs/STATUS.md i opis F0.1 w docs/PLAN.md. Nie zmieniaj kodu w lunarlearn/.
 
 1. Utwórz .gitignore (Python: __pycache__/, *.pyc, *.egg-info/, build/, dist/, .pytest_cache/,
    .mypy_cache/, .ruff_cache/; .DS_Store; .claude/settings.local.json; katalog cache pobieranych zbiorów
-   danych — sprawdź w LunarLearn/data/datasets/utils.py, gdzie jest zapisywany).
+   danych — sprawdź w lunarlearn/data/datasets/utils.py, gdzie jest zapisywany).
 2. Usuń z indeksu gita śledzone śmieci (`git rm -r --cached` dla __pycache__, *.pyc, .DS_Store) —
-   pliki na dysku mogą zostać. NIE usuwaj LunarLearn/tekst.txt.
+   pliki na dysku mogą zostać. NIE usuwaj lunarlearn/tekst.txt.
 3. Utwórz pyproject.toml (setuptools): nazwa `lunarlearn`, requires-python >= 3.10, pakiety z
-   katalogu LunarLearn (z lunar_config.yaml jako package data), zależności: numpy, pyyaml.
+   katalogu lunarlearn (z lunar_config.yaml jako package data), zależności: numpy, pyyaml.
    Extras: `gpu` = [cupy-cuda12x], `regex` = [regex], `dev` = [pytest, ruff, scikit-learn, torch, regex].
    Sekcja [tool.pytest.ini_options]: testpaths = ["tests"], markery slow/gpu/network,
    domyślnie `-m "not slow and not gpu and not network"`. Sekcja [tool.ruff] z rozsądnymi regułami (E9, F, B).
@@ -555,7 +555,7 @@ Zadanie F0.1 (typ S). Przeczytaj docs/STATUS.md i opis F0.1 w docs/PLAN.md. Nie 
 **Agent · effort:** Codex · high — helpery (`check_grad`, `assert_close_torch`) są wyrocznią dla całego projektu.
 
 ```text
-Zadanie F0.2 (typ S). Przeczytaj docs/STATUS.md i opis F0.2 w docs/PLAN.md. Nie zmieniaj kodu w LunarLearn/.
+Zadanie F0.2 (typ S). Przeczytaj docs/STATUS.md i opis F0.2 w docs/PLAN.md. Nie zmieniaj kodu w lunarlearn/.
 Biblioteka jeszcze się nie importuje (K-001, K-002) — wszystko, co importuje LunarLearn, rób leniwie
 (wewnątrz fixture/testu), żeby samo zbieranie testów nie wybuchało.
 
@@ -574,7 +574,7 @@ Biblioteka jeszcze się nie importuje (K-001, K-002) — wszystko, co importuje 
 4. tests/test_imports.py — parametrize po wszystkich podpakietach (lista z docs/arch/00-inventory.md §3,
    bez core.engine) — każdy w osobnym procesie (subprocess), żeby błąd jednego nie psuł reszty.
    Obecne porażki oznacz xfail(strict=True) z odpowiednim K.
-5. tests/test_backend_guard.py — test-strażnik: żaden plik w LunarLearn/ nie zawiera na poziomie modułu
+5. tests/test_backend_guard.py — test-strażnik: żaden plik w lunarlearn/ nie zawiera na poziomie modułu
    przypisań `xp = backend.xp`, `DTYPE = backend.DTYPE`, `C_DTYPE = backend.C_DTYPE`,
    `MIXED_PRECISION = backend.MIXED_PRECISION` (analiza AST). xfail(strict=True, reason="K-004").
 6. Opisz API helperów w STATUS.md §5 (Konwencje). Commit, raport wg AGENTS.md §7.
@@ -586,7 +586,7 @@ Biblioteka jeszcze się nie importuje (K-001, K-002) — wszystko, co importuje 
 
 ```text
 Zadanie F0.3 (typ T — tylko testy). Przeczytaj docs/STATUS.md i opis F0.3 w docs/PLAN.md.
-Zakres: LunarLearn/tokenizer/ (bpe.py, unigram.py, utlis.py). Ten pakiet nie zależy od reszty biblioteki.
+Zakres: lunarlearn/tokenizer/ (bpe.py, unigram.py, utlis.py). Ten pakiet nie zależy od reszty biblioteki.
 Wyrocznia: małe przykłady policzone ręcznie (pokaż obliczenia w komentarzu testu) i właściwości.
 
 Przetestuj m.in.: trening BPE na małym korpusie — kolejność pierwszych merge'y zgadza się z ręcznym
@@ -602,7 +602,7 @@ Postępuj wg szablonu T (docs/PLAN.md §5.1, punkty 3–6). Znane: K-022.
 
 ```text
 Zadanie F0.3N (typ N). Szablon: docs/PLAN.md §5.2.
-Napraw: K-022 i wszystkie xfaile w tests/tokenizer/. Zakres zmian: LunarLearn/tokenizer/.
+Napraw: K-022 i wszystkie xfaile w tests/tokenizer/. Zakres zmian: lunarlearn/tokenizer/.
 Literówkę w nazwie pliku utlis.py → utils.py popraw tylko, jeśli nic poza tokenizer/ go nie importuje
 (sprawdź) — zanotuj w STATUS.md.
 Po zakończeniu dopisz w raporcie 2–3 zdania: co w workflow T→N zadziałało, a co było niejasne
@@ -620,12 +620,12 @@ Zadanie F1.1 — etap P (planowanie, [PLAN]; typ N). Pracujesz w trybie planowan
 Przeczytaj docs/STATUS.md (K-001, K-002, K-016–K-019, K-028, D-015), docs/arch/00-inventory.md §1 i §4,
 opis F1.1 w docs/PLAN.md, AGENTS.md §8 i docs/plans/README.md.
 Cel: wszystkie podpakiety LunarLearn importują się bez błędów (tests/test_imports.py zielony).
-Zweryfikuj stan importów, uruchamiając tests/test_imports.py i `python -c "import LunarLearn.<pakiet>"` —
+Zweryfikuj stan importów, uruchamiając tests/test_imports.py i `python -c "import lunarlearn.<pakiet>"` —
 inventory może być nieaktualne.
 
 Przedstaw plan i poczekaj na akceptację. Plan ma zawierać:
-- gdzie przeniesiesz Stateful (propozycja: LunarLearn/core/stateful.py) i jak zachowasz zgodność
-  `from LunarLearn.nn import Stateful` (re-eksport);
+- gdzie przeniesiesz Stateful (propozycja: lunarlearn/core/stateful.py) i jak zachowasz zgodność
+  `from lunarlearn.nn import Stateful` (re-eksport);
 - regułę importów bez cykli (import z modułu definiującego, nie z __init__ własnego pakietu)
   i listę plików, które zmienisz;
 - jak rozwiążesz K-017 (nieistniejący InceptionBranch — usunięcie eksportu i wpis w STATUS.md)
@@ -662,7 +662,7 @@ dla naprawionych K. W ostatniej sesji: uzupełnij STATUS.md §5 (konwencja impor
 ```text
 Zadanie F1.2 (typ T+N: najpierw commit z testami, potem commit z naprawą). Przeczytaj docs/STATUS.md
 (K-005, K-006, K-007, K-012, K-031, D-013) i opis F1.2 w docs/PLAN.md.
-Zakres: LunarLearn/core/backend/ (backend.py, config.py), lunar_config.yaml, core/tensor/utils.py:156.
+Zakres: lunarlearn/core/backend/ (backend.py, config.py), lunar_config.yaml, core/tensor/utils.py:156.
 Nie ruszaj jeszcze wzorca `xp = backend.xp` w innych plikach — to zadanie F1.8.
 
 Testy: set_seed → powtarzalność; set_dtype (float32/float64, odrzucanie innych); no_grad/enabled_grad
@@ -680,7 +680,7 @@ Raport wg AGENTS.md §7.
 
 ```text
 Zadanie F1.3 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1.
-Zakres: LunarLearn/core/tensor/tensor.py, parameter.py, utils.py (topo-sort, unbroadcast, ensure_tensor).
+Zakres: lunarlearn/core/tensor/tensor.py, parameter.py, utils.py (topo-sort, unbroadcast, ensure_tensor).
 Wyrocznia: PyTorch (te same obliczenia na torch.Tensor z requires_grad) + check_grad.
 Znane: K-003, K-008, K-009, K-010, K-015.
 
@@ -700,7 +700,7 @@ Naprawy F1.xN (szablon §5.2): Codex · high, F1.6N · xhigh.
 
 ```text
 Zadanie {F1.4|F1.5|F1.6|F1.7} (typ T — tylko testy). Szablon: docs/PLAN.md §5.1.
-Zakres: LunarLearn/core/tensor/ops.py — grupa {A: elementwise, porównania, logiczne |
+Zakres: lunarlearn/core/tensor/ops.py — grupa {A: elementwise, porównania, logiczne |
 B: redukcje, kształt, indeksowanie, slicing, konkatenacja | C: algebra liniowa, conv/pool/im2col/col2im,
 upsample | D: pozostałe — aktywacje i straty w ops, funkcje losowe, reszta}.
 Wyrocznia: PyTorch + check_grad (float64).
@@ -731,7 +731,7 @@ Przeczytaj docs/STATUS.md (K-004, D-002, D-014, K-027), opis F1.8 w docs/PLAN.md
 i docs/plans/README.md. Testy op-ów z F1.4–F1.7 są siatką bezpieczeństwa — muszą być zielone przed i po;
 sprawdź ich stan na starcie.
 
-Cel (D-002): użytkownik robi `import LunarLearn...`, potem `use_gpu()`, potem tworzy model —
+Cel (D-002): użytkownik robi `import lunarlearn...`, potem `use_gpu()`, potem tworzy model —
 i wszystko liczy się na GPU. To samo dla set_dtype / set_mixed_precision.
 
 Przedstaw plan i poczekaj na akceptację. Oczekuję w nim:
@@ -786,7 +786,7 @@ K-024, K-025) i opis F1.9 w docs/PLAN.md. Każdy punkt to osobny commit.
 1. core/engine: zweryfikuj mapę §4.1 (dla każdej funkcji wskaż konkretny odpowiednik). Jeśli
    którakolwiek funkcja NIE ma odpowiednika (poza 4 funkcjami serializacji) — zatrzymaj się i zgłoś.
    Przenieś serialize_value, deserialize_value, load_from_config, object_from_config do
-   LunarLearn/utils/serialization.py (z testami round-trip), popraw importy w amp/loss_scaler.py
+   lunarlearn/utils/serialization.py (z testami round-trip), popraw importy w amp/loss_scaler.py
    i utils/loggers/history.py (K-020), usuń core/engine/.
 2. Usuń nn/layers/conv2d.py i conv2d_transpose.py (D-006) — najpierw potwierdź grep-em, że nic ich nie
    importuje. NIE usuwaj nn/layers/spectralnorm.py — zostanie dokończona jako wrapper w F3 (D-007).

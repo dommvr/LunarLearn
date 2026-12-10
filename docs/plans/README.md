@@ -37,7 +37,7 @@ Plik planu zostaje w repo po zakończeniu — to zapis, *dlaczego* architektura 
 1. **Samowystarczalny.** Wszystkie decyzje, nazwy, ścieżki plików i sygnatury są w pliku. Żadnych odwołań
    typu „jak ustaliliśmy wyżej”.
 2. **Konkretny.** Nie „popraw importy w nn/”, tylko lista plików i rodzaj zmiany w każdym (albo jednoznaczna
-   reguła + komenda, która znajdzie wszystkie miejsca, np. `grep -rn "xp = backend.xp" LunarLearn/nn`).
+   reguła + komenda, która znajdzie wszystkie miejsca, np. `grep -rn "xp = backend.xp" lunarlearn/nn`).
 3. **Weryfikowalny.** Każdy krok ma komendę sprawdzającą i oczekiwany wynik (`pytest tests/... -x` → zielone).
 4. **Podzielony na sesje.** Jedna sesja E = tyle, ile agent zrobi bez gubienia wątku (orientacyjnie
    diff < ~800 linii poza zmianami mechanicznymi). Przy każdej sesji: agent i effort (zasady: `docs/PLAN.md` §2).

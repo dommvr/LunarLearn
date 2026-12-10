@@ -56,7 +56,7 @@ pytest                                                     # szybkie testy (domy
 pytest -m gpu                                              # testy GPU (wymagają CuPy + karty NVIDIA)
 pytest -m slow                                             # testy zbieżności / treningu
 pytest tests/core/test_ops.py -k matmul -x                 # wąsko, podczas pracy
-ruff check LunarLearn tests                                # lint
+ruff check lunarlearn tests                                # lint
 ```
 
 Dopóki F0 nie jest skończone, tych komend może jeszcze nie być — sprawdź STATUS.md.
@@ -71,16 +71,16 @@ Dopóki F0 nie jest skończone, tych komend może jeszcze nie być — sprawdź 
 3. Testy porównują z **wyrocznią** (biblioteką referencyjną), nie z tym, „co aktualnie zwraca kod”:
    - gradient numeryczny (różnice skończone) w **float64** — `tests/helpers` (`check_grad`);
    - **PyTorch (CPU)** dla operacji, warstw, funkcji strat, optymalizatorów, schedulerów (`assert_close_torch`);
-   - **scikit-learn** dla `LunarLearn.ml`;
+   - **scikit-learn** dla `lunarlearn.ml`;
    - wartości wyliczone ręcznie / wzory z publikacji, gdy nie ma odpowiednika;
    - testy właściwości: kształty, determinizm przy stałym seedzie, niezmienniki.
    Nigdy nie wpisuj do testu „oczekiwanej” wartości skopiowanej z wyjścia testowanego kodu.
-4. `torch` i `sklearn` są **wyłącznie zależnościami testowymi** — nigdy nie importuj ich w `LunarLearn/`.
+4. `torch` i `sklearn` są **wyłącznie zależnościami testowymi** — nigdy nie importuj ich w `lunarlearn/`.
 5. Małe kształty, stały seed, CPU i float64 domyślnie (fixtures w `tests/conftest.py`). Mixed precision
    testujemy tylko w testach `amp`.
 6. Markery pytest: `slow` (> ~2 s, trening/zbieżność), `gpu` (wymaga CuPy), `network` (pobiera dane).
    Domyślny `pytest` ma działać w < 2 min.
-7. Struktura `tests/` odzwierciedla pakiet: `LunarLearn/nn/layers/dense.py` → `tests/nn/layers/test_dense.py`.
+7. Struktura `tests/` odzwierciedla pakiet: `lunarlearn/nn/layers/dense.py` → `tests/nn/layers/test_dense.py`.
    Dla dużych rodzin (110 operacji, optymalizatory, schedulery) używaj testów tabelarycznych
    (`pytest.mark.parametrize` po rejestrze specyfikacji).
 8. Test, który nie przechodzi z powodu znanego, jeszcze nienaprawionego problemu, oznacz
@@ -99,13 +99,13 @@ Dopóki F0 nie jest skończone, tych komend może jeszcze nie być — sprawdź 
   `C_DTYPE = ...`, `MIXED_PRECISION = ...` na poziomie modułu — kopiują wartość w chwili importu, przez co
   `use_gpu()` / `set_dtype()` wywołane później nie działają (K-004). Po zadaniu F1.8 obowiązuje wzorzec
   opisany w STATUS.md (sekcja „Konwencje”).
-- **Importy.** Absolutne (`from LunarLearn.nn.layers.dense import Dense`) lub względne z kropką.
+- **Importy.** Absolutne (`from lunarlearn.nn.layers.dense import Dense`) lub względne z kropką.
   Wewnątrz pakietu importuj z modułu definiującego, nie z `__init__.py` własnego pakietu (to źródło cykli).
 - **Zależności runtime:** tylko `numpy`, `pyyaml`; opcjonalnie `cupy`, `regex`, `matplotlib`, `graphviz`.
   Nie dodawaj innych bez zgody właściciela.
 - **Publiczne API** (nazwy klas/funkcji/argumentów eksportowanych w `__init__.py`): zachowuj. Jeśli zmiana
   jest konieczna — zapisz ją w STATUS.md w „Dzienniku decyzji” i zgłoś w raporcie.
-- Ignoruj plik `LunarLearn/tekst.txt` (śmieci właściciela) — nie czytaj, nie edytuj, nie usuwaj.
+- Ignoruj plik `lunarlearn/tekst.txt` (śmieci właściciela) — nie czytaj, nie edytuj, nie usuwaj.
 
 ### 6.1. Spójność ze stylem istniejącego kodu (D-016)
 
