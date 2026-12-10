@@ -61,7 +61,8 @@ Push na GitHub (`origin`) — tylko gdy zechcesz; agent sam nie pushuje.
 
 ```
  ┌───────────────────────────────────────────────────────────────────────────┐
- │ 1. Nowa sesja agenta  (Claude Code: /clear · Codex: nowy czat)            │
+ │ 1. Nowa sesja agenta wskazanego przy zadaniu, z podanym effortem          │
+ │    (Claude Code: /clear · Codex: nowy czat)                               │
  │ 2. Wklej prompt zadania (§6 lub szablon z §5 uzupełniony z tabeli zadań)  │
  │ 3. Agent pracuje → raport (AGENTS.md §7) + commit na `rework`             │
  │ 4. TY: przeglądasz                                                        │
@@ -83,9 +84,22 @@ Push na GitHub (`origin`) — tylko gdy zechcesz; agent sam nie pushuje.
 | **F** — nowa funkcja | TDD: najpierw testy, potem implementacja (dwa commity) | nie wychodzi poza funkcję |
 | **R** — punkt kontrolny | analizuje wyniki, proponuje zmiany planu | nie rusza kodu ani testów |
 | **D** — diagnoza | ustala przyczynę problemu, proponuje warianty | nie naprawia |
+| **P** — plan zadania [PLAN] | uzgadnia z Tobą plan, zapisuje go do `docs/plans/<ID>.md` | nie zmienia kodu ani testów, nie implementuje |
+| **E** — realizacja planu | wykonuje wskazaną sesję z `docs/plans/<ID>.md`, odhacza kroki | nie projektuje od nowa; przy problemie zatrzymuje się |
 
-Oznaczenie **[PLAN]** = zadanie architektoniczne. W Claude Code uruchom je w trybie planowania
-(Shift+Tab → plan mode); w Codexie prompt zawiera polecenie „najpierw przedstaw plan i czekaj”.
+### Zadania [PLAN]: plan przechodzi między agentami w pliku
+
+Oznaczenie **[PLAN]** = zadanie architektoniczne. Robimy je w dwóch etapach (AGENTS.md §8, D-018):
+
+1. **P** — Claude Code w trybie planowania (Shift+Tab → plan mode), prompt „P” (§6 albo szablon §5.7).
+   Agent bada kod, przedstawia plan, Ty akceptujesz lub poprawiasz. Po akceptacji agent zapisuje plan do
+   `docs/plans/<ID>.md` (format: `docs/plans/README.md`), commituje sam plik i kończy.
+2. **Ty** czytasz `docs/plans/<ID>.md` — to, co jest w pliku, jest wiążące dla wykonawcy (a nie rozmowa).
+   Duży plan jest podzielony na sesje; przy każdej sesji jest agent i effort.
+3. **E** — Codex, prompt „E” (§6 albo szablon §5.8), **jedna sesja planu na jedną sesję agenta**. Agent
+   odhacza kroki w pliku planu, więc kolejna sesja (nawet innym agentem) wie, gdzie skończyła poprzednia.
+4. Jeśli E się zatrzyma (status planu `wstrzymany`, opis w §7 planu) → rewizja planu w Claude Code
+   (§5.7, wariant „rewizja”) → E od miejsca, w którym stanęło.
 
 **Dlaczego T i N są rozdzielone (i w osobnych sesjach):** agent, który pisze test i kod jednocześnie,
 ma pokusę dopasować test do kodu. Rozdzielenie + Twój przegląd testów pomiędzy to główna ochrona
@@ -94,10 +108,40 @@ przed „zielonymi testami, które niczego nie sprawdzają”.
 **Każde zadanie T ma bliźniacze zadanie N** o tym samym numerze z sufiksem `N` (np. F2.3 → F2.3N),
 chyba że T nie znalazło żadnych problemów.
 
-### Który agent do czego
+### Który agent i jaki effort
 
-Oba się nadają. Praktyczna rada: używaj **drugiego agenta do przeglądu** (prompt C) pracy pierwszego —
-różne modele łapią różne błędy. Zadania [PLAN] wygodniej robić w Claude Code (tryb planowania).
+Każde zadanie w tabelach §4 i każdy gotowy prompt w §6 ma wskazanego agenta i effort
+(linia **Agent · effort** nad promptem). Domyślne przypisanie według typu (D-018):
+
+| Typ | Agent | Effort |
+|---|---|---|
+| P — plan zadania [PLAN] (także rewizja planu) | Claude Code (Opus), plan mode | xhigh |
+| R — punkt kontrolny | Claude Code | xhigh |
+| D — diagnoza | Claude Code | xhigh |
+| C — przegląd krzyżowy | **inny agent niż autor zmian** (zwykle Claude Code) | high |
+| E — realizacja planu | Codex | podany przy sesji w pliku planu |
+| T, N, F | Codex | high |
+| S — setup / mechaniczne | Codex | medium |
+
+Effort: Claude Code — `medium` / `high` / `xhigh`; Codex — reasoning effort `medium` / `high` /
+`extra high` (= xhigh). Ustaw go przed wklejeniem promptu.
+
+Kiedy odejść od domyślnego effortu:
+- **xhigh** — rdzeń autogradu (Tensor, backward, broadcasting, akumulacja gradientów), backend i GPU,
+  backward conv/pool/im2col, attention, normalizacje z running stats, AMP, pochodne 2. rzędu;
+  zadania, które projektują strukturę testów dla całej rodziny (rejestr op-ów w F1.4).
+- **medium** — mechaniczne: eksporty, przenosiny plików, zamiana wzorca w paczce plików wg planu,
+  testy tabelaryczne z gotowego rejestru, uzupełnianie docstringów.
+- **Nie podnoś effortu w sesji, która utknęła** (2–3 nieudane podejścia). Przerwij ją, zrób diagnozę D
+  (Claude Code, xhigh), a naprawę zleć w nowej sesji z wnioskami z diagnozy.
+- **Rdzeń: testy i naprawa różnymi modelami.** F1.3 (testy autogradu) robi Codex, F1.3N (naprawa) —
+  Claude Code. Jeden model mógłby powielić to samo błędne rozumienie wzoru w teście i w naprawie.
+  W pozostałych parach T/N wystarczy przegląd krzyżowy C.
+- **Przegląd krzyżowy (C)** po każdym zadaniu N i E w rdzeniu (F1) — zalecany; dalej według uznania.
+- Agent nie jest sztywny: gdy skończy się limit jednego narzędzia, zadanie może wziąć drugi agent —
+  zasady w AGENTS.md są wspólne. Wyjątek: etap P zostaw Claude Code (tryb planowania).
+
+Zadania faz szkicowych (F3–F9) dostaną agenta i effort przy rozpisywaniu w punkcie kontrolnym (R).
 
 ---
 
@@ -118,19 +162,20 @@ Po M1 rozważ merge `rework` → `main` — od tego momentu biblioteka „dział
 
 ## 4. Fazy i zadania
 
-Ścieżki modułów względem `LunarLearn/`. Kolumna „Prompt” wskazuje gotowy prompt (§6) albo szablon (§5).
+Ścieżki modułów względem `LunarLearn/`. Kolumna „Prompt” wskazuje gotowy prompt (§6) albo szablon (§5),
+kolumna „Agent · effort” — gdzie i z jakim effortem uruchomić zadanie (zasady: §2).
 
 ### F0 — Infrastruktura  *(szczegółowo)*
 
 Cel: da się zainstalować pakiet i uruchomić `pytest`; workflow przećwiczony na małym module.
 
-| ID | Typ | Zadanie | Kryterium ukończenia | Prompt |
-|---|---|---|---|---|
-| F0.1 | S | `.gitignore`, usunięcie śmieci z gita, `pyproject.toml`, środowisko conda `lunarlearn` | `pip install -e ".[dev]"` działa; `git ls-files` bez `__pycache__`/`.DS_Store` | §6.1 |
-| F0.2 | S | Szkielet testów: `conftest.py`, helpery (`check_grad`, `assert_close_torch`), markery, test importów, test-strażnik K-004 | `pytest` działa; helpery same przetestowane; testy importu = xfail z K-001/K-002 | §6.2 |
-| F0.3 | T | Pilotaż: testy `tokenizer/` | testy BPE, Unigram, budowania wzorca regex | §6.3 |
-| F0.3N | N | Naprawa `tokenizer/` (K-022 i znalezione w F0.3) | testy zielone; tokenizer = L2 | §6.4 |
-| F0.4 | R | Punkt kontrolny F0: czy workflow działa? poprawki w AGENTS.md; doprecyzowanie F1 | plan zaktualizowany | §5.5 |
+| ID | Typ | Zadanie | Kryterium ukończenia | Agent · effort | Prompt |
+|---|---|---|---|---|---|
+| F0.1 | S | `.gitignore`, usunięcie śmieci z gita, `pyproject.toml`, środowisko conda `lunarlearn` | `pip install -e ".[dev]"` działa; `git ls-files` bez `__pycache__`/`.DS_Store` | Codex · medium | §6.1 |
+| F0.2 | S | Szkielet testów: `conftest.py`, helpery (`check_grad`, `assert_close_torch`), markery, test importów, test-strażnik K-004 | `pytest` działa; helpery same przetestowane; testy importu = xfail z K-001/K-002 | Codex · high *(helpery to wyrocznia całego projektu)* | §6.2 |
+| F0.3 | T | Pilotaż: testy `tokenizer/` | testy BPE, Unigram, budowania wzorca regex | Codex · high | §6.3 |
+| F0.3N | N | Naprawa `tokenizer/` (K-022 i znalezione w F0.3) | testy zielone; tokenizer = L2 | Codex · high | §6.4 |
+| F0.4 | R | Punkt kontrolny F0: czy workflow działa? poprawki w AGENTS.md; doprecyzowanie F1 | plan zaktualizowany | Claude Code · high *(mały punkt kontrolny)* | §5.5 |
 
 ### F1 — Rdzeń: importy, autograd, operacje, GPU  *(szczegółowo)*
 
@@ -138,24 +183,27 @@ Cel: **M0**. Najważniejsza i najtrudniejsza faza — wszystko inne stoi na rdze
 Kolejność ma znaczenie: refaktor GPU (F1.8) robimy **po** napisaniu testów op-ów, żeby mechaniczna
 zmiana 235 plików była pod siatką bezpieczeństwa testów.
 
-| ID | Typ | Zadanie | Kryterium ukończenia | Prompt |
-|---|---|---|---|---|
-| F1.1 | N [PLAN] | Importy: K-001, K-002, K-016, K-017, K-018, K-019, K-028; `Stateful` do `core`; eksport nieeksportowanych modeli (D-015, K-030) | `test_imports` zielony dla wszystkich podpakietów | §6.5 |
-| F1.2 | T+N | Backend i config: K-005, K-006, K-007 (`mixed_precision` domyślnie `false`, D-013), K-012 (`enable_grad`), K-031 | testy backendu zielone | §6.6 |
-| F1.3 | T | Semantyka autogradu (Tensor, Parameter, backward, akumulacja, aliasowanie, no_grad, hooki, głęboki graf) | testy napisane, porażki → K | §6.7 |
-| F1.3N | N | Naprawa autogradu: K-003, K-008, K-009, K-010 + nowe | testy F1.3 zielone | §5.2 |
-| F1.4 | T | Rejestr specyfikacji op-ów + testy tabelaryczne: **grupa A** — elementwise, porównania, logiczne | testy + K | §6.8 |
-| F1.4N | N | Naprawa grupy A | zielone | §5.2 |
-| F1.5 | T | Op-y **grupa B** — redukcje, kształt, indeksowanie, slicing, konkatenacja | testy + K | §6.8 (zmień grupę) |
-| F1.5N | N | Naprawa grupy B (+ dodać `expand_dims`, K-013) | zielone | §5.2 |
-| F1.6 | T | Op-y **grupa C** — algebra liniowa, conv/pool/im2col/col2im, upsample | testy + K | §6.8 |
-| F1.6N | N | Naprawa grupy C | zielone | §5.2 |
-| F1.7 | T | Op-y **grupa D** — reszta: aktywacje i straty w `ops`, losowe, `elu`/`stop_gradient` (K-011, K-013) | testy + K | §6.8 |
-| F1.7N | N | Naprawa grupy D | zielone | §5.2 |
-| F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, D-014): nowy wzorzec dostępu do backendu, `Tensor.to()`, mechaniczna zamiana w ~235 plikach, naprawa i eksport `core/backend/context.py`, testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | §6.9 |
-| F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024 | testy zielone; brak martwych importów | §6.10 |
-| F1.10 | T+N | `amp/`: dispatch dtype, master/compute w `Parameter`, loss scalery (static/dynamic: backoff, growth, inf/nan) | testy zielone | §5.1 + §5.2 |
-| F1.11 | R | Punkt kontrolny F1 → potwierdzenie M0, rozpisanie F2 i F3 | plan zaktualizowany | §5.5 |
+| ID | Typ | Zadanie | Kryterium ukończenia | Agent · effort | Prompt |
+|---|---|---|---|---|---|
+| F1.1 | N [PLAN] | Importy: K-001, K-002, K-016, K-017, K-018, K-019, K-028; `Stateful` do `core`; eksport nieeksportowanych modeli (D-015, K-030) | `test_imports` zielony dla wszystkich podpakietów | P: Claude Code · xhigh<br>E: Codex · high | §6.5 (P, E) |
+| F1.2 | T+N | Backend i config: K-005, K-006, K-007 (`mixed_precision` domyślnie `false`, D-013), K-012 (`enable_grad`), K-031 | testy backendu zielone | Codex · high | §6.6 |
+| F1.3 | T | Semantyka autogradu (Tensor, Parameter, backward, akumulacja, aliasowanie, no_grad, hooki, głęboki graf) | testy napisane, porażki → K | Codex · xhigh | §6.7 |
+| F1.3N | N | Naprawa autogradu: K-003, K-008, K-009, K-010 + nowe | testy F1.3 zielone | **Claude Code** · xhigh *(inny model niż testy, §2)* | §5.2 |
+| F1.4 | T | Rejestr specyfikacji op-ów + testy tabelaryczne: **grupa A** — elementwise, porównania, logiczne | testy + K | Codex · xhigh *(projekt rejestru dla 110 op-ów)* | §6.8 |
+| F1.4N | N | Naprawa grupy A | zielone | Codex · high | §5.2 |
+| F1.5 | T | Op-y **grupa B** — redukcje, kształt, indeksowanie, slicing, konkatenacja | testy + K | Codex · high | §6.8 (zmień grupę) |
+| F1.5N | N | Naprawa grupy B (+ dodać `expand_dims`, K-013) | zielone | Codex · high | §5.2 |
+| F1.6 | T | Op-y **grupa C** — algebra liniowa, conv/pool/im2col/col2im, upsample | testy + K | Codex · xhigh | §6.8 |
+| F1.6N | N | Naprawa grupy C | zielone | Codex · xhigh | §5.2 |
+| F1.7 | T | Op-y **grupa D** — reszta: aktywacje i straty w `ops`, losowe, `elu`/`stop_gradient` (K-011, K-013) | testy + K | Codex · high | §6.8 |
+| F1.7N | N | Naprawa grupy D | zielone | Codex · high | §5.2 |
+| F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, D-014): nowy wzorzec dostępu do backendu, `Tensor.to()`, mechaniczna zamiana w ~235 plikach, naprawa i eksport `core/backend/context.py`, testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | P: Claude Code · xhigh<br>E: Codex · wg sesji planu *(rdzeń xhigh, paczki plików medium)* | §6.9 (P, E) |
+| F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024 | testy zielone; brak martwych importów | Codex · medium | §6.10 |
+| F1.10 | T+N | `amp/`: dispatch dtype, master/compute w `Parameter`, loss scalery (static/dynamic: backoff, growth, inf/nan) | testy zielone | Codex · xhigh | §5.1 + §5.2 |
+| F1.11 | R | Punkt kontrolny F1 → potwierdzenie M0, rozpisanie F2 i F3 | plan zaktualizowany | Claude Code · xhigh | §5.5 |
+
+Przegląd krzyżowy (C, Claude Code · high) zalecany po F1.2, F1.4N–F1.7N, F1.10 i po każdej sesji E w F1.1/F1.8.
+Po F1.3N przegląd robi Codex (autorem naprawy jest Claude Code).
 
 *Uwaga:* podział op-ów na grupy A–D jest wstępny. F1.4 tworzy rejestr wszystkich 110 op-ów — jeśli
 po jego utworzeniu inny podział ma więcej sensu, agent go zaproponuje, a Ty zaktualizujesz tabelę.
@@ -164,19 +212,19 @@ po jego utworzeniu inny podział ma więcej sensu, agent go zaproponuje, a Ty za
 
 Cel: **M1**. Minimalna ścieżka end-to-end, zanim zaczniemy szerokość.
 
-| ID | Typ | Zakres | Wyrocznia | Kryterium |
-|---|---|---|---|---|
-| F2.1 | T (+N) | `nn/module.py`, `nn/container.py`, `nn/layers/base_layer.py`: `parameters()`, `named_parameters`, `train/eval`, leniwa inicjalizacja, `state_dict` round-trip, `Sequential` | właściwości | L2 |
-| F2.2 | T (+N) | `nn/activations/`, `nn/initializations/` | torch (aktywacje fwd+bwd), statystyki rozkładów vs wzory (He/Xavier/LeCun/Orthogonal) | L2 |
-| F2.3 | T (+N) | `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU`, `Identity` | `torch.nn.Linear` z przekopiowanymi wagami, fwd+bwd | L2 |
-| F2.4 | T (+N) | straty: CrossEntropy (+ z logitów), MSE, BCE (+ z logitów) | `torch.nn.functional` | L2 |
-| F2.5 | T (+N) | `SGD` (momentum, nesterov, weight decay), `Adam`, `AdamW`, `BaseOptimizer` (`zero_grad`, clipping) | `torch.optim` — te same wagi i gradienty, 5 kroków | L2 |
-| F2.6 | T (+N) | `DataLoader` (batching, shuffle z seedem, `drop_last`), `load_mnist` | właściwości; `network` dla pobierania | L2 |
-| F2.7 | T (+N) | `Trainer` minimalny: `train`, `evaluate`, `History`, `bar`, SchedulerManager bez schedulerów | strata maleje na syntetycznych danych; przeuczenie 1 batcha (`slow`) | L3 |
-| F2.8 | S | `examples/01_mlp_mnist.py` — trening CPU, potem to samo z `use_gpu()`; czasy do STATUS.md | ≥ 97% na CPU i GPU → **M1** | §5.3 (F) |
-| F2.9 | R | Punkt kontrolny F2 → rozpisanie F3 | | §5.5 |
+| ID | Typ | Zakres | Wyrocznia | Kryterium | Agent · effort (T / N) |
+|---|---|---|---|---|---|
+| F2.1 | T (+N) | `nn/module.py`, `nn/container.py`, `nn/layers/base_layer.py`: `parameters()`, `named_parameters`, `train/eval`, leniwa inicjalizacja, `state_dict` round-trip, `Sequential` | właściwości | L2 | Codex · high / high |
+| F2.2 | T (+N) | `nn/activations/`, `nn/initializations/` | torch (aktywacje fwd+bwd), statystyki rozkładów vs wzory (He/Xavier/LeCun/Orthogonal) | L2 | Codex · high / high |
+| F2.3 | T (+N) | `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU`, `Identity` | `torch.nn.Linear` z przekopiowanymi wagami, fwd+bwd | L2 | Codex · high / high |
+| F2.4 | T (+N) | straty: CrossEntropy (+ z logitów), MSE, BCE (+ z logitów) | `torch.nn.functional` | L2 | Codex · high / high |
+| F2.5 | T (+N) | `SGD` (momentum, nesterov, weight decay), `Adam`, `AdamW`, `BaseOptimizer` (`zero_grad`, clipping) | `torch.optim` — te same wagi i gradienty, 5 kroków | L2 | Codex · high / high |
+| F2.6 | T (+N) | `DataLoader` (batching, shuffle z seedem, `drop_last`), `load_mnist` | właściwości; `network` dla pobierania | L2 | Codex · medium / high |
+| F2.7 | T (+N) | `Trainer` minimalny: `train`, `evaluate`, `History`, `bar`, SchedulerManager bez schedulerów | strata maleje na syntetycznych danych; przeuczenie 1 batcha (`slow`) | L3 | Codex · high / high |
+| F2.8 | S | `examples/01_mlp_mnist.py` — trening CPU, potem to samo z `use_gpu()`; czasy do STATUS.md | ≥ 97% na CPU i GPU → **M1** | §5.3 (F) | Codex · medium |
+| F2.9 | R | Punkt kontrolny F2 → rozpisanie F3 | | §5.5 | Claude Code · xhigh |
 
-Prompty: §5.1 (T) i §5.2 (N) z zakresem i wyrocznią z tabeli.
+Prompty: §5.1 (T) i §5.2 (N) z zakresem i wyrocznią z tabeli. Przydział agenta i effortu potwierdzi F1.11.
 
 ### F3 — Pełne `nn`  *(szkic — rozpisze punkt kontrolny F2)*
 
@@ -243,8 +291,12 @@ tag wersji. Potem — osobny projekt: strona edukacyjna.
 
 Fragmenty w `{klamrach}` uzupełnij z tabeli zadań. Każdy prompt zaczyna się od odesłania do STATUS/PLAN —
 `AGENTS.md` agent wczytuje sam (Codex natywnie, Claude Code przez `CLAUDE.md`).
+Linia **Agent · effort** nad szablonem to wartość domyślna; jeśli tabela zadań w §4 podaje inną — wygrywa tabela.
+Tej linii nie wklejasz do agenta — mówi Tobie, gdzie i z jakim effortem uruchomić prompt.
 
 ### 5.1. T — pisanie testów
+
+**Agent · effort:** Codex · high
 
 ```text
 Zadanie {ID} (typ T — tylko testy). Przeczytaj docs/STATUS.md i opis zadania {ID} w docs/PLAN.md.
@@ -266,6 +318,8 @@ Zakres: {moduły/pliki}. Wyrocznia: {torch / sklearn / gradient numeryczny / wz�
 
 ### 5.2. N — naprawa
 
+**Agent · effort:** Codex · high
+
 ```text
 Zadanie {ID}N (typ N — naprawa). Przeczytaj docs/STATUS.md i opis zadania {ID} w docs/PLAN.md.
 Napraw: {lista K-xxx | wszystkie xfaile w tests/...}. Zakres zmian: {pliki/katalogi}.
@@ -286,6 +340,9 @@ commit, raport wg AGENTS.md §7.
 
 ### 5.3. F — nowa funkcja (TDD)
 
+**Agent · effort:** Codex · high. Jeśli funkcja wymaga decyzji architektonicznej (nowy mechanizm w rdzeniu,
+zmiana wielu rodzin klas) — oznacz ją [PLAN] i zrób jako P + E (§5.7, §5.8).
+
 ```text
 Zadanie {ID} (typ F — nowa funkcja). Przeczytaj docs/STATUS.md i opis zadania w docs/PLAN.md.
 Funkcja: {opis, oczekiwane API w stylu PyTorcha, gdzie ma mieszkać}.
@@ -300,6 +357,8 @@ Funkcja: {opis, oczekiwane API w stylu PyTorcha, gdzie ma mieszkać}.
 ```
 
 ### 5.4. C — przegląd krzyżowy (uruchom w drugim agencie)
+
+**Agent · effort:** inny agent niż autor zmian (zwykle Claude Code) · high; xhigh dla rdzenia autogradu i F1.8.
 
 ```text
 Zrób przegląd zmian {ostatniego commita | zakresu <sha>..HEAD} na gałęzi rework. Nie edytuj plików.
@@ -316,6 +375,8 @@ Wynik: lista uwag (poważne / drobne) z plik:linia i uzasadnieniem. Jeśli nie m
 
 ### 5.5. R — punkt kontrolny / aktualizacja planu
 
+**Agent · effort:** Claude Code · xhigh
+
 ```text
 Punkt kontrolny po {fazie Fx | zadaniu ID}. Typ R: nie edytuj kodu biblioteki ani testów.
 
@@ -329,8 +390,11 @@ Punkt kontrolny po {fazie Fx | zadaniu ID}. Typ R: nie edytuj kodu biblioteki an
    - które zadania okazały się za duże/za małe, co poszło źle w workflow;
    - czy jakaś decyzja z STATUS.md wymaga rewizji; nowe pytania do mnie.
 3. Zaproponuj zmiany w docs/PLAN.md:
-   - rozpisz szczegółowo zadania następnej fazy (ID, typ, zakres plików, wyrocznia, kryterium ukończenia)
-     i przygotuj dla nich gotowe prompty na bazie szablonów z §5;
+   - rozpisz szczegółowo zadania następnej fazy (ID, typ, zakres plików, wyrocznia, kryterium ukończenia,
+     agent i effort wg zasad z §2) i przygotuj dla nich gotowe prompty na bazie szablonów z §5 — każdy
+     z linią „Agent · effort” nad promptem; zadania architektoniczne oznacz [PLAN] i daj im parę promptów P + E;
+   - oceń, czy przydział agentów i effortu się sprawdził (np. zadania high, które wymagały kilku podejść →
+     xhigh; zadania xhigh, które były proste → high) i zaproponuj korektę zasad w §2;
    - popraw szkic dalszych faz; dodaj zadania wynikające z nowych K;
    - zaproponuj poprawki do AGENTS.md, jeśli agenci powtarzają ten sam błąd procesu.
 4. Pokaż mi propozycję (podsumowanie + pytania). Po mojej akceptacji wprowadź zmiany, dopisz wpis
@@ -338,6 +402,8 @@ Punkt kontrolny po {fazie Fx | zadaniu ID}. Typ R: nie edytuj kodu biblioteki an
 ```
 
 ### 5.6. D — diagnoza
+
+**Agent · effort:** Claude Code · xhigh
 
 ```text
 Typ D — diagnoza, bez naprawiania. Przeczytaj docs/STATUS.md.
@@ -347,11 +413,73 @@ przyczynę z plik:linia, zasięg (gdzie jeszcze występuje ten wzorzec), 1–3 w
 i zaletami, rekomendację. Zapisz/uzupełnij wpis K-xxx w STATUS.md i zacommituj tylko STATUS.md.
 ```
 
+### 5.7. P — plan zadania [PLAN] (etap planowania)
+
+**Agent · effort:** Claude Code (Opus) w plan mode (Shift+Tab) · xhigh
+
+```text
+Zadanie {ID} — etap P (planowanie, [PLAN]). Pracujesz w trybie planowania: nie zmieniaj kodu ani testów.
+Przeczytaj docs/STATUS.md ({K-xxx, D-xxx}), opis {ID} w docs/PLAN.md, AGENTS.md §8 i docs/plans/README.md.
+Cel: {…}.
+Plan ma zawierać: {lista oczekiwań z opisu zadania}.
+
+1. Zbadaj kod. Możesz uruchamiać komendy tylko do odczytu (np. import w `python -c`, `pytest`, grep).
+   Nie opieraj się wyłącznie na docs/arch/00-inventory.md — może być nieaktualny.
+2. Przedstaw plan: decyzje z odrzuconymi wariantami, kroki, ryzyka, pytania do mnie. Poczekaj na akceptację.
+3. Po akceptacji zapisz plan do docs/plans/{ID}.md wg szablonu z docs/plans/README.md (status: zaakceptowany,
+   baza = bieżący sha). Plan musi być samowystarczalny — wykona go inny agent (Codex), który nie zna tej
+   rozmowy. Podziel kroki na sesje i przy każdej sesji podaj agenta i effort (zasady: docs/PLAN.md §2).
+4. Zacommituj tylko plik planu: "plan: {ID} implementation plan". Nie implementuj.
+   Raport: podsumowanie planu w 5–10 punktach + lista sesji (numer, zakres, agent, effort).
+```
+
+**Wariant „rewizja”** — gdy etap E zatrzymał się (status planu `wstrzymany`). Agent · effort: jak wyżej.
+
+```text
+Zadanie {ID} — rewizja planu. Plan docs/plans/{ID}.md ma status „wstrzymany”, powód w §7 planu.
+Przeczytaj plan, docs/STATUS.md i `git log` od commita bazowego planu; sprawdź stan kodu, na którym
+wykonawca stanął. Nie zmieniaj kodu ani testów.
+Zaproponuj poprawki planu (co zmienić i dlaczego) i poczekaj na akceptację. Po akceptacji nanieś je:
+zachowaj odhaczone kroki, w §7 wpisz rozstrzygnięcie, zmienione kroki oznacz „(rew. {data})”,
+status „zaakceptowany”. Commit tylko pliku planu: "plan: {ID} revision". Nie implementuj.
+```
+
+### 5.8. E — realizacja planu (etap wykonania)
+
+**Agent · effort:** Codex · effort podany przy sesji w pliku planu (domyślnie high)
+
+```text
+Zadanie {ID} — etap E: realizacja zaakceptowanego planu, sesja {N} (kroki {od–do}).
+Przeczytaj docs/STATUS.md, opis {ID} w docs/PLAN.md, AGENTS.md §8, docs/plans/README.md
+i CAŁY plan docs/plans/{ID}.md. Wykonujesz tylko sesję {N}.
+
+Zasady:
+- Plan jest zaakceptowany i wiążący — nie projektuj od nowa. Decyzje z §3 planu traktuj jak decyzje właściciela.
+- Najpierw sprawdź, czy stan repo zgadza się z planem: poprzednie sesje odhaczone, pliki i funkcje z §2
+  planu istnieją, testy wymienione jako zielone są zielone. Jeśli nie — zatrzymaj się i zgłoś.
+- Ustaw status planu „w realizacji” (jeśli jeszcze nie jest).
+- Kroki wykonuj po kolei. Po każdym: weryfikacja podana w planie → odhaczenie [x] w pliku planu → commit
+  z komunikatem z planu (plik planu w tym samym commicie).
+- Drobne odstępstwa, które nie zmieniają decyzji z §3 (nazwa pomocniczej zmiennej, kolejność edycji,
+  dodatkowy import) — wykonaj i zapisz w §7 planu.
+- Punkt stopu z §5 planu, krok niewykonalny lub sprzeczny z kodem, weryfikacja nie przechodzi po 2–3
+  podejściach → zatrzymaj się: w §7 planu opisz, co się stało i jakie widzisz warianty; status „wstrzymany”;
+  commit tylko planu i STATUS.md; zgłoś. Nie obchodź problemu.
+- Obowiązują wszystkie zasady AGENTS.md (zakres, testy §5, styl §6.1, angielskie komentarze i docstringi §6.2).
+Na końcu sesji: pełny szybki `pytest`, `ruff check`, STATUS.md. Jeśli to ostatnia sesja planu — status
+„zrealizowany” i uzupełniony §8 Wynik. Raport wg AGENTS.md §7 + które kroki zrobione i co jest następną sesją.
+```
+
 ---
 
 ## 6. Gotowe prompty dla F0–F1
 
+Nad każdym promptem: **Agent · effort** — gdzie go uruchomić i z jakim effortem (tej linii nie wklejasz).
+Zadania [PLAN] mają dwa prompty: **P** (Claude Code, plan mode) i **E** (Codex, po jednej sesji planu).
+
 ### 6.1. F0.1 — infrastruktura repo
+
+**Agent · effort:** Codex · medium
 
 ```text
 Zadanie F0.1 (typ S). Przeczytaj docs/STATUS.md i opis F0.1 w docs/PLAN.md. Nie zmieniaj kodu w LunarLearn/.
@@ -375,6 +503,8 @@ Zadanie F0.1 (typ S). Przeczytaj docs/STATUS.md i opis F0.1 w docs/PLAN.md. Nie 
 ```
 
 ### 6.2. F0.2 — szkielet testów
+
+**Agent · effort:** Codex · high — helpery (`check_grad`, `assert_close_torch`) są wyrocznią dla całego projektu.
 
 ```text
 Zadanie F0.2 (typ S). Przeczytaj docs/STATUS.md i opis F0.2 w docs/PLAN.md. Nie zmieniaj kodu w LunarLearn/.
@@ -404,6 +534,8 @@ Biblioteka jeszcze się nie importuje (K-001, K-002) — wszystko, co importuje 
 
 ### 6.3. F0.3 — pilotaż: testy tokenizera
 
+**Agent · effort:** Codex · high
+
 ```text
 Zadanie F0.3 (typ T — tylko testy). Przeczytaj docs/STATUS.md i opis F0.3 w docs/PLAN.md.
 Zakres: LunarLearn/tokenizer/ (bpe.py, unigram.py, utlis.py). Ten pakiet nie zależy od reszty biblioteki.
@@ -418,6 +550,8 @@ Postępuj wg szablonu T (docs/PLAN.md §5.1, punkty 3–6). Znane: K-022.
 
 ### 6.4. F0.3N — pilotaż: naprawa tokenizera
 
+**Agent · effort:** Codex · high
+
 ```text
 Zadanie F0.3N (typ N). Szablon: docs/PLAN.md §5.2.
 Napraw: K-022 i wszystkie xfaile w tests/tokenizer/. Zakres zmian: LunarLearn/tokenizer/.
@@ -429,12 +563,19 @@ Po zakończeniu dopisz w raporcie 2–3 zdania: co w workflow T→N zadziałało
 
 ### 6.5. F1.1 — importy i cykle [PLAN]
 
-```text
-Zadanie F1.1 (typ N, [PLAN]). Przeczytaj docs/STATUS.md (K-001, K-002, K-016–K-019, K-028),
-docs/arch/00-inventory.md §1 i §4 oraz opis F1.1 w docs/PLAN.md.
-Cel: wszystkie podpakiety LunarLearn importują się bez błędów (tests/test_imports.py zielony).
+#### F1.1-P — plan
 
-Najpierw przedstaw plan i poczekaj na akceptację. Plan ma zawierać:
+**Agent · effort:** Claude Code (Opus) w plan mode · xhigh
+
+```text
+Zadanie F1.1 — etap P (planowanie, [PLAN]; typ N). Pracujesz w trybie planowania: nie zmieniaj kodu ani testów.
+Przeczytaj docs/STATUS.md (K-001, K-002, K-016–K-019, K-028, D-015), docs/arch/00-inventory.md §1 i §4,
+opis F1.1 w docs/PLAN.md, AGENTS.md §8 i docs/plans/README.md.
+Cel: wszystkie podpakiety LunarLearn importują się bez błędów (tests/test_imports.py zielony).
+Zweryfikuj stan importów, uruchamiając tests/test_imports.py i `python -c "import LunarLearn.<pakiet>"` —
+inventory może być nieaktualne.
+
+Przedstaw plan i poczekaj na akceptację. Plan ma zawierać:
 - gdzie przeniesiesz Stateful (propozycja: LunarLearn/core/stateful.py) i jak zachowasz zgodność
   `from LunarLearn.nn import Stateful` (re-eksport);
 - regułę importów bez cykli (import z modułu definiującego, nie z __init__ własnego pakietu)
@@ -443,15 +584,32 @@ Najpierw przedstaw plan i poczekaj na akceptację. Plan ma zawierać:
   i K-018 (eksport gradient_check; klasa GradientChecker to przyszła funkcja z backlogu);
 - jak sprawdzisz K-028 (importy w train/trainer.py);
 - eksport nieeksportowanych modeli (D-015): FasterRCNN (+ publiczne komponenty z faster_rcnn.py),
-  GoogLeNet, Swin/SwinTiny/SwinSmall/SwinBase — w __init__.py i __all__, tak jak ich sąsiedzi.
+  GoogLeNet, Swin/SwinTiny/SwinSmall/SwinBase — w __init__.py i __all__, tak jak ich sąsiedzi;
+- kolejność kroków tak, by po każdym kroku dało się uruchomić test_imports (które podpakiety zielenieją);
+- punkt stopu: błąd, który wychodzi po odblokowaniu importu i wymaga naprawy logiki, a nie importu.
 
-Po akceptacji: zmieniaj tylko importy/eksporty i przenosiny — bez naprawiania logiki. Każdy nowy błąd,
-który wyjdzie po odblokowaniu importów (np. AttributeError przy imporcie), zapisz jako K; napraw tylko,
-jeśli blokuje import. Usuń xfaile z tests/test_imports.py dla naprawionych K. Uzupełnij STATUS.md §5
-(konwencja importów). Commit, raport wg AGENTS.md §7.
+Ograniczenia dla wykonawcy, które mają się znaleźć w planie (§5–§6 szablonu): zmieniać tylko importy,
+eksporty i przenosiny — bez naprawiania logiki; każdy nowy błąd wykryty po odblokowaniu importów
+(np. AttributeError przy imporcie) zapisać jako K i naprawiać tylko wtedy, gdy blokuje import.
+
+Po akceptacji: zapisz plan do docs/plans/F1.1.md (sesje z agentem i effortem — wykonawca: Codex),
+zacommituj sam plik "plan: F1.1 implementation plan". Nie implementuj.
+```
+
+#### F1.1-E — realizacja (powtórz dla każdej sesji planu)
+
+**Agent · effort:** Codex · high (albo effort podany przy sesji w docs/plans/F1.1.md)
+
+```text
+Zadanie F1.1 — etap E: realizacja planu docs/plans/F1.1.md, sesja {N}. Szablon: docs/PLAN.md §5.8 — obowiązuje w całości.
+Przypomnienie zakresu: tylko importy, eksporty i przenosiny, bez naprawiania logiki. Nowe błędy po odblokowaniu
+importów → wpis K w STATUS.md; naprawiaj tylko, jeśli blokuje import. Usuwaj xfaile z tests/test_imports.py
+dla naprawionych K. W ostatniej sesji: uzupełnij STATUS.md §5 (konwencja importów).
 ```
 
 ### 6.6. F1.2 — backend i config
+
+**Agent · effort:** Codex · high
 
 ```text
 Zadanie F1.2 (typ T+N: najpierw commit z testami, potem commit z naprawą). Przeczytaj docs/STATUS.md
@@ -470,6 +628,8 @@ Raport wg AGENTS.md §7.
 
 ### 6.7. F1.3 — testy semantyki autogradu
 
+**Agent · effort:** Codex · xhigh. Naprawę (F1.3N, szablon §5.2) zleć potem **Claude Code · xhigh** — inny model niż autor testów (§2).
+
 ```text
 Zadanie F1.3 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1.
 Zakres: LunarLearn/core/tensor/tensor.py, parameter.py, utils.py (topo-sort, unbroadcast, ensure_tensor).
@@ -486,6 +646,9 @@ state_dict/load_state_dict; operatory Pythona (+, -, *, /, **, @, porównania, n
 ```
 
 ### 6.8. F1.4 / F1.5 / F1.6 / F1.7 — testy operacji (grupa {A|B|C|D})
+
+**Agent · effort:** Codex · F1.4 **xhigh** (projekt rejestru), F1.5 high, F1.6 **xhigh** (conv/pool/im2col), F1.7 high.
+Naprawy F1.xN (szablon §5.2): Codex · high, F1.6N · xhigh.
 
 ```text
 Zadanie {F1.4|F1.5|F1.6|F1.7} (typ T — tylko testy). Szablon: docs/PLAN.md §5.1.
@@ -507,14 +670,23 @@ wzór/ręczny przykład + check_grad. Porażki → K + xfail(strict=True) wg sza
 
 ### 6.9. F1.8 — przełączanie CPU/GPU w runtime [PLAN]
 
+Rekomendacja: zrób to zadanie na gałęzi pomocniczej `rework-F1.8` (§1) — plan i wszystkie sesje E tam,
+merge do `rework` po ostatniej sesji.
+
+#### F1.8-P — plan
+
+**Agent · effort:** Claude Code (Opus) w plan mode · xhigh
+
 ```text
-Zadanie F1.8 (typ N, [PLAN]). Przeczytaj docs/STATUS.md (K-004, D-002, D-014, K-027) i opis F1.8
-w docs/PLAN.md. Testy op-ów z F1.4–F1.7 są siatką bezpieczeństwa — muszą być zielone przed i po.
+Zadanie F1.8 — etap P (planowanie, [PLAN]; typ N). Pracujesz w trybie planowania: nie zmieniaj kodu ani testów.
+Przeczytaj docs/STATUS.md (K-004, D-002, D-014, K-027), opis F1.8 w docs/PLAN.md, AGENTS.md §8
+i docs/plans/README.md. Testy op-ów z F1.4–F1.7 są siatką bezpieczeństwa — muszą być zielone przed i po;
+sprawdź ich stan na starcie.
 
 Cel (D-002): użytkownik robi `import LunarLearn...`, potem `use_gpu()`, potem tworzy model —
 i wszystko liczy się na GPU. To samo dla set_dtype / set_mixed_precision.
 
-Najpierw przedstaw plan i poczekaj na akceptację. Oczekuję w nim:
+Przedstaw plan i poczekaj na akceptację. Oczekuję w nim:
 1. Wzorca dostępu do backendu w czasie wywołania, np.:
    - operacje na istniejących tensorach biorą moduł tablicowy z danych wejściowych
      (odpowiednik cupy.get_array_module), więc liczą tam, gdzie leżą dane — jak w PyTorchu;
@@ -529,15 +701,35 @@ Najpierw przedstaw plan i poczekaj na akceptację. Oczekuję w nim:
    stan wewnątrz bloku, pełne przywrócenie stanu po wyjściu (także po wyjątku), brak resetu seeda.
    Ewentualne uproszczenia (np. usunięcie precision_and_device) — tylko jako propozycja do akceptacji.
 5. Planu mechanicznej zamiany w ~235 plikach w paczkach (po katalogach), z testami po każdej paczce
-   i osobnym commitem na paczkę.
+   i osobnym commitem na paczkę. Wzorzec zamiany opisz w planie tak dokładnie (reguła + 2–3 przykłady
+   „przed → po” + komenda grep znajdująca wszystkie miejsca), żeby paczki dało się robić z effortem medium.
+6. Testów końcowych: test-strażnik K-004 zielony (usunięcie xfail); nowe testy `gpu`: use_gpu() po imporcie
+   → wyniki op-ów są tablicami CuPy; parametryzacja rejestru op-ów: CPU vs GPU zgodne (float32); prosty
+   model Dense na GPU robi krok treningu; `pytest -m gpu`. Ostatni krok: STATUS.md §5 (obowiązujący wzorzec)
+   i AGENTS.md §6 (sekcja Backend).
 
-Po akceptacji: wykonaj. Na końcu: test-strażnik K-004 zielony (usuń xfail); nowe testy `gpu`:
-use_gpu() po imporcie → wyniki op-ów są tablicami CuPy; parametryzacja rejestru op-ów: CPU vs GPU
-zgodne (float32); prosty model Dense na GPU robi krok treningu. Uruchom `pytest -m gpu`.
-Uzupełnij STATUS.md §5 o obowiązujący wzorzec i zaktualizuj AGENTS.md §6 (sekcja Backend).
+Podział na sesje (sugestia, popraw, jeśli trzeba): sesja 1 — wzorzec w rdzeniu (backend, Tensor, ops),
+Tensor.to(), błąd mieszania urządzeń (Codex · xhigh); sesja 2 — context.py + testy (Codex · xhigh);
+sesje 3..n — paczki mechanicznej zamiany (Codex · medium); ostatnia — testy gpu, strażnik, dokumentacja
+(Codex · high).
+
+Po akceptacji: zapisz plan do docs/plans/F1.8.md, zacommituj sam plik "plan: F1.8 implementation plan".
+Nie implementuj.
+```
+
+#### F1.8-E — realizacja (powtórz dla każdej sesji planu)
+
+**Agent · effort:** Codex · effort podany przy sesji w docs/plans/F1.8.md (rdzeń xhigh, paczki medium, końcowa high)
+
+```text
+Zadanie F1.8 — etap E: realizacja planu docs/plans/F1.8.md, sesja {N}. Szablon: docs/PLAN.md §5.8 — obowiązuje w całości.
+Testy op-ów z F1.4–F1.7 muszą być zielone przed sesją i po każdym kroku. Testy `gpu` uruchamiaj
+(`pytest -m gpu`), jeśli CuPy jest dostępne; jeśli nie — zgłoś to, zamiast je pomijać.
 ```
 
 ### 6.10. F1.9 — sprzątanie według decyzji
+
+**Agent · effort:** Codex · medium
 
 ```text
 Zadanie F1.9 (typ S). Przeczytaj docs/STATUS.md (D-005, D-006, D-007, D-010, D-011, §4.1, K-020,
@@ -566,3 +758,4 @@ Pełny `pytest`, STATUS.md, raport wg AGENTS.md §7.
 |---|---|---|
 | 2026-12-09 | Utworzenie planu (F0–F9, prompty dla F0–F1). | Start przeróbki po analizie repo. |
 | 2026-12-09 | Odpowiedzi na Q-1…Q-4 (D-007 zmienione, D-013–D-015) wpięte w F1.1, F1.2, F1.8, F1.9, F3, F7; zasady stylu i angielskich komentarzy (D-016, D-017) dodane do AGENTS.md §6.1–6.2 i szablonów N/F. | Decyzje właściciela. |
+| 2026-12-10 | Podział ról między agentami i effort (D-018): §2 „Który agent i jaki effort”, kolumna „Agent · effort” w tabelach F0–F2, linia „Agent · effort” nad każdym szablonem i gotowym promptem. Zadania [PLAN] dzielone na etapy P (Claude Code) i E (Codex) z planem w pliku `docs/plans/<ID>.md`: nowe szablony §5.7–5.8, `docs/plans/README.md`, AGENTS.md §8, CLAUDE.md; prompty F1.1 i F1.8 rozbite na P + E. F1.3N przeniesione do Claude Code (inny model niż testy rdzenia). | Planowanie w Claude Code, kodowanie w Codexie; plan musi przechodzić między agentami bez pamięci rozmowy. |

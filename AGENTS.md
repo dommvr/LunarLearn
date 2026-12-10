@@ -20,6 +20,8 @@ To nie jest zamiennik PyTorcha. Nie dodawaj funkcji „na zapas”.
 - **`docs/STATUS.md`** — aktualny stan każdego modułu, decyzje właściciela, lista znanych problemów (`K-xxx`).
   To jest pamięć projektu między sesjami. **Czytaj go na starcie, aktualizuj na końcu każdego zadania.**
 - **`docs/PLAN.md`** — fazy, zadania i prompty. Wykonuj tylko zadanie, które dostałeś.
+- **`docs/plans/<ID>.md`** — zaakceptowane plany zadań [PLAN], przekazywane między agentami (sekcja 8).
+  Format i cykl życia: `docs/plans/README.md`.
 - **`docs/arch/00-inventory.md`** — mapa architektury (API, graf importów, cykle). Wygenerowana statycznie
   na commicie `681c9c4`; dobra jako mapa, ale **nie wykrywa błędów runtime** i może być nieaktualna.
 
@@ -161,3 +163,27 @@ Zanim skończysz:
 
 Jeśli utkniesz (ten sam test nie przechodzi po 2–3 podejściach, albo naprawa wymaga zmiany architektury):
 **przerwij i zgłoś**, zamiast obchodzić problem.
+
+W etapie E (sekcja 8) raport zawiera dodatkowo: które kroki planu zrobione, status planu i co jest
+następną sesją planu.
+
+## 8. Zadania [PLAN] — plan zapisany w pliku, realizacja w osobnej sesji
+
+Zadania architektoniczne (oznaczone w `docs/PLAN.md` jako **[PLAN]**) mają dwa etapy, zwykle wykonywane
+przez różnych agentów (D-018). Rozmowa nie przechodzi między sesjami — **przechodzi plik
+`docs/plans/<ID>.md`** (format, szablon i statusy: `docs/plans/README.md`).
+
+- **Etap P — planowanie.** Nie zmieniasz kodu ani testów. Badasz kod (komendy tylko do odczytu),
+  przedstawiasz plan i czekasz na akceptację właściciela. Po akceptacji zapisujesz plan do
+  `docs/plans/<ID>.md` (status `zaakceptowany`) i commitujesz **tylko** ten plik (`plan: <ID> implementation plan`).
+  **Nie implementujesz**, nawet jeśli narzędzie po akceptacji pozwala edytować pliki — chyba że właściciel
+  wprost poleci realizację w tej samej sesji. Plan musi być samowystarczalny: wykona go agent,
+  który nie zna Twojej rozmowy.
+- **Etap E — realizacja.** Plan jest zaakceptowany i **wiążący** — nie projektuj od nowa, decyzje z planu
+  traktuj jak decyzje właściciela. Wykonujesz tylko wskazaną sesję planu, kroki po kolei; po każdym kroku
+  weryfikacja z planu, odhaczenie `[x]` w pliku planu i commit (plik planu w tym samym commicie).
+  Drobne odstępstwa, które nie zmieniają decyzji, zapisujesz w §7 planu. Przy punkcie stopu, błędzie
+  w planie albo 2–3 nieudanych podejściach: przerywasz, opisujesz sytuację i warianty w §7 planu,
+  ustawiasz status `wstrzymany`, commitujesz plan + STATUS.md i zgłaszasz. Plan poprawia etap P (rewizja).
+- **Brak zaakceptowanego planu.** Jeśli dostałeś zadanie [PLAN], a `docs/plans/<ID>.md` ze statusem
+  `zaakceptowany` (lub `w realizacji`) nie istnieje — wykonujesz etap P, nigdy od razu implementacji.
