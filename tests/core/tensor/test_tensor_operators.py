@@ -42,7 +42,6 @@ def test_tensor_reflected_scalar_operators(lunar, expression):
 
 
 @pytest.mark.parametrize("op", [eq, ne, lt, le, gt, ge])
-@pytest.mark.xfail(strict=True, reason="K-069")
 def test_comparison_returns_bool_mask_without_grad(lunar, op):
     a, b = [0.1, -0.3, 0.7], [0.1, 0.7, -0.3]
     actual = op(lunar.Tensor(a, requires_grad=True), lunar.Tensor(b, requires_grad=True))
@@ -54,7 +53,6 @@ def test_comparison_returns_bool_mask_without_grad(lunar, op):
 
 
 @pytest.mark.parametrize("threshold", [0.0, 1.1], ids=["mixed-mask", "empty-selection"])
-@pytest.mark.xfail(strict=True, reason="K-069", raises=IndexError)
 def test_comparison_mask_indexes_tensor_with_backward(lunar, threshold):
     values = [0.1, -0.3, 0.7]
     x = lunar.Tensor(values, requires_grad=True)
@@ -67,7 +65,6 @@ def test_comparison_mask_indexes_tensor_with_backward(lunar, threshold):
     assert_close_torch(x.grad, ref.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-069", raises=TypeError)
 def test_where_backpropagates_through_both_mask_branches(lunar):
     from lunarlearn.core.tensor.ops import where
 
@@ -85,7 +82,6 @@ def test_where_backpropagates_through_both_mask_branches(lunar):
     assert_close_torch(y.grad, ref_y.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-074", raises=TypeError)
 def test_invert_negates_bool_mask(lunar):
     values = [0.1, -0.3, 0.7]
     actual = ~(lunar.Tensor(values, requires_grad=True) > 0.0)
@@ -99,8 +95,8 @@ def test_invert_negates_bool_mask(lunar):
 @pytest.mark.parametrize(
     "mask_first",
     [
-        pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-010"), id="mask-times-x"),
-        pytest.param(False, marks=pytest.mark.xfail(strict=True, reason="K-069"), id="x-times-mask"),
+        pytest.param(True, id="mask-times-x"),
+        pytest.param(False, id="x-times-mask"),
     ],
 )
 def test_mask_multiplication_preserves_float_type_and_grad(lunar, mask_first):
@@ -121,7 +117,6 @@ def test_mask_multiplication_preserves_float_type_and_grad(lunar, mask_first):
     assert_close_torch(x.grad, ref.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-010")
 def test_subtracting_mask_from_one_uses_promoted_integer_type(lunar):
     values = [0.1, -0.3, 0.7]
     actual = 1 - (lunar.Tensor(values) > 0.0)
@@ -134,7 +129,6 @@ def test_subtracting_mask_from_one_uses_promoted_integer_type(lunar):
 
 
 @pytest.mark.parametrize("name", ["sum", "all", "any"])
-@pytest.mark.xfail(strict=True, reason="K-069")
 def test_mask_reduction_matches_torch_type_and_values(lunar, name):
     values = [0.1, -0.3, 0.7]
     mask = lunar.Tensor(values, requires_grad=True) > 0.0
@@ -146,7 +140,6 @@ def test_mask_reduction_matches_torch_type_and_values(lunar, name):
     assert_close_torch(actual, expected)
 
 
-@pytest.mark.xfail(strict=True, reason="K-010")
 def test_binary_operator_preserves_promoted_dtype(lunar):
     integers = np.array([1, 3], dtype=np.int32)
     fractions = np.array([0.1, 0.3], dtype=np.float32)

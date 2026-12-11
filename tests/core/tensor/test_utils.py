@@ -110,7 +110,6 @@ def test_ensure_tensor_preserves_tensor_and_parameter_master_identity(lunar):
     assert ensure_tensor(parameter) is parameter.master
 
 
-@pytest.mark.xfail(strict=True, reason="K-082")
 def test_ensure_tensor_honors_int64_without_rounding_through_float64(lunar):
     from lunarlearn.core.tensor.utils import ensure_tensor
 

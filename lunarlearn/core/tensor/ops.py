@@ -574,17 +574,17 @@ def elementwise_op(a: Tensor, b: Tensor, op, grad_fn, name):
         name (str): Name of the operation.
 
     Returns:
-        Tensor: Result tensor with autograd tracking.
+        Tensor: Result tensor with autograd tracking, of the dtype promoted from both operands.
     """
-    a = ensure_tensor(a)
-    b = ensure_tensor(b)
+    a = ensure_tensor(a, like=b)
+    b = ensure_tensor(b, like=a)
     dtype = promote_dtype(a.dtype, b.dtype)
 
     data = op(a.data.astype(dtype), b.data.astype(dtype))
     requires_grad = a.requires_grad or b.requires_grad
     if not backend.is_grad_enabled():
         requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=requires_grad, dtype=dtype)
     out.is_leaf = False
     out.grad_fn = name
 
@@ -675,6 +675,11 @@ def multiply(a: Tensor, b: Tensor) -> Tensor:
     return dispatch_amp("multiply", _multiply_impl, a, b)
 
 def _divide_impl(a: Tensor, b: Tensor) -> Tensor:
+    a = ensure_tensor(a, like=b)
+    b = ensure_tensor(b, like=a)
+    if a.dtype.kind not in "fc" and b.dtype.kind not in "fc":
+        # The quotient of integers is not always an integer, e.g. 1 / 2 = 0.5
+        a = a.astype(backend.DTYPE)
     return elementwise_op(
         a, b,
         op=xp.divide,
@@ -775,14 +780,15 @@ def minimum(a: Tensor, b: Tensor) -> Tensor:
     return dispatch_amp("minimum", _minimum_impl, a, b)
 
 def _where_impl(condition: Tensor, a: Tensor, b: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    b = ensure_tensor(b)
+    mask = ensure_tensor(condition).data.astype(bool)
+    a = ensure_tensor(a, like=b)
+    b = ensure_tensor(b, like=a)
     dtype = promote_dtype(a.dtype, b.dtype)
-    data = xp.where(condition.data, a.data, b.data)
+    data = xp.where(mask, a.data.astype(dtype), b.data.astype(dtype))
     requires_grad = a.requires_grad or b.requires_grad
     if not backend.is_grad_enabled():
         requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=requires_grad, dtype=dtype)
     out.is_leaf = False
     out.grad_fn = "where"
 
@@ -801,14 +807,14 @@ def _where_impl(condition: Tensor, a: Tensor, b: Tensor) -> Tensor:
         grad_out = out.grad
 
         if a.requires_grad:
-            grad_a = grad_out * condition.data
+            grad_a = grad_out * mask
             if a.grad is None:
                 a.grad = grad_a
             else:
                 a.grad += grad_a
 
         if b.requires_grad:
-            grad_b = grad_out * (~condition.data)
+            grad_b = grad_out * ~mask
             if b.grad is None:
                 b.grad = grad_b
             else:
@@ -837,9 +843,9 @@ def where(condition: Tensor, a: Tensor, b: Tensor) -> Tensor:
 # ============================================================
 
 def _eq_impl(a: Tensor, b: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    b = ensure_tensor(b)
-    return Tensor(a.data == b.data, requires_grad=False)
+    a = ensure_tensor(a, like=b)
+    b = ensure_tensor(b, like=a)
+    return Tensor(a.data == b.data, requires_grad=False, dtype=bool)
 
 def eq(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -850,14 +856,14 @@ def eq(a: Tensor, b: Tensor) -> Tensor:
         b (Tensor): Second operand.
 
     Returns:
-        Tensor: Boolean mask (cast to int for autograd graph).
+        Tensor: Mask of dtype bool, without a gradient.
     """
     return dispatch_amp("eq", _eq_impl, a, b)
 
 def _ne_impl(a: Tensor, b: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    b = ensure_tensor(b)
-    return Tensor(a.data != b.data, requires_grad=False)
+    a = ensure_tensor(a, like=b)
+    b = ensure_tensor(b, like=a)
+    return Tensor(a.data != b.data, requires_grad=False, dtype=bool)
 
 def ne(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -868,14 +874,14 @@ def ne(a: Tensor, b: Tensor) -> Tensor:
         b (Tensor): Second operand.
 
     Returns:
-        Tensor: Boolean mask (cast to int for autograd graph).
+        Tensor: Mask of dtype bool, without a gradient.
     """
     return dispatch_amp("ne", _ne_impl, a, b)
 
 def _lt_impl(a: Tensor, b: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    b = ensure_tensor(b)
-    return Tensor(a.data < b.data, requires_grad=False)
+    a = ensure_tensor(a, like=b)
+    b = ensure_tensor(b, like=a)
+    return Tensor(a.data < b.data, requires_grad=False, dtype=bool)
 
 def lt(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -886,14 +892,14 @@ def lt(a: Tensor, b: Tensor) -> Tensor:
         b (Tensor): Second operand.
 
     Returns:
-        Tensor: Boolean mask (cast to int for autograd graph).
+        Tensor: Mask of dtype bool, without a gradient.
     """
     return dispatch_amp("lt", _lt_impl, a, b)
 
 def _le_impl(a: Tensor, b: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    b = ensure_tensor(b)
-    return Tensor(a.data <= b.data, requires_grad=False)
+    a = ensure_tensor(a, like=b)
+    b = ensure_tensor(b, like=a)
+    return Tensor(a.data <= b.data, requires_grad=False, dtype=bool)
 
 def le(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -904,14 +910,14 @@ def le(a: Tensor, b: Tensor) -> Tensor:
         b (Tensor): Second operand.
 
     Returns:
-        Tensor: Boolean mask (cast to int for autograd graph).
+        Tensor: Mask of dtype bool, without a gradient.
     """
     return dispatch_amp("le", _le_impl, a, b)
 
 def _gt_impl(a: Tensor, b: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    b = ensure_tensor(b)
-    return Tensor(a.data > b.data, requires_grad=False)
+    a = ensure_tensor(a, like=b)
+    b = ensure_tensor(b, like=a)
+    return Tensor(a.data > b.data, requires_grad=False, dtype=bool)
 
 def gt(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -922,14 +928,14 @@ def gt(a: Tensor, b: Tensor) -> Tensor:
         b (Tensor): Second operand.
 
     Returns:
-        Tensor: Boolean mask (cast to int for autograd graph).
+        Tensor: Mask of dtype bool, without a gradient.
     """
     return dispatch_amp("gt", _gt_impl, a, b)
 
 def _ge_impl(a: Tensor, b: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    b = ensure_tensor(b)
-    return Tensor(a.data >= b.data, requires_grad=False)
+    a = ensure_tensor(a, like=b)
+    b = ensure_tensor(b, like=a)
+    return Tensor(a.data >= b.data, requires_grad=False, dtype=bool)
 
 def ge(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -940,7 +946,7 @@ def ge(a: Tensor, b: Tensor) -> Tensor:
         b (Tensor): Second operand.
 
     Returns:
-        Tensor: Boolean mask (cast to int for autograd graph).
+        Tensor: Mask of dtype bool, without a gradient.
     """
     return dispatch_amp("ge", _ge_impl, a, b)
 
@@ -949,9 +955,9 @@ def ge(a: Tensor, b: Tensor) -> Tensor:
 # ============================================================
 
 def _logical_and_impl(a: Tensor, b: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    b = ensure_tensor(b)
-    return Tensor(xp.logical_and(a.data, b.data), requires_grad=False)
+    a = ensure_tensor(a, like=b)
+    b = ensure_tensor(b, like=a)
+    return Tensor(xp.logical_and(a.data, b.data), requires_grad=False, dtype=bool)
 
 def logical_and(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -970,9 +976,9 @@ def logical_and(a: Tensor, b: Tensor) -> Tensor:
     return dispatch_amp("logical_and", _logical_and_impl, a, b)
 
 def _logical_or_impl(a: Tensor, b: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    b = ensure_tensor(b)
-    return Tensor(xp.logical_or(a.data, b.data), requires_grad=False)
+    a = ensure_tensor(a, like=b)
+    b = ensure_tensor(b, like=a)
+    return Tensor(xp.logical_or(a.data, b.data), requires_grad=False, dtype=bool)
 
 def logical_or(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -991,9 +997,9 @@ def logical_or(a: Tensor, b: Tensor) -> Tensor:
     return dispatch_amp("logical_or", _logical_or_impl, a, b)
 
 def _logical_xor_impl(a: Tensor, b: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    b = ensure_tensor(b)
-    return Tensor(xp.logical_xor(a.data, b.data), requires_grad=False)
+    a = ensure_tensor(a, like=b)
+    b = ensure_tensor(b, like=a)
+    return Tensor(xp.logical_xor(a.data, b.data), requires_grad=False, dtype=bool)
 
 def logical_xor(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -1013,9 +1019,9 @@ def logical_xor(a: Tensor, b: Tensor) -> Tensor:
 
 def _logical_not_impl(a: Tensor) -> Tensor:
     a = ensure_tensor(a)
-    return Tensor(xp.logical_not(a.data), requires_grad=False)
+    return Tensor(xp.logical_not(a.data), requires_grad=False, dtype=bool)
 
-def logical_not(a: Tensor, b: Tensor) -> Tensor:
+def logical_not(a: Tensor) -> Tensor:
     """
     Elementwise logical NOT.
 
@@ -1028,7 +1034,7 @@ def logical_not(a: Tensor, b: Tensor) -> Tensor:
     Notes:
         - No gradients are propagated (non-differentiable).
     """
-    return dispatch_amp("logical_not", _logical_not_impl, a, b)
+    return dispatch_amp("logical_not", _logical_not_impl, a)
 
 # ============================================================
 # Reduction operations
@@ -1036,11 +1042,13 @@ def logical_not(a: Tensor, b: Tensor) -> Tensor:
 
 def _sum_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
     a = ensure_tensor(a)
-    data = xp.sum(a.data, axis=axis, keepdims=keepdims)
+    # The sum of a mask is its number of True values, so it needs an integer dtype
+    dtype = a.dtype if a.dtype.kind in "fc" else xp.int64
+    data = xp.sum(a.data, axis=axis, dtype=dtype, keepdims=keepdims)
     requires_grad = a.requires_grad
     if not backend.is_grad_enabled():
         requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=requires_grad, dtype=dtype)
     out.is_leaf = False
     out.grad_fn = "sum"
 
@@ -1076,7 +1084,7 @@ def sum(a: Tensor, axis=None, keepdims=False) -> Tensor:
         keepdims (bool): Whether to retain reduced dims.
 
     Returns:
-        Tensor: Summed tensor.
+        Tensor: Summed tensor. Bool and integer inputs give int64.
     """
     return dispatch_amp("sum", _sum_impl, a, axis=axis, keepdims=keepdims)
 
@@ -1131,11 +1139,13 @@ def cumsum(a: Tensor, axis: int = -1) -> Tensor:
 
 def _mean_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
     a = ensure_tensor(a)
+    # The mean of a mask is the fraction of True values, so it needs a float dtype
+    dtype = a.dtype if a.dtype.kind in "fc" else backend.DTYPE
     data = xp.mean(a.data, axis=axis, keepdims=keepdims)
     requires_grad = a.requires_grad
     if not backend.is_grad_enabled():
         requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=requires_grad, dtype=dtype)
     out.is_leaf = False
     out.grad_fn = "mean"
 
@@ -1171,7 +1181,7 @@ def mean(a: Tensor, axis=None, keepdims=False) -> Tensor:
         keepdims (bool): Whether to retain reduced dims.
 
     Returns:
-        Tensor: Mean tensor.
+        Tensor: Mean tensor. Bool and integer inputs give the backend dtype.
     """
     return dispatch_amp("mean", _mean_impl, a, axis=axis, keepdims=keepdims)
 
@@ -1433,7 +1443,7 @@ def _matmul_impl(a: Tensor, b: Tensor) -> Tensor:
     requires_grad = a.requires_grad or b.requires_grad
     if not backend.is_grad_enabled():
         requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=requires_grad, dtype=dtype)
     out.is_leaf = False
     out.grad_fn = "matmul"
 
@@ -1494,7 +1504,7 @@ def _dot_impl(a: Tensor, b: Tensor) -> Tensor:
     requires_grad = a.requires_grad or b.requires_grad
     if not backend.is_grad_enabled():
         requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=requires_grad, dtype=dtype)
     out.is_leaf = False
     out.grad_fn = "dot"
 
@@ -1821,12 +1831,13 @@ def _stack_impl(tensors: list[Tensor], axis=0) -> Tensor:
     # Ensure all are Tensor
     tensors = [ensure_tensor(t) for t in tensors]
 
+    dtype = promote_dtype(*tensors)
     data = xp.stack([t.data for t in tensors], axis=axis)
     requires_grad = any(t.requires_grad for t in tensors)
     if not backend.is_grad_enabled():
         requires_grad = False
 
-    out = Tensor(data, requires_grad=requires_grad, dtype=tensors[0].dtype)
+    out = Tensor(data, requires_grad=requires_grad, dtype=dtype)
     out.is_leaf = False
     out.grad_fn = "stack"
 
@@ -3788,8 +3799,7 @@ def _solve_impl(a: Tensor, b: Tensor) -> Tensor:
     if not backend.is_grad_enabled():
         requires_grad = False
 
-    # Result dtype follows a.dtype (same as your matmul convention)
-    out = Tensor(X.astype(dtype, copy=False), requires_grad=requires_grad, dtype=a.dtype)
+    out = Tensor(X.astype(dtype, copy=False), requires_grad=requires_grad, dtype=dtype)
     out.is_leaf = False
     out.grad_fn = "solve"
 

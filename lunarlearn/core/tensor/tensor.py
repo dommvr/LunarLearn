@@ -126,29 +126,29 @@ class Tensor(Stateful):
     # ======================================================
     def __add__(self, other):
         """Elementwise addition (self + other)."""
-        return ops.add(self, ensure_tensor(other))
+        return ops.add(self, ensure_tensor(other, like=self))
     def __radd__(self, other):
         """Elementwise addition (other + self)."""
-        return ops.add(ensure_tensor(other), self)
+        return ops.add(ensure_tensor(other, like=self), self)
 
-    def __sub__(self, other): return ops.subtract(self, ensure_tensor(other))
+    def __sub__(self, other): return ops.subtract(self, ensure_tensor(other, like=self))
     """Elementwise subtraction (self - other)."""
-    def __rsub__(self, other): return ops.subtract(ensure_tensor(other), self)
+    def __rsub__(self, other): return ops.subtract(ensure_tensor(other, like=self), self)
     """Elementwise subtraction (other - self)."""
 
-    def __mul__(self, other): return ops.multiply(self, ensure_tensor(other))
+    def __mul__(self, other): return ops.multiply(self, ensure_tensor(other, like=self))
     """Elementwise multiplication (self * other)."""
-    def __rmul__(self, other): return ops.multiply(ensure_tensor(other), self)
+    def __rmul__(self, other): return ops.multiply(ensure_tensor(other, like=self), self)
     """Elementwise multiplication (other * self)."""
 
-    def __truediv__(self, other): return ops.divide(self, ensure_tensor(other))
+    def __truediv__(self, other): return ops.divide(self, ensure_tensor(other, like=self))
     """Elementwise division (self / other)."""
-    def __rtruediv__(self, other): return ops.divide(ensure_tensor(other), self)
+    def __rtruediv__(self, other): return ops.divide(ensure_tensor(other, like=self), self)
     """Elementwise division (other / self)."""
 
-    def __pow__(self, other): return ops.power(self, ensure_tensor(other))
+    def __pow__(self, other): return ops.power(self, ensure_tensor(other, like=self))
     """Elementwise power (self ** other)."""
-    def __rpow__(self, other): return ops.power(ensure_tensor(other), self)
+    def __rpow__(self, other): return ops.power(ensure_tensor(other, like=self), self)
     """Elementwise power (other ** self)."""
 
     def __abs__(self): return ops.abs(self)
@@ -161,53 +161,53 @@ class Tensor(Stateful):
     # ======================================================
     def __matmul__(self, other):
         """Matrix multiplication using '@' operator."""
-        return ops.matmul(self, ensure_tensor(other))
+        return ops.matmul(self, ensure_tensor(other, like=self))
 
     # ======================================================
     # Comparison operators
     # ======================================================
     def __eq__(self, other):
         """Elementwise equality (==)."""
-        return ops.eq(self, ensure_tensor(other))
+        return ops.eq(self, ensure_tensor(other, like=self))
     def __ne__(self, other):
         """Elementwise inequality (!=)."""
-        return ops.ne(self, ensure_tensor(other))
+        return ops.ne(self, ensure_tensor(other, like=self))
     def __lt__(self, other):
         """Elementwise less-than (<)."""
-        return ops.lt(self, ensure_tensor(other))
+        return ops.lt(self, ensure_tensor(other, like=self))
     def __le__(self, other):
         """Elementwise less-or-equal (<=)."""
-        return ops.le(self, ensure_tensor(other))
+        return ops.le(self, ensure_tensor(other, like=self))
     def __gt__(self, other):
         """Elementwise greater-than (>)."""
-        return ops.gt(self, ensure_tensor(other))
+        return ops.gt(self, ensure_tensor(other, like=self))
     def __ge__(self, other):
         """Elementwise greater-or-equal (>=)."""
-        return ops.ge(self, ensure_tensor(other))
+        return ops.ge(self, ensure_tensor(other, like=self))
 
     # ======================================================
     # Logical operators
     # ======================================================
     def __and__(self, other):
         """Elementwise logical AND (&)."""
-        return ops.logical_and(self, ensure_tensor(other))
+        return ops.logical_and(self, ensure_tensor(other, like=self))
     def __rand__(self, other):
         """Elementwise logical AND (&)."""
-        return ops.logical_and(ensure_tensor(other), self)
+        return ops.logical_and(ensure_tensor(other, like=self), self)
 
     def __or__(self, other):
         """Elementwise logical OR (|)."""
-        return ops.logical_or(self, ensure_tensor(other))
+        return ops.logical_or(self, ensure_tensor(other, like=self))
     def __ror__(self, other):
         """Elementwise logical OR (|)."""
-        return ops.logical_or(ensure_tensor(other), self)
+        return ops.logical_or(ensure_tensor(other, like=self), self)
 
     def __xor__(self, other):
         """Elementwise logical XOR (^)."""
-        return ops.logical_xor(self, ensure_tensor(other))
+        return ops.logical_xor(self, ensure_tensor(other, like=self))
     def __rxor__(self, other):
         """Elementwise logical XOR (^)."""
-        return ops.logical_xor(ensure_tensor(other), self)
+        return ops.logical_xor(ensure_tensor(other, like=self), self)
 
     def __invert__(self):
         """Elementwise logical NOT (~)."""
@@ -267,10 +267,10 @@ class Tensor(Stateful):
 
     def all(self, axis=None, keepdims=False):
         """Returns True if all elements evaluate to True."""
-        return Tensor(xp.all(self.data, axis=axis, keepdims=keepdims), requires_grad=False)
+        return Tensor(xp.all(self.data, axis=axis, keepdims=keepdims), requires_grad=False, dtype=bool)
     def any(self, axis=None, keepdims=False):
         """Returns True if any element evaluates to True."""
-        return Tensor(xp.any(self.data, axis=axis, keepdims=keepdims), requires_grad=False)
+        return Tensor(xp.any(self.data, axis=axis, keepdims=keepdims), requires_grad=False, dtype=bool)
 
     # ======================================================
     # Conversion / utility
@@ -532,7 +532,8 @@ class Tensor(Stateful):
             for p in parents:
                 p.grad = None
             self._backward()
-            return [(p, p.grad) for p in parents if p.grad is not None]
+            # Operations compute in a common dtype, but a gradient has the dtype of its tensor
+            return [(p, p.grad.astype(p.dtype, copy=False)) for p in parents if p.grad is not None]
         finally:
             for t, saved_grad in zip(tensors, saved, strict=True):
                 t.grad = saved_grad

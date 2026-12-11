@@ -10,17 +10,43 @@ MIXED_PRECISION = backend.MIXED_PRECISION
 SAFE_FACTOR = backend.SAFE_FACTOR
 
 
-def ensure_tensor(obj, dtype=None):
+def ensure_tensor(obj, dtype=None, like=None):
     """
     Ensure the input is a Tensor.
     Scalars, lists, numpy/cupy arrays get wrapped automatically.
+
+    Args:
+        obj (Tensor, Parameter or array-like): Object to wrap. A Tensor is returned unchanged
+            and a Parameter is replaced with its master tensor.
+        dtype (str or np.dtype, optional): Dtype of the new tensor. Defaults to the backend dtype.
+        like (Tensor or Parameter, optional): Other operand of a binary operation. If dtype is
+            None, a wrapped value takes the dtype of `like`, see `_operand_dtype`.
+
+    Returns:
+        Tensor: `obj` as a tensor.
     """
     if isinstance(obj, Tensor):
         return obj
     if isinstance(obj, Parameter):
         return obj.master
-    data = xp.array(obj, dtype=DTYPE)
+    if dtype is None and isinstance(like, (Tensor, Parameter)):
+        dtype = _operand_dtype(obj, ensure_tensor(like))
+    data = xp.array(obj, dtype=DTYPE if dtype is None else dtype)
     return Tensor(data, dtype=dtype)
+
+def _operand_dtype(value, tensor):
+    """
+    Choose the dtype of a number, list or array used in an operation with `tensor`.
+
+    The value takes the dtype of the tensor, so 0.5 * x stays float16 for a float16 x.
+    It keeps its own kind only if that is higher (bool < integer < float). As in PyTorch,
+    integers then become int64, e.g. in 1 - mask, and floats get the backend dtype.
+    """
+    rank = {"b": 0, "u": 1, "i": 1, "f": 2}
+    kind = xp.asarray(value).dtype.kind
+    if rank.get(kind, 3) <= rank.get(tensor.dtype.kind, 3):
+        return tensor.dtype
+    return xp.int64 if kind in "ui" else backend.DTYPE
 
 def normalize_index(idx):
     if isinstance(idx, Tensor):
