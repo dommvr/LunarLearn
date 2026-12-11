@@ -1,0 +1,297 @@
+import os
+import subprocess
+import sys
+from pathlib import Path
+from textwrap import dedent
+
+import pytest
+
+from tests.test_imports import _PACKAGES
+
+_ROOT = Path(__file__).resolve().parents[3]
+_BLOCK_CUPY = 'import sys\nsys.modules["cupy"] = None\n'
+
+
+def _run(code, cwd, config=None, args=(), *, block_cupy=True):
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(_ROOT)
+    if config is None:
+        env.pop("LUNAR_CONFIG", None)
+    else:
+        env["LUNAR_CONFIG"] = str(config)
+    script = (_BLOCK_CUPY if block_cupy else "") + dedent(code)
+    return subprocess.run(
+        [sys.executable, "-c", script, *args],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=30,
+        check=False,
+    )
+
+
+def _assert_success(result):
+    assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
+
+
+@pytest.mark.parametrize(("env_seed", "expected"), [(37, 37), (None, 42)])
+def test_config_prefers_env_then_working_directory(tmp_path, env_seed, expected):
+    (tmp_path / "lunar_config.yaml").write_text("seed: 42\n", encoding="utf-8")
+    config = None
+    if env_seed is not None:
+        config = "explicit.yaml"
+        (tmp_path / config).write_text(f"seed: {env_seed}\n", encoding="utf-8")
+
+    result = _run(
+        f"""
+        from lunarlearn.core.backend.config import CONFIG
+        from lunarlearn.core.backend import backend
+
+        assert CONFIG["seed"] == {expected}
+        assert backend.SEED == {expected}
+        """,
+        tmp_path,
+        config,
+    )
+    _assert_success(result)
+
+
+@pytest.mark.xfail(strict=True, reason="K-005", raises=AssertionError)
+def test_missing_env_config_falls_back_to_working_directory(tmp_path):
+    (tmp_path / "lunar_config.yaml").write_text("seed: 42\n", encoding="utf-8")
+    result = _run(
+        """
+        from lunarlearn.core.backend import backend
+
+        assert backend.SEED == 42
+        """,
+        tmp_path,
+        "missing.yaml",
+    )
+    _assert_success(result)
+
+
+@pytest.mark.xfail(strict=True, reason="K-005", raises=AssertionError)
+def test_config_falls_back_to_packaged_file(tmp_path):
+    result = _run(
+        """
+        from lunarlearn.core.backend.config import CONFIG
+
+        assert CONFIG["device"] == "cpu"
+        assert CONFIG["dtype"] == "float32"
+        assert CONFIG["seed"] == 997
+        """,
+        tmp_path,
+    )
+    _assert_success(result)
+
+
+@pytest.mark.xfail(strict=True, reason="K-006", raises=AssertionError)
+def test_autograd_key_controls_gradient_recording(tmp_path):
+    (tmp_path / "lunar_config.yaml").write_text("autograd: false\n", encoding="utf-8")
+
+    result = _run(
+        """
+        from lunarlearn.core import Tensor, is_grad_enabled
+
+        assert is_grad_enabled() is False
+        assert Tensor([1.0], requires_grad=True).requires_grad is False
+        """,
+        tmp_path,
+    )
+    _assert_success(result)
+
+
+@pytest.mark.xfail(strict=True, reason="K-005", raises=AssertionError)
+def test_import_ignores_sys_argv(tmp_path):
+    result = _run(
+        """
+        from lunarlearn.core import Tensor
+
+        assert Tensor([1.0]).dtype.name == "float32"
+        """,
+        tmp_path,
+        args=("--unknown-app-option", "--device", "printer", "--help"),
+    )
+    _assert_success(result)
+
+
+def test_cli_overrides_are_available_on_request(tmp_path):
+    (tmp_path / "chosen.yaml").write_text("seed: 7\nautograd: false\n", encoding="utf-8")
+    result = _run(
+        """
+        from lunarlearn.core.backend.config import load_config, parse_cli_args
+
+        assert parse_cli_args() == {"config": "chosen.yaml", "seed": 17, "mixed_precision": True}
+        config = load_config()
+        assert (config["seed"], config["mixed_precision"], config["autograd"]) == (17, True, False)
+        """,
+        tmp_path,
+        args=("--config", "chosen.yaml", "--seed", "17", "--mixed_precision", "true"),
+    )
+    _assert_success(result)
+
+
+@pytest.mark.xfail(strict=True, reason="K-031", raises=AssertionError)
+def test_cli_rejects_float16_as_default_dtype(tmp_path):
+    result = _run(
+        """
+        from lunarlearn.core.backend.config import parse_cli_args
+
+        try:
+            parse_cli_args()
+        except SystemExit as exc:
+            assert exc.code == 2
+        else:
+            raise AssertionError("CLI accepted float16 as the default dtype")
+        """,
+        tmp_path,
+        args=("--dtype", "float16"),
+    )
+    _assert_success(result)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_config_sets_supported_dtype(tmp_path, dtype):
+    (tmp_path / "lunar_config.yaml").write_text(f"dtype: {dtype}\n", encoding="utf-8")
+    result = _run(
+        f"""
+        from lunarlearn.core import Tensor
+        from lunarlearn.core.backend import backend
+        import numpy as np
+
+        assert backend.DTYPE == backend.GLOBAL_DTYPE == np.dtype({dtype!r}).type
+        assert Tensor([1.0]).dtype.name == {dtype!r}
+        """,
+        tmp_path,
+    )
+    _assert_success(result)
+
+
+@pytest.mark.parametrize("dtype", ["float16", "int32", "unknown"])
+@pytest.mark.xfail(strict=True, reason="K-031", raises=AssertionError)
+def test_config_rejects_unsupported_dtype(tmp_path, dtype):
+    (tmp_path / "lunar_config.yaml").write_text(f"dtype: {dtype}\n", encoding="utf-8")
+    result = _run(
+        """
+        try:
+            import lunarlearn.core
+        except ValueError as exc:
+            assert "float32" in str(exc) and "float64" in str(exc)
+        else:
+            raise AssertionError("import accepted an unsupported default dtype")
+        """,
+        tmp_path,
+    )
+    _assert_success(result)
+
+
+@pytest.mark.parametrize("config", [None, "minimal.yaml"])
+@pytest.mark.xfail(strict=True, reason="K-007", raises=AssertionError)
+def test_mixed_precision_is_disabled_by_default(tmp_path, config):
+    (tmp_path / "minimal.yaml").write_text("device: cpu\n", encoding="utf-8")
+    result = _run(
+        """
+        from lunarlearn.core.backend import backend
+
+        assert backend.MIXED_PRECISION is False
+        """,
+        tmp_path,
+        config,
+    )
+    _assert_success(result)
+
+
+def test_mixed_precision_can_be_enabled_in_config(tmp_path):
+    (tmp_path / "lunar_config.yaml").write_text("mixed_precision: true\n", encoding="utf-8")
+    result = _run(
+        """
+        from lunarlearn.core.backend import backend
+
+        assert backend.MIXED_PRECISION is True
+        """,
+        tmp_path,
+    )
+    _assert_success(result)
+
+
+@pytest.mark.parametrize("config", [None, "missing.yaml"])
+@pytest.mark.xfail(strict=True, reason="K-054", raises=AssertionError)
+def test_import_has_no_stdout(tmp_path, config):
+    result = _run("import lunarlearn.core", tmp_path, config, block_cupy=False)
+
+    _assert_success(result)
+    assert result.stdout == ""
+
+
+@pytest.mark.xfail(strict=True, reason="K-054", raises=AssertionError)
+def test_import_applies_config_seed_once(tmp_path):
+    (tmp_path / "lunar_config.yaml").write_text("seed: 17\n", encoding="utf-8")
+
+    result = _run(
+        """
+        from unittest.mock import patch
+        import numpy as np
+
+        with patch.object(np.random, "seed", wraps=np.random.seed) as seed:
+            import lunarlearn.core
+            import lunarlearn.core.backend.backend
+            seed.assert_called_once_with(17)
+
+        np.testing.assert_array_equal(
+            np.random.random(4), np.random.RandomState(17).random_sample(4)
+        )
+        """,
+        tmp_path,
+    )
+    _assert_success(result)
+
+
+@pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-054", raises=AssertionError)
+def test_gpu_import_is_silent_and_starts_with_config_seed(tmp_path):
+    (tmp_path / "lunar_config.yaml").write_text("device: gpu\nseed: 17\n", encoding="utf-8")
+    result = _run(
+        """
+        import cupy
+        import numpy as np
+        from lunarlearn.core import get_device
+
+        assert get_device() == "gpu"
+        oracle = cupy.random.RandomState(17)
+        np.testing.assert_array_equal(
+            cupy.random.random_sample(4).get(), oracle.random_sample(4).get()
+        )
+        """,
+        tmp_path,
+        block_cupy=False,
+    )
+    _assert_success(result)
+    assert result.stdout == ""
+
+
+def test_packages_and_cpu_backend_work_without_cupy(tmp_path):
+    result = _run(
+        f"""
+        import importlib
+        import lunarlearn
+
+        for suffix in {_PACKAGES!r}:
+            importlib.import_module(f"lunarlearn.{{suffix}}" if suffix else "lunarlearn")
+
+        from lunarlearn.core import get_device, gpu_available, use_gpu
+
+        assert get_device() == "cpu"
+        assert gpu_available() is False
+        try:
+            use_gpu()
+        except ImportError as exc:
+            assert "CuPy" in str(exc) and "install" in str(exc)
+        else:
+            raise AssertionError("use_gpu must raise ImportError without CuPy")
+        """,
+        tmp_path,
+    )
+    _assert_success(result)

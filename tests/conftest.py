@@ -1,10 +1,15 @@
 """Reproducible test defaults and opt-in LunarLearn and GPU fixtures."""
 
+import os
 import random
 from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 import pytest
+
+# Tensor and ops capture the default dtype on import (K-004).
+os.environ["LUNAR_CONFIG"] = str(Path(__file__).resolve().with_name("lunar_config.yaml"))
 
 _SEED = 997
 _BACKEND_STATE = (
@@ -41,8 +46,9 @@ def lunar():
 
         state = {name: getattr(backend, name) for name in _BACKEND_STATE}
         try:
-            backend.SEED = _SEED
             backend.use_cpu()
+            backend.SEED = _SEED
+            np.random.seed(_SEED)
             backend.set_dtype("float64")
             backend.set_mixed_precision(False)
             with backend.enabled_grad():
