@@ -215,11 +215,12 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 | F1.6N | N | Naprawa grupy C | zielone | Codex · xhigh | §6 |
 | F1.7 | T | Op-y **grupa D** — reszta: aktywacje i straty w `ops`, losowe, `elu`/`stop_gradient` (K-011, K-013) | testy + K | Codex · high | §6 |
 | F1.7N | N | Naprawa grupy D | zielone | Codex · high | §6 |
+| F1.7a | N | Wspólna mechanika autogradu w `ops.py` (Z-012): hooki aktywacji po zbudowaniu grafu (K-084), `_accumulate_grad`, graf tylko przy potrzebie gradientu (K-093) | testy F1.3–F1.7 zielone; w `ops.py` brak starego bloku hooków | Codex · high | §6 |
 | F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, K-055, K-066, K-067, D-014, D-028): nowy wzorzec dostępu do backendu, `Tensor.to()`, mechaniczna zamiana w ~235 plikach, naprawa i eksport `core/backend/context.py`, testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | P: Claude Code · xhigh<br>E: Codex · wg sesji planu *(rdzeń xhigh, paczki plików medium)* | §6 |
 | F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024; K-036 (docstring); K-053 (nazwa pliku testów) | testy zielone; brak martwych importów | Codex · medium | §6 |
 | F1.10 | T+N | `amp/`: dispatch dtype, master/compute w `Parameter`, loss scalery (static/dynamic: backoff, growth, inf/nan) | testy zielone | Codex · xhigh | §6 |
 | F1.11 | R | Punkt kontrolny F1 → potwierdzenie M0, rozpisanie F2 i F3 | plan zaktualizowany | Claude Code · xhigh | §6 |
-Przegląd krzyżowy (C, Claude Code · high) zalecany po F1.2, F1.3a, F1.4N–F1.7N, F1.10 i po każdej sesji E w F1.1/F1.8
+Przegląd krzyżowy (C, Claude Code · high) zalecany po F1.2, F1.3a, F1.4N–F1.7N, F1.7a, F1.10 i po każdej sesji E w F1.1/F1.8
 — gotowe prompty „-C” w §6.
 Po F1.3N przegląd robi Codex (autorem naprawy jest Claude Code).
 
@@ -990,6 +991,10 @@ Najpierw utwórz tests/core/ops_registry.py — rejestr WSZYSTKICH publicznych f
 grupa (A–D), odpowiednik w torch (lub None), generator wejść (małe kształty, w tym przypadki
 z broadcastingiem), czy różniczkowalna, po których argumentach. Jeśli podział na grupy z planu jest
 niewygodny — zapisz propozycję lepszego jako Z w STATUS.md §8.
+Rejestr i testy mają dać się uruchomić także na GPU (CuPy) z markerem `gpu` (Z-011): te same przypadki, wejścia
+przez `backend.xp`, wynik sprowadzony na CPU przed porównaniem. Do F1.8 (K-004) backend wybiera się przy imporcie,
+więc wariant GPU uruchom w osobnym procesie z configiem `device: gpu` (wzór: testy innych configów, STATUS.md §5).
+Część backwardów nie działa dziś na CuPy (K-086) — porażki GPU zapisuj jako K, jak na CPU.
 
 Następnie testy grupy A w tests/core/ (nazwy plików ustal tak, by grupy B–D mogły iść tym samym wzorem
 i zapisz konwencję w STATUS.md §5).
@@ -1220,6 +1225,56 @@ Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadn
 uruchomiony przykład) i proponowaną poprawką. Jeśli nie ma uwag — napisz to wprost.
 ```
 
+#### F1.7a — wspólna mechanika autogradu w ops.py
+
+**Agent · effort:** Codex · high — ta sama zmiana w ponad 50 op-ach, pod siatką testów F1.3–F1.7.
+
+```text
+Zadanie F1.7a (typ N — naprawa). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
+Napraw: K-084 i K-093 (STATUS.md §6) oraz K z adnotacją „→ F1.7a”. Zakres zmian: lunarlearn/core/tensor/ops.py
+i wspólne pomocniki w core/tensor/. Propozycja przyjęta przez właściciela: Z-012.
+
+Wzorzec jest w STATUS.md §5 („Gradienty i graf w operacjach”), a jego wzór to `elementwise_op` i `unary_op`
+(poprawione w F1.3N). Pozostałe op-y powtarzają ten sam kod w starej postaci:
+- hooki aktywacji wywoływane przed ustawieniem `_backward` i `_prev` (blok `for hook in getattr(...)`), przez co
+  tensor zwrócony przez hook traci graf (K-084) → `return _apply_activation_hooks(out, ...)` na końcu op-a;
+- `a.grad = …` / `a.grad += …` w `_backward` → `a._accumulate_grad(...)`;
+- `_prev` jako zbiór → `_parents(...)`;
+- `_prev` i `_backward` ustawiane także bez `requires_grad` i w `no_grad()`, przez co cały łańcuch obliczeń zostaje
+  w pamięci (K-093) → podpinaj graf tylko wtedy, gdy wynik wymaga gradientu.
+Jeśli wspólny pomocnik (np. funkcja podpinająca wynik do grafu) wyraźnie skraca op-y — wprowadź go w core/tensor/
+i opisz w STATUS.md §5. Nie zmieniaj matematyki backwardów ani publicznych podpisów funkcji.
+Op-y wielowynikowe (`split`, `svd`, K-089) zostaw w stanie z F1.5N/F1.6N, jeśli tam je naprawiono.
+
+Weryfikacja: testy autogradu (F1.3) i wszystkich grup op-ów (F1.4–F1.7) zielone bez zmian; w ops.py nie zostaje
+blok `for hook in getattr`. K-093 nie ma testu — sprawdź skryptem poza repo: w `no_grad()` po `y = y * 1.0`
+w pętli `weakref` do początkowego tensora jest martwy po `del` i `gc.collect()`.
+Pracuj partiami (np. grupa po grupie, osobny commit na grupę) i po każdej uruchamiaj pełny szybki `pytest`.
+```
+
+##### F1.7a-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F1.7a (wspólna mechanika autogradu w ops.py) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md (§5 „Gradienty i graf w operacjach”, K-084, K-093, Z-012) i prompt F1.7a w docs/PLAN.md (§6).
+Zakres: commity z `git log --oneline --grep="^F1.7a:"` (diff i opis każdego).
+
+Sprawdź:
+1. Testy. Diff testów: wyłącznie usunięte markery xfail naprawionych K.
+2. Zmiana mechaniczna. Czy w żadnym op-ie nie zmieniła się matematyka forward/backward, dtype wyniku ani podpis?
+   Czy hooki aktywacji wszędzie działają po zbudowaniu grafu, a wkłady trafiają przez `_accumulate_grad`?
+   Czy op-y bez `requires_grad` i w `no_grad()` nie trzymają rodziców, a op-y z gradientem nadal budują graf?
+   Sprawdź na kilku op-ach z każdej grupy: hook `out * 0.7` vs PyTorch, `weakref` w `no_grad()`.
+3. Zakres. Czy zmiany nie wychodzą poza ops.py i pomocniki w core/tensor/?
+4. Opisy commitów: czy wyjaśniają, dlaczego kolejność hooka i grafu ma znaczenie i skąd brał się wyciek pamięci?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem i proponowaną poprawką.
+Jeśli nie ma uwag — napisz to wprost.
+```
+
 #### F1.8 — przełączanie CPU/GPU w runtime [PLAN]
 
 Rekomendacja: zrób to zadanie na gałęzi pomocniczej `rework-F1.8` (§1) — plan i wszystkie sesje E tam,
@@ -1444,3 +1499,4 @@ nie ma — F1.11 nie został wykonany albo nie dokończył zadania.
 | 2026-12-11 | Linie „↳ Przegląd C” w §6 zastąpione gotowymi promptami `<ID>-C` pod konkretne zadanie; punkty kontrolne R dopisują takie prompty dla kolejnych faz. | Polecenie właściciela: prompt do wklejenia zamiast odesłania do szablonu. |
 | 2026-12-11 | Po przeglądzie F1.3a: K-070 naprawione od razu (D-030, Z-009); K-069, K-071 i K-073 do F1.3 i F1.3N, K-072 do F1.4 i F1.4N; w F1.3 nowe przypadki wielokrotnego użycia tensora. | Polecenie właściciela: wprowadzić uwagi z przeglądu. K-070 zatrzymałby F1.3 na regule „> 30% porażek z jednej przyczyny”. |
 | 2026-12-11 | Maski z porównań typu bool (D-031) wpięte w F1.3 i F1.3N razem z K-074 (`~x`). | Odpowiedź właściciela na Q-7. |
+| 2026-12-11 | Po F1.3N: testy op-ów od F1.4 także na GPU (Z-011, prompt F1.4); nowe zadanie F1.7a — wspólna mechanika autogradu w `ops.py` (K-084, K-093) po F1.7N, przed F1.8 (Z-012). | Decyzja właściciela. K-086 widać tylko na GPU; ta sama poprawka w ponad 50 op-ach naraz zamiast w czterech zadaniach N. |
