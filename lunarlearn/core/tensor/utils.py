@@ -36,29 +36,29 @@ def normalize_index(idx):
 
 def promote_dtype(*dtypes):
     """
-    Promote multiple dtypes to a common dtype.
+    Promote multiple dtypes to a common dtype, as PyTorch does.
 
     Rules:
-        - If any dtype is float32, result is float32.
-        - Otherwise, result is float16.
+        - The result is the smallest dtype that holds every input dtype,
+          e.g. float32 and float64 give float64.
+        - Integer and bool dtypes do not widen floating-point ones,
+          e.g. int32 and float32 give float32.
 
     Args:
-        *dtypes (str or Tensor): Dtypes or tensors whose dtypes should be promoted.
+        *dtypes (str, np.dtype or Tensor): Dtypes or tensors whose dtypes should be promoted.
 
     Returns:
-        str: Promoted dtype ('float16' or 'float32').
+        str: Name of the promoted dtype (e.g. 'float32').
     """
-    # Extract dtype strings if Tensor objects are passed
-    dtype_list = []
-    for d in dtypes:
-        if hasattr(d, "dtype"):   # Tensor
-            dtype_list.append(d.dtype)
-        else:                     # Already a dtype string
-            dtype_list.append(d)
+    # Scalar types such as np.float32 also have a `dtype` attribute, but it is not a dtype
+    dtype_list = [
+        xp.dtype(d.dtype if hasattr(d, "dtype") and not isinstance(d, type) else d)
+        for d in dtypes
+    ]
 
-    if "float32" in dtype_list:
-        return "float32"
-    return "float16"
+    # NumPy alone would promote int32 and float32 to float64
+    inexact = [d for d in dtype_list if d.kind in "fc"]
+    return xp.result_type(*(inexact or dtype_list)).name
 
 def unbroadcast(grad, shape):
     """

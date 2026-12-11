@@ -9,7 +9,6 @@ from tests.helpers import assert_close_torch, to_torch
 _DTYPES = ("bool", "int32", "int64", "float16", "float32", "float64")
 
 
-@pytest.mark.xfail(strict=True, reason="K-070", raises=AssertionError)
 def test_promote_dtype_matches_torch(lunar):
     import torch
 
@@ -24,7 +23,6 @@ def test_promote_dtype_matches_torch(lunar):
     assert {pair: f"torch.{dtype}" for pair, dtype in actual.items()} == expected
 
 
-@pytest.mark.xfail(strict=True, reason="K-070", raises=AssertionError)
 def test_promote_dtype_reads_tensors_and_scalar_types(lunar):
     from lunarlearn.core.tensor import promote_dtype
 
@@ -35,9 +33,7 @@ def test_promote_dtype_reads_tensors_and_scalar_types(lunar):
     assert promote_dtype(half, np.dtype("float32"), double) == "float64"
 
 
-# Concatenation fails on its dtype, and solve rejects float16 with a TypeError.
 @pytest.mark.parametrize("name", ["matmul", "dot", "solve", "concatenate"])
-@pytest.mark.xfail(strict=True, reason="K-070", raises=(AssertionError, TypeError))
 def test_operation_preserves_float64_precision(lunar, name):
     import torch
 
@@ -75,7 +71,6 @@ def test_operation_preserves_float64_precision(lunar, name):
         assert_close_torch(tensor.grad, reference.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-070", raises=AssertionError)
 def test_integer_addition_is_exact(lunar):
     a = np.array([100001], dtype=np.int32)
     b = np.array([2], dtype=np.int32)

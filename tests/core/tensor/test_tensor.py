@@ -35,7 +35,6 @@ def test_tensor_equality_remains_elementwise(lunar):
 
 
 @pytest.mark.parametrize("op", [add, mul])
-@pytest.mark.xfail(strict=True, reason="K-070", raises=AssertionError)
 def test_binary_operation_builds_graph_and_backpropagates(lunar, op):
     # These values are inexact in float16, so a loss of precision is visible.
     a = np.array([0.1, -3.3])
@@ -76,7 +75,6 @@ def test_sum_of_squares_matches_torch(lunar):
     assert_close_torch(tensor.grad, reference.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-070", raises=AssertionError)
 def test_check_grad_on_sum_of_squares(lunar):
     check_grad(_sum_of_squares, (np.array([2.0, -3.0, 0.5]),))
 
