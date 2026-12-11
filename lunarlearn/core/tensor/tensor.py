@@ -65,8 +65,11 @@ class Tensor(Stateful):
     # ======================================================
     # Display / Python integration
     # ======================================================
-    # Python disables hashing when __eq__ is defined without __hash__.
-    # Autograd uses sets to track parent and visited tensors by object identity.
+    # Equal objects must have equal hashes. An inherited hash may break this rule, so
+    # Python sets __hash__ = None in every class that defines __eq__ without __hash__.
+    # Autograd tracks parent and visited tensors in sets, by object identity.
+    # A set calls __eq__ only for different objects with equal hashes. Ids of live
+    # objects are unique, so the elementwise __eq__ is never used to look up a tensor.
     def __hash__(self):
         """Return the object's identity as its hash for its lifetime."""
         return id(self)
