@@ -59,7 +59,6 @@ def test_parameter_compute_backward_populates_master_grad(lunar, mixed_precision
     assert parameter.grad is None
 
 
-@pytest.mark.xfail(strict=True, reason="K-080")
 def test_parameter_master_accumulates_gradients_from_fresh_compute_copies(lunar):
     values = np.array([0.1, -0.3])
     parameter = lunar.Parameter(values)
@@ -72,7 +71,6 @@ def test_parameter_master_accumulates_gradients_from_fresh_compute_copies(lunar)
     assert_close_torch(parameter.grad, reference.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-083")
 def test_parameter_activation_hook_runs_once_on_compute_copy(lunar):
     parameter = lunar.Parameter(np.array([0.1, -0.3]))
     compute = parameter.to_compute()
@@ -89,7 +87,7 @@ def test_parameter_activation_hook_runs_once_on_compute_copy(lunar):
 
 
 @pytest.mark.parametrize(
-    "with_grad", [True, pytest.param(False, marks=pytest.mark.xfail(strict=True, reason="K-081"))]
+    "with_grad", [True, False]
 )
 def test_parameter_state_roundtrip_over_existing_parameter(lunar, with_grad):
     values = np.array([0.1, -0.3])

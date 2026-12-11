@@ -415,7 +415,6 @@ def test_detach_stops_gradient_to_original_graph(lunar):
 @pytest.mark.parametrize(
     "values", [np.array([0.1, -0.3], dtype=np.float32), np.array([1, -3], dtype=np.int32)]
 )
-@pytest.mark.xfail(strict=True, reason="K-068")
 def test_detach_preserves_non_default_dtype(lunar, values):
     original = lunar.Tensor(values, dtype=values.dtype)
     detached = original.detach()
@@ -438,7 +437,6 @@ def test_clone_copies_storage_and_preserves_dtype(lunar):
     assert_close_torch(x, ref_x)
 
 
-@pytest.mark.xfail(strict=True, reason="K-077")
 def test_clone_preserves_gradient_path(lunar):
     values = [0.1, 0.3]
     x = lunar.Tensor(values, requires_grad=True)
@@ -505,7 +503,7 @@ def test_grad_hook_receives_total_contribution_and_can_replace_it(lunar, express
 
 
 @pytest.mark.parametrize(
-    "with_grad", [True, pytest.param(False, marks=pytest.mark.xfail(strict=True, reason="K-081"))]
+    "with_grad", [True, False]
 )
 def test_tensor_state_roundtrip_over_existing_tensor(lunar, with_grad):
     source = lunar.Tensor([0.1, -0.3], requires_grad=with_grad)

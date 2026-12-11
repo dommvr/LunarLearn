@@ -183,8 +183,9 @@ def checkpoint(fn, *args, **kwargs):
             re_args = []
             for a in saved_args:
                 if isinstance(a, Tensor):
-                    # Create a new Tensor mirroring original requires_grad
-                    re_args.append(a.clone())
+                    # A new leaf, so that the backward pass below ends at the inputs of fn.
+                    # The outer pass continues from them. A clone would propagate twice.
+                    re_args.append(a.detach().requires_grad_(a.requires_grad))
                 else:
                     re_args.append(a)
 

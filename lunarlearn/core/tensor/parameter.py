@@ -15,6 +15,7 @@ class Parameter(Stateful):
         # Always store master weight in FP32
         self.master = Tensor(data.astype(backend.DTYPE, copy=False), requires_grad=requires_grad)
         self.compute = self.master.astype(backend.C_DTYPE, copy=False)
+        self._share_activation_hooks()
         self.requires_grad = requires_grad
 
         self.normalization = None
@@ -69,10 +70,10 @@ class Parameter(Stateful):
         if "master_data" in state:
             self.master.data[...] = xp.array(state["master_data"])
 
-        # restore grad if present
-        grad = state.get("master_grad", None)
-        if grad is not None:
-            self.master.grad = xp.array(grad)
+        # restore grad, where a saved None clears the gradient from before loading
+        if "master_grad" in state:
+            grad = state["master_grad"]
+            self.master.grad = None if grad is None else xp.array(grad)
 
         # load submodules if present and initialized
         if "normalization" in state and self.normalization is not None:
@@ -104,16 +105,18 @@ class Parameter(Stateful):
         return self.master.shape
     
     def register_activation_hook(self, hook_fn):
-        self.master.register_activation_hook(hook_fn)
-        if getattr(self, "compute", None) is not None:
-            self.compute.register_activation_hook(hook_fn)
-        return hook_fn
+        """Register a hook on the output of each operation that uses the master or compute copy.
+
+        See `Tensor.register_activation_hook`.
+        """
+        return self.master.register_activation_hook(hook_fn)
 
     def register_grad_hook(self, hook_fn):
-        self.master.register_grad_hook(hook_fn)
-        if getattr(self, "compute", None) is not None:
-            self.compute.register_grad_hook(hook_fn)
-        return hook_fn
+        """Register a hook on the master gradient, the sum over all compute copies.
+
+        See `Tensor.register_grad_hook`.
+        """
+        return self.master.register_grad_hook(hook_fn)
     
     def parameters(self):
         return [p for _, p in self.named_parameters()]
@@ -131,7 +134,11 @@ class Parameter(Stateful):
         return params
 
     def to_compute(self):
-        """Return a compute copy for forward pass (FP16 if AMP enabled)."""
+        """Return a new compute copy for the forward pass (FP16 if AMP is enabled).
+
+        The copy is a graph node computed from the master, so backward() adds the gradients
+        of all copies to `master.grad` in the master dtype.
+        """
         if backend.MIXED_PRECISION:
             self.compute = self.master.astype(backend.C_DTYPE, copy=False)
         else:
@@ -140,18 +147,12 @@ class Parameter(Stateful):
         if self.normalization is not None:
             self.compute = self.normalization(self.compute)
 
-        self._copy_hooks()
-        self.compute.register_grad_hook(self._sync_grad)
+        self._share_activation_hooks()
         return self.compute
 
-    def _copy_hooks(self):
+    def _share_activation_hooks(self):
+        # One list for both tensors, so a hook registered later also reaches the copy in use
         self.compute._activation_hooks = self.master._activation_hooks
-        self.compute._grad_hooks = self.master._grad_hooks
-
-    def _sync_grad(self, grad):
-        if grad is not None:
-            self.master.grad = grad.astype(backend.DTYPE, copy=False)
-        return grad  # must return grad for normal flow
 
     def zero_grad(self):
         """Clear master gradient."""

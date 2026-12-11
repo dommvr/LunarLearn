@@ -169,7 +169,6 @@ def test_debug_topo_through_5000_operations(lunar, capsys):
     assert len(capsys.readouterr().out.splitlines()) == 5001
 
 
-@pytest.mark.xfail(strict=True, reason="K-068")
 def test_checkpoint_preserves_float32_output_and_gradient(lunar):
     from lunarlearn.core.tensor.utils import checkpoint
 
@@ -187,7 +186,6 @@ def test_checkpoint_preserves_float32_output_and_gradient(lunar):
     assert_close_torch(x.grad, ref.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-068")
 def test_checkpoint_preserves_int32_output(lunar):
     from lunarlearn.core.tensor.utils import checkpoint
 

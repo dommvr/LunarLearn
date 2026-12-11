@@ -56,9 +56,10 @@ class Tensor(Stateful):
     def load_state_dict(self, state):
         if "data" in state:
             self.data[...] = xp.array(state["data"])
-        grad = state.get("grad", None)
-        if grad is not None:
-            self.grad = xp.array(grad)
+        if "grad" in state:
+            # A saved None clears the gradient from before loading
+            grad = state["grad"]
+            self.grad = None if grad is None else xp.array(grad)
         if "requires_grad" in state:
             self.requires_grad = state["requires_grad"]
 
@@ -279,16 +280,16 @@ class Tensor(Stateful):
         """Clear gradients (set to None)."""
         self.grad = None
     def detach(self):
-        """Return a new Tensor detached from graph."""
-        return Tensor(self.data.copy(), requires_grad=False)
+        """Return a copy with the same dtype, detached from the graph."""
+        return Tensor(self.data.copy(), requires_grad=False, dtype=self.dtype)
     def item(self):
         """Return Python scalar from a 0-dim Tensor."""
         if self.size != 1:
             raise ValueError("Can only convert scalar tensor to Python number")
         return self.data.item()
     def clone(self):
-        """Return a copy of the tensor with same settings."""
-        return Tensor(self.data.copy(), requires_grad=self.requires_grad, dtype=self.dtype)
+        """Return a copy connected to the graph. Use `detach()` for an independent copy."""
+        return self._copy(self.data.copy(), "clone")
     def numpy(self):
         """Return NumPy array (copy if GPU backend)."""
         return xp.asnumpy(self.data) if 'cupy' in xp.__name__ else self.data
@@ -300,14 +301,23 @@ class Tensor(Stateful):
         """Cast to int32."""
         return self.astype('int32')
     def astype(self, dtype, copy=True):
-        """Return new Tensor with given dtype."""
-        data = self.data.astype(dtype=dtype, copy=copy)
-        out = Tensor(data, requires_grad=self.requires_grad, dtype=dtype)
-        out.is_leaf = False
-        out.grad_fn = "astype"
-        out._prev = {self}
+        """Return new Tensor with given dtype. Integer and bool results have no gradient."""
+        return self._copy(self.data.astype(dtype=dtype, copy=copy), "astype")
+    def _copy(self, data, name):
+        """
+        Wrap `data`, a copy of this tensor's values, as the output of operation `name`.
+
+        For out = x the derivative is d(out)/dx = 1, so dL/dx = dL/d(out).
+        """
+        requires_grad = self.requires_grad and data.dtype.kind in "fc"
+        out = Tensor(data, requires_grad=requires_grad, dtype=data.dtype)
+        if out.requires_grad:
+            out.is_leaf = False
+            out.grad_fn = name
+            out._backward = lambda: self._accumulate_grad(out.grad)
+            out._prev = (self,)
         return out
-    
+
     def register_activation_hook(self, hook_fn):
         """
         Register an activation hook, called on the output of each operation that uses this tensor.
