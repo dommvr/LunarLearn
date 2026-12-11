@@ -1,5 +1,9 @@
 import numpy as np
-import cupy as cp
+
+try:
+    import cupy as cp
+except ImportError:
+    cp = None
 
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.dataloader import DataLoader, SubsetDataset
@@ -27,7 +31,7 @@ def _try_stack_np(batch):
 
 
 def _is_xp_array(x):
-    return isinstance(x, cp.ndarray) or isinstance(x, np.ndarray)
+    return isinstance(x, np.ndarray) or (cp is not None and isinstance(x, cp.ndarray))
 
 
 def _try_stack(arrs):

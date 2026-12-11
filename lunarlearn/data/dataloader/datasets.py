@@ -1,6 +1,5 @@
 import os
 import numpy as np
-from PIL import Image
 import csv
 import json
 import random
@@ -343,6 +342,13 @@ class ImageDataset(Dataset):
     def __getitem__(self, idx):
         img_path, label = self.samples[idx]
 
+        try:
+            from PIL import Image
+        except ImportError as exc:
+            raise ImportError(
+                "ImageDataset.__getitem__() requires Pillow. Install it with: pip install pillow"
+            ) from exc
+
         img = Image.open(img_path).convert("RGB")
         img = img.resize(self.size, Image.Resampling.LANCZOS)
 
@@ -425,6 +431,13 @@ class CSVImageDataset(Dataset):
 
     def __getitem__(self, idx):
         img_path, label = self.samples[idx]
+
+        try:
+            from PIL import Image
+        except ImportError as exc:
+            raise ImportError(
+                "CSVImageDataset.__getitem__() requires Pillow. Install it with: pip install pillow"
+            ) from exc
 
         img = Image.open(img_path).convert("RGB")
         img = img.resize(self.size, Image.Resampling.LANCZOS)

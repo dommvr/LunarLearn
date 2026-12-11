@@ -1,6 +1,5 @@
 import json
 import csv
-import matplotlib.pyplot as plt
 
 import lunarlearn.core.backend.backend as backend
 
@@ -130,6 +129,13 @@ class History:
         Plot one or more metrics stored in history.
         Converts arrays to NumPy if needed.
         """
+        try:
+            import matplotlib.pyplot as plt
+        except ImportError as exc:
+            raise ImportError(
+                "History.plot() requires matplotlib. Install it with: pip install matplotlib"
+            ) from exc
+
         data = self.to_dict()
         plt.figure(figsize=(10,4))
         
