@@ -78,7 +78,7 @@ _PACKAGES = (
     "utils.loggers",
 )
 _BLOCKED: dict[str, tuple[str, ...]] = {
-    "K-001": (
+    "K-049": (
         "nn",
         "nn.activations",
         "nn.deepsupervision",
@@ -140,7 +140,10 @@ _BLOCKED: dict[str, tuple[str, ...]] = {
     ),
 }
 _KNOWN_ERRORS: dict[str, str | tuple[str, ...]] = {
-    "K-001": "ModuleNotFoundError: No module named 'ops'",
+    "K-049": (
+        "ImportError: cannot import name 'Tensor' from partially initialized module 'lunarlearn.core'",
+        "ImportError: cannot import name 'dispatch_amp' from partially initialized module 'lunarlearn.amp'",
+    ),
 }
 
 _REPORT_PREFIX = "LUNARLEARN_IMPORT_REPORT="

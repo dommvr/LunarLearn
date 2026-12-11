@@ -1,26 +1,5 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
-from ops import (
-    # slicing
-    slice, 
-
-    # arithmetic ops
-    add, subtract, multiply, divide, power, neg,
-
-    # comparison ops
-    eq, ne, lt, le, gt, ge,
-
-    # logical ops
-    logical_and, logical_or, logical_xor, logical_not,
-
-    # linear algebra / shape ops
-    matmul, reshape, transpose, expand, flatten as flatten_,
-
-    # reductions / stats
-    mean, std, var, logsumexp,
-    sum as sum_, max as max_, min as min_, abs as abs_
-)
-from utils import ensure_tensor
 
 xp = backend.xp
 DTYPE = backend.DTYPE
@@ -131,41 +110,41 @@ class Tensor(Stateful):
     # ======================================================
     def __getitem__(self, idx):
         """Tensor slicing. Delegates to ops.slice."""
-        return slice(self, idx)
+        return ops.slice(self, idx)
 
     # ======================================================
     # Arithmetic operators
     # ======================================================
     def __add__(self, other):
         """Elementwise addition (self + other)."""
-        return add(self, ensure_tensor(other))
+        return ops.add(self, ensure_tensor(other))
     def __radd__(self, other):
         """Elementwise addition (other + self)."""
-        return add(ensure_tensor(other), self)
+        return ops.add(ensure_tensor(other), self)
 
-    def __sub__(self, other): return subtract(self, ensure_tensor(other))
+    def __sub__(self, other): return ops.subtract(self, ensure_tensor(other))
     """Elementwise subtraction (self - other)."""
-    def __rsub__(self, other): return subtract(ensure_tensor(other), self)
+    def __rsub__(self, other): return ops.subtract(ensure_tensor(other), self)
     """Elementwise subtraction (other - self)."""
 
-    def __mul__(self, other): return multiply(self, ensure_tensor(other))
+    def __mul__(self, other): return ops.multiply(self, ensure_tensor(other))
     """Elementwise multiplication (self * other)."""
-    def __rmul__(self, other): return multiply(ensure_tensor(other), self)
+    def __rmul__(self, other): return ops.multiply(ensure_tensor(other), self)
     """Elementwise multiplication (other * self)."""
 
-    def __truediv__(self, other): return divide(self, ensure_tensor(other))
+    def __truediv__(self, other): return ops.divide(self, ensure_tensor(other))
     """Elementwise division (self / other)."""
-    def __rtruediv__(self, other): return divide(ensure_tensor(other), self)
+    def __rtruediv__(self, other): return ops.divide(ensure_tensor(other), self)
     """Elementwise division (other / self)."""
 
-    def __pow__(self, other): return power(self, ensure_tensor(other))
+    def __pow__(self, other): return ops.power(self, ensure_tensor(other))
     """Elementwise power (self ** other)."""
-    def __rpow__(self, other): return power(ensure_tensor(other), self)
+    def __rpow__(self, other): return ops.power(ensure_tensor(other), self)
     """Elementwise power (other ** self)."""
 
-    def __abs__(self): return abs_(self)
+    def __abs__(self): return ops.abs(self)
     """Absolute value (self)."""
-    def __neg__(self): return neg(self)
+    def __neg__(self): return ops.neg(self)
     """Negative value (self)."""
 
     # ======================================================
@@ -173,57 +152,57 @@ class Tensor(Stateful):
     # ======================================================
     def __matmul__(self, other):
         """Matrix multiplication using '@' operator."""
-        return matmul(self, ensure_tensor(other))
+        return ops.matmul(self, ensure_tensor(other))
 
     # ======================================================
     # Comparison operators
     # ======================================================
     def __eq__(self, other):
         """Elementwise equality (==)."""
-        return eq(self, ensure_tensor(other))
+        return ops.eq(self, ensure_tensor(other))
     def __ne__(self, other):
         """Elementwise inequality (!=)."""
-        return ne(self, ensure_tensor(other))
+        return ops.ne(self, ensure_tensor(other))
     def __lt__(self, other):
         """Elementwise less-than (<)."""
-        return lt(self, ensure_tensor(other))
+        return ops.lt(self, ensure_tensor(other))
     def __le__(self, other):
         """Elementwise less-or-equal (<=)."""
-        return le(self, ensure_tensor(other))
+        return ops.le(self, ensure_tensor(other))
     def __gt__(self, other):
         """Elementwise greater-than (>)."""
-        return gt(self, ensure_tensor(other))
+        return ops.gt(self, ensure_tensor(other))
     def __ge__(self, other):
         """Elementwise greater-or-equal (>=)."""
-        return ge(self, ensure_tensor(other))
+        return ops.ge(self, ensure_tensor(other))
 
     # ======================================================
     # Logical operators
     # ======================================================
     def __and__(self, other):
         """Elementwise logical AND (&)."""
-        return logical_and(self, ensure_tensor(other))
+        return ops.logical_and(self, ensure_tensor(other))
     def __rand__(self, other):
         """Elementwise logical AND (&)."""
-        return logical_and(ensure_tensor(other), self)
+        return ops.logical_and(ensure_tensor(other), self)
 
     def __or__(self, other):
         """Elementwise logical OR (|)."""
-        return logical_or(self, ensure_tensor(other))
+        return ops.logical_or(self, ensure_tensor(other))
     def __ror__(self, other):
         """Elementwise logical OR (|)."""
-        return logical_or(ensure_tensor(other), self)
+        return ops.logical_or(ensure_tensor(other), self)
 
     def __xor__(self, other):
         """Elementwise logical XOR (^)."""
-        return logical_xor(self, ensure_tensor(other))
+        return ops.logical_xor(self, ensure_tensor(other))
     def __rxor__(self, other):
         """Elementwise logical XOR (^)."""
-        return logical_xor(ensure_tensor(other), self)
+        return ops.logical_xor(ensure_tensor(other), self)
 
     def __invert__(self):
         """Elementwise logical NOT (~)."""
-        return logical_not(self)
+        return ops.logical_not(self)
 
     # ======================================================
     # Tensor methods: reshaping / views
@@ -234,48 +213,48 @@ class Tensor(Stateful):
         Args:
             *shape: target shape (tuple or ints).
         """
-        return reshape(self, shape if isinstance(shape[0], int) else shape[0])
+        return ops.reshape(self, shape if isinstance(shape[0], int) else shape[0])
 
     def flatten(self, start_dim: int = 0, end_dim: int = -1):
         """Flatten tensor into 1D view."""
-        return flatten_(self, start_dim=start_dim, end_dim=end_dim)
+        return ops.flatten(self, start_dim=start_dim, end_dim=end_dim)
     
     def transpose(self, *shape):
-        return transpose(self, axes=shape)
+        return ops.transpose(self, axes=shape)
 
     @property
     def T(self):
         """Shorthand for transpose (last two dims swapped)."""
-        return transpose(self)
+        return ops.transpose(self)
 
     def expand(self, shape):
         """Broadcast tensor to new shape."""
-        return expand(self, shape)
+        return ops.expand(self, shape)
 
     # ======================================================
     # Reductions / stats
     # ======================================================
     def sum(self, axis=None, keepdims=False):
         """Sum of elements over axis."""
-        return sum_(self, axis=axis, keepdims=keepdims)
+        return ops.sum(self, axis=axis, keepdims=keepdims)
     def mean(self, axis=None, keepdims=False):
         """Mean of elements over axis."""
-        return mean(self, axis=axis, keepdims=keepdims)
+        return ops.mean(self, axis=axis, keepdims=keepdims)
     def max(self, axis=None, keepdims=False):
         """Maximum over axis."""
-        return max_(self, axis=axis, keepdims=keepdims)
+        return ops.max(self, axis=axis, keepdims=keepdims)
     def min(self, axis=None, keepdims=False):
         """Minimum over axis."""
-        return min_(self, axis=axis, keepdims=keepdims)
+        return ops.min(self, axis=axis, keepdims=keepdims)
     def std(self, axis=None, keepdims=False, eps=1e-8):
         """Standard deviation over axis."""
-        return std(self, axis=axis, keepdims=keepdims, eps=eps)
+        return ops.std(self, axis=axis, keepdims=keepdims, eps=eps)
     def var(self, axis=None, keepdims=False, eps=1e-8):
         """Variance over axis."""
-        return var(self, axis=axis, keepdims=keepdims, eps=eps)
+        return ops.var(self, axis=axis, keepdims=keepdims, eps=eps)
     def logsumexp(self, axis=None, keepdims=False):
         """Log-sum-exp trick for numerical stability."""
-        return logsumexp(self, axis=axis, keepdims=keepdims)
+        return ops.logsumexp(self, axis=axis, keepdims=keepdims)
 
     def all(self, axis=None, keepdims=False):
         """Returns True if all elements evaluate to True."""
@@ -512,3 +491,11 @@ class Tensor(Stateful):
             t._backward()
             if not (t.is_leaf or t._retain_grad):
                 t.grad = None
+
+
+# ======================================================
+# Deferred imports
+# ======================================================
+# ops and utils import Tensor, so load them after the class is defined.
+from . import ops
+from .utils import ensure_tensor

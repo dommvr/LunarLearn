@@ -1,3 +1,4 @@
+# Import Tensor first because ops, utils, and parameter depend on it.
 from .tensor import Tensor
 from .parameter import Parameter
 

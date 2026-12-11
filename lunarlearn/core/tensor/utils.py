@@ -1,7 +1,7 @@
 import lunarlearn.core.backend.backend as backend
 from .tensor import Tensor
 from .parameter import Parameter
-import ops
+from . import ops
 
 xp = backend.xp
 DTYPE = backend.DTYPE
