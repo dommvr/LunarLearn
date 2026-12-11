@@ -77,40 +77,8 @@ _PACKAGES = (
     "utils.bar",
     "utils.loggers",
 )
-_BLOCKED: dict[str, tuple[str, ...]] = {
-    "K-057": (
-        "ml",
-        "ml.cluster",
-        "ml.decomp",
-        "ml.ensemble",
-        "ml.linear",
-        "ml.naive_bayes",
-        "ml.neighbors",
-        "ml.preprocessing",
-        "ml.recommender",
-        "ml.svm",
-        "ml.tree",
-        "train",
-        "train.callbacks",
-        "train.finetuning",
-        "train.freezemanager",
-        "train.gradient_processor",
-        "train.metrics",
-        "train.models",
-        "train.models.detection",
-        "train.models.diffusion",
-        "train.models.hybrid",
-        "train.models.nlp",
-        "train.models.segmentation",
-        "train.models.vision",
-        "train.scheduler_manager",
-        "train.scripts",
-        "train.utils",
-    ),
-}
-_KNOWN_ERRORS: dict[str, str | tuple[str, ...]] = {
-    "K-057": "ImportError: cannot import name 'LoRAParameter' from partially initialized module 'lunarlearn.train.finetuning'",
-}
+_BLOCKED: dict[str, tuple[str, ...]] = {}
+_KNOWN_ERRORS: dict[str, str | tuple[str, ...]] = {}
 
 _REPORT_PREFIX = "LUNARLEARN_IMPORT_REPORT="
 _PROBE = r"""

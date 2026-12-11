@@ -3,7 +3,6 @@ from lunarlearn.nn.layers import BaseLayer
 from lunarlearn.nn.transformer.attention import ScaledDotProductAttention
 from lunarlearn.core import Tensor, Parameter, ops
 from lunarlearn.nn.transformer.utils.positional_encoding import apply_rope
-from lunarlearn.train.finetuning import LoRAParameter
 
 xp = backend.xp
 
@@ -72,6 +71,9 @@ class MultiHeadAttention(BaseLayer):
             mask: optional attention mask
             context: optional encoder output for cross-attention (default: self-attn)
         """
+        # Import here because train.finetuning depends on the nn package.
+        from lunarlearn.train.finetuning.lora import LoRAParameter
+
         if self.Wq is None:
             self.initialize(x.shape[1:])
 
