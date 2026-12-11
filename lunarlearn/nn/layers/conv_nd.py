@@ -169,7 +169,7 @@ class ConvND(BaseLayer):
             out_start = g * Cout_g
             out_end   = (g + 1) * Cout_g
 
-            A_g = A_pad[:, in_start:in_end, *([slice(None)] * self.dim)]
+            A_g = A_pad[(slice(None), slice(in_start, in_end), *([slice(None)] * self.dim))]
 
             # Important: call im2col_nd with groups=1 for this slice.
             # This avoids the "stacked rows" mismatch problem.
@@ -190,7 +190,7 @@ class ConvND(BaseLayer):
             perm = (self.dim + 1, 0, *range(1, self.dim + 1))
             Z = Z.transpose(perm)
 
-            out[:, out_start:out_end, *([slice(None)] * self.dim)] = Z
+            out[(slice(None), slice(out_start, out_end), *([slice(None)] * self.dim))] = Z
 
         activation = get_activation(self.activation)
         return activation(out)

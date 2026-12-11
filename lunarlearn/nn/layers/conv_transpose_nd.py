@@ -149,7 +149,7 @@ class ConvTransposeND(BaseLayer):
             out_start = g * Cout_g
             out_end   = (g + 1) * Cout_g
 
-            A_g = A_prev[:, in_start:in_end, *([slice(None)] * self.dim)]    # (m, Cin_g, ...)
+            A_g = A_prev[(slice(None), slice(in_start, in_end), *([slice(None)] * self.dim))]    # (m, Cin_g, ...)
 
             X_col = ops.im2col_transpose(
                 A_g, self.kernel_size, self.strides,
@@ -172,7 +172,7 @@ class ConvTransposeND(BaseLayer):
                 dilation=self.dilation
             )  # (m, Cout_g, *out_spatial)
 
-            out[:, out_start:out_end, *([slice(None)] * self.dim)] = z_g
+            out[(slice(None), slice(out_start, out_end), *([slice(None)] * self.dim))] = z_g
 
         if b is not None:
             # b is (C_out, 1) -> broadcast to (m, C_out, *out_spatial)
