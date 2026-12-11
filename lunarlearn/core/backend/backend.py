@@ -14,6 +14,7 @@ This module is intentionally stateful to be easy to use in userland code.
 
 from __future__ import annotations
 
+import warnings
 import numpy as _np
 from contextlib import contextmanager
 from lunarlearn.core.backend.config import CONFIG
@@ -140,8 +141,14 @@ def _auto_select_device():
     device = CONFIG.get("device", "cpu").lower()
     if device == "gpu" and _CUPY_AVAILABLE:
         use_gpu(warmup=False)
-    else:
-        use_cpu()
+        return
+    if device == "gpu":
+        warnings.warn(
+            "The config sets device to 'gpu', but CuPy is not available. Using CPU instead. "
+            "Install CuPy or set device to 'cpu'.",
+            stacklevel=2,
+        )
+    use_cpu()
 
 
 def warmup_cupy(iterations: int = 3, size: int = 512):

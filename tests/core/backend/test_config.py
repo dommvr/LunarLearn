@@ -285,3 +285,107 @@ def test_packages_and_cpu_backend_work_without_cupy(tmp_path):
         tmp_path,
     )
     _assert_success(result)
+
+
+def test_missing_env_config_warns(tmp_path):
+    result = _run(
+        """
+        import warnings
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            import lunarlearn.core
+
+        messages = [str(w.message) for w in caught if w.category is UserWarning]
+        assert len(messages) == 1, messages
+        assert "LUNAR_CONFIG" in messages[0] and "missing.yaml" in messages[0]
+        """,
+        tmp_path,
+        "missing.yaml",
+    )
+    _assert_success(result)
+
+
+@pytest.mark.parametrize(("device", "warning_count"), [("gpu", 1), ("cpu", 0)])
+def test_gpu_config_without_cupy_warns_and_uses_cpu(tmp_path, device, warning_count):
+    (tmp_path / "lunar_config.yaml").write_text(f"device: {device}\n", encoding="utf-8")
+    result = _run(
+        f"""
+        import warnings
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            from lunarlearn.core import get_device
+
+        messages = [str(w.message) for w in caught if w.category is UserWarning]
+        assert get_device() == "cpu"
+        assert len(messages) == {warning_count}, messages
+        assert all("CuPy" in message and "CPU" in message for message in messages)
+        """,
+        tmp_path,
+    )
+    _assert_success(result)
+
+
+def test_explicit_config_path_must_exist(tmp_path):
+    from lunarlearn.core.backend.config import load_yaml_config
+
+    with pytest.raises(FileNotFoundError, match="missing.yaml"):
+        load_yaml_config(tmp_path / "missing.yaml")
+
+
+def test_cli_config_path_must_exist(tmp_path, monkeypatch):
+    from lunarlearn.core.backend.config import load_config
+
+    monkeypatch.setattr("sys.argv", ["app.py", "--config", str(tmp_path / "missing.yaml")])
+
+    with pytest.raises(FileNotFoundError, match="missing.yaml"):
+        load_config()
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("device: cuda", r"device .*'cpu' or 'gpu'.*'cuda'"),
+        ("device: null", r"device .*'cpu' or 'gpu'.*None"),
+        ("device: 0", r"device .*'cpu' or 'gpu'.*0"),
+        ("seed: null", r"seed .*integer.*None"),
+        ("seed: abc", r"seed .*integer.*'abc'"),
+        ("seed: true", r"seed .*integer.*True"),
+        ("seed: -1", r"seed .*integer.*-1"),
+        ("seed: 4294967296", r"seed .*integer.*4294967296"),
+        ('mixed_precision: "false"', r"mixed_precision .*true or false.*'false'"),
+        ("autograd: null", r"autograd .*true or false.*None"),
+        ("- device\n- seed", r"mapping.*list"),
+        ("[]", r"mapping.*list"),
+        ("cpu", r"mapping.*str"),
+    ],
+)
+def test_config_rejects_invalid_values(tmp_path, text, message):
+    from lunarlearn.core.backend.config import load_yaml_config
+
+    path = tmp_path / "invalid.yaml"
+    path.write_text(text, encoding="utf-8")
+
+    with pytest.raises(ValueError, match=message) as error:
+        load_yaml_config(path)
+    assert "invalid.yaml" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("", {}),
+        ("device: GPU", {"device": "GPU"}),
+        ("seed: 0", {"seed": 0}),
+        ("seed: 4294967295", {"seed": 4294967295}),
+        ("mixed_precision: yes\nautograd: no", {"mixed_precision": True, "autograd": False}),
+    ],
+)
+def test_config_accepts_valid_values(tmp_path, text, expected):
+    from lunarlearn.core.backend.config import load_yaml_config
+
+    path = tmp_path / "valid.yaml"
+    path.write_text(text, encoding="utf-8")
+
+    assert load_yaml_config(path) == expected
