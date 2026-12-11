@@ -3,7 +3,6 @@ from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 
 xp = backend.xp
-DTYPE = xp.DTYPE
 
 
 class ConvND(BaseLayer):
@@ -161,7 +160,7 @@ class ConvND(BaseLayer):
 
         # output buffer
         # use backend dtype if possible
-        out = xp.zeros((m, self.filters, *out_spatial), dtype=A_prev.data.dtype if hasattr(A_prev, "data") else DTYPE)
+        out = xp.zeros((m, self.filters, *out_spatial), dtype=A_prev.data.dtype if hasattr(A_prev, "data") else backend.DTYPE)
 
         # per-group GEMM
         for g in range(G):

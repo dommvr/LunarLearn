@@ -78,7 +78,7 @@ _PACKAGES = (
     "utils.loggers",
 )
 _BLOCKED: dict[str, tuple[str, ...]] = {
-    "K-056": (
+    "K-017": (
         "nn",
         "nn.activations",
         "nn.deepsupervision",
@@ -127,7 +127,7 @@ _BLOCKED: dict[str, tuple[str, ...]] = {
     ),
 }
 _KNOWN_ERRORS: dict[str, str | tuple[str, ...]] = {
-    "K-056": "AttributeError: module 'numpy' has no attribute 'DTYPE'",
+    "K-017": "ModuleNotFoundError: No module named 'lunarlearn.nn.inception.inception_branch'",
 }
 
 _REPORT_PREFIX = "LUNARLEARN_IMPORT_REPORT="

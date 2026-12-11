@@ -3,7 +3,6 @@ from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 
 xp = backend.xp
-DTYPE = xp.DTYPE
 
 
 class ConvTransposeND(BaseLayer):
@@ -141,7 +140,7 @@ class ConvTransposeND(BaseLayer):
         out_spatial = self.out_spatial
         out_shape_full = (m, self.filters, *out_spatial)
 
-        out = xp.zeros(out_shape_full, dtype=A_prev.data.dtype if hasattr(A_prev, "data") else DTYPE)
+        out = xp.zeros(out_shape_full, dtype=A_prev.data.dtype if hasattr(A_prev, "data") else backend.DTYPE)
 
         # per-group computation
         for g in range(G):
