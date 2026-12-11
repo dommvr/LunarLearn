@@ -204,9 +204,9 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 |---|---|---|---|---|---|
 | F1.1 | N [PLAN] | Importy: K-001, K-002, K-016, K-017, K-018, K-019, K-028, K-034, K-047–K-052; `Stateful` do `core`; reguła „import z modułu definiującego” w całym pakiecie (K-051, ~194 importy); leniwe zależności opcjonalne (K-052); eksport nieeksportowanych modeli (D-015, K-030); przyspieszenie `test_imports` (D-023) | `test_imports` zielony dla wszystkich podpakietów; `ruff` bez `invalid-syntax`; domyślny `pytest` < 2 min | P: Claude Code · xhigh<br>E: Codex · high *(sesja mechaniczna K-051: medium)* | §6 |
 | F1.2 | T+N | Backend i config: K-005, K-006, K-007 (`mixed_precision` domyślnie `false`, D-013), K-012 (`enable_grad`), K-031, K-032 (docstring), K-054 (efekty uboczne importu, D-022); import bez CuPy; testowy config float64 w `conftest` | testy backendu zielone; fixture `lunar` sprawdzona na żywym backendzie | Codex · high | §6 |
-| F1.3a | T+N | Odblokowanie autogradu: K-003 (`Tensor` bez `__hash__`); smoke test helperów `check_grad` / `assert_close_torch` na prawdziwych tensorach | testy zielone; operacje budują graf | Codex · high | §6 |
+| F1.3a | T+N | Odblokowanie autogradu: K-003 (`Tensor` bez `__hash__`); smoke test helperów `check_grad` / `assert_close_torch` na prawdziwych tensorach; test `checkpoint` (K-012) bez obejścia K-003 | testy zielone; operacje budują graf | Codex · high | §6 |
 | F1.3 | T | Semantyka autogradu (Tensor, Parameter, backward, akumulacja, aliasowanie, no_grad, hooki, głęboki graf) | testy napisane, porażki → K | Codex · xhigh | §6 |
-| F1.3N | N | Naprawa autogradu: K-008, K-009, K-010 + nowe z F1.3 | testy F1.3 zielone | **Claude Code** · xhigh *(inny model niż testy, §2)* | §6 |
+| F1.3N | N | Naprawa autogradu: K-008, K-009, K-010, K-068 + nowe z F1.3 | testy F1.3 zielone | **Claude Code** · xhigh *(inny model niż testy, §2)* | §6 |
 | F1.4 | T | Rejestr specyfikacji op-ów + testy tabelaryczne: **grupa A** — elementwise, porównania, logiczne | testy + K | Codex · xhigh *(projekt rejestru dla 110 op-ów)* | §6 |
 | F1.4N | N | Naprawa grupy A | zielone | Codex · high | §6 |
 | F1.5 | T | Op-y **grupa B** — redukcje, kształt, indeksowanie, slicing, konkatenacja | testy + K | Codex · high | §6 |
@@ -215,7 +215,7 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 | F1.6N | N | Naprawa grupy C | zielone | Codex · xhigh | §6 |
 | F1.7 | T | Op-y **grupa D** — reszta: aktywacje i straty w `ops`, losowe, `elu`/`stop_gradient` (K-011, K-013) | testy + K | Codex · high | §6 |
 | F1.7N | N | Naprawa grupy D | zielone | Codex · high | §6 |
-| F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, K-055, D-014): nowy wzorzec dostępu do backendu, `Tensor.to()`, mechaniczna zamiana w ~235 plikach, naprawa i eksport `core/backend/context.py`, testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | P: Claude Code · xhigh<br>E: Codex · wg sesji planu *(rdzeń xhigh, paczki plików medium)* | §6 |
+| F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, K-055, K-066, K-067, D-014, D-028): nowy wzorzec dostępu do backendu, `Tensor.to()`, mechaniczna zamiana w ~235 plikach, naprawa i eksport `core/backend/context.py`, testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | P: Claude Code · xhigh<br>E: Codex · wg sesji planu *(rdzeń xhigh, paczki plików medium)* | §6 |
 | F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024; K-036 (docstring); K-053 (nazwa pliku testów) | testy zielone; brak martwych importów | Codex · medium | §6 |
 | F1.10 | T+N | `amp/`: dispatch dtype, master/compute w `Parameter`, loss scalery (static/dynamic: backoff, growth, inf/nan) | testy zielone | Codex · xhigh | §6 |
 | F1.11 | R | Punkt kontrolny F1 → potwierdzenie M0, rozpisanie F2 i F3 | plan zaktualizowany | Claude Code · xhigh | §6 |
@@ -820,7 +820,11 @@ z jednej przyczyny.
 2. Smoke test helperów na prawdziwych tensorach (pierwsze takie użycie): check_grad i assert_close_torch
    dla 1–2 prostych funkcji (np. sum(x * x)). Jeśli porażka wynika z błędu op-a, a nie helpera — K + xfail,
    a helper zweryfikuj na innej funkcji. Jeśli błędny jest helper — zatrzymaj się i zgłoś (to wyrocznia projektu).
-3. Naprawa K-003 w stylu istniejącego kodu, z komentarzem „dlaczego” (to materiał edukacyjny).
+3. Test K-012 (Z-007), w commicie testowym: w tests/core/backend/test_backend.py w teście
+   `test_checkpoint_reenables_grad_for_recomputation` usuń `monkeypatch` z `Tensor.__hash__` i zastąp funkcję
+   tożsamościową nieliniową (np. `v * v * v`), a gradient porównaj z torch. Zachowaj asercje trybu autogradu.
+   Powód: obejście zasłania K-003, a tożsamość nie sprawdza odbudowy grafu. Do naprawy oznacz test xfail K-003.
+4. Naprawa K-003 w stylu istniejącego kodu, z komentarzem „dlaczego” (to materiał edukacyjny).
 Raport wg AGENTS.md §7.
 ```
 
@@ -834,14 +838,15 @@ Raport wg AGENTS.md §7.
 Zadanie F1.3 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1.
 Zakres: lunarlearn/core/tensor/tensor.py, parameter.py, utils.py (topo-sort, unbroadcast, ensure_tensor).
 Wyrocznia: PyTorch (te same obliczenia na torch.Tensor z requires_grad) + check_grad.
-Znane: K-008, K-009, K-010, K-015. K-003 naprawiono w F1.3a; domyślny dtype w testach to float64 dzięki
+Znane: K-008, K-009, K-010, K-015, K-068. K-003 naprawiono w F1.3a; domyślny dtype w testach to float64 dzięki
 testowemu configowi z F1.2 (K-004 do F1.8) — testy zależne od set_dtype() po imporcie oznacz xfail K-004.
 
 Przetestuj co najmniej: tworzenie tensora (skalar, lista, numpy, dtype, requires_grad przy no_grad);
 Tensor jako klucz w set/dict (tożsamość); backward skalara i nieskalara z gradientem; akumulację, gdy
 tensor użyty wielokrotnie (x*x, y=a+b; z=y+a; ten sam tensor w kilku gałęziach); brak aliasowania
 (zmiana a.grad nie zmienia gradientu innego tensora); broadcasting w backward; detach, clone, retain_grad,
-zero_grad; requires_grad_ i propagację requires_grad; hooki gradientu i aktywacji; graf o głębokości
+zero_grad; zachowanie dtype w detach i w wyniku `checkpoint` dla dtype innego niż domyślny (K-068 — testowy
+config float64 ukrywa błąd dla float64, więc użyj np. float32 i int32); requires_grad_ i propagację requires_grad; hooki gradientu i aktywacji; graf o głębokości
 5000 operacji (bez RecursionError); Parameter: master/compute, gradient trafia do master;
 state_dict/load_state_dict; operatory Pythona (+, -, *, /, **, @, porównania, negacja, r-operatory).
 ```
@@ -852,7 +857,7 @@ state_dict/load_state_dict; operatory Pythona (+, -, *, /, **, @, porównania, n
 
 ```text
 Zadanie F1.3N (typ N — naprawa). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
-Napraw: K-008, K-009, K-010 oraz wszystkie xfaile dodane w F1.3 (poza K-004 — to F1.8) (testy autogradu; lista K w STATUS.md §6
+Napraw: K-008, K-009, K-010, K-068 oraz wszystkie xfaile dodane w F1.3 (poza K-004 — to F1.8) (testy autogradu; lista K w STATUS.md §6
 i w markerach xfail). Zakres zmian: lunarlearn/core/tensor/ (tensor.py, parameter.py, utils.py) oraz wspólny
 mechanizm autogradu w ops.py (np. elementwise_op), jeśli tam leży przyczyna.
 
@@ -1006,7 +1011,7 @@ merge do `rework` po ostatniej sesji.
 
 ```text
 Zadanie F1.8 — etap P (planowanie, [PLAN]; typ N). Pracujesz w trybie planowania: nie zmieniaj kodu ani testów.
-Przeczytaj docs/STATUS.md (K-004, D-002, D-014, D-022, K-027, K-055), opis F1.8 w docs/PLAN.md, AGENTS.md §8
+Przeczytaj docs/STATUS.md (K-004, D-002, D-014, D-022, D-027, D-028, K-027, K-055, K-066, K-067), opis F1.8 w docs/PLAN.md, AGENTS.md §8
 i docs/plans/README.md. Testy op-ów z F1.4–F1.7 są siatką bezpieczeństwa — muszą być zielone przed i po;
 sprawdź ich stan na starcie.
 
@@ -1030,7 +1035,8 @@ Przedstaw plan i poczekaj na akceptację. Oczekuję w nim:
 5. Planu mechanicznej zamiany w ~235 plikach w paczkach (po katalogach), z testami po każdej paczce
    i osobnym commitem na paczkę. Wzorzec zamiany opisz w planie tak dokładnie (reguła + 2–3 przykłady
    „przed → po” + komenda grep znajdująca wszystkie miejsca), żeby paczki dało się robić z effortem medium.
-6. Testów końcowych: test-strażnik K-004 zielony (usunięcie xfail); nowe testy `gpu`: use_gpu() po imporcie
+6. Testów końcowych: test-strażnik K-004 rozszerzony o `SEED` i `SAFE_FACTOR` (Z-008, dozwolona zmiana testu)
+   i zielony (usunięcie xfail); nowe testy `gpu`: use_gpu() po imporcie
    → wyniki op-ów są tablicami CuPy; parametryzacja rejestru op-ów: CPU vs GPU zgodne (float32); prosty
    model Dense na GPU robi krok treningu; `pytest -m gpu`. Ostatni krok: STATUS.md §5 (obowiązujący wzorzec)
    i AGENTS.md §6 (sekcja Backend).
@@ -1039,6 +1045,14 @@ Przedstaw plan i poczekaj na akceptację. Oczekuję w nim:
 8. Testowy config float64 z F1.2 (LUNAR_CONFIG w tests/conftest.py) maskuje K-004 w testach CPU: po naprawie
    sprawdź, że fixture `lunar` z `set_dtype("float64")` wystarcza (testy przechodzą także z domyślnym configiem),
    i zdecyduj w planie, czy testowy config zostaje.
+9. K-066: ustawienia z wiersza poleceń dają się jawnie zastosować w działającym backendzie (np. funkcja
+   przyjmująca słownik z `load_config()` i wołająca settery z backend.py). Import nadal nie czyta sys.argv.
+   Test: po zastosowaniu `--device`, `--dtype` i `--seed` nowe tensory mają właściwe urządzenie i dtype, a backend seed.
+10. K-067 według D-028 (seed CuPy przy pierwszym `use_gpu()`). Testy `gpu`: import z `device: cpu` nie woła
+   CuPy RNG; pierwsze `use_gpu()` daje ciąg z bieżącego `SEED`, kolejne nie zmieniają stanu; `set_seed()` na CPU
+   działa na GPU po najbliższym przełączeniu, a na GPU od razu. Dozwolona zmiana testu:
+   `test_use_gpu_preserves_numpy_and_cupy_rng` sprawdza stan RNG przy drugim `use_gpu()`, nie przy pierwszym.
+   Nową zmienną stanu dopisz do `_BACKEND_STATE` w tests/conftest.py.
 
 Podział na sesje (sugestia, popraw, jeśli trzeba): sesja 1 — wzorzec w rdzeniu (backend, Tensor, ops),
 Tensor.to(), błąd mieszania urządzeń (Codex · xhigh); sesja 2 — context.py + testy (Codex · xhigh);
@@ -1150,3 +1164,4 @@ nie ma — F1.11 nie został wykonany albo nie dokończył zadania.
 | 2026-12-10 | §6 przebudowane w pełną kolejkę zadań: wpis dla każdego zadania F0–F1 w kolejności wykonania, w tym nowe prompty F0.4, F1.3N, F1.4N–F1.7N (osobne T i N), F1.10, F1.11 oraz linie zalecanych przeglądów C; nagłówki po ID zadania zamiast numerów 6.x; kolumna „Prompt” w tabelach → §6; szablon R dopisuje kolejkę następnej fazy łącznie z jej punktem kontrolnym. | F0.4 nie miał wpisu w §6 i łatwo go było pominąć, idąc po kolei po promptach. |
 | 2026-12-10 | Punkt kontrolny F0 (F0.4): F1.1 rozszerzone o K-034 i K-047–K-052 (sonda importów), regułę importów w całym pakiecie, leniwe zależności opcjonalne i przyspieszenie `test_imports` (D-023, D-024); F1.2 rozszerzone o K-054 (D-022), import bez CuPy i testowy config float64; nowe zadanie F1.3a (K-003 + smoke test helperów) przed F1.3; K-003 zdjęte z F1.3N; K-055 do F1.8; K-036 i K-053 do F1.9; K-046 do szkicu F3; reguła zakresu zadania N (Z-004) w §0, §5.2 i AGENTS.md §5; reguły ruff i zależności opcjonalnych w AGENTS.md §6; `--basetemp` w AGENTS.md §4; szablon R zbiera czas `pytest` i statystyki ruff. | Wnioski z pilotażu T→N, otwarte Z-002–Z-004, sonda importów pokazała kolejne warstwy blokad za K-001/K-002. |
 | 2026-12-11 | F8: nowe zadanie [PLAN] „własne kernele CUDA dla wybranych operacji” (D-026), po F1.8 i benchmarku z F4. K-064 (`log_sigmoid`) dopisane do promptu F1.7. | Decyzja właściciela; błąd znaleziony przy sprawdzaniu op-ów pod kernele. |
+| 2026-12-11 | Po przeglądzie F1.2: do F1.3a dopisany test `checkpoint` bez obejścia K-003 (Z-007); K-068 do F1.3 i F1.3N, K-066 i K-067 (seed CuPy, D-028) oraz rozszerzenie strażnika K-004 do F1.8 (Z-008). | Decyzja właściciela. |
