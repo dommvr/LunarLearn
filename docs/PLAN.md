@@ -206,9 +206,9 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 | F1.2 | T+N | Backend i config: K-005, K-006, K-007 (`mixed_precision` domyślnie `false`, D-013), K-012 (`enable_grad`), K-031, K-032 (docstring), K-054 (efekty uboczne importu, D-022); import bez CuPy; testowy config float64 w `conftest` | testy backendu zielone; fixture `lunar` sprawdzona na żywym backendzie | Codex · high | §6 |
 | F1.3a | T+N | Odblokowanie autogradu: K-003 (`Tensor` bez `__hash__`); smoke test helperów `check_grad` / `assert_close_torch` na prawdziwych tensorach; test `checkpoint` (K-012) bez obejścia K-003 | testy zielone; operacje budują graf | Codex · high | §6 |
 | F1.3 | T | Semantyka autogradu (Tensor, Parameter, backward, akumulacja, aliasowanie, no_grad, hooki, głęboki graf) | testy napisane, porażki → K | Codex · xhigh | §6 |
-| F1.3N | N | Naprawa autogradu: K-008, K-009, K-010, K-068 + nowe z F1.3 | testy F1.3 zielone | **Claude Code** · xhigh *(inny model niż testy, §2)* | §6 |
+| F1.3N | N | Naprawa autogradu: K-008, K-009, K-010, K-068, K-069, K-071, K-073 + nowe z F1.3 | testy F1.3 zielone | **Claude Code** · xhigh *(inny model niż testy, §2)* | §6 |
 | F1.4 | T | Rejestr specyfikacji op-ów + testy tabelaryczne: **grupa A** — elementwise, porównania, logiczne | testy + K | Codex · xhigh *(projekt rejestru dla 110 op-ów)* | §6 |
-| F1.4N | N | Naprawa grupy A | zielone | Codex · high | §6 |
+| F1.4N | N | Naprawa grupy A + K-072 | zielone | Codex · high | §6 |
 | F1.5 | T | Op-y **grupa B** — redukcje, kształt, indeksowanie, slicing, konkatenacja | testy + K | Codex · high | §6 |
 | F1.5N | N | Naprawa grupy B (+ dodać `expand_dims`, K-013) | zielone | Codex · high | §6 |
 | F1.6 | T | Op-y **grupa C** — algebra liniowa, conv/pool/im2col/col2im, upsample | testy + K | Codex · xhigh | §6 |
@@ -913,17 +913,20 @@ uruchomiony przykład) i proponowaną poprawką. Jeśli nie ma uwag — napisz t
 Zadanie F1.3 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1.
 Zakres: lunarlearn/core/tensor/tensor.py, parameter.py, utils.py (topo-sort, unbroadcast, ensure_tensor).
 Wyrocznia: PyTorch (te same obliczenia na torch.Tensor z requires_grad) + check_grad.
-Znane: K-008, K-009, K-010, K-015, K-068. K-003 naprawiono w F1.3a; domyślny dtype w testach to float64 dzięki
+Znane: K-008, K-009, K-010, K-015, K-068, K-069, K-071, K-073. K-003 i K-070 naprawiono w F1.3a; domyślny dtype w testach to float64 dzięki
 testowemu configowi z F1.2 (K-004 do F1.8) — testy zależne od set_dtype() po imporcie oznacz xfail K-004.
 
 Przetestuj co najmniej: tworzenie tensora (skalar, lista, numpy, dtype, requires_grad przy no_grad);
 Tensor jako klucz w set/dict (tożsamość); backward skalara i nieskalara z gradientem; akumulację, gdy
-tensor użyty wielokrotnie (x*x, y=a+b; z=y+a; ten sam tensor w kilku gałęziach); brak aliasowania
+tensor użyty wielokrotnie (x+x, x*x, x+x+x, y=a+b; z=y+a, x.sum()+x.sum(); ten sam tensor w kilku gałęziach);
+stałą kolejność akumulacji (K-071 — adresy zmieniają się między procesami, więc porównaj kilka procesów); brak aliasowania
 (zmiana a.grad nie zmienia gradientu innego tensora); broadcasting w backward; detach, clone, retain_grad,
 zero_grad; zachowanie dtype w detach i w wyniku `checkpoint` dla dtype innego niż domyślny (K-068 — testowy
 config float64 ukrywa błąd dla float64, więc użyj np. float32 i int32); requires_grad_ i propagację requires_grad; hooki gradientu i aktywacji; graf o głębokości
 5000 operacji (bez RecursionError); Parameter: master/compute, gradient trafia do master;
-state_dict/load_state_dict; operatory Pythona (+, -, *, /, **, @, porównania, negacja, r-operatory).
+state_dict/load_state_dict; operatory Pythona (+, -, *, /, **, @, porównania, negacja, r-operatory); maski
+z porównań w indeksowaniu i `where` (K-069). Typ maski: Q-7 w STATUS.md — bez odpowiedzi właściciela nie testuj go.
+W testach wartości używaj liczb niedokładnych w float16 (np. 0.1), bo dokładne ukryły K-070.
 ```
 
 #### F1.3N — naprawa autogradu
@@ -932,7 +935,7 @@ state_dict/load_state_dict; operatory Pythona (+, -, *, /, **, @, porównania, n
 
 ```text
 Zadanie F1.3N (typ N — naprawa). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
-Napraw: K-008, K-009, K-010, K-068 oraz wszystkie xfaile dodane w F1.3 (poza K-004 — to F1.8) (testy autogradu; lista K w STATUS.md §6
+Napraw: K-008, K-009, K-010, K-068, K-069 (po odpowiedzi na Q-7), K-071, K-073 oraz wszystkie xfaile dodane w F1.3 (poza K-004 — to F1.8) (testy autogradu; lista K w STATUS.md §6
 i w markerach xfail). Zakres zmian: lunarlearn/core/tensor/ (tensor.py, parameter.py, utils.py) oraz wspólny
 mechanizm autogradu w ops.py (np. elementwise_op), jeśli tam leży przyczyna.
 
@@ -978,7 +981,7 @@ uruchomiony przykład) i proponowaną poprawką. Jeśli nie ma uwag — napisz t
 ```text
 Zadanie F1.4 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1.
 Zakres: lunarlearn/core/tensor/ops.py — grupa A: elementwise, porównania, logiczne.
-Wyrocznia: PyTorch + check_grad (float64).
+Wyrocznia: PyTorch + check_grad (float64). Znane: K-072 (gradient exp, log, sqrt, tanh).
 
 Najpierw utwórz tests/core/ops_registry.py — rejestr WSZYSTKICH publicznych funkcji z ops.py: nazwa,
 grupa (A–D), odpowiednik w torch (lub None), generator wejść (małe kształty, w tym przypadki
@@ -999,7 +1002,7 @@ Porażki → K + xfail(strict=True) wg szablonu.
 
 ```text
 Zadanie F1.4N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
-Napraw: wszystkie xfaile w testach grupy A (K wpisane w F1.4 — STATUS.md §6) oraz K z adnotacją „→ F1.4N”.
+Napraw: K-072, wszystkie xfaile w testach grupy A (K wpisane w F1.4 — STATUS.md §6) oraz K z adnotacją „→ F1.4N”.
 Zakres zmian: lunarlearn/core/tensor/ops.py (funkcje grupy A wg tests/core/ops_registry.py) i wspólne
 pomocniki w core/tensor/. Jeśli przyczyna leży we wspólnym mechanizmie (np. elementwise_op, unbroadcast),
 napraw ją raz i uruchom testy autogradu (F1.3) oraz wszystkich istniejących grup op-ów.
@@ -1436,3 +1439,4 @@ nie ma — F1.11 nie został wykonany albo nie dokończył zadania.
 | 2026-12-11 | F8: nowe zadanie [PLAN] „własne kernele CUDA dla wybranych operacji” (D-026), po F1.8 i benchmarku z F4. K-064 (`log_sigmoid`) dopisane do promptu F1.7. | Decyzja właściciela; błąd znaleziony przy sprawdzaniu op-ów pod kernele. |
 | 2026-12-11 | Po przeglądzie F1.2: do F1.3a dopisany test `checkpoint` bez obejścia K-003 (Z-007); K-068 do F1.3 i F1.3N, K-066 i K-067 (seed CuPy, D-028) oraz rozszerzenie strażnika K-004 do F1.8 (Z-008). | Decyzja właściciela. |
 | 2026-12-11 | Linie „↳ Przegląd C” w §6 zastąpione gotowymi promptami `<ID>-C` pod konkretne zadanie; punkty kontrolne R dopisują takie prompty dla kolejnych faz. | Polecenie właściciela: prompt do wklejenia zamiast odesłania do szablonu. |
+| 2026-12-11 | Po przeglądzie F1.3a: K-070 naprawione od razu (D-030, Z-009); K-069, K-071 i K-073 do F1.3 i F1.3N, K-072 do F1.4 i F1.4N; w F1.3 nowe przypadki wielokrotnego użycia tensora. | Polecenie właściciela: wprowadzić uwagi z przeglądu. K-070 zatrzymałby F1.3 na regule „> 30% porażek z jednej przyczyny”. |
