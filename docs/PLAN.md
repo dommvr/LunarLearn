@@ -1014,8 +1014,8 @@ Przegląd krzyżowy zadania F1.4N (naprawa op-ów, grupa A: elementwise, porówn
 napisał inny agent.
 Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
 Przeczytaj docs/STATUS.md, opisy F1.4 i F1.4N w docs/PLAN.md (§4) i prompt F1.4N (§6).
-Zakres: commity z `git log --oneline --grep="^F1.4N:"` (diff i opis każdego); testy z `git log --oneline
---grep="^F1.4:"`.
+Zakres: commity z `git log --oneline --grep="^F1.4N:"` (diff i opis każdego);
+testy z `git log --oneline --grep="^F1.4:"`.
 
 Sprawdź:
 1. Testy. Diff testów w F1.4N: wyłącznie usunięte markery xfail naprawionych K. Przejrzyj też testy z F1.4:
@@ -1072,8 +1072,8 @@ Przegląd krzyżowy zadania F1.5N (naprawa op-ów, grupa B: redukcje, kształt, 
 gałęzi rework. Zmiany napisał inny agent.
 Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
 Przeczytaj docs/STATUS.md, opisy F1.5 i F1.5N w docs/PLAN.md (§4) i prompt F1.5N (§6).
-Zakres: commity z `git log --oneline --grep="^F1.5N:"` (diff i opis każdego); testy z `git log --oneline
---grep="^F1.5:"`.
+Zakres: commity z `git log --oneline --grep="^F1.5N:"` (diff i opis każdego);
+testy z `git log --oneline --grep="^F1.5:"`.
 
 Sprawdź:
 1. Testy. Diff testów w F1.5N: wyłącznie usunięte markery xfail naprawionych K. Przejrzyj też testy z F1.5:
@@ -1131,8 +1131,8 @@ Przegląd krzyżowy zadania F1.6N (naprawa op-ów, grupa C: algebra liniowa, con
 gałęzi rework. Zmiany napisał inny agent.
 Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
 Przeczytaj docs/STATUS.md, opisy F1.6 i F1.6N w docs/PLAN.md (§4) i prompt F1.6N (§6).
-Zakres: commity z `git log --oneline --grep="^F1.6N:"` (diff i opis każdego); testy z `git log --oneline
---grep="^F1.6:"`.
+Zakres: commity z `git log --oneline --grep="^F1.6N:"` (diff i opis każdego);
+testy z `git log --oneline --grep="^F1.6:"`.
 
 Sprawdź:
 1. Testy. Diff testów w F1.6N: wyłącznie usunięte markery xfail naprawionych K. Przejrzyj też testy z F1.6:
@@ -1192,8 +1192,8 @@ Przegląd krzyżowy zadania F1.7N (naprawa op-ów, grupa D: aktywacje i straty w
 rework. Zmiany napisał inny agent.
 Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
 Przeczytaj docs/STATUS.md, opisy F1.7 i F1.7N w docs/PLAN.md (§4) i prompt F1.7N (§6).
-Zakres: commity z `git log --oneline --grep="^F1.7N:"` (diff i opis każdego); testy z `git log --oneline
---grep="^F1.7:"`.
+Zakres: commity z `git log --oneline --grep="^F1.7N:"` (diff i opis każdego);
+testy z `git log --oneline --grep="^F1.7:"`.
 
 Sprawdź:
 1. Testy. Diff testów w F1.7N: wyłącznie usunięte markery xfail naprawionych K. Przejrzyj też testy z F1.7:
@@ -1309,8 +1309,7 @@ Sprawdź:
 2. Naprawy. Czy usuwają przyczynę, a nie maskują objaw (try/except, przypadki pod test, poluzowane tolerancje)?
    Czy kod trzyma się wzorca z planu i czyta xp, dtype i flagi w czasie wywołania? Komendą grep z planu poszukaj
    miejsc pominiętych w paczce. Szukaj też: `np.` na danych, które mogą leżeć na GPU, mieszania urządzeń bez
-   czytelnego
-   błędu, ukrytych transferów CPU↔GPU, wartości backendu w argumentach domyślnych, niepełnego przywracania stanu po
+   czytelnego błędu, ukrytych transferów CPU↔GPU, wartości backendu w argumentach domyślnych, niepełnego przywracania stanu po
    wyjątku, odstępstw od D-028 (seed CuPy). W paczce mechanicznej przejrzyj dokładnie kilka losowych plików.
 3. Zakres. Czy wykonano tylko kroki tej sesji, zgodnie z decyzjami z §3 planu, a odstępstwa są w jego §7?
    Czy w zmianach mechanicznych nie ukryła się zmiana logiki? Czy zmiany nie wychodzą poza zadanie i nie zmieniają
