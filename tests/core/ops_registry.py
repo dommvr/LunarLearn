@@ -78,9 +78,18 @@ def _binary():
 
 def _powers():
     # Positive bases make the derivative w.r.t. a real exponent well-defined.
-    return tuple(
-        _case(case.name, np.asarray(np.abs(case.args[0])), case.args[1])
-        for case in _binary()
+    return (
+        *(
+            _case(case.name, np.asarray(np.abs(case.args[0])), case.args[1])
+            for case in _binary()
+        ),
+        # A zero base or a zero exponent, where the derivative formulas give 0 * inf.
+        _case(
+            "zero",
+            np.array([0.0, 0.0, 0.0, 1.5]),
+            np.array([2.0, 0.0, 0.5, 0.0]),
+            smooth=False,
+        ),
     )
 
 
@@ -143,6 +152,8 @@ def _clipping():
     return (
         *(_case(case.name, *case.args, -0.7, 0.9) for case in _unary()),
         _case("alternate-bounds", np.array([0.1, 0.4, 0.8]), 0.2, 0.6),
+        _case("lower-only", np.array([-0.9, 0.1, 0.8]), -0.5, None),
+        _case("upper-only", np.array([-0.9, 0.1, 0.8]), None, 0.5),
         _case("at-bounds", np.array([-0.5, 0.2, 0.5]), -0.5, 0.5, smooth=False),
     )
 

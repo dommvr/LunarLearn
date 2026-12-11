@@ -440,14 +440,20 @@ def l2_normalize(a: Tensor, axis: int = -1, eps: float = 1e-8) -> Tensor:
 
 def _clip_impl(a: Tensor, a_min, a_max) -> Tensor:
     a = ensure_tensor(a)
-    values = a.data
-    if a.dtype.kind in "biu" and any(type(bound) is float for bound in (a_min, a_max)):
-        values = values.astype(backend.DTYPE)
-    data = xp.clip(values, a_min, a_max)
+    # The bounds never change a floating dtype, like Python scalars in PyTorch. NumPy
+    # would promote float32 to float64 for a np.float64 or array bound. Integer and
+    # boolean inputs move to the default float when a bound has a fractional dtype.
+    dtype = a.dtype
+    if dtype.kind in "biu" and any(
+        bound is not None and xp.asarray(bound).dtype.kind == "f" for bound in (a_min, a_max)
+    ):
+        dtype = backend.DTYPE
+    values = a.data.astype(dtype, copy=False)
+    data = xp.clip(values, a_min, a_max).astype(dtype, copy=False)
     requires_grad = a.requires_grad
     if not backend.is_grad_enabled():
         requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=data.dtype)
+    out = Tensor(data, requires_grad=requires_grad, dtype=dtype)
     out.is_leaf = False
     out.grad_fn = "clip"
 
@@ -485,8 +491,9 @@ def clip(a: Tensor, a_min, a_max) -> Tensor:
         a_max (scalar, array-like, or None): Upper bound, or None for no upper bound.
 
     Returns:
-        Tensor: Values clipped to the bounds. The input gradient passes through
-        strictly inside the interval and is zero at and beyond each bound.
+        Tensor: Values clipped to the bounds, in the dtype of `a`. Integer and boolean
+        inputs with a fractional bound give the default float dtype. The input gradient
+        passes through strictly inside the interval and is zero at and beyond each bound.
     """
     return dispatch_amp("clip", _clip_impl, a, a_min=a_min, a_max=a_max)
 
@@ -694,13 +701,24 @@ def divide(a: Tensor, b: Tensor) -> Tensor:
     """
     return dispatch_amp("divide", _divide_impl, a, b)
 
+def _power_grads(grad_out, a_data, b_data):
+    """Gradients of a ** b w.r.t. a and b, with PyTorch's values where a or b is zero."""
+    # d(a^b)/da = b * a^(b-1). For b = 0 the power is the constant 1, so the gradient
+    # is 0, also at a = 0, where the formula gives 0 * 0^(-1) = nan.
+    grad_a = xp.where(b_data == 0, 0, grad_out * b_data * a_data ** (b_data - 1))
+    # d(a^b)/db = a^b * log(a). For a = 0 and b > 0 the power stays 0 for nearby b, so
+    # the gradient is 0, not 0 * log(0) = nan. At b = 0 it has no derivative; we use 0.
+    grad_b = xp.where(
+        (a_data == 0) & (b_data >= 0), 0, grad_out * a_data ** b_data * xp.log(a_data)
+    )
+    return grad_a, grad_b
+
 def _power_impl(a: Tensor, b: Tensor) -> Tensor:
     return elementwise_op(
         a, b,
         op=xp.power,
-        grad_fn=lambda grad_out, a_data, b_data: (grad_out * b_data * a_data ** (b_data-1), 
-                                                  grad_out * (a_data ** b_data) * xp.log(a_data)),
-                                                  name="power"
+        grad_fn=_power_grads,
+        name="power"
     )
 
 def power(a: Tensor, b: Tensor) -> Tensor:
@@ -713,16 +731,28 @@ def power(a: Tensor, b: Tensor) -> Tensor:
 
     Returns:
         Tensor: Result of a ** b, with autograd support.
+
+    Notes:
+        - Where b == 0 the gradient w.r.t. `a` is 0, as the result is the constant 1.
+        - Where a == 0 and b >= 0 the gradient w.r.t. `b` is 0, as in PyTorch.
     """
     return dispatch_amp("power", _power_impl, a, b)
+
+def _extremum_grads(grad_out, tie, a_loses, b_loses):
+    """Route the gradient of maximum or minimum to the selected operand.
+
+    The operand that was not selected gets zero. At a tie the function is not
+    differentiable, and like PyTorch each operand gets half of the gradient.
+    """
+    shared = xp.where(tie, grad_out / 2, grad_out)
+    return xp.where(a_loses, 0, shared), xp.where(b_loses, 0, shared)
 
 def _maximum_impl(a: Tensor, b: Tensor) -> Tensor:
     return elementwise_op(
         a, b,
         op=xp.maximum,
-        grad_fn=lambda grad_out, a_data, b_data: (
-            grad_out * (a_data >= b_data),
-            grad_out * (b_data > a_data),
+        grad_fn=lambda grad_out, a_data, b_data: _extremum_grads(
+            grad_out, a_data == b_data, a_data < b_data, a_data > b_data
         ),
         name="maximum"
     )
@@ -739,8 +769,8 @@ def maximum(a: Tensor, b: Tensor) -> Tensor:
         Tensor: Elementwise maximum of `a` and `b`.
 
     Notes:
-        - Gradient w.r.t. `a` is passed only where a >= b.
-        - Gradient w.r.t. `b` is passed only where b > a.
+        - The gradient goes to `a` where a > b and to `b` where b > a.
+        - Where a == b each operand receives half of the gradient, as in PyTorch.
     """
     return dispatch_amp("maximum", _maximum_impl, a, b)
 
@@ -748,9 +778,8 @@ def _minimum_impl(a: Tensor, b: Tensor) -> Tensor:
     return elementwise_op(
         a, b,
         op=xp.minimum,
-        grad_fn=lambda grad_out, a_data, b_data: (
-            grad_out * (a_data <= b_data),
-            grad_out * (b_data < a_data),
+        grad_fn=lambda grad_out, a_data, b_data: _extremum_grads(
+            grad_out, a_data == b_data, a_data > b_data, a_data < b_data
         ),
         name="minimum"
     )
@@ -767,8 +796,8 @@ def minimum(a: Tensor, b: Tensor) -> Tensor:
         Tensor: Elementwise minimum of `a` and `b`.
 
     Notes:
-        - Gradient w.r.t. `a` is passed only where a <= b.
-        - Gradient w.r.t. `b` is passed only where b < a.
+        - The gradient goes to `a` where a < b and to `b` where b < a.
+        - Where a == b each operand receives half of the gradient, as in PyTorch.
     """
     return dispatch_amp("minimum", _minimum_impl, a, b)
 

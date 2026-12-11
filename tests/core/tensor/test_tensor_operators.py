@@ -41,6 +41,34 @@ def test_tensor_reflected_scalar_operators(lunar, expression):
     assert_close_torch(x.grad, ref.grad)
 
 
+@pytest.mark.parametrize(
+    "left", [np.array([0.7, 1.3]), np.float64(0.7)], ids=["ndarray", "numpy-scalar"]
+)
+@pytest.mark.parametrize(
+    "expression",
+    [
+        lambda c, x: c + x,
+        lambda c, x: c - x,
+        lambda c, x: c * x,
+        lambda c, x: c / x,
+        lambda c, x: c**x,
+    ],
+    ids=["radd", "rsub", "rmul", "rdiv", "rpow"],
+)
+def test_numpy_left_operand_uses_reflected_operator(lunar, left, expression):
+    # NumPy must defer to Tensor instead of applying the ufunc to each element (K-092).
+    values = [0.1, 0.3]
+    x = lunar.Tensor(values, requires_grad=True)
+    ref = to_torch(values, requires_grad=True)
+    actual, expected = expression(left, x), expression(to_torch(np.asarray(left)), ref)
+    assert isinstance(actual, lunar.Tensor)
+    assert_close_torch(actual, expected)
+
+    actual.sum().backward()
+    expected.sum().backward()
+    assert_close_torch(x.grad, ref.grad)
+
+
 @pytest.mark.parametrize("op", [eq, ne, lt, le, gt, ge])
 def test_comparison_returns_bool_mask_without_grad(lunar, op):
     a, b = [0.1, -0.3, 0.7], [0.1, 0.7, -0.3]

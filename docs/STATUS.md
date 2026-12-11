@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-11 — F1.4N, naprawy operacji grupy A.
+Ostatnia aktualizacja: 2026-12-11 — F1.4N-C, poprawki z przeglądu grupy A.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-11 — F1.4N, naprawy operacji grupy A.
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.5 — testy operacji grupy B (`docs/PLAN.md` §6). Przed F1.5 można wykonać zalecany przegląd F1.4N-C. |
-| Testy | `pytest` — 770 passed, 0 failed, 2 xfailed (K-004), 64 deselected (51 s). `pytest -m gpu` — 4 passed, w tym podproces grupy A z 469 passed, 0 failed, 0 xfailed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
+| Następne zadanie | F1.5 — testy operacji grupy B (`docs/PLAN.md` §6). |
+| Testy | Stan zacommitowany (F1.4N-C): `pytest` — 812 passed, 0 failed, 2 xfailed (K-004), 64 deselected (49 s). `pytest -m gpu` — podproces grupy A z 519 passed, 0 failed, 0 xfailed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
 ### Środowisko F0.1
@@ -246,6 +246,22 @@ Ostatnia aktualizacja: 2026-12-11 — F1.4N, naprawy operacji grupy A.
   `ruff check tests` przechodzi, a `ruff check lunarlearn tests` zgłasza 164 istniejące problemy.
 - Redukcje z K-088 pozostają w F1.5N. Znaleziono K-109 (gradienty zespolone poza zakresem naprawy).
 
+### Przegląd F1.4N-C
+
+- Przegląd (Claude Code) potwierdził naprawy K-072, K-087, K-092, K-107 i K-108. Diff testów F1.4N
+  zawierał wyłącznie zdjęte markery `xfail` i pomocniki, które je budowały.
+- Na polecenie właściciela wdrożono poprawki: K-110 (typ wyniku `clip`), K-111 (`power` z zerem),
+  K-112 (remis w `maximum` i `minimum`, D-036). Wyrocznią remisu jest teraz `torch.maximum`
+  i `torch.minimum`, a nie reguła z docstringu testowanego kodu.
+- Dodano 60 przypadków: promocja int64 i bool dla wszystkich sześciu funkcji przestępnych,
+  `clip` z jedną granicą, z granicami NumPy i tablicowymi oraz z wejściem całkowitym, rzeczywisty
+  moduł zespolonego `abs`, backward przy mieszanych typach float, `power` z zerową podstawą
+  i wykładnikiem oraz lewy operand NumPy (K-092). Na kodzie sprzed poprawek 8 z nich nie przechodzi.
+- Skutek D-036 dla ReLU zapisano jako K-113. Rozszerzono opis K-109. Wydajność `erf` na CPU: Z-015.
+- Commit obejmuje tylko te poprawki. Niezacommitowane zmiany F1.3N-C zostały w drzewie roboczym
+  (razem z nimi `pytest` daje 830 passed, 2 xfailed). `ruff check tests` przechodzi, liczba problemów
+  w `ops.py` się nie zmieniła.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -281,7 +297,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 |---|---|---|---|---|---|
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Start i podstawowe API sprawdzone na CPU/GPU. Otwarte K-004, K-027, K-062, K-063, K-066, K-067. `context.py` naprawić i eksportować (D-014). |
 | Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L2 | Gradienty, hooki, kopie, maski i promocja typów zgodne z PyTorchem na CPU. Narzędzia konwolucji i interpolacji w `utils.py` niesprawdzone (F1.6). Otwarte K-004, K-015, K-055, K-059, K-094, K-099. |
-| Operacje (111 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L0 | Rejestr A–D jest kompletny. Grupa A osiągnęła L4 dla przypadków z rejestru (forward i backward na CPU/GPU). Grupy B–D mają dane w rejestrze na potrzeby F1.5–F1.7. Otwarte K-011, K-013, K-064, K-084, K-086, K-088 (redukcje), K-089–K-091, K-093, K-109. |
+| Operacje (111 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L0 | Rejestr A–D jest kompletny. Grupa A osiągnęła L4 dla przypadków z rejestru (forward i backward na CPU/GPU). Grupy B–D mają dane w rejestrze na potrzeby F1.5–F1.7. Otwarte K-011, K-013, K-064, K-084, K-086, K-088 (redukcje), K-089–K-091, K-093, K-109, K-113. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L0 | K-020 |
 | Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |
 | Module, kontenery, Stateful | `nn/*.py`, `core/stateful.py` | Rdzeń | L4 | L0 | |
@@ -352,7 +368,8 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-031 | 2026-12-11 | **Maski są typu bool, jak w PyTorchu** (odpowiedź na Q-7). Porównania, operacje logiczne oraz `all` i `any` zwracają `Tensor` bool bez gradientu. Arytmetyka na masce stosuje D-030 (`mask * x` ma typ `x`), a `sum` maski liczy `True` w int64. Wdrożenie: F1.3N (K-069 razem z K-010). |
 | D-032 | 2026-12-11 | **Zachowanie API po F1.3N** (decyzje wykonawcze zgodne z PyTorchem, do wglądu właściciela). (1) `clone` i `astype` są częścią grafu, odłączoną kopię daje `detach`. Wynik `astype` w typie całkowitym lub bool nie ma gradientu. (2) Liczba, lista lub tablica w działaniu z tensorem przyjmuje jego typ (`0.5 * x` w float16 zostaje float16). Wyższy rodzaj wartości podnosi typ: `1 - mask` daje int64, `0.5 * maska` domyślny float. (3) `sum` liczb całkowitych i masek daje int64, `mean` i dzielenie dają domyślny float. (4) `ops.logical_not(a)` ma jeden argument, wcześniej wymagał zbędnego `b`. (5) Hook gradientu działa raz na przebieg `backward`, na sumie wkładów. Hook parametru widzi sumę ze wszystkich kopii compute. (6) `backward(grad)` sprawdza kształt `grad` i rzuca `RuntimeError`. |
 | D-034 | 2026-12-11 | **Gradient `clip`.** Dla wartości wewnątrz przedziału pochodna wynosi 1, a poza nim 0. Na obu granicach przyjmujemy 0 zgodnie z konwencją PyTorcha 2.15 (K-108, Z-013). |
-| D-035 | 2026-12-11 | **Typ wyniku w grupie A.** `exp`, `log`, `sqrt`, `tanh`, `erf` i `erfc` promują typy całkowite i bool do domyślnego typu zmiennoprzecinkowego. `clip` zachowuje ułamki, a `abs` zwraca rzeczywisty moduł liczb zespolonych. `Tensor` przekazuje arytmetykę z tablicą NumPy po lewej do operatorów odbitych. Do jawnych wywołań zamiast ufunc NumPy służą operacje LunarLearn. |
+| D-035 | 2026-12-11 | **Typ wyniku w grupie A.** `exp`, `log`, `sqrt`, `tanh`, `erf` i `erfc` promują typy całkowite i bool do domyślnego typu zmiennoprzecinkowego. `clip` zachowuje typ wejścia zmiennoprzecinkowego niezależnie od typu granic (skalar NumPy i tablica nie podnoszą float32 do float64, jak skalar w PyTorchu), a wejście całkowite lub bool z granicą ułamkową daje domyślny float (K-110). `abs` zwraca rzeczywisty moduł liczb zespolonych. `Tensor` przekazuje arytmetykę z tablicą NumPy po lewej do operatorów odbitych. Do jawnych wywołań zamiast ufunc NumPy służą operacje LunarLearn. |
+| D-036 | 2026-12-11 | **Remis w `maximum` i `minimum` jak w PyTorchu** (decyzja właściciela po przeglądzie F1.4N-C). Gradient trafia do wybranego argumentu, a przy `a == b` każdy argument dostaje połowę. Wcześniej cały gradient dostawał lewy argument, więc pochodna ReLU w zerze zależała od kolejności argumentów. Spójne z D-034 (`clip`). Skutek dla ReLU: K-113 (K-112). |
 
 ### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (do weryfikacji w F1.9)
 
@@ -569,7 +586,11 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-099 | otwarte | `core/tensor/tensor.py:457` (`visualize`) | Znak `↳` w trybie tekstowym rzuca `UnicodeEncodeError`, gdy wyjście używa kodowania Windows (cp1250, cp1252), np. po przekierowaniu do pliku. |
 | K-107 | naprawione (`a7555ac`) | `core/tensor/ops.py:472,519` | `erf` i `erfc` wywołują `xp.erf` i `xp.erfc`, których nie udostępnia główna przestrzeń nazw NumPy 2.5.5 ani CuPy 14.2.0. Już forward rzuca `AttributeError`, np. dla `erf([0.3])`, więc test backward także jest zablokowany. → F1.4N. |
 | K-108 | naprawione (`a7555ac`) | `core/tensor/ops.py:446` | `clip([-0.5, 0.2, 0.5], -0.5, 0.5)` przy upstream równym 1 zwraca gradient `[1, 1, 1]` na CPU i GPU, bo maska używa `>=` i `<=`. PyTorch 2.15.0+cpu daje `[0, 1, 0]`. Obie granice są punktami nieróżniczkowalnymi. → F1.4N (Z-013). |
-| K-109 | otwarte | `core/tensor/ops.py` (`_exp_impl`) | Backward zespolonego `exp` mnoży gradient przez `exp(z)` bez sprzężenia. Dla `z=0.3+0.7j` oraz upstream 1 daje `1.0324+0.8696j`, podczas gdy PyTorch daje `1.0324-0.8696j`. Zakres wsparcia autogradu zespolonego do ustalenia (Q-8). |
+| K-109 | otwarte | `core/tensor/ops.py` (`_exp_impl`, `_log_impl`, `_sqrt_impl`, `_tanh_impl`, `_multiply_impl` i inne) | Backward liczb zespolonych nie stosuje sprzężenia z konwencji PyTorcha (`grad * conj(f'(z))`). Dla `z=0.3+0.7j` oraz upstream 1 `exp` daje `1.0324+0.8696j`, a PyTorch `1.0324-0.8696j`. W przeglądzie F1.4N-C to samo wyszło dla `log`, `sqrt`, `tanh` i `multiply` (z `w=-0.4+0.2j` daje `-0.4+0.2j`, PyTorch `-0.4-0.2j`). To konwencja całego autogradu, nie jednej operacji. Zakres wsparcia autogradu zespolonego do ustalenia (Q-8). |
+| K-110 | naprawione (F1.4N-C) | `core/tensor/ops.py:441` (`_clip_impl`) | Po `a7555ac` wynik `clip` miał typ zwrócony przez `xp.clip`. NumPy i CuPy promują go przy granicy `np.float64` albo tablicowej: float32 z granicą `np.float64(0.2)` dawał float64, PyTorch float32. Wejście int64 z granicami `np.float32` dawało float64 zamiast domyślnego float, bo warunek sprawdzał tylko `type(bound) is float`. Naprawa: typ wyniku wyznaczany jawnie (D-035). |
+| K-111 | naprawione (F1.4N-C) | `core/tensor/ops.py:704` (`_power_grads`) | Gradient `power` przy zerowej podstawie dawał `nan`: `b·a^(b−1)` przy `a = b = 0` to `0·∞`, a `a^b·log a` przy `a = 0` to `0·(−∞)`. Dla `power([0, 0, 2], [2, 0, 3])` LunarLearn dawał `[0, nan, 12]` i `[nan, -inf, 5.545]`, PyTorch `[0, 0, 12]` i `[0, 0, 5.545]`. Naprawa: gradient po `a` równy 0 tam, gdzie `b = 0`, po `b` tam, gdzie `a = 0` i `b ≥ 0`. Przy okazji: `elementwise_op` liczy obie pochodne dla każdego rodzica, więc `x**2` z `x ≤ 0` zgłasza `RuntimeWarning` z `log` (bez wpływu na wynik). |
+| K-112 | naprawione (F1.4N-C) | `core/tensor/ops.py:741` (`_extremum_grads`), `tests/core/test_ops_a.py` | Przy remisie `maximum` i `minimum` przekazywały cały gradient lewemu argumentowi, a PyTorch daje każdemu połowę. Test F1.4 sprawdzał tę regułę wyrocznią zbudowaną z docstringu testowanego kodu. Naprawa: D-036, test porównuje z `torch.maximum` i `torch.minimum`. |
+| K-113 | otwarte | `core/tensor/ops.py` (`_relu_impl`), `nn/activations/activations.py:69,96`, `nn/layers/relu.py:54` | ReLU i ReLU6 są złożone z `maximum` i `minimum`, więc w punktach załamania dziedziczą remis z D-036: `relu'(0)` = 0.5, a `relu6'` w 0 i 6 = 0.5. PyTorch daje 0. Przed D-036 `ops.relu` dawał 0, a `nn/layers/relu.py` (`maximum(Z, 0)`) dawał 1. Naprawa: jawna maska `x > 0` (i `x < 6`) zamiast `maximum`. → F1.7N (`ops.relu`), F3 (aktywacje, warstwa `ReLU`). |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -613,3 +634,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-012 | 2026-12-11 | F1.3N, Claude Code | Po F1.7N, a przed F1.8, dodać jedno zadanie N w `ops.py` na powtarzany kod: hooki aktywacji (K-084), `_accumulate_grad` oraz `_prev` i `_backward` tylko wtedy, gdy potrzebny jest gradient (K-093). To ta sama zmiana w ponad 50 miejscach, a wspólny pomocnik skróci każdy op o kilkanaście linii. Gotowe testy op-ów zabezpieczą zmianę. Jeśli właściciel ją przyjmie, K-084 i K-093 wypadają z F1.4N–F1.7N. | przyjęta → nowe zadanie F1.7a (tabela F1 i prompt w PLAN.md); K-084 i K-093 → F1.7a |
 | Z-013 | 2026-12-11 | F1.4, Codex | Ustalić w F1.4N stałą konwencję gradientu `clip` dokładnie na granicach, gdzie pochodna nie istnieje. PyTorch 2.15 wybiera zero, a LunarLearn przekazuje pełny gradient (K-108). | przyjęta → F1.4N, gradient 0 na obu granicach (D-034) |
 | Z-014 | 2026-12-11 | F1.4N, Codex | Zweryfikować granice `clip` ręczną wyrocznią z D-034 w osobnym zadaniu T, aby test konwencji LunarLearn był niezależny od wersji PyTorcha. | otwarta (F1.11) |
+| Z-015 | 2026-12-11 | F1.4N-C, Claude Code | `erf` i `erfc` na CPU liczą `np.vectorize(math.erf)`, ok. 9× wolniej niż `tanh` (0,05 s na 262 tys. elementów). Dokładny GELU płaci to przy każdym forwardzie. Po rozstrzygnięciu Q-5 rozważyć opcjonalne `scipy.special.erf` z obecną implementacją jako fallbackiem. | otwarta (F1.11) |
