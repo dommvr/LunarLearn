@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-11 — poprawki po przeglądzie F1.3a (K-070, D-030, Q-7).
+Ostatnia aktualizacja: 2026-12-11 — poprawki po przeglądzie F1.3a (K-070, D-030) i typ masek (D-031).
 
 ---
 
@@ -284,6 +284,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-028 | 2026-12-11 | **Seed CuPy przy pierwszym `use_gpu()`** (odpowiedź na Q-6, doprecyzowuje D-022). Import z `device: cpu` ustawia tylko seed NumPy i nie uruchamia CUDA. Pierwsze `use_gpu()` ustawia seed CuPy z bieżącego `SEED`, chyba że wcześniej wywołano `set_seed()` na GPU. Kolejne przełączenia nie zmieniają stanu RNG. `set_seed()` na GPU działa na oba generatory od razu, a na CPU ustawia NumPy, a CuPy przy najbliższym `use_gpu()`. Import z `device: gpu` ustawia oba. Zadanie: F1.8 (K-067). |
 | D-029 | 2026-12-11 | **Hash tensora według tożsamości.** `Tensor.__hash__` zwraca `id(self)` jak w PyTorchu. Zbiory rodziców i odwiedzonych węzłów autogradu rozróżniają obiekty o takich samych wartościach. `Tensor.__eq__` wykonuje porównanie elementowe. Zadanie F1.3a (K-003). |
 | D-030 | 2026-12-11 | **Promocja typów jak w PyTorchu.** Publiczne `promote_dtype` zwraca wspólny typ argumentów, a typy całkowite i bool nie poszerzają zmiennoprzecinkowych (int32 + float32 daje float32, a nie float64 jak w NumPy). Wcześniej zwracało tylko float32 lub float16. Wynik dla pary float16 i float32 się nie zmienił. Zmienia to typ wyniku `concatenate` i `einsum` oraz dokładność `+`, `*`, `matmul`, `dot` i `solve` w float64. Przegląd F1.3a (K-070). |
+| D-031 | 2026-12-11 | **Maski są typu bool, jak w PyTorchu** (odpowiedź na Q-7). Porównania, operacje logiczne oraz `all` i `any` zwracają `Tensor` bool bez gradientu. Arytmetyka na masce stosuje D-030 (`mask * x` ma typ `x`), a `sum` maski liczy `True` w int64. Wdrożenie: F1.3N (K-069 razem z K-010). |
 
 ### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (do weryfikacji w F1.9)
 
@@ -305,9 +306,8 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 ### 4.2. Otwarte pytania do właściciela
 
 - **Q-5** (F1.1, K-058/K-059) — Czy dodać Pillow, SciPy i NLTK jako extras w `pyproject.toml`, czy zastąpić ich użycia w warstwie danych i w interpolacji rdzenia?
-- **Q-7** (przegląd F1.3a, K-069) — Jaki typ mają mieć maski z porównań (`==`, `>`…)? Propozycja: bool jak w PyTorchu. Wtedy działają `x[x == 2]` i gradient `where`, ale kod liczący na maskach (np. `1 - mask`) trzeba sprawdzić. Odpowiedź potrzebna przed F1.3N.
 
-Rozstrzygnięte: Q-1 → D-007 · Q-2 → D-013 · Q-3 → D-014 · Q-4 → D-015 · Q-6 → D-028.
+Rozstrzygnięte: Q-1 → D-007 · Q-2 → D-013 · Q-3 → D-014 · Q-4 → D-015 · Q-6 → D-028 · Q-7 → D-031.
 
 ---
 
@@ -447,11 +447,12 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-066 | otwarte | `core/backend/config.py` (`load_config`) | Ustawień z CLI nie da się zastosować w backendzie. Przed F1.2 import stosował `--device gpu --dtype float64`, a teraz zostaje CPU i float32. Ręczne `use_gpu()` i `set_dtype()` po `load_config()` nie pomagają przez K-004, a import `config.py` ładuje już backend i `ops`. Na razie działa YAML wczytany przy imporcie (np. przez `LUNAR_CONFIG`), co opisuje docstring. Potwierdzone w przeglądzie F1.2. Zadanie: F1.8 (np. funkcja stosująca config). |
 | K-067 | otwarte | `core/backend/backend.py:193-202,293` | Przy zainstalowanym CuPy import z `device: cpu` uruchamia CUDA, bo `set_seed()` woła `cupy.random.seed()`. Kosztuje to ok. 60 MiB pamięci GPU i 0,2 s. Regresja z F1.2, potwierdzona pomiarem względem `083d0b0`. Rozwiązanie: D-028. Zadanie: F1.8. |
 | K-068 | otwarte | `core/tensor/tensor.py:274` | `Tensor.detach()` gubi dtype, bo tworzy `Tensor` bez argumentu `dtype`. Przy domyślnym configu float64, int32 i float16 stają się float32. `checkpoint` korzysta z `detach`, więc też zmienia dtype wyniku. Test musi użyć dtype innego niż domyślny, bo testowy config float64 ukrywa błąd dla float64. Potwierdzone w przeglądzie F1.2. Zadanie: F1.3 / F1.3N. |
-| K-069 | otwarte | `core/tensor/ops.py:873-887`, `core/tensor/tensor.py:27-32` | `_eq_impl` opakowuje wynik `a.data == b.data` w `Tensor` bez jawnego `dtype`, więc maska przyjmuje domyślny typ backendu. Dla `[2., -3.] == [2., 4.]` na CPU z configiem testowym LunarLearn daje `float64`, PyTorch daje `torch.bool`, a docstring `eq` mówi o masce rzutowanej na typ całkowity. Dotyczy wszystkich porównań, operacji logicznych oraz `all` i `any`. Skutki: `x[x == 2.]` rzuca `IndexError`, a `where(x > 0., x, -x).backward()` rzuca `TypeError` na `~condition.data` (`ops.py:841`). Typ maski: Q-7. Zweryfikować kontrakt typu maski w F1.3 / F1.3N. |
+| K-069 | otwarte | `core/tensor/ops.py:873-887`, `core/tensor/tensor.py:27-32` | `_eq_impl` opakowuje wynik `a.data == b.data` w `Tensor` bez jawnego `dtype`, więc maska przyjmuje domyślny typ backendu. Dla `[2., -3.] == [2., 4.]` na CPU z configiem testowym LunarLearn daje `float64`, PyTorch daje `torch.bool`, a docstring `eq` mówi o masce rzutowanej na typ całkowity. Dotyczy wszystkich porównań, operacji logicznych oraz `all` i `any`. Skutki: `x[x == 2.]` rzuca `IndexError`, a `where(x > 0., x, -x).backward()` rzuca `TypeError` na `~condition.data` (`ops.py:841`). Docelowo bool (D-031). Samo ustawienie `dtype=bool` nie wystarczy: wynik operacji dostaje typ lewego argumentu (K-010), więc `mask * x` i `mask - 1` zwróciłyby bool, a `mask.sum()` i `mask.mean()` dałyby `True` zamiast liczby. Naprawić razem z K-010 i poprawić docstringi „cast to int”. Zadanie: F1.3 / F1.3N. |
 | K-070 | naprawione (`6fc83a8`) | `core/tensor/utils.py` (`promote_dtype`) | `promote_dtype` zwracało float16 dla dwóch wejść float64. Dotyczyło `elementwise_op`, `matmul`, `dot`, `concatenate`, `einsum` i `solve`, w forward i backward. W float64 `300.0 ** 2` dawało `inf`, w int32 `100001 + 0` dawało `-2147483648`, a `solve` rzucał `TypeError`. Gradient numeryczny `sum(x * x)` wychodził zero dla każdego elementu. Naprawa: D-030. |
 | K-071 | otwarte | `core/tensor/ops.py:1905,1972,2492`, `core/tensor/tensor.py` (`backward`) | `_prev` jest zbiorem, więc kolejność odwiedzania rodziców zależy od adresów w pamięci. Gradienty sumują się w różnej kolejności i różnią na ostatnich bitach mimo tego samego seeda: `stack` ośmiu gałęzi z `x` dał 6 różnych wyników w 10 procesach. Łamie to determinizm (AGENTS.md §5). Propozycja: krotka z `dict.fromkeys(...)`, która usuwa powtórzenia i zachowuje kolejność. Zadanie: F1.3 / F1.3N. |
 | K-072 | otwarte | `core/tensor/ops.py:219,241,261,281,3373` | `unary_op` bierze `grad_fn(...)[0]`, ale `exp`, `log`, `sqrt` i `tanh` zwracają tablicę zamiast krotki, więc `[0]` wybiera pierwszy element (wiersz) gradientu. `log` dla `[0.1, 0.2, 1.3]` daje skalar `10.0`, a PyTorch `[10, 5, 0.769]`. Zadanie: F1.4 / F1.4N (`tanh` także, jeśli trafi do innej grupy). |
 | K-073 | otwarte | `core/tensor/ops.py:1096,1199` | Backward `sum` i `mean` zapisuje w `a.grad` wynik `broadcast_to`, czyli widok tylko do odczytu. Następne `a.grad +=` rzuca `ValueError: output array is read-only`, np. dla `x.sum() + x.sum()`. Zadanie: F1.3 / F1.3N. |
+| K-074 | otwarte | `core/tensor/ops.py:1052,1065` | `~x` rzuca `TypeError: logical_not() missing 1 required positional argument: 'b'`, bo `logical_not` wymaga zbędnego `b`, a `Tensor.__invert__` podaje jeden argument. Wywołanie z `b` też zawodzi, bo `_logical_not_impl` przyjmuje jeden. Bez poprawki nie da się zanegować maski. Zadanie: F1.3 / F1.3N. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -489,4 +490,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-006 | 2026-12-11 | F1.2, Codex | Włączyć K-062 do F1.8 i sprawdzić zachowanie przy zainstalowanym CuPy bez dostępnego urządzenia CUDA. | otwarta (F1.8) |
 | Z-007 | 2026-12-11 | przegląd F1.2, Claude Code | W F1.3a po naprawie K-003 usunąć `monkeypatch` z `Tensor.__hash__` w `test_checkpoint_reenables_grad_for_recomputation` (`tests/core/backend/test_backend.py`) i zastąpić funkcję tożsamościową nieliniową (np. `v * v * v`), porównując gradient z PyTorchem. Obecny test nie sprawdza odbudowy grafu. Ręczna próba dała poprawny gradient. | przyjęta → pkt 3 promptu F1.3a i tabela F1 w PLAN.md |
 | Z-008 | 2026-12-11 | przegląd F1.2, Claude Code | Wpisać K-066 i K-067 do tabeli i promptu F1.8, a K-068 do F1.3 i F1.3N. Strażnika K-004 rozszerzyć w F1.8 o `SEED` i `SAFE_FACTOR`. | przyjęta → K-068 w promptach F1.3 i F1.3N, K-066, K-067 i strażnik K-004 w pkt 6, 9, 10 promptu F1.8-P; tabela F1 |
-| Z-009 | 2026-12-11 | F1.3a, Codex | Uwzględnić K-069 i K-070 w F1.3 i F1.3N. Ustalić kontrakt typu maski porównania i sprawdzić zachowanie precyzji float64 w `elementwise_op` przy wyłączonym AMP. | przyjęta ze zmianą → K-070 naprawione w przeglądzie F1.3a, przed F1.3 (D-030); K-069 w promptach F1.3 i F1.3N, typ maski: Q-7 |
+| Z-009 | 2026-12-11 | F1.3a, Codex | Uwzględnić K-069 i K-070 w F1.3 i F1.3N. Ustalić kontrakt typu maski porównania i sprawdzić zachowanie precyzji float64 w `elementwise_op` przy wyłączonym AMP. | przyjęta ze zmianą → K-070 naprawione w przeglądzie F1.3a, przed F1.3 (D-030); K-069 w promptach F1.3 i F1.3N, typ maski: D-031 |
