@@ -1,5 +1,5 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.nn import Stateful
+from lunarlearn.core.stateful import Stateful
 from ops import (
     # slicing
     slice, 

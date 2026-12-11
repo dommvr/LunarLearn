@@ -1,7 +1,7 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers import BaseLayer, Dense
 from lunarlearn.core import Parameter, ops
-from lunarlearn.nn import Stateful
+from lunarlearn.core.stateful import Stateful
 
 xp = backend.xp
 

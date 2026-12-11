@@ -1,5 +1,5 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.nn import Stateful
+from lunarlearn.core.stateful import Stateful
 
 xp = backend.xp
 DTYPE = backend.DTYPE

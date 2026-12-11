@@ -97,8 +97,6 @@ _BLOCKED: dict[str, tuple[str, ...]] = {
         "nn.transformer",
         "nn.transformer.attention",
         "nn.transformer.utils",
-    ),
-    "K-002": (
         "amp",
         "core",
         "core.backend",
@@ -143,7 +141,6 @@ _BLOCKED: dict[str, tuple[str, ...]] = {
 }
 _KNOWN_ERRORS: dict[str, str | tuple[str, ...]] = {
     "K-001": "ModuleNotFoundError: No module named 'ops'",
-    "K-002": "ImportError: cannot import name 'Module' from partially initialized module 'lunarlearn.nn'",
 }
 
 _REPORT_PREFIX = "LUNARLEARN_IMPORT_REPORT="

@@ -1,4 +1,6 @@
-from .stateful import Stateful
+# Keep the public Stateful import available from lunarlearn.nn.
+from lunarlearn.core.stateful import Stateful
+
 from .module import Module
 from .container import ModuleList
 from .container import SharedBlock
