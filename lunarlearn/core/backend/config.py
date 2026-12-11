@@ -1,18 +1,33 @@
-import os
-import yaml
 import argparse
+import os
 from pathlib import Path
 
-DEFAULT_CONFIG_PATH = Path(os.getenv("LUNAR_CONFIG", "lunar_config.yaml"))
+import yaml
 
-def load_yaml_config(path: str = None) -> dict:
-    """Load configuration from a YAML file."""
-    cfg_path = Path(path or os.getenv("LUNAR_CONFIG", DEFAULT_CONFIG_PATH))
-    if not cfg_path.exists():
-        print(f"[LunarLearn] No config found at {cfg_path}. Using defaults.")
-        return {}
-    with open(cfg_path, "r") as f:
-        return yaml.safe_load(f) or {}
+DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "lunar_config.yaml"
+
+
+def load_yaml_config(path: str | Path | None = None) -> dict:
+    """Load a YAML mapping from an explicit path or the first available default.
+
+    With no path, try LUNAR_CONFIG, then lunar_config.yaml in the working
+    directory, then the config shipped with the package. Return an empty dict
+    when no file exists or the selected file is empty.
+    """
+    if path:
+        candidates = [Path(path)]
+    else:
+        candidates = [Path("lunar_config.yaml"), DEFAULT_CONFIG_PATH]
+        env_path = os.getenv("LUNAR_CONFIG")
+        if env_path:
+            candidates.insert(0, Path(env_path))
+
+    for candidate in candidates:
+        if candidate.is_file():
+            with candidate.open(encoding="utf-8") as config_file:
+                return yaml.safe_load(config_file) or {}
+    return {}
+
 
 def parse_cli_args() -> dict:
     """Parse CLI overrides (used for runtime config tweaking)."""
@@ -20,7 +35,7 @@ def parse_cli_args() -> dict:
 
     parser.add_argument("--config", type=str, help="Path to YAML config file")
     parser.add_argument("--device", type=str, choices=["cpu", "gpu"], help="Device to use")
-    parser.add_argument("--dtype", type=str, choices=["float16", "float32", "float64"], help="Floating point precision")
+    parser.add_argument("--dtype", type=str, choices=["float32", "float64"], help="Floating point precision")
     parser.add_argument("--seed", type=int, help="Random seed")
     parser.add_argument("--mixed_precision", type=str, choices=["true", "false"], help="Enable mixed precision")
     parser.add_argument("--safe_factor", type=float, help="Memory safety factor")
@@ -41,17 +56,19 @@ def parse_cli_args() -> dict:
 
     return cli_config
 
+
 def merge_configs(base: dict, override: dict) -> dict:
     """Merge CLI overrides into YAML base config (CLI wins)."""
     final = base.copy()
     final.update(override)
     return final
 
+
 def load_config() -> dict:
-    """Main config loader: YAML + CLI overrides."""
+    """Load YAML configuration with overrides from the caller's command line."""
     cli = parse_cli_args()
     yaml_cfg = load_yaml_config(cli.get("config"))
     return merge_configs(yaml_cfg, cli)
 
-# === The global CONFIG dict you import elsewhere ===
-CONFIG = load_config()
+
+CONFIG = load_yaml_config()

@@ -153,7 +153,7 @@ def checkpoint(fn, *args, **kwargs):
             return
 
         # Recompute forward with grad enabled (this time tracking the graph)
-        with backend.enable_grad():
+        with backend.enabled_grad():
             re_args = []
             for a in saved_args:
                 if isinstance(a, Tensor):

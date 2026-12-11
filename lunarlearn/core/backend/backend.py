@@ -5,7 +5,7 @@ Backend runtime selector for LunarLearn.
 - Seamlessly toggle CPU (NumPy) / GPU (CuPy).
 - Centralized dtype, mixed precision, safety/memory helpers.
 - Minimal API surface with global-access pattern:
-    >>> import lunarlearn.backend as backend
+    >>> import lunarlearn.core.backend.backend as backend
     >>> xp = backend.xp
     >>> DTYPE = backend.DTYPE
 
@@ -14,8 +14,6 @@ This module is intentionally stateful to be easy to use in userland code.
 
 from __future__ import annotations
 
-import os
-import time
 import numpy as _np
 from contextlib import contextmanager
 from lunarlearn.core.backend.config import CONFIG
@@ -48,11 +46,11 @@ GLOBAL_DTYPE = _np.float32     # default dtype for new tensors
 SAFE_FACTOR = CONFIG.get("safe_factor", 0.8)              # fraction of free GPU memory to consider "available" for big ops
 
 # Mixed precision & scaling
-MIXED_PRECISION = CONFIG.get("mixed_precision", True)
+MIXED_PRECISION = CONFIG.get("mixed_precision", False)
 SCALING_FACTOR = CONFIG.get("scaling_factor", 1024)
 
 # Autograd switch
-AUTOGRAD_ENABLED = CONFIG.get("autograd_enable", True)
+AUTOGRAD_ENABLED = CONFIG.get("autograd", True)
 
 
 # ===========================
@@ -139,20 +137,11 @@ def _set_globals_for_cupy():
 
 # Device auto-select from config
 def _auto_select_device():
-    global xp, USING
     device = CONFIG.get("device", "cpu").lower()
     if device == "gpu" and _CUPY_AVAILABLE:
-        use_gpu()
+        use_gpu(warmup=False)
     else:
         use_cpu()
-
-
-def _set_default_dtype():
-    global GLOBAL_DTYPE, DTYPE
-    dtype_str = CONFIG.get("dtype", "float32")
-    dtype_map = {"float16": _np.float16, "float32": _np.float32, "float64": _np.float64}
-    GLOBAL_DTYPE = dtype_map[dtype_str]
-    DTYPE = GLOBAL_DTYPE
 
 
 def warmup_cupy(iterations: int = 3, size: int = 512):
@@ -161,48 +150,34 @@ def warmup_cupy(iterations: int = 3, size: int = 512):
     """
     if not (is_gpu() and _cp is not None):
         return
-    print("CuPy warm-up...")
-    a = _cp.random.randn(size, size, dtype=_cp.float32)
-    b = _cp.random.randn(size, size, dtype=_cp.float32)
+    # Warm up the kernels without consuming values from the user's RNG.
+    a = _cp.ones((size, size), dtype=_cp.float32)
+    b = _cp.ones((size, size), dtype=_cp.float32)
     for _ in range(iterations):
         _ = a @ b
         _ = a * b
     synchronize()
-    print("CuPy warm-up done.")
 
 
 def use_gpu(warmup: bool = True):
-    """
-    Switch backend to GPU (CuPy).
-    Raises ImportError if CuPy is not available.
+    """Switch to CuPy and preserve both random number generators' state.
+
+    Args:
+        warmup (bool): Warm up CUDA kernels after switching. Defaults to True.
+
+    Raises:
+        ImportError: If CuPy is not installed.
     """
     if not _CUPY_AVAILABLE:
         raise ImportError("CuPy is not installed. Run `pip install cupy` to use GPU.")
     _set_globals_for_cupy()
-    # ensure reproducibility on GPU too
-    try:
-        _cp.random.seed(SEED)
-    except Exception:
-        pass
-    print(f"Using {device_name()}")
     if warmup:
         warmup_cupy()
 
 
 def use_cpu():
-    """Switch backend to CPU (NumPy)."""
+    """Switch to NumPy and preserve its random number generator state."""
     _set_globals_for_numpy()
-    _np.random.seed(SEED)
-    print(f"Using {device_name()}")
-
-
-# Initialize to CPU by default
-_set_default_dtype()
-_set_globals_for_numpy()
-_np.random.seed(SEED)
-
-# Select device from config
-_auto_select_device()
 
 
 # ===========================
@@ -234,7 +209,7 @@ def set_dtype(dtype: str = "float32"):
     """
     global DTYPE, GLOBAL_DTYPE
     if dtype not in ("float32", "float64"):
-        raise ValueError("dtype must be 'float32' or 'float64'")
+        raise ValueError(f"dtype must be 'float32' or 'float64', got {dtype!r}")
     if is_gpu() and _cp is not None:
         DTYPE = _cp.float32 if dtype == "float32" else _cp.float64
         GLOBAL_DTYPE = DTYPE
@@ -303,3 +278,9 @@ def enabled_grad():
         yield
     finally:
         AUTOGRAD_ENABLED = _prev
+
+
+# Initialize once before other modules read the backend state.
+set_dtype(CONFIG.get("dtype", "float32"))
+_auto_select_device()
+set_seed(SEED)

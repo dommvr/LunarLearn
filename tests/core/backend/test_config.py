@@ -58,7 +58,6 @@ def test_config_prefers_env_then_working_directory(tmp_path, env_seed, expected)
     _assert_success(result)
 
 
-@pytest.mark.xfail(strict=True, reason="K-005", raises=AssertionError)
 def test_missing_env_config_falls_back_to_working_directory(tmp_path):
     (tmp_path / "lunar_config.yaml").write_text("seed: 42\n", encoding="utf-8")
     result = _run(
@@ -73,7 +72,6 @@ def test_missing_env_config_falls_back_to_working_directory(tmp_path):
     _assert_success(result)
 
 
-@pytest.mark.xfail(strict=True, reason="K-005", raises=AssertionError)
 def test_config_falls_back_to_packaged_file(tmp_path):
     result = _run(
         """
@@ -88,7 +86,6 @@ def test_config_falls_back_to_packaged_file(tmp_path):
     _assert_success(result)
 
 
-@pytest.mark.xfail(strict=True, reason="K-006", raises=AssertionError)
 def test_autograd_key_controls_gradient_recording(tmp_path):
     (tmp_path / "lunar_config.yaml").write_text("autograd: false\n", encoding="utf-8")
 
@@ -104,7 +101,6 @@ def test_autograd_key_controls_gradient_recording(tmp_path):
     _assert_success(result)
 
 
-@pytest.mark.xfail(strict=True, reason="K-005", raises=AssertionError)
 def test_import_ignores_sys_argv(tmp_path):
     result = _run(
         """
@@ -134,7 +130,6 @@ def test_cli_overrides_are_available_on_request(tmp_path):
     _assert_success(result)
 
 
-@pytest.mark.xfail(strict=True, reason="K-031", raises=AssertionError)
 def test_cli_rejects_float16_as_default_dtype(tmp_path):
     result = _run(
         """
@@ -171,7 +166,6 @@ def test_config_sets_supported_dtype(tmp_path, dtype):
 
 
 @pytest.mark.parametrize("dtype", ["float16", "int32", "unknown"])
-@pytest.mark.xfail(strict=True, reason="K-031", raises=AssertionError)
 def test_config_rejects_unsupported_dtype(tmp_path, dtype):
     (tmp_path / "lunar_config.yaml").write_text(f"dtype: {dtype}\n", encoding="utf-8")
     result = _run(
@@ -189,7 +183,6 @@ def test_config_rejects_unsupported_dtype(tmp_path, dtype):
 
 
 @pytest.mark.parametrize("config", [None, "minimal.yaml"])
-@pytest.mark.xfail(strict=True, reason="K-007", raises=AssertionError)
 def test_mixed_precision_is_disabled_by_default(tmp_path, config):
     (tmp_path / "minimal.yaml").write_text("device: cpu\n", encoding="utf-8")
     result = _run(
@@ -218,7 +211,6 @@ def test_mixed_precision_can_be_enabled_in_config(tmp_path):
 
 
 @pytest.mark.parametrize("config", [None, "missing.yaml"])
-@pytest.mark.xfail(strict=True, reason="K-054", raises=AssertionError)
 def test_import_has_no_stdout(tmp_path, config):
     result = _run("import lunarlearn.core", tmp_path, config, block_cupy=False)
 
@@ -226,7 +218,6 @@ def test_import_has_no_stdout(tmp_path, config):
     assert result.stdout == ""
 
 
-@pytest.mark.xfail(strict=True, reason="K-054", raises=AssertionError)
 def test_import_applies_config_seed_once(tmp_path):
     (tmp_path / "lunar_config.yaml").write_text("seed: 17\n", encoding="utf-8")
 
@@ -250,7 +241,6 @@ def test_import_applies_config_seed_once(tmp_path):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-054", raises=AssertionError)
 def test_gpu_import_is_silent_and_starts_with_config_seed(tmp_path):
     (tmp_path / "lunar_config.yaml").write_text("device: gpu\nseed: 17\n", encoding="utf-8")
     result = _run(

@@ -90,7 +90,6 @@ def test_grad_guards_restore_state_after_exceptions(lunar):
     assert lunar.is_grad_enabled()
 
 
-@pytest.mark.xfail(strict=True, reason="K-012", raises=AttributeError)
 def test_checkpoint_reenables_grad_for_recomputation(lunar, monkeypatch):
     from lunarlearn.core.backend.backend import no_grad
     from lunarlearn.core.tensor.utils import checkpoint
@@ -115,7 +114,6 @@ def test_checkpoint_reenables_grad_for_recomputation(lunar, monkeypatch):
     np.testing.assert_array_equal(tensor.grad, [3.0, 4.0])
 
 
-@pytest.mark.xfail(strict=True, reason="K-054", raises=AssertionError)
 def test_use_cpu_preserves_numpy_rng(lunar, capsys):
     np.random.random(5)
     state = np.random.get_state()
@@ -127,7 +125,6 @@ def test_use_cpu_preserves_numpy_rng(lunar, capsys):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-054", raises=AssertionError)
 def test_use_gpu_preserves_numpy_and_cupy_rng(lunar, gpu, capsys):
     np.random.random(5)
     expected_numpy_state = np.random.get_state()
@@ -148,7 +145,6 @@ def test_use_gpu_preserves_numpy_and_cupy_rng(lunar, gpu, capsys):
     assert capsys.readouterr().out == ""
 
 
-@pytest.mark.xfail(strict=True, reason="K-032", raises=doctest.UnexpectedException)
 def test_backend_docstring_example(lunar):
     from lunarlearn.core.backend import backend
 
