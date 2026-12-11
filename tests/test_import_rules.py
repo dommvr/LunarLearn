@@ -81,7 +81,8 @@ def _ancestor_import_violations(modules, packages):
 
 
 def _module_scope_imports(node):
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+    # Function bodies run when called, but class bodies run during module import.
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         return
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         yield node
