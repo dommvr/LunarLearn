@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-11 — kernele CUDA w planie (D-026), K-064.
+Ostatnia aktualizacja: 2026-12-11 — poprawki po przeglądzie F1.2 (walidacja configu, K-065–K-068).
 
 ---
 
@@ -15,7 +15,7 @@ Ostatnia aktualizacja: 2026-12-11 — kernele CUDA w planie (D-026), K-064.
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
 | Następne zadanie | F1.3a — odblokowanie autogradu i smoke test helperów (`docs/PLAN.md` §6) |
-| Testy | `pytest`: 153 passed, 0 failed, 1 xfailed (K-004), 63 deselected (35,38 s). `pytest -m gpu`: 3 passed. |
+| Testy | `pytest`: 176 passed, 0 failed, 1 xfailed (K-004), 63 deselected (34,66 s). `pytest -m gpu`: 3 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
 ### Środowisko F0.1
@@ -143,6 +143,15 @@ Ostatnia aktualizacja: 2026-12-11 — kernele CUDA w planie (D-026), K-064.
 - Nowe problemy poza zakresem naprawy: K-062 (CuPy przy braku urządzenia CUDA) i K-063 (konwersja
   nazwy ścieżki przez jawny parser CLI). Propozycja Z-006 dotyczy F1.8.
 
+### Przegląd F1.2
+
+- Przegląd krzyżowy (Claude Code) potwierdził naprawy F1.2. Na kopii repozytorium testy wykryły 18 z 21
+  celowych uszkodzeń kodu. Pozostałe trzy były równoważne, nieosiągalne albo poza zakresem promptu.
+- Naprawiono K-065 (błędny config ignorowany po cichu) razem z 23 nowymi przypadkami testów.
+  Przed naprawą 17 z nich nie przechodziło. Doprecyzowano docstringi funkcji CLI.
+- Nowe otwarte problemy: K-066 (ustawienia z CLI), K-067 (import na CPU uruchamia CUDA) i K-068
+  (`detach` gubi dtype). Uzupełniono K-004 i K-062. Pytanie Q-6, propozycje Z-007 i Z-008.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -176,8 +185,8 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 
 | Obszar | Ścieżka | Status | Cel | Teraz | Uwagi / problemy |
 |---|---|---|---|---|---|
-| Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Start i podstawowe API sprawdzone na CPU/GPU. Otwarte K-004, K-027, K-062, K-063. `context.py` naprawić i eksportować (D-014). |
-| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L0 | Sprawdzono tworzenie tensora i rekalkulację w `checkpoint` z izolacją K-003. Otwarte K-003, K-008, K-009, K-010, K-015, K-055, K-059. |
+| Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Start i podstawowe API sprawdzone na CPU/GPU. Otwarte K-004, K-027, K-062, K-063, K-066, K-067. `context.py` naprawić i eksportować (D-014). |
+| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L0 | Sprawdzono tworzenie tensora i rekalkulację w `checkpoint` z izolacją K-003. Otwarte K-003, K-008, K-009, K-010, K-015, K-055, K-059, K-068. |
 | Operacje (110 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L0 | K-011, K-013, K-064 |
 | Mixed precision | `amp/` | Rdzeń | L4 | L0 | K-020 |
 | Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |
@@ -242,6 +251,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-024 | 2026-12-10 | **Python ≥ 3.10 zostaje** (`requires-python` bez zmian). K-034 naprawiane w F1.1 jawną krotką indeksów zamiast rozpakowania `*` w indeksie; zgodność składni sprawdza `ruff` z `target-version = "py310"`. |
 | D-025 | 2026-12-11 | **Strażnik reguł importów** (decyzja właściciela przy akceptacji planu F1.1, D13). Wdrożono w `tests/test_import_rules.py` (`0585dc9`). Test AST sprawdza importowanie nazw z modułów definiujących także wtedy, gdy nazwa jest jednocześnie podmodułem i re-eksportem z pakietu-przodka. W grafie importów wykonywanych przy ładowaniu modułu (także w ciałach klas) jedyną wieloelementową silnie spójną składową tworzą `core.tensor.tensor`, `core.tensor.ops`, `core.tensor.utils`, `core.tensor.parameter` (D2). |
 | D-026 | 2026-12-11 | **Własne kernele CUDA dla wybranych operacji** — w F8 jako zadanie [PLAN], po F1.8 i benchmarku z F4. Cel: wydajność na GPU i materiał edukacyjny. Operacje wybieramy według pomiarów, a czytelna wersja NumPy/CuPy zostaje. Szczegóły: PLAN.md §4, F8. |
+| D-027 | 2026-12-11 | **Błędna konfiguracja jest zgłaszana** (właściciel przyjął uwagi z przeglądu F1.2). Ostrzeżenie: `LUNAR_CONFIG` wskazuje nieistniejący plik albo `device: gpu` bez CuPy. Wyjątek: `load_yaml_config(path)` i `--config` z nieistniejącym plikiem (`FileNotFoundError`, wcześniej pusty słownik) oraz błędne `device`, `seed`, `mixed_precision`, `autograd` lub YAML niebędący mapą (`ValueError`). Wdrożono w K-065. |
 
 ### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (do weryfikacji w F1.9)
 
@@ -263,6 +273,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 ### 4.2. Otwarte pytania do właściciela
 
 - **Q-5** (F1.1, K-058/K-059) — Czy dodać Pillow, SciPy i NLTK jako extras w `pyproject.toml`, czy zastąpić ich użycia w warstwie danych i w interpolacji rdzenia?
+- **Q-6** (przegląd F1.2, K-067, F1.8) — Kiedy ustawiać seed CuPy, gdy start jest na CPU? D-022 każe ustawić seed raz przy imporcie, ale wtedy import na CPU uruchamia CUDA. Propozycja: przy pierwszym `use_gpu()`, chyba że wcześniej wywołano `set_seed()` na GPU. Wymaga doprecyzowania D-022 i zmiany `test_use_gpu_preserves_numpy_and_cupy_rng`.
 
 Rozstrzygnięte: Q-1 → D-007 · Q-2 → D-013 · Q-3 → D-014 · Q-4 → D-015.
 
@@ -339,8 +350,8 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-001 | naprawione (`ef7f9ef`) | `core/tensor/tensor.py`, `core/tensor/utils.py` | `from ops import …`, `from utils import …` i `import ops` szukały modułów najwyższego poziomu. W kroku 4 F1.1 użyto jawnych importów względnych. |
 | K-002 | naprawione (`a2cd977`) | `core/tensor/tensor.py:2`, `core/tensor/parameter.py:3`, `core/stateful.py` | Rdzeń importował `Stateful` przez `nn/__init__.py`, co tworzyło cykl `core ↔ nn`. W kroku 3 F1.1 przeniesiono klasę do `core.stateful` i zachowano re-eksport z `lunarlearn.nn`. |
 | K-003 | otwarte | `core/tensor/tensor.py` (klasa `Tensor`), np. `core/tensor/ops.py:632` | `Tensor` definiuje `__eq__` bez `__hash__`, więc Python ustawia `__hash__ = None`. Operacje tworzące zbiory tensorów kończą się błędem. W kroku 5 F1.1 dodawanie dwóch tensorów odtworzyło `TypeError: unhashable type: 'Tensor'` w `out._prev = {a, b}`. `backward` też używa `visited = set()`. Zadanie: F1.3a. |
-| K-004 | otwarte | ~235 plików: `xp = backend.xp` na poziomie modułu; także `DTYPE`, `C_DTYPE`, `MIXED_PRECISION` | Wartość kopiowana w chwili importu. Ponieważ `from lunarlearn.core import use_gpu` importuje najpierw `ops.py` i resztę, `use_gpu()` / `set_dtype()` / `set_mixed_precision()` wywołane po imporcie **nie mają efektu** w tych modułach. Działało w starym płaskim układzie (`import lunarlearn.backend` nie ładował reszty). Wybór `device: gpu` w yaml działa (dzieje się przy imporcie backendu). Zweryfikowane na modelu zabawkowym. Dotyczy też CPU: `set_dtype("float64")` w fixture `lunar` nie zmienia domyślnego dtype `Tensor`/`ops` (float32 z yaml) — do F1.8 testy używają testowego configu float64 (F1.2). |
-| K-005 | naprawione (F1.2) | `core/backend/config.py` | Import wybiera pierwszy dostępny YAML w kolejności `LUNAR_CONFIG`, katalog roboczy, pakiet. Jawne `load_config()` scala YAML z nadpisaniami z CLI, a jawne `--config` wskazuje konkretny plik. |
+| K-004 | otwarte | ~235 plików: `xp = backend.xp` na poziomie modułu; także `DTYPE`, `C_DTYPE`, `MIXED_PRECISION` | Wartość kopiowana w chwili importu. Ponieważ `from lunarlearn.core import use_gpu` importuje najpierw `ops.py` i resztę, `use_gpu()` / `set_dtype()` / `set_mixed_precision()` wywołane po imporcie **nie mają efektu** w tych modułach. Działało w starym płaskim układzie (`import lunarlearn.backend` nie ładował reszty). Wybór `device: gpu` w yaml działa (dzieje się przy imporcie backendu). Zweryfikowane na modelu zabawkowym. Dotyczy też CPU: `set_dtype("float64")` w fixture `lunar` nie zmienia domyślnego dtype `Tensor`/`ops` (float32 z yaml) — do F1.8 testy używają testowego configu float64 (F1.2). Przy imporcie kopiowane są też `SEED` (`data/synthetic/utils.py:5`, `data/datasets/utils.py:15`) i `SAFE_FACTOR` (`core/tensor/utils.py:10`, `core/engine/engine.py:20`), więc późniejsze `set_seed()` i `set_safety_factor()` ich nie zmieniają. Strażnik tych nazw nie sprawdza (z lektury kodu, przegląd F1.2). |
+| K-005 | naprawione (F1.2) | `core/backend/config.py` | Import wybiera pierwszy dostępny YAML w kolejności `LUNAR_CONFIG`, katalog roboczy, pakiet. Jawne `load_config()` scala YAML z nadpisaniami z CLI, a jawne `--config` wskazuje konkretny plik. Wynik `load_config()` nie jest stosowany w backendzie (K-066). |
 | K-006 | naprawione (F1.2) | `core/backend/backend.py` | Backend czyta klucz `autograd` używany w YAML i CLI. |
 | K-007 | naprawione (F1.2) | `lunar_config.yaml`, `core/backend/backend.py` | Domyślne `mixed_precision` to `false` w dostarczonym YAML i przy braku klucza (D-013). |
 | K-008 | otwarte | `core/tensor/ops.py:596-612` (`elementwise_op`), prawdopodobnie też inne op-y | Aliasowanie gradientów: `a.grad = grad_a`, gdzie `grad_a` może być **tą samą tablicą** co `out.grad` (np. `add`, gdy kształty równe — `unbroadcast` zwraca wejście). Późniejsze `a.grad += …` modyfikuje w miejscu gradient innego tensora. |
@@ -397,9 +408,13 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-059 | otwarte | `core/tensor/utils.py:1468,1473`, `data/datasets/datasets.py:1086,1436`, `data/augmentation/utils.py:272` | Interpolacja biliniowa na CPU i wczytywanie plików MAT używają SciPy, a synonimy wymagają NLTK i WordNet. Importy są leniwe. Decyzja o zależnościach: Q-5. Ścieżkę GPU wywołującą `cupy.ndimage.zoom` sprawdzić w F1.6 pod kątem `cupyx.scipy.ndimage`. |
 | K-060 | otwarte | `nn/layers/dense.py:86`, `nn/layers/conv_nd.py:37`, `nn/layers/conv_transpose_nd.py:38` | Domyślne `w_init='auto'` rzuca `ValueError: Unsupported weight initialization 'auto'` przy tworzeniu warstwy. Walidacja w `__init__` sprawdza tylko `ALL_INITIALIZATIONS`, a wartość `auto` rozpoznaje dopiero funkcja w `nn/initializations/initializations.py:116`. Dotyczy `Dense`, `Conv1D`–`Conv3D` i ich wersji `Transpose`. Nie da się też utworzyć `ConvPatchEmbedding`, `ConvLSTMCell` i `ConvLSTM`, które nie przyjmują `w_init`. Z jawnym `w_init='he'` `Dense` i `Conv*` powstają poprawnie. Potwierdzone uruchomieniem (przegląd F1.1, `8de285c`). Zadanie: F2.3 (`Dense`), F3 (konwolucje); wcześniej może przeszkodzić w teście GPU modelu `Dense` w F1.8. |
 | K-061 | otwarte | `nn/layers/rnn.py:37`, `nn/layers/lstm.py:31`, `nn/layers/gru.py:49` | `RNN`, `LSTM` i `GRU` nie dają się utworzyć: `TypeError: RecurrentBase.__init__() got an unexpected keyword argument 'zero_bias'`. Przekazują `zero_bias`, `bias` (LSTM także `forget_bias`) do `RecurrentBase.__init__` (`recurrent_base.py:44`), które tych argumentów nie przyjmuje ani nie przekazuje do komórki. Same komórki (`RNNCell`, `LSTMCell`, `GRUCell`) powstają poprawnie. Potwierdzone uruchomieniem (przegląd F1.1, `8de285c`). Zadanie: F3 (warstwy rekurencyjne). |
-| K-062 | otwarte | `core/backend/backend.py:59,162` | `gpu_available()` traktuje udany import CuPy jako dowód dostępności GPU. Przy `CUDA_VISIBLE_DEVICES=-1` CuPy zgłasza `cudaErrorNoDevice`, a backend zwraca `True` i po `use_gpu(warmup=False)` zgłasza urządzenie `gpu`. Potwierdzone w F1.2. |
-| K-063 | otwarte | `core/backend/config.py:48-55` | Jawny parser CLI zamienia dowolne wartości tekstowe `true` i `false` na bool. Przy `--config true` zwraca `{"config": True}`, a `load_config()` kończy się `TypeError` w `Path(True)`. Potwierdzone w F1.2. |
+| K-062 | otwarte | `core/backend/backend.py:60,169` | `gpu_available()` traktuje udany import CuPy jako dowód dostępności GPU. Przy `CUDA_VISIBLE_DEVICES=-1` CuPy zgłasza `cudaErrorNoDevice`, a backend zwraca `True` i po `use_gpu(warmup=False)` zgłasza urządzenie `gpu`. Po F1.2 start na GPU pomija rozgrzewkę, więc przy `device: gpu` bez karty import przechodzi, `get_device()` zwraca `gpu`, a `cudaErrorNoDevice` pojawia się dopiero przy pierwszym tensorze. Potwierdzone w F1.2 i w przeglądzie. |
+| K-063 | otwarte | `core/backend/config.py:99-107` | Jawny parser CLI zamienia dowolne wartości tekstowe `true` i `false` na bool. Przy `--config true` zwraca `{"config": True}`, a `load_config()` kończy się `TypeError` w `Path(True)`. Potwierdzone w F1.2. |
 | K-064 | otwarte | `core/tensor/ops.py:3567,3586` | `log_sigmoid` zwraca wynik z przeciwnym znakiem: `log1p(exp(-x))` zamiast `-log1p(exp(-x))`. Gradient to `exp(out)` zamiast `sigmoid(-x)`. Dla `x = 0` wynik to 0,693 i gradient 2,0, a PyTorch daje -0,693 i 0,5 (sprawdzone z obejściem K-003). Zadanie: F1.7 / F1.7N. |
+| K-065 | naprawione (przegląd F1.2) | `core/backend/config.py`, `core/backend/backend.py` | Błędna konfiguracja była po cichu ignorowana albo kończyła się nieczytelnym błędem. Nieistniejący plik z `LUNAR_CONFIG` zastępował inny config, a `device: cuda` i `device: gpu` bez CuPy dawały CPU. `mixed_precision: "false"` w cudzysłowie włączało mixed precision. Teraz ostrzeżenie lub wyjątek z nazwą pliku (D-027). |
+| K-066 | otwarte | `core/backend/config.py` (`load_config`) | Ustawień z CLI nie da się zastosować w backendzie. Przed F1.2 import stosował `--device gpu --dtype float64`, a teraz zostaje CPU i float32. Ręczne `use_gpu()` i `set_dtype()` po `load_config()` nie pomagają przez K-004, a import `config.py` ładuje już backend i `ops`. Na razie działa YAML wczytany przy imporcie (np. przez `LUNAR_CONFIG`), co opisuje docstring. Potwierdzone w przeglądzie F1.2. Zadanie: F1.8 (np. funkcja stosująca config). |
+| K-067 | otwarte | `core/backend/backend.py:193-202,293` | Przy zainstalowanym CuPy import z `device: cpu` uruchamia CUDA, bo `set_seed()` woła `cupy.random.seed()`. Kosztuje to ok. 60 MiB pamięci GPU i 0,2 s. Regresja z F1.2, potwierdzona pomiarem względem `083d0b0`. Rozwiązanie zależy od Q-6. Zadanie: F1.8. |
+| K-068 | otwarte | `core/tensor/tensor.py:274` | `Tensor.detach()` gubi dtype, bo tworzy `Tensor` bez argumentu `dtype`. Przy domyślnym configu float64, int32 i float16 stają się float32. `checkpoint` korzysta z `detach`, więc też zmienia dtype wyniku. Test musi użyć dtype innego niż domyślny, bo testowy config float64 ukrywa błąd dla float64. Potwierdzone w przeglądzie F1.2. Zadanie: F1.3 / F1.3N. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -435,3 +450,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-004 | 2026-12-10 | F0.3N, Codex | W F0.4 doprecyzować, kiedy propozycja z §8 rozszerza zakres zadania N. Zatwierdzone problemy bez markera `xfail` wpisywać wprost do promptu zadania. | przyjęta → reguła w AGENTS.md §5 pkt 9, PLAN.md §0 pkt 6 i szablonie §5.2: zakres N = K z markerów xfail + K wpisane do tabeli i promptu zadania |
 | Z-005 | 2026-12-10 | F0.4, Claude Code | Problemy ruff w kodzie biblioteki (175): na razie bez osobnego zadania — 40 znika z `core/engine` w F1.9, F821/F811/invalid-syntax mają K i zadania, F841 może ukrywać błędy (nie poprawiać automatycznie), masowa edycja kolidowałaby z F1.8. Obowiązuje reguła z AGENTS.md §6 (nie zwiększać liczby problemów w zmienianych plikach). W F1.11 rozstrzygnąć, czy po F1.8/F1.9 zrobić zadanie S na B904, B905 i F401 poza `__init__`. | otwarta (F1.11) |
 | Z-006 | 2026-12-11 | F1.2, Codex | Włączyć K-062 do F1.8 i sprawdzić zachowanie przy zainstalowanym CuPy bez dostępnego urządzenia CUDA. | otwarta (F1.8) |
+| Z-007 | 2026-12-11 | przegląd F1.2, Claude Code | W F1.3a po naprawie K-003 usunąć `monkeypatch` z `Tensor.__hash__` w `test_checkpoint_reenables_grad_for_recomputation` (`tests/core/backend/test_backend.py`) i zastąpić funkcję tożsamościową nieliniową (np. `v * v * v`), porównując gradient z PyTorchem. Obecny test nie sprawdza odbudowy grafu. Ręczna próba dała poprawny gradient. | pilna (F1.3a) |
+| Z-008 | 2026-12-11 | przegląd F1.2, Claude Code | Wpisać K-066 i K-067 do tabeli i promptu F1.8, a K-068 do F1.3 i F1.3N. Strażnika K-004 rozszerzyć w F1.8 o `SEED` i `SAFE_FACTOR`. | otwarta (F1.3, F1.8) |
