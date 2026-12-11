@@ -1,10 +1,22 @@
 import lunarlearn.core.backend.backend as backend
 from .tensor import Tensor
 from .utils import ensure_tensor, normalize_index, unbroadcast, promote_dtype
-from lunarlearn.amp import dispatch_amp
 
 xp = backend.xp
 DTYPE = backend.DTYPE
+
+# ============================================================================
+# AMP dispatch
+# ============================================================================
+
+def dispatch_amp(opname, fn, *args, **kwargs):
+    """Run an operation through AMP, which imports Tensor from core.
+
+    Delay loading AMP until the operation runs so core can finish importing.
+    """
+    from lunarlearn.amp.amp import dispatch_amp as amp_dispatch
+
+    return amp_dispatch(opname, fn, *args, **kwargs)
 
 # ============================================================================
 # Creation operations

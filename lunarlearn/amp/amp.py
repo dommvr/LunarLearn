@@ -4,7 +4,7 @@ from typing import Any, Callable, Iterable
 
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
-from lunarlearn.amp import DynamicLossScaler
+from lunarlearn.amp.loss_scaler import DynamicLossScaler
 
 xp = backend.xp
 

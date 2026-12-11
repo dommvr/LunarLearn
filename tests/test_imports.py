@@ -78,7 +78,7 @@ _PACKAGES = (
     "utils.loggers",
 )
 _BLOCKED: dict[str, tuple[str, ...]] = {
-    "K-049": (
+    "K-050": (
         "nn",
         "nn.activations",
         "nn.deepsupervision",
@@ -97,15 +97,6 @@ _BLOCKED: dict[str, tuple[str, ...]] = {
         "nn.transformer",
         "nn.transformer.attention",
         "nn.transformer.utils",
-        "amp",
-        "core",
-        "core.backend",
-        "core.tensor",
-        "data",
-        "data.augmentation",
-        "data.dataloader",
-        "data.datasets",
-        "data.synthetic",
         "ml",
         "ml.cluster",
         "ml.decomp",
@@ -117,7 +108,6 @@ _BLOCKED: dict[str, tuple[str, ...]] = {
         "ml.recommender",
         "ml.svm",
         "ml.tree",
-        "quantization",
         "train",
         "train.callbacks",
         "train.finetuning",
@@ -134,16 +124,18 @@ _BLOCKED: dict[str, tuple[str, ...]] = {
         "train.scheduler_manager",
         "train.scripts",
         "train.utils",
-        "utils",
-        "utils.bar",
-        "utils.loggers",
+    ),
+    "K-051": (
+        "data",
+        "data.augmentation",
+        "data.dataloader",
+        "data.datasets",
+        "data.synthetic",
     ),
 }
 _KNOWN_ERRORS: dict[str, str | tuple[str, ...]] = {
-    "K-049": (
-        "ImportError: cannot import name 'Tensor' from partially initialized module 'lunarlearn.core'",
-        "ImportError: cannot import name 'dispatch_amp' from partially initialized module 'lunarlearn.amp'",
-    ),
+    "K-050": "ImportError: cannot import name 'Module' from partially initialized module 'lunarlearn.nn'",
+    "K-051": "ImportError: cannot import name 'DataLoader' from partially initialized module 'lunarlearn.data.dataloader'",
 }
 
 _REPORT_PREFIX = "LUNARLEARN_IMPORT_REPORT="

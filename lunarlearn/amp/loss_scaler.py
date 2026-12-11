@@ -1,4 +1,4 @@
-import lunarlearn.core as backend
+import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 
 xp = backend.xp
