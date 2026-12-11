@@ -15,7 +15,7 @@ Ostatnia aktualizacja: 2026-12-11 — F1.4N-C, poprawki z przeglądu grupy A.
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
 | Następne zadanie | F1.5 — testy operacji grupy B (`docs/PLAN.md` §6). |
-| Testy | Stan zacommitowany (F1.4N-C): `pytest` — 812 passed, 0 failed, 2 xfailed (K-004), 64 deselected (49 s). `pytest -m gpu` — podproces grupy A z 519 passed, 0 failed, 0 xfailed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
+| Testy | `pytest` — 830 passed, 0 failed, 2 xfailed (K-004), 64 deselected (48 s). `pytest -m gpu` — 4 passed, w tym podproces grupy A z 519 passed, 0 failed, 0 xfailed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
 ### Środowisko F0.1
@@ -225,6 +225,8 @@ Ostatnia aktualizacja: 2026-12-11 — F1.4N-C, poprawki z przeglądu grupy A.
   skalarnej, gradient `stack` oraz promocję typowanych operandów. `ruff check tests` przechodzi,
   a `ruff check lunarlearn tests` zgłasza 164 problemy (wcześniej 166).
 - Potwierdzono K-089 i osobno odnotowano K-106, dotyczący RNG podczas rekalkulacji.
+- Poprawki zacommitowano w `0890311`, już po F1.4N i F1.4N-C. Ich zawartość jest taka sama jak
+  w drzewie roboczym, w którym F1.4N-C uruchomiło pełny zestaw (830 passed, 2 xfailed).
 
 ### Weryfikacja F1.4
 
@@ -272,9 +274,9 @@ Ostatnia aktualizacja: 2026-12-11 — F1.4N-C, poprawki z przeglądu grupy A.
   moduł zespolonego `abs`, backward przy mieszanych typach float, `power` z zerową podstawą
   i wykładnikiem oraz lewy operand NumPy (K-092). Na kodzie sprzed poprawek 8 z nich nie przechodzi.
 - Skutek D-036 dla ReLU zapisano jako K-113. Rozszerzono opis K-109. Wydajność `erf` na CPU: Z-015.
-- Commit obejmuje tylko te poprawki. Niezacommitowane zmiany F1.3N-C zostały w drzewie roboczym
-  (razem z nimi `pytest` daje 830 passed, 2 xfailed). `ruff check tests` przechodzi, liczba problemów
-  w `ops.py` się nie zmieniła.
+- Poprawki są w commicie `ebba647`. Sam ten commit dał 812 passed i 2 xfailed. Razem z F1.3N-C
+  (`0890311`) jest to 830 passed i 2 xfailed. `ruff check tests` przechodzi, liczba problemów
+  w `ops.py` się nie zmieniła, a `ruff check lunarlearn tests` zgłasza 164 problemy.
 
 ### Kamienie milowe
 
@@ -310,7 +312,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Obszar | Ścieżka | Status | Cel | Teraz | Uwagi / problemy |
 |---|---|---|---|---|---|
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Start i podstawowe API sprawdzone na CPU/GPU. Otwarte K-004, K-027, K-062, K-063, K-066, K-067. `context.py` naprawić i eksportować (D-014). |
-| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L2 | Gradienty, hooki, kopie, maski i promocja typów zgodne z PyTorchem na CPU. Narzędzia konwolucji i interpolacji w `utils.py` niesprawdzone (F1.6). Otwarte K-004, K-015, K-055, K-059, K-094, K-099. |
+| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L2 | Gradienty, hooki, kopie, maski i promocja typów zgodne z PyTorchem na CPU. Narzędzia konwolucji i interpolacji w `utils.py` niesprawdzone (F1.6). Otwarte K-004, K-015, K-055, K-059, K-094, K-099, K-106. |
 | Operacje (111 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L0 | Rejestr A–D jest kompletny. Grupa A osiągnęła L4 dla przypadków z rejestru (forward i backward na CPU/GPU). Grupy B–D mają dane w rejestrze na potrzeby F1.5–F1.7. Otwarte K-011, K-013, K-064, K-084, K-086, K-088 (redukcje), K-089–K-091, K-093, K-109, K-113. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L0 | K-020 |
 | Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |
@@ -601,19 +603,19 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-097 | otwarte | `nn/normalization/weightnorm.py:13-14`, `spectralnorm.py:27-53` | `WeightNorm` nie da się utworzyć (`Tensor` nie ma `copy`, potem `ops.norm` dostaje `Parameter` i trafia na K-090). Wywołanie `SpectralNorm` rzuca `TypeError`, bo miesza tablice z tensorem `u`. Zadanie: F3 (reparametryzacje wag, z K-015). |
 | K-098 | otwarte | `nn/layers/embedding.py:22` | Przy `padding_idx` hook gradientu używa składni JAX-a `g.at[...].set(0)`, której nie ma w NumPy ani CuPy (z lektury kodu). Zadanie: F3 (warstwy). |
 | K-099 | otwarte | `core/tensor/tensor.py:457` (`visualize`) | Znak `↳` w trybie tekstowym rzuca `UnicodeEncodeError`, gdy wyjście używa kodowania Windows (cp1250, cp1252), np. po przekierowaniu do pliku. |
-| K-100 | naprawione (F1.3N-C) | `core/tensor/utils.py` (`checkpoint`), `core/tensor/tensor.py` (`_backpropagate`) | Zagnieżdżony `backward` wywoływał hooki tensorów współdzielonych z zewnętrznym grafem na osobnych wkładach. Dla `x=2` i `checkpoint(lambda v: v*x, 3*x) + 2*x` hook `g + 1` dawał 16 zamiast 15. Rekalkulacja oddaje wkłady na granicy grafu do jednego przebiegu, także przy argumentach nazwanych i parametrach z domknięcia. |
-| K-101 | naprawione (F1.3N-C) | `core/tensor/utils.py` (`ensure_tensor`) | Zwężenie tablicy float64 `[-1.0001]` do float16 przed dodaniem `[1]` dawało zero. Wymuszenie dtype już w konstruktorze tablicy powodowało także `OverflowError` dla `int8 + 128`. Typowane operandy zachowują precyzję, a skalary Pythona w arytmetyce całkowitej przechodzą konwersję do stałej szerokości. |
-| K-102 | naprawione (F1.3N-C) | `core/tensor/ops.py` (`_stack_impl`) | Backward `stack` dzielił gradient wzdłuż wstawionej osi, zachowując ją w każdym wkładzie. Dla wejścia `(2,)` gradient miał `(1, 2)`. Pobranie przekroju usuwa tę oś. |
-| K-103 | naprawione (F1.3N-C) | `core/tensor/utils.py` (`normalize_index`) | Skalarne maski bool były zamieniane na indeksy 0 i 1. `True` wybiera teraz całe wejście w dodatkowym wymiarze, a `False` zwraca pusty wybór. |
-| K-104 | naprawione (F1.3N-C) | `core/tensor/utils.py` (`checkpoint`) | Checkpoint nadawał `requires_grad=True` także wyjściom bool i całkowitym. Te wyniki są teraz odłączone i zachowują dtype. |
-| K-105 | naprawione (F1.3N-C) | `core/tensor/parameter.py` (`load_state_dict`) | Flaga `requires_grad` z zapisu zmieniała tylko wrapper parametru. Odzyskuje ją również master, z którego powstają kolejne kopie compute. |
+| K-100 | naprawione (`0890311`) | `core/tensor/utils.py` (`checkpoint`), `core/tensor/tensor.py` (`_backpropagate`) | Zagnieżdżony `backward` wywoływał hooki tensorów współdzielonych z zewnętrznym grafem na osobnych wkładach. Dla `x=2` i `checkpoint(lambda v: v*x, 3*x) + 2*x` hook `g + 1` dawał 16 zamiast 15. Rekalkulacja oddaje wkłady na granicy grafu do jednego przebiegu, także przy argumentach nazwanych i parametrach z domknięcia. |
+| K-101 | naprawione (`0890311`) | `core/tensor/utils.py` (`ensure_tensor`) | Zwężenie tablicy float64 `[-1.0001]` do float16 przed dodaniem `[1]` dawało zero. Wymuszenie dtype już w konstruktorze tablicy powodowało także `OverflowError` dla `int8 + 128`. Typowane operandy zachowują precyzję, a skalary Pythona w arytmetyce całkowitej przechodzą konwersję do stałej szerokości. |
+| K-102 | naprawione (`0890311`) | `core/tensor/ops.py` (`_stack_impl`) | Backward `stack` dzielił gradient wzdłuż wstawionej osi, zachowując ją w każdym wkładzie. Dla wejścia `(2,)` gradient miał `(1, 2)`. Pobranie przekroju usuwa tę oś. |
+| K-103 | naprawione (`0890311`) | `core/tensor/utils.py` (`normalize_index`) | Skalarne maski bool były zamieniane na indeksy 0 i 1. `True` wybiera teraz całe wejście w dodatkowym wymiarze, a `False` zwraca pusty wybór. |
+| K-104 | naprawione (`0890311`) | `core/tensor/utils.py` (`checkpoint`) | Checkpoint nadawał `requires_grad=True` także wyjściom bool i całkowitym. Te wyniki są teraz odłączone i zachowują dtype. |
+| K-105 | naprawione (`0890311`) | `core/tensor/parameter.py` (`load_state_dict`) | Flaga `requires_grad` z zapisu zmieniała tylko wrapper parametru. Odzyskuje ją również master, z którego powstają kolejne kopie compute. |
 | K-106 | otwarte | `core/tensor/utils.py` (`checkpoint`) | Rekalkulacja nie odtwarza stanu RNG z forward. Dla `z * Tensor(np.random.random(3))` gradient powinien równać się mnożnikowi z forward, a dostaje świeże losowanie. Dotyczy m.in. bloków z dropout. |
 | K-107 | naprawione (`a7555ac`) | `core/tensor/ops.py:472,519` | `erf` i `erfc` wywołują `xp.erf` i `xp.erfc`, których nie udostępnia główna przestrzeń nazw NumPy 2.5.5 ani CuPy 14.2.0. Już forward rzuca `AttributeError`, np. dla `erf([0.3])`, więc test backward także jest zablokowany. → F1.4N. |
 | K-108 | naprawione (`a7555ac`) | `core/tensor/ops.py:446` | `clip([-0.5, 0.2, 0.5], -0.5, 0.5)` przy upstream równym 1 zwraca gradient `[1, 1, 1]` na CPU i GPU, bo maska używa `>=` i `<=`. PyTorch 2.15.0+cpu daje `[0, 1, 0]`. Obie granice są punktami nieróżniczkowalnymi. → F1.4N (Z-013). |
 | K-109 | otwarte | `core/tensor/ops.py` (`_exp_impl`, `_log_impl`, `_sqrt_impl`, `_tanh_impl`, `_multiply_impl` i inne) | Backward liczb zespolonych nie stosuje sprzężenia z konwencji PyTorcha (`grad * conj(f'(z))`). Dla `z=0.3+0.7j` oraz upstream 1 `exp` daje `1.0324+0.8696j`, a PyTorch `1.0324-0.8696j`. W przeglądzie F1.4N-C to samo wyszło dla `log`, `sqrt`, `tanh` i `multiply` (z `w=-0.4+0.2j` daje `-0.4+0.2j`, PyTorch `-0.4-0.2j`). To konwencja całego autogradu, nie jednej operacji. Zakres wsparcia autogradu zespolonego do ustalenia (Q-8). |
-| K-110 | naprawione (F1.4N-C) | `core/tensor/ops.py:441` (`_clip_impl`) | Po `a7555ac` wynik `clip` miał typ zwrócony przez `xp.clip`. NumPy i CuPy promują go przy granicy `np.float64` albo tablicowej: float32 z granicą `np.float64(0.2)` dawał float64, PyTorch float32. Wejście int64 z granicami `np.float32` dawało float64 zamiast domyślnego float, bo warunek sprawdzał tylko `type(bound) is float`. Naprawa: typ wyniku wyznaczany jawnie (D-035). |
-| K-111 | naprawione (F1.4N-C) | `core/tensor/ops.py:704` (`_power_grads`) | Gradient `power` przy zerowej podstawie dawał `nan`: `b·a^(b−1)` przy `a = b = 0` to `0·∞`, a `a^b·log a` przy `a = 0` to `0·(−∞)`. Dla `power([0, 0, 2], [2, 0, 3])` LunarLearn dawał `[0, nan, 12]` i `[nan, -inf, 5.545]`, PyTorch `[0, 0, 12]` i `[0, 0, 5.545]`. Naprawa: gradient po `a` równy 0 tam, gdzie `b = 0`, po `b` tam, gdzie `a = 0` i `b ≥ 0`. Przy okazji: `elementwise_op` liczy obie pochodne dla każdego rodzica, więc `x**2` z `x ≤ 0` zgłasza `RuntimeWarning` z `log` (bez wpływu na wynik). |
-| K-112 | naprawione (F1.4N-C) | `core/tensor/ops.py:741` (`_extremum_grads`), `tests/core/test_ops_a.py` | Przy remisie `maximum` i `minimum` przekazywały cały gradient lewemu argumentowi, a PyTorch daje każdemu połowę. Test F1.4 sprawdzał tę regułę wyrocznią zbudowaną z docstringu testowanego kodu. Naprawa: D-036, test porównuje z `torch.maximum` i `torch.minimum`. |
+| K-110 | naprawione (`ebba647`) | `core/tensor/ops.py:441` (`_clip_impl`) | Po `a7555ac` wynik `clip` miał typ zwrócony przez `xp.clip`. NumPy i CuPy promują go przy granicy `np.float64` albo tablicowej: float32 z granicą `np.float64(0.2)` dawał float64, PyTorch float32. Wejście int64 z granicami `np.float32` dawało float64 zamiast domyślnego float, bo warunek sprawdzał tylko `type(bound) is float`. Naprawa: typ wyniku wyznaczany jawnie (D-035). |
+| K-111 | naprawione (`ebba647`) | `core/tensor/ops.py:704` (`_power_grads`) | Gradient `power` przy zerowej podstawie dawał `nan`: `b·a^(b−1)` przy `a = b = 0` to `0·∞`, a `a^b·log a` przy `a = 0` to `0·(−∞)`. Dla `power([0, 0, 2], [2, 0, 3])` LunarLearn dawał `[0, nan, 12]` i `[nan, -inf, 5.545]`, PyTorch `[0, 0, 12]` i `[0, 0, 5.545]`. Naprawa: gradient po `a` równy 0 tam, gdzie `b = 0`, po `b` tam, gdzie `a = 0` i `b ≥ 0`. Przy okazji: `elementwise_op` liczy obie pochodne dla każdego rodzica, więc `x**2` z `x ≤ 0` zgłasza `RuntimeWarning` z `log` (bez wpływu na wynik). |
+| K-112 | naprawione (`ebba647`) | `core/tensor/ops.py:741` (`_extremum_grads`), `tests/core/test_ops_a.py` | Przy remisie `maximum` i `minimum` przekazywały cały gradient lewemu argumentowi, a PyTorch daje każdemu połowę. Test F1.4 sprawdzał tę regułę wyrocznią zbudowaną z docstringu testowanego kodu. Naprawa: D-036, test porównuje z `torch.maximum` i `torch.minimum`. |
 | K-113 | otwarte | `core/tensor/ops.py` (`_relu_impl`), `nn/activations/activations.py:69,96`, `nn/layers/relu.py:54` | ReLU i ReLU6 są złożone z `maximum` i `minimum`, więc w punktach załamania dziedziczą remis z D-036: `relu'(0)` = 0.5, a `relu6'` w 0 i 6 = 0.5. PyTorch daje 0. Przed D-036 `ops.relu` dawał 0, a `nn/layers/relu.py` (`maximum(Z, 0)`) dawał 1. Naprawa: jawna maska `x > 0` (i `x < 6`) zamiast `maximum`. → F1.7N (`ops.relu`), F3 (aktywacje, warstwa `ReLU`). |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
