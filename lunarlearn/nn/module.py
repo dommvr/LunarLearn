@@ -1,6 +1,5 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
-from lunarlearn.nn.layers import BaseLayer
 from lunarlearn.core import Tensor
 
 xp = backend.xp
@@ -92,6 +91,9 @@ class Module(Stateful):
         Returns:
             List[Tuple[str, Tensor | dict]]: Named parameters.
         """
+        # Import locally because BaseLayer imports Module.
+        from lunarlearn.nn.layers.base_layer import BaseLayer
+
         params = []
         for name, attr in self.__dict__.items():
             if isinstance(attr, BaseLayer) and not attr.trainable:
@@ -107,6 +109,9 @@ class Module(Stateful):
         return [m for _, m in self.named_modules()]
 
     def named_modules(self, prefix: str = ""):
+        # Import locally because BaseLayer imports Module.
+        from lunarlearn.nn.layers.base_layer import BaseLayer
+
         modules = []
         for name, attr in self.__dict__.items():
             child_prefix = f"{prefix}{'.' if prefix else ''}{name}"
@@ -126,6 +131,9 @@ class Module(Stateful):
         Get submodule by dot-separated path (e.g., "self_attn.q_proj").
         Supports list indexing: "decoderblock.0.self_attn"
         """
+        # Import locally because BaseLayer imports Module.
+        from lunarlearn.nn.layers.base_layer import BaseLayer
+
         if not target:
             return self
 
@@ -165,6 +173,9 @@ class Module(Stateful):
         Supports list indexing: "decoderblock.0.self_attn"
         Raises error if path is invalid or setting in immutable structure.
         """
+        # Import locally because BaseLayer imports Module.
+        from lunarlearn.nn.layers.base_layer import BaseLayer
+
         if not target:
             raise ValueError("Cannot set root module via empty target")
 

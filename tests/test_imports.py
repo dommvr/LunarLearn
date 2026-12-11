@@ -78,7 +78,7 @@ _PACKAGES = (
     "utils.loggers",
 )
 _BLOCKED: dict[str, tuple[str, ...]] = {
-    "K-050": (
+    "K-051": (
         "nn",
         "nn.activations",
         "nn.deepsupervision",
@@ -97,6 +97,11 @@ _BLOCKED: dict[str, tuple[str, ...]] = {
         "nn.transformer",
         "nn.transformer.attention",
         "nn.transformer.utils",
+        "data",
+        "data.augmentation",
+        "data.dataloader",
+        "data.datasets",
+        "data.synthetic",
         "ml",
         "ml.cluster",
         "ml.decomp",
@@ -125,17 +130,12 @@ _BLOCKED: dict[str, tuple[str, ...]] = {
         "train.scripts",
         "train.utils",
     ),
-    "K-051": (
-        "data",
-        "data.augmentation",
-        "data.dataloader",
-        "data.datasets",
-        "data.synthetic",
-    ),
 }
 _KNOWN_ERRORS: dict[str, str | tuple[str, ...]] = {
-    "K-050": "ImportError: cannot import name 'Module' from partially initialized module 'lunarlearn.nn'",
-    "K-051": "ImportError: cannot import name 'DataLoader' from partially initialized module 'lunarlearn.data.dataloader'",
+    "K-051": (
+        "ImportError: cannot import name 'Sequential' from partially initialized module 'lunarlearn.nn'",
+        "ImportError: cannot import name 'DataLoader' from partially initialized module 'lunarlearn.data.dataloader'",
+    ),
 }
 
 _REPORT_PREFIX = "LUNARLEARN_IMPORT_REPORT="

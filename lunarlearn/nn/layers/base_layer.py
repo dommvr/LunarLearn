@@ -1,6 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
-from lunarlearn.nn import Module
+from lunarlearn.nn.module import Module
 from lunarlearn.core import Tensor, Parameter
 
 xp = backend.xp
