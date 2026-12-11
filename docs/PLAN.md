@@ -75,7 +75,7 @@ Push na GitHub (`origin`) — tylko gdy zechcesz; agent sam nie pushuje.
  │    • `git show --stat HEAD`: czy commit zawiera docs/STATUS.md; czy §1    │
  │      wskazuje następne zadanie, nowe problemy mają K, sugestie mają Z     │
  │    Poprawki tego samego zadania — w tym samym czacie.                     │
- │ 5. (opcjonalnie) przegląd krzyżowy drugim agentem — prompt C (§5.4)       │
+ │ 5. (opcjonalnie) przegląd krzyżowy drugim agentem — prompt „-C” (§6)      │
  │ 6. Rozstrzygasz pilne Z (STATUS §8), decyzje zapisujesz jako D-xxx        │
  │ 7. Akceptujesz → zamykasz czat → następne zadanie.                        │
  │    Odrzucasz → git revert / poprawka                                      │
@@ -219,7 +219,8 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 | F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024; K-036 (docstring); K-053 (nazwa pliku testów) | testy zielone; brak martwych importów | Codex · medium | §6 |
 | F1.10 | T+N | `amp/`: dispatch dtype, master/compute w `Parameter`, loss scalery (static/dynamic: backoff, growth, inf/nan) | testy zielone | Codex · xhigh | §6 |
 | F1.11 | R | Punkt kontrolny F1 → potwierdzenie M0, rozpisanie F2 i F3 | plan zaktualizowany | Claude Code · xhigh | §6 |
-Przegląd krzyżowy (C, Claude Code · high) zalecany po F1.2, F1.3a, F1.4N–F1.7N, F1.10 i po każdej sesji E w F1.1/F1.8.
+Przegląd krzyżowy (C, Claude Code · high) zalecany po F1.2, F1.3a, F1.4N–F1.7N, F1.10 i po każdej sesji E w F1.1/F1.8
+— gotowe prompty „-C” w §6.
 Po F1.3N przegląd robi Codex (autorem naprawy jest Claude Code).
 
 *Kolejność F1.1 → F1.2 → F1.3a (punkt kontrolny F0.4):* sonda importów na kopii pakietu pokazała, że za
@@ -440,7 +441,8 @@ Punkt kontrolny po {fazie Fx | zadaniu ID}. Typ R: nie edytuj kodu biblioteki an
    - rozpisz szczegółowo zadania następnej fazy (ID, typ, zakres plików, wyrocznia, kryterium ukończenia,
      agent i effort wg zasad z §2) i dopisz do §6 sekcję tej fazy: gotowy prompt dla KAŻDEGO zadania w kolejności
      wykonania — T i N jako osobne wpisy, każdy z linią „Agent · effort”, zadania [PLAN] jako para P + E,
-     linie „↳ Przegląd C” tam, gdzie zalecane, a jako ostatni wpis fazy — prompt jej punktu kontrolnego R;
+     gotowe prompty przeglądu `<ID>-C` (na bazie §5.4, pod konkretne zadanie, bez pól do uzupełnienia) tam, gdzie
+     zalecane, a jako ostatni wpis fazy — prompt jej punktu kontrolnego R;
      zadania dodane lub zmienione w bieżącej fazie też muszą mieć wpis w §6 we właściwym miejscu;
    - oceń, czy przydział agentów i effortu się sprawdził (np. zadania high, które wymagały kilku podejść →
      xhigh; zadania xhigh, które były proste → high) i zaproponuj korektę zasad w §2;
@@ -525,13 +527,15 @@ Na końcu sesji: pełny szybki `pytest`, `ruff check`, STATUS.md. Jeśli to osta
 ## 6. Gotowe prompty — kolejka zadań
 
 **Idź po kolei od góry.** Ta sekcja to kompletna kolejka: każde zadanie z tabel §4 ma tu wpis w kolejności
-wykonania — także naprawy N, punkty kontrolne R (ostatni wpis każdej fazy) i zalecane przeglądy C (linie „↳”).
+wykonania — także naprawy N, punkty kontrolne R (ostatni wpis każdej fazy) i zalecane przeglądy C (wpisy `<ID>-C`).
 Gdzie jesteś: STATUS.md §1 „Następne zadanie”. Zadanie bez wpisu tutaj = błąd planu — zgłoś go, zamiast
 składać prompt samemu z szablonu.
 
 Nad każdym promptem: **Agent · effort** — gdzie go uruchomić i z jakim effortem (tej linii nie wklejasz).
 Zadania [PLAN] mają dwa prompty: **P** (Claude Code, plan mode) i **E** (Codex, po jednej sesji planu).
 Każdy prompt = nowy czat (§2).
+Przegląd `<ID>-C` uruchamiasz po zakończeniu zadania, w innym agencie niż autor zmian. Uwagi poważne → poprawka
+w nowym czacie autora albo wpis K w STATUS.md.
 
 Prompty dla kolejnej fazy dopisuje tu jej poprzedzający punkt kontrolny R (szablon §5.5); nowe zadanie dodane
 między punktami kontrolnymi (decyzja właściciela, przyjęta propozycja Z) dostaje wpis w odpowiednim miejscu kolejki.
@@ -761,7 +765,30 @@ te, które plan dopuszcza na mocy D-023 (przepinanie tabel markerów, przyspiesz
 xfaile dla naprawionych K. W ostatniej sesji: uzupełnij STATUS.md §5 (konwencja importów, gdzie mieszka Stateful).
 ```
 
-> ↳ **Przegląd C (zalecany)** — Claude Code · high: szablon §5.4, `{ID}` = F1.1 (sesja {N}), zakres = commity zadania F1.1 (sesja {N}). Po każdej sesji E albo raz po ostatniej. Uwagi poważne → poprawka w nowym czacie autora lub wpis K.
+##### F1.1-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F1.1 (importy i cykle) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md, opis F1.1 w docs/PLAN.md oraz cały plan docs/plans/F1.1.md.
+Zakres: commity z `git log --oneline --grep="^F1.1:"` (diff i opis każdego).
+
+Sprawdź:
+1. Testy. Czy `test_imports` i strażnik AST (D-025) wykryłyby przywrócony cykl albo import z `__init__` własnego
+   pakietu? Czy zmiany w tests/test_imports.py mieszczą się w D-023?
+2. Naprawy. Czy usuwają przyczynę, a nie maskują objaw (try/except, przypadki pod test, poluzowane tolerancje)?
+   Czy importy leniwe są tylko tam, gdzie przewiduje je plan, a brak zależności opcjonalnej daje czytelny błąd
+   dopiero przy użyciu? Czy po przepięciu importów każda nazwa wskazuje ten sam obiekt co wcześniej?
+3. Zakres. Czy to tylko importy, eksporty i przenosiny, bez zmian logiki? Czy zmiany nie wychodzą poza zadanie i nie
+   zmieniają publicznego API bez wpisu w STATUS.md?
+   Czy odstępstwa od planu są zapisane w jego §7?
+4. Opisy commitów. Czy dla każdego K poprawnie wyjaśniają, na czym polegał błąd i dlaczego wybrano takie rozwiązanie?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem (wzór, wynik PyTorcha albo
+uruchomiony przykład) i proponowaną poprawką. Jeśli nie ma uwag — napisz to wprost.
+```
 
 #### F1.2 — backend i config
 
@@ -799,7 +826,30 @@ Między commitami przeczytaj własne testy jak recenzent: czy porównują z wyro
 Raport wg AGENTS.md §7.
 ```
 
-> ↳ **Przegląd C (zalecany)** — Claude Code · high: szablon §5.4, `{ID}` = F1.2, zakres = commity zadania F1.2. Uwagi poważne → poprawka w nowym czacie autora lub wpis K.
+##### F1.2-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F1.2 (backend i config) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md, opis F1.2 w docs/PLAN.md (§4) i prompt F1.2 (§6).
+Zakres: commity z `git log --oneline --grep="^F1.2:"` (diff i opis każdego).
+
+Sprawdź:
+1. Testy. Czy porównują z niezależną wyrocznią, a nie z wynikiem testowanego kodu, i czy tolerancje są uzasadnione?
+   Czy warianty configu i efekty importu są sprawdzane w subprocess, a nie na już zaimportowanym module?
+   Czy pokryto: kolejność źródeł configu, import bez CuPy, brak wydruków i parsowania sys.argv przy imporcie,
+   zachowanie stanu RNG, przywracanie no_grad / enable_grad po wyjątku?
+2. Naprawy. Czy usuwają przyczynę, a nie maskują objaw (try/except, przypadki pod test, poluzowane tolerancje)?
+   Czy ustawienia z configu rzeczywiście trafiają do backendu, a błędna konfiguracja jest zgłaszana (D-027)?
+3. Zakres. Czy zmiany nie wychodzą poza zadanie i nie zmieniają publicznego API bez wpisu w STATUS.md?
+   Wzorzec `xp = backend.xp` (K-004) i K-055 należą do F1.8 — nie powinny być ruszone.
+4. Opisy commitów. Czy dla każdego K poprawnie wyjaśniają, na czym polegał błąd i co zmieniono?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem (wzór, wynik PyTorcha albo
+uruchomiony przykład) i proponowaną poprawką. Jeśli nie ma uwag — napisz to wprost.
+```
 
 #### F1.3a — odblokowanie autogradu: K-003
 
@@ -828,7 +878,32 @@ z jednej przyczyny.
 Raport wg AGENTS.md §7.
 ```
 
-> ↳ **Przegląd C (zalecany)** — Claude Code · high: szablon §5.4, `{ID}` = F1.3a, zakres = commity zadania F1.3a. Uwagi poważne → poprawka w nowym czacie autora lub wpis K.
+##### F1.3a-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F1.3a (odblokowanie autogradu, K-003) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md, opis F1.3a w docs/PLAN.md (§4) i prompt F1.3a (§6).
+Zakres: commity z `git log --oneline --grep="^F1.3a:"` (diff i opis każdego).
+
+Sprawdź:
+1. Testy. Czy porównują z niezależną wyrocznią, a nie z wynikiem testowanego kodu, i czy tolerancje są uzasadnione?
+   Czy test K-012 (`test_checkpoint_reenables_grad_for_recomputation`) działa bez obejścia `Tensor.__hash__`,
+   używa funkcji nieliniowej i zachował asercje trybu autogradu (Z-007)? Czy K-069 i K-070 to błędy biblioteki,
+   a nie testu albo helpera `check_grad`?
+2. Naprawy. Czy usuwają przyczynę, a nie maskują objaw (try/except, przypadki pod test, poluzowane tolerancje)?
+   Czy hash opiera się na tożsamości obiektu także w `Parameter`, a `==` nadal porównuje elementowo?
+   Czy operacje budują poprawny graf, gdy ten sam tensor występuje w nich dwa razy (x + x, x * x)?
+3. Zakres. Czy zmieniono w bibliotece tylko to, czego wymaga K-003? Czy zmiany nie wychodzą poza zadanie i nie
+   zmieniają publicznego API bez wpisu w STATUS.md?
+4. Opisy commitów. Czy dla każdego K poprawnie wyjaśniają, na czym polegał błąd, w tym dlaczego `__eq__` odbiera
+   klasie `__hash__`?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem (wzór, wynik PyTorcha albo
+uruchomiony przykład) i proponowaną poprawką. Jeśli nie ma uwag — napisz to wprost.
+```
 
 #### F1.3 — testy semantyki autogradu
 
@@ -869,7 +944,32 @@ mechanizm autogradu w ops.py (np. elementwise_op), jeśli tam leży przyczyna.
 - W opisie commita wyjaśnij matematykę każdej naprawy (to rdzeń — materiał na stronę edukacyjną).
 ```
 
-> ↳ **Przegląd C (zalecany)** — **Codex** · xhigh (autorem naprawy jest Claude Code): szablon §5.4, `{ID}` = F1.3N, zakres = commity zadania F1.3N. Uwagi poważne → poprawka w nowym czacie autora lub wpis K.
+##### F1.3N-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** **Codex** · xhigh — autorem naprawy jest Claude Code.
+
+```text
+Przegląd krzyżowy zadania F1.3N (naprawa autogradu) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md, opisy F1.3 i F1.3N w docs/PLAN.md (§4) i prompt F1.3N (§6).
+Zakres: commity z `git log --oneline --grep="^F1.3N:"` (diff i opis każdego).
+
+Sprawdź:
+1. Testy. Diff testów w F1.3N: wyłącznie usunięte markery xfail naprawionych K. Czy jakiś błąd autogradu
+   nadal przechodzi niezauważony przez testy z F1.3?
+2. Naprawy. Czy usuwają przyczynę, a nie maskują objaw (try/except, przypadki pod test, poluzowane tolerancje)?
+   Porównaj z PyTorchem i różnicami skończonymi: akumulację przy wielokrotnym użyciu tensora, brak aliasowania
+   gradientów (K-008), unbroadcast, kolejność topologiczną w grafie z rozgałęzieniami, głęboki graf bez
+   RecursionError, hooki, `detach` i `checkpoint` z dtype innym niż domyślny (K-068), master/compute w `Parameter`.
+   Czy poprawka wspólnego mechanizmu nie psuje pojedynczych op-ów i nie zwalnia pamięci grafu za wcześnie?
+3. Zakres. Czy naprawiono tylko K z promptu i z markerów xfail, a reszta trafiła do STATUS.md jako K?
+   Czy zmiany nie wychodzą poza zadanie i nie zmieniają publicznego API bez wpisu w STATUS.md?
+4. Opisy commitów. Czy dla każdego K poprawnie wyjaśniają, na czym polegał błąd i czy matematyka naprawy jest
+   poprawna (to materiał edukacyjny)?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem (wzór, wynik PyTorcha albo
+uruchomiony przykład) i proponowaną poprawką. Jeśli nie ma uwag — napisz to wprost.
+```
 
 #### F1.4 — testy operacji: rejestr + grupa A
 
@@ -905,7 +1005,35 @@ pomocniki w core/tensor/. Jeśli przyczyna leży we wspólnym mechanizmie (np. e
 napraw ją raz i uruchom testy autogradu (F1.3) oraz wszystkich istniejących grup op-ów.
 ```
 
-> ↳ **Przegląd C (zalecany)** — Claude Code · high: szablon §5.4, `{ID}` = F1.4N, zakres = commity zadania F1.4N. Uwagi poważne → poprawka w nowym czacie autora lub wpis K.
+##### F1.4N-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F1.4N (naprawa op-ów, grupa A: elementwise, porównania, logiczne) na gałęzi rework. Zmiany
+napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md, opisy F1.4 i F1.4N w docs/PLAN.md (§4) i prompt F1.4N (§6).
+Zakres: commity z `git log --oneline --grep="^F1.4N:"` (diff i opis każdego); testy z `git log --oneline
+--grep="^F1.4:"`.
+
+Sprawdź:
+1. Testy. Diff testów w F1.4N: wyłącznie usunięte markery xfail naprawionych K. Przejrzyj też testy z F1.4:
+   pisał je ten sam model co naprawę, więc mógł powtórzyć w nich ten sam błąd. Czy porównują z niezależną wyrocznią,
+   a nie z wynikiem testowanego kodu, i czy tolerancje są uzasadnione?
+   Czy pokryto backward, broadcasting po obu argumentach, float32 i float64 oraz argumenty opcjonalne?
+2. Naprawy. Czy usuwają przyczynę, a nie maskują objaw (try/except, przypadki pod test, poluzowane tolerancje)?
+   Sprawdź zwłaszcza: sumowanie gradientu po osiach broadcastingu, punkty nieróżniczkowalne (abs w 0, remisy
+   w maximum/minimum), brak gradientu w operacjach logicznych i porównaniach, zachowanie dtype.
+   Czy ten sam błąd nie został w innych op-ach tej grupy? Czy zmiana wspólnego pomocnika nie psuje innych grup?
+3. Zakres. Czy naprawiono tylko K z promptu i z markerów xfail, a reszta trafiła do STATUS.md jako K?
+   Czy zmiany nie wychodzą poza zadanie i nie zmieniają publicznego API bez wpisu w STATUS.md?
+4. Opisy commitów. Czy dla każdego K poprawnie wyjaśniają, na czym polegał błąd i czy matematyka naprawy jest
+   poprawna (to materiał edukacyjny)?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem (wzór, wynik PyTorcha albo
+uruchomiony przykład) i proponowaną poprawką. Jeśli nie ma uwag — napisz to wprost.
+```
 
 #### F1.5 — testy operacji: grupa B
 
@@ -935,7 +1063,35 @@ Zakres zmian: lunarlearn/core/tensor/ops.py (funkcje grupy B) i wspólne pomocni
 Po naprawie uruchom testy autogradu (F1.3) i wszystkich grup op-ów.
 ```
 
-> ↳ **Przegląd C (zalecany)** — Claude Code · high: szablon §5.4, `{ID}` = F1.5N, zakres = commity zadania F1.5N. Uwagi poważne → poprawka w nowym czacie autora lub wpis K.
+##### F1.5N-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F1.5N (naprawa op-ów, grupa B: redukcje, kształt, indeksowanie, slicing, konkatenacja) na
+gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md, opisy F1.5 i F1.5N w docs/PLAN.md (§4) i prompt F1.5N (§6).
+Zakres: commity z `git log --oneline --grep="^F1.5N:"` (diff i opis każdego); testy z `git log --oneline
+--grep="^F1.5:"`.
+
+Sprawdź:
+1. Testy. Diff testów w F1.5N: wyłącznie usunięte markery xfail naprawionych K. Przejrzyj też testy z F1.5:
+   pisał je ten sam model co naprawę, więc mógł powtórzyć w nich ten sam błąd. Czy porównują z niezależną wyrocznią,
+   a nie z wynikiem testowanego kodu, i czy tolerancje są uzasadnione?
+   Czy pokryto backward, osie ujemne i krotki osi, keepdims, puste i jednoelementowe wymiary?
+2. Naprawy. Czy usuwają przyczynę, a nie maskują objaw (try/except, przypadki pod test, poluzowane tolerancje)?
+   Sprawdź zwłaszcza: gradient max/min przy remisach, var/std (ddof), indeksowanie z powtórzonymi indeksami
+   (gradienty muszą się sumować), podział gradientu w konkatenacji, `expand_dims` dla osi ujemnych (K-013).
+   Czy ten sam błąd nie został w innych op-ach tej grupy? Czy zmiana wspólnego pomocnika nie psuje innych grup?
+3. Zakres. Czy naprawiono tylko K z promptu i z markerów xfail, a reszta trafiła do STATUS.md jako K?
+   Czy zmiany nie wychodzą poza zadanie i nie zmieniają publicznego API bez wpisu w STATUS.md?
+4. Opisy commitów. Czy dla każdego K poprawnie wyjaśniają, na czym polegał błąd i czy matematyka naprawy jest
+   poprawna (to materiał edukacyjny)?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem (wzór, wynik PyTorcha albo
+uruchomiony przykład) i proponowaną poprawką. Jeśli nie ma uwag — napisz to wprost.
+```
 
 #### F1.6 — testy operacji: grupa C
 
@@ -966,7 +1122,36 @@ Zakres zmian: lunarlearn/core/tensor/ops.py (funkcje grupy C) i wspólne pomocni
 Po naprawie uruchom testy autogradu (F1.3) i wszystkich grup op-ów. Backward conv/pool/im2col: w opisie commita wyprowadzenie gradientu.
 ```
 
-> ↳ **Przegląd C (zalecany)** — Claude Code · high: szablon §5.4, `{ID}` = F1.6N, zakres = commity zadania F1.6N. Uwagi poważne → poprawka w nowym czacie autora lub wpis K.
+##### F1.6N-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F1.6N (naprawa op-ów, grupa C: algebra liniowa, conv/pool/im2col/col2im, upsample) na
+gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md, opisy F1.6 i F1.6N w docs/PLAN.md (§4) i prompt F1.6N (§6).
+Zakres: commity z `git log --oneline --grep="^F1.6N:"` (diff i opis każdego); testy z `git log --oneline
+--grep="^F1.6:"`.
+
+Sprawdź:
+1. Testy. Diff testów w F1.6N: wyłącznie usunięte markery xfail naprawionych K. Przejrzyj też testy z F1.6:
+   pisał je ten sam model co naprawę, więc mógł powtórzyć w nich ten sam błąd. Czy porównują z niezależną wyrocznią,
+   a nie z wynikiem testowanego kodu, i czy tolerancje są uzasadnione?
+   Czy pokryto backward przez check_grad oraz kombinacje stride, padding, dilation i groups?
+2. Naprawy. Czy usuwają przyczynę, a nie maskują objaw (try/except, przypadki pod test, poluzowane tolerancje)?
+   Sprawdź wyprowadzenia gradientów, zwłaszcza: matmul dla 1D i wsadów z broadcastingiem, conv i conv_transpose
+   z niesymetrycznymi parametrami, sumowanie nakładających się okien w col2im, remisy w max-poolingu,
+   dzielnik w avg-poolingu z paddingiem, wyrównanie krawędzi w upsample.
+   Czy ten sam błąd nie został w innych op-ach tej grupy? Czy zmiana wspólnego pomocnika nie psuje innych grup?
+3. Zakres. Czy naprawiono tylko K z promptu i z markerów xfail, a reszta trafiła do STATUS.md jako K?
+   Czy zmiany nie wychodzą poza zadanie i nie zmieniają publicznego API bez wpisu w STATUS.md?
+4. Opisy commitów. Czy dla każdego K poprawnie wyjaśniają, na czym polegał błąd i czy matematyka naprawy jest
+   poprawna (to materiał edukacyjny)?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem (wzór, wynik PyTorcha albo
+uruchomiony przykład) i proponowaną poprawką. Jeśli nie ma uwag — napisz to wprost.
+```
 
 #### F1.7 — testy operacji: grupa D
 
@@ -998,7 +1183,36 @@ Zakres zmian: lunarlearn/core/tensor/ops.py (funkcje grupy D) i wspólne pomocni
 Po naprawie uruchom testy autogradu (F1.3) i wszystkich grup op-ów.
 ```
 
-> ↳ **Przegląd C (zalecany)** — Claude Code · high: szablon §5.4, `{ID}` = F1.7N, zakres = commity zadania F1.7N. Uwagi poważne → poprawka w nowym czacie autora lub wpis K.
+##### F1.7N-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F1.7N (naprawa op-ów, grupa D: aktywacje i straty w ops, losowe, pozostałe) na gałęzi
+rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md, opisy F1.7 i F1.7N w docs/PLAN.md (§4) i prompt F1.7N (§6).
+Zakres: commity z `git log --oneline --grep="^F1.7N:"` (diff i opis każdego); testy z `git log --oneline
+--grep="^F1.7:"`.
+
+Sprawdź:
+1. Testy. Diff testów w F1.7N: wyłącznie usunięte markery xfail naprawionych K. Przejrzyj też testy z F1.7:
+   pisał je ten sam model co naprawę, więc mógł powtórzyć w nich ten sam błąd. Czy porównują z niezależną wyrocznią,
+   a nie z wynikiem testowanego kodu, i czy tolerancje są uzasadnione?
+   Czy pokryto backward, argumenty opcjonalne i skrajne wartości, a funkcje losowe — właściwości i determinizm?
+2. Naprawy. Czy usuwają przyczynę, a nie maskują objaw (try/except, przypadki pod test, poluzowane tolerancje)?
+   Sprawdź zwłaszcza: stabilność numeryczną dla dużych |x| (sigmoid, softmax, log-*), `log_sigmoid` (K-064),
+   redukcję w stratach, `elu` w 0 i dla różnych alpha, `stop_gradient` odcinający graf, zgodność funkcji losowych
+   z seedem backendu.
+   Czy ten sam błąd nie został w innych op-ach tej grupy? Czy zmiana wspólnego pomocnika nie psuje innych grup?
+3. Zakres. Czy naprawiono tylko K z promptu i z markerów xfail, a reszta trafiła do STATUS.md jako K?
+   Czy zmiany nie wychodzą poza zadanie i nie zmieniają publicznego API bez wpisu w STATUS.md?
+4. Opisy commitów. Czy dla każdego K poprawnie wyjaśniają, na czym polegał błąd i czy matematyka naprawy jest
+   poprawna (to materiał edukacyjny)?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem (wzór, wynik PyTorcha albo
+uruchomiony przykład) i proponowaną poprawką. Jeśli nie ma uwag — napisz to wprost.
+```
 
 #### F1.8 — przełączanie CPU/GPU w runtime [PLAN]
 
@@ -1073,7 +1287,39 @@ Testy op-ów z F1.4–F1.7 muszą być zielone przed sesją i po każdym kroku. 
 (`pytest -m gpu`), jeśli CuPy jest dostępne; jeśli nie — zgłoś to, zamiast je pomijać.
 ```
 
-> ↳ **Przegląd C (zalecany)** — Claude Code · high (sesje rdzenia: xhigh): szablon §5.4, `{ID}` = F1.8 (sesja {N}), zakres = commity zadania F1.8 (sesja {N}). Obowiązkowo po sesjach rdzenia i po ostatniej; paczki mechaniczne — wyrywkowo. Uwagi poważne → poprawka w nowym czacie autora lub wpis K.
+##### F1.8-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high (po sesjach rdzenia: xhigh)
+
+Nowy czat po sesji E; prompt jest ten sam dla każdej sesji. Obowiązkowo po sesjach rdzenia i po ostatniej,
+po paczkach mechanicznych — wyrywkowo.
+
+```text
+Przegląd krzyżowy zadania F1.8 (przełączanie CPU/GPU w runtime) na bieżącej gałęzi. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md, opis F1.8 w docs/PLAN.md (§4) oraz cały plan docs/plans/F1.8.md.
+Zakres: ostatnia wykonana sesja planu. Ustal ją po odhaczonych krokach, a jej commity znajdź przez
+`git log --oneline --grep="^F1.8:"`. Jeśli odhaczone są wszystkie sesje — sprawdź całe zadanie i kryterium ukończenia.
+
+Sprawdź:
+1. Testy. Czy porównują z niezależną wyrocznią, a nie z wynikiem testowanego kodu, i czy tolerancje są uzasadnione?
+   Czy testy `gpu` naprawdę wykonują obliczenia na CuPy i porównują je z CPU? Uruchom `pytest` i, jeśli CuPy jest
+   dostępne, `pytest -m gpu`; jeśli nie jest — napisz to w wyniku. Czy zmiany istniejących testów są dozwolone przez
+   plan?
+2. Naprawy. Czy usuwają przyczynę, a nie maskują objaw (try/except, przypadki pod test, poluzowane tolerancje)?
+   Czy kod trzyma się wzorca z planu i czyta xp, dtype i flagi w czasie wywołania? Komendą grep z planu poszukaj
+   miejsc pominiętych w paczce. Szukaj też: `np.` na danych, które mogą leżeć na GPU, mieszania urządzeń bez
+   czytelnego
+   błędu, ukrytych transferów CPU↔GPU, wartości backendu w argumentach domyślnych, niepełnego przywracania stanu po
+   wyjątku, odstępstw od D-028 (seed CuPy). W paczce mechanicznej przejrzyj dokładnie kilka losowych plików.
+3. Zakres. Czy wykonano tylko kroki tej sesji, zgodnie z decyzjami z §3 planu, a odstępstwa są w jego §7?
+   Czy w zmianach mechanicznych nie ukryła się zmiana logiki? Czy zmiany nie wychodzą poza zadanie i nie zmieniają
+   publicznego API bez wpisu w STATUS.md?
+4. Opisy commitów. Czy poprawnie wyjaśniają zmianę i jej powód? Czy plik planu jest odhaczony w tych samych commitach?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem (wzór, wynik PyTorcha albo
+uruchomiony przykład) i proponowaną poprawką. Jeśli nie ma uwag — napisz to wprost.
+```
 
 #### F1.9 — sprzątanie według decyzji
 
@@ -1122,7 +1368,32 @@ w state_dict / load_state_dict. Testy float16 na CuPy — z markerem gpu.
 Między commitami przeczytaj własne testy jak recenzent: czy porównują z wyrocznią, a nie z wynikiem kodu.
 ```
 
-> ↳ **Przegląd C (zalecany)** — Claude Code · high: szablon §5.4, `{ID}` = F1.10, zakres = commity zadania F1.10. Uwagi poważne → poprawka w nowym czacie autora lub wpis K.
+##### F1.10-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F1.10 (amp: testy i naprawa) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md, opis F1.10 w docs/PLAN.md (§4) i prompt F1.10 (§6).
+Zakres: commity z `git log --oneline --grep="^F1.10:"` (diff i opis każdego).
+
+Sprawdź:
+1. Testy. Czy porównują z niezależną wyrocznią, a nie z wynikiem testowanego kodu, i czy tolerancje są uzasadnione?
+   Czy sekwencja skali dynamicznego scalera pochodzi z torch.amp.GradScaler albo z reguły w dokumentacji?
+   Czy pokryto inf/nan, stan w state_dict / load_state_dict i domyślnie wyłączone AMP (D-013)?
+2. Naprawy. Czy usuwają przyczynę, a nie maskują objaw (try/except, przypadki pod test, poluzowane tolerancje)?
+   Sprawdź zwłaszcza: odskalowanie gradientów przed clippingiem i krokiem optymalizatora (dokładnie raz),
+   pominięcie kroku przy inf/nan, backoff i growth co growth_interval dobrych kroków, master w float32
+   i gradient trafiający do master, brak wpływu na wyniki float64 przy wyłączonym AMP.
+3. Zakres. Czy zmiany nie wychodzą poza zadanie i nie zmieniają publicznego API bez wpisu w STATUS.md?
+   Nowe problemy spoza zakresu powinny trafić do STATUS.md jako K.
+4. Opisy commitów. Czy dla każdego K poprawnie wyjaśniają, na czym polegał błąd i czy matematyka skalowania jest
+   poprawna?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem (wzór, wynik PyTorcha albo
+uruchomiony przykład) i proponowaną poprawką. Jeśli nie ma uwag — napisz to wprost.
+```
 
 #### F1.11 — punkt kontrolny F1 (R)
 
@@ -1137,7 +1408,7 @@ Dodatkowo:
   `pytest -m gpu` zielony. Jeśli któreś kryterium nie jest spełnione — zaproponuj zadania domykające F1
   (z wpisami w §6), zamiast ogłaszać M0;
 - rozpisz F2 (tabela w §4 jest wstępna) i dopisz do §6 sekcję „Faza F2” z gotowymi promptami dla KAŻDEGO
-  zadania F2 w kolejności wykonania: T i N jako osobne wpisy, linie przeglądów C, na końcu punkt kontrolny F2.9;
+  zadania F2 w kolejności wykonania: T i N jako osobne wpisy, gotowe prompty przeglądów `<ID>-C`, na końcu punkt kontrolny F2.9;
 - uszczegółów szkic F3 na tyle, by F2.9 mógł go rozpisać;
 - rozstrzygnij Z-005: czy po F1.8 i F1.9 zrobić zadanie mechaniczne S na pozostałe problemy ruff
   (B904, B905, F401 poza __init__) — na podstawie `ruff check lunarlearn --statistics`.
@@ -1165,3 +1436,4 @@ nie ma — F1.11 nie został wykonany albo nie dokończył zadania.
 | 2026-12-10 | Punkt kontrolny F0 (F0.4): F1.1 rozszerzone o K-034 i K-047–K-052 (sonda importów), regułę importów w całym pakiecie, leniwe zależności opcjonalne i przyspieszenie `test_imports` (D-023, D-024); F1.2 rozszerzone o K-054 (D-022), import bez CuPy i testowy config float64; nowe zadanie F1.3a (K-003 + smoke test helperów) przed F1.3; K-003 zdjęte z F1.3N; K-055 do F1.8; K-036 i K-053 do F1.9; K-046 do szkicu F3; reguła zakresu zadania N (Z-004) w §0, §5.2 i AGENTS.md §5; reguły ruff i zależności opcjonalnych w AGENTS.md §6; `--basetemp` w AGENTS.md §4; szablon R zbiera czas `pytest` i statystyki ruff. | Wnioski z pilotażu T→N, otwarte Z-002–Z-004, sonda importów pokazała kolejne warstwy blokad za K-001/K-002. |
 | 2026-12-11 | F8: nowe zadanie [PLAN] „własne kernele CUDA dla wybranych operacji” (D-026), po F1.8 i benchmarku z F4. K-064 (`log_sigmoid`) dopisane do promptu F1.7. | Decyzja właściciela; błąd znaleziony przy sprawdzaniu op-ów pod kernele. |
 | 2026-12-11 | Po przeglądzie F1.2: do F1.3a dopisany test `checkpoint` bez obejścia K-003 (Z-007); K-068 do F1.3 i F1.3N, K-066 i K-067 (seed CuPy, D-028) oraz rozszerzenie strażnika K-004 do F1.8 (Z-008). | Decyzja właściciela. |
+| 2026-12-11 | Linie „↳ Przegląd C” w §6 zastąpione gotowymi promptami `<ID>-C` pod konkretne zadanie; punkty kontrolne R dopisują takie prompty dla kolejnych faz. | Polecenie właściciela: prompt do wklejenia zamiast odesłania do szablonu. |
