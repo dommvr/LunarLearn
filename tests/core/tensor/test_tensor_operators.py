@@ -1,0 +1,159 @@
+from operator import eq, ge, gt, le, lt, ne, pow, sub, truediv
+
+import numpy as np
+import pytest
+import torch
+
+from tests.helpers import assert_close_torch, to_torch
+
+
+@pytest.mark.parametrize("op", [sub, truediv, pow])
+def test_tensor_binary_operators(lunar, op):
+    a, b = [0.1, 0.3], [0.7, 1.1]
+    left = lunar.Tensor(a, requires_grad=True)
+    right = lunar.Tensor(b, requires_grad=True)
+    ref_left = to_torch(a, requires_grad=True)
+    ref_right = to_torch(b, requires_grad=True)
+    actual, expected = op(left, right), op(ref_left, ref_right)
+    assert_close_torch(actual, expected)
+
+    upstream = np.array([0.3, -0.7])
+    actual.backward(upstream.copy())
+    expected.backward(to_torch(upstream))
+    assert_close_torch(left.grad, ref_left.grad)
+    assert_close_torch(right.grad, ref_right.grad)
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [lambda x: 0.7 + x, lambda x: 0.7 - x, lambda x: 0.7 * x, lambda x: 0.7 / x, lambda x: 0.7 ** x],
+    ids=["radd", "rsub", "rmul", "rdiv", "rpow"],
+)
+def test_tensor_reflected_scalar_operators(lunar, expression):
+    values = [0.1, 0.3]
+    x = lunar.Tensor(values, requires_grad=True)
+    ref = to_torch(values, requires_grad=True)
+    actual, expected = expression(x), expression(ref)
+    assert_close_torch(actual, expected)
+
+    actual.sum().backward()
+    expected.sum().backward()
+    assert_close_torch(x.grad, ref.grad)
+
+
+@pytest.mark.parametrize("op", [eq, ne, lt, le, gt, ge])
+@pytest.mark.xfail(strict=True, reason="K-069")
+def test_comparison_returns_bool_mask_without_grad(lunar, op):
+    a, b = [0.1, -0.3, 0.7], [0.1, 0.7, -0.3]
+    actual = op(lunar.Tensor(a, requires_grad=True), lunar.Tensor(b, requires_grad=True))
+    expected = op(to_torch(a, requires_grad=True), to_torch(b, requires_grad=True))
+
+    assert actual.requires_grad is expected.requires_grad
+    assert_close_torch(actual, expected)
+    assert actual.dtype == expected.numpy().dtype
+
+
+@pytest.mark.parametrize("threshold", [0.0, 1.1], ids=["mixed-mask", "empty-selection"])
+@pytest.mark.xfail(strict=True, reason="K-069", raises=IndexError)
+def test_comparison_mask_indexes_tensor_with_backward(lunar, threshold):
+    values = [0.1, -0.3, 0.7]
+    x = lunar.Tensor(values, requires_grad=True)
+    ref = to_torch(values, requires_grad=True)
+    actual, expected = x[x > threshold], ref[ref > threshold]
+
+    assert_close_torch(actual, expected)
+    actual.sum().backward()
+    expected.sum().backward()
+    assert_close_torch(x.grad, ref.grad)
+
+
+@pytest.mark.xfail(strict=True, reason="K-069", raises=TypeError)
+def test_where_backpropagates_through_both_mask_branches(lunar):
+    from lunarlearn.core.tensor.ops import where
+
+    a, b = [0.1, -0.3, 0.7], [1.1, 0.3, -0.7]
+    x, y = lunar.Tensor(a, requires_grad=True), lunar.Tensor(b, requires_grad=True)
+    ref_x, ref_y = to_torch(a, requires_grad=True), to_torch(b, requires_grad=True)
+    actual = where(x > 0.0, x, y)
+    expected = torch.where(ref_x > 0.0, ref_x, ref_y)
+    upstream = np.array([0.3, 0.7, -1.1])
+
+    assert_close_torch(actual, expected)
+    actual.backward(upstream.copy())
+    expected.backward(to_torch(upstream))
+    assert_close_torch(x.grad, ref_x.grad)
+    assert_close_torch(y.grad, ref_y.grad)
+
+
+@pytest.mark.xfail(strict=True, reason="K-074", raises=TypeError)
+def test_invert_negates_bool_mask(lunar):
+    values = [0.1, -0.3, 0.7]
+    actual = ~(lunar.Tensor(values, requires_grad=True) > 0.0)
+    expected = ~(to_torch(values, requires_grad=True) > 0.0)
+
+    assert actual.dtype == expected.numpy().dtype
+    assert actual.requires_grad is expected.requires_grad
+    assert_close_torch(actual, expected)
+
+
+@pytest.mark.parametrize(
+    "mask_first",
+    [
+        pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-010"), id="mask-times-x"),
+        pytest.param(False, marks=pytest.mark.xfail(strict=True, reason="K-069"), id="x-times-mask"),
+    ],
+)
+def test_mask_multiplication_preserves_float_type_and_grad(lunar, mask_first):
+    values = np.array([0.1, -0.3, 0.7], dtype=np.float32)
+    x = lunar.Tensor(values, dtype=values.dtype, requires_grad=True)
+    ref = to_torch(values, requires_grad=True)
+    mask = x > 0.0
+    ref_mask = ref > 0.0
+    actual = mask * x if mask_first else x * mask
+    expected = ref_mask * ref if mask_first else ref * ref_mask
+    upstream = np.array([0.3, 0.7, -1.1], dtype=values.dtype)
+
+    assert actual.dtype == expected.detach().numpy().dtype
+    assert_close_torch(actual, expected)
+    actual.backward(upstream.copy())
+    expected.backward(to_torch(upstream))
+    assert x.grad.dtype == ref.grad.numpy().dtype
+    assert_close_torch(x.grad, ref.grad)
+
+
+@pytest.mark.xfail(strict=True, reason="K-010")
+def test_subtracting_mask_from_one_uses_promoted_integer_type(lunar):
+    values = [0.1, -0.3, 0.7]
+    actual = 1 - (lunar.Tensor(values) > 0.0)
+    ref_mask = to_torch(values) > 0.0
+    # PyTorch forbids direct bool subtraction. Apply its type promotion before subtracting.
+    expected = 1 - ref_mask.to(torch.result_type(1, ref_mask))
+
+    assert actual.dtype == expected.numpy().dtype
+    assert_close_torch(actual, expected)
+
+
+@pytest.mark.parametrize("name", ["sum", "all", "any"])
+@pytest.mark.xfail(strict=True, reason="K-069")
+def test_mask_reduction_matches_torch_type_and_values(lunar, name):
+    values = [0.1, -0.3, 0.7]
+    mask = lunar.Tensor(values, requires_grad=True) > 0.0
+    ref_mask = to_torch(values, requires_grad=True) > 0.0
+    actual, expected = getattr(mask, name)(), getattr(ref_mask, name)()
+
+    assert actual.dtype == expected.numpy().dtype
+    assert actual.requires_grad is expected.requires_grad
+    assert_close_torch(actual, expected)
+
+
+@pytest.mark.xfail(strict=True, reason="K-010")
+def test_binary_operator_preserves_promoted_dtype(lunar):
+    integers = np.array([1, 3], dtype=np.int32)
+    fractions = np.array([0.1, 0.3], dtype=np.float32)
+    actual = lunar.Tensor(integers, dtype=integers.dtype) + lunar.Tensor(
+        fractions, dtype=fractions.dtype
+    )
+    expected = to_torch(integers) + to_torch(fractions)
+
+    assert actual.dtype == expected.numpy().dtype
+    assert_close_torch(actual, expected)

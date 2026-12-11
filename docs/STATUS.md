@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-11 — poprawki po przeglądzie F1.3a (K-070, D-030) i typ masek (D-031).
+Ostatnia aktualizacja: 2026-12-11 — testy semantyki autogradu F1.3.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-11 — poprawki po przeglądzie F1.3a (K-070, D-0
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.3 — testy semantyki autogradu (`docs/PLAN.md` §6). |
-| Testy | `pytest`: 190 passed, 0 failed, 1 xfailed (K-004), 63 deselected (41,15 s). `pytest -m gpu`: 3 passed. |
+| Następne zadanie | F1.3N — naprawa autogradu (`docs/PLAN.md` §6). Propozycja pilna: Z-010. |
+| Testy | `pytest`: 241 passed, 0 failed, 43 xfailed, 63 deselected (46,32 s). Ostatnie `pytest -m gpu` (przegląd F1.3a): 3 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
 ### Środowisko F0.1
@@ -181,6 +181,24 @@ Ostatnia aktualizacja: 2026-12-11 — poprawki po przeglądzie F1.3a (K-070, D-0
 - Uzupełniono K-008 i K-069. Nowe otwarte problemy: K-071 (kolejność `_prev`), K-072 (gradient `exp`, `log`,
   `sqrt`, `tanh`) i K-073 (gradient `sum` i `mean` tylko do odczytu). Pytanie Q-7 o typ masek.
 
+### Weryfikacja F1.3
+
+| Grupa | Passed | Xfailed | Problemy potwierdzone testami |
+|---|---:|---:|---|
+| Tensor i backward | 32 | 18 | K-004, K-008, K-009, K-068, K-071, K-073, K-075–K-079, K-081 |
+| Operatory i maski | 8 | 17 | K-010, K-069, K-074 |
+| Parameter | 7 | 3 | K-080, K-081, K-083 |
+| Narzędzia tensora | 18 | 4 | K-009, K-068, K-082 |
+
+- Bez markerów odtworzono 42 porażki. K-071 dał sześć różnych wyników bitowych w 32 próbach z ośmiu procesów.
+  Test F1.3a używa `set(actual._prev)` przy sprawdzaniu rodziców, żeby akceptować także uporządkowaną kolekcję.
+- Testy forward i backward porównują wyniki z PyTorchem. `check_grad` w float64 sprawdza broadcasting i
+  rekalkulację `checkpoint` dla argumentu będącego wynikiem innej operacji. `Parameter` zweryfikowano na CPU
+  bez AMP i z compute float16. K-015 (`skip_grad`) pozostaje w backlogu.
+- Test `1 - mask` przyjmuje wynik liczbowy w int64 zgodnie z odczytaniem D-030 i D-031. PyTorch odrzuca
+  bezpośrednie odejmowanie maski bool, więc wyrocznia rzutuje ją na `torch.result_type(1, mask)`.
+- `ruff check tests` przechodzi. `ruff check lunarlearn tests` nadal zgłasza 167 istniejących problemów.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -215,7 +233,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Obszar | Ścieżka | Status | Cel | Teraz | Uwagi / problemy |
 |---|---|---|---|---|---|
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Start i podstawowe API sprawdzone na CPU/GPU. Otwarte K-004, K-027, K-062, K-063, K-066, K-067. `context.py` naprawić i eksportować (D-014). |
-| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L1 | Na CPU sprawdzono klucze według tożsamości, prosty graf i rekalkulację `checkpoint` z gradientami porównanymi z PyTorchem. Szersze testy tensora i `Parameter` w F1.3. Otwarte K-008, K-009, K-010, K-015, K-055, K-059, K-068, K-069, K-071. |
+| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L1 | Na CPU potwierdzono m.in. broadcasting, rekalkulację `checkpoint` w float64 i gradient pojedynczej kopii compute przy wyłączonym i włączonym AMP. F1.3N ma doprowadzić semantykę autogradu do L2. Usterki z testów są w tabeli „Weryfikacja F1.3”. Otwarte także K-015, K-055 i K-059. |
 | Operacje (110 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L0 | Sprawdzono proste przypadki `+`, `*`, negacji, `matmul`, `dot`, `solve`, `concatenate` i wartości `==`. Otwarte K-008, K-011, K-013, K-064, K-069, K-072, K-073. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L0 | K-020 |
 | Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |
@@ -387,8 +405,8 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-006 | naprawione (F1.2) | `core/backend/backend.py` | Backend czyta klucz `autograd` używany w YAML i CLI. |
 | K-007 | naprawione (F1.2) | `lunar_config.yaml`, `core/backend/backend.py` | Domyślne `mixed_precision` to `false` w dostarczonym YAML i przy braku klucza (D-013). |
 | K-008 | otwarte | `core/tensor/ops.py:596-612` (`elementwise_op`), prawdopodobnie też inne op-y | Aliasowanie gradientów: `a.grad = grad_a`, gdzie `grad_a` może być **tą samą tablicą** co `out.grad` (np. `add`, gdy kształty równe — `unbroadcast` zwraca wejście). Późniejsze `a.grad += …` modyfikuje w miejscu gradient innego tensora. Potwierdzone w przeglądzie F1.3a: dla upstream `g` gradient `x + x + x` wynosi `4g` zamiast `3g`, a w `(a + b) + a` gradient `b` wynosi `2g` zamiast `g`. `x + x` daje dobry gradient `x`, ale podwaja zachowany gradient wyniku (`retain_grad`) i tablicę podaną do `backward`. Zadanie: F1.3 / F1.3N. |
-| K-009 | otwarte | `core/tensor/tensor.py:496` | `build_topo` rekurencyjne → `RecursionError` dla głębokich grafów (RNN na długich sekwencjach, głębokie sieci). |
-| K-010 | podejrzenie | `core/tensor/ops.py:575` | `elementwise_op` liczy w typie promowanym, ale tworzy wynik z `dtype=a.dtype` → promocja typu tracona (np. int + float → int). Zweryfikować testem. |
+| K-009 | otwarte | `core/tensor/tensor.py:484-495`, `core/tensor/utils.py:96-103` | Rekurencyjne przejście grafu kończy się `RecursionError` w `backward` i `debug_topo` dla 5000 operacji. Potwierdzone w F1.3. |
+| K-010 | otwarte | `core/tensor/ops.py:583-587`, `core/tensor/tensor.py:136`, `core/tensor/utils.py:22` | `elementwise_op` liczy w typie promowanym i rzutuje wynik na `a.dtype`. `int32 + float32` daje `int32` i traci ułamki. `1 - mask` zwraca float64, bo `ensure_tensor` zamienia skalar `1` na domyślny typ zmiennoprzecinkowy przed promocją. Docelowy typ tej operacji w teście D-031 to int64. Potwierdzone w F1.3. |
 | K-011 | otwarte | `core/tensor/ops.py:1990`, `:2513`, `:3720` | Niezdefiniowane nazwy (ruff F821): `out` (×2), `b` w `_dice_impl`. |
 | K-012 | naprawione (F1.2) | `core/tensor/utils.py:156` | `checkpoint` używa `backend.enabled_grad()` przy rekalkulacji. Część `:204` wydzielono w F0.4 jako K-055. |
 | K-013 | otwarte | różne | Brakujące op-y wołane jako `ops.*`: `expand_dims` (`nn/transformer/attention/causal_scaled_dot_product_attention.py:30`), `elu` (`nn/transformer/attention/linear_attention.py:15`), `stop_gradient` (`nn/regularizers/sharpness_aware.py:50`), `grad` (`nn/regularizers/jacobian.py:62`, → K-014); `im2col_grouped`, `im2col_transpose`, `col2im_transpose`, `im2col_transpose_grouped`, `col2im_transpose_grouped` — używane tylko w plikach do usunięcia (D-006). |
@@ -453,6 +471,15 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-072 | otwarte | `core/tensor/ops.py:219,241,261,281,3373` | `unary_op` bierze `grad_fn(...)[0]`, ale `exp`, `log`, `sqrt` i `tanh` zwracają tablicę zamiast krotki, więc `[0]` wybiera pierwszy element (wiersz) gradientu. `log` dla `[0.1, 0.2, 1.3]` daje skalar `10.0`, a PyTorch `[10, 5, 0.769]`. Zadanie: F1.4 / F1.4N (`tanh` także, jeśli trafi do innej grupy). |
 | K-073 | otwarte | `core/tensor/ops.py:1096,1199` | Backward `sum` i `mean` zapisuje w `a.grad` wynik `broadcast_to`, czyli widok tylko do odczytu. Następne `a.grad +=` rzuca `ValueError: output array is read-only`, np. dla `x.sum() + x.sum()`. Zadanie: F1.3 / F1.3N. |
 | K-074 | otwarte | `core/tensor/ops.py:1052,1065` | `~x` rzuca `TypeError: logical_not() missing 1 required positional argument: 'b'`, bo `logical_not` wymaga zbędnego `b`, a `Tensor.__invert__` podaje jeden argument. Wywołanie z `b` też zawodzi, bo `_logical_not_impl` przyjmuje jeden. Bez poprawki nie da się zanegować maski. Zadanie: F1.3 / F1.3N. |
+| K-075 | otwarte | `core/tensor/tensor.py:470-481` | `backward(grad)` nie sprawdza kształtu argumentu. Dla wyniku `x * x` o kształcie `(2,)` przyjmuje gradient `(1,)` i rozgłasza go przez mnożenie, a PyTorch odrzuca taki argument. |
+| K-076 | otwarte | `core/tensor/tensor.py:481` | `backward` na liściu nadpisuje dotychczasowe `self.grad`. Dwa wywołania z gradientami 0,3 i 0,7 dają 0,7, a PyTorch akumuluje 1,0. |
+| K-077 | otwarte | `core/tensor/tensor.py:289-291` | `clone()` zwraca nowy liść i gubi połączenie z grafem. Po `(x * 0.7).clone().sum().backward()` oryginalny `x` ma `grad=None`, a PyTorch zwraca 0,7 na element. `checkpoint` zakłada odłączone repliki, a `Parameter.to_compute()` używa `clone` bez AMP. |
+| K-078 | otwarte | `core/tensor/ops.py:607-629` | Hook gradientu działa po każdej kontrybucji na już zapisanym `a.grad`. Dla `x * x` hook skalujący uruchamia się dwukrotnie i ponownie skaluje pierwszy wkład. PyTorch wywołuje hook raz na sumie obu wkładów danego przebiegu `backward`. |
+| K-079 | otwarte | `core/tensor/ops.py:209-234` | `unary_op` podstawia tensor zwrócony przez hook aktywacji i nadpisuje na nim `_backward` oraz `_prev`. Hook `out * 0.7` na negacji zmienia forward, lecz pochodna wynosi −1 zamiast −0,7, bo graf mnożenia został zastąpiony. |
+| K-080 | otwarte | `core/tensor/parameter.py:133-153` | `_sync_grad` zastępuje gradient mastera gradientem bieżącej kopii compute. Dwa wywołania `to_compute()` i `backward()` z wkładami 0,3 i 0,7 zostawiają 0,7 zamiast 1,0. |
+| K-081 | otwarte | `core/tensor/tensor.py:56-61`, `core/tensor/parameter.py:67-75` | `load_state_dict` ignoruje jawne `grad=None` lub `master_grad=None` w zapisanym stanie. Wczytanie stanu bez gradientu do obiektu z istniejącym gradientem zostawia stary gradient. |
+| K-082 | otwarte | `core/tensor/utils.py:13-23` | `ensure_tensor(values, dtype="int64")` najpierw rzutuje dane na domyślny float64. Wartość `2**53 + 1` zaokrągla się do `2**53` przed końcową konwersją na int64. |
+| K-083 | otwarte | `core/tensor/parameter.py:109-120,143-149` | `_copy_hooks()` współdzieli listy hooków master i compute. Rejestracja jednego hooka aktywacji na parametrze po `to_compute()` dopisuje go do tej listy dwa razy. Każde `to_compute()` dokłada też następny `_sync_grad` do współdzielonej listy hooków gradientu. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -491,3 +518,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-007 | 2026-12-11 | przegląd F1.2, Claude Code | W F1.3a po naprawie K-003 usunąć `monkeypatch` z `Tensor.__hash__` w `test_checkpoint_reenables_grad_for_recomputation` (`tests/core/backend/test_backend.py`) i zastąpić funkcję tożsamościową nieliniową (np. `v * v * v`), porównując gradient z PyTorchem. Obecny test nie sprawdza odbudowy grafu. Ręczna próba dała poprawny gradient. | przyjęta → pkt 3 promptu F1.3a i tabela F1 w PLAN.md |
 | Z-008 | 2026-12-11 | przegląd F1.2, Claude Code | Wpisać K-066 i K-067 do tabeli i promptu F1.8, a K-068 do F1.3 i F1.3N. Strażnika K-004 rozszerzyć w F1.8 o `SEED` i `SAFE_FACTOR`. | przyjęta → K-068 w promptach F1.3 i F1.3N, K-066, K-067 i strażnik K-004 w pkt 6, 9, 10 promptu F1.8-P; tabela F1 |
 | Z-009 | 2026-12-11 | F1.3a, Codex | Uwzględnić K-069 i K-070 w F1.3 i F1.3N. Ustalić kontrakt typu maski porównania i sprawdzić zachowanie precyzji float64 w `elementwise_op` przy wyłączonym AMP. | przyjęta ze zmianą → K-070 naprawione w przeglądzie F1.3a, przed F1.3 (D-030); K-069 w promptach F1.3 i F1.3N, typ maski: D-031 |
+| Z-010 | 2026-12-11 | F1.3, Codex | W F1.3N zaplanować osobne kroki dla przejścia grafu z akumulacją i dla hooków, weryfikując `checkpoint` oraz `Parameter.to_compute()` po zmianie `clone` (K-077), ponieważ dziś oba korzystają z odłączonej kopii. | **pilna** |

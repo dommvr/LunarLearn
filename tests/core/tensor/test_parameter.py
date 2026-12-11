@@ -1,0 +1,118 @@
+import numpy as np
+import pytest
+import torch
+
+from tests.helpers import assert_close_torch, to_torch
+
+
+@pytest.mark.parametrize("requires_grad", [False, True])
+@pytest.mark.parametrize("mixed_precision", [False, True], ids=["full-precision", "amp"])
+def test_parameter_master_and_compute(lunar, mixed_precision, requires_grad):
+    from lunarlearn.core.backend import backend
+
+    backend.set_mixed_precision(mixed_precision)
+    values = np.array([0.1, -0.3])
+    parameter = lunar.Parameter(values, requires_grad=requires_grad)
+    reference = torch.nn.Parameter(to_torch(values), requires_grad=requires_grad)
+    compute = parameter.to_compute()
+    ref_compute = reference.to(torch.float16) if mixed_precision else reference
+
+    assert parameter.requires_grad is reference.requires_grad
+    assert parameter.master.requires_grad is reference.requires_grad
+    assert compute.requires_grad is ref_compute.requires_grad
+    assert compute is parameter.compute
+    assert parameter.master.dtype == reference.detach().numpy().dtype
+    assert compute.dtype == ref_compute.detach().numpy().dtype
+    assert_close_torch(parameter.data, reference)
+    assert_close_torch(compute, ref_compute)
+
+    parameter.data[0] = 0.7
+    with torch.no_grad():
+        reference[0] = 0.7
+    ref_compute = reference.to(torch.float16) if mixed_precision else reference
+    assert_close_torch(parameter.to_compute(), ref_compute)
+
+
+@pytest.mark.parametrize("mixed_precision", [False, True], ids=["full-precision", "amp"])
+def test_parameter_compute_backward_populates_master_grad(lunar, mixed_precision):
+    from lunarlearn.core.backend import backend
+
+    backend.set_mixed_precision(mixed_precision)
+    values = np.array([0.1, -0.3])
+    parameter = lunar.Parameter(values)
+    reference = torch.nn.Parameter(to_torch(values))
+    compute = parameter.to_compute()
+    ref_compute = reference.to(torch.float16) if mixed_precision else reference
+    coefficients = np.array([0.7, -1.1], dtype=compute.dtype)
+    upstream = np.array([0.3, 0.9], dtype=compute.dtype)
+    actual = compute * lunar.Tensor(coefficients, dtype=coefficients.dtype)
+    expected = ref_compute * to_torch(coefficients)
+
+    assert_close_torch(actual, expected)
+    actual.backward(upstream.copy())
+    expected.backward(to_torch(upstream))
+    assert parameter.grad is parameter.master.grad
+    assert parameter.master.grad.dtype == reference.grad.numpy().dtype
+    assert_close_torch(parameter.master.grad, reference.grad)
+
+    parameter.zero_grad()
+    assert parameter.grad is None
+
+
+@pytest.mark.xfail(strict=True, reason="K-080")
+def test_parameter_master_accumulates_gradients_from_fresh_compute_copies(lunar):
+    values = np.array([0.1, -0.3])
+    parameter = lunar.Parameter(values)
+    reference = torch.nn.Parameter(to_torch(values))
+
+    for weight in (0.3, 0.7):
+        (parameter.to_compute() * weight).sum().backward()
+        (reference * weight).sum().backward()
+
+    assert_close_torch(parameter.grad, reference.grad)
+
+
+@pytest.mark.xfail(strict=True, reason="K-083")
+def test_parameter_activation_hook_runs_once_on_compute_copy(lunar):
+    parameter = lunar.Parameter(np.array([0.1, -0.3]))
+    compute = parameter.to_compute()
+    seen = []
+
+    def record(output):
+        seen.append(output.data.copy())
+
+    parameter.register_activation_hook(record)
+    compute * 0.7
+
+    assert len(seen) == 1
+    assert_close_torch(seen[0], to_torch([0.1, -0.3]) * 0.7)
+
+
+@pytest.mark.parametrize(
+    "with_grad", [True, pytest.param(False, marks=pytest.mark.xfail(strict=True, reason="K-081"))]
+)
+def test_parameter_state_roundtrip_over_existing_parameter(lunar, with_grad):
+    values = np.array([0.1, -0.3])
+    source = lunar.Parameter(values, requires_grad=with_grad)
+    target = lunar.Parameter(np.array([1.1, 1.3]), requires_grad=with_grad)
+    source.weight_decay = 0.1
+    source.lr_scale = 0.7
+    source.frozen = True
+    reference = torch.nn.Parameter(to_torch(values), requires_grad=with_grad)
+    target.master.grad = np.array([1.1, 1.1])
+    if with_grad:
+        (source.to_compute() * 0.3).sum().backward()
+        (reference * 0.3).sum().backward()
+
+    target.load_state_dict(source.state_dict())
+
+    assert_close_torch(target.data, reference)
+    assert_close_torch(target.to_compute(), reference)
+    assert target.requires_grad is with_grad
+    assert target.weight_decay == 0.1
+    assert target.lr_scale == 0.7
+    assert target.frozen is True
+    if with_grad:
+        assert_close_torch(target.grad, reference.grad)
+    else:
+        assert target.grad is None
