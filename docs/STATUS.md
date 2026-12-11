@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-11 — zakończono F1.1-E, sesja 3 (kroki 13–17).
+Ostatnia aktualizacja: 2026-12-11 — poprawki po przeglądzie F1.1 (strażnik importów, odwołania w STATUS).
 
 ---
 
@@ -222,7 +222,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-022 | 2026-12-10 | **Efekty uboczne backendu (K-054).** Import biblioteki niczego nie drukuje (informacje o urządzeniu tylko na żądanie, np. `device_name()`; ostrzeżenia przez `warnings` tylko przy realnym problemie). `use_cpu()` / `use_gpu()` nie zmieniają ponownie seeda (spójnie z D-014). Seed z configu jest ustawiany raz, przy imporcie backendu; później tylko przez `set_seed()`. Zadanie: F1.2. |
 | D-023 | 2026-12-10 | **Wyjątek od AGENTS.md §5 w F1.1.** Wykonawca planu F1.1 (typ N) może w `tests/test_imports.py` (1) przepinać wyłącznie tabele markerów (`_K00x_PACKAGES`, `_KNOWN_ERRORS`) na bieżącą blokadę importu z numerem K ze STATUS.md, bez zmiany asercji; (2) przyspieszyć test wg planu: domyślnie jeden podproces importujący wszystkie podpakiety i raportujący każdy z osobna, wariant „każdy pakiet w osobnym procesie” z markerem `slow`. Powód: markery są przypięte do dokładnego komunikatu błędu, a pełny import ~60 podpakietów w osobnych procesach przekroczy budżet 2 min. |
 | D-024 | 2026-12-10 | **Python ≥ 3.10 zostaje** (`requires-python` bez zmian). K-034 naprawiane w F1.1 jawną krotką indeksów zamiast rozpakowania `*` w indeksie; zgodność składni sprawdza `ruff` z `target-version = "py310"`. |
-| D-025 | 2026-12-11 | **Strażnik reguł importów** (decyzja właściciela przy akceptacji planu F1.1, D13). Wdrożono w `tests/test_import_rules.py` (`0585dc9`). Test AST sprawdza importowanie nazw z modułów definiujących także wtedy, gdy nazwa jest jednocześnie podmodułem i re-eksportem z pakietu-przodka. W grafie importów na poziomie modułu jedyną wieloelementową silnie spójną składową tworzą `core.tensor.tensor`, `core.tensor.ops`, `core.tensor.utils`, `core.tensor.parameter` (D2). |
+| D-025 | 2026-12-11 | **Strażnik reguł importów** (decyzja właściciela przy akceptacji planu F1.1, D13). Wdrożono w `tests/test_import_rules.py` (`0585dc9`). Test AST sprawdza importowanie nazw z modułów definiujących także wtedy, gdy nazwa jest jednocześnie podmodułem i re-eksportem z pakietu-przodka. W grafie importów wykonywanych przy ładowaniu modułu (także w ciałach klas) jedyną wieloelementową silnie spójną składową tworzą `core.tensor.tensor`, `core.tensor.ops`, `core.tensor.utils`, `core.tensor.parameter` (D2). |
 
 ### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (do weryfikacji w F1.9)
 
@@ -239,7 +239,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | `unscale_grads` | `amp/` (loss scaler) |
 | `check_for_fusion`, `fuse` | sprawdzić w F1.9, czy fuzja softmax+CE / sigmoid+BCE istnieje w `nn/loss` / `ops` (np. `binary_cross_entropy_with_logits`) |
 | `iou` | `train/models/detection/utils.py` (`box_iou`) |
-| **`serialize_value`, `deserialize_value`, `load_from_config`, `object_from_config`** | **brak — przenieść do `utils/serialization.py`** (używane przez `amp/loss_scaler.py:21`, `utils/loggers/history.py:34`) |
+| **`serialize_value`, `deserialize_value`, `load_from_config`, `object_from_config`** | **brak — przenieść do `utils/serialization.py`** (używane przez `amp/loss_scaler.py:21`, `utils/loggers/history.py:33`) |
 
 ### 4.2. Otwarte pytania do właściciela
 
@@ -334,15 +334,15 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-017 | naprawione (`714e6df`) | `nn/inception/__init__.py` | Import nieistniejącego `.inception_branch` blokował pakiet. Krok 10 usunął import i wpis `InceptionBranch` z `__all__`. |
 | K-018 | naprawione (`d8ff62e`) | `train/callbacks/__init__.py:7` | Nieistniejący `GradientChecker` blokował `import *`. `__all__` eksportuje teraz funkcję `gradient_check`. Klasa pozostaje w backlogu. |
 | K-019 | naprawione (`839930a`) | `nn/gans/gan.py:3`, `ml/cluster/gaussian_mixture.py:3` | Zależność od kolejności re-eksportów z `__init__.py`. Krok 8 skierował importy do modułów definiujących. |
-| K-020 | otwarte | `amp/loss_scaler.py:21`, `utils/loggers/history.py:34` | `from lunarlearn.engine import serialize_value` — stara ścieżka. Rozwiązuje D-005 / F1.9. |
+| K-020 | otwarte | `amp/loss_scaler.py:21`, `utils/loggers/history.py:33` | `from lunarlearn.engine import serialize_value` — stara ścieżka. Rozwiązuje D-005 / F1.9. |
 | K-021 | zamrożone | `quantization/quantized_model.py:8`, `quantization/quantization.py:24` | `super.__init__()` zamiast `super().__init__()`; niezdefiniowane `model`; `Tensor._activation_hooks` jako globalny hook. |
 | K-022 | naprawione (`1a0ff40`) | `tokenizer/bpe.py`, `tokenizer/unigram.py`, `tokenizer/utils.py` | Dodano obsługę `re` podczas normalizacji i wczytywania modeli oraz zapis silnika wyrażenia. Poprawiono literówkę w nazwie modułu (D-021). |
 | K-023 | otwarte | `train/metrics/utils.py:327`, `:477` | Niezdefiniowane `ops`, `box_iou`. |
-| K-024 | otwarte | `nn/layers/base_layer.py:134`, `:250` | `get_submodule` zdefiniowane dwa razy — druga definicja nadpisuje pierwszą. |
+| K-024 | otwarte | `nn/layers/base_layer.py:135`, `:251` | `get_submodule` zdefiniowane dwa razy — druga definicja nadpisuje pierwszą. |
 | K-025 | otwarte | 18 plików w `train/models/**` (np. `vision/alexnet.py:104`, `nlp/gpt2.py:35`) | `if pretrained: self.load_state_dict(None)` — wywali się. D-010. |
 | K-026 | otwarte | `train/models/hybrid/train_clip.py:45,55`, `train/scripts/train_dino.py` | Niezdefiniowane nazwy (`optimizer`; `ops`, `DINO`, `VisionTransformer`, `AdamW`, `multi_crop_loader`). Naprawa po przeniesieniu do `examples/` (F7). |
 | K-027 | otwarte | `core/backend/context.py:97,103` | `backend.CUPY_AVAILABLE` (w backendzie jest `_CUPY_AVAILABLE`); moduł nieużywany. Naprawić i eksportować (D-014), F1.8. |
-| K-028 | zweryfikowane (`2732acb`, `0585dc9`) | `train/trainer.py:1-7` | Importy na górze modułu są bezpieczne. `trainer` importuje się w świeżym procesie oraz po każdym z sześciu pakietów z kroku 15. Strażnik AST potwierdza brak cyklu przez `trainer`. |
+| K-028 | zweryfikowane (`2732acb`, `0585dc9`) | `train/trainer.py:1-7` | Importy na górze modułu są bezpieczne. `trainer` importuje się w świeżym procesie oraz po każdym z sześciu pakietów z kroku 15. Strażnik AST potwierdza brak cyklu przez `trainer`. W przeglądzie F1.1 każdy z 389 modułów zaimportowano jako pierwszy i nie wystąpił żaden błąd cyklu. |
 | K-029 | naprawione (F0.1) | repo | Dodano `.gitignore` i `pyproject.toml`. Usunięto z indeksu 127 plików `.pyc` i trzy `.DS_Store`. Testy są osobnym zadaniem (F0.2). |
 | K-030 | częściowo naprawione (`d8ff62e`) | `train/models/detection/__init__.py`, `train/models/vision/__init__.py`, `data/synthetic/train_test_split_interactions.py` | Wyeksportowano FasterRCNN z publicznymi komponentami, GoogLeNet i rodzinę Swin (D-015). Decyzja o eksporcie `train_test_split_interactions.py` wróci w F6. |
 | K-031 | otwarte | `core/backend/backend.py:150-155` vs `:231-243` | `_set_default_dtype` przyjmuje `float16` jako główny dtype z configu, a `set_dtype` go odrzuca — niespójność. |
@@ -364,14 +364,14 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-047 | naprawione (`ef7f9ef`) | `core/tensor/tensor.py` ↔ `core/tensor/ops.py:2` | `ops.py` potrzebuje klasy `Tensor` w czasie importu. W kroku 4 F1.1 przeniesiono importy `ops` i `ensure_tensor` za definicję klasy, która używa ich w metodach. |
 | K-048 | naprawione (`1cf67be`) | `amp/loss_scaler.py:1,4` | Alias `backend` wskazywał pakiet `lunarlearn.core`, który nie definiuje `xp`. W kroku 5 F1.1 skierowano import do `lunarlearn.core.backend.backend`. |
 | K-049 | naprawione (`1cf67be`) | `core/tensor/ops.py:13`, `amp/amp.py:6-7`, `amp/loss_scaler.py:2` | `amp` importuje `Tensor` z `core`. W kroku 5 F1.1 przełożono import AMP w `ops` na czas wykonania operacji. `amp` i `core` przechodzą niezależne pierwsze importy. |
-| K-050 | naprawione (commit kroku 6 F1.1) | `nn/module.py:95,113,135,177`, `nn/layers/base_layer.py:3` | Obie klasy potrzebują drugiej przy sprawdzeniach `isinstance`. `BaseLayer` importuje `Module` z modułu definiującego, a cztery metody `Module` importują `BaseLayer` przy wywołaniu. Próby importu dochodzą do następnej blokady K-051. |
+| K-050 | naprawione (`4a1c899`) | `nn/module.py:95,113,135,177`, `nn/layers/base_layer.py:3` | Obie klasy potrzebują drugiej przy sprawdzeniach `isinstance`. `BaseLayer` importuje `Module` z modułu definiującego, a cztery metody `Module` importują `BaseLayer` przy wywołaniu. Próby importu dochodzą do następnej blokady K-051. |
 | K-051 | naprawione (`4e02385`, `839930a`) | Importy z pakietów-przodków w `lunarlearn/` | Importy z `__init__.py` zależały od kolejności re-eksportów. Krok 7 przeniósł importy `Sequential` i `SubsetDataset` do funkcji. Krok 8 przepiął pozostałe importy do modułów definiujących zgodnie z D6 planu F1.1, w tym niejednoznaczne `make_classification`. Dodatek A planu znajduje 0 naruszeń. |
 | K-052 | naprawione (`8115d2c`) | `utils/loggers/history.py:127`, `data/dataloader/utils.py:3,33` | W kroku 2 F1.1 przeniesiono import `matplotlib.pyplot` do `History.plot()`. Brak CuPy obsługuje `try/except ImportError`; `_is_xp_array` działa też z samym NumPy. |
 | K-053 | otwarte | `tests/tokenizer/test_utlis.py` | Po zmianie nazwy modułu na `tokenizer/utils.py` (D-021) plik testów ma starą nazwę — narusza lustrzaną strukturę `tests/` (AGENTS.md §5 pkt 7). Zadanie: F1.9 (`git mv`, bez zmian treści). |
 | K-054 | otwarte | `core/backend/backend.py:174-205`, `core/backend/config.py:12` | Efekty uboczne importu: backend drukuje `Using CPU (NumPy)` (przez `use_cpu()` w `_auto_select_device`), config drukuje komunikat o braku pliku; `use_cpu()` / `use_gpu()` przy każdym wywołaniu ponownie ustawiają seed globalnego RNG. D-022, zadanie: F1.2. |
 | K-055 | otwarte | `core/tensor/utils.py:204` | `_scatter_add_flat` na ścieżce CuPy woła niezdefiniowane `scatter_add` (ruff F821; prawdopodobnie miało być `cupyx.scatter_add`). Ścieżka osiągalna tylko na GPU. Zadanie: F1.8. |
 | K-056 | naprawione (`3fb866e`) | `nn/layers/conv_nd.py`, `nn/layers/conv_transpose_nd.py` | `DTYPE = xp.DTYPE` blokowało import na CPU. Krok 9 czyta `backend.DTYPE` w miejscu użycia w obu metodach `forward`. |
-| K-057 | naprawione (commit kroku 12 F1.1) | `nn/transformer/multihead_attention.py`, `train/finetuning/adapter.py:1` | Import `LoRAParameter` na poziomie modułu tworzył cykl `nn ↔ train`. Krok 12 importuje klasę z `train.finetuning.lora` w `MultiHeadAttention.forward`. |
+| K-057 | naprawione (`8de285c`) | `nn/transformer/multihead_attention.py`, `train/finetuning/adapter.py:1` | Import `LoRAParameter` na poziomie modułu tworzył cykl `nn ↔ train`. Krok 12 importuje klasę z `train.finetuning.lora` w `MultiHeadAttention.forward`. |
 | K-058 | naprawione (`8115d2c`) | `data/dataloader/datasets.py:346,436` | Import Pillow na poziomie modułu blokował pakiet przy braku biblioteki. W kroku 2 F1.1 przeniesiono go do `ImageDataset.__getitem__` i `CSVImageDataset.__getitem__` z komunikatem instalacji. Decyzja o zależności: Q-5. |
 | K-059 | otwarte | `core/tensor/utils.py:1468,1473`, `data/datasets/datasets.py:1086,1436`, `data/augmentation/utils.py:272` | Interpolacja biliniowa na CPU i wczytywanie plików MAT używają SciPy, a synonimy wymagają NLTK i WordNet. Importy są leniwe. Decyzja o zależnościach: Q-5. Ścieżkę GPU wywołującą `cupy.ndimage.zoom` sprawdzić w F1.6 pod kątem `cupyx.scipy.ndimage`. |
 | K-060 | otwarte | `nn/layers/dense.py:86`, `nn/layers/conv_nd.py:37`, `nn/layers/conv_transpose_nd.py:38` | Domyślne `w_init='auto'` rzuca `ValueError: Unsupported weight initialization 'auto'` przy tworzeniu warstwy. Walidacja w `__init__` sprawdza tylko `ALL_INITIALIZATIONS`, a wartość `auto` rozpoznaje dopiero funkcja w `nn/initializations/initializations.py:116`. Dotyczy `Dense`, `Conv1D`–`Conv3D` i ich wersji `Transpose`. Nie da się też utworzyć `ConvPatchEmbedding`, `ConvLSTMCell` i `ConvLSTM`, które nie przyjmują `w_init`. Z jawnym `w_init='he'` `Dense` i `Conv*` powstają poprawnie. Potwierdzone uruchomieniem (przegląd F1.1, `8de285c`). Zadanie: F2.3 (`Dense`), F3 (konwolucje); wcześniej może przeszkodzić w teście GPU modelu `Dense` w F1.8. |
