@@ -78,7 +78,7 @@ _PACKAGES = (
     "utils.loggers",
 )
 _BLOCKED: dict[str, tuple[str, ...]] = {
-    "K-017": (
+    "K-016": (
         "nn",
         "nn.activations",
         "nn.deepsupervision",
@@ -127,7 +127,7 @@ _BLOCKED: dict[str, tuple[str, ...]] = {
     ),
 }
 _KNOWN_ERRORS: dict[str, str | tuple[str, ...]] = {
-    "K-017": "ModuleNotFoundError: No module named 'lunarlearn.nn.inception.inception_branch'",
+    "K-016": "ModuleNotFoundError: No module named 'cyclic_lr'",
 }
 
 _REPORT_PREFIX = "LUNARLEARN_IMPORT_REPORT="
