@@ -1,6 +1,6 @@
 from lunarlearn.nn.layers import BaseLayer
 from lunarlearn.core import Tensor
-from lunarlearn.nn import Module
+from lunarlearn.nn.module import Module
 
 class ModuleList(BaseLayer):
     def __init__(self, modules=None):

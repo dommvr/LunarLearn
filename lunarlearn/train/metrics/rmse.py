@@ -1,4 +1,4 @@
-from lunarlearn.train.metrics import BaseMetric
+from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.core import Tensor, ops
 
 

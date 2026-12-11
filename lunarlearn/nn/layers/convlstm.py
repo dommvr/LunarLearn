@@ -1,5 +1,6 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.nn.layers import BaseLayer, ConvLSTMCell
+from lunarlearn.nn.layers.base_layer import BaseLayer
+from lunarlearn.nn.layers.convlstm_cell import ConvLSTMCell
 from lunarlearn.core import Tensor, ops
 
 xp = backend.xp

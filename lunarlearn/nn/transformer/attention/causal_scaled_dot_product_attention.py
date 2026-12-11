@@ -1,5 +1,5 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.nn.transformer.attention import ScaledDotProductAttention
+from lunarlearn.nn.transformer.attention.scaled_dot_product_attention import ScaledDotProductAttention
 from lunarlearn.core import Tensor, ops
 from lunarlearn.nn.transformer.utils.positional_encoding import get_alibi_bias
 

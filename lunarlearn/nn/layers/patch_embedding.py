@@ -1,4 +1,6 @@
-from lunarlearn.nn.layers import BaseLayer, Dense, LayerNorm
+from lunarlearn.nn.layers.base_layer import BaseLayer
+from lunarlearn.nn.layers.dense import Dense
+from lunarlearn.nn.layers.layernorm import LayerNorm
 from lunarlearn.core import Tensor
 
 class PatchEmbedding(BaseLayer):

@@ -1,4 +1,4 @@
-from lunarlearn.nn import ModuleList
+from lunarlearn.nn.container import ModuleList
 from lunarlearn.nn.layers import BaseLayer, Dense, LayerNorm
 from lunarlearn.nn.transformer.attention import WindowAttention
 from lunarlearn.nn.transformer.utils.masks import get_shifted_window_mask

@@ -1,6 +1,6 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.train.metrics import BaseMetric
-from lunarlearn.train.metrics import _binary_auprc
+from lunarlearn.train.metrics.basemetric import BaseMetric
+from lunarlearn.train.metrics.utils import _binary_auprc
 
 xp = backend.xp
 

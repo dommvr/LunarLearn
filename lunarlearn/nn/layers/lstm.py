@@ -1,5 +1,5 @@
-from lunarlearn.nn.layers import RecurrentBase
-from lunarlearn.nn.layers import LSTMCell
+from lunarlearn.nn.layers.recurrent_base import RecurrentBase
+from lunarlearn.nn.layers.lstmcell import LSTMCell
 
 class LSTM(RecurrentBase):
     """

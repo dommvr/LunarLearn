@@ -1,5 +1,5 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.data.dataloader import IterableDataset
+from lunarlearn.data.dataloader.datasets import IterableDataset
 from lunarlearn.data.dataloader.utils import _to_tensor_tree, compute_channel_mean_std, to_backend
 from lunarlearn.data.dataloader.collate import _collate
 

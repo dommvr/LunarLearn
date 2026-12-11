@@ -1,6 +1,6 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.train.metrics import BaseMetric
-from lunarlearn.train.metrics import _mean_average_precision
+from lunarlearn.train.metrics.basemetric import BaseMetric
+from lunarlearn.train.metrics.utils import _mean_average_precision
 from lunarlearn.core import Tensor
 from typing import List, Tuple
 

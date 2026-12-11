@@ -1,4 +1,4 @@
-from lunarlearn.nn.layers import BaseLayer
+from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import checkpoint
 

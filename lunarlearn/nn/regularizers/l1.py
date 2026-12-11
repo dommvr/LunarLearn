@@ -1,5 +1,5 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.nn.regularizers import BaseRegularizer
+from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer
 from lunarlearn.core import ops
 
 xp = backend.xp

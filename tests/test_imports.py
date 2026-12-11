@@ -78,7 +78,7 @@ _PACKAGES = (
     "utils.loggers",
 )
 _BLOCKED: dict[str, tuple[str, ...]] = {
-    "K-051": (
+    "K-056": (
         "nn",
         "nn.activations",
         "nn.deepsupervision",
@@ -97,11 +97,6 @@ _BLOCKED: dict[str, tuple[str, ...]] = {
         "nn.transformer",
         "nn.transformer.attention",
         "nn.transformer.utils",
-        "data",
-        "data.augmentation",
-        "data.dataloader",
-        "data.datasets",
-        "data.synthetic",
         "ml",
         "ml.cluster",
         "ml.decomp",
@@ -132,10 +127,7 @@ _BLOCKED: dict[str, tuple[str, ...]] = {
     ),
 }
 _KNOWN_ERRORS: dict[str, str | tuple[str, ...]] = {
-    "K-051": (
-        "ImportError: cannot import name 'Conv2D' from partially initialized module 'lunarlearn.nn.layers'",
-        "ImportError: cannot import name 'IterableDataset' from partially initialized module 'lunarlearn.data.dataloader'",
-    ),
+    "K-056": "AttributeError: module 'numpy' has no attribute 'DTYPE'",
 }
 
 _REPORT_PREFIX = "LUNARLEARN_IMPORT_REPORT="

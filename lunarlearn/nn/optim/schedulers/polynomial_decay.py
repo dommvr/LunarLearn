@@ -1,5 +1,5 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.nn.optim.schedulers import BaseScheduler
+from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 
 xp = backend.xp
 DTYPE = backend.DTYPE

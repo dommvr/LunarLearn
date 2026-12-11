@@ -1,4 +1,6 @@
-from lunarlearn.nn.layers import BaseLayer, Conv2D, LayerNorm
+from lunarlearn.nn.layers.base_layer import BaseLayer
+from lunarlearn.nn.layers.conv_nd import Conv2D
+from lunarlearn.nn.layers.layernorm import LayerNorm
 from lunarlearn.core import Tensor
 
 

@@ -1,5 +1,6 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.train.metrics import BaseMetric, RougeL
+from lunarlearn.train.metrics.basemetric import BaseMetric
+from lunarlearn.train.metrics.rouge_l import RougeL
 from lunarlearn.core import Tensor
 from typing import List
 

@@ -1,5 +1,5 @@
-from lunarlearn.nn.layers import RecurrentBase
-from lunarlearn.nn.layers import GRUCell
+from lunarlearn.nn.layers.recurrent_base import RecurrentBase
+from lunarlearn.nn.layers.grucell import GRUCell
 
 class GRU(RecurrentBase):
     """

@@ -1,6 +1,6 @@
 from lunarlearn.train.models.vision import VIT_B16
 from lunarlearn.train.models.nlp import BERT
-from lunarlearn.train.models.hybrid import CLIPImageEncoder, CLIPTextEncoder, CLIP, CLIPLoss
+from lunarlearn.train.models.hybrid.clip import CLIPImageEncoder, CLIPTextEncoder, CLIP, CLIPLoss
 
 class VIT_B16_Encoder(VIT_B16):
     def __init__(self):

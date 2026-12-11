@@ -1,4 +1,4 @@
-from lunarlearn.nn import ModuleList
+from lunarlearn.nn.container import ModuleList
 from lunarlearn.nn.layers import BaseLayer
 from lunarlearn.core import Tensor, ops
 

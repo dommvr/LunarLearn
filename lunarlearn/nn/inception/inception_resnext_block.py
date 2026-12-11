@@ -1,5 +1,5 @@
-from lunarlearn.nn import ModuleList
-from lunarlearn.nn.inception import Inception
+from lunarlearn.nn.container import ModuleList
+from lunarlearn.nn.inception.inception import Inception
 from lunarlearn.nn.layers import BatchNorm2D, Conv2D
 from lunarlearn.core import Tensor
 

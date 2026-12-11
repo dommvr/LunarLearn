@@ -1,5 +1,7 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.nn.layers import BaseLayer, Conv2D, Conv2DTranspose
+from lunarlearn.nn.layers.base_layer import BaseLayer
+from lunarlearn.nn.layers.conv_nd import Conv2D
+from lunarlearn.nn.layers.conv_transpose_nd import Conv2DTranspose
 from lunarlearn.core import Tensor
 
 DTYPE = backend.DTYPE

@@ -1,5 +1,5 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.nn.layers import BaseLayer
+from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor
 
 xp = backend.xp

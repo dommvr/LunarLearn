@@ -1,5 +1,6 @@
 from lunarlearn.nn.layers import BaseLayer, LayerNorm
-from lunarlearn.nn.transformer import MultiHeadAttention, FeedForward
+from lunarlearn.nn.transformer.multihead_attention import MultiHeadAttention
+from lunarlearn.nn.transformer.feedforward import FeedForward
 from lunarlearn.nn.transformer.attention import ScaledDotProductAttention
 from lunarlearn.core import Tensor
 

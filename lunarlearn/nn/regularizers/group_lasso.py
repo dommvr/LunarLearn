@@ -1,4 +1,4 @@
-from lunarlearn.nn.regularizers import BaseRegularizer
+from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer
 
 class GroupLasso(BaseRegularizer):
     """

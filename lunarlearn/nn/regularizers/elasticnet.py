@@ -1,4 +1,6 @@
-from lunarlearn.nn.regularizers import BaseRegularizer, L1, L2
+from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer
+from lunarlearn.nn.regularizers.l1 import L1
+from lunarlearn.nn.regularizers.l2 import L2
 
 class ElasticNet(BaseRegularizer):
     """

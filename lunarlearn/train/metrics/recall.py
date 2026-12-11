@@ -1,6 +1,6 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.train.metrics import BaseMetric
-from lunarlearn.train.metrics import true_positive, false_negative
+from lunarlearn.train.metrics.basemetric import BaseMetric
+from lunarlearn.train.metrics.utils import true_positive, false_negative
 from lunarlearn.core import Tensor
 
 xp = backend.xp

@@ -96,7 +96,7 @@ class BaseRegularizer(Stateful):
         return Tensor(0.0)
 
     def __add__(self, other):
-        from lunarlearn.nn.regularizers import CompositeRegularizer
+        from lunarlearn.nn.regularizers.composite import CompositeRegularizer
         return CompositeRegularizer([self, other])
 
     def __or__(self, other):

@@ -1,8 +1,10 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import ops
-from lunarlearn.nn.gans import GANLoss, sample_noise, gradient_penalty
+from lunarlearn.nn.gans.ganloss import GANLoss
+from lunarlearn.nn.gans.utils import sample_noise, gradient_penalty
 from lunarlearn.amp import amp
-from lunarlearn.nn import Module, ModuleList
+from lunarlearn.nn.module import Module
+from lunarlearn.nn.container import ModuleList
 from lunarlearn.nn.layers import Dense, BatchNorm, Activation, Conv2DTranspose, Conv2D, Flatten, LeakyReLU, Reshape
 import copy
 

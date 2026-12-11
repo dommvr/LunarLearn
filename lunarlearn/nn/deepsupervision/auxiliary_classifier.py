@@ -1,5 +1,5 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.nn import Sequential
+from lunarlearn.nn.container import Sequential
 
 xp = backend.xp
 DTYPE = backend.DTYPE

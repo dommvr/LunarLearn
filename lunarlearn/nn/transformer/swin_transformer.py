@@ -1,6 +1,6 @@
-from lunarlearn.nn import ModuleList
+from lunarlearn.nn.container import ModuleList
 from lunarlearn.nn.layers import BaseLayer, ConvPatchEmbedding, Dropout, PatchMerging, LayerNorm, GlobalAveragePool2D, Dense
-from lunarlearn.nn.transformer import SwinBlock
+from lunarlearn.nn.transformer.swin_block import SwinBlock
 from lunarlearn.core import Tensor
 
 

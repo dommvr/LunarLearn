@@ -1,6 +1,6 @@
 from lunarlearn.nn.layers import BaseLayer, LayerNorm, PositionalEncoding, PatchEmbedding, Dense, ClassEncoding
-from lunarlearn.nn import ModuleList, SharedBlock
-from lunarlearn.nn.transformer import EncoderBlock
+from lunarlearn.nn.container import ModuleList, SharedBlock
+from lunarlearn.nn.transformer.encoder_block import EncoderBlock
 from lunarlearn.nn.transformer.attention import ScaledDotProductAttention
 
 class VisionTransformer(BaseLayer):

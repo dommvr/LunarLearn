@@ -1,5 +1,5 @@
-from lunarlearn.nn import ModuleList
-from lunarlearn.nn.inception import Inception
+from lunarlearn.nn.container import ModuleList
+from lunarlearn.nn.inception.inception import Inception
 from lunarlearn.nn.layers import Conv2D, MaxPool2D, AveragePool2D, BatchNorm2D
 
 

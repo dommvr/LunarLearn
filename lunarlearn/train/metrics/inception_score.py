@@ -1,5 +1,5 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.train.metrics import BaseMetric
+from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.core import Tensor, ops
 
 xp = backend.xp

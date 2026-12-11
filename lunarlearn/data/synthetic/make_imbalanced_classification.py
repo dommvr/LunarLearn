@@ -1,4 +1,4 @@
-from lunarlearn.data.synthetic import make_classification
+from lunarlearn.data.synthetic.make_classification import make_classification
 
 
 def make_imbalanced_classification(

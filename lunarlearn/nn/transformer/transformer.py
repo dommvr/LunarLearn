@@ -1,7 +1,8 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers import BaseLayer, LayerNorm, Dense, Embedding, PositionalEncoding
-from lunarlearn.nn import ModuleList, SharedBlock
-from lunarlearn.nn.transformer import EncoderBlock, DecoderBlock
+from lunarlearn.nn.container import ModuleList, SharedBlock
+from lunarlearn.nn.transformer.encoder_block import EncoderBlock
+from lunarlearn.nn.transformer.decoder_block import DecoderBlock
 from lunarlearn.nn.transformer.attention import ScaledDotProductAttention
 from lunarlearn.nn.transformer.utils.masks import make_pad_mask, make_causal_mask, merge_masks
 from lunarlearn.core import Tensor, ops

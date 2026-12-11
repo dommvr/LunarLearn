@@ -1,6 +1,6 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.nn.layers import RecurrentBase
-from lunarlearn.nn.layers import RNNCell
+from lunarlearn.nn.layers.recurrent_base import RecurrentBase
+from lunarlearn.nn.layers.rnncell import RNNCell
 
 DTYPE = backend.DTYPE
 C_DTYPE = backend.C_DTYPE

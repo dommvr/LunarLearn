@@ -1,4 +1,4 @@
-from lunarlearn.nn.resblocks import BaseResBlock
+from lunarlearn.nn.resblocks.base_resblock import BaseResBlock
 from lunarlearn.core import Tensor
 from lunarlearn.nn.layers import Conv2D, BatchNorm2D
 

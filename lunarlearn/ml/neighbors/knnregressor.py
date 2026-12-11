@@ -1,6 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import RegressorMixin
-from lunarlearn.ml.neighbors import BaseKNeighbors
+from lunarlearn.ml.neighbors.base_kneightbors import BaseKNeighbors
 from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 

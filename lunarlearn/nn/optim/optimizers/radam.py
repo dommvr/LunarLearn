@@ -1,5 +1,5 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.nn.optim.optimizers import BaseOptimizer
+from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
 xp = backend.xp
 DTYPE = backend.DTYPE

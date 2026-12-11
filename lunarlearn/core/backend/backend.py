@@ -18,7 +18,7 @@ import os
 import time
 import numpy as _np
 from contextlib import contextmanager
-from lunarlearn.core.backend import CONFIG
+from lunarlearn.core.backend.config import CONFIG
 
 
 # ---------------------------

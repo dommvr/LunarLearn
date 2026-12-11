@@ -1,6 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import Estimator, ClusterMixin
-from lunarlearn.ml.cluster import KMeans
+from lunarlearn.ml.cluster.kmeans import KMeans
 from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 import math
