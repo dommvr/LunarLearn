@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-11 — F1.2, backend i konfiguracja.
+Ostatnia aktualizacja: 2026-12-11 — kernele CUDA w planie (D-026), K-064.
 
 ---
 
@@ -178,7 +178,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 |---|---|---|---|---|---|
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Start i podstawowe API sprawdzone na CPU/GPU. Otwarte K-004, K-027, K-062, K-063. `context.py` naprawić i eksportować (D-014). |
 | Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L0 | Sprawdzono tworzenie tensora i rekalkulację w `checkpoint` z izolacją K-003. Otwarte K-003, K-008, K-009, K-010, K-015, K-055, K-059. |
-| Operacje (110 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L0 | K-011, K-013 |
+| Operacje (110 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L0 | K-011, K-013, K-064 |
 | Mixed precision | `amp/` | Rdzeń | L4 | L0 | K-020 |
 | Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |
 | Module, kontenery, Stateful | `nn/*.py`, `core/stateful.py` | Rdzeń | L4 | L0 | |
@@ -241,6 +241,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-023 | 2026-12-10 | **Wyjątek od AGENTS.md §5 w F1.1.** Wykonawca planu F1.1 (typ N) może w `tests/test_imports.py` (1) przepinać wyłącznie tabele markerów (`_K00x_PACKAGES`, `_KNOWN_ERRORS`) na bieżącą blokadę importu z numerem K ze STATUS.md, bez zmiany asercji; (2) przyspieszyć test wg planu: domyślnie jeden podproces importujący wszystkie podpakiety i raportujący każdy z osobna, wariant „każdy pakiet w osobnym procesie” z markerem `slow`. Powód: markery są przypięte do dokładnego komunikatu błędu, a pełny import ~60 podpakietów w osobnych procesach przekroczy budżet 2 min. |
 | D-024 | 2026-12-10 | **Python ≥ 3.10 zostaje** (`requires-python` bez zmian). K-034 naprawiane w F1.1 jawną krotką indeksów zamiast rozpakowania `*` w indeksie; zgodność składni sprawdza `ruff` z `target-version = "py310"`. |
 | D-025 | 2026-12-11 | **Strażnik reguł importów** (decyzja właściciela przy akceptacji planu F1.1, D13). Wdrożono w `tests/test_import_rules.py` (`0585dc9`). Test AST sprawdza importowanie nazw z modułów definiujących także wtedy, gdy nazwa jest jednocześnie podmodułem i re-eksportem z pakietu-przodka. W grafie importów wykonywanych przy ładowaniu modułu (także w ciałach klas) jedyną wieloelementową silnie spójną składową tworzą `core.tensor.tensor`, `core.tensor.ops`, `core.tensor.utils`, `core.tensor.parameter` (D2). |
+| D-026 | 2026-12-11 | **Własne kernele CUDA dla wybranych operacji** — w F8 jako zadanie [PLAN], po F1.8 i benchmarku z F4. Cel: wydajność na GPU i materiał edukacyjny. Operacje wybieramy według pomiarów, a czytelna wersja NumPy/CuPy zostaje. Szczegóły: PLAN.md §4, F8. |
 
 ### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (do weryfikacji w F1.9)
 
@@ -398,6 +399,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-061 | otwarte | `nn/layers/rnn.py:37`, `nn/layers/lstm.py:31`, `nn/layers/gru.py:49` | `RNN`, `LSTM` i `GRU` nie dają się utworzyć: `TypeError: RecurrentBase.__init__() got an unexpected keyword argument 'zero_bias'`. Przekazują `zero_bias`, `bias` (LSTM także `forget_bias`) do `RecurrentBase.__init__` (`recurrent_base.py:44`), które tych argumentów nie przyjmuje ani nie przekazuje do komórki. Same komórki (`RNNCell`, `LSTMCell`, `GRUCell`) powstają poprawnie. Potwierdzone uruchomieniem (przegląd F1.1, `8de285c`). Zadanie: F3 (warstwy rekurencyjne). |
 | K-062 | otwarte | `core/backend/backend.py:59,162` | `gpu_available()` traktuje udany import CuPy jako dowód dostępności GPU. Przy `CUDA_VISIBLE_DEVICES=-1` CuPy zgłasza `cudaErrorNoDevice`, a backend zwraca `True` i po `use_gpu(warmup=False)` zgłasza urządzenie `gpu`. Potwierdzone w F1.2. |
 | K-063 | otwarte | `core/backend/config.py:48-55` | Jawny parser CLI zamienia dowolne wartości tekstowe `true` i `false` na bool. Przy `--config true` zwraca `{"config": True}`, a `load_config()` kończy się `TypeError` w `Path(True)`. Potwierdzone w F1.2. |
+| K-064 | otwarte | `core/tensor/ops.py:3567,3586` | `log_sigmoid` zwraca wynik z przeciwnym znakiem: `log1p(exp(-x))` zamiast `-log1p(exp(-x))`. Gradient to `exp(out)` zamiast `sigmoid(-x)`. Dla `x = 0` wynik to 0,693 i gradient 2,0, a PyTorch daje -0,693 i 0,5 (sprawdzone z obejściem K-003). Zadanie: F1.7 / F1.7N. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -411,7 +413,8 @@ metryki w trainerze/bar/callbackach (F4) · FreezeManager w trainerze (F4) · `r
 w optymalizatorze dla zamrożonych parametrów (F4) · optymalizacja `zero_grad()` · compute hooks · GradientChecker
 (K-018) · DropConnect · Inception Score · Crop2D · CNN-LSTM 1/2/3D ·
 Bidirectional RNN · zmiana `epsilon` → `eps` (zmiana API!) · łańcuchy Markowa i HMM (forward-backward, Viterbi,
-Baum-Welch) · remapowanie etykiet w ML · pochodne 2. rzędu (K-014) · kwantyzacja (odmrożenie).
+Baum-Welch) · remapowanie etykiet w ML · własne kernele CUDA (D-026) · pochodne 2. rzędu (K-014) ·
+kwantyzacja (odmrożenie).
 
 ---
 
