@@ -114,3 +114,22 @@ def test_parameter_state_roundtrip_over_existing_parameter(lunar, with_grad):
         assert_close_torch(target.grad, reference.grad)
     else:
         assert target.grad is None
+
+
+@pytest.mark.parametrize("requires_grad", [True, False])
+def test_loading_parameter_state_updates_master_and_future_compute(lunar, requires_grad):
+    values = np.array([0.1, -0.3])
+    source = lunar.Parameter(values, requires_grad=requires_grad)
+    target = lunar.Parameter(values, requires_grad=not requires_grad)
+    reference = to_torch(values, requires_grad=requires_grad)
+
+    target.load_state_dict(source.state_dict())
+    compute = target.to_compute()
+    assert target.requires_grad is reference.requires_grad
+    assert target.master.requires_grad is reference.requires_grad
+    assert compute.requires_grad is reference.requires_grad
+
+    if requires_grad:
+        (compute * compute).sum().backward()
+        (reference * reference).sum().backward()
+        assert_close_torch(target.grad, reference.grad)

@@ -1,5 +1,7 @@
+import numpy as np
+
 import lunarlearn.core.backend.backend as backend
-from .tensor import Tensor
+from .tensor import Tensor, _checkpoint_scope
 from .parameter import Parameter
 from . import ops
 
@@ -19,8 +21,9 @@ def ensure_tensor(obj, dtype=None, like=None):
         obj (Tensor, Parameter or array-like): Object to wrap. A Tensor is returned unchanged
             and a Parameter is replaced with its master tensor.
         dtype (str or np.dtype, optional): Dtype of the new tensor. Defaults to the backend dtype.
-        like (Tensor or Parameter, optional): Other operand of a binary operation. If dtype is
-            None, a wrapped value takes the dtype of `like`, see `_operand_dtype`.
+        like (Tensor or Parameter, optional): Other operand of a binary operation. When
+            dtype is omitted, arrays and NumPy scalars keep their own dtype. Untyped
+            values use the dtype of `like` or promote to a higher numeric kind.
 
     Returns:
         Tensor: `obj` as a tensor.
@@ -30,7 +33,13 @@ def ensure_tensor(obj, dtype=None, like=None):
     if isinstance(obj, Parameter):
         return obj.master
     if dtype is None and isinstance(like, (Tensor, Parameter)):
+        if isinstance(obj, (np.ndarray, np.generic, xp.ndarray)):
+            return Tensor(obj, dtype=obj.dtype)
         dtype = _operand_dtype(obj, ensure_tensor(like))
+        if type(obj) is int and xp.dtype(dtype).kind in "iu":
+            # Integer tensor arithmetic wraps at its fixed width. Casting an inferred
+            # integer array allows this conversion even when the scalar is out of range.
+            obj = np.asarray(obj).astype(dtype, copy=False)
     data = xp.array(obj, dtype=DTYPE if dtype is None else dtype)
     return Tensor(data, dtype=dtype)
 
@@ -52,7 +61,10 @@ def normalize_index(idx):
     if isinstance(idx, Tensor):
         arr = idx.data
         if arr.shape == ():
-            return int(arr)
+            if arr.dtype.kind == "b":
+                return bool(arr)
+            if arr.dtype.kind in "iu":
+                return int(arr)
         return arr
     
     if isinstance(idx, (tuple, list)):
@@ -131,18 +143,40 @@ def debug_topo(tensor: Tensor):
     for node in tensor._topological_order():
         print(f"{node.grad_fn} -> {node.shape}")
 
-def _any_requires_grad(args):
-    for a in args:
-        if isinstance(a, Tensor) and getattr(a, "requires_grad", False):
-            return True
-    return False
+def _checkpoint_forward(fn, args, kwargs):
+    """Run fn and find the differentiable tensors it reads from the outer graph."""
+    scope = object()
+    token = _checkpoint_scope.set(scope)
+    try:
+        out = fn(*args, **kwargs)
+    finally:
+        _checkpoint_scope.reset(token)
+
+    if not isinstance(out, Tensor) or out.dtype.kind not in "fc":
+        return out, ()
+
+    # Stop at tensors created outside fn. Positional arguments, keyword arguments
+    # and captured parameters can all be dependencies of the same checkpoint.
+    inputs, seen = [], set()
+    stack = [out]
+    while stack:
+        tensor = stack.pop()
+        if tensor in seen:
+            continue
+        seen.add(tensor)
+        if getattr(tensor, "_checkpoint_scope", None) is scope:
+            stack.extend(reversed(tuple(tensor._prev)))
+        elif tensor.requires_grad:
+            inputs.append(tensor)
+    return out, tuple(inputs)
 
 def checkpoint(fn, *args, **kwargs):
     """
-    Memory-saving forward pass for a function `fn(*args, **kwargs)`.
+    Compute `fn(*args, **kwargs)` and recompute its intermediates during backward.
 
-    - Forward pass runs under no_grad() so intermediate activations are not stored.
-    - During backward, forward is recomputed with grad enabled and gradients flow normally.
+    Forward runs under no_grad() and saves the external inputs of the result's graph.
+    During backward, recomputation stops gradient propagation at those inputs. The outer
+    pass combines their contributions before running hooks or visiting their parents.
 
     Args:
         fn (callable): Function/layer to run with checkpointing.
@@ -150,61 +184,49 @@ def checkpoint(fn, *args, **kwargs):
         **kwargs: Keyword arguments.
 
     Returns:
-        Tensor: A new Tensor whose backward pass recomputes the forward function.
+        Tensor: Result with the same shape and dtype as the function output. Bool and
+            integer results are detached.
+
+    Raises:
+        TypeError: If the function returns a non-Tensor during differentiation.
+        RuntimeError: If recomputation uses different differentiable inputs.
     """
-    # Fast path: nothing requires grad or global grad disabled → just run forward normally
-    if not backend.is_grad_enabled() or not _any_requires_grad(args):
+    if not backend.is_grad_enabled():
         return fn(*args, **kwargs)
 
-    # 1) Forward pass under no_grad() so no intermediate graph is stored
     with backend.no_grad():
-        detached_args = [
-            a.detach() if isinstance(a, Tensor) else a
-            for a in args
-        ]
-        out = fn(*detached_args, **kwargs)
+        out, inputs = _checkpoint_forward(fn, args, kwargs)
 
     if not isinstance(out, Tensor):
-        raise TypeError("checkpoint(fn, ...) currently supports a single Tensor output.")
+        if any(isinstance(a, Tensor) and a.requires_grad for a in (*args, *kwargs.values())):
+            raise TypeError("checkpoint(fn, ...) currently supports a single Tensor output.")
+        return out
 
-    # 2) Wrap the output in a new Tensor with a custom backward hook
+    if not inputs:
+        return out.detach()
+
     out_cp = Tensor(out.data, requires_grad=True, dtype=out.dtype)
     out_cp.is_leaf = False
     out_cp.grad_fn = "checkpoint"
 
-    saved_args = args  # original args (not detached)
-
     def _backward():
-        if out_cp.grad is None:
-            return
-
-        # Recompute forward with grad enabled (this time tracking the graph)
         with backend.enabled_grad():
-            re_args = []
-            for a in saved_args:
-                if isinstance(a, Tensor):
-                    # A new leaf, so that the backward pass below ends at the inputs of fn.
-                    # The outer pass continues from them. A clone would propagate twice.
-                    re_args.append(a.detach().requires_grad_(a.requires_grad))
-                else:
-                    re_args.append(a)
-
-            re_out = fn(*re_args, **kwargs)
+            re_out, re_inputs = _checkpoint_forward(fn, args, kwargs)
             if not isinstance(re_out, Tensor):
                 raise TypeError("Recomputed output must be a Tensor.")
-
-            # Instead of manually setting .grad, directly pass upstream grad into backward()
-            re_out.backward(out_cp.grad)
-
-            # Accumulate gradients back into original inputs
-            for orig, replica in zip(saved_args, re_args):
-                if isinstance(orig, Tensor) and getattr(orig, "requires_grad", False):
-                    if replica.grad is not None:
-                        orig._accumulate_grad(replica.grad)
+            if re_out.shape != out_cp.shape:
+                raise RuntimeError(
+                    f"Checkpoint recomputed shape {re_out.shape}, expected {out_cp.shape}."
+                )
+            boundary = {t for t in inputs if t.requires_grad}
+            if set(re_inputs) != boundary:
+                raise RuntimeError("Checkpoint recomputation used different differentiable inputs.")
+            if re_out.requires_grad:
+                for parent, contribution in re_out._backpropagate(out_cp.grad, stop_at=boundary).items():
+                    parent._accumulate_grad(contribution)
 
     out_cp._backward = _backward
-    # Distinct inputs in their original order, like the parents of any operation in ops.py
-    out_cp._prev = tuple(dict.fromkeys(a for a in args if isinstance(a, Tensor)))
+    out_cp._prev = inputs
     return out_cp
 
 

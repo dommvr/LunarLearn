@@ -1,8 +1,11 @@
+from contextvars import ContextVar
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 
 xp = backend.xp
 DTYPE = backend.DTYPE
+_checkpoint_scope = ContextVar("checkpoint_scope", default=None)
 
 class Tensor(Stateful):
     # ======================================================
@@ -45,6 +48,9 @@ class Tensor(Stateful):
         self.is_leaf = True
         self._backward = lambda: None
         self._prev = ()
+        scope = _checkpoint_scope.get()
+        if scope is not None:
+            self._checkpoint_scope = scope
 
     def state_dict(self):
         return {
@@ -310,14 +316,18 @@ class Tensor(Stateful):
         """
         Wrap `data`, a copy of this tensor's values, as the output of operation `name`.
 
-        For out = x the derivative is d(out)/dx = 1, so dL/dx = dL/d(out).
+        Cloning is the identity operation. Floating-point casts also pass the gradient
+        through in the source dtype, following the autograd convention for casts.
         """
-        requires_grad = self.requires_grad and data.dtype.kind in "fc"
+        differentiable = data.dtype.kind in "fc"
+        requires_grad = self.requires_grad and differentiable
         out = Tensor(data, requires_grad=requires_grad, dtype=data.dtype)
         if out.requires_grad:
             out.is_leaf = False
             out.grad_fn = name
             out._backward = lambda: self._accumulate_grad(out.grad)
+        if out.requires_grad or (differentiable and _checkpoint_scope.get() is not None):
+            # A checkpoint also needs this edge during its no-grad dependency scan.
             out._prev = (self,)
         return out
 
@@ -480,12 +490,13 @@ class Tensor(Stateful):
         else:
             raise ValueError("mode must be 'text' or 'graph'")
 
-    def _topological_order(self, grad_only=False):
+    def _topological_order(self, grad_only=False, stop_at=()):
         """
         List the tensors of this tensor's graph, each one after all of its parents.
 
         Args:
             grad_only (bool): Leave out tensors that do not require a gradient. Defaults to False.
+            stop_at (Collection[Tensor]): Include these tensors without traversing their parents.
 
         Returns:
             list[Tensor]: Tensors ordered from the leaves to this tensor.
@@ -503,6 +514,8 @@ class Tensor(Stateful):
                 visited.add(t)
                 # This entry lies below the parents on the stack, so it returns after them
                 stack.append((t, True))
+                if t in stop_at:
+                    continue
                 for p in reversed(tuple(t._prev)):
                     if p.requires_grad or not grad_only:
                         stack.append((p, False))
@@ -583,11 +596,18 @@ class Tensor(Stateful):
         if not self.requires_grad:
             return
 
+        self._backpropagate(grad)
+
+    def _backpropagate(self, grad, stop_at=()):
+        """Propagate gradients and return contributions at the given graph boundary."""
         # dL/dt of this pass only. Tensor.grad may also hold the results of earlier passes,
         # which were already propagated.
         pass_grads = {self: grad.astype(self.dtype, copy=False)}
 
-        for t in reversed(self._topological_order(grad_only=True)):
+        for t in reversed(self._topological_order(grad_only=True, stop_at=stop_at)):
+            if t in stop_at:
+                # The outer pass runs hooks and stores gradients for these tensors.
+                continue
             grad = pass_grads.pop(t, None)
             if grad is None:
                 continue
@@ -605,6 +625,8 @@ class Tensor(Stateful):
 
             for p, contribution in t._parent_grads(grad):
                 pass_grads[p] = pass_grads[p] + contribution if p in pass_grads else contribution
+
+        return pass_grads
 
 
 # ======================================================

@@ -93,6 +93,20 @@ def test_comparison_mask_indexes_tensor_with_backward(lunar, threshold):
     assert_close_torch(x.grad, ref.grad)
 
 
+@pytest.mark.parametrize("selected", [True, False])
+def test_scalar_comparison_mask_indexes_tensor_with_backward(lunar, selected):
+    x = lunar.Tensor([0.1, 0.5], requires_grad=True)
+    ref = to_torch([0.1, 0.5], requires_grad=True)
+    threshold = 0 if selected else 2
+    actual = x[lunar.Tensor(1) > threshold]
+    expected = ref[to_torch(1.0) > threshold]
+
+    assert_close_torch(actual, expected)
+    actual.sum().backward()
+    expected.sum().backward()
+    assert_close_torch(x.grad, ref.grad)
+
+
 def test_where_backpropagates_through_both_mask_branches(lunar):
     from lunarlearn.core.tensor.ops import where
 
@@ -175,6 +189,28 @@ def test_binary_operator_preserves_promoted_dtype(lunar):
         fractions, dtype=fractions.dtype
     )
     expected = to_torch(integers) + to_torch(fractions)
+
+    assert actual.dtype == expected.numpy().dtype
+    assert_close_torch(actual, expected)
+
+
+@pytest.mark.parametrize("operand", [np.float64(-1.0001), np.array([-1.0001], dtype=np.float64)])
+def test_binary_operator_keeps_explicit_numpy_precision(lunar, operand):
+    x = lunar.Tensor([1.0], dtype="float16")
+    ref = to_torch(np.array([1.0], dtype=np.float16))
+    # A typed NumPy scalar carries the same precision as a one-element array here.
+    expected = ref + to_torch(np.atleast_1d(operand))
+    actual = x + operand
+
+    assert actual.dtype == expected.numpy().dtype
+    assert_close_torch(actual, expected)
+
+
+@pytest.mark.parametrize(("dtype", "scalar"), [("int8", 128), ("int8", -129), ("uint8", -1)])
+def test_python_integer_uses_fixed_width_tensor_arithmetic(lunar, dtype, scalar):
+    values = np.array([1, 3], dtype=dtype)
+    actual = lunar.Tensor(values, dtype=dtype) + scalar
+    expected = to_torch(values) + scalar
 
     assert actual.dtype == expected.numpy().dtype
     assert_close_torch(actual, expected)

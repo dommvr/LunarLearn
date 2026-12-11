@@ -191,13 +191,14 @@ def test_checkpoint_preserves_int32_output(lunar):
 
     values = np.array([1, 100001], dtype=np.int32)
     indices = lunar.Tensor(values, dtype=values.dtype)
-    # A tracked input makes checkpoint run its detach path for the integer input.
+    # A tracked input should not make an integer output differentiable.
     tracked = lunar.Tensor(0.1, requires_grad=True)
     actual = checkpoint(lambda idx, _: idx + idx, indices, tracked)
     expected = to_torch(values) + to_torch(values)
 
     assert actual.dtype == expected.numpy().dtype
     np.testing.assert_array_equal(actual.data, expected.numpy())
+    assert not actual.requires_grad
 
 
 def test_checkpoint_preserves_gradient_path_from_nonleaf_input(lunar):
@@ -207,3 +208,112 @@ def test_checkpoint_preserves_gradient_path_from_nonleaf_input(lunar):
         lambda tensor: checkpoint(lambda value: value * value, tensor * 0.7),
         (np.array([0.1, -0.3]),),
     )
+
+
+@pytest.mark.parametrize("dependency", ["keyword", "keyword-only", "closure", "parameter", "nested"])
+def test_checkpoint_joins_gradient_contributions_before_hooks(lunar, dependency):
+    import torch
+    from torch.utils.checkpoint import checkpoint as torch_checkpoint
+
+    from lunarlearn.core.tensor import checkpoint
+
+    values = np.array([0.3, -0.7])
+    recorded, ref_recorded, grad_modes = [], [], []
+
+    def hook(grad, history):
+        history.append(grad.tolist())
+        return grad + 1
+
+    if dependency == "parameter":
+        parameter = lunar.Parameter(values)
+        reference = torch.nn.Parameter(to_torch(values))
+        target = parameter.master
+
+        def square_weight():
+            grad_modes.append(lunar.is_grad_enabled())
+            weight = parameter.to_compute()
+            return weight * weight
+
+        output = checkpoint(square_weight)
+        expected = torch_checkpoint(lambda: reference * reference, use_reentrant=False)
+    else:
+        target = lunar.Tensor(values, requires_grad=True)
+        reference = to_torch(values, requires_grad=True)
+
+        def loss(checkpoint_fn, value):
+            if dependency == "keyword":
+                return checkpoint_fn(lambda x, *, weight: x * weight, value * 3, weight=value)
+            if dependency == "keyword-only":
+                return checkpoint_fn(lambda *, weight: weight * weight, weight=value)
+            if dependency == "nested":
+                return checkpoint_fn(lambda: checkpoint_fn(lambda x: x * value, value * 3))
+            return checkpoint_fn(lambda x: x * value, value * 3)
+
+        output = loss(checkpoint, target)
+        expected = loss(lambda fn, *a, **kw: torch_checkpoint(fn, *a, use_reentrant=False, **kw), reference)
+
+    target.register_grad_hook(lambda grad: hook(grad, recorded))
+    reference.register_hook(lambda grad: hook(grad, ref_recorded))
+    loss = (output + target * 2).sum()
+    ref_loss = (expected + reference * 2).sum()
+    assert_close_torch(loss, ref_loss)
+    for pass_num in (1, 2):
+        loss.backward()
+        ref_loss.backward(retain_graph=True)
+        assert len(recorded) == len(ref_recorded) == pass_num
+        np.testing.assert_allclose(recorded, ref_recorded)
+        assert_close_torch(target.grad, reference.grad)
+    if dependency == "parameter":
+        assert grad_modes == [False, True, True]
+
+
+def test_checkpoint_bool_output_does_not_require_grad(lunar):
+    from lunarlearn.core.tensor import checkpoint
+
+    x = lunar.Tensor([0.1, -0.3], requires_grad=True)
+    expected = to_torch([0.1, -0.3], requires_grad=True) > 0
+    actual = checkpoint(lambda v: v > 0, x)
+
+    assert actual.requires_grad is expected.requires_grad
+    assert actual.dtype == expected.numpy().dtype
+    assert_close_torch(actual, expected)
+
+
+def test_checkpoint_trains_parameter_initialized_during_forward(lunar):
+    from lunarlearn.core.tensor import checkpoint
+
+    weight = None
+
+    def layer(x):
+        nonlocal weight
+        if weight is None:
+            weight = lunar.Parameter(np.array([0.3, -0.7]))
+        return x * weight.to_compute()
+
+    values = np.array([0.1, 0.9])
+    ref_weight = to_torch([0.3, -0.7], requires_grad=True)
+    ref_value = to_torch(values)
+    actual = checkpoint(layer, lunar.Tensor(values))
+    expected = ref_value * ref_weight
+
+    assert_close_torch(actual, expected)
+    actual.sum().backward()
+    expected.sum().backward()
+    assert_close_torch(weight.grad, ref_weight.grad)
+
+
+@pytest.mark.parametrize("axis", [0, -1])
+def test_stack_removes_inserted_axis_in_gradient(lunar, axis):
+    import torch
+
+    from lunarlearn.core.tensor.ops import stack
+
+    x = lunar.Tensor([0.1, 0.3], requires_grad=True)
+    ref = to_torch([0.1, 0.3], requires_grad=True)
+    actual, expected = stack([x, x], axis=axis), torch.stack([ref, ref], dim=axis)
+    upstream = np.array([[0.3, 0.7], [-0.1, 0.5]])
+
+    assert_close_torch(actual, expected)
+    actual.backward(upstream)
+    expected.backward(to_torch(upstream))
+    assert_close_torch(x.grad, ref.grad)

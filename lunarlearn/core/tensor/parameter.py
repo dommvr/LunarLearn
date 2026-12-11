@@ -14,6 +14,10 @@ class Parameter(Stateful):
     def __init__(self, data, requires_grad=True):
         # Always store master weight in FP32
         self.master = Tensor(data.astype(backend.DTYPE, copy=False), requires_grad=requires_grad)
+        if getattr(self.master, "_checkpoint_scope", None) is not None:
+            # A lazily initialized master survives the checkpoint's no-grad forward.
+            self.master.requires_grad_(requires_grad)
+            self.master._checkpoint_scope = None
         self.compute = self.master.astype(backend.C_DTYPE, copy=False)
         self._share_activation_hooks()
         self.requires_grad = requires_grad
@@ -90,6 +94,8 @@ class Parameter(Stateful):
         for name in self._state_fields:
             if name in state:
                 setattr(self, name, state[name])
+        if "requires_grad" in state:
+            self.master.requires_grad_(self.requires_grad)
         
     @property
     def data(self):

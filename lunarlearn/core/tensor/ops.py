@@ -1874,13 +1874,10 @@ def _stack_impl(tensors: list[Tensor], axis=0) -> Tensor:
         
         grad_out = out.grad
 
-        # Split gradient along the stacking axis
-        grads_split = xp.split(grad_out, len(tensors), axis=axis)
-
-        for t, g in zip(tensors, grads_split):
-            if not t.requires_grad:
-                continue
-            t._accumulate_grad(g)
+        # Taking one slice removes the axis that stack inserted.
+        for i, t in enumerate(tensors):
+            if t.requires_grad:
+                t._accumulate_grad(xp.take(grad_out, i, axis=axis))
 
     out._backward = _backward
     out._prev = _parents(*tensors)
