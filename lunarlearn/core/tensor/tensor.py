@@ -44,7 +44,7 @@ class Tensor(Stateful):
         self.skip_grad = False
         self.is_leaf = True
         self._backward = lambda: None
-        self._prev = set()
+        self._prev = ()
 
     def state_dict(self):
         return {
@@ -322,10 +322,11 @@ class Tensor(Stateful):
 
     def register_grad_hook(self, hook_fn):
         """
-        Register a gradient hook to be called when this tensor receives a gradient.
+        Register a gradient hook, called once in each backward pass that reaches this tensor.
 
         Args:
-            hook_fn (Callable): A function that takes a gradient Tensor and returns a (possibly modified) gradient.
+            hook_fn (Callable): A function that takes the total gradient of the pass as an array
+                (the sum over all uses of this tensor) and returns a replacement or None.
         Returns:
             The hook function (so it can be removed later if desired).
         """
@@ -429,22 +430,24 @@ class Tensor(Stateful):
             if visited is None:
                 visited = set()
 
-            prefix = "  " * indent
-            grad_info = f"requires_grad={self.requires_grad}"
-            node_type = f"Tensor(shape={self.shape}, dtype={self.dtype})"
+            stack = [(self, indent)]
+            while stack:
+                t, depth = stack.pop()
+                prefix = "  " * depth
+                grad_info = f"requires_grad={t.requires_grad}"
+                node_type = f"Tensor(shape={t.shape}, dtype={t.dtype})"
 
-            if self.grad_fn:
-                node_type += f" <- {self.grad_fn}"
+                if t.grad_fn:
+                    node_type += f" <- {t.grad_fn}"
 
-            print(f"{prefix}{node_type} [{grad_info}]")
+                print(f"{prefix}{node_type} [{grad_info}]")
 
-            if self in visited:
-                print(f"{prefix}  ↳ (already visited)")
-                return
-            visited.add(self)
+                if t in visited:
+                    print(f"{prefix}  ↳ (already visited)")
+                    continue
+                visited.add(t)
 
-            for p in self._prev:
-                p.visualize(mode="text", indent=indent + 1, visited=visited)
+                stack.extend((p, depth + 1) for p in reversed(tuple(t._prev)))
 
         elif mode == "graph":
             try:
@@ -452,54 +455,141 @@ class Tensor(Stateful):
 
                 dot = graphviz.Digraph()
 
-                def add_nodes(t):
-                    if t not in dot.node_attr:
-                        label = f"{t.grad_fn or 'Leaf'}\n{t.shape}, {t.dtype}"
-                        dot.node(str(id(t)), label)
-                        for p in t._prev:
-                            dot.edge(str(id(p)), str(id(t)))
-                            add_nodes(p)
-
-                add_nodes(self)
+                for t in self._topological_order():
+                    label = f"{t.grad_fn or 'Leaf'}\n{t.shape}, {t.dtype}"
+                    dot.node(str(id(t)), label)
+                    for p in t._prev:
+                        dot.edge(str(id(p)), str(id(t)))
                 return dot
             except ImportError:
                 raise ImportError("Graphviz is not installed. Run `pip install graphviz`")
         else:
             raise ValueError("mode must be 'text' or 'graph'")
 
-    def backward(self, grad=None):
+    def _topological_order(self, grad_only=False):
         """
-        Backpropagate gradients through computation graph.
+        List the tensors of this tensor's graph, each one after all of its parents.
 
         Args:
-            grad: initial gradient (defaults to ones for scalar).
+            grad_only (bool): Leave out tensors that do not require a gradient. Defaults to False.
+
+        Returns:
+            list[Tensor]: Tensors ordered from the leaves to this tensor.
+        """
+        topo, visited = [], set()
+
+        # Depth-first search. An explicit stack replaces recursion, because Python's
+        # recursion limit (1000 calls) is lower than the depth of many graphs.
+        stack = [(self, False)]
+        while stack:
+            t, parents_listed = stack.pop()
+            if parents_listed:
+                topo.append(t)
+            elif t not in visited:
+                visited.add(t)
+                # This entry lies below the parents on the stack, so it returns after them
+                stack.append((t, True))
+                for p in reversed(tuple(t._prev)):
+                    if p.requires_grad or not grad_only:
+                        stack.append((p, False))
+
+        return topo
+
+    def _accumulate_grad(self, grad):
+        """
+        Add the contribution of one operation to this tensor's gradient.
+
+        Operations call it for each parent in `_backward`. The sum is always a new array,
+        because contributions may share memory. For example d(a + b)/da = d(a + b)/db = 1,
+        so addition gives both parents the same array, and `a.grad += ...` would change
+        the gradient of b as well.
+
+        Args:
+            grad (xp.ndarray): Contribution of the same shape as this tensor.
+        """
+        self.grad = grad if self.grad is None else self.grad + grad
+
+    def _parent_grads(self, grad):
+        """
+        Apply the chain rule of the operation that produced this tensor.
+
+        `_backward` reads `self.grad` and leaves a contribution in the `grad` of each
+        parent. Outside this call these attributes hold gradients of earlier passes, so
+        they are set aside first and restored at the end.
+
+        Args:
+            grad (xp.ndarray): Total gradient of this tensor, dL/d(self).
+
+        Returns:
+            list[tuple[Tensor, xp.ndarray]]: Parents and their contributions dL/d(self) * d(self)/d(parent).
+        """
+        parents = [p for p in self._prev if p.requires_grad]
+        tensors = [self, *parents]
+        saved = [t.grad for t in tensors]
+        try:
+            self.grad = grad
+            for p in parents:
+                p.grad = None
+            self._backward()
+            return [(p, p.grad) for p in parents if p.grad is not None]
+        finally:
+            for t, saved_grad in zip(tensors, saved, strict=True):
+                t.grad = saved_grad
+
+    def backward(self, grad=None):
+        """
+        Backpropagate gradients through the computation graph.
+
+        If tensor x is used by operations u_1, ..., u_n, the chain rule gives
+
+            dL/dx = sum_i dL/du_i * du_i/dx
+
+        The graph is visited from this tensor to the leaves, so dL/dx is complete before
+        x passes it on to its parents. Leaves and tensors marked with `retain_grad()` add
+        dL/dx to their `grad`, which therefore accumulates over several calls.
+
+        Args:
+            grad (xp.ndarray or Tensor, optional): Gradient of L with respect to this tensor,
+                of the same shape. Defaults to one, only for single-element tensors.
+
+        Raises:
+            RuntimeError: If grad is missing for a tensor with more than one element
+                or its shape differs from the shape of this tensor.
         """
         if grad is None:
             if self.data.size != 1:
                 raise RuntimeError("Grad must be specified for non-scalar outputs")
             grad = xp.ones_like(self.data, dtype=self.dtype)
-        self.grad = grad.astype(self.dtype, copy=False)
-
-        topo, visited = [], set()
-        def build_topo(t):
-            if t not in visited:
-                visited.add(t)
-                for child in t._prev:
-                    if child.requires_grad:
-                        build_topo(child)
-                topo.append(t)
+        elif grad.shape != self.shape:
+            raise RuntimeError(f"grad must have the shape of the tensor {self.shape}, got {grad.shape}")
+        if isinstance(grad, Tensor):
+            grad = grad.data
 
         if not self.requires_grad:
             return
 
-        build_topo(self)
+        # dL/dt of this pass only. Tensor.grad may also hold the results of earlier passes,
+        # which were already propagated.
+        pass_grads = {self: grad.astype(self.dtype, copy=False)}
 
-        for t in reversed(topo):
-            if not t.requires_grad:
+        for t in reversed(self._topological_order(grad_only=True)):
+            grad = pass_grads.pop(t, None)
+            if grad is None:
                 continue
-            t._backward()
-            if not (t.is_leaf or t._retain_grad):
-                t.grad = None
+
+            if t._grad_hooks:
+                grad = grad.copy()  # a hook may modify it in place
+            for hook in t._grad_hooks:
+                new_grad = hook(grad)
+                if new_grad is not None:
+                    grad = new_grad
+
+            if t.is_leaf or t._retain_grad:
+                # Always a new array, as other tensors may share this one
+                t.grad = xp.array(grad if t.grad is None else t.grad + grad)
+
+            for p, contribution in t._parent_grads(grad):
+                pass_grads[p] = pass_grads[p] + contribution if p in pass_grads else contribution
 
 
 # ======================================================

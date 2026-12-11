@@ -158,7 +158,6 @@ def test_debug_topo_orders_shared_dependencies_before_consumers(lunar, capsys):
     assert nodes[-1] == expected[-1]
 
 
-@pytest.mark.xfail(strict=True, reason="K-009", raises=RecursionError)
 def test_debug_topo_through_5000_operations(lunar, capsys):
     from lunarlearn.core.tensor.utils import debug_topo
 

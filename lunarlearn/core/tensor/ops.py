@@ -19,6 +19,19 @@ def dispatch_amp(opname, fn, *args, **kwargs):
     return amp_dispatch(opname, fn, *args, **kwargs)
 
 # ============================================================================
+# Graph helpers
+# ============================================================================
+
+def _parents(*tensors):
+    """Return the distinct operands of an operation in their original order.
+
+    Autograd adds up gradients in the order in which it visits parents. Floating-point
+    addition is not associative, so that order affects the last bits of the result. A set
+    would order tensors by memory address, which changes between runs.
+    """
+    return tuple(dict.fromkeys(tensors))
+
+# ============================================================================
 # Creation operations
 # ============================================================================
 
@@ -219,16 +232,7 @@ def unary_op(a: Tensor, op, grad_fn, name):
         
         grad_out = out.grad.astype(dtype, copy=False)
         grad_a = grad_fn(grad_out, a.data)[0]
-        grad_a = unbroadcast(grad_a, a.shape)
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
-
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
+        a._accumulate_grad(unbroadcast(grad_a, a.shape))
 
     out._backward = _backward
     out._prev = {a}
@@ -362,11 +366,6 @@ def _norm_impl(a: Tensor, ord=2, axis=None, keepdims=False, eps=1e-8) -> Tensor:
         else:
             a.grad += grad_a
 
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
-
     out._backward = _backward
     out._prev = {a}
     return out
@@ -434,11 +433,6 @@ def _clip_impl(a: Tensor, a_min, a_max) -> Tensor:
         else:
             a.grad += grad_a
 
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
-
     out._backward = _backward
     out._prev = {a}
     return out
@@ -484,11 +478,6 @@ def _erf_impl(a: Tensor) -> Tensor:
             a.grad = grad_a
         else:
             a.grad += grad_a
-
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
 
     out._backward = _backward
     out._prev = {a}
@@ -536,11 +525,6 @@ def _erfc_impl(a: Tensor) -> Tensor:
             a.grad = grad_a
         else:
             a.grad += grad_a
-
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
 
     out._backward = _backward
     out._prev = {a}
@@ -604,32 +588,14 @@ def elementwise_op(a: Tensor, b: Tensor, op, grad_fn, name):
 
         if a.requires_grad:
             grad_a, _ = grad_fn(grad_out, a.data, b.data)
-            grad_a = unbroadcast(grad_a, a.shape)
-            if a.grad is None:
-                a.grad = grad_a
-            else:
-                a.grad += grad_a
-
-            for hook in getattr(a, "_grad_hooks", []):
-                new_grad = hook(a.grad)
-                if new_grad is not None:
-                    a.grad = new_grad
+            a._accumulate_grad(unbroadcast(grad_a, a.shape))
 
         if b.requires_grad:
             _, grad_b = grad_fn(grad_out, a.data, b.data)
-            grad_b = unbroadcast(grad_b, b.shape)
-            if b.grad is None:
-                b.grad = grad_b
-            else:
-                b.grad += grad_b
-
-            for hook in getattr(b, "_grad_hooks", []):
-                new_grad = hook(b.grad)
-                if new_grad is not None:
-                    b.grad = new_grad
+            b._accumulate_grad(unbroadcast(grad_b, b.shape))
 
     out._backward = _backward
-    out._prev = {a, b}
+    out._prev = _parents(a, b)
     return out
 
 def _add_impl(a: Tensor, b: Tensor) -> Tensor:
@@ -831,11 +797,6 @@ def _where_impl(condition: Tensor, a: Tensor, b: Tensor) -> Tensor:
             else:
                 a.grad += grad_a
 
-            for hook in getattr(a, "_grad_hooks", []):
-                new_grad = hook(a.grad)
-                if new_grad is not None:
-                    a.grad = new_grad
-
         if b.requires_grad:
             grad_b = grad_out * (~condition.data)
             if b.grad is None:
@@ -843,13 +804,8 @@ def _where_impl(condition: Tensor, a: Tensor, b: Tensor) -> Tensor:
             else:
                 b.grad += grad_b
 
-            for hook in getattr(b, "_grad_hooks", []):
-                new_grad = hook(b.grad)
-                if new_grad is not None:
-                    b.grad = new_grad
-
     out._backward = _backward
-    out._prev = {a, b}
+    out._prev = _parents(a, b)
     return out
 
 def where(condition: Tensor, a: Tensor, b: Tensor) -> Tensor:
@@ -1093,16 +1049,8 @@ def _sum_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
         if axis is not None and not keepdims:
             grad_out = xp.expand_dims(grad_out, axis=axis)
         if a.requires_grad:
-            grad_a = xp.broadcast_to(grad_out, a.shape)
-            if a.grad is None:
-                a.grad = grad_a
-            else:
-                a.grad += grad_a
-
-            for hook in getattr(a, "_grad_hooks", []):
-                new_grad = hook(a.grad)
-                if new_grad is not None:
-                    a.grad = new_grad
+            # broadcast_to returns a read-only view, so the gradient cannot be updated in place
+            a._accumulate_grad(xp.broadcast_to(grad_out, a.shape))
 
     out._backward = _backward
     out._prev = {a}
@@ -1196,16 +1144,8 @@ def _mean_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
         if axis is not None and not keepdims:
             grad_out = xp.expand_dims(grad_out, axis=axis)
         div = xp.prod([a.shape[ax] for ax in (axis if isinstance(axis, tuple) else ([axis] if axis is not None else range(a.data.ndim)))])
-        grad_a = xp.broadcast_to(grad_out / div, a.shape)
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
-
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
+        # broadcast_to returns a read-only view, so the gradient cannot be updated in place
+        a._accumulate_grad(xp.broadcast_to(grad_out / div, a.shape))
 
     out._backward = _backward
     out._prev = {a}
@@ -1256,11 +1196,6 @@ def _max_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
         else:
             a.grad += grad_a
 
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
-
     out._backward = _backward
     out._prev = {a}
     return out
@@ -1309,11 +1244,6 @@ def _min_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
             a.grad = grad_a
         else:
             a.grad += grad_a
-
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
 
     out._backward = _backward
     out._prev = {a}
@@ -1517,11 +1447,6 @@ def _matmul_impl(a: Tensor, b: Tensor) -> Tensor:
             else:
                 a.grad += grad_a
 
-            for hook in getattr(a, "_grad_hooks", []):
-                new_grad = hook(a.grad)
-                if new_grad is not None:
-                    a.grad = new_grad
-
         if b.requires_grad:
             grad_b = xp.matmul(a.data.T.astype(dtype), grad_out)
             if b.grad is None:
@@ -1529,13 +1454,8 @@ def _matmul_impl(a: Tensor, b: Tensor) -> Tensor:
             else:
                 b.grad += grad_b
 
-            for hook in getattr(b, "_grad_hooks", []):
-                new_grad = hook(b.grad)
-                if new_grad is not None:
-                    b.grad = new_grad
-
     out._backward = _backward
-    out._prev = {a, b}
+    out._prev = _parents(a, b)
     return out
 
 def matmul(a: Tensor, b: Tensor) -> Tensor:
@@ -1589,11 +1509,6 @@ def _dot_impl(a: Tensor, b: Tensor) -> Tensor:
             else:
                 a.grad += grad_a
 
-            for hook in getattr(a, "_grad_hooks", []):
-                new_grad = hook(a.grad)
-                if new_grad is not None:
-                    a.grad = new_grad
-
         if b.requires_grad:
             grad_b = grad_out * a.data
             if b.grad is None:
@@ -1601,13 +1516,8 @@ def _dot_impl(a: Tensor, b: Tensor) -> Tensor:
             else:
                 b.grad += grad_b
 
-            for hook in getattr(b, "_grad_hooks", []):
-                new_grad = hook(b.grad)
-                if new_grad is not None:
-                    b.grad = new_grad
-
     out._backward = _backward
-    out._prev = {a, b}
+    out._prev = _parents(a, b)
     return out
 
 def dot(a: Tensor, b: Tensor) -> Tensor:
@@ -1677,12 +1587,7 @@ def _flatten_impl(a: Tensor, start_dim: int = 0, end_dim: int = -1) -> Tensor:
             a.grad = grad_a
         else:
             a.grad += grad_a
-        
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
-    
+            
     out._backward = _backward
     out._prev = {a}
     return out
@@ -1736,11 +1641,6 @@ def _transpose_impl(a: Tensor, axes=None) -> Tensor:
         else:
             a.grad += grad_a
 
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
-
     out._backward = _backward
     out._prev = {a}
     return out
@@ -1784,11 +1684,6 @@ def _reshape_impl(a: Tensor, new_shape) -> Tensor:
             a.grad = grad_a
         else:
             a.grad += grad_a
-
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
 
     out._backward = _backward
     out._prev = {a}
@@ -1835,11 +1730,6 @@ def _pad_impl(a: Tensor, pad_width, mode='constant', constant_values=0) -> Tenso
             a.grad = grad_a
         else:
             a.grad += grad_a
-
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
 
     out._backward = _backward
     out._prev = {a}
@@ -1891,18 +1781,10 @@ def _concatenate_impl(tensors: list[Tensor], axis=0) -> Tensor:
         grads = xp.split(out.grad, splits, axis=axis)
         for t, g in zip(tensors, grads):
             if t.requires_grad:
-                if t.grad is None:
-                    t.grad = g
-                else:
-                    t.grad += g
-
-                for hook in getattr(t, "_grad_hooks", []):
-                    new_grad = hook(t.grad)
-                    if new_grad is not None:
-                        t.grad = new_grad
+                t._accumulate_grad(g)
 
     out._backward = _backward
-    out._prev = set(tensors)
+    out._prev = _parents(*tensors)
     return out
 
 def concatenate(tensors: list[Tensor], axis=0) -> Tensor:
@@ -1958,18 +1840,10 @@ def _stack_impl(tensors: list[Tensor], axis=0) -> Tensor:
         for t, g in zip(tensors, grads_split):
             if not t.requires_grad:
                 continue
-            if t.grad is None:
-                t.grad = g
-            else:
-                t.grad += g
-
-            for hook in getattr(t, "_grad_hooks", []):
-                new_grad = hook(t.grad)
-                if new_grad is not None:
-                    t.grad = new_grad
+            t._accumulate_grad(g)
 
     out._backward = _backward
-    out._prev = set(tensors)
+    out._prev = _parents(*tensors)
 
     return out
 
@@ -2013,11 +1887,6 @@ def _split_impl(a: Tensor, sections, axis=0):
                 a.grad = grad_concat
             else:
                 a.grad += grad_concat
-
-            for hook in getattr(a, "_grad_hooks", []):
-                new_grad = hook(a.grad)
-                if new_grad is not None:
-                    a.grad = new_grad
 
     for t in outs:
         t._backward = _backward
@@ -2078,11 +1947,6 @@ def _squeeze_impl(a: Tensor, axis=None) -> Tensor:
         else:
             a.grad += grad_a
 
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
-
     out._backward = _backward
     out._prev = {a}
     return out
@@ -2131,11 +1995,6 @@ def _unsqueeze_impl(a: Tensor, axis: int) -> Tensor:
         else:
             a.grad += grad_a
 
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
-
     out._backward = _backward
     out._prev = {a}
     return out
@@ -2182,11 +2041,6 @@ def _slice_impl(a: Tensor, slices) -> Tensor:
         else:
             a.grad += grad_a
 
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
-
     out._backward = _backward
     out._prev = {a}
     return out
@@ -2231,11 +2085,6 @@ def _flip_impl(a: Tensor, axis=None) -> Tensor:
         else:
             a.grad += grad_input
 
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
-
     out._backward = _backward
     out._prev = {a}
     return out
@@ -2279,11 +2128,6 @@ def _roll_impl(a: Tensor, shift, axis=None) -> Tensor:
             a.grad = grad_input
         else:
             a.grad += grad_input
-
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
 
     out._backward = _backward
     out._prev = {a}
@@ -2331,11 +2175,6 @@ def _inv_impl(a: Tensor) -> Tensor:
         else:
             a.grad += grad_a
 
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
-
     out._backward = _backward
     out._prev = {a}
     return out
@@ -2381,11 +2220,6 @@ def _det_impl(a: Tensor) -> Tensor:
         else:
             a.grad += grad_a
 
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
-
     out._backward = _backward
     out._prev = {a}
     return out
@@ -2428,11 +2262,6 @@ def _trace_impl(a: Tensor) -> Tensor:
             a.grad = grad_a
         else:
             a.grad += grad_a
-
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
 
     out._backward = _backward
     out._prev = {a}
@@ -2483,13 +2312,8 @@ def _einsum_impl(subscripts: str, *operands: Tensor) -> Tensor:
                 else:
                     t.grad += grad_t
 
-                for hook in getattr(t, "_grad_hooks", []):
-                    new_grad = hook(t.grad)
-                    if new_grad is not None:
-                        t.grad = new_grad
-
     out._backward = _backward
-    out._prev = set(operands)
+    out._prev = _parents(*operands)
     return out
 
 def einsum(subscripts: str, *operands: Tensor) -> Tensor:
@@ -2541,11 +2365,6 @@ def _svd_impl(a: Tensor, full_matrices=False) -> Tensor:
                 a.grad = grad_a
             else:
                 a.grad += grad_a
-
-            for hook in getattr(a, "_grad_hooks", []):
-                new_grad = hook(a.grad)
-                if new_grad is not None:
-                    a.grad = new_grad
 
     # Attach same backward to each tensor
     U._backward = _backward
@@ -2604,11 +2423,6 @@ def _repeat_impl(a: Tensor, repeats, axis=None) -> Tensor:
         else:
             a.grad += grad_a
 
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
-
     out._backward = _backward
     out._prev = {a}
     return out
@@ -2654,11 +2468,6 @@ def _tile_impl(a: Tensor, reps: tuple) -> Tensor:
             a.grad = grad_in
         else:
             a.grad += grad_in
-
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
 
     out._backward = _backward
     out._prev = {a}
@@ -2716,12 +2525,6 @@ def _tril_impl(a: Tensor, k: int = 0) -> Tensor:
         else:
             a.grad += grad_in
 
-        # Grad hooks
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
-
     out._backward = _backward
     out._prev = {a}
     return out
@@ -2766,11 +2569,6 @@ def _expand_impl(a: Tensor, shape: tuple) -> Tensor:
             a.grad = grad_out
         else:
             a.grad += grad_out
-
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
 
     out._backward = _backward
     out._prev = {a}
@@ -2820,11 +2618,6 @@ def _normalize_impl(a: Tensor, axis=None, epsilon=1e-8) -> Tensor:
             a.grad = grad_a
         else:
             a.grad += grad_a
-
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
 
     out._backward = _backward
     out._prev = {a}
@@ -2902,11 +2695,6 @@ def _renorm_impl(a: Tensor, p=2.0, dim=0, maxnorm=1.0) -> Tensor:
             a.grad = grad_a
         else:
             a.grad += grad_a
-
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
 
     out._backward = _backward
     out._prev = {a}
@@ -3031,11 +2819,6 @@ def _im2col_impl(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, group
         else:
             X.grad += dX
 
-        for hook in getattr(X, "_grad_hooks", []):
-            new_grad = hook(X.grad)
-            if new_grad is not None:
-                X.grad = new_grad
-
     out._backward = _backward
     out._prev = {X}
     return out
@@ -3082,11 +2865,6 @@ def _col2im_impl(cols: Tensor, X_shape, kernel_size: tuple, s: int, dilation: in
             cols.grad = dcols
         else:
             cols.grad += dcols
-
-        for hook in getattr(cols, "_grad_hooks", []):
-            new_grad = hook(cols.grad)
-            if new_grad is not None:
-                cols.grad = new_grad
 
     out._backward = _backward
     out._prev = {cols}
@@ -3143,11 +2921,6 @@ def _im2col_transpose_flat_impl(X: Tensor, kernel_size: tuple, s: int, output_sh
         else:
             X.grad += dX
 
-        for hook in getattr(X, "_grad_hooks", []):
-            new_grad = hook(X.grad)
-            if new_grad is not None:
-                X.grad = new_grad
-
     out._backward = _backward
     out._prev = {X}
     return out
@@ -3196,11 +2969,6 @@ def _col2im_transpose_gather_impl(cols: Tensor, X_shape: tuple, kernel_size: tup
             cols.grad = dcols
         else:
             cols.grad += dcols
-
-        for hook in getattr(cols, "_grad_hooks", []):
-            new_grad = hook(cols.grad)
-            if new_grad is not None:
-                cols.grad = new_grad
 
     out._backward = _backward
     out._prev = {cols}
@@ -3266,11 +3034,6 @@ def _gather_impl(a: Tensor, dim: int, index: Tensor) -> Tensor:
         else:
             a.grad += grad_input
 
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
-
     out._backward = _backward
     out._prev = {a}
     return out
@@ -3323,11 +3086,6 @@ def _scatter_impl(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
             else:
                 a.grad += out.grad
 
-            for hook in getattr(a, "_grad_hooks", []):
-                new_grad = hook(a.grad)
-                if new_grad is not None:
-                    a.grad = new_grad
-
         if src.requires_grad:
             grad_src = xp.take_along_axis(out.grad, index.data, axis=dim)
             if src.grad is None:
@@ -3335,13 +3093,8 @@ def _scatter_impl(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
             else:
                 src.grad += grad_src
 
-            for hook in getattr(src, "_grad_hooks", []):
-                new_grad = hook(src.grad)
-                if new_grad is not None:
-                    src.grad = new_grad
-
     out._backward = _backward
-    out._prev = {a, src}
+    out._prev = _parents(a, src)
     return out
 
 def scatter(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
@@ -3431,11 +3184,6 @@ def _sigmoid_impl(a: Tensor) -> Tensor:
         else:
             a.grad += grad_input
 
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
-
     out._backward = _backward
     out._prev = {a}
     return out
@@ -3482,11 +3230,6 @@ def _softmax_impl(a: Tensor, axis=-1) -> Tensor:
             a.grad = grad_input
         else:
             a.grad += grad_input
-
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
 
     out._backward = _backward
     out._prev = {a}
@@ -3537,11 +3280,6 @@ def _log_softmax_impl(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
         else:
             a.grad += grad_input
 
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
-
     out._backward = _backward
     out._prev = {a}
     return out
@@ -3588,11 +3326,6 @@ def _log_sigmoid_impl(a: Tensor) -> Tensor:
             a.grad = grad_input
         else:
             a.grad += grad_input
-
-        for hook in getattr(a, "_grad_hooks", []):
-            new_grad = hook(a.grad)
-            if new_grad is not None:
-                a.grad = new_grad
 
     out._backward = _backward
     out._prev = {a}
@@ -3651,11 +3384,6 @@ def _nll_loss_impl(log_probs: Tensor, target: Tensor) -> Tensor:
             log_probs.grad = grad * out.grad
         else:
             log_probs.grad += grad * out.grad
-
-        for hook in getattr(log_probs, "_grad_hooks", []):
-            new_grad = hook(log_probs.grad)
-            if new_grad is not None:
-                log_probs.grad = new_grad
 
     out._backward = _backward
     out._prev = {log_probs}
@@ -4097,12 +3825,6 @@ def _solve_impl(a: Tensor, b: Tensor) -> Tensor:
             else:
                 b.grad += grad_b
 
-            # Grad hooks for b
-            for hook in getattr(b, "_grad_hooks", []):
-                new_grad = hook(b.grad)
-                if new_grad is not None:
-                    b.grad = new_grad
-
         # Gradient w.r.t. A: dL/dA = - A^{-T} (dL/dx x^T) = - Z @ X^T
         if a.requires_grad:
             grad_A = -xp.matmul(Z, X_2d.T)
@@ -4112,14 +3834,8 @@ def _solve_impl(a: Tensor, b: Tensor) -> Tensor:
             else:
                 a.grad += grad_A
 
-            # Grad hooks for a
-            for hook in getattr(a, "_grad_hooks", []):
-                new_grad = hook(a.grad)
-                if new_grad is not None:
-                    a.grad = new_grad
-
     out._backward = _backward
-    out._prev = {a, b}
+    out._prev = _parents(a, b)
     return out
 
 def solve(a: Tensor, b: Tensor) -> Tensor:

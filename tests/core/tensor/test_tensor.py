@@ -159,7 +159,6 @@ def test_backward_requires_gradient_for_non_scalar_output(lunar):
     assert x.grad is None
 
 
-@pytest.mark.xfail(strict=True, reason="K-075")
 def test_backward_rejects_mismatched_gradient_shape(lunar):
     x = lunar.Tensor([0.1, -0.3], requires_grad=True)
     ref_x = torch.tensor([0.1, -0.3], dtype=torch.float64, requires_grad=True)
@@ -179,17 +178,14 @@ def test_backward_rejects_mismatched_gradient_shape(lunar):
         pytest.param(lambda x: x * x, id="x-times-x"),
         pytest.param(
             lambda x: x + x + x,
-            marks=pytest.mark.xfail(strict=True, reason="K-008"),
             id="x-plus-x-plus-x",
         ),
         pytest.param(
             lambda x: x.sum() + x.sum(),
-            marks=pytest.mark.xfail(strict=True, reason="K-073", raises=ValueError),
             id="two-sums",
         ),
         pytest.param(
             lambda x: x.mean() + x.mean(),
-            marks=pytest.mark.xfail(strict=True, reason="K-073", raises=ValueError),
             id="two-means",
         ),
         pytest.param(lambda x: (x * 0.3) - (x ** 2.1), id="shared-leaf-in-two-branches"),
@@ -208,7 +204,6 @@ def test_backward_accumulates_shared_leaf_contributions(lunar, expression):
     assert_close_torch(x.grad, ref_x.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-008")
 def test_backward_accumulates_direct_and_indirect_paths(lunar):
     a = lunar.Tensor([0.1, -0.3], requires_grad=True)
     b = lunar.Tensor([0.7, 1.1], requires_grad=True)
@@ -225,7 +220,6 @@ def test_backward_accumulates_direct_and_indirect_paths(lunar):
     assert_close_torch(b.grad, ref_b.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-008")
 def test_backward_does_not_share_gradients_between_tensors(lunar):
     a = lunar.Tensor([0.1, 0.3], requires_grad=True)
     b = lunar.Tensor([0.7, 1.1], requires_grad=True)
@@ -242,7 +236,6 @@ def test_backward_does_not_share_gradients_between_tensors(lunar):
     np.testing.assert_array_equal(upstream, expected)
 
 
-@pytest.mark.xfail(strict=True, reason="K-008")
 def test_backward_does_not_mutate_shared_output_gradient(lunar):
     x = lunar.Tensor([0.1, 0.3], requires_grad=True)
     ref_x = to_torch([0.1, 0.3], requires_grad=True)
@@ -260,7 +253,6 @@ def test_backward_does_not_mutate_shared_output_gradient(lunar):
     assert_close_torch(upstream, ref_upstream)
 
 
-@pytest.mark.xfail(strict=True, reason="K-071", raises=AssertionError)
 def test_accumulation_order_is_deterministic_across_processes(lunar):
     # Cancellation makes different accumulation orders observable at float64 precision.
     script = """
@@ -297,7 +289,6 @@ for _ in range(4):
     assert len(gradients) == 1, sorted(gradients)
 
 
-@pytest.mark.xfail(strict=True, reason="K-009", raises=RecursionError)
 def test_backward_through_5000_operations(lunar):
     x = lunar.Tensor(0.1, requires_grad=True)
     ref_x = torch.tensor(0.1, dtype=torch.float64, requires_grad=True)
@@ -332,7 +323,6 @@ def test_backward_broadcasts_across_leading_and_singleton_dimensions(lunar):
 
 
 @pytest.mark.parametrize("values", [0.1, [0.1, -0.3]])
-@pytest.mark.xfail(strict=True, reason="K-076")
 def test_leaf_backward_accumulates_across_calls(lunar, values):
     x = lunar.Tensor(values, requires_grad=True)
     ref_x = torch.tensor(values, dtype=torch.float64, requires_grad=True)
@@ -489,7 +479,7 @@ def test_activation_hooks_observe_and_replace_operation_output(lunar):
     [
         pytest.param(lambda x: x * 0.7, id="single-use"),
         pytest.param(
-            lambda x: x * x, marks=pytest.mark.xfail(strict=True, reason="K-078"), id="shared-leaf"
+            lambda x: x * x, id="shared-leaf"
         ),
     ],
 )

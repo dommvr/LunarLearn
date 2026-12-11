@@ -76,33 +76,33 @@ def unbroadcast(grad, shape):
     return grad
 
 def trace_graph(tensor, depth=0, visited=None):
+    """
+    Print each tensor of the autograd graph once, indented below the tensor computed from it.
+
+    Args:
+        tensor (Tensor): Tensor whose graph should be printed.
+        depth (int): Indentation level of `tensor`. Defaults to 0.
+        visited (set, optional): Tensors to leave out. Printed tensors are added to it.
+    """
     if visited is None:
         visited = set()
-    if tensor in visited:
-        return
-    visited.add(tensor)
-    print("  " * depth + f"Tensor(id={id(tensor)}, grad_fn={tensor.grad_fn}, shape={tensor.shape})")
-    for p in tensor._prev:
-        trace_graph(p, depth + 1, visited)
+
+    # A stack instead of recursion, as deep graphs would exceed Python's recursion limit
+    stack = [(tensor, depth)]
+    while stack:
+        t, level = stack.pop()
+        if t in visited:
+            continue
+        visited.add(t)
+        print("  " * level + f"Tensor(id={id(t)}, grad_fn={t.grad_fn}, shape={t.shape})")
+        stack.extend((p, level + 1) for p in reversed(tuple(t._prev)))
 
 def debug_topo(tensor: Tensor):
     """
     Prints the autograd graph in topological order.
     Shows each node's grad_fn and shape.
     """
-    topo = []
-    visited = set()
-
-    def build(node):
-        if node not in visited:
-            visited.add(node)
-            for child in node._prev:
-                build(child)
-            topo.append(node)
-
-    build(tensor)
-
-    for node in topo:
+    for node in tensor._topological_order():
         print(f"{node.grad_fn} -> {node.shape}")
 
 def _any_requires_grad(args):
@@ -173,13 +173,11 @@ def checkpoint(fn, *args, **kwargs):
             for orig, replica in zip(saved_args, re_args):
                 if isinstance(orig, Tensor) and getattr(orig, "requires_grad", False):
                     if replica.grad is not None:
-                        if orig.grad is None:
-                            orig.grad = replica.grad
-                        else:
-                            orig.grad += replica.grad
+                        orig._accumulate_grad(replica.grad)
 
     out_cp._backward = _backward
-    out_cp._prev = {a for a in args if isinstance(a, Tensor)}
+    # Distinct inputs in their original order, like the parents of any operation in ops.py
+    out_cp._prev = tuple(dict.fromkeys(a for a in args if isinstance(a, Tensor)))
     return out_cp
 
 
