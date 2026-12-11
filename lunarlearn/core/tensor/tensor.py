@@ -65,6 +65,12 @@ class Tensor(Stateful):
     # ======================================================
     # Display / Python integration
     # ======================================================
+    # Python disables hashing when __eq__ is defined without __hash__.
+    # Autograd uses sets to track parent and visited tensors by object identity.
+    def __hash__(self):
+        """Return the object's identity as its hash for its lifetime."""
+        return id(self)
+
     def __repr__(self):
         """
         String representation with truncated array contents.

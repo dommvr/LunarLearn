@@ -1,4 +1,4 @@
-from operator import add, mul
+from operator import add, mul, neg
 
 import numpy as np
 import pytest
@@ -6,7 +6,6 @@ import pytest
 from tests.helpers import assert_close_torch, check_grad, to_torch
 
 
-@pytest.mark.xfail(strict=True, reason="K-003")
 def test_tensor_set_and_dict_keys_use_identity(lunar):
     a = lunar.Tensor([2.0])
     alias = a
@@ -36,7 +35,6 @@ def test_tensor_equality_remains_elementwise(lunar):
 
 
 @pytest.mark.parametrize("op", [add, mul])
-@pytest.mark.xfail(strict=True, reason="K-003")
 def test_binary_operation_builds_graph_and_backpropagates(lunar, op):
     a = np.array([2.0, -3.0])
     b = np.array([1.5, 4.0])
@@ -58,7 +56,7 @@ def test_binary_operation_builds_graph_and_backpropagates(lunar, op):
     assert_close_torch(right.grad, torch_right.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-003")
+@pytest.mark.xfail(strict=True, reason="K-070")
 def test_tensor_helpers_on_sum_of_squares(lunar):
     def sum_of_squares(x):
         return (x * x).sum()
@@ -75,3 +73,10 @@ def test_tensor_helpers_on_sum_of_squares(lunar):
     expected.backward()
     assert_close_torch(tensor.grad, reference.grad)
     check_grad(sum_of_squares, (values,))
+
+
+def test_tensor_helpers_on_negation(lunar):
+    values = np.array([2.0, -3.0, 0.5])
+
+    assert_close_torch(-lunar.Tensor(values), -to_torch(values))
+    check_grad(neg, (values,))

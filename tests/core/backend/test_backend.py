@@ -90,7 +90,6 @@ def test_grad_guards_restore_state_after_exceptions(lunar):
     assert lunar.is_grad_enabled()
 
 
-@pytest.mark.xfail(strict=True, reason="K-003")
 def test_checkpoint_reenables_grad_for_recomputation(lunar):
     from lunarlearn.core.backend.backend import no_grad
     from lunarlearn.core.tensor.utils import checkpoint

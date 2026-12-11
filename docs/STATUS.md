@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-11 — testy regresji F1.3a (K-003, Z-007).
+Ostatnia aktualizacja: 2026-12-11 — zakończono F1.3a (K-003, Z-007).
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-11 — testy regresji F1.3a (K-003, Z-007).
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.3a — odblokowanie autogradu i smoke test helperów (`docs/PLAN.md` §6) |
-| Testy | `pytest`: 176 passed, 0 failed, 6 xfailed (K-003, K-004), 63 deselected (34,80 s). `pytest -m gpu`: 3 passed w F1.2. |
+| Następne zadanie | F1.3 — testy semantyki autogradu (`docs/PLAN.md` §6). Pilna propozycja Z-009. |
+| Testy | `pytest`: 181 passed, 0 failed, 2 xfailed (K-004, K-070), 63 deselected (35,18 s). `pytest -m gpu`: 3 passed w F1.2. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
 ### Środowisko F0.1
@@ -152,15 +152,23 @@ Ostatnia aktualizacja: 2026-12-11 — testy regresji F1.3a (K-003, Z-007).
 - Nowe otwarte problemy: K-066 (ustawienia z CLI), K-067 (import na CPU uruchamia CUDA) i K-068
   (`detach` gubi dtype). Uzupełniono K-004 i K-062. Pytanie Q-6, propozycje Z-007 i Z-008.
 
-### Weryfikacja F1.3a — testy
+### Weryfikacja F1.3a
 
-- Próba z `--runxfail` dała 1 passed i 5 failed. K-003 blokuje użycie `Tensor` jako klucza,
+- Przed naprawą próba z `--runxfail` dała 1 passed i 5 failed. K-003 blokował użycie `Tensor` jako klucza,
   budowę grafu dla `+` i `*`, próbę helperów na `sum(x * x)` i `checkpoint` z funkcją sześcienną.
   Każdy z pięciu przypadków zgłosił `TypeError: unhashable type: 'Tensor'` i otrzymał ścisły `xfail` K-003.
 - Porównanie elementowe `==` zwróciło tensor o kształcie i wartościach zgodnych z PyTorchem.
   Osobna próba wykazała różnicę typu maski (K-069).
-- Pełny szybki zestaw przeszedł z pięcioma xfailami K-003 i wcześniejszym xfailem K-004.
-  `ruff check tests` przeszedł, a `ruff check lunarlearn tests` zgłosił 167 wcześniejszych problemów.
+- Commit testowy `4833584` dał 176 passed, 0 failed i 6 xfailed (pięć K-003 i jeden K-004).
+- Po dodaniu `Tensor.__hash__` klucze `set` i `dict` rozróżniają obiekty o identycznych wartościach.
+  Dodawanie i mnożenie budują graf i dają gradienty zgodne z PyTorchem. Test K-012 sprawdza
+  rekalkulację funkcji sześciennej w `checkpoint` i przywrócenie trybu autogradu (Z-007).
+- `check_grad` i `assert_close_torch` przeszły na negacji rzeczywistych tensorów. Próba na `sum(x * x)`
+  zachowuje asercje i ma ścisły `xfail` K-070. `promote_dtype` sprowadza dwa wejścia float64 do float16,
+  przez co perturbacje ±1e-6 wokół −3 dają identyczny wynik `13.25` i zerowy gradient numeryczny.
+  Sonda w osobnym procesie potwierdziła zgodność gradientów po zastąpieniu samej promocji przez
+  `numpy.result_type`.
+- `ruff check tests` przeszedł, a `ruff check lunarlearn tests` zgłosił 167 wcześniejszych problemów.
 
 ### Kamienie milowe
 
@@ -196,8 +204,8 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Obszar | Ścieżka | Status | Cel | Teraz | Uwagi / problemy |
 |---|---|---|---|---|---|
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Start i podstawowe API sprawdzone na CPU/GPU. Otwarte K-004, K-027, K-062, K-063, K-066, K-067. `context.py` naprawić i eksportować (D-014). |
-| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L0 | Sprawdzono tworzenie tensora i rekalkulację w `checkpoint` z izolacją K-003. Otwarte K-003, K-008, K-009, K-010, K-015, K-055, K-059, K-068. |
-| Operacje (110 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L0 | K-011, K-013, K-064 |
+| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L1 | Na CPU sprawdzono klucze według tożsamości, prosty graf i rekalkulację `checkpoint` z gradientami porównanymi z PyTorchem. Szersze testy tensora i `Parameter` w F1.3. Otwarte K-008, K-009, K-010, K-015, K-055, K-059, K-068, K-069, K-070. |
+| Operacje (110 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L0 | Sprawdzono proste przypadki `+`, `*`, negacji i wartości `==`. Otwarte K-011, K-013, K-064, K-069, K-070. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L0 | K-020 |
 | Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |
 | Module, kontenery, Stateful | `nn/*.py`, `core/stateful.py` | Rdzeń | L4 | L0 | |
@@ -263,6 +271,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-026 | 2026-12-11 | **Własne kernele CUDA dla wybranych operacji** — w F8 jako zadanie [PLAN], po F1.8 i benchmarku z F4. Cel: wydajność na GPU i materiał edukacyjny. Operacje wybieramy według pomiarów, a czytelna wersja NumPy/CuPy zostaje. Szczegóły: PLAN.md §4, F8. |
 | D-027 | 2026-12-11 | **Błędna konfiguracja jest zgłaszana** (właściciel przyjął uwagi z przeglądu F1.2). Ostrzeżenie: `LUNAR_CONFIG` wskazuje nieistniejący plik albo `device: gpu` bez CuPy. Wyjątek: `load_yaml_config(path)` i `--config` z nieistniejącym plikiem (`FileNotFoundError`, wcześniej pusty słownik) oraz błędne `device`, `seed`, `mixed_precision`, `autograd` lub YAML niebędący mapą (`ValueError`). Wdrożono w K-065. |
 | D-028 | 2026-12-11 | **Seed CuPy przy pierwszym `use_gpu()`** (odpowiedź na Q-6, doprecyzowuje D-022). Import z `device: cpu` ustawia tylko seed NumPy i nie uruchamia CUDA. Pierwsze `use_gpu()` ustawia seed CuPy z bieżącego `SEED`, chyba że wcześniej wywołano `set_seed()` na GPU. Kolejne przełączenia nie zmieniają stanu RNG. `set_seed()` na GPU działa na oba generatory od razu, a na CPU ustawia NumPy, a CuPy przy najbliższym `use_gpu()`. Import z `device: gpu` ustawia oba. Zadanie: F1.8 (K-067). |
+| D-029 | 2026-12-11 | **Hash tensora według tożsamości.** `Tensor.__hash__` zwraca `id(self)` jak w PyTorchu. Zbiory rodziców i odwiedzonych węzłów autogradu rozróżniają obiekty o takich samych wartościach. `Tensor.__eq__` wykonuje porównanie elementowe. Zadanie F1.3a (K-003). |
 
 ### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (do weryfikacji w F1.9)
 
@@ -359,7 +368,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 |---|---|---|---|
 | K-001 | naprawione (`ef7f9ef`) | `core/tensor/tensor.py`, `core/tensor/utils.py` | `from ops import …`, `from utils import …` i `import ops` szukały modułów najwyższego poziomu. W kroku 4 F1.1 użyto jawnych importów względnych. |
 | K-002 | naprawione (`a2cd977`) | `core/tensor/tensor.py:2`, `core/tensor/parameter.py:3`, `core/stateful.py` | Rdzeń importował `Stateful` przez `nn/__init__.py`, co tworzyło cykl `core ↔ nn`. W kroku 3 F1.1 przeniesiono klasę do `core.stateful` i zachowano re-eksport z `lunarlearn.nn`. |
-| K-003 | otwarte | `core/tensor/tensor.py` (klasa `Tensor`), np. `core/tensor/ops.py:632` | `Tensor` definiuje `__eq__` bez `__hash__`, więc Python ustawia `__hash__ = None`. Operacje tworzące zbiory tensorów kończą się błędem. W kroku 5 F1.1 dodawanie dwóch tensorów odtworzyło `TypeError: unhashable type: 'Tensor'` w `out._prev = {a, b}`. `backward` też używa `visited = set()`. Zadanie: F1.3a. |
+| K-003 | naprawione (F1.3a) | `core/tensor/tensor.py:70`, `core/tensor/ops.py:632` | `Tensor` definiował `__eq__` bez `__hash__`, więc Python ustawiał `__hash__ = None`. Dodawanie odtwarzało `TypeError: unhashable type: 'Tensor'` w `out._prev = {a, b}`. `backward` też używa `visited = set()`. Dodano hash z `id(self)` (D-029). Regresje odtworzono w `4833584`. |
 | K-004 | otwarte | ~235 plików: `xp = backend.xp` na poziomie modułu; także `DTYPE`, `C_DTYPE`, `MIXED_PRECISION` | Wartość kopiowana w chwili importu. Ponieważ `from lunarlearn.core import use_gpu` importuje najpierw `ops.py` i resztę, `use_gpu()` / `set_dtype()` / `set_mixed_precision()` wywołane po imporcie **nie mają efektu** w tych modułach. Działało w starym płaskim układzie (`import lunarlearn.backend` nie ładował reszty). Wybór `device: gpu` w yaml działa (dzieje się przy imporcie backendu). Zweryfikowane na modelu zabawkowym. Dotyczy też CPU: `set_dtype("float64")` w fixture `lunar` nie zmienia domyślnego dtype `Tensor`/`ops` (float32 z yaml) — do F1.8 testy używają testowego configu float64 (F1.2). Przy imporcie kopiowane są też `SEED` (`data/synthetic/utils.py:5`, `data/datasets/utils.py:15`) i `SAFE_FACTOR` (`core/tensor/utils.py:10`, `core/engine/engine.py:20`), więc późniejsze `set_seed()` i `set_safety_factor()` ich nie zmieniają. Strażnik tych nazw nie sprawdza (z lektury kodu, przegląd F1.2). |
 | K-005 | naprawione (F1.2) | `core/backend/config.py` | Import wybiera pierwszy dostępny YAML w kolejności `LUNAR_CONFIG`, katalog roboczy, pakiet. Jawne `load_config()` scala YAML z nadpisaniami z CLI, a jawne `--config` wskazuje konkretny plik. Wynik `load_config()` nie jest stosowany w backendzie (K-066). |
 | K-006 | naprawione (F1.2) | `core/backend/backend.py` | Backend czyta klucz `autograd` używany w YAML i CLI. |
@@ -426,6 +435,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-067 | otwarte | `core/backend/backend.py:193-202,293` | Przy zainstalowanym CuPy import z `device: cpu` uruchamia CUDA, bo `set_seed()` woła `cupy.random.seed()`. Kosztuje to ok. 60 MiB pamięci GPU i 0,2 s. Regresja z F1.2, potwierdzona pomiarem względem `083d0b0`. Rozwiązanie: D-028. Zadanie: F1.8. |
 | K-068 | otwarte | `core/tensor/tensor.py:274` | `Tensor.detach()` gubi dtype, bo tworzy `Tensor` bez argumentu `dtype`. Przy domyślnym configu float64, int32 i float16 stają się float32. `checkpoint` korzysta z `detach`, więc też zmienia dtype wyniku. Test musi użyć dtype innego niż domyślny, bo testowy config float64 ukrywa błąd dla float64. Potwierdzone w przeglądzie F1.2. Zadanie: F1.3 / F1.3N. |
 | K-069 | otwarte | `core/tensor/ops.py:873-887`, `core/tensor/tensor.py:27-32` | `_eq_impl` opakowuje wynik `a.data == b.data` w `Tensor` bez jawnego `dtype`, więc maska przyjmuje domyślny typ backendu. Dla `[2., -3.] == [2., 4.]` na CPU z configiem testowym LunarLearn daje `float64`, PyTorch daje `torch.bool`, a docstring `eq` mówi o masce rzutowanej na typ całkowity. Zweryfikować kontrakt typu maski w F1.3 / F1.3N. |
+| K-070 | otwarte | `core/tensor/utils.py:37-61`, `core/tensor/ops.py:581-587` (`elementwise_op`) | `promote_dtype` zwraca float16 dla dwóch wejść float64. `elementwise_op` zaokrągla przez to dane obu argumentów do float16 przy wyłączonym AMP. Późniejsze opakowanie wyniku w float64 nie odzyskuje precyzji. `sum(x * x)` dla `x = [2., -3. ± 1e-6, 0.5]` daje dwukrotnie `13.25`, więc gradient numeryczny w drugim elemencie wychodzi zero mimo niezerowego gradientu analitycznego. Ścisły `xfail` w `tests/core/tensor/test_tensor.py`. Zadanie F1.3 / F1.3N. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -463,3 +473,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-006 | 2026-12-11 | F1.2, Codex | Włączyć K-062 do F1.8 i sprawdzić zachowanie przy zainstalowanym CuPy bez dostępnego urządzenia CUDA. | otwarta (F1.8) |
 | Z-007 | 2026-12-11 | przegląd F1.2, Claude Code | W F1.3a po naprawie K-003 usunąć `monkeypatch` z `Tensor.__hash__` w `test_checkpoint_reenables_grad_for_recomputation` (`tests/core/backend/test_backend.py`) i zastąpić funkcję tożsamościową nieliniową (np. `v * v * v`), porównując gradient z PyTorchem. Obecny test nie sprawdza odbudowy grafu. Ręczna próba dała poprawny gradient. | przyjęta → pkt 3 promptu F1.3a i tabela F1 w PLAN.md |
 | Z-008 | 2026-12-11 | przegląd F1.2, Claude Code | Wpisać K-066 i K-067 do tabeli i promptu F1.8, a K-068 do F1.3 i F1.3N. Strażnika K-004 rozszerzyć w F1.8 o `SEED` i `SAFE_FACTOR`. | przyjęta → K-068 w promptach F1.3 i F1.3N, K-066, K-067 i strażnik K-004 w pkt 6, 9, 10 promptu F1.8-P; tabela F1 |
+| Z-009 | 2026-12-11 | F1.3a, Codex | Uwzględnić K-069 i K-070 w F1.3 i F1.3N. Ustalić kontrakt typu maski porównania i sprawdzić zachowanie precyzji float64 w `elementwise_op` przy wyłączonym AMP. | pilna |
