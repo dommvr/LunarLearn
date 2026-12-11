@@ -35,10 +35,12 @@ def test_tensor_equality_remains_elementwise(lunar):
 
 
 @pytest.mark.parametrize("op", [add, mul])
+@pytest.mark.xfail(strict=True, reason="K-070", raises=AssertionError)
 def test_binary_operation_builds_graph_and_backpropagates(lunar, op):
-    a = np.array([2.0, -3.0])
-    b = np.array([1.5, 4.0])
-    upstream = np.array([3.0, -0.5])
+    # These values are inexact in float16, so a loss of precision is visible.
+    a = np.array([0.1, -3.3])
+    b = np.array([1.1, 4.3])
+    upstream = np.array([0.3, -0.7])
     left = lunar.Tensor(a, requires_grad=True)
     right = lunar.Tensor(b, requires_grad=True)
     torch_left = to_torch(a, requires_grad=True)
@@ -56,23 +58,27 @@ def test_binary_operation_builds_graph_and_backpropagates(lunar, op):
     assert_close_torch(right.grad, torch_right.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-070")
-def test_tensor_helpers_on_sum_of_squares(lunar):
-    def sum_of_squares(x):
-        return (x * x).sum()
+def _sum_of_squares(x):
+    return (x * x).sum()
 
+
+def test_sum_of_squares_matches_torch(lunar):
     values = np.array([2.0, -3.0, 0.5])
     tensor = lunar.Tensor(values, requires_grad=True)
     reference = to_torch(values, requires_grad=True)
 
-    actual = sum_of_squares(tensor)
-    expected = sum_of_squares(reference)
+    actual = _sum_of_squares(tensor)
+    expected = _sum_of_squares(reference)
     assert_close_torch(actual, expected)
 
     actual.backward()
     expected.backward()
     assert_close_torch(tensor.grad, reference.grad)
-    check_grad(sum_of_squares, (values,))
+
+
+@pytest.mark.xfail(strict=True, reason="K-070", raises=AssertionError)
+def test_check_grad_on_sum_of_squares(lunar):
+    check_grad(_sum_of_squares, (np.array([2.0, -3.0, 0.5]),))
 
 
 def test_tensor_helpers_on_negation(lunar):
