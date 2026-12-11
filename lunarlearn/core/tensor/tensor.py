@@ -66,6 +66,9 @@ class Tensor(Stateful):
     # ======================================================
     # Display / Python integration
     # ======================================================
+    # Let ndarray arithmetic defer to Tensor's reflected operators.
+    __array_ufunc__ = None
+
     # Equal objects must have equal hashes. An inherited hash may break this rule, so
     # Python sets __hash__ = None in every class that defines __eq__ without __hash__.
     # Autograd tracks parent and visited tensors in sets, by object identity.

@@ -1,3 +1,5 @@
+import math
+
 import lunarlearn.core.backend.backend as backend
 from .tensor import Tensor
 from .utils import ensure_tensor, normalize_index, unbroadcast, promote_dtype
@@ -222,21 +224,30 @@ def unary_op(a: Tensor, op, grad_fn, name):
     Args:
         a (Tensor): Input tensor.
         op (callable): Forward operation applied to `a.data`.
-        grad_fn (callable): Function computing gradient wrt input.
+        grad_fn (callable): Takes the upstream gradient and input data and returns
+            the input gradient as an array or a one-element tuple.
         name (str): Name of the operation.
 
     Returns:
-        Tensor: Result tensor with autograd tracking.
+        Tensor: Result tensor with the input dtype and autograd tracking.
+    """
+    return _unary_op(a, op, grad_fn, name)
+
+def _unary_op(a, op, grad_fn, name, *, promote_integral=False, preserve_dtype=True):
+    """Apply a unary operation, optionally promoting integer and boolean inputs.
+
+    Transcendental functions need a floating dtype for the calculation and result.
+    Arithmetic such as negation keeps the input dtype.
     """
     a = ensure_tensor(a)
     dtype = a.dtype
+    if promote_integral and dtype.kind in "biu":
+        dtype = backend.DTYPE
     data = op(a.data.astype(dtype))
     requires_grad = a.requires_grad
     if not backend.is_grad_enabled():
         requires_grad = False
-    out = Tensor(data, 
-                 requires_grad=requires_grad,
-                 dtype=dtype)
+    out = Tensor(data, requires_grad=requires_grad, dtype=dtype if preserve_dtype else data.dtype)
     out.is_leaf = False
     out.grad_fn = name
 
@@ -246,8 +257,9 @@ def unary_op(a: Tensor, op, grad_fn, name):
         if not a.requires_grad:
             return
         
-        grad_out = out.grad.astype(dtype, copy=False)
-        grad_a = grad_fn(grad_out, a.data)[0]
+        grad_a = grad_fn(out.grad, a.data.astype(dtype, copy=False))
+        if isinstance(grad_a, tuple):
+            (grad_a,) = grad_a
         a._accumulate_grad(unbroadcast(grad_a, a.shape))
 
     out._backward = _backward
@@ -255,11 +267,12 @@ def unary_op(a: Tensor, op, grad_fn, name):
     return _apply_activation_hooks(out, a)
 
 def _exp_impl(a: Tensor) -> Tensor:
-    return unary_op(
+    return _unary_op(
         a,
         op=xp.exp,
         grad_fn=lambda grad_out, a_data: grad_out * xp.exp(a_data),
         name="exp",
+        promote_integral=True,
     )
 
 def exp(a: Tensor) -> Tensor:
@@ -270,16 +283,17 @@ def exp(a: Tensor) -> Tensor:
         a (Tensor): Input tensor.
 
     Returns:
-        Tensor: exp(a).
+        Tensor: exp(a), with integer and boolean inputs promoted to the default float dtype.
     """
     return dispatch_amp("exp", _exp_impl, a)
 
 def _log_impl(a: Tensor) -> Tensor:
-    return unary_op(
+    return _unary_op(
         a,
         op=xp.log,
         grad_fn=lambda grad_out, a_data: grad_out / a_data,
         name="log",
+        promote_integral=True,
     )
 
 def log(a: Tensor) -> Tensor:
@@ -290,16 +304,17 @@ def log(a: Tensor) -> Tensor:
         a (Tensor): Input tensor.
 
     Returns:
-        Tensor: log(a).
+        Tensor: log(a), with integer and boolean inputs promoted to the default float dtype.
     """
     return dispatch_amp("log", _log_impl, a)
 
 def _sqrt_impl(a: Tensor) -> Tensor:
-    return unary_op(
+    return _unary_op(
         a,
         op=xp.sqrt,
         grad_fn=lambda grad_out, a_data: grad_out / (2 * xp.sqrt(a_data)),
         name="sqrt",
+        promote_integral=True,
     )
 
 def sqrt(a: Tensor) -> Tensor:
@@ -310,16 +325,17 @@ def sqrt(a: Tensor) -> Tensor:
         a (Tensor): Input tensor.
 
     Returns:
-        Tensor: sqrt(a).
+        Tensor: sqrt(a), with integer and boolean inputs promoted to the default float dtype.
     """
     return dispatch_amp("sqrt", _sqrt_impl, a)
 
 def _abs_impl(a: Tensor) -> Tensor:
-    return unary_op(
+    return _unary_op(
         a,
         op=xp.abs,
         grad_fn=lambda grad_out, a_data: (grad_out * xp.sign(a_data),),
-        name="abs"
+        name="abs",
+        preserve_dtype=False,
     )
 
 def abs(a: Tensor) -> Tensor:
@@ -330,7 +346,7 @@ def abs(a: Tensor) -> Tensor:
         a (Tensor): Input tensor.
 
     Returns:
-        Tensor: Absolute value of `a`.
+        Tensor: Absolute value of `a`. For complex inputs the result is the real modulus.
     """
     return dispatch_amp("abs", _abs_impl, a)
 
@@ -424,11 +440,14 @@ def l2_normalize(a: Tensor, axis: int = -1, eps: float = 1e-8) -> Tensor:
 
 def _clip_impl(a: Tensor, a_min, a_max) -> Tensor:
     a = ensure_tensor(a)
-    data = xp.clip(a.data, a_min, a_max)
+    values = a.data
+    if a.dtype.kind in "biu" and any(type(bound) is float for bound in (a_min, a_max)):
+        values = values.astype(backend.DTYPE)
+    data = xp.clip(values, a_min, a_max)
     requires_grad = a.requires_grad
     if not backend.is_grad_enabled():
         requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=requires_grad, dtype=data.dtype)
     out.is_leaf = False
     out.grad_fn = "clip"
 
@@ -443,11 +462,14 @@ def _clip_impl(a: Tensor, a_min, a_max) -> Tensor:
         if not a.requires_grad:
             return
         
-        grad_a = out.grad * ((a.data >= a_min) & (a.data <= a_max))
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
+        # Inside the interval clip is the identity. At the bounds we choose zero.
+        inside = xp.ones_like(values, dtype=bool)
+        if a_min is not None:
+            inside = inside & (values > a_min)
+        if a_max is not None:
+            inside = inside & (values < a_max)
+        grad_a = xp.where(inside, out.grad, 0)
+        a._accumulate_grad(unbroadcast(grad_a, a.shape))
 
     out._backward = _backward
     out._prev = {a}
@@ -459,45 +481,37 @@ def clip(a: Tensor, a_min, a_max) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        a_min (scalar): Minimum allowed value.
-        a_max (scalar): Maximum allowed value.
+        a_min (scalar, array-like, or None): Lower bound, or None for no lower bound.
+        a_max (scalar, array-like, or None): Upper bound, or None for no upper bound.
 
     Returns:
-        Tensor: Tensor with values clipped between a_min and a_max.
+        Tensor: Values clipped to the bounds. The input gradient passes through
+        strictly inside the interval and is zero at and beyond each bound.
     """
     return dispatch_amp("clip", _clip_impl, a, a_min=a_min, a_max=a_max)
 
+def _error_function(data, scalar_op):
+    """Evaluate the error function directly on the input's device."""
+    if xp.__name__ == "cupy":
+        from cupyx.scipy import special
+
+        return getattr(special, scalar_op.__name__)(data)
+
+    # NumPy has no erf or erfc. A declared dtype also handles empty arrays.
+    return xp.vectorize(scalar_op, otypes=[data.dtype.char])(data)
+
+def _erf_grad(grad_out, data):
+    """Apply the derivative of erf, 2/sqrt(pi) * exp(-x^2)."""
+    return grad_out * (2.0 / math.sqrt(math.pi)) * xp.exp(-(data ** 2))
+
 def _erf_impl(a: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    data = xp.erf(a.data)
-    requires_grad = a.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
-    out.is_leaf = False
-    out.grad_fn = "erf"
-
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
-
-    def _backward():
-        if out.grad is None:
-            return
-        if not a.requires_grad:
-            return
-        
-        # derivative: d/dx erf(x) = 2/sqrt(pi) * exp(-x^2)
-        grad_a = out.grad * (2.0 / xp.sqrt(xp.pi)) * xp.exp(-(a.data ** 2))
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
-
-    out._backward = _backward
-    out._prev = {a}
-    return out
+    return _unary_op(
+        a,
+        op=lambda data: _error_function(data, math.erf),
+        grad_fn=_erf_grad,
+        name="erf",
+        promote_integral=True,
+    )
 
 def erf(a: Tensor) -> Tensor:
     """
@@ -510,41 +524,19 @@ def erf(a: Tensor) -> Tensor:
         a (Tensor): Input tensor.
 
     Returns:
-        Tensor: erf(a).
+        Tensor: erf(a), with integer and boolean inputs promoted to the default float dtype.
     """
     return dispatch_amp("erf", _erf_impl, a)
 
 def _erfc_impl(a: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    data = xp.erfc(a.data)
-    requires_grad = a.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
-    out.is_leaf = False
-    out.grad_fn = "erfc"
-
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
-
-    def _backward():
-        if out.grad is None:
-            return
-        if not a.requires_grad:
-            return
-        
-        # derivative of erfc(x) = -2/sqrt(pi) * exp(-x^2)
-        grad_a = out.grad * (-2.0 / xp.sqrt(xp.pi)) * xp.exp(-(a.data ** 2))
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
-
-    out._backward = _backward
-    out._prev = {a}
-    return out
+    # Evaluate erfc directly to retain precision where erf(x) rounds to 1.
+    return _unary_op(
+        a,
+        op=lambda data: _error_function(data, math.erfc),
+        grad_fn=lambda grad_out, data: -_erf_grad(grad_out, data),
+        name="erfc",
+        promote_integral=True,
+    )
 
 def erfc(a: Tensor) -> Tensor:
     """
@@ -554,7 +546,8 @@ def erfc(a: Tensor) -> Tensor:
         a (Tensor): Input tensor.
 
     Returns:
-        Tensor: erfc(a) = 1 - erf(a).
+        Tensor: erfc(a) = 1 - erf(a), with integer and boolean inputs promoted to
+        the default float dtype.
     """
     return dispatch_amp("erfc", _erfc_impl, a)
 
@@ -806,19 +799,14 @@ def _where_impl(condition: Tensor, a: Tensor, b: Tensor) -> Tensor:
         
         grad_out = out.grad
 
+        # Sum the selected contributions across axes expanded by broadcasting.
         if a.requires_grad:
-            grad_a = grad_out * mask
-            if a.grad is None:
-                a.grad = grad_a
-            else:
-                a.grad += grad_a
+            grad_a = xp.where(mask, grad_out, 0)
+            a._accumulate_grad(unbroadcast(grad_a, a.shape))
 
         if b.requires_grad:
-            grad_b = grad_out * ~mask
-            if b.grad is None:
-                b.grad = grad_b
-            else:
-                b.grad += grad_b
+            grad_b = xp.where(mask, 0, grad_out)
+            b._accumulate_grad(unbroadcast(grad_b, b.shape))
 
     out._backward = _backward
     out._prev = _parents(a, b)
@@ -834,7 +822,9 @@ def where(condition: Tensor, a: Tensor, b: Tensor) -> Tensor:
         b (Tensor): Tensor to select from when condition is False.
 
     Returns:
-        Tensor: Tensor formed by choosing elements from `a` or `b`.
+        Tensor: Selected elements with the broadcast shape of the condition and both
+        operands. Each operand receives the sum of its selected gradient contributions
+        across broadcast axes.
     """
     return dispatch_amp("where", _where_impl, condition, a, b)
 
@@ -3141,11 +3131,12 @@ def scatter(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
 # ============================================================================
 
 def _tanh_impl(a: Tensor) -> Tensor:
-    return unary_op(
+    return _unary_op(
         a,
         op=xp.tanh,
         grad_fn=lambda grad_out, a_data: grad_out * (1 - xp.tanh(a_data) ** 2),
         name="tanh",
+        promote_integral=True,
     )
 
 def tanh(a: Tensor) -> Tensor:
@@ -3156,7 +3147,7 @@ def tanh(a: Tensor) -> Tensor:
         a (Tensor): Input tensor.
 
     Returns:
-        Tensor: tanh(a).
+        Tensor: tanh(a), with integer and boolean inputs promoted to the default float dtype.
     """
     return dispatch_amp("tanh", _tanh_impl, a)
 

@@ -12,38 +12,10 @@ pytest_plugins = ("tests.core.ops_checks",)
 _SPECS = {spec.name: spec for spec in OPS if spec.group == "A"}
 _CASES = [(spec, case) for spec in _SPECS.values() for case in spec.inputs()]
 _TRANSCENDENTALS = ("exp", "log", "sqrt", "tanh")
-_ERROR_FUNCTIONS = ("erf", "erfc")
-_MISSING_ERROR_FUNCTION = pytest.mark.xfail(
-    strict=True, reason="K-107", raises=AttributeError
-)
 
 
-def _param(spec, case, marks=()):
-    return pytest.param(spec, case, id=f"{spec.name}-{case.name}", marks=marks)
-
-
-def _clip_boundary_marker():
-    # Clamp has multiple valid subgradients at its bounds. Use the installed
-    # reference's convention to decide whether K-108 applies.
-    inputs = torch.tensor([-0.5, 0.5], requires_grad=True)
-    (grad,) = torch.autograd.grad(torch.clamp(inputs, -0.5, 0.5).sum(), inputs)
-    return pytest.mark.xfail(
-        bool((grad == 0).all()), strict=True, reason="K-108", raises=AssertionError
-    )
-
-
-def _backward_param(spec, case):
-    marks = ()
-    if spec.name in _TRANSCENDENTALS:
-        error = IndexError if case.name == "scalar" else AssertionError
-        marks = pytest.mark.xfail(strict=True, reason="K-072", raises=error)
-    elif spec.name == "where" and case.name in ("broadcast", "empty"):
-        marks = pytest.mark.xfail(strict=True, reason="K-087", raises=AssertionError)
-    elif spec.name in _ERROR_FUNCTIONS:
-        marks = _MISSING_ERROR_FUNCTION
-    elif spec.name == "clip" and case.name == "at-bounds":
-        marks = _clip_boundary_marker()
-    return _param(spec, case, marks)
+def _param(spec, case):
+    return pytest.param(spec, case, id=f"{spec.name}-{case.name}")
 
 
 def _typed_args(case, dtype, promoted_operand=None):
@@ -111,12 +83,7 @@ def _assert_forward(backend, spec, case, args):
 @pytest.mark.parametrize("dtype", [np.float32, np.float64], ids=["float32", "float64"])
 @pytest.mark.parametrize(
     ("spec", "case"),
-    [
-        _param(
-            spec, case, _MISSING_ERROR_FUNCTION if spec.name in _ERROR_FUNCTIONS else ()
-        )
-        for spec, case in _CASES
-    ],
+    [_param(spec, case) for spec, case in _CASES],
 )
 def test_forward(ops_backend, spec, case, dtype):
     _assert_forward(ops_backend, spec, case, _typed_args(case, dtype))
@@ -137,7 +104,6 @@ def test_mixed_float_dtype(ops_backend, spec, case, operand):
     )
 
 
-@pytest.mark.xfail(strict=True, reason="K-088", raises=AssertionError)
 @pytest.mark.parametrize(
     "spec", [_SPECS[name] for name in _TRANSCENDENTALS], ids=lambda spec: spec.name
 )
@@ -154,7 +120,7 @@ def test_transcendental_integer_input(ops_backend, spec):
 @pytest.mark.parametrize("dtype", [np.float32, np.float64], ids=["float32", "float64"])
 @pytest.mark.parametrize(
     ("spec", "case"),
-    [_backward_param(spec, case) for spec, case in _CASES if spec.differentiable],
+    [_param(spec, case) for spec, case in _CASES if spec.differentiable],
 )
 def test_backward(ops_backend, spec, case, dtype):
     args = _typed_args(case, dtype)
@@ -184,7 +150,7 @@ def test_backward(ops_backend, spec, case, dtype):
 @pytest.mark.parametrize(
     ("spec", "case"),
     [
-        _backward_param(spec, case)
+        _param(spec, case)
         for spec, case in _CASES
         if spec.differentiable and case.smooth
     ],
