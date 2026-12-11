@@ -78,25 +78,7 @@ _PACKAGES = (
     "utils.loggers",
 )
 _BLOCKED: dict[str, tuple[str, ...]] = {
-    "K-016": (
-        "nn",
-        "nn.activations",
-        "nn.deepsupervision",
-        "nn.gans",
-        "nn.inception",
-        "nn.initializations",
-        "nn.layers",
-        "nn.loss",
-        "nn.normalization",
-        "nn.optim",
-        "nn.optim.lr_finder",
-        "nn.optim.optimizers",
-        "nn.optim.schedulers",
-        "nn.regularizers",
-        "nn.resblocks",
-        "nn.transformer",
-        "nn.transformer.attention",
-        "nn.transformer.utils",
+    "K-057": (
         "ml",
         "ml.cluster",
         "ml.decomp",
@@ -127,7 +109,7 @@ _BLOCKED: dict[str, tuple[str, ...]] = {
     ),
 }
 _KNOWN_ERRORS: dict[str, str | tuple[str, ...]] = {
-    "K-016": "ModuleNotFoundError: No module named 'cyclic_lr'",
+    "K-057": "ImportError: cannot import name 'LoRAParameter' from partially initialized module 'lunarlearn.train.finetuning'",
 }
 
 _REPORT_PREFIX = "LUNARLEARN_IMPORT_REPORT="

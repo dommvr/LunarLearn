@@ -3,7 +3,7 @@ from .base_scheduler import BaseScheduler
 from .adas import AdaS
 from .cosine_annealing import CosineAnnealing
 from .cosine_power_annealing import CosinePowerAnnealing
-from cyclic_lr import CyclicLR
+from .cyclic_lr import CyclicLR
 from .exponential_decay import ExponentialDecay
 from .exponential_warmup import ExponentialWarmup
 from .fixedstep import FixedStep
