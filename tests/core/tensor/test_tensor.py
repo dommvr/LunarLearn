@@ -450,7 +450,6 @@ def test_clone_preserves_gradient_path(lunar):
     assert_close_torch(x.grad, ref_x.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-079")
 def test_activation_hooks_observe_and_replace_operation_output(lunar):
     x = lunar.Tensor([0.1, -0.3], requires_grad=True)
     ref_x = to_torch([0.1, -0.3], requires_grad=True)

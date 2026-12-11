@@ -31,6 +31,27 @@ def _parents(*tensors):
     """
     return tuple(dict.fromkeys(tensors))
 
+def _apply_activation_hooks(out, *inputs):
+    """Pass an operation's output through the activation hooks of its inputs.
+
+    A hook may return a new tensor computed from `out`, e.g. out * 0.7. Autograd then
+    needs both steps, inputs -> out -> out * 0.7, so call this helper after setting
+    `_backward` and `_prev` of `out`.
+
+    Args:
+        out (Tensor): Output of the operation.
+        *inputs (Tensor): Operands whose hooks should run, each of them once.
+
+    Returns:
+        Tensor: `out` or the tensor returned by the last hook that replaced it.
+    """
+    for t in _parents(*inputs):
+        for hook in t._activation_hooks:
+            new_out = hook(out)
+            if new_out is not None:
+                out = new_out
+    return out
+
 # ============================================================================
 # Creation operations
 # ============================================================================
@@ -219,11 +240,6 @@ def unary_op(a: Tensor, op, grad_fn, name):
     out.is_leaf = False
     out.grad_fn = name
 
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
-    
     def _backward():
         if out.grad is None:
             return
@@ -235,8 +251,8 @@ def unary_op(a: Tensor, op, grad_fn, name):
         a._accumulate_grad(unbroadcast(grad_a, a.shape))
 
     out._backward = _backward
-    out._prev = {a}
-    return out
+    out._prev = _parents(a)
+    return _apply_activation_hooks(out, a)
 
 def _exp_impl(a: Tensor) -> Tensor:
     return unary_op(
@@ -572,12 +588,6 @@ def elementwise_op(a: Tensor, b: Tensor, op, grad_fn, name):
     out.is_leaf = False
     out.grad_fn = name
 
-    for t in (a, b):
-        for hook in getattr(t, "_activation_hooks", []):
-            new_out = hook(out)
-            if new_out is not None:
-                out = new_out
-
     def _backward():
         if out.grad is None:
             return
@@ -596,7 +606,7 @@ def elementwise_op(a: Tensor, b: Tensor, op, grad_fn, name):
 
     out._backward = _backward
     out._prev = _parents(a, b)
-    return out
+    return _apply_activation_hooks(out, a, b)
 
 def _add_impl(a: Tensor, b: Tensor) -> Tensor:
     return elementwise_op(

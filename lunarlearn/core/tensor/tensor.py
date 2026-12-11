@@ -310,10 +310,11 @@ class Tensor(Stateful):
     
     def register_activation_hook(self, hook_fn):
         """
-        Register a activation hook to be called when this tensor computes a data.
+        Register an activation hook, called on the output of each operation that uses this tensor.
 
         Args:
-            hook_fn (Callable): A function that takes a gradient Tensor and returns a (possibly modified) Tensor.
+            hook_fn (Callable): A function that takes the output Tensor and returns a replacement or None.
+                Gradients flow through the operations used to compute the replacement.
         Returns:
             The hook function (so it can be removed later if desired).
         """
