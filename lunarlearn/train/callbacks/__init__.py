@@ -4,6 +4,6 @@ from .model_checkpoint import ModelCheckpoint
 
 __all__ = [
     "EarlyStopping",
-    "GradientChecker",
+    "gradient_check",
     "ModelCheckpoint"
 ]

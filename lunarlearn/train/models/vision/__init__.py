@@ -22,6 +22,7 @@ from .efficientnet import EfficientNetB4
 from .efficientnet import EfficientNetB5
 from .efficientnet import EfficientNetB6
 from .efficientnet import EfficientNetB7
+from .googlenet import GoogLeNet
 from .mobilenet import MobileNetV2
 from .mobilenet import MobileNetV2_0_5
 from .mobilenet import MobileNetV2_1_0
@@ -31,6 +32,10 @@ from .resnet import ResNet18
 from .resnet import ResNet34
 from .resnet import ResNet50
 from .resnet import ResNeXt50
+from .swin import Swin
+from .swin import SwinTiny
+from .swin import SwinSmall
+from .swin import SwinBase
 from .vgg import VGG
 from .vgg import VGG11
 from .vgg import VGG13
@@ -63,6 +68,7 @@ __all__ = [
     "EfficientNetB5",
     "EfficientNetB6",
     "EfficientNetB7",
+    "GoogLeNet",
     "MobileNetV2",
     "MobileNetV2_0_5",
     "MobileNetV2_1_0",
@@ -72,6 +78,10 @@ __all__ = [
     "ResNet34",
     "ResNet50",
     "ResNeXt50",
+    "Swin",
+    "SwinTiny",
+    "SwinSmall",
+    "SwinBase",
     "VGG",
     "VGG11",
     "VGG13",
