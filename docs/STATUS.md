@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-11 — F1.1-E, sesja 2 (kroki 7–12).
+Ostatnia aktualizacja: 2026-12-11 — zakończono F1.1-E, sesja 3 (kroki 13–17).
 
 ---
 
@@ -14,9 +14,9 @@ Ostatnia aktualizacja: 2026-12-11 — F1.1-E, sesja 2 (kroki 7–12).
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.1-E — sesja 3, kroki 13–17 (Codex · high, `docs/plans/F1.1.md`) |
-| Testy | `pytest`: 117 passed, 0 failed, 1 xfailed (K-004), 61 deselected (33,61 s). `pytest -m gpu`: 1 passed (F0.4). |
-| Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi i testowymi oraz w osobnych procesach w trybie `slow`. |
+| Następne zadanie | F1.2 — backend i konfiguracja (`docs/PLAN.md` §6) |
+| Testy | `pytest`: 119 passed, 0 failed, 1 xfailed (K-004), 61 deselected (31,41 s). `pytest -m gpu`: 1 passed. |
+| Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
 ### Środowisko F0.1
 
@@ -110,6 +110,21 @@ Ostatnia aktualizacja: 2026-12-11 — F1.1-E, sesja 2 (kroki 7–12).
 - `ruff check lunarlearn tests` zgłasza 174 problemy (wcześniej 175), w tym 4 błędy składni K-034.
   Żaden zmieniony plik nie ma więcej problemów. `ruff check tests` przechodzi. Nie wykryto nowych K.
 
+### Weryfikacja F1.1-E, sesja 3
+
+- Jawne krotki indeksów w obu modułach konwolucji przechodzą analizę składni Pythona 3.10.
+  Potwierdzono wszystkie eksporty z kroku 14, również przez `import *`. `Trainer` przeszedł siedem
+  prób pierwszego importu lub importu po wskazanym pakiecie.
+- Dwa testy AST przechodzą. Na kopii poza repozytorium strażnik wykrył przywrócony import
+  `KMeans` z pakietu-przodka, niejednoznaczny re-eksport `make_classification` i cykl po przeniesieniu
+  importu `LoRAParameter` na poziom modułu. Dodatek A planu znajduje 0 naruszeń.
+- Szybki `pytest` dał 119 passed, 1 xfailed (K-004) i 0 failed w 31,41 s. Testy importów dały po
+  60 passed w obu trybach. Tryb `slow` trwał 130,21 s. GPU dało 1 passed. Wystąpiły znane
+  ostrzeżenia K-036 i ostrzeżenie CuPy o `CUDA_PATH`.
+- `ruff check lunarlearn tests` zgłasza 169 problemów bez błędów składni. `ruff check tests` przechodzi.
+  W żadnym ze 189 zmienionych plików Pythona liczba problemów nie wzrosła względem bazy planu `d28b3c1`.
+  W sesji 3 nie wykryto nowych K.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -150,7 +165,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |
 | Module, kontenery, Stateful | `nn/*.py`, `core/stateful.py` | Rdzeń | L4 | L0 | |
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L0 | |
-| Warstwy | `nn/layers/` | Rdzeń | L4 | L0 | K-024, K-034, K-060, K-061; `conv2d.py`, `conv2d_transpose.py` → usunąć (D-006); `spectralnorm.py` → dokończyć jako wrapper (D-007) |
+| Warstwy | `nn/layers/` | Rdzeń | L4 | L0 | K-024, K-060, K-061; `conv2d.py`, `conv2d_transpose.py` → usunąć (D-006); `spectralnorm.py` → dokończyć jako wrapper (D-007) |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L0 | YOLOLoss zależy od `train/models/detection/utils.py` |
 | Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L0 | |
 | Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L0 | |
@@ -159,13 +174,13 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | ResBlocki, Inception, DeepSupervision | `nn/resblocks/`, `nn/inception/`, `nn/deepsupervision/` | Zostaje | L3 | L0 | |
 | Transformer, attention | `nn/transformer/` | Zostaje | L3 | L0 | K-013 (expand_dims, elu), K-035; brak `__init__.py` w `transformer/utils/` |
 | GAN | `nn/gans/` | Zostaje | L3 | L0 | |
-| Trainer | `train/trainer.py` | Rdzeń | L3 | L0 | K-028 |
-| Callbacki, metryki, grad processor, scheduler manager, freeze manager | `train/callbacks/`, `metrics/`, `gradient_processor/`, `scheduler_manager/`, `freezemanager/`, `utils/` | Zostaje | L2 | L0 | K-018, K-023 |
+| Trainer | `train/trainer.py` | Rdzeń | L3 | L0 | Kolejność importów zweryfikowana w F1.1 (K-028) |
+| Callbacki, metryki, grad processor, scheduler manager, freeze manager | `train/callbacks/`, `metrics/`, `gradient_processor/`, `scheduler_manager/`, `freezemanager/`, `utils/` | Zostaje | L2 | L0 | K-023 |
 | Finetuning (LoRA, adaptery…) | `train/finetuning/` | Zostaje | L3 | L0 | |
-| Zoo: vision | `train/models/vision/` | Zostaje | L1 (ResNet: L3) | L0 | K-025, K-030, K-035 |
+| Zoo: vision | `train/models/vision/` | Zostaje | L1 (ResNet: L3) | L0 | K-025, K-035 |
 | Zoo: nlp | `train/models/nlp/` | Zostaje | L1 (GPT-2 mały: L3) | L0 | K-025 |
 | Zoo: segmentation | `train/models/segmentation/` | Zostaje | L1 (U-Net: L3) | L0 | K-025 |
-| Zoo: detection | `train/models/detection/` | Zostaje | L1 | L0 | K-030 (FasterRCNN nieeksportowany → eksportować, D-015) |
+| Zoo: detection | `train/models/detection/` | Zostaje | L1 | L0 | `FasterRCNN` i publiczne komponenty eksportowane od F1.1 (D-015) |
 | Zoo: diffusion, hybrid | `train/models/diffusion/`, `hybrid/` | Zostaje | L1 (DDPM toy: L3) | L0 | |
 | Skrypty treningowe | `train/models/detection/train_yolo.py`, `train/models/hybrid/train_clip.py`, `train/scripts/train_dino.py` | **Przenieść do `examples/`** | — | — | D-011, K-026 |
 | DataLoader, splity, collate | `data/dataloader/` | Rdzeń | L3 | L0 | Q-5 (Pillow) |
@@ -197,7 +212,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-012 | 2026-12-09 | Praca na gałęzi `rework`; `main` nietknięty do czasu świadomego merge'a; tag `pre-rework` jako punkt powrotu. |
 | D-013 | 2026-12-09 | Domyślnie `mixed_precision: false` (yaml i `backend.py`) — mixed precision jest opt-in. Naprawa w F1.2 (K-007). |
 | D-014 | 2026-12-09 | `core/backend/context.py` — **naprawić i eksportować** (z `lunarlearn.core`). Zachować istniejące klasy i nazwy (`gpu_scope`, `mixed_precision`, `precision_scope`, `precision_and_device`); naprawić: brak efektu (K-004), niepełne przywracanie stanu (`DTYPE`/`C_DTYPE`), ponowne ustawianie seeda / drukowanie / rozgrzewka GPU przy każdym wejściu w blok, `precision_scope` zmieniające nieużywane `GLOBAL_DTYPE`, K-027. Uproszczenia (np. usunięcie `precision_and_device` jako złożenia dwóch innych) — tylko jako propozycja w planie F1.8. Zadanie: F1.8. |
-| D-015 | 2026-12-09 | Nieeksportowane modele **eksportować**: `FasterRCNN` (+ komponenty publiczne z `faster_rcnn.py`), `GoogLeNet`, `Swin`/`SwinTiny`/`SwinSmall`/`SwinBase`. Zadanie: F1.1 (eksporty). `data/synthetic/train_test_split_interactions.py` — nierozstrzygnięte, wróci w F6. |
+| D-015 | 2026-12-09 | Nieeksportowane modele **eksportować**: `FasterRCNN` (+ komponenty publiczne z `faster_rcnn.py`), `GoogLeNet`, `Swin`/`SwinTiny`/`SwinSmall`/`SwinBase`. Wdrożono w F1.1 (`d8ff62e`). `data/synthetic/train_test_split_interactions.py` — nierozstrzygnięte, wróci w F6. |
 | D-016 | 2026-12-09 | **Spójność ze stylem istniejącego kodu.** Naprawy i nowy kod mają wyglądać jak reszta projektu: naprawiać w miejscu, rozbudowywać istniejący szkielet (klasy bazowe, nazewnictwo, wzorce plików), a nie pisać od nowa. Zmiana stylu/struktury jest dozwolona tylko, gdy upraszcza kod, poprawia logikę lub wydajność — z uzasadnieniem. Szczegóły: AGENTS.md §6. |
 | D-017 | 2026-12-09 | **Komentarze i teksty dla użytkownika po angielsku**: docstringi (widoczne w `help()` / IDE), komentarze w kodzie ułatwiające przeglądanie, komunikaty błędów, ostrzeżenia i `print`. Dokumenty planistyczne w `docs/` (STATUS, PLAN) zostają po polsku. Szczegóły: AGENTS.md §6. |
 | D-018 | 2026-12-10 | **Podział pracy między agentami i przekazywanie planów.** Claude Code (Opus 5.5): planowanie zadań [PLAN] (etap P), punkty kontrolne R, diagnozy D, przeglądy C pracy Codexa. Codex (GPT 6.2 sol): zadania S, T, N, F i realizacja planów (etap E). Każde zadanie i gotowy prompt w PLAN.md ma podanego agenta i effort (medium / high / xhigh); domyślnie high, xhigh dla rdzenia, backendu/GPU, trudnych numerycznie backwardów, AMP, R i D; medium dla zadań mechanicznych. Plan zadania [PLAN] przechodzi między agentami jako plik `docs/plans/<ID>.md` (AGENTS.md §8, `docs/plans/README.md`). W rdzeniu autogradu testy (F1.3) i naprawę (F1.3N) robią różne modele. Szczegóły: PLAN.md §2. |
@@ -207,7 +222,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-022 | 2026-12-10 | **Efekty uboczne backendu (K-054).** Import biblioteki niczego nie drukuje (informacje o urządzeniu tylko na żądanie, np. `device_name()`; ostrzeżenia przez `warnings` tylko przy realnym problemie). `use_cpu()` / `use_gpu()` nie zmieniają ponownie seeda (spójnie z D-014). Seed z configu jest ustawiany raz, przy imporcie backendu; później tylko przez `set_seed()`. Zadanie: F1.2. |
 | D-023 | 2026-12-10 | **Wyjątek od AGENTS.md §5 w F1.1.** Wykonawca planu F1.1 (typ N) może w `tests/test_imports.py` (1) przepinać wyłącznie tabele markerów (`_K00x_PACKAGES`, `_KNOWN_ERRORS`) na bieżącą blokadę importu z numerem K ze STATUS.md, bez zmiany asercji; (2) przyspieszyć test wg planu: domyślnie jeden podproces importujący wszystkie podpakiety i raportujący każdy z osobna, wariant „każdy pakiet w osobnym procesie” z markerem `slow`. Powód: markery są przypięte do dokładnego komunikatu błędu, a pełny import ~60 podpakietów w osobnych procesach przekroczy budżet 2 min. |
 | D-024 | 2026-12-10 | **Python ≥ 3.10 zostaje** (`requires-python` bez zmian). K-034 naprawiane w F1.1 jawną krotką indeksów zamiast rozpakowania `*` w indeksie; zgodność składni sprawdza `ruff` z `target-version = "py310"`. |
-| D-025 | 2026-12-11 | **Strażnik reguł importów** (decyzja właściciela przy akceptacji planu F1.1, D13). W kroku 16 dodać `tests/test_import_rules.py`. Test AST sprawdzi importowanie nazw z modułów definiujących zamiast z `__init__` pakietu-przodka (także gdy nazwa jest jednocześnie podmodułem i re-eksportem). W grafie importów na poziomie modułu jedyną wieloelementową silnie spójną składową ma być zestaw `core.tensor.tensor`, `core.tensor.ops`, `core.tensor.utils`, `core.tensor.parameter` (D2 w planie F1.1). |
+| D-025 | 2026-12-11 | **Strażnik reguł importów** (decyzja właściciela przy akceptacji planu F1.1, D13). Wdrożono w `tests/test_import_rules.py` (`0585dc9`). Test AST sprawdza importowanie nazw z modułów definiujących także wtedy, gdy nazwa jest jednocześnie podmodułem i re-eksportem z pakietu-przodka. W grafie importów na poziomie modułu jedyną wieloelementową silnie spójną składową tworzą `core.tensor.tensor`, `core.tensor.ops`, `core.tensor.utils`, `core.tensor.parameter` (D2). |
 
 ### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (do weryfikacji w F1.9)
 
@@ -256,7 +271,38 @@ Ustalane w zadaniach F0–F1; agent dopisuje tu wzorce, które obowiązują w ca
   mixed precision i przywraca stan backendu oraz generatora NumPy po teście. Fixture autouse
   ustawia seed dla `random`, NumPy i PyTorcha na CPU. Fixture `gpu` zwraca CuPy z ustawionym seedem.
   Testy oznaczone `gpu` są pomijane, gdy CuPy lub urządzenie CUDA są niedostępne.
-- *(F1.1)* gdzie mieszka `Stateful` i jak importować bazowe klasy bez cykli.
+- **Kierunek zależności podczas importu (D5 planu F1.1).** `core.backend` jest najniższą warstwą.
+  Wyżej są kolejno `core`, `amp`, `nn`, a nad nimi `train` i `quantization`. `utils` i `data`
+  zależą od `core`, a `ml` korzysta z `core`, `amp`, `nn` i `train`. Importy na poziomie modułu
+  prowadź od warstw wyższych do niższych. Jeśli niższa warstwa
+  potrzebuje wyższej dopiero przy wywołaniu, umieść import w funkcji lub metodzie i skomentuj cykl,
+  któremu to zapobiega. Ten sam wzorzec służy do rozplątywania cykli między sąsiednimi modułami.
+  - `core.tensor.ops.dispatch_amp` importuje dyspozytor z `amp.amp`.
+  - `Module.named_parameters`, `named_modules`, `get_submodule` i `set_submodule` importują
+    `BaseLayer` z `nn.layers.base_layer`. `BaseLayer` importuje `Module` z `nn.module` na poziomie modułu.
+  - `CheckpointBlock.__init__` importuje `Sequential` z `nn.container`, a
+    `MultiHeadAttention.forward` importuje `LoRAParameter` z `train.finetuning.lora`.
+  - `split_dataset_by_indices` i `random_split` w `data.dataloader.utils` importują
+    `SubsetDataset` z `data.dataloader.datasets`. `YOLOLoss.forward` importuje `yolo_decode`
+    z `train.models.detection.utils`.
+- **Import z modułu definiującego (D6 i D7).** Wewnątrz pakietu importuj symbole z modułu,
+  który je definiuje, np. `from lunarlearn.nn.layers.base_layer import BaseLayer`. Dotyczy to
+  importów z własnego pakietu i jego przodków, także w formie względnej. Import podmodułu, np.
+  `from . import ops`, jest dozwolony. Gdy pakiet eksportuje obiekt o nazwie podmodułu, wskaż wprost
+  moduł definiujący obiekt. Spoza pakietu można korzystać z jego publicznego API, np.
+  `from lunarlearn.core import Tensor`. Importy z pakietów-przodków i cykle na poziomie modułu
+  sprawdza `tests/test_import_rules.py` (D-025).
+- **`Stateful`** jest zdefiniowany w `lunarlearn.core.stateful`. W kodzie biblioteki importuj go stamtąd.
+  Publiczny import `from lunarlearn.nn import Stateful` korzysta z re-eksportu dla zgodności.
+- **Kolejność importu tensorów (D2).** `core/tensor/__init__.py` musi najpierw zaimportować `Tensor`
+  z `.tensor`. Dopiero po definicji klasy w `tensor.py` wczytywane są `.ops` i `ensure_tensor` z `.utils`,
+  używane w metodach klasy. `ops`, `utils` i `parameter` potrzebują zdefiniowanego już `Tensor`.
+  Te cztery moduły tworzą jedyny dozwolony cykl importów na poziomie modułu.
+- **Zależności opcjonalne (D8).** Importuj je przy wywołaniu funkcji, która ich potrzebuje.
+  `History.plot()` ładuje matplotlib, a metody `__getitem__` klas `ImageDataset` i `CSVImageDataset`
+  ładują Pillow. Przechwycony `ImportError` wskazuje użytkownikowi, co zainstalować. W często
+  wywoływanych ścieżkach można obsłużyć brak biblioteki raz przy imporcie modułu. W
+  `data.dataloader.utils` przy braku CuPy `cp = None`, więc rozpoznawanie tablic działa z samym NumPy.
 - *(F1.8)* jak kod biblioteki ma pobierać `xp` / `DTYPE` / flagi backendu (wzorzec zamiast `xp = backend.xp`).
 
 ---
@@ -286,7 +332,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-015 | otwarte | `core/tensor/tensor.py:65`, `nn/normalization/spectralnorm.py:62` | Flaga `skip_grad` istnieje, ale autograd jej nie obsługuje (punkt z TODO). `SpectralNorm` z `normalization` na niej polega → gradient przez W/σ niepoprawny. |
 | K-016 | naprawione (`1a06fd3`) | `nn/optim/schedulers/__init__.py:6` | Import `CyclicLR` szukał modułu najwyższego poziomu. Krok 11 używa importu względnego. |
 | K-017 | naprawione (`714e6df`) | `nn/inception/__init__.py` | Import nieistniejącego `.inception_branch` blokował pakiet. Krok 10 usunął import i wpis `InceptionBranch` z `__all__`. |
-| K-018 | otwarte | `train/callbacks/__init__.py:7` | `__all__` zawiera `GradientChecker` (nie istnieje — to punkt z TODO); funkcja `gradient_check` jest importowana, ale nie ma jej w `__all__`. |
+| K-018 | naprawione (`d8ff62e`) | `train/callbacks/__init__.py:7` | Nieistniejący `GradientChecker` blokował `import *`. `__all__` eksportuje teraz funkcję `gradient_check`. Klasa pozostaje w backlogu. |
 | K-019 | naprawione (`839930a`) | `nn/gans/gan.py:3`, `ml/cluster/gaussian_mixture.py:3` | Zależność od kolejności re-eksportów z `__init__.py`. Krok 8 skierował importy do modułów definiujących. |
 | K-020 | otwarte | `amp/loss_scaler.py:21`, `utils/loggers/history.py:34` | `from lunarlearn.engine import serialize_value` — stara ścieżka. Rozwiązuje D-005 / F1.9. |
 | K-021 | zamrożone | `quantization/quantized_model.py:8`, `quantization/quantization.py:24` | `super.__init__()` zamiast `super().__init__()`; niezdefiniowane `model`; `Tensor._activation_hooks` jako globalny hook. |
@@ -296,13 +342,13 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-025 | otwarte | 18 plików w `train/models/**` (np. `vision/alexnet.py:104`, `nlp/gpt2.py:35`) | `if pretrained: self.load_state_dict(None)` — wywali się. D-010. |
 | K-026 | otwarte | `train/models/hybrid/train_clip.py:45,55`, `train/scripts/train_dino.py` | Niezdefiniowane nazwy (`optimizer`; `ops`, `DINO`, `VisionTransformer`, `AdamW`, `multi_crop_loader`). Naprawa po przeniesieniu do `examples/` (F7). |
 | K-027 | otwarte | `core/backend/context.py:97,103` | `backend.CUPY_AVAILABLE` (w backendzie jest `_CUPY_AVAILABLE`); moduł nieużywany. Naprawić i eksportować (D-014), F1.8. |
-| K-028 | do weryfikacji | `train/trainer.py:1-7` | W snapshocie `d381ff3` importy przeniesiono z funkcji na górę modułu — wcześniej były lokalne, być może celowo (unikanie cykli). Sprawdzić w F1.1. |
+| K-028 | zweryfikowane (`2732acb`, `0585dc9`) | `train/trainer.py:1-7` | Importy na górze modułu są bezpieczne. `trainer` importuje się w świeżym procesie oraz po każdym z sześciu pakietów z kroku 15. Strażnik AST potwierdza brak cyklu przez `trainer`. |
 | K-029 | naprawione (F0.1) | repo | Dodano `.gitignore` i `pyproject.toml`. Usunięto z indeksu 127 plików `.pyc` i trzy `.DS_Store`. Testy są osobnym zadaniem (F0.2). |
-| K-030 | otwarte | `train/models/detection/faster_rcnn.py`, `vision/googlenet.py`, `vision/swin.py`, `data/synthetic/train_test_split_interactions.py` | Moduły nieeksportowane w `__init__.py`. Modele → eksportować (D-015), F1.1. `train_test_split_interactions.py` → F6. |
+| K-030 | częściowo naprawione (`d8ff62e`) | `train/models/detection/__init__.py`, `train/models/vision/__init__.py`, `data/synthetic/train_test_split_interactions.py` | Wyeksportowano FasterRCNN z publicznymi komponentami, GoogLeNet i rodzinę Swin (D-015). Decyzja o eksporcie `train_test_split_interactions.py` wróci w F6. |
 | K-031 | otwarte | `core/backend/backend.py:150-155` vs `:231-243` | `_set_default_dtype` przyjmuje `float16` jako główny dtype z configu, a `set_dtype` go odrzuca — niespójność. |
 | K-032 | otwarte | `core/backend/backend.py:8` | Przykład w docstringu używa nieistniejącej ścieżki `lunarlearn.backend`. Moduł backendu jest w `lunarlearn.core.backend.backend`. Zadanie: F1.2. |
 | K-033 | otwarte | `nn/layers/activation.py:16,21` | Docstring wskazuje `lunarlearn.activations.ACTIVATIONS`. Rejestr jest eksportowany z `lunarlearn.nn.activations`. Zadanie: F2.3 (N). |
-| K-034 | otwarte | `nn/layers/conv_nd.py:173,194`, `nn/layers/conv_transpose_nd.py:153,176` | Rozpakowanie `*` bezpośrednio w indeksie powoduje `SyntaxError` na deklarowanym Pythonie 3.10. Składnia jest dostępna od 3.11 (PEP 646), co potwierdza Ruff z `target-version = "py310"`. |
+| K-034 | naprawione (`f43c179`) | `nn/layers/conv_nd.py:172,193`, `nn/layers/conv_transpose_nd.py:152,175` | Rozpakowanie `*` bezpośrednio w indeksie wymagało Pythona 3.11. Oba moduły używają teraz jawnej krotki indeksów zgodnej z Pythonem 3.10. |
 | K-035 | otwarte | `nn/transformer/swin_transformer.py:12-13,23-24`, `train/models/vision/swin.py:12-13,24-25` | Domyślne `depths` i `num_heads` to listy zachowywane w atrybutach bez kopiowania. Zmiana listy w jednej instancji może zmienić konfigurację innych instancji utworzonych z wartościami domyślnymi. |
 | K-036 | otwarte | `tokenizer/utils.py:52` | Docstring zawiera nieucieczone `\p{L}` i `\p{N}`. Kompilacja źródła przy imporcie na Pythonie 3.12 zgłasza `SyntaxWarning: invalid escape sequence '\p'`. |
 | K-037 | naprawione (`1a0ff40`) | `tokenizer/bpe.py`, `_merge_once` | Sprawdzano granicę dla `i+1`, a odczytywano `ids[i+2]`. Poprawiono indeks drugiego symbolu i użyto wspólnego scalania w obu trybach. |
