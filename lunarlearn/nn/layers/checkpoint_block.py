@@ -1,5 +1,4 @@
 from lunarlearn.nn.layers import BaseLayer
-from lunarlearn.nn import Sequential
 from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import checkpoint
 
@@ -12,6 +11,9 @@ class CheckpointBlock(BaseLayer):
         x = CheckpointBlock(block)(x)
     """
     def __init__(self, block):
+        # Import here because loading the containers also loads the layers package.
+        from lunarlearn.nn.container import Sequential
+
         super().__init__(trainable=True)  # params live inside block
         if isinstance(block, list):
             block = Sequential(*block)

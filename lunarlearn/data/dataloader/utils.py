@@ -6,7 +6,6 @@ except ImportError:
     cp = None
 
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.data.dataloader import DataLoader, SubsetDataset
 from lunarlearn.core import Tensor
 
 xp = backend.xp
@@ -115,6 +114,9 @@ def _pad_1d(ids, max_len, pad_id=0, truncate=True):
 
 
 def split_dataset_by_indices(dataset, train_idx, test_idx):
+    # Import here because the datasets module imports these utilities.
+    from lunarlearn.data.dataloader.datasets import SubsetDataset
+
     return SubsetDataset(dataset, train_idx), SubsetDataset(dataset, test_idx)
 
 
@@ -125,6 +127,9 @@ def random_split(dataset, lengths, random_state=None):
 
     Note: uses xp RNG if available; otherwise deterministic python fallback.
     """
+    # Import here because the datasets module imports these utilities.
+    from lunarlearn.data.dataloader.datasets import SubsetDataset
+
     n = len(dataset)
     if sum(lengths) != n:
         raise ValueError("sum(lengths) must equal len(dataset)")

@@ -133,8 +133,8 @@ _BLOCKED: dict[str, tuple[str, ...]] = {
 }
 _KNOWN_ERRORS: dict[str, str | tuple[str, ...]] = {
     "K-051": (
-        "ImportError: cannot import name 'Sequential' from partially initialized module 'lunarlearn.nn'",
-        "ImportError: cannot import name 'DataLoader' from partially initialized module 'lunarlearn.data.dataloader'",
+        "ImportError: cannot import name 'Conv2D' from partially initialized module 'lunarlearn.nn.layers'",
+        "ImportError: cannot import name 'IterableDataset' from partially initialized module 'lunarlearn.data.dataloader'",
     ),
 }
 
