@@ -3,7 +3,7 @@ import doctest
 import numpy as np
 import pytest
 
-from tests.helpers import assert_close_torch
+from tests.helpers import assert_close_torch, to_torch
 
 
 def test_default_tensor_uses_float64():
@@ -90,28 +90,33 @@ def test_grad_guards_restore_state_after_exceptions(lunar):
     assert lunar.is_grad_enabled()
 
 
-def test_checkpoint_reenables_grad_for_recomputation(lunar, monkeypatch):
+@pytest.mark.xfail(strict=True, reason="K-003")
+def test_checkpoint_reenables_grad_for_recomputation(lunar):
     from lunarlearn.core.backend.backend import no_grad
     from lunarlearn.core.tensor.utils import checkpoint
 
-    # Isolate checkpoint from the known K-003 blocker in Tensor's graph traversal.
-    monkeypatch.setattr(lunar.Tensor, "__hash__", object.__hash__)
     grad_modes = []
 
-    def identity(value):
+    def cube(value):
         grad_modes.append(lunar.is_grad_enabled())
-        return value
+        return value * value * value
 
-    tensor = lunar.Tensor([2.0, -3.0], requires_grad=True)
-    output = checkpoint(identity, tensor)
-    np.testing.assert_array_equal(output.data, [2.0, -3.0])
+    values = np.array([2.0, -3.0])
+    upstream = np.array([3.0, 4.0])
+    tensor = lunar.Tensor(values, requires_grad=True)
+    reference = to_torch(values, requires_grad=True)
+    expected = reference * reference * reference
+
+    output = checkpoint(cube, tensor)
+    assert_close_torch(output, expected)
 
     with no_grad():
-        output.backward(np.array([3.0, 4.0]))
+        output.backward(upstream)
         assert not lunar.is_grad_enabled()
 
     assert grad_modes == [False, True]
-    np.testing.assert_array_equal(tensor.grad, [3.0, 4.0])
+    expected.backward(to_torch(upstream))
+    assert_close_torch(tensor.grad, reference.grad)
 
 
 def test_use_cpu_preserves_numpy_rng(lunar, capsys):

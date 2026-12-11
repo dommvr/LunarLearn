@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-11 — uwagi z przeglądu F1.2 w planie (Z-007, Z-008, D-028).
+Ostatnia aktualizacja: 2026-12-11 — testy regresji F1.3a (K-003, Z-007).
 
 ---
 
@@ -15,7 +15,7 @@ Ostatnia aktualizacja: 2026-12-11 — uwagi z przeglądu F1.2 w planie (Z-007, Z
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
 | Następne zadanie | F1.3a — odblokowanie autogradu i smoke test helperów (`docs/PLAN.md` §6) |
-| Testy | `pytest`: 176 passed, 0 failed, 1 xfailed (K-004), 63 deselected (34,66 s). `pytest -m gpu`: 3 passed. |
+| Testy | `pytest`: 176 passed, 0 failed, 6 xfailed (K-003, K-004), 63 deselected (34,80 s). `pytest -m gpu`: 3 passed w F1.2. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
 ### Środowisko F0.1
@@ -151,6 +151,16 @@ Ostatnia aktualizacja: 2026-12-11 — uwagi z przeglądu F1.2 w planie (Z-007, Z
   Przed naprawą 17 z nich nie przechodziło. Doprecyzowano docstringi funkcji CLI.
 - Nowe otwarte problemy: K-066 (ustawienia z CLI), K-067 (import na CPU uruchamia CUDA) i K-068
   (`detach` gubi dtype). Uzupełniono K-004 i K-062. Pytanie Q-6, propozycje Z-007 i Z-008.
+
+### Weryfikacja F1.3a — testy
+
+- Próba z `--runxfail` dała 1 passed i 5 failed. K-003 blokuje użycie `Tensor` jako klucza,
+  budowę grafu dla `+` i `*`, próbę helperów na `sum(x * x)` i `checkpoint` z funkcją sześcienną.
+  Każdy z pięciu przypadków zgłosił `TypeError: unhashable type: 'Tensor'` i otrzymał ścisły `xfail` K-003.
+- Porównanie elementowe `==` zwróciło tensor o kształcie i wartościach zgodnych z PyTorchem.
+  Osobna próba wykazała różnicę typu maski (K-069).
+- Pełny szybki zestaw przeszedł z pięcioma xfailami K-003 i wcześniejszym xfailem K-004.
+  `ruff check tests` przeszedł, a `ruff check lunarlearn tests` zgłosił 167 wcześniejszych problemów.
 
 ### Kamienie milowe
 
@@ -415,6 +425,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-066 | otwarte | `core/backend/config.py` (`load_config`) | Ustawień z CLI nie da się zastosować w backendzie. Przed F1.2 import stosował `--device gpu --dtype float64`, a teraz zostaje CPU i float32. Ręczne `use_gpu()` i `set_dtype()` po `load_config()` nie pomagają przez K-004, a import `config.py` ładuje już backend i `ops`. Na razie działa YAML wczytany przy imporcie (np. przez `LUNAR_CONFIG`), co opisuje docstring. Potwierdzone w przeglądzie F1.2. Zadanie: F1.8 (np. funkcja stosująca config). |
 | K-067 | otwarte | `core/backend/backend.py:193-202,293` | Przy zainstalowanym CuPy import z `device: cpu` uruchamia CUDA, bo `set_seed()` woła `cupy.random.seed()`. Kosztuje to ok. 60 MiB pamięci GPU i 0,2 s. Regresja z F1.2, potwierdzona pomiarem względem `083d0b0`. Rozwiązanie: D-028. Zadanie: F1.8. |
 | K-068 | otwarte | `core/tensor/tensor.py:274` | `Tensor.detach()` gubi dtype, bo tworzy `Tensor` bez argumentu `dtype`. Przy domyślnym configu float64, int32 i float16 stają się float32. `checkpoint` korzysta z `detach`, więc też zmienia dtype wyniku. Test musi użyć dtype innego niż domyślny, bo testowy config float64 ukrywa błąd dla float64. Potwierdzone w przeglądzie F1.2. Zadanie: F1.3 / F1.3N. |
+| K-069 | otwarte | `core/tensor/ops.py:873-887`, `core/tensor/tensor.py:27-32` | `_eq_impl` opakowuje wynik `a.data == b.data` w `Tensor` bez jawnego `dtype`, więc maska przyjmuje domyślny typ backendu. Dla `[2., -3.] == [2., 4.]` na CPU z configiem testowym LunarLearn daje `float64`, PyTorch daje `torch.bool`, a docstring `eq` mówi o masce rzutowanej na typ całkowity. Zweryfikować kontrakt typu maski w F1.3 / F1.3N. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
