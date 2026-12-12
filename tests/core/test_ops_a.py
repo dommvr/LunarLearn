@@ -176,6 +176,36 @@ def test_clip_array_bounds(ops_backend, dtype):
     assert_close_torch(x.grad, ref.grad)
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64], ids=["float32", "float64"])
+@pytest.mark.parametrize(
+    ("lower", "upper", "values"),
+    [
+        pytest.param(-1.0, 1.0, [-2, -1, -0.5, 0.5, 1, 2], id="scalar"),
+        pytest.param(
+            [-1, -2, -3, -4, -5, -6],
+            [6, 5, 4, 3, 2, 1],
+            [-2, -2, -1, 1, 2, 2],
+            id="array",
+        ),
+    ],
+)
+def test_clip_gradient_at_bounds(ops_backend, dtype, lower, upper, values):
+    from lunarlearn.core.tensor import ops
+
+    x = _lunar_tensor(ops_backend, np.array(values, dtype=dtype), requires_grad=True)
+    if isinstance(lower, list):
+        lower = ops_backend.xp.asarray(lower, dtype=dtype)
+        upper = ops_backend.xp.asarray(upper, dtype=dtype)
+    output = ops.clip(x, lower, upper)
+    upstream = np.array([3, -2, 5, -7, 11, -13], dtype=dtype)
+    output.backward(ops_backend.xp.asarray(upstream))
+
+    # Below, lower bound, inside, inside, upper bound, above (D-034).
+    derivative = np.array([0, 0, 1, 1, 0, 0], dtype=dtype)
+    assert x.grad.dtype == upstream.dtype
+    assert_close_torch(x.grad, derivative * upstream, rtol=0, atol=0)
+
+
 def test_abs_complex_returns_real_modulus(ops_backend):
     from lunarlearn.core.tensor import ops
 

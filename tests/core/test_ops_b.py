@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 import torch
 
-from tests.core.ops_checks import run_gpu_suite
+from tests.core.ops_checks import OPS_DEVICE, run_gpu_suite
 from tests.core.ops_checks import ops_backend as ops_backend
-from tests.core.ops_registry import OPS
+from tests.core.ops_registry import OPS, InputCase
 from tests.helpers import assert_close_torch, check_grad, to_torch
 
 _SPECS = {spec.name: spec for spec in OPS if spec.group == "B"}
@@ -406,6 +406,227 @@ def test_split_retained_outputs(ops_backend):
     _project(ops_backend, actual, upstreams).backward()
     torch.autograd.backward(expected, tuple(to_torch(grad) for grad in upstreams))
     assert_close_torch(args[0].grad, refs[0].grad)
+
+
+_LOGSUMEXP_INFINITE_XFAIL = pytest.mark.xfail(
+    strict=True, reason="K-137", raises=AssertionError
+)
+_LOGSUMEXP_EMPTY_XFAIL = pytest.mark.xfail(strict=True, reason="K-137", raises=ValueError)
+
+
+@pytest.mark.parametrize("keepdims", [False, True], ids=["drop-dims", "keep-dims"])
+@pytest.mark.parametrize(
+    ("values", "axis"),
+    [
+        pytest.param(
+            np.array([-np.inf, -np.inf]),
+            0,
+            id="negative-infinities",
+            marks=_LOGSUMEXP_INFINITE_XFAIL,
+        ),
+        pytest.param(
+            np.array([np.inf, 0.0]),
+            0,
+            id="positive-infinity",
+            marks=_LOGSUMEXP_INFINITE_XFAIL,
+        ),
+        pytest.param(
+            np.array([np.inf, np.inf]),
+            0,
+            id="positive-infinities",
+            marks=_LOGSUMEXP_INFINITE_XFAIL,
+        ),
+        pytest.param(
+            np.array([np.inf, -np.inf]),
+            0,
+            id="opposite-infinities",
+            marks=_LOGSUMEXP_INFINITE_XFAIL,
+        ),
+        pytest.param(np.array([np.nan, 0.0]), 0, id="nan"),
+        pytest.param(
+            np.array([[-np.inf, -np.inf], [-0.5, 1.5]]),
+            1,
+            id="mixed-rows",
+            marks=_LOGSUMEXP_INFINITE_XFAIL,
+        ),
+        pytest.param(np.empty((0, 3)), 0, id="empty-axis-0", marks=_LOGSUMEXP_EMPTY_XFAIL),
+        pytest.param(np.empty((3, 0)), 1, id="empty-axis-1", marks=_LOGSUMEXP_EMPTY_XFAIL),
+    ],
+)
+def test_logsumexp_nonfinite_and_empty(ops_backend, values, axis, keepdims):
+    spec = _SPECS["logsumexp"]
+    case = InputCase("nonfinite-or-empty", (values,), {"axis": axis, "keepdims": keepdims})
+    expected = _reference(spec, case, _torch_args(case.args))
+    actual = _lunar_call(spec, case, _lunar_args(ops_backend, case.args))
+    assert isinstance(actual.data, ops_backend.xp.ndarray)
+    assert actual.shape == tuple(expected.shape)
+    assert actual.dtype == expected.numpy().dtype
+    np.testing.assert_allclose(
+        actual.numpy(), expected.numpy(), rtol=1e-6, atol=1e-8, equal_nan=True
+    )
+
+
+@pytest.mark.parametrize("keepdims", [False, True], ids=["drop-dims", "keep-dims"])
+def test_logsumexp_finite_result_backward(ops_backend, keepdims):
+    spec = _SPECS["logsumexp"]
+    values = np.array([[-np.inf, 0.0, -np.inf], [1.0, -np.inf, 2.0]])
+    case = InputCase("finite-result", (values,), {"axis": 1, "keepdims": keepdims})
+    _assert_forward(ops_backend, spec, case, case.args)
+    _assert_backward(ops_backend, spec, case, np.float64, spec.grad_args)
+
+
+@pytest.fixture(
+    params=[
+        pytest.param(("C", False), id="c-order"),
+        pytest.param(("F", False), id="fortran-order"),
+        pytest.param(("F", True), id="fortran-order-with-hook"),
+    ],
+)
+def flattened_concatenation(ops_backend, request):
+    from lunarlearn.core.tensor import ops
+
+    order, with_hook = request.param
+    values = (
+        np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], order=order),
+        np.array([-1.0, -2.0]),
+        np.array([[[0.25, 0.5], [0.75, 1.0]]], order=order),
+    )
+    (inputs,) = _lunar_args(ops_backend, (values,), grad_args=(0,))
+    (refs,) = _torch_args((values,), grad_args=(0,))
+    if order == "F":
+        assert inputs[0].data.flags.f_contiguous
+        assert inputs[2].data.flags.f_contiguous
+    if with_hook:
+        inputs[0].register_activation_hook(lambda out: out * 0.7)
+    actual = ops.concatenate(inputs, axis=None)
+    expected = torch.cat([ref.flatten() for ref in refs])
+    if with_hook:
+        expected = expected * 0.7
+    return actual, expected, inputs, refs
+
+
+def test_concatenate_flattened_forward(ops_backend, flattened_concatenation):
+    actual, expected, _, _ = flattened_concatenation
+    assert isinstance(actual.data, ops_backend.xp.ndarray)
+    assert actual.dtype == expected.detach().numpy().dtype
+    assert_close_torch(actual, expected)
+
+
+@pytest.mark.xfail(strict=True, reason="K-142", raises=TypeError)
+def test_concatenate_flattened_backward(ops_backend, flattened_concatenation):
+    actual, expected, inputs, refs = flattened_concatenation
+    (upstream,) = _upstreams((expected,), np.float64)
+    expected.backward(to_torch(upstream))
+    actual.backward(ops_backend.xp.asarray(upstream))
+    for operand, ref in zip(inputs, refs, strict=True):
+        assert operand.grad is not None
+        assert operand.grad.dtype == ref.grad.numpy().dtype
+        assert_close_torch(operand.grad, ref.grad)
+
+
+_REPEATED_SCATTER_CASES = pytest.mark.parametrize(
+    ("shape", "dim", "index", "src_shape"),
+    [
+        pytest.param((2,), 0, [0, 0], (2,), id="vector"),
+        pytest.param((3, 2), 0, [[2, 0], [1, 2], [2, 2]], (3, 2), id="axis-0"),
+        pytest.param((2, 3), 1, [[2, 1, 2], [1, 0, 1]], (2, 3), id="axis-1"),
+        pytest.param((3,), 0, [-1, 2], (2,), id="negative-alias"),
+        pytest.param((2, 3), 1, [[0, 0, 2], [1, 1, 2]], (2, 1), id="broadcast-columns"),
+        pytest.param((3, 2), 0, [[1, 2], [1, 0], [2, 0]], (3, 1), id="shared-source"),
+    ],
+)
+
+
+def _scatter_reference(a, dim, index, src):
+    output = a.copy()
+    winners = np.full(a.shape, -1, dtype=np.intp)
+    expanded_src = np.broadcast_to(src, index.shape)
+    # np.ndindex visits positions in C order.
+    for write, position in enumerate(np.ndindex(index.shape)):
+        destination = position[:dim] + (index[position],) + position[dim + 1 :]
+        output[destination] = expanded_src[position]
+        winners[destination] = write
+    return output, winners
+
+
+@pytest.fixture
+def repeated_scatter_args(shape, dim, index, src_shape):
+    a = -np.arange(1, np.prod(shape) + 1, dtype=np.float64).reshape(shape)
+    src = np.arange(1, np.prod(src_shape) + 1, dtype=np.float64).reshape(src_shape)
+    return a, dim, np.array(index, dtype=np.int64), src
+
+
+@_REPEATED_SCATTER_CASES
+def test_scatter_repeated_forward(ops_backend, repeated_scatter_args):
+    from lunarlearn.core.tensor import ops
+
+    expected, _ = _scatter_reference(*repeated_scatter_args)
+    actual = ops.scatter(*_lunar_args(ops_backend, repeated_scatter_args))
+    assert isinstance(actual.data, ops_backend.xp.ndarray)
+    assert_close_torch(actual, expected, rtol=0, atol=0)
+
+
+@pytest.mark.xfail(OPS_DEVICE == "gpu", strict=True, reason="K-138", raises=AssertionError)
+def test_scatter_repeated_large_forward(ops_backend):
+    from lunarlearn.core.tensor import ops
+
+    a = np.full((400, 5), -1.0)
+    index = np.random.default_rng(997).integers(0, 5, size=(400, 4000), dtype=np.int64)
+    # Unique values expose any losing write that ends up in the output.
+    src = np.arange(index.size, dtype=np.float64).reshape(index.shape)
+    args = (a, 1, index, src)
+    expected, _ = _scatter_reference(*args)
+    actual = ops.scatter(*_lunar_args(ops_backend, args))
+    assert isinstance(actual.data, ops_backend.xp.ndarray)
+    assert_close_torch(actual, expected, rtol=0, atol=0)
+
+
+@_REPEATED_SCATTER_CASES
+@pytest.mark.parametrize(
+    "operand",
+    [
+        pytest.param(0, id="base"),
+        pytest.param(
+            3,
+            id="src",
+            marks=pytest.mark.xfail(strict=True, reason="K-138", raises=AssertionError),
+        ),
+    ],
+)
+def test_scatter_repeated_backward(ops_backend, repeated_scatter_args, operand):
+    from lunarlearn.core.tensor import ops
+
+    a, _, index, src = repeated_scatter_args
+    _, winners = _scatter_reference(*repeated_scatter_args)
+    written = winners >= 0
+    upstream = np.arange(1, a.size + 1, dtype=np.float64).reshape(a.shape)
+    if operand == 0:
+        expected = np.where(written, 0, upstream)
+    else:
+        expected = np.zeros_like(src)
+        # Map each winning write back to its original source before broadcasting.
+        src_positions = np.arange(src.size).reshape(src.shape)
+        expanded_positions = np.broadcast_to(src_positions, index.shape)
+        winning_src_positions = expanded_positions.ravel()[winners[written]]
+        np.add.at(expected.ravel(), winning_src_positions, upstream[written])
+
+    args = _lunar_args(ops_backend, repeated_scatter_args, grad_args=(0, 3))
+    ops.scatter(*args).backward(ops_backend.xp.asarray(upstream))
+    assert args[operand].grad is not None
+    assert args[operand].grad.dtype == expected.dtype
+    assert_close_torch(args[operand].grad, expected, rtol=0, atol=0)
+
+
+if OPS_DEVICE == "cpu":
+    # Finite differences require deterministic forward writes.
+    @_REPEATED_SCATTER_CASES
+    @pytest.mark.xfail(strict=True, reason="K-138", raises=AssertionError)
+    def test_scatter_repeated_finite_differences(ops_backend, repeated_scatter_args):
+        from lunarlearn.core.tensor import ops
+
+        a, dim, index, src = repeated_scatter_args
+        indices = _lunar_tensor(ops_backend, index)
+        check_grad(lambda base, source: ops.scatter(base, dim, indices, source), (a, src))
 
 
 @pytest.mark.gpu
