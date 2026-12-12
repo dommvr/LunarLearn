@@ -1,0 +1,524 @@
+"""Linear algebra, convolution windows, pooling and interpolation on CPU and GPU."""
+
+import numpy as np
+import pytest
+import torch
+import torch.nn.functional as F
+
+from tests.core.ops_checks import OPS_DEVICE, run_gpu_suite
+from tests.core.ops_checks import ops_backend as ops_backend
+from tests.core.ops_registry import OPS
+from tests.helpers import assert_close_torch, check_grad, to_torch
+
+_SPECS = {spec.name: spec for spec in OPS if spec.group == "C"}
+_CASES = [(spec, case) for spec in _SPECS.values() for case in spec.inputs()]
+_HOOK_CASES = {spec.name: spec.inputs()[0].name for spec in _SPECS.values()}
+# Use nearest so bilinear interpolation errors cannot mask the hook.
+_HOOK_CASES["upsample"] = "nearest"
+
+_HOOK_XFAIL = {
+    **dict.fromkeys(
+        (
+            "matmul",
+            "dot",
+            "inv",
+            "det",
+            "trace",
+            "einsum",
+            "solve",
+            "im2col",
+            "col2im",
+            "im2col_transpose_flat",
+            "col2im_transpose_gather",
+            "upsample",
+        ),
+        "K-084",
+    ),
+    "avg_pool2d": "K-141",
+    "svd": "K-011",
+}
+
+_BACKWARD_XFAIL = {
+    "matmul": {
+        **dict.fromkeys(
+            (
+                "vectors",
+                "vector-matrix",
+                "matrix-vector",
+                "vector-batch",
+                "batch-vector",
+            ),
+            "K-143",
+        ),
+        **dict.fromkeys(
+            ("broadcast", "batch", "shared-weight", "cross-broadcast"), "K-144"
+        ),
+    },
+    "dot": dict.fromkeys(("scalar", "matrix", "higher-rank"), "K-145"),
+    "inv": {"batch": "K-146"},
+    "det": {"batch": "K-146", "singular": "K-147"},
+    "einsum": dict.fromkeys(
+        ("default", "implicit", "scalar", "repeated", "reduction", "broadcast"), "K-148"
+    ),
+    "svd": {"default": "K-149", "square": "K-149", "full": "K-150", "batch": "K-150"},
+    "col2im_transpose_gather": {"1d": "K-152", "3d": "K-152"},
+    "upsample": {"nearest": "K-156", "unit": "K-156"},
+}
+
+
+def _failure(name, case, kind):
+    if kind == "hook":
+        return _HOOK_XFAIL.get(name)
+    if case == "tuple-1d" and name != "im2col_transpose_flat":
+        return "K-151"
+    if name == "avg_pool2d":
+        return "K-153"
+    if name == "upsample" and case in {"default", "half-pixel", "singleton"}:
+        if OPS_DEVICE == "gpu":
+            return "K-158"
+        return "K-155" if kind == "forward" else "K-157"
+    if OPS_DEVICE == "gpu":
+        # Fold scatters in forward, unfold scatters in backward.
+        if name in {"col2im", "col2im_transpose_gather"}:
+            return "K-055"
+        if name == "im2col" and kind != "forward":
+            return "K-055"
+    if kind != "forward":
+        return _BACKWARD_XFAIL.get(name, {}).get(case)
+    return None
+
+
+def _marks(reason):
+    return pytest.mark.xfail(strict=True, reason=reason) if reason else ()
+
+
+def _params(kind, *, typed=False):
+    for spec, case in _CASES:
+        if kind == "numeric" and not case.smooth:
+            continue
+        if kind == "hook" and case.name != _HOOK_CASES[spec.name]:
+            continue
+        for dtype in (np.float32, np.float64) if typed else (None,):
+            args = (spec, case)
+            test_id = f"{spec.name}-{case.name}"
+            if typed:
+                args += (dtype,)
+                test_id += f"-{dtype.__name__}"
+            reason = _failure(spec.name, case.name, kind)
+            yield pytest.param(*args, id=test_id, marks=_marks(reason))
+
+
+def _tensor(backend, value, *, grad=False, order="C"):
+    from lunarlearn.core.tensor.tensor import Tensor
+
+    data = backend.xp.array(value, order=order)
+    t = Tensor(data, requires_grad=grad, dtype=data.dtype)
+    if order == "F":
+        assert t.data.flags.f_contiguous
+    return t
+
+
+def _inputs(backend, spec, case, dtype, *, grad=False, order="C"):
+    args = list(case.args)
+    refs = list(case.args)
+    for i in spec.grad_args:
+        value = case.args[i].astype(dtype)
+        args[i] = _tensor(backend, value, grad=grad, order=order)
+        refs[i] = to_torch(value, requires_grad=grad)
+    return args, refs
+
+
+def _call(spec, case, args):
+    from lunarlearn.core.tensor import ops
+
+    return getattr(ops, spec.name)(*args, **case.kwargs)
+
+
+def _window_grid(spatial, kernel, stride, dilation, padding=0):
+    effective_kernel = (np.array(kernel) - 1) * dilation + 1
+    available = np.array(spatial) + 2 * np.array(padding) - effective_kernel
+    return tuple(map(int, available // stride + 1))
+
+
+def _patch_reference(spec, args, kwargs):
+    x = args[0]
+    if spec.name == "im2col_transpose_flat":
+        # Row c stores x[n, c, *position] with n changing fastest.
+        return x.movedim(0, -1).reshape(x.shape[1], -1)
+
+    fold = spec.name != "im2col"
+    if fold:
+        _, shape, kernel, stride, *output = args
+        image = output[0] if output else shape
+        # (C*K, L*N) -> (N, C*K, L)
+        x = x.reshape(x.shape[0], -1, shape[0]).movedim(-1, 0)
+    else:
+        _, kernel, stride = args
+        image = x.shape
+    n, channels, *spatial = image
+    options = dict(
+        stride=stride,
+        dilation=kwargs.get("dilation", 1),
+        padding=kwargs.get("padding", 0),
+    )
+    if len(spatial) == 3:
+        # F.unfold/fold are 2D only. One unit filter per channel and kernel
+        # offset extracts individual voxels. Its transpose adds overlaps.
+        rows = channels * int(np.prod(kernel))
+        filters = torch.eye(rows, dtype=x.dtype).reshape(rows, channels, *kernel)
+        if fold:
+            grid = _window_grid(spatial, kernel, **options)
+            return F.conv_transpose3d(x.reshape(n, rows, *grid), filters, **options)
+        patches = F.conv3d(x, filters, **options).flatten(2)
+    else:
+        if len(spatial) == 1:
+            kernel = (1, int(np.prod(kernel)))
+            options = {k: (0 if k == "padding" else 1, v) for k, v in options.items()}
+            if fold:
+                return spec.torch_op(x, (1, *spatial), kernel, **options).squeeze(2)
+            x = x.unsqueeze(2)
+        elif fold:
+            return spec.torch_op(x, spatial, kernel, **options)
+        patches = spec.torch_op(x, kernel, **options)
+    return patches.permute(1, 2, 0).flatten(1)
+
+
+def _reference(spec, case, args):
+    op = spec.torch_op
+    if spec.name in {
+        "im2col",
+        "col2im",
+        "im2col_transpose_flat",
+        "col2im_transpose_gather",
+    }:
+        return _patch_reference(spec, args, case.kwargs)
+    if spec.name == "upsample":
+        mode = case.kwargs.get("mode", "bilinear")
+        align = case.kwargs.get("align_corners", True) if mode == "bilinear" else None
+        return op(
+            args[0],
+            scale_factor=case.kwargs.get("scale_factor", 2),
+            mode=mode,
+            align_corners=align,
+        )
+    if spec.name == "dot" and case.name != "default":
+        # NumPy dot contracts the last left axis with the penultimate right
+        # axis and keeps both sets of batch axes. Scalars just multiply.
+        a, b = args
+        if a.ndim == 0 or b.ndim == 0:
+            return a * b
+        return torch.tensordot(a, b, dims=([-1], [-2 if b.ndim > 1 else 0]))
+    if spec.name == "svd":
+        return op(args[0], full_matrices=case.kwargs.get("full_matrices", False))
+    if spec.name == "det" and case.name == "singular":
+        # torch.linalg.det returns a zero gradient at diag(2, 0) on this CPU.
+        # The determinant is a polynomial even here, with d(det)/dA[1,1] = 2.
+        a = args[0]
+        return a[0, 0] * a[1, 1] - a[0, 1] * a[1, 0]
+    return op(*args, **case.kwargs)
+
+
+def _assert_output(backend, actual, expected):
+    if isinstance(expected, tuple):
+        # Singular vectors are unique only up to simultaneous sign flips.
+        # Compare magnitudes and each paired outer product to check signs.
+        u, s, vh = actual
+        ru, rs, rvh = expected
+        _assert_output(backend, s, rs)
+        _assert_output(backend, abs(u), ru.abs())
+        _assert_output(backend, abs(vh), rvh.abs())
+        k = rs.shape[-1]
+        assert_close_torch(
+            u.data[..., :, :k, None] * vh.data[..., None, :k, :],
+            ru[..., :, :k, None] * rvh[..., None, :k, :],
+        )
+        return
+    assert isinstance(actual.data, backend.xp.ndarray)
+    assert actual.dtype == expected.detach().numpy().dtype
+    assert_close_torch(actual, expected)
+
+
+def _svd_projection(backend, result):
+    # A sign-invariant scalar loss with nonuniform sensitivities to U, S and
+    # Vh. Extra basis vectors in a full decomposition have no unique gradient.
+    u, s, vh = result
+    k = s.shape[-1]
+    u, vh = u[..., :k], vh[..., :k, :]
+    rng = np.random.default_rng(7)
+    terms = []
+    for value in (u * u, s, vh * vh):
+        weights = rng.standard_normal(value.shape)
+        if isinstance(value, torch.Tensor):
+            weights = to_torch(weights, dtype=value.dtype)
+        else:
+            weights = _tensor(backend, weights.astype(value.dtype))
+        terms.append((value * weights).sum())
+    return sum(terms)
+
+
+def _backward(backend, actual, expected, args, refs):
+    if isinstance(expected, tuple):
+        actual = _svd_projection(backend, actual)
+        expected = _svd_projection(backend, expected)
+    assert actual.requires_grad and expected.requires_grad
+    upstream = np.random.default_rng(0).standard_normal(expected.shape)
+    upstream = upstream.astype(expected.detach().numpy().dtype)
+    expected.backward(to_torch(upstream))
+    actual.backward(backend.xp.asarray(upstream))
+    for arg, ref in zip(args, refs, strict=True):
+        assert arg.grad is not None and ref.grad is not None
+        assert arg.grad.dtype == ref.grad.numpy().dtype
+        assert_close_torch(arg.grad, ref.grad)
+
+
+@pytest.mark.parametrize(
+    ("spec", "case", "dtype"), list(_params("forward", typed=True))
+)
+def test_forward(ops_backend, spec, case, dtype):
+    args, refs = _inputs(ops_backend, spec, case, dtype)
+    expected = _reference(spec, case, refs)
+    _assert_output(ops_backend, _call(spec, case, args), expected)
+
+
+def _assert_backward(backend, spec, case, dtype, *, order="C", hook=False):
+    args, refs = _inputs(backend, spec, case, dtype, grad=True, order=order)
+    expected = _reference(spec, case, refs)
+    originals = []
+    if hook:
+
+        def replace(out):
+            out.retain_grad()
+            originals.append(out)
+            return out * 0.7
+
+        args[spec.grad_args[0]].register_activation_hook(replace)
+        expected = (
+            tuple(v * 0.7 for v in expected)
+            if isinstance(expected, tuple)
+            else expected * 0.7
+        )
+    actual = _call(spec, case, args)
+    if hook:
+        targets = expected if isinstance(expected, tuple) else (expected,)
+        assert [out.shape for out in originals] == [ref.shape for ref in targets]
+        _assert_output(backend, actual, expected)
+    _backward(
+        backend,
+        actual,
+        expected,
+        [args[i] for i in spec.grad_args],
+        [refs[i] for i in spec.grad_args],
+    )
+    # Even det, whose derivative happens to use the scaled value, must
+    # propagate through the multiplication introduced by the hook.
+    for original in originals:
+        assert original.grad is not None
+
+
+@pytest.mark.parametrize(
+    ("spec", "case", "dtype"), list(_params("backward", typed=True))
+)
+def test_backward(ops_backend, spec, case, dtype):
+    _assert_backward(ops_backend, spec, case, dtype)
+
+
+@pytest.mark.parametrize(("spec", "case"), list(_params("fortran")))
+def test_backward_fortran_layout(ops_backend, spec, case):
+    _assert_backward(ops_backend, spec, case, np.float64, order="F")
+
+
+@pytest.mark.parametrize(("spec", "case"), list(_params("hook")))
+def test_activation_hook_replaces_output(ops_backend, spec, case):
+    _assert_backward(ops_backend, spec, case, np.float64, hook=True)
+
+
+@pytest.mark.parametrize(("spec", "case"), list(_params("numeric")))
+def test_backward_finite_differences(ops_backend, spec, case):
+    def fn(*variables):
+        args = list(case.args)
+        for i, var in zip(spec.grad_args, variables, strict=True):
+            args[i] = var
+        result = _call(spec, case, args)
+        return _svd_projection(ops_backend, result) if spec.name == "svd" else result
+
+    check_grad(fn, [case.args[i] for i in spec.grad_args])
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            case,
+            id=case.name,
+            marks=_marks("K-150" if case.name in {"full", "batch"} else None),
+        )
+        for case in _SPECS["svd"].inputs()
+    ],
+)
+def test_svd_singular_values(ops_backend, case):
+    # Isolate dS from the two singular-vector derivatives.
+    spec = _SPECS["svd"]
+    args, refs = _inputs(ops_backend, spec, case, np.float64, grad=True)
+    _backward(
+        ops_backend,
+        _call(spec, case, args)[1],
+        _reference(spec, case, refs)[1],
+        args,
+        refs,
+    )
+    check_grad(lambda a: _call(spec, case, [a])[1], case.args)
+
+
+@pytest.mark.xfail(strict=True, reason="K-089")
+def test_svd_retained_outputs(ops_backend):
+    spec = _SPECS["svd"]
+    case = spec.inputs()[0]
+    args, refs = _inputs(ops_backend, spec, case, np.float64, grad=True)
+    u, s, vh = _call(spec, case, args)
+    s.retain_grad()
+    # Zero vector sensitivities isolate any double counting of retained dS.
+    loss = (u.sum() + vh.sum()) * 0 + s.sum()
+    _backward(ops_backend, loss, _reference(spec, case, refs)[1].sum(), args, refs)
+
+
+# ops.py exposes the column transforms, not standalone convolutions or
+# max pooling. Exercise their composition without importing the layer classes.
+def _channels_first(cols, n, spatial):
+    return cols.reshape(cols.shape[0], *spatial, n).transpose(
+        -1, 0, *range(1, len(spatial) + 1)
+    )
+
+
+def _convolution(case, transpose):
+    from lunarlearn.core.tensor import ops
+
+    grid, kernel, stride, image = case.args
+    dim = grid.ndim - 2
+    options = case.kwargs
+    groups = options.get("groups", 1)
+    padding = options.get("padding", 0)
+    dilation = options.get("dilation", 1)
+    rng = np.random.default_rng(23)
+    x = grid if transpose else rng.standard_normal(image)
+    # Non-square weights test the orientation of each group's matrix.
+    output_channels = 2 * groups
+    if transpose:
+        weight_shape = (x.shape[1], output_channels // groups)
+    else:
+        weight_shape = (output_channels, x.shape[1] // groups)
+    weight = rng.standard_normal((*weight_shape, *np.atleast_1d(kernel)))
+    bias = rng.standard_normal(output_channels)
+    output_shape = (image[0], output_channels, *image[2:])
+    prefix = "conv_transpose" if transpose else "conv"
+    torch_op = getattr(F, f"{prefix}{dim}d")
+
+    def reference(x, w, b):
+        return torch_op(x, w, b, stride=stride, **options)
+
+    def apply(x, w, b):
+        if transpose:
+            cols = ops.im2col_transpose_flat(x, kernel, stride, output_shape, **options)
+        else:
+            widths = ((0, 0), (0, 0)) + tuple(
+                (p, p) for p in np.broadcast_to(padding, dim)
+            )
+            cols = ops.im2col(ops.pad(x, widths), kernel, stride, dilation, groups)
+        # Each group multiplies its own rows. For the transpose, expand each
+        # input location into a weighted patch before summing overlaps.
+        products = []
+        for weights, block in zip(
+            ops.split(w, groups), ops.split(cols, groups), strict=True
+        ):
+            matrix = weights.reshape(weights.shape[0], -1)
+            products.append(ops.matmul(matrix.T if transpose else matrix, block))
+        result = ops.concatenate(products)
+        if transpose:
+            out = ops.col2im_transpose_gather(
+                result, x.shape, kernel, stride, output_shape, **options
+            )
+        else:
+            out = _channels_first(result, x.shape[0], grid.shape[2:])
+        return out + b.reshape(1, output_channels, *([1] * dim))
+
+    return apply, reference, (x, weight, bias)
+
+
+def _pooling(case, maximum):
+    from lunarlearn.core.tensor import ops
+
+    x, kernel, stride = case.args
+    n, channels, *spatial = x.shape
+    dim = len(spatial)
+    padding = tuple(int(k) // 2 for k in np.atleast_1d(kernel))
+    dilation = case.kwargs.get("dilation", 1) if maximum else 1
+    size = _window_grid(spatial, kernel, stride, dilation, padding)
+    prefix = "max_pool" if maximum else "avg_pool"
+    torch_op = getattr(F, f"{prefix}{dim}d")
+
+    def reference(x):
+        if maximum:
+            return torch_op(x, kernel, stride, padding, dilation=dilation)
+        return torch_op(x, kernel, stride, padding, count_include_pad=True)
+
+    def apply(x):
+        widths = ((0, 0), (0, 0)) + tuple((p, p) for p in padding)
+        padded = ops.pad(x, widths, constant_values=-np.inf if maximum else 0)
+        cols = ops.im2col(padded, kernel, stride, dilation)
+        windows = cols.reshape(channels, int(np.prod(kernel)), -1)
+        if maximum:
+            # F.max_pool selects the first maximum, including for ties.
+            index = ops.unsqueeze(ops.argmax(windows, axis=1), 1)
+            result = ops.squeeze(ops.gather(windows, 1, index), axis=1)
+        else:
+            result = ops.mean(windows, axis=1)
+        return _channels_first(result, n, size)
+
+    return apply, reference, (x,)
+
+
+def _compositions():
+    for spec, case in _CASES:
+        if spec.name == "im2col_transpose_flat":
+            names = ("conv", "conv_transpose")
+        elif spec.name == "im2col":
+            names = ("avg_pool", "max_pool")
+        else:
+            continue
+        for name in names:
+            for check in ("forward", "backward", "numeric"):
+                # The max is nonsmooth at ties. PyTorch defines the subgradient.
+                if name == "max_pool" and case.name == "ties" and check == "numeric":
+                    continue
+                op = "col2im_transpose_gather" if name == "conv_transpose" else "im2col"
+                reason = _failure(op, case.name, check)
+                yield pytest.param(
+                    name,
+                    case,
+                    check,
+                    id=f"{check}-{name}-{case.name}",
+                    marks=_marks(reason),
+                )
+
+
+@pytest.mark.parametrize(("name", "case", "check"), list(_compositions()))
+def test_window_composition(ops_backend, name, case, check):
+    if name.startswith("conv"):
+        apply, reference, values = _convolution(case, name == "conv_transpose")
+    else:
+        apply, reference, values = _pooling(case, name == "max_pool")
+    if check == "numeric":
+        check_grad(apply, values)
+        return
+    args = [_tensor(ops_backend, v, grad=True) for v in values]
+    refs = [to_torch(v, requires_grad=True) for v in values]
+    expected = reference(*refs)
+    actual = apply(*args)
+    if check == "forward":
+        _assert_output(ops_backend, actual, expected)
+    else:
+        _backward(ops_backend, actual, expected, args, refs)
+
+
+@pytest.mark.gpu
+def test_group_c_gpu(tmp_path):
+    run_gpu_suite(__file__, tmp_path)

@@ -660,38 +660,191 @@ def _matmul():
     return (
         _case("matrix", _MATRIX, _MATRIX.T),
         _case("broadcast", np.stack([_MATRIX, _MATRIX + 1]), _MATRIX.T[None]),
+        _case("vectors", _VECTOR, _VECTOR + 1),
+        _case("vector-matrix", _VECTOR, _MATRIX),
+        _case("matrix-vector", _MATRIX.T, _VECTOR),
+        _case("vector-batch", _VECTOR, _CUBE),
+        _case("batch-vector", _CUBE.transpose(0, 2, 1), _VECTOR),
+        _case("batch", _CUBE, _CUBE.transpose(0, 2, 1)),
+        _case("shared-weight", _CUBE, _MATRIX.T),
+        _case("cross-broadcast", _CUBE[:, None], _CUBE.transpose(0, 2, 1)[None]),
+        _case("empty-inner", np.empty((2, 0)), np.empty((0, 3))),
     )
+
+
+_SQUARES = np.stack([_SQUARE, _SQUARE.T, _SQUARE + np.eye(2)])
+
+
+def _square_matrices():
+    return (
+        _case("default", _SQUARE),
+        _case("singleton", np.array([[-2.0]])),
+        _case("batch", _SQUARES),
+    )
+
+
+def _patches(*, fold=False, transpose=False):
+    # Each pair describes the same linear map and its adjoint. Supply independent
+    # column values for fold so overlapping windows need to add distinct terms.
+    rng = np.random.default_rng(42)
+    if transpose:
+        cases = [
+            _case(
+                "default", _TRANSPOSE_COLS, _IMAGE_SHAPE, _KERNEL, 1, _TRANSPOSE_OUTPUT
+            )
+            if fold
+            else _case("default", _IMAGE, _KERNEL, 1, _TRANSPOSE_OUTPUT)
+        ]
+    else:
+        cases = [
+            _case("default", _COLS, _IMAGE_SHAPE, _KERNEL, 1)
+            if fold
+            else _case("default", _IMAGE, _KERNEL, 1)
+        ]
+
+    # Spatial sizes on the image and patch grids satisfy
+    # image = (grid - 1) * stride + dilation * (kernel - 1) + 1 - 2 * padding.
+    for name, grid, kernel, stride, dilation, padding in (
+        ("1d", (3,), 2, 2, 2, 1),
+        ("tuple-1d", (2,), (3,), 1, 1, 1),
+        ("2d", (2, 2), (2, 2), (1, 2), (2, 1), (1, 0)),
+        ("rectangular", (2, 2), (1, 3), (2, 1), (1, 1), (0, 1)),
+        ("3d", (2, 1, 2), (2, 1, 2), (2, 1, 1), (1, 1, 2), (0, 0, 1)),
+    ):
+        dim = len(grid)
+        size = (np.array(grid) - 1) * stride + (np.array(kernel) - 1) * dilation + 1
+        if transpose:
+            size -= 2 * np.array(padding)
+        batch = 2 if dim == 2 else 1
+        image = (batch, 2, *map(int, size))
+        patches = (batch, 2, *grid)
+        kwargs = dict(dilation=dilation, groups=2)
+        if transpose:
+            kwargs["padding"] = padding
+        args = (kernel, stride, image) if transpose else (kernel, stride)
+        shape = patches if transpose else image
+        if fold:
+            rows = 2 * int(np.prod(kernel))
+            cols = rng.standard_normal((rows, batch * int(np.prod(grid))))
+            cases.append(_case(name, cols, shape, *args, **kwargs))
+        else:
+            cases.append(_case(name, rng.standard_normal(shape), *args, **kwargs))
+    if not fold and not transpose:
+        # im2col stays linear. Only max pooling on these windows has ties.
+        cases.append(
+            _case("ties", np.array([[[[2.0, 2.0, -1.0], [2.0, 0.0, 2.0]]]]), _KERNEL, 1)
+        )
+    return tuple(cases)
 
 
 _C = (
     OpSpec("matmul", "C", torch.matmul, _matmul, (0, 1)),
-    OpSpec("dot", "C", torch.dot, _example(_VECTOR, _VECTOR + 1), (0, 1)),
-    OpSpec("inv", "C", torch.linalg.inv, _example(_SQUARE), (0,)),
-    OpSpec("det", "C", torch.linalg.det, _example(_SQUARE), (0,)),
-    OpSpec("trace", "C", torch.trace, _example(_SQUARE), (0,)),
     OpSpec(
-        "einsum", "C", torch.einsum, _example("ij,jk->ik", _MATRIX, _MATRIX.T), (1, 2)
+        "dot",
+        "C",
+        torch.dot,
+        lambda: (
+            _case("default", _VECTOR, _VECTOR + 1),
+            _case("scalar", np.array(0.5), _MATRIX),
+            _case("matrix", _MATRIX, _MATRIX.T),
+            _case("higher-rank", _CUBE, _CUBE.transpose(0, 2, 1)),
+        ),
+        (0, 1),
     ),
-    OpSpec("svd", "C", torch.linalg.svd, _example(_MATRIX), (0,)),
-    OpSpec("solve", "C", torch.linalg.solve, _example(_SQUARE, _VECTOR), (0, 1)),
-    OpSpec("im2col", "C", F.unfold, _example(_IMAGE, _KERNEL, 1), (0,)),
-    OpSpec("col2im", "C", F.fold, _example(_COLS, _IMAGE_SHAPE, _KERNEL, 1), (0,)),
+    OpSpec("inv", "C", torch.linalg.inv, _square_matrices, (0,)),
+    OpSpec(
+        "det",
+        "C",
+        torch.linalg.det,
+        lambda: (*_square_matrices(), _case("singular", np.diag([2.0, 0.0]))),
+        (0,),
+    ),
+    OpSpec(
+        "trace",
+        "C",
+        torch.trace,
+        lambda: (_case("default", _SQUARE), _case("singleton", np.array([[0.5]]))),
+        (0,),
+    ),
+    OpSpec(
+        "einsum",
+        "C",
+        torch.einsum,
+        lambda: (
+            _case("default", "ij,jk->ik", _MATRIX, _MATRIX.T),
+            _case("implicit", "ij,jk", _MATRIX, _MATRIX.T),
+            _case("scalar", "ij,ij->", _MATRIX, _MATRIX + 1),
+            _case("repeated", "ii,j->ij", _SQUARE, _VECTOR),
+            _case("reduction", "ij,k->ik", _MATRIX, _VECTOR),
+            _case("broadcast", "...ij,...jk->...ik", _CUBE, _MATRIX.T[None]),
+        ),
+        (1, 2),
+    ),
+    OpSpec(
+        "svd",
+        "C",
+        torch.linalg.svd,
+        lambda: (
+            _case("default", _MATRIX),
+            _case("square", _SQUARE),
+            _case("full", _MATRIX.T, full_matrices=True),
+            _case("batch", _CUBE, full_matrices=False),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "solve",
+        "C",
+        torch.linalg.solve,
+        lambda: (
+            _case("default", _SQUARE, _VECTOR),
+            _case("matrix", _SQUARE, _MATRIX),
+            _case("column", _SQUARE, _VECTOR[:, None]),
+            _case("singleton", np.array([[2.0]]), np.array([0.5])),
+        ),
+        (0, 1),
+    ),
+    OpSpec("im2col", "C", F.unfold, _patches, (0,)),
+    OpSpec("col2im", "C", F.fold, lambda: _patches(fold=True), (0,)),
     OpSpec(
         "im2col_transpose_flat",
         "C",
         None,
-        _example(_IMAGE, _KERNEL, 1, _TRANSPOSE_OUTPUT),
+        lambda: _patches(transpose=True),
         (0,),
     ),
     OpSpec(
         "col2im_transpose_gather",
         "C",
-        None,
-        _example(_TRANSPOSE_COLS, _IMAGE_SHAPE, _KERNEL, 1, _TRANSPOSE_OUTPUT),
+        F.fold,
+        lambda: _patches(fold=True, transpose=True),
         (0,),
     ),
-    OpSpec("avg_pool2d", "C", F.avg_pool2d, _example(_IMAGE, 2, 1, 0), (0,)),
-    OpSpec("upsample", "C", F.interpolate, _example(_IMAGE), (0,)),
+    OpSpec(
+        "avg_pool2d",
+        "C",
+        F.avg_pool2d,
+        lambda: (
+            _case("default", _IMAGE, 2, 1, 0),
+            _case("padding", _IMAGE, 3, 2, 1),
+            _case("channels", np.stack([_IMAGE[0], _IMAGE[0] + 2], axis=1), 2, 2, 0),
+            _case("unit", _IMAGE, 1, 1, 0),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "upsample",
+        "C",
+        F.interpolate,
+        lambda: (
+            _case("default", _IMAGE),
+            _case("half-pixel", _IMAGE, scale_factor=3, align_corners=False),
+            _case("singleton", _IMAGE[:, :, :1], align_corners=True),
+            _case("nearest", _IMAGE, mode="nearest"),
+            _case("unit", _IMAGE, mode="nearest", scale_factor=1, align_corners=False),
+        ),
+        (0,),
+    ),
 )
 
 
