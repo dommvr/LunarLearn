@@ -1,6 +1,7 @@
 """Linear algebra, convolution windows, pooling and interpolation on CPU and GPU."""
 
 import re
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -281,6 +282,166 @@ def test_backward_finite_differences(ops_backend, spec, case):
         return _svd_projection(ops_backend, result) if spec.name == "svd" else result
 
     check_grad(fn, [case.args[i] for i in spec.grad_args])
+
+
+# Kernels with a batched fallback in forward and backward, respectively.
+_PATCH_FALLBACKS = {
+    "im2col": ("im2col", "col2im"),
+    "col2im": ("col2im", "im2col"),
+    "im2col_transpose_flat": (None, None),
+    "col2im_transpose_gather": ("col2im_transpose", "im2col"),
+}
+_PATCH_DIMENSIONS = ("1d", "2d", "3d")
+
+
+def _patch_samples(spec, case, count):
+    if count == 2:
+        return case
+    args = list(case.args)
+    data = args[0]
+    fold = spec.name.startswith("col2im")
+    if fold:
+        # Column storage has the sample index last: (rows, grid * N).
+        data = np.moveaxis(data.reshape(data.shape[0], -1, args[1][0]), -1, 0)
+        args[1] = (count, *args[1][1:])
+    if "transpose" in spec.name:
+        args[-1] = (count, *args[-1][1:])
+    if count == 1:
+        data = data[:1]
+    else:
+        third_sample = np.random.default_rng(59).standard_normal(data[:1].shape)
+        data = np.concatenate((data, third_sample), axis=0)
+    args[0] = np.moveaxis(data, 0, -1).reshape(data.shape[1], -1) if fold else data
+    return replace(case, args=tuple(args))
+
+
+def _limit_patch_batches(monkeypatch, dim, limit, *, retry_whole_batch=False):
+    from lunarlearn.core.tensor import utils
+
+    attempts = []
+    monkeypatch.setattr(utils, "_safe_batch_size", lambda *args, **kwargs: limit)
+
+    def limit_vectorized(original, kernel):
+        retrying = False
+
+        def vectorized(data, *args, **kwargs):
+            nonlocal retrying
+            samples = data.shape[0] if kernel == "im2col" else args[0][0]
+            attempts.append((kernel, samples))
+            # For a single-batch control, fail only the initial attempt per group.
+            if samples > limit or (retry_whole_batch and not retrying):
+                retrying = True
+                raise MemoryError("Simulated allocation failure for patch transform")
+            retrying = False
+            return original(data, *args, **kwargs)
+
+        return vectorized
+
+    for kernel in ("im2col", "col2im", "col2im_transpose"):
+        name = f"_{kernel}{dim}d_vectorized"
+        monkeypatch.setattr(utils, name, limit_vectorized(getattr(utils, name), kernel))
+    return attempts
+
+
+def _patch_fallback_params():
+    for spec, case in _CASES:
+        if spec.name not in _PATCH_FALLBACKS:
+            continue
+        batches = [(2, 1), (3, 2)]
+        if case.name in _PATCH_DIMENSIONS:
+            batches += [(1, 1), (2, 2)]
+        for count, limit in batches:
+            resized = _patch_samples(spec, case, count)
+            for check, kernel in zip(
+                ("forward", "backward"), _PATCH_FALLBACKS[spec.name], strict=True
+            ):
+                marks = []
+                if kernel is not None and count > limit:
+                    marks.append(
+                        pytest.mark.xfail(
+                            strict=True, reason="K-159", raises=AssertionError
+                        )
+                    )
+                yield pytest.param(
+                    spec,
+                    resized,
+                    check,
+                    kernel,
+                    count,
+                    limit,
+                    id=f"{spec.name}-{case.name}-{check}-n{count}-batch{limit}",
+                    marks=marks,
+                )
+
+
+@pytest.mark.parametrize(
+    ("spec", "case", "check", "kernel", "count", "limit"),
+    list(_patch_fallback_params()),
+)
+def test_patch_fallback(
+    ops_backend, monkeypatch, spec, case, check, kernel, count, limit
+):
+    backward = check == "backward"
+    args, refs = _inputs(ops_backend, spec, case, np.float64, grad=backward)
+    expected = _patch_reference(spec, refs, case.kwargs)
+    shape = args[1] if spec.name.startswith("col2im") else args[0].shape
+    if backward:
+        actual = _call(spec, case, args)
+
+    attempts = _limit_patch_batches(
+        monkeypatch, len(shape) - 2, limit, retry_whole_batch=count == limit
+    )
+    expected_attempts = []
+    if kernel is not None:
+        chunks = [min(limit, count - start) for start in range(0, count, limit)]
+        groups = case.kwargs.get("groups", 1)
+        expected_attempts = [(kernel, n) for n in [count, *chunks]] * groups
+
+    try:
+        if backward:
+            _backward(ops_backend, actual, expected, args[:1], refs[:1])
+        else:
+            _assert_output(ops_backend, _call(spec, case, args), expected)
+    finally:
+        # Check the failed attempt and all retries even when the values differ.
+        if attempts != expected_attempts:
+            pytest.fail(
+                f"Expected vectorized batch attempts {expected_attempts}, got {attempts}"
+            )
+
+
+@pytest.fixture(params=_PATCH_DIMENSIONS)
+def single_patch_case(request):
+    spec = _SPECS["im2col"]
+    case = next(case for case in spec.inputs() if case.name == request.param)
+    return spec, _patch_samples(spec, case, 1)
+
+
+@pytest.mark.xfail(strict=True, reason="K-160", raises=AssertionError)
+def test_im2col_safe_batch_preserves_dtype(ops_backend, monkeypatch, single_patch_case):
+    from lunarlearn.core.tensor import utils
+
+    _, case = single_patch_case
+    data, kernel, stride = case.args
+    x = _tensor(ops_backend, data.astype(np.float32))
+    monkeypatch.setattr(utils, "_safe_batch_size", lambda *args, **kwargs: 1)
+    safe_batch = getattr(utils, f"_im2col{x.ndim - 2}d_safe_batch")
+    out = safe_batch(x.data, kernel, stride, dilation=case.kwargs["dilation"])
+    assert out.dtype == x.dtype
+
+
+def test_im2col_public_fallback_preserves_dtype(
+    ops_backend, monkeypatch, single_patch_case
+):
+    spec, case = single_patch_case
+    args, refs = _inputs(ops_backend, spec, case, np.float32)
+    attempts = _limit_patch_batches(
+        monkeypatch, args[0].ndim - 2, 1, retry_whole_batch=True
+    )
+    actual = _call(spec, case, args)
+    assert attempts == [("im2col", 1), ("im2col", 1)] * case.kwargs["groups"]
+    assert actual.dtype == args[0].dtype
+    _assert_output(ops_backend, actual, _patch_reference(spec, refs, case.kwargs))
 
 
 @pytest.mark.parametrize(
