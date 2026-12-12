@@ -228,57 +228,406 @@ _TRANSPOSE_OUTPUT = (1, 1, 4, 5)
 _TRANSPOSE_COLS = np.arange(48.0).reshape(4, 12) / 10
 
 
+_CUBE = np.array([_MATRIX, _MATRIX + 1.7])
+_SINGLETONS = _MATRIX[None, ..., None]
+_INDEX = np.array([[0, 2], [1, 2]])
+
+
+def _reductions():
+    return (
+        _case("default", _MATRIX),
+        _case("axis", _CUBE, axis=-2),
+        _case("axes-keepdims", _CUBE, axis=(0, -1), keepdims=True),
+        _case("all-keepdims", _MATRIX, keepdims=True),
+    )
+
+
+def _extremum_reductions():
+    return (
+        *_reductions(),
+        _case("ties", np.array([[1.0, 1.0, -1.0, -1.0]]), axis=1, smooth=False),
+    )
+
+
+def _arg_reductions():
+    return (
+        _case("default", _MATRIX),
+        _case("axis", _MATRIX, axis=-2),
+        _case("ties", np.array([[1.0, 1.0, -1.0, -1.0]]), axis=-1),
+    )
+
+
 _B = (
-    OpSpec("sum", "B", torch.sum, _example(_MATRIX), (0,)),
-    OpSpec("cumsum", "B", torch.cumsum, _example(_MATRIX), (0,)),
-    OpSpec("mean", "B", torch.mean, _example(_MATRIX), (0,)),
-    OpSpec("max", "B", torch.amax, _example(_MATRIX), (0,)),
-    OpSpec("min", "B", torch.amin, _example(_MATRIX), (0,)),
-    OpSpec("argmax", "B", torch.argmax, _example(_MATRIX)),
-    OpSpec("argmin", "B", torch.argmin, _example(_MATRIX)),
-    OpSpec("var", "B", torch.var, _example(_MATRIX), (0,)),
-    OpSpec("std", "B", torch.std, _example(_MATRIX), (0,)),
-    OpSpec("logsumexp", "B", torch.logsumexp, _example(_MATRIX), (0,)),
-    OpSpec("norm", "B", torch.linalg.vector_norm, _example(_MATRIX), (0,)),
-    OpSpec("l2_normalize", "B", F.normalize, _example(_MATRIX), (0,)),
-    OpSpec("normalize", "B", None, _example(_MATRIX), (0,)),
-    OpSpec("normalize_absmax", "B", None, _example(_MATRIX), (0,)),
-    OpSpec("renorm", "B", torch.renorm, _example(_MATRIX), (0,)),
-    OpSpec("flatten", "B", torch.flatten, _example(_MATRIX), (0,)),
-    OpSpec("transpose", "B", torch.permute, _example(_MATRIX), (0,)),
-    OpSpec("reshape", "B", torch.reshape, _example(_MATRIX, (3, 2)), (0,)),
-    OpSpec("pad", "B", F.pad, _example(_MATRIX, ((1, 0), (0, 2))), (0,)),
-    OpSpec("concatenate", "B", torch.cat, _example([_MATRIX, _MATRIX + 1]), (0,)),
-    OpSpec("stack", "B", torch.stack, _example([_MATRIX, _MATRIX + 1]), (0,)),
-    OpSpec("split", "B", torch.tensor_split, _example(_MATRIX, 2), (0,)),
-    OpSpec("squeeze", "B", torch.squeeze, _example(_MATRIX[None]), (0,)),
-    OpSpec("unsqueeze", "B", torch.unsqueeze, _example(_MATRIX, -1), (0,)),
-    OpSpec("slice", "B", None, _example(_MATRIX, (slice(None), slice(1, 3))), (0,)),
-    OpSpec("flip", "B", torch.flip, _example(_MATRIX), (0,)),
-    OpSpec("roll", "B", torch.roll, _example(_MATRIX, 1), (0,)),
-    OpSpec("repeat", "B", torch.repeat_interleave, _example(_MATRIX, 2), (0,)),
-    OpSpec("tile", "B", torch.tile, _example(_MATRIX, (2, 1)), (0,)),
-    OpSpec("tril", "B", torch.tril, _example(_MATRIX), (0,)),
-    OpSpec("expand", "B", torch.Tensor.expand, _example(_MATRIX[:1], (2, 3)), (0,)),
-    OpSpec("sort", "B", torch.sort, _example(_MATRIX), (0,)),
+    OpSpec(
+        "sum",
+        "B",
+        torch.sum,
+        lambda: (
+            *_reductions(),
+            _case("scalar", np.array(0.7), axis=0),
+            _case("empty", np.empty((2, 0)), axis=-1),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "cumsum",
+        "B",
+        torch.cumsum,
+        lambda: (
+            _case("default", _MATRIX),
+            _case("axis", _CUBE, axis=1),
+            _case("empty", np.empty((2, 0))),
+        ),
+        (0,),
+    ),
+    OpSpec("mean", "B", torch.mean, _reductions, (0,)),
+    OpSpec("max", "B", torch.amax, _extremum_reductions, (0,)),
+    OpSpec("min", "B", torch.amin, _extremum_reductions, (0,)),
+    OpSpec("argmax", "B", torch.argmax, _arg_reductions),
+    OpSpec("argmin", "B", torch.argmin, _arg_reductions),
+    OpSpec(
+        "var",
+        "B",
+        torch.var,
+        lambda: (
+            *_reductions(),
+            _case("singleton-axis", _MATRIX[..., None], axis=-1),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "std",
+        "B",
+        torch.std,
+        lambda: (
+            *_reductions(),
+            _case("epsilon", _MATRIX, axis=1, keepdims=True, eps=0.25),
+            _case("singleton-axis", _MATRIX[..., None], axis=-1),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "logsumexp",
+        "B",
+        torch.logsumexp,
+        lambda: (
+            *_reductions(),
+            _case("large-values", _MATRIX + 1000, axis=-1),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "norm",
+        "B",
+        torch.linalg.vector_norm,
+        lambda: (
+            *_reductions(),
+            _case("l1", _MATRIX, ord=1, axis=-1, eps=0.0),
+            _case("linf", _CUBE, ord=float("inf"), axis=(0, -1), eps=0.0),
+            _case(
+                "epsilon",
+                np.stack([np.zeros(3), _MATRIX[0]]),
+                axis=-1,
+                keepdims=True,
+                eps=0.25,
+            ),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "l2_normalize",
+        "B",
+        None,
+        lambda: (
+            _case("default", _MATRIX),
+            _case("axis", _CUBE, axis=1),
+            _case("epsilon", _MATRIX, axis=0, eps=0.25),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "normalize",
+        "B",
+        None,
+        lambda: (
+            _case("default", _MATRIX),
+            _case("axis", _CUBE, axis=-2),
+            _case("axes-epsilon", _CUBE, axis=(0, -1), epsilon=0.25),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "normalize_absmax",
+        "B",
+        None,
+        lambda: (
+            _case("default", _MATRIX),
+            _case("negative-peak", np.array([-3.0, 1.0, 2.0])),
+            _case("zeros", np.zeros(3), smooth=False),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "renorm",
+        "B",
+        torch.renorm,
+        lambda: (
+            _case("default", _MATRIX),
+            _case("l1-axis-limit", _CUBE, p=1.0, dim=1, maxnorm=1.3),
+            _case("no-clipping", _MATRIX, p=3.0, dim=-1, maxnorm=5.0),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "flatten",
+        "B",
+        torch.flatten,
+        lambda: (
+            _case("default", _CUBE),
+            _case("range", _CUBE, start_dim=-3, end_dim=1),
+            _case("scalar", np.array(0.7)),
+            _case("empty", np.empty((2, 0, 3)), start_dim=1),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "transpose",
+        "B",
+        torch.permute,
+        lambda: (
+            _case("default", _CUBE),
+            _case("permutation", _CUBE, axes=(1, 2, 0)),
+            _case("negative-axes", _CUBE, axes=(-1, 0, 1)),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "reshape",
+        "B",
+        torch.reshape,
+        lambda: (
+            _case("default", _MATRIX, (3, 2)),
+            _case("inferred", _MATRIX.T, (-1, 2, 1)),
+            _case("scalar", np.array([0.7]), ()),
+            _case("empty", np.empty((2, 0)), (0, 3)),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "pad",
+        "B",
+        F.pad,
+        lambda: (
+            _case("default", _MATRIX, ((1, 0), (0, 2))),
+            _case("constant", _MATRIX, ((0, 1), (2, 1)), constant_values=-0.75),
+            _case("reflect", _CUBE, ((0, 0), (1, 0), (1, 1)), mode="reflect"),
+            _case("edge", _CUBE, ((0, 0), (0, 1), (2, 0)), mode="edge"),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "concatenate",
+        "B",
+        torch.cat,
+        lambda: (
+            _case("default", [_MATRIX, _MATRIX[:1] + 1]),
+            _case("axis", [_MATRIX, _MATRIX[:, :1] + 1], axis=-1),
+            _case("empty-segment", [_MATRIX, np.empty((2, 0)), _MATRIX], axis=1),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "stack",
+        "B",
+        torch.stack,
+        lambda: (
+            _case("default", [_MATRIX, _MATRIX + 1]),
+            _case("axis", [_MATRIX, _MATRIX + 1, _MATRIX - 1], axis=-1),
+            _case("scalars", [np.array(0.7), np.array(-1.1)]),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "split",
+        "B",
+        torch.tensor_split,
+        lambda: (
+            _case("default", _MATRIX, 2),
+            _case("uneven", _CUBE, 2, axis=-1),
+            _case("indices", _CUBE, [0, 1, 2], axis=1),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "squeeze",
+        "B",
+        torch.squeeze,
+        lambda: (
+            _case("default", _SINGLETONS),
+            _case("axis", _MATRIX[None], axis=0),
+            _case("negative-axis", _MATRIX[..., None], axis=-1),
+            _case("axes", _SINGLETONS, axis=(0, -1)),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "unsqueeze",
+        "B",
+        torch.unsqueeze,
+        lambda: (
+            _case("leading-axis", _MATRIX, 0),
+            _case("trailing-axis", _MATRIX, axis=-1),
+            _case("scalar", np.array(0.7), 0),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "expand_dims",
+        "B",
+        torch.unsqueeze,
+        lambda: (
+            _case("leading-axis", _MATRIX, 0),
+            _case("trailing-axis", _MATRIX, axis=-1),
+            _case("axes", _MATRIX, axis=[1, 0]),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "slice",
+        "B",
+        None,
+        lambda: (
+            _case("step-ellipsis", _CUBE, (Ellipsis, slice(None, None, 2))),
+            _case("reverse", _MATRIX, (slice(None), slice(None, None, -1))),
+            _case("empty", _MATRIX, slice(1, 1)),
+            _case("scalar-output", _MATRIX, (1, -1)),
+            _case("mask", _MATRIX, np.array([True, False])),
+            _case("repeated-indices", _MATRIX, (slice(None), np.array([1, 1, 0]))),
+            _case(
+                "broadcast-indices", _MATRIX, (np.array([[0], [1]]), np.array([0, 2]))
+            ),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "flip",
+        "B",
+        torch.flip,
+        lambda: (
+            _case("default", _MATRIX),
+            _case("axis", _CUBE, axis=-1),
+            _case("axes", _CUBE, axis=(0, 2)),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "roll",
+        "B",
+        torch.roll,
+        lambda: (
+            _case("default", _MATRIX, 1),
+            _case("axis", _MATRIX, -4, axis=-1),
+            _case("axes", _CUBE, (1, -2), axis=(0, -1)),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "repeat",
+        "B",
+        torch.repeat_interleave,
+        lambda: (
+            _case("default", _MATRIX, 2),
+            _case("vector", _VECTOR, 3),
+            _case("axis", _MATRIX, 2, axis=-1),
+            _case("zero-repeats", _MATRIX, 0, axis=1),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "tile",
+        "B",
+        torch.tile,
+        lambda: (
+            _case("rows", _MATRIX, (2, 1)),
+            _case("columns", _MATRIX, (1, 2)),
+            _case("short-reps", _MATRIX, (2,)),
+            _case("leading-axis", _VECTOR, (2, 1)),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "tril",
+        "B",
+        torch.tril,
+        lambda: (
+            _case("default", _MATRIX),
+            _case("upper-diagonal", _CUBE, k=1),
+            _case("lower-diagonal", _CUBE, k=-1),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "expand",
+        "B",
+        torch.broadcast_to,
+        lambda: (
+            _case("singleton-axis", _MATRIX[:1], (2, 3)),
+            _case("leading-axis", _MATRIX[:, :1], (3, 2, 4)),
+            _case("scalar", np.array(0.7), (2, 3)),
+            _case("empty-axis", _MATRIX[:, :1], (2, 0)),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "sort",
+        "B",
+        torch.sort,
+        lambda: (
+            _case("default", _MATRIX),
+            _case("descending", _MATRIX, descending=True),
+            _case("descending-nonlast", _MATRIX, dim=0, descending=True),
+            _case("axis", _CUBE, dim=-2),
+        ),
+        (0,),
+    ),
     OpSpec(
         "searchsorted",
         "B",
         torch.searchsorted,
-        _example(np.array([0.0, 1.0, 2.0]), _VECTOR),
+        lambda: (
+            _case(
+                "default", np.array([0.0, 1.0, 1.0, 2.0]), np.array([-1.0, 1.0, 3.0])
+            ),
+            _case("right", np.array([0.0, 1.0, 1.0, 2.0]), _CUBE, side="right"),
+            _case(
+                "flatten-sequence", np.array([[0.0, 1.0], [1.0, 2.0]]), np.array(1.0)
+            ),
+        ),
     ),
     OpSpec(
         "gather",
         "B",
         torch.gather,
-        _example(_MATRIX, 1, np.array([[0, 2], [1, 1]])),
+        lambda: (
+            _case("repeated-indices", _MATRIX, 1, np.array([[0, 2], [1, 1]])),
+            _case("axis", _MATRIX, -2, np.array([[1, 0, 1]])),
+            _case("broadcast", _MATRIX[:1], -1, _INDEX),
+            _case("empty", _MATRIX, 1, np.empty((2, 0), dtype=np.int64)),
+        ),
         (0,),
     ),
     OpSpec(
         "scatter",
         "B",
         torch.scatter,
-        _example(_MATRIX, 1, np.array([[0, 2], [1, 2]]), _SQUARE),
+        lambda: (
+            _case("default", _MATRIX, 1, _INDEX, _SQUARE),
+            _case("axis", _MATRIX, -2, np.array([[1, 0, 1]]), _MATRIX[:1]),
+            _case("broadcast", _MATRIX, -1, _INDEX, _SQUARE[:1]),
+            _case(
+                "empty", _MATRIX, 1, np.empty((2, 0), dtype=np.int64), _MATRIX[:, :0]
+            ),
+        ),
         (0, 3),
     ),
 )

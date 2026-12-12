@@ -16,16 +16,18 @@ def test_registry_covers_public_operations():
         if not name.startswith("_") and fn.__module__ == ops.__name__
     }
     assert len({spec.name for spec in OPS}) == len(OPS)
-    assert {spec.name for spec in OPS} == public.keys()
+    # Group B tests the required API even before ops.expand_dims exists (K-013).
+    assert {spec.name for spec in OPS} == public.keys() | {"expand_dims"}
     assert {spec.group for spec in OPS} == set("ABCD")
 
     for spec in OPS:
-        signature = inspect.signature(public[spec.name])
+        signature = inspect.signature(public[spec.name]) if spec.name in public else None
         cases = spec.inputs()
         assert cases, spec.name
         assert len({case.name for case in cases}) == len(cases), spec.name
         for case in cases:
-            signature.bind(*case.args, **case.kwargs)
+            if signature is not None:
+                signature.bind(*case.args, **case.kwargs)
             for i in spec.grad_args:
                 assert 0 <= i < len(case.args), (spec.name, case.name, i)
                 operand = case.args[i]
