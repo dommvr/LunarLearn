@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-12 — zakończenie F1.5N po decyzji Q-9.
+Ostatnia aktualizacja: 2026-12-12 — poprawki po przeglądzie F1.5N-C.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-12 — zakończenie F1.5N po decyzji Q-9.
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.5N-C (zalecany przegląd), potem F1.6 — testy operacji grupy C. |
-| Testy | `pytest` — 1527 passed, 0 failed, 2 xfailed, 65 deselected. `pytest -m gpu` — 5 passed, w tym podprocesy grup A (519 passed) i B (697 passed). Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
+| Następne zadanie | F1.6 — testy operacji grupy C. |
+| Testy | `pytest` — 1874 passed, 0 failed, 11 xfailed (K-084, K-141 i dwa wcześniejsze), 65 deselected. `pytest -m gpu` — 5 passed, w tym podprocesy grup A (519 passed) i B (1044 passed, 9 xfailed). Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
 ### Środowisko F0.1
@@ -320,6 +320,21 @@ Ostatnia aktualizacja: 2026-12-12 — zakończenie F1.5N po decyzji Q-9.
   osiami, ujemne i nakładające się cięcia `split` oraz akumulację powtórzonych indeksów w float16 na GPU.
 - Potwierdzono K-137 i K-138 poza zakresem naprawy. Z-017 dotyczy ich dalszej weryfikacji.
 
+### Przegląd F1.5N-C
+
+- Przegląd (Claude Code) potwierdził naprawy z F1.5N. Porównał z PyTorchem ok. 150 przypadków spoza rejestru
+  na CPU i GPU. Zestaw 697 testów grupy B był identyczny przed F1.5N i po nim.
+- Na polecenie właściciela wdrożono poprawki w `f8d3632`: K-139 (zerowy gradient `repeat` i `gather` dla układu
+  Fortran) i K-140 (oś skalara we wszystkich redukcjach, wspólny `_reduction_axis`). Backward `slice` używa
+  `add.at` tylko wtedy, gdy indeks zawiera tablicę. Dla 2000×2000 skrócił się z 0,075 s do 0,044 s (pojedynczy pomiar).
+- Rejestr grupy B ma teraz 174 przypadki. Doszły skalary, puste wejścia, kolejne rzędy normy, `pad` w trybach
+  `wrap` i `symmetric`, nakładające się części `split`, lista powtórzeń w `repeat` i spłaszczone `gather`.
+  Próg `renorm` (D-038) opisuje rejestr: `default` ma `smooth=False`, a różnice skończone sprawdza `clipping`.
+- Nowe testy: backward wszystkich przypadków z wejściem w układzie Fortran oraz hooki aktywacji każdej
+  różniczkowalnej operacji grupy. Test hooków ma 9 xfaili: K-084 (5 op-ów) i K-141 (4 op-y).
+- Nowe otwarte: K-141 i K-142. Uzupełniono opisy K-084, K-137 i K-138. `ruff check tests` przechodzi,
+  a `ruff check lunarlearn tests` nadal zgłasza 161 problemów.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -355,7 +370,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 |---|---|---|---|---|---|
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Start i podstawowe API sprawdzone na CPU/GPU. Otwarte K-004, K-027, K-062, K-063, K-066, K-067. `context.py` naprawić i eksportować (D-014). |
 | Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L2 | Gradienty, hooki, kopie, maski i promocja typów zgodne z PyTorchem na CPU. Narzędzia konwolucji i interpolacji w `utils.py` niesprawdzone (F1.6). Otwarte K-004, K-015, K-055, K-059, K-094, K-099, K-106. |
-| Operacje (112 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L0 | Grupy A i B osiągnęły L4 dla przypadków z rejestru. Grupy C–D mają dane w rejestrze. Otwarte K-011, K-013, K-064, K-084, K-089 (`svd`), K-091, K-093, K-109, K-113, K-137 i K-138. |
+| Operacje (112 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L0 | Grupy A i B osiągnęły L4 dla przypadków z rejestru. Grupy C–D mają dane w rejestrze. Otwarte K-011, K-013, K-064, K-084, K-089 (`svd`), K-091, K-093, K-109, K-113, K-137, K-138, K-141 i K-142. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L0 | K-020 |
 | Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |
 | Module, kontenery, Stateful | `nn/*.py`, `core/stateful.py` | Rdzeń | L4 | L0 | |
@@ -530,7 +545,10 @@ Ustalane w zadaniach F0–F1; agent dopisuje tu wzorce, które obowiązują w ca
   również dla argumentów zawierających sekwencje tensorów. Sygnaturę wyroczni dopasowuje test grupy.
   Przypadki w punktach nieróżniczkowalnych mają `smooth=False` i są sprawdzane bez różnic skończonych.
   Markery `xfail` należą do konkretnych testów lub parametrów w pliku grupy i podają numer K.
-  Rejestr zawiera też oczekiwane `expand_dims` (K-013). Strażnik sprawdza jego sygnaturę od momentu dodania funkcji.
+  Każdy op ma też być sprawdzony z wejściem w układzie Fortran (jak po `transpose`) i z hookiem aktywacji,
+  na wzór `test_backward_fortran_layout` i `test_activation_hook_replaces_output` z grupy B.
+- **Zapis przez spłaszczony gradient.** `xp.zeros_like(a)` zachowuje układ pamięci `a`, a `reshape(-1)` tablicy
+  w układzie Fortran zwraca kopię. Jeśli backward sumuje do spłaszczonej tablicy, utwórz ją z `order="C"` (K-139).
 - **Testy operacji na GPU do F1.8 (Z-011).** `pytest -m gpu -s tests/core/test_ops_a.py` uruchamia
   wejście z markerem `gpu`. `tests/core/ops_checks.py` uruchamia ten sam zestaw w jednym podprocesie
   z `device: gpu` i `LUNAR_CONFIG`. Opcja `--noconftest` zapobiega nadpisaniu konfiguracji przez
@@ -632,7 +650,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-081 | naprawione (`792a0dd`) | `core/tensor/tensor.py:56-61`, `core/tensor/parameter.py:67-75` | `load_state_dict` ignoruje jawne `grad=None` lub `master_grad=None` w zapisanym stanie. Wczytanie stanu bez gradientu do obiektu z istniejącym gradientem zostawia stary gradient. Naprawa: zapisane `None` czyści gradient. |
 | K-082 | naprawione (`ec6af1a`) | `core/tensor/utils.py:13-23` | `ensure_tensor(values, dtype="int64")` najpierw rzutuje dane na domyślny float64. Wartość `2**53 + 1` zaokrągla się do `2**53` przed końcową konwersją na int64. Naprawa: dane od razu dostają docelowy typ. |
 | K-083 | naprawione (`792a0dd`) | `core/tensor/parameter.py:109-120,143-149` | `_copy_hooks()` współdzieli listy hooków master i compute. Rejestracja jednego hooka aktywacji na parametrze po `to_compute()` dopisuje go do tej listy dwa razy. Każde `to_compute()` dokłada też następny `_sync_grad` do współdzielonej listy hooków gradientu. Naprawa: hook gradientu należy do mastera, a lista hooków aktywacji jest wspólna. |
-| K-084 | otwarte | `core/tensor/ops.py` (56 miejsc: `for hook in getattr(...)`) | Pozostałe op-y (wszystkie poza `elementwise_op` i `unary_op`) wywołują hooki aktywacji przed ustawieniem `_backward` i `_prev`. Jak w K-079, tensor zwrócony przez hook traci własny graf i gradient jest błędny. Naprawa: `_apply_activation_hooks` (§5). → F1.7a (Z-012). |
+| K-084 | otwarte | `core/tensor/ops.py` (32 miejsca: `for hook in getattr(...)`) | Część op-ów wywołuje hooki aktywacji przed ustawieniem `_backward` i `_prev`. Jak w K-079, tensor zwrócony przez hook traci własny graf i gradient jest błędny. Naprawa: `_apply_activation_hooks` (§5). F1.5N przeniosło na nią większość grupy B (`319330e`). W grupie B zostały `flip`, `reshape`, `stack`, `tril` i `expand` (xfail w `test_ops_b.py`) oraz stare pętle w op-ach złożonych (K-141) i niedyferencjowalnych. → F1.7a (Z-012). |
 | K-085 | naprawione (`792a0dd`) | `core/tensor/tensor.py` (`astype`) | `astype` ustawiał `_prev`, ale nie `_backward`, więc gradient ginął, także przy rzutowaniach AMP. `x.astype("float32")` ma teraz gradient taki jak `x`. Potrzebne do K-080. |
 | K-086 | naprawione (`319330e`) | `core/tensor/ops.py:1183,1676,1819` | Backward `mean`, `transpose` z `axes` i `concatenate` nie działa na GPU. CuPy nie przyjmuje list ani krotek w `xp.prod`, `xp.argsort` i `xp.cumsum` (`AttributeError`, `TypeError`), a NumPy tak. F1.5 potwierdziło te przypadki i zależność `var` oraz `std` od backwardu `mean`. Rozmiary można obliczać w czystym Pythonie. → F1.5N. |
 | K-087 | naprawione (`a7555ac`) | `core/tensor/ops.py:810,817` (`_where_impl`) | Backward `where` nie sprowadza gradientu do kształtu wejścia. Dla `a` o kształcie (2, 3) i `b` o kształcie (1, 3) gradient `b` ma (2, 3) zamiast (1, 3). F1.4 potwierdziło problem na CPU i GPU dla obu gałęzi oraz przy pustym wyniku. → F1.4N. |
@@ -685,8 +703,12 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-134 | naprawione (`319330e`) | `core/tensor/ops.py:3121-3124` (`_scatter_impl`) | Gradient tensora bazowego kopiuje upstream również w nadpisanych pozycjach. Te pozycje nie zależą od danych bazowych i mają pochodną 0 (PyTorch i `check_grad`). |
 | K-135 | naprawione (`319330e`) | `core/tensor/ops.py:3127-3131` (`_scatter_impl`) | Dla źródła rozgłoszonego z `(1, 2)` na `(2, 2)` jego gradient ma kształt `(2, 2)`. Potrzebna jest suma po rozgłoszonej osi, zweryfikowana przez `torch.scatter` na jawnym widoku `expand_as`. |
 | K-136 | naprawione (`319330e`) | `core/tensor/ops.py:1766-1767` (`_pad_impl`) | Po zdjęciu blokad K-122 i K-123 samo wycięcie gradientu zgubi wkłady z brzegów `reflect` i `edge`. Odbicie `[2, 5, 7]` z obu stron daje `[5, 2, 5, 7, 5]`, więc upstream z jedynek daje wejściu `[1, 3, 1]`. Przypadki backward `reflect` i `edge` są już w rejestrze pod K-122. |
-| K-137 | otwarte | `core/tensor/ops.py:1382` (`_logsumexp_impl`) | Redukcja `[-inf, -inf]` lub `[inf, 0]` odejmuje maksimum nieskończone od takiej samej wartości i daje `nan`. PyTorch daje odpowiednio `-inf` i `inf`. F1.5N, próba na CPU. |
-| K-138 | otwarte | `core/tensor/ops.py:2964` (`_scatter_impl`) | Przy powtórzonym indeksie gradient źródła trafia również do nadpisanych zapisów. Na CPU rozproszenie `[1, 2]` do `[9, 8]` pod indeksy `[0, 0]` daje `[2, 8]`, a backward sumy daje gradient źródła `[1, 1]` zamiast `[0, 1]`. Dla powtórzeń trzeba określić kolejność zapisu także na GPU. |
+| K-137 | otwarte | `core/tensor/ops.py:1395` (`_logsumexp_impl`) | Redukcja `[-inf, -inf]` lub `[inf, 0]` odejmuje maksimum nieskończone od takiej samej wartości i daje `nan`. PyTorch daje odpowiednio `-inf` i `inf`. F1.5N, próba na CPU. Po pustej osi, np. kształt `(0, 3)` i `axis=0`, operacja rzuca `ValueError`, a PyTorch daje `-inf` (F1.5N-C, CPU i GPU). |
+| K-138 | otwarte | `core/tensor/ops.py:2986` (`_scatter_impl`) | Przy powtórzonym indeksie gradient źródła trafia również do nadpisanych zapisów. Na CPU rozproszenie `[1, 2]` do `[9, 8]` pod indeksy `[0, 0]` daje `[2, 8]`, a backward sumy daje gradient źródła `[1, 1]` zamiast `[0, 1]`. Dla powtórzeń trzeba określić kolejność zapisu także na GPU. **PyTorch nie jest tu wyrocznią:** `torch.scatter` też daje `[1, 1]`, a jego dokumentacja zastrzega, że przy powtórzonych indeksach gradient jest niepoprawny. Test wymaga ręcznego przykładu albo różnic skończonych. |
+| K-139 | naprawione (`f8d3632`) | `core/tensor/ops.py:2361,2933` (`_repeat_impl`, `_gather_impl`) | Backward `repeat(axis=None)` i `gather(dim=None)` sumował wkłady do `grad.reshape(-1)`. `zeros_like` zachowuje układ pamięci wejścia, a spłaszczenie tablicy w układzie Fortran (np. po `transpose`) zwraca kopię, więc gradient zostawał zerem bez błędu. `repeat(transpose(w), 2).sum()` dawało same zera zamiast dwójek. Gradient powstaje teraz w układzie C. |
+| K-140 | naprawione (`f8d3632`) | `core/tensor/ops.py:1088` (`_reduction_axis`) | K-114 naprawiono tylko w `sum`, `max` i `min`. Dla skalara z `axis=0` lub `-1` `mean`, `var` i `std` rzucały `AxisError`, `cumsum` zwracał kształt `(1,)`, a na GPU wyjątek rzucały też `norm`, `normalize`, `argmax` i `argmin`. Wszystkie redukcje zamieniają teraz taką oś na `None`. |
+| K-141 | otwarte | `core/tensor/ops.py:1336,1366,1395,2587` (`var`, `std`, `logsumexp`, `normalize_absmax`) | Op-y złożone wywołują hooki aktywacji wejścia także na wynikach pośrednich, bo wołają publiczne op-y na tym samym tensorze. W `var` hook zmienia najpierw `mean(a)`, potem `a - mean`, a na końcu wynik, więc dla hooka `out * 0.7` błędne są i wartość, i gradient. Samo `_apply_activation_hooks` (K-084) tego nie naprawi. Sprawdzić też op-y złożone z innych grup. → F1.7a (Z-018). |
+| K-142 | otwarte | `core/tensor/ops.py:1769` (`_concatenate_impl`) | `concatenate(axis=None)` liczy forward na spłaszczonych tensorach, ale backward rzuca `TypeError`, bo indeksuje kształt przez `None`. Docstring dopuszcza tylko liczbę. Naprawa: zgłosić `ValueError` w forwardzie albo obsłużyć spłaszczenie w backwardzie. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -733,3 +755,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-015 | 2026-12-11 | F1.4N-C, Claude Code | `erf` i `erfc` na CPU liczą `np.vectorize(math.erf)`, ok. 9× wolniej niż `tanh` (0,05 s na 262 tys. elementów). Dokładny GELU płaci to przy każdym forwardzie. Po rozstrzygnięciu Q-5 rozważyć opcjonalne `scipy.special.erf` z obecną implementacją jako fallbackiem. | otwarta (F1.11) |
 | Z-016 | 2026-12-12 | F1.5, Codex | Rozłożyć F1.5N na redukcje i normy, kształty oraz indeksowanie. W pierwszej części zacząć od K-086 i K-115, które blokują także operacje złożone. W części kształtów wpisać K-136 wprost do promptu, bo jego testy zatrzymują się dziś wcześniej na K-122. | nieaktualna (poprawki w F1.5N) |
 | Z-017 | 2026-12-12 | F1.5N, Codex | Zaplanować osobne T→N dla K-137 i K-138. Sprawdzić nieskończoności w `logsumexp` oraz ustalić semantykę powtórzonych zapisów w `scatter` przed porównaniem gradientów CPU↔GPU. | otwarta |
+| Z-018 | 2026-12-12 | F1.5N-C, Claude Code | Dopisać K-141 do promptu F1.7a. Obecny prompt zakazuje zmian matematyki i zakłada jeden wzorzec dla wszystkich op-ów, a op-y złożone potrzebują wywołania hooków tylko na wyniku końcowym. Przy okazji usunąć xfaile K-084 i K-141 z testu hooków w `test_ops_b.py`. | otwarta |
+| Z-019 | 2026-12-12 | F1.5N-C, Claude Code | Do promptów F1.6 i F1.7 dodać test backwardu z wejściem w układzie Fortran i test hooków aktywacji, na wzór grupy B (§5). K-139 nie wykrył żaden test, bo wszystkie dane rejestru mają układ C. | pilna |
