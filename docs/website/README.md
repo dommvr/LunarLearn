@@ -1,0 +1,350 @@
+# Strona LunarLearn: koncepcja i plan
+
+Opis strony edukacyjnej i portfolio projektu LunarLearn. Na jego podstawie powstaje najpierw design,
+potem sama strona. Tu nie ma kodu strony ani grafik.
+
+| Plik | Zawartość |
+|---|---|
+| `README.md` | koncepcja, mapa strony, zasady wspólne, rejestr danych, sesje |
+| `page-template.md` | szablon specyfikacji podstrony |
+| `pages/<slug>.md` | specyfikacja jednej podstrony. Wzorzec: `pages/autograd.md` |
+
+Stan biblioteki opisany w tych plikach odpowiada commitowi `7dc109a`, jeśli nie podano innego.
+Źródłem prawdy o stanie modułów pozostaje `docs/STATUS.md`.
+
+---
+
+## 1. Koncepcja
+
+**Cel:** na każdej podstronie czytelnik widzi mechanizm, zmienia parametr, obserwuje skutek i trafia
+do pliku w repo, który to robi.
+
+| Odbiorca | Co wie i czego chce | Ścieżka |
+|---|---|---|
+| **Główny:** osoba ucząca się | Zna Pythona i podstawy NumPy, używa gotowych bibliotek. Chce wiedzieć, co dzieje się w środku. | Home → Autograd → Neural network → Optimizers → wybrana architektura → Training → Testing |
+| **Drugi:** rekruter lub inżynier | Ma 2–3 minuty na ocenę jakości i zakresu projektu. | Home (działająca wizualizacja) → Testing → Benchmarks → GitHub |
+
+**Ustalenia właściciela (2026-12-12):**
+
+1. Strona powstaje równolegle z biblioteką.
+2. Wersja 1 obejmuje cały docelowy projekt, także funkcje, których nie ma jeszcze w kodzie (np. kernele CUDA).
+   Ma być kompletna i czekać wyłącznie na prawdziwe dane.
+3. Są dwie wersje językowe. Angielska jest główna, polska dostępna z przełącznika.
+
+### Jak strona może być gotowa przed biblioteką
+
+- **Treść i wizualizacje „liczone w przeglądarce” nie zależą od stanu biblioteki.** Można je zbudować od razu.
+  Wartości kontrolne z LunarLearn potwierdzają później, że przeglądarka liczy to samo.
+- **Wyniki z LunarLearn trafiają do nazwanych slotów** (§5). Podłączenie wyniku to podmiana pliku danych.
+- **Pusty slot ma własny wygląd** i mówi, na co czeka. Nie pokazuje przykładowych liczb ani krzywych.
+- **Podstrona ma plakietkę stanu biblioteki**, a każdy przykład kodu informację, czy był uruchomiony (§3.2).
+
+---
+
+## 2. Mapa strony
+
+**P** to kolejność budowy wewnątrz wersji 1: 1 = wizytówka i wzorce, 2 = główna ścieżka, 3 = uzupełnienie.
+**Źródło:** B = liczone w przeglądarce, L = wygenerowane z LunarLearn, S = schemat.
+**Prefiks** zaczyna identyfikatory wizualizacji, np. `AG-1`.
+**Stan** to plakietka na dziś: `verified`, `not verified` (kod istnieje, ale nie ma testów) albo `planned`.
+
+### Start
+
+| P | Slug | Prefiks | Główna wizualizacja i interakcja | Źródło | Stan | Na co czekają dane |
+|---|---|---|---|---|---|---|
+| 1 | `/` (Home) | HO | Mała sieć uczy się na żywo. Przycisk „krok” pokazuje forward, backward i zmianę wag. | B | — | wyniki M1–M4 |
+| 3 | `getting-started` | GS | Instalacja i pierwszy gradient w trzech krokach | S | verified (CPU) | F9 |
+
+### Foundations / Podstawy
+
+| P | Slug | Prefiks | Główna wizualizacja i interakcja | Źródło | Stan | Na co czekają dane |
+|---|---|---|---|---|---|---|
+| 1 | `autograd` ★ | AG | Graf obliczeń: forward, potem backward krok po kroku. Suwaki wejść. | B | verified | — |
+| 2 | `tensor` | TE | Kształty, rozgłaszanie i promocja typów. Wybór kształtów i dtype obu argumentów. | B | verified | — |
+| 2 | `operations` | OP | Przeglądarka 114 operacji: wzór, kształty, reguła gradientu. Filtr grup i wyszukiwarka. | B, L | verified | eksport rejestru operacji |
+| 2 | `numerical-stability` | NS | Sigmoid, softmax i logsumexp w wersji naiwnej i stabilnej. Suwak argumentu i wybór float16/32/64. | B | verified | — |
+| 3 | `checkpointing` | CP | Tensory trzymane w pamięci w kolejnych chwilach. Długość segmentu zmienia pamięć i liczbę obliczeń. | B, L | verified (bez losowości, K-106) | pomiar pamięci |
+| 3 | `second-order` | SO | Gradient gradientu i krzywizna powierzchni 2D | B | planned | F8 (K-014) |
+
+### Neural networks / Sieci neuronowe
+
+| P | Slug | Prefiks | Główna wizualizacja i interakcja | Źródło | Stan | Na co czekają dane |
+|---|---|---|---|---|---|---|
+| 1 | `neural-network` | NN | MLP na spirali i XOR. Liczba warstw, neuronów i aktywacja zmieniają granicę decyzji. | B, L | not verified | F2.1–F2.3, F2.8 |
+| 1 | `optimizers` | OT | Tor SGD, momentum i Adama na powierzchni straty. Suwaki lr, β₁, β₂ zmieniają tor i krzywą loss. | B, L | not verified | F2.5, F3 gr. 6 |
+| 2 | `activations-init` | AI | Rozkład aktywacji w kolejnych warstwach dla He, Xavier i LeCun. Wybór głębokości i aktywacji. | B | not verified | F2.2 |
+| 2 | `losses` | LO | Strata i jej gradient w funkcji predykcji. Progi Hubera i focal. | B | operacje verified, klasy not verified | F2.4, F3 gr. 5 |
+| 2 | `schedulers` | SC | 22 harmonogramy lr na jednym wykresie. Wybór, rozgrzewka, liczba kroków. | B | not verified | F3 gr. 7 |
+| 2 | `normalization` | NO | Które osie tensora uśrednia Batch, Layer, Group, Instance i RMS norm. Tryb train i eval. | B | not verified | F3 gr. 2 |
+| 2 | `regularization` | RE | Dropout, L1/L2, DropPath, weight i spectral norm. Siła regularyzacji a wagi. | B | not verified | F3 gr. 3 i 8 |
+| 2 | `training` | TR | Droga jednego batcha: DataLoader → model → strata → backward → optymalizator → callback | S, L | not verified | F2.6, F2.7, F4 |
+| 3 | `data` | DA | Augmentacje i generatory syntetyczne. Suwaki parametrów, stały seed. | B, L | not verified | F6 |
+
+### Architectures / Architektury
+
+| P | Slug | Prefiks | Główna wizualizacja i interakcja | Źródło | Stan | Na co czekają dane |
+|---|---|---|---|---|---|---|
+| 1 | `cnn` | CN | Okno przesuwa się po obrazie. Stride, padding i dylatacja. Ten sam krok jako kolumna `im2col`. | B, L | operacje verified, warstwy not verified | F3 gr. 1 i 11 (M2) |
+| 1 | `tokenizer` | TK | BPE scala pary w tekście użytkownika. Unigram szuka najlepszego podziału (Viterbi). | B | verified | — |
+| 1 | `attention` | AT | Macierz uwagi dla zdania. Maska, liczba głowic, skalowanie przez √d. | B, L | operacje verified, warstwy not verified | F3 gr. 10 |
+| 2 | `transformer` | TF | Blok krok po kroku. Kodowanie pozycji: sinusoidalne, rotary, ALiBi. Próbki małego GPT. | B, L | not verified | F3 gr. 10 i 11 (M3) |
+| 2 | `rnn` | RN | Sieć rozwinięta w czasie, bramki LSTM i GRU, zanik gradientu z długością sekwencji | B | not verified | F3 gr. 4 |
+| 3 | `residual-inception` | RI | Przepływ gradientu przez głęboką sieć ze skrótami i bez | B, L | not verified | F3 gr. 9, F7 |
+| 3 | `generative` | GE | Dyfuzja i GAN na punktach 2D. Suwak kroku odszumiania. | B, L | not verified | F7 |
+| 3 | `detection-segmentation` | DE | IoU i NMS na ramkach, które można przeciągać. Próg nakładania. | B, L | not verified | F7 |
+| 3 | `finetuning` | FT | LoRA: ranga a liczba wag i jakość przybliżenia macierzy | B, L | not verified | F7 |
+| 3 | `model-zoo` | MZ | Schematy rodzin modeli i liczba parametrów wobec publikacji | S, L | not verified | F7 |
+
+### Classical ML / Klasyczne ML
+
+| P | Slug | Prefiks | Główna wizualizacja i interakcja | Źródło | Stan | Na co czekają dane |
+|---|---|---|---|---|---|---|
+| 2 | `ml-linear` | ML | Regresja liniowa, ridge, lasso, logistyczna i SVM. Suwak kary, margines. | B, L | not verified | F5 |
+| 2 | `ml-trees` | MT | Kolejne podziały drzewa, las i boosting. Głębokość i liczba drzew. | B, L | not verified | F5 |
+| 2 | `ml-clustering` | MC | k-means i GMM krok po kroku. Liczba grup i położenie startowe środków. | B, L | not verified | F5 |
+| 3 | `ml-pca` | MP | Obracana oś i wariancja rzutu, potem rozwiązanie PCA i LDA | B, L | not verified | F5 |
+| 3 | `ml-neighbors-bayes` | MN | Granice decyzji k-NN i naiwnego Bayesa. Suwak k. | B, L | not verified | F5 |
+| 3 | `ml-recommender` | MR | Macierz ocen jako iloczyn dwóch mniejszych. Liczba czynników. | B, L | not verified | F5 |
+| 3 | `ml-hmm` | MH | Forward-backward i Viterbi na kracie stanów | B | planned | F8 |
+
+### Performance / Wydajność
+
+| P | Slug | Prefiks | Główna wizualizacja i interakcja | Źródło | Stan | Na co czekają dane |
+|---|---|---|---|---|---|---|
+| 2 | `cpu-gpu` | CG | Gdzie leżą dane przed `use_gpu()` i po nim, kiedy są kopiowane | S, L | not verified (K-004) | F1.8, F2.8 |
+| 2 | `cuda-kernels` | CU | Osobne kernele CuPy → `cupy.fuse` → własny kernel. Rozmiar danych a czas. | S, L | planned (D-026) | F8 |
+| 2 | `benchmarks` | BE | Dokładność i czas wobec PyTorcha na CPU i GPU. Wybór modelu i urządzenia. | L | planned | F4, F9 |
+| 3 | `mixed-precision` | MX | Zakres float16, przepełnienie i skalowanie straty. Suwak skali. | B, L | not verified | F1.10, F4 |
+| 3 | `quantization` | QU | Siatka wartości 8 i 4 bitów, błąd zaokrąglenia | B, L | planned (D-009) | F8 |
+
+### Project / O projekcie
+
+| P | Slug | Prefiks | Główna wizualizacja i interakcja | Źródło | Stan | Na co czekają dane |
+|---|---|---|---|---|---|---|
+| 1 | `testing` | TS | Wyrocznie testów i galeria prawdziwych błędów K-xxx z wartościami przed naprawą i po niej | B, L | verified | liczby testów przy wydaniu |
+| 3 | `architecture` | AR | Mapa modułów i dozwolone kierunki importów | S | verified | F9 |
+| 3 | `glossary` | — | Słownik pojęć EN/PL z odnośnikami do podstron | — | — | — |
+| 3 | `about` | — | Cel projektu, autor, linki | — | — | F9 |
+
+**Później, poza wersją 1:** uruchamianie samej biblioteki w przeglądarce (Pyodide), konta i zapis postępu, komentarze.
+
+---
+
+## 3. Zasady treści
+
+### 3.1. Języki
+
+- Angielska wersja leży pod `/<slug>`, polska pod `/pl/<slug>`. Slugi, kotwice i ID wizualizacji są wspólne.
+- Przełącznik języka zostaje na tej samej podstronie i zachowuje stan wizualizacji.
+- Opis w `docs/website/` jest po polsku. Teksty na stronę stoją w specyfikacji obok siebie, blok EN i blok PL,
+  i zmieniają się w tym samym commicie. Tekst polski nie musi być dosłownym tłumaczeniem, ale podaje te same fakty.
+- Kod, komentarze w kodzie, nazwy operacji i wyniki programu są po angielsku w obu wersjach.
+- Termin angielski bez przyjętego odpowiednika zostaje po angielsku. Przy pierwszym użyciu w PL wyjaśniamy go jednym zdaniem.
+- W wizualizacjach i kodzie separatorem dziesiętnym jest kropka, w polskiej prozie przecinek.
+
+| EN | PL |
+|---|---|
+| gradient, backward pass, forward pass | gradient, backward (przejście wstecz), forward (przejście w przód) |
+| leaf tensor | liść grafu |
+| computation graph | graf obliczeń |
+| broadcasting | broadcasting (rozgłaszanie) |
+| finite differences | różnice skończone |
+| loss | strata |
+| learning rate | learning rate (krok uczenia) |
+
+### 3.2. Uczciwość danych
+
+1. Każda wizualizacja podaje źródło: **liczone w przeglądarce**, **wygenerowane z LunarLearn** albo **schemat**.
+   Wybieramy prawdziwe obliczenia na małym problemie. Etykieta źródła jest widoczna na stronie.
+2. Nie wymyślamy wyników, pomiarów ani API. Dotyczy to również makiet z etapu designu.
+3. Brak zapisujemy jako `[BRAK: co | skąd to wziąć | zadanie z PLAN.md]`. Gdy PLAN.md nie ma takiego zadania,
+   trzecia część brzmi „brak zadania”.
+4. Wizualizacja liczona w przeglądarce nie jest wynikiem LunarLearn. Specyfikacja podaje wartości kontrolne
+   policzone biblioteką, a test strony porównuje z nimi obliczenia przeglądarki.
+5. Plakietki stanu biblioteki:
+
+| Plakietka EN / PL | Kiedy |
+|---|---|
+| Verified / Zweryfikowane | moduł ma poziom L2 lub wyższy w STATUS.md §3 |
+| Not verified yet / Jeszcze niezweryfikowane | kod istnieje, poziom L0 lub L1 |
+| Planned / Planowane | kodu nie ma albo moduł jest zamrożony |
+
+6. Przykłady kodu mają stan: „uruchomiony na `<sha>`” z wynikiem albo „niezweryfikowany”. Niezweryfikowany
+   przykład nie ma podanego wyniku, a tekst nie mówi, że funkcja działa.
+7. Pomiar czasu podaje sprzęt, typ danych, rozmiar i commit. Wstępne pomiary kerneli z PLAN.md §4 (F8) dotyczą
+   uproszczonego kodu CuPy, a nie biblioteki, więc nie trafiają na stronę jako wyniki LunarLearn.
+
+### 3.3. Styl tekstu
+
+- Najpierw pytanie lub problem, potem mechanizm, na końcu wzór. Wzór zawsze z przykładem liczbowym.
+- Jeden akapit to jedna myśl. Bez zwrotów typu „to proste” i bez reklamy biblioteki.
+- Odwołanie do repo podaje plik i symbol, np. `lunarlearn/core/tensor/tensor.py`, `Tensor.backward`.
+  Numerów linii nie podajemy, bo się przesuwają.
+- Błędy znalezione w projekcie (K-xxx) to pełnoprawna treść: objaw, przyczyna, naprawa, commit.
+
+---
+
+## 4. Zasady wspólne wizualizacji
+
+### 4.1. Układ i sterowanie
+
+Każda wizualizacja ma stałe części: tytuł z pytaniem, na które odpowiada, obszar rysunku, kontrolki,
+opis bieżącego kroku, etykieta źródła i odnośnik do kodu.
+
+- **Pasek animacji:** odtwarzaj lub pauza, krok wstecz, krok w przód, początek, tempo 0,5× / 1× / 2×.
+  Przy 1× krok trwa ok. 1,2 s. Nic nie uruchamia się samo, z wyjątkiem wizualizacji na Home.
+- **Stan jest jeden.** Krok wstecz odtwarza poprzedni stan dokładnie, bo każdy krok wynika z parametrów i numeru kroku.
+- **Zmiana parametru** przelicza całość natychmiast. Specyfikacja mówi, czy numer kroku zostaje, czy wraca na początek.
+- **Reset** przywraca wartości domyślne z tabeli kontrolek.
+- **Adres URL** przechowuje parametry i numer kroku. Skopiowany link odtwarza ten sam widok.
+- **Losowość** ma jawny seed. Ten sam seed daje ten sam obraz.
+
+### 4.2. Stany
+
+| Stan | Zachowanie |
+|---|---|
+| Domyślny | Pokazuje krok 0 i zdanie, co kliknąć. Bez animacji strona też ma sens. |
+| Pusty slot | Układ, osie, jednostki i legenda bez wartości. Napis: „Waiting for data: …” / „Czeka na dane: …” |
+| Wartość nieskończona lub NaN | Pokazana jako `inf` lub `nan` z wyjaśnieniem. Nie jest ukrywana ani przycinana. |
+| Brak JavaScript | Statyczny obraz ostatniego kroku i tabela z wartościami domyślnymi |
+
+### 4.3. Wersja mobilna
+
+- Poniżej 768 px jedna kolumna: rysunek, opis kroku, pasek animacji, kontrolki.
+- Elementy dotykowe mają co najmniej 44 × 44 px. Żadna informacja nie wymaga najechania kursorem.
+- Przewija się tylko strona, nie rysunek. Wyjątek (np. długa macierz) specyfikacja opisuje wprost.
+- Pasek animacji pozostaje widoczny razem z rysunkiem.
+
+### 4.4. Dostępność
+
+Cel: WCAG 2.2, poziom AA.
+
+- Całość działa z klawiatury w kolejności czytania. Na fokusie paska animacji: spacja = odtwarzaj lub pauza,
+  strzałki = krok, Home = początek.
+- Opis kroku jest tekstem w obszarze `aria-live="polite"`. Przy odtwarzaniu ciągłym czytnik dostaje tylko ostatni krok.
+- Pod rysunkiem jest rozwijana tabela z tymi samymi danymi.
+- Znaczenia nie niesie sam kolor. Zawsze towarzyszy mu podpis, kształt lub wzór.
+- Przy `prefers-reduced-motion` kroki zmieniają się bez ruchu, a odtwarzanie automatyczne jest wyłączone.
+
+### 4.5. Co zostaje dla designu
+
+Design decyduje o kolorach, typografii, stylu linii, ikonach, odstępach i charakterze ruchu. Specyfikacja wiąże
+w sprawie zawartości, kolejności, zachowania, zakresów, stanów i dostępności. Makiety używają wyłącznie wartości
+kontrolnych ze specyfikacji albo widoku pustego slotu.
+
+---
+
+## 5. Dane z LunarLearn: sloty
+
+Slot to miejsce na jeden zestaw danych, nazwane `<slug>.<nazwa>`. Strona czyta jeden plik JSON na slot.
+
+```json
+{
+  "slot": "optimizers.mnist-loss",
+  "schema_version": 1,
+  "status": "missing",
+  "waiting_for": {"en": "...", "pl": "...", "plan_task": "..."},
+  "source": {"commit": null, "script": null, "date": null, "device": null, "dtype": null, "seed": null},
+  "data": null
+}
+```
+
+- `status` ma wartość `missing` albo `ready`. Slot `ready` ma wypełnione wszystkie pola `source`.
+- Format pola `data` opisuje specyfikacja podstrony: nazwy, kształty i jednostki.
+- Dane powstają skryptem z repo, uruchomionym na zapisanym commicie. Ręcznie wpisanych wyników nie ma.
+- Zmiana formatu podnosi `schema_version` i aktualizuje specyfikację w tym samym commicie.
+
+### Rejestr slotów
+
+Stan na dziś: wszystkie sloty mają status `missing`. PLAN.md nie ma zadań, które eksportują dane dla strony.
+Ostatnia kolumna podaje zadanie, po którym dane można policzyć.
+
+| Slot | Co | Skąd to wziąć | Zadanie z PLAN.md |
+|---|---|---|---|
+| `home.milestones` | osiągnięte wyniki M1–M4 | przykłady w `examples/`, STATUS.md §1 | F2.8, F3 gr. 11, F5 |
+| `operations.registry` | nazwa, grupa, kształty i reguła gradientu każdej operacji | eksport z `tests/core/ops_registry.py` i docstringów | brak zadania, możliwe dziś |
+| `testing.counts` | liczba testów według obszaru | wynik `pytest` przy wydaniu | F9 |
+| `checkpointing.memory` | szczyt pamięci dla długości segmentów | pomiar na łańcuchu mnożeń, jak przy K-195 | brak zadania, możliwe dziś |
+| `neural-network.mnist-history` | strata i dokładność w epokach | `examples/01_mlp_mnist.py` | F2.8 |
+| `optimizers.reference-paths` | tory optymalizatorów na powierzchni 2D | klasy z `nn/optim/optimizers/` | F2.5, F3 gr. 6 |
+| `optimizers.mnist-loss` | krzywe straty MLP dla kilku lr, ten sam seed | `Trainer` z przykładu M1 | F2.8 |
+| `training.history` | zapis `History` z callbackami i metrykami | `Trainer` | F4 |
+| `data.samples` | przykłady po augmentacji | `data/augmentation/` | F6 |
+| `cnn.cifar10-history` | strata i dokładność małej CNN | `examples/02_cnn_cifar10.py` | F3 gr. 11 (M2) |
+| `cnn.feature-maps` | filtry i mapy cech wytrenowanej CNN | ten sam model | F3 gr. 11 (M2) |
+| `attention.trained-maps` | wagi uwagi wytrenowanego modelu | `examples/03_char_gpt.py` | F3 gr. 11 (M3) |
+| `transformer.samples` | tekst generowany na kolejnych etapach treningu | `examples/03_char_gpt.py` | F3 gr. 11 (M3) |
+| `residual-inception.gradient-norms` | norma gradientu według głębokości | ResBlocki i ich wersje bez skrótu | F3 gr. 9 |
+| `generative.ddpm-steps` | punkty 2D w krokach odszumiania | DDPM na danych 2D | F7 |
+| `generative.gan-steps` | próbki generatora w trakcie treningu | GAN na mieszaninie gaussów | F7 |
+| `detection-segmentation.reference` | wyniki IoU i NMS oraz maski U-Net | `train/models/detection/`, `segmentation/` | F7 |
+| `finetuning.lora-history` | strata i liczba wag dla kilku rang | LoRA | F7 |
+| `model-zoo.parameters` | liczba parametrów modeli | testy L1 modeli | F7 |
+| `ml.reference` | wyniki estymatorów wobec scikit-learn | testy `ml/` | F5 (M4) |
+| `cpu-gpu.timings` | czas epoki M1 na CPU i GPU | `examples/01_mlp_mnist.py` | F2.8 |
+| `mixed-precision.scale-history` | skala straty i pominięte kroki | loss scaler w trenerze | F1.10, F4 |
+| `cuda-kernels.timings` | czas forward i backward według rozmiaru | skrypt porównujący kernele z `examples/` | F8 |
+| `quantization.error` | błąd i rozmiar modelu dla 8 i 4 bitów | `quantization/` po odmrożeniu | F8 |
+| `benchmarks.table` | dokładność i czas wobec PyTorcha | benchmark CPU/GPU | F4, F9 |
+
+---
+
+## 6. Sesje i ich status
+
+Trzy tory idą równolegle: treść (T), design (D) i budowa (B). Tor danych (L) rusza, gdy zadania biblioteki się kończą.
+
+| Sesja | Zakres | Wymaga | Status |
+|---|---|---|---|
+| T0 | README, szablon, `autograd` | — | zrobiona 2026-12-12 |
+| T1 | Home, `neural-network`, `optimizers` | T0 | do zrobienia |
+| T2 | `tokenizer`, `attention`, `transformer` | T0 | do zrobienia |
+| T3 | `cnn`, `rnn`, `residual-inception`, `testing` | T0 | do zrobienia |
+| T4 | `tensor`, `operations`, `numerical-stability`, `checkpointing` | T0 | do zrobienia |
+| T5 | `activations-init`, `losses`, `normalization`, `regularization`, `schedulers`, `training` | T1 | do zrobienia |
+| T6 | siedem podstron `ml-*` | T0 | do zrobienia |
+| T7 | `cpu-gpu`, `cuda-kernels`, `mixed-precision`, `benchmarks`, `second-order`, `quantization` | T0 | do zrobienia |
+| T8 | `generative`, `detection-segmentation`, `finetuning`, `data`, `model-zoo` | T3 | do zrobienia |
+| T9 | `getting-started`, `architecture`, `glossary`, `about`, przegląd spójności całości | T1–T8 | do zrobienia |
+| D1 | system wizualny, wspólne części wizualizacji, makiety Home, `autograd`, `optimizers` | T1 | do zrobienia |
+| D2… | makiety kolejnych grup | D1 i dana sesja T | do zrobienia |
+| B1 | wybór technologii i repo, szkielet, języki, pasek animacji, sloty, `autograd` | D1 | do zrobienia |
+| B2… | budowa kolejnych grup | B1 i dana sesja D | do zrobienia |
+| L… | podłączanie slotów po M1, M2, M3, F4, F5, F7 i F8 | B1 i dane zadanie | do zrobienia |
+
+Sesja T, której zakres okaże się za duży, kończy na pełnej podstronie, a resztę przenosi do nowego wiersza.
+
+**Stan specyfikacji podstrony:** `szkic` → `treść gotowa` → `design gotowy` → `zbudowana` → `dane kompletne`.
+
+| Podstrona | Stan |
+|---|---|
+| `autograd` | treść gotowa |
+| pozostałe | brak specyfikacji |
+
+### Prompt dla sesji T
+
+```text
+Sesja {T…} strony LunarLearn. Przeczytaj docs/website/README.md, docs/website/page-template.md
+i wzorzec docs/website/pages/autograd.md, potem docs/STATUS.md (§1, §3, §6) dla modułów z zakresu.
+Napisz specyfikacje: {slugi}. Zmieniaj tylko pliki w docs/website/.
+- Zbadaj kod modułów. Przykłady uruchamiaj na kopii biblioteki z ustalonego commita poza repo.
+- Nie wymyślaj wyników ani API. Braki: [BRAK: co | skąd | zadanie z PLAN.md].
+- Uzupełnij w README: mapę (§2), rejestr slotów (§5) i status sesji (§6).
+- Nie uruchamiaj pytest ani ruff. Zacommituj wyłącznie docs/website/.
+- Błędy znalezione w bibliotece i zmiany w STATUS.md tylko zaproponuj w odpowiedzi.
+```
+
+### Praca równoległa
+
+W tym samym katalogu pracują inni agenci. Sesje strony zmieniają tylko `docs/website/`, nie przełączają gałęzi,
+nie cofają i nie stashują cudzych zmian. Commit ogranicza ścieżka: `git commit -m "…" -- docs/website`.
+
+---
+
+## 7. Decyzje odłożone
+
+| Decyzja | Kiedy | Rekomendacja |
+|---|---|---|
+| Technologia strony i miejsce jej kodu | B1 | Osobne repo. PLAN.md (F9) opisuje stronę jako osobny projekt, a jej zależności nie mają związku z biblioteką. |
+| Gdzie leżą skrypty eksportujące sloty | przed pierwszą sesją L | W repo biblioteki, np. `examples/website/`, bo zależą od jej API. Wymaga zadania w PLAN.md. |
+| Publikacja przed kompletem danych | po B2 | Możliwa w każdej chwili, bo plakietki i puste sloty mówią prawdę o stanie. |
+| Publiczne linki do plików w repo | F9 | [BRAK: stałe adresy plików na GitHubie \| gałąź `main` po scaleniu z `rework`, dziś ma starą nazwę pakietu `LunarLearn/` \| F9] |
