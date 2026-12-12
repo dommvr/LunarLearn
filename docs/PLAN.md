@@ -255,7 +255,7 @@ Cel: **M1**. Minimalna ścieżka end-to-end, zanim zaczniemy szerokość.
 | F2.2 | T (+N) | `nn/activations/`, `nn/initializations/` | torch (aktywacje fwd+bwd), statystyki rozkładów vs wzory (He/Xavier/LeCun/Orthogonal) | L2 | Codex · high / high |
 | F2.3 | T (+N) | `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU`, `Identity`; w N także K-033 (docstring) | `torch.nn.Linear` z przekopiowanymi wagami, fwd+bwd | L2 | Codex · high / high |
 | F2.4 | T (+N) | straty: CrossEntropy (+ z logitów), MSE, BCE (+ z logitów) | `torch.nn.functional` | L2 | Codex · high / high |
-| F2.5 | T (+N) | `SGD` (momentum, nesterov, weight decay), `Adam`, `AdamW`, `BaseOptimizer` (`zero_grad`, clipping) | `torch.optim` — te same wagi i gradienty, 5 kroków | L2 | Codex · high / high |
+| F2.5 | T (+N) | `SGD` (momentum, nesterov, weight decay), `Adam`, `AdamW`, `BaseOptimizer` (`zero_grad`, clipping, `lr_scale` bez zmiany `learning_rate` — K-204) | `torch.optim` — te same wagi i gradienty, 5 kroków; `SGDMomentum` — patrz uwaga pod tabelą | L2 | Codex · high / high |
 | F2.6 | T (+N) | `DataLoader` (batching, shuffle z seedem, `drop_last`), `load_mnist` | właściwości; `network` dla pobierania | L2 | Codex · medium / high |
 | F2.7 | T (+N) | `Trainer` minimalny: `train`, `evaluate`, `History`, `bar`, SchedulerManager bez schedulerów | strata maleje na syntetycznych danych; przeuczenie 1 batcha (`slow`) | L3 | Codex · high / high |
 | F2.8 | S | `examples/01_mlp_mnist.py` — trening CPU, potem to samo z `use_gpu()`; czasy do STATUS.md | ≥ 97% na CPU i GPU → **M1** | §5.3 (F) | Codex · medium |
@@ -263,11 +263,18 @@ Cel: **M1**. Minimalna ścieżka end-to-end, zanim zaczniemy szerokość.
 
 Prompty: §5.1 (T) i §5.2 (N) z zakresem i wyrocznią z tabeli. Przydział agenta i effortu potwierdzi F1.11.
 
+*Uwaga do F2.5 (Z-032):* `SGDMomentum` liczy `v = beta*v + (1-beta)*grad`, a `torch.optim.SGD` `v = beta*v + grad`.
+Przy stałym kroku wyniki są równe, gdy PyTorch dostanie `lr * (1 - beta)`. `dampening=beta` nie pasuje, bo PyTorch
+pomija je w pierwszym kroku. Inny wzór to konwencja biblioteki, nie błąd, więc test nie zgłasza go jako K.
+
+Po F2.8: W2 (dane dla strony, niżej).
+
 ### F3 — Pełne `nn`  *(szkic — rozpisze punkt kontrolny F2)*
 
 Proponowane grupy (każda T + N), w kolejności:
 1. `conv_nd`, `conv_transpose_nd`, pooling (vs `torch.nn.functional.conv{1,2,3}d`, `conv_transpose*`,
-   stride/padding/groups/dilation), `DepthwiseSeparableConv2DTranspose`.
+   stride/padding/groups/dilation), `DepthwiseSeparableConv2DTranspose`. W N zacząć od K-203: warstwy zerują własne
+   atrybuty, więc żaden forward nie działa, a K-013 i K-162 są przez to zasłonięte.
 2. Normalizacje warstw: BatchNorm 1/2/3D (running stats train/eval), LayerNorm, GroupNorm, InstanceNorm, RMSNorm.
 3. Embedding, positional encoding, patch embedding/merging, `Reshape`, `Concat`, `LambdaLayer`, `DropPath`, `CheckpointBlock`.
 4. Rekurencyjne: RNN/LSTM/GRU (komórki i wrappery) vs torch — **uwaga na kolejność bramek przy kopiowaniu wag**; ConvLSTM.
@@ -280,8 +287,9 @@ Proponowane grupy (każda T + N), w kolejności:
 9. ResBlocki, Inception, DeepSupervision — kształty, przepływ gradientu, przeuczenie batcha.
 10. Transformer: kernele attention vs `torch.nn.functional.scaled_dot_product_attention`, MHA vs
     `torch.nn.MultiheadAttention`, maski, rotary, bloki encoder/decoder, ViT, Swin (K-035).
+    W N także K-205 (forward causal attention rzuca `TypeError`).
     Przed przykładem M3: tokenizer — T+N dla K-046 (Unigram `decode()` obcina białe znaki; cykl encode/decode).
-11. Przykłady: `examples/02_cnn_cifar10.py` (**M2**), `examples/03_char_gpt.py` (**M3**).
+11. Przykłady: `examples/02_cnn_cifar10.py` (**M2**), `examples/03_char_gpt.py` (**M3**). Potem W3 (dane dla strony, niżej).
 
 ### F4 — Ekosystem treningu  *(szkic)*
 
@@ -339,7 +347,30 @@ Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4.
 
 README (cel, architektura, przykład w stylu PyTorcha), dokumentacja API, przykłady/notebooki, tabela
 wyników (dokładność i czas vs PyTorch), zmiana nazwy `epsilon`→`eps` jeśli wybrana, merge do `main`,
-tag wersji. Potem — osobny projekt: strona edukacyjna.
+tag wersji.
+
+Strona edukacyjna powstaje równolegle z biblioteką, jako osobny projekt według `docs/website/README.md` (D-048).
+F9 obejmuje tylko jej domknięcie: W9, podłączenie ostatnich danych i publikację.
+
+### W — Dane dla strony  *(tor równoległy)*
+
+Zadania S, które eksportują wyniki LunarLearn do slotów strony (D-048, Z-031). Rejestr slotów i format JSON:
+`docs/website/README.md` §5. Format pola `data` opisuje specyfikacja podstrony.
+Żadne zadanie biblioteki na nie nie czeka i nie zmieniają one „Następnego zadania” w STATUS.md §1.
+
+| ID | Kiedy | Sloty | Agent · effort |
+|---|---|---|---|
+| W1 | po sesji T4 strony, najlepiej po F1.8; biblioteka jest gotowa już dziś | `operations.registry`, `checkpointing.memory`; wspólny zapis slotu do JSON | Codex · medium |
+| W2 | po F2.8 (M1); wymaga sesji T1 i T7 | `neural-network.mnist-history`, `optimizers.mnist-loss`, `optimizers.reference-paths` (`SGD`, `SGDMomentum`, `Adam`, `AdamW`), `cpu-gpu.timings`, `home.milestones` (M1) | Codex · medium |
+| W3 | po F3 gr. 11 (M2, M3); wymaga sesji T1–T3 | `cnn.cifar10-history`, `cnn.feature-maps`, `attention.trained-maps`, `transformer.samples`, `residual-inception.gradient-norms`, `optimizers.reference-paths` (pozostałe), `home.milestones` (M2, M3) | Codex · medium |
+| W4 | po F4; wymaga sesji T5 i T7 | `training.history`, `mixed-precision.scale-history`, `benchmarks.table` (pierwsza wersja) | Codex · medium |
+| W5 | po F5 (M4); wymaga sesji T1 i T6 | `ml.reference`, `home.milestones` (M4) | Codex · medium |
+| W6 | po F6; wymaga sesji T8 | `data.samples` | Codex · medium |
+| W7 | po F7; wymaga sesji T8 | `generative.ddpm-steps`, `generative.gan-steps`, `detection-segmentation.reference`, `finetuning.lora-history`, `model-zoo.parameters` | Codex · medium |
+| W8 | po F8; wymaga sesji T7 | `cuda-kernels.timings`, `quantization.error` | Codex · medium |
+| W9 | w F9, przed publikacją; wymaga sesji T3 i T7 | `testing.counts`, `benchmarks.table` (wersja końcowa), przegląd wszystkich slotów | Codex · medium |
+
+Miejsce: skrypty w `examples/website/`, wyniki w `examples/website/data/<slot>.json`. Prompt: §6, „Dane dla strony”.
 
 ---
 
@@ -2019,7 +2050,8 @@ Dodatkowo:
   (B904, B905, F401 poza __init__) — na podstawie `ruff check lunarlearn --statistics`;
 - rozstrzygnij Z-015 (opcjonalne `scipy.special.erf`) razem z Q-5, bo zależy od zgody na SciPy;
 - przypisz zadania otwartym K, które ich nie mają. Na 2026-12-12 to K-023, K-059 (czeka na Q-5), K-099, K-106
-  i K-109 (czeka na Q-8).
+  i K-109 (czeka na Q-8);
+- w promptach F2.5 (T) i F2.5N wpisz wprost K-204 i uwagę o wzorze `SGDMomentum` spod tabeli F2 w §4.
 Commit: "plan: checkpoint F1".
 ```
 
@@ -2027,6 +2059,32 @@ Commit: "plan: checkpoint F1".
 
 Prompty dla fazy F2 dopisze punkt kontrolny F1.11 (wpis wyżej). Jeśli doszedłeś tutaj, a sekcji „Faza F2”
 nie ma — F1.11 nie został wykonany albo nie dokończył zadania.
+
+### Dane dla strony (tor równoległy, poza kolejką)
+
+Jeden prompt dla W1–W9. Termin i sloty podaje tabela „W — Dane dla strony” w §4. W miejsce `{n}` wstaw numer.
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie W{n} (typ S — dane dla strony). Przeczytaj docs/STATUS.md (D-048), tabelę „W — Dane dla strony” w docs/PLAN.md §4,
+docs/website/README.md §5 i specyfikacje podstron, do których należą sloty W{n} (docs/website/pages/<slug>.md).
+Nie zmieniaj kodu w lunarlearn/ ani testów.
+
+1. Sprawdź, czy zadania z kolumny „Kiedy” są zakończone, a specyfikacja opisuje format pola `data` każdego slotu.
+   Slot bez opisanego formatu pomiń i zgłoś. Nie wymyślaj formatu.
+2. Skrypty napisz w examples/website/. Zapis slotu do JSON ma jedną wspólną funkcję. Jeśli już istnieje, użyj jej.
+3. Skrypt korzysta z publicznego API i istniejących przykładów, ma stały seed i sam wypełnia pola `source`.
+   Odmawia zapisu, gdy lunarlearn/ ma niezacommitowane zmiany, bo `source.commit` byłby nieprawdziwy.
+4. Uruchom skrypty i zapisz wyniki w examples/website/data/<slot>.json. Nie wpisuj ani nie poprawiaj danych ręcznie.
+   Pomiar czasu podaje sprzęt, typ danych i rozmiar.
+5. Sprawdź każdy plik: poprawny JSON, status `ready`, komplet pól `source`, kształty i jednostki jak w specyfikacji.
+   Porównaj dane z wartościami kontrolnymi ze specyfikacji, jeśli je podaje.
+6. Błąd biblioteki zapisz jako K w STATUS.md i zostaw slot ze statusem `missing`. Nie obchodź błędu w skrypcie.
+7. W docs/website/README.md §5 zaznacz w rejestrze gotowe sloty.
+Na końcu: pytest, ruff check lunarlearn tests examples/website, STATUS.md (bez zmiany „Następnego zadania” w §1), raport wg AGENTS.md §7.
+Commit: "W{n}: ...".
+```
 
 ---
 
@@ -2056,3 +2114,4 @@ nie ma — F1.11 nie został wykonany albo nie dokończył zadania.
 | 2026-12-12 | K-196 (`Parameter` w `triplet`, `bbox_iou` i `iou_loss`), K-197 (docstring `dropout`) i porządek po F1.7a dopisane do F1.7b, F1.7bN i F1.7bN-C (Z-029). | Decyzja właściciela po przeglądzie F1.7a-C. Drobne poprawki w plikach, które te zadania i tak zmieniają. |
 | 2026-12-12 | Nowe zadania F1.7d (T) i F1.7dN (N) po F1.7cN, przed F1.8: szczyt pamięci w forwardzie `checkpoint` (K-195), z promptami i przeglądem F1.7dN-C (Z-030). | Decyzja właściciela. `checkpoint` nie oszczędza dziś pamięci wewnątrz segmentu. Naprawa zmienia te same pliki rdzenia co F1.8, więc łatwiej zrobić ją przed mechaniczną zamianą. |
 | 2026-12-12 | Nowe zadania F1.7e (T) i F1.7eN (N) po F1.7dN, przed F1.8: powtórzone zapisy w `scatter`, `logsumexp`, `concatenate(axis=None)` i granice `clip` (K-137, K-138, K-142; Z-014, Z-017), z promptami i przeglądem F1.7eN-C. F1.8 uzgodnione z obecnym kodem (Z-006, Z-020): usunięte naprawione K-055, dodane K-062, K-063, K-094 i K-200, pozostałe formy kopiowania stanu backendu, wykonalny wariant testu `Dense` i zasady dla modułów zamrożonych oraz usuwanych w F1.9. Z-015 i K bez zadania dopisane do F1.11. | Polecenie właściciela: przyjąć zaległe propozycje i uzgodnić plan przed F1.8. |
+| 2026-12-12 | Nowy tor W (W1–W9): eksport danych dla strony, z tabelą w §4 i wspólnym promptem w §6. F9 nie zawiera już budowy strony, tylko W9, ostatnie dane i publikację (D-048, Z-031). K-204 dopisane do F2.5 i promptu F1.11, K-203 do F3 gr. 1, K-205 do F3 gr. 10, a pod tabelą F2 wyrocznia dla `SGDMomentum` (Z-032). | Decyzja właściciela. Strona powstaje równolegle i czeka tylko na dane, a plan nie miał zadań, które je eksportują. |
