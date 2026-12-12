@@ -220,9 +220,11 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 | F1.7 | T | Op-y **grupa D** — reszta: aktywacje i straty w `ops`, losowe, `elu`/`stop_gradient` (K-011, K-013) | testy + K | Codex · high | §6 |
 | F1.7N | N | Naprawa grupy D | zielone | Codex · high | §6 |
 | F1.7a | N | Wspólna mechanika autogradu w `ops.py` (Z-012): hooki aktywacji po zbudowaniu grafu (K-084) i tylko na wyniku końcowym op-ów złożonych (K-141), `_accumulate_grad`, graf tylko przy potrzebie gradientu (K-093) | testy F1.3–F1.7 zielone; w `ops.py` brak starego bloku hooków | Codex · high | §6 |
+| F1.7b | T | Uzupełnienie testów grupy D (Z-026): wartość i gradient `sigmoid` na krańcach zakresu (K-185), etykiety spoza zakresu klas w `nll_loss` i `cross_entropy` (K-192). Po F1.7a-C | testy + xfail K-185 i K-192 | Codex · high | §6 |
+| F1.7bN | N | Naprawa K-185 i K-192 | zielone na CPU i GPU | Codex · high | §6 |
 | F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, K-055, K-066, K-067, D-014, D-028): nowy wzorzec dostępu do backendu, `Tensor.to()`, mechaniczna zamiana w ~235 plikach, naprawa i eksport `core/backend/context.py`, testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | P: Claude Code · xhigh<br>E: Codex · wg sesji planu *(rdzeń xhigh, paczki plików medium)* | §6 |
 | F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024; K-036 (docstring); K-053 (nazwa pliku testów) | testy zielone; brak martwych importów | Codex · medium | §6 |
-| F1.10 | T+N | `amp/`: dispatch dtype, master/compute w `Parameter`, loss scalery (static/dynamic: backoff, growth, inf/nan) | testy zielone | Codex · xhigh | §6 |
+| F1.10 | T+N | `amp/`: dispatch dtype, master/compute w `Parameter`, hooki aktywacji przy rzutowaniu wejścia (K-193), loss scalery (static/dynamic: backoff, growth, inf/nan) | testy zielone | Codex · xhigh | §6 |
 | F1.11 | R | Punkt kontrolny F1 → potwierdzenie M0, rozpisanie F2 i F3 | plan zaktualizowany | Claude Code · xhigh | §6 |
 Przegląd krzyżowy (C, Claude Code · high) zalecany po F1.2, F1.3a, F1.4N–F1.7N, F1.7a, F1.10 i po każdej sesji E w F1.1/F1.8
 — gotowe prompty „-C” w §6.
@@ -1439,6 +1441,76 @@ Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadn
 Jeśli nie ma uwag — napisz to wprost.
 ```
 
+#### F1.7b — krańce sigmoidu i zakres etykiet
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F1.7b (typ T — tylko testy). Szablon: docs/PLAN.md §5.1.
+Zakres: tests/core/test_ops_d.py i w razie potrzeby tests/core/ops_registry.py, grupa D.
+Przeczytaj w docs/STATUS.md K-185, K-192, D-044 i „Przegląd F1.7N-C” (§1).
+Używaj istniejących fixtures i pomocników grupy D, żeby testy działały na CPU i GPU.
+
+1. K-185, `sigmoid`. Wyrocznia: wzór policzony w NumPy float64 i rzutowany na badany typ: wartość 1 / (1 + exp(-x)),
+   gradient exp(-|x|) / (1 + exp(-|x|))**2. PyTorch nie jest tu wyrocznią, bo w float32 też zwraca 0 dla
+   sigmoid(-90) i dla gradientu w x = 20. Porównuj z atol=0 i jawnym rtol (np. 1e-5 dla float32): domyślne atol
+   ukrywa tak małe wartości.
+   - Gradient, CPU i GPU: float32 dla x = ±10, ±20, ±80 i float64 dla x = ±40.
+   - Wartość, CPU i GPU: te same punkty.
+   - Liczby subnormalne, tylko CPU: wartość w x = -90 i gradient w x = ±90 dla float32 (ok. 8,19e-40). CUDA
+     zaokrągla subnormalne wyniki exp w float32 do zera, więc na GPU nie wymagaj niezerowego wyniku.
+   - Brak ostrzeżeń o przepełnieniu na CPU dla x = ±90 i ±1000 (np. np.errstate(over="raise")).
+2. K-192, `nll_loss` i `cross_entropy`: etykiety -1, -100 i C dają ValueError na CPU i GPU. Komunikat zawiera
+   niepoprawną wartość i dozwolony zakres. Sprawdź wejście (N, C) i przestrzenne (N, C, L) z jedną złą etykietą
+   wśród poprawnych, a w `cross_entropy` także oś klas inną niż 1. Skrajne poprawne etykiety 0 i C-1 nadal działają.
+   Biblioteka nie ma `ignore_index`; nie dodawaj go i nie testuj.
+Oczekiwane porażki: K-185 i K-192 → xfail(strict=True), tylko dla przypadków, które dziś nie przechodzą na danym
+urządzeniu. Nie zmieniaj istniejących tolerancji.
+```
+
+#### F1.7bN — naprawa K-185 i K-192
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F1.7bN (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
+Napraw: K-185 i K-192 oraz wszystkie xfaile dodane w F1.7b.
+Zakres zmian: lunarlearn/core/tensor/ops.py (`sigmoid`, `nll_loss`, docstring `cross_entropy`).
+- K-185: licz z z = exp(-|x|), które nigdy się nie przepełnia. Dla x >= 0 wynik to 1 / (1 + z), dla x < 0
+  z / (1 + z). Gradient to z / (1 + z)**2 po obu stronach. Obecne sig * (1 - sig) traci cyfry dla dużych x > 0,
+  bo sig zaokrągla się do 1 (w float32 gradient jest zerem już od x = 17, a powinien wynosić 4,1e-8).
+  W opisie commita wyjaśnij tę utratę dokładności. Promocja typów całkowitych (D-044) bez zmian.
+- K-192: sprawdź zakres w `nll_loss`, po kontroli kształtu, więc obejmie też `cross_entropy`. Jedna redukcja
+  (np. any) i jedno odczytanie wyniku z GPU na wywołanie. Pusta tablica etykiet nie może powodować nowego błędu.
+  Kontrola działa zawsze, bez przełącznika: poprawność jest ważniejsza niż ok. 0,5 ms na wywołanie na GPU.
+- Zachowaj wzorzec grafu i hooków z F1.7a (STATUS.md §5, D-045).
+Uaktualnij docstringi (wyjątki, zakres etykiet). Nowy wyjątek wpisz do dziennika decyzji.
+Po naprawie uruchom testy autogradu (F1.3) i wszystkich grup op-ów, także `pytest -m gpu`.
+```
+
+##### F1.7bN-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F1.7b (testy) i F1.7bN (naprawa K-185 i K-192) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md (K-185, K-192, D-044, D-045) i prompty F1.7b i F1.7bN w docs/PLAN.md (§6).
+Zakres: commity z `git log --oneline --grep="^F1.7b:"` i `git log --oneline --grep="^F1.7bN:"`.
+
+Sprawdź:
+1. Testy. Czy diff testów w F1.7bN to wyłącznie usunięte markery xfail? Czy małe gradienty są porównywane z atol=0?
+   Na kopii poza repo przywróć po kolei stary wzór wartości, stary wzór gradientu oraz usuń dolną i górną granicę
+   kontroli etykiet: za każdym razem testy muszą padać.
+2. Naprawy. Porównaj `sigmoid` ze wzorem w float64 na gęstej siatce dla float32 i float64, w tym x = 0, ±inf i NaN,
+   oraz typy całkowite i bool. Czy `nll_loss` przyjmuje wszystkie poprawne etykiety, także uint8 i puste?
+   Czy hooki i graf działają jak po F1.7a?
+3. Zakres. Czy naprawiono tylko K-185 i K-192, a nowy wyjątek jest w dzienniku decyzji?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem i proponowaną poprawką.
+Jeśli nie ma uwag — napisz to wprost.
+```
+
 #### F1.8 — przełączanie CPU/GPU w runtime [PLAN]
 
 Rekomendacja: zrób to zadanie na gałęzi pomocniczej `rework-F1.8` (§1) — plan i wszystkie sesje E tam,
@@ -1589,6 +1661,13 @@ Testy: dispatch dtype (które op-y liczą w niższej precyzji przy włączonym A
 Parameter: master w float32, compute w niższej precyzji, gradient trafia do master; static scaler: skalowanie
 straty i odskalowanie gradientów; dynamic scaler: backoff, growth, pominięcie kroku przy inf/nan, stan
 w state_dict / load_state_dict. Testy float16 na CuPy — z markerem gpu.
+K-193 (Z-027): gdy AMP rzutuje wejście, `_cast_arg_to` podaje op-owi tensor bez hooków aktywacji. Test (gpu):
+wejście z hookiem `out * 3` i gradientem, AMP włączone, porównanie z tym samym wywołaniem bez AMP (z tolerancją
+float16). Hook ma zadziałać dokładnie raz, na wyniku końcowym (D-045), a gradient ma dojść do oryginalnego
+wejścia w jego typie. Sprawdź: op prosty `neg` z wejściem float32 (liczy w float16), op złożony `var` z wejściem
+float16 (liczy w float32) i float32 (bez rzutowania, hook też tylko raz), `add` z wejściami float32 i float16,
+gdzie rzutowane jest jedno. W teście upewnij się, że rzutowanie rzeczywiście zaszło.
+Napraw to w dyspozytorze AMP. Publiczne `astype` nadal nie przenosi hooków na swój wynik.
 Między commitami przeczytaj własne testy jak recenzent: czy porównują z wyrocznią, a nie z wynikiem kodu.
 ```
 
@@ -1609,7 +1688,8 @@ Sprawdź:
 2. Naprawy. Czy usuwają przyczynę, a nie maskują objaw (try/except, przypadki pod test, poluzowane tolerancje)?
    Sprawdź zwłaszcza: odskalowanie gradientów przed clippingiem i krokiem optymalizatora (dokładnie raz),
    pominięcie kroku przy inf/nan, backoff i growth co growth_interval dobrych kroków, master w float32
-   i gradient trafiający do master, brak wpływu na wyniki float64 przy wyłączonym AMP.
+   i gradient trafiający do master, brak wpływu na wyniki float64 przy wyłączonym AMP. Hooki aktywacji (K-193):
+   czy działają raz na wywołanie, także gdy to samo wejście podano dwa razy albo op złożony woła kolejne op-y przez AMP?
 3. Zakres. Czy zmiany nie wychodzą poza zadanie i nie zmieniają publicznego API bez wpisu w STATUS.md?
    Nowe problemy spoza zakresu powinny trafić do STATUS.md jako K.
 4. Opisy commitów. Czy dla każdego K poprawnie wyjaśniają, na czym polegał błąd i czy matematyka skalowania jest
@@ -1666,3 +1746,4 @@ nie ma — F1.11 nie został wykonany albo nie dokończył zadania.
 | 2026-12-11 | Po F1.3N: testy op-ów od F1.4 także na GPU (Z-011, prompt F1.4); nowe zadanie F1.7a — wspólna mechanika autogradu w `ops.py` (K-084, K-093) po F1.7N, przed F1.8 (Z-012). | Decyzja właściciela. K-086 widać tylko na GPU; ta sama poprawka w ponad 50 op-ach naraz zamiast w czterech zadaniach N. |
 | 2026-12-12 | Nowe zadania F1.6a (T) i F1.6aN (N) przed F1.7: luki w testach grupy C oraz K-163–K-167, z promptami i przeglądem F1.6aN-C (Z-022, Z-023, Z-024). | Decyzja właściciela po przeglądzie F1.6N-C. Testy okien 1D i 3D nie wykrywały złej kolejności próbek. |
 | 2026-12-12 | Nowe zadania F1.6b (T) i F1.6bN (N) przed F1.7: walidacja okien, `groups` oraz typy w `trace` i `solve` (K-168–K-172), z promptami i przeglądem F1.6bN-C (Z-025). | Decyzja właściciela po przeglądzie F1.6aN-C. `solve` dla wejść całkowitych rzuca `TypeError` (Q-10 → D-041). |
+| 2026-12-12 | Nowe zadania F1.7b (T) i F1.7bN (N) po F1.7a-C, przed F1.8: krańce `sigmoid` i zakres etykiet w `nll_loss` (K-185, K-192), z promptami i przeglądem F1.7bN-C (Z-026). K-193 (hooki przy rzutowaniu przez AMP) dopisane do F1.10 i F1.10-C (Z-027). | Polecenie właściciela. Obie naprawy zmieniają `ops.py`, więc czekają na przegląd F1.7a i wyprzedzają mechaniczną zamianę w F1.8. K-193 leży w dyspozytorze AMP, którego testy powstają dopiero w F1.10. |
