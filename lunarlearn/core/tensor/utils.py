@@ -246,11 +246,8 @@ def _prod(xs):
 
 
 def _scatter_add_flat(dst_flat, flat_idx, vals):
-    # dst_flat: 1D
-    if xp.__name__ == "cupy":
-        scatter_add(dst_flat, (flat_idx,), vals)
-    else:
-        xp.add.at(dst_flat, flat_idx, vals)
+    # Repeated indices represent overlapping windows on both CPU and GPU.
+    xp.add.at(dst_flat, flat_idx, vals)
 
 
 def _safe_batch_size(X_shape, kernel_size, s, dilation=1, safety_factor=SAFE_FACTOR):
@@ -328,7 +325,7 @@ def _safe_batch_size(X_shape, kernel_size, s, dilation=1, safety_factor=SAFE_FAC
 def _im2col1d_vectorized(X, kernel_size, s, dilation=1):
     # X: (m, C, L)
     m, n_C, n_L = X.shape
-    kL = int(kernel_size)
+    (kL,) = _to_tuple(kernel_size, 1)
     (sL,) = _to_tuple(s, 1)
     (dL,) = _to_tuple(dilation, 1)
 
@@ -393,7 +390,7 @@ def _col2im1d_vectorized(cols, X_shape, kernel_size, s, dilation=1):
     cols shape (C*kL, outL*m)
     """
     m, C, L = X_shape
-    kL = int(kernel_size)
+    (kL,) = _to_tuple(kernel_size, 1)
     (sL,) = _to_tuple(s, 1)
     (dL,) = _to_tuple(dilation, 1)
 
@@ -430,7 +427,7 @@ def _col2im1d_vectorized(cols, X_shape, kernel_size, s, dilation=1):
 
 def _col2im1d_safe_batch(cols, X_shape, kernel_size, s, dilation=1):
     m, C, L = X_shape
-    kL = int(kernel_size)
+    (kL,) = _to_tuple(kernel_size, 1)
 
     batch = _safe_batch_size(X_shape, kernel_size=kL, s=s, dilation=dilation)
     (sL,) = _to_tuple(s, 1)
@@ -510,7 +507,7 @@ def _col2im_transpose1d_vectorized(cols, input_shape, kernel_size, s, output_sha
     if m2 != m:
         raise ValueError("output_shape batch must match input_shape batch")
 
-    kL = int(kernel_size)
+    (kL,) = _to_tuple(kernel_size, 1)
     (sL,) = _to_tuple(s, 1)
     (pL,) = _to_tuple(padding, 1)
     (dL,) = _to_tuple(dilation, 1)
@@ -589,7 +586,7 @@ def col2im_transpose1d_grouped(cols, input_shape, kernel_size, s, output_shape, 
     m, C_out, L_out = output_shape
     if C_out % groups != 0:
         raise ValueError(f"Output channels ({C_out}) must be divisible by groups ({groups})")
-    kL = int(kernel_size)
+    (kL,) = _to_tuple(kernel_size, 1)
     Cout_g = C_out // groups
     rows_per_group = Cout_g * kL
 
@@ -1439,95 +1436,99 @@ def col2im_transpose(cols, input_shape, kernel_size, s, output_shape, padding=0,
     raise ValueError(f"Unsupported input_shape rank {ndim}. Expected 3, 4, or 5.")
 
 
+def _im2col_transpose_grad(dout, input_shape, kernel_size, s, padding, dilation, groups):
+    """Gather the upstream gradient at the 1D, 2D or 3D scatter positions."""
+    grid = input_shape[2:]
+    dim = len(grid)
+    kernel = _to_tuple(kernel_size, dim)
+    stride = _to_tuple(s, dim)
+    dilation = _to_tuple(dilation, dim)
+    padding = _to_tuple(padding, dim)
+
+    # The scatter at grid index i and kernel offset j writes to i*s + j*d - p.
+    # Pad the discarded positions with zero and extract exactly the input grid.
+    widths = [(0, 0), (0, 0)]
+    region = []
+    axes = zip(grid, kernel, stride, dilation, padding, dout.shape[2:], strict=True)
+    for n, k, step, d, p, size in axes:
+        extent = (n - 1) * step + (k - 1) * d + 1
+        widths.append((p, max(0, extent - p - size)))
+        region.append(slice(0, extent))
+    padded = xp.pad(dout, widths)
+    return im2col(padded[(..., *region)], kernel, stride, dilation, groups)
+
+
 def im2col_transpose_grad_from_dout_2d(dout, input_shape, kernel_size, s, output_shape, padding=0, dilation=1):
+    """Gather gradients for the 2D transposed-convolution column layout.
+
+    Args:
+        dout (ndarray): Gradient of shape (N, C_out, H_out, W_out).
+        input_shape (tuple): Input shape (N, C_in, H_in, W_in).
+        kernel_size (int or tuple): Spatial extent of a window.
+        s (int or tuple): Stride between windows.
+        output_shape (tuple): Shape of the transposed-convolution output.
+        padding (int or tuple): Border removed from each side, default 0.
+        dilation (int or tuple): Spacing within windows, default 1.
+
+    Returns:
+        ndarray: Shape (C_out * kH * kW, H_in * W_in * N).
+
+    Raises:
+        ValueError: If the input and output batch sizes differ.
     """
-    This is the adjoint of _col2im_transpose2d_vectorized wrt cols.
+    if input_shape[0] != output_shape[0]:
+        raise ValueError(f"Expected output batch size {input_shape[0]}, got {output_shape[0]}")
+    return _im2col_transpose_grad(dout, input_shape, kernel_size, s, padding, dilation, groups=1)
 
-    dout: (m, C_out, H_out, W_out)
-    returns dcols: (C_out*kH*kW, (H_in*W_in)*m)
-    """
-    m, _, H_in, W_in = input_shape
-    m2, C_out, H_out, W_out = output_shape
-    if m2 != m:
-        raise ValueError("output_shape batch must match input_shape batch")
 
-    kH, kW = _to_tuple(kernel_size, 2)
-    sH, sW = _to_tuple(s, 2)
-    pH, pW = _to_tuple(padding, 2)
-    dH, dW = _to_tuple(dilation, 2)
+def _linear_resize(x, axis, size, scale, align_corners, *, backward=False):
+    """Apply one axis of bilinear interpolation or its transpose."""
+    length = size * scale
+    positions = xp.arange(length, dtype=xp.float64)
+    if align_corners:
+        positions *= (size - 1) / max(length - 1, 1)
+    else:
+        # Half-pixel centers extend the edge pixels beyond the image.
+        positions = xp.clip((positions + 0.5) / scale - 0.5, 0, size - 1)
+    left = positions.astype(xp.int64)
+    right = xp.minimum(left + 1, size - 1)
+    weight = (positions - left).astype(xp.result_type(x.dtype, xp.float32))
 
-    # kernel offsets
-    i0 = xp.repeat(xp.arange(kH) * dH, kW)       # (kK,)
-    j0 = xp.tile(xp.arange(kW) * dW, kH)         # (kK,)
-
-    # input positions (flattened patches)
-    h_in = xp.repeat(xp.arange(H_in), W_in)      # (patches,)
-    w_in = xp.tile(xp.arange(W_in), H_in)        # (patches,)
-
-    i1 = h_in * sH - pH
-    j1 = w_in * sW - pW
-
-    i = i0.reshape(-1, 1) + i1.reshape(1, -1)    # (kK, patches)
-    j = j0.reshape(-1, 1) + j1.reshape(1, -1)    # (kK, patches)
-
-    kK = kH * kW
-    patches = H_in * W_in
-    rows = C_out * kK
-
-    # replicate for channels to match forward indexing
-    i_full = xp.tile(i, (C_out, 1))              # (rows, patches)
-    j_full = xp.tile(j, (C_out, 1))              # (rows, patches)
-    c = xp.repeat(xp.arange(C_out), kK).reshape(-1, 1)  # (rows,1)
-
-    # build gather indices in the same order as forward ravel: batch -> rows -> patches
-    b_idx = xp.repeat(xp.arange(m), rows * patches)
-
-    c_idx = xp.tile(xp.tile(c, (1, patches)).ravel(), m)         # (m*rows*patches,)
-    i_idx = xp.tile(i_full.ravel(), m)
-    j_idx = xp.tile(j_full.ravel(), m)
-
-    valid = (i_idx >= 0) & (i_idx < H_out) & (j_idx >= 0) & (j_idx < W_out)
-
-    # gather, invalid positions contribute 0
-    vals = xp.zeros_like(i_idx, dtype=dout.dtype)
-    if xp.any(valid):
-        bv = b_idx[valid].astype(xp.int32)
-        cv = c_idx[valid].astype(xp.int32)
-        iv = i_idx[valid].astype(xp.int32)
-        jv = j_idx[valid].astype(xp.int32)
-        vals_valid = dout[bv, cv, iv, jv]
-        vals[valid] = vals_valid
-
-    # reshape back to (m, rows, patches) then to (rows, patches, m) and flatten to (rows, patches*m)
-    vals = vals.reshape(m, rows, patches)
-    dcols = vals.transpose(1, 2, 0).reshape(rows, -1)  # (rows, patches*m)
-    return dcols
+    values = xp.moveaxis(x, axis, -1)
+    if backward:
+        # Every output contributes to its two neighbors with the forward weights.
+        result = xp.zeros((*values.shape[:-1], size), dtype=x.dtype)
+        xp.add.at(result, (..., left), values * (1 - weight))
+        xp.add.at(result, (..., right), values * weight)
+    else:
+        result = values[..., left] * (1 - weight) + values[..., right] * weight
+    return xp.moveaxis(result, -1, axis)
 
 
 def upsample(x, scale_factor, mode, align_corners):
-    if mode == "nearest":
-        # Repeat pixels: H then W
-        data = xp.repeat(x, scale_factor, axis=2)
-        data = xp.repeat(data, scale_factor, axis=3)
-    elif mode == "bilinear":
-        if xp.__name__ == "cupy":
-            import cupy
-            data = cupy.ndimage.zoom(
-                x, (1, 1, scale_factor, scale_factor),
-                order=1, grid_mode=align_corners
-            )
-        elif xp.__name__ == "numpy":
-            from scipy.ndimage import zoom
-            data = zoom(
-                x, (1, 1, scale_factor, scale_factor),
-                order=1, grid_mode=align_corners
-            )
-        else:
-            raise NotImplementedError(f"upsample not supported for {xp.__name__}")
-    else:
-        raise ValueError("mode must be 'bilinear' or 'nearest'")
+    """Enlarge the two spatial axes of a channels-first array.
 
-    return data
+    Args:
+        x (ndarray): Input of shape (N, C, H, W).
+        scale_factor (int): Positive integer multiplier for both axes.
+        mode (str): 'nearest' or 'bilinear'.
+        align_corners (bool): Match corner pixel centers in bilinear mode.
+
+    Returns:
+        ndarray: Shape (N, C, H * scale_factor, W * scale_factor).
+
+    Raises:
+        ValueError: If the mode or scale factor is invalid.
+    """
+    if not isinstance(scale_factor, (int, np.integer)) or scale_factor < 1:
+        raise ValueError(f"scale_factor must be a positive integer, got {scale_factor!r}")
+    if mode == "nearest":
+        data = xp.repeat(x, scale_factor, axis=2)
+        return xp.repeat(data, scale_factor, axis=3)
+    if mode == "bilinear":
+        data = _linear_resize(x, 2, x.shape[2], scale_factor, align_corners)
+        return _linear_resize(data, 3, x.shape[3], scale_factor, align_corners)
+    raise ValueError(f"mode must be 'bilinear' or 'nearest', got {mode!r}")
 
 class RecurrentDropout:
     """

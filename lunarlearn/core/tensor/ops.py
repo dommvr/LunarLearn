@@ -1,6 +1,7 @@
 import math
 from builtins import slice as _index_slice
 from itertools import accumulate
+from string import ascii_letters
 
 import numpy as np
 
@@ -1459,20 +1460,25 @@ def _matmul_impl(a: Tensor, b: Tensor) -> Tensor:
         if not (a.requires_grad or b.requires_grad):
             return
         
-        grad_out = out.grad.astype(dtype, copy=False)
-        if a.requires_grad:
-            grad_a = xp.matmul(grad_out, b.data.T.astype(dtype))
-            if a.grad is None:
-                a.grad = grad_a
-            else:
-                a.grad += grad_a
+        # Restore the row and column axes that matmul drops for vectors.
+        left = a.data.astype(dtype, copy=False)
+        right = b.data.astype(dtype, copy=False)
+        grad = out.grad.astype(dtype, copy=False)
+        if b.ndim == 1:
+            right = right[:, None]
+            grad = grad[..., None]
+        if a.ndim == 1:
+            left = left[None, :]
+            grad = grad[..., None, :]
 
+        # Only the last two axes are matrix axes. A shared batch contributes
+        # once per use, so reduce those axes before undoing vector promotion.
+        if a.requires_grad:
+            grad_a = grad @ right.swapaxes(-1, -2)
+            a._accumulate_grad(unbroadcast(grad_a, left.shape).reshape(a.shape))
         if b.requires_grad:
-            grad_b = xp.matmul(a.data.T.astype(dtype), grad_out)
-            if b.grad is None:
-                b.grad = grad_b
-            else:
-                b.grad += grad_b
+            grad_b = left.swapaxes(-1, -2) @ grad
+            b._accumulate_grad(unbroadcast(grad_b, right.shape).reshape(b.shape))
 
     out._backward = _backward
     out._prev = _parents(a, b)
@@ -1480,19 +1486,19 @@ def _matmul_impl(a: Tensor, b: Tensor) -> Tensor:
 
 def matmul(a: Tensor, b: Tensor) -> Tensor:
     """
-    Matrix multiplication of two tensors.
+    Multiply matrices with broadcasting over leading batch axes.
 
     Args:
-        a (Tensor): Left-hand side tensor.
-        b (Tensor): Right-hand side tensor.
+        a (Tensor): Left operand of shape (..., M, K) or (K,).
+        b (Tensor): Right operand of shape (..., K, N) or (K,).
 
     Returns:
-        Tensor: Result of matrix multiplication.
+        Tensor: Shape (..., M, N), omitting M or N for a vector on that side.
+        For upstream G, gradients are G @ b.T and a.T @ G per batch,
+        summed over broadcast axes.
 
-    Notes:
-        - Supports autograd.
-        - Gradient w.r.t. `a`: grad_out @ b^T
-        - Gradient w.r.t. `b`: a^T @ grad_out
+    Raises:
+        ValueError: If the matrix or batch dimensions are incompatible.
     """
     return dispatch_amp("matmul", _matmul_impl, a, b)
 
@@ -1520,21 +1526,27 @@ def _dot_impl(a: Tensor, b: Tensor) -> Tensor:
         if not (a.requires_grad or b.requires_grad):
             return
         
-        grad_out = out.grad.astype(dtype, copy=False)
+        grad = out.grad.astype(dtype, copy=False)
+        if a.ndim == 0 or b.ndim == 0:
+            if a.requires_grad:
+                a._accumulate_grad(unbroadcast(grad * b.data, a.shape))
+            if b.requires_grad:
+                b._accumulate_grad(unbroadcast(grad * a.data, b.shape))
+            return
 
+        # dot keeps every non-contracted axis from both operands, in order.
+        # Flatten those axes into rows, so the forward is left @ right.T.
+        axis = -2 if b.ndim > 1 else 0
+        right = xp.moveaxis(b.data, axis, -1)
+        rows = math.prod(a.shape[:-1])
+        cols = math.prod(right.shape[:-1])
+        grad = grad.reshape(rows, cols)
         if a.requires_grad:
-            grad_a = grad_out * b.data
-            if a.grad is None:
-                a.grad = grad_a
-            else:
-                a.grad += grad_a
-
+            grad_a = grad @ right.reshape(cols, a.shape[-1]).astype(dtype, copy=False)
+            a._accumulate_grad(grad_a.reshape(a.shape))
         if b.requires_grad:
-            grad_b = grad_out * a.data
-            if b.grad is None:
-                b.grad = grad_b
-            else:
-                b.grad += grad_b
+            grad_b = grad.T @ a.data.reshape(rows, a.shape[-1]).astype(dtype, copy=False)
+            b._accumulate_grad(xp.moveaxis(grad_b.reshape(right.shape), -1, axis))
 
     out._backward = _backward
     out._prev = _parents(a, b)
@@ -1542,18 +1554,18 @@ def _dot_impl(a: Tensor, b: Tensor) -> Tensor:
 
 def dot(a: Tensor, b: Tensor) -> Tensor:
     """
-    Dot product of two tensors.
+    Contract the last axis of a with the second-to-last axis of b.
 
     Args:
-        a (Tensor): First input tensor.
-        b (Tensor): Second input tensor.
+        a (Tensor): Left operand of shape (*A, K) or a scalar.
+        b (Tensor): Right operand of shape (*B, K, N), (K,) or a scalar.
 
     Returns:
-        Tensor: Scalar or tensor result of dot product.
+        Tensor: Pairwise sums of products over K, with shape (*A, *B, N)
+        or (*A,) for a right vector. A scalar operand scales the other tensor.
 
-    Notes:
-        - Gradient w.r.t. `a`: grad_out * b
-        - Gradient w.r.t. `b`: grad_out * a
+    Raises:
+        ValueError: If the contracted dimensions differ.
     """
     return dispatch_amp("dot", _dot_impl, a, b)
 
@@ -2135,12 +2147,9 @@ def _inv_impl(a: Tensor) -> Tensor:
         if not a.requires_grad:
             return
 
-        grad_out = out.grad
-        grad_a = -xp.matmul(out.data.T, xp.matmul(grad_out, out.data.T))
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
+        # d(A^-1) = -A^-1 dA A^-1, independently for each batch item.
+        inv_t = out.data.swapaxes(-1, -2)
+        a._accumulate_grad(-inv_t @ (out.grad @ inv_t))
 
     out._backward = _backward
     out._prev = {a}
@@ -2148,15 +2157,35 @@ def _inv_impl(a: Tensor) -> Tensor:
 
 def inv(a: Tensor) -> Tensor:
     """
-    Compute the inverse of a square matrix tensor.
+    Compute the inverse of each square matrix.
 
     Args:
-        a (Tensor): Square input tensor.
+        a (Tensor): Nonsingular input of shape (..., N, N).
 
     Returns:
-        Tensor: Inverse of the input tensor.
+        Tensor: Inverses of shape (..., N, N) satisfying a @ inv(a) = I.
+
+    Raises:
+        LinAlgError: If the backend detects a singular or non-square matrix.
     """
     return dispatch_amp("inv", _inv_impl, a)
+
+def _cofactors(matrix, determinant):
+    """Return all partial derivatives of det, including at singular matrices."""
+    if xp.all(determinant != 0):
+        return determinant[..., None, None] * xp.linalg.inv(matrix).swapaxes(-1, -2)
+
+    # The polynomial derivative C_ij = (-1)^(i+j) det(A without row i
+    # and column j) remains valid when the inverse does not exist.
+    n = matrix.shape[-1]
+    result = xp.empty_like(matrix)
+    indices = xp.arange(n)
+    for i in range(n):
+        rows = matrix[..., indices != i, :]
+        for j in range(n):
+            minor = rows[..., indices != j]
+            result[..., i, j] = (-1) ** (i + j) * xp.linalg.det(minor)
+    return result
 
 def _det_impl(a: Tensor) -> Tensor:
     a = ensure_tensor(a)
@@ -2179,13 +2208,7 @@ def _det_impl(a: Tensor) -> Tensor:
         if not a.requires_grad:
             return
         
-        grad_out = out.grad
-        inv_a_T = xp.linalg.inv(a.data).T
-        grad_a = grad_out * out.data * inv_a_T
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
+        a._accumulate_grad(out.grad[..., None, None] * _cofactors(a.data, out.data))
 
     out._backward = _backward
     out._prev = {a}
@@ -2193,13 +2216,17 @@ def _det_impl(a: Tensor) -> Tensor:
 
 def det(a: Tensor) -> Tensor:
     """
-    Compute the determinant of a square matrix tensor.
+    Compute the determinant of each square matrix.
 
     Args:
-        a (Tensor): Square input tensor.
+        a (Tensor): Input of shape (..., N, N).
 
     Returns:
-        Tensor: Scalar tensor containing the determinant.
+        Tensor: One determinant per matrix, shape (...,). The derivative
+        with respect to entry (i, j) is its cofactor, even for singular inputs.
+
+    Raises:
+        LinAlgError: If the input matrices are not square.
     """
     return dispatch_amp("det", _det_impl, a)
 
@@ -2246,6 +2273,51 @@ def trace(a: Tensor) -> Tensor:
     """
     return dispatch_amp("trace", _trace_impl, a)
 
+def _einsum_labels(subscripts, operands):
+    """Expand right-aligned ellipses and infer omitted output labels."""
+    inputs, arrow, output = subscripts.replace(" ", "").partition("->")
+    terms = inputs.split(",")
+    widths = [
+        t.ndim - len(term.replace("...", ""))
+        for term, t in zip(terms, operands, strict=True)
+    ]
+    # Assign unused labels to broadcast axes, right-aligned like NumPy.
+    available = "".join(c for c in ascii_letters if c not in inputs)
+    batch = available[:int(np.max(widths))]
+    expanded = [
+        term.replace("...", batch[len(batch) - width:])
+        for term, width in zip(terms, widths, strict=True)
+    ]
+    if arrow:
+        return expanded, output.replace("...", batch)
+    single = sorted(c for c in inputs if c in ascii_letters and inputs.count(c) == 1)
+    return expanded, batch + "".join(single)
+
+def _einsum_grad(terms, output, datas, grad, i):
+    """Contract the upstream gradient with every operand except operand i."""
+    target = terms[i]
+    unique = "".join(dict.fromkeys(target))
+    shape = tuple(datas[i].shape[target.index(c)] for c in unique)
+    labels = [output, *terms[:i], *terms[i + 1:]]
+    values = [grad, *datas[:i], *datas[i + 1:]]
+
+    # A label reduced only in this operand is absent from the contraction.
+    # Broadcast the derivative along that axis by supplying a vector of ones.
+    for c, size in zip(unique, shape, strict=True):
+        if not any(c in term for term in labels):
+            labels.append(c)
+            values.append(xp.ones(size, dtype=grad.dtype))
+    result = xp.einsum(",".join(labels) + "->" + unique, *values)
+    result = xp.broadcast_to(unbroadcast(result, shape), shape)
+    if target == unique:
+        return result
+
+    # Repeated labels read a diagonal. Only those entries receive gradients.
+    indices = dict(zip(unique, xp.ix_(*(xp.arange(n) for n in shape)), strict=True))
+    full = xp.zeros_like(datas[i])
+    full[tuple(indices[c] for c in target)] = result
+    return full
+
 def _einsum_impl(subscripts: str, *operands: Tensor) -> Tensor:
     operands = [ensure_tensor(t) for t in operands]
     dtype = promote_dtype(*operands)
@@ -2268,16 +2340,10 @@ def _einsum_impl(subscripts: str, *operands: Tensor) -> Tensor:
         if out.grad is None:
             return
         
+        terms, output = _einsum_labels(subscripts, operands)
         for i, t in enumerate(operands):
             if t.requires_grad:
-                grad_t = xp.einsum(
-                    subscripts.replace("->", f",{i}->"), 
-                    out.grad, *(op.data for j, op in enumerate(operands) if j != i)
-                )
-                if t.grad is None:
-                    t.grad = grad_t
-                else:
-                    t.grad += grad_t
+                t._accumulate_grad(_einsum_grad(terms, output, datas, out.grad, i))
 
     out._backward = _backward
     out._prev = _parents(*operands)
@@ -2292,65 +2358,86 @@ def einsum(subscripts: str, *operands: Tensor) -> Tensor:
         *operands (Tensor): One or more tensors to participate in the summation.
 
     Returns:
-        Tensor: Result of the Einstein summation.
+        Tensor: Product summed over omitted labels, with axes in output
+        order. For 'ij,jk->ik', y[i,k] = sum_j a[i,j] * b[j,k].
+
+    Raises:
+        ValueError: If labels or operand shapes are incompatible.
     """
     return dispatch_amp("einsum", _einsum_impl, subscripts, *operands)
 
-def _svd_impl(a: Tensor, full_matrices=False) -> Tensor:
+def _svd_left_grad(u, s, vh, grad_u):
+    """Differentiate the reduced left singular vectors of a real matrix."""
+    # U.T @ dU is skew-symmetric. Differentiating A @ A.T gives the
+    # rotation between columns i and j divided by s_j**2 - s_i**2.
+    projection = u.swapaxes(-1, -2) @ grad_u
+    skew = projection - projection.swapaxes(-1, -2)
+    si, sj = s[..., :, None], s[..., None, :]
+    gaps = (sj - si) * (sj + si)
+    diagonal = xp.arange(s.shape[-1])
+    gaps[..., diagonal, diagonal] = 1  # No rotation of a column into itself.
+    grad = u @ ((skew / gaps) * sj) @ vh
+    if u.shape[-2] > u.shape[-1]:
+        # A tall matrix also allows motion outside the span of U.
+        normal = grad_u - u @ projection
+        grad += (normal / sj) @ vh
+    return grad
+
+def _svd_impl(a: Tensor, full_matrices=False) -> tuple[Tensor, Tensor, Tensor]:
     a = ensure_tensor(a)
     U, S, Vh = xp.linalg.svd(a.data, full_matrices=full_matrices)
-    requires_grad = a.requires_grad 
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    U = Tensor(U, requires_grad=requires_grad, dtype=a.dtype)
-    S = Tensor(S, requires_grad=requires_grad, dtype=a.dtype)
-    Vh = Tensor(Vh, requires_grad=requires_grad, dtype=a.dtype)
+    requires_grad = a.requires_grad and backend.is_grad_enabled()
+    k = S.shape[-1]
+    u, vh = U[..., :, :k], Vh[..., :k, :]
 
-    # Mark these as graph nodes
-    for t in (U, S, Vh):
-        t.is_leaf = False
-        t.grad_fn = "svd"
-        t._prev = {a}
+    def make_output(data, derivative):
+        out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
+        out.is_leaf = False
+        out.grad_fn = "svd"
 
-        for hook in getattr(a, "_activation_hooks", []):
-            new_out = hook(out)
-            if new_out is not None:
-                out = new_out
+        def _backward():
+            # A retained sibling gradient belongs to its own graph edge.
+            if out.grad is not None and a.requires_grad:
+                a._accumulate_grad(derivative(out.grad))
 
-    def _backward():
-        # SVD backward is non-trivial; here we use a simple pseudo-gradient approximation.
-        # You can improve this with a full analytic Jacobian later if needed.
-        if not a.requires_grad:
-            return
-        
-        if any(t.grad is not None for t in (U, S, Vh)):
-            grad_a = xp.zeros_like(a.data)
-            # Approximate reconstruction gradient if available
-            if S.grad is not None:
-                grad_a += xp.matmul(U.data, xp.matmul(xp.diag(S.grad), Vh.data))
-            if a.grad is None:
-                a.grad = grad_a
-            else:
-                a.grad += grad_a
+        out._backward = _backward
+        out._prev = _parents(a)
+        return _apply_activation_hooks(out, a)
 
-    # Attach same backward to each tensor
-    U._backward = _backward
-    S._backward = _backward
-    Vh._backward = _backward
+    def grad_u(grad):
+        return _svd_left_grad(u, S, vh, grad[..., :, :k])
 
-    return U, S, Vh
+    def grad_s(grad):
+        # Scale the paired columns directly, including for batched inputs.
+        return (u * grad[..., None, :]) @ vh
 
-def svd(a: Tensor, full_matrices=False) -> Tensor:
-    """
-    Singular Value Decomposition (SVD).
-    Decomposes a tensor into U, S, Vh such that: a = U @ diag(S) @ Vh
+    def grad_vh(grad):
+        # V is the left factor of A.T. Transpose its contribution back to A.
+        grad_v = grad[..., :k, :].swapaxes(-1, -2)
+        grad_at = _svd_left_grad(vh.swapaxes(-1, -2), S, u.swapaxes(-1, -2), grad_v)
+        return grad_at.swapaxes(-1, -2)
+
+    return make_output(U, grad_u), make_output(S, grad_s), make_output(Vh, grad_vh)
+
+def svd(a: Tensor, full_matrices=False) -> tuple[Tensor, Tensor, Tensor]:
+    """Factor each matrix as U @ diag(S) @ Vh using the first K paired vectors.
 
     Args:
-        a (Tensor): Input tensor.
-        full_matrices (bool): Whether to compute full-sized U, Vh (default: False).
+        a (Tensor): Input of shape (..., M, N), with K = min(M, N).
+        full_matrices (bool): Complete the orthogonal bases if True, default False.
 
     Returns:
-        Tuple[Tensor, Tensor, Tensor]: (U, S, Vh)
+        tuple[Tensor, Tensor, Tensor]: U, S and Vh of shapes (..., M, K),
+        (..., K) and (..., K, N). Full bases have shapes (..., M, M) and
+        (..., N, N). Gradients ignore the arbitrary extra basis vectors.
+
+    Notes:
+        Singular-vector derivatives assume distinct singular values and,
+        for rectangular matrices, full rank. The real-valued loss should
+        be invariant under paired sign changes of the singular vectors.
+
+    Raises:
+        LinAlgError: If the backend reports that decomposition failed.
     """
     return dispatch_amp("svd", _svd_impl, a, full_matrices=full_matrices)
 
@@ -2760,15 +2847,21 @@ def _im2col_impl(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, group
 
 def im2col(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, groups: int = 1) -> Tensor:
     """
-    Transform a 4D input tensor into column form for convolutions.
+    Extract sliding windows from a 1D, 2D or 3D input.
 
     Args:
-        X (Tensor): Input tensor of shape (N, C, H, W).
-        f (int): Filter size.
-        s (int): Stride for the convolution.
+        X (Tensor): Shape (N, C, *spatial).
+        kernel_size (int or tuple): Window size per spatial axis.
+        s (int or tuple): Stride between windows.
+        dilation (int or tuple): Spacing within windows, default 1.
+        groups (int): Number of channel groups, default 1.
 
     Returns:
-        Tensor: Column-form tensor.
+        Tensor: Shape (C * prod(kernel_size), prod(grid) * N), with batch
+        changing fastest. Each entry samples X at grid * s + offset * dilation.
+
+    Raises:
+        ValueError: If the input rank or channel grouping is invalid.
     """
     return dispatch_amp("im2col", _im2col_impl, X, kernel_size, s, dilation=dilation, groups=groups)
 
@@ -2807,16 +2900,21 @@ def _col2im_impl(cols: Tensor, X_shape, kernel_size: tuple, s: int, dilation: in
 
 def col2im(cols: Tensor, X_shape, kernel_size: tuple, s: int, dilation: int = 1, groups: int = 1) -> Tensor:
     """
-    Transform a column-form tensor back to its original 4D image shape.
+    Sum overlapping windows using the transpose of im2col.
 
     Args:
-        cols (Tensor): Column-form tensor.
-        X_shape (tuple): Shape of the target output tensor (N, C, H, W).
-        f (int): Filter size used in im2col.
-        s (int): Stride used in im2col.
+        cols (Tensor): Windows of shape (C * prod(kernel_size), prod(grid) * N).
+        X_shape (tuple): Target shape (N, C, *spatial) for 1D, 2D or 3D.
+        kernel_size (int or tuple): Window size per spatial axis.
+        s (int or tuple): Stride between windows.
+        dilation (int or tuple): Spacing within windows, default 1.
+        groups (int): Number of channel groups, default 1.
 
     Returns:
-        Tensor: Reconstructed 4D tensor.
+        Tensor: Shape X_shape, with contributions summed at each sampled position.
+
+    Raises:
+        ValueError: If the target rank or channel grouping is invalid.
     """
     return dispatch_amp("col2im", _col2im_impl, cols, X_shape, kernel_size, s, dilation=dilation, groups=groups)
 
@@ -2876,7 +2974,7 @@ def im2col_transpose_flat(X: Tensor, kernel_size: tuple, s: int, output_shape: t
     return dispatch_amp("im2col_transpose_flat", _im2col_transpose_flat_impl, X, kernel_size, s, output_shape, padding=padding, dilation=dilation, groups=groups)
 
 def _col2im_transpose_gather_impl(cols: Tensor, X_shape: tuple, kernel_size: tuple, s: int, output_shape: tuple, padding: int = 0, dilation: int = 1, groups: int = 1) -> Tensor:
-    from lunarlearn.core.tensor.utils import col2im_transpose, im2col_transpose_grad_from_dout_2d
+    from lunarlearn.core.tensor.utils import col2im_transpose, _im2col_transpose_grad
     cols = ensure_tensor(cols)
     data = col2im_transpose(cols.data, X_shape, kernel_size, s, output_shape, padding, dilation, groups)
     requires_grad = cols.requires_grad
@@ -2897,13 +2995,10 @@ def _col2im_transpose_gather_impl(cols: Tensor, X_shape: tuple, kernel_size: tup
         if not cols.requires_grad:
             return
         
-        dcols = im2col_transpose_grad_from_dout_2d(
-        out.grad, X_shape, kernel_size, s, output_shape,
-        padding=padding, dilation=dilation)
-        if cols.grad is None:
-            cols.grad = dcols
-        else:
-            cols.grad += dcols
+        dcols = _im2col_transpose_grad(
+            out.grad, X_shape, kernel_size, s, padding, dilation, groups
+        )
+        cols._accumulate_grad(dcols)
 
     out._backward = _backward
     out._prev = {cols}
@@ -2911,17 +3006,24 @@ def _col2im_transpose_gather_impl(cols: Tensor, X_shape: tuple, kernel_size: tup
 
 def col2im_transpose_gather(cols: Tensor, X_shape: tuple, kernel_size: tuple, s: int, output_shape: tuple, padding: int = 0, dilation: int = 1, groups: int = 1) -> Tensor:
     """
-    Transform a column-form tensor back into a 4D image tensor for transposed convolutions.
+    Scatter weighted windows for a 1D, 2D or 3D transposed convolution.
 
     Args:
-        cols (Tensor): Column-form tensor.
-        X_shape (tuple): Input tensor shape (N, C, H, W) before transposed convolution.
-        f (int): Filter size used in im2col_transposed.
-        s (int): Stride used in im2col_transposed.
-        output_shape (tuple): Shape of the target output tensor (N, C, H_out, W_out).
+        cols (Tensor): Shape (C_out * prod(kernel_size), prod(grid) * N).
+        X_shape (tuple): Input shape (N, C_in, *grid).
+        kernel_size (int or tuple): Window size per spatial axis.
+        s (int or tuple): Stride between windows.
+        output_shape (tuple): Target shape (N, C_out, *spatial).
+        padding (int or tuple): Border removed from each side, default 0.
+        dilation (int or tuple): Spacing within windows, default 1.
+        groups (int): Number of channel groups, default 1.
 
     Returns:
-        Tensor: Reconstructed 4D tensor after transposed convolution.
+        Tensor: Shape output_shape. Contributions at grid * s + offset * dilation
+        - padding add up. Positions outside the output are discarded.
+
+    Raises:
+        ValueError: If the input rank or channel grouping is invalid.
     """
     return dispatch_amp("col2im_transpose_gather", _col2im_transpose_gather_impl, cols, X_shape, kernel_size, s, output_shape, padding=padding, dilation=dilation, groups=groups)
 
@@ -3552,24 +3654,35 @@ def _avg_pool2d_impl(a: Tensor, pool_size: int, strides: int, padding: int = 0) 
                 mode='constant')
 
     cols = im2col(a_pad, pool_size, strides)
-    cols_reshaped = cols.reshape(pool_size * pool_size, n_C, -1)
-
-    out = mean(cols_reshaped, axis=0)  # shape: (C, N*out_h*out_w)
-    out = out.reshape(n_C, n_H, n_W, m).transpose(3, 0, 1, 2)  # (N, C, H, W)
+    # Each channel owns a contiguous block of kernel offsets.
+    cols_reshaped = cols.reshape(n_C, pool_size * pool_size, -1)
+    out = mean(cols_reshaped, axis=1)  # (C, H_out * W_out * N)
+    out = out.reshape(n_C, n_H, n_W, m).transpose(3, 0, 1, 2)
     out.grad_fn = "avg_pool2d"
+    return out
 
 def avg_pool2d(a: Tensor, pool_size: int, strides: int, padding: int) -> Tensor:
+    """Average each square window, including padded zeros in the divisor.
+
+    Args:
+        a (Tensor): Input of shape (N, C, H, W).
+        pool_size (int): Side length of a window.
+        strides (int): Step along both spatial axes.
+        padding (int): Zero padding on each side.
+
+    Returns:
+        Tensor: Window sums divided by pool_size**2, of shape (N, C, H_out, W_out).
+        Each output length is (length + 2 * padding - pool_size) // strides + 1.
+    """
     return dispatch_amp("avg_pool2d", _avg_pool2d_impl, a, pool_size, strides, padding)
 
 def _upsample_impl(a: Tensor, scale_factor: int = 2, mode: str = "bilinear", align_corners: bool = True) -> Tensor:
-    from lunarlearn.core.tensor.utils import upsample
+    from lunarlearn.core.tensor.utils import _linear_resize, upsample
     a = ensure_tensor(a)
     if a.ndim != 4:
-        raise ValueError("upsample expects 4D tensor (B, C, H, W)")
+        raise ValueError(f"upsample expects shape (B, C, H, W), got {a.shape}")
 
     B, C, H, W = a.shape
-    new_H, new_W = H * scale_factor, W * scale_factor
-
     data = upsample(a.data, scale_factor, mode, align_corners)
     requires_grad = a.requires_grad
     if not backend.is_grad_enabled():
@@ -3594,28 +3707,37 @@ def _upsample_impl(a: Tensor, scale_factor: int = 2, mode: str = "bilinear", ali
         if out.grad is None or not a.requires_grad:
             return
 
-        grad = out.grad
-        scale = scale_factor
-        in_H, in_W = a.shape[2], a.shape[3]
-
         if mode == "nearest":
-            # Sum repeated gradients
-            grad = grad.reshape(B, C, in_H, scale, in_W, scale)
-            grad = grad.sum(axis=3).sum(axis=5)  # sum over repeated dims
-        elif mode == "bilinear":
-            # Downsample grad via average pooling
-            grad = avg_pool2d(grad, kernel_size=scale, stride=scale, padding=0)
-
-        if a.grad is None:
-            a.grad = grad
+            # Sum both repetition axes before either one disappears.
+            grad = out.grad.reshape(B, C, H, scale_factor, W, scale_factor).sum(axis=(3, 5))
         else:
-            a.grad += grad
+            # Transpose the two interpolation steps in reverse order.
+            grad = _linear_resize(out.grad, 3, W, scale_factor, align_corners, backward=True)
+            grad = _linear_resize(grad, 2, H, scale_factor, align_corners, backward=True)
+        a._accumulate_grad(grad)
 
     out._backward = _backward
     out._prev = {a}
     return out
 
 def upsample(a: Tensor, scale_factor: int = 2, mode: str = "bilinear", align_corners: bool = True) -> Tensor:
+    """Upsample a batch of images along height and width.
+
+    Args:
+        a (Tensor): Input of shape (N, C, H, W).
+        scale_factor (int): Positive integer multiplier, default 2.
+        mode (str): 'nearest' repeats pixels. 'bilinear' (default) interpolates
+            linearly along each spatial axis.
+        align_corners (bool): In bilinear mode, map output index i to
+            i * (input_size - 1) / (output_size - 1) when True (default).
+            Otherwise use (i + 0.5) / scale_factor - 0.5 with edge replication.
+
+    Returns:
+        Tensor: Shape (N, C, H * scale_factor, W * scale_factor).
+
+    Raises:
+        ValueError: If the input rank, mode or scale factor is invalid.
+    """
     return dispatch_amp("upsample", _upsample_impl, a, scale_factor=scale_factor, mode=mode, align_corners=align_corners)
 
 def _multinomial_impl(probs: Tensor, num_samples: int = 1) -> Tensor:

@@ -5,7 +5,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from tests.core.ops_checks import OPS_DEVICE, run_gpu_suite
+from tests.core.ops_checks import run_gpu_suite
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.core.ops_registry import OPS
 from tests.helpers import assert_close_torch, check_grad, to_torch
@@ -35,57 +35,7 @@ _HOOK_XFAIL = {
         "K-084",
     ),
     "avg_pool2d": "K-141",
-    "svd": "K-011",
 }
-
-_BACKWARD_XFAIL = {
-    "matmul": {
-        **dict.fromkeys(
-            (
-                "vectors",
-                "vector-matrix",
-                "matrix-vector",
-                "vector-batch",
-                "batch-vector",
-            ),
-            "K-143",
-        ),
-        **dict.fromkeys(
-            ("broadcast", "batch", "shared-weight", "cross-broadcast"), "K-144"
-        ),
-    },
-    "dot": dict.fromkeys(("scalar", "matrix", "higher-rank"), "K-145"),
-    "inv": {"batch": "K-146"},
-    "det": {"batch": "K-146", "singular": "K-147"},
-    "einsum": dict.fromkeys(
-        ("default", "implicit", "scalar", "repeated", "reduction", "broadcast"), "K-148"
-    ),
-    "svd": {"default": "K-149", "square": "K-149", "full": "K-150", "batch": "K-150"},
-    "col2im_transpose_gather": {"1d": "K-152", "3d": "K-152"},
-    "upsample": {"nearest": "K-156", "unit": "K-156"},
-}
-
-
-def _failure(name, case, kind):
-    if kind == "hook":
-        return _HOOK_XFAIL.get(name)
-    if case == "tuple-1d" and name != "im2col_transpose_flat":
-        return "K-151"
-    if name == "avg_pool2d":
-        return "K-153"
-    if name == "upsample" and case in {"default", "half-pixel", "singleton"}:
-        if OPS_DEVICE == "gpu":
-            return "K-158"
-        return "K-155" if kind == "forward" else "K-157"
-    if OPS_DEVICE == "gpu":
-        # Fold scatters in forward, unfold scatters in backward.
-        if name in {"col2im", "col2im_transpose_gather"}:
-            return "K-055"
-        if name == "im2col" and kind != "forward":
-            return "K-055"
-    if kind != "forward":
-        return _BACKWARD_XFAIL.get(name, {}).get(case)
-    return None
 
 
 def _marks(reason):
@@ -104,7 +54,7 @@ def _params(kind, *, typed=False):
             if typed:
                 args += (dtype,)
                 test_id += f"-{dtype.__name__}"
-            reason = _failure(spec.name, case.name, kind)
+            reason = _HOOK_XFAIL.get(spec.name) if kind == "hook" else None
             yield pytest.param(*args, id=test_id, marks=_marks(reason))
 
 
@@ -350,7 +300,6 @@ def test_backward_finite_differences(ops_backend, spec, case):
         pytest.param(
             case,
             id=case.name,
-            marks=_marks("K-150" if case.name in {"full", "batch"} else None),
         )
         for case in _SPECS["svd"].inputs()
     ],
@@ -369,7 +318,6 @@ def test_svd_singular_values(ops_backend, case):
     check_grad(lambda a: _call(spec, case, [a])[1], case.args)
 
 
-@pytest.mark.xfail(strict=True, reason="K-089")
 def test_svd_retained_outputs(ops_backend):
     spec = _SPECS["svd"]
     case = spec.inputs()[0]
@@ -489,14 +437,11 @@ def _compositions():
                 # The max is nonsmooth at ties. PyTorch defines the subgradient.
                 if name == "max_pool" and case.name == "ties" and check == "numeric":
                     continue
-                op = "col2im_transpose_gather" if name == "conv_transpose" else "im2col"
-                reason = _failure(op, case.name, check)
                 yield pytest.param(
                     name,
                     case,
                     check,
                     id=f"{check}-{name}-{case.name}",
-                    marks=_marks(reason),
                 )
 
 
