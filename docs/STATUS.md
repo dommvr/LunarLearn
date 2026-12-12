@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-12 — F1.7cN, naprawa ścieżek awaryjnych operacji kolumnowych (K-159 i K-160).
+Ostatnia aktualizacja: 2026-12-12 — F1.7d, testy żywotności tensorów i gradientów w `checkpoint` (K-195).
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-12 — F1.7cN, naprawa ścieżek awaryjnych opera
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.7d (testy K-195), potem F1.7dN (naprawa K-195) i F1.8, etap P (plan przełączania CPU/GPU w runtime). Warstwy z K-169 zostają na F3. |
-| Testy | `pytest` — 3446 passed, 0 failed, 2 xfailed, 67 deselected. `pytest -m gpu` — 7 passed, 0 failed, w tym grupa C z 894 passed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
+| Następne zadanie | F1.7dN (naprawa K-195), potem F1.8, etap P (plan przełączania CPU/GPU w runtime). Warstwy z K-169 zostają na F3. |
+| Testy | `pytest` — 3455 passed, 0 failed, 8 xfailed, 67 deselected. Ostatnie `pytest -m gpu` (F1.7cN) — 7 passed, 0 failed, w tym grupa C z 894 passed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
 ### Środowisko F0.1
@@ -691,6 +691,20 @@ Remisy w max-poolingu sprawdza PyTorch (pierwsze maksimum), różnice skończone
 - `ruff check tests` przechodzi, a `ruff check lunarlearn tests` zgłasza 154 wcześniejsze problemy,
   w tym jedno istniejące F841 w `utils.py`. K-194 pozostaje w F1.8 według Z-028. Bez nowych K, Q ani Z.
 
+### Weryfikacja F1.7d
+
+- Tuż przed zwróceniem wyniku ósmego kroku `weakref` wskazuje 8 żywych wyników w segmencie `checkpoint`
+  i 1 w tej samej funkcji wywołanej w `no_grad()`. Przebieg z `--runxfail` potwierdził tę różnicę we
+  wszystkich sześciu przypadkach (mnożenie, `var`, `clone`, `astype`, `matmul` z `Parameter.to_compute()`
+  z domknięcia i zagnieżdżony `checkpoint`). Każdy pomiar ma marker `xfail(strict=True)` K-195.
+- Osobne porównania z PyTorchem potwierdziły wartości i gradienty wszystkich sześciu łańcuchów, w tym
+  gradient mastera parametru w `matmul`. Trzy testy ochronne sprawdzają odcięcie gradientu przez
+  `detach` i rzutowanie na typ całkowity oraz gradienty i kolejność pierwszego użycia wejść z domknięcia
+  w `_prev` (K-071). Cały `test_utils.py` dał 40 passed, 0 failed i 6 xfailed.
+- Pełny szybki zestaw CPU dał 3455 passed, 0 failed, 8 xfailed (6 K-195 i 2 K-004) i 67 deselected.
+- `ruff check tests` przechodzi, a `ruff check lunarlearn tests` zgłasza 154 wcześniejsze problemy.
+  K-195 pozostaje otwarty do F1.7dN. Bez nowych K, Q ani Z.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -725,7 +739,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Obszar | Ścieżka | Status | Cel | Teraz | Uwagi / problemy |
 |---|---|---|---|---|---|
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Start i podstawowe API sprawdzone na CPU/GPU. Otwarte K-004, K-027, K-062, K-063, K-066, K-067. `context.py` naprawić i eksportować (D-014). |
-| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L2 | Gradienty, hooki, kopie, maski i promocja typów zgodne z PyTorchem na CPU. Narzędzia konwolucji i interpolacji sprawdzone na CPU i GPU w grupie C, także ścieżki awaryjne operacji kolumnowych. Otwarte K-004, K-015, K-094, K-099, K-106, K-194 i K-195. |
+| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L2 | Gradienty, hooki, kopie, maski i promocja typów zgodne z PyTorchem na CPU. F1.7d potwierdza gradienty łańcuchów w `checkpoint` i odtwarza K-195. Narzędzia konwolucji i interpolacji sprawdzone na CPU i GPU w grupie C, także ścieżki awaryjne operacji kolumnowych. Otwarte K-004, K-015, K-094, K-099, K-106, K-194 i K-195. |
 | Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. W grupie C przechodzą też testy awaryjnego przetwarzania kolumn z F1.7c. Poza tym pokryciem pozostają K-109, K-137, K-138 i K-142. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L0 | K-020, K-193 |
 | Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |

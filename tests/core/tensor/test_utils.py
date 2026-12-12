@@ -1,3 +1,4 @@
+import weakref
 from itertools import product
 from operator import matmul
 
@@ -300,6 +301,152 @@ def test_checkpoint_trains_parameter_initialized_during_forward(lunar):
     actual.sum().backward()
     expected.sum().backward()
     assert_close_torch(weight.grad, ref_weight.grad)
+
+
+@pytest.fixture(params=["multiply", "var", "clone", "astype", "matmul", "nested"])
+def checkpoint_steps(lunar, request):
+    import torch
+
+    from lunarlearn.core.tensor import checkpoint
+
+    match request.param:
+        case "multiply":
+            return (lambda x: x * 0.75), (lambda x: x * 0.75), ()
+        case "var":
+            # Keep two values per row before each reduction, even after var shrinks the row.
+            signs = lunar.Tensor([1.0, -1.0])
+            ref_signs = to_torch([1.0, -1.0])
+
+            def variance(x):
+                return lunar.ops.var((x + 0.25) * signs, axis=-1, keepdims=True)
+
+            def ref_variance(x):
+                return ((x + 0.25) * ref_signs).var(dim=-1, keepdim=True, correction=0)
+
+            return variance, ref_variance, ()
+        case "clone":
+            return (lambda x: x.clone()), (lambda x: x.clone()), ()
+        case "astype":
+            def cast(x):
+                return x.astype("float32" if x.dtype == np.float64 else "float64")
+
+            def ref_cast(x):
+                return x.to(torch.float32 if x.dtype == torch.float64 else torch.float64)
+
+            return cast, ref_cast, ()
+        case "matmul":
+            weights = np.array([[0.75, -0.125], [0.25, 0.875]])
+            weight = lunar.Parameter(weights)
+            ref_weight = to_torch(weights, requires_grad=True)
+            return (lambda x: x @ weight.to_compute()), (lambda x: x @ ref_weight), (
+                (weight.master, ref_weight),
+            )
+        case "nested":
+            def quadratic(x):
+                return x * x + 0.25
+
+            return (lambda x: checkpoint(quadratic, x)), quadratic, ()
+
+
+_CHECKPOINT_CHAIN_INPUT = np.array([[0.25, 0.25], [0.125, 0.375]])
+
+
+def _checkpoint_chain(step, value, live_counts=None):
+    results = []
+    for _ in range(8):
+        value = step(value)
+        if live_counts is not None:
+            results.append(weakref.ref(value))
+    if live_counts is not None:
+        # Count before returning the final result, while the segment is still running.
+        live_counts.append(sum(result() is not None for result in results))
+    return value
+
+
+@pytest.mark.xfail(strict=True, reason="K-195", raises=AssertionError)
+def test_checkpoint_forward_releases_intermediates(lunar, checkpoint_steps):
+    from lunarlearn.core.backend.backend import no_grad
+    from lunarlearn.core.tensor import checkpoint
+
+    step, _, _ = checkpoint_steps
+    x = lunar.Tensor(_CHECKPOINT_CHAIN_INPUT, requires_grad=True)
+    expected, actual = [], []
+    with no_grad():
+        _checkpoint_chain(step, x, expected)
+    checkpoint(_checkpoint_chain, step, x, actual)
+
+    assert actual == expected
+
+
+def test_checkpoint_chain_gradients_match_torch(lunar, checkpoint_steps):
+    from lunarlearn.core.tensor import checkpoint
+
+    step, ref_step, extra_inputs = checkpoint_steps
+    x = lunar.Tensor(_CHECKPOINT_CHAIN_INPUT, requires_grad=True)
+    ref_x = to_torch(_CHECKPOINT_CHAIN_INPUT, requires_grad=True)
+    actual = checkpoint(_checkpoint_chain, step, x)
+    expected = _checkpoint_chain(ref_step, ref_x)
+    assert_close_torch(actual, expected)
+
+    upstream = np.linspace(0.25, 1.0, num=actual.size).reshape(actual.shape)
+    actual.backward(upstream.copy())
+    expected.backward(to_torch(upstream))
+    for tensor, reference in ((x, ref_x), *extra_inputs):
+        assert_close_torch(tensor.grad, reference.grad)
+
+
+@pytest.mark.parametrize("cut", ["detach", "integer_cast"])
+def test_checkpoint_respects_cut_gradient_paths(lunar, cut):
+    import torch
+
+    from lunarlearn.core.tensor import checkpoint
+
+    x, scale, blocked = (
+        lunar.Tensor(values, requires_grad=True)
+        for values in ([0.25, 0.5], [-0.5, 0.75], [0.75, -1.25])
+    )
+    ref_x, ref_scale, ref_blocked = (
+        to_torch(tensor, requires_grad=True) for tensor in (x, scale, blocked)
+    )
+
+    def segment(value):
+        branch = blocked * 2
+        branch = branch.detach() if cut == "detach" else branch.astype("int64")
+        return value * scale + branch
+
+    actual = checkpoint(segment, x)
+    ref_branch = ref_blocked * 2
+    ref_branch = ref_branch.detach() if cut == "detach" else ref_branch.to(torch.int64)
+    expected = ref_x * ref_scale + ref_branch
+    assert_close_torch(actual, expected)
+    assert tuple(map(id, actual._prev)) == (id(x), id(scale))
+
+    actual.sum().backward()
+    expected.sum().backward()
+    assert blocked.grad is ref_blocked.grad is None
+    assert_close_torch(x.grad, ref_x.grad)
+    assert_close_torch(scale.grad, ref_scale.grad)
+
+
+def test_checkpoint_orders_distinct_closure_inputs_by_first_use(lunar):
+    from lunarlearn.core.tensor import checkpoint
+
+    offset, scale, value = (
+        lunar.Tensor(values, requires_grad=True)
+        for values in ([0.25, 0.5], [-0.5, 0.75], [0.75, -1.25])
+    )
+    ref_offset, ref_scale, ref_value = (
+        to_torch(tensor, requires_grad=True) for tensor in (offset, scale, value)
+    )
+    actual = checkpoint(lambda: value * scale + offset * value + scale)
+    expected = ref_value * ref_scale + ref_offset * ref_value + ref_scale
+    assert_close_torch(actual, expected)
+    assert tuple(map(id, actual._prev)) == (id(value), id(scale), id(offset))
+
+    actual.sum().backward()
+    expected.sum().backward()
+    for tensor, reference in ((value, ref_value), (scale, ref_scale), (offset, ref_offset)):
+        assert_close_torch(tensor.grad, reference.grad)
 
 
 @pytest.mark.parametrize("axis", [0, -1])
