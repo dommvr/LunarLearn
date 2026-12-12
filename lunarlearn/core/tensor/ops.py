@@ -2232,6 +2232,8 @@ def det(a: Tensor) -> Tensor:
 
 def _trace_impl(a: Tensor) -> Tensor:
     a = ensure_tensor(a)
+    if a.ndim != 2:
+        raise ValueError(f"trace expects a matrix of shape (m, n), got {a.shape}")
     data = xp.trace(a.data)
     requires_grad = a.requires_grad
     if not backend.is_grad_enabled():
@@ -2251,11 +2253,8 @@ def _trace_impl(a: Tensor) -> Tensor:
         if not a.requires_grad:
             return
         
-        grad_a = out.grad * xp.eye(a.shape[0], dtype=a.dtype)
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
+        # Only the main diagonal contributes, even for rectangular matrices.
+        a._accumulate_grad(out.grad * xp.eye(*a.shape, dtype=a.dtype))
 
     out._backward = _backward
     out._prev = {a}
@@ -2263,13 +2262,16 @@ def _trace_impl(a: Tensor) -> Tensor:
 
 def trace(a: Tensor) -> Tensor:
     """
-    Compute the trace (sum of diagonal elements) of a square matrix tensor.
+    Sum the main diagonal of a matrix.
 
     Args:
-        a (Tensor): Square input tensor.
+        a (Tensor): Input matrix of shape (m, n).
 
     Returns:
-        Tensor: Scalar tensor containing the trace.
+        Tensor: Scalar sum of a[i, i] for 0 <= i < min(m, n).
+
+    Raises:
+        ValueError: If a does not have exactly two dimensions.
     """
     return dispatch_amp("trace", _trace_impl, a)
 
@@ -2960,16 +2962,27 @@ def _im2col_transpose_flat_impl(X: Tensor, kernel_size: tuple, s: int, output_sh
 
 def im2col_transpose_flat(X: Tensor, kernel_size: tuple, s: int, output_shape: tuple, padding: int = 0, dilation: int = 1, groups: int = 1) -> Tensor:
     """
-    Transform a 4D input tensor into column form for transposed convolutions.
+    Flatten the input grid for a 1D, 2D or 3D transposed convolution.
+
+    Each grid position contributes one column per sample. The window geometry
+    and target shape affect the subsequent scatter only.
 
     Args:
-        X (Tensor): Input tensor of shape (N, C, H, W).
-        f (int): Filter size.
-        s (int): Stride for the transposed convolution.
-        output_shape (tuple): Shape of the expected output tensor (N, C, H_out, W_out).
+        X (Tensor): Input of shape (N, C_in, *grid).
+        kernel_size (int or tuple): Window size per spatial axis.
+        s (int or tuple): Stride between windows.
+        output_shape (tuple): Target shape (N, C_out, *spatial).
+        padding (int or tuple): Border removed from each side, default 0.
+        dilation (int or tuple): Spacing within windows, default 1.
+        groups (int): Number of channel groups, default 1.
 
     Returns:
-        Tensor: Column-form tensor.
+        Tensor: Shape (C_in, prod(grid) * N), with the sample index varying
+        fastest within each grid position.
+
+    Raises:
+        ValueError: If the input rank is outside 3–5 or groups is not a
+            positive integer dividing C_in.
     """
     return dispatch_amp("im2col_transpose_flat", _im2col_transpose_flat_impl, X, kernel_size, s, output_shape, padding=padding, dilation=dilation, groups=groups)
 
@@ -3645,10 +3658,16 @@ def dropout(a: Tensor, keep_prob: float, training: bool = True) -> Tensor:
     return dispatch_amp("dropout", _dropout_impl, a, keep_prob=keep_prob, training=training)
 
 def _avg_pool2d_impl(a: Tensor, pool_size: int, strides: int, padding: int = 0) -> Tensor:
-    m, n_C_prev, n_H_prev, n_W_prev = a.shape 
-    n_C = n_C_prev
-    n_H = int((n_H_prev + 2 * padding - pool_size) / strides) + 1
-    n_W = int((n_W_prev + 2 * padding - pool_size) / strides) + 1
+    m, n_C, height, width = a.shape
+    padded_h = height + 2 * padding
+    padded_w = width + 2 * padding
+    if pool_size > padded_h or pool_size > padded_w:
+        raise ValueError(
+            f"avg_pool2d window ({pool_size}, {pool_size}) must fit "
+            f"the padded image ({padded_h}, {padded_w})"
+        )
+    n_H = (padded_h - pool_size) // strides + 1
+    n_W = (padded_w - pool_size) // strides + 1
 
     a_pad = pad(a, ((0,0),(0,0),(padding,padding),(padding,padding)),
                 mode='constant')
@@ -3673,6 +3692,9 @@ def avg_pool2d(a: Tensor, pool_size: int, strides: int, padding: int) -> Tensor:
     Returns:
         Tensor: Window sums divided by pool_size**2, of shape (N, C, H_out, W_out).
         Each output length is (length + 2 * padding - pool_size) // strides + 1.
+
+    Raises:
+        ValueError: If the window exceeds either padded spatial dimension.
     """
     return dispatch_amp("avg_pool2d", _avg_pool2d_impl, a, pool_size, strides, padding)
 
@@ -3799,24 +3821,28 @@ def _solve_impl(a: Tensor, b: Tensor) -> Tensor:
     A = a.data.astype(dtype, copy=False)
     B = b.data.astype(dtype, copy=False)
 
-    # Normalize B to 2D internally
-    b_was_vector = False
-    if B.ndim == 1:
-        B = B[:, None]
-        b_was_vector = True
+    if A.ndim < 2 or A.shape[-2] != A.shape[-1]:
+        raise np.linalg.LinAlgError(f"solve expects square matrices (..., n, n), got {A.shape}")
 
-    # Forward solve: X = A^{-1} B
-    X = xp.linalg.solve(A, B)
-
-    # Restore original "vector vs matrix" shape for output
+    # A vector is either shared or has exactly one entry per system in the batch.
+    b_was_vector = B.ndim == 1 or B.shape == A.shape[:-1]
     if b_was_vector:
-        X = X[:, 0]
+        B = B[..., None]
+    if B.ndim < 2 or B.shape[-2] != A.shape[-1]:
+        raise ValueError(f"solve expects right-hand sides with {A.shape[-1]} rows, got {b.shape}")
+
+    # CuPy requires identical batch shapes. Broadcast only the leading axes.
+    batch = np.broadcast_shapes(A.shape[:-2], B.shape[:-2])
+    A = xp.broadcast_to(A, batch + A.shape[-2:])
+    B = xp.broadcast_to(B, batch + B.shape[-2:])
+    X = xp.linalg.solve(A, B)
+    data = X[..., 0] if b_was_vector else X
 
     requires_grad = a.requires_grad or b.requires_grad
     if not backend.is_grad_enabled():
         requires_grad = False
 
-    out = Tensor(X.astype(dtype, copy=False), requires_grad=requires_grad, dtype=dtype)
+    out = Tensor(data.astype(dtype, copy=False), requires_grad=requires_grad, dtype=dtype)
     out.is_leaf = False
     out.grad_fn = "solve"
 
@@ -3833,43 +3859,19 @@ def _solve_impl(a: Tensor, b: Tensor) -> Tensor:
         if not (a.requires_grad or b.requires_grad):
             return
 
-        # Use compute dtype for gradients
         grad_out = out.grad.astype(dtype, copy=False)
+        if b_was_vector:
+            grad_out = grad_out[..., None]
 
-        # Normalize grad_out and X to 2D for math
-        if grad_out.ndim == 1:
-            grad_out_2d = grad_out[:, None]
-        else:
-            grad_out_2d = grad_out
-
-        X_data = out.data.astype(dtype, copy=False)
-        if X_data.ndim == 1:
-            X_2d = X_data[:, None]
-        else:
-            X_2d = X_data
-
-        # We need z = A^{-T} grad_out  → solve(A.T, grad_out)
-        Z = xp.linalg.solve(A.T, grad_out_2d)
-
-        # Gradient w.r.t. b: dL/db = A^{-T} dL/dx = Z
+        # A dX = dB - dA X. Solve A^T Z = grad_out per system, then sum
+        # contributions along every batch axis shared by each operand.
+        Z = xp.linalg.solve(A.swapaxes(-1, -2), grad_out)
         if b.requires_grad:
-            grad_b = Z
-            if b_was_vector and b.data.ndim == 1:
-                grad_b = grad_b[:, 0]
-
-            if b.grad is None:
-                b.grad = grad_b
-            else:
-                b.grad += grad_b
-
-        # Gradient w.r.t. A: dL/dA = - A^{-T} (dL/dx x^T) = - Z @ X^T
+            grad_b = Z[..., 0] if b_was_vector else Z
+            b._accumulate_grad(unbroadcast(grad_b, b.shape))
         if a.requires_grad:
-            grad_A = -xp.matmul(Z, X_2d.T)
-
-            if a.grad is None:
-                a.grad = grad_A
-            else:
-                a.grad += grad_A
+            grad_A = -(Z @ X.swapaxes(-1, -2))
+            a._accumulate_grad(unbroadcast(grad_A, a.shape))
 
     out._backward = _backward
     out._prev = _parents(a, b)
@@ -3877,13 +3879,22 @@ def _solve_impl(a: Tensor, b: Tensor) -> Tensor:
 
 def solve(a: Tensor, b: Tensor) -> Tensor:
     """
-    Solve linear system A x = b.
+    Solve A X = B for one or more systems of linear equations.
 
     Args:
-        a (Tensor): Coefficient matrix A of shape (n, n).
-        b (Tensor): Right-hand side vector or matrix, shape (n,) or (n, k).
+        a (Tensor): Nonsingular coefficient matrices of shape (*batch, n, n).
+        b (Tensor): A shared vector (n,), a batch of vectors (*batch, n),
+            or matrices (*rhs_batch, n, k). An exact match to a.shape[:-1]
+            is interpreted as vectors. Matrix batch axes broadcast with batch.
 
     Returns:
-        Tensor: Solution x with same "shape pattern" as b.
+        Tensor: Solutions of shape (*batch, n) for vectors or
+        (*broadcast_batch, n, k) for matrices.
+
+    Raises:
+        ValueError: If the right-hand side has an incompatible number of
+            rows or the batch dimensions cannot broadcast.
+        LinAlgError: If a does not contain square matrices or the backend
+            reports a singular system.
     """
     return dispatch_amp("solve", _solve_impl, a, b)

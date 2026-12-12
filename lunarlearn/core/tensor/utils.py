@@ -231,8 +231,8 @@ def checkpoint(fn, *args, **kwargs):
 
 
 def _to_tuple(x, dim):
-    if isinstance(x, int):
-        return (x,) * dim
+    if isinstance(x, (int, np.integer)):
+        return (int(x),) * dim
     if isinstance(x, (tuple, list)) and len(x) == dim:
         return tuple(int(v) for v in x)
     raise ValueError(f"Expected int or tuple/list of length {dim}, got {x!r}")

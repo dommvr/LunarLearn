@@ -5,7 +5,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from tests.core.ops_checks import OPS_DEVICE, run_gpu_suite
+from tests.core.ops_checks import run_gpu_suite
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.core.ops_registry import OPS
 from tests.helpers import assert_close_torch, check_grad, to_torch
@@ -55,20 +55,6 @@ def _params(kind, *, typed=False):
                 args += (dtype,)
                 test_id += f"-{dtype.__name__}"
             reason = _HOOK_XFAIL.get(spec.name) if kind == "hook" else None
-            if spec.name == "solve" and case.name.startswith(("batch-", "shared-")):
-                # NumPy broadcasts matrix operands, CuPy requires matching batches.
-                if (
-                    kind != "forward"
-                    or case.name.endswith("-vector")
-                    or (OPS_DEVICE == "gpu" and case.name.startswith("shared-"))
-                ):
-                    reason = "K-163"
-            if (
-                spec.name == "trace"
-                and case.name in {"wide", "tall"}
-                and kind != "forward"
-            ):
-                reason = "K-164"
             yield pytest.param(*args, id=test_id, marks=_marks(reason))
 
 
@@ -326,8 +312,8 @@ def test_backward_finite_differences(ops_backend, spec, case):
     [
         (),
         (2,),
-        pytest.param((2, 2, 2), marks=_marks("K-164")),
-        pytest.param((2, 1, 2, 2), marks=_marks("K-164")),
+        (2, 2, 2),
+        (2, 1, 2, 2),
     ],
 )
 def test_trace_rejects_non_matrix(ops_backend, shape):
@@ -340,7 +326,6 @@ def test_trace_rejects_non_matrix(ops_backend, shape):
         ops.trace(_tensor(ops_backend, x))
 
 
-@pytest.mark.xfail(strict=True, reason="K-165")
 @pytest.mark.parametrize("name", ["im2col", "col2im", "col2im_transpose_gather"])
 @pytest.mark.parametrize("dim", [1, 2, 3])
 @pytest.mark.parametrize("argument", ["kernel", "stride"])
@@ -368,7 +353,6 @@ def test_numpy_integer_window(ops_backend, name, dim, argument):
     _assert_output(ops_backend, actual, expected)
 
 
-@pytest.mark.xfail(strict=True, reason="K-166")
 @pytest.mark.parametrize("stride", [1, 2])
 @pytest.mark.parametrize("padding", [0, 1])
 def test_avg_pool2d_rejects_oversized_window(ops_backend, stride, padding):
