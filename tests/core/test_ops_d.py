@@ -310,7 +310,6 @@ def test_activation_hook_replaces_output(ops_backend, spec, case):
     _assert_backward(ops_backend, spec, case, np.float64, hook=True)
 
 
-@pytest.mark.xfail(strict=True, reason="K-196", raises=TypeError)
 @pytest.mark.parametrize("hook", [False, True], ids=["plain", "hook"])
 @pytest.mark.parametrize(
     ("spec", "position"),
@@ -438,10 +437,9 @@ _SIGMOID_POINTS = [(np.float32, x) for x in (-80, -20, -10, 10, 20, 80)] + [
     (np.float64, -40),
     (np.float64, 40),
 ]
-_SIGMOID_TAIL_XFAIL = pytest.mark.xfail(strict=True, reason="K-185", raises=AssertionError)
 # CUDA may flush subnormal float32 exponentials to zero.
 _SIGMOID_SUBNORMAL = (
-    [pytest.param(np.float32, x, marks=_SIGMOID_TAIL_XFAIL) for x in (-90, 90)]
+    [(np.float32, x) for x in (-90, 90)]
     if OPS_DEVICE == "cpu"
     else []
 )
@@ -467,11 +465,7 @@ def test_sigmoid_tail_value(ops_backend, dtype, x):
 
 @pytest.mark.parametrize(
     ("dtype", "x"),
-    [
-        pytest.param(dtype, x, marks=_SIGMOID_TAIL_XFAIL if x in {10, 20, 40, 80} else ())
-        for dtype, x in _SIGMOID_POINTS
-    ]
-    + _SIGMOID_SUBNORMAL,
+    _SIGMOID_POINTS + _SIGMOID_SUBNORMAL,
 )
 def test_sigmoid_tail_gradient(ops_backend, dtype, x):
     from lunarlearn.core.tensor import ops
@@ -492,15 +486,7 @@ if OPS_DEVICE == "cpu":
     @pytest.mark.parametrize(
         ("dtype", "x"),
         [
-            pytest.param(
-                dtype,
-                x,
-                marks=pytest.mark.xfail(
-                    strict=True, reason="K-185", raises=FloatingPointError
-                )
-                if x == -1000 or (dtype is np.float32 and x == -90)
-                else (),
-            )
+            (dtype, x)
             for dtype in _DTYPES
             for x in (-1000, -90, 90, 1000)
         ],
@@ -611,9 +597,6 @@ def test_class_losses_reject_mismatched_targets(ops_backend, name, shape, labels
 
 
 _CLASS_COUNT = 3
-_LABEL_RANGE_XFAIL = pytest.mark.xfail(
-    strict=True, reason="K-192", raises=(IndexError, pytest.fail.Exception)
-)
 
 
 @pytest.mark.parametrize(
@@ -630,9 +613,9 @@ _LABEL_RANGE_XFAIL = pytest.mark.xfail(
     "invalid",
     [
         pytest.param(None, id="valid"),
-        pytest.param(-1, marks=_LABEL_RANGE_XFAIL),
-        pytest.param(-100, marks=_LABEL_RANGE_XFAIL),
-        pytest.param(_CLASS_COUNT, id="C", marks=_LABEL_RANGE_XFAIL),
+        -1,
+        -100,
+        pytest.param(_CLASS_COUNT, id="C"),
     ],
 )
 def test_class_loss_label_range(ops_backend, name, spatial, axis, invalid):

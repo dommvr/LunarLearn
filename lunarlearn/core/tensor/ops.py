@@ -2272,12 +2272,11 @@ def _svd_left_grad(u, s, vh, grad_u):
 def _svd_impl(a: Tensor, full_matrices=False) -> tuple[Tensor, Tensor, Tensor]:
     a = ensure_tensor(a)
     U, S, Vh = xp.linalg.svd(a.data, full_matrices=full_matrices)
-    requires_grad = a.requires_grad and backend.is_grad_enabled()
     k = S.shape[-1]
     u, vh = U[..., :, :k], Vh[..., :k, :]
 
     def make_output(data, derivative):
-        out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
+        out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
         out.is_leaf = False
         out.grad_fn = "svd"
 
@@ -3025,7 +3024,14 @@ def stop_gradient(a: Tensor) -> Tensor:
 def _sigmoid_impl(a: Tensor) -> Tensor:
     a = ensure_tensor(a)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
-    sig = 1 / (1 + xp.exp(-values))
+    nonnegative = values.real >= 0
+    if values.dtype.kind == "c":
+        # Choose the sign by the real part while preserving the complex phase.
+        z = xp.exp(xp.where(nonnegative, -values, values))
+    else:
+        z = xp.exp(-xp.abs(values))
+    denominator = 1 + z
+    sig = xp.where(nonnegative, 1, z) / denominator
     out = Tensor(sig, requires_grad=a.requires_grad, dtype=values.dtype)
     out.is_leaf = False
     out.grad_fn = "sigmoid"
@@ -3035,8 +3041,8 @@ def _sigmoid_impl(a: Tensor) -> Tensor:
             return
         if not a.requires_grad:
             return
-        
-        grad_input = out.grad * sig * (1 - sig)
+        # Computing 1 - sig loses the positive-tail derivative when sig rounds to 1.
+        grad_input = out.grad * (z / denominator**2)
         a._accumulate_grad(grad_input)
 
     _record_backward(out, _backward, a)
@@ -3045,14 +3051,16 @@ def _sigmoid_impl(a: Tensor) -> Tensor:
 def sigmoid(a: Tensor) -> Tensor:
     """
     Sigmoid activation function.
-    Applies the element-wise function: sigmoid(x) = 1 / (1 + exp(-x))
+    Applies the element-wise function sigmoid(x) = 1 / (1 + exp(-x)).
+    For real inputs, the derivative uses z / (1 + z)**2 with z = exp(-abs(x)).
 
     Args:
         a (Tensor): Input tensor.
 
     Returns:
-        Tensor: Output tensor with values in the range (0, 1). Integer and boolean
-        inputs are promoted to the default float dtype.
+        Tensor: Output with the shape of `a`. Real outputs lie in [0, 1] at
+        floating-point precision. Integer and boolean inputs are promoted to
+        the default float dtype.
     """
     return dispatch_amp("sigmoid", _sigmoid_impl, a)
 
@@ -3236,6 +3244,15 @@ def _nll_loss_impl(log_probs: Tensor, target: Tensor) -> Tensor:
             f"target must have shape {expected_shape} for log_probs of shape "
             f"{log_probs.shape}, got {target.shape}"
         )
+    class_count = log_probs.shape[1]
+    if target.size:
+        labels = target.data.ravel()
+        invalid = (labels < 0) | (labels >= class_count)
+        # argmax selects the first invalid label, or a valid label if all are valid.
+        # Gather it before the single device-to-host scalar read.
+        label = labels[invalid.argmax()].item()
+        if label < 0 or label >= class_count:
+            raise ValueError(f"target class indices must be in [0, {class_count}), got {label}")
     values = log_probs.data
     if log_probs.dtype.kind in "biu":
         values = values.astype(backend.DTYPE)
@@ -3268,13 +3285,15 @@ def nll_loss(log_probs: Tensor, target: Tensor) -> Tensor:
 
     Args:
         log_probs (Tensor): Log-probabilities from a log-softmax layer of shape (N, C, ...).
-        target (Tensor): Integer class indices of shape (N, ...).
+        target (Tensor): Integer class indices in [0, C) of shape (N, ...).
 
     Returns:
         Tensor: Scalar tensor representing the mean negative log-likelihood loss.
 
     Raises:
-        ValueError: If the target shape differs from `log_probs` without the class axis.
+        ValueError: If `log_probs` has fewer than two axes, the target shape
+            differs from `log_probs` without the class axis, or any target
+            index is outside [0, C).
     """
     return dispatch_amp("nll_loss", _nll_loss_impl, log_probs, target)
  
@@ -3301,7 +3320,7 @@ def cross_entropy(a: Tensor, target: Tensor, axis: int = -1, epsilon: float = 1e
 
     Args:
         a (Tensor): Raw logits of shape (N, C, ...) after moving `axis` to position 1.
-        target (Tensor): Integer class indices with the class axis omitted.
+        target (Tensor): Integer class indices in [0, C) with the class axis omitted.
         axis (int, optional): Class axis. Defaults to -1.
         epsilon (float, optional): Offset passed to `log_softmax`. Defaults to 1e-15.
 
@@ -3309,7 +3328,9 @@ def cross_entropy(a: Tensor, target: Tensor, axis: int = -1, epsilon: float = 1e
         Tensor: Scalar tensor representing the mean cross-entropy loss.
 
     Raises:
-        ValueError: If the target shape differs from the logits without the class axis.
+        ValueError: If the logits have fewer than two axes, the target shape
+            differs from the logits without the class axis, or any target
+            index is outside [0, C).
     """
     return dispatch_amp("cross_entropy", _cross_entropy_impl, a, target, axis=axis, epsilon=epsilon)
 
@@ -3555,6 +3576,9 @@ def kl_divergence(a: Tensor, target: Tensor, epsilon: float = 1e-15) -> Tensor:
     return dispatch_amp("kl_divergence", _kl_divergence_impl, a, target, epsilon=epsilon)
 
 def _triplet_impl(anchor: Tensor, positive: Tensor, negative: Tensor, margin: float = 0.2, epsilon: float = 1e-6) -> Tensor:
+    anchor = ensure_tensor(anchor)
+    positive = ensure_tensor(positive)
+    negative = ensure_tensor(negative)
     with _suppress_activation_hooks():
         anchor_norm = normalize(anchor + epsilon, axis=1)    # or just ops.l2_normalize(anchor)
         positive_norm = normalize(positive + epsilon, axis=1)
@@ -3576,9 +3600,9 @@ def triplet(anchor: Tensor, positive: Tensor, negative: Tensor, margin: float = 
     normalizing the inputs along axis 1.
 
     Args:
-        anchor (Tensor): Reference embeddings of shape (N, D).
-        positive (Tensor): Matching embeddings, broadcastable with the anchors.
-        negative (Tensor): Nonmatching embeddings, broadcastable with the anchors.
+        anchor (Tensor or Parameter): Reference embeddings of shape (N, D).
+        positive (Tensor or Parameter): Matching embeddings, broadcastable with the anchors.
+        negative (Tensor or Parameter): Nonmatching embeddings, broadcastable with the anchors.
         margin (float, optional): Required separation. Defaults to 0.2.
         epsilon (float, optional): Offset added before normalization. Defaults to 1e-6.
 
@@ -3588,6 +3612,8 @@ def triplet(anchor: Tensor, positive: Tensor, negative: Tensor, margin: float = 
     return dispatch_amp("triplet", _triplet_impl, anchor, positive, negative, margin=margin, epsilon=epsilon)
 
 def _bbox_iou_impl(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-7) -> Tensor:
+    boxes1 = ensure_tensor(boxes1)
+    boxes2 = ensure_tensor(boxes2)
     with _suppress_activation_hooks():
         x1 = maximum(boxes1[..., 0], boxes2[..., 0])
         y1 = maximum(boxes1[..., 1], boxes2[..., 1])
@@ -3612,8 +3638,8 @@ def bbox_iou(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-7) -> Tensor:
     broadcast-compatible bounding boxes.
 
     Args:
-        boxes1 (Tensor): Boxes of shape (..., 4) in (x_min, y_min, x_max, y_max) order.
-        boxes2 (Tensor): Boxes of shape (..., 4) in the same coordinate order.
+        boxes1 (Tensor or Parameter): Boxes of shape (..., 4) in (x_min, y_min, x_max, y_max) order.
+        boxes2 (Tensor or Parameter): Boxes of shape (..., 4) in the same coordinate order.
         eps (float, optional): Offset to protect division. Defaults to 1e-7.
 
     Returns:
@@ -3622,6 +3648,8 @@ def bbox_iou(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-7) -> Tensor:
     return dispatch_amp("bbox_iou", _bbox_iou_impl, boxes1, boxes2, eps=eps)
 
 def _iou_loss_impl(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-7) -> Tensor:
+    boxes1 = ensure_tensor(boxes1)
+    boxes2 = ensure_tensor(boxes2)
     with _suppress_activation_hooks():
         iou = bbox_iou(boxes1, boxes2, eps=eps)
         out = 1 - iou
@@ -3633,8 +3661,8 @@ def iou_loss(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-7) -> Tensor:
     Compute 1 - bbox_iou(boxes1, boxes2, eps) for each pair of boxes.
 
     Args:
-        boxes1 (Tensor): Boxes of shape (..., 4) in (x_min, y_min, x_max, y_max) order.
-        boxes2 (Tensor): Broadcastable boxes in the same coordinate order.
+        boxes1 (Tensor or Parameter): Boxes of shape (..., 4) in (x_min, y_min, x_max, y_max) order.
+        boxes2 (Tensor or Parameter): Broadcastable boxes in the same coordinate order.
         eps (float, optional): Offset added to the union area. Defaults to 1e-7.
 
     Returns:
@@ -3668,6 +3696,7 @@ def dropout(a: Tensor, keep_prob: float, training: bool = True) -> Tensor:
     to preserve expected value.
 
     Evaluation and keep_prob=1 use the input values directly before running activation hooks.
+    Without activation hooks, the input tensor itself is returned.
 
     Args:
         a (Tensor): Input tensor.
