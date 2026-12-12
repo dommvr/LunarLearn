@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-12 — F1.7N, naprawa operacji grupy D.
+Ostatnia aktualizacja: 2026-12-12 — F1.7N-C, poprawki po przeglądzie grupy D.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-12 — F1.7N, naprawa operacji grupy D.
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.7a — wspólna mechanika autogradu w `ops.py` (K-084, K-093 i K-141), po zalecanym przeglądzie F1.7N-C. K-159 i K-160 zostają na osobne zadanie (Z-021), warstwy z K-169 na F3. |
-| Testy | `pytest` — 3088 passed, 0 failed, 44 xfailed, 67 deselected. `pytest -m gpu` — 7 passed, 0 failed. Podprocesy GPU grup A–D — odpowiednio 519 passed, 1044 passed / 9 xfailed, 703 passed / 13 xfailed i 511 passed / 20 xfailed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
+| Następne zadanie | F1.7a — wspólna mechanika autogradu w `ops.py` (K-084, K-093 i K-141). K-159 i K-160 zostają na osobne zadanie (Z-021), warstwy z K-169 na F3. |
+| Testy | `pytest` — 3165 passed, 0 failed, 44 xfailed, 67 deselected. `pytest -m gpu` — 7 passed, 0 failed. Podprocesy GPU grup A–D — odpowiednio 519 passed, 1044 passed / 9 xfailed, 703 passed / 13 xfailed i 588 passed / 20 xfailed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
 ### Środowisko F0.1
@@ -571,6 +571,24 @@ Remisy w max-poolingu sprawdza PyTorch (pierwsze maksimum), różnice skończone
   Nowe wpisy K-184 i K-185 dotyczą istniejących przypadków granicznych float32. Propozycja Z-026.
   Bez nowych pytań do właściciela.
 
+### Przegląd F1.7N-C
+
+- Przegląd (Claude Code) potwierdził naprawy z F1.7N. Porównał z PyTorchem, wzorem lub różnicami skończonymi
+  aktywacje dla |x| do 1000, ELU dla pięciu `alpha`, Huber dla dwóch `delta`, focal dla pięciu `gamma`
+  i `cross_entropy` dla każdej osi klas w 3D i 4D.
+- Na polecenie właściciela wdrożono poprawki w `4b7afc5`: K-184 i K-186–K-191 (D-044). K-186 to skutek F1.7N,
+  pozostałe błędy są starsze.
+- Siedem celowych błędów przechodziło wszystkie testy grupy D: pochodna ELU w zerze równa 1 dla `alpha != 1`,
+  operacje losowe ignorujące seed backendu, brak podziału gradientu przy remisie w `log_softmax` z `epsilon`,
+  focal bez ochrony przy zaniku BCE, zmieniona ścieżka wag w `multinomial`, zamiana osi zamiast przeniesienia osi
+  klas w `cross_entropy` i `dropout(keep_prob=0)`. Testy z `4b7afc5` wykrywają je wszystkie.
+- Sprostowanie opisu `172044c`. W K-011 niezdefiniowane było `b`, a nie `target`. W K-064 błędne były znak
+  i gradient `1 + exp(-x)` zamiast `sigmoid(-x)`. W K-178 etykieta `target` waży składnik klasy dodatniej,
+  a składnik ujemny waży `1 - target`. W K-181 stary wynik był podzielony przez `delta`, a w K-182 `epsilon`
+  było ignorowane. Opis pomija też usunięcie `clip` z `cosine_similarity` (D-044).
+- Testy w drzewie `4b7afc5`: CPU 3165 passed, 0 failed, 44 xfailed. `pytest -m gpu` 7 passed, w tym grupa D 588 passed
+  i 20 xfailed. `ruff check lunarlearn tests` nadal zgłasza 154 problemy. Nowy otwarty: K-192.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -606,7 +624,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 |---|---|---|---|---|---|
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Start i podstawowe API sprawdzone na CPU/GPU. Otwarte K-004, K-027, K-062, K-063, K-066, K-067. `context.py` naprawić i eksportować (D-014). |
 | Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L2 | Gradienty, hooki, kopie, maski i promocja typów zgodne z PyTorchem na CPU. Narzędzia konwolucji i interpolacji sprawdzone na CPU i GPU w grupie C. Otwarte K-004, K-015, K-094, K-099, K-106, K-159 i K-160. |
-| Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L0 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU poza hookami K-084 i K-141. Poza rejestrem pozostają K-093, K-109, K-137, K-138, K-142, K-184 i K-185. |
+| Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L0 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU poza hookami K-084 i K-141. Poza rejestrem pozostają K-093, K-109, K-137, K-138, K-142, K-185 i K-192. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L0 | K-020 |
 | Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |
 | Module, kontenery, Stateful | `nn/*.py`, `core/stateful.py` | Rdzeń | L4 | L0 | |
@@ -687,6 +705,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-041 | 2026-12-12 | **`solve` odrzuca układy bez typu zmiennoprzecinkowego** (odpowiedź na Q-10, dotyczy K-171). Gdy wspólny typ `a` i `b` według D-030 jest całkowity lub bool, `solve` rzuca `TypeError` z typami obu wejść, podobnie jak PyTorch odrzuca takie wywołanie. Mieszane pary, np. int64 z float32, działają nadal zgodnie z D-033. Wdrożono w F1.6bN (`8bb7b96`). |
 | D-042 | 2026-12-12 | **Typ śladu i walidacja okien w grupie C** (F1.6bN, `8bb7b96`). Dla macierzy całkowitych i bool `trace` sumuje przekątną i zwraca skalar w `int64`, jak `sum`. `im2col` i `col2im` zgłaszają `ValueError` z oboma rozmiarami, gdy na dowolnej osi `dilation * (kernel_size - 1) + 1` przekracza rozmiar obrazu. Równość jest dozwolona. Cztery operacje kolumnowe przyjmują dodatnie `groups` typu `int` i `np.integer`. Podpisy funkcji bez zmian. |
 | D-043 | 2026-12-12 | **Zachowanie operacji w F1.7N** (`172044c`). `ops.elu(a, alpha=1.0)` przyjmuje pochodną `alpha` w zerze, a `ops.stop_gradient(a)` korzysta z kopii `Tensor.detach()` z D-032. `nll_loss` oczekuje osi klas na pozycji 1, a `cross_entropy` korzysta z podanej osi klas. Jawne `epsilon` w `log_softmax` zostaje dodane do każdego przesuniętego wykładnika. `multinomial` losuje ze zwracaniem osobno w każdym wierszu i stosuje istniejącą ścieżkę softmax, gdy sumy wierszy odbiegają od 1. |
+| D-044 | 2026-12-12 | **Zachowanie strat i operacji losowych po F1.7N i F1.7N-C** (wdrożone na polecenie właściciela po przeglądzie, `4b7afc5`). (1) `multinomial` dzieli każdy wiersz nieujemnych wag przez jego sumę, jak `torch.multinomial`, a ujemne, nieskończone lub zerowe wagi dają `ValueError`. Logity trzeba najpierw przepuścić przez `softmax`. Zastępuje to ścieżkę softmax z D-043. (2) `nll_loss` i `cross_entropy` wymagają etykiet o kształcie wyników bez osi klas. (3) `dropout` rzuca `ValueError` dla `keep_prob` spoza (0, 1], także w ewaluacji. (4) `sigmoid`, `softmax`, `log_softmax`, `log_sigmoid` i `nll_loss` promują typy całkowite i bool do domyślnego typu zmiennoprzecinkowego (jak D-035). (5) Straty binarne przyjmują etykiety bool i całkowite. (6) Zmiany z F1.7N nieopisane w D-043: `huber` ma skalę `delta * (abs(e) - delta / 2)`, `binary_cross_entropy_dice` przyjmuje logity, `epsilon` w `cosine_similarity` jest dolnym progiem każdej normy, a wynik nie jest przycinany do [-1, 1] (strata może wynieść ok. -4e-16), `relu` maski bool zwraca bool. |
 
 ### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (do weryfikacji w F1.9)
 
@@ -991,8 +1010,15 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-181 | naprawione (`172044c`) | `core/tensor/ops.py:3739–3753` | Funkcja liczy Smooth L1 z progiem `delta`, czyli Huber podzielony przez `delta`. Domyślny próg 1 ukrywa różnicę. Dla błędu i `delta` równych 0,5 obecna strata to 0,25, a Huber 0,125. Gradienty także różnią się czynnikiem `1 / delta`. Składnik kwadratowy to `e**2 / 2`, a liniowy to `delta * (abs(e) - delta / 2)`. |
 | K-182 | naprawione (`172044c`) | `core/tensor/ops.py:3669–3685` | Operacja nie przekazuje `epsilon` do normalizacji i używa domyślnego dodatku 1e-8. Dla danych z normami poniżej 0,25 test przy `epsilon=0.25` daje stratę 1,24526 wobec 1,01507 przy zastosowaniu `max(norm, epsilon)` dla obu norm. Gradient sprawdzono względem różniczkowalnej formuły z progiem. Obie normy L2 mają dolny próg równy podanemu `epsilon`. |
 | K-183 | naprawione (`172044c`) | `core/tensor/ops.py:3646–3654` | Składowa Dice stosuje sigmoidalną zamianę logitów na prawdopodobieństwa. Współdzielone wejście trafia do BCE dla prawdopodobieństw w postaci surowych logitów. Po odizolowaniu K-011 i K-178 dla logitu −2 i etykiety 1 składowa BCE daje 34,53878 zamiast stabilnego `softplus(2)` ≈ 2,12693. Składnik BCE przyjmuje logity, a Dice prawdopodobieństwa po sigmoidzie. |
-| K-184 | otwarte | `core/tensor/ops.py:3575–3576` | `binary_cross_entropy` na CPU dla predykcji i etykiet `[0, 1]` w float32 zwraca `NaN`. Górna granica `1 - 1e-15` zaokrągla się przy klipowaniu do 1, więc składnik ujemnej klasy zawiera `0 * log(0)`. Odtworzone przed i po F1.7N. → Z-026. |
+| K-184 | naprawione (`4b7afc5`) | `core/tensor/ops.py:3603` | `binary_cross_entropy` w float32 zwracało `NaN` dla predykcji równej 1. Górna granica `1 - 1e-15` zaokrągla się do 1, więc składnik ujemnej klasy zawierał `0 * log(0)`. Sigmoid daje dokładnie 1 już dla logitu 17, zatem błąd dotyczył pewnych i poprawnych predykcji w domyślnym typie, także klasy `BinaryCrossEntropy` (`eps=1e-8`) i straty YOLO. `p` i `1 - p` są teraz przycinane osobno, co jest równoważne, bo `1 - clip(p, e, 1 - e) = clip(1 - p, e, 1 - e)`. |
 | K-185 | otwarte | `core/tensor/ops.py:3273` | `sigmoid(-90)` w float32 na CPU ostrzega o przepełnieniu `exp(90)` i zwraca 0. Wynik obliczony w float64, a następnie rzutowany do float32 wynosi około 8,19e-40 i mieści się w typie. Ten sam mechanizm zeruje gradient. Odtworzone przed i po F1.7N. → Z-026. |
+| K-186 | naprawione (`4b7afc5`) | `core/tensor/ops.py:3502` (`_nll_loss_impl`) | Skutek naprawy K-176. Etykiety o złym kształcie były rozgłaszane: dla wyników (3, 2) i etykiet (1,) forward uśredniał trzy wartości, a backward dzielił przez jedną etykietę. Gradient wynosił −1 zamiast −1/3 (różnice skończone). Inny kształt daje teraz `ValueError`, jak w PyTorchu. Dotyczy też `cross_entropy`. |
+| K-187 | naprawione (`4b7afc5`) | `core/tensor/ops.py:3634` (`_binary_cross_entropy_logits_elements`) | `-target` na uint8 zawija się (−1 → 255), a na bool rzuca `TypeError`. Dla maski uint8 `binary_cross_entropy_with_logits` dawało −94,96 zamiast 0,633, a `focal` −1,2e134. Dotyczyło też `binary_cross_entropy_dice`. Minus stoi teraz przed sumą obu składników. |
+| K-188 | naprawione (`4b7afc5`) | `core/tensor/ops.py:3277,3323,3375,3434,3502` | `sigmoid`, `softmax`, `log_softmax`, `log_sigmoid` i `nll_loss` rzutowały wynik na typ wejścia. `sigmoid([-2, 0, 1, 3])` w int64 dawało same zera, a bool rzucał `TypeError`. Ten sam błąd co K-072 i K-088 w innych grupach. Promocja według D-044. |
+| K-189 | naprawione (`4b7afc5`) | `core/tensor/ops.py:4013` (`_multinomial_impl`) | Gdy suma dowolnego wiersza odbiegała od 1, cały wsad przechodził przez softmax. Dla `[[0, 1], [0.5, 0.3]]` pierwszy wiersz losował klasę 0 w 27% przypadków mimo wagi 0. Każdy wiersz jest teraz normalizowany osobno (D-044). |
+| K-190 | naprawione (`4b7afc5`) | `core/tensor/ops.py:232` (`_random_uniform_impl`) | Rzutowanie próbek float64 na float32 mogło zaokrąglić je do wykluczonej granicy `high` (3 razy na 10⁸ losowań z [0, 1)). Takie próbki dostają największą wartość poniżej `high`. |
+| K-191 | naprawione (`4b7afc5`) | `core/tensor/ops.py:3872` (`_dropout_impl`) | `dropout(keep_prob=0)` zwracał zera w domyślnym typie i bez gradientu, choć docstring wymaga (0, 1]. Wartości powyżej 1 były traktowane jak 1. Teraz `ValueError`, jak w warstwach. |
+| K-192 | otwarte | `core/tensor/ops.py:3502` (`_nll_loss_impl`) | Brak kontroli zakresu etykiet. Na GPU indeks 5 przy dwóch klasach zawija się bez błędu do klasy 1 (CPU rzuca `IndexError`), a −1 oznacza ostatnią klasę na obu urządzeniach. PyTorch odrzuca etykiety spoza [0, C), z wyjątkiem `ignore_index`. Kontrola na GPU wymaga synchronizacji przy każdym wywołaniu. → Z-026. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1047,4 +1073,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-023 | 2026-12-12 | F1.6N-C, Claude Code | W zadaniu T ustawić `batch = 2` dla wszystkich wymiarów w `_patches` (`tests/core/ops_registry.py:718`) i dodać po jednym przypadku transponowanej konwolucji z `output_padding` dla 1D–3D. Dziś zła kolejność próbek w kolumnach 1D i 3D przechodzi wszystkie testy. Zrobić przed Z-021 albo razem z nią, bo K-159 to ten sam rodzaj błędu. | przyjęta → F1.6a, pkt 1 i 2 promptu (PLAN.md); Z-021 pozostaje osobno |
 | Z-024 | 2026-12-12 | F1.6N-C, Claude Code | Zaplanować małe T→N dla K-165, K-166 i K-167 (argumenty i dokumentacja operacji okienkowych), np. razem z Z-021. | przyjęta → F1.6a i F1.6aN, bez Z-021 |
 | Z-025 | 2026-12-12 | F1.6aN-C, Claude Code | Zaplanować małe T→N dla K-168–K-172 w op-ach (walidacja okna w `im2col`, `groups` jako liczba NumPy, typy całkowite w `trace` i `solve`, docstring), np. razem z Z-021. K-171 wymaga odpowiedzi na Q-10. Część K-169 dotyczącą warstw zostawić na F3. Nie blokuje F1.7. | przyjęta → F1.6b i F1.6bN (tabela F1 i prompty w PLAN.md), bez Z-021; K-171 według D-041 |
-| Z-026 | 2026-12-12 | F1.7N, Codex | Zaplanować T→N dla numeryki float32 w K-184 i K-185. Sprawdzić BCE dla prawdopodobieństw dokładnie 0 i 1 oraz wartość i gradient sigmoidu w obszarze liczb subnormalnych. | otwarta |
+| Z-026 | 2026-12-12 | F1.7N, Codex | Zaplanować T→N dla K-185: wartość i gradient sigmoidu float32 w obszarze liczb subnormalnych. F1.7N-C: K-184 już naprawione, dołączyć K-192 (zakres etykiet w `nll_loss`). Nie blokuje F1.7a. | otwarta |
