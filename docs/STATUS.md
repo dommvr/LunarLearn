@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-12 — F1.5N, naprawa operacji grupy B.
+Ostatnia aktualizacja: 2026-12-12 — zakończenie F1.5N po decyzji Q-9.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-12 — F1.5N, naprawa operacji grupy B.
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | Rozstrzygnąć Q-9 w F1.5N. Potem F1.5N-C (zalecany przegląd) lub F1.6 — testy operacji grupy C. |
-| Testy | `pytest` — 1526 passed, 0 failed, 3 xfailed, 65 deselected. `pytest -m gpu` — 5 passed, w tym podprocesy grup A (519 passed) i B (696 passed, 1 xfailed). Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
+| Następne zadanie | F1.5N-C (zalecany przegląd), potem F1.6 — testy operacji grupy C. |
+| Testy | `pytest` — 1527 passed, 0 failed, 2 xfailed, 65 deselected. `pytest -m gpu` — 5 passed, w tym podprocesy grup A (519 passed) i B (697 passed). Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
 ### Środowisko F0.1
@@ -307,14 +307,14 @@ Ostatnia aktualizacja: 2026-12-12 — F1.5N, naprawa operacji grupy B.
 - Commit `319330e` naprawia redukcje, normy, kształty i indeksowanie. Dodano `ops.expand_dims` z osiami
   względem rangi wyniku i backwardem odtwarzającym kształt wejścia. Każda część `split` przekazuje własny
   gradient do tensora źródłowego. `pad`, `slice`, `repeat` i `gather` sumują wkłady dla powtórzonych odczytów.
-- Grupa B na obu backendach ma po 696 passed, 1 xfailed i 0 failed. Zdjęto 202 markery na CPU i 261 na GPU.
+- Grupa B na obu backendach ma po 697 passed, 0 xfailed i 0 failed. Zdjęto 203 markery na CPU i 262 na GPU.
   Autograd F1.3, grupa A i rejestr na CPU dały razem 654 passed i 1 xfailed (K-004).
   Grupa A na GPU ma 519 passed. Grupy C i D mają specyfikacje w rejestrze, a ich zestawy wykonawcze powstaną
   w F1.6 i F1.7.
-- `renorm` przechodzi porównania forwardu i backwardu z PyTorchem. Jedyny xfail grupy B dotyczy różnic
-  skończonych w punkcie, w którym norma wektora `[0.6, -0.8]` równa się limitowi 1. Dla tej samej projekcji
-  autograd PyTorcha daje 0,36159505, jednostronne różnice PyTorcha dają 0,44707446 i 0,36159505,
-  a różnica centralna 0,40433476. Zachowano istniejący marker przy tej próbie do decyzji w Q-9.
+- `renorm` przechodzi porównania forwardu i backwardu z PyTorchem. W pierwotnej próbie różnic skończonych
+  norma `[0.6, -0.8]` równała się limitowi 1. Dla tej samej projekcji autograd PyTorcha dawał 0,36159505,
+  a różnica centralna 0,40433476. Po decyzji Q-9 próba różnic skończonych używa `[0.6, -0.9]`, powyżej
+  limitu. Porównania forwardu i backwardu z PyTorchem nadal obejmują oryginalny wektor.
 - `ruff check tests` przechodzi. `ruff check lunarlearn tests` zgłasza 161 problemów (wcześniej 164).
   Dodatkowe próby gradientów objęły szerokie odbicie, zmienną liczbę powtórzeń, `tile` z nowymi i pustymi
   osiami, ujemne i nakładające się cięcia `split` oraz akumulację powtórzonych indeksów w float16 na GPU.
@@ -355,7 +355,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 |---|---|---|---|---|---|
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Start i podstawowe API sprawdzone na CPU/GPU. Otwarte K-004, K-027, K-062, K-063, K-066, K-067. `context.py` naprawić i eksportować (D-014). |
 | Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L2 | Gradienty, hooki, kopie, maski i promocja typów zgodne z PyTorchem na CPU. Narzędzia konwolucji i interpolacji w `utils.py` niesprawdzone (F1.6). Otwarte K-004, K-015, K-055, K-059, K-094, K-099, K-106. |
-| Operacje (112 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L0 | Grupy A i B zweryfikowane na CPU i GPU w przypadkach z rejestru. Próba różnic skończonych dla `renorm` czeka na decyzję Q-9. Grupy C–D mają dane w rejestrze. Otwarte K-011, K-013, K-064, K-084, K-089 (`svd`), K-091, K-093, K-109, K-113, K-119 (próba testowa), K-137 i K-138. |
+| Operacje (112 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L0 | Grupy A i B osiągnęły L4 dla przypadków z rejestru. Grupy C–D mają dane w rejestrze. Otwarte K-011, K-013, K-064, K-084, K-089 (`svd`), K-091, K-093, K-109, K-113, K-137 i K-138. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L0 | K-020 |
 | Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |
 | Module, kontenery, Stateful | `nn/*.py`, `core/stateful.py` | Rdzeń | L4 | L0 | |
@@ -430,6 +430,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-035 | 2026-12-11 | **Typ wyniku w grupie A.** `exp`, `log`, `sqrt`, `tanh`, `erf` i `erfc` promują typy całkowite i bool do domyślnego typu zmiennoprzecinkowego. `clip` zachowuje typ wejścia zmiennoprzecinkowego niezależnie od typu granic (skalar NumPy i tablica nie podnoszą float32 do float64, jak skalar w PyTorchu), a wejście całkowite lub bool z granicą ułamkową daje domyślny float (K-110). `abs` zwraca rzeczywisty moduł liczb zespolonych. `Tensor` przekazuje arytmetykę z tablicą NumPy po lewej do operatorów odbitych. Do jawnych wywołań zamiast ufunc NumPy służą operacje LunarLearn. |
 | D-036 | 2026-12-11 | **Remis w `maximum` i `minimum` jak w PyTorchu** (decyzja właściciela po przeglądzie F1.4N-C). Gradient trafia do wybranego argumentu, a przy `a == b` każdy argument dostaje połowę. Wcześniej cały gradient dostawał lewy argument, więc pochodna ReLU w zerze zależała od kolejności argumentów. Spójne z D-034 (`clip`). Skutek dla ReLU: K-113 (K-112). |
 | D-037 | 2026-12-12 | **Redukcje i kształty grupy B.** `cumsum` dla bool i int oraz `argmax` i `argmin` zwracają int64. Redukcje `max` i `min` dzielą gradient równo pomiędzy remisy jak `torch.amax` i `torch.amin`. `expand_dims(a, axis)` przyjmuje liczbę, krotkę lub listę osi określonych względem rangi wyjścia. `norm` liczy normę wektorową i przy `ord=2` dodaje `eps` pod pierwiastkiem. `normalize` i `l2_normalize` dodają `eps` do normy. Wdrożenie F1.5N. |
+| D-038 | 2026-12-12 | **Weryfikacja `renorm` na progu przycinania (Q-9).** Właściciel zatwierdził przesunięcie wektora z progu wyłącznie w próbie różnic skończonych. Oryginalny punkt pozostaje w porównaniach z PyTorchem. |
 
 ### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (do weryfikacji w F1.9)
 
@@ -454,10 +455,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 
 - **Q-8** (F1.4N, K-109) — Jaki zakres autogradu zespolonego ma wspierać rdzeń?
 
-- **Q-9** (F1.5N, K-119) — Czy przesunąć wektor z progu przycinania w próbie różnic skończonych
-  `renorm-default` i zachować obecny przypadek w porównaniach z PyTorchem?
-
-Rozstrzygnięte: Q-1 → D-007 · Q-2 → D-013 · Q-3 → D-014 · Q-4 → D-015 · Q-6 → D-028 · Q-7 → D-031.
+Rozstrzygnięte: Q-1 → D-007 · Q-2 → D-013 · Q-3 → D-014 · Q-4 → D-015 · Q-6 → D-028 · Q-7 → D-031 · Q-9 → D-038.
 
 ---
 
@@ -669,7 +667,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-116 | naprawione (`319330e`) | `core/tensor/ops.py:1231-1232,1280-1281` | Backward `max` i `min` przekazuje każdemu remisującemu elementowi cały gradient. Dla `max([1, 1, -1, -1])` i upstream 1 daje `[1, 1, 0, 0]`, a `torch.amax` dzieli przez liczbę remisów i daje `[0.5, 0.5, 0, 0]`. Analogicznie dla `min`. |
 | K-117 | naprawione (`319330e`) | `core/tensor/ops.py:2631,2653` (`_normalize_impl`) | Gradient `x/(r+epsilon)` dla `r=||x||₂` używa trzeciej potęgi `r+epsilon` w członie zależnym od normy. W mianowniku powinno być `r*(r+epsilon)²`, bo `dr/dx=x/r`. Rozbieżność potwierdzają PyTorch i `check_grad` dla `epsilon=0.25`. |
 | K-118 | naprawione (`319330e`) | `core/tensor/ops.py:2683` (`_normalize_absmax_impl`) | Przy wejściu float32 skala po `where` ma float64, bo zastępcza jedynka jest tworzona przez `Tensor(1.0)` w domyślnym dtype. Dzielenie promuje też wynik float32 do float64, nawet gdy gałąź z jedynką nie jest wybrana. |
-| K-119 | kod naprawiony (`319330e`), próba do decyzji | `core/tensor/ops.py:2586`, `tests/core/test_ops_b.py` | Backward uwzględnia pochodną skali `maxnorm / norm` w obszarze przycinania. Dla `p=2` znika składowa radialna gradientu. Porównania z PyTorchem przechodzą na CPU i GPU. Próba różnic skończonych `renorm-default` trafia w nieróżniczkowalny próg i czeka na Q-9. |
+| K-119 | naprawione (`319330e`) | `core/tensor/ops.py:2586`, `tests/core/test_ops_b.py` | Backward uwzględnia pochodną skali `maxnorm / norm` w obszarze przycinania. Dla `p=2` znika składowa radialna gradientu. Na CPU i GPU przechodzą porównania z PyTorchem i próba różnic skończonych z wektorem przesuniętym powyżej progu (D-038). |
 | K-120 | naprawione (`319330e`) | `core/tensor/ops.py:1586-1592` (`_flatten_impl`) | Domyślne `flatten` dla skalara odrzuca zakres `0..-1` jako niepoprawny. PyTorch zwraca kształt `(1,)`, a backward odtwarza gradient skalarny. |
 | K-121 | naprawione (`319330e`) | `core/tensor/ops.py:1676` (`_transpose_impl`) | Odwrotna permutacja jest liczona przed zamianą osi ujemnych na dodatnie. Dla `axes=(-1, 0, 1)` na tensorze rangi 3 CPU wyznacza `(0, 1, 2)` zamiast `(1, 2, 0)`. Na GPU tę próbę zasłania K-086. |
 | K-122 | naprawione (`319330e`) | `core/tensor/ops.py:1746` (`_pad_impl`) | `pad` zawsze przekazuje `constant_values` do backendu, więc NumPy i CuPy odrzucają wywołania z `mode="reflect"` lub `"edge"`, nawet gdy podano tylko `mode`. To blokuje też ich testy backward (K-123, K-136). |

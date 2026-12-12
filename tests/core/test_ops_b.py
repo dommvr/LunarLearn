@@ -17,20 +17,13 @@ _FLOAT_DTYPES = pytest.mark.parametrize(
     ids=["float32", "float64"],
 )
 
-_BACKWARD_XFAIL = {
-    ("renorm", "default"): "K-119",
-}
-
-
-def _param(spec, case, *, finite_differences=False, dtype=None):
-    issue = _BACKWARD_XFAIL.get((spec.name, case.name)) if finite_differences else None
+def _param(spec, case, *, dtype=None):
     args = (spec, case)
     test_id = f"{spec.name}-{case.name}"
     if dtype is not None:
         args += (dtype,)
         test_id += f"-{dtype.__name__}"
-    marks = pytest.mark.xfail(strict=True, reason=issue) if issue else ()
-    return pytest.param(*args, id=test_id, marks=marks)
+    return pytest.param(*args, id=test_id)
 
 
 def _map_arrays(arg, convert):
@@ -310,21 +303,27 @@ def test_scatter_broadcast_source_backward(ops_backend, spec, case, dtype):
 @pytest.mark.parametrize(
     ("spec", "case"),
     [
-        _param(spec, case, finite_differences=True)
+        _param(spec, case)
         for spec, case in _CASES
         if spec.differentiable and case.smooth
     ],
 )
 def test_backward_finite_differences(ops_backend, spec, case):
-    args = list(_lunar_args(ops_backend, case.args))
+    case_args = case.args
+    if spec.name == "renorm" and case.name == "default":
+        # Move the unit-norm column strictly above the clipping threshold.
+        values = case_args[0].copy()
+        values[1, 2] = -0.9
+        case_args = (values,)
+    args = list(_lunar_args(ops_backend, case_args))
     inputs = []
     for i in spec.grad_args:
-        inputs.extend(_outputs(case.args[i]))
+        inputs.extend(_outputs(case_args[i]))
 
     def fn(*variables):
         values = iter(variables)
         for i in spec.grad_args:
-            args[i] = _map_arrays(case.args[i], lambda _: next(values))
+            args[i] = _map_arrays(case_args[i], lambda _: next(values))
         result = _lunar_call(spec, case, args)
         if spec.name == "sort":
             return result[0]
