@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-12 — przyjęcie Z-021 (F1.7c, F1.7cN), Z-026 (F1.7b, F1.7bN), Z-027 (F1.10) i Z-028 (F1.8) po F1.7a. Przegląd F1.7a-C: nowe K-195–K-197, przyjęte Z-029 (F1.7b, F1.7bN) i Z-030 (F1.7d, F1.7dN).
+Ostatnia aktualizacja: 2026-12-12 — F1.7b, testy K-185, K-192 i K-196 oraz porządek po F1.7a (Z-029).
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-12 — przyjęcie Z-021 (F1.7c, F1.7cN), Z-026 (F
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.7b i F1.7bN (K-185, K-192, K-196 i K-197), potem F1.7c i F1.7cN (K-159 i K-160) oraz F1.7d i F1.7dN (K-195), a po nich F1.8, etap P (plan przełączania CPU/GPU w runtime). Warstwy z K-169 zostają na F3. |
-| Testy | `pytest` — 3207 passed, 0 failed, 2 xfailed (K-004), 67 deselected. `pytest -m gpu` — 7 passed, 0 failed. Podprocesy GPU grup A–D — odpowiednio 519, 1053, 716 i 608 passed, bez xfaili. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
+| Następne zadanie | F1.7bN (K-185, K-192, K-196 i K-197), potem F1.7c i F1.7cN (K-159 i K-160) oraz F1.7d i F1.7dN (K-195), a po nich F1.8, etap P (plan przełączania CPU/GPU w runtime). Warstwy z K-169 zostają na F3. |
+| Testy | `pytest` — 3229 passed, 0 failed, 41 xfailed, 67 deselected. `pytest -m gpu` — 7 passed, 0 failed. Podprocesy GPU grup A–D — odpowiednio 519, 1053, 716 i 625 passed oraz 33 xfailed w grupie D. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
 ### Środowisko F0.1
@@ -622,6 +622,29 @@ Remisy w max-poolingu sprawdza PyTorch (pierwsze maksimum), różnice skończone
 - Testy: CPU 3207 passed, 0 failed, 2 xfailed. `pytest -m gpu` 7 passed. `ruff check lunarlearn tests` nadal
   zgłasza 154 problemy. Nowe otwarte: K-195 i K-196 (starsze niż F1.7a) oraz K-197. Propozycje: Z-029 i Z-030.
 
+### Weryfikacja F1.7b
+
+| Nowe przypadki | CPU passed / xfailed | GPU passed / xfailed | Problem |
+|---|---:|---:|---|
+| Wartość i gradient `sigmoid` oraz przepełnienie na CPU | 17 / 10 | 12 / 4 | K-185 |
+| Etykiety graniczne w `nll_loss` i `cross_entropy` | 5 / 15 | 5 / 15 | K-192 |
+| `Parameter` w `triplet`, `bbox_iou` i `iou_loss` | 0 / 14 | 0 / 14 | K-196 |
+
+- Weryfikacja `sigmoid` używa wzorów w NumPy float64 z rzutowaniem na badany typ i `atol=0`.
+  Gradient float32 dla x = 10 ma błąd względny ok. 4,6e-4. Dla x = 20 i 80 oraz dla x = 40 w float64
+  gradient wynosi 0 na obu urządzeniach. Przypadki subnormalne i test przepełnienia są zbierane na CPU.
+- Dla C = 3 etykieta −1 jest przyjmowana na CPU i GPU, a −100 i C dają `IndexError` na CPU i są
+  przyjmowane na GPU. Test komunikatu wymaga, by poza zakresem podano też wartość błędnej etykiety.
+- Każde z siedmiu wejść tensorowych ustawiono kolejno jako `Parameter`, z hookiem i bez. Obecnie każda taka
+  próba dochodzi do `TypeError`. Próba CPU z tymczasowym rozpakowaniem parametrów i walidacją etykiet
+  w pamięci potwierdziła 34 przypadki grup K-192 i K-196, w tym wartość wyniku i gradient po skalowaniu hookiem.
+- Po usunięciu pustych `_HOOK_XFAIL` w grupach B–D kolekcja zachowała identyfikatory i kolejność wszystkich
+  3276 wcześniejszych testów (3209 w domyślnym zestawie). Dodano 61 przypadków wyłącznie w grupie D.
+- Pełny szybki zestaw CPU dał 3229 passed i 41 xfailed (39 nowych oraz 2 wcześniejsze K-004).
+  Wszystkie 7 testów GPU przeszło na GTX 1060. Podproces grupy D miał 625 passed i 33 xfailed.
+- `ruff check tests` przechodzi. `ruff check lunarlearn tests` zgłasza 154 wcześniejsze problemy.
+  K-185, K-192 i K-196 pozostają otwarte do F1.7bN. Bez nowych K, Q ani Z.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -657,7 +680,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 |---|---|---|---|---|---|
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Start i podstawowe API sprawdzone na CPU/GPU. Otwarte K-004, K-027, K-062, K-063, K-066, K-067. `context.py` naprawić i eksportować (D-014). |
 | Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L2 | Gradienty, hooki, kopie, maski i promocja typów zgodne z PyTorchem na CPU. Narzędzia konwolucji i interpolacji sprawdzone na CPU i GPU w grupie C. Otwarte K-004, K-015, K-094, K-099, K-106, K-159, K-160 i K-195. |
-| Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki. Poza rejestrem pozostają K-109, K-137, K-138, K-142, K-185, K-192 i K-196. |
+| Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki. F1.7b pokrywa otwarte K-185, K-192 i K-196 testami ze ścisłym xfail. Poza tym pokryciem pozostają K-109, K-137, K-138 i K-142. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L0 | K-020, K-193 |
 | Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |
 | Module, kontenery, Stateful | `nn/*.py`, `core/stateful.py` | Rdzeń | L4 | L0 | |

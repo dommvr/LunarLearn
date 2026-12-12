@@ -17,8 +17,6 @@ _FLOAT_DTYPES = pytest.mark.parametrize(
     ids=["float32", "float64"],
 )
 
-_HOOK_XFAIL = {}
-
 
 def _param(spec, case, *, dtype=None):
     args = (spec, case)
@@ -326,13 +324,7 @@ def test_backward_fortran_layout(ops_backend, spec, case):
 @pytest.mark.parametrize(
     "spec",
     [
-        pytest.param(
-            spec,
-            id=name,
-            marks=pytest.mark.xfail(strict=True, reason=_HOOK_XFAIL[name])
-            if name in _HOOK_XFAIL
-            else (),
-        )
+        pytest.param(spec, id=name)
         for name, spec in _SPECS.items()
         if spec.differentiable
     ],

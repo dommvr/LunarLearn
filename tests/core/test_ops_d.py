@@ -1,13 +1,15 @@
 """Creation, activations, losses, and random operations on CPU and GPU."""
 
+import re
+
 import numpy as np
 import pytest
 import torch
 import torch.nn.functional as F
 
-from tests.core.ops_checks import run_gpu_suite
+from tests.core.ops_checks import OPS_DEVICE, run_gpu_suite
 from tests.core.ops_checks import ops_backend as ops_backend
-from tests.core.ops_registry import OPS
+from tests.core.ops_registry import OPS, InputCase
 from tests.helpers import assert_close_torch, check_grad, to_torch
 
 _SPECS = {spec.name: spec for spec in OPS if spec.group == "D"}
@@ -26,7 +28,6 @@ _CREATION = {
 _RANDOM = {"random_normal", "random_uniform", "dropout", "multinomial"}
 _DTYPES = (np.float32, np.float64)
 _SEED = 997
-_HOOK_XFAIL = {}
 
 
 def _params(kind, *, typed=False):
@@ -50,15 +51,13 @@ def _params(kind, *, typed=False):
                 and kind != "random"
             ):
                 continue
-            reason = _HOOK_XFAIL.get(spec.name) if kind == "hook" else None
-            marks = pytest.mark.xfail(strict=True, reason=reason) if reason else ()
             for dtype in _DTYPES if typed else (None,):
                 args = (spec, case)
                 test_id = f"{spec.name}-{case.name}"
                 if dtype is not None:
                     args += (dtype,)
                     test_id += f"-{dtype.__name__}"
-                yield pytest.param(*args, id=test_id, marks=marks)
+                yield pytest.param(*args, id=test_id)
 
 
 def _lunar_inputs(backend, spec, case, dtype, *, grad=False, order="C"):
@@ -245,8 +244,16 @@ def _dropout_factors(backend, shape, keep_prob, training=True):
     return factors.get() if backend.get_device() == "gpu" else factors
 
 
-def _assert_backward(backend, spec, case, dtype, *, order="C", hook=False):
+def _assert_backward(
+    backend, spec, case, dtype, *, order="C", hook=False, parameter_index=None
+):
     args = _lunar_inputs(backend, spec, case, dtype, grad=True, order=order)
+    if parameter_index is not None:
+        from lunarlearn.core.tensor.parameter import Parameter
+
+        args = list(args)
+        args[parameter_index] = Parameter(args[parameter_index].data)
+
     refs = _torch_inputs(spec, case, dtype, grad=True)
     if spec.name == "dropout":
         factors = _dropout_factors(backend, refs[0].shape, refs[1], **case.kwargs)
@@ -263,13 +270,15 @@ def _assert_backward(backend, spec, case, dtype, *, order="C", hook=False):
             originals.append(out)
             return out * 0.7
 
-        args[spec.grad_args[0]].register_activation_hook(replace)
+        hook_index = spec.grad_args[0] if parameter_index is None else parameter_index
+        args[hook_index].register_activation_hook(replace)
 
     actual = _call(spec, case, args, dtype)
     if hook:
         assert len(originals) == 1
         _assert_output(backend, originals[0], expected)
         expected = expected * 0.7
+    if hook or parameter_index is not None:
         _assert_output(backend, actual, expected)
 
     upstream = np.random.default_rng(0).standard_normal(expected.shape).astype(dtype)
@@ -299,6 +308,31 @@ def test_backward_fortran_layout(ops_backend, spec, case):
 @pytest.mark.parametrize(("spec", "case"), list(_params("hook")))
 def test_activation_hook_replaces_output(ops_backend, spec, case):
     _assert_backward(ops_backend, spec, case, np.float64, hook=True)
+
+
+@pytest.mark.xfail(strict=True, reason="K-196", raises=TypeError)
+@pytest.mark.parametrize("hook", [False, True], ids=["plain", "hook"])
+@pytest.mark.parametrize(
+    ("spec", "position"),
+    [
+        pytest.param(_SPECS[name], position, id=f"{name}-{operand}")
+        for name, operands in [
+            ("triplet", ("anchor", "positive", "negative")),
+            ("bbox_iou", ("boxes1", "boxes2")),
+            ("iou_loss", ("boxes1", "boxes2")),
+        ]
+        for position, operand in enumerate(operands)
+    ],
+)
+def test_composite_accepts_parameter(ops_backend, spec, position, hook):
+    _assert_backward(
+        ops_backend,
+        spec,
+        spec.inputs()[0],
+        np.float64,
+        hook=hook,
+        parameter_index=position,
+    )
 
 
 @pytest.mark.parametrize(("spec", "case"), list(_params("numeric")))
@@ -400,6 +434,85 @@ def test_activations_promote_integral_inputs(ops_backend, name, dtype):
     _assert_output(ops_backend, out, _SPECS[name].torch_op(logits, **kwargs))
 
 
+_SIGMOID_POINTS = [(np.float32, x) for x in (-80, -20, -10, 10, 20, 80)] + [
+    (np.float64, -40),
+    (np.float64, 40),
+]
+_SIGMOID_TAIL_XFAIL = pytest.mark.xfail(strict=True, reason="K-185", raises=AssertionError)
+# CUDA may flush subnormal float32 exponentials to zero.
+_SIGMOID_SUBNORMAL = (
+    [pytest.param(np.float32, x, marks=_SIGMOID_TAIL_XFAIL) for x in (-90, 90)]
+    if OPS_DEVICE == "cpu"
+    else []
+)
+
+
+@pytest.mark.parametrize(
+    ("dtype", "x"),
+    # Only the negative tail has a subnormal forward value.
+    _SIGMOID_POINTS + _SIGMOID_SUBNORMAL[:1],
+)
+def test_sigmoid_tail_value(ops_backend, dtype, x):
+    from lunarlearn.core.tensor import ops
+
+    values = np.array([x], dtype=np.float64)
+    expected = (1 / (1 + np.exp(-values))).astype(dtype)
+    # Overflow is checked independently in test_sigmoid_does_not_overflow.
+    with np.errstate(over="ignore"):
+        actual = ops.sigmoid(_tensor(ops_backend, values, dtype))
+    assert actual.dtype == dtype
+    rtol = 1e-5 if dtype is np.float32 else 1e-12
+    assert_close_torch(actual, expected, rtol=rtol, atol=0)
+
+
+@pytest.mark.parametrize(
+    ("dtype", "x"),
+    [
+        pytest.param(dtype, x, marks=_SIGMOID_TAIL_XFAIL if x in {10, 20, 40, 80} else ())
+        for dtype, x in _SIGMOID_POINTS
+    ]
+    + _SIGMOID_SUBNORMAL,
+)
+def test_sigmoid_tail_gradient(ops_backend, dtype, x):
+    from lunarlearn.core.tensor import ops
+
+    values = np.array([x], dtype=np.float64)
+    z = np.exp(-np.abs(values))
+    expected = (z / (1 + z) ** 2).astype(dtype)
+    a = _tensor(ops_backend, values, dtype, grad=True)
+    with np.errstate(over="ignore"):
+        ops.sigmoid(a).backward(ops_backend.xp.ones_like(a.data))
+    assert a.grad.dtype == dtype
+    rtol = 1e-5 if dtype is np.float32 else 1e-12
+    assert_close_torch(a.grad, expected, rtol=rtol, atol=0)
+
+
+if OPS_DEVICE == "cpu":
+
+    @pytest.mark.parametrize(
+        ("dtype", "x"),
+        [
+            pytest.param(
+                dtype,
+                x,
+                marks=pytest.mark.xfail(
+                    strict=True, reason="K-185", raises=FloatingPointError
+                )
+                if x == -1000 or (dtype is np.float32 and x == -90)
+                else (),
+            )
+            for dtype in _DTYPES
+            for x in (-1000, -90, 90, 1000)
+        ],
+    )
+    def test_sigmoid_does_not_overflow(ops_backend, dtype, x):
+        from lunarlearn.core.tensor import ops
+
+        a = _tensor(ops_backend, [x], dtype, grad=True)
+        with np.errstate(over="raise"):
+            ops.sigmoid(a).backward(ops_backend.xp.ones_like(a.data))
+
+
 def test_class_losses_promote_integral_scores(ops_backend):
     from lunarlearn.core.tensor import ops
 
@@ -495,6 +608,68 @@ def test_class_losses_reject_mismatched_targets(ops_backend, name, shape, labels
     kwargs = {"axis": 1 % len(shape)} if name == "cross_entropy" else {}
     with pytest.raises(ValueError, match="target"):
         getattr(ops, name)(scores, target, **kwargs)
+
+
+_CLASS_COUNT = 3
+_LABEL_RANGE_XFAIL = pytest.mark.xfail(
+    strict=True, reason="K-192", raises=(IndexError, pytest.fail.Exception)
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "spatial", "axis"),
+    [
+        pytest.param("nll_loss", (), 1, id="nll_loss-matrix"),
+        pytest.param("nll_loss", (4,), 1, id="nll_loss-spatial"),
+        pytest.param("cross_entropy", (), 1, id="cross_entropy-matrix"),
+        pytest.param("cross_entropy", (4,), 1, id="cross_entropy-spatial"),
+        pytest.param("cross_entropy", (4,), 2, id="cross_entropy-spatial-last-axis"),
+    ],
+)
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        pytest.param(None, id="valid"),
+        pytest.param(-1, marks=_LABEL_RANGE_XFAIL),
+        pytest.param(-100, marks=_LABEL_RANGE_XFAIL),
+        pytest.param(_CLASS_COUNT, id="C", marks=_LABEL_RANGE_XFAIL),
+    ],
+)
+def test_class_loss_label_range(ops_backend, name, spatial, axis, invalid):
+    logits = np.random.default_rng(0).normal(size=(2, _CLASS_COUNT, *spatial))
+    edges = np.array([0, _CLASS_COUNT - 1], dtype=np.int64)
+    labels = np.resize(edges, (2, *spatial))
+    if invalid is not None:
+        labels.flat[-1] = invalid
+    if name == "nll_loss":
+        scores = F.log_softmax(to_torch(logits), dim=1).numpy()
+        kwargs = {}
+    else:
+        scores = np.moveaxis(logits, 1, axis)
+        kwargs = {"axis": axis}
+
+    spec = _SPECS[name]
+    case = InputCase("label-range", (scores, labels), kwargs)
+    dtype = np.float64
+    args = _lunar_inputs(ops_backend, spec, case, dtype)
+    if invalid is None:
+        refs = _torch_inputs(spec, case, dtype)
+        expected = _reference(spec, case, refs, dtype)
+        _assert_output(ops_backend, _call(spec, case, args), expected)
+        return
+
+    with pytest.raises(ValueError) as exc_info:
+        _call(spec, case, args)
+    message = str(exc_info.value)
+    allowed = re.search(
+        rf"\[\s*0\s*,\s*(?:{_CLASS_COUNT}\s*\)|{_CLASS_COUNT - 1}\s*\])"
+        rf"|\b0\s*(?:\.\.|to)\s*{_CLASS_COUNT - 1}\b",
+        message,
+    )
+    assert allowed is not None, message
+    # The upper bound in [0, C) does not identify a bad label equal to C.
+    outside_range = message[: allowed.start()] + " " + message[allowed.end() :]
+    assert re.search(rf"(?<![\d.+-]){invalid}(?!\d|\.\d)", outside_range), message
 
 
 @pytest.mark.parametrize("training", [True, False])

@@ -18,12 +18,6 @@ _HOOK_CASES = {spec.name: spec.inputs()[0].name for spec in _SPECS.values()}
 # Use nearest so bilinear interpolation errors cannot mask the hook.
 _HOOK_CASES["upsample"] = "nearest"
 
-_HOOK_XFAIL = {}
-
-
-def _marks(reason):
-    return pytest.mark.xfail(strict=True, reason=reason) if reason else ()
-
 
 def _params(kind, *, typed=False):
     for spec, case in _CASES:
@@ -37,8 +31,7 @@ def _params(kind, *, typed=False):
             if typed:
                 args += (dtype,)
                 test_id += f"-{dtype.__name__}"
-            reason = _HOOK_XFAIL.get(spec.name) if kind == "hook" else None
-            yield pytest.param(*args, id=test_id, marks=_marks(reason))
+            yield pytest.param(*args, id=test_id)
 
 
 def _tensor(backend, value, *, grad=False, order="C"):
