@@ -254,6 +254,7 @@ def test_forward(ops_backend, spec, case, dtype):
     _assert_output(ops_backend, actual, expected)
     assert actual.requires_grad == expected.requires_grad
     if spec.name == "stop_gradient":
+        assert not ops_backend.xp.shares_memory(actual.data, args[0].data)
         # Backpropagate through a downstream product with the original input.
         # Only the undetached factor contributes to its gradient.
         (actual * args[0]).sum().backward()
@@ -351,6 +352,13 @@ def test_random_properties(ops_backend, spec, case, dtype):
     assert isinstance(out.data, xp.ndarray)
     assert bool(xp.array_equal(out.data, repeated.data))
     value = out.data
+    if value.size >= 4096:
+        # A generator detached from the backend would repeat itself here.
+        following = _call(spec, case, args, dtype)
+        ops_backend.set_seed(_SEED + 1)
+        reseeded = _call(spec, case, args, dtype)
+        assert not bool(xp.array_equal(value, following.data))
+        assert not bool(xp.array_equal(value, reseeded.data))
 
     if spec.name == "multinomial":
         count = case.kwargs.get("num_samples", 1)
@@ -358,7 +366,7 @@ def test_random_properties(ops_backend, spec, case, dtype):
         assert out.dtype == np.int64
         assert not out.requires_grad
         assert bool(xp.all((0 <= value) & (value < args[0].shape[1])))
-        if case.name == "categorical":
+        if case.name in {"categorical", "weights"}:
             assert bool(xp.all(value[1] == 2))
             assert bool(xp.all(value[0] < 2))
             assert abs(float((value[0] == 0).mean()) - 0.25) < 0.04
@@ -396,6 +404,140 @@ def test_random_properties(ops_backend, spec, case, dtype):
         unit = (value - low) / (high - low)
         assert abs(float(unit.mean()) - 0.5) < 0.025
         assert abs(float(unit.var()) - 1 / 12) < 0.012
+
+
+def _tensor(backend, value, dtype, *, grad=False):
+    from lunarlearn.core.tensor.tensor import Tensor
+
+    return Tensor(backend.xp.array(value, dtype=dtype), dtype=dtype, requires_grad=grad)
+
+
+@pytest.mark.parametrize("name", ["sigmoid", "softmax", "log_softmax", "log_sigmoid"])
+@pytest.mark.parametrize("dtype", [np.int64, np.uint8, np.bool_])
+def test_activations_promote_integral_inputs(ops_backend, name, dtype):
+    from lunarlearn.core.tensor import ops
+
+    values = np.array([[0, 1, 3], [2, 0, 1]]).astype(dtype)
+    out = getattr(ops, name)(_tensor(ops_backend, values, dtype))
+    logits = torch.tensor(values.astype(np.float64))
+    kwargs = {"dim": -1} if "softmax" in name else {}
+    _assert_output(ops_backend, out, _SPECS[name].torch_op(logits, **kwargs))
+
+
+def test_class_losses_promote_integral_scores(ops_backend):
+    from lunarlearn.core.tensor import ops
+
+    scores = np.array([[-1, -2, -3], [-2, 0, -1]])
+    labels = np.array([0, 2])
+    for name in ("nll_loss", "cross_entropy"):
+        args = [_tensor(ops_backend, value, np.int64) for value in (scores, labels)]
+        expected = _SPECS[name].torch_op(
+            torch.tensor(scores, dtype=torch.float64), torch.tensor(labels)
+        )
+        _assert_output(ops_backend, getattr(ops, name)(*args), expected)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "binary_cross_entropy",
+        "binary_cross_entropy_with_logits",
+        "binary_cross_entropy_dice",
+        "focal",
+    ],
+)
+@pytest.mark.parametrize("dtype", [np.bool_, np.uint8, np.int64])
+def test_binary_losses_accept_mask_targets(ops_backend, name, dtype):
+    from lunarlearn.core.tensor import ops
+
+    values = np.array([[0.3, 0.6], [0.2, 0.9]])
+    mask = np.array([[1, 0], [1, 1]])
+    a = _tensor(ops_backend, values, np.float64, grad=True)
+    actual = getattr(ops, name)(a, _tensor(ops_backend, mask, dtype))
+    actual.backward()
+
+    spec = _SPECS[name]
+    case = spec.inputs()[0]
+    ref = torch.tensor(values, requires_grad=True)
+    target = torch.tensor(mask, dtype=torch.float64)
+    expected = _reference(spec, case, (ref, target), np.float64)
+    expected.backward()
+    _assert_output(ops_backend, actual, expected)
+    assert_close_torch(a.grad, ref.grad)
+
+
+@pytest.mark.parametrize("dtype", _DTYPES)
+def test_binary_cross_entropy_saturated_probabilities(ops_backend, dtype):
+    from lunarlearn.core.tensor import ops
+
+    # The clipped probability epsilon = 1e-15 bounds each term by -log(1e-15).
+    bound = -np.log(1e-15)
+    for labels, loss in (([0.0, 1.0], 0.0), ([1.0, 0.0], bound)):
+        a = _tensor(ops_backend, [0.0, 1.0], dtype, grad=True)
+        target = _tensor(ops_backend, labels, dtype, grad=True)
+        out = ops.binary_cross_entropy(a, target)
+        out.backward()
+        assert out.dtype == dtype
+        assert_close_torch(out, np.array(loss, dtype=dtype))
+        # Clipping stops the gradient of a. dL/dt = (log(1 - p) - log(p)) / N.
+        assert_close_torch(a.grad, np.zeros(2, dtype=dtype))
+        assert_close_torch(target.grad, np.array([bound / 2, -bound / 2], dtype=dtype))
+
+
+@pytest.mark.parametrize("dtype", _DTYPES)
+@pytest.mark.parametrize("gamma", [0.0, 0.5, 2.0])
+def test_focal_saturated_logits(ops_backend, dtype, gamma):
+    from lunarlearn.core.tensor import ops
+
+    # A confident correct logit has bce = 0 and no gradient. For a confident wrong
+    # one the modulating factor is 1, leaving bce = |x| with derivative sign(x).
+    a = _tensor(ops_backend, [1000.0, -1000.0, 1000.0, -1000.0], dtype, grad=True)
+    target = _tensor(ops_backend, [1.0, 0.0, 0.0, 1.0], dtype)
+    out = ops.focal(a, target, gamma=gamma)
+    out.backward()
+    assert_close_torch(out, np.array(500.0, dtype=dtype))
+    assert_close_torch(a.grad, np.array([0.0, 0.0, 0.25, -0.25], dtype=dtype))
+
+
+@pytest.mark.parametrize("name", ["nll_loss", "cross_entropy"])
+@pytest.mark.parametrize(
+    ("shape", "labels"),
+    [
+        ((3, 2), (1,)),
+        ((3, 2), (3, 1)),
+        ((2, 3, 4), (2, 1)),
+        ((2, 3, 4), (1, 4)),
+        ((2, 3, 4), (2,)),
+        ((3,), (3,)),
+    ],
+)
+def test_class_losses_reject_mismatched_targets(ops_backend, name, shape, labels):
+    from lunarlearn.core.tensor import ops
+
+    scores = _tensor(ops_backend, np.zeros(shape), np.float64)
+    target = _tensor(ops_backend, np.zeros(labels), np.int64)
+    kwargs = {"axis": 1 % len(shape)} if name == "cross_entropy" else {}
+    with pytest.raises(ValueError, match="target"):
+        getattr(ops, name)(scores, target, **kwargs)
+
+
+@pytest.mark.parametrize("training", [True, False])
+@pytest.mark.parametrize("keep_prob", [0.0, -0.1, 1.5, float("nan")])
+def test_dropout_rejects_invalid_keep_prob(ops_backend, keep_prob, training):
+    from lunarlearn.core.tensor import ops
+
+    a = _tensor(ops_backend, [1.0, 2.0], np.float64)
+    with pytest.raises(ValueError, match="keep_prob"):
+        ops.dropout(a, keep_prob, training=training)
+
+
+@pytest.mark.parametrize("row", [[1.5, -0.5], [0.0, 0.0], [np.nan, 1.0], [np.inf, 1.0]])
+def test_multinomial_rejects_invalid_weights(ops_backend, row):
+    from lunarlearn.core.tensor import ops
+
+    weights = _tensor(ops_backend, [[0.5, 0.5], row], np.float64)
+    with pytest.raises(ValueError, match="row 1"):
+        ops.multinomial(weights)
 
 
 @pytest.mark.gpu

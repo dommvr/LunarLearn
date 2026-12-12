@@ -26,7 +26,6 @@ class OpSpec:
     the group tests where signatures differ. grad_args gives positional indices
     of differentiable tensor operands. A sequence argument means its tensors
     can receive gradients. An empty tuple means the operation is nondifferentiable.
-    Planned operations have a specified API that may still be missing.
     """
 
     name: str
@@ -34,7 +33,6 @@ class OpSpec:
     torch_op: Callable | None
     inputs: Callable[[], tuple[InputCase, ...]]
     grad_args: tuple[int, ...] = ()
-    planned: bool = False
 
     @property
     def differentiable(self):
@@ -977,6 +975,8 @@ _D = (
         lambda: (
             _case("default", (128, 64)),
             _case("interval", (128, 64), low=2.0, high=5.0),
+            # Eight float32 steps wide, so rounding from float64 often reaches high.
+            _case("narrow", (128, 64), low=1.0, high=1.0 + 2.0**-20),
             _case("empty", (2, 0)),
         ),
     ),
@@ -1016,6 +1016,12 @@ _D = (
             _case("first-axis", _MATRIX, axis=0),
             _case("negative-axis", _CUBE, axis=-2),
             _case("epsilon", _MATRIX, epsilon=0.125),
+            _case(
+                "epsilon-ties",
+                np.array([[1.0, 1.0, 0.0], [2.0, 0.0, 2.0]]),
+                epsilon=0.125,
+                smooth=False,
+            ),
             _case("large-shift", _SHIFTED_LOGITS),
         ),
         (0,),
@@ -1035,11 +1041,12 @@ _D = (
             *_unary(),
             _case("alpha", _MATRIX, alpha=0.4),
             _case("zero", np.array([-1.0, 0.0, 1.0]), smooth=False),
+            # The derivative at zero is alpha, which alpha = 1 cannot tell from x > 0.
+            _case("zero-alpha", np.array([-1.0, 0.0, 1.0]), alpha=0.4, smooth=False),
         ),
         (0,),
-        planned=True,
     ),
-    OpSpec("stop_gradient", "D", torch.Tensor.detach, _example(_MATRIX), planned=True),
+    OpSpec("stop_gradient", "D", torch.Tensor.detach, _example(_MATRIX)),
     OpSpec(
         "mean_absolute_error",
         "D",
@@ -1083,6 +1090,12 @@ _D = (
                 "spatial-class-last",
                 np.moveaxis(_SPATIAL_LOGITS, 1, -1),
                 _SPATIAL_LABELS,
+            ),
+            # With two spatial axes, moving the class axis differs from swapping it.
+            _case(
+                "image-class-last",
+                np.linspace(-1.5, 1.7, 24).reshape(2, 2, 3, 2) ** 2,
+                np.array([[[0, 1, 0], [1, 1, 0]], [[1, 0, 0], [0, 1, 1]]]),
             ),
             _case("epsilon", _MATRIX, _LABELS, epsilon=0.125),
             _case("extreme", _EXTREME, _LABELS),
@@ -1205,6 +1218,12 @@ _D = (
             _case(
                 "categorical",
                 np.array([[0.25, 0.75, 0.0], [0.0, 0.0, 1.0]]),
+                num_samples=4096,
+            ),
+            # The same distributions as unnormalized weights.
+            _case(
+                "weights",
+                np.array([[5.0, 15.0, 0.0], [0.0, 0.0, 1.0]]),
                 num_samples=4096,
             ),
         ),
