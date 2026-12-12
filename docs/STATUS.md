@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-12 — F1.7d, testy żywotności tensorów i gradientów w `checkpoint` (K-195).
+Ostatnia aktualizacja: 2026-12-12 — F1.7dN, naprawa szczytu pamięci w `checkpoint` (K-195).
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-12 — F1.7d, testy żywotności tensorów i grad
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.7dN (naprawa K-195), potem F1.8, etap P (plan przełączania CPU/GPU w runtime). Warstwy z K-169 zostają na F3. |
-| Testy | `pytest` — 3455 passed, 0 failed, 8 xfailed, 67 deselected. Ostatnie `pytest -m gpu` (F1.7cN) — 7 passed, 0 failed, w tym grupa C z 894 passed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
+| Następne zadanie | F1.8, etap P (plan przełączania CPU/GPU w runtime). Przegląd F1.7dN-C jest opcjonalny. Warstwy z K-169 zostają na F3. |
+| Testy | `pytest` — 3461 passed, 0 failed, 2 xfailed, 67 deselected. `pytest -m gpu` — 7 passed, 0 failed, w tym przebiegi grup A–D na CuPy. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
 ### Środowisko F0.1
@@ -705,6 +705,22 @@ Remisy w max-poolingu sprawdza PyTorch (pierwsze maksimum), różnice skończone
 - `ruff check tests` przechodzi, a `ruff check lunarlearn tests` zgłasza 154 wcześniejsze problemy.
   K-195 pozostaje otwarty do F1.7dN. Bez nowych K, Q ani Z.
 
+### Weryfikacja F1.7dN
+
+- Naprawa K-195 jest w `e97bbcb`. Przebieg testów `checkpoint` z `--runxfail` dał 6 failed i 19 passed
+  przed zmianą oraz 25 passed po niej. Usunięto jeden marker `xfail` obejmujący sześć przypadków żywotności.
+- `tracemalloc` dla 20 mnożeń tablicy float32 o rozmiarze 1 MB pokazał 21,03 MB szczytu przed zmianą
+  i 3,01 MB po zmianie. Porównanie z `no_grad()` dało 3,01 MB, a zwykły forward z autogradem 21,04 MB.
+  Dodatkowe próby potwierdziły wyjątki dla wyniku spoza `Tensor`, zmiany kształtu i zmiany wejść podczas rekalkulacji
+  oraz przywrócenie trybu gradientów po wyjątku funkcji.
+- Szybki `pytest` dał 3461 passed, 0 failed, 2 xfailed (K-004) i 67 deselected. Autograd F1.3,
+  rejestr i grupy A–D na CPU dały 3299 passed, 0 failed, 1 xfailed (K-004) i 5 deselected.
+  `pytest -m gpu` na GTX 1060 dał 7 passed, 0 failed i 3523 deselected, w tym przebiegi grup A–D.
+  Użyto cache CuPy w `.pytest_cache/f17a-cupy` i ustawień `OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1`,
+  `OPENBLAS_NUM_THREADS=1`.
+- `ruff check tests` przechodzi. `ruff check lunarlearn tests` zgłasza 154 wcześniejsze problemy.
+  Audyt ręcznego `_prev` potwierdził skutek K-096 w `checkpoint` i ujawnił K-198 w zamrożonej kwantyzacji.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -739,7 +755,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Obszar | Ścieżka | Status | Cel | Teraz | Uwagi / problemy |
 |---|---|---|---|---|---|
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Start i podstawowe API sprawdzone na CPU/GPU. Otwarte K-004, K-027, K-062, K-063, K-066, K-067. `context.py` naprawić i eksportować (D-014). |
-| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L2 | Gradienty, hooki, kopie, maski i promocja typów zgodne z PyTorchem na CPU. F1.7d potwierdza gradienty łańcuchów w `checkpoint` i odtwarza K-195. Narzędzia konwolucji i interpolacji sprawdzone na CPU i GPU w grupie C, także ścieżki awaryjne operacji kolumnowych. Otwarte K-004, K-015, K-094, K-099, K-106, K-194 i K-195. |
+| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L2 | Gradienty, hooki, kopie, maski i promocja typów zgodne z PyTorchem na CPU. F1.7dN potwierdza zwalnianie wyników pośrednich w `checkpoint` podczas forwardu (K-195). Narzędzia konwolucji i interpolacji sprawdzone na CPU i GPU w grupie C, także ścieżki awaryjne operacji kolumnowych. Otwarte K-004, K-015, K-094, K-099, K-106 i K-194. |
 | Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. W grupie C przechodzą też testy awaryjnego przetwarzania kolumn z F1.7c. Poza tym pokryciem pozostają K-109, K-137, K-138 i K-142. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L0 | K-020, K-193 |
 | Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |
@@ -770,7 +786,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | L0 | |
 | Tokenizery | `tokenizer/` | Zostaje | L2 | L2 | Scalenia BPE i prawdopodobieństwa Unigram potwierdzone obliczeniami ręcznymi. Sprawdzono segmentację, zapis i odczyt oraz oba silniki regex. Otwarte K-036, K-046, K-053. |
 | Logi, pasek postępu | `utils/` | Zostaje | L2 | L0 | K-020 |
-| Kwantyzacja | `quantization/` | **Zamrożony** | — | L0 | D-009, K-021 |
+| Kwantyzacja | `quantization/` | **Zamrożony** | — | L0 | D-009, K-021, K-198 |
 
 ---
 
@@ -908,12 +924,16 @@ Ustalane w zadaniach F0–F1; agent dopisuje tu wzorce, które obowiązują w ca
   ładują Pillow. Przechwycony `ImportError` wskazuje użytkownikowi, co zainstalować. W często
   wywoływanych ścieżkach można obsłużyć brak biblioteki raz przy imporcie modułu. W
   `data.dataloader.utils` przy braku CuPy `cp = None`, więc rozpoznawanie tablic działa z samym NumPy.
-- **Gradienty i graf w operacjach (F1.3N, F1.7a).** Wzorem są `elementwise_op` i `unary_op` w `core/tensor/ops.py`.
+- **Gradienty i graf w operacjach (F1.3N, F1.7a, F1.7dN).** Wzorem są `elementwise_op` i `unary_op` w `core/tensor/ops.py`.
   - `_backward` czyta `out.grad` i dla każdego rodzica woła `p._accumulate_grad(wkład)`. Wkład ma kształt rodzica
     (`unbroadcast`) i może współdzielić pamięć z innymi. Nie modyfikuj `p.grad` w miejscu. Typ wkładu dopasowuje silnik.
-  - `_record_backward(out, _backward, a, b)` podpina regułę, gdy `out.requires_grad`. Krawędzie zapisuje przez
-    `_parents(a, b)` bez powtórzeń, w stałej kolejności (K-071). Podczas skanowania zależności checkpointu
-    zapisuje same krawędzie, żeby `checkpoint` znalazł wejścia spoza rekalkulowanego fragmentu w `no_grad()`.
+  - `_record_backward(out, _backward, a, b)` podpina regułę i krawędzie `_prev`, gdy `out.requires_grad`.
+    Krawędzie zapisuje przez `_parents(a, b)` bez powtórzeń, w stałej kolejności (K-071).
+  - W forwardzie `checkpoint` operacje i różniczkowalne kopie korzystają z `_record_checkpoint_inputs`.
+    Operand z bieżącego zakresu wnosi swoją krotkę `_checkpoint_inputs`. Operand spoza zakresu wnosi siebie,
+    jeśli wymaga gradientu. Powtórzenia są usuwane w kolejności pierwszego użycia (K-071). Wyniki pośrednie
+    mogą zostać zwolnione, gdy obliczenia przestają ich używać (K-195). Rekalkulacja sprawdza granicę segmentu
+    przez `_prev` z grafu autogradu. Dla wyniku bez grafu `_checkpoint_forward` odczytuje jego krotkę.
   - Po podpięciu grafu operacja zwraca `_apply_activation_hooks(out, a, b)` (K-079 i K-084).
     Hooki gradientu wywołuje `Tensor.backward`.
     Stan po F1.7a: op-y proste nie wywołują hooków `target` w `nll_loss`, `condition` w `where`
@@ -1047,7 +1067,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-093 | naprawione (`5290f56`, `a2be757`, `0439c0d`) | `core/tensor/ops.py` (`_record_backward`) | Operacje zapisywały `_prev` i `_backward` także bez potrzeby liczenia gradientu, więc zatrzymywały cały łańcuch obliczeń. Przy `y = y * 1.0` w pętli `_prev` i domknięcie `_backward` każdego wyniku wskazywały jego wejście, więc ostatni `y` trzymał w pamięci wszystkie poprzednie, choć w `no_grad()` nikt nie policzy gradientu. F1.7a podpina graf tylko dla wyników wymagających gradientu. Skanowanie zależności checkpointu korzysta z samych krawędzi. `weakref` potwierdza zwolnienie wejścia po 1000 mnożeniach w `no_grad()` oraz bez `requires_grad`. |
 | K-094 | otwarte | `core/tensor/tensor.py:390-406` (`to`) | `Tensor.to()`, `cpu()` i `cuda()` zwracają nowy liść i gubią graf. Po `(x * 2).to("cpu").sum().backward()` `x.grad` to `None`. → F1.8. |
 | K-095 | otwarte | `nn/optim/optimizers/base_optimizer.py:145,155`, `train/gradient_processor/gradient_processor.py:168,177` | `Parameter.grad` i `Parameter.data` nie mają settera. `optimizer.zero_grad()` i przycinanie gradientów rzucają `AttributeError`, a `param.data -= …` rzuca go już po zmianie wag. → F2.5. |
-| K-096 | otwarte | `nn/activations/activations.py:28-31` (`linear`) | `linear` ustawia `_prev`, ale nie `_backward`, więc gradient nie przechodzi dalej. → F2.2. |
+| K-096 | otwarte | `nn/activations/activations.py:28-31` (`linear`) | `linear` ustawia `_prev` ręcznie i nie podpina reguły gradientu. Od F1.7dN w forwardzie `checkpoint` pusta krotka `_checkpoint_inputs` odcina ścieżkę przez `linear`. Dla `checkpoint(linear, x)` i `checkpoint(lambda: linear(x) * 2)` wynik jest odłączony. Dla `checkpoint(lambda: linear(x) + y)`, gdy oba wejścia wymagają gradientu, rekalkulacja widzi dodatkowe wejście `x` w `_prev` i zgłasza `RuntimeError` o zmianie wejść. → F2.2. |
 | K-097 | otwarte | `nn/normalization/weightnorm.py:13-14`, `spectralnorm.py:27-53` | `WeightNorm` nie da się utworzyć (`Tensor` nie ma `copy`, potem `ops.norm` dostaje `Parameter` i trafia na K-090). Wywołanie `SpectralNorm` rzuca `TypeError`, bo miesza tablice z tensorem `u`. Zadanie: F3 (reparametryzacje wag, z K-015). |
 | K-098 | otwarte | `nn/layers/embedding.py:22` | Przy `padding_idx` hook gradientu używa składni JAX-a `g.at[...].set(0)`, której nie ma w NumPy ani CuPy (z lektury kodu). Zadanie: F3 (warstwy). |
 | K-099 | otwarte | `core/tensor/tensor.py:457` (`visualize`) | Znak `↳` w trybie tekstowym rzuca `UnicodeEncodeError`, gdy wyjście używa kodowania Windows (cp1250, cp1252), np. po przekierowaniu do pliku. |
@@ -1146,9 +1166,10 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-192 | naprawione (`f54a3c1`) | `core/tensor/ops.py:3232` (`_nll_loss_impl`) | Przed walidacją indeks 5 przy dwóch klasach zawijał się na GPU do klasy 1 (CPU zgłaszał `IndexError`), a −1 oznaczało ostatnią klasę na obu urządzeniach. PyTorch odrzuca etykiety spoza [0, C), z wyjątkiem `ignore_index`. Kontrola na GPU wymaga synchronizacji przy każdym wywołaniu (ok. 0,5 ms na GTX 1060 dla 256 etykiet, całe `cross_entropy` ok. 1,3 ms). F1.7bN zgłasza `ValueError` na obu urządzeniach (D-046, Z-026). |
 | K-193 | otwarte | `amp/amp.py:83` (`_cast_arg_to`) | Gdy AMP zmienia typ wejścia, `astype` tworzy tensor bez hooków aktywacji wejścia. Na GPU `neg(Tensor([2.0], dtype="float32"))` z hookiem `out * 3` bez AMP daje −6 i jedno wywołanie hooka. Z AMP daje −2 w float16 i zero wywołań. Tak samo na kodzie sprzed F1.7a. Z-027 → F1.10. |
 | K-194 | otwarte | `core/tensor/utils.py:253` (`_safe_batch_size`) i `except Exception` w `im2col*d`, `col2im*d`, `col2im_transpose*d` | Ścieżka awaryjna często nie może pomóc. Na CPU `_safe_batch_size` zawsze zwraca całe `m`, więc po `MemoryError` to samo obliczenie rusza drugi raz i znów kończy się błędem. W `col2im_transpose*d` szacunek zakłada okno 1 i kanały wejścia zamiast `C_out * prod(kernel)` wierszy, więc zaniża potrzebną pamięć. `except Exception` uruchamia ją także po zwykłych błędach, np. złym kształcie kolumn. Wartości nie są błędne. Znalezione przy planowaniu F1.7c. Z-028 → F1.8. |
-| K-195 | otwarte | `core/tensor/utils.py:146` (`_checkpoint_forward`) | `checkpoint` nie zmniejsza szczytu pamięci w forwardzie segmentu. Krawędzie `_prev`, zapisywane do znalezienia wejść zewnętrznych, trzymają wszystkie wyniki pośrednie do końca skanowania. Dla 20 mnożeń tablicy 1 MB szczyt to 21 MB, tyle co bez `checkpoint`, a w `no_grad()` 3 MB. Po zakończeniu segmentu pamięć jest zwalniana, więc zysk jest dopiero między segmentami. Gradienty są poprawne. Tak samo przed F1.7a. Możliwa naprawa: zamiast krawędzi przekazywać między tensorami zbiór wejść zewnętrznych. Prototyp poza repo przeszedł szybki `pytest` i dał szczyt 3 MB. Z-030 → F1.7d i F1.7dN. |
+| K-195 | naprawione (`e97bbcb`) | `core/tensor/utils.py:146` (`_checkpoint_forward`) | Krawędzie `_prev` trzymały obiekty Tensor, a każdy obiekt trzymał swoją tablicę. Wynik segmentu zachowywał przez to wszystkie wyniki pośrednie do końca forwardu. F1.7dN przenosi w forwardzie uporządkowaną krotkę różniczkowalnych wejść spoza segmentu. Dla 20 mnożeń tablicy 1 MB szczyt spadł z 21,03 MB do 3,01 MB. Z-030. |
 | K-196 | naprawione (`f54a3c1`) | `core/tensor/ops.py:3578` (`_triplet_impl`), `:3614` (`_bbox_iou_impl`), `:3650` (`_iou_loss_impl`) | Funkcje odrzucały `Parameter` i zgłaszały `TypeError`, np. „'Parameter' object is not subscriptable”. `mean_squared_error` i `cross_entropy` go przyjmują. Tak samo przed F1.7a. F1.7bN wywołuje `ensure_tensor` na początku każdej funkcji, więc hooki parametru otrzymują wynik końcowy (Z-029). |
 | K-197 | naprawione (`f54a3c1`) | `core/tensor/ops.py:3698` (`dropout`, docstring) | Po F1.7a docstring pomijał fakt, że bez maski i bez hooków funkcja zwraca ten sam obiekt, a z hookiem przekazuje mu kopię. Zmiana takiego wyniku w miejscu zmienia więc wejście. F1.7bN dopisuje „Without activation hooks, the input tensor itself is returned.” (Z-029). |
+| K-198 | zamrożone | `quantization/utils.py:112` (`quantize_4bit`) | `fake_quantize_4bit` z włączonym gradientem trafia na `ops.argmin(diffs, dim=1)` i zgłasza `TypeError`, ponieważ `argmin` przyjmuje `axis`. Potwierdzone przed i po F1.7dN. W `no_grad()` `fake_quantize_4bit` zwraca wejście bezpośrednio, więc ręczne `_prev` z tej funkcji nie uczestniczy w forwardzie `checkpoint`. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1207,4 +1228,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-027 | 2026-12-12 | F1.7a, Codex | Dopisać K-193 do F1.10. Sprawdzić wywołanie hooka i gradient po rzutowaniu wejścia przez AMP w operacji prostej i złożonej. | przyjęta → F1.10 i F1.10-C (tabela F1 i prompty w PLAN.md) |
 | Z-028 | 2026-12-12 | planowanie F1.7c, Claude Code | Uprościć ścieżkę awaryjną z K-194: reagować tylko na brak pamięci (`MemoryError` i `OutOfMemoryError` z CuPy) i zmniejszać partię o połowę aż do jednej próbki zamiast szacować ją z wolnej pamięci. Zrobić po F1.7cN, np. w F1.8, które i tak zmienia dostęp do backendu w tym pliku. Nie blokuje innych zadań. | przyjęta → F1.8, pkt 11 promptu F1.8-P, i F1.8-C (PLAN.md) |
 | Z-029 | 2026-12-12 | F1.7a-C, Claude Code | Dołączyć do F1.7b i F1.7bN drobne poprawki w tych samych plikach. F1.7b: test `Parameter` w `triplet`, `bbox_iou` i `iou_loss` (K-196) oraz usunięcie pustych słowników `_HOOK_XFAIL` i obsługującego je kodu z `test_ops_b.py`, `test_ops_c.py` i `test_ops_d.py`. F1.7bN: K-196, K-197 i zbędne `and backend.is_grad_enabled()` w `_svd_impl` (`ops.py:2275`), bo sprawdza to konstruktor `Tensor`. | wdrożona w F1.7b i F1.7bN, przegląd F1.7bN-C opcjonalny |
-| Z-030 | 2026-12-12 | F1.7a-C, Claude Code | Zaplanować osobne T→N dla K-195. Test: `weakref` wyników pośrednich sprawdzany w trakcie forwardu `checkpoint`. Naprawa zmienia sposób szukania wejść zewnętrznych, więc trzeba powtórzyć próby domknięć, zagnieżdżeń i parametrów inicjalizowanych leniwie. Zrobić najpóźniej przed treningiem dużych modeli. Nie blokuje F1.7b ani F1.8. | przyjęta → F1.7d i F1.7dN po F1.7cN, przed F1.8 (tabela F1 i prompty w PLAN.md) |
+| Z-030 | 2026-12-12 | F1.7a-C, Claude Code | Zaplanować osobne T→N dla K-195. Test: `weakref` wyników pośrednich sprawdzany w trakcie forwardu `checkpoint`. Naprawa zmienia sposób szukania wejść zewnętrznych, więc trzeba powtórzyć próby domknięć, zagnieżdżeń i parametrów inicjalizowanych leniwie. Zrobić najpóźniej przed treningiem dużych modeli. Nie blokuje F1.7b ani F1.8. | wdrożona w F1.7d i F1.7dN |
