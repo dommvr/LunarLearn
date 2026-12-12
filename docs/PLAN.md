@@ -226,7 +226,9 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 | F1.7cN | N | Naprawa K-159 i K-160 | zielone na CPU i GPU | Codex · high | §6 |
 | F1.7d | T | Pamięć w forwardzie `checkpoint` (Z-030): wyniki pośrednie nie mogą zostawać do końca segmentu (K-195), testy ochronne wykrywania wejść zewnętrznych | testy + xfail K-195 | Codex · high | §6 |
 | F1.7dN | N | Naprawa K-195 | zielone na CPU i GPU | Codex · high | §6 |
-| F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, K-055, K-066, K-067, K-194, D-014, D-028): nowy wzorzec dostępu do backendu, `Tensor.to()`, mechaniczna zamiana w ~235 plikach, naprawa i eksport `core/backend/context.py`, ścieżka awaryjna przy braku pamięci (Z-028), testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | P: Claude Code · xhigh<br>E: Codex · wg sesji planu *(rdzeń xhigh, paczki plików medium)* | §6 |
+| F1.7e | T | Uzupełnienie testów grup A i B (Z-014, Z-017): powtórzone indeksy w `scatter` (K-138, D-047), nieskończoności i pusta oś w `logsumexp` (K-137), `concatenate(axis=None)` (K-142), granice `clip` z wyrocznią ręczną (D-034) | testy + xfail K-137, K-138 i K-142 | Codex · high | §6 |
+| F1.7eN | N | Naprawa K-137, K-138 i K-142 | zielone na CPU i GPU | Codex · high | §6 |
+| F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, K-062, K-063, K-066, K-067, K-094, K-194, K-200, D-014, D-028): nowy wzorzec dostępu do backendu, `Tensor.to()` w grafie, wykrywanie karty, mechaniczna zamiana w ~245 plikach, naprawa i eksport `core/backend/context.py`, ścieżka awaryjna przy braku pamięci (Z-028), testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | P: Claude Code · xhigh<br>E: Codex · wg sesji planu *(rdzeń xhigh, paczki plików medium)* | §6 |
 | F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024; K-036 (docstring); K-053 (nazwa pliku testów) | testy zielone; brak martwych importów | Codex · medium | §6 |
 | F1.10 | T+N | `amp/`: dispatch dtype, master/compute w `Parameter`, hooki aktywacji przy rzutowaniu wejścia (K-193), loss scalery (static/dynamic: backoff, growth, inf/nan) | testy zielone | Codex · xhigh | §6 |
 | F1.11 | R | Punkt kontrolny F1 → potwierdzenie M0, rozpisanie F2 i F3 | plan zaktualizowany | Claude Code · xhigh | §6 |
@@ -1682,6 +1684,86 @@ Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadn
 Jeśli nie ma uwag — napisz to wprost.
 ```
 
+#### F1.7e — powtórzone zapisy, nieskończoności i granice
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F1.7e (typ T — tylko testy). Szablon: docs/PLAN.md §5.1.
+Zakres: tests/core/test_ops_a.py (pkt 4), tests/core/test_ops_b.py (pkt 1–3) i w razie potrzeby tests/core/ops_registry.py.
+Przeczytaj w docs/STATUS.md K-137, K-138, K-142, Z-014, Z-017, D-034, D-037 i D-047.
+Używaj istniejących fixtures i pomocników grup A i B, żeby testy działały na CPU i GPU.
+
+1. K-138, `scatter` z powtórzonymi indeksami. Kontrakt (D-047): wygrywa ostatni zapis w kolejności C tablicy `index`,
+   na CPU i GPU. Gradient `src` trafia tylko do zapisu, który wygrał, a pozostałe dostają 0. Gradient `a` jest zerem
+   w nadpisanych miejscach. PyTorch nie jest tu wyrocznią: jego dokumentacja zastrzega, że przy powtórzonych
+   indeksach wynik jest niedeterministyczny, a gradient niepoprawny. Wyrocznia: pętla w NumPy, która zapisuje
+   elementy po kolei i pamięta numer zwycięskiego zapisu. Na CPU sprawdź gradient także przez `check_grad`.
+   - Przypadki: 1D `[0, 0]`; 2D po osi 0 i 1; indeks ujemny i dodatni wskazujące to samo miejsce; `src` rozgłaszane;
+     ten sam `src` zapisany w kilku miejscach.
+   - Forward dużej tablicy, np. `index` 400 × 4000 do 400 × 5. Na GPU małe przypadki przechodzą dziś przypadkiem, a duże
+     dały zły wynik w 20 próbach na 20. Forward i gradient sprawdzaj w osobnych testach, bo na CPU forward jest poprawny.
+2. K-137, `logsumexp`, wyrocznia PyTorch, tylko wartości: `[-inf, -inf]`, `[inf, 0]`, `[inf, inf]`, `[inf, -inf]`, `[nan, 0]`,
+   macierz z wierszem samych -inf i wierszem skończonym oraz puste osie `(0, 3)` po osi 0 i `(3, 0)` po osi 1, z `keepdims`
+   i bez. Gradient sprawdź tylko tam, gdzie wynik jest skończony, np. `[-inf, 0]` daje `[0, 1]`. Przy nieskończonym
+   wyniku PyTorch zwraca w gradiencie NaN, więc go nie testuj.
+3. K-142, `concatenate(axis=None)`: forward i backward dla tensorów o różnych kształtach i rangach, także w układzie
+   Fortran i z hookiem aktywacji. Wyrocznia: `torch.cat` na wejściach spłaszczonych przez `flatten()`. Forward przechodzi już dziś.
+4. Z-014, granice `clip`: gradient dokładnie na obu granicach równa się 0, a wewnątrz przedziału 1 (D-034). Wyrocznia:
+   wartości wpisane ręcznie ze wzoru, bez PyTorcha, pomnożone przez niejednorodny gradient wejściowy. Granice
+   jako skalary i tablice, float32 i float64. Przechodzi już dziś, więc bez xfail.
+Oczekiwane porażki: K-137, K-138 i K-142 → xfail(strict=True), tylko dla przypadków, które dziś nie przechodzą na danym
+urządzeniu. Nie zmieniaj istniejących przypadków ani tolerancji.
+```
+
+#### F1.7eN — naprawa K-137, K-138 i K-142
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F1.7eN (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
+Napraw: K-137, K-138 i K-142 oraz wszystkie xfaile dodane w F1.7e.
+Zakres zmian: lunarlearn/core/tensor/ops.py (`logsumexp`, `concatenate`, `scatter`).
+- K-138 (D-047): ustal zwycięski zapis raz i użyj go w forwardzie i backwardzie. Sprawdzony kierunek (prototyp poza repo
+  zgadzał się z pętlą na CPU i GPU): ponumeruj zapisy w kolejności C i w tablicy o kształcie `a`, wypełnionej -1, zapisz
+  największy numer przez `xp.maximum.at`. Tam, gdzie numer jest nieujemny, wynik bierze odpowiedni element `src`,
+  a w pozostałych miejscach `a`. Gradient `src` mnoż przez maskę zapisów, które wygrały, przed `unbroadcast`.
+  Samo `put_along_axis` nie wystarcza, bo CuPy nie gwarantuje kolejności powtórzonych zapisów.
+  Zachowaj rozgłaszanie `index` i `src`, pusty indeks, indeksy ujemne i typ wyniku.
+- K-137: odejmuj maksimum tylko tam, gdzie jest skończone, a w pozostałych miejscach 0. Wtedy exp i log dają poprawne
+  ±inf i NaN. Maksimum pustej osi nie istnieje, więc dla niej przyjmij przesunięcie 0: suma pustego zbioru
+  to 0, a jej logarytm -inf. Wartości i gradienty dla skończonych wejść bez zmian.
+- K-142: `axis=None` oznacza złączenie spłaszczonych wejść, jak w NumPy. Forward już tak działa. W backwardzie podziel
+  gradient według liczby elementów i przywróć kształt każdego wejścia.
+- Zachowaj wzorzec grafu i hooków z F1.7a (STATUS.md §5, D-045). Nie dodawaj nowych kopii stanu backendu na poziomie
+  modułu ani w argumentach domyślnych (K-004).
+Uaktualnij docstringi (`scatter`: ostatni zapis wygrywa, `concatenate`: `axis=None`, `logsumexp`: nieskończoności i pusta oś).
+Po naprawie uruchom testy autogradu (F1.3) i wszystkich grup op-ów, także `pytest -m gpu`.
+```
+
+##### F1.7eN-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F1.7e (testy) i F1.7eN (naprawa K-137, K-138 i K-142) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md (K-137, K-138, K-142, Z-014, Z-017, D-034, D-047) i prompty F1.7e i F1.7eN w docs/PLAN.md (§6).
+Zakres: commity z `git log --oneline --grep="^F1.7e:"` i `git log --oneline --grep="^F1.7eN:"`.
+
+Sprawdź:
+1. Testy. Czy diff testów w F1.7eN to wyłącznie usunięte markery xfail? Na kopii poza repo przywróć po kolei stary
+   forward i stary gradient `scatter`, odejmowanie nieskończonego maksimum, stary podział w `concatenate` oraz gradient 1
+   na granicach `clip`: za każdym razem testy muszą padać. Stary forward `scatter` sprawdź na GPU, bo na CPU jest poprawny.
+2. Naprawy. Porównaj `scatter` z pętlą na losowych indeksach z powtórzeniami, rozgłaszaniem i indeksami ujemnymi,
+   na CPU i GPU, w float32 i float64. Czy wyniki bez powtórzeń są bitowo takie same jak przed zmianą? Porównaj
+   `logsumexp` z PyTorchem dla nieskończoności, NaN, pustych osi i krotek osi.
+3. Zakres. Czy naprawiono tylko K-137, K-138 i K-142, a docstringi opisują nowe zachowanie?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem i proponowaną poprawką.
+Jeśli nie ma uwag — napisz to wprost.
+```
+
 #### F1.8 — przełączanie CPU/GPU w runtime [PLAN]
 
 Rekomendacja: zrób to zadanie na gałęzi pomocniczej `rework-F1.8` (§1) — plan i wszystkie sesje E tam,
@@ -1693,9 +1775,11 @@ merge do `rework` po ostatniej sesji.
 
 ```text
 Zadanie F1.8 — etap P (planowanie, [PLAN]; typ N). Pracujesz w trybie planowania: nie zmieniaj kodu ani testów.
-Przeczytaj docs/STATUS.md (K-004, D-002, D-014, D-022, D-027, D-028, K-027, K-055, K-066, K-067, K-194), opis F1.8 w docs/PLAN.md, AGENTS.md §8
-i docs/plans/README.md. Testy op-ów z F1.4–F1.7 są siatką bezpieczeństwa — muszą być zielone przed i po;
-sprawdź ich stan na starcie.
+Przeczytaj docs/STATUS.md (§5; K-004, K-027, K-062, K-063, K-066, K-067, K-094, K-194, K-200; D-002, D-005, D-006, D-009, D-014,
+D-022, D-027, D-028, D-032, D-045), opis F1.8 w docs/PLAN.md, AGENTS.md §8 i docs/plans/README.md.
+Testy op-ów z F1.4–F1.7e są siatką bezpieczeństwa — muszą być zielone przed i po; sprawdź ich stan na starcie,
+także `pytest -m gpu`. Przy pustym cache CuPy podproces grupy może przekroczyć limit 120 s (F1.7c, F1.7cN): ustaw trwały
+CUPY_CACHE_DIR oraz OMP_NUM_THREADS, MKL_NUM_THREADS i OPENBLAS_NUM_THREADS na 1, zamiast zmieniać test.
 
 Cel (D-002): użytkownik robi `import lunarlearn...`, potem `use_gpu()`, potem tworzy model —
 i wszystko liczy się na GPU. To samo dla set_dtype / set_mixed_precision.
@@ -1707,29 +1791,62 @@ Przedstaw plan i poczekaj na akceptację. Oczekuję w nim:
    - funkcje tworzące nowe tablice (zeros, randn, inicjalizacja wag, buffory optymalizatora)
      czytają bieżący backend.xp / dtype w momencie wywołania;
    - flagi (DTYPE, C_DTYPE, MIXED_PRECISION) czytane przez backend w czasie wywołania, nie kopiowane.
+   Aliasy `xp = backend.xp` to nie jedyne kopie stanu z chwili importu. Skan AST (2026-12-12) znalazł też:
+   - 24 argumenty domyślne, np. `def zeros(shape, dtype=DTYPE)` (20 w core/tensor/ops.py, pozostałe w core/tensor/utils.py,
+     nn/gans/utils.py, nn/layers/convlstm.py i core/engine); `dtype=backend.DTYPE` w podpisie miałoby ten sam błąd;
+   - `compute_dtype`, `promote_dtype` i globalny `scaler` w amp/amp.py, `np.dtype(backend.DTYPE)` w data/dataloader/datasets.py
+     i data/datasets/datasets.py oraz jeden alias `USING`;
+   - wybór funkcji przez `if xp.__name__ == "cupy"` na poziomie modułu w ml/recommender/utils.py;
+   - tablicę NF4_CODEBOOK w quantization/utils.py, tworzoną na urządzeniu z chwili importu.
+   Plan ma objąć każdą z tych form. Powtórz skan, bo lista mogła się zmienić.
    Porównaj 1–2 warianty pod kątem czytelności (to kod edukacyjny) i wydajności.
 2. Zachowania przy mieszaniu urządzeń (tensor CPU + tensor GPU) — czytelny błąd.
 3. Tensor.to()/cpu()/cuda() i Module.to(device) (przeniesienie parametrów i stanu optymalizatora).
+   K-094: `to` ma być częścią grafu jak `clone` i `astype` (D-032): gradient wraca na urządzenie i w typie źródła,
+   także wewnątrz `checkpoint` (wspólny pomocnik z F1.7dN, §5). Wynik całkowity nie ma gradientu.
+   Test: `(x * 2).to(...)` z backwardem, z PyTorchem jako wyrocznią, na CPU i między urządzeniami (`gpu`).
+   Uzgodnij nazwy urządzeń: `to` zna dziś "cuda", a backend "gpu".
+   `Parameter.data` i `Parameter.grad` nie mają settera (K-095 → F2.5), a `Module` i optymalizatory dostaną testy dopiero w F2.
+   Jeśli przeniesienie stanu optymalizatora wymaga naprawy K-095, zaproponuj odłożenie tej części do F2.5.
 4. Naprawy i eksportu core/backend/context.py (D-014): zachowaj istniejące klasy i nazwy, napraw
    błędy wymienione w D-014, oprzyj je na nowym wzorcu backendu i setterach z backend.py; testy:
    stan wewnątrz bloku, pełne przywrócenie stanu po wyjściu (także po wyjątku), brak resetu seeda.
    Ewentualne uproszczenia (np. usunięcie precision_and_device) — tylko jako propozycja do akceptacji.
-5. Planu mechanicznej zamiany w ~235 plikach w paczkach (po katalogach), z testami po każdej paczce
+5. Planu mechanicznej zamiany w ~245 plikach w paczkach (po katalogach), z testami po każdej paczce
    i osobnym commitem na paczkę. Wzorzec zamiany opisz w planie tak dokładnie (reguła + 2–3 przykłady
    „przed → po” + komenda grep znajdująca wszystkie miejsca), żeby paczki dało się robić z effortem medium.
-6. Testów końcowych: test-strażnik K-004 rozszerzony o `SEED` i `SAFE_FACTOR` (Z-008, dozwolona zmiana testu)
-   i zielony (usunięcie xfail); nowe testy `gpu`: use_gpu() po imporcie
-   → wyniki op-ów są tablicami CuPy; parametryzacja rejestru op-ów: CPU vs GPU zgodne (float32); prosty
-   model Dense na GPU robi krok treningu; `pytest -m gpu`. Ostatni krok: STATUS.md §5 (obowiązujący wzorzec)
-   i AGENTS.md §6 (sekcja Backend).
-7. K-055: ścieżka CuPy w core/tensor/utils.py (`_scatter_add_flat` woła niezdefiniowane `scatter_add`) —
-   naprawa z testem `gpu` (np. col2im CPU vs GPU).
+   - K-200: data/augmentation/utils.py i ml/preprocessing/normalization.py mają `DTYPE = backend.xp` zamiast typu.
+     To zmiana logiki, więc osobny commit z testem, a nie część paczki.
+   - Moduły zamrożone (quantization/, nn/regularizers/jacobian.py i hessian_trace.py): dozwolona tylko mechaniczna zamiana.
+   - core/engine, nn/layers/conv2d.py i conv2d_transpose.py znikają w F1.9 (D-005, D-006). Zaproponuj, czy je zamieniać,
+     czy do F1.9 wyłączyć jawnie ze strażnika.
+6. Testów końcowych:
+   - strażnik K-004 (tests/test_backend_guard.py) rozszerzony o `SEED` i `SAFE_FACTOR` (Z-008) oraz o pozostałe formy z punktu 1,
+     w tym argumenty domyślne; dozwolona zmiana testu. Strażnik i `test_tensor_default_dtype_follows_runtime_setting`
+     (tests/core/tensor/test_tensor.py) zielone, po usunięciu ich markerów xfail K-004;
+   - nowe testy `gpu`: use_gpu() po imporcie → wyniki op-ów są tablicami CuPy;
+   - rejestr op-ów działa już na GPU, ale w podprocesach z `device: gpu` w configu (`run_gpu_suite` w
+     tests/core/ops_checks.py, obejście K-004). Zdecyduj, czy po naprawie uruchamiać go w tym samym procesie po
+     `use_gpu()`. Dozwolona zmiana testów: sposób uruchamiania, bez zmiany przypadków i tolerancji. Dodaj porównanie
+     CPU vs GPU (float32);
+   - prosty model Dense na GPU robi krok treningu: parametry i gradienty są na GPU, a wagi się zmieniają. Użyj
+     `Dense(n, activation="tanh", w_init="he", bias=False)` i jednego `SGD.step` bez `zero_grad`: ten wariant działa już
+     dziś na CPU i na GPU wybranym w configu. Ustawienia domyślne i `zero_grad` blokują do F2 K-060, K-095, K-096 i K-199;
+     nie naprawiaj ich tutaj;
+   - `pytest -m gpu`. Ostatni krok: STATUS.md §5 (obowiązujący wzorzec), AGENTS.md §6 (sekcja Backend) i docstring
+     modułu backend.py, który dziś zaleca `xp = backend.xp`.
+7. K-062 (Z-006): `gpu_available()` sprawdza, czy CUDA widzi kartę, a nie tylko, czy CuPy się importuje. Bez karty
+   `use_gpu()` rzuca czytelny wyjątek i nie zmienia stanu, a `device: gpu` w configu daje ostrzeżenie i CPU,
+   jak przy braku CuPy (D-027). Sprawdzaj kartę dopiero przy użyciu, żeby import z `device: cpu` nie uruchamiał CUDA
+   (D-028). Test: świeży proces z `CUDA_VISIBLE_DEVICES=-1`. `getDeviceCount()` rzuca wtedy CUDARuntimeError.
+   K-055 naprawiono w F1.6N (`e17ea43`), z pokryciem w testach grupy C na GPU. Nie planuj go ponownie (Z-020).
 8. Testowy config float64 z F1.2 (LUNAR_CONFIG w tests/conftest.py) maskuje K-004 w testach CPU: po naprawie
    sprawdź, że fixture `lunar` z `set_dtype("float64")` wystarcza (testy przechodzą także z domyślnym configiem),
    i zdecyduj w planie, czy testowy config zostaje.
 9. K-066: ustawienia z wiersza poleceń dają się jawnie zastosować w działającym backendzie (np. funkcja
    przyjmująca słownik z `load_config()` i wołająca settery z backend.py). Import nadal nie czyta sys.argv.
    Test: po zastosowaniu `--device`, `--dtype` i `--seed` nowe tensory mają właściwe urządzenie i dtype, a backend seed.
+   K-063 w tym samym pliku: tylko opcje logiczne zamieniają "true" i "false" na bool, więc `--config true` to ścieżka.
 10. K-067 według D-028 (seed CuPy przy pierwszym `use_gpu()`). Testy `gpu`: import z `device: cpu` nie woła
    CuPy RNG; pierwsze `use_gpu()` daje ciąg z bieżącego `SEED`, kolejne nie zmieniają stanu; `set_seed()` na CPU
    działa na GPU po najbliższym przełączeniu, a na GPU od razu. Dozwolona zmiana testu:
@@ -1746,8 +1863,8 @@ Przedstaw plan i poczekaj na akceptację. Oczekuję w nim:
    usuwanym w F1.9: przedstaw do akceptacji, czy go usunąć, i uzgodnij to z punktem 6 (strażnik).
 
 Podział na sesje (sugestia, popraw, jeśli trzeba): sesja 1 — wzorzec w rdzeniu (backend, Tensor, ops),
-Tensor.to(), błąd mieszania urządzeń (Codex · xhigh); sesja 2 — context.py + testy, K-194 w osobnym commicie
-(Codex · xhigh);
+Tensor.to() z K-094, błąd mieszania urządzeń (Codex · xhigh); sesja 2 — context.py, K-062, K-063, K-066 i K-067 z testami,
+K-194 w osobnym commicie (Codex · xhigh);
 sesje 3..n — paczki mechanicznej zamiany (Codex · medium); ostatnia — testy gpu, strażnik, dokumentacja
 (Codex · high).
 
@@ -1761,7 +1878,7 @@ Nie implementuj.
 
 ```text
 Zadanie F1.8 — etap E: realizacja planu docs/plans/F1.8.md, sesja {N}. Szablon: docs/PLAN.md §5.8 — obowiązuje w całości.
-Testy op-ów z F1.4–F1.7 muszą być zielone przed sesją i po każdym kroku. Testy `gpu` uruchamiaj
+Testy op-ów z F1.4–F1.7e muszą być zielone przed sesją i po każdym kroku. Testy `gpu` uruchamiaj
 (`pytest -m gpu`), jeśli CuPy jest dostępne; jeśli nie — zgłoś to, zamiast je pomijać.
 ```
 
@@ -1789,7 +1906,9 @@ Sprawdź:
    miejsc pominiętych w paczce. Szukaj też: `np.` na danych, które mogą leżeć na GPU, mieszania urządzeń bez
    czytelnego błędu, ukrytych transferów CPU↔GPU, wartości backendu w argumentach domyślnych, niepełnego przywracania stanu po
    wyjątku, odstępstw od D-028 (seed CuPy). Po kroku z K-194: czy ponowienie następuje tylko po `MemoryError`, a partia
-   maleje aż do jednej próbki? W paczce mechanicznej przejrzyj dokładnie kilka losowych plików.
+   maleje aż do jednej próbki? Po kroku z K-094: czy gradient przechodzi przez `to()` między urządzeniami, także
+   w `checkpoint`? Po kroku z K-062: czy bez karty `use_gpu()` zostawia stan CPU, a import z `device: cpu` nie uruchamia CUDA?
+   W paczce mechanicznej przejrzyj dokładnie kilka losowych plików.
 3. Zakres. Czy wykonano tylko kroki tej sesji, zgodnie z decyzjami z §3 planu, a odstępstwa są w jego §7?
    Czy w zmianach mechanicznych nie ukryła się zmiana logiki? Czy zmiany nie wychodzą poza zadanie i nie zmieniają
    publicznego API bez wpisu w STATUS.md?
@@ -1897,7 +2016,10 @@ Dodatkowo:
   zadania F2 w kolejności wykonania: T i N jako osobne wpisy, gotowe prompty przeglądów `<ID>-C`, na końcu punkt kontrolny F2.9;
 - uszczegółów szkic F3 na tyle, by F2.9 mógł go rozpisać;
 - rozstrzygnij Z-005: czy po F1.8 i F1.9 zrobić zadanie mechaniczne S na pozostałe problemy ruff
-  (B904, B905, F401 poza __init__) — na podstawie `ruff check lunarlearn --statistics`.
+  (B904, B905, F401 poza __init__) — na podstawie `ruff check lunarlearn --statistics`;
+- rozstrzygnij Z-015 (opcjonalne `scipy.special.erf`) razem z Q-5, bo zależy od zgody na SciPy;
+- przypisz zadania otwartym K, które ich nie mają. Na 2026-12-12 to K-023, K-059 (czeka na Q-5), K-099, K-106
+  i K-109 (czeka na Q-8).
 Commit: "plan: checkpoint F1".
 ```
 
@@ -1933,3 +2055,4 @@ nie ma — F1.11 nie został wykonany albo nie dokończył zadania.
 | 2026-12-12 | K-194 (ścieżka awaryjna przy braku pamięci) dopisane do F1.8, F1.8-P i F1.8-C (Z-028). | Polecenie właściciela. F1.8 i tak zmienia dostęp do backendu w `core/tensor/utils.py`, a testy tej ścieżki powstaną wcześniej w F1.7c. |
 | 2026-12-12 | K-196 (`Parameter` w `triplet`, `bbox_iou` i `iou_loss`), K-197 (docstring `dropout`) i porządek po F1.7a dopisane do F1.7b, F1.7bN i F1.7bN-C (Z-029). | Decyzja właściciela po przeglądzie F1.7a-C. Drobne poprawki w plikach, które te zadania i tak zmieniają. |
 | 2026-12-12 | Nowe zadania F1.7d (T) i F1.7dN (N) po F1.7cN, przed F1.8: szczyt pamięci w forwardzie `checkpoint` (K-195), z promptami i przeglądem F1.7dN-C (Z-030). | Decyzja właściciela. `checkpoint` nie oszczędza dziś pamięci wewnątrz segmentu. Naprawa zmienia te same pliki rdzenia co F1.8, więc łatwiej zrobić ją przed mechaniczną zamianą. |
+| 2026-12-12 | Nowe zadania F1.7e (T) i F1.7eN (N) po F1.7dN, przed F1.8: powtórzone zapisy w `scatter`, `logsumexp`, `concatenate(axis=None)` i granice `clip` (K-137, K-138, K-142; Z-014, Z-017), z promptami i przeglądem F1.7eN-C. F1.8 uzgodnione z obecnym kodem (Z-006, Z-020): usunięte naprawione K-055, dodane K-062, K-063, K-094 i K-200, pozostałe formy kopiowania stanu backendu, wykonalny wariant testu `Dense` i zasady dla modułów zamrożonych oraz usuwanych w F1.9. Z-015 i K bez zadania dopisane do F1.11. | Polecenie właściciela: przyjąć zaległe propozycje i uzgodnić plan przed F1.8. |
