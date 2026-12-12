@@ -241,6 +241,37 @@ def test_import_applies_config_seed_once(tmp_path):
 
 
 @pytest.mark.gpu
+def test_cpu_import_defers_cupy_seed_and_context_until_first_gpu_use(tmp_path):
+    (tmp_path / "lunar_config.yaml").write_text("device: cpu\nseed: 17\n", encoding="utf-8")
+    result = _run(
+        """
+        from unittest.mock import patch
+        import cupy
+        import numpy as np
+
+        # Initialize the driver for ctxGetCurrent without creating a context.
+        assert cupy.cuda.runtime.getDeviceCount() > 0
+        assert cupy.cuda.driver.ctxGetCurrent() == 0
+        with patch.object(cupy.random, "seed", wraps=cupy.random.seed) as seed:
+            from lunarlearn.core import use_gpu
+
+            seed.assert_not_called()
+            assert cupy.cuda.driver.ctxGetCurrent() == 0
+            assert cupy.get_default_memory_pool().total_bytes() == 0
+            use_gpu(warmup=False)
+            seed.assert_called_once_with(17)
+        expected = cupy.random.RandomState(17)
+        np.testing.assert_array_equal(
+            cupy.random.random_sample(4).get(), expected.random_sample(4).get()
+        )
+        """,
+        tmp_path,
+        block_cupy=False,
+    )
+    _assert_success(result)
+
+
+@pytest.mark.gpu
 def test_gpu_import_is_silent_and_starts_with_config_seed(tmp_path):
     (tmp_path / "lunar_config.yaml").write_text("device: gpu\nseed: 17\n", encoding="utf-8")
     result = _run(

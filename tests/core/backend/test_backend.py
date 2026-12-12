@@ -187,6 +187,8 @@ def test_array_devices_are_independent_of_backend(lunar, gpu):
 
 @pytest.mark.gpu
 def test_use_gpu_preserves_numpy_and_cupy_rng(lunar, gpu, capsys):
+    lunar.use_gpu(warmup=False)
+    lunar.use_cpu()
     np.random.random(5)
     expected_numpy_state = np.random.get_state()
     expected_cupy_rng = gpu.random.RandomState(997)
@@ -204,6 +206,38 @@ def test_use_gpu_preserves_numpy_and_cupy_rng(lunar, gpu, capsys):
     assert lunar.get_device() == "cpu"
     np.testing.assert_equal(np.random.get_state(), expected_numpy_state)
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("first_use", ["switch", "transfer"])
+def test_cpu_seed_applies_once_on_first_gpu_use(lunar, gpu, first_use):
+    from lunarlearn.core.backend import backend
+
+    lunar.set_seed(42)
+    lunar.set_seed(17)
+    expected = gpu.random.RandomState(17)
+    if first_use == "switch":
+        lunar.use_gpu(warmup=False)
+    else:
+        backend.to_device(np.ones(1), "gpu")
+        assert lunar.get_device() == "cpu"
+    np.testing.assert_array_equal(gpu.random.random_sample(4).get(), expected.random_sample(4).get())
+
+    backend.to_device(np.ones(1), "gpu")
+    lunar.use_gpu(warmup=False)
+    np.testing.assert_array_equal(gpu.random.random_sample(4).get(), expected.random_sample(4).get())
+
+
+@pytest.mark.gpu
+def test_set_seed_on_gpu_resets_both_generators_immediately(lunar, gpu):
+    lunar.use_gpu(warmup=False)
+    lunar.set_seed(37)
+    expected = gpu.random.RandomState(37)
+    np.testing.assert_array_equal(np.random.random(4), np.random.RandomState(37).random_sample(4))
+    np.testing.assert_array_equal(gpu.random.random_sample(4).get(), expected.random_sample(4).get())
+    lunar.use_cpu()
+    lunar.use_gpu(warmup=False)
+    np.testing.assert_array_equal(gpu.random.random_sample(4).get(), expected.random_sample(4).get())
 
 
 def test_backend_docstring_example(lunar):

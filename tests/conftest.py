@@ -16,6 +16,7 @@ _BACKEND_STATE = (
     "xp",
     "USING",
     "SEED",
+    "_CUPY_SEED_PENDING",
     "DTYPE",
     "C_DTYPE",
     "GLOBAL_DTYPE",

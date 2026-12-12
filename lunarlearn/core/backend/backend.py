@@ -37,6 +37,7 @@ except Exception:
 xp = _np                       # current array module (NumPy or CuPy)
 USING = "cpu"                  # "cpu" | "gpu"
 SEED = CONFIG.get("seed", 997)
+_CUPY_SEED_PENDING = False
 
 # Dtypes
 DTYPE = _np.float32            # master/FP32
@@ -134,6 +135,14 @@ def _require_gpu():
         raise RuntimeError("No CUDA device is available. Check the GPU and driver or use 'cpu'.")
 
 
+def _apply_pending_seed():
+    """Seed CuPy once, even when a transfer precedes the first backend switch."""
+    global _CUPY_SEED_PENDING
+    if _CUPY_SEED_PENDING:
+        _cp.random.seed(SEED)
+        _CUPY_SEED_PENDING = False
+
+
 def to_device(array, device: str):
     """Move an array without changing the current backend.
 
@@ -152,6 +161,7 @@ def to_device(array, device: str):
     """
     if normalize_device(device) == "gpu":
         _require_gpu()
+        _apply_pending_seed()
         return array if device_of(array) == "gpu" else _cp.asarray(array)
     if device_of(array) == "gpu":
         return _cp.asnumpy(array)
@@ -264,7 +274,9 @@ def warmup_cupy(iterations: int = 3, size: int = 512):
 
 
 def use_gpu(warmup: bool = True):
-    """Switch to CuPy and preserve both random number generators' state.
+    """Switch to CuPy, applying any seed requested while on CPU once.
+
+    Further switches preserve both random number generators' state.
 
     Args:
         warmup (bool): Warm up CUDA kernels after switching. Defaults to True.
@@ -274,6 +286,7 @@ def use_gpu(warmup: bool = True):
         RuntimeError: If CUDA cannot access a GPU.
     """
     _require_gpu()
+    _apply_pending_seed()
     _set_globals_for_cupy()
     if warmup:
         warmup_cupy()
@@ -288,15 +301,24 @@ def use_cpu():
 # Runtime configuration
 # ===========================
 def set_seed(seed: int):
-    """Seed NumPy and, when running on GPU, CuPy."""
-    global SEED
-    SEED = int(seed)
-    _np.random.seed(SEED)
+    """Seed NumPy and apply the same seed to CuPy on the next GPU use.
+
+    On GPU both generators are seeded immediately. On CPU the first switch
+    or transfer to GPU applies the latest seed without starting CUDA here.
+
+    Args:
+        seed (int): Seed in [0, 2**32).
+
+    Raises:
+        ValueError: If the seed is outside the supported range.
+    """
+    global SEED, _CUPY_SEED_PENDING
+    seed = int(seed)
+    _np.random.seed(seed)
+    SEED = seed
+    _CUPY_SEED_PENDING = True
     if is_gpu():
-        try:
-            _cp.random.seed(SEED)
-        except Exception:
-            pass
+        _apply_pending_seed()
 
 
 def set_float(float_: str = "float32"):
@@ -386,5 +408,5 @@ def enabled_grad():
 
 # Initialize once before other modules read the backend state.
 set_dtype(CONFIG.get("dtype", "float32"))
-_auto_select_device()
 set_seed(SEED)
+_auto_select_device()
