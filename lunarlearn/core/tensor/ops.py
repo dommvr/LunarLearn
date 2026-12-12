@@ -1,4 +1,8 @@
 import math
+from builtins import slice as _index_slice
+from itertools import accumulate
+
+import numpy as np
 
 import lunarlearn.core.backend.backend as backend
 from .tensor import Tensor
@@ -370,58 +374,80 @@ def neg(a: Tensor) -> Tensor:
     """
     return dispatch_amp("neg", _neg_impl, a)
 
+def _vector_norm(magnitude, order, axis, eps=0):
+    """Reduce element magnitudes over the selected axes, retaining dimensions."""
+    if order == 2:
+        return xp.sqrt(xp.sum(magnitude ** 2, axis=axis, keepdims=True) + eps)
+    if order == 0:
+        return xp.sum(magnitude != 0, axis=axis, keepdims=True, dtype=magnitude.dtype)
+    if math.isinf(order):
+        reduce = xp.max if order > 0 else xp.min
+        return reduce(magnitude, axis=axis, keepdims=True)
+    if order < 0:
+        nonzero = magnitude != 0
+        powers = xp.where(nonzero, xp.where(nonzero, magnitude, 1) ** order, xp.inf)
+    else:
+        powers = magnitude ** order
+    return xp.sum(powers, axis=axis, keepdims=True) ** (1 / order)
+
+def _vector_norm_grad(values, magnitude, norm_value, order, axis):
+    """Compute the norm derivative with a zero subgradient at zero entries."""
+    if order == 0:
+        return xp.zeros_like(values)
+    if order == 2:
+        return values / xp.where(norm_value == 0, 1, norm_value)
+
+    nonzero = magnitude != 0
+    direction = values / xp.where(nonzero, magnitude, 1)
+    if math.isinf(order):
+        ties = magnitude == norm_value
+        return direction * ties / xp.sum(ties, axis=axis, keepdims=True)
+
+    # d||x||_p/dx_i = sign(x_i) * (|x_i| / ||x||_p) ** (p - 1).
+    valid = nonzero & (norm_value != 0)
+    ratio = xp.where(valid, magnitude, 1) / xp.where(valid, norm_value, 1)
+    return xp.where(valid, direction * ratio ** (order - 1), 0)
+
 def _norm_impl(a: Tensor, ord=2, axis=None, keepdims=False, eps=1e-8) -> Tensor:
     a = ensure_tensor(a)
-    squared = (a * a).sum(axis=axis, keepdims=keepdims)
-    data = xp.sqrt(squared + eps)
-    requires_grad = a.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
+    values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
+    magnitude = xp.abs(values)
+    norm_value = _vector_norm(magnitude, ord, axis, eps)
+    data = norm_value if keepdims else xp.squeeze(norm_value, axis=axis)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=data.dtype)
     out.is_leaf = False
     out.grad_fn = "norm"
 
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
-
     def _backward():
-        if out.grad is None:
+        if out.grad is None or not a.requires_grad:
             return
-        if not a.requires_grad:
-            return
-        
-        grad_a = out.grad * a.data / (data + eps)
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
+        grad = _restore_reduced_axes(out.grad, axis, keepdims)
+        a._accumulate_grad(grad * _vector_norm_grad(values, magnitude, norm_value, ord, axis))
 
     out._backward = _backward
-    out._prev = {a}
-    return out
+    out._prev = _parents(a)
+    return _apply_activation_hooks(out, a)
 
 def norm(a: Tensor, ord=2, axis=None, keepdims=False, eps=1e-8) -> Tensor:
     """
-    Compute the L2 norm of a tensor along specified axes.
+    Compute a vector p-norm over the specified axes.
+
+    For p=2, the result is sqrt(sum(abs(a)**2) + eps).
 
     Args:
         a (Tensor): Input tensor.
         ord (int or float, optional): Order of the norm. Default is 2.
         axis (int or tuple, optional): Axis or axes along which to compute the norm.
         keepdims (bool, optional): Whether to keep reduced dimensions. Default is False.
-        eps (float, optional): Small value to avoid division by zero. Default is 1e-8.
+        eps (float, optional): Constant inside the L2 square root. Default is 1e-8.
 
     Returns:
-        Tensor: Tensor containing the computed norm.
+        Tensor: Norms with the reduced axes removed or retained at size one.
     """
     return dispatch_amp("norm", _norm_impl, a, ord=ord, axis=axis, keepdims=keepdims, eps=eps)
 
 def _l2_normalize_impl(a: Tensor, axis: int = -1, eps: float = 1e-8) -> Tensor:
-    a = ensure_tensor(a)
-    norm_val = norm(a, axis=axis, keepdims=True, eps=eps)
-    return a / norm_val
+    return _normalize_impl(a, axis=axis, epsilon=eps, name="l2_normalize")
 
 def l2_normalize(a: Tensor, axis: int = -1, eps: float = 1e-8) -> Tensor:
     """
@@ -430,11 +456,10 @@ def l2_normalize(a: Tensor, axis: int = -1, eps: float = 1e-8) -> Tensor:
     Args:
         a (Tensor): Input tensor.
         axis (int or tuple, optional): Axis or axes along which to compute the norm.
-        keepdims (bool, optional): Whether to keep reduced dimensions. Default is False.
         eps (float, optional): Small value to avoid division by zero. Default is 1e-8.
 
     Returns:
-        Tensor: Tensor normalized along specified axis.
+        Tensor: Normalized tensor with the same shape as `a`.
     """
     return dispatch_amp("l2_normalize", _l2_normalize_impl, a, axis=axis, eps=eps)
 
@@ -1059,8 +1084,17 @@ def logical_not(a: Tensor) -> Tensor:
 # Reduction operations
 # ============================================================
 
+def _restore_reduced_axes(data, axis, keepdims):
+    """Reinsert explicit reduction axes so a result broadcasts to its input."""
+    if axis is not None and not keepdims:
+        return xp.expand_dims(data, axis=axis)
+    return data
+
 def _sum_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
     a = ensure_tensor(a)
+    # A scalar reduction at 0 or -1 is an identity without an axis to restore.
+    if a.ndim == 0 and axis in (0, -1):
+        axis = None
     # The sum of a mask is its number of True values, so it needs an integer dtype
     dtype = a.dtype if a.dtype.kind in "fc" else xp.int64
     data = xp.sum(a.data, axis=axis, dtype=dtype, keepdims=keepdims)
@@ -1071,27 +1105,15 @@ def _sum_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "sum"
 
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
-
     def _backward():
-        if out.grad is None:
+        if out.grad is None or not a.requires_grad:
             return
-        if not a.requires_grad:
-            return
-        
-        grad_out = out.grad
-        if axis is not None and not keepdims:
-            grad_out = xp.expand_dims(grad_out, axis=axis)
-        if a.requires_grad:
-            # broadcast_to returns a read-only view, so the gradient cannot be updated in place
-            a._accumulate_grad(xp.broadcast_to(grad_out, a.shape))
+        grad = _restore_reduced_axes(out.grad, axis, keepdims)
+        a._accumulate_grad(xp.broadcast_to(grad, a.shape))
 
     out._backward = _backward
-    out._prev = {a}
-    return out
+    out._prev = _parents(a)
+    return _apply_activation_hooks(out, a)
 
 def sum(a: Tensor, axis=None, keepdims=False) -> Tensor:
     """
@@ -1109,50 +1131,35 @@ def sum(a: Tensor, axis=None, keepdims=False) -> Tensor:
 
 def _cumsum_impl(a: Tensor, axis: int = -1) -> Tensor:
     a = ensure_tensor(a)
-    data = xp.cumsum(a.data, axis=axis)
-    requires_grad = a.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
+    dtype = xp.int64 if a.dtype.kind in "biu" else a.dtype
+    data = xp.cumsum(a.data, axis=axis, dtype=dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=dtype)
     out.is_leaf = False
     out.grad_fn = "cumsum"
 
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
-
     def _backward():
-        if out.grad is None:
+        if out.grad is None or not a.requires_grad:
             return
-        if not a.requires_grad:
-            return
-        
-        grad = out.grad
-        if axis != -1:
-            grad = xp.moveaxis(grad, axis, -1)
-        rev_cumsum = xp.cumsum(grad[..., ::-1], axis=-1)[..., ::-1]
-        if axis != -1:
-            rev_cumsum = xp.moveaxis(rev_cumsum, -1, axis)
-        if a.grad is None:
-            a.grad = rev_cumsum
-        else:
-            a.grad += rev_cumsum
+        # Each input contributes to its own prefix sum and all later ones.
+        dim = -1 if axis is None else axis
+        grad = xp.flip(xp.cumsum(xp.flip(out.grad, axis=dim), axis=dim), axis=dim)
+        a._accumulate_grad(grad.reshape(a.shape))
 
     out._backward = _backward
-    out._prev = {a}
-    return out
+    out._prev = _parents(a)
+    return _apply_activation_hooks(out, a)
 
 def cumsum(a: Tensor, axis: int = -1) -> Tensor:
     """
     Cumulative sum along specified dimension.
 
     Args:
-        x (Tensor): Input tensor.
-        axis (int, optional): Axis to compute cumulative sum. Default: -1.
+        a (Tensor): Input tensor.
+        axis (int or None, optional): Axis to sum over. None flattens the input.
+            Defaults to -1.
 
     Returns:
-        Tensor: Cumulative sum tensor with same shape as input.
+        Tensor: Cumulative sums. Bool and integer inputs give int64.
     """
     return dispatch_amp("cumsum", _cumsum_impl, a, axis=axis)
 
@@ -1168,27 +1175,20 @@ def _mean_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "mean"
 
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
-
     def _backward():
-        if out.grad is None:
+        if out.grad is None or not a.requires_grad:
             return
-        if not a.requires_grad:
+        axes = axis if isinstance(axis, tuple) else (axis,)
+        count = a.size if axis is None else math.prod(a.shape[dim] for dim in axes)
+        if count == 0:
+            a._accumulate_grad(xp.zeros_like(a.data))
             return
-        
-        grad_out = out.grad
-        if axis is not None and not keepdims:
-            grad_out = xp.expand_dims(grad_out, axis=axis)
-        div = xp.prod([a.shape[ax] for ax in (axis if isinstance(axis, tuple) else ([axis] if axis is not None else range(a.data.ndim)))])
-        # broadcast_to returns a read-only view, so the gradient cannot be updated in place
-        a._accumulate_grad(xp.broadcast_to(grad_out / div, a.shape))
+        grad = _restore_reduced_axes(out.grad, axis, keepdims)
+        a._accumulate_grad(xp.broadcast_to(grad / count, a.shape))
 
     out._backward = _backward
-    out._prev = {a}
-    return out
+    out._prev = _parents(a)
+    return _apply_activation_hooks(out, a)
 
 def mean(a: Tensor, axis=None, keepdims=False) -> Tensor:
     """
@@ -1204,40 +1204,31 @@ def mean(a: Tensor, axis=None, keepdims=False) -> Tensor:
     """
     return dispatch_amp("mean", _mean_impl, a, axis=axis, keepdims=keepdims)
 
-def _max_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
+def _extreme_reduction(a, axis, keepdims, reduce, name):
     a = ensure_tensor(a)
-    data = xp.max(a.data, axis=axis, keepdims=keepdims)
-    requires_grad = a.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
+    if a.ndim == 0 and axis in (0, -1):
+        axis = None
+    data = reduce(a.data, axis=axis, keepdims=keepdims)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
     out.is_leaf = False
-    out.grad_fn = "max"
-
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
+    out.grad_fn = name
 
     def _backward():
-        if out.grad is None:
+        if out.grad is None or not a.requires_grad:
             return
-        if not a.requires_grad:
-            return
-        
-        grad_out = out.grad
-        if axis is not None and not keepdims:
-            grad_out = xp.expand_dims(grad_out, axis=axis)
-        mask = (a.data == xp.expand_dims(data, axis=axis)) if axis is not None else (a.data == data)
-        grad_a = mask.astype(a.dtype) * xp.broadcast_to(grad_out, a.shape)
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
+        extrema = _restore_reduced_axes(data, axis, keepdims)
+        grad = _restore_reduced_axes(out.grad, axis, keepdims)
+        tied = a.data == extrema
+        # Each of k equal extrema receives 1/k of the gradient for its slice.
+        count = xp.sum(tied, axis=axis, keepdims=True)
+        a._accumulate_grad(tied * (grad / count))
 
     out._backward = _backward
-    out._prev = {a}
-    return out
+    out._prev = _parents(a)
+    return _apply_activation_hooks(out, a)
+
+def _max_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
+    return _extreme_reduction(a, axis, keepdims, xp.max, "max")
 
 def max(a: Tensor, axis=None, keepdims=False):
     """
@@ -1249,44 +1240,12 @@ def max(a: Tensor, axis=None, keepdims=False):
         keepdims (bool): Whether to retain reduced dims.
 
     Returns:
-        Tensor: Maximum values.
+        Tensor: Maximum values. Tied extrema share the gradient equally.
     """
     return dispatch_amp("max", _max_impl, a, axis=axis, keepdims=keepdims)
 
 def _min_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
-    a = ensure_tensor(a)
-    data = xp.min(a.data, axis=axis, keepdims=keepdims)
-    requires_grad = a.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
-    out.is_leaf = False
-    out.grad_fn = "min"
-
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
-
-    def _backward():
-        if out.grad is None:
-            return
-        if not a.requires_grad:
-            return
-        
-        grad_out = out.grad
-        if axis is not None and not keepdims:
-            grad_out = xp.expand_dims(grad_out, axis=axis)
-        mask = (a.data == xp.expand_dims(data, axis=axis)) if axis is not None else (a.data == data)
-        grad_a = mask.astype(a.dtype) * xp.broadcast_to(grad_out, a.shape)
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
-
-    out._backward = _backward
-    out._prev = {a}
-    return out
+    return _extreme_reduction(a, axis, keepdims, xp.min, "min")
 
 def min(a: Tensor, axis=None, keepdims=False):
     """
@@ -1298,14 +1257,14 @@ def min(a: Tensor, axis=None, keepdims=False):
         keepdims (bool): Whether to retain reduced dims.
 
     Returns:
-        Tensor: Minimum values.
+        Tensor: Minimum values. Tied extrema share the gradient equally.
     """
     return dispatch_amp("min", _min_impl, a, axis=axis, keepdims=keepdims)
 
 def _argmax_impl(a: Tensor, axis=None) -> Tensor:
     a = ensure_tensor(a)
     data = xp.argmax(a.data, axis=axis)
-    out = Tensor(data, requires_grad=False, dtype=a.dtype)  # non-diff
+    out = Tensor(data, requires_grad=False, dtype=xp.int64)
     out.is_leaf = False
     out.grad_fn = "argmax"
 
@@ -1326,7 +1285,7 @@ def argmax(a: Tensor, axis=None) -> Tensor:
                               If None, returns the index of the global maximum.
 
     Returns:
-        Tensor: Tensor of indices (non-differentiable).
+        Tensor: Non-differentiable int64 indices.
 
     Notes:
         - This operation does not support gradients.
@@ -1337,7 +1296,7 @@ def argmax(a: Tensor, axis=None) -> Tensor:
 def _argmin_impl(a: Tensor, axis=None) -> Tensor:
     a = ensure_tensor(a)
     data = xp.argmin(a.data, axis=axis)
-    out = Tensor(data, requires_grad=False, dtype=a.dtype)
+    out = Tensor(data, requires_grad=False, dtype=xp.int64)
     out.is_leaf = False
     out.grad_fn = "argmin"
 
@@ -1349,6 +1308,16 @@ def _argmin_impl(a: Tensor, axis=None) -> Tensor:
     return out
 
 def argmin(a: Tensor, axis=None) -> Tensor:
+    """
+    Return the indices of the minimum values.
+
+    Args:
+        a (Tensor): Input tensor.
+        axis (int or None, optional): Axis to reduce, or None for a flattened input.
+
+    Returns:
+        Tensor: Non-differentiable int64 indices.
+    """
     return dispatch_amp("argmin", _argmin_impl, a, axis=axis)
 
 def _var_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
@@ -1369,13 +1338,12 @@ def _var_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
 
 def var(a: Tensor, axis=None, keepdims=False) -> Tensor:
     """
-    Variance: out = var(a)
+    Population variance: mean((a - mean(a))**2).
 
     Args:
         a (Tensor): Input tensor.
         axis (int or tuple, optional): Axes to reduce.
         keepdims (bool): Whether to retain reduced dimensions.
-        eps (float): Numerical stability.
 
     Returns:
         Tensor: Variance along given axes.
@@ -1398,7 +1366,7 @@ def _std_impl(a: Tensor, axis=None, keepdims=False, eps=1e-8) -> Tensor:
 
 def std(a: Tensor, axis=None, keepdims=False, eps=1e-8) -> Tensor:
     """
-    Standard deviation: out = std(a)
+    Standard deviation: sqrt(var(a) + eps), with population variance.
 
     Args:
         a (Tensor): Input tensor.
@@ -1578,7 +1546,8 @@ def dot(a: Tensor, b: Tensor) -> Tensor:
 
 def _flatten_impl(a: Tensor, start_dim: int = 0, end_dim: int = -1) -> Tensor:
     a = ensure_tensor(a)
-    shape = list(a.shape)
+    # A scalar has one element and flattens as a one-element vector.
+    shape = a.shape or (1,)
 
     # Handle negative indices
     if start_dim < 0:
@@ -1596,7 +1565,7 @@ def _flatten_impl(a: Tensor, start_dim: int = 0, end_dim: int = -1) -> Tensor:
         flat_size *= shape[i]
     
     # New shape
-    new_shape = shape[:start_dim] + [flat_size] + shape[end_dim + 1:]
+    new_shape = shape[:start_dim] + (flat_size,) + shape[end_dim + 1:]
     
     # Reshape data
     data = a.data.reshape(new_shape)
@@ -1608,28 +1577,14 @@ def _flatten_impl(a: Tensor, start_dim: int = 0, end_dim: int = -1) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "flatten"
 
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
-    
     def _backward():
-        if out.grad is None:
+        if out.grad is None or not a.requires_grad:
             return
-        if not a.requires_grad:
-            return
-        
-        # Reshape grad back to original shape
-        grad_a = out.grad.reshape(a.shape)
-        
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
-            
+        a._accumulate_grad(out.grad.reshape(a.shape))
+
     out._backward = _backward
-    out._prev = {a}
-    return out
+    out._prev = _parents(a)
+    return _apply_activation_hooks(out, a)
 
 def flatten(a: Tensor, start_dim: int = 0, end_dim: int = -1) -> Tensor:
     """
@@ -1641,7 +1596,7 @@ def flatten(a: Tensor, start_dim: int = 0, end_dim: int = -1) -> Tensor:
         end_dim (int): Last dim to flatten (default -1, last dim).
     
     Returns:
-        Tensor: Flattened tensor.
+        Tensor: Flattened tensor. A scalar becomes a tensor of shape (1,).
     
     Example:
         x = Tensor(xp.arange(24).reshape(2, 3, 4))  # (2,3,4)
@@ -1659,30 +1614,21 @@ def _transpose_impl(a: Tensor, axes=None) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "transpose"
 
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
-
     def _backward():
-        if out.grad is None:
+        if out.grad is None or not a.requires_grad:
             return
-        if not a.requires_grad:
-            return
-        
-        if axes is None:
-            grad_a = xp.transpose(out.grad, axes=axes)
-        else:
-            inv_axes = xp.argsort(axes)
-            grad_a = xp.transpose(out.grad, axes=inv_axes)
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
+
+        inverse = None
+        if axes is not None:
+            inverse = [0] * a.ndim
+            for output_axis, input_axis in enumerate(axes):
+                inverse[input_axis] = output_axis
+            inverse = tuple(inverse)
+        a._accumulate_grad(xp.transpose(out.grad, axes=inverse))
 
     out._backward = _backward
-    out._prev = {a}
-    return out
+    out._prev = _parents(a)
+    return _apply_activation_hooks(out, a)
 
 def transpose(a: Tensor, axes=None) -> Tensor:
     """
@@ -1743,7 +1689,8 @@ def reshape(a: Tensor, new_shape) -> Tensor:
 
 def _pad_impl(a: Tensor, pad_width, mode='constant', constant_values=0) -> Tensor:
     a = ensure_tensor(a)
-    data = xp.pad(a.data, pad_width, mode=mode, constant_values=constant_values)
+    kwargs = {"constant_values": constant_values} if mode == "constant" else {}
+    data = xp.pad(a.data, pad_width, mode=mode, **kwargs)
     requires_grad = a.requires_grad
     if not backend.is_grad_enabled():
         requires_grad = False
@@ -1751,28 +1698,39 @@ def _pad_impl(a: Tensor, pad_width, mode='constant', constant_values=0) -> Tenso
     out.is_leaf = False
     out.grad_fn = "pad"
 
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
-
     def _backward():
-        if out.grad is None:
+        if out.grad is None or not a.requires_grad:
             return
-        if not a.requires_grad:
+
+        widths = np.broadcast_to(pad_width, (a.ndim, 2))
+        if mode == "constant":
+            # Only the unpadded interior depends on the input.
+            interior = tuple(
+                _index_slice(before, before + size)
+                for (before, _), size in zip(widths, a.shape, strict=True)
+            )
+            a._accumulate_grad(out.grad[interior])
             return
-        
-        # extract the original slice to propagate grad
-        slices = tuple(slice(p[0], out.shape[i]-p[1]) for i, p in enumerate(pad_width))
-        grad_a = out.grad[slices]
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
+        if mode not in ("edge", "reflect", "symmetric", "wrap"):
+            raise NotImplementedError(f"pad backward does not support mode={mode!r}")
+
+        # Reverse padding one axis at a time, adding every copy back to its source.
+        grad = out.grad
+        for axis in reversed(range(a.ndim)):
+            before, after = widths[axis]
+            if before == after == 0:
+                continue
+            size = a.shape[axis]
+            positions = xp.pad(xp.arange(size), (before, after), mode=mode)
+            front = xp.moveaxis(grad, axis, 0)
+            accumulated = xp.zeros((size, *front.shape[1:]), dtype=grad.dtype)
+            xp.add.at(accumulated, positions, front)
+            grad = xp.moveaxis(accumulated, 0, axis)
+        a._accumulate_grad(grad)
 
     out._backward = _backward
-    out._prev = {a}
-    return out
+    out._prev = _parents(a)
+    return _apply_activation_hooks(out, a)
 
 def pad(a: Tensor, pad_width, mode="constant", constant_values=0) -> Tensor:
     """
@@ -1780,15 +1738,18 @@ def pad(a: Tensor, pad_width, mode="constant", constant_values=0) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        pad_width (tuple): Number of values padded to edges of each axis.
-        mode (str): Padding mode (e.g., 'constant', 'reflect', etc.).
-        constant_values (scalar): Constant value if mode='constant'.
+        pad_width (int or sequence): Values to add before and after each axis.
+            A single int pads both sides of every axis equally.
+        mode (str, optional): Backend padding mode. Defaults to 'constant'.
+        constant_values (scalar or sequence, optional): Fill values for 'constant'
+            padding. Defaults to 0.
 
     Returns:
-        Tensor: Padded tensor.
+        Tensor: Tensor enlarged by the padding widths along each axis.
 
-    Notes:
-        - Gradient is propagated by slicing the padded result back to the original shape.
+    Raises:
+        NotImplementedError: If gradients are requested for a mode other than
+            'constant', 'edge', 'reflect', 'symmetric', or 'wrap'.
     """
     return dispatch_amp("pad", _pad_impl, a, pad_width, mode=mode, constant_values=constant_values)
 
@@ -1804,27 +1765,21 @@ def _concatenate_impl(tensors: list[Tensor], axis=0) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "concatenate"
 
-    for t in tensors:
-        for hook in getattr(t, "_activation_hooks", []):
-            new_out = hook(out)
-            if new_out is not None:
-                out = new_out
-
     def _backward():
         if out.grad is None:
             return
         if not any(t.requires_grad for t in tensors):
             return
         
-        splits = xp.cumsum([t.shape[axis] for t in tensors[:-1]])
+        splits = list(accumulate(t.shape[axis] for t in tensors[:-1]))
         grads = xp.split(out.grad, splits, axis=axis)
-        for t, g in zip(tensors, grads):
+        for t, g in zip(tensors, grads, strict=True):
             if t.requires_grad:
                 t._accumulate_grad(g)
 
     out._backward = _backward
     out._prev = _parents(*tensors)
-    return out
+    return _apply_activation_hooks(out, *tensors)
 
 def concatenate(tensors: list[Tensor], axis=0) -> Tensor:
     """
@@ -1900,36 +1855,32 @@ def stack(tensors: list[Tensor], axis=0) -> Tensor:
 def _split_impl(a: Tensor, sections, axis=0):
     a = ensure_tensor(a)
     data_splits = xp.array_split(a.data, sections, axis=axis)
-    requires_grad = a.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
+    axis %= a.ndim
+    if np.ndim(sections) == 0:
+        starts = (0, *accumulate(part.shape[axis] for part in data_splits[:-1]))
+    else:
+        # Explicit split points allow negative indices and overlapping sections.
+        starts = (0, *(_index_slice(i, None).indices(a.shape[axis])[0] for i in sections))
 
-    outs = [Tensor(split, requires_grad=requires_grad, dtype=a.dtype) for split in data_splits]
-    for t in outs:
-        t.is_leaf = False
-        t.grad_fn = "split"
+    def make_output(part, start):
+        out = Tensor(part, requires_grad=a.requires_grad, dtype=a.dtype)
+        out.is_leaf = False
+        out.grad_fn = "split"
+        region = (_index_slice(None),) * axis + (_index_slice(start, start + part.shape[axis]),)
 
-        for hook in getattr(a, "_activation_hooks", []):
-            new_out = hook(out)
-            if new_out is not None:
-                out = new_out
+        def _backward():
+            if out.grad is None or not a.requires_grad:
+                return
+            # Each output routes only its own upstream gradient to the parent.
+            grad = xp.zeros_like(a.data)
+            grad[region] = out.grad
+            a._accumulate_grad(grad)
 
-    def _backward():
-        if not a.requires_grad:
-            return
-        if any(t.grad is not None for t in outs):
-            grads = [t.grad if t.grad is not None else xp.zeros_like(t.data) for t in outs]
-            grad_concat = xp.concatenate(grads, axis=axis)
-            if a.grad is None:
-                a.grad = grad_concat
-            else:
-                a.grad += grad_concat
+        out._backward = _backward
+        out._prev = _parents(a)
+        return _apply_activation_hooks(out, a)
 
-    for t in outs:
-        t._backward = _backward
-        t._prev = {a}
-
-    return outs
+    return [make_output(part, start) for part, start in zip(data_splits, starts, strict=True)]
 
 def split(a: Tensor, sections, axis=0):
     """
@@ -1937,12 +1888,12 @@ def split(a: Tensor, sections, axis=0):
 
     Args:
         a (Tensor): Input tensor to split.
-        sections (int or sequence): If int, number of equal splits.
-                                    If sequence, explicit split indices.
-        axis (int): Axis to split along.
+        sections (int or sequence): Number of parts, as even as possible, or
+            explicit split indices.
+        axis (int, optional): Axis to split along. Defaults to 0.
 
     Returns:
-        List[Tensor]: A list of views (sub-tensors) along the specified axis.
+        list[Tensor]: Parts of the input along the specified axis.
     """
     return dispatch_amp("split", _split_impl, a, sections, axis=axis)
 
@@ -1956,37 +1907,14 @@ def _squeeze_impl(a: Tensor, axis=None) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "squeeze"
 
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
-
     def _backward():
-        if out.grad is None:
+        if out.grad is None or not a.requires_grad:
             return
-        if not a.requires_grad:
-            return
-        
-        grad_out = out.grad
-        # unsqueeze along the same axis to restore original shape
-        if axis is None:
-            target_shape = a.shape
-        else:
-            if isinstance(axis, int):
-                target_shape = list(data.shape)
-                target_shape.insert(axis, 1)
-            else:
-                # multiple axes: just restore to original shape
-                target_shape = a.shape
-        grad_a = grad_out.reshape(target_shape)
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
+        a._accumulate_grad(out.grad.reshape(a.shape))
 
     out._backward = _backward
-    out._prev = {a}
-    return out
+    out._prev = _parents(a)
+    return _apply_activation_hooks(out, a)
 
 def squeeze(a: Tensor, axis=None) -> Tensor:
     """
@@ -2003,38 +1931,24 @@ def squeeze(a: Tensor, axis=None) -> Tensor:
     """
     return dispatch_amp("squeeze", _squeeze_impl, a, axis=axis)
 
-def _unsqueeze_impl(a: Tensor, axis: int) -> Tensor:
+def _expand_dims_impl(a: Tensor, axis, *, name="expand_dims") -> Tensor:
     a = ensure_tensor(a)
+    if isinstance(axis, list):
+        axis = tuple(axis)
     data = xp.expand_dims(a.data, axis=axis)
-    requires_grad = a.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
     out.is_leaf = False
-    out.grad_fn = "unsqueeze"
-
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
+    out.grad_fn = name
 
     def _backward():
-        if out.grad is None:
+        if out.grad is None or not a.requires_grad:
             return
-        if not a.requires_grad:
-            return
-        
-        grad_out = out.grad
-        # reduce (sum) along the added axis
-        grad_a = grad_out.sum(axis=axis)
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
+        # Inserting singleton axes changes shape without changing element order.
+        a._accumulate_grad(out.grad.reshape(a.shape))
 
     out._backward = _backward
-    out._prev = {a}
-    return out
+    out._prev = _parents(a)
+    return _apply_activation_hooks(out, a)
 
 def unsqueeze(a: Tensor, axis: int) -> Tensor:
     """
@@ -2047,7 +1961,25 @@ def unsqueeze(a: Tensor, axis: int) -> Tensor:
     Returns:
         Tensor: Tensor with an added dimension of size 1.
     """
-    return dispatch_amp("unsqueeze", _unsqueeze_impl, a, axis)
+    return dispatch_amp("unsqueeze", _expand_dims_impl, a, axis, name="unsqueeze")
+
+def expand_dims(a: Tensor, axis) -> Tensor:
+    """
+    Insert one or more axes of length one into a tensor.
+
+    Args:
+        a (Tensor): Input tensor.
+        axis (int, tuple or list of int): Positions in the output shape.
+            Negative positions count from the end of that shape.
+
+    Returns:
+        Tensor: Result with one additional dimension for each requested axis.
+
+    Raises:
+        ValueError: If an axis is specified more than once.
+        IndexError: If an axis is outside the output rank.
+    """
+    return dispatch_amp("unsqueeze", _expand_dims_impl, a, axis)
 
 def _slice_impl(a: Tensor, slices) -> Tensor:
     a = ensure_tensor(a)
@@ -2060,27 +1992,18 @@ def _slice_impl(a: Tensor, slices) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "slice"
 
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
-
     def _backward():
-        if out.grad is None:
+        if out.grad is None or not a.requires_grad:
             return
-        if not a.requires_grad:
-            return
-        
+
+        # Repeated indices contribute more than once to the same input element.
         grad_a = xp.zeros_like(a.data)
-        grad_a[slices] = out.grad
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
+        xp.add.at(grad_a, slices, out.grad)
+        a._accumulate_grad(grad_a)
 
     out._backward = _backward
-    out._prev = {a}
-    return out
+    out._prev = _parents(a)
+    return _apply_activation_hooks(out, a)
 
 def slice(a: Tensor, slices) -> Tensor:
     """
@@ -2088,7 +2011,7 @@ def slice(a: Tensor, slices) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        slices (slice or tuple of slices): Indexing specification.
+        slices (slice, int, array or tuple): Basic or advanced indexing specification.
 
     Returns:
         Tensor: Tensor containing the selected elements.
@@ -2149,26 +2072,15 @@ def _roll_impl(a: Tensor, shift, axis=None) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "roll"
 
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
-
     def _backward():
-        if out.grad is None:
+        if out.grad is None or not a.requires_grad:
             return
-        if not a.requires_grad:
-            return
-        
-        grad_input = xp.roll(out.grad, -shift, axis=axis)
-        if a.grad is None:
-            a.grad = grad_input
-        else:
-            a.grad += grad_input
+        inverse_shift = -shift if np.ndim(shift) == 0 else tuple(-value for value in shift)
+        a._accumulate_grad(xp.roll(out.grad, inverse_shift, axis=axis))
 
     out._backward = _backward
-    out._prev = {a}
-    return out
+    out._prev = _parents(a)
+    return _apply_activation_hooks(out, a)
 
 def roll(a: Tensor, shift, axis=None) -> Tensor:
     """
@@ -2438,31 +2350,24 @@ def _repeat_impl(a: Tensor, repeats, axis=None) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "repeat"
 
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
-
     def _backward():
-        if out.grad is None:
+        if out.grad is None or not a.requires_grad:
             return
-        if not a.requires_grad:
-            return
-        
-        grad_out = out.grad
-        # sum over repeated elements to route grad back
-        if axis is None:
-            grad_a = grad_out.reshape(a.shape[0], -1).sum(axis=1)
+
+        # Repeat the input positions so every output maps to its source position.
+        grad = xp.zeros_like(a.data)
+        if axis is None or a.ndim == 0:
+            target, upstream = grad.reshape(-1), out.grad
         else:
-            grad_a = xp.add.reduceat(grad_out, xp.arange(0, grad_out.shape[axis], repeats), axis=axis)
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
+            target = xp.moveaxis(grad, axis, 0)
+            upstream = xp.moveaxis(out.grad, axis, 0)
+        positions = xp.repeat(xp.arange(target.shape[0]), repeats)
+        xp.add.at(target, positions, upstream)
+        a._accumulate_grad(grad)
 
     out._backward = _backward
-    out._prev = {a}
-    return out
+    out._prev = _parents(a)
+    return _apply_activation_hooks(out, a)
 
 def repeat(a: Tensor, repeats, axis=None) -> Tensor:
     """
@@ -2470,7 +2375,7 @@ def repeat(a: Tensor, repeats, axis=None) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        repeats (int): Number of repetitions for each element.
+        repeats (int or sequence of int): Repetition counts along the chosen axis.
         axis (int, optional): Axis along which to repeat values. If None, tensor is flattened.
 
     Returns:
@@ -2488,27 +2393,22 @@ def _tile_impl(a: Tensor, reps: tuple) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "tile"
 
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
-
     def _backward():
-        if out.grad is None:
+        if out.grad is None or not a.requires_grad:
             return
-        if not a.requires_grad:
-            return
-        
-        grad_out = out.grad
-        grad_in = grad_out.reshape(reps + a.shape).sum(axis=tuple(range(len(reps))))
-        if a.grad is None:
-            a.grad = grad_in
-        else:
-            a.grad += grad_in
+
+        counts = (reps,) if np.ndim(reps) == 0 else tuple(reps)
+        rank = data.ndim
+        counts = (1,) * (rank - len(counts)) + counts
+        shape = (1,) * (rank - a.ndim) + a.shape
+        # (r0 * d0, r1 * d1, ...) -> (r0, d0, r1, d1, ...)
+        interleaved = tuple(size for pair in zip(counts, shape, strict=True) for size in pair)
+        grad = out.grad.reshape(interleaved).sum(axis=tuple(range(0, 2 * rank, 2)))
+        a._accumulate_grad(grad.reshape(a.shape))
 
     out._backward = _backward
-    out._prev = {a}
-    return out
+    out._prev = _parents(a)
+    return _apply_activation_hooks(out, a)
 
 def tile(a: Tensor, reps: tuple) -> Tensor:
     """
@@ -2516,7 +2416,8 @@ def tile(a: Tensor, reps: tuple) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        reps (tuple of int): Number of repetitions along each axis.
+        reps (int or tuple of int): Repetitions per axis. Shorter shapes or
+            repetition tuples are left-padded with ones.
 
     Returns:
         Tensor: Tensor with repeated elements.
@@ -2624,41 +2525,28 @@ def expand(a: Tensor, shape: tuple) -> Tensor:
     """
     return dispatch_amp("expand", _expand_impl, a, shape)
 
-def _normalize_impl(a: Tensor, axis=None, epsilon=1e-8) -> Tensor:
+def _normalize_impl(a: Tensor, axis=None, epsilon=1e-8, *, name="normalize") -> Tensor:
     a = ensure_tensor(a)
-    requires_grad = a.requires_grad and backend.is_grad_enabled()
-
-    norm = xp.sqrt(xp.sum(a.data ** 2, axis=axis, keepdims=True)) + epsilon
-    data = a.data / norm
-
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
+    values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
+    norm_value = _vector_norm(xp.abs(values), 2, axis)
+    divisor = norm_value + epsilon
+    data = values / divisor
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=data.dtype)
     out.is_leaf = False
-    out.grad_fn = "normalize"
-
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
+    out.grad_fn = name
 
     def _backward():
-        if out.grad is None:
+        if out.grad is None or not a.requires_grad:
             return
-        if not a.requires_grad:
-            return
-        
-        grad_out = out.grad
-        # gradient of normalization: 
-        # da = (grad_out - a * sum(a * grad_out) / norm^2) / norm
-        norm_val = norm
-        grad_a = (grad_out - a.data * xp.sum(a.data * grad_out, axis=axis, keepdims=True) / (norm_val ** 2)) / norm_val
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
+        # With r = ||a||_2, differentiate a / (r + eps) using dr/da = a/r.
+        direction = values / xp.where(norm_value == 0, 1, norm_value)
+        grad = out.grad / divisor
+        projection = xp.sum((data.conj() * grad).real, axis=axis, keepdims=True)
+        a._accumulate_grad(grad - direction * projection)
 
     out._backward = _backward
-    out._prev = {a}
-    return out
+    out._prev = _parents(a)
+    return _apply_activation_hooks(out, a)
 
 def normalize(a: Tensor, axis=None, epsilon=1e-8):
     """
@@ -2669,10 +2557,10 @@ def normalize(a: Tensor, axis=None, epsilon=1e-8):
     Args:
         a (Tensor): Input tensor.
         axis (int or tuple, optional): Axis or axes to normalize across.
-        epsilon (float, optional): Small constant for numerical stability.
+        epsilon (float, optional): Constant added to the norm. Defaults to 1e-8.
 
     Returns:
-        Tensor: Normalized tensor.
+        Tensor: Normalized tensor with the same shape as `a`.
     """
     return dispatch_amp("normalize", _normalize_impl, a, axis=axis, epsilon=epsilon)
 
@@ -2680,7 +2568,7 @@ def _normalize_absmax_impl(a: Tensor) -> Tensor:
     a = ensure_tensor(a)
     abs_block = abs(a)
     scale = max(abs_block)
-    scale = where(scale == 0, Tensor(1.0), scale)
+    scale = where(scale == 0, Tensor(1, dtype=scale.dtype), scale)
     return divide(a, scale)
 
 def normalize_absmax(a: Tensor) -> Tensor:
@@ -2697,56 +2585,42 @@ def normalize_absmax(a: Tensor) -> Tensor:
 
 def _renorm_impl(a: Tensor, p=2.0, dim=0, maxnorm=1.0) -> Tensor:
     a = ensure_tensor(a)
-    requires_grad = a.requires_grad and backend.is_grad_enabled()
-
-    # Compute p-norms along dimension
-    norms = xp.linalg.norm(a.data, ord=p, axis=dim, keepdims=True) + 1e-8
-
-    # Determine scaling factor
-    scale = xp.clip(maxnorm / norms, 0.0, 1.0)
-
-    # Apply scaling only where norm > maxnorm
-    mask = (norms > maxnorm).astype(a.data.dtype)
-    scaled = a.data * (scale * mask + (1.0 - mask))
-
-    out = Tensor(scaled, requires_grad=requires_grad, dtype=a.dtype)
+    values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
+    magnitude = xp.abs(values)
+    # Keep the clipping decision precise when the norm rounds to maxnorm in float32.
+    norms = _vector_norm(magnitude.astype(xp.float64, copy=False), p, dim)
+    maxnorm = xp.asarray(maxnorm, dtype=norms.dtype)
+    clipped = norms > maxnorm
+    divisor = xp.where(clipped & (norms != 0), norms, 1)
+    scale = xp.where(clipped, xp.maximum(maxnorm, 0) / divisor, 1).astype(magnitude.dtype)
+    scaled = values * scale
+    out = Tensor(scaled, requires_grad=a.requires_grad, dtype=scaled.dtype)
     out.is_leaf = False
     out.grad_fn = "renorm"
 
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
-
     def _backward():
-        if out.grad is None:
+        if out.grad is None or not a.requires_grad:
             return
-        if not a.requires_grad:
-            return
-        
-        grad_out = out.grad
-
-        # Compute gradient only for elements that were rescaled
-        grad_a = grad_out * (scale * mask + (1.0 - mask))
-        if a.grad is None:
-            a.grad = grad_a
-        else:
-            a.grad += grad_a
+        # For a clipped vector, differentiate the scale maxnorm / ||a||_p.
+        projection = xp.sum((scaled.conj() * out.grad).real, axis=dim, keepdims=True)
+        norm_grad = _vector_norm_grad(values, magnitude, norms, p, dim)
+        correction = xp.where(clipped, projection / divisor * norm_grad, 0)
+        a._accumulate_grad(out.grad * scale - correction)
 
     out._backward = _backward
-    out._prev = {a}
-    return out
+    out._prev = _parents(a)
+    return _apply_activation_hooks(out, a)
 
 def renorm(a: Tensor, p=2.0, dim=0, maxnorm=1.0) -> Tensor:
     """
-    Renormalize sub-tensors along a given dimension so their p-norm <= maxnorm.
-    Commonly used for gradient clipping and max-norm regularization.
+    Rescale vectors along `dim` whose p-norm exceeds `maxnorm`.
+    Each such vector is multiplied by maxnorm / ||a||_p.
 
     Args:
         a (Tensor): Input tensor.
         p (float, optional): The p-norm type (default: 2.0).
-        dim (int, optional): The dimension along which to compute norms.
-        maxnorm (float, optional): Maximum allowed norm value.
+        dim (int, optional): Reduction axis for the norm. Defaults to 0.
+        maxnorm (float, optional): Maximum norm. Defaults to 1.0.
 
     Returns:
         Tensor: Renormalized tensor with the same shape as input.
@@ -2758,22 +2632,28 @@ def _sort_impl(a: Tensor, dim: int = -1, descending: bool = False) -> tuple[Tens
     data = a.data
     idx = xp.argsort(data, axis=dim)
     if descending:
-        idx = idx[..., ::-1]
+        idx = xp.flip(idx, axis=dim)
     values = xp.take_along_axis(data, idx, axis=dim)
 
-    values_tensor = Tensor(values, requires_grad=False, dtype=a.dtype)
+    values_tensor = Tensor(values, requires_grad=a.requires_grad, dtype=a.dtype)
     indices_tensor = Tensor(idx.astype(xp.int64), requires_grad=False, dtype=xp.int64)
-
-    for hook in getattr(a, "_activation_hooks", []):
-        new_values_tensor = hook(values_tensor)
-        if new_values_tensor is not None:
-            values_tensor = new_values_tensor
 
     values_tensor.is_leaf = False
     indices_tensor.is_leaf = False
     values_tensor.grad_fn = "sort_values"
     indices_tensor.grad_fn = "sort_indices"
-    return values_tensor, indices_tensor
+
+    def _backward():
+        if values_tensor.grad is None or not a.requires_grad:
+            return
+        # The sort indices map every output value back to its original position.
+        grad = xp.empty_like(a.data)
+        xp.put_along_axis(grad, idx, values_tensor.grad, axis=dim)
+        a._accumulate_grad(grad)
+
+    values_tensor._backward = _backward
+    values_tensor._prev = _parents(a)
+    return _apply_activation_hooks(values_tensor, a), indices_tensor
 
 def sort(a: Tensor, dim: int = -1, descending: bool = False) -> tuple[Tensor, Tensor]:
     """
@@ -2782,19 +2662,19 @@ def sort(a: Tensor, dim: int = -1, descending: bool = False) -> tuple[Tensor, Te
     Returns sorted values and original indices.
 
     Args:
-        x (Tensor): Input tensor.
+        a (Tensor): Input tensor.
         dim (int, optional): Axis to sort along. Default: -1.
         descending (bool): Sort in descending order if True.
 
     Returns:
-        tuple[Tensor, Tensor]: (sorted_values, indices)
+        tuple[Tensor, Tensor]: Sorted values and non-differentiable int64 indices.
     """
     return dispatch_amp("sort", _sort_impl, a, dim=dim, descending=descending)
 
 def _searchsorted_impl(sorted_sequence: Tensor, values: Tensor, side: str = 'left') -> Tensor:
     sorted_sequence = ensure_tensor(sorted_sequence)
     values = ensure_tensor(values)
-    data_seq = sorted_sequence.data
+    data_seq = sorted_sequence.data.ravel()
     data_val = values.data
     idx = xp.searchsorted(data_seq, data_val, side=side)
     indices_tensor = Tensor(idx.astype(xp.int64), requires_grad=False, dtype=xp.int64)
@@ -2814,10 +2694,8 @@ def searchsorted(sorted_sequence: Tensor, values: Tensor, side: str = "left") ->
     to maintain sorted order.
 
     Args:
-        sorted_sequence (Tensor): **1-D** sorted tensor (ascending).  
-            Multi-dimensional tensors are treated as flattened.
-        values (Tensor): Values to search for. May be any shape; broadcasting
-            follows NumPy rules.
+        sorted_sequence (Tensor): Tensor sorted in ascending order when flattened.
+        values (Tensor): Values to search for, of any shape.
         side (str, optional): ``'left'`` (default) returns the first suitable
             index, ``'right'`` returns the index after the last equal element.
 
@@ -3043,52 +2921,43 @@ def _gather_impl(a: Tensor, dim: int, index: Tensor) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "gather"
 
-    for t in (a, index):
-        for hook in getattr(t, "_activation_hooks", []):
-            new_out = hook(out)
-            if new_out is not None:
-                out = new_out
-
     def _backward():
-        if xp.__name__ == 'cupy':
-            try:
-                from cupyx.scatter_add import scatter_add
-            except ImportError:
-                from cupyx._scatter import scatter_add
+        if out.grad is None or not a.requires_grad:
+            return
 
-        if out.grad is None:
-            return
-        if not a.requires_grad:
-            return
-        
-        grad_input = xp.zeros_like(a.data)
-        if xp.__name__ == 'cupy':
-            scatter_add(grad_input, xp.indices_like(index.data), out.grad)
+        grad = xp.zeros_like(a.data)
+        if dim is None:
+            xp.add.at(grad.reshape(-1), index.data, out.grad)
         else:
-            xp.add.at(grad_input, xp.indices_like(index.data), out.grad)
-        if a.grad is None:
-            a.grad = grad_input
-        else:
-            a.grad += grad_input
+            axis = dim % a.ndim
+            coords = []
+            for i, size in enumerate(a.shape):
+                if i == axis:
+                    coords.append(index.data)
+                else:
+                    # Singleton source axes use coordinate 0 for every broadcast copy.
+                    shape = (1,) * i + (size,) + (1,) * (a.ndim - i - 1)
+                    coords.append(xp.arange(size).reshape(shape))
+            xp.add.at(grad, tuple(coords), out.grad)
+        a._accumulate_grad(grad)
 
     out._backward = _backward
-    out._prev = {a}
-    return out
+    out._prev = _parents(a)
+    return _apply_activation_hooks(out, a, index)
 
 def gather(a: Tensor, dim: int, index: Tensor) -> Tensor:
     """
     Gather elements from a tensor along an axis using index tensor.
 
-    This operation is the inverse of `scatter` and is commonly used in loss calculations
-    or attention mechanisms.
-
     Args:
         a (Tensor): Source tensor.
-        axis (int): Axis along which to gather.
-        index (Tensor): Indices of elements to gather. Must have the same shape as the output.
+        dim (int): Axis along which to gather.
+        index (Tensor): Integer indices with the same rank as the source.
+            Dimensions outside `dim` must broadcast with the source.
 
     Returns:
-        Tensor: Gathered tensor with the same shape as `index`.
+        Tensor: Gathered values with the index length along `dim` and broadcast
+        sizes elsewhere.
     """
     return dispatch_amp("gather", _gather_impl, a, dim, index)
 
@@ -3105,50 +2974,37 @@ def _scatter_impl(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "scatter"
 
-    for t in (a, index, src):
-        for hook in getattr(t, "_activation_hooks", []):
-            new_out = hook(out)
-            if new_out is not None:
-                out = new_out
-
     def _backward():
         if out.grad is None:
             return
-        if not (a.requires_grad or src.requires_grad):
-            return
-        
+
+        # An overwritten element no longer depends on the base tensor.
         if a.requires_grad:
-            if a.grad is None:
-                a.grad = out.grad.copy()
-            else:
-                a.grad += out.grad
+            grad_a = out.grad.copy()
+            xp.put_along_axis(grad_a, index.data, 0, axis=dim)
+            a._accumulate_grad(grad_a)
 
         if src.requires_grad:
             grad_src = xp.take_along_axis(out.grad, index.data, axis=dim)
-            if src.grad is None:
-                src.grad = grad_src
-            else:
-                src.grad += grad_src
+            grad_shape = (1,) * (src.ndim - grad_src.ndim) + grad_src.shape
+            src._accumulate_grad(unbroadcast(grad_src.reshape(grad_shape), src.shape))
 
     out._backward = _backward
     out._prev = _parents(a, src)
-    return out
+    return _apply_activation_hooks(out, a, index, src)
 
 def scatter(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
     """
     Scatter elements from a source tensor into a new tensor according to indices.
 
-    This is the inverse of `gather` and is commonly used in gradient propagation
-    or constructing one-hot encodings.
-
     Args:
         a (Tensor): Base tensor to scatter into.
-        axis (int): Axis along which to scatter.
-        index (Tensor): Indices at which to place elements from `src`.
-        src (Tensor): Values to scatter. Must be broadcastable to `index` shape.
+        dim (int): Axis along which to scatter.
+        index (Tensor): Integer coordinates at which to place the source values.
+        src (Tensor): Values broadcastable to the shape selected by `index`.
 
     Returns:
-        Tensor: Tensor with elements from `src` scattered into `a` according to `index`.
+        Tensor: Copy of `a` with indexed positions replaced by source values.
     """
     return dispatch_amp("scatter", _scatter_impl, a, dim, index, src)
 

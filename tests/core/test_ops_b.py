@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import torch
 
-from tests.core.ops_checks import OPS_DEVICE, run_gpu_suite
+from tests.core.ops_checks import run_gpu_suite
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.core.ops_registry import OPS
 from tests.helpers import assert_close_torch, check_grad, to_torch
@@ -17,73 +17,18 @@ _FLOAT_DTYPES = pytest.mark.parametrize(
     ids=["float32", "float64"],
 )
 
-# A failed forward blocks its gradient checks as well.
-_BLOCKED = {
-    "norm": "K-090",
-    "l2_normalize": "K-090",
-    ("flatten", "scalar"): "K-120",
-    ("pad", "reflect"): "K-122",
-    ("pad", "edge"): "K-122",
-    "expand_dims": "K-013",
-    ("searchsorted", "flatten-sequence"): "K-132",
-}
-_FORWARD_XFAIL = {
-    "argmax": "K-088",
-    "argmin": "K-088",
-    ("sort", "descending-nonlast"): "K-130",
-}
 _BACKWARD_XFAIL = {
-    ("sum", "scalar"): "K-114",
-    ("max", "axes-keepdims"): "K-115",
-    ("min", "axes-keepdims"): "K-115",
-    ("logsumexp", "axis"): "K-115",
-    ("logsumexp", "axes-keepdims"): "K-115",
-    ("logsumexp", "large-values"): "K-115",
-    ("max", "ties"): "K-116",
-    ("min", "ties"): "K-116",
-    ("normalize", "axes-epsilon"): "K-117",
     ("renorm", "default"): "K-119",
-    ("renorm", "l1-axis-limit"): "K-119",
-    ("transpose", "negative-axes"): "K-121",
-    "pad": "K-123",
-    ("squeeze", "negative-axis"): "K-124",
-    ("slice", "repeated-indices"): "K-125",
-    ("roll", "axes"): "K-126",
-    ("repeat", "default"): "K-127",
-    ("repeat", "zero-repeats"): "K-128",
-    ("tile", "columns"): "K-129",
-    ("tile", "short-reps"): "K-129",
-    "sort": "K-131",
-    "gather": "K-133",
-    ("scatter", "default"): "K-134",
-    ("scatter", "axis"): "K-134",
-    ("scatter", "broadcast"): "K-134",
-}
-_GPU_FORWARD_XFAIL = {("sum", "scalar"): "K-114"}
-_GPU_BACKWARD_XFAIL = {
-    "mean": "K-086",
-    "var": "K-086",
-    "std": "K-086",
-    ("transpose", "permutation"): "K-086",
-    "concatenate": "K-086",
 }
 
 
-def _param(spec, case, *, backward=False, dtype=None):
-    problems = _BACKWARD_XFAIL if backward else _FORWARD_XFAIL
-    gpu_problems = _GPU_BACKWARD_XFAIL if backward else _GPU_FORWARD_XFAIL
-    issue = None
-    for known in (_BLOCKED, problems, gpu_problems if OPS_DEVICE == "gpu" else {}):
-        issue = known.get((spec.name, case.name), known.get(spec.name))
-        if issue:
-            break
+def _param(spec, case, *, finite_differences=False, dtype=None):
+    issue = _BACKWARD_XFAIL.get((spec.name, case.name)) if finite_differences else None
     args = (spec, case)
     test_id = f"{spec.name}-{case.name}"
     if dtype is not None:
         args += (dtype,)
         test_id += f"-{dtype.__name__}"
-        if spec.name == "normalize_absmax" and dtype is np.float32:
-            issue = "K-118"
     marks = pytest.mark.xfail(strict=True, reason=issue) if issue else ()
     return pytest.param(*args, id=test_id, marks=marks)
 
@@ -262,12 +207,9 @@ def test_forward(ops_backend, spec, case, dtype):
 
 @pytest.mark.parametrize(
     "spec",
-    [pytest.param(_SPECS[name], id=name) for name in ("sum", "mean")]
-    + [
-        pytest.param(
-            _SPECS[name], id=name, marks=pytest.mark.xfail(strict=True, reason="K-088")
-        )
-        for name in ("cumsum", "argmax", "argmin")
+    [
+        pytest.param(_SPECS[name], id=name)
+        for name in ("sum", "mean", "cumsum", "argmax", "argmin")
     ],
 )
 @pytest.mark.parametrize("dtype", [np.bool_, np.int8], ids=["bool", "int8"])
@@ -287,14 +229,7 @@ def test_integral_reductions(ops_backend, spec, dtype):
 @pytest.mark.parametrize(
     ("spec", "case"),
     [
-        pytest.param(
-            spec,
-            case,
-            id=f"{spec.name}-{case.name}",
-            marks=pytest.mark.xfail(strict=True, reason="K-132")
-            if case.name == "flatten-sequence"
-            else (),
-        )
+        pytest.param(spec, case, id=f"{spec.name}-{case.name}")
         for spec, case in _CASES
         if not spec.differentiable
     ],
@@ -352,14 +287,13 @@ def _assert_backward(ops_backend, spec, case, dtype, grad_args):
 @_FLOAT_DTYPES
 @pytest.mark.parametrize(
     ("spec", "case"),
-    [_param(spec, case, backward=True) for spec, case in _CASES if spec.differentiable],
+    [_param(spec, case) for spec, case in _CASES if spec.differentiable],
 )
 def test_backward(ops_backend, spec, case, dtype):
     _assert_backward(ops_backend, spec, case, dtype, spec.grad_args)
 
 
 @_FLOAT_DTYPES
-@pytest.mark.xfail(strict=True, reason="K-135")
 @pytest.mark.parametrize(
     ("spec", "case"),
     [
@@ -376,7 +310,7 @@ def test_scatter_broadcast_source_backward(ops_backend, spec, case, dtype):
 @pytest.mark.parametrize(
     ("spec", "case"),
     [
-        _param(spec, case, backward=True)
+        _param(spec, case, finite_differences=True)
         for spec, case in _CASES
         if spec.differentiable and case.smooth
     ],
@@ -401,7 +335,6 @@ def test_backward_finite_differences(ops_backend, spec, case):
     check_grad(fn, inputs)
 
 
-@pytest.mark.xfail(strict=True, reason="K-089")
 def test_split_retained_outputs(ops_backend):
     spec = _SPECS["split"]
     case = spec.inputs()[1]
