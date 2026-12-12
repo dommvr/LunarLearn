@@ -5,7 +5,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from tests.core.ops_checks import run_gpu_suite
+from tests.core.ops_checks import OPS_DEVICE, run_gpu_suite
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.core.ops_registry import OPS
 from tests.helpers import assert_close_torch, check_grad, to_torch
@@ -55,6 +55,20 @@ def _params(kind, *, typed=False):
                 args += (dtype,)
                 test_id += f"-{dtype.__name__}"
             reason = _HOOK_XFAIL.get(spec.name) if kind == "hook" else None
+            if spec.name == "solve" and case.name.startswith(("batch-", "shared-")):
+                # NumPy broadcasts matrix operands, CuPy requires matching batches.
+                if (
+                    kind != "forward"
+                    or case.name.endswith("-vector")
+                    or (OPS_DEVICE == "gpu" and case.name.startswith("shared-"))
+                ):
+                    reason = "K-163"
+            if (
+                spec.name == "trace"
+                and case.name in {"wide", "tall"}
+                and kind != "forward"
+            ):
+                reason = "K-164"
             yield pytest.param(*args, id=test_id, marks=_marks(reason))
 
 
@@ -90,6 +104,13 @@ def _window_grid(spatial, kernel, stride, dilation, padding=0):
     return tuple(map(int, available // stride + 1))
 
 
+def _output_padding(grid, spatial, kernel, stride, dilation, padding):
+    # LunarLearn takes the target shape, PyTorch takes its excess over the
+    # smallest output of the transposed convolution on this input grid.
+    extent = (np.array(grid) - 1) * stride + (np.array(kernel) - 1) * dilation + 1
+    return tuple(map(int, np.array(spatial) + 2 * np.array(padding) - extent))
+
+
 def _patch_reference(spec, args, kwargs):
     x = args[0]
     if spec.name == "im2col_transpose_flat":
@@ -114,11 +135,17 @@ def _patch_reference(spec, args, kwargs):
     if len(spatial) == 3:
         # F.unfold/fold are 2D only. One unit filter per channel and kernel
         # offset extracts individual voxels. Its transpose adds overlaps.
+        kernel = tuple(map(int, np.broadcast_to(kernel, 3)))
         rows = channels * int(np.prod(kernel))
         filters = torch.eye(rows, dtype=x.dtype).reshape(rows, channels, *kernel)
         if fold:
-            grid = _window_grid(spatial, kernel, **options)
-            return F.conv_transpose3d(x.reshape(n, rows, *grid), filters, **options)
+            # With output_padding >= stride the output alone implies too
+            # many windows. Use the original grid supplied to the gather.
+            grid = shape[2:] if output else _window_grid(spatial, kernel, **options)
+            extra = _output_padding(grid, spatial, kernel, **options)
+            return F.conv_transpose3d(
+                x.reshape(n, rows, *grid), filters, output_padding=extra, **options
+            )
         patches = F.conv3d(x, filters, **options).flatten(2)
     else:
         if len(spatial) == 1:
@@ -295,6 +322,72 @@ def test_backward_finite_differences(ops_backend, spec, case):
 
 
 @pytest.mark.parametrize(
+    "shape",
+    [
+        (),
+        (2,),
+        pytest.param((2, 2, 2), marks=_marks("K-164")),
+        pytest.param((2, 1, 2, 2), marks=_marks("K-164")),
+    ],
+)
+def test_trace_rejects_non_matrix(ops_backend, shape):
+    from lunarlearn.core.tensor import ops
+
+    x = np.ones(shape)
+    with pytest.raises(RuntimeError):
+        torch.trace(to_torch(x))
+    with pytest.raises(ValueError):
+        ops.trace(_tensor(ops_backend, x))
+
+
+@pytest.mark.xfail(strict=True, reason="K-165")
+@pytest.mark.parametrize("name", ["im2col", "col2im", "col2im_transpose_gather"])
+@pytest.mark.parametrize("dim", [1, 2, 3])
+@pytest.mark.parametrize("argument", ["kernel", "stride"])
+def test_numpy_integer_window(ops_backend, name, dim, argument):
+    from lunarlearn.core.tensor import ops
+
+    # A kernel and stride of two tile each spatial axis with two windows.
+    image = (2, 1) + (4,) * dim
+    grid = (2, 1) + (2,) * dim
+    values = np.arange(np.prod(image), dtype=np.float64)
+    x = values.reshape(image if name == "im2col" else (2**dim, -1))
+
+    def params(kernel, stride):
+        if name == "im2col":
+            return kernel, stride
+        if name == "col2im":
+            return image, kernel, stride
+        return grid, kernel, stride, image
+
+    expected = _patch_reference(_SPECS[name], [to_torch(x), *params(2, 2)], {})
+    # Keep one argument a Python int so its validation cannot mask the other.
+    kernel = np.int64(2) if argument == "kernel" else 2
+    stride = np.int64(2) if argument == "stride" else 2
+    actual = getattr(ops, name)(_tensor(ops_backend, x), *params(kernel, stride))
+    _assert_output(ops_backend, actual, expected)
+
+
+@pytest.mark.xfail(strict=True, reason="K-166")
+@pytest.mark.parametrize("stride", [1, 2])
+@pytest.mark.parametrize("padding", [0, 1])
+def test_avg_pool2d_rejects_oversized_window(ops_backend, stride, padding):
+    from lunarlearn.core.tensor import ops
+
+    x = np.ones((2, 1, 2, 2))
+    padded_size = 2 + 2 * padding
+    kernel = padded_size + 1
+    with pytest.raises(RuntimeError):
+        F.avg_pool2d(to_torch(x), kernel, stride, padding)
+    # A failed reshape at stride two also raises ValueError. Check that the
+    # message identifies the incompatible window and padded image sizes.
+    with pytest.raises(ValueError) as error:
+        ops.avg_pool2d(_tensor(ops_backend, x), kernel, stride, padding)
+    assert str(kernel) in str(error.value)
+    assert str(padded_size) in str(error.value)
+
+
+@pytest.mark.parametrize(
     "case",
     [
         pytest.param(
@@ -361,6 +454,11 @@ def _convolution(case, transpose):
     torch_op = getattr(F, f"{prefix}{dim}d")
 
     def reference(x, w, b):
+        if transpose:
+            extra = _output_padding(
+                grid.shape[2:], image[2:], kernel, stride, dilation, padding
+            )
+            return torch_op(x, w, b, stride=stride, output_padding=extra, **options)
         return torch_op(x, w, b, stride=stride, **options)
 
     def apply(x, w, b):
@@ -427,7 +525,11 @@ def _pooling(case, maximum):
 def _compositions():
     for spec, case in _CASES:
         if spec.name == "im2col_transpose_flat":
-            names = ("conv", "conv_transpose")
+            names = (
+                ("conv_transpose",)
+                if case.name.startswith("output-padding")
+                else ("conv", "conv_transpose")
+            )
         elif spec.name == "im2col":
             names = ("avg_pool", "max_pool")
         else:

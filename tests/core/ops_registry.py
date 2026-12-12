@@ -221,11 +221,12 @@ _MATRIX = np.array([[1.2, -0.4, 0.6], [0.3, 1.5, -0.8]])
 _SQUARE = np.array([[2.0, 0.4], [0.3, 1.5]])
 _VECTOR = np.array([0.3, 0.8])
 _IMAGE = np.arange(12.0).reshape(1, 1, 3, 4) / 10
-_IMAGE_SHAPE = _IMAGE.shape
+_PATCH_IMAGES = np.concatenate([_IMAGE, _IMAGE + 1.2])
+_IMAGE_SHAPE = _PATCH_IMAGES.shape
 _KERNEL = (2, 2)
-_COLS = np.arange(24.0).reshape(4, 6) / 10
-_TRANSPOSE_OUTPUT = (1, 1, 4, 5)
-_TRANSPOSE_COLS = np.arange(48.0).reshape(4, 12) / 10
+_COLS = np.arange(48.0).reshape(4, 12) / 10
+_TRANSPOSE_OUTPUT = (2, 1, 4, 5)
+_TRANSPOSE_COLS = np.arange(96.0).reshape(4, 24) / 10
 
 
 _CUBE = np.array([_MATRIX, _MATRIX + 1.7])
@@ -693,29 +694,34 @@ def _patches(*, fold=False, transpose=False):
                 "default", _TRANSPOSE_COLS, _IMAGE_SHAPE, _KERNEL, 1, _TRANSPOSE_OUTPUT
             )
             if fold
-            else _case("default", _IMAGE, _KERNEL, 1, _TRANSPOSE_OUTPUT)
+            else _case("default", _PATCH_IMAGES, _KERNEL, 1, _TRANSPOSE_OUTPUT)
         ]
     else:
         cases = [
             _case("default", _COLS, _IMAGE_SHAPE, _KERNEL, 1)
             if fold
-            else _case("default", _IMAGE, _KERNEL, 1)
+            else _case("default", _PATCH_IMAGES, _KERNEL, 1)
         ]
 
-    # Spatial sizes on the image and patch grids satisfy
-    # image = (grid - 1) * stride + dilation * (kernel - 1) + 1 - 2 * padding.
-    for name, grid, kernel, stride, dilation, padding in (
-        ("1d", (3,), 2, 2, 2, 1),
-        ("tuple-1d", (2,), (3,), 1, 1, 1),
-        ("2d", (2, 2), (2, 2), (1, 2), (2, 1), (1, 0)),
-        ("rectangular", (2, 2), (1, 3), (2, 1), (1, 1), (0, 1)),
-        ("3d", (2, 1, 2), (2, 1, 2), (2, 1, 1), (1, 1, 2), (0, 0, 1)),
+    # Distinct samples expose the order of the batch and grid axes in columns.
+    batch = 2
+    for name, grid, kernel, stride, dilation, padding, output_padding in (
+        ("1d", (3,), 2, 2, 2, 1, 0),
+        ("tuple-1d", (2,), (3,), 1, 1, 1, 0),
+        ("2d", (2, 2), (2, 2), (1, 2), (2, 1), (1, 0), 0),
+        ("rectangular", (2, 2), (1, 3), (2, 1), (1, 1), (0, 1), 0),
+        ("3d", (2, 1, 2), (2, 1, 2), (2, 1, 1), (1, 1, 2), (0, 0, 1), 0),
+        ("output-padding-1d", (3,), 3, 2, 1, 1, 1),
+        ("output-padding-2d", (2, 2), (2, 3), (1, 2), 1, (0, 1), (0, 1)),
+        # On the last axis output_padding == stride < dilation. The extra
+        # output position must not add another input position in backward.
+        ("output-padding-3d", (2, 1, 2), (2, 1, 2), 1, (1, 1, 2), 0, (0, 0, 1)),
     ):
-        dim = len(grid)
+        if output_padding and not transpose:
+            continue
         size = (np.array(grid) - 1) * stride + (np.array(kernel) - 1) * dilation + 1
         if transpose:
-            size -= 2 * np.array(padding)
-        batch = 2 if dim == 2 else 1
+            size += output_padding - 2 * np.array(padding)
         image = (batch, 2, *map(int, size))
         patches = (batch, 2, *grid)
         kwargs = dict(dilation=dilation, groups=2)
@@ -731,9 +737,8 @@ def _patches(*, fold=False, transpose=False):
             cases.append(_case(name, rng.standard_normal(shape), *args, **kwargs))
     if not fold and not transpose:
         # im2col stays linear. Only max pooling on these windows has ties.
-        cases.append(
-            _case("ties", np.array([[[[2.0, 2.0, -1.0], [2.0, 0.0, 2.0]]]]), _KERNEL, 1)
-        )
+        ties = np.array([[[[2.0, 2.0, -1.0], [2.0, 0.0, 2.0]]]])
+        cases.append(_case("ties", np.concatenate([ties, ties + 1]), _KERNEL, 1))
     return tuple(cases)
 
 
@@ -763,7 +768,12 @@ _C = (
         "trace",
         "C",
         torch.trace,
-        lambda: (_case("default", _SQUARE), _case("singleton", np.array([[0.5]]))),
+        lambda: (
+            _case("default", _SQUARE),
+            _case("singleton", np.array([[0.5]])),
+            _case("wide", _MATRIX),
+            _case("tall", _MATRIX.T),
+        ),
         (0,),
     ),
     OpSpec(
@@ -801,6 +811,11 @@ _C = (
             _case("matrix", _SQUARE, _MATRIX),
             _case("column", _SQUARE, _VECTOR[:, None]),
             _case("singleton", np.array([[2.0]]), np.array([0.5])),
+            _case("batch-matrix", _SQUARES, np.stack([_MATRIX, -_MATRIX, _MATRIX + 1])),
+            _case("batch-vector", _SQUARES, _MATRIX.T),
+            _case("shared-matrix", _SQUARE, _CUBE),
+            _case("shared-rhs", _SQUARES, _MATRIX),
+            _case("shared-vector", _SQUARES, _VECTOR),
         ),
         (0, 1),
     ),
