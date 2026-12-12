@@ -220,8 +220,8 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 | F1.7 | T | Op-y **grupa D** — reszta: aktywacje i straty w `ops`, losowe, `elu`/`stop_gradient` (K-011, K-013) | testy + K | Codex · high | §6 |
 | F1.7N | N | Naprawa grupy D | zielone | Codex · high | §6 |
 | F1.7a | N | Wspólna mechanika autogradu w `ops.py` (Z-012): hooki aktywacji po zbudowaniu grafu (K-084) i tylko na wyniku końcowym op-ów złożonych (K-141), `_accumulate_grad`, graf tylko przy potrzebie gradientu (K-093) | testy F1.3–F1.7 zielone; w `ops.py` brak starego bloku hooków | Codex · high | §6 |
-| F1.7b | T | Uzupełnienie testów grupy D (Z-026): wartość i gradient `sigmoid` na krańcach zakresu (K-185), etykiety spoza zakresu klas w `nll_loss` i `cross_entropy` (K-192). Po F1.7a-C | testy + xfail K-185 i K-192 | Codex · high | §6 |
-| F1.7bN | N | Naprawa K-185 i K-192 | zielone na CPU i GPU | Codex · high | §6 |
+| F1.7b | T | Uzupełnienie testów grupy D (Z-026): wartość i gradient `sigmoid` na krańcach zakresu (K-185), etykiety spoza zakresu klas w `nll_loss` i `cross_entropy` (K-192). `Parameter` w `triplet`, `bbox_iou` i `iou_loss` (K-196) i usunięcie pustych `_HOOK_XFAIL` (Z-029). Po F1.7a-C | testy + xfail K-185, K-192 i K-196 | Codex · high | §6 |
+| F1.7bN | N | Naprawa K-185, K-192, K-196 i K-197 | zielone na CPU i GPU | Codex · high | §6 |
 | F1.7c | T | Ścieżki awaryjne operacji kolumnowych (Z-021): kolejność próbek przy dzieleniu na partie (K-159) i typ wyniku (K-160), 1D–3D | testy + xfail K-159 i K-160 | Codex · high | §6 |
 | F1.7cN | N | Naprawa K-159 i K-160 | zielone na CPU i GPU | Codex · high | §6 |
 | F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, K-055, K-066, K-067, K-194, D-014, D-028): nowy wzorzec dostępu do backendu, `Tensor.to()`, mechaniczna zamiana w ~235 plikach, naprawa i eksport `core/backend/context.py`, ścieżka awaryjna przy braku pamięci (Z-028), testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | P: Claude Code · xhigh<br>E: Codex · wg sesji planu *(rdzeń xhigh, paczki plików medium)* | §6 |
@@ -1449,8 +1449,9 @@ Jeśli nie ma uwag — napisz to wprost.
 
 ```text
 Zadanie F1.7b (typ T — tylko testy). Szablon: docs/PLAN.md §5.1.
-Zakres: tests/core/test_ops_d.py i w razie potrzeby tests/core/ops_registry.py, grupa D.
-Przeczytaj w docs/STATUS.md K-185, K-192, D-044 i „Przegląd F1.7N-C” (§1).
+Zakres: tests/core/test_ops_d.py i w razie potrzeby tests/core/ops_registry.py, grupa D. Pkt 4 także test_ops_b.py
+i test_ops_c.py.
+Przeczytaj w docs/STATUS.md K-185, K-192, K-196, D-044, D-045 oraz „Przegląd F1.7N-C” i „Przegląd F1.7a-C” (§1).
 Używaj istniejących fixtures i pomocników grupy D, żeby testy działały na CPU i GPU.
 
 1. K-185, `sigmoid`. Wyrocznia: wzór policzony w NumPy float64 i rzutowany na badany typ: wartość 1 / (1 + exp(-x)),
@@ -1466,18 +1467,25 @@ Używaj istniejących fixtures i pomocników grupy D, żeby testy działały na 
    niepoprawną wartość i dozwolony zakres. Sprawdź wejście (N, C) i przestrzenne (N, C, L) z jedną złą etykietą
    wśród poprawnych, a w `cross_entropy` także oś klas inną niż 1. Skrajne poprawne etykiety 0 i C-1 nadal działają.
    Biblioteka nie ma `ignore_index`; nie dodawaj go i nie testuj.
-Oczekiwane porażki: K-185 i K-192 → xfail(strict=True), tylko dla przypadków, które dziś nie przechodzą na danym
+3. K-196, `Parameter` jako wejście `triplet`, `bbox_iou` i `iou_loss`: kolejno na każdej pozycji tensorowej, pozostałe
+   wejścia to zwykłe tensory. Wartość i gradient parametru porównaj z PyTorchem, jak w istniejących testach tych op-ów.
+   Hook aktywacji `out * 0.7` na parametrze działa raz, na wyniku końcowym (D-045), a gradient go uwzględnia.
+4. Porządek po F1.7a (Z-029): usuń puste słowniki `_HOOK_XFAIL` i obsługujący je kod z test_ops_b.py, test_ops_c.py
+   i test_ops_d.py, także `_marks` w test_ops_c.py, jeśli nic innego go nie używa. Liczba i identyfikatory
+   istniejących testów nie mogą się zmienić (porównaj `pytest --collect-only -q` przed zmianą i po niej).
+Oczekiwane porażki: K-185, K-192 i K-196 → xfail(strict=True), tylko dla przypadków, które dziś nie przechodzą na danym
 urządzeniu. Nie zmieniaj istniejących tolerancji.
 ```
 
-#### F1.7bN — naprawa K-185 i K-192
+#### F1.7bN — naprawa K-185, K-192, K-196 i K-197
 
 **Agent · effort:** Codex · high
 
 ```text
 Zadanie F1.7bN (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
-Napraw: K-185 i K-192 oraz wszystkie xfaile dodane w F1.7b.
-Zakres zmian: lunarlearn/core/tensor/ops.py (`sigmoid`, `nll_loss`, docstring `cross_entropy`).
+Napraw: K-185, K-192, K-196 i K-197 oraz wszystkie xfaile dodane w F1.7b.
+Zakres zmian: lunarlearn/core/tensor/ops.py (`sigmoid`, `nll_loss`, docstring `cross_entropy`, `triplet`, `bbox_iou`,
+`iou_loss`, docstring `dropout`, `_svd_impl`).
 - K-185: licz z z = exp(-|x|), które nigdy się nie przepełnia. Dla x >= 0 wynik to 1 / (1 + z), dla x < 0
   z / (1 + z). Gradient to z / (1 + z)**2 po obu stronach. Obecne sig * (1 - sig) traci cyfry dla dużych x > 0,
   bo sig zaokrągla się do 1 (w float32 gradient jest zerem już od x = 17, a powinien wynosić 4,1e-8).
@@ -1485,6 +1493,13 @@ Zakres zmian: lunarlearn/core/tensor/ops.py (`sigmoid`, `nll_loss`, docstring `c
 - K-192: sprawdź zakres w `nll_loss`, po kontroli kształtu, więc obejmie też `cross_entropy`. Jedna redukcja
   (np. any) i jedno odczytanie wyniku z GPU na wywołanie. Pusta tablica etykiet nie może powodować nowego błędu.
   Kontrola działa zawsze, bez przełącznika: poprawność jest ważniejsza niż ok. 0,5 ms na wywołanie na GPU.
+- K-196: zamień wejścia przez `ensure_tensor` na początku `_triplet_impl`, `_bbox_iou_impl` i `_iou_loss_impl`, przed
+  `_suppress_activation_hooks()`. `_apply_activation_hooks` pomija obiekty, które nie są tensorami, więc musi dostać
+  zamienione wejścia. Inaczej hooki parametru przepadną bez błędu.
+- K-197: w docstringu `dropout` dopisz „Without activation hooks, the input tensor itself is returned.” dla ewaluacji
+  i keep_prob=1. Zachowanie bez zmian. Markera xfail nie ma, weryfikacja przez lekturę.
+- `_svd_impl`: usuń zbędne `and backend.is_grad_enabled()` (Z-029), bo sprawdza to konstruktor `Tensor`.
+  W `no_grad()` wyniki nadal mają `requires_grad=False`.
 - Zachowaj wzorzec grafu i hooków z F1.7a (STATUS.md §5, D-045).
 Uaktualnij docstringi (wyjątki, zakres etykiet). Nowy wyjątek wpisz do dziennika decyzji.
 Po naprawie uruchom testy autogradu (F1.3) i wszystkich grup op-ów, także `pytest -m gpu`.
@@ -1495,19 +1510,21 @@ Po naprawie uruchom testy autogradu (F1.3) i wszystkich grup op-ów, także `pyt
 **Agent · effort:** Claude Code · high
 
 ```text
-Przegląd krzyżowy zadań F1.7b (testy) i F1.7bN (naprawa K-185 i K-192) na gałęzi rework. Zmiany napisał inny agent.
+Przegląd krzyżowy zadań F1.7b (testy) i F1.7bN (naprawa K-185, K-192, K-196 i K-197) na gałęzi rework. Zmiany napisał inny agent.
 Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
-Przeczytaj docs/STATUS.md (K-185, K-192, D-044, D-045) i prompty F1.7b i F1.7bN w docs/PLAN.md (§6).
+Przeczytaj docs/STATUS.md (K-185, K-192, K-196, K-197, Z-029, D-044, D-045) i prompty F1.7b i F1.7bN w docs/PLAN.md (§6).
 Zakres: commity z `git log --oneline --grep="^F1.7b:"` i `git log --oneline --grep="^F1.7bN:"`.
 
 Sprawdź:
 1. Testy. Czy diff testów w F1.7bN to wyłącznie usunięte markery xfail? Czy małe gradienty są porównywane z atol=0?
    Na kopii poza repo przywróć po kolei stary wzór wartości, stary wzór gradientu oraz usuń dolną i górną granicę
-   kontroli etykiet: za każdym razem testy muszą padać.
+   kontroli etykiet: za każdym razem testy muszą padać. Czy usunięcie `_HOOK_XFAIL` w F1.7b nie zmieniło listy
+   istniejących testów?
 2. Naprawy. Porównaj `sigmoid` ze wzorem w float64 na gęstej siatce dla float32 i float64, w tym x = 0, ±inf i NaN,
    oraz typy całkowite i bool. Czy `nll_loss` przyjmuje wszystkie poprawne etykiety, także uint8 i puste?
    Czy hooki i graf działają jak po F1.7a?
-3. Zakres. Czy naprawiono tylko K-185 i K-192, a nowy wyjątek jest w dzienniku decyzji?
+   Czy `triplet`, `bbox_iou` i `iou_loss` przyjmują `Parameter` na każdej pozycji, z gradientem i jednym wywołaniem hooka?
+3. Zakres. Czy naprawiono tylko K-185, K-192, K-196, K-197 i warunek w `_svd_impl` (Z-029), a nowy wyjątek jest w dzienniku decyzji?
 
 Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem i proponowaną poprawką.
 Jeśli nie ma uwag — napisz to wprost.
@@ -1835,3 +1852,4 @@ nie ma — F1.11 nie został wykonany albo nie dokończył zadania.
 | 2026-12-12 | Nowe zadania F1.7b (T) i F1.7bN (N) po F1.7a-C, przed F1.8: krańce `sigmoid` i zakres etykiet w `nll_loss` (K-185, K-192), z promptami i przeglądem F1.7bN-C (Z-026). K-193 (hooki przy rzutowaniu przez AMP) dopisane do F1.10 i F1.10-C (Z-027). | Polecenie właściciela. Obie naprawy zmieniają `ops.py`, więc czekają na przegląd F1.7a i wyprzedzają mechaniczną zamianę w F1.8. K-193 leży w dyspozytorze AMP, którego testy powstają dopiero w F1.10. |
 | 2026-12-12 | Nowe zadania F1.7c (T) i F1.7cN (N) po F1.7bN, przed F1.8: ścieżki awaryjne operacji kolumnowych (K-159, K-160), z promptami i przeglądem F1.7cN-C (Z-021). | Polecenie właściciela. Przy braku pamięci GPU operacje konwolucji po cichu mieszają próbki. F1.8 przerabia ten sam plik, więc testy tej ścieżki powinny powstać wcześniej. |
 | 2026-12-12 | K-194 (ścieżka awaryjna przy braku pamięci) dopisane do F1.8, F1.8-P i F1.8-C (Z-028). | Polecenie właściciela. F1.8 i tak zmienia dostęp do backendu w `core/tensor/utils.py`, a testy tej ścieżki powstaną wcześniej w F1.7c. |
+| 2026-12-12 | K-196 (`Parameter` w `triplet`, `bbox_iou` i `iou_loss`), K-197 (docstring `dropout`) i porządek po F1.7a dopisane do F1.7b, F1.7bN i F1.7bN-C (Z-029). | Decyzja właściciela po przeglądzie F1.7a-C. Drobne poprawki w plikach, które te zadania i tak zmieniają. |
