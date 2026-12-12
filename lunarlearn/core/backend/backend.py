@@ -59,7 +59,103 @@ AUTOGRAD_ENABLED = CONFIG.get("autograd", True)
 # ===========================
 def gpu_available() -> bool:
     """Return True if CuPy is importable and at least one GPU is accessible."""
-    return _CUPY_AVAILABLE
+    if not _CUPY_AVAILABLE:
+        return False
+    try:
+        return _cp.cuda.runtime.getDeviceCount() > 0
+    except _cp.cuda.runtime.CUDARuntimeError:
+        return False
+
+
+def normalize_device(device: str) -> str:
+    """Return the canonical device name for a case-insensitive string.
+
+    Args:
+        device (str): 'cpu', 'gpu' or the 'cuda' alias.
+
+    Returns:
+        str: 'cpu' or 'gpu'.
+
+    Raises:
+        ValueError: If the device name is unsupported.
+    """
+    if isinstance(device, str):
+        name = device.lower()
+        if name == "cpu":
+            return "cpu"
+        if name in ("gpu", "cuda"):
+            return "gpu"
+    raise ValueError(f"device must be 'cpu', 'gpu' or 'cuda', got {device!r}")
+
+
+def is_array(value) -> bool:
+    """Return True if value is a NumPy or CuPy array of any shape."""
+    return isinstance(value, _np.ndarray) or (_CUPY_AVAILABLE and isinstance(value, _cp.ndarray))
+
+
+def device_of(array) -> str:
+    """Return 'gpu' for a CuPy array and 'cpu' for any other value."""
+    return "gpu" if _CUPY_AVAILABLE and isinstance(array, _cp.ndarray) else "cpu"
+
+
+def get_array_module(*arrays):
+    """Select the array module from the inputs, independent of the current device.
+
+    Args:
+        *arrays: NumPy or CuPy arrays of any shape. Non-array values are ignored.
+
+    Returns:
+        module: NumPy or CuPy, defaulting to the current backend for scalar inputs.
+
+    Raises:
+        RuntimeError: If arrays from both devices are present.
+    """
+    module = None
+    for array in arrays:
+        if isinstance(array, _np.ndarray):
+            current = _np
+        elif _CUPY_AVAILABLE and isinstance(array, _cp.ndarray):
+            current = _cp
+        else:
+            continue
+        if module is not None and current is not module:
+            raise RuntimeError(
+                "Expected all tensors on the same device, got cpu and gpu. "
+                "Move them with Tensor.to(device)."
+            )
+        module = current
+    return xp if module is None else module
+
+
+def _require_gpu():
+    if not _CUPY_AVAILABLE:
+        raise ImportError("CuPy is not installed. Run `pip install cupy` to use GPU.")
+    if not gpu_available():
+        raise RuntimeError("No CUDA device is available. Check the GPU and driver or use 'cpu'.")
+
+
+def to_device(array, device: str):
+    """Move an array without changing the current backend.
+
+    Args:
+        array (array-like): Input of any shape.
+        device (str): Destination 'cpu', 'gpu' or 'cuda'.
+
+    Returns:
+        ndarray: An array of the same shape and dtype. Arrays already on the
+        requested device are returned unchanged.
+
+    Raises:
+        ValueError: If the device name is unsupported.
+        ImportError: If the destination requires CuPy and it is missing.
+        RuntimeError: If the destination is GPU and CUDA sees no device.
+    """
+    if normalize_device(device) == "gpu":
+        _require_gpu()
+        return array if device_of(array) == "gpu" else _cp.asarray(array)
+    if device_of(array) == "gpu":
+        return _cp.asnumpy(array)
+    return array if isinstance(array, _np.ndarray) else _np.asarray(array)
 
 
 def is_gpu() -> bool:
@@ -139,13 +235,14 @@ def _set_globals_for_cupy():
 # Device auto-select from config
 def _auto_select_device():
     device = CONFIG.get("device", "cpu").lower()
-    if device == "gpu" and _CUPY_AVAILABLE:
-        use_gpu(warmup=False)
-        return
     if device == "gpu":
+        if gpu_available():
+            use_gpu(warmup=False)
+            return
+        reason = "no CUDA device is available" if _CUPY_AVAILABLE else "CuPy is not available"
         warnings.warn(
-            "The config sets device to 'gpu', but CuPy is not available. Using CPU instead. "
-            "Install CuPy or set device to 'cpu'.",
+            f"The config sets device to 'gpu', but {reason}. Using CPU instead. "
+            "Check the GPU setup or set device to 'cpu'.",
             stacklevel=2,
         )
     use_cpu()
@@ -174,9 +271,9 @@ def use_gpu(warmup: bool = True):
 
     Raises:
         ImportError: If CuPy is not installed.
+        RuntimeError: If CUDA cannot access a GPU.
     """
-    if not _CUPY_AVAILABLE:
-        raise ImportError("CuPy is not installed. Run `pip install cupy` to use GPU.")
+    _require_gpu()
     _set_globals_for_cupy()
     if warmup:
         warmup_cupy()
@@ -191,11 +288,11 @@ def use_cpu():
 # Runtime configuration
 # ===========================
 def set_seed(seed: int):
-    """Set RNG seed for both NumPy and CuPy (if present)."""
+    """Seed NumPy and, when running on GPU, CuPy."""
     global SEED
     SEED = int(seed)
     _np.random.seed(SEED)
-    if _CUPY_AVAILABLE:
+    if is_gpu():
         try:
             _cp.random.seed(SEED)
         except Exception:

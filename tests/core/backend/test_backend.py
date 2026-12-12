@@ -128,6 +128,63 @@ def test_use_cpu_preserves_numpy_rng(lunar, capsys):
     assert capsys.readouterr().out == ""
 
 
+@pytest.mark.parametrize(("name", "expected"), [("CPU", "cpu"), ("Gpu", "gpu"), ("cuda", "gpu")])
+def test_normalize_device(name, expected):
+    from lunarlearn.core.backend import backend
+
+    assert backend.normalize_device(name) == expected
+
+
+@pytest.mark.parametrize("device", ["tpu", "", None, 1])
+def test_invalid_device(device):
+    from lunarlearn.core.backend import backend
+
+    with pytest.raises(ValueError, match="cpu.*gpu.*cuda"):
+        backend.to_device(np.zeros(1), device)
+
+
+def test_host_arrays_and_scalars(lunar):
+    from lunarlearn.core.backend import backend
+
+    array = np.array(3)
+    assert backend.is_array(array)
+    assert backend.device_of(array) == "cpu"
+    assert backend.to_device(array, "CPU") is array
+    assert backend.get_array_module(array, 3) is np
+    assert backend.get_array_module() is np
+    for value in (1, np.float32(0.5), [1, 2]):
+        assert not backend.is_array(value)
+        assert backend.device_of(value) == "cpu"
+
+
+@pytest.mark.gpu
+def test_array_devices_are_independent_of_backend(lunar, gpu):
+    from lunarlearn.core.backend import backend
+
+    host = np.arange(6, dtype=np.int32).reshape(2, 3)
+    device = backend.to_device(host, "CUDA")
+    assert lunar.get_device() == "cpu"
+    assert isinstance(device, gpu.ndarray)
+    assert backend.is_array(device)
+    assert backend.device_of(device) == "gpu"
+    assert backend.to_device(device, "gpu") is device
+    assert backend.get_array_module(1, device, np.float64(3)) is gpu
+    message = "Expected all tensors on the same device, got cpu and gpu. Move them with Tensor.to(device)."
+    for arrays in ((host, device), (device, host)):
+        with pytest.raises(RuntimeError) as error:
+            backend.get_array_module(*arrays)
+        assert str(error.value) == message
+
+    lunar.use_gpu(warmup=False)
+    assert backend.get_array_module(np.float32(2), 3) is gpu
+    assert backend.get_array_module(host, np.array(1)) is np
+    restored = backend.to_device(device, "cpu")
+    assert lunar.get_device() == "gpu"
+    assert isinstance(restored, np.ndarray)
+    assert restored.dtype == device.dtype == host.dtype
+    np.testing.assert_array_equal(restored, host)
+
+
 @pytest.mark.gpu
 def test_use_gpu_preserves_numpy_and_cupy_rng(lunar, gpu, capsys):
     np.random.random(5)

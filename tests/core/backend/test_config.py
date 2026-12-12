@@ -327,6 +327,45 @@ def test_gpu_config_without_cupy_warns_and_uses_cpu(tmp_path, device, warning_co
     _assert_success(result)
 
 
+@pytest.mark.gpu
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+def test_cupy_without_a_visible_device(tmp_path, device):
+    (tmp_path / "lunar_config.yaml").write_text(f"device: {device}\n", encoding="utf-8")
+    result = _run(
+        f"""
+        import os
+        os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
+        import warnings
+        import cupy
+        import numpy as np
+        from unittest.mock import patch
+
+        with warnings.catch_warnings(record=True) as caught, patch.object(
+            cupy.cuda.runtime, "getDeviceCount", wraps=cupy.cuda.runtime.getDeviceCount
+        ) as count:
+            warnings.simplefilter("always")
+            from lunarlearn.core.backend import backend
+            if {device!r} == "cpu":
+                count.assert_not_called()
+        messages = [str(w.message) for w in caught if w.category is UserWarning]
+        assert len(messages) == int({device!r} == "gpu"), messages
+        assert all("CUDA device" in message and "CPU" in message for message in messages)
+        assert backend.gpu_available() is False
+        assert backend.get_device() == "cpu"
+        try:
+            backend.use_gpu(warmup=False)
+        except RuntimeError as exc:
+            assert "CUDA device" in str(exc)
+        else:
+            raise AssertionError("use_gpu accepted an unavailable GPU")
+        assert backend.get_device() == "cpu" and backend.xp is np
+        """,
+        tmp_path,
+        block_cupy=False,
+    )
+    _assert_success(result)
+
+
 def test_explicit_config_path_must_exist(tmp_path):
     from lunarlearn.core.backend.config import load_yaml_config
 
