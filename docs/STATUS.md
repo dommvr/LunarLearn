@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-12 — przyjęcie Z-021 (F1.7c, F1.7cN), Z-026 (F1.7b, F1.7bN), Z-027 (F1.10) i Z-028 (F1.8) po F1.7a.
+Ostatnia aktualizacja: 2026-12-12 — przyjęcie Z-021 (F1.7c, F1.7cN), Z-026 (F1.7b, F1.7bN), Z-027 (F1.10) i Z-028 (F1.8) po F1.7a. Przegląd F1.7a-C: nowe K-195–K-197, Z-029 i Z-030.
 
 ---
 
@@ -14,7 +14,7 @@ Ostatnia aktualizacja: 2026-12-12 — przyjęcie Z-021 (F1.7c, F1.7cN), Z-026 (F
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.7a-C — zalecany przegląd zmian autogradu. Potem F1.7b i F1.7bN (K-185 i K-192), F1.7c i F1.7cN (K-159 i K-160), a po nich F1.8, etap P (plan przełączania CPU/GPU w runtime). Warstwy z K-169 zostają na F3. |
+| Następne zadanie | F1.7b i F1.7bN (K-185 i K-192; przed startem rozważyć pilne Z-029), potem F1.7c i F1.7cN (K-159 i K-160), a po nich F1.8, etap P (plan przełączania CPU/GPU w runtime). Warstwy z K-169 zostają na F3. |
 | Testy | `pytest` — 3207 passed, 0 failed, 2 xfailed (K-004), 67 deselected. `pytest -m gpu` — 7 passed, 0 failed. Podprocesy GPU grup A–D — odpowiednio 519, 1053, 716 i 608 passed, bez xfaili. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
@@ -606,6 +606,22 @@ Remisy w max-poolingu sprawdza PyTorch (pierwsze maksimum), różnice skończone
 - Zamknięto K-084, K-093 i K-141. Osobna próba na GPU wykryła K-193 w dyspozytorze AMP. Zachowanie
   potwierdzono także na kodzie sprzed F1.7a. Propozycja uwzględnienia go w F1.10 jest w Z-027.
 
+### Przegląd F1.7a-C
+
+- Przegląd (Claude Code) nie znalazł poważnych błędów. Kod biblioteki i testy pozostały bez zmian.
+- Porównano `11c9722` z kodem po F1.7a na wszystkich przypadkach rejestru: `float16`, `float32`, `float64`
+  i `int64`, każdy z gradientem, w `no_grad()`, bez `requires_grad` i w `checkpoint`. 7904 uruchomienia dały
+  bitowo te same wartości, gradienty, dtype i `grad_fn` albo ten sam wyjątek. Z AMP wymuszonym na CPU też nie ma różnic.
+- Hook `out * 0.7` zgadza się z PyTorchem dla 19 op-ów z grup A–D. Hook `out * out` sprawdzono na każdym
+  operandzie tensorowym każdego op-a, także w `checkpoint`. W złożeniach działa raz, na wyniku końcowym.
+  Jedyna rozbieżność to `dropout` w `checkpoint` (K-106).
+- W `no_grad()` i bez `requires_grad` żaden op nie trzyma wejść, także przy wyłączonym GC. Wyjątkiem jest
+  `dropout` bez maski i bez hooków, który zwraca samo wejście.
+- Uzupełnienie opisów commitów. `5290f56` nie podaje przyczyny wycieku pamięci (teraz w K-093). `0439c0d` pomija
+  dodane docstringi siedmiu funkcji strat i `bbox_iou` oraz zmianę docstringu `dropout` (K-197).
+- Testy: CPU 3207 passed, 0 failed, 2 xfailed. `pytest -m gpu` 7 passed. `ruff check lunarlearn tests` nadal
+  zgłasza 154 problemy. Nowe otwarte: K-195 i K-196 (starsze niż F1.7a) oraz K-197. Propozycje: Z-029 i Z-030.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -640,8 +656,8 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Obszar | Ścieżka | Status | Cel | Teraz | Uwagi / problemy |
 |---|---|---|---|---|---|
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Start i podstawowe API sprawdzone na CPU/GPU. Otwarte K-004, K-027, K-062, K-063, K-066, K-067. `context.py` naprawić i eksportować (D-014). |
-| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L2 | Gradienty, hooki, kopie, maski i promocja typów zgodne z PyTorchem na CPU. Narzędzia konwolucji i interpolacji sprawdzone na CPU i GPU w grupie C. Otwarte K-004, K-015, K-094, K-099, K-106, K-159 i K-160. |
-| Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki. Poza rejestrem pozostają K-109, K-137, K-138, K-142, K-185 i K-192. |
+| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L2 | Gradienty, hooki, kopie, maski i promocja typów zgodne z PyTorchem na CPU. Narzędzia konwolucji i interpolacji sprawdzone na CPU i GPU w grupie C. Otwarte K-004, K-015, K-094, K-099, K-106, K-159, K-160 i K-195. |
+| Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki. Poza rejestrem pozostają K-109, K-137, K-138, K-142, K-185, K-192 i K-196. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L0 | K-020, K-193 |
 | Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |
 | Module, kontenery, Stateful | `nn/*.py`, `core/stateful.py` | Rdzeń | L4 | L0 | |
@@ -816,6 +832,9 @@ Ustalane w zadaniach F0–F1; agent dopisuje tu wzorce, które obowiązują w ca
     zapisuje same krawędzie, żeby `checkpoint` znalazł wejścia spoza rekalkulowanego fragmentu w `no_grad()`.
   - Po podpięciu grafu operacja zwraca `_apply_activation_hooks(out, a, b)` (K-079 i K-084).
     Hooki gradientu wywołuje `Tensor.backward`.
+    Stan po F1.7a: op-y proste nie wywołują hooków `target` w `nll_loss`, `condition` w `where`
+    ani `sorted_sequence` w `searchsorted`. `gather` i `scatter` wywołują hooki `index`, a złożenia
+    (np. `cross_entropy`) hooki `target`. Porównania, operacje logiczne i `*_like` nie wywołują hooków.
   - Operacja złożona oblicza kroki pośrednie w `with _suppress_activation_hooks():`. Kontekst zawiesza
     wyłącznie hooki aktywacji, także w zagnieżdżonych operacjach złożonych. Po wyjściu z bloku złożenie
     wywołuje `_apply_activation_hooks(out, ...)` dla swoich pierwotnych wejść. Autograd śledzi
@@ -941,7 +960,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-090 | naprawione (`319330e`) | `core/tensor/ops.py:373-426` (`_norm_impl`, `_l2_normalize_impl`) | `ops.norm` rzuca `TypeError`, bo podaje `Tensor` do `xp.sqrt`. Blokuje także `l2_normalize`. `norm` ignoruje `ord`, a backward nie odtwarza zredukowanych osi przy `keepdims=False` i dodaje `eps` ponownie w mianowniku. Dla wzoru `y = sqrt(sum(x²) + eps)` pochodna po `x` wynosi `x/y`. `l2_normalize` ma udokumentowaną postać `x / (||x||₂ + eps)`. → F1.5N. |
 | K-091 | naprawione (`172044c`) | `core/tensor/ops.py:149–169` | `full_like` nie przekazuje `a` do implementacji i rzuca `TypeError`. `_full_like_impl` pomija też argument `dtype`. `full_like` przekazuje tensor źródłowy, a `full_like` i `full` tworzą dane bezpośrednio w żądanym typie. |
 | K-092 | naprawione (`a7555ac`) | `core/tensor/tensor.py` (operatory) | `ndarray * Tensor` i `np.float64(2) * Tensor` zwracają tablicę NumPy typu object z osobnym tensorem na każdy element. NumPy sam rozkłada działanie, zanim zapyta `Tensor.__rmul__`. Zwykle wystarcza `__array_ufunc__ = None` w klasie. → F1.4N. |
-| K-093 | naprawione (`5290f56`, `a2be757`, `0439c0d`) | `core/tensor/ops.py` (`_record_backward`) | Operacje zapisywały `_prev` i `_backward` także bez potrzeby liczenia gradientu, więc zatrzymywały cały łańcuch obliczeń. F1.7a podpina graf tylko dla wyników wymagających gradientu. Skanowanie zależności checkpointu korzysta z samych krawędzi. `weakref` potwierdza zwolnienie wejścia po 1000 mnożeniach w `no_grad()` oraz bez `requires_grad`. |
+| K-093 | naprawione (`5290f56`, `a2be757`, `0439c0d`) | `core/tensor/ops.py` (`_record_backward`) | Operacje zapisywały `_prev` i `_backward` także bez potrzeby liczenia gradientu, więc zatrzymywały cały łańcuch obliczeń. Przy `y = y * 1.0` w pętli `_prev` i domknięcie `_backward` każdego wyniku wskazywały jego wejście, więc ostatni `y` trzymał w pamięci wszystkie poprzednie, choć w `no_grad()` nikt nie policzy gradientu. F1.7a podpina graf tylko dla wyników wymagających gradientu. Skanowanie zależności checkpointu korzysta z samych krawędzi. `weakref` potwierdza zwolnienie wejścia po 1000 mnożeniach w `no_grad()` oraz bez `requires_grad`. |
 | K-094 | otwarte | `core/tensor/tensor.py:390-406` (`to`) | `Tensor.to()`, `cpu()` i `cuda()` zwracają nowy liść i gubią graf. Po `(x * 2).to("cpu").sum().backward()` `x.grad` to `None`. → F1.8. |
 | K-095 | otwarte | `nn/optim/optimizers/base_optimizer.py:145,155`, `train/gradient_processor/gradient_processor.py:168,177` | `Parameter.grad` i `Parameter.data` nie mają settera. `optimizer.zero_grad()` i przycinanie gradientów rzucają `AttributeError`, a `param.data -= …` rzuca go już po zmianie wag. → F2.5. |
 | K-096 | otwarte | `nn/activations/activations.py:28-31` (`linear`) | `linear` ustawia `_prev`, ale nie `_backward`, więc gradient nie przechodzi dalej. → F2.2. |
@@ -985,12 +1004,12 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-134 | naprawione (`319330e`) | `core/tensor/ops.py:3121-3124` (`_scatter_impl`) | Gradient tensora bazowego kopiuje upstream również w nadpisanych pozycjach. Te pozycje nie zależą od danych bazowych i mają pochodną 0 (PyTorch i `check_grad`). |
 | K-135 | naprawione (`319330e`) | `core/tensor/ops.py:3127-3131` (`_scatter_impl`) | Dla źródła rozgłoszonego z `(1, 2)` na `(2, 2)` jego gradient ma kształt `(2, 2)`. Potrzebna jest suma po rozgłoszonej osi, zweryfikowana przez `torch.scatter` na jawnym widoku `expand_as`. |
 | K-136 | naprawione (`319330e`) | `core/tensor/ops.py:1766-1767` (`_pad_impl`) | Po zdjęciu blokad K-122 i K-123 samo wycięcie gradientu zgubi wkłady z brzegów `reflect` i `edge`. Odbicie `[2, 5, 7]` z obu stron daje `[5, 2, 5, 7, 5]`, więc upstream z jedynek daje wejściu `[1, 3, 1]`. Przypadki backward `reflect` i `edge` są już w rejestrze pod K-122. |
-| K-137 | otwarte | `core/tensor/ops.py:1395` (`_logsumexp_impl`) | Redukcja `[-inf, -inf]` lub `[inf, 0]` odejmuje maksimum nieskończone od takiej samej wartości i daje `nan`. PyTorch daje odpowiednio `-inf` i `inf`. F1.5N, próba na CPU. Po pustej osi, np. kształt `(0, 3)` i `axis=0`, operacja rzuca `ValueError`, a PyTorch daje `-inf` (F1.5N-C, CPU i GPU). |
-| K-138 | otwarte | `core/tensor/ops.py:2986` (`_scatter_impl`) | Przy powtórzonym indeksie gradient źródła trafia również do nadpisanych zapisów. Na CPU rozproszenie `[1, 2]` do `[9, 8]` pod indeksy `[0, 0]` daje `[2, 8]`, a backward sumy daje gradient źródła `[1, 1]` zamiast `[0, 1]`. Dla powtórzeń trzeba określić kolejność zapisu także na GPU. **PyTorch nie jest tu wyrocznią:** `torch.scatter` też daje `[1, 1]`, a jego dokumentacja zastrzega, że przy powtórzonych indeksach gradient jest niepoprawny. Test wymaga ręcznego przykładu albo różnic skończonych. |
+| K-137 | otwarte | `core/tensor/ops.py:1404` (`_logsumexp_impl`) | Redukcja `[-inf, -inf]` lub `[inf, 0]` odejmuje maksimum nieskończone od takiej samej wartości i daje `nan`. PyTorch daje odpowiednio `-inf` i `inf`. F1.5N, próba na CPU. Po pustej osi, np. kształt `(0, 3)` i `axis=0`, operacja rzuca `ValueError`, a PyTorch daje `-inf` (F1.5N-C, CPU i GPU). |
+| K-138 | otwarte | `core/tensor/ops.py:2897` (`_scatter_impl`) | Przy powtórzonym indeksie gradient źródła trafia również do nadpisanych zapisów. Na CPU rozproszenie `[1, 2]` do `[9, 8]` pod indeksy `[0, 0]` daje `[2, 8]`, a backward sumy daje gradient źródła `[1, 1]` zamiast `[0, 1]`. Dla powtórzeń trzeba określić kolejność zapisu także na GPU. **PyTorch nie jest tu wyrocznią:** `torch.scatter` też daje `[1, 1]`, a jego dokumentacja zastrzega, że przy powtórzonych indeksach gradient jest niepoprawny. Test wymaga ręcznego przykładu albo różnic skończonych. |
 | K-139 | naprawione (`f8d3632`) | `core/tensor/ops.py:2361,2933` (`_repeat_impl`, `_gather_impl`) | Backward `repeat(axis=None)` i `gather(dim=None)` sumował wkłady do `grad.reshape(-1)`. `zeros_like` zachowuje układ pamięci wejścia, a spłaszczenie tablicy w układzie Fortran (np. po `transpose`) zwraca kopię, więc gradient zostawał zerem bez błędu. `repeat(transpose(w), 2).sum()` dawało same zera zamiast dwójek. Gradient powstaje teraz w układzie C. |
 | K-140 | naprawione (`f8d3632`) | `core/tensor/ops.py:1088` (`_reduction_axis`) | K-114 naprawiono tylko w `sum`, `max` i `min`. Dla skalara z `axis=0` lub `-1` `mean`, `var` i `std` rzucały `AxisError`, `cumsum` zwracał kształt `(1,)`, a na GPU wyjątek rzucały też `norm`, `normalize`, `argmax` i `argmin`. Wszystkie redukcje zamieniają teraz taką oś na `None`. |
 | K-141 | naprawione (`5290f56`, `a2be757`, `0439c0d`) | `core/tensor/ops.py` (`_suppress_activation_hooks`) | Złożenia pozwalały hookowi zmieniać kroki pośrednie. Przykładowo `var` podawał do hooka średnią, różnicę i wynik, co zmieniało wzór oraz gradient. `cross_entropy` podawał macierz logarytmów prawdopodobieństw, a `dropout` wynik maskowania przed skalowaniem. F1.7a zawiesza hooki na czas obliczeń wewnątrz złożenia i wywołuje je raz na wyniku końcowym. |
-| K-142 | otwarte | `core/tensor/ops.py:1769` (`_concatenate_impl`) | `concatenate(axis=None)` liczy forward na spłaszczonych tensorach, ale backward rzuca `TypeError`, bo indeksuje kształt przez `None`. Docstring dopuszcza tylko liczbę. Naprawa: zgłosić `ValueError` w forwardzie albo obsłużyć spłaszczenie w backwardzie. |
+| K-142 | otwarte | `core/tensor/ops.py:1740` (`_concatenate_impl`) | `concatenate(axis=None)` liczy forward na spłaszczonych tensorach, ale backward rzuca `TypeError`, bo indeksuje kształt przez `None`. Docstring dopuszcza tylko liczbę. Naprawa: zgłosić `ValueError` w forwardzie albo obsłużyć spłaszczenie w backwardzie. |
 | K-143 | naprawione (`e17ea43`) | `core/tensor/ops.py:1464,1471` | Backward `matmul` używa wzoru macierzowego bez odtworzenia osi usuniętych przy mnożeniu wektorów. Dla dwóch wektorów przekazuje skalar do `matmul`, a dla wektora i macierzy brakuje iloczynu zewnętrznego. |
 | K-144 | naprawione (`e17ea43`) | `core/tensor/ops.py:1464,1471` | W `matmul` na wsadach `.T` odwraca wszystkie osie zamiast dwóch ostatnich. Ponadto gradienty wspólnych operandów wymagają sumowania po osiach broadcastingu. Dla `(2,2,3) @ (1,3,2)` backward zgłasza błąd wymiarów. |
 | K-145 | naprawione (`e17ea43`) | `core/tensor/ops.py:1526,1533` | `dot` mnoży gradient elementowo przez drugi operand jak dla pary wektorów. Iloczyn skalara i macierzy zwraca gradient skalara o kształcie macierzy, a dla macierzy i wyższych rang brakuje kontrakcji odpowiednich osi. |
@@ -1043,6 +1062,9 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-192 | otwarte | `core/tensor/ops.py:3224` (`_nll_loss_impl`) | Brak kontroli zakresu etykiet. Na GPU indeks 5 przy dwóch klasach zawija się bez błędu do klasy 1 (CPU rzuca `IndexError`), a −1 oznacza ostatnią klasę na obu urządzeniach. PyTorch odrzuca etykiety spoza [0, C), z wyjątkiem `ignore_index`. Kontrola na GPU wymaga synchronizacji przy każdym wywołaniu (ok. 0,5 ms na GTX 1060 dla 256 etykiet, całe `cross_entropy` ok. 1,3 ms). Docelowo `ValueError` na obu urządzeniach. Z-026 → F1.7b i F1.7bN. |
 | K-193 | otwarte | `amp/amp.py:83` (`_cast_arg_to`) | Gdy AMP zmienia typ wejścia, `astype` tworzy tensor bez hooków aktywacji wejścia. Na GPU `neg(Tensor([2.0], dtype="float32"))` z hookiem `out * 3` bez AMP daje −6 i jedno wywołanie hooka. Z AMP daje −2 w float16 i zero wywołań. Tak samo na kodzie sprzed F1.7a. Z-027 → F1.10. |
 | K-194 | otwarte | `core/tensor/utils.py:253` (`_safe_batch_size`) i `except Exception` w `im2col*d`, `col2im*d`, `col2im_transpose*d` | Ścieżka awaryjna często nie może pomóc. Na CPU `_safe_batch_size` zawsze zwraca całe `m`, więc po `MemoryError` to samo obliczenie rusza drugi raz i znów kończy się błędem. W `col2im_transpose*d` szacunek zakłada okno 1 i kanały wejścia zamiast `C_out * prod(kernel)` wierszy, więc zaniża potrzebną pamięć. `except Exception` uruchamia ją także po zwykłych błędach, np. złym kształcie kolumn. Wartości nie są błędne. Znalezione przy planowaniu F1.7c. Z-028 → F1.8. |
+| K-195 | otwarte | `core/tensor/utils.py:146` (`_checkpoint_forward`) | `checkpoint` nie zmniejsza szczytu pamięci w forwardzie segmentu. Krawędzie `_prev`, zapisywane do znalezienia wejść zewnętrznych, trzymają wszystkie wyniki pośrednie do końca skanowania. Dla 20 mnożeń tablicy 1 MB szczyt to 21 MB, tyle co bez `checkpoint`, a w `no_grad()` 3 MB. Po zakończeniu segmentu pamięć jest zwalniana, więc zysk jest dopiero między segmentami. Gradienty są poprawne. Tak samo przed F1.7a. Możliwa naprawa: zamiast krawędzi przekazywać między tensorami zbiór wejść zewnętrznych. Z-030. |
+| K-196 | otwarte | `core/tensor/ops.py:3557` (`_triplet_impl`), `:3590` (`_bbox_iou_impl`), `:3624` (`_iou_loss_impl`) | Funkcje nie przyjmują `Parameter` i rzucają `TypeError`, np. „'Parameter' object is not subscriptable”. `mean_squared_error` i `cross_entropy` go przyjmują. Tak samo przed F1.7a. Naprawa: `ensure_tensor` dla wejść na początku każdej funkcji, przed `_suppress_activation_hooks()`, żeby hooki parametru też działały. Z-029. |
+| K-197 | otwarte | `core/tensor/ops.py:3669` (`dropout`, docstring) | Po F1.7a docstring nie mówi, że bez maski i bez hooków funkcja zwraca ten sam obiekt, a z hookiem przekazuje mu kopię. Zmiana takiego wyniku w miejscu zmienia więc wejście. Naprawa: dopisać „Without activation hooks, the input tensor itself is returned.” Weryfikacja przez lekturę. Z-029. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1100,3 +1122,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-026 | 2026-12-12 | F1.7N, Codex | Zaplanować T→N dla K-185: wartość i gradient sigmoidu float32 w obszarze liczb subnormalnych. F1.7N-C: K-184 już naprawione, dołączyć K-192 (zakres etykiet w `nll_loss`). Nie blokuje F1.7a. | przyjęta → F1.7b i F1.7bN po F1.7a-C, przed F1.8 (tabela F1 i prompty w PLAN.md) |
 | Z-027 | 2026-12-12 | F1.7a, Codex | Dopisać K-193 do F1.10. Sprawdzić wywołanie hooka i gradient po rzutowaniu wejścia przez AMP w operacji prostej i złożonej. | przyjęta → F1.10 i F1.10-C (tabela F1 i prompty w PLAN.md) |
 | Z-028 | 2026-12-12 | planowanie F1.7c, Claude Code | Uprościć ścieżkę awaryjną z K-194: reagować tylko na brak pamięci (`MemoryError` i `OutOfMemoryError` z CuPy) i zmniejszać partię o połowę aż do jednej próbki zamiast szacować ją z wolnej pamięci. Zrobić po F1.7cN, np. w F1.8, które i tak zmienia dostęp do backendu w tym pliku. Nie blokuje innych zadań. | przyjęta → F1.8, pkt 11 promptu F1.8-P, i F1.8-C (PLAN.md) |
+| Z-029 | 2026-12-12 | F1.7a-C, Claude Code | Dołączyć do F1.7b i F1.7bN drobne poprawki w tych samych plikach. F1.7b: test `Parameter` w `triplet`, `bbox_iou` i `iou_loss` (K-196) oraz usunięcie pustych słowników `_HOOK_XFAIL` i obsługującego je kodu z `test_ops_b.py`, `test_ops_c.py` i `test_ops_d.py`. F1.7bN: K-196, K-197 i zbędne `and backend.is_grad_enabled()` w `_svd_impl` (`ops.py:2275`), bo sprawdza to konstruktor `Tensor`. | pilna |
+| Z-030 | 2026-12-12 | F1.7a-C, Claude Code | Zaplanować osobne T→N dla K-195. Test: `weakref` wyników pośrednich sprawdzany w trakcie forwardu `checkpoint`. Naprawa zmienia sposób szukania wejść zewnętrznych, więc trzeba powtórzyć próby domknięć, zagnieżdżeń i parametrów inicjalizowanych leniwie. Zrobić najpóźniej przed treningiem dużych modeli. Nie blokuje F1.7b ani F1.8. | otwarta |
