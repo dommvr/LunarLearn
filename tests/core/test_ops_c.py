@@ -1,5 +1,7 @@
 """Linear algebra, convolution windows, pooling and interpolation on CPU and GPU."""
 
+import re
+
 import numpy as np
 import pytest
 import torch
@@ -355,20 +357,23 @@ def test_numpy_integer_window(ops_backend, name, dim, argument):
 
 @pytest.mark.parametrize("stride", [1, 2])
 @pytest.mark.parametrize("padding", [0, 1])
-def test_avg_pool2d_rejects_oversized_window(ops_backend, stride, padding):
+@pytest.mark.parametrize("image", [(2, 2), (2, 4), (4, 2)])
+def test_avg_pool2d_rejects_oversized_window(ops_backend, image, stride, padding):
     from lunarlearn.core.tensor import ops
 
-    x = np.ones((2, 1, 2, 2))
-    padded_size = 2 + 2 * padding
-    kernel = padded_size + 1
+    # In the rectangular images the window exceeds just one spatial axis.
+    x = np.ones((2, 1, *image))
+    padded = [size + 2 * padding for size in image]
+    kernel = min(padded) + 1
     with pytest.raises(RuntimeError):
         F.avg_pool2d(to_torch(x), kernel, stride, padding)
     # A failed reshape at stride two also raises ValueError. Check that the
     # message identifies the incompatible window and padded image sizes.
     with pytest.raises(ValueError) as error:
         ops.avg_pool2d(_tensor(ops_backend, x), kernel, stride, padding)
-    assert str(kernel) in str(error.value)
-    assert str(padded_size) in str(error.value)
+    # Match whole numbers, since the digit in "avg_pool2d" is not a size.
+    sizes = {int(number) for number in re.findall(r"\b\d+\b", str(error.value))}
+    assert {kernel, *padded} <= sizes
 
 
 @pytest.mark.parametrize(

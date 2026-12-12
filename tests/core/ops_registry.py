@@ -816,6 +816,15 @@ _C = (
             _case("shared-matrix", _SQUARE, _CUBE),
             _case("shared-rhs", _SQUARES, _MATRIX),
             _case("shared-vector", _SQUARES, _VECTOR),
+            # (2, 2) fits both a batch of vectors and one shared matrix.
+            # Like PyTorch, the exact match to a.shape[:-1] selects vectors.
+            _case("ambiguous-vector", _SQUARES[:2], _SQUARE),
+            # Batches (3, 1) and (1, 2) expand both operands along unit axes.
+            _case(
+                "broadcast-both",
+                _SQUARES[:, None],
+                np.stack([_MATRIX, -_MATRIX])[None],
+            ),
         ),
         (0, 1),
     ),
@@ -844,6 +853,14 @@ _C = (
             _case("padding", _IMAGE, 3, 2, 1),
             _case("channels", np.stack([_IMAGE[0], _IMAGE[0] + 2], axis=1), 2, 2, 0),
             _case("unit", _IMAGE, 1, 1, 0),
+            # Two samples and channels expose the order of both axes in columns.
+            _case(
+                "batch",
+                np.concatenate([_PATCH_IMAGES, -_PATCH_IMAGES], axis=1),
+                2,
+                1,
+                0,
+            ),
         ),
         (0,),
     ),
