@@ -328,6 +328,150 @@ def test_trace_rejects_non_matrix(ops_backend, shape):
         ops.trace(_tensor(ops_backend, x))
 
 
+@pytest.mark.xfail(strict=True, reason="K-170")
+@pytest.mark.parametrize(
+    ("dtype", "value"), [(np.int32, 2**30), (np.uint8, 128), (np.bool_, True)]
+)
+def test_trace_integral(ops_backend, dtype, value):
+    from lunarlearn.core.tensor import ops
+
+    # Both integer sums exceed the input range. Off-diagonal ones must not count.
+    x = np.array([[value, 1, 0], [0, 0, 1], [1, 0, value]], dtype=dtype)
+    ref = to_torch(x)
+    expected = ref.diagonal().sum() if dtype == np.bool_ else torch.trace(ref)
+    actual = ops.trace(_tensor(ops_backend, x))
+    assert actual.dtype == np.int64
+    assert_close_torch(actual, expected, rtol=0, atol=0)
+
+
+@pytest.mark.xfail(strict=True, reason="K-171")
+@pytest.mark.parametrize(
+    ("a_dtype", "b_dtype"),
+    [
+        (np.int64, np.int64),
+        (np.int32, np.int64),
+        (np.uint8, np.uint8),
+        (np.bool_, np.bool_),
+        (np.bool_, np.int32),
+        (np.int32, np.bool_),
+    ],
+)
+def test_solve_rejects_integral_inputs(ops_backend, a_dtype, b_dtype):
+    from lunarlearn.core.tensor import ops
+
+    # The matrix stays nonsingular even when converted to bool.
+    a = np.array([[2, 1], [0, 3]], dtype=a_dtype)
+    b = np.array([1, 2], dtype=b_dtype)
+    left, right = to_torch(a), to_torch(b)
+    common = torch.result_type(left, right)
+    with pytest.raises(RuntimeError):
+        torch.linalg.solve(left.to(common), right.to(common))
+    with pytest.raises(TypeError) as error:
+        ops.solve(_tensor(ops_backend, a), _tensor(ops_backend, b))
+    assert a.dtype.name in str(error.value)
+    assert b.dtype.name in str(error.value)
+
+
+@pytest.mark.parametrize("float_arg", [0, 1], ids=["matrix", "rhs"])
+def test_solve_mixed_types(ops_backend, float_arg):
+    from lunarlearn.core.tensor import ops
+
+    values = [
+        np.array([[2, 1], [1, 3]], dtype=np.int64),
+        np.array([1, 2], dtype=np.int64),
+    ]
+    values[float_arg] = values[float_arg].astype(np.float32) + 0.25
+    args = [_tensor(ops_backend, v, grad=i == float_arg) for i, v in enumerate(values)]
+    refs = [to_torch(v, requires_grad=i == float_arg) for i, v in enumerate(values)]
+    # PyTorch requires matching solve inputs. Apply its promotion rule first.
+    common = torch.result_type(*refs)
+    expected = torch.linalg.solve(*(ref.to(common) for ref in refs))
+    actual = ops.solve(*args)
+    _assert_output(ops_backend, actual, expected)
+    _backward(ops_backend, actual, expected, [args[float_arg]], [refs[float_arg]])
+
+
+@pytest.mark.xfail(strict=True, reason="K-168")
+@pytest.mark.parametrize("name", ["im2col", "col2im"])
+@pytest.mark.parametrize(
+    ("spatial", "kernel", "dilation"),
+    [
+        pytest.param((6,), 3, 3, id="1d"),
+        pytest.param((6, 6), 7, 1, id="2d-both"),
+        pytest.param((6, 8), 3, 3, id="2d-height"),
+        pytest.param((8, 6), 3, 3, id="2d-width"),
+        pytest.param((6, 8, 9), 3, (3, 2, 1), id="3d-depth"),
+        pytest.param((8, 4, 9), 3, (3, 2, 1), id="3d-height"),
+        pytest.param((8, 9, 2), 3, (3, 2, 1), id="3d-width"),
+    ],
+)
+def test_rejects_oversized_patch(ops_backend, name, spatial, kernel, dilation):
+    from lunarlearn.core.tensor import ops
+
+    dim = len(spatial)
+    image = (1, 1, *spatial)
+    # Both transforms require a valid convolution grid. PyTorch fold is 2D only.
+    conv = getattr(F, f"conv{dim}d")
+    with pytest.raises(RuntimeError):
+        conv(torch.ones(image), torch.ones((1, 1) + (kernel,) * dim), dilation=dilation)
+    # Supply a nonempty column so col2im cannot silently return an all-zero image.
+    if name == "im2col":
+        args = (_tensor(ops_backend, np.ones(image)), kernel, 1)
+    else:
+        args = (_tensor(ops_backend, np.ones((kernel**dim, 1))), image, kernel, 1)
+    with pytest.raises(ValueError) as error:
+        getattr(ops, name)(*args, dilation=dilation)
+    effective = np.broadcast_to(dilation, dim) * (kernel - 1) + 1
+    sizes = {int(number) for number in re.findall(r"\b\d+\b", str(error.value))}
+    assert {*effective, *spatial} <= sizes
+
+
+@pytest.mark.parametrize("name", ["im2col", "col2im"])
+@pytest.mark.parametrize("dim", [1, 2, 3])
+@pytest.mark.parametrize("dilation", [1, 3])
+def test_patch_fits_exactly(ops_backend, name, dim, dilation):
+    from lunarlearn.core.tensor import ops
+
+    kernel = 3
+    image = (2, 1) + (dilation * (kernel - 1) + 1,) * dim
+    # One column per sample, including when dilation leaves gaps in the image.
+    shape = image if name == "im2col" else (kernel**dim, image[0])
+    x = np.arange(np.prod(shape), dtype=np.float64).reshape(shape)
+    params = (kernel, 1) if name == "im2col" else (image, kernel, 1)
+    expected = _patch_reference(
+        _SPECS[name], [to_torch(x), *params], {"dilation": dilation}
+    )
+    actual = getattr(ops, name)(_tensor(ops_backend, x), *params, dilation=dilation)
+    _assert_output(ops_backend, actual, expected)
+
+
+@pytest.mark.parametrize(
+    "name", ["im2col", "col2im", "im2col_transpose_flat", "col2im_transpose_gather"]
+)
+@pytest.mark.parametrize(
+    "groups",
+    [
+        pytest.param(np.int64(2), id="numpy", marks=_marks("K-169")),
+        pytest.param(0, id="zero"),
+        pytest.param(np.int64(0), id="numpy-zero"),
+    ],
+)
+def test_patch_groups(ops_backend, name, groups):
+    from lunarlearn.core.tensor import ops
+
+    spec = _SPECS[name]
+    case = next(case for case in spec.inputs() if case.name == "2d")
+    args, refs = _inputs(ops_backend, spec, case, np.float64)
+    kwargs = dict(case.kwargs, groups=groups)
+    op = getattr(ops, name)
+    if groups == 0:
+        with pytest.raises(ValueError, match="groups"):
+            op(*args, **kwargs)
+        return
+    expected = _reference(spec, case, refs)
+    _assert_output(ops_backend, op(*args, **kwargs), expected)
+
+
 @pytest.mark.parametrize("name", ["im2col", "col2im", "col2im_transpose_gather"])
 @pytest.mark.parametrize("dim", [1, 2, 3])
 @pytest.mark.parametrize("argument", ["kernel", "stride"])

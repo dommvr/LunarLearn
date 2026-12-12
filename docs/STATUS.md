@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-12 — przegląd F1.6aN-C, uzupełnienie testów grupy C, odpowiedź na Q-10 (D-041) i przyjęcie Z-025.
+Ostatnia aktualizacja: 2026-12-12 — F1.6b, testy walidacji okien i typów w grupie C (K-168–K-171).
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-12 — przegląd F1.6aN-C, uzupełnienie testów 
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.6b — testy walidacji i typów w grupie C, potem F1.6bN (K-168–K-172) i F1.7. K-084 i K-141 zostają na F1.7a, K-159 i K-160 na osobne zadanie (Z-021). |
-| Testy | `pytest` — 2528 passed, 0 failed, 24 xfailed, 66 deselected. `pytest -m gpu` — 6 passed, 0 failed. Podprocesy GPU grup A, B i C — odpowiednio 519 passed, 1044 passed / 9 xfailed oraz 654 passed / 13 xfailed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
+| Następne zadanie | F1.6bN — naprawa K-168–K-172 w operacjach grupy C (warstwy z K-169 → F3), potem F1.7. K-084 i K-141 zostają na F1.7a, K-159 i K-160 na osobne zadanie (Z-021). |
+| Testy | `pytest` — 2550 passed, 0 failed, 51 xfailed, 66 deselected. `pytest -m gpu` — 6 passed, 0 failed. Podprocesy GPU grup A, B i C — odpowiednio 519 passed, 1044 passed / 9 xfailed oraz 676 passed / 40 xfailed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
 ### Środowisko F0.1
@@ -480,6 +480,29 @@ Remisy w max-poolingu sprawdza PyTorch (pierwsze maksimum), różnice skończone
 - Kodu biblioteki nie zmieniano. Grupa C na CPU i GPU ma 654 passed, 0 failed i 13 xfailed. `ruff check tests`
   przechodzi, `ruff check lunarlearn tests` nadal zgłasza 156 problemów.
 - Nowe otwarte: K-168–K-172 (zachowania sprzed F1.6aN i nieaktualny docstring), Q-10 i Z-025.
+
+### Weryfikacja F1.6b
+
+| Nowe testy grupy C | Wynik na każdym urządzeniu (CPU i GPU) | Problem |
+|---|---|---|
+| Okno równe obrazowi lub za duże w `im2col` i `col2im` | 12 passed, 14 xfailed | K-168 |
+| `groups` w czterech operacjach kolumnowych | 8 passed, 4 xfailed | K-169 |
+| `trace` dla int32, uint8 i bool | 3 xfailed | K-170 |
+| `solve` dla par całkowitych, bool i mieszanych z float32 | 2 passed, 6 xfailed | K-171 |
+
+- Bez nowych markerów na CPU i GPU przeszły te same 22 przypadki i zawiodło tych samych 27.
+  Tylko te 27 ma nowe `xfail(strict=True)`. K-168–K-171 pozostają otwarte do F1.6bN.
+- Okna sprawdzono w 1D–3D, także dla każdej osi osobno i przy różnych dylatacjach na osiach.
+  Komunikat ma podawać całe liczby dla rozmiarów efektywnego okna i obrazu. Wszystkie cztery
+  operacje odrzucają zarówno `groups=0`, jak i `groups=np.int64(0)`.
+- Obie sumy całkowite w `trace` przekraczają zakres wejścia. Dla bool wyrocznią jest suma
+  przekątnej w PyTorchu. W `solve` obie kolejności int64 i float32 dają wynik float32
+  i gradient argumentu zmiennoprzecinkowego zgodne z PyTorchem po promocji (D-030, D-033).
+  Dla par bez typu zmiennoprzecinkowego test wymaga `TypeError` z typami obu wejść (D-041).
+- Cała grupa C na CPU i GPU ma 676 passed, 0 failed i 40 xfailed. `ruff check tests` przechodzi.
+  `ruff check lunarlearn tests` nadal zgłasza 156 problemów w bibliotece.
+- K-172 pozostaje do weryfikacji docstringa w F1.6bN. Bez zmian kodu biblioteki, poziomów
+  modułów i decyzji właściciela. Bez nowych K, Q ani Z.
 
 ### Kamienie milowe
 
