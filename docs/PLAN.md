@@ -224,6 +224,8 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 | F1.7bN | N | Naprawa K-185, K-192, K-196 i K-197 | zielone na CPU i GPU | Codex · high | §6 |
 | F1.7c | T | Ścieżki awaryjne operacji kolumnowych (Z-021): kolejność próbek przy dzieleniu na partie (K-159) i typ wyniku (K-160), 1D–3D | testy + xfail K-159 i K-160 | Codex · high | §6 |
 | F1.7cN | N | Naprawa K-159 i K-160 | zielone na CPU i GPU | Codex · high | §6 |
+| F1.7d | T | Pamięć w forwardzie `checkpoint` (Z-030): wyniki pośrednie nie mogą zostawać do końca segmentu (K-195), testy ochronne wykrywania wejść zewnętrznych | testy + xfail K-195 | Codex · high | §6 |
+| F1.7dN | N | Naprawa K-195 | zielone na CPU i GPU | Codex · high | §6 |
 | F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, K-055, K-066, K-067, K-194, D-014, D-028): nowy wzorzec dostępu do backendu, `Tensor.to()`, mechaniczna zamiana w ~235 plikach, naprawa i eksport `core/backend/context.py`, ścieżka awaryjna przy braku pamięci (Z-028), testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | P: Claude Code · xhigh<br>E: Codex · wg sesji planu *(rdzeń xhigh, paczki plików medium)* | §6 |
 | F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024; K-036 (docstring); K-053 (nazwa pliku testów) | testy zielone; brak martwych importów | Codex · medium | §6 |
 | F1.10 | T+N | `amp/`: dispatch dtype, master/compute w `Parameter`, hooki aktywacji przy rzutowaniu wejścia (K-193), loss scalery (static/dynamic: backoff, growth, inf/nan) | testy zielone | Codex · xhigh | §6 |
@@ -1603,6 +1605,83 @@ Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadn
 Jeśli nie ma uwag — napisz to wprost.
 ```
 
+#### F1.7d — pamięć w forwardzie checkpoint
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F1.7d (typ T — tylko testy). Szablon: docs/PLAN.md §5.1.
+Zakres: tests/core/tensor/test_utils.py (testy `checkpoint`).
+Przeczytaj w docs/STATUS.md K-195, K-100, K-106, D-045, §5 „Gradienty i graf w operacjach” i „Przegląd F1.7a-C” (§1).
+
+`checkpoint` ma oszczędzać pamięć: w forwardzie wyniki pośrednie są zbędne, bo backward liczy je ponownie.
+Dziś krawędzie `_prev` trzymają je wszystkie do końca segmentu (K-195).
+
+1. K-195: funkcja z pętlą co najmniej 8 kroków zapisuje `weakref` do wyniku każdego kroku i przed zwróceniem wyniku
+   liczy żywe. Wyrocznia: ta sama funkcja wywołana w `no_grad()` bez `checkpoint`; liczby mają być równe. Mierz tylko
+   w forwardzie, bo rekalkulacja w backwardzie słusznie trzyma graf. Nie zapisuj w teście silnych referencji.
+   Kroki: op prosty, złożony (np. `var`), `clone`, `astype`, `matmul` z `Parameter.to_compute()` z domknięcia
+   i zagnieżdżony `checkpoint`. W każdym przypadku porównaj też gradienty z PyTorchem.
+2. Testy ochronne, które przechodzą już dziś i mają przejść po naprawie (bez xfail):
+   - ścieżka przecięta przez `detach` albo rzutowanie na typ całkowity nie daje gradientu, a pozostałe wejścia tak;
+   - kilka wejść z domknięcia, część użyta wielokrotnie: wszystkie dostają gradient, a kolejność `_prev` wyniku
+     odpowiada kolejności pierwszego użycia (K-071).
+   Przypadków już pokrytych (argumenty nazwane, domknięcie, parametr leniwy, zagnieżdżenie) nie powtarzaj.
+Oczekiwane porażki: tylko K-195 → xfail(strict=True). Gradienty są dziś poprawne, więc porównanie z PyTorchem
+umieść w osobnym teście, żeby xfail go nie ukrył. Nie używaj `dropout` (K-106).
+```
+
+#### F1.7dN — naprawa K-195
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F1.7dN (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
+Napraw: K-195 oraz wszystkie xfaile dodane w F1.7d.
+Zakres zmian: lunarlearn/core/tensor/utils.py (`_checkpoint_forward`), tensor.py (`__init__`, `_copy`) i ops.py
+(`_record_backward`).
+
+Przyczyna: w forwardzie checkpointu (`no_grad()`) operacje zapisują `_prev`, żeby po zakończeniu fn znaleźć wejścia
+zewnętrzne. Te krawędzie trzymają wszystkie wyniki pośrednie.
+Kierunek naprawy (prototyp poza repo przeszedł cały szybki `pytest` i dał bitowo te same wyniki na całym rejestrze,
+a szczyt dla 20 mnożeń tablicy 1 MB spadł z 21 do 3 MB): zamiast krawędzi każdy wynik bez gradientu niesie krotkę
+wejść zewnętrznych, od których zależy.
+- Wejście spoza bieżącego zakresu checkpointu z `requires_grad` dodaje siebie, a wynik z tego zakresu swoją krotkę.
+  Suma bez powtórzeń, w kolejności operandów, daje tę samą kolejność co dzisiejsze przejście w głąb (K-071).
+- Jeden wspólny pomocnik dla `_record_backward` i `_copy`. `_prev` i `_backward` zapisuj tylko przy `requires_grad`.
+- Podczas rekalkulacji gradient jest włączony i graf istnieje, więc skanowanie `_prev` zostaje. Dla wyniku bez grafu
+  użyj jego krotki.
+- Zachowaj: odłączone wyniki bool i całkowite (K-104), parametry inicjalizowane leniwie (`Parameter.__init__` zeruje
+  `_checkpoint_scope` mastera), zagnieżdżenia, hooki na sumie gradientów (K-100) i wyjątki `checkpoint`.
+- Kod, który sam ustawia `_prev` poza tymi pomocnikami (`grep -rn "_prev = " lunarlearn`), np. aktywacja `linear`
+  (K-096 → F2.2), nie przekaże krotki. Nie naprawiaj go tu, ale sprawdź i opisz skutek w STATUS.md.
+W opisie commita wyjaśnij, dlaczego sama krawędź do wyniku wystarcza, żeby zatrzymać jego dane w pamięci.
+Uaktualnij STATUS.md §5 („Gradienty i graf w operacjach”) i docstring `checkpoint`, jeśli opisują stary sposób.
+Po naprawie uruchom testy autogradu (F1.3) i wszystkich grup op-ów, także `pytest -m gpu`.
+```
+
+##### F1.7dN-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F1.7d (testy) i F1.7dN (naprawa K-195) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md (K-195, K-071, K-100, K-104, K-106, D-045) i prompty F1.7d i F1.7dN w docs/PLAN.md (§6).
+Zakres: commity z `git log --oneline --grep="^F1.7d:"` i `git log --oneline --grep="^F1.7dN:"`.
+
+Sprawdź:
+1. Testy. Czy diff testów w F1.7dN to wyłącznie usunięte markery xfail? Na kopii poza repo przywróć zapis krawędzi
+   osobno w `_record_backward` i `_copy` oraz pomiń przekazywanie wejść: za każdym razem testy muszą padać.
+2. Naprawa. Porównaj szczyt pamięci (`tracemalloc`) z `no_grad()` i bez `checkpoint`. Porównaj gradienty i kolejność
+   wejść z wersją sprzed naprawy na losowych grafach z domknięciami, parametrami i zagnieżdżeniem, bez losowości (K-106).
+   Czy wyniki nie trzymają wejść po zakończeniu `checkpoint` w `no_grad()`?
+3. Zakres. Czy zmieniono tylko mechanikę `checkpoint`, a STATUS.md §5 opisuje nowy sposób?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem i proponowaną poprawką.
+Jeśli nie ma uwag — napisz to wprost.
+```
+
 #### F1.8 — przełączanie CPU/GPU w runtime [PLAN]
 
 Rekomendacja: zrób to zadanie na gałęzi pomocniczej `rework-F1.8` (§1) — plan i wszystkie sesje E tam,
@@ -1853,3 +1932,4 @@ nie ma — F1.11 nie został wykonany albo nie dokończył zadania.
 | 2026-12-12 | Nowe zadania F1.7c (T) i F1.7cN (N) po F1.7bN, przed F1.8: ścieżki awaryjne operacji kolumnowych (K-159, K-160), z promptami i przeglądem F1.7cN-C (Z-021). | Polecenie właściciela. Przy braku pamięci GPU operacje konwolucji po cichu mieszają próbki. F1.8 przerabia ten sam plik, więc testy tej ścieżki powinny powstać wcześniej. |
 | 2026-12-12 | K-194 (ścieżka awaryjna przy braku pamięci) dopisane do F1.8, F1.8-P i F1.8-C (Z-028). | Polecenie właściciela. F1.8 i tak zmienia dostęp do backendu w `core/tensor/utils.py`, a testy tej ścieżki powstaną wcześniej w F1.7c. |
 | 2026-12-12 | K-196 (`Parameter` w `triplet`, `bbox_iou` i `iou_loss`), K-197 (docstring `dropout`) i porządek po F1.7a dopisane do F1.7b, F1.7bN i F1.7bN-C (Z-029). | Decyzja właściciela po przeglądzie F1.7a-C. Drobne poprawki w plikach, które te zadania i tak zmieniają. |
+| 2026-12-12 | Nowe zadania F1.7d (T) i F1.7dN (N) po F1.7cN, przed F1.8: szczyt pamięci w forwardzie `checkpoint` (K-195), z promptami i przeglądem F1.7dN-C (Z-030). | Decyzja właściciela. `checkpoint` nie oszczędza dziś pamięci wewnątrz segmentu. Naprawa zmienia te same pliki rdzenia co F1.8, więc łatwiej zrobić ją przed mechaniczną zamianą. |
