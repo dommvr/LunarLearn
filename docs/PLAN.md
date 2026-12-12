@@ -222,6 +222,8 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 | F1.7a | N | Wspólna mechanika autogradu w `ops.py` (Z-012): hooki aktywacji po zbudowaniu grafu (K-084) i tylko na wyniku końcowym op-ów złożonych (K-141), `_accumulate_grad`, graf tylko przy potrzebie gradientu (K-093) | testy F1.3–F1.7 zielone; w `ops.py` brak starego bloku hooków | Codex · high | §6 |
 | F1.7b | T | Uzupełnienie testów grupy D (Z-026): wartość i gradient `sigmoid` na krańcach zakresu (K-185), etykiety spoza zakresu klas w `nll_loss` i `cross_entropy` (K-192). Po F1.7a-C | testy + xfail K-185 i K-192 | Codex · high | §6 |
 | F1.7bN | N | Naprawa K-185 i K-192 | zielone na CPU i GPU | Codex · high | §6 |
+| F1.7c | T | Ścieżki awaryjne operacji kolumnowych (Z-021): kolejność próbek przy dzieleniu na partie (K-159) i typ wyniku (K-160), 1D–3D | testy + xfail K-159 i K-160 | Codex · high | §6 |
+| F1.7cN | N | Naprawa K-159 i K-160 | zielone na CPU i GPU | Codex · high | §6 |
 | F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, K-055, K-066, K-067, D-014, D-028): nowy wzorzec dostępu do backendu, `Tensor.to()`, mechaniczna zamiana w ~235 plikach, naprawa i eksport `core/backend/context.py`, testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | P: Claude Code · xhigh<br>E: Codex · wg sesji planu *(rdzeń xhigh, paczki plików medium)* | §6 |
 | F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024; K-036 (docstring); K-053 (nazwa pliku testów) | testy zielone; brak martwych importów | Codex · medium | §6 |
 | F1.10 | T+N | `amp/`: dispatch dtype, master/compute w `Parameter`, hooki aktywacji przy rzutowaniu wejścia (K-193), loss scalery (static/dynamic: backoff, growth, inf/nan) | testy zielone | Codex · xhigh | §6 |
@@ -1511,6 +1513,79 @@ Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadn
 Jeśli nie ma uwag — napisz to wprost.
 ```
 
+#### F1.7c — ścieżki awaryjne operacji kolumnowych
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F1.7c (typ T — tylko testy). Szablon: docs/PLAN.md §5.1.
+Zakres: tests/core/test_ops_c.py i w razie potrzeby tests/core/ops_registry.py, grupa C.
+Przeczytaj w docs/STATUS.md K-159, K-160, K-194 i „Przegląd F1.6N-C” (§1).
+Używaj istniejących fixtures i pomocników grupy C, żeby testy działały na CPU i GPU. Wyrocznia: `_patch_reference`
+(PyTorch), a nie wynik ścieżki podstawowej.
+
+`im2col`, `col2im` i ich warianty transponowane po wyjątku ścieżki `_*_vectorized` liczą wynik partiami próbek
+w `_*_safe_batch`. W praktyce dzieje się to przy braku pamięci GPU, więc testy muszą wymusić tę ścieżkę.
+Przez monkeypatch w lunarlearn.core.tensor.utils:
+- `_safe_batch_size` zwraca ustalony rozmiar partii;
+- `_im2col{1,2,3}d_vectorized`, `_col2im{1,2,3}d_vectorized` i `_col2im_transpose{1,2,3}d_vectorized` rzucają
+  MemoryError, gdy dostaną więcej próbek, niż wynosi partia, a w pozostałych przypadkach wołają oryginał.
+Sprawdź w teście, że ścieżka awaryjna rzeczywiście się uruchomiła.
+
+1. K-159: forward i backward publicznych op-ów `im2col`, `col2im`, `im2col_transpose_flat` i `col2im_transpose_gather`
+   dla 1D–3D. Partia 1 z przypadkami rejestru (dwie próbki) oraz partia 2 z trzema próbkami, czyli z niepełną ostatnią
+   partią. Uwzględnij krok, dylatację, padding i groups=2. Wartości w próbkach muszą być różne.
+2. K-160: `_im2col{1,2,3}d_safe_batch` zachowuje typ wejścia. W konfiguracji testowej (float64) podaj float32 i jedną
+   próbkę, żeby oddzielić ten błąd od K-159. Sprawdź też, że wynik publicznego op-u ma typ wejścia.
+Oczekiwane porażki: K-159 i K-160 → xfail(strict=True), tylko dla przypadków, które dziś nie przechodzą na danym
+urządzeniu. Jedna próbka oraz partia obejmująca wszystkie próbki dają dziś poprawne wartości. Nie testuj doboru
+rozmiaru partii (K-194).
+```
+
+#### F1.7cN — naprawa K-159 i K-160
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F1.7cN (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
+Napraw: K-159 i K-160 oraz wszystkie xfaile dodane w F1.7c.
+Zakres zmian: lunarlearn/core/tensor/utils.py (funkcje `_*_safe_batch`).
+- K-159: kolumny mają kształt (wiersze, pozycje * m), a indeks próbki zmienia się najszybciej, czyli kolumna
+  nr pozycja * m + próbka. Partia próbek nie jest więc ciągłym blokiem kolumn. Zachowaj osobną oś próbki:
+  (wiersze, pozycje, m). `im2col` łączy partie wzdłuż tej osi i dopiero potem spłaszcza wynik, a `col2im`
+  i `col2im_transpose` wycinają [:, :, start:end] i spłaszczają wycinek. Obie operacje zapisz w małych wspólnych
+  pomocnikach używanych w 1D–3D zamiast powtarzać je w 9 funkcjach.
+- K-160: usuń rzutowanie na DTYPE, wynik ma typ wejścia. Przy domyślnym configu float32 rzutowanie obcina precyzję
+  wejść float64, choć publiczny op zwraca potem float64.
+- Zachowaj nazwy `_safe_batch_size` i `_*_vectorized`, bo testy je podmieniają. Nie dodawaj nowych wystąpień DTYPE
+  na poziomie modułu (K-004).
+- Dobór rozmiaru partii i `except Exception` (K-194) zostaw bez zmian.
+W opisie commita wyjaśnij układ kolumn na małym przykładzie.
+Po naprawie uruchom testy autogradu (F1.3) i wszystkich grup op-ów, także `pytest -m gpu`.
+```
+
+##### F1.7cN-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F1.7c (testy) i F1.7cN (naprawa K-159 i K-160) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md (K-159, K-160, K-194) i prompty F1.7c i F1.7cN w docs/PLAN.md (§6).
+Zakres: commity z `git log --oneline --grep="^F1.7c:"` i `git log --oneline --grep="^F1.7cN:"`.
+
+Sprawdź:
+1. Testy. Czy diff testów w F1.7cN to wyłącznie usunięte markery xfail? Czy ścieżka awaryjna rzeczywiście się uruchamia,
+   także w backwardzie i dla każdej grupy przy groups=2? Na kopii poza repo przywróć stary podział osobno w `im2col`,
+   `col2im` i `col2im_transpose`, dla każdego wymiaru: za każdym razem testy muszą padać.
+2. Naprawy. Porównaj ścieżkę awaryjną z PyTorchem poza rejestrem, dla partii od 1 do m i różnych m, na CPU i GPU,
+   w float32 i float64. Czy ścieżka podstawowa się nie zmieniła?
+3. Zakres. Czy naprawiono tylko K-159 i K-160, a K-194 zostało w STATUS.md?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem i proponowaną poprawką.
+Jeśli nie ma uwag — napisz to wprost.
+```
+
 #### F1.8 — przełączanie CPU/GPU w runtime [PLAN]
 
 Rekomendacja: zrób to zadanie na gałęzi pomocniczej `rework-F1.8` (§1) — plan i wszystkie sesje E tam,
@@ -1747,3 +1822,4 @@ nie ma — F1.11 nie został wykonany albo nie dokończył zadania.
 | 2026-12-12 | Nowe zadania F1.6a (T) i F1.6aN (N) przed F1.7: luki w testach grupy C oraz K-163–K-167, z promptami i przeglądem F1.6aN-C (Z-022, Z-023, Z-024). | Decyzja właściciela po przeglądzie F1.6N-C. Testy okien 1D i 3D nie wykrywały złej kolejności próbek. |
 | 2026-12-12 | Nowe zadania F1.6b (T) i F1.6bN (N) przed F1.7: walidacja okien, `groups` oraz typy w `trace` i `solve` (K-168–K-172), z promptami i przeglądem F1.6bN-C (Z-025). | Decyzja właściciela po przeglądzie F1.6aN-C. `solve` dla wejść całkowitych rzuca `TypeError` (Q-10 → D-041). |
 | 2026-12-12 | Nowe zadania F1.7b (T) i F1.7bN (N) po F1.7a-C, przed F1.8: krańce `sigmoid` i zakres etykiet w `nll_loss` (K-185, K-192), z promptami i przeglądem F1.7bN-C (Z-026). K-193 (hooki przy rzutowaniu przez AMP) dopisane do F1.10 i F1.10-C (Z-027). | Polecenie właściciela. Obie naprawy zmieniają `ops.py`, więc czekają na przegląd F1.7a i wyprzedzają mechaniczną zamianę w F1.8. K-193 leży w dyspozytorze AMP, którego testy powstają dopiero w F1.10. |
+| 2026-12-12 | Nowe zadania F1.7c (T) i F1.7cN (N) po F1.7bN, przed F1.8: ścieżki awaryjne operacji kolumnowych (K-159, K-160), z promptami i przeglądem F1.7cN-C (Z-021). | Polecenie właściciela. Przy braku pamięci GPU operacje konwolucji po cichu mieszają próbki. F1.8 przerabia ten sam plik, więc testy tej ścieżki powinny powstać wcześniej. |
