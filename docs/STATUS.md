@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-12 — przegląd F1.6aN-C i uzupełnienie testów grupy C.
+Ostatnia aktualizacja: 2026-12-12 — przegląd F1.6aN-C, uzupełnienie testów grupy C, odpowiedź na Q-10 (D-041) i przyjęcie Z-025.
 
 ---
 
@@ -14,7 +14,7 @@ Ostatnia aktualizacja: 2026-12-12 — przegląd F1.6aN-C i uzupełnienie testów
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.7 — testy grupy D. K-084 i K-141 zostają na F1.7a, K-159 i K-160 na osobne zadanie (Z-021). K-168–K-172 czekają na decyzję o Z-025. |
+| Następne zadanie | F1.6b — testy walidacji i typów w grupie C, potem F1.6bN (K-168–K-172) i F1.7. K-084 i K-141 zostają na F1.7a, K-159 i K-160 na osobne zadanie (Z-021). |
 | Testy | `pytest` — 2528 passed, 0 failed, 24 xfailed, 66 deselected. `pytest -m gpu` — 6 passed, 0 failed. Podprocesy GPU grup A, B i C — odpowiednio 519 passed, 1044 passed / 9 xfailed oraz 654 passed / 13 xfailed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
@@ -594,6 +594,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-038 | 2026-12-12 | **Weryfikacja `renorm` na progu przycinania (Q-9).** Właściciel zatwierdził przesunięcie wektora z progu wyłącznie w próbie różnic skończonych. Oryginalny punkt pozostaje w porównaniach z PyTorchem. |
 | D-039 | 2026-12-12 | **`upsample` wymaga dodatniego całkowitego `scale_factor`** (zmiana z F1.6N, `e17ea43`, dopisana w F1.6N-C, bez osobnej decyzji właściciela). Inne wartości dają `ValueError`. Wcześniej forward biliniowy na CPU przyjmował też 1.5 i 2.0, ale wartości były błędne (K-155), a backward nie działał (K-157). Adnotacja typu od początku podawała `int`. |
 | D-040 | 2026-12-12 | **Kształty w grupie C** (Z-022 i Z-024, F1.6aN, `f370f1e`). Jak w `torch.linalg.solve`, `b` o kształcie `(n,)` jest wspólnym wektorem, a dokładne dopasowanie do `a.shape[:-1]` oznacza wsad wektorów, także gdy `b` jest kwadratowe. Dla macierzy rozgłaszane są osie wsadu. `trace` przyjmuje wyłącznie macierze, również prostokątne. Inna ranga oraz zbyt duże okno `avg_pool2d` dają `ValueError`. Rozmiary okien i kroki normalizowane przez `_to_tuple` mogą być liczbami całkowitymi NumPy. Podpisy funkcji pozostały bez zmian. |
+| D-041 | 2026-12-12 | **`solve` odrzuca układy bez typu zmiennoprzecinkowego** (odpowiedź na Q-10, dotyczy K-171). Gdy wspólny typ `a` i `b` według D-030 jest całkowity lub bool, `solve` rzuca `TypeError` z typami obu wejść, podobnie jak PyTorch odrzuca takie wywołanie. Mieszane pary, np. int64 z float32, działają nadal zgodnie z D-033. Wdrożenie: F1.6bN. |
 
 ### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (do weryfikacji w F1.9)
 
@@ -618,9 +619,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 
 - **Q-8** (F1.4N, K-109) — Jaki zakres autogradu zespolonego ma wspierać rdzeń?
 
-- **Q-10** (F1.6aN-C, K-171) — Co ma robić `solve` dla wejść całkowitych? Propozycja: `TypeError` z typami wejść, bo PyTorch też odrzuca takie wywołanie. Drugi wariant to obliczenia i wynik w domyślnym typie zmiennoprzecinkowym.
-
-Rozstrzygnięte: Q-1 → D-007 · Q-2 → D-013 · Q-3 → D-014 · Q-4 → D-015 · Q-6 → D-028 · Q-7 → D-031 · Q-9 → D-038.
+Rozstrzygnięte: Q-1 → D-007 · Q-2 → D-013 · Q-3 → D-014 · Q-4 → D-015 · Q-6 → D-028 · Q-7 → D-031 · Q-9 → D-038 · Q-10 → D-041.
 
 ---
 
@@ -884,11 +883,11 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-165 | naprawione (`f370f1e`) | `core/tensor/utils.py:234` (`_to_tuple`) | Regresja z naprawy K-151. `im2col` i `col2im` w 1D odrzucają rozmiar okna będący liczbą całkowitą NumPy. `ops.im2col(x, np.int64(2), 1)` dla `x` o kształcie `(1,1,6)` dawało `(2,5)`, a teraz rzuca `ValueError`. Dla 2D, 3D i kroku było tak już wcześniej. F1.6a potwierdziło to też dla `col2im_transpose_gather` w 1D–3D. `_to_tuple` normalizuje teraz `int` i `np.integer` do liczb Pythona. |
 | K-166 | naprawione (`f370f1e`) | `core/tensor/ops.py:3650` (`_avg_pool2d_impl`) | Okno większe niż obraz z paddingiem nie daje czytelnego błędu. Dla obrazu 2×2, okna 3 i kroku 2 `int(x / s)` zaokrągla do zera i pojawia się `cannot reshape array of size 0`. Przy kroku 1 wynik jest pusty, `(1,1,0,0)`. PyTorch zgłasza błąd w obu przypadkach. Wcześniej zasłaniało to K-153. F1.6a sprawdza `ValueError` z rozmiarami okna i obrazu po paddingu, także dla okna 5 i paddingu 1. |
 | K-167 | naprawione (`f370f1e`) | `core/tensor/ops.py:2963` (`im2col_transpose_flat`) | Docstring opisuje tylko wejście 4D i nieistniejący argument `f`, a pomija `kernel_size`, `padding`, `dilation` i `groups`. Funkcja obsługuje 1D–3D. Weryfikacja przez porównanie z podpisem i docstringiem `col2im_transpose_gather`. |
-| K-168 | otwarte | `core/tensor/utils.py:1323` (`im2col`) | Okno z dylatacją większe niż obraz nie daje błędu. Dla obrazu 6×6 z dwoma kanałami, okna 7 i kroku 1 lub 2 wynik jest pusty, `(98,0)`. Dla okna 9 CPU zwraca `(162,0)`, a GPU rzuca `'repeats' should not be negative`. `F.unfold` zgłasza błąd. To odpowiednik K-166 dla samego `im2col`. Potrzebny `ValueError` z efektywnym rozmiarem okna i rozmiarem obrazu w 1D–3D. F1.6aN-C, Z-025. |
-| K-169 | otwarte | `core/tensor/utils.py:1323,1354,1387,1418`, `nn/layers/conv_nd.py:40`, `nn/layers/conv_transpose_nd.py:41` | Po K-165 liczby całkowite NumPy nadal nie działają w dwóch miejscach. `groups=np.int64(2)` daje `groups must be a positive integer`. `Conv1D`, `Conv2D` i `Conv2DTranspose` z `kernel_size=np.int64(3)` rzucają `ValueError`, bo warstwy mają własne kopie `_to_tuple`. Naprawa: `isinstance(x, (int, np.integer))` dla `groups`, a w warstwach wspólny `_to_tuple` z `core/tensor/utils.py`. F1.6aN-C, Z-025 (op-y), warstwy → F3. |
-| K-170 | otwarte | `core/tensor/ops.py:2241` (`_trace_impl`) | `trace` rzutuje wynik na typ wejścia. Dla macierzy 3×3 int32 wypełnionej `2**30` daje `-1073741824` zamiast `3221225472`. `torch.trace` i `ops.sum` zwracają dla int32 typ int64. F1.6aN-C, Z-025. |
-| K-171 | otwarte | `core/tensor/ops.py:3845` (`_solve_impl`) | `solve` dla wejść całkowitych rzutuje rozwiązanie na typ całkowity i po cichu ucina ułamki. Dla `[[2,1],[1,3]]` i `[1,2]` zwraca `[0,0]` zamiast `[0.2,0.6]`. `torch.linalg.solve` odrzuca takie wejście. Zachowanie do decyzji (Q-10). F1.6aN-C, Z-025. |
-| K-172 | otwarte | `core/tensor/ops.py:3805` (`_solve_impl`) | Docstring implementacji opisuje jeden układ `A x = b` i pomija wsady, rozgłaszanie oraz sumowanie gradientów współdzielonych operandów. Publiczny docstring `solve` jest poprawny. Przenieść wzór z opisu `f370f1e`. Bez testu, weryfikacja przez porównanie z kodem. F1.6aN-C, Z-025. |
+| K-168 | otwarte | `core/tensor/utils.py:1323` (`im2col`), `:1354` (`col2im`) | Okno z dylatacją większe niż obraz nie daje błędu. Dla obrazu 6×6 z dwoma kanałami, okna 7 i kroku 1 lub 2 wynik jest pusty, `(98,0)`. Dla okna 9 CPU zwraca `(162,0)`, a GPU rzuca `'repeats' should not be negative`. `F.unfold` zgłasza błąd. To odpowiednik K-166 dla samego `im2col`. `col2im` dla obrazu 6×6 i okna 7 zwraca zera, nawet gdy dostanie niepuste kolumny `(98,2)`, a `F.fold` zgłasza błąd. Potrzebny `ValueError` z efektywnym rozmiarem okna i rozmiarem obrazu w 1D–3D. F1.6aN-C, Z-025 → F1.6b i F1.6bN. |
+| K-169 | otwarte | `core/tensor/utils.py:1323,1354,1387,1418`, `nn/layers/conv_nd.py:40`, `nn/layers/conv_transpose_nd.py:41` | Po K-165 liczby całkowite NumPy nadal nie działają w dwóch miejscach. `groups=np.int64(2)` daje `groups must be a positive integer`. `Conv1D`, `Conv2D` i `Conv2DTranspose` z `kernel_size=np.int64(3)` rzucają `ValueError`, bo warstwy mają własne kopie `_to_tuple`. Naprawa: `isinstance(x, (int, np.integer))` dla `groups`, a w warstwach wspólny `_to_tuple` z `core/tensor/utils.py`. F1.6aN-C, Z-025. Op-y → F1.6b i F1.6bN, warstwy → F3. |
+| K-170 | otwarte | `core/tensor/ops.py:2241` (`_trace_impl`) | `trace` rzutuje wynik na typ wejścia. Dla macierzy 3×3 int32 wypełnionej `2**30` daje `-1073741824` zamiast `3221225472`. `torch.trace` i `ops.sum` zwracają dla int32 typ int64. Dla bool wynik to `True` zamiast liczby jedynek na przekątnej. F1.6aN-C, Z-025 → F1.6b i F1.6bN. |
+| K-171 | otwarte | `core/tensor/ops.py:3845` (`_solve_impl`) | `solve` dla wejść całkowitych rzutuje rozwiązanie na typ całkowity i po cichu ucina ułamki. Dla `[[2,1],[1,3]]` i `[1,2]` zwraca `[0,0]` zamiast `[0.2,0.6]`. `torch.linalg.solve` odrzuca takie wejście. Decyzja: `TypeError` (D-041). F1.6aN-C, Z-025 → F1.6b i F1.6bN. |
+| K-172 | otwarte | `core/tensor/ops.py:3805` (`_solve_impl`) | Docstring implementacji opisuje jeden układ `A x = b` i pomija wsady, rozgłaszanie oraz sumowanie gradientów współdzielonych operandów. Publiczny docstring `solve` jest poprawny. Przenieść wzór z opisu `f370f1e`. Bez testu, weryfikacja przez porównanie z kodem. F1.6aN-C, Z-025 → F1.6bN. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -942,4 +941,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-022 | 2026-12-12 | F1.6N, Codex | Zaplanować T→N dla K-163. Ustalić zakres `solve` dla wsadów i sprawdzić macierzowe oraz wektorowe prawe strony, w tym współdzielone między macierzami. F1.6N-C: dołączyć K-164, bo `trace` ma ten sam problem z zakresem wejść. | przyjęta → F1.6a i F1.6aN (tabela F1 i prompty w PLAN.md); zakres `solve` i `trace` jak w PyTorchu |
 | Z-023 | 2026-12-12 | F1.6N-C, Claude Code | W zadaniu T ustawić `batch = 2` dla wszystkich wymiarów w `_patches` (`tests/core/ops_registry.py:718`) i dodać po jednym przypadku transponowanej konwolucji z `output_padding` dla 1D–3D. Dziś zła kolejność próbek w kolumnach 1D i 3D przechodzi wszystkie testy. Zrobić przed Z-021 albo razem z nią, bo K-159 to ten sam rodzaj błędu. | przyjęta → F1.6a, pkt 1 i 2 promptu (PLAN.md); Z-021 pozostaje osobno |
 | Z-024 | 2026-12-12 | F1.6N-C, Claude Code | Zaplanować małe T→N dla K-165, K-166 i K-167 (argumenty i dokumentacja operacji okienkowych), np. razem z Z-021. | przyjęta → F1.6a i F1.6aN, bez Z-021 |
-| Z-025 | 2026-12-12 | F1.6aN-C, Claude Code | Zaplanować małe T→N dla K-168–K-172 w op-ach (walidacja okna w `im2col`, `groups` jako liczba NumPy, typy całkowite w `trace` i `solve`, docstring), np. razem z Z-021. K-171 wymaga odpowiedzi na Q-10. Część K-169 dotyczącą warstw zostawić na F3. Nie blokuje F1.7. | otwarta |
+| Z-025 | 2026-12-12 | F1.6aN-C, Claude Code | Zaplanować małe T→N dla K-168–K-172 w op-ach (walidacja okna w `im2col`, `groups` jako liczba NumPy, typy całkowite w `trace` i `solve`, docstring), np. razem z Z-021. K-171 wymaga odpowiedzi na Q-10. Część K-169 dotyczącą warstw zostawić na F3. Nie blokuje F1.7. | przyjęta → F1.6b i F1.6bN (tabela F1 i prompty w PLAN.md), bez Z-021; K-171 według D-041 |
