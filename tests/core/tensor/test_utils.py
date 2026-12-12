@@ -363,7 +363,6 @@ def _checkpoint_chain(step, value, live_counts=None):
     return value
 
 
-@pytest.mark.xfail(strict=True, reason="K-195", raises=AssertionError)
 def test_checkpoint_forward_releases_intermediates(lunar, checkpoint_steps):
     from lunarlearn.core.backend.backend import no_grad
     from lunarlearn.core.tensor import checkpoint

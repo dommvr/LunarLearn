@@ -7,6 +7,23 @@ xp = backend.xp
 DTYPE = backend.DTYPE
 _checkpoint_scope = ContextVar("checkpoint_scope", default=None)
 
+
+def _record_checkpoint_inputs(out, *parents):
+    """Keep the segment's external inputs in order of first use."""
+    scope = _checkpoint_scope.get()
+    if scope is None:
+        return
+
+    inputs = []
+    for parent in parents:
+        if getattr(parent, "_checkpoint_scope", None) is scope:
+            inputs.extend(parent._checkpoint_inputs)
+        elif parent.requires_grad:
+            inputs.append(parent)
+    # Keeping only these inputs lets intermediate tensors and their arrays be freed.
+    out._checkpoint_inputs = tuple(dict.fromkeys(inputs))
+
+
 class Tensor(Stateful):
     # ======================================================
     # Core initialization
@@ -51,6 +68,7 @@ class Tensor(Stateful):
         scope = _checkpoint_scope.get()
         if scope is not None:
             self._checkpoint_scope = scope
+            self._checkpoint_inputs = ()
 
     def state_dict(self):
         return {
@@ -326,9 +344,9 @@ class Tensor(Stateful):
             out.is_leaf = False
             out.grad_fn = name
             out._backward = lambda: self._accumulate_grad(out.grad)
-        if out.requires_grad or (differentiable and _checkpoint_scope.get() is not None):
-            # A checkpoint also needs this edge during its no-grad dependency scan.
             out._prev = (self,)
+        elif differentiable:
+            _record_checkpoint_inputs(out, self)
         return out
 
     def register_activation_hook(self, hook_fn):

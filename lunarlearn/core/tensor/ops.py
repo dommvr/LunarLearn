@@ -8,7 +8,7 @@ from string import ascii_letters
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
-from .tensor import Tensor, _checkpoint_scope
+from .tensor import Tensor, _record_checkpoint_inputs
 from .utils import ensure_tensor, normalize_index, unbroadcast, promote_dtype
 
 xp = backend.xp
@@ -54,12 +54,12 @@ def _parents(*tensors):
     return tuple(dict.fromkeys(tensors))
 
 def _record_backward(out, backward, *parents):
-    """Attach the backward rule and record ordered parent edges when needed."""
+    """Attach the backward rule or carry external checkpoint inputs forward."""
     if out.requires_grad:
         out._backward = backward
-    # Checkpoint's no-grad forward follows these edges to find external inputs.
-    if out.requires_grad or _checkpoint_scope.get() is not None:
         out._prev = _parents(*parents)
+    else:
+        _record_checkpoint_inputs(out, *parents)
 
 def _apply_activation_hooks(out, *inputs):
     """Pass an operation's output through the activation hooks of its inputs.

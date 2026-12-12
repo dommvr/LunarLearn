@@ -165,7 +165,12 @@ def _checkpoint_forward(fn, args, kwargs):
             continue
         seen.add(tensor)
         if getattr(tensor, "_checkpoint_scope", None) is scope:
-            stack.extend(reversed(tuple(tensor._prev)))
+            # Recomputation builds a graph. No-grad results carry only external inputs.
+            if tensor.requires_grad and tensor._prev:
+                dependencies = tuple(tensor._prev)
+            else:
+                dependencies = tensor._checkpoint_inputs
+            stack.extend(reversed(dependencies))
         elif tensor.requires_grad:
             inputs.append(tensor)
     return out, tuple(inputs)
@@ -174,7 +179,8 @@ def checkpoint(fn, *args, **kwargs):
     """
     Compute `fn(*args, **kwargs)` and recompute its intermediates during backward.
 
-    Forward runs under no_grad() and saves the external inputs of the result's graph.
+    Forward runs under no_grad(). Each operation carries its external differentiable
+    inputs forward so intermediate tensors can be freed as soon as they are unused.
     During backward, recomputation stops gradient propagation at those inputs. The outer
     pass combines their contributions before running hooks or visiting their parents.
 
