@@ -126,7 +126,7 @@ def ones_like(a: Tensor, dtype=DTYPE) -> Tensor:
     return dispatch_amp("ones_like", _ones_like_impl, a, dtype=dtype)
 
 def _full_impl(shape, value, dtype=DTYPE) -> Tensor:
-    data = xp.full(shape, value, dtype=DTYPE)
+    data = xp.full(shape, value, dtype=dtype)
     out = Tensor(data, requires_grad=False, dtype=dtype)
     out.is_leaf = True
     out.grad_fn = 'full'
@@ -146,16 +146,27 @@ def full(shape, value, dtype=DTYPE) -> Tensor:
     """
     return dispatch_amp("full", _full_impl, shape, value, dtype=dtype)
 
-def _full_like_impl(a: Tensor, value, dtype=DTYPE):
+def _full_like_impl(a: Tensor, value, dtype=DTYPE) -> Tensor:
     a = ensure_tensor(a)
-    data = xp.full_like(a.data, value, dtype=DTYPE)
-    out = Tensor(data, requires_grad=False, dtype=DTYPE)
+    data = xp.full_like(a.data, value, dtype=dtype)
+    out = Tensor(data, requires_grad=False, dtype=data.dtype)
     out.is_leaf = False
     out.grad_fn = "full_like"
     return out
 
-def full_like(a: Tensor, value, dtype=DTYPE):
-    return dispatch_amp("full_like", _full_like_impl, value, dtype=dtype)
+def full_like(a: Tensor, value, dtype=DTYPE) -> Tensor:
+    """
+    Create a tensor filled with a scalar and shaped like the input.
+
+    Args:
+        a (Tensor): Tensor supplying the shape.
+        value (scalar): Constant used to fill the output.
+        dtype (dtype, optional): Output dtype. Defaults to DTYPE.
+
+    Returns:
+        Tensor: Filled tensor with the shape of `a` and no gradient history.
+    """
+    return dispatch_amp("full_like", _full_like_impl, a, value, dtype=dtype)
 
 def _arange_impl(*args, dtype=DTYPE) -> Tensor:
     data = xp.arange(*args, dtype=dtype)
@@ -199,23 +210,45 @@ def eye(n, m=None, dtype=DTYPE):
     return dispatch_amp("eye", _eye_impl, n, m, dtype=dtype)
 
 def _random_normal_impl(shape: tuple, dtype=DTYPE) -> Tensor:
-    data = xp.random.randn(shape, dtype=DTYPE)
+    data = xp.random.standard_normal(size=shape)
     out = Tensor(data, requires_grad=False, dtype=dtype)
     out.is_leaf = True
     out.grad_fn = "random_normal"
     return out
 
 def random_normal(shape: tuple, dtype=DTYPE) -> Tensor:
+    """
+    Draw independent samples from the standard normal distribution N(0, 1).
+
+    Args:
+        shape (tuple): Output shape. Use () to draw a scalar.
+        dtype (dtype, optional): Output dtype. Defaults to DTYPE.
+
+    Returns:
+        Tensor: Samples with the requested shape and dtype.
+    """
     return dispatch_amp("random_normal", _random_normal_impl, shape, dtype=dtype)
 
 def _random_uniform_impl(shape: tuple, low: float = -1.0, high: float = 1.0, dtype=DTYPE) -> Tensor:
-    data = xp.random.uniform(low, high, size=shape, dtype=DTYPE)
+    data = xp.random.uniform(low, high, size=shape)
     out = Tensor(data, requires_grad=False, dtype=dtype)
     out.is_leaf = True
     out.grad_fn = "random_uniform"
     return out
 
 def random_uniform(shape: tuple, low: float = -1.0, high: float = 1.0, dtype=DTYPE) -> Tensor:
+    """
+    Draw independent samples from the uniform distribution on [low, high).
+
+    Args:
+        shape (tuple): Output shape. Use () to draw a scalar.
+        low (float, optional): Lower bound. Defaults to -1.0.
+        high (float, optional): Upper bound. Defaults to 1.0.
+        dtype (dtype, optional): Output dtype. Defaults to DTYPE.
+
+    Returns:
+        Tensor: Samples with the requested shape and dtype.
+    """
     return dispatch_amp("random_uniform", _random_uniform_impl, shape, low=low, high=high, dtype=dtype)
 
 # ============================================================================
@@ -3176,9 +3209,12 @@ def tanh(a: Tensor) -> Tensor:
     return dispatch_amp("tanh", _tanh_impl, a)
 
 def _relu_impl(a: Tensor) -> Tensor:
-    out = maximum(0, a)
-    out.grad_fn = "relu"
-    return out
+    return _unary_op(
+        a,
+        op=lambda data: xp.maximum(data, 0),
+        grad_fn=lambda grad_out, data: grad_out * (data > 0),
+        name="relu",
+    )
 
 def relu(a: Tensor) -> Tensor:
     """
@@ -3186,12 +3222,51 @@ def relu(a: Tensor) -> Tensor:
     Applies the element-wise function: ReLU(x) = max(0, x)
 
     Args:
-        x (Tensor): Input tensor.
+        a (Tensor): Input tensor.
 
     Returns:
-        Tensor: Output tensor with the same shape as `x`, where all negative values are replaced with 0.
+        Tensor: Output with the shape of `a`. The input gradient is zero at and below zero.
     """
     return dispatch_amp("relu", _relu_impl, a)
+
+def _elu_impl(a: Tensor, alpha: float = 1.0) -> Tensor:
+    # Limit the exponential to the nonpositive branch even when where evaluates both.
+    return _unary_op(
+        a,
+        op=lambda data: xp.where(data > 0, data, alpha * xp.expm1(xp.minimum(data, 0))),
+        grad_fn=lambda grad_out, data: grad_out * xp.where(
+            data > 0, 1, alpha * xp.exp(xp.minimum(data, 0))
+        ),
+        name="elu",
+        promote_integral=True,
+    )
+
+def elu(a: Tensor, alpha: float = 1.0) -> Tensor:
+    """
+    Apply the exponential linear unit elementwise.
+
+    ELU(x) = x for x > 0 and alpha * (exp(x) - 1) otherwise.
+
+    Args:
+        a (Tensor): Input tensor.
+        alpha (float, optional): Scale of the nonpositive branch. Defaults to 1.0.
+
+    Returns:
+        Tensor: Output with the shape of `a`. The derivative at zero is alpha.
+    """
+    return dispatch_amp("elu", _elu_impl, a, alpha=alpha)
+
+def stop_gradient(a: Tensor) -> Tensor:
+    """
+    Copy a tensor's values and detach them from autograd.
+
+    Args:
+        a (Tensor): Input tensor.
+
+    Returns:
+        Tensor: Detached copy with the shape and dtype of `a`.
+    """
+    return ensure_tensor(a).detach()
 
 def _sigmoid_impl(a: Tensor) -> Tensor:
     a = ensure_tensor(a)
@@ -3289,7 +3364,8 @@ def softmax(a: Tensor, axis=-1) -> Tensor:
 
 def _log_softmax_impl(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
     a = ensure_tensor(a)
-    shifted = a.data - xp.max(a.data, axis=axis, keepdims=True)
+    peak = xp.max(a.data, axis=axis, keepdims=True)
+    shifted = a.data - peak
     log_sum_exp = xp.log(xp.sum(xp.exp(shifted) + epsilon, axis=axis, keepdims=True))
     data = shifted - log_sum_exp
     requires_grad = a.requires_grad
@@ -3311,6 +3387,12 @@ def _log_softmax_impl(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
             return
         
         grad_input = out.grad - xp.exp(data) * xp.sum(out.grad, axis=axis, keepdims=True)
+        if epsilon:
+            # Each shifted logit is x_i - max(x). The shared peak receives the
+            # negative sum of their gradients, split across equal maxima.
+            ties = a.data == peak
+            peak_grad = xp.sum(grad_input, axis=axis, keepdims=True)
+            grad_input = grad_input - ties * (peak_grad / xp.sum(ties, axis=axis, keepdims=True))
         if a.grad is None:
             a.grad = grad_input
         else:
@@ -3323,22 +3405,23 @@ def _log_softmax_impl(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
 def log_softmax(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
     """
     Log-Softmax activation function.
-    Applies the log of softmax along a specified axis:
-
-        log_softmax(x_i) = log(softmax(x_i))
+    Computes (x_i - m) - log(sum_j(exp(x_j - m) + epsilon)), where m is the
+    maximum along the specified axis.
 
     Args:
-        x (Tensor): Input tensor (logits).
+        a (Tensor): Input tensor (logits).
         axis (int): Axis along which to apply log-softmax (default: -1).
+        epsilon (float, optional): Offset added to each shifted exponential.
+            Defaults to 1e-15. Use 0 for exact log-softmax.
 
     Returns:
-        Tensor: Log-probabilities of the same shape as `x`.
+        Tensor: Log scores with the same shape as `a`.
     """
     return dispatch_amp("log_softmax", _log_softmax_impl, a, axis=axis, epsilon=epsilon)
 
 def _log_sigmoid_impl(a: Tensor) -> Tensor:
     a = ensure_tensor(a)
-    data = xp.log1p(xp.exp(-a.data))
+    data = -xp.logaddexp(0, -a.data)
     requires_grad = a.requires_grad
     if not backend.is_grad_enabled():
         requires_grad = False
@@ -3357,7 +3440,8 @@ def _log_sigmoid_impl(a: Tensor) -> Tensor:
         if not a.requires_grad:
             return
         
-        grad_input = xp.exp(out.data) * out.grad
+        # d log(sigmoid(x))/dx = sigmoid(-x) = exp(-softplus(x)).
+        grad_input = xp.exp(-xp.logaddexp(0, a.data)) * out.grad
         if a.grad is None:
             a.grad = grad_input
         else:
@@ -3368,6 +3452,15 @@ def _log_sigmoid_impl(a: Tensor) -> Tensor:
     return out
 
 def log_sigmoid(a: Tensor) -> Tensor:
+    """
+    Compute log(sigmoid(x)) = -log(1 + exp(-x)) elementwise.
+
+    Args:
+        a (Tensor): Input logits.
+
+    Returns:
+        Tensor: Log-probabilities with the shape of `a`.
+    """
     return dispatch_amp("log_sigmoid", _log_sigmoid_impl, a)
 
 def _mean_absolute_error_impl(a: Tensor, target: Tensor) -> Tensor:
@@ -3395,7 +3488,9 @@ def mean_squared_error(a: Tensor, target: Tensor) -> Tensor:
 def _nll_loss_impl(log_probs: Tensor, target: Tensor) -> Tensor:
     log_probs = ensure_tensor(log_probs)
     target = ensure_tensor(target)
-    data = -log_probs.data[xp.arange(target.shape[0]), target.data]
+    # (N, ...) -> (N, 1, ...) so each batch/spatial position selects one class.
+    indices = xp.expand_dims(target.data, axis=1)
+    data = -xp.take_along_axis(log_probs.data, indices, axis=1)
     requires_grad = log_probs.requires_grad
     if not backend.is_grad_enabled():
         requires_grad = False
@@ -3415,11 +3510,12 @@ def _nll_loss_impl(log_probs: Tensor, target: Tensor) -> Tensor:
             return
         
         grad = xp.zeros_like(log_probs.data)
-        grad[xp.arange(target.shape[0]), target.data] = -1.0 / target.shape[0]
+        xp.put_along_axis(grad, indices, -out.grad, axis=1)
+        grad = grad / target.size
         if log_probs.grad is None:
-            log_probs.grad = grad * out.grad
+            log_probs.grad = grad
         else:
-            log_probs.grad += grad * out.grad
+            log_probs.grad += grad
 
     out._backward = _backward
     out._prev = {log_probs}
@@ -3428,13 +3524,12 @@ def _nll_loss_impl(log_probs: Tensor, target: Tensor) -> Tensor:
 def nll_loss(log_probs: Tensor, target: Tensor) -> Tensor:
     """
     Negative Log-Likelihood (NLL) loss.
-    Computes the loss between log-probabilities and target class indices:
-
-        loss = -log_probs[range(N), target]
+    Average the negated log-probability of the target class at each batch and
+    spatial position.
 
     Args:
         log_probs (Tensor): Log-probabilities from a log-softmax layer of shape (N, C, ...).
-        target (Tensor): Ground-truth class indices of shape (N, ...).
+        target (Tensor): Integer class indices of shape (N, ...).
 
     Returns:
         Tensor: Scalar tensor representing the mean negative log-likelihood loss.
@@ -3442,20 +3537,28 @@ def nll_loss(log_probs: Tensor, target: Tensor) -> Tensor:
     return dispatch_amp("nll_loss", _nll_loss_impl, log_probs, target)
  
 def _cross_entropy_impl(a: Tensor, target: Tensor, axis: int = -1, epsilon: float = 1e-15) -> Tensor:
-    out = nll_loss(log_softmax(a, axis=axis, epsilon=epsilon), target)
+    log_probs = log_softmax(a, axis=axis, epsilon=epsilon)
+    if axis % log_probs.ndim != 1:
+        # NLL expects the class axis at position 1. Keep all other axes in order.
+        axes = list(range(log_probs.ndim))
+        axes.insert(1, axes.pop(axis))
+        log_probs = transpose(log_probs, axes=tuple(axes))
+    out = nll_loss(log_probs, target)
     out.grad_fn = "cross_entropy"
     return out
 
 def cross_entropy(a: Tensor, target: Tensor, axis: int = -1, epsilon: float = 1e-15) -> Tensor:
     """
     Cross-Entropy loss.
-    Combines `log_softmax` and `nll_loss` in one step:
-
-        loss = -log( exp(logits[target]) / sum_j exp(logits[j]) )
+    Average the negated target-class scores computed by `log_softmax`.
+    When epsilon is zero, each score contributes
+    -log(exp(logits[target]) / sum_j exp(logits[j])) to the mean.
 
     Args:
-        logits (Tensor): Raw, unnormalized model predictions of shape (N, C, ...).
-        target (Tensor): Ground-truth class indices of shape (N, ...).
+        a (Tensor): Raw logits of shape (N, C, ...) after moving `axis` to position 1.
+        target (Tensor): Integer class indices with the class axis omitted.
+        axis (int, optional): Class axis. Defaults to -1.
+        epsilon (float, optional): Offset passed to `log_softmax`. Defaults to 1e-15.
 
     Returns:
         Tensor: Scalar tensor representing the mean cross-entropy loss.
@@ -3470,30 +3573,53 @@ def _binary_cross_entropy_impl(a: Tensor, target: Tensor, epsilon: float = 1e-15
         target = target.reshape(-1, 1) if a.ndim > 1 else target
 
     preds_clipped = clip(a, epsilon, 1 - epsilon)
-    loss = -(a * log(preds_clipped) + (1 - target) * log(1 - preds_clipped))
-    
-    # Standard reduction: mean over all elements
-    out = mean(loss)  # or ops.sum(loss) / loss.size
+    loss = -(target * log(preds_clipped) + (1 - target) * log(1 - preds_clipped))
+    out = mean(loss)
     out.grad_fn = "binary_cross_entropy"
     return out
 
 def binary_cross_entropy(a: Tensor, target: Tensor, epsilon: float = 1e-15) -> Tensor:
+    """
+    Average -target * log(p) - (1 - target) * log(1 - p) over all elements.
+
+    Args:
+        a (Tensor): Predicted probabilities, clipped to [epsilon, 1 - epsilon].
+        target (Tensor): Labels in [0, 1] broadcastable to the predictions.
+            A 1D target becomes a column when the predictions have multiple axes.
+        epsilon (float, optional): Probability floor. Defaults to 1e-15.
+
+    Returns:
+        Tensor: Scalar mean binary cross-entropy.
+    """
     return dispatch_amp("binary_cross_entropy", _binary_cross_entropy_impl, a, target, epsilon=epsilon)
 
-def _binary_cross_entropy_with_logits_impl(a: Tensor, target: Tensor) -> Tensor:
+def _binary_cross_entropy_logits_elements(a: Tensor, target: Tensor) -> Tensor:
+    """Compute each BCE term from logits using stable log-probabilities."""
     a = ensure_tensor(a)
     target = ensure_tensor(target)
-    out = mean(-target * log_sigmoid(a) -
-              (1 - target) * log_sigmoid(-a))
+    return -target * log_sigmoid(a) - (1 - target) * log_sigmoid(-a)
+
+def _binary_cross_entropy_with_logits_impl(a: Tensor, target: Tensor) -> Tensor:
+    out = mean(_binary_cross_entropy_logits_elements(a, target))
     out.grad_fn = "binary_cross_entropy_with_logits"
     return out
 
 def binary_cross_entropy_with_logits(a: Tensor, target: Tensor) -> Tensor:
+    """
+    Average -target * log(sigmoid(a)) - (1 - target) * log(sigmoid(-a)).
+
+    Args:
+        a (Tensor): Raw logits.
+        target (Tensor): Labels in [0, 1], broadcastable with the logits.
+
+    Returns:
+        Tensor: Scalar mean binary cross-entropy.
+    """
     return dispatch_amp("binary_cross_entropy_with_logits", _binary_cross_entropy_with_logits_impl, a, target)
 
 def _dice_impl(a: Tensor, target: Tensor, smooth: float = 1.0) -> Tensor:
     a = ensure_tensor(a)
-    b = ensure_tensor(b)
+    target = ensure_tensor(target)
     probs = a.reshape(-1)
     targets = target.reshape(-1)
     inter = (probs * targets).sum()
@@ -3504,12 +3630,23 @@ def _dice_impl(a: Tensor, target: Tensor, smooth: float = 1.0) -> Tensor:
     return out
 
 def dice(a: Tensor, target: Tensor, smooth: float = 1.0) -> Tensor:
+    """
+    Compute Dice loss: 1 - (2 * sum(a * target) + smooth) / (sum(a) + sum(target) + smooth).
+
+    Args:
+        a (Tensor): Predicted probabilities.
+        target (Tensor): Target mask with the same number of elements as `a`.
+        smooth (float, optional): Smoothing term. Defaults to 1.0.
+
+    Returns:
+        Tensor: Scalar Dice loss over the flattened inputs.
+    """
     return dispatch_amp("dice", _dice_impl, a, target, smooth=smooth)
 
 def _binary_cross_entropy_dice_impl(a: Tensor, target: Tensor) -> Tensor:
     a = ensure_tensor(a)
     target = ensure_tensor(target)
-    bce_loss = binary_cross_entropy(a, target)
+    bce_loss = binary_cross_entropy_with_logits(a, target)
     probs = sigmoid(a)
     dice_loss = dice(probs, target)
     out = bce_loss + dice_loss
@@ -3517,35 +3654,86 @@ def _binary_cross_entropy_dice_impl(a: Tensor, target: Tensor) -> Tensor:
     return out
 
 def binary_cross_entropy_dice(a: Tensor, target: Tensor) -> Tensor:
+    """
+    Add mean binary cross-entropy on logits to Dice loss on sigmoid probabilities.
+
+    Args:
+        a (Tensor): Raw logits.
+        target (Tensor): Target mask with the same shape as `a`.
+
+    Returns:
+        Tensor: Scalar sum of the BCE and Dice losses.
+    """
     return dispatch_amp("binary_cross_entropy_dice", _binary_cross_entropy_dice_impl, a, target)
+
+def _cosine_unit_vector(a: Tensor, epsilon: float) -> Tensor:
+    length = norm(a, axis=1, keepdims=True, eps=0)
+    return a / where(length >= epsilon, length, epsilon)
 
 def _cosine_similarity_impl(a: Tensor, target: Tensor, epsilon: float = 1e-15) -> Tensor:
     a = ensure_tensor(a)
     target = ensure_tensor(target)
 
-    pred_norm = normalize(a, axis=1)
-    targ_norm = normalize(target, axis=1)
+    pred_norm = _cosine_unit_vector(a, epsilon)
+    targ_norm = _cosine_unit_vector(target, epsilon)
 
     cosine_sim = sum(pred_norm * targ_norm, axis=1)
-    cosine_sim = clip(cosine_sim, -1.0, 1.0)
     out = mean(1.0 - cosine_sim)
     out.grad_fn = "cosine_similarity"
     return out
 
 def cosine_similarity(a: Tensor, target: Tensor, epsilon: float = 1e-15) -> Tensor:
+    """
+    Average 1 - dot(a, target) / (max(norm(a), epsilon) * max(norm(target), epsilon)).
+
+    Args:
+        a (Tensor): First input, with vector coordinates on axis 1.
+        target (Tensor): Second input, broadcastable with `a`, with coordinates on axis 1.
+        epsilon (float, optional): Positive lower bound for each L2 norm. Defaults to 1e-15.
+
+    Returns:
+        Tensor: Scalar mean cosine distance.
+    """
     return dispatch_amp("cosine_similarity", _cosine_similarity_impl, a, target, epsilon=epsilon)
 
 def _focal_impl(a: Tensor, target: Tensor, alpha: float = 1.0, gamma: float = 2.0) -> Tensor:
-    a = ensure_tensor(a)
-    target = ensure_tensor(target)
-    bce = binary_cross_entropy_with_logits(a, target)
-    pt = exp(-bce)
-    focal = alpha * (1 - pt) ** gamma * bce
-    out = mean(focal)
+    bce = _binary_cross_entropy_logits_elements(a, target)
+
+    def modulate(data):
+        # 1 - exp(-bce) loses precision for confident, correct predictions.
+        return data * (-xp.expm1(-data)) ** gamma
+
+    def grad_modulate(grad_out, data):
+        # For q = 1 - exp(-bce), d(bce * q**gamma)/d(bce)
+        # is q**gamma * (1 + gamma * bce/q * exp(-bce)).
+        # Use the limit for bce/q when bce underflows to zero.
+        q = -xp.expm1(-data)
+        ratio = xp.where(q == 0, 1, data / xp.where(q == 0, 1, q))
+        return grad_out * q ** gamma * (1 + gamma * ratio * xp.exp(-data))
+
+    modulated = _unary_op(
+        bce,
+        op=modulate,
+        grad_fn=grad_modulate,
+        name="focal_modulation",
+    )
+    out = mean(alpha * modulated)
     out.grad_fn = "focal_loss"
     return out
 
 def focal(a: Tensor, target: Tensor, alpha: float = 1.0, gamma: float = 2.0) -> Tensor:
+    """
+    Average alpha * (1 - exp(-bce)) ** gamma * bce using each element's logit BCE.
+
+    Args:
+        a (Tensor): Raw logits.
+        target (Tensor): Labels in [0, 1], broadcastable with the logits.
+        alpha (float, optional): Overall loss weight. Defaults to 1.0.
+        gamma (float, optional): Focusing exponent. Defaults to 2.0.
+
+    Returns:
+        Tensor: Scalar mean focal loss.
+    """
     return dispatch_amp("focal", _focal_impl, a, target, alpha=alpha, gamma=gamma)
 
 def _huber_impl(a: Tensor, target: Tensor, delta: float = 1.0) -> Tensor:
@@ -3554,8 +3742,8 @@ def _huber_impl(a: Tensor, target: Tensor, delta: float = 1.0) -> Tensor:
     error = a - target
     abs_error = abs(error)
 
-    quadratic = 0.5 * (error ** 2) / delta
-    linear = abs_error - 0.5 * delta
+    quadratic = 0.5 * error * error
+    linear = delta * (abs_error - 0.5 * delta)
 
     loss_tensor = where(abs_error < delta, quadratic, linear)
     out = mean(loss_tensor)
@@ -3563,6 +3751,19 @@ def _huber_impl(a: Tensor, target: Tensor, delta: float = 1.0) -> Tensor:
     return out
 
 def huber(a: Tensor, target: Tensor, delta: float = 1.0) -> Tensor:
+    """
+    Average Huber loss for error e = a - target.
+
+    Each term is e**2 / 2 for abs(e) < delta and delta * (abs(e) - delta / 2) otherwise.
+
+    Args:
+        a (Tensor): Predictions.
+        target (Tensor): Targets, broadcastable with `a`.
+        delta (float, optional): Positive transition point. Defaults to 1.0.
+
+    Returns:
+        Tensor: Scalar mean Huber loss.
+    """
     return dispatch_amp("huber", _huber_impl, a, target, delta=delta)
 
 def _kl_divergence_impl(a: Tensor, target: Tensor, epsilon: float = 1e-15) -> Tensor:
@@ -3771,17 +3972,16 @@ def _multinomial_impl(probs: Tensor, num_samples: int = 1) -> Tensor:
     probs = ensure_tensor(probs)
     if probs.ndim != 2:
         raise ValueError("probs must be 2D (B, V)")
-    if not xp.allclose(probs.sum(axis=-1), 1.0):
+    if not xp.allclose(probs.data.sum(axis=-1), 1.0):
         probs = softmax(probs, axis=-1)
 
-    B, V = probs.shape
-    flat_probs = probs.data
-    samples = xp.random.choice(
-        V,
-        size=(B, num_samples),
-        p=flat_probs,
-        replace=True
-    )
+    batch_size, num_classes = probs.shape
+    # Renormalize after converting to float64 so choice accepts rows rounded in float32.
+    weights = probs.data.astype(xp.float64, copy=False)
+    weights = weights / weights.sum(axis=-1, keepdims=True)
+    samples = xp.empty((batch_size, num_samples), dtype=xp.int64)
+    for i, row in enumerate(weights):
+        samples[i] = xp.random.choice(num_classes, size=num_samples, p=row, replace=True)
     out = Tensor(samples, requires_grad=False, dtype=xp.int64)
     out.is_leaf = True
     out.grad_fn = None  # non-differentiable
@@ -3795,14 +3995,18 @@ def _multinomial_impl(probs: Tensor, num_samples: int = 1) -> Tensor:
 
 def multinomial(probs: Tensor, num_samples: int = 1) -> Tensor:
     """
-    Sample from categorical distribution.
+    Draw class indices independently with replacement from each row.
 
     Args:
-        probs (Tensor): Probability distribution of shape (B, V). Must be non-negative and sum to 1 along last dim.
-        num_samples (int): Number of samples to draw per batch.
+        probs (Tensor): Probability rows of shape (B, V). If the row sums are
+            not all close to 1, the input is treated as logits and passed through softmax.
+        num_samples (int, optional): Number of draws per row. Defaults to 1.
 
     Returns:
         Tensor: Sampled indices of shape (B, num_samples), dtype int64.
+
+    Raises:
+        ValueError: If `probs` is not two-dimensional or the distributions are invalid.
     """
     return dispatch_amp("multinomial", _multinomial_impl, probs, num_samples=num_samples)
 

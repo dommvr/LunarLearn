@@ -5,7 +5,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from tests.core.ops_checks import OPS_DEVICE, run_gpu_suite
+from tests.core.ops_checks import run_gpu_suite
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.core.ops_registry import OPS
 from tests.helpers import assert_close_torch, check_grad, to_torch
@@ -53,57 +53,6 @@ _HOOK_XFAIL = {
 }
 
 
-def _xfail_reason(kind, name, case):
-    if kind == "hook" and name in _HOOK_XFAIL:
-        return _HOOK_XFAIL[name]
-    if name in {"elu", "stop_gradient"}:
-        return "K-013"
-    if name == "full_like":
-        return "K-091"
-    if name == "dice":
-        return "K-011"
-    if name == "binary_cross_entropy_dice":
-        # A broken Dice call also blocks the BCE+Dice value and gradient.
-        return "K-011" if kind == "numeric" else "K-183"
-    if name == "binary_cross_entropy_with_logits" or (
-        name == "log_sigmoid" and case != "empty"
-    ):
-        return "K-064"
-    if name == "focal":
-        if kind == "numeric" or case in {"scalar", "gamma-zero"}:
-            return "K-064"
-        return "K-180"
-    if name == "random_normal":
-        return "K-173"
-    if name == "random_uniform" and OPS_DEVICE == "cpu":
-        return "K-174"
-    if name == "multinomial":
-        return "K-175"
-    if (name, case) in {
-        ("nll_loss", "spatial"),
-        ("cross_entropy", "spatial-class-last"),
-    }:
-        return "K-176"
-    if name == "cross_entropy" and case == "class-first" and kind != "numeric":
-        return "K-177"
-    if name == "relu" and case == "zero" and kind in {"backward", "fortran"}:
-        return "K-113"
-    if (
-        name in {"cross_entropy", "log_softmax"}
-        and case == "epsilon"
-        and kind != "forward"
-    ):
-        return "K-179"
-    if kind != "numeric":
-        if name == "binary_cross_entropy":
-            return "K-178"
-        if name == "huber" and case != "default":
-            return "K-181"
-        if name == "cosine_similarity" and case == "epsilon":
-            return "K-182"
-    return None
-
-
 def _params(kind, *, typed=False):
     for spec in _SPECS.values():
         if kind == "forward" and spec.name in _RANDOM:
@@ -125,7 +74,7 @@ def _params(kind, *, typed=False):
                 and kind != "random"
             ):
                 continue
-            reason = _xfail_reason(kind, spec.name, case.name)
+            reason = _HOOK_XFAIL.get(spec.name) if kind == "hook" else None
             marks = pytest.mark.xfail(strict=True, reason=reason) if reason else ()
             for dtype in _DTYPES if typed else (None,):
                 args = (spec, case)
