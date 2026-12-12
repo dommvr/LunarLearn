@@ -70,14 +70,14 @@ def _apply_activation_hooks(out, *inputs):
 
     Args:
         out (Tensor): Output of the operation.
-        *inputs (Tensor): Operands whose hooks should run, each of them once.
+        *inputs: Operands of the operation. Each distinct tensor supplies its hooks once.
 
     Returns:
         Tensor: `out` or the tensor returned by the last hook that replaced it.
     """
     if _activation_hooks_suppressed.get():
         return out
-    for t in _parents(*inputs):
+    for t in _parents(*(operand for operand in inputs if isinstance(operand, Tensor))):
         for hook in t._activation_hooks:
             new_out = hook(out)
             if new_out is not None:
@@ -3026,17 +3026,9 @@ def _sigmoid_impl(a: Tensor) -> Tensor:
     a = ensure_tensor(a)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     sig = 1 / (1 + xp.exp(-values))
-    requires_grad = a.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(sig, requires_grad=requires_grad, dtype=values.dtype)
+    out = Tensor(sig, requires_grad=a.requires_grad, dtype=values.dtype)
     out.is_leaf = False
     out.grad_fn = "sigmoid"
-
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
 
     def _backward():
         if out.grad is None:
@@ -3045,14 +3037,10 @@ def _sigmoid_impl(a: Tensor) -> Tensor:
             return
         
         grad_input = out.grad * sig * (1 - sig)
-        if a.grad is None:
-            a.grad = grad_input
-        else:
-            a.grad += grad_input
+        a._accumulate_grad(grad_input)
 
-    out._backward = _backward
-    out._prev = {a}
-    return out
+    _record_backward(out, _backward, a)
+    return _apply_activation_hooks(out, a)
 
 def sigmoid(a: Tensor) -> Tensor:
     """
@@ -3074,17 +3062,9 @@ def _softmax_impl(a: Tensor, axis=-1) -> Tensor:
     shifted = values - xp.max(values, axis=axis, keepdims=True)
     exp_x = xp.exp(shifted)
     data = exp_x / xp.sum(exp_x, axis=axis, keepdims=True)
-    requires_grad = a.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=values.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=values.dtype)
     out.is_leaf = False
     out.grad_fn = "softmax"
-
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
 
     def _backward():
         if out.grad is None:
@@ -3094,14 +3074,10 @@ def _softmax_impl(a: Tensor, axis=-1) -> Tensor:
         
         # Jacobian-vector product trick
         grad_input = out.data * (out.grad - xp.sum(out.grad * out.data, axis=axis, keepdims=True))
-        if a.grad is None:
-            a.grad = grad_input
-        else:
-            a.grad += grad_input
+        a._accumulate_grad(grad_input)
 
-    out._backward = _backward
-    out._prev = {a}
-    return out
+    _record_backward(out, _backward, a)
+    return _apply_activation_hooks(out, a)
 
 def softmax(a: Tensor, axis=-1) -> Tensor:
     """
@@ -3127,17 +3103,9 @@ def _log_softmax_impl(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
     shifted = values - peak
     log_sum_exp = xp.log(xp.sum(xp.exp(shifted) + epsilon, axis=axis, keepdims=True))
     data = shifted - log_sum_exp
-    requires_grad = a.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=values.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=values.dtype)
     out.is_leaf = False
     out.grad_fn = "log_softmax"
-
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
 
     def _backward():
         if out.grad is None:
@@ -3152,14 +3120,10 @@ def _log_softmax_impl(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
             ties = values == peak
             peak_grad = xp.sum(grad_input, axis=axis, keepdims=True)
             grad_input = grad_input - ties * (peak_grad / xp.sum(ties, axis=axis, keepdims=True))
-        if a.grad is None:
-            a.grad = grad_input
-        else:
-            a.grad += grad_input
+        a._accumulate_grad(grad_input)
 
-    out._backward = _backward
-    out._prev = {a}
-    return out
+    _record_backward(out, _backward, a)
+    return _apply_activation_hooks(out, a)
 
 def log_softmax(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
     """
@@ -3183,17 +3147,9 @@ def _log_sigmoid_impl(a: Tensor) -> Tensor:
     a = ensure_tensor(a)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     data = -xp.logaddexp(0, -values)
-    requires_grad = a.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=values.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=values.dtype)
     out.is_leaf = False
     out.grad_fn = "log_sigmoid"
-
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
 
     def _backward():
         if out.grad is None:
@@ -3203,14 +3159,10 @@ def _log_sigmoid_impl(a: Tensor) -> Tensor:
         
         # d log(sigmoid(x))/dx = sigmoid(-x) = exp(-softplus(x)).
         grad_input = xp.exp(-xp.logaddexp(0, a.data)) * out.grad
-        if a.grad is None:
-            a.grad = grad_input
-        else:
-            a.grad += grad_input
+        a._accumulate_grad(grad_input)
 
-    out._backward = _backward
-    out._prev = {a}
-    return out
+    _record_backward(out, _backward, a)
+    return _apply_activation_hooks(out, a)
 
 def log_sigmoid(a: Tensor) -> Tensor:
     """
@@ -3228,23 +3180,45 @@ def log_sigmoid(a: Tensor) -> Tensor:
 def _mean_absolute_error_impl(a: Tensor, target: Tensor) -> Tensor:
     a = ensure_tensor(a)
     target = ensure_tensor(target)
-    loss = abs(a - target)
-    out = mean(loss)
+    with _suppress_activation_hooks():
+        loss = abs(a - target)
+        out = mean(loss)
     out.grad_fn = "mean_absolute_error"
-    return out
+    return _apply_activation_hooks(out, a, target)
 
 def mean_absolute_error(a: Tensor, target: Tensor) -> Tensor:
+    """
+    Compute the mean of abs(a - target) over all broadcast elements.
+
+    Args:
+        a (Tensor): Predictions.
+        target (Tensor): Targets, broadcastable with the predictions.
+
+    Returns:
+        Tensor: Scalar mean absolute error.
+    """
     return dispatch_amp("mean_absolute_error", _mean_absolute_error_impl, a, target)
 
 def _mean_squared_error_impl(a: Tensor, target: Tensor) -> Tensor:
     a = ensure_tensor(a)
     target = ensure_tensor(target)
-    diff = a - target
-    out = mean(diff * diff)
+    with _suppress_activation_hooks():
+        diff = a - target
+        out = mean(diff * diff)
     out.grad_fn = "mean_squared_error"
-    return out
+    return _apply_activation_hooks(out, a, target)
 
 def mean_squared_error(a: Tensor, target: Tensor) -> Tensor:
+    """
+    Compute the mean of (a - target)**2 over all broadcast elements.
+
+    Args:
+        a (Tensor): Predictions.
+        target (Tensor): Targets, broadcastable with the predictions.
+
+    Returns:
+        Tensor: Scalar mean squared error.
+    """
     return dispatch_amp("mean_squared_error", _mean_squared_error_impl, a, target)
 
 def _nll_loss_impl(log_probs: Tensor, target: Tensor) -> Tensor:
@@ -3268,17 +3242,9 @@ def _nll_loss_impl(log_probs: Tensor, target: Tensor) -> Tensor:
     # (N, ...) -> (N, 1, ...) so each batch/spatial position selects one class.
     indices = xp.expand_dims(target.data, axis=1)
     data = -xp.take_along_axis(values, indices, axis=1)
-    requires_grad = log_probs.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data.mean(), requires_grad=requires_grad, dtype=values.dtype)
+    out = Tensor(data.mean(), requires_grad=log_probs.requires_grad, dtype=values.dtype)
     out.is_leaf = False
     out.grad_fn = "nll_loss"
-
-    for hook in getattr(log_probs, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
 
     def _backward():
         if out.grad is None:
@@ -3289,14 +3255,10 @@ def _nll_loss_impl(log_probs: Tensor, target: Tensor) -> Tensor:
         grad = xp.zeros_like(log_probs.data)
         xp.put_along_axis(grad, indices, -out.grad, axis=1)
         grad = grad / target.size
-        if log_probs.grad is None:
-            log_probs.grad = grad
-        else:
-            log_probs.grad += grad
+        log_probs._accumulate_grad(grad)
 
-    out._backward = _backward
-    out._prev = {log_probs}
-    return out
+    _record_backward(out, _backward, log_probs)
+    return _apply_activation_hooks(out, log_probs)
 
 def nll_loss(log_probs: Tensor, target: Tensor) -> Tensor:
     """
@@ -3317,15 +3279,18 @@ def nll_loss(log_probs: Tensor, target: Tensor) -> Tensor:
     return dispatch_amp("nll_loss", _nll_loss_impl, log_probs, target)
  
 def _cross_entropy_impl(a: Tensor, target: Tensor, axis: int = -1, epsilon: float = 1e-15) -> Tensor:
-    log_probs = log_softmax(a, axis=axis, epsilon=epsilon)
-    if log_probs.ndim > 1 and axis % log_probs.ndim != 1:
-        # NLL expects the class axis at position 1. Keep all other axes in order.
-        axes = list(range(log_probs.ndim))
-        axes.insert(1, axes.pop(axis))
-        log_probs = transpose(log_probs, axes=tuple(axes))
-    out = nll_loss(log_probs, target)
+    a = ensure_tensor(a)
+    target = ensure_tensor(target)
+    with _suppress_activation_hooks():
+        log_probs = log_softmax(a, axis=axis, epsilon=epsilon)
+        if log_probs.ndim > 1 and axis % log_probs.ndim != 1:
+            # NLL expects the class axis at position 1. Keep all other axes in order.
+            axes = list(range(log_probs.ndim))
+            axes.insert(1, axes.pop(axis))
+            log_probs = transpose(log_probs, axes=tuple(axes))
+        out = nll_loss(log_probs, target)
     out.grad_fn = "cross_entropy"
-    return out
+    return _apply_activation_hooks(out, a, target)
 
 def cross_entropy(a: Tensor, target: Tensor, axis: int = -1, epsilon: float = 1e-15) -> Tensor:
     """
@@ -3351,18 +3316,17 @@ def cross_entropy(a: Tensor, target: Tensor, axis: int = -1, epsilon: float = 1e
 def _binary_cross_entropy_impl(a: Tensor, target: Tensor, epsilon: float = 1e-15) -> Tensor:
     a = ensure_tensor(a)
     target = ensure_tensor(target)
-    if target.ndim == 1:
-        # Binary classification with class indices 0 or 1
-        target = target.reshape(-1, 1) if a.ndim > 1 else target
+    with _suppress_activation_hooks():
+        labels = target.reshape(-1, 1) if target.ndim == 1 and a.ndim > 1 else target
 
-    # In float32 the bound 1 - epsilon rounds to 1, where log(1 - p) is infinite.
-    # Clipping p and 1 - p separately keeps both arguments at or above epsilon.
-    log_p = log(clip(a, epsilon, 1 - epsilon))
-    log_q = log(clip(1 - a, epsilon, 1 - epsilon))
-    loss = -(target * log_p + (1 - target) * log_q)
-    out = mean(loss)
+        # In float32 the bound 1 - epsilon rounds to 1, where log(1 - p) is infinite.
+        # Clipping p and 1 - p separately keeps both arguments at or above epsilon.
+        log_p = log(clip(a, epsilon, 1 - epsilon))
+        log_q = log(clip(1 - a, epsilon, 1 - epsilon))
+        loss = -(labels * log_p + (1 - labels) * log_q)
+        out = mean(loss)
     out.grad_fn = "binary_cross_entropy"
-    return out
+    return _apply_activation_hooks(out, a, target)
 
 def binary_cross_entropy(a: Tensor, target: Tensor, epsilon: float = 1e-15) -> Tensor:
     """
@@ -3381,15 +3345,16 @@ def binary_cross_entropy(a: Tensor, target: Tensor, epsilon: float = 1e-15) -> T
 
 def _binary_cross_entropy_logits_elements(a: Tensor, target: Tensor) -> Tensor:
     """Compute each BCE term from logits using stable log-probabilities."""
-    a = ensure_tensor(a)
-    target = ensure_tensor(target)
     # Negate the sum, because -target wraps around for uint8 masks and fails for bool.
     return -(target * log_sigmoid(a) + (1 - target) * log_sigmoid(-a))
 
 def _binary_cross_entropy_with_logits_impl(a: Tensor, target: Tensor) -> Tensor:
-    out = mean(_binary_cross_entropy_logits_elements(a, target))
+    a = ensure_tensor(a)
+    target = ensure_tensor(target)
+    with _suppress_activation_hooks():
+        out = mean(_binary_cross_entropy_logits_elements(a, target))
     out.grad_fn = "binary_cross_entropy_with_logits"
-    return out
+    return _apply_activation_hooks(out, a, target)
 
 def binary_cross_entropy_with_logits(a: Tensor, target: Tensor) -> Tensor:
     """
@@ -3407,14 +3372,15 @@ def binary_cross_entropy_with_logits(a: Tensor, target: Tensor) -> Tensor:
 def _dice_impl(a: Tensor, target: Tensor, smooth: float = 1.0) -> Tensor:
     a = ensure_tensor(a)
     target = ensure_tensor(target)
-    probs = a.reshape(-1)
-    targets = target.reshape(-1)
-    inter = (probs * targets).sum()
-    union = probs.sum() + targets.sum()
-    dice = (2.0 * inter + smooth) / (union + smooth)
-    out = 1.0 - dice
+    with _suppress_activation_hooks():
+        probs = a.reshape(-1)
+        targets = target.reshape(-1)
+        inter = (probs * targets).sum()
+        union = probs.sum() + targets.sum()
+        dice = (2.0 * inter + smooth) / (union + smooth)
+        out = 1.0 - dice
     out.grad_fn = "dice"
-    return out
+    return _apply_activation_hooks(out, a, target)
 
 def dice(a: Tensor, target: Tensor, smooth: float = 1.0) -> Tensor:
     """
@@ -3433,12 +3399,13 @@ def dice(a: Tensor, target: Tensor, smooth: float = 1.0) -> Tensor:
 def _binary_cross_entropy_dice_impl(a: Tensor, target: Tensor) -> Tensor:
     a = ensure_tensor(a)
     target = ensure_tensor(target)
-    bce_loss = binary_cross_entropy_with_logits(a, target)
-    probs = sigmoid(a)
-    dice_loss = dice(probs, target)
-    out = bce_loss + dice_loss
+    with _suppress_activation_hooks():
+        bce_loss = binary_cross_entropy_with_logits(a, target)
+        probs = sigmoid(a)
+        dice_loss = dice(probs, target)
+        out = bce_loss + dice_loss
     out.grad_fn = "binary_cross_entropy_dice"
-    return out
+    return _apply_activation_hooks(out, a, target)
 
 def binary_cross_entropy_dice(a: Tensor, target: Tensor) -> Tensor:
     """
@@ -3461,13 +3428,14 @@ def _cosine_similarity_impl(a: Tensor, target: Tensor, epsilon: float = 1e-15) -
     a = ensure_tensor(a)
     target = ensure_tensor(target)
 
-    pred_norm = _cosine_unit_vector(a, epsilon)
-    targ_norm = _cosine_unit_vector(target, epsilon)
+    with _suppress_activation_hooks():
+        pred_norm = _cosine_unit_vector(a, epsilon)
+        targ_norm = _cosine_unit_vector(target, epsilon)
 
-    cosine_sim = sum(pred_norm * targ_norm, axis=1)
-    out = mean(1.0 - cosine_sim)
+        cosine_sim = sum(pred_norm * targ_norm, axis=1)
+        out = mean(1.0 - cosine_sim)
     out.grad_fn = "cosine_similarity"
-    return out
+    return _apply_activation_hooks(out, a, target)
 
 def cosine_similarity(a: Tensor, target: Tensor, epsilon: float = 1e-15) -> Tensor:
     """
@@ -3484,7 +3452,8 @@ def cosine_similarity(a: Tensor, target: Tensor, epsilon: float = 1e-15) -> Tens
     return dispatch_amp("cosine_similarity", _cosine_similarity_impl, a, target, epsilon=epsilon)
 
 def _focal_impl(a: Tensor, target: Tensor, alpha: float = 1.0, gamma: float = 2.0) -> Tensor:
-    bce = _binary_cross_entropy_logits_elements(a, target)
+    a = ensure_tensor(a)
+    target = ensure_tensor(target)
 
     def modulate(data):
         # 1 - exp(-bce) loses precision for confident, correct predictions.
@@ -3498,15 +3467,17 @@ def _focal_impl(a: Tensor, target: Tensor, alpha: float = 1.0, gamma: float = 2.
         ratio = xp.where(q == 0, 1, data / xp.where(q == 0, 1, q))
         return grad_out * q ** gamma * (1 + gamma * ratio * xp.exp(-data))
 
-    modulated = _unary_op(
-        bce,
-        op=modulate,
-        grad_fn=grad_modulate,
-        name="focal_modulation",
-    )
-    out = mean(alpha * modulated)
+    with _suppress_activation_hooks():
+        bce = _binary_cross_entropy_logits_elements(a, target)
+        modulated = _unary_op(
+            bce,
+            op=modulate,
+            grad_fn=grad_modulate,
+            name="focal_modulation",
+        )
+        out = mean(alpha * modulated)
     out.grad_fn = "focal_loss"
-    return out
+    return _apply_activation_hooks(out, a, target)
 
 def focal(a: Tensor, target: Tensor, alpha: float = 1.0, gamma: float = 2.0) -> Tensor:
     """
@@ -3526,16 +3497,17 @@ def focal(a: Tensor, target: Tensor, alpha: float = 1.0, gamma: float = 2.0) -> 
 def _huber_impl(a: Tensor, target: Tensor, delta: float = 1.0) -> Tensor:
     a = ensure_tensor(a)
     target = ensure_tensor(target)
-    error = a - target
-    abs_error = abs(error)
+    with _suppress_activation_hooks():
+        error = a - target
+        abs_error = abs(error)
 
-    quadratic = 0.5 * error * error
-    linear = delta * (abs_error - 0.5 * delta)
+        quadratic = 0.5 * error * error
+        linear = delta * (abs_error - 0.5 * delta)
 
-    loss_tensor = where(abs_error < delta, quadratic, linear)
-    out = mean(loss_tensor)
+        loss_tensor = where(abs_error < delta, quadratic, linear)
+        out = mean(loss_tensor)
     out.grad_fn = "huber"
-    return out
+    return _apply_activation_hooks(out, a, target)
 
 def huber(a: Tensor, target: Tensor, delta: float = 1.0) -> Tensor:
     """
@@ -3556,65 +3528,118 @@ def huber(a: Tensor, target: Tensor, delta: float = 1.0) -> Tensor:
 def _kl_divergence_impl(a: Tensor, target: Tensor, epsilon: float = 1e-15) -> Tensor:
     a = ensure_tensor(a)
     target = ensure_tensor(target)
-    preds_clipped = clip(a, epsilon, 1.0 - epsilon)
-    
-    # Small epsilon inside log for targets (only to prevent log(0) if targets have exact 0s)
-    log_targets = log(target + epsilon)
-    log_preds = log(preds_clipped)
+    with _suppress_activation_hooks():
+        preds_clipped = clip(a, epsilon, 1.0 - epsilon)
 
-    loss_tensor = target * (log_targets - log_preds)
-    out = mean(sum(loss_tensor, axis=1))  # batchmean reduction
-    return out
+        # Small epsilon inside log for targets (only to prevent log(0) if targets have exact 0s)
+        log_targets = log(target + epsilon)
+        log_preds = log(preds_clipped)
+
+        loss_tensor = target * (log_targets - log_preds)
+        out = mean(sum(loss_tensor, axis=1))  # batchmean reduction
+    return _apply_activation_hooks(out, a, target)
 
 def kl_divergence(a: Tensor, target: Tensor, epsilon: float = 1e-15) -> Tensor:
+    """
+    Sum target * (log(target + epsilon) - log(clipped_a)) along axis 1 and
+    average over the remaining axes.
+
+    Args:
+        a (Tensor): Predicted probabilities, clipped to [epsilon, 1 - epsilon].
+        target (Tensor): Target probabilities, broadcastable with the predictions.
+        epsilon (float, optional): Offset to protect logarithms. Defaults to 1e-15.
+
+    Returns:
+        Tensor: Scalar mean KL divergence.
+    """
     return dispatch_amp("kl_divergence", _kl_divergence_impl, a, target, epsilon=epsilon)
 
 def _triplet_impl(anchor: Tensor, positive: Tensor, negative: Tensor, margin: float = 0.2, epsilon: float = 1e-6) -> Tensor:
-    anchor = normalize(anchor + epsilon, axis=1)    # or just ops.l2_normalize(anchor)
-    positive = normalize(positive + epsilon, axis=1)
-    negative = normalize(negative + epsilon, axis=1)
+    with _suppress_activation_hooks():
+        anchor_norm = normalize(anchor + epsilon, axis=1)    # or just ops.l2_normalize(anchor)
+        positive_norm = normalize(positive + epsilon, axis=1)
+        negative_norm = normalize(negative + epsilon, axis=1)
 
-    # Squared Euclidean distance (equivalent to 2 - 2*cosine_sim for normalized vectors)
-    d_pos = sum((anchor - positive) ** 2, axis=1)
-    d_neg = sum((anchor - negative) ** 2, axis=1)
+        # Squared Euclidean distance (equivalent to 2 - 2*cosine_sim for normalized vectors)
+        d_pos = sum((anchor_norm - positive_norm) ** 2, axis=1)
+        d_neg = sum((anchor_norm - negative_norm) ** 2, axis=1)
 
-    # Standard triplet hinge loss
-    losses = relu(d_pos - d_neg + margin)   # ops.maximum(x, 0) == relu(x)
-    out = mean(losses)
+        # Standard triplet hinge loss
+        losses = relu(d_pos - d_neg + margin)   # ops.maximum(x, 0) == relu(x)
+        out = mean(losses)
     out.grad_fn = "triplet"
-    return out
+    return _apply_activation_hooks(out, anchor, positive, negative)
 
 def triplet(anchor: Tensor, positive: Tensor, negative: Tensor, margin: float = 0.2, epsilon: float = 1e-6) -> Tensor:
+    """
+    Compute mean max(d_pos - d_neg + margin, 0), using squared distances after
+    normalizing the inputs along axis 1.
+
+    Args:
+        anchor (Tensor): Reference embeddings of shape (N, D).
+        positive (Tensor): Matching embeddings, broadcastable with the anchors.
+        negative (Tensor): Nonmatching embeddings, broadcastable with the anchors.
+        margin (float, optional): Required separation. Defaults to 0.2.
+        epsilon (float, optional): Offset added before normalization. Defaults to 1e-6.
+
+    Returns:
+        Tensor: Scalar mean triplet loss.
+    """
     return dispatch_amp("triplet", _triplet_impl, anchor, positive, negative, margin=margin, epsilon=epsilon)
 
 def _bbox_iou_impl(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-7) -> Tensor:
-    x1 = maximum(boxes1[..., 0], boxes2[..., 0])
-    y1 = maximum(boxes1[..., 1], boxes2[..., 1])
-    x2 = minimum(boxes1[..., 2], boxes2[..., 2])
-    y2 = minimum(boxes1[..., 3], boxes2[..., 3])
+    with _suppress_activation_hooks():
+        x1 = maximum(boxes1[..., 0], boxes2[..., 0])
+        y1 = maximum(boxes1[..., 1], boxes2[..., 1])
+        x2 = minimum(boxes1[..., 2], boxes2[..., 2])
+        y2 = minimum(boxes1[..., 3], boxes2[..., 3])
 
-    inter_w = maximum(x2 - x1, 0.0)
-    inter_h = maximum(y2 - y1, 0.0)
-    inter_area = inter_w * inter_h
+        inter_w = maximum(x2 - x1, 0.0)
+        inter_h = maximum(y2 - y1, 0.0)
+        inter_area = inter_w * inter_h
 
-    area1 = (boxes1[..., 2] - boxes1[..., 0]) * (boxes1[..., 3] - boxes1[..., 1])
-    area2 = (boxes2[..., 2] - boxes2[..., 0]) * (boxes2[..., 3] - boxes2[..., 1])
+        area1 = (boxes1[..., 2] - boxes1[..., 0]) * (boxes1[..., 3] - boxes1[..., 1])
+        area2 = (boxes2[..., 2] - boxes2[..., 0]) * (boxes2[..., 3] - boxes2[..., 1])
 
-    union = area1 + area2 - inter_area
-    out = inter_area / (union + eps)
+        union = area1 + area2 - inter_area
+        out = inter_area / (union + eps)
     out.grad_fn = "bbox_iou"
-    return out
+    return _apply_activation_hooks(out, boxes1, boxes2)
 
 def bbox_iou(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-7) -> Tensor:
+    """
+    Compute intersection area / (union area + eps) for aligned,
+    broadcast-compatible bounding boxes.
+
+    Args:
+        boxes1 (Tensor): Boxes of shape (..., 4) in (x_min, y_min, x_max, y_max) order.
+        boxes2 (Tensor): Boxes of shape (..., 4) in the same coordinate order.
+        eps (float, optional): Offset to protect division. Defaults to 1e-7.
+
+    Returns:
+        Tensor: Overlap ratios with the broadcast shape of the box axes.
+    """
     return dispatch_amp("bbox_iou", _bbox_iou_impl, boxes1, boxes2, eps=eps)
 
 def _iou_loss_impl(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-7) -> Tensor:
-    iou = bbox_iou(boxes1, boxes2, eps=eps)
-    out = 1 - iou
+    with _suppress_activation_hooks():
+        iou = bbox_iou(boxes1, boxes2, eps=eps)
+        out = 1 - iou
     out.grad_fn = "iou_loss"
-    return out
+    return _apply_activation_hooks(out, boxes1, boxes2)
 
 def iou_loss(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-7) -> Tensor:
+    """
+    Compute 1 - bbox_iou(boxes1, boxes2, eps) for each pair of boxes.
+
+    Args:
+        boxes1 (Tensor): Boxes of shape (..., 4) in (x_min, y_min, x_max, y_max) order.
+        boxes2 (Tensor): Broadcastable boxes in the same coordinate order.
+        eps (float, optional): Offset added to the union area. Defaults to 1e-7.
+
+    Returns:
+        Tensor: Per-pair IoU losses with the broadcast shape of the box axes.
+    """
     return dispatch_amp("iou_loss", _iou_loss_impl, boxes1, boxes2, eps=eps)
 
 def _dropout_impl(a: Tensor, keep_prob: float, training: bool = True) -> Tensor:
@@ -3622,13 +3647,17 @@ def _dropout_impl(a: Tensor, keep_prob: float, training: bool = True) -> Tensor:
     if not 0 < keep_prob <= 1:
         raise ValueError(f"keep_prob must be in the range (0, 1], got {keep_prob}")
     if not training or keep_prob == 1:
-        return a
+        if _activation_hooks_suppressed.get() or not a._activation_hooks:
+            return a
+        # Pass a distinct result so operations in the hook can use it without recursion.
+        return _apply_activation_hooks(a.clone(), a)
 
-    mask = (xp.random.rand(*a.shape) < keep_prob).astype(a.dtype)
-    scale = 1.0 / keep_prob
-    out = a * mask * scale
+    with _suppress_activation_hooks():
+        mask = (xp.random.rand(*a.shape) < keep_prob).astype(a.dtype)
+        scale = 1.0 / keep_prob
+        out = a * mask * scale
     out.grad_fn = "dropout"
-    return out
+    return _apply_activation_hooks(out, a)
 
 def dropout(a: Tensor, keep_prob: float, training: bool = True) -> Tensor:
     """
@@ -3638,15 +3667,15 @@ def dropout(a: Tensor, keep_prob: float, training: bool = True) -> Tensor:
     using samples from a Bernoulli distribution. The elements are then scaled by `1/keep_prob`
     to preserve expected value.
 
-    During evaluation, returns the input unchanged.
+    Evaluation and keep_prob=1 use the input values directly before running activation hooks.
 
     Args:
         a (Tensor): Input tensor.
         keep_prob (float): Probability of keeping an element. Must be in (0, 1].
-        training (bool): If True, apply dropout. If False, return input as-is.
+        training (bool, optional): Whether to apply the random mask. Defaults to True.
 
     Returns:
-        Tensor: Output tensor with dropout applied (training) or unchanged (eval).
+        Tensor: Masked or unmasked result after activation hooks.
 
     Raises:
         ValueError: If `keep_prob` is outside (0, 1].
@@ -3775,12 +3804,7 @@ def _multinomial_impl(probs: Tensor, num_samples: int = 1) -> Tensor:
     out.is_leaf = True
     out.grad_fn = None  # non-differentiable
 
-    for hook in getattr(probs, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
-
-    return out
+    return _apply_activation_hooks(out, probs)
 
 def multinomial(probs: Tensor, num_samples: int = 1) -> Tensor:
     """

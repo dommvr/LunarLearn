@@ -26,31 +26,7 @@ _CREATION = {
 _RANDOM = {"random_normal", "random_uniform", "dropout", "multinomial"}
 _DTYPES = (np.float32, np.float64)
 _SEED = 997
-_HOOK_XFAIL = {
-    **dict.fromkeys(
-        ("sigmoid", "softmax", "log_softmax", "log_sigmoid", "nll_loss"), "K-084"
-    ),
-    **dict.fromkeys(
-        (
-            "mean_absolute_error",
-            "mean_squared_error",
-            "cross_entropy",
-            "binary_cross_entropy",
-            "binary_cross_entropy_with_logits",
-            "dice",
-            "binary_cross_entropy_dice",
-            "cosine_similarity",
-            "focal",
-            "huber",
-            "kl_divergence",
-            "triplet",
-            "bbox_iou",
-            "iou_loss",
-            "dropout",
-        ),
-        "K-141",
-    ),
-}
+_HOOK_XFAIL = {}
 
 
 def _params(kind, *, typed=False):
