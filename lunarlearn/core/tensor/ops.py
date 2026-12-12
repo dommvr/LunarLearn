@@ -3,6 +3,7 @@ from builtins import slice as _index_slice
 from contextlib import contextmanager
 from contextvars import ContextVar
 from itertools import accumulate
+from operator import index as _axis_index
 from string import ascii_letters
 
 import numpy as np
@@ -1403,19 +1404,23 @@ def std(a: Tensor, axis=None, keepdims=False, eps=1e-8) -> Tensor:
 
 def _logsumexp_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
     a = ensure_tensor(a)
+    axis = _reduction_axis(a, axis)
     with _suppress_activation_hooks():
-        max_a = max(a, axis=axis, keepdims=True)
-        shifted = a - max_a
-
-        exp_shifted = exp(shifted)
-        sum_exp = sum(exp_shifted, axis=axis, keepdims=keepdims)
-
-        log_sum_exp = log(sum_exp)
-
-        if keepdims:
-            out = max_a + log_sum_exp
+        if a.size:
+            max_a = max(a, axis=axis, keepdims=True)
+            # A zero shift avoids inf - inf and still lets exp and log propagate NaN.
+            finite = Tensor(xp.isfinite(max_a.data), dtype=bool)
+            shift = where(finite, max_a, zeros_like(max_a, dtype=a.dtype))
         else:
-            out = squeeze(max_a, axis=axis) + log_sum_exp
+            # The empty sum gives the required zero shift in the reduced shape.
+            shift = Tensor(xp.sum(a.data, axis=axis, keepdims=True, dtype=a.dtype), dtype=a.dtype)
+
+        sum_exp = sum(exp(a - shift), axis=axis, keepdims=True)
+        # A zero sum is valid for an empty slice or a slice containing only -inf.
+        with np.errstate(divide="ignore"):
+            out = shift + log(sum_exp)
+        if not keepdims:
+            out = squeeze(out, axis=axis)
     out.is_leaf = False
     out.grad_fn = "logsumexp"
 
@@ -1423,12 +1428,15 @@ def _logsumexp_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
 
 def logsumexp(a: Tensor, axis=None, keepdims=False) -> Tensor:
     """
-    Log-Sum-Exp trick: log(sum(exp(a)))
+    Compute log(sum(exp(a))) using a finite maximum to stabilize each slice.
+
+    A slice containing NaN returns NaN. Otherwise, a slice containing +inf
+    returns +inf, and an empty slice or a slice of only -inf returns -inf.
 
     Args:
         a (Tensor): Input tensor.
-        axis (int or tuple, optional): Axes to reduce.
-        keepdims (bool): Whether to retain reduced dims.
+        axis (int, tuple of int, or None): Axes to reduce. None reduces all axes.
+        keepdims (bool): Keep reduced axes with size one. Defaults to False.
 
     Returns:
         Tensor: log-sum-exp values.
@@ -1752,11 +1760,15 @@ def _concatenate_impl(tensors: list[Tensor], axis=0) -> Tensor:
         if not any(t.requires_grad for t in tensors):
             return
         
-        splits = list(accumulate(t.shape[axis] for t in tensors[:-1]))
-        grads = xp.split(out.grad, splits, axis=axis)
+        if axis is None:
+            sizes = (t.size for t in tensors[:-1])
+        else:
+            sizes = (t.shape[axis] for t in tensors[:-1])
+        split_axis = 0 if axis is None else axis
+        grads = xp.split(out.grad, list(accumulate(sizes)), axis=split_axis)
         for t, g in zip(tensors, grads, strict=True):
             if t.requires_grad:
-                t._accumulate_grad(g)
+                t._accumulate_grad(g.reshape(t.shape))
 
     _record_backward(out, _backward, *tensors)
     return _apply_activation_hooks(out, *tensors)
@@ -1767,7 +1779,8 @@ def concatenate(tensors: list[Tensor], axis=0) -> Tensor:
 
     Args:
         tensors (list[Tensor]): List of tensors to concatenate.
-        axis (int): Axis along which to concatenate.
+        axis (int or None): Axis along which to concatenate, default 0. None
+            flattens each input in C order before concatenation.
 
     Returns:
         Tensor: Concatenated tensor.
@@ -2897,8 +2910,38 @@ def _scatter_impl(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
     a = ensure_tensor(a)
     index = ensure_tensor(index)
     src = ensure_tensor(src)
+
+    destination_shape = (a.size,) if dim is None else a.shape
+    ndim = len(destination_shape)
+    axis = 0 if dim is None else _axis_index(dim)
+    if not -ndim <= axis < ndim:
+        raise IndexError(f"scatter axis {axis} is out of bounds for a tensor of rank {ndim}.")
+    axis %= ndim
+    if index.dtype.kind not in "iu":
+        raise IndexError(f"scatter requires integer indices, got {index.dtype}.")
+    if index.ndim != ndim:
+        raise ValueError(f"scatter requires index rank {ndim}, got {index.ndim}.")
+
+    coords = []
+    for i, size in enumerate(destination_shape):
+        if i == axis:
+            coords.append(index.data)
+        else:
+            shape = (1,) * i + (size,) + (1,) * (ndim - i - 1)
+            coords.append(xp.arange(size).reshape(shape))
+    coords = tuple(coords)
+    write_shape = np.broadcast_shapes(*(coord.shape for coord in coords))
+    writes = xp.arange(math.prod(write_shape), dtype=xp.int64).reshape(write_shape)
+
+    # The largest C-order write number wins, even when GPU writes run in parallel.
+    winners = xp.full(a.shape, -1, dtype=xp.int64).reshape(destination_shape)
+    xp.maximum.at(winners, coords, writes)
+    written = winners >= 0
+
+    values = xp.empty(write_shape, dtype=a.dtype)
+    values[...] = src.data
     data = a.data.copy()
-    xp.put_along_axis(data, index.data, src.data, axis=dim)
+    data.reshape(destination_shape)[written] = values.ravel()[winners[written]]
     out = Tensor(data, requires_grad=a.requires_grad or src.requires_grad, dtype=a.dtype)
     out.is_leaf = False
     out.grad_fn = "scatter"
@@ -2909,12 +2952,13 @@ def _scatter_impl(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
 
         # An overwritten element no longer depends on the base tensor.
         if a.requires_grad:
-            grad_a = out.grad.copy()
-            xp.put_along_axis(grad_a, index.data, 0, axis=dim)
-            a._accumulate_grad(grad_a)
+            a._accumulate_grad(xp.where(written.reshape(a.shape), 0, out.grad))
 
         if src.requires_grad:
-            grad_src = xp.take_along_axis(out.grad, index.data, axis=dim)
+            won = winners[coords] == writes
+            upstream = out.grad.reshape(destination_shape)[coords]
+            # Mask losing writes before summing gradients from broadcast copies.
+            grad_src = xp.where(won, upstream, 0)
             grad_shape = (1,) * (src.ndim - grad_src.ndim) + grad_src.shape
             src._accumulate_grad(unbroadcast(grad_src.reshape(grad_shape), src.shape))
 
@@ -2925,14 +2969,20 @@ def scatter(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
     """
     Scatter elements from a source tensor into a new tensor according to indices.
 
+    For repeated destinations, the last write in C order wins after broadcasting.
+    Only the winning writes receive source gradients.
+
     Args:
         a (Tensor): Base tensor to scatter into.
-        dim (int): Axis along which to scatter.
-        index (Tensor): Integer coordinates at which to place the source values.
-        src (Tensor): Values broadcastable to the shape selected by `index`.
+        dim (int or None): Axis along which to scatter. None indexes the base
+            in flattened C order.
+        index (Tensor): Integer coordinates with the same rank as the base,
+            or a vector when `dim` is None. Other axes broadcast with the base.
+        src (Tensor): Source values broadcastable to the resulting write shape.
 
     Returns:
-        Tensor: Copy of `a` with indexed positions replaced by source values.
+        Tensor: A tensor with the shape and dtype of `a` and source values at
+        the indexed positions.
     """
     return dispatch_amp("scatter", _scatter_impl, a, dim, index, src)
 

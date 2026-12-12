@@ -408,12 +408,6 @@ def test_split_retained_outputs(ops_backend):
     assert_close_torch(args[0].grad, refs[0].grad)
 
 
-_LOGSUMEXP_INFINITE_XFAIL = pytest.mark.xfail(
-    strict=True, reason="K-137", raises=AssertionError
-)
-_LOGSUMEXP_EMPTY_XFAIL = pytest.mark.xfail(strict=True, reason="K-137", raises=ValueError)
-
-
 @pytest.mark.parametrize("keepdims", [False, True], ids=["drop-dims", "keep-dims"])
 @pytest.mark.parametrize(
     ("values", "axis"),
@@ -422,35 +416,30 @@ _LOGSUMEXP_EMPTY_XFAIL = pytest.mark.xfail(strict=True, reason="K-137", raises=V
             np.array([-np.inf, -np.inf]),
             0,
             id="negative-infinities",
-            marks=_LOGSUMEXP_INFINITE_XFAIL,
         ),
         pytest.param(
             np.array([np.inf, 0.0]),
             0,
             id="positive-infinity",
-            marks=_LOGSUMEXP_INFINITE_XFAIL,
         ),
         pytest.param(
             np.array([np.inf, np.inf]),
             0,
             id="positive-infinities",
-            marks=_LOGSUMEXP_INFINITE_XFAIL,
         ),
         pytest.param(
             np.array([np.inf, -np.inf]),
             0,
             id="opposite-infinities",
-            marks=_LOGSUMEXP_INFINITE_XFAIL,
         ),
         pytest.param(np.array([np.nan, 0.0]), 0, id="nan"),
         pytest.param(
             np.array([[-np.inf, -np.inf], [-0.5, 1.5]]),
             1,
             id="mixed-rows",
-            marks=_LOGSUMEXP_INFINITE_XFAIL,
         ),
-        pytest.param(np.empty((0, 3)), 0, id="empty-axis-0", marks=_LOGSUMEXP_EMPTY_XFAIL),
-        pytest.param(np.empty((3, 0)), 1, id="empty-axis-1", marks=_LOGSUMEXP_EMPTY_XFAIL),
+        pytest.param(np.empty((0, 3)), 0, id="empty-axis-0"),
+        pytest.param(np.empty((3, 0)), 1, id="empty-axis-1"),
     ],
 )
 def test_logsumexp_nonfinite_and_empty(ops_backend, values, axis, keepdims):
@@ -512,7 +501,6 @@ def test_concatenate_flattened_forward(ops_backend, flattened_concatenation):
     assert_close_torch(actual, expected)
 
 
-@pytest.mark.xfail(strict=True, reason="K-142", raises=TypeError)
 def test_concatenate_flattened_backward(ops_backend, flattened_concatenation):
     actual, expected, inputs, refs = flattened_concatenation
     (upstream,) = _upstreams((expected,), np.float64)
@@ -566,7 +554,6 @@ def test_scatter_repeated_forward(ops_backend, repeated_scatter_args):
     assert_close_torch(actual, expected, rtol=0, atol=0)
 
 
-@pytest.mark.xfail(OPS_DEVICE == "gpu", strict=True, reason="K-138", raises=AssertionError)
 def test_scatter_repeated_large_forward(ops_backend):
     from lunarlearn.core.tensor import ops
 
@@ -586,11 +573,7 @@ def test_scatter_repeated_large_forward(ops_backend):
     "operand",
     [
         pytest.param(0, id="base"),
-        pytest.param(
-            3,
-            id="src",
-            marks=pytest.mark.xfail(strict=True, reason="K-138", raises=AssertionError),
-        ),
+        pytest.param(3, id="src"),
     ],
 )
 def test_scatter_repeated_backward(ops_backend, repeated_scatter_args, operand):
@@ -620,7 +603,6 @@ def test_scatter_repeated_backward(ops_backend, repeated_scatter_args, operand):
 if OPS_DEVICE == "cpu":
     # Finite differences require deterministic forward writes.
     @_REPEATED_SCATTER_CASES
-    @pytest.mark.xfail(strict=True, reason="K-138", raises=AssertionError)
     def test_scatter_repeated_finite_differences(ops_backend, repeated_scatter_args):
         from lunarlearn.core.tensor import ops
 
