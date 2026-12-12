@@ -355,13 +355,6 @@ def _patch_fallback_params():
             for check, kernel in zip(
                 ("forward", "backward"), _PATCH_FALLBACKS[spec.name], strict=True
             ):
-                marks = []
-                if kernel is not None and count > limit:
-                    marks.append(
-                        pytest.mark.xfail(
-                            strict=True, reason="K-159", raises=AssertionError
-                        )
-                    )
                 yield pytest.param(
                     spec,
                     resized,
@@ -370,7 +363,6 @@ def _patch_fallback_params():
                     count,
                     limit,
                     id=f"{spec.name}-{case.name}-{check}-n{count}-batch{limit}",
-                    marks=marks,
                 )
 
 
@@ -417,7 +409,6 @@ def single_patch_case(request):
     return spec, _patch_samples(spec, case, 1)
 
 
-@pytest.mark.xfail(strict=True, reason="K-160", raises=AssertionError)
 def test_im2col_safe_batch_preserves_dtype(ops_backend, monkeypatch, single_patch_case):
     from lunarlearn.core.tensor import utils
 

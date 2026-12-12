@@ -319,6 +319,30 @@ def _safe_batch_size(X_shape, kernel_size, s, dilation=1, safety_factor=SAFE_FAC
     return int(batch_size)
 
 
+def _im2col_safe_batch(X, batch, vectorized, kernel_size, s, dilation):
+    """Assemble batches of columns in position-major order, preserving dtype."""
+    m = X.shape[0]
+    column_batches = []
+    for start in range(0, m, batch):
+        end = min(start + batch, m)
+        cols = vectorized(X[start:end], kernel_size, s, dilation)
+        rows, width = cols.shape
+        samples = end - start
+        column_batches.append(cols.reshape(rows, width // samples, samples))
+
+    # Column p * m + n stores sample n at position p.
+    cols = xp.concatenate(column_batches, axis=2)
+    rows, positions, samples = cols.shape
+    return cols.reshape(rows, positions * samples)
+
+
+def _slice_col_batch(cols, positions, m, start, end):
+    """Select samples [start, end) at every position and flatten the columns."""
+    rows = cols.shape[0]
+    cols = cols.reshape(rows, positions, m)
+    return cols[:, :, start:end].reshape(rows, positions * (end - start))
+
+
 # -------------------------
 # 1D
 # -------------------------
@@ -347,14 +371,8 @@ def _im2col1d_vectorized(X, kernel_size, s, dilation=1):
 
 
 def _im2col1d_safe_batch(X, kernel_size, s, dilation=1):
-    # Same idea as your 2D safe batching: chunk along batch axis m
-    m = X.shape[0]
     batch = _safe_batch_size(X.shape, kernel_size, s, dilation)
-    out_list = []
-    for start in range(0, m, batch):
-        end = min(start + batch, m)
-        out_list.append(_im2col1d_vectorized(X[start:end], kernel_size, s, dilation))
-    return xp.concatenate(out_list, axis=1).astype(DTYPE)
+    return _im2col_safe_batch(X, batch, _im2col1d_vectorized, kernel_size, s, dilation)
 
 
 def im2col1d(X, kernel_size, s, dilation=1):
@@ -440,7 +458,7 @@ def _col2im1d_safe_batch(cols, X_shape, kernel_size, s, dilation=1):
     X = xp.zeros(X_shape, dtype=cols.dtype)
     for start in range(0, m, batch):
         end = min(start + batch, m)
-        cols_batch = cols[:, start * patches:end * patches]
+        cols_batch = _slice_col_batch(cols, patches, m, start, end)
         X_batch = _col2im1d_vectorized(cols_batch, (end - start, C, L), kL, s, dilation)
         X[start:end] = X_batch
     return X
@@ -563,7 +581,7 @@ def _col2im_transpose1d_safe_batch(cols, input_shape, kernel_size, s, output_sha
     out = xp.zeros(output_shape, dtype=cols.dtype)
     for start in range(0, m, batch):
         end = min(start + batch, m)
-        cols_batch = cols[:, start * patches:end * patches]
+        cols_batch = _slice_col_batch(cols, patches, m, start, end)
         out_batch = _col2im_transpose1d_vectorized(
             cols_batch,
             (end - start, input_shape[1], L_in),
@@ -638,14 +656,8 @@ def _im2col2d_vectorized(X, kernel_size, s, dilation=1):
 
 
 def _im2col2d_safe_batch(X, kernel_size, s, dilation=1):
-    m = X.shape[0]
-    # IMPORTANT: pass dilation, and allow tuple kernel/stride
     batch = _safe_batch_size(X.shape, kernel_size=kernel_size, s=s, dilation=dilation)
-    out_list = []
-    for start in range(0, m, batch):
-        end = min(start + batch, m)
-        out_list.append(_im2col2d_vectorized(X[start:end], kernel_size, s, dilation))
-    return xp.concatenate(out_list, axis=1).astype(DTYPE)
+    return _im2col_safe_batch(X, batch, _im2col2d_vectorized, kernel_size, s, dilation)
 
 
 def im2col2d(X, kernel_size, s, dilation=1):
@@ -770,7 +782,7 @@ def _col2im2d_safe_batch(cols, X_shape, kernel_size, s, dilation=1):
     X = xp.zeros(X_shape, dtype=cols.dtype)
     for start in range(0, m, batch):
         end = min(start + batch, m)
-        cols_batch = cols[:, start * patches:end * patches]
+        cols_batch = _slice_col_batch(cols, patches, m, start, end)
         X_batch = _col2im2d_vectorized(cols_batch, (end - start, C, H, W), (kH, kW), (sH, sW), (dH, dW))
         X[start:end] = X_batch
     return X
@@ -920,7 +932,7 @@ def _col2im_transpose2d_safe_batch(cols, input_shape, kernel_size, s, output_sha
     out = xp.zeros(output_shape, dtype=cols.dtype)
     for start in range(0, m, batch):
         end = min(start + batch, m)
-        cols_batch = cols[:, start * patches:end * patches]
+        cols_batch = _slice_col_batch(cols, patches, m, start, end)
         out_batch = _col2im_transpose2d_vectorized(
             cols_batch,
             (end - start, input_shape[1], H_in, W_in),
@@ -1008,13 +1020,8 @@ def _im2col3d_vectorized(X, kernel_size, s, dilation=1):
 
 
 def _im2col3d_safe_batch(X, kernel_size, s, dilation=1):
-    m = X.shape[0]
     batch = _safe_batch_size(X.shape, kernel_size, s, dilation)
-    out_list = []
-    for start in range(0, m, batch):
-        end = min(start + batch, m)
-        out_list.append(_im2col3d_vectorized(X[start:end], kernel_size, s, dilation))
-    return xp.concatenate(out_list, axis=1).astype(DTYPE)
+    return _im2col_safe_batch(X, batch, _im2col3d_vectorized, kernel_size, s, dilation)
 
 
 def im2col3d(X, kernel_size, s, dilation=1):
@@ -1123,7 +1130,7 @@ def _col2im3d_safe_batch(cols, X_shape, kernel_size, s, dilation=1):
     X = xp.zeros(X_shape, dtype=cols.dtype)
     for start in range(0, m, batch):
         end = min(start + batch, m)
-        cols_batch = cols[:, start * patches:end * patches]
+        cols_batch = _slice_col_batch(cols, patches, m, start, end)
         X_batch = _col2im3d_vectorized(cols_batch, (end - start, C, D, H, W), kernel_size, s, dilation)
         X[start:end] = X_batch
     return X
@@ -1268,7 +1275,7 @@ def _col2im_transpose3d_safe_batch(cols, input_shape, kernel_size, s, output_sha
     out = xp.zeros(output_shape, dtype=cols.dtype)
     for start in range(0, m, batch):
         end = min(start + batch, m)
-        cols_batch = cols[:, start * patches:end * patches]
+        cols_batch = _slice_col_batch(cols, patches, m, start, end)
         out_batch = _col2im_transpose3d_vectorized(
             cols_batch,
             (end - start, input_shape[1], D_in, H_in, W_in),
