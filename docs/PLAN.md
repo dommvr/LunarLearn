@@ -213,6 +213,8 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 | F1.5N | N | Naprawa grupy B (+ dodać `expand_dims`, K-013) | zielone | Codex · high | §6 |
 | F1.6 | T | Op-y **grupa C** — algebra liniowa, conv/pool/im2col/col2im, upsample | testy + K | Codex · xhigh | §6 |
 | F1.6N | N | Naprawa grupy C | zielone | Codex · xhigh | §6 |
+| F1.6a | T | Uzupełnienie testów grupy C (Z-022–Z-024): okna 1D–3D z dwiema próbkami, `output_padding`, `solve` dla wsadów (K-163), `trace` (K-164), rozmiar okna jako liczba NumPy (K-165), za duże okno w `avg_pool2d` (K-166) | testy + xfail K-163–K-166; zepsuta kolejność próbek w kolumnach 1D i 3D daje porażki | Codex · high | §6 |
+| F1.6aN | N | Naprawa K-163–K-167 (K-167: docstring `im2col_transpose_flat`) | zielone | Codex · high | §6 |
 | F1.7 | T | Op-y **grupa D** — reszta: aktywacje i straty w `ops`, losowe, `elu`/`stop_gradient` (K-011, K-013) | testy + K | Codex · high | §6 |
 | F1.7N | N | Naprawa grupy D | zielone | Codex · high | §6 |
 | F1.7a | N | Wspólna mechanika autogradu w `ops.py` (Z-012): hooki aktywacji po zbudowaniu grafu (K-084) i tylko na wyniku końcowym op-ów złożonych (K-141), `_accumulate_grad`, graf tylko przy potrzebie gradientu (K-093) | testy F1.3–F1.7 zielone; w `ops.py` brak starego bloku hooków | Codex · high | §6 |
@@ -1169,6 +1171,81 @@ Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadn
 uruchomiony przykład) i proponowaną poprawką. Jeśli nie ma uwag — napisz to wprost.
 ```
 
+#### F1.6a — uzupełnienie testów grupy C
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F1.6a (typ T — tylko testy). Szablon: docs/PLAN.md §5.1.
+Zakres: tests/core/ops_registry.py i tests/core/test_ops_c.py, grupa C. Wyrocznia: PyTorch + check_grad (float64).
+Przeczytaj w docs/STATUS.md „Przegląd F1.6N-C” (§1) i K-163–K-167. Propozycje przyjęte przez właściciela: Z-022, Z-023, Z-024.
+Używaj istniejącego rejestru i testów grupy C (forward, backward, układ Fortran, check_grad, złożenia, CPU i GPU).
+
+1. Z-023, kolejność próbek. W `_patches` ustaw `batch = 2` dla wszystkich wymiarów. Dziś przypadki 1D i 3D mają
+   jedną próbkę, więc nie sprawdzają, że w kolumnach najszybciej zmienia się indeks próbki.
+2. Z-023, `output_padding`. Dodaj po jednym przypadku transponowanej konwolucji 1D, 2D i 3D z niezerowym
+   `output_padding`. Obraz wyjściowy ma być większy niż (grid - 1) * stride + dilation * (kernel - 1) + 1 - 2 * padding.
+   Wyrocznia musi dostać ten sam rozmiar: przekaż `output_padding` do F.conv_transpose*d, także w gałęzi 3D
+   funkcji `_patch_reference`. Przynajmniej w jednym przypadku weź output_padding >= stride (PyTorch pozwala na to,
+   gdy output_padding < dilation), bo dopiero wtedy potrzebne jest przycinanie `region` w `_im2col_transpose_grad`.
+3. K-163, `solve` jak torch.linalg.solve: wsad macierzy z macierzową i z wektorową prawą stroną, jedna macierz dla
+   wsadu prawych stron i wsad macierzy ze wspólną prawą stroną. Gradient współdzielonego operandu sumuje się po wsadzie.
+4. K-164, `trace` jak torch.trace: macierz prostokątna daje gradient o kształcie wejścia, a wejście o randze
+   innej niż 2 zgłasza ValueError.
+5. K-165: `im2col`, `col2im` i `col2im_transpose_gather` przyjmują rozmiar okna i krok typu np.int64 w 1D–3D.
+   Wynik taki sam jak w wyroczni dla zwykłej liczby.
+6. K-166: `avg_pool2d` zgłasza ValueError, gdy okno jest większe niż obraz z paddingiem (krok 1 i 2).
+Oczekiwane porażki: K-163–K-166 → xfail(strict=True). Punkty 1 i 2 mają przejść od razu, bo kod przeszedł już takie próby
+w przeglądzie. Porażka w nich oznacza nowy K albo błąd testu. K-167 to docstring, nie pisz do niego testu.
+
+Weryfikacja punktów 1 i 2 na kopii repo poza repozytorium: zamiana `transpose(1, 2, 0)` na `transpose(1, 0, 2)`
+w `_im2col1d_vectorized`, a osobno w `_im2col3d_vectorized`, oraz usunięcie przycinania `region` w `_im2col_transpose_grad`
+muszą dać porażki. Podaj w raporcie ich liczbę. K-159 i K-160 (ścieżki awaryjne, Z-021) są poza zakresem.
+```
+
+#### F1.6aN — naprawa K-163–K-167
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F1.6aN (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
+Napraw: K-163, K-164, K-165, K-166 i K-167 oraz wszystkie xfaile dodane w F1.6a.
+Zakres zmian: lunarlearn/core/tensor/ops.py (`solve`, `trace`, `avg_pool2d`, `im2col_transpose_flat`)
+i lunarlearn/core/tensor/utils.py (`_to_tuple`).
+- K-163: `solve` obsługuje wsady i broadcasting jak torch.linalg.solve. Transponuj tylko dwie ostatnie osie, a wkłady
+  współdzielonych operandów sumuj (wzór: `_matmul_impl`). W opisie commita wyprowadź gradient dla wsadu.
+- K-164: `trace` przyjmuje tylko macierze, także prostokątne, jak torch.trace. Inna ranga → ValueError z kształtem wejścia.
+- K-165: `_to_tuple` przyjmuje liczby całkowite NumPy.
+- K-166: ValueError z rozmiarem okna i obrazu po uwzględnieniu paddingu.
+- K-167: docstring w stylu `col2im_transpose_gather`. Nie ma testu: porównaj go z podpisem funkcji i kształtem wyniku dla 1D–3D.
+Uaktualnij docstringi `solve` i `trace` (kształty, wyjątki). Nie naprawiaj K-084, K-141, K-159 ani K-160.
+Po naprawie uruchom testy autogradu (F1.3) i wszystkich grup op-ów, także `pytest -m gpu`.
+```
+
+##### F1.6aN-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F1.6a (testy) i F1.6aN (naprawa K-163–K-167) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md (K-163–K-167, „Przegląd F1.6N-C”) i prompty F1.6a i F1.6aN w docs/PLAN.md (§6).
+Zakres: commity z `git log --oneline --grep="^F1.6a:"` i `git log --oneline --grep="^F1.6aN:"`.
+
+Sprawdź:
+1. Testy. Czy diff testów w F1.6aN to wyłącznie usunięte markery xfail? Czy wszystkie przypadki okien mają po dwie próbki?
+   Na kopii poza repo zepsuj kolejność próbek w `_im2col1d_vectorized` i `_im2col3d_vectorized` oraz usuń
+   przycinanie `region` w `_im2col_transpose_grad`: za każdym razem testy muszą padać.
+2. Naprawy. `solve` porównaj z torch.linalg.solve poza rejestrem: kilka osi wsadu, broadcasting obu operandów,
+   wektorowa prawa strona, także gdy jej kształt pasuje i do wsadu wektorów, i do macierzy. Sprawdź `trace`
+   dla macierzy prostokątnych i błędnych rang. Czy zmiana `_to_tuple` nie psuje innych op-ów?
+3. Zakres. Czy naprawiono tylko K-163–K-167, a reszta trafiła do STATUS.md? Czy zmiany API są w dzienniku decyzji?
+4. Opisy commitów. Czy matematyka gradientu `solve` dla wsadu jest poprawna?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem i proponowaną poprawką.
+Jeśli nie ma uwag — napisz to wprost.
+```
+
 #### F1.7 — testy operacji: grupa D
 
 **Agent · effort:** Codex · high
@@ -1516,3 +1593,4 @@ nie ma — F1.11 nie został wykonany albo nie dokończył zadania.
 | 2026-12-11 | Po przeglądzie F1.3a: K-070 naprawione od razu (D-030, Z-009); K-069, K-071 i K-073 do F1.3 i F1.3N, K-072 do F1.4 i F1.4N; w F1.3 nowe przypadki wielokrotnego użycia tensora. | Polecenie właściciela: wprowadzić uwagi z przeglądu. K-070 zatrzymałby F1.3 na regule „> 30% porażek z jednej przyczyny”. |
 | 2026-12-11 | Maski z porównań typu bool (D-031) wpięte w F1.3 i F1.3N razem z K-074 (`~x`). | Odpowiedź właściciela na Q-7. |
 | 2026-12-11 | Po F1.3N: testy op-ów od F1.4 także na GPU (Z-011, prompt F1.4); nowe zadanie F1.7a — wspólna mechanika autogradu w `ops.py` (K-084, K-093) po F1.7N, przed F1.8 (Z-012). | Decyzja właściciela. K-086 widać tylko na GPU; ta sama poprawka w ponad 50 op-ach naraz zamiast w czterech zadaniach N. |
+| 2026-12-12 | Nowe zadania F1.6a (T) i F1.6aN (N) przed F1.7: luki w testach grupy C oraz K-163–K-167, z promptami i przeglądem F1.6aN-C (Z-022, Z-023, Z-024). | Decyzja właściciela po przeglądzie F1.6N-C. Testy okien 1D i 3D nie wykrywały złej kolejności próbek. |
