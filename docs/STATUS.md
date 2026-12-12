@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-12 — F1.8-E, sesja 1. Backend, konfiguracja i konteksty. Plan w realizacji.
+Ostatnia aktualizacja: 2026-12-12 — F1.8-C po sesji 1 i rewizja planu: krok 5a i uzupełniony krok 7 (K-207–K-212, D-051). Plan w realizacji.
 
 ---
 
@@ -14,7 +14,7 @@ Ostatnia aktualizacja: 2026-12-12 — F1.8-E, sesja 1. Backend, konfiguracja i k
 | Gałąź robocza | `rework-F1.8` na czas F1.8. Po ostatniej sesji właściciel scala ją z `rework`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.8-E, sesja 2 (kroki 6–8 w `docs/plans/F1.8.md`, Tensor, Parameter, operacje i transfery w grafie). Zalecany przegląd F1.8-C po sesji 1. Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
+| Następne zadanie | F1.8-E, sesja 2 (kroki 5a i 6–8 w `docs/plans/F1.8.md`, Tensor, Parameter, operacje i transfery w grafie). Przegląd F1.8-C po sesji 1 wykonany, uwagi są w planie. Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
 | Testy | `pytest` — 3541 passed, 0 failed, 2 xfailed (K-004), 82 deselected. `pytest -m gpu` — 22 passed, 0 failed, 0 skipped, 3603 deselected. Grupy A–D na CuPy dały łącznie 3171 passed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
@@ -790,6 +790,16 @@ Remisy w max-poolingu sprawdza PyTorch (pierwsze maksimum), różnice skończone
 - K-201 i K-202 z §6 planu potwierdzono osobnymi próbami. K-203 i K-204 były już wpisane. K-206 dotyczy starego silnika.
   Bez nowych pytań do właściciela. Propozycje Z-033 i Z-034 poniżej.
 
+### Przegląd F1.8-C, sesja 1
+
+- Sprawdzono commity `44e9d65`, `abbf92b`, `aa2802d` i `2bdff8a` (kroki 1–5). Poważnych błędów nie znaleziono, kod trzyma się planu.
+  Powtórzono `pytest` (3541 passed, 2 xfailed), `pytest -m gpu` (22 passed, 0 skipped) i ruff (154 problemy).
+- Z 17 mutacji w kopii repo testy wykryły 14. Dwie niewykryte opisuje K-208. Trzecia, reset `C_DTYPE` przy przełączeniu
+  na GPU, jest nieszkodliwa, bo setter dopuszcza tylko float16.
+- Import modułów całego pakietu z `device: cpu` nie tworzy kontekstu CUDA, nie ustawia seeda CuPy i nie zajmuje jego puli pamięci.
+- Uwagi: K-207 (luka w planie, Z-035) oraz drobne K-208–K-211 (Z-036). Przy rewizji planu doszło K-212. Kodu i testów nie zmieniano.
+  Właściciel przyjął Z-035 i Z-036. Naprawy są w krokach 5a i 7 planu F1.8.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -913,6 +923,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-048 | 2026-12-12 | **Strona edukacyjna powstaje równolegle z biblioteką.** Wersja 1 obejmuje cały docelowy projekt, także funkcje, których nie ma jeszcze w kodzie (np. kernele CUDA). Angielska wersja jest główna, polska dostępna z przełącznika. Wyniki z LunarLearn trafiają do nazwanych slotów, a pusty slot mówi, na co czeka. Specyfikacja i status sesji: `docs/website/README.md`. Zmienia to kolejność z F9, gdzie strona była projektem po bibliotece. |
 | D-049 | 2026-12-12 | **Urządzenia i seed** (F1.8, D5, D6, D9 i D10). Pomocniki backendu przyjmują `cpu`, `gpu` i alias `cuda`. Tablice z różnych urządzeń w jednej operacji dają `RuntimeError`. Przeniesienie jest jawne. Brak CuPy przy `use_gpu()` daje `ImportError`, brak karty daje `RuntimeError`. Przy starcie z YAML w obu przypadkach pozostaje CPU z ostrzeżeniem. D-028 obejmuje także pierwszy transfer na GPU przed `use_gpu()`. |
 | D-050 | 2026-12-12 | **Konfiguracja i konteksty** (F1.8, D11 i D12). Z `lunarlearn.core` eksportowane są `apply_config`, `gpu_scope`, `mixed_precision`, `precision_scope` oraz `precision_and_device`. CLI działa po `apply_config(load_config())`. Brak klucza zachowuje wcześniejszą wartość. Błąd cofa zmiany. Konteksty przywracają urządzenie, typy i flagę mixed precision także po wyjątku. Domyślna precyzja dopuszcza float32 i float64. |
+| D-051 | 2026-12-12 | **Czekający seed CuPy** (F1.8, Z-035, rozszerza D-028 i D-049). Oprócz `use_gpu()` i transferu na GPU stosuje go operacja losowa na danych z GPU, także przy backendzie CPU. To samo dotyczy powrotu na GPU przy wyjściu z kontekstu (K-212). Operacje na danych z CPU nie uruchamiają CUDA. |
 
 ### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (do weryfikacji w F1.9)
 
@@ -1251,6 +1262,12 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-204 | otwarte | `nn/optim/optimizers/base_optimizer.py:91-96` (`_get_lr`) | `lr *= lr_scale` zmienia w miejscu tablicę `self.learning_rate`. Dla `lr=0.1`, `lr_scale=0.5` i gradientu 1 kolejne kroki mają 0,05, 0,025 i 0,0125 zamiast stałych 0,05. `lr_scale` parametru lub warstwy zmienia więc na stałe krok całego optymalizatora. Potwierdzone na CPU na `7dc109a`. To pkt 4 z §6 planu F1.8, nie dopisywać drugi raz. → F2.5. |
 | K-205 | otwarte | `nn/transformer/attention/causal_scaled_dot_product_attention.py:29` | `ops.ones(seq_len, seq_len)` przekazuje drugi wymiar jako `dtype`, więc forward rzuca `TypeError`. Potrzebne `ops.ones((seq_len, seq_len))`. Potwierdzone na CPU na `7dc109a`. → F3 gr. 10. |
 | K-206 | otwarte | `core/engine/engine.py:22,634,636` | Stary silnik odczytuje `backend.SCALLING_FACTOR`, a backend definiuje `SCALING_FACTOR`. Z lektury kodu, zasłonięte przez nieaktualne importy. Zniknie przy usuwaniu `core/engine` (D-005, F1.9). |
+| K-207 | otwarte | `core/backend/backend.py:318-321` (`set_seed`), `core/tensor/ops.py:3734,3881` | Po `set_seed()` przy backendzie CPU seed CuPy czeka na `use_gpu()` albo `to_device(..., "gpu")` (D-028). Według D1 planu F1.8 operacja bierze moduł z danych, więc po kroku 7 `dropout` i `multinomial` na tensorze z GPU użyją `cupy.random` bez tego seeda. Próba z `get_array_module(x).random`: dwa razy `set_seed(42)` dało różne ciągi, a na backendzie GPU ten sam. `torch.manual_seed` działa na wszystkie urządzenia. → F1.8, krok 7 (D-051). |
+| K-208 | otwarte | `tests/core/backend/test_config.py:205`, `core/backend/backend.py:410-420` | Luka w testach, kod działa poprawnie. Testy backendu przechodzą po usunięciu `_np.random.set_state(...)` z `apply_config` oraz po przeniesieniu seeda na początek. Brakuje testu `gpu` na backendzie GPU z dwoma przypadkami: `{"seed": 17, "scaling_factor": "invalid"}` i `cupy.random.seed` rzucające `MemoryError`. Po błędzie NumPy i CuPy mają kontynuować swoje ciągi. Próbny test przeszedł na obecnym kodzie i wykrył obie mutacje. → F1.8, krok 5a. |
+| K-209 | otwarte | `core/backend/backend.py:413` | `apply_config` cofa zmiany tylko po `Exception`. `KeyboardInterrupt` podczas ustawiania seeda zostawił backend `gpu` i float64 zamiast `cpu` i float32. Konteksty w `context.py` łapią `BaseException`. Poprawka: `except BaseException`. → F1.8, krok 5a. |
+| K-210 | otwarte | `core/backend/backend.py:277-281` (`use_gpu`) | Gdy `warmup_cupy()` rzuci wyjątek (np. brak pamięci), `use_gpu()` kończy się błędem, ale backend pozostaje na GPU. Było tak przed F1.8. Konteksty i `apply_config` pomijają rozgrzewkę. Potwierdzone z podmienioną rozgrzewką. → F1.8, krok 5a. |
+| K-211 | otwarte | `core/backend/config.py:116-121` (docstring `load_config`) | Przy YAML z `device: gpu`, bez karty i z samym `--dtype float64` import ostrzega i wybiera CPU, a `apply_config(load_config())` rzuca `RuntimeError`. Zachowanie jest zgodne z D11 planu F1.8. Docstring powinien mówić, że wynik zawiera też ustawienia z YAML i że wtedy trzeba podać `--device cpu`. → F1.8, krok 5a. |
+| K-212 | otwarte | `core/backend/context.py` (`_BackendScope._restore`) | Kontekst przywraca `xp` i `USING` bez `use_gpu()`, więc czekający seed CuPy nie jest stosowany. Na GPU `with precision_and_device("cpu"): set_seed(42)` zostawia po bloku backend `gpu` i stary ciąg CuPy, inny po każdym powtórzeniu. Seed zadziała dopiero po kolejnym `use_gpu()`. Potwierdzone na karcie. → F1.8, krok 5a. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1314,3 +1331,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-032 | 2026-12-12 | strona T0, Claude Code | Dopisać nowe K do zadań: K-204 do F2.5, K-203 do F3 gr. 1, K-205 do F3 gr. 10. W F2.5 sprawdzić też `SGDMomentum`: kod liczy `v = beta*v + (1-beta)*grad`, a `torch.optim.SGD` domyślnie `v = beta*v + grad`, więc bezpośrednie porównanie z wyrocznią nie przejdzie. | przyjęta → K-204 w F2.5 i prompcie F1.11, K-203 w F3 gr. 1, K-205 w F3 gr. 10; wyrocznia dla `SGDMomentum`: `torch.optim.SGD` z `lr * (1 - beta)` |
 | Z-033 | 2026-12-12 | F1.8-E, Codex | Po zamknięciu K-004 zaktualizować w osobnej sesji opis przełączania CPU/GPU na stronie edukacyjnej. Wpisy w `docs/website/README.md:114` i `docs/website/pages/autograd.md:945` zakładają, że K-004 pozostaje otwarte. | otwarta |
 | Z-034 | 2026-12-12 | F1.8-E, Codex | W F2.2 uwzględnić K-201 i K-202. Sprawdzić inicjalizację jąder konwolucji na GPU oraz kształt i ortogonalność wierszy lub kolumn dla obu orientacji macierzy prostokątnej. | otwarta |
+| Z-035 | 2026-12-12 | F1.8-C, Claude Code | Przed sesją 2 uzupełnić krok 7 planu F1.8 (K-207): operacje losowe na danych z GPU stosują czekający seed CuPy przed losowaniem, także przy backendzie CPU. Test `gpu`: dwa razy `set_seed(42)` i `dropout` na tensorze GPU przy backendzie CPU dają tę samą maskę. Rozszerza D-028. | przyjęta → D-051, D10 i krok 7 planu F1.8 |
+| Z-036 | 2026-12-12 | F1.8-C, Claude Code | Dołączyć K-208–K-211 do F1.8 jako jeden mały commit, najlepiej na początku sesji 2. Dotyczą plików z sesji 1. Plan musi wymienić nowy test z K-208. | przyjęta → krok 5a planu F1.8 (razem z K-212) |
