@@ -4,8 +4,10 @@ import sys
 from pathlib import Path
 from textwrap import dedent
 
+import numpy as np
 import pytest
 
+from tests.conftest import _BACKEND_STATE
 from tests.test_imports import _PACKAGES
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -128,6 +130,91 @@ def test_cli_overrides_are_available_on_request(tmp_path):
         args=("--config", "chosen.yaml", "--seed", "17", "--mixed_precision", "true"),
     )
     _assert_success(result)
+
+
+@pytest.mark.parametrize("filename", ["true", "false"])
+def test_boolean_looking_config_path_is_a_filename(tmp_path, monkeypatch, filename):
+    from lunarlearn.core.backend.config import load_config
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / filename).write_text("seed: 23\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["app", "--config", filename, "--autograd", "false"])
+    assert load_config() == {"config": filename, "seed": 23, "autograd": False}
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+def test_apply_cli_settings(lunar, monkeypatch, device):
+    from lunarlearn.core import apply_config
+    from lunarlearn.core.backend import backend
+    from lunarlearn.core.backend.config import load_config
+
+    monkeypatch.setattr(sys, "argv", [
+        "app", "--device", device, "--dtype", "float32", "--seed", "17",
+        "--mixed_precision", "true", "--autograd", "false", "--scaling_factor", "128",
+    ])
+    settings = load_config()
+    assert lunar.get_device() == "cpu" and backend.DTYPE == np.float64 and backend.SEED == 997
+    apply_config(settings)
+
+    array = backend.xp.zeros((2, 3), dtype=backend.DTYPE)
+    assert backend.device_of(array) == lunar.get_device() == device
+    assert array.dtype == backend.GLOBAL_DTYPE == np.float32
+    assert backend.MIXED_PRECISION is True and not lunar.is_grad_enabled()
+    assert backend.SCALING_FACTOR == 128
+    assert backend.SEED == 17
+    np.testing.assert_array_equal(np.random.random(4), np.random.RandomState(17).random_sample(4))
+    if device == "gpu":
+        import cupy
+
+        assert isinstance(array, cupy.ndarray)
+        expected = cupy.random.RandomState(17)
+        np.testing.assert_array_equal(cupy.random.random_sample(4).get(), expected.random_sample(4).get())
+    else:
+        assert isinstance(array, np.ndarray)
+
+
+def test_partial_config_leaves_omitted_settings_and_rng_untouched(lunar):
+    from lunarlearn.core.backend import backend
+
+    lunar.set_seed(73)
+    np.random.random(2)
+    state = np.random.get_state()
+    before = {name: getattr(backend, name) for name in _BACKEND_STATE}
+    lunar.apply_config({"mixed_precision": True})
+    assert {name: getattr(backend, name) for name in _BACKEND_STATE} == {
+        **before, "MIXED_PRECISION": True,
+    }
+    np.testing.assert_equal(np.random.get_state(), state)
+
+
+@pytest.mark.parametrize("invalid", [
+    {"seed": -1}, {"device": "tpu"}, {"dtype": "float16"}, {"autograd": "false"},
+    {"mixed_precision": 1}, {"scaling_factor": "invalid"},
+])
+def test_apply_config_rejects_invalid_values_without_side_effects(lunar, invalid):
+    from lunarlearn.core.backend import backend
+
+    before = {name: getattr(backend, name) for name in _BACKEND_STATE}
+    state = np.random.get_state()
+    with pytest.raises(ValueError):
+        lunar.apply_config({"dtype": "float32", "seed": 17, "autograd": False, **invalid})
+    assert {name: getattr(backend, name) for name in _BACKEND_STATE} == before
+    np.testing.assert_equal(np.random.get_state(), state)
+
+
+def test_apply_config_rolls_back_if_gpu_is_unavailable(lunar, monkeypatch):
+    from lunarlearn.core.backend import backend
+
+    monkeypatch.setattr(backend, "gpu_available", lambda: False)
+    before = {name: getattr(backend, name) for name in _BACKEND_STATE}
+    state = np.random.get_state()
+    with pytest.raises((ImportError, RuntimeError), match="CuPy|CUDA"):
+        lunar.apply_config({
+            "device": "gpu", "dtype": "float32", "seed": 17, "mixed_precision": True,
+            "autograd": False, "scaling_factor": 8,
+        })
+    assert {name: getattr(backend, name) for name in _BACKEND_STATE} == before
+    np.testing.assert_equal(np.random.get_state(), state)
 
 
 def test_cli_rejects_float16_as_default_dtype(tmp_path):

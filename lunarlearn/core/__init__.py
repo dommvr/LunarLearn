@@ -11,6 +11,7 @@ from .backend.backend import synchronize
 from .backend.backend import warmup_cupy
 from .backend.backend import use_gpu
 from .backend.backend import use_cpu
+from .backend.backend import apply_config
 from .backend.backend import set_seed
 from .backend.backend import set_float
 from .backend.backend import set_dtype
@@ -33,6 +34,7 @@ __all__ = [
     "warmup_cupy",
     "use_gpu",
     "use_cpu",
+    "apply_config",
     "set_seed",
     "set_float",
     "set_dtype",

@@ -17,7 +17,7 @@ from __future__ import annotations
 import warnings
 import numpy as _np
 from contextlib import contextmanager
-from lunarlearn.core.backend.config import CONFIG
+from lunarlearn.core.backend.config import CONFIG, _validate_config
 
 
 # ---------------------------
@@ -374,6 +374,61 @@ def set_safety_factor(factor: float = 0.8):
     """Set fraction of free GPU memory treated as 'safe' for large ops."""
     global SAFE_FACTOR
     SAFE_FACTOR = float(factor)
+
+
+def apply_config(config: dict) -> None:
+    """Apply runtime settings, restoring the previous state on failure.
+
+    Args:
+        config (dict): Settings from `load_config()` or a subset of them.
+            Omitted settings keep their current values. A GPU request is
+            explicit and requires an accessible CUDA device.
+
+    Raises:
+        ValueError: If a setting has an invalid value.
+        TypeError: If a factor cannot be converted to a number.
+        ImportError: If GPU was requested without CuPy.
+        RuntimeError: If CUDA cannot access the requested GPU.
+    """
+    global xp, USING, DTYPE, C_DTYPE, GLOBAL_DTYPE, MIXED_PRECISION
+    global AUTOGRAD_ENABLED, SAFE_FACTOR, SCALING_FACTOR, SEED, _CUPY_SEED_PENDING
+
+    _validate_config(config, "apply_config")
+    previous = (
+        xp, USING, DTYPE, C_DTYPE, GLOBAL_DTYPE, MIXED_PRECISION,
+        AUTOGRAD_ENABLED, SAFE_FACTOR, SCALING_FACTOR, SEED, _CUPY_SEED_PENDING,
+    )
+    numpy_state = _np.random.get_state() if "seed" in config else None
+    try:
+        if "dtype" in config:
+            set_dtype(config["dtype"])
+        if "mixed_precision" in config:
+            set_mixed_precision(config["mixed_precision"])
+        if "autograd" in config:
+            AUTOGRAD_ENABLED = config["autograd"]
+        if "safe_factor" in config:
+            set_safety_factor(config["safe_factor"])
+        if "scaling_factor" in config:
+            set_scaling_factor(config["scaling_factor"])
+        if "device" in config:
+            if config["device"].lower() == "gpu":
+                # An explicit seed supersedes any pending CPU seed.
+                if "seed" in config:
+                    _CUPY_SEED_PENDING = False
+                use_gpu(warmup=False)
+            else:
+                use_cpu()
+        # Reseeding discards the old sequence, so do it only after all other settings succeed.
+        if "seed" in config:
+            set_seed(config["seed"])
+    except Exception:
+        (
+            xp, USING, DTYPE, C_DTYPE, GLOBAL_DTYPE, MIXED_PRECISION,
+            AUTOGRAD_ENABLED, SAFE_FACTOR, SCALING_FACTOR, SEED, _CUPY_SEED_PENDING,
+        ) = previous
+        if numpy_state is not None:
+            _np.random.set_state(numpy_state)
+        raise
 
 
 # ===========================
