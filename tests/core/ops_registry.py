@@ -26,6 +26,7 @@ class OpSpec:
     the group tests where signatures differ. grad_args gives positional indices
     of differentiable tensor operands. A sequence argument means its tensors
     can receive gradients. An empty tuple means the operation is nondifferentiable.
+    Planned operations have a specified API that may still be missing.
     """
 
     name: str
@@ -33,6 +34,7 @@ class OpSpec:
     torch_op: Callable | None
     inputs: Callable[[], tuple[InputCase, ...]]
     grad_args: tuple[int, ...] = ()
+    planned: bool = False
 
     @property
     def differentiable(self):
@@ -885,66 +887,328 @@ _TARGET = np.array([[0.0, 1.0, 0.0], [1.0, 0.0, 1.0]])
 _PROBS = np.array([[0.3, 0.6, 0.1], [0.5, 0.2, 0.3]])
 _BOX = np.array([[0.0, 0.0, 1.8, 2.2]])
 _BOXES = np.array([[0.3, -0.2, 2.1, 1.8], [-0.4, 0.4, 1.2, 2.5]])
+_SPATIAL_LABELS = np.array([[0, 1, 0], [1, 0, 1]])
+_SPATIAL_LOGITS = np.stack([_MATRIX, -_MATRIX + 0.2], axis=1)
+_EXTREME = np.array([[-1000.0, -80.0, 0.0], [80.0, 1000.0, -0.5]])
+_SHIFTED_LOGITS = _MATRIX + np.array([[1000.0], [-1000.0]])
+
+
+def _scaled(a, scale=2.0):
+    return a * scale
+
+
+def _creation(*args, like=False):
+    edge = np.empty((0, 3)) if like else (0, 3)
+    return lambda: (_case("default", *args), _case("empty", edge, *args[1:]))
+
+
+def _probability_loss():
+    return (
+        _case("default", _PROBS, _TARGET),
+        _case("broadcast-labels", _PROBS, np.array([0.0, 1.0])),
+        _case(
+            "epsilon",
+            np.array([[0.1, 0.9, 0.4], [0.2, 0.6, 0.85]]),
+            _TARGET,
+            epsilon=0.25,
+        ),
+    )
+
+
+def _logit_loss():
+    return (
+        _case("default", _MATRIX, _TARGET),
+        _case("broadcast", _MATRIX, _TARGET[:1]),
+        _case("extreme", _EXTREME, _TARGET),
+    )
+
+
+def _box_pairs():
+    return (
+        _case("broadcast", _BOX, _BOXES),
+        _case("disjoint", _BOX, _BOXES + 4.0),
+        _case("epsilon", _BOX[0], _BOXES[0], eps=0.25),
+    )
 
 
 _D = (
-    OpSpec("dispatch_amp", "D", None, _example("identity", lambda a: a, _MATRIX), (2,)),
-    OpSpec("zeros", "D", torch.zeros, _example((2, 3))),
-    OpSpec("zeros_like", "D", torch.zeros_like, _example(_MATRIX)),
-    OpSpec("ones", "D", torch.ones, _example((2, 3))),
-    OpSpec("ones_like", "D", torch.ones_like, _example(_MATRIX)),
-    OpSpec("full", "D", torch.full, _example((2, 3), 0.25)),
-    OpSpec("full_like", "D", torch.full_like, _example(_MATRIX, 0.25)),
-    OpSpec("arange", "D", torch.arange, _example(1, 5, 2)),
-    OpSpec("eye", "D", torch.eye, _example(2, 3)),
-    OpSpec("random_normal", "D", torch.randn, _example((2, 3))),
-    OpSpec("random_uniform", "D", torch.Tensor.uniform_, _example((2, 3))),
-    OpSpec("relu", "D", torch.relu, _unary, (0,)),
-    OpSpec("sigmoid", "D", torch.sigmoid, _unary, (0,)),
-    OpSpec("softmax", "D", F.softmax, _example(_MATRIX), (0,)),
-    OpSpec("log_softmax", "D", F.log_softmax, _example(_MATRIX), (0,)),
-    OpSpec("log_sigmoid", "D", F.logsigmoid, _unary, (0,)),
-    OpSpec("mean_absolute_error", "D", F.l1_loss, _example(_MATRIX, _TARGET), (0, 1)),
-    OpSpec("mean_squared_error", "D", F.mse_loss, _example(_MATRIX, _TARGET), (0, 1)),
-    OpSpec("nll_loss", "D", F.nll_loss, _example(np.log(_PROBS), _LABELS), (0,)),
-    OpSpec("cross_entropy", "D", F.cross_entropy, _example(_MATRIX, _LABELS), (0,)),
+    OpSpec(
+        "dispatch_amp",
+        "D",
+        None,
+        lambda: (
+            _case("default", "multiply", _scaled, _MATRIX),
+            _case("forward-keyword", "multiply", _scaled, _MATRIX, scale=0.5),
+        ),
+        (2,),
+    ),
+    OpSpec("zeros", "D", torch.zeros, _creation((2, 3))),
+    OpSpec("zeros_like", "D", torch.zeros_like, _creation(_MATRIX, like=True)),
+    OpSpec("ones", "D", torch.ones, _creation((2, 3))),
+    OpSpec("ones_like", "D", torch.ones_like, _creation(_MATRIX, like=True)),
+    OpSpec("full", "D", torch.full, _creation((2, 3), 0.25)),
+    OpSpec("full_like", "D", torch.full_like, _creation(_MATRIX, 0.25, like=True)),
+    OpSpec(
+        "arange",
+        "D",
+        torch.arange,
+        lambda: (_case("default", 4), _case("start", 1, 4), _case("step", 5, 1, -2)),
+    ),
+    OpSpec(
+        "eye",
+        "D",
+        torch.eye,
+        lambda: (_case("default", 2), _case("rectangular", 2, 3), _case("empty", 0)),
+    ),
+    OpSpec(
+        "random_normal",
+        "D",
+        None,
+        lambda: (
+            _case("default", (128, 64)),
+            _case("scalar", ()),
+            _case("empty", (2, 0)),
+        ),
+    ),
+    OpSpec(
+        "random_uniform",
+        "D",
+        None,
+        lambda: (
+            _case("default", (128, 64)),
+            _case("interval", (128, 64), low=2.0, high=5.0),
+            _case("empty", (2, 0)),
+        ),
+    ),
+    OpSpec(
+        "relu",
+        "D",
+        torch.relu,
+        lambda: (*_unary(), _case("zero", np.array([-1.0, 0.0, 1.0]), smooth=False)),
+        (0,),
+    ),
+    OpSpec(
+        "sigmoid",
+        "D",
+        torch.sigmoid,
+        lambda: (*_unary(), _case("extreme", _EXTREME)),
+        (0,),
+    ),
+    OpSpec(
+        "softmax",
+        "D",
+        F.softmax,
+        lambda: (
+            _case("default", _MATRIX),
+            _case("first-axis", _MATRIX, axis=0),
+            _case("negative-axis", _CUBE, axis=-2),
+            _case("singleton", _MATRIX[:, :1]),
+            _case("large-shift", _SHIFTED_LOGITS),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "log_softmax",
+        "D",
+        F.log_softmax,
+        lambda: (
+            _case("default", _MATRIX),
+            _case("first-axis", _MATRIX, axis=0),
+            _case("negative-axis", _CUBE, axis=-2),
+            _case("epsilon", _MATRIX, epsilon=0.125),
+            _case("large-shift", _SHIFTED_LOGITS),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "log_sigmoid",
+        "D",
+        F.logsigmoid,
+        lambda: (*_unary(), _case("extreme", _EXTREME)),
+        (0,),
+    ),
+    OpSpec(
+        "elu",
+        "D",
+        F.elu,
+        lambda: (
+            *_unary(),
+            _case("alpha", _MATRIX, alpha=0.4),
+            _case("zero", np.array([-1.0, 0.0, 1.0]), smooth=False),
+        ),
+        (0,),
+        planned=True,
+    ),
+    OpSpec("stop_gradient", "D", torch.Tensor.detach, _example(_MATRIX), planned=True),
+    OpSpec(
+        "mean_absolute_error",
+        "D",
+        F.l1_loss,
+        lambda: (
+            *(case for case in _binary() if case.name != "empty"),
+            _case("ties", _MATRIX, _MATRIX.copy(), smooth=False),
+        ),
+        (0, 1),
+    ),
+    OpSpec(
+        "mean_squared_error",
+        "D",
+        F.mse_loss,
+        lambda: tuple(case for case in _binary() if case.name != "empty"),
+        (0, 1),
+    ),
+    OpSpec(
+        "nll_loss",
+        "D",
+        F.nll_loss,
+        lambda: (
+            _case("default", np.log(_PROBS), _LABELS),
+            _case(
+                "spatial",
+                _SPATIAL_LOGITS
+                - np.logaddexp.reduce(_SPATIAL_LOGITS, axis=1, keepdims=True),
+                _SPATIAL_LABELS,
+            ),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "cross_entropy",
+        "D",
+        F.cross_entropy,
+        lambda: (
+            _case("default", _MATRIX, _LABELS),
+            _case("class-first", _MATRIX.T, np.array([1, 1]), axis=0),
+            _case(
+                "spatial-class-last",
+                np.moveaxis(_SPATIAL_LOGITS, 1, -1),
+                _SPATIAL_LABELS,
+            ),
+            _case("epsilon", _MATRIX, _LABELS, epsilon=0.125),
+            _case("extreme", _EXTREME, _LABELS),
+        ),
+        (0,),
+    ),
     OpSpec(
         "binary_cross_entropy",
         "D",
         F.binary_cross_entropy,
-        _example(_PROBS, _TARGET),
+        _probability_loss,
         (0, 1),
     ),
     OpSpec(
         "binary_cross_entropy_with_logits",
         "D",
         F.binary_cross_entropy_with_logits,
-        _example(_MATRIX, _TARGET),
+        _logit_loss,
         (0, 1),
     ),
-    OpSpec("dice", "D", None, _example(_PROBS, _TARGET), (0, 1)),
-    OpSpec("binary_cross_entropy_dice", "D", None, _example(_PROBS, _TARGET), (0, 1)),
+    OpSpec(
+        "dice",
+        "D",
+        None,
+        lambda: (
+            _case("default", _PROBS, _TARGET),
+            InputCase("smooth", (_PROBS, _TARGET), {"smooth": 0.25}),
+        ),
+        (0, 1),
+    ),
+    OpSpec("binary_cross_entropy_dice", "D", None, _example(_MATRIX, _TARGET), (0, 1)),
     OpSpec(
         "cosine_similarity",
         "D",
         F.cosine_similarity,
-        _example(_MATRIX, _TARGET),
+        lambda: (
+            _case("default", _MATRIX, _TARGET),
+            _case("broadcast", _MATRIX, _TARGET[:1]),
+            _case("epsilon", _MATRIX * 0.01, _TARGET, epsilon=0.25),
+        ),
         (0, 1),
     ),
-    OpSpec("focal", "D", None, _example(_MATRIX, _TARGET), (0, 1)),
-    OpSpec("huber", "D", F.huber_loss, _example(_MATRIX, _TARGET), (0, 1)),
-    OpSpec("kl_divergence", "D", F.kl_div, _example(_PROBS, _PROBS[:, ::-1]), (0, 1)),
+    OpSpec(
+        "focal",
+        "D",
+        None,
+        lambda: (
+            _case("default", _MATRIX, _TARGET),
+            _case("broadcast-alpha-gamma", _MATRIX, _TARGET[:1], alpha=0.3, gamma=1.5),
+            _case("gamma-zero", _MATRIX, _TARGET, gamma=0.0),
+            _case("scalar", np.array(-0.4), np.array(1.0)),
+        ),
+        (0, 1),
+    ),
+    OpSpec(
+        "huber",
+        "D",
+        F.huber_loss,
+        lambda: (
+            _case("default", _MATRIX, _TARGET),
+            _case("broadcast-delta", _MATRIX, _TARGET[:1], delta=0.6),
+            _case(
+                "transition",
+                np.array([0.5, -0.5]),
+                np.zeros(2),
+                delta=0.5,
+                smooth=False,
+            ),
+        ),
+        (0, 1),
+    ),
+    OpSpec(
+        "kl_divergence",
+        "D",
+        F.kl_div,
+        lambda: (
+            _case("default", _PROBS, _PROBS[:, ::-1]),
+            _case("broadcast", _PROBS, _PROBS[:1]),
+            _case("epsilon", _PROBS, _PROBS[:, ::-1], epsilon=0.25),
+        ),
+        (0, 1),
+    ),
     OpSpec(
         "triplet",
         "D",
-        F.triplet_margin_loss,
-        _example(_MATRIX, _MATRIX + 0.2, _MATRIX[:, ::-1]),
+        None,
+        lambda: (
+            _case("default", _MATRIX, _MATRIX[:, ::-1], _MATRIX + 0.2),
+            _case(
+                "broadcast-margin-epsilon",
+                _MATRIX,
+                _MATRIX[:1] + 0.2,
+                _MATRIX[:, ::-1],
+                margin=1.5,
+                epsilon=0.05,
+            ),
+        ),
         (0, 1, 2),
     ),
-    OpSpec("bbox_iou", "D", None, _example(_BOX, _BOXES), (0, 1)),
-    OpSpec("iou_loss", "D", None, _example(_BOX, _BOXES), (0, 1)),
-    OpSpec("dropout", "D", F.dropout, _example(_MATRIX, 0.75), (0,)),
-    OpSpec("multinomial", "D", torch.multinomial, _example(_PROBS)),
+    OpSpec("bbox_iou", "D", None, _box_pairs, (0, 1)),
+    OpSpec("iou_loss", "D", None, _box_pairs, (0, 1)),
+    OpSpec(
+        "dropout",
+        "D",
+        None,
+        lambda: (
+            _case("default", _MATRIX, 0.75),
+            _case("evaluation", _MATRIX, 0.3, training=False),
+            _case("all-kept", _MATRIX, 1.0),
+            _case("statistics", np.ones((128, 64)), 0.3, smooth=False),
+        ),
+        (0,),
+    ),
+    OpSpec(
+        "multinomial",
+        "D",
+        None,
+        lambda: (
+            _case("default", _PROBS),
+            _case(
+                "categorical",
+                np.array([[0.25, 0.75, 0.0], [0.0, 0.0, 1.0]]),
+                num_samples=4096,
+            ),
+        ),
+    ),
 )
 
 
