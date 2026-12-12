@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-12 — naprawa grupy C (F1.6N).
+Ostatnia aktualizacja: 2026-12-12 — przegląd naprawy grupy C (F1.6N-C).
 
 ---
 
@@ -14,7 +14,7 @@ Ostatnia aktualizacja: 2026-12-12 — naprawa grupy C (F1.6N).
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | Zalecany przegląd F1.6N-C, następnie F1.7 — testy grupy D. K-084 i K-141 zostają na F1.7a. |
+| Następne zadanie | F1.7 — testy grupy D. K-084 i K-141 zostają na F1.7a. |
 | Testy | `pytest` — 2389 passed, 0 failed, 24 xfailed, 66 deselected. `pytest -m gpu` — 6 passed, 0 failed. Podprocesy GPU grup A, B i C — odpowiednio 519 passed, 1044 passed / 9 xfailed oraz 515 passed / 13 xfailed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
@@ -375,7 +375,8 @@ Remisy w max-poolingu sprawdza PyTorch (pierwsze maksimum), różnice skończone
 
 - Commit `e17ea43` zamyka K-055, K-089 i K-143–K-158 oraz część K-011 dotyczącą `svd`.
   Opis commita zawiera wyprowadzenia gradientów, w tym dla konwolucji zwykłej i transponowanej,
-  okien, poolingu i interpolacji. Bez zmian publicznego API i decyzji właściciela.
+  okien, poolingu i interpolacji. Bez decyzji właściciela. Zmiana przyjmowanych wartości
+  `scale_factor` w `upsample`: D-039.
 - Grupa C na CPU i GPU ma po 515 passed, 0 failed, 13 xfailed i 0 XPASS. Zdjęto 196 markerów
   na CPU i 316 na GPU. Zostały wyłącznie hooki aktywacji K-084 (12) i K-141 (1) na F1.7a.
   W `avg_pool2d` redukcja w obrębie kanału przechodzi także próbę `channels` z K-154.
@@ -390,6 +391,24 @@ Remisy w max-poolingu sprawdza PyTorch (pierwsze maksimum), różnice skończone
   Nowy K-163 dotyczy wsadów poza udokumentowanym zakresem `solve` (Z-022). K-159 i K-160 nadal
   wymagają oddzielnych prób dla ścieżek awaryjnych (Z-021). W F1.8 wystarczy zweryfikować K-055
   po zmianie dostępu do backendu (Z-020).
+
+### Przegląd F1.6N-C
+
+- Przegląd (Claude Code) potwierdził naprawy z F1.6N. Na CPU porównał z PyTorchem lub wzorem ok. 1800
+  przypadków spoza rejestru, w tym konwolucje 1D–3D z `output_padding`, a na GPU mniejszy zestaw tych samych
+  prób. Rozbieżności dały tylko `solve` dla wsadów (K-163) i `trace` (K-164). Kodu ani testów nie zmieniano.
+- Luka w testach: przypadki okien 1D i 3D w rejestrze mają jedną próbkę (`tests/core/ops_registry.py:718`,
+  `batch = 2 if dim == 2 else 1`), więc nie sprawdzają, że w kolumnach najszybciej zmienia się indeks próbki.
+  W kopii poza repo zepsuto tę kolejność w `_im2col1d_vectorized` razem z `_col2im1d_vectorized`, a osobno
+  w `_im2col3d_vectorized`. Za każdym razem `test_ops_c.py` dał 515 passed i 0 failed. Ten sam błąd w 2D daje
+  42 failed. Przy `batch = 2` w każdym wymiarze poprawny kod nadal daje 515 passed, a zepsute `im2col` 1D i 3D
+  razem 63 failed (Z-023).
+- Rejestr nie ma też przypadku z `output_padding`: usunięcie przycinania `region` w `_im2col_transpose_grad`
+  nie psuje żadnego testu. Próby przeglądu potwierdziły zgodność samego kodu z PyTorchem (Z-023).
+- Sprostowanie opisu `e17ea43`: backward biliniowego `upsample` (K-157) nie uśredniał gradientów, tylko rzucał
+  `TypeError` na argumentach `avg_pool2d`. Opis pomija też, że naprawa usunęła zależność interpolacji od SciPy.
+- Nowe otwarte: K-164–K-167. `tests/core` na CPU: 2270 passed, 23 xfailed, 0 failed. `pytest tests/core -m gpu`:
+  5 passed, w tym grupa C 515 passed i 13 xfailed. `ruff check lunarlearn tests` nadal zgłasza 156 problemów.
 
 ### Kamienie milowe
 
@@ -425,8 +444,8 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Obszar | Ścieżka | Status | Cel | Teraz | Uwagi / problemy |
 |---|---|---|---|---|---|
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Start i podstawowe API sprawdzone na CPU/GPU. Otwarte K-004, K-027, K-062, K-063, K-066, K-067. `context.py` naprawić i eksportować (D-014). |
-| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L2 | Gradienty, hooki, kopie, maski i promocja typów zgodne z PyTorchem na CPU. Narzędzia konwolucji i interpolacji sprawdzone na CPU i GPU w grupie C. Otwarte K-004, K-015, K-094, K-099, K-106, K-159 i K-160. |
-| Operacje (112 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L0 | Grupy A–C osiągnęły L4 dla przypadków z rejestru poza hookami K-084 i K-141. Grupa D ma dane w rejestrze. Otwarte K-011 (`dice`), K-013, K-064, K-084, K-091, K-093, K-109, K-113, K-137, K-138, K-141, K-142 i K-163. |
+| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L2 | Gradienty, hooki, kopie, maski i promocja typów zgodne z PyTorchem na CPU. Narzędzia konwolucji i interpolacji sprawdzone na CPU i GPU w grupie C. Otwarte K-004, K-015, K-094, K-099, K-106, K-159, K-160 i K-165. |
+| Operacje (112 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L0 | Grupy A–C osiągnęły L4 dla przypadków z rejestru poza hookami K-084 i K-141. Grupa D ma dane w rejestrze. Otwarte K-011 (`dice`), K-013, K-064, K-084, K-091, K-093, K-109, K-113, K-137, K-138, K-141, K-142, K-163, K-164, K-166 i K-167. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L0 | K-020 |
 | Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |
 | Module, kontenery, Stateful | `nn/*.py`, `core/stateful.py` | Rdzeń | L4 | L0 | |
@@ -502,6 +521,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-036 | 2026-12-11 | **Remis w `maximum` i `minimum` jak w PyTorchu** (decyzja właściciela po przeglądzie F1.4N-C). Gradient trafia do wybranego argumentu, a przy `a == b` każdy argument dostaje połowę. Wcześniej cały gradient dostawał lewy argument, więc pochodna ReLU w zerze zależała od kolejności argumentów. Spójne z D-034 (`clip`). Skutek dla ReLU: K-113 (K-112). |
 | D-037 | 2026-12-12 | **Redukcje i kształty grupy B.** `cumsum` dla bool i int oraz `argmax` i `argmin` zwracają int64. Redukcje `max` i `min` dzielą gradient równo pomiędzy remisy jak `torch.amax` i `torch.amin`. `expand_dims(a, axis)` przyjmuje liczbę, krotkę lub listę osi określonych względem rangi wyjścia. `norm` liczy normę wektorową i przy `ord=2` dodaje `eps` pod pierwiastkiem. `normalize` i `l2_normalize` dodają `eps` do normy. Wdrożenie F1.5N. |
 | D-038 | 2026-12-12 | **Weryfikacja `renorm` na progu przycinania (Q-9).** Właściciel zatwierdził przesunięcie wektora z progu wyłącznie w próbie różnic skończonych. Oryginalny punkt pozostaje w porównaniach z PyTorchem. |
+| D-039 | 2026-12-12 | **`upsample` wymaga dodatniego całkowitego `scale_factor`** (zmiana z F1.6N, `e17ea43`, dopisana w F1.6N-C, bez osobnej decyzji właściciela). Inne wartości dają `ValueError`. Wcześniej forward biliniowy na CPU przyjmował też 1.5 i 2.0, ale wartości były błędne (K-155), a backward nie działał (K-157). Adnotacja typu od początku podawała `int`. |
 
 ### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (do weryfikacji w F1.9)
 
@@ -786,6 +806,10 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-161 | otwarte | `nn/layers/conv_transpose_nd.py:119` | Z lektury warstwy wynika, że rozmiar wyjścia pomija dylatację. Efektywny rozmiar jądra to `dilation * (kernel - 1) + 1`. Przy jądrze 3 i dylatacji 2 brakuje dwóch pozycji. → F3. |
 | K-162 | otwarte | `nn/layers/conv_nd.py:163,193`, `nn/layers/conv_transpose_nd.py:143,175` | Warstwy wpisują wyniki tensorowe grup do surowego bufora `xp.zeros`. Na CPU osobna próba przypisania tensora 4D do wycinka NumPy rzuca `ValueError`. Zapis samych danych utraciłby graf autogradu. Sprawdzić warstwy po K-060 i K-013. → F3. |
 | K-163 | otwarte | `core/tensor/ops.py:3813,3852,3867` (`_solve_impl`) | Dokumentacja opisuje tylko pojedynczą macierz. Na CPU dla trzech macierzy jednostkowych 2×2 i prawej strony `(3,2,1)` forward daje `(3,2,1)`, a backward sumy rzuca `LinAlgError`. `A.T` ma kształt `(2,2,3)` i `X_2d.T` też odwraca wszystkie osie. Dla wektora `X[:, 0]` wybiera złą oś we wsadzie. Poza przypadkami F1.6, Z-022. |
+| K-164 | otwarte | `core/tensor/ops.py:2235,2254` (`_trace_impl`) | `trace` po cichu przyjmuje wejścia spoza dokumentacji, która opisuje tylko macierz kwadratową. Dla `(2,2,2)` ślad jest liczony po dwóch pierwszych osiach, a gradient ma kształt `(2,2)`. Dla `(3,2,2)` backward rzuca `ValueError`. Dla macierzy `(2,3)` gradient ma kształt `(2,2)` zamiast `(2,3)`. Naprawa: `ValueError` w forwardzie albo ślad po dwóch ostatnich osiach z gradientem o kształcie wejścia. F1.6N-C, Z-022. |
+| K-165 | otwarte | `core/tensor/utils.py:234` (`_to_tuple`) | Regresja z naprawy K-151. `im2col` i `col2im` w 1D odrzucają rozmiar okna będący liczbą całkowitą NumPy: `ops.im2col(x, np.int64(2), 1)` dla `x` o kształcie `(1,1,6)` dawało `(2,5)`, a teraz rzuca `ValueError`. Dla 2D, 3D i kroku było tak już wcześniej. Naprawa: `isinstance(x, (int, np.integer))`, jak w `upsample`. F1.6N-C, Z-024. |
+| K-166 | otwarte | `core/tensor/ops.py:3650` (`_avg_pool2d_impl`) | Okno większe niż obraz z paddingiem nie daje czytelnego błędu. Dla obrazu 2×2, okna 3 i kroku 2 `int(x / s)` zaokrągla do zera i pojawia się `cannot reshape array of size 0`. Przy kroku 1 wynik jest pusty, `(1,1,0,0)`. PyTorch zgłasza błąd w obu przypadkach. Wcześniej zasłaniało to K-153. Naprawa: `ValueError` z rozmiarami okna i obrazu. F1.6N-C, Z-024. |
+| K-167 | otwarte | `core/tensor/ops.py:2963` (`im2col_transpose_flat`) | Docstring opisuje tylko wejście 4D i nieistniejący argument `f`, a pomija `kernel_size`, `padding`, `dilation` i `groups`. Funkcja obsługuje 1D–3D. Weryfikacja przez porównanie z podpisem i docstringiem `col2im_transpose_gather`. F1.6N-C, Z-024. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -836,4 +860,6 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-019 | 2026-12-12 | F1.5N-C, Claude Code | Do promptów F1.6 i F1.7 dodać test backwardu z wejściem w układzie Fortran i test hooków aktywacji, na wzór grupy B (§5). K-139 nie wykrył żaden test, bo wszystkie dane rejestru mają układ C. | przyjęta → prompty F1.6 i F1.7 (PLAN.md); K-084 i K-141 wyłączone z F1.6N i F1.7N |
 | Z-020 | 2026-12-12 | F1.6, Codex | Uzgodnić opis F1.8 z zakresem F1.6N. K-055 ma już 132 markery GPU, więc naprawę zacząć od niego w F1.6N. Wprost uwzględnić też K-154, który zasłania K-153. Zostawić K-084 i K-141 na F1.7a. | naprawy wykonane w F1.6N, otwarta aktualizacja opisu F1.8 |
 | Z-021 | 2026-12-12 | F1.6, Codex | Zaplanować T→N dla K-159 i K-160. Wymusić partie po jednej próbce i porównać obie ścieżki z tą samą wyrocznią dla 1D–3D, także dla float32. | otwarta |
-| Z-022 | 2026-12-12 | F1.6N, Codex | Zaplanować T→N dla K-163. Ustalić zakres `solve` dla wsadów i sprawdzić macierzowe oraz wektorowe prawe strony, w tym współdzielone między macierzami. | otwarta |
+| Z-022 | 2026-12-12 | F1.6N, Codex | Zaplanować T→N dla K-163. Ustalić zakres `solve` dla wsadów i sprawdzić macierzowe oraz wektorowe prawe strony, w tym współdzielone między macierzami. F1.6N-C: dołączyć K-164, bo `trace` ma ten sam problem z zakresem wejść. | otwarta |
+| Z-023 | 2026-12-12 | F1.6N-C, Claude Code | W zadaniu T ustawić `batch = 2` dla wszystkich wymiarów w `_patches` (`tests/core/ops_registry.py:718`) i dodać po jednym przypadku transponowanej konwolucji z `output_padding` dla 1D–3D. Dziś zła kolejność próbek w kolumnach 1D i 3D przechodzi wszystkie testy. Zrobić przed Z-021 albo razem z nią, bo K-159 to ten sam rodzaj błędu. | otwarta |
+| Z-024 | 2026-12-12 | F1.6N-C, Claude Code | Zaplanować małe T→N dla K-165, K-166 i K-167 (argumenty i dokumentacja operacji okienkowych), np. razem z Z-021. | otwarta |
