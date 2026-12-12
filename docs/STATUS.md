@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-12 — F1.7c, testy ścieżek awaryjnych operacji kolumnowych (K-159 i K-160).
+Ostatnia aktualizacja: 2026-12-12 — F1.7cN, naprawa ścieżek awaryjnych operacji kolumnowych (K-159 i K-160).
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-12 — F1.7c, testy ścieżek awaryjnych operacji
 | Gałąź robocza | `rework` (od commita `d381ff3`) |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.7cN (K-159 i K-160). Potem F1.7d i F1.7dN (K-195), a po nich F1.8, etap P (plan przełączania CPU/GPU w runtime). Warstwy z K-169 zostają na F3. |
-| Testy | `pytest` — 3355 passed, 0 failed, 93 xfailed, 67 deselected. `pytest -m gpu` — 7 passed, 0 failed, w tym grupa C z 803 passed i 91 xfailed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
+| Następne zadanie | F1.7d (testy K-195), potem F1.7dN (naprawa K-195) i F1.8, etap P (plan przełączania CPU/GPU w runtime). Warstwy z K-169 zostają na F3. |
+| Testy | `pytest` — 3446 passed, 0 failed, 2 xfailed, 67 deselected. `pytest -m gpu` — 7 passed, 0 failed, w tym grupa C z 894 passed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
 ### Środowisko F0.1
@@ -675,6 +675,22 @@ Remisy w max-poolingu sprawdza PyTorch (pierwsze maksimum), różnice skończone
 - Pełny szybki zestaw CPU dał 3355 passed, 0 failed, 93 xfailed i 67 deselected. `ruff check tests`
   przechodzi, a `ruff check lunarlearn tests` zgłasza 154 wcześniejsze problemy. Bez nowych K, Q ani Z.
 
+### Weryfikacja F1.7cN
+
+- Naprawy K-159 i K-160 są w `f1f23a2`. Uruchomienie z `--runxfail` dało 91 failed i 87 passed przed
+  naprawą oraz 178 passed po niej. Z testów usunięto markery 88 przypadków K-159 i 3 przypadków K-160.
+- Przy domyślnej konfiguracji float32 publiczny `im2col` zachowuje dokładne wartości float64 w 1D–3D,
+  także gdy awaryjne przetwarzanie dzieli trzy próbki na partie 2+1.
+- Pełny szybki zestaw CPU dał 3446 passed, 0 failed, 2 xfailed (K-004) i 67 deselected.
+  Autograd F1.3, rejestr i grupy A–D na CPU dały 3270 passed, 0 failed, 1 xfailed (K-004) i 4 deselected.
+- Pierwszy przebieg `pytest -m gpu` na GTX 1060 dał 6 passed i 1 failed. Podproces grupy D przekroczył
+  limit 120 s. Bezpośredni przebieg D z tymczasowym `CUPY_CACHE_DIR` dał 658 passed w 111,61 s.
+  Powtórzenie `pytest -m gpu` z tym samym cache oraz `OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1`
+  i `OPENBLAS_NUM_THREADS=1` dało 7 passed i 0 failed. Grupy A–D zaliczyły odpowiednio 519, 1053,
+  894 i 658 przypadków. Podproces grupy D skorzystał z cache i zakończył się w 18,48 s.
+- `ruff check tests` przechodzi, a `ruff check lunarlearn tests` zgłasza 154 wcześniejsze problemy,
+  w tym jedno istniejące F841 w `utils.py`. K-194 pozostaje w F1.8 według Z-028. Bez nowych K, Q ani Z.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -709,8 +725,8 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Obszar | Ścieżka | Status | Cel | Teraz | Uwagi / problemy |
 |---|---|---|---|---|---|
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Start i podstawowe API sprawdzone na CPU/GPU. Otwarte K-004, K-027, K-062, K-063, K-066, K-067. `context.py` naprawić i eksportować (D-014). |
-| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L2 | Gradienty, hooki, kopie, maski i promocja typów zgodne z PyTorchem na CPU. Narzędzia konwolucji i interpolacji sprawdzone na CPU i GPU w grupie C. Otwarte K-004, K-015, K-094, K-099, K-106, K-159, K-160 i K-195. |
-| Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. F1.7c dodaje testy awaryjnego przetwarzania kolumn z xfailami K-159 i K-160. Poza tym pokryciem pozostają K-109, K-137, K-138 i K-142. |
+| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L2 | Gradienty, hooki, kopie, maski i promocja typów zgodne z PyTorchem na CPU. Narzędzia konwolucji i interpolacji sprawdzone na CPU i GPU w grupie C, także ścieżki awaryjne operacji kolumnowych. Otwarte K-004, K-015, K-094, K-099, K-106, K-194 i K-195. |
+| Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. W grupie C przechodzą też testy awaryjnego przetwarzania kolumn z F1.7c. Poza tym pokryciem pozostają K-109, K-137, K-138 i K-142. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L0 | K-020, K-193 |
 | Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |
 | Module, kontenery, Stateful | `nn/*.py`, `core/stateful.py` | Rdzeń | L4 | L0 | |
@@ -1080,8 +1096,8 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-156 | naprawione (`e17ea43`) | `core/tensor/ops.py:3604` | Backward `upsample(mode="nearest")` sumuje oś 3, po czym oś 5 już nie istnieje. `AxisError` także dla skali 1. Suma powinna obejmować obie osie powtórzeń w pierwotnym kształcie sześciowymiarowym. |
 | K-157 | naprawione (`e17ea43`) | `core/tensor/ops.py:3607` | Backward biliniowego `upsample` woła `avg_pool2d` na tablicy z nieobsługiwanymi argumentami `kernel_size` i `stride`. Sama średnia też nie jest pochodną. Każdy punkt wyjścia wnosi do sąsiadów swój gradient z wagami interpolacji z forwardu. |
 | K-158 | naprawione (`e17ea43`) | `core/tensor/utils.py:1515` | Biliniowy `upsample` na GPU kończy się `AttributeError`, bo CuPy nie udostępnia `cupy.ndimage`. W tym środowisku działa `cupyx.scipy.ndimage.zoom`, ale nadal trzeba uwzględnić konwencję współrzędnych K-155 i backward K-157. |
-| K-159 | otwarte | `core/tensor/utils.py:349,428,558,640,750,915,1010,1106,1263` (`_*_safe_batch`) | Ścieżki awaryjne, używane po wyjątku ścieżki podstawowej (w praktyce przy braku pamięci GPU), dzielą kolumny na ciągłe bloki według próbki, choć indeks próbki zmienia się najszybciej. Przy wymuszeniu partii 1 na `arange(8).reshape(2,1,1,4)` i oknie 1×1 wyjście zawiera 0,1,2,… zamiast 0,4,1,5,…, a składanie poprawnych kolumn miesza próbki. Publiczny op zwraca wtedy złe wartości bez błędu. Potwierdzone w 1D–3D na CPU i GPU dla `im2col`, `col2im` i `col2im_transpose`, gdy partia jest mniejsza niż liczba próbek. Próba poza repo: podział z osobną osią próbki `(wiersze, pozycje, m)` daje zgodność ze ścieżką podstawową. Z-021 → F1.7c i F1.7cN. |
-| K-160 | otwarte | `core/tensor/utils.py:349,640,1010` (`_im2col*d_safe_batch`) | Awaryjne `im2col*d_safe_batch` rzutuje wynik na globalny `DTYPE`. Dla wejścia float32 w konfiguracji testowej pomocnik zwraca float64. Publiczny op rzutuje wynik ponownie na typ wejścia, ale przy domyślnym configu float32 wejście float64 traci wcześniej precyzję (błąd ok. 2e-8 dla wartości rzędu 1). Z-021 → F1.7c i F1.7cN. |
+| K-159 | naprawione (`f1f23a2`) | `core/tensor/utils.py:322,339` (`_im2col_safe_batch`, `_slice_col_batch`) | Praca na ciągłych blokach kolumn mieszała próbki, ponieważ kolumna `p * m + n` należy do próbki `n` na pozycji `p`. Dla dwóch próbek o wartościach [0, 1] i [10, 11] poprawny układ to [0, 10, 1, 11]. W 1D–3D wspólne pomocniki łączą lub wycinają partie wzdłuż osi próbek w kształcie `(wiersze, pozycje, próbki)` i dopiero potem spłaszczają kolumny. |
+| K-160 | naprawione (`f1f23a2`) | `core/tensor/utils.py:322` (`_im2col_safe_batch`) | Awaryjne `im2col` rzutowało wynik na globalny `DTYPE`. Przy konfiguracji float32 traciło precyzję wejść float64, a przy konfiguracji testowej wynik pomocnika dla wejścia float32 miał typ float64. Usunięcie rzutowania zachowuje typ wejścia i jego precyzję. |
 | K-161 | otwarte | `nn/layers/conv_transpose_nd.py:119` | Z lektury warstwy wynika, że rozmiar wyjścia pomija dylatację. Efektywny rozmiar jądra to `dilation * (kernel - 1) + 1`. Przy jądrze 3 i dylatacji 2 brakuje dwóch pozycji. → F3. |
 | K-162 | otwarte | `nn/layers/conv_nd.py:163,193`, `nn/layers/conv_transpose_nd.py:143,175` | Warstwy wpisują wyniki tensorowe grup do surowego bufora `xp.zeros`. Na CPU osobna próba przypisania tensora 4D do wycinka NumPy rzuca `ValueError`. Zapis samych danych utraciłby graf autogradu. Sprawdzić warstwy po K-060 i K-013. → F3. |
 | K-163 | naprawione (`f370f1e`) | `core/tensor/ops.py:3803–3813,3852,3867` (`_solve_impl`) | Dla wsadu trzech macierzy 2×2 `A.T` ma kształt `(2,2,3)` i backward rzuca `LinAlgError`. `X_2d.T` też odwraca wszystkie osie. Brakuje sumowania gradientów współdzielonych operandów. Wsad wektorów `(3,2)` trafia do solvera jako macierz, a dla wspólnego wektora `X[:, 0]` wybiera złą oś. CuPy 14.2.0 odrzuca też w forwardzie macierze o różnych wymiarach wsadu, więc trzeba jawnie rozgłosić operandy. |
@@ -1168,7 +1184,7 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-018 | 2026-12-12 | F1.5N-C, Claude Code | Dopisać K-141 do promptu F1.7a. Obecny prompt zakazuje zmian matematyki i zakłada jeden wzorzec dla wszystkich op-ów, a op-y złożone potrzebują wywołania hooków tylko na wyniku końcowym. Przy okazji usunąć xfaile K-084 i K-141 z testu hooków w `test_ops_b.py`. | przyjęta → prompty F1.7a i F1.7a-C oraz tabela F1 (PLAN.md) |
 | Z-019 | 2026-12-12 | F1.5N-C, Claude Code | Do promptów F1.6 i F1.7 dodać test backwardu z wejściem w układzie Fortran i test hooków aktywacji, na wzór grupy B (§5). K-139 nie wykrył żaden test, bo wszystkie dane rejestru mają układ C. | przyjęta → prompty F1.6 i F1.7 (PLAN.md); K-084 i K-141 wyłączone z F1.6N i F1.7N |
 | Z-020 | 2026-12-12 | F1.6, Codex | Uzgodnić opis F1.8 z zakresem F1.6N. K-055 ma już 132 markery GPU, więc naprawę zacząć od niego w F1.6N. Wprost uwzględnić też K-154, który zasłania K-153. Zostawić K-084 i K-141 na F1.7a. | naprawy wykonane w F1.6N, otwarta aktualizacja opisu F1.8 |
-| Z-021 | 2026-12-12 | F1.6, Codex | Zaplanować T→N dla K-159 i K-160. Wymusić partie po jednej próbce i porównać obie ścieżki z tą samą wyrocznią dla 1D–3D, także dla float32. | przyjęta → F1.7c i F1.7cN po F1.7bN, przed F1.8 (tabela F1 i prompty w PLAN.md) |
+| Z-021 | 2026-12-12 | F1.6, Codex | Zaplanować T→N dla K-159 i K-160. Wymusić partie po jednej próbce i porównać obie ścieżki z tą samą wyrocznią dla 1D–3D, także dla float32. | wdrożona w F1.7c i F1.7cN |
 | Z-022 | 2026-12-12 | F1.6N, Codex | Zaplanować T→N dla K-163. Ustalić zakres `solve` dla wsadów i sprawdzić macierzowe oraz wektorowe prawe strony, w tym współdzielone między macierzami. F1.6N-C: dołączyć K-164, bo `trace` ma ten sam problem z zakresem wejść. | przyjęta → F1.6a i F1.6aN (tabela F1 i prompty w PLAN.md); zakres `solve` i `trace` jak w PyTorchu |
 | Z-023 | 2026-12-12 | F1.6N-C, Claude Code | W zadaniu T ustawić `batch = 2` dla wszystkich wymiarów w `_patches` (`tests/core/ops_registry.py:718`) i dodać po jednym przypadku transponowanej konwolucji z `output_padding` dla 1D–3D. Dziś zła kolejność próbek w kolumnach 1D i 3D przechodzi wszystkie testy. Zrobić przed Z-021 albo razem z nią, bo K-159 to ten sam rodzaj błędu. | przyjęta → F1.6a, pkt 1 i 2 promptu (PLAN.md); Z-021 pozostaje osobno |
 | Z-024 | 2026-12-12 | F1.6N-C, Claude Code | Zaplanować małe T→N dla K-165, K-166 i K-167 (argumenty i dokumentacja operacji okienkowych), np. razem z Z-021. | przyjęta → F1.6a i F1.6aN, bez Z-021 |
