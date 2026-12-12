@@ -17,12 +17,7 @@ _FLOAT_DTYPES = pytest.mark.parametrize(
     ids=["float32", "float64"],
 )
 
-# These operations run the hooks before connecting the output to the graph (K-084).
-# Composite operations also run them on intermediate results (K-141).
-_HOOK_XFAIL = {
-    **dict.fromkeys(("flip", "reshape", "stack", "tril", "expand"), "K-084"),
-    **dict.fromkeys(("var", "std", "logsumexp", "normalize_absmax"), "K-141"),
-}
+_HOOK_XFAIL = {}
 
 
 def _param(spec, case, *, dtype=None):
