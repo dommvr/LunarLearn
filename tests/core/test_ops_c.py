@@ -328,7 +328,6 @@ def test_trace_rejects_non_matrix(ops_backend, shape):
         ops.trace(_tensor(ops_backend, x))
 
 
-@pytest.mark.xfail(strict=True, reason="K-170")
 @pytest.mark.parametrize(
     ("dtype", "value"), [(np.int32, 2**30), (np.uint8, 128), (np.bool_, True)]
 )
@@ -344,7 +343,6 @@ def test_trace_integral(ops_backend, dtype, value):
     assert_close_torch(actual, expected, rtol=0, atol=0)
 
 
-@pytest.mark.xfail(strict=True, reason="K-171")
 @pytest.mark.parametrize(
     ("a_dtype", "b_dtype"),
     [
@@ -391,7 +389,6 @@ def test_solve_mixed_types(ops_backend, float_arg):
     _backward(ops_backend, actual, expected, [args[float_arg]], [refs[float_arg]])
 
 
-@pytest.mark.xfail(strict=True, reason="K-168")
 @pytest.mark.parametrize("name", ["im2col", "col2im"])
 @pytest.mark.parametrize(
     ("spatial", "kernel", "dilation"),
@@ -451,7 +448,7 @@ def test_patch_fits_exactly(ops_backend, name, dim, dilation):
 @pytest.mark.parametrize(
     "groups",
     [
-        pytest.param(np.int64(2), id="numpy", marks=_marks("K-169")),
+        pytest.param(np.int64(2), id="numpy"),
         pytest.param(0, id="zero"),
         pytest.param(np.int64(0), id="numpy-zero"),
     ],

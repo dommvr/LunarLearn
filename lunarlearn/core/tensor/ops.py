@@ -2234,11 +2234,12 @@ def _trace_impl(a: Tensor) -> Tensor:
     a = ensure_tensor(a)
     if a.ndim != 2:
         raise ValueError(f"trace expects a matrix of shape (m, n), got {a.shape}")
-    data = xp.trace(a.data)
+    dtype = a.dtype if a.dtype.kind in "fc" else xp.int64
+    data = xp.trace(a.data, dtype=dtype)
     requires_grad = a.requires_grad
     if not backend.is_grad_enabled():
         requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=requires_grad, dtype=dtype)
     out.is_leaf = False
     out.grad_fn = "trace"
 
@@ -2269,6 +2270,8 @@ def trace(a: Tensor) -> Tensor:
 
     Returns:
         Tensor: Scalar sum of a[i, i] for 0 <= i < min(m, n).
+        Integer and bool inputs accumulate and return int64. Floating-point
+        and complex inputs retain their dtype.
 
     Raises:
         ValueError: If a does not have exactly two dimensions.
@@ -2856,14 +2859,15 @@ def im2col(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, groups: int
         kernel_size (int or tuple): Window size per spatial axis.
         s (int or tuple): Stride between windows.
         dilation (int or tuple): Spacing within windows, default 1.
-        groups (int): Number of channel groups, default 1.
+        groups (int or np.integer): Number of channel groups, default 1.
 
     Returns:
         Tensor: Shape (C * prod(kernel_size), prod(grid) * N), with batch
         changing fastest. Each entry samples X at grid * s + offset * dilation.
 
     Raises:
-        ValueError: If the input rank or channel grouping is invalid.
+        ValueError: If the input rank or channel grouping is invalid, or
+            dilation * (kernel_size - 1) + 1 exceeds the input size on any axis.
     """
     return dispatch_amp("im2col", _im2col_impl, X, kernel_size, s, dilation=dilation, groups=groups)
 
@@ -2910,13 +2914,14 @@ def col2im(cols: Tensor, X_shape, kernel_size: tuple, s: int, dilation: int = 1,
         kernel_size (int or tuple): Window size per spatial axis.
         s (int or tuple): Stride between windows.
         dilation (int or tuple): Spacing within windows, default 1.
-        groups (int): Number of channel groups, default 1.
+        groups (int or np.integer): Number of channel groups, default 1.
 
     Returns:
         Tensor: Shape X_shape, with contributions summed at each sampled position.
 
     Raises:
-        ValueError: If the target rank or channel grouping is invalid.
+        ValueError: If the target rank or channel grouping is invalid, or
+            dilation * (kernel_size - 1) + 1 exceeds the target size on any axis.
     """
     return dispatch_amp("col2im", _col2im_impl, cols, X_shape, kernel_size, s, dilation=dilation, groups=groups)
 
@@ -2974,7 +2979,7 @@ def im2col_transpose_flat(X: Tensor, kernel_size: tuple, s: int, output_shape: t
         output_shape (tuple): Target shape (N, C_out, *spatial).
         padding (int or tuple): Border removed from each side, default 0.
         dilation (int or tuple): Spacing within windows, default 1.
-        groups (int): Number of channel groups, default 1.
+        groups (int or np.integer): Number of channel groups, default 1.
 
     Returns:
         Tensor: Shape (C_in, prod(grid) * N), with the sample index varying
@@ -3029,7 +3034,7 @@ def col2im_transpose_gather(cols: Tensor, X_shape: tuple, kernel_size: tuple, s:
         output_shape (tuple): Target shape (N, C_out, *spatial).
         padding (int or tuple): Border removed from each side, default 0.
         dilation (int or tuple): Spacing within windows, default 1.
-        groups (int): Number of channel groups, default 1.
+        groups (int or np.integer): Number of channel groups, default 1.
 
     Returns:
         Tensor: Shape output_shape. Contributions at grid * s + offset * dilation
@@ -3803,20 +3808,30 @@ def multinomial(probs: Tensor, num_samples: int = 1) -> Tensor:
 
 def _solve_impl(a: Tensor, b: Tensor) -> Tensor:
     """
-    Solve linear system A x = b.
+    Solve A_i X_i = B_i for each index i in the broadcast batch.
 
-    Notes:
-        - Supports autograd.
-        - Gradients:
-            dL/db = A^{-T} dL/dx
-            dL/dA = - A^{-T} (dL/dx x^T)
-        - A must be square and non-singular.
+    Treat a shared vector (n,) or a batch matching a.shape[:-1] as column
+    vectors. Broadcast the leading axes of A and B, keeping the last two
+    axes for matrix operations. Remove the added column axis on return.
+
+    For G_i = dL/dX_i, solve A_i^T Z_i = G_i. Differentiating each system
+    gives A_i dX_i = dB_i - dA_i X_i, so the Frobenius inner product gives
+
+        dL = sum_i <G_i, dX_i> = sum_i (<Z_i, dB_i> - <Z_i X_i^T, dA_i>).
+
+    Sum Z_i for each shared B and -Z_i X_i^T for each shared A over the
+    batch axes broadcast for that operand, restoring its original shape.
     """
     a = ensure_tensor(a)
     b = ensure_tensor(b)
 
     # Promote to a common compute dtype (will be controlled by AMP dispatch)
     dtype = promote_dtype(a.dtype, b.dtype)
+    if xp.dtype(dtype).kind in "biu":
+        raise TypeError(
+            "solve requires a floating-point or complex common dtype, "
+            f"got a.dtype={a.dtype} and b.dtype={b.dtype}"
+        )
 
     A = a.data.astype(dtype, copy=False)
     B = b.data.astype(dtype, copy=False)
@@ -3889,9 +3904,11 @@ def solve(a: Tensor, b: Tensor) -> Tensor:
 
     Returns:
         Tensor: Solutions of shape (*batch, n) for vectors or
-        (*broadcast_batch, n, k) for matrices.
+        (*broadcast_batch, n, k) for matrices, in the common dtype of a and b.
+        Integer and bool inputs do not widen a floating-point operand.
 
     Raises:
+        TypeError: If the common dtype of a and b is integer or bool.
         ValueError: If the right-hand side has an incompatible number of
             rows or the batch dimensions cannot broadcast.
         LinAlgError: If a does not contain square matrices or the backend

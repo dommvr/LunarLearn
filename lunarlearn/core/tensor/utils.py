@@ -1307,20 +1307,42 @@ def col2im_transpose3d_grouped(cols, input_shape, kernel_size, s, output_shape, 
 # -------------------------
 # Dispatcher
 # -------------------------
+def _validate_window(spatial, kernel_size, dilation):
+    """Check that at least one full window fits before dispatching to a fallback."""
+    kernel = _to_tuple(kernel_size, len(spatial))
+    dilation = _to_tuple(dilation, len(spatial))
+    effective = tuple(d * (k - 1) + 1 for k, d in zip(kernel, dilation, strict=True))
+    if any(window > size for window, size in zip(effective, spatial, strict=True)):
+        raise ValueError(f"Effective window {effective} must fit image size {spatial}")
+
+
+def _normalize_groups(groups):
+    """Use a Python integer for channel counts and slice indices."""
+    if not isinstance(groups, (int, np.integer)) or groups < 1:
+        raise ValueError(f"groups must be a positive integer, got {groups!r}")
+    return int(groups)
+
+
 def im2col(X, kernel_size, s, dilation=1, groups=1):
     """
-    Dispatch based on X.ndim:
-      3 -> 1D (m,C,L)
-      4 -> 2D (m,C,H,W)
-      5 -> 3D (m,C,D,H,W)
+    Extract 1D, 2D or 3D windows as columns, stacking channel groups by row.
 
-    If groups > 1: slices channels into groups, runs per-group im2col, concatenates along row axis.
-    Output layout matches your 2D convention:
-      rows = C * prod(kernel)
-      cols = m * prod(out_spatial)
+    Args:
+        X (ndarray): Input of shape (N, C, *spatial).
+        kernel_size (int or tuple): Window size per spatial axis.
+        s (int or tuple): Stride between windows.
+        dilation (int or tuple): Spacing within windows, default 1.
+        groups (int or np.integer): Number of channel groups, default 1.
+
+    Returns:
+        ndarray: Shape (C * prod(kernel_size), prod(grid) * N), batch index last.
+
+    Raises:
+        ValueError: If the input rank or channel grouping is invalid, or the
+            dilated window exceeds the input size on any spatial axis.
     """
-    if groups < 1 or not isinstance(groups, int):
-        raise ValueError("groups must be a positive integer")
+    groups = _normalize_groups(groups)
+    _validate_window(X.shape[2:], kernel_size, dilation)
 
     if X.ndim == 3:
         if groups == 1:
@@ -1342,16 +1364,25 @@ def im2col(X, kernel_size, s, dilation=1, groups=1):
 
 def col2im(cols, X_shape, kernel_size, s, dilation=1, groups=1):
     """
-    Dispatch based on X_shape rank:
-      3 -> 1D: (m,C,L)
-      4 -> 2D: (m,C,H,W)
-      5 -> 3D: (m,C,D,H,W)
+    Sum overlapping 1D, 2D or 3D windows in the row order used by im2col.
 
-    If groups > 1, assumes 'grouped cols' layout:
-      rows concatenated by group, same as your im2col_grouped / im2col1d_grouped / im2col3d_grouped.
+    Args:
+        cols (ndarray): Windows of shape (C * prod(kernel_size), prod(grid) * N).
+        X_shape (tuple): Target shape (N, C, *spatial).
+        kernel_size (int or tuple): Window size per spatial axis.
+        s (int or tuple): Stride between windows.
+        dilation (int or tuple): Spacing within windows, default 1.
+        groups (int or np.integer): Number of channel groups, default 1.
+
+    Returns:
+        ndarray: Array of shape X_shape with contributions summed at each position.
+
+    Raises:
+        ValueError: If the target rank or channel grouping is invalid, or the
+            dilated window exceeds the target size on any spatial axis.
     """
-    if groups < 1 or not isinstance(groups, int):
-        raise ValueError("groups must be a positive integer")
+    groups = _normalize_groups(groups)
+    _validate_window(X_shape[2:], kernel_size, dilation)
 
     ndim = len(X_shape)
     if ndim == 3:
@@ -1374,17 +1405,26 @@ def col2im(cols, X_shape, kernel_size, s, dilation=1, groups=1):
 
 def im2col_transpose(X, kernel_size, s, output_shape, padding=0, dilation=1, groups=1):
     """
-    Dispatch by X.ndim:
-      3 -> 1D: (m,C,L)
-      4 -> 2D: (m,C,H,W)
-      5 -> 3D: (m,C,D,H,W)
+    Flatten a 1D, 2D or 3D input grid for transposed convolution.
+    Window geometry and output shape only affect the subsequent scatter.
 
-    Output layout:
-      (C, prod(in_spatial) * m) with batch last in the flatten order,
-      consistent with your im2col/col2im reshape conventions.
+    Args:
+        X (ndarray): Input of shape (N, C_in, *grid).
+        kernel_size (int or tuple): Window size per spatial axis.
+        s (int or tuple): Stride between windows.
+        output_shape (tuple): Target shape (N, C_out, *spatial).
+        padding (int or tuple): Border removed from each side, default 0.
+        dilation (int or tuple): Spacing within windows, default 1.
+        groups (int or np.integer): Number of channel groups, default 1.
+
+    Returns:
+        ndarray: Shape (C_in, prod(grid) * N), batch index last.
+
+    Raises:
+        ValueError: If the input rank is outside 3–5 or groups is not a
+            positive integer dividing C_in.
     """
-    if groups < 1 or not isinstance(groups, int):
-        raise ValueError("groups must be a positive integer")
+    groups = _normalize_groups(groups)
 
     if X.ndim == 3:
         if groups == 1:
@@ -1406,16 +1446,26 @@ def im2col_transpose(X, kernel_size, s, output_shape, padding=0, dilation=1, gro
 
 def col2im_transpose(cols, input_shape, kernel_size, s, output_shape, padding=0, dilation=1, groups=1):
     """
-    Dispatch by input_shape rank:
-      3 -> 1D: (m,C,L)
-      4 -> 2D: (m,C,H,W)
-      5 -> 3D: (m,C,D,H,W)
+    Scatter weighted windows for a 1D, 2D or 3D transposed convolution.
 
-    cols shape must be:
-      (C_out * prod(kernel), prod(in_spatial) * m)
+    Args:
+        cols (ndarray): Shape (C_out * prod(kernel_size), prod(grid) * N).
+        input_shape (tuple): Input shape (N, C_in, *grid).
+        kernel_size (int or tuple): Window size per spatial axis.
+        s (int or tuple): Stride between windows.
+        output_shape (tuple): Target shape (N, C_out, *spatial).
+        padding (int or tuple): Border removed from each side, default 0.
+        dilation (int or tuple): Spacing within windows, default 1.
+        groups (int or np.integer): Number of channel groups, default 1.
+
+    Returns:
+        ndarray: Shape output_shape, summing overlapping contributions.
+
+    Raises:
+        ValueError: If the input rank is outside 3–5 or groups is not a
+            positive integer dividing C_out.
     """
-    if groups < 1 or not isinstance(groups, int):
-        raise ValueError("groups must be a positive integer")
+    groups = _normalize_groups(groups)
 
     ndim = len(input_shape)
     if ndim == 3:
