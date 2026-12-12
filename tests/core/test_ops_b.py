@@ -17,6 +17,14 @@ _FLOAT_DTYPES = pytest.mark.parametrize(
     ids=["float32", "float64"],
 )
 
+# These operations run the hooks before connecting the output to the graph (K-084).
+# Composite operations also run them on intermediate results (K-141).
+_HOOK_XFAIL = {
+    **dict.fromkeys(("flip", "reshape", "stack", "tril", "expand"), "K-084"),
+    **dict.fromkeys(("var", "std", "logsumexp", "normalize_absmax"), "K-141"),
+}
+
+
 def _param(spec, case, *, dtype=None):
     args = (spec, case)
     test_id = f"{spec.name}-{case.name}"
@@ -117,16 +125,30 @@ def _reference(spec, case, args):
         )
         return result.reshape(rows.shape).movedim(-1, kwargs.get("dim", 0))
     if name == "cumsum":
-        return op(a, dim=kwargs.get("axis", -1))
+        axis = kwargs.get("axis", -1)
+        return op(a.flatten(), dim=0) if axis is None else op(a, dim=axis)
     if name == "transpose":
         return op(a, kwargs.get("axes", tuple(reversed(range(a.ndim)))))
     if name == "pad":
         mode = kwargs.get("mode", "constant")
+        if mode == "symmetric":
+            # F.pad lacks this mode. Select each axis's mirrored source positions,
+            # e.g. [1, 0 | 0, 1, 2 | 2, 1].
+            for dim, (before, after) in enumerate(args[1]):
+                size = a.shape[dim]
+                positions = (
+                    *reversed(range(before)),
+                    *range(size),
+                    *reversed(range(size - after, size)),
+                )
+                a = a.index_select(dim, torch.tensor(positions))
+            return a
         widths = args[1] if mode == "constant" else args[1][1:]
         padding = tuple(width for pair in reversed(widths) for width in pair)
         if mode == "constant":
             return op(a, padding, mode, kwargs.get("constant_values", 0))
-        return op(a, padding, "replicate" if mode == "edge" else mode)
+        torch_mode = {"edge": "replicate", "wrap": "circular"}.get(mode, mode)
+        return op(a, padding, torch_mode)
     if name in {"concatenate", "stack", "split"}:
         return op(*args, dim=kwargs.get("axis", 0))
     if name == "squeeze":
@@ -148,14 +170,21 @@ def _reference(spec, case, args):
     if name == "flip":
         dims = tuple(range(a.ndim)) if axis is None else axis
         return op(a, (dims,) if isinstance(dims, int) else dims)
-    if name in {"roll", "repeat"}:
-        return op(*args, dims=axis) if name == "roll" else op(*args, dim=axis)
+    if name == "roll":
+        return op(*args, dims=axis)
+    if name == "repeat":
+        counts = args[1]
+        if isinstance(counts, list):
+            counts = torch.tensor(counts)
+        return op(a, counts, dim=axis)
     if name == "tril":
         return op(a, diagonal=kwargs.get("k", 0))
     if name == "searchsorted":
         return op(a.flatten(), args[1], side=kwargs.get("side", "left"))
     if name == "gather":
         dim, index = args[1:]
+        if dim is None:
+            return a.flatten()[index]
         if case.name == "broadcast":
             a = a.expand(index.shape[0], a.shape[-1])
         return op(a, dim, index)
@@ -247,8 +276,11 @@ def _project(backend, outputs, upstreams):
     )
 
 
-def _assert_backward(ops_backend, spec, case, dtype, grad_args):
-    args = _typed_args(case, dtype)
+def _assert_backward(ops_backend, spec, case, dtype, grad_args, *, order="C"):
+    args = tuple(
+        _map_arrays(arg, lambda array: np.array(array, order=order))
+        for arg in _typed_args(case, dtype)
+    )
     lunar_args = _lunar_args(ops_backend, args, grad_args)
     torch_args = _torch_args(args, grad_args)
     expected = _outputs(_reference(spec, case, torch_args))
@@ -286,6 +318,52 @@ def test_backward(ops_backend, spec, case, dtype):
     _assert_backward(ops_backend, spec, case, dtype, spec.grad_args)
 
 
+@pytest.mark.parametrize(
+    ("spec", "case"),
+    [_param(spec, case) for spec, case in _CASES if spec.differentiable],
+)
+def test_backward_fortran_layout(ops_backend, spec, case):
+    # Transposed inputs are stored in this order. Reshaping such an array may copy it,
+    # so a gradient written through the reshaped array would be lost.
+    _assert_backward(ops_backend, spec, case, np.float64, spec.grad_args, order="F")
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        pytest.param(
+            spec,
+            id=name,
+            marks=pytest.mark.xfail(strict=True, reason=_HOOK_XFAIL[name])
+            if name in _HOOK_XFAIL
+            else (),
+        )
+        for name, spec in _SPECS.items()
+        if spec.differentiable
+    ],
+)
+def test_activation_hook_replaces_output(ops_backend, spec):
+    case = spec.inputs()[0]
+    args = _lunar_args(ops_backend, case.args, spec.grad_args)
+    refs = _torch_args(case.args, spec.grad_args)
+    # A hook on one operand must see the final output and stay in the graph.
+    hooked = next(_tensor_operands(args))
+    hooked.register_activation_hook(lambda out: out * 0.7)
+    actual = _outputs(_lunar_call(spec, case, args))
+    expected = _outputs(_reference(spec, case, refs))
+    if spec.name == "sort":
+        actual, expected = actual[:1], expected[:1]
+    expected = tuple(ref * 0.7 for ref in expected)
+    for out, ref in zip(actual, expected, strict=True):
+        assert_close_torch(out, ref)
+    upstreams = _upstreams(expected, np.float64)
+    _project(ops_backend, actual, upstreams).backward()
+    torch.autograd.backward(expected, tuple(to_torch(grad) for grad in upstreams))
+    for out, ref in zip(_tensor_operands(args), _tensor_operands(refs), strict=True):
+        if ref.grad is not None:
+            assert_close_torch(out.grad, ref.grad)
+
+
 @_FLOAT_DTYPES
 @pytest.mark.parametrize(
     ("spec", "case"),
@@ -309,21 +387,15 @@ def test_scatter_broadcast_source_backward(ops_backend, spec, case, dtype):
     ],
 )
 def test_backward_finite_differences(ops_backend, spec, case):
-    case_args = case.args
-    if spec.name == "renorm" and case.name == "default":
-        # Move the unit-norm column strictly above the clipping threshold.
-        values = case_args[0].copy()
-        values[1, 2] = -0.9
-        case_args = (values,)
-    args = list(_lunar_args(ops_backend, case_args))
+    args = list(_lunar_args(ops_backend, case.args))
     inputs = []
     for i in spec.grad_args:
-        inputs.extend(_outputs(case_args[i]))
+        inputs.extend(_outputs(case.args[i]))
 
     def fn(*variables):
         values = iter(variables)
         for i in spec.grad_args:
-            args[i] = _map_arrays(case_args[i], lambda _: next(values))
+            args[i] = _map_arrays(case.args[i], lambda _: next(values))
         result = _lunar_call(spec, case, args)
         if spec.name == "sort":
             return result[0]

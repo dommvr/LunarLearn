@@ -239,6 +239,8 @@ def _reductions():
         _case("axis", _CUBE, axis=-2),
         _case("axes-keepdims", _CUBE, axis=(0, -1), keepdims=True),
         _case("all-keepdims", _MATRIX, keepdims=True),
+        _case("scalar", np.array(0.7), axis=0),
+        _case("scalar-negative-axis", np.array(0.7), axis=-1),
     )
 
 
@@ -246,6 +248,7 @@ def _extremum_reductions():
     return (
         *_reductions(),
         _case("ties", np.array([[1.0, 1.0, -1.0, -1.0]]), axis=1, smooth=False),
+        _case("empty", np.empty((0, 3)), axis=1),
     )
 
 
@@ -254,6 +257,7 @@ def _arg_reductions():
         _case("default", _MATRIX),
         _case("axis", _MATRIX, axis=-2),
         _case("ties", np.array([[1.0, 1.0, -1.0, -1.0]]), axis=-1),
+        _case("scalar", np.array(0.7), axis=0),
     )
 
 
@@ -264,7 +268,6 @@ _B = (
         torch.sum,
         lambda: (
             *_reductions(),
-            _case("scalar", np.array(0.7), axis=0),
             _case("empty", np.empty((2, 0)), axis=-1),
         ),
         (0,),
@@ -276,11 +279,19 @@ _B = (
         lambda: (
             _case("default", _MATRIX),
             _case("axis", _CUBE, axis=1),
+            _case("scalar", np.array(0.7), axis=0),
+            _case("flattened", _MATRIX, axis=None),
             _case("empty", np.empty((2, 0))),
         ),
         (0,),
     ),
-    OpSpec("mean", "B", torch.mean, _reductions, (0,)),
+    OpSpec(
+        "mean",
+        "B",
+        torch.mean,
+        lambda: (*_reductions(), _case("empty", np.empty((0, 3)), axis=1)),
+        (0,),
+    ),
     OpSpec("max", "B", torch.amax, _extremum_reductions, (0,)),
     OpSpec("min", "B", torch.amin, _extremum_reductions, (0,)),
     OpSpec("argmax", "B", torch.argmax, _arg_reductions),
@@ -324,6 +335,10 @@ _B = (
             *_reductions(),
             _case("l1", _MATRIX, ord=1, axis=-1, eps=0.0),
             _case("linf", _CUBE, ord=float("inf"), axis=(0, -1), eps=0.0),
+            _case("l3", _CUBE, ord=3, axis=1),
+            _case("negative-order", _MATRIX, ord=-1, axis=-1),
+            _case("min-magnitude", _MATRIX, ord=-float("inf"), axis=0),
+            _case("empty", np.empty((2, 0)), axis=-1),
             _case(
                 "epsilon",
                 np.stack([np.zeros(3), _MATRIX[0]]),
@@ -353,6 +368,7 @@ _B = (
             _case("default", _MATRIX),
             _case("axis", _CUBE, axis=-2),
             _case("axes-epsilon", _CUBE, axis=(0, -1), epsilon=0.25),
+            _case("scalar", np.array(0.7), axis=0, epsilon=0.25),
         ),
         (0,),
     ),
@@ -372,7 +388,9 @@ _B = (
         "B",
         torch.renorm,
         lambda: (
-            _case("default", _MATRIX),
+            # The last column has a norm of exactly maxnorm, where the gradient jumps.
+            _case("default", _MATRIX, smooth=False),
+            _case("clipping", _MATRIX * [1.0, 1.0, 1.1]),
             _case("l1-axis-limit", _CUBE, p=1.0, dim=1, maxnorm=1.3),
             _case("no-clipping", _MATRIX, p=3.0, dim=-1, maxnorm=5.0),
         ),
@@ -422,6 +440,8 @@ _B = (
             _case("constant", _MATRIX, ((0, 1), (2, 1)), constant_values=-0.75),
             _case("reflect", _CUBE, ((0, 0), (1, 0), (1, 1)), mode="reflect"),
             _case("edge", _CUBE, ((0, 0), (0, 1), (2, 0)), mode="edge"),
+            _case("wrap", _CUBE, ((0, 0), (1, 0), (2, 1)), mode="wrap"),
+            _case("symmetric", _CUBE, ((0, 1), (1, 0), (2, 3)), mode="symmetric"),
         ),
         (0,),
     ),
@@ -455,6 +475,7 @@ _B = (
             _case("default", _MATRIX, 2),
             _case("uneven", _CUBE, 2, axis=-1),
             _case("indices", _CUBE, [0, 1, 2], axis=1),
+            _case("overlapping", _MATRIX, [2, -2], axis=-1),
         ),
         (0,),
     ),
@@ -540,6 +561,7 @@ _B = (
             _case("vector", _VECTOR, 3),
             _case("axis", _MATRIX, 2, axis=-1),
             _case("zero-repeats", _MATRIX, 0, axis=1),
+            _case("counts", _MATRIX, [1, 0, 3], axis=-1),
         ),
         (0,),
     ),
@@ -612,6 +634,7 @@ _B = (
             _case("repeated-indices", _MATRIX, 1, np.array([[0, 2], [1, 1]])),
             _case("axis", _MATRIX, -2, np.array([[1, 0, 1]])),
             _case("broadcast", _MATRIX[:1], -1, _INDEX),
+            _case("flattened", _MATRIX, None, np.array([0, 4, 4])),
             _case("empty", _MATRIX, 1, np.empty((2, 0), dtype=np.int64)),
         ),
         (0,),

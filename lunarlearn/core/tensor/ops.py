@@ -410,6 +410,7 @@ def _vector_norm_grad(values, magnitude, norm_value, order, axis):
 
 def _norm_impl(a: Tensor, ord=2, axis=None, keepdims=False, eps=1e-8) -> Tensor:
     a = ensure_tensor(a)
+    axis = _reduction_axis(a, axis)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     magnitude = xp.abs(values)
     norm_value = _vector_norm(magnitude, ord, axis, eps)
@@ -1084,6 +1085,14 @@ def logical_not(a: Tensor) -> Tensor:
 # Reduction operations
 # ============================================================
 
+def _reduction_axis(a, axis):
+    """Treat axis 0 or -1 of a scalar as a reduction over its single element.
+
+    A scalar has no axes, but PyTorch accepts these two. NumPy and CuPy accept them
+    only in some reductions, so every reduction replaces them with None.
+    """
+    return None if a.ndim == 0 and axis in (0, -1) else axis
+
 def _restore_reduced_axes(data, axis, keepdims):
     """Reinsert explicit reduction axes so a result broadcasts to its input."""
     if axis is not None and not keepdims:
@@ -1092,9 +1101,7 @@ def _restore_reduced_axes(data, axis, keepdims):
 
 def _sum_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
     a = ensure_tensor(a)
-    # A scalar reduction at 0 or -1 is an identity without an axis to restore.
-    if a.ndim == 0 and axis in (0, -1):
-        axis = None
+    axis = _reduction_axis(a, axis)
     # The sum of a mask is its number of True values, so it needs an integer dtype
     dtype = a.dtype if a.dtype.kind in "fc" else xp.int64
     data = xp.sum(a.data, axis=axis, dtype=dtype, keepdims=keepdims)
@@ -1132,7 +1139,10 @@ def sum(a: Tensor, axis=None, keepdims=False) -> Tensor:
 def _cumsum_impl(a: Tensor, axis: int = -1) -> Tensor:
     a = ensure_tensor(a)
     dtype = xp.int64 if a.dtype.kind in "biu" else a.dtype
-    data = xp.cumsum(a.data, axis=axis, dtype=dtype)
+    data = xp.cumsum(a.data, axis=_reduction_axis(a, axis), dtype=dtype)
+    if axis is not None:
+        # The backend returns a one-element vector for a scalar.
+        data = data.reshape(a.shape)
     out = Tensor(data, requires_grad=a.requires_grad, dtype=dtype)
     out.is_leaf = False
     out.grad_fn = "cumsum"
@@ -1142,7 +1152,8 @@ def _cumsum_impl(a: Tensor, axis: int = -1) -> Tensor:
             return
         # Each input contributes to its own prefix sum and all later ones.
         dim = -1 if axis is None else axis
-        grad = xp.flip(xp.cumsum(xp.flip(out.grad, axis=dim), axis=dim), axis=dim)
+        grad = xp.atleast_1d(out.grad)
+        grad = xp.flip(xp.cumsum(xp.flip(grad, axis=dim), axis=dim), axis=dim)
         a._accumulate_grad(grad.reshape(a.shape))
 
     out._backward = _backward
@@ -1165,6 +1176,7 @@ def cumsum(a: Tensor, axis: int = -1) -> Tensor:
 
 def _mean_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
     a = ensure_tensor(a)
+    axis = _reduction_axis(a, axis)
     # The mean of a mask is the fraction of True values, so it needs a float dtype
     dtype = a.dtype if a.dtype.kind in "fc" else backend.DTYPE
     data = xp.mean(a.data, axis=axis, keepdims=keepdims)
@@ -1206,8 +1218,7 @@ def mean(a: Tensor, axis=None, keepdims=False) -> Tensor:
 
 def _extreme_reduction(a, axis, keepdims, reduce, name):
     a = ensure_tensor(a)
-    if a.ndim == 0 and axis in (0, -1):
-        axis = None
+    axis = _reduction_axis(a, axis)
     data = reduce(a.data, axis=axis, keepdims=keepdims)
     out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
     out.is_leaf = False
@@ -1263,6 +1274,7 @@ def min(a: Tensor, axis=None, keepdims=False):
 
 def _argmax_impl(a: Tensor, axis=None) -> Tensor:
     a = ensure_tensor(a)
+    axis = _reduction_axis(a, axis)
     data = xp.argmax(a.data, axis=axis)
     out = Tensor(data, requires_grad=False, dtype=xp.int64)
     out.is_leaf = False
@@ -1295,6 +1307,7 @@ def argmax(a: Tensor, axis=None) -> Tensor:
 
 def _argmin_impl(a: Tensor, axis=None) -> Tensor:
     a = ensure_tensor(a)
+    axis = _reduction_axis(a, axis)
     data = xp.argmin(a.data, axis=axis)
     out = Tensor(data, requires_grad=False, dtype=xp.int64)
     out.is_leaf = False
@@ -1996,9 +2009,14 @@ def _slice_impl(a: Tensor, slices) -> Tensor:
         if out.grad is None or not a.requires_grad:
             return
 
-        # Repeated indices contribute more than once to the same input element.
         grad_a = xp.zeros_like(a.data)
-        xp.add.at(grad_a, slices, out.grad)
+        index = slices if isinstance(slices, tuple) else (slices,)
+        if all(i is None or i is Ellipsis or isinstance(i, (int, _index_slice)) for i in index):
+            # Slices and integers select each element at most once.
+            grad_a[slices] = out.grad
+        else:
+            # Index arrays may repeat an element, which then receives every contribution.
+            xp.add.at(grad_a, slices, out.grad)
         a._accumulate_grad(grad_a)
 
     out._backward = _backward
@@ -2355,7 +2373,8 @@ def _repeat_impl(a: Tensor, repeats, axis=None) -> Tensor:
             return
 
         # Repeat the input positions so every output maps to its source position.
-        grad = xp.zeros_like(a.data)
+        # C order makes the flattened gradient a view, so the sums below reach grad.
+        grad = xp.zeros_like(a.data, order="C")
         if axis is None or a.ndim == 0:
             target, upstream = grad.reshape(-1), out.grad
         else:
@@ -2527,6 +2546,7 @@ def expand(a: Tensor, shape: tuple) -> Tensor:
 
 def _normalize_impl(a: Tensor, axis=None, epsilon=1e-8, *, name="normalize") -> Tensor:
     a = ensure_tensor(a)
+    axis = _reduction_axis(a, axis)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     norm_value = _vector_norm(xp.abs(values), 2, axis)
     divisor = norm_value + epsilon
@@ -2925,7 +2945,8 @@ def _gather_impl(a: Tensor, dim: int, index: Tensor) -> Tensor:
         if out.grad is None or not a.requires_grad:
             return
 
-        grad = xp.zeros_like(a.data)
+        # C order makes the flattened gradient a view, so the sums below reach grad.
+        grad = xp.zeros_like(a.data, order="C")
         if dim is None:
             xp.add.at(grad.reshape(-1), index.data, out.grad)
         else:
@@ -2951,7 +2972,8 @@ def gather(a: Tensor, dim: int, index: Tensor) -> Tensor:
 
     Args:
         a (Tensor): Source tensor.
-        dim (int): Axis along which to gather.
+        dim (int or None): Axis along which to gather. None flattens the source
+            and takes a one-dimensional index.
         index (Tensor): Integer indices with the same rank as the source.
             Dimensions outside `dim` must broadcast with the source.
 
