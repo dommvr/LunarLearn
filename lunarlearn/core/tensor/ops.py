@@ -1444,18 +1444,9 @@ def _matmul_impl(a: Tensor, b: Tensor) -> Tensor:
     b = ensure_tensor(b)
     dtype = promote_dtype(a.dtype, b.dtype)
     data = xp.matmul(a.data.astype(dtype), b.data.astype(dtype))
-    requires_grad = a.requires_grad or b.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=dtype)
+    out = Tensor(data, requires_grad=a.requires_grad or b.requires_grad, dtype=dtype)
     out.is_leaf = False
     out.grad_fn = "matmul"
-
-    for t in (a, b):
-        for hook in getattr(t, "_activation_hooks", []):
-            new_out = hook(out)
-            if new_out is not None:
-                out = new_out
 
     def _backward():
         if out.grad is None:
@@ -1483,9 +1474,8 @@ def _matmul_impl(a: Tensor, b: Tensor) -> Tensor:
             grad_b = left.swapaxes(-1, -2) @ grad
             b._accumulate_grad(unbroadcast(grad_b, right.shape).reshape(b.shape))
 
-    out._backward = _backward
-    out._prev = _parents(a, b)
-    return out
+    _record_backward(out, _backward, a, b)
+    return _apply_activation_hooks(out, a, b)
 
 def matmul(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -1510,18 +1500,9 @@ def _dot_impl(a: Tensor, b: Tensor) -> Tensor:
     b = ensure_tensor(b)
     dtype = promote_dtype(a.dtype, b.dtype)
     data = xp.dot(a.data.astype(dtype), b.data.astype(dtype))
-    requires_grad = a.requires_grad or b.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=dtype)
+    out = Tensor(data, requires_grad=a.requires_grad or b.requires_grad, dtype=dtype)
     out.is_leaf = False
     out.grad_fn = "dot"
-
-    for t in (a, b):
-        for hook in getattr(t, "_activation_hooks", []):
-            new_out = hook(out)
-            if new_out is not None:
-                out = new_out
 
     def _backward():
         if out.grad is None:
@@ -1551,9 +1532,8 @@ def _dot_impl(a: Tensor, b: Tensor) -> Tensor:
             grad_b = grad.T @ a.data.reshape(rows, a.shape[-1]).astype(dtype, copy=False)
             b._accumulate_grad(xp.moveaxis(grad_b.reshape(right.shape), -1, axis))
 
-    out._backward = _backward
-    out._prev = _parents(a, b)
-    return out
+    _record_backward(out, _backward, a, b)
+    return _apply_activation_hooks(out, a, b)
 
 def dot(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -2067,17 +2047,9 @@ def roll(a: Tensor, shift, axis=None) -> Tensor:
 def _inv_impl(a: Tensor) -> Tensor:
     a = ensure_tensor(a)
     data = xp.linalg.inv(a.data)
-    requires_grad = a.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
     out.is_leaf = False
     out.grad_fn = "inv"
-
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
 
     def _backward():
         if out.grad is None:
@@ -2089,9 +2061,8 @@ def _inv_impl(a: Tensor) -> Tensor:
         inv_t = out.data.swapaxes(-1, -2)
         a._accumulate_grad(-inv_t @ (out.grad @ inv_t))
 
-    out._backward = _backward
-    out._prev = {a}
-    return out
+    _record_backward(out, _backward, a)
+    return _apply_activation_hooks(out, a)
 
 def inv(a: Tensor) -> Tensor:
     """
@@ -2128,17 +2099,9 @@ def _cofactors(matrix, determinant):
 def _det_impl(a: Tensor) -> Tensor:
     a = ensure_tensor(a)
     data = xp.linalg.det(a.data)
-    requires_grad = a.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
     out.is_leaf = False
     out.grad_fn = "det"
-
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
 
     def _backward():
         if out.grad is None:
@@ -2148,9 +2111,8 @@ def _det_impl(a: Tensor) -> Tensor:
         
         a._accumulate_grad(out.grad[..., None, None] * _cofactors(a.data, out.data))
 
-    out._backward = _backward
-    out._prev = {a}
-    return out
+    _record_backward(out, _backward, a)
+    return _apply_activation_hooks(out, a)
 
 def det(a: Tensor) -> Tensor:
     """
@@ -2174,17 +2136,9 @@ def _trace_impl(a: Tensor) -> Tensor:
         raise ValueError(f"trace expects a matrix of shape (m, n), got {a.shape}")
     dtype = a.dtype if a.dtype.kind in "fc" else xp.int64
     data = xp.trace(a.data, dtype=dtype)
-    requires_grad = a.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=dtype)
     out.is_leaf = False
     out.grad_fn = "trace"
-
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
 
     def _backward():
         if out.grad is None:
@@ -2195,9 +2149,8 @@ def _trace_impl(a: Tensor) -> Tensor:
         # Only the main diagonal contributes, even for rectangular matrices.
         a._accumulate_grad(out.grad * xp.eye(*a.shape, dtype=a.dtype))
 
-    out._backward = _backward
-    out._prev = {a}
-    return out
+    _record_backward(out, _backward, a)
+    return _apply_activation_hooks(out, a)
 
 def trace(a: Tensor) -> Tensor:
     """
@@ -2266,18 +2219,9 @@ def _einsum_impl(subscripts: str, *operands: Tensor) -> Tensor:
     dtype = promote_dtype(*operands)
     datas = [t.data.astype(dtype, copy=False) for t in operands]
     data = xp.einsum(subscripts, *datas)
-    requires_grad = any(t.requires_grad for t in operands)
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=dtype)
+    out = Tensor(data, requires_grad=any(t.requires_grad for t in operands), dtype=dtype)
     out.is_leaf = False
     out.grad_fn = "einsum"
-
-    for t in operands:
-        for hook in getattr(t, "_activation_hooks", []):
-            new_out = hook(out)
-            if new_out is not None:
-                out = new_out
 
     def _backward():
         if out.grad is None:
@@ -2288,9 +2232,8 @@ def _einsum_impl(subscripts: str, *operands: Tensor) -> Tensor:
             if t.requires_grad:
                 t._accumulate_grad(_einsum_grad(terms, output, datas, out.grad, i))
 
-    out._backward = _backward
-    out._prev = _parents(*operands)
-    return out
+    _record_backward(out, _backward, *operands)
+    return _apply_activation_hooks(out, *operands)
 
 def einsum(subscripts: str, *operands: Tensor) -> Tensor:
     """
@@ -2343,8 +2286,7 @@ def _svd_impl(a: Tensor, full_matrices=False) -> tuple[Tensor, Tensor, Tensor]:
             if out.grad is not None and a.requires_grad:
                 a._accumulate_grad(derivative(out.grad))
 
-        out._backward = _backward
-        out._prev = _parents(a)
+        _record_backward(out, _backward, a)
         return _apply_activation_hooks(out, a)
 
     def grad_u(grad):
@@ -2719,17 +2661,9 @@ def _im2col_impl(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, group
     from lunarlearn.core.tensor.utils import im2col, col2im
     X = ensure_tensor(X)
     data = im2col(X.data, kernel_size, s, dilation, groups)
-    requires_grad = X.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=X.dtype)
+    out = Tensor(data, requires_grad=X.requires_grad, dtype=X.dtype)
     out.is_leaf = False
     out.grad_fn = "im2col"
-
-    for hook in getattr(X, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
 
     def _backward():
         if out.grad is None:
@@ -2739,14 +2673,10 @@ def _im2col_impl(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, group
         
         # Gradient w.r.t. input X comes from col2im of upstream gradient
         dX = col2im(out.grad, X.shape, kernel_size, s, dilation, groups)
-        if X.grad is None:
-            X.grad = dX
-        else:
-            X.grad += dX
+        X._accumulate_grad(dX)
 
-    out._backward = _backward
-    out._prev = {X}
-    return out
+    _record_backward(out, _backward, X)
+    return _apply_activation_hooks(out, X)
 
 def im2col(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, groups: int = 1) -> Tensor:
     """
@@ -2773,17 +2703,9 @@ def _col2im_impl(cols: Tensor, X_shape, kernel_size: tuple, s: int, dilation: in
     from lunarlearn.core.tensor.utils import im2col, col2im
     cols = ensure_tensor(cols)
     data = col2im(cols.data, X_shape, kernel_size, s, dilation, groups)
-    requires_grad = cols.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=cols.dtype)
+    out = Tensor(data, requires_grad=cols.requires_grad, dtype=cols.dtype)
     out.is_leaf = False
     out.grad_fn = "col2im"
-
-    for hook in getattr(cols, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
 
     def _backward():
         if out.grad is None:
@@ -2793,14 +2715,10 @@ def _col2im_impl(cols: Tensor, X_shape, kernel_size: tuple, s: int, dilation: in
         
         # Gradient w.r.t. cols comes from im2col of upstream gradient
         dcols = im2col(out.grad, kernel_size, s, dilation, groups)
-        if cols.grad is None:
-            cols.grad = dcols
-        else:
-            cols.grad += dcols
+        cols._accumulate_grad(dcols)
 
-    out._backward = _backward
-    out._prev = {cols}
-    return out
+    _record_backward(out, _backward, cols)
+    return _apply_activation_hooks(out, cols)
 
 def col2im(cols: Tensor, X_shape, kernel_size: tuple, s: int, dilation: int = 1, groups: int = 1) -> Tensor:
     """
@@ -2827,17 +2745,9 @@ def _im2col_transpose_flat_impl(X: Tensor, kernel_size: tuple, s: int, output_sh
     from lunarlearn.core.tensor.utils import im2col_transpose
     X = ensure_tensor(X)
     data = im2col_transpose(X.data, kernel_size, s, output_shape, padding, dilation, groups)
-    requires_grad = X.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=X.dtype)
+    out = Tensor(data, requires_grad=X.requires_grad, dtype=X.dtype)
     out.is_leaf = False
     out.grad_fn = "im2col_transpose"
-
-    for hook in getattr(X, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
 
     def _backward():
         if out.grad is None:
@@ -2854,14 +2764,10 @@ def _im2col_transpose_flat_impl(X: Tensor, kernel_size: tuple, s: int, output_sh
         dX = out.grad.reshape(C, *spatial, m)
         perm = (len(spatial) + 1, 0, *range(1, len(spatial) + 1))
         dX = dX.transpose(perm)
-        if X.grad is None:
-            X.grad = dX
-        else:
-            X.grad += dX
+        X._accumulate_grad(dX)
 
-    out._backward = _backward
-    out._prev = {X}
-    return out
+    _record_backward(out, _backward, X)
+    return _apply_activation_hooks(out, X)
 
 def im2col_transpose_flat(X: Tensor, kernel_size: tuple, s: int, output_shape: tuple, padding: int = 0, dilation: int = 1, groups: int = 1) -> Tensor:
     """
@@ -2893,17 +2799,9 @@ def _col2im_transpose_gather_impl(cols: Tensor, X_shape: tuple, kernel_size: tup
     from lunarlearn.core.tensor.utils import col2im_transpose, _im2col_transpose_grad
     cols = ensure_tensor(cols)
     data = col2im_transpose(cols.data, X_shape, kernel_size, s, output_shape, padding, dilation, groups)
-    requires_grad = cols.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=cols.dtype)
+    out = Tensor(data, requires_grad=cols.requires_grad, dtype=cols.dtype)
     out.is_leaf = False
     out.grad_fn = "col2im_transpose"
-
-    for hook in getattr(cols, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
 
     def _backward():
         if out.grad is None:
@@ -2916,9 +2814,8 @@ def _col2im_transpose_gather_impl(cols: Tensor, X_shape: tuple, kernel_size: tup
         )
         cols._accumulate_grad(dcols)
 
-    out._backward = _backward
-    out._prev = {cols}
-    return out
+    _record_backward(out, _backward, cols)
+    return _apply_activation_hooks(out, cols)
 
 def col2im_transpose_gather(cols: Tensor, X_shape: tuple, kernel_size: tuple, s: int, output_shape: tuple, padding: int = 0, dilation: int = 1, groups: int = 1) -> Tensor:
     """
@@ -3768,16 +3665,18 @@ def _avg_pool2d_impl(a: Tensor, pool_size: int, strides: int, padding: int = 0) 
     n_H = (padded_h - pool_size) // strides + 1
     n_W = (padded_w - pool_size) // strides + 1
 
-    a_pad = pad(a, ((0,0),(0,0),(padding,padding),(padding,padding)),
-                mode='constant')
+    a = ensure_tensor(a)
+    with _suppress_activation_hooks():
+        a_pad = pad(a, ((0,0),(0,0),(padding,padding),(padding,padding)),
+                    mode='constant')
 
-    cols = im2col(a_pad, pool_size, strides)
-    # Each channel owns a contiguous block of kernel offsets.
-    cols_reshaped = cols.reshape(n_C, pool_size * pool_size, -1)
-    out = mean(cols_reshaped, axis=1)  # (C, H_out * W_out * N)
-    out = out.reshape(n_C, n_H, n_W, m).transpose(3, 0, 1, 2)
+        cols = im2col(a_pad, pool_size, strides)
+        # Each channel owns a contiguous block of kernel offsets.
+        cols_reshaped = cols.reshape(n_C, pool_size * pool_size, -1)
+        out = mean(cols_reshaped, axis=1)  # (C, H_out * W_out * N)
+        out = out.reshape(n_C, n_H, n_W, m).transpose(3, 0, 1, 2)
     out.grad_fn = "avg_pool2d"
-    return out
+    return _apply_activation_hooks(out, a)
 
 def avg_pool2d(a: Tensor, pool_size: int, strides: int, padding: int) -> Tensor:
     """Average each square window, including padded zeros in the divisor.
@@ -3805,17 +3704,9 @@ def _upsample_impl(a: Tensor, scale_factor: int = 2, mode: str = "bilinear", ali
 
     B, C, H, W = a.shape
     data = upsample(a.data, scale_factor, mode, align_corners)
-    requires_grad = a.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-    out = Tensor(data, requires_grad=requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
     out.is_leaf = False
     out.grad_fn = "upsample"
-
-    for hook in getattr(a, "_activation_hooks", []):
-        new_out = hook(out)
-        if new_out is not None:
-            out = new_out
 
     out._upsample_config = {
         "scale_factor": scale_factor,
@@ -3837,9 +3728,8 @@ def _upsample_impl(a: Tensor, scale_factor: int = 2, mode: str = "bilinear", ali
             grad = _linear_resize(grad, 2, H, scale_factor, align_corners, backward=True)
         a._accumulate_grad(grad)
 
-    out._backward = _backward
-    out._prev = {a}
-    return out
+    _record_backward(out, _backward, a)
+    return _apply_activation_hooks(out, a)
 
 def upsample(a: Tensor, scale_factor: int = 2, mode: str = "bilinear", align_corners: bool = True) -> Tensor:
     """Upsample a batch of images along height and width.
@@ -3957,20 +3847,9 @@ def _solve_impl(a: Tensor, b: Tensor) -> Tensor:
     X = xp.linalg.solve(A, B)
     data = X[..., 0] if b_was_vector else X
 
-    requires_grad = a.requires_grad or b.requires_grad
-    if not backend.is_grad_enabled():
-        requires_grad = False
-
-    out = Tensor(data.astype(dtype, copy=False), requires_grad=requires_grad, dtype=dtype)
+    out = Tensor(data.astype(dtype, copy=False), requires_grad=a.requires_grad or b.requires_grad, dtype=dtype)
     out.is_leaf = False
     out.grad_fn = "solve"
-
-    # Activation hooks
-    for t in (a, b):
-        for hook in getattr(t, "_activation_hooks", []):
-            new_out = hook(out)
-            if new_out is not None:
-                out = new_out
 
     def _backward():
         if out.grad is None:
@@ -3992,9 +3871,8 @@ def _solve_impl(a: Tensor, b: Tensor) -> Tensor:
             grad_A = -(Z @ X.swapaxes(-1, -2))
             a._accumulate_grad(unbroadcast(grad_A, a.shape))
 
-    out._backward = _backward
-    out._prev = _parents(a, b)
-    return out
+    _record_backward(out, _backward, a, b)
+    return _apply_activation_hooks(out, a, b)
 
 def solve(a: Tensor, b: Tensor) -> Tensor:
     """

@@ -18,26 +18,7 @@ _HOOK_CASES = {spec.name: spec.inputs()[0].name for spec in _SPECS.values()}
 # Use nearest so bilinear interpolation errors cannot mask the hook.
 _HOOK_CASES["upsample"] = "nearest"
 
-_HOOK_XFAIL = {
-    **dict.fromkeys(
-        (
-            "matmul",
-            "dot",
-            "inv",
-            "det",
-            "trace",
-            "einsum",
-            "solve",
-            "im2col",
-            "col2im",
-            "im2col_transpose_flat",
-            "col2im_transpose_gather",
-            "upsample",
-        ),
-        "K-084",
-    ),
-    "avg_pool2d": "K-141",
-}
+_HOOK_XFAIL = {}
 
 
 def _marks(reason):
