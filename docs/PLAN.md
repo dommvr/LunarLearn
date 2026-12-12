@@ -215,7 +215,7 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 | F1.6N | N | Naprawa grupy C | zielone | Codex · xhigh | §6 |
 | F1.7 | T | Op-y **grupa D** — reszta: aktywacje i straty w `ops`, losowe, `elu`/`stop_gradient` (K-011, K-013) | testy + K | Codex · high | §6 |
 | F1.7N | N | Naprawa grupy D | zielone | Codex · high | §6 |
-| F1.7a | N | Wspólna mechanika autogradu w `ops.py` (Z-012): hooki aktywacji po zbudowaniu grafu (K-084), `_accumulate_grad`, graf tylko przy potrzebie gradientu (K-093) | testy F1.3–F1.7 zielone; w `ops.py` brak starego bloku hooków | Codex · high | §6 |
+| F1.7a | N | Wspólna mechanika autogradu w `ops.py` (Z-012): hooki aktywacji po zbudowaniu grafu (K-084) i tylko na wyniku końcowym op-ów złożonych (K-141), `_accumulate_grad`, graf tylko przy potrzebie gradientu (K-093) | testy F1.3–F1.7 zielone; w `ops.py` brak starego bloku hooków | Codex · high | §6 |
 | F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, K-055, K-066, K-067, D-014, D-028): nowy wzorzec dostępu do backendu, `Tensor.to()`, mechaniczna zamiana w ~235 plikach, naprawa i eksport `core/backend/context.py`, testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | P: Claude Code · xhigh<br>E: Codex · wg sesji planu *(rdzeń xhigh, paczki plików medium)* | §6 |
 | F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024; K-036 (docstring); K-053 (nazwa pliku testów) | testy zielone; brak martwych importów | Codex · medium | §6 |
 | F1.10 | T+N | `amp/`: dispatch dtype, master/compute w `Parameter`, loss scalery (static/dynamic: backoff, growth, inf/nan) | testy zielone | Codex · xhigh | §6 |
@@ -1120,6 +1120,10 @@ Porażki → K + xfail(strict=True) wg szablonu.
 Wyrocznie szczegółowo: matmul/linalg vs torch; conv vs torch.nn.functional.conv1d/2d/3d i conv_transpose*
 (stride, padding, dilation, groups); pooling vs F.max_pool*/F.avg_pool*; im2col/col2im vs F.unfold/F.fold;
 upsample vs F.interpolate. Backward conv/pool zawsze także przez check_grad na małych kształtach.
+Dodatkowo dla każdej różniczkowalnej funkcji z grupy (wzór: tests/core/test_ops_b.py, STATUS.md §5):
+(6) backward z wejściami w układzie Fortran (`test_backward_fortran_layout`, por. K-139);
+(7) hook aktywacji `out * 0.7` zmienia wynik i gradient (`test_activation_hook_replaces_output`). Porażki hooków
+to zwykle K-084 (stara pętla hooków) albo K-141 (op złożony z publicznych op-ów): xfail z tym numerem, bez nowego K.
 ```
 
 #### F1.6N — naprawa grupy C
@@ -1129,6 +1133,7 @@ upsample vs F.interpolate. Backward conv/pool zawsze także przez check_grad na 
 ```text
 Zadanie F1.6N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
 Napraw: wszystkie xfaile w testach grupy C oraz K z adnotacją „→ F1.6N”.
+Nie naprawiaj K-084 ani K-141 i zostaw ich xfaile w teście hooków — obejmie je F1.7a.
 Zakres zmian: lunarlearn/core/tensor/ops.py (funkcje grupy C) i wspólne pomocniki w core/tensor/.
 Po naprawie uruchom testy autogradu (F1.3) i wszystkich grup op-ów. Backward conv/pool/im2col: w opisie commita wyprowadzenie gradientu.
 ```
@@ -1180,6 +1185,10 @@ Porażki → K + xfail(strict=True) wg szablonu.
 Znane: K-011 (niezdefiniowane nazwy), K-013 (brak `elu`, `stop_gradient` — testy oczekiwanego API jako xfail),
 K-064 (`log_sigmoid`: zły znak i gradient).
 Funkcje losowe: właściwości (kształt, dtype, determinizm przy stałym seedzie, statystyki rozkładu), nie torch.
+Dodatkowo dla każdej różniczkowalnej funkcji z grupy (wzór: tests/core/test_ops_b.py, STATUS.md §5):
+(6) backward z wejściami w układzie Fortran (`test_backward_fortran_layout`, por. K-139);
+(7) hook aktywacji `out * 0.7` zmienia wynik i gradient (`test_activation_hook_replaces_output`). Porażki hooków
+to zwykle K-084 (stara pętla hooków) albo K-141 (op złożony z publicznych op-ów): xfail z tym numerem, bez nowego K.
 ```
 
 #### F1.7N — naprawa grupy D
@@ -1190,6 +1199,7 @@ Funkcje losowe: właściwości (kształt, dtype, determinizm przy stałym seedzi
 Zadanie F1.7N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
 Napraw: K-011 i wszystkie xfaile w testach grupy D oraz K z adnotacją „→ F1.7N”. Dodaj brakujące `ops.elu`
 i `ops.stop_gradient` (K-013) w stylu sąsiednich op-ów.
+Nie naprawiaj K-084 ani K-141 i zostaw ich xfaile w teście hooków — obejmie je F1.7a.
 Zakres zmian: lunarlearn/core/tensor/ops.py (funkcje grupy D) i wspólne pomocniki w core/tensor/.
 Po naprawie uruchom testy autogradu (F1.3) i wszystkich grup op-ów.
 ```
@@ -1231,8 +1241,8 @@ uruchomiony przykład) i proponowaną poprawką. Jeśli nie ma uwag — napisz t
 
 ```text
 Zadanie F1.7a (typ N — naprawa). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
-Napraw: K-084 i K-093 (STATUS.md §6) oraz K z adnotacją „→ F1.7a”. Zakres zmian: lunarlearn/core/tensor/ops.py
-i wspólne pomocniki w core/tensor/. Propozycja przyjęta przez właściciela: Z-012.
+Napraw: K-084, K-093 i K-141 (STATUS.md §6) oraz K z adnotacją „→ F1.7a”. Zakres zmian: lunarlearn/core/tensor/ops.py
+i wspólne pomocniki w core/tensor/. Propozycje przyjęte przez właściciela: Z-012 i Z-018.
 
 Wzorzec jest w STATUS.md §5 („Gradienty i graf w operacjach”), a jego wzór to `elementwise_op` i `unary_op`
 (poprawione w F1.3N). Pozostałe op-y powtarzają ten sam kod w starej postaci:
@@ -1242,11 +1252,16 @@ Wzorzec jest w STATUS.md §5 („Gradienty i graf w operacjach”), a jego wzór
 - `_prev` jako zbiór → `_parents(...)`;
 - `_prev` i `_backward` ustawiane także bez `requires_grad` i w `no_grad()`, przez co cały łańcuch obliczeń zostaje
   w pamięci (K-093) → podpinaj graf tylko wtedy, gdy wynik wymaga gradientu.
+Op-y złożone (K-141: `var`, `std`, `logsumexp`, `normalize_absmax` i inne, które test hooków oznacza tym numerem)
+wymagają osobnego kroku. Wołają publiczne op-y na swoim wejściu, więc jego hooki działają też na wynikach pośrednich.
+Hook ma dostać tylko wynik końcowy, raz na wywołanie, a gradient ma nadal dochodzić do wejścia. Wybierz jedno
+rozwiązanie dla wszystkich op-ów złożonych i opisz je w STATUS.md §5.
 Jeśli wspólny pomocnik (np. funkcja podpinająca wynik do grafu) wyraźnie skraca op-y — wprowadź go w core/tensor/
 i opisz w STATUS.md §5. Nie zmieniaj matematyki backwardów ani publicznych podpisów funkcji.
 Op-y wielowynikowe (`split`, `svd`, K-089) zostaw w stanie z F1.5N/F1.6N, jeśli tam je naprawiono.
 
-Weryfikacja: testy autogradu (F1.3) i wszystkich grup op-ów (F1.4–F1.7) zielone bez zmian; w ops.py nie zostaje
+Weryfikacja: testy autogradu (F1.3) i wszystkich grup op-ów (F1.4–F1.7) zielone; jedyna zmiana testów to usunięte
+markery xfail K-084 i K-141 (słownik `_HOOK_XFAIL` w test_ops_b.py i odpowiedniki w grupach C i D); w ops.py nie zostaje
 blok `for hook in getattr`. K-093 nie ma testu — sprawdź skryptem poza repo: w `no_grad()` po `y = y * 1.0`
 w pętli `weakref` do początkowego tensora jest martwy po `del` i `gc.collect()`.
 Pracuj partiami (np. grupa po grupie, osobny commit na grupę) i po każdej uruchamiaj pełny szybki `pytest`.
@@ -1259,7 +1274,7 @@ Pracuj partiami (np. grupa po grupie, osobny commit na grupę) i po każdej uruc
 ```text
 Przegląd krzyżowy zadania F1.7a (wspólna mechanika autogradu w ops.py) na gałęzi rework. Zmiany napisał inny agent.
 Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
-Przeczytaj docs/STATUS.md (§5 „Gradienty i graf w operacjach”, K-084, K-093, Z-012) i prompt F1.7a w docs/PLAN.md (§6).
+Przeczytaj docs/STATUS.md (§5 „Gradienty i graf w operacjach”, K-084, K-093, K-141, Z-012, Z-018) i prompt F1.7a w docs/PLAN.md (§6).
 Zakres: commity z `git log --oneline --grep="^F1.7a:"` (diff i opis każdego).
 
 Sprawdź:
@@ -1268,6 +1283,7 @@ Sprawdź:
    Czy hooki aktywacji wszędzie działają po zbudowaniu grafu, a wkłady trafiają przez `_accumulate_grad`?
    Czy op-y bez `requires_grad` i w `no_grad()` nie trzymają rodziców, a op-y z gradientem nadal budują graf?
    Sprawdź na kilku op-ach z każdej grupy: hook `out * 0.7` vs PyTorch, `weakref` w `no_grad()`.
+   Czy w op-ach złożonych (K-141) hook wejścia działa raz, tylko na wyniku końcowym, i nie ginie przy tym gradient?
 3. Zakres. Czy zmiany nie wychodzą poza ops.py i pomocniki w core/tensor/?
 4. Opisy commitów: czy wyjaśniają, dlaczego kolejność hooka i grafu ma znaczenie i skąd brał się wyciek pamięci?
 
