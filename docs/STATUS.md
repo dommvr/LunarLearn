@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-12 — F1.7eN, naprawa K-137, K-138 i K-142. Specyfikacja strony, sesja T0 (`c6dc042`). Przyjęte Z-031 i Z-032.
+Ostatnia aktualizacja: 2026-12-12 — F1.8-E, sesja 1. Backend, konfiguracja i konteksty. Plan w realizacji.
 
 ---
 
@@ -11,11 +11,11 @@ Ostatnia aktualizacja: 2026-12-12 — F1.7eN, naprawa K-137, K-138 i K-142. Spec
 
 | | |
 |---|---|
-| Gałąź robocza | `rework` (od commita `d381ff3`) |
+| Gałąź robocza | `rework-F1.8` na czas F1.8. Po ostatniej sesji właściciel scala ją z `rework`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.8, etap P. Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
-| Testy | `pytest` — 3514 passed, 0 failed, 2 xfailed (K-004), 67 deselected. `pytest -m gpu` — 7 passed, 0 failed, 3576 deselected, w tym przebiegi grup A–D na CuPy. W podprocesie grupy B: 1096 passed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
+| Następne zadanie | F1.8-E, sesja 2 (kroki 6–8 w `docs/plans/F1.8.md`, Tensor, Parameter, operacje i transfery w grafie). Zalecany przegląd F1.8-C po sesji 1. Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
+| Testy | `pytest` — 3541 passed, 0 failed, 2 xfailed (K-004), 82 deselected. `pytest -m gpu` — 22 passed, 0 failed, 0 skipped, 3603 deselected. Grupy A–D na CuPy dały łącznie 3171 passed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
 ### Środowisko F0.1
@@ -769,6 +769,27 @@ Remisy w max-poolingu sprawdza PyTorch (pierwsze maksimum), różnice skończone
 - `ruff check lunarlearn/core/tensor/ops.py tests` przechodzi. `ruff check lunarlearn tests` zgłasza
   154 wcześniejsze problemy, tyle samo co przed zmianą.
 
+### Weryfikacja F1.8-E, sesja 1
+
+- Wykonano kroki 1–5 na `rework-F1.8`. Między bazą planu `c6dc042` a początkiem sesji `1e3672b` zmieniła się tylko dokumentacja.
+  Sprawdzono CuPy 14.2.0 na jednej karcie CUDA. Użyto wspólnego `CUPY_CACHE_DIR=.pytest_cache/cupy` i jednego wątku dla OMP, MKL i OpenBLAS.
+
+| Krok | `pytest` passed | `pytest -m gpu` passed | Co sprawdzono |
+|---|---:|---:|---|
+| 1 | 3514 | 7 | Stan bazowy zgodny z §2.1 planu. |
+| 2 | 3522 | 10 | Rozpoznawanie i transfery tablic, błąd mieszania urządzeń, świeże procesy z `CUDA_VISIBLE_DEVICES=-1`. |
+| 3 | 3522 | 14 | Import na CPU bez kontekstu CUDA i bez alokacji w puli. Pierwsze użycie GPU i kolejne przełączenia zgodne z `RandomState`. |
+| 4 | 3533 | 15 | CLI, częściowe ustawienia i wycofanie zmian po błędzie. Dodatkowa próba z błędem `cupy.random.seed` potwierdziła zachowanie stanu NumPy i poprzedniego oczekującego seeda. |
+| 5 | 3541 | 22 | Cztery konteksty, zagnieżdżanie i ponowne użycie, wyjątki, brak rozgrzewki, wydruku i resetowania generatorów. |
+
+- W każdym przebiegu 0 failed, 2 xfailed na CPU (K-004), 0 skipped i 0 xfailed na GPU. Grupy A–D na GPU dały
+  odpowiednio 523, 1096, 894 i 658 passed. `ruff check lunarlearn tests` za każdym razem zgłaszał te same
+  154 problemy. Zmienione pliki Pythona i wszystkie testy są czyste.
+- W kroku 6 w `tests/core/backend/test_config.py::test_apply_cli_settings` sprawdzić nowy `Tensor` zgodnie z krokiem 4.
+  Do tego czasu test używa `backend.xp.zeros`. K-004 nadal dotyczy m.in. `Tensor` i `ops`. K-094 należy do kroku 8.
+- K-201 i K-202 z §6 planu potwierdzono osobnymi próbami. K-203 i K-204 były już wpisane. K-206 dotyczy starego silnika.
+  Bez nowych pytań do właściciela. Propozycje Z-033 i Z-034 poniżej.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -802,13 +823,13 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 
 | Obszar | Ścieżka | Status | Cel | Teraz | Uwagi / problemy |
 |---|---|---|---|---|---|
-| Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Start i podstawowe API sprawdzone na CPU/GPU. Otwarte K-004, K-027, K-062, K-063, K-066, K-067 (wszystkie → F1.8). `context.py` naprawić i eksportować (D-014). |
+| Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Pomocniki urządzeń, konteksty, CLI i stan generatorów sprawdzone na CPU/GPU (F1.8-E, sesja 1). Pełne przełączanie w tensorach, operacjach i modelach pozostaje do weryfikacji po K-004. |
 | Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L2 | Gradienty, hooki, kopie, maski i promocja typów zgodne z PyTorchem na CPU. F1.7dN potwierdza zwalnianie wyników pośrednich w `checkpoint` podczas forwardu (K-195). Narzędzia konwolucji i interpolacji sprawdzone na CPU i GPU w grupie C, także ścieżki awaryjne operacji kolumnowych. Otwarte K-004, K-015, K-094, K-099, K-106 i K-194. |
 | Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. Grupa C obejmuje ścieżki awaryjnego przetwarzania kolumn z F1.7c, a grupa A granice `clip` z F1.7e. Grupa B przechodzi przypadki brzegowe `logsumexp`, powtórzonych zapisów `scatter` i gradientów `concatenate(axis=None)`. K-109 pozostaje poza tym pokryciem. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L0 | K-020, K-193 |
-| Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9 |
+| Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9, K-206 |
 | Module, kontenery, Stateful | `nn/*.py`, `core/stateful.py` | Rdzeń | L4 | L0 | |
-| Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L0 | K-096 |
+| Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L0 | K-096, K-201, K-202 |
 | Warstwy | `nn/layers/` | Rdzeń | L4 | L0 | K-013, K-024, K-060, K-061, K-098, K-161, K-162, K-169, K-199. `conv2d.py`, `conv2d_transpose.py` → usunąć (D-006); `spectralnorm.py` → dokończyć jako wrapper (D-007) |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L0 | YOLOLoss zależy od `train/models/detection/utils.py` |
 | Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L0 | K-095 |
@@ -890,6 +911,8 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-046 | 2026-12-12 | **Zakres etykiet klas (F1.7bN, `f54a3c1`).** `nll_loss` i `cross_entropy` zgłaszają `ValueError` z błędną etykietą i dozwolonym zakresem [0, C). Po kontroli kształtu `nll_loss` zawsze waliduje zakres dla niepustych etykiet. Na GPU sprawdzenie wykonuje jedną redukcję i jeden odczyt skalara. |
 | D-047 | 2026-12-12 | **Powtórzone indeksy w `scatter`** (propozycja Claude Code przy przyjęciu Z-017, dotyczy K-138). Wygrywa ostatni zapis w kolejności C rozgłoszonych indeksów, na CPU i GPU. Gradient `src` trafia tylko do zapisu, który wygrał, a pozostałe zapisy dostają 0. PyTorch nie gwarantuje wyniku ani poprawnego gradientu w takim przypadku. Testy: F1.7e. Wdrożenie: F1.7eN (`29d1892`). |
 | D-048 | 2026-12-12 | **Strona edukacyjna powstaje równolegle z biblioteką.** Wersja 1 obejmuje cały docelowy projekt, także funkcje, których nie ma jeszcze w kodzie (np. kernele CUDA). Angielska wersja jest główna, polska dostępna z przełącznika. Wyniki z LunarLearn trafiają do nazwanych slotów, a pusty slot mówi, na co czeka. Specyfikacja i status sesji: `docs/website/README.md`. Zmienia to kolejność z F9, gdzie strona była projektem po bibliotece. |
+| D-049 | 2026-12-12 | **Urządzenia i seed** (F1.8, D5, D6, D9 i D10). Pomocniki backendu przyjmują `cpu`, `gpu` i alias `cuda`. Tablice z różnych urządzeń w jednej operacji dają `RuntimeError`. Przeniesienie jest jawne. Brak CuPy przy `use_gpu()` daje `ImportError`, brak karty daje `RuntimeError`. Przy starcie z YAML w obu przypadkach pozostaje CPU z ostrzeżeniem. D-028 obejmuje także pierwszy transfer na GPU przed `use_gpu()`. |
+| D-050 | 2026-12-12 | **Konfiguracja i konteksty** (F1.8, D11 i D12). Z `lunarlearn.core` eksportowane są `apply_config`, `gpu_scope`, `mixed_precision`, `precision_scope` oraz `precision_and_device`. CLI działa po `apply_config(load_config())`. Brak klucza zachowuje wcześniejszą wartość. Błąd cofa zmiany. Konteksty przywracają urządzenie, typy i flagę mixed precision także po wyjątku. Domyślna precyzja dopuszcza float32 i float64. |
 
 ### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (do weryfikacji w F1.9)
 
@@ -1048,7 +1071,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-024 | otwarte | `nn/layers/base_layer.py:135`, `:251` | `get_submodule` zdefiniowane dwa razy — druga definicja nadpisuje pierwszą. |
 | K-025 | otwarte | 18 plików w `train/models/**` (np. `vision/alexnet.py:104`, `nlp/gpt2.py:35`) | `if pretrained: self.load_state_dict(None)` — wywali się. D-010. |
 | K-026 | otwarte | `train/models/hybrid/train_clip.py:45,55`, `train/scripts/train_dino.py` | Niezdefiniowane nazwy (`optimizer`; `ops`, `DINO`, `VisionTransformer`, `AdamW`, `multi_crop_loader`). Naprawa po przeniesieniu do `examples/` (F7). |
-| K-027 | otwarte | `core/backend/context.py:97,103` | `backend.CUPY_AVAILABLE` (w backendzie jest `_CUPY_AVAILABLE`); moduł nieużywany. Naprawić i eksportować (D-014), F1.8. |
+| K-027 | naprawione (F1.8-E, krok 5) | `core/backend/context.py:97,103` | `precision_and_device` odczytywało nieistniejące `backend.CUPY_AVAILABLE`. Cztery konteksty korzystają z setterów i wspólnego stosu stanu, z eksportem zgodnym z D-014. |
 | K-028 | zweryfikowane (`2732acb`, `0585dc9`) | `train/trainer.py:1-7` | Importy na górze modułu są bezpieczne. `trainer` importuje się w świeżym procesie oraz po każdym z sześciu pakietów z kroku 15. Strażnik AST potwierdza brak cyklu przez `trainer`. W przeglądzie F1.1 każdy z 389 modułów zaimportowano jako pierwszy i nie wystąpił żaden błąd cyklu. |
 | K-029 | naprawione (F0.1) | repo | Dodano `.gitignore` i `pyproject.toml`. Usunięto z indeksu 127 plików `.pyc` i trzy `.DS_Store`. Testy są osobnym zadaniem (F0.2). |
 | K-030 | częściowo naprawione (`d8ff62e`) | `train/models/detection/__init__.py`, `train/models/vision/__init__.py`, `data/synthetic/train_test_split_interactions.py` | Wyeksportowano FasterRCNN z publicznymi komponentami, GoogLeNet i rodzinę Swin (D-015). Decyzja o eksporcie `train_test_split_interactions.py` wróci w F6. |
@@ -1083,12 +1106,12 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-059 | otwarte częściowo | `data/datasets/datasets.py:1086,1436`, `data/augmentation/utils.py:272` | Wczytywanie plików MAT używa SciPy, a synonimy wymagają NLTK i WordNet. Importy są leniwe. Decyzja o zależnościach danych pozostaje otwarta (Q-5). Naprawy K-155, K-157 i K-158 w `e17ea43` usunęły zależność interpolacji od SciPy. |
 | K-060 | otwarte | `nn/layers/dense.py:86`, `nn/layers/conv_nd.py:37`, `nn/layers/conv_transpose_nd.py:38` | Domyślne `w_init='auto'` rzuca `ValueError: Unsupported weight initialization 'auto'` przy tworzeniu warstwy. Walidacja w `__init__` sprawdza tylko `ALL_INITIALIZATIONS`, a wartość `auto` rozpoznaje dopiero funkcja w `nn/initializations/initializations.py:116`. Dotyczy `Dense`, `Conv1D`–`Conv3D` i ich wersji `Transpose`. Nie da się też utworzyć `ConvPatchEmbedding`, `ConvLSTMCell` i `ConvLSTM`, które nie przyjmują `w_init`. Z jawnym `w_init='he'` `Dense` i `Conv*` powstają poprawnie. Potwierdzone uruchomieniem (przegląd F1.1, `8de285c`). Zadanie: F2.3 (`Dense`), F3 (konwolucje); wcześniej może przeszkodzić w teście GPU modelu `Dense` w F1.8. |
 | K-061 | otwarte | `nn/layers/rnn.py:37`, `nn/layers/lstm.py:31`, `nn/layers/gru.py:49` | `RNN`, `LSTM` i `GRU` nie dają się utworzyć: `TypeError: RecurrentBase.__init__() got an unexpected keyword argument 'zero_bias'`. Przekazują `zero_bias`, `bias` (LSTM także `forget_bias`) do `RecurrentBase.__init__` (`recurrent_base.py:44`), które tych argumentów nie przyjmuje ani nie przekazuje do komórki. Same komórki (`RNNCell`, `LSTMCell`, `GRUCell`) powstają poprawnie. Potwierdzone uruchomieniem (przegląd F1.1, `8de285c`). Zadanie: F3 (warstwy rekurencyjne). |
-| K-062 | otwarte | `core/backend/backend.py:60,169` | `gpu_available()` traktuje udany import CuPy jako dowód dostępności GPU. Przy `CUDA_VISIBLE_DEVICES=-1` CuPy zgłasza `cudaErrorNoDevice`, a backend zwraca `True` i po `use_gpu(warmup=False)` zgłasza urządzenie `gpu`. Po F1.2 start na GPU pomija rozgrzewkę, więc przy `device: gpu` bez karty import przechodzi, `get_device()` zwraca `gpu`, a `cudaErrorNoDevice` pojawia się dopiero przy pierwszym tensorze. Potwierdzone w F1.2 i w przeglądzie. → F1.8 (Z-006). |
-| K-063 | otwarte | `core/backend/config.py:99-107` | Jawny parser CLI zamienia dowolne wartości tekstowe `true` i `false` na bool. Przy `--config true` zwraca `{"config": True}`, a `load_config()` kończy się `TypeError` w `Path(True)`. Potwierdzone w F1.2. → F1.8. |
+| K-062 | naprawione (`44e9d65`) | `core/backend/backend.py:60,169` | Udany import CuPy wystarczał do wyboru GPU bez dostępnej karty. `gpu_available()` sprawdza `getDeviceCount()` i obsługuje `CUDARuntimeError`. Przy `CUDA_VISIBLE_DEVICES=-1` jawna próba przełączenia rzuca wyjątek przed zmianą stanu, a YAML z `device: gpu` powoduje ostrzeżenie i wybór CPU. |
+| K-063 | naprawione (`aa2802d`) | `core/backend/config.py:99-107` | Dla `--config true` parser zamieniał nazwę pliku na wartość logiczną, co powodowało `TypeError` w `Path(True)`. Jako wartości logiczne interpretuje teraz tylko `mixed_precision` i `autograd`. Przetestowano pliki o nazwach `true` i `false`. |
 | K-064 | naprawione (`172044c`) | `core/tensor/ops.py:3423–3447` | `log_sigmoid` zwraca `log1p(exp(-x))` zamiast `-softplus(-x)`. Gradient to `exp(out)` zamiast `sigmoid(-x)`. Dla `x = 0` wynik to 0,693 i gradient 2,0, a PyTorch daje -0,693 i 0,5. Dla `x = -1000` wykładnik przepełnia się zamiast dać skończony wynik −1000. F1.7 potwierdziło skutki na CPU i GPU także w `binary_cross_entropy_with_logits` i `focal`. Zastosowano stabilne `log_sigmoid(x) = -logaddexp(0, -x)` i pochodna `exp(-logaddexp(0, x))`. |
 | K-065 | naprawione (przegląd F1.2) | `core/backend/config.py`, `core/backend/backend.py` | Błędna konfiguracja była po cichu ignorowana albo kończyła się nieczytelnym błędem. Nieistniejący plik z `LUNAR_CONFIG` zastępował inny config, a `device: cuda` i `device: gpu` bez CuPy dawały CPU. `mixed_precision: "false"` w cudzysłowie włączało mixed precision. Teraz ostrzeżenie lub wyjątek z nazwą pliku (D-027). |
-| K-066 | otwarte | `core/backend/config.py` (`load_config`) | Ustawień z CLI nie da się zastosować w backendzie. Przed F1.2 import stosował `--device gpu --dtype float64`, a teraz zostaje CPU i float32. Ręczne `use_gpu()` i `set_dtype()` po `load_config()` nie pomagają przez K-004, a import `config.py` ładuje już backend i `ops`. Na razie działa YAML wczytany przy imporcie (np. przez `LUNAR_CONFIG`), co opisuje docstring. Potwierdzone w przeglądzie F1.2. Zadanie: F1.8 (np. funkcja stosująca config). |
-| K-067 | otwarte | `core/backend/backend.py:193-202,293` | Przy zainstalowanym CuPy import z `device: cpu` uruchamia CUDA, bo `set_seed()` woła `cupy.random.seed()`. Kosztuje to ok. 60 MiB pamięci GPU i 0,2 s. Regresja z F1.2, potwierdzona pomiarem względem `083d0b0`. Rozwiązanie: D-028. Zadanie: F1.8. |
+| K-066 | naprawione (`aa2802d`) | `core/backend/config.py` (`load_config`) | Po F1.2 CLI zwracało ustawienia bez możliwości zastosowania ich w działającym backendzie. `apply_config(load_config())` stosuje je jawnie, z seedem na końcu. Odczyt stanu w samym `Tensor` nadal zależy od K-004. |
+| K-067 | naprawione (`abbf92b`) | `core/backend/backend.py:193-202,293` | `cupy.random.seed()` podczas importu na CPU uruchamiało CUDA i zajmowało ok. 60 MiB pamięci. Teraz `_CUPY_SEED_PENDING` odkłada ustawienie seeda CuPy do pierwszego użycia GPU (D-028, D-049). |
 | K-068 | naprawione (`792a0dd`) | `core/tensor/tensor.py:274` | `Tensor.detach()` gubi dtype, bo tworzy `Tensor` bez argumentu `dtype`. Przy domyślnym configu float64, int32 i float16 stają się float32. `checkpoint` korzysta z `detach`, więc też zmienia dtype wyniku. Test musi użyć dtype innego niż domyślny, bo testowy config float64 ukrywa błąd dla float64. Potwierdzone w przeglądzie F1.2. Zadanie: F1.3 / F1.3N. Naprawa: `detach` zachowuje dtype. |
 | K-069 | naprawione (`ec6af1a`) | `core/tensor/ops.py:873-887`, `core/tensor/tensor.py:27-32` | `_eq_impl` opakowuje wynik `a.data == b.data` w `Tensor` bez jawnego `dtype`, więc maska przyjmuje domyślny typ backendu. Dla `[2., -3.] == [2., 4.]` na CPU z configiem testowym LunarLearn daje `float64`, PyTorch daje `torch.bool`, a docstring `eq` mówi o masce rzutowanej na typ całkowity. Dotyczy wszystkich porównań, operacji logicznych oraz `all` i `any`. Skutki: `x[x == 2.]` rzuca `IndexError`, a `where(x > 0., x, -x).backward()` rzuca `TypeError` na `~condition.data` (`ops.py:841`). Docelowo bool (D-031). Samo ustawienie `dtype=bool` nie wystarczy: wynik operacji dostaje typ lewego argumentu (K-010), więc `mask * x` i `mask - 1` zwróciłyby bool, a `mask.sum()` i `mask.mean()` dałyby `True` zamiast liczby. Naprawić razem z K-010 i poprawić docstringi „cast to int”. Zadanie: F1.3 / F1.3N. Naprawa: porównania, operacje logiczne, `all` i `any` zwracają bool. |
 | K-070 | naprawione (`6fc83a8`) | `core/tensor/utils.py` (`promote_dtype`) | `promote_dtype` zwracało float16 dla dwóch wejść float64. Dotyczyło `elementwise_op`, `matmul`, `dot`, `concatenate`, `einsum` i `solve`, w forward i backward. W float64 `300.0 ** 2` dawało `inf`, w int32 `100001 + 0` dawało `-2147483648`, a `solve` rzucał `TypeError`. Gradient numeryczny `sum(x * x)` wychodził zero dla każdego elementu. Naprawa: D-030. |
@@ -1222,9 +1245,12 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-198 | zamrożone | `quantization/utils.py:112` (`quantize_4bit`) | `fake_quantize_4bit` z włączonym gradientem trafia na `ops.argmin(diffs, dim=1)` i zgłasza `TypeError`, ponieważ `argmin` przyjmuje `axis`. Potwierdzone przed i po F1.7dN. W `no_grad()` `fake_quantize_4bit` zwraca wejście bezpośrednio, więc ręczne `_prev` z tej funkcji nie uczestniczy w forwardzie `checkpoint`. |
 | K-199 | otwarte | `nn/layers/dense.py:112` (`initialize`) | Bias ma kształt `(nodes, 1)`, a wyjście `(N, nodes)`. Docstring podaje `(1, nodes)`. `Dense(3)` z 4 próbkami rzuca `ValueError` przy rozgłaszaniu, a z 3 próbkami bez błędu dodaje bias do próbek zamiast do jednostek. Potwierdzone na CPU i GPU na `fef59ca`. Zadanie: F2.3 (N). |
 | K-200 | otwarte | `data/augmentation/utils.py:5`, `ml/preprocessing/normalization.py:6` | `DTYPE = backend.xp` przypisuje moduł zamiast typu. `Normalizer().fit_transform(X)` rzuca `ValueError`, bo moduł NumPy nie jest typem. W augmentacjach ta sama wartość trafia do `asarray` i `dtype` (z lektury kodu). → F1.8, osobny commit z testem. |
-| K-203 | otwarte | `nn/layers/conv_nd.py:61`, `nn/layers/conv_transpose_nd.py:61` | `super().__init__()` jest wywołane po ustawieniu atrybutów, a `BaseLayer.__init__` zeruje m.in. `filters`, `kernel_size`, `strides`, `padding`, `activation` i `w_init`. Pierwszy forward `Conv1D`–`Conv3D` i ich wersji `Transpose` z `w_init="he"` rzuca `TypeError` (`None % int`). Z domyślnym `w_init="auto"` warstwa nie powstaje wcale (K-060). Potwierdzone na CPU na `7dc109a`. Zasłania K-013 i K-162. To pkt 3 z §6 planu F1.8, nie dopisywać drugi raz. Numery K-201 i K-202 są zarezerwowane dla pkt 1 i 2 tego planu. → F3 gr. 1. |
+| K-201 | otwarte | `nn/initializations/initializations.py:15,56` | `calculate_fan_in_and_fan_out` i `Orthogonal` przekazują krotkę do `xp.prod`. Na GPU `He((3, 3, 2, 4))` i `Orthogonal((6, 4))` rzucają `AttributeError: 'tuple' object has no attribute 'prod'`. Potwierdzone z `device: gpu` w YAML. → F2.2. |
+| K-202 | otwarte | `nn/initializations/initializations.py:60,67` | Dla szerokiej macierzy zredukowane QR daje za mało kolumn w Q. Na CPU `Orthogonal((4, 6))` próbuje zmienić kształt 16 elementów na (4, 6), co daje `ValueError`. Potwierdzone w F1.8-E. → F2.2. |
+| K-203 | otwarte | `nn/layers/conv_nd.py:61`, `nn/layers/conv_transpose_nd.py:61` | `super().__init__()` jest wywołane po ustawieniu atrybutów, a `BaseLayer.__init__` zeruje m.in. `filters`, `kernel_size`, `strides`, `padding`, `activation` i `w_init`. Pierwszy forward `Conv1D`–`Conv3D` i ich wersji `Transpose` z `w_init="he"` rzuca `TypeError` (`None % int`). Z domyślnym `w_init="auto"` warstwa nie powstaje wcale (K-060). Potwierdzone na CPU na `7dc109a`. Zasłania K-013 i K-162. → F3 gr. 1. |
 | K-204 | otwarte | `nn/optim/optimizers/base_optimizer.py:91-96` (`_get_lr`) | `lr *= lr_scale` zmienia w miejscu tablicę `self.learning_rate`. Dla `lr=0.1`, `lr_scale=0.5` i gradientu 1 kolejne kroki mają 0,05, 0,025 i 0,0125 zamiast stałych 0,05. `lr_scale` parametru lub warstwy zmienia więc na stałe krok całego optymalizatora. Potwierdzone na CPU na `7dc109a`. To pkt 4 z §6 planu F1.8, nie dopisywać drugi raz. → F2.5. |
 | K-205 | otwarte | `nn/transformer/attention/causal_scaled_dot_product_attention.py:29` | `ops.ones(seq_len, seq_len)` przekazuje drugi wymiar jako `dtype`, więc forward rzuca `TypeError`. Potrzebne `ops.ones((seq_len, seq_len))`. Potwierdzone na CPU na `7dc109a`. → F3 gr. 10. |
+| K-206 | otwarte | `core/engine/engine.py:22,634,636` | Stary silnik odczytuje `backend.SCALLING_FACTOR`, a backend definiuje `SCALING_FACTOR`. Z lektury kodu, zasłonięte przez nieaktualne importy. Zniknie przy usuwaniu `core/engine` (D-005, F1.9). |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1286,3 +1312,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-030 | 2026-12-12 | F1.7a-C, Claude Code | Zaplanować osobne T→N dla K-195. Test: `weakref` wyników pośrednich sprawdzany w trakcie forwardu `checkpoint`. Naprawa zmienia sposób szukania wejść zewnętrznych, więc trzeba powtórzyć próby domknięć, zagnieżdżeń i parametrów inicjalizowanych leniwie. Zrobić najpóźniej przed treningiem dużych modeli. Nie blokuje F1.7b ani F1.8. | wdrożona w F1.7d i F1.7dN |
 | Z-031 | 2026-12-12 | strona T0, Claude Code | Zmienić F9 w PLAN.md: strona powstaje równolegle według `docs/website/README.md` (D-048), a F9 obejmuje podłączenie ostatnich danych i publikację. Dodać zadania S eksportujące sloty po F2.8, F3 gr. 11, F4, F5, F7 i F8 oraz miejsce na skrypty (propozycja: `examples/website/`). `operations.registry` i `checkpointing.memory` można przygotować już teraz. | przyjęta → tor W (W1–W9) i F9 w PLAN.md §4, prompt w §6; skrypty w `examples/website/` |
 | Z-032 | 2026-12-12 | strona T0, Claude Code | Dopisać nowe K do zadań: K-204 do F2.5, K-203 do F3 gr. 1, K-205 do F3 gr. 10. W F2.5 sprawdzić też `SGDMomentum`: kod liczy `v = beta*v + (1-beta)*grad`, a `torch.optim.SGD` domyślnie `v = beta*v + grad`, więc bezpośrednie porównanie z wyrocznią nie przejdzie. | przyjęta → K-204 w F2.5 i prompcie F1.11, K-203 w F3 gr. 1, K-205 w F3 gr. 10; wyrocznia dla `SGDMomentum`: `torch.optim.SGD` z `lr * (1 - beta)` |
+| Z-033 | 2026-12-12 | F1.8-E, Codex | Po zamknięciu K-004 zaktualizować w osobnej sesji opis przełączania CPU/GPU na stronie edukacyjnej. Wpisy w `docs/website/README.md:114` i `docs/website/pages/autograd.md:945` zakładają, że K-004 pozostaje otwarte. | otwarta |
+| Z-034 | 2026-12-12 | F1.8-E, Codex | W F2.2 uwzględnić K-201 i K-202. Sprawdzić inicjalizację jąder konwolucji na GPU oraz kształt i ortogonalność wierszy lub kolumn dla obu orientacji macierzy prostokątnej. | otwarta |

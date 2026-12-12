@@ -220,26 +220,15 @@ def synchronize():
 # Backend switching
 # ===========================
 def _set_globals_for_numpy():
-    global xp, USING, DTYPE, C_DTYPE, GLOBAL_DTYPE
+    global xp, USING
     xp = _np
     USING = "cpu"
-    # keep dtypes as NumPy types
-    if DTYPE is None or isinstance(DTYPE, str):
-        DTYPE = _np.float32
-    if C_DTYPE is None or isinstance(C_DTYPE, str):
-        C_DTYPE = _np.float16
-    if GLOBAL_DTYPE is None or isinstance(GLOBAL_DTYPE, str):
-        GLOBAL_DTYPE = _np.float32
 
 
 def _set_globals_for_cupy():
-    global xp, USING, DTYPE, C_DTYPE, GLOBAL_DTYPE
+    global xp, USING
     xp = _cp
     USING = "gpu"
-    # mirror dtype to CuPy (types are compatible across backends)
-    DTYPE = _cp.float32 if DTYPE == _np.float32 else _cp.float64
-    C_DTYPE = _cp.float16
-    GLOBAL_DTYPE = _cp.float32 if GLOBAL_DTYPE == _np.float32 else _cp.float64
 
 
 # Device auto-select from config
