@@ -224,7 +224,7 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 | F1.7bN | N | Naprawa K-185 i K-192 | zielone na CPU i GPU | Codex · high | §6 |
 | F1.7c | T | Ścieżki awaryjne operacji kolumnowych (Z-021): kolejność próbek przy dzieleniu na partie (K-159) i typ wyniku (K-160), 1D–3D | testy + xfail K-159 i K-160 | Codex · high | §6 |
 | F1.7cN | N | Naprawa K-159 i K-160 | zielone na CPU i GPU | Codex · high | §6 |
-| F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, K-055, K-066, K-067, D-014, D-028): nowy wzorzec dostępu do backendu, `Tensor.to()`, mechaniczna zamiana w ~235 plikach, naprawa i eksport `core/backend/context.py`, testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | P: Claude Code · xhigh<br>E: Codex · wg sesji planu *(rdzeń xhigh, paczki plików medium)* | §6 |
+| F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, K-055, K-066, K-067, K-194, D-014, D-028): nowy wzorzec dostępu do backendu, `Tensor.to()`, mechaniczna zamiana w ~235 plikach, naprawa i eksport `core/backend/context.py`, ścieżka awaryjna przy braku pamięci (Z-028), testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | P: Claude Code · xhigh<br>E: Codex · wg sesji planu *(rdzeń xhigh, paczki plików medium)* | §6 |
 | F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024; K-036 (docstring); K-053 (nazwa pliku testów) | testy zielone; brak martwych importów | Codex · medium | §6 |
 | F1.10 | T+N | `amp/`: dispatch dtype, master/compute w `Parameter`, hooki aktywacji przy rzutowaniu wejścia (K-193), loss scalery (static/dynamic: backoff, growth, inf/nan) | testy zielone | Codex · xhigh | §6 |
 | F1.11 | R | Punkt kontrolny F1 → potwierdzenie M0, rozpisanie F2 i F3 | plan zaktualizowany | Claude Code · xhigh | §6 |
@@ -1597,7 +1597,7 @@ merge do `rework` po ostatniej sesji.
 
 ```text
 Zadanie F1.8 — etap P (planowanie, [PLAN]; typ N). Pracujesz w trybie planowania: nie zmieniaj kodu ani testów.
-Przeczytaj docs/STATUS.md (K-004, D-002, D-014, D-022, D-027, D-028, K-027, K-055, K-066, K-067), opis F1.8 w docs/PLAN.md, AGENTS.md §8
+Przeczytaj docs/STATUS.md (K-004, D-002, D-014, D-022, D-027, D-028, K-027, K-055, K-066, K-067, K-194), opis F1.8 w docs/PLAN.md, AGENTS.md §8
 i docs/plans/README.md. Testy op-ów z F1.4–F1.7 są siatką bezpieczeństwa — muszą być zielone przed i po;
 sprawdź ich stan na starcie.
 
@@ -1639,9 +1639,19 @@ Przedstaw plan i poczekaj na akceptację. Oczekuję w nim:
    działa na GPU po najbliższym przełączeniu, a na GPU od razu. Dozwolona zmiana testu:
    `test_use_gpu_preserves_numpy_and_cupy_rng` sprawdza stan RNG przy drugim `use_gpu()`, nie przy pierwszym.
    Nową zmienną stanu dopisz do `_BACKEND_STATE` w tests/conftest.py.
+11. K-194 (Z-028): ścieżka awaryjna `im2col*d`, `col2im*d` i `col2im_transpose*d` w core/tensor/utils.py.
+   Reaguje tylko na `MemoryError` (obejmuje `OutOfMemoryError` z CuPy), inne wyjątki przechodzą bez ponawiania.
+   Zmniejsza partię o połowę aż do jednej próbki, zamiast szacować ją z wolnej pamięci; jeśli jedna próbka też się
+   nie mieści, zgłasza pierwotny błąd. Ponawiaj po wyjściu z bloku `except`, bo w jego trakcie traceback trzyma
+   tablice nieudanej próby. Jeden wspólny pomocnik dla 1D–3D, układ kolumn z F1.7cN bez zmian.
+   Testy: limit próbek wymuszony przez podmianę `_*_vectorized` (jak w F1.7c), brak ponowienia po `ValueError`,
+   pierwotny błąd przy partii 1. Dozwolona zmiana testów z F1.7c: usunięcie podmiany `_safe_batch_size`, jeśli ta
+   funkcja zniknie. Bez niej `SAFE_FACTOR` (config, `--safe_factor`, setter) nie ma zastosowania poza `core/engine`,
+   usuwanym w F1.9: przedstaw do akceptacji, czy go usunąć, i uzgodnij to z punktem 6 (strażnik).
 
 Podział na sesje (sugestia, popraw, jeśli trzeba): sesja 1 — wzorzec w rdzeniu (backend, Tensor, ops),
-Tensor.to(), błąd mieszania urządzeń (Codex · xhigh); sesja 2 — context.py + testy (Codex · xhigh);
+Tensor.to(), błąd mieszania urządzeń (Codex · xhigh); sesja 2 — context.py + testy, K-194 w osobnym commicie
+(Codex · xhigh);
 sesje 3..n — paczki mechanicznej zamiany (Codex · medium); ostatnia — testy gpu, strażnik, dokumentacja
 (Codex · high).
 
@@ -1682,7 +1692,8 @@ Sprawdź:
    Czy kod trzyma się wzorca z planu i czyta xp, dtype i flagi w czasie wywołania? Komendą grep z planu poszukaj
    miejsc pominiętych w paczce. Szukaj też: `np.` na danych, które mogą leżeć na GPU, mieszania urządzeń bez
    czytelnego błędu, ukrytych transferów CPU↔GPU, wartości backendu w argumentach domyślnych, niepełnego przywracania stanu po
-   wyjątku, odstępstw od D-028 (seed CuPy). W paczce mechanicznej przejrzyj dokładnie kilka losowych plików.
+   wyjątku, odstępstw od D-028 (seed CuPy). Po kroku z K-194: czy ponowienie następuje tylko po `MemoryError`, a partia
+   maleje aż do jednej próbki? W paczce mechanicznej przejrzyj dokładnie kilka losowych plików.
 3. Zakres. Czy wykonano tylko kroki tej sesji, zgodnie z decyzjami z §3 planu, a odstępstwa są w jego §7?
    Czy w zmianach mechanicznych nie ukryła się zmiana logiki? Czy zmiany nie wychodzą poza zadanie i nie zmieniają
    publicznego API bez wpisu w STATUS.md?
@@ -1823,3 +1834,4 @@ nie ma — F1.11 nie został wykonany albo nie dokończył zadania.
 | 2026-12-12 | Nowe zadania F1.6b (T) i F1.6bN (N) przed F1.7: walidacja okien, `groups` oraz typy w `trace` i `solve` (K-168–K-172), z promptami i przeglądem F1.6bN-C (Z-025). | Decyzja właściciela po przeglądzie F1.6aN-C. `solve` dla wejść całkowitych rzuca `TypeError` (Q-10 → D-041). |
 | 2026-12-12 | Nowe zadania F1.7b (T) i F1.7bN (N) po F1.7a-C, przed F1.8: krańce `sigmoid` i zakres etykiet w `nll_loss` (K-185, K-192), z promptami i przeglądem F1.7bN-C (Z-026). K-193 (hooki przy rzutowaniu przez AMP) dopisane do F1.10 i F1.10-C (Z-027). | Polecenie właściciela. Obie naprawy zmieniają `ops.py`, więc czekają na przegląd F1.7a i wyprzedzają mechaniczną zamianę w F1.8. K-193 leży w dyspozytorze AMP, którego testy powstają dopiero w F1.10. |
 | 2026-12-12 | Nowe zadania F1.7c (T) i F1.7cN (N) po F1.7bN, przed F1.8: ścieżki awaryjne operacji kolumnowych (K-159, K-160), z promptami i przeglądem F1.7cN-C (Z-021). | Polecenie właściciela. Przy braku pamięci GPU operacje konwolucji po cichu mieszają próbki. F1.8 przerabia ten sam plik, więc testy tej ścieżki powinny powstać wcześniej. |
+| 2026-12-12 | K-194 (ścieżka awaryjna przy braku pamięci) dopisane do F1.8, F1.8-P i F1.8-C (Z-028). | Polecenie właściciela. F1.8 i tak zmienia dostęp do backendu w `core/tensor/utils.py`, a testy tej ścieżki powstaną wcześniej w F1.7c. |
