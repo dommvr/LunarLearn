@@ -26,7 +26,7 @@ class BaseRegularizer(Stateful):
     def state_dict(self):
         out = {"combine_mode": self.combine_mode}
         for k, v in self.__dict__.items():
-            if isinstance(v, (int, float, str, bool, xp.ndarray)):
+            if isinstance(v, (int, float, str, bool)) or backend.is_array(v):
                 out[k] = v
         return out
     

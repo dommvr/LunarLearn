@@ -15,9 +15,17 @@ class _AmpState:
     
     enabled: bool = False
     active: bool = False
-    compute_dtype = backend.C_DTYPE  # fp16
-    promote_dtype = backend.DTYPE    # fp32
-    scaler = DynamicLossScaler(init_scale=backend.SCALING_FACTOR)
+    compute_dtype = None
+
+    def __init__(self):
+        self._scaler = None
+
+    @property
+    def scaler(self) -> DynamicLossScaler:
+        """Create the loss scaler on first use with the current initial scale."""
+        if self._scaler is None:
+            self._scaler = DynamicLossScaler(init_scale=backend.SCALING_FACTOR)
+        return self._scaler
 
     # Default op policy
     FP16_SAFE = {
@@ -130,7 +138,7 @@ def dispatch_amp(opname: str, fn: Callable, *args, **kwargs):
     if _want_fp32(opname):
         compute_dtype = backend.DTYPE
     elif _want_fp16(opname):
-        compute_dtype = STATE.compute_dtype
+        compute_dtype = backend.C_DTYPE if STATE.compute_dtype is None else STATE.compute_dtype
     else:
         # Unknown op -> conservative default: fp32
         compute_dtype = backend.DTYPE

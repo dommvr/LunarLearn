@@ -33,7 +33,7 @@ class BaseScheduler(Stateful):
         for k, v in self.__dict__.items():
             if k in ("target", "attr_name", "mode"):
                 continue
-            if isinstance(v, (int, float, str, bool, xp.ndarray)):
+            if isinstance(v, (int, float, str, bool)) or backend.is_array(v):
                 out[k] = v
 
         return out

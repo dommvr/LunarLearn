@@ -1,22 +1,13 @@
 import lunarlearn.core.backend.backend as backend
 
 
-xp = backend.xp
+def row_scatter_add(arr, idx, updates):
+    """Add updates in place along the first axis, accumulating repeated indices.
 
-if xp.__name__ == "cupy":
-    try:
-        from cupyx.scatter_add import scatter_add as _scatter_add
-    except ImportError:
-        from cupyx._scatter import scatter_add as _scatter_add
-
-    def row_scatter_add(arr, idx, updates):
-        # arr: (N, k) or (N,)
-        if arr.ndim == 1:
-            _scatter_add(arr, (idx,), updates)
-        elif arr.ndim == 2:
-            _scatter_add(arr, (idx, slice(None)), updates)
-        else:
-            raise ValueError("row_scatter_add only supports 1D or 2D arrays.")
-else:
-    def row_scatter_add(arr, idx, updates):
-        xp.add.at(arr, idx, updates)
+    Args:
+        arr (ndarray): NumPy or CuPy array of shape (N,) or (N, K).
+        idx (ndarray): Row indices of shape (M,) on the same device as arr.
+        updates (ndarray): Values of shape (M,) or (M, K) on the same device.
+    """
+    xp = backend.get_array_module(arr)
+    xp.add.at(arr, idx, updates)

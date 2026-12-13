@@ -42,17 +42,20 @@ class ConvLSTM(BaseLayer):
         self.h_cache = None
         self.x_cache = None
 
-    def reset_state(self, batch_size=None, spatial_shape=None, dtype=DTYPE):
+    def reset_state(self, batch_size=None, spatial_shape=None, dtype=None):
         """
         Reset internal state (h_state, c_state).
 
-        If batch_size and spatial_shape provided, pre-allocate state.
+        If batch_size and spatial_shape are provided, pre-allocate state of
+        shape (batch_size, hidden_channels, H, W). The dtype defaults to
+        the backend dtype.
         """
         if batch_size is None or spatial_shape is None:
             self.h_state = None
             self.c_state = None
             return
 
+        dtype = backend.DTYPE if dtype is None else dtype
         C_h = self.hidden_channels
         H, W = spatial_shape
         h = xp.zeros((batch_size, C_h, H, W), dtype=dtype)
