@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — F1.8 scalone z `rework` (`e8eaf85`) po przeglądzie F1.8-C. Wszystkie propozycje Z są rozstrzygnięte.
+Ostatnia aktualizacja: 2026-12-13 — F1.9 wstrzymane w punkcie 1 po weryfikacji mapy starego silnika (Q-11, Z-044).
 
 ---
 
@@ -14,7 +14,7 @@ Ostatnia aktualizacja: 2026-12-13 — F1.8 scalone z `rework` (`e8eaf85`) po prz
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.9 — sprzątanie według decyzji (prompt uzupełniony o Z-040, Z-041 i Z-043). Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
+| Następne zadanie | F1.9 — decyzja Q-11 o zastąpieniu selektora fuzji i wycofaniu estymatora partii, następnie powrót do pkt 1. Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
 | Testy | `pytest` — 3664 passed, 3835 deselected. `pytest -m gpu` — 3775 passed, 3724 deselected. `pytest -m slow` — 60 passed, 7439 deselected. W każdym zestawie 0 failed, 0 skipped i 0 xfailed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
@@ -919,6 +919,13 @@ testy operacji F1.4–F1.7e. CuPy 14.2.0 wykryło jedną kartę. W każdym przeb
 - Nowe błędy istniały przed F1.8. Tylko na GPU: K-223–K-225, odtworzone też na bazie `c6dc042` z `device: gpu` w YAML.
   Na CPU: K-226–K-229. Propozycje Z-042 i Z-043. Kodu i testów nie zmieniano.
 
+### Weryfikacja F1.9, punkt 1
+
+- Sprawdzono wszystkie 36 definicji w `core/engine/engine.py` i dodatkowe nazwy eksportowane w `__init__.py`. Mapa jest w §4.1.
+- Wstrzymano F1.9 przed usunięciem silnika. Jawne straty od logitów i autograd pokrywają obliczenia, a D-053 pokrywa cel ścieżki awaryjnej. Brakuje automatycznego wyboru fuzji po parze aktywacja–strata, dyspozycji po `fusion_type` i estymatora partii. Q-11 i pilna Z-044 dotyczą zakresu ich zastąpienia.
+- Przed zmianami kodu `pytest` dał 3664 passed, 3835 deselected, 0 failed i 0 xfailed w 117,48 s. Nadal występuje K-036. `ruff check lunarlearn tests --statistics` zgłosił wcześniejsze 154 problemy.
+- Na CPU potwierdzono K-230 w docstringu `CrossEntropy` (Z-045). Otwarte problemy z promptu F1.9 czekają na wznowienie zadania.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -956,11 +963,11 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L4 | Gradienty, hooki, kopie, maski i promocja typów sprawdzone na CPU. Transfery z gradientem i `checkpoint` zgodne z PyTorchem, także na CuPy. Sprawdzono wczytywanie danych i gradientów między urządzeniami oraz narzędzia konwolucji i interpolacji grupy C. F1.7dN potwierdza zwalnianie wyników pośrednich w `checkpoint` (K-195). Sprawdzono rzeczywisty brak pamięci w puli CuPy i ponowienia po `MemoryError` (K-194). Otwarte K-015, K-099 i K-106. |
 | Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. Grupa C obejmuje ścieżki awaryjnego przetwarzania kolumn z F1.7c, a grupa A granice `clip` z F1.7e. Grupa B przechodzi przypadki brzegowe `logsumexp`, powtórzonych zapisów `scatter` i gradientów `concatenate(axis=None)`. Testy A–D działają po przełączeniu w jednym procesie. 469 przypadków float32 sprawdza urządzenie wyników i gradientów przy przeciwnym ustawieniu backendu. K-109 pozostaje poza tym pokryciem. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L0 | Sprawdzono leniwą inicjalizację skalera bieżącym `SCALING_FACTOR` (L1 dla inicjalizacji). K-020, K-193. |
-| Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9, K-206 |
+| Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, K-206. F1.9 wstrzymane w pkt 1 (Q-11). |
 | Module, kontenery, Stateful | `nn/*.py`, `core/stateful.py` | Rdzeń | L4 | L1 | `Stateful.to` na `Module` przenosi stan w obu kierunkach z zachowaniem cykli i współdzielenia. Testy pozostałych metod i kontenerów w F2. |
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L0 | K-096, K-201, K-202 |
 | Warstwy | `nn/layers/` | Rdzeń | L4 | L0 | `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Predykcja i gradient w tym wariancie zgodne z PyTorchem i między CPU a GPU (L4 dla tego wariantu). K-013, K-024, K-060, K-061, K-098, K-161, K-162, K-169, K-199. `conv2d.py`, `conv2d_transpose.py` → usunąć (D-006); `spectralnorm.py` → dokończyć jako wrapper (D-007) |
-| Funkcje strat | `nn/loss/` | Rdzeń | L4 | L0 | YOLOLoss zależy od `train/models/detection/utils.py` |
+| Funkcje strat | `nn/loss/` | Rdzeń | L4 | L0 | YOLOLoss zależy od `train/models/detection/utils.py`. K-230. |
 | Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L0 | `Adam` ma test przeniesienia stanu po pierwszym kroku i zgodności drugiego kroku z CPU (L1 dla tego wariantu). Dla `SGD` sprawdzono jeden krok bez biasu na CPU i GPU względem wzoru `W − lr · grad` z gradientem PyTorcha. K-095, K-204, K-222 |
 | Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L0 | K-226 |
 | Regularyzatory | `nn/regularizers/` | Zostaje | L2 | L0 | jacobian, hessian_trace (i inne wymagające pochodnych 2. rzędu — do ustalenia w F3) **zamrożone** (D-008, K-014) |
@@ -1048,28 +1055,53 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-054 | 2026-12-13 | **Przenoszenie modelu** (F1.8, D8). `Stateful.to(device)` działa w miejscu i zwraca `self`. Przenosi stan modelu, w tym tablice, dane i gradienty tensorów, bez przechodzenia po grafie. Optymalizator przenosi się przez `optimizer.to(device)`. Przed tworzeniem leniwych wag na GPU trzeba też wywołać `use_gpu()`. Osobne `Tensor.to` zachowuje zasady D-052. |
 | D-055 | 2026-12-13 | **Kontrola odczytów backendu** (F1.8, D15–D17). Testy operacji przełączają urządzenie w procesie pytest. Testowy YAML izoluje testy od ustawień użytkownika i zaczyna od float32, a fixture `lunar` ustawia float64. Do F1.9 strażnik pomija `core/engine/`, `nn/layers/conv2d.py` i `nn/layers/conv2d_transpose.py`. Przy ich usuwaniu trzeba usunąć również wyłączenia. |
 
-### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (do weryfikacji w F1.9)
+### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (weryfikacja F1.9)
 
-| Funkcje w `engine.py` | Odpowiednik w nowej strukturze |
+| Funkcje w `engine.py` | Odpowiednik w nowej strukturze lub wynik weryfikacji |
 |---|---|
-| `initialize_weights`, `initialize_layers`, `initialize_parameters` | `nn/initializations/`, leniwa inicjalizacja w warstwach |
-| `activation`, `activation_derivative` | `nn/activations/` + autograd |
-| `random_mini_batches`, `order_mini_batches` | `data/dataloader/` (`DataLoader`) |
-| `learning_rate_decay` | `nn/optim/schedulers/` |
-| `forward_propagation`, `backward_propagation`, `compute_loss`, `compute_loss_derivative`, `dW_regularization` | `Module.forward` + autograd + `nn/loss/` + `nn/regularizers/` |
-| `n_correct_outputs`, `accuracy` | `train/utils/utils.py` (`accuracy`), `train/metrics/` |
-| `print_epoch_info`, `add_history` | `utils/bar/`, `utils/loggers/history.py` |
-| `zero_padding`, `conv2D_kernel_operation`, `create_mask_from_window`, `distribute_value`, `im2col*`, `col2im*`, `safe_batch_size` | `core/tensor/ops.py`, `core/tensor/utils.py` |
-| `unscale_grads` | `amp/` (loss scaler) |
-| `check_for_fusion`, `fuse` | sprawdzić w F1.9, czy fuzja softmax+CE / sigmoid+BCE istnieje w `nn/loss` / `ops` (np. `binary_cross_entropy_with_logits`) |
-| `iou` | `train/models/detection/utils.py` (`box_iou`) |
-| **`serialize_value`, `deserialize_value`, `load_from_config`, `object_from_config`** | **brak — przenieść do `utils/serialization.py`** (używane przez `amp/loss_scaler.py:21`, `utils/loggers/history.py:33`) |
+| `initialize_weights` | `nn/initializations/initializations.py`, `initialize_weights` oraz `get_initialization`. |
+| `initialize_layers` | `Sequential.forward` wywołuje warstwy po kolei. Leniwą inicjalizację wykonują metody `forward` warstw, np. `Dense.forward` i `ConvND.forward`. |
+| `initialize_parameters` | `initialize` w `Dense`, `ConvND`, `ConvTransposeND`, `BatchNorm`, klasach pooling i `Flatten`. `Module.parameters` zbiera parametry. |
+| `activation` | `nn/activations/activations.py`, `get_activation(name)(x)`. |
+| `activation_derivative` | `Tensor.backward(grad)` na wyniku aktywacji, np. `ops.sigmoid` lub `ops.softmax`. |
+| `random_mini_batches` | `data/dataloader/dataloader.py`, `DataLoader(ArrayDataset(X, Y), batch_size=..., shuffle=True)` dla danych z próbkami na osi 0. |
+| `order_mini_batches` | Ten sam `DataLoader` z `shuffle=False`. |
+| `learning_rate_decay` | `SchedulerManager.step` i klasy `LinearWarmup`, `TimeBased`, `MultiStep`, `StepBased`, `FixedStep`, `ExponentialDecay`, `PolynomialDecay`, `CosineAnnealing`, `WarmRestartsCosineAnnealing` (K-226), `CyclicLR`, `ReduceLROnPlateau`. Scheduler wybiera konfiguracja treningu. |
+| `n_correct_outputs` | `ops.sum(ops.argmax(Y, axis=0) == ops.argmax(Y_pred, axis=0))` zachowuje liczbę trafień dla dawnego układu osi. |
+| `forward_propagation` | `Sequential.forward` i `Module.__call__` wykonują forward. Tensor ma rejestrację hooków przez `register_activation_hook`. |
+| `compute_loss` | `Trainer.train` wywołuje `self.loss_fn` i dodaje `self.regularizer(self.model)`. Klasy strat to `MeanSquaredError`, `MeanAbsoluteError`, `Huber`, `BinaryCrossEntropy` i `CrossEntropy`. |
+| `compute_loss_derivative` | `Tensor.backward()` na wyniku wybranej straty. Dla softmax + CE ścieżka od logitów prowadzi przez `ops.cross_entropy`. |
+| `backward_propagation` | `Tensor.backward` propaguje gradient grafem i wywołuje hooki dodane przez `register_grad_hook`. |
+| `dW_regularization` | `L1.loss`, `L2.loss`, `ElasticNet.loss` w `nn/regularizers/`. `Trainer.train` dodaje karę przed `backward()`. |
+| `print_epoch_info` | `utils/bar/bar.py`, `bar.update` i `bar.finish` wywołane w `Trainer.train`. |
+| `add_history` | `utils/loggers/history.py`, `History.add` wywołane w `Trainer.train`. |
+| `zero_padding` | `ops.pad` ze stałą wartością 0. `ConvND.initialize` wylicza `same`, a `ConvND.forward` dopełnia NCHW przed pobraniem okien. |
+| `conv2D_kernel_operation` | `ConvND.forward`, iloczyn `ops.matmul(W_g, X_col)` i dodanie biasu obliczają sumy po oknach. |
+| `create_mask_from_window` | `window == ops.max(window)`. Tę samą maskę remisów liczy `_extreme_reduction` w kroku wstecznym `ops.max`. |
+| `distribute_value` | `ops.mean(...).backward(dZ)` na oknie rozdziela `dZ` równomiernie. Bez grafu tę samą tablicę daje `ops.ones(shape) * (dZ / (H * W))`. |
+| `safe_batch_size` | Brak funkcji zwracającej rozmiar wyliczony z wolnej pamięci. Ścieżkę awaryjną zastępuje `core/tensor/utils.py`, `_halve_on_memory_error` (D-053). |
+| `im2col_vectorized` | `core/tensor/utils.py`, `_im2col2d_vectorized`. |
+| `im2col_safe_batch` | `core/tensor/utils.py`, `_im2col_batched`. |
+| `im2col` | `core/tensor/utils.py`, `im2col` → `im2col2d` dla NCHW. |
+| `col2im_vectorized` | `core/tensor/utils.py`, `_col2im2d_vectorized`. |
+| `col2im_safe_batch` | `core/tensor/utils.py`, `_col2im_batched`. |
+| `col2im` | `core/tensor/utils.py`, `col2im` → `col2im2d` dla NCHW. |
+| `unscale_grads` | `amp/amp.py`, `unscale_grads` deleguje do `BaseLossScaler.unscale_grads` lub `DynamicLossScaler.unscale_grads`. |
+| `check_for_fusion` | Brak selektora, który rozpoznaje parę aktywacja–strata. `Trainer.train` wywołuje przekazaną stratę na wyjściu modelu. |
+| `fuse` | Brak dyspozytora po `fusion_type`. Dla `sigBCE` i `softCCE` są odpowiednio `ops.binary_cross_entropy_with_logits` i `ops.cross_entropy`, wywoływane na logitach. Dla `sigMSE`, `TanMSE` i `linMSE` gradient liczy `Tensor.backward` na `ops.mean_squared_error` po odpowiedniej aktywacji. `linMAE` odpowiada `ops.mean_absolute_error` i `Tensor.backward`. |
+| `iou` | `train/models/detection/utils.py`, `box_iou_xyxy` dla par prostokątów, oraz `ops.bbox_iou`. |
+| `serialize_value`, `deserialize_value`, `load_from_config`, `object_from_config` | Przeniesienie przewidziane do `utils/serialization.py` po wznowieniu F1.9 (D-005, K-020). |
+| `accuracy` | `train/utils/utils.py`, `accuracy`. |
+
+`core/engine/__init__.py` wymienia też pięć nazw bez definicji w `engine.py`. W `GradientProcessor.process` odpowiadają im `centralize` (`centralize_grads`), `clip_norm` (`clip_grads`), `clip_norm_per_layer` (`clip_grads_per_layer`) i `clip_value` (`clip_grads_value`). `process_grads` odpowiada całej metodzie `process`.
 
 ### 4.2. Otwarte pytania do właściciela
 
 - **Q-5** (F1.1, K-058/K-059) — Czy dodać Pillow, SciPy i NLTK jako extras w `pyproject.toml`, czy zastąpić ich użycia w warstwie danych? Interpolacja rdzenia od F1.6N używa wyłącznie NumPy lub CuPy.
 
 - **Q-8** (F1.4N, K-109) — Jaki zakres autogradu zespolonego ma wspierać rdzeń?
+
+- **Q-11** (F1.9, Z-044) — Czy jawny wybór straty i autograd wystarczą jako odpowiedniki `check_for_fusion` i `fuse`, a ponawianie z D-053 jako zastępstwo `safe_batch_size`, żeby usunąć `core/engine`? Jeśli selekcja automatyczna ma być zachowana, trzeba określić jej zakres przed wznowieniem pkt 1.
 
 Rozstrzygnięte: Q-1 → D-007 · Q-2 → D-013 · Q-3 → D-014 · Q-4 → D-015 · Q-6 → D-028 · Q-7 → D-031 · Q-9 → D-038 · Q-10 → D-041.
 
@@ -1433,6 +1465,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-227 | otwarte | `data/synthetic/make_regression.py:39` | `_get_rng(xp, random_state)` przekazuje dwa argumenty do funkcji jednoargumentowej. `make_regression()` zgłasza `TypeError`. → F6. |
 | K-228 | otwarte | `data/synthetic/utils.py:187` (`_triangle_mask`), wywołania w `make_shapes.py:108,131`, `make_bouncing_shapes.py:86`, `make_shapes_caption.py:67`, `make_attribute_binding.py:66` | Wywołania nie pasują do `_triangle_mask(yy, xx, cy, cx, size, theta, dtype)`, które zwraca parę (maska, wierzchołki). `make_shapes` pomija `dtype`, a `make_bouncing_shapes` podaje `r` (`TypeError`). `make_shapes_caption` i `make_attribute_binding` z kształtem `triangle` używają całej pary jako maski (`IndexError`). → F6. |
 | K-229 | otwarte | `data/synthetic/make_sparse_classification.py:83` | `inf_sorted[pos]` jest liczone przed odrzuceniem `pos == n_informative`, więc na CPU `make_sparse_classification()` zgłasza `IndexError: index 50 is out of bounds`. Na GPU błąd się nie pojawia, bo CuPy nie zgłasza indeksów spoza zakresu. → F6. |
+| K-230 | otwarte | `nn/loss/loss.py:62–83` (`CrossEntropy`) | Docstring obiecuje prawdopodobieństwa po softmax i etykiety one-hot. `forward` deleguje do `ops.cross_entropy`, które stosuje `log_softmax` do logitów i wymaga indeksów klas (D-044). Na CPU dla logitów `[[2, 0]]` oraz indeksu `[0]` wynik to ok. 0,126928. Podanie prawdopodobieństw podnosi wynik do ok. 0,383166, a etykieta `[[1, 0]]` zgłasza `ValueError` dla kształtu. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1505,3 +1538,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-041 | 2026-12-13 | F1.8-E, Codex | W F1.9 pkt 7 przy zmianie nazwy z K-053 dodać `tests/tokenizer/__init__.py`. Bez niego `tests/tokenizer/test_utils.py` i `tests/core/tensor/test_utils.py` będą zbierane jako ten sam moduł `test_utils`, jak w kolizjach z kroków 13–14 F1.8. | przyjęta → prompt F1.9, pkt 7 (PLAN.md) |
 | Z-042 | 2026-12-13 | F1.8-C, Claude Code | Przydzielić nowe K: K-223 do F2.6, przed treningiem na GPU w F2.8, K-226 do F3 gr. 7, a K-224, K-225 i K-227–K-229 do F5. W F2.6 sprawdzić `DataLoader` także z markerem `gpu`, z `normalize=True` i `to_tensor=False`. Nie blokują scalenia F1.8. | przyjęta → K-223 w F2.6 i prompcie F1.11, K-226 w F3 gr. 7, K-224 w F5. K-225 i K-227–K-229 w F6 zamiast F5, bo tam plan ma `data/synthetic` |
 | Z-043 | 2026-12-13 | F1.8-C, Claude Code | Rozszerzyć strażnika `tests/test_backend_guard.py` o pośrednie odczyty przy imporcie: `MASK = ops.ones((3, 3))`, `DEV = get_device()` oraz `if is_gpu(): ...` po imporcie samej funkcji. Dziś takich miejsc w pakiecie nie ma, a krok 16 planu ich nie wymagał. Można to zrobić w zadaniu T. | przyjęta → prompt F1.9, pkt 8 (PLAN.md) |
+| Z-044 | 2026-12-13 | F1.9, Codex | Doprecyzować warunek w pkt 1 F1.9. Uznanie jawnego wyboru straty z autogradem i ponawiania z D-053 pozwoli wznowić usuwanie starego silnika bez dodawania selektora fuzji ani estymatora. | pilna → Q-11 |
+| Z-045 | 2026-12-13 | F1.9, Codex | Przypisać K-230 do zadania o stratach i uzgodnić docstring `CrossEntropy` z kontraktem logitów i indeksów klas opisanym w D-044. | otwarta |
