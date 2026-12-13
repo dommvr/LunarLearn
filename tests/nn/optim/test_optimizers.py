@@ -40,6 +40,11 @@ OPTIMIZER_CASES = (
         torch.optim.Adam, {"lr": 0.07, "betas": (0.55, 0.85), "eps": 0.04},
         id="adam-custom",
     ),
+    pytest.param(AdamW, {}, torch.optim.AdamW, {}, id="adamw-default"),
+    pytest.param(
+        AdamW, {"learning_rate": 0.1, "weight_decay": 0.5},
+        torch.optim.AdamW, {"lr": 0.1, "weight_decay": 0.5}, id="adamw-with-decay",
+    ),
     pytest.param(
         AdamW, {"weight_decay": 0}, torch.optim.AdamW, {"weight_decay": 0},
         id="adamw-no-decay",
@@ -209,6 +214,24 @@ def _layer_parameter(lunar, values):
     return model, layer, pair
 
 
+@pytest.mark.parametrize("owner", ["parameter", "layer"])
+@pytest.mark.parametrize(
+    "setting,value,expected_lr",
+    (
+        pytest.param("base_lr", 0.2, 0.2, id="base-lr"),
+        pytest.param("lr_scale", 0.5, 0.05, id="lr-scale"),
+    ),
+)
+def test_adamw_weight_decay_uses_effective_learning_rate(lunar, owner, setting, value, expected_lr):
+    model, layer, pair = _layer_parameter(lunar, 1.75)
+    setattr(pair[0] if owner == "parameter" else layer, setting, value)
+    optimizer = AdamW(learning_rate=0.1, weight_decay=0.5)
+    reference = torch.optim.AdamW([pair[1]], lr=expected_lr, weight_decay=0.5)
+    params = model.parameters(with_layer=True)
+    for gradient in _SCALAR_GRADIENTS:
+        _step_and_compare(optimizer, reference, (pair,), (gradient,), params=params)
+
+
 @pytest.mark.parametrize(
     "param_settings,layer_settings,expected_lr",
     (
@@ -374,6 +397,58 @@ def test_optimizer_delegates_to_parameter_and_layer_optimizers(
         for (param, ref), reference_optimizer in zip(pairs, references, strict=True):
             reference_optimizer.step()
             assert_close_torch(param.data, ref)
+
+
+@pytest.mark.parametrize("factory", [SGD, SGDMomentum, Adam, AdamW])
+@pytest.mark.parametrize("owner", ["parameter", "layer"])
+@pytest.mark.parametrize(
+    "param_settings,layer_settings,expected_lr,expected_decay",
+    (
+        pytest.param({}, {}, 0.1, 0.5, id="custom-optimizer-defaults"),
+        pytest.param(
+            {}, {"decay_exempt": True}, 0.1, 0.0, id="layer-decay-exempt",
+            marks=pytest.mark.xfail(strict=True, reason="K-332", raises=AssertionError),
+        ),
+        pytest.param(
+            {}, {"weight_decay": 0.4}, 0.1, 0.4, id="layer-decay",
+            marks=pytest.mark.xfail(strict=True, reason="K-332", raises=AssertionError),
+        ),
+        pytest.param(
+            {}, {"weight_decay_scale": 0.5}, 0.1, 0.25, id="layer-decay-scale",
+            marks=pytest.mark.xfail(strict=True, reason="K-332", raises=AssertionError),
+        ),
+        pytest.param(
+            {}, {"lr_scale": 0.5}, 0.05, 0.5, id="layer-lr-scale",
+            marks=pytest.mark.xfail(strict=True, reason="K-332", raises=AssertionError),
+        ),
+        pytest.param(
+            {}, {"base_lr": 0.2}, 0.2, 0.5, id="layer-base-lr",
+            marks=pytest.mark.xfail(strict=True, reason="K-332", raises=AssertionError),
+        ),
+        pytest.param(
+            {"base_lr": 0.3, "weight_decay": 0.25}, {"base_lr": 0.2, "weight_decay": 0.4},
+            0.3, 0.25, id="parameter-overrides-layer",
+        ),
+        # A zero reference LR keeps the weights fixed while both receive gradients.
+        pytest.param({}, {"frozen": True}, 0.0, 0.5, id="layer-frozen"),
+    ),
+)
+def test_optimizer_preserves_layer_settings_when_delegating(
+    lunar, factory, owner, param_settings, layer_settings, expected_lr, expected_decay,
+):
+    model, layer, pair = _layer_parameter(lunar, 1.75)
+    param, ref = pair
+    for name, value in param_settings.items():
+        setattr(param, name, value)
+    for name, value in layer_settings.items():
+        setattr(layer, name, value)
+    optimizer_owner = param if owner == "parameter" else layer
+    optimizer_owner.optimizer = AdamW(learning_rate=0.1, weight_decay=0.5)
+    optimizer = factory(learning_rate=0.07)
+    reference = torch.optim.AdamW([ref], lr=expected_lr, weight_decay=expected_decay)
+    params = model.parameters(with_layer=True)
+    for gradient in _SCALAR_GRADIENTS:
+        _step_and_compare(optimizer, reference, (pair,), (gradient,), params=params)
 
 
 @pytest.mark.parametrize(

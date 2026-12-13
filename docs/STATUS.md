@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — przegląd F2.5N-C zakończony, Z-058 przyjęta. Następne zadanie to F2.5a.
+Ostatnia aktualizacja: 2026-12-14 — testy F2.5a dodane. Następne zadanie to F2.5aN.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-13 — przegląd F2.5N-C zakończony, Z-058 przyj
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.5a — luki w testach optymalizatorów podstawowych (PLAN.md §6, „Faza F2”), potem F2.5aN i F2.6. |
-| Testy | F2.5N. `pytest` — 4363 passed, 0 xfailed, 0 failed, 0 skipped. `pytest -m gpu` — 3860 passed, 0 xfailed, 0 failed, 0 skipped. |
+| Następne zadanie | F2.5aN — naprawa K-332 w czterech optymalizatorach podstawowych i K-334 (PLAN.md §6, „Faza F2”), potem F2.6. |
+| Testy | F2.5a. `pytest` — 4397 passed, 40 xfailed (K-332), 0 failed, 0 skipped. Testy GPU optymalizatorów — 9 passed. Ostatni pełny `pytest -m gpu` w F2.5N — 3860 passed. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -474,6 +474,29 @@ Celowe uszkodzenia sprawdzono pojedynczo, przywracając tymczasowe poprawki prze
 | Zanik liczony z `self.learning_rate` zamiast z kroku po `base_lr` i `lr_scale` | `nn/optim/optimizers/base_optimizer.py:144` |
 | Domyślne `weight_decay=0.1` zamiast 0,01 w `AdamW` | `nn/optim/optimizers/adamw.py:24` |
 
+### Weryfikacja F2.5a
+
+| Grupa | Wynik | K |
+|---|---|---|
+| Domyślny i jawny zanik `AdamW` względem PyTorcha, float64 i float32 | 4 passed na CPU, 2 passed na GPU | — |
+| Zanik `AdamW` przy `base_lr` i `lr_scale` parametru lub warstwy | 4 passed | — |
+| Delegowanie do `AdamW` przy pojedynczym ustawieniu warstwy | 40 xfailed | K-332 |
+| Delegowanie bez ustawień warstwy, z nadrzędnym `base_lr` i `weight_decay` parametru oraz z zamrożoną warstwą | 24 passed | — |
+
+- Każdy wariant porównuje wagi z `torch.optim` po każdym z pięciu kroków z różnymi gradientami. Dwa nowe wiersze `OPTIMIZER_CASES` przechodzą także przez istniejący test delegowania (2 passed). Test GPU porównuje wagi z PyTorchem i z przebiegiem LunarLearn na CPU.
+- Główny optymalizator ma krok 0,07, a delegowany `AdamW` ma krok 0,1. Zamrożenie odpowiada w teście nieruchomym wagom wyroczni przy `lr=0` i tych samych gradientach.
+- Testy optymalizatorów na CPU dały 88 passed i 40 xfailed, a na GTX 1060 9 passed. Szybki `pytest` trwał 77 s. Ruff zaliczył plik testowy, a `ruff check lunarlearn tests` zgłosił 76 dotychczasowych problemów. Brak nowych K, decyzji, pytań i propozycji zmian planu.
+- K-334 pozostaje do sprawdzenia próbą z promptu F2.5aN. Format zapisu stanu należy do K-272 w F4.
+
+Kontrola czułości na kopii poza repo. Po tymczasowym przekazaniu parametru wraz z warstwą we wszystkich czterech klasach `pytest --runxfail` dla pliku testowego dał 128 passed na CPU.
+
+| Uszkodzenie | Testy, które je wykryły |
+|---|---|
+| `self.learning_rate` zamiast efektywnego `lr` w `_apply_weight_decay` | `test_adamw_weight_decay_uses_effective_learning_rate` — 4 porażki |
+| Domyślne `weight_decay=0.1` w `AdamW` | `test_optimizer_five_steps_match_torch` i `test_optimizer_float32_matches_torch_and_cpu` dla `adamw-default` na CPU — 2 porażki |
+| Domyślne `weight_decay=0.02` albo `0` w `AdamW` | `test_optimizer_five_steps_match_torch[adamw-default]` — 1 porażka na każdą zmianę. Float32 mieści się przy tych zmianach w istniejącej tolerancji. |
+| Przywrócenie `step([param])` osobno w `SGD`, `SGDMomentum`, `Adam` i `AdamW` | `test_optimizer_preserves_layer_settings_when_delegating` — 10 porażek w każdej zmienionej klasie, po jednej dla każdej kombinacji ustawienia warstwy i właściciela delegowanego optymalizatora |
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -515,7 +538,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L4 | F2.2N potwierdziło wartości i gradienty aktywacji oraz rozkłady i ortogonalność wag na CPU i w przypadkach GPU z F2.2. F2.2a sprawdza flagę `uniform`, losowość `Orthogonal` i domyślny bias. F2.2aN potwierdziło pojedyncze wywołanie hooków na wyniku końcowym, zachowanie float32 przy skalowaniu wag i działanie `leaky_relu` na CPU przy aktywnym GPU. Integracja z warstwami konwolucyjnymi i RNN pozostaje w K-060 i K-265. K-313 dotyczy gradientu `power` w rdzeniu. |
 | Warstwy | `nn/layers/` | Rdzeń | L4 | L4 (podstawowe), L0 (pozostałe) | F2.3N potwierdziło na CPU i GPU wartości oraz gradienty `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU` i `Identity` w przypadkach opisanych w §1. `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Przegląd F2.3N-C potwierdził te wyniki. F2.3a potwierdziło inicjalizację `auto`, skalę i normalizację przy transpozycji wag, metadane kształtu oraz `Dense` i `Dropout` na GPU w `autocast`. F2.3aN zamknęło K-325–K-327. Nadmiarowy klucz odłożonego stanu opisuje K-328. Pozostałe warstwy czekają m.in. na K-013, K-060, K-061, K-098, K-161, K-162, K-169, K-291–K-296, K-299. `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L2 (podstawowe), L0 (pozostałe) | F2.4–F2.4N potwierdziły wartości i gradienty `CrossEntropy`, `MeanSquaredError` i obu strat binarnych na CPU, w tym dla predykcji `(N, 1)` i celów `(N,)` w obu stratach binarnych. Zaktualizowano docstringi czterech klas. `YOLOLoss` zależy od `train/models/detection/utils.py`. |
-| Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L4 (podstawowe), L0 (pozostałe) | F2.5–F2.5N potwierdziły pięć kroków `SGD`, `SGDMomentum`, `Adam` i `AdamW` względem PyTorcha na CPU i GPU, priorytet ustawień, kolejność zaniku oraz korekcję momentów po opóźnionym gradiencie. `Adam` przechodzi też test kontynuacji treningu po przeniesieniu stanu na GPU. Przegląd F2.5N-C potwierdził te wyniki przez 50 losowych kroków. K-332 dotyczy wszystkich klas, K-334 klas `Adam` i `AdamW`. K-270, K-271 i K-288 w pozostałych klasach oraz K-222, K-297 i K-333 należą do F3 gr. 6. Zapis i odczyt stanu to K-272 (F4). |
+| Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L4 (podstawowe), L0 (pozostałe) | F2.5–F2.5N potwierdziły pięć kroków `SGD`, `SGDMomentum`, `Adam` i `AdamW` względem PyTorcha na CPU i GPU, priorytet ustawień, kolejność zaniku oraz korekcję momentów po opóźnionym gradiencie. `Adam` przechodzi też test kontynuacji treningu po przeniesieniu stanu na GPU. Przegląd F2.5N-C potwierdził te wyniki przez 50 losowych kroków. F2.5a potwierdziło zanik `AdamW` na CPU i GPU oraz zanik po zmianie efektywnego kroku na CPU. K-332 dotyczy wszystkich klas i ma 40 przypadków `xfail` dla czterech klas podstawowych. K-334 dotyczy `Adam` i `AdamW`. K-270, K-271 i K-288 w pozostałych klasach oraz K-222, K-297 i K-333 należą do F3 gr. 6. Zapis i odczyt stanu to K-272 (F4). |
 | Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L0 | K-226, K-254 |
 | Regularyzatory | `nn/regularizers/` | Zostaje | L2 | L0 | jacobian, hessian_trace (i inne wymagające pochodnych 2. rzędu — do ustalenia w F3) **zamrożone** (D-008, K-014). K-298. |
 | Reparametryzacje wag | `nn/normalization/` | Zostaje | L2 | L0 | K-015, K-097 |
@@ -879,7 +902,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-329 | naprawione (`cadad04`) | `nn/loss/loss.py:283` (`MeanSquaredError`) | Docstring MSE opisuje bezpośrednie odejmowanie wartości z rozgłaszaniem, redukcję do średniej oraz gradient obu argumentów. |
 | K-330 | naprawione (`c9b0d81`) | `nn/optim/optimizers/base_optimizer.py:91–95` | Mnożenie obu skal łamało priorytet z docstringa. Skala parametru różna od domyślnego 1,0 ma pierwszeństwo przed skalą warstwy. |
 | K-331 | naprawione (`c9b0d81`) | `nn/optim/optimizers/base_optimizer.py:135–137` | Skalowanie `wd` w miejscu mutowało współdzielony współczynnik zaniku. Obie skale mnożą lokalną wartość, dzięki czemu kolejny parametr używa swojego współczynnika. |
-| K-332 | otwarte | `nn/optim/optimizers/sgd.py:19`, `sgd_momentum.py:28`, `adam.py:46`, `adamw.py:42` i tak samo 19 pozostałych klas | `custom_optim.step([param])` nie przekazuje warstwy, więc optymalizator przypisany do warstwy lub parametru ignoruje `decay_exempt`, `weight_decay`, `weight_decay_scale`, `lr_scale` i `base_lr` warstwy. `frozen` działa, bo `_iter_params` sprawdza je wcześniej. Warstwa z `decay_exempt=True` i własnym `AdamW(0.1, weight_decay=0.5)` zmienia wagę 2,0 na 1,9 przy zerowym gradiencie. Błąd starszy niż F2.5N. Potwierdzone na CPU i GPU. Sprawdzona próba w czterech klasach podstawowych: `custom_optim.step([{"param": param, "layer": layer}])` daje 2,0, a testy optymalizatorów przechodzą. `test_optimizer_delegates_to_parameter_and_layer_optimizers` nie ustawia nic na warstwie. Zadanie: F2.5aN (cztery klasy podstawowe), F3 gr. 6 (pozostałe 19). |
+| K-332 | otwarte | `nn/optim/optimizers/sgd.py:19`, `sgd_momentum.py:28`, `adam.py:46`, `adamw.py:42` i tak samo 19 pozostałych klas | `custom_optim.step([param])` nie przekazuje warstwy, więc optymalizator przypisany do warstwy lub parametru ignoruje `decay_exempt`, `weight_decay`, `weight_decay_scale`, `lr_scale` i `base_lr` warstwy. `frozen` działa, bo `_iter_params` sprawdza je wcześniej. Warstwa z `decay_exempt=True` i własnym `AdamW(0.1, weight_decay=0.5)` zmienia wagę 2,0 na 1,9 przy zerowym gradiencie. Błąd starszy niż F2.5N. Potwierdzone na CPU i GPU. Sprawdzona próba w czterech klasach podstawowych: `custom_optim.step([{"param": param, "layer": layer}])` daje 2,0, a testy optymalizatorów przechodzą. F2.5a pokrywa każde z pięciu ustawień przy delegowaniu do optymalizatora parametru i warstwy w teście `test_optimizer_preserves_layer_settings_when_delegating` (40 `xfail`). Zadanie: F2.5aN (cztery klasy podstawowe), F3 gr. 6 (pozostałe 19). |
 | K-333 | otwarte | `nn/optim/optimizers/ranger.py:56`, `ranger21.py:92` | `data = state["slow"].copy()` zmienia tylko zmienną lokalną, więc Lookahead nigdy nie zapisuje wolnych wag do parametru. Po synchronizacji w 6. kroku (waga 2,0, gradient 1, `lr=0.1`) `Ranger` ma wagę 1,596 przy wolnej wadze 1,798. Potrzebny zapis w miejscu `data[...] = state["slow"]`. Zadanie: F3 gr. 6. |
 | K-334 | otwarte | `nn/optim/optimizers/adam.py:60`, `adamw.py:53` | `state.get("step", 0)` ukrywa brak licznika. Stan z momentami bez `step` po cichu zaczyna korekcję obciążenia od nowa. Po 10 krokach z `lr=0.1` i gradientem 1 następny krok wynosi ok. 0,21 zamiast 0,1. Dziś taki stan nie powstaje w zwykłym użyciu, bo wczytywanie nie działa (K-272). Wystarczy wpisać `"step": 0` przy tworzeniu stanu i czytać `state["step"]`. Zadanie: F2.5aN. |
 
