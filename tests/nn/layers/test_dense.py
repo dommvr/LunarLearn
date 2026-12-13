@@ -71,9 +71,8 @@ def test_dense_activation_matches_torch(lunar, name, with_bias):
 
 @pytest.mark.parametrize("batch_size", [3, 5], ids=["square-batch", "rectangular-batch"])
 @pytest.mark.parametrize("options", [
-    pytest.param({}, marks=pytest.mark.xfail(strict=True, reason="K-060"), id="defaults"),
-    pytest.param({"w_init": "he"}, marks=pytest.mark.xfail(strict=True, reason="K-199"),
-                 id="explicit-initializer"),
+    pytest.param({}, id="defaults"),
+    pytest.param({"w_init": "he"}, id="explicit-initializer"),
 ])
 def test_dense_default_bias_is_per_output_feature(lunar, batch_size, options):
     layer = Dense(3, **options)
@@ -86,7 +85,6 @@ def test_dense_default_bias_is_per_output_feature(lunar, batch_size, options):
     assert layer.count_parameters() == 15
 
 
-@pytest.mark.xfail(strict=True, reason="K-268")
 @pytest.mark.parametrize("shape", [(2, 3, 4), (2, 3, 5, 4)], ids=["3d", "4d"])
 def test_dense_preserves_leading_axes(lunar, shape):
     layer = Dense(3, w_init="he", bias=False)
@@ -95,7 +93,6 @@ def test_dense_preserves_leading_axes(lunar, shape):
     assert layer.W.shape == (3, shape[-1])
 
 
-@pytest.mark.xfail(strict=True, reason="K-268")
 @pytest.mark.parametrize("initialized", [False, True], ids=["lazy", "initialized"])
 def test_dense_rejects_rank_one_input(lunar, initialized):
     layer = Dense(3, w_init="he", bias=False)
@@ -105,7 +102,6 @@ def test_dense_rejects_rank_one_input(lunar, initialized):
         layer(lunar.Tensor(np.arange(4.0)))
 
 
-@pytest.mark.xfail(strict=True, reason="K-269")
 def test_dense_transposed_weights(lunar):
     layer = Dense(3, w_init="he", bias=False, transpose_weight=True)
     layer.initialize((4,))
@@ -173,7 +169,6 @@ def test_dense_initializes_lazily_and_reuses_weights(lunar):
     assert layer.W is weights
 
 
-@pytest.mark.xfail(strict=True, reason="K-317")
 def test_dense_records_input_shape_after_first_forward(lunar):
     layer = Dense(3, w_init="he", bias=False)
     layer(lunar.Tensor(_VALUES.copy()))
@@ -222,13 +217,11 @@ def test_dense_rejects_invalid_constructor_arguments(lunar, argument, value, mes
         Dense(**options)
 
 
-@pytest.mark.xfail(strict=True, reason="K-318")
 def test_dense_accepts_none_as_linear_activation(lunar):
     layer = Dense(3, activation=None, w_init="he", bias=False)
     _assert_matches_linear(layer, lunar.Tensor(_VALUES.copy(), requires_grad=True), nn.Identity())
 
 
-@pytest.mark.xfail(strict=True, reason="K-319")
 def test_dense_accepts_numpy_integer_width(lunar):
     layer = Dense(np.int64(3), w_init="he", bias=False)
     out = layer(lunar.Tensor(_VALUES.copy()))
@@ -236,7 +229,6 @@ def test_dense_accepts_numpy_integer_width(lunar):
     assert layer.W.shape == (3, 4)
 
 
-@pytest.mark.xfail(strict=True, reason="K-320")
 def test_dense_accepts_custom_initializer(lunar):
     def initialize(shape):
         assert shape == (3, 4)
@@ -248,7 +240,6 @@ def test_dense_accepts_custom_initializer(lunar):
     assert_close_torch(out, F.linear(to_torch(_VALUES), to_torch(2 * _WEIGHTS)))
 
 
-@pytest.mark.xfail(strict=True, reason="K-318")
 def test_dense_accepts_custom_activation(lunar):
     def square(x):
         return x * x

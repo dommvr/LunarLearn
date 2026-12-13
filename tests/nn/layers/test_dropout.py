@@ -44,7 +44,7 @@ def test_dropout_preserves_mean_in_training(lunar):
 
 @pytest.mark.parametrize("keep_prob,training", [
     pytest.param(0.5, False, id="eval"),
-    pytest.param(1.0, True, marks=pytest.mark.xfail(strict=True, reason="K-321"), id="keep-all"),
+    pytest.param(1.0, True, id="keep-all"),
 ])
 def test_dropout_identity_forward_and_backward(lunar, keep_prob, training):
     values = np.arange(1.0, 13.0).reshape(3, 4)

@@ -1,3 +1,7 @@
+from numbers import Integral
+
+from lunarlearn.nn.activations.activations import get_activation
+from lunarlearn.nn.initializations.initializations import get_initialization, initialize_weights
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 
@@ -6,55 +10,57 @@ class Dense(BaseLayer):
     """
     Fully connected (dense) layer with lazy initialization and autograd support.
 
-    This layer applies a linear transformation followed by an optional activation
-    function. It supports mixed precision training, lazy initialization of weights,
-    and integrates with the autograd system. Dropout regularization is applied 
-    after activation during training if keep_prob < 1.
+    Maps inputs of shape `(*, n_in)` to `(*, nodes)`, preserving all leading
+    axes. The affine map is `A_prev @ W.T + b` by default, followed by
+    activation and, during training, dropout if `keep_prob < 1`.
 
     Parameters
     ----------
     nodes : int
         Number of output units (neurons).
-    activation : str, default='linear'
-        Activation function to apply after the linear transformation.
-        Supported: ['linear', 'sigmoid', 'relu', 'leaky_relu', 'tanh', 
-        'softmax', 'log_softmax', 'swish', 'mish', 'gelu', 'softplus', 
-        'elu', 'selu']
-    w_init : str, default='auto'
-        Weight initialization strategy.
-        Supported: ['He', 'Xavier', 'LeCun', 'Orthogonal', 'auto']
+    activation : str, callable or None, default='linear'
+        A name from `lunarlearn.nn.activations.ACTIVATIONS`, a function taking
+        a Tensor, or None for a linear activation.
+    w_init : str or callable, default='auto'
+        Initializer name, alias, or function taking the shape (nodes, n_in).
+        'auto' selects the initializer for the named activation, or Xavier
+        for None or a custom activation.
     uniform : bool, default=False
         If True, use uniform distribution in initialization (when supported).
     gain : float, default=1
         Scaling factor applied during weight initialization.
     keep_prob : float, default=1
-        Probability of keeping a unit active during dropout (in range (0, 1]).
+        Probability of retaining an activation during training, in (0, 1].
+        PyTorch's dropout probability is `p = 1 - keep_prob`.
+    transpose_weight : bool, default=False
+        If True, store W as (n_in, nodes) and compute `A_prev @ W`.
+    bias : bool, default=True
+        Whether to add a learnable bias per output unit.
+    weight_norm : bool, default=False
+        Whether to L2-normalize each output unit's weight vector before multiplication.
 
     Attributes
     ----------
-    W : Tensor
-        Weight matrix of shape (n_in, nodes), initialized lazily.
-    b : Tensor
-        Bias vector of shape (1, nodes).
+    W : Parameter
+        Weight matrix of shape (nodes, n_in), or (n_in, nodes) when
+        transpose_weight is True. Initialized lazily.
+    b : Parameter or None
+        Bias of shape (1, nodes) when enabled.
+    input_shape : tuple
+        Input shape excluding the batch axis, recorded at initialization.
     output_shape : tuple
-        Output tensor shape (nodes,), determined after initialization.
+        Output shape excluding the batch axis, recorded at initialization.
 
-    Methods
-    -------
-    initialize(input_shape)
-        Lazily initializes weights and biases given an input shape (n_in,).
-    forward(A_prev: Tensor) -> Tensor
-        Computes the linear transformation, applies activation,
-        and applies dropout during training if keep_prob < 1.
+    Raises
+    ------
+    ValueError
+        If constructor options are invalid.
     """
     def __init__(self, nodes, activation='linear',
                  w_init='auto', uniform=False, gain=1, keep_prob=1, transpose_weight=False, bias=True, weight_norm=False):
-        from lunarlearn.nn.activations import activations
-        from lunarlearn.nn.initializations import initializations
-
         # Validate nodes
-        if not isinstance(nodes, int) or nodes <= 0:
-            raise ValueError("nodes must be a positive integer")
+        if not isinstance(nodes, Integral) or nodes <= 0:
+            raise ValueError(f"nodes must be a positive integer, got {nodes!r}")
 
         # Validate gain
         if not isinstance(gain, (int, float)) or gain <= 0:
@@ -70,20 +76,14 @@ class Dense(BaseLayer):
         if not isinstance(uniform, bool):
             raise ValueError("uniform must be True or False (boolean)")
 
-        # Validate activation
-        allowed_activations = activations.ACTIVATIONS
-        if activation not in allowed_activations:
-            raise ValueError(f"Unsupported activation '{activation}'. "
-                             f"Available: {list(allowed_activations.keys())}")
-
-        # Validate weight initialization
-        allowed_inits = initializations.ALL_INITIALIZATIONS
-        if w_init not in allowed_inits:
-            raise ValueError(f"Unsupported weight initialization '{w_init}'. "
-                             f"Available: {list(allowed_inits.keys())}")
+        try:
+            get_activation(activation)
+            get_initialization(w_init, None if callable(activation) else activation)
+        except TypeError as exc:
+            raise ValueError(str(exc)) from exc
 
         super().__init__(trainable=True)
-        self.nodes = nodes
+        self.nodes = int(nodes)
         self.activation = activation
         self.w_init = w_init
         self.uniform = uniform
@@ -94,32 +94,53 @@ class Dense(BaseLayer):
         self.weight_norm = weight_norm
 
     def initialize(self, input_shape):
-        from lunarlearn.nn.initializations import initialize_weights
+        """Allocate parameters for the input shape excluding the batch axis.
 
-        # Validate input_shape 
-        if input_shape is None:
-            raise ValueError("input_shape must be provided to initialize the layer")
+        Args:
+            input_shape (tuple[int, ...]): Feature shape ending in n_in.
 
-        n_in = input_shape[0]
+        Raises:
+            ValueError: If input_shape is missing or has no feature axis.
+        """
+        if input_shape is None or len(input_shape) == 0:
+            raise ValueError(f"input_shape must include a feature axis, got {input_shape!r}")
 
+        input_shape = tuple(input_shape)
+        n_in = input_shape[-1]
         W, b = initialize_weights(
             (self.nodes, n_in),
-            (self.nodes, 1),
+            (1, self.nodes),
             self.w_init,
-            self.activation,
+            None if callable(self.activation) else self.activation,
             self.uniform,
-            self.gain
+            self.gain,
+            bias=self.bias,
         )
 
-        self.W = Parameter(W, requires_grad=True)
-        if self.bias:
+        # Initialize in (out, in) layout so fan_in stays n_in in either layout.
+        self.W = Parameter(W.T if self.transpose_weight else W, requires_grad=True)
+        if b is not None:
             self.b = Parameter(b, requires_grad=True)
         else:
             self.b = None
 
         self._apply_param_settings()
 
-        self.output_shape = (self.nodes,)
+        self.input_shape = input_shape
+        self.output_shape = (*input_shape[:-1], self.nodes)
+
+    def load_state_dict(self, state):
+        """Restore layer state, converting column biases saved by older versions."""
+        bias = state.get("b")
+        if isinstance(bias, dict) and self.nodes > 1:
+            data = bias.get("master_data")
+            if data is not None and data.shape == (self.nodes, 1):
+                bias = {**bias, "master_data": data.T}
+                grad = bias.get("master_grad")
+                if grad is not None:
+                    bias["master_grad"] = grad.T
+                state = {**state, "b": bias}
+        super().load_state_dict(state)
 
     def forward(self, A_prev: Tensor) -> Tensor:
         """
@@ -130,23 +151,25 @@ class Dense(BaseLayer):
         during training. Supports mixed precision.
 
         Args:
-            A_prev (Tensor): Input tensor of shape (N, input_features).
-            training (bool, optional): Indicates whether the layer is in
-                training mode. Dropout is applied only during training.
+            A_prev (Tensor): Input of shape (*, n_in), with at least two axes.
 
         Returns:
-            Tensor: Output tensor of shape (N, nodes) after linear 
-                transformation, activation, and optional dropout.
+            Tensor: Output of shape (*, nodes) after activation and any dropout.
+
+        Raises:
+            ValueError: If the input has fewer than two axes or its last
+                dimension does not match the initialized weights.
         """
-        from lunarlearn.nn.activations import get_activation
+        if A_prev.ndim < 2:
+            raise ValueError(f"Dense expects at least 2 input dimensions, got {A_prev.shape}")
 
         if self.W is None:
-            self.initialize((A_prev.shape[1],))
-            
+            self.initialize(A_prev.shape[1:])
+
         W = self.W.to_compute()
 
         if self.weight_norm:
-            W = ops.l2_normalize(W, axis=1)
+            W = ops.l2_normalize(W, axis=0 if self.transpose_weight else 1)
 
         if self.transpose_weight:
             Z = ops.matmul(A_prev, W)

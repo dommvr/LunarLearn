@@ -29,10 +29,10 @@ def test_flatten_matches_torch(lunar, shape):
 
 
 @pytest.mark.parametrize("shape", [
-    pytest.param(_SHAPES[0], marks=pytest.mark.xfail(strict=True, reason="K-322"), id="2d"),
-    pytest.param(_SHAPES[1], marks=pytest.mark.xfail(strict=True, reason="K-322"), id="3d"),
+    pytest.param(_SHAPES[0], id="2d"),
+    pytest.param(_SHAPES[1], id="3d"),
     pytest.param(_SHAPES[2], id="4d"),
-    pytest.param(_SHAPES[3], marks=pytest.mark.xfail(strict=True, reason="K-322"), id="5d"),
+    pytest.param(_SHAPES[3], id="5d"),
 ])
 def test_flatten_initialization_records_shape(lunar, shape):
     layer = Flatten()

@@ -22,7 +22,6 @@ def test_relu_matches_torch_away_from_zero(lunar, shape):
     assert_close_torch(x.grad, ref_x.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-113")
 def test_relu_gradient_at_zero(lunar):
     values = np.array([[0.0]])
     x = lunar.Tensor(values, requires_grad=True)
@@ -35,7 +34,7 @@ def test_relu_gradient_at_zero(lunar):
 
 
 @pytest.mark.parametrize("shape", [
-    pytest.param((4,), marks=pytest.mark.xfail(strict=True, reason="K-324"), id="2d"),
+    pytest.param((4,), id="2d"),
     pytest.param((1, 2, 2), id="4d"),
 ])
 def test_relu_initialization_records_shape(lunar, shape):

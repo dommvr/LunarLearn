@@ -1,9 +1,11 @@
+from math import prod
+
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor
 
 class Flatten(BaseLayer):
     """
-    Flatten layer that reshapes input from (N, C, H, W) into (N, C*H*W).
+    Flatten all feature axes while preserving the leading batch axis.
 
     This layer is typically used to bridge convolutional layers with fully
     connected (Dense) layers. Reshaping is tracked by autograd so gradients
@@ -15,33 +17,34 @@ class Flatten(BaseLayer):
         output_shape (tuple): 
             Shape of the output tensor after flattening, excluding the batch dim.
 
-    Methods:
-        initialize(input_shape):
-            Lazily initializes the layer based on input shape (C, H, W).
-        forward(A_prev: Tensor) -> Tensor:
-            Flattens the input tensor to 2D (batch, features) and returns it.
     """
     def __init__(self):
         
         super().__init__(trainable=False)
 
     def initialize(self, input_shape):
+        """Record the total number of features per sample.
+
+        Args:
+            input_shape (tuple[int, ...]): Input dimensions after the batch axis.
+
+        Raises:
+            ValueError: If input_shape is None.
+        """
         if input_shape is None:
             raise ValueError("input_shape must be provided to initialize the layer")
-        
-        n_C_prev, n_H_prev, n_W_prev = input_shape
-        self.nodes = n_C_prev * n_H_prev * n_W_prev
+
+        self.nodes = prod(input_shape)
         self.output_shape = (self.nodes,)
 
     def forward(self, A_prev: Tensor) -> Tensor:
         """
-        Perform the forward pass: flatten input to 2D.
+        Reshape input to two dimensions.
 
         Args:
-            A_prev (Tensor): Input tensor of shape (N, C, H, W).
-            training (bool, optional): Unused, kept for API consistency.
+            A_prev (Tensor): Input tensor of shape (N, *features).
 
         Returns:
-            Tensor: Flattened tensor of shape (N, C*H*W).
+            Tensor: Flattened tensor of shape (N, prod(features)).
         """
-        return A_prev.reshape(A_prev.shape[0], -1)
+        return A_prev.reshape(A_prev.shape[0], prod(A_prev.shape[1:]))

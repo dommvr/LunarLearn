@@ -21,7 +21,7 @@ def _square(x):
     pytest.param({"activation": "tanh"}, torch.tanh, id="tanh"),
     pytest.param({"activation": "softmax"}, partial(F.softmax, dim=-1), id="softmax"),
     pytest.param({"activation": _square}, torch.square,
-                 marks=pytest.mark.xfail(strict=True, reason="K-323"), id="callable"),
+                 id="callable"),
 ])
 def test_activation_matches_torch(lunar, options, reference):
     values = np.linspace(-2.0, 1.5, 24).reshape(2, 3, 4)
