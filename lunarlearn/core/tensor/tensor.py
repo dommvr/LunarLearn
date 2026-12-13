@@ -1,5 +1,7 @@
 from contextvars import ContextVar
 
+import numpy as np
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 
@@ -37,6 +39,8 @@ class Tensor(Stateful):
 
     Raises:
         ValueError: If the device name is unsupported.
+        OverflowError: If a Python integer does not fit the requested integer dtype.
+        TypeError: If a scalar cannot be converted to the requested dtype.
         ImportError: If the requested GPU requires a missing CuPy installation.
         RuntimeError: If CUDA cannot access the requested GPU.
     """
@@ -56,7 +60,11 @@ class Tensor(Stateful):
             dtype = backend.DTYPE if dtype is None else dtype
             self.requires_grad = requires_grad and backend.is_grad_enabled()
 
-        self.data = backend.to_device(data, device).astype(dtype)
+        if np.isscalar(data):
+            # Casting an existing array would silently wrap out-of-range integers.
+            self.data = backend.to_device(np.array(data, dtype=dtype), device)
+        else:
+            self.data = backend.to_device(data, device).astype(dtype)
         self.dtype = self.data.dtype
         self.grad = None
         self.grad_fn = None

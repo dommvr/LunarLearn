@@ -99,6 +99,12 @@ def device_of(array) -> str:
     return "gpu" if _CUPY_AVAILABLE and isinstance(array, _cp.ndarray) else "cpu"
 
 
+_MIXED_DEVICE_ERROR = (
+    "Expected all tensors on the same device, got cpu and gpu. "
+    "Move them with Tensor.to(device)."
+)
+
+
 def get_array_module(*arrays):
     """Select the array module from the inputs, independent of the current device.
 
@@ -120,10 +126,7 @@ def get_array_module(*arrays):
         else:
             continue
         if module is not None and current is not module:
-            raise RuntimeError(
-                "Expected all tensors on the same device, got cpu and gpu. "
-                "Move them with Tensor.to(device)."
-            )
+            raise RuntimeError(_MIXED_DEVICE_ERROR)
         module = current
     return xp if module is None else module
 

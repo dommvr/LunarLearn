@@ -36,6 +36,24 @@ def test_tensor_creation(lunar, data, dtype, torch_dtype):
     assert_close_torch(actual, expected)
 
 
+@pytest.mark.parametrize(
+    "value,dtype,error",
+    [(300, "uint8", OverflowError), (2**40, "int32", OverflowError), (1 + 2j, "float64", TypeError)],
+)
+def test_invalid_scalar_casts(lunar, value, dtype, error):
+    from lunarlearn.core.tensor.utils import ensure_tensor
+
+    with pytest.raises((RuntimeError, TypeError)):
+        torch.tensor(value, dtype=getattr(torch, dtype))
+    like = lunar.Tensor(0, dtype=dtype)
+    with pytest.raises(error):
+        lunar.Tensor(value, dtype=dtype)
+    with pytest.raises(error):
+        ensure_tensor(value, dtype=dtype)
+    with pytest.raises(error):
+        ensure_tensor(value, dtype=dtype, like=like)
+
+
 @pytest.mark.parametrize("requires_grad", [False, True])
 def test_tensor_creation_obeys_no_grad(lunar, requires_grad):
     from lunarlearn.core.backend.backend import no_grad
@@ -122,6 +140,31 @@ def test_transfer_keeps_gradient_path(lunar, device, checkpointed):
     expected.backward(to_torch(upstream))
     assert isinstance(x.grad, np.ndarray)
     assert x.grad.dtype == x.dtype == np.float64
+    assert_close_torch(x.grad, ref.grad)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("source,other", [("cpu", "gpu"), ("gpu", "cpu")])
+@pytest.mark.parametrize("checkpointed", [False, True])
+def test_gradient_through_operation_between_transfers(lunar, gpu, source, other, checkpointed):
+    from lunarlearn.core.tensor.utils import checkpoint
+
+    def round_trip(t):
+        # Multiplication on the other device needs its upstream gradient there.
+        return ((t * 2).to(other) * 3).to(source)
+
+    values = np.array([0.75, -1.25, 2.5])
+    upstream = np.array([1.5, 0.25, -0.5])
+    xp = np if source == "cpu" else gpu
+    x = lunar.Tensor(values, requires_grad=True, device=source)
+    ref = to_torch(values, requires_grad=True)
+    expected = (ref * 2).clone().mul(3).clone()
+    actual = checkpoint(round_trip, x) if checkpointed else round_trip(x)
+    assert actual.device == source
+    assert_close_torch(actual, expected)
+    actual.backward(xp.asarray(upstream))
+    expected.backward(to_torch(upstream))
+    assert isinstance(x.grad, xp.ndarray)
     assert_close_torch(x.grad, ref.grad)
 
 

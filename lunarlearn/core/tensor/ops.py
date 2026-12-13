@@ -621,7 +621,7 @@ def l2_normalize(a: Tensor, axis: int = -1, eps: float = 1e-8) -> Tensor:
 
 def _clip_impl(a: Tensor, a_min, a_max) -> Tensor:
     a = ensure_tensor(a)
-    xp = _array_module(a)
+    xp = _array_module(a, a_min, a_max)
     if isinstance(a_min, np.ndarray):
         a_min = xp.asarray(a_min)
     if isinstance(a_max, np.ndarray):

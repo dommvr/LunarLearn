@@ -25,6 +25,9 @@ def ensure_tensor(obj, dtype=None, like=None, device=None):
 
     Returns:
         Tensor: `obj` as a tensor.
+
+    Raises:
+        RuntimeError: If a CuPy array would be implicitly moved to the CPU.
     """
     if isinstance(obj, Tensor):
         return obj
@@ -35,12 +38,14 @@ def ensure_tensor(obj, dtype=None, like=None, device=None):
         device = like.device
         if dtype is None:
             if backend.is_array(obj) or isinstance(obj, np.generic):
-                return Tensor(obj, dtype=obj.dtype, device=device)
-            dtype = _operand_dtype(obj, like)
-        if type(obj) is int and np.dtype(dtype).kind in "iu":
-            # Integer tensor arithmetic wraps at its fixed width. Casting an inferred
-            # integer array allows this conversion even when the scalar is out of range.
-            obj = np.asarray(obj).astype(dtype, copy=False)
+                dtype = obj.dtype
+            else:
+                dtype = _operand_dtype(obj, like)
+            if type(obj) is int and np.dtype(dtype).kind in "iu":
+                # Integer arithmetic wraps only when the operand dtype is inferred.
+                obj = np.asarray(obj).astype(dtype, copy=False)
+    if device is not None and backend.device_of(obj) == "gpu" and backend.normalize_device(device) == "cpu":
+        raise RuntimeError(backend._MIXED_DEVICE_ERROR)
     return Tensor(obj, dtype=dtype, device=device)
 
 def _operand_dtype(value, tensor):

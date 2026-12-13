@@ -59,6 +59,37 @@ def test_mixed_tensor_devices_raise(lunar, operation):
     )
 
 
+@pytest.mark.parametrize(
+    "operation",
+    ["+", "reverse +", "divide", "eq", "matmul", "dot", "solve", "concatenate", "stack",
+     "einsum", "where", "scatter", "mean_squared_error", "clip"],
+)
+def test_raw_cupy_operand_cannot_move_implicitly_to_cpu(lunar, gpu, operation):
+    ops = lunar.ops
+    x = lunar.Tensor(np.eye(2))
+    raw = gpu.ones((2, 2))
+    calls = {
+        "+": lambda: x + raw,
+        "reverse +": lambda: raw + x,
+        "dot": lambda: ops.dot(x[0], raw[0]),
+        "concatenate": lambda: ops.concatenate([x, raw]),
+        "stack": lambda: ops.stack([x, raw]),
+        "einsum": lambda: ops.einsum("ij,jk->ik", x, raw),
+        "where": lambda: ops.where(x > 0, x, raw),
+        "scatter": lambda: ops.scatter(x, 0, np.array([[0, 1], [1, 0]]), raw),
+        "clip": lambda: ops.clip(x, 0, raw),
+    }
+    with pytest.raises(RuntimeError) as error:
+        if operation in calls:
+            calls[operation]()
+        else:
+            getattr(ops, operation)(x, raw)
+    assert str(error.value) == (
+        "Expected all tensors on the same device, got cpu and gpu. "
+        "Move them with Tensor.to(device)."
+    )
+
+
 def test_host_inputs_follow_gpu_tensor_on_cpu_backend(lunar, gpu):
     ops = lunar.ops
     values = np.array([3.0, 1.0, -4.0])
