@@ -145,7 +145,7 @@ Effort: Claude Code — `medium` / `high` / `xhigh`; Codex — reasoning effort 
 
 Kiedy odejść od domyślnego effortu:
 - **xhigh** — rdzeń autogradu (Tensor, backward, broadcasting, akumulacja gradientów), backend i GPU,
-  backward conv/pool/im2col, attention, normalizacje z running stats, AMP, pochodne 2. rzędu;
+  backward conv/pool/im2col, attention, normalizacje z running stats, AMP (także `Trainer` z AMP), pochodne 2. rzędu;
   zadania, które projektują strukturę testów dla całej rodziny (rejestr op-ów w F1.4).
 - **medium** — mechaniczne: eksporty, przenosiny plików, zamiana wzorca w paczce plików wg planu,
   testy tabelaryczne z gotowego rejestru, uzupełnianie docstringów.
@@ -154,7 +154,9 @@ Kiedy odejść od domyślnego effortu:
 - **Rdzeń: testy i naprawa różnymi modelami.** F1.3 (testy autogradu) robi Codex, F1.3N (naprawa) —
   Claude Code. Jeden model mógłby powielić to samo błędne rozumienie wzoru w teście i w naprawie.
   W pozostałych parach T/N wystarczy przegląd krzyżowy C.
-- **Przegląd krzyżowy (C)** po każdym zadaniu N i E w rdzeniu (F1) — zalecany; dalej według uznania.
+- **Przegląd krzyżowy (C)** po każdym zadaniu N i E w rdzeniu (F1) — zalecany; dalej według listy pod tabelą fazy.
+- **Duże zadania dziel przed startem.** Zadanie T obejmujące więcej niż jedną rodzinę klas albo więcej niż ok. 8 znanych K
+  podziel w punkcie kontrolnym. W F1 zadania F1.6, F1.7 i F1.10 trzeba było dzielić już po przeglądach.
 - Agent nie jest sztywny: gdy skończy się limit jednego narzędzia, zadanie może wziąć drugi agent —
   zasady w AGENTS.md są wspólne. Wyjątek: etap P zostaw Claude Code (tryb planowania).
 
@@ -248,66 +250,96 @@ operację — bez tego F1.3 zatrzymałoby się na regule „> 30% porażek z jed
 *Uwaga:* podział op-ów na grupy A–D jest wstępny. F1.4 tworzy rejestr wszystkich 110 op-ów — jeśli
 po jego utworzeniu inny podział ma więcej sensu, agent go zaproponuje, a Ty zaktualizujesz tabelę.
 
-### F2 — Pierwszy działający model  *(szczegółowo — do potwierdzenia w F1.11)*
+### F2 — Pierwszy działający model  *(szczegółowo)*
 
-Cel: **M1**. Minimalna ścieżka end-to-end, zanim zaczniemy szerokość.
+Cel: **M1**. Minimalna ścieżka end-to-end, zanim zaczniemy szerokość. Sonda F1.11 uruchomiła każdy moduł tej fazy. Wszystkie K
+w tabeli są potwierdzone, a kolejność wynika z tego, co blokuje kolejne zadania.
 
-| ID | Typ | Zakres | Wyrocznia | Kryterium | Agent · effort (T / N) |
+| ID | Typ | Zakres | Wyrocznia | Kryterium | Agent · effort |
 |---|---|---|---|---|---|
-| F2.1 | T (+N) | `nn/module.py`, `nn/container.py`, `nn/layers/base_layer.py`: `parameters()`, `named_parameters`, `train/eval`, leniwa inicjalizacja, `state_dict` round-trip, `Sequential` | właściwości | L2 | Codex · high / high |
-| F2.2 | T (+N) | `nn/activations/`, `nn/initializations/`; w N także K-201 i K-202 | torch (aktywacje fwd+bwd), statystyki rozkładów vs wzory (He/Xavier/LeCun/Orthogonal); jądra konwolucji także z markerem `gpu`; `Orthogonal` dla macierzy wysokiej i szerokiej: kształt oraz ortonormalność kolumn lub wierszy | L2 | Codex · high / high |
-| F2.3 | T (+N) | `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU`, `Identity`; w N także K-033 (docstring) | `torch.nn.Linear` z przekopiowanymi wagami, fwd+bwd | L2 | Codex · high / high |
-| F2.4 | T (+N) | straty: CrossEntropy (logity i indeksy klas, D-044), MSE, BCE (+ z logitów); w N także K-230 (docstring `CrossEntropy`) | `torch.nn.functional` | L2 | Codex · high / high |
-| F2.5 | T (+N) | `SGD` (momentum, nesterov, weight decay), `Adam`, `AdamW`, `BaseOptimizer` (`zero_grad`, clipping, `lr_scale` bez zmiany `learning_rate` — K-204) | `torch.optim` — te same wagi i gradienty, 5 kroków; `SGDMomentum` — patrz uwaga pod tabelą | L2 | Codex · high / high |
-| F2.6 | T (+N) | `DataLoader` (batching, shuffle z seedem, `drop_last`), `load_mnist`; `normalize=True` i `to_tensor=False` także z markerem `gpu`, w N naprawa K-223 | właściwości; `network` dla pobierania | L2 | Codex · medium / high |
-| F2.7 | T (+N) | `Trainer` minimalny: `train`, `evaluate`, `History`, `bar`, SchedulerManager bez schedulerów; kolejność kroków przy AMP i akumulacji (uwaga pod tabelą); w N także K-245, K-257 i K-258 | strata maleje na syntetycznych danych; przeuczenie 1 batcha (`slow`); krok z AMP jak z `torch.amp.GradScaler` (`gpu`) | L3 | Codex · high / high |
-| F2.8 | S | `examples/01_mlp_mnist.py` — trening CPU, potem to samo z `use_gpu()`; czasy do STATUS.md | ≥ 97% na CPU i GPU → **M1** | §5.3 (F) | Codex · medium |
-| F2.9 | R | Punkt kontrolny F2 → rozpisanie F3 | | §5.5 | Claude Code · xhigh |
+| F2.1 | T | `nn/module.py`, `nn/container.py`, `nn/layers/base_layer.py`: zbieranie parametrów, `train/eval`, `state_dict`, leniwa inicjalizacja, kontenery (D-061) | `torch.nn.Module` i kontrakt | testy + xfail K-260–K-264 | Codex · high |
+| F2.1N | N | Naprawa K-260–K-264 (K-095 zostaje dla F2.5N) | jw. | zielone; moduł = L2 | Codex · high |
+| F2.2 | T | `nn/activations/`, `nn/initializations/`: wartości, gradienty, krańce, rozkłady, układ wag (D-061), jądra konwolucji także `gpu` | torch, wzory He/Xavier/LeCun/Orthogonal | testy + xfail K-096, K-113, K-201, K-202, K-265–K-267 | Codex · high |
+| F2.2N | N | Naprawa K-096, K-113 (aktywacje), K-201, K-202, K-265, K-266, K-267 | jw. | zielone na CPU i GPU; L4 | Codex · high |
+| F2.3 | T | `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU`, `Identity` | `torch.nn.Linear` z przekopiowanymi wagami, fwd+bwd | testy + xfail K-060, K-113, K-199, K-268, K-269 | Codex · high |
+| F2.3N | N | Naprawa K-033 (docstring), K-060 (`Dense`), K-113 (`ReLU`), K-199, K-268, K-269 | jw. | zielone na CPU i GPU; L4 | Codex · high |
+| F2.4 | T | Klasy strat: CrossEntropy (D-044), MSE, BCE, BCE z logitów | `torch.nn.functional` | testy + xfail K-287 | Codex · medium |
+| F2.4N | N | Naprawa K-230 (docstring), K-287 | jw. | zielone; L2 | Codex · medium |
+| F2.5 | T | `BaseOptimizer`, `SGD`, `SGDMomentum`, `Adam`, `AdamW`: kroki, zanik wag (D-063), `lr_scale`, `zero_grad` | `torch.optim`, 5 kroków; `SGDMomentum` — uwaga pod tabelą | testy + xfail K-095, K-204, K-270, K-271, K-273, K-288 | Codex · high |
+| F2.5N | N | Naprawa K-095, K-204, K-270, K-271, K-273, K-288 (w czterech optymalizatorach z zakresu) | jw. | zielone na CPU i GPU; L4 | Codex · high |
+| F2.6 | T | `DataLoader` (także `gpu`: `normalize=True` i `to_tensor=False`), `load_mnist` | właściwości; `network` dla pobierania | testy + xfail K-223, K-274–K-278 | Codex · medium |
+| F2.6N | N | Naprawa K-223, K-274–K-278; `drop_last` | jw. | zielone na CPU i GPU; L2 | Codex · high |
+| F2.6a | T | Części pętli treningowej: `GradientProcessor` (D-064), `SchedulerManager` bez schedulerów, `accuracy`, `History`, `bar` | pętla w PyTorchu, `clip_grad_*`, scikit-learn | testy + xfail K-258, K-279–K-281, K-289, K-290 | Codex · high |
+| F2.6aN | N | Naprawa K-258, K-279, K-280, K-281, K-289, K-290 | jw. | zielone; L2 | Codex · high |
+| F2.7 | T | `Trainer`: `train`, `evaluate`, akumulacja, AMP (uwaga pod tabelą), historia; kontrakt `to_compute()` (D-062) | ta sama pętla w PyTorchu, `torch.amp.GradScaler`; przeuczenie partii (`slow`) | testy + xfail K-245, K-252, K-257, K-282–K-285 | Codex · xhigh |
+| F2.7N | N | Naprawa K-245, K-252, K-257, K-282–K-285 | jw. | zielone na CPU i GPU; Trainer = L3 | Codex · xhigh |
+| F2.8 | S | `examples/01_mlp_mnist.py` — trening na CPU i po `use_gpu()`; czasy do STATUS.md | accuracy na zbiorze testowym | ≥ 97% na CPU i GPU → **M1** | Codex · medium |
+| F2.9 | R | Punkt kontrolny F2 → potwierdzenie M1, rozpisanie F3 | | plan zaktualizowany | Claude Code · xhigh |
 
-Prompty: §5.1 (T) i §5.2 (N) z zakresem i wyrocznią z tabeli. Przydział agenta i effortu potwierdzi F1.11.
+Przeglądy C (Claude Code · high, po F2.7N xhigh): zalecane po F2.1N, F2.2N, F2.3N, F2.5N, F2.6aN i F2.7N, opcjonalne po F2.4N i F2.6N.
+Gotowe prompty są w §6.
 
 *Uwaga do F2.5 (Z-032):* `SGDMomentum` liczy `v = beta*v + (1-beta)*grad`, a `torch.optim.SGD` `v = beta*v + grad`.
 Przy stałym kroku wyniki są równe, gdy PyTorch dostanie `lr * (1 - beta)`. `dampening=beta` nie pasuje, bo PyTorch
 pomija je w pierwszym kroku. Inny wzór to konwencja biblioteki, nie błąd, więc test nie zgłasza go jako K.
+`SGD` zostaje bez momentum i nesterova: momentum ma osobna klasa, a wersję Nesterova można dodać w F8.
 
 *Uwaga do F2.7 (Z-048, Z-051):* po ostatnim `backward` akumulacji `Trainer` najpierw odskalowuje gradienty, potem wywołuje
 `process` (clipping), krok i `update_scale()`. Inf/nan pomija krok, obniża skalę i też kończy się `update_scale()`,
 inaczej skalowanie zostaje włączone dla następnego treningu (K-245). Testy z markerem `gpu` mają padać po usunięciu
 `update_scale()` z `Trainer`.
 
+*Uwaga do F2.6a:* zadanie wydzielone z F2.7. W sondzie `Trainer` zatrzymywał się kolejno na ośmiu błędach, z których trzy
+leżą w tych komponentach. Osobne testy pozwalają naprawić je bez mieszania z kolejnością kroków AMP.
+
 Po F2.8: W2 (dane dla strony, niżej).
 
 ### F3 — Pełne `nn`  *(szkic — rozpisze punkt kontrolny F2)*
 
-Proponowane grupy (każda T + N), w kolejności:
-1. `conv_nd`, `conv_transpose_nd`, pooling (vs `torch.nn.functional.conv{1,2,3}d`, `conv_transpose*`,
-   stride/padding/groups/dilation), `DepthwiseSeparableConv2DTranspose`. W N zacząć od K-203: warstwy zerują własne
-   atrybuty, więc żaden forward nie działa, a K-013 i K-162 są przez to zasłonięte. W N także K-161 (rozmiar wyjścia
-   z dylatacją) i K-169 (wspólny `_to_tuple`).
-2. Normalizacje warstw: BatchNorm 1/2/3D (running stats train/eval), LayerNorm, GroupNorm, InstanceNorm, RMSNorm.
-3. Embedding, positional encoding, patch embedding/merging, `Reshape`, `Concat`, `LambdaLayer`, `DropPath`, `CheckpointBlock`.
-   K-098: `Embedding` z `padding_idx` ma hook gradientu w składni JAX-a.
-4. Rekurencyjne: RNN/LSTM/GRU (komórki i wrappery) vs torch — **uwaga na kolejność bramek przy kopiowaniu wag**; ConvLSTM.
-   K-061: `RNN`, `LSTM` i `GRU` nie dają się utworzyć.
-5. Pozostałe straty: Focal, Huber, KL, Dice, Triplet (YOLOLoss → F7).
-   K-231: `Focal` nie daje się utworzyć, a jej docstring nie zgadza się z `ops.focal` (logity i etykiety z [0, 1]).
-   Ten sam błąd konstruktora ma `GANLoss`, więc naprawić oba.
-6. Wszystkie 23 optymalizatory — tabelarycznie; torch gdzie istnieje odpowiednik, inaczej wzór z publikacji.
-   K-222: `AdaFactor` z domyślnym `relative_step=True` nie wykonuje pierwszego kroku.
-7. 22 schedulery (sekwencja LR vs `torch.optim.lr_scheduler` lub wzór) + LR finder.
-   K-226: `WarmRestartsCosineAnnealing` nie daje się utworzyć.
-   K-254: przerwany `LRFinder` zostawia włączone skalowanie AMP. Test z markerem `gpu`: po przerwaniu na inf
-   `scale_loss` przy wyłączonym AMP nie zmienia straty. Drugi test ma padać po usunięciu `update_scale()` (Z-050, Z-051).
-8. Regularyzatory (bez zamrożonych) + `nn/normalization/` (SpectralNorm, WeightNorm; K-097, wymaga decyzji co do K-015)
-   + dokończenie warstwy-wrappera `nn/layers/spectralnorm.py` (typ F, D-007): `SpectralNorm(layer)` korzysta
-   z `nn/normalization/spectralnorm.py`, wywołuje opakowaną warstwę raz; wyrocznia: `torch.nn.utils.spectral_norm`.
-9. ResBlocki, Inception, DeepSupervision — kształty, przepływ gradientu, przeuczenie batcha.
-10. Transformer: kernele attention vs `torch.nn.functional.scaled_dot_product_attention`, MHA vs
-    `torch.nn.MultiheadAttention`, maski, rotary, bloki encoder/decoder, ViT, Swin (K-035).
-    W N także K-205 (forward causal attention rzuca `TypeError`) i K-232 (`Transformer` podaje `DecoderBlock` nieistniejący
-    argument `cross_attn`, więc GPT-2 nie daje się utworzyć).
+Każda grupa to T + N, w tej kolejności. Uwagi „sonda” pochodzą z F1.11: klasa została utworzona i uruchomiona (forward, a gdzie się dało
+backward) na CPU. Transformera (gr. 10) i GPU sonda nie objęła.
+
+0. **Domknięcie rdzenia** (przed `CheckpointBlock` i Transformerem): `checkpoint` odtwarza stan generatora losowego (K-106) i ustawienia
+   `autocast` (K-253) przy ponownym liczeniu, jak `torch.utils.checkpoint` z `preserve_rng_state=True`; czytelny błąd dla gradientu
+   liczb zespolonych (K-109, D-060); `Tensor(np.int64(300), dtype="uint8")` i listy spoza zakresu → błąd jak w PyTorchu (K-220);
+   `ops.slice` z tablicą hosta i indeksem na GPU (K-221); `visualize` w konsoli cp1250 (K-099). Wyrocznia: PyTorch. Effort: xhigh
+   dla K-106 i K-253, reszta medium, więc warto podzielić na dwie pary.
+1. **Konwolucje i pooling:** `conv_nd`, `conv_transpose_nd`, `depthwise_separable`, MaxPool, AveragePool, global pooling
+   (vs `torch.nn.functional.conv{1,2,3}d`, `conv_transpose*`, stride/padding/groups/dilation). Błędy zasłaniają się kolejno: K-060
+   (`auto`), K-203 (zerowane atrybuty), K-299 (`transpose` z krotką), K-162 (zapis do bufora), K-013 (nazwy operacji). W N także K-161
+   (rozmiar wyjścia z dylatacją), K-169 (wspólny `_to_tuple`), K-265 (fan bez osi `groups`), K-291 (`MaxPool2D`). Sonda: `AveragePool2D`
+   i `GlobalAveragePool2D` działają.
+2. **Normalizacje warstw:** BatchNorm 1/2/3D (running stats train/eval, zapis w `state_dict`), LayerNorm, GroupNorm, InstanceNorm, RMSNorm
+   vs `torch.nn`. K-292 (`BatchNorm1D` dla (N, C)), K-293 (`InstanceNorm`). Sonda: BatchNorm 2D/3D, LayerNorm i RMSNorm wykonują forward
+   i backward, wartości niesprawdzone. Effort: xhigh (running stats).
+3. **Embedding i warstwy pomocnicze:** Embedding, positional encoding, patch embedding/merging, `ClassEncoding`, `Reshape`, `Concat`,
+   `LambdaLayer`, `DropPath`, `CheckpointBlock` (po gr. 0). K-098 (hook w składni JAX-a), K-294 (`Embedding` dla (N, T)), K-295
+   (`ClassEncoding`). `PatchEmbedding` blokuje K-268, który naprawia F2.3N. Sonda: positional encoding, DropPath, LambdaLayer
+   i CheckpointBlock działają.
+4. **Rekurencyjne:** RNN/LSTM/GRU (komórki i wrappery) vs torch — **uwaga na kolejność bramek przy kopiowaniu wag**; ConvLSTM po gr. 1.
+   K-061 (wrappery nie powstają), K-296 (komórka użyta samodzielnie nie inicjalizuje wag), K-265 (układ wag `(n_in, hs)`).
+5. **Pozostałe straty:** Focal, Huber, KL, Dice, Triplet (YOLOLoss → F7). K-231: `Focal` nie daje się utworzyć, a jej docstring nie
+   zgadza się z `ops.focal`. Ten sam błąd konstruktora ma `GANLoss`, więc naprawić oba.
+6. **Pozostałe 19 optymalizatorów** — wiersze w tabeli testów z F2.5; torch gdzie istnieje odpowiednik, inaczej wzór z publikacji.
+   Wspólne błędy: K-271 (zanik po kroku, 18 plików), K-270 (zanik wyłączony mimo argumentu: Adan, QHAdamW, RAdamW, Ranger21, RMSProp),
+   K-288 (wspólny licznik kroków). Osobne: K-222 (`AdaFactor`), K-297 (`RAdamW` urwany w połowie `step`). Sonda: pozostałe wykonują
+   krok, wzory niesprawdzone. Do podziału na dwa zadania: pochodne Adama i reszta.
+7. **22 schedulery + LR finder** (sekwencja LR vs `torch.optim.lr_scheduler` lub wzór). K-226: `WarmRestartsCosineAnnealing` nie daje się
+   utworzyć. K-254: przerwany `LRFinder` zostawia włączone skalowanie AMP. Test z markerem `gpu`: po przerwaniu na inf `scale_loss` przy
+   wyłączonym AMP nie zmienia straty. Drugi test ma padać po usunięciu `update_scale()` (Z-050, Z-051).
+8. **Regularyzatory** (bez zamrożonych) + `nn/normalization/` (SpectralNorm, WeightNorm; K-097, wymaga decyzji co do K-015) + dokończenie
+   warstwy-wrappera `nn/layers/spectralnorm.py` (typ F, D-007): `SpectralNorm(layer)` korzysta z `nn/normalization/spectralnorm.py`,
+   wywołuje opakowaną warstwę raz; wyrocznia: `torch.nn.utils.spectral_norm`. K-298: `L2`, `ElasticNet` i `MaxNorm` liczą
+   `param ** 2` na `Parameter`, który nie ma operatorów.
+9. **ResBlocki, Inception, DeepSupervision** — kształty, przepływ gradientu, przeuczenie partii. Po gr. 1 i 2.
+10. **Transformer:** kernele attention vs `torch.nn.functional.scaled_dot_product_attention`, MHA vs `torch.nn.MultiheadAttention`, maski,
+    rotary, bloki encoder/decoder, ViT, Swin (K-035). W N także K-205 (forward causal attention rzuca `TypeError`), K-232 (`Transformer`
+    podaje `DecoderBlock` nieistniejący argument `cross_attn`, więc GPT-2 nie daje się utworzyć) i K-269 (wspólna waga z embeddingiem).
+    Do podziału: attention (xhigh), bloki i modele (high).
     Przed przykładem M3: tokenizer — T+N dla K-046 (Unigram `decode()` obcina białe znaki; cykl encode/decode).
-11. Przykłady: `examples/02_cnn_cifar10.py` (**M2**), `examples/03_char_gpt.py` (**M3**). Potem W3 (dane dla strony, niżej).
+11. **Przykłady:** `examples/02_cnn_cifar10.py` (**M2**), `examples/03_char_gpt.py` (**M3**). Potem W3 (dane dla strony, niżej).
+
+Zależności: 0 → 3 i 10; 1 → 2, 4 (ConvLSTM) i 9; 3 → 10. Grupy 5–8 nie zależą od 1–4 i mogą iść wcześniej, gdyby któraś utknęła.
 
 ### F4 — Ekosystem treningu  *(szkic)*
 
@@ -316,6 +348,10 @@ FreezeManager (+ decyzja: `requires_grad=False` czy pomijanie w optymalizatorze)
 SchedulerManager, GradsLogger, History (zapis/odczyt/wykres); **zapis i odczyt modelu + optymalizatora**
 (punkt z TODO), wznowienie treningu; AMP w trenerze; benchmark CPU vs GPU. Opcjonalnie: GitHub Actions
 uruchamiające szybkie testy na CPU.
+K-023: niezdefiniowane `ops` i `box_iou` w metrykach. K-286: `Trainer` woła callbacki z innymi argumentami, niż one przyjmują,
+a `stop_training` nikt nie czyta. Zapis i odczyt: K-272 (stan optymalizatora przepada, bo kluczami są kopie parametrów, więc klucze
+powinny być nazwami z `named_parameters`), K-234 (liczby zespolone w `serialize_value`), brakujące i nadmiarowe klucze
+oraz niezgodne kształty w `load_state_dict` → czytelny błąd, jak `strict=True` w PyTorchu.
 
 ### F5 — Klasyczne ML  *(szkic)*
 
@@ -334,6 +370,8 @@ checksumy, cache), `data/augmentation` (właściwości: kształty, zakresy, dete
 gdzie ma sens), `data/synthetic` (kształty, seedy, porównanie z `sklearn.datasets.make_*` gdzie analogiczne).
 W `data/synthetic` naprawić K-225 (generatory kształtów na GPU, test z markerem `gpu`) oraz K-227–K-229 (wyjątki na CPU).
 K-030: zdecydować, czy wyeksportować `data/synthetic/train_test_split_interactions.py`. Reszta K-030 jest naprawiona w F1.1.
+K-059 (D-059): extra `data` (Pillow, SciPy, NLTK) w `pyproject.toml`, importy dalej leniwe, a brak pakietu daje błąd z poleceniem
+instalacji. Testy dla Olivetti, SVHN (`.mat`), `WordNetSynonyms`, `ImageDataset` i `CSVImageDataset`.
 Może iść równolegle z F3–F5 (zależy tylko od rdzenia).
 
 ### F7 — Zoo modeli i rzeczy zaawansowane  *(szkic)*
@@ -425,7 +463,10 @@ Zakres: {moduły/pliki}. Wyrocznia: {torch / sklearn / gradient numeryczny / wz�
    (plik:linia, objaw, przyczyna) — jeden K na jedną przyczynę, nie na test — i oznacz testy
    @pytest.mark.xfail(strict=True, reason="K-xxx"). Zanim oznaczysz xfail, upewnij się niezależnie,
    że to kod, a nie test, jest błędny.
-5. Jeśli > ~30% testów pada z jednej przyczyny — zatrzymaj się i zgłoś to, zamiast pisać dalej.
+   4a. Kontrola czułości: na kopii pakietu poza repo zepsuj po kolei kilka kluczowych linii (znak, oś, stała, pominięty krok)
+   i sprawdź, że testy padają. Zmiana, której żaden test nie wykrywa, oznacza brakujący test. Listę zmian podaj w raporcie.
+5. Jeśli > ~30% testów pada z jednej nowej przyczyny — zatrzymaj się i zgłoś to, zamiast pisać dalej. Nie dotyczy to K
+   wymienionych w prompcie: przypadki, które zasłaniają, sprawdź na kopii z tymczasową poprawką.
 6. Zaktualizuj STATUS.md, zacommituj, raport wg AGENTS.md §7 + tabela: grupa testów → wynik → K-xxx.
 ```
 
@@ -508,6 +549,8 @@ Punkt kontrolny po {fazie Fx | zadaniu ID}. Typ R: nie edytuj kodu biblioteki an
    - KAŻDĄ otwartą propozycję z STATUS.md §8 (`Z-xxx`, statusy `otwarta` i `pilna`): przyjąć, odrzucić
      czy zmodyfikować — z uzasadnieniem.
 3. Zaproponuj zmiany w docs/PLAN.md (uwzględniając przyjęte `Z-xxx`):
+   - zanim napiszesz prompty, zrób sondę następnej fazy: tymczasowymi skryptami poza repo utwórz i uruchom każdą klasę
+     z jej zakresu i porównaj z wyrocznią. Znalezione błędy zapisz jako K i wpisz do promptów;
    - rozpisz szczegółowo zadania następnej fazy (ID, typ, zakres plików, wyrocznia, kryterium ukończenia,
      agent i effort wg zasad z §2) i dopisz do §6 sekcję tej fazy: gotowy prompt dla KAŻDEGO zadania w kolejności
      wykonania — T i N jako osobne wpisy, każdy z linią „Agent · effort”, zadania [PLAN] jako para P + E,
@@ -2235,10 +2278,722 @@ Dodatkowo:
 Commit: "plan: checkpoint F1".
 ```
 
+### Faza F2
+
+Wspólne dla promptów tej fazy:
+- Wszystkie K wymienione w prompcie T są potwierdzone uruchomieniem (sonda F1.11). Nie uruchamiają punktu 5 szablonu §5.1
+  („> ~30% porażek z jednej przyczyny”). Zatrzymaj się dopiero przy nowej przyczynie, której prompt nie wymienia.
+- Kontrakty, których kod jeszcze nie spełnia, opisują decyzje D-061–D-064 w STATUS.md §4.
+- Warstwy testowe do F2.3N: `Dense(n, activation="tanh", w_init="he", bias=False)` albo własna mała klasa. Domyślna `Dense`
+  nie działa (K-060, K-096, K-199).
+- Każde T kończy kontrola czułości (§5.1 pkt 4a). W raporcie i STATUS.md podaj listę zepsutych wersji i testów, które je wykryły.
+
+#### F2.1 — Module, kontenery, BaseLayer (T)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F2.1 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F2” w §6.
+Zakres: lunarlearn/nn/module.py, nn/container.py, nn/layers/base_layer.py → tests/nn/test_module.py,
+tests/nn/test_container.py, tests/nn/layers/test_base_layer.py.
+Przeczytaj w docs/STATUS.md „Punkt kontrolny F1.11”, D-054, D-061, K-095 i K-260–K-264.
+Wyrocznia: kontrakt D-061 oraz takie same drzewa zbudowane z torch.nn.Module, Sequential i ModuleList.
+
+Modele testowe: zagnieżdżony Module z warstwą, własnym Parameter, listą warstw, ModuleList, Sequential w środku,
+SharedBlock i warstwą, która ma dziecko typu Module.
+1. `train()` i `eval()`: flaga `training` zmienia się w każdym elemencie drzewa, także w listach, ModuleList i dzieciach BaseLayer.
+   Po `eval()` Dropout w Sequential zwraca wejście bez zmian (K-260).
+2. `parameters()` i `named_parameters()` (K-261): komplet, w kolejności deklaracji, każdy Parameter raz (także wspólna waga dwóch
+   warstw). Nazwy jak w PyTorchu: `0.W` w Sequential i ModuleList, `encoder.0.W` w zagnieżdżeniu, bez powtórzeń. Dla nazwy
+   `a.b.W` wywołanie `get_submodule("a.b")` zwraca właściciela. `with_layer=True` daje słowniki {"param", "layer"}, gdzie
+   `layer` to warstwa z tym parametrem, a None dla Parameter wprost w Module. Warstwa z `trainable=False` jest pomijana.
+3. `modules()`, `named_modules()`, `get_submodule()`: każdy element raz, a nazwa z `named_modules()` prowadzi do tego samego obiektu.
+   Nieistniejąca ścieżka daje czytelny błąd.
+4. `state_dict()` i `load_state_dict()`:
+   - po wczytaniu do drugiego modelu wyjścia są identyczne. Warianty: warstwy zainicjalizowane oraz leniwe, gdzie stan ma zadziałać
+     przy pierwszym forwardzie (K-263);
+   - stan jest niezależną kopią (K-264): krok na modelu nie zmienia wcześniejszego stanu, a modele nie mają wspólnych tablic ani warstw.
+     Uwzględnij własny Module z listą warstw;
+   - jeden test `gpu`: stan z modelu na GPU wczytany do modelu na CPU i odwrotnie.
+5. `repr`, `count_parameters`, `summary` (K-262): działają dla Module, Sequential i BaseLayer, a liczba parametrów zgadza się z PyTorchem
+   także dla warstwy z parametrami innymi niż W i b.
+6. Sequential: kolejność warstw, `add`, `return_activations` w trzech trybach, dwie warstwy tej samej klasy w słowniku aktywacji.
+   ModuleList: `append`, `extend`, `len`, indeksowanie, iteracja. `freeze()` i `unfreeze()` obejmują wszystkie parametry warstwy.
+7. `set_param` przed inicjalizacją: ustawienia (np. `lr_scale`) trafiają do parametru po pierwszym forwardzie.
+8. `Module.zero_grad()` → xfail K-095. Ten marker zdejmie dopiero F2.5N.
+
+Nowe katalogi testów: jeśli nazwa pliku powtarza się w innym katalogu bez `__init__.py`, dodaj `__init__.py` (K-053).
+Kontrola czułości, co najmniej: `eval()` bez przejścia po liście, zgubiony parametr w zagnieżdżonej liście, powtórzona wspólna waga,
+`state_dict` zwracający żywą tablicę.
+```
+
+#### F2.1N — naprawa Module i kontenerów
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F2.1N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
+Napraw: K-260, K-261, K-262, K-263, K-264 i wszystkie xfaile dodane w F2.1 oprócz K-095 (zostaje dla F2.5N).
+Kontrakt: D-061 w docs/STATUS.md i prompt F2.1.
+Zakres zmian: lunarlearn/nn/module.py, nn/container.py, nn/layers/base_layer.py, core/tensor/parameter.py (tylko `state_dict`).
+- K-260 i K-261 mają wspólną przyczynę: każda metoda sama przechodzi po atrybutach i pomija inne przypadki. Zrób jedno przejście po
+  bezpośrednich dzieciach (atrybut, lista, krotka, ModuleList, Sequential) i oprzyj na nim `train`, `eval`, `named_parameters`
+  i `named_modules`. Powtórzenia usuwaj po tożsamości obiektu. Publiczne nazwy metod bez zmian.
+- `with_layer=True` ma działać też dla Sequential. Korzystają z tego amp/ i GradientProcessor.
+- K-263: stan odłożony w `_pending_state` zastosuj zaraz po `initialize()`, przed pierwszym użyciem wag. Sprawdzona próba:
+  opakowanie `initialize` podklas w `BaseLayer.__init_subclass__`. Nie dopisuj wywołania ręcznie w każdej warstwie.
+- K-264: `state_dict()` kopiuje tablice, a listy warstw zapisuje przez ich `state_dict()`. Zapis na dysk, sprawdzanie brakujących
+  kluczy i stan optymalizatora (K-272) zostają w F4.
+- W zmienianych plikach usuń zgłoszenia B904, B905 i F401 (AGENTS.md §6, „Ruff”). To 16 z 19 B904 w pakiecie.
+Sprawdź, że `Stateful.to`, tests/test_runtime_switch.py i tests/amp nadal przechodzą. Uruchom `pytest` i `pytest -m gpu`.
+W opisie commita wyjaśnij, dlaczego wspólna waga zebrana dwa razy dostawałaby dwa kroki optymalizatora.
+```
+
+##### F2.1N-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F2.1 (testy) i F2.1N (naprawa Module, kontenerów i BaseLayer) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md (D-061, K-095, K-260–K-264) i prompty F2.1 i F2.1N w docs/PLAN.md (§6).
+Zakres: commity z `git log --oneline --grep="^F2.1:"` i `git log --oneline --grep="^F2.1N:"`.
+
+Sprawdź:
+1. Testy. Czy oczekiwane nazwy, kolejność i liczba parametrów pochodzą z PyTorcha lub kontraktu, a nie z wyniku kodu?
+   Czy diff testów w F2.1N to wyłącznie usunięte markery xfail? Na kopii poza repo wprowadź po kolei cztery zmiany z kontroli
+   czułości w prompcie F2.1 i dwie własne. Testy muszą padać.
+2. Naprawy. Zbuduj drzewo, którego nie ma w testach: ModuleList w liście w BaseLayer w Module, ze wspólną wagą i SharedBlock.
+   Porównaj nazwy i liczbę parametrów z odpowiednikiem w PyTorchu. Czy stan wczytany do leniwej warstwy działa też, gdy warstwę
+   zainicjalizowano ręcznie przez `initialize()`, i czy drugi forward nie nadpisuje wag?
+   Czy `state_dict()` nie kopiuje przypadkiem do modelu tablic użytkownika?
+3. Zakres. Czy K-095 i K-272 pozostały otwarte? Czy przenoszenie modelu między CPU i GPU nadal działa?
+   Czy liczba problemów ruff spadła, bez zmian w niezwiązanych plikach?
+4. Opisy commitów. Czy wyjaśniają przyczynę każdego K?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem i proponowaną poprawką.
+Jeśli nie ma uwag — napisz to wprost.
+```
+
+#### F2.2 — aktywacje i inicjalizacje (T)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F2.2 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F2” w §6.
+Zakres: lunarlearn/nn/activations/, lunarlearn/nn/initializations/ → tests/nn/activations/test_activations.py,
+tests/nn/initializations/test_initializations.py.
+Przeczytaj w docs/STATUS.md D-036, D-043, D-061, K-096, K-113, K-201, K-202, K-265, K-266 i K-267.
+
+Aktywacje — test tabelaryczny po całym `ACTIVATIONS` (razem z `relu6`, `linear` i kluczem "None"). Wyrocznia: PyTorch.
+1. Wartość i gradient w float64 (PyTorch i `check_grad`) oraz w float32. `gelu` w obu wariantach `approximate`, `leaky_relu` i `elu`
+   z niedomyślnym `alpha`, `softmax` i `log_softmax` z `axis` innym niż ostatnia.
+2. Punkty niegładkie: `relu` w 0 i `relu6` w 0 oraz 6 mają pochodną 0, jak w PyTorchu (K-113).
+3. Krańce: ±100 dla float32 i ±1000 dla float64. Wartości i gradienty skończone i równe PyTorchowi (K-267).
+4. `linear`: gradient dochodzi do wejścia także wewnątrz `checkpoint` (K-096).
+5. `get_activation`: nazwa, None, własna funkcja, nieznana nazwa i zły typ. `relu6` da się zaimportować z pakietu.
+6. Wybrane przypadki także z markerem `gpu`. Użyj fixture `ops_backend` (STATUS.md §5).
+
+Inicjalizacje — kontrakt D-061: pierwsza oś to wyjścia, druga wejścia, dalej jądro, czyli (out, in, *kernel).
+7. `calculate_fan_in_and_fan_out` zgodne z `torch.nn.init._calculate_fan_in_and_fan_out` dla kształtów 2D–5D (K-265).
+   Bierz kształty, w których fan_in różni się od fan_out, np. (400, 100) i (8, 3, 5, 7).
+8. He, Xavier i LeCun, rozkład normalny i jednostajny: średnia, odchylenie i granice według wzorów, na tablicach o ≥ 20 tys.
+   elementów. Tolerancja z błędu statystycznego (odchylenie std ma względny błąd ok. 1/sqrt(2n)), a nie dobrana do wyniku.
+9. Orthogonal dla macierzy wysokiej, szerokiej i jądra 4D (Z-034, K-202): kształt, ortonormalność kolumn albo wierszy, `gain`.
+10. Jądra konwolucji i Orthogonal także z markerem `gpu` (Z-034, K-201).
+11. Aliasy: każda nazwa z `ALIASES` daje rozkład zgodny ze swoją nazwą, także z `uniform=` podanym przez `initialize_weights` (K-266).
+    `auto` dla każdej aktywacji z `ACTIVATIONS`, także `relu6` i None. `gain` mnoży wagi dla każdej metody.
+    Wielkość liter w nazwie nie ma znaczenia. Własna funkcja `init(shape)` działa.
+12. `initialize_weights`: `bias=False`, `zero_bias`, `bias_value`, stały seed daje te same wagi, a typ to `backend.DTYPE`.
+
+Grupa osi `groups` w konwolucjach i komórki RNN mają inny układ wag i należą do F3. Tu ich nie testuj.
+Kontrola czułości, co najmniej: zamienione fan_in i fan_out, pochodna `relu6` w 6 równa 0,5, `xavier_uniform` z rozkładem normalnym.
+```
+
+#### F2.2N — naprawa aktywacji i inicjalizacji
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F2.2N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
+Napraw: K-096, K-113 (część dotycząca aktywacji), K-201, K-202, K-265, K-266, K-267 i wszystkie xfaile dodane w F2.2.
+Kontrakt: D-061 w docs/STATUS.md i prompt F2.2.
+Zakres zmian: lunarlearn/nn/activations/, lunarlearn/nn/initializations/.
+- K-267, K-113, K-096: użyj gotowych, sprawdzonych operacji zamiast składania wzorów od nowa. Sprawdzone w sondzie (zgodne z PyTorchem
+  w float32 i float64): `sigmoid`, `relu`, `elu`, `softmax` i `log_softmax` → `ops.*`, relu6 = `ops.clip(x, 0, 6)`,
+  swish = `x * ops.sigmoid(x)`, softplus = `-ops.log_sigmoid(-x)`, mish = `x * ops.tanh(softplus(x))`,
+  selu = `scale * ops.elu(x, alpha)`, `linear` zwraca wejście. Sygnatury funkcji bez zmian.
+- K-265: układ (out, in, *kernel). Popraw docstring i sprawdź, kto woła `calculate_fan_in_and_fan_out`. Dziś przez
+  `initialize_weights` podają (out, in) Dense, (G, out, in, *k) konwolucje, (n_in, hs) komórki RNN. Warstw nie zmieniaj: konwolucje
+  i komórki dostaną poprawkę w F3 gr. 1 i 4. Zapisz to w K-265 jako naprawę częściową.
+- K-266: aliasy mają ustalać rozkład niezależnie od domyślnego `uniform=False`. `gain` stosuj dla wszystkich metod.
+- `xp.prod` na krotce (K-201) zastąp liczeniem na liczbach Pythona, bo kształt nie jest danymi z GPU.
+- Wyeksportuj `relu6` w `nn/activations/__init__.py`.
+W opisie commita pokaż na przykładzie Dense 784 → 256 → 10, jak zły fan_in podnosił startową stratę (sonda: 20,3 zamiast 3,2,
+a dla zgadywania ln 10 ≈ 2,30), i dlaczego `0 * inf` w złożonym wzorze daje NaN.
+Na końcu `pytest` i `pytest -m gpu`.
+```
+
+##### F2.2N-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F2.2 (testy) i F2.2N (naprawa aktywacji i inicjalizacji) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md (D-036, D-043, D-061, K-096, K-113, K-201, K-202, K-265–K-267) i prompty F2.2 i F2.2N w docs/PLAN.md (§6).
+Zakres: commity z `git log --oneline --grep="^F2.2:"` i `git log --oneline --grep="^F2.2N:"`.
+
+Sprawdź:
+1. Testy. Czy rejestr obejmuje wszystkie aktywacje z `ACTIVATIONS`, a tolerancje statystyk wynikają z liczby próbek?
+   Czy testy odróżniają fan_in od fan_out i rozkład normalny od jednostajnego? Sprawdź to na zepsutej kopii.
+   Czy diff testów w F2.2N to wyłącznie usunięte markery xfail?
+2. Naprawy. Porównaj z PyTorchem wartości i gradienty na siatce punktów od −1000 do 1000 w float32 i float64, z ±0 i ±inf.
+   Porównaj odchylenie wag z `torch.nn.init` dla kilku kształtów. Policz stratę startową sieci 784 → 256 → 10.
+   Czy `linear` zwracające ten sam obiekt nie psuje hooków aktywacji i `checkpoint`?
+3. Zakres. Czy warstwy konwolucyjne i RNN pozostały bez zmian, a K-113 i K-265 mają zapisaną pozostałą część?
+4. Opisy commitów. Czy matematyka (fan_in, stabilność na krańcach) jest poprawna?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem i proponowaną poprawką.
+Jeśli nie ma uwag — napisz to wprost.
+```
+
+#### F2.3 — warstwy podstawowe (T)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F2.3 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F2” w §6.
+Zakres: nn/layers/dense.py, dropout.py, flatten.py, activation.py, relu.py, identity.py w lunarlearn/
+→ tests/nn/layers/test_<moduł>.py.
+Przeczytaj w docs/STATUS.md D-036, D-061, K-033, K-060, K-113, K-199, K-268 i K-269.
+Wyrocznia: torch.nn.Linear z przekopiowanymi wagami (W ma układ (nodes, n_in), jak `weight`), torch.nn.functional dla reszty.
+K-060 i K-199 blokują domyślną Dense. Testy domyślnej konfiguracji oznacz xfail, a pozostałe własności sprawdź na
+`w_init="he"`, `bias=False`, żeby marker nie zasłaniał innych błędów.
+
+Dense:
+1. Forward i gradienty W, b i wejścia zgodne z torch.nn.Linear + aktywacja, dla wszystkich aktywacji z `ACTIVATIONS`.
+2. Domyślne argumenty (`w_init="auto"`, `bias=True`) działają, a bias ma kształt (1, nodes) (K-060, K-199). Użyj innej liczby próbek
+   niż `nodes` oraz równej, bo przy równej błąd nie rzuca wyjątku, tylko daje zły wynik.
+3. Wejście z dodatkowymi osiami (N, T, n_in) i (N, H, W, n_in) jak w torch.nn.Linear (K-268). Wejście 1D → czytelny ValueError.
+4. `transpose_weight=True`: W ma kształt (n_in, nodes), a wynik to A @ W + b (K-269). `weight_norm=True`: wzór policzony ręcznie.
+5. `keep_prob < 1`: dropout działa tylko w trybie uczenia.
+6. Leniwa inicjalizacja: po pierwszym forwardzie `input_shape`, `output_shape` i liczba parametrów są poprawne. `initialize()` ręcznie
+   i przez forward daje te same wagi przy tym samym seedzie.
+7. Walidacja w `__init__`: złe `nodes`, `gain`, `keep_prob`, nazwa aktywacji i inicjalizacji. Poprawne i dziś odrzucane:
+   `activation=None`, `nodes=np.int64(3)`, własna funkcja jako `w_init` lub `activation`. Dla porażek dodaj nowe K.
+
+Pozostałe:
+8. Dropout: maska i skala 1/keep_prob przy stałym seedzie, średnia zachowana statystycznie, tożsamość w `eval()`, gradient równy masce.
+   `Dropout(1.0)` jako tożsamość (dziś ValueError → nowe K).
+9. Flatten dla 2D–5D, ReLU (K-113, pochodna 0 w zerze), Activation po nazwie i z własną funkcją, Identity: wynik, gradient, kształty.
+10. Mały Sequential (Flatten → Dense → Dense) float32 na CPU i GPU (marker `gpu`): predykcja i gradienty zgodne z PyTorchem.
+K-033 to docstring. Nie pisz dla niego testu, sprawdzi go F2.3N.
+Kontrola czułości, co najmniej: bias o kształcie (nodes, 1), brak transpozycji W, dropout aktywny w `eval()`, brak skali 1/keep_prob.
+```
+
+#### F2.3N — naprawa warstw podstawowych
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F2.3N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
+Napraw: K-033, K-060 (część `Dense`), K-113 (warstwa `ReLU`), K-199, K-268, K-269 i wszystkie xfaile dodane w F2.3.
+Kontrakt: prompt F2.3 i D-061 w docs/STATUS.md.
+Zakres zmian: nn/layers/dense.py, dropout.py, flatten.py, activation.py, relu.py, identity.py oraz `initialize_weights`
+w nn/initializations/initializations.py (wszystko w lunarlearn/).
+- K-060 ma dwie przyczyny: walidacja w `Dense.__init__` nie zna `auto`, a `initialize_weights` nie przekazuje `activation` do
+  `get_initialization`. Walidację oprzyj na `get_initialization`, żeby lista nazw była w jednym miejscu. Ta sama walidacja jest
+  w konwolucjach, które naprawi F3 gr. 1. Zapisz w K-060, co zostaje.
+- K-199: bias (1, nodes), czyli tak jak w docstringu i w warstwach rekurencyjnych.
+- K-268: liczba cech wejścia to ostatnia oś, także przy leniwej inicjalizacji.
+- K-269: popraw kształt W przy własnej inicjalizacji. Transformer i BERT używają tej flagi ze wspólną wagą o innym układzie. Tych
+  modeli nie zmieniaj (F3 gr. 10), tylko zapisz w K-269, czego potrzebują.
+- K-033: popraw ścieżkę w docstringu. Sprawdzenie: `lunarlearn.nn.activations.ACTIVATIONS` istnieje.
+- Uzupełnij docstringi: kształty (*, n_in) → (*, nodes), znaczenie `keep_prob` (prawdopodobieństwo zachowania, odwrotnie niż `p` w PyTorchu).
+Na końcu `pytest` i `pytest -m gpu`.
+```
+
+##### F2.3N-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F2.3 (testy) i F2.3N (naprawa warstw podstawowych) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md (D-061, K-033, K-060, K-113, K-199, K-268, K-269) i prompty F2.3 i F2.3N w docs/PLAN.md (§6).
+Zakres: commity z `git log --oneline --grep="^F2.3:"` i `git log --oneline --grep="^F2.3N:"`.
+
+Sprawdź:
+1. Testy. Czy wagi są kopiowane do PyTorcha, a wynik nie jest porównywany sam ze sobą? Czy są przypadki z liczbą próbek równą i różną
+   od `nodes`? Na kopii poza repo wprowadź zmiany z kontroli czułości w prompcie F2.3. Testy muszą padać.
+   Czy diff testów w F2.3N to wyłącznie usunięte markery xfail?
+2. Naprawy. Porównaj z torch.nn.Linear losowe kształty wejścia 2D–5D w float32 i float64 na CPU i GPU. Wytrenuj kilka kroków
+   domyślnej sieci `Dense(16, activation="relu") → Dense(3)` i sprawdź, że wszystkie parametry się zmieniają.
+   Czy Dropout w AMP i na GPU zachowuje typ i skalę?
+3. Zakres. Czy konwolucje, Transformer i BERT pozostały bez zmian, a K-060 i K-269 opisują pozostałą część?
+   Czy publiczne argumenty warstw się nie zmieniły?
+4. Opisy commitów. Czy wyjaśniają, dlaczego zły kształt biasu bywał niewidoczny?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem i proponowaną poprawką.
+Jeśli nie ma uwag — napisz to wprost.
+```
+
+#### F2.4 — straty podstawowe (T)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F2.4 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F2” w §6.
+Zakres: klasy CrossEntropy, MeanSquaredError, BinaryCrossEntropy i BinaryCrossEntropyWithLogits w lunarlearn/nn/loss/loss.py
+→ tests/nn/loss/test_loss.py. Pozostałe straty należą do F3 gr. 5.
+Operacje pod spodem mają testy z F1.7. Tu sprawdzasz klasy: domyślne argumenty, kształty podawane przez użytkownika i gradient.
+Przeczytaj w docs/STATUS.md D-044, D-046, D-058, K-230 i K-287. Wyrocznia: torch.nn.functional.
+
+1. CrossEntropy: logity i indeksy klas (D-044), etykiety jako Tensor i tablica, klasy na innej osi (`axis=1` dla (N, C, H, W)), duże logity
+   ±1000, etykieta spoza zakresu → ValueError. Domyślne `eps=1e-8` zmienia wynik o ok. 1,7e-8. Sprawdź, skąd się bierze,
+   i porównuj z tolerancją wynikającą ze wzoru albo z `eps=0`.
+2. MeanSquaredError: zwykłe kształty i gradient obu argumentów. Rozgłaszanie zostaje jak w PyTorchu.
+3. BinaryCrossEntropy: prawdopodobieństwa wewnątrz (0, 1). Dla p równego 0 lub 1 biblioteka przycina do `eps`, a PyTorch ogranicza
+   logarytm do −100. To konwencja, więc wartość oczekiwaną policz ze wzoru z docstringa.
+4. Cele o kształcie (N,) przy predykcjach (N, 1), w obu stratach binarnych. Wynik ma być taki jak dla celów (N, 1) (K-287).
+   BinaryCrossEntropyWithLogits po cichu liczy dziś stratę na macierzy (N, N). Użyj N > 1 i różnych etykiet.
+5. Wyjście jest skalarem, `backward()` daje gradient równy PyTorchowi, a strata policzona w `no_grad` nie ma grafu.
+K-230 to docstring. Nie pisz dla niego testu, sprawdzi go F2.4N.
+Kontrola czułości, co najmniej: suma zamiast średniej, zła oś klas, rozgłoszenie (N, 1) z (N,).
+```
+
+#### F2.4N — naprawa strat podstawowych
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F2.4N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
+Napraw: K-230, K-287 i wszystkie xfaile dodane w F2.4.
+Zakres zmian: lunarlearn/nn/loss/loss.py oraz `binary_cross_entropy_with_logits` w lunarlearn/core/tensor/ops.py.
+- K-287: cel 1D staje się kolumną, gdy predykcje mają więcej osi, tak jak w `_binary_cross_entropy_impl`. Uzupełnij docstring
+  operacji. Sprawdź, czy `focal` i inne operacje używające `_binary_cross_entropy_logits_elements` nadal przechodzą testy.
+- K-230: docstring CrossEntropy ma opisywać logity (bez końcowego softmax) i indeksy klas z [0, C), zgodnie z D-044, z krótkim
+  przykładem. Sprawdzenie: przykład z docstringa uruchomiony ręcznie daje podany wynik.
+- Dopisz docstringi pozostałym trzem klasom z zakresu: wzór, kształty, kiedy użyć wersji na logitach (D-056).
+Na końcu `pytest` i `pytest -m gpu tests/core`.
+```
+
+##### F2.4N-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F2.4 (testy) i F2.4N (naprawa strat podstawowych) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md (D-044, D-046, D-056, K-230, K-287) i prompty F2.4 i F2.4N w docs/PLAN.md (§6).
+Zakres: commity z `git log --oneline --grep="^F2.4:"` i `git log --oneline --grep="^F2.4N:"`.
+
+Sprawdź:
+1. Testy. Czy wyrocznią jest PyTorch albo wzór i czy tolerancja dla `eps` jest uzasadniona? Na zepsutej kopii zamień średnią na sumę
+   i cofnij K-287. Testy muszą padać. Czy diff testów w F2.4N to wyłącznie usunięte markery xfail?
+2. Naprawy. Porównaj z PyTorchem straty binarne dla (N,), (N, 1) i (N, C). Czy zmiana nie zepsuła rozgłaszania w `focal`?
+3. Zakres. Czy pozostałe straty w loss.py są bez zmian?
+4. Docstringi. Uruchom przykłady i porównaj z opisem.
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem i proponowaną poprawką.
+Jeśli nie ma uwag — napisz to wprost.
+```
+
+#### F2.5 — optymalizatory podstawowe (T)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F2.5 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F2” w §6.
+Zakres: base_optimizer.py, sgd.py, sgd_momentum.py, adam.py, adamw.py w lunarlearn/nn/optim/optimizers/
+→ tests/nn/optim/test_optimizers.py, jako tabela, do której F3 gr. 6 dopisze pozostałe optymalizatory.
+Przeczytaj w docs/STATUS.md D-063, K-095, K-204, K-270, K-271, K-273 i K-288.
+Wyrocznia: torch.optim, te same wagi i gradienty, 5 kroków z innym gradientem w każdym kroku, float64.
+
+Uwaga o `SGDMomentum` (Z-032): klasa liczy `v = beta*v + (1-beta)*grad`, a torch.optim.SGD `v = beta*v + grad`. Przy stałym kroku wyniki
+są równe, gdy PyTorch dostanie `lr * (1 - beta)`. `dampening=beta` nie pasuje, bo PyTorch pomija je w pierwszym kroku. Inny wzór to
+konwencja biblioteki, nie błąd, więc nie zgłaszaj go jako K. `SGD` nie ma momentum ani nesterova i to też nie jest błąd.
+
+1. Wagi po każdym z 5 kroków: SGD, SGDMomentum, Adam (domyślne i inne beta, epsilon), AdamW z `weight_decay=0`.
+2. Zanik wag (D-063): AdamW z `weight_decay=0.1` bez dodatkowych flag jak torch.optim.AdamW (K-270), z kolejnością: najpierw zanik starych
+   wag, potem krok (K-271). Użyj dużych wartości (`lr=0.1`, `weight_decay=0.5`), bo różnica jest rzędu lr². SGD z `weight_decay` ustawionym
+   na parametrze i `enable_weight_decay=True` jak torch.optim.SGD(weight_decay=...).
+3. Parametr, który pierwszy gradient dostaje w 3. kroku, jak w torch.optim.Adam i AdamW (K-288).
+4. Wybór kroku i zaniku: `base_lr`, `lr_scale`, `weight_decay`, `weight_decay_scale`, `decay_exempt` i `frozen` na parametrze i na warstwie,
+   z priorytetem z docstringów. K-204 wprost: `lr=0.1`, `lr_scale=0.5`, gradient 1 → każdy krok zmienia wagę o 0,05, a
+   `optimizer.learning_rate` zostaje 0,1. Drugi parametr bez skali nadal dostaje pełny krok.
+5. Własny optymalizator parametru i warstwy: krok wykonuje on, a nie optymalizator główny.
+6. `zero_grad` (K-095) dla listy parametrów i dla wyniku `parameters(with_layer=True)` (K-273). Po nim `grad` jest None.
+   To samo dla `Module.zero_grad`, które ma już xfail z F2.1.
+7. Parametr bez gradientu zostaje bez zmian. Krok nie zmienia gradientu ani nie podmienia tablicy wag (tożsamość `param.data`).
+8. float32 na CPU i GPU (marker `gpu`): po 5 krokach te same wagi w granicach tolerancji.
+Zapis i odczyt stanu optymalizatora (K-272) należy do F4.
+Kontrola czułości, co najmniej: brak korekcji obciążenia w Adamie, zanik po kroku, `lr_scale` zmieniające `learning_rate`,
+wspólny licznik kroków.
+```
+
+#### F2.5N — naprawa optymalizatorów podstawowych
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F2.5N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
+Napraw: K-095, K-204, K-270, K-271, K-273, K-288 i wszystkie xfaile dodane w F2.5, a także xfail K-095 w testach z F2.1.
+Kontrakt: D-063 w docs/STATUS.md i prompt F2.5. Wzór `SGDMomentum` (`v = beta*v + (1-beta)*grad`) zostaje bez zmian (Z-032).
+Zakres zmian: base_optimizer.py, sgd.py, sgd_momentum.py, adam.py, adamw.py w lunarlearn/nn/optim/optimizers/
+oraz core/tensor/parameter.py (K-095).
+- K-095: `Parameter.data` i `Parameter.grad` dostają settery, które zapisują do `master`. Jedna zmiana naprawia `zero_grad` optymalizatora
+  i modułu, zanik wag oraz GradientProcessor. `grad` ma przyjmować None.
+- K-204: licz nowy krok zamiast `*=` na tablicy `self.learning_rate`.
+- K-271: wywołaj `_apply_weight_decay` przed krokiem w czterech klasach z zakresu. Pozostałe 18 ma ten sam błąd i dostanie poprawkę
+  w F3 gr. 6 razem z testami. Zapisz je w K-271, tak samo jak resztę K-270 i K-288.
+- K-270: optymalizator z argumentem `weight_decay` włącza zanik sam. `enable_weight_decay` zostaje jako wyłącznik.
+- K-288: licznik kroków trzymaj w stanie parametru, jak PyTorch.
+- K-273: `zero_grad` przyjmuje też słowniki z `parameters(with_layer=True)`, tak jak `_iter_params`.
+W opisie commita wyprowadź różnicę lr²·wd·u z K-271 i wyjaśnij, dlaczego wspólny licznik zaniża pierwszy krok spóźnionego parametru.
+Na końcu `pytest` i `pytest -m gpu`.
+```
+
+##### F2.5N-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F2.5 (testy) i F2.5N (naprawa optymalizatorów podstawowych) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md (D-063, K-095, K-204, K-270–K-273, K-288, Z-032) i prompty F2.5 i F2.5N w docs/PLAN.md (§6).
+Zakres: commity z `git log --oneline --grep="^F2.5:"` i `git log --oneline --grep="^F2.5N:"`.
+
+Sprawdź:
+1. Testy. Czy gradient zmienia się między krokami, a porównanie z torch.optim obejmuje każdy krok? Czy `SGDMomentum` porównano
+   z `lr * (1 - beta)`? Na kopii poza repo wprowadź zmiany z kontroli czułości w prompcie F2.5. Testy muszą padać.
+   Czy diff testów w F2.5N to wyłącznie usunięte markery xfail?
+2. Naprawy. Porównaj z torch.optim 50 kroków z losowymi gradientami, zanikiem i parametrem, który czasem nie dostaje gradientu.
+   Sprawdź to na CPU i GPU w float32. Czy settery `Parameter` zachowują tablicę `master` i współdzielenie wagi przez dwie warstwy?
+   Czy `frozen` i `decay_exempt` nadal działają?
+3. Zakres. Czy pozostałe 18 optymalizatorów jest bez zmian, a K-270, K-271 i K-288 opisują pozostałą część?
+   Czy zmiana zachowania `AdamW` jest w STATUS.md (D-063)?
+4. Opisy commitów. Czy wyprowadzenie kolejności zaniku i kroku jest poprawne?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem i proponowaną poprawką.
+Jeśli nie ma uwag — napisz to wprost.
+```
+
+#### F2.6 — DataLoader i MNIST (T)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F2.6 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F2” w §6.
+Zakres: lunarlearn/data/dataloader/ (dataloader.py, datasets.py, utils.py, domyślny collate) oraz `load_mnist` i jego pomocniki
+w lunarlearn/data/datasets/ → tests/data/dataloader/test_dataloader.py, tests/data/datasets/test_mnist.py.
+Splity, pozostałe collate i inne zbiory należą do F6. Przeczytaj w docs/STATUS.md D-028, D-052, K-223 i K-274–K-278.
+Wyrocznia: właściwości i dane przygotowane ręcznie, dla partii także torch.utils.data.DataLoader(shuffle=False).
+
+DataLoader:
+1. Każda próbka trafia do dokładnie jednej partii, X i y pozostają sparowane, ostatnia partia jest krótsza, `len()` zgadza się
+   z liczbą partii. `shuffle=True` z `set_seed` daje tę samą kolejność po powtórzeniu seeda i inną w następnej epoce.
+2. Typy (K-274): etykiety int64 pozostają int64, obrazy float32 pozostają float32. Partia działa wprost w `CrossEntropy`.
+3. `drop_last=True` pomija niepełną partię i zmienia `len()`. `batch_size=0` i ujemne → czytelny ValueError (K-277).
+4. `normalize=True`: wynik równy (x − mean) / std policzonemu w NumPy, dla danych NCHW i tabelarycznych (N, D), ze statystyk podanych,
+   policzonych z datasetu i z `stats_from`. Etykiety bez zmian. Zgodność `channel_dim` partii i próbki (K-277).
+5. `to_tensor=False`, własny `collate_fn`, próbki jako słownik, dataset iterowalny bez długości.
+6. Marker `gpu` (K-223): po `use_gpu()` z `normalize=True` oraz osobno z `to_tensor=False` partie są tablicami CuPy o wartościach
+   i typach jak na CPU. To samo dla domyślnych ustawień, gdzie wynik to Tensor na GPU.
+7. K-278 to wydajność. Test: w jednej epoce na GPU indeksy są przenoszone na CPU raz, a nie osobno dla każdej próbki
+   (np. dataset, który sprawdza, że dostaje `int`, i licznik transferów przez monkeypatch). Nie testuj czasu.
+
+MNIST, bez sieci, na małych plikach IDX utworzonych w `tmp_path`:
+8. Parser obrazów i etykiet, zły nagłówek, kształt (N, 1, 28, 28), zakres [0, 1] po `normalize`, etykiety int64.
+9. `as_dataset=True` i `shuffle=True` z `random_state`, także na GPU (K-276). `subset` train, test i all.
+10. Pobieranie (K-275): podmień funkcję sieciową. Ścieżka bez pliku w cache pobiera go, sprawdza MD5 i odrzuca zły plik, a druga próba
+    korzysta z cache. Osobny test `network` pobiera prawdziwy zbiór do katalogu tymczasowego i sprawdza 60 000 i 10 000 próbek.
+K-275 i K-276 dotyczą też innych zbiorów (wspólne pomocniki). Dla pozostałych zbiorów testów tu nie pisz (F6).
+Kontrola czułości, co najmniej: rozparowane X i y, zgubiona ostatnia partia, etykiety rzutowane na float.
+```
+
+#### F2.6N — naprawa DataLoader i MNIST
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F2.6N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
+Napraw: K-223, K-274, K-275, K-276, K-277, K-278 i wszystkie xfaile dodane w F2.6.
+Zakres zmian: lunarlearn/data/dataloader/ (dataloader.py, utils.py, w razie potrzeby datasets.py), lunarlearn/data/datasets/utils.py
+i `load_mnist` z miejscami, które mają ten sam błąd, w data/datasets/datasets.py.
+- K-223: sprawdzona poprawka: `if backend.is_array(batch): out = backend.to_device(batch, backend.get_device())`.
+- K-274: `_to_tensor_tree` przekazuje typ tablicy do `Tensor`. Zmiana typu obrazów na `backend.DTYPE` nie należy do loadera.
+- K-275: w data/datasets/utils.py są dwie definicje `_download` i dwie `_download_from_mirrors`, a aktywna jest druga.
+  Zostaw jedną wersję obsługującą `expected_md5` i `timeout`, z pobieraniem do pliku tymczasowego i podmianą po sprawdzeniu sumy.
+  Wcześniej sprawdź wszystkie wywołania obu wersji.
+- K-276: `ArrayDataset` nie przyjmuje `dtype`. Popraw wywołania w 19 loaderach (ta sama zmiana) zamiast dodawać ignorowany argument.
+  `_maybe_shuffle` działa na tablicach NumPy, więc permutacja też ma być z NumPy, niezależnie od backendu.
+- K-277: `drop_last=False` jako nowy argument na końcu podpisu. Statystyki `compute_channel_mean_std` licz po osi odpowiadającej
+  `channel_dim` partii.
+- K-278: przenieś permutację na hosta raz na epokę. Kolejność przy danym seedzie na GPU ma zostać taka sama.
+W STATUS.md podaj czas jednej epoki 60 tys. próbek (bs 128) przed zmianą i po niej, na CPU i GPU. Sonda: 0,2 s na CPU i ok. 5 s na GPU.
+Na końcu `pytest`, `pytest -m gpu` i jednorazowo test `network` dla MNIST. Jeśli nie ma sieci, napisz to w raporcie.
+```
+
+##### F2.6N-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F2.6 (testy) i F2.6N (naprawa DataLoader i MNIST) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md (D-028, D-052, K-223, K-274–K-278) i prompty F2.6 i F2.6N w docs/PLAN.md (§6).
+Zakres: commity z `git log --oneline --grep="^F2.6:"` i `git log --oneline --grep="^F2.6N:"`.
+
+Sprawdź:
+1. Testy. Czy wykrywają rozparowanie X i y oraz zmianę typu etykiet? Czy testy `gpu` sprawdzają tablice CuPy, a nie tylko brak wyjątku?
+   Czy testy pobierania naprawdę nie używają sieci? Czy diff testów w F2.6N to wyłącznie usunięte markery xfail?
+2. Naprawy. Przejdź z `DataLoader` epokę na CPU i GPU dla danych z `load_mnist`, jeśli są w cache, inaczej dla losowych.
+   Sprawdź `normalize=True` z `channel_dim` innym niż domyślne i `drop_last` z datasetem iterowalnym.
+   Czy przerwane pobieranie nie zostawia uszkodzonego pliku w cache?
+3. Zakres. Czy zmiany w pozostałych loaderach ograniczają się do K-275 i K-276? Czy podpis `DataLoader` jest zgodny wstecz?
+4. Opisy commitów. Czy wyjaśniają, dlaczego `int(i)` na tablicy CuPy jest kosztowne?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem i proponowaną poprawką.
+Jeśli nie ma uwag — napisz to wprost.
+```
+
+#### F2.6a — komponenty treningu (T)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F2.6a (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F2” w §6.
+Zakres: GradientProcessor, SchedulerManager bez schedulerów i `accuracy` w lunarlearn/train/, History i bar w lunarlearn/utils/
+→ testy w odpowiadających katalogach tests/train/ i tests/utils/.
+Te części są wydzielone z F2.7, żeby test pętli `Trainer` nie zatrzymywał się na ich błędach. Samego `Trainer` tu nie testuj.
+Przeczytaj w docs/STATUS.md D-064, K-245, K-258, K-279, K-280, K-281, K-289 i K-290.
+
+GradientProcessor — kontrakt D-064:
+- `accumulate()` zapisuje jeden wykonany `backward`, a `accum_step` podaje ich liczbę od ostatniego kroku;
+- `step_ready()` tylko odczytuje stan: True, gdy zebrano `accumulation_steps` partii;
+- `process(model)` wywołuje się raz na krok, po odskalowaniu. Kolejność: dzielenie gradientów przez `accum_step`, kontrola NaN/inf,
+  centralizacja, `clip_norm`, `clip_norm_per_layer`, `clip_value`, szum, statystyki. Na końcu `accum_step` wraca do 0, także gdy krok
+  odrzucono. Zwraca True, jeśli można wykonać krok.
+1. Akumulacja k = 1, 2, 3 oraz niepełna grupa: suma gradientów podzielona przez faktyczną liczbę partii. Wyrocznia: PyTorch ze stratą / k.
+   Dziś dla k = 2 i 3 `step_ready()` po `process()` nigdy nie jest prawdą, więc nie ma żadnego kroku (K-280).
+2. `clip_norm`, `clip_value` jak `torch.nn.utils.clip_grad_norm_` i `clip_grad_value_`. `clip_norm_per_layer` liczy normę osobno dla każdego
+   parametru, jak `clip_grad_norm_([p])`. Centralizacja według wzoru z publikacji (Yong i in. 2020). Użyj kilku parametrów i clippingu,
+   który działa, oraz takiego, który nie zmienia gradientu.
+3. NaN i inf: "skip" → False, gradienty bez zmian. "zero" → złe elementy są zerem, a pozostałe są poprawnie przycięte (K-289: dziś
+   inf przed clippingiem zeruje cały gradient). "warn" → True. Nieznana polityka → ValueError.
+4. Wartości None w opcjach oznaczają ustawienia domyślne (K-258). Szum: przy stałym seedzie odchylenie `base * decay**t`, gdzie t to numer
+   kroku optymalizatora, a nie partii. Bez szumu gradient się nie zmienia.
+5. Gradienty float32 na CPU i GPU (marker `gpu`), typ i urządzenie bez zmian.
+
+Pozostałe:
+6. SchedulerManager dla Sequential, własnego Module i modelu z ModuleList, gdy nikt nie ma schedulera: powstaje i `step()` nic nie robi
+   (K-279). Scheduler przypięty do optymalizatora, warstwy, parametru i optymalizatora warstwy jest rejestrowany raz. Użyj atrapy.
+7. `accuracy` (K-281): indeksy klas i one-hot, jako Tensor i tablica, binarne (B, 1), mapy (B, C, H, W) z etykietami (B, H, W), gdzie wynik
+   musi mieścić się w [0, 1] (dziś bywa 16). Wyrocznia: sklearn.metrics.accuracy_score na spłaszczonych etykietach.
+8. bar (K-290): pierwsza aktualizacja przy niezmienionym zegarze nie rzuca ZeroDivisionError (podmień `time.time`), średnie epoki są
+   poprawne także bez znanej liczby partii. Nie testuj wyglądu paska.
+9. History: `add` w kilku epokach, zapis i odczyt JSON i CSV z wartościami z backendu (skalar CuPy, None).
+Kontrola czułości, co najmniej: dzielenie przez `accumulation_steps` zamiast faktycznej liczby, clipping przed kontrolą inf,
+dzielenie `accuracy` przez liczbę próbek zamiast elementów.
+```
+
+#### F2.6aN — naprawa komponentów treningu
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F2.6aN (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
+Napraw: K-258, K-279, K-280, K-281, K-289, K-290 i wszystkie xfaile dodane w F2.6a. Kontrakt: D-064 i prompt F2.6a.
+Zakres zmian: lunarlearn/train/gradient_processor/, train/scheduler_manager/, train/utils/utils.py, utils/bar/bar.py,
+utils/loggers/history.py. W train/trainer.py tylko minimalne dopasowanie do nowego API, bez naprawy K-245 (F2.7N).
+- K-280: licznik partii i licznik kroków to dwie różne rzeczy. Dziś `process` zwiększa i zeruje ten sam licznik, który potem sprawdza
+  `step_ready`, a szum i wypis `[GradStats]` liczą go jak kroki. `[GradStats]` wypisuj co 50 kroków optymalizatora.
+- K-289: kontrola NaN/inf przed clippingiem, bo norma z inf daje współczynnik 0, a inf * 0 = NaN.
+- K-279: przejdź po `model.modules()` z F2.1N. Kolekcja `layers()` nie istnieje.
+- K-258: None w opcjach zastępuj wartością domyślną w jednym miejscu.
+- K-281: etykiety sprowadź do tablicy na urządzeniu predykcji i dziel przez liczbę etykiet.
+- K-290: licz czas zegarem `time.perf_counter()` i zabezpiecz dzielenie. Bez znanej długości dziel przez liczbę wykonanych aktualizacji.
+Docstringi GradientProcessor: kolejność kroków, znaczenie każdej opcji i polityk NaN/inf oraz to, że `clip_norm_per_layer` liczy normę
+każdego parametru osobno. W opisie commita wyjaśnij, dlaczego (g₁ + … + g_k)/k odpowiada jednej dużej partii.
+Na końcu `pytest` i `pytest -m gpu`.
+```
+
+##### F2.6aN-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F2.6a (testy) i F2.6aN (naprawa komponentów treningu) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md (D-064, K-245, K-258, K-279–K-281, K-289, K-290) i prompty F2.6a i F2.6aN w docs/PLAN.md (§6).
+Zakres: commity z `git log --oneline --grep="^F2.6a:"` i `git log --oneline --grep="^F2.6aN:"`.
+
+Sprawdź:
+1. Testy. Czy akumulację i clipping porównano z PyTorchem, także dla niepełnej grupy? Na kopii poza repo wprowadź zmiany z kontroli
+   czułości w prompcie F2.6a. Testy muszą padać. Czy diff testów w F2.6aN to wyłącznie usunięte markery xfail?
+2. Naprawy. Połącz wszystkie opcje naraz (akumulacja 3, centralizacja, trzy rodzaje clippingu) i porównaj wynik z tym samym ciągiem
+   operacji w PyTorchu. Sprawdź "zero" i "skip" z NaN, inf i −inf w różnych parametrach. Czy po odrzuconym kroku licznik wraca do 0?
+   Czy SchedulerManager nie rejestruje dwa razy schedulera wspólnej warstwy?
+3. Zakres. Czy zmiana w Trainer ogranicza się do nowego API, a K-245 pozostał otwarty? Czy D-064 opisuje zmianę API?
+4. Opisy commitów. Czy wyjaśnienie akumulacji i przypadku inf * 0 jest poprawne?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem i proponowaną poprawką.
+Jeśli nie ma uwag — napisz to wprost.
+```
+
+#### F2.7 — Trainer (T)
+
+**Agent · effort:** Codex · xhigh
+
+```text
+Zadanie F2.7 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F2” w §6.
+Zakres: lunarlearn/train/trainer.py → tests/train/test_trainer.py oraz kontrakt `Parameter.to_compute()` (K-252, D-062).
+Przeczytaj w docs/STATUS.md D-057, D-058, D-062, D-064, K-245, K-252, K-257, K-282, K-283, K-284, K-285 i Z-048, Z-051.
+Poza zakresem (F4): callbacki (K-286), metryki, regularyzator, deep supervision, normalizacja, zapis stanu.
+Wyrocznia: ta sama pętla napisana w PyTorchu z tymi samymi wagami i partiami (`shuffle=False`), dla AMP torch.amp.GradScaler("cpu").
+
+K-257 przerywa dziś każde `train()` na końcu pierwszej epoki. Dlatego najpierw sprawdź testy na kopii pakietu poza repo z tymczasowymi
+poprawkami K-257 i pozostałych K, a potem oznacz każdy test tym K, który naprawdę go blokuje (przy kilku wpisz wszystkie w `reason`).
+
+1. Wagi po 2 epokach jak w PyTorchu (CPU, float64): SGD i Adam, akumulacja 1, 2 i 3 przy 7 partiach. Niepełna grupa na końcu epoki też daje
+   krok, podzielony przez faktyczną liczbę partii. Osobno z `clip_norm` i `clip_value` ustawionymi w `gradient_options`.
+2. Kolejność kroku przy AMP (marker `gpu`, K-245, Z-048): po ostatnim `backward` grupy `unscale_grads`, potem `process`, krok
+   i `update_scale()` raz. Przy S = 16, gradiencie 3 i `clip_norm=2` optymalizator dostaje 2, a nie 2/16.
+   Porównaj wagi i ciąg skali z pętlą GradScaler, także z akumulacją i `growth_interval` mniejszym niż liczba kroków.
+3. Inf i NaN przy AMP (marker `gpu`): krok pominięty, skala obniżona, `update_scale()` wykonane, gradienty wyzerowane. Po `train()`, którego
+   ostatni krok odrzucono, `scale_loss` przy wyłączonym AMP zwraca stratę bez zmian. Test ma padać po usunięciu `update_scale()`
+   z Trainer, także na ścieżce odrzucenia (Z-051).
+4. NaN bez AMP (K-282): 15 partii, w 3 z nich NaN w danych → 12 kroków i te same wagi, co w pętli pomijającej te partie.
+   NaN w jednej partii grupy akumulacji odrzuca całą grupę, a następna liczy się od zera.
+5. `train_amp=False` przy włączonym `MIXED_PRECISION` (marker `gpu`, K-252): wagi liczą się w float32, a gradient rzędu 1e-8 dochodzi
+   do wag. Dla `to_compute()` według D-062: float16 tylko wewnątrz aktywnego `autocast()`.
+6. `evaluate()`: strata i accuracy ważone liczbą próbek, równe wartości na całym zbiorze (20 próbek, partie po 8, K-285). Przywraca tryb
+   modelu sprzed wywołania (K-283), także po wyjątku. Nie zmienia wag i nie zostawia grafu. Dropout działa w drugiej epoce
+   z walidacją tak samo jak w pierwszej.
+7. Model: Sequential i własny Module z `forward(self, x)` bez dodatkowych argumentów (K-284).
+8. Historia: po każdej epoce epoch, loss, acc, val_loss, val_acc, lr, time i scale. `epochs` to łączna liczba epok, więc `train(epochs=2)`
+   po `train(epochs=1)` wykonuje jedną, a powtórzone `train(epochs=1)` żadnej.
+9. `register_hook`: cztery zdarzenia w dobrej kolejności i liczbie. Nieznane zdarzenie → ValueError.
+10. Loader bez znanej długości (dataset iterowalny) trenuje i zapisuje poprawne średnie. Jeśli nie, dodaj nowe K.
+11. Marker `slow`: domyślna sieć Dense(relu) → Dense przeucza jedną partię (strata < 0,05, accuracy 1,0) na CPU, a z markerem `gpu` na GPU
+    z AMP i bez AMP.
+
+Zatwierdzone zmiany istniejących testów (D-062, sprawdzone w F1.11 na pełnym zestawie: od starego zachowania zależy tylko te pięć). Utwórz parametr
+i wywołaj `to_compute()` wewnątrz `amp.autocast()`. W przypadkach na CPU podmień `_AmpState.available` przez monkeypatch, żeby
+test działał bez karty. Oczekiwane wartości bez zmian. Te testy mają przechodzić przed naprawą i po niej:
+- tests/core/tensor/test_parameter.py: `test_amp_master_accumulates_half_gradients_in_float32`, `test_parameter_master_and_compute`,
+  `test_parameter_compute_backward_populates_master_grad`;
+- tests/amp/test_amp.py: `test_half_reduction_preserves_scaled_master_gradient`;
+- tests/test_runtime_switch.py: `test_new_weights_and_noise_follow_runtime_precision` (tu wystarczy samo `to_compute()`).
+
+Kontrola czułości, na kopii z poprawkami: clipping przed odskalowaniem, brak `update_scale()` po kroku i po odrzuceniu, brak zerowania
+gradientów po odrzuceniu, pominięta niepełna grupa, średnia z partii bez wag, pozostawiony tryb `eval`.
+```
+
+#### F2.7N — naprawa Trainer
+
+**Agent · effort:** Codex · xhigh
+
+```text
+Zadanie F2.7N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
+Napraw: K-245, K-252, K-257, K-282, K-283, K-284, K-285 i wszystkie xfaile dodane w F2.7. K-258 naprawiło F2.6aN. Jeśli w `Trainer`
+został ślad po nim (domyślne None w `gradient_options`), usuń go. Kontrakt: D-058, D-062, D-064 i prompt F2.7.
+Zakres zmian: lunarlearn/train/trainer.py i core/tensor/parameter.py (`_compute_copy`, docstring `to_compute`).
+- Krok optymalizatora wydziel do jednej metody, bo wołają go pełna grupa w pętli i niepełna grupa po pętli:
+  `unscale_grads` → (gradienty poprawne) `process` → krok, a na każdej ścieżce `update_scale()` i `zero_grad`.
+- K-245: jeśli `unscale_grads` wykryje inf/nan, nie wołaj `process`, ale wyzeruj licznik akumulacji.
+- K-252 (D-062): `_compute_copy` rzutuje tylko przy `STATE.enabled`, do `STATE.compute_dtype`. Import amp wewnątrz funkcji, jak
+  w `dispatch_amp` (core/tensor/ops.py). Sonda: przy tej zmianie pada tylko pięć testów dostosowanych w F2.7.
+- K-257: skala z `amp.STATE.scaler`.
+- K-283: zapamiętaj tryb i przywróć go w `finally`.
+- K-284: `return_activations` przekazuj tylko przy ustawionym `deep_supervision`.
+- K-285: waż stratę liczbą próbek. W `train` średnia epoki zostaje średnią z partii, opisz to w docstringu.
+- Callbacków nie naprawiaj (K-286, F4).
+Uzupełnij docstringi `Trainer`, `train` i `evaluate` po angielsku: argumenty, łączna liczba epok, akumulacja, AMP, krótki przykład.
+W opisie commita wyjaśnij, dlaczego clipping musi iść po odskalowaniu (2/16 zamiast 2) i dlaczego skala zmienia się także po odrzuconym kroku.
+Na końcu `pytest`, `pytest -m gpu` i `pytest -m slow tests/train`. Trainer ma osiągnąć L3 w tabeli modułów.
+```
+
+##### F2.7N-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · xhigh
+
+```text
+Przegląd krzyżowy zadań F2.7 (testy) i F2.7N (naprawa Trainer) na gałęzi rework. Zmiany napisał inny agent.
+Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
+Przeczytaj docs/STATUS.md (D-058, D-062, D-064, K-245, K-252, K-257, K-282–K-286) i prompty F2.7 i F2.7N w docs/PLAN.md (§6).
+Zakres: commity z `git log --oneline --grep="^F2.7:"` i `git log --oneline --grep="^F2.7N:"`.
+
+Sprawdź:
+1. Testy. Czy wagi po treningu porównano z niezależną pętlą w PyTorchu? Czy zmiany istniejących testów ograniczają się do pięciu
+   wymienionych w prompcie, bez zmiany oczekiwanych wartości? Na kopii poza repo wprowadź po kolei zmiany z kontroli czułości. Testy
+   muszą padać, zwłaszcza po usunięciu `update_scale()` na ścieżce odrzucenia.
+2. Naprawy. Napisz własną pętlę z GradScaler i porównaj losowe konfiguracje: akumulacja 1–4, różna liczba partii, clipping, inf w losowej
+   partii, dwa kolejne `train()`. Sprawdź dropout po walidacji, wyjątek w trakcie epoki i ponowne uruchomienie po nim.
+   Czy `to_compute()` poza `autocast` nie zmienia wyników w LRFinder, GAN i LogisticRegression?
+3. Zakres. Czy callbacki, regularyzator i deep supervision pozostały bez zmian, a K-286 jest otwarty? Czy zmiana kontraktu
+   `to_compute()` jest w STATUS.md (D-062)?
+4. Opisy commitów. Czy matematyka skalowania i akumulacji jest poprawna?
+
+Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem i proponowaną poprawką.
+Jeśli nie ma uwag — napisz to wprost.
+```
+
+#### F2.8 — przykład MLP na MNIST (M1)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F2.8 (typ S). Przeczytaj docs/STATUS.md (D-001, D-064, stan modułów) i opis F2.8 w docs/PLAN.md §4.
+Nie zmieniaj kodu w lunarlearn/ ani istniejących testów. Zacznij dopiero, gdy F2.6N i F2.7N są zamknięte.
+
+1. Napisz examples/01_mlp_mnist.py na publicznym API, jak dla nowego użytkownika biblioteki: `load_mnist`, `DataLoader`,
+   `Sequential(Flatten(), Dense(256, activation="relu"), Dense(10))`, `CrossEntropy`, `Adam(1e-3)`, `Trainer`. Partia 128, stały seed, do 10 epok.
+   Argumenty: `--device cpu|gpu`, `--epochs`, `--batch-size`, `--amp`. `use_gpu()` przed utworzeniem modelu. Docstring na początku pliku:
+   cel, sposób uruchomienia, oczekiwany wynik. Komentarze i wypisywany tekst po angielsku (AGENTS.md §6.2).
+2. Uruchom na CPU, na GPU i na GPU z `--amp`. Accuracy na zbiorze testowym ma wynieść co najmniej 97% w każdym wariancie.
+   Zapisz w STATUS.md: accuracy, stratę, liczbę epok, średni czas epoki bez pierwszej i sprzęt. GPU może być wolniejsze, bo sieć jest mała.
+   Napisz to wprost.
+3. Dodaj test z markerami `slow` i `network`: skrypt z `--epochs 1` na CPU kończy się i osiąga co najmniej 90%. Pomiar ≥ 97% zostaje
+   w STATUS.md.
+4. Jeśli skrypt wymaga obejścia błędu biblioteki albo nie osiąga 97%, nie stosuj obejścia. Zapisz K, zatrzymaj się i zgłoś.
+5. Przy ≥ 97% na CPU i GPU oznacz w STATUS.md M1 jako osiągnięty i ustaw następne zadanie na F2.9.
+Na końcu `pytest`, `ruff check lunarlearn tests examples/01_mlp_mnist.py`, commit, raport wg AGENTS.md §7.
+```
+
+Po F2.8 można uruchomić W2 (prompt w „Dane dla strony”). F2.9 na nie nie czeka.
+
+#### F2.9 — punkt kontrolny F2 (R)
+
+**Agent · effort:** Claude Code · xhigh
+
+```text
+Punkt kontrolny po fazie F2 (zadanie F2.9). Szablon: docs/PLAN.md §5.5 — obowiązuje w całości.
+Typ R: nie edytuj kodu biblioteki ani testów.
+
+Dodatkowo:
+- potwierdź M1 (§3): uruchom examples/01_mlp_mnist.py na CPU i GPU i porównaj z wynikiem zapisanym w F2.8. Jeśli accuracy < 97% albo
+  przykład wymaga obejścia, zaproponuj zadania domykające F2 zamiast ogłaszać M1;
+- zaproponuj właścicielowi merge `rework` → `main` po M1 (§3). Sam go nie wykonuj;
+- rozpisz F3 na podstawie szkicu z §4 (gr. 0–11): tabela w §4 i sekcja „Faza F3” w §6 z promptami T, N i `<ID>-C` dla każdego zadania,
+  w kolejności wykonania, na końcu punkt kontrolny F3. Grupy 6, 7 i 10 podziel, jeśli jedno zadanie objęłoby więcej niż jedną rodzinę;
+- przed pisaniem promptów wykonaj sondę każdej grupy F3: utwórz każdą klasę, zrób forward i backward i porównaj z PyTorchem. Wyniki szkicu
+  (K-291–K-299) pochodzą z F1.11 i po F2 mogą wyglądać inaczej. Transformer w F1.11 nie był uruchamiany;
+- wpisz do promptów wszystkie otwarte K, które STATUS.md §6 kieruje do F3, w tym pozostałe części K-060, K-113, K-265, K-269,
+  K-270, K-271 i K-288;
+- sprawdź wdrożenie D-060 (autograd tylko dla liczb rzeczywistych) w prompcie grupy 0;
+- rozstrzygnij, czy po M1 potrzebny jest pomiar wydajności GPU przed F3 (czas epoki z F2.8, K-278);
+- oceń regułę ruff z AGENTS.md §6 (Z-005): ile zgłoszeń B904, B905 i F401 ubyło w F2;
+- oceń kontrolę czułości z §5.1: ile przeglądów C znalazło zepsute wersje, których testy nie wykryły.
+Commit: "plan: checkpoint F2".
+```
+
 ### Dalej
 
-Prompty dla fazy F2 dopisze punkt kontrolny F1.11 (wpis wyżej). Jeśli doszedłeś tutaj, a sekcji „Faza F2”
-nie ma — F1.11 nie został wykonany albo nie dokończył zadania.
+Prompty dla fazy F3 dopisze punkt kontrolny F2.9 (wpis wyżej). Jeśli doszedłeś tutaj, a sekcji „Faza F3”
+nie ma — F2.9 nie został wykonany albo nie dokończył zadania.
 
 ### Dane dla strony (tor równoległy, poza kolejką)
 
@@ -2303,3 +3058,4 @@ Commit: "W{n}: ...".
 | 2026-12-13 | K-232 (`Transformer` i `DecoderBlock`) dopisane do F3 gr. 10, K-233 (`ResNet`) do F7 (Z-047). K-234 dopisane do promptu F1.11 jako K bez zadania. | Decyzja właściciela przed F1.10. Oba modele nie dają się utworzyć, więc naprawa musi wyprzedzić testy ich treningu. Żaden z tych błędów nie blokuje F1.10. |
 | 2026-12-13 | Nowe zadania F1.10a (T) i F1.10aN (N) z przeglądem F1.10aN-C przed F1.11 (Z-049), na K-246–K-251. K-252 i K-253 dopisane do promptu F1.11. | Polecenie właściciela po F1.10-C. Skalowanie daje błędny gradient przy dwóch modelach, clippingu przez podmianę tablicy i `autocast(enabled=False)`, a przy skali 65536 gubi kroki. Zmianę zachowania API właściciel przyjął w odpowiedzi na Q-12 (D-058). |
 | 2026-12-13 | Nowe zadanie F1.10b (T+N) przed F1.11: testy ochronne stanu AMP i docstringi K-259 (Z-051). K-245, K-257 i K-258 do F2.7 i promptu F1.11 (Z-048). K-254 do F3 gr. 7, K-255 i K-256 do F7 (Z-050), aktualizacja skali w `LogisticRegression` do F5. Do szkicu F3 dopisane też K-061, K-097, K-098, K-161 i K-169, które STATUS.md kierował do F3 bez wpisu w planie. K-113 (pochodna ReLU w zerze) przeniesione z F3 do F2.2 i F2.3, bo tam testowane są te klasy. Pozostała decyzja z K-030 dopisana do F6. | Polecenie właściciela po F1.10aN-C. Pięć zepsutych wersji `amp/` przechodziło wszystkie testy, a zadanie N naprawia tylko K wpisane do planu (AGENTS.md §5 pkt 9). |
+| 2026-12-13 | Punkt kontrolny F1 (F1.11): M0 osiągnięty. F2 rozpisana na osobne T i N z promptami i przeglądami, z nowym F2.6a (komponenty treningu wydzielone z F2.7). Szkic F3 z wynikami sondy i nową grupą 0 (K-099, K-106, K-109, K-220, K-221, K-253). K-252 do F2.7, K-258 z F2.7 do F2.6a, K-023, K-234, K-272 i K-286 do F4, K-059 do F6. Szablon T: kontrola czułości i wyjątek od reguły 30% dla znanych K. Szablon R: sonda następnej fazy przed pisaniem promptów. Z-005: bez osobnego zadania na ruff, reguła w AGENTS.md §6. Z-015 odrzucona. | Sonda uruchomiła każdy moduł F2 i większość F3. Znalazła 40 nowych błędów (K-260–K-299), z czego 29 w ścieżce do M1. Przeglądy C w F1 cztery razy znalazły testy, które przechodziły na zepsutym kodzie. |

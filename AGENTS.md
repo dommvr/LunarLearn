@@ -25,8 +25,8 @@ To nie jest zamiennik PyTorcha. Nie dodawaj funkcji „na zapas”.
 - **`docs/arch/00-inventory.md`** — mapa architektury (API, graf importów, cykle). Wygenerowana statycznie
   na commicie `681c9c4`; dobra jako mapa, ale **nie wykrywa błędów runtime** i może być nieaktualna.
 
-Na starcie przeróbki (tag `pre-rework`) **biblioteka się nie importuje** i nie ma żadnych testów.
-Cały istniejący kod traktuj jako *niezweryfikowany*: wygląda sensownie, ale nikt go nie uruchomił.
+Rdzeń (`core/`, operacje, autograd, `amp/`) jest zweryfikowany na CPU i GPU (M0, faza F1). Poziom pozostałych modułów podaje
+STATUS.md §3. Kod na poziomie L0 traktuj jako *niezweryfikowany*: wygląda sensownie, ale nikt nie sprawdził wyników.
 Nie zakładaj, że coś działa, dopóki test tego nie pokaże.
 
 ## 3. Gałęzie i commity
@@ -58,11 +58,11 @@ pip install -e ".[dev]"                                   # instalacja w trybie 
 pytest                                                     # szybkie testy (domyślnie bez slow/gpu/network)
 pytest -m gpu                                              # testy GPU (wymagają CuPy + karty NVIDIA)
 pytest -m slow                                             # testy zbieżności / treningu
-pytest tests/core/test_ops.py -k matmul -x                 # wąsko, podczas pracy
+pytest tests/core/test_ops_c.py -k matmul -x               # wąsko, podczas pracy
 ruff check lunarlearn tests                                # lint
 ```
 
-Szkielet testów powstaje w F0.2. W środowisku z bibliotekami CUDA 12 pakiet CuPy można doinstalować
+W środowisku z bibliotekami CUDA 12 pakiet CuPy można doinstalować
 poleceniem `pip install -e ".[gpu]"`. Polecenie użyte na stanowisku oraz wynik weryfikacji GPU są w
 `docs/STATUS.md`.
 
@@ -100,6 +100,8 @@ uruchom go z `--basetemp=<katalog tymczasowy sesji>`; nie zmieniaj z tego powodu
    w tabeli i prompcie tego zadania w `docs/PLAN.md`. Inne otwarte K (także te, których dotyczy przyjęta
    propozycja `Z-xxx` w STATUS.md §8, dopóki jej numery K nie trafiły do PLAN.md) agent N tylko odnotowuje.
    K bez markera `xfail` (np. docstring) zweryfikuj sposobem opisanym we wpisie K albo w prompcie.
+10. **Kontrola czułości (zadania T).** Test, który przechodzi na zepsutym kodzie, niczego nie chroni. Na kopii pakietu poza repo
+    zepsuj kilka kluczowych linii i sprawdź, że testy padają. W raporcie podaj listę zmian i testów, które je wykryły.
 
 ## 6. Zasady pisania kodu
 
@@ -116,12 +118,15 @@ uruchom go z `--basetemp=<katalog tymczasowy sesji>`; nie zmieniaj z tego powodu
   Przykłady i wyjątki opisuje `docs/STATUS.md` §5.
 - **Importy.** Absolutne (`from lunarlearn.nn.layers.dense import Dense`) lub względne z kropką.
   Wewnątrz pakietu importuj z modułu definiującego, nie z `__init__.py` własnego pakietu (to źródło cykli).
-- **Zależności runtime:** tylko `numpy`, `pyyaml`; opcjonalnie `cupy`, `regex`, `matplotlib`, `graphviz`.
+- **Zależności runtime:** tylko `numpy`, `pyyaml`; opcjonalnie `cupy`, `regex`, `matplotlib`, `graphviz`,
+  a dla zbiorów danych `pillow`, `scipy`, `nltk` (extra `data`, D-059).
   Nie dodawaj innych bez zgody właściciela. Zależności opcjonalne importuj leniwie (wewnątrz funkcji
   albo `try/except ImportError` z czytelnym błędem przy użyciu) — biblioteka musi się importować bez nich.
 - **Ruff.** Nie zwiększaj liczby problemów `ruff check` w plikach, które zmieniasz; nowe pliki mają być
   czyste. Istniejących problemów poza zakresem nie poprawiaj masowo (np. `--fix`) — część (F841, F821)
   może wskazywać błędy, które mają ujawnić testy; podejrzane miejsca zapisz jako K.
+  W plikach zmienianych w zadaniu N usuń przy okazji B904 (`raise … from exc`), B905 (świadomy wybór `strict=`)
+  i F401 poza `__init__.py` (Z-005). Innych reguł to nie dotyczy.
 - **Publiczne API** (nazwy klas/funkcji/argumentów eksportowanych w `__init__.py`): zachowuj. Jeśli zmiana
   jest konieczna — zapisz ją w STATUS.md w „Dzienniku decyzji” i zgłoś w raporcie.
 - Ignoruj plik `lunarlearn/tekst.txt` (śmieci właściciela) — nie czytaj, nie edytuj, nie usuwaj.
