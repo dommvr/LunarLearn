@@ -989,7 +989,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Augmentacje | `data/augmentation/` | Zostaje | L2 | L0 | Konwersja listy do tablicy obrazu używa typu backendu (L1 dla pomocnika). K-059. |
 | Generatory syntetyczne | `data/synthetic/` | Zostaje | L2 | L0 | K-030 (`train_test_split_interactions.py`), K-225, K-227–K-229 |
 | Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | L0 | `Normalizer` zgodny ze scikit-learn dla `l1`, `l2` i `max`. Akumulacja wierszy z powtórzonymi indeksami sprawdzona na CPU i GPU. K-224. |
-| Tokenizery | `tokenizer/` | Zostaje | L2 | L2 | Scalenia BPE i prawdopodobieństwa Unigram potwierdzone obliczeniami ręcznymi. Sprawdzono segmentację, zapis i odczyt oraz oba silniki regex. Otwarte K-036, K-046, K-053. |
+| Tokenizery | `tokenizer/` | Zostaje | L2 | L2 | Scalenia BPE i prawdopodobieństwa Unigram potwierdzone obliczeniami ręcznymi. Sprawdzono segmentację, zapis i odczyt oraz oba silniki regex. Otwarte K-046, K-053. |
 | Logi, serializacja, pasek postępu | `utils/` | Zostaje | L2 | L0 | Zapis i odczyt przez JSON danych historii oraz konfiguracji i wartości zagnieżdżonych (L1 dla serializacji). |
 | Kwantyzacja | `quantization/` | **Zamrożony** | — | L0 | D-009, K-021, K-198 |
 
@@ -1270,7 +1270,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-033 | otwarte | `nn/layers/activation.py:16,21` | Docstring wskazuje `lunarlearn.activations.ACTIVATIONS`. Rejestr jest eksportowany z `lunarlearn.nn.activations`. Zadanie: F2.3 (N). |
 | K-034 | naprawione (`f43c179`) | `nn/layers/conv_nd.py:172,193`, `nn/layers/conv_transpose_nd.py:152,175` | Rozpakowanie `*` bezpośrednio w indeksie wymagało Pythona 3.11. Oba moduły używają teraz jawnej krotki indeksów zgodnej z Pythonem 3.10. |
 | K-035 | otwarte | `nn/transformer/swin_transformer.py:12-13,23-24`, `train/models/vision/swin.py:12-13,24-25` | Domyślne `depths` i `num_heads` to listy zachowywane w atrybutach bez kopiowania. Zmiana listy w jednej instancji może zmienić konfigurację innych instancji utworzonych z wartościami domyślnymi. |
-| K-036 | otwarte | `tokenizer/utils.py:52` | Docstring zawiera nieucieczone `\p{L}` i `\p{N}`. Kompilacja źródła przy imporcie na Pythonie 3.12 zgłasza `SyntaxWarning: invalid escape sequence '\p'`. |
+| K-036 | naprawione (F1.9, pkt 6) | `tokenizer/utils.py:52` | Surowy docstring zachowuje zapis `\p{L}` i `\p{N}`. Import po usunięciu `__pycache__` przechodzi z `-W error::SyntaxWarning`. |
 | K-037 | naprawione (`1a0ff40`) | `tokenizer/bpe.py`, `_merge_once` | Sprawdzano granicę dla `i+1`, a odczytywano `ids[i+2]`. Poprawiono indeks drugiego symbolu i użyto wspólnego scalania w obu trybach. |
 | K-038 | naprawione (`1a0ff40`) | `tokenizer/bpe.py`, `_train_heap` | Dwa liczniki uwzględniały każde scalenie, przez co pętla kończyła się za wcześnie. Rozmiar słownika śledzi teraz `next_id`. |
 | K-039 | naprawione (`1a0ff40`) | `tokenizer/bpe.py`, `encode` | Warunek pętli wykluczał sekwencje zawierające pary. Kodowanie stosuje scalenia w kolejności treningu do wyczerpania pasujących par. |

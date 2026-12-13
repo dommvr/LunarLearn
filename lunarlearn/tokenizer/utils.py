@@ -45,7 +45,7 @@ def build_regex(
     unicode: bool = True,                   # True => \p{L}, \p{N} (needs `regex` module)
     case_insensitive_contractions: bool = False,  # mimic (?i:'s|...)
 ) -> Optional[PatternPack]:
-    """
+    r"""
     Build a pretokenizer regex pattern for use with findall().
 
     Notes:
