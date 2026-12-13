@@ -5,8 +5,6 @@ from .tensor import Tensor, _checkpoint_scope
 from .parameter import Parameter
 from . import ops
 
-SAFE_FACTOR = backend.SAFE_FACTOR
-
 
 def ensure_tensor(obj, dtype=None, like=None, device=None):
     """

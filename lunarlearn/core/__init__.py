@@ -18,7 +18,6 @@ from .backend.backend import set_dtype
 from .backend.backend import set_compute_float
 from .backend.backend import set_mixed_precision
 from .backend.backend import set_scaling_factor
-from .backend.backend import set_safety_factor
 from .backend.backend import is_grad_enabled
 from .backend.context import gpu_scope, mixed_precision, precision_scope, precision_and_device
 
@@ -42,7 +41,6 @@ __all__ = [
     "set_compute_float",
     "set_mixed_precision",
     "set_scaling_factor",
-    "set_safety_factor",
     "is_grad_enabled",
     "gpu_scope",
     "mixed_precision",

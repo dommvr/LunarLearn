@@ -90,7 +90,6 @@ def parse_cli_args() -> dict:
     parser.add_argument("--dtype", type=str, choices=["float32", "float64"], help="Floating point precision")
     parser.add_argument("--seed", type=int, help="Random seed")
     parser.add_argument("--mixed_precision", type=str, choices=["true", "false"], help="Enable mixed precision")
-    parser.add_argument("--safe_factor", type=float, help="Memory safety factor")
     parser.add_argument("--scaling_factor", type=int, help="Loss scaling factor")
     parser.add_argument("--autograd", type=str, choices=["true", "false"], help="Enable autograd")
 

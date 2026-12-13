@@ -45,7 +45,6 @@ C_DTYPE = _np.float16          # compute/FP16 for mixed precision (cast-at-edges
 GLOBAL_DTYPE = _np.float32     # default dtype for new tensors
 
 # Safety / memory hints
-SAFE_FACTOR = CONFIG.get("safe_factor", 0.8)              # fraction of free GPU memory to consider "available" for big ops
 
 # Mixed precision & scaling
 MIXED_PRECISION = CONFIG.get("mixed_precision", False)
@@ -369,12 +368,6 @@ def set_scaling_factor(scale: float = 1024):
     SCALING_FACTOR = float(scale)
 
 
-def set_safety_factor(factor: float = 0.8):
-    """Set fraction of free GPU memory treated as 'safe' for large ops."""
-    global SAFE_FACTOR
-    SAFE_FACTOR = float(factor)
-
-
 def apply_config(config: dict) -> None:
     """Apply runtime settings, restoring the previous state on failure.
 
@@ -385,17 +378,17 @@ def apply_config(config: dict) -> None:
 
     Raises:
         ValueError: If a setting has an invalid value.
-        TypeError: If a factor cannot be converted to a number.
+        TypeError: If the scaling factor cannot be converted to a number.
         ImportError: If GPU was requested without CuPy.
         RuntimeError: If CUDA cannot access the requested GPU.
     """
     global xp, USING, DTYPE, C_DTYPE, GLOBAL_DTYPE, MIXED_PRECISION
-    global AUTOGRAD_ENABLED, SAFE_FACTOR, SCALING_FACTOR, SEED, _CUPY_SEED_PENDING
+    global AUTOGRAD_ENABLED, SCALING_FACTOR, SEED, _CUPY_SEED_PENDING
 
     _validate_config(config, "apply_config")
     previous = (
         xp, USING, DTYPE, C_DTYPE, GLOBAL_DTYPE, MIXED_PRECISION,
-        AUTOGRAD_ENABLED, SAFE_FACTOR, SCALING_FACTOR, SEED, _CUPY_SEED_PENDING,
+        AUTOGRAD_ENABLED, SCALING_FACTOR, SEED, _CUPY_SEED_PENDING,
     )
     numpy_state = _np.random.get_state() if "seed" in config else None
     try:
@@ -405,8 +398,6 @@ def apply_config(config: dict) -> None:
             set_mixed_precision(config["mixed_precision"])
         if "autograd" in config:
             AUTOGRAD_ENABLED = config["autograd"]
-        if "safe_factor" in config:
-            set_safety_factor(config["safe_factor"])
         if "scaling_factor" in config:
             set_scaling_factor(config["scaling_factor"])
         if "device" in config:
@@ -423,7 +414,7 @@ def apply_config(config: dict) -> None:
     except BaseException:
         (
             xp, USING, DTYPE, C_DTYPE, GLOBAL_DTYPE, MIXED_PRECISION,
-            AUTOGRAD_ENABLED, SAFE_FACTOR, SCALING_FACTOR, SEED, _CUPY_SEED_PENDING,
+            AUTOGRAD_ENABLED, SCALING_FACTOR, SEED, _CUPY_SEED_PENDING,
         ) = previous
         if numpy_state is not None:
             _np.random.set_state(numpy_state)
