@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — F2.1 zakończone. Następne zadanie to F2.1N.
+Ostatnia aktualizacja: 2026-12-13 — F2.1N zakończone. Następne zadanie to F2.2.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-13 — F2.1 zakończone. Następne zadanie to F2.
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.1N — naprawa `Module`, kontenerów i `BaseLayer` (PLAN.md §6, „Faza F2”). Obejmuje K-260–K-264, K-300 i K-301. Marker K-095 zostaje do F2.5N. Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne, prompty w `docs/archive/F0-F1.md`. |
-| Testy | F2.1: `pytest` — 3797 passed, 35 xfailed, 0 failed, 0 skipped. `pytest tests/nn -m gpu` — 1 passed. |
+| Następne zadanie | F2.2 — testy aktywacji i inicjalizacji (PLAN.md §6, „Faza F2”). Przegląd F2.1N-C jest zalecany przed F2.2. Marker K-095 zostaje do F2.5N. |
+| Testy | F2.1N (`7a20f74`): `pytest` — 3831 passed, 1 xfailed (K-095), 0 failed, 0 skipped. `pytest -m gpu` — 3814 passed, 0 xfailed, 0 failed, 0 skipped. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -88,6 +88,18 @@ spowodowało porażkę wskazanego testu uruchomionego z `--runxfail`.
 | `state_dict()` zwraca żywą tablicę wagi | `test_state_snapshot_survives_weight_step_and_gradient_update` |
 | `state_dict()` zwraca żywą tablicę gradientu | `test_state_snapshot_survives_weight_step_and_gradient_update` |
 
+### Weryfikacja F2.1N
+
+- Zamknięto K-260–K-264, K-300 i K-301 w `7a20f74`. Z testów zdjęto wyłącznie odpowiadające im
+  markery `xfail` (34 przypadki). `BaseLayer` dziedziczy wspólne przejście po drzewie i inspekcję z `Module`.
+  Współdzielony parametr zachowuje pierwszą ścieżkę z przejścia przez kwalifikujące się warstwy.
+- Próba dwóch użyć wagi potwierdziła sumę gradientów i pojedynczy krok SGD z 2,0 do 1,6. Sprawdzono też
+  ścieżki przez krotkę, podmianę elementów w obu kontenerach i wczytanie statystyk do leniwego `BatchNorm`.
+- `pytest` trwał 111 s, a `pytest -m gpu` 142 s. Oba przebiegi korzystały z `--basetemp` wewnątrz
+  `.pytest_cache`. Testy `Stateful.to`, przełączania backendu i AMP przeszły na CPU i GPU.
+- `ruff check lunarlearn tests` zgłasza 76 problemów (przed naprawą 95), w tym 3 B904 (przed naprawą 19).
+  Wszystkie zmienione pliki przechodzą Ruff.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -125,7 +137,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L4 | Gradienty, hooki, kopie, maski i promocja typów sprawdzone na CPU. Transfery z gradientem i `checkpoint` zgodne z PyTorchem, także na CuPy. Sprawdzono wczytywanie danych i gradientów między urządzeniami oraz narzędzia konwolucji i interpolacji grupy C. F1.7dN potwierdza zwalnianie wyników pośrednich w `checkpoint` (K-195). Sprawdzono rzeczywisty brak pamięci w puli CuPy i ponowienia po `MemoryError` (K-194). Otwarte K-015 oraz K-099, K-106, K-109, K-220, K-221, K-253 (F3 gr. 0) i K-252 (F2.7). |
 | Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. Grupa C obejmuje ścieżki awaryjnego przetwarzania kolumn z F1.7c, a grupa A granice `clip` z F1.7e. Grupa B przechodzi przypadki brzegowe `logsumexp`, powtórzonych zapisów `scatter` i gradientów `concatenate(axis=None)`. Testy A–D działają po przełączeniu w jednym procesie. 469 przypadków float32 sprawdza urządzenie wyników i gradientów przy przeciwnym ustawieniu backendu. K-109 pozostaje poza tym pokryciem. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L4 | D-058 wdrożona. Redukcje i straty zachowują typ mastera. Potwierdzono gradienty na CPU i GPU, na CPU również wspólną skalę dwóch modeli względem `torch.amp.GradScaler`. F1.10b pokrywa akumulację, przerwanie iteracji, zwalnianie modeli oraz stan skalera. Integracja z `Trainer` czeka na K-245 i K-252 (F2.7). |
-| Module, kontenery, Stateful | `nn/*.py`, `core/stateful.py` | Rdzeń | L4 | L1 | `Stateful.to` zachowuje cykle i współdzielenie. F2.1 potwierdziło m.in. kolejność forwardu i gradienty `Sequential` względem PyTorcha oraz wczytywanie stanu do zainicjalizowanych warstw CPU ↔ GPU. Pełne drzewo, inspekcja i niezależny stan czekają na K-260–K-264, K-300 i K-301. `zero_grad` czeka na K-095. |
+| Module, kontenery, Stateful | `nn/*.py`, `nn/layers/base_layer.py`, `core/stateful.py` | Rdzeń | L4 | L2 | Zgodność forwardu i gradientów `Sequential` z PyTorchem. F2.1N potwierdziło przejście po drzewie, unikatowe parametry, inspekcję, niezależne kopie stanu i wczytanie leniwych wag przed pierwszym forwardem. Sprawdzono wczytanie stanu CPU ↔ GPU i zachowanie cykli oraz współdzielenia przez `Stateful.to`. `zero_grad` czeka na K-095. Zapis drzewa z cyklem opisuje K-302. |
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L0 | K-096, K-113, K-201, K-202, K-265–K-267 (F2.2) |
 | Warstwy | `nn/layers/` | Rdzeń | L4 | L0 | `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Predykcja i gradient w tym wariancie zgodne z PyTorchem i między CPU a GPU (L4 dla tego wariantu). K-013, K-060, K-061, K-098, K-161, K-162, K-169, K-199, K-268, K-269, K-291–K-296, K-299. `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L0 | YOLOLoss zależy od `train/models/detection/utils.py`. Wartości i gradienty CrossEntropy, MSE i strat binarnych zgodne z PyTorchem w sondzie F1.11. K-230, K-231, K-287. |
@@ -220,7 +232,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-058 | 2026-12-13 | **Osobna aktualizacja skali i redukcje w float32** (odpowiedź na Q-12, K-246–K-250). Obie zmiany są zgodne z PyTorchem. (1) `unscale_grads` i `step_if_ready` nie zmieniają skali. Zmienia ją `amp.update_scale()` (na skalerze `update()`), wywoływane raz po krokach wszystkich modeli. Własna pętla treningowa z AMP musi je dodać. Powtórzone odskalowanie lub krok tego samego modelu przed aktualizacją zgłasza `RuntimeError`, jeśli stratę przeskalowano. (2) Operacje z `REDUCE_FP32` i `nll_loss` zwracają typ mastera (domyślnie float32) także dla wejść float16, mimo większego zużycia pamięci. Wyniki całkowite bez zmian. Wdrożono w F1.10aN (`267fb8a`), potwierdzono na CPU i GPU. |
 | D-059 | 2026-12-13 | **Extra `data` dla zbiorów danych** (odpowiedź na Q-5, K-059). `pyproject.toml` dostanie extra `data` = Pillow, SciPy, NLTK. Importy zostają leniwe, a brak pakietu daje błąd z poleceniem instalacji. Rdzeń, w tym `erf`, nie używa SciPy (Z-015). Wdrożenie: F6. |
 | D-060 | 2026-12-13 | **Autograd tylko dla liczb rzeczywistych** (odpowiedź na Q-8, K-109). Obliczenia w przód na liczbach zespolonych pozostają dozwolone. `requires_grad=True` dla tensora zespolonego i `backward` przez wynik zespolony zgłaszają czytelny błąd zamiast zwracać gradient bez sprzężenia. Biblioteka nie używa nigdzie autogradu zespolonego. Wdrożenie: F3 gr. 0. |
-| D-061 | 2026-12-13 | **Moduły i wagi jak w PyTorchu** (K-260–K-266). `parameters()` i `train`/`eval` obejmują całe drzewo, także listy i Parameter wprost w Module, a wspólna waga pojawia się raz. Nazwy to ścieżki dla `get_submodule`, np. `0.W` w `Sequential`. `state_dict()` zwraca niezależną kopię, a stan wczytany do leniwej warstwy działa od pierwszego forwardu. Wagi mają układ `(out, in, *kernel)` i z niego wynika fan_in, a `gain` działa dla każdej inicjalizacji. Wdrożenie: F2.1N, F2.2N, konwolucje i komórki RNN w F3 gr. 1 i 4. |
+| D-061 | 2026-12-13 | **Moduły i wagi jak w PyTorchu** (K-260–K-266). `parameters()` i `train`/`eval` obejmują całe drzewo, także listy i Parameter wprost w Module, a wspólna waga pojawia się raz. Nazwy to ścieżki dla `get_submodule`, np. `0.W` w `Sequential`. `state_dict()` zwraca niezależną kopię, a stan wczytany do leniwej warstwy działa od pierwszego forwardu. Wagi mają układ `(out, in, *kernel)` i z niego wynika fan_in, a `gain` działa dla każdej inicjalizacji. Wdrożenie drzewa modułów i stanu: F2.1N (`7a20f74`). Inicjalizacje: F2.2N, konwolucje i komórki RNN w F3 gr. 1 i 4. |
 | D-062 | 2026-12-13 | **`Parameter.to_compute()` rzutuje tylko wewnątrz aktywnego `autocast()`** (K-252), jak w PyTorchu. Samo `mixed_precision: true` bez `autocast` nie zmienia typu wag. Dotąd decydowała tylko flaga, więc wagi były w float16 mimo wyłączonego skalowania straty. Pięć testów, które zakładały stare zachowanie, dostosowuje F2.7. |
 | D-063 | 2026-12-13 | **Zanik wag** (K-270, K-271, K-288). Optymalizator z argumentem `weight_decay` stosuje go bez ustawiania `enable_weight_decay`. Zanik liczy się od wag sprzed kroku: θ ← θ(1 − lr·wd) − lr·u, jak w publikacji o AdamW i w PyTorchu. Licznik kroków do korekcji obciążenia jest osobny dla każdego parametru. Wdrożenie: F2.5N, pozostałe optymalizatory w F3 gr. 6. |
 | D-064 | 2026-12-13 | **Kontrakt pętli treningowej** (K-280, K-282–K-285, K-289). `GradientProcessor.accumulate()` liczy wykonane `backward`, a `process()` wywołuje się raz na krok, po odskalowaniu. Gradient jest średnią z faktycznej liczby partii, więc niepełna grupa na końcu epoki też daje poprawny krok. NaN/inf jest wykrywany przed clippingiem, a odrzucony krok zeruje gradienty. `evaluate` waży wyniki liczbą próbek i przywraca tryb modelu. `train(epochs=n)` oznacza łączną liczbę epok. Model nie musi przyjmować `return_activations`. Wdrożenie: F2.6aN i F2.7N. |
@@ -265,8 +277,8 @@ Ustalane w zadaniach F0–F1; agent dopisuje tu wzorce, które obowiązują w ca
   potrzebuje wyższej dopiero przy wywołaniu, umieść import w funkcji lub metodzie i skomentuj cykl,
   któremu to zapobiega. Ten sam wzorzec służy do rozplątywania cykli między sąsiednimi modułami.
   - `core.tensor.ops.dispatch_amp` importuje dyspozytor z `amp.amp`.
-  - `Module.named_parameters`, `named_modules`, `get_submodule` i `set_submodule` importują
-    `BaseLayer` z `nn.layers.base_layer`. `BaseLayer` importuje `Module` z `nn.module` na poziomie modułu.
+  - `BaseLayer` dziedziczy po `Module`, który nie importuje warstw. Kontenery importują klasy bazowe
+    z modułów, w których są zdefiniowane.
   - `CheckpointBlock.__init__` importuje `Sequential` z `nn.container`, a
     `MultiHeadAttention.forward` importuje `LoRAParameter` z `train.finetuning.lora`.
   - `split_dataset_by_indices` i `random_split` w `data.dataloader.utils` importują
@@ -419,11 +431,11 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-256 | otwarte | `nn/gans/gan.py:80,94,102` | `GAN.step` zwraca `d_loss` i `g_loss` po `scale_loss`, czyli pomnożone przez S, np. 1328 przy S = 1024. Zapamiętać wartości przed skalowaniem. Błąd sprzed F1.10. Zadanie: F7. |
 | K-257 | otwarte | `train/trainer.py:156` | `Trainer` nigdzie nie ustawia `self.scaler`, więc zapis historii na końcu pierwszej epoki zgłasza `AttributeError`. Użyć `amp.STATE.scaler`. Błąd sprzed F1.10. Zadanie: F2.7. |
 | K-258 | otwarte | `train/trainer.py:37–39`, `train/gradient_processor/gradient_processor.py:114` | `Trainer` przekazuje domyślne `grad_noise_std=None`, a `_add_gradient_noise` porównuje je z 0. Pierwszy `process` zgłasza `TypeError`. `None` zastępuje też domyślne `grad_noise_decay` i `grad_ema_decay`, bo `options.get` zwraca istniejący klucz (`gradient_processor.py:24–25`). Błąd sprzed F1.10. Zadanie: F2.6aN (w F1.11 przeniesione z F2.7 razem z `GradientProcessor`). |
-| K-260 | otwarte | `nn/module.py:227–239`, `nn/layers/base_layer.py:161–179` | `train()` i `eval()` nie przechodzą przez listy ani dzieci warstw. Po `Sequential(...).eval()` warstwy zostają w trybie uczenia, więc Dropout działa podczas ewaluacji. To samo dotyczy `ModuleList`. Zadanie: F2.1N. |
-| K-261 | otwarte | `nn/module.py:78–103`, `nn/container.py:53–66,114–118`, `nn/layers/base_layer.py:197–216` | Zbieranie parametrów jest niepełne. `Module` pomija Parameter wprost w atrybucie i warstwy w listach, `BaseLayer` pomija dzieci typu `Module`, `Sequential.named_parameters()` zwraca pustą listę, a `Sequential.parameters(with_layer=True)` zgłasza `TypeError`, choć używają go amp/ i `GradientProcessor`. Wspólna waga dwóch warstw jest zwracana dwa razy. Nazwy z `ModuleList` mają postać `mlblock0..W`. Oba kontenery zwracają też parametry warstw z `trainable=False`. Zadanie: F2.1N. |
-| K-262 | otwarte | `nn/module.py:54–58,262–350`, `nn/layers/base_layer.py:130–137` | `repr` modelu zgłasza `AttributeError`, bo `Module` nie ma `extra_repr` ani `count_parameters`. `summary()` czyta nieistniejące `_modules`. `BaseLayer.count_parameters` liczy tylko W i b. Zadanie: F2.1N. |
-| K-263 | otwarte | `nn/layers/base_layer.py:79–97` | `load_state_dict` na warstwie bez wag zapisuje stan w `_pending_state`, ale nikt nie woła `apply_pending_state_if_any`. Pierwszy forward po cichu używa losowych wag. Zadanie: F2.1N. |
-| K-264 | otwarte | `nn/module.py:17–34`, `core/tensor/parameter.py:50–72` | `state_dict()` zwraca żywe tablice, więc zapisany stan zmienia się razem z wagami. Listy warstw zapisuje jako te same obiekty i po `load_state_dict` dwa modele współdzielą warstwy. Zadanie: F2.1N. |
+| K-260 | naprawione (`7a20f74`) | `nn/module.py:227–239`, `nn/layers/base_layer.py:161–179` | `train()` i `eval()` nie przechodzą przez listy ani dzieci warstw. Po `Sequential(...).eval()` warstwy zostają w trybie uczenia, więc Dropout działa podczas ewaluacji. To samo dotyczy `ModuleList`. Zadanie: F2.1N. |
+| K-261 | naprawione (`7a20f74`) | `nn/module.py:78–103`, `nn/container.py:53–66,114–118`, `nn/layers/base_layer.py:197–216` | Zbieranie parametrów jest niepełne. `Module` pomija Parameter wprost w atrybucie i warstwy w listach, `BaseLayer` pomija dzieci typu `Module`, `Sequential.named_parameters()` zwraca pustą listę, a `Sequential.parameters(with_layer=True)` zgłasza `TypeError`, choć używają go amp/ i `GradientProcessor`. Wspólna waga dwóch warstw jest zwracana dwa razy. Nazwy z `ModuleList` mają postać `mlblock0..W`. Oba kontenery zwracają też parametry warstw z `trainable=False`. Zadanie: F2.1N. |
+| K-262 | naprawione (`7a20f74`) | `nn/module.py:54–58,262–350`, `nn/layers/base_layer.py:130–137` | `repr` modelu zgłasza `AttributeError`, bo `Module` nie ma `extra_repr` ani `count_parameters`. `summary()` czyta nieistniejące `_modules`. `BaseLayer.count_parameters` liczy tylko W i b. Zadanie: F2.1N. |
+| K-263 | naprawione (`7a20f74`) | `nn/layers/base_layer.py:79–97` | `load_state_dict` na warstwie bez wag zapisuje stan w `_pending_state`, ale nikt nie woła `apply_pending_state_if_any`. Pierwszy forward po cichu używa losowych wag. Zadanie: F2.1N. |
+| K-264 | naprawione (`7a20f74`) | `nn/module.py:17–34`, `core/tensor/parameter.py:50–72` | `state_dict()` zwraca żywe tablice, więc zapisany stan zmienia się razem z wagami. Listy warstw zapisuje jako te same obiekty i po `load_state_dict` dwa modele współdzielą warstwy. Zadanie: F2.1N. |
 | K-265 | otwarte | `nn/initializations/initializations.py:4–20` | fan_in jest liczone z pierwszej osi, a `Dense` ma W w układzie (nodes, n_in), a konwolucje (G, out, in, *k). Dla `Dense(400)` i 100 wejść odchylenie He to 0,071 zamiast 0,141. Startowa strata sieci 784 → 256 → 10 wynosi 20,3 zamiast ok. 3,2. Układ według D-061. Zadanie: F2.2N, konwolucje w F3 gr. 1, komórki RNN `(n_in, hs)` w F3 gr. 4. |
 | K-266 | otwarte | `nn/initializations/initializations.py:79–86,165` | Aliasy `he_uniform`, `xavier_normal` i `lecun_uniform` zgłaszają `TypeError` (`uniform` podane drugi raz), a `xavier_uniform` losuje z rozkładu normalnego. `auto` nie zna `relu6` ani None. `gain` działa tylko dla `orthogonal`. Zadanie: F2.2N. |
 | K-267 | otwarte | `nn/activations/activations.py` (`sigmoid`, `swish`, `mish`, `softplus`, `elu`, `selu`) | Wzory składane z `exp` dają na krańcach 0 · inf. Gradient to NaN dla x poniżej ok. −89 w float32 i −710 w float64, a `softplus` daje inf już w wyniku. Gotowe `ops.sigmoid`, `ops.elu` i `ops.log_sigmoid` są stabilne. Zadanie: F2.2N. |
@@ -459,10 +471,11 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-297 | otwarte | `nn/optim/optimizers/radamw.py` (koniec pliku) | `step` urywa się po policzeniu `v_hat`, więc `RAdamW` nigdy nie zmienia wag. Tak samo było w `pre-rework`. Zadanie: F3 gr. 6. |
 | K-298 | otwarte | `nn/regularizers/l2.py:21`, `maxnorm.py:25` | `param ** 2` na `Parameter` zgłasza `TypeError`, bo `Parameter` nie ma operatorów. Potwierdzone dla `L2` i `ElasticNet`, dla `MaxNorm` z lektury. Zadanie: F3 gr. 8. |
 | K-299 | otwarte | `nn/layers/conv_nd.py:191` | `Z.transpose(perm)` przekazuje krotkę do metody, która oczekuje osobnych osi (`TypeError`). Widoczne po obejściu K-060 i K-203. Dalej czeka K-162. Zadanie: F3 gr. 1. |
-| K-300 | otwarte | `nn/module.py:108–163`, `nn/container.py:23–24`, `nn/layers/base_layer.py:221–273` | Metody wyliczają i odczytują ścieżki różnymi sposobami. `Module.named_modules()` pomija bieżący moduł, `ModuleList.modules()` oddaje surową listę dzieci, a wyliczanie nie usuwa powtórzeń tego samego obiektu. Ścieżki kontenerów ujawniają nazwy `_layers` i `_modules`. `get_submodule("encoder.0")` próbuje odczytać atrybut `0` i zgłasza `AttributeError`. Zadanie F2.1N obejmuje nowe markery z F2.1. |
-| K-301 | otwarte | `nn/layers/base_layer.py:6`, `nn/module.py:256` | `BaseLayer` dziedziczy po `Stateful` i nie ma metody `summary()`. Samodzielna warstwa zgłasza `AttributeError` także bez podawania kształtu wejścia. Zadanie F2.1N obejmuje nowe markery z F2.1. |
+| K-300 | naprawione (`7a20f74`) | `nn/module.py:108–163`, `nn/container.py:23–24`, `nn/layers/base_layer.py:221–273` | Metody wyliczają i odczytują ścieżki różnymi sposobami. `Module.named_modules()` pomija bieżący moduł, `ModuleList.modules()` oddaje surową listę dzieci, a wyliczanie nie usuwa powtórzeń tego samego obiektu. Ścieżki kontenerów ujawniają nazwy `_layers` i `_modules`. `get_submodule("encoder.0")` próbuje odczytać atrybut `0` i zgłasza `AttributeError`. Zadanie F2.1N obejmuje nowe markery z F2.1. |
+| K-301 | naprawione (`7a20f74`) | `nn/layers/base_layer.py:6`, `nn/module.py:256` | `BaseLayer` dziedziczy po `Stateful` i nie ma metody `summary()`. Samodzielna warstwa zgłasza `AttributeError` także bez podawania kształtu wejścia. Zadanie F2.1N obejmuje nowe markery z F2.1. |
+| K-302 | otwarte | `nn/module.py:9–14,103–107` | `state_dict()` dla pary modułów, w której dziecko ma atrybut wskazujący na rodzica, kończy się `RecursionError`. Potwierdzone przed i po F2.1N. Przejście do zapisu nie pamięta odwiedzonych modułów. Zadanie: ustalić zachowanie w F4 (Z-052). |
 
-Dodatkowo ruff zgłasza 20× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
+Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
 ---
 
@@ -482,7 +495,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy z F0–F1: `docs/archive/F0-F1.md`.
-Ostatni numer: Z-051.
+Ostatni numer: Z-052.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -493,3 +506,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 
 | ID | Data | Zgłosił (zadanie, agent) | Propozycja i uzasadnienie | Status |
 |---|---|---|---|---|
+| Z-052 | 2026-12-13 | F2.1N, Codex | W F4 ustalić zachowanie `state_dict()` dla cykli (K-302) i pokryć testem referencję dziecka do rodzica. `Stateful.to()` już obsługuje taki graf. | otwarta |
