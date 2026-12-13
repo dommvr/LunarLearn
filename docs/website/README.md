@@ -111,7 +111,7 @@ do pliku w repo, który to robi.
 
 | P | Slug | Prefiks | Główna wizualizacja i interakcja | Źródło | Stan | Na co czekają dane |
 |---|---|---|---|---|---|---|
-| 2 | `cpu-gpu` | CG | Gdzie leżą dane przed `use_gpu()` i po nim, kiedy są kopiowane | S, L | not verified (K-004) | F1.8, F2.8 |
+| 2 | `cpu-gpu` | CG | Gdzie leżą dane przed `use_gpu()` i po nim, kiedy są kopiowane | S, L | verified (`e8eaf85`) | F2.8 |
 | 2 | `cuda-kernels` | CU | Osobne kernele CuPy → `cupy.fuse` → własny kernel. Rozmiar danych a czas. | S, L | planned (D-026) | F8 |
 | 2 | `benchmarks` | BE | Dokładność i czas wobec PyTorcha na CPU i GPU. Wybór modelu i urządzenia. | L | planned | F4, F9 |
 | 3 | `mixed-precision` | MX | Zakres float16, przepełnienie i skalowanie straty. Suwak skali. | B, L | not verified | F1.10, F4 |

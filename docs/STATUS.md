@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — F1.8 scalone z `rework` (`e8eaf85`) po przeglądzie F1.8-C. Z-040–Z-043 przyjęte.
+Ostatnia aktualizacja: 2026-12-13 — F1.8 scalone z `rework` (`e8eaf85`) po przeglądzie F1.8-C. Wszystkie propozycje Z są rozstrzygnięte.
 
 ---
 
@@ -1494,8 +1494,8 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-030 | 2026-12-12 | F1.7a-C, Claude Code | Zaplanować osobne T→N dla K-195. Test: `weakref` wyników pośrednich sprawdzany w trakcie forwardu `checkpoint`. Naprawa zmienia sposób szukania wejść zewnętrznych, więc trzeba powtórzyć próby domknięć, zagnieżdżeń i parametrów inicjalizowanych leniwie. Zrobić najpóźniej przed treningiem dużych modeli. Nie blokuje F1.7b ani F1.8. | wdrożona w F1.7d i F1.7dN |
 | Z-031 | 2026-12-12 | strona T0, Claude Code | Zmienić F9 w PLAN.md: strona powstaje równolegle według `docs/website/README.md` (D-048), a F9 obejmuje podłączenie ostatnich danych i publikację. Dodać zadania S eksportujące sloty po F2.8, F3 gr. 11, F4, F5, F7 i F8 oraz miejsce na skrypty (propozycja: `examples/website/`). `operations.registry` i `checkpointing.memory` można przygotować już teraz. | przyjęta → tor W (W1–W9) i F9 w PLAN.md §4, prompt w §6; skrypty w `examples/website/` |
 | Z-032 | 2026-12-12 | strona T0, Claude Code | Dopisać nowe K do zadań: K-204 do F2.5, K-203 do F3 gr. 1, K-205 do F3 gr. 10. W F2.5 sprawdzić też `SGDMomentum`: kod liczy `v = beta*v + (1-beta)*grad`, a `torch.optim.SGD` domyślnie `v = beta*v + grad`, więc bezpośrednie porównanie z wyrocznią nie przejdzie. | przyjęta → K-204 w F2.5 i prompcie F1.11, K-203 w F3 gr. 1, K-205 w F3 gr. 10; wyrocznia dla `SGDMomentum`: `torch.optim.SGD` z `lr * (1 - beta)` |
-| Z-033 | 2026-12-12 | F1.8-E, Codex | Po zamknięciu K-004 zaktualizować w osobnej sesji opis przełączania CPU/GPU na stronie edukacyjnej. Wpisy w `docs/website/README.md:114` i `docs/website/pages/autograd.md:945` zakładają, że K-004 pozostaje otwarte. | otwarta |
-| Z-034 | 2026-12-12 | F1.8-E, Codex | W F2.2 uwzględnić K-201 i K-202. Sprawdzić inicjalizację jąder konwolucji na GPU oraz kształt i ortogonalność wierszy lub kolumn dla obu orientacji macierzy prostokątnej. | otwarta |
+| Z-033 | 2026-12-12 | F1.8-E, Codex | Po zamknięciu K-004 zaktualizować w osobnej sesji opis przełączania CPU/GPU na stronie edukacyjnej. Wpisy w `docs/website/README.md:114` i `docs/website/pages/autograd.md:945` zakładają, że K-004 pozostaje otwarte. | wdrożona → `docs/website/README.md` i `docs/website/pages/autograd.md`; przykłady podstrony sprawdzone na `e8eaf85` |
+| Z-034 | 2026-12-12 | F1.8-E, Codex | W F2.2 uwzględnić K-201 i K-202. Sprawdzić inicjalizację jąder konwolucji na GPU oraz kształt i ortogonalność wierszy lub kolumn dla obu orientacji macierzy prostokątnej. | przyjęta → F2.2 i prompt F1.11 (PLAN.md) |
 | Z-035 | 2026-12-12 | F1.8-C, Claude Code | Przed sesją 2 uzupełnić krok 7 planu F1.8 (K-207): operacje losowe na danych z GPU stosują czekający seed CuPy przed losowaniem, także przy backendzie CPU. Test `gpu`: dwa razy `set_seed(42)` i `dropout` na tensorze GPU przy backendzie CPU dają tę samą maskę. Rozszerza D-028. | wdrożona w sesji 2 → D-051, D10 i krok 7 planu F1.8 |
 | Z-036 | 2026-12-12 | F1.8-C, Claude Code | Dołączyć K-208–K-211 do F1.8 jako jeden mały commit, najlepiej na początku sesji 2. Dotyczą plików z sesji 1. Plan musi wymienić nowy test z K-208. | wdrożona w sesji 2 → krok 5a planu F1.8 (razem z K-212) |
 | Z-037 | 2026-12-13 | F1.8-C, Claude Code | Dołączyć K-213–K-217 do F1.8 jako jeden mały commit na początku sesji 3. Dotyczą plików z sesji 2. | wdrożona w sesji 3 → krok 8a planu F1.8 |

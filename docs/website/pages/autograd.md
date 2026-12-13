@@ -5,8 +5,8 @@
 | Slug · prefiks | `autograd` · `AG` |
 | Stan specyfikacji | treść gotowa |
 | Plakietka biblioteki | Verified / Zweryfikowane |
-| Moduły i poziom | `core/tensor/tensor.py`, `core/tensor/utils.py` — L2 (zgodność z PyTorchem na CPU) · `core/tensor/ops.py` — L4 (CPU i GPU) |
-| Commit bazowy | `7dc109a`. Na nim uruchomiono przykłady i policzono wartości kontrolne. Stare błędy odtworzono na `1d7c1b9`. |
+| Moduły i poziom | `core/tensor/tensor.py`, `core/tensor/utils.py` — L4 (CPU i GPU) · `core/tensor/ops.py` — L4 (CPU i GPU) |
+| Commit bazowy | `7dc109a`. Na nim uruchomiono przykłady i policzono wartości kontrolne. Stare błędy odtworzono na `1d7c1b9`. Po F1.8 przykłady sprawdzono ponownie na `e8eaf85`. |
 | Przed · po | `tensor` · `neural-network`, `optimizers`, `checkpointing` |
 
 ## 1. Cel
@@ -942,7 +942,7 @@ falls from 3 to 0.0037 in 30 steps. Without it, the weight keeps oscillating.”
 | K-109 (otwarte), Q-8 | S10, liczby zespolone |
 | K-106 (otwarte) | S10, losowość w `checkpoint` |
 | K-099 (otwarte) | `Tensor.visualize()` może rzucić `UnicodeEncodeError` w konsoli Windows. Przykłady używają `debug_topo`. |
-| K-004 (otwarte) | `use_gpu()` po imporcie nie działa do F1.8. Podstrona nie pokazuje przełączania na GPU. |
+| K-004 (naprawione w F1.8) | `use_gpu()` działa po imporcie. Podstrona nie pokazuje przełączania na GPU, bo to temat `cpu-gpu`. |
 | K-113 (otwarte częściowo) | Pochodna 0 w zerze dotyczy `ops.relu`. Warstwa `ReLU` daje dziś 0,5, więc tekst i `AG-2` mówią tylko o `ops.relu`. |
 
 Według STATUS.md (weryfikacja F1.3N) próba na 1500 losowych grafach w float64 na CPU dała te same gradienty co PyTorch.
@@ -958,7 +958,7 @@ Podstrona nie używa slotów. Jest kompletna bez danych z LunarLearn.
 - [BRAK: zmiana zdania o liczbach zespolonych w S10 | odpowiedź na Q-8 i naprawa K-109 | F1.11 (przydzielenie zadania)]
 - [BRAK: test strony porównujący `AG-1`–`AG-4` z wartościami kontrolnymi | sesja B1 | brak zadania]
 
-Po F1.8 sprawdź ponownie przykłady i ścieżkę importu `no_grad`.
+Po F1.8 (`e8eaf85`) `C1`, `C2` i `C4`–`C8` dają te same wyniki, reguła z `C3` się nie zmieniła, a `no_grad` importuje się z tej samej ścieżki.
 
 ## 10. Lista odbioru
 

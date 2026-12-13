@@ -252,7 +252,7 @@ Cel: **M1**. Minimalna ścieżka end-to-end, zanim zaczniemy szerokość.
 | ID | Typ | Zakres | Wyrocznia | Kryterium | Agent · effort (T / N) |
 |---|---|---|---|---|---|
 | F2.1 | T (+N) | `nn/module.py`, `nn/container.py`, `nn/layers/base_layer.py`: `parameters()`, `named_parameters`, `train/eval`, leniwa inicjalizacja, `state_dict` round-trip, `Sequential` | właściwości | L2 | Codex · high / high |
-| F2.2 | T (+N) | `nn/activations/`, `nn/initializations/` | torch (aktywacje fwd+bwd), statystyki rozkładów vs wzory (He/Xavier/LeCun/Orthogonal) | L2 | Codex · high / high |
+| F2.2 | T (+N) | `nn/activations/`, `nn/initializations/`; w N także K-201 i K-202 | torch (aktywacje fwd+bwd), statystyki rozkładów vs wzory (He/Xavier/LeCun/Orthogonal); jądra konwolucji także z markerem `gpu`; `Orthogonal` dla macierzy wysokiej i szerokiej: kształt oraz ortonormalność kolumn lub wierszy | L2 | Codex · high / high |
 | F2.3 | T (+N) | `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU`, `Identity`; w N także K-033 (docstring) | `torch.nn.Linear` z przekopiowanymi wagami, fwd+bwd | L2 | Codex · high / high |
 | F2.4 | T (+N) | straty: CrossEntropy (+ z logitów), MSE, BCE (+ z logitów) | `torch.nn.functional` | L2 | Codex · high / high |
 | F2.5 | T (+N) | `SGD` (momentum, nesterov, weight decay), `Adam`, `AdamW`, `BaseOptimizer` (`zero_grad`, clipping, `lr_scale` bez zmiany `learning_rate` — K-204) | `torch.optim` — te same wagi i gradienty, 5 kroków; `SGDMomentum` — patrz uwaga pod tabelą | L2 | Codex · high / high |
@@ -2067,7 +2067,9 @@ Dodatkowo:
   i indeksem na GPU);
 - w promptach F2.5 (T) i F2.5N wpisz wprost K-204 i uwagę o wzorze `SGDMomentum` spod tabeli F2 w §4;
 - w prompcie F2.6 (T) wpisz testy `DataLoader` z markerem `gpu` dla `normalize=True` i `to_tensor=False`, a w F2.6N
-  naprawę K-223. Trening na GPU w F2.8 ma iść po niej.
+  naprawę K-223. Trening na GPU w F2.8 ma iść po niej;
+- w prompcie F2.2 (T) wpisz testy inicjalizacji z tabeli F2 (Z-034), a w promptach N wszystkie otwarte K, które STATUS.md §6
+  kieruje do danego zadania. Na 2026-12-13: F2.2 — K-096, K-201, K-202; F2.3 — K-033, K-060, K-199; F2.5 — K-095, K-204.
 Commit: "plan: checkpoint F1".
 ```
 
@@ -2133,3 +2135,4 @@ Commit: "W{n}: ...".
 | 2026-12-12 | Nowy tor W (W1–W9): eksport danych dla strony, z tabelą w §4 i wspólnym promptem w §6. F9 nie zawiera już budowy strony, tylko W9, ostatnie dane i publikację (D-048, Z-031). K-204 dopisane do F2.5 i promptu F1.11, K-203 do F3 gr. 1, K-205 do F3 gr. 10, a pod tabelą F2 wyrocznia dla `SGDMomentum` (Z-032). | Decyzja właściciela. Strona powstaje równolegle i czeka tylko na dane, a plan nie miał zadań, które je eksportują. |
 | 2026-12-13 | K-220 i K-221 dopisane do promptu F1.11 jako K bez zadania, K-222 (`AdaFactor`) do F3 gr. 6 (Z-039). | Decyzja właściciela po przeglądzie F1.8-C sesji 3. K-220 i K-221 to rzadkie przypadki, a K-222 dotyczy optymalizatora spoza F2. Żaden nie blokuje F1.8. |
 | 2026-12-13 | F1.9: usuwanie wyłączeń strażnika i `train.scripts` z `test_imports` razem z plikami, `tests/tokenizer/__init__.py` (Z-040, Z-041) i nowy pkt 8, czyli pośrednie odczyty backendu w strażniku (Z-043). K-223 do F2.6 i promptu F1.11, K-226 do F3 gr. 7, K-224 do F5, K-225 i K-227–K-229 do F6 (Z-042). | Decyzja właściciela po końcowym przeglądzie F1.8-C. Bez Z-040 i Z-041 testy przestałyby przechodzić w trakcie F1.9. F1.9 i tak zmienia strażnika. |
+| 2026-12-13 | K-201 i K-202 z testami inicjalizacji na GPU i dla obu orientacji macierzy dopisane do F2.2 (Z-034). Prompt F1.11 wymienia otwarte K przypisane w STATUS.md do F2.2, F2.3 i F2.5. | Decyzja właściciela: przyjąć pozostałe otwarte propozycje przed F1.9. Zadanie N naprawia tylko K wpisane do planu (AGENTS.md §5 pkt 9), a K-060, K-095, K-096 i K-199 były tylko w STATUS.md. |
