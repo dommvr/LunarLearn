@@ -279,6 +279,7 @@ Proponowane grupy (każda T + N), w kolejności:
 3. Embedding, positional encoding, patch embedding/merging, `Reshape`, `Concat`, `LambdaLayer`, `DropPath`, `CheckpointBlock`.
 4. Rekurencyjne: RNN/LSTM/GRU (komórki i wrappery) vs torch — **uwaga na kolejność bramek przy kopiowaniu wag**; ConvLSTM.
 5. Pozostałe straty: Focal, Huber, KL, Dice, Triplet (YOLOLoss → F7).
+   K-231: `Focal` nie daje się utworzyć, a jej docstring nie zgadza się z `ops.focal` (logity i etykiety z [0, 1]).
 6. Wszystkie 23 optymalizatory — tabelarycznie; torch gdzie istnieje odpowiednik, inaczej wzór z publikacji.
    K-222: `AdaFactor` z domyślnym `relative_step=True` nie wykonuje pierwszego kroku.
 7. 22 schedulery (sekwencja LR vs `torch.optim.lr_scheduler` lub wzór) + LR finder.
@@ -2138,3 +2139,4 @@ Commit: "W{n}: ...".
 | 2026-12-13 | F1.9: usuwanie wyłączeń strażnika i `train.scripts` z `test_imports` razem z plikami, `tests/tokenizer/__init__.py` (Z-040, Z-041) i nowy pkt 8, czyli pośrednie odczyty backendu w strażniku (Z-043). K-223 do F2.6 i promptu F1.11, K-226 do F3 gr. 7, K-224 do F5, K-225 i K-227–K-229 do F6 (Z-042). | Decyzja właściciela po końcowym przeglądzie F1.8-C. Bez Z-040 i Z-041 testy przestałyby przechodzić w trakcie F1.9. F1.9 i tak zmienia strażnika. |
 | 2026-12-13 | K-201 i K-202 z testami inicjalizacji na GPU i dla obu orientacji macierzy dopisane do F2.2 (Z-034). Prompt F1.11 wymienia otwarte K przypisane w STATUS.md do F2.2, F2.3 i F2.5. | Decyzja właściciela: przyjąć pozostałe otwarte propozycje przed F1.9. Zadanie N naprawia tylko K wpisane do planu (AGENTS.md §5 pkt 9), a K-060, K-095, K-096 i K-199 były tylko w STATUS.md. |
 | 2026-12-13 | F1.9, pkt 1: mapa starego silnika przyjęta, bez następców dla `check_for_fusion`, `fuse` i `safe_batch_size` (D-056, Z-044). K-230 do F2.4 i promptu F1.11 (Z-045). | Decyzja właściciela w odpowiedzi na Q-11. Warunek z pkt 1 zatrzymywał zadanie na funkcjach, które nowa architektura zastępuje innym podejściem. |
+| 2026-12-13 | K-231 (`Focal`) dopisane do F3 gr. 5 (Z-046). | Decyzja właściciela. Błąd dotyczy straty spoza F2 i nie blokuje F1.9. |
