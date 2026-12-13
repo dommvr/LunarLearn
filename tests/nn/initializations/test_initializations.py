@@ -23,12 +23,6 @@ _DENSE_SHAPE = (400, 100)
 _CONV_SHAPE = (48, 16, 5, 7)
 _FAMILIES = {"he": He, "xavier": Xavier, "lecun": LeCun}
 _ALIASES = [f"{family}_{kind}" for family in _FAMILIES for kind in ("normal", "uniform")]
-_GPU_SHAPE = pytest.mark.xfail(strict=True, reason="K-201", raises=AttributeError)
-_WIDE_QR = pytest.mark.xfail(strict=True, reason="K-202", raises=ValueError)
-_FAN_LAYOUT = pytest.mark.xfail(strict=True, reason="K-265", raises=AssertionError)
-_ALIAS_OPTIONS = pytest.mark.xfail(strict=True, reason="K-266")
-_ALIAS_UNIFORM_ARGUMENT = pytest.mark.xfail(strict=True, reason="K-266", raises=TypeError)
-_ALIASES_WITHOUT_UNIFORM_PARAMETER = {"he_uniform", "xavier_normal", "lecun_uniform"}
 _AUTO_FAMILY = {
     "None": "xavier",
     None: "xavier",
@@ -54,15 +48,15 @@ _AUTO_CASES = [
 _DISTRIBUTION_CASES = [
     pytest.param("cpu", _DENSE_SHAPE, "xavier", id="xavier-dense-cpu"),
     *[
-        pytest.param("cpu", _DENSE_SHAPE, family, marks=_FAN_LAYOUT, id=f"{family}-dense-cpu")
+        pytest.param("cpu", _DENSE_SHAPE, family, id=f"{family}-dense-cpu")
         for family in ("he", "lecun")
     ],
     *[
-        pytest.param("cpu", _CONV_SHAPE, family, marks=_FAN_LAYOUT, id=f"{family}-conv-cpu")
+        pytest.param("cpu", _CONV_SHAPE, family, id=f"{family}-conv-cpu")
         for family in _FAMILIES
     ],
     *[
-        pytest.param("gpu", _CONV_SHAPE, family, marks=(pytest.mark.gpu, _GPU_SHAPE),
+        pytest.param("gpu", _CONV_SHAPE, family, marks=pytest.mark.gpu,
                      id=f"{family}-conv-gpu")
         for family in _FAMILIES
     ],
@@ -108,7 +102,6 @@ def _assert_distribution(backend, weights, shape, family, uniform, gain=1.0):
 
 
 @pytest.mark.parametrize("shape", [_DENSE_SHAPE, (12, 3, 5), (8, 3, 5, 7), (9, 4, 2, 3, 5)])
-@_FAN_LAYOUT
 def test_fan_in_and_fan_out(lunar, shape):
     assert calculate_fan_in_and_fan_out(shape) == _torch_fans(shape)
 
@@ -122,10 +115,10 @@ def test_initializer_distribution(ops_backend, shape, family, uniform):
 
 @pytest.mark.parametrize("ops_backend,shape", [
     pytest.param("cpu", _ORTHOGONAL_SHAPES["tall"], id="tall-cpu"),
-    pytest.param("cpu", _ORTHOGONAL_SHAPES["wide"], marks=_WIDE_QR, id="wide-cpu"),
-    pytest.param("cpu", _ORTHOGONAL_SHAPES["kernel"], marks=_WIDE_QR, id="kernel-cpu"),
+    pytest.param("cpu", _ORTHOGONAL_SHAPES["wide"], id="wide-cpu"),
+    pytest.param("cpu", _ORTHOGONAL_SHAPES["kernel"], id="kernel-cpu"),
     *[
-        pytest.param("gpu", shape, marks=(pytest.mark.gpu, _GPU_SHAPE), id=f"{name}-gpu")
+        pytest.param("gpu", shape, marks=pytest.mark.gpu, id=f"{name}-gpu")
         for name, shape in _ORTHOGONAL_SHAPES.items()
     ],
 ], indirect=["ops_backend"])
@@ -154,10 +147,7 @@ def test_initialization_tables_cover_registries():
 
 
 @pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
-@pytest.mark.parametrize("alias", [
-    pytest.param(alias, marks=() if alias.startswith("xavier_") else _FAN_LAYOUT)
-    for alias in _ALIASES
-])
+@pytest.mark.parametrize("alias", _ALIASES)
 def test_get_initialization_alias(ops_backend, alias):
     family, kind = alias.split("_")
     weights = get_initialization(alias.upper())(_DENSE_SHAPE)
@@ -166,15 +156,15 @@ def test_get_initialization_alias(ops_backend, alias):
 
 @pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
 @pytest.mark.parametrize("alias,uniform", [
-    pytest.param("he_normal", False, marks=_FAN_LAYOUT),
-    pytest.param("he_normal", True, marks=_ALIAS_OPTIONS),
-    pytest.param("xavier_uniform", False, marks=_ALIAS_OPTIONS),
+    pytest.param("he_normal", False),
+    pytest.param("he_normal", True),
+    pytest.param("xavier_uniform", False),
     pytest.param("xavier_uniform", True),
-    pytest.param("lecun_normal", False, marks=_FAN_LAYOUT),
-    pytest.param("lecun_normal", True, marks=_ALIAS_OPTIONS),
+    pytest.param("lecun_normal", False),
+    pytest.param("lecun_normal", True),
     *[
-        pytest.param(alias, uniform, marks=_ALIAS_UNIFORM_ARGUMENT)
-        for alias in _ALIASES if alias in _ALIASES_WITHOUT_UNIFORM_PARAMETER
+        pytest.param(alias, uniform)
+        for alias in ("he_uniform", "xavier_normal", "lecun_uniform")
         for uniform in (False, True)
     ],
 ])
@@ -184,18 +174,13 @@ def test_initialize_weights_alias_selects_named_distribution(ops_backend, alias,
     _assert_distribution(ops_backend, weights, _DENSE_SHAPE, family, uniform=(kind == "uniform"))
 
 
-@pytest.mark.parametrize("activation,family", [
-    pytest.param(*case.values, id=case.id, marks=_ALIAS_OPTIONS)
-    if case.values[0] in {None, "None", "relu6"} else case
-    for case in _AUTO_CASES
-])
+@pytest.mark.parametrize("activation,family", _AUTO_CASES)
 def test_get_initialization_auto(activation, family):
     assert get_initialization("auto", activation) is _FAMILIES[family]
 
 
 @pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
 @pytest.mark.parametrize("activation,family", _AUTO_CASES)
-@pytest.mark.xfail(strict=True, reason="K-060", raises=ValueError)
 def test_initialize_weights_auto(ops_backend, activation, family):
     gain = 1.5
     weights, _ = initialize_weights(_DENSE_SHAPE, (400,), "AuTo", activation, gain=gain)
@@ -203,16 +188,7 @@ def test_initialize_weights_auto(ops_backend, activation, family):
 
 
 @pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
-@pytest.mark.parametrize("method", [
-    pytest.param("orthogonal"),
-    *[
-        pytest.param(
-            method,
-            marks=_ALIAS_UNIFORM_ARGUMENT if method in _ALIASES_WITHOUT_UNIFORM_PARAMETER else _ALIAS_OPTIONS,
-        )
-        for method in (*_FAMILIES, *_ALIASES)
-    ],
-])
+@pytest.mark.parametrize("method", ["orthogonal", *_FAMILIES, *_ALIASES])
 def test_initialize_weights_gain(ops_backend, method):
     shape = (12, 5)
     gain = 1.75
@@ -227,7 +203,7 @@ def test_initialize_weights_gain(ops_backend, method):
 @pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
 @pytest.mark.parametrize("method", [
     *_FAMILIES,
-    pytest.param("orthogonal", marks=pytest.mark.xfail(strict=True, reason="K-312", raises=TypeError)),
+    pytest.param("orthogonal"),
 ])
 def test_initializer_name_is_case_insensitive(ops_backend, method):
     shape = (12, 5)
@@ -239,7 +215,6 @@ def test_initializer_name_is_case_insensitive(ops_backend, method):
 
 
 @pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
-@pytest.mark.xfail(strict=True, reason="K-311", raises=TypeError)
 def test_initialize_weights_custom_callable(ops_backend):
     def initializer(shape):
         return ops_backend.xp.arange(1, 7, dtype=ops_backend.DTYPE).reshape(shape)

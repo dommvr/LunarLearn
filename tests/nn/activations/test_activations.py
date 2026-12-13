@@ -30,11 +30,8 @@ _REFERENCES = {
     "elu": F.elu,
     "selu": F.selu,
 }
-_LINEAR_GRAD = pytest.mark.xfail(strict=True, reason="K-096", raises=(AssertionError, RuntimeError))
-_RELU_BOUNDARY = pytest.mark.xfail(strict=True, reason="K-113", raises=AssertionError)
-_UNSTABLE_EXTREMES = pytest.mark.xfail(strict=True, reason="K-267", raises=AssertionError)
 _CASES = [
-    pytest.param(name, {}, reference, id=name, marks=_LINEAR_GRAD if name in {"None", "linear"} else ())
+    pytest.param(name, {}, reference, id=name)
     for name, reference in _REFERENCES.items()
 ]
 _CASES += [
@@ -48,11 +45,6 @@ _CASES += [
     pytest.param(
         "log_softmax", {"axis": 0}, partial(F.log_softmax, dim=0), id="log_softmax-axis0",
     ),
-]
-_EXTREME_CASES = [
-    pytest.param(*case.values, id=case.id, marks=(*case.marks, _UNSTABLE_EXTREMES))
-    if case.values[0] in {"sigmoid", "swish", "mish", "softplus", "elu", "selu"} else case
-    for case in _CASES
 ]
 
 
@@ -93,7 +85,6 @@ def test_activation_finite_differences(lunar, name, kwargs):
 
 
 @pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
-@_RELU_BOUNDARY
 @pytest.mark.parametrize("name,values", [
     pytest.param("relu", [0.0], id="relu-zero"),
     pytest.param("relu6", [0.0], id="relu6-zero"),
@@ -114,7 +105,7 @@ def test_alpha_sets_gradient_at_zero(ops_backend, name, reference):
 
 @pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
 @pytest.mark.parametrize("dtype,extreme", [("float32", 100.0), ("float64", 1000.0)])
-@pytest.mark.parametrize("name,kwargs,reference", _EXTREME_CASES)
+@pytest.mark.parametrize("name,kwargs,reference", _CASES)
 def test_activation_extremes(ops_backend, dtype, extreme, name, kwargs, reference):
     ops_backend.set_dtype(dtype)
     # Separate mixed-sign groups and ties exercise both normalization and its VJP.
@@ -135,7 +126,7 @@ def test_normalization_along_singleton_axis(ops_backend, name):
     pytest.param("softmax", {"axis": 0}, partial(F.softmax, dim=0), _VALUES, id="softmax-axis0"),
     pytest.param(
         "sigmoid", {}, torch.sigmoid, [-1000.0, 1000.0],
-        id="sigmoid-extremes", marks=_UNSTABLE_EXTREMES,
+        id="sigmoid-extremes",
     ),
 ])
 def test_activation_on_gpu(ops_backend, name, kwargs, reference, values):
@@ -143,7 +134,6 @@ def test_activation_on_gpu(ops_backend, name, kwargs, reference, values):
 
 
 @pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
-@_LINEAR_GRAD
 @pytest.mark.parametrize("form", ["direct", "captured", "two_inputs"])
 def test_linear_propagates_through_checkpoint(ops_backend, form):
     from lunarlearn.core import Tensor
@@ -200,7 +190,6 @@ def test_get_activation_rejects_invalid_input(name, error):
         get_activation(name)
 
 
-@pytest.mark.xfail(strict=True, reason="K-310", raises=ImportError)
 def test_relu6_is_importable_from_activations():
     from lunarlearn.nn.activations import relu6
 

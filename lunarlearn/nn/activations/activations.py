@@ -15,16 +15,9 @@ def linear(x: Tensor, **kwargs) -> Tensor:
         x (Tensor): Input tensor.
 
     Returns:
-        Tensor: Same as input tensor.
-
-    Notes:
-        - Autograd tracks this operation automatically.
-        - Sets `Tensor.grad_fn = 'linear'` for computation graph traceability.
+        Tensor: The input tensor itself, preserving its autograd history.
     """
-    out = Tensor(x.data, requires_grad=x.requires_grad, dtype=x.dtype)
-    out.grad_fn = "linear"
-    out._prev = {x}
-    return out
+    return x
 
 def sigmoid(x: Tensor, **kwargs) -> Tensor:
     """
@@ -36,15 +29,13 @@ def sigmoid(x: Tensor, **kwargs) -> Tensor:
         x (Tensor): Input tensor.
 
     Returns:
-        Tensor: Tensor with values in (0, 1).
+        Tensor: Tensor with the input shape and values in [0, 1] at floating-point precision.
 
     Notes:
         - Fully compatible with autograd.
         - Sets `Tensor.grad_fn = 'sigmoid'`.
     """
-    out = 1 / (1 + ops.exp(-x))
-    out.grad_fn = "sigmoid"
-    return out
+    return ops.sigmoid(x)
 
 def relu(x: Tensor, **kwargs) -> Tensor:
     """
@@ -56,15 +47,13 @@ def relu(x: Tensor, **kwargs) -> Tensor:
         x (Tensor): Input tensor.
 
     Returns:
-        Tensor: Non-negative tensor with same shape as input.
+        Tensor: Non-negative tensor with the input shape. The derivative at zero is zero.
 
     Notes:
         - Fully compatible with autograd.
         - Sets `Tensor.grad_fn = 'relu'`.
     """
-    out = ops.maximum(0, x)
-    out.grad_fn = "relu"
-    return out
+    return ops.relu(x)
 
 def leaky_relu(x: Tensor, alpha=0.01, **kwargs) -> Tensor:
     """
@@ -90,7 +79,17 @@ def leaky_relu(x: Tensor, alpha=0.01, **kwargs) -> Tensor:
     return out
 
 def relu6(x: Tensor, **kwargs) -> Tensor:
-    out = ops.minimum(ops.maximum(0, x), 6)
+    """
+    Apply ReLU capped at six, min(max(x, 0), 6), elementwise.
+
+    Args:
+        x (Tensor): Input tensor.
+
+    Returns:
+        Tensor: Tensor with the input shape and values in [0, 6].
+            The input derivative is one inside (0, 6) and zero elsewhere.
+    """
+    out = ops.clip(x, 0, 6)
     out.grad_fn = "relu6"
     return out
 
@@ -133,16 +132,14 @@ def softmax(x: Tensor, axis=-1, **kwargs) -> Tensor:
         - Fully compatible with autograd.
         - Sets `Tensor.grad_fn = 'softmax'`.
     """
-    exp_shifted = ops.exp(x - ops.max(x, axis=axis, keepdims=True))
-    out = exp_shifted / ops.sum(exp_shifted, axis=axis, keepdims=True)
-    out.grad_fn = "softmax"
-    return out
+    return ops.softmax(x, axis=axis)
 
 def log_softmax(x: Tensor, axis=-1, **kwargs) -> Tensor:
     """
     Log-Softmax activation.
 
-    Computes log of softmax along the given axis for numerical stability.
+    Computes log-softmax directly as x - log(sum(exp(x))) along the given axis
+    using shifted logits for numerical stability.
 
     Args:
         x (Tensor): Input tensor.
@@ -155,12 +152,7 @@ def log_softmax(x: Tensor, axis=-1, **kwargs) -> Tensor:
         - Fully compatible with autograd.
         - Sets `Tensor.grad_fn = 'log_softmax'`.
     """
-    m = ops.max(x, axis=axis, keepdims=True)
-    shifted = x - m
-    logsumexp = ops.log(ops.sum(ops.exp(shifted), axis=axis, keepdims=True))
-    out = shifted - logsumexp
-    out.grad_fn = "log_softmax"
-    return out
+    return ops.log_softmax(x, axis=axis, epsilon=0)
 
 def swish(x: Tensor, **kwargs) -> Tensor:
     """
@@ -178,8 +170,7 @@ def swish(x: Tensor, **kwargs) -> Tensor:
         - Fully compatible with autograd.
         - Sets `Tensor.grad_fn = 'swish'`.
     """
-    sig = 1 / (1 + ops.exp(-x))
-    out = x * sig
+    out = x * ops.sigmoid(x)
     out.grad_fn = "swish"
     return out
 
@@ -199,8 +190,7 @@ def mish(x: Tensor, **kwargs) -> Tensor:
         - Fully compatible with autograd.
         - Sets `Tensor.grad_fn = 'mish'`.
     """
-    sp = ops.log(1 + ops.exp(x))
-    out = x * ops.tanh(sp)
+    out = x * ops.tanh(softplus(x))
     out.grad_fn = "mish"
     return out
 
@@ -234,7 +224,7 @@ def softplus(x: Tensor, **kwargs) -> Tensor:
     """
     Softplus activation.
 
-    Computes log(1 + exp(x)) elementwise.
+    Computes log(1 + exp(x)) elementwise via -log(sigmoid(-x)).
 
     Args:
         x (Tensor): Input tensor.
@@ -246,7 +236,7 @@ def softplus(x: Tensor, **kwargs) -> Tensor:
         - Fully compatible with autograd.
         - Sets `Tensor.grad_fn = 'softplus'`.
     """
-    out = ops.log(1 + ops.exp(x))
+    out = -ops.log_sigmoid(-x)
     out.grad_fn = "softplus"
     return out
 
@@ -261,15 +251,13 @@ def elu(x: Tensor, alpha=1.0, **kwargs) -> Tensor:
         alpha (float, optional): ELU parameter. Default is 1.0.
 
     Returns:
-        Tensor: Tensor of same shape as input.
+        Tensor: Tensor of same shape as input. The derivative at zero is alpha.
 
     Notes:
         - Fully compatible with autograd.
         - Sets `Tensor.grad_fn = 'elu'`.
     """
-    out = ops.where(x > 0, x, alpha * (ops.exp(x) - 1))
-    out.grad_fn = "elu"
-    return out
+    return ops.elu(x, alpha=alpha)
 
 def selu(x: Tensor, **kwargs) -> Tensor:
     """
@@ -289,7 +277,7 @@ def selu(x: Tensor, **kwargs) -> Tensor:
     """
     scale = 1.0507009873554805
     alpha = 1.6732632423543772
-    out = scale * ops.where(x > 0, x, alpha * (ops.exp(x) - 1))
+    out = scale * ops.elu(x, alpha=alpha)
     out.grad_fn = "selu"
     return out
 

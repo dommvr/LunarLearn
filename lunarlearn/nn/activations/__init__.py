@@ -5,6 +5,7 @@ from .activations import linear
 from .activations import sigmoid
 from .activations import relu
 from .activations import leaky_relu
+from .activations import relu6
 from .activations import tanh
 from .activations import softmax
 from .activations import log_softmax
@@ -22,6 +23,7 @@ __all__ = [
     "sigmoid",
     "relu",
     "leaky_relu",
+    "relu6",
     "tanh",
     "softmax",
     "log_softmax",
