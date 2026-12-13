@@ -299,7 +299,6 @@ def test_parameter_counts_include_disabled_layers_and_frozen_weights(lunar, insp
     assert summary["non_trainable_params"] == total - trainable
 
 
-@pytest.mark.xfail(strict=True, reason="K-303", raises=AssertionError)
 def test_lazy_sequential_weights_receive_gradients_after_summary(lunar):
     layer = _dense()
     model = Sequential(layer)
@@ -319,7 +318,6 @@ def test_lazy_sequential_weights_receive_gradients_after_summary(lunar):
     assert_close_torch(layer.W.grad, ref_weight.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-307", raises=AssertionError)
 def test_base_layer_repr_includes_named_children_and_nested_classes(lunar):
     model = BaseLayer()
     model.stage = BaseLayer()

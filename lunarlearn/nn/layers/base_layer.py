@@ -114,13 +114,16 @@ class BaseLayer(Module):
         return out
 
     def load_state_dict(self, state):
-        """Restore existing state and defer missing weights until initialization."""
+        """Restore existing state and defer missing weights until initialization.
+
+        Raises ValueError for incompatible lengths of module or parameter sequences.
+        """
         existing = dict(self._named_state_items())
         pending = {}
         initialized = self.is_initialized()
         for name, value in state.items():
             if name in existing:
-                setattr(self, name, _restore(existing[name], value))
+                setattr(self, name, _restore(existing[name], value, name))
             elif name in self._state_fields:
                 setattr(self, name, _snapshot(value))
             elif name != "_type" and not initialized:
@@ -138,7 +141,7 @@ class BaseLayer(Module):
             return
         for name, value in self._named_state_items():
             if name in pending:
-                setattr(self, name, _restore(value, pending[name]))
+                setattr(self, name, _restore(value, pending[name], name))
         del self._pending_state
 
     def __call__(self, x: Tensor, *args, **kwargs) -> Tensor:
@@ -146,24 +149,16 @@ class BaseLayer(Module):
     
     @recursive_repr()
     def __repr__(self):
+        children = self._repr_with_children()
+        if children is not None:
+            return children
         class_name = self.__class__.__name__
-        
-        # If this layer contains submodules (e.g. Sequential/Model), recurse
-        if hasattr(self, "layers") and isinstance(self.layers, (list, tuple)):
-            child_str = "\n".join(
-                ["  (" + str(i) + "): " + repr(layer).replace("\n", "\n    ")
-                for i, layer in enumerate(self.layers)]
-            )
-            return f"{class_name}(\n{child_str}\n)"
-        else:
-            # Layer-specific extra info
-            extra = self.extra_repr()
-            if extra:
-                return f"{class_name}({extra})"
-            else:
-                shape_str = f"in={self.input_shape}, out={self.output_shape}"
-                params = self.count_parameters()
-                return f"{class_name}({shape_str}, params={params})"
+        extra = self.extra_repr()
+        if extra:
+            return f"{class_name}({extra})"
+        shape_str = f"in={self.input_shape}, out={self.output_shape}"
+        params = self.count_parameters()
+        return f"{class_name}({shape_str}, params={params})"
             
     def extra_repr(self) -> str:
         """

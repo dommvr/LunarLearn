@@ -53,8 +53,10 @@ class ModuleList(BaseLayer):
 
 
 class SharedBlock(BaseLayer):
+    """Wrap an existing block, sharing its parameters and trainable setting."""
+
     def __init__(self, block):
-        super().__init__(trainable=block.trainable)
+        super().__init__(trainable=getattr(block, "trainable", True))
         self.block = block
 
     def __repr__(self):

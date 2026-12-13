@@ -24,7 +24,26 @@ def _snapshot(value):
     return value
 
 
-def _restore(current, state):
+def _is_module_state(value):
+    """Recognize a module or the type marker from its state snapshot."""
+    return isinstance(value, Module) or (
+        isinstance(value, dict) and isinstance(value.get("_type"), str)
+    )
+
+
+def _contains_model_members(value, *, serialized=False):
+    """Find modules or parameters inside a sequence or its saved state."""
+    if isinstance(value, (list, tuple)):
+        return any(_contains_model_members(item, serialized=serialized) for item in value)
+    if isinstance(value, (Module, Parameter)):
+        return True
+    return serialized and (
+        _is_module_state(value)
+        or (isinstance(value, dict) and {"master_data", "master_grad", "dtype"} <= value.keys())
+    )
+
+
+def _restore(current, state, path):
     """Load state into existing objects and copy values owned by the snapshot."""
     if isinstance(current, Stateful):
         # Older snapshots could contain live children inside lists and tuples.
@@ -32,11 +51,17 @@ def _restore(current, state):
         return current
     if isinstance(state, dict):
         previous = current if isinstance(current, dict) else {}
-        return {key: _restore(previous.get(key), item) for key, item in state.items()}
+        return {key: _restore(previous.get(key), item, f"{path}.{key}") for key, item in state.items()}
     if isinstance(state, (list, tuple)):
         previous = current if isinstance(current, (list, tuple)) else ()
+        if len(previous) != len(state) and (
+            _contains_model_members(previous) or _contains_model_members(state, serialized=True)
+        ):
+            raise ValueError(
+                f"Cannot load '{path}': expected {len(previous)} items, got {len(state)}"
+            )
         items = [
-            _restore(previous[i] if i < len(previous) else None, item)
+            _restore(previous[i] if i < len(previous) else None, item, f"{path}.{i}")
             for i, item in enumerate(state)
         ]
         if isinstance(state, tuple):
@@ -107,43 +132,64 @@ class Module(Stateful):
         return out
     
     def load_state_dict(self, state):
-        """Restore a snapshot into this module and its existing children."""
+        """Restore a snapshot into this module and its existing children.
+
+        Raises ValueError for a missing child module or a length mismatch in
+        a sequence of modules or parameters.
+        """
         for name, value in state.items():
             if name != "_type":
-                setattr(self, name, _restore(getattr(self, name, None), value))
+                current = getattr(self, name, None)
+                if current is None and _is_module_state(value):
+                    raise ValueError(f"Cannot load module state into '{name}': initialize the module first")
+                setattr(self, name, _restore(current, value, name))
 
     def __call__(self, *inputs, **kwargs) -> Tensor:
         return self.forward(*inputs, **kwargs)
     
     @recursive_repr()
     def __repr__(self):
-        class_name = self.__class__.__name__
+        children = self._repr_with_children()
+        if children is not None:
+            return children
+        extra = self.extra_repr()
+        params = self.count_parameters()
+        return f"{self.__class__.__name__}({extra + ', ' if extra else ''}params={params})"
+
+    def _repr_with_children(self):
+        """Format the module tree if there are children to display."""
         children = [
             f"  ({name}): " + repr(child).replace("\n", "\n  ")
             for name, child in self._named_members()
             if isinstance(child, Module)
         ]
-        params = self.count_parameters()
         if children:
             child_repr = "\n".join(children)
-            return f"{class_name}(\n{child_repr}\n)\nTotal params: {params}"
-        extra = self.extra_repr()
-        return f"{class_name}({extra + ', ' if extra else ''}params={params})"
+            params = self.count_parameters()
+            return f"{self.__class__.__name__}(\n{child_repr}\n)\nTotal params: {params}"
 
     def extra_repr(self):
         """Return additional information for the module representation."""
         return ""
 
     def _named_members(self):
-        """Yield direct modules and parameters in declaration order."""
-        for name, value in vars(self).items():
+        """Yield modules and parameters through nested sequences in declaration order."""
+        active_sequences = set()
+
+        def walk(value, path):
             if isinstance(value, (Module, Parameter)):
-                yield name, value
-            elif isinstance(value, (list, tuple)):
-                prefix = "" if name == self._child_sequence_name else f"{name}."
+                yield path, value
+            elif isinstance(value, (list, tuple)) and id(value) not in active_sequences:
+                # Track only the current path so shared sequences keep all their names.
+                active_sequences.add(id(value))
                 for i, item in enumerate(value):
-                    if isinstance(item, (Module, Parameter)):
-                        yield f"{prefix}{i}", item
+                    yield from walk(item, f"{path}.{i}" if path else str(i))
+                active_sequences.remove(id(value))
+
+        for name, value in vars(self).items():
+            if name == self._child_sequence_name and isinstance(value, (list, tuple)):
+                name = ""
+            yield from walk(value, name)
 
     def parameters(self, with_layer: bool = False):
         """

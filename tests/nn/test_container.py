@@ -197,7 +197,6 @@ def test_module_list_freeze_and_unfreeze_all_layer_parameters(lunar):
     assert all(not param.frozen for param in params)
 
 
-@pytest.mark.xfail(strict=True, reason="K-307", raises=AssertionError)
 def test_module_list_repr_includes_child_indices_and_nested_classes(lunar):
     model = ModuleList([ModuleList([Dropout()]), Dense(2, activation="tanh", w_init="he", bias=False)])
 
@@ -208,7 +207,6 @@ def test_module_list_repr_includes_child_indices_and_nested_classes(lunar):
     assert re.search(r"\(1\):\s+Dense\b", representation)
 
 
-@pytest.mark.xfail(strict=True, reason="K-308", raises=AttributeError)
 def test_shared_block_accepts_sequential_and_preserves_parameter_paths(lunar):
     layer = BaseLayer(trainable=True)
     layer.W = lunar.Parameter([0.5])

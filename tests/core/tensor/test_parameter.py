@@ -63,13 +63,7 @@ def test_parameter_master_and_compute(lunar, mixed_precision, requires_grad):
     assert_close_torch(parameter.to_compute(), ref_compute)
 
 
-@pytest.mark.parametrize(
-    "requires_grad",
-    [
-        False,
-        pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-303", raises=AssertionError)),
-    ],
-)
+@pytest.mark.parametrize("requires_grad", [False, True])
 def test_parameter_master_respects_requires_grad_inside_no_grad(lunar, requires_grad):
     values = np.array([0.1, -0.3])
     with no_grad(), torch.no_grad():

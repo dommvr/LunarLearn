@@ -148,7 +148,6 @@ def test_tuple_children_have_parameter_paths_and_enter_eval_mode(module_tree):
 
 
 @pytest.mark.parametrize("kind", [Module, BaseLayer], ids=["module", "layer"])
-@pytest.mark.xfail(strict=True, reason="K-309", raises=AssertionError)
 def test_nested_lists_include_child_parameters_modules_and_modes(lunar, kind):
     model = kind(trainable=True) if kind is BaseLayer else kind()
     first, second = BaseLayer(trainable=True), BaseLayer(trainable=True)
@@ -335,7 +334,6 @@ def test_loading_state_copies_plain_arrays(array_state):
 
 
 @pytest.mark.parametrize("model_size, state_size", [(2, 3), (3, 2)], ids=["too-many", "too-few"])
-@pytest.mark.xfail(strict=True, reason="K-306", raises=pytest.fail.Exception)
 def test_loading_layer_list_state_rejects_mismatched_lengths(lunar, model_size, state_size):
     model, source = Module(), Module()
     model.encoder_stages = [BaseLayer() for _ in range(model_size)]
@@ -349,7 +347,6 @@ def test_loading_layer_list_state_rejects_mismatched_lengths(lunar, model_size, 
     assert {str(model_size), str(state_size)} <= set(re.findall(r"\b\d+\b", message))
 
 
-@pytest.mark.xfail(strict=True, reason="K-306", raises=pytest.fail.Exception)
 def test_loading_layer_state_rejects_missing_layer(lunar):
     model, source = Module(), Module()
     model.output_projection = None

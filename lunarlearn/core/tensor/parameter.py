@@ -16,9 +16,10 @@ class Parameter(Stateful):
     """
     def __init__(self, data, requires_grad=True):
         self.master = Tensor(data, requires_grad=requires_grad, dtype=backend.DTYPE)
+        # A parameter's tracking flag is independent of no_grad and the input tensor.
+        self.master.requires_grad_(requires_grad)
         if getattr(self.master, "_checkpoint_scope", None) is not None:
             # A lazily initialized master survives the checkpoint's no-grad forward.
-            self.master.requires_grad_(requires_grad)
             self.master._checkpoint_scope = None
         self.compute = self._compute_copy()
         self._share_activation_hooks()
