@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — przegląd F2.1N-C zakończony, Z-052 i Z-053 rozstrzygnięte. Następne zadanie to F2.1a.
+Ostatnia aktualizacja: 2026-12-13 — zakończono testy F2.1a. Następne zadanie to F2.1aN.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-13 — przegląd F2.1N-C zakończony, Z-052 i Z-0
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.1a — luki w testach Module (PLAN.md §6, „Faza F2”), potem F2.1aN i F2.2. Marker K-095 zostaje do F2.5N. |
-| Testy | F2.1N (`7a20f74`): `pytest` — 3831 passed, 1 xfailed (K-095), 0 failed, 0 skipped. `pytest -m gpu` — 3814 passed, 0 xfailed, 0 failed, 0 skipped. |
+| Następne zadanie | F2.1aN — naprawa K-303, K-306–K-309 (PLAN.md §6, „Faza F2”), potem F2.2. Marker K-095 zostaje do F2.5N. |
+| Testy | F2.1a `pytest` — 3842 passed, 11 xfailed, 0 failed, 0 skipped. Ostatni przebieg GPU w F2.1N (`7a20f74`) — 3814 passed, 0 xfailed, 0 failed, 0 skipped. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -129,6 +129,33 @@ spowodowało porażkę wskazanego testu uruchomionego z `--runxfail`.
 - Opis commita `7a20f74` podaje przy K-262, K-263, K-264 i K-301 zmianę bez przyczyny i nie wspomina, że `BaseLayer` dziedziczy
   teraz po `Module`. Historii nie zmieniamy, obowiązują wpisy w §6.
 
+### Weryfikacja F2.1a
+
+| Plik | Wynik nowych przypadków | Markery |
+|---|---|---|
+| `test_module.py` | 6 passed, 5 xfailed | K-306, K-309 |
+| `test_container.py` | 2 xfailed | K-307, K-308 |
+| `test_base_layer.py` | 4 passed, 2 xfailed | K-303, K-307 |
+| `test_parameter.py` | 1 passed, 1 xfailed | K-303 (`requires_grad=True`) |
+
+- Wszystkie przypadki z części A i wczytanie listy liczb przeszły. Po tymczasowych poprawkach na kopii poza repozytorium
+  `pytest --runxfail` zaliczył 12 przypadków z części B, w tym oba ustawienia `requires_grad` i listę liczb.
+- Cztery zmienione pliki testowe razem dały 76 passed i 11 xfailed, w tym istniejący K-095.
+  `ruff check` tych plików przeszedł, a `ruff check lunarlearn tests` zgłasza nadal 76 problemów.
+- Osiem mutacji sprawdzono pojedynczo na kopii pakietu poza repozytorium. Przed mutacjami wszystkie dziewięć wybranych
+  przypadków przeszło. Każda mutacja spowodowała porażkę wskazanych przypadków.
+
+| Celowe uszkodzenie | Test, który je wykrył |
+|---|---|
+| `state_dict()` zwraca żywą tablicę | `test_state_snapshot_copies_plain_arrays[module/batchnorm]` |
+| `load_state_dict()` zachowuje tablicę ze stanu bez kopii | `test_loading_state_copies_plain_arrays[module/batchnorm]` |
+| Leniwa warstwa zachowuje odłożony stan bez kopii | `test_lazy_load_copies_weights_before_first_forward` |
+| `state_dict()` pomija stan odłożony | `test_lazy_snapshot_can_be_loaded_into_a_third_layer` |
+| `summary()` zostawia model w trybie `eval` | `test_summary_restores_each_modules_training_mode` |
+| `count_parameters()` pomija warstwę z `trainable=False` | `test_parameter_counts_include_disabled_layers_and_frozen_weights` |
+| `summary()` liczy zamrożone wagi jako uczące się | `test_parameter_counts_include_disabled_layers_and_frozen_weights` |
+| Przejście po drzewie pomija dzieci w krotce | `test_tuple_children_have_parameter_paths_and_enter_eval_mode` |
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -166,7 +193,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L4 | Gradienty, hooki, kopie, maski i promocja typów sprawdzone na CPU. Transfery z gradientem i `checkpoint` zgodne z PyTorchem, także na CuPy. Sprawdzono wczytywanie danych i gradientów między urządzeniami oraz narzędzia konwolucji i interpolacji grupy C. F1.7dN potwierdza zwalnianie wyników pośrednich w `checkpoint` (K-195). Sprawdzono rzeczywisty brak pamięci w puli CuPy i ponowienia po `MemoryError` (K-194). Otwarte K-015 oraz K-099, K-106, K-109, K-220, K-221, K-253 (F3 gr. 0) i K-252 (F2.7). |
 | Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. Grupa C obejmuje ścieżki awaryjnego przetwarzania kolumn z F1.7c, a grupa A granice `clip` z F1.7e. Grupa B przechodzi przypadki brzegowe `logsumexp`, powtórzonych zapisów `scatter` i gradientów `concatenate(axis=None)`. Testy A–D działają po przełączeniu w jednym procesie. 469 przypadków float32 sprawdza urządzenie wyników i gradientów przy przeciwnym ustawieniu backendu. K-109 pozostaje poza tym pokryciem. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L4 | D-058 wdrożona. Redukcje i straty zachowują typ mastera. Potwierdzono gradienty na CPU i GPU, na CPU również wspólną skalę dwóch modeli względem `torch.amp.GradScaler`. F1.10b pokrywa akumulację, przerwanie iteracji, zwalnianie modeli oraz stan skalera. Integracja z `Trainer` czeka na K-245 i K-252 (F2.7). |
-| Module, kontenery, Stateful | `nn/*.py`, `nn/layers/base_layer.py`, `core/stateful.py` | Rdzeń | L4 | L2 | Zgodność forwardu i gradientów `Sequential` z PyTorchem. F2.1N potwierdziło przejście po drzewie, unikatowe parametry, inspekcję, niezależne kopie stanu i wczytanie leniwych wag przed pierwszym forwardem. Sprawdzono wczytanie stanu CPU ↔ GPU i zachowanie cykli oraz współdzielenia przez `Stateful.to`. `zero_grad` czeka na K-095. Otwarte też K-303, K-306–K-309 (F2.1aN), K-304 (F3, F7), K-302 i K-305 (F4). |
+| Module, kontenery, Stateful | `nn/*.py`, `nn/layers/base_layer.py`, `core/stateful.py` | Rdzeń | L4 | L2 | Zgodność forwardu i gradientów `Sequential` z PyTorchem. F2.1N potwierdziło przejście po drzewie, unikatowe parametry, inspekcję, niezależne kopie stanu i wczytanie leniwych wag przed pierwszym forwardem. Sprawdzono wczytanie stanu CPU ↔ GPU i zachowanie cykli oraz współdzielenia przez `Stateful.to`. F2.1a pokrywa kopie zwykłych tablic, ponowny zapis stanu odłożonego, tryby po `summary`, liczniki i krotki. `zero_grad` czeka na K-095. Testy K-303, K-306–K-309 mają ścisłe `xfail` do F2.1aN. Otwarte też K-304 (F3, F7), K-302 i K-305 (F4). |
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L0 | K-096, K-113, K-201, K-202, K-265–K-267 (F2.2) |
 | Warstwy | `nn/layers/` | Rdzeń | L4 | L0 | `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Predykcja i gradient w tym wariancie zgodne z PyTorchem i między CPU a GPU (L4 dla tego wariantu). K-013, K-060, K-061, K-098, K-161, K-162, K-169, K-199, K-268, K-269, K-291–K-296, K-299. `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L0 | YOLOLoss zależy od `train/models/detection/utils.py`. Wartości i gradienty CrossEntropy, MSE i strat binarnych zgodne z PyTorchem w sondzie F1.11. K-230, K-231, K-287. |

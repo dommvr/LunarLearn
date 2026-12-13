@@ -1,5 +1,7 @@
 """BaseLayer lifecycle, independent state snapshots and model inspection."""
 
+import re
+
 import numpy as np
 import pytest
 import torch
@@ -8,6 +10,7 @@ from torch import nn
 from lunarlearn.nn.container import Sequential
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.nn.layers.dense import Dense
+from lunarlearn.nn.layers.dropout import Dropout
 from lunarlearn.nn.module import Module
 from tests.helpers import assert_close_torch, to_torch
 
@@ -24,6 +27,14 @@ def _torch_dense(batch):
     linear = nn.Linear(3, 2, bias=False).double()
     linear.weight = nn.Parameter(to_torch(_WEIGHTS))
     return torch.tanh(linear(to_torch(batch))), linear.weight
+
+
+@pytest.fixture
+def initialized_dense(lunar):
+    layer = _dense()
+    layer.initialize((3,))
+    layer.W.data[...] = _WEIGHTS
+    return layer
 
 
 @pytest.mark.parametrize(
@@ -55,6 +66,36 @@ def test_loaded_sequential_state_is_used_on_first_forward(lunar, initialized):
     assert target_layer.is_initialized()
     assert target_layer.W is not source_layer.W
     assert not np.shares_memory(target_layer.W.data, source_layer.W.data)
+
+
+def test_lazy_load_copies_weights_before_first_forward(lunar, initialized_dense):
+    target = _dense()
+    state = initialized_dense.state_dict()
+    expected, ref_weight = _torch_dense(_BATCH)
+
+    target.load_state_dict(state)
+    assert not target.is_initialized()
+    state["W"]["master_data"].fill(0)
+    output = target(lunar.Tensor(_BATCH))
+
+    assert_close_torch(target.W.data, ref_weight)
+    assert_close_torch(output, expected)
+
+
+def test_lazy_snapshot_can_be_loaded_into_a_third_layer(lunar, initialized_dense):
+    source, pending, target = initialized_dense, _dense(), _dense()
+    batch = lunar.Tensor(_BATCH)
+    expected, _ = _torch_dense(_BATCH)
+
+    pending.load_state_dict(source.state_dict())
+    target.load_state_dict(pending.state_dict())
+    assert not pending.is_initialized()
+    assert not target.is_initialized()
+
+    result = target(batch)
+
+    assert_close_torch(result, expected)
+    np.testing.assert_array_equal(result.data, source(batch).data)
 
 
 def test_state_snapshot_survives_weight_step_and_gradient_update(lunar):
@@ -222,3 +263,71 @@ def test_sequential_summary_infers_output_shape(lunar):
 
     assert summary["total_params"] == weight.numel()
     assert tuple(summary["layers"][-1]["output_shape"]) == tuple(expected.shape)
+
+
+def test_summary_restores_each_modules_training_mode(lunar):
+    active, inactive = _dense(), Dropout(keep_prob=0.5)
+    nested = Sequential(inactive)
+    model = Sequential(active, nested)
+    model.train()
+    inactive.eval()
+
+    model.summary(input_shape=(3,), as_dict=True)
+
+    assert (model.training, active.training, nested.training, inactive.training) == (
+        True, True, True, False,
+    )
+
+
+@pytest.mark.parametrize("kind", ["module"])
+def test_parameter_counts_include_disabled_layers_and_frozen_weights(lunar, inspection_model):
+    model, reference = inspection_model
+    model.disabled = BaseLayer(trainable=False)
+    model.disabled.W = lunar.Parameter([1.0, 2.0, 3.0])
+    model.layer.gain.frozen = True
+    reference.disabled = nn.Module()
+    reference.disabled.W = nn.Parameter(to_torch([1.0, 2.0, 3.0]), requires_grad=False)
+    reference.layer.gain.requires_grad_(False)
+    total = sum(param.numel() for param in reference.parameters())
+    trainable = sum(param.numel() for param in reference.parameters() if param.requires_grad)
+
+    assert model.count_parameters() == total
+    summary = model.summary(as_dict=True)
+
+    assert summary["total_params"] == total
+    assert summary["trainable_params"] == trainable
+    assert summary["non_trainable_params"] == total - trainable
+
+
+@pytest.mark.xfail(strict=True, reason="K-303", raises=AssertionError)
+def test_lazy_sequential_weights_receive_gradients_after_summary(lunar):
+    layer = _dense()
+    model = Sequential(layer)
+
+    assert not layer.is_initialized()
+    model.summary(input_shape=(3,), as_dict=True)
+    layer.W.data[...] = _WEIGHTS
+    batch = lunar.Tensor(_BATCH, requires_grad=True)
+    expected, ref_weight = _torch_dense(_BATCH)
+
+    output = model(batch)
+    assert_close_torch(output, expected)
+    output.sum().backward()
+    expected.sum().backward()
+
+    assert layer.W.grad is not None
+    assert_close_torch(layer.W.grad, ref_weight.grad)
+
+
+@pytest.mark.xfail(strict=True, reason="K-307", raises=AssertionError)
+def test_base_layer_repr_includes_named_children_and_nested_classes(lunar):
+    model = BaseLayer()
+    model.stage = BaseLayer()
+    model.stage.dropout = Dropout()
+    model.projection = _dense()
+
+    representation = repr(model)
+
+    assert re.search(r"\(stage\):\s+BaseLayer\b", representation)
+    assert re.search(r"\(dropout\):\s+Dropout\b", representation)
+    assert re.search(r"\(projection\):\s+Dense\b", representation)

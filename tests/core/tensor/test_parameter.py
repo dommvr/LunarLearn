@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 import torch
 
+from lunarlearn.core.backend.backend import no_grad
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 
@@ -60,6 +61,23 @@ def test_parameter_master_and_compute(lunar, mixed_precision, requires_grad):
         reference[0] = 0.7
     ref_compute = reference.to(torch.float16) if mixed_precision else reference
     assert_close_torch(parameter.to_compute(), ref_compute)
+
+
+@pytest.mark.parametrize(
+    "requires_grad",
+    [
+        False,
+        pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-303", raises=AssertionError)),
+    ],
+)
+def test_parameter_master_respects_requires_grad_inside_no_grad(lunar, requires_grad):
+    values = np.array([0.1, -0.3])
+    with no_grad(), torch.no_grad():
+        parameter = lunar.Parameter(values, requires_grad=requires_grad)
+        reference = torch.nn.Parameter(to_torch(values), requires_grad=requires_grad)
+
+    assert parameter.requires_grad is reference.requires_grad
+    assert parameter.master.requires_grad is reference.requires_grad
 
 
 @pytest.mark.parametrize("mixed_precision", [False, True], ids=["full-precision", "amp"])

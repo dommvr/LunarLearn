@@ -1,5 +1,7 @@
 """Module traversal, parameter ownership and state across model instances."""
 
+import re
+
 import numpy as np
 import pytest
 import torch
@@ -7,6 +9,7 @@ from torch import nn
 
 from lunarlearn.nn.container import ModuleList, Sequential, SharedBlock
 from lunarlearn.nn.layers.base_layer import BaseLayer
+from lunarlearn.nn.layers.batchnorm import BatchNorm
 from lunarlearn.nn.layers.dense import Dense
 from lunarlearn.nn.module import Module
 from tests.helpers import assert_close_torch, to_torch
@@ -126,6 +129,46 @@ def test_parameter_paths_resolve_to_their_owners(module_tree):
     for name, _ in reference.named_parameters():
         path, _, _ = name.rpartition(".")
         assert model.get_submodule(path) is objects[path]
+
+
+def test_tuple_children_have_parameter_paths_and_enter_eval_mode(module_tree):
+    model, reference, objects = module_tree
+    model.stage.branches = tuple(model.stage.branches)
+
+    assert [name for name, _ in model.named_parameters()] == [
+        name for name, _ in reference.named_parameters()
+    ]
+    model.eval()
+    reference.eval()
+    for i, ref_layer in enumerate(reference.stage.branches):
+        path = f"stage.branches.{i}"
+        layer = model.get_submodule(path)
+        assert layer is objects[path]
+        assert layer.training is ref_layer.training
+
+
+@pytest.mark.parametrize("kind", [Module, BaseLayer], ids=["module", "layer"])
+@pytest.mark.xfail(strict=True, reason="K-309", raises=AssertionError)
+def test_nested_lists_include_child_parameters_modules_and_modes(lunar, kind):
+    model = kind(trainable=True) if kind is BaseLayer else kind()
+    first, second = BaseLayer(trainable=True), BaseLayer(trainable=True)
+    first.W, second.W = lunar.Parameter([0.5]), lunar.Parameter([1.5])
+    model.g = [[first], [second]]
+    reference = nn.Module()
+    ref_first, ref_second = nn.Module(), nn.Module()
+    ref_first.W = nn.Parameter(to_torch([0.5]))
+    ref_second.W = nn.Parameter(to_torch([1.5]))
+    reference.g = nn.ModuleList([nn.ModuleList([ref_first]), nn.ModuleList([ref_second])])
+
+    names = [name for name, _ in reference.named_parameters()]
+    assert list(model.named_parameters()) == list(zip(names, [first.W, second.W], strict=True))
+    # Plain Python lists do not add module nodes to the tree.
+    assert list(model.modules()) == [model, first, second]
+    model.eval()
+    reference.eval()
+    assert model.training is reference.training
+    assert first.training is ref_first.training
+    assert second.training is ref_second.training
 
 
 @pytest.fixture
@@ -254,6 +297,76 @@ def test_loading_state_preserves_independent_layers_in_python_list(lunar):
     assert target.layers is not source.layers
     assert target_layer is not source.layers[0]
     assert not np.shares_memory(target_layer.W.data, source.layers[0].W.data)
+
+
+@pytest.fixture(params=["module", "batchnorm"])
+def array_state(lunar, request):
+    if request.param == "batchnorm":
+        model = BatchNorm(ndim=2)
+        model.initialize((2, 1, 1))
+        name = "running_mean"
+        values = np.array([0.25, -0.75]).reshape(1, 2, 1, 1)
+    else:
+        model = Module()
+        name = "statistics"
+        values = np.array([0.25, -0.75])
+    setattr(model, name, values.copy())
+    return model, name, values
+
+
+def test_state_snapshot_copies_plain_arrays(array_state):
+    model, name, values = array_state
+    state = model.state_dict()
+
+    getattr(model, name).fill(0)
+
+    np.testing.assert_array_equal(state[name], values)
+
+
+def test_loading_state_copies_plain_arrays(array_state):
+    model, name, values = array_state
+    getattr(model, name).fill(0)
+    state = {name: values.copy()}
+
+    model.load_state_dict(state)
+    state[name].fill(1)
+
+    np.testing.assert_array_equal(getattr(model, name), values)
+
+
+@pytest.mark.parametrize("model_size, state_size", [(2, 3), (3, 2)], ids=["too-many", "too-few"])
+@pytest.mark.xfail(strict=True, reason="K-306", raises=pytest.fail.Exception)
+def test_loading_layer_list_state_rejects_mismatched_lengths(lunar, model_size, state_size):
+    model, source = Module(), Module()
+    model.encoder_stages = [BaseLayer() for _ in range(model_size)]
+    source.encoder_stages = [BaseLayer() for _ in range(state_size)]
+
+    with pytest.raises(ValueError) as error:
+        model.load_state_dict(source.state_dict())
+
+    message = str(error.value)
+    assert re.search(r"\bencoder_stages\b", message)
+    assert {str(model_size), str(state_size)} <= set(re.findall(r"\b\d+\b", message))
+
+
+@pytest.mark.xfail(strict=True, reason="K-306", raises=pytest.fail.Exception)
+def test_loading_layer_state_rejects_missing_layer(lunar):
+    model, source = Module(), Module()
+    model.output_projection = None
+    source.output_projection = BaseLayer()
+
+    with pytest.raises(ValueError, match=r"\boutput_projection\b"):
+        model.load_state_dict(source.state_dict())
+
+
+def test_loading_numeric_list_state_allows_different_length(lunar):
+    model, source = Module(), Module()
+    model.values = [0.0, 0.0]
+    source.values = [0.5, 1.5, -0.25]
+
+    model.load_state_dict(source.state_dict())
+
+    assert model.values == [0.5, 1.5, -0.25]
 
 
 @pytest.mark.xfail(strict=True, reason="K-095", raises=AttributeError)
