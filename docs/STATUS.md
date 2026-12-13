@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — F2.1N zakończone. Następne zadanie to F2.2.
+Ostatnia aktualizacja: 2026-12-13 — przegląd F2.1N-C zakończony. Propozycja Z-053 dotyczy następnego zadania.
 
 ---
 
@@ -100,6 +100,35 @@ spowodowało porażkę wskazanego testu uruchomionego z `--runxfail`.
 - `ruff check lunarlearn tests` zgłasza 76 problemów (przed naprawą 95), w tym 3 B904 (przed naprawą 19).
   Wszystkie zmienione pliki przechodzą Ruff.
 
+### Przegląd F2.1N-C
+
+- Naprawy K-260, K-261, K-262, K-264, K-300 i K-301 są poprawne. K-263 działa dla warstw, które tworzą wagi w `initialize()`.
+  Pozostałe przypadki opisują K-304 i K-305. Diff testów w `7a20f74` to wyłącznie usunięte markery `xfail`,
+  a oczekiwane nazwy, kolejność i liczby pochodzą z PyTorcha albo z D-061.
+- Na kopii `094deeb` `pytest` dał 3831 passed i 1 xfailed, a `pytest -m gpu` 3814 passed. Ruff zgłasza 76 problemów.
+- Drzewo spoza testów (dwie ModuleList w liście w BaseLayer w Module, ze wspólną wagą i SharedBlock) ma te same nazwy, kolejność
+  i liczbę parametrów co odpowiednik w PyTorchu. Odłożony stan działa też po ręcznym `initialize()`, a drugi forward nie nadpisuje wag.
+  Wczytanie stanu między CPU i GPU oraz `to()` działają w obie strony, także dla leniwego modelu.
+- Najważniejszy nowy błąd: `summary(input_shape=…)` na leniwym modelu wyłącza uczenie jego wag (K-303).
+- Testy wykrywają cztery uszkodzenia z promptu F2.1 i pięć z czternastu własnych. Osiem niewykrytych to luki w testach.
+  Przechodzą w całym szybkim zestawie (bez plików `test_ops*`), choć dzisiejszy kod działa w tych miejscach poprawnie (Z-053):
+
+| Uszkodzenie, którego testy nie wykrywają | Miejsce |
+|---|---|
+| `state_dict()` oddaje żywe tablice inne niż Parameter, np. statystyki `BatchNorm` | `nn/module.py:16` |
+| `load_state_dict` wstawia do modelu tablicę ze stanu bez kopii | `nn/module.py:51` |
+| Stan odłożony dla leniwej warstwy nie jest kopiowany | `nn/layers/base_layer.py:127` |
+| `state_dict()` leniwej warstwy gubi odłożony stan | `nn/layers/base_layer.py:107` |
+| `summary(input_shape=…)` zostawia model w trybie `eval` | `nn/module.py:329` |
+| `count_parameters` pomija warstwy z `trainable=False` | `nn/module.py:278` |
+| `summary` liczy zamrożone wagi jako uczące się | `nn/module.py:333` |
+| Przejście po drzewie pomija warstwy w krotce | `nn/module.py:142` |
+
+- Dziewiąta niewykryta zmiana (ochrona zagnieżdżonego `initialize`, `nn/layers/base_layer.py:28`) nie wymaga testu.
+  Żadna warstwa w repo nie woła dziś `super().initialize()`.
+- Opis commita `7a20f74` podaje przy K-262, K-263, K-264 i K-301 zmianę bez przyczyny i nie wspomina, że `BaseLayer` dziedziczy
+  teraz po `Module`. Historii nie zmieniamy, obowiązują wpisy w §6.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -137,7 +166,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L4 | Gradienty, hooki, kopie, maski i promocja typów sprawdzone na CPU. Transfery z gradientem i `checkpoint` zgodne z PyTorchem, także na CuPy. Sprawdzono wczytywanie danych i gradientów między urządzeniami oraz narzędzia konwolucji i interpolacji grupy C. F1.7dN potwierdza zwalnianie wyników pośrednich w `checkpoint` (K-195). Sprawdzono rzeczywisty brak pamięci w puli CuPy i ponowienia po `MemoryError` (K-194). Otwarte K-015 oraz K-099, K-106, K-109, K-220, K-221, K-253 (F3 gr. 0) i K-252 (F2.7). |
 | Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. Grupa C obejmuje ścieżki awaryjnego przetwarzania kolumn z F1.7c, a grupa A granice `clip` z F1.7e. Grupa B przechodzi przypadki brzegowe `logsumexp`, powtórzonych zapisów `scatter` i gradientów `concatenate(axis=None)`. Testy A–D działają po przełączeniu w jednym procesie. 469 przypadków float32 sprawdza urządzenie wyników i gradientów przy przeciwnym ustawieniu backendu. K-109 pozostaje poza tym pokryciem. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L4 | D-058 wdrożona. Redukcje i straty zachowują typ mastera. Potwierdzono gradienty na CPU i GPU, na CPU również wspólną skalę dwóch modeli względem `torch.amp.GradScaler`. F1.10b pokrywa akumulację, przerwanie iteracji, zwalnianie modeli oraz stan skalera. Integracja z `Trainer` czeka na K-245 i K-252 (F2.7). |
-| Module, kontenery, Stateful | `nn/*.py`, `nn/layers/base_layer.py`, `core/stateful.py` | Rdzeń | L4 | L2 | Zgodność forwardu i gradientów `Sequential` z PyTorchem. F2.1N potwierdziło przejście po drzewie, unikatowe parametry, inspekcję, niezależne kopie stanu i wczytanie leniwych wag przed pierwszym forwardem. Sprawdzono wczytanie stanu CPU ↔ GPU i zachowanie cykli oraz współdzielenia przez `Stateful.to`. `zero_grad` czeka na K-095. Zapis drzewa z cyklem opisuje K-302. |
+| Module, kontenery, Stateful | `nn/*.py`, `nn/layers/base_layer.py`, `core/stateful.py` | Rdzeń | L4 | L2 | Zgodność forwardu i gradientów `Sequential` z PyTorchem. F2.1N potwierdziło przejście po drzewie, unikatowe parametry, inspekcję, niezależne kopie stanu i wczytanie leniwych wag przed pierwszym forwardem. Sprawdzono wczytanie stanu CPU ↔ GPU i zachowanie cykli oraz współdzielenia przez `Stateful.to`. `zero_grad` czeka na K-095. Otwarte też K-303, K-306–K-309 (F2.1aN), K-304 (F3, F7), K-302 i K-305 (F4). |
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L0 | K-096, K-113, K-201, K-202, K-265–K-267 (F2.2) |
 | Warstwy | `nn/layers/` | Rdzeń | L4 | L0 | `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Predykcja i gradient w tym wariancie zgodne z PyTorchem i między CPU a GPU (L4 dla tego wariantu). K-013, K-060, K-061, K-098, K-161, K-162, K-169, K-199, K-268, K-269, K-291–K-296, K-299. `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L0 | YOLOLoss zależy od `train/models/detection/utils.py`. Wartości i gradienty CrossEntropy, MSE i strat binarnych zgodne z PyTorchem w sondzie F1.11. K-230, K-231, K-287. |
@@ -390,9 +419,9 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-059 | otwarte częściowo | `data/datasets/datasets.py:1086,1436`, `data/augmentation/utils.py:272` | Wczytywanie plików MAT używa SciPy, a synonimy wymagają NLTK i WordNet. Importy są leniwe. Zależności trafią do extra `data` (D-059). Zadanie: F6. Naprawy K-155, K-157 i K-158 w `e17ea43` usunęły zależność interpolacji od SciPy. |
 | K-060 | otwarte | `nn/layers/dense.py:86`, `nn/layers/conv_nd.py:37`, `nn/layers/conv_transpose_nd.py:38` | Domyślne `w_init='auto'` rzuca `ValueError: Unsupported weight initialization 'auto'` przy tworzeniu warstwy. Walidacja w `__init__` sprawdza tylko `ALL_INITIALIZATIONS`, a wartość `auto` rozpoznaje dopiero funkcja w `nn/initializations/initializations.py:116`. Dotyczy `Dense`, `Conv1D`–`Conv3D` i ich wersji `Transpose`. Nie da się też utworzyć `ConvPatchEmbedding`, `ConvLSTMCell` i `ConvLSTM`, które nie przyjmują `w_init`. Z jawnym `w_init='he'` `Dense` i `Conv*` powstają poprawnie. Potwierdzone uruchomieniem (przegląd F1.1, `8de285c`). Zadanie: F2.3 (`Dense`), F3 (konwolucje); wcześniej może przeszkodzić w teście GPU modelu `Dense` w F1.8. F1.11: po naprawie walidacji `auto` nadal nie działa, bo `initialize_weights` (`initializations.py:162`) nie przekazuje `activation` do `get_initialization`. |
 | K-061 | otwarte | `nn/layers/rnn.py:37`, `nn/layers/lstm.py:31`, `nn/layers/gru.py:49` | `RNN`, `LSTM` i `GRU` nie dają się utworzyć: `TypeError: RecurrentBase.__init__() got an unexpected keyword argument 'zero_bias'`. Przekazują `zero_bias`, `bias` (LSTM także `forget_bias`) do `RecurrentBase.__init__` (`recurrent_base.py:44`), które tych argumentów nie przyjmuje ani nie przekazuje do komórki. Same komórki (`RNNCell`, `LSTMCell`, `GRUCell`) powstają poprawnie. Potwierdzone uruchomieniem (przegląd F1.1, `8de285c`). Zadanie: F3 (warstwy rekurencyjne). |
-| K-095 | otwarte | `nn/module.py:254`, `nn/optim/optimizers/base_optimizer.py:145,155`, `train/gradient_processor/gradient_processor.py:168,177` | `Parameter.grad` i `Parameter.data` nie mają settera. `Module.zero_grad()`, `optimizer.zero_grad()` i przycinanie gradientów rzucają `AttributeError`, a `param.data -= …` rzuca go już po zmianie wag. Marker z F2.1 zostaje do F2.5N. |
+| K-095 | otwarte | `nn/module.py:291–294`, `nn/optim/optimizers/base_optimizer.py:145,155`, `train/gradient_processor/gradient_processor.py:168,177` | `Parameter.grad` i `Parameter.data` nie mają settera. `Module.zero_grad()`, `optimizer.zero_grad()` i przycinanie gradientów rzucają `AttributeError`, a `param.data -= …` rzuca go już po zmianie wag. Marker z F2.1 zostaje do F2.5N. |
 | K-096 | otwarte | `nn/activations/activations.py:28-31` (`linear`) | `linear` ustawia `_prev` ręcznie i nie podpina reguły gradientu. Od F1.7dN w forwardzie `checkpoint` pusta krotka `_checkpoint_inputs` odcina ścieżkę przez `linear`. Dla `checkpoint(linear, x)` i `checkpoint(lambda: linear(x) * 2)` wynik jest odłączony. Dla `checkpoint(lambda: linear(x) + y)`, gdy oba wejścia wymagają gradientu, rekalkulacja widzi dodatkowe wejście `x` w `_prev` i zgłasza `RuntimeError` o zmianie wejść. → F2.2. |
-| K-097 | otwarte | `nn/normalization/weightnorm.py:13-14`, `spectralnorm.py:27-53` | `WeightNorm` nie da się utworzyć (`Tensor` nie ma `copy`, potem `ops.norm` dostaje `Parameter` i trafia na K-090). Wywołanie `SpectralNorm` rzuca `TypeError`, bo miesza tablice z tensorem `u`. Zadanie: F3 (reparametryzacje wag, z K-015). |
+| K-097 | otwarte | `nn/normalization/weightnorm.py:13-14`, `spectralnorm.py:27-53` | `WeightNorm` nie da się utworzyć (`Tensor` nie ma `copy`, potem `ops.norm` dostaje `Parameter` i trafia na K-090). Wywołanie `SpectralNorm` rzuca `TypeError`, bo miesza tablice z tensorem `u`. `WeightNorm.load_state_dict` (`:27,32`) przypisuje gradient ze stanu bez kopii i bez przeniesienia na urządzenie modelu, więc dwa modele wczytane z jednego stanu mają wspólną tablicę gradientu (przegląd F2.1N-C). Zadanie: F3 (reparametryzacje wag, z K-015). |
 | K-098 | otwarte | `nn/layers/embedding.py:22` | Przy `padding_idx` hook gradientu używa składni JAX-a `g.at[...].set(0)`, której nie ma w NumPy ani CuPy (z lektury kodu). Zadanie: F3 (warstwy). |
 | K-099 | otwarte | `core/tensor/tensor.py:457` (`visualize`) | Znak `↳` w trybie tekstowym rzuca `UnicodeEncodeError`, gdy wyjście używa kodowania Windows (cp1250, cp1252), np. po przekierowaniu do pliku. Zadanie: F3 gr. 0. |
 | K-106 | otwarte | `core/tensor/utils.py` (`checkpoint`) | Rekalkulacja nie odtwarza stanu RNG z forward. Dla `z * Tensor(np.random.random(3))` gradient powinien równać się mnożnikowi z forward, a dostaje świeże losowanie. Dotyczy m.in. bloków z dropout. Zadanie: F3 gr. 0, jak `preserve_rng_state=True` w PyTorchu. |
@@ -474,6 +503,13 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-300 | naprawione (`7a20f74`) | `nn/module.py:108–163`, `nn/container.py:23–24`, `nn/layers/base_layer.py:221–273` | Metody wyliczają i odczytują ścieżki różnymi sposobami. `Module.named_modules()` pomija bieżący moduł, `ModuleList.modules()` oddaje surową listę dzieci, a wyliczanie nie usuwa powtórzeń tego samego obiektu. Ścieżki kontenerów ujawniają nazwy `_layers` i `_modules`. `get_submodule("encoder.0")` próbuje odczytać atrybut `0` i zgłasza `AttributeError`. Zadanie F2.1N obejmuje nowe markery z F2.1. |
 | K-301 | naprawione (`7a20f74`) | `nn/layers/base_layer.py:6`, `nn/module.py:256` | `BaseLayer` dziedziczy po `Stateful` i nie ma metody `summary()`. Samodzielna warstwa zgłasza `AttributeError` także bez podawania kształtu wejścia. Zadanie F2.1N obejmuje nowe markery z F2.1. |
 | K-302 | otwarte | `nn/module.py:9–14,103–107` | `state_dict()` dla pary modułów, w której dziecko ma atrybut wskazujący na rodzica, kończy się `RecursionError`. Potwierdzone przed i po F2.1N. Przejście do zapisu nie pamięta odwiedzonych modułów. Zadanie: ustalić zachowanie w F4 (Z-052). |
+| K-303 | otwarte | `core/tensor/parameter.py:18–22`, `nn/module.py:324` | `Parameter` utworzony w `no_grad()` ma `master.requires_grad=False`, choć `param.requires_grad` pokazuje True. Pierwszy forward leniwego modelu w `no_grad()` tworzy więc wagi, które nigdy się nie uczą: gradient to None, a krok `SGD` ich nie zmienia. Tak działa `summary(input_shape=…)` od `7a20f74` (wcześniej zgłaszało K-262) i `Trainer.evaluate` przed uczeniem (`train/trainer.py:182`). `torch.nn.Parameter` w `no_grad()` zachowuje `requires_grad=True`. Sprawdzona próba: bezwarunkowe `self.master.requires_grad_(requires_grad)`. Zadanie: F2.1aN. |
+| K-304 | otwarte | `nn/resblocks/base_resblock.py:36`, `preact_resblock.py:21`, `resnext_block.py:26`, `seres_block.py:26`, `nn/layers/class_encoding.py:13`, `train/models/vision/regnet.py:52` | Pozostałość po K-263. Odłożony stan stosuje się po `initialize()`, a bloki resztkowe tworzą `shortcut` w forwardzie i `ClassEncoding` używa `_initialize`. Po `load_state_dict` na leniwym bloku zostają losowe wagi, bez błędu. Potwierdzone na podklasie `BaseResBlock` z `Dense` i na `ClassEncoding`, dla pozostałych z lektury. Naprawa: `initialize` zamiast `_initialize`, a po `_make_shortcut` wywołanie `apply_pending_state_if_any()`. Zadanie: F3 gr. 3 (`ClassEncoding`), F3 gr. 9 (bloki), F7 (`RegNetBlock`). |
+| K-305 | otwarte | `nn/layers/base_layer.py:120–127` | Warstwa z jednym Parameter z `__init__` i drugim tworzonym leniwie uchodzi za zainicjalizowaną, więc `load_state_dict` po cichu odrzuca stan drugiego. W repo nie ma dziś takiej klasy. Zadanie: F4, razem z kontrolą brakujących i nadmiarowych kluczy. |
+| K-306 | otwarte | `nn/module.py:33–46` | Gdy stan ma więcej warstw niż lista w modelu, `load_state_dict` wstawia do listy surowy `dict`, a gdy mniej, po cichu usuwa nadmiarowe warstwy. Tak samo atrybut None dostaje `dict` zamiast warstwy. Forward zgłasza wtedy `TypeError: 'dict' object is not callable`. Zadanie: F2.1aN. |
+| K-307 | otwarte | `nn/layers/base_layer.py:147–166` | `repr` warstwy złożonej nie pokazuje dzieci. `ModuleList` i własna warstwa z dziećmi wypisują tylko `in=None, out=None, params=…`. Test `test_repr_includes_model_class` sprawdza samą nazwę klasy. Zadanie: F2.1aN. |
+| K-308 | otwarte | `nn/container.py:57` | `SharedBlock(Sequential(...))` i każdy inny blok typu `Module` zgłasza `AttributeError`, bo `Module` nie ma `trainable`. Błąd sprzed F2.1N. Zadanie: F2.1aN. |
+| K-309 | otwarte | `nn/module.py:137–146` | Warstwy w liście list (`self.g = [[layer]]`) nie trafiają do `parameters()`, `modules()` ani `eval()`, choć `state_dict()` je zapisuje, a `get_submodule("g.0.0")` je zwraca. Błąd sprzed F2.1N. W repo nikt tak nie zapisuje warstw. Zadanie: F2.1aN. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -495,7 +531,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy z F0–F1: `docs/archive/F0-F1.md`.
-Ostatni numer: Z-052.
+Ostatni numer: Z-053.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -507,3 +543,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | ID | Data | Zgłosił (zadanie, agent) | Propozycja i uzasadnienie | Status |
 |---|---|---|---|---|
 | Z-052 | 2026-12-13 | F2.1N, Codex | W F4 ustalić zachowanie `state_dict()` dla cykli (K-302) i pokryć testem referencję dziecka do rodzica. `Stateful.to()` już obsługuje taki graf. | otwarta |
+| Z-053 | 2026-12-13 | F2.1N-C, Claude Code | Przed F2.2 dodać małą parę F2.1a (T) i F2.1aN (N): testy na osiem uszkodzeń z „Przeglądu F2.1N-C”, których dziś nic nie wykrywa, oraz K-303 i K-306–K-309. K-303 wyłącza uczenie po `summary()`, więc dotyczy ścieżki do M1. K-304 przypisać do F3 gr. 3 i 9 oraz F7, K-305 do F4. | pilna |
