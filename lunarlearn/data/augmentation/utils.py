@@ -2,7 +2,7 @@ import lunarlearn.core.backend.backend as backend
 import re
 
 xp = backend.xp
-DTYPE = backend.xp
+DTYPE = backend.DTYPE
 
 # ----------------------------
 # Image Helpers

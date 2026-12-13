@@ -3,7 +3,7 @@ from lunarlearn.ml.base import Estimator, TransformMixin
 from lunarlearn.core import Tensor
 
 xp = backend.xp
-DTYPE = backend.xp
+DTYPE = backend.DTYPE
 
 
 class Normalizer(Estimator, TransformMixin):
