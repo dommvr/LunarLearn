@@ -17,6 +17,9 @@ class T5(Module):
         keep_prob: float = 0.9,
         pretrained: bool = False
     ):
+        if pretrained:
+            raise NotImplementedError(f"Pretrained weights are not available for {type(self).__name__} yet.")
+
         super().__init__()
         self.transformer = Transformer(d_model=d_model,
                                        n_heads=n_heads,
@@ -32,9 +35,6 @@ class T5(Module):
                                        norm=LayerNorm,
                                        norm_position="pre",
                                        use_output_head=True)
-        
-        if pretrained:
-            self.load_state_dict(None)
 
     def forward(self, input_ids, decoder_input_ids=None, pad_idx=None, return_attn=False):
         if decoder_input_ids is None:

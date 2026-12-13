@@ -17,6 +17,9 @@ class Swin(Module):
                  norm_layer=LayerNorm,
                  use_head=True,
                  pretrained=False):
+        if pretrained:
+            raise NotImplementedError(f"Pretrained weights are not available for {type(self).__name__} yet.")
+
         super().__init__()
         self.swin = SwinTransformer(patch_size,
                                     n_classes,
@@ -28,9 +31,6 @@ class Swin(Module):
                                     keep_prob,
                                     norm_layer,
                                     use_head)
-        
-        if pretrained:
-            self.load_state_dict(None)
 
     def forward(self, x: Tensor) -> Tensor:
         return self.swin(x)

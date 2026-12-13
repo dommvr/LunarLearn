@@ -109,6 +109,9 @@ class EfficientNet(Module):
                  activation="swish",
                  final_activation=None,
                  pretrained=False):
+        if pretrained:
+            raise NotImplementedError(f"Pretrained weights are not available for {type(self).__name__} yet.")
+
         xp = backend.xp
         from lunarlearn.nn.activations import get_activation
         super().__init__()
@@ -199,9 +202,6 @@ class EfficientNet(Module):
         self.fc = Dense(num_classes)
 
         self.final_act = get_activation(final_activation)
-
-        if pretrained:
-            self.load_state_dict(None)
 
     def forward(self, x: Tensor):
         x = self.stem_conv(x)

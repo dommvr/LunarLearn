@@ -76,6 +76,9 @@ class DeepLabV3(Module):
                  activation="relu",
                  final_activation=None,
                  pretrained=False):
+        if pretrained:
+            raise NotImplementedError(f"Pretrained weights are not available for {type(self).__name__} yet.")
+
         from lunarlearn.train.models.segmentation.unet import DownBlock, DoubleConv
         from lunarlearn.nn.activations import get_activation
         super().__init__()
@@ -96,9 +99,6 @@ class DeepLabV3(Module):
 
         self.final_conv = Conv2D(filters=num_classes, kernel_size=1, strides=1)
         self.final_act = get_activation(final_activation)
-
-        if pretrained:
-            self.load_state_dict(None)
 
     def forward(self, x: Tensor):
         input_h, input_w = x.shape[2], x.shape[3]
@@ -130,6 +130,9 @@ class DeepLabV3Plus(Module):
                  final_activation=None,
                  low_level_filters=48,
                  pretrained=False):
+        if pretrained:
+            raise NotImplementedError(f"Pretrained weights are not available for {type(self).__name__} yet.")
+
         from lunarlearn.train.models.segmentation.unet import DownBlock, DoubleConv
         from lunarlearn.nn.activations import get_activation
         super().__init__()
@@ -178,9 +181,6 @@ class DeepLabV3Plus(Module):
                                  strides=1)
         
         self.final_act = get_activation(final_activation)
-
-        if pretrained:
-            self.load_state_dict(None)
 
     def forward(self, x: Tensor):
         input_h, input_w = x.shape[2], x.shape[3]

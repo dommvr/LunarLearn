@@ -19,6 +19,9 @@ class LLaMA(Module):
         keep_prob: float = 1.0,
         pretrained: bool = False
     ):
+        if pretrained:
+            raise NotImplementedError(f"Pretrained weights are not available for {type(self).__name__} yet.")
+
         super().__init__()
         self.transformer = Transformer(
             d_model=d_model,
@@ -37,9 +40,6 @@ class LLaMA(Module):
             decoder_only=True,
             use_output_head=True
         )
-
-        if pretrained:
-            self.load_state_dict(None)
 
     def forward(self, input_ids, pad_idx=None, cache=None, use_cache=False):
         return self.transformer(input_ids, pad_idx=pad_idx, cache=cache, use_cache=use_cache)

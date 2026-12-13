@@ -978,9 +978,9 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Trainer | `train/trainer.py` | Rdzeń | L3 | L0 | Kolejność importów zweryfikowana w F1.1 (K-028) |
 | Callbacki, metryki, grad processor, scheduler manager, freeze manager | `train/callbacks/`, `metrics/`, `gradient_processor/`, `scheduler_manager/`, `freezemanager/`, `utils/` | Zostaje | L2 | L0 | K-023 |
 | Finetuning (LoRA, adaptery…) | `train/finetuning/` | Zostaje | L3 | L0 | |
-| Zoo: vision | `train/models/vision/` | Zostaje | L1 (ResNet: L3) | L0 | K-025, K-035 |
-| Zoo: nlp | `train/models/nlp/` | Zostaje | L1 (GPT-2 mały: L3) | L0 | K-025 |
-| Zoo: segmentation | `train/models/segmentation/` | Zostaje | L1 (U-Net: L3) | L0 | K-025 |
+| Zoo: vision | `train/models/vision/` | Zostaje | L1 (ResNet: L3) | L0 | `pretrained=True` zgłasza błąd zgodnie z D-010. Otwarte K-035, K-060, K-233. |
+| Zoo: nlp | `train/models/nlp/` | Zostaje | L1 (GPT-2 mały: L3) | L0 | `pretrained=True` zgłasza błąd zgodnie z D-010. Otwarte K-232. |
+| Zoo: segmentation | `train/models/segmentation/` | Zostaje | L1 (U-Net: L3) | L0 | `pretrained=True` zgłasza błąd zgodnie z D-010. |
 | Zoo: detection | `train/models/detection/` | Zostaje | L1 | L0 | `FasterRCNN` i publiczne komponenty eksportowane od F1.1 (D-015) |
 | Zoo: diffusion, hybrid | `train/models/diffusion/`, `hybrid/` | Zostaje | L1 (DDPM toy: L3) | L0 | |
 | Skrypty treningowe | `examples/train_yolo.py`, `examples/train_clip.py`, `examples/train_dino.py` | Zostaje | — | — | Przeniesione zgodnie z D-011. K-026 otwarte. |
@@ -1259,7 +1259,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-022 | naprawione (`1a0ff40`) | `tokenizer/bpe.py`, `tokenizer/unigram.py`, `tokenizer/utils.py` | Dodano obsługę `re` podczas normalizacji i wczytywania modeli oraz zapis silnika wyrażenia. Poprawiono literówkę w nazwie modułu (D-021). |
 | K-023 | otwarte | `train/metrics/utils.py:327`, `:477` | Niezdefiniowane `ops`, `box_iou`. |
 | K-024 | otwarte | `nn/layers/base_layer.py:135`, `:251` | `get_submodule` zdefiniowane dwa razy — druga definicja nadpisuje pierwszą. |
-| K-025 | otwarte | 18 plików w `train/models/**` (np. `vision/alexnet.py:104`, `nlp/gpt2.py:35`) | `if pretrained: self.load_state_dict(None)` — wywali się. D-010. |
+| K-025 | naprawione (F1.9, pkt 4) | `train/models/{nlp,segmentation,vision}/` | 18 konstruktorów bazowych kończy `pretrained=True` z `NotImplementedError` przed tworzeniem warstw. Test wszystkich 68 klas z tym argumentem sprawdza komunikat z nazwą konkretnego modelu (D-010). |
 | K-026 | otwarte | `examples/train_clip.py:45,55`, `examples/train_dino.py` | Niezdefiniowane nazwy (`optimizer`; `ops`, `DINO`, `VisionTransformer`, `AdamW`, `multi_crop_loader`). Naprawa w F7. |
 | K-027 | naprawione (F1.8-E, krok 5) | `core/backend/context.py:97,103` | `precision_and_device` odczytywało nieistniejące `backend.CUPY_AVAILABLE`. Cztery konteksty korzystają z setterów i wspólnego stosu stanu, z eksportem zgodnym z D-014. |
 | K-028 | zweryfikowane (`2732acb`, `0585dc9`) | `train/trainer.py:1-7` | Importy na górze modułu są bezpieczne. `trainer` importuje się w świeżym procesie oraz po każdym z sześciu pakietów z kroku 15. Strażnik AST potwierdza brak cyklu przez `trainer`. W przeglądzie F1.1 każdy z 389 modułów zaimportowano jako pierwszy i nie wystąpił żaden błąd cyklu. |
@@ -1466,6 +1466,8 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-229 | otwarte | `data/synthetic/make_sparse_classification.py:83` | `inf_sorted[pos]` jest liczone przed odrzuceniem `pos == n_informative`, więc na CPU `make_sparse_classification()` zgłasza `IndexError: index 50 is out of bounds`. Na GPU błąd się nie pojawia, bo CuPy nie zgłasza indeksów spoza zakresu. → F6. |
 | K-230 | otwarte | `nn/loss/loss.py:62–83` (`CrossEntropy`) | Docstring obiecuje prawdopodobieństwa po softmax i etykiety one-hot. `forward` deleguje do `ops.cross_entropy`, które stosuje `log_softmax` do logitów i wymaga indeksów klas (D-044). Na CPU dla logitów `[[2, 0]]` oraz indeksu `[0]` wynik to ok. 0,126928. Podanie prawdopodobieństw podnosi wynik do ok. 0,383166, a etykieta `[[1, 0]]` zgłasza `ValueError` dla kształtu. Zadanie: F2.4N. |
 | K-231 | otwarte | `nn/loss/loss.py:100–130` (`Focal`) | `Focal()` zgłasza `TypeError`, bo `__init__` woła `super().__init__(trainable=False)`, a `BaseLoss` nie ma konstruktora. Potwierdzone na CPU. Docstring obiecuje prawdopodobieństwa po softmax oraz indeksy klas lub one-hot, a `ops.focal` przyjmuje logity i etykiety z [0, 1] dla każdego elementu. Zadanie: F3 gr. 5. |
+| K-232 | otwarte | `nn/transformer/transformer.py:66–80`, `nn/transformer/decoder_block.py:23` | `Transformer` wywołuje `DecoderBlock(cross_attn=...)`, którego argument nazywa się `use_cross_attn`. `GPT2Small(vocab_size=16)` kończy się `TypeError` na CPU. Z-047. |
+| K-233 | otwarte | `train/models/vision/resnet.py:17–26,31` | `ResNet` ustawia `self.groups` po wywołaniach `_make_layer`, które już odczytują to pole. `ResNet18(stem=False)` kończy się `AttributeError` na CPU. Z-047. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1541,3 +1543,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-044 | 2026-12-13 | F1.9, Codex | Doprecyzować warunek w pkt 1 F1.9. Uznanie jawnego wyboru straty z autogradem i ponawiania z D-053 pozwoli wznowić usuwanie starego silnika bez dodawania selektora fuzji ani estymatora. | przyjęta → D-056, prompt F1.9, pkt 1 (PLAN.md) |
 | Z-045 | 2026-12-13 | F1.9, Codex | Przypisać K-230 do zadania o stratach i uzgodnić docstring `CrossEntropy` z kontraktem logitów i indeksów klas opisanym w D-044. | przyjęta → K-230 w F2.4 (tabela w §4) i prompcie F1.11 (PLAN.md) |
 | Z-046 | 2026-12-13 | rozstrzygnięcie Q-11, Claude Code | Dopisać K-231 (`Focal` nie daje się utworzyć, docstring niezgodny z `ops.focal`) do F3 gr. 5, razem z testami tej straty. Nie blokuje F1.9. | przyjęta → F3 gr. 5 (PLAN.md) |
+| Z-047 | 2026-12-13 | F1.9, Codex | Zaplanować K-232 w grupie transformerów F3 i K-233 w F7 przed testami treningu GPT-2 i ResNetu. Oba błędy są widoczne już przy konstruowaniu modeli. | otwarta |

@@ -56,6 +56,9 @@ class UpBlock(BaseLayer):
 
 class UNet(Module):
     def __init__(self, num_classes, filters, depth, mode, norm_layer, activation, final_activation, pretrained=False):
+        if pretrained:
+            raise NotImplementedError(f"Pretrained weights are not available for {type(self).__name__} yet.")
+
         from lunarlearn.nn.activations import get_activation
         super().__init__()
         self.encoder = ModuleList([DownBlock(filters*(2**i), norm_layer, activation) for i in range(depth)])
@@ -70,9 +73,6 @@ class UNet(Module):
                 self.final_activation = get_activation("sigmoid")
             else:
                 self.final_activation = get_activation("softmax")
-
-        if pretrained:
-            self.load_state_dict(None)
 
     def forward(self, x):
         skips = []

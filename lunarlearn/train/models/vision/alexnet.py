@@ -42,6 +42,9 @@ class AlexNet(Module):
                  activation="relu",
                  final_activation=None,
                  pretrained=False):  # e.g. "softmax" or None for logits
+        if pretrained:
+            raise NotImplementedError(f"Pretrained weights are not available for {type(self).__name__} yet.")
+
         from lunarlearn.nn.activations import get_activation
         super().__init__()
 
@@ -100,9 +103,6 @@ class AlexNet(Module):
         
         self.fc3 = Dense(num_classes)
         self.final_act = get_activation(final_activation)
-
-        if pretrained:
-            self.load_state_dict(None)
 
     def forward(self, x: Tensor):
         x = self.block1(x)

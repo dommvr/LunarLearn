@@ -72,6 +72,9 @@ class RegNetBlock(BaseLayer):
 
 class RegNetY16GF(Module):
     def __init__(self, n_classes=1000, pretrained=False):
+        if pretrained:
+            raise NotImplementedError(f"Pretrained weights are not available for {type(self).__name__} yet.")
+
         super().__init__()
         # Config from paper: depths=[2, 6, 17, 2], widths=[232, 464, 928, 2080]
         depths = [2, 6, 17, 2]
@@ -97,9 +100,6 @@ class RegNetY16GF(Module):
 
         self.head = ModuleList([GlobalAveragePool2D(),
                                 Dense(n_classes)])
-        
-        if pretrained:
-            self.load_state_dict(None)
 
     def forward(self, x):
         x = self.stem(x)

@@ -40,6 +40,9 @@ class GoogLeNet(Module):
                  activation="relu",
                  final_activation=None,
                  pretrained=False):
+        if pretrained:
+            raise NotImplementedError(f"Pretrained weights are not available for {type(self).__name__} yet.")
+
         from lunarlearn.nn.activations import get_activation
         super().__init__()
 
@@ -146,9 +149,6 @@ class GoogLeNet(Module):
         self.dropout = Dropout(keep_prob)
         self.fc = Dense(num_classes)
         self.final_act = get_activation(final_activation)
-
-        if pretrained:
-            self.load_state_dict(None)
 
     def forward(self, x: Tensor) -> Tensor:
         x = self.conv1(x)

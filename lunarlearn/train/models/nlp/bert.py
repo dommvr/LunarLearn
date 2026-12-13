@@ -17,6 +17,9 @@ class BERT(Module):
         use_nsp_head: bool = True,
         pretrained: bool = False
     ):
+        if pretrained:
+            raise NotImplementedError(f"Pretrained weights are not available for {type(self).__name__} yet.")
+
         super().__init__()
         self.transformer = Transformer(
             d_model=d_model,
@@ -51,9 +54,6 @@ class BERT(Module):
                 Activation("gelu"),
                 Dense(2)
             ])
-
-        if pretrained:
-            self.load_state_dict(None)
 
     def forward(self, input_ids: Tensor, pad_idx=None, return_hidden=False, return_attn=False):
         hidden, attn, cache = self.transformer(input_ids, pad_idx=pad_idx, return_attn=return_attn)

@@ -14,6 +14,9 @@ class DeiT(Module):
                  distillation=False,
                  pretrained=False,
                  **kwargs):
+        if pretrained:
+            raise NotImplementedError(f"Pretrained weights are not available for {type(self).__name__} yet.")
+
         super().__init__()
         ff_dim = ff_dim or (d_model * 4)
         self.vit = VisionTransformer(img_size=img_size,
@@ -26,9 +29,6 @@ class DeiT(Module):
                          use_output_head=True,
                          distillation=distillation,
                          **kwargs)
-
-        if pretrained:
-            self.load_state_dict(None)
 
     def forward(self, x):
         return self.vit(x)

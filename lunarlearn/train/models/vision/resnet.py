@@ -5,6 +5,9 @@ from lunarlearn.core import Tensor
 
 class ResNet(Module):
     def __init__(self, block, layers, num_classes, stem, groups=None, pretrained=False):
+        if pretrained:
+            raise NotImplementedError(f"Pretrained weights are not available for {type(self).__name__} yet.")
+
         super().__init__()
         self.stem = ModuleList(Conv2D(64, kernel_size=7, strides=2, padding=3),
                                BatchNorm2D(),
@@ -23,9 +26,6 @@ class ResNet(Module):
         self.groups = groups
 
         self._zero_init_residual()
-
-        if pretrained:
-            self.load_state_dict(None) #will add weights layter
 
     def _make_layer(self, block, num_blocks, filters, strides):
         if self.groups is not None:

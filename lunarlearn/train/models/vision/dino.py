@@ -43,6 +43,9 @@ class DINO(Module):
                  temperature: float = 0.1,
                  use_multi_crop: bool = False,
                  pretrained: bool = False):
+        if pretrained:
+            raise NotImplementedError(f"Pretrained weights are not available for {type(self).__name__} yet.")
+
         super().__init__()
 
         self.backbone = VisionTransformer(d_model=d_model,
@@ -62,9 +65,6 @@ class DINO(Module):
         self.use_multi_crop = use_multi_crop
 
         self.center = ops.zeros((1, out_dim))
-
-        if pretrained:
-            self.load_state_dict(None)
 
     @backend.no_grad()
     def update_teacher(self):
