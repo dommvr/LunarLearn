@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — naprawy podstawowych strat w F2.4N. Następne zadanie to F2.5.
+Ostatnia aktualizacja: 2026-12-13 — testy podstawowych optymalizatorów w F2.5. Następne zadanie to F2.5N.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-13 — naprawy podstawowych strat w F2.4N. Nastę
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.5 — testy optymalizatorów podstawowych. Przegląd F2.4N-C jest opcjonalny. K-095 pozostaje oznaczony `xfail` do F2.5N. |
-| Testy | F2.4N. `pytest` — 4308 passed, 1 xfailed (K-095), 0 failed, 0 skipped. `pytest -m gpu tests/core` — 3773 passed, 0 xfailed, 0 failed, 0 skipped. |
+| Następne zadanie | F2.5N — naprawa podstawowych optymalizatorów, w tym nowych K-330 i K-331 z markerów `xfail`. |
+| Testy | F2.5. `pytest` — 4342 passed, 21 xfailed, 0 failed, 0 skipped. `pytest -m gpu tests/nn/optim` — 7 passed, 0 xfailed, 0 failed, 0 skipped. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -412,6 +412,37 @@ Celowe uszkodzenia sprawdzono pojedynczo na kopii z tymczasową poprawką K-287.
 - `pytest -m gpu tests/core` na GTX 1060 zakończył się wynikiem 3773 passed w 322 s. W osobnej próbie K-287 na GPU wynik 0,413786 oraz gradienty względem logitów i celów zgodziły się z PyTorchem.
 - Ruff zaliczył trzy zmienione pliki Python. `ruff check lunarlearn tests` nadal zgłasza 76 dotychczasowych problemów. Brak nowych K i propozycji Z.
 
+### Weryfikacja F2.5
+
+| Grupa | Wynik | Markery |
+|---|---|---|
+| Pięć kroków SGD, SGDMomentum, Adam i AdamW bez zaniku, float64 | 7 passed | — |
+| Wagi float32 po każdym kroku względem PyTorcha oraz zgodność CPU ↔ GPU | 7 passed na CPU, 7 passed na GPU | `gpu` dla porównania urządzeń |
+| Brak gradientu po aktualizacji i pierwszy gradient w trzecim kroku | 1 passed, 2 xfailed | K-288 |
+| Automatyczny zanik AdamW, jawny wyłącznik i zanik przed aktualizacją w czterech klasach | 1 passed, 5 xfailed | K-270, K-271 |
+| Priorytety `base_lr` i `lr_scale`, niezmienny krok drugiego parametru | 6 passed, 3 xfailed | K-204, K-330 |
+| Priorytety i skale zaniku, wyłączenie zaniku i zamrożenie parametru lub warstwy | 5 passed, 8 xfailed | K-095, K-331 |
+| Delegowanie kroku do optymalizatora parametru lub warstwy | 7 passed | — |
+| `zero_grad` dla obu formatów listy i istniejący test `Module.zero_grad` | 3 xfailed (1 z F2.1) | K-095, K-273 |
+
+- Test tabelaryczny sprawdza wagi macierzy i skalara po każdym z pięciu kroków, zachowanie danych gradientu oraz tożsamość tablicy wag. Wzorzec `SGDMomentum` używa `torch.optim.SGD` z krokiem `lr * (1 - beta)` według Z-032.
+- Gdy skala parametru ma domyślne `1.0`, test używa skali warstwy. Gdy obie skale kroku są jawnie różne od domyślnych, test egzekwuje pierwszeństwo parametru z docstringa. Skale zaniku parametru i warstwy są mnożone.
+- Na kopii pakietu poza repo z tymczasowymi poprawkami wszystkie 55 przypadków CPU (w tym `Module.zero_grad`) i 7 GPU przeszło z `--runxfail`. Setter z K-095 odsłonił na kopii błędy kolejności zaniku K-271 i zmiany globalnego zaniku K-331. Zapis i odczyt stanu (K-272) należy do F4.
+- Szybki `pytest` trwał 82 s. Testy float32 GPU przeszły na GTX 1060. Ruff zaliczył nowy plik testowy, a `ruff check lunarlearn tests` zgłasza 76 dotychczasowych problemów. Brak nowych decyzji, pytań i propozycji zmian planu.
+
+Celowe uszkodzenia sprawdzono pojedynczo, przywracając tymczasowe poprawki przed każdym przebiegiem.
+
+| Uszkodzenie | Testy, które je wykryły |
+|---|---|
+| Pominięcie korekcji obciążenia obu momentów w `Adam` | `test_optimizer_five_steps_match_torch` dla `adam-default` i `adam-custom` |
+| Zanik po aktualizacji wag | `test_adamw_weight_decay_matches_torch[decay-before-update]`, `test_sgd_parameter_weight_decay_matches_torch`, oba przypadki `test_sgd_momentum_and_adam_decay_the_old_weights` |
+| Skalowanie kroku w miejscu | Oba przypadki `test_sgd_lr_scale_does_not_change_the_global_rate` |
+| Wspólny licznik kroków w Adamie i AdamW | Oba przypadki `test_adaptive_optimizer_counts_steps_for_each_parameter` |
+| Mnożenie obu skal kroku bez uwzględnienia priorytetu | `test_sgd_learning_rate_priority[parameter-scale-overrides-layer]` |
+| Skalowanie zaniku w miejscu | Oba przypadki `test_adamw_decay_scale_does_not_change_the_optimizer_default` |
+| Wyłączony automatyczny zanik AdamW | `test_adamw_weight_decay_matches_torch[automatic]` |
+| Pominięcie słowników z metadanymi w `zero_grad` | `test_optimizer_zero_grad_clears_backward_gradients[parameters-with-layer]` |
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -453,7 +484,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L4 | F2.2N potwierdziło wartości i gradienty aktywacji oraz rozkłady i ortogonalność wag na CPU i w przypadkach GPU z F2.2. F2.2a sprawdza flagę `uniform`, losowość `Orthogonal` i domyślny bias. F2.2aN potwierdziło pojedyncze wywołanie hooków na wyniku końcowym, zachowanie float32 przy skalowaniu wag i działanie `leaky_relu` na CPU przy aktywnym GPU. Integracja z warstwami konwolucyjnymi i RNN pozostaje w K-060 i K-265. K-313 dotyczy gradientu `power` w rdzeniu. |
 | Warstwy | `nn/layers/` | Rdzeń | L4 | L4 (podstawowe), L0 (pozostałe) | F2.3N potwierdziło na CPU i GPU wartości oraz gradienty `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU` i `Identity` w przypadkach opisanych w §1. `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Przegląd F2.3N-C potwierdził te wyniki. F2.3a potwierdziło inicjalizację `auto`, skalę i normalizację przy transpozycji wag, metadane kształtu oraz `Dense` i `Dropout` na GPU w `autocast`. F2.3aN zamknęło K-325–K-327. Nadmiarowy klucz odłożonego stanu opisuje K-328. Pozostałe warstwy czekają m.in. na K-013, K-060, K-061, K-098, K-161, K-162, K-169, K-291–K-296, K-299. `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L2 (podstawowe), L0 (pozostałe) | F2.4–F2.4N potwierdziły wartości i gradienty `CrossEntropy`, `MeanSquaredError` i obu strat binarnych na CPU, w tym dla predykcji `(N, 1)` i celów `(N,)` w obu stratach binarnych. Zaktualizowano docstringi czterech klas. `YOLOLoss` zależy od `train/models/detection/utils.py`. |
-| Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L0 | `Adam` ma test przeniesienia stanu po pierwszym kroku i zgodności drugiego kroku z CPU (L1 dla tego wariantu). Dla `SGD` sprawdzono jeden krok bez biasu na CPU i GPU względem wzoru `W − lr · grad` z gradientem PyTorcha. K-095, K-204, K-222, K-270–K-273, K-288, K-297 |
+| Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L1 (podstawowe), L0 (pozostałe) | F2.5 potwierdziło pięć kroków `SGD`, `SGDMomentum`, `Adam` i `AdamW` bez zaniku względem PyTorcha na CPU i GPU. `Adam` ma też test przeniesienia stanu po pierwszym kroku i zgodności drugiego kroku z CPU. F2.5N obejmuje K-095, K-204, K-270, K-271, K-273, K-288, K-330 i K-331. Otwarte też K-222, K-272 (F4), K-297. |
 | Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L0 | K-226, K-254 |
 | Regularyzatory | `nn/regularizers/` | Zostaje | L2 | L0 | jacobian, hessian_trace (i inne wymagające pochodnych 2. rzędu — do ustalenia w F3) **zamrożone** (D-008, K-014). K-298. |
 | Reparametryzacje wag | `nn/normalization/` | Zostaje | L2 | L0 | K-015, K-097 |
@@ -815,6 +846,8 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-327 | naprawione (`60f2959`) | `nn/layers/dense.py:65–89`, `nn/layers/dropout.py:32–37` | Walidacja odrzucała `np.float32` i `np.float16` w `keep_prob` i `gain`. `np.float64` w `keep_prob` promowało wynik `Dense` z float32 do float64. Walidacja przez `numbers.Real` przyjmuje te skalary, a zapis jako `float` zachowuje typ wyniku. Zadanie: F2.3aN. |
 | K-328 | otwarte | `nn/layers/base_layer.py:107,129–130` | `BaseLayer` odkłada nadmiarowe klucze wczytane do warstwy bez parametrów. Po wczytaniu starego stanu `Dropout` ponowny zapis przed `initialize()` zachowuje odłożony klucz `keep_prob`. Próba z wartością 0,8 w stanie i 0,5 w konstruktorze potwierdziła ustawienie 0,5 oraz zniknięcie odłożonego klucza po `initialize()`. Do uwzględnienia przy sprawdzaniu nadmiarowych kluczy w F4. |
 | K-329 | naprawione (`cadad04`) | `nn/loss/loss.py:283` (`MeanSquaredError`) | Docstring MSE opisuje bezpośrednie odejmowanie wartości z rozgłaszaniem, redukcję do średniej oraz gradient obu argumentów. |
+| K-330 | otwarte | `nn/optim/optimizers/base_optimizer.py:83,94–96` | `_get_lr` mnoży obie skale mimo pierwszeństwa parametru zadeklarowanego w docstringu. Dla `base_lr=0.2`, skali parametru 0,25 i skali warstwy 0,5 używa kroku 0,025 zamiast 0,05. Przypadek używa kroku bazowego warstwy, co pozwala odtworzyć usterkę niezależnie od K-204. Zadanie: F2.5N. |
+| K-331 | otwarte | `nn/optim/optimizers/base_optimizer.py:129–138` | `_apply_weight_decay` przy globalnym zaniku przypisuje do `wd` tę samą tablicę co `self.weight_decay`. Mnożenie w miejscu przez skalę parametru lub warstwy 0,5 zmienia globalny zanik z 0,5 na 0,25 już dla następnego parametru. Po usunięciu K-095 na kopii drugi parametr z wagą −2,5 i zerowym gradientem dostał wagę −2,4375 zamiast −2,375 (`lr=0.1`). Zadanie: F2.5N. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
