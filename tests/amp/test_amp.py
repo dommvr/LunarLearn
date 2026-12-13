@@ -2,9 +2,11 @@
 
 import numpy as np
 import pytest
+import torch
+import torch.nn.functional as F
 
 from tests.core.ops_checks import ops_backend as ops_backend
-from tests.helpers import assert_close_torch
+from tests.helpers import assert_close_torch, to_torch
 
 
 @pytest.fixture
@@ -61,8 +63,8 @@ def gpu_amp(lunar, gpu, amp):
     ("multiply", "float32", "float16", "float16"),
     ("exp", "float16", "float32", "float32"),
     ("divide", "float16", "float32", "float32"),
-    ("sum", "float16", "float32", "float16"),
-    ("softmax", "float16", "float32", "float16"),
+    pytest.param("sum", "float16", "float32", "float32", marks=pytest.mark.xfail(strict=True, reason="K-246")),
+    pytest.param("softmax", "float16", "float32", "float32", marks=pytest.mark.xfail(strict=True, reason="K-246")),
     ("mean", "float32", "float32", "float32"),
     ("unknown_op", "float16", "float32", "float32"),
 ])
@@ -81,6 +83,66 @@ def test_dispatch_compute_and_return_types(lunar, gpu_amp, name, source, compute
     out.backward()
     assert x.grad.dtype == np.dtype(source)
     assert x.grad.item() == 1
+
+
+@pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-246")
+@pytest.mark.parametrize("name,reference", [
+    ("mean", torch.mean),
+    ("cross_entropy", F.cross_entropy),
+    ("nll_loss", F.nll_loss),
+    ("mean_squared_error", F.mse_loss),
+])
+def test_half_reduction_preserves_scaled_master_gradient(lunar, gpu_amp, name, reference):
+    scale = 2**16
+    lunar.set_scaling_factor(scale)
+    # Four samples keep |dL/dx| below 1, so S * dL/dx still fits in float16.
+    values = np.array([[1, -0.5], [-1, 0.5], [0.25, 0], [0, -0.75]], dtype=np.float16)
+    if name == "nll_loss":
+        values = F.log_softmax(to_torch(values, dtype=torch.float32), dim=1).half().numpy()
+    targets = []
+    torch_targets = []
+    if name in ("cross_entropy", "nll_loss"):
+        labels = np.array([0, 1, 1, 0], dtype=np.int64)
+        targets = [lunar.Tensor(labels, dtype=np.int64)]
+        torch_targets = [to_torch(labels)]
+    elif name == "mean_squared_error":
+        target = np.full_like(values, 0.25)
+        targets = [lunar.Tensor(target, dtype=np.float16)]
+        torch_targets = [to_torch(target, dtype=torch.float32)]
+
+    x = to_torch(values, dtype=torch.float32, requires_grad=True)
+    expected = reference(x, *torch_targets)
+    expected.backward()
+
+    p = lunar.Parameter(values)
+    with gpu_amp.autocast():
+        activation = p.to_compute()
+        assert activation.dtype == np.float16
+        loss = getattr(lunar.ops, name)(activation, *targets)
+    gpu_amp.scale_loss(loss).backward()
+    assert p.master.grad.dtype == np.float32
+    assert_close_torch(p.master.grad / scale, x.grad, rtol=np.finfo(np.float16).eps, atol=0)
+    assert loss.dtype == np.float32
+    assert_close_torch(loss, expected)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("as_tensor", [
+    pytest.param(False, id="cupy", marks=pytest.mark.xfail(strict=True, reason="K-250")),
+    pytest.param(True, id="tensor"),
+])
+def test_mse_with_float32_target_keeps_large_loss_finite(lunar, gpu, gpu_amp, as_tensor):
+    from lunarlearn.nn.loss import MeanSquaredError
+
+    predictions = lunar.Tensor([[301.0], [-302.0]], dtype=np.float16)
+    target = gpu.array([[1.0], [-2.0]], dtype=gpu.float32)
+    if as_tensor:
+        target = lunar.Tensor(target, dtype=np.float32)
+    with gpu_amp.autocast():
+        loss = MeanSquaredError()(predictions, target)
+    assert loss.dtype == np.float32
+    assert loss.data.item() == (300**2 + (-300)**2) / 2
 
 
 @pytest.mark.gpu
