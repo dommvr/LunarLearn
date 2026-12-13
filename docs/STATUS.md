@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — testy podstawowych strat F2.4 na CPU. Następne zadanie to F2.4N.
+Ostatnia aktualizacja: 2026-12-13 — naprawy podstawowych strat w F2.4N. Następne zadanie to F2.5.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-13 — testy podstawowych strat F2.4 na CPU. Nast
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.4N — naprawa K-287 i aktualizacja docstringów strat podstawowych (K-230, K-329). K-095 pozostaje oznaczony `xfail` do F2.5N. |
-| Testy | F2.4. `pytest` — 4307 passed, 2 xfailed (K-095, K-287), 0 failed, 0 skipped. Ostatni `pytest -m gpu` w F2.3aN — 3853 passed, 0 xfailed, 0 failed, 0 skipped. |
+| Następne zadanie | F2.5 — testy optymalizatorów podstawowych. Przegląd F2.4N-C jest opcjonalny. K-095 pozostaje oznaczony `xfail` do F2.5N. |
+| Testy | F2.4N. `pytest` — 4308 passed, 1 xfailed (K-095), 0 failed, 0 skipped. `pytest -m gpu tests/core` — 3773 passed, 0 xfailed, 0 failed, 0 skipped. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -404,6 +404,14 @@ Celowe uszkodzenia sprawdzono pojedynczo na kopii z tymczasową poprawką K-287.
 | Stałe `eps=1e-8` mimo `eps=0` w `CrossEntropy` | `test_cross_entropy_channel_axis_and_extreme_logits_match_torch` |
 | Stałe `eps=1e-8` mimo własnego `eps` w BCE | `test_binary_cross_entropy_clips_endpoint_probabilities[custom]` |
 
+### Weryfikacja F2.4N
+
+- Naprawy w `cadad04`. Dla logitów `(N, 1)` i celu `(N,)` BCE z logitów oblicza średnią z N par. Zdjęto marker K-287. K-095 czeka na F2.5N.
+- Przykład z docstringa `CrossEntropy` zwrócił 0,126928. Docstringi obu strat binarnych opisują wybór na podstawie wyjścia modelu, a MSE opisuje rozgłaszanie wartości i gradient obu argumentów.
+- Testy celowane klas strat i operacji grupy D objęły `focal`, `binary_cross_entropy_dice` i obie operacje BCE. Wynik to 115 passed. Pełny szybki `pytest` trwał 98 s.
+- `pytest -m gpu tests/core` na GTX 1060 zakończył się wynikiem 3773 passed w 322 s. W osobnej próbie K-287 na GPU wynik 0,413786 oraz gradienty względem logitów i celów zgodziły się z PyTorchem.
+- Ruff zaliczył trzy zmienione pliki Python. `ruff check lunarlearn tests` nadal zgłasza 76 dotychczasowych problemów. Brak nowych K i propozycji Z.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -444,7 +452,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Module, kontenery, Stateful | `nn/*.py`, `nn/layers/base_layer.py`, `core/stateful.py` | Rdzeń | L4 | L2 | Zgodność forwardu i gradientów `Sequential` z PyTorchem. F2.1N potwierdziło przejście po drzewie, unikatowe parametry, inspekcję, niezależne kopie stanu i wczytanie leniwych wag przed pierwszym forwardem. Sprawdzono wczytanie stanu CPU ↔ GPU i zachowanie cykli oraz współdzielenia przez `Stateful.to`. F2.1a pokrywa kopie zwykłych tablic, ponowny zapis stanu odłożonego, tryby po `summary`, liczniki i krotki. F2.1aN potwierdza gradienty po `summary`, inspekcję dzieci warstw, `SharedBlock` dla zwykłego `Module`, przejście po zagnieżdżonych sekwencjach i walidację ich długości przy wczytywaniu stanu. `zero_grad` czeka na K-095. Otwarte też K-304 (F3, F7), K-302 i K-305 (F4). |
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L4 | F2.2N potwierdziło wartości i gradienty aktywacji oraz rozkłady i ortogonalność wag na CPU i w przypadkach GPU z F2.2. F2.2a sprawdza flagę `uniform`, losowość `Orthogonal` i domyślny bias. F2.2aN potwierdziło pojedyncze wywołanie hooków na wyniku końcowym, zachowanie float32 przy skalowaniu wag i działanie `leaky_relu` na CPU przy aktywnym GPU. Integracja z warstwami konwolucyjnymi i RNN pozostaje w K-060 i K-265. K-313 dotyczy gradientu `power` w rdzeniu. |
 | Warstwy | `nn/layers/` | Rdzeń | L4 | L4 (podstawowe), L0 (pozostałe) | F2.3N potwierdziło na CPU i GPU wartości oraz gradienty `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU` i `Identity` w przypadkach opisanych w §1. `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Przegląd F2.3N-C potwierdził te wyniki. F2.3a potwierdziło inicjalizację `auto`, skalę i normalizację przy transpozycji wag, metadane kształtu oraz `Dense` i `Dropout` na GPU w `autocast`. F2.3aN zamknęło K-325–K-327. Nadmiarowy klucz odłożonego stanu opisuje K-328. Pozostałe warstwy czekają m.in. na K-013, K-060, K-061, K-098, K-161, K-162, K-169, K-291–K-296, K-299. `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
-| Funkcje strat | `nn/loss/` | Rdzeń | L4 | L2 (podstawowe w przechodzących przypadkach), L0 (pozostałe) | F2.4 porównuje wartości i gradienty `CrossEntropy`, `MeanSquaredError` i obu strat binarnych z PyTorchem na CPU. Wariant z logitami `(N, 1)` i celami `(N,)` ma `xfail` (K-287). K-230 i K-329 dotyczą docstringów. `YOLOLoss` zależy od `train/models/detection/utils.py`. |
+| Funkcje strat | `nn/loss/` | Rdzeń | L4 | L2 (podstawowe), L0 (pozostałe) | F2.4–F2.4N potwierdziły wartości i gradienty `CrossEntropy`, `MeanSquaredError` i obu strat binarnych na CPU, w tym dla predykcji `(N, 1)` i celów `(N,)` w obu stratach binarnych. Zaktualizowano docstringi czterech klas. `YOLOLoss` zależy od `train/models/detection/utils.py`. |
 | Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L0 | `Adam` ma test przeniesienia stanu po pierwszym kroku i zgodności drugiego kroku z CPU (L1 dla tego wariantu). Dla `SGD` sprawdzono jeden krok bez biasu na CPU i GPU względem wzoru `W − lr · grad` z gradientem PyTorcha. K-095, K-204, K-222, K-270–K-273, K-288, K-297 |
 | Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L0 | K-226, K-254 |
 | Regularyzatory | `nn/regularizers/` | Zostaje | L2 | L0 | jacobian, hessian_trace (i inne wymagające pochodnych 2. rzędu — do ustalenia w F3) **zamrożone** (D-008, K-014). K-298. |
@@ -724,7 +732,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-227 | otwarte | `data/synthetic/make_regression.py:39` | `_get_rng(xp, random_state)` przekazuje dwa argumenty do funkcji jednoargumentowej. `make_regression()` zgłasza `TypeError`. → F6. |
 | K-228 | otwarte | `data/synthetic/utils.py:187` (`_triangle_mask`), wywołania w `make_shapes.py:108,131`, `make_bouncing_shapes.py:86`, `make_shapes_caption.py:67`, `make_attribute_binding.py:66` | Wywołania nie pasują do `_triangle_mask(yy, xx, cy, cx, size, theta, dtype)`, które zwraca parę (maska, wierzchołki). `make_shapes` pomija `dtype`, a `make_bouncing_shapes` podaje `r` (`TypeError`). `make_shapes_caption` i `make_attribute_binding` z kształtem `triangle` używają całej pary jako maski (`IndexError`). → F6. |
 | K-229 | otwarte | `data/synthetic/make_sparse_classification.py:83` | `inf_sorted[pos]` jest liczone przed odrzuceniem `pos == n_informative`, więc na CPU `make_sparse_classification()` zgłasza `IndexError: index 50 is out of bounds`. Na GPU błąd się nie pojawia, bo CuPy nie zgłasza indeksów spoza zakresu. → F6. |
-| K-230 | otwarte | `nn/loss/loss.py:62–83` (`CrossEntropy`) | Docstring obiecuje prawdopodobieństwa po softmax i etykiety one-hot. `forward` deleguje do `ops.cross_entropy`, które stosuje `log_softmax` do logitów i wymaga indeksów klas (D-044). Na CPU dla logitów `[[2, 0]]` oraz indeksu `[0]` wynik to ok. 0,126928. Podanie prawdopodobieństw podnosi wynik do ok. 0,383166, a etykieta `[[1, 0]]` zgłasza `ValueError` dla kształtu. Zadanie: F2.4N. |
+| K-230 | naprawione (`cadad04`) | `nn/loss/loss.py:104` (`CrossEntropy`) | Docstring opisuje surowe logity, wewnętrzny log-softmax oraz indeksy klas z [0, C) o kształcie bez osi klas (D-044, D-056). Dla przykładu z logitami `[[2, 0]]` i indeksem `[0]` potwierdzono wynik 0,126928. |
 | K-231 | otwarte | `nn/loss/loss.py:100–130` (`Focal`) | `Focal()` zgłasza `TypeError`, bo `__init__` woła `super().__init__(trainable=False)`, a `BaseLoss` nie ma konstruktora. Potwierdzone na CPU. Docstring obiecuje prawdopodobieństwa po softmax oraz indeksy klas lub one-hot, a `ops.focal` przyjmuje logity i etykiety z [0, 1] dla każdego elementu. Ten sam `TypeError` z konstruktora daje `GANLoss()` (`nn/gans/ganloss.py:14`), więc `GAN` nie da się utworzyć. Zadanie: F3 gr. 5. |
 | K-232 | otwarte | `nn/transformer/transformer.py:66–80`, `nn/transformer/decoder_block.py:23` | `Transformer` wywołuje `DecoderBlock(cross_attn=...)`, którego argument nazywa się `use_cross_attn`. `GPT2Small(vocab_size=16)` kończy się `TypeError` na CPU. Zadanie: F3 gr. 10. |
 | K-233 | otwarte | `train/models/vision/resnet.py:17–26,31` | `ResNet` ustawia `self.groups` po wywołaniach `_make_layer`, które już odczytują to pole. `ResNet18(stem=False)` kończy się `AttributeError` na CPU. Zadanie: F7. |
@@ -764,7 +772,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-284 | otwarte | `train/trainer.py:97` | `train` zawsze przekazuje modelowi `return_activations` i `activations_mode`. Własny `Module` z `forward(self, x)` zgłasza `TypeError`. Zadanie: F2.7N. |
 | K-285 | otwarte | `train/trainer.py:181–200` | `evaluate` uśrednia straty partii bez wag. Dla 20 próbek w partiach po 8 daje 2,171 zamiast 2,088. Zadanie: F2.7N. |
 | K-286 | otwarte | `train/trainer.py:132–133,164–165`, `train/callbacks/` | `Trainer` woła `on_batch_end` i `on_epoch_end` z innymi argumentami, niż przyjmują `EarlyStopping` i `ModelCheckpoint`, które nie mają też `on_batch_end`. `stop_training` nikt nie czyta. Zadanie: F4. |
-| K-287 | otwarte | `core/tensor/ops.py:3593` (`_binary_cross_entropy_logits_elements`) | Dla logitów (N, 1) i celów (N,) strata jest po cichu liczona na macierzy (N, N): 0,6475 zamiast 0,5142 dla 3 próbek. `binary_cross_entropy` zamienia taki cel na kolumnę, a PyTorch zgłasza błąd. Zadanie: F2.4N. |
+| K-287 | naprawione (`cadad04`) | `core/tensor/ops.py:3598` (`_binary_cross_entropy_with_logits_impl`) | Cel (N,) staje się kolumną (N, 1) przed rozgłaszaniem przy wieloosiowych predykcjach, tak jak w BCE dla prawdopodobieństw. Dla logitów (N, 1) średnia obejmuje N sparowanych składników. Usunięto marker `xfail` po porównaniu wyniku i gradientu z PyTorchem. |
 | K-288 | otwarte | `nn/optim/optimizers/adam.py:41,63–64`, `adamw.py:19,36–37` i 15 innych z `self.t += 1` | Licznik kroków jest wspólny dla wszystkich parametrów. Parametr, który pierwszy gradient dostaje później, ma zaniżony krok. Po 2 pominiętych krokach odchyłka od `torch.optim.Adam` wynosi 0,065 przy `lr=0.1`. Zadanie: F2.5N (`Adam`, `AdamW`), F3 gr. 6 (pozostałe). |
 | K-289 | otwarte | `train/gradient_processor/gradient_processor.py:148–190` | Kontrola NaN/inf następuje po clippingu. Z polityką "zero" norma inf daje współczynnik 0, więc gradient [inf, 3, 4] z `clip_norm=1` staje się [0, 0, 0] zamiast [0, 0,6, 0,8]. Zadanie: F2.6aN. |
 | K-290 | otwarte | `utils/bar/bar.py:56,93–95` | `update` dzieli przez czas od początku epoki. `time.time()` ma na Windows krok ok. 15 ms, więc szybka pierwsza partia zgłasza `ZeroDivisionError` (1999 z 2000 prób). Bez znanej liczby partii średnie epoki są sumami. Zadanie: F2.6aN. |
@@ -806,7 +814,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-326 | naprawione (`60f2959`) | `nn/layers/base_layer.py:116–145` | Dawny bias `(nodes, 1)` dodawał wartości według próbek (K-199). Po transpozycji przy wczytaniu te same wartości były przypisane do jednostek. Usunięto konwersję z `Dense`. Wspólna metoda zgłasza `ValueError` o kształcie, dla leniwej warstwy przy pierwszej inicjalizacji. Zadanie: F2.3aN. |
 | K-327 | naprawione (`60f2959`) | `nn/layers/dense.py:65–89`, `nn/layers/dropout.py:32–37` | Walidacja odrzucała `np.float32` i `np.float16` w `keep_prob` i `gain`. `np.float64` w `keep_prob` promowało wynik `Dense` z float32 do float64. Walidacja przez `numbers.Real` przyjmuje te skalary, a zapis jako `float` zachowuje typ wyniku. Zadanie: F2.3aN. |
 | K-328 | otwarte | `nn/layers/base_layer.py:107,129–130` | `BaseLayer` odkłada nadmiarowe klucze wczytane do warstwy bez parametrów. Po wczytaniu starego stanu `Dropout` ponowny zapis przed `initialize()` zachowuje odłożony klucz `keep_prob`. Próba z wartością 0,8 w stanie i 0,5 w konstruktorze potwierdziła ustawienie 0,5 oraz zniknięcie odłożonego klucza po `initialize()`. Do uwzględnienia przy sprawdzaniu nadmiarowych kluczy w F4. |
-| K-329 | otwarte | `nn/loss/loss.py:225–238` (`MeanSquaredError`) | Docstring obiecuje konwersję indeksów klas na one-hot. `forward` przekazuje argumenty do `ops.mean_squared_error`, które odejmuje tensory według reguł rozgłaszania. Dla predykcji `(2, 3)` i całkowitych etykiet `[0, 2]` operacja zgłasza `ValueError` o niezgodnych kształtach. Uwzględnić przy aktualizacji docstringa MSE przewidzianej w F2.4N. |
+| K-329 | naprawione (`cadad04`) | `nn/loss/loss.py:283` (`MeanSquaredError`) | Docstring MSE opisuje bezpośrednie odejmowanie wartości z rozgłaszaniem, redukcję do średniej oraz gradient obu argumentów. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
