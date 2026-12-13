@@ -12,11 +12,16 @@ class SGD(BaseOptimizer):
         super().__init__(learning_rate)
 
     def step(self, params):
-        """Update parameters or layer descriptors, applying enabled decay first."""
+        """Update parameters, applying enabled decay first.
+
+        Args:
+            params (Iterable[Parameter | dict]): Parameters or descriptors
+                from `Module.parameters(with_layer=True)`.
+        """
         for param, layer, custom_optim in self._iter_params(params):
-            # If param has its own optimizer → delegate and skip
+            # Keep layer settings when delegating the update.
             if custom_optim is not None and custom_optim is not self:
-                custom_optim.step([param])
+                custom_optim.step([{"param": param, "layer": layer}])
                 continue
             # Otherwise, use *this* optimizer to update it
             grad = param.grad

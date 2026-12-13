@@ -36,14 +36,22 @@ class Adam(BaseOptimizer):
         self.state = {}  # store moments per parameter
 
     def step(self, params):
-        """Update parameters or layer descriptors, applying enabled decay first."""
+        """Update parameters, applying enabled decay first.
+
+        Args:
+            params (Iterable[Parameter | dict]): Parameters or descriptors
+                from `Module.parameters(with_layer=True)`.
+
+        Raises:
+            KeyError: If an existing parameter state lacks its update count.
+        """
         xp = backend.xp
         self.t += 1
 
         for param, layer, custom_optim in self._iter_params(params):
-            # If param has its own optimizer → delegate and skip
+            # Keep layer settings when delegating the update.
             if custom_optim is not None and custom_optim is not self:
-                custom_optim.step([param])   # Step only that param
+                custom_optim.step([{"param": param, "layer": layer}])
                 continue
 
             # Otherwise, use *this* optimizer to update it
@@ -54,10 +62,11 @@ class Adam(BaseOptimizer):
                 self.state[param] = {
                     "m": xp.zeros_like(data, dtype=backend.DTYPE),
                     "v": xp.zeros_like(data, dtype=backend.DTYPE),
+                    "step": 0,
                 }
 
             state = self.state[param]
-            step = state.get("step", 0) + 1
+            step = state["step"] + 1
             state["step"] = step
             state["m"] = self.beta1 * state["m"] + (1 - self.beta1) * grad
             state["v"] = self.beta2 * state["v"] + (1 - self.beta2) * (grad * grad)

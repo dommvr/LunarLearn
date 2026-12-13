@@ -407,23 +407,18 @@ def test_optimizer_delegates_to_parameter_and_layer_optimizers(
         pytest.param({}, {}, 0.1, 0.5, id="custom-optimizer-defaults"),
         pytest.param(
             {}, {"decay_exempt": True}, 0.1, 0.0, id="layer-decay-exempt",
-            marks=pytest.mark.xfail(strict=True, reason="K-332", raises=AssertionError),
         ),
         pytest.param(
             {}, {"weight_decay": 0.4}, 0.1, 0.4, id="layer-decay",
-            marks=pytest.mark.xfail(strict=True, reason="K-332", raises=AssertionError),
         ),
         pytest.param(
             {}, {"weight_decay_scale": 0.5}, 0.1, 0.25, id="layer-decay-scale",
-            marks=pytest.mark.xfail(strict=True, reason="K-332", raises=AssertionError),
         ),
         pytest.param(
             {}, {"lr_scale": 0.5}, 0.05, 0.5, id="layer-lr-scale",
-            marks=pytest.mark.xfail(strict=True, reason="K-332", raises=AssertionError),
         ),
         pytest.param(
             {}, {"base_lr": 0.2}, 0.2, 0.5, id="layer-base-lr",
-            marks=pytest.mark.xfail(strict=True, reason="K-332", raises=AssertionError),
         ),
         pytest.param(
             {"base_lr": 0.3, "weight_decay": 0.25}, {"base_lr": 0.2, "weight_decay": 0.4},
