@@ -1,5 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor, ops
+from lunarlearn.core.tensor.ops import _apply_activation_hooks, _suppress_activation_hooks
 
 
 # -----------------------------
@@ -71,12 +72,14 @@ def leaky_relu(x: Tensor, alpha=0.01, **kwargs) -> Tensor:
     Notes:
         - Fully compatible with autograd.
         - Sets `Tensor.grad_fn = 'leaky_relu'`.
+        - Runs input activation hooks on the final result.
     """
-    xp = backend.xp
-    alpha = xp.array(alpha, dtype=x.dtype)
-    out = ops.where(x > 0, x, x * alpha)
+    # Tensor multiplication puts a Python scalar on the input's device.
+    alpha = float(alpha)
+    with _suppress_activation_hooks():
+        out = ops.where(x > 0, x, x * alpha)
     out.grad_fn = "leaky_relu"
-    return out
+    return _apply_activation_hooks(out, x)
 
 def relu6(x: Tensor, **kwargs) -> Tensor:
     """
@@ -88,10 +91,14 @@ def relu6(x: Tensor, **kwargs) -> Tensor:
     Returns:
         Tensor: Tensor with the input shape and values in [0, 6].
             The input derivative is one inside (0, 6) and zero elsewhere.
+
+    Notes:
+        - Sets `Tensor.grad_fn = 'relu6'` before running input activation hooks.
     """
-    out = ops.clip(x, 0, 6)
+    with _suppress_activation_hooks():
+        out = ops.clip(x, 0, 6)
     out.grad_fn = "relu6"
-    return out
+    return _apply_activation_hooks(out, x)
 
 def tanh(x: Tensor, **kwargs) -> Tensor:
     """
@@ -169,10 +176,12 @@ def swish(x: Tensor, **kwargs) -> Tensor:
     Notes:
         - Fully compatible with autograd.
         - Sets `Tensor.grad_fn = 'swish'`.
+        - Runs input activation hooks on the final result.
     """
-    out = x * ops.sigmoid(x)
+    with _suppress_activation_hooks():
+        out = x * ops.sigmoid(x)
     out.grad_fn = "swish"
-    return out
+    return _apply_activation_hooks(out, x)
 
 def mish(x: Tensor, **kwargs) -> Tensor:
     """
@@ -189,16 +198,19 @@ def mish(x: Tensor, **kwargs) -> Tensor:
     Notes:
         - Fully compatible with autograd.
         - Sets `Tensor.grad_fn = 'mish'`.
+        - Runs input activation hooks on the final result.
     """
-    out = x * ops.tanh(softplus(x))
+    with _suppress_activation_hooks():
+        out = x * ops.tanh(softplus(x))
     out.grad_fn = "mish"
-    return out
+    return _apply_activation_hooks(out, x)
 
 def gelu(x: Tensor, approximate: bool = True, **kwargs) -> Tensor:
     """
     GELU activation.
 
-    Computes the Gaussian Error Linear Unit.
+    Computes the Gaussian Error Linear Unit as 0.5 * x * (1 + erf(x / sqrt(2))).
+    The approximation replaces the erf term with tanh(sqrt(2 / pi) * (x + 0.044715 * x**3)).
 
     Args:
         x (Tensor): Input tensor.
@@ -210,15 +222,17 @@ def gelu(x: Tensor, approximate: bool = True, **kwargs) -> Tensor:
     Notes:
         - Fully compatible with autograd.
         - Sets `Tensor.grad_fn = 'gelu'`.
+        - Runs input activation hooks on the final result.
     """
     xp = backend.xp
-    if approximate:
-        coeff = (2 / xp.pi) ** 0.5
-        out = 0.5 * x * (1 + ops.tanh(coeff * (x + 0.044715 * (x ** 3))))
-    else:
-        out = 0.5 * x * (1 + ops.erf(x / (2 ** 0.5)))
+    with _suppress_activation_hooks():
+        if approximate:
+            coeff = (2 / xp.pi) ** 0.5
+            out = 0.5 * x * (1 + ops.tanh(coeff * (x + 0.044715 * (x ** 3))))
+        else:
+            out = 0.5 * x * (1 + ops.erf(x / (2 ** 0.5)))
     out.grad_fn = "gelu"
-    return out
+    return _apply_activation_hooks(out, x)
 
 def softplus(x: Tensor, **kwargs) -> Tensor:
     """
@@ -235,10 +249,12 @@ def softplus(x: Tensor, **kwargs) -> Tensor:
     Notes:
         - Fully compatible with autograd.
         - Sets `Tensor.grad_fn = 'softplus'`.
+        - Runs input activation hooks on the final result.
     """
-    out = -ops.log_sigmoid(-x)
+    with _suppress_activation_hooks():
+        out = -ops.log_sigmoid(-x)
     out.grad_fn = "softplus"
-    return out
+    return _apply_activation_hooks(out, x)
 
 def elu(x: Tensor, alpha=1.0, **kwargs) -> Tensor:
     """
@@ -274,12 +290,14 @@ def selu(x: Tensor, **kwargs) -> Tensor:
     Notes:
         - Fully compatible with autograd.
         - Sets `Tensor.grad_fn = 'selu'`.
+        - Runs input activation hooks on the final result.
     """
     scale = 1.0507009873554805
     alpha = 1.6732632423543772
-    out = scale * ops.elu(x, alpha=alpha)
+    with _suppress_activation_hooks():
+        out = scale * ops.elu(x, alpha=alpha)
     out.grad_fn = "selu"
-    return out
+    return _apply_activation_hooks(out, x)
 
 ACTIVATIONS = {
     "None": linear,

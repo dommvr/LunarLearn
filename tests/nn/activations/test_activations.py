@@ -138,11 +138,7 @@ def test_activation_on_gpu(ops_backend, name, kwargs, reference, values):
 
 @pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
 @pytest.mark.gpu
-@pytest.mark.parametrize("name,kwargs,reference", [
-    pytest.param(*case.values, id=case.id, marks=pytest.mark.xfail(strict=True, reason="K-316"))
-    if case.values[0] == "leaky_relu" else case
-    for case in _CASES
-])
+@pytest.mark.parametrize("name,kwargs,reference", _CASES)
 def test_activation_keeps_cpu_tensor_on_cpu(ops_backend, name, kwargs, reference):
     _assert_activation(
         ops_backend, partial(ACTIVATIONS[name], **kwargs), reference, np.array(_VALUES), device="cpu",
@@ -151,10 +147,7 @@ def test_activation_keeps_cpu_tensor_on_cpu(ops_backend, name, kwargs, reference
 
 @pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
 @pytest.mark.parametrize("name,kwargs,reference", [
-    pytest.param(*case.values, id=case.id, marks=pytest.mark.xfail(strict=True, reason="K-314"))
-    if case.values[0] in {"leaky_relu", "swish", "mish", "gelu", "softplus", "selu"} else case
-    for case in _CASES
-    if case.values[0] not in {"linear", "None"}
+    case for case in _CASES if case.values[0] not in {"linear", "None"}
 ])
 def test_activation_hook_observes_and_replaces_final_output(ops_backend, name, kwargs, reference):
     values = np.array(_VALUES)

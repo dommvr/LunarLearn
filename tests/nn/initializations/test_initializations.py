@@ -242,7 +242,6 @@ def test_initialize_weights_gain(ops_backend, method):
 
 @pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
 @pytest.mark.parametrize("method", ["auto", "orthogonal", *_FAMILIES, *_ALIASES])
-@pytest.mark.xfail(strict=True, reason="K-315")
 def test_initialize_weights_preserves_float32_with_numpy_gain(ops_backend, method):
     ops_backend.set_dtype("float32")
     weights, _ = initialize_weights((12, 5), (12,), method, "relu", gain=np.sqrt(2))
@@ -250,7 +249,6 @@ def test_initialize_weights_preserves_float32_with_numpy_gain(ops_backend, metho
 
 
 @pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
-@pytest.mark.xfail(strict=True, reason="K-315")
 def test_orthogonal_preserves_float32_with_numpy_gain(ops_backend):
     ops_backend.set_dtype("float32")
     assert Orthogonal((12, 5), gain=np.sqrt(2)).dtype == np.float32

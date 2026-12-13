@@ -84,7 +84,7 @@ def Orthogonal(shape, gain=1.0):
     Args:
         shape (tuple[int, ...]): Weight shape with at least two axes.
         gain (float): Weight multiplier. Defaults to 1.0, suitable for tanh.
-            A common value for ReLU is sqrt(2).
+            A common value for ReLU is sqrt(2). Scaling preserves the weight dtype.
 
     Returns:
         ndarray: Scaled orthogonal weights of the requested shape and backend dtype.
@@ -111,7 +111,7 @@ def Orthogonal(shape, gain=1.0):
     if wide:
         q = q.T
 
-    return q.reshape(shape) * gain
+    return q.reshape(shape) * float(gain)
 
 INITIALIZATION = {
     "he": He,
@@ -203,7 +203,8 @@ def initialize_weights(w_shape, b_shape, w_init, activation, uniform=False, gain
         uniform (bool): Select the uniform distribution for He, Xavier or LeCun,
             including when selected by "auto". Defaults to False. Aliases select
             their named distribution.
-        gain (float): Weight multiplier for every initializer. Defaults to 1.0.
+        gain (float): Weight multiplier for every initializer. Scaling preserves
+            the dtype of floating-point weights. Defaults to 1.0.
         zero_bias (bool): Use zero for the default bias with any activation. Defaults to False.
         bias_value (float or None): Explicit bias value, overriding the activation-based
             default. Defaults to None.
@@ -225,7 +226,7 @@ def initialize_weights(w_shape, b_shape, w_init, activation, uniform=False, gain
     else:
         W = init_fn(w_shape)
     if gain != 1.0:
-        W = W * gain
+        W = W * float(gain)
 
     if bias:
         if bias_value is not None:
