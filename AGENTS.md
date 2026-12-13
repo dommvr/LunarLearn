@@ -22,6 +22,8 @@ To nie jest zamiennik PyTorcha. Nie dodawaj funkcji „na zapas”.
 - **`docs/PLAN.md`** — fazy, zadania i prompty. Wykonuj tylko zadanie, które dostałeś.
 - **`docs/plans/<ID>.md`** — zaakceptowane plany zadań [PLAN], przekazywane między agentami (sekcja 8).
   Format i cykl życia: `docs/plans/README.md`.
+- **`docs/archive/F0-F1.md`** — zamknięte wpisy z F0–F1: weryfikacje, naprawione K, rozpatrzone Z i stare prompty.
+  Nie czytaj go na starcie. Wyszukaj w nim konkretny numer, gdy prompt albo wpis do niego odsyła.
 - **`docs/arch/00-inventory.md`** — mapa architektury (API, graf importów, cykle). Wygenerowana statycznie
   na commicie `681c9c4`; dobra jako mapa, ale **nie wykrywa błędów runtime** i może być nieaktualna.
 
