@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer
 from lunarlearn.core import ops
 
-xp = backend.xp
 
 class Orthogonal(BaseRegularizer):
     """
@@ -12,6 +11,7 @@ class Orthogonal(BaseRegularizer):
     """
 
     def __init__(self, lam=1e-4, combine_mode="override"):
+        xp = backend.xp
         super().__init__(combine_mode=combine_mode)
         self.lam = xp.array(lam, dtype=backend.DTYPE)
 

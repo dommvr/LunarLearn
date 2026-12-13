@@ -2,8 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 import math
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class GradientProcessor:
@@ -45,6 +43,7 @@ class GradientProcessor:
     # ---------------------------------------------------------------------
     def _detect_invalid(self, model):
         """Detect NaN/Inf gradients."""
+        xp = backend.xp
         for param_desc in model.parameters(with_layer=True):
             p = param_desc["param"]
             if p.grad is not None:
@@ -54,6 +53,7 @@ class GradientProcessor:
 
     def _handle_invalid(self, model):
         """Handle invalid gradients according to policy."""
+        xp = backend.xp
         policy = self.nan_inf_policy
         if policy == "zero":
             for param_desc in model.parameters(with_layer=True):
@@ -73,13 +73,14 @@ class GradientProcessor:
     # ---------------------------------------------------------------------
     def _update_grad_norm_stats(self, model):
         """Track gradient norm with EMA for diagnostics."""
+        xp = backend.xp
         total_norm = 0.0
         count = 0
 
         for param_desc in model.parameters(with_layer=True):
             p = param_desc["param"]
             if p.grad is not None:
-                norm = float(xp.sqrt(xp.sum(p.grad.astype(DTYPE) ** 2)))
+                norm = float(xp.sqrt(xp.sum(p.grad.astype(backend.DTYPE) ** 2)))
                 total_norm += norm
                 count += 1
 
@@ -109,6 +110,7 @@ class GradientProcessor:
         Inject Gaussian noise into gradients for better exploration.
         Noise std decays over time: std_t = base_std * (decay ^ step)
         """
+        xp = backend.xp
         if self.noise_std <= 0:
             return
 
@@ -118,7 +120,7 @@ class GradientProcessor:
         for param_desc in model.parameters(with_layer=True):
             p = param_desc["param"]
             if p.grad is not None:
-                noise = xp.random.normal(0, noise_level, size=p.grad.shape).astype(DTYPE)
+                noise = xp.random.normal(0, noise_level, size=p.grad.shape).astype(backend.DTYPE)
                 p.grad += noise
 
     # ---------------------------------------------------------------------
@@ -130,6 +132,7 @@ class GradientProcessor:
         Returns:
             bool: whether gradients are valid and ready for optimizer step.
         """
+        xp = backend.xp
         self.accum_step += 1
         opts = self.options
         params = model.parameters(with_layer=True)
@@ -146,7 +149,7 @@ class GradientProcessor:
         clip_norm = opts.get("clip_norm")
         if clip_norm is not None:
             total_norm = xp.sqrt(sum(
-                float(xp.sum(p.grad.astype(DTYPE) ** 2))
+                float(xp.sum(p.grad.astype(backend.DTYPE) ** 2))
                 for param_desc in params
                 if (p := param_desc["param"]).grad is not None
             ))

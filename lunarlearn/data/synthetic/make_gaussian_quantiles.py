@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.synthetic.utils import _get_rng
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_gaussian_quantiles(
@@ -23,8 +21,9 @@ def make_gaussian_quantiles(
     Returns:
         X: (n_samples, n_features), y: (n_samples,)
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     if n_features < 1:
         raise ValueError("n_features must be >= 1")
     if n_classes < 2:

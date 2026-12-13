@@ -11,14 +11,15 @@ from .backend.backend import synchronize
 from .backend.backend import warmup_cupy
 from .backend.backend import use_gpu
 from .backend.backend import use_cpu
+from .backend.backend import apply_config
 from .backend.backend import set_seed
 from .backend.backend import set_float
 from .backend.backend import set_dtype
 from .backend.backend import set_compute_float
 from .backend.backend import set_mixed_precision
 from .backend.backend import set_scaling_factor
-from .backend.backend import set_safety_factor
 from .backend.backend import is_grad_enabled
+from .backend.context import gpu_scope, mixed_precision, precision_scope, precision_and_device
 
 __all__ = [
     "Tensor",
@@ -33,12 +34,16 @@ __all__ = [
     "warmup_cupy",
     "use_gpu",
     "use_cpu",
+    "apply_config",
     "set_seed",
     "set_float",
     "set_dtype",
     "set_compute_float",
     "set_mixed_precision",
     "set_scaling_factor",
-    "set_safety_factor",
-    "is_grad_enabled"
+    "is_grad_enabled",
+    "gpu_scope",
+    "mixed_precision",
+    "precision_scope",
+    "precision_and_device",
 ]

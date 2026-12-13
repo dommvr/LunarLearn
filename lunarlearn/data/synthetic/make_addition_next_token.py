@@ -3,8 +3,6 @@ from lunarlearn.data.synthetic.utils import (_get_rng,
                                              _shift_for_next_token,
                                              _pad_1d)
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_addition_next_token(
@@ -28,6 +26,7 @@ def make_addition_next_token(
       Y: (N, T-1)
       lengths: (N,) length incl BOS/EOS
     """
+    xp = backend.xp
     rng = _get_rng(random_state)
     D = int(max_digits)
     if D < 1:

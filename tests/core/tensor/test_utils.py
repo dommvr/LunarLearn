@@ -10,6 +10,16 @@ from tests.helpers import assert_close_torch, check_grad, to_torch
 _DTYPES = ("bool", "int32", "int64", "float16", "float32", "float64")
 
 
+@pytest.mark.parametrize("mixed,dtype", [(False, np.float32), (True, np.float16)])
+def test_recurrent_dropout_uses_current_precision(lunar, mixed, dtype):
+    from lunarlearn.core.tensor.utils import RecurrentDropout
+
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(mixed)
+    dropout = RecurrentDropout((2, 3), keep_prob=0.5)
+    assert dropout.mask.dtype == dropout.scale.dtype == dtype
+
+
 def test_promote_dtype_matches_torch(lunar):
     import torch
 

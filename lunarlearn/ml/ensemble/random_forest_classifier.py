@@ -5,8 +5,6 @@ from lunarlearn.ml.ensemble.utils import _resolve_max_features
 from lunarlearn.core import Tensor, ops
 from lunarlearn.core.tensor import ensure_tensor
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class RandomForestClassifier(Estimator, ClassifierMixin):
@@ -43,6 +41,7 @@ class RandomForestClassifier(Estimator, ClassifierMixin):
         max_features="sqrt",
         bootstrap: bool = True,
     ):
+        xp = backend.xp
         self.n_estimators = int(n_estimators)
         self.max_depth = max_depth
         self.min_samples_split = min_samples_split
@@ -56,6 +55,7 @@ class RandomForestClassifier(Estimator, ClassifierMixin):
         self.n_classes_ = None
 
     def fit(self, X: Tensor, y: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             y = ensure_tensor(y)
@@ -68,7 +68,7 @@ class RandomForestClassifier(Estimator, ClassifierMixin):
             if y.ndim > 1:
                 y = y.reshape(-1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             y_arr = y.data
 
             n_samples, n_features = X_arr.shape
@@ -93,8 +93,8 @@ class RandomForestClassifier(Estimator, ClassifierMixin):
                 y_boot = y_arr[indices]
 
                 # Wrap into Tensors
-                X_tensor = Tensor(X_boot, dtype=DTYPE)
-                y_tensor = Tensor(y_boot, dtype=DTYPE)
+                X_tensor = Tensor(X_boot, dtype=backend.DTYPE)
+                y_tensor = Tensor(y_boot, dtype=backend.DTYPE)
 
                 tree = DecisionTreeClassifier(
                     max_depth=self.max_depth,
@@ -116,6 +116,7 @@ class RandomForestClassifier(Estimator, ClassifierMixin):
         return self
 
     def predict_proba(self, X: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             if not self.estimators_ or self.classes_ is None:
@@ -124,21 +125,21 @@ class RandomForestClassifier(Estimator, ClassifierMixin):
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             n_samples = X_arr.shape[0]
             n_classes = self.n_classes_
 
             # Accumulate probabilities
-            probs_sum = xp.zeros((n_samples, n_classes), dtype=DTYPE)
+            probs_sum = xp.zeros((n_samples, n_classes), dtype=backend.DTYPE)
 
             for tree, feat_idx in zip(self.estimators_, self.features_):
                 X_sub = X_arr[:, feat_idx]
-                X_tensor = Tensor(X_sub, dtype=DTYPE)
+                X_tensor = Tensor(X_sub, dtype=backend.DTYPE)
                 tree_probs = tree.predict_proba(X_tensor)   # Tensor (N, C)
-                probs_sum += tree_probs.data.astype(DTYPE, copy=False)
+                probs_sum += tree_probs.data.astype(backend.DTYPE, copy=False)
 
             probs_avg = probs_sum / float(len(self.estimators_))
-            return Tensor(probs_avg, dtype=DTYPE)
+            return Tensor(probs_avg, dtype=backend.DTYPE)
 
     def predict(self, X: Tensor) -> Tensor:
         with backend.no_grad():
@@ -147,4 +148,4 @@ class RandomForestClassifier(Estimator, ClassifierMixin):
             enc_idx = ops.argmax(probs, axis=1)                 # Tensor
             enc_idx_arr = enc_idx.data.astype("int64")          # xp array
             labels = self.classes_[enc_idx_arr]
-            return Tensor(labels, dtype=DTYPE)
+            return Tensor(labels, dtype=backend.DTYPE)

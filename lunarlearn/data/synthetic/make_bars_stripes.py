@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.synthetic.utils import _get_rng, _make_grid
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_bars_stripes(
@@ -30,8 +28,9 @@ def make_bars_stripes(
         X: (n_samples, C, H, W) float in [0,1]
         y: (n_samples,) int64
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     H = W = int(image_size)
     if channels not in (1, 3):
         raise ValueError("channels must be 1 or 3")

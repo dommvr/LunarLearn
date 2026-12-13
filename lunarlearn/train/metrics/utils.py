@@ -2,9 +2,9 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 from typing import Tuple, List
 
-xp = backend.xp
 
 def true_positive(preds: Tensor, targets: Tensor, threshold: float = 0.5):
+    xp = backend.xp
     preds = preds.data
     targets = targets.data
 
@@ -42,6 +42,7 @@ def true_positive(preds: Tensor, targets: Tensor, threshold: float = 0.5):
 
 
 def true_negative(preds: Tensor, targets: Tensor, threshold: float = 0.5):
+    xp = backend.xp
     preds = preds.data
     targets = targets.data
 
@@ -78,6 +79,7 @@ def true_negative(preds: Tensor, targets: Tensor, threshold: float = 0.5):
 
 
 def false_positive(preds: Tensor, targets: Tensor, threshold: float = 0.5):
+    xp = backend.xp
     preds = preds.data
     targets = targets.data
 
@@ -114,6 +116,7 @@ def false_positive(preds: Tensor, targets: Tensor, threshold: float = 0.5):
 
 
 def false_negative(preds: Tensor, targets: Tensor, threshold: float = 0.5):
+    xp = backend.xp
     preds = preds.data
     targets = targets.data
 
@@ -150,6 +153,7 @@ def false_negative(preds: Tensor, targets: Tensor, threshold: float = 0.5):
 
 
 def _binary_auroc(scores, labels, eps=1e-12):
+    xp = backend.xp
     # Sort by predicted score
     order = xp.argsort(scores)
     scores = scores[order]
@@ -178,6 +182,7 @@ def _binary_auprc(scores, labels, eps=1e-12):
     labels: (N,) ground truth 0/1
     """
 
+    xp = backend.xp
     # sort by descending score
     order = xp.argsort(-scores)
     scores = scores[order]
@@ -251,6 +256,7 @@ def _activation_stats(acts: Tensor, eps: float = 1e-6):
         mu: xp.ndarray, shape (D,)
         cov: xp.ndarray, shape (D, D)
     """
+    xp = backend.xp
     x = acts.data.astype(xp.float64)
     if x.ndim != 2:
         raise ValueError("FID expects activations of shape (N, D).")
@@ -266,11 +272,12 @@ def _activation_stats(acts: Tensor, eps: float = 1e-6):
     return mu, cov
 
 
-def _matrix_sqrt(mat: xp.ndarray, eps: float = 1e-6) -> xp.ndarray:
+def _matrix_sqrt(mat: backend.xp.ndarray, eps: float = 1e-6) -> backend.xp.ndarray:
     """
     Symmetric PSD matrix square root using eigen-decomposition.
     mat: (D, D), assumed symmetric.
     """
+    xp = backend.xp
     # ensure symmetry (numerical)
     mat = 0.5 * (mat + mat.T)
 
@@ -283,6 +290,7 @@ def _matrix_sqrt(mat: xp.ndarray, eps: float = 1e-6) -> xp.ndarray:
 
 
 def _gaussian_kernel(size: int, sigma: float):
+    xp = backend.xp
     ax = xp.arange(size) - size // 2
     kernel = xp.exp(-(ax**2) / (2 * sigma**2))
     kernel = kernel / xp.sum(kernel)
@@ -290,6 +298,7 @@ def _gaussian_kernel(size: int, sigma: float):
 
 
 def _gaussian_filter(img, size: int, sigma: float):
+    xp = backend.xp
     # separable filter: conv along H then W
     kernel = _gaussian_kernel(size, sigma)
     kernel = kernel.reshape(1, 1, 1, size)  # horizontal
@@ -303,7 +312,7 @@ def _inception_score_split(
     logits: Tensor,
     num_splits: int = 10,
     eps: float = 1e-12
-) -> Tuple[float, float, xp.ndarray]:
+) -> Tuple[float, float, backend.xp.ndarray]:
     """
     Split Inception Score.
 
@@ -317,6 +326,7 @@ def _inception_score_split(
         std_IS: float
         split_IS: xp.ndarray of shape (num_splits,)
     """
+    xp = backend.xp
     x = logits.data
     N = x.shape[0]
 
@@ -354,6 +364,7 @@ def _inception_score_split(
 
 
 def _box_iou(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-12):
+    xp = backend.xp
     # unwrap Tensors
     if hasattr(boxes1, "data"):
         boxes1 = boxes1.data
@@ -392,7 +403,7 @@ def _mean_average_precision(
     num_classes: int,
     iou_threshold: float = 0.5,
     eps: float = 1e-12,
-) -> Tuple[float, xp.ndarray]:
+) -> Tuple[float, backend.xp.ndarray]:
     """
     VOC-style mAP@IoU threshold.
 
@@ -411,6 +422,7 @@ def _mean_average_precision(
         per_class_ap: xp.ndarray of shape (num_classes,)
     """
 
+    xp = backend.xp
     # Count GT boxes per class
     gt_per_class = xp.zeros(num_classes, dtype=xp.int64)
     for g_lbl in gt_labels:

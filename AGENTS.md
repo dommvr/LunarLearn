@@ -107,10 +107,13 @@ uruchom go z `--basetemp=<katalog tymczasowy sesji>`; nie zmieniaj z tego powodu
   w STATUS.md (sekcja „Znane problemy”, nowy `K-xxx` z `plik:linia`), nie naprawiaj ich „przy okazji”.
 - **Moduły zamrożone** (lista w STATUS.md) — nie modyfikuj, chyba że zadanie mówi inaczej.
 - **Nie usuwaj kodu**, chyba że zadanie lub decyzja w STATUS.md na to pozwala.
-- **Backend CPU/GPU.** Nie dodawaj nowych wystąpień `xp = backend.xp`, `DTYPE = backend.DTYPE`,
-  `C_DTYPE = ...`, `MIXED_PRECISION = ...` na poziomie modułu — kopiują wartość w chwili importu, przez co
-  `use_gpu()` / `set_dtype()` wywołane później nie działają (K-004). Po zadaniu F1.8 obowiązuje wzorzec
-  opisany w STATUS.md (sekcja „Konwencje”).
+- **Backend CPU/GPU (F1.8, D1–D3).** Operacje w `core/tensor/ops.py` wybierają `xp = _array_module(a, b)`
+  po `ensure_tensor` i przekazują urządzenie wejścia do wyniku. Dla tablic używaj
+  `backend.get_array_module(*arrays)`. W funkcjach tworzących i pozostałym kodzie pobieraj
+  `xp = backend.xp` lokalnie. Czytaj `backend.DTYPE`, `backend.C_DTYPE` i flagi w miejscu użycia.
+  Domyślny `dtype=None` rozstrzygaj w ciele funkcji. Nie kopiuj stanu przy imporcie, również w klasach,
+  dekoratorach i argumentach domyślnych. Pilnuje tego `tests/test_backend_guard.py` (K-004).
+  Przykłady i wyjątki opisuje `docs/STATUS.md` §5.
 - **Importy.** Absolutne (`from lunarlearn.nn.layers.dense import Dense`) lub względne z kropką.
   Wewnątrz pakietu importuj z modułu definiującego, nie z `__init__.py` własnego pakietu (to źródło cykli).
 - **Zależności runtime:** tylko `numpy`, `pyyaml`; opcjonalnie `cupy`, `regex`, `matplotlib`, `graphviz`.

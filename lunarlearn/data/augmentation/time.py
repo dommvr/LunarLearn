@@ -7,8 +7,6 @@ from lunarlearn.data.augmentation.utils import (_rand,
                                                 _smooth1d,
                                                 _permutation)
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 # ----------------------------
@@ -26,6 +24,7 @@ class Jitter:
         self.dtype = dtype
 
     def __call__(self, x):
+        xp = backend.xp
         if _rand() > self.p:
             return x
         orig_ndim = xp.asarray(x).ndim
@@ -52,6 +51,7 @@ class Scaling:
         self.dtype = dtype
 
     def __call__(self, x):
+        xp = backend.xp
         if _rand() > self.p:
             return x
         orig_ndim = xp.asarray(x).ndim
@@ -74,6 +74,7 @@ class TimeShift:
         self.p = float(p)
 
     def __call__(self, x):
+        xp = backend.xp
         if _rand() > self.p:
             return x
         orig_ndim = xp.asarray(x).ndim
@@ -97,6 +98,7 @@ class WindowSlicing:
         self.dtype = dtype
 
     def __call__(self, x):
+        xp = backend.xp
         if _rand() > self.p:
             return x
         orig_ndim = xp.asarray(x).ndim
@@ -125,6 +127,7 @@ class Permutation:
         self.p = float(p)
 
     def __call__(self, x):
+        xp = backend.xp
         if _rand() > self.p:
             return x
         orig_ndim = xp.asarray(x).ndim
@@ -154,6 +157,7 @@ class TimeMask:
         self.dtype = dtype
 
     def __call__(self, x):
+        xp = backend.xp
         if _rand() > self.p:
             return x
         orig_ndim = xp.asarray(x).ndim
@@ -186,6 +190,7 @@ class TimeWarp:
         self.dtype = dtype
 
     def __call__(self, x):
+        xp = backend.xp
         if _rand() > self.p:
             return x
         orig_ndim = xp.asarray(x).ndim
@@ -215,6 +220,7 @@ class MagnitudeWarp:
         self.dtype = dtype
 
     def __call__(self, x):
+        xp = backend.xp
         if _rand() > self.p:
             return x
         orig_ndim = xp.asarray(x).ndim
@@ -250,6 +256,7 @@ class FrequencyDropout:
         self.p = float(p)
 
     def __call__(self, x):
+        xp = backend.xp
         if _rand() > self.p:
             return x
         orig_ndim = xp.asarray(x).ndim
@@ -279,6 +286,7 @@ def timeseries_mixup_batch(X, y, alpha=0.2):
     X: (N,C,T) or (N,T)
     y: (N,) or (N,K)
     """
+    xp = backend.xp
     if alpha <= 0:
         return X, y
 
@@ -291,7 +299,7 @@ def timeseries_mixup_batch(X, y, alpha=0.2):
 
     X2 = lam * X + (1.0 - lam) * X[perm]
     if y.ndim == 1:
-        y2 = lam * y.astype(DTYPE) + (1.0 - lam) * y[perm].astype(DTYPE)
+        y2 = lam * y.astype(backend.DTYPE) + (1.0 - lam) * y[perm].astype(backend.DTYPE)
     else:
-        y2 = lam * y.astype(DTYPE) + (1.0 - lam) * y[perm].astype(DTYPE)
+        y2 = lam * y.astype(backend.DTYPE) + (1.0 - lam) * y[perm].astype(backend.DTYPE)
     return X2, y2

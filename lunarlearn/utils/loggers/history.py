@@ -3,7 +3,6 @@ import csv
 
 import lunarlearn.core.backend.backend as backend
 
-xp = backend.xp
 
 class History:
     """
@@ -93,7 +92,7 @@ class History:
         for record in self.records:
             new_record = {}
             for k, v in record.items():
-                if isinstance(v, (xp.ndarray,)):
+                if backend.is_array(v):
                     new_record[k] = v.tolist()
                 else:
                     new_record[k] = v

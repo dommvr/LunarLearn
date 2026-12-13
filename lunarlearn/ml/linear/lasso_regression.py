@@ -3,8 +3,6 @@ from lunarlearn.ml.base import Estimator, RegressorMixin
 from lunarlearn.core import Tensor, ops
 from lunarlearn.core.tensor import ensure_tensor
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class LassoRegression(Estimator, RegressorMixin):

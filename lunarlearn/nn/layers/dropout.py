@@ -2,10 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, ops
 
-xp = backend.xp
-DTYPE = backend.DTYPE
-C_DTYPE = backend.C_DTYPE
-MIXED_PRECISION = backend.MIXED_PRECISION
 
 class Dropout(BaseLayer):
     """
@@ -37,6 +33,7 @@ class Dropout(BaseLayer):
     """
     def __init__(self, keep_prob=0.8):
 
+        xp = backend.xp
         # Validate keep_prob
         if not isinstance(keep_prob, (int, float)):
             raise ValueError("keep_prob must be a float or 1")
@@ -45,7 +42,7 @@ class Dropout(BaseLayer):
         
         super().__init__(trainable=False)
 
-        self.keep_prob = xp.array(keep_prob, dtype=DTYPE)
+        self.keep_prob = xp.array(keep_prob, dtype=backend.DTYPE)
         
     def initialize(self, input_shape):
         if input_shape is None:

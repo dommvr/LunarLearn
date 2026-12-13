@@ -1,127 +1,133 @@
-class gpu_scope:
-    """Context manager to temporarily switch computations to GPU."""
+"""Temporary device and precision settings for the LunarLearn backend."""
+
+import numpy as np
+
+import lunarlearn.core.backend.backend as backend
+
+
+class _BackendScope:
+    """Keep one snapshot per entry so the same scope can be nested."""
+
+    def __init__(self):
+        self._stack = []
+
     def __enter__(self):
-        import lunarlearn.core.backend.backend as backend
-        self.prev_xp = backend.xp
-        self.prev_using = backend.USING
-        
-        if not backend.gpu_available():
-            raise RuntimeError("GPU not available.")
-        backend.use_gpu()
-        return backend.xp  # optional: lets user grab xp if needed
+        self._stack.append((
+            backend.xp, backend.USING, backend.DTYPE, backend.C_DTYPE,
+            backend.GLOBAL_DTYPE, backend.MIXED_PRECISION,
+        ))
+        try:
+            return self._apply()
+        except BaseException:
+            # Python calls __exit__ only if __enter__ returned successfully.
+            self._restore()
+            raise
+
+    def _restore(self):
+        (
+            backend.xp, backend.USING, backend.DTYPE, backend.C_DTYPE,
+            backend.GLOBAL_DTYPE, backend.MIXED_PRECISION,
+        ) = self._stack.pop()
+        if backend.is_gpu():
+            backend._apply_pending_seed()
 
     def __exit__(self, exc_type, exc_value, tb):
-        import lunarlearn.core.backend.backend as backend
-        backend.xp = self.prev_xp
-        backend.USING = self.prev_using
-        if backend.USING == "gpu":
-            backend.xp.cuda.Device().synchronize()
+        self._restore()
 
-class mixed_precision:
-    """Temporarily enable or disable mixed precision inside a block."""
+
+def _set_precision(dtype):
+    """Accept NumPy and CuPy dtype objects as well as the backend's string names."""
+    if isinstance(dtype, (type, np.dtype)):
+        dtype = np.dtype(dtype).name
+    backend.set_dtype(dtype)
+
+
+class gpu_scope(_BackendScope):
+    """Temporarily select CuPy without warming up GPU kernels.
+
+    Returns:
+        module: The CuPy module on entry.
+
+    Raises:
+        RuntimeError: If CuPy or a CUDA device is unavailable.
+    """
+
+    def _apply(self):
+        if not backend.gpu_available():
+            raise RuntimeError("GPU unavailable. Check CuPy and the CUDA device or use 'cpu'.")
+        backend.use_gpu(warmup=False)
+        return backend.xp
+
+
+class mixed_precision(_BackendScope):
+    """Temporarily enable or disable mixed precision.
+
+    Args:
+        enabled (bool): Whether to enable mixed precision. Defaults to True.
+
+    Returns:
+        bool: The active mixed precision flag on entry.
+    """
+
     def __init__(self, enabled=True):
+        super().__init__()
         self.enabled = enabled
 
-    def __enter__(self):
-        import lunarlearn.core.backend.backend as backend
-        self.prev_mp = backend.MIXED_PRECISION
-        backend.MIXED_PRECISION = self.enabled
+    def _apply(self):
+        backend.set_mixed_precision(self.enabled)
         return backend.MIXED_PRECISION
 
-    def __exit__(self, exc_type, exc_value, tb):
-        import lunarlearn.core.backend.backend as backend
-        backend.MIXED_PRECISION = self.prev_mp
 
+class precision_scope(_BackendScope):
+    """Temporarily select the default floating-point dtype.
 
-class precision_scope:
-    """
-    Temporarily change the global floating-point precision (dtype) inside a `with` block.
-    
-    This affects:
-      - Tensor creation (`xp.zeros`, `xp.random.randn`, etc.)
-      - Layer initialization defaults
-      - Weight casting in forward passes (if layers respect GLOBAL_DTYPE)
-    
     Args:
-        dtype (str or dtype): Precision to use ("float16", "float32", "float64", xp.float16, etc.)
+        dtype (str or dtype): 'float32' (default), 'float64' or the corresponding type.
+
+    Returns:
+        type: The active default dtype on entry.
+
+    Raises:
+        ValueError: If the default dtype is unsupported, including float16.
     """
+
     def __init__(self, dtype="float32"):
-        import lunarlearn.core.backend.backend as backend
-        # Support both string and actual dtype
-        if isinstance(dtype, str):
-            dtype_map = {
-                "float16": backend.xp.float16,
-                "float32": backend.xp.float32,
-                "float64": backend.xp.float64,
-            }
-            if dtype not in dtype_map:
-                raise ValueError(f"Unsupported dtype '{dtype}'. Use one of: {list(dtype_map.keys())}")
-            self.new_dtype = dtype_map[dtype]
-        else:
-            self.new_dtype = dtype
+        super().__init__()
+        self.new_dtype = dtype
 
-    def __enter__(self):
-        import lunarlearn.core.backend.backend as backend
-        self.prev_dtype = backend.GLOBAL_DTYPE
-        backend.GLOBAL_DTYPE = self.new_dtype
-        return backend.GLOBAL_DTYPE
-
-    def __exit__(self, exc_type, exc_value, tb):
-        import lunarlearn.core.backend.backend as backend
-        backend.GLOBAL_DTYPE = self.prev_dtype
+    def _apply(self):
+        _set_precision(self.new_dtype)
+        return backend.DTYPE
 
 
-class precision_and_device:
-    """
-    Combined context manager to temporarily set both the computation device 
-    (CPU or GPU) and global precision (dtype).
+class precision_and_device(_BackendScope):
+    """Temporarily select a device and default floating-point dtype.
 
     Args:
-        device (str): "cpu" or "gpu". Default: current device.
-        dtype (str or dtype): Precision type ("float16", "float32", "float64").
-                              Can also accept backend.xp.float32 etc.
+        device (str, optional): 'cpu', 'gpu' or 'cuda'. None keeps the device at entry.
+        dtype (str or dtype, optional): 'float32', 'float64' or the corresponding
+            type. None keeps the dtype at entry.
+
+    Returns:
+        tuple: The active array module and default dtype on entry.
+
+    Raises:
+        ValueError: If the device name or dtype is unsupported.
+        ImportError: If a GPU is requested without CuPy.
+        RuntimeError: If CUDA cannot access the requested GPU.
     """
+
     def __init__(self, device=None, dtype=None):
-        import lunarlearn.core.backend.backend as backend
-        self.device = device or backend.USING
-        self.dtype = dtype or backend.GLOBAL_DTYPE
+        super().__init__()
+        self.device = device
+        self.dtype = dtype
 
-    def __enter__(self):
-        import lunarlearn.core.backend.backend as backend
-
-        # Save previous state
-        self.prev_device = backend.USING
-        self.prev_dtype = backend.GLOBAL_DTYPE
-
-        # Switch device
-        if self.device.lower() == "gpu" and backend.CUPY_AVAILABLE:
-            backend.use_gpu()
-        elif self.device.lower() == "cpu":
-            backend.use_cpu()
-        else:
-            raise ValueError(
-                f"Invalid device '{self.device}'. Must be 'cpu' or 'gpu' (GPU available: {backend.CUPY_AVAILABLE})"
-            )
-
-        # Switch precision
-        if isinstance(self.dtype, str):
-            dtype_map = {
-                "float16": backend.xp.float16,
-                "float32": backend.xp.float32,
-                "float64": backend.xp.float64,
-            }
-            backend.GLOBAL_DTYPE = dtype_map[self.dtype]
-        else:
-            backend.GLOBAL_DTYPE = self.dtype
-
-        return backend.xp, backend.GLOBAL_DTYPE
-
-    def __exit__(self, exc_type, exc_value, tb):
-        import lunarlearn.core.backend.backend as backend
-
-        # Restore device and dtype
-        if self.prev_device == "gpu":
-            backend.use_gpu()
-        else:
-            backend.use_cpu()
-        backend.GLOBAL_DTYPE = self.prev_dtype
+    def _apply(self):
+        if self.dtype is not None:
+            _set_precision(self.dtype)
+        if self.device is not None:
+            if backend.normalize_device(self.device) == "gpu":
+                backend.use_gpu(warmup=False)
+            else:
+                backend.use_cpu()
+        return backend.xp, backend.DTYPE

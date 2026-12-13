@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.synthetic.utils import _get_rng, _allocate_counts, _normalize_weights
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_classification(
@@ -27,8 +25,9 @@ def make_classification(
         X: (n_samples, n_features) float array
         y: (n_samples,) int array (0..n_classes-1)
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
 
     if n_informative + n_redundant + n_repeated > n_features:
         raise ValueError("n_informative + n_redundant + n_repeated must be <= n_features")

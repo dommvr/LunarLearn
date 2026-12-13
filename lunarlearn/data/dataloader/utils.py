@@ -8,7 +8,6 @@ except ImportError:
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 
 def _is_np_array(x):
@@ -34,6 +33,7 @@ def _is_xp_array(x):
 
 
 def _try_stack(arrs):
+    xp = backend.xp
     # arrs: list of xp arrays
     try:
         return xp.stack(arrs, axis=0)
@@ -45,6 +45,7 @@ def _try_stack_any(batch):
     """
     Stacks xp arrays or Tensors if possible; otherwise returns list.
     """
+    xp = backend.xp
     first = batch[0]
     if isinstance(first, Tensor):
         try:
@@ -127,6 +128,7 @@ def random_split(dataset, lengths, random_state=None):
 
     Note: uses xp RNG if available; otherwise deterministic python fallback.
     """
+    xp = backend.xp
     # Import here because the datasets module imports these utilities.
     from lunarlearn.data.dataloader.datasets import SubsetDataset
 
@@ -179,6 +181,7 @@ def compute_channel_mean_std(
       mean: xp.ndarray shape (C,)
       std:  xp.ndarray shape (C,)
     """
+    xp = backend.xp
     m = len(dataset)
     if max_samples is not None:
         m = min(m, int(max_samples))
@@ -267,6 +270,7 @@ def to_backend(batch, *, dtype=None, wrap_tensors=False):
              (Use carefully: token ids should stay int64.)
       wrap_tensors: if True, wrap xp arrays into Tensor(requires_grad=False) recursively.
     """
+    xp = backend.xp
     # None
     if batch is None:
         return None

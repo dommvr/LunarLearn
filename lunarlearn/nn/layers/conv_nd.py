@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 
-xp = backend.xp
 
 
 class ConvND(BaseLayer):
@@ -133,6 +132,7 @@ class ConvND(BaseLayer):
         self.output_shape = (self.filters, *self.out_spatial)
 
     def forward(self, A_prev: Tensor) -> Tensor:
+        xp = backend.xp
         from lunarlearn.nn.activations import get_activation
 
         if self.W is None:

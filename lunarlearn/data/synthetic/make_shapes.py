@@ -2,8 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.synthetic.utils import _get_rng, _make_grid, _lowfreq_texture, _apply_color, _circle_mask, _rotated_rect_mask, _triangle_mask
 import math
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_shapes(
@@ -34,8 +32,9 @@ def make_shapes(
         X: (n_samples, C, H, W) in [0,1]
         y: (n_samples,) int64
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     H = W = int(image_size)
     if channels not in (1, 3):
         raise ValueError("channels must be 1 or 3")

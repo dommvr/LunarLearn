@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer
 from lunarlearn.core import ops
 
-xp = backend.xp
 
 class L1(BaseRegularizer):
     """
@@ -14,6 +13,7 @@ class L1(BaseRegularizer):
         lam (float): Regularization strength (default: 1e-4)
     """
     def __init__(self, lam=1e-4, combine_mode="override"):
+        xp = backend.xp
         super().__init__(combine_mode=combine_mode)
         self.lam = xp.array(lam, dtype=backend.DTYPE)
 

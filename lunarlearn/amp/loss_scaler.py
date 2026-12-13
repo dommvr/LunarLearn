@@ -1,7 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 class BaseLossScaler:
     """
@@ -70,6 +69,7 @@ class BaseLossScaler:
         Check if gradients contain NaN or Inf values.
         Returns False if any gradient is non-finite.
         """
+        xp = backend.xp
         for g in self._iter_grads(model):
             if g is None:
                 continue

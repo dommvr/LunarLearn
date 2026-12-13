@@ -2,6 +2,5 @@ device: cpu
 dtype: float32
 seed: 997
 mixed_precision: false
-safe_factor: 0.8
 scaling_factor: 1024
 autograd: true

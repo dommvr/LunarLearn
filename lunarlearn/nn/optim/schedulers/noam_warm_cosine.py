@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class NoamWarmCosine(BaseScheduler):
@@ -28,6 +26,7 @@ class NoamWarmCosine(BaseScheduler):
         self.factor = float(factor)
 
     def step(self, step=None):
+        xp = backend.xp
         step = super().step(step)
 
         # Noam warmup formula

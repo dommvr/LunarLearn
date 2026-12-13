@@ -1,23 +1,23 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class AdaNorm(BaseOptimizer):
     def __init__(self, learning_rate=1e-3, beta1=0.9, beta2=0.999, epsilon=1e-8,
                  use_plus=False, rms_beta=0.95, bias_correction=True):
+        xp = backend.xp
         super().__init__(learning_rate)
-        self.beta1 = xp.array(beta1, dtype=DTYPE)
-        self.beta2 = xp.array(beta2, dtype=DTYPE)
-        self.epsilon = xp.array(epsilon, dtype=DTYPE)
+        self.beta1 = xp.array(beta1, dtype=backend.DTYPE)
+        self.beta2 = xp.array(beta2, dtype=backend.DTYPE)
+        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
         self.use_plus = use_plus
-        self.rms_beta = xp.array(rms_beta, dtype=DTYPE)
+        self.rms_beta = xp.array(rms_beta, dtype=backend.DTYPE)
         self.bias_correction = bias_correction
         self.t = 0
         self.state = {}
 
     def step(self, params):
+        xp = backend.xp
         self.t += 1
         for param, layer, custom_optim in self._iter_params(params):
             # If param has its own optimizer → delegate and skip
@@ -29,9 +29,9 @@ class AdaNorm(BaseOptimizer):
             data = param.data
             if param not in self.state:
                 self.state[param] = {
-                    "m": xp.zeros_like(data, dtype=DTYPE),
-                    "v": xp.zeros_like(data, dtype=DTYPE),
-                    "ema_rms": xp.array(0.0, dtype=DTYPE) if self.use_plus else None
+                    "m": xp.zeros_like(data, dtype=backend.DTYPE),
+                    "v": xp.zeros_like(data, dtype=backend.DTYPE),
+                    "ema_rms": xp.array(0.0, dtype=backend.DTYPE) if self.use_plus else None
                 }
             state = self.state[param]
             # Gradient normalization

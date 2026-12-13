@@ -3,7 +3,6 @@ from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.nn.layers.conv_nd import Conv2D
 from lunarlearn.core import Tensor, ops
 
-xp = backend.xp
 
 
 class ConvLSTMCell(BaseLayer):
@@ -37,6 +36,7 @@ class ConvLSTMCell(BaseLayer):
         self.output_shape = (self.hidden_channels, H, W)
 
     def _init_state(self, x_t: Tensor) -> tuple[Tensor, Tensor]:
+        xp = backend.xp
         B, _, H, W = x_t.shape
         h = xp.zeros((B, self.hidden_channels, H, W), dtype=x_t.dtype)
         c = xp.zeros((B, self.hidden_channels, H, W), dtype=x_t.dtype)

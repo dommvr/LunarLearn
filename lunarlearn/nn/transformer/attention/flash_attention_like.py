@@ -3,7 +3,6 @@ from lunarlearn.nn.layers import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 from lunarlearn.nn.transformer.utils.positional_encoding import get_alibi_bias
 
-xp = backend.xp
 
 class FlashAttentionLike(BaseLayer):
     def __init__(self, keep_prob=1.0):
@@ -12,9 +11,11 @@ class FlashAttentionLike(BaseLayer):
         self.rel_bias = None
 
     def initialize(self, n_heads, max_len):
+        xp = backend.xp
         self.rel_bias = Parameter(xp.zeros((n_heads, max_len, max_len)), requires_grad=True)
 
     def forward(self, Q: Tensor, K: Tensor, V: Tensor, mask=None, pos_mode=None) -> Tensor:
+        xp = backend.xp
         n_heads, max_len, d_k = Q.shape[1], Q.shape[2], Q.shape[-1]
 
         # Lazy init for relative bias

@@ -4,8 +4,6 @@ from lunarlearn.nn.layers import BaseLayer, BatchNorm2D
 from lunarlearn.train.models.segmentation import UNet
 from lunarlearn.core import Tensor, ops
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class DiffusionSchedule:
     """
@@ -13,13 +11,14 @@ class DiffusionSchedule:
     Timesteps: 0..T-1
     """
     def __init__(self, T=1000, beta_start=1e-4, beta_end=2e-2):
+        xp = backend.xp
         self.T = T
 
-        self.betas = xp.linspace(beta_start, beta_end, T, dtype=DTYPE)
+        self.betas = xp.linspace(beta_start, beta_end, T, dtype=backend.DTYPE)
         self.alphas = 1.0 - self.betas
         self.alphas_cumprod = xp.cumprod(self.alphas, axis=0)
         self.alphas_cumprod_prev = xp.concatenate(
-            [xp.array([1.0], dtype=DTYPE), self.alphas_cumprod[:-1]],
+            [xp.array([1.0], dtype=backend.DTYPE), self.alphas_cumprod[:-1]],
             axis=0
         )
 
@@ -31,6 +30,7 @@ class DiffusionSchedule:
         )
 
     def _gather(self, arr, t):
+        xp = backend.xp
         # arr: (T,), t: (B,)
         return arr[t.astype(xp.int64)]
 
@@ -88,6 +88,7 @@ class DiffusionSchedule:
         """
         One reverse step: sample x_{t-1} from p_theta(x_{t-1} | x_t).
         """
+        xp = backend.xp
         mean, var = self.p_mean_variance(model, x_t, t)
         if (t == 0).all():
             return mean
@@ -114,9 +115,10 @@ class TimeChannel(BaseLayer):
         t: (B,) (int or float)
         returns: (B, C+1, H, W)
         """
+        xp = backend.xp
         B, _, H, W = x.shape
-        t_norm = (t.astype(DTYPE) / (self.T - 1)).reshape(B, 1, 1, 1)
-        t_map = xp.ones((B, 1, H, W), dtype=DTYPE) * t_norm
+        t_norm = (t.astype(backend.DTYPE) / (self.T - 1)).reshape(B, 1, 1, 1)
+        t_map = xp.ones((B, 1, H, W), dtype=backend.DTYPE) * t_norm
         t_map = Tensor(t_map, requires_grad=False, dtype=x.dtype)
         return ops.concatenate([x, t_map], axis=1)
     
@@ -181,11 +183,12 @@ class DDPM(Module):
         - predict noise
         - return MSE loss between true noise and predicted noise
         """
+        xp = backend.xp
         B = x0.shape[0]
         T = self.schedule.T
 
         t_np = xp.random.randint(0, T, size=(B,), dtype=xp.int64)
-        t = Tensor(t_np, requires_grad=False, dtype=DTYPE)
+        t = Tensor(t_np, requires_grad=False, dtype=backend.DTYPE)
 
         noise_np = xp.random.randn(*x0.shape)
         noise = Tensor(noise_np, requires_grad=False, dtype=x0.dtype)
@@ -202,14 +205,15 @@ class DDPM(Module):
         Ancestral sampling: x_T ~ N(0, I), then iterate to x_0.
         shape: (B, C, H, W)
         """
+        xp = backend.xp
         B = shape[0]
         T = self.schedule.T
         x_np = xp.random.randn(*shape)
-        x_t = Tensor(x_np, requires_grad=False, dtype=DTYPE)
+        x_t = Tensor(x_np, requires_grad=False, dtype=backend.DTYPE)
 
         for t_step in reversed(range(T)):
             t_np = xp.full((B,), t_step, dtype=xp.int64)
-            t = Tensor(t_np, requires_grad=False, dtype=DTYPE)
+            t = Tensor(t_np, requires_grad=False, dtype=backend.DTYPE)
             x_t = self.schedule.p_sample(self.eps_model, x_t, t)
 
         return x_t

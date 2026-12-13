@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.synthetic.utils import _get_rng, _flip_labels
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_checkerboard(
@@ -22,8 +20,9 @@ def make_checkerboard(
     Returns:
         X: (n_samples, 2), y: (n_samples,)
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     if n_squares < 1:
         raise ValueError("n_squares must be >= 1")
     if not (high > low):

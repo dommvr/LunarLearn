@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.synthetic.utils import _get_rng, _allocate_counts
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_varying_density_blobs(
@@ -22,8 +20,9 @@ def make_varying_density_blobs(
         X: (n_samples + n_noise, n_features)
         y: (n_samples + n_noise,) where noise points have label -1
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
 
     rng = _get_rng(random_state)
 

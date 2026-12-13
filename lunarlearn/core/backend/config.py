@@ -8,7 +8,7 @@ import yaml
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "lunar_config.yaml"
 
 
-def _validate_config(config: dict, path: Path):
+def _validate_config(config: dict, path: str | Path):
     """Reject values that the backend would misread or fail on with an unclear error."""
     device = config.get("device", "cpu")
     if not isinstance(device, str) or device.lower() not in ("cpu", "gpu"):
@@ -90,7 +90,6 @@ def parse_cli_args() -> dict:
     parser.add_argument("--dtype", type=str, choices=["float32", "float64"], help="Floating point precision")
     parser.add_argument("--seed", type=int, help="Random seed")
     parser.add_argument("--mixed_precision", type=str, choices=["true", "false"], help="Enable mixed precision")
-    parser.add_argument("--safe_factor", type=float, help="Memory safety factor")
     parser.add_argument("--scaling_factor", type=int, help="Loss scaling factor")
     parser.add_argument("--autograd", type=str, choices=["true", "false"], help="Enable autograd")
 
@@ -99,11 +98,8 @@ def parse_cli_args() -> dict:
     cli_config = {}
     for key, value in vars(args).items():
         if value is not None:
-            # Cast booleans properly
-            if value == "true":
-                value = True
-            elif value == "false":
-                value = False
+            if key in ("mixed_precision", "autograd"):
+                value = value == "true"
             cli_config[key] = value
 
     return cli_config
@@ -119,9 +115,12 @@ def merge_configs(base: dict, override: dict) -> dict:
 def load_config() -> dict:
     """Load YAML configuration with overrides from the caller's command line.
 
-    The backend is configured when LunarLearn is imported, so the returned
-    settings are not applied to it. To configure the backend, set LUNAR_CONFIG
-    to a YAML file before the import.
+    Importing LunarLearn reads YAML only. To apply command-line settings
+    to the running backend, call `apply_config(load_config())` with
+    `apply_config` from `lunarlearn.core`. Loading alone changes no state.
+    The result includes YAML settings even for options omitted on the
+    command line. If YAML requests a GPU and none is available, applying
+    the result raises an exception. Pass `--device cpu` to override it.
 
     Returns:
         dict: YAML settings updated with the command-line options.

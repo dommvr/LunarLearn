@@ -8,7 +8,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-# Tensor and ops capture the default dtype on import (K-004).
+# Isolate tests from user settings. Starting in float32 makes the lunar fixture's
+# switch to float64 expose any defaults captured at import time (K-004).
 os.environ["LUNAR_CONFIG"] = str(Path(__file__).resolve().with_name("lunar_config.yaml"))
 
 _SEED = 997
@@ -16,10 +17,10 @@ _BACKEND_STATE = (
     "xp",
     "USING",
     "SEED",
+    "_CUPY_SEED_PENDING",
     "DTYPE",
     "C_DTYPE",
     "GLOBAL_DTYPE",
-    "SAFE_FACTOR",
     "MIXED_PRECISION",
     "SCALING_FACTOR",
     "AUTOGRAD_ENABLED",

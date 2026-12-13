@@ -2,8 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.synthetic.utils import (_get_rng,
                                              _pad_1d)
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_addition_seq2seq(
@@ -30,6 +28,7 @@ def make_addition_seq2seq(
       tgt: (N, Tt) int64
       src_len, tgt_len: (N,) int64
     """
+    xp = backend.xp
     rng = _get_rng(random_state)
 
     if max_digits < 1:

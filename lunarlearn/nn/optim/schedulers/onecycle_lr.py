@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class OneCycleLR(BaseScheduler):
@@ -49,6 +47,7 @@ class OneCycleLR(BaseScheduler):
             self.target.momentum = self.max_momentum
 
     def step(self, step=None):
+        xp = backend.xp
         step = super().step(step)
         progress = step / float(self.total_steps)
         base_value = self.initial_value

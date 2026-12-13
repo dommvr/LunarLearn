@@ -7,8 +7,6 @@ from lunarlearn.data.synthetic.utils import (_get_rng,
                                              _triangle_mask)
 import math
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_attribute_binding(
@@ -33,8 +31,9 @@ def make_attribute_binding(
         "text_neg": swapped-attribute caption
       }
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     H = W = int(image_size)
     if channels not in (1, 3):
         raise ValueError("channels must be 1 or 3")

@@ -59,6 +59,32 @@ def test_parameter_compute_backward_populates_master_grad(lunar, mixed_precision
     assert parameter.grad is None
 
 
+@pytest.mark.gpu
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+@pytest.mark.parametrize("kind", ["Tensor", "Parameter"])
+def test_load_state_on_destination_device(lunar, gpu, device, kind):
+    from lunarlearn.core.tensor.utils import ensure_tensor
+
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    cls = getattr(lunar, kind)
+    target = cls(np.zeros(2), requires_grad=True)
+    if device == "gpu":
+        lunar.use_cpu()
+    else:
+        lunar.use_gpu(warmup=False)
+    source = cls(np.array([1.0, 3.0]), requires_grad=True)
+    ensure_tensor(source).backward(lunar.Tensor([2.0, 4.0]))
+    target.load_state_dict(source.state_dict())
+    module = gpu if device == "gpu" else np
+    assert isinstance(target.data, module.ndarray)
+    assert isinstance(target.grad, module.ndarray)
+    assert_close_torch(target.data, torch.tensor([1.0, 3.0], dtype=torch.float64))
+    assert_close_torch(target.grad, torch.tensor([2.0, 4.0], dtype=torch.float64))
+    if kind == "Parameter":
+        assert target.to_compute().device == device
+
+
 def test_parameter_master_accumulates_gradients_from_fresh_compute_copies(lunar):
     values = np.array([0.1, -0.3])
     parameter = lunar.Parameter(values)

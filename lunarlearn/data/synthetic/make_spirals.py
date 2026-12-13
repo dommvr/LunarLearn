@@ -2,8 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.synthetic.utils import _get_rng
 import math
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_spirals(
@@ -21,8 +19,9 @@ def make_spirals(
     Returns:
         X: (n_samples, 2), y: (n_samples,)
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     if n_classes < 2:
         raise ValueError("n_classes must be >= 2")
     if turns <= 0:

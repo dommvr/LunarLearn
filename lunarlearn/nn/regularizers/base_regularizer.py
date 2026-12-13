@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 
 class BaseRegularizer(Stateful):
@@ -26,7 +25,7 @@ class BaseRegularizer(Stateful):
     def state_dict(self):
         out = {"combine_mode": self.combine_mode}
         for k, v in self.__dict__.items():
-            if isinstance(v, (int, float, str, bool, xp.ndarray)):
+            if isinstance(v, (int, float, str, bool)) or backend.is_array(v):
                 out[k] = v
         return out
     

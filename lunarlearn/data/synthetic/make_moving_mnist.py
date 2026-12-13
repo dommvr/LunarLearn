@@ -2,8 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.synthetic.utils import (_get_rng,
                                              _ensure_nchw_digits)
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_moving_mnist(
@@ -30,8 +28,9 @@ def make_moving_mnist(
         X: (N, T-1, C, H, W)
         Y: (N, T-1, C, H, W)
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
 
     rng = _get_rng(random_state)
 

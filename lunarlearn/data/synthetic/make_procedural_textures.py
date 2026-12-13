@@ -7,8 +7,6 @@ from lunarlearn.data.synthetic.utils import (_get_rng,
                                              _normalize01,
                                              _to_nchw)
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_procedural_textures(
@@ -32,8 +30,9 @@ def make_procedural_textures(
         X: (N,C,H,W) in [0,1]
         (optional) y: (N,) int64, index into modes
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     H = W = int(image_size)
     if channels not in (1, 3):
         raise ValueError("channels must be 1 or 3")

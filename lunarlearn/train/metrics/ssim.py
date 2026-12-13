@@ -3,7 +3,6 @@ from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.train.metrics.utils import _gaussian_filter, _gaussian_kernel
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 
 class SSIM(BaseMetric):
@@ -19,6 +18,7 @@ class SSIM(BaseMetric):
         self.eps = eps
 
     def compute(self, img1: Tensor, img2: Tensor):
+        xp = backend.xp
         x = img1.data.astype(xp.float64)
         y = img2.data.astype(xp.float64)
 

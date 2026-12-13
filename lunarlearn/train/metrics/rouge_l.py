@@ -1,9 +1,7 @@
-import lunarlearn.core.backend.backend as backend
 from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.core import Tensor
 from lunarlearn.train.metrics.utils import _lcs_length
 
-xp = backend.xp
 
 
 class RougeL(BaseMetric):

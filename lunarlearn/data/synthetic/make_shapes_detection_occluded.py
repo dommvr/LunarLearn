@@ -11,8 +11,6 @@ from lunarlearn.data.synthetic.utils import (_get_rng,
                                              _iou_xyxy)
 import math
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_shapes_detection_occluded(
@@ -48,8 +46,9 @@ def make_shapes_detection_occluded(
       }
     Note: boxes are for the full shapes (not the visible part). Occlusion is natural from draw order.
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     H = W = int(image_size)
     if channels not in (1, 3):
         raise ValueError("channels must be 1 or 3")

@@ -4,8 +4,6 @@ from lunarlearn.ml.neighbors.base_kneightbors import BaseKNeighbors
 from lunarlearn.core import Tensor, ops
 from lunarlearn.core.tensor import ensure_tensor
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class KNNClassifier(BaseKNeighbors, ClassifierMixin):
@@ -26,6 +24,7 @@ class KNNClassifier(BaseKNeighbors, ClassifierMixin):
         """
         Store training data and build label encoding.
         """
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             y = ensure_tensor(y)
@@ -47,7 +46,7 @@ class KNNClassifier(BaseKNeighbors, ClassifierMixin):
 
             # store tensors
             self.X_train = X
-            self.y_train = Tensor(y_encoded, dtype=DTYPE)
+            self.y_train = Tensor(y_encoded, dtype=backend.DTYPE)
 
         return self
 
@@ -59,6 +58,7 @@ class KNNClassifier(BaseKNeighbors, ClassifierMixin):
         -------
         Tensor of shape (n_samples, n_classes)
         """
+        xp = backend.xp
         X = ensure_tensor(X)
         self._check_is_fitted()
         if self.classes_ is None:
@@ -72,7 +72,7 @@ class KNNClassifier(BaseKNeighbors, ClassifierMixin):
 
         if n_query == 0:
             # empty input, empty output; cheap early exit
-            return Tensor(xp.zeros((0, n_classes), dtype=DTYPE), dtype=DTYPE)
+            return Tensor(xp.zeros((0, n_classes), dtype=backend.DTYPE), dtype=backend.DTYPE)
 
         # neighbors_enc: (n_query, k)
         neighbors_enc = y_enc_arr[idx]
@@ -89,10 +89,10 @@ class KNNClassifier(BaseKNeighbors, ClassifierMixin):
 
         # bincount over flattened space, then reshape back to (n_query, n_classes)
         counts_flat = xp.bincount(flat_idx,
-                                minlength=n_query * n_classes).astype(DTYPE)
+                                minlength=n_query * n_classes).astype(backend.DTYPE)
         probs_arr = counts_flat.reshape(n_query, n_classes) / float(k)
 
-        return Tensor(probs_arr, dtype=DTYPE)
+        return Tensor(probs_arr, dtype=backend.DTYPE)
 
     def predict(self, X: Tensor) -> Tensor:
         """
@@ -107,4 +107,4 @@ class KNNClassifier(BaseKNeighbors, ClassifierMixin):
             # map encoded indices -> original labels
             labels = self.classes_[enc_idx_arr]         # xp array of original labels
 
-            return Tensor(labels, dtype=DTYPE)
+            return Tensor(labels, dtype=backend.DTYPE)

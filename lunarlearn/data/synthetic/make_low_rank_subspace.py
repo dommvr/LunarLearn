@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.synthetic.utils import _get_rng
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_low_rank_subspace(
@@ -27,8 +25,9 @@ def make_low_rank_subspace(
         (optional) W: (n_features, rank) projection basis (components)
         (optional) Z: (n_samples, rank) latent coordinates
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     if rank < 1 or rank > n_features:
         raise ValueError("rank must be in [1, n_features]")
     if n_samples < 1:

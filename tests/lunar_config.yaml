@@ -1,4 +1,4 @@
 device: cpu
-dtype: float64
+dtype: float32
 mixed_precision: false
 seed: 997

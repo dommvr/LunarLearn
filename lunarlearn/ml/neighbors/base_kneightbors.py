@@ -3,7 +3,6 @@ from lunarlearn.ml.base import Estimator
 from lunarlearn.core import Tensor, ops
 from lunarlearn.core.tensor import ensure_tensor
 
-xp = backend.xp
 
 
 class BaseKNeighbors(Estimator):
@@ -78,6 +77,7 @@ class BaseKNeighbors(Estimator):
         Returns:
             xp.ndarray of shape (n_q, k) with integer indices.
         """
+        xp = backend.xp
         dists = self._pairwise_distances(X)
         dists_arr = dists.data  # xp array
 

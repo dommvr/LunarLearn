@@ -1,7 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.synthetic.utils import _get_rng
 
-xp = backend.xp
 
 
 def train_test_split_interactions(
@@ -24,6 +23,7 @@ def train_test_split_interactions(
     Returns:
         (u_tr, i_tr, v_tr), (u_te, i_te, v_te)
     """
+    xp = backend.xp
     rng = _get_rng(random_state)
 
     n = int(user_idx.shape[0])

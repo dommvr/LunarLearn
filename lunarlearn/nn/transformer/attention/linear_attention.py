@@ -1,8 +1,6 @@
-import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers import BaseLayer
 from lunarlearn.core import Tensor, ops
 
-xp = backend.xp
 
 class LinearAttention(BaseLayer):
     def __init__(self, feature_map="elu", keep_prob=1.0):

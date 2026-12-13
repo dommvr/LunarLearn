@@ -4,7 +4,6 @@ from lunarlearn.amp import amp
 import numpy as np
 import lunarlearn.core.backend.backend as backend
 
-xp = backend.xp
 
 class LRFinder:
     def __init__(self, model, optimizer, loss_fn, loader,
@@ -36,6 +35,7 @@ class LRFinder:
         self.history = {"lr": [], "loss": []}
 
     def _check_loss(self, loss, step):
+        xp = backend.xp
         # Compute smoothed loss (EMA)
         cur_smooth = (self.beta * self.smooth_loss + (1 - self.beta) * loss) / (1 - self.beta**(step+1)) if step > 0 else loss
         self.smooth_loss = cur_smooth

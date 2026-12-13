@@ -3,8 +3,6 @@ from lunarlearn.ml.base import Estimator, RegressorMixin
 from lunarlearn.core import Tensor, ops
 from lunarlearn.core.tensor import ensure_tensor
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class LinearRegression(Estimator, RegressorMixin):
@@ -33,7 +31,7 @@ class LinearRegression(Estimator, RegressorMixin):
                 y = y.reshape(-1)
             n_samples = X.shape[0]
             if self.fit_intercept:
-                ones = ops.ones((n_samples, 1), dtype=DTYPE)
+                ones = ops.ones((n_samples, 1), dtype=backend.DTYPE)
                 X_ext = ops.concatenate([ones, X], axis=1)
             else:
                 X_ext = X

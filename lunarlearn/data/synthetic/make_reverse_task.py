@@ -3,8 +3,6 @@ from lunarlearn.data.synthetic.utils import (_get_rng,
                                              _make_lengths,
                                              _pad_1d)
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_reverse_task(
@@ -22,6 +20,7 @@ def make_reverse_task(
       src: [BOS, x1..xL, EOS]
       tgt: [BOS, xL..x1, EOS]
     """
+    xp = backend.xp
     if vocab_size <= 3:
         raise ValueError("vocab_size must be > 3")
     rng = _get_rng(random_state)

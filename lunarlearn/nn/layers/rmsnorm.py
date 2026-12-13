@@ -2,17 +2,17 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class RMSNorm(BaseLayer):
     def __init__(self, normalize_shape, epsilon=1e-5):
+        xp = backend.xp
         super().__init__(trainable=True)
         self.normalize_shape = normalize_shape # e.g. (C,) or (C, H, W)
-        self.epsilon = xp.array(epsilon, dtype=DTYPE)
+        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
 
     def initialize(self, input_shape):
-        W = xp.ones(self.normalize_shape, dtype=DTYPE)
+        xp = backend.xp
+        W = xp.ones(self.normalize_shape, dtype=backend.DTYPE)
 
         self.W = Parameter(W, requires_grad=True)
         self.output_shape = input_shape

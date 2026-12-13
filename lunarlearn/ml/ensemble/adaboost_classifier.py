@@ -6,8 +6,6 @@ from lunarlearn.core import Tensor, ops
 from lunarlearn.core.tensor import ensure_tensor
 import math
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class AdaBoostClassifier(Estimator, ClassifierMixin):
@@ -34,6 +32,7 @@ class AdaBoostClassifier(Estimator, ClassifierMixin):
         max_depth: int = 1,
         eps: float = 1e-12,
     ):
+        xp = backend.xp
         self.n_estimators = int(n_estimators)
         self.learning_rate = float(learning_rate)
         self.max_depth = int(max_depth)
@@ -46,6 +45,7 @@ class AdaBoostClassifier(Estimator, ClassifierMixin):
         self.estimator_errors_: xp.ndarray | None = None
 
     def fit(self, X: Tensor, y: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             y = ensure_tensor(y)
@@ -58,7 +58,7 @@ class AdaBoostClassifier(Estimator, ClassifierMixin):
             if y.ndim > 1:
                 y = y.reshape(-1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             y_arr = y.data
 
             n_samples, n_features = X_arr.shape
@@ -74,7 +74,7 @@ class AdaBoostClassifier(Estimator, ClassifierMixin):
                 raise ValueError("AdaBoostClassifier requires at least two classes.")
 
             # initial uniform sample weights
-            sample_weight = xp.full((n_samples,), 1.0 / n_samples, dtype=DTYPE)
+            sample_weight = xp.full((n_samples,), 1.0 / n_samples, dtype=backend.DTYPE)
 
             self.estimators_ = []
             est_weights = []
@@ -98,8 +98,8 @@ class AdaBoostClassifier(Estimator, ClassifierMixin):
                 X_boot = X_arr[indices]
                 y_boot = y_arr[indices]
 
-                X_tensor = Tensor(X_boot, dtype=DTYPE)
-                y_tensor = Tensor(y_boot, dtype=DTYPE)
+                X_tensor = Tensor(X_boot, dtype=backend.DTYPE)
+                y_tensor = Tensor(y_boot, dtype=backend.DTYPE)
 
                 stump = DecisionTreeClassifier(
                     max_depth=self.max_depth,
@@ -110,11 +110,11 @@ class AdaBoostClassifier(Estimator, ClassifierMixin):
                 self.estimators_.append(stump)
 
                 # predictions on original data
-                X_full_tensor = Tensor(X_arr, dtype=DTYPE)
+                X_full_tensor = Tensor(X_arr, dtype=backend.DTYPE)
                 y_pred = stump.predict(X_full_tensor).data
 
                 # misclassification mask
-                incorrect = (y_pred != y_arr).astype(DTYPE)
+                incorrect = (y_pred != y_arr).astype(backend.DTYPE)
 
                 # weighted error
                 err_m = float((sample_weight * incorrect).sum())
@@ -140,12 +140,13 @@ class AdaBoostClassifier(Estimator, ClassifierMixin):
             if not self.estimators_:
                 raise RuntimeError("AdaBoostClassifier fitting produced no estimators.")
 
-            self.estimator_weights_ = xp.array(est_weights, dtype=DTYPE)
-            self.estimator_errors_ = xp.array(est_errors, dtype=DTYPE)
+            self.estimator_weights_ = xp.array(est_weights, dtype=backend.DTYPE)
+            self.estimator_errors_ = xp.array(est_errors, dtype=backend.DTYPE)
 
         return self
 
     def predict_proba(self, X: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             if self.classes_ is None or not self.estimators_:
@@ -154,16 +155,16 @@ class AdaBoostClassifier(Estimator, ClassifierMixin):
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             n_samples = X_arr.shape[0]
             n_classes = self.n_classes_
             M = len(self.estimators_)
 
-            scores = xp.zeros((n_samples, n_classes), dtype=DTYPE)
+            scores = xp.zeros((n_samples, n_classes), dtype=backend.DTYPE)
 
             for m, stump in enumerate(self.estimators_):
                 alpha_m = float(self.estimator_weights_[m])
-                X_tensor = Tensor(X_arr, dtype=DTYPE)
+                X_tensor = Tensor(X_arr, dtype=backend.DTYPE)
                 y_pred = stump.predict(X_tensor).data  # original labels
 
                 # encode predicted labels into 0..C-1
@@ -177,7 +178,7 @@ class AdaBoostClassifier(Estimator, ClassifierMixin):
             exp_shifted = xp.exp(scores - max_score)
             probs = exp_shifted / xp.maximum(exp_shifted.sum(axis=1, keepdims=True), self.eps)
 
-            return Tensor(probs.astype(DTYPE), dtype=DTYPE)
+            return Tensor(probs.astype(backend.DTYPE), dtype=backend.DTYPE)
 
     def predict(self, X: Tensor) -> Tensor:
         with backend.no_grad():
@@ -186,4 +187,4 @@ class AdaBoostClassifier(Estimator, ClassifierMixin):
             enc_idx = ops.argmax(probs, axis=1)            # Tensor of encoded indices
             enc_idx_arr = enc_idx.data.astype("int64")     # xp array
             labels = self.classes_[enc_idx_arr]
-            return Tensor(labels, dtype=DTYPE)
+            return Tensor(labels, dtype=backend.DTYPE)

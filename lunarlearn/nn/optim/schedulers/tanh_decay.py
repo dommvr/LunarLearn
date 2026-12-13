@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class TanhDecay(BaseScheduler):
@@ -25,6 +23,7 @@ class TanhDecay(BaseScheduler):
         self.reverse = reverse
 
     def step(self, step=None):
+        xp = backend.xp
         epoch = super().step(step)
         base_value = self.initial_value
 

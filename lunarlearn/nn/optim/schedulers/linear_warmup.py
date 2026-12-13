@@ -1,8 +1,5 @@
-import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class LinearWarmup(BaseScheduler):
     def __init__(self, target, attr_name: str, warmup_epochs, total_epochs, min_value=0.0):

@@ -1,7 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 
 def _encode_labels(y: Tensor):
@@ -17,6 +16,7 @@ def _encode_labels(y: Tensor):
     classes : xp.ndarray shape (n_classes,)
     y_encoded : xp.ndarray shape (n_samples,), int64
     """
+    xp = backend.xp
     y_arr = y.data
     classes = xp.unique(y_arr)
     y_encoded = xp.searchsorted(classes, y_arr)

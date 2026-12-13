@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.synthetic.utils import _get_rng
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_regression(
@@ -27,8 +25,9 @@ def make_regression(
         y: (n_samples,) or (n_samples, n_targets)
         (optional) w: true coefficients in feature space, shape (n_features, n_targets)
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
 
     if n_informative > n_features:
         raise ValueError("n_informative must be <= n_features")

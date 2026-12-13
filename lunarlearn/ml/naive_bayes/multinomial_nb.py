@@ -4,8 +4,6 @@ from lunarlearn.ml.naive_bayes.utils import _encode_labels
 from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class MultinomialNB(Estimator, ClassifierMixin):
@@ -23,7 +21,7 @@ class MultinomialNB(Estimator, ClassifierMixin):
         if X.ndim == 1:
             X = X.reshape(-1, 1)
 
-        X_arr = X.data.astype(DTYPE, copy=False)     # (N, F)
+        X_arr = X.data.astype(backend.DTYPE, copy=False)     # (N, F)
         # joint log likelihood: log P(y) + sum_j x_j log P(feature_j|y)
         # = X @ log_prob^T + class_log_prior
         jll = X_arr @ self.feature_log_prob_.T       # (N, C)
@@ -31,6 +29,7 @@ class MultinomialNB(Estimator, ClassifierMixin):
         return jll
 
     def fit(self, X: Tensor, y: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             y = ensure_tensor(y)
@@ -39,7 +38,7 @@ class MultinomialNB(Estimator, ClassifierMixin):
             if y.ndim > 1:
                 y = y.reshape(-1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
 
             classes, y_enc = _encode_labels(y)
             self.classes_ = classes
@@ -49,7 +48,7 @@ class MultinomialNB(Estimator, ClassifierMixin):
             n_classes = classes.shape[0]
 
             # One-hot: (N, C)
-            Y = xp.zeros((n_samples, n_classes), dtype=DTYPE)
+            Y = xp.zeros((n_samples, n_classes), dtype=backend.DTYPE)
             Y[xp.arange(n_samples), y_enc] = 1.0
 
             # Class counts: (C,)
@@ -74,6 +73,7 @@ class MultinomialNB(Estimator, ClassifierMixin):
         return self
 
     def predict_proba(self, X: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             jll = self._joint_log_likelihood(X)      # (N, C)
@@ -82,7 +82,7 @@ class MultinomialNB(Estimator, ClassifierMixin):
             exp_shifted = xp.exp(jll - max_log)
             probs = exp_shifted / xp.maximum(exp_shifted.sum(axis=1, keepdims=True), self.eps)
 
-            return Tensor(probs.astype(DTYPE), dtype=DTYPE)
+            return Tensor(probs.astype(backend.DTYPE), dtype=backend.DTYPE)
 
     def predict(self, X: Tensor) -> Tensor:
         with backend.no_grad():
@@ -90,4 +90,4 @@ class MultinomialNB(Estimator, ClassifierMixin):
             jll = self._joint_log_likelihood(X)      # (N, C)
             enc_idx = jll.argmax(axis=1).astype("int64")
             labels = self.classes_[enc_idx]
-            return Tensor(labels, dtype=DTYPE)
+            return Tensor(labels, dtype=backend.DTYPE)

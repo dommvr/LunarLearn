@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer
 from lunarlearn.core import Tensor, ops
 
-xp = backend.xp
 
 
 class Noise(BaseRegularizer):
@@ -36,6 +35,7 @@ class Noise(BaseRegularizer):
         Returns:
             Tensor: autograd-compatible regularization loss.
         """
+        xp = backend.xp
         if not hasattr(layer, "A") or layer.A is None:
             return Tensor(0.0)
 

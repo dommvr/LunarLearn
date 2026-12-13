@@ -1,8 +1,8 @@
 import lunarlearn.core.backend.backend as backend
 
-xp = backend.xp
 
 def apply_rope(Q, K, start_pos: int = 0):
+    xp = backend.xp
     seq_len = Q.shape[-2]
     dim = Q.shape[-1]
     pos = xp.arange(start_pos, seq_len + start_pos)[:, None]
@@ -21,6 +21,7 @@ def apply_rope(Q, K, start_pos: int = 0):
     return Q_rot, K_rot
 
 def get_alibi_bias(Q, K):
+    xp = backend.xp
     n_heads, seq_len = Q.shape[1], Q.shape[2]
     slopes = xp.array([2 ** (-(2 ** -(i + 3))) for i in range(n_heads)], dtype=Q.dtype)
     distance = xp.arange(seq_len)[None, :] - xp.arange(seq_len)[:, None]
@@ -28,6 +29,7 @@ def get_alibi_bias(Q, K):
     return bias
 
 def get_relative_position_index(win_h: int, win_w: int):
+    xp = backend.xp
     # win_h * win_w relative coordinates
     coords_h = xp.arange(win_h)
     coords_w = xp.arange(win_w)

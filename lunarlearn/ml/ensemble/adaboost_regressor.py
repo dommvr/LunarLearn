@@ -5,8 +5,6 @@ from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 import math
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class AdaBoostRegressor(Estimator, RegressorMixin):
@@ -30,6 +28,7 @@ class AdaBoostRegressor(Estimator, RegressorMixin):
         max_depth: int = 3,
         eps: float = 1e-12,
     ):
+        xp = backend.xp
         self.n_estimators = int(n_estimators)
         self.learning_rate = float(learning_rate)
         self.max_depth = int(max_depth)
@@ -39,6 +38,7 @@ class AdaBoostRegressor(Estimator, RegressorMixin):
         self.estimator_weights_: xp.ndarray | None = None
 
     def fit(self, X: Tensor, y: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             y = ensure_tensor(y)
@@ -50,15 +50,15 @@ class AdaBoostRegressor(Estimator, RegressorMixin):
             if y.ndim > 1:
                 y = y.reshape(-1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
-            y_arr = y.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
+            y_arr = y.data.astype(backend.DTYPE, copy=False)
 
             n_samples, n_features = X_arr.shape
             if n_samples == 0:
                 raise ValueError("Cannot fit AdaBoostRegressor on empty data.")
 
             # initial uniform weights
-            sample_weight = xp.full((n_samples,), 1.0 / n_samples, dtype=DTYPE)
+            sample_weight = xp.full((n_samples,), 1.0 / n_samples, dtype=backend.DTYPE)
 
             self.estimators_ = []
             est_weights = []
@@ -80,8 +80,8 @@ class AdaBoostRegressor(Estimator, RegressorMixin):
                 X_boot = X_arr[indices]
                 y_boot = y_arr[indices]
 
-                X_tensor_boot = Tensor(X_boot, dtype=DTYPE)
-                y_tensor_boot = Tensor(y_boot, dtype=DTYPE)
+                X_tensor_boot = Tensor(X_boot, dtype=backend.DTYPE)
+                y_tensor_boot = Tensor(y_boot, dtype=backend.DTYPE)
 
                 tree = DecisionTreeRegressor(
                     max_depth=self.max_depth,
@@ -92,8 +92,8 @@ class AdaBoostRegressor(Estimator, RegressorMixin):
                 self.estimators_.append(tree)
 
                 # predictions on full data
-                X_full_tensor = Tensor(X_arr, dtype=DTYPE)
-                y_pred = tree.predict(X_full_tensor).data.astype(DTYPE, copy=False).reshape(-1)
+                X_full_tensor = Tensor(X_arr, dtype=backend.DTYPE)
+                y_pred = tree.predict(X_full_tensor).data.astype(backend.DTYPE, copy=False).reshape(-1)
 
                 # absolute errors
                 err = xp.abs(y_arr - y_pred)       # (n,)
@@ -127,11 +127,12 @@ class AdaBoostRegressor(Estimator, RegressorMixin):
             if not self.estimators_:
                 raise RuntimeError("AdaBoostRegressor fitting produced no estimators.")
 
-            self.estimator_weights_ = xp.array(est_weights, dtype=DTYPE)
+            self.estimator_weights_ = xp.array(est_weights, dtype=backend.DTYPE)
 
         return self
 
     def predict(self, X: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             if not self.estimators_ or self.estimator_weights_ is None:
@@ -140,16 +141,16 @@ class AdaBoostRegressor(Estimator, RegressorMixin):
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             n_samples = X_arr.shape[0]
             M = len(self.estimators_)
 
-            X_tensor = Tensor(X_arr, dtype=DTYPE)
+            X_tensor = Tensor(X_arr, dtype=backend.DTYPE)
 
             # collect predictions from all estimators
-            preds_all = xp.zeros((M, n_samples), dtype=DTYPE)
+            preds_all = xp.zeros((M, n_samples), dtype=backend.DTYPE)
             for m, tree in enumerate(self.estimators_):
-                y_pred = tree.predict(X_tensor).data.astype(DTYPE, copy=False).reshape(-1)
+                y_pred = tree.predict(X_tensor).data.astype(backend.DTYPE, copy=False).reshape(-1)
                 preds_all[m] = y_pred
 
             # weighted average over estimators: sum_m alpha_m * f_m(x) / sum_m alpha_m
@@ -158,4 +159,4 @@ class AdaBoostRegressor(Estimator, RegressorMixin):
             total_weight = max(float(weights.sum()), self.eps)
 
             preds = weighted_sum / total_weight
-            return Tensor(preds, dtype=DTYPE)
+            return Tensor(preds, dtype=backend.DTYPE)

@@ -3,8 +3,6 @@ from lunarlearn.nn import Module, ModuleList
 from lunarlearn.nn.layers import BaseLayer, Conv2D, LayerNorm, DropPath, Dense, Dropout, GlobalAveragePool2D
 from lunarlearn.core import Tensor, Parameter
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class ConvNeXtBlock(BaseLayer):
@@ -13,6 +11,7 @@ class ConvNeXtBlock(BaseLayer):
                  layer_scale_init_value=1e-06,
                  keep_prob=1.0,
                  activation="gelu"):
+        xp = backend.xp
         from lunarlearn.nn.activations import get_activation
         super().__init__(trainable=True)
 
@@ -41,7 +40,7 @@ class ConvNeXtBlock(BaseLayer):
         
         # LayerScale gamma
         if layer_scale_init_value is not None and layer_scale_init_value > 0.0:
-            gamma = layer_scale_init_value * xp.ones((1, dim, 1, 1), dtype=DTYPE)
+            gamma = layer_scale_init_value * xp.ones((1, dim, 1, 1), dtype=backend.DTYPE)
             self.gamma = Parameter(gamma, requires_grad=True)
         else:
             self.gamma = None

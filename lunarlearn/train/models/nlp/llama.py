@@ -5,7 +5,6 @@ from lunarlearn.nn.transformer.attention import CausalScaledDotProductAttention
 from lunarlearn.nn.layers import RMSNorm
 from lunarlearn.core import ops
 
-xp = backend.xp
 
 class LLaMA(Module):
     def __init__(
@@ -55,6 +54,7 @@ class LLaMA(Module):
         stream: bool = False
     ):
         """Autoregressive generation with KV cache."""
+        xp = backend.xp
         self.eval()
         generated = input_ids
         cache = None

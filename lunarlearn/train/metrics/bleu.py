@@ -3,7 +3,6 @@ from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.core import Tensor
 from lunarlearn.train.metrics.utils import _modified_precision
 
-xp = backend.xp
 
 
 class BLEU(BaseMetric):
@@ -13,6 +12,7 @@ class BLEU(BaseMetric):
         self.eps = eps
 
     def compute(self, preds: Tensor, targets: Tensor, **kwargs):
+        xp = backend.xp
         # Modified precisions p1..pN
         precisions = []
         for n in range(1, self.max_n + 1):

@@ -1,22 +1,22 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class Sophia(BaseOptimizer):
     def __init__(self, learning_rate=0.001, beta1=0.965, beta2=0.99,
                  rho=0.04, epsilon=1e-8, mode="G"):
+        xp = backend.xp
         super().__init__(learning_rate)
-        self.beta1 = xp.array(beta1, dtype=DTYPE)
-        self.beta2 = xp.array(beta2, dtype=DTYPE)
-        self.rho = xp.array(rho, dtype=DTYPE)
-        self.epsilon = xp.array(epsilon, dtype=DTYPE)
+        self.beta1 = xp.array(beta1, dtype=backend.DTYPE)
+        self.beta2 = xp.array(beta2, dtype=backend.DTYPE)
+        self.rho = xp.array(rho, dtype=backend.DTYPE)
+        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
         self.mode = mode.upper()
         self.t = 0
         self.state = {}
 
     def step(self, params):
+        xp = backend.xp
         self.t += 1
         for param, layer, custom_optim in self._iter_params(params):
             # If param has its own optimizer → delegate and skip
@@ -29,11 +29,11 @@ class Sophia(BaseOptimizer):
             lr = self._get_lr(param, layer)
 
             if param not in self.state:
-                state = {"m": xp.zeros_like(data, dtype=DTYPE)}
+                state = {"m": xp.zeros_like(data, dtype=backend.DTYPE)}
                 if self.mode == "G":
-                    state["h"] = xp.zeros_like(data, dtype=DTYPE)
+                    state["h"] = xp.zeros_like(data, dtype=backend.DTYPE)
                 elif self.mode == "H":
-                    state["h"] = xp.array(0.0, dtype=DTYPE)
+                    state["h"] = xp.array(0.0, dtype=backend.DTYPE)
                 self.state[param] = state
             else:
                 state = self.state[param]

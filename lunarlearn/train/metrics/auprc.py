@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.train.metrics.utils import _binary_auprc
 
-xp = backend.xp
 
 class Auprc(BaseMetric):
     def __init__(self, eps: float = 1e-12):
@@ -10,6 +9,7 @@ class Auprc(BaseMetric):
         self.eps = eps
 
     def compute(self, preds, targets, **kwargs):
+        xp = backend.xp
         preds = preds.data
         targets = targets.data
 

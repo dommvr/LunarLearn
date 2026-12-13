@@ -4,8 +4,6 @@ from lunarlearn.nn.layers import Dense
 from lunarlearn.nn.loss import BaseLoss
 from lunarlearn.core import Tensor, Parameter, ops
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class CLIPImageEncoder(Module):
@@ -53,11 +51,12 @@ class CLIP(Module):
                  image_encoder: Module,
                  text_encoder: Module,
                  temp: float = 0.07):
+        xp = backend.xp
         super().__init__()
         self.image_encoder = image_encoder
         self.text_encoder = text_encoder
 
-        scale = xp.array(xp.log(1/temp), dtype=DTYPE)
+        scale = xp.array(xp.log(1/temp), dtype=backend.DTYPE)
         self.logit_scale = Parameter(scale, requires_grad=True)
 
     def encode_image(self, images: Tensor) -> Tensor:
@@ -91,6 +90,7 @@ class CLIPLoss(BaseLoss):
     def forward(self,
                 logits_per_image: Tensor,
                 logits_per_text: Tensor) -> Tensor:
+        xp = backend.xp
         B = logits_per_image.shape[0]
         labels = xp.arange(B, dtype=xp.int64)
 

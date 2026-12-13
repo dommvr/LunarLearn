@@ -1,15 +1,23 @@
-"""
-Backend runtime selector for LunarLearn.
+"""Select NumPy or CuPy and configure precision at runtime.
 
-- Single import point for array backend (`xp`) and core runtime flags.
-- Seamlessly toggle CPU (NumPy) / GPU (CuPy).
-- Centralized dtype, mixed precision, safety/memory helpers.
-- Minimal API surface with global-access pattern:
+Import the backend module once. Read its settings inside each factory so
+later calls to use_cpu(), use_gpu() or set_dtype() affect new arrays.
+
     >>> import lunarlearn.core.backend.backend as backend
-    >>> xp = backend.xp
-    >>> DTYPE = backend.DTYPE
+    >>> from lunarlearn.core import precision_scope
+    >>> def zeros(shape, dtype=None):
+    ...     xp = backend.xp
+    ...     dtype = backend.DTYPE if dtype is None else dtype
+    ...     return xp.zeros(shape, dtype=dtype)
+    >>> with precision_scope("float32"):
+    ...     values = zeros((2, 3))
+    >>> with precision_scope("float64"):
+    ...     print(values.dtype, zeros((2, 3)).dtype)
+    float32 float64
 
-This module is intentionally stateful to be easy to use in userland code.
+For existing arrays, use backend.get_array_module(*arrays) to compute on
+their device even after a switch. Read flags such as backend.MIXED_PRECISION
+at the point of use.
 """
 
 from __future__ import annotations
@@ -17,7 +25,7 @@ from __future__ import annotations
 import warnings
 import numpy as _np
 from contextlib import contextmanager
-from lunarlearn.core.backend.config import CONFIG
+from lunarlearn.core.backend.config import CONFIG, _validate_config
 
 
 # ---------------------------
@@ -37,14 +45,12 @@ except Exception:
 xp = _np                       # current array module (NumPy or CuPy)
 USING = "cpu"                  # "cpu" | "gpu"
 SEED = CONFIG.get("seed", 997)
+_CUPY_SEED_PENDING = False
 
 # Dtypes
 DTYPE = _np.float32            # master/FP32
 C_DTYPE = _np.float16          # compute/FP16 for mixed precision (cast-at-edges)
 GLOBAL_DTYPE = _np.float32     # default dtype for new tensors
-
-# Safety / memory hints
-SAFE_FACTOR = CONFIG.get("safe_factor", 0.8)              # fraction of free GPU memory to consider "available" for big ops
 
 # Mixed precision & scaling
 MIXED_PRECISION = CONFIG.get("mixed_precision", False)
@@ -59,7 +65,115 @@ AUTOGRAD_ENABLED = CONFIG.get("autograd", True)
 # ===========================
 def gpu_available() -> bool:
     """Return True if CuPy is importable and at least one GPU is accessible."""
-    return _CUPY_AVAILABLE
+    if not _CUPY_AVAILABLE:
+        return False
+    try:
+        return _cp.cuda.runtime.getDeviceCount() > 0
+    except _cp.cuda.runtime.CUDARuntimeError:
+        return False
+
+
+def normalize_device(device: str) -> str:
+    """Return the canonical device name for a case-insensitive string.
+
+    Args:
+        device (str): 'cpu', 'gpu' or the 'cuda' alias.
+
+    Returns:
+        str: 'cpu' or 'gpu'.
+
+    Raises:
+        ValueError: If the device name is unsupported.
+    """
+    if isinstance(device, str):
+        name = device.lower()
+        if name == "cpu":
+            return "cpu"
+        if name in ("gpu", "cuda"):
+            return "gpu"
+    raise ValueError(f"device must be 'cpu', 'gpu' or 'cuda', got {device!r}")
+
+
+def is_array(value) -> bool:
+    """Return True if value is a NumPy or CuPy array of any shape."""
+    return isinstance(value, _np.ndarray) or (_CUPY_AVAILABLE and isinstance(value, _cp.ndarray))
+
+
+def device_of(array) -> str:
+    """Return 'gpu' for a CuPy array and 'cpu' for any other value."""
+    return "gpu" if _CUPY_AVAILABLE and isinstance(array, _cp.ndarray) else "cpu"
+
+
+_MIXED_DEVICE_ERROR = (
+    "Expected all tensors on the same device, got cpu and gpu. "
+    "Move them with Tensor.to(device)."
+)
+
+
+def get_array_module(*arrays):
+    """Select the array module from the inputs, independent of the current device.
+
+    Args:
+        *arrays: NumPy or CuPy arrays of any shape. Non-array values are ignored.
+
+    Returns:
+        module: NumPy or CuPy, defaulting to the current backend for scalar inputs.
+
+    Raises:
+        RuntimeError: If arrays from both devices are present.
+    """
+    module = None
+    for array in arrays:
+        if isinstance(array, _np.ndarray):
+            current = _np
+        elif _CUPY_AVAILABLE and isinstance(array, _cp.ndarray):
+            current = _cp
+        else:
+            continue
+        if module is not None and current is not module:
+            raise RuntimeError(_MIXED_DEVICE_ERROR)
+        module = current
+    return xp if module is None else module
+
+
+def _require_gpu():
+    if not _CUPY_AVAILABLE:
+        raise ImportError("CuPy is not installed. Run `pip install cupy` to use GPU.")
+    if not gpu_available():
+        raise RuntimeError("No CUDA device is available. Check the GPU and driver or use 'cpu'.")
+
+
+def _apply_pending_seed():
+    """Seed CuPy once, even when a transfer precedes the first backend switch."""
+    global _CUPY_SEED_PENDING
+    if _CUPY_SEED_PENDING:
+        _cp.random.seed(SEED)
+        _CUPY_SEED_PENDING = False
+
+
+def to_device(array, device: str):
+    """Move an array without changing the current backend.
+
+    Args:
+        array (array-like): Input of any shape.
+        device (str): Destination 'cpu', 'gpu' or 'cuda'.
+
+    Returns:
+        ndarray: An array of the same shape and dtype. Arrays already on the
+        requested device are returned unchanged.
+
+    Raises:
+        ValueError: If the device name is unsupported.
+        ImportError: If the destination requires CuPy and it is missing.
+        RuntimeError: If the destination is GPU and CUDA sees no device.
+    """
+    if normalize_device(device) == "gpu":
+        _require_gpu()
+        _apply_pending_seed()
+        return array if device_of(array) == "gpu" else _cp.asarray(array)
+    if device_of(array) == "gpu":
+        return _cp.asnumpy(array)
+    return array if isinstance(array, _np.ndarray) else _np.asarray(array)
 
 
 def is_gpu() -> bool:
@@ -114,38 +228,28 @@ def synchronize():
 # Backend switching
 # ===========================
 def _set_globals_for_numpy():
-    global xp, USING, DTYPE, C_DTYPE, GLOBAL_DTYPE
+    global xp, USING
     xp = _np
     USING = "cpu"
-    # keep dtypes as NumPy types
-    if DTYPE is None or isinstance(DTYPE, str):
-        DTYPE = _np.float32
-    if C_DTYPE is None or isinstance(C_DTYPE, str):
-        C_DTYPE = _np.float16
-    if GLOBAL_DTYPE is None or isinstance(GLOBAL_DTYPE, str):
-        GLOBAL_DTYPE = _np.float32
 
 
 def _set_globals_for_cupy():
-    global xp, USING, DTYPE, C_DTYPE, GLOBAL_DTYPE
+    global xp, USING
     xp = _cp
     USING = "gpu"
-    # mirror dtype to CuPy (types are compatible across backends)
-    DTYPE = _cp.float32 if DTYPE == _np.float32 else _cp.float64
-    C_DTYPE = _cp.float16
-    GLOBAL_DTYPE = _cp.float32 if GLOBAL_DTYPE == _np.float32 else _cp.float64
 
 
 # Device auto-select from config
 def _auto_select_device():
     device = CONFIG.get("device", "cpu").lower()
-    if device == "gpu" and _CUPY_AVAILABLE:
-        use_gpu(warmup=False)
-        return
     if device == "gpu":
+        if gpu_available():
+            use_gpu(warmup=False)
+            return
+        reason = "no CUDA device is available" if _CUPY_AVAILABLE else "CuPy is not available"
         warnings.warn(
-            "The config sets device to 'gpu', but CuPy is not available. Using CPU instead. "
-            "Install CuPy or set device to 'cpu'.",
+            f"The config sets device to 'gpu', but {reason}. Using CPU instead. "
+            "Check the GPU setup or set device to 'cpu'.",
             stacklevel=2,
         )
     use_cpu()
@@ -167,19 +271,29 @@ def warmup_cupy(iterations: int = 3, size: int = 512):
 
 
 def use_gpu(warmup: bool = True):
-    """Switch to CuPy and preserve both random number generators' state.
+    """Switch to CuPy, applying any seed requested while on CPU once.
+
+    Further switches preserve both random number generators' state.
 
     Args:
         warmup (bool): Warm up CUDA kernels after switching. Defaults to True.
 
     Raises:
         ImportError: If CuPy is not installed.
+        RuntimeError: If CUDA cannot access a GPU.
     """
-    if not _CUPY_AVAILABLE:
-        raise ImportError("CuPy is not installed. Run `pip install cupy` to use GPU.")
+    global xp, USING
+    _require_gpu()
+    _apply_pending_seed()
+    previous = xp, USING
     _set_globals_for_cupy()
     if warmup:
-        warmup_cupy()
+        try:
+            warmup_cupy()
+        except BaseException:
+            # CuPy has already consumed the pending seed. Only undo the switch.
+            xp, USING = previous
+            raise
 
 
 def use_cpu():
@@ -191,15 +305,24 @@ def use_cpu():
 # Runtime configuration
 # ===========================
 def set_seed(seed: int):
-    """Set RNG seed for both NumPy and CuPy (if present)."""
-    global SEED
-    SEED = int(seed)
-    _np.random.seed(SEED)
-    if _CUPY_AVAILABLE:
-        try:
-            _cp.random.seed(SEED)
-        except Exception:
-            pass
+    """Seed NumPy and apply the same seed to CuPy on the next GPU use.
+
+    On GPU both generators are seeded immediately. On CPU the first switch
+    or transfer to GPU applies the latest seed without starting CUDA here.
+
+    Args:
+        seed (int): Seed in [0, 2**32).
+
+    Raises:
+        ValueError: If the seed is outside the supported range.
+    """
+    global SEED, _CUPY_SEED_PENDING
+    seed = int(seed)
+    _np.random.seed(seed)
+    SEED = seed
+    _CUPY_SEED_PENDING = True
+    if is_gpu():
+        _apply_pending_seed()
 
 
 def set_float(float_: str = "float32"):
@@ -251,10 +374,57 @@ def set_scaling_factor(scale: float = 1024):
     SCALING_FACTOR = float(scale)
 
 
-def set_safety_factor(factor: float = 0.8):
-    """Set fraction of free GPU memory treated as 'safe' for large ops."""
-    global SAFE_FACTOR
-    SAFE_FACTOR = float(factor)
+def apply_config(config: dict) -> None:
+    """Apply runtime settings, restoring the previous state on failure.
+
+    Args:
+        config (dict): Settings from `load_config()` or a subset of them.
+            Omitted settings keep their current values. A GPU request is
+            explicit and requires an accessible CUDA device.
+
+    Raises:
+        ValueError: If a setting has an invalid value.
+        TypeError: If the scaling factor cannot be converted to a number.
+        ImportError: If GPU was requested without CuPy.
+        RuntimeError: If CUDA cannot access the requested GPU.
+    """
+    global xp, USING, DTYPE, C_DTYPE, GLOBAL_DTYPE, MIXED_PRECISION
+    global AUTOGRAD_ENABLED, SCALING_FACTOR, SEED, _CUPY_SEED_PENDING
+
+    _validate_config(config, "apply_config")
+    previous = (
+        xp, USING, DTYPE, C_DTYPE, GLOBAL_DTYPE, MIXED_PRECISION,
+        AUTOGRAD_ENABLED, SCALING_FACTOR, SEED, _CUPY_SEED_PENDING,
+    )
+    numpy_state = _np.random.get_state() if "seed" in config else None
+    try:
+        if "dtype" in config:
+            set_dtype(config["dtype"])
+        if "mixed_precision" in config:
+            set_mixed_precision(config["mixed_precision"])
+        if "autograd" in config:
+            AUTOGRAD_ENABLED = config["autograd"]
+        if "scaling_factor" in config:
+            set_scaling_factor(config["scaling_factor"])
+        if "device" in config:
+            if config["device"].lower() == "gpu":
+                # An explicit seed supersedes any pending CPU seed.
+                if "seed" in config:
+                    _CUPY_SEED_PENDING = False
+                use_gpu(warmup=False)
+            else:
+                use_cpu()
+        # Reseeding discards the old sequence, so do it only after all other settings succeed.
+        if "seed" in config:
+            set_seed(config["seed"])
+    except BaseException:
+        (
+            xp, USING, DTYPE, C_DTYPE, GLOBAL_DTYPE, MIXED_PRECISION,
+            AUTOGRAD_ENABLED, SCALING_FACTOR, SEED, _CUPY_SEED_PENDING,
+        ) = previous
+        if numpy_state is not None:
+            _np.random.set_state(numpy_state)
+        raise
 
 
 # ===========================
@@ -289,5 +459,5 @@ def enabled_grad():
 
 # Initialize once before other modules read the backend state.
 set_dtype(CONFIG.get("dtype", "float32"))
-_auto_select_device()
 set_seed(SEED)
+_auto_select_device()

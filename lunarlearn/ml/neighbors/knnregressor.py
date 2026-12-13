@@ -4,7 +4,6 @@ from lunarlearn.ml.neighbors.base_kneightbors import BaseKNeighbors
 from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 
-DTYPE = backend.DTYPE
 
 
 class KNNRegressor(BaseKNeighbors, RegressorMixin):
@@ -38,4 +37,4 @@ class KNNRegressor(BaseKNeighbors, RegressorMixin):
             # Mean over neighbors axis
             preds_arr = neighbors.mean(axis=1)
 
-            return Tensor(preds_arr, dtype=DTYPE)
+            return Tensor(preds_arr, dtype=backend.DTYPE)

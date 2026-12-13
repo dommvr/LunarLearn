@@ -1,19 +1,19 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class AdaFactor(BaseOptimizer):
     def __init__(self, learning_rate=1e-3, beta2=0.999, epsilon=1e-8, relative_step=True):
+        xp = backend.xp
         super().__init__(learning_rate)
-        self.beta2 = xp.array(beta2, dtype=DTYPE)
-        self.epsilon = xp.array(epsilon, dtype=DTYPE)
+        self.beta2 = xp.array(beta2, dtype=backend.DTYPE)
+        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
         self.relative_step = relative_step
         self.t = 0
         self.state = {}
 
     def step(self, params):
+        xp = backend.xp
         self.t += 1
         for param, layer, custom_optim in self._iter_params(params):
             # If param has its own optimizer → delegate and skip
@@ -34,11 +34,11 @@ class AdaFactor(BaseOptimizer):
             if param not in self.state:
                 if data.ndim == 2:
                     self.state[param] = {
-                        "row_avg": xp.zeros(data.shape[0], dtype=DTYPE),
-                        "col_avg": xp.zeros(data.shape[1], dtype=DTYPE),
+                        "row_avg": xp.zeros(data.shape[0], dtype=backend.DTYPE),
+                        "col_avg": xp.zeros(data.shape[1], dtype=backend.DTYPE),
                     }
                 else:
-                    self.state[param] = {"v": xp.zeros_like(data, dtype=DTYPE)}
+                    self.state[param] = {"v": xp.zeros_like(data, dtype=backend.DTYPE)}
 
             state = self.state[param]
 

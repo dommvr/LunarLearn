@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 
 class R2Score(BaseMetric):
@@ -11,6 +10,7 @@ class R2Score(BaseMetric):
         self.eps = eps
 
     def compute(self, preds: Tensor, targets: Tensor, **kwargs):
+        xp = backend.xp
         preds = preds.data
         targets = targets.data
 

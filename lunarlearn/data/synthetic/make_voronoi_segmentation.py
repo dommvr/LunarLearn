@@ -3,8 +3,6 @@ from lunarlearn.data.synthetic.utils import (_get_rng,
                                              _make_grid,
                                              _lowfreq_texture)
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_voronoi_segmentation(
@@ -24,8 +22,9 @@ def make_voronoi_segmentation(
     Output per sample:
       {"image": (C,H,W), "mask": (H,W)}  where mask in [0..n_regions-1]
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     H = W = int(image_size)
     if channels not in (1, 3):
         raise ValueError("channels must be 1 or 3")

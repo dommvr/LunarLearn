@@ -1,7 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor, ops
 
-DTYPE = backend.DTYPE
 
 
 class BaseLoss:
@@ -350,7 +349,7 @@ class YOLOLoss(BaseLoss):
 
             # --- Objectness loss (BCE over all cells) ---
             # cast types properly
-            obj_true_float = obj_true.astype(DTYPE)
+            obj_true_float = obj_true.astype(backend.DTYPE)
             obj_pred_tensor = obj_pred  # already sigmoid outputs
             obj_loss = ops.binary_cross_entropy(obj_pred_tensor, obj_true_float)
 
@@ -358,7 +357,7 @@ class YOLOLoss(BaseLoss):
             if bool(pos_mask.any()):
                 cls_pred_pos = cls_pred[pos_mask]       # (N_pos, C)
                 cls_true_pos = cls_true[pos_mask]       # (N_pos, C), one-hot
-                cls_loss = ops.binary_cross_entropy(cls_pred_pos, cls_true_pos.astype(DTYPE))
+                cls_loss = ops.binary_cross_entropy(cls_pred_pos, cls_true_pos.astype(backend.DTYPE))
             else:
                 cls_loss = Tensor(0.0)
 

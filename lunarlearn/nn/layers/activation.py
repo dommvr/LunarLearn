@@ -1,12 +1,8 @@
-import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor
 from lunarlearn.nn.activations import activations
 from lunarlearn.nn.activations import get_activation
 
-DTYPE = backend.DTYPE
-C_DTYPE = backend.C_DTYPE
-MIXED_PRECISION = backend.MIXED_PRECISION
 
 class Activation(BaseLayer):
     """

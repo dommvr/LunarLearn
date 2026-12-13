@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import ops
 from lunarlearn.amp import amp
 
-DTYPE = backend.DTYPE
 
 def vanilla(d_real, d_fake):
     real_loss = ops.binary_cross_entropy_with_logits(d_real, ops.ones_like(d_real)) if d_real is not None else 0
@@ -35,8 +34,21 @@ def sample_noise(
     z_dim: int,
     truncation: float = 1.0,
     distribution: str = "normal",
-    dtype=DTYPE
+    dtype=None
 ):
+    """Draw a noise tensor of shape (batch_size, z_dim).
+
+    Args:
+        batch_size (int): Number of samples.
+        z_dim (int): Number of latent features per sample.
+        truncation (float): Clip and scale truncated normal noise when below 1.0.
+        distribution (str): 'normal' (default), 'uniform', or 'truncated_normal'.
+        dtype (dtype or None): Defaults to the backend dtype.
+
+    Raises:
+        ValueError: If distribution is unsupported.
+    """
+    dtype = backend.DTYPE if dtype is None else dtype
     if distribution not in {"normal", "uniform", "truncated_normal"}:
         raise ValueError("distribution must be 'normal', 'uniform', or 'truncated_normal'")
 

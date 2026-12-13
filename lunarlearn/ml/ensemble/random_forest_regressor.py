@@ -5,8 +5,6 @@ from lunarlearn.ml.ensemble.utils import _resolve_max_features
 from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class RandomForestRegressor(Estimator, RegressorMixin):
@@ -39,6 +37,7 @@ class RandomForestRegressor(Estimator, RegressorMixin):
         max_features="sqrt",
         bootstrap: bool = True,
     ):
+        xp = backend.xp
         self.n_estimators = int(n_estimators)
         self.max_depth = max_depth
         self.min_samples_split = min_samples_split
@@ -50,6 +49,7 @@ class RandomForestRegressor(Estimator, RegressorMixin):
         self.features_: list[xp.ndarray] = []
 
     def fit(self, X: Tensor, y: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             y = ensure_tensor(y)
@@ -61,8 +61,8 @@ class RandomForestRegressor(Estimator, RegressorMixin):
             if y.ndim > 1:
                 y = y.reshape(-1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
-            y_arr = y.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
+            y_arr = y.data.astype(backend.DTYPE, copy=False)
 
             n_samples, n_features = X_arr.shape
             m_features = _resolve_max_features(n_features, self.max_features)
@@ -83,8 +83,8 @@ class RandomForestRegressor(Estimator, RegressorMixin):
                 X_boot = X_arr[indices][:, feat_idx]
                 y_boot = y_arr[indices]
 
-                X_tensor = Tensor(X_boot, dtype=DTYPE)
-                y_tensor = Tensor(y_boot, dtype=DTYPE)
+                X_tensor = Tensor(X_boot, dtype=backend.DTYPE)
+                y_tensor = Tensor(y_boot, dtype=backend.DTYPE)
 
                 tree = DecisionTreeRegressor(
                     max_depth=self.max_depth,
@@ -102,6 +102,7 @@ class RandomForestRegressor(Estimator, RegressorMixin):
         return self
 
     def predict(self, X: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             if not self.estimators_:
@@ -110,16 +111,16 @@ class RandomForestRegressor(Estimator, RegressorMixin):
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             n_samples = X_arr.shape[0]
 
-            preds_sum = xp.zeros((n_samples,), dtype=DTYPE)
+            preds_sum = xp.zeros((n_samples,), dtype=backend.DTYPE)
 
             for tree, feat_idx in zip(self.estimators_, self.features_):
                 X_sub = X_arr[:, feat_idx]
-                X_tensor = Tensor(X_sub, dtype=DTYPE)
+                X_tensor = Tensor(X_sub, dtype=backend.DTYPE)
                 tree_preds = tree.predict(X_tensor)          # Tensor (N,)
-                preds_sum += tree_preds.data.astype(DTYPE, copy=False).reshape(-1)
+                preds_sum += tree_preds.data.astype(backend.DTYPE, copy=False).reshape(-1)
 
             preds_avg = preds_sum / float(len(self.estimators_))
-            return Tensor(preds_avg, dtype=DTYPE)
+            return Tensor(preds_avg, dtype=backend.DTYPE)

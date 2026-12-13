@@ -2,10 +2,10 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers import BaseLayer, Embedding
 from lunarlearn.core import Parameter, ops
 
-xp = backend.xp
 
 class PromptEmbedding(BaseLayer):
     def __init__(self, layer, n_tokens, d_model):
+        xp = backend.xp
         super().__init__(trainable=True)
         self.layer = layer
         emb = xp.random.randn(n_tokens, d_model)

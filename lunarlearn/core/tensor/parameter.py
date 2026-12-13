@@ -2,18 +2,16 @@ from .tensor import Tensor
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 
-xp = backend.xp
 
 class Parameter(Stateful):
     """
     Trainable parameter with automatic AMP support:
-    - Stores a master FP32 weight
+    - Stores a master weight in the backend dtype
     - Maintains a compute FP16 copy for forward ops
-    - Casts grads back to FP32 after backward
+    - Casts grads back to the master dtype during backward
     """
     def __init__(self, data, requires_grad=True):
-        # Always store master weight in FP32
-        self.master = Tensor(data.astype(backend.DTYPE, copy=False), requires_grad=requires_grad)
+        self.master = Tensor(data, requires_grad=requires_grad, dtype=backend.DTYPE)
         if getattr(self.master, "_checkpoint_scope", None) is not None:
             # A lazily initialized master survives the checkpoint's no-grad forward.
             self.master.requires_grad_(requires_grad)
@@ -72,12 +70,12 @@ class Parameter(Stateful):
     def load_state_dict(self, state):
         # restore tensor data safely
         if "master_data" in state:
-            self.master.data[...] = xp.array(state["master_data"])
+            self.master.data[...] = backend.to_device(state["master_data"], self.master.device)
 
         # restore grad, where a saved None clears the gradient from before loading
         if "master_grad" in state:
             grad = state["master_grad"]
-            self.master.grad = None if grad is None else xp.array(grad)
+            self.master.grad = None if grad is None else backend.to_device(grad, self.master.device).copy()
 
         # load submodules if present and initialized
         if "normalization" in state and self.normalization is not None:

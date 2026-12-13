@@ -3,9 +3,6 @@ from lunarlearn.nn.resblocks.base_resblock import BaseResBlock
 from lunarlearn.core import Tensor
 from lunarlearn.nn.layers import Conv2D, BatchNorm2D
 
-DTYPE = backend.DTYPE
-C_DTYPE = backend.C_DTYPE
-MIXED_PRECISION = backend.MIXED_PRECISION
 
 class PreActResBlock(BaseResBlock):
     def __init__(self, filters, strides=1, norm_layer=BatchNorm2D, activation="relu"):
@@ -44,9 +41,9 @@ class PreActResBlock(BaseResBlock):
             out += identity
 
         # Mixed precision casting
-        if MIXED_PRECISION:
-            out = out.astype(C_DTYPE, copy=False)
+        if backend.MIXED_PRECISION:
+            out = out.astype(backend.C_DTYPE, copy=False)
         else:
-            out = out.astype(DTYPE, copy=False)
+            out = out.astype(backend.DTYPE, copy=False)
 
         return out

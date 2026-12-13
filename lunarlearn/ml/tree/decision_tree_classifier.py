@@ -4,8 +4,6 @@ from lunarlearn.core import Tensor, ops
 from lunarlearn.core.tensor import ensure_tensor
 from lunarlearn.ml.tree.utils import _TreeNode, _encode_labels
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class DecisionTreeClassifier(Estimator, ClassifierMixin):
@@ -38,7 +36,7 @@ class DecisionTreeClassifier(Estimator, ClassifierMixin):
 
     # --- impurity & split helpers ---
 
-    def _gini_from_counts(self, counts: xp.ndarray) -> float:
+    def _gini_from_counts(self, counts: backend.xp.ndarray) -> float:
         total = counts.sum()
         if total <= 0:
             return 0.0
@@ -47,8 +45,8 @@ class DecisionTreeClassifier(Estimator, ClassifierMixin):
 
     def _find_best_split_feature_cls(
         self,
-        X_col: xp.ndarray,   # shape (n,)
-        y_enc: xp.ndarray,   # shape (n,), int64
+        X_col: backend.xp.ndarray,   # shape (n,)
+        y_enc: backend.xp.ndarray,   # shape (n,), int64
         n_classes: int,
     ):
         """
@@ -58,6 +56,7 @@ class DecisionTreeClassifier(Estimator, ClassifierMixin):
             best_impurity, best_threshold
             If no valid split, returns (None, None).
         """
+        xp = backend.xp
         n_samples = X_col.shape[0]
         if n_samples <= 1:
             return None, None
@@ -68,7 +67,7 @@ class DecisionTreeClassifier(Estimator, ClassifierMixin):
         y_sorted = y_enc[order]
 
         # One-hot labels: (n, C)
-        Y = xp.zeros((n_samples, n_classes), dtype=DTYPE)
+        Y = xp.zeros((n_samples, n_classes), dtype=backend.DTYPE)
         Y[xp.arange(n_samples), y_sorted] = 1.0
 
         # prefix class counts: prefix_counts[i] = sum_{t<=i} 1_{y_t == c}
@@ -82,7 +81,7 @@ class DecisionTreeClassifier(Estimator, ClassifierMixin):
         total_counts = prefix_counts[-1]                 # (C,)
 
         # n_left[i] = i+1, n_right[i] = n - (i+1)
-        n_left = xp.arange(1, n_samples, dtype=DTYPE)    # (n-1,)
+        n_left = xp.arange(1, n_samples, dtype=backend.DTYPE)    # (n-1,)
         n_right = n_samples - n_left                     # (n-1,)
 
         # min_samples_leaf constraint
@@ -131,8 +130,8 @@ class DecisionTreeClassifier(Estimator, ClassifierMixin):
 
     def _find_best_split_cls(
         self,
-        X_arr: xp.ndarray,  # (n, d)
-        y_enc: xp.ndarray,  # (n,)
+        X_arr: backend.xp.ndarray,  # (n, d)
+        y_enc: backend.xp.ndarray,  # (n,)
         n_classes: int,
     ):
         """
@@ -142,12 +141,13 @@ class DecisionTreeClassifier(Estimator, ClassifierMixin):
             best_feature, best_threshold, best_impurity
             If no valid split found: (None, None, None).
         """
+        xp = backend.xp
         n_samples, n_features = X_arr.shape
         if n_samples < self.min_samples_split:
             return None, None, None
 
         # current node impurity
-        counts = xp.bincount(y_enc, minlength=n_classes).astype(DTYPE)
+        counts = xp.bincount(y_enc, minlength=n_classes).astype(backend.DTYPE)
         parent_impurity = self._gini_from_counts(counts)
 
         best_feature = None
@@ -178,19 +178,20 @@ class DecisionTreeClassifier(Estimator, ClassifierMixin):
 
     def _build_tree_cls(
         self,
-        X_arr: xp.ndarray,
-        y_enc: xp.ndarray,
+        X_arr: backend.xp.ndarray,
+        y_enc: backend.xp.ndarray,
         depth: int,
         n_classes: int,
     ) -> _TreeNode:
+        xp = backend.xp
         n_samples, n_features = X_arr.shape
 
         # class counts & leaf value
-        counts = xp.bincount(y_enc, minlength=n_classes).astype(DTYPE)
+        counts = xp.bincount(y_enc, minlength=n_classes).astype(backend.DTYPE)
         total = counts.sum()
         if total <= 0:
             # degenerate, return leaf with uniform probs
-            value = xp.ones((n_classes,), dtype=DTYPE) / float(n_classes)
+            value = xp.ones((n_classes,), dtype=backend.DTYPE) / float(n_classes)
             return _TreeNode(is_leaf=True, value=value)
 
         probs = counts / total
@@ -244,7 +245,7 @@ class DecisionTreeClassifier(Estimator, ClassifierMixin):
             if y.ndim > 1:
                 y = y.reshape(-1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             classes, y_enc = _encode_labels(y)
             self.classes_ = classes
             self.n_classes_ = classes.shape[0]
@@ -253,11 +254,12 @@ class DecisionTreeClassifier(Estimator, ClassifierMixin):
 
         return self
 
-    def _predict_proba_sample(self, x: xp.ndarray) -> xp.ndarray:
+    def _predict_proba_sample(self, x: backend.xp.ndarray) -> backend.xp.ndarray:
         """
         Traverse the tree for a single sample x (1D xp array).
         Returns xp.ndarray of shape (C,) with class probabilities.
         """
+        xp = backend.xp
         node = self.root
         while node is not None and not node.is_leaf:
             if x[node.feature] <= node.threshold:
@@ -266,10 +268,11 @@ class DecisionTreeClassifier(Estimator, ClassifierMixin):
                 node = node.right
         # fallback: if somehow node is None, use uniform
         if node is None or node.value is None:
-            return xp.ones((self.n_classes_,), dtype=DTYPE) / float(self.n_classes_)
+            return xp.ones((self.n_classes_,), dtype=backend.DTYPE) / float(self.n_classes_)
         return node.value
 
     def predict_proba(self, X: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             if self.root is None or self.classes_ is None:
@@ -278,15 +281,15 @@ class DecisionTreeClassifier(Estimator, ClassifierMixin):
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             n_samples = X_arr.shape[0]
             n_classes = self.n_classes_
 
-            probs = xp.zeros((n_samples, n_classes), dtype=DTYPE)
+            probs = xp.zeros((n_samples, n_classes), dtype=backend.DTYPE)
             for i in range(n_samples):
                 probs[i] = self._predict_proba_sample(X_arr[i])
 
-            return Tensor(probs, dtype=DTYPE)
+            return Tensor(probs, dtype=backend.DTYPE)
 
     def predict(self, X: Tensor) -> Tensor:
         with backend.no_grad():
@@ -295,4 +298,4 @@ class DecisionTreeClassifier(Estimator, ClassifierMixin):
             enc_idx = ops.argmax(probs, axis=1)              # encoded indices (Tensor)
             enc_idx_arr = enc_idx.data.astype("int64")       # xp array
             labels = self.classes_[enc_idx_arr]              # original labels
-            return Tensor(labels, dtype=DTYPE)
+            return Tensor(labels, dtype=backend.DTYPE)

@@ -3,8 +3,6 @@ from lunarlearn.ml.base import Estimator, TransformMixin
 from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class PCA(Estimator, TransformMixin):
@@ -21,6 +19,7 @@ class PCA(Estimator, TransformMixin):
     """
 
     def __init__(self, n_components: int | None = None, whiten: bool = False):
+        xp = backend.xp
         self.n_components = n_components
         self.whiten = whiten
 
@@ -34,12 +33,13 @@ class PCA(Estimator, TransformMixin):
         self.n_samples_: int | None = None
 
     def fit(self, X: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             n_samples, n_features = X_arr.shape
             if n_samples == 0:
                 raise ValueError("Cannot fit PCA on empty data.")
@@ -68,18 +68,19 @@ class PCA(Estimator, TransformMixin):
                 k = min(k, min(n_samples, n_features))
 
             self.n_components_ = k
-            self.mean_ = mean.astype(DTYPE, copy=False)
-            self.components_ = Vt[:k].astype(DTYPE, copy=False)          # (k, d)
-            self.singular_values_ = S[:k].astype(DTYPE, copy=False)
-            self.explained_variance_ = var[:k].astype(DTYPE, copy=False)
+            self.mean_ = mean.astype(backend.DTYPE, copy=False)
+            self.components_ = Vt[:k].astype(backend.DTYPE, copy=False)          # (k, d)
+            self.singular_values_ = S[:k].astype(backend.DTYPE, copy=False)
+            self.explained_variance_ = var[:k].astype(backend.DTYPE, copy=False)
             if total_var > 0:
-                self.explained_variance_ratio_ = (var[:k] / total_var).astype(DTYPE, copy=False)
+                self.explained_variance_ratio_ = (var[:k] / total_var).astype(backend.DTYPE, copy=False)
             else:
-                self.explained_variance_ratio_ = xp.zeros_like(var[:k], dtype=DTYPE)
+                self.explained_variance_ratio_ = xp.zeros_like(var[:k], dtype=backend.DTYPE)
 
         return self
 
     def transform(self, X: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             if self.components_ is None or self.mean_ is None:
@@ -88,7 +89,7 @@ class PCA(Estimator, TransformMixin):
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             X_centered = X_arr - self.mean_[None, :]     # (n, d)
 
             # Project: X_centered @ components^T
@@ -100,15 +101,16 @@ class PCA(Estimator, TransformMixin):
                 inv_std = 1.0 / xp.sqrt(xp.maximum(ev, 1e-12))
                 Z = Z * inv_std[None, :]
 
-            return Tensor(Z.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(Z.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
 
     def inverse_transform(self, Z: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             Z = ensure_tensor(Z)
             if self.components_ is None or self.mean_ is None:
                 raise RuntimeError("PCA not fitted.")
 
-            Z_arr = Z.data.astype(DTYPE, copy=False)
+            Z_arr = Z.data.astype(backend.DTYPE, copy=False)
             # Undo whitening if needed
             if self.whiten:
                 ev = self.explained_variance_
@@ -117,4 +119,4 @@ class PCA(Estimator, TransformMixin):
 
             # Reconstruct: Z @ components + mean
             X_rec = Z_arr @ self.components_ + self.mean_[None, :]
-            return Tensor(X_rec.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(X_rec.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)

@@ -1,16 +1,15 @@
 import lunarlearn.core.backend.backend as backend
 import math
 
-xp = backend.xp
-SEED = backend.SEED
 
 
 def _get_rng(random_state):
     """
     Return a RandomState-like object for both numpy and cupy.
     """
+    xp = backend.xp
     if random_state is None:
-        random_state = SEED
+        random_state = backend.SEED
     # numpy.random.RandomState, cupy.random.RandomState both exist
     return xp.random.RandomState(int(random_state))
 
@@ -45,6 +44,7 @@ def _allocate_counts(n_samples, weights):
 
 def _flip_labels(y, n_classes, flip_y, rng):
     """Flip a fraction of labels to a random *different* class."""
+    xp = backend.xp
     if flip_y is None or flip_y <= 0:
         return y
     n = int(round(float(flip_y) * y.shape[0]))
@@ -66,6 +66,7 @@ def _sample_values(rng, k, distribution, dtype, nonnegative=True):
     """
     Generate positive-ish values to mimic counts/TF-IDF.
     """
+    xp = backend.xp
     if distribution == "poisson":
         # integer-ish counts (>=0)
         v = rng.poisson(lam=1.0, size=(k,)).astype(dtype)
@@ -84,6 +85,7 @@ def _sample_values(rng, k, distribution, dtype, nonnegative=True):
 
 
 def _make_grid(H, W, dtype):
+    xp = backend.xp
     ys = xp.arange(H, dtype=dtype)
     xs = xp.arange(W, dtype=dtype)
     yy, xx = xp.meshgrid(ys, xs, indexing="ij")  # (H,W), (H,W)
@@ -94,6 +96,7 @@ def _lowfreq_texture(rng, H, W, dtype, block=8):
     """
     Blocky low-frequency noise texture in [0,1].
     """
+    xp = backend.xp
     block = int(block)
     block = max(1, block)
 
@@ -113,6 +116,7 @@ def _lowfreq_texture(rng, H, W, dtype, block=8):
 
 
 def _apply_color(img, mask, color):
+    xp = backend.xp
     # img: (C,H,W), mask: (H,W) bool, color: (C,)
     for c in range(img.shape[0]):
         ch = img[c]
@@ -131,6 +135,7 @@ def _rotated_rect_mask(yy, xx, cy, cx, half_h, half_w, theta):
     half_h, half_w: half sizes in pixels.
     theta: radians.
     """
+    xp = backend.xp
     s = xp.sin(theta)
     c = xp.cos(theta)
 
@@ -171,6 +176,7 @@ def _point_in_triangle_mask(yy, xx, v0, v1, v2):
 
 
 def _triangle_vertices(cy, cx, size, theta, dtype):
+    xp = backend.xp
     # Equilateral triangle around center. Returns (3,2) as (y,x).
     angles = xp.asarray([math.pi / 2, 7 * math.pi / 6, 11 * math.pi / 6], dtype=dtype) + theta
     vy = cy + size * xp.sin(angles)
@@ -184,6 +190,7 @@ def _triangle_mask(yy, xx, cy, cx, size, theta, dtype):
 
 
 def _triangle_mask_and_bbox(yy, xx, cy, cx, size, theta, W, H, dtype):
+    xp = backend.xp
     V = _triangle_vertices(cy, cx, size, theta, dtype)
     mask = _point_in_triangle_mask(yy, xx, V[0], V[1], V[2])
     ys = V[:, 0]
@@ -197,6 +204,7 @@ def _triangle_mask_and_bbox(yy, xx, cy, cx, size, theta, W, H, dtype):
 
 
 def _bbox_from_circle(cx, cy, r, W, H, dtype):
+    xp = backend.xp
     x1 = xp.clip(cx - r, 0.0, W - 1.0)
     y1 = xp.clip(cy - r, 0.0, H - 1.0)
     x2 = xp.clip(cx + r, 0.0, W - 1.0)
@@ -205,6 +213,7 @@ def _bbox_from_circle(cx, cy, r, W, H, dtype):
 
 
 def _bbox_from_rotated_square(cx, cy, half, theta, W, H, dtype):
+    xp = backend.xp
     # corners around origin then rotate
     pts = xp.asarray(
         [[-half, -half], [-half, half], [half, half], [half, -half]],
@@ -224,6 +233,7 @@ def _bbox_from_rotated_square(cx, cy, half, theta, W, H, dtype):
 
 
 def _bbox_from_vertices(V_yx, W, H, dtype):
+    xp = backend.xp
     ys = V_yx[:, 0]
     xs = V_yx[:, 1]
     x1 = xp.clip(xp.min(xs), 0.0, W - 1.0)
@@ -234,6 +244,7 @@ def _bbox_from_vertices(V_yx, W, H, dtype):
 
 
 def _bbox_from_center(cx, cy, r, W, H, dtype):
+    xp = backend.xp
     x1 = xp.clip(cx - r, 0.0, W - 1.0)
     y1 = xp.clip(cy - r, 0.0, H - 1.0)
     x2 = xp.clip(cx + r, 0.0, W - 1.0)
@@ -242,6 +253,7 @@ def _bbox_from_center(cx, cy, r, W, H, dtype):
 
 
 def _add_watermark(img, corner, size, intensity, channels):
+    xp = backend.xp
     # img: (C,H,W)
     C, H, W = img.shape
     s = int(size)
@@ -273,6 +285,7 @@ def _add_watermark(img, corner, size, intensity, channels):
 
 
 def _iou_xyxy(a, b, dtype):
+    xp = backend.xp
     ax1, ay1, ax2, ay2 = a
     bx1, by1, bx2, by2 = b
     ix1 = xp.maximum(ax1, bx1)
@@ -288,6 +301,7 @@ def _iou_xyxy(a, b, dtype):
 
 
 def _upsample_repeat(x, block, H, W):
+    xp = backend.xp
     # x: (h0, w0) -> nearest upsample by repeat -> crop/pad to (H,W)
     tex = xp.repeat(xp.repeat(x, block, axis=0), block, axis=1)
     tex = tex[:H, :W]
@@ -299,6 +313,7 @@ def _upsample_repeat(x, block, H, W):
 
 
 def _upsample_repeat(x, block, H, W):
+    xp = backend.xp
     # x: (h0, w0) -> nearest upsample by repeat -> crop/pad to (H,W)
     tex = xp.repeat(xp.repeat(x, block, axis=0), block, axis=1)
     tex = tex[:H, :W]
@@ -310,6 +325,7 @@ def _upsample_repeat(x, block, H, W):
 
 
 def _normalize01(x, dtype):
+    xp = backend.xp
     eps = xp.asarray(1e-12, dtype=dtype)
     mn = xp.min(x)
     mx = xp.max(x)
@@ -317,6 +333,7 @@ def _normalize01(x, dtype):
 
 
 def _box_blur2d(img2d, iters=1):
+    xp = backend.xp
     # Simple 3x3 box blur repeated iters times.
     out = img2d
     for _ in range(int(iters)):
@@ -331,6 +348,7 @@ def _box_blur2d(img2d, iters=1):
 
 
 def _render_checkerboard(rng, H, W, dtype, n_squares=None):
+    xp = backend.xp
     if n_squares is None:
         n_squares = int(rng.randint(2, 10))
     yy, xx = _make_grid(H, W, dtype)
@@ -346,6 +364,7 @@ def _render_checkerboard(rng, H, W, dtype, n_squares=None):
 
 
 def _render_stripes(rng, H, W, dtype):
+    xp = backend.xp
     yy, xx = _make_grid(H, W, dtype)
     yn = yy / xp.asarray(max(H - 1, 1), dtype=dtype)
     xn = xx / xp.asarray(max(W - 1, 1), dtype=dtype)
@@ -372,6 +391,7 @@ def _render_stripes(rng, H, W, dtype):
 
 
 def _render_gradient(rng, H, W, dtype):
+    xp = backend.xp
     yy, xx = _make_grid(H, W, dtype)
     yn = yy / xp.asarray(max(H - 1, 1), dtype=dtype)
     xn = xx / xp.asarray(max(W - 1, 1), dtype=dtype)
@@ -394,6 +414,7 @@ def _render_perlin_like_blobs(rng, H, W, dtype, octaves=4, base_block=None, blur
     Perlin-ish blobs: sum of multi-scale random grids, upsampled with nearest, then blurred.
     Not true Perlin, but it looks like natural-ish texture and is cheap.
     """
+    xp = backend.xp
     if base_block is None:
         base_block = max(2, H // 16)
 
@@ -424,6 +445,7 @@ def _to_nchw(tex2d, channels, rng, dtype, colorize=True):
     tex2d: (H,W) in [0,1]
     returns img: (C,H,W) in [0,1]
     """
+    xp = backend.xp
     H, W = tex2d.shape
     if channels == 1:
         return tex2d[None, :, :].astype(dtype)
@@ -450,6 +472,7 @@ def _pad_1d(seq, length, pad_token):
 
 
 def _make_lengths(rng, n_samples, min_len, max_len):
+    xp = backend.xp
     if min_len > max_len:
         raise ValueError("min_len must be <= max_len")
     return rng.randint(int(min_len), int(max_len) + 1, size=(n_samples,), dtype=xp.int64)
@@ -472,6 +495,7 @@ def _ensure_nchw_digits(digits, dtype):
     Returns:
       digits: (N, 1, H, W) float in [0,1]
     """
+    xp = backend.xp
     d = xp.asarray(digits)
     if d.ndim == 3:
         d = d[:, None, :, :]
@@ -565,6 +589,7 @@ def _resolve_pair_collision(pi, pj):
 
 
 def _square_mask(yy, xx, cy, cx, r):
+    xp = backend.xp
     # axis-aligned square inscribed in a circle of radius r (so half-side ~ r / sqrt(2))
     half = r / math.sqrt(2.0)
     return (xp.abs(yy - cy) <= half) & (xp.abs(xx - cx) <= half)

@@ -3,8 +3,6 @@ from lunarlearn.data.synthetic.utils import (_get_rng,
                                              _make_lengths,
                                              _pad_1d)
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_sort_task(
@@ -26,6 +24,7 @@ def make_sort_task(
     If key_mod is set, sort by key = token % key_mod (stable),
     which makes "sort by a key" without needing pairs.
     """
+    xp = backend.xp
     if vocab_size <= 3:
         raise ValueError("vocab_size must be > 3")
     rng = _get_rng(random_state)

@@ -3,7 +3,6 @@ from lunarlearn.nn import Module, ModuleList
 from lunarlearn.nn.layers import BaseLayer, Conv2D, GlobalAveragePool2D, Dense, BatchNorm2D, Dropout, DropPath
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 
 class SEBlock(BaseLayer):
@@ -110,6 +109,7 @@ class EfficientNet(Module):
                  activation="swish",
                  final_activation=None,
                  pretrained=False):
+        xp = backend.xp
         from lunarlearn.nn.activations import get_activation
         super().__init__()
 

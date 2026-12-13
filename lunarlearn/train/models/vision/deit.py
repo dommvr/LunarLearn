@@ -1,8 +1,6 @@
-import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn import Module
 from lunarlearn.nn.transformer import VisionTransformer
 
-xp = backend.xp
 
 class DeiT(Module):
     def __init__(self,

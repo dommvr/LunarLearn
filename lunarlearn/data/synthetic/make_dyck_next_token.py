@@ -3,8 +3,6 @@ from lunarlearn.data.synthetic.utils import (_get_rng,
                                              _shift_for_next_token,
                                              _pad_1d)
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_dyck_next_token(
@@ -28,6 +26,7 @@ def make_dyck_next_token(
         Y = seq[:, 1:]
       lengths: (N,) true length including BOS/EOS
     """
+    xp = backend.xp
     rng = _get_rng(random_state)
     T = int(max_len)
 

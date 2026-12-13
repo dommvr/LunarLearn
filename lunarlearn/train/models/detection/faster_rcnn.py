@@ -4,8 +4,6 @@ from lunarlearn.nn.layers import BaseLayer, Conv2D, Flatten, Dense
 from lunarlearn.core import Tensor, ops
 from lunarlearn.train.models.detection.utils import _generate_anchors, _decode_boxes, _clip_boxes_to_image, _filter_small_boxes, box_iou_xyxy, nms_xyxy
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class RPNHead(BaseLayer):
@@ -77,6 +75,7 @@ class RegionProposalNetwork(BaseLayer):
         If targets is None: inference mode (return proposals only).
         Otherwise: training mode (also return RPN losses).
         """
+        xp = backend.xp
         B, C, H, W = feature.shape
 
         obj_logits, bbox_deltas = self.head(feature)  # (B, A, H, W), (B, 4A, H, W)
@@ -109,7 +108,7 @@ class RegionProposalNetwork(BaseLayer):
 
             if boxes.shape[0] == 0:
                 proposals_batch.append(
-                    xp.zeros((0, 4), dtype=DTYPE)
+                    xp.zeros((0, 4), dtype=backend.DTYPE)
                 )
                 continue
 
@@ -164,6 +163,7 @@ class RoIAlign(BaseLayer):
         rois_np: (N, 4) numpy/cupy array
         returns: (N, C, out_h, out_w)
         """
+        xp = backend.xp
         C, H, W = feat.shape
         out_h, out_w = self.out_h, self.out_w
         N = rois_np.shape[0]
@@ -194,11 +194,12 @@ class RoIAlign(BaseLayer):
 
         return Tensor(out, requires_grad=True, dtype=feat.dtype)
 
-    def forward(self, features: Tensor, rois_batch: list[xp.ndarray]):
+    def forward(self, features: Tensor, rois_batch: list[backend.xp.ndarray]):
         """
         features: (B, C, H, W)
         rois_batch: list of (num_rois_i, 4) numpy/cupy arrays
         """
+        xp = backend.xp
         B, C, H, W = features.shape
         outputs = []
         for b in range(B):
@@ -317,6 +318,7 @@ class FasterRCNN(Module):
             Else:
                 losses: {"rpn_loss": Tensor, "rcnn_cls_loss": Tensor, "rcnn_reg_loss": Tensor}
         """
+        xp = backend.xp
         B = images.shape[0]
 
         # 1) Backbone
@@ -340,11 +342,11 @@ class FasterRCNN(Module):
         if len(roi_batch_concat) == 0:
             # no proposals at all
             if targets is None:
-                return [{"boxes": xp.zeros((0, 4), dtype=DTYPE),
-                            "scores": xp.zeros((0,), dtype=DTYPE),
+                return [{"boxes": xp.zeros((0, 4), dtype=backend.DTYPE),
+                            "scores": xp.zeros((0,), dtype=backend.DTYPE),
                             "labels": xp.zeros((0,), dtype=xp.int64)} for _ in range(B)]
             else:
-                zero = Tensor(xp.array(0.0, dtype=DTYPE), requires_grad=False)
+                zero = Tensor(xp.array(0.0, dtype=backend.DTYPE), requires_grad=False)
                 return {"rpn_loss": zero,
                         "rcnn_cls_loss": zero,
                         "rcnn_reg_loss": zero}
@@ -376,7 +378,7 @@ class FasterRCNN(Module):
             )
 
             if rpn_loss is None:
-                rpn_loss = Tensor(xp.array(0.0, dtype=DTYPE), requires_grad=False)
+                rpn_loss = Tensor(xp.array(0.0, dtype=backend.DTYPE), requires_grad=False)
 
             return {
                 "rpn_loss": rpn_loss,

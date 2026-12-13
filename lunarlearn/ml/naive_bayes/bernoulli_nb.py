@@ -4,8 +4,6 @@ from lunarlearn.ml.naive_bayes.utils import _encode_labels
 from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class BernoulliNB(Estimator, ClassifierMixin):
@@ -28,7 +26,7 @@ class BernoulliNB(Estimator, ClassifierMixin):
     def _binarize_X(self, X_arr):
         if self.binarize is None:
             return X_arr
-        return (X_arr > self.binarize).astype(DTYPE)
+        return (X_arr > self.binarize).astype(backend.DTYPE)
     
     def _joint_log_likelihood(self, X: Tensor):
         if self.classes_ is None:
@@ -37,7 +35,7 @@ class BernoulliNB(Estimator, ClassifierMixin):
         if X.ndim == 1:
             X = X.reshape(-1, 1)
 
-        X_arr = X.data.astype(DTYPE, copy=False)
+        X_arr = X.data.astype(backend.DTYPE, copy=False)
         X_arr = self._binarize_X(X_arr)
 
         # X: (N, F)
@@ -52,6 +50,7 @@ class BernoulliNB(Estimator, ClassifierMixin):
         return jll
 
     def fit(self, X: Tensor, y: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             if X.ndim == 1:
@@ -59,7 +58,7 @@ class BernoulliNB(Estimator, ClassifierMixin):
             if y.ndim > 1:
                 y = y.reshape(-1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             X_arr = self._binarize_X(X_arr)
 
             classes, y_enc = _encode_labels(y)
@@ -70,7 +69,7 @@ class BernoulliNB(Estimator, ClassifierMixin):
             n_classes = classes.shape[0]
 
             # One-hot: (N, C)
-            Y = xp.zeros((n_samples, n_classes), dtype=DTYPE)
+            Y = xp.zeros((n_samples, n_classes), dtype=backend.DTYPE)
             Y[xp.arange(n_samples), y_enc] = 1.0
 
             # Class counts: (C,)
@@ -99,6 +98,7 @@ class BernoulliNB(Estimator, ClassifierMixin):
         return self
 
     def predict_proba(self, X: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             jll = self._joint_log_likelihood(X)
@@ -107,7 +107,7 @@ class BernoulliNB(Estimator, ClassifierMixin):
             exp_shifted = xp.exp(jll - max_log)
             probs = exp_shifted / xp.maximum(exp_shifted.sum(axis=1, keepdims=True), self.eps)
 
-            return Tensor(probs.astype(DTYPE), dtype=DTYPE)
+            return Tensor(probs.astype(backend.DTYPE), dtype=backend.DTYPE)
 
     def predict(self, X: Tensor) -> Tensor:
         with backend.no_grad():
@@ -115,4 +115,4 @@ class BernoulliNB(Estimator, ClassifierMixin):
             jll = self._joint_log_likelihood(X)
             enc_idx = jll.argmax(axis=1).astype("int64")
             labels = self.classes_[enc_idx]
-            return Tensor(labels, dtype=DTYPE)
+            return Tensor(labels, dtype=backend.DTYPE)

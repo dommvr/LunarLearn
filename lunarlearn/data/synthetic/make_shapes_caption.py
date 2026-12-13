@@ -8,8 +8,6 @@ from lunarlearn.data.synthetic.utils import (_get_rng,
                                              _lowfreq_texture)
 import math
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_shapes_caption(
@@ -35,8 +33,9 @@ def make_shapes_caption(
       - "a red circle left of a blue square"
       - "two triangles" (only if same shape and 2 objects)
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     H = W = int(image_size)
     if channels not in (1, 3):
         raise ValueError("channels must be 1 or 3")

@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer
 from lunarlearn.core import Tensor, ops
 
-xp = backend.xp
 
 
 class Jacobian(BaseRegularizer):
@@ -40,6 +39,7 @@ class Jacobian(BaseRegularizer):
             model.last_input  (Tensor)
             model.last_output (Tensor)
         """
+        xp = backend.xp
         if not hasattr(model, "last_input") or not hasattr(model, "last_output"):
             return Tensor(0.0)
 

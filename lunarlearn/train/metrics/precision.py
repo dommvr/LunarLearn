@@ -3,7 +3,6 @@ from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.train.metrics.utils import true_positive, false_positive
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 class Precision(BaseMetric):
     def __init__(self, threshold: float = 0.5, eps: float = 1e-12):
@@ -12,6 +11,7 @@ class Precision(BaseMetric):
         self.eps = eps
 
     def compute(self, preds: Tensor, targets: Tensor, **kwargs):
+        xp = backend.xp
         # true positives and false positives
         total_tp, per_class_tp = true_positive(preds, targets, self.threshold)
         total_fp, per_class_fp = false_positive(preds, targets, self.threshold)

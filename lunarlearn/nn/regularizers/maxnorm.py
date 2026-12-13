@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer
 from lunarlearn.core import Tensor, ops
 
-xp = backend.xp
 
 class MaxNorm(BaseRegularizer):
     """
@@ -12,6 +11,7 @@ class MaxNorm(BaseRegularizer):
     Note: This is a constraint, not a penalty — returns zero loss.
     """
     def __init__(self, max_norm=3.0, axis=0, combine_mode="override"):
+        xp = backend.xp
         super().__init__(combine_mode=combine_mode)
         self.max_norm = xp.array(max_norm, dtype=backend.DTYPE)
         self.axis = axis

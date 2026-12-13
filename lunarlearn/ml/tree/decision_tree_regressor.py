@@ -4,8 +4,6 @@ from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 from lunarlearn.ml.tree.utils import _TreeNode
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class DecisionTreeRegressor(Estimator, RegressorMixin):
@@ -42,8 +40,8 @@ class DecisionTreeRegressor(Estimator, RegressorMixin):
 
     def _find_best_split_feature_reg(
         self,
-        X_col: xp.ndarray,   # (n,)
-        y_arr: xp.ndarray,   # (n,)
+        X_col: backend.xp.ndarray,   # (n,)
+        y_arr: backend.xp.ndarray,   # (n,)
     ):
         """
         Best split on a single feature column for regression (MSE), vectorized.
@@ -52,6 +50,7 @@ class DecisionTreeRegressor(Estimator, RegressorMixin):
             best_impurity, best_threshold
             If no valid split, returns (None, None).
         """
+        xp = backend.xp
         n_samples = X_col.shape[0]
         if n_samples <= 1:
             return None, None
@@ -72,7 +71,7 @@ class DecisionTreeRegressor(Estimator, RegressorMixin):
         # For each split index j (0..n-2):
         #   left: 0..j, size n_left = j+1
         #   right: j+1..n-1, size n_right = n - (j+1)
-        n_left = xp.arange(1, n_samples, dtype=DTYPE)   # (n-1,)
+        n_left = xp.arange(1, n_samples, dtype=backend.DTYPE)   # (n-1,)
         n_right = n_samples - n_left                    # (n-1,)
 
         # min_samples_leaf constraint
@@ -126,8 +125,8 @@ class DecisionTreeRegressor(Estimator, RegressorMixin):
 
     def _find_best_split_reg(
         self,
-        X_arr: xp.ndarray,  # (n, d)
-        y_arr: xp.ndarray,  # (n,)
+        X_arr: backend.xp.ndarray,  # (n, d)
+        y_arr: backend.xp.ndarray,  # (n,)
     ):
         n_samples, n_features = X_arr.shape
         if n_samples < self.min_samples_split:
@@ -162,8 +161,8 @@ class DecisionTreeRegressor(Estimator, RegressorMixin):
 
     def _build_tree_reg(
         self,
-        X_arr: xp.ndarray,
-        y_arr: xp.ndarray,
+        X_arr: backend.xp.ndarray,
+        y_arr: backend.xp.ndarray,
         depth: int,
     ) -> _TreeNode:
         n_samples, n_features = X_arr.shape
@@ -214,14 +213,14 @@ class DecisionTreeRegressor(Estimator, RegressorMixin):
             if y.ndim > 1:
                 y = y.reshape(-1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
-            y_arr = y.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
+            y_arr = y.data.astype(backend.DTYPE, copy=False)
 
             self.root = self._build_tree_reg(X_arr, y_arr, depth=0)
 
         return self
 
-    def _predict_sample(self, x: xp.ndarray) -> float:
+    def _predict_sample(self, x: backend.xp.ndarray) -> float:
         node = self.root
         while node is not None and not node.is_leaf:
             if x[node.feature] <= node.threshold:
@@ -233,6 +232,7 @@ class DecisionTreeRegressor(Estimator, RegressorMixin):
         return float(node.value)
 
     def predict(self, X: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             if self.root is None:
@@ -241,11 +241,11 @@ class DecisionTreeRegressor(Estimator, RegressorMixin):
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             n_samples = X_arr.shape[0]
 
-            preds = xp.zeros((n_samples,), dtype=DTYPE)
+            preds = xp.zeros((n_samples,), dtype=backend.DTYPE)
             for i in range(n_samples):
                 preds[i] = self._predict_sample(X_arr[i])
 
-            return Tensor(preds, dtype=DTYPE)
+            return Tensor(preds, dtype=backend.DTYPE)

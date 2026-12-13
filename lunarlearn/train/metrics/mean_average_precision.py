@@ -4,7 +4,6 @@ from lunarlearn.train.metrics.utils import _mean_average_precision
 from lunarlearn.core import Tensor
 from typing import List, Tuple
 
-xp = backend.xp
 
 
 class MeanAveragePrecision(BaseMetric):
@@ -69,7 +68,7 @@ class MeanAveragePrecision(BaseMetric):
         gt_boxes: List[Tensor],
         gt_labels: List[Tensor],
         **kwargs,
-    ) -> Tuple[float, xp.ndarray]:
+    ) -> Tuple[float, backend.xp.ndarray]:
         """
         One-shot compute: use if you already have all detections/GT.
         """
@@ -84,10 +83,11 @@ class MeanAveragePrecision(BaseMetric):
             eps=self.eps,
         )
 
-    def value(self) -> Tuple[float, xp.ndarray]:
+    def value(self) -> Tuple[float, backend.xp.ndarray]:
         """
         Compute mAP over all accumulated detections/GT.
         """
+        xp = backend.xp
         if len(self._pred_boxes) == 0:
             # no data, return zero and empty per-class
             return 0.0, xp.zeros(self.num_classes, dtype=xp.float32)

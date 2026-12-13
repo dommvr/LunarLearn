@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class FlatAnnealing(BaseScheduler):
     def __init__(self, target, attr_name: str, max_epochs, flat_fraction=0.3, min_value=0.0):
@@ -22,6 +20,7 @@ class FlatAnnealing(BaseScheduler):
         self.flat_epochs = int(flat_fraction * max_epochs)
 
     def step(self, step=None):
+        xp = backend.xp
         epoch = super().step(step)
         base_value = self.initial_value
 

@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 
 class IoU(BaseMetric):
@@ -26,6 +25,7 @@ class IoU(BaseMetric):
             weighted_iou: float
             per_class_iou: xp.ndarray of shape (C,)
         """
+        xp = backend.xp
         p = preds.data
         t = targets.data
 

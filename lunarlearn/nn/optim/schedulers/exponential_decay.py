@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class ExponentialDecay(BaseScheduler):
     def __init__(self, target, attr_name: str, decay_rate=None, decay_constant=None):
@@ -19,6 +17,7 @@ class ExponentialDecay(BaseScheduler):
         self.decay_constant = decay_constant
 
     def step(self, step=None):
+        xp = backend.xp
         epoch = super().step(step)
         base_value = self.initial_value
 

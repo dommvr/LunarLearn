@@ -4,8 +4,6 @@ from lunarlearn.ml.svm.utils import _encode_labels
 from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class LinearSVC(Estimator, ClassifierMixin):
@@ -39,6 +37,7 @@ class LinearSVC(Estimator, ClassifierMixin):
         n_epochs: int = 1000,
         fit_intercept: bool = True,
     ):
+        xp = backend.xp
         self.reg = float(reg)
         self.lr = float(lr)
         self.n_epochs = int(n_epochs)
@@ -51,9 +50,9 @@ class LinearSVC(Estimator, ClassifierMixin):
 
     def _fit_binary_ovr(
         self,
-        X_arr: xp.ndarray,
-        y_bin: xp.ndarray,
-    ) -> tuple[xp.ndarray, float]:
+        X_arr: backend.xp.ndarray,
+        y_bin: backend.xp.ndarray,
+    ) -> tuple[backend.xp.ndarray, float]:
         """
         Fit a binary linear SVM for y_bin ∈ {+1, -1} using batch gradient descent.
 
@@ -62,16 +61,17 @@ class LinearSVC(Estimator, ClassifierMixin):
         w : xp.ndarray, shape (d,)
         b : float
         """
+        xp = backend.xp
         n_samples, n_features = X_arr.shape
         reg = self.reg
         lr = self.lr
 
         # initialize
-        w = xp.zeros((n_features,), dtype=DTYPE)
+        w = xp.zeros((n_features,), dtype=backend.DTYPE)
         b = 0.0
 
         # ensure y_bin is float +-1
-        yb = y_bin.astype(DTYPE, copy=False)
+        yb = y_bin.astype(backend.DTYPE, copy=False)
 
         for _ in range(self.n_epochs):
             # scores: (n,)
@@ -107,6 +107,7 @@ class LinearSVC(Estimator, ClassifierMixin):
         return w, float(b)
 
     def fit(self, X: Tensor, y: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             y = ensure_tensor(y)
@@ -116,7 +117,7 @@ class LinearSVC(Estimator, ClassifierMixin):
             if y.ndim > 1:
                 y = y.reshape(-1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             n_samples, n_features = X_arr.shape
             if n_samples == 0:
                 raise ValueError("Cannot fit LinearSVC on empty data.")
@@ -137,11 +138,11 @@ class LinearSVC(Estimator, ClassifierMixin):
                 y_bin = xp.where(y_enc == 1, 1.0, -1.0)
                 w, b = self._fit_binary_ovr(X_arr, y_bin)
                 self.coef_ = w[None, :]                        # (1, d)
-                self.intercept_ = xp.array([b], dtype=DTYPE)   # (1,)
+                self.intercept_ = xp.array([b], dtype=backend.DTYPE)   # (1,)
             else:
                 # one-vs-rest: train C binary classifiers
-                coef = xp.zeros((n_classes, n_features), dtype=DTYPE)
-                intercept = xp.zeros((n_classes,), dtype=DTYPE)
+                coef = xp.zeros((n_classes, n_features), dtype=backend.DTYPE)
+                intercept = xp.zeros((n_classes,), dtype=backend.DTYPE)
 
                 for c in range(n_classes):
                     # y_bin = +1 for class c, -1 for rest
@@ -171,7 +172,7 @@ class LinearSVC(Estimator, ClassifierMixin):
             if X.ndim == 1:
                 X = X.reshape(-1, self.n_features_ or 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             W = self.coef_              # (C, d)
             b = self.intercept_         # (C,)
 
@@ -184,7 +185,7 @@ class LinearSVC(Estimator, ClassifierMixin):
             if scores.shape[1] == 1:
                 scores = scores.reshape(-1)
 
-            return Tensor(scores.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(scores.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
 
     def predict(self, X: Tensor) -> Tensor:
         with backend.no_grad():
@@ -200,4 +201,4 @@ class LinearSVC(Estimator, ClassifierMixin):
                 idx = scores_arr.argmax(axis=1).astype("int64")
 
             labels = self.classes_[idx]
-            return Tensor(labels, dtype=DTYPE)
+            return Tensor(labels, dtype=backend.DTYPE)

@@ -3,8 +3,6 @@ from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.nn.layers.convlstm_cell import ConvLSTMCell
 from lunarlearn.core import Tensor, ops
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class ConvLSTM(BaseLayer):
@@ -42,17 +40,21 @@ class ConvLSTM(BaseLayer):
         self.h_cache = None
         self.x_cache = None
 
-    def reset_state(self, batch_size=None, spatial_shape=None, dtype=DTYPE):
+    def reset_state(self, batch_size=None, spatial_shape=None, dtype=None):
         """
         Reset internal state (h_state, c_state).
 
-        If batch_size and spatial_shape provided, pre-allocate state.
+        If batch_size and spatial_shape are provided, pre-allocate state of
+        shape (batch_size, hidden_channels, H, W). The dtype defaults to
+        the backend dtype.
         """
+        xp = backend.xp
         if batch_size is None or spatial_shape is None:
             self.h_state = None
             self.c_state = None
             return
 
+        dtype = backend.DTYPE if dtype is None else dtype
         C_h = self.hidden_channels
         H, W = spatial_shape
         h = xp.zeros((batch_size, C_h, H, W), dtype=dtype)
@@ -78,6 +80,7 @@ class ConvLSTM(BaseLayer):
         """
         x: (B, T, C_in, H, W)
         """
+        xp = backend.xp
         from lunarlearn.core.tensor import RecurrentDropout
 
         B, T, C_in, H, W = x.shape
@@ -112,7 +115,7 @@ class ConvLSTM(BaseLayer):
             # ConvLSTM step
             h, c = self.cell.forward(x_t, h, c)
 
-            h_cache_entry = h.astype(DTYPE, copy=False)
+            h_cache_entry = h.astype(backend.DTYPE, copy=False)
             self.h_cache.append(h_cache_entry)
             if self.return_sequences:
                 hs.append(h_cache_entry)

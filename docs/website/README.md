@@ -256,15 +256,15 @@ Slot to miejsce na jeden zestaw danych, nazwane `<slug>.<nazwa>`. Strona czyta j
 
 ### Rejestr slotów
 
-Stan na dziś: wszystkie sloty mają status `missing`. PLAN.md nie ma zadań, które eksportują dane dla strony.
+Stan na dziś: wszystkie sloty mają status `missing`. Dane eksportują zadania W1–W9 z PLAN.md §4.
 Ostatnia kolumna podaje zadanie, po którym dane można policzyć.
 
 | Slot | Co | Skąd to wziąć | Zadanie z PLAN.md |
 |---|---|---|---|
 | `home.milestones` | osiągnięte wyniki M1–M4 | przykłady w `examples/`, STATUS.md §1 | F2.8, F3 gr. 11, F5 |
-| `operations.registry` | nazwa, grupa, kształty i reguła gradientu każdej operacji | eksport z `tests/core/ops_registry.py` i docstringów | brak zadania, możliwe dziś |
+| `operations.registry` | nazwa, grupa, kształty i reguła gradientu każdej operacji | eksport z `tests/core/ops_registry.py` i docstringów | W1, możliwe dziś |
 | `testing.counts` | liczba testów według obszaru | wynik `pytest` przy wydaniu | F9 |
-| `checkpointing.memory` | szczyt pamięci dla długości segmentów | pomiar na łańcuchu mnożeń, jak przy K-195 | brak zadania, możliwe dziś |
+| `checkpointing.memory` | szczyt pamięci dla długości segmentów | pomiar na łańcuchu mnożeń, jak przy K-195 | W1, możliwe dziś |
 | `neural-network.mnist-history` | strata i dokładność w epokach | `examples/01_mlp_mnist.py` | F2.8 |
 | `optimizers.reference-paths` | tory optymalizatorów na powierzchni 2D | klasy z `nn/optim/optimizers/` | F2.5, F3 gr. 6 |
 | `optimizers.mnist-loss` | krzywe straty MLP dla kilku lr, ten sam seed | `Trainer` z przykładu M1 | F2.8 |
@@ -309,7 +309,7 @@ Trzy tory idą równolegle: treść (T), design (D) i budowa (B). Tor danych (L)
 | D2… | makiety kolejnych grup | D1 i dana sesja T | do zrobienia |
 | B1 | wybór technologii i repo, szkielet, języki, pasek animacji, sloty, `autograd` | D1 | do zrobienia |
 | B2… | budowa kolejnych grup | B1 i dana sesja D | do zrobienia |
-| L… | podłączanie slotów po M1, M2, M3, F4, F5, F7 i F8 | B1 i dane zadanie | do zrobienia |
+| L… | podłączanie slotów po zadaniach W1–W9 z PLAN.md | B1 i dane zadanie W | do zrobienia |
 
 Sesja T, której zakres okaże się za duży, kończy na pełnej podstronie, a resztę przenosi do nowego wiersza.
 
@@ -345,6 +345,6 @@ nie cofają i nie stashują cudzych zmian. Commit ogranicza ścieżka: `git comm
 | Decyzja | Kiedy | Rekomendacja |
 |---|---|---|
 | Technologia strony i miejsce jej kodu | B1 | Osobne repo. PLAN.md (F9) opisuje stronę jako osobny projekt, a jej zależności nie mają związku z biblioteką. |
-| Gdzie leżą skrypty eksportujące sloty | przed pierwszą sesją L | W repo biblioteki, np. `examples/website/`, bo zależą od jej API. Wymaga zadania w PLAN.md. |
+| Gdzie leżą skrypty eksportujące sloty | rozstrzygnięte 2026-12-12 (Z-031) | W repo biblioteki: skrypty w `examples/website/`, wyniki w `examples/website/data/`. Zadania W1–W9 w PLAN.md. |
 | Publikacja przed kompletem danych | po B2 | Możliwa w każdej chwili, bo plakietki i puste sloty mówią prawdę o stanie. |
 | Publiczne linki do plików w repo | F9 | [BRAK: stałe adresy plików na GitHubie \| gałąź `main` po scaleniu z `rework`, dziś ma starą nazwę pakietu `LunarLearn/` \| F9] |

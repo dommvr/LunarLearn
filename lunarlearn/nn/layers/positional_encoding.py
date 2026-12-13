@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter
 
-xp = backend.xp
 
 class PositionalEncoding(BaseLayer):
     def __init__(self, emb_dim, max_len, mode="sinusoidal"):
@@ -15,6 +14,7 @@ class PositionalEncoding(BaseLayer):
         modes = ["sinusoidal", "learnable", "rotary", "alibi", "relative", "none"]
 
     def initialize(self, input_shape):
+        xp = backend.xp
         if self.mode == "learnable":
             scale = 1 / xp.sqrt(self.emb_dim)
             P = xp.random.randn(self.max_len, self.emb_dim) * scale
@@ -22,12 +22,14 @@ class PositionalEncoding(BaseLayer):
         self.output_shape = input_shape
 
     def _get_angles(self):
+        xp = backend.xp
         pos = xp.arange(self.max_len)[:, xp.newaxis]
         i = xp.arange(self.emb_dim)[xp.newaxis, :]
         angles = pos / (10000.0 ** (2 * (i // 2) / self.emb_dim))
         return angles
     
     def forward(self, x: Tensor) -> Tensor:
+        xp = backend.xp
         if self.output_shape is None:
             self.initialize(x.shape[1:])
 
