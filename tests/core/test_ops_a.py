@@ -4,10 +4,9 @@ import numpy as np
 import pytest
 import torch
 
+from tests.core.ops_checks import ops_backend as ops_backend
 from tests.core.ops_registry import OPS
 from tests.helpers import assert_close_torch, check_grad, to_torch
-
-pytest_plugins = ("tests.core.ops_checks",)
 
 _SPECS = {spec.name: spec for spec in OPS if spec.group == "A"}
 _CASES = [(spec, case) for spec in _SPECS.values() for case in spec.inputs()]
@@ -285,10 +284,3 @@ def test_backward_finite_differences(ops_backend, spec, case):
         return op(*args, **case.kwargs)
 
     check_grad(fn, [case.args[i] for i in spec.grad_args])
-
-
-@pytest.mark.gpu
-def test_group_a_gpu(tmp_path):
-    from tests.core.ops_checks import run_gpu_suite
-
-    run_gpu_suite(__file__, tmp_path)

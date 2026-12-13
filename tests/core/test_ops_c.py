@@ -8,7 +8,6 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from tests.core.ops_checks import run_gpu_suite
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.core.ops_registry import OPS
 from tests.helpers import assert_close_torch, check_grad, to_torch
@@ -844,8 +843,3 @@ def test_window_composition(ops_backend, name, case, check):
         _assert_output(ops_backend, actual, expected)
     else:
         _backward(ops_backend, actual, expected, args, refs)
-
-
-@pytest.mark.gpu
-def test_group_c_gpu(tmp_path):
-    run_gpu_suite(__file__, tmp_path)

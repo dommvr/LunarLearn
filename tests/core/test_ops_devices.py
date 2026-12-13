@@ -3,9 +3,84 @@
 import numpy as np
 import pytest
 
+from tests.core.ops_checks import _CREATION
+from tests.core.ops_registry import OPS
 from tests.helpers import assert_close_torch, to_torch
 
 pytestmark = pytest.mark.gpu
+
+
+def _run_with_opposite_backend(lunar, spec, case, device, xp):
+    """Run forward and backward on the inputs' device after switching away."""
+    if device == "cpu":
+        lunar.use_cpu()
+    else:
+        lunar.use_gpu(warmup=False)
+    tracked = []
+
+    def convert(value, grad):
+        if isinstance(value, (tuple, list)):
+            return type(value)(convert(item, grad) for item in value)
+        if not isinstance(value, np.ndarray):
+            return value
+        dtype = np.float32 if value.dtype.kind == "f" else value.dtype
+        tensor = lunar.Tensor(value, dtype=dtype, requires_grad=grad)
+        if grad:
+            tracked.append(tensor)
+        return tensor
+
+    args = [convert(value, i in spec.grad_args) for i, value in enumerate(case.args)]
+    if device == "cpu":
+        lunar.use_gpu(warmup=False)
+    else:
+        lunar.use_cpu()
+
+    result = getattr(lunar.ops, spec.name)(*args, **case.kwargs)
+    outputs = result if isinstance(result, (tuple, list)) else (result,)
+    for out in outputs:
+        assert isinstance(out.data, xp.ndarray)
+    if spec.name == "svd":
+        # Paired singular vectors can change sign, and full bases are not unique.
+        u, s, vh = outputs
+        k = s.shape[-1]
+        reconstructed = (u.data[..., :k] * s.data[..., None, :]) @ vh.data[..., :k, :]
+        values = [s.data, reconstructed]
+        outputs = (s,)
+    else:
+        values = [out.data for out in outputs]
+
+    if spec.differentiable:
+        # A single scalar projection includes every split and excludes sort indices.
+        rng = np.random.default_rng(42)
+        loss = sum(
+            (out * rng.standard_normal(out.shape).astype(np.float32)).sum()
+            for out in outputs if out.requires_grad
+        )
+        loss.backward()
+        for arg in tracked:
+            assert isinstance(arg.grad, xp.ndarray)
+            values.append(arg.grad)
+    assert lunar.get_device() != device
+    return values
+
+
+@pytest.mark.parametrize(
+    "spec,case",
+    [
+        pytest.param(spec, case, id=f"{spec.name}-{case.name}")
+        for spec in OPS if spec.name not in _CREATION
+        for case in spec.inputs()
+    ],
+)
+def test_float32_operations_follow_their_inputs(lunar, gpu, spec, case):
+    lunar.set_dtype("float32")
+    cpu = _run_with_opposite_backend(lunar, spec, case, "cpu", np)
+    cuda = _run_with_opposite_backend(lunar, spec, case, "gpu", gpu)
+    for host, remote in zip(cpu, cuda, strict=True):
+        assert host.shape == remote.shape
+        assert host.dtype == remote.dtype
+        if spec.name not in {"dropout", "multinomial"}:
+            np.testing.assert_allclose(remote.get(), host, rtol=1e-4, atol=1e-5)
 
 
 def test_operations_after_switch_to_gpu(lunar, gpu):

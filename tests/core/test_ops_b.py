@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 import torch
 
-from tests.core.ops_checks import OPS_DEVICE, run_gpu_suite
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.core.ops_registry import OPS, InputCase
 from tests.helpers import assert_close_torch, check_grad, to_torch
@@ -600,17 +599,12 @@ def test_scatter_repeated_backward(ops_backend, repeated_scatter_args, operand):
     assert_close_torch(args[operand].grad, expected, rtol=0, atol=0)
 
 
-if OPS_DEVICE == "cpu":
-    # Finite differences require deterministic forward writes.
-    @_REPEATED_SCATTER_CASES
-    def test_scatter_repeated_finite_differences(ops_backend, repeated_scatter_args):
-        from lunarlearn.core.tensor import ops
+@pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
+# Finite differences require deterministic forward writes.
+@_REPEATED_SCATTER_CASES
+def test_scatter_repeated_finite_differences(ops_backend, repeated_scatter_args):
+    from lunarlearn.core.tensor import ops
 
-        a, dim, index, src = repeated_scatter_args
-        indices = _lunar_tensor(ops_backend, index)
-        check_grad(lambda base, source: ops.scatter(base, dim, indices, source), (a, src))
-
-
-@pytest.mark.gpu
-def test_group_b_gpu(tmp_path):
-    run_gpu_suite(__file__, tmp_path)
+    a, dim, index, src = repeated_scatter_args
+    indices = _lunar_tensor(ops_backend, index)
+    check_grad(lambda base, source: ops.scatter(base, dim, indices, source), (a, src))

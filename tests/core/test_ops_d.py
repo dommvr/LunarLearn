@@ -7,24 +7,12 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from tests.core.ops_checks import OPS_DEVICE, run_gpu_suite
+from tests.core.ops_checks import _CREATION
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.core.ops_registry import OPS, InputCase
 from tests.helpers import assert_close_torch, check_grad, to_torch
 
 _SPECS = {spec.name: spec for spec in OPS if spec.group == "D"}
-_CREATION = {
-    "zeros",
-    "zeros_like",
-    "ones",
-    "ones_like",
-    "full",
-    "full_like",
-    "arange",
-    "eye",
-    "random_normal",
-    "random_uniform",
-}
 _RANDOM = {"random_normal", "random_uniform", "dropout", "multinomial"}
 _DTYPES = (np.float32, np.float64)
 _SEED = 997
@@ -437,20 +425,14 @@ _SIGMOID_POINTS = [(np.float32, x) for x in (-80, -20, -10, 10, 20, 80)] + [
     (np.float64, -40),
     (np.float64, 40),
 ]
-# CUDA may flush subnormal float32 exponentials to zero.
-_SIGMOID_SUBNORMAL = (
-    [(np.float32, x) for x in (-90, 90)]
-    if OPS_DEVICE == "cpu"
-    else []
-)
 
 
-@pytest.mark.parametrize(
-    ("dtype", "x"),
-    # Only the negative tail has a subnormal forward value.
-    _SIGMOID_POINTS + _SIGMOID_SUBNORMAL[:1],
-)
+@pytest.mark.parametrize(("dtype", "x"), _SIGMOID_POINTS)
 def test_sigmoid_tail_value(ops_backend, dtype, x):
+    _assert_sigmoid_tail_value(ops_backend, dtype, x)
+
+
+def _assert_sigmoid_tail_value(ops_backend, dtype, x):
     from lunarlearn.core.tensor import ops
 
     values = np.array([x], dtype=np.float64)
@@ -463,11 +445,12 @@ def test_sigmoid_tail_value(ops_backend, dtype, x):
     assert_close_torch(actual, expected, rtol=rtol, atol=0)
 
 
-@pytest.mark.parametrize(
-    ("dtype", "x"),
-    _SIGMOID_POINTS + _SIGMOID_SUBNORMAL,
-)
+@pytest.mark.parametrize(("dtype", "x"), _SIGMOID_POINTS)
 def test_sigmoid_tail_gradient(ops_backend, dtype, x):
+    _assert_sigmoid_tail_gradient(ops_backend, dtype, x)
+
+
+def _assert_sigmoid_tail_gradient(ops_backend, dtype, x):
     from lunarlearn.core.tensor import ops
 
     values = np.array([x], dtype=np.float64)
@@ -481,22 +464,34 @@ def test_sigmoid_tail_gradient(ops_backend, dtype, x):
     assert_close_torch(a.grad, expected, rtol=rtol, atol=0)
 
 
-if OPS_DEVICE == "cpu":
+# CUDA may flush subnormal float32 exponentials to zero. Only the negative
+# tail has a subnormal forward value, while both tails have subnormal gradients.
+@pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
+def test_sigmoid_subnormal_value(ops_backend):
+    _assert_sigmoid_tail_value(ops_backend, np.float32, -90)
 
-    @pytest.mark.parametrize(
-        ("dtype", "x"),
-        [
-            (dtype, x)
-            for dtype in _DTYPES
-            for x in (-1000, -90, 90, 1000)
-        ],
-    )
-    def test_sigmoid_does_not_overflow(ops_backend, dtype, x):
-        from lunarlearn.core.tensor import ops
 
-        a = _tensor(ops_backend, [x], dtype, grad=True)
-        with np.errstate(over="raise"):
-            ops.sigmoid(a).backward(ops_backend.xp.ones_like(a.data))
+@pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
+@pytest.mark.parametrize("x", [-90, 90])
+def test_sigmoid_subnormal_gradient(ops_backend, x):
+    _assert_sigmoid_tail_gradient(ops_backend, np.float32, x)
+
+
+@pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
+@pytest.mark.parametrize(
+    ("dtype", "x"),
+    [
+        (dtype, x)
+        for dtype in _DTYPES
+        for x in (-1000, -90, 90, 1000)
+    ],
+)
+def test_sigmoid_does_not_overflow(ops_backend, dtype, x):
+    from lunarlearn.core.tensor import ops
+
+    a = _tensor(ops_backend, [x], dtype, grad=True)
+    with np.errstate(over="raise"):
+        ops.sigmoid(a).backward(ops_backend.xp.ones_like(a.data))
 
 
 def test_class_losses_promote_integral_scores(ops_backend):
@@ -672,8 +667,3 @@ def test_multinomial_rejects_invalid_weights(ops_backend, row):
     weights = _tensor(ops_backend, [[0.5, 0.5], row], np.float64)
     with pytest.raises(ValueError, match="row 1"):
         ops.multinomial(weights)
-
-
-@pytest.mark.gpu
-def test_group_d_gpu(tmp_path):
-    run_gpu_suite(__file__, tmp_path)
