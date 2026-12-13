@@ -6,8 +6,6 @@ from .utils import row_scatter_add
 from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class MatrixFactorization(Estimator, RegressorMixin):
@@ -37,6 +35,7 @@ class MatrixFactorization(Estimator, RegressorMixin):
         min_rating: float | None = None,
         max_rating: float | None = None,
     ):
+        xp = backend.xp
         self.n_users = n_users
         self.n_items = n_items
         self.n_factors = int(n_factors)
@@ -52,14 +51,15 @@ class MatrixFactorization(Estimator, RegressorMixin):
         self.item_factors: xp.ndarray | None = None  # (n_items, k)
 
     def _init_factors(self, n_users: int, n_items: int):
+        xp = backend.xp
         rng = xp.random
         self.user_factors = (
             rng.normal(0.0, self.init_std, size=(n_users, self.n_factors))
-            .astype(DTYPE)
+            .astype(backend.DTYPE)
         )
         self.item_factors = (
             rng.normal(0.0, self.init_std, size=(n_items, self.n_factors))
-            .astype(DTYPE)
+            .astype(backend.DTYPE)
         )
 
     def fit(self, X: Tensor, y: Tensor):
@@ -73,6 +73,7 @@ class MatrixFactorization(Estimator, RegressorMixin):
         y : Tensor of shape (n_samples,)
             Ratings.
         """
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             y = ensure_tensor(y)
@@ -83,7 +84,7 @@ class MatrixFactorization(Estimator, RegressorMixin):
                 y = y.reshape(-1)
 
             X_arr = X.data
-            y_arr = y.data.astype(DTYPE, copy=False)
+            y_arr = y.data.astype(backend.DTYPE, copy=False)
 
             if X_arr.shape[1] != 2:
                 raise ValueError("X must have shape (n_samples, 2): [user_idx, item_idx].")
@@ -155,7 +156,7 @@ class MatrixFactorization(Estimator, RegressorMixin):
 
         return self
 
-    def _predict_raw(self, user_ids: xp.ndarray, item_ids: xp.ndarray) -> xp.ndarray:
+    def _predict_raw(self, user_ids: backend.xp.ndarray, item_ids: backend.xp.ndarray) -> backend.xp.ndarray:
         if self.user_factors is None or self.item_factors is None:
             raise RuntimeError("MatrixFactorization not fitted.")
 
@@ -180,6 +181,7 @@ class MatrixFactorization(Estimator, RegressorMixin):
         -------
         Tensor of shape (n_samples,)
         """
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             if X.ndim == 1:
@@ -200,4 +202,4 @@ class MatrixFactorization(Estimator, RegressorMixin):
             if self.max_rating is not None:
                 preds = xp.minimum(preds, self.max_rating)
 
-            return Tensor(preds.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(preds.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)

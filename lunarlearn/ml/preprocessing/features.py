@@ -3,8 +3,6 @@ from lunarlearn.ml.base import Estimator, TransformMixin
 from lunarlearn.core import Tensor
 import itertools
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class PolynomialFeatures(Estimator, TransformMixin):
@@ -97,6 +95,7 @@ class PolynomialFeatures(Estimator, TransformMixin):
         return self
 
     def transform(self, X: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             if self.powers_ is None or self.n_input_features_ is None:
                 raise RuntimeError("PolynomialFeatures not fitted.")
@@ -104,7 +103,7 @@ class PolynomialFeatures(Estimator, TransformMixin):
             if X.ndim == 1:
                 X = X.reshape(-1, self.n_input_features_)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             n_samples, n_features = X_arr.shape
             if n_features != self.n_input_features_:
                 raise ValueError(
@@ -112,11 +111,11 @@ class PolynomialFeatures(Estimator, TransformMixin):
                 )
 
             n_out = self.n_output_features_
-            out = xp.empty((n_samples, n_out), dtype=DTYPE)
+            out = xp.empty((n_samples, n_out), dtype=backend.DTYPE)
 
             # For each output feature, compute product over input features
             for j, exp in enumerate(self.powers_):
-                exp_arr = xp.asarray(exp, dtype=DTYPE)  # (d,)
+                exp_arr = xp.asarray(exp, dtype=backend.DTYPE)  # (d,)
                 # For speed, handle some special cases:
                 if xp.all(exp_arr == 0):
                     out[:, j] = 1.0
@@ -135,7 +134,7 @@ class PolynomialFeatures(Estimator, TransformMixin):
                             X_pow[:, k] = X_arr[:, k] ** e
                     out[:, j] = X_pow.prod(axis=1)
 
-            return Tensor(out, dtype=DTYPE)
+            return Tensor(out, dtype=backend.DTYPE)
 
 
 class LabelEncoder(Estimator):
@@ -148,9 +147,11 @@ class LabelEncoder(Estimator):
     """
 
     def __init__(self):
+        xp = backend.xp
         self.classes_: xp.ndarray | None = None
 
     def fit(self, y: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             if y.ndim > 1:
                 y = y.reshape(-1)
@@ -162,6 +163,7 @@ class LabelEncoder(Estimator):
         return self
 
     def transform(self, y: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             if self.classes_ is None:
                 raise RuntimeError("LabelEncoder not fitted.")
@@ -172,7 +174,7 @@ class LabelEncoder(Estimator):
             y_arr = y.data
             # map labels -> indices in classes_ via searchsorted
             enc = xp.searchsorted(self.classes_, y_arr)
-            return Tensor(enc.astype(DTYPE), dtype=DTYPE)
+            return Tensor(enc.astype(backend.DTYPE), dtype=backend.DTYPE)
 
     def inverse_transform(self, y_enc: Tensor) -> Tensor:
         with backend.no_grad():
@@ -187,7 +189,7 @@ class LabelEncoder(Estimator):
                 raise ValueError("Encoded labels out of range for LabelEncoder.")
 
             decoded = self.classes_[y_enc_arr]
-            return Tensor(decoded, dtype=DTYPE)
+            return Tensor(decoded, dtype=backend.DTYPE)
 
 
 class OneHotEncoder(Estimator, TransformMixin):
@@ -205,11 +207,13 @@ class OneHotEncoder(Estimator, TransformMixin):
     """
 
     def __init__(self, dtype=None):
-        self.dtype = DTYPE if dtype is None else dtype
+        xp = backend.xp
+        self.dtype = backend.DTYPE if dtype is None else dtype
         self.categories_: xp.ndarray | None = None   # (C,)
         self.n_categories_: int | None = None
 
     def fit(self, X: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             if X.ndim > 1:
                 if X.shape[1] != 1:
@@ -226,6 +230,7 @@ class OneHotEncoder(Estimator, TransformMixin):
         return self
 
     def transform(self, X: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             if self.categories_ is None or self.n_categories_ is None:
                 raise RuntimeError("OneHotEncoder not fitted.")

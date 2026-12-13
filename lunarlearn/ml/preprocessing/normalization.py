@@ -2,8 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import Estimator, TransformMixin
 from lunarlearn.core import Tensor
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class Normalizer(Estimator, TransformMixin):
@@ -29,11 +27,12 @@ class Normalizer(Estimator, TransformMixin):
         return self
 
     def transform(self, X: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             if X.ndim == 1:
                 X = X.reshape(1, -1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             if self.norm == "l2":
                 norms = xp.sqrt(xp.maximum((X_arr ** 2).sum(axis=1, keepdims=True), 1e-12))
             elif self.norm == "l1":
@@ -42,7 +41,7 @@ class Normalizer(Estimator, TransformMixin):
                 norms = xp.maximum(xp.abs(X_arr).max(axis=1, keepdims=True), 1e-12)
 
             X_out = X_arr / norms
-            return Tensor(X_out.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
         
 
 class Binarizer(Estimator, TransformMixin):
@@ -67,6 +66,6 @@ class Binarizer(Estimator, TransformMixin):
 
     def transform(self, X: Tensor) -> Tensor:
         with backend.no_grad():
-            X_arr = X.data.astype(DTYPE, copy=False)
-            X_out = (X_arr > self.threshold).astype(DTYPE)
-            return Tensor(X_out, dtype=DTYPE)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
+            X_out = (X_arr > self.threshold).astype(backend.DTYPE)
+            return Tensor(X_out, dtype=backend.DTYPE)

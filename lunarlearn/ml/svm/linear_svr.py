@@ -3,8 +3,6 @@ from lunarlearn.ml.base import Estimator, RegressorMixin
 from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class LinearSVR(Estimator, RegressorMixin):
@@ -42,6 +40,7 @@ class LinearSVR(Estimator, RegressorMixin):
         n_epochs: int = 1000,
         fit_intercept: bool = True,
     ):
+        xp = backend.xp
         self.reg = float(reg)
         self.eps = float(eps)
         self.lr = float(lr)
@@ -53,6 +52,7 @@ class LinearSVR(Estimator, RegressorMixin):
         self.n_features_: int | None = None
 
     def fit(self, X: Tensor, y: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             y = ensure_tensor(y)
@@ -61,8 +61,8 @@ class LinearSVR(Estimator, RegressorMixin):
             if y.ndim > 1:
                 y = y.reshape(-1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
-            y_arr = y.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
+            y_arr = y.data.astype(backend.DTYPE, copy=False)
 
             n_samples, n_features = X_arr.shape
             if n_samples == 0:
@@ -75,7 +75,7 @@ class LinearSVR(Estimator, RegressorMixin):
             lr = self.lr
 
             # init params
-            w = xp.zeros((n_features,), dtype=DTYPE)
+            w = xp.zeros((n_features,), dtype=backend.DTYPE)
             b = 0.0
 
             for _ in range(self.n_epochs):
@@ -131,9 +131,9 @@ class LinearSVR(Estimator, RegressorMixin):
             if X.ndim == 1:
                 X = X.reshape(-1, self.n_features_ or 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             f = X_arr @ self.coef_
             if self.fit_intercept:
                 f = f + self.intercept_
 
-            return Tensor(f.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(f.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)

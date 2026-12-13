@@ -3,8 +3,6 @@ from lunarlearn.ml.base import Estimator, ClusterMixin
 from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class KMeans(Estimator, ClusterMixin):
@@ -33,6 +31,7 @@ class KMeans(Estimator, ClusterMixin):
         n_init: int = 10,
         init: str = "k-means++",
     ):
+        xp = backend.xp
         self.n_clusters = int(n_clusters)
         self.max_iter = int(max_iter)
         self.tol = float(tol)
@@ -43,19 +42,21 @@ class KMeans(Estimator, ClusterMixin):
         self.labels_: xp.ndarray | None = None           # (n,)
         self.inertia_: float | None = None               # sum of squared distances
 
-    def _init_centers_random(self, X_arr: xp.ndarray) -> xp.ndarray:
+    def _init_centers_random(self, X_arr: backend.xp.ndarray) -> backend.xp.ndarray:
+        xp = backend.xp
         n_samples = X_arr.shape[0]
         if n_samples < self.n_clusters:
             raise ValueError("n_samples < n_clusters in KMeans.")
         idx = xp.random.choice(n_samples, size=self.n_clusters, replace=False)
         return X_arr[idx].copy()
 
-    def _init_centers_kmeanspp(self, X_arr: xp.ndarray) -> xp.ndarray:
+    def _init_centers_kmeanspp(self, X_arr: backend.xp.ndarray) -> backend.xp.ndarray:
+        xp = backend.xp
         n_samples, n_features = X_arr.shape
         if n_samples < self.n_clusters:
             raise ValueError("n_samples < n_clusters in KMeans.")
 
-        centers = xp.empty((self.n_clusters, n_features), dtype=DTYPE)
+        centers = xp.empty((self.n_clusters, n_features), dtype=backend.DTYPE)
 
         # pick first center uniformly
         first_idx = int(xp.random.randint(0, n_samples))
@@ -70,7 +71,7 @@ class KMeans(Estimator, ClusterMixin):
             # probabilities proportional to D^2
             dist_sum = float(dist_sq.sum())
             if dist_sum <= 0.0:
-                probs = xp.full(n_samples, 1.0 / n_samples, dtype=DTYPE)
+                probs = xp.full(n_samples, 1.0 / n_samples, dtype=backend.DTYPE)
             else:
                 probs = dist_sq / xp.maximum(dist_sq.sum(), 1e-12)
             next_idx = int(xp.random.choice(n_samples, p=probs))
@@ -83,7 +84,7 @@ class KMeans(Estimator, ClusterMixin):
 
         return centers
 
-    def _compute_dist_sq(self, X_arr: xp.ndarray, centers: xp.ndarray) -> xp.ndarray:
+    def _compute_dist_sq(self, X_arr: backend.xp.ndarray, centers: backend.xp.ndarray) -> backend.xp.ndarray:
         """
         Compute squared Euclidean distances between all samples and centers.
 
@@ -101,10 +102,11 @@ class KMeans(Estimator, ClusterMixin):
         dist_sq = x_norm + c_norm - 2.0 * cross
         return dist_sq
 
-    def _run_kmeans_single(self, X_arr: xp.ndarray):
+    def _run_kmeans_single(self, X_arr: backend.xp.ndarray):
         """
         Run a single k-means init and return (centers, labels, inertia).
         """
+        xp = backend.xp
         n_samples, n_features = X_arr.shape
 
         if self.init == "k-means++":
@@ -120,7 +122,7 @@ class KMeans(Estimator, ClusterMixin):
 
             # compute new centers
             new_centers = xp.zeros_like(centers)
-            counts = xp.zeros((self.n_clusters,), dtype=DTYPE)
+            counts = xp.zeros((self.n_clusters,), dtype=backend.DTYPE)
 
             for k in range(self.n_clusters):
                 mask = labels == k
@@ -153,7 +155,7 @@ class KMeans(Estimator, ClusterMixin):
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             n_samples = X_arr.shape[0]
             if n_samples == 0:
                 raise ValueError("Cannot fit KMeans on empty data.")
@@ -185,7 +187,7 @@ class KMeans(Estimator, ClusterMixin):
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             dist_sq = self._compute_dist_sq(X_arr, self.cluster_centers_)
             labels = dist_sq.argmin(axis=1).astype("int64")
-            return Tensor(labels, dtype=DTYPE)
+            return Tensor(labels, dtype=backend.DTYPE)

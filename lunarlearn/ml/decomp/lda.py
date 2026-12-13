@@ -6,8 +6,6 @@ from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 import math
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class LDA(Estimator, ClassifierMixin, TransformMixin):
@@ -30,6 +28,7 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
     """
 
     def __init__(self, n_components: int | None = None, reg_cov: float = 1e-6):
+        xp = backend.xp
         self.n_components = n_components
         self.reg_cov = reg_cov
 
@@ -46,6 +45,7 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
         self.mean_: xp.ndarray | None = None             # overall mean, (d,)
 
     def fit(self, X: Tensor, y: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             y = ensure_tensor(y)
@@ -54,7 +54,7 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
             if y.ndim > 1:
                 y = y.reshape(-1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             classes, y_enc = _encode_labels(y)
             y_enc = y_enc.astype("int64")
 
@@ -69,12 +69,12 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
             self.classes_ = classes
 
             # class counts and priors
-            class_counts = xp.bincount(y_enc, minlength=n_classes).astype(DTYPE)
+            class_counts = xp.bincount(y_enc, minlength=n_classes).astype(backend.DTYPE)
             priors = class_counts / float(class_counts.sum())
             self.priors_ = priors
 
             # class means
-            means = xp.zeros((n_classes, n_features), dtype=DTYPE)
+            means = xp.zeros((n_classes, n_features), dtype=backend.DTYPE)
             for c in range(n_classes):
                 mask = (y_enc == c)
                 if not xp.any(mask):
@@ -86,10 +86,10 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
 
             # overall mean (weighted by priors)
             mean_overall = (priors[:, None] * means).sum(axis=0)
-            self.mean_ = mean_overall.astype(DTYPE, copy=False)
+            self.mean_ = mean_overall.astype(backend.DTYPE, copy=False)
 
             # pooled within-class covariance (unnormalized)
-            cov = xp.zeros((n_features, n_features), dtype=DTYPE)
+            cov = xp.zeros((n_features, n_features), dtype=backend.DTYPE)
             for c in range(n_classes):
                 mask = (y_enc == c)
                 Xc = X_arr[mask]
@@ -100,9 +100,9 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
             denom = max(n_samples - n_classes, 1)
             cov /= float(denom)
             # regularize
-            cov = cov + self.reg_cov * xp.eye(n_features, dtype=DTYPE)
+            cov = cov + self.reg_cov * xp.eye(n_features, dtype=backend.DTYPE)
 
-            self.cov_ = cov.astype(DTYPE, copy=False)
+            self.cov_ = cov.astype(backend.DTYPE, copy=False)
 
             # classifier parameters (Gaussian with shared covariance)
             # w_c = Σ^{-1} μ_c,  b_c = -0.5 μ_c^T Σ^{-1} μ_c + log π_c
@@ -112,19 +112,19 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
 
             # compute intercepts
             # b_c = -0.5 μ_c^T Σ^{-1} μ_c + log π_c
-            b = xp.empty((n_classes,), dtype=DTYPE)
+            b = xp.empty((n_classes,), dtype=backend.DTYPE)
             for c in range(n_classes):
                 mc = means[c]        # (d,)
                 wmc = cov_inv @ mc   # (d,)
                 quad = mc @ wmc      # scalar
                 b[c] = -0.5 * quad + math.log(float(priors[c]) + 1e-12)
 
-            self.coef_ = W.astype(DTYPE, copy=False)
-            self.intercept_ = b.astype(DTYPE, copy=False)
+            self.coef_ = W.astype(backend.DTYPE, copy=False)
+            self.intercept_ = b.astype(backend.DTYPE, copy=False)
 
             # now compute LDA projection directions via generalized eigenproblem
             # between-class scatter: Sb = sum_c n_c (μ_c - μ)(μ_c - μ)^T
-            Sb = xp.zeros((n_features, n_features), dtype=DTYPE)
+            Sb = xp.zeros((n_features, n_features), dtype=backend.DTYPE)
             for c in range(n_classes):
                 n_c = class_counts[c]
                 mean_diff = (means[c] - mean_overall)[None, :]   # (1, d)
@@ -162,16 +162,16 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
             if m > 0:
                 # projection in original space: scalings = Σ^{-1/2} * eigenvectors
                 scalings = cov_inv_sqrt @ eigvecs[:, :m]   # (d, m)
-                self.scalings_ = scalings.astype(DTYPE, copy=False)
+                self.scalings_ = scalings.astype(backend.DTYPE, copy=False)
 
                 # variance explained by each discriminant direction ~ eigenvalues
                 # normalized to sum to 1 over first max_lda_dim
                 ev_pos = xp.maximum(eigvals[:max_lda_dim], 0.0)
                 total_ev = ev_pos.sum()
                 if total_ev > 0:
-                    ratio = (ev_pos[:m] / total_ev).astype(DTYPE, copy=False)
+                    ratio = (ev_pos[:m] / total_ev).astype(backend.DTYPE, copy=False)
                 else:
-                    ratio = xp.zeros((m,), dtype=DTYPE)
+                    ratio = xp.zeros((m,), dtype=backend.DTYPE)
                 self.explained_variance_ratio_ = ratio
             else:
                 self.scalings_ = None
@@ -179,7 +179,7 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
 
         return self
 
-    def _decision_function(self, X_arr: xp.ndarray) -> xp.ndarray:
+    def _decision_function(self, X_arr: backend.xp.ndarray) -> backend.xp.ndarray:
         """
         Compute linear discriminant scores: X @ coef_.T + intercept_.
         """
@@ -187,6 +187,7 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
         return scores
 
     def predict_proba(self, X: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             if self.coef_ is None or self.intercept_ is None or self.classes_ is None:
@@ -194,7 +195,7 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
 
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
 
             scores = self._decision_function(X_arr)      # (n, C)
             # convert scores (log posterior up to constant) to probabilities via softmax
@@ -202,7 +203,7 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
             exp_shifted = xp.exp(scores - max_score)
             probs = exp_shifted / xp.maximum(exp_shifted.sum(axis=1, keepdims=True), 1e-12)
 
-            return Tensor(probs.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(probs.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
 
     def predict(self, X: Tensor) -> Tensor:
         with backend.no_grad():
@@ -212,12 +213,12 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
 
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
 
             scores = self._decision_function(X_arr)
             enc_idx = scores.argmax(axis=1).astype("int64")
             labels = self.classes_[enc_idx]
-            return Tensor(labels, dtype=DTYPE)
+            return Tensor(labels, dtype=backend.DTYPE)
 
     def transform(self, X: Tensor) -> Tensor:
         """
@@ -235,7 +236,7 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             X_centered = X_arr - self.mean_[None, :]
             Z = X_centered @ self.scalings_           # (n, m)
-            return Tensor(Z.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(Z.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)

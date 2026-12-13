@@ -5,8 +5,6 @@ from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 import math
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class GaussianMixture(Estimator, ClusterMixin):
@@ -32,6 +30,7 @@ class GaussianMixture(Estimator, ClusterMixin):
         tol: float = 1e-3,
         reg_covar: float = 1e-6,
     ):
+        xp = backend.xp
         self.n_components = int(n_components)
         self.max_iter = int(max_iter)
         self.tol = float(tol)
@@ -45,23 +44,24 @@ class GaussianMixture(Estimator, ClusterMixin):
         self.n_iter_: int = 0
         self.lower_bound_: float | None = None       # final log-likelihood per sample
 
-    def _init_params(self, X_arr: xp.ndarray):
+    def _init_params(self, X_arr: backend.xp.ndarray):
+        xp = backend.xp
         n_samples, n_features = X_arr.shape
         k = self.n_components
 
         # init means with KMeans
         km = KMeans(n_clusters=k, max_iter=20, n_init=1, init="k-means++")
-        km.fit(Tensor(X_arr, dtype=DTYPE))
+        km.fit(Tensor(X_arr, dtype=backend.DTYPE))
         means = km.cluster_centers_.copy()
 
         # equal weights
-        weights = xp.full((k,), 1.0 / k, dtype=DTYPE)
+        weights = xp.full((k,), 1.0 / k, dtype=backend.DTYPE)
 
         # covariances: global empirical + reg_covar
-        cov_global = xp.cov(X_arr.T).astype(DTYPE, copy=False)  # (d, d)
+        cov_global = xp.cov(X_arr.T).astype(backend.DTYPE, copy=False)  # (d, d)
         if cov_global.ndim == 0:
             cov_global = cov_global.reshape(1, 1)
-        covariances = xp.stack([cov_global + self.reg_covar * xp.eye(cov_global.shape[0], dtype=DTYPE)
+        covariances = xp.stack([cov_global + self.reg_covar * xp.eye(cov_global.shape[0], dtype=backend.DTYPE)
                                 for _ in range(k)], axis=0)
 
         self.weights_ = weights
@@ -70,10 +70,10 @@ class GaussianMixture(Estimator, ClusterMixin):
 
     def _estimate_log_gaussian_prob(
         self,
-        X_arr: xp.ndarray,
-        means: xp.ndarray,
-        covariances: xp.ndarray,
-    ) -> xp.ndarray:
+        X_arr: backend.xp.ndarray,
+        means: backend.xp.ndarray,
+        covariances: backend.xp.ndarray,
+    ) -> backend.xp.ndarray:
         """
         Compute log N(x | mean_k, cov_k) for all samples and components.
 
@@ -83,23 +83,24 @@ class GaussianMixture(Estimator, ClusterMixin):
         Returns:
             log_prob: (n, k)
         """
+        xp = backend.xp
         n_samples, n_features = X_arr.shape
         k = means.shape[0]
 
-        log_prob = xp.empty((n_samples, k), dtype=DTYPE)
+        log_prob = xp.empty((n_samples, k), dtype=backend.DTYPE)
 
         for j in range(k):
             mean = means[j]                      # (d,)
             cov = covariances[j]                # (d, d)
 
             # regularize & ensure symmetric
-            cov = 0.5 * (cov + cov.T) + self.reg_covar * xp.eye(n_features, dtype=DTYPE)
+            cov = 0.5 * (cov + cov.T) + self.reg_covar * xp.eye(n_features, dtype=backend.DTYPE)
 
             # log det & inverse
             sign, logdet = xp.linalg.slogdet(cov)
             if sign <= 0:
                 # fallback: add larger reg and recompute
-                cov = cov + self.reg_covar * xp.eye(n_features, dtype=DTYPE)
+                cov = cov + self.reg_covar * xp.eye(n_features, dtype=backend.DTYPE)
                 sign, logdet = xp.linalg.slogdet(cov)
                 if sign <= 0:
                     # give up, set very low prob
@@ -119,13 +120,14 @@ class GaussianMixture(Estimator, ClusterMixin):
 
         return log_prob
 
-    def _estimate_log_resp(self, X_arr: xp.ndarray):
+    def _estimate_log_resp(self, X_arr: backend.xp.ndarray):
         """
         Compute log responsibilities log r_{ik} ∝ log pi_k + log N(x_i | mean_k, cov_k).
 
         Returns:
             log_resp: (n, k), log_prob_norm: scalar per-sample log-likelihood mean.
         """
+        xp = backend.xp
         weights = self.weights_
         means = self.means_
         covariances = self.covariances_
@@ -150,10 +152,11 @@ class GaussianMixture(Estimator, ClusterMixin):
         lower_bound = float(log_sum.mean())
         return log_resp, lower_bound
 
-    def _m_step(self, X_arr: xp.ndarray, log_resp: xp.ndarray):
+    def _m_step(self, X_arr: backend.xp.ndarray, log_resp: backend.xp.ndarray):
         """
         M-step: update weights, means, covariances using responsibilities.
         """
+        xp = backend.xp
         n_samples, n_features = X_arr.shape
         k = self.n_components
 
@@ -168,7 +171,7 @@ class GaussianMixture(Estimator, ClusterMixin):
         means = (resp.T @ X_arr) / Nk[:, None]   # (k, d)
 
         # covariances
-        covariances = xp.empty((k, n_features, n_features), dtype=DTYPE)
+        covariances = xp.empty((k, n_features, n_features), dtype=backend.DTYPE)
         for j in range(k):
             diff = X_arr - means[j][None, :]
             # weight each sample by resp[i, j]
@@ -177,19 +180,20 @@ class GaussianMixture(Estimator, ClusterMixin):
             weighted = diff * xp.sqrt(rj)  # (n, d)
             cov = (weighted.T @ weighted) / Nk[j]
             # regularize
-            cov = cov + self.reg_covar * xp.eye(n_features, dtype=DTYPE)
+            cov = cov + self.reg_covar * xp.eye(n_features, dtype=backend.DTYPE)
             covariances[j] = cov
 
-        self.weights_ = weights.astype(DTYPE)
-        self.means_ = means.astype(DTYPE)
+        self.weights_ = weights.astype(backend.DTYPE)
+        self.means_ = means.astype(backend.DTYPE)
         self.covariances_ = covariances
 
     def fit(self, X: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
 
             n_samples, n_features = X_arr.shape
             if n_samples == 0:
@@ -222,6 +226,7 @@ class GaussianMixture(Estimator, ClusterMixin):
         return self
 
     def predict_proba(self, X: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             if self.weights_ is None:
@@ -229,23 +234,24 @@ class GaussianMixture(Estimator, ClusterMixin):
 
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
 
             log_resp, _ = self._estimate_log_resp(X_arr)
             resp = xp.exp(log_resp)
-            return Tensor(resp.astype(DTYPE), dtype=DTYPE)
+            return Tensor(resp.astype(backend.DTYPE), dtype=backend.DTYPE)
 
     def predict(self, X: Tensor) -> Tensor:
         with backend.no_grad():
             X = ensure_tensor(X)
             resp = self.predict_proba(X)
             labels = resp.data.argmax(axis=1).astype("int64")
-            return Tensor(labels, dtype=DTYPE)
+            return Tensor(labels, dtype=backend.DTYPE)
 
     def score_samples(self, X: Tensor) -> Tensor:
         """
         Return log probability density for each sample under the model.
         """
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             if self.weights_ is None:
@@ -253,7 +259,7 @@ class GaussianMixture(Estimator, ClusterMixin):
 
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
 
             weights = self.weights_
             means = self.means_
@@ -267,4 +273,4 @@ class GaussianMixture(Estimator, ClusterMixin):
             log_sum = max_log + xp.log(
                 xp.maximum(xp.exp(log_prob - max_log).sum(axis=1, keepdims=True), 1e-12)
             )
-            return Tensor(log_sum.reshape(-1).astype(DTYPE), dtype=DTYPE)
+            return Tensor(log_sum.reshape(-1).astype(backend.DTYPE), dtype=backend.DTYPE)

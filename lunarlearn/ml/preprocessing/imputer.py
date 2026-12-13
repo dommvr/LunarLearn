@@ -2,8 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import Estimator
 from lunarlearn.core import Tensor
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class Imputer(Estimator):
@@ -20,6 +18,7 @@ class Imputer(Estimator):
     """
 
     def __init__(self, strategy: str = "mean", fill_value=None):
+        xp = backend.xp
         if strategy not in ("mean", "median", "most_frequent", "constant"):
             raise ValueError(
                 "strategy must be one of {'mean', 'median', 'most_frequent', 'constant'}."
@@ -31,18 +30,19 @@ class Imputer(Estimator):
         self.n_features_: int | None = None
 
     def fit(self, X: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             n_samples, n_features = X_arr.shape
             if n_samples == 0:
                 raise ValueError("Cannot fit SimpleImputer on empty data.")
 
             self.n_features_ = n_features
 
-            stats = xp.empty((n_features,), dtype=DTYPE)
+            stats = xp.empty((n_features,), dtype=backend.DTYPE)
 
             if self.strategy == "constant":
                 # Fill each feature with the same constant
@@ -75,6 +75,7 @@ class Imputer(Estimator):
         return self
 
     def transform(self, X: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             if self.statistics_ is None:
                 raise RuntimeError("SimpleImputer not fitted.")
@@ -82,7 +83,7 @@ class Imputer(Estimator):
             if X.ndim == 1:
                 X = X.reshape(-1, self.n_features_ or 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             if X_arr.shape[1] != self.n_features_:
                 raise ValueError(
                     f"Expected {self.n_features_} features, got {X_arr.shape[1]}."
@@ -97,4 +98,4 @@ class Imputer(Estimator):
                     col[mask] = self.statistics_[j]
                     X_out[:, j] = col
 
-            return Tensor(X_out.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)

@@ -6,8 +6,6 @@ from lunarlearn.core import Tensor, ops
 from lunarlearn.core.tensor import ensure_tensor
 import math
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class GradientBoostingClassifier(Estimator, ClassifierMixin):
@@ -51,6 +49,7 @@ class GradientBoostingClassifier(Estimator, ClassifierMixin):
         self.n_classes_ = None
 
     def fit(self, X: Tensor, y: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             y = ensure_tensor(y)
@@ -62,7 +61,7 @@ class GradientBoostingClassifier(Estimator, ClassifierMixin):
             if y.ndim > 1:
                 y = y.reshape(-1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             classes, y_enc = _encode_labels(y)
             self.classes_ = classes
             n_classes = classes.shape[0]
@@ -73,7 +72,7 @@ class GradientBoostingClassifier(Estimator, ClassifierMixin):
                 )
             self.n_classes_ = n_classes
 
-            y_bin = y_enc.astype(DTYPE)  # 0 or 1
+            y_bin = y_enc.astype(backend.DTYPE)  # 0 or 1
             n_samples = X_arr.shape[0]
             if n_samples == 0:
                 raise ValueError("Cannot fit GradientBoostingClassifier on empty data.")
@@ -84,7 +83,7 @@ class GradientBoostingClassifier(Estimator, ClassifierMixin):
             init_logit = math.log(p / (1.0 - p))
             self.init_ = init_logit
 
-            F_current = xp.full_like(y_bin, init_logit, dtype=DTYPE)
+            F_current = xp.full_like(y_bin, init_logit, dtype=backend.DTYPE)
 
             self.estimators_ = []
 
@@ -95,8 +94,8 @@ class GradientBoostingClassifier(Estimator, ClassifierMixin):
                 # negative gradient of logloss wrt F: r = y - p_hat
                 residual = y_bin - p_hat
 
-                X_tensor = Tensor(X_arr, dtype=DTYPE)
-                r_tensor = Tensor(residual, dtype=DTYPE)
+                X_tensor = Tensor(X_arr, dtype=backend.DTYPE)
+                r_tensor = Tensor(residual, dtype=backend.DTYPE)
 
                 tree = DecisionTreeRegressor(
                     max_depth=self.max_depth,
@@ -106,35 +105,37 @@ class GradientBoostingClassifier(Estimator, ClassifierMixin):
                 tree.fit(X_tensor, r_tensor)
                 self.estimators_.append(tree)
 
-                step_pred = tree.predict(X_tensor).data.astype(DTYPE, copy=False).reshape(-1)
+                step_pred = tree.predict(X_tensor).data.astype(backend.DTYPE, copy=False).reshape(-1)
                 F_current = F_current + self.learning_rate * step_pred
 
         return self
 
-    def _decision_function(self, X: Tensor) -> xp.ndarray:
+    def _decision_function(self, X: Tensor) -> backend.xp.ndarray:
         """
         Compute F(x) = initial logit + sum_m lr * h_m(x), returned as xp array.
         """
+        xp = backend.xp
         if self.init_ is None:
             raise RuntimeError("GradientBoostingClassifier not fitted.")
 
         if X.ndim == 1:
             X = X.reshape(-1, 1)
 
-        X_arr = X.data.astype(DTYPE, copy=False)
+        X_arr = X.data.astype(backend.DTYPE, copy=False)
         n_samples = X_arr.shape[0]
 
-        F = xp.full((n_samples,), self.init_, dtype=DTYPE)
+        F = xp.full((n_samples,), self.init_, dtype=backend.DTYPE)
 
         if self.estimators_:
-            X_tensor = Tensor(X_arr, dtype=DTYPE)
+            X_tensor = Tensor(X_arr, dtype=backend.DTYPE)
             for tree in self.estimators_:
-                step_pred = tree.predict(X_tensor).data.astype(DTYPE, copy=False).reshape(-1)
+                step_pred = tree.predict(X_tensor).data.astype(backend.DTYPE, copy=False).reshape(-1)
                 F = F + self.learning_rate * step_pred
 
         return F
 
     def predict_proba(self, X: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             if self.classes_ is None:
@@ -147,7 +148,7 @@ class GradientBoostingClassifier(Estimator, ClassifierMixin):
 
             # Order: encoded class 0, encoded class 1 -> self.classes_[0], self.classes_[1]
             probs = xp.stack([p_neg, p_pos], axis=1)     # (N, 2)
-            return Tensor(probs.astype(DTYPE), dtype=DTYPE)
+            return Tensor(probs.astype(backend.DTYPE), dtype=backend.DTYPE)
 
     def predict(self, X: Tensor) -> Tensor:
         with backend.no_grad():
@@ -156,4 +157,4 @@ class GradientBoostingClassifier(Estimator, ClassifierMixin):
             enc_idx = ops.argmax(probs, axis=1)          # encoded 0/1
             enc_idx_arr = enc_idx.data.astype("int64")
             labels = self.classes_[enc_idx_arr]
-            return Tensor(labels, dtype=DTYPE)
+            return Tensor(labels, dtype=backend.DTYPE)

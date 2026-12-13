@@ -5,8 +5,6 @@ from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 import math
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class GaussianNB(Estimator, ClassifierMixin):
@@ -24,13 +22,14 @@ class GaussianNB(Estimator, ClassifierMixin):
         Returns:
             xp.ndarray of shape (n_samples, n_classes)
         """
+        xp = backend.xp
         if self.classes_ is None:
             raise RuntimeError("GaussianNB not fitted.")
 
         if X.ndim == 1:
             X = X.reshape(-1, 1)
 
-        X_arr = X.data.astype(DTYPE, copy=False)
+        X_arr = X.data.astype(backend.DTYPE, copy=False)
         n_samples, n_features = X_arr.shape
 
         theta = self.theta_              # (C, F)
@@ -54,6 +53,7 @@ class GaussianNB(Estimator, ClassifierMixin):
         return jll
 
     def fit(self, X: Tensor, y: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             y = ensure_tensor(y)
@@ -63,7 +63,7 @@ class GaussianNB(Estimator, ClassifierMixin):
             if y.ndim > 1:
                 y = y.reshape(-1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
 
             # Encode labels
             classes, y_enc = _encode_labels(y)
@@ -74,7 +74,7 @@ class GaussianNB(Estimator, ClassifierMixin):
             n_classes = classes.shape[0]
 
             # One-hot: (N, C)
-            Y = xp.zeros((n_samples, n_classes), dtype=DTYPE)
+            Y = xp.zeros((n_samples, n_classes), dtype=backend.DTYPE)
             Y[xp.arange(n_samples), y_enc] = 1.0
 
             # Class counts: (C,)
@@ -92,17 +92,18 @@ class GaussianNB(Estimator, ClassifierMixin):
             var = ex2 - theta ** 2
             var = var + self.eps
 
-            self.theta_ = theta.astype(DTYPE)
-            self.var_ = var.astype(DTYPE)
+            self.theta_ = theta.astype(backend.DTYPE)
+            self.var_ = var.astype(backend.DTYPE)
 
             # Prior
             total_count = xp.maximum(class_count.sum(), 1.0)
             class_prior = class_count / total_count
-            self.class_prior_ = class_prior.astype(DTYPE)
+            self.class_prior_ = class_prior.astype(backend.DTYPE)
 
         return self
 
     def predict_proba(self, X: Tensor) -> Tensor:
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             jll = self._joint_log_likelihood(X)              # (N, C)
@@ -114,7 +115,7 @@ class GaussianNB(Estimator, ClassifierMixin):
                 exp_shifted.sum(axis=1, keepdims=True), self.eps
             )
 
-            return Tensor(probs.astype(DTYPE), dtype=DTYPE)
+            return Tensor(probs.astype(backend.DTYPE), dtype=backend.DTYPE)
 
     def predict(self, X: Tensor) -> Tensor:
         with backend.no_grad():
@@ -122,4 +123,4 @@ class GaussianNB(Estimator, ClassifierMixin):
             jll = self._joint_log_likelihood(X)              # (N, C)
             enc_idx = jll.argmax(axis=1).astype("int64")     # xp array
             labels = self.classes_[enc_idx]                  # original labels
-            return Tensor(labels, dtype=DTYPE)
+            return Tensor(labels, dtype=backend.DTYPE)

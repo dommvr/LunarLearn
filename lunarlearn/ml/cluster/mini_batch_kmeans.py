@@ -4,8 +4,6 @@ from lunarlearn.ml.cluster.kmeans import KMeans
 from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class MiniBatchKMeans(Estimator, ClusterMixin):
@@ -34,6 +32,7 @@ class MiniBatchKMeans(Estimator, ClusterMixin):
         tol: float = 1e-3,
         init: str = "k-means++",
     ):
+        xp = backend.xp
         self.n_clusters = int(n_clusters)
         self.batch_size = int(batch_size)
         self.max_iter = int(max_iter)
@@ -46,7 +45,8 @@ class MiniBatchKMeans(Estimator, ClusterMixin):
 
         self._counts: xp.ndarray | None = None           # (k,)
 
-    def _init_centers(self, X_arr: xp.ndarray) -> xp.ndarray:
+    def _init_centers(self, X_arr: backend.xp.ndarray) -> backend.xp.ndarray:
+        xp = backend.xp
         if self.init == "k-means++":
             # reuse KMeans logic
             km = KMeans(
@@ -57,7 +57,7 @@ class MiniBatchKMeans(Estimator, ClusterMixin):
                 init="k-means++",
             )
             # quick init run
-            X_tensor = Tensor(X_arr, dtype=DTYPE)
+            X_tensor = Tensor(X_arr, dtype=backend.DTYPE)
             km.fit(X_tensor)
             return km.cluster_centers_.copy()
         elif self.init == "random":
@@ -69,25 +69,26 @@ class MiniBatchKMeans(Estimator, ClusterMixin):
         else:
             raise ValueError(f"Unsupported init: {self.init}")
 
-    def _compute_dist_sq(self, X_arr: xp.ndarray, centers: xp.ndarray) -> xp.ndarray:
+    def _compute_dist_sq(self, X_arr: backend.xp.ndarray, centers: backend.xp.ndarray) -> backend.xp.ndarray:
         x_norm = (X_arr ** 2).sum(axis=1, keepdims=True)
         c_norm = (centers ** 2).sum(axis=1, keepdims=True).T
         cross = X_arr @ centers.T
         return x_norm + c_norm - 2.0 * cross
 
     def fit(self, X: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
 
             n_samples, n_features = X_arr.shape
             if n_samples == 0:
                 raise ValueError("Cannot fit MiniBatchKMeans on empty data.")
 
             centers = self._init_centers(X_arr)
-            counts = xp.zeros((self.n_clusters,), dtype=DTYPE)
+            counts = xp.zeros((self.n_clusters,), dtype=backend.DTYPE)
 
             batch_size = min(self.batch_size, n_samples)
 
@@ -151,7 +152,7 @@ class MiniBatchKMeans(Estimator, ClusterMixin):
                 raise RuntimeError("MiniBatchKMeans not fitted.")
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             dist_sq = self._compute_dist_sq(X_arr, self.cluster_centers_)
             labels = dist_sq.argmin(axis=1).astype("int64")
-            return Tensor(labels, dtype=DTYPE)
+            return Tensor(labels, dtype=backend.DTYPE)

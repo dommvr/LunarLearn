@@ -5,8 +5,6 @@ from lunarlearn.core.tensor import ensure_tensor
 from lunarlearn.amp import amp
 from lunarlearn.nn.optim.optimizers import BaseOptimizer, SGD
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class LogisticRegression(Estimator, ClassifierMixin):
@@ -27,6 +25,7 @@ class LogisticRegression(Estimator, ClassifierMixin):
         return [p for p in (self.W, self.b) if p is not None]
 
     def fit(self, X: Tensor, y: Tensor, use_amp: bool = True):
+        xp = backend.xp
         X = ensure_tensor(X)
         y = ensure_tensor(y)
         if X.ndim == 1:
@@ -37,9 +36,9 @@ class LogisticRegression(Estimator, ClassifierMixin):
             n_samples, n_features = X.shape
             n_classes = int(y.max().item() + 1)
 
-            W = xp.zeros((n_features, n_classes), dtype=DTYPE)
+            W = xp.zeros((n_features, n_classes), dtype=backend.DTYPE)
             self.W = Parameter(W)
-            b = xp.zeros((n_classes,), dtype=DTYPE)
+            b = xp.zeros((n_classes,), dtype=backend.DTYPE)
             if self.fit_intercept:
                 self.b = Parameter(b)
             else:

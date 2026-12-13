@@ -3,8 +3,6 @@ from lunarlearn.ml.base import Estimator, TransformMixin
 from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class IncrementalPCA(Estimator, TransformMixin):
@@ -24,6 +22,7 @@ class IncrementalPCA(Estimator, TransformMixin):
     """
 
     def __init__(self, n_components: int | None = None):
+        xp = backend.xp
         self.n_components = n_components
 
         self.mean_: xp.ndarray | None = None               # (d,)
@@ -45,12 +44,13 @@ class IncrementalPCA(Estimator, TransformMixin):
         ----------
         X : Tensor of shape (n_samples_batch, n_features)
         """
+        xp = backend.xp
         with backend.no_grad():
             X = ensure_tensor(X)
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             n_batch, n_features = X_arr.shape
 
             if n_batch == 0:
@@ -63,8 +63,8 @@ class IncrementalPCA(Estimator, TransformMixin):
                 Xc = X_arr - mean_batch[None, :]
                 cov = Xc.T @ Xc          # unnormalized covariance sum
 
-                self.mean_ = mean_batch.astype(DTYPE, copy=False)
-                self.cov_ = cov.astype(DTYPE, copy=False)
+                self.mean_ = mean_batch.astype(backend.DTYPE, copy=False)
+                self.cov_ = cov.astype(backend.DTYPE, copy=False)
                 self.n_samples_seen_ = n_batch
             else:
                 if n_features != self.n_features_:
@@ -94,8 +94,8 @@ class IncrementalPCA(Estimator, TransformMixin):
                 cov_new += n_old * (delta_old.T @ delta_old)
                 cov_new += n_batch * (delta_batch.T @ delta_batch)
 
-                self.mean_ = mean_new.astype(DTYPE, copy=False)
-                self.cov_ = cov_new.astype(DTYPE, copy=False)
+                self.mean_ = mean_new.astype(backend.DTYPE, copy=False)
+                self.cov_ = cov_new.astype(backend.DTYPE, copy=False)
                 self.n_samples_seen_ = n_new
 
             # Recompute eigen-decomposition after each update
@@ -122,18 +122,18 @@ class IncrementalPCA(Estimator, TransformMixin):
                 k = min(k, n_features, n_samples_eff)
 
             self.n_components_ = k
-            self.components_ = eigvecs[:, :k].T.astype(DTYPE, copy=False)       # (k, d)
-            self.explained_variance_ = eigvals[:k].astype(DTYPE, copy=False)
+            self.components_ = eigvecs[:, :k].T.astype(backend.DTYPE, copy=False)       # (k, d)
+            self.explained_variance_ = eigvals[:k].astype(backend.DTYPE, copy=False)
             total_var = eigvals.sum()
             if total_var > 0:
-                self.explained_variance_ratio_ = (eigvals[:k] / total_var).astype(DTYPE, copy=False)
+                self.explained_variance_ratio_ = (eigvals[:k] / total_var).astype(backend.DTYPE, copy=False)
             else:
-                self.explained_variance_ratio_ = xp.zeros_like(eigvals[:k], dtype=DTYPE)
+                self.explained_variance_ratio_ = xp.zeros_like(eigvals[:k], dtype=backend.DTYPE)
 
             # singular values from eigenvalues: S = sqrt(ev * (n_samples_eff - 1))
             self.singular_values_ = xp.sqrt(
                 xp.maximum(self.explained_variance_ * max(n_samples_eff - 1, 1), 0.0)
-            ).astype(DTYPE, copy=False)
+            ).astype(backend.DTYPE, copy=False)
 
         return self
 
@@ -154,10 +154,10 @@ class IncrementalPCA(Estimator, TransformMixin):
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             X_centered = X_arr - self.mean_[None, :]
             Z = X_centered @ self.components_.T          # (n, k)
-            return Tensor(Z.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(Z.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
 
     def inverse_transform(self, Z: Tensor) -> Tensor:
         with backend.no_grad():
@@ -165,6 +165,6 @@ class IncrementalPCA(Estimator, TransformMixin):
             if self.components_ is None or self.mean_ is None:
                 raise RuntimeError("IncrementalPCA not fitted.")
 
-            Z_arr = Z.data.astype(DTYPE, copy=False)
+            Z_arr = Z.data.astype(backend.DTYPE, copy=False)
             X_rec = Z_arr @ self.components_ + self.mean_[None, :]
-            return Tensor(X_rec.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(X_rec.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)

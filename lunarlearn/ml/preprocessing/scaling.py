@@ -2,8 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import Estimator, TransformMixin
 from lunarlearn.core import Tensor
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class StandardScaler(Estimator, TransformMixin):
@@ -24,6 +22,7 @@ class StandardScaler(Estimator, TransformMixin):
     """
 
     def __init__(self, with_mean: bool = True, with_std: bool = True):
+        xp = backend.xp
         self.with_mean = bool(with_mean)
         self.with_std = bool(with_std)
 
@@ -32,11 +31,12 @@ class StandardScaler(Estimator, TransformMixin):
         self.n_features_: int | None = None
 
     def fit(self, X: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             n_samples, n_features = X_arr.shape
             if n_samples == 0:
                 raise ValueError("Cannot fit StandardScaler on empty data.")
@@ -46,17 +46,17 @@ class StandardScaler(Estimator, TransformMixin):
             if self.with_mean:
                 mean = X_arr.mean(axis=0)
             else:
-                mean = xp.zeros((n_features,), dtype=DTYPE)
+                mean = xp.zeros((n_features,), dtype=backend.DTYPE)
 
             if self.with_std:
                 # variance with ddof=0 (population)
                 var = X_arr.var(axis=0)
                 scale = xp.sqrt(xp.maximum(var, 1e-12))
             else:
-                scale = xp.ones((n_features,), dtype=DTYPE)
+                scale = xp.ones((n_features,), dtype=backend.DTYPE)
 
-            self.mean_ = mean.astype(DTYPE, copy=False)
-            self.scale_ = scale.astype(DTYPE, copy=False)
+            self.mean_ = mean.astype(backend.DTYPE, copy=False)
+            self.scale_ = scale.astype(backend.DTYPE, copy=False)
 
         return self
 
@@ -68,7 +68,7 @@ class StandardScaler(Estimator, TransformMixin):
             if X.ndim == 1:
                 X = X.reshape(-1, self.n_features_ or 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
 
             X_out = X_arr
             if self.with_mean:
@@ -77,14 +77,14 @@ class StandardScaler(Estimator, TransformMixin):
             if self.with_std:
                 X_out = X_out / self.scale_[None, :]
 
-            return Tensor(X_out.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
 
     def inverse_transform(self, X: Tensor) -> Tensor:
         with backend.no_grad():
             if self.mean_ is None or self.scale_ is None:
                 raise RuntimeError("StandardScaler not fitted.")
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             X_out = X_arr
 
             if self.with_std:
@@ -93,7 +93,7 @@ class StandardScaler(Estimator, TransformMixin):
             if self.with_mean:
                 X_out = X_out + self.mean_[None, :]
 
-            return Tensor(X_out.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
 
 
 class MinMaxScaler(Estimator, TransformMixin):
@@ -110,6 +110,7 @@ class MinMaxScaler(Estimator, TransformMixin):
     """
 
     def __init__(self, feature_range: tuple[float, float] = (0.0, 1.0)):
+        xp = backend.xp
         if len(feature_range) != 2:
             raise ValueError("feature_range must be a tuple of (min, max).")
         self.feature_range = (float(feature_range[0]), float(feature_range[1]))
@@ -122,11 +123,12 @@ class MinMaxScaler(Estimator, TransformMixin):
         self.n_features_: int | None = None
 
     def fit(self, X: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             n_samples, n_features = X_arr.shape
             if n_samples == 0:
                 raise ValueError("Cannot fit MinMaxScaler on empty data.")
@@ -144,11 +146,11 @@ class MinMaxScaler(Estimator, TransformMixin):
             scale = (f_max - f_min) / data_range
             min_offset = f_min - data_min * scale
 
-            self.data_min_ = data_min.astype(DTYPE, copy=False)
-            self.data_max_ = data_max.astype(DTYPE, copy=False)
-            self.data_range_ = data_range.astype(DTYPE, copy=False)
-            self.scale_ = scale.astype(DTYPE, copy=False)
-            self.min_ = min_offset.astype(DTYPE, copy=False)
+            self.data_min_ = data_min.astype(backend.DTYPE, copy=False)
+            self.data_max_ = data_max.astype(backend.DTYPE, copy=False)
+            self.data_range_ = data_range.astype(backend.DTYPE, copy=False)
+            self.scale_ = scale.astype(backend.DTYPE, copy=False)
+            self.min_ = min_offset.astype(backend.DTYPE, copy=False)
 
         return self
 
@@ -160,19 +162,19 @@ class MinMaxScaler(Estimator, TransformMixin):
             if X.ndim == 1:
                 X = X.reshape(-1, self.n_features_ or 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             X_out = X_arr * self.scale_[None, :] + self.min_[None, :]
-            return Tensor(X_out.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
 
     def inverse_transform(self, X: Tensor) -> Tensor:
         with backend.no_grad():
             if self.scale_ is None or self.min_ is None:
                 raise RuntimeError("MinMaxScaler not fitted.")
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             # undo: X_scaled = X * scale + min  =>  X = (X_scaled - min) / scale
             X_out = (X_arr - self.min_[None, :]) / self.scale_[None, :]
-            return Tensor(X_out.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
 
 
 class MaxAbsScaler(Estimator, TransformMixin):
@@ -190,15 +192,17 @@ class MaxAbsScaler(Estimator, TransformMixin):
     """
 
     def __init__(self):
+        xp = backend.xp
         self.max_abs_: xp.ndarray | None = None   # (d,)
         self.n_features_: int | None = None
 
     def fit(self, X: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             n_samples, n_features = X_arr.shape
             if n_samples == 0:
                 raise ValueError("Cannot fit MaxAbsScaler on empty data.")
@@ -208,7 +212,7 @@ class MaxAbsScaler(Estimator, TransformMixin):
             max_abs = xp.max(xp.abs(X_arr), axis=0)
             max_abs = xp.where(max_abs == 0, 1.0, max_abs)
 
-            self.max_abs_ = max_abs.astype(DTYPE, copy=False)
+            self.max_abs_ = max_abs.astype(backend.DTYPE, copy=False)
 
         return self
 
@@ -220,18 +224,18 @@ class MaxAbsScaler(Estimator, TransformMixin):
             if X.ndim == 1:
                 X = X.reshape(-1, self.n_features_ or 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             X_out = X_arr / self.max_abs_[None, :]
-            return Tensor(X_out.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
 
     def inverse_transform(self, X: Tensor) -> Tensor:
         with backend.no_grad():
             if self.max_abs_ is None:
                 raise RuntimeError("MaxAbsScaler not fitted.")
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             X_out = X_arr * self.max_abs_[None, :]
-            return Tensor(X_out.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
 
 
 class RobustScaler(Estimator, TransformMixin):
@@ -259,6 +263,7 @@ class RobustScaler(Estimator, TransformMixin):
         with_scaling: bool = True,
         quantile_range: tuple[float, float] = (25.0, 75.0),
     ):
+        xp = backend.xp
         self.with_centering = bool(with_centering)
         self.with_scaling = bool(with_scaling)
 
@@ -274,11 +279,12 @@ class RobustScaler(Estimator, TransformMixin):
         self.n_features_: int | None = None
 
     def fit(self, X: Tensor):
+        xp = backend.xp
         with backend.no_grad():
             if X.ndim == 1:
                 X = X.reshape(-1, 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             n_samples, n_features = X_arr.shape
             if n_samples == 0:
                 raise ValueError("Cannot fit RobustScaler on empty data.")
@@ -301,15 +307,15 @@ class RobustScaler(Estimator, TransformMixin):
             if self.with_centering:
                 center = median
             else:
-                center = xp.zeros((n_features,), dtype=DTYPE)
+                center = xp.zeros((n_features,), dtype=backend.DTYPE)
 
             if self.with_scaling:
                 scale = iqr
             else:
-                scale = xp.ones((n_features,), dtype=DTYPE)
+                scale = xp.ones((n_features,), dtype=backend.DTYPE)
 
-            self.center_ = center.astype(DTYPE, copy=False)
-            self.scale_ = scale.astype(DTYPE, copy=False)
+            self.center_ = center.astype(backend.DTYPE, copy=False)
+            self.scale_ = scale.astype(backend.DTYPE, copy=False)
 
         return self
 
@@ -321,7 +327,7 @@ class RobustScaler(Estimator, TransformMixin):
             if X.ndim == 1:
                 X = X.reshape(-1, self.n_features_ or 1)
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             X_out = X_arr
 
             if self.with_centering:
@@ -329,14 +335,14 @@ class RobustScaler(Estimator, TransformMixin):
             if self.with_scaling:
                 X_out = X_out / self.scale_[None, :]
 
-            return Tensor(X_out.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
 
     def inverse_transform(self, X: Tensor) -> Tensor:
         with backend.no_grad():
             if self.center_ is None or self.scale_ is None:
                 raise RuntimeError("RobustScaler not fitted.")
 
-            X_arr = X.data.astype(DTYPE, copy=False)
+            X_arr = X.data.astype(backend.DTYPE, copy=False)
             X_out = X_arr
 
             if self.with_scaling:
@@ -344,4 +350,4 @@ class RobustScaler(Estimator, TransformMixin):
             if self.with_centering:
                 X_out = X_out + self.center_[None, :]
 
-            return Tensor(X_out.astype(DTYPE, copy=False), dtype=DTYPE)
+            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
