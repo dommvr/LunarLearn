@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — F1.8-E po sesji 2 (kroki 5a, 6–8). Plan w realizacji na `rework-F1.8`.
+Ostatnia aktualizacja: 2026-12-13 — F1.8-C po sesji 2 i rewizja planu: krok 8a (K-213–K-217). Plan w realizacji na `rework-F1.8`.
 
 ---
 
@@ -14,7 +14,7 @@ Ostatnia aktualizacja: 2026-12-13 — F1.8-E po sesji 2 (kroki 5a, 6–8). Plan 
 | Gałąź robocza | `rework-F1.8` na czas F1.8. Po ostatniej sesji właściciel scala ją z `rework`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | Zalecany przegląd F1.8-C po sesji 2. Następna sesja wykonawcza F1.8-E to sesja 3 (kroki 9–12 w `docs/plans/F1.8.md`, K-194, usunięcie `SAFE_FACTOR`, testy GPU w jednym procesie i `Stateful.to`). Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
+| Następne zadanie | F1.8-E, sesja 3 (kroki 8a i 9–12 w `docs/plans/F1.8.md`, uwagi K-213–K-217, K-194, usunięcie `SAFE_FACTOR`, testy GPU w jednym procesie i `Stateful.to`). Przegląd F1.8-C po sesji 2 wykonany, uwagi są w planie. Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
 | Testy | `pytest` — 3548 passed, 0 failed, 1 xfailed (strażnik K-004), 107 deselected. `pytest -m gpu` — 47 passed, 0 failed, 0 skipped, 3609 deselected. Grupy A–D na CuPy dały łącznie 3171 passed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
@@ -821,6 +821,15 @@ Remisy w max-poolingu sprawdza PyTorch (pierwsze maksimum), różnice skończone
   W osobnej próbie `Parameter.to_compute()` z transferem w `checkpoint` dało w obu kierunkach gradient zgodny z PyTorchem.
 - K-094 i K-207–K-212 zamknięte. Bez nowych K, Q ani Z. Z-035 i Z-036 wdrożone. K-194 pozostaje do kroku 9.
 
+### Przegląd F1.8-C, sesja 2
+
+- Sprawdzono commity `a992f8f`, `1001d3f`, `8c6db00` i `b77c0b3` (kroki 5a, 6–8). Powtórzono `pytest` (3548 passed, 1 xfailed),
+  `pytest -m gpu` (47 passed, 0 skipped) i ruff (154 problemy). Kroki wykonano zgodnie z planem.
+- Grupy A–D uruchomiono z danymi na innym urządzeniu niż backend: 3150 passed dla danych CPU i 3133 dla danych GPU.
+  Po 38 porażek to funkcje tworzące, które zgodnie z planem używają bieżącego urządzenia.
+- Uwagi: K-213 (regresja), K-215 i K-216 oraz luki w testach K-214 i K-217. Na polecenie właściciela dodano krok 8a (Z-037).
+  Poprawki i testy z tego kroku sprawdzono w kopii repo: 3553 passed i 1 xfailed na CPU, 65 passed na GPU. Kodu i testów w repo nie zmieniano.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -1290,6 +1299,11 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-210 | naprawione (F1.8-E, krok 5a) | `core/backend/backend.py` (`use_gpu`) | Po błędzie `warmup_cupy()` wracają poprzednie `xp` i `USING`. Zastosowany seed CuPy pozostaje wykorzystany. Sprawdzono start na CPU i GPU. |
 | K-211 | naprawione (F1.8-E, krok 5a) | `core/backend/config.py` (`load_config`) | Docstring wyjaśnia, że `apply_config(load_config())` stosuje również `device: gpu` z YAML i bez karty wymaga nadpisania przez `--device cpu`. |
 | K-212 | naprawione (F1.8-E, krok 5a) | `core/backend/context.py` (`_BackendScope._restore`) | Po powrocie na GPU kontekst stosuje seed CuPy ustawiony w bloku CPU (D-051). |
+| K-213 | otwarte | `core/tensor/tensor.py:59`, `core/tensor/utils.py:40-44` | Regresja z F1.8, kroku 6. Konstruktor `Tensor` rzutuje skalar przez `astype`, które obcina wartość. `Tensor(300, dtype="uint8")` daje 44, `Tensor(2**40, dtype="int32")` daje 0, a `Tensor(1+2j)` daje 1.0 z ostrzeżeniem. Na `d3212bc` były to `OverflowError` i `TypeError`, a PyTorch też zgłasza błąd. To samo robi `ensure_tensor` z podanym `dtype`. → F1.8, krok 8a. |
+| K-214 | otwarte | `tests/core/tensor/test_tensor.py:100,129` | Luka w testach K-094, kod działa poprawnie. Po zamianie `backend.to_device(out.grad, self.device)` na `out.grad` w `Tensor._copy` przechodzą wszystkie testy tensora i urządzeń. Między `.cuda()` a `.cpu()` nie ma operacji, więc gradient przez całą drogę jest tablicą NumPy. Po tej mutacji `(x.cuda() * 2).cpu()` zgłasza w backward `TypeError`. → F1.8, krok 8a. |
+| K-215 | otwarte | `core/tensor/utils.py:33-44` (`ensure_tensor`) | Surowa tablica CuPy użyta z tensorem z CPU jest po cichu kopiowana na CPU, wbrew D6 planu F1.8. Dotyczy operatorów (`x + raw`), `divide`, porównań, `matmul`, `solve`, `concatenate`, `stack`, `einsum`, `where`, `scatter` i części strat. `ops.add(x, raw)` zgłasza poprawny błąd, więc zachowanie zależy od operacji. Dwa `Tensor` z różnych urządzeń zawsze dają błąd. → F1.8, krok 8a. |
+| K-216 | otwarte | `core/tensor/ops.py:622` (`_clip_impl`) | Granica CuPy dla tensora z CPU daje `TypeError: Unsupported type <class 'numpy.ndarray'>` zamiast komunikatu o różnych urządzeniach. → F1.8, krok 8a. |
+| K-217 | otwarte | `tests/core/tensor/` (`RecurrentDropout`) | Luka w testach, kod działa poprawnie. Odczyt typu i mixed precision przy tworzeniu obiektu nie ma testu. Stały float16 w `RecurrentDropout` nie psuje testów backendu, tensora ani urządzeń. → F1.8, krok 8a. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1355,3 +1369,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-034 | 2026-12-12 | F1.8-E, Codex | W F2.2 uwzględnić K-201 i K-202. Sprawdzić inicjalizację jąder konwolucji na GPU oraz kształt i ortogonalność wierszy lub kolumn dla obu orientacji macierzy prostokątnej. | otwarta |
 | Z-035 | 2026-12-12 | F1.8-C, Claude Code | Przed sesją 2 uzupełnić krok 7 planu F1.8 (K-207): operacje losowe na danych z GPU stosują czekający seed CuPy przed losowaniem, także przy backendzie CPU. Test `gpu`: dwa razy `set_seed(42)` i `dropout` na tensorze GPU przy backendzie CPU dają tę samą maskę. Rozszerza D-028. | wdrożona w sesji 2 → D-051, D10 i krok 7 planu F1.8 |
 | Z-036 | 2026-12-12 | F1.8-C, Claude Code | Dołączyć K-208–K-211 do F1.8 jako jeden mały commit, najlepiej na początku sesji 2. Dotyczą plików z sesji 1. Plan musi wymienić nowy test z K-208. | wdrożona w sesji 2 → krok 5a planu F1.8 (razem z K-212) |
+| Z-037 | 2026-12-13 | F1.8-C, Claude Code | Dołączyć K-213–K-217 do F1.8 jako jeden mały commit na początku sesji 3. Dotyczą plików z sesji 2. | przyjęta → krok 8a planu F1.8 |
