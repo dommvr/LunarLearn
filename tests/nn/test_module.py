@@ -1,0 +1,280 @@
+"""Module traversal, parameter ownership and state across model instances."""
+
+import numpy as np
+import pytest
+import torch
+from torch import nn
+
+from lunarlearn.nn.container import ModuleList, Sequential, SharedBlock
+from lunarlearn.nn.layers.base_layer import BaseLayer
+from lunarlearn.nn.layers.dense import Dense
+from lunarlearn.nn.module import Module
+from tests.helpers import assert_close_torch, to_torch
+
+
+@pytest.fixture
+def module_tree(lunar):
+    model = Module()
+    reference = nn.Module()
+
+    def layer_pair():
+        layer = BaseLayer(trainable=True)
+        ref_layer = nn.Module()
+        weight = [[0.5, -0.75]]
+        layer.W = lunar.Parameter(weight)
+        ref_layer.W = nn.Parameter(to_torch(weight))
+        return layer, ref_layer
+
+    model.offset = lunar.Parameter([0.25])
+    reference.offset = nn.Parameter(to_torch([0.25]))
+    model.head, reference.head = layer_pair()
+
+    model.stage, reference.stage = Module(), nn.Module()
+    first, ref_first = layer_pair()
+    second, ref_second = layer_pair()
+    model.stage.branches = [first, second]
+    reference.stage.branches = nn.ModuleList([ref_first, ref_second])
+
+    encoded, ref_encoded = layer_pair()
+    model.encoder = Sequential(encoded)
+    reference.encoder = nn.Sequential(ref_encoded)
+    listed, ref_listed = layer_pair()
+    model.blocks = ModuleList([listed])
+    reference.blocks = nn.ModuleList([ref_listed])
+
+    shared, ref_shared = layer_pair()
+    model.shared = SharedBlock(shared)
+    reference.shared = nn.Module()
+    reference.shared.block = ref_shared
+    model.alias = model.shared.block
+    reference.alias = reference.shared.block
+
+    model.wrapper, reference.wrapper = layer_pair()
+    model.wrapper.child, reference.wrapper.child = Module(), nn.Module()
+    model.wrapper.child.leaf, reference.wrapper.child.leaf = layer_pair()
+
+    objects = {
+        "": model,
+        "head": model.head,
+        "stage": model.stage,
+        "stage.branches.0": first,
+        "stage.branches.1": second,
+        "encoder": model.encoder,
+        "encoder.0": encoded,
+        "blocks": model.blocks,
+        "blocks.0": listed,
+        "shared": model.shared,
+        "shared.block": shared,
+        "wrapper": model.wrapper,
+        "wrapper.child": model.wrapper.child,
+        "wrapper.child.leaf": model.wrapper.child.leaf,
+    }
+    return model, reference, objects
+
+
+@pytest.mark.xfail(strict=True, reason="K-260")
+@pytest.mark.parametrize("mode", ["eval", "train"])
+def test_training_mode_reaches_whole_tree(module_tree, mode):
+    model, reference, objects = module_tree
+    # Start every object in the opposite mode so a missed child is observable.
+    initial_training = mode == "eval"
+    for obj in objects.values():
+        obj.training = initial_training
+    reference.train(initial_training)
+
+    getattr(model, mode)()
+    getattr(reference, mode)()
+
+    for name, obj in objects.items():
+        assert obj.training is reference.get_submodule(name).training, name
+
+
+@pytest.mark.xfail(strict=True, reason="K-261")
+@pytest.mark.parametrize("collection", ["parameters", "named_parameters"])
+def test_parameters_follow_declaration_order_in_nested_tree(module_tree, collection):
+    model, reference, objects = module_tree
+    names = [name for name, _ in reference.named_parameters()]
+    expected = []
+    for name in names:
+        path, _, attribute = name.rpartition(".")
+        expected.append(getattr(objects[path], attribute))
+
+    result = list(getattr(model, collection)())
+    if collection == "named_parameters":
+        assert [name for name, _ in result] == names
+        result = [param for _, param in result]
+    assert [id(param) for param in result] == [id(param) for param in expected]
+
+
+@pytest.mark.xfail(strict=True, reason="K-261")
+@pytest.mark.parametrize("prefix", ["", "model"])
+def test_parameter_metadata_identifies_owning_layer(module_tree, prefix):
+    model, reference, objects = module_tree
+    unprefixed_names = [name for name, _ in reference.named_parameters()]
+    expected_names = [name for name, _ in reference.named_parameters(prefix=prefix)]
+    named = list(model.named_parameters(prefix=prefix, with_layer=True))
+    assert [name for name, _ in named] == expected_names
+    payloads = [payload for _, payload in named]
+
+    assert list(model.parameters(with_layer=True)) == payloads
+    for name, payload in zip(unprefixed_names, payloads, strict=True):
+        path, _, attribute = name.rpartition(".")
+        assert set(payload) == {"param", "layer"}
+        assert payload["param"] is getattr(objects[path], attribute)
+        assert payload["layer"] is (objects[path] if path else None)
+
+
+@pytest.mark.xfail(strict=True, reason="K-300")
+def test_parameter_paths_resolve_to_their_owners(module_tree):
+    model, reference, objects = module_tree
+    for name, _ in reference.named_parameters():
+        path, _, _ = name.rpartition(".")
+        assert model.get_submodule(path) is objects[path]
+
+
+@pytest.fixture
+def tied_layers(lunar):
+    class Scale(BaseLayer):
+        def __init__(self, weight):
+            super().__init__(trainable=True)
+            self.W = weight
+
+        def forward(self, x):
+            return x * self.W.to_compute()
+
+    model, reference = Module(), nn.Module()
+    values = [0.5, -0.25]
+    weight = lunar.Parameter(values)
+    ref_weight = nn.Parameter(to_torch(values))
+    model.first, model.second = Scale(weight), Scale(weight)
+    reference.first, reference.second = nn.Module(), nn.Module()
+    reference.first.W = reference.second.W = ref_weight
+    return model, reference
+
+
+def test_shared_parameter_accumulates_gradient_from_both_uses(lunar, tied_layers):
+    model, reference = tied_layers
+    batch = [[1.0, -2.0], [3.0, 0.25]]
+    x = lunar.Tensor(batch, requires_grad=True)
+    ref_x = to_torch(batch, requires_grad=True)
+
+    actual = model.second(model.first(x))
+    expected = (ref_x * reference.first.W) * reference.second.W
+    actual.sum().backward()
+    expected.sum().backward()
+    assert_close_torch(actual, expected)
+    assert_close_torch(x.grad, ref_x.grad)
+    assert_close_torch(model.first.W.grad, reference.first.W.grad)
+
+
+@pytest.mark.xfail(strict=True, reason="K-261")
+def test_two_layers_share_one_parameter(tied_layers):
+    model, reference = tied_layers
+    weight = model.first.W
+    assert list(model.parameters()) == [weight]
+    assert list(model.named_parameters()) == [(name, weight) for name, _ in reference.named_parameters()]
+
+
+def test_parameters_omit_nontrainable_layers(lunar):
+    model = Module()
+    model.disabled = BaseLayer(trainable=False)
+    model.disabled.W = lunar.Parameter([1.0])
+    model.enabled = BaseLayer(trainable=True)
+    model.enabled.W = lunar.Parameter([2.0])
+
+    assert list(model.parameters()) == [model.enabled.W]
+    assert list(model.named_parameters()) == [("enabled.W", model.enabled.W)]
+
+
+@pytest.mark.xfail(strict=True, reason="K-300")
+def test_modules_collect_each_object_once_and_paths_round_trip(module_tree):
+    model, reference, objects = module_tree
+    # PyTorch registers the reference list itself; a Python list has no module node.
+    expected_paths = {name for name, _ in reference.named_modules()} - {"stage.branches"}
+    named = list(model.named_modules())
+    modules = list(model.modules())
+
+    assert len(named) == len(modules) == len(expected_paths)
+    assert {name for name, _ in named} == expected_paths
+    assert {id(obj) for obj in modules} == {id(obj) for obj in objects.values()}
+    for name, obj in named:
+        assert obj is objects[name]
+        assert model.get_submodule(name) is obj
+
+
+@pytest.mark.xfail(strict=True, reason="K-300")
+def test_empty_module_has_only_itself_and_no_parameters(lunar):
+    model, reference = Module(), nn.Module()
+    assert model.get_submodule("") is model
+    assert list(model.parameters()) == list(reference.parameters()) == []
+    assert list(model.modules()) == [model]
+    assert list(model.named_modules()) == [(name, model) for name, _ in reference.named_modules()]
+
+
+def test_get_submodule_reports_missing_path(module_tree):
+    model, reference, _ = module_tree
+    path = "stage.branches.0.missing"
+    with pytest.raises(AttributeError, match="missing"):
+        reference.get_submodule(path)
+    with pytest.raises(AttributeError, match="missing"):
+        model.get_submodule(path)
+
+
+def test_set_submodule_replaces_a_layer_in_a_nested_list(module_tree):
+    model, _, objects = module_tree
+    replacement = BaseLayer()
+    model.set_submodule("stage.branches.1", replacement)
+
+    assert model.get_submodule("stage.branches.1") is replacement
+    assert model.stage.branches[1] is replacement
+    assert model.stage.branches[0] is objects["stage.branches.0"]
+
+
+class ListModel(Module):
+    def __init__(self):
+        super().__init__()
+        self.layers = [Dense(2, activation="tanh", w_init="he", bias=False)]
+
+    def forward(self, x):
+        for layer in self.layers:
+            x = layer(x)
+        return x
+
+
+@pytest.mark.xfail(strict=True, reason="K-264")
+def test_loading_state_preserves_independent_layers_in_python_list(lunar):
+    source, target = ListModel(), ListModel()
+    batch = [[0.5, -1.0, 2.0]]
+    weights = [[0.25, 0.5, -0.5], [-0.75, 0.25, 0.5]]
+    for model in (source, target):
+        model.layers[0].initialize((3,))
+    source.layers[0].W.data[...] = weights
+    target.layers[0].W.data.fill(0)
+    target_layer = target.layers[0]
+    expected = torch.tanh(nn.functional.linear(to_torch(batch), to_torch(weights)))
+
+    state = source.state_dict()
+    source.layers[0].W.data[...] += 1.0
+    target.load_state_dict(state)
+
+    assert_close_torch(target(lunar.Tensor(batch)), expected)
+    assert target.layers[0] is target_layer
+    assert target.layers is not source.layers
+    assert target_layer is not source.layers[0]
+    assert not np.shares_memory(target_layer.W.data, source.layers[0].W.data)
+
+
+@pytest.mark.xfail(strict=True, reason="K-095", raises=AttributeError)
+def test_module_zero_grad_clears_a_real_backward_gradient(lunar):
+    model, reference = Module(), nn.Module()
+    model.layer = BaseLayer(trainable=True)
+    model.layer.W = lunar.Parameter([0.5, -0.25])
+    reference.W = nn.Parameter(to_torch([0.5, -0.25]))
+
+    (model.layer.W.to_compute() * 2).sum().backward()
+    (reference.W * 2).sum().backward()
+    assert_close_torch(model.layer.W.grad, reference.W.grad)
+
+    reference.zero_grad()
+    model.zero_grad()
+    assert model.layer.W.grad is reference.W.grad is None
