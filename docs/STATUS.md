@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — naprawy podstawowych optymalizatorów w F2.5N.
+Ostatnia aktualizacja: 2026-12-13 — przegląd F2.5N-C zakończony. Propozycję Z-058 trzeba rozstrzygnąć przed F2.7.
 
 ---
 
@@ -14,7 +14,7 @@ Ostatnia aktualizacja: 2026-12-13 — naprawy podstawowych optymalizatorów w F2
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | Zalecany przegląd F2.5N-C. Następne zadanie wykonawcze to F2.6 (testy `DataLoader` i `load_mnist`). |
+| Następne zadanie | F2.6 — testy `DataLoader` i `load_mnist` (PLAN.md §6). Przed F2.7 właściciel rozstrzyga Z-058. Nie blokuje ona F2.6. |
 | Testy | F2.5N. `pytest` — 4363 passed, 0 xfailed, 0 failed, 0 skipped. `pytest -m gpu` — 3860 passed, 0 xfailed, 0 failed, 0 skipped. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
@@ -452,6 +452,28 @@ Celowe uszkodzenia sprawdzono pojedynczo, przywracając tymczasowe poprawki prze
 - Pełny `pytest` trwał 102 s, a pełny `pytest -m gpu` 106 s na GTX 1060. Przebieg GPU użył zapisywalnego tymczasowego katalogu `CUPY_CACHE_DIR`, ponieważ próba zapisu nowego kernela w domyślnym cache zatrzymała pierwszy przebieg w sandboksie.
 - Ruff zaliczył wszystkie zmienione pliki Python. `ruff check lunarlearn tests` nadal zgłasza 76 dotychczasowych problemów. Brak nowych K, decyzji, pytań i propozycji zmian planu.
 
+### Przegląd F2.5N-C
+
+- Naprawy z `c9b0d81` są poprawne. W diffie testów zniknęły tylko markery `xfail`. Pozostałe optymalizatory są bez zmian, a listy klas
+  w K-271 (18) i K-288 (15) są poprawne. Wyprowadzenie składnika lr²·wd·u i współczynnik 0,639 w opisie commita też się zgadzają.
+- Cztery klasy zgadzają się z `torch.optim` przez 50 kroków z losowymi gradientami, zanikiem i parametrami, które czasem nie dostają
+  gradientu (5 seedów, CPU i GPU). Największa różnica względna wag to 4,8e-5 w float32 i 3,4e-14 w float64.
+- Settery `Parameter` zachowują obiekt `master`, a krok nie podmienia tablicy wag. Waga wspólna dla dwóch warstw `Dense` jest aktualizowana
+  raz na krok i po 5 krokach `AdamW` zgadza się z PyTorchem na CPU i GPU.
+- `frozen` działa zawsze. `decay_exempt` i pozostałe ustawienia warstwy przepadają, gdy krok wykonuje optymalizator przypisany do warstwy
+  lub parametru (K-332). Błąd jest starszy niż F2.5N, ale od D-063 `AdamW` stosuje wtedy niechciany zanik.
+- Poprawiono opis K-270. `Adan`, `QHAdamW`, `Ranger21` i `RMSProp` mają własny zanik, więc samo `enable_weight_decay = True`
+  zastosowałoby go dwa razy.
+- Nowe wpisy: K-332 (delegowanie kroku), K-333 (wolne wagi w `Ranger` i `Ranger21`), K-334 (brak licznika w stanie).
+- Testy wykrywają wszystkie cztery uszkodzenia z promptu F2.5. Na kopii powtórzono pełne przebiegi: `pytest` 4363 passed,
+  `pytest -m gpu` 3860 passed. Testy GPU w repo nie obejmują zaniku.
+- Dwa uszkodzenia przechodzą przez wszystkie testy optymalizatorów, choć dzisiejszy kod działa w tych miejscach poprawnie (Z-058):
+
+| Uszkodzenie, którego testy nie wykrywają | Miejsce |
+|---|---|
+| Zanik liczony z `self.learning_rate` zamiast z kroku po `base_lr` i `lr_scale` | `nn/optim/optimizers/base_optimizer.py:144` |
+| Domyślne `weight_decay=0.1` zamiast 0,01 w `AdamW` | `nn/optim/optimizers/adamw.py:24` |
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -493,7 +515,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L4 | F2.2N potwierdziło wartości i gradienty aktywacji oraz rozkłady i ortogonalność wag na CPU i w przypadkach GPU z F2.2. F2.2a sprawdza flagę `uniform`, losowość `Orthogonal` i domyślny bias. F2.2aN potwierdziło pojedyncze wywołanie hooków na wyniku końcowym, zachowanie float32 przy skalowaniu wag i działanie `leaky_relu` na CPU przy aktywnym GPU. Integracja z warstwami konwolucyjnymi i RNN pozostaje w K-060 i K-265. K-313 dotyczy gradientu `power` w rdzeniu. |
 | Warstwy | `nn/layers/` | Rdzeń | L4 | L4 (podstawowe), L0 (pozostałe) | F2.3N potwierdziło na CPU i GPU wartości oraz gradienty `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU` i `Identity` w przypadkach opisanych w §1. `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Przegląd F2.3N-C potwierdził te wyniki. F2.3a potwierdziło inicjalizację `auto`, skalę i normalizację przy transpozycji wag, metadane kształtu oraz `Dense` i `Dropout` na GPU w `autocast`. F2.3aN zamknęło K-325–K-327. Nadmiarowy klucz odłożonego stanu opisuje K-328. Pozostałe warstwy czekają m.in. na K-013, K-060, K-061, K-098, K-161, K-162, K-169, K-291–K-296, K-299. `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L2 (podstawowe), L0 (pozostałe) | F2.4–F2.4N potwierdziły wartości i gradienty `CrossEntropy`, `MeanSquaredError` i obu strat binarnych na CPU, w tym dla predykcji `(N, 1)` i celów `(N,)` w obu stratach binarnych. Zaktualizowano docstringi czterech klas. `YOLOLoss` zależy od `train/models/detection/utils.py`. |
-| Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L4 (podstawowe), L0 (pozostałe) | F2.5–F2.5N potwierdziły pięć kroków `SGD`, `SGDMomentum`, `Adam` i `AdamW` względem PyTorcha na CPU i GPU, priorytet ustawień, kolejność zaniku oraz korekcję momentów po opóźnionym gradiencie. `Adam` przechodzi też test kontynuacji treningu po przeniesieniu stanu na GPU. K-270, K-271 i K-288 w pozostałych klasach oraz K-222 i K-297 należą do F3 gr. 6. Zapis i odczyt stanu to K-272 (F4). |
+| Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L4 (podstawowe), L0 (pozostałe) | F2.5–F2.5N potwierdziły pięć kroków `SGD`, `SGDMomentum`, `Adam` i `AdamW` względem PyTorcha na CPU i GPU, priorytet ustawień, kolejność zaniku oraz korekcję momentów po opóźnionym gradiencie. `Adam` przechodzi też test kontynuacji treningu po przeniesieniu stanu na GPU. Przegląd F2.5N-C potwierdził te wyniki przez 50 losowych kroków. K-332 dotyczy wszystkich klas, K-334 klas `Adam` i `AdamW`. K-270, K-271 i K-288 w pozostałych klasach oraz K-222, K-297 i K-333 należą do F3 gr. 6. Zapis i odczyt stanu to K-272 (F4). |
 | Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L0 | K-226, K-254 |
 | Regularyzatory | `nn/regularizers/` | Zostaje | L2 | L0 | jacobian, hessian_trace (i inne wymagające pochodnych 2. rzędu — do ustalenia w F3) **zamrożone** (D-008, K-014). K-298. |
 | Reparametryzacje wag | `nn/normalization/` | Zostaje | L2 | L0 | K-015, K-097 |
@@ -795,7 +817,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-267 | naprawione (`07f318c`) | `nn/activations/activations.py` (`sigmoid`, `swish`, `mish`, `softplus`, `elu`, `selu`) | Przepełnienie `exp` dawało iloczyn 0 · inf w backwardzie, a w `softplus` także inf w forwardzie. Aktywacje używają stabilnych `ops.sigmoid`, `ops.elu` i `ops.log_sigmoid`. Wartości i gradienty dla ±100 w float32 i ±1000 w float64 przeszły porównanie z PyTorchem. |
 | K-268 | naprawione (`f71e81f`) | `nn/layers/dense.py:108–109,161–165` | Leniwa i ręczna inicjalizacja biorą liczbę cech z ostatniej osi. Dodatkowe osie są zachowane, a wejście o mniej niż dwóch osiach zgłasza `ValueError` także po inicjalizacji. |
 | K-269 | otwarte częściowo | `nn/layers/dense.py:110–121`, `nn/transformer/transformer.py:81–82,95–96,107–108`, `train/models/nlp/bert.py:48,66–67` | Od F2.3N (`f71e81f`) własna inicjalizacja z `transpose_weight=True` zapisuje W w układzie (n_in, nodes) i forward liczy `A @ W`. Pozostaje F3 gr. 10. Projekcje Transformera i BERT muszą używać układu domyślnego i `A @ W.T` dla współdzielonego parametru embeddingu o kształcie (vocab, d). Współdzielenie ma zachować ten sam obiekt `Parameter`. Sam układ wag nie wystarczy. `Dense` tworzy parametry tylko przy `W is None`, więc po ręcznym wstawieniu wspólnej wagi `b`, `input_shape` i `output_shape` zostają `None`, mimo `bias=True` i bez ostrzeżenia (przegląd F2.3N-C, sprawdzone na samej `Dense`). |
-| K-270 | otwarte częściowo | `nn/optim/optimizers/` | Domyślne `enable_weight_decay=False` wyłącza zanik mimo argumentu konstruktora. AdamW włącza zanik w `c9b0d81` i zachowuje jawny wyłącznik. F3 gr. 6 obejmuje `Adan`, `QHAdamW`, `RAdamW`, `Ranger21` i `RMSProp`. |
+| K-270 | otwarte częściowo | `nn/optim/optimizers/adan.py:45–50`, `qhadamw.py:42–46`, `ranger21.py:87–95`, `rmsprop.py:30–33`, `radamw.py` | `AdamW` włącza zanik w `c9b0d81` i zachowuje jawny wyłącznik. Poprzedni opis pozostałych klas był błędny (przegląd F2.5N-C). `Adan`, `QHAdamW`, `Ranger21` i `RMSProp` mają własny zanik w `step` i stosują go bez flagi. Dla `lr=0.1`, `weight_decay=0.5`, wagi 2,0 i zerowego gradientu dają 1,9. Z `enable_weight_decay=True` dają 1,805, bo `_apply_weight_decay` stosuje zanik drugi raz, a z `False` nadal 1,9. Własny zanik pomija wyłącznik, `decay_exempt` oraz ustawienia parametru i warstwy. Nie kopiować samej flagi z `AdamW`. Usunąć własny zanik, włączyć flagę w konstruktorze i wołać `_apply_weight_decay` przed krokiem. `RAdamW` nie stosuje zaniku, bo jego `step` jest urwany (K-297). Zadanie: F3 gr. 6. |
 | K-271 | otwarte częściowo | Wywołania `_apply_weight_decay` w `nn/optim/optimizers/` | Zanik po aktualizacji dodaje składnik lr²·wd·u względem zaniku starych wag. `SGD`, `SGDMomentum`, `Adam` i `AdamW` wykonują poprawną kolejność od `c9b0d81`. F3 gr. 6 obejmuje 18 pozostałych klas: `AdaBound`, `AdaDelta`, `AdaFactor`, `AdaGrad`, `Adan`, `AdaNorm`, `LAMB`, `Lion`, `Muon`, `Nadam`, `QHAdam`, `QHAdamW`, `RAdam`, `Ranger`, `Ranger21`, `RMSProp`, `Shampoo` i `Sophia`. |
 | K-272 | otwarte | `nn/optim/optimizers/base_optimizer.py:15–52` | `state_dict()` kopiuje głęboko słownik, którego kluczami są obiekty `Parameter`. Po wczytaniu klucze to inne obiekty, więc stan traci powiązanie z parametrami, w tym momenty i liczniki aktualizacji. Klucze powinny być nazwami parametrów. Zadanie: F4 (zapis i odczyt). |
 | K-273 | naprawione (`c9b0d81`) | `nn/optim/optimizers/base_optimizer.py:150–160` | Słowniki z `model.parameters(with_layer=True)` były pomijane. `zero_grad` odczytuje z nich parametr i czyści gradient tak samo jak dla listy parametrów. |
@@ -857,6 +879,9 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-329 | naprawione (`cadad04`) | `nn/loss/loss.py:283` (`MeanSquaredError`) | Docstring MSE opisuje bezpośrednie odejmowanie wartości z rozgłaszaniem, redukcję do średniej oraz gradient obu argumentów. |
 | K-330 | naprawione (`c9b0d81`) | `nn/optim/optimizers/base_optimizer.py:91–95` | Mnożenie obu skal łamało priorytet z docstringa. Skala parametru różna od domyślnego 1,0 ma pierwszeństwo przed skalą warstwy. |
 | K-331 | naprawione (`c9b0d81`) | `nn/optim/optimizers/base_optimizer.py:135–137` | Skalowanie `wd` w miejscu mutowało współdzielony współczynnik zaniku. Obie skale mnożą lokalną wartość, dzięki czemu kolejny parametr używa swojego współczynnika. |
+| K-332 | otwarte | `nn/optim/optimizers/sgd.py:19`, `sgd_momentum.py:28`, `adam.py:46`, `adamw.py:42` i tak samo 19 pozostałych klas | `custom_optim.step([param])` nie przekazuje warstwy, więc optymalizator przypisany do warstwy lub parametru ignoruje `decay_exempt`, `weight_decay`, `weight_decay_scale`, `lr_scale` i `base_lr` warstwy. `frozen` działa, bo `_iter_params` sprawdza je wcześniej. Warstwa z `decay_exempt=True` i własnym `AdamW(0.1, weight_decay=0.5)` zmienia wagę 2,0 na 1,9 przy zerowym gradiencie. Błąd starszy niż F2.5N. Potwierdzone na CPU i GPU. Sprawdzona próba w czterech klasach podstawowych: `custom_optim.step([{"param": param, "layer": layer}])` daje 2,0, a testy optymalizatorów przechodzą. `test_optimizer_delegates_to_parameter_and_layer_optimizers` nie ustawia nic na warstwie. Propozycja Z-058. |
+| K-333 | otwarte | `nn/optim/optimizers/ranger.py:56`, `ranger21.py:92` | `data = state["slow"].copy()` zmienia tylko zmienną lokalną, więc Lookahead nigdy nie zapisuje wolnych wag do parametru. Po synchronizacji w 6. kroku (waga 2,0, gradient 1, `lr=0.1`) `Ranger` ma wagę 1,596 przy wolnej wadze 1,798. Potrzebny zapis w miejscu `data[...] = state["slow"]`. Zadanie: F3 gr. 6. |
+| K-334 | otwarte | `nn/optim/optimizers/adam.py:60`, `adamw.py:53` | `state.get("step", 0)` ukrywa brak licznika. Stan z momentami bez `step` po cichu zaczyna korekcję obciążenia od nowa. Po 10 krokach z `lr=0.1` i gradientem 1 następny krok wynosi ok. 0,21 zamiast 0,1. Dziś taki stan nie powstaje w zwykłym użyciu, bo wczytywanie nie działa (K-272). Wystarczy wpisać `"step": 0` przy tworzeniu stanu i czytać `state["step"]`. Propozycja Z-058. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -878,7 +903,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy z F0–F1: `docs/archive/F0-F1.md`.
-Ostatni numer: Z-057.
+Ostatni numer: Z-058.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -895,3 +920,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-055 | 2026-12-13 | F2.2N-C, Claude Code | Przed F2.3 dodać małą parę F2.2a (T) i F2.2aN (N): testy na cztery uszkodzenia z „Przeglądu F2.2N-C”, których dziś nic nie wykrywa, oraz K-314–K-316. `Dense` używa wszystkich aktywacji, więc F2.3 powinno zacząć od poprawnych hooków. Przy okazji poprawić prompt F2.3N, który opisuje przyczynę K-060 naprawioną już w F2.2N. | przyjęta → F2.2a i F2.2aN (tabela F2 i prompty w PLAN.md), prompt F2.3N, F3 gr. 4 |
 | Z-056 | 2026-12-13 | F2.3N, Codex | Dopisać K-325 do F3 gr. 0 i porównać wynik oraz gradient Dropout dla tensora CPU przy aktywnym GPU z zachowaniem `ops.dropout` z prawdopodobieństwem podanym jako skalar Pythona. | przyjęta → F2.3a i F2.3aN w PLAN.md, wcześniej niż F3 gr. 0 |
 | Z-057 | 2026-12-13 | F2.3N-C, Claude Code | Przed F2.4 dodać małą parę F2.3a (T) i F2.3aN (N): testy na pięć uszkodzeń z „Przeglądu F2.3N-C”, których dziś nic nie wykrywa, test domyślnej `Dense` i `Dropout` na GPU w `autocast` oraz K-325–K-327. Wszystkie dotyczą tych samych dwóch plików, a `Dense` leży na ścieżce do M1. Uzupełnić K-269 w F3 gr. 10 o bias przy wspólnej wadze. | przyjęta → F2.3a i F2.3aN (tabela F2 i prompty w PLAN.md), F3 gr. 10 |
+| Z-058 | 2026-12-13 | F2.5N-C, Claude Code | Przed F2.7 dodać małą parę F2.5a (T) i F2.5aN (N): testy na dwa uszkodzenia z „Przeglądu F2.5N-C”, których dziś nic nie wykrywa, zanik na GPU, ustawienia warstwy przy delegowaniu kroku oraz K-332 (cztery klasy podstawowe) i K-334. W F3 gr. 6 dopisać resztę K-332 i K-333 oraz poprawić opis K-270: cztery klasy mają własny zanik i skopiowanie poprawki z `AdamW` zastosowałoby go dwa razy. | pilna (przed F2.7, nie blokuje F2.6) |
