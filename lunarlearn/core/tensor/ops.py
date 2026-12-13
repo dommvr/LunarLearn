@@ -9,11 +9,60 @@ from string import ascii_letters
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
+from .parameter import Parameter
 from .tensor import Tensor, _record_checkpoint_inputs
 from .utils import ensure_tensor, normalize_index, unbroadcast, promote_dtype
 
-xp = backend.xp
-DTYPE = backend.DTYPE
+
+def _array_module(*operands):
+    """Select the module of tensor inputs. Host values follow those tensors."""
+    arrays = []
+    for operand in operands:
+        if isinstance(operand, (Tensor, Parameter)):
+            arrays.append(operand.data)
+        elif backend.device_of(operand) == "gpu":
+            arrays.append(operand)
+    return backend.get_array_module(*arrays)
+
+
+def _operand_device(*operands):
+    """Find a device for host inputs even when the first tensor comes last."""
+    for operand in operands:
+        if isinstance(operand, (Tensor, Parameter)):
+            return backend.device_of(operand.data)
+        if backend.device_of(operand) == "gpu":
+            return "gpu"
+    return backend.get_device()
+
+
+def _tensor_sequence(operands):
+    """Wrap host values on the same device without changing type promotion."""
+    operands = tuple(operands)
+    device = _operand_device(*operands)
+    return [ensure_tensor(t, device=device) for t in operands]
+
+
+def _index_tensor(index, source):
+    """Preserve integer index dtypes when copying host indices to the source device."""
+    if isinstance(index, (Tensor, Parameter)):
+        return ensure_tensor(index)
+    xp = _array_module(source, index)
+    data = xp.asarray(index)
+    return Tensor(data, dtype=data.dtype, device=source.device)
+
+
+def _slice_index(index, source):
+    """Move NumPy mask and index arrays while keeping tensor transfers explicit."""
+    if isinstance(index, (tuple, list)):
+        return tuple(_slice_index(item, source) for item in index)
+    if isinstance(index, (Tensor, Parameter)):
+        _array_module(source, index)
+        return normalize_index(ensure_tensor(index))
+    if backend.is_array(index):
+        xp = _array_module(source, index)
+        return xp.asarray(index)
+    return index
+
 
 # ============================================================================
 # AMP dispatch
@@ -89,173 +138,211 @@ def _apply_activation_hooks(out, *inputs):
 # Creation operations
 # ============================================================================
 
-def _zeros_impl(shape, dtype=DTYPE) -> Tensor:
+def _zeros_impl(shape, dtype=None) -> Tensor:
+    xp = backend.xp
+    dtype = backend.DTYPE if dtype is None else dtype
     data = xp.zeros(shape, dtype=dtype)
-    out = Tensor(data, requires_grad=False, dtype=dtype)
+    out = Tensor(data, requires_grad=False, dtype=dtype, device=backend.get_device())
     out.is_leaf = True
     out.grad_fn = "zeros"
     return out
 
-def zeros(shape, dtype=DTYPE) -> Tensor:
+def zeros(shape, dtype=None) -> Tensor:
     """
     Create a Tensor filled with zeros.
 
     Args:
         shape (tuple): Desired tensor shape.
-        dtype (dtype): Data type of the tensor.
+        dtype (dtype, optional): Output dtype. Defaults to the backend dtype.
 
     Returns:
         Tensor: New tensor of given shape filled with zeros.
     """
     return dispatch_amp("zeros", _zeros_impl, shape, dtype=dtype)
 
-def _zeros_like_impl(a: Tensor, dtype=DTYPE) -> Tensor:
+def _zeros_like_impl(a: Tensor, dtype=None) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
+    dtype = backend.DTYPE if dtype is None else dtype
     data = xp.zeros_like(a.data, dtype=dtype)
-    out = Tensor(data, requires_grad=False, dtype=dtype)
+    out = Tensor(data, requires_grad=False, dtype=dtype, device=a.device)
     out.is_leaf = True
     out.grad_fn = "zeros_like"
     return out
 
-def zeros_like(a: Tensor, dtype=DTYPE) -> Tensor:
+def zeros_like(a: Tensor, dtype=None) -> Tensor:
+    """Create a tensor of zeros on the input device.
+
+    Args:
+        a (Tensor): Input of any shape.
+        dtype (dtype, optional): Output dtype. Defaults to the backend dtype.
+
+    Returns:
+        Tensor: A tensor with the shape of a and no gradient history.
+    """
     return dispatch_amp("zeros_like", _zeros_like_impl, a, dtype=dtype)
 
-def _ones_impl(shape, dtype=DTYPE) -> Tensor:
+def _ones_impl(shape, dtype=None) -> Tensor:
+    xp = backend.xp
+    dtype = backend.DTYPE if dtype is None else dtype
     data = xp.ones(shape, dtype=dtype)
-    out = Tensor(data, requires_grad=False, dtype=dtype)
+    out = Tensor(data, requires_grad=False, dtype=dtype, device=backend.get_device())
     out.is_leaf = True
     out.grad_fn = "ones"
     return out
 
-def ones(shape, dtype=DTYPE) -> Tensor:
+def ones(shape, dtype=None) -> Tensor:
     """
     Create a Tensor filled with ones.
 
     Args:
         shape (tuple): Desired tensor shape.
-        dtype (dtype): Data type of the tensor.
+        dtype (dtype, optional): Output dtype. Defaults to the backend dtype.
 
     Returns:
         Tensor: New tensor of given shape filled with ones.
     """
     return dispatch_amp("ones", _ones_impl, shape, dtype=dtype)
 
-def _ones_like_impl(a: Tensor, dtype=DTYPE) -> Tensor:
+def _ones_like_impl(a: Tensor, dtype=None) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
+    dtype = backend.DTYPE if dtype is None else dtype
     data = xp.ones_like(a.data, dtype=dtype)
-    out = Tensor(data, requires_grad=False, dtype=dtype)
+    out = Tensor(data, requires_grad=False, dtype=dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "ones_like"
     return out
 
-def ones_like(a: Tensor, dtype=DTYPE) -> Tensor:
+def ones_like(a: Tensor, dtype=None) -> Tensor:
+    """Create a tensor of ones on the input device.
+
+    Args:
+        a (Tensor): Input of any shape.
+        dtype (dtype, optional): Output dtype. Defaults to the backend dtype.
+
+    Returns:
+        Tensor: A tensor with the shape of a and no gradient history.
+    """
     return dispatch_amp("ones_like", _ones_like_impl, a, dtype=dtype)
 
-def _full_impl(shape, value, dtype=DTYPE) -> Tensor:
+def _full_impl(shape, value, dtype=None) -> Tensor:
+    xp = backend.xp
+    dtype = backend.DTYPE if dtype is None else dtype
     data = xp.full(shape, value, dtype=dtype)
-    out = Tensor(data, requires_grad=False, dtype=dtype)
+    out = Tensor(data, requires_grad=False, dtype=dtype, device=backend.get_device())
     out.is_leaf = True
     out.grad_fn = 'full'
     return out
 
-def full(shape, value, dtype=DTYPE) -> Tensor:
+def full(shape, value, dtype=None) -> Tensor:
     """
     Create a Tensor filled with a specified value.
 
     Args:
         shape (tuple): Desired tensor shape.
         value (scalar): Constant value to fill the tensor with.
-        dtype (dtype, optional): Data type of the tensor. Default is DTYPE.
+        dtype (dtype, optional): Output dtype. Defaults to the backend dtype.
 
     Returns:
         Tensor: New tensor of given shape filled with `value`.
     """
     return dispatch_amp("full", _full_impl, shape, value, dtype=dtype)
 
-def _full_like_impl(a: Tensor, value, dtype=DTYPE) -> Tensor:
+def _full_like_impl(a: Tensor, value, dtype=None) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
+    dtype = backend.DTYPE if dtype is None else dtype
     data = xp.full_like(a.data, value, dtype=dtype)
-    out = Tensor(data, requires_grad=False, dtype=data.dtype)
+    out = Tensor(data, requires_grad=False, dtype=data.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "full_like"
     return out
 
-def full_like(a: Tensor, value, dtype=DTYPE) -> Tensor:
+def full_like(a: Tensor, value, dtype=None) -> Tensor:
     """
     Create a tensor filled with a scalar and shaped like the input.
 
     Args:
         a (Tensor): Tensor supplying the shape.
         value (scalar): Constant used to fill the output.
-        dtype (dtype, optional): Output dtype. Defaults to DTYPE.
+        dtype (dtype, optional): Output dtype. Defaults to the backend dtype.
 
     Returns:
         Tensor: Filled tensor with the shape of `a` and no gradient history.
     """
     return dispatch_amp("full_like", _full_like_impl, a, value, dtype=dtype)
 
-def _arange_impl(*args, dtype=DTYPE) -> Tensor:
+def _arange_impl(*args, dtype=None) -> Tensor:
+    xp = backend.xp
+    dtype = backend.DTYPE if dtype is None else dtype
     data = xp.arange(*args, dtype=dtype)
-    out = Tensor(data, requires_grad=False, dtype=dtype)
+    out = Tensor(data, requires_grad=False, dtype=dtype, device=backend.get_device())
     out.is_leaf = True
     out.grad_fn = "arange"
     return out
 
-def arange(*args, dtype=DTYPE) -> Tensor:
+def arange(*args, dtype=None) -> Tensor:
     """
     Create a 1D tensor with values from a range.
 
     Args:
         *args: Same semantics as Python's range or numpy.arange.
-        dtype (dtype): Data type of the tensor.
+        dtype (dtype, optional): Output dtype. Defaults to the backend dtype.
 
     Returns:
         Tensor: 1D tensor with evenly spaced values.
     """
     return dispatch_amp("arange", _arange_impl, *args, dtype=dtype)
 
-def _eye_impl(n, m=None, dtype=DTYPE) -> Tensor:
+def _eye_impl(n, m=None, dtype=None) -> Tensor:
+    xp = backend.xp
+    dtype = backend.DTYPE if dtype is None else dtype
     data = xp.eye(N=n, M=m if m is not None else n, dtype=dtype)
-    out = Tensor(data, requires_grad=False, dtype=dtype)
+    out = Tensor(data, requires_grad=False, dtype=dtype, device=backend.get_device())
     out.is_leaf = True
     out.grad_fn = "eye"
     return out
 
-def eye(n, m=None, dtype=DTYPE):
+def eye(n, m=None, dtype=None):
     """
     Create a 2D identity matrix (or rectangular eye matrix).
 
     Args:
         n (int): Number of rows.
         m (int, optional): Number of columns. If None, defaults to n.
-        dtype (dtype): Data type of the tensor.
+        dtype (dtype, optional): Output dtype. Defaults to the backend dtype.
 
     Returns:
         Tensor: Identity (or eye) tensor.
     """
     return dispatch_amp("eye", _eye_impl, n, m, dtype=dtype)
 
-def _random_normal_impl(shape: tuple, dtype=DTYPE) -> Tensor:
+def _random_normal_impl(shape: tuple, dtype=None) -> Tensor:
+    xp = backend.xp
+    dtype = backend.DTYPE if dtype is None else dtype
     data = xp.random.standard_normal(size=shape)
-    out = Tensor(data, requires_grad=False, dtype=dtype)
+    out = Tensor(data, requires_grad=False, dtype=dtype, device=backend.get_device())
     out.is_leaf = True
     out.grad_fn = "random_normal"
     return out
 
-def random_normal(shape: tuple, dtype=DTYPE) -> Tensor:
+def random_normal(shape: tuple, dtype=None) -> Tensor:
     """
     Draw independent samples from the standard normal distribution N(0, 1).
 
     Args:
         shape (tuple): Output shape. Use () to draw a scalar.
-        dtype (dtype, optional): Output dtype. Defaults to DTYPE.
+        dtype (dtype, optional): Output dtype. Defaults to the backend dtype.
 
     Returns:
         Tensor: Samples with the requested shape and dtype.
     """
     return dispatch_amp("random_normal", _random_normal_impl, shape, dtype=dtype)
 
-def _random_uniform_impl(shape: tuple, low: float = -1.0, high: float = 1.0, dtype=DTYPE) -> Tensor:
+def _random_uniform_impl(shape: tuple, low: float = -1.0, high: float = 1.0, dtype=None) -> Tensor:
+    xp = backend.xp
+    dtype = backend.DTYPE if dtype is None else dtype
     dtype = xp.dtype(dtype)
     data = xp.asarray(xp.random.uniform(low, high, size=shape), dtype=dtype)
     if dtype.kind == "f":
@@ -263,12 +350,12 @@ def _random_uniform_impl(shape: tuple, low: float = -1.0, high: float = 1.0, dty
         upper = xp.asarray(high, dtype=dtype)
         below = xp.nextafter(upper, xp.asarray(low, dtype=dtype))
         data = xp.where(data == upper, below, data)
-    out = Tensor(data, requires_grad=False, dtype=dtype)
+    out = Tensor(data, requires_grad=False, dtype=dtype, device=backend.get_device())
     out.is_leaf = True
     out.grad_fn = "random_uniform"
     return out
 
-def random_uniform(shape: tuple, low: float = -1.0, high: float = 1.0, dtype=DTYPE) -> Tensor:
+def random_uniform(shape: tuple, low: float = -1.0, high: float = 1.0, dtype=None) -> Tensor:
     """
     Draw independent samples from the uniform distribution on [low, high).
 
@@ -276,7 +363,7 @@ def random_uniform(shape: tuple, low: float = -1.0, high: float = 1.0, dtype=DTY
         shape (tuple): Output shape. Use () to draw a scalar.
         low (float, optional): Lower bound. Defaults to -1.0.
         high (float, optional): Upper bound. Defaults to 1.0.
-        dtype (dtype, optional): Output dtype. Defaults to DTYPE.
+        dtype (dtype, optional): Output dtype. Defaults to the backend dtype.
 
     Returns:
         Tensor: Samples with the requested shape and dtype.
@@ -314,7 +401,7 @@ def _unary_op(a, op, grad_fn, name, *, promote_integral=False, preserve_dtype=Tr
     if promote_integral and dtype.kind in "biu":
         dtype = backend.DTYPE
     data = op(a.data.astype(dtype))
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=dtype if preserve_dtype else data.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=dtype if preserve_dtype else data.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = name
 
@@ -333,6 +420,7 @@ def _unary_op(a, op, grad_fn, name, *, promote_integral=False, preserve_dtype=Tr
     return _apply_activation_hooks(out, a)
 
 def _exp_impl(a: Tensor) -> Tensor:
+    xp = _array_module(a)
     return _unary_op(
         a,
         op=xp.exp,
@@ -354,6 +442,7 @@ def exp(a: Tensor) -> Tensor:
     return dispatch_amp("exp", _exp_impl, a)
 
 def _log_impl(a: Tensor) -> Tensor:
+    xp = _array_module(a)
     return _unary_op(
         a,
         op=xp.log,
@@ -375,6 +464,7 @@ def log(a: Tensor) -> Tensor:
     return dispatch_amp("log", _log_impl, a)
 
 def _sqrt_impl(a: Tensor) -> Tensor:
+    xp = _array_module(a)
     return _unary_op(
         a,
         op=xp.sqrt,
@@ -396,6 +486,7 @@ def sqrt(a: Tensor) -> Tensor:
     return dispatch_amp("sqrt", _sqrt_impl, a)
 
 def _abs_impl(a: Tensor) -> Tensor:
+    xp = _array_module(a)
     return _unary_op(
         a,
         op=xp.abs,
@@ -438,6 +529,7 @@ def neg(a: Tensor) -> Tensor:
 
 def _vector_norm(magnitude, order, axis, eps=0):
     """Reduce element magnitudes over the selected axes, retaining dimensions."""
+    xp = np if isinstance(magnitude, np.generic) else backend.get_array_module(magnitude)
     if order == 2:
         return xp.sqrt(xp.sum(magnitude ** 2, axis=axis, keepdims=True) + eps)
     if order == 0:
@@ -454,6 +546,7 @@ def _vector_norm(magnitude, order, axis, eps=0):
 
 def _vector_norm_grad(values, magnitude, norm_value, order, axis):
     """Compute the norm derivative with a zero subgradient at zero entries."""
+    xp = backend.get_array_module(values)
     if order == 0:
         return xp.zeros_like(values)
     if order == 2:
@@ -472,12 +565,13 @@ def _vector_norm_grad(values, magnitude, norm_value, order, axis):
 
 def _norm_impl(a: Tensor, ord=2, axis=None, keepdims=False, eps=1e-8) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     axis = _reduction_axis(a, axis)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     magnitude = xp.abs(values)
     norm_value = _vector_norm(magnitude, ord, axis, eps)
     data = norm_value if keepdims else xp.squeeze(norm_value, axis=axis)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=data.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=data.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "norm"
 
@@ -527,6 +621,11 @@ def l2_normalize(a: Tensor, axis: int = -1, eps: float = 1e-8) -> Tensor:
 
 def _clip_impl(a: Tensor, a_min, a_max) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
+    if isinstance(a_min, np.ndarray):
+        a_min = xp.asarray(a_min)
+    if isinstance(a_max, np.ndarray):
+        a_max = xp.asarray(a_max)
     # The bounds never change a floating dtype, like Python scalars in PyTorch. NumPy
     # would promote float32 to float64 for a np.float64 or array bound. Integer and
     # boolean inputs move to the default float when a bound has a fractional dtype.
@@ -537,7 +636,7 @@ def _clip_impl(a: Tensor, a_min, a_max) -> Tensor:
         dtype = backend.DTYPE
     values = a.data.astype(dtype, copy=False)
     data = xp.clip(values, a_min, a_max).astype(dtype, copy=False)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "clip"
 
@@ -577,6 +676,7 @@ def clip(a: Tensor, a_min, a_max) -> Tensor:
 
 def _error_function(data, scalar_op):
     """Evaluate the error function directly on the input's device."""
+    xp = backend.get_array_module(data)
     if xp.__name__ == "cupy":
         from cupyx.scipy import special
 
@@ -587,6 +687,7 @@ def _error_function(data, scalar_op):
 
 def _erf_grad(grad_out, data):
     """Apply the derivative of erf, 2/sqrt(pi) * exp(-x^2)."""
+    xp = backend.get_array_module(data)
     return grad_out * (2.0 / math.sqrt(math.pi)) * xp.exp(-(data ** 2))
 
 def _erf_impl(a: Tensor) -> Tensor:
@@ -656,10 +757,11 @@ def elementwise_op(a: Tensor, b: Tensor, op, grad_fn, name):
     """
     a = ensure_tensor(a, like=b)
     b = ensure_tensor(b, like=a)
+    _array_module(a, b)
     dtype = promote_dtype(a.dtype, b.dtype)
 
     data = op(a.data.astype(dtype), b.data.astype(dtype))
-    out = Tensor(data, requires_grad=a.requires_grad or b.requires_grad, dtype=dtype)
+    out = Tensor(data, requires_grad=a.requires_grad or b.requires_grad, dtype=dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = name
 
@@ -683,6 +785,7 @@ def elementwise_op(a: Tensor, b: Tensor, op, grad_fn, name):
     return _apply_activation_hooks(out, a, b)
 
 def _add_impl(a: Tensor, b: Tensor) -> Tensor:
+    xp = _array_module(a, b)
     return elementwise_op(
         a, b,
         op=xp.add,
@@ -705,6 +808,7 @@ def add(a: Tensor, b: Tensor) -> Tensor:
     return dispatch_amp("add", _add_impl, a, b)
 
 def _subtract_impl(a: Tensor, b: Tensor) -> Tensor:
+    xp = _array_module(a, b)
     return elementwise_op(
         a, b,
         op=xp.subtract,
@@ -727,6 +831,7 @@ def subtract(a: Tensor, b: Tensor) -> Tensor:
     return dispatch_amp("subtract", _subtract_impl, a, b)
 
 def _multiply_impl(a: Tensor, b: Tensor) -> Tensor:
+    xp = _array_module(a, b)
     return elementwise_op(
         a, b,
         op=xp.multiply,
@@ -751,6 +856,7 @@ def multiply(a: Tensor, b: Tensor) -> Tensor:
 def _divide_impl(a: Tensor, b: Tensor) -> Tensor:
     a = ensure_tensor(a, like=b)
     b = ensure_tensor(b, like=a)
+    xp = _array_module(a, b)
     if a.dtype.kind not in "fc" and b.dtype.kind not in "fc":
         # The quotient of integers is not always an integer, e.g. 1 / 2 = 0.5
         a = a.astype(backend.DTYPE)
@@ -777,6 +883,7 @@ def divide(a: Tensor, b: Tensor) -> Tensor:
 
 def _power_grads(grad_out, a_data, b_data):
     """Gradients of a ** b w.r.t. a and b, with PyTorch's values where a or b is zero."""
+    xp = backend.get_array_module(a_data)
     # d(a^b)/da = b * a^(b-1). For b = 0 the power is the constant 1, so the gradient
     # is 0, also at a = 0, where the formula gives 0 * 0^(-1) = nan.
     grad_a = xp.where(b_data == 0, 0, grad_out * b_data * a_data ** (b_data - 1))
@@ -788,6 +895,7 @@ def _power_grads(grad_out, a_data, b_data):
     return grad_a, grad_b
 
 def _power_impl(a: Tensor, b: Tensor) -> Tensor:
+    xp = _array_module(a, b)
     return elementwise_op(
         a, b,
         op=xp.power,
@@ -818,10 +926,12 @@ def _extremum_grads(grad_out, tie, a_loses, b_loses):
     The operand that was not selected gets zero. At a tie the function is not
     differentiable, and like PyTorch each operand gets half of the gradient.
     """
+    xp = np if isinstance(grad_out, np.generic) else backend.get_array_module(grad_out)
     shared = xp.where(tie, grad_out / 2, grad_out)
     return xp.where(a_loses, 0, shared), xp.where(b_loses, 0, shared)
 
 def _maximum_impl(a: Tensor, b: Tensor) -> Tensor:
+    xp = _array_module(a, b)
     return elementwise_op(
         a, b,
         op=xp.maximum,
@@ -849,6 +959,7 @@ def maximum(a: Tensor, b: Tensor) -> Tensor:
     return dispatch_amp("maximum", _maximum_impl, a, b)
 
 def _minimum_impl(a: Tensor, b: Tensor) -> Tensor:
+    xp = _array_module(a, b)
     return elementwise_op(
         a, b,
         op=xp.minimum,
@@ -876,12 +987,15 @@ def minimum(a: Tensor, b: Tensor) -> Tensor:
     return dispatch_amp("minimum", _minimum_impl, a, b)
 
 def _where_impl(condition: Tensor, a: Tensor, b: Tensor) -> Tensor:
-    mask = ensure_tensor(condition).data.astype(bool)
-    a = ensure_tensor(a, like=b)
+    device = _operand_device(condition, a, b)
+    a = ensure_tensor(a, like=b, device=device)
     b = ensure_tensor(b, like=a)
+    xp = _array_module(a, b, condition)
+    mask = condition.data if isinstance(condition, (Tensor, Parameter)) else condition
+    mask = xp.asarray(mask, dtype=bool)
     dtype = promote_dtype(a.dtype, b.dtype)
     data = xp.where(mask, a.data.astype(dtype), b.data.astype(dtype))
-    out = Tensor(data, requires_grad=a.requires_grad or b.requires_grad, dtype=dtype)
+    out = Tensor(data, requires_grad=a.requires_grad or b.requires_grad, dtype=dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "where"
 
@@ -928,7 +1042,8 @@ def where(condition: Tensor, a: Tensor, b: Tensor) -> Tensor:
 def _eq_impl(a: Tensor, b: Tensor) -> Tensor:
     a = ensure_tensor(a, like=b)
     b = ensure_tensor(b, like=a)
-    return Tensor(a.data == b.data, requires_grad=False, dtype=bool)
+    _array_module(a, b)
+    return Tensor(a.data == b.data, requires_grad=False, dtype=bool, device=a.device)
 
 def eq(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -946,7 +1061,8 @@ def eq(a: Tensor, b: Tensor) -> Tensor:
 def _ne_impl(a: Tensor, b: Tensor) -> Tensor:
     a = ensure_tensor(a, like=b)
     b = ensure_tensor(b, like=a)
-    return Tensor(a.data != b.data, requires_grad=False, dtype=bool)
+    _array_module(a, b)
+    return Tensor(a.data != b.data, requires_grad=False, dtype=bool, device=a.device)
 
 def ne(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -964,7 +1080,8 @@ def ne(a: Tensor, b: Tensor) -> Tensor:
 def _lt_impl(a: Tensor, b: Tensor) -> Tensor:
     a = ensure_tensor(a, like=b)
     b = ensure_tensor(b, like=a)
-    return Tensor(a.data < b.data, requires_grad=False, dtype=bool)
+    _array_module(a, b)
+    return Tensor(a.data < b.data, requires_grad=False, dtype=bool, device=a.device)
 
 def lt(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -982,7 +1099,8 @@ def lt(a: Tensor, b: Tensor) -> Tensor:
 def _le_impl(a: Tensor, b: Tensor) -> Tensor:
     a = ensure_tensor(a, like=b)
     b = ensure_tensor(b, like=a)
-    return Tensor(a.data <= b.data, requires_grad=False, dtype=bool)
+    _array_module(a, b)
+    return Tensor(a.data <= b.data, requires_grad=False, dtype=bool, device=a.device)
 
 def le(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -1000,7 +1118,8 @@ def le(a: Tensor, b: Tensor) -> Tensor:
 def _gt_impl(a: Tensor, b: Tensor) -> Tensor:
     a = ensure_tensor(a, like=b)
     b = ensure_tensor(b, like=a)
-    return Tensor(a.data > b.data, requires_grad=False, dtype=bool)
+    _array_module(a, b)
+    return Tensor(a.data > b.data, requires_grad=False, dtype=bool, device=a.device)
 
 def gt(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -1018,7 +1137,8 @@ def gt(a: Tensor, b: Tensor) -> Tensor:
 def _ge_impl(a: Tensor, b: Tensor) -> Tensor:
     a = ensure_tensor(a, like=b)
     b = ensure_tensor(b, like=a)
-    return Tensor(a.data >= b.data, requires_grad=False, dtype=bool)
+    _array_module(a, b)
+    return Tensor(a.data >= b.data, requires_grad=False, dtype=bool, device=a.device)
 
 def ge(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -1040,7 +1160,8 @@ def ge(a: Tensor, b: Tensor) -> Tensor:
 def _logical_and_impl(a: Tensor, b: Tensor) -> Tensor:
     a = ensure_tensor(a, like=b)
     b = ensure_tensor(b, like=a)
-    return Tensor(xp.logical_and(a.data, b.data), requires_grad=False, dtype=bool)
+    xp = _array_module(a, b)
+    return Tensor(xp.logical_and(a.data, b.data), requires_grad=False, dtype=bool, device=a.device)
 
 def logical_and(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -1061,7 +1182,8 @@ def logical_and(a: Tensor, b: Tensor) -> Tensor:
 def _logical_or_impl(a: Tensor, b: Tensor) -> Tensor:
     a = ensure_tensor(a, like=b)
     b = ensure_tensor(b, like=a)
-    return Tensor(xp.logical_or(a.data, b.data), requires_grad=False, dtype=bool)
+    xp = _array_module(a, b)
+    return Tensor(xp.logical_or(a.data, b.data), requires_grad=False, dtype=bool, device=a.device)
 
 def logical_or(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -1082,7 +1204,8 @@ def logical_or(a: Tensor, b: Tensor) -> Tensor:
 def _logical_xor_impl(a: Tensor, b: Tensor) -> Tensor:
     a = ensure_tensor(a, like=b)
     b = ensure_tensor(b, like=a)
-    return Tensor(xp.logical_xor(a.data, b.data), requires_grad=False, dtype=bool)
+    xp = _array_module(a, b)
+    return Tensor(xp.logical_xor(a.data, b.data), requires_grad=False, dtype=bool, device=a.device)
 
 def logical_xor(a: Tensor, b: Tensor) -> Tensor:
     """
@@ -1102,7 +1225,8 @@ def logical_xor(a: Tensor, b: Tensor) -> Tensor:
 
 def _logical_not_impl(a: Tensor) -> Tensor:
     a = ensure_tensor(a)
-    return Tensor(xp.logical_not(a.data), requires_grad=False, dtype=bool)
+    xp = _array_module(a)
+    return Tensor(xp.logical_not(a.data), requires_grad=False, dtype=bool, device=a.device)
 
 def logical_not(a: Tensor) -> Tensor:
     """
@@ -1133,17 +1257,19 @@ def _reduction_axis(a, axis):
 
 def _restore_reduced_axes(data, axis, keepdims):
     """Reinsert explicit reduction axes so a result broadcasts to its input."""
+    xp = np if isinstance(data, np.generic) else backend.get_array_module(data)
     if axis is not None and not keepdims:
         return xp.expand_dims(data, axis=axis)
     return data
 
 def _sum_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     axis = _reduction_axis(a, axis)
     # The sum of a mask is its number of True values, so it needs an integer dtype
     dtype = a.dtype if a.dtype.kind in "fc" else xp.int64
     data = xp.sum(a.data, axis=axis, dtype=dtype, keepdims=keepdims)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "sum"
 
@@ -1172,12 +1298,13 @@ def sum(a: Tensor, axis=None, keepdims=False) -> Tensor:
 
 def _cumsum_impl(a: Tensor, axis: int = -1) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     dtype = xp.int64 if a.dtype.kind in "biu" else a.dtype
     data = xp.cumsum(a.data, axis=_reduction_axis(a, axis), dtype=dtype)
     if axis is not None:
         # The backend returns a one-element vector for a scalar.
         data = data.reshape(a.shape)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "cumsum"
 
@@ -1209,11 +1336,12 @@ def cumsum(a: Tensor, axis: int = -1) -> Tensor:
 
 def _mean_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     axis = _reduction_axis(a, axis)
     # The mean of a mask is the fraction of True values, so it needs a float dtype
     dtype = a.dtype if a.dtype.kind in "fc" else backend.DTYPE
     data = xp.mean(a.data, axis=axis, keepdims=keepdims)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "mean"
 
@@ -1247,9 +1375,10 @@ def mean(a: Tensor, axis=None, keepdims=False) -> Tensor:
 
 def _extreme_reduction(a, axis, keepdims, reduce, name):
     a = ensure_tensor(a)
+    xp = _array_module(a)
     axis = _reduction_axis(a, axis)
     data = reduce(a.data, axis=axis, keepdims=keepdims)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = name
 
@@ -1267,6 +1396,7 @@ def _extreme_reduction(a, axis, keepdims, reduce, name):
     return _apply_activation_hooks(out, a)
 
 def _max_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
+    xp = _array_module(a)
     return _extreme_reduction(a, axis, keepdims, xp.max, "max")
 
 def max(a: Tensor, axis=None, keepdims=False):
@@ -1284,6 +1414,7 @@ def max(a: Tensor, axis=None, keepdims=False):
     return dispatch_amp("max", _max_impl, a, axis=axis, keepdims=keepdims)
 
 def _min_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
+    xp = _array_module(a)
     return _extreme_reduction(a, axis, keepdims, xp.min, "min")
 
 def min(a: Tensor, axis=None, keepdims=False):
@@ -1302,9 +1433,10 @@ def min(a: Tensor, axis=None, keepdims=False):
 
 def _argmax_impl(a: Tensor, axis=None) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     axis = _reduction_axis(a, axis)
     data = xp.argmax(a.data, axis=axis)
-    out = Tensor(data, requires_grad=False, dtype=xp.int64)
+    out = Tensor(data, requires_grad=False, dtype=xp.int64, device=a.device)
     out.is_leaf = False
     out.grad_fn = "argmax"
 
@@ -1330,9 +1462,10 @@ def argmax(a: Tensor, axis=None) -> Tensor:
 
 def _argmin_impl(a: Tensor, axis=None) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     axis = _reduction_axis(a, axis)
     data = xp.argmin(a.data, axis=axis)
-    out = Tensor(data, requires_grad=False, dtype=xp.int64)
+    out = Tensor(data, requires_grad=False, dtype=xp.int64, device=a.device)
     out.is_leaf = False
     out.grad_fn = "argmin"
 
@@ -1404,16 +1537,17 @@ def std(a: Tensor, axis=None, keepdims=False, eps=1e-8) -> Tensor:
 
 def _logsumexp_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     axis = _reduction_axis(a, axis)
     with _suppress_activation_hooks():
         if a.size:
             max_a = max(a, axis=axis, keepdims=True)
             # A zero shift avoids inf - inf and still lets exp and log propagate NaN.
-            finite = Tensor(xp.isfinite(max_a.data), dtype=bool)
+            finite = Tensor(xp.isfinite(max_a.data), dtype=bool, device=a.device)
             shift = where(finite, max_a, zeros_like(max_a, dtype=a.dtype))
         else:
             # The empty sum gives the required zero shift in the reduced shape.
-            shift = Tensor(xp.sum(a.data, axis=axis, keepdims=True, dtype=a.dtype), dtype=a.dtype)
+            shift = Tensor(xp.sum(a.data, axis=axis, keepdims=True, dtype=a.dtype), dtype=a.dtype, device=a.device)
 
         sum_exp = sum(exp(a - shift), axis=axis, keepdims=True)
         # A zero sum is valid for an empty slice or a slice containing only -inf.
@@ -1448,11 +1582,12 @@ def logsumexp(a: Tensor, axis=None, keepdims=False) -> Tensor:
 # ============================================================
 
 def _matmul_impl(a: Tensor, b: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    b = ensure_tensor(b)
+    a = ensure_tensor(a, device=_operand_device(a, b))
+    b = ensure_tensor(b, device=a.device)
+    xp = _array_module(a, b)
     dtype = promote_dtype(a.dtype, b.dtype)
     data = xp.matmul(a.data.astype(dtype), b.data.astype(dtype))
-    out = Tensor(data, requires_grad=a.requires_grad or b.requires_grad, dtype=dtype)
+    out = Tensor(data, requires_grad=a.requires_grad or b.requires_grad, dtype=dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "matmul"
 
@@ -1504,11 +1639,12 @@ def matmul(a: Tensor, b: Tensor) -> Tensor:
     return dispatch_amp("matmul", _matmul_impl, a, b)
 
 def _dot_impl(a: Tensor, b: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    b = ensure_tensor(b)
+    a = ensure_tensor(a, device=_operand_device(a, b))
+    b = ensure_tensor(b, device=a.device)
+    xp = _array_module(a, b)
     dtype = promote_dtype(a.dtype, b.dtype)
     data = xp.dot(a.data.astype(dtype), b.data.astype(dtype))
-    out = Tensor(data, requires_grad=a.requires_grad or b.requires_grad, dtype=dtype)
+    out = Tensor(data, requires_grad=a.requires_grad or b.requires_grad, dtype=dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "dot"
 
@@ -1586,7 +1722,7 @@ def _flatten_impl(a: Tensor, start_dim: int = 0, end_dim: int = -1) -> Tensor:
     # Reshape data
     data = a.data.reshape(new_shape)
     
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "flatten"
 
@@ -1611,15 +1747,16 @@ def flatten(a: Tensor, start_dim: int = 0, end_dim: int = -1) -> Tensor:
         Tensor: Flattened tensor. A scalar becomes a tensor of shape (1,).
     
     Example:
-        x = Tensor(xp.arange(24).reshape(2, 3, 4))  # (2,3,4)
+        x = arange(24).reshape(2, 3, 4)  # (2,3,4)
         y = flatten(x, start_dim=1)  # (2, 12)
     """
     return dispatch_amp("flatten", _flatten_impl, a, start_dim=start_dim, end_dim=end_dim)
 
 def _transpose_impl(a: Tensor, axes=None) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     data = xp.transpose(a.data, axes=axes)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "transpose"
 
@@ -1654,7 +1791,7 @@ def transpose(a: Tensor, axes=None) -> Tensor:
 def _reshape_impl(a: Tensor, new_shape) -> Tensor:
     a = ensure_tensor(a)
     data = a.data.reshape(new_shape)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "reshape"
 
@@ -1685,9 +1822,10 @@ def reshape(a: Tensor, new_shape) -> Tensor:
 
 def _pad_impl(a: Tensor, pad_width, mode='constant', constant_values=0) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     kwargs = {"constant_values": constant_values} if mode == "constant" else {}
     data = xp.pad(a.data, pad_width, mode=mode, **kwargs)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "pad"
 
@@ -1746,11 +1884,12 @@ def pad(a: Tensor, pad_width, mode="constant", constant_values=0) -> Tensor:
     return dispatch_amp("pad", _pad_impl, a, pad_width, mode=mode, constant_values=constant_values)
 
 def _concatenate_impl(tensors: list[Tensor], axis=0) -> Tensor:
-    tensors = [ensure_tensor(t) for t in tensors]
+    tensors = _tensor_sequence(tensors)
+    xp = _array_module(*tensors)
     dtype = promote_dtype(*tensors)
     datas = [t.data.astype(dtype, copy=False) for t in tensors]
     data = xp.concatenate(datas, axis=axis)
-    out = Tensor(data, requires_grad=any(t.requires_grad for t in tensors), dtype=dtype)
+    out = Tensor(data, requires_grad=any(t.requires_grad for t in tensors), dtype=dtype, device=tensors[0].device)
     out.is_leaf = False
     out.grad_fn = "concatenate"
 
@@ -1796,11 +1935,12 @@ def _stack_impl(tensors: list[Tensor], axis=0) -> Tensor:
         raise ValueError("ops.stack() requires a non-empty list of tensors.")
 
     # Ensure all are Tensor
-    tensors = [ensure_tensor(t) for t in tensors]
+    tensors = _tensor_sequence(tensors)
+    xp = _array_module(*tensors)
 
     dtype = promote_dtype(*tensors)
     data = xp.stack([t.data for t in tensors], axis=axis)
-    out = Tensor(data, requires_grad=any(t.requires_grad for t in tensors), dtype=dtype)
+    out = Tensor(data, requires_grad=any(t.requires_grad for t in tensors), dtype=dtype, device=tensors[0].device)
     out.is_leaf = False
     out.grad_fn = "stack"
 
@@ -1836,6 +1976,7 @@ def stack(tensors: list[Tensor], axis=0) -> Tensor:
 
 def _split_impl(a: Tensor, sections, axis=0):
     a = ensure_tensor(a)
+    xp = _array_module(a)
     data_splits = xp.array_split(a.data, sections, axis=axis)
     axis %= a.ndim
     if np.ndim(sections) == 0:
@@ -1845,7 +1986,7 @@ def _split_impl(a: Tensor, sections, axis=0):
         starts = (0, *(_index_slice(i, None).indices(a.shape[axis])[0] for i in sections))
 
     def make_output(part, start):
-        out = Tensor(part, requires_grad=a.requires_grad, dtype=a.dtype)
+        out = Tensor(part, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
         out.is_leaf = False
         out.grad_fn = "split"
         region = (_index_slice(None),) * axis + (_index_slice(start, start + part.shape[axis]),)
@@ -1880,8 +2021,9 @@ def split(a: Tensor, sections, axis=0):
 
 def _squeeze_impl(a: Tensor, axis=None) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     data = xp.squeeze(a.data, axis=axis)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "squeeze"
 
@@ -1910,10 +2052,11 @@ def squeeze(a: Tensor, axis=None) -> Tensor:
 
 def _expand_dims_impl(a: Tensor, axis, *, name="expand_dims") -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     if isinstance(axis, list):
         axis = tuple(axis)
     data = xp.expand_dims(a.data, axis=axis)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = name
 
@@ -1959,9 +2102,10 @@ def expand_dims(a: Tensor, axis) -> Tensor:
 
 def _slice_impl(a: Tensor, slices) -> Tensor:
     a = ensure_tensor(a)
-    slices = normalize_index(slices)
+    xp = _array_module(a)
+    slices = _slice_index(slices, a)
     data = a.data[slices]  # forward
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "slice"
 
@@ -1997,8 +2141,9 @@ def slice(a: Tensor, slices) -> Tensor:
 
 def _flip_impl(a: Tensor, axis=None) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     data = xp.flip(a.data, axis=axis)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "flip"
 
@@ -2029,8 +2174,9 @@ def flip(a: Tensor, axis=None) -> Tensor:
 
 def _roll_impl(a: Tensor, shift, axis=None) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     data = xp.roll(a.data, shift, axis=axis)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "roll"
 
@@ -2059,8 +2205,9 @@ def roll(a: Tensor, shift, axis=None) -> Tensor:
 
 def _inv_impl(a: Tensor) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     data = xp.linalg.inv(a.data)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "inv"
 
@@ -2094,6 +2241,7 @@ def inv(a: Tensor) -> Tensor:
 
 def _cofactors(matrix, determinant):
     """Return all partial derivatives of det, including at singular matrices."""
+    xp = backend.get_array_module(matrix)
     if xp.all(determinant != 0):
         return determinant[..., None, None] * xp.linalg.inv(matrix).swapaxes(-1, -2)
 
@@ -2111,8 +2259,9 @@ def _cofactors(matrix, determinant):
 
 def _det_impl(a: Tensor) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     data = xp.linalg.det(a.data)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "det"
 
@@ -2145,11 +2294,12 @@ def det(a: Tensor) -> Tensor:
 
 def _trace_impl(a: Tensor) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     if a.ndim != 2:
         raise ValueError(f"trace expects a matrix of shape (m, n), got {a.shape}")
     dtype = a.dtype if a.dtype.kind in "fc" else xp.int64
     data = xp.trace(a.data, dtype=dtype)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "trace"
 
@@ -2204,6 +2354,7 @@ def _einsum_labels(subscripts, operands):
 
 def _einsum_grad(terms, output, datas, grad, i):
     """Contract the upstream gradient with every operand except operand i."""
+    xp = backend.get_array_module(datas[i])
     target = terms[i]
     unique = "".join(dict.fromkeys(target))
     shape = tuple(datas[i].shape[target.index(c)] for c in unique)
@@ -2228,11 +2379,12 @@ def _einsum_grad(terms, output, datas, grad, i):
     return full
 
 def _einsum_impl(subscripts: str, *operands: Tensor) -> Tensor:
-    operands = [ensure_tensor(t) for t in operands]
+    operands = _tensor_sequence(operands)
+    xp = _array_module(*operands)
     dtype = promote_dtype(*operands)
     datas = [t.data.astype(dtype, copy=False) for t in operands]
     data = xp.einsum(subscripts, *datas)
-    out = Tensor(data, requires_grad=any(t.requires_grad for t in operands), dtype=dtype)
+    out = Tensor(data, requires_grad=any(t.requires_grad for t in operands), dtype=dtype, device=operands[0].device)
     out.is_leaf = False
     out.grad_fn = "einsum"
 
@@ -2267,6 +2419,7 @@ def einsum(subscripts: str, *operands: Tensor) -> Tensor:
 
 def _svd_left_grad(u, s, vh, grad_u):
     """Differentiate the reduced left singular vectors of a real matrix."""
+    xp = backend.get_array_module(u)
     # U.T @ dU is skew-symmetric. Differentiating A @ A.T gives the
     # rotation between columns i and j divided by s_j**2 - s_i**2.
     projection = u.swapaxes(-1, -2) @ grad_u
@@ -2284,12 +2437,13 @@ def _svd_left_grad(u, s, vh, grad_u):
 
 def _svd_impl(a: Tensor, full_matrices=False) -> tuple[Tensor, Tensor, Tensor]:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     U, S, Vh = xp.linalg.svd(a.data, full_matrices=full_matrices)
     k = S.shape[-1]
     u, vh = U[..., :, :k], Vh[..., :k, :]
 
     def make_output(data, derivative):
-        out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+        out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
         out.is_leaf = False
         out.grad_fn = "svd"
 
@@ -2344,8 +2498,9 @@ def svd(a: Tensor, full_matrices=False) -> tuple[Tensor, Tensor, Tensor]:
 
 def _repeat_impl(a: Tensor, repeats, axis=None) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     data = xp.repeat(a.data, repeats, axis=axis)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "repeat"
 
@@ -2384,8 +2539,9 @@ def repeat(a: Tensor, repeats, axis=None) -> Tensor:
 
 def _tile_impl(a: Tensor, reps: tuple) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     data = xp.tile(a.data, reps)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "tile"
 
@@ -2430,8 +2586,9 @@ def _tril_impl(a: Tensor, k: int = 0) -> Tensor:
                  k < 0 keeps k-th lower diagonals.
     """
     a = ensure_tensor(a)
+    xp = _array_module(a)
     data = xp.tril(a.data, k=k)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "tril"
 
@@ -2463,8 +2620,9 @@ def tril(a: Tensor, k: int = 0) -> Tensor:
 
 def _expand_impl(a: Tensor, shape: tuple) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     data = xp.broadcast_to(a.data, shape)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "expand"
 
@@ -2496,12 +2654,13 @@ def expand(a: Tensor, shape: tuple) -> Tensor:
 
 def _normalize_impl(a: Tensor, axis=None, epsilon=1e-8, *, name="normalize") -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     axis = _reduction_axis(a, axis)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     norm_value = _vector_norm(xp.abs(values), 2, axis)
     divisor = norm_value + epsilon
     data = values / divisor
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=data.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=data.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = name
 
@@ -2538,7 +2697,7 @@ def _normalize_absmax_impl(a: Tensor) -> Tensor:
     with _suppress_activation_hooks():
         abs_block = abs(a)
         scale = max(abs_block)
-        scale = where(scale == 0, Tensor(1, dtype=scale.dtype), scale)
+        scale = where(scale == 0, Tensor(1, dtype=scale.dtype, device=a.device), scale)
         out = divide(a, scale)
     return _apply_activation_hooks(out, a)
 
@@ -2556,6 +2715,7 @@ def normalize_absmax(a: Tensor) -> Tensor:
 
 def _renorm_impl(a: Tensor, p=2.0, dim=0, maxnorm=1.0) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     magnitude = xp.abs(values)
     # Keep the clipping decision precise when the norm rounds to maxnorm in float32.
@@ -2565,7 +2725,7 @@ def _renorm_impl(a: Tensor, p=2.0, dim=0, maxnorm=1.0) -> Tensor:
     divisor = xp.where(clipped & (norms != 0), norms, 1)
     scale = xp.where(clipped, xp.maximum(maxnorm, 0) / divisor, 1).astype(magnitude.dtype)
     scaled = values * scale
-    out = Tensor(scaled, requires_grad=a.requires_grad, dtype=scaled.dtype)
+    out = Tensor(scaled, requires_grad=a.requires_grad, dtype=scaled.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "renorm"
 
@@ -2599,14 +2759,15 @@ def renorm(a: Tensor, p=2.0, dim=0, maxnorm=1.0) -> Tensor:
 
 def _sort_impl(a: Tensor, dim: int = -1, descending: bool = False) -> tuple[Tensor, Tensor]:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     data = a.data
     idx = xp.argsort(data, axis=dim)
     if descending:
         idx = xp.flip(idx, axis=dim)
     values = xp.take_along_axis(data, idx, axis=dim)
 
-    values_tensor = Tensor(values, requires_grad=a.requires_grad, dtype=a.dtype)
-    indices_tensor = Tensor(idx.astype(xp.int64), requires_grad=False, dtype=xp.int64)
+    values_tensor = Tensor(values, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
+    indices_tensor = Tensor(idx.astype(xp.int64), requires_grad=False, dtype=xp.int64, device=a.device)
 
     values_tensor.is_leaf = False
     indices_tensor.is_leaf = False
@@ -2641,12 +2802,13 @@ def sort(a: Tensor, dim: int = -1, descending: bool = False) -> tuple[Tensor, Te
     return dispatch_amp("sort", _sort_impl, a, dim=dim, descending=descending)
 
 def _searchsorted_impl(sorted_sequence: Tensor, values: Tensor, side: str = 'left') -> Tensor:
-    sorted_sequence = ensure_tensor(sorted_sequence)
-    values = ensure_tensor(values)
+    sorted_sequence = ensure_tensor(sorted_sequence, device=_operand_device(sorted_sequence, values))
+    values = ensure_tensor(values, device=sorted_sequence.device)
+    xp = _array_module(sorted_sequence, values)
     data_seq = sorted_sequence.data.ravel()
     data_val = values.data
     idx = xp.searchsorted(data_seq, data_val, side=side)
-    indices_tensor = Tensor(idx.astype(xp.int64), requires_grad=False, dtype=xp.int64)
+    indices_tensor = Tensor(idx.astype(xp.int64), requires_grad=False, dtype=xp.int64, device=sorted_sequence.device)
 
     indices_tensor.is_leaf = False
     indices_tensor.grad_fn = "searchsorted"
@@ -2673,7 +2835,7 @@ def _im2col_impl(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, group
     from lunarlearn.core.tensor.utils import im2col, col2im
     X = ensure_tensor(X)
     data = im2col(X.data, kernel_size, s, dilation, groups)
-    out = Tensor(data, requires_grad=X.requires_grad, dtype=X.dtype)
+    out = Tensor(data, requires_grad=X.requires_grad, dtype=X.dtype, device=X.device)
     out.is_leaf = False
     out.grad_fn = "im2col"
 
@@ -2715,7 +2877,7 @@ def _col2im_impl(cols: Tensor, X_shape, kernel_size: tuple, s: int, dilation: in
     from lunarlearn.core.tensor.utils import im2col, col2im
     cols = ensure_tensor(cols)
     data = col2im(cols.data, X_shape, kernel_size, s, dilation, groups)
-    out = Tensor(data, requires_grad=cols.requires_grad, dtype=cols.dtype)
+    out = Tensor(data, requires_grad=cols.requires_grad, dtype=cols.dtype, device=cols.device)
     out.is_leaf = False
     out.grad_fn = "col2im"
 
@@ -2757,7 +2919,7 @@ def _im2col_transpose_flat_impl(X: Tensor, kernel_size: tuple, s: int, output_sh
     from lunarlearn.core.tensor.utils import im2col_transpose
     X = ensure_tensor(X)
     data = im2col_transpose(X.data, kernel_size, s, output_shape, padding, dilation, groups)
-    out = Tensor(data, requires_grad=X.requires_grad, dtype=X.dtype)
+    out = Tensor(data, requires_grad=X.requires_grad, dtype=X.dtype, device=X.device)
     out.is_leaf = False
     out.grad_fn = "im2col_transpose"
 
@@ -2811,7 +2973,7 @@ def _col2im_transpose_gather_impl(cols: Tensor, X_shape: tuple, kernel_size: tup
     from lunarlearn.core.tensor.utils import col2im_transpose, _im2col_transpose_grad
     cols = ensure_tensor(cols)
     data = col2im_transpose(cols.data, X_shape, kernel_size, s, output_shape, padding, dilation, groups)
-    out = Tensor(data, requires_grad=cols.requires_grad, dtype=cols.dtype)
+    out = Tensor(data, requires_grad=cols.requires_grad, dtype=cols.dtype, device=cols.device)
     out.is_leaf = False
     out.grad_fn = "col2im_transpose"
 
@@ -2858,10 +3020,11 @@ def col2im_transpose_gather(cols: Tensor, X_shape: tuple, kernel_size: tuple, s:
 # ============================================================
 
 def _gather_impl(a: Tensor, dim: int, index: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    index = ensure_tensor(index)
+    a = ensure_tensor(a, device=_operand_device(a, index))
+    index = _index_tensor(index, a)
+    xp = _array_module(a, index)
     data = xp.take_along_axis(a.data, index.data, axis=dim)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "gather"
 
@@ -2907,9 +3070,10 @@ def gather(a: Tensor, dim: int, index: Tensor) -> Tensor:
     return dispatch_amp("gather", _gather_impl, a, dim, index)
 
 def _scatter_impl(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    index = ensure_tensor(index)
-    src = ensure_tensor(src)
+    a = ensure_tensor(a, device=_operand_device(a, index, src))
+    index = _index_tensor(index, a)
+    src = ensure_tensor(src, device=a.device)
+    xp = _array_module(a, index, src)
 
     destination_shape = (a.size,) if dim is None else a.shape
     ndim = len(destination_shape)
@@ -2942,7 +3106,7 @@ def _scatter_impl(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
     values[...] = src.data
     data = a.data.copy()
     data.reshape(destination_shape)[written] = values.ravel()[winners[written]]
-    out = Tensor(data, requires_grad=a.requires_grad or src.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad or src.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "scatter"
 
@@ -2991,6 +3155,7 @@ def scatter(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
 # ============================================================================
 
 def _tanh_impl(a: Tensor) -> Tensor:
+    xp = _array_module(a)
     return _unary_op(
         a,
         op=xp.tanh,
@@ -3012,6 +3177,7 @@ def tanh(a: Tensor) -> Tensor:
     return dispatch_amp("tanh", _tanh_impl, a)
 
 def _relu_impl(a: Tensor) -> Tensor:
+    xp = _array_module(a)
     return _unary_op(
         a,
         op=lambda data: xp.maximum(data, 0),
@@ -3033,6 +3199,7 @@ def relu(a: Tensor) -> Tensor:
     return dispatch_amp("relu", _relu_impl, a)
 
 def _elu_impl(a: Tensor, alpha: float = 1.0) -> Tensor:
+    xp = _array_module(a)
     # Limit the exponential to the nonpositive branch even when where evaluates both.
     return _unary_op(
         a,
@@ -3073,6 +3240,7 @@ def stop_gradient(a: Tensor) -> Tensor:
 
 def _sigmoid_impl(a: Tensor) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     nonnegative = values.real >= 0
     if values.dtype.kind == "c":
@@ -3082,7 +3250,7 @@ def _sigmoid_impl(a: Tensor) -> Tensor:
         z = xp.exp(-xp.abs(values))
     denominator = 1 + z
     sig = xp.where(nonnegative, 1, z) / denominator
-    out = Tensor(sig, requires_grad=a.requires_grad, dtype=values.dtype)
+    out = Tensor(sig, requires_grad=a.requires_grad, dtype=values.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "sigmoid"
 
@@ -3116,11 +3284,12 @@ def sigmoid(a: Tensor) -> Tensor:
 
 def _softmax_impl(a: Tensor, axis=-1) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     shifted = values - xp.max(values, axis=axis, keepdims=True)
     exp_x = xp.exp(shifted)
     data = exp_x / xp.sum(exp_x, axis=axis, keepdims=True)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=values.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=values.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "softmax"
 
@@ -3156,12 +3325,13 @@ def softmax(a: Tensor, axis=-1) -> Tensor:
 
 def _log_softmax_impl(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     peak = xp.max(values, axis=axis, keepdims=True)
     shifted = values - peak
     log_sum_exp = xp.log(xp.sum(xp.exp(shifted) + epsilon, axis=axis, keepdims=True))
     data = shifted - log_sum_exp
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=values.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=values.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "log_softmax"
 
@@ -3203,9 +3373,10 @@ def log_softmax(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
 
 def _log_sigmoid_impl(a: Tensor) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     data = -xp.logaddexp(0, -values)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=values.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=values.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "log_sigmoid"
 
@@ -3236,8 +3407,9 @@ def log_sigmoid(a: Tensor) -> Tensor:
     return dispatch_amp("log_sigmoid", _log_sigmoid_impl, a)
 
 def _mean_absolute_error_impl(a: Tensor, target: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    target = ensure_tensor(target)
+    a = ensure_tensor(a, device=_operand_device(a, target))
+    target = ensure_tensor(target, device=a.device)
+    _array_module(a, target)
     with _suppress_activation_hooks():
         loss = abs(a - target)
         out = mean(loss)
@@ -3258,8 +3430,9 @@ def mean_absolute_error(a: Tensor, target: Tensor) -> Tensor:
     return dispatch_amp("mean_absolute_error", _mean_absolute_error_impl, a, target)
 
 def _mean_squared_error_impl(a: Tensor, target: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    target = ensure_tensor(target)
+    a = ensure_tensor(a, device=_operand_device(a, target))
+    target = ensure_tensor(target, device=a.device)
+    _array_module(a, target)
     with _suppress_activation_hooks():
         diff = a - target
         out = mean(diff * diff)
@@ -3280,8 +3453,9 @@ def mean_squared_error(a: Tensor, target: Tensor) -> Tensor:
     return dispatch_amp("mean_squared_error", _mean_squared_error_impl, a, target)
 
 def _nll_loss_impl(log_probs: Tensor, target: Tensor) -> Tensor:
-    log_probs = ensure_tensor(log_probs)
-    target = ensure_tensor(target)
+    log_probs = ensure_tensor(log_probs, device=_operand_device(log_probs, target))
+    target = _index_tensor(target, log_probs)
+    xp = _array_module(log_probs, target)
     if log_probs.ndim < 2:
         raise ValueError(
             f"log_probs must have shape (N, C, ...), got {log_probs.shape} "
@@ -3309,7 +3483,7 @@ def _nll_loss_impl(log_probs: Tensor, target: Tensor) -> Tensor:
     # (N, ...) -> (N, 1, ...) so each batch/spatial position selects one class.
     indices = xp.expand_dims(target.data, axis=1)
     data = -xp.take_along_axis(values, indices, axis=1)
-    out = Tensor(data.mean(), requires_grad=log_probs.requires_grad, dtype=values.dtype)
+    out = Tensor(data.mean(), requires_grad=log_probs.requires_grad, dtype=values.dtype, device=log_probs.device)
     out.is_leaf = False
     out.grad_fn = "nll_loss"
 
@@ -3348,8 +3522,9 @@ def nll_loss(log_probs: Tensor, target: Tensor) -> Tensor:
     return dispatch_amp("nll_loss", _nll_loss_impl, log_probs, target)
  
 def _cross_entropy_impl(a: Tensor, target: Tensor, axis: int = -1, epsilon: float = 1e-15) -> Tensor:
-    a = ensure_tensor(a)
-    target = ensure_tensor(target)
+    a = ensure_tensor(a, device=_operand_device(a, target))
+    target = _index_tensor(target, a)
+    _array_module(a, target)
     with _suppress_activation_hooks():
         log_probs = log_softmax(a, axis=axis, epsilon=epsilon)
         if log_probs.ndim > 1 and axis % log_probs.ndim != 1:
@@ -3385,8 +3560,9 @@ def cross_entropy(a: Tensor, target: Tensor, axis: int = -1, epsilon: float = 1e
     return dispatch_amp("cross_entropy", _cross_entropy_impl, a, target, axis=axis, epsilon=epsilon)
 
 def _binary_cross_entropy_impl(a: Tensor, target: Tensor, epsilon: float = 1e-15) -> Tensor:
-    a = ensure_tensor(a)
-    target = ensure_tensor(target)
+    a = ensure_tensor(a, device=_operand_device(a, target))
+    target = ensure_tensor(target, device=a.device)
+    _array_module(a, target)
     with _suppress_activation_hooks():
         labels = target.reshape(-1, 1) if target.ndim == 1 and a.ndim > 1 else target
 
@@ -3420,8 +3596,9 @@ def _binary_cross_entropy_logits_elements(a: Tensor, target: Tensor) -> Tensor:
     return -(target * log_sigmoid(a) + (1 - target) * log_sigmoid(-a))
 
 def _binary_cross_entropy_with_logits_impl(a: Tensor, target: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    target = ensure_tensor(target)
+    a = ensure_tensor(a, device=_operand_device(a, target))
+    target = ensure_tensor(target, device=a.device)
+    _array_module(a, target)
     with _suppress_activation_hooks():
         out = mean(_binary_cross_entropy_logits_elements(a, target))
     out.grad_fn = "binary_cross_entropy_with_logits"
@@ -3441,8 +3618,9 @@ def binary_cross_entropy_with_logits(a: Tensor, target: Tensor) -> Tensor:
     return dispatch_amp("binary_cross_entropy_with_logits", _binary_cross_entropy_with_logits_impl, a, target)
 
 def _dice_impl(a: Tensor, target: Tensor, smooth: float = 1.0) -> Tensor:
-    a = ensure_tensor(a)
-    target = ensure_tensor(target)
+    a = ensure_tensor(a, device=_operand_device(a, target))
+    target = ensure_tensor(target, device=a.device)
+    _array_module(a, target)
     with _suppress_activation_hooks():
         probs = a.reshape(-1)
         targets = target.reshape(-1)
@@ -3468,8 +3646,9 @@ def dice(a: Tensor, target: Tensor, smooth: float = 1.0) -> Tensor:
     return dispatch_amp("dice", _dice_impl, a, target, smooth=smooth)
 
 def _binary_cross_entropy_dice_impl(a: Tensor, target: Tensor) -> Tensor:
-    a = ensure_tensor(a)
-    target = ensure_tensor(target)
+    a = ensure_tensor(a, device=_operand_device(a, target))
+    target = ensure_tensor(target, device=a.device)
+    _array_module(a, target)
     with _suppress_activation_hooks():
         bce_loss = binary_cross_entropy_with_logits(a, target)
         probs = sigmoid(a)
@@ -3496,8 +3675,9 @@ def _cosine_unit_vector(a: Tensor, epsilon: float) -> Tensor:
     return a / where(length >= epsilon, length, epsilon)
 
 def _cosine_similarity_impl(a: Tensor, target: Tensor, epsilon: float = 1e-15) -> Tensor:
-    a = ensure_tensor(a)
-    target = ensure_tensor(target)
+    a = ensure_tensor(a, device=_operand_device(a, target))
+    target = ensure_tensor(target, device=a.device)
+    _array_module(a, target)
 
     with _suppress_activation_hooks():
         pred_norm = _cosine_unit_vector(a, epsilon)
@@ -3523,8 +3703,9 @@ def cosine_similarity(a: Tensor, target: Tensor, epsilon: float = 1e-15) -> Tens
     return dispatch_amp("cosine_similarity", _cosine_similarity_impl, a, target, epsilon=epsilon)
 
 def _focal_impl(a: Tensor, target: Tensor, alpha: float = 1.0, gamma: float = 2.0) -> Tensor:
-    a = ensure_tensor(a)
-    target = ensure_tensor(target)
+    a = ensure_tensor(a, device=_operand_device(a, target))
+    target = ensure_tensor(target, device=a.device)
+    xp = _array_module(a, target)
 
     def modulate(data):
         # 1 - exp(-bce) loses precision for confident, correct predictions.
@@ -3566,8 +3747,9 @@ def focal(a: Tensor, target: Tensor, alpha: float = 1.0, gamma: float = 2.0) -> 
     return dispatch_amp("focal", _focal_impl, a, target, alpha=alpha, gamma=gamma)
 
 def _huber_impl(a: Tensor, target: Tensor, delta: float = 1.0) -> Tensor:
-    a = ensure_tensor(a)
-    target = ensure_tensor(target)
+    a = ensure_tensor(a, device=_operand_device(a, target))
+    target = ensure_tensor(target, device=a.device)
+    _array_module(a, target)
     with _suppress_activation_hooks():
         error = a - target
         abs_error = abs(error)
@@ -3597,8 +3779,9 @@ def huber(a: Tensor, target: Tensor, delta: float = 1.0) -> Tensor:
     return dispatch_amp("huber", _huber_impl, a, target, delta=delta)
 
 def _kl_divergence_impl(a: Tensor, target: Tensor, epsilon: float = 1e-15) -> Tensor:
-    a = ensure_tensor(a)
-    target = ensure_tensor(target)
+    a = ensure_tensor(a, device=_operand_device(a, target))
+    target = ensure_tensor(target, device=a.device)
+    _array_module(a, target)
     with _suppress_activation_hooks():
         preds_clipped = clip(a, epsilon, 1.0 - epsilon)
 
@@ -3626,9 +3809,10 @@ def kl_divergence(a: Tensor, target: Tensor, epsilon: float = 1e-15) -> Tensor:
     return dispatch_amp("kl_divergence", _kl_divergence_impl, a, target, epsilon=epsilon)
 
 def _triplet_impl(anchor: Tensor, positive: Tensor, negative: Tensor, margin: float = 0.2, epsilon: float = 1e-6) -> Tensor:
-    anchor = ensure_tensor(anchor)
-    positive = ensure_tensor(positive)
-    negative = ensure_tensor(negative)
+    anchor = ensure_tensor(anchor, device=_operand_device(anchor, positive, negative))
+    positive = ensure_tensor(positive, device=anchor.device)
+    negative = ensure_tensor(negative, device=anchor.device)
+    _array_module(anchor, positive, negative)
     with _suppress_activation_hooks():
         anchor_norm = normalize(anchor + epsilon, axis=1)    # or just ops.l2_normalize(anchor)
         positive_norm = normalize(positive + epsilon, axis=1)
@@ -3662,8 +3846,9 @@ def triplet(anchor: Tensor, positive: Tensor, negative: Tensor, margin: float = 
     return dispatch_amp("triplet", _triplet_impl, anchor, positive, negative, margin=margin, epsilon=epsilon)
 
 def _bbox_iou_impl(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-7) -> Tensor:
-    boxes1 = ensure_tensor(boxes1)
-    boxes2 = ensure_tensor(boxes2)
+    boxes1 = ensure_tensor(boxes1, device=_operand_device(boxes1, boxes2))
+    boxes2 = ensure_tensor(boxes2, device=boxes1.device)
+    _array_module(boxes1, boxes2)
     with _suppress_activation_hooks():
         x1 = maximum(boxes1[..., 0], boxes2[..., 0])
         y1 = maximum(boxes1[..., 1], boxes2[..., 1])
@@ -3698,8 +3883,9 @@ def bbox_iou(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-7) -> Tensor:
     return dispatch_amp("bbox_iou", _bbox_iou_impl, boxes1, boxes2, eps=eps)
 
 def _iou_loss_impl(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-7) -> Tensor:
-    boxes1 = ensure_tensor(boxes1)
-    boxes2 = ensure_tensor(boxes2)
+    boxes1 = ensure_tensor(boxes1, device=_operand_device(boxes1, boxes2))
+    boxes2 = ensure_tensor(boxes2, device=boxes1.device)
+    _array_module(boxes1, boxes2)
     with _suppress_activation_hooks():
         iou = bbox_iou(boxes1, boxes2, eps=eps)
         out = 1 - iou
@@ -3722,6 +3908,7 @@ def iou_loss(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-7) -> Tensor:
 
 def _dropout_impl(a: Tensor, keep_prob: float, training: bool = True) -> Tensor:
     a = ensure_tensor(a)
+    xp = _array_module(a)
     if not 0 < keep_prob <= 1:
         raise ValueError(f"keep_prob must be in the range (0, 1], got {keep_prob}")
     if not training or keep_prob == 1:
@@ -3731,6 +3918,8 @@ def _dropout_impl(a: Tensor, keep_prob: float, training: bool = True) -> Tensor:
         return _apply_activation_hooks(a.clone(), a)
 
     with _suppress_activation_hooks():
+        if a.device == "gpu":
+            backend._apply_pending_seed()
         mask = (xp.random.rand(*a.shape) < keep_prob).astype(a.dtype)
         scale = 1.0 / keep_prob
         out = a * mask * scale
@@ -3812,7 +4001,7 @@ def _upsample_impl(a: Tensor, scale_factor: int = 2, mode: str = "bilinear", ali
 
     B, C, H, W = a.shape
     data = upsample(a.data, scale_factor, mode, align_corners)
-    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype)
+    out = Tensor(data, requires_grad=a.requires_grad, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "upsample"
 
@@ -3861,6 +4050,7 @@ def upsample(a: Tensor, scale_factor: int = 2, mode: str = "bilinear", align_cor
 
 def _multinomial_impl(probs: Tensor, num_samples: int = 1) -> Tensor:
     probs = ensure_tensor(probs)
+    xp = _array_module(probs)
     if probs.ndim != 2:
         raise ValueError("probs must be 2D (B, V)")
 
@@ -3877,9 +4067,11 @@ def _multinomial_impl(probs: Tensor, num_samples: int = 1) -> Tensor:
         )
     weights = weights / totals
     samples = xp.empty((batch_size, num_samples), dtype=xp.int64)
+    if probs.device == "gpu":
+        backend._apply_pending_seed()
     for i, row in enumerate(weights):
         samples[i] = xp.random.choice(num_classes, size=num_samples, p=row, replace=True)
-    out = Tensor(samples, requires_grad=False, dtype=xp.int64)
+    out = Tensor(samples, requires_grad=False, dtype=xp.int64, device=probs.device)
     out.is_leaf = True
     out.grad_fn = None  # non-differentiable
 
@@ -3919,8 +4111,9 @@ def _solve_impl(a: Tensor, b: Tensor) -> Tensor:
     Sum Z_i for each shared B and -Z_i X_i^T for each shared A over the
     batch axes broadcast for that operand, restoring its original shape.
     """
-    a = ensure_tensor(a)
-    b = ensure_tensor(b)
+    a = ensure_tensor(a, device=_operand_device(a, b))
+    b = ensure_tensor(b, device=a.device)
+    xp = _array_module(a, b)
 
     # Promote to a common compute dtype (will be controlled by AMP dispatch)
     dtype = promote_dtype(a.dtype, b.dtype)
@@ -3950,7 +4143,7 @@ def _solve_impl(a: Tensor, b: Tensor) -> Tensor:
     X = xp.linalg.solve(A, B)
     data = X[..., 0] if b_was_vector else X
 
-    out = Tensor(data.astype(dtype, copy=False), requires_grad=a.requires_grad or b.requires_grad, dtype=dtype)
+    out = Tensor(data.astype(dtype, copy=False), requires_grad=a.requires_grad or b.requires_grad, dtype=dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "solve"
 

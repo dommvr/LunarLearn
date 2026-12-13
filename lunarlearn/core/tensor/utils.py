@@ -5,7 +5,6 @@ from .tensor import Tensor, _checkpoint_scope
 from .parameter import Parameter
 from . import ops
 
-xp = backend.xp
 SAFE_FACTOR = backend.SAFE_FACTOR
 
 
@@ -253,11 +252,12 @@ def _prod(xs):
 
 
 def _scatter_add_flat(dst_flat, flat_idx, vals):
+    xp = backend.get_array_module(dst_flat, flat_idx, vals)
     # Repeated indices represent overlapping windows on both CPU and GPU.
     xp.add.at(dst_flat, flat_idx, vals)
 
 
-def _safe_batch_size(X_shape, kernel_size, s, dilation=1, safety_factor=SAFE_FACTOR):
+def _safe_batch_size(X_shape, kernel_size, s, dilation=1, safety_factor=SAFE_FACTOR, *, xp):
     """
     Estimate safe batch size based on free GPU memory for im2col.
 
@@ -328,6 +328,7 @@ def _safe_batch_size(X_shape, kernel_size, s, dilation=1, safety_factor=SAFE_FAC
 
 def _im2col_safe_batch(X, batch, vectorized, kernel_size, s, dilation):
     """Assemble batches of columns in position-major order, preserving dtype."""
+    xp = backend.get_array_module(X)
     m = X.shape[0]
     column_batches = []
     for start in range(0, m, batch):
@@ -354,6 +355,7 @@ def _slice_col_batch(cols, positions, m, start, end):
 # 1D
 # -------------------------
 def _im2col1d_vectorized(X, kernel_size, s, dilation=1):
+    xp = backend.get_array_module(X)
     # X: (m, C, L)
     m, n_C, n_L = X.shape
     (kL,) = _to_tuple(kernel_size, 1)
@@ -378,7 +380,7 @@ def _im2col1d_vectorized(X, kernel_size, s, dilation=1):
 
 
 def _im2col1d_safe_batch(X, kernel_size, s, dilation=1):
-    batch = _safe_batch_size(X.shape, kernel_size, s, dilation)
+    batch = _safe_batch_size(X.shape, kernel_size, s, dilation, xp=backend.get_array_module(X))
     return _im2col_safe_batch(X, batch, _im2col1d_vectorized, kernel_size, s, dilation)
 
 
@@ -395,6 +397,7 @@ def im2col1d_grouped(X, kernel_size, s, groups, dilation=1):
     Returns:
       cols shape (C/group * kL * groups, out_L * m)
     """
+    xp = backend.get_array_module(X)
     m, C, L = X.shape
     if C % groups != 0:
         raise ValueError(f"Number of channels ({C}) must be divisible by groups ({groups})")
@@ -414,6 +417,7 @@ def _col2im1d_vectorized(cols, X_shape, kernel_size, s, dilation=1):
     Channel-first col2im1d: X_shape = (m, C, L)
     cols shape (C*kL, outL*m)
     """
+    xp = backend.get_array_module(cols)
     m, C, L = X_shape
     (kL,) = _to_tuple(kernel_size, 1)
     (sL,) = _to_tuple(s, 1)
@@ -451,10 +455,11 @@ def _col2im1d_vectorized(cols, X_shape, kernel_size, s, dilation=1):
 
 
 def _col2im1d_safe_batch(cols, X_shape, kernel_size, s, dilation=1):
+    xp = backend.get_array_module(cols)
     m, C, L = X_shape
     (kL,) = _to_tuple(kernel_size, 1)
 
-    batch = _safe_batch_size(X_shape, kernel_size=kL, s=s, dilation=dilation)
+    batch = _safe_batch_size(X_shape, kernel_size=kL, s=s, dilation=dilation, xp=xp)
     (sL,) = _to_tuple(s, 1)
     (dL,) = _to_tuple(dilation, 1)
 
@@ -479,6 +484,7 @@ def col2im1d(cols, X_shape, kernel_size, s, dilation=1):
     
 
 def col2im1d_grouped(cols, X_shape, kernel_size, s, groups, dilation=1):
+    xp = backend.get_array_module(cols)
     m, C, L = X_shape
     if C % groups != 0:
         raise ValueError(f"Number of channels ({C}) must be divisible by groups ({groups})")
@@ -509,6 +515,7 @@ def im2col_transpose1d(X, kernel_size, s, output_shape, padding=0, dilation=1):
 
 
 def im2col_transpose1d_grouped(X, kernel_size, s, output_shape, groups, padding=0, dilation=1):
+    xp = backend.get_array_module(X)
     m, C, L = X.shape
     if C % groups != 0:
         raise ValueError(f"Number of channels ({C}) must be divisible by groups ({groups})")
@@ -527,6 +534,7 @@ def _col2im_transpose1d_vectorized(cols, input_shape, kernel_size, s, output_sha
     cols shape  : (C_out*kL, L_in*m)
     returns     : (m, C_out, L_out)
     """
+    xp = backend.get_array_module(cols)
     m, _, L_in = input_shape
     m2, C_out, L_out = output_shape
     if m2 != m:
@@ -581,9 +589,10 @@ def _col2im_transpose1d_vectorized(cols, input_shape, kernel_size, s, output_sha
 
 
 def _col2im_transpose1d_safe_batch(cols, input_shape, kernel_size, s, output_shape, padding=0, dilation=1):
+    xp = backend.get_array_module(cols)
     m, _, L_in = input_shape
     patches = L_in
-    batch = _safe_batch_size(input_shape, kernel_size=1, s=1, dilation=1)  # conservative, cheap op
+    batch = _safe_batch_size(input_shape, kernel_size=1, s=1, dilation=1, xp=xp)  # conservative, cheap op
 
     out = xp.zeros(output_shape, dtype=cols.dtype)
     for start in range(0, m, batch):
@@ -608,6 +617,7 @@ def col2im_transpose1d(cols, input_shape, kernel_size, s, output_shape, padding=
     
 
 def col2im_transpose1d_grouped(cols, input_shape, kernel_size, s, output_shape, groups, padding=0, dilation=1):
+    xp = backend.get_array_module(cols)
     m, C_out, L_out = output_shape
     if C_out % groups != 0:
         raise ValueError(f"Output channels ({C_out}) must be divisible by groups ({groups})")
@@ -628,6 +638,7 @@ def col2im_transpose1d_grouped(cols, input_shape, kernel_size, s, output_shape, 
 # 2D
 # -------------------------
 def _im2col2d_vectorized(X, kernel_size, s, dilation=1):
+    xp = backend.get_array_module(X)
     # X: (m, C, H, W)
     m, n_C, n_H, n_W = X.shape
     kH, kW = _to_tuple(kernel_size, 2)
@@ -663,7 +674,7 @@ def _im2col2d_vectorized(X, kernel_size, s, dilation=1):
 
 
 def _im2col2d_safe_batch(X, kernel_size, s, dilation=1):
-    batch = _safe_batch_size(X.shape, kernel_size=kernel_size, s=s, dilation=dilation)
+    batch = _safe_batch_size(X.shape, kernel_size=kernel_size, s=s, dilation=dilation, xp=backend.get_array_module(X))
     return _im2col_safe_batch(X, batch, _im2col2d_vectorized, kernel_size, s, dilation)
 
 
@@ -688,6 +699,7 @@ def im2col2d_grouped(X, kernel_size, s, groups, dilation=1):
     Returns:
         cols: im2col output with shape (C/group * f * f * groups, H_out * W_out * m)
     """
+    xp = backend.get_array_module(X)
     m, C, H, W = X.shape
     if C % groups != 0:
         raise ValueError(f"Number of channels ({C}) must be divisible by groups ({groups})")
@@ -718,6 +730,7 @@ def _col2im2d_vectorized(cols, X_shape, kernel_size, s, dilation=1):
       - uses effective kernel sizes
       - clean scatter-add indexing
     """
+    xp = backend.get_array_module(cols)
     m, C, H, W = X_shape
     kH, kW = _to_tuple(kernel_size, 2)
     sH, sW = _to_tuple(s, 2)
@@ -767,6 +780,7 @@ def _col2im2d_vectorized(cols, X_shape, kernel_size, s, dilation=1):
 
 
 def _col2im2d_safe_batch(cols, X_shape, kernel_size, s, dilation=1):
+    xp = backend.get_array_module(cols)
     m, C, H, W = X_shape
 
     # normalize kernel/stride/dilation like 1d/3d
@@ -775,7 +789,7 @@ def _col2im2d_safe_batch(cols, X_shape, kernel_size, s, dilation=1):
     dH, dW = _to_tuple(dilation, 2)
 
     # IMPORTANT: include dilation in safe batch estimate
-    batch = _safe_batch_size(X_shape, kernel_size=(kH, kW), s=(sH, sW), dilation=(dH, dW))
+    batch = _safe_batch_size(X_shape, kernel_size=(kH, kW), s=(sH, sW), dilation=(dH, dW), xp=xp)
 
     # effective kernel sizes
     eff_kH = dH * (kH - 1) + 1
@@ -816,6 +830,7 @@ def col2im2d_grouped(cols, X_shape, kernel_size, s, groups, dilation=1):
     Returns:
         X_reconstructed: Reconstructed input tensor (m, C, H, W)
     """
+    xp = backend.get_array_module(cols)
     m, C, H, W = X_shape
     if C % groups != 0:
         raise ValueError(f"Number of channels ({C}) must be divisible by groups ({groups})")
@@ -850,6 +865,7 @@ def im2col_transpose2d(X, kernel_size, s, output_shape, padding=0, dilation=1):
     
 
 def im2col_transpose2d_grouped(X, kernel_size, s, output_shape, groups, padding=0, dilation=1):
+    xp = backend.get_array_module(X)
     m, C, H, W = X.shape
     if C % groups != 0:
         raise ValueError(f"Number of channels ({C}) must be divisible by groups ({groups})")
@@ -868,6 +884,7 @@ def _col2im_transpose2d_vectorized(cols, input_shape, kernel_size, s, output_sha
     cols shape  : (C_out*kH*kW, (H_in*W_in)*m)
     returns     : (m, C_out, H_out, W_out)
     """
+    xp = backend.get_array_module(cols)
     m, _, H_in, W_in = input_shape
     m2, C_out, H_out, W_out = output_shape
     if m2 != m:
@@ -932,9 +949,10 @@ def _col2im_transpose2d_vectorized(cols, input_shape, kernel_size, s, output_sha
 
 
 def _col2im_transpose2d_safe_batch(cols, input_shape, kernel_size, s, output_shape, padding=0, dilation=1):
+    xp = backend.get_array_module(cols)
     m, _, H_in, W_in = input_shape
     patches = H_in * W_in
-    batch = _safe_batch_size(input_shape, kernel_size=(1, 1), s=(1, 1), dilation=(1, 1))  # conservative
+    batch = _safe_batch_size(input_shape, kernel_size=(1, 1), s=(1, 1), dilation=(1, 1), xp=xp)  # conservative
 
     out = xp.zeros(output_shape, dtype=cols.dtype)
     for start in range(0, m, batch):
@@ -959,6 +977,7 @@ def col2im_transpose2d(cols, input_shape, kernel_size, s, output_shape, padding=
 
 
 def col2im_transpose2d_grouped(cols, input_shape, kernel_size, s, output_shape, groups, padding=0, dilation=1):
+    xp = backend.get_array_module(cols)
     m, C_out, H_out, W_out = output_shape
     if C_out % groups != 0:
         raise ValueError(f"Output channels ({C_out}) must be divisible by groups ({groups})")
@@ -979,6 +998,7 @@ def col2im_transpose2d_grouped(cols, input_shape, kernel_size, s, output_shape, 
 # 3D
 # -------------------------
 def _im2col3d_vectorized(X, kernel_size, s, dilation=1):
+    xp = backend.get_array_module(X)
     # X: (m, C, D, H, W)
     m, n_C, n_D, n_H, n_W = X.shape
 
@@ -1027,7 +1047,7 @@ def _im2col3d_vectorized(X, kernel_size, s, dilation=1):
 
 
 def _im2col3d_safe_batch(X, kernel_size, s, dilation=1):
-    batch = _safe_batch_size(X.shape, kernel_size, s, dilation)
+    batch = _safe_batch_size(X.shape, kernel_size, s, dilation, xp=backend.get_array_module(X))
     return _im2col_safe_batch(X, batch, _im2col3d_vectorized, kernel_size, s, dilation)
 
 
@@ -1044,6 +1064,7 @@ def im2col3d_grouped(X, kernel_size, s, groups, dilation=1):
     Returns:
       cols shape (C/group * kD*kH*kW * groups, out_D*out_H*out_W * m)
     """
+    xp = backend.get_array_module(X)
     m, C, D, H, W = X.shape
     if C % groups != 0:
         raise ValueError(f"Number of channels ({C}) must be divisible by groups ({groups})")
@@ -1063,6 +1084,7 @@ def _col2im3d_vectorized(cols, X_shape, kernel_size, s, dilation=1):
     Channel-first col2im3d: X_shape = (m, C, D, H, W)
     cols shape (C*kD*kH*kW, outD*outH*outW*m)
     """
+    xp = backend.get_array_module(cols)
     m, C, D, H, W = X_shape
     kD, kH, kW = _to_tuple(kernel_size, 3)
     sD, sH, sW = _to_tuple(s, 3)
@@ -1118,8 +1140,9 @@ def _col2im3d_vectorized(cols, X_shape, kernel_size, s, dilation=1):
 
 
 def _col2im3d_safe_batch(cols, X_shape, kernel_size, s, dilation=1):
+    xp = backend.get_array_module(cols)
     m, C, D, H, W = X_shape
-    batch = _safe_batch_size(X_shape, kernel_size=kernel_size, s=s, dilation=dilation)
+    batch = _safe_batch_size(X_shape, kernel_size=kernel_size, s=s, dilation=dilation, xp=xp)
 
     kD, kH, kW = _to_tuple(kernel_size, 3)
     sD, sH, sW = _to_tuple(s, 3)
@@ -1151,6 +1174,7 @@ def col2im3d(cols, X_shape, kernel_size, s, dilation=1):
     
 
 def col2im3d_grouped(cols, X_shape, kernel_size, s, groups, dilation=1):
+    xp = backend.get_array_module(cols)
     m, C, D, H, W = X_shape
     if C % groups != 0:
         raise ValueError(f"Number of channels ({C}) must be divisible by groups ({groups})")
@@ -1181,6 +1205,7 @@ def im2col_transpose3d(X, kernel_size, s, output_shape, padding=0, dilation=1):
 
 
 def im2col_transpose3d_grouped(X, kernel_size, s, output_shape, groups, padding=0, dilation=1):
+    xp = backend.get_array_module(X)
     m, C, D, H, W = X.shape
     if C % groups != 0:
         raise ValueError(f"Number of channels ({C}) must be divisible by groups ({groups})")
@@ -1199,6 +1224,7 @@ def _col2im_transpose3d_vectorized(cols, input_shape, kernel_size, s, output_sha
     cols shape  : (C_out*kD*kH*kW, (D_in*H_in*W_in)*m)
     returns     : (m, C_out, D_out, H_out, W_out)
     """
+    xp = backend.get_array_module(cols)
     m, _, D_in, H_in, W_in = input_shape
     m2, C_out, D_out, H_out, W_out = output_shape
     if m2 != m:
@@ -1275,9 +1301,10 @@ def _col2im_transpose3d_vectorized(cols, input_shape, kernel_size, s, output_sha
 
 
 def _col2im_transpose3d_safe_batch(cols, input_shape, kernel_size, s, output_shape, padding=0, dilation=1):
+    xp = backend.get_array_module(cols)
     m, _, D_in, H_in, W_in = input_shape
     patches = D_in * H_in * W_in
-    batch = _safe_batch_size(input_shape, kernel_size=(1, 1, 1), s=(1, 1, 1), dilation=(1, 1, 1))  # conservative
+    batch = _safe_batch_size(input_shape, kernel_size=(1, 1, 1), s=(1, 1, 1), dilation=(1, 1, 1), xp=xp)  # conservative
 
     out = xp.zeros(output_shape, dtype=cols.dtype)
     for start in range(0, m, batch):
@@ -1302,6 +1329,7 @@ def col2im_transpose3d(cols, input_shape, kernel_size, s, output_shape, padding=
     
 
 def col2im_transpose3d_grouped(cols, input_shape, kernel_size, s, output_shape, groups, padding=0, dilation=1):
+    xp = backend.get_array_module(cols)
     m, C_out, D_out, H_out, W_out = output_shape
     if C_out % groups != 0:
         raise ValueError(f"Output channels ({C_out}) must be divisible by groups ({groups})")
@@ -1502,6 +1530,7 @@ def col2im_transpose(cols, input_shape, kernel_size, s, output_shape, padding=0,
 
 def _im2col_transpose_grad(dout, input_shape, kernel_size, s, padding, dilation, groups):
     """Gather the upstream gradient at the 1D, 2D or 3D scatter positions."""
+    xp = backend.get_array_module(dout)
     grid = input_shape[2:]
     dim = len(grid)
     kernel = _to_tuple(kernel_size, dim)
@@ -1547,6 +1576,7 @@ def im2col_transpose_grad_from_dout_2d(dout, input_shape, kernel_size, s, output
 
 def _linear_resize(x, axis, size, scale, align_corners, *, backward=False):
     """Apply one axis of bilinear interpolation or its transpose."""
+    xp = backend.get_array_module(x)
     length = size * scale
     positions = xp.arange(length, dtype=xp.float64)
     if align_corners:
@@ -1584,6 +1614,7 @@ def upsample(x, scale_factor, mode, align_corners):
     Raises:
         ValueError: If the mode or scale factor is invalid.
     """
+    xp = backend.get_array_module(x)
     if not isinstance(scale_factor, (int, np.integer)) or scale_factor < 1:
         raise ValueError(f"scale_factor must be a positive integer, got {scale_factor!r}")
     if mode == "nearest":
