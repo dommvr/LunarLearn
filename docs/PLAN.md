@@ -231,7 +231,7 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 | F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, K-062, K-063, K-066, K-067, K-094, K-194, K-200, D-014, D-028): nowy wzorzec dostępu do backendu, `Tensor.to()` w grafie, wykrywanie karty, mechaniczna zamiana w ~245 plikach, naprawa i eksport `core/backend/context.py`, ścieżka awaryjna przy braku pamięci (Z-028), testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | P: Claude Code · xhigh<br>E: Codex · wg sesji planu *(rdzeń xhigh, paczki plików medium)* | §6 |
 | F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024; K-036 (docstring); K-053 (nazwa pliku testów); strażnik K-004 bez wyłączeń i z pośrednimi odczytami (Z-040, Z-043) | testy zielone; brak martwych importów | Codex · medium | §6 |
 | F1.10 | T+N | `amp/`: dispatch dtype, master/compute w `Parameter`, hooki aktywacji przy rzutowaniu wejścia (K-193), loss scalery (static/dynamic: backoff, growth, inf/nan) | testy zielone | Codex · xhigh | §6 |
-| F1.10a | T | Uzupełnienie testów AMP po F1.10-C (Z-049): typ wyniku redukcji i strat (K-246, K-250), dwa modele ze wspólnym skalerem (K-247), odskalowanie dokładnie raz (K-248, K-249), hook na stracie (K-251). Po odpowiedzi na Q-12 | testy + xfail K-246–K-251 | Codex · high | §6 |
+| F1.10a | T | Uzupełnienie testów AMP po F1.10-C (Z-049): typ wyniku redukcji i strat (K-246, K-250), dwa modele ze wspólnym skalerem (K-247), odskalowanie dokładnie raz (K-248, K-249), hook na stracie (K-251). Kontrakt: D-058 | testy + xfail K-246–K-251 | Codex · high | §6 |
 | F1.10aN | N | Naprawa K-246–K-251: osobne `update_scale()`, redukcje i straty w float32 | zielone na CPU i GPU | Codex · high | §6 |
 | F1.11 | R | Punkt kontrolny F1 → potwierdzenie M0, rozpisanie F2 i F3 | plan zaktualizowany | Claude Code · xhigh | §6 |
 Przegląd krzyżowy (C, Claude Code · high) zalecany po F1.2, F1.3a, F1.4N–F1.7N, F1.7a, F1.10, F1.10aN i po każdej sesji E w F1.1/F1.8
@@ -2056,12 +2056,10 @@ uruchomiony przykład) i proponowaną poprawką. Jeśli nie ma uwag — napisz t
 
 ```text
 Zadanie F1.10a (typ T — tylko testy). Szablon: docs/PLAN.md §5.1.
-Warunek: Q-12 (STATUS.md §4.2) ma odpowiedź właściciela zapisaną jako D-xxx. Bez niej nie zaczynaj. Jeśli odpowiedź
-odbiega od rekomendacji, zgłoś, które punkty wymagają zmiany.
 Zakres: tests/amp/test_amp.py i tests/amp/test_loss_scaler.py.
-Przeczytaj w docs/STATUS.md „Przegląd F1.10-C”, K-242, K-243, K-246–K-251, Q-12, D-045 i D-057.
+Przeczytaj w docs/STATUS.md „Przegląd F1.10-C”, K-242, K-243, K-246–K-251, D-045, D-057 i D-058.
 
-Docelowy kontrakt:
+Docelowy kontrakt (D-058):
 - `unscale_grads(model)` i `step_if_ready(optimizer, model)` nie zmieniają skali. Zmienia ją `amp.update_scale()`,
   wywoływane raz po krokach wszystkich modeli. Na skalerze odpowiada mu `update()`: inf/nan w dowolnym modelu od
   ostatniej aktualizacji obniża skalę, w przeciwnym razie rośnie licznik dobrych kroków. Bez żadnego odskalowania
@@ -2105,7 +2103,7 @@ razy albo wcale.
 
 ```text
 Zadanie F1.10aN (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
-Napraw: K-246, K-247, K-248, K-249, K-250 i K-251 oraz wszystkie xfaile dodane w F1.10a. Kontrakt: odpowiedź na Q-12
+Napraw: K-246, K-247, K-248, K-249, K-250 i K-251 oraz wszystkie xfaile dodane w F1.10a. Kontrakt: D-058
 w STATUS.md i prompt F1.10a.
 Zakres zmian: lunarlearn/amp/ oraz jedno wywołanie `amp.update_scale()` po kroku w miejscach używających `step_if_ready`:
 train/trainer.py, nn/gans/gan.py (po kroku D i po kroku G), nn/optim/lr_finder/lr_finder.py, ml/linear/logistic_regression.py.
@@ -2122,7 +2120,7 @@ train/trainer.py, nn/gans/gan.py (po kroku D i po kroku G), nn/optim/lr_finder/l
   i nie może trafić do konfiguracji.
 Nie naprawiaj K-245 (kolejność w `Trainer`, Z-048), K-252 ani K-253.
 Uaktualnij docstringi: kolejność `scale_loss` → `backward` → `unscale_grads` (opcjonalnie) → `step_if_ready` → `update_scale`
-oraz typ wyniku redukcji. W STATUS.md zamknij K-242 i K-243 w całości i wpisz nową funkcję publiczną do dziennika decyzji.
+oraz typ wyniku redukcji. W STATUS.md zamknij K-242 i K-243 w całości i potwierdź wdrożenie D-058.
 W opisie commita wyjaśnij, dlaczego dzielenie przez S′ zamiast S daje g·S/S′ i skąd inf przy S = 65536.
 Po naprawie uruchom pełny `pytest` i `pytest -m gpu`.
 ```
@@ -2134,7 +2132,7 @@ Po naprawie uruchom pełny `pytest` i `pytest -m gpu`.
 ```text
 Przegląd krzyżowy zadań F1.10a (testy) i F1.10aN (naprawa K-246–K-251) na gałęzi rework. Zmiany napisał inny agent.
 Nie edytuj plików i nie commituj; możesz uruchamiać testy oraz tymczasowe skrypty poza repo.
-Przeczytaj docs/STATUS.md („Przegląd F1.10-C”, K-242–K-253, Q-12, D-057) i prompty F1.10a i F1.10aN w docs/PLAN.md (§6).
+Przeczytaj docs/STATUS.md („Przegląd F1.10-C”, K-242–K-253, D-057, D-058) i prompty F1.10a i F1.10aN w docs/PLAN.md (§6).
 Zakres: commity z `git log --oneline --grep="^F1.10a:"` i `git log --oneline --grep="^F1.10aN:"`.
 
 Sprawdź:
@@ -2248,4 +2246,4 @@ Commit: "W{n}: ...".
 | 2026-12-13 | F1.9, pkt 1: mapa starego silnika przyjęta, bez następców dla `check_for_fusion`, `fuse` i `safe_batch_size` (D-056, Z-044). K-230 do F2.4 i promptu F1.11 (Z-045). | Decyzja właściciela w odpowiedzi na Q-11. Warunek z pkt 1 zatrzymywał zadanie na funkcjach, które nowa architektura zastępuje innym podejściem. |
 | 2026-12-13 | K-231 (`Focal`) dopisane do F3 gr. 5 (Z-046). | Decyzja właściciela. Błąd dotyczy straty spoza F2 i nie blokuje F1.9. |
 | 2026-12-13 | K-232 (`Transformer` i `DecoderBlock`) dopisane do F3 gr. 10, K-233 (`ResNet`) do F7 (Z-047). K-234 dopisane do promptu F1.11 jako K bez zadania. | Decyzja właściciela przed F1.10. Oba modele nie dają się utworzyć, więc naprawa musi wyprzedzić testy ich treningu. Żaden z tych błędów nie blokuje F1.10. |
-| 2026-12-13 | Nowe zadania F1.10a (T) i F1.10aN (N) z przeglądem F1.10aN-C przed F1.11 (Z-049), na K-246–K-251. K-252 i K-253 dopisane do promptu F1.11. | Polecenie właściciela po F1.10-C. Skalowanie daje błędny gradient przy dwóch modelach, clippingu przez podmianę tablicy i `autocast(enabled=False)`, a przy skali 65536 gubi kroki. Start po odpowiedzi na Q-12, bo zmienia się zachowanie API. |
+| 2026-12-13 | Nowe zadania F1.10a (T) i F1.10aN (N) z przeglądem F1.10aN-C przed F1.11 (Z-049), na K-246–K-251. K-252 i K-253 dopisane do promptu F1.11. | Polecenie właściciela po F1.10-C. Skalowanie daje błędny gradient przy dwóch modelach, clippingu przez podmianę tablicy i `autocast(enabled=False)`, a przy skali 65536 gubi kroki. Zmianę zachowania API właściciel przyjął w odpowiedzi na Q-12 (D-058). |
