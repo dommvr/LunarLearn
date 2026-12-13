@@ -14,7 +14,7 @@ import pytest
 _ROOT = Path(__file__).resolve().parents[1]
 
 # The package list follows docs/arch/00-inventory.md, with its supporting
-# packages and the root package included. core.engine is scheduled for removal.
+# packages and the root package included.
 _PACKAGES = (
     "",
     "tokenizer",

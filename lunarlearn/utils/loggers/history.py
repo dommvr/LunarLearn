@@ -29,7 +29,7 @@ class History:
         self.records = []
 
     def get_config(self):
-        from lunarlearn.engine import serialize_value
+        from lunarlearn.utils.serialization import serialize_value
 
         init_params = []
         extra_params = ["records"]

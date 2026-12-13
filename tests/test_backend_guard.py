@@ -8,7 +8,6 @@ import pytest
 _PACKAGE = Path(__file__).resolve().parents[1] / "lunarlearn"
 _BACKEND = _PACKAGE / "core/backend/backend.py"
 _REMOVE_IN_F1_9 = (
-    _PACKAGE / "core/engine",
     _PACKAGE / "nn/layers/conv2d.py",
     _PACKAGE / "nn/layers/conv2d_transpose.py",
 )

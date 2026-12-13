@@ -17,7 +17,7 @@ class BaseLossScaler:
         self.scale = None
 
     def get_config(self):
-        from lunarlearn.engine import serialize_value
+        from lunarlearn.utils.serialization import serialize_value
 
         init_params = ["init_scale", "scale_factor", "min_scale", "max_scale", "step"]
 
