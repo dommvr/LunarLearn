@@ -7,10 +7,6 @@ import pytest
 
 _PACKAGE = Path(__file__).resolve().parents[1] / "lunarlearn"
 _BACKEND = _PACKAGE / "core/backend/backend.py"
-_REMOVE_IN_F1_9 = (
-    _PACKAGE / "nn/layers/conv2d.py",
-    _PACKAGE / "nn/layers/conv2d_transpose.py",
-)
 _STATE = {
     "xp", "USING", "SEED", "DTYPE", "C_DTYPE", "GLOBAL_DTYPE", "MIXED_PRECISION",
     "SCALING_FACTOR", "AUTOGRAD_ENABLED", "_CUPY_SEED_PENDING", "SAFE_FACTOR",
@@ -149,12 +145,9 @@ def test_guard_allows_runtime_reads_and_annotations(source):
 
 
 def test_no_module_level_backend_aliases():
-    for path in _REMOVE_IN_F1_9:
-        assert path.exists(), f"Remove stale F1.9 exclusion: {path}"
-
     violations = []
     for path in sorted(_PACKAGE.rglob("*.py")):
-        if path == _BACKEND or any(path == p or p in path.parents for p in _REMOVE_IN_F1_9):
+        if path == _BACKEND:
             continue
         for lineno, expression in _violations(path.read_bytes(), str(path)):
             violations.append(f"{path.relative_to(_PACKAGE)}:{lineno}: {expression}")
