@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — zakończono F1.9. Następne zadanie to F1.10 (AMP).
+Ostatnia aktualizacja: 2026-12-13 — F1.10 (AMP), etap T. Przed naprawą przegląd wyroczni.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-13 — zakończono F1.9. Następne zadanie to F1.
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.10 — testy i naprawa AMP według PLAN.md §6. Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
-| Testy | F1.9 `pytest` — 3744 passed, 3834 deselected, 0 failed, 0 skipped, 0 xfailed. Ostatnie przebiegi przed F1.9 dały 3775 passed dla `pytest -m gpu` i 60 passed dla `pytest -m slow`. |
+| Następne zadanie | F1.10 — przegląd testów i naprawa K-193 oraz K-235–K-244. K-245 pozostaje poza zakresem. |
+| Testy | F1.10 T, `pytest` — 3749 passed, 3866 deselected, 0 failed, 0 skipped, 8 xfailed. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -937,6 +937,19 @@ testy operacji F1.4–F1.7e. CuPy 14.2.0 wykryło jedną kartę. W każdym przeb
 - `ruff check lunarlearn tests --statistics` zgłosił 96 istniejących problemów (poprzednio 154). Porównanie plików z `34039a3` potwierdziło brak nowych zgłoszeń Ruff.
 - Zamknięto K-020, K-024, K-025, K-036, K-053 i K-206. Potwierdzono K-232, K-233 i K-234 poza zakresem. Z-047 dotyczy F3 i F7. Brak nowych pytań do właściciela.
 
+### Weryfikacja F1.10, etap T
+
+| Grupa na CPU i GPU | Passed | Strict xfail | Problemy |
+|---|---:|---:|---|
+| `tests/amp/test_amp.py` | 17 | 9 | K-193, K-235–K-237 |
+| `tests/amp/test_loss_scaler.py` | 2 | 14 | K-238–K-243 |
+| `tests/core/tensor/test_parameter.py` | 18 | 2 | K-244 |
+
+- W tych plikach przed dodaniem markerów było 37 zaliczeń i 25 porażek. Żadna pojedyncza przyczyna nie przekracza 30% przypadków. Testy D-013 dla domyślnego YAML i braku klucza pozostają w `tests/core/backend/test_config.py`.
+- Testy K-193 na CuPy sprawdzają typ argumentów funkcji wykonującej operację, wynik i gradient ze wzoru oraz zgodność z wywołaniem bez AMP. Powtórzone wejścia obejmują `add(x, x)` i `stack([x, x])`. Publiczne `astype` nie przenosi hooków.
+- PyTorch 2.15.0+cpu udostępnia `torch.amp.GradScaler("cpu")`. Po kolejnych krokach przy skali początkowej 16, interwale 2 i inf/nan na pozycjach 2 i 6 zwrócił 16, 8, 8, 16, 16, 8, 8, 16, 16, 32. Na CPU skaler dynamiczny już odtwarza tę sekwencję.
+- Szybki zestaw przeszedł z 8 strict xfail. Ruff dla testów przechodzi, dla całego repozytorium pozostaje 96 zgłoszeń. Ustawienia cache CuPy i wątków jak w F1.8. K-245 i Z-048 dotyczą integracji z `Trainer`.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -1480,6 +1493,17 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-232 | otwarte | `nn/transformer/transformer.py:66–80`, `nn/transformer/decoder_block.py:23` | `Transformer` wywołuje `DecoderBlock(cross_attn=...)`, którego argument nazywa się `use_cross_attn`. `GPT2Small(vocab_size=16)` kończy się `TypeError` na CPU. Zadanie: F3 gr. 10. |
 | K-233 | otwarte | `train/models/vision/resnet.py:17–26,31` | `ResNet` ustawia `self.groups` po wywołaniach `_make_layer`, które już odczytują to pole. `ResNet18(stem=False)` kończy się `AttributeError` na CPU. Zadanie: F7. |
 | K-234 | otwarte | `utils/serialization.py:22,29` | `serialize_value` pozostawia elementy zespolone zwrócone przez NumPy, których `json.dumps` nie obsługuje. Na CPU `json.dumps(serialize_value(np.array([1 + 2j])))` zwraca `TypeError`. Stara funkcja z `core/engine/engine.py` zachowywała się tak samo. Przydział zadania: F1.11. |
+| K-235 | otwarte | `amp/amp.py:73–82` | Zagnieżdżony `autocast` wyłącza po wyjściu dyspozytor bloku zewnętrznego i nadpisuje decyzję o skalowaniu. Po wyjątku w `autocast(enabled=False)` negacja w zewnętrznym bloku zwraca float32 zamiast float16. |
+| K-236 | otwarte | `amp/amp.py:136–152` | Operacje składowe redukcji ponownie wybierają float16. Dla float32 i `var([-300, 300])` kwadraty odchyleń przepełniają się do `inf`, choć wynik 90000 i gradient [−300, 300] mieszczą się w float32. |
+| K-237 | otwarte | `amp/amp.py:84–94,116–121` | Dyspozytor rzutuje też indeksy i maski, a przy braku wejść w typie master zakłada float16. `gather` z indeksem int64 zgłasza `IndexError`, suma maski zwraca float16 zamiast int64. D-031 i D-032. |
+| K-238 | otwarte | `amp/loss_scaler.py:82–96` | Statyczny skaler zwraca `None` dla gradientów skończonych i dla inf/nan. Kod wywołujący oczekuje decyzji bool o wykonaniu kroku. Na GPU wcześniej występuje K-239. |
+| K-239 | otwarte | `amp/loss_scaler.py:72–79` | `xp.sum(g.data)` dostaje na GPU `MemoryPointer` zamiast tablicy gradientu i zgłasza `AttributeError`. Na CPU suma dwóch skończonych wartości maksymalnych float32 daje inf i powoduje fałszywą decyzję o pominięciu kroku. |
+| K-240 | otwarte | `amp/loss_scaler.py:60–65` | Współdzielony parametr może wystąpić kilka razy w `parameters(with_layer=True)`. Dwukrotne odskalowanie gradientu 12 przy skali 4 daje 0,75 zamiast 3. |
+| K-241 | otwarte | `amp/loss_scaler.py:112–162` | Brak `DynamicLossScaler.state_dict` i `load_state_dict`. Wznowienie treningu wymaga skali, liczby udanych kroków, interwału, mnożnika i granic. |
+| K-242 | otwarte | `amp/amp.py:160–167` | `step_if_ready` powtarza wcześniejsze `unscale_grads` przed clippingiem. Dzieli gradient ponownie i drugi raz aktualizuje skalę, także po inf/nan. |
+| K-243 | otwarte | `amp/loss_scaler.py:56–58` | Skalowanie przez zwykłe mnożenie w float16 przepełnia stratę 512 przy skali 256. Wewnątrz `autocast` dyspozytor obniża precyzję nawet dla straty float32, a skala 65536 nie mieści się w float16. |
+| K-244 | otwarte | `core/tensor/parameter.py:19` | Pierwsza kopia `compute` bezwarunkowo używa float16. Przy wyłączonym AMP traci precyzję jeszcze przed pierwszym `to_compute()`, np. dla 1 + 2⁻³⁰ w float64. |
+| K-245 | otwarte | `train/trainer.py:115–124`, `train/gradient_processor/gradient_processor.py:137–193` | `Trainer` wywołuje `process` przed odskalowaniem. Przycięcie do 2 dla gradientu 3 i skali 16 dałoby 2/16 zamiast 2. Gdy `process` odrzuci inf/nan, nie dojdzie do `step_if_ready` i zmniejszenia skali. Poza zakresem F1.10. Z-048. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1556,3 +1580,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-045 | 2026-12-13 | F1.9, Codex | Przypisać K-230 do zadania o stratach i uzgodnić docstring `CrossEntropy` z kontraktem logitów i indeksów klas opisanym w D-044. | przyjęta → K-230 w F2.4 (tabela w §4) i prompcie F1.11 (PLAN.md) |
 | Z-046 | 2026-12-13 | rozstrzygnięcie Q-11, Claude Code | Dopisać K-231 (`Focal` nie daje się utworzyć, docstring niezgodny z `ops.focal`) do F3 gr. 5, razem z testami tej straty. Nie blokuje F1.9. | przyjęta → F3 gr. 5 (PLAN.md) |
 | Z-047 | 2026-12-13 | F1.9, Codex | Zaplanować K-232 w grupie transformerów F3 i K-233 w F7 przed testami treningu GPT-2 i ResNetu. Oba błędy są widoczne już przy konstruowaniu modeli. | przyjęta → K-232 w F3 gr. 10, K-233 w F7 (PLAN.md) |
+| Z-048 | 2026-12-13 | F1.10, Codex | W F1.11 przypisać K-245 do F2.7. W teście `Trainer` z AMP sprawdzić, że po akumulacji odskalowanie poprzedza clipping i krok, a inf/nan obniża skalę i pomija aktualizację wag. | otwarta |

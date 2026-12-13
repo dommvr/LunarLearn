@@ -2,7 +2,37 @@ import numpy as np
 import pytest
 import torch
 
+from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
+
+
+@pytest.mark.xfail(strict=True, reason="K-244")
+def test_initial_compute_preserves_full_precision_without_amp(ops_backend, lunar):
+    parameter = lunar.Parameter([1 + 2**-30])
+    assert parameter.compute.dtype == np.float64
+    assert parameter.compute.data.item() == 1 + 2**-30
+
+
+def test_amp_master_accumulates_half_gradients_in_float32(ops_backend, lunar):
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    values = np.array([1 + 2**-12, -0.3], dtype=np.float32)
+    parameter = lunar.Parameter(values)
+    assert parameter.master.dtype == np.float32
+    assert parameter.compute.dtype == np.float16
+    assert_close_torch(parameter.data, values, rtol=0, atol=0)
+    assert_close_torch(parameter.compute, values.astype(np.float16))
+
+    # Each contribution fits in float16, but their sum at 1 requires float32.
+    for weight in (1, 2**-12):
+        compute = parameter.to_compute()
+        assert compute.dtype == np.float16
+        (compute * weight).sum().backward()
+
+    assert parameter.grad is parameter.master.grad
+    assert parameter.grad.dtype == np.float32
+    assert isinstance(parameter.grad, ops_backend.xp.ndarray)
+    assert_close_torch(parameter.grad, np.full(2, 1 + 2**-12), rtol=0, atol=0)
 
 
 @pytest.mark.parametrize("requires_grad", [False, True])
