@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — naprawy F2.3aN potwierdzone na CPU i GPU. Następne zadanie to F2.4.
+Ostatnia aktualizacja: 2026-12-13 — testy podstawowych strat F2.4 na CPU. Następne zadanie to F2.4N.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-13 — naprawy F2.3aN potwierdzone na CPU i GPU. 
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.4 — testy podstawowych funkcji strat (PLAN.md §6, „Faza F2”). K-095 pozostaje oznaczony `xfail` do F2.5N. |
-| Testy | F2.3aN. `pytest` — 4283 passed, 1 xfailed, 0 failed, 0 skipped. `pytest -m gpu` — 3853 passed, 0 xfailed, 0 failed, 0 skipped. |
+| Następne zadanie | F2.4N — naprawa K-287 i aktualizacja docstringów strat podstawowych (K-230, K-329). K-095 pozostaje oznaczony `xfail` do F2.5N. |
+| Testy | F2.4. `pytest` — 4307 passed, 2 xfailed (K-095, K-287), 0 failed, 0 skipped. Ostatni `pytest -m gpu` w F2.3aN — 3853 passed, 0 xfailed, 0 failed, 0 skipped. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -377,6 +377,33 @@ Każde uszkodzenie uruchomiono osobno na kopii pakietu poza repozytorium.
 - Pełny `pytest` trwał 112 s, a `pytest -m gpu` 145 s na GTX 1060. Ruff zaliczył wszystkie zmienione pliki Python.
   `ruff check lunarlearn tests` zgłasza te same 76 problemów. Ostrzeżenia GELU odpowiadają K-313.
 
+### Weryfikacja F2.4
+
+| Grupa | Wynik na CPU | Markery |
+|---|---|---|
+| `CrossEntropy`: domyślna oś, indeksy z tablicy i tensora, NCHW, logity ±1000, walidacja etykiet | 6 passed | — |
+| `MeanSquaredError`: zwykłe i rozgłaszane kształty, gradient obu argumentów | 3 passed | — |
+| `BinaryCrossEntropy`: prawdopodobieństwa wewnętrzne i graniczne, typy etykiet, cele `(N, 1)` i `(N,)` | 7 passed | — |
+| `BinaryCrossEntropyWithLogits`: wartości, gradienty i kształty celów | 4 passed, 1 xfailed | K-287 |
+| Cztery straty w `no_grad` | 4 passed | — |
+
+- `CrossEntropy` dodaje domyślne `eps=1e-8` do każdego z `C` przesuniętych składników wykładniczych. Test porównuje z `torch.nn.functional.cross_entropy` powiększoną o średnią z `log1p(C * eps / Z)`, gdzie `Z = sum(exp(logit - max(logits)))`. Gradient wzorca obejmuje tę poprawkę. Dla NCHW użyto `eps=0`.
+- Przy `p=0` i `p=1` wzorzec BCE bierze logarytmy `p` i `1-p` po przycięciu obu do `[eps, 1-eps]`. Test obejmuje domyślny i jawny `eps` oraz zerowy gradient na końcach.
+- K-287 potwierdzony dla logitów `[-2, 1.5, -0.4]` i etykiet `[0, 1, 1]`: wynik `0,980452` dla wektora zamiast `0,413786` z PyTorcha dla kolumny. Po tymczasowej poprawce K-287 na kopii poza repozytorium wszystkie 25 przypadków przeszło z `--runxfail`.
+- Pełny szybki `pytest` trwał 100 s. Ruff zaliczył plik testowy, a `ruff check lunarlearn tests` zgłasza 76 dotychczasowych problemów.
+- Zgłoszono K-329 w docstringu MSE. Aktualizacja tego docstringa jest przewidziana w F2.4N. Brak nowych propozycji Z.
+
+Celowe uszkodzenia sprawdzono pojedynczo na kopii z tymczasową poprawką K-287.
+
+| Uszkodzenie | Testy, które je wykryły |
+|---|---|
+| Suma zamiast średniej w MSE | `test_mean_squared_error_matches_torch_on_both_arguments` dla `matrix` i `broadcast` |
+| Normalizacja `CrossEntropy` po ostatniej osi przy `axis=1` | `test_cross_entropy_channel_axis_and_extreme_logits_match_torch` |
+| Rozgłoszenie `(N, 1)` i `(N,)` do `(N, N)` w BCE | `test_binary_loss_pairs_one_target_with_each_prediction[bce-vector]` |
+| Przywrócenie rozgłaszania `(N, N)` w BCE z logitów | `test_binary_loss_pairs_one_target_with_each_prediction[logits-vector]` |
+| Stałe `eps=1e-8` mimo `eps=0` w `CrossEntropy` | `test_cross_entropy_channel_axis_and_extreme_logits_match_torch` |
+| Stałe `eps=1e-8` mimo własnego `eps` w BCE | `test_binary_cross_entropy_clips_endpoint_probabilities[custom]` |
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -417,7 +444,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Module, kontenery, Stateful | `nn/*.py`, `nn/layers/base_layer.py`, `core/stateful.py` | Rdzeń | L4 | L2 | Zgodność forwardu i gradientów `Sequential` z PyTorchem. F2.1N potwierdziło przejście po drzewie, unikatowe parametry, inspekcję, niezależne kopie stanu i wczytanie leniwych wag przed pierwszym forwardem. Sprawdzono wczytanie stanu CPU ↔ GPU i zachowanie cykli oraz współdzielenia przez `Stateful.to`. F2.1a pokrywa kopie zwykłych tablic, ponowny zapis stanu odłożonego, tryby po `summary`, liczniki i krotki. F2.1aN potwierdza gradienty po `summary`, inspekcję dzieci warstw, `SharedBlock` dla zwykłego `Module`, przejście po zagnieżdżonych sekwencjach i walidację ich długości przy wczytywaniu stanu. `zero_grad` czeka na K-095. Otwarte też K-304 (F3, F7), K-302 i K-305 (F4). |
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L4 | F2.2N potwierdziło wartości i gradienty aktywacji oraz rozkłady i ortogonalność wag na CPU i w przypadkach GPU z F2.2. F2.2a sprawdza flagę `uniform`, losowość `Orthogonal` i domyślny bias. F2.2aN potwierdziło pojedyncze wywołanie hooków na wyniku końcowym, zachowanie float32 przy skalowaniu wag i działanie `leaky_relu` na CPU przy aktywnym GPU. Integracja z warstwami konwolucyjnymi i RNN pozostaje w K-060 i K-265. K-313 dotyczy gradientu `power` w rdzeniu. |
 | Warstwy | `nn/layers/` | Rdzeń | L4 | L4 (podstawowe), L0 (pozostałe) | F2.3N potwierdziło na CPU i GPU wartości oraz gradienty `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU` i `Identity` w przypadkach opisanych w §1. `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Przegląd F2.3N-C potwierdził te wyniki. F2.3a potwierdziło inicjalizację `auto`, skalę i normalizację przy transpozycji wag, metadane kształtu oraz `Dense` i `Dropout` na GPU w `autocast`. F2.3aN zamknęło K-325–K-327. Nadmiarowy klucz odłożonego stanu opisuje K-328. Pozostałe warstwy czekają m.in. na K-013, K-060, K-061, K-098, K-161, K-162, K-169, K-291–K-296, K-299. `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
-| Funkcje strat | `nn/loss/` | Rdzeń | L4 | L0 | YOLOLoss zależy od `train/models/detection/utils.py`. Wartości i gradienty CrossEntropy, MSE i strat binarnych zgodne z PyTorchem w sondzie F1.11. K-230, K-231, K-287. |
+| Funkcje strat | `nn/loss/` | Rdzeń | L4 | L2 (podstawowe w przechodzących przypadkach), L0 (pozostałe) | F2.4 porównuje wartości i gradienty `CrossEntropy`, `MeanSquaredError` i obu strat binarnych z PyTorchem na CPU. Wariant z logitami `(N, 1)` i celami `(N,)` ma `xfail` (K-287). K-230 i K-329 dotyczą docstringów. `YOLOLoss` zależy od `train/models/detection/utils.py`. |
 | Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L0 | `Adam` ma test przeniesienia stanu po pierwszym kroku i zgodności drugiego kroku z CPU (L1 dla tego wariantu). Dla `SGD` sprawdzono jeden krok bez biasu na CPU i GPU względem wzoru `W − lr · grad` z gradientem PyTorcha. K-095, K-204, K-222, K-270–K-273, K-288, K-297 |
 | Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L0 | K-226, K-254 |
 | Regularyzatory | `nn/regularizers/` | Zostaje | L2 | L0 | jacobian, hessian_trace (i inne wymagające pochodnych 2. rzędu — do ustalenia w F3) **zamrożone** (D-008, K-014). K-298. |
@@ -779,6 +806,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-326 | naprawione (`60f2959`) | `nn/layers/base_layer.py:116–145` | Dawny bias `(nodes, 1)` dodawał wartości według próbek (K-199). Po transpozycji przy wczytaniu te same wartości były przypisane do jednostek. Usunięto konwersję z `Dense`. Wspólna metoda zgłasza `ValueError` o kształcie, dla leniwej warstwy przy pierwszej inicjalizacji. Zadanie: F2.3aN. |
 | K-327 | naprawione (`60f2959`) | `nn/layers/dense.py:65–89`, `nn/layers/dropout.py:32–37` | Walidacja odrzucała `np.float32` i `np.float16` w `keep_prob` i `gain`. `np.float64` w `keep_prob` promowało wynik `Dense` z float32 do float64. Walidacja przez `numbers.Real` przyjmuje te skalary, a zapis jako `float` zachowuje typ wyniku. Zadanie: F2.3aN. |
 | K-328 | otwarte | `nn/layers/base_layer.py:107,129–130` | `BaseLayer` odkłada nadmiarowe klucze wczytane do warstwy bez parametrów. Po wczytaniu starego stanu `Dropout` ponowny zapis przed `initialize()` zachowuje odłożony klucz `keep_prob`. Próba z wartością 0,8 w stanie i 0,5 w konstruktorze potwierdziła ustawienie 0,5 oraz zniknięcie odłożonego klucza po `initialize()`. Do uwzględnienia przy sprawdzaniu nadmiarowych kluczy w F4. |
+| K-329 | otwarte | `nn/loss/loss.py:225–238` (`MeanSquaredError`) | Docstring obiecuje konwersję indeksów klas na one-hot. `forward` przekazuje argumenty do `ops.mean_squared_error`, które odejmuje tensory według reguł rozgłaszania. Dla predykcji `(2, 3)` i całkowitych etykiet `[0, 2]` operacja zgłasza `ValueError` o niezgodnych kształtach. Uwzględnić przy aktualizacji docstringa MSE przewidzianej w F2.4N. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
