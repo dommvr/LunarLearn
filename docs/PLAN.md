@@ -263,6 +263,8 @@ w tabeli są potwierdzone, a kolejność wynika z tego, co blokuje kolejne zadan
 | F2.1aN | N | Naprawa K-303, K-306–K-309 | jw. | zielone na CPU i GPU | Codex · medium |
 | F2.2 | T | `nn/activations/`, `nn/initializations/`: wartości, gradienty, krańce, rozkłady, układ wag (D-061), jądra konwolucji także `gpu` | torch, wzory He/Xavier/LeCun/Orthogonal | testy + xfail K-096, K-113, K-201, K-202, K-265–K-267 | Codex · high |
 | F2.2N | N | Naprawa K-096, K-113 (aktywacje), K-201, K-202, K-265, K-266, K-267 | jw. | zielone na CPU i GPU; L4 | Codex · high |
+| F2.2a | T | Luki z przeglądu F2.2N-C (Z-055): `uniform` w `initialize_weights`, losowość `Orthogonal`, domyślny bias; nowe K | torch, wzory i kontrakt D-045 | testy + xfail K-314–K-316; cztery uszkodzenia z przeglądu dają porażkę | Codex · medium |
+| F2.2aN | N | Naprawa K-314–K-316 | jw. | zielone na CPU i GPU | Codex · medium |
 | F2.3 | T | `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU`, `Identity` | `torch.nn.Linear` z przekopiowanymi wagami, fwd+bwd | testy + xfail K-060, K-113, K-199, K-268, K-269 | Codex · high |
 | F2.3N | N | Naprawa K-033 (docstring), K-060 (`Dense`), K-113 (`ReLU`), K-199, K-268, K-269 | jw. | zielone na CPU i GPU; L4 | Codex · high |
 | F2.4 | T | Klasy strat: CrossEntropy (D-044), MSE, BCE, BCE z logitów | `torch.nn.functional` | testy + xfail K-287 | Codex · medium |
@@ -304,8 +306,9 @@ backward) na CPU. Transformera (gr. 10) i GPU sonda nie objęła.
 0. **Domknięcie rdzenia** (przed `CheckpointBlock` i Transformerem): `checkpoint` odtwarza stan generatora losowego (K-106) i ustawienia
    `autocast` (K-253) przy ponownym liczeniu, jak `torch.utils.checkpoint` z `preserve_rng_state=True`; czytelny błąd dla gradientu
    liczb zespolonych (K-109, D-060); `Tensor(np.int64(300), dtype="uint8")` i listy spoza zakresu → błąd jak w PyTorchu (K-220);
-   `ops.slice` z tablicą hosta i indeksem na GPU (K-221); `visualize` w konsoli cp1250 (K-099). Wyrocznia: PyTorch. Effort: xhigh
-   dla K-106 i K-253, reszta medium, więc warto podzielić na dwie pary.
+   `ops.slice` z tablicą hosta i indeksem na GPU (K-221); `visualize` w konsoli cp1250 (K-099); potęga o stałym całkowitym wykładniku
+   i ujemnej podstawie bez zbędnego `log(x)` w backwardzie, sprawdzana z `np.errstate(invalid="raise")`, także przez `gelu` (K-313,
+   Z-054). Wyrocznia: PyTorch. Effort: xhigh dla K-106 i K-253, reszta medium, więc warto podzielić na dwie pary.
 1. **Konwolucje i pooling:** `conv_nd`, `conv_transpose_nd`, `depthwise_separable`, MaxPool, AveragePool, global pooling
    (vs `torch.nn.functional.conv{1,2,3}d`, `conv_transpose*`, stride/padding/groups/dilation). Błędy zasłaniają się kolejno: K-060
    (`auto`), K-203 (zerowane atrybuty), K-299 (`transpose` z krotką), K-162 (zapis do bufora), K-013 (nazwy operacji). W N także K-161
@@ -319,7 +322,8 @@ backward) na CPU. Transformera (gr. 10) i GPU sonda nie objęła.
    (`ClassEncoding`), K-304 (`ClassEncoding` gubi stan wczytany przed pierwszym forwardem). `PatchEmbedding` blokuje K-268, który naprawia F2.3N. Sonda: positional encoding, DropPath, LambdaLayer
    i CheckpointBlock działają.
 4. **Rekurencyjne:** RNN/LSTM/GRU (komórki i wrappery) vs torch — **uwaga na kolejność bramek przy kopiowaniu wag**; ConvLSTM po gr. 1.
-   K-061 (wrappery nie powstają), K-296 (komórka użyta samodzielnie nie inicjalizuje wag), K-265 (układ wag `(n_in, hs)`).
+   K-061 (wrappery nie powstają), K-296 (komórka użyta samodzielnie nie inicjalizuje wag), K-265 (układ wag `(n_in, hs)`; od F2.2N
+   odchylenie He i LeCun jest tu złe, więc test porównuje je ze wzorem dla `n_in` różnego od `hs`).
 5. **Pozostałe straty:** Focal, Huber, KL, Dice, Triplet (YOLOLoss → F7). K-231: `Focal` nie daje się utworzyć, a jej docstring nie
    zgadza się z `ops.focal`. Ten sam błąd konstruktora ma `GANLoss`, więc naprawić oba.
 6. **Pozostałe 19 optymalizatorów** — wiersze w tabeli testów z F2.5; torch gdzie istnieje odpowiednik, inaczej wzór z publikacji.
@@ -895,6 +899,56 @@ Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadn
 Jeśli nie ma uwag — napisz to wprost.
 ```
 
+#### F2.2a — luki w testach aktywacji i inicjalizacji (T)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F2.2a (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F2” w §6.
+Zakres: tests/nn/activations/test_activations.py, tests/nn/initializations/test_initializations.py.
+Przeczytaj w docs/STATUS.md „Przegląd F2.2N-C”, D-045, D-061 i K-314–K-316. Wykorzystaj istniejące tabele i fixture `ops_backend`.
+Wyrocznia: PyTorch, wzory i kontrakt D-045.
+
+Część A. Kod jest tu poprawny, więc testy mają przejść od razu, bez xfail. Jeśli któryś nie przechodzi, zapisz K i zgłoś.
+1. `initialize_weights` z `uniform=True` i `uniform=False` dla `he`, `xavier`, `lecun` oraz `auto`: rozkład zgodny z flagą.
+   Skorzystaj z `_assert_distribution`.
+2. `Orthogonal` losuje, dla macierzy wysokiej i szerokiej: różne seedy dają różne wagi, ten sam seed te same. Na próbie ok. 2000
+   macierzy średnia każdego elementu jest bliska 0. Element ma wariancję 1/max(wiersze, kolumny), z niej policz błąd standardowy
+   i przyjmij 6 błędów. W próbie przeglądu poprawny kod dawał ok. 2, kod bez korekty znaków ok. 37.
+3. Domyślny bias 0,01 także dla `leaky_relu` i `elu`, a 0 dla aktywacji spoza rodziny ReLU, np. `tanh`.
+
+Część B. Potwierdzone błędy, xfail(strict=True) z numerem K. Przypadki, które dziś przechodzą, zostaw bez markera.
+4. K-314: hook aktywacji na wejściu, dla każdej pozycji `_CASES` poza `linear` i "None". Hook wywołuje się raz i dostaje wynik
+   aktywacji. Hook zwracający `out * 0.5` daje wynik i gradient równe PyTorchowi pomnożonemu przez 0,5.
+   `linear` zwraca wejście i nie jest operacją, więc sam hooka nie wywołuje (bez xfail).
+5. K-315: przy `DTYPE=float32` i `gain=np.sqrt(2)` wagi są float32, przez `initialize_weights` dla każdej metody i bezpośrednio
+   przez `Orthogonal`.
+6. K-316 (marker `gpu`): tensor na CPU przy włączonym GPU, dla całego `_CASES`. Wynik i gradient zostają na CPU i zgadzają się
+   z PyTorchem.
+K-313 nie testuj, jest w F3 gr. 0.
+
+Kontrola czułości: cztery uszkodzenia z tabeli w „Przeglądzie F2.2N-C”. Każde musi dać porażkę.
+```
+
+#### F2.2aN — naprawa K-314–K-316
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F2.2aN (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
+Napraw: K-314, K-315, K-316 i wszystkie xfaile dodane w F2.2a. Marker K-095 zostaje dla F2.5N.
+Kontrakt: D-045 w docs/STATUS.md i prompt F2.2a.
+Zakres zmian: lunarlearn/nn/activations/activations.py, lunarlearn/nn/initializations/initializations.py.
+Poniższe rozwiązania sprawdzono na kopii: testy próbne na CPU i GPU oraz cały szybki `pytest` przeszły.
+- K-314: kroki pośrednie w `with _suppress_activation_hooks():`, potem `grad_fn` i na końcu `_apply_activation_hooks(out, x)`, tak jak
+  w operacjach złożonych w `core/tensor/ops.py`. Obie funkcje importuj z `lunarlearn.core.tensor.ops`. Dotyczy `leaky_relu`, `swish`,
+  `mish`, `gelu` (oba warianty), `softplus` i `selu`. W `relu6` zrób to samo, żeby hook widział `grad_fn = "relu6"`, a nie `"clip"`.
+  Aktywacji, które od razu zwracają wynik jednej operacji z `ops`, nie zmieniaj.
+- K-315: `float(gain)` w `initialize_weights` i w `Orthogonal`.
+- K-316: usuń tworzenie `alpha` przez `backend.xp` i licz `x * alpha` ze skalarem Pythona.
+Sprawdź, że tests/amp i testy `checkpoint` nadal przechodzą. Uruchom `pytest` i `pytest -m gpu`.
+```
+
 #### F2.3 — warstwy podstawowe (T)
 
 **Agent · effort:** Codex · high
@@ -939,8 +993,8 @@ Napraw: K-033, K-060 (część `Dense`), K-113 (warstwa `ReLU`), K-199, K-268, K
 Kontrakt: prompt F2.3 i D-061 w docs/STATUS.md.
 Zakres zmian: nn/layers/dense.py, dropout.py, flatten.py, activation.py, relu.py, identity.py oraz `initialize_weights`
 w nn/initializations/initializations.py (wszystko w lunarlearn/).
-- K-060 ma dwie przyczyny: walidacja w `Dense.__init__` nie zna `auto`, a `initialize_weights` nie przekazuje `activation` do
-  `get_initialization`. Walidację oprzyj na `get_initialization`, żeby lista nazw była w jednym miejscu. Ta sama walidacja jest
+- K-060: walidacja w `Dense.__init__` nie zna `auto`. Drugą przyczynę, brak `activation` w `initialize_weights`, usunęło już F2.2N.
+  Walidację oprzyj na `get_initialization`, żeby lista nazw była w jednym miejscu. Ta sama walidacja jest
   w konwolucjach, które naprawi F3 gr. 1. Zapisz w K-060, co zostaje.
 - K-199: bias (1, nodes), czyli tak jak w docstringu i w warstwach rekurencyjnych.
 - K-268: liczba cech wejścia to ostatnia oś, także przy leniwej inicjalizacji.
@@ -1498,3 +1552,4 @@ Commit: "W{n}: ...".
 | 2026-12-13 | Punkt kontrolny F1 (F1.11): M0 osiągnięty. F2 rozpisana na osobne T i N z promptami i przeglądami, z nowym F2.6a (komponenty treningu wydzielone z F2.7). Szkic F3 z wynikami sondy i nową grupą 0 (K-099, K-106, K-109, K-220, K-221, K-253). K-252 do F2.7, K-258 z F2.7 do F2.6a, K-023, K-234, K-272 i K-286 do F4, K-059 do F6. Szablon T: kontrola czułości i wyjątek od reguły 30% dla znanych K. Szablon R: sonda następnej fazy przed pisaniem promptów. Z-005: bez osobnego zadania na ruff, reguła w AGENTS.md §6. Z-015 odrzucona. | Sonda uruchomiła każdy moduł F2 i większość F3. Znalazła 40 nowych błędów (K-260–K-299), z czego 29 w ścieżce do M1. Przeglądy C w F1 cztery razy znalazły testy, które przechodziły na zepsutym kodzie. |
 | 2026-12-13 | Zamknięta historia F0–F1 przeniesiona bez zmian do `docs/archive/F0-F1.md`: weryfikacje, naprawione K, rozpatrzone Z i prompty F0–F1. | Decyzja właściciela w F1.11. Agent czyta STATUS.md na starcie każdego zadania, a ok. 70% pliku dotyczyło spraw zamkniętych. |
 | 2026-12-13 | Nowe zadania F2.1a (T) i F2.1aN (N) przed F2.2: osiem luk w testach z przeglądu F2.1N-C oraz K-303 i K-306–K-309 (Z-053). K-304 do F3 gr. 3 i 9 oraz F7, K-305 do F4, kopiowanie gradientu w `WeightNorm` (K-097) do F3 gr. 8. K-302 w F4 z ustalonym zachowaniem (D-065, Z-052). | Polecenie właściciela po F2.1N-C. `summary()` na leniwym modelu wyłącza jego uczenie, a osiem zepsutych wersji kodu przechodziło wszystkie testy. |
+| 2026-12-13 | Nowe zadania F2.2a (T) i F2.2aN (N) przed F2.3: cztery luki w testach z przeglądu F2.2N-C oraz K-314–K-316 (Z-055). K-313 do F3 gr. 0 (Z-054). W F3 gr. 4 test skali wag RNN (K-265). Z promptu F2.3N usunięto przyczynę K-060 naprawioną w F2.2N. | Polecenie właściciela po F2.2N-C. Hooki aktywacji dają po cichu zły wynik dla `swish`, `mish` i `gelu`, a cztery zepsute wersje inicjalizacji przechodziły wszystkie testy. |

@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — przegląd F2.2N-C zakończony. Propozycja Z-055 dotyczy następnego zadania.
+Ostatnia aktualizacja: 2026-12-13 — przegląd F2.2N-C zakończony, Z-054 i Z-055 przyjęte. Następne zadanie to F2.2a.
 
 ---
 
@@ -14,7 +14,7 @@ Ostatnia aktualizacja: 2026-12-13 — przegląd F2.2N-C zakończony. Propozycja 
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.2N-C — zalecany przegląd aktywacji i inicjalizacji. Potem F2.3 — testy warstw podstawowych (PLAN.md §6, „Faza F2”). |
+| Następne zadanie | F2.2a — luki w testach aktywacji i inicjalizacji (PLAN.md §6, „Faza F2”), potem F2.2aN i F2.3. Marker K-095 zostaje do F2.5N. |
 | Testy | F2.2N. Pełny `pytest` — 4085 passed, 1 xfailed (K-095), 0 failed, 0 skipped. Pełny `pytest -m gpu` — 3830 passed, 0 xfailed, 0 failed, 0 skipped. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
@@ -617,10 +617,10 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-310 | naprawione (`07f318c`) | `nn/activations/__init__.py:8,26` | Dodano import i wpis w `__all__`, więc `relu6` jest dostępne bezpośrednio z pakietu. |
 | K-311 | naprawione (`07f318c`) | `nn/initializations/initializations.py:194` | Własny inicjalizator `init(shape)` dostawał nieobsługiwane `uniform=`. Wywołanie przekazuje kształt, a `initialize_weights` stosuje `gain` do wyniku. |
 | K-312 | naprawione (`07f318c`) | `nn/initializations/initializations.py:152,194` | `'ORTHOGONAL'` rozpoznawało funkcję, ale wybór argumentów zależał od pisowni i przekazywał nieobsługiwane `uniform=`. Dyspozycja używa zwróconej funkcji po rozpoznaniu nazwy. |
-| K-313 | otwarte | `core/tensor/ops.py:886–894`, `nn/activations/activations.py:217` | Dla ujemnego wejścia `x ** 3` wylicza pochodną po stałym wykładniku przez `log(x)`. Przy domyślnym NumPy daje ostrzeżenie znane z K-111, a w `np.errstate(invalid="raise")` przerywa backward, np. `gelu(Tensor([-3.0, 0.4], requires_grad=True)).sum().backward()` na CPU. Potwierdzone w F2.2N. → Z-054. |
-| K-314 | otwarte | `nn/activations/activations.py:77,173,193,217,219,239,280` | `leaky_relu`, `swish`, `mish`, `gelu`, `softplus` i `selu` wywołują hooki aktywacji wejścia na krokach pośrednich, wbrew D-045 (raz, na wyniku końcowym). Hook zwracający `out * 0.5` daje dla `swish` mnożnik 0,25 zamiast 0,5, a dla `gelu` od 0,42 do 1,18, bez błędu. `softplus` podaje hookowi `-x`, a `selu` wynik przed skalą. Błąd starszy niż F2.2N, które usunęło go w `sigmoid`, `softmax`, `log_softmax` i `elu`. Sprawdzona próba: kroki w `_suppress_activation_hooks()`, potem `_apply_activation_hooks(out, x)`. |
-| K-315 | otwarte | `nn/initializations/initializations.py:114,228` | `gain` typu `np.float64`, np. `np.sqrt(2)`, przy `DTYPE=float32` daje wagi float64, wbrew docstringowi `Orthogonal`. Według reguł promocji NumPy 2 skalar `np.float64` podnosi typ tablicy, a `float` Pythona nie. Do `07f318c` dotyczyło to tylko `orthogonal`. `Parameter` rzutuje z powrotem, więc `Dense` działa poprawnie. Sprawdzona próba: `float(gain)`. |
-| K-316 | otwarte | `nn/activations/activations.py:75–77` | `leaky_relu` tworzy `alpha` przez `backend.xp`, więc dla tensora na CPU przy włączonym GPU zgłasza `RuntimeError` o różnych urządzeniach. Pozostałe aktywacje działają. Błąd starszy niż F2.2N. Sprawdzona próba: `x * alpha` ze skalarem Pythona, typ float32 zostaje. |
+| K-313 | otwarte | `core/tensor/ops.py:886–894`, `nn/activations/activations.py:217` | Dla ujemnego wejścia `x ** 3` wylicza pochodną po stałym wykładniku przez `log(x)`. Przy domyślnym NumPy daje ostrzeżenie znane z K-111, a w `np.errstate(invalid="raise")` przerywa backward, np. `gelu(Tensor([-3.0, 0.4], requires_grad=True)).sum().backward()` na CPU. Potwierdzone w F2.2N. Zadanie: F3 gr. 0. |
+| K-314 | otwarte | `nn/activations/activations.py:77,173,193,217,219,239,280` | `leaky_relu`, `swish`, `mish`, `gelu`, `softplus` i `selu` wywołują hooki aktywacji wejścia na krokach pośrednich, wbrew D-045 (raz, na wyniku końcowym). Hook zwracający `out * 0.5` daje dla `swish` mnożnik 0,25 zamiast 0,5, a dla `gelu` od 0,42 do 1,18, bez błędu. `softplus` podaje hookowi `-x`, a `selu` wynik przed skalą. Błąd starszy niż F2.2N, które usunęło go w `sigmoid`, `softmax`, `log_softmax` i `elu`. Sprawdzona próba: kroki w `_suppress_activation_hooks()`, potem `_apply_activation_hooks(out, x)`. Zadanie: F2.2aN. |
+| K-315 | otwarte | `nn/initializations/initializations.py:114,228` | `gain` typu `np.float64`, np. `np.sqrt(2)`, przy `DTYPE=float32` daje wagi float64, wbrew docstringowi `Orthogonal`. Według reguł promocji NumPy 2 skalar `np.float64` podnosi typ tablicy, a `float` Pythona nie. Do `07f318c` dotyczyło to tylko `orthogonal`. `Parameter` rzutuje z powrotem, więc `Dense` działa poprawnie. Sprawdzona próba: `float(gain)`. Zadanie: F2.2aN. |
+| K-316 | otwarte | `nn/activations/activations.py:75–77` | `leaky_relu` tworzy `alpha` przez `backend.xp`, więc dla tensora na CPU przy włączonym GPU zgłasza `RuntimeError` o różnych urządzeniach. Pozostałe aktywacje działają. Błąd starszy niż F2.2N. Sprawdzona próba: `x * alpha` ze skalarem Pythona, typ float32 zostaje. Zadanie: F2.2aN. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -655,5 +655,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 |---|---|---|---|---|
 | Z-052 | 2026-12-13 | F2.1N, Codex | W F4 ustalić zachowanie `state_dict()` dla cykli (K-302) i pokryć testem referencję dziecka do rodzica. `Stateful.to()` już obsługuje taki graf. | przyjęta → F4 w PLAN.md, zachowanie ustala D-065 |
 | Z-053 | 2026-12-13 | F2.1N-C, Claude Code | Przed F2.2 dodać małą parę F2.1a (T) i F2.1aN (N): testy na osiem uszkodzeń z „Przeglądu F2.1N-C”, których dziś nic nie wykrywa, oraz K-303 i K-306–K-309. K-303 wyłącza uczenie po `summary()`, więc dotyczy ścieżki do M1. K-304 przypisać do F3 gr. 3 i 9 oraz F7, K-305 do F4. | przyjęta → F2.1a i F2.1aN (tabela F2 i prompty w PLAN.md), F3 gr. 3, 8 i 9, F4, F7 |
-| Z-054 | 2026-12-13 | F2.2N, Codex | Rozważyć K-313 w F3 gr. 0 i sprawdzić backward potęgi o stałym całkowitym wykładniku dla ujemnej podstawy z `np.errstate(invalid="raise")`. Obliczenie zbędnej pochodnej po wykładniku przerywa wtedy backward przybliżonej GELU. | otwarta |
-| Z-055 | 2026-12-13 | F2.2N-C, Claude Code | Przed F2.3 dodać małą parę F2.2a (T) i F2.2aN (N): testy na cztery uszkodzenia z „Przeglądu F2.2N-C”, których dziś nic nie wykrywa, oraz K-314–K-316. `Dense` używa wszystkich aktywacji, więc F2.3 powinno zacząć od poprawnych hooków. Przy okazji poprawić prompt F2.3N, który opisuje przyczynę K-060 naprawioną już w F2.2N. | pilna |
+| Z-054 | 2026-12-13 | F2.2N, Codex | Rozważyć K-313 w F3 gr. 0 i sprawdzić backward potęgi o stałym całkowitym wykładniku dla ujemnej podstawy z `np.errstate(invalid="raise")`. Obliczenie zbędnej pochodnej po wykładniku przerywa wtedy backward przybliżonej GELU. | przyjęta → F3 gr. 0 w PLAN.md |
+| Z-055 | 2026-12-13 | F2.2N-C, Claude Code | Przed F2.3 dodać małą parę F2.2a (T) i F2.2aN (N): testy na cztery uszkodzenia z „Przeglądu F2.2N-C”, których dziś nic nie wykrywa, oraz K-314–K-316. `Dense` używa wszystkich aktywacji, więc F2.3 powinno zacząć od poprawnych hooków. Przy okazji poprawić prompt F2.3N, który opisuje przyczynę K-060 naprawioną już w F2.2N. | przyjęta → F2.2a i F2.2aN (tabela F2 i prompty w PLAN.md), prompt F2.3N, F3 gr. 4 |
