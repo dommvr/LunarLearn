@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — F1.10 (AMP), etap T. Przed naprawą przegląd wyroczni.
+Ostatnia aktualizacja: 2026-12-13 — zakończono F1.10 (AMP). Zalecany przegląd F1.10-C przed punktem kontrolnym F1.11.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-13 — F1.10 (AMP), etap T. Przed naprawą przegl
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.10 — przegląd testów i naprawa K-193 oraz K-235–K-244. K-245 pozostaje poza zakresem. |
-| Testy | F1.10 T, `pytest` — 3749 passed, 3866 deselected, 0 failed, 0 skipped, 8 xfailed. |
+| Następne zadanie | F1.10-C (zalecany), potem F1.11 — punkt kontrolny F1 i rozpisanie F2. Przypisać K-245 (Z-048). Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
+| Testy | F1.10 N, `pytest` — 3757 passed, 3866 deselected. `pytest -m gpu` — 3807 passed, 3816 deselected. Oba zestawy mają 0 failed, 0 skipped i 0 xfailed. Ostatni przebieg `pytest -m slow` w F1.8-C dał 60 passed. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -950,6 +950,13 @@ testy operacji F1.4–F1.7e. CuPy 14.2.0 wykryło jedną kartę. W każdym przeb
 - PyTorch 2.15.0+cpu udostępnia `torch.amp.GradScaler("cpu")`. Po kolejnych krokach przy skali początkowej 16, interwale 2 i inf/nan na pozycjach 2 i 6 zwrócił 16, 8, 8, 16, 16, 8, 8, 16, 16, 32. Na CPU skaler dynamiczny już odtwarza tę sekwencję.
 - Szybki zestaw przeszedł z 8 strict xfail. Ruff dla testów przechodzi, dla całego repozytorium pozostaje 96 zgłoszeń. Ustawienia cache CuPy i wątków jak w F1.8. K-245 i Z-048 dotyczą integracji z `Trainer`.
 
+### Weryfikacja F1.10, etap N
+
+- Po commicie testów `c0f304d` przejrzano wyrocznie. Dla wariancji populacyjnej pochodna to 2(x − średnia)/n. Hook mnoży ją przez 3. Wartości są dokładnie reprezentowalne w float16. Dodatkowe porównanie z wyłączonym AMP dopuszcza błąd względny równy epsilon float16. Suma wkładów 1 i 2⁻¹² sprawdza akumulację w masterze float32. Skaler dynamiczny porównano po każdym kroku z PyTorchem na CPU.
+- Przed zdjęciem markerów wszystkie 62 przypadki z tabeli przeszły z `--runxfail`. Po zdjęciu 25 markerów porównanie AST potwierdziło identyczne ciała funkcji i klas w trzech plikach. K-193 i K-235–K-244 zamyka drugi commit F1.10, bezpośrednio po `c0f304d`.
+- Dodatkowa próba z SGD na CPU i GPU objęła dwa modele, odrzucenie kroku z inf, kolejny krok po wyzerowaniu gradientów oraz clipping w miejscu i przez zastąpienie tablicy. Dla wagi 1, gradientu 3, progu 2 i współczynnika uczenia 0,25 oba sposoby dały 0,5.
+- Szybki zestaw trwał 94,85 s, GPU 116,51 s. `ruff check tests lunarlearn/amp lunarlearn/core/tensor/parameter.py` przechodzi. W całym projekcie 95 zgłoszeń wobec 96 przed zadaniem. Bez nowych Q. K-245 pozostaje otwarte do przydziału w F1.11.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -986,7 +993,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L4 | Pomocniki, konteksty, CLI, stan generatorów i wycofanie zmian po błędach sprawdzone na CPU/GPU. Po `use_gpu()` predykcja, gradient i krok SGD w float32 zgadzają się z CPU. Wynik CPU potwierdzony w PyTorchu. Strażnik K-004 przechodzi. |
 | Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L4 | Gradienty, hooki, kopie, maski i promocja typów sprawdzone na CPU. Transfery z gradientem i `checkpoint` zgodne z PyTorchem, także na CuPy. Sprawdzono wczytywanie danych i gradientów między urządzeniami oraz narzędzia konwolucji i interpolacji grupy C. F1.7dN potwierdza zwalnianie wyników pośrednich w `checkpoint` (K-195). Sprawdzono rzeczywisty brak pamięci w puli CuPy i ponowienia po `MemoryError` (K-194). Otwarte K-015, K-099 i K-106. |
 | Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. Grupa C obejmuje ścieżki awaryjnego przetwarzania kolumn z F1.7c, a grupa A granice `clip` z F1.7e. Grupa B przechodzi przypadki brzegowe `logsumexp`, powtórzonych zapisów `scatter` i gradientów `concatenate(axis=None)`. Testy A–D działają po przełączeniu w jednym procesie. 469 przypadków float32 sprawdza urządzenie wyników i gradientów przy przeciwnym ustawieniu backendu. K-109 pozostaje poza tym pokryciem. |
-| Mixed precision | `amp/` | Rdzeń | L4 | L0 | Sprawdzono leniwą inicjalizację skalera bieżącym `SCALING_FACTOR` i odtworzenie konfiguracji przez JSON (L1 dla tych ścieżek). K-193. |
+| Mixed precision | `amp/` | Rdzeń | L4 | L4 | Na CuPy sprawdzono typy obliczeń i wyników, hooki po rzutowaniu i gradienty. Na CPU i GPU potwierdzono akumulację w masterze float32, odskalowanie i sekwencję skali. Na CPU również wznowienie w połowie interwału wzrostu. Integracja z `Trainer` czeka na K-245. |
 | Module, kontenery, Stateful | `nn/*.py`, `core/stateful.py` | Rdzeń | L4 | L1 | `Stateful.to` na `Module` przenosi stan w obu kierunkach z zachowaniem cykli i współdzielenia. Testy pozostałych metod i kontenerów w F2. |
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L0 | K-096, K-201, K-202 |
 | Warstwy | `nn/layers/` | Rdzeń | L4 | L0 | `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Predykcja i gradient w tym wariancie zgodne z PyTorchem i między CPU a GPU (L4 dla tego wariantu). K-013, K-060, K-061, K-098, K-161, K-162, K-169, K-199. `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
@@ -1078,6 +1085,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-054 | 2026-12-13 | **Przenoszenie modelu** (F1.8, D8). `Stateful.to(device)` działa w miejscu i zwraca `self`. Przenosi stan modelu, w tym tablice, dane i gradienty tensorów, bez przechodzenia po grafie. Optymalizator przenosi się przez `optimizer.to(device)`. Przed tworzeniem leniwych wag na GPU trzeba też wywołać `use_gpu()`. Osobne `Tensor.to` zachowuje zasady D-052. |
 | D-055 | 2026-12-13 | **Kontrola odczytów backendu** (F1.8, D15–D17). Testy operacji przełączają urządzenie w procesie pytest. Testowy YAML izoluje testy od ustawień użytkownika i zaczyna od float32, a fixture `lunar` ustawia float64. F1.9 usunęło `core/engine/`, dwa stare moduły konwolucji i ich wyłączenia. Strażnik wykrywa też pośrednie odczyty opisane w Z-043. |
 | D-056 | 2026-12-13 | **Usunięcie starego silnika bez selektora fuzji i estymatora partii** (odpowiedź na Q-11, Z-044, uzupełnia D-005). Użytkownik wybiera stratę jawnie, jak w PyTorchu. Dla sigmoid + BCE i softmax + CE są to `BinaryCrossEntropyWithLogits` i `CrossEntropy`, podawane na logitach bez końcowej aktywacji. Pozostałe pary liczy zwykła strata po aktywacji, a połączony gradient wynika z reguły łańcuchowej w autogradzie. `safe_batch_size` zastępuje ponawianie z D-053. `check_for_fusion`, `fuse` i `safe_batch_size` znikają bez następców w API. |
+| D-057 | 2026-12-13 | **Stan skalera dynamicznego** (F1.10, K-241). `DynamicLossScaler.state_dict()` zapisuje stan między krokami optymalizatora. `load_state_dict(state)` odtwarza w tym samym obiekcie bieżącą skalę, `temp_scale`, mnożnik, granice, interwał i licznik poprawnych kroków. Istniejące `get_config` i `from_config` zachowują swój format. |
 
 ### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (weryfikacja F1.9)
 
@@ -1451,7 +1459,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-190 | naprawione (`4b7afc5`) | `core/tensor/ops.py:232` (`_random_uniform_impl`) | Rzutowanie próbek float64 na float32 mogło zaokrąglić je do wykluczonej granicy `high` (3 razy na 10⁸ losowań z [0, 1)). Takie próbki dostają największą wartość poniżej `high`. |
 | K-191 | naprawione (`4b7afc5`) | `core/tensor/ops.py:3872` (`_dropout_impl`) | `dropout(keep_prob=0)` zwracał zera w domyślnym typie i bez gradientu, choć docstring wymaga (0, 1]. Wartości powyżej 1 były traktowane jak 1. Teraz `ValueError`, jak w warstwach. |
 | K-192 | naprawione (`f54a3c1`) | `core/tensor/ops.py:3232` (`_nll_loss_impl`) | Przed walidacją indeks 5 przy dwóch klasach zawijał się na GPU do klasy 1 (CPU zgłaszał `IndexError`), a −1 oznaczało ostatnią klasę na obu urządzeniach. PyTorch odrzuca etykiety spoza [0, C), z wyjątkiem `ignore_index`. Kontrola na GPU wymaga synchronizacji przy każdym wywołaniu (ok. 0,5 ms na GTX 1060 dla 256 etykiet, całe `cross_entropy` ok. 1,3 ms). F1.7bN zgłasza `ValueError` na obu urządzeniach (D-046, Z-026). |
-| K-193 | otwarte | `amp/amp.py:83` (`_cast_arg_to`) | Gdy AMP zmienia typ wejścia, `astype` tworzy tensor bez hooków aktywacji wejścia. Na GPU `neg(Tensor([2.0], dtype="float32"))` z hookiem `out * 3` bez AMP daje −6 i jedno wywołanie hooka. Z AMP daje −2 w float16 i zero wywołań. Tak samo na kodzie sprzed F1.7a. Z-027 → F1.10. |
+| K-193 | naprawione (F1.10 N) | `amp/amp.py:121` (`_cast_arg_to`) | Rzutowanie gubiło hook aktywacji. Teraz dyspozytor kopiuje hooki aktywacji na wewnętrzny tensor i współdzieli go między wystąpieniami tego samego wejścia. `neg([2])` z hookiem `out * 3` daje −6 i gradient −3. D-045 obejmuje też złożenia i sekwencje argumentów. |
 | K-194 | naprawione (`5ef31cb`) | `core/tensor/utils.py` (`_halve_on_memory_error`) | Szacunek wolnej pamięci ponawiał pełną partię na CPU i zaniżał rozmiar transponowanych okien. Po `MemoryError` wspólny pomocnik zwalnia traceback i zmniejsza partię do połowy z zaokrągleniem w górę. Jeśli jedna próbka też się nie mieści, zgłasza pierwotny wyjątek. Inne błędy przechodzą bez ponowienia. Wynik jest alokowany przed pętlą (Z-028). |
 | K-195 | naprawione (`e97bbcb`) | `core/tensor/utils.py:146` (`_checkpoint_forward`) | Krawędzie `_prev` trzymały obiekty Tensor, a każdy obiekt trzymał swoją tablicę. Wynik segmentu zachowywał przez to wszystkie wyniki pośrednie do końca forwardu. F1.7dN przenosi w forwardzie uporządkowaną krotkę różniczkowalnych wejść spoza segmentu. Dla 20 mnożeń tablicy 1 MB szczyt spadł z 21,03 MB do 3,01 MB. Z-030. |
 | K-196 | naprawione (`f54a3c1`) | `core/tensor/ops.py:3578` (`_triplet_impl`), `:3614` (`_bbox_iou_impl`), `:3650` (`_iou_loss_impl`) | Funkcje odrzucały `Parameter` i zgłaszały `TypeError`, np. „'Parameter' object is not subscriptable”. `mean_squared_error` i `cross_entropy` go przyjmują. Tak samo przed F1.7a. F1.7bN wywołuje `ensure_tensor` na początku każdej funkcji, więc hooki parametru otrzymują wynik końcowy (Z-029). |
@@ -1493,16 +1501,16 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-232 | otwarte | `nn/transformer/transformer.py:66–80`, `nn/transformer/decoder_block.py:23` | `Transformer` wywołuje `DecoderBlock(cross_attn=...)`, którego argument nazywa się `use_cross_attn`. `GPT2Small(vocab_size=16)` kończy się `TypeError` na CPU. Zadanie: F3 gr. 10. |
 | K-233 | otwarte | `train/models/vision/resnet.py:17–26,31` | `ResNet` ustawia `self.groups` po wywołaniach `_make_layer`, które już odczytują to pole. `ResNet18(stem=False)` kończy się `AttributeError` na CPU. Zadanie: F7. |
 | K-234 | otwarte | `utils/serialization.py:22,29` | `serialize_value` pozostawia elementy zespolone zwrócone przez NumPy, których `json.dumps` nie obsługuje. Na CPU `json.dumps(serialize_value(np.array([1 + 2j])))` zwraca `TypeError`. Stara funkcja z `core/engine/engine.py` zachowywała się tak samo. Przydział zadania: F1.11. |
-| K-235 | otwarte | `amp/amp.py:73–82` | Zagnieżdżony `autocast` wyłącza po wyjściu dyspozytor bloku zewnętrznego i nadpisuje decyzję o skalowaniu. Po wyjątku w `autocast(enabled=False)` negacja w zewnętrznym bloku zwraca float32 zamiast float16. |
-| K-236 | otwarte | `amp/amp.py:136–152` | Operacje składowe redukcji ponownie wybierają float16. Dla float32 i `var([-300, 300])` kwadraty odchyleń przepełniają się do `inf`, choć wynik 90000 i gradient [−300, 300] mieszczą się w float32. |
-| K-237 | otwarte | `amp/amp.py:84–94,116–121` | Dyspozytor rzutuje też indeksy i maski, a przy braku wejść w typie master zakłada float16. `gather` z indeksem int64 zgłasza `IndexError`, suma maski zwraca float16 zamiast int64. D-031 i D-032. |
-| K-238 | otwarte | `amp/loss_scaler.py:82–96` | Statyczny skaler zwraca `None` dla gradientów skończonych i dla inf/nan. Kod wywołujący oczekuje decyzji bool o wykonaniu kroku. Na GPU wcześniej występuje K-239. |
-| K-239 | otwarte | `amp/loss_scaler.py:72–79` | `xp.sum(g.data)` dostaje na GPU `MemoryPointer` zamiast tablicy gradientu i zgłasza `AttributeError`. Na CPU suma dwóch skończonych wartości maksymalnych float32 daje inf i powoduje fałszywą decyzję o pominięciu kroku. |
-| K-240 | otwarte | `amp/loss_scaler.py:60–65` | Współdzielony parametr może wystąpić kilka razy w `parameters(with_layer=True)`. Dwukrotne odskalowanie gradientu 12 przy skali 4 daje 0,75 zamiast 3. |
-| K-241 | otwarte | `amp/loss_scaler.py:112–162` | Brak `DynamicLossScaler.state_dict` i `load_state_dict`. Wznowienie treningu wymaga skali, liczby udanych kroków, interwału, mnożnika i granic. |
-| K-242 | otwarte | `amp/amp.py:160–167` | `step_if_ready` powtarza wcześniejsze `unscale_grads` przed clippingiem. Dzieli gradient ponownie i drugi raz aktualizuje skalę, także po inf/nan. |
-| K-243 | otwarte | `amp/loss_scaler.py:56–58` | Skalowanie przez zwykłe mnożenie w float16 przepełnia stratę 512 przy skali 256. Wewnątrz `autocast` dyspozytor obniża precyzję nawet dla straty float32, a skala 65536 nie mieści się w float16. |
-| K-244 | otwarte | `core/tensor/parameter.py:19` | Pierwsza kopia `compute` bezwarunkowo używa float16. Przy wyłączonym AMP traci precyzję jeszcze przed pierwszym `to_compute()`, np. dla 1 + 2⁻³⁰ w float64. |
+| K-235 | naprawione (F1.10 N) | `amp/amp.py:76` | Zagnieżdżony `autocast` wyłączał dyspozytor bloku zewnętrznego. Teraz przywraca ustawienia także po wyjątku. O skalowaniu straty po forwardzie decyduje blok zewnętrzny. |
+| K-236 | naprawione (F1.10 N) | `amp/amp.py:157` | `var([-300, 300])` zwracało inf, bo mnożenie wewnątrz redukcji obniżało precyzję do float16. Dyspozytor zawiesza automatyczne rzutowanie na czas operacji w pełnej precyzji. Wynik float32 to 90000, gradient [−300, 300]. |
+| K-237 | naprawione (F1.10 N) | `amp/amp.py:111–155` | Dyspozytor zmieniał też typy indeksów i masek. Rzutuje tylko wejścia zmiennoprzecinkowe i zachowuje całkowite wyniki redukcji. `gather` przyjmuje indeksy int64, suma maski zwraca int64, a średnia domyślny float (D-031, D-032). |
+| K-238 | naprawione (F1.10 N) | `amp/loss_scaler.py:97` | Statyczny skaler zwracał `None`. Wspólna metoda obu skalerów zwraca `False` przy inf/nan i `True` po odskalowaniu. |
+| K-239 | naprawione (F1.10 N) | `amp/loss_scaler.py:84` | `xp.sum(g.data)` dostawało na GPU `MemoryPointer`, a na CPU suma skończonych gradientów mogła się przepełnić. `isfinite` sprawdza każdy element na urządzeniu gradientu. |
+| K-240 | naprawione (F1.10 N) | `amp/loss_scaler.py:74` | Współdzielony parametr mógł wystąpić kilka razy w `parameters(with_layer=True)`. Skaler dzieli każdą tablicę tylko raz, więc dla gradientu 12 i skali 4 daje 3 zamiast 0,75. |
+| K-241 | naprawione (F1.10 N) | `amp/loss_scaler.py:157–185` | Dodano `DynamicLossScaler.state_dict` i `load_state_dict`. Wznowienie treningu zachowuje skalę, liczbę udanych kroków, interwał, mnożnik i granice. |
+| K-242 | naprawione (F1.10 N) | `amp/amp.py:193–245` | `step_if_ready` powtarzał odskalowanie i aktualizację skali po jawnym `unscale_grads`. Korzysta teraz z wcześniejszej decyzji dla danego modelu, także po inf/nan. Kolejność w `Trainer` pozostaje w K-245. |
+| K-243 | naprawione (F1.10 N) | `amp/loss_scaler.py:56` | Skalowanie przepełniało float16 dla 512 × 256 i dla skali 65536. Skaler podnosi precyzję straty float16 przed mnożeniem i zawiesza automatyczne rzutowanie na czas tej operacji. |
+| K-244 | naprawione (F1.10 N) | `core/tensor/parameter.py:23,144` | Pierwsza kopia `compute` bezwarunkowo używała float16. Konstruktor i `to_compute()` stosują teraz tę samą regułę, więc przy wyłączonym AMP zachowują 1 + 2⁻³⁰ w float64. |
 | K-245 | otwarte | `train/trainer.py:115–124`, `train/gradient_processor/gradient_processor.py:137–193` | `Trainer` wywołuje `process` przed odskalowaniem. Przycięcie do 2 dla gradientu 3 i skali 16 dałoby 2/16 zamiast 2. Gdy `process` odrzuci inf/nan, nie dojdzie do `step_if_ready` i zmniejszenia skali. Poza zakresem F1.10. Z-048. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.

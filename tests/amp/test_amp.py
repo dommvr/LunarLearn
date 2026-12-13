@@ -84,7 +84,6 @@ def test_dispatch_compute_and_return_types(lunar, gpu_amp, name, source, compute
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-235")
 def test_nested_autocast_restores_outer_policy_after_exception(lunar, gpu_amp):
     x = lunar.Tensor([1.0])
     with gpu_amp.autocast():
@@ -103,13 +102,10 @@ def test_nested_autocast_restores_outer_policy_after_exception(lunar, gpu_amp):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("name,source,compute", [
-    pytest.param("neg", "float32", "float16",
-                 marks=pytest.mark.xfail(strict=True, reason="K-193")),
-    pytest.param("var", "float16", "float32",
-                 marks=pytest.mark.xfail(strict=True, reason="K-193")),
+    ("neg", "float32", "float16"),
+    ("var", "float16", "float32"),
     ("var", "float32", "float32"),
-    pytest.param("add", "float32", "float16",
-                 marks=pytest.mark.xfail(strict=True, reason="K-193")),
+    ("add", "float32", "float16"),
 ])
 def test_activation_hook_on_final_result(lunar, gpu_amp, monkeypatch, name, source, compute):
     values = np.array([-2, 0, 1, 5], dtype=source)
@@ -174,7 +170,6 @@ def test_activation_hook_on_final_result(lunar, gpu_amp, monkeypatch, name, sour
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("name", ["add", "stack"])
-@pytest.mark.xfail(strict=True, reason="K-193")
 def test_repeated_operand_supplies_one_hook_and_two_gradients(lunar, gpu_amp, name):
     x = lunar.Tensor([2.0], requires_grad=True)
     calls = []
@@ -204,7 +199,6 @@ def test_public_astype_does_not_inherit_activation_hooks(lunar, gpu_amp):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-236")
 def test_variance_keeps_intermediate_squares_in_float32(lunar, gpu_amp):
     # 300**2 exceeds the largest finite float16, even though 300 fits.
     x = lunar.Tensor([-300.0, 300.0], requires_grad=True)
@@ -217,7 +211,6 @@ def test_variance_keeps_intermediate_squares_in_float32(lunar, gpu_amp):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-237")
 def test_gather_keeps_integer_indices(lunar, gpu_amp):
     x = lunar.Tensor([2.0, 4.0], requires_grad=True)
     index = lunar.Tensor([1, 1, 0], dtype=np.int64)
@@ -230,7 +223,6 @@ def test_gather_keeps_integer_indices(lunar, gpu_amp):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-237")
 def test_mask_reductions_preserve_count_and_fraction_types(lunar, gpu_amp):
     mask = lunar.Tensor([True, False, True], dtype=bool)
     with gpu_amp.autocast():

@@ -27,7 +27,6 @@ class _Optimizer:
         self.steps.append([entry["param"].grad.copy() for entry in params])
 
 
-@pytest.mark.xfail(strict=True, reason="K-238")
 def test_static_scale_loss_and_master_gradients(lunar, ops_backend):
     p = lunar.Parameter([2.0, -0.5])
     b = lunar.Parameter(0.25)
@@ -48,7 +47,6 @@ def test_static_scale_loss_and_master_gradients(lunar, ops_backend):
 
 
 @pytest.mark.parametrize("bad", [np.inf, np.nan])
-@pytest.mark.xfail(strict=True, reason="K-238")
 def test_static_rejects_nonfinite_gradients_without_changing_scale(lunar, ops_backend, bad):
     p, q = lunar.Parameter(1.0), lunar.Parameter([1.0, 2.0])
     p.master.grad = ops_backend.xp.array(12.0)
@@ -59,7 +57,6 @@ def test_static_rejects_nonfinite_gradients_without_changing_scale(lunar, ops_ba
     assert p.grad.item() == 12
 
 
-@pytest.mark.xfail(strict=True, reason="K-240")
 def test_shared_parameter_is_unscaled_once(lunar):
     p = lunar.Parameter(1.0)
     p.master.grad = np.array(12.0)
@@ -67,7 +64,6 @@ def test_shared_parameter_is_unscaled_once(lunar):
     assert p.grad.item() == 3
 
 
-@pytest.mark.xfail(strict=True, reason="K-239")
 def test_finiteness_is_elementwise_even_if_sum_overflows(lunar, ops_backend):
     lunar.set_dtype("float32")
     p = lunar.Parameter([0.0, 0.0])
@@ -105,9 +101,6 @@ def _reference_scales(factors):
         yield scaler.get_scale()
 
 
-@pytest.mark.parametrize("ops_backend", [
-    "cpu", pytest.param("gpu", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-239")]),
-], indirect=True)
 def test_dynamic_scale_sequence_and_unscale_with_previous_scale(lunar, ops_backend):
     lunar.set_dtype("float32")
     scaler = DynamicLossScaler(init_scale=16, scale_factor=2, step=2)
@@ -124,7 +117,6 @@ def test_dynamic_scale_sequence_and_unscale_with_previous_scale(lunar, ops_backe
             assert p.grad.item() == factor
 
 
-@pytest.mark.xfail(strict=True, reason="K-241")
 def test_dynamic_checkpoint_resumes_inside_growth_interval_and_respects_bounds(lunar):
     p = lunar.Parameter(1.0)
     model = _Model(p)
@@ -145,9 +137,7 @@ def test_dynamic_checkpoint_resumes_inside_growth_interval_and_respects_bounds(l
         assert restored.scale == expected
 
 
-@pytest.mark.parametrize("early", [
-    False, pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-242")),
-], ids=["automatic", "before-clipping"])
+@pytest.mark.parametrize("early", [False, True], ids=["automatic", "before-clipping"])
 def test_step_skips_invalid_updates_and_unscales_once(lunar, monkeypatch, early):
     # Exercise the post-forward training helpers independently of GPU availability.
     state = amp._AmpState()
@@ -171,7 +161,6 @@ def test_step_skips_invalid_updates_and_unscales_once(lunar, monkeypatch, early)
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-243")
 def test_scaling_half_loss_after_autocast_uses_float32(lunar, gpu, monkeypatch):
     lunar.use_gpu(warmup=False)
     lunar.set_dtype("float32")
@@ -191,7 +180,6 @@ def test_scaling_half_loss_after_autocast_uses_float32(lunar, gpu, monkeypatch):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-243")
 def test_scaling_float32_loss_inside_autocast_avoids_half_overflow(lunar, gpu, monkeypatch):
     lunar.use_gpu(warmup=False)
     lunar.set_dtype("float32")

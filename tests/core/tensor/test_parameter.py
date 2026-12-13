@@ -6,7 +6,6 @@ from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 
 
-@pytest.mark.xfail(strict=True, reason="K-244")
 def test_initial_compute_preserves_full_precision_without_amp(ops_backend, lunar):
     parameter = lunar.Parameter([1 + 2**-30])
     assert parameter.compute.dtype == np.float64

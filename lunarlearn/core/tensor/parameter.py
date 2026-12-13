@@ -7,8 +7,12 @@ class Parameter(Stateful):
     """
     Trainable parameter with automatic AMP support:
     - Stores a master weight in the backend dtype
-    - Maintains a compute FP16 copy for forward ops
+    - Maintains a compute copy for forward ops, using FP16 only with mixed precision
     - Casts grads back to the master dtype during backward
+
+    Args:
+        data (array-like or Tensor): Initial weights of any shape.
+        requires_grad (bool): Track gradients of the master weights. Defaults to True.
     """
     def __init__(self, data, requires_grad=True):
         self.master = Tensor(data, requires_grad=requires_grad, dtype=backend.DTYPE)
@@ -16,7 +20,7 @@ class Parameter(Stateful):
             # A lazily initialized master survives the checkpoint's no-grad forward.
             self.master.requires_grad_(requires_grad)
             self.master._checkpoint_scope = None
-        self.compute = self.master.astype(backend.C_DTYPE, copy=False)
+        self.compute = self._compute_copy()
         self._share_activation_hooks()
         self.requires_grad = requires_grad
 
@@ -137,16 +141,19 @@ class Parameter(Stateful):
                 params.append((n, p))
         return params
 
+    def _compute_copy(self):
+        """Use the same precision at construction and on every forward pass."""
+        if backend.MIXED_PRECISION:
+            return self.master.astype(backend.C_DTYPE, copy=False)
+        return self.master.clone()
+
     def to_compute(self):
         """Return a new compute copy for the forward pass (FP16 if AMP is enabled).
 
         The copy is a graph node computed from the master, so backward() adds the gradients
         of all copies to `master.grad` in the master dtype.
         """
-        if backend.MIXED_PRECISION:
-            self.compute = self.master.astype(backend.C_DTYPE, copy=False)
-        else:
-            self.compute = self.master.clone()
+        self.compute = self._compute_copy()
 
         if self.normalization is not None:
             self.compute = self.normalization(self.compute)
