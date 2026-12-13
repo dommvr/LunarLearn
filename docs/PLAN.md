@@ -280,6 +280,7 @@ Proponowane grupy (każda T + N), w kolejności:
 4. Rekurencyjne: RNN/LSTM/GRU (komórki i wrappery) vs torch — **uwaga na kolejność bramek przy kopiowaniu wag**; ConvLSTM.
 5. Pozostałe straty: Focal, Huber, KL, Dice, Triplet (YOLOLoss → F7).
 6. Wszystkie 23 optymalizatory — tabelarycznie; torch gdzie istnieje odpowiednik, inaczej wzór z publikacji.
+   K-222: `AdaFactor` z domyślnym `relative_step=True` nie wykonuje pierwszego kroku.
 7. 22 schedulery (sekwencja LR vs `torch.optim.lr_scheduler` lub wzór) + LR finder.
 8. Regularyzatory (bez zamrożonych) + `nn/normalization/` (SpectralNorm, WeightNorm; wymaga decyzji co do K-015)
    + dokończenie warstwy-wrappera `nn/layers/spectralnorm.py` (typ F, D-007): `SpectralNorm(layer)` korzysta
@@ -2049,8 +2050,9 @@ Dodatkowo:
 - rozstrzygnij Z-005: czy po F1.8 i F1.9 zrobić zadanie mechaniczne S na pozostałe problemy ruff
   (B904, B905, F401 poza __init__) — na podstawie `ruff check lunarlearn --statistics`;
 - rozstrzygnij Z-015 (opcjonalne `scipy.special.erf`) razem z Q-5, bo zależy od zgody na SciPy;
-- przypisz zadania otwartym K, które ich nie mają. Na 2026-12-12 to K-023, K-059 (czeka na Q-5), K-099, K-106
-  i K-109 (czeka na Q-8);
+- przypisz zadania otwartym K, które ich nie mają. Na 2026-12-13 to K-023, K-059 (czeka na Q-5), K-099, K-106,
+  K-109 (czeka na Q-8), K-220 (skalary NumPy i listy spoza zakresu typu) i K-221 (`ops.slice` z tablicą hosta
+  i indeksem na GPU);
 - w promptach F2.5 (T) i F2.5N wpisz wprost K-204 i uwagę o wzorze `SGDMomentum` spod tabeli F2 w §4.
 Commit: "plan: checkpoint F1".
 ```
@@ -2115,3 +2117,4 @@ Commit: "W{n}: ...".
 | 2026-12-12 | Nowe zadania F1.7d (T) i F1.7dN (N) po F1.7cN, przed F1.8: szczyt pamięci w forwardzie `checkpoint` (K-195), z promptami i przeglądem F1.7dN-C (Z-030). | Decyzja właściciela. `checkpoint` nie oszczędza dziś pamięci wewnątrz segmentu. Naprawa zmienia te same pliki rdzenia co F1.8, więc łatwiej zrobić ją przed mechaniczną zamianą. |
 | 2026-12-12 | Nowe zadania F1.7e (T) i F1.7eN (N) po F1.7dN, przed F1.8: powtórzone zapisy w `scatter`, `logsumexp`, `concatenate(axis=None)` i granice `clip` (K-137, K-138, K-142; Z-014, Z-017), z promptami i przeglądem F1.7eN-C. F1.8 uzgodnione z obecnym kodem (Z-006, Z-020): usunięte naprawione K-055, dodane K-062, K-063, K-094 i K-200, pozostałe formy kopiowania stanu backendu, wykonalny wariant testu `Dense` i zasady dla modułów zamrożonych oraz usuwanych w F1.9. Z-015 i K bez zadania dopisane do F1.11. | Polecenie właściciela: przyjąć zaległe propozycje i uzgodnić plan przed F1.8. |
 | 2026-12-12 | Nowy tor W (W1–W9): eksport danych dla strony, z tabelą w §4 i wspólnym promptem w §6. F9 nie zawiera już budowy strony, tylko W9, ostatnie dane i publikację (D-048, Z-031). K-204 dopisane do F2.5 i promptu F1.11, K-203 do F3 gr. 1, K-205 do F3 gr. 10, a pod tabelą F2 wyrocznia dla `SGDMomentum` (Z-032). | Decyzja właściciela. Strona powstaje równolegle i czeka tylko na dane, a plan nie miał zadań, które je eksportują. |
+| 2026-12-13 | K-220 i K-221 dopisane do promptu F1.11 jako K bez zadania, K-222 (`AdaFactor`) do F3 gr. 6 (Z-039). | Decyzja właściciela po przeglądzie F1.8-C sesji 3. Błędy są rzadkie i nie blokują F1.8. |
