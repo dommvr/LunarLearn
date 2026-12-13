@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — Q-11 rozstrzygnięte (D-056). F1.9 do wznowienia od punktu 1.
+Ostatnia aktualizacja: 2026-12-13 — zakończono F1.9. Następne zadanie to F1.10 (AMP).
 
 ---
 
@@ -14,9 +14,9 @@ Ostatnia aktualizacja: 2026-12-13 — Q-11 rozstrzygnięte (D-056). F1.9 do wzno
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.9 — wznowienie od pkt 1 poprawionym promptem z PLAN.md §6 (D-056). Mapa §4.1 jest zweryfikowana i zaakceptowana, więc zaczyna się od przeniesienia serializacji. Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
-| Testy | `pytest` — 3664 passed, 3835 deselected. `pytest -m gpu` — 3775 passed, 3724 deselected. `pytest -m slow` — 60 passed, 7439 deselected. W każdym zestawie 0 failed, 0 skipped i 0 xfailed. |
-| Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
+| Następne zadanie | F1.10 — testy i naprawa AMP według PLAN.md §6. Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
+| Testy | F1.9 `pytest` — 3744 passed, 3834 deselected, 0 failed, 0 skipped, 0 xfailed. Ostatnie przebiegi przed F1.9 dały 3775 passed dla `pytest -m gpu` i 60 passed dla `pytest -m slow`. |
+| Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
 
@@ -919,13 +919,23 @@ testy operacji F1.4–F1.7e. CuPy 14.2.0 wykryło jedną kartę. W każdym przeb
 - Nowe błędy istniały przed F1.8. Tylko na GPU: K-223–K-225, odtworzone też na bazie `c6dc042` z `device: gpu` w YAML.
   Na CPU: K-226–K-229. Propozycje Z-042 i Z-043. Kodu i testów nie zmieniano.
 
-### Weryfikacja F1.9, punkt 1
+### Audyt przed wznowieniem F1.9, punkt 1
 
 - Sprawdzono wszystkie 36 definicji w `core/engine/engine.py` i dodatkowe nazwy eksportowane w `__init__.py`. Mapa jest w §4.1.
 - Wstrzymano F1.9 przed usunięciem silnika. Jawne straty od logitów i autograd pokrywają obliczenia, a D-053 pokrywa cel ścieżki awaryjnej. Brakuje automatycznego wyboru fuzji po parze aktywacja–strata, dyspozycji po `fusion_type` i estymatora partii. Q-11 i pilna Z-044 dotyczą zakresu ich zastąpienia.
 - Po zatrzymaniu właściciel przyjął Z-044 i Z-045 (D-056). Przed decyzją sprawdzono na CPU w float64 wszystkie sześć fuzji z `check_for_fusion`. Gradient względem logitów z autogradu zgadza się z wyprowadzonym ręcznie wzorem połączonej pochodnej (największa różnica 2e-16). Przy okazji znaleziono K-231.
 - Przed zmianami kodu `pytest` dał 3664 passed, 3835 deselected, 0 failed i 0 xfailed w 117,48 s. Nadal występuje K-036. `ruff check lunarlearn tests --statistics` zgłosił wcześniejsze 154 problemy.
 - Na CPU potwierdzono K-230 w docstringu `CrossEntropy` (Z-045). Otwarte problemy z promptu F1.9 czekają na wznowienie zadania.
+
+### Weryfikacja F1.9 po wznowieniu
+
+- Wykonano osiem punktów zadania w osobnych commitach. Usunięto `core/engine/` zgodnie z D-005 i D-056, a cztery pomocniki konfiguracji przeniesiono do `utils/serialization.py`. Pięć testów sprawdza JSON, w tym odtworzenie rekordu historii jako słownika i odtworzenie stanu skalera.
+- Wyszukiwanie w źródłach pakietu i testach potwierdziło brak importerów `conv2d.py` i `conv2d_transpose.py`. Usunięto oba moduły i odpowiadające wyłączenia strażnika. Trzy skrypty treningowe przeniesiono do `examples/` z identyczną treścią. K-026 czeka na F7.
+- Wszystkie 68 klas z argumentem `pretrained` zgłasza oczekiwany błąd z nazwą konkretnego modelu. Próby ścieżek `get_submodule` objęły korzeń, zwykłą nazwę i indeks listy. Tokenizer nadal zbiera i zalicza 43 przypadki. Import po usunięciu `__pycache__` przeszedł z `-W error::SyntaxWarning`.
+- Strażnik zaliczył 43 przypadki i skan pakietu bez tymczasowych wyłączeń. Próba na przeniesionym `examples/train_dino.py` wykryła dwa wywołania `ops.l2_normalize` przy imporcie.
+- `pytest` dał 3744 passed, 3834 deselected, 0 failed, 0 skipped i 0 xfailed w 84,15 s. Pozostało 55 ostrzeżeń dotyczących CUDA i obliczeń brzegowych z `log` oraz `power`. Ostrzeżenie K-036 zniknęło.
+- `ruff check lunarlearn tests --statistics` zgłosił 96 istniejących problemów (poprzednio 154). Porównanie plików z `34039a3` potwierdziło brak nowych zgłoszeń Ruff.
+- Zamknięto K-020, K-024, K-025, K-036, K-053 i K-206. Potwierdzono K-232, K-233 i K-234 poza zakresem. Z-047 dotyczy F3 i F7. Brak nowych pytań do właściciela.
 
 ### Kamienie milowe
 
@@ -990,7 +1000,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Generatory syntetyczne | `data/synthetic/` | Zostaje | L2 | L0 | K-030 (`train_test_split_interactions.py`), K-225, K-227–K-229 |
 | Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | L0 | `Normalizer` zgodny ze scikit-learn dla `l1`, `l2` i `max`. Akumulacja wierszy z powtórzonymi indeksami sprawdzona na CPU i GPU. K-224. |
 | Tokenizery | `tokenizer/` | Zostaje | L2 | L2 | Scalenia BPE i prawdopodobieństwa Unigram potwierdzone obliczeniami ręcznymi. Sprawdzono segmentację, zapis i odczyt oraz oba silniki regex. Otwarte K-046. |
-| Logi, serializacja, pasek postępu | `utils/` | Zostaje | L2 | L0 | Zapis i odczyt przez JSON danych historii oraz konfiguracji i wartości zagnieżdżonych (L1 dla serializacji). |
+| Logi, serializacja, pasek postępu | `utils/` | Zostaje | L2 | L0 | Zapis i odczyt przez JSON danych historii oraz konfiguracji i wartości zagnieżdżonych (L1 dla serializacji). Otwarte K-234. |
 | Kwantyzacja | `quantization/` | **Zamrożony** | — | L0 | D-009, K-021, K-198 |
 
 ---
@@ -1053,7 +1063,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-052 | 2026-12-13 | **Urządzenie tensora i gradientów** (F1.8, D1–D7). `Tensor(..., device=None)` zachowuje urządzenie tensora i tablicy CuPy, a dane hosta umieszcza na bieżącym urządzeniu. `Tensor.device` odczytuje urządzenie danych. `ensure_tensor(..., device=None)` z `like` korzysta z jego urządzenia. Operacje liczą na urządzeniu wejść, także po przełączeniu backendu, a funkcje tworzące bez wejść odczytują bieżące ustawienia. `backward` wymaga gradientu na urządzeniu wyniku. `to`, `cpu` i `cuda` zachowują graf dla kopii zmiennoprzecinkowych, gradient wraca na urządzenie i w typie źródła. Kopie całkowite i bool są odłączone. Brak zmiany zwraca `self`. |
 | D-053 | 2026-12-13 | **Pamięć operacji kolumnowych** (F1.8, D13 i D14). Po `MemoryError` operacja zmniejsza partię o połowę, aż do jednej próbki. Usunięto `set_safety_factor` z publicznego API, `SAFE_FACTOR`, opcję `--safe_factor` i klucz z domyślnego YAML. W starszych plikach YAML `safe_factor` jest ignorowany. Stary silnik pozostaje do F1.9. |
 | D-054 | 2026-12-13 | **Przenoszenie modelu** (F1.8, D8). `Stateful.to(device)` działa w miejscu i zwraca `self`. Przenosi stan modelu, w tym tablice, dane i gradienty tensorów, bez przechodzenia po grafie. Optymalizator przenosi się przez `optimizer.to(device)`. Przed tworzeniem leniwych wag na GPU trzeba też wywołać `use_gpu()`. Osobne `Tensor.to` zachowuje zasady D-052. |
-| D-055 | 2026-12-13 | **Kontrola odczytów backendu** (F1.8, D15–D17). Testy operacji przełączają urządzenie w procesie pytest. Testowy YAML izoluje testy od ustawień użytkownika i zaczyna od float32, a fixture `lunar` ustawia float64. Do F1.9 strażnik pomija `core/engine/`, `nn/layers/conv2d.py` i `nn/layers/conv2d_transpose.py`. Przy ich usuwaniu trzeba usunąć również wyłączenia. |
+| D-055 | 2026-12-13 | **Kontrola odczytów backendu** (F1.8, D15–D17). Testy operacji przełączają urządzenie w procesie pytest. Testowy YAML izoluje testy od ustawień użytkownika i zaczyna od float32, a fixture `lunar` ustawia float64. F1.9 usunęło `core/engine/`, dwa stare moduły konwolucji i ich wyłączenia. Strażnik wykrywa też pośrednie odczyty opisane w Z-043. |
 | D-056 | 2026-12-13 | **Usunięcie starego silnika bez selektora fuzji i estymatora partii** (odpowiedź na Q-11, Z-044, uzupełnia D-005). Użytkownik wybiera stratę jawnie, jak w PyTorchu. Dla sigmoid + BCE i softmax + CE są to `BinaryCrossEntropyWithLogits` i `CrossEntropy`, podawane na logitach bez końcowej aktywacji. Pozostałe pary liczy zwykła strata po aktywacji, a połączony gradient wynika z reguły łańcuchowej w autogradzie. `safe_batch_size` zastępuje ponawianie z D-053. `check_for_fusion`, `fuse` i `safe_batch_size` znikają bez następców w API. |
 
 ### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (weryfikacja F1.9)
@@ -1222,8 +1232,9 @@ Ustalane w zadaniach F0–F1; agent dopisuje tu wzorce, które obowiązują w ca
     ```
 
   - `tests/test_backend_guard.py` sprawdza kod wykonywany przy imporcie, w tym ciała klas, dekoratory i wartości
-    domyślne. Zakazuje odczytów `backend.*`, importu nazw stanu i tworzenia `Tensor` lub `Parameter`.
-    Wyjątkami są adnotacje, `no_grad`, `enabled_grad`, moduł definiujący backend i trzy ścieżki z D-055.
+    domyślne. Zakazuje odczytów `backend.*`, importu nazw stanu, tworzenia `Tensor` lub `Parameter`, wywołań
+    `ops.*` oraz wywołań zaimportowanych funkcji odczytujących stan, np. `get_device()` i `is_gpu()`.
+    Wyjątkami są adnotacje, `no_grad`, `enabled_grad` i moduł definiujący backend.
 
 ---
 
@@ -1238,7 +1249,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-001 | naprawione (`ef7f9ef`) | `core/tensor/tensor.py`, `core/tensor/utils.py` | `from ops import …`, `from utils import …` i `import ops` szukały modułów najwyższego poziomu. W kroku 4 F1.1 użyto jawnych importów względnych. |
 | K-002 | naprawione (`a2cd977`) | `core/tensor/tensor.py:2`, `core/tensor/parameter.py:3`, `core/stateful.py` | Rdzeń importował `Stateful` przez `nn/__init__.py`, co tworzyło cykl `core ↔ nn`. W kroku 3 F1.1 przeniesiono klasę do `core.stateful` i zachowano re-eksport z `lunarlearn.nn`. |
 | K-003 | naprawione (F1.3a) | `core/tensor/tensor.py:73`, `core/tensor/ops.py:632` | `Tensor` definiował `__eq__` bez `__hash__`, więc Python ustawiał `__hash__ = None`. Dodawanie odtwarzało `TypeError: unhashable type: 'Tensor'` w `out._prev = {a, b}`. `backward` też używa `visited = set()`. Dodano hash z `id(self)` (D-029). Regresje odtworzono w `4833584`. |
-| K-004 | naprawione (F1.8, `fac425e`) | Kopie stanu backendu przy imporcie w 246 plikach | Kod objęty F1.8 czyta ustawienia w czasie wywołania (§5). Oba markery `xfail` usunięte. Strażnik sprawdza też klasy, wartości domyślne i dekoratory. Testowy YAML ustawia float32, a `lunar` przełącza na float64. Wyłączenia do F1.9 opisuje D-055. |
+| K-004 | naprawione (F1.8, `fac425e`) | Kopie stanu backendu przy imporcie w 246 plikach | Kod objęty F1.8 czyta ustawienia w czasie wywołania (§5). Oba markery `xfail` usunięte. Testowy YAML ustawia float32, a `lunar` przełącza na float64. Od F1.9 strażnik sprawdza także pośrednie odczyty zgodnie z Z-043. |
 | K-005 | naprawione (F1.2) | `core/backend/config.py` | Import wybiera pierwszy dostępny YAML w kolejności `LUNAR_CONFIG`, katalog roboczy, pakiet. Jawne `load_config()` scala YAML z nadpisaniami z CLI, a jawne `--config` wskazuje konkretny plik. Wynik `load_config()` nie jest stosowany w backendzie (K-066). |
 | K-006 | naprawione (F1.2) | `core/backend/backend.py` | Backend czyta klucz `autograd` używany w YAML i CLI. |
 | K-007 | naprawione (F1.2) | `lunar_config.yaml`, `core/backend/backend.py` | Domyślne `mixed_precision` to `false` w dostarczonym YAML i przy braku klucza (D-013). |
@@ -1468,6 +1479,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-231 | otwarte | `nn/loss/loss.py:100–130` (`Focal`) | `Focal()` zgłasza `TypeError`, bo `__init__` woła `super().__init__(trainable=False)`, a `BaseLoss` nie ma konstruktora. Potwierdzone na CPU. Docstring obiecuje prawdopodobieństwa po softmax oraz indeksy klas lub one-hot, a `ops.focal` przyjmuje logity i etykiety z [0, 1] dla każdego elementu. Zadanie: F3 gr. 5. |
 | K-232 | otwarte | `nn/transformer/transformer.py:66–80`, `nn/transformer/decoder_block.py:23` | `Transformer` wywołuje `DecoderBlock(cross_attn=...)`, którego argument nazywa się `use_cross_attn`. `GPT2Small(vocab_size=16)` kończy się `TypeError` na CPU. Z-047. |
 | K-233 | otwarte | `train/models/vision/resnet.py:17–26,31` | `ResNet` ustawia `self.groups` po wywołaniach `_make_layer`, które już odczytują to pole. `ResNet18(stem=False)` kończy się `AttributeError` na CPU. Z-047. |
+| K-234 | otwarte | `utils/serialization.py:22,29` | `serialize_value` pozostawia elementy zespolone zwrócone przez NumPy, których `json.dumps` nie obsługuje. Na CPU `json.dumps(serialize_value(np.array([1 + 2j])))` zwraca `TypeError`. Stara funkcja z `core/engine/engine.py` zachowywała się tak samo. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1536,10 +1548,10 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-037 | 2026-12-13 | F1.8-C, Claude Code | Dołączyć K-213–K-217 do F1.8 jako jeden mały commit na początku sesji 3. Dotyczą plików z sesji 2. | wdrożona w sesji 3 → krok 8a planu F1.8 |
 | Z-038 | 2026-12-13 | F1.8-C, Claude Code | Dołączyć K-218, K-219 i usunięcie pustego nagłówka z `backend.py` do F1.8 jako jeden mały commit na początku sesji 4. Dotyczą plików z sesji 3. | wdrożona w sesji 4 → krok 12a planu F1.8 |
 | Z-039 | 2026-12-13 | F1.8-C, Claude Code | W F1.11 przydzielić K-220 (skalary NumPy i listy spoza zakresu typu) i K-221 (`ops.slice` z tablicą hosta i indeksem na GPU), a K-222 (`AdaFactor`) dopisać do F3 gr. 6. Nie blokują F1.8. | przyjęta → K-220 i K-221 w prompcie F1.11, K-222 w F3 gr. 6 (PLAN.md) |
-| Z-040 | 2026-12-13 | F1.8-E, Codex | W F1.9 w pkt 1–2 usunąć wraz z plikami odpowiednie wyłączenia w `tests/test_backend_guard.py`, a w pkt 3 po usunięciu `train/scripts/` zaktualizować `_PACKAGES` w `tests/test_imports.py`. Oba testy wymagają istnienia wymienionych ścieżek lub pakietów. | przyjęta → prompt F1.9, pkt 1–3 (PLAN.md) |
-| Z-041 | 2026-12-13 | F1.8-E, Codex | W F1.9 pkt 7 przy zmianie nazwy z K-053 dodać `tests/tokenizer/__init__.py`. Bez niego `tests/tokenizer/test_utils.py` i `tests/core/tensor/test_utils.py` będą zbierane jako ten sam moduł `test_utils`, jak w kolizjach z kroków 13–14 F1.8. | przyjęta → prompt F1.9, pkt 7 (PLAN.md) |
+| Z-040 | 2026-12-13 | F1.8-E, Codex | W F1.9 w pkt 1–2 usunąć wraz z plikami odpowiednie wyłączenia w `tests/test_backend_guard.py`, a w pkt 3 po usunięciu `train/scripts/` zaktualizować `_PACKAGES` w `tests/test_imports.py`. Oba testy wymagają istnienia wymienionych ścieżek lub pakietów. | przyjęta → wykonana w F1.9, pkt 1–3 |
+| Z-041 | 2026-12-13 | F1.8-E, Codex | W F1.9 pkt 7 przy zmianie nazwy z K-053 dodać `tests/tokenizer/__init__.py`. Bez niego `tests/tokenizer/test_utils.py` i `tests/core/tensor/test_utils.py` będą zbierane jako ten sam moduł `test_utils`, jak w kolizjach z kroków 13–14 F1.8. | przyjęta → wykonana w F1.9, pkt 7 |
 | Z-042 | 2026-12-13 | F1.8-C, Claude Code | Przydzielić nowe K: K-223 do F2.6, przed treningiem na GPU w F2.8, K-226 do F3 gr. 7, a K-224, K-225 i K-227–K-229 do F5. W F2.6 sprawdzić `DataLoader` także z markerem `gpu`, z `normalize=True` i `to_tensor=False`. Nie blokują scalenia F1.8. | przyjęta → K-223 w F2.6 i prompcie F1.11, K-226 w F3 gr. 7, K-224 w F5. K-225 i K-227–K-229 w F6 zamiast F5, bo tam plan ma `data/synthetic` |
-| Z-043 | 2026-12-13 | F1.8-C, Claude Code | Rozszerzyć strażnika `tests/test_backend_guard.py` o pośrednie odczyty przy imporcie: `MASK = ops.ones((3, 3))`, `DEV = get_device()` oraz `if is_gpu(): ...` po imporcie samej funkcji. Dziś takich miejsc w pakiecie nie ma, a krok 16 planu ich nie wymagał. Można to zrobić w zadaniu T. | przyjęta → prompt F1.9, pkt 8 (PLAN.md) |
+| Z-043 | 2026-12-13 | F1.8-C, Claude Code | Rozszerzyć strażnika `tests/test_backend_guard.py` o pośrednie odczyty przy imporcie: `MASK = ops.ones((3, 3))`, `DEV = get_device()` oraz `if is_gpu(): ...` po imporcie samej funkcji. Dziś takich miejsc w pakiecie nie ma, a krok 16 planu ich nie wymagał. Można to zrobić w zadaniu T. | przyjęta → wykonana w F1.9, pkt 8 |
 | Z-044 | 2026-12-13 | F1.9, Codex | Doprecyzować warunek w pkt 1 F1.9. Uznanie jawnego wyboru straty z autogradem i ponawiania z D-053 pozwoli wznowić usuwanie starego silnika bez dodawania selektora fuzji ani estymatora. | przyjęta → D-056, prompt F1.9, pkt 1 (PLAN.md) |
 | Z-045 | 2026-12-13 | F1.9, Codex | Przypisać K-230 do zadania o stratach i uzgodnić docstring `CrossEntropy` z kontraktem logitów i indeksów klas opisanym w D-044. | przyjęta → K-230 w F2.4 (tabela w §4) i prompcie F1.11 (PLAN.md) |
 | Z-046 | 2026-12-13 | rozstrzygnięcie Q-11, Claude Code | Dopisać K-231 (`Focal` nie daje się utworzyć, docstring niezgodny z `ops.focal`) do F3 gr. 5, razem z testami tej straty. Nie blokuje F1.9. | przyjęta → F3 gr. 5 (PLAN.md) |

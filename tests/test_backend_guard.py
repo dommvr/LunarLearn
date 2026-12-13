@@ -11,6 +11,10 @@ _STATE = {
     "xp", "USING", "SEED", "DTYPE", "C_DTYPE", "GLOBAL_DTYPE", "MIXED_PRECISION",
     "SCALING_FACTOR", "AUTOGRAD_ENABLED", "_CUPY_SEED_PENDING", "SAFE_FACTOR",
 }
+_STATE_READERS = {
+    "device_name", "get_array_module", "get_device", "gpu_available", "is_gpu",
+    "is_grad_enabled", "memory_info",
+}
 
 
 class _BackendAliases(ast.NodeVisitor):
@@ -20,21 +24,30 @@ class _BackendAliases(ast.NodeVisitor):
         self.violations = []
         self.backends = {"backend"}
         self.constructors = {"Tensor", "Parameter"}
+        self.ops_modules = {"ops"}
+        self.state_readers = set()
 
     def visit_Import(self, node):
         for alias in node.names:
             if alias.name.endswith(".backend") and alias.asname:
                 self.backends.add(alias.asname)
+            if alias.name.endswith(".ops") and alias.asname:
+                self.ops_modules.add(alias.asname)
 
     def visit_ImportFrom(self, node):
         module = (node.module or "").split(".")[-1]
         for alias in node.names:
+            name = alias.asname or alias.name
             if module == "backend" and alias.name in _STATE | {"*"}:
                 self.violations.append((node.lineno, ast.unparse(node)))
             if alias.name == "backend":
-                self.backends.add(alias.asname or alias.name)
+                self.backends.add(name)
             if alias.name in self.constructors:
-                self.constructors.add(alias.asname or alias.name)
+                self.constructors.add(name)
+            if alias.name == "ops":
+                self.ops_modules.add(name)
+            if module in {"backend", "core"} and alias.name in _STATE_READERS:
+                self.state_readers.add(name)
 
     def visit_Attribute(self, node):
         if (
@@ -54,11 +67,17 @@ class _BackendAliases(ast.NodeVisitor):
 
     def visit_Call(self, node):
         func = node.func
-        if (
-            isinstance(func, ast.Name) and func.id in self.constructors
-            or isinstance(func, ast.Attribute) and func.attr in self.constructors
-        ):
-            self.violations.append((node.lineno, ast.unparse(func)))
+        if isinstance(func, ast.Name):
+            if func.id in self.constructors or func.id in self.state_readers:
+                self.violations.append((node.lineno, ast.unparse(func)))
+        elif isinstance(func, ast.Attribute):
+            module = func.value
+            if (
+                func.attr in self.constructors
+                or isinstance(module, ast.Name) and module.id in self.ops_modules
+                or isinstance(module, ast.Attribute) and module.attr == "ops"
+            ):
+                self.violations.append((node.lineno, ast.unparse(func)))
         self.generic_visit(node)
 
     def visit_AnnAssign(self, node):
@@ -116,6 +135,13 @@ def _violations(source, filename="<snippet>"):
     "x = Tensor([1])",
     "class Layer:\n    w = core.Parameter([1])",
     "from lunarlearn.core import Parameter as P\nw = P([1])",
+    "MASK = ops.ones((3, 3))",
+    "from lunarlearn.core import get_device\nDEV = get_device()",
+    "from lunarlearn.core.backend.backend import is_gpu\nif is_gpu(): ...",
+    "from lunarlearn.core import ops as tensor_ops\nMASK = tensor_ops.ones((3, 3))",
+    "import lunarlearn.core.tensor.ops as tensor_ops\nMASK = tensor_ops.ones((3, 3))",
+    "MASK = lunarlearn.core.ops.ones((3, 3))",
+    "from lunarlearn.core import is_grad_enabled as tracking\ndef f(flag=tracking()): pass",
 ])
 def test_guard_detects_import_time_reads(source):
     assert _violations(source)
@@ -139,6 +165,12 @@ def test_guard_detects_import_time_reads(source):
     "@backend.enabled_grad()\ndef f(): pass",
     "from .backend.backend import use_gpu",
     "f = lambda: backend.xp",
+    """from lunarlearn.core import get_device, is_gpu, ops
+def f():
+    mask = ops.ones((3, 3))
+    device = get_device()
+    if is_gpu(): ...
+    return mask, device""",
 ])
 def test_guard_allows_runtime_reads_and_annotations(source):
     assert not _violations(source)
