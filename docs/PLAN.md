@@ -233,6 +233,7 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 | F1.10 | T+N | `amp/`: dispatch dtype, master/compute w `Parameter`, hooki aktywacji przy rzutowaniu wejścia (K-193), loss scalery (static/dynamic: backoff, growth, inf/nan) | testy zielone | Codex · xhigh | §6 |
 | F1.10a | T | Uzupełnienie testów AMP po F1.10-C (Z-049): typ wyniku redukcji i strat (K-246, K-250), dwa modele ze wspólnym skalerem (K-247), odskalowanie dokładnie raz (K-248, K-249), hook na stracie (K-251). Kontrakt: D-058 | testy + xfail K-246–K-251 | Codex · high | §6 |
 | F1.10aN | N | Naprawa K-246–K-251: osobne `update_scale()`, redukcje i straty w float32 | zielone na CPU i GPU | Codex · high | §6 |
+| F1.10b | T+N | Testy ochronne stanu AMP po F1.10aN-C (Z-051): wspólna skala po `autocast(enabled=False)`, zamknięcie przerwanej iteracji, zwolnienie modelu, stan tymczasowy poza checkpointem i konfiguracją. Docstringi K-259. Kontrakt: D-058 | testy zielone bez xfail; każda z 5 zepsutych wersji `amp/` daje porażkę | Codex · medium | §6 |
 | F1.11 | R | Punkt kontrolny F1 → potwierdzenie M0, rozpisanie F2 i F3 | plan zaktualizowany | Claude Code · xhigh | §6 |
 Przegląd krzyżowy (C, Claude Code · high) zalecany po F1.2, F1.3a, F1.4N–F1.7N, F1.7a, F1.10, F1.10aN i po każdej sesji E w F1.1/F1.8
 — gotowe prompty „-C” w §6.
@@ -259,7 +260,7 @@ Cel: **M1**. Minimalna ścieżka end-to-end, zanim zaczniemy szerokość.
 | F2.4 | T (+N) | straty: CrossEntropy (logity i indeksy klas, D-044), MSE, BCE (+ z logitów); w N także K-230 (docstring `CrossEntropy`) | `torch.nn.functional` | L2 | Codex · high / high |
 | F2.5 | T (+N) | `SGD` (momentum, nesterov, weight decay), `Adam`, `AdamW`, `BaseOptimizer` (`zero_grad`, clipping, `lr_scale` bez zmiany `learning_rate` — K-204) | `torch.optim` — te same wagi i gradienty, 5 kroków; `SGDMomentum` — patrz uwaga pod tabelą | L2 | Codex · high / high |
 | F2.6 | T (+N) | `DataLoader` (batching, shuffle z seedem, `drop_last`), `load_mnist`; `normalize=True` i `to_tensor=False` także z markerem `gpu`, w N naprawa K-223 | właściwości; `network` dla pobierania | L2 | Codex · medium / high |
-| F2.7 | T (+N) | `Trainer` minimalny: `train`, `evaluate`, `History`, `bar`, SchedulerManager bez schedulerów | strata maleje na syntetycznych danych; przeuczenie 1 batcha (`slow`) | L3 | Codex · high / high |
+| F2.7 | T (+N) | `Trainer` minimalny: `train`, `evaluate`, `History`, `bar`, SchedulerManager bez schedulerów; kolejność kroków przy AMP i akumulacji (uwaga pod tabelą); w N także K-245, K-257 i K-258 | strata maleje na syntetycznych danych; przeuczenie 1 batcha (`slow`); krok z AMP jak z `torch.amp.GradScaler` (`gpu`) | L3 | Codex · high / high |
 | F2.8 | S | `examples/01_mlp_mnist.py` — trening CPU, potem to samo z `use_gpu()`; czasy do STATUS.md | ≥ 97% na CPU i GPU → **M1** | §5.3 (F) | Codex · medium |
 | F2.9 | R | Punkt kontrolny F2 → rozpisanie F3 | | §5.5 | Claude Code · xhigh |
 
@@ -269,6 +270,11 @@ Prompty: §5.1 (T) i §5.2 (N) z zakresem i wyrocznią z tabeli. Przydział agen
 Przy stałym kroku wyniki są równe, gdy PyTorch dostanie `lr * (1 - beta)`. `dampening=beta` nie pasuje, bo PyTorch
 pomija je w pierwszym kroku. Inny wzór to konwencja biblioteki, nie błąd, więc test nie zgłasza go jako K.
 
+*Uwaga do F2.7 (Z-048, Z-051):* po ostatnim `backward` akumulacji `Trainer` najpierw odskalowuje gradienty, potem wywołuje
+`process` (clipping), krok i `update_scale()`. Inf/nan pomija krok, obniża skalę i też kończy się `update_scale()`,
+inaczej skalowanie zostaje włączone dla następnego treningu (K-245). Testy z markerem `gpu` mają padać po usunięciu
+`update_scale()` z `Trainer`.
+
 Po F2.8: W2 (dane dla strony, niżej).
 
 ### F3 — Pełne `nn`  *(szkic — rozpisze punkt kontrolny F2)*
@@ -276,17 +282,23 @@ Po F2.8: W2 (dane dla strony, niżej).
 Proponowane grupy (każda T + N), w kolejności:
 1. `conv_nd`, `conv_transpose_nd`, pooling (vs `torch.nn.functional.conv{1,2,3}d`, `conv_transpose*`,
    stride/padding/groups/dilation), `DepthwiseSeparableConv2DTranspose`. W N zacząć od K-203: warstwy zerują własne
-   atrybuty, więc żaden forward nie działa, a K-013 i K-162 są przez to zasłonięte.
+   atrybuty, więc żaden forward nie działa, a K-013 i K-162 są przez to zasłonięte. W N także K-161 (rozmiar wyjścia
+   z dylatacją) i K-169 (wspólny `_to_tuple`).
 2. Normalizacje warstw: BatchNorm 1/2/3D (running stats train/eval), LayerNorm, GroupNorm, InstanceNorm, RMSNorm.
 3. Embedding, positional encoding, patch embedding/merging, `Reshape`, `Concat`, `LambdaLayer`, `DropPath`, `CheckpointBlock`.
+   K-098: `Embedding` z `padding_idx` ma hook gradientu w składni JAX-a.
 4. Rekurencyjne: RNN/LSTM/GRU (komórki i wrappery) vs torch — **uwaga na kolejność bramek przy kopiowaniu wag**; ConvLSTM.
+   K-061: `RNN`, `LSTM` i `GRU` nie dają się utworzyć.
 5. Pozostałe straty: Focal, Huber, KL, Dice, Triplet (YOLOLoss → F7).
    K-231: `Focal` nie daje się utworzyć, a jej docstring nie zgadza się z `ops.focal` (logity i etykiety z [0, 1]).
+   Ten sam błąd konstruktora ma `GANLoss`, więc naprawić oba.
 6. Wszystkie 23 optymalizatory — tabelarycznie; torch gdzie istnieje odpowiednik, inaczej wzór z publikacji.
    K-222: `AdaFactor` z domyślnym `relative_step=True` nie wykonuje pierwszego kroku.
 7. 22 schedulery (sekwencja LR vs `torch.optim.lr_scheduler` lub wzór) + LR finder.
    K-226: `WarmRestartsCosineAnnealing` nie daje się utworzyć.
-8. Regularyzatory (bez zamrożonych) + `nn/normalization/` (SpectralNorm, WeightNorm; wymaga decyzji co do K-015)
+   K-254: przerwany `LRFinder` zostawia włączone skalowanie AMP. Test z markerem `gpu`: po przerwaniu na inf
+   `scale_loss` przy wyłączonym AMP nie zmienia straty. Drugi test ma padać po usunięciu `update_scale()` (Z-050, Z-051).
+8. Regularyzatory (bez zamrożonych) + `nn/normalization/` (SpectralNorm, WeightNorm; K-097, wymaga decyzji co do K-015)
    + dokończenie warstwy-wrappera `nn/layers/spectralnorm.py` (typ F, D-007): `SpectralNorm(layer)` korzysta
    z `nn/normalization/spectralnorm.py`, wywołuje opakowaną warstwę raz; wyrocznia: `torch.nn.utils.spectral_norm`.
 9. ResBlocki, Inception, DeepSupervision — kształty, przepływ gradientu, przeuczenie batcha.
@@ -311,6 +323,8 @@ Każdy podpakiet `ml/` (linear, tree, ensemble, svm, naive_bayes, neighbors, clu
 preprocessing) jako para T/N; wyrocznia: scikit-learn na danych syntetycznych i iris/wine/diabetes
 (z `sklearn.datasets`, w testach). Dla modeli losowych (las, k-means) porównuj jakość (accuracy, inertia)
 z tolerancją, nie dokładne wartości. Punkty ML z TODO. → **M4**.
+W `linear` test z markerem `gpu`: `LogisticRegression` z AMP, skala rośnie według reguły skalera, a usunięcie
+`update_scale()` daje porażkę (Z-051).
 K-224: `KMeans` i `MiniBatchKMeans` nie działają na GPU, więc w `cluster` potrzebny jest też test z markerem `gpu`.
 
 ### F6 — Dane  *(szkic)*
@@ -328,6 +342,8 @@ gdzie ma sens). Po jednym na rodzinę do L3: ResNet, GPT-2 (mały), U-Net, DDPM 
 gaussów), LoRA (finetuning). Detekcja: box utils, NMS, YOLOLoss; FasterRCNN, GoogLeNet, Swin (eksportowane w F1.1, D-015) — L1.
 Naprawa skryptów w `examples/` (K-026).
 K-233: `ResNet` czyta `self.groups` przed ustawieniem i nie daje się utworzyć. Naprawić przed testami treningu ResNetu.
+GAN z AMP (marker `gpu`): K-255 (kary gradientowe mają nie zależeć od S, porównanie z AMP i bez), K-256 (`GAN.step` zwraca
+straty pomnożone przez S), aktualizacja skali po kroku D i po kroku G (Z-050, Z-051). Wymaga naprawy `GANLoss` z F3 gr. 5 (K-231).
 
 ### F8 — Nowe funkcje  *(szkic)*
 
@@ -2150,6 +2166,41 @@ Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadn
 Jeśli nie ma uwag — napisz to wprost.
 ```
 
+#### F1.10b — amp: testy ochronne stanu i docstringi
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F1.10b (typ T+N: najpierw commit z testami, potem commit z docstringami). Szablony: docs/PLAN.md §5.1 i §5.2.
+Zakres: tests/amp/test_loss_scaler.py, potem docstringi w lunarlearn/amp/amp.py. Logiki nie zmieniaj.
+Przeczytaj w docs/STATUS.md „Przegląd F1.10aN-C”, K-259, D-057, D-058 i Z-051.
+
+Kod jest poprawny, ale pięć zepsutych wersji przechodzi dziś wszystkie testy. Nowe testy mają przejść od razu, bez xfail.
+Jeśli któryś nie przechodzi, zapisz K w STATUS.md, oznacz xfail(strict=True) i zgłoś. Nie naprawiaj tego tutaj.
+Użyj istniejących `_Model`, `_Optimizer` i `active_scaler`. Testy na CPU, bez markera gpu.
+1. Wspólna skala (K-249): S = 16, strata 3p przeskalowana i po `backward`, potem strata 5p policzona w `autocast(enabled=False)`
+   i przeskalowana. Po `unscale_grads` gradient to 8, tak samo w `torch.amp.GradScaler("cpu")`.
+2. Przerwana iteracja: `scale_loss` i `backward` bez kroku, potem `update_scale()`. Skala i licznik bez zmian, a `scale_loss`
+   po `autocast(enabled=False)` zwraca niezmienioną stratę.
+3. Zwolnienie modelu: po `step_if_ready` i usunięciu modelu słaba referencja nadal na niego wskazuje, a po `update_scale()` już nie.
+   Użyj `gc.collect()`. Przypadki: krok wykonany i krok pominięty przez inf.
+4. `load_state_dict` po odskalowaniu z inf: następne `update()` nie zmienia wczytanego stanu (D-057).
+5. Konfiguracja po odskalowaniu z inf jest taka sama jak przed nim, a `update()` na skalerze z `from_config` nie zmienia skali.
+
+Sprawdź na kopii poza repo, że każda z tych zmian daje porażkę nowych testów:
+- `scale_loss` sprawdza tylko `STATE.active`;
+- `update_scale()` nie zeruje `loss_scaled`;
+- `STATE.unscaled` nie przechowuje modelu;
+- `load_state_dict` nie czyści `_found_inf`;
+- `get_config` zapisuje `_found_inf`.
+
+Drugi commit, K-259 (tylko docstringi, po angielsku):
+- `unscale_grads`: wywołać po ostatnim `backward` danego modelu, bo późniejszy dodaje gradient pomnożony przez S;
+- `update_scale`: wywołać także po przerwaniu iteracji. Wtedy skala i licznik się nie zmieniają, a skalowanie się kończy.
+Wywołań `update_scale()` w `Trainer`, `LRFinder`, `GAN` i `LogisticRegression` tu nie testuj. Są w F2.7, F3 gr. 7, F7 i F5.
+Na końcu uruchom `pytest`, `pytest tests/amp -m gpu` i `ruff check`, zamknij K-259 w STATUS.md i zaktualizuj §1.
+```
+
 #### F1.11 — punkt kontrolny F1 (R)
 
 **Agent · effort:** Claude Code · xhigh
@@ -2176,7 +2227,10 @@ Dodatkowo:
 - w prompcie F2.6 (T) wpisz testy `DataLoader` z markerem `gpu` dla `normalize=True` i `to_tensor=False`, a w F2.6N
   naprawę K-223. Trening na GPU w F2.8 ma iść po niej;
 - w prompcie F2.2 (T) wpisz testy inicjalizacji z tabeli F2 (Z-034), a w promptach N wszystkie otwarte K, które STATUS.md §6
-  kieruje do danego zadania. Na 2026-12-13: F2.2 — K-096, K-201, K-202; F2.3 — K-033, K-060, K-199; F2.4 — K-230; F2.5 — K-095, K-204.
+  kieruje do danego zadania. Na 2026-12-13: F2.2 — K-096, K-113 (aktywacje),
+  K-201, K-202; F2.3 — K-033, K-060, K-113 (warstwa `ReLU`), K-199; F2.4 — K-230; F2.5 — K-095, K-204;
+  F2.7 — K-245, K-257, K-258;
+- w prompcie F2.7 (T) wpisz testy kolejności kroków przy AMP z uwagi pod tabelą F2 w §4 (Z-048, Z-051).
 Commit: "plan: checkpoint F1".
 ```
 
@@ -2247,3 +2301,4 @@ Commit: "W{n}: ...".
 | 2026-12-13 | K-231 (`Focal`) dopisane do F3 gr. 5 (Z-046). | Decyzja właściciela. Błąd dotyczy straty spoza F2 i nie blokuje F1.9. |
 | 2026-12-13 | K-232 (`Transformer` i `DecoderBlock`) dopisane do F3 gr. 10, K-233 (`ResNet`) do F7 (Z-047). K-234 dopisane do promptu F1.11 jako K bez zadania. | Decyzja właściciela przed F1.10. Oba modele nie dają się utworzyć, więc naprawa musi wyprzedzić testy ich treningu. Żaden z tych błędów nie blokuje F1.10. |
 | 2026-12-13 | Nowe zadania F1.10a (T) i F1.10aN (N) z przeglądem F1.10aN-C przed F1.11 (Z-049), na K-246–K-251. K-252 i K-253 dopisane do promptu F1.11. | Polecenie właściciela po F1.10-C. Skalowanie daje błędny gradient przy dwóch modelach, clippingu przez podmianę tablicy i `autocast(enabled=False)`, a przy skali 65536 gubi kroki. Zmianę zachowania API właściciel przyjął w odpowiedzi na Q-12 (D-058). |
+| 2026-12-13 | Nowe zadanie F1.10b (T+N) przed F1.11: testy ochronne stanu AMP i docstringi K-259 (Z-051). K-245, K-257 i K-258 do F2.7 i promptu F1.11 (Z-048). K-254 do F3 gr. 7, K-255 i K-256 do F7 (Z-050), aktualizacja skali w `LogisticRegression` do F5. Do szkicu F3 dopisane też K-061, K-097, K-098, K-161 i K-169, które STATUS.md kierował do F3 bez wpisu w planie. K-113 (pochodna ReLU w zerze) przeniesione z F3 do F2.2 i F2.3, bo tam testowane są te klasy. | Polecenie właściciela po F1.10aN-C. Pięć zepsutych wersji `amp/` przechodziło wszystkie testy, a zadanie N naprawia tylko K wpisane do planu (AGENTS.md §5 pkt 9). |
