@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — F2.2aN zakończone. Następne zadanie to F2.3.
+Ostatnia aktualizacja: 2026-12-13 — F2.3 zakończone. Następne zadanie to F2.3N.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-13 — F2.2aN zakończone. Następne zadanie to F
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.3 — testy warstw podstawowych (PLAN.md §6, „Faza F2”). Marker K-095 zostaje do F2.5N. |
-| Testy | F2.2aN. Pełny `pytest` — 4164 passed, 1 xfailed (K-095), 0 failed, 0 skipped. Pełny `pytest -m gpu` — 3850 passed, 0 xfailed, 0 failed, 0 skipped. |
+| Następne zadanie | F2.3N — naprawy warstw podstawowych, w tym K-317–K-324 z markerów F2.3 (PLAN.md §6). K-033 sprawdzić w docstringu. Marker K-095 zostaje do F2.5N. |
+| Testy | F2.3. Pełny `pytest` — 4236 passed, 22 xfailed, 0 failed, 0 skipped. Nowy test `Sequential` w float32 przeszedł na CPU i GPU. Ostatni pełny `pytest -m gpu` z F2.2aN — 3850 passed, 0 xfailed, 0 failed, 0 skipped. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -274,6 +274,33 @@ spowodowało porażkę wskazanego testu uruchomionego z `--runxfail`.
   `ruff check lunarlearn tests` nadal zgłasza 76 problemów. Ostrzeżenie w gradiencie przybliżonego GELU
   przypisano wcześniej do K-313 (F3 gr. 0).
 
+### Weryfikacja F2.3
+
+| Grupa | Wynik | Markery |
+|---|---|---|
+| `Dense` i `Sequential` | 50 passed na CPU, 1 passed na GPU, 14 xfailed | K-060, K-199, K-268, K-269, K-317–K-320 |
+| `Dropout` | 8 passed, 1 xfailed | K-321 |
+| `Flatten` | 5 passed, 3 xfailed | K-322 |
+| `Activation` | 4 passed, 1 xfailed | K-323 |
+| `ReLU` | 3 passed, 2 xfailed | K-113, K-324 |
+| `Identity` | 2 passed | — |
+
+- Wszystkie aktywacje z rejestru porównano z PyTorchem osobno dla `bias=False` i dla jawnie wstawionego `Parameter`
+  o kształcie `(1, nodes)`. Drugi wariant sprawdza gradient biasu niezależnie od jego domyślnej alokacji. Przypadek K-199
+  z `N = nodes` wykazał błędne wartości przed sprawdzeniem kształtu biasu. Przypadek z `N != nodes` zgłosił błąd rozgłaszania.
+- W przebiegu porównawczym `Flatten → Dense → Dense` float32 sprawdzono wynik i gradient wejścia oraz obu macierzy wag.
+  Model działa na NumPy i CuPy, a wyrocznia PyTorch działa na CPU. Pełny `pytest` trwał 73 s. Ruff zaliczył nowe pliki
+  testowe. Pełny Ruff zgłosił 76 problemów, tyle samo co przed F2.3. GELU zgłosiła ostrzeżenia znane z K-313.
+- Na kopii pakietu poza repo po tymczasowym usunięciu przyczyn markerów wszystkie 94 przypadki przeszły z `--runxfail`
+  na CPU i GPU. Każde z osobnych uszkodzeń tej kopii spowodowało porażkę wskazanych testów.
+
+| Celowe uszkodzenie | Testy, które je wykryły |
+|---|---|
+| Bias `(nodes, 1)` | `test_dense_default_bias_is_per_output_feature` przy obu rozmiarach partii, z `auto` i `he` |
+| Brak transpozycji W w standardowej `Dense` | `test_dense_activation_matches_torch[no-bias-linear]` |
+| Dropout aktywny w `eval()` | `test_dropout_identity_forward_and_backward[eval]`, `test_dense_dropout_follows_training_mode[eval]` |
+| Brak mnożnika `1 / keep_prob` | `test_dropout_seeded_mask_scale_and_gradient`, `test_dropout_preserves_mean_in_training`, `test_dense_dropout_follows_training_mode[train]` |
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -313,7 +340,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Mixed precision | `amp/` | Rdzeń | L4 | L4 | D-058 wdrożona. Redukcje i straty zachowują typ mastera. Potwierdzono gradienty na CPU i GPU, na CPU również wspólną skalę dwóch modeli względem `torch.amp.GradScaler`. F1.10b pokrywa akumulację, przerwanie iteracji, zwalnianie modeli oraz stan skalera. Integracja z `Trainer` czeka na K-245 i K-252 (F2.7). |
 | Module, kontenery, Stateful | `nn/*.py`, `nn/layers/base_layer.py`, `core/stateful.py` | Rdzeń | L4 | L2 | Zgodność forwardu i gradientów `Sequential` z PyTorchem. F2.1N potwierdziło przejście po drzewie, unikatowe parametry, inspekcję, niezależne kopie stanu i wczytanie leniwych wag przed pierwszym forwardem. Sprawdzono wczytanie stanu CPU ↔ GPU i zachowanie cykli oraz współdzielenia przez `Stateful.to`. F2.1a pokrywa kopie zwykłych tablic, ponowny zapis stanu odłożonego, tryby po `summary`, liczniki i krotki. F2.1aN potwierdza gradienty po `summary`, inspekcję dzieci warstw, `SharedBlock` dla zwykłego `Module`, przejście po zagnieżdżonych sekwencjach i walidację ich długości przy wczytywaniu stanu. `zero_grad` czeka na K-095. Otwarte też K-304 (F3, F7), K-302 i K-305 (F4). |
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L4 | F2.2N potwierdziło wartości i gradienty aktywacji oraz rozkłady i ortogonalność wag na CPU i w przypadkach GPU z F2.2. F2.2a sprawdza flagę `uniform`, losowość `Orthogonal` i domyślny bias. F2.2aN potwierdziło pojedyncze wywołanie hooków na wyniku końcowym, zachowanie float32 przy skalowaniu wag i działanie `leaky_relu` na CPU przy aktywnym GPU. Integracja z warstwami zostaje w K-060, K-113 i K-265. K-313 dotyczy gradientu `power` w rdzeniu. |
-| Warstwy | `nn/layers/` | Rdzeń | L4 | L0 | `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Predykcja i gradient w tym wariancie zgodne z PyTorchem i między CPU a GPU (L4 dla tego wariantu). K-013, K-060, K-061, K-098, K-161, K-162, K-169, K-199, K-268, K-269, K-291–K-296, K-299. `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
+| Warstwy | `nn/layers/` | Rdzeń | L4 | L0, podstawowe częściowo L2/L4 | F2.3 potwierdza na CPU wartości i gradienty `Dense` dla 15 aktywacji z jawnym inicjalizatorem, `Dropout` dla `0 < keep_prob < 1` i podstawowe przebiegi `Flatten`, `Activation`, `ReLU` i `Identity`. Sekwencja `Flatten → Dense → Dense` bez biasu przechodzi także na GPU w float32. `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Kontrakty blokowane przez markery F2.3 zawiera tabela w §1. Pozostałe warstwy czekają m.in. na K-013, K-060, K-061, K-098, K-161, K-162, K-169, K-291–K-296, K-299. `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L0 | YOLOLoss zależy od `train/models/detection/utils.py`. Wartości i gradienty CrossEntropy, MSE i strat binarnych zgodne z PyTorchem w sondzie F1.11. K-230, K-231, K-287. |
 | Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L0 | `Adam` ma test przeniesienia stanu po pierwszym kroku i zgodności drugiego kroku z CPU (L1 dla tego wariantu). Dla `SGD` sprawdzono jeden krok bez biasu na CPU i GPU względem wzoru `W − lr · grad` z gradientem PyTorcha. K-095, K-204, K-222, K-270–K-273, K-288, K-297 |
 | Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L0 | K-226, K-254 |
@@ -577,7 +604,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-162 | otwarte | `nn/layers/conv_nd.py:163,193`, `nn/layers/conv_transpose_nd.py:143,175` | Warstwy wpisują wyniki tensorowe grup do surowego bufora `xp.zeros`. Na CPU osobna próba przypisania tensora 4D do wycinka NumPy rzuca `ValueError`. Zapis samych danych utraciłby graf autogradu. Sprawdzić warstwy po K-060 i K-013. → F3. |
 | K-169 | otwarte częściowo | `nn/layers/conv_nd.py:40`, `nn/layers/conv_transpose_nd.py:41` | W `8bb7b96` naprawiono `groups=np.int64(2)` w czterech operacjach kolumnowych (D-042). Pozostają `Conv1D`, `Conv2D` i `Conv2DTranspose`, które z `kernel_size=np.int64(3)` rzucają `ValueError` przez własne kopie `_to_tuple`. W F3 użyć wspólnego `_to_tuple` z `core/tensor/utils.py` (Z-025). |
 | K-198 | zamrożone | `quantization/utils.py:112` (`quantize_4bit`) | `fake_quantize_4bit` z włączonym gradientem trafia na `ops.argmin(diffs, dim=1)` i zgłasza `TypeError`, ponieważ `argmin` przyjmuje `axis`. Potwierdzone przed i po F1.7dN. W `no_grad()` `fake_quantize_4bit` zwraca wejście bezpośrednio, więc ręczne `_prev` z tej funkcji nie uczestniczy w forwardzie `checkpoint`. |
-| K-199 | otwarte | `nn/layers/dense.py:112` (`initialize`) | Bias ma kształt `(nodes, 1)`, a wyjście `(N, nodes)`. Docstring podaje `(1, nodes)`. `Dense(3)` z 4 próbkami rzuca `ValueError` przy rozgłaszaniu, a z 3 próbkami bez błędu dodaje bias do próbek zamiast do jednostek. Potwierdzone na CPU i GPU na `fef59ca`. Zadanie: F2.3 (N). |
+| K-199 | otwarte | `nn/layers/dense.py:107` (`initialize`) | Bias ma kształt `(nodes, 1)`, a wyjście `(N, nodes)`. Docstring podaje `(1, nodes)`. `Dense(3, w_init="he")` z 5 próbkami rzuca `ValueError` przy rozgłaszaniu, a z 3 próbkami bez błędu dodaje bias do próbek zamiast do jednostek. Pierwotna sonda wykazała błąd na CPU i GPU na `fef59ca`. Zadanie: F2.3N. |
 | K-201 | naprawione (`07f318c`) | `nn/initializations/initializations.py:6,79` | `calculate_fan_in_and_fan_out` i `Orthogonal` przekazywały krotkę do `cupy.prod`, które oczekuje tablicy. `math.prod` oblicza iloczyn wymiarów na hoście. |
 | K-202 | naprawione (`07f318c`) | `nn/initializations/initializations.py:79` | Dla szerokiej macierzy zredukowane QR dawało za mało kolumn w Q, np. 4 × 4 przy żądanym 4 × 6. Rozkład transpozycji daje po odwróceniu ortonormalne wiersze i żądany kształt. |
 | K-203 | otwarte | `nn/layers/conv_nd.py:61`, `nn/layers/conv_transpose_nd.py:61` | `super().__init__()` jest wywołane po ustawieniu atrybutów, a `BaseLayer.__init__` zeruje m.in. `filters`, `kernel_size`, `strides`, `padding`, `activation` i `w_init`. Pierwszy forward `Conv1D`–`Conv3D` i ich wersji `Transpose` z `w_init="he"` rzuca `TypeError` (`None % int`). Z domyślnym `w_init="auto"` warstwa nie powstaje wcale (K-060). Potwierdzone na CPU na `7dc109a`. Zasłania K-013 i K-162. → F3 gr. 1. |
@@ -614,7 +641,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-265 | otwarte częściowo | `nn/initializations/initializations.py:6`, `nn/layers/conv_nd.py:92`, `nn/layers/conv_transpose_nd.py:89`, `nn/layers/rnncell.py:50`, `nn/layers/grucell.py:49`, `nn/layers/lstmcell.py:52` | F2.2N (`07f318c`) liczy fan z układu `(out, in, *kernel)` według D-061. `Dense(400)` dla 100 wejść dostaje odchylenie He 0,141 zamiast 0,071. W sondzie dla sieci 784 → 256 → 10 zamiana wejść z wyjściami zwiększała stratę startową z ok. 3,2 do 20,3. Pozostałe wywołania wymagają dostosowania. Konwolucje przekazują `(G, out, in, *k)`, a transponowane `(G, in, out, *k)` → F3 gr. 1. Macierze wejściowe komórek RNN przekazują `(n_in, hs)` → F3 gr. 4. Do tego czasu skala jest gorsza niż przed F2.2N, bo `(n_in, hs)` pasowało do starej konwencji. Odchylenie He względem docelowego: RNN 32 → 256 z 1,00 na 0,35, `Conv` 3 → 64 z jądrem 3×3 z 0,21 na 0,12. Xavier w RNN jest symetryczny, więc domyślne `tanh` nie ucierpiało (przegląd F2.2N-C). |
 | K-266 | naprawione (`07f318c`) | `nn/initializations/initializations.py:123,134,194` | Przekazywanie `uniform` aliasom zmieniało rozkład z nazwy lub dawało `TypeError`. Aliasy wybierają własny rozkład. `auto` rozpoznaje `relu6`, klucz `"None"` i Pythonowe `None`. `gain` skaluje wagi każdej metody. |
 | K-267 | naprawione (`07f318c`) | `nn/activations/activations.py` (`sigmoid`, `swish`, `mish`, `softplus`, `elu`, `selu`) | Przepełnienie `exp` dawało iloczyn 0 · inf w backwardzie, a w `softplus` także inf w forwardzie. Aktywacje używają stabilnych `ops.sigmoid`, `ops.elu` i `ops.log_sigmoid`. Wartości i gradienty dla ±100 w float32 i ±1000 w float64 przeszły porównanie z PyTorchem. |
-| K-268 | otwarte | `nn/layers/dense.py:143–144` | Leniwa inicjalizacja bierze liczbę cech z `shape[1]`. Wejście (N, T, n_in) zgłasza `ValueError`, choć `torch.nn.Linear` przyjmuje (*, n_in). Wejście 1D daje `IndexError`. Blokuje `PatchEmbedding`. Zadanie: F2.3N. |
+| K-268 | otwarte | `nn/layers/dense.py:143–144` | Leniwa inicjalizacja bierze liczbę cech z `shape[1]`. Wejścia (N, T, n_in) i (N, H, W, n_in) mogą zgłosić `ValueError`, choć `torch.nn.Linear` obsługuje dodatkowe osie. Dla wejścia 1D `Dense` ma zgłosić czytelny `ValueError`. Dziś przed inicjalizacją daje `IndexError`, a po inicjalizacji przyjmuje wektor bez błędu. Blokuje `PatchEmbedding`. Zadanie: F2.3N. |
 | K-269 | otwarte | `nn/layers/dense.py:51,105,151`, `nn/transformer/transformer.py:81–82`, `train/models/nlp/bert.py:48` | Z `transpose_weight=True` warstwa tworzy W jako (nodes, n_in), a mnoży `A @ W`, więc własna inicjalizacja daje zły kształt. Transformer i BERT używają tej flagi z wagą embeddingu (vocab, d), która pasuje do `A @ W.T`. Zadanie: F2.3N (`Dense`), F3 gr. 10 (modele). |
 | K-270 | otwarte | `nn/optim/optimizers/adamw.py`, także `adan.py`, `qhadamw.py`, `radamw.py`, `ranger21.py`, `rmsprop.py` | `AdamW(weight_decay=0.01)` nie stosuje zaniku, bo `enable_weight_decay` ma domyślnie False, a konstruktor go nie zmienia. Wynik jest taki jak z `Adam`. Zadanie: F2.5N (`AdamW`), F3 gr. 6 (pozostałe). |
 | K-271 | otwarte | `nn/optim/optimizers/base_optimizer.py:100–145` i wywołania w 22 optymalizatorach | Zanik liczy się od już zaktualizowanych wag: (θ − lr·u)(1 − lr·wd) zamiast θ(1 − lr·wd) − lr·u. Różnica na krok to lr²·wd·u. Dla `lr=0.1` i `wd=0.5` po 5 krokach odchyłka od `torch.optim.AdamW` wynosi 0,019. Zadanie: F2.5N (cztery klasy), F3 gr. 6 (18 pozostałych). |
@@ -663,6 +690,14 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-314 | naprawione (`72a0347`) | `nn/activations/activations.py:59,84,164,186,208,237,278` | Wywołania hooków na krokach pośrednich naruszały D-045, np. hook `out * 0.5` dawał w `swish` łączne skalowanie przez 0,25. Kroki pośrednie działają w `_suppress_activation_hooks()`, a `_apply_activation_hooks(out, x)` wywołuje hooki po przypisaniu docelowego `grad_fn`, również w `relu6`. |
 | K-315 | naprawione (`72a0347`) | `nn/initializations/initializations.py:114,229` | Skalar `np.float64` w `gain` promował wagi float32 do float64. `Orthogonal` i `initialize_weights` skalują wagi przez `float(gain)`, co zachowuje ich typ zmiennoprzecinkowy. |
 | K-316 | naprawione (`72a0347`) | `nn/activations/activations.py:77–80` | `backend.xp` tworzył `alpha` na GPU także dla wejścia CPU. `leaky_relu` mnoży przez skalar Pythona, a operacja tensorowa dobiera urządzenie do wejścia. |
+| K-317 | otwarte | `nn/layers/dense.py:96–121` | Po pierwszym forwardzie `Dense` ma wagi i `output_shape`, lecz `input_shape` wciąż wynosi `None`. `initialize` odczytuje kształt do alokacji, ale go nie zapisuje. Dla wejścia `(N, n_in)` ma zapisać `(n_in,)`. → F2.3N. |
+| K-318 | otwarte | `nn/layers/dense.py:73–77` | `Dense(…, activation=None, w_init="he")` i `Dense(…, activation=fn, w_init="he")` zgłaszają `ValueError`. Konstruktor sprawdza tylko klucze rejestru, mimo że `get_activation` używane w forwardzie rozpoznaje `None` jako funkcję liniową i zwraca przekazaną funkcję. → F2.3N. |
+| K-319 | otwarte | `nn/layers/dense.py:55–57` | `Dense(np.int64(3), w_init="he")` zgłasza `ValueError`, bo walidacja w `__init__` dopuszcza tylko wbudowany `int`. Dodatnie wartości całkowite NumPy są poprawną liczbą jednostek. → F2.3N. |
+| K-320 | otwarte | `nn/layers/dense.py:79–83` | `Dense(…, w_init=fn)` zgłasza `ValueError`, bo konstruktor sprawdza wyłącznie nazwy inicjalizatorów. `initialize_weights` przyjmuje już funkcję `fn(shape)` i skaluje jej wynik przez `gain` od K-311. → F2.3N. |
+| K-321 | otwarte | `nn/layers/dropout.py:40–41` | `Dropout(1.0)` zgłasza `ValueError` przez ścisłe `< 1` w konstruktorze. Operacja `ops.dropout` obsługuje już `keep_prob=1` jako tożsamość z gradientem wejściowym. → F2.3N. |
+| K-322 | otwarte | `nn/layers/flatten.py:32–34` | `Flatten.initialize()` dla wejść 2D, 3D i 5D zgłasza `ValueError`, bo zakłada dokładnie trzy osie po usunięciu partii. Forward spłaszcza wszystkie osie cech, a metadane powinny używać iloczynu ich rozmiarów. → F2.3N. |
+| K-323 | otwarte | `nn/layers/activation.py:35–44` | `Activation(fn)` zgłasza `ValueError`, ponieważ sprawdzenie członkostwa w rejestrze wyprzedza `get_activation(fn)`, które obsługuje funkcje. → F2.3N. |
+| K-324 | otwarte | `nn/layers/relu.py:31–36` | `ReLU.initialize((features,))` zgłasza `ValueError`, bo rozpakowuje kształt do trzech osi obrazu. Operacja elementowa obsługuje 2D i powinna zapisać kształt cech bez wymogu trzech osi. → F2.3N. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
