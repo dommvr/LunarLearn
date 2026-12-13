@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class CyclicLR(BaseScheduler):
     def __init__(self, target, attr_name: str, base_value, max_value, step_size, mode="triangular", gamma=1.0):
@@ -25,6 +23,7 @@ class CyclicLR(BaseScheduler):
         self.gamma = gamma
 
     def step(self, step=None):
+        xp = backend.xp
         iteration = super().step(step)
         # Compute cycle index
         cycle = xp.floor(1 + iteration / (2 * self.step_size))

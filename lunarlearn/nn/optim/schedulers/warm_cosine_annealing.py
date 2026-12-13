@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class WarmCosineAnnealing(BaseScheduler):
     def __init__(self, target, attr_name: str, warmup_epochs, max_epochs, min_value=0.0):
@@ -12,6 +10,7 @@ class WarmCosineAnnealing(BaseScheduler):
         self.min_value = min_value
 
     def step(self, step=None):
+        xp = backend.xp
         epoch = super().step(step)
         base_value = self.initial_value
 

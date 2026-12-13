@@ -1,22 +1,22 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class Adan(BaseOptimizer):
     def __init__(self, learning_rate=1e-3, beta1=0.98, beta2=0.92,
                  beta3=0.99, epsilon=1e-8, weight_decay=0.0):
+        xp = backend.xp
         super().__init__(learning_rate)
-        self.beta1 = xp.array(beta1, dtype=DTYPE)
-        self.beta2 = xp.array(beta2, dtype=DTYPE)
-        self.beta3 = xp.array(beta3, dtype=DTYPE)
-        self.epsilon = xp.array(epsilon, dtype=DTYPE)
-        self.weight_decay = xp.array(weight_decay, dtype=DTYPE)
+        self.beta1 = xp.array(beta1, dtype=backend.DTYPE)
+        self.beta2 = xp.array(beta2, dtype=backend.DTYPE)
+        self.beta3 = xp.array(beta3, dtype=backend.DTYPE)
+        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
+        self.weight_decay = xp.array(weight_decay, dtype=backend.DTYPE)
         self.t = 0
         self.state = {}
 
     def step(self, params):
+        xp = backend.xp
         self.t += 1
         for param, layer, custom_optim in self._iter_params(params):
             # If param has its own optimizer → delegate and skip
@@ -28,10 +28,10 @@ class Adan(BaseOptimizer):
             data = param.data
             if param not in self.state:
                 self.state[param] = {
-                    "m": xp.zeros_like(data, dtype=DTYPE),
-                    "d": xp.zeros_like(data, dtype=DTYPE),
-                    "s": xp.zeros_like(data, dtype=DTYPE),
-                    "prev_grad": xp.zeros_like(data, dtype=DTYPE),
+                    "m": xp.zeros_like(data, dtype=backend.DTYPE),
+                    "d": xp.zeros_like(data, dtype=backend.DTYPE),
+                    "s": xp.zeros_like(data, dtype=backend.DTYPE),
+                    "prev_grad": xp.zeros_like(data, dtype=backend.DTYPE),
                 }
             state = self.state[param]
             delta_g = grad - state["prev_grad"]

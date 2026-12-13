@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class BaseScheduler(Stateful):
     """
@@ -55,4 +53,5 @@ class BaseScheduler(Stateful):
             return self.last_step
 
     def set_new_value(self, new_value):
-        setattr(self.target, self.attr_name, xp.array(new_value, dtype=DTYPE))
+        xp = backend.xp
+        setattr(self.target, self.attr_name, xp.array(new_value, dtype=backend.DTYPE))

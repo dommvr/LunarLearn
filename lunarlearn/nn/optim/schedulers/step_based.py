@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class StepBased(BaseScheduler):
 
@@ -12,6 +10,7 @@ class StepBased(BaseScheduler):
         self.decay_rate = decay_rate
 
     def step(self, step=None):
+        xp = backend.xp
         epoch = super().step(step)
         base_value = self.initial_value
         new_value = base_value * (self.decay_rate**xp.floor(epoch/self.milestone))

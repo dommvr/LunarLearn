@@ -1,19 +1,19 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class Nadam(BaseOptimizer):
     def __init__(self, learning_rate=0.001, beta1=0.9, beta2=0.999, epsilon=1e-8):
+        xp = backend.xp
         super().__init__(learning_rate)
-        self.beta1 = xp.array(beta1, dtype=DTYPE)
-        self.beta2 = xp.array(beta2, dtype=DTYPE)
-        self.epsilon = xp.array(epsilon, dtype=DTYPE)
+        self.beta1 = xp.array(beta1, dtype=backend.DTYPE)
+        self.beta2 = xp.array(beta2, dtype=backend.DTYPE)
+        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
         self.t = 0
         self.state = {}
 
     def step(self, params):
+        xp = backend.xp
         self.t += 1
         for param, layer, custom_optim in self._iter_params(params):
             # If param has its own optimizer → delegate and skip
@@ -25,8 +25,8 @@ class Nadam(BaseOptimizer):
             data = param.data
             if param not in self.state:
                 self.state[param] = {
-                    "m": xp.zeros_like(data, dtype=DTYPE),
-                    "v": xp.zeros_like(data, dtype=DTYPE),
+                    "m": xp.zeros_like(data, dtype=backend.DTYPE),
+                    "v": xp.zeros_like(data, dtype=backend.DTYPE),
                 }
             state = self.state[param]
             state["m"] = self.beta1 * state["m"] + (1 - self.beta1) * grad

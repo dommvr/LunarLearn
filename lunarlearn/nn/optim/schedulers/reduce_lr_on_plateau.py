@@ -1,8 +1,5 @@
-import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class ReduceLROnPlateau(BaseScheduler):
     def __init__(self, target, attr_name: str, mode='min', factor=0.1, patience=10, min_value=1e-6, threshold=1e-4, cooldown=0):

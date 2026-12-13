@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class WarmRestartsCosineAnnealing(BaseScheduler):
 
@@ -14,6 +12,7 @@ class WarmRestartsCosineAnnealing(BaseScheduler):
         self.multiplier = multiplier
 
     def step(self, step=None):
+        xp = backend.xp
         epoch = super().step(step)
 
         T_i = self.milestone

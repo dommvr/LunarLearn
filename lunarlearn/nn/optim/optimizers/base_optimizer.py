@@ -3,12 +3,11 @@ from lunarlearn.core.stateful import Stateful
 from lunarlearn.core import Parameter
 import copy
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class BaseOptimizer(Stateful):
     def __init__(self, learning_rate):
-        self.learning_rate = xp.array(learning_rate, dtype=DTYPE)
+        xp = backend.xp
+        self.learning_rate = xp.array(learning_rate, dtype=backend.DTYPE)
 
         self.scheduler = None
         self.enable_weight_decay = False
@@ -32,6 +31,7 @@ class BaseOptimizer(Stateful):
         return out
 
     def load_state_dict(self, state):
+        xp = backend.xp
         if "learning_rate" in state:
             self.learning_rate = xp.array(state["learning_rate"], dtype=self.learning_rate.dtype)
         if "weight_decay" in state:

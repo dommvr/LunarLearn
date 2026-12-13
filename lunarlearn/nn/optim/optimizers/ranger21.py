@@ -1,21 +1,20 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class Ranger21(BaseOptimizer):
     def __init__(self, learning_rate=0.001, beta1=0.9, beta2=0.999, epsilon=1e-8,
                  weight_decay=0.01, k=6, alpha=0.5, ema_decay=0.999,
                  use_gc=True, use_radam=True, use_norm_loss=True, use_ema=True,
                  use_clip=True, clip_value=1.0, clip_norm=None):
+        xp = backend.xp
         super().__init__(learning_rate)
-        self.beta1 = xp.array(beta1, dtype=DTYPE)
-        self.beta2 = xp.array(beta2, dtype=DTYPE)
-        self.epsilon = xp.array(epsilon, dtype=DTYPE)
-        self.weight_decay = xp.array(weight_decay, dtype=DTYPE)
-        self.alpha = xp.array(alpha, dtype=DTYPE)
-        self.ema_decay = xp.array(ema_decay, dtype=DTYPE)
+        self.beta1 = xp.array(beta1, dtype=backend.DTYPE)
+        self.beta2 = xp.array(beta2, dtype=backend.DTYPE)
+        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
+        self.weight_decay = xp.array(weight_decay, dtype=backend.DTYPE)
+        self.alpha = xp.array(alpha, dtype=backend.DTYPE)
+        self.ema_decay = xp.array(ema_decay, dtype=backend.DTYPE)
         self.use_gc = use_gc
         self.use_radam = use_radam
         self.use_norm_loss = use_norm_loss
@@ -35,6 +34,7 @@ class Ranger21(BaseOptimizer):
         return g
 
     def _clip_grad(self, g):
+        xp = backend.xp
         if self.clip_value is not None:
             g = xp.clip(g, -self.clip_value, self.clip_value)
         if self.clip_norm is not None:
@@ -44,6 +44,7 @@ class Ranger21(BaseOptimizer):
         return g
 
     def step(self, params):
+        xp = backend.xp
         self.t += 1
         self.step_counter += 1
         for param, layer, custom_optim in self._iter_params(params):
@@ -61,8 +62,8 @@ class Ranger21(BaseOptimizer):
             lr = self._get_lr(param, layer)
             if param not in self.state:
                 self.state[param] = {
-                    "m": xp.zeros_like(data, dtype=DTYPE),
-                    "v": xp.zeros_like(data, dtype=DTYPE),
+                    "m": xp.zeros_like(data, dtype=backend.DTYPE),
+                    "v": xp.zeros_like(data, dtype=backend.DTYPE),
                     "slow": data.copy(),
                     "ema": data.copy() if self.use_ema else None,
                 }

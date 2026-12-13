@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class AdaDelta(BaseOptimizer):
     """
@@ -26,12 +24,14 @@ class AdaDelta(BaseOptimizer):
             both raw Tensors and dictionaries containing {"param": Tensor, "layer": Layer}.
     """
     def __init__(self, learning_rate=1.0, rho=0.95, epsilon=1e-8):
+        xp = backend.xp
         super().__init__(learning_rate)
-        self.rho = xp.array(rho, dtype=DTYPE)
-        self.epsilon = xp.array(epsilon, dtype=DTYPE)
+        self.rho = xp.array(rho, dtype=backend.DTYPE)
+        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
         self.state = {} # store moments per parameter
 
     def step(self, params):
+        xp = backend.xp
         for param, layer, custom_optim in self._iter_params(params):
             # If param has its own optimizer → delegate and skip
             if custom_optim is not None and custom_optim is not self:
@@ -42,8 +42,8 @@ class AdaDelta(BaseOptimizer):
             data = param.data
             if param not in self.state:
                 self.state[param] = {
-                    "Eg2": xp.zeros_like(data, dtype=DTYPE),
-                    "Edx2": xp.zeros_like(data, dtype=DTYPE),
+                    "Eg2": xp.zeros_like(data, dtype=backend.DTYPE),
+                    "Edx2": xp.zeros_like(data, dtype=backend.DTYPE),
                 }
             state = self.state[param]
             state["Eg2"] = self.rho * state["Eg2"] + (1 - self.rho) * (grad * grad)

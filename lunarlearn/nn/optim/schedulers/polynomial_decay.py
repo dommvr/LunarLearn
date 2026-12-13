@@ -1,8 +1,5 @@
-import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class PolynomialDecay(BaseScheduler):
     def __init__(self, target, attr_name: str, max_epochs, power=1.0, end_value=0.0):
