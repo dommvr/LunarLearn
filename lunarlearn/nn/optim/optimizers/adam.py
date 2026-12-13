@@ -8,6 +8,9 @@ class Adam(BaseOptimizer):
     This optimizer implements the Adam algorithm, which combines momentum
     and adaptive learning rates for each parameter. It is widely used for
     training deep learning models due to its fast convergence and robustness.
+    The update subtracts `lr * m_hat / (sqrt(v_hat) + epsilon)`, where the
+    moment estimates are bias-corrected using each parameter's update count.
+
     Args:
         learning_rate (float, optional):
             Initial learning rate. Default is 0.001.
@@ -19,13 +22,9 @@ class Adam(BaseOptimizer):
             Small constant for numerical stability. Default is 1e-8.
     Attributes:
         state (dict):
-            Per-parameter state storing first and second moment estimates.
+            First and second moment estimates and update counts by parameter.
         t (int):
-            Global timestep, used for bias correction of moments.
-    Methods:
-        step(params: List[Union[Tensor, dict]]):
-            Perform one optimization step over a list of parameters. Supports
-            both raw Tensors and dictionaries containing {"param": Tensor, "layer": Layer}.
+            Number of calls to `step`, retained for callers that track optimizer steps.
     """
     def __init__(self, learning_rate=0.001, beta1=0.9, beta2=0.999, epsilon=1e-8):
         xp = backend.xp
@@ -37,6 +36,7 @@ class Adam(BaseOptimizer):
         self.state = {}  # store moments per parameter
 
     def step(self, params):
+        """Update parameters or layer descriptors, applying enabled decay first."""
         xp = backend.xp
         self.t += 1
 
@@ -57,14 +57,14 @@ class Adam(BaseOptimizer):
                 }
 
             state = self.state[param]
+            step = state.get("step", 0) + 1
+            state["step"] = step
             state["m"] = self.beta1 * state["m"] + (1 - self.beta1) * grad
             state["v"] = self.beta2 * state["v"] + (1 - self.beta2) * (grad * grad)
 
-            m_hat = state["m"] / (1 - xp.power(self.beta1, self.t))
-            v_hat = state["v"] / (1 - xp.power(self.beta2, self.t))
+            m_hat = state["m"] / (1 - xp.power(self.beta1, step))
+            v_hat = state["v"] / (1 - xp.power(self.beta2, step))
 
             lr = self._get_lr(param, layer)
-
-            data -= lr * m_hat / (xp.sqrt(v_hat) + self.epsilon)
-
             self._apply_weight_decay(param, layer, lr)
+            data -= lr * m_hat / (xp.sqrt(v_hat) + self.epsilon)

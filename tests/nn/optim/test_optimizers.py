@@ -125,7 +125,6 @@ def test_optimizer_float32_matches_torch_and_cpu(
         pytest.param(AdamW, torch.optim.AdamW, {"weight_decay": 0}, id="adamw"),
     ),
 )
-@pytest.mark.xfail(strict=True, reason="K-288", raises=AssertionError)
 def test_adaptive_optimizer_counts_steps_for_each_parameter(lunar, factory, torch_factory, kwargs):
     pairs = (_parameter_pair(lunar, _WEIGHTS), _parameter_pair(lunar, -0.6))
     optimizer = factory(learning_rate=0.1, **kwargs)
@@ -149,11 +148,9 @@ def test_adam_skips_a_missing_gradient_after_building_momentum(lunar):
     (
         pytest.param(
             0.1, None, id="automatic",
-            marks=pytest.mark.xfail(strict=True, reason="K-270", raises=AssertionError),
         ),
         pytest.param(
             0.5, True, id="decay-before-update",
-            marks=pytest.mark.xfail(strict=True, reason="K-271", raises=(AttributeError, AssertionError)),
         ),
         pytest.param(0.5, False, id="explicitly-disabled"),
     ),
@@ -174,7 +171,6 @@ def test_adamw_weight_decay_matches_torch(lunar, weight_decay, enable):
         _step_and_compare(optimizer, reference, (pair,), (gradient,))
 
 
-@pytest.mark.xfail(strict=True, reason="K-271", raises=(AttributeError, AssertionError))
 def test_sgd_parameter_weight_decay_matches_torch(lunar):
     param, ref = _parameter_pair(lunar, _WEIGHTS)
     param.weight_decay = 0.5
@@ -186,7 +182,6 @@ def test_sgd_parameter_weight_decay_matches_torch(lunar):
 
 
 @pytest.mark.parametrize("factory", [SGDMomentum, Adam], ids=["momentum", "adam"])
-@pytest.mark.xfail(strict=True, reason="K-271", raises=(AttributeError, AssertionError))
 def test_sgd_momentum_and_adam_decay_the_old_weights(lunar, factory):
     pair = _parameter_pair(lunar, _WEIGHTS)
     param, ref = pair
@@ -226,7 +221,6 @@ def _layer_parameter(lunar, values):
         pytest.param(
             {"lr_scale": 0.25}, {"base_lr": 0.2, "lr_scale": 0.5}, 0.05,
             id="parameter-scale-overrides-layer",
-            marks=pytest.mark.xfail(strict=True, reason="K-330", raises=AssertionError),
         ),
     ),
 )
@@ -245,7 +239,6 @@ def test_sgd_learning_rate_priority(lunar, param_settings, layer_settings, expec
 
 
 @pytest.mark.parametrize("owner", ["parameter", "layer"])
-@pytest.mark.xfail(strict=True, reason="K-204", raises=AssertionError)
 def test_sgd_lr_scale_does_not_change_the_global_rate(lunar, owner):
     model, layer, scaled = _layer_parameter(lunar, 1.25)
     unscaled = _parameter_pair(lunar, -0.75)
@@ -278,7 +271,6 @@ def test_sgd_lr_scale_does_not_change_the_global_rate(lunar, owner):
         ),
     ),
 )
-@pytest.mark.xfail(strict=True, reason="K-095", raises=AttributeError)
 def test_adamw_weight_decay_priority_and_scales(lunar, param_settings, layer_settings, expected_decay):
     model, layer, pair = _layer_parameter(lunar, 1.75)
     for name, value in param_settings.items():
@@ -294,7 +286,6 @@ def test_adamw_weight_decay_priority_and_scales(lunar, param_settings, layer_set
         )
 
 
-@pytest.mark.xfail(strict=True, reason="K-331", raises=(AttributeError, AssertionError))
 @pytest.mark.parametrize("owner", ["parameter", "layer"])
 def test_adamw_decay_scale_does_not_change_the_optimizer_default(lunar, owner):
     model, layer, scaled = _layer_parameter(lunar, 1.75)
@@ -390,11 +381,9 @@ def test_optimizer_delegates_to_parameter_and_layer_optimizers(
     (
         pytest.param(
             False, id="parameters",
-            marks=pytest.mark.xfail(strict=True, reason="K-095", raises=AttributeError),
         ),
         pytest.param(
             True, id="parameters-with-layer",
-            marks=pytest.mark.xfail(strict=True, reason="K-273", raises=AssertionError),
         ),
     ),
 )

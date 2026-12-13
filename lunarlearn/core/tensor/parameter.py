@@ -106,13 +106,22 @@ class Parameter(Stateful):
         
     @property
     def data(self):
-        """Access the master weight data."""
+        """Get or set the master weight array in its current dtype and device."""
         return self.master.data
-    
+
+    @data.setter
+    def data(self, value):
+        self.master.data = value
+
     @property
     def grad(self):
+        """Get or set the master gradient array, or assign None to clear it."""
         return self.master.grad
-    
+
+    @grad.setter
+    def grad(self, value):
+        self.master.grad = value
+
     @property
     def shape(self):
         return self.master.shape

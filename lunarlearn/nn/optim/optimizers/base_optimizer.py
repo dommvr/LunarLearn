@@ -1,6 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
-from lunarlearn.core import Parameter
+from lunarlearn.core.tensor.parameter import Parameter
 import copy
 
 
@@ -75,14 +75,12 @@ class BaseOptimizer(Stateful):
             yield param, layer, custom_optim
     
     def _get_lr(self, param, layer=None):
-        """
-        Compute the effective learning rate for a parameter.
+        """Compute the effective learning rate without changing the configured rate.
 
-        Priority:
-        1. param.base_lr > layer.base_lr > global LR
-        2. param.lr_scale > layer.lr_scale > 1.0
+        A parameter's base rate takes precedence over the layer's base rate,
+        then the optimizer's rate. A non-default parameter scale overrides the
+        layer scale. The default scale is 1.0.
         """
-        # 1. Base LR priority chain
         if getattr(param, "base_lr", None) is not None:
             lr = param.base_lr
         elif layer is not None and getattr(layer, "base_lr", None) is not None:
@@ -90,17 +88,18 @@ class BaseOptimizer(Stateful):
         else:
             lr = self.learning_rate
 
-        # 2. Scaling (multiplicative)
-        lr *= getattr(param, "lr_scale", 1.0)
-        if layer is not None:
-            lr *= getattr(layer, "lr_scale", 1.0)
+        scale = getattr(param, "lr_scale", 1.0)
+        if scale == 1.0 and layer is not None:
+            scale = getattr(layer, "lr_scale", 1.0)
 
-        return lr
+        return lr * scale
     
     def _apply_weight_decay(self, param, layer=None, lr=None):
-        """
-        Applies decoupled weight decay to a parameter if configured.
-        Priority: param.weight_decay > layer.weight_decay > optimizer.weight_decay
+        """Decay the current weights in place before the gradient update.
+
+        For enabled decay, weights change by `-lr * wd * weights`. The decay
+        coefficient comes from the parameter, layer, or optimizer, in that order.
+        The parameter and layer decay scales both multiply this coefficient.
         """
         wd = 0.0
 
@@ -133,9 +132,9 @@ class BaseOptimizer(Stateful):
         if wd == 0.0:
             return
         
-        wd *= getattr(param, "weight_decay_scale", 1.0)
+        wd = wd * getattr(param, "weight_decay_scale", 1.0)
         if layer is not None:
-            wd *= getattr(layer, "weight_decay_scale", 1.0)
+            wd = wd * getattr(layer, "weight_decay_scale", 1.0)
 
         # Resolve LR if not passed
         if lr is None:
@@ -149,7 +148,13 @@ class BaseOptimizer(Stateful):
         raise NotImplementedError
 
     def zero_grad(self, params):
-        """Set gradients to zero."""
-        for p in params:
-            if isinstance(p, Parameter) and p.requires_grad:
-                p.grad = None
+        """Clear gradients by setting them to None.
+
+        Args:
+            params (Iterable[Parameter | dict]): Parameters or descriptors
+                from `Module.parameters(with_layer=True)`.
+        """
+        for desc in params:
+            param = desc["param"] if isinstance(desc, dict) else desc
+            if isinstance(param, Parameter) and param.requires_grad:
+                param.grad = None

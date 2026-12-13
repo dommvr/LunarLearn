@@ -3,6 +3,16 @@ from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
 
 class SGDMomentum(BaseOptimizer):
+    """Apply stochastic gradient descent with an exponential average of gradients.
+
+    Each update uses `v = beta * v + (1 - beta) * grad` and subtracts
+    `learning_rate * v` from the weights.
+
+    Args:
+        learning_rate (float): Base learning rate. Defaults to 0.01.
+        beta (float): Momentum coefficient. Defaults to 0.9.
+    """
+
     def __init__(self, learning_rate=0.01, beta=0.9):
         xp = backend.xp
         super().__init__(learning_rate)
@@ -10,6 +20,7 @@ class SGDMomentum(BaseOptimizer):
         self.state = {}
 
     def step(self, params):
+        """Update parameters or layer descriptors, applying enabled decay first."""
         xp = backend.xp
         for param, layer, custom_optim in self._iter_params(params):
             # If param has its own optimizer → delegate and skip
@@ -24,5 +35,5 @@ class SGDMomentum(BaseOptimizer):
             state = self.state[param]
             state["v"] = self.beta * state["v"] + (1 - self.beta) * grad
             lr = self._get_lr(param, layer)
-            data -= lr * state["v"]
             self._apply_weight_decay(param, layer, lr)
+            data -= lr * state["v"]

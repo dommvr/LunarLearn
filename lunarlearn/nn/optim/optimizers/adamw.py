@@ -3,6 +3,23 @@ from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
 
 class AdamW(BaseOptimizer):
+    """Apply Adam with decoupled weight decay.
+
+    Each step multiplies the old weights by `1 - lr * weight_decay` before
+    subtracting the adaptive update. Bias correction uses each parameter's
+    update count. Set `enable_weight_decay=False` to disable decay.
+
+    Args:
+        learning_rate (float): Base learning rate. Defaults to 0.001.
+        beta1 (float): First moment decay rate. Defaults to 0.9.
+        beta2 (float): Second moment decay rate. Defaults to 0.999.
+        epsilon (float): Stability constant. Defaults to 1e-8.
+        weight_decay (float): Decoupled decay coefficient. Defaults to 0.01.
+
+    Attributes:
+        t (int): Number of calls to `step`.
+    """
+
     def __init__(self, learning_rate=1e-3, beta1=0.9, beta2=0.999,
                  epsilon=1e-8, weight_decay=0.01):
         xp = backend.xp
@@ -11,10 +28,12 @@ class AdamW(BaseOptimizer):
         self.beta2 = xp.array(beta2, dtype=backend.DTYPE)
         self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
         self.weight_decay = xp.array(weight_decay, dtype=backend.DTYPE)
+        self.enable_weight_decay = True
         self.t = 0
         self.state = {}
 
     def step(self, params):
+        """Update parameters or layer descriptors, applying enabled decay first."""
         xp = backend.xp
         self.t += 1
         for param, layer, custom_optim in self._iter_params(params):
@@ -31,11 +50,12 @@ class AdamW(BaseOptimizer):
                     "v": xp.zeros_like(data, dtype=backend.DTYPE),
                 }
             state = self.state[param]
+            step = state.get("step", 0) + 1
+            state["step"] = step
             state["m"] = self.beta1 * state["m"] + (1 - self.beta1) * grad
             state["v"] = self.beta2 * state["v"] + (1 - self.beta2) * (grad * grad)
-            m_hat = state["m"] / (1 - xp.power(self.beta1, self.t))
-            v_hat = state["v"] / (1 - xp.power(self.beta2, self.t))
+            m_hat = state["m"] / (1 - xp.power(self.beta1, step))
+            v_hat = state["v"] / (1 - xp.power(self.beta2, step))
             lr = self._get_lr(param, layer)
-            data -= lr * m_hat / (xp.sqrt(v_hat) + self.epsilon)
-            # Decoupled weight decay
             self._apply_weight_decay(param, layer, lr)
+            data -= lr * m_hat / (xp.sqrt(v_hat) + self.epsilon)

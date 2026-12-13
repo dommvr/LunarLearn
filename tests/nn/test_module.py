@@ -366,7 +366,6 @@ def test_loading_numeric_list_state_allows_different_length(lunar):
     assert model.values == [0.5, 1.5, -0.25]
 
 
-@pytest.mark.xfail(strict=True, reason="K-095", raises=AttributeError)
 def test_module_zero_grad_clears_a_real_backward_gradient(lunar):
     model, reference = Module(), nn.Module()
     model.layer = BaseLayer(trainable=True)
