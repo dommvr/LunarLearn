@@ -154,7 +154,6 @@ def test_binary_cross_entropy_clips_endpoint_probabilities(lunar, kwargs, eps):
         pytest.param(*_BCE_LOGITS, (3, 1), id="logits-column"),
         pytest.param(
             *_BCE_LOGITS, (3,), id="logits-vector",
-            marks=pytest.mark.xfail(strict=True, reason="K-287"),
         ),
     ],
 )

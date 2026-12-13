@@ -3600,7 +3600,8 @@ def _binary_cross_entropy_with_logits_impl(a: Tensor, target: Tensor) -> Tensor:
     target = ensure_tensor(target, device=a.device)
     _array_module(a, target)
     with _suppress_activation_hooks():
-        out = mean(_binary_cross_entropy_logits_elements(a, target))
+        labels = target.reshape(-1, 1) if target.ndim == 1 and a.ndim > 1 else target
+        out = mean(_binary_cross_entropy_logits_elements(a, labels))
     out.grad_fn = "binary_cross_entropy_with_logits"
     return _apply_activation_hooks(out, a, target)
 
@@ -3611,6 +3612,8 @@ def binary_cross_entropy_with_logits(a: Tensor, target: Tensor) -> Tensor:
     Args:
         a (Tensor): Raw logits.
         target (Tensor): Labels in [0, 1], broadcastable with the logits.
+            When the logits have multiple axes, a target of shape (N,) is
+            reshaped to (N, 1) before broadcasting.
 
     Returns:
         Tensor: Scalar mean binary cross-entropy.

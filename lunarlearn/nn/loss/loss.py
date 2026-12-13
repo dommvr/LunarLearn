@@ -17,15 +17,57 @@ class BinaryCrossEntropyDice(BaseLoss):
    
 
 class BinaryCrossEntropyWithLogits(BaseLoss):
+    """Mean binary cross-entropy for raw logits.
+
+    For logit z and target y, average
+    ``-y * log(sigmoid(z)) - (1 - y) * log(sigmoid(-z))`` over all elements.
+    Apply this loss directly to the model's logits. It computes the log-sigmoid
+    terms stably, including for large positive or negative logits.
+    """
+
     def forward(self, predictions: Tensor, targets: Tensor) -> Tensor:
+        """Compute the scalar loss.
+
+        Args:
+            predictions (Tensor): Raw logits, for example of shape (N,) or (N, 1).
+            targets (Tensor): Labels in [0, 1], broadcastable with the logits.
+                A target of shape (N,) becomes (N, 1) before broadcasting if
+                the logits have multiple axes.
+
+        Returns:
+            Tensor: Scalar mean binary cross-entropy.
+        """
         return ops.binary_cross_entropy_with_logits(predictions, targets)
   
 
 class BinaryCrossEntropy(BaseLoss):
+    """Mean binary cross-entropy for probabilities.
+
+    For probability p and target y, average
+    ``-y * log(clip(p)) - (1 - y) * log(clip(1 - p))`` over all elements.
+    Each ``clip`` limits its argument to [eps, 1 - eps]. Use this loss for
+    probabilities and ``BinaryCrossEntropyWithLogits`` for raw logits.
+
+    Args:
+        eps (float, optional): Probability floor. Defaults to 1e-8.
+    """
+
     def __init__(self, eps: float = 1e-8):
         self.eps = eps
 
     def forward(self, predictions: Tensor, targets: Tensor) -> Tensor:
+        """Compute the scalar loss.
+
+        Args:
+            predictions (Tensor): Probabilities in [0, 1], for example of shape
+                (N,) or (N, 1).
+            targets (Tensor): Labels in [0, 1], broadcastable with the predictions.
+                A target of shape (N,) becomes (N, 1) before broadcasting if
+                the predictions have multiple axes.
+
+        Returns:
+            Tensor: Scalar mean binary cross-entropy.
+        """
         return ops.binary_cross_entropy(predictions, targets, epsilon=self.eps)
 
 
@@ -60,32 +102,48 @@ class CosineSimilarity(BaseLoss):
 
 
 class CrossEntropy(BaseLoss):
-    """
-    Cross-entropy loss with autograd support.
+    """Mean cross-entropy for raw logits and integer class indices.
 
-    Computes the mean cross-entropy between predicted probabilities and target labels.
-    Fully compatible with autograd: gradients flow through log, multiplication, and mean.
+    Pass the model's logits directly to this loss, which applies log-softmax
+    internally. For class logits z, their maximum m, and target index y, the
+    loss at one position is ``log(sum_j(exp(z_j - m) + eps)) - (z_y - m)``.
+    The result averages this value over all target positions.
 
     Args:
-        None (all parameters are passed to `forward`).
+        axis (int, optional): Class axis in the logits. Defaults to -1.
+        eps (float, optional): Offset added to each shifted exponential in
+            log-softmax. Defaults to 1e-8. Use 0 for standard cross-entropy.
 
-    Methods:
-        forward(predictions: Tensor, targets: Tensor, epsilon: float = 1e-15) -> Tensor:
-            Computes the mean cross-entropy loss.
-
-            Args:
-                predictions (Tensor): Predicted probabilities (softmax output) of shape (B, C).
-                targets (Tensor): Target labels. Either integer indices (B,) or one-hot (B, C).
-                epsilon (float, optional): Small constant to avoid log(0). Default 1e-15.
-
-            Returns:
-                Tensor: Scalar tensor containing the mean loss. Gradients are tracked automatically.
+    Example:
+        >>> from lunarlearn.core import Tensor
+        >>> from lunarlearn.nn.loss import CrossEntropy
+        >>> logits = Tensor([[2.0, 0.0]])
+        >>> targets = Tensor([0], dtype="int64")
+        >>> round(CrossEntropy()(logits, targets).item(), 6)
+        0.126928
     """
+
     def __init__(self, axis: int = -1, eps: float = 1e-8):
         self.axis = axis
         self.eps = eps
 
     def forward(self, predictions: Tensor, targets: Tensor) -> Tensor:
+        """Compute the scalar loss.
+
+        Args:
+            predictions (Tensor): Logits with at least two axes, for example
+                shape (N, C) or shape (N, C, H, W) with axis=1.
+            targets (Tensor or array): Integer indices in [0, C), where C is
+                the class count. The shape is that of the logits with the
+                class axis removed, for example (N,) or (N, H, W).
+
+        Returns:
+            Tensor: Scalar mean cross-entropy.
+
+        Raises:
+            ValueError: If the logits have fewer than two axes, the target
+                shape is incorrect, or a class index is outside [0, C).
+        """
         return ops.cross_entropy(predictions, targets, axis=self.axis, epsilon=self.eps)
 
 
@@ -223,26 +281,26 @@ class MeanAbsoluteError(BaseLoss):
 
 
 class MeanSquaredError(BaseLoss):
+    """Mean squared error over all elements after broadcasting.
+
+    The loss is ``mean((predictions - targets) ** 2)``. Both arguments supply
+    numerical values and support gradients when they require them.
     """
-    Mean Squared Error (MSE) loss with autograd support.
 
-    This loss computes the average squared difference between predictions and targets.
-    It supports integer class labels (converted to one-hot) or direct target values.
-
-    Methods:
-        forward(predictions: Tensor, targets: Tensor) -> Tensor:
-            Computes the MSE over a batch of predictions and targets.
-
-            Args:
-                predictions (Tensor): Predicted values of shape (B, C) or (B, 1).
-                targets (Tensor): Target values. Either integer class indices (B,) 
-                                or one-hot / continuous targets (B, C).
-
-            Returns:
-                Tensor: Scalar tensor containing the mean squared error. 
-                        Gradients are tracked automatically.
-    """
     def forward(self, predictions: Tensor, targets: Tensor) -> Tensor:
+        """Compute the scalar loss.
+
+        Args:
+            predictions (Tensor): Predicted values, for example of shape (N, D).
+            targets (Tensor): Target values of any shape broadcastable with the
+                predictions, for example (N, D) or (N, 1).
+
+        Returns:
+            Tensor: Scalar mean squared error.
+
+        Raises:
+            ValueError: If the input shapes cannot be broadcast together.
+        """
         return ops.mean_squared_error(predictions, targets)
 
 
