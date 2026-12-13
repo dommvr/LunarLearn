@@ -290,7 +290,8 @@ Proponowane grupy (każda T + N), w kolejności:
 9. ResBlocki, Inception, DeepSupervision — kształty, przepływ gradientu, przeuczenie batcha.
 10. Transformer: kernele attention vs `torch.nn.functional.scaled_dot_product_attention`, MHA vs
     `torch.nn.MultiheadAttention`, maski, rotary, bloki encoder/decoder, ViT, Swin (K-035).
-    W N także K-205 (forward causal attention rzuca `TypeError`).
+    W N także K-205 (forward causal attention rzuca `TypeError`) i K-232 (`Transformer` podaje `DecoderBlock` nieistniejący
+    argument `cross_attn`, więc GPT-2 nie daje się utworzyć).
     Przed przykładem M3: tokenizer — T+N dla K-046 (Unigram `decode()` obcina białe znaki; cykl encode/decode).
 11. Przykłady: `examples/02_cnn_cifar10.py` (**M2**), `examples/03_char_gpt.py` (**M3**). Potem W3 (dane dla strony, niżej).
 
@@ -324,6 +325,7 @@ Wszystkie modele: test L1 (forward na małym wejściu, kształt wyjścia, liczba
 gdzie ma sens). Po jednym na rodzinę do L3: ResNet, GPT-2 (mały), U-Net, DDPM (dane 2D), GAN (mieszanina
 gaussów), LoRA (finetuning). Detekcja: box utils, NMS, YOLOLoss; FasterRCNN, GoogLeNet, Swin (eksportowane w F1.1, D-015) — L1.
 Naprawa skryptów w `examples/` (K-026).
+K-233: `ResNet` czyta `self.groups` przed ustawieniem i nie daje się utworzyć. Naprawić przed testami treningu ResNetu.
 
 ### F8 — Nowe funkcje  *(szkic)*
 
@@ -2065,8 +2067,8 @@ Dodatkowo:
   (B904, B905, F401 poza __init__) — na podstawie `ruff check lunarlearn --statistics`;
 - rozstrzygnij Z-015 (opcjonalne `scipy.special.erf`) razem z Q-5, bo zależy od zgody na SciPy;
 - przypisz zadania otwartym K, które ich nie mają. Na 2026-12-13 to K-023, K-059 (czeka na Q-5), K-099, K-106,
-  K-109 (czeka na Q-8), K-220 (skalary NumPy i listy spoza zakresu typu) i K-221 (`ops.slice` z tablicą hosta
-  i indeksem na GPU);
+  K-109 (czeka na Q-8), K-220 (skalary NumPy i listy spoza zakresu typu), K-221 (`ops.slice` z tablicą hosta
+  i indeksem na GPU) i K-234 (liczby zespolone w `serialize_value`);
 - w promptach F2.5 (T) i F2.5N wpisz wprost K-204 i uwagę o wzorze `SGDMomentum` spod tabeli F2 w §4;
 - w prompcie F2.6 (T) wpisz testy `DataLoader` z markerem `gpu` dla `normalize=True` i `to_tensor=False`, a w F2.6N
   naprawę K-223. Trening na GPU w F2.8 ma iść po niej;
@@ -2140,3 +2142,4 @@ Commit: "W{n}: ...".
 | 2026-12-13 | K-201 i K-202 z testami inicjalizacji na GPU i dla obu orientacji macierzy dopisane do F2.2 (Z-034). Prompt F1.11 wymienia otwarte K przypisane w STATUS.md do F2.2, F2.3 i F2.5. | Decyzja właściciela: przyjąć pozostałe otwarte propozycje przed F1.9. Zadanie N naprawia tylko K wpisane do planu (AGENTS.md §5 pkt 9), a K-060, K-095, K-096 i K-199 były tylko w STATUS.md. |
 | 2026-12-13 | F1.9, pkt 1: mapa starego silnika przyjęta, bez następców dla `check_for_fusion`, `fuse` i `safe_batch_size` (D-056, Z-044). K-230 do F2.4 i promptu F1.11 (Z-045). | Decyzja właściciela w odpowiedzi na Q-11. Warunek z pkt 1 zatrzymywał zadanie na funkcjach, które nowa architektura zastępuje innym podejściem. |
 | 2026-12-13 | K-231 (`Focal`) dopisane do F3 gr. 5 (Z-046). | Decyzja właściciela. Błąd dotyczy straty spoza F2 i nie blokuje F1.9. |
+| 2026-12-13 | K-232 (`Transformer` i `DecoderBlock`) dopisane do F3 gr. 10, K-233 (`ResNet`) do F7 (Z-047). K-234 dopisane do promptu F1.11 jako K bez zadania. | Decyzja właściciela przed F1.10. Oba modele nie dają się utworzyć, więc naprawa musi wyprzedzić testy ich treningu. Żaden z tych błędów nie blokuje F1.10. |
