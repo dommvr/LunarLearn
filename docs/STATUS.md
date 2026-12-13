@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — F1.8-E, sesja 5 zakończona na `rework-F1.8`. Zamknięto K-004. Plan zrealizowany.
+Ostatnia aktualizacja: 2026-12-13 — F1.8-C, przegląd całego zadania na `rework-F1.8` bez poważnych uwag. Dopisano K-223–K-229.
 
 ---
 
@@ -14,7 +14,7 @@ Ostatnia aktualizacja: 2026-12-13 — F1.8-E, sesja 5 zakończona na `rework-F1.
 | Gałąź robocza | `rework-F1.8` na czas F1.8. Po ostatniej sesji właściciel scala ją z `rework`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.8-C, końcowy przegląd całego zadania na `rework-F1.8`. Po akceptacji właściciel scala gałąź z `rework`. Następnie F1.9 (pilne Z-040 i Z-041). Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
+| Następne zadanie | Właściciel scala `rework-F1.8` z `rework` (F1.8-C zakończony bez poważnych uwag). Następnie F1.9 (pilne Z-040 i Z-041). Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
 | Testy | `pytest` — 3664 passed, 3835 deselected. `pytest -m gpu` — 3775 passed, 3724 deselected. `pytest -m slow` — 60 passed, 7439 deselected. W każdym zestawie 0 failed, 0 skipped i 0 xfailed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
@@ -908,6 +908,17 @@ testy operacji F1.4–F1.7e. CuPy 14.2.0 wykryło jedną kartę. W każdym przeb
 - K-004 zamknięte. Decyzje D-049–D-055 opisują wdrożony plan. Bez nowych K i Q. Pilne sugestie do F1.9
   to Z-040 i Z-041. Aktualizacja strony po zamknięciu K-004 pozostaje w Z-033. Potwierdzenie M0 należy do F1.11.
 
+### Przegląd F1.8-C, całe zadanie
+
+- Sprawdzono kroki 1–19 i kryterium ukończenia z §1 planu, najdokładniej sesje 4 i 5. Kryterium jest spełnione, poważnych uwag nie ma.
+  Powtórzono `pytest` (3664 passed), `pytest -m gpu` (3775 passed, 0 skipped), `pytest -m slow` (60 passed) i ruff (154 problemy).
+- Dodatek A z `--verify` nie zgłasza żadnego z 238 plików sześciu paczek. Po imporcie 382 modułów nie ma kopii stanu backendu
+  w stałych, polach klas, argumentach domyślnych ani domknięciach poza wyłączeniami z D-055 i tablicami NF4 na hoście.
+- Ten sam kod uruchomiono na CPU i po `use_gpu()`. Wyniki 22 optymalizatorów (bez `AdaFactor`, K-222), 21 schedulerów (bez K-226) i 13 aktywacji są zgodne.
+  Warstwy, straty i metryki porównano tylko częściowo, bo wiele z nich nie działa jeszcze na CPU (np. K-060).
+- Nowe błędy istniały przed F1.8. Tylko na GPU: K-223–K-225, odtworzone też na bazie `c6dc042` z `device: gpu` w YAML.
+  Na CPU: K-226–K-229. Propozycje Z-042 i Z-043. Kodu i testów nie zmieniano.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -951,7 +962,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Warstwy | `nn/layers/` | Rdzeń | L4 | L0 | `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Predykcja i gradient w tym wariancie zgodne z PyTorchem i między CPU a GPU (L4 dla tego wariantu). K-013, K-024, K-060, K-061, K-098, K-161, K-162, K-169, K-199. `conv2d.py`, `conv2d_transpose.py` → usunąć (D-006); `spectralnorm.py` → dokończyć jako wrapper (D-007) |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L0 | YOLOLoss zależy od `train/models/detection/utils.py` |
 | Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L0 | `Adam` ma test przeniesienia stanu po pierwszym kroku i zgodności drugiego kroku z CPU (L1 dla tego wariantu). Dla `SGD` sprawdzono jeden krok bez biasu na CPU i GPU względem wzoru `W − lr · grad` z gradientem PyTorcha. K-095, K-204, K-222 |
-| Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L0 | |
+| Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L0 | K-226 |
 | Regularyzatory | `nn/regularizers/` | Zostaje | L2 | L0 | jacobian, hessian_trace (i inne wymagające pochodnych 2. rzędu — do ustalenia w F3) **zamrożone** (D-008, K-014) |
 | Reparametryzacje wag | `nn/normalization/` | Zostaje | L2 | L0 | K-015, K-097 |
 | ResBlocki, Inception, DeepSupervision | `nn/resblocks/`, `nn/inception/`, `nn/deepsupervision/` | Zostaje | L3 | L0 | |
@@ -966,11 +977,11 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Zoo: detection | `train/models/detection/` | Zostaje | L1 | L0 | `FasterRCNN` i publiczne komponenty eksportowane od F1.1 (D-015) |
 | Zoo: diffusion, hybrid | `train/models/diffusion/`, `hybrid/` | Zostaje | L1 (DDPM toy: L3) | L0 | |
 | Skrypty treningowe | `train/models/detection/train_yolo.py`, `train/models/hybrid/train_clip.py`, `train/scripts/train_dino.py` | **Przenieść do `examples/`** | — | — | D-011, K-026 |
-| DataLoader, splity, collate | `data/dataloader/` | Rdzeń | L3 | L0 | Q-5 (Pillow) |
+| DataLoader, splity, collate | `data/dataloader/` | Rdzeń | L3 | L0 | Q-5 (Pillow), K-223 |
 | Pobieranie zbiorów | `data/datasets/` | Zostaje | L2 | L0 | K-059, testy `network` |
 | Augmentacje | `data/augmentation/` | Zostaje | L2 | L0 | Konwersja listy do tablicy obrazu używa typu backendu (L1 dla pomocnika). K-059. |
-| Generatory syntetyczne | `data/synthetic/` | Zostaje | L2 | L0 | K-030 (`train_test_split_interactions.py`) |
-| Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | L0 | `Normalizer` zgodny ze scikit-learn dla `l1`, `l2` i `max`. Akumulacja wierszy z powtórzonymi indeksami sprawdzona na CPU i GPU. |
+| Generatory syntetyczne | `data/synthetic/` | Zostaje | L2 | L0 | K-030 (`train_test_split_interactions.py`), K-225, K-227–K-229 |
+| Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | L0 | `Normalizer` zgodny ze scikit-learn dla `l1`, `l2` i `max`. Akumulacja wierszy z powtórzonymi indeksami sprawdzona na CPU i GPU. K-224. |
 | Tokenizery | `tokenizer/` | Zostaje | L2 | L2 | Scalenia BPE i prawdopodobieństwa Unigram potwierdzone obliczeniami ręcznymi. Sprawdzono segmentację, zapis i odczyt oraz oba silniki regex. Otwarte K-036, K-046, K-053. |
 | Logi, pasek postępu | `utils/` | Zostaje | L2 | L0 | K-020 |
 | Kwantyzacja | `quantization/` | **Zamrożony** | — | L0 | D-009, K-021, K-198 |
@@ -1415,6 +1426,13 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-220 | otwarte | `core/tensor/tensor.py:63` | `Tensor(np.int64(300), dtype="uint8")` daje 44, a `Tensor([300], dtype="uint8")` daje `[44]`. PyTorch w obu przypadkach zgłasza `RuntimeError`. To nie regresja, tak samo było przed F1.8. K-213 objęło tylko skalary Pythona, a plan zostawił listy bez zmian. Z-039 → F1.11. |
 | K-221 | otwarte | `core/tensor/ops.py:2104` (`_slice_impl`) | Przy backendzie CPU `ops.slice(tablica_numpy, (indeks_na_gpu,))` zgłasza błąd D6, choć dane hosta powinny przejść na urządzenie tensora (D6 planu F1.8), jak w `add` i `gather`. `ensure_tensor(a)` nie uwzględnia urządzenia indeksów. Komunikat jest czytelny, a przypadek rzadki. Z-039 → F1.11. |
 | K-222 | otwarte | `nn/optim/optimizers/adafactor.py:31` | `AdaFactor` z domyślnym `relative_step=True` czyta nieistniejące `self.learning_rate0` i w pierwszym kroku zgłasza `AttributeError`. Z `relative_step=False` krok się wykonuje. Potwierdzone na CPU na `a127852`. → F3 gr. 6. |
+| K-223 | otwarte | `data/dataloader/utils.py:287` (`to_backend`) | `_is_xp_array` (l. 31) uznaje także tablice NumPy, więc `to_backend` zwraca je bez przeniesienia, a gałąź dla NumPy niżej jest nieosiągalna. Po `use_gpu()` `DataLoader(normalize=True)` zgłasza `TypeError: Unsupported type <class 'numpy.ndarray'>` (`dataloader.py:93`), a `to_tensor=False` zwraca partie NumPy. Domyślne ustawienia działają, bo `Tensor` przenosi dane hosta (D-052). Sprawdzona poprawka: `if backend.is_array(batch): out = backend.to_device(batch, backend.get_device())`. Propozycja: F2.6 (Z-042). |
+| K-224 | otwarte | `ml/cluster/kmeans.py:77` | CuPy nie obsługuje `random.choice(n, p=probs)` bez `size`, więc `KMeans` i `MiniBatchKMeans` zgłaszają na GPU `NotImplementedError`. Sprawdzona poprawka: `int(xp.random.choice(n_samples, size=1, p=probs)[0])`, która na CPU daje te same losowania. Propozycja: F5 (Z-042). |
+| K-225 | otwarte | `data/synthetic/utils.py:208,246`, `data/synthetic/make_shapes_detection_occluded.py:108-109` | `xp.clip` dostaje liczbę `float`, co w CuPy daje `AttributeError: 'float' object has no attribute 'clip'`. Na GPU nie działają `make_shapes_detection`, `make_shapes_detection_occluded`, `make_shapes_segmentation` i `make_bouncing_shapes_tracking`. W `utils.py` wystarczy przyciąć gotową tablicę ramki (sprawdzone), a w `occluded` użyć `min` i `max` na liczbach (niesprawdzone). Propozycja: F5 (Z-042). |
+| K-226 | otwarte | `nn/optim/schedulers/warm_restarts_cosine_annealing.py:8` | `super().__init(...)` zamiast `super().__init__(...)`, więc utworzenie `WarmRestartsCosineAnnealing` zgłasza `AttributeError`. Propozycja: F3 gr. 7 (Z-042). |
+| K-227 | otwarte | `data/synthetic/make_regression.py:39` | `_get_rng(xp, random_state)` przekazuje dwa argumenty do funkcji jednoargumentowej. `make_regression()` zgłasza `TypeError`. Propozycja: F5 (Z-042). |
+| K-228 | otwarte | `data/synthetic/utils.py:187` (`_triangle_mask`), wywołania w `make_shapes.py:108,131`, `make_bouncing_shapes.py:86`, `make_shapes_caption.py:67`, `make_attribute_binding.py:66` | Wywołania nie pasują do `_triangle_mask(yy, xx, cy, cx, size, theta, dtype)`, które zwraca parę (maska, wierzchołki). `make_shapes` pomija `dtype`, a `make_bouncing_shapes` podaje `r` (`TypeError`). `make_shapes_caption` i `make_attribute_binding` z kształtem `triangle` używają całej pary jako maski (`IndexError`). Propozycja: F5 (Z-042). |
+| K-229 | otwarte | `data/synthetic/make_sparse_classification.py:83` | `inf_sorted[pos]` jest liczone przed odrzuceniem `pos == n_informative`, więc na CPU `make_sparse_classification()` zgłasza `IndexError: index 50 is out of bounds`. Na GPU błąd się nie pojawia, bo CuPy nie zgłasza indeksów spoza zakresu. Propozycja: F5 (Z-042). |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1485,3 +1503,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-039 | 2026-12-13 | F1.8-C, Claude Code | W F1.11 przydzielić K-220 (skalary NumPy i listy spoza zakresu typu) i K-221 (`ops.slice` z tablicą hosta i indeksem na GPU), a K-222 (`AdaFactor`) dopisać do F3 gr. 6. Nie blokują F1.8. | przyjęta → K-220 i K-221 w prompcie F1.11, K-222 w F3 gr. 6 (PLAN.md) |
 | Z-040 | 2026-12-13 | F1.8-E, Codex | W F1.9 w pkt 1–2 usunąć wraz z plikami odpowiednie wyłączenia w `tests/test_backend_guard.py`, a w pkt 3 po usunięciu `train/scripts/` zaktualizować `_PACKAGES` w `tests/test_imports.py`. Oba testy wymagają istnienia wymienionych ścieżek lub pakietów. | pilna |
 | Z-041 | 2026-12-13 | F1.8-E, Codex | W F1.9 pkt 7 przy zmianie nazwy z K-053 dodać `tests/tokenizer/__init__.py`. Bez niego `tests/tokenizer/test_utils.py` i `tests/core/tensor/test_utils.py` będą zbierane jako ten sam moduł `test_utils`, jak w kolizjach z kroków 13–14 F1.8. | pilna |
+| Z-042 | 2026-12-13 | F1.8-C, Claude Code | Przydzielić nowe K: K-223 do F2.6, przed treningiem na GPU w F2.8, K-226 do F3 gr. 7, a K-224, K-225 i K-227–K-229 do F5. W F2.6 sprawdzić `DataLoader` także z markerem `gpu`, z `normalize=True` i `to_tensor=False`. Nie blokują scalenia F1.8. | otwarta |
+| Z-043 | 2026-12-13 | F1.8-C, Claude Code | Rozszerzyć strażnika `tests/test_backend_guard.py` o pośrednie odczyty przy imporcie: `MASK = ops.ones((3, 3))`, `DEV = get_device()` oraz `if is_gpu(): ...` po imporcie samej funkcji. Dziś takich miejsc w pakiecie nie ma, a krok 16 planu ich nie wymagał. Można to zrobić w zadaniu T. | otwarta |
