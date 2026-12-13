@@ -63,8 +63,8 @@ def gpu_amp(lunar, gpu, amp):
     ("multiply", "float32", "float16", "float16"),
     ("exp", "float16", "float32", "float32"),
     ("divide", "float16", "float32", "float32"),
-    pytest.param("sum", "float16", "float32", "float32", marks=pytest.mark.xfail(strict=True, reason="K-246")),
-    pytest.param("softmax", "float16", "float32", "float32", marks=pytest.mark.xfail(strict=True, reason="K-246")),
+    pytest.param("sum", "float16", "float32", "float32"),
+    pytest.param("softmax", "float16", "float32", "float32"),
     ("mean", "float32", "float32", "float32"),
     ("unknown_op", "float16", "float32", "float32"),
 ])
@@ -86,7 +86,6 @@ def test_dispatch_compute_and_return_types(lunar, gpu_amp, name, source, compute
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-246")
 @pytest.mark.parametrize("name,reference", [
     ("mean", torch.mean),
     ("cross_entropy", F.cross_entropy),
@@ -129,7 +128,7 @@ def test_half_reduction_preserves_scaled_master_gradient(lunar, gpu_amp, name, r
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("as_tensor", [
-    pytest.param(False, id="cupy", marks=pytest.mark.xfail(strict=True, reason="K-250")),
+    pytest.param(False, id="cupy"),
     pytest.param(True, id="tensor"),
 ])
 def test_mse_with_float32_target_keeps_large_loss_finite(lunar, gpu, gpu_amp, as_tensor):

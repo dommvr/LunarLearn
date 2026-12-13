@@ -122,6 +122,7 @@ class Trainer:
                 if grads_ok and self.grad_processor.step_ready():
                     # Optimizer step
                     amp.step_if_ready(self.optimizer, self.model)
+                    amp.update_scale()
 
                     # Reset gradients
                     self.optimizer.zero_grad(self.model.parameters())

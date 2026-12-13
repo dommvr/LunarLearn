@@ -80,6 +80,7 @@ class GAN:
                 d_loss = amp.scale_loss(d_loss)
                 d_loss.backward()
                 amp.step_if_ready(self.d_opt, self.D)
+                amp.update_scale()
                 
         # === Generator ===
         with amp.autocast(enabled=enable_amp):
@@ -93,6 +94,7 @@ class GAN:
             g_loss = amp.scale_loss(g_loss)
             g_loss.backward()
             amp.step_if_ready(self.g_opt, self.G)
+            amp.update_scale()
 
         if self.G_ema is not None:
             self._update_ema()

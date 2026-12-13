@@ -101,7 +101,6 @@ def _reference_scales(factors):
         yield scaler.get_scale()
 
 
-@pytest.mark.xfail(strict=True, reason="K-247")
 def test_dynamic_scale_sequence_and_unscale_with_previous_scale(lunar, ops_backend):
     lunar.set_dtype("float32")
     scaler = DynamicLossScaler(init_scale=16, scale_factor=2, step=2)
@@ -119,7 +118,6 @@ def test_dynamic_scale_sequence_and_unscale_with_previous_scale(lunar, ops_backe
             assert p.grad.item() == factor
 
 
-@pytest.mark.xfail(strict=True, reason="K-247")
 def test_dynamic_checkpoint_resumes_inside_growth_interval_and_respects_bounds(lunar):
     p = lunar.Parameter(1.0)
     model = _Model(p)
@@ -144,7 +142,6 @@ def test_dynamic_checkpoint_resumes_inside_growth_interval_and_respects_bounds(l
         assert restored.scale == expected
 
 
-@pytest.mark.xfail(strict=True, reason="K-247")
 @pytest.mark.parametrize("early", [False, True], ids=["automatic", "before-clipping"])
 def test_step_skips_invalid_updates_and_unscales_once(lunar, monkeypatch, early):
     # Exercise the post-forward training helpers independently of GPU availability.
@@ -217,7 +214,6 @@ def active_scaler(lunar, monkeypatch):
     return state.scaler
 
 
-@pytest.mark.xfail(strict=True, reason="K-247")
 def test_update_counts_two_models_once_and_empty_update_preserves_progress(lunar, active_scaler):
     p, q = lunar.Parameter(1.0), lunar.Parameter(1.0)
     first, second = _Model(p), _Model(q)
@@ -232,7 +228,6 @@ def test_update_counts_two_models_once_and_empty_update_preserves_progress(lunar
     assert (active_scaler.scale, active_scaler.good_steps) == (16, 1)
 
 
-@pytest.mark.xfail(strict=True, reason="K-247")
 def test_static_update_preserves_scale(lunar):
     scaler = StaticLossScaler(scale=16)
     p = lunar.Parameter(1.0)
@@ -244,7 +239,6 @@ def test_static_update_preserves_scale(lunar):
         assert scaler.scale == 16
 
 
-@pytest.mark.xfail(strict=True, reason="K-247")
 @pytest.mark.parametrize("first,order", [
     pytest.param(2.0, (0, 1), id="growth"),
     pytest.param(np.inf, (0, 1), id="overflow-first"),
@@ -286,7 +280,7 @@ def test_two_models_share_one_scale_until_update(lunar, active_scaler, first, or
 
 @pytest.mark.parametrize("replace", [
     pytest.param(False, id="in-place"),
-    pytest.param(True, id="replace-array", marks=pytest.mark.xfail(strict=True, reason="K-248")),
+    pytest.param(True, id="replace-array"),
 ])
 def test_clipped_gradient_survives_another_backward(lunar, active_scaler, replace):
     p, q = lunar.Parameter([1.0]), lunar.Parameter([1.0])
@@ -307,7 +301,6 @@ def test_clipped_gradient_survives_another_backward(lunar, active_scaler, replac
     assert other_optimizer.steps[0][0].item() == 5
 
 
-@pytest.mark.xfail(strict=True, reason="K-249")
 @pytest.mark.parametrize("early", [False, True], ids=["step", "unscale"])
 def test_disabled_autocast_after_backward_keeps_unscale(lunar, active_scaler, early):
     p = lunar.Parameter(1.0)
@@ -337,7 +330,7 @@ def test_unscaled_loss_allows_repeated_unscale_and_step(lunar, active_scaler):
 
 
 @pytest.mark.parametrize("dtype", [
-    pytest.param(np.float16, marks=pytest.mark.xfail(strict=True, reason="K-251")),
+    pytest.param(np.float16),
     np.float32,
 ])
 def test_scale_loss_calls_activation_hook_once(lunar, active_scaler, dtype):
@@ -356,7 +349,6 @@ def test_scale_loss_calls_activation_hook_once(lunar, active_scaler, dtype):
     assert loss.grad.item() == 16 * 3
 
 
-@pytest.mark.xfail(strict=True, reason="K-247")
 def test_manual_steps_unscale_each_gradient_once(lunar, active_scaler):
     active_scaler.step = 2
     p = lunar.Parameter(1.0)
@@ -373,7 +365,6 @@ def test_manual_steps_unscale_each_gradient_once(lunar, active_scaler):
         amp.update_scale()
 
 
-@pytest.mark.xfail(strict=True, reason="K-247")
 @pytest.mark.parametrize("action", ["unscale", "step"])
 @pytest.mark.parametrize("new_backward", [False, True], ids=["repeat", "missing-update"])
 def test_scaled_model_requires_update_before_reuse(lunar, active_scaler, action, new_backward):

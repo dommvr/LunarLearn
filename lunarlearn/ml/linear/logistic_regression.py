@@ -57,6 +57,7 @@ class LogisticRegression(Estimator, ClassifierMixin):
 
                 loss.backward()
                 amp.step_if_ready(self.optimizer, self)
+                amp.update_scale()
             
             return self
         

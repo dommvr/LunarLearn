@@ -1,7 +1,6 @@
 from __future__ import annotations
 from contextlib import contextmanager
 from typing import Any, Callable
-from weakref import ref
 
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
@@ -20,8 +19,10 @@ class _AmpState:
     def __init__(self):
         self._scaler = None
         self.depth = 0
-        self.loss_index = 0
-        self.unscaled = {}
+        self.loss_scaled = False
+        # Keep each model alive until update_scale() so its id cannot be reused.
+        self.unscaled: dict[int, tuple[Any, bool]] = {}
+        self.stepped: set[int] = set()
 
     @property
     def scaler(self) -> DynamicLossScaler:
@@ -32,7 +33,7 @@ class _AmpState:
 
     # Default op policy
     FP16_SAFE = {
-        "abs", "neg", "tanh", "relu", "nll_loss", "clip",
+        "abs", "neg", "tanh", "relu", "clip",
         "add", "subtract", "multiply", "maximum",
         "minimum", "where",
         "matmul", "dot", "einsum",
@@ -59,7 +60,7 @@ class _AmpState:
     REDUCE_FP32 = {
         "sum", "mean", "var", "std", "logsumexp", "norm",
         "sigmoid", "softmax", "log_softmax", "log_sigmoid",
-        "cross_entropy", "binary_cross_entropy", "dice",
+        "cross_entropy", "nll_loss", "binary_cross_entropy", "dice",
         "cosine_similarity", "binary_cross_entropy_with_logits",
         "binary_cross_entropy_dice", "focal", "huber", "kl_divergence",
         "mean_absolute_error", "mean_squared_error", "triplet", "iou_loss",
@@ -82,7 +83,8 @@ def autocast(enabled: bool = True, dtype: Any | None = None):
             Defaults to the outer policy or the backend compute dtype.
 
     Yields:
-        None. After the outermost forward pass, loss scaling uses its AMP setting.
+        None. The outermost forward pass controls whether to start scaling.
+        Once started, scaling continues until `update_scale()`.
     """
     previous = STATE.enabled, STATE.active, STATE.compute_dtype
     use_amp = bool(enabled) and STATE.available
@@ -108,16 +110,6 @@ def _suspend_casting():
     finally:
         STATE.enabled = enabled
 
-def _promote_dtype(args):
-    # Only floating inputs participate. A mask alone uses the default mean dtype.
-    dtype = backend.DTYPE
-    for arg in args:
-        if isinstance(arg, Tensor) and arg.dtype.kind == "f":
-            if arg.dtype != backend.C_DTYPE:
-                return backend.DTYPE
-            dtype = backend.C_DTYPE
-    return dtype
-
 def _cast_arg_to(a: Any, dtype, casts) -> Any:
     if not isinstance(a, Tensor) or a.dtype.kind != "f" or a.dtype == dtype:
         return a
@@ -140,20 +132,6 @@ def _want_fp32(opname: str) -> bool:
 def _want_fp16(opname: str) -> bool:
     return opname in STATE.FP16_SAFE
 
-def _maybe_promote_output(opname: str, out: Tensor, in_dtype=None) -> Tensor:
-    """
-    For reduce_fp32 ops: compute in fp32 but cast back to input dtype if safe.
-
-    Args:
-        opname (str): Name of the op.
-        out (Tensor): Output tensor after computation.
-        in_dtype (dtype): Original input dtype before promotion.
-    """
-    if (opname in STATE.REDUCE_FP32 and isinstance(out, Tensor)
-            and out.dtype.kind == "f" and out.dtype != in_dtype):
-        return out.astype(in_dtype, copy=False)
-    return out
-
 def dispatch_amp(opname: str, fn: Callable, *args, **kwargs):
     """Run an operation under the current AMP policy.
 
@@ -164,13 +142,12 @@ def dispatch_amp(opname: str, fn: Callable, *args, **kwargs):
         **kwargs: Options passed through to the implementation.
 
     Returns:
-        The result of `fn`. Floating reductions on half inputs return to half
-        precision after computing in the master dtype.
+        The result of `fn`. Floating reductions and losses in `REDUCE_FP32`
+        keep the master dtype (float32 by default) even for float16 inputs.
+        Integer results retain their dtype.
     """
     if not STATE.enabled or not STATE.available:
         return fn(*args, **kwargs)
-
-    in_dtype = _promote_dtype(args)
 
     # Decide compute dtype
     if _want_fp32(opname):
@@ -185,17 +162,25 @@ def dispatch_amp(opname: str, fn: Callable, *args, **kwargs):
     if compute_dtype == backend.DTYPE:
         # A composite such as var must also square its deviations in full precision.
         with _suspend_casting():
-            out = fn(*cargs, **kwargs)
-    else:
-        out = fn(*cargs, **kwargs)
-    return _maybe_promote_output(opname, out, in_dtype)
+            # A half loss would round d(S * loss)/d(loss) = 65536 to infinity.
+            return fn(*cargs, **kwargs)
+    return fn(*cargs, **kwargs)
 
 def scale_loss(loss):
-    """Return the scalar loss tensor multiplied by the current scale if AMP is active."""
-    if not STATE.active:
+    """Scale a loss before backward, using one scale for all accumulated gradients.
+
+    Args:
+        loss (Tensor): Scalar floating-point loss.
+
+    Returns:
+        Tensor: The loss multiplied by S if AMP is active or scaling has
+        already started since the last update. Otherwise, the original loss.
+    """
+    if not STATE.active and not STATE.loss_scaled:
         return loss
-    STATE.loss_index += 1
-    return STATE.scaler.scale_loss(loss)
+    scaled = STATE.scaler.scale_loss(loss)
+    STATE.loss_scaled = True
+    return scaled
 
 def unscale_grads(model):
     """Unscale a model's gradients once before optional clipping.
@@ -206,26 +191,20 @@ def unscale_grads(model):
     Returns:
         bool: Whether to take the optimizer step. The result is reused by
         `step_if_ready`, including when non-finite gradients require skipping it.
+
+    Raises:
+        RuntimeError: If this model was already unscaled in the current scaled step.
     """
-    if not STATE.active:
+    if not STATE.loss_scaled:
         return True
     key = id(model)
     if key in STATE.unscaled:
-        # Clipping can replace the arrays. Only a new loss can start another step.
-        index, previous, ready = STATE.unscaled[key]
-        if index == STATE.loss_index:
-            return ready
-        # Another model may have scaled its loss. Backward on this model
-        # replaces its gradients, even when accumulating into an existing leaf.
-        grads = tuple(STATE.scaler._iter_grads(model))
-        if len(previous) == len(grads) and all(
-            old() is grad for old, grad in zip(previous, grads, strict=True)
-        ):
-            return ready
+        raise RuntimeError(
+            "Gradients for this model were already unscaled. "
+            "Call amp.update_scale() after all models finish the step."
+        )
     ready = STATE.scaler.unscale_grads(model)
-    # Do not keep discarded gradients or the model alive after a skipped step.
-    previous = tuple(ref(grad) for grad in STATE.scaler._iter_grads(model))
-    STATE.unscaled[key] = STATE.loss_index, previous, ready
+    STATE.unscaled[key] = model, ready
     return ready
 
 def step_if_ready(optimizer, model):
@@ -234,11 +213,38 @@ def step_if_ready(optimizer, model):
     Args:
         optimizer (BaseOptimizer): Optimizer receiving the model's parameter descriptors.
         model (Module): Model used for the backward pass.
+
+    Raises:
+        RuntimeError: If a scaled step was already attempted for this model
+            since the last `update_scale()`, even if it was skipped.
     """
-    if id(model) in STATE.unscaled:
-        ready = unscale_grads(model)
-        del STATE.unscaled[id(model)]
-    else:
-        ready = not STATE.active or STATE.scaler.unscale_grads(model)
-    if ready:
-        optimizer.step(model.parameters(with_layer=True))
+    if STATE.loss_scaled:
+        key = id(model)
+        if key in STATE.stepped:
+            raise RuntimeError(
+                "step_if_ready() was already called for this model. "
+                "Call amp.update_scale() after all models finish the step."
+            )
+        if key in STATE.unscaled:
+            _, ready = STATE.unscaled[key]
+        else:
+            ready = unscale_grads(model)
+        STATE.stepped.add(key)
+        if not ready:
+            return
+    optimizer.step(model.parameters(with_layer=True))
+
+def update_scale():
+    """Update the shared scale once after all models have attempted their steps.
+
+    Call `scale_loss(loss).backward()` for each loss, optionally call
+    `unscale_grads(model)` before clipping, then call `step_if_ready` per
+    model and `update_scale()` once. This releases all model references,
+    including those for skipped steps. Without an unscale the scale and
+    growth counter stay unchanged.
+    """
+    if STATE.loss_scaled:
+        STATE.scaler.update()
+        STATE.loss_scaled = False
+        STATE.unscaled.clear()
+        STATE.stepped.clear()

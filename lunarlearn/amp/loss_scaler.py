@@ -17,6 +17,7 @@ class BaseLossScaler:
         self.scale = None
 
     def get_config(self):
+        """Return the scaler configuration without pending gradient checks."""
         from lunarlearn.utils.serialization import serialize_value
 
         init_params = ["init_scale", "scale_factor", "min_scale", "max_scale", "step"]
@@ -32,12 +33,13 @@ class BaseLossScaler:
             "extra": {
                 k: serialize_value(v)
                 for k, v in self.__dict__.items()
-                if k not in init_params and k != "layers"
+                if k not in init_params and k not in ("layers", "_found_inf")
             }
         }
 
     @classmethod
     def from_config(cls, config):
+        """Build a scaler from a configuration dictionary returned by `get_config`."""
         import importlib
 
         # Import the module and class
@@ -64,11 +66,11 @@ class BaseLossScaler:
             Backward multiplies the incoming gradient by the same factor.
         """
         # Import here because amp.amp constructs the dynamic scaler.
-        from lunarlearn.amp.amp import _suspend_casting
+        from lunarlearn.amp.amp import _cast_arg_to, _suspend_casting
 
         with _suspend_casting():
             if loss.dtype == backend.C_DTYPE:
-                loss = loss.astype(backend.DTYPE, copy=False)
+                loss = _cast_arg_to(loss, backend.DTYPE, {})
             return loss * self.scale
 
     def _iter_grads(self, model):
@@ -110,6 +112,9 @@ class BaseLossScaler:
             grad /= self.scale
         return True
 
+    def update(self):
+        """Finish a group of optimizer steps, keeping a fixed scale unchanged."""
+
 
 class StaticLossScaler(BaseLossScaler):
     """
@@ -131,10 +136,10 @@ class DynamicLossScaler(BaseLossScaler):
     """
     Dynamic loss scaler for mixed-precision training.
 
-    Automatically adjusts the scale factor based on gradient statistics.
-    If overflow (NaN/Inf) is detected, the scale is reduced. If several consecutive
-    steps are successful, the scale is increased — allowing better utilization of
-    float16 range over time.
+    Call `scale_loss(loss).backward()` for each loss and `unscale_grads(model)`
+    before each optimizer step. Step only when it returns True. Call `update()`
+    once after all models, even when some steps were skipped. Any non-finite
+    gradient reduces the next scale. Consecutive finite updates increase it.
 
     This approach is more robust than static scaling and recommended in most cases.
 
@@ -153,12 +158,15 @@ class DynamicLossScaler(BaseLossScaler):
         self.max_scale = float(max_scale)
         self.step = step
         self.good_steps = 0
+        # None means no model has been checked since the last update.
+        self._found_inf: bool | None = None
 
     def state_dict(self):
         """Return a snapshot of the scale, growth progress and scaling policy.
 
         Returns:
-            dict: Scalar values sufficient to resume between optimizer steps.
+            dict: Scalar values sufficient to resume after `update()`.
+            Pending gradient checks are local to the current group of steps.
         """
         return {
             "scale": self.scale,
@@ -182,13 +190,10 @@ class DynamicLossScaler(BaseLossScaler):
         values = {key: state[key] for key in self.state_dict()}
         for key, value in values.items():
             setattr(self, key, value)
+        self._found_inf = None
 
     def unscale_grads(self, model) -> bool:
-        """
-        Unscale gradients and dynamically adjust the scaling factor.
-
-        - If any gradient is NaN or Inf, the scale is decreased and the optimizer step is skipped.
-        - If gradients are finite for a number of steps (`step`), the scale is increased.
+        """Unscale this model and record its finiteness for the next `update()`.
 
         Args:
             model (Module): Model with gradients of the scaled loss.
@@ -197,16 +202,26 @@ class DynamicLossScaler(BaseLossScaler):
             bool: True if gradients are finite (safe to proceed with optimizer step),
                   False if overflow was detected (optimizer step should be skipped).
         """
-        # Divide by the scale used for this backward pass before updating it.
-        if not super().unscale_grads(model):
+        ready = super().unscale_grads(model)
+        self._found_inf = self._found_inf or not ready
+        return ready
+
+    def update(self):
+        """Apply one backoff or count one finite step across all checked models.
+
+        Without an `unscale_grads` call since the last update, do nothing.
+        """
+        found_inf = self._found_inf
+        self._found_inf = None
+        if found_inf is None:
+            return
+        if found_inf:
             self.good_steps = 0
             old_scale = self.scale
             self.scale = max(self.min_scale, self.scale / self.scale_factor)
             print(f"[AMP] Overflow detected, reducing scale from {old_scale:.2e} to {self.scale:.2e}")
-            return False
+            return
 
         self.good_steps += 1
         if (self.good_steps % self.step) == 0:
             self.scale = min(self.scale * self.scale_factor, self.max_scale)
-
-        return True

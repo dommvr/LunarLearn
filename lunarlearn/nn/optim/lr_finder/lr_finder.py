@@ -85,6 +85,7 @@ class LRFinder:
 
             loss.backward()
             amp.step_if_ready(self.optimizer, self.model)
+            amp.update_scale()
             self.optimizer.zero_grad(self.model.parameters())
 
             self.history["lr"].append(lr)
