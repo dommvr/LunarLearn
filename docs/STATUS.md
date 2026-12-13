@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — F1.8-E, sesja 3 (kroki 8a i 9–12). Plan w realizacji na `rework-F1.8`.
+Ostatnia aktualizacja: 2026-12-13 — F1.8-C po sesji 3 i rewizja planu: krok 12a (K-218, K-219). Plan w realizacji na `rework-F1.8`.
 
 ---
 
@@ -14,7 +14,7 @@ Ostatnia aktualizacja: 2026-12-13 — F1.8-E, sesja 3 (kroki 8a i 9–12). Plan 
 | Gałąź robocza | `rework-F1.8` na czas F1.8. Po ostatniej sesji właściciel scala ją z `rework`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.8-C, przegląd sesji 3 na `rework-F1.8`. Następna sesja wykonawcza to F1.8-E, sesja 4 (kroki 13–15 w `docs/plans/F1.8.md`, K-200, ręczne poprawki i mechaniczna zamiana w pozostałych modułach). Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
+| Następne zadanie | F1.8-E, sesja 4 (kroki 12a i 13–15 w `docs/plans/F1.8.md`, uwagi K-218 i K-219, K-200, ręczne poprawki i mechaniczna zamiana w pozostałych modułach). Przegląd F1.8-C po sesji 3 wykonany, uwagi są w planie. Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
 | Testy | `pytest` — 3615 passed, 0 failed, 1 xfailed (strażnik K-004), 3825 deselected. `pytest -m gpu` — 3765 passed, 0 failed, 0 skipped, 3676 deselected. Od kroku 11 przypadki A–D wchodzą bezpośrednio do wyniku GPU. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
@@ -860,6 +860,17 @@ Remisy w max-poolingu sprawdza PyTorch (pierwsze maksimum), różnice skończone
   Użyto `Parameter.zero_grad()`. K-060, K-095, K-096 i K-199 pozostają do F2.
 - Zamknięto K-194 i K-213–K-217. Wdrożono Z-028 i Z-037. Bez nowych K, Q ani Z.
 
+### Przegląd F1.8-C, sesja 3
+
+- Sprawdzono commity `83f42b1`, `5ef31cb`, `2b8d2e8`, `d32c084` i `a127852` (kroki 8a, 9–12). Powtórzono `pytest` (3615 passed, 1 xfailed),
+  `pytest -m gpu` (3765 passed, 0 skipped) i ruff (154 problemy). Kroki wykonano zgodnie z planem, poważnych uwag nie ma.
+- `col2im2d` pod limitem puli CuPy, wejście (16, 8, 64, 64) float32: całość potrzebuje 193 MiB, partie po jednej próbce 23 MiB.
+  Ponowienia kończą się sukcesem od 25 MiB, a nieudana próba nie zostawia w puli swoich tablic.
+- Lista 3495 przypadków CPU jest taka sama przed krokiem 11 i po nim, trzy przypadki sigmoidu mają nowe nazwy.
+  `optimizer.to("gpu")` po kroku na CPU przenosi cały stan 22 z 23 optymalizatorów. `AdaFactor` nie wykonuje kroku (K-222).
+- Uwagi: K-218–K-221 i pusty nagłówek w `backend.py:47`. Na polecenie właściciela dodano krok 12a (Z-038) dla K-218, K-219 i nagłówka.
+  Krok sprawdzono w kopii repo: 3621 passed i 1 xfailed na CPU, 3772 passed na GPU. Kodu i testów w repo nie zmieniano.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -902,7 +913,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L0 | K-096, K-201, K-202 |
 | Warstwy | `nn/layers/` | Rdzeń | L4 | L0 | `Dense` z `tanh`, `he` i bez biasu ma test wznowienia treningu na GPU (L1 dla tego wariantu). K-013, K-024, K-060, K-061, K-098, K-161, K-162, K-169, K-199. `conv2d.py`, `conv2d_transpose.py` → usunąć (D-006); `spectralnorm.py` → dokończyć jako wrapper (D-007) |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L0 | YOLOLoss zależy od `train/models/detection/utils.py` |
-| Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L0 | `Adam` ma test przeniesienia stanu po pierwszym kroku i zgodności drugiego kroku z CPU (L1 dla tego wariantu). K-095 |
+| Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L0 | `Adam` ma test przeniesienia stanu po pierwszym kroku i zgodności drugiego kroku z CPU (L1 dla tego wariantu). K-095, K-204, K-222 |
 | Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L0 | |
 | Regularyzatory | `nn/regularizers/` | Zostaje | L2 | L0 | jacobian, hessian_trace (i inne wymagające pochodnych 2. rzędu — do ustalenia w F3) **zamrożone** (D-008, K-014) |
 | Reparametryzacje wag | `nn/normalization/` | Zostaje | L2 | L0 | K-015, K-097 |
@@ -1335,6 +1346,11 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-215 | naprawione (`83f42b1`) | `core/tensor/utils.py` (`ensure_tensor`) | Surowa tablica CuPy w operacji z tensorem CPU zgłasza wspólny błąd D6. Przeniesienie przez `Tensor(array, device="cpu")` pozostaje jawne. Test obejmuje również oba kierunki dodawania. |
 | K-216 | naprawione (`83f42b1`) | `core/tensor/ops.py` (`_clip_impl`) | Sprawdzenie urządzeń obu granic i wejścia daje komunikat D6 przed wywołaniem funkcji tablicowej. |
 | K-217 | naprawione (`83f42b1`) | `tests/core/tensor/test_utils.py` | Test `RecurrentDropout` sprawdza typ maski i skali po ustawieniu float32 oraz po włączeniu mixed precision (float16). |
+| K-218 | otwarte | `tests/core/test_ops_c.py:365` (`test_patch_fallback`), `core/tensor/utils.py:323` | Luka w testach K-194, kod działa poprawnie. Testy przechodzą po zamianie w `_col2im_batched` `dtype=cols.dtype` na `backend.DTYPE` oraz modułu z danych na `backend.xp`, bo używają float64 i danych z bieżącego urządzenia. Zły typ ukrywa też rzutowanie w operacji i w wariancie grupowanym. → F1.8, krok 12a. |
+| K-219 | otwarte | `core/stateful.py:77` (`_move`) | `Stateful.to` odtwarza każdą krotkę przez `tuple(...)`, więc atrybut `namedtuple` traci typ i dostęp przez nazwy pól. Biblioteka nie używa dziś `namedtuple`, dotyczy to modeli użytkownika. → F1.8, krok 12a. |
+| K-220 | otwarte | `core/tensor/tensor.py:63` | `Tensor(np.int64(300), dtype="uint8")` daje 44, a `Tensor([300], dtype="uint8")` daje `[44]`. PyTorch w obu przypadkach zgłasza `RuntimeError`. To nie regresja, tak samo było przed F1.8. K-213 objęło tylko skalary Pythona, a plan zostawił listy bez zmian. Z-039 → F1.11. |
+| K-221 | otwarte | `core/tensor/ops.py:2104` (`_slice_impl`) | Przy backendzie CPU `ops.slice(tablica_numpy, (indeks_na_gpu,))` zgłasza błąd D6, choć dane hosta powinny przejść na urządzenie tensora (D6 planu F1.8), jak w `add` i `gather`. `ensure_tensor(a)` nie uwzględnia urządzenia indeksów. Komunikat jest czytelny, a przypadek rzadki. Z-039 → F1.11. |
+| K-222 | otwarte | `nn/optim/optimizers/adafactor.py:31` | `AdaFactor` z domyślnym `relative_step=True` czyta nieistniejące `self.learning_rate0` i w pierwszym kroku zgłasza `AttributeError`. Z `relative_step=False` krok się wykonuje. Potwierdzone na CPU na `a127852`. → F3 gr. 6. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1401,3 +1417,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-035 | 2026-12-12 | F1.8-C, Claude Code | Przed sesją 2 uzupełnić krok 7 planu F1.8 (K-207): operacje losowe na danych z GPU stosują czekający seed CuPy przed losowaniem, także przy backendzie CPU. Test `gpu`: dwa razy `set_seed(42)` i `dropout` na tensorze GPU przy backendzie CPU dają tę samą maskę. Rozszerza D-028. | wdrożona w sesji 2 → D-051, D10 i krok 7 planu F1.8 |
 | Z-036 | 2026-12-12 | F1.8-C, Claude Code | Dołączyć K-208–K-211 do F1.8 jako jeden mały commit, najlepiej na początku sesji 2. Dotyczą plików z sesji 1. Plan musi wymienić nowy test z K-208. | wdrożona w sesji 2 → krok 5a planu F1.8 (razem z K-212) |
 | Z-037 | 2026-12-13 | F1.8-C, Claude Code | Dołączyć K-213–K-217 do F1.8 jako jeden mały commit na początku sesji 3. Dotyczą plików z sesji 2. | wdrożona w sesji 3 → krok 8a planu F1.8 |
+| Z-038 | 2026-12-13 | F1.8-C, Claude Code | Dołączyć K-218, K-219 i usunięcie pustego nagłówka z `backend.py` do F1.8 jako jeden mały commit na początku sesji 4. Dotyczą plików z sesji 3. | przyjęta → krok 12a planu F1.8 |
+| Z-039 | 2026-12-13 | F1.8-C, Claude Code | W F1.11 przydzielić K-220 (skalary NumPy i listy spoza zakresu typu) i K-221 (`ops.slice` z tablicą hosta i indeksem na GPU), a K-222 (`AdaFactor`) dopisać do F3 gr. 6. Nie blokują F1.8. | otwarta |
