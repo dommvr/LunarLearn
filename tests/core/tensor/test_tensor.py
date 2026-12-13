@@ -95,6 +95,73 @@ def test_backward_rejects_gradient_from_another_device(lunar, gpu, device):
         assert x.grad is None
 
 
+@pytest.mark.parametrize("checkpointed", [False, True])
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+def test_transfer_keeps_gradient_path(lunar, device, checkpointed):
+    from lunarlearn.core.tensor.utils import checkpoint
+
+    def transfer(t):
+        y = (t * 2).to(device=device, dtype="float32")
+        assert y.device == device
+        assert y.dtype == np.float32
+        if device == "gpu":
+            assert y.cuda() is y
+        return y.cpu()
+
+    values = np.array([[0.1, -2.0], [1.5, 0.3]])
+    upstream = np.array([[0.3, -1.7], [2.4, 0.1]], dtype=np.float32)
+    x = lunar.Tensor(values, requires_grad=True)
+    ref = to_torch(values, requires_grad=True)
+    # The reference runs on CPU. Device copies have the identity derivative.
+    expected = (ref * 2).to(torch.float32).to("cpu", copy=True)
+    actual = checkpoint(transfer, x) if checkpointed else transfer(x)
+    assert actual.device == lunar.get_device() == "cpu"
+    assert actual.requires_grad and not actual.is_leaf
+    assert_close_torch(actual, expected)
+    actual.backward(upstream)
+    expected.backward(to_torch(upstream))
+    assert isinstance(x.grad, np.ndarray)
+    assert x.grad.dtype == x.dtype == np.float64
+    assert_close_torch(x.grad, ref.grad)
+
+
+@pytest.mark.gpu
+def test_cpu_copy_returns_gradient_to_gpu_source(lunar, gpu):
+    values = np.array([3.0, -0.5])
+    upstream = np.array([0.75, -1.25])
+    x = lunar.Tensor(values, requires_grad=True)
+    y = (x * 2).cuda().retain_grad()
+    assert y.device == "gpu" and y.to("gpu") is y and y.to("CUDA") is y
+    y.cpu().backward(upstream)
+
+    ref = to_torch(values, requires_grad=True)
+    expected = (ref * 2).to("cpu", copy=True)
+    expected.retain_grad()
+    expected.to("cpu", copy=True).backward(to_torch(upstream))
+    assert isinstance(y.grad, gpu.ndarray)
+    assert_close_torch(y.grad, expected.grad)
+    assert_close_torch(x.grad, ref.grad)
+
+
+@pytest.mark.parametrize("dtype", [np.int64, np.bool_])
+def test_transfer_to_nondifferentiable_dtype_detaches(lunar, dtype):
+    x = lunar.Tensor([1.5, -0.5, 0.0], requires_grad=True)
+    actual = (x * 2).to(dtype=dtype)
+    expected = (to_torch(x, requires_grad=True) * 2).to(torch.int64 if dtype is np.int64 else torch.bool)
+    assert actual.dtype == dtype
+    assert not actual.requires_grad and not actual._prev
+    assert_close_torch(actual, expected)
+
+
+def test_transfer_identity_and_invalid_device(lunar):
+    x = lunar.Tensor([1.0], requires_grad=True)
+    assert x.to() is x
+    assert x.cpu() is x
+    assert x.to("CPU", dtype="float64") is x
+    with pytest.raises(ValueError, match="tpu"):
+        x.to("tpu")
+
+
 def test_tensor_set_and_dict_keys_use_identity(lunar):
     a = lunar.Tensor([2.0])
     alias = a

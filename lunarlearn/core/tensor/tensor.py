@@ -337,8 +337,8 @@ class Tensor(Stateful):
         """
         Wrap `data`, a copy of this tensor's values, as the output of operation `name`.
 
-        Cloning is the identity operation. Floating-point casts also pass the gradient
-        through in the source dtype, following the autograd convention for casts.
+        Cloning and transfers are identity operations on values. The gradient
+        returns to the source device and _parent_grads restores the source dtype.
         """
         differentiable = data.dtype.kind in "fc"
         requires_grad = self.requires_grad and differentiable
@@ -346,7 +346,7 @@ class Tensor(Stateful):
         if out.requires_grad:
             out.is_leaf = False
             out.grad_fn = name
-            out._backward = lambda: self._accumulate_grad(out.grad)
+            out._backward = lambda: self._accumulate_grad(backend.to_device(out.grad, self.device))
             out._prev = (self,)
         elif differentiable:
             _record_checkpoint_inputs(out, self)
@@ -436,19 +436,37 @@ class Tensor(Stateful):
     # Device / dtype movement
     # ======================================================
     def to(self, device=None, dtype=None):
-        """
-        Move tensor to device (cpu/cuda) and/or cast dtype.
+        """Copy values to a device or dtype without changing the backend.
+
+        Floating-point and complex copies preserve the gradient path. Integer
+        and boolean copies are detached.
+
         Args:
-            device (str): 'cpu' or 'cuda'
-            dtype (np.dtype or str, optional)
+            device (str, optional): 'cpu', 'gpu' or 'cuda'. Defaults to this
+                tensor's device.
+            dtype (str or dtype, optional): Defaults to this tensor's dtype.
+
+        Returns:
+            Tensor: A tensor of the same shape, or self if nothing changes.
+
+        Raises:
+            ValueError: If the device name is unsupported.
+            ImportError: If GPU transfer requires a missing CuPy installation.
+            RuntimeError: If CUDA cannot access the requested GPU.
         """
-        return Tensor(self, dtype=dtype, device=device)
+        device = self.device if device is None else backend.normalize_device(device)
+        dtype = self.dtype if dtype is None else dtype
+        if device == self.device and dtype == self.dtype:
+            return self
+        data = self.data.astype(dtype, copy=False)
+        return self._copy(backend.to_device(data, device), "to")
 
     def cpu(self, dtype=None):
-        """Move tensor to CPU."""
+        """Return `self.to("cpu", dtype)`, keeping the current dtype by default."""
         return self.to(device='cpu', dtype=dtype)
+
     def cuda(self, dtype=None):
-        """Move tensor to CUDA (if available)."""
+        """Return `self.to("gpu", dtype)`, keeping the current dtype by default."""
         return self.to(device='cuda', dtype=dtype)
 
     # ======================================================
