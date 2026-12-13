@@ -6,10 +6,10 @@ import pytest
 from tests.helpers import assert_close_torch, to_torch
 
 
-def test_default_tensor_uses_float64():
+def test_default_tensor_uses_config_dtype():
     from lunarlearn.core import Tensor
 
-    assert Tensor([1.0]).dtype == np.float64
+    assert Tensor([1.0]).dtype == np.float32
 
 
 def test_lunar_fixture_uses_cpu_and_float64(lunar):
