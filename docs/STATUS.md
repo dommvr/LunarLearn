@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — zakończono naprawy F2.1aN. Następne zadanie to F2.2.
+Ostatnia aktualizacja: 2026-12-13 — zakończono testy F2.2. Następne zadanie to F2.2N.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-13 — zakończono naprawy F2.1aN. Następne zada
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.2 — testy aktywacji i inicjalizacji (PLAN.md §6, „Faza F2”). Marker K-095 zostaje do F2.5N. |
-| Testy | F2.1aN (`fe772b2`). `pytest` — 3852 passed, 1 xfailed (K-095), 0 failed, 0 skipped. `pytest -m gpu` — 3814 passed, 0 xfailed, 0 failed, 0 skipped. |
+| Następne zadanie | F2.2N — naprawy aktywacji i inicjalizacji (PLAN.md §6, „Faza F2”). Obejmuje nowe markery, w tym część K-060 w `initialize_weights` i K-310–K-312. Marker K-095 zostaje do F2.5N. |
+| Testy | F2.2. Pełny `pytest` — 3991 passed, 95 xfailed, 0 failed, 0 skipped. Wybrane testy GPU F2.2 — 3 passed, 13 xfailed, 0 failed, 0 skipped. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -169,6 +169,33 @@ spowodowało porażkę wskazanego testu uruchomionego z `--runxfail`.
   `tests/test_runtime_switch.py` i `tests/amp` przeszły w obu przebiegach.
 - `ruff check lunarlearn tests` zgłasza 76 dotychczasowych problemów. Wszystkie zmienione pliki Python przechodzą Ruff.
 
+### Weryfikacja F2.2
+
+| Grupa | Wynik | Markery |
+|---|---|---|
+| Aktywacje CPU | 100 passed, 31 xfailed | K-096, K-113, K-267, K-310 |
+| Aktywacje GPU | 3 passed, 1 xfailed | K-267 |
+| Inicjalizacje CPU | 39 passed, 63 xfailed | K-060, K-202, K-265, K-266, K-311, K-312 |
+| Inicjalizacje GPU | 0 passed, 12 xfailed | K-201 |
+
+- PyTorch jest wyrocznią dla wartości i gradientów całego `ACTIVATIONS` oraz fan_in i fan_out. Gradienty float64
+  sprawdzono również różnicami skończonymi. Testy inicjalizacji sprawdzają rozkłady na co najmniej 26 880 wagach.
+  Tolerancje średniej i odchylenia to sześć błędów standardowych, z uwzględnieniem czwartego momentu rozkładu.
+- `auto` dobiera He dla `relu6` i Xaviera dla obu postaci `None`. Aliasy wybierają rozkład zapisany w nazwie
+  przy obu wartościach `uniform=`. Marker K-060 dotyczy wywołania `get_initialization` przez `initialize_weights`.
+- Pełny szybki przebieg trwał 71 s. Nowe testy przeszły Ruff, a `ruff check lunarlearn tests` zgłasza 76 dotychczasowych
+  problemów. Nie uruchamiano pełnego zestawu GPU, przebieg GPU objął wszystkie 16 przypadków F2.2.
+- Po tymczasowych poprawkach na kopii pakietu poza repozytorium wszystkie 249 nowych przypadków przeszło na CPU i GPU
+  z `--runxfail`. Każdą mutację sprawdzono osobno po zaliczeniu odpowiadających jej testów na tej kopii.
+
+| Celowe uszkodzenie | Test, który je wykrył |
+|---|---|
+| Zamiana fan_in i fan_out | `test_fan_in_and_fan_out` (kształty 2D–5D) |
+| Pochodna `relu6` w 6 równa 0,5 | `test_relu_gradient_at_boundary[relu6-six-cpu]` |
+| `xavier_uniform` losuje z rozkładu normalnego | `test_initialize_weights_alias_selects_named_distribution` (oba ustawienia `uniform`) |
+| `softmax` ignoruje podaną oś | `test_activation_matches_torch[softmax-axis0-float64-cpu]` |
+| Xavier przez `initialize_weights` ignoruje `gain` | `test_initialize_weights_gain[xavier-cpu]` |
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -207,7 +234,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. Grupa C obejmuje ścieżki awaryjnego przetwarzania kolumn z F1.7c, a grupa A granice `clip` z F1.7e. Grupa B przechodzi przypadki brzegowe `logsumexp`, powtórzonych zapisów `scatter` i gradientów `concatenate(axis=None)`. Testy A–D działają po przełączeniu w jednym procesie. 469 przypadków float32 sprawdza urządzenie wyników i gradientów przy przeciwnym ustawieniu backendu. K-109 pozostaje poza tym pokryciem. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L4 | D-058 wdrożona. Redukcje i straty zachowują typ mastera. Potwierdzono gradienty na CPU i GPU, na CPU również wspólną skalę dwóch modeli względem `torch.amp.GradScaler`. F1.10b pokrywa akumulację, przerwanie iteracji, zwalnianie modeli oraz stan skalera. Integracja z `Trainer` czeka na K-245 i K-252 (F2.7). |
 | Module, kontenery, Stateful | `nn/*.py`, `nn/layers/base_layer.py`, `core/stateful.py` | Rdzeń | L4 | L2 | Zgodność forwardu i gradientów `Sequential` z PyTorchem. F2.1N potwierdziło przejście po drzewie, unikatowe parametry, inspekcję, niezależne kopie stanu i wczytanie leniwych wag przed pierwszym forwardem. Sprawdzono wczytanie stanu CPU ↔ GPU i zachowanie cykli oraz współdzielenia przez `Stateful.to`. F2.1a pokrywa kopie zwykłych tablic, ponowny zapis stanu odłożonego, tryby po `summary`, liczniki i krotki. F2.1aN potwierdza gradienty po `summary`, inspekcję dzieci warstw, `SharedBlock` dla zwykłego `Module`, przejście po zagnieżdżonych sekwencjach i walidację ich długości przy wczytywaniu stanu. `zero_grad` czeka na K-095. Otwarte też K-304 (F3, F7), K-302 i K-305 (F4). |
-| Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L0 | K-096, K-113, K-201, K-202, K-265–K-267 (F2.2) |
+| Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L1 | F2.2 dodało testy z wyroczniami na CPU i GPU. Otwarte K-060 (wywołanie `auto`), K-096, K-113, K-201, K-202, K-265–K-267 i K-310–K-312 → F2.2N. |
 | Warstwy | `nn/layers/` | Rdzeń | L4 | L0 | `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Predykcja i gradient w tym wariancie zgodne z PyTorchem i między CPU a GPU (L4 dla tego wariantu). K-013, K-060, K-061, K-098, K-161, K-162, K-169, K-199, K-268, K-269, K-291–K-296, K-299. `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L0 | YOLOLoss zależy od `train/models/detection/utils.py`. Wartości i gradienty CrossEntropy, MSE i strat binarnych zgodne z PyTorchem w sondzie F1.11. K-230, K-231, K-287. |
 | Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L0 | `Adam` ma test przeniesienia stanu po pierwszym kroku i zgodności drugiego kroku z CPU (L1 dla tego wariantu). Dla `SGD` sprawdzono jeden krok bez biasu na CPU i GPU względem wzoru `W − lr · grad` z gradientem PyTorcha. K-095, K-204, K-222, K-270–K-273, K-288, K-297 |
@@ -458,10 +485,10 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-035 | otwarte | `nn/transformer/swin_transformer.py:12-13,23-24`, `train/models/vision/swin.py:12-13,24-25` | Domyślne `depths` i `num_heads` to listy zachowywane w atrybutach bez kopiowania. Zmiana listy w jednej instancji może zmienić konfigurację innych instancji utworzonych z wartościami domyślnymi. Zadanie: F3 gr. 10. |
 | K-046 | otwarte | `tokenizer/unigram.py:276` | `decode()` usuwa początkowe i końcowe białe znaki przez `.strip()`, także te zachowane przez pretokenizer. W dodatkowej próbie z `wordpunct` po treningu na `[" ala "]` cykl encode/decode zwraca `"ala"`. Zadanie: T+N w F3 (przed przykładem M3). |
 | K-059 | otwarte częściowo | `data/datasets/datasets.py:1086,1436`, `data/augmentation/utils.py:272` | Wczytywanie plików MAT używa SciPy, a synonimy wymagają NLTK i WordNet. Importy są leniwe. Zależności trafią do extra `data` (D-059). Zadanie: F6. Naprawy K-155, K-157 i K-158 w `e17ea43` usunęły zależność interpolacji od SciPy. |
-| K-060 | otwarte | `nn/layers/dense.py:86`, `nn/layers/conv_nd.py:37`, `nn/layers/conv_transpose_nd.py:38` | Domyślne `w_init='auto'` rzuca `ValueError: Unsupported weight initialization 'auto'` przy tworzeniu warstwy. Walidacja w `__init__` sprawdza tylko `ALL_INITIALIZATIONS`, a wartość `auto` rozpoznaje dopiero funkcja w `nn/initializations/initializations.py:116`. Dotyczy `Dense`, `Conv1D`–`Conv3D` i ich wersji `Transpose`. Nie da się też utworzyć `ConvPatchEmbedding`, `ConvLSTMCell` i `ConvLSTM`, które nie przyjmują `w_init`. Z jawnym `w_init='he'` `Dense` i `Conv*` powstają poprawnie. Potwierdzone uruchomieniem (przegląd F1.1, `8de285c`). Zadanie: F2.3 (`Dense`), F3 (konwolucje); wcześniej może przeszkodzić w teście GPU modelu `Dense` w F1.8. F1.11: po naprawie walidacji `auto` nadal nie działa, bo `initialize_weights` (`initializations.py:162`) nie przekazuje `activation` do `get_initialization`. |
+| K-060 | otwarte | `nn/layers/dense.py:86`, `nn/layers/conv_nd.py:37`, `nn/layers/conv_transpose_nd.py:38`, `nn/initializations/initializations.py:163` | Domyślne `w_init='auto'` rzuca `ValueError: Unsupported weight initialization 'auto'` przy tworzeniu warstwy. Walidacja w `__init__` sprawdza tylko `ALL_INITIALIZATIONS`, a wartość `auto` rozpoznaje dopiero `get_initialization`. Dotyczy `Dense`, `Conv1D`–`Conv3D` i ich wersji `Transpose`. Konstruktor `ConvPatchEmbedding`, `ConvLSTMCell` i `ConvLSTM` nie przyjmuje `w_init`, więc tych warstw również nie da się utworzyć. Z jawnym `w_init='he'` `Dense` i `Conv*` powstają poprawnie (przegląd F1.1, `8de285c`). F1.11 i F2.2 potwierdziły drugi błąd: bezpośrednie `initialize_weights(..., 'auto', activation)` zgłasza `ValueError`, bo wywołanie `get_initialization(w_init)` pomija `activation`. Dyspozycja w `initialize_weights` → F2.2N (marker F2.2). Walidacja w warstwach → F2.3 (`Dense`) i F3 (konwolucje). |
 | K-061 | otwarte | `nn/layers/rnn.py:37`, `nn/layers/lstm.py:31`, `nn/layers/gru.py:49` | `RNN`, `LSTM` i `GRU` nie dają się utworzyć: `TypeError: RecurrentBase.__init__() got an unexpected keyword argument 'zero_bias'`. Przekazują `zero_bias`, `bias` (LSTM także `forget_bias`) do `RecurrentBase.__init__` (`recurrent_base.py:44`), które tych argumentów nie przyjmuje ani nie przekazuje do komórki. Same komórki (`RNNCell`, `LSTMCell`, `GRUCell`) powstają poprawnie. Potwierdzone uruchomieniem (przegląd F1.1, `8de285c`). Zadanie: F3 (warstwy rekurencyjne). |
 | K-095 | otwarte | `nn/module.py:291–294`, `nn/optim/optimizers/base_optimizer.py:145,155`, `train/gradient_processor/gradient_processor.py:168,177` | `Parameter.grad` i `Parameter.data` nie mają settera. `Module.zero_grad()`, `optimizer.zero_grad()` i przycinanie gradientów rzucają `AttributeError`, a `param.data -= …` rzuca go już po zmianie wag. Marker z F2.1 zostaje do F2.5N. |
-| K-096 | otwarte | `nn/activations/activations.py:28-31` (`linear`) | `linear` ustawia `_prev` ręcznie i nie podpina reguły gradientu. Od F1.7dN w forwardzie `checkpoint` pusta krotka `_checkpoint_inputs` odcina ścieżkę przez `linear`. Dla `checkpoint(linear, x)` i `checkpoint(lambda: linear(x) * 2)` wynik jest odłączony. Dla `checkpoint(lambda: linear(x) + y)`, gdy oba wejścia wymagają gradientu, rekalkulacja widzi dodatkowe wejście `x` w `_prev` i zgłasza `RuntimeError` o zmianie wejść. → F2.2. |
+| K-096 | otwarte | `nn/activations/activations.py:28–31` (`linear`) | `linear` ustawia `_prev` ręcznie i nie podpina reguły gradientu. F2.2 potwierdziło brak `x.grad` również po zwykłym `linear(x).backward(v)` dla kluczy `linear` i `"None"`. Od F1.7dN w forwardzie `checkpoint` pusta krotka `_checkpoint_inputs` odcina ścieżkę przez `linear`. Dla `checkpoint(linear, x)` i `checkpoint(lambda: linear(x) * 2)` wynik jest odłączony. Dla `checkpoint(lambda: linear(x) + y)`, gdy oba wejścia wymagają gradientu, rekalkulacja widzi dodatkowe wejście `x` w `_prev` i zgłasza `RuntimeError` o zmianie wejść. → F2.2N. |
 | K-097 | otwarte | `nn/normalization/weightnorm.py:13-14`, `spectralnorm.py:27-53` | `WeightNorm` nie da się utworzyć (`Tensor` nie ma `copy`, potem `ops.norm` dostaje `Parameter` i trafia na K-090). Wywołanie `SpectralNorm` rzuca `TypeError`, bo miesza tablice z tensorem `u`. `WeightNorm.load_state_dict` (`:27,32`) przypisuje gradient ze stanu bez kopii i bez przeniesienia na urządzenie modelu, więc dwa modele wczytane z jednego stanu mają wspólną tablicę gradientu (przegląd F2.1N-C). Zadanie: F3 (reparametryzacje wag, z K-015). |
 | K-098 | otwarte | `nn/layers/embedding.py:22` | Przy `padding_idx` hook gradientu używa składni JAX-a `g.at[...].set(0)`, której nie ma w NumPy ani CuPy (z lektury kodu). Zadanie: F3 (warstwy). |
 | K-099 | otwarte | `core/tensor/tensor.py:457` (`visualize`) | Znak `↳` w trybie tekstowym rzuca `UnicodeEncodeError`, gdy wyjście używa kodowania Windows (cp1250, cp1252), np. po przekierowaniu do pliku. Zadanie: F3 gr. 0. |
@@ -507,8 +534,8 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-263 | naprawione (`7a20f74`) | `nn/layers/base_layer.py:79–97` | `load_state_dict` na warstwie bez wag zapisuje stan w `_pending_state`, ale nikt nie woła `apply_pending_state_if_any`. Pierwszy forward po cichu używa losowych wag. Zadanie: F2.1N. |
 | K-264 | naprawione (`7a20f74`) | `nn/module.py:17–34`, `core/tensor/parameter.py:50–72` | `state_dict()` zwraca żywe tablice, więc zapisany stan zmienia się razem z wagami. Listy warstw zapisuje jako te same obiekty i po `load_state_dict` dwa modele współdzielą warstwy. Zadanie: F2.1N. |
 | K-265 | otwarte | `nn/initializations/initializations.py:4–20` | fan_in jest liczone z pierwszej osi, a `Dense` ma W w układzie (nodes, n_in), a konwolucje (G, out, in, *k). Dla `Dense(400)` i 100 wejść odchylenie He to 0,071 zamiast 0,141. Startowa strata sieci 784 → 256 → 10 wynosi 20,3 zamiast ok. 3,2. Układ według D-061. Zadanie: F2.2N, konwolucje w F3 gr. 1, komórki RNN `(n_in, hs)` w F3 gr. 4. |
-| K-266 | otwarte | `nn/initializations/initializations.py:79–86,165` | Aliasy `he_uniform`, `xavier_normal` i `lecun_uniform` zgłaszają `TypeError` (`uniform` podane drugi raz), a `xavier_uniform` losuje z rozkładu normalnego. `auto` nie zna `relu6` ani None. `gain` działa tylko dla `orthogonal`. Zadanie: F2.2N. |
-| K-267 | otwarte | `nn/activations/activations.py` (`sigmoid`, `swish`, `mish`, `softplus`, `elu`, `selu`) | Wzory składane z `exp` dają na krańcach 0 · inf. Gradient to NaN dla x poniżej ok. −89 w float32 i −710 w float64, a `softplus` daje inf już w wyniku. Gotowe `ops.sigmoid`, `ops.elu` i `ops.log_sigmoid` są stabilne. Zadanie: F2.2N. |
+| K-266 | otwarte | `nn/initializations/initializations.py:79–86,90–127,165` | `initialize_weights` przekazuje `uniform` aliasom. Funkcje `he_uniform`, `xavier_normal` i `lecun_uniform` przyjmują tylko `shape`, więc zgłaszają `TypeError`. `he_normal` i `lecun_normal` z `uniform=True` losują jednostajnie, a `xavier_uniform` z domyślnym `uniform=False` losuje normalnie. Aliasy powinny wybierać rozkład zapisany w nazwie. `auto` pomija `relu6`, klucz `"None"` i Pythonowe `None`. Dla inicjalizatorów poza `orthogonal` `gain` jest ignorowany. Zadanie: F2.2N. |
+| K-267 | otwarte | `nn/activations/activations.py` (`sigmoid`, `swish`, `mish`, `softplus`, `elu`, `selu`) | Wzory składane z `exp` dają na krańcach 0 · inf. Ujemne wejścia poniżej ok. −89 w float32 i −710 w float64 psują gradienty `sigmoid` i `swish`. Dodatnie wejścia powyżej ok. 89 i 710 psują gradienty `mish`, `softplus`, `elu` i `selu`, a `softplus` daje inf już w wyniku. Gotowe `ops.sigmoid`, `ops.elu` i `ops.log_sigmoid` są stabilne. Zadanie: F2.2N. |
 | K-268 | otwarte | `nn/layers/dense.py:143–144` | Leniwa inicjalizacja bierze liczbę cech z `shape[1]`. Wejście (N, T, n_in) zgłasza `ValueError`, choć `torch.nn.Linear` przyjmuje (*, n_in). Wejście 1D daje `IndexError`. Blokuje `PatchEmbedding`. Zadanie: F2.3N. |
 | K-269 | otwarte | `nn/layers/dense.py:51,105,151`, `nn/transformer/transformer.py:81–82`, `train/models/nlp/bert.py:48` | Z `transpose_weight=True` warstwa tworzy W jako (nodes, n_in), a mnoży `A @ W`, więc własna inicjalizacja daje zły kształt. Transformer i BERT używają tej flagi z wagą embeddingu (vocab, d), która pasuje do `A @ W.T`. Zadanie: F2.3N (`Dense`), F3 gr. 10 (modele). |
 | K-270 | otwarte | `nn/optim/optimizers/adamw.py`, także `adan.py`, `qhadamw.py`, `radamw.py`, `ranger21.py`, `rmsprop.py` | `AdamW(weight_decay=0.01)` nie stosuje zaniku, bo `enable_weight_decay` ma domyślnie False, a konstruktor go nie zmienia. Wynik jest taki jak z `Adam`. Zadanie: F2.5N (`AdamW`), F3 gr. 6 (pozostałe). |
@@ -551,6 +578,9 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-307 | naprawione (`fe772b2`) | `nn/layers/base_layer.py:150–160`, `nn/module.py:159–169` | `repr` warstwy złożonej pomijał dzieci. Kod formatujący drzewo modułów jest wspólny dla `BaseLayer` i `Module`, dzięki czemu `ModuleList` i inne warstwy złożone pokazują ścieżki oraz klasy dzieci. |
 | K-308 | naprawione (`fe772b2`) | `nn/container.py:55–60` | `SharedBlock(Sequential(...))` zgłaszał `AttributeError`, bo `Module` nie ma `trainable`. Blok bez tej flagi jest domyślnie uczący się. |
 | K-309 | naprawione (`fe772b2`) | `nn/module.py:175–192` | Dotychczas przejście po członkach kończyło się na pierwszej liście lub krotce. `_named_members` odczytuje teraz zagnieżdżone sekwencje. Inspekcja używa tych samych ścieżek do modułów co `get_submodule`, a parametry są zbierane pod odpowiadającymi im nazwami. |
+| K-310 | otwarte | `nn/activations/__init__.py:3–32` | `from lunarlearn.nn.activations import relu6` zgłasza `ImportError`. Pakiet udostępnia funkcję przez `ACTIVATIONS`. W `__init__.py` brakuje importu i wpisu w `__all__`. → F2.2N. |
+| K-311 | otwarte | `nn/initializations/initializations.py:163–165` | `get_initialization` zwraca przekazaną własną funkcję, a `initialize_weights` wywołuje ją z dodatkowym `uniform=`, więc funkcja z sygnaturą `init(shape)` zgłasza `TypeError`. → F2.2N. |
+| K-312 | otwarte | `nn/initializations/initializations.py:113,165` | `initialize_weights(..., 'ORTHOGONAL', ...)` rozpoznaje `Orthogonal`, ale gałąź wywołania porównuje pierwotną pisownię z `'orthogonal'` i przekazuje `uniform=`, którego `Orthogonal` nie przyjmuje. → F2.2N. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
