@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — przegląd F2.1N-C zakończony. Propozycja Z-053 dotyczy następnego zadania.
+Ostatnia aktualizacja: 2026-12-13 — przegląd F2.1N-C zakończony, Z-052 i Z-053 rozstrzygnięte. Następne zadanie to F2.1a.
 
 ---
 
@@ -14,7 +14,7 @@ Ostatnia aktualizacja: 2026-12-13 — przegląd F2.1N-C zakończony. Propozycja 
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.2 — testy aktywacji i inicjalizacji (PLAN.md §6, „Faza F2”). Przegląd F2.1N-C jest zalecany przed F2.2. Marker K-095 zostaje do F2.5N. |
+| Następne zadanie | F2.1a — luki w testach Module (PLAN.md §6, „Faza F2”), potem F2.1aN i F2.2. Marker K-095 zostaje do F2.5N. |
 | Testy | F2.1N (`7a20f74`): `pytest` — 3831 passed, 1 xfailed (K-095), 0 failed, 0 skipped. `pytest -m gpu` — 3814 passed, 0 xfailed, 0 failed, 0 skipped. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
@@ -265,6 +265,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-062 | 2026-12-13 | **`Parameter.to_compute()` rzutuje tylko wewnątrz aktywnego `autocast()`** (K-252), jak w PyTorchu. Samo `mixed_precision: true` bez `autocast` nie zmienia typu wag. Dotąd decydowała tylko flaga, więc wagi były w float16 mimo wyłączonego skalowania straty. Pięć testów, które zakładały stare zachowanie, dostosowuje F2.7. |
 | D-063 | 2026-12-13 | **Zanik wag** (K-270, K-271, K-288). Optymalizator z argumentem `weight_decay` stosuje go bez ustawiania `enable_weight_decay`. Zanik liczy się od wag sprzed kroku: θ ← θ(1 − lr·wd) − lr·u, jak w publikacji o AdamW i w PyTorchu. Licznik kroków do korekcji obciążenia jest osobny dla każdego parametru. Wdrożenie: F2.5N, pozostałe optymalizatory w F3 gr. 6. |
 | D-064 | 2026-12-13 | **Kontrakt pętli treningowej** (K-280, K-282–K-285, K-289). `GradientProcessor.accumulate()` liczy wykonane `backward`, a `process()` wywołuje się raz na krok, po odskalowaniu. Gradient jest średnią z faktycznej liczby partii, więc niepełna grupa na końcu epoki też daje poprawny krok. NaN/inf jest wykrywany przed clippingiem, a odrzucony krok zeruje gradienty. `evaluate` waży wyniki liczbą próbek i przywraca tryb modelu. `train(epochs=n)` oznacza łączną liczbę epok. Model nie musi przyjmować `return_activations`. Wdrożenie: F2.6aN i F2.7N. |
+| D-065 | 2026-12-13 | **Cykle w `state_dict()`** (K-302, Z-052). Odwołanie do modułu, który jest właśnie zapisywany (np. `child.parent`), jest pomijane zamiast kończyć się `RecursionError`. Nic nie przepada, bo stan tego modułu jest już w wyniku, a `load_state_dict` zostawia brakujący atrybut bez zmian. Moduł współdzielony bez cyklu nadal zapisuje się pod każdą ścieżką. To świadoma różnica: PyTorch zgłasza tu `RecursionError`. Tak samo cykle obsługują już `parameters()`, `repr` i `Stateful.to()`. Wdrożenie: F4. |
 
 ### 4.2. Otwarte pytania do właściciela
 
@@ -502,7 +503,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-299 | otwarte | `nn/layers/conv_nd.py:191` | `Z.transpose(perm)` przekazuje krotkę do metody, która oczekuje osobnych osi (`TypeError`). Widoczne po obejściu K-060 i K-203. Dalej czeka K-162. Zadanie: F3 gr. 1. |
 | K-300 | naprawione (`7a20f74`) | `nn/module.py:108–163`, `nn/container.py:23–24`, `nn/layers/base_layer.py:221–273` | Metody wyliczają i odczytują ścieżki różnymi sposobami. `Module.named_modules()` pomija bieżący moduł, `ModuleList.modules()` oddaje surową listę dzieci, a wyliczanie nie usuwa powtórzeń tego samego obiektu. Ścieżki kontenerów ujawniają nazwy `_layers` i `_modules`. `get_submodule("encoder.0")` próbuje odczytać atrybut `0` i zgłasza `AttributeError`. Zadanie F2.1N obejmuje nowe markery z F2.1. |
 | K-301 | naprawione (`7a20f74`) | `nn/layers/base_layer.py:6`, `nn/module.py:256` | `BaseLayer` dziedziczy po `Stateful` i nie ma metody `summary()`. Samodzielna warstwa zgłasza `AttributeError` także bez podawania kształtu wejścia. Zadanie F2.1N obejmuje nowe markery z F2.1. |
-| K-302 | otwarte | `nn/module.py:9–14,103–107` | `state_dict()` dla pary modułów, w której dziecko ma atrybut wskazujący na rodzica, kończy się `RecursionError`. Potwierdzone przed i po F2.1N. Przejście do zapisu nie pamięta odwiedzonych modułów. Zadanie: ustalić zachowanie w F4 (Z-052). |
+| K-302 | otwarte | `nn/module.py:9–14,103–107` | `state_dict()` dla pary modułów, w której dziecko ma atrybut wskazujący na rodzica, kończy się `RecursionError`. Potwierdzone przed i po F2.1N. Przejście do zapisu nie pamięta odwiedzonych modułów. Zadanie: F4, zachowanie według D-065. |
 | K-303 | otwarte | `core/tensor/parameter.py:18–22`, `nn/module.py:324` | `Parameter` utworzony w `no_grad()` ma `master.requires_grad=False`, choć `param.requires_grad` pokazuje True. Pierwszy forward leniwego modelu w `no_grad()` tworzy więc wagi, które nigdy się nie uczą: gradient to None, a krok `SGD` ich nie zmienia. Tak działa `summary(input_shape=…)` od `7a20f74` (wcześniej zgłaszało K-262) i `Trainer.evaluate` przed uczeniem (`train/trainer.py:182`). `torch.nn.Parameter` w `no_grad()` zachowuje `requires_grad=True`. Sprawdzona próba: bezwarunkowe `self.master.requires_grad_(requires_grad)`. Zadanie: F2.1aN. |
 | K-304 | otwarte | `nn/resblocks/base_resblock.py:36`, `preact_resblock.py:21`, `resnext_block.py:26`, `seres_block.py:26`, `nn/layers/class_encoding.py:13`, `train/models/vision/regnet.py:52` | Pozostałość po K-263. Odłożony stan stosuje się po `initialize()`, a bloki resztkowe tworzą `shortcut` w forwardzie i `ClassEncoding` używa `_initialize`. Po `load_state_dict` na leniwym bloku zostają losowe wagi, bez błędu. Potwierdzone na podklasie `BaseResBlock` z `Dense` i na `ClassEncoding`, dla pozostałych z lektury. Naprawa: `initialize` zamiast `_initialize`, a po `_make_shortcut` wywołanie `apply_pending_state_if_any()`. Zadanie: F3 gr. 3 (`ClassEncoding`), F3 gr. 9 (bloki), F7 (`RegNetBlock`). |
 | K-305 | otwarte | `nn/layers/base_layer.py:120–127` | Warstwa z jednym Parameter z `__init__` i drugim tworzonym leniwie uchodzi za zainicjalizowaną, więc `load_state_dict` po cichu odrzuca stan drugiego. W repo nie ma dziś takiej klasy. Zadanie: F4, razem z kontrolą brakujących i nadmiarowych kluczy. |
@@ -542,5 +543,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 
 | ID | Data | Zgłosił (zadanie, agent) | Propozycja i uzasadnienie | Status |
 |---|---|---|---|---|
-| Z-052 | 2026-12-13 | F2.1N, Codex | W F4 ustalić zachowanie `state_dict()` dla cykli (K-302) i pokryć testem referencję dziecka do rodzica. `Stateful.to()` już obsługuje taki graf. | otwarta |
-| Z-053 | 2026-12-13 | F2.1N-C, Claude Code | Przed F2.2 dodać małą parę F2.1a (T) i F2.1aN (N): testy na osiem uszkodzeń z „Przeglądu F2.1N-C”, których dziś nic nie wykrywa, oraz K-303 i K-306–K-309. K-303 wyłącza uczenie po `summary()`, więc dotyczy ścieżki do M1. K-304 przypisać do F3 gr. 3 i 9 oraz F7, K-305 do F4. | pilna |
+| Z-052 | 2026-12-13 | F2.1N, Codex | W F4 ustalić zachowanie `state_dict()` dla cykli (K-302) i pokryć testem referencję dziecka do rodzica. `Stateful.to()` już obsługuje taki graf. | przyjęta → F4 w PLAN.md, zachowanie ustala D-065 |
+| Z-053 | 2026-12-13 | F2.1N-C, Claude Code | Przed F2.2 dodać małą parę F2.1a (T) i F2.1aN (N): testy na osiem uszkodzeń z „Przeglądu F2.1N-C”, których dziś nic nie wykrywa, oraz K-303 i K-306–K-309. K-303 wyłącza uczenie po `summary()`, więc dotyczy ścieżki do M1. K-304 przypisać do F3 gr. 3 i 9 oraz F7, K-305 do F4. | przyjęta → F2.1a i F2.1aN (tabela F2 i prompty w PLAN.md), F3 gr. 3, 8 i 9, F4, F7 |

@@ -259,6 +259,8 @@ w tabeli są potwierdzone, a kolejność wynika z tego, co blokuje kolejne zadan
 |---|---|---|---|---|---|
 | F2.1 | T | `nn/module.py`, `nn/container.py`, `nn/layers/base_layer.py`: zbieranie parametrów, `train/eval`, `state_dict`, leniwa inicjalizacja, kontenery (D-061) | `torch.nn.Module` i kontrakt | testy + xfail K-260–K-264 | Codex · high |
 | F2.1N | N | Naprawa K-260–K-264 (K-095 zostaje dla F2.5N) | jw. | zielone; moduł = L2 | Codex · high |
+| F2.1a | T | Luki z przeglądu F2.1N-C (Z-053): niezależność stanu, tryb po `summary`, zliczanie, krotki; nowe K | `torch.nn` i kontrakt D-061 | testy + xfail K-303, K-306–K-309; osiem uszkodzeń z przeglądu daje porażkę | Codex · medium |
+| F2.1aN | N | Naprawa K-303, K-306–K-309 | jw. | zielone na CPU i GPU | Codex · medium |
 | F2.2 | T | `nn/activations/`, `nn/initializations/`: wartości, gradienty, krańce, rozkłady, układ wag (D-061), jądra konwolucji także `gpu` | torch, wzory He/Xavier/LeCun/Orthogonal | testy + xfail K-096, K-113, K-201, K-202, K-265–K-267 | Codex · high |
 | F2.2N | N | Naprawa K-096, K-113 (aktywacje), K-201, K-202, K-265, K-266, K-267 | jw. | zielone na CPU i GPU; L4 | Codex · high |
 | F2.3 | T | `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU`, `Identity` | `torch.nn.Linear` z przekopiowanymi wagami, fwd+bwd | testy + xfail K-060, K-113, K-199, K-268, K-269 | Codex · high |
@@ -314,7 +316,7 @@ backward) na CPU. Transformera (gr. 10) i GPU sonda nie objęła.
    i backward, wartości niesprawdzone. Effort: xhigh (running stats).
 3. **Embedding i warstwy pomocnicze:** Embedding, positional encoding, patch embedding/merging, `ClassEncoding`, `Reshape`, `Concat`,
    `LambdaLayer`, `DropPath`, `CheckpointBlock` (po gr. 0). K-098 (hook w składni JAX-a), K-294 (`Embedding` dla (N, T)), K-295
-   (`ClassEncoding`). `PatchEmbedding` blokuje K-268, który naprawia F2.3N. Sonda: positional encoding, DropPath, LambdaLayer
+   (`ClassEncoding`), K-304 (`ClassEncoding` gubi stan wczytany przed pierwszym forwardem). `PatchEmbedding` blokuje K-268, który naprawia F2.3N. Sonda: positional encoding, DropPath, LambdaLayer
    i CheckpointBlock działają.
 4. **Rekurencyjne:** RNN/LSTM/GRU (komórki i wrappery) vs torch — **uwaga na kolejność bramek przy kopiowaniu wag**; ConvLSTM po gr. 1.
    K-061 (wrappery nie powstają), K-296 (komórka użyta samodzielnie nie inicjalizuje wag), K-265 (układ wag `(n_in, hs)`).
@@ -327,11 +329,13 @@ backward) na CPU. Transformera (gr. 10) i GPU sonda nie objęła.
 7. **22 schedulery + LR finder** (sekwencja LR vs `torch.optim.lr_scheduler` lub wzór). K-226: `WarmRestartsCosineAnnealing` nie daje się
    utworzyć. K-254: przerwany `LRFinder` zostawia włączone skalowanie AMP. Test z markerem `gpu`: po przerwaniu na inf `scale_loss` przy
    wyłączonym AMP nie zmienia straty. Drugi test ma padać po usunięciu `update_scale()` (Z-050, Z-051).
-8. **Regularyzatory** (bez zamrożonych) + `nn/normalization/` (SpectralNorm, WeightNorm; K-097, wymaga decyzji co do K-015) + dokończenie
+8. **Regularyzatory** (bez zamrożonych) + `nn/normalization/` (SpectralNorm, WeightNorm; K-097 razem z kopiowaniem gradientu przy wczytywaniu
+   stanu, wymaga decyzji co do K-015) + dokończenie
    warstwy-wrappera `nn/layers/spectralnorm.py` (typ F, D-007): `SpectralNorm(layer)` korzysta z `nn/normalization/spectralnorm.py`,
    wywołuje opakowaną warstwę raz; wyrocznia: `torch.nn.utils.spectral_norm`. K-298: `L2`, `ElasticNet` i `MaxNorm` liczą
    `param ** 2` na `Parameter`, który nie ma operatorów.
 9. **ResBlocki, Inception, DeepSupervision** — kształty, przepływ gradientu, przeuczenie partii. Po gr. 1 i 2.
+   K-304: `shortcut` powstaje w forwardzie, więc stan wczytany do leniwego bloku przepada. Test dla każdego bloku z `shortcut`.
 10. **Transformer:** kernele attention vs `torch.nn.functional.scaled_dot_product_attention`, MHA vs `torch.nn.MultiheadAttention`, maski,
     rotary, bloki encoder/decoder, ViT, Swin (K-035). W N także K-205 (forward causal attention rzuca `TypeError`), K-232 (`Transformer`
     podaje `DecoderBlock` nieistniejący argument `cross_attn`, więc GPT-2 nie daje się utworzyć) i K-269 (wspólna waga z embeddingiem).
@@ -351,7 +355,10 @@ uruchamiające szybkie testy na CPU.
 K-023: niezdefiniowane `ops` i `box_iou` w metrykach. K-286: `Trainer` woła callbacki z innymi argumentami, niż one przyjmują,
 a `stop_training` nikt nie czyta. Zapis i odczyt: K-272 (stan optymalizatora przepada, bo kluczami są kopie parametrów, więc klucze
 powinny być nazwami z `named_parameters`), K-234 (liczby zespolone w `serialize_value`), brakujące i nadmiarowe klucze
-oraz niezgodne kształty w `load_state_dict` → czytelny błąd, jak `strict=True` w PyTorchu.
+oraz niezgodne kształty w `load_state_dict` → czytelny błąd, jak `strict=True` w PyTorchu, także dla warstwy z częścią wag
+tworzoną leniwie (K-305). K-302 (D-065): `state_dict()` pomija odwołanie do modułu, który jest właśnie zapisywany. Testy: dziecko
+z referencją do rodzica (wprost, w liście, w `Sequential` i `ModuleList`), wczytanie do drugiego modelu daje te same wyjścia,
+a jego referencje wskazują na jego własne moduły. Moduł współdzielony bez cyklu nadal zapisuje się pod każdą ścieżką.
 
 ### F5 — Klasyczne ML  *(szkic)*
 
@@ -381,6 +388,7 @@ gdzie ma sens). Po jednym na rodzinę do L3: ResNet, GPT-2 (mały), U-Net, DDPM 
 gaussów), LoRA (finetuning). Detekcja: box utils, NMS, YOLOLoss; FasterRCNN, GoogLeNet, Swin (eksportowane w F1.1, D-015) — L1.
 Naprawa skryptów w `examples/` (K-026).
 K-233: `ResNet` czyta `self.groups` przed ustawieniem i nie daje się utworzyć. Naprawić przed testami treningu ResNetu.
+K-304: `RegNetBlock` gubi stan `shortcut` wczytany przed pierwszym forwardem.
 GAN z AMP (marker `gpu`): K-255 (kary gradientowe mają nie zależeć od S, porównanie z AMP i bez), K-256 (`GAN.step` zwraca
 straty pomnożone przez S), aktualizacja skali po kroku D i po kroku G (Z-050, Z-051). Wymaga naprawy `GANLoss` z F3 gr. 5 (K-231).
 
@@ -750,6 +758,58 @@ Sprawdź:
 
 Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem i proponowaną poprawką.
 Jeśli nie ma uwag — napisz to wprost.
+```
+
+#### F2.1a — luki w testach Module i nowe K (T)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F2.1a (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F2” w §6.
+Zakres: tests/nn/test_module.py, tests/nn/test_container.py, tests/nn/layers/test_base_layer.py, tests/core/tensor/test_parameter.py.
+Przeczytaj w docs/STATUS.md „Przegląd F2.1N-C”, D-061, K-303 i K-306–K-309. Wykorzystaj istniejące fixtures.
+Wyrocznia: torch.nn i kontrakt D-061.
+
+Część A. Kod jest tu poprawny, więc testy mają przejść od razu, bez xfail. Jeśli któryś nie przechodzi, zapisz K i zgłoś.
+1. Niezależność stanu dla tablic innych niż Parameter (`BatchNorm.running_mean`, tablica wprost w Module): zmiana tablicy w modelu
+   nie zmienia wcześniejszego `state_dict()`, a zmiana stanu po `load_state_dict` nie zmienia modelu.
+2. Leniwa warstwa ze stanem odłożonym: zmiana słownika stanu po `load_state_dict`, a przed pierwszym forwardem, nie zmienia wag.
+   `state_dict()` tej warstwy, jeszcze przed forwardem, wczytany do trzeciej warstwy daje wyjścia takie jak w źródle.
+3. `summary(input_shape=...)` przywraca `training` każdego modułu. Ustaw wcześniej tryb mieszany: model uczy się, jedna warstwa w `eval`.
+4. `count_parameters` liczy też warstwę z `trainable=False`, a `summary` zalicza ją i wagi z `frozen=True` do non-trainable.
+5. Warstwy w krotce: nazwy parametrów jak w torch.nn.ModuleList, `eval()` i `get_submodule` je obejmują.
+
+Część B. Potwierdzone błędy, xfail(strict=True) z numerem K.
+6. K-303: `Parameter` utworzony w `no_grad()` ma `master.requires_grad` zgodne z argumentem, dla True i False, jak torch.nn.Parameter.
+   Po `summary(input_shape=...)` na leniwym Sequential forward i backward dają gradient zgodny z PyTorchem.
+7. K-306: stan z większą i z mniejszą liczbą warstw niż lista w Module → `ValueError` z nazwą atrybutu i obiema liczbami. Stan
+   warstwy dla atrybutu o wartości None → `ValueError` z nazwą atrybutu. Lista liczb o innej długości nadal się wczytuje (bez xfail).
+8. K-307: `repr` ModuleList i warstwy z dziećmi zawiera nazwy i klasy dzieci, także zagnieżdżonych.
+9. K-308: `SharedBlock(Sequential(...))` powstaje, a nazwy parametrów (`block.0.W`) są jak w PyTorchu.
+10. K-309: lista list w Module i w BaseLayer → nazwy parametrów jak w zagnieżdżonych torch.nn.ModuleList (`g.0.0.W`), a `modules()`
+    i `eval()` obejmują te warstwy.
+Nie testuj K-302, K-304 ani K-305. Są w F4, F3 i F7.
+
+Kontrola czułości: osiem uszkodzeń z tabeli w „Przeglądzie F2.1N-C”. Każde musi dać porażkę.
+```
+
+#### F2.1aN — naprawa K-303 i K-306–K-309
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F2.1aN (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
+Napraw: K-303, K-306, K-307, K-308, K-309 i wszystkie xfaile dodane w F2.1a. Marker K-095 zostaje dla F2.5N.
+Kontrakt: D-061 w docs/STATUS.md i prompt F2.1a.
+Zakres zmian: lunarlearn/core/tensor/parameter.py (tylko `__init__`), nn/module.py, nn/container.py, nn/layers/base_layer.py.
+- K-303: `master` ma zawsze dostać `requires_grad` z argumentu, także poza `checkpoint`. Sprawdzona próba:
+  `self.master.requires_grad_(requires_grad)` bez warunku, a `_checkpoint_scope` zerowane jak dotąd.
+- K-306: długość listy sprawdź przed zmianą jej elementów. Dotyczy tylko list i krotek z warstwami lub Parameter, zwykłe dane
+  wczytują się jak dotąd. Kontrola wszystkich kluczy i kształtów oraz zachowanie Sequential i ModuleList zostają w F4.
+- K-307: skorzystaj z przejścia po dzieciach, którego używa `Module.__repr__`. Warstwy bez dzieci wypisują się jak dotąd.
+- K-308: blok bez atrybutu `trainable` traktuj jak uczący się, tak jak robi to `named_parameters`.
+- K-309: rekurencja w `_named_members`, bez osobnej ścieżki w pozostałych metodach. Słowników nie obejmuj (PyTorch też ich nie zbiera).
+Sprawdź, że testy `checkpoint`, `Stateful.to`, tests/test_runtime_switch.py i tests/amp nadal przechodzą. Uruchom `pytest` i `pytest -m gpu`.
 ```
 
 #### F2.2 — aktywacje i inicjalizacje (T)
@@ -1437,3 +1497,4 @@ Commit: "W{n}: ...".
 | 2026-12-13 | Nowe zadanie F1.10b (T+N) przed F1.11: testy ochronne stanu AMP i docstringi K-259 (Z-051). K-245, K-257 i K-258 do F2.7 i promptu F1.11 (Z-048). K-254 do F3 gr. 7, K-255 i K-256 do F7 (Z-050), aktualizacja skali w `LogisticRegression` do F5. Do szkicu F3 dopisane też K-061, K-097, K-098, K-161 i K-169, które STATUS.md kierował do F3 bez wpisu w planie. K-113 (pochodna ReLU w zerze) przeniesione z F3 do F2.2 i F2.3, bo tam testowane są te klasy. Pozostała decyzja z K-030 dopisana do F6. | Polecenie właściciela po F1.10aN-C. Pięć zepsutych wersji `amp/` przechodziło wszystkie testy, a zadanie N naprawia tylko K wpisane do planu (AGENTS.md §5 pkt 9). |
 | 2026-12-13 | Punkt kontrolny F1 (F1.11): M0 osiągnięty. F2 rozpisana na osobne T i N z promptami i przeglądami, z nowym F2.6a (komponenty treningu wydzielone z F2.7). Szkic F3 z wynikami sondy i nową grupą 0 (K-099, K-106, K-109, K-220, K-221, K-253). K-252 do F2.7, K-258 z F2.7 do F2.6a, K-023, K-234, K-272 i K-286 do F4, K-059 do F6. Szablon T: kontrola czułości i wyjątek od reguły 30% dla znanych K. Szablon R: sonda następnej fazy przed pisaniem promptów. Z-005: bez osobnego zadania na ruff, reguła w AGENTS.md §6. Z-015 odrzucona. | Sonda uruchomiła każdy moduł F2 i większość F3. Znalazła 40 nowych błędów (K-260–K-299), z czego 29 w ścieżce do M1. Przeglądy C w F1 cztery razy znalazły testy, które przechodziły na zepsutym kodzie. |
 | 2026-12-13 | Zamknięta historia F0–F1 przeniesiona bez zmian do `docs/archive/F0-F1.md`: weryfikacje, naprawione K, rozpatrzone Z i prompty F0–F1. | Decyzja właściciela w F1.11. Agent czyta STATUS.md na starcie każdego zadania, a ok. 70% pliku dotyczyło spraw zamkniętych. |
+| 2026-12-13 | Nowe zadania F2.1a (T) i F2.1aN (N) przed F2.2: osiem luk w testach z przeglądu F2.1N-C oraz K-303 i K-306–K-309 (Z-053). K-304 do F3 gr. 3 i 9 oraz F7, K-305 do F4, kopiowanie gradientu w `WeightNorm` (K-097) do F3 gr. 8. K-302 w F4 z ustalonym zachowaniem (D-065, Z-052). | Polecenie właściciela po F2.1N-C. `summary()` na leniwym modelu wyłącza jego uczenie, a osiem zepsutych wersji kodu przechodziło wszystkie testy. |
