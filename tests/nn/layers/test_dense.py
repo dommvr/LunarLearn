@@ -270,11 +270,11 @@ def test_dense_accepts_numpy_integer_width(lunar):
 
 
 @pytest.mark.parametrize("argument,scalar_type", [
-    pytest.param("keep_prob", np.float16, marks=pytest.mark.xfail(strict=True, reason="K-327")),
-    pytest.param("keep_prob", np.float32, marks=pytest.mark.xfail(strict=True, reason="K-327")),
-    pytest.param("keep_prob", np.float64, marks=pytest.mark.xfail(strict=True, reason="K-327")),
-    pytest.param("gain", np.float16, marks=pytest.mark.xfail(strict=True, reason="K-327")),
-    pytest.param("gain", np.float32, marks=pytest.mark.xfail(strict=True, reason="K-327")),
+    ("keep_prob", np.float16),
+    ("keep_prob", np.float32),
+    ("keep_prob", np.float64),
+    ("gain", np.float16),
+    ("gain", np.float32),
     ("gain", np.float64),
 ])
 def test_dense_accepts_numpy_floating_options(lunar, argument, scalar_type):
@@ -287,7 +287,6 @@ def test_dense_accepts_numpy_floating_options(lunar, argument, scalar_type):
     assert out.dtype == np.float32
 
 
-@pytest.mark.xfail(strict=True, reason="K-326")
 @pytest.mark.parametrize("initialized", [True, False], ids=["initialized", "lazy"])
 def test_dense_rejects_legacy_column_bias(lunar, initialized):
     source = Dense(3)

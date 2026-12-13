@@ -1,4 +1,4 @@
-from numbers import Integral
+from numbers import Integral, Real
 
 from lunarlearn.nn.activations.activations import get_activation
 from lunarlearn.nn.initializations.initializations import get_initialization, initialize_weights
@@ -27,9 +27,9 @@ class Dense(BaseLayer):
         for None or a custom activation.
     uniform : bool, default=False
         If True, use uniform distribution in initialization (when supported).
-    gain : float, default=1
+    gain : numbers.Real, default=1
         Scaling factor applied during weight initialization.
-    keep_prob : float, default=1
+    keep_prob : numbers.Real, default=1
         Probability of retaining an activation during training, in (0, 1].
         PyTorch's dropout probability is `p = 1 - keep_prob`.
     transpose_weight : bool, default=False
@@ -63,14 +63,12 @@ class Dense(BaseLayer):
             raise ValueError(f"nodes must be a positive integer, got {nodes!r}")
 
         # Validate gain
-        if not isinstance(gain, (int, float)) or gain <= 0:
-            raise ValueError("gain must be a positive number")
+        if not isinstance(gain, Real) or gain <= 0:
+            raise ValueError(f"gain must be a positive real number, got {gain!r}")
 
         # Validate keep_prob
-        if not isinstance(keep_prob, (int, float)):
-            raise ValueError("keep_prob must be a float or int")
-        if not (0 < keep_prob <= 1):
-            raise ValueError("keep_prob must be in the range (0, 1]")
+        if not isinstance(keep_prob, Real) or not (0 < keep_prob <= 1):
+            raise ValueError(f"keep_prob must be a real number in the range (0, 1], got {keep_prob!r}")
 
         # Validate uniform
         if not isinstance(uniform, bool):
@@ -87,8 +85,8 @@ class Dense(BaseLayer):
         self.activation = activation
         self.w_init = w_init
         self.uniform = uniform
-        self.gain = gain
-        self.keep_prob = keep_prob
+        self.gain = float(gain)
+        self.keep_prob = float(keep_prob)
         self.transpose_weight = transpose_weight
         self.bias = bias
         self.weight_norm = weight_norm
@@ -128,19 +126,6 @@ class Dense(BaseLayer):
 
         self.input_shape = input_shape
         self.output_shape = (*input_shape[:-1], self.nodes)
-
-    def load_state_dict(self, state):
-        """Restore layer state, converting column biases saved by older versions."""
-        bias = state.get("b")
-        if isinstance(bias, dict) and self.nodes > 1:
-            data = bias.get("master_data")
-            if data is not None and data.shape == (self.nodes, 1):
-                bias = {**bias, "master_data": data.T}
-                grad = bias.get("master_grad")
-                if grad is not None:
-                    bias["master_grad"] = grad.T
-                state = {**state, "b": bias}
-        super().load_state_dict(state)
 
     def forward(self, A_prev: Tensor) -> Tensor:
         """

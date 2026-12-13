@@ -1,4 +1,5 @@
-import lunarlearn.core.backend.backend as backend
+from numbers import Real
+
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, ops
 
@@ -12,31 +13,28 @@ class Dropout(BaseLayer):
     `keep_prob=1`, the input values pass through unchanged.
 
     Args:
-        keep_prob (float, optional):
+        keep_prob (numbers.Real, optional):
             Probability of retaining each element, in (0, 1]. Defaults to
             0.8. PyTorch's dropout probability is `p = 1 - keep_prob`.
 
     Raises:
-        ValueError: If keep_prob is outside (0, 1] or is not a float or int.
+        ValueError: If keep_prob is outside (0, 1] or is not a real number.
 
     Attributes:
         keep_prob (float):
-            Probability of retaining each activation.
+            Probability of retaining each activation, set at construction.
         output_shape (tuple):
             Same as the feature shape provided at initialization.
     """
     def __init__(self, keep_prob=0.8):
 
-        xp = backend.xp
         # Validate keep_prob
-        if not isinstance(keep_prob, (int, float)):
-            raise ValueError(f"keep_prob must be a float or int, got {keep_prob!r}")
-        if not (0 < keep_prob <= 1):
-            raise ValueError(f"keep_prob must be in the range (0, 1], got {keep_prob}")
-        
+        if not isinstance(keep_prob, Real) or not (0 < keep_prob <= 1):
+            raise ValueError(f"keep_prob must be a real number in the range (0, 1], got {keep_prob!r}")
+
         super().__init__(trainable=False)
 
-        self.keep_prob = xp.array(keep_prob, dtype=backend.DTYPE)
+        self.keep_prob = float(keep_prob)
         
     def initialize(self, input_shape):
         """Record the feature shape as the output shape.

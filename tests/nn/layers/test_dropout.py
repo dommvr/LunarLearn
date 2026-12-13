@@ -71,7 +71,6 @@ def test_dropout_rejects_invalid_keep_probability(lunar, keep_prob):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-325")
 @pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
 def test_dropout_cpu_input_with_gpu_backend(lunar, ops_backend):
     keep_prob = 0.5
@@ -93,7 +92,6 @@ def test_dropout_cpu_input_with_gpu_backend(lunar, ops_backend):
         np.testing.assert_array_equal(array, expected)
 
 
-@pytest.mark.xfail(strict=True, reason="K-325")
 @pytest.mark.parametrize("input_dtype,backend_dtype", [
     ("float16", "float32"),
     ("float32", "float64"),
@@ -105,7 +103,6 @@ def test_dropout_preserves_input_dtype_without_autocast(lunar, input_dtype, back
     assert out.dtype == x.dtype == np.dtype(input_dtype)
 
 
-@pytest.mark.xfail(strict=True, reason="K-325")
 @pytest.mark.parametrize("legacy", [False, True], ids=["current", "legacy"])
 def test_dropout_load_state_retains_keep_probability(lunar, legacy):
     state = {"keep_prob": np.array(0.8)} if legacy else Dropout(0.8).state_dict()
@@ -115,8 +112,8 @@ def test_dropout_load_state_retains_keep_probability(lunar, legacy):
 
 
 @pytest.mark.parametrize("scalar_type", [
-    pytest.param(np.float16, marks=pytest.mark.xfail(strict=True, reason="K-327")),
-    pytest.param(np.float32, marks=pytest.mark.xfail(strict=True, reason="K-327")),
+    np.float16,
+    np.float32,
     np.float64,
 ])
 def test_dropout_accepts_numpy_keep_probability(lunar, scalar_type):
