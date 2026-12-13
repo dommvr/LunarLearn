@@ -71,7 +71,6 @@ _PACKAGES = (
     "train.models.segmentation",
     "train.models.vision",
     "train.scheduler_manager",
-    "train.scripts",
     "train.utils",
     "utils",
     "utils.bar",
