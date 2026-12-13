@@ -74,7 +74,8 @@ def _move(value, device, memo):
         for name, item in value.items():
             value[name] = _move(item, device, memo)
     elif isinstance(value, tuple):
-        items = tuple(_move(item, device, memo) for item in value)
+        items = [_move(item, device, memo) for item in value]
+        items = type(value)(*items) if hasattr(value, "_fields") else tuple(items)
         # A cycle through a mutable child may have rebuilt this tuple already.
         return memo.setdefault(key, items)
     return value

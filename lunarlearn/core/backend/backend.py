@@ -44,8 +44,6 @@ DTYPE = _np.float32            # master/FP32
 C_DTYPE = _np.float16          # compute/FP16 for mixed precision (cast-at-edges)
 GLOBAL_DTYPE = _np.float32     # default dtype for new tensors
 
-# Safety / memory hints
-
 # Mixed precision & scaling
 MIXED_PRECISION = CONFIG.get("mixed_precision", False)
 SCALING_FACTOR = CONFIG.get("scaling_factor", 1024)

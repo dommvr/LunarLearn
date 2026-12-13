@@ -410,6 +410,30 @@ def test_im2col_public_fallback_preserves_dtype(ops_backend, monkeypatch, dimens
     _assert_output(ops_backend, actual, _patch_reference(spec, refs, case.kwargs))
 
 
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("name", ["col2im", "col2im_transpose_gather"])
+@pytest.mark.parametrize("dimension", _PATCH_DIMENSIONS)
+def test_folding_fallback_preserves_dtype_and_device(lunar, monkeypatch, device, name, dimension):
+    from lunarlearn.core.backend import backend
+    from lunarlearn.core.tensor import utils
+
+    spec = _SPECS[name]
+    case = next(case for case in spec.inputs() if case.name == dimension)
+    values, *args = case.args
+    values = values.astype(np.float32)
+    cols = backend.to_device(values, device)
+    kernel = _PATCH_FALLBACKS[name][0]
+    options = dict(case.kwargs, groups=1)
+    attempts = _limit_patch_batches(monkeypatch, len(args[0]) - 2, 1)
+
+    actual = getattr(utils, kernel)(cols, *args, **options)
+
+    assert attempts == [(kernel, n) for n in (2, 1, 1)]
+    assert backend.device_of(actual) == device
+    assert actual.dtype == np.float32
+    assert_close_torch(actual, _patch_reference(spec, [to_torch(values), *args], options))
+
+
 @pytest.mark.parametrize("error,expected", [(ValueError, [3]), (MemoryError, [3, 2, 1])])
 def test_patch_fallback_propagates_first_error(ops_backend, monkeypatch, error, expected):
     from lunarlearn.core.tensor import utils

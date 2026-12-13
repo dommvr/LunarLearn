@@ -1,5 +1,7 @@
 """In-place transfers of model weights, gradients and optimizer state."""
 
+from collections import namedtuple
+
 import numpy as np
 import pytest
 
@@ -50,6 +52,23 @@ def test_module_moves_shared_state_and_cycles_without_following_graph(lunar, gpu
         assert parent.device == lunar.get_device() == "cpu"
         np.testing.assert_array_equal(child.output.numpy(), [3.0, -4.0])
         xp.testing.assert_array_equal(child.output.grad, xp.asarray([0.75, -0.5]))
+
+
+@pytest.mark.gpu
+def test_stateful_preserves_namedtuple_fields(lunar, gpu):
+    from lunarlearn.core.stateful import Stateful
+
+    Cache = namedtuple("Cache", ("data", "grad"))
+    state = Stateful()
+    state.cache = Cache(np.array([1.0, 2.0]), np.array([-0.5, 0.75]))
+
+    state.to("gpu")
+
+    assert type(state.cache) is Cache
+    assert isinstance(state.cache.data, gpu.ndarray)
+    assert isinstance(state.cache.grad, gpu.ndarray)
+    np.testing.assert_array_equal(state.cache.data.get(), [1.0, 2.0])
+    np.testing.assert_array_equal(state.cache.grad.get(), [-0.5, 0.75])
 
 
 @pytest.mark.gpu
