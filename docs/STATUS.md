@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — przegląd F1.10aN-C. Naprawy K-246–K-251 potwierdzone, nowe K-256–K-259. Przed F1.11 dochodzi F1.10b.
+Ostatnia aktualizacja: 2026-12-13 — F1.10b zakończone. Testy ochronne stanu AMP wykrywają pięć regresji. K-259 zamknięte. Następne zadanie to F1.11.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-13 — przegląd F1.10aN-C. Naprawy K-246–K-251
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.10b (testy ochronne stanu AMP i docstringi K-259). Następnie F1.11 — punkt kontrolny F1 i rozpisanie F2. Przypisać K-252 i K-253. Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
-| Testy | F1.10aN, `pytest` — 3774 passed, 0 xfailed, 3872 deselected. `pytest -m gpu` — 3813 passed, 0 xfailed, 3833 deselected. Oba zestawy mają 0 failed i 0 skipped. Ostatni przebieg `pytest -m slow` w F1.8-C dał 60 passed. |
+| Następne zadanie | F1.11 — punkt kontrolny F1 i rozpisanie F2. Przypisać K-252 i K-253. Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
+| Testy | F1.10b, `pytest` — 3780 passed, 3872 deselected. `pytest tests/amp -m gpu` — 36 passed, 35 deselected. Oba zestawy mają 0 failed, 0 xfailed i 0 skipped. Ostatni pełny przebieg `pytest -m gpu` w F1.10aN dał 3813 passed, a `pytest -m slow` w F1.8-C dał 60 passed. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -998,6 +998,13 @@ testy operacji F1.4–F1.7e. CuPy 14.2.0 wykryło jedną kartę. W każdym przeb
 - Te cztery klasy nie działają jeszcze bez obejść (K-060, K-095, K-231, K-257, K-258). Wywołania `update_scale()` sprawdzono na uproszczonych modelach z podmienionymi fragmentami, nie w pełnym treningu.
 - Opis commita `267fb8a` nie podaje przy K-248, że drugie dzielenie wymagało też `scale_loss` drugiego modelu, a nie samej podmiany tablicy. Historii nie zmieniamy, obowiązuje wpis w §6.
 
+### Weryfikacja F1.10b (T+N)
+
+- Commit `28a7f32` dodaje sześć przypadków testowych na CPU. Wspólna skala przy akumulacji daje gradient 8, zgodnie z `torch.amp.GradScaler("cpu")`. Zestaw `tests/amp` na CPU dał 35 passed i 36 deselected, bez xfail.
+- Na tymczasowej kopii poza repozytorium każda zmiana wywołała porażkę odpowiedniego nowego testu. Zależność tylko od `STATE.active` dała gradient 3,3125 zamiast 8. Brak wyzerowania `loss_scaled` dał stratę 80 zamiast 5. Brak referencji do modelu dał dwie porażki, dla wykonanego i pominiętego kroku. Pozostawienie `_found_inf` po `load_state_dict` zmniejszyło wczytaną skalę z 32 do 16. Zapis `_found_inf` w `get_config` zmienił konfigurację po wykryciu inf.
+- K-259 zamknięto w commicie `F1.10b: Document AMP unscaling and interrupted iterations`. Porównanie AST potwierdziło, że w `amp/amp.py` zmieniły się wyłącznie dwa docstringi. Integracje z `Trainer`, `LRFinder`, `GAN` i `LogisticRegression` są przypisane odpowiednio do F2.7, F3 gr. 7, F7 i F5 (Z-051).
+- `ruff check` zgłasza 111 wcześniejszych problemów, z czego 95 w `lunarlearn` i `tests`. Oba zmienione pliki Pythona przechodzą Ruff. Bez nowych K, Q i Z.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -1034,7 +1041,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L4 | Pomocniki, konteksty, CLI, stan generatorów i wycofanie zmian po błędach sprawdzone na CPU/GPU. Po `use_gpu()` predykcja, gradient i krok SGD w float32 zgadzają się z CPU. Wynik CPU potwierdzony w PyTorchu. Strażnik K-004 przechodzi. |
 | Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L4 | Gradienty, hooki, kopie, maski i promocja typów sprawdzone na CPU. Transfery z gradientem i `checkpoint` zgodne z PyTorchem, także na CuPy. Sprawdzono wczytywanie danych i gradientów między urządzeniami oraz narzędzia konwolucji i interpolacji grupy C. F1.7dN potwierdza zwalnianie wyników pośrednich w `checkpoint` (K-195). Sprawdzono rzeczywisty brak pamięci w puli CuPy i ponowienia po `MemoryError` (K-194). Otwarte K-015, K-099 i K-106. |
 | Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. Grupa C obejmuje ścieżki awaryjnego przetwarzania kolumn z F1.7c, a grupa A granice `clip` z F1.7e. Grupa B przechodzi przypadki brzegowe `logsumexp`, powtórzonych zapisów `scatter` i gradientów `concatenate(axis=None)`. Testy A–D działają po przełączeniu w jednym procesie. 469 przypadków float32 sprawdza urządzenie wyników i gradientów przy przeciwnym ustawieniu backendu. K-109 pozostaje poza tym pokryciem. |
-| Mixed precision | `amp/` | Rdzeń | L4 | L4 | D-058 wdrożona. Redukcje i straty zachowują typ mastera. Potwierdzono gradienty na CPU i GPU, na CPU również wspólną skalę dwóch modeli względem `torch.amp.GradScaler`. Integracja z `Trainer` czeka na K-245 (F2.7). Testy ochronne stanu uzupełni F1.10b. |
+| Mixed precision | `amp/` | Rdzeń | L4 | L4 | D-058 wdrożona. Redukcje i straty zachowują typ mastera. Potwierdzono gradienty na CPU i GPU, na CPU również wspólną skalę dwóch modeli względem `torch.amp.GradScaler`. F1.10b pokrywa akumulację, przerwanie iteracji, zwalnianie modeli oraz stan skalera. Integracja z `Trainer` czeka na K-245 (F2.7). |
 | Module, kontenery, Stateful | `nn/*.py`, `core/stateful.py` | Rdzeń | L4 | L1 | `Stateful.to` na `Module` przenosi stan w obu kierunkach z zachowaniem cykli i współdzielenia. Testy pozostałych metod i kontenerów w F2. |
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L0 | K-096, K-201, K-202 |
 | Warstwy | `nn/layers/` | Rdzeń | L4 | L0 | `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Predykcja i gradient w tym wariancie zgodne z PyTorchem i między CPU a GPU (L4 dla tego wariantu). K-013, K-060, K-061, K-098, K-161, K-162, K-169, K-199. `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
@@ -1567,7 +1574,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-256 | otwarte | `nn/gans/gan.py:80,94,102` | `GAN.step` zwraca `d_loss` i `g_loss` po `scale_loss`, czyli pomnożone przez S, np. 1328 przy S = 1024. Zapamiętać wartości przed skalowaniem. Błąd sprzed F1.10. Zadanie: F7. |
 | K-257 | otwarte | `train/trainer.py:156` | `Trainer` nigdzie nie ustawia `self.scaler`, więc zapis historii na końcu pierwszej epoki zgłasza `AttributeError`. Użyć `amp.STATE.scaler`. Błąd sprzed F1.10. Zadanie: F2.7. |
 | K-258 | otwarte | `train/trainer.py:37–39`, `train/gradient_processor/gradient_processor.py:114` | `Trainer` przekazuje domyślne `grad_noise_std=None`, a `_add_gradient_noise` porównuje je z 0. Pierwszy `process` zgłasza `TypeError`. `None` zastępuje też domyślne `grad_noise_decay` i `grad_ema_decay`, bo `options.get` zwraca istniejący klucz (`gradient_processor.py:24–25`). Błąd sprzed F1.10. Zadanie: F2.7. |
-| K-259 | otwarte | `amp/amp.py:185–198,237–245` | Docstringi nie opisują dwóch warunków D-058. `unscale_grads` trzeba wywołać po ostatnim `backward` danego modelu. Po `unscale_grads`, nowym `backward` i `step_if_ready` bez aktualizacji optymalizator dostaje bez błędu gradient pomnożony przez S (3072 zamiast 3 dla S = 1024, tak samo w `GradScaler`). `update_scale` trzeba wywołać także po przerwaniu iteracji, inaczej skalowanie zostaje włączone. Zadanie: F1.10b. |
+| K-259 | naprawione (F1.10b) | `amp/amp.py:185–202,241–250` | Docstringi opisują dwa warunki D-058. `unscale_grads` trzeba wywołać po ostatnim `backward` danego modelu, bo późniejsze `backward` dodaje gradient pomnożony przez S (3072 zamiast 3 dla S = 1024, tak samo w `GradScaler`). `update_scale` trzeba wywołać także po przerwaniu iteracji, żeby zakończyć skalowanie. Przy przerwaniu przed odskalowaniem skala i licznik pozostają bez zmian. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 

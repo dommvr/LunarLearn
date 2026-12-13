@@ -185,6 +185,10 @@ def scale_loss(loss):
 def unscale_grads(model):
     """Unscale a model's gradients once before optional clipping.
 
+    Call this after the final `backward()` for this model. A later scaled
+    `backward()` would add gradients multiplied by the loss scale S to the
+    already unscaled gradients.
+
     Args:
         model (Module): Model whose parameters hold the accumulated gradients.
 
@@ -239,9 +243,10 @@ def update_scale():
 
     Call `scale_loss(loss).backward()` for each loss, optionally call
     `unscale_grads(model)` before clipping, then call `step_if_ready` per
-    model and `update_scale()` once. This releases all model references,
-    including those for skipped steps. Without an unscale the scale and
-    growth counter stay unchanged.
+    model and `update_scale()` once. Call `update_scale()` even if the
+    iteration is interrupted. This ends loss scaling for the iteration and
+    releases all model references, including those for skipped steps. If no
+    model's gradients were unscaled, the scale and growth counter stay unchanged.
     """
     if STATE.loss_scaled:
         STATE.scaler.update()
