@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — zakończono F1.10 (AMP). Zalecany przegląd F1.10-C przed punktem kontrolnym F1.11.
+Ostatnia aktualizacja: 2026-12-13 — przegląd F1.10-C. Przed punktem kontrolnym F1.11 dochodzą F1.10a i F1.10aN, które czekają na odpowiedź na Q-12.
 
 ---
 
@@ -14,7 +14,7 @@ Ostatnia aktualizacja: 2026-12-13 — zakończono F1.10 (AMP). Zalecany przeglą
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.10-C (zalecany), potem F1.11 — punkt kontrolny F1 i rozpisanie F2. Przypisać K-245 (Z-048). Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
+| Następne zadanie | Odpowiedź właściciela na Q-12 (§4.2), potem F1.10a (testy) i F1.10aN (naprawa K-246–K-251), zalecany przegląd F1.10aN-C. Następnie F1.11 — punkt kontrolny F1 i rozpisanie F2. Przypisać K-245 (Z-048), K-252 i K-253. Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
 | Testy | F1.10 N, `pytest` — 3757 passed, 3866 deselected. `pytest -m gpu` — 3807 passed, 3816 deselected. Oba zestawy mają 0 failed, 0 skipped i 0 xfailed. Ostatni przebieg `pytest -m slow` w F1.8-C dał 60 passed. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
@@ -957,6 +957,15 @@ testy operacji F1.4–F1.7e. CuPy 14.2.0 wykryło jedną kartę. W każdym przeb
 - Dodatkowa próba z SGD na CPU i GPU objęła dwa modele, odrzucenie kroku z inf, kolejny krok po wyzerowaniu gradientów oraz clipping w miejscu i przez zastąpienie tablicy. Dla wagi 1, gradientu 3, progu 2 i współczynnika uczenia 0,25 oba sposoby dały 0,5.
 - Szybki zestaw trwał 94,85 s, GPU 116,51 s. `ruff check tests lunarlearn/amp lunarlearn/core/tensor/parameter.py` przechodzi. W całym projekcie 95 zgłoszeń wobec 96 przed zadaniem. Bez nowych Q. K-245 pozostaje otwarte do przydziału w F1.11.
 
+### Przegląd F1.10-C
+
+- Na `c558c05` `pytest` dał 3757 passed, a `pytest -m gpu` 3807 passed. Hooki sprawdzono dla 26 wyrażeń w float16 i float32, w tym dla powtórzonych wejść i operacji złożonych. Liczba wywołań, wyniki i gradienty z AMP i bez AMP są zgodne. Bez zastrzeżeń: wyrocznie i tolerancje, inf/nan i wzrost skali dla jednego modelu, `state_dict`, master w float32, float64 przy wyłączonym AMP.
+- K-242 i K-243 są naprawione częściowo. Pozostałe przypadki mają numery K-248 i K-246. Nowe są też K-247 i K-249–K-253. Regresją z F1.10 jest tylko K-250. Przyczyny K-247, K-249, K-252 i K-253 istniały wcześniej.
+- Luka w testach: `tests/amp` (42 testy na CPU i GPU) przechodzi także po zamianie `if index == STATE.loss_index` na `if True` oraz po usunięciu `return ready` po porównaniu tablic (`amp/amp.py:213–224`). Próby z dwoma modelami i podmianą tablicy opisane w etapie N nie trafiły do testów. Uzupełnia to F1.10a.
+- Opis commita `c558c05` podaje K-242 i K-243 jako naprawione w całości i nie tłumaczy przyczyny K-235. Historii nie zmieniamy, obowiązują wpisy w §6.
+- Prototyp poza repo (osobna aktualizacja skali, wyniki redukcji w float32) usunął K-246–K-250. Przy skali startowej 1024 i `cross_entropy` dla 4 próbek liczba pominiętych kroków spadła z 9 do 0 na 80. Z pełnego zestawu CPU i GPU (bez `slow` i `network`) przeszło 7556 testów. Padło 8, wszystkie w `tests/amp`, bo zapisują obecny kontrakt. Wymienia je prompt F1.10a.
+- Skala 65536 może nadal dać inf, gdy |dL/da| ≥ 1 dla aktywacji float16, np. dla średniej z jednego elementu. Tak samo jest w PyTorchu i właśnie wtedy skala ma spaść.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -1132,6 +1141,11 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 - **Q-5** (F1.1, K-058/K-059) — Czy dodać Pillow, SciPy i NLTK jako extras w `pyproject.toml`, czy zastąpić ich użycia w warstwie danych? Interpolacja rdzenia od F1.6N używa wyłącznie NumPy lub CuPy.
 
 - **Q-8** (F1.4N, K-109) — Jaki zakres autogradu zespolonego ma wspierać rdzeń?
+
+- **Q-12** (F1.10-C, K-246–K-250) — Czy przyjąć dwie zmiany zachowania AMP, obie jak w PyTorchu? Blokuje F1.10a i F1.10aN.
+  1. **Osobna aktualizacja skali.** `unscale_grads` i `step_if_ready` tylko odskalowują i wykonują krok. Skalę zmienia nowe `amp.update_scale()` (na skalerze `update()`), wywoływane raz po krokach wszystkich modeli. Własna pętla treningowa musi je dodać, a pominięcie zgłosi `RuntimeError` przy następnym kroku.
+  2. **Redukcje i straty zwracają float32** także dla wejść float16 (operacje z `REDUCE_FP32` oraz `nll_loss`). Wynik `softmax` czy `mean` zajmuje wtedy dwa razy więcej pamięci, a następna operacja liczona w float16 rzutuje go z powrotem.
+  Rekomendacja: przyjąć obie. Prompty F1.10a i F1.10aN zakładają tę odpowiedź.
 
 Rozstrzygnięte: Q-1 → D-007 · Q-2 → D-013 · Q-3 → D-014 · Q-4 → D-015 · Q-6 → D-028 · Q-7 → D-031 · Q-9 → D-038 · Q-10 → D-041 · Q-11 → D-056.
 
@@ -1508,10 +1522,18 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-239 | naprawione (F1.10 N) | `amp/loss_scaler.py:84` | `xp.sum(g.data)` dostawało na GPU `MemoryPointer`, a na CPU suma skończonych gradientów mogła się przepełnić. `isfinite` sprawdza każdy element na urządzeniu gradientu. |
 | K-240 | naprawione (F1.10 N) | `amp/loss_scaler.py:74` | Współdzielony parametr mógł wystąpić kilka razy w `parameters(with_layer=True)`. Skaler dzieli każdą tablicę tylko raz, więc dla gradientu 12 i skali 4 daje 3 zamiast 0,75. |
 | K-241 | naprawione (F1.10 N) | `amp/loss_scaler.py:157–185` | Dodano `DynamicLossScaler.state_dict` i `load_state_dict`. Wznowienie treningu zachowuje skalę, liczbę udanych kroków, interwał, mnożnik i granice. |
-| K-242 | naprawione (F1.10 N) | `amp/amp.py:193–245` | `step_if_ready` powtarzał odskalowanie i aktualizację skali po jawnym `unscale_grads`. Korzysta teraz z wcześniejszej decyzji dla danego modelu, także po inf/nan. Kolejność w `Trainer` pozostaje w K-245. |
-| K-243 | naprawione (F1.10 N) | `amp/loss_scaler.py:56` | Skalowanie przepełniało float16 dla 512 × 256 i dla skali 65536. Skaler podnosi precyzję straty float16 przed mnożeniem i zawiesza automatyczne rzutowanie na czas tej operacji. |
+| K-242 | naprawione częściowo (F1.10 N), reszta w K-248 | `amp/amp.py:193–245` | `step_if_ready` powtarzał odskalowanie i aktualizację skali po jawnym `unscale_grads`. Korzysta teraz z wcześniejszej decyzji dla danego modelu, także po inf/nan. Kolejność w `Trainer` pozostaje w K-245. |
+| K-243 | naprawione częściowo (F1.10 N), reszta w K-246 | `amp/loss_scaler.py:56` | Skalowanie przepełniało float16 dla 512 × 256 i dla skali 65536. Skaler podnosi precyzję straty float16 przed mnożeniem i zawiesza automatyczne rzutowanie na czas tej operacji. |
 | K-244 | naprawione (F1.10 N) | `core/tensor/parameter.py:23,144` | Pierwsza kopia `compute` bezwarunkowo używała float16. Konstruktor i `to_compute()` stosują teraz tę samą regułę, więc przy wyłączonym AMP zachowują 1 + 2⁻³⁰ w float64. |
 | K-245 | otwarte | `train/trainer.py:115–124`, `train/gradient_processor/gradient_processor.py:137–193` | `Trainer` wywołuje `process` przed odskalowaniem. Przycięcie do 2 dla gradientu 3 i skali 16 dałoby 2/16 zamiast 2. Gdy `process` odrzuci inf/nan, nie dojdzie do `step_if_ready` i zmniejszenia skali. Poza zakresem F1.10. Z-048. |
+| K-246 | otwarte | `amp/amp.py:143–155`, `amp/loss_scaler.py:69–72` | Strata wraca do float16, więc gradient S przechodzi przez jej rzutowanie. Maksimum float16 to 65504, dlatego skala 65536 zawsze daje inf. Skala dochodzi do niej po 30 krokach od 1024, a potem przepada co szósty krok (`cross_entropy` dla 4 próbek: 9 z 80). Dotyczy wszystkich operacji z `REDUCE_FP32` oraz `nll_loss`, która jest w `FP16_SAFE`. `torch.autocast` zwraca dla `cross_entropy` i `mse_loss` float32. Q-12, F1.10aN. |
+| K-247 | otwarte | `amp/loss_scaler.py:200–210`, `amp/amp.py:225` | `unscale_grads` od razu zmienia skalę, więc drugi model ze wspólnym skalerem dostaje g·S/S′. Gdy obie straty przeskalowano przed krokami, gradient 3 wychodzi jako 1,5 po wzroście skali i jako 6 po inf w pierwszym modelu. `GradScaler` daje 3. `GAN.step` wykonuje kroki po kolei, więc nie wywołuje błędu. Q-12, F1.10aN. |
+| K-248 | otwarte | `amp/amp.py:213–228` | Odskalowane gradienty są rozpoznawane po tożsamości tablic. Dla S = 16 i gradientu 3: `unscale_grads(A)`, clipping do 2 przez nową tablicę, `scale_loss` dla modelu B i `step_if_ready(A)` dają 0,125 zamiast 2. Clipping w miejscu daje 2. Reszta K-242. Q-12, F1.10aN. |
+| K-249 | otwarte | `amp/amp.py:98–99,210,242` | O odskalowaniu decyduje ostatni blok `autocast`, a nie to, czy stratę przeskalowano. `autocast(enabled=False)` między `backward` a krokiem, np. przy liczeniu metryki, daje optymalizatorowi 3072 zamiast 3 (S = 1024). `GradScaler` nie zależy od `autocast`. F1.10aN. |
+| K-250 | otwarte | `amp/amp.py:111–119` | Regresja z `c558c05`: `_promote_dtype` pomija tablice NumPy i CuPy. `MeanSquaredError` dla predykcji float16 i celu jako tablica float32 zwraca float16 zamiast float32, a wartości ponad 65504 dają inf. Cel jako `Tensor` działa poprawnie. F1.10aN. |
+| K-251 | otwarte | `amp/loss_scaler.py:70–72` | `scale_loss` rzutuje stratę float16 przez publiczne `astype` i gubi jej hook aktywacji: 0 wywołań, a dla float32 jedno. Ten sam mechanizm co K-193. F1.10aN. |
+| K-252 | otwarte | `core/tensor/parameter.py:144–148` | `to_compute()` patrzy tylko na `MIXED_PRECISION`. W bloku `autocast(enabled=False)`, np. `Trainer.train(train_amp=False)`, wagi są w float16, a strata nie jest skalowana, więc gradient 1e-8 staje się zerem. Z kodu wynika, że tak samo jest bez karty GPU. Przy domyślnym `mixed_precision: false` problem nie występuje. Poza F1.10aN, do przypisania w F1.11. |
+| K-253 | otwarte | `core/tensor/utils.py:221–223` | `checkpoint` nie odtwarza ustawień `autocast` przy ponownym liczeniu segmentu. Mnożenie liczone w przód w float16 powtarza się w float32, więc gradient odpowiada innym wartościom pośrednim. Poza F1.10aN, do przypisania w F1.11. |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1589,3 +1611,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-046 | 2026-12-13 | rozstrzygnięcie Q-11, Claude Code | Dopisać K-231 (`Focal` nie daje się utworzyć, docstring niezgodny z `ops.focal`) do F3 gr. 5, razem z testami tej straty. Nie blokuje F1.9. | przyjęta → F3 gr. 5 (PLAN.md) |
 | Z-047 | 2026-12-13 | F1.9, Codex | Zaplanować K-232 w grupie transformerów F3 i K-233 w F7 przed testami treningu GPT-2 i ResNetu. Oba błędy są widoczne już przy konstruowaniu modeli. | przyjęta → K-232 w F3 gr. 10, K-233 w F7 (PLAN.md) |
 | Z-048 | 2026-12-13 | F1.10, Codex | W F1.11 przypisać K-245 do F2.7. W teście `Trainer` z AMP sprawdzić, że po akumulacji odskalowanie poprzedza clipping i krok, a inf/nan obniża skalę i pomija aktualizację wag. | otwarta |
+| Z-049 | 2026-12-13 | F1.10-C, Claude Code | Dodać przed F1.11 parę F1.10a (T) i F1.10aN (N) na K-246–K-251 oraz lukę w testach logiki „dokładnie raz”. F2.7 testuje `Trainer` z AMP, więc skalowanie musi być wcześniej poprawne. K-252 i K-253 przypisać w F1.11. | przyjęta → F1.10a, F1.10aN i F1.10aN-C (tabela F1 i prompty w PLAN.md), K-252 i K-253 w prompcie F1.11. Start po odpowiedzi na Q-12 |
