@@ -229,7 +229,7 @@ zmiana 235 plików była pod siatką bezpieczeństwa testów.
 | F1.7e | T | Uzupełnienie testów grup A i B (Z-014, Z-017): powtórzone indeksy w `scatter` (K-138, D-047), nieskończoności i pusta oś w `logsumexp` (K-137), `concatenate(axis=None)` (K-142), granice `clip` z wyrocznią ręczną (D-034) | testy + xfail K-137, K-138 i K-142 | Codex · high | §6 |
 | F1.7eN | N | Naprawa K-137, K-138 i K-142 | zielone na CPU i GPU | Codex · high | §6 |
 | F1.8 | N [PLAN] | **Przełączanie CPU/GPU w runtime** (K-004, K-027, K-062, K-063, K-066, K-067, K-094, K-194, K-200, D-014, D-028): nowy wzorzec dostępu do backendu, `Tensor.to()` w grafie, wykrywanie karty, mechaniczna zamiana w ~245 plikach, naprawa i eksport `core/backend/context.py`, ścieżka awaryjna przy braku pamięci (Z-028), testy `gpu` | strażnik K-004 zielony; testy `-m gpu` zielone; wszystkie op-y CPU≈GPU | P: Claude Code · xhigh<br>E: Codex · wg sesji planu *(rdzeń xhigh, paczki plików medium)* | §6 |
-| F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024; K-036 (docstring); K-053 (nazwa pliku testów) | testy zielone; brak martwych importów | Codex · medium | §6 |
+| F1.9 | S | Sprzątanie wg decyzji: usunięcie `core/engine` (serializacja → `utils/serialization.py`, K-020), `conv2d.py`, `conv2d_transpose.py`; skrypty → `examples/`; `pretrained` → błąd (K-025); K-024; K-036 (docstring); K-053 (nazwa pliku testów); strażnik K-004 bez wyłączeń i z pośrednimi odczytami (Z-040, Z-043) | testy zielone; brak martwych importów | Codex · medium | §6 |
 | F1.10 | T+N | `amp/`: dispatch dtype, master/compute w `Parameter`, hooki aktywacji przy rzutowaniu wejścia (K-193), loss scalery (static/dynamic: backoff, growth, inf/nan) | testy zielone | Codex · xhigh | §6 |
 | F1.11 | R | Punkt kontrolny F1 → potwierdzenie M0, rozpisanie F2 i F3 | plan zaktualizowany | Claude Code · xhigh | §6 |
 Przegląd krzyżowy (C, Claude Code · high) zalecany po F1.2, F1.3a, F1.4N–F1.7N, F1.7a, F1.10 i po każdej sesji E w F1.1/F1.8
@@ -256,7 +256,7 @@ Cel: **M1**. Minimalna ścieżka end-to-end, zanim zaczniemy szerokość.
 | F2.3 | T (+N) | `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU`, `Identity`; w N także K-033 (docstring) | `torch.nn.Linear` z przekopiowanymi wagami, fwd+bwd | L2 | Codex · high / high |
 | F2.4 | T (+N) | straty: CrossEntropy (+ z logitów), MSE, BCE (+ z logitów) | `torch.nn.functional` | L2 | Codex · high / high |
 | F2.5 | T (+N) | `SGD` (momentum, nesterov, weight decay), `Adam`, `AdamW`, `BaseOptimizer` (`zero_grad`, clipping, `lr_scale` bez zmiany `learning_rate` — K-204) | `torch.optim` — te same wagi i gradienty, 5 kroków; `SGDMomentum` — patrz uwaga pod tabelą | L2 | Codex · high / high |
-| F2.6 | T (+N) | `DataLoader` (batching, shuffle z seedem, `drop_last`), `load_mnist` | właściwości; `network` dla pobierania | L2 | Codex · medium / high |
+| F2.6 | T (+N) | `DataLoader` (batching, shuffle z seedem, `drop_last`), `load_mnist`; `normalize=True` i `to_tensor=False` także z markerem `gpu`, w N naprawa K-223 | właściwości; `network` dla pobierania | L2 | Codex · medium / high |
 | F2.7 | T (+N) | `Trainer` minimalny: `train`, `evaluate`, `History`, `bar`, SchedulerManager bez schedulerów | strata maleje na syntetycznych danych; przeuczenie 1 batcha (`slow`) | L3 | Codex · high / high |
 | F2.8 | S | `examples/01_mlp_mnist.py` — trening CPU, potem to samo z `use_gpu()`; czasy do STATUS.md | ≥ 97% na CPU i GPU → **M1** | §5.3 (F) | Codex · medium |
 | F2.9 | R | Punkt kontrolny F2 → rozpisanie F3 | | §5.5 | Claude Code · xhigh |
@@ -282,6 +282,7 @@ Proponowane grupy (każda T + N), w kolejności:
 6. Wszystkie 23 optymalizatory — tabelarycznie; torch gdzie istnieje odpowiednik, inaczej wzór z publikacji.
    K-222: `AdaFactor` z domyślnym `relative_step=True` nie wykonuje pierwszego kroku.
 7. 22 schedulery (sekwencja LR vs `torch.optim.lr_scheduler` lub wzór) + LR finder.
+   K-226: `WarmRestartsCosineAnnealing` nie daje się utworzyć.
 8. Regularyzatory (bez zamrożonych) + `nn/normalization/` (SpectralNorm, WeightNorm; wymaga decyzji co do K-015)
    + dokończenie warstwy-wrappera `nn/layers/spectralnorm.py` (typ F, D-007): `SpectralNorm(layer)` korzysta
    z `nn/normalization/spectralnorm.py`, wywołuje opakowaną warstwę raz; wyrocznia: `torch.nn.utils.spectral_norm`.
@@ -306,12 +307,14 @@ Każdy podpakiet `ml/` (linear, tree, ensemble, svm, naive_bayes, neighbors, clu
 preprocessing) jako para T/N; wyrocznia: scikit-learn na danych syntetycznych i iris/wine/diabetes
 (z `sklearn.datasets`, w testach). Dla modeli losowych (las, k-means) porównuj jakość (accuracy, inertia)
 z tolerancją, nie dokładne wartości. Punkty ML z TODO. → **M4**.
+K-224: `KMeans` i `MiniBatchKMeans` nie działają na GPU, więc w `cluster` potrzebny jest też test z markerem `gpu`.
 
 ### F6 — Dane  *(szkic)*
 
 `data/dataloader` (collate, splity vs `sklearn.model_selection`), `data/datasets` (testy `network`,
 checksumy, cache), `data/augmentation` (właściwości: kształty, zakresy, determinizm z seedem, odwracalność
 gdzie ma sens), `data/synthetic` (kształty, seedy, porównanie z `sklearn.datasets.make_*` gdzie analogiczne).
+W `data/synthetic` naprawić K-225 (generatory kształtów na GPU, test z markerem `gpu`) oraz K-227–K-229 (wyjątki na CPU).
 Może iść równolegle z F3–F5 (zależy tylko od rdzenia).
 
 ### F7 — Zoo modeli i rzeczy zaawansowane  *(szkic)*
@@ -1956,17 +1959,20 @@ uruchomiony przykład) i proponowaną poprawką. Jeśli nie ma uwag — napisz t
 
 ```text
 Zadanie F1.9 (typ S). Przeczytaj docs/STATUS.md (D-005, D-006, D-007, D-010, D-011, §4.1, K-020,
-K-024, K-025, K-036, K-053) i opis F1.9 w docs/PLAN.md. Każdy punkt to osobny commit.
+K-024, K-025, K-036, K-053, D-055, Z-040, Z-041, Z-043) i opis F1.9 w docs/PLAN.md. Każdy punkt to osobny commit.
 
 1. core/engine: zweryfikuj mapę §4.1 (dla każdej funkcji wskaż konkretny odpowiednik). Jeśli
    którakolwiek funkcja NIE ma odpowiednika (poza 4 funkcjami serializacji) — zatrzymaj się i zgłoś.
    Przenieś serialize_value, deserialize_value, load_from_config, object_from_config do
    lunarlearn/utils/serialization.py (z testami round-trip), popraw importy w amp/loss_scaler.py
-   i utils/loggers/history.py (K-020), usuń core/engine/.
+   i utils/loggers/history.py (K-020), usuń core/engine/. W tym samym commicie usuń core/engine z listy
+   `_REMOVE_IN_F1_9` w tests/test_backend_guard.py, bo strażnik wymaga istnienia wymienionych ścieżek.
 2. Usuń nn/layers/conv2d.py i conv2d_transpose.py (D-006) — najpierw potwierdź grep-em, że nic ich nie
    importuje. NIE usuwaj nn/layers/spectralnorm.py — zostanie dokończona jako wrapper w F3 (D-007).
+   W tym samym commicie usuń ze strażnika pustą już listę `_REMOVE_IN_F1_9` razem z kodem, który z niej korzysta.
 3. Przenieś train/models/detection/train_yolo.py, train/models/hybrid/train_clip.py,
    train/scripts/train_dino.py do examples/ (D-011); usuń pusty train/scripts/. Nie naprawiaj ich (K-026).
+   W tym samym commicie usuń "train.scripts" z `_PACKAGES` w tests/test_imports.py.
 4. pretrained=True → `raise NotImplementedError("Pretrained weights are not available for <Model> yet.")`
    we wszystkich modelach (K-025, D-010); test parametryzowany po modelach z argumentem pretrained.
 5. K-024 (podwójne get_submodule): ustal, która wersja jest właściwa (sprawdź użycia), zostaw jedną.
@@ -1974,7 +1980,13 @@ K-024, K-025, K-036, K-053) i opis F1.9 w docs/PLAN.md. Każdy punkt to osobny c
    weryfikacja: `python -W error::SyntaxWarning -c "import lunarlearn.tokenizer"` z usuniętym __pycache__
    i brak ostrzeżenia K-036 w `pytest`.
 7. K-053: `git mv tests/tokenizer/test_utlis.py tests/tokenizer/test_utils.py` (moduł przemianowano w F0.3N,
-   D-021) — bez zmian treści testów; liczba zebranych testów tokenizera bez zmian (43).
+   D-021) — bez zmian treści testów; liczba zebranych testów tokenizera bez zmian (43). Dodaj pusty
+   tests/tokenizer/__init__.py. Bez niego nazwa koliduje z tests/core/tensor/test_utils.py i pytest przerywa zbieranie.
+8. Strażnik (Z-043), po pkt 3: w tests/test_backend_guard.py zakaż przy imporcie także pośrednich odczytów backendu:
+   wywołań `ops.<funkcja>(...)` oraz `get_device()`, `is_gpu()` i podobnych funkcji stanu importowanych po nazwie.
+   Dodaj fragmenty wykrywane: `MASK = ops.ones((3, 3))`, `DEV = get_device()` i `if is_gpu(): ...`, a także przepuszczany:
+   te same wywołania w ciele funkcji. Na `e8eaf85` jedyne takie miejsca są w train_dino.py, który przenosi pkt 3.
+Zmiany testów wymienione w pkt 1–3, 7 i 8 są zatwierdzone.
 Pełny `pytest`, STATUS.md, raport wg AGENTS.md §7.
 ```
 
@@ -2053,7 +2065,9 @@ Dodatkowo:
 - przypisz zadania otwartym K, które ich nie mają. Na 2026-12-13 to K-023, K-059 (czeka na Q-5), K-099, K-106,
   K-109 (czeka na Q-8), K-220 (skalary NumPy i listy spoza zakresu typu) i K-221 (`ops.slice` z tablicą hosta
   i indeksem na GPU);
-- w promptach F2.5 (T) i F2.5N wpisz wprost K-204 i uwagę o wzorze `SGDMomentum` spod tabeli F2 w §4.
+- w promptach F2.5 (T) i F2.5N wpisz wprost K-204 i uwagę o wzorze `SGDMomentum` spod tabeli F2 w §4;
+- w prompcie F2.6 (T) wpisz testy `DataLoader` z markerem `gpu` dla `normalize=True` i `to_tensor=False`, a w F2.6N
+  naprawę K-223. Trening na GPU w F2.8 ma iść po niej.
 Commit: "plan: checkpoint F1".
 ```
 
@@ -2118,3 +2132,4 @@ Commit: "W{n}: ...".
 | 2026-12-12 | Nowe zadania F1.7e (T) i F1.7eN (N) po F1.7dN, przed F1.8: powtórzone zapisy w `scatter`, `logsumexp`, `concatenate(axis=None)` i granice `clip` (K-137, K-138, K-142; Z-014, Z-017), z promptami i przeglądem F1.7eN-C. F1.8 uzgodnione z obecnym kodem (Z-006, Z-020): usunięte naprawione K-055, dodane K-062, K-063, K-094 i K-200, pozostałe formy kopiowania stanu backendu, wykonalny wariant testu `Dense` i zasady dla modułów zamrożonych oraz usuwanych w F1.9. Z-015 i K bez zadania dopisane do F1.11. | Polecenie właściciela: przyjąć zaległe propozycje i uzgodnić plan przed F1.8. |
 | 2026-12-12 | Nowy tor W (W1–W9): eksport danych dla strony, z tabelą w §4 i wspólnym promptem w §6. F9 nie zawiera już budowy strony, tylko W9, ostatnie dane i publikację (D-048, Z-031). K-204 dopisane do F2.5 i promptu F1.11, K-203 do F3 gr. 1, K-205 do F3 gr. 10, a pod tabelą F2 wyrocznia dla `SGDMomentum` (Z-032). | Decyzja właściciela. Strona powstaje równolegle i czeka tylko na dane, a plan nie miał zadań, które je eksportują. |
 | 2026-12-13 | K-220 i K-221 dopisane do promptu F1.11 jako K bez zadania, K-222 (`AdaFactor`) do F3 gr. 6 (Z-039). | Decyzja właściciela po przeglądzie F1.8-C sesji 3. K-220 i K-221 to rzadkie przypadki, a K-222 dotyczy optymalizatora spoza F2. Żaden nie blokuje F1.8. |
+| 2026-12-13 | F1.9: usuwanie wyłączeń strażnika i `train.scripts` z `test_imports` razem z plikami, `tests/tokenizer/__init__.py` (Z-040, Z-041) i nowy pkt 8, czyli pośrednie odczyty backendu w strażniku (Z-043). K-223 do F2.6 i promptu F1.11, K-226 do F3 gr. 7, K-224 do F5, K-225 i K-227–K-229 do F6 (Z-042). | Decyzja właściciela po końcowym przeglądzie F1.8-C. Bez Z-040 i Z-041 testy przestałyby przechodzić w trakcie F1.9. F1.9 i tak zmienia strażnika. |
