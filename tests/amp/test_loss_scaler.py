@@ -1,5 +1,8 @@
 """Loss scaling against analytical derivatives and the CPU PyTorch scaler."""
 
+import gc
+import weakref
+
 import numpy as np
 import pytest
 import torch
@@ -142,6 +145,33 @@ def test_dynamic_checkpoint_resumes_inside_growth_interval_and_respects_bounds(l
         assert restored.scale == expected
 
 
+def test_load_state_dict_discards_pending_overflow(lunar):
+    checkpoint = DynamicLossScaler(init_scale=32, step=3).state_dict()
+    scaler = DynamicLossScaler(init_scale=16)
+    p = lunar.Parameter(1.0)
+    p.master.grad = np.array(np.inf)
+    assert scaler.unscale_grads(_Model(p)) is False
+
+    scaler.load_state_dict(checkpoint)
+    scaler.update()
+
+    assert scaler.state_dict() == checkpoint
+
+
+def test_scaler_config_excludes_pending_overflow(lunar):
+    scaler = DynamicLossScaler(init_scale=16)
+    before = scaler.get_config()
+    p = lunar.Parameter(1.0)
+    p.master.grad = np.array(np.inf)
+    assert scaler.unscale_grads(_Model(p)) is False
+
+    after = scaler.get_config()
+    assert after == before
+    restored = DynamicLossScaler.from_config(after)
+    restored.update()
+    assert restored.scale == 16
+
+
 @pytest.mark.parametrize("early", [False, True], ids=["automatic", "before-clipping"])
 def test_step_skips_invalid_updates_and_unscales_once(lunar, monkeypatch, early):
     # Exercise the post-forward training helpers independently of GPU availability.
@@ -226,6 +256,41 @@ def test_update_counts_two_models_once_and_empty_update_preserves_progress(lunar
     assert (active_scaler.scale, active_scaler.good_steps) == (16, 1)
     amp.update_scale()
     assert (active_scaler.scale, active_scaler.good_steps) == (16, 1)
+
+
+def test_update_scale_ends_aborted_iteration(lunar, active_scaler):
+    active_scaler.good_steps = 1
+    p = lunar.Parameter(1.0)
+    amp.scale_loss(p.master * 3).backward()
+    assert p.grad.item() == 48
+
+    amp.update_scale()
+
+    assert (active_scaler.scale, active_scaler.good_steps) == (16, 1)
+    with amp.autocast(enabled=False):
+        loss = p.master * 5
+    assert amp.scale_loss(loss) is loss
+
+
+@pytest.mark.parametrize("factor,expected_steps", [
+    pytest.param(3.0, 1, id="finite"),
+    pytest.param(np.inf, 0, id="overflow"),
+])
+def test_update_scale_releases_model_after_step_attempt(lunar, active_scaler, factor, expected_steps):
+    p = lunar.Parameter(1.0)
+    model, optimizer = _Model(p), _Optimizer()
+    model_ref = weakref.ref(model)
+    amp.scale_loss(p.master * factor).backward()
+    amp.step_if_ready(optimizer, model)
+    assert len(optimizer.steps) == expected_steps
+
+    del model
+    gc.collect()
+    assert model_ref() is not None
+
+    amp.update_scale()
+    gc.collect()
+    assert model_ref() is None
 
 
 def test_static_update_preserves_scale(lunar):
@@ -314,6 +379,25 @@ def test_disabled_autocast_after_backward_keeps_unscale(lunar, active_scaler, ea
         assert p.grad.item() == 3
     amp.step_if_ready(optimizer, model)
     assert optimizer.steps[0][0].item() == 3
+
+
+def test_accumulated_losses_share_scale_after_disabled_autocast(lunar, active_scaler):
+    p = lunar.Parameter(1.0)
+    weight = torch.nn.Parameter(torch.tensor(1.0))
+    optimizer = torch.optim.SGD([weight], lr=0.25)
+    reference = torch.amp.GradScaler("cpu", init_scale=16.0)
+
+    amp.scale_loss(p.master * 3).backward()
+    reference.scale(weight * 3).backward()
+    with amp.autocast(enabled=False):
+        loss = p.master * 5
+    amp.scale_loss(loss).backward()
+    reference.scale(weight * 5).backward()
+
+    assert amp.unscale_grads(_Model(p)) is True
+    reference.unscale_(optimizer)
+    assert p.grad.item() == 8
+    assert_close_torch(p.grad, weight.grad)
 
 
 def test_unscaled_loss_allows_repeated_unscale_and_step(lunar, active_scaler):
