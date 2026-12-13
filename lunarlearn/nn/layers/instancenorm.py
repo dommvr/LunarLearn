@@ -2,21 +2,21 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class InstanceNorm(BaseLayer):
     def __init__(self, ndim, epsilon=1e-5):
+        xp = backend.xp
         super().__init__(trainable=True)
         self.ndim = ndim
-        self.epsilon = xp.array(epsilon, dtype=DTYPE)
+        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
 
     def initialize(self, input_shape):
+        xp = backend.xp
         n_C= input_shape[1]
         shape = (1, n_C, *([1] * self.ndim))
         
-        W = xp.ones(shape, dtype=DTYPE)
-        b = xp.zeros(shape, dtype=DTYPE)
+        W = xp.ones(shape, dtype=backend.DTYPE)
+        b = xp.zeros(shape, dtype=backend.DTYPE)
 
         self.W = Parameter(W, requires_grad=True)
         self.b = Parameter(b, requires_grad=True)

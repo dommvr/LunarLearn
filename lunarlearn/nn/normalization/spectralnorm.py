@@ -2,8 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 from lunarlearn.core import Tensor, Parameter
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class SpectralNorm(Stateful):
     def __init__(self, param: Parameter, dim=0, n_iter=1, epsilon=1e-12):
@@ -15,6 +13,7 @@ class SpectralNorm(Stateful):
             n_iter: Number of power iterations per forward.
             epsilon: Numerical stability.
         """
+        xp = backend.xp
         self.param = param
         self.dim = dim
         self.n_iter = n_iter
@@ -38,11 +37,13 @@ class SpectralNorm(Stateful):
         return {"u_data": self.u.data}
     
     def load_state_dict(self, state):
+        xp = backend.xp
         if "u_data" in state:
             self.u.data[...] = xp.array(state["u_data"])
 
     def __call__(self, W: Tensor) -> Tensor:
         """Apply spectral normalization each forward."""
+        xp = backend.xp
         W_mat = self._reshape_for_matmul(W.data)
         u = self.u
 

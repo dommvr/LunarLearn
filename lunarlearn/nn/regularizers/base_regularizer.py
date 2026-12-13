@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 
 class BaseRegularizer(Stateful):

@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 class DropPath(BaseLayer):
     def __init__(self, keep_prob: float = 0.9):
@@ -17,6 +16,7 @@ class DropPath(BaseLayer):
         self.output_shape = input_shape
 
     def forward(self, A_prev: Tensor) -> Tensor:
+        xp = backend.xp
         if not self.training or self.keep_prob == 1.0:
             return A_prev
 

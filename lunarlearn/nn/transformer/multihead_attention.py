@@ -4,7 +4,6 @@ from lunarlearn.nn.transformer.attention import ScaledDotProductAttention
 from lunarlearn.core import Tensor, Parameter, ops
 from lunarlearn.nn.transformer.utils.positional_encoding import apply_rope
 
-xp = backend.xp
 
 class MultiHeadAttention(BaseLayer):
     def __init__(self, d_model, num_heads, n_kv_heads=None, attention=ScaledDotProductAttention, pos_mode="sinusoidal", keep_prob=1.0):
@@ -28,6 +27,7 @@ class MultiHeadAttention(BaseLayer):
         self.pos_mode = pos_mode
 
     def initialize(self, input_shape):
+        xp = backend.xp
         scale = 1 / xp.sqrt(self.d_model)
         Wq = xp.random.randn(self.d_model, self.d_model) * scale
         Wk = xp.random.randn(self.d_model, self.n_kv_heads * self.d_k) * scale

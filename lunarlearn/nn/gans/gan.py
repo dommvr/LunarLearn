@@ -8,7 +8,6 @@ from lunarlearn.nn.container import ModuleList
 from lunarlearn.nn.layers import Dense, BatchNorm, Activation, Conv2DTranspose, Conv2D, Flatten, LeakyReLU, Reshape
 import copy
 
-xp = backend.xp
 
 class Generator(Module):
     def __init__(self, channels=3, base=64):
@@ -101,6 +100,7 @@ class GAN:
         return {"d_loss": d_loss.item(), "g_loss": g_loss.item()}
     
     def generate(self, n_images=64, z_dim=128, truncation=1.0, use_ema=True, to_img=False, enable_amp=True):
+        xp = backend.xp
         with backend.no_grad():
             with amp.autocast(enabled=enable_amp):
                 z = sample_noise(n_images, z_dim, truncation, distribution="normal")

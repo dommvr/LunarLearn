@@ -3,7 +3,6 @@ from lunarlearn.nn.layers import BaseLayer, Dense
 from lunarlearn.core import Tensor, Parameter, ops
 from lunarlearn.nn.transformer.utils.positional_encoding import get_relative_position_index
 
-xp = backend.xp
 
 
 class WindowAttention(BaseLayer):
@@ -21,6 +20,7 @@ class WindowAttention(BaseLayer):
         self.proj = Dense(dim)
 
     def initialize(self, input_shape):
+        xp = backend.xp
         p = xp.random.randn((2 * self.window_size - 1) ** 2, self.num_heads)
         self.relative_bias_table = Parameter(p, requires_grad=True)
         self.coords = get_relative_position_index(self.window_size, self.window_size)

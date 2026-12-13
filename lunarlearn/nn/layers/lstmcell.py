@@ -2,10 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Parameter, ops
 
-xp = backend.xp
-DTYPE = backend.DTYPE
-C_DTYPE = backend.C_DTYPE
-MIXED_PRECISION = backend.MIXED_PRECISION
 
 
 class LSTMCell(BaseLayer):
@@ -107,6 +103,7 @@ class LSTMCell(BaseLayer):
         self.output_shape = (self.hidden_size,)
 
     def forward(self, x_t, h_prev_c_prev):
+        xp = backend.xp
         h_prev, c_prev = h_prev_c_prev
 
         Wi, Wf, Wo, Wg = self.Wi.to_compute(), self.Wf.to_compute(), self.Wo.to_compute(), self.Wg.to_compute()
@@ -116,7 +113,7 @@ class LSTMCell(BaseLayer):
             bi, bf, bo, bg = self.bi.to_compute(), self.bf.to_compute(), self.bo.to_compute(), self.bg.to_compute()
             ubi, ubf, ubo, ubg = self.ubi.to_compute(), self.ubf.to_compute(), self.ubo.to_compute(), self.ubg.to_compute()
         else:
-            z0 = xp.array(0, dtype=DTYPE)
+            z0 = xp.array(0, dtype=backend.DTYPE)
             bi = bf = bo = bg = z0
             ubi = ubf = ubo = ubg = z0
 

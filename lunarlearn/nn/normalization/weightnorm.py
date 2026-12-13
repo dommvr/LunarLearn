@@ -1,9 +1,6 @@
-import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 from lunarlearn.core import Tensor, Parameter, ops
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class WeightNorm(Stateful):
     def __init__(self, param: Parameter, dim=0, epsilon=1e-8):

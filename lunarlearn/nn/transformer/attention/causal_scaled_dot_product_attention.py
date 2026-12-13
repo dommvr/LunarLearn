@@ -3,10 +3,10 @@ from lunarlearn.nn.transformer.attention.scaled_dot_product_attention import Sca
 from lunarlearn.core import Tensor, ops
 from lunarlearn.nn.transformer.utils.positional_encoding import get_alibi_bias
 
-xp = backend.xp
 
 class CausalScaledDotProductAttention(ScaledDotProductAttention):
     def forward(self, Q, K, V, mask=None, pos_mode=None):
+        xp = backend.xp
         n_heads, seq_len, d_k = Q.shape[1], Q.shape[2], Q.shape[-1]
 
         # === LAZY INIT: same as parent ===

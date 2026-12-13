@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 
-xp = backend.xp
 
 class ClassEncoding(BaseLayer):
     def __init__(self, distillation=False):
@@ -12,6 +11,7 @@ class ClassEncoding(BaseLayer):
         self.dist_token = None
 
     def _initialize(self, input_shape):
+        xp = backend.xp
         n_patches, d_model = input_shape
         cls_token = xp.random.randn(1, 1, d_model)
         self.cls_token = Parameter(cls_token, requires_grad=True)

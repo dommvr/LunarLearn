@@ -2,16 +2,16 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 
-xp = backend.xp
-DTYPE = backend.DTYPE
     
 class LayerNorm(BaseLayer):
     def __init__(self, epsilon=1e-5, axis=None):
+        xp = backend.xp
         super().__init__(trainable=True)
-        self.epsilon = xp.array(epsilon, dtype=DTYPE)
+        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
         self.axis = axis
 
     def initialize(self, input_shape):
+        xp = backend.xp
         if self.axis is None:
             self.axis = tuple(range(1, len(input_shape)))
 
@@ -19,8 +19,8 @@ class LayerNorm(BaseLayer):
         for ax in (self.axis if isinstance(self.axis, tuple) else (self.axis,)):
             param_shape[ax] = input_shape[ax]
 
-        W = xp.ones(param_shape, dtype=DTYPE)
-        b = xp.zeros(param_shape, dtype=DTYPE)
+        W = xp.ones(param_shape, dtype=backend.DTYPE)
+        b = xp.zeros(param_shape, dtype=backend.DTYPE)
 
         self.W = Parameter(W, requires_grad=True)
         self.b = Parameter(b, requires_grad=True)

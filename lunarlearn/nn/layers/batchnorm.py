@@ -2,10 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 
-xp = backend.xp
-DTYPE = backend.DTYPE
-C_DTYPE = backend.C_DTYPE
-MIXED_PRECISION = backend.MIXED_PRECISION
 
 class BatchNorm(BaseLayer):
     """
@@ -45,6 +41,7 @@ class BatchNorm(BaseLayer):
     """
     def __init__(self, ndim, momentum=0.9, epsilon=1e-3, zero_init=False):
 
+        xp = backend.xp
         # Validate momentum
         if not isinstance(momentum, (float, int)):
             raise ValueError("momentum must be a float")
@@ -61,14 +58,15 @@ class BatchNorm(BaseLayer):
 
         self.ndim = ndim
 
-        self.momentum = xp.array(momentum, dtype=DTYPE)
-        self.epsilon = xp.array(epsilon, dtype=DTYPE)
+        self.momentum = xp.array(momentum, dtype=backend.DTYPE)
+        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
         self.zero_init = zero_init
 
         self.custom_hook_metrics = ["running_mean", "running_var"]
 
     def initialize(self, input_shape):
 
+        xp = backend.xp
         # Validate input_shape 
         if input_shape is None:
             raise ValueError("input_shape must be provided to initialize the layer")
@@ -76,19 +74,19 @@ class BatchNorm(BaseLayer):
         n_C_prev = input_shape[0]
         shape = (1, n_C_prev, *([1] * self.ndim))
 
-        W = xp.ones(shape, dtype=DTYPE)
-        b = xp.zeros(shape, dtype=DTYPE)
+        W = xp.ones(shape, dtype=backend.DTYPE)
+        b = xp.zeros(shape, dtype=backend.DTYPE)
 
         if self.zero_init:
-            W = xp.zeros(shape, dtype=DTYPE)
+            W = xp.zeros(shape, dtype=backend.DTYPE)
 
         self.W = Parameter(W, requires_grad=True)
         self.b = Parameter(b, requires_grad=True)
 
         self._apply_param_settings()
 
-        self.running_mean = xp.zeros(shape, dtype=DTYPE)
-        self.running_var = xp.ones(shape, dtype=DTYPE)
+        self.running_mean = xp.zeros(shape, dtype=backend.DTYPE)
+        self.running_var = xp.ones(shape, dtype=backend.DTYPE)
 
         self.output_shape = input_shape[1:]
 

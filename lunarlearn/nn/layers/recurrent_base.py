@@ -2,11 +2,7 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, ops
 
-xp = backend.xp
 
-DTYPE = backend.DTYPE
-C_DTYPE = backend.C_DTYPE
-MIXED_PRECISION = backend.MIXED_PRECISION
 
 class RecurrentBase(BaseLayer):
     """
@@ -61,8 +57,9 @@ class RecurrentBase(BaseLayer):
 
     def reset_state(self, batch_size=None):
         """Reset internal state (used between epochs or sequences)."""
+        xp = backend.xp
         self.h_state = None if batch_size is None else Tensor(
-            xp.zeros((batch_size, self.hidden_size), dtype=DTYPE), requires_grad=True
+            xp.zeros((batch_size, self.hidden_size), dtype=backend.DTYPE), requires_grad=True
         )
 
     def initialize(self, input_shape):
@@ -85,6 +82,7 @@ class RecurrentBase(BaseLayer):
         Returns:
             Tensor: Output (batch, hidden_size) or (batch, timesteps, hidden_size)
         """
+        xp = backend.xp
         from lunarlearn.core.tensor import RecurrentDropout
 
         batch_size, timesteps, features = inputs.shape
@@ -93,7 +91,7 @@ class RecurrentBase(BaseLayer):
         h = (
             self.h_state
             if self.stateful and self.h_state is not None
-            else Tensor(xp.zeros((batch_size, self.hidden_size), dtype=DTYPE), requires_grad=True)
+            else Tensor(xp.zeros((batch_size, self.hidden_size), dtype=backend.DTYPE), requires_grad=True)
         )
 
         hs = []
@@ -111,7 +109,7 @@ class RecurrentBase(BaseLayer):
             # Forward step
             h = self.cell.forward(x_t, h)
 
-            h_cache_entry = h.astype(DTYPE, copy=False)
+            h_cache_entry = h.astype(backend.DTYPE, copy=False)
             self.h_cache.append(h_cache_entry)
             if self.return_sequences:
                 hs.append(h_cache_entry)

@@ -1,13 +1,12 @@
 import lunarlearn.core.backend.backend as backend
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 def calculate_fan_in_and_fan_out(shape):
     """
     Compute fan_in and fan_out from a given weight shape.
     Works for Dense and Conv layers (1D, 2D, 3D).
     """
+    xp = backend.xp
     if len(shape) == 2:  # Dense: (fan_in, fan_out)
         fan_in, fan_out = shape[0], shape[1]
     elif len(shape) >= 3:  
@@ -21,28 +20,31 @@ def calculate_fan_in_and_fan_out(shape):
     return fan_in, fan_out
 
 def He(shape, uniform=False):
+    xp = backend.xp
     fan_in, _ = calculate_fan_in_and_fan_out(shape)
     if uniform:
-        limit = xp.sqrt(6.0 / fan_in, dtype=DTYPE)
-        return xp.random.uniform(-limit, limit, shape).astype(DTYPE)
+        limit = xp.sqrt(6.0 / fan_in, dtype=backend.DTYPE)
+        return xp.random.uniform(-limit, limit, shape).astype(backend.DTYPE)
     else:
-        return xp.random.randn(*shape).astype(DTYPE) * xp.sqrt(2.0 / fan_in, dtype=DTYPE)
+        return xp.random.randn(*shape).astype(backend.DTYPE) * xp.sqrt(2.0 / fan_in, dtype=backend.DTYPE)
 
 def Xavier(shape, uniform=True):
+    xp = backend.xp
     fan_in, fan_out = calculate_fan_in_and_fan_out(shape)
     if uniform:
-        limit = xp.sqrt(6.0 / (fan_in + fan_out), dtype=DTYPE)
-        return xp.random.uniform(-limit, limit, shape).astype(DTYPE)
+        limit = xp.sqrt(6.0 / (fan_in + fan_out), dtype=backend.DTYPE)
+        return xp.random.uniform(-limit, limit, shape).astype(backend.DTYPE)
     else:
-        return xp.random.randn(*shape).astype(DTYPE) * xp.sqrt(2.0 / (fan_in + fan_out), dtype=DTYPE)
+        return xp.random.randn(*shape).astype(backend.DTYPE) * xp.sqrt(2.0 / (fan_in + fan_out), dtype=backend.DTYPE)
 
 def LeCun(shape, uniform=False):
+    xp = backend.xp
     fan_in, _ = calculate_fan_in_and_fan_out(shape)
     if uniform:
-        limit = xp.sqrt(3.0 / fan_in, dtype=DTYPE)
-        return xp.random.uniform(-limit, limit, shape).astype(DTYPE)
+        limit = xp.sqrt(3.0 / fan_in, dtype=backend.DTYPE)
+        return xp.random.uniform(-limit, limit, shape).astype(backend.DTYPE)
     else:
-        return xp.random.randn(*shape).astype(DTYPE) * xp.sqrt(1.0 / fan_in, dtype=DTYPE)
+        return xp.random.randn(*shape).astype(backend.DTYPE) * xp.sqrt(1.0 / fan_in, dtype=backend.DTYPE)
 
 def Orthogonal(shape, gain=1.0):
     """
@@ -50,16 +52,17 @@ def Orthogonal(shape, gain=1.0):
     - gain=1.0 for tanh
     - gain=sqrt(2) for ReLU
     """
+    xp = backend.xp
     if len(shape) < 2:
         raise ValueError("Orthogonal initializer requires at least 2D shape")
 
     flat_shape = (shape[0], int(xp.prod(shape[1:])))
-    a = xp.random.randn(*flat_shape).astype(DTYPE)
+    a = xp.random.randn(*flat_shape).astype(backend.DTYPE)
 
     # QR decomposition
     q, r = xp.linalg.qr(a)
-    q = q.astype(DTYPE)
-    r = r.astype(DTYPE)
+    q = q.astype(backend.DTYPE)
+    r = r.astype(backend.DTYPE)
 
     # Make Q uniform (fix sign)
     q *= xp.sign(xp.diag(r))
@@ -154,6 +157,7 @@ def initialize_weights(w_shape, b_shape, w_init, activation, uniform=False, gain
         W (ndarray): Initialized weights.
         b (ndarray): Initialized biases.
     """
+    xp = backend.xp
     # Get initializer function
     init_fn = get_initialization(w_init)
 
@@ -162,14 +166,14 @@ def initialize_weights(w_shape, b_shape, w_init, activation, uniform=False, gain
 
     if bias:
         if bias_value is not None:
-            b = xp.full(b_shape, bias_value, dtype=DTYPE)
+            b = xp.full(b_shape, bias_value, dtype=backend.DTYPE)
         # Initialize biases depending on activation
         elif not zero_bias and activation in {"relu", "leaky_relu", "elu"}:
             # Small positive bias helps ReLU family avoid dead neurons
-            b = xp.full(b_shape, 0.01, dtype=DTYPE)
+            b = xp.full(b_shape, 0.01, dtype=backend.DTYPE)
         else:
             # Safe default: zeros
-            b = xp.zeros(b_shape, dtype=DTYPE)
+            b = xp.zeros(b_shape, dtype=backend.DTYPE)
     else:
         b = None
 

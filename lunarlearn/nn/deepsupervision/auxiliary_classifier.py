@@ -1,17 +1,16 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.container import Sequential
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class AuxiliaryClassifier:
     def __init__(self, level, head, loss_fn, weight=1.0, scheduler=None):
+        xp = backend.xp
         self.level = level
         if isinstance(head, list):
             head = Sequential(*head)
         self.head = head
         self.loss_fn = loss_fn
-        self.weight = xp.array(weight, dtype=DTYPE)
+        self.weight = xp.array(weight, dtype=backend.DTYPE)
         self.scheduler = scheduler
     
     def forward(self, activations, y):

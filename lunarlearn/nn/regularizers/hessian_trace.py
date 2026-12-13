@@ -2,8 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer
 from lunarlearn.core import Tensor, ops
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class HessianTrace(BaseRegularizer):
     """
@@ -28,6 +26,7 @@ class HessianTrace(BaseRegularizer):
 
     def _sample_probe_like_params(self, params):
         """Create a list of Rademacher/Gaussian probes with same shapes as params."""
+        xp = backend.xp
         vs = []
         for p in params:
             # p can be a Tensor or a {'param': Tensor, 'layer': ...}

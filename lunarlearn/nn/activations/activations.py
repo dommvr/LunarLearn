@@ -1,10 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor, ops
 
-xp = backend.xp
-DTYPE = backend.DTYPE
-C_DTYPE = backend.C_DTYPE
-MIXED_PRECISION = backend.MIXED_PRECISION
 
 # -----------------------------
 # Basic activations
@@ -87,6 +83,7 @@ def leaky_relu(x: Tensor, alpha=0.01, **kwargs) -> Tensor:
         - Fully compatible with autograd.
         - Sets `Tensor.grad_fn = 'leaky_relu'`.
     """
+    xp = backend.xp
     alpha = xp.array(alpha, dtype=x.dtype)
     out = ops.where(x > 0, x, x * alpha)
     out.grad_fn = "leaky_relu"
@@ -224,6 +221,7 @@ def gelu(x: Tensor, approximate: bool = True, **kwargs) -> Tensor:
         - Fully compatible with autograd.
         - Sets `Tensor.grad_fn = 'gelu'`.
     """
+    xp = backend.xp
     if approximate:
         coeff = (2 / xp.pi) ** 0.5
         out = 0.5 * x * (1 + ops.tanh(coeff * (x + 0.044715 * (x ** 3))))

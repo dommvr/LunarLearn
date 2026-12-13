@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 
-xp = backend.xp
 
 class Embedding(BaseLayer):
     def __init__(self, vocab_size, emb_dim, padding_idx, keep_prob=1.0):
@@ -13,6 +12,7 @@ class Embedding(BaseLayer):
         self.keep_prob = keep_prob
 
     def initialize(self, input_shape):
+        xp = backend.xp
         scale = 1 / xp.sqrt(self.emb_dim)
         W = xp.random.randn(self.vocab_size, self.emb_dim) * scale
         if self.padding_idx is not None:

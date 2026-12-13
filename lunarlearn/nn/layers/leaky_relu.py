@@ -1,12 +1,7 @@
-import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor
 from lunarlearn.nn.activations import leaky_relu
 
-xp = backend.xp
-DTYPE = backend.DTYPE
-C_DTYPE = backend.C_DTYPE
-MIXED_PRECISION = backend.MIXED_PRECISION
 
 class LeakyReLU(BaseLayer):
     def __init__(self, alpha=0.01):

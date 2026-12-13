@@ -3,7 +3,6 @@ from lunarlearn.nn.layers import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 from lunarlearn.nn.transformer.utils.positional_encoding import get_alibi_bias
 
-xp = backend.xp
 
 class LocalAttention(BaseLayer):
     def __init__(self, window_size=64, keep_prob=1.0):
@@ -13,9 +12,11 @@ class LocalAttention(BaseLayer):
         self.rel_bias = None
 
     def initialize(self, n_heads, max_len):
+        xp = backend.xp
         self.rel_bias = Parameter(xp.zeros((n_heads, max_len, max_len)), requires_grad=True)
 
     def forward(self, Q: Tensor, K: Tensor, V: Tensor, mask=None, pos_mode=None) -> Tensor:
+        xp = backend.xp
         B, H, L, D = Q.shape
 
         # Lazy init for relative bias

@@ -2,10 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Parameter, ops
 
-xp = backend.xp
-DTYPE = backend.DTYPE
-C_DTYPE = backend.C_DTYPE
-MIXED_PRECISION = backend.MIXED_PRECISION
 
 
 class GRUCell(BaseLayer):
@@ -98,6 +94,7 @@ class GRUCell(BaseLayer):
         self.output_shape = (hs,)
 
     def forward(self, x_t, h_prev):
+        xp = backend.xp
         Wz, Wr, Wh = self.Wz.to_compute(), self.Wr.to_compute(), self.Wh.to_compute()
         Uz, Ur, Uh = self.Uz.to_compute(), self.Ur.to_compute(), self.Uh.to_compute()
 
@@ -106,7 +103,7 @@ class GRUCell(BaseLayer):
             bz_hh, br_hh, bh_hh = self.bz_hh.to_compute(), self.br_hh.to_compute(), self.bh_hh.to_compute()
         else:
             # safer than raw Python 0 if your backend gets picky about dtype/device
-            z0 = xp.array(0, dtype=DTYPE)
+            z0 = xp.array(0, dtype=backend.DTYPE)
             bz_ih = br_ih = bh_ih = z0
             bz_hh = br_hh = bh_hh = z0
 

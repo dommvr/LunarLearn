@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import ops
 from lunarlearn.amp import amp
 
-DTYPE = backend.DTYPE
 
 def vanilla(d_real, d_fake):
     real_loss = ops.binary_cross_entropy_with_logits(d_real, ops.ones_like(d_real)) if d_real is not None else 0

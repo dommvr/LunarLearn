@@ -2,10 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 
-xp = backend.xp
-DTYPE = backend.DTYPE
-C_DTYPE = backend.C_DTYPE
-MIXED_PRECISION = backend.MIXED_PRECISION
 
 class RNNCell(BaseLayer):
     """
@@ -73,6 +69,7 @@ class RNNCell(BaseLayer):
         self.output_shape = (self.hidden_size,)
 
     def forward(self, x_t: Tensor, h_prev: Tensor) -> Tensor:
+        xp = backend.xp
         from lunarlearn.nn.activations import get_activation
 
         Wxh = self.Wxh.to_compute()
@@ -81,7 +78,7 @@ class RNNCell(BaseLayer):
             bxh = self.bxh.to_compute()
             bhh = self.bhh.to_compute()
         else:
-            z0 = xp.array(0, dtype=DTYPE)
+            z0 = xp.array(0, dtype=backend.DTYPE)
             bxh = bhh = z0
 
         z = ops.matmul(x_t, Wxh) + ops.matmul(h_prev, Whh) + bxh + bhh

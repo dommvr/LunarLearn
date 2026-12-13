@@ -2,24 +2,24 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 class GroupNorm(BaseLayer):
     def __init__(self, num_groups, epsilon=1e-5):
+        xp = backend.xp
         super().__init__(trainable=True)
         self.num_groups = num_groups
-        self.epsilon = xp.array(epsilon, dtype=DTYPE)
+        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
 
     def initialize(self, input_shape):
+        xp = backend.xp
         n_C = input_shape[1]
         if n_C % self.num_groups != 0:
             raise ValueError("num_channels must be divisible by num_groups")
         
         shape = (1, n_C, *([1] * (len(input_shape) - 1)))
         
-        W = xp.ones(shape, dtype=DTYPE)
-        b = xp.zeros(shape, dtype=DTYPE)
+        W = xp.ones(shape, dtype=backend.DTYPE)
+        b = xp.zeros(shape, dtype=backend.DTYPE)
 
         self.W = Parameter(W, requires_grad=True)
         self.b = Parameter(b, requires_grad=True)
