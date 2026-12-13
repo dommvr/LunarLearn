@@ -1,15 +1,23 @@
-"""
-Backend runtime selector for LunarLearn.
+"""Select NumPy or CuPy and configure precision at runtime.
 
-- Single import point for array backend (`xp`) and core runtime flags.
-- Seamlessly toggle CPU (NumPy) / GPU (CuPy).
-- Centralized dtype, mixed precision, safety/memory helpers.
-- Minimal API surface with global-access pattern:
+Import the backend module once. Read its settings inside each factory so
+later calls to use_cpu(), use_gpu() or set_dtype() affect new arrays.
+
     >>> import lunarlearn.core.backend.backend as backend
-    >>> xp = backend.xp
-    >>> DTYPE = backend.DTYPE
+    >>> from lunarlearn.core import precision_scope
+    >>> def zeros(shape, dtype=None):
+    ...     xp = backend.xp
+    ...     dtype = backend.DTYPE if dtype is None else dtype
+    ...     return xp.zeros(shape, dtype=dtype)
+    >>> with precision_scope("float32"):
+    ...     values = zeros((2, 3))
+    >>> with precision_scope("float64"):
+    ...     print(values.dtype, zeros((2, 3)).dtype)
+    float32 float64
 
-This module is intentionally stateful to be easy to use in userland code.
+For existing arrays, use backend.get_array_module(*arrays) to compute on
+their device even after a switch. Read flags such as backend.MIXED_PRECISION
+at the point of use.
 """
 
 from __future__ import annotations
