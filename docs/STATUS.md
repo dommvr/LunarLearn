@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — testy F2.2a gotowe. Następne zadanie to F2.2aN.
+Ostatnia aktualizacja: 2026-12-13 — F2.2aN zakończone. Następne zadanie to F2.3.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-13 — testy F2.2a gotowe. Następne zadanie to F
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.2aN — naprawa K-314–K-316 (PLAN.md §6, „Faza F2”), potem F2.3. Marker K-095 zostaje do F2.5N. |
-| Testy | F2.2a. Pełny `pytest` — 4144 passed, 21 xfailed (K-095, K-314, K-315), 0 failed, 0 skipped. Pełny `pytest -m gpu` — 3848 passed, 2 xfailed (K-316), 0 failed, 0 skipped. |
+| Następne zadanie | F2.3 — testy warstw podstawowych (PLAN.md §6, „Faza F2”). Marker K-095 zostaje do F2.5N. |
+| Testy | F2.2aN. Pełny `pytest` — 4164 passed, 1 xfailed (K-095), 0 failed, 0 skipped. Pełny `pytest -m gpu` — 3850 passed, 0 xfailed, 0 failed, 0 skipped. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -259,6 +259,21 @@ spowodowało porażkę wskazanego testu uruchomionego z `--runxfail`.
 | `Orthogonal` pomija korektę znaków kolumn QR | `test_orthogonal_entries_have_zero_mean` (36,59 i 36,56 błędu standardowego) |
 | Domyślny bias 0,01 tylko dla `relu` | `test_initialize_weights_repeats_seed_and_uses_backend_dtype` (`leaky_relu` i `elu` w obu typach) |
 
+### Weryfikacja F2.2aN
+
+- Naprawy w `72a0347`. Aktywacje złożone wywołują hook wejścia raz, po zbudowaniu grafu i ustawieniu
+  `grad_fn` wyniku. Osobna próba ReLU6 potwierdziła nazwę `relu6` w hooku oraz wartości i gradient po
+  przemnożeniu wyniku przez 0,5.
+- Skalowanie wag przez `gain=np.sqrt(2)` zachowuje float32. Tensor wejściowy `leaky_relu` na CPU
+  przy aktywnym GPU zachowuje urządzenie wyniku i gradientu. Wszystkie 348 przypadków aktywacji i inicjalizacji
+  przeszło w przebiegu CPU i GPU z `--runxfail`. Zdjęto markery z 22 przypadków K-314–K-316.
+- Osobno przeszło 71 przypadków `tests/amp` oraz 30 przypadków wybranych przez `-k checkpoint` z włączonymi
+  testami CPU i GPU. Dodatkowa próba z PyTorchem potwierdziła wartości i gradienty ośmiu wariantów naprawianych
+  aktywacji na obu urządzeniach. Hook działał raz w forwardzie `checkpoint` i raz przy rekalkulacji.
+- Pełny `pytest` trwał 82 s, a `pytest -m gpu` 236 s. Ruff zaliczył wszystkie zmienione pliki Python.
+  `ruff check lunarlearn tests` nadal zgłasza 76 problemów. Ostrzeżenie w gradiencie przybliżonego GELU
+  przypisano wcześniej do K-313 (F3 gr. 0).
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -297,7 +312,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. Grupa C obejmuje ścieżki awaryjnego przetwarzania kolumn z F1.7c, a grupa A granice `clip` z F1.7e. Grupa B przechodzi przypadki brzegowe `logsumexp`, powtórzonych zapisów `scatter` i gradientów `concatenate(axis=None)`. Testy A–D działają po przełączeniu w jednym procesie. 469 przypadków float32 sprawdza urządzenie wyników i gradientów przy przeciwnym ustawieniu backendu. K-109 pozostaje poza tym pokryciem. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L4 | D-058 wdrożona. Redukcje i straty zachowują typ mastera. Potwierdzono gradienty na CPU i GPU, na CPU również wspólną skalę dwóch modeli względem `torch.amp.GradScaler`. F1.10b pokrywa akumulację, przerwanie iteracji, zwalnianie modeli oraz stan skalera. Integracja z `Trainer` czeka na K-245 i K-252 (F2.7). |
 | Module, kontenery, Stateful | `nn/*.py`, `nn/layers/base_layer.py`, `core/stateful.py` | Rdzeń | L4 | L2 | Zgodność forwardu i gradientów `Sequential` z PyTorchem. F2.1N potwierdziło przejście po drzewie, unikatowe parametry, inspekcję, niezależne kopie stanu i wczytanie leniwych wag przed pierwszym forwardem. Sprawdzono wczytanie stanu CPU ↔ GPU i zachowanie cykli oraz współdzielenia przez `Stateful.to`. F2.1a pokrywa kopie zwykłych tablic, ponowny zapis stanu odłożonego, tryby po `summary`, liczniki i krotki. F2.1aN potwierdza gradienty po `summary`, inspekcję dzieci warstw, `SharedBlock` dla zwykłego `Module`, przejście po zagnieżdżonych sekwencjach i walidację ich długości przy wczytywaniu stanu. `zero_grad` czeka na K-095. Otwarte też K-304 (F3, F7), K-302 i K-305 (F4). |
-| Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L4 | F2.2N potwierdziło wartości i gradienty aktywacji oraz rozkłady i ortogonalność wag na CPU i w przypadkach GPU z F2.2. F2.2a sprawdza flagę `uniform`, losowość `Orthogonal` i domyślny bias. Otwarte K-314–K-316 mają ścisłe markery `xfail`. Integracja z warstwami zostaje w K-060, K-113 i K-265. K-313 dotyczy gradientu `power` w rdzeniu. |
+| Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L4 | F2.2N potwierdziło wartości i gradienty aktywacji oraz rozkłady i ortogonalność wag na CPU i w przypadkach GPU z F2.2. F2.2a sprawdza flagę `uniform`, losowość `Orthogonal` i domyślny bias. F2.2aN potwierdziło pojedyncze wywołanie hooków na wyniku końcowym, zachowanie float32 przy skalowaniu wag i działanie `leaky_relu` na CPU przy aktywnym GPU. Integracja z warstwami zostaje w K-060, K-113 i K-265. K-313 dotyczy gradientu `power` w rdzeniu. |
 | Warstwy | `nn/layers/` | Rdzeń | L4 | L0 | `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Predykcja i gradient w tym wariancie zgodne z PyTorchem i między CPU a GPU (L4 dla tego wariantu). K-013, K-060, K-061, K-098, K-161, K-162, K-169, K-199, K-268, K-269, K-291–K-296, K-299. `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L0 | YOLOLoss zależy od `train/models/detection/utils.py`. Wartości i gradienty CrossEntropy, MSE i strat binarnych zgodne z PyTorchem w sondzie F1.11. K-230, K-231, K-287. |
 | Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L0 | `Adam` ma test przeniesienia stanu po pierwszym kroku i zgodności drugiego kroku z CPU (L1 dla tego wariantu). Dla `SGD` sprawdzono jeden krok bez biasu na CPU i GPU względem wzoru `W − lr · grad` z gradientem PyTorcha. K-095, K-204, K-222, K-270–K-273, K-288, K-297 |
@@ -644,10 +659,10 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-310 | naprawione (`07f318c`) | `nn/activations/__init__.py:8,26` | Dodano import i wpis w `__all__`, więc `relu6` jest dostępne bezpośrednio z pakietu. |
 | K-311 | naprawione (`07f318c`) | `nn/initializations/initializations.py:194` | Własny inicjalizator `init(shape)` dostawał nieobsługiwane `uniform=`. Wywołanie przekazuje kształt, a `initialize_weights` stosuje `gain` do wyniku. |
 | K-312 | naprawione (`07f318c`) | `nn/initializations/initializations.py:152,194` | `'ORTHOGONAL'` rozpoznawało funkcję, ale wybór argumentów zależał od pisowni i przekazywał nieobsługiwane `uniform=`. Dyspozycja używa zwróconej funkcji po rozpoznaniu nazwy. |
-| K-313 | otwarte | `core/tensor/ops.py:886–894`, `nn/activations/activations.py:217` | Dla ujemnego wejścia `x ** 3` wylicza pochodną po stałym wykładniku przez `log(x)`. Przy domyślnym NumPy daje ostrzeżenie znane z K-111, a w `np.errstate(invalid="raise")` przerywa backward, np. `gelu(Tensor([-3.0, 0.4], requires_grad=True)).sum().backward()` na CPU. Potwierdzone w F2.2N. Zadanie: F3 gr. 0. |
-| K-314 | otwarte | `nn/activations/activations.py:77,173,193,217,219,239,280` | `leaky_relu`, `swish`, `mish`, `gelu`, `softplus` i `selu` wywołują hooki aktywacji wejścia na krokach pośrednich, wbrew D-045 (raz, na wyniku końcowym). Hook zwracający `out * 0.5` daje dla `swish` mnożnik 0,25 zamiast 0,5, a dla `gelu` od 0,42 do 1,18, bez błędu. `softplus` podaje hookowi `-x`, a `selu` wynik przed skalą. Błąd starszy niż F2.2N, które usunęło go w `sigmoid`, `softmax`, `log_softmax` i `elu`. Sprawdzona próba: kroki w `_suppress_activation_hooks()`, potem `_apply_activation_hooks(out, x)`. Zadanie: F2.2aN. |
-| K-315 | otwarte | `nn/initializations/initializations.py:114,228` | `gain` typu `np.float64`, np. `np.sqrt(2)`, przy `DTYPE=float32` daje wagi float64, wbrew docstringowi `Orthogonal`. Według reguł promocji NumPy 2 skalar `np.float64` podnosi typ tablicy, a `float` Pythona nie. Do `07f318c` dotyczyło to tylko `orthogonal`. `Parameter` rzutuje z powrotem, więc `Dense` działa poprawnie. Sprawdzona próba: `float(gain)`. Zadanie: F2.2aN. |
-| K-316 | otwarte | `nn/activations/activations.py:75–77` | `leaky_relu` tworzy `alpha` przez `backend.xp`, więc dla tensora na CPU przy włączonym GPU zgłasza `RuntimeError` o różnych urządzeniach. Pozostałe aktywacje działają. Błąd starszy niż F2.2N. Sprawdzona próba: `x * alpha` ze skalarem Pythona, typ float32 zostaje. Zadanie: F2.2aN. |
+| K-313 | otwarte | `core/tensor/ops.py:886–894`, `nn/activations/activations.py:231` | Dla ujemnego wejścia `x ** 3` wylicza pochodną po stałym wykładniku przez `log(x)`. Przy domyślnym NumPy daje ostrzeżenie znane z K-111, a w `np.errstate(invalid="raise")` przerywa backward, np. `gelu(Tensor([-3.0, 0.4], requires_grad=True)).sum().backward()` na CPU. Potwierdzone w F2.2N. Zadanie: F3 gr. 0. |
+| K-314 | naprawione (`72a0347`) | `nn/activations/activations.py:59,84,164,186,208,237,278` | Wywołania hooków na krokach pośrednich naruszały D-045, np. hook `out * 0.5` dawał w `swish` łączne skalowanie przez 0,25. Kroki pośrednie działają w `_suppress_activation_hooks()`, a `_apply_activation_hooks(out, x)` wywołuje hooki po przypisaniu docelowego `grad_fn`, również w `relu6`. |
+| K-315 | naprawione (`72a0347`) | `nn/initializations/initializations.py:114,229` | Skalar `np.float64` w `gain` promował wagi float32 do float64. `Orthogonal` i `initialize_weights` skalują wagi przez `float(gain)`, co zachowuje ich typ zmiennoprzecinkowy. |
+| K-316 | naprawione (`72a0347`) | `nn/activations/activations.py:77–80` | `backend.xp` tworzył `alpha` na GPU także dla wejścia CPU. `leaky_relu` mnoży przez skalar Pythona, a operacja tensorowa dobiera urządzenie do wejścia. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
