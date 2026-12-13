@@ -28,6 +28,8 @@ class _BackendScope:
             backend.xp, backend.USING, backend.DTYPE, backend.C_DTYPE,
             backend.GLOBAL_DTYPE, backend.MIXED_PRECISION,
         ) = self._stack.pop()
+        if backend.is_gpu():
+            backend._apply_pending_seed()
 
     def __exit__(self, exc_type, exc_value, tb):
         self._restore()

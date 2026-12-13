@@ -119,6 +119,9 @@ def load_config() -> dict:
     Importing LunarLearn reads YAML only. To apply command-line settings
     to the running backend, call `apply_config(load_config())` with
     `apply_config` from `lunarlearn.core`. Loading alone changes no state.
+    The result includes YAML settings even for options omitted on the
+    command line. If YAML requests a GPU and none is available, applying
+    the result raises an exception. Pass `--device cpu` to override it.
 
     Returns:
         dict: YAML settings updated with the command-line options.

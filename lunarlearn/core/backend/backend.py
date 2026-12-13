@@ -274,11 +274,18 @@ def use_gpu(warmup: bool = True):
         ImportError: If CuPy is not installed.
         RuntimeError: If CUDA cannot access a GPU.
     """
+    global xp, USING
     _require_gpu()
     _apply_pending_seed()
+    previous = xp, USING
     _set_globals_for_cupy()
     if warmup:
-        warmup_cupy()
+        try:
+            warmup_cupy()
+        except BaseException:
+            # CuPy has already consumed the pending seed. Only undo the switch.
+            xp, USING = previous
+            raise
 
 
 def use_cpu():
@@ -410,7 +417,7 @@ def apply_config(config: dict) -> None:
         # Reseeding discards the old sequence, so do it only after all other settings succeed.
         if "seed" in config:
             set_seed(config["seed"])
-    except Exception:
+    except BaseException:
         (
             xp, USING, DTYPE, C_DTYPE, GLOBAL_DTYPE, MIXED_PRECISION,
             AUTOGRAD_ENABLED, SAFE_FACTOR, SCALING_FACTOR, SEED, _CUPY_SEED_PENDING,

@@ -186,6 +186,28 @@ def test_array_devices_are_independent_of_backend(lunar, gpu):
 
 
 @pytest.mark.gpu
+@pytest.mark.parametrize("start", ["cpu", "gpu"])
+def test_failed_warmup_restores_device_without_reseeding(lunar, gpu, monkeypatch, start):
+    from lunarlearn.core.backend import backend
+
+    def fail_warmup():
+        assert backend.xp is gpu and lunar.get_device() == "gpu"
+        raise MemoryError("warmup")
+
+    lunar.set_seed(42)
+    if start == "gpu":
+        lunar.use_gpu(warmup=False)
+    previous = backend.xp
+    monkeypatch.setattr(backend, "warmup_cupy", fail_warmup)
+    with pytest.raises(MemoryError, match="warmup"):
+        lunar.use_gpu()
+    assert backend.xp is previous and lunar.get_device() == start
+    assert not backend._CUPY_SEED_PENDING
+    expected = gpu.random.RandomState(42)
+    np.testing.assert_array_equal(gpu.random.random_sample(4).get(), expected.random_sample(4).get())
+
+
+@pytest.mark.gpu
 def test_use_gpu_preserves_numpy_and_cupy_rng(lunar, gpu, capsys):
     lunar.use_gpu(warmup=False)
     lunar.use_cpu()

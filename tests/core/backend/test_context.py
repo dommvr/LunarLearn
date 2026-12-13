@@ -111,6 +111,16 @@ def test_gpu_scope_requires_a_device(lunar, monkeypatch):
 
 
 @pytest.mark.gpu
+def test_return_to_gpu_applies_seed_set_in_cpu_scope(lunar, gpu):
+    lunar.use_gpu(warmup=False)
+    with lunar.precision_and_device("cpu"):
+        lunar.set_seed(42)
+    assert lunar.get_device() == "gpu"
+    expected = gpu.random.RandomState(42)
+    np.testing.assert_array_equal(gpu.random.random_sample(4).get(), expected.random_sample(4).get())
+
+
+@pytest.mark.gpu
 def test_combined_scope_resolves_defaults_at_entry_and_restores_gpu(lunar, gpu):
     from lunarlearn.core.backend import backend
 

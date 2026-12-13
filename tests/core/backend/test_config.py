@@ -202,6 +202,53 @@ def test_apply_config_rejects_invalid_values_without_side_effects(lunar, invalid
     np.testing.assert_equal(np.random.get_state(), state)
 
 
+@pytest.mark.gpu
+@pytest.mark.parametrize("failure", ["scaling_factor", "cupy_seed"])
+def test_failed_config_preserves_both_rng_sequences(lunar, gpu, monkeypatch, failure):
+    from lunarlearn.core.backend import backend
+
+    def fail_seed(seed):
+        raise MemoryError("CuPy seed")
+
+    lunar.use_gpu(warmup=False)
+    lunar.set_seed(73)
+    cpu_rng = np.random.RandomState(73)
+    gpu_rng = gpu.random.RandomState(73)
+    np.random.random(3)
+    cpu_rng.random_sample(3)
+    gpu.random.random_sample(3)
+    gpu_rng.random_sample(3)
+    before = {name: getattr(backend, name) for name in _BACKEND_STATE}
+    if failure == "scaling_factor":
+        with pytest.raises(ValueError):
+            lunar.apply_config({"seed": 17, "scaling_factor": "invalid"})
+    else:
+        monkeypatch.setattr(gpu.random, "seed", fail_seed)
+        with pytest.raises(MemoryError, match="CuPy seed"):
+            lunar.apply_config({"seed": 17})
+    assert {name: getattr(backend, name) for name in _BACKEND_STATE} == before
+    np.testing.assert_array_equal(np.random.random(4), cpu_rng.random_sample(4))
+    np.testing.assert_array_equal(gpu.random.random_sample(4).get(), gpu_rng.random_sample(4).get())
+
+
+def test_interrupted_config_restores_state(lunar, monkeypatch):
+    from lunarlearn.core.backend import backend
+
+    set_seed = backend.set_seed
+
+    def interrupt(seed):
+        set_seed(seed)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(backend, "set_seed", interrupt)
+    before = {name: getattr(backend, name) for name in _BACKEND_STATE}
+    state = np.random.get_state()
+    with pytest.raises(KeyboardInterrupt):
+        lunar.apply_config({"dtype": "float32", "seed": 17})
+    assert {name: getattr(backend, name) for name in _BACKEND_STATE} == before
+    np.testing.assert_equal(np.random.get_state(), state)
+
+
 def test_apply_config_rolls_back_if_gpu_is_unavailable(lunar, monkeypatch):
     from lunarlearn.core.backend import backend
 
