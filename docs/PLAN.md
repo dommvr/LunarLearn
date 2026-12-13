@@ -267,6 +267,8 @@ w tabeli są potwierdzone, a kolejność wynika z tego, co blokuje kolejne zadan
 | F2.2aN | N | Naprawa K-314–K-316 | jw. | zielone na CPU i GPU | Codex · medium |
 | F2.3 | T | `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU`, `Identity` | `torch.nn.Linear` z przekopiowanymi wagami, fwd+bwd | testy + xfail K-060, K-113, K-199, K-268, K-269 | Codex · high |
 | F2.3N | N | Naprawa K-033 (docstring), K-060 (`Dense`), K-113 (`ReLU`), K-199, K-268, K-269 | jw. | zielone na CPU i GPU; L4 | Codex · high |
+| F2.3a | T | Luki z przeglądu F2.3N-C (Z-057): fan_in i `weight_norm` przy `transpose_weight`, `auto`, kształty, domyślna `Dense` i `Dropout` w `autocast`; nowe K | torch, wzory i kontrakt D-061 | testy + xfail K-325–K-327; pięć uszkodzeń z przeglądu daje porażkę | Codex · medium |
+| F2.3aN | N | Naprawa K-325–K-327 | jw. | zielone na CPU i GPU | Codex · medium |
 | F2.4 | T | Klasy strat: CrossEntropy (D-044), MSE, BCE, BCE z logitów | `torch.nn.functional` | testy + xfail K-287 | Codex · medium |
 | F2.4N | N | Naprawa K-230 (docstring), K-287 | jw. | zielone; L2 | Codex · medium |
 | F2.5 | T | `BaseOptimizer`, `SGD`, `SGDMomentum`, `Adam`, `AdamW`: kroki, zanik wag (D-063), `lr_scale`, `zero_grad` | `torch.optim`, 5 kroków; `SGDMomentum` — uwaga pod tabelą | testy + xfail K-095, K-204, K-270, K-271, K-273, K-288 | Codex · high |
@@ -343,6 +345,8 @@ backward) na CPU. Transformera (gr. 10) i GPU sonda nie objęła.
 10. **Transformer:** kernele attention vs `torch.nn.functional.scaled_dot_product_attention`, MHA vs `torch.nn.MultiheadAttention`, maski,
     rotary, bloki encoder/decoder, ViT, Swin (K-035). W N także K-205 (forward causal attention rzuca `TypeError`), K-232 (`Transformer`
     podaje `DecoderBlock` nieistniejący argument `cross_attn`, więc GPT-2 nie daje się utworzyć) i K-269 (wspólna waga z embeddingiem).
+    Test K-269 sprawdza też, że projekcja ze wspólną wagą ma bias `(1, vocab)` i dostaje on gradient. Dziś `Dense` z wagą wstawioną ręcznie
+    nie tworzy biasu, mimo `bias=True`.
     Do podziału: attention (xhigh), bloki i modele (high).
     Przed przykładem M3: tokenizer — T+N dla K-046 (Unigram `decode()` obcina białe znaki; cykl encode/decode).
 11. **Przykłady:** `examples/02_cnn_cifar10.py` (**M2**), `examples/03_char_gpt.py` (**M3**). Potem W3 (dane dla strony, niżej).
@@ -1030,6 +1034,62 @@ Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadn
 Jeśli nie ma uwag — napisz to wprost.
 ```
 
+#### F2.3a — luki w testach warstw podstawowych (T)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F2.3a (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F2” w §6.
+Zakres: tests/nn/layers/test_dense.py, tests/nn/layers/test_dropout.py.
+Przeczytaj w docs/STATUS.md „Przegląd F2.3N-C”, D-061, K-199 i K-325–K-327. Wykorzystaj istniejące pomocniki i fixture `ops_backend`.
+Wyrocznia: PyTorch, wzory i kontrakt D-061. Wszystkie przypadki z części A i B sprawdzono próbnie poza repo.
+
+Część A. Kod jest tu poprawny, więc testy mają przejść od razu, bez xfail. Jeśli któryś nie przechodzi, zapisz K i zgłoś.
+1. `transpose_weight=True` a skala wag: przy tym samym seedzie W jest transpozycją W z układu domyślnego. Metody `he`, `lecun`,
+   `xavier` i `auto`, n_in różne od `nodes`.
+2. `weight_norm=True` razem z `transpose_weight=True`: normalizowany jest wektor wag każdej jednostki, czyli kolumna W. Wynik
+   i gradienty względem wzoru w PyTorchu, jak w `test_dense_normalizes_each_output_weight_vector`. Wagom nadaj różne normy.
+3. `w_init="auto"`: `relu` → He i bias 0,01; `tanh`, `None` i własna funkcja → Xavier i bias 0. Przy tym samym seedzie W jest
+   równe W z jawnie podaną metodą.
+4. `input_shape` i `output_shape` po pierwszym forwardzie dla wejść 2D–4D.
+5. Marker `gpu`, float32 i `autocast`: domyślna `Dense(nodes, activation="relu")` z biasem, potem `Dropout(0.5)`. Wyniki obu są
+   float16 na GPU, zachowane elementy są pomnożone przez 2, a parametry i ich gradienty zostają w float32. Stan AMP izoluj tak,
+   jak fixture `amp` w tests/amp/test_amp.py. `autocast` działa dopiero po `set_mixed_precision(True)`, więc sprawdź typ wyniku.
+
+Część B. Potwierdzone błędy, xfail(strict=True) z numerem K. Przypadki, które dziś przechodzą, zostaw bez markera.
+6. K-325, warstwa `Dropout` w trybie uczenia:
+   a) tensor CPU przy aktywnym GPU (marker `gpu`): wynik i gradient na CPU, równe masce pomnożonej przez 1 / keep_prob;
+   b) poza `autocast` typ wyniku równy typowi wejścia: float16 przy `DTYPE=float32` i float32 przy `DTYPE=float64`;
+   c) wczytanie `Dropout(0.8).state_dict()` do `Dropout(0.5)` nie zmienia `keep_prob`. To samo dla starego stanu, zbudowanego
+      ręcznie z kluczem `keep_prob`.
+7. K-326: stan `Dense` z biasem `(nodes, 1)` daje `ValueError`, po `initialize()` przy wczytaniu, a w leniwej warstwie najpóźniej
+   przy pierwszym forwardzie. Użyj `nodes > 1`.
+8. K-327: `keep_prob` i `gain` typu `np.float16`, `np.float32` i `np.float64` są przyjmowane przez `Dense`, a `keep_prob` także przez
+   `Dropout`. `Dense` float32 w trybie uczenia zwraca wtedy float32.
+Popraw komentarz w `test_dense_activation_matches_torch`: K-199 jest naprawione, a jawny bias sprawdza gradient niezależnie od alokacji.
+
+Kontrola czułości: pięć uszkodzeń z tabeli w „Przeglądzie F2.3N-C”, przy własnej aktywacji osobno konstruktor i `initialize`.
+Każde musi dać porażkę.
+```
+
+#### F2.3aN — naprawa K-325–K-327
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F2.3aN (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
+Napraw: K-325, K-326, K-327 i wszystkie xfaile dodane w F2.3a. Marker K-095 zostaje dla F2.5N.
+Kontrakt: prompt F2.3a oraz D-061 w docs/STATUS.md.
+Zakres zmian: lunarlearn/nn/layers/dense.py, lunarlearn/nn/layers/dropout.py.
+Poniższe rozwiązania sprawdzono na kopii: testy próbne na CPU i GPU oraz cały szybki `pytest` przeszły.
+- K-325: `self.keep_prob = float(keep_prob)` zamiast tablicy w `backend.DTYPE`. `keep_prob` przestaje trafiać do `state_dict`, tak jak
+  w `Dense`. Klucz `keep_prob` ze starego stanu nie zmienia już warstwy, więc nie wymaga osobnej obsługi.
+- K-326: usuń `Dense.load_state_dict`. Metoda z klasy bazowej zgłosi błąd kształtu. To zadanie pozwala usunąć ten kod.
+- K-327: walidacja `keep_prob` i `gain` przez `numbers.Real`, zapis jako `float`.
+W docstringu `Dropout` usuń nieaktualne informacje, jeśli zostaną. Wpisz do STATUS.md, że stan `Dropout` nie zawiera już `keep_prob`.
+Uruchom `pytest` i `pytest -m gpu`.
+```
+
 #### F2.4 — straty podstawowe (T)
 
 **Agent · effort:** Codex · medium
@@ -1553,3 +1613,4 @@ Commit: "W{n}: ...".
 | 2026-12-13 | Zamknięta historia F0–F1 przeniesiona bez zmian do `docs/archive/F0-F1.md`: weryfikacje, naprawione K, rozpatrzone Z i prompty F0–F1. | Decyzja właściciela w F1.11. Agent czyta STATUS.md na starcie każdego zadania, a ok. 70% pliku dotyczyło spraw zamkniętych. |
 | 2026-12-13 | Nowe zadania F2.1a (T) i F2.1aN (N) przed F2.2: osiem luk w testach z przeglądu F2.1N-C oraz K-303 i K-306–K-309 (Z-053). K-304 do F3 gr. 3 i 9 oraz F7, K-305 do F4, kopiowanie gradientu w `WeightNorm` (K-097) do F3 gr. 8. K-302 w F4 z ustalonym zachowaniem (D-065, Z-052). | Polecenie właściciela po F2.1N-C. `summary()` na leniwym modelu wyłącza jego uczenie, a osiem zepsutych wersji kodu przechodziło wszystkie testy. |
 | 2026-12-13 | Nowe zadania F2.2a (T) i F2.2aN (N) przed F2.3: cztery luki w testach z przeglądu F2.2N-C oraz K-314–K-316 (Z-055). K-313 do F3 gr. 0 (Z-054). W F3 gr. 4 test skali wag RNN (K-265). Z promptu F2.3N usunięto przyczynę K-060 naprawioną w F2.2N. | Polecenie właściciela po F2.2N-C. Hooki aktywacji dają po cichu zły wynik dla `swish`, `mish` i `gelu`, a cztery zepsute wersje inicjalizacji przechodziły wszystkie testy. |
+| 2026-12-13 | Nowe zadania F2.3a (T) i F2.3aN (N) przed F2.4: pięć luk w testach z przeglądu F2.3N-C oraz K-325–K-327 (Z-056, Z-057). K-325 trafia do F2.3aN, a nie do F3 gr. 0, jak proponowało Z-056. W F3 gr. 10 test biasu przy wspólnej wadze (K-269). | Polecenie właściciela po F2.3N-C. Pięć zepsutych wersji `Dense` przechodziło wszystkie testy warstw. K-325–K-327 dotyczą tych samych dwóch plików, a `Dense` i `Dropout` są potrzebne do M1. |
