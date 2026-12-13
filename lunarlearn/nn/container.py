@@ -1,8 +1,12 @@
-from lunarlearn.nn.layers import BaseLayer
-from lunarlearn.core import Tensor
+from lunarlearn.nn.layers.base_layer import BaseLayer
+from lunarlearn.core.tensor.tensor import Tensor
 from lunarlearn.nn.module import Module
 
 class ModuleList(BaseLayer):
+    """Store an ordered collection of modules and apply them in sequence."""
+
+    _child_sequence_name = "_modules"
+
     def __init__(self, modules=None):
         super().__init__(trainable=True)
         # store list of submodules (EncoderBlock, DecoderBlock, etc.)
@@ -19,9 +23,6 @@ class ModuleList(BaseLayer):
             key = str(i)
             if key in state:
                 module.load_state_dict(state[key])
-
-    def modules(self):
-        return self._modules
 
     def append(self, module):
         """Add a new submodule to the list."""
@@ -50,21 +51,6 @@ class ModuleList(BaseLayer):
             x = m(x, *args, **kwargs)
         return x
 
-    def parameters(self, with_layer=False):
-        """Collect parameters recursively from all submodules."""
-        params = []
-        for m in self._modules:
-            params.extend(m.parameters(with_layer=with_layer))
-        return params
-
-    def named_parameters(self, prefix: str = "", with_layer: bool = False):
-        """Same as parameters(), but with names included."""
-        params = []
-        for i, m in enumerate(self._modules):
-            sub_prefix = f"{prefix}block{i}."
-            params.extend(m.named_parameters(prefix=sub_prefix, with_layer=with_layer))
-        return params
-    
 
 class SharedBlock(BaseLayer):
     def __init__(self, block):
@@ -91,6 +77,8 @@ class Sequential(Module):
             Dense(10, activation="softmax")
         )
     """
+    _child_sequence_name = "_layers"
+
     def __init__(self, *layers):
         super().__init__()
         self._layers = list(layers)
@@ -111,12 +99,12 @@ class Sequential(Module):
         """Append a new layer to the container."""
         self._layers.append(layer)
 
-    def parameters(self):
-        params = []
-        for layer in self._layers:
-            params.extend(layer.parameters())
-        return params
-    
+    def _summary_output_shapes(self, x):
+        output, activations = self(x, return_activations=True)
+        shapes = {"": tuple(output.shape)}
+        shapes.update((str(i), tuple(value.shape)) for i, value in enumerate(activations))
+        return shapes
+
     def forward(
         self,
         x: Tensor,

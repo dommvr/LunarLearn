@@ -62,7 +62,6 @@ def test_sequential_add_and_return_activations(lunar, mode):
         assert_close_torch(layer.W.grad, reference[i][0].weight.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-260")
 def test_sequential_eval_disables_dropout(lunar):
     model = Sequential(Dropout(keep_prob=0.5))
     reference = nn.Sequential(nn.Dropout(p=0.5))
@@ -74,7 +73,6 @@ def test_sequential_eval_disables_dropout(lunar):
     assert_close_torch(model(lunar.Tensor(batch)), reference(to_torch(batch)), rtol=0, atol=0)
 
 
-@pytest.mark.xfail(strict=True, reason="K-261")
 @pytest.mark.parametrize("container", [Sequential, ModuleList])
 def test_container_uses_numeric_parameter_names(lunar, container):
     layers = [BaseLayer(trainable=True), BaseLayer(trainable=True)]
@@ -92,7 +90,6 @@ def test_container_uses_numeric_parameter_names(lunar, container):
     assert list(model.named_parameters()) == list(zip(expected_names, [layer.W for layer in layers], strict=True))
 
 
-@pytest.mark.xfail(strict=True, reason="K-261", raises=TypeError)
 def test_sequential_parameter_metadata_returns_layers(lunar):
     layer = BaseLayer(trainable=True)
     layer.W = lunar.Parameter([1.0, -0.5])
@@ -105,7 +102,6 @@ def test_sequential_parameter_metadata_returns_layers(lunar):
     ]
 
 
-@pytest.mark.xfail(strict=True, reason="K-300")
 @pytest.mark.parametrize("container", [Sequential, ModuleList])
 def test_container_module_paths_use_indices_and_deduplicate(lunar, container):
     first, second = BaseLayer(), BaseLayer()
@@ -128,7 +124,6 @@ def test_container_module_paths_use_indices_and_deduplicate(lunar, container):
     assert model.get_submodule("2") is first
 
 
-@pytest.mark.xfail(strict=True, reason="K-261")
 @pytest.mark.parametrize("container", [Sequential, ModuleList])
 def test_containers_omit_nontrainable_layers(lunar, container):
     frozen, active = BaseLayer(trainable=False), BaseLayer(trainable=True)

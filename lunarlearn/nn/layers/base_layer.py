@@ -1,13 +1,47 @@
+from functools import wraps
+from reprlib import recursive_repr
+
+import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
-from lunarlearn.nn.module import Module
-from lunarlearn.core import Tensor, Parameter
+from lunarlearn.core.tensor.parameter import Parameter
+from lunarlearn.core.tensor.tensor import Tensor
+from lunarlearn.nn.module import Module, _restore, _snapshot
 
 
-class BaseLayer(Stateful):
+def _has_state(value):
+    if isinstance(value, (list, tuple)):
+        return any(_has_state(item) for item in value)
+    return isinstance(value, Stateful) or backend.is_array(value)
+
+
+class BaseLayer(Module):
+    """Base for layers with optional trainable parameters and lazy initialization."""
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        initialize = cls.__dict__.get("initialize")
+        if initialize is None:
+            return
+
+        @wraps(initialize)
+        def initialize_with_state(self, *args, **kwargs):
+            if not hasattr(self, "_pending_state") or getattr(self, "_applying_lazy_state", False):
+                return initialize(self, *args, **kwargs)
+
+            # Wait for the outermost initializer if a subclass calls super().initialize().
+            self._applying_lazy_state = True
+            try:
+                result = initialize(self, *args, **kwargs)
+                self.apply_pending_state_if_any()
+                return result
+            finally:
+                del self._applying_lazy_state
+
+        cls.initialize = initialize_with_state
 
     def __init__(self, trainable: bool = False):
+        super().__init__()
         self.trainable = trainable
-        self.training = True
         
         # Parameters
         self.W, self.b = None, None
@@ -56,49 +90,61 @@ class BaseLayer(Stateful):
         ]
 
     def is_initialized(self):
-        for k, v in self.__dict__.items():
-            if isinstance(v, Parameter):
-                return True
-        return False
+        """Return whether this layer has created parameters of its own."""
+        return any(isinstance(value, Parameter) for _, value in self._named_members())
+
+    def _parameter_layer(self):
+        return self
 
     def _named_state_items(self):
-        for name, v in self.__dict__.items():
-            if isinstance(v, Stateful):
-                yield name, v
+        for name, value in vars(self).items():
+            if _has_state(value):
+                yield name, value
 
     def state_dict(self):
+        """Return a snapshot of layer state, including any deferred weights."""
         out = {"_type": self.__class__.__name__}
+        out.update(_snapshot(getattr(self, "_pending_state", {})))
         for name, obj in self._named_state_items():
-            out[name] = obj.state_dict()
+            out[name] = _snapshot(obj)
         for name in self._state_fields:
-            val = getattr(self, name, None)
-            if val is not None:
-                out[name] = val
+            value = getattr(self, name, None)
+            if value is not None:
+                out[name] = _snapshot(value)
         return out
-    
-    def load_state_dict(self, state):
-        if not self.is_initialized():
-            self._pending_state = state
-            return
-        
-        for name, obj in self._named_state_items():
-            if name in state:
-                obj.load_state_dict(state[name])
 
-        for name in self._state_fields:
-            if name in state:
-                setattr(self, name, state[name])
+    def load_state_dict(self, state):
+        """Restore existing state and defer missing weights until initialization."""
+        existing = dict(self._named_state_items())
+        pending = {}
+        initialized = self.is_initialized()
+        for name, value in state.items():
+            if name in existing:
+                setattr(self, name, _restore(existing[name], value))
+            elif name in self._state_fields:
+                setattr(self, name, _snapshot(value))
+            elif name != "_type" and not initialized:
+                pending[name] = _snapshot(value)
+
+        if pending:
+            self._pending_state = pending
+        elif hasattr(self, "_pending_state"):
+            del self._pending_state
 
     def apply_pending_state_if_any(self):
-        ps = getattr(self, "_pending_state", None)
-        if ps is None:
+        """Restore deferred weights after this layer creates them."""
+        pending = getattr(self, "_pending_state", None)
+        if pending is None:
             return
+        for name, value in self._named_state_items():
+            if name in pending:
+                setattr(self, name, _restore(value, pending[name]))
         del self._pending_state
-        self.load_state_dict(ps)
 
     def __call__(self, x: Tensor, *args, **kwargs) -> Tensor:
         return self.forward(x, *args, **kwargs)
     
+    @recursive_repr()
     def __repr__(self):
         class_name = self.__class__.__name__
         
@@ -116,7 +162,7 @@ class BaseLayer(Stateful):
                 return f"{class_name}({extra})"
             else:
                 shape_str = f"in={self.input_shape}, out={self.output_shape}"
-                params = sum(p.data.size for p in self.parameters())
+                params = self.count_parameters()
                 return f"{class_name}({shape_str}, params={params})"
             
     def extra_repr(self) -> str:
@@ -128,15 +174,6 @@ class BaseLayer(Stateful):
             return f"in={self.input_shape}, out={self.output_shape}"
         return ""
     
-    def count_parameters(self) -> int:
-        """Return the total number of trainable parameters in this layer."""
-        total = 0
-        for name in ("W", "b"):
-            param = getattr(self, name, None)
-            if param is not None and hasattr(param, "data"):
-                total += param.data.size
-        return total
-
     def set_param(self, name, **kwargs):
         """Register settings for a parameter that might not exist yet."""
         self.param_settings.setdefault(name, {}).update(kwargs)
@@ -158,175 +195,6 @@ class BaseLayer(Stateful):
                 else:
                     setattr(param, k, v)
     
-    def train(self):
-        """
-        Set this layer to training mode.
-
-        Layers like Dropout or BatchNorm will use this flag to
-        change their forward-pass behavior. By default, just sets
-        the internal `training` flag to True.
-        """
-        self.training = True
-
-    def eval(self):
-        """
-        Set this layer to evaluation mode.
-
-        Layers like Dropout or BatchNorm will use this flag to
-        change their forward-pass behavior. By default, just sets
-        the internal `training` flag to False.
-        """
-        self.training = False
-
-    def freeze(self):
-        """Freeze all parameters in this layer."""
-        for p in self.parameters():
-            p.frozen = True
-
-    def unfreeze(self):
-        """Unfreeze all parameters in this layer."""
-        for p in self.parameters():
-            p.frozen = False
-
-    # -------------------------------
-    # Parameter collection
-    # -------------------------------
-    def parameters(self, with_layer: bool = False): #layer
-        return [p for _, p in self.named_parameters(with_layer=with_layer)]
-
-    def named_parameters(self, prefix: str = "", with_layer: bool = False): #layer
-        params = []
-        for name, v in self.__dict__.items():
-            child_prefix = f"{prefix}{'.' if prefix else ''}{name}"
-            if isinstance(v, Parameter):
-                for n, p in v.named_parameters(child_prefix):
-                    params.append((n, {"param": p, "layer": self} if with_layer else p))
-
-            elif isinstance(v, BaseLayer):
-                params.extend(v.named_parameters(prefix=child_prefix, with_layer=with_layer))
-                        
-            elif isinstance(v, (list, tuple)):
-                for i, item in enumerate(v):
-                    item_prefix = f"{child_prefix}.{i}"
-                    if isinstance(item, Parameter):
-                        for n, p in item.named_parameters(item_prefix):
-                            params.append((n, {"param": p, "layer": self} if with_layer else p))
-                    elif isinstance(item, BaseLayer):
-                        params.extend(item.named_parameters(prefix=item_prefix, with_layer=with_layer))
-        return params
-    
-    def modules(self):
-        return [m for _, m in self.named_modules()]
-
-    def named_modules(self, prefix: str = ""):
-        modules = []
-        modules.append((prefix, self))
-        for name, attr in self.__dict__.items():
-            child_prefix = f"{prefix}{'.' if prefix else ''}{name}"
-            mname = f"{prefix}{name}." if prefix else f"{name}."
-            if isinstance(attr, BaseLayer):
-                modules += attr.named_modules(prefix=child_prefix)
-            elif isinstance(attr, Module):
-                modules += attr.named_modules(prefix=child_prefix)
-            elif isinstance(attr, (list, tuple)):
-                for i, item in enumerate(attr):
-                    item_prefix = f"{child_prefix}.{i}"
-                    if isinstance(item, BaseLayer):
-                        modules += item.named_modules(prefix=item_prefix)
-        return modules
-    
-    def get_submodule(self, target: str):
-        """
-        Get submodule by dot-separated path (e.g., "self_attn.q_proj").
-        Supports list indexing: "decoderblock.0.self_attn"
-        """
-        if not target:
-            return self
-
-        parts = target.split(".")
-        current = self
-        for i, part in enumerate(parts):
-            if not part:
-                raise ValueError(f"Invalid empty part in path: {target}")
-
-            if isinstance(current, (list, tuple)):
-                try:
-                    idx = int(part)
-                    current = current[idx]
-                except ValueError:
-                    raise KeyError(f"Non-integer index '{part}' for list/tuple in path: {target}")
-                except IndexError:
-                    raise IndexError(f"Index {idx} out of range for list/tuple in path: {target}")
-            else:
-                try:
-                    current = getattr(current, part)
-                except AttributeError:
-                    raise AttributeError(f"No attribute '{part}' in path: {target}")
-
-            # Allow intermediate lists, but ensure non-lists are modules
-            if not isinstance(current, (BaseLayer, Module, list, tuple)):
-                raise ValueError(f"Path '{'.'.join(parts[:i+1])}' leads to non-module/non-list: {target}")
-
-        # Final check: should be a module (not a list)
-        if isinstance(current, (list, tuple)):
-            raise ValueError(f"Path '{target}' points to a list/tuple, not a module")
-
-        return current
-    
-    def set_submodule(self, target: str, new_module):
-        """
-        Set submodule by dot-separated path (e.g., "self_attn.q_proj").
-        Supports list indexing: "decoderblock.0.self_attn"
-        Raises error if path is invalid or setting in immutable structure.
-        """
-        if not target:
-            raise ValueError("Cannot set root module via empty target")
-
-        if not isinstance(new_module, (BaseLayer, Module)):
-            raise ValueError("new_module must be a BaseLayer or Module")
-
-        parts = target.split(".")
-        current = self
-        for i, part in enumerate(parts[:-1]):
-            if not part:
-                raise ValueError(f"Invalid empty part in path: {target}")
-
-            if isinstance(current, (list, tuple)):
-                try:
-                    idx = int(part)
-                    current = current[idx]
-                except ValueError:
-                    raise KeyError(f"Non-integer index '{part}' for list/tuple in path: {target}")
-                except IndexError:
-                    raise IndexError(f"Index {idx} out of range for list/tuple in path: {target}")
-            else:
-                try:
-                    current = getattr(current, part)
-                except AttributeError:
-                    raise AttributeError(f"No attribute '{part}' in path: {target}")
-
-            # Allow intermediate lists, but ensure non-lists are modules
-            if not isinstance(current, (BaseLayer, Module, list, tuple)):
-                raise ValueError(f"Path '{'.'.join(parts[:i+1])}' leads to non-module/non-list: {target}")
-
-        # Now at parent; set the last part
-        last_part = parts[-1]
-        if not last_part:
-            raise ValueError(f"Invalid trailing dot in path: {target}")
-
-        if isinstance(current, (list, tuple)):
-            if isinstance(current, tuple):
-                raise TypeError(f"Cannot set item in immutable tuple at path: {target}")
-            try:
-                idx = int(last_part)
-                current[idx] = new_module
-            except ValueError:
-                raise KeyError(f"Non-integer index '{last_part}' for list/tuple in path: {target}")
-            except IndexError:
-                raise IndexError(f"Index {idx} out of range for list/tuple in path: {target}")
-        else:
-            setattr(current, last_part, new_module)
-
     # -------------------------------
     # Abstracts (implemented in child)
     # -------------------------------

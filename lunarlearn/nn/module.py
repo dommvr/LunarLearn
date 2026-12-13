@@ -1,5 +1,89 @@
+from reprlib import recursive_repr
+
+import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
-from lunarlearn.core import Tensor
+from lunarlearn.core.tensor.parameter import Parameter
+from lunarlearn.core.tensor.tensor import Tensor
+
+
+def _snapshot(value):
+    """Copy arrays and serialize stateful objects within a state value."""
+    if isinstance(value, Stateful):
+        state = value.state_dict()
+        # Modules and parameters already copy their own state.
+        return state if isinstance(value, (Module, Parameter)) else _snapshot(state)
+    if backend.is_array(value):
+        return value.copy()
+    if isinstance(value, dict):
+        return {key: _snapshot(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_snapshot(item) for item in value]
+    if isinstance(value, tuple):
+        items = tuple(_snapshot(item) for item in value)
+        return type(value)(*items) if hasattr(value, "_fields") else items
+    return value
+
+
+def _restore(current, state):
+    """Load state into existing objects and copy values owned by the snapshot."""
+    if isinstance(current, Stateful):
+        # Older snapshots could contain live children inside lists and tuples.
+        current.load_state_dict(_snapshot(state) if isinstance(state, Stateful) else state)
+        return current
+    if isinstance(state, dict):
+        previous = current if isinstance(current, dict) else {}
+        return {key: _restore(previous.get(key), item) for key, item in state.items()}
+    if isinstance(state, (list, tuple)):
+        previous = current if isinstance(current, (list, tuple)) else ()
+        items = [
+            _restore(previous[i] if i < len(previous) else None, item)
+            for i, item in enumerate(state)
+        ]
+        if isinstance(state, tuple):
+            return type(state)(*items) if hasattr(state, "_fields") else tuple(items)
+        if isinstance(current, list):
+            current[:] = items
+            return current
+        return items
+    if backend.is_array(state):
+        if backend.is_array(current):
+            state = backend.to_device(state, backend.device_of(current))
+        return state.copy()
+    return state
+
+
+def _submodule_slot(current, part, target):
+    """Find the object and key that hold a path component."""
+    if isinstance(current, Module) and current._child_sequence_name and part.lstrip("-").isdecimal():
+        current = getattr(current, current._child_sequence_name)
+    if isinstance(current, (list, tuple)):
+        try:
+            return current, int(part)
+        except ValueError as exc:
+            raise KeyError(f"Non-integer index '{part}' for list/tuple in path: {target}") from exc
+    return current, part
+
+
+def _resolve_submodule_path(root, parts, target):
+    """Traverse module attributes and sequence positions along a path."""
+    current = root
+    for i, part in enumerate(parts):
+        if not part:
+            raise ValueError(f"Invalid empty part in path: {target}")
+        owner, key = _submodule_slot(current, part, target)
+        if isinstance(owner, (list, tuple)):
+            try:
+                current = owner[key]
+            except IndexError as exc:
+                raise IndexError(f"Index {key} out of range in path: {target}") from exc
+        else:
+            try:
+                current = getattr(owner, key)
+            except AttributeError as exc:
+                raise AttributeError(f"No attribute '{part}' in path: {target}") from exc
+        if not isinstance(current, (Module, list, tuple)):
+            raise ValueError(f"Path '{'.'.join(parts[:i + 1])}' leads to non-module/non-list: {target}")
+    return current
 
 
 class Module(Stateful):
@@ -11,67 +95,67 @@ class Module(Stateful):
     - Implement forward() to define computation.
     - Parameters are automatically collected from child layers.
     """
+    _child_sequence_name = None
+
     def __init__(self):
         self.training = True
 
     def state_dict(self):
+        """Return a snapshot of this module's attributes and child states."""
         out = {"_type": self.__class__.__name__}
-        for k, v in self.__dict__.items():
-            if isinstance(v, Stateful):
-                out[k] = v.state_dict()
-            else:
-                out[k] = v
+        out.update((name, _snapshot(value)) for name, value in vars(self).items())
         return out
     
     def load_state_dict(self, state):
-        for k, v in state.items():
-            if k == "_type":
-                continue
-            val = getattr(self, k, None)
-            if isinstance(val, Stateful):
-                val.load_state_dict(v)
-            else:
-                setattr(self, k, v)
+        """Restore a snapshot into this module and its existing children."""
+        for name, value in state.items():
+            if name != "_type":
+                setattr(self, name, _restore(getattr(self, name, None), value))
 
     def __call__(self, *inputs, **kwargs) -> Tensor:
         return self.forward(*inputs, **kwargs)
     
+    @recursive_repr()
     def __repr__(self):
         class_name = self.__class__.__name__
-        
-        # Sequential-style model (list of layers)
-        if hasattr(self, "layers") and isinstance(self.layers, (list, tuple)):
-            child_strs = []
-            total_params = 0
-            for i, layer in enumerate(self.layers):
-                layer_str = repr(layer).replace("\n", "\n    ")
-                child_strs.append(f"  ({i}): {layer_str}")
-                total_params += layer.count_parameters() if hasattr(layer, "count_parameters") else 0
+        children = [
+            f"  ({name}): " + repr(child).replace("\n", "\n  ")
+            for name, child in self._named_members()
+            if isinstance(child, Module)
+        ]
+        params = self.count_parameters()
+        if children:
+            child_repr = "\n".join(children)
+            return f"{class_name}(\n{child_repr}\n)\nTotal params: {params}"
+        extra = self.extra_repr()
+        return f"{class_name}({extra + ', ' if extra else ''}params={params})"
 
-            child_str = "\n".join(child_strs)
-            return f"{class_name}(\n{child_str}\n)\nTotal params: {total_params}"
-        
-        else:
-            # Single layer
-            extra = self.extra_repr()
-            params = self.count_parameters()
-            if extra:
-                return f"{class_name}({extra}, params={params})"
-            else:
-                return f"{class_name}(params={params})"
+    def extra_repr(self):
+        """Return additional information for the module representation."""
+        return ""
+
+    def _named_members(self):
+        """Yield direct modules and parameters in declaration order."""
+        for name, value in vars(self).items():
+            if isinstance(value, (Module, Parameter)):
+                yield name, value
+            elif isinstance(value, (list, tuple)):
+                prefix = "" if name == self._child_sequence_name else f"{name}."
+                for i, item in enumerate(value):
+                    if isinstance(item, (Module, Parameter)):
+                        yield f"{prefix}{i}", item
 
     def parameters(self, with_layer: bool = False):
         """
-        Collect all trainable parameters.
+        Collect unique parameters from trainable layers and module attributes.
 
         Args:
-            with_layer (bool, optional): 
-                - If False (default), return a flat list of Tensors. 
-                - If True, return a list of dicts {"param": Tensor, "layer": BaseLayer}
-                for optimizers that need layer-level context.
+            with_layer (bool, optional): When True, return dictionaries with
+                "param" and "layer" keys for optimizers that need layer context.
+                The layer is None for direct Module parameters. Default is False.
 
         Returns:
-            List[Tensor | dict]: List of parameters (with or without layer info).
+            List[Parameter | dict]: List of parameters (with or without layer info).
         """
         return [p for _, p in self.named_parameters(with_layer=with_layer)]
 
@@ -80,163 +164,119 @@ class Module(Stateful):
         Recursively collect all trainable parameters with names.
 
         Args:
-            prefix (str, optional): Name prefix for recursion (used internally).
-            with_layer (bool, optional): 
-                - If False, return (name, Tensor) pairs.
-                - If True, return (name, {"param": Tensor, "layer": BaseLayer}) pairs.
+            prefix (str, optional): Prefix for each dotted path. Default is "".
+            with_layer (bool, optional): Include the layer in each parameter
+                payload, as in parameters(with_layer=True). Default is False.
 
         Returns:
-            List[Tuple[str, Tensor | dict]]: Named parameters.
+            List[Tuple[str, Parameter | dict]]: Named parameters.
         """
-        # Import locally because BaseLayer imports Module.
-        from lunarlearn.nn.layers.base_layer import BaseLayer
+        return [
+            (name, {"param": param, "layer": owner._parameter_layer()} if with_layer else param)
+            for name, param, owner in self._named_parameter_members(prefix)
+        ]
 
-        params = []
-        for name, attr in self.__dict__.items():
-            if isinstance(attr, BaseLayer) and not attr.trainable:
-                continue
-            child_prefix = f"{prefix}{'.' if prefix else ''}{name}"
-            if isinstance(attr, BaseLayer):
-                params += attr.named_parameters(prefix=child_prefix, with_layer=with_layer)
-            elif isinstance(attr, Module):
-                params += attr.named_parameters(prefix=child_prefix, with_layer=with_layer)
-        return params
-    
+    def _parameter_layer(self):
+        return None
+
+    def _named_parameter_members(self, prefix="", *, include_non_trainable=False):
+        seen_modules, seen_parameters = set(), set()
+
+        def walk(module, path):
+            if id(module) in seen_modules:
+                return
+            if not include_non_trainable and not getattr(module, "trainable", True):
+                return
+            seen_modules.add(id(module))
+            for name, member in module._named_members():
+                member_path = f"{path}.{name}" if path else name
+                if isinstance(member, Module):
+                    yield from walk(member, member_path)
+                else:
+                    # Parameters can expose additional weights through normalization.
+                    for param_path, param in member.named_parameters(prefix=member_path):
+                        if id(param) not in seen_parameters:
+                            seen_parameters.add(id(param))
+                            yield param_path, param, module
+
+        return walk(self, prefix)
+
     def modules(self):
-        return [m for _, m in self.named_modules()]
+        """Return this module and its unique descendants in traversal order."""
+        return [module for _, module in self.named_modules()]
 
     def named_modules(self, prefix: str = ""):
-        # Import locally because BaseLayer imports Module.
-        from lunarlearn.nn.layers.base_layer import BaseLayer
+        """Return (path, module) pairs, starting with this module at prefix."""
+        seen = set()
 
-        modules = []
-        for name, attr in self.__dict__.items():
-            child_prefix = f"{prefix}{'.' if prefix else ''}{name}"
-            if isinstance(attr, BaseLayer):
-                modules += attr.named_modules(prefix=child_prefix)
-            elif isinstance(attr, Module):
-                modules += attr.named_modules(prefix=child_prefix)
-            elif isinstance(attr, (list, tuple)):
-                for i, item in enumerate(attr):
-                    item_prefix = f"{child_prefix}.{i}"
-                    if isinstance(item, (Module, BaseLayer)):
-                        modules += item.named_modules(prefix=item_prefix)
-        return modules
-    
+        def walk(module, path):
+            if id(module) in seen:
+                return
+            seen.add(id(module))
+            yield path, module
+            for name, member in module._named_members():
+                if isinstance(member, Module):
+                    yield from walk(member, f"{path}.{name}" if path else name)
+
+        return list(walk(self, prefix))
+
     def get_submodule(self, target: str):
+        """Return the module at a dotted path, with numeric sequence indices.
+
+        An empty path returns this module. Invalid attributes and indices
+        raise AttributeError and IndexError, respectively.
         """
-        Get submodule by dot-separated path (e.g., "self_attn.q_proj").
-        Supports list indexing: "decoderblock.0.self_attn"
-        """
-        # Import locally because BaseLayer imports Module.
-        from lunarlearn.nn.layers.base_layer import BaseLayer
-
-        if not target:
-            return self
-
-        parts = target.split(".")
-        current = self
-        for i, part in enumerate(parts):
-            if not part:
-                raise ValueError(f"Invalid empty part in path: {target}")
-
-            if isinstance(current, (list, tuple)):
-                try:
-                    idx = int(part)
-                    current = current[idx]
-                except ValueError:
-                    raise KeyError(f"Non-integer index '{part}' for list/tuple in path: {target}")
-                except IndexError:
-                    raise IndexError(f"Index {idx} out of range for list/tuple in path: {target}")
-            else:
-                try:
-                    current = getattr(current, part)
-                except AttributeError:
-                    raise AttributeError(f"No attribute '{part}' in path: {target}")
-
-            # Allow intermediate lists, but ensure non-lists are modules
-            if not isinstance(current, (BaseLayer, Module, list, tuple)):
-                raise ValueError(f"Path '{'.'.join(parts[:i+1])}' leads to non-module/non-list: {target}")
-
-        # Final check: should be a module (not a list)
-        if isinstance(current, (list, tuple)):
+        parts = target.split(".") if target else []
+        module = _resolve_submodule_path(self, parts, target)
+        if isinstance(module, (list, tuple)):
             raise ValueError(f"Path '{target}' points to a list/tuple, not a module")
-
-        return current
+        return module
 
     def set_submodule(self, target: str, new_module):
-        """
-        Set submodule by dot-separated path (e.g., "self_attn.q_proj").
-        Supports list indexing: "decoderblock.0.self_attn"
-        Raises error if path is invalid or setting in immutable structure.
-        """
-        # Import locally because BaseLayer imports Module.
-        from lunarlearn.nn.layers.base_layer import BaseLayer
+        """Set a module attribute or replace an item at a dotted path.
 
+        The path can include numeric sequence indices. Setting the root
+        raises ValueError, and replacing a tuple item raises TypeError.
+        """
         if not target:
             raise ValueError("Cannot set root module via empty target")
-
-        if not isinstance(new_module, (BaseLayer, Module)):
+        if not isinstance(new_module, Module):
             raise ValueError("new_module must be a BaseLayer or Module")
 
-        parts = target.split(".")
-        current = self
-        for i, part in enumerate(parts[:-1]):
-            if not part:
-                raise ValueError(f"Invalid empty part in path: {target}")
-
-            if isinstance(current, (list, tuple)):
-                try:
-                    idx = int(part)
-                    current = current[idx]
-                except ValueError:
-                    raise KeyError(f"Non-integer index '{part}' for list/tuple in path: {target}")
-                except IndexError:
-                    raise IndexError(f"Index {idx} out of range for list/tuple in path: {target}")
-            else:
-                try:
-                    current = getattr(current, part)
-                except AttributeError:
-                    raise AttributeError(f"No attribute '{part}' in path: {target}")
-
-            # Allow intermediate lists, but ensure non-lists are modules
-            if not isinstance(current, (BaseLayer, Module, list, tuple)):
-                raise ValueError(f"Path '{'.'.join(parts[:i+1])}' leads to non-module/non-list: {target}")
-
-        # Now at parent; set the last part
-        last_part = parts[-1]
-        if not last_part:
+        *parents, part = target.split(".")
+        if not part:
             raise ValueError(f"Invalid trailing dot in path: {target}")
-
-        if isinstance(current, (list, tuple)):
-            if isinstance(current, tuple):
-                raise TypeError(f"Cannot set item in immutable tuple at path: {target}")
+        current = _resolve_submodule_path(self, parents, target)
+        owner, key = _submodule_slot(current, part, target)
+        if isinstance(owner, tuple):
+            raise TypeError(f"Cannot set item in immutable tuple at path: {target}")
+        if isinstance(owner, list):
             try:
-                idx = int(last_part)
-                current[idx] = new_module
-            except ValueError:
-                raise KeyError(f"Non-integer index '{last_part}' for list/tuple in path: {target}")
-            except IndexError:
-                raise IndexError(f"Index {idx} out of range for list/tuple in path: {target}")
+                owner[key] = new_module
+            except IndexError as exc:
+                raise IndexError(f"Index {key} out of range in path: {target}") from exc
         else:
-            setattr(current, last_part, new_module)
+            setattr(owner, key, new_module)
 
     def forward(self, *inputs, **kwargs) -> Tensor:
         raise NotImplementedError("Subclasses must implement forward().")
 
     def train(self):
         """Set the module and all children to training mode."""
-        self.training = True
-        for attr in self.__dict__.values():
-            if hasattr(attr, "train"):
-                attr.train()
+        for module in self.modules():
+            module.training = True
 
     def eval(self):
         """Set the module and all children to evaluation mode."""
-        self.training = False
-        for attr in self.__dict__.values():
-            if hasattr(attr, "eval"):
-                attr.eval()
+        for module in self.modules():
+            module.training = False
+
+    def count_parameters(self) -> int:
+        """Return the total number of scalar weights, counting shared weights once."""
+        return sum(
+            param.data.size
+            for _, param, _ in self._named_parameter_members(include_non_trainable=True)
+        )
 
     def freeze(self):
         """Freeze all parameters in this module."""
@@ -276,55 +316,45 @@ class Module(Stateful):
                 - "non_trainable_params": int
                 - "memory_MB": float
         """
-        import numpy as np
-
-        total_params = 0
-        trainable_params = 0
-        non_trainable_params = 0
-        memory_bytes = 0
-        layers_info = []
-
-        x = None
+        output_shapes = {}
         if input_shape is not None:
-            dummy = np.zeros((1, *input_shape), dtype="float32")
-            x = Tensor(dummy)
+            modes = [(module, module.training) for module in self.modules()]
+            self.eval()
+            try:
+                with backend.no_grad():
+                    dummy = Tensor(backend.xp.zeros((1, *input_shape), dtype=backend.DTYPE))
+                    output_shapes = self._summary_output_shapes(dummy)
+            finally:
+                for module, training in modes:
+                    module.training = training
 
-        for i, (name, layer) in enumerate(self._modules.items()):
-            layer_name = f"({i}) {layer.__class__.__name__}"
-            params = 0
-            dtype_size = 4  # default float32, updated below
+        trainable = {
+            id(param) for param in self.parameters()
+            if param.requires_grad and not param.frozen
+        }
+        total_params = trainable_params = memory_bytes = 0
+        counts = {}
+        for _, param, owner in self._named_parameter_members(include_non_trainable=True):
+            owner_id = id(owner)
+            size = param.data.size
+            active = id(param) in trainable
+            count, has_trainable = counts.get(owner_id, (0, False))
+            counts[owner_id] = (count + size, has_trainable or active)
+            total_params += size
+            trainable_params += size if active else 0
+            memory_bytes += param.data.nbytes
 
-            # Count params if layer has weights/bias
-            if hasattr(layer, "count_parameters"):
-                params = layer.count_parameters()
-
-                # try to infer dtype size from weights if present
-                if hasattr(layer, "W") and layer.W is not None:
-                    dtype_size = np.dtype(layer.W.dtype).itemsize
-
-            total_params += params
-            memory_bytes += params * dtype_size
-
-            if getattr(layer, "trainable", False):
-                trainable_params += params
-            else:
-                non_trainable_params += params
-
-            out_shape = "-"
-            if x is not None:
-                try:
-                    x = layer(x)
-                    out_shape = tuple(x.shape)
-                except Exception:
-                    out_shape = "?"
-
+        layers_info = []
+        for name, module in self.named_modules():
+            params, has_trainable = counts.get(id(module), (0, False))
             layers_info.append({
-                "name": layer_name,
-                "output_shape": out_shape,
+                "name": f"({name}) {type(module).__name__}" if name else type(module).__name__,
+                "output_shape": output_shapes.get(name, "-"),
                 "params": params,
-                "trainable": getattr(layer, "trainable", False),
+                "trainable": has_trainable,
             })
 
+        non_trainable_params = total_params - trainable_params
         memory_MB = memory_bytes / (1024 ** 2)
 
         if as_dict:
@@ -350,3 +380,7 @@ class Module(Stateful):
         print(f"Non-trainable params:{non_trainable_params:,}")
         print(f"Model size (params): {memory_MB:.2f} MB")
         print("=" * 90)
+
+    def _summary_output_shapes(self, x):
+        output = self(x)
+        return {"": tuple(output.shape)} if isinstance(output, Tensor) else {}

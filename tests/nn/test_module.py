@@ -72,7 +72,6 @@ def module_tree(lunar):
     return model, reference, objects
 
 
-@pytest.mark.xfail(strict=True, reason="K-260")
 @pytest.mark.parametrize("mode", ["eval", "train"])
 def test_training_mode_reaches_whole_tree(module_tree, mode):
     model, reference, objects = module_tree
@@ -89,7 +88,6 @@ def test_training_mode_reaches_whole_tree(module_tree, mode):
         assert obj.training is reference.get_submodule(name).training, name
 
 
-@pytest.mark.xfail(strict=True, reason="K-261")
 @pytest.mark.parametrize("collection", ["parameters", "named_parameters"])
 def test_parameters_follow_declaration_order_in_nested_tree(module_tree, collection):
     model, reference, objects = module_tree
@@ -106,7 +104,6 @@ def test_parameters_follow_declaration_order_in_nested_tree(module_tree, collect
     assert [id(param) for param in result] == [id(param) for param in expected]
 
 
-@pytest.mark.xfail(strict=True, reason="K-261")
 @pytest.mark.parametrize("prefix", ["", "model"])
 def test_parameter_metadata_identifies_owning_layer(module_tree, prefix):
     model, reference, objects = module_tree
@@ -124,7 +121,6 @@ def test_parameter_metadata_identifies_owning_layer(module_tree, prefix):
         assert payload["layer"] is (objects[path] if path else None)
 
 
-@pytest.mark.xfail(strict=True, reason="K-300")
 def test_parameter_paths_resolve_to_their_owners(module_tree):
     model, reference, objects = module_tree
     for name, _ in reference.named_parameters():
@@ -167,7 +163,6 @@ def test_shared_parameter_accumulates_gradient_from_both_uses(lunar, tied_layers
     assert_close_torch(model.first.W.grad, reference.first.W.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-261")
 def test_two_layers_share_one_parameter(tied_layers):
     model, reference = tied_layers
     weight = model.first.W
@@ -186,7 +181,6 @@ def test_parameters_omit_nontrainable_layers(lunar):
     assert list(model.named_parameters()) == [("enabled.W", model.enabled.W)]
 
 
-@pytest.mark.xfail(strict=True, reason="K-300")
 def test_modules_collect_each_object_once_and_paths_round_trip(module_tree):
     model, reference, objects = module_tree
     # PyTorch registers the reference list itself; a Python list has no module node.
@@ -202,7 +196,6 @@ def test_modules_collect_each_object_once_and_paths_round_trip(module_tree):
         assert model.get_submodule(name) is obj
 
 
-@pytest.mark.xfail(strict=True, reason="K-300")
 def test_empty_module_has_only_itself_and_no_parameters(lunar):
     model, reference = Module(), nn.Module()
     assert model.get_submodule("") is model
@@ -241,7 +234,6 @@ class ListModel(Module):
         return x
 
 
-@pytest.mark.xfail(strict=True, reason="K-264")
 def test_loading_state_preserves_independent_layers_in_python_list(lunar):
     source, target = ListModel(), ListModel()
     batch = [[0.5, -1.0, 2.0]]

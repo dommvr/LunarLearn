@@ -48,17 +48,21 @@ class Parameter(Stateful):
         ]
 
     def state_dict(self):
+        """Return a snapshot of the master weights, gradient and settings."""
+        from copy import deepcopy
+
+        grad = self.master.grad
         out = {
-            "master_data": self.master.data,
-            "master_grad": self.master.grad,
+            "master_data": self.master.data.copy(),
+            "master_grad": None if grad is None else grad.copy(),
             "dtype": str(self.master.dtype) if self.master.dtype is not None else None,
         }
 
-         # optional attached states
+        # Optional attached states can include arrays of their own.
         if self.normalization is not None:
-            out["normalization"] = self.normalization.state_dict()
+            out["normalization"] = deepcopy(self.normalization.state_dict())
         if self.regularizer is not None:
-            out["regularizer"] = self.regularizer.state_dict()
+            out["regularizer"] = deepcopy(self.regularizer.state_dict())
         if self.optimizer is not None:
             out["optimizer"] = self.optimizer.state_dict()
         if self.scheduler is not None:
@@ -67,7 +71,7 @@ class Parameter(Stateful):
         for name in self._state_fields:
             val = getattr(self, name, None)
             if val is not None:
-                out[name] = val
+                out[name] = deepcopy(val)
         
         return out
     

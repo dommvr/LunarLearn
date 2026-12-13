@@ -30,7 +30,7 @@ def _torch_dense(batch):
     "initialized",
     [
         pytest.param(True, id="initialized"),
-        pytest.param(False, id="lazy", marks=pytest.mark.xfail(strict=True, reason="K-263")),
+        pytest.param(False, id="lazy"),
     ],
 )
 def test_loaded_sequential_state_is_used_on_first_forward(lunar, initialized):
@@ -57,7 +57,6 @@ def test_loaded_sequential_state_is_used_on_first_forward(lunar, initialized):
     assert not np.shares_memory(target_layer.W.data, source_layer.W.data)
 
 
-@pytest.mark.xfail(strict=True, reason="K-264")
 def test_state_snapshot_survives_weight_step_and_gradient_update(lunar):
     source, target = _dense(), _dense()
     source.initialize((3,))
@@ -136,7 +135,7 @@ def test_set_param_applies_settings_when_dense_initializes(lunar):
     "child",
     [
         pytest.param(BaseLayer, id="layer"),
-        pytest.param(Module, id="module", marks=pytest.mark.xfail(strict=True, reason="K-261")),
+        pytest.param(Module, id="module"),
     ],
 )
 def test_freeze_and_unfreeze_include_custom_and_child_parameters(lunar, child):
@@ -177,8 +176,8 @@ def inspection_model(lunar, kind):
     "kind",
     [
         "layer",
-        pytest.param("module", marks=pytest.mark.xfail(strict=True, reason="K-262")),
-        pytest.param("sequential", marks=pytest.mark.xfail(strict=True, reason="K-262")),
+        pytest.param("module"),
+        pytest.param("sequential"),
     ],
 )
 def test_repr_includes_model_class(inspection_model):
@@ -186,7 +185,6 @@ def test_repr_includes_model_class(inspection_model):
     assert type(model).__name__ in repr(model)
 
 
-@pytest.mark.xfail(strict=True, reason="K-262")
 @pytest.mark.parametrize("kind", ["layer", "module", "sequential"])
 def test_count_parameters_matches_torch_numel(inspection_model):
     model, reference = inspection_model
@@ -197,9 +195,9 @@ def test_count_parameters_matches_torch_numel(inspection_model):
 @pytest.mark.parametrize(
     "kind",
     [
-        pytest.param("layer", marks=pytest.mark.xfail(strict=True, reason="K-301")),
-        pytest.param("module", marks=pytest.mark.xfail(strict=True, reason="K-262")),
-        pytest.param("sequential", marks=pytest.mark.xfail(strict=True, reason="K-262")),
+        pytest.param("layer"),
+        pytest.param("module"),
+        pytest.param("sequential"),
     ],
 )
 def test_summary_reports_matching_parameter_count(inspection_model, as_dict, capsys):
@@ -216,7 +214,6 @@ def test_summary_reports_matching_parameter_count(inspection_model, as_dict, cap
         assert f"Total params: {expected}" in " ".join(capsys.readouterr().out.split())
 
 
-@pytest.mark.xfail(strict=True, reason="K-262")
 def test_sequential_summary_infers_output_shape(lunar):
     model = Sequential(_dense())
     expected, weight = _torch_dense([[0.0, 0.0, 0.0]])
