@@ -3,7 +3,6 @@ import csv
 
 import lunarlearn.core.backend.backend as backend
 
-xp = backend.xp
 
 class History:
     """

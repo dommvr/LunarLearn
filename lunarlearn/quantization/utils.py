@@ -3,7 +3,6 @@ from lunarlearn.core import Tensor, ops
 import math
 import numpy as np
 
-xp = backend.xp
 
 # Define full NF4 codebook (16 levels for true 4-bit)
 NF4_CODEBOOK = np.array([
@@ -18,6 +17,7 @@ NF4_QUANTILES = NF4_DEQUANTILES = NF4_CODEBOOK
 
 def pack_4bit(indices):
     """Pack flat int8 indices (0-15) into uint8 array (two per byte)."""
+    xp = backend.xp
     indices = indices.astype(xp.uint8)  # Safe for 0-15
     if len(indices) % 2 != 0:
         indices = xp.append(indices, 0)  # Pad with 0 if odd
@@ -26,6 +26,7 @@ def pack_4bit(indices):
 
 def unpack_4bit(packed, original_numel: int):
     """Unpack uint8 to flat int8 indices, truncate to original_numel."""
+    xp = backend.xp
     unpacked = xp.zeros(len(packed) * 2, dtype=xp.int8)
     unpacked[::2] = (packed >> 4).astype(xp.int8)
     unpacked[1::2] = (packed & 0x0F).astype(xp.int8)
@@ -36,6 +37,7 @@ def quantize_fp8(scale: Tensor) -> Tensor:
     Quantize float tensor to FP8 E4M3FN (uint8 bit pattern).
     Handles NaN/inf to NaN, overflow to max (±448), rounding to nearest.
     """
+    xp = backend.xp
     def to_fp8_e4m3fn(f: float) -> int:
         if xp.isnan(f):
             return 0x7F  # NaN
@@ -69,6 +71,7 @@ def dequantize_fp8(quantized: Tensor) -> Tensor:
     """
     Dequantize FP8 E4M3FN (uint8) back to float.
     """
+    xp = backend.xp
     def from_fp8_e4m3fn(b: int) -> float:
         b = int(b)
         if (b & 0x7F) == 0x7F:
@@ -93,6 +96,7 @@ def quantize_4bit(tensor: Tensor, block_size: int = 64) -> tuple[Tensor, Tensor,
         scales_q         : Tensor[uint8]   # FP8-encoded per-block scales
         original_shape   : tuple
     """
+    xp = backend.xp
     codebook = xp.asarray(NF4_QUANTILES)
     original_shape = tensor.shape
     flat = tensor.data.flatten()
@@ -129,6 +133,7 @@ def quantize_4bit(tensor: Tensor, block_size: int = 64) -> tuple[Tensor, Tensor,
 
 def dequantize_4bit(packed: Tensor, scales: Tensor, block_size: int = 64, original_shape: tuple = None) -> Tensor:
     """Dequantize packed 4-bit back to FP16."""
+    xp = backend.xp
     if original_shape is None:
         raise ValueError("original_shape required for dequant")
     numel = xp.prod(xp.array(original_shape))

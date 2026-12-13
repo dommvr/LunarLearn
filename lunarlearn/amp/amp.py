@@ -6,7 +6,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 from lunarlearn.amp.loss_scaler import DynamicLossScaler
 
-xp = backend.xp
 
 class _AmpState:
     @property

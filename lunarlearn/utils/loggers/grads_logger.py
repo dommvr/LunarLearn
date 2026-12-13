@@ -5,8 +5,6 @@ import threading
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 
-xp = backend.xp
-MIXED_PRECISION = backend.MIXED_PRECISION
 
 
 class GradsLogger:
@@ -47,6 +45,7 @@ class GradsLogger:
     # -------------------------------
     def _collect_param_accums(self, param, layer=None):
         """Collect accumulators for a single parameter tensor."""
+        xp = backend.xp
         g = param.grad
         if g is None:
             return None
@@ -60,7 +59,7 @@ class GradsLogger:
 
         # Handle scaled gradients (for AMP)
         scaled_stats = {}
-        if MIXED_PRECISION and self.scaler is not None:
+        if backend.MIXED_PRECISION and self.scaler is not None:
             scaled_grad_norm = float(xp.sqrt(grad_sq_sum)) * self.scaler.scale
             scaled_stats = {
                 "scaled_grad_norm": scaled_grad_norm,
@@ -79,6 +78,7 @@ class GradsLogger:
 
     def _finalize_stats(self, acc):
         """Convert accumulators into scalar statistics."""
+        xp = backend.xp
         grad_mean = acc["grad_sum"] / acc["count"]
         grad_var = acc["grad_sq_sum"] / acc["count"] - grad_mean**2
         grad_std = xp.sqrt(xp.maximum(grad_var, 0.0))
@@ -135,6 +135,7 @@ class GradsLogger:
 
     def _finalize_global_stats(self, acc):
         """Compute final global metrics."""
+        xp = backend.xp
         if not acc["grad_sums"]:
             return {
                 "total_grad_norm": 0.0,
