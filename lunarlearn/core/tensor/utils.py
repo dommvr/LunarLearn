@@ -6,13 +6,10 @@ from .parameter import Parameter
 from . import ops
 
 xp = backend.xp
-DTYPE = backend.DTYPE
-C_DTYPE = backend.C_DTYPE
-MIXED_PRECISION = backend.MIXED_PRECISION
 SAFE_FACTOR = backend.SAFE_FACTOR
 
 
-def ensure_tensor(obj, dtype=None, like=None):
+def ensure_tensor(obj, dtype=None, like=None, device=None):
     """
     Ensure the input is a Tensor.
     Scalars, lists, numpy/cupy arrays get wrapped automatically.
@@ -24,6 +21,8 @@ def ensure_tensor(obj, dtype=None, like=None):
         like (Tensor or Parameter, optional): Other operand of a binary operation. When
             dtype is omitted, arrays and NumPy scalars keep their own dtype. Untyped
             values use the dtype of `like` or promote to a higher numeric kind.
+        device (str, optional): Device for a new tensor. A tensor or parameter
+            supplied as `like` takes precedence. Existing tensors never move.
 
     Returns:
         Tensor: `obj` as a tensor.
@@ -32,16 +31,18 @@ def ensure_tensor(obj, dtype=None, like=None):
         return obj
     if isinstance(obj, Parameter):
         return obj.master
-    if dtype is None and isinstance(like, (Tensor, Parameter)):
-        if isinstance(obj, (np.ndarray, np.generic, xp.ndarray)):
-            return Tensor(obj, dtype=obj.dtype)
-        dtype = _operand_dtype(obj, ensure_tensor(like))
-        if type(obj) is int and xp.dtype(dtype).kind in "iu":
+    if isinstance(like, (Tensor, Parameter)):
+        like = ensure_tensor(like)
+        device = like.device
+        if dtype is None:
+            if backend.is_array(obj) or isinstance(obj, np.generic):
+                return Tensor(obj, dtype=obj.dtype, device=device)
+            dtype = _operand_dtype(obj, like)
+        if type(obj) is int and np.dtype(dtype).kind in "iu":
             # Integer tensor arithmetic wraps at its fixed width. Casting an inferred
             # integer array allows this conversion even when the scalar is out of range.
             obj = np.asarray(obj).astype(dtype, copy=False)
-    data = xp.array(obj, dtype=DTYPE if dtype is None else dtype)
-    return Tensor(data, dtype=dtype)
+    return Tensor(obj, dtype=dtype, device=device)
 
 def _operand_dtype(value, tensor):
     """
@@ -52,10 +53,10 @@ def _operand_dtype(value, tensor):
     integers then become int64, e.g. in 1 - mask, and floats get the backend dtype.
     """
     rank = {"b": 0, "u": 1, "i": 1, "f": 2}
-    kind = xp.asarray(value).dtype.kind
+    kind = np.asarray(value).dtype.kind
     if rank.get(kind, 3) <= rank.get(tensor.dtype.kind, 3):
         return tensor.dtype
-    return xp.int64 if kind in "ui" else backend.DTYPE
+    return np.int64 if kind in "ui" else backend.DTYPE
 
 def normalize_index(idx):
     if isinstance(idx, Tensor):
@@ -90,13 +91,13 @@ def promote_dtype(*dtypes):
     """
     # Scalar types such as np.float32 also have a `dtype` attribute, but it is not a dtype
     dtype_list = [
-        xp.dtype(d.dtype if hasattr(d, "dtype") and not isinstance(d, type) else d)
+        np.dtype(d.dtype if hasattr(d, "dtype") and not isinstance(d, type) else d)
         for d in dtypes
     ]
 
     # NumPy alone would promote int32 and float32 to float64
     inexact = [d for d in dtype_list if d.kind in "fc"]
-    return xp.result_type(*(inexact or dtype_list)).name
+    return np.result_type(*(inexact or dtype_list)).name
 
 def unbroadcast(grad, shape):
     """
@@ -211,7 +212,7 @@ def checkpoint(fn, *args, **kwargs):
     if not inputs:
         return out.detach()
 
-    out_cp = Tensor(out.data, requires_grad=True, dtype=out.dtype)
+    out_cp = Tensor(out.data, requires_grad=True, dtype=out.dtype, device=out.device)
     out_cp.is_leaf = False
     out_cp.grad_fn = "checkpoint"
 
@@ -308,7 +309,7 @@ def _safe_batch_size(X_shape, kernel_size, s, dilation=1, safety_factor=SAFE_FAC
         prod_out *= v
 
     cols_per_image = C * prod_k * prod_out
-    bytes_per_image = int(cols_per_image * xp.dtype(DTYPE).itemsize)
+    bytes_per_image = int(cols_per_image * np.dtype(backend.DTYPE).itemsize)
 
     # If bytes_per_image is 0 (e.g., invalid shapes), fall back to 1
     if bytes_per_image <= 0:
@@ -1606,8 +1607,9 @@ class RecurrentDropout:
             h = dropout(h)  # same mask every step
     """
     def __init__(self, mask_shape: tuple[int, ...], keep_prob: float, training: bool = True):
+        xp = backend.xp
         self.training = training
-        dtype = C_DTYPE if MIXED_PRECISION else DTYPE
+        dtype = backend.C_DTYPE if backend.MIXED_PRECISION else backend.DTYPE
 
         if self.training and 0 < keep_prob < 1.0:
             mask = (xp.random.rand(*mask_shape) < keep_prob).astype(dtype)

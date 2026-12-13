@@ -3,8 +3,6 @@ from contextvars import ContextVar
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 _checkpoint_scope = ContextVar("checkpoint_scope", default=None)
 
 
@@ -25,36 +23,40 @@ def _record_checkpoint_inputs(out, *parents):
 
 
 class Tensor(Stateful):
+    """An array of any shape with optional automatic differentiation.
+
+    Args:
+        data (Tensor or array-like): Values to copy, including scalars.
+        requires_grad (bool): Track gradients. Defaults to False. A tensor
+            input also passes on its gradient flag.
+        dtype (str or dtype, optional): Defaults to the input tensor's dtype
+            or the current backend dtype for other inputs.
+        device (str, optional): 'cpu', 'gpu' or 'cuda'. By default tensors
+            and CuPy arrays stay on their device. Host inputs such as lists,
+            scalars and NumPy arrays use the current backend.
+
+    Raises:
+        ValueError: If the device name is unsupported.
+        ImportError: If the requested GPU requires a missing CuPy installation.
+        RuntimeError: If CUDA cannot access the requested GPU.
+    """
+
     # ======================================================
     # Core initialization
     # ======================================================
-    def __init__(self, data, requires_grad=False, dtype=None):
-        """
-        Tensor(data, requires_grad=False, dtype=None)
-
-        Core tensor object for LunarLearn.
-
-        Args:
-            data: array-like, numpy.ndarray, cupy.ndarray, or scalar.
-            requires_grad (bool): track gradients for autograd.
-            dtype (str or np.dtype, optional): data type to cast input to.
-        """
-        import numpy as np
-
+    def __init__(self, data, requires_grad=False, dtype=None, device=None):
         if isinstance(data, Tensor):
-            self.data = data.data.astype(dtype or data.dtype)
+            device = data.device if device is None else device
+            dtype = data.dtype if dtype is None else dtype
             self.requires_grad = requires_grad or data.requires_grad
+            data = data.data
         else:
-            if xp.isscalar(data):
-                data = xp.array(data, dtype=(dtype or DTYPE))
-            elif isinstance(data, (np.ndarray, xp.ndarray)):
-                data = xp.array(data, dtype=(dtype or DTYPE))
-            else:
-                data = xp.array(np.array(data), dtype=(dtype or DTYPE))
-
-            self.data = data
+            if device is None:
+                device = "gpu" if backend.device_of(data) == "gpu" else backend.get_device()
+            dtype = backend.DTYPE if dtype is None else dtype
             self.requires_grad = requires_grad and backend.is_grad_enabled()
 
+        self.data = backend.to_device(data, device).astype(dtype)
         self.dtype = self.data.dtype
         self.grad = None
         self.grad_fn = None
@@ -78,12 +80,13 @@ class Tensor(Stateful):
         }
     
     def load_state_dict(self, state):
+        """Restore data, gradient and tracking flag on this tensor's device."""
         if "data" in state:
-            self.data[...] = xp.array(state["data"])
+            self.data[...] = backend.to_device(state["data"], self.device)
         if "grad" in state:
             # A saved None clears the gradient from before loading
             grad = state["grad"]
-            self.grad = None if grad is None else xp.array(grad)
+            self.grad = None if grad is None else backend.to_device(grad, self.device).copy()
         if "requires_grad" in state:
             self.requires_grad = state["requires_grad"]
 
@@ -295,10 +298,10 @@ class Tensor(Stateful):
 
     def all(self, axis=None, keepdims=False):
         """Returns True if all elements evaluate to True."""
-        return Tensor(xp.all(self.data, axis=axis, keepdims=keepdims), requires_grad=False, dtype=bool)
+        return Tensor(self.data.all(axis=axis, keepdims=keepdims), dtype=bool, device=self.device)
     def any(self, axis=None, keepdims=False):
         """Returns True if any element evaluates to True."""
-        return Tensor(xp.any(self.data, axis=axis, keepdims=keepdims), requires_grad=False, dtype=bool)
+        return Tensor(self.data.any(axis=axis, keepdims=keepdims), dtype=bool, device=self.device)
 
     # ======================================================
     # Conversion / utility
@@ -308,7 +311,7 @@ class Tensor(Stateful):
         self.grad = None
     def detach(self):
         """Return a copy with the same dtype, detached from the graph."""
-        return Tensor(self.data.copy(), requires_grad=False, dtype=self.dtype)
+        return Tensor(self.data, requires_grad=False, dtype=self.dtype, device=self.device)
     def item(self):
         """Return Python scalar from a 0-dim Tensor."""
         if self.size != 1:
@@ -318,8 +321,8 @@ class Tensor(Stateful):
         """Return a copy connected to the graph. Use `detach()` for an independent copy."""
         return self._copy(self.data.copy(), "clone")
     def numpy(self):
-        """Return NumPy array (copy if GPU backend)."""
-        return xp.asnumpy(self.data) if 'cupy' in xp.__name__ else self.data
+        """Return the NumPy array on CPU, copying the data if it lives on GPU."""
+        return backend.to_device(self.data, "cpu")
 
     def float(self):
         """Cast to float32."""
@@ -339,7 +342,7 @@ class Tensor(Stateful):
         """
         differentiable = data.dtype.kind in "fc"
         requires_grad = self.requires_grad and differentiable
-        out = Tensor(data, requires_grad=requires_grad, dtype=data.dtype)
+        out = Tensor(data, requires_grad=requires_grad, dtype=data.dtype, device=backend.device_of(data))
         if out.requires_grad:
             out.is_leaf = False
             out.grad_fn = name
@@ -379,6 +382,11 @@ class Tensor(Stateful):
     # Properties
     # ======================================================
     @property
+    def device(self):
+        """Return the device holding this tensor's data, 'cpu' or 'gpu'."""
+        return backend.device_of(self.data)
+
+    @property
     def shape(self):
         """Tensor shape as tuple."""
         return self.data.shape
@@ -397,23 +405,32 @@ class Tensor(Stateful):
     @classmethod
     def randn(cls, shape, requires_grad=False, dtype=None):
         """Return Tensor with values from N(0,1)."""
-        return cls(xp.random.randn(*shape).astype(dtype or DTYPE), requires_grad, dtype)
+        xp = backend.xp
+        return cls(xp.random.randn(*shape), requires_grad, dtype)
     @classmethod
     def zeros(cls, shape, requires_grad=False, dtype=None):
         """Return Tensor filled with zeros."""
-        return cls(xp.zeros(shape, dtype=(dtype or DTYPE)), requires_grad, dtype)
+        xp = backend.xp
+        dtype = backend.DTYPE if dtype is None else dtype
+        return cls(xp.zeros(shape, dtype=dtype), requires_grad, dtype)
     @classmethod
     def ones(cls, shape, requires_grad=False, dtype=None):
         """Return Tensor filled with ones."""
-        return cls(xp.ones(shape, dtype=(dtype or DTYPE)), requires_grad, dtype)
+        xp = backend.xp
+        dtype = backend.DTYPE if dtype is None else dtype
+        return cls(xp.ones(shape, dtype=dtype), requires_grad, dtype)
     @classmethod
     def full(cls, shape, fill_value, requires_grad=False, dtype=None):
         """Return Tensor filled with a scalar value."""
-        return cls(xp.full(shape, fill_value, dtype=(dtype or DTYPE)), requires_grad, dtype)
+        xp = backend.xp
+        dtype = backend.DTYPE if dtype is None else dtype
+        return cls(xp.full(shape, fill_value, dtype=dtype), requires_grad, dtype)
     @classmethod
     def eye(cls, n, requires_grad=False, dtype=None):
         """Return identity matrix of size (n,n)."""
-        return cls(xp.eye(n, dtype=(dtype or DTYPE)), requires_grad, dtype)
+        xp = backend.xp
+        dtype = backend.DTYPE if dtype is None else dtype
+        return cls(xp.eye(n, dtype=dtype), requires_grad, dtype)
 
     # ======================================================
     # Device / dtype movement
@@ -425,16 +442,7 @@ class Tensor(Stateful):
             device (str): 'cpu' or 'cuda'
             dtype (np.dtype or str, optional)
         """
-        data = self.data
-        if dtype is not None:
-            data = data.astype(dtype)
-        if device is not None:
-            if device == "cpu" and "cupy" in xp.__name__:
-                import cupy; data = cupy.asnumpy(data)
-            elif device == "cuda" and "numpy" in xp.__name__:
-                import cupy; data = cupy.array(data)
-            # if already on cuda with cupy, nothing changes
-        return Tensor(data, requires_grad=self.requires_grad, dtype=dtype or self.dtype)
+        return Tensor(self, dtype=dtype, device=device)
 
     def cpu(self, dtype=None):
         """Move tensor to CPU."""
@@ -600,17 +608,17 @@ class Tensor(Stateful):
 
         Raises:
             RuntimeError: If grad is missing for a tensor with more than one element
-                or its shape differs from the shape of this tensor.
+                or its shape or device differs from that of this tensor.
         """
+        if isinstance(grad, Tensor):
+            grad = grad.data
+        xp = backend.get_array_module(self.data, grad)
         if grad is None:
             if self.data.size != 1:
                 raise RuntimeError("Grad must be specified for non-scalar outputs")
             grad = xp.ones_like(self.data, dtype=self.dtype)
         elif grad.shape != self.shape:
             raise RuntimeError(f"grad must have the shape of the tensor {self.shape}, got {grad.shape}")
-        if isinstance(grad, Tensor):
-            grad = grad.data
-
         if not self.requires_grad:
             return
 
@@ -639,6 +647,7 @@ class Tensor(Stateful):
 
             if t.is_leaf or t._retain_grad:
                 # Always a new array, as other tensors may share this one
+                xp = backend.get_array_module(t.data)
                 t.grad = xp.array(grad if t.grad is None else t.grad + grad)
 
             for p, contribution in t._parent_grads(grad):

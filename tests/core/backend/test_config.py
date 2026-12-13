@@ -156,7 +156,9 @@ def test_apply_cli_settings(lunar, monkeypatch, device):
     assert lunar.get_device() == "cpu" and backend.DTYPE == np.float64 and backend.SEED == 997
     apply_config(settings)
 
-    array = backend.xp.zeros((2, 3), dtype=backend.DTYPE)
+    tensor = lunar.Tensor([[0, 0, 0], [0, 0, 0]])
+    assert tensor.device == device
+    array = tensor.data
     assert backend.device_of(array) == lunar.get_device() == device
     assert array.dtype == backend.GLOBAL_DTYPE == np.float32
     assert backend.MIXED_PRECISION is True and not lunar.is_grad_enabled()

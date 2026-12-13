@@ -51,11 +51,48 @@ def test_tensor_creation_obeys_no_grad(lunar, requires_grad):
     assert lunar.Tensor(0.1, requires_grad=True).requires_grad
 
 
-@pytest.mark.xfail(strict=True, reason="K-004")
 def test_tensor_default_dtype_follows_runtime_setting(lunar):
     lunar.set_dtype("float32")
 
     assert lunar.Tensor(0.1).dtype == np.float32
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("current", ["cpu", "gpu"])
+def test_tensor_device_follows_input_or_current_backend(lunar, gpu, current):
+    from lunarlearn.core.tensor.utils import ensure_tensor
+
+    host = np.array([3.0])
+    cuda = gpu.asarray(host)
+    if current == "gpu":
+        lunar.use_gpu(warmup=False)
+    for data in (3.0, [3.0], host):
+        x = lunar.Tensor(data)
+        assert x.device == current
+        assert x.item() == 3.0
+    assert lunar.Tensor(cuda).device == "gpu"
+    for device, source, module in (("cpu", cuda, np), ("gpu", host, gpu)):
+        x = lunar.Tensor(source, dtype="float32", device=device)
+        np.testing.assert_array_equal(x.numpy(), host)
+        for result in (x, lunar.Tensor(x), x.clone(), x.detach(), x.all(), x.any()):
+            assert result.device == device
+            assert isinstance(result.data, module.ndarray)
+            assert result.item()
+        assert lunar.Tensor(x).dtype == np.float32
+        assert ensure_tensor(host, like=x).device == device
+        assert ensure_tensor(1, device=device).device == device
+    assert lunar.get_device() == current
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+def test_backward_rejects_gradient_from_another_device(lunar, gpu, device):
+    x = lunar.Tensor([1.0], requires_grad=True, device=device)
+    other = lunar.Tensor([2.0], device="gpu" if device == "cpu" else "cpu")
+    for grad in (other, other.data):
+        with pytest.raises(RuntimeError, match="same device.*cpu and gpu.*Tensor.to"):
+            x.backward(grad)
+        assert x.grad is None
 
 
 def test_tensor_set_and_dict_keys_use_identity(lunar):
