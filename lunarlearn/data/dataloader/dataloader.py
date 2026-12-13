@@ -3,8 +3,6 @@ from lunarlearn.data.dataloader.datasets import IterableDataset
 from lunarlearn.data.dataloader.utils import _to_tensor_tree, compute_channel_mean_std, to_backend
 from lunarlearn.data.dataloader.collate import _collate
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 class DataLoader:
@@ -62,11 +60,13 @@ class DataLoader:
         return (len(self.dataset) + self.batch_size - 1) // self.batch_size
 
     def _get_indices(self):
+        xp = backend.xp
         if self.shuffle:
             return xp.random.permutation(self.m)
         return xp.arange(self.m, dtype=xp.int64)
     
     def _normalize_array(self, x):
+        xp = backend.xp
         # Only normalize if requested
         if self.mean is None or self.std is None:
             return x

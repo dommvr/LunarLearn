@@ -9,8 +9,6 @@ from lunarlearn.data.synthetic.utils import (_get_rng,
                                              _resolve_pair_collision)
 import math
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_bouncing_shapes_tracking(
@@ -35,8 +33,9 @@ def make_bouncing_shapes_tracking(
       track_ids: (K,) int64
       visible: (N,T,K) int64 (1 for all here)
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     H = W = int(frame_size)
     T = int(seq_len)
     K = int(n_objects)

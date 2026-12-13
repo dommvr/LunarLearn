@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.synthetic.utils import _get_rng, _flip_labels, _normalize_weights, _allocate_counts, _sample_values
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_sparse_classification(
@@ -28,8 +26,9 @@ def make_sparse_classification(
         y: (n_samples,) int labels
         informative_idx: (n_informative,) indices used as informative features
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     if n_features < 1:
         raise ValueError("n_features must be >= 1")
     if n_informative < 1 or n_informative > n_features:

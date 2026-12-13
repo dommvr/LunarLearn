@@ -8,8 +8,6 @@ from lunarlearn.data.augmentation.utils import (_rand,
                                                 _unique_counts_1d,
                                                 _sample_indices_weighted)
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 # ----------------------------
@@ -23,6 +21,7 @@ class GaussianJitter:
     Best practice: pass feature_std computed on training set.
     """
     def __init__(self, sigma=0.05, feature_std=None, p=0.5, eps=1e-8, dtype=None):
+        xp = backend.xp
         self.sigma = float(sigma)
         self.p = float(p)
         self.eps = float(eps)
@@ -30,6 +29,7 @@ class GaussianJitter:
         self.feature_std = None if feature_std is None else xp.asarray(feature_std)
 
     def __call__(self, x):
+        xp = backend.xp
         if _rand() > self.p:
             return x
         X = _as_xp(x, dtype=self.dtype)
@@ -55,6 +55,7 @@ class FeatureScalingJitter:
         self.dtype = dtype
 
     def __call__(self, x):
+        xp = backend.xp
         if _rand() > self.p:
             return x
         X = _as_xp(x, dtype=self.dtype)
@@ -71,6 +72,7 @@ class QuantizationNoise:
     - if step is None and feature_std provided, step = q * std
     """
     def __init__(self, step=None, q=0.02, feature_std=None, p=0.3, dtype=None, eps=1e-8):
+        xp = backend.xp
         self.step = None if step is None else xp.asarray(step)
         self.q = float(q)
         self.feature_std = None if feature_std is None else xp.asarray(feature_std)
@@ -79,6 +81,7 @@ class QuantizationNoise:
         self.eps = float(eps)
 
     def __call__(self, x):
+        xp = backend.xp
         if _rand() > self.p:
             return x
         X = _as_xp(x, dtype=self.dtype)
@@ -113,6 +116,7 @@ class FeatureDropout:
         self.dtype = dtype
 
     def __call__(self, x):
+        xp = backend.xp
         if _rand() > self.p:
             return x
         X = _as_xp(x, dtype=self.dtype).copy()
@@ -133,6 +137,7 @@ class RandomImputationNoise:
     Only applies where x == missing_value (or is NaN).
     """
     def __init__(self, impute_values, noise_sigma=0.02, missing_value=0.0, p=0.5, dtype=None):
+        xp = backend.xp
         self.impute = xp.asarray(impute_values)  # (F,)
         self.sigma = float(noise_sigma)
         self.missing_value = missing_value
@@ -140,6 +145,7 @@ class RandomImputationNoise:
         self.dtype = dtype
 
     def __call__(self, x):
+        xp = backend.xp
         if _rand() > self.p:
             return x
         X = _as_xp(x, dtype=self.dtype).copy()
@@ -167,6 +173,7 @@ def bootstrap_resample(X, y=None, n_samples=None):
     Bootstrap rows with replacement.
     Returns (Xb, yb) or Xb if y is None.
     """
+    xp = backend.xp
     X = _ensure_2d(X)
     N = int(X.shape[0])
     if n_samples is None:
@@ -187,7 +194,8 @@ def smote_resample(X, y, minority_class=None, k=5, n_samples=None):
 
     Returns (X_new, y_new) where new includes generated points.
     """
-    X = _ensure_2d(X).astype(DTYPE)
+    xp = backend.xp
+    X = _ensure_2d(X).astype(backend.DTYPE)
     y = xp.asarray(y).astype(xp.int64)
 
     classes = xp.unique(y)
@@ -232,7 +240,8 @@ def borderline_smote_resample(X, y, minority_class=None, k=5, m=10, n_samples=No
     k: neighbors for synthesis within minority
     m: neighbors for borderline test over all data
     """
-    X = _ensure_2d(X).astype(DTYPE)
+    xp = backend.xp
+    X = _ensure_2d(X).astype(backend.DTYPE)
     y = xp.asarray(y).astype(xp.int64)
 
     classes = xp.unique(y)
@@ -290,7 +299,8 @@ def adasyn_resample(X, y, minority_class=None, m=10, n_samples=None):
 
     m: neighbors over all data for difficulty
     """
-    X = _ensure_2d(X).astype(DTYPE)
+    xp = backend.xp
+    X = _ensure_2d(X).astype(backend.DTYPE)
     y = xp.asarray(y).astype(xp.int64)
 
     classes = xp.unique(y)
@@ -315,7 +325,7 @@ def adasyn_resample(X, y, minority_class=None, m=10, n_samples=None):
     d2 = xp.sum(dif * dif, axis=2)
     nn_all = xp.argsort(d2, axis=1)[:, 1:int(m)+1]
     neigh_labels = y[nn_all]
-    ri = xp.mean(neigh_labels != minority_class, axis=1).astype(DTYPE)  # (Mmin,)
+    ri = xp.mean(neigh_labels != minority_class, axis=1).astype(backend.DTYPE)  # (Mmin,)
     s = float(ri.sum())
     if s <= 0:
         # fallback to SMOTE
@@ -364,10 +374,11 @@ def tabular_mixup_batch(X, y, alpha=0.2):
     X: (N,F)
     y: (N,) (regression) or (N,K) (soft labels) or (N,) class ids (you probably want one-hot)
     """
+    xp = backend.xp
     if alpha <= 0:
         return X, y
 
-    X = _ensure_2d(X).astype(DTYPE)
+    X = _ensure_2d(X).astype(backend.DTYPE)
     y = xp.asarray(y)
 
     N = int(X.shape[0])
@@ -379,9 +390,9 @@ def tabular_mixup_batch(X, y, alpha=0.2):
     # y handling
     if y.ndim == 1:
         # regression or hard labels. For classification hard labels, this creates soft-ish targets (not great unless you one-hot).
-        y2 = lam * y.astype(DTYPE) + (1.0 - lam) * y[perm].astype(DTYPE)
+        y2 = lam * y.astype(backend.DTYPE) + (1.0 - lam) * y[perm].astype(backend.DTYPE)
     else:
-        y2 = lam * y.astype(DTYPE) + (1.0 - lam) * y[perm].astype(DTYPE)
+        y2 = lam * y.astype(backend.DTYPE) + (1.0 - lam) * y[perm].astype(backend.DTYPE)
 
     return X2, y2
 
@@ -399,6 +410,7 @@ class CategorySwapWithinClass:
     This class operates on a single row, but needs reference pools.
     """
     def __init__(self, X_ref, y_ref, cat_idx, p_row=0.3, p_cat=0.5):
+        xp = backend.xp
         self.Xr = _ensure_2d(X_ref)
         self.yr = xp.asarray(y_ref).astype(xp.int64)
         self.cat_idx = [int(i) for i in cat_idx]
@@ -424,6 +436,7 @@ class CategorySwapWithinClass:
         return (x2, y2) if len(sample) == 2 else (x2, y2, *sample[2:])
 
     def _swap(self, x, y):
+        xp = backend.xp
         if _rand() > self.p_row:
             return x, y
         x = xp.asarray(x).copy()
@@ -449,24 +462,25 @@ def rare_category_sample_weights(X, cat_idx, power=1.0, eps=1e-6):
 
     weight(row) = mean_i (1 / freq(category_i)^power)
     """
+    xp = backend.xp
     X = _ensure_2d(X)
     cat_idx = [int(i) for i in cat_idx]
 
     N = int(X.shape[0])
-    w = xp.zeros((N,), dtype=DTYPE)
+    w = xp.zeros((N,), dtype=backend.DTYPE)
 
     for ci in cat_idx:
         col = X[:, ci].astype(xp.int64)
         u, c = _unique_counts_1d(col)
         # map category -> freq
         # compute freq per row by matching u
-        freq = xp.zeros((N,), dtype=DTYPE)
+        freq = xp.zeros((N,), dtype=backend.DTYPE)
         for ui in range(int(u.shape[0])):
             mask = (col == u[ui])
             freq[mask] = float(c[ui])
         w += 1.0 / xp.power(freq + eps, power)
 
-    w = w / float(len(cat_idx)) if cat_idx else xp.ones((N,), dtype=DTYPE)
+    w = w / float(len(cat_idx)) if cat_idx else xp.ones((N,), dtype=backend.DTYPE)
     return w
 
 
@@ -474,6 +488,7 @@ def rare_category_resample(X, y=None, cat_idx=None, n_samples=None, power=1.0):
     """
     Oversample rows with rare categories using weighted sampling.
     """
+    xp = backend.xp
     X = _ensure_2d(X)
     N = int(X.shape[0])
     if n_samples is None:

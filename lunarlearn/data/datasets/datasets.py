@@ -22,8 +22,6 @@ from lunarlearn.data.datasets.utils import (get_data_home,
                                             _unpickle,
                                             _md5)
 
-xp = backend.xp
-DTYPE = np.dtype(backend.DTYPE)
 
 
 def load_iris(*, return_X_y=True, as_dataset=False, dtype=None, shuffle=False, random_state=None, data_home=None):
@@ -31,7 +29,7 @@ def load_iris(*, return_X_y=True, as_dataset=False, dtype=None, shuffle=False, r
     Iris (UCI): 150 x 4, 3 classes.
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
     home = get_data_home(data_home)
     ddir = os.path.join(home, "iris")
     url = "https://archive.ics.uci.edu/ml/machine-learning-databases/iris/iris.data"
@@ -71,7 +69,7 @@ def load_wine(*, return_X_y=True, as_dataset=False, dtype=None, shuffle=False, r
     Wine (UCI): 178 x 13, 3 classes. First column is class label (1..3).
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
     home = get_data_home(data_home)
     ddir = os.path.join(home, "wine")
     url = "https://archive.ics.uci.edu/ml/machine-learning-databases/wine/wine.data"
@@ -105,7 +103,7 @@ def load_breast_cancer_wisconsin(*, return_X_y=True, as_dataset=False, dtype=Non
     File format: id, diagnosis, 30 features.
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
     home = get_data_home(data_home)
     ddir = os.path.join(home, "wdbc")
     url = "https://archive.ics.uci.edu/ml/machine-learning-databases/breast-cancer-wisconsin/wdbc.data"
@@ -141,7 +139,7 @@ def load_digits(*, return_X_y=True, as_dataset=False, dtype=None, shuffle=False,
     Each row: 64 integers (0..16), then class (0..9).
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
     home = get_data_home(data_home)
     ddir = os.path.join(home, "optdigits")
     base = "https://archive.ics.uci.edu/ml/machine-learning-databases/optdigits/"
@@ -198,7 +196,7 @@ def load_titanic(*, return_X_y=True, as_dataset=False, dtype=None, shuffle=False
       - 'none'    : returns raw strings mixed in X (not recommended unless you handle it)
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
     home = get_data_home(data_home)
     ddir = os.path.join(home, "titanic")
     url = "https://www.openml.org/data/get_csv/16826755/phpMYEkMl"
@@ -300,7 +298,7 @@ def load_adult(
     - missing values are marked as '?'
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
 
     home = get_data_home(data_home)
     ddir = os.path.join(home, "adult")
@@ -422,7 +420,7 @@ def load_california_housing(
     Downloads a tgz archive and returns X:(N,8), y:(N,).
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
 
     home = get_data_home(data_home)
     ddir = os.path.join(home, "california_housing")
@@ -482,7 +480,7 @@ def load_diabetes(
     Downloads the raw CSV files.
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
 
     home = get_data_home(data_home)
     ddir = os.path.join(home, "diabetes")
@@ -536,7 +534,7 @@ def load_ames_housing(
     Downloads a CSV mirror and builds numeric X.
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
 
     home = get_data_home(data_home)
     ddir = os.path.join(home, "ames_housing")
@@ -780,7 +778,7 @@ def load_sms_spam(
       y: xp.int64 (0=ham, 1=spam)
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
 
     home = get_data_home(data_home)
     ddir = os.path.join(home, "sms_spam")
@@ -855,7 +853,7 @@ def load_imdb_reviews(
       y: xp.int64 (0=neg, 1=pos)
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
     if subset not in ("train", "test", "all"):
         raise ValueError("subset must be 'train', 'test', or 'all'")
 
@@ -925,7 +923,7 @@ def load_mnist(
     MNIST (IDX gzip). Returns X as (N,1,28,28) float in NCHW.
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
     if subset not in ("train", "test", "all"):
         raise ValueError("subset must be 'train', 'test', or 'all'")
 
@@ -1000,7 +998,7 @@ def load_fashion_mnist(
     Fashion-MNIST (IDX gzip). Returns X as (N,1,28,28) float in NCHW.
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
     if subset not in ("train", "test", "all"):
         raise ValueError("subset must be 'train', 'test', or 'all'")
 
@@ -1071,7 +1069,7 @@ def load_olivetti_faces(
       y: (N,) int64 labels (0..39)
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
 
     home = get_data_home(data_home)
     ddir = os.path.join(home, "olivetti_faces")
@@ -1138,7 +1136,7 @@ def load_movielens(
       y: (N,) float ratings
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
     if version not in ("100k", "1m"):
         raise ValueError("version must be '100k' or '1m'")
 
@@ -1217,7 +1215,7 @@ def load_goodbooks_10k(
       y: (N,) float rating
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
 
     home = get_data_home(data_home)
     ddir = os.path.join(home, "goodbooks_10k")
@@ -1273,7 +1271,7 @@ def load_cifar10(
     y: xp.int64 in [0..9].
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
     if subset not in ("train", "test", "all"):
         raise ValueError("subset must be 'train', 'test', or 'all'")
 
@@ -1350,7 +1348,7 @@ def load_cifar100(
     y: xp.int64 in [0..99] if fine, or [0..19] if coarse.
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
     if subset not in ("train", "test", "all"):
         raise ValueError("subset must be 'train', 'test', or 'all'")
     if label_mode not in ("fine", "coarse"):
@@ -1428,7 +1426,7 @@ def load_svhn(
     y: xp.int64 in [0..9] with original '10' remapped to 0.
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
     if subset not in ("train", "test", "all"):
         raise ValueError("subset must be 'train', 'test', or 'all'")
 
@@ -1513,7 +1511,7 @@ def load_stl10(
     y: xp.int64 in [0..9], unlabeled (if included) uses -1.
     """
     if dtype is None:
-        dtype = DTYPE
+        dtype = np.dtype(backend.DTYPE)
     if subset not in ("train", "test", "all"):
         raise ValueError("subset must be 'train', 'test', or 'all'")
 

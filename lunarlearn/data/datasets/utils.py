@@ -11,8 +11,6 @@ import pickle
 
 import lunarlearn.core.backend.backend as backend
 
-xp = backend.xp
-SEED = backend.SEED
 
 
 def get_data_home(data_home=None) -> str:
@@ -103,8 +101,9 @@ def _get_rng(random_state):
     """
     Return a RandomState-like object for both numpy and cupy.
     """
+    xp = backend.xp
     if random_state is None:
-        random_state = SEED
+        random_state = backend.SEED
     # numpy.random.RandomState, cupy.random.RandomState both exist
     return xp.random.RandomState(int(random_state))
 

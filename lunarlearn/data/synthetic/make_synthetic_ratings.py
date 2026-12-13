@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.synthetic.utils import _get_rng
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_synthetic_ratings(
@@ -30,8 +28,9 @@ def make_synthetic_ratings(
     Synthetic recommender ratings generator with optional popularity/activity-biased missingness.
     Returns triplets (user_idx, item_idx, rating_or_label [, timestamps]).
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     if not (0.0 <= sparsity < 1.0):
         raise ValueError("sparsity must be in [0, 1)")
     if rank < 1:

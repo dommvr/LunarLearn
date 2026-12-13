@@ -5,10 +5,10 @@ from typing import Iterable, Iterator, Tuple, Optional
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 
 def _to_xp_array(y):
+    xp = backend.xp
     if isinstance(y, Tensor):
         return y.data
     return xp.asarray(y)
@@ -41,9 +41,9 @@ def train_test_split_indices(
     n_samples: int,
     test_size: float | int | None = None,
     shuffle: bool = True,
-    stratify: Optional[Tensor | xp.ndarray | Iterable] = None,
+    stratify: Optional[Tensor | backend.xp.ndarray | Iterable] = None,
     random_state: Optional[int] = None,
-) -> Tuple[xp.ndarray, xp.ndarray]:
+) -> Tuple[backend.xp.ndarray, backend.xp.ndarray]:
     """
     Return train/test indices for splitting a dataset of size n_samples.
 
@@ -69,6 +69,7 @@ def train_test_split_indices(
     train_idx : xp.ndarray, shape (n_train,)
     test_idx : xp.ndarray, shape (n_test,)
     """
+    xp = backend.xp
     if n_samples <= 1:
         raise ValueError("n_samples must be > 1 for train/test split.")
 
@@ -146,10 +147,11 @@ class KFold:
         self.shuffle = bool(shuffle)
         self.random_state = random_state
 
-    def split(self, n_samples: int) -> Iterator[Tuple[xp.ndarray, xp.ndarray]]:
+    def split(self, n_samples: int) -> Iterator[Tuple[backend.xp.ndarray, backend.xp.ndarray]]:
         """
         Yield (train_idx, val_idx) for each fold.
         """
+        xp = backend.xp
         if n_samples < self.n_splits:
             raise ValueError("n_samples must be >= n_splits.")
 
@@ -195,7 +197,7 @@ class StratifiedKFold:
         self.shuffle = bool(shuffle)
         self.random_state = random_state
 
-    def split(self, n_samples: int, y: Tensor | xp.ndarray | Iterable) -> Iterator[Tuple[xp.ndarray, xp.ndarray]]:
+    def split(self, n_samples: int, y: Tensor | backend.xp.ndarray | Iterable) -> Iterator[Tuple[backend.xp.ndarray, backend.xp.ndarray]]:
         """
         Yield (train_idx, val_idx) for each stratified fold.
 
@@ -204,6 +206,7 @@ class StratifiedKFold:
         n_samples : int
         y : labels array-like of shape (n_samples,)
         """
+        xp = backend.xp
         y_arr = _to_xp_array(y)
         if y_arr.shape[0] != n_samples:
             raise ValueError("Length of y must match n_samples.")
@@ -287,7 +290,8 @@ class ShuffleSplit:
         self.train_size = train_size
         self.random_state = random_state
 
-    def split(self, n_samples: int) -> Iterator[Tuple[xp.ndarray, xp.ndarray]]:
+    def split(self, n_samples: int) -> Iterator[Tuple[backend.xp.ndarray, backend.xp.ndarray]]:
+        xp = backend.xp
         if n_samples <= 1:
             raise ValueError("n_samples must be > 1.")
 
@@ -345,7 +349,8 @@ class StratifiedShuffleSplit:
         self.test_size = test_size
         self.random_state = random_state
 
-    def split(self, n_samples: int, y: Tensor | xp.ndarray | Iterable) -> Iterator[Tuple[xp.ndarray, xp.ndarray]]:
+    def split(self, n_samples: int, y: Tensor | backend.xp.ndarray | Iterable) -> Iterator[Tuple[backend.xp.ndarray, backend.xp.ndarray]]:
+        xp = backend.xp
         y_arr = _to_xp_array(y)
         if y_arr.shape[0] != n_samples:
             raise ValueError("Length of y must match n_samples.")

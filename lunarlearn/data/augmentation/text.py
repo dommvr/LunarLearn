@@ -11,7 +11,6 @@ from lunarlearn.data.augmentation.utils import (_resolve_synonyms,
                                                 _normalize_whitespace)
 import string
 
-xp = backend.xp
 
 
 # ----------------------------
@@ -297,6 +296,7 @@ class TokenDropoutIds:
         self.keep_ids = set(int(x) for x in keep_ids) if keep_ids is not None else None
 
     def __call__(self, ids):
+        xp = backend.xp
         x = xp.asarray(ids, dtype=xp.int64).copy()
         T = int(x.shape[0])
         if T == 0:
@@ -325,6 +325,7 @@ class SpanMaskingIds:
         self.keep_ids = set(int(x) for x in keep_ids) if keep_ids is not None else None
 
     def __call__(self, ids):
+        xp = backend.xp
         x = xp.asarray(ids, dtype=xp.int64).copy()
         T = int(x.shape[0])
         if T == 0 or self.p <= 0:
@@ -384,6 +385,7 @@ class TextAugmentViaTokenizer:
         self.dk = decode_kwargs or {}
 
     def __call__(self, ids):
+        xp = backend.xp
         ids = xp.asarray(ids, dtype=xp.int64)
         # tokenizer likely expects python list/int array; keep it flexible
         text = self.tok.decode(ids.tolist(), **self.dk)

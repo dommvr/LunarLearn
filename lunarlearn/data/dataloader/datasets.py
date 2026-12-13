@@ -14,8 +14,6 @@ from lunarlearn.data.dataloader.utils import (_to_tensor_tree,
                                               _read_text_file,
                                               _tokenize_text)
 
-DTYPE = np.dtype(backend.DTYPE)
-USING = backend.USING
 
 
 @dataclass
@@ -207,7 +205,7 @@ class SequenceDataset(Dataset):
         if self.labels is not None:
             lab = self.labels[idx]
             if self.one_hot:
-                y = np.eye(int(self.num_classes), dtype=DTYPE)[int(lab)]
+                y = np.eye(int(self.num_classes), dtype=np.dtype(backend.DTYPE))[int(lab)]
             else:
                 y = np.asarray(int(lab), dtype=np.int64)
             sample["label"] = y
@@ -318,7 +316,7 @@ class ImageDataset(Dataset):
         self.target_transform = target_transform
         self.return_path = return_path
         self.label_dtype = label_dtype
-        self.x_dtype = DTYPE if x_dtype is None else x_dtype
+        self.x_dtype = np.dtype(backend.DTYPE) if x_dtype is None else x_dtype
 
         self.class_names = sorted(
             d for d in os.listdir(self.folder_path)
@@ -409,7 +407,7 @@ class CSVImageDataset(Dataset):
         self.target_transform = target_transform
         self.return_path = return_path
         self.label_dtype = label_dtype
-        self.x_dtype = DTYPE if x_dtype is None else x_dtype
+        self.x_dtype = np.dtype(backend.DTYPE) if x_dtype is None else x_dtype
 
         self.samples = []
         with open(csv_file, "r", newline="") as f:
@@ -497,7 +495,7 @@ class TextFolderDataset(Dataset):
     ):
         super().__init__(to_tensor=to_tensor)
         if dtype is None:
-            dtype = DTYPE
+            dtype = np.dtype(backend.DTYPE)
 
         self.root = root
         self.tokenizer = tokenizer
@@ -582,7 +580,7 @@ class CSVTextDataset(Dataset):
     ):
         super().__init__(to_tensor=to_tensor)
         if dtype is None:
-            dtype = DTYPE
+            dtype = np.dtype(backend.DTYPE)
 
         self.csv_file = csv_file
         self.text_col = text_col
@@ -675,7 +673,7 @@ class JSONLTextDataset(Dataset):
     ):
         super().__init__(to_tensor=to_tensor)
         if dtype is None:
-            dtype = DTYPE
+            dtype = np.dtype(backend.DTYPE)
 
         self.jsonl_file = jsonl_file
         self.text_key = text_key
@@ -725,7 +723,7 @@ class JSONLTextDataset(Dataset):
             if self.label_key is not None and self.label_key in it:
                 lab = int(it[self.label_key])
                 if self.one_hot:
-                    y = np.eye(int(self.num_classes), dtype=DTYPE)[lab]
+                    y = np.eye(int(self.num_classes), dtype=np.dtype(backend.DTYPE))[lab]
                 else:
                     y = np.asarray(lab, dtype=np.int64)
                 out["label"] = y

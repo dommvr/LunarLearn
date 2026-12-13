@@ -11,8 +11,6 @@ from lunarlearn.data.synthetic.utils import (_get_rng,
                                              _bbox_from_vertices)
 import math
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_shapes_detection(
@@ -46,8 +44,9 @@ def make_shapes_detection(
     Returns:
       samples: list of dicts length n_samples
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     H = W = int(image_size)
     if channels not in (1, 3):
         raise ValueError("channels must be 1 or 3")

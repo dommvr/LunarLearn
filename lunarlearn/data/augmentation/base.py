@@ -1,6 +1,5 @@
 import lunarlearn.core.backend.backend as backend
 
-xp = backend.xp
 
 
 class Compose:
@@ -19,6 +18,7 @@ class RandomApply:
         self.p = float(p)
 
     def __call__(self, sample):
+        xp = backend.xp
         if float(xp.random.rand()) < self.p:
             return self.transform(sample)
         return sample
@@ -29,6 +29,7 @@ class RandomChoice:
         self.transforms = list(transforms)
 
     def __call__(self, sample):
+        xp = backend.xp
         i = int(xp.random.randint(0, len(self.transforms)))
         return self.transforms[i](sample)
 

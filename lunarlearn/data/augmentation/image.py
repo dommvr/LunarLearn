@@ -14,8 +14,6 @@ from lunarlearn.data.augmentation.utils import (_as_float_img,
 from lunarlearn.core import Tensor
 import math
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 # --------------------------------------------
@@ -30,6 +28,7 @@ class RandomCropPadResize:
         self.mode = mode
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         if float(xp.random.rand()) > self.p:
             return resize_chw(img, self.out_h, self.out_w, mode=self.mode)
@@ -49,6 +48,7 @@ class RandomHorizontalFlip:
         self.p = float(p)
 
     def __call__(self, img):
+        xp = backend.xp
         if float(xp.random.rand()) < self.p:
             return img[:, :, ::-1]
         return img
@@ -59,6 +59,7 @@ class RandomVerticalFlip:
         self.p = float(p)
 
     def __call__(self, img):
+        xp = backend.xp
         if float(xp.random.rand()) < self.p:
             return img[:, ::-1, :]
         return img
@@ -71,6 +72,7 @@ class RandomRotation:
         self.padding = padding
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         C, H, W = img.shape
         a = float(xp.random.uniform(-self.deg, self.deg)) * math.pi / 180.0
@@ -95,6 +97,7 @@ class RandomTranslate:
         self.padding = padding
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         dx = float(xp.random.uniform(-self.max_shift, self.max_shift))
         dy = float(xp.random.uniform(-self.max_shift, self.max_shift))
@@ -110,6 +113,7 @@ class RandomShear:
         self.padding = padding
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         shx = float(xp.random.uniform(-self.shear, self.shear))
         shy = float(xp.random.uniform(-self.shear, self.shear))
@@ -144,6 +148,7 @@ class RandomAffine:
         self.padding = padding
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         C, H, W = img.shape
         a = float(xp.random.uniform(-self.deg, self.deg)) * math.pi / 180.0
@@ -187,6 +192,7 @@ class RandomZoom:
         self.padding = padding
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         C, H, W = img.shape
         sc = float(xp.random.uniform(self.scale[0], self.scale[1]))
@@ -207,6 +213,7 @@ class RandomPerspective:
         self.padding = padding
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         if float(xp.random.rand()) > self.p:
             return img
@@ -285,6 +292,7 @@ class ColorJitter:
         self.p = float(p)
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         if float(xp.random.rand()) > self.p:
             return img
@@ -334,6 +342,7 @@ class GammaCorrection:
         self.p = float(p)
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         if float(xp.random.rand()) > self.p:
             return img
@@ -346,6 +355,7 @@ class RandomGrayscale:
         self.p = float(p)
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         if img.shape[0] != 3 or float(xp.random.rand()) > self.p:
             return img
@@ -358,6 +368,7 @@ class Invert:
         self.p = float(p)
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         if float(xp.random.rand()) < self.p:
             return 1.0 - img
@@ -370,6 +381,7 @@ class Solarize:
         self.p = float(p)
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         if float(xp.random.rand()) > self.p:
             return img
@@ -382,6 +394,7 @@ class Posterize:
         self.p = float(p)
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         if float(xp.random.rand()) > self.p:
             return img
@@ -399,6 +412,7 @@ class HistogramEqualize:
         self.p = float(p)
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         if float(xp.random.rand()) > self.p:
             return img
@@ -427,6 +441,7 @@ class GaussianNoise:
         self.p = float(p)
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         if float(xp.random.rand()) > self.p:
             return img
@@ -441,6 +456,7 @@ class SaltPepperNoise:
         self.p = float(p)
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         if float(xp.random.rand()) > self.p:
             return img
@@ -458,6 +474,7 @@ class GaussianBlur:
         self.p = float(p)
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         if float(xp.random.rand()) > self.p:
             return img
@@ -475,6 +492,7 @@ class MotionBlur:
         self.p = float(p)
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         if float(xp.random.rand()) > self.p:
             return img
@@ -499,6 +517,7 @@ class FakeJPEGArtifacts:
         self.p = float(p)
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         if float(xp.random.rand()) > self.p:
             return img
@@ -527,6 +546,7 @@ class RandomErasing:
         self.value = value
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         if float(xp.random.rand()) > self.p:
             return img
@@ -559,6 +579,7 @@ class GridMask:
         self.ratio = float(ratio)
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         if float(xp.random.rand()) > self.p:
             return img
@@ -584,6 +605,7 @@ def mixup_batch(X, Y, alpha=0.2):
     Y: (N, K) one-hot or (N,) class indices (prefer one-hot)
     Returns mixed (X, Y).
     """
+    xp = backend.xp
     if isinstance(X, Tensor):
         Xd = X.data
     else:
@@ -613,6 +635,7 @@ def cutmix_batch(X, Y, alpha=1.0):
     X: (N,C,H,W)
     Y: (N,K) preferred
     """
+    xp = backend.xp
     if isinstance(X, Tensor):
         Xd = X.data
     else:
@@ -668,6 +691,7 @@ class ElasticTransform:
         self.padding = padding
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         if float(xp.random.rand()) > self.p:
             return img
@@ -713,12 +737,13 @@ class RandomDistortion:
 
 class Normalize:
     def __init__(self, mean, std, eps=1e-6):
-        self.mean = xp.asarray(mean, dtype=DTYPE).reshape(-1, 1, 1)
-        self.std = xp.asarray(std, dtype=DTYPE).reshape(-1, 1, 1)
+        xp = backend.xp
+        self.mean = xp.asarray(mean, dtype=backend.DTYPE).reshape(-1, 1, 1)
+        self.std = xp.asarray(std, dtype=backend.DTYPE).reshape(-1, 1, 1)
         self.eps = float(eps)
 
     def __call__(self, img):
-        img = _as_float_img(img, dtype=DTYPE)
+        img = _as_float_img(img, dtype=backend.DTYPE)
         return (img - self.mean) / (self.std + self.eps)
 
 
@@ -728,6 +753,7 @@ class RandomChannelDropout:
         self.drop_value = float(drop_value)
 
     def __call__(self, img):
+        xp = backend.xp
         img = _as_float_img(img)
         C, H, W = img.shape
         if C <= 1 or float(xp.random.rand()) > self.p:

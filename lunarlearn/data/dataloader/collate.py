@@ -1,6 +1,5 @@
 import numpy as np
 
-import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.dataloader.utils import (_is_np_array,
                                               _try_stack_np,
                                               _is_np_scalar, 
@@ -8,7 +7,6 @@ from lunarlearn.data.dataloader.utils import (_is_np_array,
                                               _try_stack_any)
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 
 def _collate(batch):

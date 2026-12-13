@@ -1,21 +1,21 @@
 import lunarlearn.core.backend.backend as backend
 import re
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 # ----------------------------
 # Image Helpers
 # ----------------------------
 
 def _as_float_img(x, dtype=None):
+    xp = backend.xp
     if dtype is None:
-        dtype = x.dtype if hasattr(x, "dtype") else DTYPE
+        dtype = x.dtype if hasattr(x, "dtype") else backend.DTYPE
     x = xp.asarray(x, dtype=dtype)
     return x
 
 
 def _clamp01(x):
+    xp = backend.xp
     return xp.clip(x, 0.0, 1.0)
 
 
@@ -24,6 +24,7 @@ def _grid_sample_chw(img, grid_y, grid_x, mode="bilinear", padding="zeros"):
     img: (C,H,W)
     grid_y, grid_x: (Hout, Wout) float coords in source pixel space
     """
+    xp = backend.xp
     C, H, W = img.shape
     Hout, Wout = grid_y.shape
 
@@ -87,6 +88,7 @@ def _grid_sample_chw(img, grid_y, grid_x, mode="bilinear", padding="zeros"):
 
 
 def resize_chw(img, out_h, out_w, mode="bilinear"):
+    xp = backend.xp
     img = _as_float_img(img)
     C, H, W = img.shape
     yy = xp.linspace(0, H - 1, int(out_h), dtype=img.dtype)
@@ -105,6 +107,7 @@ def center_crop_chw(img, crop_h, crop_w):
 
 
 def pad_chw(img, pad, value=0.0):
+    xp = backend.xp
     img = _as_float_img(img)
     C, H, W = img.shape
     if isinstance(pad, int):
@@ -120,6 +123,7 @@ def affine_chw(img, M, out_h=None, out_w=None, mode="bilinear", padding="zeros")
     """
     M: 2x3 mapping output -> input (pixel space)
     """
+    xp = backend.xp
     img = _as_float_img(img)
     C, H, W = img.shape
     if out_h is None:
@@ -140,6 +144,7 @@ def perspective_chw(img, Hm, out_h=None, out_w=None, mode="bilinear", padding="z
     """
     Hm: 3x3 homography mapping output -> input (pixel space)
     """
+    xp = backend.xp
     img = _as_float_img(img)
     C, H, W = img.shape
     if out_h is None:
@@ -159,6 +164,7 @@ def perspective_chw(img, Hm, out_h=None, out_w=None, mode="bilinear", padding="z
 
 # homography helper (DLT)
 def _homography_from_4pts(dst_pts, src_pts, dtype):
+    xp = backend.xp
     # dst_pts: (x,y) output, src_pts: (x,y) input
     A = []
     b = []
@@ -180,6 +186,7 @@ def _homography_from_4pts(dst_pts, src_pts, dtype):
 
 
 def _gaussian_kernel1d(sigma, radius, dtype):
+    xp = backend.xp
     xs = xp.arange(-radius, radius + 1, dtype=dtype)
     k = xp.exp(-(xs**2) / (2.0 * sigma * sigma))
     k = k / xp.sum(k)
@@ -187,6 +194,7 @@ def _gaussian_kernel1d(sigma, radius, dtype):
 
 
 def _conv1d_h(img, k):
+    xp = backend.xp
     C, H, W = img.shape
     r = int((k.shape[0] - 1) // 2)
     pad = pad_chw(img, (0, 0, r, r), value=0.0)
@@ -198,6 +206,7 @@ def _conv1d_h(img, k):
 
 
 def _conv1d_v(img, k):
+    xp = backend.xp
     C, H, W = img.shape
     r = int((k.shape[0] - 1) // 2)
     pad = pad_chw(img, (r, r, 0, 0), value=0.0)
@@ -321,10 +330,12 @@ def _resolve_synonyms(synonyms):
 
 
 def _rand():
+    xp = backend.xp
     return float(xp.random.rand())
 
 
 def _randint(low, high=None):
+    xp = backend.xp
     # xp.random.randint matches numpy/cupy
     return int(xp.random.randint(int(low), int(high) if high is not None else None))
 
@@ -336,6 +347,7 @@ def _choice(seq):
 
 
 def _permutation(n):
+    xp = backend.xp
     # returns list of python ints; may transfer from GPU, but that's fine for token ops
     p = xp.random.permutation(int(n))
     try:
@@ -392,12 +404,14 @@ def _is_xp_array(x):
 
 
 def _as_xp(x, dtype=None):
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     return xp.asarray(x, dtype=dtype)
 
 
 def _ensure_2d(X):
+    xp = backend.xp
     X = xp.asarray(X)
     if X.ndim == 1:
         X = X[None, :]
@@ -407,8 +421,9 @@ def _ensure_2d(X):
 
 
 def _one_hot_if_needed(y, num_classes=None, dtype=None):
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     y = xp.asarray(y)
     if y.ndim == 1:
         if num_classes is None:
@@ -419,11 +434,13 @@ def _one_hot_if_needed(y, num_classes=None, dtype=None):
 
 
 def _safe_std(X, axis=0, eps=1e-8):
+    xp = backend.xp
     s = xp.std(X, axis=axis)
     return xp.maximum(s, xp.asarray(eps, dtype=X.dtype))
 
 
 def _unique_counts_1d(a):
+    xp = backend.xp
     # works for ints/strings not supported; for categorical use encoded ints
     a = xp.asarray(a)
     u = xp.unique(a)
@@ -434,8 +451,9 @@ def _unique_counts_1d(a):
 
 
 def _sample_indices_weighted(weights, n):
+    xp = backend.xp
     # weights: (N,) nonnegative
-    w = xp.asarray(weights, dtype=DTYPE)
+    w = xp.asarray(weights, dtype=backend.DTYPE)
     w = xp.maximum(w, 0)
     s = float(w.sum())
     if s <= 0:
@@ -452,6 +470,7 @@ def _knn_indices(A, k=5):
     Returns neighbor indices (M,k) excluding self.
     Playground-friendly, not speed-champion.
     """
+    xp = backend.xp
     A = _ensure_2d(A)
     M = int(A.shape[0])
     # distances squared: (M,M)
@@ -473,6 +492,7 @@ def _ensure_ct(x):
     """
     Accepts (T,), (C,T). Returns (C,T).
     """
+    xp = backend.xp
     x = xp.asarray(x)
     if x.ndim == 1:
         return x[None, :]
@@ -488,6 +508,7 @@ def _restore_shape(x_ct, original_ndim):
 
 
 def _linspace(dtype, start, stop, num):
+    xp = backend.xp
     return xp.linspace(dtype(type(start))(start), dtype(type(stop))(stop), int(num), dtype=dtype)
 
 
@@ -497,6 +518,7 @@ def _interp1d_ct(x_ct, t_src, mode="linear"):
     t_src: (Tout,) float indices in [0, T-1]
     Returns: (C,Tout) sampled from x_ct
     """
+    xp = backend.xp
     C, T = x_ct.shape
     Tout = int(t_src.shape[0])
 
@@ -521,6 +543,7 @@ def _smooth1d(v, k=9):
     """
     Simple box smoothing. v: (T,) float
     """
+    xp = backend.xp
     T = int(v.shape[0])
     k = int(k)
     if k <= 1 or T < 2:

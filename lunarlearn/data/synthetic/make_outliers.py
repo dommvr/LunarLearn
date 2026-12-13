@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.synthetic.utils import _get_rng
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_outliers(
@@ -24,8 +22,9 @@ def make_outliers(
         X: (n_samples, n_features)
         y: (n_samples,) with 0=inlier, 1=outlier
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     if outlier_ratio < 0 or outlier_ratio >= 1:
         raise ValueError("outlier_ratio must be in [0, 1)")
     if n_features < 1:

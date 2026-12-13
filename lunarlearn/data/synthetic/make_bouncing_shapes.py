@@ -9,8 +9,6 @@ from lunarlearn.data.synthetic.utils import (_get_rng,
                                              _resolve_pair_collision)
 import math
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def make_bouncing_shapes(
@@ -46,8 +44,9 @@ def make_bouncing_shapes(
         events: (N, T-1) int64 where 0=no event, 1=collision, 2=merge
         X_next, Y_next: (N, T-1, C, H, W) for next-frame prediction
     """
+    xp = backend.xp
     if dtype is None:
-        dtype = DTYPE
+        dtype = backend.DTYPE
     H = W = int(frame_size)
     T = int(seq_len)
     if channels not in (1, 3):
