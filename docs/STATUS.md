@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — przegląd F2.3N-C zakończony, Z-056 i Z-057 przyjęte. Następne zadanie to F2.3a.
+Ostatnia aktualizacja: 2026-12-13 — testy F2.3a zakończone. Następne zadanie to F2.3aN.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-13 — przegląd F2.3N-C zakończony, Z-056 i Z-0
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.3a — luki w testach warstw podstawowych (PLAN.md §6, „Faza F2”), potem F2.3aN i F2.4. K-095 pozostaje oznaczony `xfail` do F2.5N. |
-| Testy | F2.3N. `pytest` — 4257 passed, 1 xfailed (K-095), 0 failed, 0 skipped. `pytest -m gpu` — 3851 passed, 0 xfailed, 0 failed, 0 skipped. |
+| Następne zadanie | F2.3aN — naprawa K-325–K-327 (PLAN.md §6, „Faza F2”), potem F2.4. K-095 pozostaje oznaczony `xfail` do F2.5N. |
+| Testy | F2.3a. `pytest` — 4270 passed, 14 xfailed, 0 failed, 0 skipped. `pytest -m gpu` dla `test_dense.py` i `test_dropout.py` — 2 passed, 1 xfailed, 0 failed, 0 skipped. Ostatni pełny przebieg GPU (F2.3N-C) — 3851 passed. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -342,6 +342,31 @@ spowodowało porażkę wskazanego testu uruchomionego z `--runxfail`.
 | Własna aktywacja przekazana do `auto`, w konstruktorze albo w `initialize` | `nn/layers/dense.py:81,114` |
 | `output_shape` równe zawsze `(nodes,)`, także dla wejść 3D i większych | `nn/layers/dense.py:130` |
 
+### Weryfikacja F2.3a
+
+| Grupa | Wynik | Markery |
+|---|---|---|
+| `Dense`: oba układy wag, `auto`, kształty 2D–4D | Wszystkie przypadki przechodzą na CPU | — |
+| `Dense` z ReLU i biasem → `Dropout` w `autocast` | 1 passed na GPU, wyjścia float16, parametry i gradienty float32 | — |
+| `Dropout`: urządzenie, typ i stan | 4 xfailed na CPU, 1 xfailed na GPU | K-325 |
+| `Dense`: starszy bias kolumnowy | 2 xfailed na CPU | K-326 |
+| `Dense` i `Dropout`: skalary NumPy | 2 passed (`gain` w `Dense` i `keep_prob` w `Dropout` dla `np.float64`), 7 xfailed na CPU | K-327 |
+
+- Pełny szybki `pytest` trwał 101 s. Ruff zaliczył oba zmienione pliki testowe. `ruff check lunarlearn tests`
+  zgłasza 76 dotychczasowych problemów, a ostrzeżenia GELU odpowiadają K-313. Nie znaleziono nowych K ani propozycji Z.
+- Na kopii z tymczasowymi poprawkami z promptu F2.3aN oba pliki przeszły z `--runxfail`: 99 przypadków CPU i 3 GPU.
+
+Każde uszkodzenie uruchomiono osobno na kopii pakietu poza repozytorium.
+
+| Celowe uszkodzenie | Testy, które je wykryły |
+|---|---|
+| Losowanie wag bezpośrednio w układzie `(n_in, nodes)` | `test_dense_transposed_initialization_preserves_weights` dla `he`, `lecun`, `xavier`, `auto` |
+| Normalizacja wag zawsze po osi 1 | `test_dense_normalizes_each_output_weight_vector[transposed]` |
+| Brak nazwy aktywacji w `initialize_weights` | `test_dense_auto_initializer_matches_activation[relu]` |
+| Przekazanie własnej aktywacji do `get_initialization` w konstruktorze | `test_dense_auto_initializer_matches_activation[custom]` |
+| Przekazanie własnej aktywacji do `initialize_weights` w `initialize` | `test_dense_auto_initializer_matches_activation[custom]` |
+| `output_shape` zawsze `(nodes,)` | `test_dense_records_shapes_after_first_forward[3d]` i `[4d]` |
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -381,7 +406,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Mixed precision | `amp/` | Rdzeń | L4 | L4 | D-058 wdrożona. Redukcje i straty zachowują typ mastera. Potwierdzono gradienty na CPU i GPU, na CPU również wspólną skalę dwóch modeli względem `torch.amp.GradScaler`. F1.10b pokrywa akumulację, przerwanie iteracji, zwalnianie modeli oraz stan skalera. Integracja z `Trainer` czeka na K-245 i K-252 (F2.7). |
 | Module, kontenery, Stateful | `nn/*.py`, `nn/layers/base_layer.py`, `core/stateful.py` | Rdzeń | L4 | L2 | Zgodność forwardu i gradientów `Sequential` z PyTorchem. F2.1N potwierdziło przejście po drzewie, unikatowe parametry, inspekcję, niezależne kopie stanu i wczytanie leniwych wag przed pierwszym forwardem. Sprawdzono wczytanie stanu CPU ↔ GPU i zachowanie cykli oraz współdzielenia przez `Stateful.to`. F2.1a pokrywa kopie zwykłych tablic, ponowny zapis stanu odłożonego, tryby po `summary`, liczniki i krotki. F2.1aN potwierdza gradienty po `summary`, inspekcję dzieci warstw, `SharedBlock` dla zwykłego `Module`, przejście po zagnieżdżonych sekwencjach i walidację ich długości przy wczytywaniu stanu. `zero_grad` czeka na K-095. Otwarte też K-304 (F3, F7), K-302 i K-305 (F4). |
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L4 | F2.2N potwierdziło wartości i gradienty aktywacji oraz rozkłady i ortogonalność wag na CPU i w przypadkach GPU z F2.2. F2.2a sprawdza flagę `uniform`, losowość `Orthogonal` i domyślny bias. F2.2aN potwierdziło pojedyncze wywołanie hooków na wyniku końcowym, zachowanie float32 przy skalowaniu wag i działanie `leaky_relu` na CPU przy aktywnym GPU. Integracja z warstwami konwolucyjnymi i RNN pozostaje w K-060 i K-265. K-313 dotyczy gradientu `power` w rdzeniu. |
-| Warstwy | `nn/layers/` | Rdzeń | L4 | L4 (podstawowe), L0 (pozostałe) | F2.3N potwierdziło na CPU i GPU wartości oraz gradienty `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU` i `Identity` w przypadkach opisanych w §1. `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Przegląd F2.3N-C potwierdził te wyniki. K-325–K-327 dotyczą zapisu `keep_prob` w `Dropout`, wczytywania starego biasu i skalarów NumPy w argumentach. Pozostałe warstwy czekają m.in. na K-013, K-060, K-061, K-098, K-161, K-162, K-169, K-291–K-296, K-299. `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
+| Warstwy | `nn/layers/` | Rdzeń | L4 | L4 (podstawowe), L0 (pozostałe) | F2.3N potwierdziło na CPU i GPU wartości oraz gradienty `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU` i `Identity` w przypadkach opisanych w §1. `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Przegląd F2.3N-C potwierdził te wyniki. F2.3a potwierdziło inicjalizację `auto`, skalę i normalizację przy transpozycji wag, metadane kształtu oraz `Dense` i `Dropout` na GPU w `autocast`. K-325–K-327 mają testy `xfail` i czekają na F2.3aN. Pozostałe warstwy czekają m.in. na K-013, K-060, K-061, K-098, K-161, K-162, K-169, K-291–K-296, K-299. `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L0 | YOLOLoss zależy od `train/models/detection/utils.py`. Wartości i gradienty CrossEntropy, MSE i strat binarnych zgodne z PyTorchem w sondzie F1.11. K-230, K-231, K-287. |
 | Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L0 | `Adam` ma test przeniesienia stanu po pierwszym kroku i zgodności drugiego kroku z CPU (L1 dla tego wariantu). Dla `SGD` sprawdzono jeden krok bez biasu na CPU i GPU względem wzoru `W − lr · grad` z gradientem PyTorcha. K-095, K-204, K-222, K-270–K-273, K-288, K-297 |
 | Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L0 | K-226, K-254 |

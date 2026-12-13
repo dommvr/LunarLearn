@@ -10,6 +10,7 @@ from lunarlearn.core.backend import backend
 from lunarlearn.nn.activations import ACTIVATIONS
 from lunarlearn.nn.container import Sequential
 from lunarlearn.nn.layers.dense import Dense
+from lunarlearn.nn.layers.dropout import Dropout
 from lunarlearn.nn.layers.flatten import Flatten
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
@@ -54,6 +55,10 @@ def _assert_matches_linear(layer, x, activation):
         assert_close_torch(layer.b.grad, linear.bias.grad[None, :])
 
 
+def _square(x):
+    return x * x
+
+
 @pytest.mark.parametrize("name", ACTIVATIONS)
 @pytest.mark.parametrize("with_bias", [False, True], ids=["no-bias", "explicit-bias"])
 def test_dense_activation_matches_torch(lunar, name, with_bias):
@@ -63,7 +68,7 @@ def test_dense_activation_matches_torch(lunar, name, with_bias):
     assert layer.b is None
     layer.W.data[...] = _WEIGHTS
     if with_bias:
-        # Exercise bias autograd independently of the default allocation (K-199).
+        # K-199 fixed the default bias shape. An explicit bias isolates the gradient check.
         layer.b = lunar.Parameter(_BIAS.copy(), requires_grad=True)
     x = lunar.Tensor(_VALUES.copy(), requires_grad=True)
     _assert_matches_linear(layer, x, TORCH_ACTIVATIONS[name])
@@ -117,17 +122,19 @@ def test_dense_transposed_weights(lunar):
     assert_close_torch(layer.b.grad, ref_bias.grad)
 
 
-def test_dense_normalizes_each_output_weight_vector(lunar):
-    layer = Dense(3, w_init="he", bias=False, weight_norm=True)
+@pytest.mark.parametrize("transpose_weight", [False, True], ids=["default", "transposed"])
+def test_dense_normalizes_each_output_weight_vector(lunar, transpose_weight):
+    layer = Dense(3, w_init="he", bias=False, weight_norm=True, transpose_weight=transpose_weight)
     layer.initialize((4,))
-    layer.W.data[...] = _WEIGHTS * np.array([[0.5], [2.0], [4.0]])
+    weights = _WEIGHTS * np.array([[0.5], [2.0], [4.0]])
+    layer.W.data[...] = weights.T if transpose_weight else weights
     x = lunar.Tensor(_VALUES.copy(), requires_grad=True)
     ref_x = to_torch(_VALUES, requires_grad=True)
-    weight = to_torch(layer.W.data, requires_grad=True)
+    weight = to_torch(weights, requires_grad=True)
     norms = weight.square().sum(dim=1, keepdim=True).sqrt()
     _backward(layer(x), ref_x @ (weight / (norms + 1e-8)).T)
     assert_close_torch(x.grad, ref_x.grad)
-    assert_close_torch(layer.W.grad, weight.grad)
+    assert_close_torch(layer.W.grad, weight.grad.T if transpose_weight else weight.grad)
 
 
 @pytest.mark.parametrize("training", [True, False], ids=["train", "eval"])
@@ -169,10 +176,43 @@ def test_dense_initializes_lazily_and_reuses_weights(lunar):
     assert layer.W is weights
 
 
-def test_dense_records_input_shape_after_first_forward(lunar):
+@pytest.mark.parametrize("shape", [(2, 4), (2, 5, 4), (2, 5, 6, 4)], ids=["2d", "3d", "4d"])
+def test_dense_records_shapes_after_first_forward(lunar, shape):
     layer = Dense(3, w_init="he", bias=False)
-    layer(lunar.Tensor(_VALUES.copy()))
-    assert layer.input_shape == (4,)
+    out = layer(lunar.Tensor(np.zeros(shape)))
+    assert layer.input_shape == shape[1:]
+    assert layer.output_shape == (*shape[1:-1], 3)
+    assert out.shape == (shape[0], *layer.output_shape)
+
+
+@pytest.mark.parametrize("w_init", ["he", "lecun", "xavier", "auto"])
+def test_dense_transposed_initialization_preserves_weights(lunar, w_init):
+    options = {"activation": "relu", "w_init": w_init}
+    default = Dense(3, **options)
+    transposed = Dense(3, transpose_weight=True, **options)
+    backend.set_seed(23)
+    default.initialize((4,))
+    backend.set_seed(23)
+    transposed.initialize((4,))
+    # D-061 defines the initializer's shape independently of the storage layout.
+    np.testing.assert_array_equal(transposed.W.data, default.W.data.T)
+
+
+@pytest.mark.parametrize("activation,w_init,bias_value", [
+    pytest.param("relu", "he", 0.01, id="relu"),
+    pytest.param("tanh", "xavier", 0.0, id="tanh"),
+    pytest.param(None, "xavier", 0.0, id="linear"),
+    pytest.param(_square, "xavier", 0.0, id="custom"),
+])
+def test_dense_auto_initializer_matches_activation(lunar, activation, w_init, bias_value):
+    automatic = Dense(3, activation=activation, w_init="auto")
+    explicit = Dense(3, activation=activation, w_init=w_init)
+    backend.set_seed(23)
+    automatic.initialize((4,))
+    backend.set_seed(23)
+    explicit.initialize((4,))
+    np.testing.assert_array_equal(automatic.W.data, explicit.W.data)
+    np.testing.assert_array_equal(automatic.b.data, np.full((1, 3), bias_value))
 
 
 @pytest.mark.parametrize("uniform", [False, True], ids=["normal", "uniform"])
@@ -229,6 +269,41 @@ def test_dense_accepts_numpy_integer_width(lunar):
     assert layer.W.shape == (3, 4)
 
 
+@pytest.mark.parametrize("argument,scalar_type", [
+    pytest.param("keep_prob", np.float16, marks=pytest.mark.xfail(strict=True, reason="K-327")),
+    pytest.param("keep_prob", np.float32, marks=pytest.mark.xfail(strict=True, reason="K-327")),
+    pytest.param("keep_prob", np.float64, marks=pytest.mark.xfail(strict=True, reason="K-327")),
+    pytest.param("gain", np.float16, marks=pytest.mark.xfail(strict=True, reason="K-327")),
+    pytest.param("gain", np.float32, marks=pytest.mark.xfail(strict=True, reason="K-327")),
+    ("gain", np.float64),
+])
+def test_dense_accepts_numpy_floating_options(lunar, argument, scalar_type):
+    backend.set_dtype("float32")
+    value = 0.5 if argument == "keep_prob" else 2.0
+    layer = Dense(3, **{argument: scalar_type(value)})
+    layer.train()
+    out = layer(lunar.Tensor(_VALUES.astype(np.float32)))
+    assert getattr(layer, argument) == value
+    assert out.dtype == np.float32
+
+
+@pytest.mark.xfail(strict=True, reason="K-326")
+@pytest.mark.parametrize("initialized", [True, False], ids=["initialized", "lazy"])
+def test_dense_rejects_legacy_column_bias(lunar, initialized):
+    source = Dense(3)
+    source.initialize((4,))
+    state = source.state_dict()
+    state["b"]["master_data"] = _BIAS.T.copy()
+
+    target = Dense(3)
+    if initialized:
+        target.initialize((4,))
+    with pytest.raises(ValueError, match="shape"):
+        target.load_state_dict(state)
+        if not initialized:
+            target(lunar.Tensor(_VALUES.copy()))
+
+
 def test_dense_accepts_custom_initializer(lunar):
     def initialize(shape):
         assert shape == (3, 4)
@@ -241,10 +316,7 @@ def test_dense_accepts_custom_initializer(lunar):
 
 
 def test_dense_accepts_custom_activation(lunar):
-    def square(x):
-        return x * x
-
-    layer = Dense(3, activation=square, w_init="he", bias=False)
+    layer = Dense(3, activation=_square, w_init="he", bias=False)
     _assert_matches_linear(layer, lunar.Tensor(_VALUES.copy(), requires_grad=True), torch.square)
 
 
@@ -275,3 +347,37 @@ def test_flatten_dense_sequential_float32_matches_torch(ops_backend):
     assert_close_torch(x.grad, ref_x.grad)
     assert_close_torch(first.W.grad, ref_first.weight.grad)
     assert_close_torch(second.W.grad, ref_second.weight.grad)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
+def test_dense_relu_and_dropout_autocast(ops_backend, lunar, monkeypatch):
+    from lunarlearn.amp import amp
+
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    ops_backend.set_dtype("float32")
+    ops_backend.set_mixed_precision(True)
+    xp = ops_backend.xp
+    x = lunar.Tensor(np.random.default_rng(23).normal(size=(8, 4)).astype(np.float32))
+    dense = Dense(5, activation="relu")
+    dropout = Dropout(0.5)
+    seed = 23
+
+    ops_backend.set_seed(seed)
+    with amp.autocast():
+        activations = dense(x)
+        ops_backend.set_seed(seed)
+        out = dropout(activations)
+
+    assert activations.device == out.device == "gpu"
+    assert activations.dtype == out.dtype == np.float16
+    mask = xp.random.RandomState(seed).rand(*activations.shape) < 0.5
+    positive = activations.data > 0
+    assert (positive & mask).any() and (positive & ~mask).any()
+    xp.testing.assert_array_equal(out.data, activations.data * mask * 2)
+
+    out.backward(xp.ones_like(out.data))
+    for parameter in (dense.W, dense.b):
+        for array in (parameter.data, parameter.grad):
+            assert isinstance(array, xp.ndarray)
+            assert array.dtype == np.float32
