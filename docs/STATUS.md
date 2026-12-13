@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — F1.8-C po sesji 2 i rewizja planu: krok 8a (K-213–K-217). Plan w realizacji na `rework-F1.8`.
+Ostatnia aktualizacja: 2026-12-13 — F1.8-E, sesja 3 (kroki 8a i 9–12). Plan w realizacji na `rework-F1.8`.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-13 — F1.8-C po sesji 2 i rewizja planu: krok 8a
 | Gałąź robocza | `rework-F1.8` na czas F1.8. Po ostatniej sesji właściciel scala ją z `rework`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F1 — rdzeń** (F0 zakończona w F0.4) |
-| Następne zadanie | F1.8-E, sesja 3 (kroki 8a i 9–12 w `docs/plans/F1.8.md`, uwagi K-213–K-217, K-194, usunięcie `SAFE_FACTOR`, testy GPU w jednym procesie i `Stateful.to`). Przegląd F1.8-C po sesji 2 wykonany, uwagi są w planie. Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
-| Testy | `pytest` — 3548 passed, 0 failed, 1 xfailed (strażnik K-004), 107 deselected. `pytest -m gpu` — 47 passed, 0 failed, 0 skipped, 3609 deselected. Grupy A–D na CuPy dały łącznie 3171 passed. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
+| Następne zadanie | F1.8-C, przegląd sesji 3 na `rework-F1.8`. Następna sesja wykonawcza to F1.8-E, sesja 4 (kroki 13–15 w `docs/plans/F1.8.md`, K-200, ręczne poprawki i mechaniczna zamiana w pozostałych modułach). Przeglądy F1.7dN-C i F1.7eN-C są opcjonalne. Warstwy z K-169 zostają na F3. |
+| Testy | `pytest` — 3615 passed, 0 failed, 1 xfailed (strażnik K-004), 3825 deselected. `pytest -m gpu` — 3765 passed, 0 failed, 0 skipped, 3676 deselected. Od kroku 11 przypadki A–D wchodzą bezpośrednio do wyniku GPU. Ostatnie `pytest -m slow` (F1.3N) — 60 passed. |
 | Import biblioteki | Wszystkie 60 pakietów przechodzi `test_imports` z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi oraz w osobnych procesach w trybie `slow`. |
 
 ### Środowisko F0.1
@@ -830,6 +830,36 @@ Remisy w max-poolingu sprawdza PyTorch (pierwsze maksimum), różnice skończone
 - Uwagi: K-213 (regresja), K-215 i K-216 oraz luki w testach K-214 i K-217. Na polecenie właściciela dodano krok 8a (Z-037).
   Poprawki i testy z tego kroku sprawdzono w kopii repo: 3553 passed i 1 xfailed na CPU, 65 passed na GPU. Kodu i testów w repo nie zmieniano.
 
+### Weryfikacja F1.8-E, sesja 3
+
+- Wykonano kroki 8a i 9–12 na `rework-F1.8` po rewizji `f5459d9`. CuPy 14.2.0 wykryło jedną kartę CUDA.
+  Dla OMP, MKL i OpenBLAS ustawiono po jednym wątku. Pierwszy przebieg używał nowego cache CuPy w katalogu tymczasowym,
+  kolejne korzystały z `.pytest_cache/cupy`.
+
+| Krok | `pytest` passed | `pytest -m gpu` passed | Co sprawdzono |
+|---|---:|---:|---|
+| Przed sesją | 3548 | 47 | Wyniki zgodne z końcem sesji 2. |
+| 8a | 3553 | 65 | Jawne konwersje skalarów, surowe tablice CuPy w operacjach z CPU i precyzja `RecurrentDropout`. Cztery przypadki K-214 wykryły usunięcie transferu gradientu w pamięci procesu. |
+| 9 | 3614 | 66 | Ponowienia w 1D–3D, układ kolumn, typ wyniku, pierwotny wyjątek i rzeczywisty limit puli CuPy. |
+| 10 | 3614 | 66 | Wczytano starszy YAML z `safe_factor`. Wyszukiwanie w `lunarlearn` i `tests` znajduje wyłącznie `core/engine`. |
+| 11 | 3614 | 3763 | Grupy A–D w tym samym procesie oraz 469 porównań float32 z danymi na innym urządzeniu niż backend, w obu kierunkach. |
+| 12 | 3615 | 3765 | Walidacja przed przeniesieniem, cykle, współdzielone tablice, dane i gradienty bez przechodzenia po grafie oraz przeniesienie modelu i optymalizatora. |
+
+- Przed sesją i w końcowej weryfikacji każdego kroku 0 failed na CPU i GPU, 0 skipped na GPU. Jedyny `xfail` na CPU
+  to strażnik K-004 do kroku 16. `ruff check lunarlearn tests` za każdym razem zgłaszał te same 154 problemy.
+  `ruff check tests lunarlearn/core/stateful.py` przechodzi.
+- W kroku 9 pierwsza próba przydziału wyniku po obliczeniu pierwszej partii nie zmieściła się w limicie puli.
+  Rezerwacja wyniku przed pętlą rozwiązała problem. Przy limicie o 30 MiB większym od zajętej pamięci w osobnej próbie
+  wejście (16, 8, 64, 64) float32 wymagało zmniejszenia partii do 2. Wynik zgodny z oknami NumPy, limit przywrócony.
+- Do kroku 10 włącznie `pytest -m gpu` raportował po jednym teście na podproces grupy. Po kroku 9 grupy A–D
+  miały kolejno 523, 1096, 955 i 658 zaliczeń na GPU. Od kroku 11 te 3232 przypadki pojawiają się w głównym wyniku.
+  `pytest tests/core --collect-only -q` przed krokiem 11 i po nim wybierał 3495 przypadków CPU. Dodatkowy przebieg
+  grup A–D, `test_ops_devices.py` i `test_stateful.py` razem na CPU i GPU dał 6977 passed.
+- `Dense(2, activation="tanh", w_init="he", bias=False)` i `Adam` po kroku na CPU przeniesiono na GPU, wykonano
+  drugi krok i wrócono na CPU. Wagi oraz oba momenty zgodne z przebiegiem CPU w float64 przy `rtol=1e-10`, `atol=0`.
+  Użyto `Parameter.zero_grad()`. K-060, K-095, K-096 i K-199 pozostają do F2.
+- Zamknięto K-194 i K-213–K-217. Wdrożono Z-028 i Z-037. Bez nowych K, Q ani Z.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -864,15 +894,15 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Obszar | Ścieżka | Status | Cel | Teraz | Uwagi / problemy |
 |---|---|---|---|---|---|
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L1 | Pomocniki, konteksty, CLI, stan generatorów i wycofanie zmian po błędach sprawdzone na CPU/GPU. Przełączanie działa w tensorach i operacjach. Test pełnego kroku modelu po przełączeniu pozostaje do kroku 17. |
-| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L4 | Gradienty, hooki, kopie, maski i promocja typów sprawdzone na CPU. Transfery z gradientem i `checkpoint` zgodne z PyTorchem, także na CuPy. Sprawdzono wczytywanie danych i gradientów między urządzeniami oraz narzędzia konwolucji i interpolacji grupy C. F1.7dN potwierdza zwalnianie wyników pośrednich w `checkpoint` (K-195). Otwarte K-015, K-099, K-106 i K-194. |
-| Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. Grupa C obejmuje ścieżki awaryjnego przetwarzania kolumn z F1.7c, a grupa A granice `clip` z F1.7e. Grupa B przechodzi przypadki brzegowe `logsumexp`, powtórzonych zapisów `scatter` i gradientów `concatenate(axis=None)`. F1.8-E, sesja 2 potwierdza wybór urządzenia z danych i odczyt domyślnego typu przy wywołaniu. K-109 pozostaje poza tym pokryciem. |
+| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L4 | Gradienty, hooki, kopie, maski i promocja typów sprawdzone na CPU. Transfery z gradientem i `checkpoint` zgodne z PyTorchem, także na CuPy. Sprawdzono wczytywanie danych i gradientów między urządzeniami oraz narzędzia konwolucji i interpolacji grupy C. F1.7dN potwierdza zwalnianie wyników pośrednich w `checkpoint` (K-195). Sprawdzono rzeczywisty brak pamięci w puli CuPy i ponowienia po `MemoryError` (K-194). Otwarte K-015, K-099 i K-106. |
+| Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. Grupa C obejmuje ścieżki awaryjnego przetwarzania kolumn z F1.7c, a grupa A granice `clip` z F1.7e. Grupa B przechodzi przypadki brzegowe `logsumexp`, powtórzonych zapisów `scatter` i gradientów `concatenate(axis=None)`. Testy A–D działają po przełączeniu w jednym procesie. 469 przypadków float32 sprawdza urządzenie wyników i gradientów przy przeciwnym ustawieniu backendu. K-109 pozostaje poza tym pokryciem. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L0 | K-020, K-193 |
 | Stary silnik proceduralny | `core/engine/` | **Usunąć** | — | — | D-005, F1.9, K-206 |
-| Module, kontenery, Stateful | `nn/*.py`, `core/stateful.py` | Rdzeń | L4 | L0 | |
+| Module, kontenery, Stateful | `nn/*.py`, `core/stateful.py` | Rdzeń | L4 | L1 | `Stateful.to` na `Module` przenosi stan w obu kierunkach z zachowaniem cykli i współdzielenia. Testy pozostałych metod i kontenerów w F2. |
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L0 | K-096, K-201, K-202 |
-| Warstwy | `nn/layers/` | Rdzeń | L4 | L0 | K-013, K-024, K-060, K-061, K-098, K-161, K-162, K-169, K-199. `conv2d.py`, `conv2d_transpose.py` → usunąć (D-006); `spectralnorm.py` → dokończyć jako wrapper (D-007) |
+| Warstwy | `nn/layers/` | Rdzeń | L4 | L0 | `Dense` z `tanh`, `he` i bez biasu ma test wznowienia treningu na GPU (L1 dla tego wariantu). K-013, K-024, K-060, K-061, K-098, K-161, K-162, K-169, K-199. `conv2d.py`, `conv2d_transpose.py` → usunąć (D-006); `spectralnorm.py` → dokończyć jako wrapper (D-007) |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L0 | YOLOLoss zależy od `train/models/detection/utils.py` |
-| Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L0 | K-095 |
+| Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L0 | `Adam` ma test przeniesienia stanu po pierwszym kroku i zgodności drugiego kroku z CPU (L1 dla tego wariantu). K-095 |
 | Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L0 | |
 | Regularyzatory | `nn/regularizers/` | Zostaje | L2 | L0 | jacobian, hessian_trace (i inne wymagające pochodnych 2. rzędu — do ustalenia w F3) **zamrożone** (D-008, K-014) |
 | Reparametryzacje wag | `nn/normalization/` | Zostaje | L2 | L0 | K-015, K-097 |
@@ -956,6 +986,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-051 | 2026-12-12 | **Czekający seed CuPy** (F1.8, Z-035, rozszerza D-028 i D-049). Oprócz `use_gpu()` i transferu na GPU stosuje go operacja losowa na danych z GPU, także przy backendzie CPU. To samo dotyczy powrotu na GPU przy wyjściu z kontekstu (K-212). Operacje na danych z CPU nie uruchamiają CUDA. |
 | D-052 | 2026-12-13 | **Urządzenie tensora i gradientów** (F1.8, D1–D7). `Tensor(..., device=None)` zachowuje urządzenie tensora i tablicy CuPy, a dane hosta umieszcza na bieżącym urządzeniu. `Tensor.device` odczytuje urządzenie danych. `ensure_tensor(..., device=None)` z `like` korzysta z jego urządzenia. Operacje liczą na urządzeniu wejść, także po przełączeniu backendu, a funkcje tworzące bez wejść odczytują bieżące ustawienia. `backward` wymaga gradientu na urządzeniu wyniku. `to`, `cpu` i `cuda` zachowują graf dla kopii zmiennoprzecinkowych, gradient wraca na urządzenie i w typie źródła. Kopie całkowite i bool są odłączone. Brak zmiany zwraca `self`. |
 | D-053 | 2026-12-13 | **Pamięć operacji kolumnowych** (F1.8, D13 i D14). Po `MemoryError` operacja zmniejsza partię o połowę, aż do jednej próbki. Usunięto `set_safety_factor` z publicznego API, `SAFE_FACTOR`, opcję `--safe_factor` i klucz z domyślnego YAML. W starszych plikach YAML `safe_factor` jest ignorowany. Stary silnik pozostaje do F1.9. |
+| D-054 | 2026-12-13 | **Przenoszenie modelu** (F1.8, D8). `Stateful.to(device)` działa w miejscu i zwraca `self`. Przenosi stan modelu, w tym tablice, dane i gradienty tensorów, bez przechodzenia po grafie. Optymalizator przenosi się przez `optimizer.to(device)`. Przed tworzeniem leniwych wag na GPU trzeba też wywołać `use_gpu()`. Osobne `Tensor.to` zachowuje zasady D-052. |
 
 ### 4.1. Mapa `core/engine/engine.py` → odpowiedniki (do weryfikacji w F1.9)
 
@@ -1070,12 +1101,11 @@ Ustalane w zadaniach F0–F1; agent dopisuje tu wzorce, które obowiązują w ca
   na wzór `test_backward_fortran_layout` i `test_activation_hook_replaces_output` z grupy B.
 - **Zapis przez spłaszczony gradient.** `xp.zeros_like(a)` zachowuje układ pamięci `a`, a `reshape(-1)` tablicy
   w układzie Fortran zwraca kopię. Jeśli backward sumuje do spłaszczonej tablicy, utwórz ją z `order="C"` (K-139).
-- **Testy operacji na GPU do F1.8 (Z-011).** `pytest -m gpu -s tests/core/test_ops_a.py` uruchamia
-  wejście z markerem `gpu`. `tests/core/ops_checks.py` uruchamia ten sam zestaw w jednym podprocesie
-  z `device: gpu` i `LUNAR_CONFIG`. Opcja `--noconftest` zapobiega nadpisaniu konfiguracji przez
-  `tests/conftest.py`. Fixture `ops_backend` sprawdza urządzenie, dtype i flagi. Dane wejściowe są
-  przenoszone przez `backend.xp.asarray`, a `assert_close_torch` i `check_grad` sprowadzają wyniki na CPU.
-  Opcja `-s` pokazuje podsumowanie i markery `xfail` z podprocesu także przy pomyślnym wyniku.
+- **Testy operacji na GPU (F1.8, krok 11).** `pytest -m gpu tests/core/test_ops_a.py` uruchamia przypadki
+  grupy A w procesie pytest. Fixture `ops_backend` z `tests/core/ops_checks.py` korzysta z `lunar` i ma parametry
+  `cpu` oraz `gpu` z markerem `gpu`. Ustawia float64, włącza autograd, wyłącza AMP i po teście przywraca stan.
+  Przypadki tylko dla CPU mają `@pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)`.
+  `tests/core/test_ops_devices.py` sprawdza też zgodność float32 po przełączeniu backendu na drugie urządzenie.
 - *(F1.8)* jak kod biblioteki ma pobierać `xp` / `DTYPE` / flagi backendu (wzorzec zamiast `xp = backend.xp`).
 
 ---
@@ -1091,7 +1121,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-001 | naprawione (`ef7f9ef`) | `core/tensor/tensor.py`, `core/tensor/utils.py` | `from ops import …`, `from utils import …` i `import ops` szukały modułów najwyższego poziomu. W kroku 4 F1.1 użyto jawnych importów względnych. |
 | K-002 | naprawione (`a2cd977`) | `core/tensor/tensor.py:2`, `core/tensor/parameter.py:3`, `core/stateful.py` | Rdzeń importował `Stateful` przez `nn/__init__.py`, co tworzyło cykl `core ↔ nn`. W kroku 3 F1.1 przeniesiono klasę do `core.stateful` i zachowano re-eksport z `lunarlearn.nn`. |
 | K-003 | naprawione (F1.3a) | `core/tensor/tensor.py:73`, `core/tensor/ops.py:632` | `Tensor` definiował `__eq__` bez `__hash__`, więc Python ustawiał `__hash__ = None`. Dodawanie odtwarzało `TypeError: unhashable type: 'Tensor'` w `out._prev = {a, b}`. `backward` też używa `visited = set()`. Dodano hash z `id(self)` (D-029). Regresje odtworzono w `4833584`. |
-| K-004 | otwarte | Kopie stanu backendu przy imporcie, początkowo w ok. 245 plikach | Wartości `xp`, `DTYPE`, `C_DTYPE`, `MIXED_PRECISION` i `SEED` odczytane przy imporcie ignorują późniejsze zmiany. Po F1.8-E, sesji 2, `Tensor`, `Parameter` i `ops` działają po przełączeniu. Usunięto 20 domyślnych `dtype=DTYPE` w `ops.py` i zdjęto `xfail` testu typu tensora. W `core/tensor` pozostało `SAFE_FACTOR` w `utils.py` (krok 10). Nadal do zmiany m.in. `amp/amp.py`, `data/synthetic/utils.py`, `data/datasets/utils.py`, `data/dataloader/datasets.py`, `data/datasets/datasets.py`, `ml/recommender/utils.py` i `quantization/utils.py` (sesja 4). Strażnik pozostaje `xfail` do kroku 16. Testowy YAML float64 pozostaje do kroku 18. |
+| K-004 | otwarte | Kopie stanu backendu przy imporcie, początkowo w ok. 245 plikach | Wartości `xp`, `DTYPE`, `C_DTYPE`, `MIXED_PRECISION` i `SEED` odczytane przy imporcie ignorują późniejsze zmiany. Po F1.8-E, sesji 2, `Tensor`, `Parameter` i `ops` działają po przełączeniu. Usunięto 20 domyślnych `dtype=DTYPE` w `ops.py` i zdjęto `xfail` testu typu tensora. Po sesji 3 w `core/tensor` nie ma już kopii stanu z chwili importu. Usunięto `SAFE_FACTOR` (D-053). Nadal do zmiany m.in. `amp/amp.py`, `data/synthetic/utils.py`, `data/datasets/utils.py`, `data/dataloader/datasets.py`, `data/datasets/datasets.py`, `ml/recommender/utils.py` i `quantization/utils.py` (sesja 4). Strażnik pozostaje `xfail` do kroku 16. Testowy YAML float64 pozostaje do kroku 18. |
 | K-005 | naprawione (F1.2) | `core/backend/config.py` | Import wybiera pierwszy dostępny YAML w kolejności `LUNAR_CONFIG`, katalog roboczy, pakiet. Jawne `load_config()` scala YAML z nadpisaniami z CLI, a jawne `--config` wskazuje konkretny plik. Wynik `load_config()` nie jest stosowany w backendzie (K-066). |
 | K-006 | naprawione (F1.2) | `core/backend/backend.py` | Backend czyta klucz `autograd` używany w YAML i CLI. |
 | K-007 | naprawione (F1.2) | `lunar_config.yaml`, `core/backend/backend.py` | Domyślne `mixed_precision` to `false` w dostarczonym YAML i przy braku klucza (D-013). |
@@ -1281,7 +1311,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-191 | naprawione (`4b7afc5`) | `core/tensor/ops.py:3872` (`_dropout_impl`) | `dropout(keep_prob=0)` zwracał zera w domyślnym typie i bez gradientu, choć docstring wymaga (0, 1]. Wartości powyżej 1 były traktowane jak 1. Teraz `ValueError`, jak w warstwach. |
 | K-192 | naprawione (`f54a3c1`) | `core/tensor/ops.py:3232` (`_nll_loss_impl`) | Przed walidacją indeks 5 przy dwóch klasach zawijał się na GPU do klasy 1 (CPU zgłaszał `IndexError`), a −1 oznaczało ostatnią klasę na obu urządzeniach. PyTorch odrzuca etykiety spoza [0, C), z wyjątkiem `ignore_index`. Kontrola na GPU wymaga synchronizacji przy każdym wywołaniu (ok. 0,5 ms na GTX 1060 dla 256 etykiet, całe `cross_entropy` ok. 1,3 ms). F1.7bN zgłasza `ValueError` na obu urządzeniach (D-046, Z-026). |
 | K-193 | otwarte | `amp/amp.py:83` (`_cast_arg_to`) | Gdy AMP zmienia typ wejścia, `astype` tworzy tensor bez hooków aktywacji wejścia. Na GPU `neg(Tensor([2.0], dtype="float32"))` z hookiem `out * 3` bez AMP daje −6 i jedno wywołanie hooka. Z AMP daje −2 w float16 i zero wywołań. Tak samo na kodzie sprzed F1.7a. Z-027 → F1.10. |
-| K-194 | otwarte | `core/tensor/utils.py:253` (`_safe_batch_size`) i `except Exception` w `im2col*d`, `col2im*d`, `col2im_transpose*d` | Ścieżka awaryjna często nie może pomóc. Na CPU `_safe_batch_size` zawsze zwraca całe `m`, więc po `MemoryError` to samo obliczenie rusza drugi raz i znów kończy się błędem. W `col2im_transpose*d` szacunek zakłada okno 1 i kanały wejścia zamiast `C_out * prod(kernel)` wierszy, więc zaniża potrzebną pamięć. `except Exception` uruchamia ją także po zwykłych błędach, np. złym kształcie kolumn. Wartości nie są błędne. Znalezione przy planowaniu F1.7c. Z-028 → F1.8. |
+| K-194 | naprawione (`5ef31cb`) | `core/tensor/utils.py` (`_halve_on_memory_error`) | Szacunek wolnej pamięci ponawiał pełną partię na CPU i zaniżał rozmiar transponowanych okien. Po `MemoryError` wspólny pomocnik zwalnia traceback i zmniejsza partię do połowy z zaokrągleniem w górę. Jeśli jedna próbka też się nie mieści, zgłasza pierwotny wyjątek. Inne błędy przechodzą bez ponowienia. Wynik jest alokowany przed pętlą (Z-028). |
 | K-195 | naprawione (`e97bbcb`) | `core/tensor/utils.py:146` (`_checkpoint_forward`) | Krawędzie `_prev` trzymały obiekty Tensor, a każdy obiekt trzymał swoją tablicę. Wynik segmentu zachowywał przez to wszystkie wyniki pośrednie do końca forwardu. F1.7dN przenosi w forwardzie uporządkowaną krotkę różniczkowalnych wejść spoza segmentu. Dla 20 mnożeń tablicy 1 MB szczyt spadł z 21,03 MB do 3,01 MB. Z-030. |
 | K-196 | naprawione (`f54a3c1`) | `core/tensor/ops.py:3578` (`_triplet_impl`), `:3614` (`_bbox_iou_impl`), `:3650` (`_iou_loss_impl`) | Funkcje odrzucały `Parameter` i zgłaszały `TypeError`, np. „'Parameter' object is not subscriptable”. `mean_squared_error` i `cross_entropy` go przyjmują. Tak samo przed F1.7a. F1.7bN wywołuje `ensure_tensor` na początku każdej funkcji, więc hooki parametru otrzymują wynik końcowy (Z-029). |
 | K-197 | naprawione (`f54a3c1`) | `core/tensor/ops.py:3698` (`dropout`, docstring) | Po F1.7a docstring pomijał fakt, że bez maski i bez hooków funkcja zwraca ten sam obiekt, a z hookiem przekazuje mu kopię. Zmiana takiego wyniku w miejscu zmienia więc wejście. F1.7bN dopisuje „Without activation hooks, the input tensor itself is returned.” (Z-029). |
@@ -1300,11 +1330,11 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-210 | naprawione (F1.8-E, krok 5a) | `core/backend/backend.py` (`use_gpu`) | Po błędzie `warmup_cupy()` wracają poprzednie `xp` i `USING`. Zastosowany seed CuPy pozostaje wykorzystany. Sprawdzono start na CPU i GPU. |
 | K-211 | naprawione (F1.8-E, krok 5a) | `core/backend/config.py` (`load_config`) | Docstring wyjaśnia, że `apply_config(load_config())` stosuje również `device: gpu` z YAML i bez karty wymaga nadpisania przez `--device cpu`. |
 | K-212 | naprawione (F1.8-E, krok 5a) | `core/backend/context.py` (`_BackendScope._restore`) | Po powrocie na GPU kontekst stosuje seed CuPy ustawiony w bloku CPU (D-051). |
-| K-213 | otwarte | `core/tensor/tensor.py:59`, `core/tensor/utils.py:40-44` | Regresja z F1.8, kroku 6. Konstruktor `Tensor` rzutuje skalar przez `astype`, które obcina wartość. `Tensor(300, dtype="uint8")` daje 44, `Tensor(2**40, dtype="int32")` daje 0, a `Tensor(1+2j)` daje 1.0 z ostrzeżeniem. Na `d3212bc` były to `OverflowError` i `TypeError`, a PyTorch też zgłasza błąd. To samo robi `ensure_tensor` z podanym `dtype`. → F1.8, krok 8a. |
-| K-214 | otwarte | `tests/core/tensor/test_tensor.py:100,129` | Luka w testach K-094, kod działa poprawnie. Po zamianie `backend.to_device(out.grad, self.device)` na `out.grad` w `Tensor._copy` przechodzą wszystkie testy tensora i urządzeń. Między `.cuda()` a `.cpu()` nie ma operacji, więc gradient przez całą drogę jest tablicą NumPy. Po tej mutacji `(x.cuda() * 2).cpu()` zgłasza w backward `TypeError`. → F1.8, krok 8a. |
-| K-215 | otwarte | `core/tensor/utils.py:33-44` (`ensure_tensor`) | Surowa tablica CuPy użyta z tensorem z CPU jest po cichu kopiowana na CPU, wbrew D6 planu F1.8. Dotyczy operatorów (`x + raw`), `divide`, porównań, `matmul`, `solve`, `concatenate`, `stack`, `einsum`, `where`, `scatter` i części strat. `ops.add(x, raw)` zgłasza poprawny błąd, więc zachowanie zależy od operacji. Dwa `Tensor` z różnych urządzeń zawsze dają błąd. → F1.8, krok 8a. |
-| K-216 | otwarte | `core/tensor/ops.py:622` (`_clip_impl`) | Granica CuPy dla tensora z CPU daje `TypeError: Unsupported type <class 'numpy.ndarray'>` zamiast komunikatu o różnych urządzeniach. → F1.8, krok 8a. |
-| K-217 | otwarte | `tests/core/tensor/` (`RecurrentDropout`) | Luka w testach, kod działa poprawnie. Odczyt typu i mixed precision przy tworzeniu obiektu nie ma testu. Stały float16 w `RecurrentDropout` nie psuje testów backendu, tensora ani urządzeń. → F1.8, krok 8a. |
+| K-213 | naprawione (`83f42b1`) | `core/tensor/tensor.py`, `core/tensor/utils.py` | Rzutowanie przez `astype` obcinało skalary. Jawny typ przy tworzeniu tensora i w `ensure_tensor` daje `OverflowError` dla 300 jako uint8 i 2⁴⁰ jako int32 oraz `TypeError` dla 1+2j jako float64. Zawijanie w arytmetyce pozostaje przy typie wywnioskowanym z `like`. |
+| K-214 | naprawione (`83f42b1`) | `tests/core/tensor/test_tensor.py` | Wcześniejszy test K-094 nie wykonywał obliczenia między transferami. Mnożenie na drugim urządzeniu wykrywa brak transferu gradientu w obu kierunkach, także w `checkpoint`. |
+| K-215 | naprawione (`83f42b1`) | `core/tensor/utils.py` (`ensure_tensor`) | Surowa tablica CuPy w operacji z tensorem CPU zgłasza wspólny błąd D6. Przeniesienie przez `Tensor(array, device="cpu")` pozostaje jawne. Test obejmuje również oba kierunki dodawania. |
+| K-216 | naprawione (`83f42b1`) | `core/tensor/ops.py` (`_clip_impl`) | Sprawdzenie urządzeń obu granic i wejścia daje komunikat D6 przed wywołaniem funkcji tablicowej. |
+| K-217 | naprawione (`83f42b1`) | `tests/core/tensor/test_utils.py` | Test `RecurrentDropout` sprawdza typ maski i skali po ustawieniu float32 oraz po włączeniu mixed precision (float16). |
 
 Dodatkowo ruff zgłasza 28× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1361,7 +1391,7 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-025 | 2026-12-12 | F1.6aN-C, Claude Code | Zaplanować małe T→N dla K-168–K-172 w op-ach (walidacja okna w `im2col`, `groups` jako liczba NumPy, typy całkowite w `trace` i `solve`, docstring), np. razem z Z-021. K-171 wymaga odpowiedzi na Q-10. Część K-169 dotyczącą warstw zostawić na F3. Nie blokuje F1.7. | przyjęta → F1.6b i F1.6bN (tabela F1 i prompty w PLAN.md), bez Z-021; K-171 według D-041 |
 | Z-026 | 2026-12-12 | F1.7N, Codex | Zaplanować T→N dla K-185: wartość i gradient sigmoidu float32 w obszarze liczb subnormalnych. F1.7N-C: K-184 już naprawione, dołączyć K-192 (zakres etykiet w `nll_loss`). Nie blokuje F1.7a. | wdrożona w F1.7b i F1.7bN |
 | Z-027 | 2026-12-12 | F1.7a, Codex | Dopisać K-193 do F1.10. Sprawdzić wywołanie hooka i gradient po rzutowaniu wejścia przez AMP w operacji prostej i złożonej. | przyjęta → F1.10 i F1.10-C (tabela F1 i prompty w PLAN.md) |
-| Z-028 | 2026-12-12 | planowanie F1.7c, Claude Code | Uprościć ścieżkę awaryjną z K-194: reagować tylko na brak pamięci (`MemoryError` i `OutOfMemoryError` z CuPy) i zmniejszać partię o połowę aż do jednej próbki zamiast szacować ją z wolnej pamięci. Zrobić po F1.7cN, np. w F1.8, które i tak zmienia dostęp do backendu w tym pliku. Nie blokuje innych zadań. | przyjęta → F1.8, pkt 11 promptu F1.8-P, i F1.8-C (PLAN.md) |
+| Z-028 | 2026-12-12 | planowanie F1.7c, Claude Code | Uprościć ścieżkę awaryjną z K-194: reagować tylko na brak pamięci (`MemoryError` i `OutOfMemoryError` z CuPy) i zmniejszać partię o połowę aż do jednej próbki zamiast szacować ją z wolnej pamięci. Zrobić po F1.7cN, np. w F1.8, które i tak zmienia dostęp do backendu w tym pliku. Nie blokuje innych zadań. | wdrożona w sesji 3 → kroki 9 i 10 planu F1.8, D-053 |
 | Z-029 | 2026-12-12 | F1.7a-C, Claude Code | Dołączyć do F1.7b i F1.7bN drobne poprawki w tych samych plikach. F1.7b: test `Parameter` w `triplet`, `bbox_iou` i `iou_loss` (K-196) oraz usunięcie pustych słowników `_HOOK_XFAIL` i obsługującego je kodu z `test_ops_b.py`, `test_ops_c.py` i `test_ops_d.py`. F1.7bN: K-196, K-197 i zbędne `and backend.is_grad_enabled()` w `_svd_impl` (`ops.py:2275`), bo sprawdza to konstruktor `Tensor`. | wdrożona w F1.7b i F1.7bN, przegląd F1.7bN-C opcjonalny |
 | Z-030 | 2026-12-12 | F1.7a-C, Claude Code | Zaplanować osobne T→N dla K-195. Test: `weakref` wyników pośrednich sprawdzany w trakcie forwardu `checkpoint`. Naprawa zmienia sposób szukania wejść zewnętrznych, więc trzeba powtórzyć próby domknięć, zagnieżdżeń i parametrów inicjalizowanych leniwie. Zrobić najpóźniej przed treningiem dużych modeli. Nie blokuje F1.7b ani F1.8. | wdrożona w F1.7d i F1.7dN |
 | Z-031 | 2026-12-12 | strona T0, Claude Code | Zmienić F9 w PLAN.md: strona powstaje równolegle według `docs/website/README.md` (D-048), a F9 obejmuje podłączenie ostatnich danych i publikację. Dodać zadania S eksportujące sloty po F2.8, F3 gr. 11, F4, F5, F7 i F8 oraz miejsce na skrypty (propozycja: `examples/website/`). `operations.registry` i `checkpointing.memory` można przygotować już teraz. | przyjęta → tor W (W1–W9) i F9 w PLAN.md §4, prompt w §6; skrypty w `examples/website/` |
@@ -1370,4 +1400,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-034 | 2026-12-12 | F1.8-E, Codex | W F2.2 uwzględnić K-201 i K-202. Sprawdzić inicjalizację jąder konwolucji na GPU oraz kształt i ortogonalność wierszy lub kolumn dla obu orientacji macierzy prostokątnej. | otwarta |
 | Z-035 | 2026-12-12 | F1.8-C, Claude Code | Przed sesją 2 uzupełnić krok 7 planu F1.8 (K-207): operacje losowe na danych z GPU stosują czekający seed CuPy przed losowaniem, także przy backendzie CPU. Test `gpu`: dwa razy `set_seed(42)` i `dropout` na tensorze GPU przy backendzie CPU dają tę samą maskę. Rozszerza D-028. | wdrożona w sesji 2 → D-051, D10 i krok 7 planu F1.8 |
 | Z-036 | 2026-12-12 | F1.8-C, Claude Code | Dołączyć K-208–K-211 do F1.8 jako jeden mały commit, najlepiej na początku sesji 2. Dotyczą plików z sesji 1. Plan musi wymienić nowy test z K-208. | wdrożona w sesji 2 → krok 5a planu F1.8 (razem z K-212) |
-| Z-037 | 2026-12-13 | F1.8-C, Claude Code | Dołączyć K-213–K-217 do F1.8 jako jeden mały commit na początku sesji 3. Dotyczą plików z sesji 2. | przyjęta → krok 8a planu F1.8 |
+| Z-037 | 2026-12-13 | F1.8-C, Claude Code | Dołączyć K-213–K-217 do F1.8 jako jeden mały commit na początku sesji 3. Dotyczą plików z sesji 2. | wdrożona w sesji 3 → krok 8a planu F1.8 |

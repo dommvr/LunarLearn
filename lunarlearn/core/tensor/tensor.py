@@ -443,6 +443,10 @@ class Tensor(Stateful):
     # ======================================================
     # Device / dtype movement
     # ======================================================
+    def _device_fields(self):
+        """Move tensor storage with a parent module without following graph edges."""
+        return ("data", "grad")
+
     def to(self, device=None, dtype=None):
         """Copy values to a device or dtype without changing the backend.
 
