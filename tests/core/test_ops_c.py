@@ -309,30 +309,23 @@ def _patch_samples(spec, case, count):
     if count == 1:
         data = data[:1]
     else:
-        third_sample = np.random.default_rng(59).standard_normal(data[:1].shape)
-        data = np.concatenate((data, third_sample), axis=0)
+        extra = np.random.default_rng(59).standard_normal((count - 2, *data.shape[1:]))
+        data = np.concatenate((data, extra), axis=0)
     args[0] = np.moveaxis(data, 0, -1).reshape(data.shape[1], -1) if fold else data
     return replace(case, args=tuple(args))
 
 
-def _limit_patch_batches(monkeypatch, dim, limit, *, retry_whole_batch=False):
+def _limit_patch_batches(monkeypatch, dim, limit):
     from lunarlearn.core.tensor import utils
 
     attempts = []
-    monkeypatch.setattr(utils, "_safe_batch_size", lambda *args, **kwargs: limit)
 
     def limit_vectorized(original, kernel):
-        retrying = False
-
         def vectorized(data, *args, **kwargs):
-            nonlocal retrying
             samples = data.shape[0] if kernel == "im2col" else args[0][0]
             attempts.append((kernel, samples))
-            # For a single-batch control, fail only the initial attempt per group.
-            if samples > limit or (retry_whole_batch and not retrying):
-                retrying = True
+            if samples > limit:
                 raise MemoryError("Simulated allocation failure for patch transform")
-            retrying = False
             return original(data, *args, **kwargs)
 
         return vectorized
@@ -347,7 +340,7 @@ def _patch_fallback_params():
     for spec, case in _CASES:
         if spec.name not in _PATCH_FALLBACKS:
             continue
-        batches = [(2, 1), (3, 2)]
+        batches = [(2, 1), (3, 2), (4, 1)]
         if case.name in _PATCH_DIMENSIONS:
             batches += [(1, 1), (2, 2)]
         for count, limit in batches:
@@ -380,14 +373,18 @@ def test_patch_fallback(
     if backward:
         actual = _call(spec, case, args)
 
-    attempts = _limit_patch_batches(
-        monkeypatch, len(shape) - 2, limit, retry_whole_batch=count == limit
-    )
+    attempts = _limit_patch_batches(monkeypatch, len(shape) - 2, limit)
     expected_attempts = []
     if kernel is not None:
-        chunks = [min(limit, count - start) for start in range(0, count, limit)]
+        sizes = {
+            (1, 1): [1],
+            (2, 2): [2],
+            (2, 1): [2, 1, 1],
+            (3, 2): [3, 2, 1],
+            (4, 1): [4, 2, 1, 1, 1, 1],
+        }
         groups = case.kwargs.get("groups", 1)
-        expected_attempts = [(kernel, n) for n in [count, *chunks]] * groups
+        expected_attempts = [(kernel, n) for n in sizes[count, limit]] * groups
 
     try:
         if backward:
@@ -402,37 +399,64 @@ def test_patch_fallback(
             )
 
 
-@pytest.fixture(params=_PATCH_DIMENSIONS)
-def single_patch_case(request):
+@pytest.mark.parametrize("dimension", _PATCH_DIMENSIONS)
+def test_im2col_public_fallback_preserves_dtype(ops_backend, monkeypatch, dimension):
     spec = _SPECS["im2col"]
-    case = next(case for case in spec.inputs() if case.name == request.param)
-    return spec, _patch_samples(spec, case, 1)
-
-
-def test_im2col_safe_batch_preserves_dtype(ops_backend, monkeypatch, single_patch_case):
-    from lunarlearn.core.tensor import utils
-
-    _, case = single_patch_case
-    data, kernel, stride = case.args
-    x = _tensor(ops_backend, data.astype(np.float32))
-    monkeypatch.setattr(utils, "_safe_batch_size", lambda *args, **kwargs: 1)
-    safe_batch = getattr(utils, f"_im2col{x.ndim - 2}d_safe_batch")
-    out = safe_batch(x.data, kernel, stride, dilation=case.kwargs["dilation"])
-    assert out.dtype == x.dtype
-
-
-def test_im2col_public_fallback_preserves_dtype(
-    ops_backend, monkeypatch, single_patch_case
-):
-    spec, case = single_patch_case
+    case = next(case for case in spec.inputs() if case.name == dimension)
     args, refs = _inputs(ops_backend, spec, case, np.float32)
-    attempts = _limit_patch_batches(
-        monkeypatch, args[0].ndim - 2, 1, retry_whole_batch=True
-    )
+    attempts = _limit_patch_batches(monkeypatch, args[0].ndim - 2, 1)
     actual = _call(spec, case, args)
-    assert attempts == [("im2col", 1), ("im2col", 1)] * case.kwargs["groups"]
+    assert attempts == [("im2col", n) for n in (2, 1, 1)] * case.kwargs["groups"]
     assert actual.dtype == args[0].dtype
     _assert_output(ops_backend, actual, _patch_reference(spec, refs, case.kwargs))
+
+
+@pytest.mark.parametrize("error,expected", [(ValueError, [3]), (MemoryError, [3, 2, 1])])
+def test_patch_fallback_propagates_first_error(ops_backend, monkeypatch, error, expected):
+    from lunarlearn.core.tensor import utils
+
+    attempts = []
+    errors = []
+
+    def fail(data, *args):
+        attempts.append(data.shape[0])
+        errors.append(error(f"Failed on batch {data.shape[0]}"))
+        raise errors[-1]
+
+    monkeypatch.setattr(utils, "_im2col1d_vectorized", fail)
+    with pytest.raises(error) as caught:
+        utils.im2col(ops_backend.xp.zeros((3, 1, 4)), 2, 1)
+    assert caught.value is errors[0]
+    assert attempts == expected
+
+
+@pytest.mark.gpu
+def test_im2col_retries_under_cupy_memory_limit(gpu, monkeypatch):
+    from lunarlearn.core.tensor import utils
+
+    values = np.arange(16 * 8 * 64 * 64, dtype=np.float32).reshape(16, 8, 64, 64)
+    data = gpu.asarray(values)
+    vectorized = utils._im2col2d_vectorized
+    attempts = []
+
+    def record(batch, *args):
+        attempts.append(batch.shape[0])
+        return vectorized(batch, *args)
+
+    monkeypatch.setattr(utils, "_im2col2d_vectorized", record)
+    pool = gpu.get_default_memory_pool()
+    previous = pool.get_limit()
+    try:
+        pool.free_all_blocks()
+        pool.set_limit(size=pool.used_bytes() + 30 * 1024**2)
+        actual = utils.im2col(data, 3, 1)
+    finally:
+        pool.set_limit(size=previous)
+
+    assert attempts[0] == 16 and attempts[-1] < 16
+    windows = np.lib.stride_tricks.sliding_window_view(values, (3, 3), axis=(2, 3))
+    expected = windows.transpose(1, 4, 5, 2, 3, 0).reshape(8 * 3 * 3, -1)
+    np.testing.assert_array_equal(actual.get(), expected)
 
 
 @pytest.mark.parametrize(
