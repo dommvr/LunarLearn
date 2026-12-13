@@ -4,7 +4,6 @@ from lunarlearn.train.metrics.utils import _count_ngrams
 from lunarlearn.core import Tensor
 from typing import List
 
-xp = backend.xp
 
 
 class CorpusBLEU(BaseMetric):
@@ -34,6 +33,7 @@ class CorpusBLEU(BaseMetric):
         self.eps = eps
 
     def compute(self, preds: List[Tensor], targets: List[Tensor], **kwargs):
+        xp = backend.xp
         # total clipped counts per n
         clipped_counts = xp.zeros(self.max_n)
         total_counts = xp.zeros(self.max_n)

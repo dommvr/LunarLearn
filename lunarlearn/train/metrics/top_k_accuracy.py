@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 class TopKAccuracy(BaseMetric):
     def __init__(self, k: int = 5):
@@ -10,6 +9,7 @@ class TopKAccuracy(BaseMetric):
         self.k = k
 
     def compute(self, preds: Tensor, targets: Tensor, **kwargs):
+        xp = backend.xp
         preds = preds.data
         targets = targets.data
 

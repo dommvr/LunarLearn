@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 
 class DiceCoefficient(BaseMetric):
@@ -30,6 +29,7 @@ class DiceCoefficient(BaseMetric):
             weighted_dice: float
             per_class_dice: xp.ndarray of shape (C,)
         """
+        xp = backend.xp
         p = preds.data
         t = targets.data
 

@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.core import Tensor, ops
 
-xp = backend.xp
 
 
 class InceptionScore(BaseMetric):
@@ -11,6 +10,7 @@ class InceptionScore(BaseMetric):
         self.eps = eps
 
     def compute(self, preds: Tensor):
+        xp = backend.xp
         # compute p(y|x)
         # use your ops.log_softmax since it's stable
         log_probs = ops.log_softmax(preds, axis=1, epsilon=self.eps).data

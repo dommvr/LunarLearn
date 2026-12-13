@@ -3,7 +3,6 @@ from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.train.metrics.utils import _activation_stats, _matrix_sqrt
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 
 class FID(BaseMetric):
@@ -12,6 +11,7 @@ class FID(BaseMetric):
         self.eps = eps
 
     def compute(self, preds: Tensor, targets: Tensor):
+        xp = backend.xp
         mu_r, cov_r = _activation_stats(preds, self.eps)
         mu_g, cov_g = _activation_stats(targets, self.eps)
 

@@ -2,7 +2,6 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 class Accuracy(BaseMetric):
     def __init__(self, threshold: float = 0.5, eps: float = 1e-12):
@@ -11,6 +10,7 @@ class Accuracy(BaseMetric):
         self.eps = eps
 
     def compute(self, preds: Tensor, targets: Tensor, **kwargs):
+        xp = backend.xp
         preds = preds.data
         targets = targets.data
 

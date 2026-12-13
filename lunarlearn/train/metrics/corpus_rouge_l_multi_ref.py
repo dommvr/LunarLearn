@@ -1,10 +1,8 @@
-import lunarlearn.core.backend.backend as backend
 from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.train.metrics.rouge_l import RougeL
 from lunarlearn.core import Tensor
 from typing import List
 
-xp = backend.xp
 
 
 class CorpusRougeLMultiRef(BaseMetric):

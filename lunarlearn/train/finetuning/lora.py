@@ -3,7 +3,6 @@ from lunarlearn.nn.layers import BaseLayer, Dense
 from lunarlearn.core import Parameter, ops
 from lunarlearn.core.stateful import Stateful
 
-xp = backend.xp
 
 class LoRAParameter(Parameter):
     def __init__(self,
@@ -12,6 +11,7 @@ class LoRAParameter(Parameter):
                alpha: float = 16.0,
                keep_prob: float = 1.0
         ):
+        xp = backend.xp
         super().__init__(xp.zeros((1,1)), requires_grad=False)
         self.param = param
         self.scaling = alpha / rank

@@ -3,7 +3,6 @@ from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.core import Tensor, ops
 from typing import Optional
 
-xp = backend.xp
 
 
 class Perplexity(BaseMetric):
@@ -12,6 +11,7 @@ class Perplexity(BaseMetric):
         self.eps = eps
 
     def compute(self, logits: Tensor, targets: Tensor, mask: Optional[Tensor] = None, **kwargs):
+        xp = backend.xp
         if logits.ndim == 2:
             # (N, V), treat as (N, 1, V)
             N, V = logits.shape

@@ -1,8 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor, ops
 
-xp = backend.xp
-DTYPE = backend.DTYPE
 
 
 def yolo_decode(pred: Tensor,
@@ -18,11 +16,12 @@ def yolo_decode(pred: Tensor,
     stride: downsample factor (e.g. 8, 16, 32)
     img_size: (img_h, img_w)
     """
+    xp = backend.xp
     B, C, H, W = pred.shape
     img_h, img_w = img_size
     A = len(anchors)
 
-    anchors = xp.array(anchors, dtype=DTYPE)
+    anchors = xp.array(anchors, dtype=backend.DTYPE)
     pred = pred.reshape(B, A, 5 + num_classes, H, W)
 
     tx = pred[:, :, 0, :, :]
@@ -33,8 +32,8 @@ def yolo_decode(pred: Tensor,
     tcls = pred[:, :, 5:, :, :]       # (B, A, C, H, W)
 
     grid_y, grid_x = xp.meshgrid(xp.arange(H), xp.arange(W), indexing="ij")
-    grid_x = grid_x.reshape(1, 1, H, W).astype(DTYPE)
-    grid_y = grid_y.reshape(1, 1, H, W).astype(DTYPE)
+    grid_x = grid_x.reshape(1, 1, H, W).astype(backend.DTYPE)
+    grid_y = grid_y.reshape(1, 1, H, W).astype(backend.DTYPE)
 
     bx = (ops.sigmoid(tx) + grid_x) * stride
     by = (ops.sigmoid(ty) + grid_y) * stride
@@ -72,6 +71,7 @@ def wh_iou(box_wh, anchors_wh, eps=1e-7):
     box_wh: (2,)  [w, h]
     anchors_wh: (A,2)
     """
+    xp = backend.xp
     w, h = box_wh[0], box_wh[1]
 
     inter_w = xp.minimum(w, anchors_wh[:, 0])
@@ -107,6 +107,7 @@ def build_targets_per_scale(gt_batch,
         targets_per_scale: list of length S.
             targets_per_scale[s].shape = (B, A_s, H_s, W_s, 5 + num_classes)
     """
+    xp = backend.xp
     img_h, img_w = img_size
     B = len(gt_batch)
     S = len(anchors_per_scale)
@@ -136,7 +137,7 @@ def build_targets_per_scale(gt_batch,
         H_s = Hs[s]
         W_s = Ws[s]
         # shape: (B, A_s, H_s, W_s, 5 + C)
-        t = xp.zeros((B, A_s, H_s, W_s, 5 + num_classes), dtype=DTYPE)
+        t = xp.zeros((B, A_s, H_s, W_s, 5 + num_classes), dtype=backend.DTYPE)
         targets_per_scale.append(t)
 
     # Fill targets
@@ -161,7 +162,7 @@ def build_targets_per_scale(gt_batch,
                 continue
 
             # pick best anchor across all scales
-            box_wh = xp.array([w, h], dtype=DTYPE)
+            box_wh = xp.array([w, h], dtype=backend.DTYPE)
             ious = wh_iou(box_wh, all_anchors)        # (A_total,)
             best_idx = int(xp.argmax(ious))
 
@@ -209,7 +210,7 @@ def build_targets_per_scale(gt_batch,
                 t_s[b, a, i, j, 5 + cls] = 1.0
 
     # Wrap into Tensor if you want
-    targets_per_scale = [Tensor(t, requires_grad=False, dtype=DTYPE)
+    targets_per_scale = [Tensor(t, requires_grad=False, dtype=backend.DTYPE)
                          for t in targets_per_scale]
 
     return targets_per_scale
@@ -223,8 +224,9 @@ def _generate_anchors(anchor_sizes, aspect_ratios, feat_stride, feat_h, feat_w):
         anchors: (N, 4) xp.ndarray with (x1, y1, x2, y2) in image pixel coords,
                     where N = feat_h * feat_w * num_anchors.
     """
-    sizes = xp.array(anchor_sizes, dtype=DTYPE)          # (S,)
-    ratios = xp.array(aspect_ratios, dtype=DTYPE)        # (R,)
+    xp = backend.xp
+    sizes = xp.array(anchor_sizes, dtype=backend.DTYPE)          # (S,)
+    ratios = xp.array(aspect_ratios, dtype=backend.DTYPE)        # (R,)
     S = sizes.shape[0]
     R = ratios.shape[0]
     A = S * R   # anchors per spatial location
@@ -241,13 +243,13 @@ def _generate_anchors(anchor_sizes, aspect_ratios, feat_stride, feat_h, feat_w):
             h = xp.sqrt(s2 * r)
             ws.append(w)
             hs.append(h)
-    ws = xp.array(ws, dtype=DTYPE)  # (A,)
-    hs = xp.array(hs, dtype=DTYPE)  # (A,)
+    ws = xp.array(ws, dtype=backend.DTYPE)  # (A,)
+    hs = xp.array(hs, dtype=backend.DTYPE)  # (A,)
 
     # grid of centers in image coordinates
     stride = feat_stride
-    shifts_x = xp.arange(feat_w, dtype=DTYPE) * stride + stride * 0.5
-    shifts_y = xp.arange(feat_h, dtype=DTYPE) * stride + stride * 0.5
+    shifts_x = xp.arange(feat_w, dtype=backend.DTYPE) * stride + stride * 0.5
+    shifts_y = xp.arange(feat_h, dtype=backend.DTYPE) * stride + stride * 0.5
     shift_y, shift_x = xp.meshgrid(shifts_y, shifts_x, indexing="ij")  # (H,W)
 
     shift_x = shift_x.reshape(-1)  # (H*W,)
@@ -281,6 +283,7 @@ def _encode_boxes(self, proposals, gt_boxes):
     gt_boxes:  (N,4) xp array
     Returns: (N,4) deltas (dx,dy,dw,dh)
     """
+    xp = backend.xp
     px1, py1, px2, py2 = proposals[:, 0], proposals[:, 1], proposals[:, 2], proposals[:, 3]
     gx1, gy1, gx2, gy2 = gt_boxes[:, 0], gt_boxes[:, 1], gt_boxes[:, 2], gt_boxes[:, 3]
 
@@ -314,6 +317,7 @@ def _decode_boxes(anchors, deltas):
     Returns:
         boxes: (N, 4) xp.ndarray (x1, y1, x2, y2)
     """
+    xp = backend.xp
     if isinstance(deltas, Tensor):
         deltas = deltas.to_compute()
     # anchors is already xp.ndarray
@@ -353,8 +357,9 @@ def box_iou_xyxy(boxes1, boxes2, eps=1e-7):
     boxes1: (N,4), boxes2: (M,4)
     Returns IoU matrix (N,M)
     """
+    xp = backend.xp
     if boxes1.shape[0] == 0 or boxes2.shape[0] == 0:
-        return xp.zeros((boxes1.shape[0], boxes2.shape[0]), dtype=DTYPE)
+        return xp.zeros((boxes1.shape[0], boxes2.shape[0]), dtype=backend.DTYPE)
 
     b1 = boxes1[:, None, :]  # (N,1,4)
     b2 = boxes2[None, :, :]  # (1,M,4)
@@ -389,6 +394,7 @@ def nms_xyxy(boxes, scores, iou_thresh):
     Returns:
         keep_indices: xp.ndarray of kept indices
     """
+    xp = backend.xp
     if boxes.shape[0] == 0:
         return xp.array([], dtype=xp.int64)
 
@@ -410,6 +416,7 @@ def nms_xyxy(boxes, scores, iou_thresh):
 
 
 def _clip_boxes_to_image(self, boxes, img_h, img_w):
+    xp = backend.xp
     x1 = xp.clip(boxes[:, 0], 0, img_w - 1)
     y1 = xp.clip(boxes[:, 1], 0, img_h - 1)
     x2 = xp.clip(boxes[:, 2], 0, img_w - 1)
@@ -418,6 +425,7 @@ def _clip_boxes_to_image(self, boxes, img_h, img_w):
 
 
 def _filter_small_boxes(self, boxes, min_size):
+    xp = backend.xp
     x1, y1, x2, y2 = boxes[:, 0], boxes[:, 1], boxes[:, 2], boxes[:, 3]
     ws = x2 - x1
     hs = y2 - y1
@@ -443,6 +451,7 @@ def _match_proposals_targets(self, proposals_batch, targets, iou_pos=0.5, iou_ne
         all_reg_targets: (N_total,4) xp array, filled only for positives,
                             zeros for others (we'll mask with labels>0)
     """
+    xp = backend.xp
     all_props = []
     all_labels = []
     all_reg_tgts = []
@@ -462,7 +471,7 @@ def _match_proposals_targets(self, proposals_batch, targets, iou_pos=0.5, iou_ne
             # all proposals = background
             all_props.append(props)
             all_labels.append(xp.zeros((N,), dtype=xp.int64))
-            all_reg_tgts.append(xp.zeros((N, 4), dtype=DTYPE))
+            all_reg_tgts.append(xp.zeros((N, 4), dtype=backend.DTYPE))
             continue
 
         ious = self._box_iou_xyxy(props, boxes_gt)  # (N, M_i)
@@ -470,7 +479,7 @@ def _match_proposals_targets(self, proposals_batch, targets, iou_pos=0.5, iou_ne
         gt_idx = ious.argmax(axis=1)
 
         labels = xp.zeros((N,), dtype=xp.int64)  # 0 = background
-        reg_targets = xp.zeros((N, 4), dtype=DTYPE)
+        reg_targets = xp.zeros((N, 4), dtype=backend.DTYPE)
 
         pos_mask = max_iou >= iou_pos
         neg_mask = max_iou < iou_neg
@@ -507,6 +516,7 @@ def _rcnn_loss(self, class_logits, bbox_deltas, proposals_batch, targets):
     proposals_batch: list of (N_i,4) xp arrays
     targets: list[{"boxes":..., "labels":...}]
     """
+    xp = backend.xp
     # match proposals to GTs
     props_all, labels_all, reg_targets_all = _match_proposals_targets(
         proposals_batch, targets
@@ -521,7 +531,7 @@ def _rcnn_loss(self, class_logits, bbox_deltas, proposals_batch, targets):
     pos_idx = xp.where(pos_mask)[0]
     if pos_idx.size == 0:
         # no positives, just classification loss
-        return cls_loss, Tensor(xp.array(0.0, dtype=DTYPE), requires_grad=False)
+        return cls_loss, Tensor(xp.array(0.0, dtype=backend.DTYPE), requires_grad=False)
 
     # gather positive deltas: bbox_deltas (N, num_classes*4)
     N, C4 = bbox_deltas.shape
@@ -539,8 +549,8 @@ def _rcnn_loss(self, class_logits, bbox_deltas, proposals_batch, targets):
         pred_pos.append(bbox_deltas[idx, cls_id])  # (4,)
     pred_pos = xp.stack(pred_pos, axis=0)  # (P,4)
 
-    pred_pos = Tensor(pred_pos, requires_grad=True, dtype=DTYPE)
-    target_pos = Tensor(pos_reg_targets, requires_grad=False, dtype=DTYPE)
+    pred_pos = Tensor(pred_pos, requires_grad=True, dtype=backend.DTYPE)
+    target_pos = Tensor(pos_reg_targets, requires_grad=False, dtype=backend.DTYPE)
 
     reg_loss = self.reg_loss(pred_pos, target_pos)
 
@@ -562,6 +572,7 @@ def _rcnn_inference(self,
         detections: list of dicts:
             {"boxes": (N_i,4), "scores": (N_i,), "labels": (N_i,)}
     """
+    xp = backend.xp
     # softmax over classes
     # you can also use your Activation("softmax") if you want
     logits_np = class_logits.to_compute()
@@ -588,8 +599,8 @@ def _rcnn_inference(self,
         props_concat.append(props)
         batch_indices.extend([b] * Nb)
     if len(props_concat) == 0:
-        return [{"boxes": xp.zeros((0, 4), dtype=DTYPE),
-                    "scores": xp.zeros((0,), dtype=DTYPE),
+        return [{"boxes": xp.zeros((0, 4), dtype=backend.DTYPE),
+                    "scores": xp.zeros((0,), dtype=backend.DTYPE),
                     "labels": xp.zeros((0,), dtype=xp.int64)} for _ in range(len(proposals_batch))]
 
     props_concat = xp.concatenate(props_concat, axis=0)  # (N,4)
@@ -603,8 +614,8 @@ def _rcnn_inference(self,
         idx_b = xp.where(mask_b)[0]
         if idx_b.size == 0:
             detections.append({
-                "boxes": xp.zeros((0, 4), dtype=DTYPE),
-                "scores": xp.zeros((0,), dtype=DTYPE),
+                "boxes": xp.zeros((0, 4), dtype=backend.DTYPE),
+                "scores": xp.zeros((0,), dtype=backend.DTYPE),
                 "labels": xp.zeros((0,), dtype=xp.int64)
             })
             continue
@@ -652,8 +663,8 @@ def _rcnn_inference(self,
 
         if len(boxes_all) == 0:
             detections.append({
-                "boxes": xp.zeros((0, 4), dtype=DTYPE),
-                "scores": xp.zeros((0,), dtype=DTYPE),
+                "boxes": xp.zeros((0, 4), dtype=backend.DTYPE),
+                "scores": xp.zeros((0,), dtype=backend.DTYPE),
                 "labels": xp.zeros((0,), dtype=xp.int64)
             })
             continue

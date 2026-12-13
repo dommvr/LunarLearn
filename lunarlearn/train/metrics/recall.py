@@ -3,7 +3,6 @@ from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.train.metrics.utils import true_positive, false_negative
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 class Recall(BaseMetric):
     def __init__(self, threshold: float = 0.5, eps: float = 1e-12):
@@ -12,6 +11,7 @@ class Recall(BaseMetric):
         self.eps = eps
 
     def compute(self, preds: Tensor, targets: Tensor, **kwargs):
+        xp = backend.xp
         # true positives and false negative
         total_tp, per_class_tp = true_positive(preds, targets, self.threshold)
         total_fn, per_class_fn = false_negative(preds, targets, self.threshold)

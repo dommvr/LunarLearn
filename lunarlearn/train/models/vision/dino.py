@@ -5,7 +5,6 @@ from lunarlearn.nn.transformer import VisionTransformer
 from lunarlearn.core import ops
 import copy
 
-xp = backend.xp
 
 class DINOHead(BaseLayer):
     def __init__(self,

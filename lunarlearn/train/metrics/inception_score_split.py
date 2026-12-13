@@ -3,7 +3,6 @@ from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.train.metrics.utils import _inception_score_split
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 
 class InceptionScoreSplit(BaseMetric):
@@ -28,6 +27,7 @@ class InceptionScoreSplit(BaseMetric):
         return _inception_score_split(logits, num_splits=self.num_splits, eps=self.eps)
 
     def value(self):
+        xp = backend.xp
         if not self._logits_list:
             return 0.0, 0.0, xp.array([], dtype=xp.float32)
 

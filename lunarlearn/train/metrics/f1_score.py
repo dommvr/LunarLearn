@@ -1,10 +1,8 @@
-import lunarlearn.core.backend.backend as backend
 from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.train.metrics.precision import Precision
 from lunarlearn.train.metrics.recall import Recall
 from lunarlearn.core import Tensor
 
-xp = backend.xp
 
 class F1_score(BaseMetric):
     def __init__(self, threshold: float = 0.5, eps: float = 1e-12):
