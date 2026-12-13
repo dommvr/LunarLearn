@@ -273,6 +273,8 @@ w tabeli są potwierdzone, a kolejność wynika z tego, co blokuje kolejne zadan
 | F2.4N | N | Naprawa K-230 (docstring), K-287 | jw. | zielone; L2 | Codex · medium |
 | F2.5 | T | `BaseOptimizer`, `SGD`, `SGDMomentum`, `Adam`, `AdamW`: kroki, zanik wag (D-063), `lr_scale`, `zero_grad` | `torch.optim`, 5 kroków; `SGDMomentum` — uwaga pod tabelą | testy + xfail K-095, K-204, K-270, K-271, K-273, K-288 | Codex · high |
 | F2.5N | N | Naprawa K-095, K-204, K-270, K-271, K-273, K-288 (w czterech optymalizatorach z zakresu) | jw. | zielone na CPU i GPU; L4 | Codex · high |
+| F2.5a | T | Luki z przeglądu F2.5N-C (Z-058): zanik ze zmienionym krokiem, domyślny zanik `AdamW`, zanik na GPU, ustawienia warstwy przy delegowaniu kroku; nowe K | `torch.optim`, 5 kroków | testy + xfail K-332; dwa uszkodzenia z przeglądu dają porażkę | Codex · medium |
+| F2.5aN | N | Naprawa K-332 (w czterech optymalizatorach podstawowych) i K-334 | jw. | zielone na CPU i GPU | Codex · medium |
 | F2.6 | T | `DataLoader` (także `gpu`: `normalize=True` i `to_tensor=False`), `load_mnist` | właściwości; `network` dla pobierania | testy + xfail K-223, K-274–K-278 | Codex · medium |
 | F2.6N | N | Naprawa K-223, K-274–K-278; `drop_last` | jw. | zielone na CPU i GPU; L2 | Codex · high |
 | F2.6a | T | Części pętli treningowej: `GradientProcessor` (D-064), `SchedulerManager` bez schedulerów, `accuracy`, `History`, `bar` | pętla w PyTorchu, `clip_grad_*`, scikit-learn | testy + xfail K-258, K-279–K-281, K-289, K-290 | Codex · high |
@@ -329,9 +331,15 @@ backward) na CPU. Transformera (gr. 10) i GPU sonda nie objęła.
 5. **Pozostałe straty:** Focal, Huber, KL, Dice, Triplet (YOLOLoss → F7). K-231: `Focal` nie daje się utworzyć, a jej docstring nie
    zgadza się z `ops.focal`. Ten sam błąd konstruktora ma `GANLoss`, więc naprawić oba.
 6. **Pozostałe 19 optymalizatorów** — wiersze w tabeli testów z F2.5; torch gdzie istnieje odpowiednik, inaczej wzór z publikacji.
-   Wspólne błędy: K-271 (zanik po kroku, 18 plików), K-270 (zanik wyłączony mimo argumentu: Adan, QHAdamW, RAdamW, Ranger21, RMSProp),
-   K-288 (wspólny licznik kroków). Osobne: K-222 (`AdaFactor`), K-297 (`RAdamW` urwany w połowie `step`). Sonda: pozostałe wykonują
-   krok, wzory niesprawdzone. Do podziału na dwa zadania: pochodne Adama i reszta.
+   Wspólne błędy: K-271 (zanik po kroku, 18 plików), K-288 (wspólny licznik kroków, 15 plików), K-332 (delegowanie kroku gubi warstwę,
+   19 plików; wzór poprawki i testy z F2.5a i F2.5aN).
+   K-270: `Adan`, `QHAdamW`, `Ranger21` i `RMSProp` mają własny zanik w `step`, który pomija wyłącznik, `decay_exempt` i ustawienia
+   parametru i warstwy. Samo `enable_weight_decay = True` jak w `AdamW` zastosowałoby zanik dwa razy. Usunąć własny zanik, włączyć
+   flagę w konstruktorze i wołać `_apply_weight_decay` przed krokiem. Test z zerowym gradientem: jeden krok daje θ(1 − lr·wd), a po
+   wyłączeniu flagi waga się nie zmienia. `RAdamW` nie stosuje zaniku, bo `step` jest urwany (K-297).
+   Osobne: K-222 (`AdaFactor`), K-297 (`RAdamW` urwany w połowie `step`), K-333 (`Ranger` i `Ranger21` nie zapisują wolnych wag;
+   test co najmniej 2k kroków, z porównaniem wag po każdej synchronizacji). Sonda: pozostałe wykonują krok, wzory niesprawdzone.
+   Do podziału na dwa zadania: pochodne Adama i reszta.
 7. **22 schedulery + LR finder** (sekwencja LR vs `torch.optim.lr_scheduler` lub wzór). K-226: `WarmRestartsCosineAnnealing` nie daje się
    utworzyć. K-254: przerwany `LRFinder` zostawia włączone skalowanie AMP. Test z markerem `gpu`: po przerwaniu na inf `scale_loss` przy
    wyłączonym AMP nie zmienia straty. Drugi test ma padać po usunięciu `update_scale()` (Z-050, Z-051).
@@ -364,7 +372,8 @@ K-023: niezdefiniowane `ops` i `box_iou` w metrykach. K-286: `Trainer` woła cal
 a `stop_training` nikt nie czyta. Zapis i odczyt: K-272 (stan optymalizatora przepada, bo kluczami są kopie parametrów, więc klucze
 powinny być nazwami z `named_parameters`), K-234 (liczby zespolone w `serialize_value`), brakujące i nadmiarowe klucze
 oraz niezgodne kształty w `load_state_dict` → czytelny błąd, jak `strict=True` w PyTorchu, także dla warstwy z częścią wag
-tworzoną leniwie (K-305). K-302 (D-065): `state_dict()` pomija odwołanie do modułu, który jest właśnie zapisywany. Testy: dziecko
+tworzoną leniwie (K-305). Nadmiarowy klucz wczytany do warstwy bez parametrów, np. `keep_prob` ze starego stanu `Dropout`, nie może
+trafić do ponownego zapisu (K-328). K-302 (D-065): `state_dict()` pomija odwołanie do modułu, który jest właśnie zapisywany. Testy: dziecko
 z referencją do rodzica (wprost, w liście, w `Sequential` i `ModuleList`), wczytanie do drugiego modelu daje te same wyjścia,
 a jego referencje wskazują na jego własne moduły. Moduł współdzielony bez cyklu nadal zapisuje się pod każdą ścieżką.
 
@@ -1231,6 +1240,58 @@ Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadn
 Jeśli nie ma uwag — napisz to wprost.
 ```
 
+#### F2.5a — luki w testach optymalizatorów podstawowych (T)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F2.5a (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F2” w §6.
+Zakres: tests/nn/optim/test_optimizers.py. Wykorzystaj istniejące pomocniki (`_layer_parameter`, `_step_and_compare`) i tabelę.
+Przeczytaj w docs/STATUS.md „Przegląd F2.5N-C”, D-063, K-332 i K-334.
+Wyrocznia: torch.optim, 5 kroków z innym gradientem w każdym kroku. Przypadki z części A i B sprawdzono próbnie poza repo.
+
+Część A. Kod jest tu poprawny, więc testy mają przejść od razu, bez xfail. Jeśli któryś nie przechodzi, zapisz K i zgłoś.
+1. Dwa wiersze w `OPTIMIZER_CASES`: `AdamW()` bez argumentów jak `torch.optim.AdamW()` oraz `AdamW` z `lr=0.1` i `weight_decay=0.5`.
+   Tabela uruchamia je też w float32 na CPU i GPU, więc powstaje pierwszy test zaniku na GPU.
+2. Zanik liczony z efektywnego kroku: `AdamW(learning_rate=0.1, weight_decay=0.5)` z `base_lr=0.2` albo `lr_scale=0.5`, na parametrze
+   i na warstwie. Wyrocznia dostaje wynikowy `lr` i ten sam zanik.
+
+Część B. Delegowanie kroku (K-332). Własny `AdamW(learning_rate=0.1, weight_decay=0.5)` ma raz parametr, raz warstwa. Krok wywołuje
+optymalizator główny każdej z klas `SGD`, `SGDMomentum`, `Adam` i `AdamW`, z innym `learning_rate`, dla `parameters(with_layer=True)`.
+Delegowany krok ma stosować ustawienia warstwy z tym samym priorytetem co krok zwykły (docstringi `_get_lr` i `_apply_weight_decay`):
+ustawienie parametru, potem warstwy, potem własnego optymalizatora. Dotyczy to też optymalizatora przypisanego do parametru.
+3. xfail(strict=True) K-332: na warstwie osobno `decay_exempt`, `weight_decay`, `weight_decay_scale`, `lr_scale` i `base_lr`.
+   Na próbie padło 40 z 40 przypadków.
+4. Bez markera, bo dziś przechodzą: warstwa bez ustawień, `weight_decay` i `base_lr` jednocześnie na parametrze i warstwie (wygrywa
+   parametr) oraz `frozen` na warstwie.
+K-334 nie dostaje testu, bo format stanu ustali dopiero F4 (K-272). Próbę dla niego opisuje prompt F2.5aN.
+
+Kontrola czułości, na kopii poza repo:
+- `self.learning_rate` zamiast `lr` w ostatniej linii `_apply_weight_decay`;
+- domyślne `weight_decay` w `AdamW` równe 0,1, 0,02 i 0;
+- z tymczasową poprawką K-332: przywrócenie `step([param])` po kolei w każdej z czterech klas.
+Każda zmiana musi dać porażkę.
+```
+
+#### F2.5aN — naprawa K-332 i K-334
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F2.5aN (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości.
+Napraw: K-332 w czterech klasach z zakresu, K-334 i wszystkie xfaile dodane w F2.5a.
+Kontrakt: prompt F2.5a oraz D-063 w docs/STATUS.md.
+Zakres zmian: sgd.py, sgd_momentum.py, adam.py, adamw.py w lunarlearn/nn/optim/optimizers/.
+Poniższe rozwiązania sprawdzono na kopii: testy próbne na CPU i GPU oraz cały szybki `pytest` przeszły.
+- K-332: `custom_optim.step([{"param": param, "layer": layer}])` zamiast `step([param])`. Delegowanie się nie zapętla, bo wywołany
+  optymalizator rozpoznaje siebie w `custom_optim is not self`. Pozostałe 19 klas ma ten sam błąd i dostanie poprawkę w F3 gr. 6
+  razem z testami. Zostaw K-332 jako „otwarte częściowo” i zapisz w nim, co zostało.
+- K-334: `"step": 0` przy tworzeniu stanu parametru i `state["step"] + 1` zamiast `state.get("step", 0) + 1`. Sprawdź próbą poza repo,
+  że stan z momentami, ale bez `step`, zgłasza `KeyError` zamiast po cichu zaczynać korekcję od nowa.
+W opisie commita wyjaśnij, dlaczego warstwa z `decay_exempt` i własnym `AdamW` dostawała zanik.
+Uruchom `pytest` i `pytest -m gpu`.
+```
+
 #### F2.6 — DataLoader i MNIST (T)
 
 **Agent · effort:** Codex · medium
@@ -1614,3 +1675,4 @@ Commit: "W{n}: ...".
 | 2026-12-13 | Nowe zadania F2.1a (T) i F2.1aN (N) przed F2.2: osiem luk w testach z przeglądu F2.1N-C oraz K-303 i K-306–K-309 (Z-053). K-304 do F3 gr. 3 i 9 oraz F7, K-305 do F4, kopiowanie gradientu w `WeightNorm` (K-097) do F3 gr. 8. K-302 w F4 z ustalonym zachowaniem (D-065, Z-052). | Polecenie właściciela po F2.1N-C. `summary()` na leniwym modelu wyłącza jego uczenie, a osiem zepsutych wersji kodu przechodziło wszystkie testy. |
 | 2026-12-13 | Nowe zadania F2.2a (T) i F2.2aN (N) przed F2.3: cztery luki w testach z przeglądu F2.2N-C oraz K-314–K-316 (Z-055). K-313 do F3 gr. 0 (Z-054). W F3 gr. 4 test skali wag RNN (K-265). Z promptu F2.3N usunięto przyczynę K-060 naprawioną w F2.2N. | Polecenie właściciela po F2.2N-C. Hooki aktywacji dają po cichu zły wynik dla `swish`, `mish` i `gelu`, a cztery zepsute wersje inicjalizacji przechodziły wszystkie testy. |
 | 2026-12-13 | Nowe zadania F2.3a (T) i F2.3aN (N) przed F2.4: pięć luk w testach z przeglądu F2.3N-C oraz K-325–K-327 (Z-056, Z-057). K-325 trafia do F2.3aN, a nie do F3 gr. 0, jak proponowało Z-056. W F3 gr. 10 test biasu przy wspólnej wadze (K-269). | Polecenie właściciela po F2.3N-C. Pięć zepsutych wersji `Dense` przechodziło wszystkie testy warstw. K-325–K-327 dotyczą tych samych dwóch plików, a `Dense` i `Dropout` są potrzebne do M1. |
+| 2026-12-13 | Nowe zadania F2.5a (T) i F2.5aN (N) przed F2.6: dwie luki w testach z przeglądu F2.5N-C, zanik na GPU oraz K-332 (cztery klasy podstawowe) i K-334 (Z-058). W F3 gr. 6 reszta K-332, K-333 i poprawiony opis K-270. K-328 do F4. | Polecenie właściciela po F2.5N-C. Delegowany krok gubi ustawienia warstwy, więc `AdamW` stosuje zanik mimo `decay_exempt`. Cztery klasy z K-270 mają już własny zanik i poprawka skopiowana z `AdamW` zastosowałaby go dwa razy. STATUS.md kierował K-328 do F4 bez wpisu w planie. |
