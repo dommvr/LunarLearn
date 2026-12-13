@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-13 — przegląd F2.2N-C zakończony, Z-054 i Z-055 przyjęte. Następne zadanie to F2.2a.
+Ostatnia aktualizacja: 2026-12-13 — testy F2.2a gotowe. Następne zadanie to F2.2aN.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-13 — przegląd F2.2N-C zakończony, Z-054 i Z-0
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.2a — luki w testach aktywacji i inicjalizacji (PLAN.md §6, „Faza F2”), potem F2.2aN i F2.3. Marker K-095 zostaje do F2.5N. |
-| Testy | F2.2N. Pełny `pytest` — 4085 passed, 1 xfailed (K-095), 0 failed, 0 skipped. Pełny `pytest -m gpu` — 3830 passed, 0 xfailed, 0 failed, 0 skipped. |
+| Następne zadanie | F2.2aN — naprawa K-314–K-316 (PLAN.md §6, „Faza F2”), potem F2.3. Marker K-095 zostaje do F2.5N. |
+| Testy | F2.2a. Pełny `pytest` — 4144 passed, 21 xfailed (K-095, K-314, K-315), 0 failed, 0 skipped. Pełny `pytest -m gpu` — 3848 passed, 2 xfailed (K-316), 0 failed, 0 skipped. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -232,6 +232,33 @@ spowodowało porażkę wskazanego testu uruchomionego z `--runxfail`.
 | `Orthogonal` bez korekty znaków kolumn | `nn/initializations/initializations.py:110` |
 | Domyślny bias 0,01 tylko dla `relu`, bez `leaky_relu` i `elu` | `nn/initializations/initializations.py:234` |
 
+### Weryfikacja F2.2a
+
+| Grupa | Wynik nowych przypadków | Markery |
+|---|---|---|
+| Rozkłady `initialize_weights`, losowość `Orthogonal`, domyślny bias | 48 passed | — |
+| Hook wejścia i tożsamość `linear` | 11 passed, 8 xfailed | K-314 |
+| `gain=np.sqrt(2)` przy `DTYPE=float32` | 12 xfailed | K-315 |
+| Tensor CPU przy aktywnym GPU | 18 passed, 2 xfailed | K-316 |
+
+- Testy wykorzystują istniejące tabele i `ops_backend`. Dla aktywacji porównują wartości oraz gradienty z PyTorchem.
+  Dla obu kształtów `Orthogonal` próba obejmuje po 2000 macierzy. Największe odchylenia średnich elementów od zera
+  wyniosły 2,34 i 2,07 błędu standardowego przy progu 6.
+- Szybki przebieg trwał 85 s, a pełny przebieg GPU 303 s. Oba zmienione pliki dały razem 326 passed i 22 xfailed na CPU i GPU.
+  Ruff zaliczył oba pliki, a `ruff check lunarlearn tests` nadal zgłasza 76 problemów.
+  Żaden przypadek z części A nie ujawnił nowego K.
+- Po tymczasowych poprawkach K-314–K-316 na kopii poza repozytorium wszystkie 50 przypadków z tych grup
+  przeszło na CPU i GPU z `--runxfail`.
+- Przed mutacjami wszystkie 74 wybrane przypadki przeszły na kopii pakietu poza repozytorium. Każde uszkodzenie
+  sprawdzono na tej kopii osobno.
+
+| Celowe uszkodzenie | Test, który je wykrył |
+|---|---|
+| `initialize_weights` ignoruje `uniform=True` | `test_initialize_weights_distribution` (3 przypadki) i `test_initialize_weights_auto` (16 przypadków) |
+| `Orthogonal` zawsze zwraca macierz jednostkową | `test_orthogonal_depends_on_seed` (macierz wysoka i szeroka) |
+| `Orthogonal` pomija korektę znaków kolumn QR | `test_orthogonal_entries_have_zero_mean` (36,59 i 36,56 błędu standardowego) |
+| Domyślny bias 0,01 tylko dla `relu` | `test_initialize_weights_repeats_seed_and_uses_backend_dtype` (`leaky_relu` i `elu` w obu typach) |
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -270,7 +297,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. Grupa C obejmuje ścieżki awaryjnego przetwarzania kolumn z F1.7c, a grupa A granice `clip` z F1.7e. Grupa B przechodzi przypadki brzegowe `logsumexp`, powtórzonych zapisów `scatter` i gradientów `concatenate(axis=None)`. Testy A–D działają po przełączeniu w jednym procesie. 469 przypadków float32 sprawdza urządzenie wyników i gradientów przy przeciwnym ustawieniu backendu. K-109 pozostaje poza tym pokryciem. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L4 | D-058 wdrożona. Redukcje i straty zachowują typ mastera. Potwierdzono gradienty na CPU i GPU, na CPU również wspólną skalę dwóch modeli względem `torch.amp.GradScaler`. F1.10b pokrywa akumulację, przerwanie iteracji, zwalnianie modeli oraz stan skalera. Integracja z `Trainer` czeka na K-245 i K-252 (F2.7). |
 | Module, kontenery, Stateful | `nn/*.py`, `nn/layers/base_layer.py`, `core/stateful.py` | Rdzeń | L4 | L2 | Zgodność forwardu i gradientów `Sequential` z PyTorchem. F2.1N potwierdziło przejście po drzewie, unikatowe parametry, inspekcję, niezależne kopie stanu i wczytanie leniwych wag przed pierwszym forwardem. Sprawdzono wczytanie stanu CPU ↔ GPU i zachowanie cykli oraz współdzielenia przez `Stateful.to`. F2.1a pokrywa kopie zwykłych tablic, ponowny zapis stanu odłożonego, tryby po `summary`, liczniki i krotki. F2.1aN potwierdza gradienty po `summary`, inspekcję dzieci warstw, `SharedBlock` dla zwykłego `Module`, przejście po zagnieżdżonych sekwencjach i walidację ich długości przy wczytywaniu stanu. `zero_grad` czeka na K-095. Otwarte też K-304 (F3, F7), K-302 i K-305 (F4). |
-| Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L4 | F2.2N potwierdziło wartości i gradienty aktywacji oraz rozkłady i ortogonalność wag na CPU i w przypadkach GPU z F2.2. Integracja z warstwami zostaje w K-060, K-113 i K-265. Otwarte K-314–K-316 (hooki, typ przy `gain`, urządzenie w `leaky_relu`). K-313 dotyczy gradientu `power` w rdzeniu. |
+| Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L4 | F2.2N potwierdziło wartości i gradienty aktywacji oraz rozkłady i ortogonalność wag na CPU i w przypadkach GPU z F2.2. F2.2a sprawdza flagę `uniform`, losowość `Orthogonal` i domyślny bias. Otwarte K-314–K-316 mają ścisłe markery `xfail`. Integracja z warstwami zostaje w K-060, K-113 i K-265. K-313 dotyczy gradientu `power` w rdzeniu. |
 | Warstwy | `nn/layers/` | Rdzeń | L4 | L0 | `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Predykcja i gradient w tym wariancie zgodne z PyTorchem i między CPU a GPU (L4 dla tego wariantu). K-013, K-060, K-061, K-098, K-161, K-162, K-169, K-199, K-268, K-269, K-291–K-296, K-299. `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L0 | YOLOLoss zależy od `train/models/detection/utils.py`. Wartości i gradienty CrossEntropy, MSE i strat binarnych zgodne z PyTorchem w sondzie F1.11. K-230, K-231, K-287. |
 | Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L0 | `Adam` ma test przeniesienia stanu po pierwszym kroku i zgodności drugiego kroku z CPU (L1 dla tego wariantu). Dla `SGD` sprawdzono jeden krok bez biasu na CPU i GPU względem wzoru `W − lr · grad` z gradientem PyTorcha. K-095, K-204, K-222, K-270–K-273, K-288, K-297 |

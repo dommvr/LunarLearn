@@ -48,21 +48,24 @@ _CASES += [
 ]
 
 
-def _assert_activation(backend, fn, reference, values):
+def _assert_activation(backend, fn, reference, values, *, device=None):
     from lunarlearn.core import Tensor
 
-    x = Tensor(values, requires_grad=True)
+    x = Tensor(values, requires_grad=True, device=device)
+    assert x.device == (backend.get_device() if device is None else device)
+    xp = backend.get_array_module(x.data)
     ref_x = to_torch(values, requires_grad=True)
     upstream = np.random.default_rng(42).standard_normal(values.shape).astype(values.dtype)
     out, ref_out = fn(x), reference(ref_x)
-    out.backward(backend.xp.asarray(upstream))
+    assert out.device == x.device
+    out.backward(xp.asarray(upstream))
     ref_out.backward(to_torch(upstream))
 
     assert x.grad is not None, "Backward produced no input gradient"
     for array in (out.data, x.grad):
-        assert isinstance(array, backend.xp.ndarray)
+        assert isinstance(array, xp.ndarray)
         assert array.dtype == values.dtype
-        assert backend.xp.isfinite(array).all()
+        assert xp.isfinite(array).all()
     assert_close_torch(out, ref_out)
     assert_close_torch(x.grad, ref_x.grad)
 
@@ -131,6 +134,52 @@ def test_normalization_along_singleton_axis(ops_backend, name):
 ])
 def test_activation_on_gpu(ops_backend, name, kwargs, reference, values):
     _assert_activation(ops_backend, partial(ACTIVATIONS[name], **kwargs), reference, np.array(values))
+
+
+@pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
+@pytest.mark.gpu
+@pytest.mark.parametrize("name,kwargs,reference", [
+    pytest.param(*case.values, id=case.id, marks=pytest.mark.xfail(strict=True, reason="K-316"))
+    if case.values[0] == "leaky_relu" else case
+    for case in _CASES
+])
+def test_activation_keeps_cpu_tensor_on_cpu(ops_backend, name, kwargs, reference):
+    _assert_activation(
+        ops_backend, partial(ACTIVATIONS[name], **kwargs), reference, np.array(_VALUES), device="cpu",
+    )
+
+
+@pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
+@pytest.mark.parametrize("name,kwargs,reference", [
+    pytest.param(*case.values, id=case.id, marks=pytest.mark.xfail(strict=True, reason="K-314"))
+    if case.values[0] in {"leaky_relu", "swish", "mish", "gelu", "softplus", "selu"} else case
+    for case in _CASES
+    if case.values[0] not in {"linear", "None"}
+])
+def test_activation_hook_observes_and_replaces_final_output(ops_backend, name, kwargs, reference):
+    values = np.array(_VALUES)
+    seen = []
+
+    def halve(out):
+        seen.append(out.numpy().copy())
+        return out * 0.5
+
+    def activation_with_hook(x):
+        x.register_activation_hook(halve)
+        return ACTIVATIONS[name](x, **kwargs)
+
+    _assert_activation(ops_backend, activation_with_hook, lambda x: reference(x) * 0.5, values)
+    assert len(seen) == 1
+    assert_close_torch(seen[0], reference(to_torch(values)))
+
+
+def test_linear_returns_input_without_calling_activation_hook(lunar):
+    x = lunar.Tensor(np.array(_VALUES), requires_grad=True)
+    seen = []
+    x.register_activation_hook(seen.append)
+
+    assert ACTIVATIONS["linear"](x) is x
+    assert seen == []
 
 
 @pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
