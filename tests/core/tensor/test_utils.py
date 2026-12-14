@@ -412,7 +412,6 @@ def test_checkpoint_replays_autocast(lunar, ops_backend, monkeypatch, policy):
 @pytest.mark.parametrize("scope", ["double", "mixed", pytest.param("gpu", marks=pytest.mark.gpu)])
 @pytest.mark.parametrize("inside", ["forward", "backward"])
 @pytest.mark.parametrize("fail", [False, True], ids=["success", "exception"])
-@pytest.mark.xfail(strict=True, reason="K-420")
 def test_checkpoint_backend_scope(lunar, monkeypatch, scope, inside, fail):
     import torch
 
@@ -486,7 +485,6 @@ def test_checkpoint_backend_scope(lunar, monkeypatch, scope, inside, fail):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("entry", ["closure", "transfer", "scope"])
-@pytest.mark.xfail(strict=True, reason="K-422")
 def test_checkpoint_first_gpu_use(lunar, gpu, entry):
     from lunarlearn.core.tensor import checkpoint
 
@@ -558,7 +556,6 @@ def test_checkpoint_cpu_keeps_gpu_seed_pending(lunar, monkeypatch):
         pytest.param("gpu-segment", marks=pytest.mark.gpu),
     ],
 )
-@pytest.mark.xfail(strict=True, reason="K-424")
 def test_checkpoint_segment_seed(lunar, request, stream, fail):
     from lunarlearn.core.backend import backend
     from lunarlearn.core.tensor import checkpoint

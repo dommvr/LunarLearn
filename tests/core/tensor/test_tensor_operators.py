@@ -20,7 +20,6 @@ def test_complex_forward_without_grad(lunar, name):
 
 
 @pytest.mark.parametrize("op", [2, 3, "gelu"])
-@pytest.mark.xfail(strict=True, reason="K-313")
 def test_negative_base_with_constant_exponent(lunar, op):
     from lunarlearn.nn.activations.activations import gelu
 
@@ -58,7 +57,6 @@ def test_broadcast_exponent_gradient(lunar):
         for axis, keepdims in [(0, False), (-1, True), (None, False), ((0, 1), True)]
     ],
 )
-@pytest.mark.xfail(strict=True, reason="K-350")
 def test_infinite_upstream_gradient(lunar, dtype, name, axis, keepdims):
     # No ties. torch.amax/amin also multiply by a zero mask at inactive entries.
     values = np.array([[-3, 0, 2], [4, -2, 1]], dtype=dtype)
@@ -99,7 +97,6 @@ def test_finite_gradient_shared_between_tied_extrema(lunar, name):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("kind", ["tensor", "array"])
-@pytest.mark.xfail(strict=True, reason="K-221")
 def test_slice_host_array_with_gpu_index(lunar, gpu, kind):
     values = np.arange(12, dtype=np.float64).reshape(4, 3)
     indices = np.array([3, 0, 3])

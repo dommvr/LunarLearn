@@ -1,4 +1,5 @@
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
+from dataclasses import dataclass
 from functools import cache, partialmethod
 
 import numpy as np
@@ -54,13 +55,19 @@ def _operand_dtype(value, tensor):
     Choose the dtype of a number, list or array used in an operation with `tensor`.
 
     The value takes the dtype of the tensor, so 0.5 * x stays float16 for a float16 x.
-    It keeps its own kind only if that is higher (bool < integer < float). As in PyTorch,
+    It keeps its own kind only if that is higher (bool < integer < float < complex). As in PyTorch,
     integers then become int64, e.g. in 1 - mask, and floats get the backend dtype.
+    A complex literal uses complex128 for float64 and complex64 for float32 or float16
+    (NumPy has no complex32). For integer and bool tensors the backend float dtype
+    determines the complex precision. Explicit casts do not use these rules.
     """
     rank = {"b": 0, "u": 1, "i": 1, "f": 2}
     kind = np.asarray(value).dtype.kind
     if rank.get(kind, 3) <= rank.get(tensor.dtype.kind, 3):
         return tensor.dtype
+    if kind == "c":
+        precision = tensor.dtype if tensor.dtype.kind == "f" else backend.DTYPE
+        return np.complex128 if precision == np.float64 else np.complex64
     return np.int64 if kind in "ui" else backend.DTYPE
 
 def normalize_index(idx):
@@ -221,31 +228,39 @@ def _cupy_generator(generator):
     finally:
         cupy.random.set_random_state(previous)
 
+@dataclass
+class _RngState:
+    """Generator state at segment entry, with a draw log added on first GPU use."""
+
+    numpy_state: tuple
+    seed: int
+    pending: bool
+    cupy_draws: list | None = None
+
+
 @contextmanager
-def _record_rng(inputs):
-    """
-    Prepare to repeat the random draws made in this block.
+def _record_rng():
+    """Record nested segments from the outside in, restoring generators in reverse order."""
+    recorded = _RngState(np.random.get_state(), backend.SEED, backend._CUPY_SEED_PENDING)
+    with ExitStack() as stack:
+        def start_recording():
+            if recorded.cupy_draws is not None:
+                return
+            import cupy
 
-    Args:
-        inputs (Iterable): Arguments of the segment.
+            log = _cupy_draw_log()(cupy.random.get_random_state())
+            stack.enter_context(_cupy_generator(log))
+            recorded.cupy_draws = log.draws
 
-    Yields:
-        tuple: State of the NumPy generator on entry and the list of CuPy draws, which is
-            None if the GPU is not in use.
-    """
-    numpy_state = np.random.get_state()
-    if any(isinstance(value, (Tensor, Parameter)) and ensure_tensor(value).device == "gpu" for value in inputs):
-        backend._apply_pending_seed()
-    if backend._CUPY_SEED_PENDING:
-        # The backend seeds CuPy on the first use of the GPU. Do not start CUDA just to look.
-        yield numpy_state, None
-        return
-
-    import cupy
-
-    log = _cupy_draw_log()(cupy.random.get_random_state())
-    with _cupy_generator(log):
-        yield numpy_state, log.draws
+        if not recorded.pending:
+            # CuPy is already active. A direct random draw may precede any tensor operation.
+            start_recording()
+        else:
+            # A transfer, device scope or captured GPU tensor may activate CuPy later.
+            recorders = backend._gpu_recorders
+            token = recorders.set((*recorders.get(), start_recording))
+            stack.callback(recorders.reset, token)
+        yield recorded
 
 @contextmanager
 def _replay_rng(recorded):
@@ -253,25 +268,53 @@ def _replay_rng(recorded):
     Repeat the recorded draws in this block without changing the global generators.
 
     Args:
-        recorded (tuple or None): Result of `_record_rng`. None draws new values.
+        recorded (_RngState or None): Result of `_record_rng`. None draws new values.
     """
     if recorded is None:
         yield
         return
 
-    numpy_state, cupy_draws = recorded
+    if recorded.cupy_draws:
+        # Apply the caller's seed once before replaying draws. An empty log can
+        # belong to a CPU-only segment and must not consume a pending GPU seed.
+        backend._apply_pending_seed()
+    current_seed = backend.SEED, backend._CUPY_SEED_PENDING
     current_state = np.random.get_state()
-    np.random.set_state(numpy_state)
     try:
-        if cupy_draws is None:
+        np.random.set_state(recorded.numpy_state)
+        backend.SEED, backend._CUPY_SEED_PENDING = recorded.seed, recorded.pending
+        if recorded.cupy_draws is None:
             yield
         else:
-            # A seed set since the forward pass belongs to the global generator, not to the log
-            backend._apply_pending_seed()
-            with _cupy_generator(_cupy_draw_log()(None, cupy_draws)):
+            with _cupy_generator(_cupy_draw_log()(None, recorded.cupy_draws)):
                 yield
     finally:
+        backend.SEED, backend._CUPY_SEED_PENDING = current_seed
         np.random.set_state(current_state)
+
+def _backend_settings():
+    """Capture the device and precision fields managed by _BackendScope."""
+    return (
+        backend.xp, backend.USING, backend.DTYPE, backend.C_DTYPE,
+        backend.GLOBAL_DTYPE, backend.MIXED_PRECISION,
+    )
+
+def _set_backend_settings(settings):
+    """Restore the fields directly so switching scopes cannot consume a pending seed."""
+    (
+        backend.xp, backend.USING, backend.DTYPE, backend.C_DTYPE,
+        backend.GLOBAL_DTYPE, backend.MIXED_PRECISION,
+    ) = settings
+
+@contextmanager
+def _replay_backend(settings):
+    """Use the forward device and precision only while recomputing the segment."""
+    previous = _backend_settings()
+    try:
+        _set_backend_settings(settings)
+        yield
+    finally:
+        _set_backend_settings(previous)
 
 @contextmanager
 def _replay_autocast(enabled, compute_dtype):
@@ -341,11 +384,12 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
 
     The gradient is correct only if recomputation repeats the forward pass. For y = x * r
     with a random r, dy/dx = r, so a new draw would give the derivative of another function.
-    The recomputation therefore repeats the random draws and uses the `autocast` settings of
-    the forward pass, wherever `backward()` is called. Draws from `np.random` are repeated
+    Recomputation uses the device, precision and `autocast` settings of the forward pass,
+    wherever `backward()` is called. Draws from `np.random` are repeated
     from a saved state. Draws from `cupy.random` are copied to host memory, e.g. 8 bytes per
-    element of a dropout mask. They are recorded if the GPU is the current backend, holds one
-    of the arguments or was used since the last `set_seed()`. Separate generator objects are
+    element of a dropout mask. Recording starts when LunarLearn first uses the GPU, including
+    through a captured tensor, transfer or device scope. If CuPy is already seeded, recording
+    starts at segment entry. CPU-only runs do not initialize CUDA. Separate generators are
     not covered.
 
     Args:
@@ -372,7 +416,8 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     from lunarlearn.amp import amp
 
     autocast_settings = amp.STATE.enabled, amp.STATE.compute_dtype
-    recording = _record_rng((*args, *kwargs.values())) if preserve_rng_state else nullcontext()
+    settings = _backend_settings()
+    recording = _record_rng() if preserve_rng_state else nullcontext()
     with backend.no_grad(), recording as recorded_rng:
         out, inputs = _checkpoint_forward(fn, args, kwargs)
 
@@ -384,13 +429,14 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     if not inputs:
         return out.detach()
 
-    out_cp = Tensor(out.data, requires_grad=True, dtype=out.dtype, device=out.device)
+    out_cp = Tensor(out.data, dtype=out.dtype, device=out.device)
+    out_cp._inherit_grad(*inputs)
     out_cp.is_leaf = False
     out_cp.grad_fn = "checkpoint"
 
     def _backward():
         with backend.enabled_grad():
-            with _replay_rng(recorded_rng), _replay_autocast(*autocast_settings):
+            with _replay_backend(settings), _replay_rng(recorded_rng), _replay_autocast(*autocast_settings):
                 re_out, re_inputs = _checkpoint_forward(fn, args, kwargs)
             if not isinstance(re_out, Tensor):
                 raise TypeError("Recomputed output must be a Tensor.")

@@ -8,7 +8,6 @@ from tests.helpers import assert_close_torch, to_torch
 
 
 @pytest.mark.parametrize("source", ["array", "tensor", "list"])
-@pytest.mark.xfail(strict=True, reason="K-109")
 def test_parameter_rejects_complex_data(lunar, source):
     data = np.array([0.3 + 0.7j], dtype=np.complex64)
     if source == "tensor":

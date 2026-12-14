@@ -65,7 +65,6 @@ def test_invalid_scalar_casts(lunar, value, dtype, error):
         ([0, 2**40], "int32"),
     ],
 )
-@pytest.mark.xfail(strict=True, reason="K-220")
 def test_integer_constructor_overflow(lunar, value, dtype):
     with pytest.raises(RuntimeError, match="overflow"):
         torch.tensor(value, dtype=getattr(torch, dtype))
@@ -77,8 +76,8 @@ def test_integer_constructor_overflow(lunar, value, dtype):
     "value",
     [
         -1,
-        pytest.param(np.int64(-1), marks=pytest.mark.xfail(strict=True, reason="K-220")),
-        pytest.param([-1], marks=pytest.mark.xfail(strict=True, reason="K-220")),
+        pytest.param(np.int64(-1)),
+        pytest.param([-1]),
     ],
     ids=["python", "numpy", "list"],
 )
@@ -96,7 +95,6 @@ def test_explicit_array_cast_wraps(lunar, value):
 
 
 @pytest.mark.parametrize("entry", ["constructor", "method", "assignment"])
-@pytest.mark.xfail(strict=True, reason="K-109")
 def test_complex_tensor_rejects_grad_tracking(lunar, entry):
     values = [0.3 + 0.7j]
     if entry == "constructor":
@@ -114,7 +112,6 @@ def test_complex_tensor_rejects_grad_tracking(lunar, entry):
 
 
 @pytest.mark.parametrize("intermediate", [False, True], ids=["output", "intermediate"])
-@pytest.mark.xfail(strict=True, reason="K-109")
 def test_backward_rejects_complex_path(lunar, intermediate):
     values = np.array([0.25, 2.0])
     x = lunar.Tensor(values, requires_grad=True)
@@ -125,7 +122,6 @@ def test_backward_rejects_complex_path(lunar, intermediate):
         out.backward(np.ones_like(out.data))
 
 
-@pytest.mark.xfail(strict=True, reason="K-427")
 def test_complex_scalar_in_real_loss(lunar):
     # Once the scalar is promoted, K-109 must still reject the complex intermediate.
     values = np.array([0.25, 2.0])
@@ -139,8 +135,8 @@ def test_complex_scalar_in_real_loss(lunar):
 @pytest.mark.parametrize(
     "encoding",
     [
-        pytest.param("cp1250", marks=pytest.mark.xfail(strict=True, reason="K-099")),
-        pytest.param("cp1252", marks=pytest.mark.xfail(strict=True, reason="K-099")),
+        pytest.param("cp1250"),
+        pytest.param("cp1252"),
         "utf-8",
     ],
 )

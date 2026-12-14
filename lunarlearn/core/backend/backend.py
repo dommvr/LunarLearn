@@ -25,6 +25,7 @@ from __future__ import annotations
 import warnings
 import numpy as _np
 from contextlib import contextmanager
+from contextvars import ContextVar
 from lunarlearn.core.backend.config import CONFIG, _validate_config
 
 
@@ -46,6 +47,7 @@ xp = _np                       # current array module (NumPy or CuPy)
 USING = "cpu"                  # "cpu" | "gpu"
 SEED = CONFIG.get("seed", 997)
 _CUPY_SEED_PENDING = False
+_gpu_recorders = ContextVar("gpu_recorders", default=())
 
 # Dtypes
 DTYPE = _np.float32            # master/FP32
@@ -144,11 +146,13 @@ def _require_gpu():
 
 
 def _apply_pending_seed():
-    """Seed CuPy once, even when a transfer precedes the first backend switch."""
+    """Seed CuPy once and let checkpoints start recording before the first draw."""
     global _CUPY_SEED_PENDING
     if _CUPY_SEED_PENDING:
         _cp.random.seed(SEED)
         _CUPY_SEED_PENDING = False
+    for start_recording in _gpu_recorders.get():
+        start_recording()
 
 
 def to_device(array, device: str):
