@@ -103,10 +103,10 @@ def test_explicit_array_cast_wraps(lunar, value):
     "dtype",
     [
         "complex64",
-        pytest.param(None, marks=pytest.mark.xfail(strict=True, reason="K-430")),
-        pytest.param("float32", marks=pytest.mark.xfail(strict=True, reason="K-430")),
-        pytest.param("float64", marks=pytest.mark.xfail(strict=True, reason="K-430")),
-        pytest.param("int64", marks=pytest.mark.xfail(strict=True, reason="K-430")),
+        None,
+        "float32",
+        "float64",
+        "int64",
     ],
 )
 def test_complex_sequence_constructor(lunar, values, dtype):
@@ -215,7 +215,7 @@ def test_backward_rejects_every_complex_path(lunar, path):
 
 @pytest.mark.parametrize("site", ["leaf", "intermediate", "parameter", "checkpoint"])
 @pytest.mark.parametrize(
-    "result", ["none", "real", pytest.param("complex", marks=pytest.mark.xfail(strict=True, reason="K-428"))]
+    "result", ["none", "real", "complex"]
 )
 def test_gradient_hook_result(lunar, ops_backend, site, result):
     from torch.utils.checkpoint import checkpoint as torch_checkpoint

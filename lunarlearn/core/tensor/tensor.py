@@ -7,9 +7,20 @@ import numpy as np
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 
+def _check_real_list(values, dtype):
+    """Reject the array of a complex list if a cast to dtype would drop its imaginary parts."""
+    # A cast to bool uses both parts, as bool(1j) is True
+    if values.dtype.kind == "c" and np.dtype(dtype).kind in "iuf":
+        raise TypeError(
+            f"Cannot convert a list with complex numbers to the real dtype {np.dtype(dtype)}. "
+            "Use dtype='complex64' or 'complex128', or pass only the real parts."
+        )
+
+
 def _integer_list_array(data, dtype):
     """Apply Python integer range checks to lists, including NumPy scalar elements."""
     values = np.asarray(data)
+    _check_real_list(values, dtype)
     if values.dtype.kind in "iu" and values.size:
         # A cast of the array itself would wrap. Only its bounds need checking.
         np.array([int(values.min()), int(values.max())], dtype=dtype)
@@ -126,7 +137,9 @@ class Tensor(Stateful):
         ValueError: If the device name is unsupported or a complex tensor requests gradients.
         OverflowError: If an integer scalar or list element is outside the requested
             integer dtype. Existing arrays use the casting rules of `astype`.
-        TypeError: If a scalar cannot be converted to the requested dtype.
+        TypeError: If a scalar or list element cannot be converted to the dtype, e.g. a
+            complex number to a real one. This includes the default dtype. Casting an
+            existing complex array only warns that the imaginary part is lost.
         ImportError: If the requested GPU requires a missing CuPy installation.
         RuntimeError: If CUDA cannot access the requested GPU.
     """
@@ -154,7 +167,10 @@ class Tensor(Stateful):
         elif isinstance(data, (tuple, list)) and np.dtype(dtype).kind in "iu":
             self.data = backend.to_device(_integer_list_array(data, dtype), device)
         else:
-            self.data = backend.to_device(data, device).astype(dtype)
+            values = backend.to_device(data, device)
+            if isinstance(data, (tuple, list)):
+                _check_real_list(values, dtype)
+            self.data = values.astype(dtype)
         self.dtype = self.data.dtype
         self.requires_grad = requires_grad
         self.grad = None
@@ -476,6 +492,7 @@ class Tensor(Stateful):
         Args:
             hook_fn (Callable): A function that takes the total gradient of the pass as an array
                 (the sum over all uses of this tensor) and returns a replacement or None.
+                A complex replacement makes `backward()` raise RuntimeError.
         Returns:
             The hook function (so it can be removed later if desired).
         """
@@ -771,6 +788,8 @@ class Tensor(Stateful):
             RuntimeError: If grad is missing for a tensor with more than one element,
                 its shape or device differs from that of this tensor, the gradient or
                 a tracked tensor is complex, or an earlier pass released part of the graph.
+                Also if a gradient hook returns a complex array. Tensors visited before
+                this hook may already have their gradients.
 
         Example:
             >>> x = Tensor([1.0, 2.0], requires_grad=True)
@@ -851,8 +870,14 @@ class Tensor(Stateful):
                 grad = grad.copy()  # a hook may modify it in place
             for hook in t._grad_hooks:
                 new_grad = hook(grad)
-                if new_grad is not None:
-                    grad = new_grad
+                if new_grad is None:
+                    continue
+                if np.iscomplexobj(new_grad):
+                    # A leaf would store it, and a cast further on would drop the imaginary part
+                    raise RuntimeError(
+                        "A gradient hook returned a complex array. Gradients of real tensors must be real."
+                    )
+                grad = new_grad
 
             if t.is_leaf or t._retain_grad:
                 # Always a new array, as other tensors may share this one

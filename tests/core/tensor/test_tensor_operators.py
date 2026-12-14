@@ -119,7 +119,6 @@ def test_infinite_upstream_gradient(lunar, dtype, name, axis, keepdims):
 @pytest.mark.parametrize("dtype", [np.float32, np.float16])
 @pytest.mark.parametrize("axis,keepdims", [(0, False), (-1, True), (None, False), (None, True)])
 @pytest.mark.parametrize("grad", [3.0, np.inf])
-@pytest.mark.xfail(strict=True, reason="K-429")
 def test_nan_extrema_gradient(lunar, ops_backend, name, dtype, axis, keepdims, grad):
     values = np.array([[-3, np.nan, 2], [4, -2, 1]], dtype=dtype)
     x = lunar.Tensor(values, dtype=dtype, requires_grad=True)
@@ -143,7 +142,6 @@ def test_nan_extrema_gradient(lunar, ops_backend, name, dtype, axis, keepdims, g
 
 @pytest.mark.parametrize("name", ["max", "min"])
 @pytest.mark.parametrize("dtype", [np.float32, np.float16])
-@pytest.mark.xfail(strict=True, reason="K-429")
 def test_nan_extrema_ties(lunar, ops_backend, name, dtype):
     # torch.max/min(dim) select the first NaN. LunarLearn splits ties equally.
     values = [[np.nan, 5, np.nan], [np.nan, np.nan, np.nan]]

@@ -1393,7 +1393,8 @@ def _extreme_reduction(a, axis, keepdims, reduce, name):
             return
         extrema = _restore_reduced_axes(data, axis, keepdims)
         grad = _restore_reduced_axes(out.grad, axis, keepdims)
-        tied = a.data == extrema
+        # A NaN in the slice makes the result NaN. It is the extremum, although NaN == NaN is False.
+        tied = (a.data == extrema) | (xp.isnan(a.data) & xp.isnan(extrema))
         # Each of k equal extrema receives 1/k of the gradient for its slice.
         count = xp.sum(tied, axis=axis, keepdims=True)
         # Select inactive zeros explicitly: multiplying an infinite gradient by zero gives NaN.
@@ -1417,7 +1418,8 @@ def max(a: Tensor, axis=None, keepdims=False):
         keepdims (bool): Whether to retain reduced dims.
 
     Returns:
-        Tensor: Maximum values. Tied extrema share the gradient equally.
+        Tensor: Maximum values, NaN for slices that contain NaN. Tied extrema, or all NaN
+            values of such a slice, share the gradient equally.
     """
     return dispatch_amp("max", _max_impl, a, axis=axis, keepdims=keepdims)
 
@@ -1435,7 +1437,8 @@ def min(a: Tensor, axis=None, keepdims=False):
         keepdims (bool): Whether to retain reduced dims.
 
     Returns:
-        Tensor: Minimum values. Tied extrema share the gradient equally.
+        Tensor: Minimum values, NaN for slices that contain NaN. Tied extrema, or all NaN
+            values of such a slice, share the gradient equally.
     """
     return dispatch_amp("min", _min_impl, a, axis=axis, keepdims=keepdims)
 

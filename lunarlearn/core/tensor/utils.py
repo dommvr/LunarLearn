@@ -376,6 +376,11 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     starts at segment entry. CPU-only runs do not initialize CUDA. Separate generators are
     not covered.
 
+    `backward()` rejects a graph with complex tensors before it changes any gradient. A complex
+    intermediate inside `fn` is not a part of this graph, so only recomputation finds it. Other
+    leaves may then already hold gradients of the interrupted pass. Clear them before another
+    `backward()`.
+
     Args:
         fn (callable): Function/layer to run with checkpointing.
         *args: Positional Tensor/non-Tensor arguments.
@@ -390,8 +395,9 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
 
     Raises:
         TypeError: If the function returns a non-Tensor during differentiation.
-        RuntimeError: If recomputation uses different differentiable inputs or makes
-            different draws from CuPy's generator.
+        RuntimeError: During backward, if recomputation uses different differentiable inputs,
+            changes the output shape, finds a complex intermediate or makes different draws
+            from CuPy's generator.
     """
     outer = _checkpoint_scope.get()
     if not backend.is_grad_enabled() or (outer is not None and not outer.recomputing):
