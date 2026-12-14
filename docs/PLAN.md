@@ -153,7 +153,7 @@ Kiedy odejść od domyślnego effortu:
 - **Nie podnoś effortu w sesji, która utknęła** (2–3 nieudane podejścia). Przerwij ją, zrób diagnozę D
   (Claude Code, xhigh), a naprawę zleć w nowej sesji z wnioskami z diagnozy.
 - **Rdzeń: testy i naprawa różnymi modelami.** F1.3 (testy autogradu) robi Codex, F1.3N (naprawa) —
-  Claude Code. Tak samo F3.1 i F3.1N. Jeden model mógłby powielić to samo błędne rozumienie wzoru w teście i w naprawie.
+  Claude Code. Tak samo F3.1 i F3.1N oraz F3.2a i F3.2aN. Jeden model mógłby powielić to samo błędne rozumienie wzoru w teście i w naprawie.
   W pozostałych parach T/N wystarczy przegląd krzyżowy C.
 - **Przegląd krzyżowy (C)** po każdym zadaniu N i E w rdzeniu (F1) — zalecany; dalej według tabeli fazy.
   Przegląd sam dopisuje brakujące testy, które przechodzą na obecnym kodzie (D-076, §5.4). W F2 sześć przeglądów znalazło 26 uszkodzeń niewykrywanych
@@ -316,7 +316,8 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | ID | Typ | Zakres | Wyrocznia | K | Agent · effort |
 |---|---|---|---|---|---|
 | F3.1 | T, N | Rdzeń: zwalnianie grafu po `backward`, `checkpoint` z RNG i `autocast` | torch | K-106, K-253, K-354 | T: Codex · xhigh, N: Claude Code · xhigh, C: Codex · xhigh |
-| F3.2 | T, N | Rdzeń: zakaz autogradu zespolonego (D-060), zakresy typów, `visualize`, potęga, inf w `relu`/`max`/`min`, ustawienia backendu w `checkpoint` | torch | K-099, K-109, K-220, K-221, K-313, K-350, K-420 | Codex · high, C: Claude Code · high |
+| F3.2 | T, N | Rdzeń: zakaz autogradu zespolonego (D-060), zakresy typów, `visualize`, potęga, inf w `relu`/`max`/`min`, ustawienia backendu i ziarno w `checkpoint` | torch | K-099, K-109, K-220, K-221, K-313, K-350, K-420, K-422, K-424 | Codex · high, C: Claude Code · high |
+| F3.2a | T, N | Rdzeń: `no_grad()` w segmencie `checkpoint`, zwalnianie grafu po wyjątku w rekalkulacji | torch | K-423, K-425 | T: Codex · xhigh, N: Claude Code · xhigh, C: Codex · xhigh |
 | F3.3 | T, N | `Conv1D`–`Conv3D` | torch | K-060, K-162, K-169, K-203, K-265, K-299, K-355, K-356, K-359 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.4 | T+N | MaxPool, AveragePool, GlobalAveragePool | torch | K-291, K-355, K-356, K-357, K-358 | Codex · high, C: Claude Code · high |
 | F3.5 | T, N | BatchNorm 1D/2D/3D | torch | K-292, K-361, K-362 | Codex · xhigh, C: Claude Code · xhigh |
@@ -343,7 +344,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.26 | T, N | WeightNorm, SpectralNorm i warstwa-wrapper (D-007, D-077) | torch | K-015, K-097, K-399, K-400 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.27 | R | Punkt kontrolny F3 → rozpisanie F4 | | | Claude Code · xhigh |
 
-**Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18.
+**Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.2 → F3.2a → F3.9. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18.
 F3.5 → F3.6 i F3.17. F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.22. F3.23 → F3.24. Zadania F3.16 i F3.20–F3.26 nie zależą
 od warstw, więc mogą iść wcześniej, gdy inne zadanie utknie.
 
@@ -381,6 +382,8 @@ preprocessing) jako para T/N; wyrocznia: scikit-learn na danych syntetycznych i 
 z tolerancją, nie dokładne wartości. Punkty ML z TODO. → **M4**.
 W `linear` test z markerem `gpu`: `LogisticRegression` z AMP, skala rośnie według reguły skalera, a usunięcie
 `update_scale()` daje porażkę (Z-051).
+K-426 w `linear`: `LogisticRegression.fit` zmienia kształt cech przed pętlą, więc druga iteracja wpada na zwolniony graf. Odłączyć cechy przed zmianą kształtu.
+Test: co najmniej dwie iteracje dla wektora z `requires_grad=True` i dla macierzy obliczonej z innego tensora, na CPU i GPU (marker `gpu`).
 K-224: `KMeans` i `MiniBatchKMeans` nie działają na GPU, więc w `cluster` potrzebny jest też test z markerem `gpu`.
 
 ### F6 — Dane  *(szkic)*
@@ -790,7 +793,7 @@ Oprócz punktów szablonu sprawdź:
 ```text
 Zadanie F3.2 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
 Zakres: core/tensor/tensor.py, parameter.py i ops.py oraz `checkpoint` z utils.py → istniejące pliki w tests/core/tensor/. Wyrocznia: PyTorch.
-Przeczytaj w docs/STATUS.md D-060, K-099, K-109, K-220, K-221, K-313, K-350 i K-420.
+Przeczytaj w docs/STATUS.md D-060, K-099, K-109, K-220, K-221, K-313, K-350, K-420, K-422 i K-424.
 
 1. K-109 (D-060): czytelny błąd zamiast gradientu liczb zespolonych. `Tensor(..., dtype="complex64", requires_grad=True)`, `requires_grad_()`
    i przypisanie `requires_grad = True` na tensorze zespolonym → `ValueError`. `backward` przez wynik zespolony → `RuntimeError`, także gdy
@@ -809,10 +812,18 @@ Przeczytaj w docs/STATUS.md D-060, K-099, K-109, K-220, K-221, K-313, K-350 i K-
 7. K-420: `checkpoint` z forwardem wewnątrz `precision_scope("float64")`, `mixed_precision()` razem z `autocast()` albo `gpu_scope()` (marker `gpu`)
    i `backward` poza zakresem oraz odwrotnie. Segment tworzy w środku tablicę przez `backend.xp` i tensor z domyślnym typem. Typy, urządzenie
    i gradienty przy ponownym liczeniu są takie jak w przód. Po `backward`, także po wyjątku w segmencie, ustawienia backendu są takie jak przed nim.
+8. K-422, marker `gpu`: segment pierwszy raz używa GPU dopiero w środku, gdy ziarno ustawione na CPU jeszcze czeka. Przypadki: tensor GPU z domknięcia
+   (przykład z wpisu), transfer na GPU w segmencie i segment, który sam wchodzi w `gpu_scope`. Gradient jest pochodną wyniku z forwardu, a kolejne
+   losowania GPU są takie jak w tym samym programie bez `checkpoint`. Segment, który używa tylko CPU, nie uruchamia CUDA i nie zużywa ziarna
+   (test bez markera, z podstawionym dostępem do generatora CuPy).
+9. K-424: segment, który sam woła `set_seed`, a między forwardem i `backward` użytkownik ustawia inne ziarno. Po `backward`, także po wyjątku
+   w rekalkulacji, `backend.SEED` i dalsze losowania NumPy są takie jak bez `checkpoint`. Z markerem `gpu` to samo dla CuPy: ziarno ustawione na CPU
+   i użyte dopiero po `backward` oraz ziarno zastosowane już na GPU.
 
 Kontrola czułości: błąd tylko w konstruktorze, bez wyników pośrednich; zakres sprawdzany tylko dla skalarów; stary wzór z `log(x)`;
 maska mnożona przez gradient osobno w `relu`, `max` i `min`; znak `↳` wypisywany zawsze; w `checkpoint` odtworzone samo urządzenie bez typów,
-odtworzone typy bez `MIXED_PRECISION` i brak przywrócenia ustawień po rekalkulacji.
+odtworzone typy bez `MIXED_PRECISION` i brak przywrócenia ustawień po rekalkulacji; zapis losowań włączany tylko dla jawnych argumentów; ziarno
+stosowane na GPU na początku każdego segmentu; przywrócone `SEED` bez `_CUPY_SEED_PENDING` i odwrotnie; ziarno nieprzywracane po wyjątku.
 ```
 
 #### F3.2N — naprawa przypadków brzegowych rdzenia
@@ -821,8 +832,9 @@ odtworzone typy bez `MIXED_PRECISION` i brak przywrócenia ustawień po rekalkul
 
 ```text
 Zadanie F3.2N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-099, K-109, K-220, K-221, K-313, K-350 i K-420 oraz wszystkie xfaile dodane w F3.2. Kontrakt: D-060 i prompt F3.2.
-Zakres zmian: lunarlearn/core/tensor/tensor.py, parameter.py, ops.py i `checkpoint` w utils.py.
+Napraw: K-099, K-109, K-220, K-221, K-313, K-350, K-420, K-422 i K-424 oraz wszystkie xfaile dodane w F3.2. Kontrakt: D-060 i prompt F3.2.
+Zakres zmian: lunarlearn/core/tensor/tensor.py, parameter.py, ops.py, `checkpoint` w utils.py i obsługa ziarna w core/backend/backend.py
+(`set_seed`, `_apply_pending_seed`).
 - K-109: sprawdzaj typ w jednym miejscu dla ustawiania `requires_grad` i w jednym miejscu dla `backward`, a nie w każdej operacji. Wynik
   operacji na rzeczywistym tensorze z gradientem może być zespolony. Błąd pojawia się dopiero przy `backward`.
 - K-220: użyj tej samej kontroli zakresu co dla skalarów Pythona (K-213, docs/archive/F0-F1.md).
@@ -832,6 +844,11 @@ Zakres zmian: lunarlearn/core/tensor/tensor.py, parameter.py, ops.py i `checkpoi
 - K-350: `xp.where(maska, grad, 0)` zamiast mnożenia przez maskę, z zachowaniem typu. Podział gradientu przy remisach zostaje bez zmian.
 - K-420: zapamiętaj w forwardzie te same ustawienia co `_BackendScope` (core/backend/context.py) i użyj ich przy ponownym liczeniu, obok
   `_replay_rng` i `_replay_autocast`. Przywróć je w `finally`. Przełączenie nie może zużyć ani zgubić ziarna oczekującego na GPU (`_CUPY_SEED_PENDING`).
+- K-422: zacznij zapis losowań przy pierwszym użyciu GPU w segmencie, a nie na podstawie argumentów. Przejścia na GPU przechodzą przez
+  `_apply_pending_seed`. Segment liczony tylko na CPU nadal nie uruchamia CUDA. Popraw opis zapisu losowań w docstringu `checkpoint`.
+- K-424: na czas rekalkulacji zachowaj `SEED` i `_CUPY_SEED_PENDING`, a potem przywróć je w `finally`. Gdy oczekujące ziarno trafiło w tym czasie
+  do globalnego generatora GPU, nie oznaczaj go ponownie jako oczekującego.
+K-423 i K-425 naprawia F3.2aN. Tu ich nie ruszaj.
 W opisie commita wyjaśnij, dlaczego inf · 0 = NaN odrzucało poprawne kroki AMP i dlaczego gradient zespolony bez sprzężenia jest błędny.
 ```
 
@@ -851,6 +868,75 @@ Oprócz punktów szablonu sprawdź:
 3. Czy `power` z całkowitym, ułamkowym i tensorowym wykładnikiem daje gradienty jak PyTorch, także dla podstawy 0?
 4. Czy kontrola zakresu typów całkowitych nie spowalnia wyraźnie tworzenia dużych tensorów z list?
 5. `checkpoint` zagnieżdżony i segment, który sam wchodzi w `gpu_scope` lub `precision_scope`: czy ustawienia po `backward` i po wyjątku są takie jak przed nim?
+6. K-422 i K-424: losowe programy z `set_seed`, `use_cpu`, `use_gpu` i dropoutem w segmencie, przed nim i przed `backward`. Czy gradienty i wszystkie dalsze
+   losowania są takie jak bez `checkpoint`, także gdy GPU pierwszy raz używa dopiero segment zagnieżdżony? Czy segment CPU nadal nie uruchamia CUDA?
+```
+
+#### F3.2a — granice grafu i sprzątanie w `checkpoint` (T)
+
+**Agent · effort:** Codex · xhigh
+
+```text
+Zadanie F3.2a (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
+Zakres: `checkpoint` z core/tensor/utils.py i `_record_checkpoint_inputs` z core/tensor/tensor.py → tests/core/tensor/test_utils.py
+i tests/core/tensor/test_graph_release.py. Wyrocznia: PyTorch (`torch.utils.checkpoint` z `use_reentrant=False`).
+Przeczytaj w docs/STATUS.md „Przegląd F3.1N-C”, D-054, D-070, K-195, K-354, K-423 i K-425.
+
+1. K-423, przykład z wpisu: `u = x * x`, x = 3, y = 4, segment liczy `c = 2 * u` w `no_grad()` i zwraca `c * y` poza nim. Po `backward` y ma
+   gradient 18, x nie ma żadnego, a osobne `u.sum().backward()` nadal działa i daje 6. Na CPU i GPU.
+2. K-423, pozostałe warianty, każdy z gradientami wszystkich wejść jak w PyTorchu:
+   - u użyte w segmencie dwa razy, raz w `no_grad()` i raz poza nim (gradient tylko z drugiej drogi);
+   - `Parameter` czytany tylko w `no_grad()`;
+   - `enabled_grad()` wewnątrz `no_grad()`;
+   - `no_grad()` w segmencie zagnieżdżonym w drugim `checkpoint`;
+   - cały segment w `no_grad()`: wynik nie wymaga gradientu.
+   Wejścia odcięte nie należą do `_prev` wyniku, jak w `test_checkpoint_respects_cut_gradient_paths`.
+3. K-425: przy wyłączonym `gc` (fixture `without_gc`) słabe referencje do wyników pośrednich rekalkulacji wygasają po wyjątku. Przypadki:
+   hook aktywacji rzucający tylko przy włączonym autogradzie, wyjątek w samym segmencie po kilku operacjach, zmiana kształtu z (1,) na ()
+   i inny zbiór wejść przy rekalkulacji. Każdy także w segmencie zagnieżdżonym, na CPU i GPU. Wyjątek dociera do użytkownika bez zmian.
+   Ślad wyjątku trzyma ramki segmentu, więc przed sprawdzeniem referencji usuń go razem z `excinfo`.
+4. Po takim wyjątku: tryb gradientów, `autocast` i generatory są takie jak przed `backward`. Graf, którego ten przebieg nie obejmuje, np. druga strata
+   z tego samego x, nadal działa. Z `retain_graph=True` następny przebieg, już bez wyjątku, daje gradient jak w PyTorchu.
+
+Kontrola czułości, na kopii z próbną poprawką (opisy w K-423 i K-425): zależności odcięte tylko w pierwszym przebiegu; odcięte tylko przy rekalkulacji;
+każde wejście użyte w `no_grad()` pominięte, także gdy jest używane poza nim; sprzątanie bez wyjątku z `fn`; sprzątanie bez walidacji wyniku;
+sprzątanie, które przechodzi przez wejścia segmentu i zwalnia graf zewnętrzny.
+```
+
+#### F3.2aN — naprawa granic grafu i sprzątania w `checkpoint`
+
+**Agent · effort:** Claude Code · xhigh
+
+```text
+Zadanie F3.2aN (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
+Napraw: K-423 i K-425 oraz wszystkie xfaile dodane w F3.2a. Kontrakt: D-070 i prompt F3.2a.
+Zakres zmian: lunarlearn/core/tensor/utils.py i core/tensor/tensor.py, a `no_grad` i `enabled_grad` w core/backend/backend.py tylko wtedy,
+gdy bez tego nie da się odróżnić obu źródeł wyłączenia gradientów.
+- K-423: w pierwszym przebiegu gradienty wyłącza sam `checkpoint`, więc `_record_checkpoint_inputs` zapisuje zależności mimo wyłączonego autogradu.
+  Nie odróżnia tego od `no_grad()` użytkownika. Wynik utworzony w `no_grad()` użytkownika ma nie mieć wejść zewnętrznych w obu przebiegach.
+  Oba przebiegi muszą dawać ten sam zbiór wejść, inaczej `checkpoint` zgłosi własny błąd o różnych wejściach.
+- K-425: obejmij sprzątaniem wywołanie `fn` i sprawdzanie wyniku, nie tylko `_backpropagate`. Gdy `fn` zgłosi wyjątek, `re_out` nie istnieje,
+  więc węzły segmentu trzeba śledzić wcześniej. Śledzenie nie może przedłużać życia wyników pośrednich w pierwszym przebiegu (K-195).
+  Nie zwalniaj wejść segmentu ani grafów spoza niego.
+Nie dodawaj `gc.collect()`.
+W opisie commita wyjaśnij, dlaczego fałszywa zależność zwalniała cudzy graf, choć gradienty w tym przebiegu były poprawne.
+```
+
+##### F3.2aN-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Codex · xhigh
+
+```text
+Przegląd krzyżowy zadań F3.2a (testy) i F3.2aN (naprawa) na gałęzi rework: `no_grad()` w segmencie `checkpoint` i sprzątanie po wyjątku. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F3” w §6 i prompty tego zadania. Zakres: commity z `git log --oneline --grep="^F3.2a:"` i `git log --oneline --grep="^F3.2aN:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Losowe segmenty z `no_grad`, `enabled_grad`, `detach`, zagnieżdżonym `checkpoint` i wejściami z domknięcia. Czy gradienty i graf poza segmentem
+   po `backward` są jak w PyTorchu, na CPU i GPU?
+2. Wyjątek w losowym miejscu rekalkulacji przy wyłączonym `gc`. Czy znikają wszystkie wyniki pośrednie, a stan backendu, `autocast`, ziarno
+   i generatory są takie jak przed przebiegiem (także po zmianach z F3.2N)?
+3. Czy pierwszy przebieg nadal zwalnia wyniki pośrednie na bieżąco (K-195) i czy czas kroku MLP z `CheckpointBlock` się nie zmienił?
 ```
 
 #### F3.3 — konwolucje `Conv1D`–`Conv3D` (T)
@@ -2164,3 +2250,4 @@ Commit: "W{n}: ...".
 | 2026-12-14 | Punkt kontrolny F2 (F2.9): M1 potwierdzony. Szkic F3 (gr. 0–11) zastąpiony zadaniami F3.1–F3.27 z promptami T, N i C. M2 i M3 w pierwszej połowie fazy, dodatkowy krótki punkt kontrolny F3.14 po M3. K-398 do F4, K-417 do F7, W3 po F3.22. Szablon C pozwala dopisywać testy (D-076). | Akceptacja właściciela. Sonda F2.9 znalazła 64 nowe K (K-354–K-417), z których K-354 blokował M2 na GPU. Każdy z sześciu przeglądów C w F2 kończył się dodatkowym zadaniem, w dużej części po to, żeby dopisać testy. |
 | 2026-12-14 | Zamknięta historia F2 przeniesiona bez zmian do `docs/archive/F2.md` (Z-063): weryfikacje, 82 naprawione K, rozpatrzone Z i prompty. Prompty F3.7 dostały regułę „same” dla konwolucji transponowanych (D-079, K-418). | Decyzja właściciela po F2.9. Agent czyta STATUS.md na starcie każdego zadania. |
 | 2026-12-14 | K-420 w F3.2 i F3.2N (zakres rozszerzony o `checkpoint` w `core/tensor/utils.py`), K-419 w F3.9 i F3.9N (Z-065). K-421: `GAN.step` w F7, decyzja o cyklu w `ops.py` w F3.14 (Z-066). | Polecenie właściciela po F3.1N. Próby poza repo znalazły trzy starsze problemy: ustawienia backendu nieodtwarzane w `checkpoint`, zły gradient pierwszego kroku z leniwymi wagami na CPU i graf bez `backward` czekający na `gc`. |
+| 2026-12-14 | K-422 i K-424 w F3.2 i F3.2N, których zakres obejmuje teraz też obsługę ziarna w `core/backend/backend.py` (Z-067). Nowa para F3.2a (T) i F3.2aN (N) po F3.2 dla K-423 i K-425 (Z-068). K-426 w szkicu F5 (Z-069). | Polecenie właściciela po F3.1N-C. Przegląd znalazł cztery błędy `checkpoint` i regresję w `LogisticRegression`. F3.2a idzie od razu po F3.2, a nie dopiero przed F3.9, bo dotyczy tego samego kodu. Osobne zadanie, bo F3.2 ma już dziewięć K. |
