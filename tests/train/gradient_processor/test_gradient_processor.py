@@ -245,3 +245,116 @@ def test_float32_gradient_device(device, request, lunar):
     assert_close_torch(
         grad, _clip_reference([to_torch([3.0, 4.0])], processor.options)[0]
     )
+
+
+def test_skip_preserves_accumulated_sums():
+    processor = GradientProcessor({"accumulation_steps": 2})
+    model = _model([6, -8], [np.inf, 10])
+    before = [model.weight0.grad.copy(), model.weight1.grad.copy()]
+    processor.accumulate()
+    processor.accumulate()
+    assert processor.process(model) is False
+    np.testing.assert_array_equal(model.weight0.grad, before[0])
+    np.testing.assert_array_equal(model.weight1.grad, before[1])
+
+
+def test_grad_stats_frequency(capsys):
+    processor = GradientProcessor({})
+    for step in range(1, 101):
+        assert _process_one(processor, _model([np.inf])) is False
+        assert "[GradStats]" not in capsys.readouterr().out
+        assert _process_one(processor, _model([3, 4])) is True
+        assert capsys.readouterr().out.count("[GradStats]") == int(step in (50, 100))
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        pytest.param("cpu", marks=pytest.mark.xfail(strict=True, reason="K-341")),
+        pytest.param("gpu", marks=pytest.mark.gpu),
+    ],
+)
+@pytest.mark.parametrize(
+    "option,value,total,expected",
+    [
+        ("nan_inf_policy", "zero", np.inf, 0.0),
+        ("clip_norm", 2, 8, 4 * 2 / (4 + 1e-6)),
+        ("clip_norm_per_layer", 2, 8, 4 * 2 / (4 + 1e-6)),
+        ("clip_value", 2, -8, -2.0),
+    ],
+)
+def test_scalar_gradient(device, request, lunar, option, value, total, expected):
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    model = _model(total)
+    processor = GradientProcessor({"accumulation_steps": 2, option: value})
+    processor.accumulate()
+    processor.accumulate()
+    assert processor.process(model) is True
+    grad = model.weight0.grad
+    assert isinstance(grad, backend.xp.ndarray)
+    assert grad.shape == ()
+    assert grad.dtype == np.float32
+    assert grad.item() == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    "option,value",
+    [
+        ("nan_inf_policy", "zero"),
+        ("grad_noise_std", 0.4),
+        ("grad_noise_decay", 0.5),
+        ("grad_ema_decay", 0.25),
+    ],
+)
+@pytest.mark.xfail(strict=True, reason="K-342")
+def test_live_options(option, value):
+    options = {"grad_noise_std": 0.4} if option == "grad_noise_decay" else {}
+    reference = GradientProcessor({**options, option: value})
+    updated = GradientProcessor(options)
+    options[option] = value
+    first = np.inf if option == "nan_inf_policy" else 1.0
+    for step, grad in enumerate([first, 5.0]):
+        expected = _model([grad])
+        actual = _model([grad])
+        np.random.seed(42 + step)
+        assert _process_one(reference, expected) is True
+        np.random.seed(42 + step)
+        assert _process_one(updated, actual) is True
+        np.testing.assert_array_equal(actual.weight0.grad, expected.weight0.grad)
+        assert updated.grad_norm_ema == reference.grad_norm_ema
+        assert updated.grad_norm_var == reference.grad_norm_var
+
+
+@pytest.mark.xfail(strict=True, reason="K-342")
+def test_invalid_live_policy_preserves_group():
+    options = {}
+    processor = GradientProcessor(options)
+    model = _model([6, 8])
+    processor.accumulate()
+    processor.accumulate()
+    options["nan_inf_policy"] = "unknown"
+    with pytest.raises(ValueError, match="nan_inf_policy"):
+        processor.process(model)
+    assert processor.accum_step == 2
+    assert processor.optimizer_steps == 0
+    np.testing.assert_array_equal(model.weight0.grad, [6, 8])
+
+
+@pytest.mark.xfail(strict=True, reason="K-344")
+def test_process_without_accumulate():
+    with pytest.raises(RuntimeError, match="accumulate"):
+        GradientProcessor({}).process(_model([1]))
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+@pytest.mark.xfail(strict=True, reason="K-345")
+def test_warn_preserves_norm_stats(bad):
+    processor = GradientProcessor({"nan_inf_policy": "warn"})
+    for step, grad in enumerate([[3, 4], [bad, 0], [3, 4]], start=1):
+        assert _process_one(processor, _model(grad)) is True
+        assert processor.optimizer_steps == step
+        assert processor.grad_norm_ema == 5
+        assert processor.grad_norm_var == 0

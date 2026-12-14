@@ -54,3 +54,14 @@ def test_accuracy(lunar, tensor, kind):
     )
     assert 0 <= actual <= 1
     assert actual == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("spatial", [(), (2, 3)])
+@pytest.mark.xfail(strict=True, reason="K-343")
+def test_accuracy_rejects_column_indices(lunar, spatial):
+    scores = lunar.Tensor(np.zeros((4, 3, *spatial)))
+    labels = np.zeros((4, 1, *spatial), dtype=int)
+    with pytest.raises(ValueError) as error:
+        accuracy(scores, labels)
+    assert str(labels.shape) in str(error.value)
+    assert str((4, *spatial)) in str(error.value)
