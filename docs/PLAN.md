@@ -966,6 +966,19 @@ Oprócz punktów szablonu sprawdź:
 3. Czy pierwszy przebieg nadal zwalnia wyniki pośrednie na bieżąco (K-195) i czy czas kroku MLP z `CheckpointBlock` się nie zmienił?
 4. K-428–K-430: losowe tensory z NaN, ±∞ i remisami w `max` i `min` względem PyTorcha (float16, float32, CPU i GPU). Czy próba z K-350 nadal daje
    te same decyzje AMP? Czy hook zespolony jest odrzucany także w `checkpoint` i na `Parameter`? Czy czas tworzenia tensorów z dużych list się nie zmienił?
+5. Z-072: dopisz testy dla siedmiu uszkodzeń, które dotychczasowe testy przepuszczają. Programy poniżej przechodzą na obecnym kodzie i padają
+   na swoim uszkodzeniu (sprawdzone na CPU). Wejście segmentu to v = x * x, x = 3, y = 4 z domknięcia. Wyrocznia: PyTorch. Gdzie ma to sens, także na GPU.
+   - `_record_checkpoint_inputs` pomija rodziców, którzy mają graf z `enabled_grad()`. W `enabled_grad()` `h = v * 2`, poza nim wynik `h * y`:
+     gradienty x i y to 48 i 18. Drugi program: `h = v * 2`, w `enabled_grad()` `r = h * y`, wynik `r * 3`: 144 i 54.
+   - `_record_checkpoint_inputs` nie zapisuje wejść w `enabled_grad()` albo `checkpoint` zagnieżdżony w `enabled_grad()` nie jest w pierwszym przebiegu
+     liczony wprost. Oba wykrywa: `h = v * 2`, w `enabled_grad()` `r = checkpoint(lambda t: t * t, h)`, wynik `r * y`: 1728 i 324.
+   - `_CheckpointScope` pierwszego przebiegu nie dopisuje tensorów do rekalkulacji wokół niego. Segment zagnieżdżony w drugim `checkpoint` liczy
+     w `enabled_grad()` `h = v * 2` i `r = h * v`. Przy wyłączonym `gc` słabe referencje do h i r z `backward` wygasają po `backward`.
+     Pomiń referencje z pierwszego przebiegu zewnętrznego segmentu, bo ten graf czeka na `gc` (K-421).
+   - Rekalkulacja trzyma mocne referencje. Segment liczy w `no_grad()` `t = v * 2`, a potem `t = t * 3`. Słaba referencja do pierwszego t
+     wygasa jeszcze przed końcem segmentu, także przy rekalkulacji.
+   - Sprawdzany jest tylko wynik ostatniego hooka gradientu. Pierwszy hook zwraca `g * 1j`, drugi `abs(g)`: `RuntimeError`.
+   - Lista zespolona jest odrzucana także dla bool. `Tensor([1j, 0], dtype="bool")` daje `[True, False]`.
 ```
 
 #### F3.3 — konwolucje `Conv1D`–`Conv3D` (T)
@@ -2283,3 +2296,4 @@ Commit: "W{n}: ...".
 | 2026-12-14 | F3.2 i F3.2N: effort high → xhigh. Przegląd C bez zmian. | Polecenie właściciela. Po Z-065 i Z-067 trzy z dziewięciu K dotyczą `checkpoint` i stanu backendu, a dla rdzenia autogradu i backendu §2 zaleca xhigh. |
 | 2026-12-14 | K-427 w F3.2N i F3.2N-C, zakres F3.2N rozszerzony o `_operand_dtype` w `core/tensor/utils.py` (Z-070). | Polecenie właściciela po F3.2. Literał `1j` przy rzeczywistym tensorze zgłasza `TypeError` już w przód, więc przykład z D-060 nie dochodzi do `backward`. Test już istnieje, więc osobne zadanie T nie jest potrzebne. |
 | 2026-12-14 | K-428–K-431 w F3.2a, F3.2aN i F3.2aN-C (Z-071). Zakres F3.2aN obejmuje teraz też `_extreme_reduction` w `ops.py`. | Polecenie właściciela po F3.2N-C. K-429 to regresja po naprawie K-350, a pozostałe problemy dotyczą plików, które F3.2aN i tak zmienia. K-431 wystarczy opisać w docstringu, bo błąd i tak dociera do użytkownika. |
+| 2026-12-14 | Siedem brakujących testów w prompcie F3.2aN-C (Z-072). | Polecenie właściciela po F3.2aN. Zadanie N nie zmienia testów, a przegląd może je dopisać (D-076), więc osobne zadanie T nie jest potrzebne. |

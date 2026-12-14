@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-14 — naprawy F3.2aN. Następne zadanie F3.2aN-C.
+Ostatnia aktualizacja: 2026-12-14 — naprawy F3.2aN i przyjęcie Z-072. Następne zadanie F3.2aN-C.
 
 ---
 
@@ -14,14 +14,14 @@ Ostatnia aktualizacja: 2026-12-14 — naprawy F3.2aN. Następne zadanie F3.2aN-C
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.2aN-C** — przegląd F3.2a i F3.2aN. Najpierw Z-072 (pilna): siedem uszkodzeń, których testy nie wykrywają. Potem F3.3. |
+| Następne zadanie | **F3.2aN-C** — przegląd F3.2a i F3.2aN, z testami dla siedmiu uszkodzeń z Z-072 (punkt 5 promptu). Potem F3.3. |
 | Testy | F3.2aN na `879e767`. `pytest` — 4834 passed (86 s). `pytest -m gpu` — 4021 passed (120 s). `pytest -m slow` — 63 passed (102 s). Wszędzie 0 failed, 0 skipped i 0 xfailed. `ruff check lunarlearn tests` — 69 wcześniejszych problemów, bez nowych. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### F3.2aN — naprawa granic grafu i sprzątania w `checkpoint`
 
 `cc5130d` zamyka K-423 i K-425, a `879e767` K-428–K-431. W testach usunięto wyłącznie 13 markerów `xfail` (118 przypadków CPU i GPU).
-Poziomy L4 bez zmian, bez nowych K, decyzji i pytań. Nowa propozycja: Z-072.
+Poziomy L4 bez zmian, bez nowych K, decyzji i pytań. Propozycja Z-072 przyjęta.
 
 - **K-423.** Tryb gradientów pamięta teraz, czy autograd wyłączył `checkpoint`, czy użytkownik (`_grad_mode` i `_CHECKPOINT_NO_GRAD` w `backend.py`).
   Zagnieżdżony `no_grad()` nie zostawiał innego śladu, więc zmiana w `backend.py` była potrzebna. `is_grad_enabled()` w pierwszym przebiegu nadal zwraca `False`.
@@ -849,4 +849,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-069 | 2026-12-14 | F3.1N-C, Codex | W F5 przy `ml/linear` uwzględnić K-426. Sprawdzić dwie iteracje regresji logistycznej dla wektora wymagającego gradientu i macierzy obliczonej z innego tensora, także na GPU. | przyjęta → szkic F5 w PLAN.md |
 | Z-070 | 2026-12-14 | F3.2, Codex | Dopisać K-427 do F3.2N i przeglądu F3.2N-C oraz rozszerzyć zakres `utils.py` o `_operand_dtype`. Bez promocji literału zespolonego przykład z `x * 1j` w punkcie 1 kończy się przed `backward`. | przyjęta → K-427 w F3.2N i F3.2N-C, `_operand_dtype` w zakresie F3.2N (tabela F3 i prompty w PLAN.md) |
 | Z-071 | 2026-12-14 | F3.2N-C, Claude Code | Dopisać K-428, K-429, K-430 i K-431 do F3.2a i F3.2aN. Trzy dotyczą `tensor.py` i `utils.py`, które to zadanie i tak zmienia. Dla K-429 (regresja po F3.2N) zakres trzeba rozszerzyć o `_extreme_reduction` w `ops.py`. Testy: hook zwracający tablicę zespoloną na liściu i wyniku pośrednim, `max` i `min` z NaN względem `torch.max/min(dim)`, listy liczb zespolonych z typem rzeczywistym i całkowitym. | przyjęta → K-428–K-431 w F3.2a, F3.2aN i F3.2aN-C, `_extreme_reduction` w zakresie F3.2aN (tabela F3 i prompty w PLAN.md) |
-| Z-072 | 2026-12-14 | F3.2aN, Claude Code | W F3.2aN-C dopisać testy (D-076) dla siedmiu uszkodzeń, które na kopii poza repo przeszły `tests/core/tensor` niezauważone: (1) `_record_checkpoint_inputs` pomija rodziców z grafem z `enabled_grad()`; (2) nie zapisuje wejść w `enabled_grad()`; (3) `checkpoint` zagnieżdżony w `enabled_grad()` w pierwszym przebiegu nie jest liczony wprost; (4) zakres pierwszego przebiegu segmentu zagnieżdżonego nie dopisuje tensorów do zewnętrznej rekalkulacji; (5) rekalkulacja trzyma mocne referencje; (6) sprawdzany jest tylko wynik ostatniego hooka; (7) lista zespolona odrzucana także dla bool. Programy do (1)–(3): `h = v * 2`, w `enabled_grad()` `r = h * y`, wynik `r * 3`; w `enabled_grad()` `h = v * 2`, wynik `h * y`; w `enabled_grad()` `checkpoint(lambda a: a * a, v * 2)`, wynik razy y. Wyrocznia: PyTorch. | pilna |
+| Z-072 | 2026-12-14 | F3.2aN, Claude Code | W F3.2aN-C dopisać testy (D-076) dla siedmiu uszkodzeń, które na kopii poza repo przeszły `tests/core/tensor` niezauważone: (1) `_record_checkpoint_inputs` pomija rodziców z grafem z `enabled_grad()`; (2) nie zapisuje wejść w `enabled_grad()`; (3) `checkpoint` zagnieżdżony w `enabled_grad()` w pierwszym przebiegu nie jest liczony wprost; (4) zakres pierwszego przebiegu segmentu zagnieżdżonego nie dopisuje tensorów do zewnętrznej rekalkulacji; (5) rekalkulacja trzyma mocne referencje; (6) sprawdzany jest tylko wynik ostatniego hooka; (7) lista zespolona odrzucana także dla bool. Programy do (1)–(3): `h = v * 2`, w `enabled_grad()` `r = h * y`, wynik `r * 3`; w `enabled_grad()` `h = v * 2`, wynik `h * y`; w `enabled_grad()` `checkpoint(lambda a: a * a, v * 2)`, wynik razy y. Wyrocznia: PyTorch. | przyjęta → punkt 5 promptu F3.2aN-C w PLAN.md |
