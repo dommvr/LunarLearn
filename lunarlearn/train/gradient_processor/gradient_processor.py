@@ -7,7 +7,8 @@ class GradientProcessor:
     """Prepare accumulated gradients for one optimizer update.
 
     Args:
-        options (dict): Missing values and None select the defaults.
+        options (dict): Options are read at use time. Missing values and
+            None select the defaults.
 
             - accumulation_steps (int, 1): backward calls per full group.
             - nan_inf_policy (str, "skip"): "skip" rejects the group without
@@ -25,7 +26,8 @@ class GradientProcessor:
             - grad_noise_decay (float, 0.999): multiply the initial deviation
               by decay**t after t previously accepted steps.
             - grad_ema_decay (float, 0.9): weight of previous moving statistics
-              of the mean parameter gradient norm.
+              of the mean parameter gradient norm. Nonfinite means are
+              excluded from statistics but accepted steps still count.
 
     Raises:
         ValueError: If nan_inf_policy is unknown.
@@ -34,12 +36,7 @@ class GradientProcessor:
         self.options = options
         self.accum_step = 0
         self.optimizer_steps = 0
-        self.nan_inf_policy = self._option("nan_inf_policy", "skip")
-        if self.nan_inf_policy not in ("skip", "zero", "warn"):
-            raise ValueError(f"nan_inf_policy must be 'skip', 'zero' or 'warn', got {self.nan_inf_policy!r}")
-        self.noise_std = self._option("grad_noise_std", 0.0)
-        self.noise_decay = self._option("grad_noise_decay", 0.999)
-        self.ema_decay = self._option("grad_ema_decay", 0.9)
+        self._validate_policy()
         self.grad_norm_ema = None
         self.grad_norm_var = 0.0  # for adaptive diagnostics
 
@@ -49,6 +46,31 @@ class GradientProcessor:
     def _option(self, name, default=None):
         value = self.options.get(name)
         return default if value is None else value
+
+    @property
+    def nan_inf_policy(self):
+        """Return the current policy for nonfinite gradients."""
+        return self._option("nan_inf_policy", "skip")
+
+    @property
+    def noise_std(self):
+        """Return the current initial noise standard deviation."""
+        return self._option("grad_noise_std", 0.0)
+
+    @property
+    def noise_decay(self):
+        """Return the noise decay factor per accepted step."""
+        return self._option("grad_noise_decay", 0.999)
+
+    @property
+    def ema_decay(self):
+        """Return the weight of previous gradient norm statistics."""
+        return self._option("grad_ema_decay", 0.9)
+
+    def _validate_policy(self):
+        policy = self.nan_inf_policy
+        if policy not in ("skip", "zero", "warn"):
+            raise ValueError(f"nan_inf_policy must be 'skip', 'zero' or 'warn', got {policy!r}")
 
     def accumulate(self):
         """Record one completed backward call in the current group."""
@@ -102,6 +124,8 @@ class GradientProcessor:
             return
 
         avg_norm = total_norm / count
+        if not math.isfinite(avg_norm):
+            return
 
         if self.grad_norm_ema is None:
             self.grad_norm_ema = avg_norm
@@ -151,18 +175,23 @@ class GradientProcessor:
             model (Module): Model with accumulated gradients of any shape.
 
         Returns:
-            bool: True to step the optimizer. On False the caller must clear
-            the rejected gradients before starting another group.
+            bool: True to step the optimizer. False only when "skip" rejects
+            nonfinite gradients. The caller must clear the unchanged sums.
+
+        Raises:
+            RuntimeError: If no backward call was recorded with accumulate().
+            ValueError: If nan_inf_policy is unknown.
         """
         xp = backend.xp
+        self._validate_policy()
         count = self.accum_step
-        self.reset()
         if not count:
-            return False
+            raise RuntimeError("Call accumulate() after each backward() before calling process().")
+        self.reset()
 
         active = [p for p in model.parameters() if p.grad is not None]
         # Keep the original sums intact until the skip decision is known.
-        averages = [p.grad / count if count > 1 else p.grad for p in active]
+        averages = [xp.asarray(p.grad / count) if count > 1 else p.grad for p in active]
         if self._detect_invalid(averages):
             self._handle_invalid(averages)
             if self.nan_inf_policy == "skip":
@@ -202,7 +231,7 @@ class GradientProcessor:
         clip_val = self._option("clip_value")
         if clip_val is not None:
             for p in active:
-                p.grad = xp.clip(p.grad, -clip_val, clip_val)
+                xp.clip(p.grad, -clip_val, clip_val, out=p.grad)
 
         # --- 5. Add gradient noise (optional) ---
         self._add_gradient_noise(model)

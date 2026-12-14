@@ -21,6 +21,10 @@ def accuracy(preds: Tensor, targets: Tensor, threshold: float = 0.5) -> float:
 
     Returns:
         float: Accuracy in [0, 1].
+
+    Raises:
+        ValueError: If target and predicted class shapes differ after
+            converting binary columns or one-hot labels to class indices.
     """
     preds_data = preds.data
     if isinstance(targets, Tensor):
@@ -37,6 +41,11 @@ def accuracy(preds: Tensor, targets: Tensor, threshold: float = 0.5) -> float:
         pred_labels = preds_data.argmax(axis=1)
         if targets.shape == preds_data.shape:  # one-hot
             targets = targets.argmax(axis=1)
+
+    if targets.shape != pred_labels.shape:
+        raise ValueError(
+            f"Target shape {targets.shape} must match predicted class shape {pred_labels.shape}."
+        )
 
     correct = (pred_labels == targets).sum()
     return (correct / targets.size).item()

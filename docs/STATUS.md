@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-14 — przegląd F2.6aN-C zakończony, Z-060 przyjęta. Następne zadanie to F2.6b.
+Ostatnia aktualizacja: 2026-12-14 — F2.6b zakończone. Następne zadanie to F2.7.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-14 — przegląd F2.6aN-C zakończony, Z-060 przy
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.6b — luki i poprawki w komponentach treningu (PLAN.md §6, „Faza F2”), potem F2.7. |
-| Testy | F2.6aN. `pytest` — 4549 passed, `pytest -m gpu` — 3874 passed. Oba zestawy 0 failed, 0 xfailed. Ruff — 70 problemów poza zmienionymi plikami. |
+| Następne zadanie | F2.7 — testy pętli treningowej Trainer (PLAN.md §6), w tym zmiany gradient_options po konstrukcji. |
+| Testy | F2.6b. `pytest` — 4565 passed, `pytest -m gpu` — 3878 passed. Oba zestawy 0 failed, 0 xfailed. Ruff — 70 problemów poza zmienionymi plikami. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -570,7 +570,7 @@ Kontrola czułości na kopii poza repo. Po tymczasowym przekazaniu parametru wra
 
 ### Weryfikacja F2.6b
 
-- Etap T. Bez markerów w obu plikach na CPU 52 passed i 14 failed z K-341–K-345. Po oznaczeniu pełny zestaw szybki dał 4551 passed, 0 failed i 14 xfailed.
+- Etap T (`646f4e5`). Bez markerów w obu plikach na CPU 52 passed i 14 failed z K-341–K-345. Po oznaczeniu pełny zestaw szybki dał 4551 passed, 0 failed i 14 xfailed.
 - Kontrola czułości na kopii poza repo. Z kompletem tymczasowych poprawek 66 passed na CPU. Każde z siedmiu uszkodzeń osobno dało porażkę.
 
 | Zmiana | Testy, które ją wykryły | Porażki |
@@ -582,6 +582,10 @@ Kontrola czułości na kopii poza repo. Po tymczasowym przekazaniu parametru wra
 | Cofnięcie K-343 | `test_accuracy_rejects_column_indices` | 2 |
 | Cofnięcie K-344 | `test_process_without_accumulate` | 1 |
 | Cofnięcie K-345 | `test_warn_preserves_norm_stats` | 2 |
+
+Etap N. Naprawiono K-341–K-345 w procesorze i `accuracy`. W testach usunięto wyłącznie markery `xfail`.
+Pełne zestawy CPU i GPU dały odpowiednio 4565 i 3878 passed, 0 failed i 0 xfailed. GPU wymagało osobnego `--basetemp` z powodu braku dostępu do `pytest-of-tiron`. Ruff nadal zgłasza 70 problemów poza zakresem.
+Bez zmian w `Trainer`. K-245 i K-257 pozostają otwarte. Brak nowych K, Q i Z.
 
 ### Kamienie milowe
 
@@ -632,7 +636,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Transformer, attention | `nn/transformer/` | Zostaje | L3 | L0 | F1.7N dodało `ops.elu` używane w linear attention. Otwarte K-035 i brak `__init__.py` w `transformer/utils/`. |
 | GAN | `nn/gans/` | Zostaje | L3 | L0 | `sample_noise` używa aktualnego typu wag przy włączonym i wyłączonym AMP (L1 dla tego pomocnika). K-255 dotyczy kar gradientowych, K-256 zwracanych strat, K-231 konstruktora `GANLoss`. |
 | Trainer | `train/trainer.py` | Rdzeń | L3 | L0 | Kolejność importów zweryfikowana w F1.1 (K-028). Otwarte K-245, K-252, K-257, K-282–K-285 (F2.7) i K-286 (F4). W sondzie F1.11, po tymczasowych poprawkach, przeucza partię na CPU i GPU. |
-| Callbacki, metryki, grad processor, scheduler manager, freeze manager | `train/callbacks/`, `metrics/`, `gradient_processor/`, `scheduler_manager/`, `freezemanager/`, `utils/` | Zostaje | L2 | L2 częściowo | F2.6aN potwierdza GradientProcessor, rejestrację i wywołania SchedulerManager na atrapach oraz accuracy. Pozostałe L0, K-023 i K-286 (F4). |
+| Callbacki, metryki, grad processor, scheduler manager, freeze manager | `train/callbacks/`, `metrics/`, `gradient_processor/`, `scheduler_manager/`, `freezemanager/`, `utils/` | Zostaje | L2 | L2 częściowo | F2.6b rozszerza testy GradientProcessor i accuracy (K-341–K-345). F2.6aN potwierdza GradientProcessor, rejestrację i wywołania SchedulerManager na atrapach oraz accuracy. Pozostałe L0, K-023 i K-286 (F4). |
 | Finetuning (LoRA, adaptery…) | `train/finetuning/` | Zostaje | L3 | L0 | |
 | Zoo: vision | `train/models/vision/` | Zostaje | L1 (ResNet: L3) | L0 | `pretrained=True` zgłasza błąd zgodnie z D-010. Otwarte K-035, K-060, K-233. |
 | Zoo: nlp | `train/models/nlp/` | Zostaje | L1 (GPT-2 mały: L3) | L0 | `pretrained=True` zgłasza błąd zgodnie z D-010. Otwarte K-232. |
@@ -722,6 +726,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-065 | 2026-12-13 | **Cykle w `state_dict()`** (K-302, Z-052). Odwołanie do modułu, który jest właśnie zapisywany (np. `child.parent`), jest pomijane zamiast kończyć się `RecursionError`. Nic nie przepada, bo stan tego modułu jest już w wyniku, a `load_state_dict` zostawia brakujący atrybut bez zmian. Moduł współdzielony bez cyklu nadal zapisuje się pod każdą ścieżką. To świadoma różnica: PyTorch zgłasza tu `RecursionError`. Tak samo cykle obsługują już `parameters()`, `repr` i `Stateful.to()`. Wdrożenie: F4. |
 | D-066 | 2026-12-13 | **Konfiguracja `Dropout` poza stanem warstwy** (F2.3aN, K-325). `keep_prob` jest skalarem Pythona ustawianym przy tworzeniu warstwy. Nowy stan `Dropout` nie zawiera `keep_prob`, a klucz ze starego stanu nie zmienia ustawienia warstwy. |
 | D-067 | 2026-12-14 | **DataLoader (F2.6N)**. Ostatni argument `drop_last=False` pozwala pomijać niepełną partię. Konwersja na tensor zachowuje typy obrazów i etykiet. Loader losuje kolejność na aktywnym backendzie, a funkcje wczytujące zbiory na hoście używają NumPy. |
+| D-068 | 2026-12-14 | **Uzupełnienie D-064 (F2.6b, K-342, K-344)**. `GradientProcessor` odczytuje opcje ze słownika w chwili użycia. `nan_inf_policy`, `noise_std`, `noise_decay` i `ema_decay` pozostają dostępne do odczytu. Konstruktor i `process()` odrzucają nieznaną politykę przez `ValueError` przed zmianą stanu grupy. Po każdym `backward()` trzeba wywołać `accumulate()`. Bez zarejestrowanej partii `process()` zgłasza `RuntimeError`. Tylko „skip” zwraca False i pozostawia sumy gradientów do wyzerowania przez pętlę. |
 
 ### 4.2. Otwarte pytania do właściciela
 
@@ -998,11 +1003,11 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-338 | naprawione (`a837b84`) | `train/gradient_processor/gradient_processor.py:22,54–69,186–189` | Nieznana polityka NaN/inf jest pomijana przez wszystkie gałęzie i krok z NaN zostaje przyjęty. Wymagany ValueError. F2.6aN. |
 | K-339 | naprawione (`a837b84`) | `train/scheduler_manager/scheduler_manager.py:16,21,26,36,41` | Każde źródło dopisuje scheduler bez sprawdzenia tożsamości. Po obejściu K-279 na kopii wspólna atrapa przypięta w pięciu miejscach trafia do listy pięć razy, więc jeden krok wywoła ją wielokrotnie. F2.6aN. |
 | K-340 | naprawione (`a837b84`) | `utils/loggers/history.py:95–102` | `History.to_json` konwertuje tablice, ale skalar `np.float32` ze średniej pozostaje bez konwersji i `json.dump` zgłasza TypeError. CSV oraz oba formaty dla wyniku średniej CuPy przechodzą. F2.6aN. |
-| K-341 | otwarte | `train/gradient_processor/gradient_processor.py:165,78,205` | Dla gradientu 0-d w NumPy `p.grad / count` zwraca skalar `np.float32` zamiast tablicy. Przy co najmniej dwóch partiach polityka „zero” z inf zgłasza `TypeError`, a `clip_norm` zmienia typ na float64. `xp.clip` zwraca skalar także dla jednej partii. Dwa pierwsze objawy to regresja z `a837b84`. Na GPU problem nie występuje. Warstwy biblioteki nie mają parametrów 0-d, ale własny `Module` może je mieć (np. uczona temperatura). Sprawdzona próba: `xp.asarray(p.grad / count)` i `xp.clip(..., out=p.grad)`. Zadanie: F2.6b. |
-| K-342 | otwarte | `train/gradient_processor/gradient_processor.py:37–42`, `train/trainer.py:31–40` | Politykę NaN/inf, szum i EMA procesor odczytuje raz, w konstruktorze, a pozostałe opcje przy każdym użyciu. `Trainer` sam tworzy słownik i procesor, więc późniejsze `trainer.gradient_options["nan_inf_policy"] = "zero"` jest po cichu ignorowane. Z nieznaną polityką i `grad_noise_std=1.0` nie było błędu, a wagi były identyczne jak bez opcji. Starsze niż F2.6aN. Sprawdzona próba: odczyt opcji w chwili użycia. Zadanie: F2.6b. |
-| K-343 | otwarte | `train/utils/utils.py:38–42` (`accuracy`) | Indeksy klas o kształcie (B, 1) rozgłaszają się z predykcjami (B,) do (B, B). Dla etykiet [1, 0, 1, 2] i predykcji samych jedynek wynik to 2,0 zamiast 0,5. Mapy z etykietami (B, 1, H, W) też dają wynik powyżej 1. Przed `a837b84` kolumna dawała błędne 0,0. `CrossEntropy` odrzuca kształt (B, 1), więc z tą stratą `Trainer` tu nie dojdzie. Potrzebny `ValueError` przy niezgodnych kształtach. Zadanie: F2.6b. |
-| K-344 | otwarte | `train/gradient_processor/gradient_processor.py:158–161` | `process()` bez wcześniejszego `accumulate()` po cichu zwraca False. Kod napisany pod API sprzed `a837b84` przestaje się uczyć bez komunikatu, a docstring opisuje False tylko jako odrzucone gradienty. Potrzebny `RuntimeError`. Zadanie: F2.6b. |
-| K-345 | otwarte | `train/gradient_processor/gradient_processor.py:104–112` | Przy polityce „warn” jeden NaN lub inf trwale psuje `grad_norm_ema` i `grad_norm_var`, także po kolejnych poprawnych krokach. Starsze niż F2.6aN. Pomijać normę, która nie jest skończona. Zadanie: F2.6b. |
+| K-341 | naprawione (F2.6b, `646f4e5` + 1) | `train/gradient_processor/gradient_processor.py:165,78,205` | Dla gradientu 0-d w NumPy `p.grad / count` zwraca skalar `np.float32` zamiast tablicy. Przy co najmniej dwóch partiach polityka „zero” z inf zgłasza `TypeError`, a `clip_norm` zmienia typ na float64. `xp.clip` zwraca skalar także dla jednej partii. Dwa pierwsze objawy to regresja z `a837b84`. Na GPU problem nie występuje. Warstwy biblioteki nie mają parametrów 0-d, ale własny `Module` może je mieć (np. uczona temperatura). Sprawdzona próba: `xp.asarray(p.grad / count)` i `xp.clip(..., out=p.grad)`. Zadanie: F2.6b. |
+| K-342 | naprawione (F2.6b, `646f4e5` + 1) | `train/gradient_processor/gradient_processor.py:37–42`, `train/trainer.py:31–40` | Politykę NaN/inf, szum i EMA procesor odczytuje raz, w konstruktorze, a pozostałe opcje przy każdym użyciu. `Trainer` sam tworzy słownik i procesor, więc późniejsze `trainer.gradient_options["nan_inf_policy"] = "zero"` jest po cichu ignorowane. Z nieznaną polityką i `grad_noise_std=1.0` nie było błędu, a wagi były identyczne jak bez opcji. Starsze niż F2.6aN. Sprawdzona próba: odczyt opcji w chwili użycia. Zadanie: F2.6b. |
+| K-343 | naprawione (F2.6b, `646f4e5` + 1) | `train/utils/utils.py:38–42` (`accuracy`) | Indeksy klas o kształcie (B, 1) rozgłaszają się z predykcjami (B,) do (B, B). Dla etykiet [1, 0, 1, 2] i predykcji samych jedynek wynik to 2,0 zamiast 0,5. Mapy z etykietami (B, 1, H, W) też dają wynik powyżej 1. Przed `a837b84` kolumna dawała błędne 0,0. `CrossEntropy` odrzuca kształt (B, 1), więc z tą stratą `Trainer` tu nie dojdzie. Potrzebny `ValueError` przy niezgodnych kształtach. Zadanie: F2.6b. |
+| K-344 | naprawione (F2.6b, `646f4e5` + 1) | `train/gradient_processor/gradient_processor.py:158–161` | `process()` bez wcześniejszego `accumulate()` po cichu zwraca False. Kod napisany pod API sprzed `a837b84` przestaje się uczyć bez komunikatu, a docstring opisuje False tylko jako odrzucone gradienty. Potrzebny `RuntimeError`. Zadanie: F2.6b. |
+| K-345 | naprawione (F2.6b, `646f4e5` + 1) | `train/gradient_processor/gradient_processor.py:104–112` | Przy polityce „warn” jeden NaN lub inf trwale psuje `grad_norm_ema` i `grad_norm_var`, także po kolejnych poprawnych krokach. Starsze niż F2.6aN. Pomijać normę, która nie jest skończona. Zadanie: F2.6b. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 

@@ -270,7 +270,7 @@ def test_grad_stats_frequency(capsys):
 @pytest.mark.parametrize(
     "device",
     [
-        pytest.param("cpu", marks=pytest.mark.xfail(strict=True, reason="K-341")),
+        "cpu",
         pytest.param("gpu", marks=pytest.mark.gpu),
     ],
 )
@@ -309,7 +309,6 @@ def test_scalar_gradient(device, request, lunar, option, value, total, expected)
         ("grad_ema_decay", 0.25),
     ],
 )
-@pytest.mark.xfail(strict=True, reason="K-342")
 def test_live_options(option, value):
     options = {"grad_noise_std": 0.4} if option == "grad_noise_decay" else {}
     reference = GradientProcessor({**options, option: value})
@@ -328,7 +327,6 @@ def test_live_options(option, value):
         assert updated.grad_norm_var == reference.grad_norm_var
 
 
-@pytest.mark.xfail(strict=True, reason="K-342")
 def test_invalid_live_policy_preserves_group():
     options = {}
     processor = GradientProcessor(options)
@@ -343,14 +341,12 @@ def test_invalid_live_policy_preserves_group():
     np.testing.assert_array_equal(model.weight0.grad, [6, 8])
 
 
-@pytest.mark.xfail(strict=True, reason="K-344")
 def test_process_without_accumulate():
     with pytest.raises(RuntimeError, match="accumulate"):
         GradientProcessor({}).process(_model([1]))
 
 
 @pytest.mark.parametrize("bad", [np.nan, np.inf])
-@pytest.mark.xfail(strict=True, reason="K-345")
 def test_warn_preserves_norm_stats(bad):
     processor = GradientProcessor({"nan_inf_policy": "warn"})
     for step, grad in enumerate([[3, 4], [bad, 0], [3, 4]], start=1):
