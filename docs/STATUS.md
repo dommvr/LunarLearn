@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-14 — F2.7N zakończone. Następny jest zalecany przegląd F2.7N-C.
+Ostatnia aktualizacja: 2026-12-14 — przegląd F2.7N-C zakończony, Z-061 i Z-062 przyjęte. Następne zadanie to F2.8.
 
 ---
 
@@ -14,7 +14,7 @@ Ostatnia aktualizacja: 2026-12-14 — F2.7N zakończone. Następny jest zalecany
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.7N-C — zalecany przegląd krzyżowy F2.7 i F2.7N (PLAN.md §6), potem F2.8 — MLP na MNIST. |
+| Następne zadanie | F2.8 — MLP na MNIST (PLAN.md §6), potem F2.8a — przerwany trening i luki w testach `Trainer`. Otwarte K z F2.8a nie blokują F2.8. |
 | Testy | F2.7N. `pytest` — 4603 passed. `pytest -m gpu` — 3888 passed. `pytest -m slow tests/train` — 3 passed. W każdym przebiegu 0 failed, 0 xfailed, 0 skipped. Ruff — 70 dotychczasowych problemów poza zmienionymi plikami. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
@@ -625,6 +625,34 @@ Kontrola czułości na tej samej kopii, każda zmiana osobno.
 - `Dense(relu) → Dense` po 60 epokach na jednej partii osiąga stratę < 0,05 i accuracy 1,0 na CPU oraz na GPU z AMP i bez AMP.
   Dodatkowa próba z przerwanym iteratorem ujawniła K-347 (Z-061). K-286 pozostaje w F4. Bez nowych decyzji i pytań.
 
+### Przegląd F2.7N-C
+
+- Naprawy z `04e39dc` są zgodne z D-058, D-062 i D-064. W diffie testów zniknęły tylko markery `xfail`. Pięć dostosowanych testów ma
+  te same oczekiwane wartości i przechodzi przed naprawą i po niej.
+- Własna pętla z `torch.amp.GradScaler` i losowe konfiguracje: akumulacja 1–4, różna liczba partii, clipping, NaN/inf, dwa kolejne
+  `train()`, loader bez długości. W float32 528 konfiguracji na CPU i 60 na GPU bez rozbieżności (różnica wag do 1,9e-6).
+  W float16 348 i 70, z jedną rozbieżnością, tą samą na obu urządzeniach. Powoduje ją ReLU (K-350), po poprawce na kopii znika.
+  Nie liczono konfiguracji wychodzących poza `min_scale` i `max_scale`, bo `GradScaler` nie ma tych limitów.
+- Wszystkie siedem uszkodzeń z promptu F2.7 daje porażki. Brak `update_scale()` po odrzuceniu wykrywają trzy przypadki.
+- `to_compute()`: wyniki LRFinder, GAN i LogisticRegression z AMP i bez mixed precision są bitowo identyczne jak na `11c01ad`. Przy samej
+  fladze, bez `autocast`, są równe pełnej precyzji. W GAN obejście K-231, w LRFinder K-352.
+- Dropout działa po walidacji, także po takiej, która zgłosiła wyjątek. Callbacki, regularyzator i deep supervision bez zmian.
+  K-286 otwarty. Matematyka w opisach commitów jest poprawna.
+- Na kopii powtórzono pełne zestawy: 4603 passed na CPU i 3888 na GPU. Ruff — 70 dotychczasowych problemów.
+- Nowe wpisy: K-348–K-353 i szerszy K-347. K-348 i K-349 powstały w `04e39dc`, pozostałe istniały wcześniej.
+- Pięć uszkodzeń przechodzi przez testy `Trainer`, choć w czterech z tych miejsc kod działa dziś poprawnie (Z-061 → F2.8a):
+
+| Uszkodzenie, którego testy nie wykrywają | Miejsce |
+|---|---|
+| Strata w historii pomnożona przez skalę AMP | `train/trainer.py:183` |
+| `evaluate` przywraca jeden tryb całemu modelowi i gubi podmoduł w trybie `eval` | `train/trainer.py:271–273` |
+| Brak `model.train()` na początku `train()` | `train/trainer.py:142` |
+| Brak wywołań `scheduler_manager.step` dla epok albo partii | `train/trainer.py:159,165` |
+| Brak `finally` w `_optimizer_step` (tu także błąd, K-348) | `train/trainer.py:107–110` |
+
+- Próba przed F2.8 (skrypt i dane poza repo, kod z `284cfaf`): MLP z promptu F2.8 po 5 epokach osiąga accuracy na zbiorze testowym
+  0,977 na CPU, 0,979 na GPU i 0,978 na GPU z AMP, bez obejść. To nie zastępuje pomiaru w F2.8, M1 pozostaje otwarty.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -667,13 +695,13 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Warstwy | `nn/layers/` | Rdzeń | L4 | L4 (podstawowe), L0 (pozostałe) | F2.3N potwierdziło na CPU i GPU wartości oraz gradienty `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU` i `Identity` w przypadkach opisanych w §1. `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Przegląd F2.3N-C potwierdził te wyniki. F2.3a potwierdziło inicjalizację `auto`, skalę i normalizację przy transpozycji wag, metadane kształtu oraz `Dense` i `Dropout` na GPU w `autocast`. F2.3aN zamknęło K-325–K-327. Nadmiarowy klucz odłożonego stanu opisuje K-328. Pozostałe warstwy czekają m.in. na K-013, K-060, K-061, K-098, K-161, K-162, K-169, K-291–K-296, K-299. `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L2 (podstawowe), L0 (pozostałe) | F2.4–F2.4N potwierdziły wartości i gradienty `CrossEntropy`, `MeanSquaredError` i obu strat binarnych na CPU, w tym dla predykcji `(N, 1)` i celów `(N,)` w obu stratach binarnych. Zaktualizowano docstringi czterech klas. `YOLOLoss` zależy od `train/models/detection/utils.py`. |
 | Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L4 (podstawowe), L0 (pozostałe) | F2.5–F2.5N potwierdziły pięć kroków `SGD`, `SGDMomentum`, `Adam` i `AdamW` względem PyTorcha na CPU i GPU, priorytet ustawień, kolejność zaniku oraz korekcję momentów po opóźnionym gradiencie. `Adam` przechodzi też test kontynuacji treningu po przeniesieniu stanu na GPU. Przegląd F2.5N-C potwierdził te wyniki przez 50 losowych kroków. F2.5a potwierdziło zanik `AdamW` na CPU i GPU oraz zanik po zmianie efektywnego kroku na CPU. F2.5aN potwierdziło zachowanie ustawień warstwy przy delegowaniu w czterech podstawowych klasach (K-332) i zgłaszanie braku licznika w stanie `Adam` i `AdamW` (K-334). K-270, K-271, K-288 i reszta K-332 oraz K-222, K-297 i K-333 należą do F3 gr. 6. Zapis i odczyt stanu to K-272 (F4). |
-| Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L0 | K-226, K-254 |
+| Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L0 | K-226, K-254, K-352 |
 | Regularyzatory | `nn/regularizers/` | Zostaje | L2 | L0 | jacobian, hessian_trace (i inne wymagające pochodnych 2. rzędu — do ustalenia w F3) **zamrożone** (D-008, K-014). K-298. |
 | Reparametryzacje wag | `nn/normalization/` | Zostaje | L2 | L0 | K-015, K-097 |
-| ResBlocki, Inception, DeepSupervision | `nn/resblocks/`, `nn/inception/`, `nn/deepsupervision/` | Zostaje | L3 | L0 | |
+| ResBlocki, Inception, DeepSupervision | `nn/resblocks/`, `nn/inception/`, `nn/deepsupervision/` | Zostaje | L3 | L0 | K-304, K-351 |
 | Transformer, attention | `nn/transformer/` | Zostaje | L3 | L0 | F1.7N dodało `ops.elu` używane w linear attention. Otwarte K-035 i brak `__init__.py` w `transformer/utils/`. |
 | GAN | `nn/gans/` | Zostaje | L3 | L0 | `sample_noise` używa aktualnego typu wag przy włączonym i wyłączonym AMP (L1 dla tego pomocnika). K-255 dotyczy kar gradientowych, K-256 zwracanych strat, K-231 konstruktora `GANLoss`. |
-| Trainer | `train/trainer.py` | Rdzeń | L3 | L3 | F2.7N potwierdziło zgodność z PyTorchem, historię, akumulację, obsługę NaN/inf i walidację. Model przeucza jedną partię na CPU i na GPU z AMP i bez AMP. Otwarte K-286 (callbacki, F4) i K-347 (przerwana akumulacja). |
+| Trainer | `train/trainer.py` | Rdzeń | L3 | L3 | F2.7N potwierdziło zgodność z PyTorchem, historię, akumulację, obsługę NaN/inf i walidację. Model przeucza jedną partię na CPU i na GPU z AMP i bez AMP. Otwarte K-286 (callbacki, F4) oraz K-347–K-349 i K-353 (F2.8a). |
 | Callbacki, metryki, grad processor, scheduler manager, freeze manager | `train/callbacks/`, `metrics/`, `gradient_processor/`, `scheduler_manager/`, `freezemanager/`, `utils/` | Zostaje | L2 | L2 częściowo | F2.6b rozszerza testy GradientProcessor i accuracy (K-341–K-345). F2.6aN potwierdza GradientProcessor, rejestrację i wywołania SchedulerManager na atrapach oraz accuracy. Pozostałe L0, K-023 i K-286 (F4). |
 | Finetuning (LoRA, adaptery…) | `train/finetuning/` | Zostaje | L3 | L0 | |
 | Zoo: vision | `train/models/vision/` | Zostaje | L1 (ResNet: L3) | L0 | `pretrained=True` zgłasza błąd zgodnie z D-010. Otwarte K-035, K-060, K-233. |
@@ -1047,7 +1075,13 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-344 | naprawione (F2.6b, `646f4e5` + 1) | `train/gradient_processor/gradient_processor.py:158–161` | `process()` bez wcześniejszego `accumulate()` po cichu zwraca False. Kod napisany pod API sprzed `a837b84` przestaje się uczyć bez komunikatu, a docstring opisuje False tylko jako odrzucone gradienty. Potrzebny `RuntimeError`. Zadanie: F2.6b. |
 | K-345 | naprawione (F2.6b, `646f4e5` + 1) | `train/gradient_processor/gradient_processor.py:104–112` | Przy polityce „warn” jeden NaN lub inf trwale psuje `grad_norm_ema` i `grad_norm_var`, także po kolejnych poprawnych krokach. Starsze niż F2.6aN. Pomijać normę, która nie jest skończona. Zadanie: F2.6b. |
 | K-346 | naprawione (`04e39dc`) | `train/trainer.py:84,121–129` | `train` wymaga `len(train_loader)`, więc `DataLoader(GeneratorDataset(...))` bez podanej długości zgłasza `TypeError` przed pierwszą partią. Koniec niepełnej grupy zależy też od tej długości. Na kopii sprawdzono przekazanie `None` do paska przy braku długości oraz krok po wyczerpaniu iteratora, jeśli zostały zebrane gradienty. Pięć partii z akumulacją 2 daje trzy kroki na epokę i poprawne średnie historii. Zadanie: F2.7N. |
-| K-347 | otwarte | `train/trainer.py:161–208` | Wyjątek loadera po `backward` w niepełnej grupie przerywa pętlę przed krokiem. Ponowne `train()` wykorzystuje pozostawione gradienty i licznik. Sonda CPU, waga 1, SGD z lr 0,125, akumulacja 2. Po pierwszej partii z gradientem 2 iterator zgłasza `RuntimeError`. Ponowienie na gradientach 2 i 6 daje dwa kroki i wagę 0 zamiast jednego kroku i wagi 0,5. Poza zakresem F2.7N. Z-061. |
+| K-347 | otwarte | `train/trainer.py:161–208` | (Zakres rozszerzony w F2.7N-C.) Ten sam skutek daje wyjątek w funkcji straty i w hooku `on_batch_end`. Przerwanie między `backward` a `accumulate()`, np. Ctrl+C, zostawia gradient także przy akumulacji 1. Przy AMP zostaje włączone skalowanie straty. Sprawdzona próba: `except BaseException` wokół pętli partii czyści licznik, skalowanie i gradienty, potem zgłasza wyjątek dalej. Pierwotny opis: wyjątek loadera po `backward` w niepełnej grupie przerywa pętlę przed krokiem. Ponowne `train()` wykorzystuje pozostawione gradienty i licznik. Sonda CPU, waga 1, SGD z lr 0,125, akumulacja 2. Po pierwszej partii z gradientem 2 iterator zgłasza `RuntimeError`. Ponowienie na gradientach 2 i 6 daje dwa kroki i wagę 0 zamiast jednego kroku i wagi 0,5. Zadanie: F2.8a (Z-061). |
+| K-348 | otwarte | `train/trainer.py:107–110`, `train/gradient_processor/gradient_processor.py:186` | Nieznana `nan_inf_policy` wpisana po utworzeniu `Trainer` zgłasza `ValueError` w `process`, przed wyzerowaniem licznika. `finally` w `_optimizer_step` czyści gradienty i skalowanie, ale nie licznik. Po poprawieniu opcji pierwsza grupa jest dzielona przez złą liczbę partii, bez komunikatu. Przy akumulacji 1, wadze 1, lr 0,125 i gradientach 2 i 6 waga wynosi 0,125 zamiast 0. Powstało w `04e39dc`, niezgodne z D-068. Zadanie: F2.8a. |
+| K-349 | otwarte | `train/trainer.py:152–155,207–226` | Wyczerpany iterator jako `train_loader` zapisuje kolejne epoki ze stratą 0,0 i accuracy 0,0 oraz zwiększa `trained_epochs`. Przed K-346 był tu `TypeError`. Tak samo działa pusty loader. Epoka bez partii powinna zgłosić `ValueError`. Zadanie: F2.8a. |
+| K-350 | otwarte | `core/tensor/ops.py:3184` (`_relu_impl`), `ops.py:1393` (`_extreme_reduction`: `max`, `min`) | Pochodna mnoży gradient przez maskę, więc inf · 0 = NaN w pozycjach, które nie biorą udziału w wyniku. PyTorch daje tam 0. Przy AMP i skali bliskiej przepełnieniu float16 `Trainer` odrzuca przez to kroki przyjmowane przez `GradScaler`, np. 19 z 400 losowych gradientów sieci Dense(relu) → Dense. Skala potem spada, więc trening trwa dalej. `clip`, `maximum`, `minimum`, `where` i `relu6` są poprawne. Sprawdzona próba dla ReLU: `xp.where(data > 0, grad_out, 0)` z zachowaniem typu. Zadanie: F3 gr. 0. |
+| K-351 | otwarte | `nn/resblocks/preact_resblock.py:44`, `resnext_block.py:58`, `seres_block.py:60`, `core/tensor/utils.py:1455` (`RecurrentDropout`) | Wybierają float16 według samej flagi `MIXED_PRECISION`, także bez aktywnego `autocast`, wbrew D-062. `RecurrentDropout` potwierdzony: maska i współczynnik są w float16, więc 1/0,9 wynosi 1,1113. Bloki z lektury, bo ich forward zatrzymuje K-060. Zadanie: F3 gr. 4 (`RecurrentDropout`) i gr. 9 (bloki). |
+| K-352 | otwarte | `nn/optim/lr_finder/lr_finder.py:73,97` | `find()` ustawia `learning_rate` jako `float`, a `load_state_dict` czyta z niego `.dtype`, więc każde wywołanie kończy się `AttributeError` i nie przywraca ustawień optymalizatora. Przypisywać tablicę w `backend.DTYPE`. Zadanie: F3 gr. 7, razem z K-254. |
+| K-353 | otwarte | `core/tensor/parameter.py:10`, `train/trainer.py:112–120` | Docstring `Parameter` mówi o FP16 „only with mixed precision” zamiast wewnątrz aktywnego `autocast` (D-062). `train` nie podaje, że przy AMP NaN/inf odrzuca grupę niezależnie od `nan_inf_policy`, także przy „zero” i „warn”. Zadanie: F2.8a. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1069,7 +1103,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy z F0–F1: `docs/archive/F0-F1.md`.
-Ostatni numer: Z-061.
+Ostatni numer: Z-062.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -1089,4 +1123,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-057 | 2026-12-13 | F2.3N-C, Claude Code | Przed F2.4 dodać małą parę F2.3a (T) i F2.3aN (N): testy na pięć uszkodzeń z „Przeglądu F2.3N-C”, których dziś nic nie wykrywa, test domyślnej `Dense` i `Dropout` na GPU w `autocast` oraz K-325–K-327. Wszystkie dotyczą tych samych dwóch plików, a `Dense` leży na ścieżce do M1. Uzupełnić K-269 w F3 gr. 10 o bias przy wspólnej wadze. | przyjęta → F2.3a i F2.3aN (tabela F2 i prompty w PLAN.md), F3 gr. 10 |
 | Z-058 | 2026-12-13 | F2.5N-C, Claude Code | Przed F2.7 dodać małą parę F2.5a (T) i F2.5aN (N): testy na dwa uszkodzenia z „Przeglądu F2.5N-C”, których dziś nic nie wykrywa, zanik na GPU, ustawienia warstwy przy delegowaniu kroku oraz K-332 (cztery klasy podstawowe) i K-334. W F3 gr. 6 dopisać resztę K-332 i K-333 oraz poprawić opis K-270: cztery klasy mają własny zanik i skopiowanie poprawki z `AdamW` zastosowałoby go dwa razy. | przyjęta → F2.5a i F2.5aN (tabela F2 i prompty w PLAN.md), F3 gr. 6 |
 | Z-060 | 2026-12-14 | F2.6aN-C, Claude Code | Przed F2.7 dodać jedno małe zadanie F2.6b (T+N): testy na dwa uszkodzenia z „Przeglądu F2.6aN-C”, których dziś nic nie wykrywa, oraz K-341–K-345. Wszystkie dotyczą `GradientProcessor` i `accuracy`. `gradient_options` można zmienić dopiero po utworzeniu `Trainer`, więc bez poprawki K-342 testy F2.7 nie sprawdzą polityki NaN/inf ani szumu. W F2.7 dopisać test opcji zmienionych po utworzeniu `Trainer`. | przyjęta → F2.6b (tabela F2 i prompt w PLAN.md), prompty F2.7 i F2.7N |
-| Z-061 | 2026-12-14 | F2.7N, Codex | Po przeglądzie F2.7N-C dodać osobne zadanie T+N dla K-347. Przetestować ponowne `train()` po wyjątku w trakcie akumulacji na CPU i GPU z AMP. Przy przerwaniu grupy wyczyścić gradienty, licznik i stan skalowania bez kroku optymalizatora, zachowując pierwotny wyjątek. | otwarta |
+| Z-061 | 2026-12-14 | F2.7N, Codex | Po przeglądzie F2.7N-C dodać osobne zadanie T+N dla K-347. Przetestować ponowne `train()` po wyjątku w trakcie akumulacji na CPU i GPU z AMP. Przy przerwaniu grupy wyczyścić gradienty, licznik i stan skalowania bez kroku optymalizatora, zachowując pierwotny wyjątek. | przyjęta → F2.8a (tabela F2 i prompt w PLAN.md), razem z K-348, K-349, K-353 i pięcioma lukami z „Przeglądu F2.7N-C” |
+| Z-062 | 2026-12-14 | F2.7N-C, Claude Code | Dopisać do F3 błędy spoza `Trainer` znalezione w przeglądzie: K-350 do gr. 0, K-351 do gr. 4 i 9, K-352 do gr. 7. W prompcie F2.8 podać, że `--amp` wymaga `set_mixed_precision(True)`, bo bez tego AMP po cichu się nie włącza. | przyjęta → F3 gr. 0, 4, 7 i 9, prompt F2.8 w PLAN.md |
