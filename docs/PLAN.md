@@ -316,14 +316,14 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | ID | Typ | Zakres | Wyrocznia | K | Agent · effort |
 |---|---|---|---|---|---|
 | F3.1 | T, N | Rdzeń: zwalnianie grafu po `backward`, `checkpoint` z RNG i `autocast` | torch | K-106, K-253, K-354 | T: Codex · xhigh, N: Claude Code · xhigh, C: Codex · xhigh |
-| F3.2 | T, N | Rdzeń: zakaz autogradu zespolonego (D-060), zakresy typów, `visualize`, potęga, inf w `relu`/`max`/`min` | torch | K-099, K-109, K-220, K-221, K-313, K-350 | Codex · high, C: Claude Code · high |
+| F3.2 | T, N | Rdzeń: zakaz autogradu zespolonego (D-060), zakresy typów, `visualize`, potęga, inf w `relu`/`max`/`min`, ustawienia backendu w `checkpoint` | torch | K-099, K-109, K-220, K-221, K-313, K-350, K-420 | Codex · high, C: Claude Code · high |
 | F3.3 | T, N | `Conv1D`–`Conv3D` | torch | K-060, K-162, K-169, K-203, K-265, K-299, K-355, K-356, K-359 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.4 | T+N | MaxPool, AveragePool, GlobalAveragePool | torch | K-291, K-355, K-356, K-357, K-358 | Codex · high, C: Claude Code · high |
 | F3.5 | T, N | BatchNorm 1D/2D/3D | torch | K-292, K-361, K-362 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.6 | S | `examples/02_cnn_cifar10.py` → **M2** (≥ 70%) | zbiór testowy | — | Codex · high |
 | F3.7 | T, N | Konwolucje transponowane i depthwise separable | torch, sprzężenie | K-013, K-060, K-161, K-162, K-169, K-203, K-265, K-355, K-360, K-418 | Codex · high, C: Claude Code · high |
 | F3.8 | T, N | LayerNorm, GroupNorm, InstanceNorm, RMSNorm | torch | K-293, K-363, K-364, K-365, K-366 | Codex · high, C: Claude Code · high |
-| F3.9 | T, N | Embedding, kodowanie pozycji, łatki, `ClassEncoding`, warstwy pomocnicze | torch, wzór | K-060, K-098, K-294, K-295, K-304, K-355, K-366, K-367, K-368 | Codex · high, C: Claude Code · high |
+| F3.9 | T, N | Embedding, kodowanie pozycji, łatki, `ClassEncoding`, warstwy pomocnicze | torch, wzór | K-060, K-098, K-294, K-295, K-304, K-355, K-366, K-367, K-368, K-419 | Codex · high, C: Claude Code · high |
 | F3.10 | T, N | Kernele attention i `MultiHeadAttention` (maski, RoPE, ALiBi, GQA, cache) | torch, publikacje | K-205, K-405–K-410 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.11 | T, N | `EncoderBlock`, `DecoderBlock`, `Transformer` | torch | K-232, K-269, K-404, K-411–K-414 | Codex · high, C: Claude Code · high |
 | F3.12 | T+N | `Unigram.decode` | cykl encode/decode | K-046 | Codex · medium |
@@ -406,6 +406,8 @@ K-233: `ResNet` czyta `self.groups` przed ustawieniem i nie daje się utworzyć.
 K-304: `RegNetBlock` gubi stan `shortcut` wczytany przed pierwszym forwardem.
 GAN z AMP (marker `gpu`): K-255 (kary gradientowe mają nie zależeć od S, porównanie z AMP i bez), K-256 (`GAN.step` zwraca
 straty pomnożone przez S), aktualizacja skali po kroku D i po kroku G (Z-050, Z-051). Wymaga naprawy `GANLoss` z F3.16 (K-231).
+K-421: `GAN.step` liczy próbki dla dyskryminatora w `no_grad()` zamiast `detach()`. Dziś graf generatora z kroku D czeka na `gc`. Test `gpu`: stałe użycie puli
+CuPy po kolejnych krokach przy wyłączonym `gc`.
 K-417: `GPT2` podaje `pad_idx` pozycyjnie jako `tgt`, a `generate` zawsze zwraca generator i używa `concatenate(dim=)`. K-269: BERT ma używać wspólnej wagi
 tak jak `Transformer` po F3.11. K-035 i K-416: te same błędy w `train/models/vision/swin.py`.
 
@@ -787,8 +789,8 @@ Oprócz punktów szablonu sprawdź:
 
 ```text
 Zadanie F3.2 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Zakres: core/tensor/tensor.py, parameter.py i ops.py → istniejące pliki w tests/core/tensor/. Wyrocznia: PyTorch.
-Przeczytaj w docs/STATUS.md D-060, K-099, K-109, K-220, K-221, K-313 i K-350.
+Zakres: core/tensor/tensor.py, parameter.py i ops.py oraz `checkpoint` z utils.py → istniejące pliki w tests/core/tensor/. Wyrocznia: PyTorch.
+Przeczytaj w docs/STATUS.md D-060, K-099, K-109, K-220, K-221, K-313, K-350 i K-420.
 
 1. K-109 (D-060): czytelny błąd zamiast gradientu liczb zespolonych. `Tensor(..., dtype="complex64", requires_grad=True)`, `requires_grad_()`
    i przypisanie `requires_grad = True` na tensorze zespolonym → `ValueError`. `backward` przez wynik zespolony → `RuntimeError`, także gdy
@@ -804,9 +806,13 @@ Przeczytaj w docs/STATUS.md D-060, K-099, K-109, K-220, K-221, K-313 i K-350.
 6. K-350: `relu`, `max` i `min` z nieskończonym gradientem wyniku dają 0 w pozycjach nieaktywnych. Dla redukcji wyrocznią jest
    `torch.max(x, dim)` i `torch.min(x, dim)` bez remisów, bo `torch.amax` i `torch.amin` też dają tam NaN. Przypadki: float32 i float16,
    osie, `keepdims`. Remisy przy skończonym gradiencie zachowują obecny kontrakt.
+7. K-420: `checkpoint` z forwardem wewnątrz `precision_scope("float64")`, `mixed_precision()` razem z `autocast()` albo `gpu_scope()` (marker `gpu`)
+   i `backward` poza zakresem oraz odwrotnie. Segment tworzy w środku tablicę przez `backend.xp` i tensor z domyślnym typem. Typy, urządzenie
+   i gradienty przy ponownym liczeniu są takie jak w przód. Po `backward`, także po wyjątku w segmencie, ustawienia backendu są takie jak przed nim.
 
 Kontrola czułości: błąd tylko w konstruktorze, bez wyników pośrednich; zakres sprawdzany tylko dla skalarów; stary wzór z `log(x)`;
-maska mnożona przez gradient osobno w `relu`, `max` i `min`; znak `↳` wypisywany zawsze.
+maska mnożona przez gradient osobno w `relu`, `max` i `min`; znak `↳` wypisywany zawsze; w `checkpoint` odtworzone samo urządzenie bez typów,
+odtworzone typy bez `MIXED_PRECISION` i brak przywrócenia ustawień po rekalkulacji.
 ```
 
 #### F3.2N — naprawa przypadków brzegowych rdzenia
@@ -815,8 +821,8 @@ maska mnożona przez gradient osobno w `relu`, `max` i `min`; znak `↳` wypisyw
 
 ```text
 Zadanie F3.2N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-099, K-109, K-220, K-221, K-313 i K-350 oraz wszystkie xfaile dodane w F3.2. Kontrakt: D-060 i prompt F3.2.
-Zakres zmian: lunarlearn/core/tensor/tensor.py, parameter.py i ops.py.
+Napraw: K-099, K-109, K-220, K-221, K-313, K-350 i K-420 oraz wszystkie xfaile dodane w F3.2. Kontrakt: D-060 i prompt F3.2.
+Zakres zmian: lunarlearn/core/tensor/tensor.py, parameter.py, ops.py i `checkpoint` w utils.py.
 - K-109: sprawdzaj typ w jednym miejscu dla ustawiania `requires_grad` i w jednym miejscu dla `backward`, a nie w każdej operacji. Wynik
   operacji na rzeczywistym tensorze z gradientem może być zespolony. Błąd pojawia się dopiero przy `backward`.
 - K-220: użyj tej samej kontroli zakresu co dla skalarów Pythona (K-213, docs/archive/F0-F1.md).
@@ -824,6 +830,8 @@ Zakres zmian: lunarlearn/core/tensor/tensor.py, parameter.py i ops.py.
 - K-099: użyj znaków ASCII, gdy kodowanie wyjścia nie zna `↳`.
 - K-313: stały wykładnik nie potrzebuje pochodnej po wykładniku, więc nie licz `log(x)`.
 - K-350: `xp.where(maska, grad, 0)` zamiast mnożenia przez maskę, z zachowaniem typu. Podział gradientu przy remisach zostaje bez zmian.
+- K-420: zapamiętaj w forwardzie te same ustawienia co `_BackendScope` (core/backend/context.py) i użyj ich przy ponownym liczeniu, obok
+  `_replay_rng` i `_replay_autocast`. Przywróć je w `finally`. Przełączenie nie może zużyć ani zgubić ziarna oczekującego na GPU (`_CUPY_SEED_PENDING`).
 W opisie commita wyjaśnij, dlaczego inf · 0 = NaN odrzucało poprawne kroki AMP i dlaczego gradient zespolony bez sprzężenia jest błędny.
 ```
 
@@ -842,6 +850,7 @@ Oprócz punktów szablonu sprawdź:
 2. Porównaj z PyTorchem `relu`, `max` i `min` dla losowych gradientów z inf w float16 i float32, na CPU i GPU. Powtórz próbę z K-350.
 3. Czy `power` z całkowitym, ułamkowym i tensorowym wykładnikiem daje gradienty jak PyTorch, także dla podstawy 0?
 4. Czy kontrola zakresu typów całkowitych nie spowalnia wyraźnie tworzenia dużych tensorów z list?
+5. `checkpoint` zagnieżdżony i segment, który sam wchodzi w `gpu_scope` lub `precision_scope`: czy ustawienia po `backward` i po wyjątku są takie jak przed nim?
 ```
 
 #### F3.3 — konwolucje `Conv1D`–`Conv3D` (T)
@@ -1153,7 +1162,7 @@ Zakres: w lunarlearn/nn/layers/ pliki embedding.py, positional_encoding.py, clas
 patch_merging.py, reshape.py, concat.py, lambda_layer.py, droppath.py, checkpoint_block.py i leaky_relu.py
 → tests/nn/layers/test_embedding.py i test_utility_layers.py.
 Wyrocznia: `torch.nn.Embedding(padding_idx=...)`, `F.conv2d` dla podziału na łatki, wzór sinusoidalny z „Attention Is All You Need”, `F.leaky_relu`.
-Przeczytaj w docs/STATUS.md D-054, K-060, K-098, K-294, K-295, K-304, K-355 i K-366–K-368.
+Przeczytaj w docs/STATUS.md D-054, K-060, K-098, K-294, K-295, K-304, K-355, K-366–K-368 i K-419.
 
 1. K-294 i K-098: `Embedding(vocab, d)` bez `padding_idx` i z nim, indeksy (N, T) i (N,). Gradient wiersza `padding_idx` jest zerem,
    a powtórzony indeks sumuje gradienty. Indeks spoza zakresu → czytelny błąd. `keep_prob` działa jak w `Dropout`.
@@ -1165,11 +1174,15 @@ Przeczytaj w docs/STATUS.md D-054, K-060, K-098, K-294, K-295, K-304, K-355 i K-
    niepodzielny przez łatkę → `ValueError`. `PatchMerging`: połączenie czterech sąsiednich łatek według publikacji o Swin.
 5. K-368: `Reshape` i `LeakyReLU` dla wejść 2D, 3D i 4D, `Reshape(-1)`. `Concat` po osi kanałów, `LambdaLayer` z gradientem.
 6. `DropPath`: w treningu zeruje całe próbki z prawdopodobieństwem 1 − keep_prob, a pozostałe dzieli przez keep_prob. W ewaluacji tożsamość.
-7. `CheckpointBlock`: wynik i gradienty jak bez niego, także z `Dropout` przy tym samym seedzie (F3.1). `BatchNorm` w środku aktualizuje
-   wartości bieżące dwa razy, tak samo jak `torch.utils.checkpoint`.
+7. `CheckpointBlock` z utworzonymi wcześniej wagami: wynik i gradienty jak bez niego, także z `Dropout` przy tym samym seedzie (F3.1). `BatchNorm`
+   w środku aktualizuje wartości bieżące dwa razy, tak samo jak `torch.utils.checkpoint`.
+   K-419: pierwszy krok bloku `[Dense, Dropout, Dense, Dropout]` z leniwymi wagami, na CPU i GPU. Gradient musi być pochodną wyniku, który zwrócił
+   ten sam forward. Odtwórz maski i policz go niezależnie w PyTorchu. Nie porównuj tego kroku z modelem bez `CheckpointBlock`, bo utworzenie
+   wag przed segmentem zmienia kolejność losowań. PyTorch z `LazyLinear` ma ten sam błąd, więc nie jest tu wyrocznią.
 8. K-366: ustawienia warstwy docierają do wag `Embedding`, `PositionalEncoding` i `ClassEncoding`.
 Kontrola czułości: gradient paddingu bez zerowania, zamienione sinus i cosinus, zły wykładnik w kodowaniu pozycji, zamienione H i W łatek, maska
-`DropPath` losowana dla każdego elementu, brak dzielenia przez `keep_prob`, liczba łatek zapamiętana z pierwszego wejścia.
+`DropPath` losowana dla każdego elementu, brak dzielenia przez `keep_prob`, liczba łatek zapamiętana z pierwszego wejścia, wagi bloku tworzone
+dopiero wewnątrz `checkpoint`.
 ```
 
 #### F3.9N — naprawa Embedding i warstw pomocniczych
@@ -1178,7 +1191,7 @@ Kontrola czułości: gradient paddingu bez zerowania, zamienione sinus i cosinus
 
 ```text
 Zadanie F3.9N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-098, K-294, K-295, K-367 i K-368 oraz części K-060 (`ConvPatchEmbedding`), K-304 (`ClassEncoding`), K-355 (`PatchEmbedding`)
+Napraw: K-098, K-294, K-295, K-367, K-368 i K-419 oraz części K-060 (`ConvPatchEmbedding`), K-304 (`ClassEncoding`), K-355 (`PatchEmbedding`)
 i K-366 dotyczące plików z zakresu,
 a także wszystkie xfaile dodane w F3.9. Zakres zmian: pliki warstw wymienione w prompcie F3.9.
 - K-294: rozmiar wag zależy tylko od `vocab_size` i `emb_dim`, więc inicjalizacja nie czyta `input_shape[1]`. `padding_idx=None` domyślnie.
@@ -1187,6 +1200,9 @@ a także wszystkie xfaile dodane w F3.9. Zakres zmian: pliki warstw wymienione w
 - K-304: `initialize` zamiast `_initialize`, żeby odłożony stan został zastosowany.
 - K-355: liczbę łatek licz z bieżącego wejścia.
 - K-366: `_apply_param_settings` na końcu `initialize`.
+- K-419: utwórz wagi bloku, zanim `CheckpointBlock` wejdzie do `checkpoint`. Najprościej jednym przejściem bloku w `no_grad()`, gdy któraś jego warstwa
+  nie ma jeszcze wag. To przejście nie może zmienić wartości bieżących BatchNorm ani trybu bloku. Samo `checkpoint(fn)` nie zna warstw w `fn`,
+  więc opisz tam ograniczenie w docstringu (core/tensor/utils.py, tylko docstring).
 Opisz w docstringu `CheckpointBlock` podwójną aktualizację wartości bieżących BatchNorm.
 ```
 
@@ -1204,6 +1220,7 @@ Oprócz punktów szablonu sprawdź:
 2. Czy wiersz `padding_idx` zachowuje się przy zaniku wag tak jak w PyTorchu?
 3. Czy inna długość sekwencji lub inny rozmiar obrazu w drugim wywołaniu nie zmienia wag?
 4. Czy `DropPath` i `CheckpointBlock` dają powtarzalne wyniki przy stałym seedzie na GPU?
+5. K-419: czy pierwszy krok `CheckpointBlock` jest poprawny także dla zagnieżdżonych bloków, po wczytaniu `state_dict` i gdy tylko część warstw ma wagi?
 ```
 
 #### F3.10 — kernele attention i `MultiHeadAttention` (T)
@@ -1384,6 +1401,8 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 3. Czy prompty F3.15–F3.26 są aktualne po zmianach z F3.1–F3.13 (nazwy plików, pomocniki, kontrakty, otwarte K i Z)? Zaproponuj poprawki.
 4. Oceń D-076: ile testów dopisały przeglądy C i ile osobnych zadań dzięki temu nie powstało.
 5. Zaproponuj merge `rework` → `main` po M3, ale sam go nie wykonuj. Sprawdź, czy W3 ma dane, których potrzebuje.
+6. K-421 (Z-066): graf bez `backward` czeka na `gc`, bo reguły w `ops.py` czytają `out.grad`. Zmierz w treningu z M2 i M3, czy to realny problem, i przedstaw
+   właścicielowi wybór: osobne zadanie mechaniczne (reguła dostaje gradient jako argument) albo pozostawienie zasady „ewaluacja w `no_grad()`”.
 Commit po akceptacji: "plan: checkpoint F3 (M3)".
 ```
 
@@ -2144,3 +2163,4 @@ Commit: "W{n}: ...".
 | 2026-12-14 | Nowe zadanie F2.8a (T+N) po F2.8, przed F2.9: pięć luk w testach z przeglądu F2.7N-C oraz K-347–K-349 i K-353 (Z-061). K-350 do F3 gr. 0, K-351 do gr. 4 i 9, K-352 do gr. 7 (Z-062). W prompcie F2.8 `set_mixed_precision(True)` dla `--amp` i wyniki próby. | Polecenie właściciela po F2.7N-C. Przerwany trening psuje następny, a wyczerpany iterator zapisuje zerową stratę. Żaden z tych błędów nie dotyczy przykładu MNIST, więc F2.8 idzie pierwsze, a F2.8a domyka `Trainer` przed punktem kontrolnym. |
 | 2026-12-14 | Punkt kontrolny F2 (F2.9): M1 potwierdzony. Szkic F3 (gr. 0–11) zastąpiony zadaniami F3.1–F3.27 z promptami T, N i C. M2 i M3 w pierwszej połowie fazy, dodatkowy krótki punkt kontrolny F3.14 po M3. K-398 do F4, K-417 do F7, W3 po F3.22. Szablon C pozwala dopisywać testy (D-076). | Akceptacja właściciela. Sonda F2.9 znalazła 64 nowe K (K-354–K-417), z których K-354 blokował M2 na GPU. Każdy z sześciu przeglądów C w F2 kończył się dodatkowym zadaniem, w dużej części po to, żeby dopisać testy. |
 | 2026-12-14 | Zamknięta historia F2 przeniesiona bez zmian do `docs/archive/F2.md` (Z-063): weryfikacje, 82 naprawione K, rozpatrzone Z i prompty. Prompty F3.7 dostały regułę „same” dla konwolucji transponowanych (D-079, K-418). | Decyzja właściciela po F2.9. Agent czyta STATUS.md na starcie każdego zadania. |
+| 2026-12-14 | K-420 w F3.2 i F3.2N (zakres rozszerzony o `checkpoint` w `core/tensor/utils.py`), K-419 w F3.9 i F3.9N (Z-065). K-421: `GAN.step` w F7, decyzja o cyklu w `ops.py` w F3.14 (Z-066). | Polecenie właściciela po F3.1N. Próby poza repo znalazły trzy starsze problemy: ustawienia backendu nieodtwarzane w `checkpoint`, zły gradient pierwszego kroku z leniwymi wagami na CPU i graf bez `backward` czekający na `gc`. |
