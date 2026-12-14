@@ -1,0 +1,73 @@
+class SchedulerManager:
+    """Collect unique schedulers from an optional model, optimizer and supervision heads."""
+
+    def __init__(self, model=None, optimizer=None, deep_supervision=None):
+        self.schedulers = []
+        self.model = model
+        self.optimizer = optimizer
+        self.deep_supervision = deep_supervision
+
+    def register(self, scheduler):
+        """Register a scheduler once by identity, ignoring absent schedulers."""
+        if scheduler is not None and all(existing is not scheduler for existing in self.schedulers):
+            self.schedulers.append(scheduler)
+
+    def auto_register_layers(self):
+        """Register schedulers attached to the model and its descendants."""
+        for layer in self.model.modules():
+            self.register(getattr(layer, "scheduler", None))
+
+    def auto_register_layers_optim(self):
+        """Register schedulers of module optimizers, when present."""
+        for layer in self.model.modules():
+            self.register(getattr(getattr(layer, "optimizer", None), "scheduler", None))
+
+    def auto_register_optimizer(self):
+        """Register the main optimizer's scheduler if present."""
+        self.register(getattr(self.optimizer, "scheduler", None))
+
+    def auto_register_deep_supervision(self):
+        """Register schedulers attached to auxiliary classifiers."""
+        for classifier in self.deep_supervision.classifiers:
+            self.register(getattr(classifier, "scheduler", None))
+
+    def auto_register_params(self):
+        """Register schedulers attached to individual parameters."""
+        for param in self.model.parameters():
+            self.register(getattr(param, "scheduler", None))
+
+    def auto_register_params_optim(self):
+        """Register schedulers of parameter optimizers, when present."""
+        for param in self.model.parameters():
+            self.register(getattr(getattr(param, "optimizer", None), "scheduler", None))
+
+    def auto_register_all(self):
+        """Discover schedulers from all configured sources."""
+        if self.model is not None:
+            self.auto_register_layers()
+            self.auto_register_layers_optim()
+            self.auto_register_params()
+            self.auto_register_params_optim()
+        if self.optimizer is not None:
+            self.auto_register_optimizer()
+        if self.deep_supervision is not None:
+            self.auto_register_deep_supervision()
+
+    def step(self, epoch=None, batch=None):
+        """
+        Advance schedulers for the current training step.
+
+        - Call with epoch != None to update only epoch-based schedulers.
+        - Call with batch != None to update only batch-based schedulers.
+        """
+        if epoch is not None:
+            # Step only epoch-based schedulers
+            for sched in self.schedulers:
+                if sched.mode == "epoch":
+                    sched.step(epoch)
+
+        if batch is not None:
+            # Step only batch-based schedulers
+            for sched in self.schedulers:
+                if sched.mode == "batch":
+                    sched.step(batch)

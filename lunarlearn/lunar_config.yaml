@@ -1,0 +1,6 @@
+device: cpu
+dtype: float32
+seed: 997
+mixed_precision: false
+scaling_factor: 1024
+autograd: true

@@ -1,0 +1,610 @@
+"""Reductions, shape changes, and indexing on CPU and GPU."""
+
+import numpy as np
+import pytest
+import torch
+
+from tests.core.ops_checks import ops_backend as ops_backend
+from tests.core.ops_registry import OPS, InputCase
+from tests.helpers import assert_close_torch, check_grad, to_torch
+
+_SPECS = {spec.name: spec for spec in OPS if spec.group == "B"}
+_CASES = [(spec, case) for spec in _SPECS.values() for case in spec.inputs()]
+_FLOAT_DTYPES = pytest.mark.parametrize(
+    "dtype",
+    [np.float32, np.float64],
+    ids=["float32", "float64"],
+)
+
+
+def _param(spec, case, *, dtype=None):
+    args = (spec, case)
+    test_id = f"{spec.name}-{case.name}"
+    if dtype is not None:
+        args += (dtype,)
+        test_id += f"-{dtype.__name__}"
+    return pytest.param(*args, id=test_id)
+
+
+def _map_arrays(arg, convert):
+    if isinstance(arg, np.ndarray):
+        return convert(arg)
+    if isinstance(arg, (tuple, list)):
+        return type(arg)(_map_arrays(value, convert) for value in arg)
+    return arg
+
+
+def _typed_args(case, dtype):
+    return tuple(
+        _map_arrays(
+            arg, lambda array: array.astype(dtype) if array.dtype.kind == "f" else array
+        )
+        for arg in case.args
+    )
+
+
+def _lunar_tensor(backend, arg, *, requires_grad=False):
+    from lunarlearn.core.tensor.tensor import Tensor
+
+    return Tensor(backend.xp.array(arg), dtype=arg.dtype, requires_grad=requires_grad)
+
+
+def _lunar_args(backend, args, grad_args=()):
+    return tuple(
+        _map_arrays(
+            arg, lambda a, i=i: _lunar_tensor(backend, a, requires_grad=i in grad_args)
+        )
+        for i, arg in enumerate(args)
+    )
+
+
+def _torch_args(args, grad_args=()):
+    return tuple(
+        _map_arrays(arg, lambda a, i=i: to_torch(a, requires_grad=i in grad_args))
+        for i, arg in enumerate(args)
+    )
+
+
+def _lunar_call(spec, case, args):
+    from lunarlearn.core.tensor import ops
+
+    return getattr(ops, spec.name)(*args, **case.kwargs)
+
+
+def _reference(spec, case, args):
+    name = spec.name
+    op = spec.torch_op
+    a = args[0]
+    kwargs = case.kwargs
+    axis = kwargs.get("axis")
+    keepdims = kwargs.get("keepdims", False)
+    if name in {"sum", "mean", "max", "min"}:
+        return op(a, dim=axis, keepdim=keepdims)
+    if name in {"argmax", "argmin"}:
+        # PyTorch does not reduce bool directly. Casting preserves the ordering.
+        return op(a.to(torch.int64) if a.dtype == torch.bool else a, dim=axis)
+    if name == "var":
+        return op(a, dim=axis, correction=0, keepdim=keepdims)
+    if name == "std":
+        variance = torch.var(a, dim=axis, correction=0, keepdim=keepdims)
+        return (variance + kwargs.get("eps", 1e-8)).sqrt()
+    if name == "logsumexp":
+        return op(
+            a, dim=tuple(range(a.ndim)) if axis is None else axis, keepdim=keepdims
+        )
+    if name == "norm":
+        order = kwargs.get("ord", 2)
+        norm = op(a, ord=order, dim=axis, keepdim=keepdims)
+        return (norm.square() + kwargs.get("eps", 1e-8)).sqrt() if order == 2 else norm
+    if name in {"normalize", "l2_normalize"}:
+        if name == "l2_normalize":
+            axis = kwargs.get("axis", -1)
+        epsilon = kwargs.get("epsilon", kwargs.get("eps", 1e-8))
+        # The documented divisor is the L2 norm plus epsilon.
+        return a / (torch.linalg.vector_norm(a, dim=axis, keepdim=True) + epsilon)
+    if name == "normalize_absmax":
+        scale = a.abs().amax()
+        return a / torch.where(scale == 0, torch.ones_like(scale), scale)
+    if name == "renorm":
+        # LunarLearn's dim is the reduction axis. Treat all other coordinates
+        # as the row index so torch.renorm computes one norm per row.
+        rows = a.movedim(kwargs.get("dim", 0), -1)
+        result = op(
+            rows.reshape(-1, rows.shape[-1]),
+            kwargs.get("p", 2.0),
+            0,
+            kwargs.get("maxnorm", 1.0),
+        )
+        return result.reshape(rows.shape).movedim(-1, kwargs.get("dim", 0))
+    if name == "cumsum":
+        axis = kwargs.get("axis", -1)
+        return op(a.flatten(), dim=0) if axis is None else op(a, dim=axis)
+    if name == "transpose":
+        return op(a, kwargs.get("axes", tuple(reversed(range(a.ndim)))))
+    if name == "pad":
+        mode = kwargs.get("mode", "constant")
+        if mode == "symmetric":
+            # F.pad lacks this mode. Select each axis's mirrored source positions,
+            # e.g. [1, 0 | 0, 1, 2 | 2, 1].
+            for dim, (before, after) in enumerate(args[1]):
+                size = a.shape[dim]
+                positions = (
+                    *reversed(range(before)),
+                    *range(size),
+                    *reversed(range(size - after, size)),
+                )
+                a = a.index_select(dim, torch.tensor(positions))
+            return a
+        widths = args[1] if mode == "constant" else args[1][1:]
+        padding = tuple(width for pair in reversed(widths) for width in pair)
+        if mode == "constant":
+            return op(a, padding, mode, kwargs.get("constant_values", 0))
+        torch_mode = {"edge": "replicate", "wrap": "circular"}.get(mode, mode)
+        return op(a, padding, torch_mode)
+    if name in {"concatenate", "stack", "split"}:
+        return op(*args, dim=kwargs.get("axis", 0))
+    if name == "squeeze":
+        return op(a) if axis is None else op(a, dim=axis)
+    if name in {"unsqueeze", "expand_dims"}:
+        axes = args[1] if len(args) == 2 else axis
+        if isinstance(axes, int):
+            return op(a, axes)
+        # NumPy interprets each axis relative to the final rank.
+        rank = a.ndim + len(axes)
+        for dim in sorted(i % rank for i in axes):
+            a = op(a, dim)
+        return a
+    if name == "slice":
+        if case.name == "reverse":
+            # PyTorch slicing does not support a negative step.
+            return torch.flip(a, dims=(-1,))
+        return a[args[1]]
+    if name == "flip":
+        dims = tuple(range(a.ndim)) if axis is None else axis
+        return op(a, (dims,) if isinstance(dims, int) else dims)
+    if name == "roll":
+        return op(*args, dims=axis)
+    if name == "repeat":
+        counts = args[1]
+        if isinstance(counts, list):
+            counts = torch.tensor(counts)
+        return op(a, counts, dim=axis)
+    if name == "tril":
+        return op(a, diagonal=kwargs.get("k", 0))
+    if name == "searchsorted":
+        return op(a.flatten(), args[1], side=kwargs.get("side", "left"))
+    if name == "gather":
+        dim, index = args[1:]
+        if dim is None:
+            return a.flatten()[index]
+        if case.name == "broadcast":
+            a = a.expand(index.shape[0], a.shape[-1])
+        return op(a, dim, index)
+    if name == "scatter":
+        dim, index, src = args[1:]
+        return op(a, dim, index, src.expand_as(index))
+    return op(*args, **kwargs)
+
+
+def _outputs(result):
+    return tuple(result) if isinstance(result, (tuple, list)) else (result,)
+
+
+def _tensor_operands(args):
+    for arg in args:
+        for value in _outputs(arg):
+            if hasattr(value, "requires_grad"):
+                yield value
+
+
+def _assert_forward(backend, spec, case, args):
+    expected = _outputs(_reference(spec, case, _torch_args(args)))
+    actual = _outputs(_lunar_call(spec, case, _lunar_args(backend, args)))
+    assert len(actual) == len(expected)
+    for out, ref in zip(actual, expected, strict=True):
+        assert isinstance(out.data, backend.xp.ndarray)
+        assert out.dtype == ref.numpy().dtype
+        assert_close_torch(out, ref)
+
+
+@pytest.mark.parametrize(
+    ("spec", "case", "dtype"),
+    [
+        _param(spec, case, dtype=dtype)
+        for spec, case in _CASES
+        for dtype in (np.float32, np.float64)
+    ],
+)
+def test_forward(ops_backend, spec, case, dtype):
+    _assert_forward(ops_backend, spec, case, _typed_args(case, dtype))
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        pytest.param(_SPECS[name], id=name)
+        for name in ("sum", "mean", "cumsum", "argmax", "argmin")
+    ],
+)
+@pytest.mark.parametrize("dtype", [np.bool_, np.int8], ids=["bool", "int8"])
+def test_integral_reductions(ops_backend, spec, dtype):
+    case = spec.inputs()[0]
+    values = np.array([[1, 0, 1], [1, 1, 1]], dtype=dtype)
+    if spec.name == "mean":
+        actual = _lunar_call(spec, case, _lunar_args(ops_backend, (values,)))
+        # A mask's mean is the fraction of true entries in the default float dtype.
+        expected = torch.mean(to_torch(values, dtype=torch.float64))
+        assert actual.dtype == expected.numpy().dtype
+        assert_close_torch(actual, expected)
+    else:
+        _assert_forward(ops_backend, spec, case, (values,))
+
+
+@pytest.mark.parametrize(
+    ("spec", "case"),
+    [
+        pytest.param(spec, case, id=f"{spec.name}-{case.name}")
+        for spec, case in _CASES
+        if not spec.differentiable
+    ],
+)
+def test_index_results_do_not_track_gradients(ops_backend, spec, case):
+    args = _lunar_args(ops_backend, case.args, range(len(case.args)))
+    actual = _lunar_call(spec, case, args)
+    assert not actual.requires_grad
+    assert actual.grad is None
+
+
+def _upstreams(outputs, dtype):
+    rng = np.random.default_rng(0)
+    return tuple(rng.standard_normal(out.shape).astype(dtype) for out in outputs)
+
+
+def _project(backend, outputs, upstreams):
+    # Combine the split outputs into one loss so all siblings contribute in one pass.
+    return sum(
+        (out * _lunar_tensor(backend, grad)).sum()
+        for out, grad in zip(outputs, upstreams, strict=True)
+    )
+
+
+def _assert_backward(ops_backend, spec, case, dtype, grad_args, *, order="C"):
+    args = tuple(
+        _map_arrays(arg, lambda array: np.array(array, order=order))
+        for arg in _typed_args(case, dtype)
+    )
+    lunar_args = _lunar_args(ops_backend, args, grad_args)
+    torch_args = _torch_args(args, grad_args)
+    expected = _outputs(_reference(spec, case, torch_args))
+    actual = _outputs(_lunar_call(spec, case, lunar_args))
+    assert len(actual) == len(expected)
+    pairs = []
+    for out, ref in zip(actual, expected, strict=True):
+        assert out.requires_grad == ref.requires_grad
+        if ref.requires_grad:
+            pairs.append((out, ref))
+    lunar_outputs, torch_outputs = zip(*pairs, strict=True)
+    upstreams = _upstreams(torch_outputs, dtype)
+    torch.autograd.backward(torch_outputs, tuple(to_torch(grad) for grad in upstreams))
+    if len(lunar_outputs) == 1:
+        lunar_outputs[0].backward(ops_backend.xp.asarray(upstreams[0]))
+    else:
+        _project(ops_backend, lunar_outputs, upstreams).backward()
+    for out, ref in zip(
+        _tensor_operands(lunar_args), _tensor_operands(torch_args), strict=True
+    ):
+        if ref.grad is None:
+            assert out.grad is None
+        else:
+            assert out.grad is not None
+            assert out.grad.dtype == ref.grad.numpy().dtype
+            assert_close_torch(out.grad, ref.grad)
+
+
+@_FLOAT_DTYPES
+@pytest.mark.parametrize(
+    ("spec", "case"),
+    [_param(spec, case) for spec, case in _CASES if spec.differentiable],
+)
+def test_backward(ops_backend, spec, case, dtype):
+    _assert_backward(ops_backend, spec, case, dtype, spec.grad_args)
+
+
+@pytest.mark.parametrize(
+    ("spec", "case"),
+    [_param(spec, case) for spec, case in _CASES if spec.differentiable],
+)
+def test_backward_fortran_layout(ops_backend, spec, case):
+    # Transposed inputs are stored in this order. Reshaping such an array may copy it,
+    # so a gradient written through the reshaped array would be lost.
+    _assert_backward(ops_backend, spec, case, np.float64, spec.grad_args, order="F")
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        pytest.param(spec, id=name)
+        for name, spec in _SPECS.items()
+        if spec.differentiable
+    ],
+)
+def test_activation_hook_replaces_output(ops_backend, spec):
+    case = spec.inputs()[0]
+    args = _lunar_args(ops_backend, case.args, spec.grad_args)
+    refs = _torch_args(case.args, spec.grad_args)
+    # A hook on one operand must see the final output and stay in the graph.
+    hooked = next(_tensor_operands(args))
+    hooked.register_activation_hook(lambda out: out * 0.7)
+    actual = _outputs(_lunar_call(spec, case, args))
+    expected = _outputs(_reference(spec, case, refs))
+    if spec.name == "sort":
+        actual, expected = actual[:1], expected[:1]
+    expected = tuple(ref * 0.7 for ref in expected)
+    for out, ref in zip(actual, expected, strict=True):
+        assert_close_torch(out, ref)
+    upstreams = _upstreams(expected, np.float64)
+    _project(ops_backend, actual, upstreams).backward()
+    torch.autograd.backward(expected, tuple(to_torch(grad) for grad in upstreams))
+    for out, ref in zip(_tensor_operands(args), _tensor_operands(refs), strict=True):
+        if ref.grad is not None:
+            assert_close_torch(out.grad, ref.grad)
+
+
+@_FLOAT_DTYPES
+@pytest.mark.parametrize(
+    ("spec", "case"),
+    [
+        pytest.param(spec, case, id=f"{spec.name}-{case.name}")
+        for spec, case in _CASES
+        if spec.name == "scatter" and case.name == "broadcast"
+    ],
+)
+def test_scatter_broadcast_source_backward(ops_backend, spec, case, dtype):
+    # Freeze the base to isolate the source gradient's reduction to its input shape.
+    _assert_backward(ops_backend, spec, case, dtype, grad_args=(3,))
+
+
+@pytest.mark.parametrize(
+    ("spec", "case"),
+    [
+        _param(spec, case)
+        for spec, case in _CASES
+        if spec.differentiable and case.smooth
+    ],
+)
+def test_backward_finite_differences(ops_backend, spec, case):
+    args = list(_lunar_args(ops_backend, case.args))
+    inputs = []
+    for i in spec.grad_args:
+        inputs.extend(_outputs(case.args[i]))
+
+    def fn(*variables):
+        values = iter(variables)
+        for i in spec.grad_args:
+            args[i] = _map_arrays(case.args[i], lambda _: next(values))
+        result = _lunar_call(spec, case, args)
+        if spec.name == "sort":
+            return result[0]
+        if spec.name == "split":
+            return _project(ops_backend, result, _upstreams(result, np.float64))
+        return result
+
+    check_grad(fn, inputs)
+
+
+def test_split_retained_outputs(ops_backend):
+    spec = _SPECS["split"]
+    case = spec.inputs()[1]
+    args = _lunar_args(ops_backend, case.args, spec.grad_args)
+    refs = _torch_args(case.args, spec.grad_args)
+    actual = _lunar_call(spec, case, args)
+    expected = _reference(spec, case, refs)
+    upstreams = _upstreams(expected, np.float64)
+    for out in actual:
+        out.retain_grad()
+    _project(ops_backend, actual, upstreams).backward()
+    torch.autograd.backward(expected, tuple(to_torch(grad) for grad in upstreams))
+    assert_close_torch(args[0].grad, refs[0].grad)
+
+
+@pytest.mark.parametrize("keepdims", [False, True], ids=["drop-dims", "keep-dims"])
+@pytest.mark.parametrize(
+    ("values", "axis"),
+    [
+        pytest.param(
+            np.array([-np.inf, -np.inf]),
+            0,
+            id="negative-infinities",
+        ),
+        pytest.param(
+            np.array([np.inf, 0.0]),
+            0,
+            id="positive-infinity",
+        ),
+        pytest.param(
+            np.array([np.inf, np.inf]),
+            0,
+            id="positive-infinities",
+        ),
+        pytest.param(
+            np.array([np.inf, -np.inf]),
+            0,
+            id="opposite-infinities",
+        ),
+        pytest.param(np.array([np.nan, 0.0]), 0, id="nan"),
+        pytest.param(
+            np.array([[-np.inf, -np.inf], [-0.5, 1.5]]),
+            1,
+            id="mixed-rows",
+        ),
+        pytest.param(np.empty((0, 3)), 0, id="empty-axis-0"),
+        pytest.param(np.empty((3, 0)), 1, id="empty-axis-1"),
+    ],
+)
+def test_logsumexp_nonfinite_and_empty(ops_backend, values, axis, keepdims):
+    spec = _SPECS["logsumexp"]
+    case = InputCase("nonfinite-or-empty", (values,), {"axis": axis, "keepdims": keepdims})
+    expected = _reference(spec, case, _torch_args(case.args))
+    actual = _lunar_call(spec, case, _lunar_args(ops_backend, case.args))
+    assert isinstance(actual.data, ops_backend.xp.ndarray)
+    assert actual.shape == tuple(expected.shape)
+    assert actual.dtype == expected.numpy().dtype
+    np.testing.assert_allclose(
+        actual.numpy(), expected.numpy(), rtol=1e-6, atol=1e-8, equal_nan=True
+    )
+
+
+@pytest.mark.parametrize("keepdims", [False, True], ids=["drop-dims", "keep-dims"])
+def test_logsumexp_finite_result_backward(ops_backend, keepdims):
+    spec = _SPECS["logsumexp"]
+    values = np.array([[-np.inf, 0.0, -np.inf], [1.0, -np.inf, 2.0]])
+    case = InputCase("finite-result", (values,), {"axis": 1, "keepdims": keepdims})
+    _assert_forward(ops_backend, spec, case, case.args)
+    _assert_backward(ops_backend, spec, case, np.float64, spec.grad_args)
+
+
+@pytest.fixture(
+    params=[
+        pytest.param(("C", False), id="c-order"),
+        pytest.param(("F", False), id="fortran-order"),
+        pytest.param(("F", True), id="fortran-order-with-hook"),
+    ],
+)
+def flattened_concatenation(ops_backend, request):
+    from lunarlearn.core.tensor import ops
+
+    order, with_hook = request.param
+    values = (
+        np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], order=order),
+        np.array([-1.0, -2.0]),
+        np.array([[[0.25, 0.5], [0.75, 1.0]]], order=order),
+    )
+    (inputs,) = _lunar_args(ops_backend, (values,), grad_args=(0,))
+    (refs,) = _torch_args((values,), grad_args=(0,))
+    if order == "F":
+        assert inputs[0].data.flags.f_contiguous
+        assert inputs[2].data.flags.f_contiguous
+    if with_hook:
+        inputs[0].register_activation_hook(lambda out: out * 0.7)
+    actual = ops.concatenate(inputs, axis=None)
+    expected = torch.cat([ref.flatten() for ref in refs])
+    if with_hook:
+        expected = expected * 0.7
+    return actual, expected, inputs, refs
+
+
+def test_concatenate_flattened_forward(ops_backend, flattened_concatenation):
+    actual, expected, _, _ = flattened_concatenation
+    assert isinstance(actual.data, ops_backend.xp.ndarray)
+    assert actual.dtype == expected.detach().numpy().dtype
+    assert_close_torch(actual, expected)
+
+
+def test_concatenate_flattened_backward(ops_backend, flattened_concatenation):
+    actual, expected, inputs, refs = flattened_concatenation
+    (upstream,) = _upstreams((expected,), np.float64)
+    expected.backward(to_torch(upstream))
+    actual.backward(ops_backend.xp.asarray(upstream))
+    for operand, ref in zip(inputs, refs, strict=True):
+        assert operand.grad is not None
+        assert operand.grad.dtype == ref.grad.numpy().dtype
+        assert_close_torch(operand.grad, ref.grad)
+
+
+_REPEATED_SCATTER_CASES = pytest.mark.parametrize(
+    ("shape", "dim", "index", "src_shape"),
+    [
+        pytest.param((2,), 0, [0, 0], (2,), id="vector"),
+        pytest.param((3, 2), 0, [[2, 0], [1, 2], [2, 2]], (3, 2), id="axis-0"),
+        pytest.param((2, 3), 1, [[2, 1, 2], [1, 0, 1]], (2, 3), id="axis-1"),
+        pytest.param((3,), 0, [-1, 2], (2,), id="negative-alias"),
+        pytest.param((2, 3), 1, [[0, 0, 2], [1, 1, 2]], (2, 1), id="broadcast-columns"),
+        pytest.param((3, 2), 0, [[1, 2], [1, 0], [2, 0]], (3, 1), id="shared-source"),
+    ],
+)
+
+
+def _scatter_reference(a, dim, index, src):
+    output = a.copy()
+    winners = np.full(a.shape, -1, dtype=np.intp)
+    expanded_src = np.broadcast_to(src, index.shape)
+    # np.ndindex visits positions in C order.
+    for write, position in enumerate(np.ndindex(index.shape)):
+        destination = position[:dim] + (index[position],) + position[dim + 1 :]
+        output[destination] = expanded_src[position]
+        winners[destination] = write
+    return output, winners
+
+
+@pytest.fixture
+def repeated_scatter_args(shape, dim, index, src_shape):
+    a = -np.arange(1, np.prod(shape) + 1, dtype=np.float64).reshape(shape)
+    src = np.arange(1, np.prod(src_shape) + 1, dtype=np.float64).reshape(src_shape)
+    return a, dim, np.array(index, dtype=np.int64), src
+
+
+@_REPEATED_SCATTER_CASES
+def test_scatter_repeated_forward(ops_backend, repeated_scatter_args):
+    from lunarlearn.core.tensor import ops
+
+    expected, _ = _scatter_reference(*repeated_scatter_args)
+    actual = ops.scatter(*_lunar_args(ops_backend, repeated_scatter_args))
+    assert isinstance(actual.data, ops_backend.xp.ndarray)
+    assert_close_torch(actual, expected, rtol=0, atol=0)
+
+
+def test_scatter_repeated_large_forward(ops_backend):
+    from lunarlearn.core.tensor import ops
+
+    a = np.full((400, 5), -1.0)
+    index = np.random.default_rng(997).integers(0, 5, size=(400, 4000), dtype=np.int64)
+    # Unique values expose any losing write that ends up in the output.
+    src = np.arange(index.size, dtype=np.float64).reshape(index.shape)
+    args = (a, 1, index, src)
+    expected, _ = _scatter_reference(*args)
+    actual = ops.scatter(*_lunar_args(ops_backend, args))
+    assert isinstance(actual.data, ops_backend.xp.ndarray)
+    assert_close_torch(actual, expected, rtol=0, atol=0)
+
+
+@_REPEATED_SCATTER_CASES
+@pytest.mark.parametrize(
+    "operand",
+    [
+        pytest.param(0, id="base"),
+        pytest.param(3, id="src"),
+    ],
+)
+def test_scatter_repeated_backward(ops_backend, repeated_scatter_args, operand):
+    from lunarlearn.core.tensor import ops
+
+    a, _, index, src = repeated_scatter_args
+    _, winners = _scatter_reference(*repeated_scatter_args)
+    written = winners >= 0
+    upstream = np.arange(1, a.size + 1, dtype=np.float64).reshape(a.shape)
+    if operand == 0:
+        expected = np.where(written, 0, upstream)
+    else:
+        expected = np.zeros_like(src)
+        # Map each winning write back to its original source before broadcasting.
+        src_positions = np.arange(src.size).reshape(src.shape)
+        expanded_positions = np.broadcast_to(src_positions, index.shape)
+        winning_src_positions = expanded_positions.ravel()[winners[written]]
+        np.add.at(expected.ravel(), winning_src_positions, upstream[written])
+
+    args = _lunar_args(ops_backend, repeated_scatter_args, grad_args=(0, 3))
+    ops.scatter(*args).backward(ops_backend.xp.asarray(upstream))
+    assert args[operand].grad is not None
+    assert args[operand].grad.dtype == expected.dtype
+    assert_close_torch(args[operand].grad, expected, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("ops_backend", ["cpu"], indirect=True)
+# Finite differences require deterministic forward writes.
+@_REPEATED_SCATTER_CASES
+def test_scatter_repeated_finite_differences(ops_backend, repeated_scatter_args):
+    from lunarlearn.core.tensor import ops
+
+    a, dim, index, src = repeated_scatter_args
+    indices = _lunar_tensor(ops_backend, index)
+    check_grad(lambda base, source: ops.scatter(base, dim, indices, source), (a, src))

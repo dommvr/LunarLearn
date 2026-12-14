@@ -1,0 +1,196 @@
+from .tensor import Tensor
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.core.stateful import Stateful
+
+
+class Parameter(Stateful):
+    """
+    Trainable parameter with automatic AMP support:
+    - Stores a master weight in the backend dtype
+    - Casts the compute copy only inside active autocast. Enabling mixed
+      precision alone leaves the copy in the master dtype.
+    - Casts grads back to the master dtype during backward
+
+    Args:
+        data (array-like or Tensor): Initial weights of any shape.
+        requires_grad (bool): Track gradients of the master weights. Defaults to True.
+    """
+    def __init__(self, data, requires_grad=True):
+        self.master = Tensor(data, requires_grad=requires_grad, dtype=backend.DTYPE)
+        # A parameter's tracking flag is independent of no_grad and the input tensor.
+        self.master.requires_grad_(requires_grad)
+        if getattr(self.master, "_checkpoint_scope", None) is not None:
+            # A lazily initialized master survives the checkpoint's no-grad forward.
+            self.master._checkpoint_scope = None
+        self.compute = self._compute_copy()
+        self._share_activation_hooks()
+        self.requires_grad = requires_grad
+
+        self.normalization = None
+        self.regularizer = None
+        self.weight_decay = None
+        self.weight_decay_scale = 1.0
+        self.decay_exempt = False
+
+        self.lr_scale = 1.0
+        self.base_lr = None
+        self.optimizer = None
+        self.scheduler = None
+
+        self.frozen = False
+
+        self._state_fields = [
+            "requires_grad",
+            "weight_decay",
+            "weight_decay_scale",
+            "decay_exempt",
+            "lr_scale",
+            "base_lr",
+            "frozen"
+        ]
+
+    def state_dict(self):
+        """Return a snapshot of the master weights, gradient and settings."""
+        from copy import deepcopy
+
+        grad = self.master.grad
+        out = {
+            "master_data": self.master.data.copy(),
+            "master_grad": None if grad is None else grad.copy(),
+            "dtype": str(self.master.dtype) if self.master.dtype is not None else None,
+        }
+
+        # Optional attached states can include arrays of their own.
+        if self.normalization is not None:
+            out["normalization"] = deepcopy(self.normalization.state_dict())
+        if self.regularizer is not None:
+            out["regularizer"] = deepcopy(self.regularizer.state_dict())
+        if self.optimizer is not None:
+            out["optimizer"] = self.optimizer.state_dict()
+        if self.scheduler is not None:
+            out["scheduler"] = self.scheduler.state_dict()
+
+        for name in self._state_fields:
+            val = getattr(self, name, None)
+            if val is not None:
+                out[name] = deepcopy(val)
+        
+        return out
+    
+    def load_state_dict(self, state):
+        # restore tensor data safely
+        if "master_data" in state:
+            self.master.data[...] = backend.to_device(state["master_data"], self.master.device)
+
+        # restore grad, where a saved None clears the gradient from before loading
+        if "master_grad" in state:
+            grad = state["master_grad"]
+            self.master.grad = None if grad is None else backend.to_device(grad, self.master.device).copy()
+
+        # load submodules if present and initialized
+        if "normalization" in state and self.normalization is not None:
+            self.normalization.load_state_dict(state["normalization"])
+        if "regularizer" in state and self.regularizer is not None:
+            self.regularizer.load_state_dict(state["regularizer"])
+
+        if "optimizer" in state and self.optimizer is not None:
+            self.optimizer.load_state_dict(state["optimizer"])
+        if "scheduler" in state and self.scheduler is not None:
+            self.scheduler.load_state_dict(state["scheduler"])
+
+        # restore scalars
+        for name in self._state_fields:
+            if name in state:
+                setattr(self, name, state[name])
+        if "requires_grad" in state:
+            self.master.requires_grad_(self.requires_grad)
+        
+    @property
+    def data(self):
+        """Get or set the master weight array in its current dtype and device."""
+        return self.master.data
+
+    @data.setter
+    def data(self, value):
+        self.master.data = value
+
+    @property
+    def grad(self):
+        """Get or set the master gradient array, or assign None to clear it."""
+        return self.master.grad
+
+    @grad.setter
+    def grad(self, value):
+        self.master.grad = value
+
+    @property
+    def shape(self):
+        return self.master.shape
+    
+    def register_activation_hook(self, hook_fn):
+        """Register a hook on the output of each operation that uses the master or compute copy.
+
+        See `Tensor.register_activation_hook`.
+        """
+        return self.master.register_activation_hook(hook_fn)
+
+    def register_grad_hook(self, hook_fn):
+        """Register a hook on the master gradient, the sum over all compute copies.
+
+        See `Tensor.register_grad_hook`.
+        """
+        return self.master.register_grad_hook(hook_fn)
+    
+    def parameters(self):
+        return [p for _, p in self.named_parameters()]
+    
+    def named_parameters(self, prefix: str = ""):
+        params = []
+        # Add this parameter itself
+        params.append((prefix, self))
+
+        # If normalization exists, recurse into it
+        norm = getattr(self, "normalization", None)
+        if norm is not None and hasattr(norm, "named_parameters"):
+            for n, p in norm.named_parameters(prefix=f"{prefix}.norm"):
+                params.append((n, p))
+        return params
+
+    def _compute_copy(self):
+        """Use the same precision at construction and on every forward pass."""
+        from lunarlearn.amp import amp
+
+        if amp.STATE.enabled:
+            dtype = amp.STATE.compute_dtype
+            return self.master.astype(backend.C_DTYPE if dtype is None else dtype, copy=False)
+        return self.master.clone()
+
+    def to_compute(self):
+        """Prepare weights for the current forward pass.
+
+        Active autocast selects its dtype override or the backend compute dtype.
+        Outside active autocast the copy keeps the master dtype, even when mixed
+        precision is configured. Backward accumulates gradients from all copies
+        into `master.grad` in the master dtype.
+
+        Returns:
+            Tensor: Compute weights with the master's shape, after optional normalization.
+        """
+        self.compute = self._compute_copy()
+
+        if self.normalization is not None:
+            self.compute = self.normalization(self.compute)
+
+        self._share_activation_hooks()
+        return self.compute
+
+    def _share_activation_hooks(self):
+        # One list for both tensors, so a hook registered later also reaches the copy in use
+        self.compute._activation_hooks = self.master._activation_hooks
+
+    def zero_grad(self):
+        """Clear master gradient."""
+        self.master.grad = None
+
+    def __repr__(self):
+        return f"Parameter(master={self.master}, compute={self.compute}, grad={self.master.grad})"

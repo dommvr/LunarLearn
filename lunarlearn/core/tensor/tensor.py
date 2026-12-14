@@ -1,0 +1,694 @@
+from contextvars import ContextVar
+
+import numpy as np
+
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.core.stateful import Stateful
+
+_checkpoint_scope = ContextVar("checkpoint_scope", default=None)
+
+
+def _record_checkpoint_inputs(out, *parents):
+    """Keep the segment's external inputs in order of first use."""
+    scope = _checkpoint_scope.get()
+    if scope is None:
+        return
+
+    inputs = []
+    for parent in parents:
+        if getattr(parent, "_checkpoint_scope", None) is scope:
+            inputs.extend(parent._checkpoint_inputs)
+        elif parent.requires_grad:
+            inputs.append(parent)
+    # Keeping only these inputs lets intermediate tensors and their arrays be freed.
+    out._checkpoint_inputs = tuple(dict.fromkeys(inputs))
+
+
+class Tensor(Stateful):
+    """An array of any shape with optional automatic differentiation.
+
+    Args:
+        data (Tensor or array-like): Values to copy, including scalars.
+        requires_grad (bool): Track gradients. Defaults to False. A tensor
+            input also passes on its gradient flag.
+        dtype (str or dtype, optional): Defaults to the input tensor's dtype
+            or the current backend dtype for other inputs.
+        device (str, optional): 'cpu', 'gpu' or 'cuda'. By default tensors
+            and CuPy arrays stay on their device. Host inputs such as lists,
+            scalars and NumPy arrays use the current backend.
+
+    Raises:
+        ValueError: If the device name is unsupported.
+        OverflowError: If a Python integer does not fit the requested integer dtype.
+        TypeError: If a scalar cannot be converted to the requested dtype.
+        ImportError: If the requested GPU requires a missing CuPy installation.
+        RuntimeError: If CUDA cannot access the requested GPU.
+    """
+
+    # ======================================================
+    # Core initialization
+    # ======================================================
+    def __init__(self, data, requires_grad=False, dtype=None, device=None):
+        if isinstance(data, Tensor):
+            device = data.device if device is None else device
+            dtype = data.dtype if dtype is None else dtype
+            self.requires_grad = requires_grad or data.requires_grad
+            data = data.data
+        else:
+            if device is None:
+                device = "gpu" if backend.device_of(data) == "gpu" else backend.get_device()
+            dtype = backend.DTYPE if dtype is None else dtype
+            self.requires_grad = requires_grad and backend.is_grad_enabled()
+
+        if np.isscalar(data):
+            # Casting an existing array would silently wrap out-of-range integers.
+            self.data = backend.to_device(np.array(data, dtype=dtype), device)
+        else:
+            self.data = backend.to_device(data, device).astype(dtype)
+        self.dtype = self.data.dtype
+        self.grad = None
+        self.grad_fn = None
+        self._activation_hooks = []
+        self._grad_hooks = []
+        self._retain_grad = False
+        self.skip_grad = False
+        self.is_leaf = True
+        self._backward = lambda: None
+        self._prev = ()
+        scope = _checkpoint_scope.get()
+        if scope is not None:
+            self._checkpoint_scope = scope
+            self._checkpoint_inputs = ()
+
+    def state_dict(self):
+        return {
+            "data": self.data,
+            "grad": self.grad,
+            "requires_grad": self.requires_grad
+        }
+    
+    def load_state_dict(self, state):
+        """Restore data, gradient and tracking flag on this tensor's device."""
+        if "data" in state:
+            self.data[...] = backend.to_device(state["data"], self.device)
+        if "grad" in state:
+            # A saved None clears the gradient from before loading
+            grad = state["grad"]
+            self.grad = None if grad is None else backend.to_device(grad, self.device).copy()
+        if "requires_grad" in state:
+            self.requires_grad = state["requires_grad"]
+
+    # ======================================================
+    # Display / Python integration
+    # ======================================================
+    # Let ndarray arithmetic defer to Tensor's reflected operators.
+    __array_ufunc__ = None
+
+    # Equal objects must have equal hashes. An inherited hash may break this rule, so
+    # Python sets __hash__ = None in every class that defines __eq__ without __hash__.
+    # Autograd tracks parent and visited tensors in sets, by object identity.
+    # A set calls __eq__ only for different objects with equal hashes. Ids of live
+    # objects are unique, so the elementwise __eq__ is never used to look up a tensor.
+    def __hash__(self):
+        """Return the object's identity as its hash for its lifetime."""
+        return id(self)
+
+    def __repr__(self):
+        """
+        String representation with truncated array contents.
+        Shows first few elements per dimension for readability.
+        """
+        def truncate(arr):
+            if arr.ndim == 0:
+                return str(arr.item())
+            if arr.ndim == 1:
+                s = arr[:3]
+                return f"{s.tolist()}..." if arr.size > 3 else f"{s.tolist()}"
+            s = arr[:3]
+            rows = [truncate(row) for row in s]
+            return "[" + ",\n ".join(rows) + ("..." if arr.shape[0] > 3 else "") + "]"
+
+        data_str = truncate(self.data)
+        return f"Tensor(shape={self.shape}, dtype={self.dtype}, requires_grad={self.requires_grad}, data={data_str})"
+
+    def __len__(self):
+        """Return length of first dimension. Raises TypeError for scalars."""
+        if self.ndim == 0:
+            raise TypeError("Scalar tensor has no length")
+        return self.data.shape[0]
+
+    def __bool__(self):
+        """
+        Convert to bool.
+        Only valid for scalar tensors (size == 1).
+        """
+        if self.size != 1:
+            raise ValueError("The truth value of a tensor with more than one element is ambiguous")
+        return bool(self.data)
+
+    def __iter__(self):
+        """Iterate over the first dimension of the tensor."""
+        if self.ndim == 0:
+            raise TypeError("Iteration over a 0-d tensor")
+        for i in range(len(self)):
+            yield self[i]
+
+    # ======================================================
+    # Indexing
+    # ======================================================
+    def __getitem__(self, idx):
+        """Tensor slicing. Delegates to ops.slice."""
+        return ops.slice(self, idx)
+
+    # ======================================================
+    # Arithmetic operators
+    # ======================================================
+    def __add__(self, other):
+        """Elementwise addition (self + other)."""
+        return ops.add(self, ensure_tensor(other, like=self))
+    def __radd__(self, other):
+        """Elementwise addition (other + self)."""
+        return ops.add(ensure_tensor(other, like=self), self)
+
+    def __sub__(self, other): return ops.subtract(self, ensure_tensor(other, like=self))
+    """Elementwise subtraction (self - other)."""
+    def __rsub__(self, other): return ops.subtract(ensure_tensor(other, like=self), self)
+    """Elementwise subtraction (other - self)."""
+
+    def __mul__(self, other): return ops.multiply(self, ensure_tensor(other, like=self))
+    """Elementwise multiplication (self * other)."""
+    def __rmul__(self, other): return ops.multiply(ensure_tensor(other, like=self), self)
+    """Elementwise multiplication (other * self)."""
+
+    def __truediv__(self, other): return ops.divide(self, ensure_tensor(other, like=self))
+    """Elementwise division (self / other)."""
+    def __rtruediv__(self, other): return ops.divide(ensure_tensor(other, like=self), self)
+    """Elementwise division (other / self)."""
+
+    def __pow__(self, other): return ops.power(self, ensure_tensor(other, like=self))
+    """Elementwise power (self ** other)."""
+    def __rpow__(self, other): return ops.power(ensure_tensor(other, like=self), self)
+    """Elementwise power (other ** self)."""
+
+    def __abs__(self): return ops.abs(self)
+    """Absolute value (self)."""
+    def __neg__(self): return ops.neg(self)
+    """Negative value (self)."""
+
+    # ======================================================
+    # Matrix multiplication
+    # ======================================================
+    def __matmul__(self, other):
+        """Matrix multiplication using '@' operator."""
+        return ops.matmul(self, ensure_tensor(other, like=self))
+
+    # ======================================================
+    # Comparison operators
+    # ======================================================
+    def __eq__(self, other):
+        """Elementwise equality (==)."""
+        return ops.eq(self, ensure_tensor(other, like=self))
+    def __ne__(self, other):
+        """Elementwise inequality (!=)."""
+        return ops.ne(self, ensure_tensor(other, like=self))
+    def __lt__(self, other):
+        """Elementwise less-than (<)."""
+        return ops.lt(self, ensure_tensor(other, like=self))
+    def __le__(self, other):
+        """Elementwise less-or-equal (<=)."""
+        return ops.le(self, ensure_tensor(other, like=self))
+    def __gt__(self, other):
+        """Elementwise greater-than (>)."""
+        return ops.gt(self, ensure_tensor(other, like=self))
+    def __ge__(self, other):
+        """Elementwise greater-or-equal (>=)."""
+        return ops.ge(self, ensure_tensor(other, like=self))
+
+    # ======================================================
+    # Logical operators
+    # ======================================================
+    def __and__(self, other):
+        """Elementwise logical AND (&)."""
+        return ops.logical_and(self, ensure_tensor(other, like=self))
+    def __rand__(self, other):
+        """Elementwise logical AND (&)."""
+        return ops.logical_and(ensure_tensor(other, like=self), self)
+
+    def __or__(self, other):
+        """Elementwise logical OR (|)."""
+        return ops.logical_or(self, ensure_tensor(other, like=self))
+    def __ror__(self, other):
+        """Elementwise logical OR (|)."""
+        return ops.logical_or(ensure_tensor(other, like=self), self)
+
+    def __xor__(self, other):
+        """Elementwise logical XOR (^)."""
+        return ops.logical_xor(self, ensure_tensor(other, like=self))
+    def __rxor__(self, other):
+        """Elementwise logical XOR (^)."""
+        return ops.logical_xor(ensure_tensor(other, like=self), self)
+
+    def __invert__(self):
+        """Elementwise logical NOT (~)."""
+        return ops.logical_not(self)
+
+    # ======================================================
+    # Tensor methods: reshaping / views
+    # ======================================================
+    def reshape(self, *shape):
+        """
+        Returns a reshaped view of the tensor.
+        Args:
+            *shape: target shape (tuple or ints).
+        """
+        return ops.reshape(self, shape if isinstance(shape[0], int) else shape[0])
+
+    def flatten(self, start_dim: int = 0, end_dim: int = -1):
+        """Flatten tensor into 1D view."""
+        return ops.flatten(self, start_dim=start_dim, end_dim=end_dim)
+    
+    def transpose(self, *shape):
+        return ops.transpose(self, axes=shape)
+
+    @property
+    def T(self):
+        """Shorthand for transpose (last two dims swapped)."""
+        return ops.transpose(self)
+
+    def expand(self, shape):
+        """Broadcast tensor to new shape."""
+        return ops.expand(self, shape)
+
+    # ======================================================
+    # Reductions / stats
+    # ======================================================
+    def sum(self, axis=None, keepdims=False):
+        """Sum of elements over axis."""
+        return ops.sum(self, axis=axis, keepdims=keepdims)
+    def mean(self, axis=None, keepdims=False):
+        """Mean of elements over axis."""
+        return ops.mean(self, axis=axis, keepdims=keepdims)
+    def max(self, axis=None, keepdims=False):
+        """Maximum over axis."""
+        return ops.max(self, axis=axis, keepdims=keepdims)
+    def min(self, axis=None, keepdims=False):
+        """Minimum over axis."""
+        return ops.min(self, axis=axis, keepdims=keepdims)
+    def std(self, axis=None, keepdims=False, eps=1e-8):
+        """Standard deviation over axis."""
+        return ops.std(self, axis=axis, keepdims=keepdims, eps=eps)
+    def var(self, axis=None, keepdims=False, eps=1e-8):
+        """Variance over axis."""
+        return ops.var(self, axis=axis, keepdims=keepdims, eps=eps)
+    def logsumexp(self, axis=None, keepdims=False):
+        """Log-sum-exp trick for numerical stability."""
+        return ops.logsumexp(self, axis=axis, keepdims=keepdims)
+
+    def all(self, axis=None, keepdims=False):
+        """Returns True if all elements evaluate to True."""
+        return Tensor(self.data.all(axis=axis, keepdims=keepdims), dtype=bool, device=self.device)
+    def any(self, axis=None, keepdims=False):
+        """Returns True if any element evaluates to True."""
+        return Tensor(self.data.any(axis=axis, keepdims=keepdims), dtype=bool, device=self.device)
+
+    # ======================================================
+    # Conversion / utility
+    # ======================================================
+    def zero_grad(self):
+        """Clear gradients (set to None)."""
+        self.grad = None
+    def detach(self):
+        """Return a copy with the same dtype, detached from the graph."""
+        return Tensor(self.data, requires_grad=False, dtype=self.dtype, device=self.device)
+    def item(self):
+        """Return Python scalar from a 0-dim Tensor."""
+        if self.size != 1:
+            raise ValueError("Can only convert scalar tensor to Python number")
+        return self.data.item()
+    def clone(self):
+        """Return a copy connected to the graph. Use `detach()` for an independent copy."""
+        return self._copy(self.data.copy(), "clone")
+    def numpy(self):
+        """Return the NumPy array on CPU, copying the data if it lives on GPU."""
+        return backend.to_device(self.data, "cpu")
+
+    def float(self):
+        """Cast to float32."""
+        return self.astype('float32')
+    def int(self):
+        """Cast to int32."""
+        return self.astype('int32')
+    def astype(self, dtype, copy=True):
+        """Return new Tensor with given dtype. Integer and bool results have no gradient."""
+        return self._copy(self.data.astype(dtype=dtype, copy=copy), "astype")
+    def _copy(self, data, name):
+        """
+        Wrap `data`, a copy of this tensor's values, as the output of operation `name`.
+
+        Cloning and transfers are identity operations on values. The gradient
+        returns to the source device and _parent_grads restores the source dtype.
+        """
+        differentiable = data.dtype.kind in "fc"
+        requires_grad = self.requires_grad and differentiable
+        out = Tensor(data, requires_grad=requires_grad, dtype=data.dtype, device=backend.device_of(data))
+        if out.requires_grad:
+            out.is_leaf = False
+            out.grad_fn = name
+            out._backward = lambda: self._accumulate_grad(backend.to_device(out.grad, self.device))
+            out._prev = (self,)
+        elif differentiable:
+            _record_checkpoint_inputs(out, self)
+        return out
+
+    def register_activation_hook(self, hook_fn):
+        """
+        Register an activation hook, called on the output of each operation that uses this tensor.
+
+        Args:
+            hook_fn (Callable): A function that takes the output Tensor and returns a replacement or None.
+                Gradients flow through the operations used to compute the replacement.
+        Returns:
+            The hook function (so it can be removed later if desired).
+        """
+        self._activation_hooks.append(hook_fn)
+        return hook_fn
+
+    def register_grad_hook(self, hook_fn):
+        """
+        Register a gradient hook, called once in each backward pass that reaches this tensor.
+
+        Args:
+            hook_fn (Callable): A function that takes the total gradient of the pass as an array
+                (the sum over all uses of this tensor) and returns a replacement or None.
+        Returns:
+            The hook function (so it can be removed later if desired).
+        """
+        self._grad_hooks.append(hook_fn)
+        return hook_fn
+
+    # ======================================================
+    # Properties
+    # ======================================================
+    @property
+    def device(self):
+        """Return the device holding this tensor's data, 'cpu' or 'gpu'."""
+        return backend.device_of(self.data)
+
+    @property
+    def shape(self):
+        """Tensor shape as tuple."""
+        return self.data.shape
+    @property
+    def ndim(self):
+        """Number of dimensions."""
+        return len(self.data.shape)
+    @property
+    def size(self):
+        """Number of elements."""
+        return self.data.size
+
+    # ======================================================
+    # Constructors
+    # ======================================================
+    @classmethod
+    def randn(cls, shape, requires_grad=False, dtype=None):
+        """Return Tensor with values from N(0,1)."""
+        xp = backend.xp
+        return cls(xp.random.randn(*shape), requires_grad, dtype)
+    @classmethod
+    def zeros(cls, shape, requires_grad=False, dtype=None):
+        """Return Tensor filled with zeros."""
+        xp = backend.xp
+        dtype = backend.DTYPE if dtype is None else dtype
+        return cls(xp.zeros(shape, dtype=dtype), requires_grad, dtype)
+    @classmethod
+    def ones(cls, shape, requires_grad=False, dtype=None):
+        """Return Tensor filled with ones."""
+        xp = backend.xp
+        dtype = backend.DTYPE if dtype is None else dtype
+        return cls(xp.ones(shape, dtype=dtype), requires_grad, dtype)
+    @classmethod
+    def full(cls, shape, fill_value, requires_grad=False, dtype=None):
+        """Return Tensor filled with a scalar value."""
+        xp = backend.xp
+        dtype = backend.DTYPE if dtype is None else dtype
+        return cls(xp.full(shape, fill_value, dtype=dtype), requires_grad, dtype)
+    @classmethod
+    def eye(cls, n, requires_grad=False, dtype=None):
+        """Return identity matrix of size (n,n)."""
+        xp = backend.xp
+        dtype = backend.DTYPE if dtype is None else dtype
+        return cls(xp.eye(n, dtype=dtype), requires_grad, dtype)
+
+    # ======================================================
+    # Device / dtype movement
+    # ======================================================
+    def _device_fields(self):
+        """Move tensor storage with a parent module without following graph edges."""
+        return ("data", "grad")
+
+    def to(self, device=None, dtype=None):
+        """Copy values to a device or dtype without changing the backend.
+
+        Floating-point and complex copies preserve the gradient path. Integer
+        and boolean copies are detached.
+
+        Args:
+            device (str, optional): 'cpu', 'gpu' or 'cuda'. Defaults to this
+                tensor's device.
+            dtype (str or dtype, optional): Defaults to this tensor's dtype.
+
+        Returns:
+            Tensor: A tensor of the same shape, or self if nothing changes.
+
+        Raises:
+            ValueError: If the device name is unsupported.
+            ImportError: If GPU transfer requires a missing CuPy installation.
+            RuntimeError: If CUDA cannot access the requested GPU.
+        """
+        device = self.device if device is None else backend.normalize_device(device)
+        dtype = self.dtype if dtype is None else dtype
+        if device == self.device and dtype == self.dtype:
+            return self
+        data = self.data.astype(dtype, copy=False)
+        return self._copy(backend.to_device(data, device), "to")
+
+    def cpu(self, dtype=None):
+        """Return `self.to("cpu", dtype)`, keeping the current dtype by default."""
+        return self.to(device='cpu', dtype=dtype)
+
+    def cuda(self, dtype=None):
+        """Return `self.to("gpu", dtype)`, keeping the current dtype by default."""
+        return self.to(device='cuda', dtype=dtype)
+
+    # ======================================================
+    # Autograd
+    # ======================================================
+    def requires_grad_(self, requires=True):
+        """
+        Set requires_grad in-place.
+        Args:
+            requires (bool): track gradients if True.
+        """
+        self.requires_grad = requires
+        return self
+
+    def retain_grad(self):
+        """Retain grad for non-leaf tensors."""
+        if not self.requires_grad:
+            raise RuntimeError("Cannot retain grad on a tensor that does not require grad")
+        self._retain_grad = True
+        return self
+
+    def visualize(self, mode="text", indent=0, visited=None):
+        """
+        Visualize the autograd graph.
+        mode="text" -> prints a tree structure
+        mode="graph" -> renders with Graphviz (requires graphviz installed)
+        """
+        if mode == "text":
+            if visited is None:
+                visited = set()
+
+            stack = [(self, indent)]
+            while stack:
+                t, depth = stack.pop()
+                prefix = "  " * depth
+                grad_info = f"requires_grad={t.requires_grad}"
+                node_type = f"Tensor(shape={t.shape}, dtype={t.dtype})"
+
+                if t.grad_fn:
+                    node_type += f" <- {t.grad_fn}"
+
+                print(f"{prefix}{node_type} [{grad_info}]")
+
+                if t in visited:
+                    print(f"{prefix}  ↳ (already visited)")
+                    continue
+                visited.add(t)
+
+                stack.extend((p, depth + 1) for p in reversed(tuple(t._prev)))
+
+        elif mode == "graph":
+            try:
+                import graphviz
+
+                dot = graphviz.Digraph()
+
+                for t in self._topological_order():
+                    label = f"{t.grad_fn or 'Leaf'}\n{t.shape}, {t.dtype}"
+                    dot.node(str(id(t)), label)
+                    for p in t._prev:
+                        dot.edge(str(id(p)), str(id(t)))
+                return dot
+            except ImportError:
+                raise ImportError("Graphviz is not installed. Run `pip install graphviz`")
+        else:
+            raise ValueError("mode must be 'text' or 'graph'")
+
+    def _topological_order(self, grad_only=False, stop_at=()):
+        """
+        List the tensors of this tensor's graph, each one after all of its parents.
+
+        Args:
+            grad_only (bool): Leave out tensors that do not require a gradient. Defaults to False.
+            stop_at (Collection[Tensor]): Include these tensors without traversing their parents.
+
+        Returns:
+            list[Tensor]: Tensors ordered from the leaves to this tensor.
+        """
+        topo, visited = [], set()
+
+        # Depth-first search. An explicit stack replaces recursion, because Python's
+        # recursion limit (1000 calls) is lower than the depth of many graphs.
+        stack = [(self, False)]
+        while stack:
+            t, parents_listed = stack.pop()
+            if parents_listed:
+                topo.append(t)
+            elif t not in visited:
+                visited.add(t)
+                # This entry lies below the parents on the stack, so it returns after them
+                stack.append((t, True))
+                if t in stop_at:
+                    continue
+                for p in reversed(tuple(t._prev)):
+                    if p.requires_grad or not grad_only:
+                        stack.append((p, False))
+
+        return topo
+
+    def _accumulate_grad(self, grad):
+        """
+        Add the contribution of one operation to this tensor's gradient.
+
+        Operations call it for each parent in `_backward`. The sum is always a new array,
+        because contributions may share memory. For example d(a + b)/da = d(a + b)/db = 1,
+        so addition gives both parents the same array, and `a.grad += ...` would change
+        the gradient of b as well.
+
+        Args:
+            grad (xp.ndarray): Contribution of the same shape as this tensor.
+        """
+        self.grad = grad if self.grad is None else self.grad + grad
+
+    def _parent_grads(self, grad):
+        """
+        Apply the chain rule of the operation that produced this tensor.
+
+        `_backward` reads `self.grad` and leaves a contribution in the `grad` of each
+        parent. Outside this call these attributes hold gradients of earlier passes, so
+        they are set aside first and restored at the end.
+
+        Args:
+            grad (xp.ndarray): Total gradient of this tensor, dL/d(self).
+
+        Returns:
+            list[tuple[Tensor, xp.ndarray]]: Parents and their contributions dL/d(self) * d(self)/d(parent).
+        """
+        parents = [p for p in self._prev if p.requires_grad]
+        tensors = [self, *parents]
+        saved = [t.grad for t in tensors]
+        try:
+            self.grad = grad
+            for p in parents:
+                p.grad = None
+            self._backward()
+            # Operations compute in a common dtype, but a gradient has the dtype of its tensor
+            return [(p, p.grad.astype(p.dtype, copy=False)) for p in parents if p.grad is not None]
+        finally:
+            for t, saved_grad in zip(tensors, saved, strict=True):
+                t.grad = saved_grad
+
+    def backward(self, grad=None):
+        """
+        Backpropagate gradients through the computation graph.
+
+        If tensor x is used by operations u_1, ..., u_n, the chain rule gives
+
+            dL/dx = sum_i dL/du_i * du_i/dx
+
+        The graph is visited from this tensor to the leaves, so dL/dx is complete before
+        x passes it on to its parents. Leaves and tensors marked with `retain_grad()` add
+        dL/dx to their `grad`, which therefore accumulates over several calls.
+
+        Args:
+            grad (xp.ndarray or Tensor, optional): Gradient of L with respect to this tensor,
+                of the same shape. Defaults to one, only for single-element tensors.
+
+        Raises:
+            RuntimeError: If grad is missing for a tensor with more than one element
+                or its shape or device differs from that of this tensor.
+        """
+        if isinstance(grad, Tensor):
+            grad = grad.data
+        xp = backend.get_array_module(self.data, grad)
+        if grad is None:
+            if self.data.size != 1:
+                raise RuntimeError("Grad must be specified for non-scalar outputs")
+            grad = xp.ones_like(self.data, dtype=self.dtype)
+        elif grad.shape != self.shape:
+            raise RuntimeError(f"grad must have the shape of the tensor {self.shape}, got {grad.shape}")
+        if not self.requires_grad:
+            return
+
+        self._backpropagate(grad)
+
+    def _backpropagate(self, grad, stop_at=()):
+        """Propagate gradients and return contributions at the given graph boundary."""
+        # dL/dt of this pass only. Tensor.grad may also hold the results of earlier passes,
+        # which were already propagated.
+        pass_grads = {self: grad.astype(self.dtype, copy=False)}
+
+        for t in reversed(self._topological_order(grad_only=True, stop_at=stop_at)):
+            if t in stop_at:
+                # The outer pass runs hooks and stores gradients for these tensors.
+                continue
+            grad = pass_grads.pop(t, None)
+            if grad is None:
+                continue
+
+            if t._grad_hooks:
+                grad = grad.copy()  # a hook may modify it in place
+            for hook in t._grad_hooks:
+                new_grad = hook(grad)
+                if new_grad is not None:
+                    grad = new_grad
+
+            if t.is_leaf or t._retain_grad:
+                # Always a new array, as other tensors may share this one
+                xp = backend.get_array_module(t.data)
+                t.grad = xp.array(grad if t.grad is None else t.grad + grad)
+
+            for p, contribution in t._parent_grads(grad):
+                pass_grads[p] = pass_grads[p] + contribution if p in pass_grads else contribution
+
+        return pass_grads
+
+
+# ======================================================
+# Deferred imports
+# ======================================================
+# ops and utils import Tensor, so load them after the class is defined.
+from . import ops
+from .utils import ensure_tensor

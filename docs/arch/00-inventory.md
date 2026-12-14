@@ -1,5 +1,7 @@
 # LunarLearn — Architecture Inventory
 
+> Od zadania F0.0 pakiet nazywa się `lunarlearn`; ścieżki `LunarLearn/…` w tym dokumencie czytaj jako `lunarlearn/…`.
+
 Generated 2026-08-05 from working tree at `main` @ `681c9c4`, by parsing every
 `.py` file with Python's `ast` module (imports, `__init__` re-exports, class/function
 definitions) and by attempting a real `import` of each subpackage. Nothing here is

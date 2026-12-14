@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lunarlearn"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["numpy", "pyyaml"]
+
+[project.optional-dependencies]
+gpu = ["cupy-cuda12x"]
+regex = ["regex"]
+dev = ["pytest", "ruff", "scikit-learn", "torch", "regex"]
+
+[tool.setuptools.packages.find]
+include = ["lunarlearn", "lunarlearn.*"]
+exclude = ["lunarlearn.*.__pycache__", "lunarlearn.__pycache__"]
+
+[tool.setuptools.package-data]
+lunarlearn = ["lunar_config.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = '-m "not slow and not gpu and not network"'
+markers = [
+    "slow: training or convergence tests",
+    "gpu: tests requiring CuPy and an NVIDIA GPU",
+    "network: tests that download data",
+]
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E9", "F", "B"]
