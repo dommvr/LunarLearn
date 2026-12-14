@@ -14,7 +14,7 @@ Ostatnia aktualizacja: 2026-12-14 — F2.5aN zakończone. Następne zadanie to F
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.6 — testy DataLoadera i MNIST (PLAN.md §6, „Faza F2”). |
+| Następne zadanie | F2.6N — naprawa DataLoadera i MNIST, w tym K-335–K-337 z nowych xfaili. |
 | Testy | F2.5aN. `pytest` — 4437 passed. `pytest -m gpu` — 3862 passed. W obu przebiegach 0 failed, 0 xfailed, 0 skipped. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
@@ -504,6 +504,21 @@ Kontrola czułości na kopii poza repo. Po tymczasowym przekazaniu parametru wra
 - Pełne przebiegi trwały 77 s na CPU i 268 s na GTX 1060. Oba użyły `--basetemp` w `.pytest_cache`, a przebieg GPU użył nowego cache CuPy. Zmienione pliki Python przechodzą Ruff. `ruff check lunarlearn tests` zgłasza 76 dotychczasowych problemów.
 - Brak nowych K, decyzji, pytań i propozycji zmian planu.
 
+### Weryfikacja F2.6
+
+| Grupa | passed | xfailed | Przyczyny |
+|---|---:|---:|---|
+| DataLoader CPU | 16 | 19 | K-274, K-277, K-335–K-337 |
+| DataLoader GPU | 1 | 5 | K-223, K-274, K-278 |
+| MNIST CPU offline | 11 | 4 | K-275, K-276 |
+| MNIST GPU offline | 0 | 3 | K-276 |
+| MNIST network | 0 | 1 | K-275, błąd przed połączeniem |
+
+- Testy porównują partie z PyTorch, statystyki z NumPy, a MNIST z ręcznie zapisanymi plikami IDX. Na GPU domyślne tensory mają właściwe urządzenie i wartości, ale tracą typy. Licznik wywołań `get()` na widokach permutacji CuPy wykazał 11 transferów skalarnych dla 11 próbek.
+- Na kopii poza repo po tymczasowym usunięciu przyczyn xfaili przeszło 59/59 testów offline (CPU i GPU). W F2.6N sprawdzić rzeczywiste pobranie 60 000 i 10 000 próbek. Wbrew opisowi w PLAN.md wersje pomocników z MD5 w `data/datasets/utils.py:57–86` są wewnątrz napisu. Aktywne definicje w liniach 42 i 89 obsługują tylko `timeout` spośród tych dwóch opcji.
+- Kontrola czułości na tej samej kopii, po jednej zmianie naraz. Przesunięcie y o jeden indeks wykryły `test_batches_match_torch` i `test_shuffle_epochs`. Pominięcie krótkiej partii wykrył `test_batches_match_torch` dla N=1 i 11. Rzutowanie etykiet na float32 wykryły `test_tensor_dtype[labels]` i `test_cross_entropy_batch`. Pominięcie kontroli MD5 wykrył `test_reject_bad_md5`, a dzielenie przez 256 zamiast 255 wykrył `test_mnist_arrays` dla wszystkich trzech podzbiorów.
+- Brak nowych decyzji i pytań. Propozycja Z-059 dotyczy F6.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -561,8 +576,8 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Zoo: detection | `train/models/detection/` | Zostaje | L1 | L0 | `FasterRCNN` i publiczne komponenty eksportowane od F1.1 (D-015) |
 | Zoo: diffusion, hybrid | `train/models/diffusion/`, `hybrid/` | Zostaje | L1 (DDPM toy: L3) | L0 | |
 | Skrypty treningowe | `examples/train_yolo.py`, `examples/train_clip.py`, `examples/train_dino.py` | Zostaje | — | — | Przeniesione zgodnie z D-011. K-026 otwarte. |
-| DataLoader, splity, collate | `data/dataloader/` | Rdzeń | L3 | L0 | K-223, K-274, K-277, K-278 (F2.6), K-059 (F6) |
-| Pobieranie zbiorów | `data/datasets/` | Zostaje | L2 | L0 | K-059, K-275, K-276, testy `network` |
+| DataLoader, splity, collate | `data/dataloader/` | Rdzeń | L3 | L1 częściowo | Podstawowe partie i domyślny collate. K-223, K-274, K-277, K-278, K-335–K-337 (F2.6N). Splity i pozostałe collate L0 (F6, K-059). |
+| Pobieranie zbiorów | `data/datasets/` | Zostaje | L2 | L1 częściowo | MNIST z lokalnych IDX. Pobieranie, shuffle GPU i as_dataset blokują K-275 i K-276. Pozostałe zbiory L0 (F6, K-059). |
 | Augmentacje | `data/augmentation/` | Zostaje | L2 | L0 | Konwersja listy do tablicy obrazu używa typu backendu (L1 dla pomocnika). K-059. |
 | Generatory syntetyczne | `data/synthetic/` | Zostaje | L2 | L0 | K-030 (`train_test_split_interactions.py`), K-225, K-227–K-229 |
 | Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | L0 | `Normalizer` zgodny ze scikit-learn dla `l1`, `l2` i `max`. Akumulacja wierszy z powtórzonymi indeksami sprawdzona na CPU i GPU. K-224. |
@@ -912,6 +927,9 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-332 | otwarte częściowo | `nn/optim/optimizers/` (np. `adagrad.py:17`, `ranger.py:27`) | `custom_optim.step([param])` gubi warstwę, więc delegowany optymalizator ignoruje jej `decay_exempt`, `weight_decay`, `weight_decay_scale`, `lr_scale` i `base_lr`. `frozen` jest sprawdzane wcześniej przez `_iter_params`. Przed naprawą warstwa z `decay_exempt=True` i własnym `AdamW(0.1, weight_decay=0.5)` zmieniała wagę 2,0 na 1,9 przy zerowym gradiencie. F2.5aN (`c104ef7`) przekazuje `{"param": param, "layer": layer}` w `SGD`, `SGDMomentum`, `Adam` i `AdamW`. Pozostałe 19 klas nadal wywołuje `custom_optim.step([param])`. W F3 gr. 6 przekazać deskryptor warstwy i dodać testy obu wariantów delegowania, do optymalizatora parametru i do optymalizatora warstwy. |
 | K-333 | otwarte | `nn/optim/optimizers/ranger.py:56`, `ranger21.py:92` | `data = state["slow"].copy()` zmienia tylko zmienną lokalną, więc Lookahead nigdy nie zapisuje wolnych wag do parametru. Po synchronizacji w 6. kroku (waga 2,0, gradient 1, `lr=0.1`) `Ranger` ma wagę 1,596 przy wolnej wadze 1,798. Potrzebny zapis w miejscu `data[...] = state["slow"]`. Zadanie: F3 gr. 6. |
 | K-334 | naprawione (`c104ef7`) | `nn/optim/optimizers/adam.py:62–70`, `adamw.py:56–63` | `state.get("step", 0)` ukrywało brak licznika i wznawiało korekcję obciążenia od pierwszego kroku mimo nagromadzonych momentów. Po 10 krokach z `lr=0.1` i gradientem 1 dawało to następny krok ok. 0,21 zamiast 0,1. Nowy stan zaczyna od `"step": 0`, a istniejący stan z momentami bez licznika zgłasza `KeyError('step')`. Wczytywanie stanu optymalizatora opisuje K-272 (F4). |
+| K-335 | otwarte | `data/dataloader/utils.py:215` | `compute_channel_mean_std` wymaga co najmniej dwóch osi próbki. Wiersz (D,) tabeli (N, D) daje ValueError zarówno dla datasetu, jak i dla stats_from. Wystarczy dopuścić jedną oś, wtedy każda cecha ma jedną obserwację na wiersz. F2.6N. |
+| K-336 | otwarte | `data/dataloader/datasets.py:136` | `DictDataset` sprawdza samą funkcję `_is_np_scalar` zamiast wywołać ją dla v. Zamienia także napisy i None na tablice, przez co domyślny collate gubi metadane przy konwersji do tensora. F2.6N. |
+| K-337 | otwarte | `data/dataloader/datasets.py:71–72` | `ArrayDataset(to_tensor=True)` tworzy tensory bez dtype jeszcze przed collate, poza ścieżką K-274. Obraz float32 i etykieta int64 przy ustawieniu float64 tracą swoje typy. F2.6N. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -933,7 +951,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy z F0–F1: `docs/archive/F0-F1.md`.
-Ostatni numer: Z-058.
+Ostatni numer: Z-059.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -944,6 +962,7 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 
 | ID | Data | Zgłosił (zadanie, agent) | Propozycja i uzasadnienie | Status |
 |---|---|---|---|---|
+| Z-059 | 2026-12-14 | F2.6, Codex | W F6 dodać wspólne testy tabelaryczne dla loaderów używających `ArrayDataset` i `_maybe_shuffle`, z lokalnymi danymi i kontrolą par X/y na CPU i GPU. K-276 obejmuje wiele loaderów, a F2.6 sprawdza tylko MNIST. | otwarta |
 | Z-052 | 2026-12-13 | F2.1N, Codex | W F4 ustalić zachowanie `state_dict()` dla cykli (K-302) i pokryć testem referencję dziecka do rodzica. `Stateful.to()` już obsługuje taki graf. | przyjęta → F4 w PLAN.md, zachowanie ustala D-065 |
 | Z-053 | 2026-12-13 | F2.1N-C, Claude Code | Przed F2.2 dodać małą parę F2.1a (T) i F2.1aN (N): testy na osiem uszkodzeń z „Przeglądu F2.1N-C”, których dziś nic nie wykrywa, oraz K-303 i K-306–K-309. K-303 wyłącza uczenie po `summary()`, więc dotyczy ścieżki do M1. K-304 przypisać do F3 gr. 3 i 9 oraz F7, K-305 do F4. | przyjęta → F2.1a i F2.1aN (tabela F2 i prompty w PLAN.md), F3 gr. 3, 8 i 9, F4, F7 |
 | Z-054 | 2026-12-13 | F2.2N, Codex | Rozważyć K-313 w F3 gr. 0 i sprawdzić backward potęgi o stałym całkowitym wykładniku dla ujemnej podstawy z `np.errstate(invalid="raise")`. Obliczenie zbędnej pochodnej po wykładniku przerywa wtedy backward przybliżonej GELU. | przyjęta → F3 gr. 0 w PLAN.md |
