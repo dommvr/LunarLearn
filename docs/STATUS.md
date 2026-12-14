@@ -962,7 +962,7 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 
 | ID | Data | Zgłosił (zadanie, agent) | Propozycja i uzasadnienie | Status |
 |---|---|---|---|---|
-| Z-059 | 2026-12-14 | F2.6, Codex | W F6 dodać wspólne testy tabelaryczne dla loaderów używających `ArrayDataset` i `_maybe_shuffle`, z lokalnymi danymi i kontrolą par X/y na CPU i GPU. K-276 obejmuje wiele loaderów, a F2.6 sprawdza tylko MNIST. | otwarta |
+| Z-059 | 2026-12-14 | F2.6, Codex | W F6 dodać wspólne testy tabelaryczne dla loaderów używających `ArrayDataset` i `_maybe_shuffle`, z lokalnymi danymi i kontrolą par X/y na CPU i GPU. K-276 obejmuje wiele loaderów, a F2.6 sprawdza tylko MNIST. | przyjęta → F6 w PLAN.md |
 | Z-052 | 2026-12-13 | F2.1N, Codex | W F4 ustalić zachowanie `state_dict()` dla cykli (K-302) i pokryć testem referencję dziecka do rodzica. `Stateful.to()` już obsługuje taki graf. | przyjęta → F4 w PLAN.md, zachowanie ustala D-065 |
 | Z-053 | 2026-12-13 | F2.1N-C, Claude Code | Przed F2.2 dodać małą parę F2.1a (T) i F2.1aN (N): testy na osiem uszkodzeń z „Przeglądu F2.1N-C”, których dziś nic nie wykrywa, oraz K-303 i K-306–K-309. K-303 wyłącza uczenie po `summary()`, więc dotyczy ścieżki do M1. K-304 przypisać do F3 gr. 3 i 9 oraz F7, K-305 do F4. | przyjęta → F2.1a i F2.1aN (tabela F2 i prompty w PLAN.md), F3 gr. 3, 8 i 9, F4, F7 |
 | Z-054 | 2026-12-13 | F2.2N, Codex | Rozważyć K-313 w F3 gr. 0 i sprawdzić backward potęgi o stałym całkowitym wykładniku dla ujemnej podstawy z `np.errstate(invalid="raise")`. Obliczenie zbędnej pochodnej po wykładniku przerywa wtedy backward przybliżonej GELU. | przyjęta → F3 gr. 0 w PLAN.md |
