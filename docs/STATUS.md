@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-14 — F2.6a zakończone. Następne zadanie to F2.6aN.
+Ostatnia aktualizacja: 2026-12-14 — F2.6aN zakończone. Zalecany przegląd F2.6aN-C przed F2.7.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-14 — F2.6a zakończone. Następne zadanie to F2
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.6aN — naprawa K-258, K-279–K-281, K-289, K-290 i K-338–K-340. K-245 pozostaje w F2.7N. |
-| Testy | F2.6a. `pytest` — 4516 passed, 33 xfailed, 0 failed. GPU w zakresie F2.6a — 3 passed, 0 failed, 0 xfailed (zapisywalny `CUPY_CACHE_DIR`). Ruff nadal zgłasza 73 problemy, nowe pliki czyste. |
+| Następne zadanie | F2.6aN-C (zalecany przegląd), potem F2.7 — testy Trainer i to_compute. |
+| Testy | F2.6aN. `pytest` — 4549 passed, `pytest -m gpu` — 3874 passed. Oba zestawy 0 failed, 0 xfailed. Ruff — 70 problemów poza zmienionymi plikami. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -542,6 +542,12 @@ Kontrola czułości na kopii poza repo. Po tymczasowym przekazaniu parametru wra
   - dzielenie przez B zamiast liczby etykiet → `test_accuracy` (maps i perfect_maps, tablice i tensory).
 - Bez zmian biblioteki i testów Trainer. Brak nowych decyzji, pytań i propozycji zmian planu. F2.6aN obejmuje wszystkie nowe xfaile.
 
+### Weryfikacja F2.6aN
+
+- `a837b84` zamyka 9 problemów. W testach usunięto tylko oznaczenia xfail dla 33 przypadków. Pełne wyniki w §1. GPU z zapisywalnym tymczasowym `CUPY_CACHE_DIR`.
+- Dodatkowa próba z 101 przyjętymi i 101 odrzuconymi grupami po trzy partie potwierdziła zachowanie sum po „skip” i wypis `[GradStats]` wyłącznie w krokach 50 i 100. Sprawdzono też `accuracy` z etykietami one-hot na drugim urządzeniu w obu kierunkach CPU ↔ GPU.
+- Trainer zgłasza każdy backward i przetwarza także niepełną grupę na końcu epoki. Licznik kroków procesora oznacza akceptacje przez `process`. Odskalowanie i obsługa odrzucenia w pętli pozostają w F2.7N (K-245, K-282). Bez nowych decyzji, pytań i propozycji zmian planu.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -591,7 +597,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Transformer, attention | `nn/transformer/` | Zostaje | L3 | L0 | F1.7N dodało `ops.elu` używane w linear attention. Otwarte K-035 i brak `__init__.py` w `transformer/utils/`. |
 | GAN | `nn/gans/` | Zostaje | L3 | L0 | `sample_noise` używa aktualnego typu wag przy włączonym i wyłączonym AMP (L1 dla tego pomocnika). K-255 dotyczy kar gradientowych, K-256 zwracanych strat, K-231 konstruktora `GANLoss`. |
 | Trainer | `train/trainer.py` | Rdzeń | L3 | L0 | Kolejność importów zweryfikowana w F1.1 (K-028). Otwarte K-245, K-252, K-257, K-282–K-285 (F2.7) i K-286 (F4). W sondzie F1.11, po tymczasowych poprawkach, przeucza partię na CPU i GPU. |
-| Callbacki, metryki, grad processor, scheduler manager, freeze manager | `train/callbacks/`, `metrics/`, `gradient_processor/`, `scheduler_manager/`, `freezemanager/`, `utils/` | Zostaje | L2 | L1 częściowo | F2.6a potwierdza transformacje gradientów, ręczną rejestrację i część accuracy. K-258, K-279–K-281, K-289, K-338–K-339 (F2.6aN). Pozostałe L0, K-023 i K-286 (F4). |
+| Callbacki, metryki, grad processor, scheduler manager, freeze manager | `train/callbacks/`, `metrics/`, `gradient_processor/`, `scheduler_manager/`, `freezemanager/`, `utils/` | Zostaje | L2 | L2 częściowo | F2.6aN potwierdza GradientProcessor, rejestrację i wywołania SchedulerManager na atrapach oraz accuracy. Pozostałe L0, K-023 i K-286 (F4). |
 | Finetuning (LoRA, adaptery…) | `train/finetuning/` | Zostaje | L3 | L0 | |
 | Zoo: vision | `train/models/vision/` | Zostaje | L1 (ResNet: L3) | L0 | `pretrained=True` zgłasza błąd zgodnie z D-010. Otwarte K-035, K-060, K-233. |
 | Zoo: nlp | `train/models/nlp/` | Zostaje | L1 (GPT-2 mały: L3) | L0 | `pretrained=True` zgłasza błąd zgodnie z D-010. Otwarte K-232. |
@@ -605,7 +611,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Generatory syntetyczne | `data/synthetic/` | Zostaje | L2 | L0 | K-030 (`train_test_split_interactions.py`), K-225, K-227–K-229 |
 | Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | L0 | `Normalizer` zgodny ze scikit-learn dla `l1`, `l2` i `max`. Akumulacja wierszy z powtórzonymi indeksami sprawdzona na CPU i GPU. K-224. |
 | Tokenizery | `tokenizer/` | Zostaje | L2 | L2 | Scalenia BPE i prawdopodobieństwa Unigram potwierdzone obliczeniami ręcznymi. Sprawdzono segmentację, zapis i odczyt oraz oba silniki regex. Otwarte K-046. |
-| Logi, serializacja, pasek postępu | `utils/` | Zostaje | L2 | L1 częściowo | Serializacja konfiguracji, History (CSV na CPU i GPU, JSON na GPU), średnie bar przy znanej długości. Otwarte K-234, K-290, K-340. |
+| Logi, serializacja, pasek postępu | `utils/` | Zostaje | L2 | L2 częściowo | F2.6aN potwierdza History (CSV i JSON na CPU i GPU) oraz bar dla znanej i nieznanej długości. Serializacja konfiguracji L1, otwarte K-234. |
 | Kwantyzacja | `quantization/` | **Zamrożony** | — | L0 | D-009, K-021, K-198 |
 
 ---
@@ -875,7 +881,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-255 | otwarte | `nn/gans/utils.py:81–87,95–99` | `r1_penalty` i `standard_penalty` liczą normę gradientu wejścia po skalowaniu pomocniczej straty bez dzielenia przez S. Na GPU dla D(x) = −x, x o kształcie (2, 1) i γ = 2 kara R1 wyniosła 1 bez AMP i 256 przy S = 16 (czynnik S²). Zadanie: F7 (Z-050). |
 | K-256 | otwarte | `nn/gans/gan.py:80,94,102` | `GAN.step` zwraca `d_loss` i `g_loss` po `scale_loss`, czyli pomnożone przez S, np. 1328 przy S = 1024. Zapamiętać wartości przed skalowaniem. Błąd sprzed F1.10. Zadanie: F7. |
 | K-257 | otwarte | `train/trainer.py:156` | `Trainer` nigdzie nie ustawia `self.scaler`, więc zapis historii na końcu pierwszej epoki zgłasza `AttributeError`. Użyć `amp.STATE.scaler`. Błąd sprzed F1.10. Zadanie: F2.7. |
-| K-258 | otwarte | `train/trainer.py:37–39`, `train/gradient_processor/gradient_processor.py:114` | `Trainer` przekazuje domyślne `grad_noise_std=None`, a `_add_gradient_noise` porównuje je z 0. Pierwszy `process` zgłasza `TypeError`. `None` zastępuje też domyślne `grad_noise_decay` i `grad_ema_decay`, bo `options.get` zwraca istniejący klucz (`gradient_processor.py:24–25`). Błąd sprzed F1.10. Zadanie: F2.6aN (w F1.11 przeniesione z F2.7 razem z `GradientProcessor`). |
+| K-258 | naprawione (`a837b84`) | `train/trainer.py:37–39`, `train/gradient_processor/gradient_processor.py:114` | `Trainer` przekazuje domyślne `grad_noise_std=None`, a `_add_gradient_noise` porównuje je z 0. Pierwszy `process` zgłasza `TypeError`. `None` zastępuje też domyślne `grad_noise_decay` i `grad_ema_decay`, bo `options.get` zwraca istniejący klucz (`gradient_processor.py:24–25`). Błąd sprzed F1.10. Zadanie: F2.6aN (w F1.11 przeniesione z F2.7 razem z `GradientProcessor`). |
 | K-260 | naprawione (`7a20f74`) | `nn/module.py:227–239`, `nn/layers/base_layer.py:161–179` | `train()` i `eval()` nie przechodzą przez listy ani dzieci warstw. Po `Sequential(...).eval()` warstwy zostają w trybie uczenia, więc Dropout działa podczas ewaluacji. To samo dotyczy `ModuleList`. Zadanie: F2.1N. |
 | K-261 | naprawione (`7a20f74`) | `nn/module.py:78–103`, `nn/container.py:53–66,114–118`, `nn/layers/base_layer.py:197–216` | Zbieranie parametrów jest niepełne. `Module` pomija Parameter wprost w atrybucie i warstwy w listach, `BaseLayer` pomija dzieci typu `Module`, `Sequential.named_parameters()` zwraca pustą listę, a `Sequential.parameters(with_layer=True)` zgłasza `TypeError`, choć używają go amp/ i `GradientProcessor`. Wspólna waga dwóch warstw jest zwracana dwa razy. Nazwy z `ModuleList` mają postać `mlblock0..W`. Oba kontenery zwracają też parametry warstw z `trainable=False`. Zadanie: F2.1N. |
 | K-262 | naprawione (`7a20f74`) | `nn/module.py:54–58,262–350`, `nn/layers/base_layer.py:130–137` | `repr` modelu zgłasza `AttributeError`, bo `Module` nie ma `extra_repr` ani `count_parameters`. `summary()` czyta nieistniejące `_modules`. `BaseLayer.count_parameters` liczy tylko W i b. Zadanie: F2.1N. |
@@ -895,9 +901,9 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-276 | naprawione (`f0b1fa9`) | `data/datasets/datasets.py` (19 loaderów), `data/datasets/utils.py:111` | Usunięto nieobsługiwany argument dtype w 19 wywołaniach ArrayDataset. Permutacje zbiorów na hoście tworzy NumPy. |
 | K-277 | naprawione (`f0b1fa9`) | `data/dataloader/dataloader.py:15–60` | DataLoader sprawdza dodatni batch_size, uwzględnia drop_last w iteracji i długości oraz przelicza oś kanałów partii na oś próbki. |
 | K-278 | naprawione (`f0b1fa9`) | `data/dataloader/dataloader.py:65,155` | Zamiast pobierać każdy indeks osobno, loader przenosi całą permutację CuPy na CPU raz na epokę. Pomiary w §1. |
-| K-279 | otwarte | `train/scheduler_manager/scheduler_manager.py:14,19–20,38,43` | `auto_register_all` woła nieistniejące `model.layers()` i czyta `layer.optimizer.scheduler`, gdy `optimizer` jest None. `Trainer` nie daje się utworzyć. Zadanie: F2.6aN. |
-| K-280 | otwarte | `train/gradient_processor/gradient_processor.py:32–39,136,190–198`, `train/trainer.py:115–124` | `process` zeruje licznik akumulacji, zanim `Trainer` zapyta `step_ready()`. Dla `accumulation_steps` równego 2 lub 3 optymalizator nie wykonuje żadnego kroku. Clipping działa na każdej partii, przed uśrednieniem. Szum i wypis statystyk liczą partie zamiast kroków. Kontrakt: D-064. Zadanie: F2.6aN. |
-| K-281 | otwarte | `train/utils/utils.py:27–37` (`accuracy`) | Etykiety one-hot jako `Tensor` zgłaszają `AttributeError` (`argmax`). Dla map (B, C, H, W) wynik jest dzielony przez B, więc idealna predykcja 4 × 4 daje 16 zamiast 1. Zadanie: F2.6aN. |
+| K-279 | naprawione (`a837b84`) | `train/scheduler_manager/scheduler_manager.py:14,19–20,38,43` | `auto_register_all` woła nieistniejące `model.layers()` i czyta `layer.optimizer.scheduler`, gdy `optimizer` jest None. `Trainer` nie daje się utworzyć. Zadanie: F2.6aN. |
+| K-280 | naprawione (`a837b84`) | `train/gradient_processor/gradient_processor.py:32–39,136,190–198`, `train/trainer.py:115–124` | `process` zeruje licznik akumulacji, zanim `Trainer` zapyta `step_ready()`. Dla `accumulation_steps` równego 2 lub 3 optymalizator nie wykonuje żadnego kroku. Clipping działa na każdej partii, przed uśrednieniem. Szum i wypis statystyk liczą partie zamiast kroków. Kontrakt: D-064. Zadanie: F2.6aN. |
+| K-281 | naprawione (`a837b84`) | `train/utils/utils.py:27–37` (`accuracy`) | Etykiety one-hot jako `Tensor` zgłaszają `AttributeError` (`argmax`). Dla map (B, C, H, W) wynik jest dzielony przez B, więc idealna predykcja 4 × 4 daje 16 zamiast 1. Zadanie: F2.6aN. |
 | K-282 | otwarte | `train/trainer.py:115–124` | Po odrzuceniu kroku przez NaN/inf gradienty nie są zerowane, więc NaN zostaje w nich na stałe. W próbie z 15 partiami, w tym 3 z NaN, wykonało się 0 kroków zamiast 12. Zadanie: F2.7N. |
 | K-283 | otwarte | `train/trainer.py:181` (`evaluate`) | `evaluate` zostawia model w trybie `eval`. Po pierwszej walidacji kolejne epoki uczą się bez dropoutu. Dziś zasłania to K-260. Zadanie: F2.7N. |
 | K-284 | otwarte | `train/trainer.py:97` | `train` zawsze przekazuje modelowi `return_activations` i `activations_mode`. Własny `Module` z `forward(self, x)` zgłasza `TypeError`. Zadanie: F2.7N. |
@@ -905,8 +911,8 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-286 | otwarte | `train/trainer.py:132–133,164–165`, `train/callbacks/` | `Trainer` woła `on_batch_end` i `on_epoch_end` z innymi argumentami, niż przyjmują `EarlyStopping` i `ModelCheckpoint`, które nie mają też `on_batch_end`. `stop_training` nikt nie czyta. Zadanie: F4. |
 | K-287 | naprawione (`cadad04`) | `core/tensor/ops.py:3598` (`_binary_cross_entropy_with_logits_impl`) | Cel (N,) staje się kolumną (N, 1) przed rozgłaszaniem przy wieloosiowych predykcjach, tak jak w BCE dla prawdopodobieństw. Dla logitów (N, 1) średnia obejmuje N sparowanych składników. Usunięto marker `xfail` po porównaniu wyniku i gradientu z PyTorchem. |
 | K-288 | otwarte częściowo | Korekcja momentów w `nn/optim/optimizers/` | Wspólny licznik błędnie koryguje momenty parametrów, które pomijają kroki. Adam i AdamW używają liczby aktualizacji parametru od `c9b0d81`. F3 gr. 6 obejmuje 15 pozostałych klas: `AdaBound`, `AdaFactor`, `Adan`, `AdaNorm`, `LAMB`, `Muon`, `Nadam`, `QHAdam`, `QHAdamW`, `RAdam`, `RAdamW`, `Ranger`, `Ranger21`, `Shampoo` i `Sophia`. |
-| K-289 | otwarte | `train/gradient_processor/gradient_processor.py:148–190` | Kontrola NaN/inf następuje po clippingu. Z polityką "zero" norma inf daje współczynnik 0, więc gradient [inf, 3, 4] z `clip_norm=1` staje się [0, 0, 0] zamiast [0, 0,6, 0,8]. Zadanie: F2.6aN. |
-| K-290 | otwarte | `utils/bar/bar.py:56,93–95` | `update` dzieli przez czas od początku epoki. `time.time()` ma na Windows krok ok. 15 ms, więc szybka pierwsza partia zgłasza `ZeroDivisionError` (1999 z 2000 prób). Bez znanej liczby partii średnie epoki są sumami. Zadanie: F2.6aN. |
+| K-289 | naprawione (`a837b84`) | `train/gradient_processor/gradient_processor.py:148–190` | Kontrola NaN/inf następuje po clippingu. Z polityką "zero" norma inf daje współczynnik 0, więc gradient [inf, 3, 4] z `clip_norm=1` staje się [0, 0, 0] zamiast [0, 0,6, 0,8]. Zadanie: F2.6aN. |
+| K-290 | naprawione (`a837b84`) | `utils/bar/bar.py:56,93–95` | `update` dzieli przez czas od początku epoki. `time.time()` ma na Windows krok ok. 15 ms, więc szybka pierwsza partia zgłasza `ZeroDivisionError` (1999 z 2000 prób). Bez znanej liczby partii średnie epoki są sumami. Zadanie: F2.6aN. |
 | K-291 | otwarte | `nn/layers/maxpool2d.py:92–100` | Forward nie woła `initialize`, więc `n_H` i `n_W` są None i `MaxPool2D` zgłasza `TypeError`. Zadanie: F3 gr. 1. |
 | K-292 | otwarte | `nn/layers/batchnorm.py:129` | `BatchNorm1D` dla wejścia (N, C) zgłasza błąd osi. `torch.nn.BatchNorm1d` przyjmuje (N, C) i (N, C, L). Zadanie: F3 gr. 2. |
 | K-293 | otwarte | `nn/layers/instancenorm.py:15` | Liczba kanałów pochodzi z `input_shape[1]`, czyli z wysokości, zamiast z `input_shape[0]`. Zadanie: F3 gr. 2. |
@@ -954,9 +960,9 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-335 | naprawione (`f0b1fa9`) | `data/dataloader/utils.py:215` | Statystyki dopuszczają próbki (D,), z jedną obserwacją każdej cechy na wiersz. |
 | K-336 | naprawione (`f0b1fa9`) | `data/dataloader/datasets.py:136` | DictDataset wywołuje _is_np_scalar(v), więc napisy i None pozostają metadanymi. |
 | K-337 | naprawione (`f0b1fa9`) | `data/dataloader/datasets.py:71–72` | ArrayDataset i analogiczne konwersje par przekazują typy danych przy tworzeniu tensorów przed collate. |
-| K-338 | otwarte | `train/gradient_processor/gradient_processor.py:22,54–69,186–189` | Nieznana polityka NaN/inf jest pomijana przez wszystkie gałęzie i krok z NaN zostaje przyjęty. Wymagany ValueError. F2.6aN. |
-| K-339 | otwarte | `train/scheduler_manager/scheduler_manager.py:16,21,26,36,41` | Każde źródło dopisuje scheduler bez sprawdzenia tożsamości. Po obejściu K-279 na kopii wspólna atrapa przypięta w pięciu miejscach trafia do listy pięć razy, więc jeden krok wywoła ją wielokrotnie. F2.6aN. |
-| K-340 | otwarte | `utils/loggers/history.py:95–102` | `History.to_json` konwertuje tablice, ale skalar `np.float32` ze średniej pozostaje bez konwersji i `json.dump` zgłasza TypeError. CSV oraz oba formaty dla wyniku średniej CuPy przechodzą. F2.6aN. |
+| K-338 | naprawione (`a837b84`) | `train/gradient_processor/gradient_processor.py:22,54–69,186–189` | Nieznana polityka NaN/inf jest pomijana przez wszystkie gałęzie i krok z NaN zostaje przyjęty. Wymagany ValueError. F2.6aN. |
+| K-339 | naprawione (`a837b84`) | `train/scheduler_manager/scheduler_manager.py:16,21,26,36,41` | Każde źródło dopisuje scheduler bez sprawdzenia tożsamości. Po obejściu K-279 na kopii wspólna atrapa przypięta w pięciu miejscach trafia do listy pięć razy, więc jeden krok wywoła ją wielokrotnie. F2.6aN. |
+| K-340 | naprawione (`a837b84`) | `utils/loggers/history.py:95–102` | `History.to_json` konwertuje tablice, ale skalar `np.float32` ze średniej pozostaje bez konwersji i `json.dump` zgłasza TypeError. CSV oraz oba formaty dla wyniku średniej CuPy przechodzą. F2.6aN. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
