@@ -71,12 +71,12 @@ do pliku w repo, który to robi.
 | P | Slug | Prefiks | Główna wizualizacja i interakcja | Źródło | Stan | Na co czekają dane |
 |---|---|---|---|---|---|---|
 | 1 | `neural-network` | NN | MLP na spirali i XOR. Liczba warstw, neuronów i aktywacja zmieniają granicę decyzji. | B, L | not verified | F2.1–F2.3, F2.8 |
-| 1 | `optimizers` | OT | Tor SGD, momentum i Adama na powierzchni straty. Suwaki lr, β₁, β₂ zmieniają tor i krzywą loss. | B, L | not verified | F2.5, F3 gr. 6 |
+| 1 | `optimizers` | OT | Tor SGD, momentum i Adama na powierzchni straty. Suwaki lr, β₁, β₂ zmieniają tor i krzywą loss. | B, L | not verified | F2.5, F3.20–F3.22 |
 | 2 | `activations-init` | AI | Rozkład aktywacji w kolejnych warstwach dla He, Xavier i LeCun. Wybór głębokości i aktywacji. | B | not verified | F2.2 |
-| 2 | `losses` | LO | Strata i jej gradient w funkcji predykcji. Progi Hubera i focal. | B | operacje verified, klasy not verified | F2.4, F3 gr. 5 |
-| 2 | `schedulers` | SC | 22 harmonogramy lr na jednym wykresie. Wybór, rozgrzewka, liczba kroków. | B | not verified | F3 gr. 7 |
-| 2 | `normalization` | NO | Które osie tensora uśrednia Batch, Layer, Group, Instance i RMS norm. Tryb train i eval. | B | not verified | F3 gr. 2 |
-| 2 | `regularization` | RE | Dropout, L1/L2, DropPath, weight i spectral norm. Siła regularyzacji a wagi. | B | not verified | F3 gr. 3 i 8 |
+| 2 | `losses` | LO | Strata i jej gradient w funkcji predykcji. Progi Hubera i focal. | B | operacje verified, klasy not verified | F2.4, F3.16 |
+| 2 | `schedulers` | SC | 22 harmonogramy lr na jednym wykresie. Wybór, rozgrzewka, liczba kroków. | B | not verified | F3.23, F3.24 |
+| 2 | `normalization` | NO | Które osie tensora uśrednia Batch, Layer, Group, Instance i RMS norm. Tryb train i eval. | B | not verified | F3.5, F3.8 |
+| 2 | `regularization` | RE | Dropout, L1/L2, DropPath, weight i spectral norm. Siła regularyzacji a wagi. | B | not verified | F3.9, F3.25, F3.26 |
 | 2 | `training` | TR | Droga jednego batcha: DataLoader → model → strata → backward → optymalizator → callback | S, L | not verified | F2.6, F2.7, F4 |
 | 3 | `data` | DA | Augmentacje i generatory syntetyczne. Suwaki parametrów, stały seed. | B, L | not verified | F6 |
 
@@ -84,12 +84,12 @@ do pliku w repo, który to robi.
 
 | P | Slug | Prefiks | Główna wizualizacja i interakcja | Źródło | Stan | Na co czekają dane |
 |---|---|---|---|---|---|---|
-| 1 | `cnn` | CN | Okno przesuwa się po obrazie. Stride, padding i dylatacja. Ten sam krok jako kolumna `im2col`. | B, L | operacje verified, warstwy not verified | F3 gr. 1 i 11 (M2) |
+| 1 | `cnn` | CN | Okno przesuwa się po obrazie. Stride, padding i dylatacja. Ten sam krok jako kolumna `im2col`. | B, L | operacje verified, warstwy not verified | F3.3, F3.4, F3.6 (M2) |
 | 1 | `tokenizer` | TK | BPE scala pary w tekście użytkownika. Unigram szuka najlepszego podziału (Viterbi). | B | verified | — |
-| 1 | `attention` | AT | Macierz uwagi dla zdania. Maska, liczba głowic, skalowanie przez √d. | B, L | operacje verified, warstwy not verified | F3 gr. 10 |
-| 2 | `transformer` | TF | Blok krok po kroku. Kodowanie pozycji: sinusoidalne, rotary, ALiBi. Próbki małego GPT. | B, L | not verified | F3 gr. 10 i 11 (M3) |
-| 2 | `rnn` | RN | Sieć rozwinięta w czasie, bramki LSTM i GRU, zanik gradientu z długością sekwencji | B | not verified | F3 gr. 4 |
-| 3 | `residual-inception` | RI | Przepływ gradientu przez głęboką sieć ze skrótami i bez | B, L | not verified | F3 gr. 9, F7 |
+| 1 | `attention` | AT | Macierz uwagi dla zdania. Maska, liczba głowic, skalowanie przez √d. | B, L | operacje verified, warstwy not verified | F3.10 |
+| 2 | `transformer` | TF | Blok krok po kroku. Kodowanie pozycji: sinusoidalne, rotary, ALiBi. Próbki małego GPT. | B, L | not verified | F3.10, F3.11, F3.13 (M3) |
+| 2 | `rnn` | RN | Sieć rozwinięta w czasie, bramki LSTM i GRU, zanik gradientu z długością sekwencji | B | not verified | F3.15 |
+| 3 | `residual-inception` | RI | Przepływ gradientu przez głęboką sieć ze skrótami i bez | B, L | not verified | F3.17, F3.18, F7 |
 | 3 | `generative` | GE | Dyfuzja i GAN na punktach 2D. Suwak kroku odszumiania. | B, L | not verified | F7 |
 | 3 | `detection-segmentation` | DE | IoU i NMS na ramkach, które można przeciągać. Próg nakładania. | B, L | not verified | F7 |
 | 3 | `finetuning` | FT | LoRA: ranga a liczba wag i jakość przybliżenia macierzy | B, L | not verified | F7 |
@@ -261,20 +261,20 @@ Ostatnia kolumna podaje zadanie, po którym dane można policzyć.
 
 | Slot | Co | Skąd to wziąć | Zadanie z PLAN.md |
 |---|---|---|---|
-| `home.milestones` | osiągnięte wyniki M1–M4 | przykłady w `examples/`, STATUS.md §1 | F2.8, F3 gr. 11, F5 |
+| `home.milestones` | osiągnięte wyniki M1–M4 | przykłady w `examples/`, STATUS.md §1 | F2.8, F3.6, F3.13, F5 |
 | `operations.registry` | nazwa, grupa, kształty i reguła gradientu każdej operacji | eksport z `tests/core/ops_registry.py` i docstringów | W1, możliwe dziś |
 | `testing.counts` | liczba testów według obszaru | wynik `pytest` przy wydaniu | F9 |
 | `checkpointing.memory` | szczyt pamięci dla długości segmentów | pomiar na łańcuchu mnożeń, jak przy K-195 | W1, możliwe dziś |
 | `neural-network.mnist-history` | strata i dokładność w epokach | `examples/01_mlp_mnist.py` | F2.8 |
-| `optimizers.reference-paths` | tory optymalizatorów na powierzchni 2D | klasy z `nn/optim/optimizers/` | F2.5, F3 gr. 6 |
+| `optimizers.reference-paths` | tory optymalizatorów na powierzchni 2D | klasy z `nn/optim/optimizers/` | F2.5, F3.20–F3.22 |
 | `optimizers.mnist-loss` | krzywe straty MLP dla kilku lr, ten sam seed | `Trainer` z przykładu M1 | F2.8 |
 | `training.history` | zapis `History` z callbackami i metrykami | `Trainer` | F4 |
 | `data.samples` | przykłady po augmentacji | `data/augmentation/` | F6 |
-| `cnn.cifar10-history` | strata i dokładność małej CNN | `examples/02_cnn_cifar10.py` | F3 gr. 11 (M2) |
-| `cnn.feature-maps` | filtry i mapy cech wytrenowanej CNN | ten sam model | F3 gr. 11 (M2) |
-| `attention.trained-maps` | wagi uwagi wytrenowanego modelu | `examples/03_char_gpt.py` | F3 gr. 11 (M3) |
-| `transformer.samples` | tekst generowany na kolejnych etapach treningu | `examples/03_char_gpt.py` | F3 gr. 11 (M3) |
-| `residual-inception.gradient-norms` | norma gradientu według głębokości | ResBlocki i ich wersje bez skrótu | F3 gr. 9 |
+| `cnn.cifar10-history` | strata i dokładność małej CNN | `examples/02_cnn_cifar10.py` | F3.6 (M2) |
+| `cnn.feature-maps` | filtry i mapy cech wytrenowanej CNN | ten sam model | F3.6 (M2) |
+| `attention.trained-maps` | wagi uwagi wytrenowanego modelu | `examples/03_char_gpt.py` | F3.13 (M3) |
+| `transformer.samples` | tekst generowany na kolejnych etapach treningu | `examples/03_char_gpt.py` | F3.13 (M3) |
+| `residual-inception.gradient-norms` | norma gradientu według głębokości | ResBlocki i ich wersje bez skrótu | F3.17, F3.18 |
 | `generative.ddpm-steps` | punkty 2D w krokach odszumiania | DDPM na danych 2D | F7 |
 | `generative.gan-steps` | próbki generatora w trakcie treningu | GAN na mieszaninie gaussów | F7 |
 | `detection-segmentation.reference` | wyniki IoU i NMS oraz maski U-Net | `train/models/detection/`, `segmentation/` | F7 |

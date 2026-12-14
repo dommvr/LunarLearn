@@ -34,6 +34,7 @@ Nie zakładaj, że coś działa, dopóki test tego nie pokaże.
 ## 3. Gałęzie i commity
 
 - Pracujemy na gałęzi **`rework`**. **Nigdy nie commituj na `main`.** Tag `pre-rework` = stan sprzed prac.
+  Merge `rework` → `main` tylko na wyraźne polecenie właściciela (D-078).
 - Jedno zadanie z PLAN.md = jeden (czasem kilka) commit. Nie mieszaj tematów w jednym commicie.
 - Wiadomość commita po angielsku (jak reszta historii), format:
   ```
@@ -104,6 +105,9 @@ uruchom go z `--basetemp=<katalog tymczasowy sesji>`; nie zmieniaj z tego powodu
    K bez markera `xfail` (np. docstring) zweryfikuj sposobem opisanym we wpisie K albo w prompcie.
 10. **Kontrola czułości (zadania T).** Test, który przechodzi na zepsutym kodzie, niczego nie chroni. Na kopii pakietu poza repo
     zepsuj kilka kluczowych linii i sprawdź, że testy padają. W raporcie podaj listę zmian i testów, które je wykryły.
+11. **Przegląd C dopisuje brakujące testy** (D-076). Agent przeglądu może dodać test, który przechodzi na obecnym kodzie i pada na uszkodzeniu,
+    którego dotychczasowe testy nie wykrywały. Robi to w osobnym commicie `<ID>-C: …`, razem z wpisem w STATUS.md. Nie zmienia kodu biblioteki
+    ani istniejących testów. Test, który pada na obecnym kodzie, to nowy błąd: zapisz K i propozycję Z, a testu nie commituj.
 
 ## 6. Zasady pisania kodu
 
