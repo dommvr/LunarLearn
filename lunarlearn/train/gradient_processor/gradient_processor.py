@@ -1,38 +1,62 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.core import Tensor
 import math
 
 
 
 class GradientProcessor:
-    """
-    Advanced gradient preprocessing pipeline:
-    - Centralization
-    - Clipping (global, per-layer, by value)
-    - Gradient accumulation & scaling
-    - NaN/Inf detection and handling
-    - Gradient noise regularization
-    - EMA tracking of gradient norms
+    """Prepare accumulated gradients for one optimizer update.
 
-    Tracks internal state to decide when to apply optimizer step.
+    Args:
+        options (dict): Missing values and None select the defaults.
+
+            - accumulation_steps (int, 1): backward calls per full group.
+            - nan_inf_policy (str, "skip"): "skip" rejects the group without
+              changing gradients, "zero" replaces nonfinite entries with zero,
+              and "warn" reports them and continues without replacing them.
+            - centralize (bool, False): subtract the mean over all axes except
+              the first for gradients with at least two dimensions.
+            - clip_norm (float, None): maximum joint L2 norm.
+            - clip_norm_per_layer (float, None): maximum L2 norm of each
+              parameter separately, even within the same layer.
+            - clip_value (float, None): maximum absolute element value.
+              None disables each corresponding clipping operation.
+            - grad_noise_std (float, 0): initial Gaussian noise standard
+              deviation. Zero disables noise.
+            - grad_noise_decay (float, 0.999): multiply the initial deviation
+              by decay**t after t previously accepted steps.
+            - grad_ema_decay (float, 0.9): weight of previous moving statistics
+              of the mean parameter gradient norm.
+
+    Raises:
+        ValueError: If nan_inf_policy is unknown.
     """
     def __init__(self, options: dict):
         self.options = options
         self.accum_step = 0
-        self.nan_inf_policy = options.get("nan_inf_policy", "skip")  # skip | zero | warn
-        self.noise_std = options.get("grad_noise_std", 0.0)
-        self.noise_decay = options.get("grad_noise_decay", 0.999)
-        self.ema_decay = options.get("grad_ema_decay", 0.9)
+        self.optimizer_steps = 0
+        self.nan_inf_policy = self._option("nan_inf_policy", "skip")
+        if self.nan_inf_policy not in ("skip", "zero", "warn"):
+            raise ValueError(f"nan_inf_policy must be 'skip', 'zero' or 'warn', got {self.nan_inf_policy!r}")
+        self.noise_std = self._option("grad_noise_std", 0.0)
+        self.noise_decay = self._option("grad_noise_decay", 0.999)
+        self.ema_decay = self._option("grad_ema_decay", 0.9)
         self.grad_norm_ema = None
         self.grad_norm_var = 0.0  # for adaptive diagnostics
 
     # ---------------------------------------------------------------------
     # --- State and accumulation tracking ---
     # ---------------------------------------------------------------------
+    def _option(self, name, default=None):
+        value = self.options.get(name)
+        return default if value is None else value
+
+    def accumulate(self):
+        """Record one completed backward call in the current group."""
+        self.accum_step += 1
+
     def step_ready(self) -> bool:
-        """Whether accumulated grads are ready for optimizer step."""
-        acc_steps = self.options.get("accumulation_steps", 1)
-        return (self.accum_step + 1) % acc_steps == 0
+        """Return whether the group is full without changing either counter."""
+        return self.accum_step >= self._option("accumulation_steps", 1)
 
     def reset(self):
         """Reset accumulation counter."""
@@ -41,27 +65,17 @@ class GradientProcessor:
     # ---------------------------------------------------------------------
     # --- Gradient stability checks ---
     # ---------------------------------------------------------------------
-    def _detect_invalid(self, model):
+    def _detect_invalid(self, gradients):
         """Detect NaN/Inf gradients."""
-        xp = backend.xp
-        for param_desc in model.parameters(with_layer=True):
-            p = param_desc["param"]
-            if p.grad is not None:
-                if xp.any(xp.isnan(p.grad)) or xp.any(xp.isinf(p.grad)):
-                    return True
-        return False
+        return any(not backend.get_array_module(g).isfinite(g).all() for g in gradients)
 
-    def _handle_invalid(self, model):
+    def _handle_invalid(self, gradients):
         """Handle invalid gradients according to policy."""
         xp = backend.xp
         policy = self.nan_inf_policy
         if policy == "zero":
-            for param_desc in model.parameters(with_layer=True):
-                p = param_desc["param"]
-                if p.grad is not None:
-                    mask = xp.isnan(p.grad) | xp.isinf(p.grad)
-                    if xp.any(mask):
-                        p.grad[mask] = 0.0
+            for grad in gradients:
+                grad[~xp.isfinite(grad)] = 0.0
             print("Invalid gradients zeroed.")
         elif policy == "skip":
             print("NaN/Inf gradients detected — skipping optimizer step.")
@@ -98,7 +112,7 @@ class GradientProcessor:
             self.grad_norm_var = self.ema_decay * self.grad_norm_var + (1 - self.ema_decay) * (diff ** 2)
 
         # Optional live diagnostics
-        if self.accum_step % 50 == 0:
+        if self.optimizer_steps % 50 == 0:
             std = math.sqrt(self.grad_norm_var)
             print(f"[GradStats] EMA norm: {self.grad_norm_ema:.6f} ± {std:.6f}")
 
@@ -114,90 +128,85 @@ class GradientProcessor:
         if self.noise_std <= 0:
             return
 
-        step_factor = self.noise_decay ** self.accum_step
+        step_factor = self.noise_decay ** self.optimizer_steps
         noise_level = self.noise_std * step_factor
 
         for param_desc in model.parameters(with_layer=True):
             p = param_desc["param"]
             if p.grad is not None:
-                noise = xp.random.normal(0, noise_level, size=p.grad.shape).astype(backend.DTYPE)
+                noise = xp.random.normal(0, noise_level, size=p.grad.shape).astype(p.grad.dtype)
                 p.grad += noise
 
     # ---------------------------------------------------------------------
     # --- Core processing logic ---
     # ---------------------------------------------------------------------
     def process(self, model):
-        """
-        Preprocess gradients for current step.
+        """Process one full or partial group after loss unscaling.
+
+        Average over actual backward calls, handle NaN/Inf, centralize, clip
+        globally, per parameter and by value, add noise, then update statistics.
+        The group counter resets on acceptance and rejection.
+
+        Args:
+            model (Module): Model with accumulated gradients of any shape.
+
         Returns:
-            bool: whether gradients are valid and ready for optimizer step.
+            bool: True to step the optimizer. On False the caller must clear
+            the rejected gradients before starting another group.
         """
         xp = backend.xp
-        self.accum_step += 1
-        opts = self.options
-        params = model.parameters(with_layer=True)
+        count = self.accum_step
+        self.reset()
+        if not count:
+            return False
+
+        active = [p for p in model.parameters() if p.grad is not None]
+        # Keep the original sums intact until the skip decision is known.
+        averages = [p.grad / count if count > 1 else p.grad for p in active]
+        if self._detect_invalid(averages):
+            self._handle_invalid(averages)
+            if self.nan_inf_policy == "skip":
+                return False
+        for p, grad in zip(active, averages, strict=True):
+            p.grad = grad
 
         # --- 1. Gradient centralization ---
-        if opts.get("centralize", False):
-            for param_desc in params:
-                p = param_desc["param"]
-                if p.grad is not None and p.grad.ndim > 1:
+        if self._option("centralize", False):
+            for p in active:
+                if p.grad.ndim > 1:
                     axes = tuple(range(1, p.grad.ndim))
                     p.grad -= xp.mean(p.grad, axis=axes, keepdims=True)
 
         # --- 2. Clip by global norm ---
-        clip_norm = opts.get("clip_norm")
+        clip_norm = self._option("clip_norm")
         if clip_norm is not None:
             total_norm = xp.sqrt(sum(
                 float(xp.sum(p.grad.astype(backend.DTYPE) ** 2))
-                for param_desc in params
-                if (p := param_desc["param"]).grad is not None
+                for p in active
             ))
             clip_coef = clip_norm / (total_norm + 1e-6)
             if clip_coef < 1:
-                for param_desc in params:
-                    p = param_desc["param"]
-                    if p.grad is not None:
-                        p.grad *= clip_coef
+                for p in active:
+                    p.grad *= clip_coef
 
-        # --- 3. Clip by per-layer norm ---
-        clip_layer = opts.get("clip_norm_per_layer")
+        # --- 3. Clip by per-parameter norm ---
+        clip_layer = self._option("clip_norm_per_layer")
         if clip_layer is not None:
-            for param_desc in params:
-                p = param_desc["param"]
-                if p.grad is None:
-                    continue
+            for p in active:
                 norm = xp.linalg.norm(p.grad)
-                if norm > clip_layer:
-                    p.grad *= clip_layer / (norm + 1e-6)
+                clip_coef = clip_layer / (norm + 1e-6)
+                if clip_coef < 1:
+                    p.grad *= clip_coef
 
         # --- 4. Clip by absolute value ---
-        clip_val = opts.get("clip_value")
+        clip_val = self._option("clip_value")
         if clip_val is not None:
-            for param_desc in params:
-                p = param_desc["param"]
-                if p.grad is not None:
-                    p.grad = xp.clip(p.grad, -clip_val, clip_val)
+            for p in active:
+                p.grad = xp.clip(p.grad, -clip_val, clip_val)
 
         # --- 5. Add gradient noise (optional) ---
         self._add_gradient_noise(model)
 
-        # --- 6. Detect NaN/Inf gradients ---
-        if self._detect_invalid(model):
-            self._handle_invalid(model)
-            if self.nan_inf_policy == "skip":
-                return False
-
-        # --- 7. Gradient accumulation scaling ---
-        acc_steps = opts.get("accumulation_steps", 1)
-        if acc_steps > 1 and self.step_ready():
-            for param_desc in params:
-                p = param_desc["param"]
-                if p.grad is not None:
-                    p.grad /= acc_steps
-            self.reset()  # reset after scaling
-
-        # --- 8. Track gradient statistics ---
+        self.optimizer_steps += 1
         self._update_grad_norm_stats(model)
-
         return True

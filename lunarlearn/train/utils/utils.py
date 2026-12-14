@@ -1,3 +1,4 @@
+import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 
 def accuracy(preds: Tensor, targets: Tensor, threshold: float = 0.5) -> float:
@@ -10,10 +11,11 @@ def accuracy(preds: Tensor, targets: Tensor, threshold: float = 0.5) -> float:
     Args:
         preds (Tensor): Model predictions.
             - Binary: shape (B, 1), typically sigmoid output.
-            - Multi-class: shape (B, C), typically softmax output.
-        targets (Tensor): Ground-truth labels.
+            - Multi-class: shape (B, C), or (B, C, ...) for maps.
+        targets (Tensor or array): Ground-truth labels.
             - Binary: shape (B,) or (B, 1).
             - Multi-class: shape (B,) with class indices or (B, C) one-hot.
+              Maps retain the trailing spatial dimensions.
         threshold (float, optional): Probability threshold for binary
             classification. Default is 0.5.
 
@@ -21,6 +23,9 @@ def accuracy(preds: Tensor, targets: Tensor, threshold: float = 0.5) -> float:
         float: Accuracy in [0, 1].
     """
     preds_data = preds.data
+    if isinstance(targets, Tensor):
+        targets = targets.data
+    targets = backend.to_device(targets, backend.device_of(preds_data))
 
     # ----- Binary classification -----
     if preds_data.ndim == 2 and preds_data.shape[1] == 1:
@@ -30,8 +35,8 @@ def accuracy(preds: Tensor, targets: Tensor, threshold: float = 0.5) -> float:
     # ----- Multi-class classification -----
     else:
         pred_labels = preds_data.argmax(axis=1)
-        if targets.ndim == 2:  # one-hot
+        if targets.shape == preds_data.shape:  # one-hot
             targets = targets.argmax(axis=1)
 
     correct = (pred_labels == targets).sum()
-    return (correct / len(targets)).item()
+    return (correct / targets.size).item()

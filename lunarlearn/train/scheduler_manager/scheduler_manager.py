@@ -1,4 +1,6 @@
 class SchedulerManager:
+    """Collect unique schedulers from an optional model, optimizer and supervision heads."""
+
     def __init__(self, model=None, optimizer=None, deep_supervision=None):
         self.schedulers = []
         self.model = model
@@ -6,41 +8,41 @@ class SchedulerManager:
         self.deep_supervision = deep_supervision
 
     def register(self, scheduler):
-        """Register a scheduler manually."""
-        self.schedulers.append(scheduler)
+        """Register a scheduler once by identity, ignoring absent schedulers."""
+        if scheduler is not None and all(existing is not scheduler for existing in self.schedulers):
+            self.schedulers.append(scheduler)
 
     def auto_register_layers(self):
-        """Automatically find layers with .scheduler attribute and register them."""
-        for layer in self.model.layers():
-            if hasattr(layer, "scheduler") and layer.scheduler is not None:
-                self.schedulers.append(layer.scheduler)
+        """Register schedulers attached to the model and its descendants."""
+        for layer in self.model.modules():
+            self.register(getattr(layer, "scheduler", None))
 
     def auto_register_layers_optim(self):
-        for layer in self.model.layers():
-            if hasattr(layer, "optimizer") and layer.optimizer.scheduler is not None:
-                self.schedulers.append(layer.optimizer.scheduler)
+        """Register schedulers of module optimizers, when present."""
+        for layer in self.model.modules():
+            self.register(getattr(getattr(layer, "optimizer", None), "scheduler", None))
 
     def auto_register_optimizer(self):
-        """Automatically register optimizer scheduler if attached."""
-        if hasattr(self.optimizer, "scheduler") and self.optimizer.scheduler is not None:
-            self.schedulers.append(self.optimizer.scheduler)
+        """Register the main optimizer's scheduler if present."""
+        self.register(getattr(self.optimizer, "scheduler", None))
 
     def auto_register_deep_supervision(self):
-        for clas in self.deep_supervision.classifiers:
-            if hasattr(clas, "scheduler") and clas.scheduler is not None:
-                self.schedulers.append(clas.scheduler)
+        """Register schedulers attached to auxiliary classifiers."""
+        for classifier in self.deep_supervision.classifiers:
+            self.register(getattr(classifier, "scheduler", None))
 
     def auto_register_params(self):
+        """Register schedulers attached to individual parameters."""
         for param in self.model.parameters():
-            if getattr(param, "scheduler") and param.scheduler is not None:
-                self.schedulers.append(param.scheduler)
+            self.register(getattr(param, "scheduler", None))
 
     def auto_register_params_optim(self):
+        """Register schedulers of parameter optimizers, when present."""
         for param in self.model.parameters():
-            if getattr(param, "optimizer") and param.optimizer.scheduler is not None:
-                self.schedulers.append(param.optimizer.scheduler)
+            self.register(getattr(getattr(param, "optimizer", None), "scheduler", None))
 
     def auto_register_all(self):
+        """Discover schedulers from all configured sources."""
         if self.model is not None:
             self.auto_register_layers()
             self.auto_register_layers_optim()

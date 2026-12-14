@@ -81,7 +81,8 @@ class Trainer:
             # ---------- Training ----------
             self._run_hooks("on_epoch_start", epoch=epoch)
             epoch_loss = 0.0
-            progress_bar = bar(len(train_loader), epoch, epochs)
+            total_batches = len(train_loader)
+            progress_bar = bar(total_batches, epoch, epochs)
 
             # Epoch-level scheduler step
             self.scheduler_manager.step(epoch=epoch)
@@ -116,10 +117,9 @@ class Trainer:
 
                 loss.backward()
 
-                grads_ok = self.grad_processor.process(self.model)
-
-                # Gradient accumulation
-                if grads_ok and self.grad_processor.step_ready():
+                self.grad_processor.accumulate()
+                end_of_group = self.grad_processor.step_ready() or i + 1 == total_batches
+                if end_of_group and self.grad_processor.process(self.model):
                     # Optimizer step
                     amp.step_if_ready(self.optimizer, self.model)
                     amp.update_scale()

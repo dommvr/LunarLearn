@@ -32,7 +32,6 @@ def _process_one(processor, model):
 
 
 @pytest.mark.parametrize("k,count", [(1, 1), (2, 2), (3, 3), (3, 2)])
-@pytest.mark.xfail(strict=True, reason="K-280")
 def test_accumulation_matches_mean_loss(k, count):
     processor = GradientProcessor({"accumulation_steps": k})
     model = Module()
@@ -54,7 +53,6 @@ def test_accumulation_matches_mean_loss(k, count):
     assert processor.step_ready() is False
 
 
-@pytest.mark.xfail(strict=True, reason="K-280")
 def test_reset_discards_partial_count():
     processor = GradientProcessor({"accumulation_steps": 2})
     processor.accumulate()
@@ -111,21 +109,18 @@ def test_gradient_transforms(options):
     )
 
 
-INVALID_ORDER = pytest.mark.xfail(strict=True, reason="K-289")
-
-
 @pytest.mark.parametrize(
     "policy,bad",
     [
         ("skip", np.nan),
-        pytest.param("skip", np.inf, marks=INVALID_ORDER),
-        pytest.param("skip", -np.inf, marks=INVALID_ORDER),
+        pytest.param("skip", np.inf),
+        pytest.param("skip", -np.inf),
         ("warn", np.nan),
         ("warn", np.inf),
         ("warn", -np.inf),
-        pytest.param("zero", np.nan, marks=INVALID_ORDER),
-        pytest.param("zero", np.inf, marks=INVALID_ORDER),
-        pytest.param("zero", -np.inf, marks=INVALID_ORDER),
+        pytest.param("zero", np.nan),
+        pytest.param("zero", np.inf),
+        pytest.param("zero", -np.inf),
     ],
 )
 def test_invalid_before_clipping(policy, bad):
@@ -145,7 +140,6 @@ def test_invalid_before_clipping(policy, bad):
         assert_close_torch(model.weight1.grad, expected[1])
 
 
-@pytest.mark.xfail(strict=True, reason="K-289")
 def test_zero_before_centralization():
     model = _model([[np.nan, 3, 6]])
     processor = GradientProcessor({"centralize": True, "nan_inf_policy": "zero"})
@@ -153,7 +147,6 @@ def test_zero_before_centralization():
     np.testing.assert_array_equal(model.weight0.grad, [[-3, 0, 3]])
 
 
-@pytest.mark.xfail(strict=True, reason="K-280")
 def test_rejected_group_resets_counter():
     processor = GradientProcessor({"accumulation_steps": 2})
     processor.accumulate()
@@ -163,7 +156,6 @@ def test_rejected_group_resets_counter():
     assert processor.step_ready() is False
 
 
-@pytest.mark.xfail(strict=True, reason="K-338")
 def test_unknown_policy():
     model = _model([np.nan])
     with pytest.raises(ValueError):
@@ -174,19 +166,19 @@ def test_unknown_policy():
     "option",
     [
         pytest.param(
-            "grad_noise_std", marks=pytest.mark.xfail(strict=True, reason="K-258")
+            "grad_noise_std"
         ),
         pytest.param(
-            "grad_noise_decay", marks=pytest.mark.xfail(strict=True, reason="K-258")
+            "grad_noise_decay"
         ),
         pytest.param(
-            "grad_ema_decay", marks=pytest.mark.xfail(strict=True, reason="K-258")
+            "grad_ema_decay"
         ),
         pytest.param(
-            "nan_inf_policy", marks=pytest.mark.xfail(strict=True, reason="K-258")
+            "nan_inf_policy"
         ),
         pytest.param(
-            "accumulation_steps", marks=pytest.mark.xfail(strict=True, reason="K-258")
+            "accumulation_steps"
         ),
         "centralize",
         "clip_norm",
@@ -204,7 +196,6 @@ def test_none_means_default(option):
     assert _process_one(processor, _model([np.nan])) is False
 
 
-@pytest.mark.xfail(strict=True, reason="K-280")
 def test_noise_and_stats_count_accepted_steps():
     processor = GradientProcessor(
         dict(

@@ -9,7 +9,6 @@ from lunarlearn.utils.bar import bar
 
 
 @pytest.mark.parametrize("total", [1, None])
-@pytest.mark.xfail(strict=True, reason="K-290")
 def test_first_update_same_tick(monkeypatch, total):
     monkeypatch.setattr(time, "time", lambda: 10.0)
     monkeypatch.setattr(time, "perf_counter", lambda: 10.0)
@@ -22,7 +21,7 @@ def test_first_update_same_tick(monkeypatch, total):
 
 @pytest.mark.parametrize(
     "total",
-    [3, pytest.param(None, marks=pytest.mark.xfail(strict=True, reason="K-290"))],
+    [3, pytest.param(None)],
 )
 def test_epoch_means(monkeypatch, total):
     now = 0.0

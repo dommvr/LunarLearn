@@ -1,8 +1,6 @@
 import json
 import csv
 
-import lunarlearn.core.backend.backend as backend
-
 
 class History:
     """
@@ -85,14 +83,13 @@ class History:
 
     def to_json(self, path):
         """
-        Save full record list to JSON file.
+        Save records to a JSON file, converting backend arrays and scalars.
         """
-        # convert any np/cp arrays to lists
         serializable_records = []
         for record in self.records:
             new_record = {}
             for k, v in record.items():
-                if backend.is_array(v):
+                if hasattr(v, "tolist"):
                     new_record[k] = v.tolist()
                 else:
                     new_record[k] = v

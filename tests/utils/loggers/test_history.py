@@ -14,7 +14,7 @@ from lunarlearn.utils.loggers import History
     [
         ("csv", "cpu"),
         pytest.param(
-            "json", "cpu", marks=pytest.mark.xfail(strict=True, reason="K-340")
+            "json", "cpu"
         ),
         pytest.param("csv", "gpu", marks=pytest.mark.gpu),
         pytest.param("json", "gpu", marks=pytest.mark.gpu),

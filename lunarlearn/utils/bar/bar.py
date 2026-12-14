@@ -34,27 +34,29 @@ class bar:
         self.total_batches = total_batches
         self.epoch = epoch + 1
         self.epochs = epochs
-        self.start_time = time.time()
+        self.start_time = time.perf_counter()
+        self.updates = 0
         self.train_acc_sum = 0
         self.train_loss_sum = 0
         self.BAR_LEN = 20
-        self.has_progress = total_batches is not None  # <-- key flag
+        self.has_progress = bool(total_batches)
 
     def update(self, batch_n, acc, loss):
+        """Record one batch and display running means and elapsed time."""
         if hasattr(acc, "item"):
             acc = float(acc.item())
         if hasattr(loss, "item"):
             loss = float(loss.item())
 
+        self.updates += 1
         self.train_acc_sum += acc
         self.train_loss_sum += loss
-        inv_denom = 1.0 / (batch_n + 1)
+        inv_denom = 1.0 / self.updates
         avg_acc = self.train_acc_sum * inv_denom
         avg_loss = self.train_loss_sum * inv_denom
 
-        elapsed = time.time() - self.start_time
-        steps_per_sec = (batch_n + 1) / elapsed
-        ms_per_step = 1000 / steps_per_sec if steps_per_sec > 0 else 0
+        elapsed = time.perf_counter() - self.start_time
+        ms_per_step = 1000 * elapsed / self.updates
 
         # Skip progress bar if total_batches unknown
         if not self.has_progress:
@@ -79,20 +81,17 @@ class bar:
         sys.stdout.flush()
 
     def finish(self, val_acc, val_loss):
+        """Store epoch means and print optional validation metrics."""
         if hasattr(val_acc, "item"):
             val_acc = float(val_acc.item())
         if hasattr(val_loss, "item"):
             val_loss = float(val_loss.item())
 
-        self.epoch_time = time.time() - self.start_time
+        self.epoch_time = time.perf_counter() - self.start_time
 
-        # Compute safe averages (avoid div by None)
-        if self.total_batches:
-            self.epoch_avg_acc = self.train_acc_sum / self.total_batches
-            self.epoch_avg_loss = self.train_loss_sum / self.total_batches
-        else:
-            self.epoch_avg_acc = self.train_acc_sum
-            self.epoch_avg_loss = self.train_loss_sum
+        count = self.total_batches or self.updates
+        self.epoch_avg_acc = self.train_acc_sum / count if count else 0.0
+        self.epoch_avg_loss = self.train_loss_sum / count if count else 0.0
 
         val_info = ""
         if val_acc is not None and val_loss is not None:

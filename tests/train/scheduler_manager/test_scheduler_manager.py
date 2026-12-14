@@ -17,7 +17,6 @@ class Network(Module):
 
 
 @pytest.mark.parametrize("kind", ["sequential", "custom", "nested"])
-@pytest.mark.xfail(strict=True, reason="K-279")
 def test_no_schedulers(lunar, kind):
     layer = Dense(2)
     layer.initialize((3,))
@@ -34,8 +33,8 @@ def test_no_schedulers(lunar, kind):
 @pytest.mark.parametrize(
     "shared",
     [
-        pytest.param(False, marks=pytest.mark.xfail(strict=True, reason="K-279")),
-        pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-339")),
+        pytest.param(False),
+        pytest.param(True),
     ],
 )
 def test_auto_register_once(lunar, shared):

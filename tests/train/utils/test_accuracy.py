@@ -7,24 +7,21 @@ from sklearn.metrics import accuracy_score
 from lunarlearn.train.utils import accuracy
 
 
-LABELS = pytest.mark.xfail(strict=True, reason="K-281")
-
-
 @pytest.mark.parametrize(
     "kind,tensor",
     [
         ("indices", False),
         ("indices", True),
         ("one_hot", False),
-        pytest.param("one_hot", True, marks=LABELS),
+        pytest.param("one_hot", True),
         ("binary", False),
         ("binary", True),
         ("column", False),
         ("column", True),
-        pytest.param("maps", False, marks=LABELS),
-        pytest.param("maps", True, marks=LABELS),
-        pytest.param("perfect_maps", False, marks=LABELS),
-        pytest.param("perfect_maps", True, marks=LABELS),
+        pytest.param("maps", False),
+        pytest.param("maps", True),
+        pytest.param("perfect_maps", False),
+        pytest.param("perfect_maps", True),
     ],
 )
 def test_accuracy(lunar, tensor, kind):
