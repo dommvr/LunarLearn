@@ -114,8 +114,8 @@ def test_half_reduction_preserves_scaled_master_gradient(lunar, gpu_amp, name, r
     expected = reference(x, *torch_targets)
     expected.backward()
 
-    p = lunar.Parameter(values)
     with gpu_amp.autocast():
+        p = lunar.Parameter(values)
         activation = p.to_compute()
         assert activation.dtype == np.float16
         loss = getattr(lunar.ops, name)(activation, *targets)

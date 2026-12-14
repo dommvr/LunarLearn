@@ -6,10 +6,14 @@ import pytest
 from tests.helpers import assert_close_torch, to_torch
 
 
-def test_new_weights_and_noise_follow_runtime_precision(lunar):
+def test_new_weights_and_noise_follow_runtime_precision(lunar, monkeypatch):
+    from lunarlearn.amp import amp
+    from lunarlearn.core.backend import backend
     from lunarlearn.nn.gans.utils import sample_noise
     from lunarlearn.nn.layers.dense import Dense
 
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    monkeypatch.setattr(amp._AmpState, "available", property(lambda self: backend.MIXED_PRECISION))
     for dtype in (np.float32, np.float64):
         lunar.set_dtype(dtype.__name__)
         layer = Dense(2, activation="tanh", w_init="he", bias=False)
@@ -17,7 +21,8 @@ def test_new_weights_and_noise_follow_runtime_precision(lunar):
         for mixed in (False, True, False):
             lunar.set_mixed_precision(mixed)
             assert layer.W.master.dtype == dtype
-            assert layer.W.to_compute().dtype == (np.float16 if mixed else dtype)
+            with amp.autocast():
+                assert layer.W.to_compute().dtype == (np.float16 if mixed else dtype)
             assert sample_noise(2, 3).dtype == dtype
 
 

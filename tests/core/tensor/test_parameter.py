@@ -13,11 +13,63 @@ def test_initial_compute_preserves_full_precision_without_amp(ops_backend, lunar
     assert parameter.compute.data.item() == 1 + 2**-30
 
 
-def test_amp_master_accumulates_half_gradients_in_float32(ops_backend, lunar):
+@pytest.fixture
+def amp(lunar, monkeypatch):
+    from lunarlearn.amp import amp
+    from lunarlearn.core.backend import backend
+
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    if backend.get_device() == "cpu":
+        monkeypatch.setattr(amp._AmpState, "available", property(lambda self: backend.MIXED_PRECISION))
+    return amp
+
+
+@pytest.mark.xfail(strict=True, reason="K-252")
+def test_compute_outside_autocast(lunar, amp):
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    values = np.array([1 + 2**-12], dtype=np.float32)
+    parameter = lunar.Parameter(values)
+    assert parameter.compute.dtype == np.float32
+    assert_close_torch(parameter.compute, values, rtol=0, atol=0)
+    assert parameter.to_compute().dtype == np.float32
+    with amp.autocast():
+        assert parameter.to_compute().dtype == np.float16
+    assert parameter.to_compute().dtype == np.float32
+    assert_close_torch(parameter.compute, values, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("options", [{"enabled": False}, {"dtype": np.float32}])
+@pytest.mark.xfail(strict=True, reason="K-252")
+def test_compute_respects_nested_autocast(lunar, amp, options):
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    values = np.array([1 + 2**-12], dtype=np.float32)
+    with amp.autocast():
+        parameter = lunar.Parameter(values)
+        with amp.autocast(**options):
+            compute = parameter.to_compute()
+            assert compute.dtype == np.float32
+            assert_close_torch(compute, values, rtol=0, atol=0)
+        assert parameter.to_compute().dtype == np.float16
+
+
+@pytest.mark.xfail(strict=True, reason="K-252")
+def test_compute_without_amp_device(lunar, amp, monkeypatch):
+    lunar.set_mixed_precision(True)
+    monkeypatch.setattr(amp._AmpState, "available", False)
+    with amp.autocast():
+        parameter = lunar.Parameter([0.1])
+        assert parameter.compute.dtype == np.float64
+        assert parameter.to_compute().dtype == np.float64
+
+
+def test_amp_master_accumulates_half_gradients_in_float32(ops_backend, lunar, amp):
     lunar.set_dtype("float32")
     lunar.set_mixed_precision(True)
     values = np.array([1 + 2**-12, -0.3], dtype=np.float32)
-    parameter = lunar.Parameter(values)
+    with amp.autocast():
+        parameter = lunar.Parameter(values)
     assert parameter.master.dtype == np.float32
     assert parameter.compute.dtype == np.float16
     assert_close_torch(parameter.data, values, rtol=0, atol=0)
@@ -25,7 +77,8 @@ def test_amp_master_accumulates_half_gradients_in_float32(ops_backend, lunar):
 
     # Each contribution fits in float16, but their sum at 1 requires float32.
     for weight in (1, 2**-12):
-        compute = parameter.to_compute()
+        with amp.autocast():
+            compute = parameter.to_compute()
         assert compute.dtype == np.float16
         (compute * weight).sum().backward()
 
@@ -37,14 +90,15 @@ def test_amp_master_accumulates_half_gradients_in_float32(ops_backend, lunar):
 
 @pytest.mark.parametrize("requires_grad", [False, True])
 @pytest.mark.parametrize("mixed_precision", [False, True], ids=["full-precision", "amp"])
-def test_parameter_master_and_compute(lunar, mixed_precision, requires_grad):
+def test_parameter_master_and_compute(lunar, amp, mixed_precision, requires_grad):
     from lunarlearn.core.backend import backend
 
     backend.set_mixed_precision(mixed_precision)
     values = np.array([0.1, -0.3])
-    parameter = lunar.Parameter(values, requires_grad=requires_grad)
+    with amp.autocast():
+        parameter = lunar.Parameter(values, requires_grad=requires_grad)
+        compute = parameter.to_compute()
     reference = torch.nn.Parameter(to_torch(values), requires_grad=requires_grad)
-    compute = parameter.to_compute()
     ref_compute = reference.to(torch.float16) if mixed_precision else reference
 
     assert parameter.requires_grad is reference.requires_grad
@@ -60,7 +114,8 @@ def test_parameter_master_and_compute(lunar, mixed_precision, requires_grad):
     with torch.no_grad():
         reference[0] = 0.7
     ref_compute = reference.to(torch.float16) if mixed_precision else reference
-    assert_close_torch(parameter.to_compute(), ref_compute)
+    with amp.autocast():
+        assert_close_torch(parameter.to_compute(), ref_compute)
 
 
 @pytest.mark.parametrize("requires_grad", [False, True])
@@ -75,14 +130,15 @@ def test_parameter_master_respects_requires_grad_inside_no_grad(lunar, requires_
 
 
 @pytest.mark.parametrize("mixed_precision", [False, True], ids=["full-precision", "amp"])
-def test_parameter_compute_backward_populates_master_grad(lunar, mixed_precision):
+def test_parameter_compute_backward_populates_master_grad(lunar, amp, mixed_precision):
     from lunarlearn.core.backend import backend
 
     backend.set_mixed_precision(mixed_precision)
     values = np.array([0.1, -0.3])
-    parameter = lunar.Parameter(values)
+    with amp.autocast():
+        parameter = lunar.Parameter(values)
+        compute = parameter.to_compute()
     reference = torch.nn.Parameter(to_torch(values))
-    compute = parameter.to_compute()
     ref_compute = reference.to(torch.float16) if mixed_precision else reference
     coefficients = np.array([0.7, -1.1], dtype=compute.dtype)
     upstream = np.array([0.3, 0.9], dtype=compute.dtype)
