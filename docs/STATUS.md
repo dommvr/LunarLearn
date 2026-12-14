@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-14 — testy F3.2. Następne zadanie F3.2N, pilna propozycja Z-070.
+Ostatnia aktualizacja: 2026-12-14 — testy F3.2 i przyjęcie Z-070. Następne zadanie F3.2N.
 
 ---
 
@@ -14,7 +14,7 @@ Ostatnia aktualizacja: 2026-12-14 — testy F3.2. Następne zadanie F3.2N, pilna
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.2N** — naprawa dziewięciu K z promptu oraz K-427 z nowego testu (pilna Z-070, zakres zmian w `utils.py`). Potem F3.2N-C oraz para F3.2a i F3.2aN z K-423 i K-425. |
+| Następne zadanie | **F3.2N** — naprawa dziesięciu K z promptu, w tym K-427 z testów F3.2 (Z-070). Potem F3.2N-C oraz para F3.2a i F3.2aN z K-423 i K-425. |
 | Testy | F3.2 na `dea099e` z 77 nowymi przypadkami. `pytest` — 4656 passed, 48 xfailed (95 s). `pytest -m gpu` — 3915 passed, 15 xfailed (260 s, osobny cache CuPy). W obu 0 failed i 0 skipped. `ruff check lunarlearn tests` — 69 wcześniejszych problemów, 0 w zmienionych plikach. Ostatni przebieg slow w F3.1N — 60 passed. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
@@ -684,7 +684,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-424 | otwarte | `core/tensor/utils.py:251–274`, `core/backend/backend.py:319–325` | Rekalkulacja przywraca stan NumPy, lecz pozostawia zmiany `SEED` i `_CUPY_SEED_PENDING` dokonane przez segment. Na CPU segment wywołuje `set_seed(71)` i dropout. Po `set_seed(968)` między forwardem i `backward` pierwsze przełączenie na GPU używa 71 zamiast 968. Sprawdzono dalsze losowania z i bez checkpointu. Zachować stan ziarna backendu na czas odtwarzania i przywrócić w `finally`, uwzględniając już zastosowane ziarno GPU (Z-067). Zadanie: F3.2. |
 | K-425 | otwarte | `core/tensor/utils.py:393–410` | Sprzątanie prywatnego grafu zaczyna się dopiero po rekalkulacji i sprawdzeniu jej wyniku. Na CPU i GPU przy wyłączonym `gc` słaba referencja do iloczynu w segmencie pozostaje żywa po wyjątku hooka aktywacji rzucanym tylko przy włączonym autogradzie. Tak samo przy zmianie kształtu z (1,) na () podczas rekalkulacji. Objąć sprzątaniem tworzenie i walidację, śledzić lokalne węzły również przed powstaniem `re_out`. Zachować grafy zewnętrzne (Z-068). Zadanie: F3.2a. |
 | K-426 | otwarte | `ml/linear/logistic_regression.py:29–32,49–58` | Regresja po `3930b3f`. Dla X = [−2, −1, 1, 2] z `requires_grad=True`, etykiet [0, 0, 1, 1] i `max_iter=2` druga iteracja `fit` wpada na zwolniony graf `reshape` utworzony przed pętlą. Tak samo dla macierzy cech będącej wynikiem operacji z gradientem. CPU i GPU, bez AMP, na `f323e7f` oba przypadki kończą trening. Traktować cechy jako stałe dane estymatora i odłączyć je przed zmianą kształtu (Z-069). Zadanie: F5. |
-| K-427 | otwarte | `core/tensor/utils.py:52–64`, `tensor.py:65,179` | Dla rzeczywistego x wyrażenie `x * 1j` zgłasza `TypeError` już w przód. `_operand_dtype` rozpoznaje wyższy rodzaj `c`, ale wybiera rzeczywisty `backend.DTYPE`. PyTorch daje wynik zespolony. Wymagana promocja przy typie wywnioskowanym z `like`, bez zmiany błędu przy jawnym rzutowaniu na float (K-213). Po promocji pozostaje K-109. Ścisły xfail F3.2, Z-070. |
+| K-427 | otwarte | `core/tensor/utils.py:52–64`, `tensor.py:65,179` | Dla rzeczywistego x wyrażenie `x * 1j` zgłasza `TypeError` już w przód. `_operand_dtype` rozpoznaje wyższy rodzaj `c`, ale wybiera rzeczywisty `backend.DTYPE`. PyTorch daje wynik zespolony. Wymagana promocja przy typie wywnioskowanym z `like`, bez zmiany błędu przy jawnym rzutowaniu na float (K-213). Po promocji pozostaje K-109. Ścisły xfail F3.2, Z-070. Zadanie: F3.2N. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -724,4 +724,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-067 | 2026-12-14 | F3.1N-C, Codex | Rozszerzyć F3.2 i F3.2N o K-422 i K-424 przy pracy nad K-420. Sprawdzić pierwsze użycie GPU z domknięcia po ustawieniu ziarna na CPU oraz ziarno zmieniane wewnątrz segmentu. Uwzględnić obsługę oczekującego ziarna w `core/backend/backend.py`. | przyjęta → K-422 i K-424 w F3.2, F3.2N i F3.2N-C (tabela F3 i prompty w PLAN.md) |
 | Z-068 | 2026-12-14 | F3.1N-C, Codex | Przed F3.9 dodać osobną parę T/N dla K-423 i K-425. Sprawdzić granice grafu przy wewnętrznym `no_grad()` i zwalnianie częściowego grafu przy wyjątku w trakcie rekalkulacji. | przyjęta → nowe F3.2a, F3.2aN i F3.2aN-C zaraz po F3.2 (tabela F3 i prompty w PLAN.md) |
 | Z-069 | 2026-12-14 | F3.1N-C, Codex | W F5 przy `ml/linear` uwzględnić K-426. Sprawdzić dwie iteracje regresji logistycznej dla wektora wymagającego gradientu i macierzy obliczonej z innego tensora, także na GPU. | przyjęta → szkic F5 w PLAN.md |
-| Z-070 | 2026-12-14 | F3.2, Codex | Dopisać K-427 do F3.2N i przeglądu F3.2N-C oraz rozszerzyć zakres `utils.py` o `_operand_dtype`. Bez promocji literału zespolonego przykład z `x * 1j` w punkcie 1 kończy się przed `backward`. | pilna |
+| Z-070 | 2026-12-14 | F3.2, Codex | Dopisać K-427 do F3.2N i przeglądu F3.2N-C oraz rozszerzyć zakres `utils.py` o `_operand_dtype`. Bez promocji literału zespolonego przykład z `x * 1j` w punkcie 1 kończy się przed `backward`. | przyjęta → K-427 w F3.2N i F3.2N-C, `_operand_dtype` w zakresie F3.2N (tabela F3 i prompty w PLAN.md) |
