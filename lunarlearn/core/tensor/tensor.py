@@ -7,6 +7,7 @@ import numpy as np
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 
+
 def _check_real_list(values, dtype):
     """Reject the array of a complex list if a cast to dtype would drop its imaginary parts."""
     # A cast to bool uses both parts, as bool(1j) is True
