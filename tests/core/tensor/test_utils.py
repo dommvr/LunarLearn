@@ -1,4 +1,5 @@
 import weakref
+from contextlib import contextmanager, nullcontext
 from itertools import product
 from operator import matmul
 
@@ -406,6 +407,206 @@ def test_checkpoint_replays_autocast(lunar, ops_backend, monkeypatch, policy):
             assert amp.STATE.enabled == (policy == "backward")
         assert observed == [expected_types] * (2 if checkpointed else 1)
         assert_close_torch(x.grad, ref_x.grad, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("scope", ["double", "mixed", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("inside", ["forward", "backward"])
+@pytest.mark.parametrize("fail", [False, True], ids=["success", "exception"])
+@pytest.mark.xfail(strict=True, reason="K-420")
+def test_checkpoint_backend_scope(lunar, monkeypatch, scope, inside, fail):
+    import torch
+
+    from lunarlearn.amp import amp
+    from lunarlearn.core.backend import backend
+    from lunarlearn.core.tensor import checkpoint
+
+    lunar.set_dtype("float32")
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    if scope == "mixed":
+        # Use the same casting policy on hosts without CUDA.
+        monkeypatch.setattr(backend, "gpu_available", lambda: True)
+
+    @contextmanager
+    def settings():
+        if scope == "mixed":
+            with lunar.mixed_precision(), amp.autocast():
+                yield
+        else:
+            with lunar.gpu_scope() if scope == "gpu" else lunar.precision_scope("float64"):
+                yield
+
+    def state():
+        return (
+            backend.xp, backend.USING, backend.DTYPE, backend.C_DTYPE, backend.GLOBAL_DTYPE,
+            backend.MIXED_PRECISION, amp.STATE.enabled, amp.STATE.compute_dtype,
+        )
+
+    observed = []
+
+    def segment(x):
+        array = backend.xp.full((1,), 0.1)
+        weight = lunar.Tensor(array)
+        result = x * weight
+        observed.append((state(), type(array), weight.device, weight.dtype, result.device, result.dtype))
+        if fail and len(observed) == 2:
+            raise ValueError("replay interrupted")
+        return result
+
+    # Explicit casts model LunarLearn's multiplication policy on torch CPU.
+    policy = scope if inside == "forward" else None
+    device = "gpu" if policy == "gpu" else "cpu"
+    master = torch.float64 if policy == "double" else torch.float32
+    compute = torch.float16 if policy == "mixed" else master
+    values = [0.3333, -1.2345]
+    ref = torch.tensor(values, dtype=master, requires_grad=True)
+    expected = ref.to(compute) * torch.tensor([0.1], dtype=master).to(compute)
+    expected.sum().backward()
+    with settings() if inside == "forward" else nullcontext():
+        x = lunar.Tensor(values, requires_grad=True)
+        out = checkpoint(segment, x)
+        forward = (
+            state(), backend.xp.ndarray, device, ref.detach().numpy().dtype,
+            device, expected.detach().numpy().dtype,
+        )
+    assert observed == [forward]
+    assert out.device == device and out.dtype == expected.detach().numpy().dtype
+    assert_close_torch(out, expected, rtol=0, atol=0)
+    loss = out.sum()
+    with settings() if inside == "backward" else nullcontext():
+        before = state()
+        with pytest.raises(ValueError, match="replay interrupted") if fail else nullcontext():
+            loss.backward()
+        assert state() == before
+    assert observed == [forward, forward]
+    if not fail:
+        assert backend.device_of(x.grad) == device
+        assert x.grad.dtype == ref.grad.numpy().dtype
+        assert_close_torch(x.grad, ref.grad, rtol=0, atol=0)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("entry", ["closure", "transfer", "scope"])
+@pytest.mark.xfail(strict=True, reason="K-422")
+def test_checkpoint_first_gpu_use(lunar, gpu, entry):
+    from lunarlearn.core.tensor import checkpoint
+
+    def run(wrapped):
+        x = lunar.Tensor(np.ones(50), device="gpu" if entry == "closure" else "cpu", requires_grad=True)
+        lunar.use_cpu()
+        lunar.set_seed(333)
+
+        def segment(value):
+            if entry == "scope":
+                with lunar.gpu_scope():
+                    # The first draw precedes any transfer or GPU tensor creation.
+                    scale = lunar.Tensor(gpu.random.rand(*value.shape))
+                    return value.to("gpu") * scale
+            return lunar.ops.dropout(value.to("gpu"), keep_prob=0.5)
+
+        if not wrapped:
+            out = segment(x)
+        elif entry == "closure":
+            out = checkpoint(lambda: lunar.ops.dropout(x, keep_prob=0.5))
+        else:
+            out = checkpoint(segment, x)
+        assert out.device == "gpu"
+        between = gpu.random.rand(5)
+        out.sum().backward()
+        return out.data, x.grad, between, gpu.random.rand(11)
+
+    # For all-ones input, y = x * r equals the derivative of sum(y).
+    expected, _, between, after = run(False)
+    output, grad, actual_between, actual_after = run(True)
+    gpu.testing.assert_array_equal(output, expected)
+    gpu.testing.assert_array_equal(actual_between, between)
+    assert_close_torch(grad, to_torch(expected), rtol=0, atol=0)
+    gpu.testing.assert_array_equal(actual_after, after)
+
+
+def test_checkpoint_cpu_keeps_gpu_seed_pending(lunar, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from lunarlearn.core.backend import backend
+    from lunarlearn.core.tensor import checkpoint
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("A CPU-only checkpoint accessed CUDA")
+
+    random = SimpleNamespace(seed=unexpected, get_random_state=unexpected, set_random_state=unexpected)
+    cupy = SimpleNamespace(ndarray=type("GPUArray", (), {}), random=random)
+    monkeypatch.setitem(sys.modules, "cupy", cupy)
+    monkeypatch.setattr(backend, "_cp", cupy)
+    monkeypatch.setattr(backend, "_CUPY_AVAILABLE", True)
+    monkeypatch.setattr(backend, "gpu_available", unexpected)
+    lunar.set_seed(333)
+    x = lunar.Tensor([1.0, 2.0], requires_grad=True)
+    out = checkpoint(lambda v: v * v, x)
+    assert backend._CUPY_SEED_PENDING
+    out.sum().backward()
+    assert backend.SEED == 333 and backend._CUPY_SEED_PENDING
+    np.testing.assert_array_equal(x.grad, 2 * x.data)
+
+
+@pytest.mark.parametrize("fail", [False, True], ids=["success", "exception"])
+@pytest.mark.parametrize(
+    "stream",
+    [
+        "cpu",
+        pytest.param("pending", marks=pytest.mark.gpu),
+        pytest.param("applied", marks=pytest.mark.gpu),
+        pytest.param("gpu-segment", marks=pytest.mark.gpu),
+    ],
+)
+@pytest.mark.xfail(strict=True, reason="K-424")
+def test_checkpoint_segment_seed(lunar, request, stream, fail):
+    from lunarlearn.core.backend import backend
+    from lunarlearn.core.tensor import checkpoint
+
+    gpu = request.getfixturevalue("gpu") if stream != "cpu" else None
+
+    def run(wrapped):
+        lunar.use_cpu()
+        lunar.set_seed(42)
+        if stream == "gpu-segment":
+            lunar.use_gpu(warmup=False)
+        x = lunar.Tensor(np.ones(16), requires_grad=True)
+        calls = 0
+
+        def segment(value):
+            nonlocal calls
+            calls += 1
+            lunar.set_seed(71)
+            out = lunar.ops.dropout(value, keep_prob=0.5)
+            if fail and calls == 2:
+                raise ValueError("replay interrupted")
+            return out
+
+        out = checkpoint(segment, x) if wrapped else segment(x)
+        if stream == "applied":
+            lunar.use_gpu(warmup=False)
+        lunar.set_seed(968)
+        np.random.rand(3)
+        if stream in ("applied", "gpu-segment"):
+            gpu.random.rand(5)  # Reseeding with 968 would rewind this stream.
+        if stream == "applied":
+            lunar.use_cpu()
+        with pytest.raises(ValueError, match="replay interrupted") if wrapped and fail else nullcontext():
+            out.sum().backward()
+        assert calls == (2 if wrapped else 1)
+        state = backend.SEED, backend._CUPY_SEED_PENDING
+        cpu_draw = np.random.rand(11)
+        if gpu is not None:
+            lunar.use_gpu(warmup=False)
+            return state, cpu_draw, gpu.random.rand(11)
+        return state, cpu_draw, None
+
+    expected_state, cpu, cuda = run(False)
+    state, actual_cpu, actual_cuda = run(True)
+    np.testing.assert_array_equal(actual_cpu, cpu)
+    if gpu is not None:
+        gpu.testing.assert_array_equal(actual_cuda, cuda)
+    assert state == expected_state
 
 
 def test_checkpoint_bool_output_does_not_require_grad(lunar):

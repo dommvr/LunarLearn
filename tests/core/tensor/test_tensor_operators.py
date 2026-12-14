@@ -7,6 +7,111 @@ import torch
 from tests.helpers import assert_close_torch, to_torch
 
 
+@pytest.mark.parametrize("name", ["exp", "log", "sqrt", "tanh", "multiply", "abs"])
+def test_complex_forward_without_grad(lunar, name):
+    args = [np.array([[0.3 + 0.7j], [-0.5 - 0.2j]])]
+    if name == "multiply":
+        args.append(np.array([-0.4 + 0.2j, 1j]))
+    actual = getattr(lunar.ops, name)(*(lunar.Tensor(a, dtype=a.dtype) for a in args))
+    expected = getattr(torch, name)(*(to_torch(a) for a in args))
+    assert not actual.requires_grad
+    assert actual.dtype == expected.numpy().dtype
+    assert_close_torch(actual, expected)
+
+
+@pytest.mark.parametrize("op", [2, 3, "gelu"])
+@pytest.mark.xfail(strict=True, reason="K-313")
+def test_negative_base_with_constant_exponent(lunar, op):
+    from lunarlearn.nn.activations.activations import gelu
+
+    values = np.array([-3.0, -0.5, 0.4])
+    x = lunar.Tensor(values, requires_grad=True)
+    ref = to_torch(values, requires_grad=True)
+    expected = torch.nn.functional.gelu(ref, approximate="tanh") if op == "gelu" else ref ** op
+    expected.sum().backward()
+    with np.errstate(invalid="raise", divide="raise"):
+        actual = gelu(x) if op == "gelu" else x ** op
+        actual.sum().backward()
+    assert_close_torch(actual, expected)
+    assert_close_torch(x.grad, ref.grad)
+
+
+def test_broadcast_exponent_gradient(lunar):
+    values = np.array([[0.5], [2.0], [3.0]])
+    powers = np.array([2.0, 3.0])
+    x = lunar.Tensor(values)
+    exponent = lunar.Tensor(powers, requires_grad=True)
+    ref = to_torch(powers, requires_grad=True)
+    actual, expected = x ** exponent, to_torch(values) ** ref
+    actual.sum().backward()
+    expected.sum().backward()
+    assert_close_torch(actual, expected)
+    assert_close_torch(exponent.grad, ref.grad)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float16])
+@pytest.mark.parametrize(
+    "name,axis,keepdims",
+    [("relu", None, False)] + [
+        (name, axis, keepdims)
+        for name in ("max", "min")
+        for axis, keepdims in [(0, False), (-1, True), (None, False), ((0, 1), True)]
+    ],
+)
+@pytest.mark.xfail(strict=True, reason="K-350")
+def test_infinite_upstream_gradient(lunar, dtype, name, axis, keepdims):
+    # No ties. torch.amax/amin also multiply by a zero mask at inactive entries.
+    values = np.array([[-3, 0, 2], [4, -2, 1]], dtype=dtype)
+    x = lunar.Tensor(values, dtype=dtype, requires_grad=True)
+    ref = to_torch(values, requires_grad=True)
+    if name == "relu":
+        actual, expected = lunar.ops.relu(x), torch.relu(ref)
+    else:
+        actual = getattr(lunar.ops, name)(x, axis=axis, keepdims=keepdims)
+        if axis is None or isinstance(axis, tuple):
+            expected = getattr(torch, name)(ref.flatten(), dim=0).values
+            if keepdims:
+                expected = expected.reshape(1, 1)
+        else:
+            expected = getattr(torch, name)(ref, dim=axis, keepdim=keepdims).values
+    assert_close_torch(actual, expected)
+    upstream = np.full(expected.shape, np.inf, dtype=dtype)
+    upstream.flat[1::2] = -np.inf
+    expected.backward(to_torch(upstream))
+    actual.backward(upstream)
+    assert x.grad.dtype == dtype
+    assert_close_torch(x.grad, ref.grad, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("name", ["max", "min"])
+def test_finite_gradient_shared_between_tied_extrema(lunar, name):
+    values = np.array([[2, 2, -1, -1], [3, 3, 3, 3]], dtype=np.float64)
+    x = lunar.Tensor(values, requires_grad=True)
+    ref = to_torch(values, requires_grad=True)
+    actual = getattr(lunar.ops, name)(x, axis=1)
+    expected = getattr(torch, "a" + name)(ref, dim=1)
+    upstream = np.array([3.0, -2.0])
+    expected.backward(to_torch(upstream))
+    actual.backward(upstream)
+    assert_close_torch(actual, expected)
+    assert_close_torch(x.grad, ref.grad)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("kind", ["tensor", "array"])
+@pytest.mark.xfail(strict=True, reason="K-221")
+def test_slice_host_array_with_gpu_index(lunar, gpu, kind):
+    values = np.arange(12, dtype=np.float64).reshape(4, 3)
+    indices = np.array([3, 0, 3])
+    index = gpu.asarray(indices)
+    if kind == "tensor":
+        index = lunar.Tensor(index, dtype=index.dtype)
+    assert lunar.get_device() == "cpu"
+    actual = lunar.ops.slice(values, (index, slice(1, None)))
+    assert actual.device == "gpu"
+    assert_close_torch(actual, to_torch(values)[to_torch(indices), 1:])
+
+
 @pytest.mark.parametrize("op", [sub, truediv, pow])
 def test_tensor_binary_operators(lunar, op):
     a, b = [0.1, 0.3], [0.7, 1.1]

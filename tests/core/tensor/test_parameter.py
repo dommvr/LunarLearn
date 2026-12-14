@@ -7,6 +7,18 @@ from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 
 
+@pytest.mark.parametrize("source", ["array", "tensor", "list"])
+@pytest.mark.xfail(strict=True, reason="K-109")
+def test_parameter_rejects_complex_data(lunar, source):
+    data = np.array([0.3 + 0.7j], dtype=np.complex64)
+    if source == "tensor":
+        data = lunar.Tensor(data, dtype=data.dtype)
+    elif source == "list":
+        data = data.tolist()
+    with pytest.raises(ValueError, match="(?i)complex"):
+        lunar.Parameter(data)
+
+
 def test_initial_compute_preserves_full_precision_without_amp(ops_backend, lunar):
     parameter = lunar.Parameter([1 + 2**-30])
     assert parameter.compute.dtype == np.float64

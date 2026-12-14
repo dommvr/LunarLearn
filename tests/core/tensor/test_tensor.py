@@ -1,6 +1,8 @@
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+from io import BytesIO, TextIOWrapper
 from operator import add, mul, neg
 from pathlib import Path
 
@@ -52,6 +54,113 @@ def test_invalid_scalar_casts(lunar, value, dtype, error):
         ensure_tensor(value, dtype=dtype)
     with pytest.raises(error):
         ensure_tensor(value, dtype=dtype, like=like)
+
+
+@pytest.mark.parametrize(
+    "value,dtype",
+    [
+        (np.int64(300), "uint8"),
+        ([300], "uint8"),
+        ([[0, 255], [3, 300]], "uint8"),
+        ([0, 2**40], "int32"),
+    ],
+)
+@pytest.mark.xfail(strict=True, reason="K-220")
+def test_integer_constructor_overflow(lunar, value, dtype):
+    with pytest.raises(RuntimeError, match="overflow"):
+        torch.tensor(value, dtype=getattr(torch, dtype))
+    with pytest.raises(OverflowError):
+        lunar.Tensor(value, dtype=dtype)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        -1,
+        pytest.param(np.int64(-1), marks=pytest.mark.xfail(strict=True, reason="K-220")),
+        pytest.param([-1], marks=pytest.mark.xfail(strict=True, reason="K-220")),
+    ],
+    ids=["python", "numpy", "list"],
+)
+def test_uint8_rejects_negative_input(lunar, value):
+    # K-213 requires a strict range check even though torch wraps -1 to 255.
+    with pytest.raises(OverflowError):
+        lunar.Tensor(value, dtype="uint8")
+
+
+@pytest.mark.parametrize("value", [np.array(300), np.array([[-1, 0], [255, 300]])])
+def test_explicit_array_cast_wraps(lunar, value):
+    actual = lunar.Tensor(value, dtype="uint8")
+    assert actual.dtype == np.uint8
+    np.testing.assert_array_equal(actual.data, value.astype(np.uint8))
+
+
+@pytest.mark.parametrize("entry", ["constructor", "method", "assignment"])
+@pytest.mark.xfail(strict=True, reason="K-109")
+def test_complex_tensor_rejects_grad_tracking(lunar, entry):
+    values = [0.3 + 0.7j]
+    if entry == "constructor":
+        with pytest.raises(ValueError, match="(?i)complex"):
+            lunar.Tensor(values, dtype="complex64", requires_grad=True)
+        return
+
+    x = lunar.Tensor(values, dtype="complex64")
+    with pytest.raises(ValueError, match="(?i)complex"):
+        if entry == "method":
+            x.requires_grad_()
+        else:
+            x.requires_grad = True
+    assert not x.requires_grad
+
+
+@pytest.mark.parametrize("intermediate", [False, True], ids=["output", "intermediate"])
+@pytest.mark.xfail(strict=True, reason="K-109")
+def test_backward_rejects_complex_path(lunar, intermediate):
+    values = np.array([0.25, 2.0])
+    x = lunar.Tensor(values, requires_grad=True)
+    z = x * lunar.Tensor(1j, dtype="complex128")
+    assert_close_torch(z, to_torch(values) * 1j)
+    out = lunar.ops.abs(z).sum() if intermediate else z
+    with pytest.raises(RuntimeError, match="(?i)complex"):
+        out.backward(np.ones_like(out.data))
+
+
+@pytest.mark.xfail(strict=True, reason="K-427")
+def test_complex_scalar_in_real_loss(lunar):
+    # Once the scalar is promoted, K-109 must still reject the complex intermediate.
+    values = np.array([0.25, 2.0])
+    x = lunar.Tensor(values, requires_grad=True)
+    loss = lunar.ops.abs(x * 1j).sum()
+    assert_close_torch(loss, torch.abs(to_torch(values) * 1j).sum())
+    with pytest.raises(RuntimeError, match="(?i)complex"):
+        loss.backward()
+
+
+@pytest.mark.parametrize(
+    "encoding",
+    [
+        pytest.param("cp1250", marks=pytest.mark.xfail(strict=True, reason="K-099")),
+        pytest.param("cp1252", marks=pytest.mark.xfail(strict=True, reason="K-099")),
+        "utf-8",
+    ],
+)
+def test_visualize_shared_subgraph(lunar, encoding):
+    x = lunar.Tensor([1.0, 2.0], requires_grad=True)
+    shared = x * x
+    root = shared + (-shared)
+    with TextIOWrapper(BytesIO(), encoding=encoding, errors="strict") as stream:
+        with redirect_stdout(stream):
+            root.visualize(mode="text")
+        stream.flush()
+        tree = stream.buffer.getvalue().decode(encoding)
+
+    lines = tree.splitlines()
+    assert lines[0].startswith("Tensor(") and "<- add" in lines[0]
+    assert sum("<- multiply" in line for line in lines) == 2
+    assert any(line.startswith("    Tensor(") for line in lines)
+    assert "(already visited)" in tree
+    if encoding == "utf-8":
+        assert "↳ (already visited)" in tree
 
 
 @pytest.mark.parametrize("requires_grad", [False, True])
