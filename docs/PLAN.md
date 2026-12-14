@@ -279,6 +279,7 @@ w tabeli są potwierdzone, a kolejność wynika z tego, co blokuje kolejne zadan
 | F2.6N | N | Naprawa K-223, K-274–K-278; `drop_last` | jw. | zielone na CPU i GPU; L2 | Codex · high |
 | F2.6a | T | Części pętli treningowej: `GradientProcessor` (D-064), `SchedulerManager` bez schedulerów, `accuracy`, `History`, `bar` | pętla w PyTorchu, `clip_grad_*`, scikit-learn | testy + xfail K-258, K-279–K-281, K-289, K-290 | Codex · high |
 | F2.6aN | N | Naprawa K-258, K-279, K-280, K-281, K-289, K-290 | jw. | zielone; L2 | Codex · high |
+| F2.6b | T+N | Luki z przeglądu F2.6aN-C (Z-060): gradienty po „skip”, `[GradStats]`, gradient 0-d, opcje zmienione po utworzeniu procesora, kształt etykiet w `accuracy`; potem naprawa K-341–K-345 | ręcznie policzone wartości i kontrakt D-064 | zielone na CPU i GPU; dwa uszkodzenia z przeglądu dają porażkę | Codex · medium |
 | F2.7 | T | `Trainer`: `train`, `evaluate`, akumulacja, AMP (uwaga pod tabelą), historia; kontrakt `to_compute()` (D-062) | ta sama pętla w PyTorchu, `torch.amp.GradScaler`; przeuczenie partii (`slow`) | testy + xfail K-245, K-252, K-257, K-282–K-285 | Codex · xhigh |
 | F2.7N | N | Naprawa K-245, K-252, K-257, K-282–K-285 | jw. | zielone na CPU i GPU; Trainer = L3 | Codex · xhigh |
 | F2.8 | S | `examples/01_mlp_mnist.py` — trening na CPU i po `use_gpu()`; czasy do STATUS.md | accuracy na zbiorze testowym | ≥ 97% na CPU i GPU → **M1** | Codex · medium |
@@ -1457,6 +1458,50 @@ Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadn
 Jeśli nie ma uwag — napisz to wprost.
 ```
 
+#### F2.6b — luki i poprawki w komponentach treningu (T+N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F2.6b (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
+Zakres testów: tests/train/gradient_processor/test_gradient_processor.py i tests/train/utils/test_accuracy.py.
+Zakres naprawy: lunarlearn/train/gradient_processor/gradient_processor.py i lunarlearn/train/utils/utils.py. `Trainer` nie zmieniaj (F2.7N).
+Przeczytaj w docs/STATUS.md „Przegląd F2.6aN-C”, D-064 i K-341–K-345. Użyj istniejących `_model` i `_process_one`.
+Testy i poprawki z tego promptu sprawdzono próbnie poza repo.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki.
+Część A. Kod jest tu poprawny, więc testy mają przejść od razu, bez xfail. Jeśli któryś nie przechodzi, zapisz K i zgłoś.
+1. „skip” po dwóch wywołaniach `accumulate()`, z inf w jednym z dwóch parametrów: `process` zwraca False, a oba gradienty są dokładnie
+   takie jak przed wywołaniem, czyli zostają sumą, a nie średnią.
+2. `[GradStats]` (`capsys`): w 100 przyjętych krokach, przeplatanych odrzuconymi, wypis pojawia się tylko w krokach 50 i 100.
+Część B. xfail(strict=True) z numerem K:
+3. K-341: gradient 0-d float32 i dwie partie. Osobno polityka „zero” z inf, `clip_norm`, `clip_norm_per_layer` i `clip_value`. Wynik jest
+   tablicą backendu o kształcie () i typie float32, z poprawną wartością. Dodaj wariant z markerem `gpu`, bez xfail, bo tam błąd nie występuje.
+4. K-342: opcja zmieniona w słowniku po utworzeniu procesora działa tak samo, jak podana od razu. Osobno `nan_inf_policy`, `grad_noise_std`,
+   `grad_noise_decay` (przy włączonym szumie) i `grad_ema_decay`, z tym samym seedem. Dla EMA potrzebne są co najmniej dwa kroki.
+   Nieznana polityka wpisana później → ValueError przy `process`.
+5. K-343: `accuracy` z indeksami klas (B, 1) dla predykcji (B, C) oraz (B, 1, H, W) dla (B, C, H, W) → ValueError.
+6. K-344: `process` bez `accumulate()` → RuntimeError.
+7. K-345: polityka „warn”, kroki z normą 5, potem z NaN (osobno inf) i znowu z normą 5 → `grad_norm_ema` równe 5, `grad_norm_var` równe 0.
+
+Kontrola czułości, na kopii poza repo. Każda zmiana musi dać porażkę:
+- przypisanie średnich do `p.grad` przed `_detect_invalid`;
+- wypis `[GradStats]` w każdym kroku;
+- z tymczasowymi poprawkami: cofnięcie każdej z pięciu poprawek osobno.
+
+COMMIT 2 — naprawa K-341–K-345. W testach usuń tylko markery xfail.
+- K-341: `xp.asarray(p.grad / count)`, a w clippingu wartości `xp.clip(..., out=p.grad)`.
+- K-342: czytaj wszystkie opcje w chwili użycia, jak `clip_norm`. `nan_inf_policy`, `noise_std`, `noise_decay` i `ema_decay` zostają
+  dostępne jako atrybuty do odczytu (np. `property`), bo używają ich testy. Politykę sprawdzaj w konstruktorze i w `process`, zanim zmienisz
+  licznik lub gradienty.
+- K-343: przed porównaniem sprawdź, czy kształt etykiet jest równy kształtowi przewidzianych klas. W komunikacie podaj oba kształty.
+- K-344: RuntimeError z podpowiedzią, żeby po każdym `backward()` wywołać `accumulate()`. Popraw opis wyniku False i sekcję `Raises`.
+- K-345: pomiń aktualizację statystyk, gdy średnia norma nie jest skończona. Krok nadal jest przyjęty i liczony.
+Wyjątek z K-344 i odczyt opcji z K-342 zmieniają publiczne zachowanie, więc zapisz je w dzienniku decyzji jako uzupełnienie D-064.
+W opisie commita wyjaśnij, dlaczego dzielenie tablicy 0-d zmienia później typ gradientu i dlaczego (B,) == (B, 1) porównuje każdą parę.
+Na końcu `pytest`, `pytest -m gpu` i `ruff check`.
+```
+
 #### F2.7 — Trainer (T)
 
 **Agent · effort:** Codex · xhigh
@@ -1473,6 +1518,7 @@ poprawkami K-257 i pozostałych K, a potem oznacz każdy test tym K, który napr
 
 1. Wagi po 2 epokach jak w PyTorchu (CPU, float64): SGD i Adam, akumulacja 1, 2 i 3 przy 7 partiach. Niepełna grupa na końcu epoki też daje
    krok, podzielony przez faktyczną liczbę partii. Osobno z `clip_norm` i `clip_value` ustawionymi w `gradient_options`.
+   Opcje wpisane do `trainer.gradient_options` po utworzeniu `Trainer` działają, także `nan_inf_policy` i `grad_noise_std` (K-342).
 2. Kolejność kroku przy AMP (marker `gpu`, K-245, Z-048): po ostatnim `backward` grupy `unscale_grads`, potem `process`, krok
    i `update_scale()` raz. Przy S = 16, gradiencie 3 i `clip_norm=2` optymalizator dostaje 2, a nie 2/16.
    Porównaj wagi i ciąg skali z pętlą GradScaler, także z akumulacją i `growth_interval` mniejszym niż liczba kroków.
@@ -1526,6 +1572,7 @@ Zakres zmian: lunarlearn/train/trainer.py i core/tensor/parameter.py (`_compute_
 - K-285: waż stratę liczbą próbek. W `train` średnia epoki zostaje średnią z partii, opisz to w docstringu.
 - Callbacków nie naprawiaj (K-286, F4).
 Uzupełnij docstringi `Trainer`, `train` i `evaluate` po angielsku: argumenty, łączna liczba epok, akumulacja, AMP, krótki przykład.
+Opisz też `gradient_options`: opcje zmienia się w istniejącym słowniku, bo procesor gradientów nie widzi nowego obiektu.
 W opisie commita wyjaśnij, dlaczego clipping musi iść po odskalowaniu (2/16 zamiast 2) i dlaczego skala zmienia się także po odrzuconym kroku.
 Na końcu `pytest`, `pytest -m gpu` i `pytest -m slow tests/train`. Trainer ma osiągnąć L3 w tabeli modułów.
 ```
@@ -1679,3 +1726,4 @@ Commit: "W{n}: ...".
 | 2026-12-13 | Nowe zadania F2.3a (T) i F2.3aN (N) przed F2.4: pięć luk w testach z przeglądu F2.3N-C oraz K-325–K-327 (Z-056, Z-057). K-325 trafia do F2.3aN, a nie do F3 gr. 0, jak proponowało Z-056. W F3 gr. 10 test biasu przy wspólnej wadze (K-269). | Polecenie właściciela po F2.3N-C. Pięć zepsutych wersji `Dense` przechodziło wszystkie testy warstw. K-325–K-327 dotyczą tych samych dwóch plików, a `Dense` i `Dropout` są potrzebne do M1. |
 | 2026-12-13 | Nowe zadania F2.5a (T) i F2.5aN (N) przed F2.6: dwie luki w testach z przeglądu F2.5N-C, zanik na GPU oraz K-332 (cztery klasy podstawowe) i K-334 (Z-058). W F3 gr. 6 reszta K-332, K-333 i poprawiony opis K-270. K-328 do F4. | Polecenie właściciela po F2.5N-C. Delegowany krok gubi ustawienia warstwy, więc `AdamW` stosuje zanik mimo `decay_exempt`. Cztery klasy z K-270 mają już własny zanik i poprawka skopiowana z `AdamW` zastosowałaby go dwa razy. STATUS.md kierował K-328 do F4 bez wpisu w planie. |
 | 2026-12-14 | F6 obejmuje wspólne testy loaderów na lokalnych danych na CPU i GPU (Z-059). | Decyzja właściciela po F2.6. K-276 dotyczy wielu zbiorów, a F2.6 sprawdza tylko MNIST. |
+| 2026-12-14 | Nowe zadanie F2.6b (T+N) przed F2.7: dwie luki w testach z przeglądu F2.6aN-C oraz K-341–K-345 (Z-060). W F2.7 test opcji zmienionych po utworzeniu `Trainer`, w F2.7N opis `gradient_options`. | Polecenie właściciela po F2.6aN-C. Polityka NaN/inf i szum ustawione w `Trainer.gradient_options` są dziś po cichu ignorowane, a skalarny parametr traci typ przy akumulacji. Jedno zadanie zamiast pary, bo poprawki są małe i leżą w dwóch plikach. |
