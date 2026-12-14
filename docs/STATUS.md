@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-14 — naprawy F3.2N. Następne zadanie F3.2N-C.
+Ostatnia aktualizacja: 2026-12-14 — przegląd F3.2N-C. Następne zadanie F3.2a.
 
 ---
 
@@ -14,9 +14,46 @@ Ostatnia aktualizacja: 2026-12-14 — naprawy F3.2N. Następne zadanie F3.2N-C.
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.2N-C** — przegląd F3.2 i F3.2N. Potem F3.2a i F3.2aN dla K-423 i K-425. |
-| Testy | F3.2N na `f5166ef`. `pytest` — 4704 passed (89 s). `pytest -m gpu` — 3930 passed (267 s, osobny cache CuPy). W obu 0 failed, 0 skipped i 0 xfailed. `ruff check lunarlearn tests` — 69 wcześniejszych problemów, w zmienionych plikach tylko F841 (`outN` w `utils.py`, poza zakresem). Ostatni przebieg slow w F3.1N — 60 passed. |
+| Następne zadanie | **F3.2a** — testy granic grafu i sprzątania w `checkpoint` (K-423, K-425). Najpierw decyzja o Z-071. |
+| Testy | F3.2N-C: `pytest` — 4745 passed (68 s). `pytest -m gpu` — 3950 passed (80 s). W obu 0 failed, 0 skipped i 0 xfailed. `ruff check lunarlearn tests` — 69 wcześniejszych problemów, zmienione pliki czyste. Ostatni przebieg slow w F3.1N — 60 passed. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
+
+### Przegląd F3.2N-C — F3.2 i F3.2N
+
+Sprawdzono `dfb0791`, `f5166ef` i `7bb54f2`. Naprawy dziesięciu K są poprawne i usuwają przyczyny. Wyrocznie testów są niezależne, a diff testów
+w N to wyłącznie 15 markerów `xfail`. Zakres i opisy commitów są zgodne z promptami. Przegląd dodał 61 przypadków (41 CPU, 20 GPU).
+Poziomy modułów bez zmian. Nowe problemy K-428–K-431 opisuje §6, propozycję Z-071 §8.
+
+- **Gradient zespolony.** Na CPU i GPU sprawdzono 55 dróg. `astype`, `to`, `concatenate`, `Parameter.data = ...`, `load_state_dict`, AMP i `checkpoint`
+  kończą się błędem. Pozostaje hook gradientu (K-428).
+- **±∞ w `relu`, `max`, `min`.** Po 1500 losowych prób na urządzenie w float16 i float32 dokładnie zgodnych z PyTorchem. W powtórzonej próbie K-350 (400 sieci z AMP, GPU)
+  decyzje o odrzuceniu kroku są identyczne. Wejście z NaN daje jednak w `max` i `min` gradient 0 (K-429).
+- **`power`.** 195 porównań na urządzenie, w tym podstawa 0, −0, ∞ i NaN. Jedyna różnica: dla −0 i stałego wykładnika ±0,5 PyTorch liczy przez `sqrt` i daje przeciwny znak
+  nieskończoności. LunarLearn trzyma się reguły IEEE dla `pow`.
+- **Czas tworzenia z list**, 2 mln elementów: listy liczb całkowitych bez zmian (ok. 112 ms). Listy liczb zmiennoprzecinkowych z typem całkowitym 115 → 612 ms,
+  bo przechodzą przez tablicę obiektów. Przypadek rzadki, bez K.
+- **`checkpoint`.** 3000 losowych programów na CPU i 2000 na GPU, w tym 2247 z wyjątkiem przy rekalkulacji: zagnieżdżenie do trzech poziomów, `gpu_scope`, `precision_scope`, `autocast`,
+  `use_cpu`, `use_gpu`, `set_seed` i dropout w segmencie, przed nim i przed `backward`. Wyniki, gradienty, dalsze losowania i ustawienia są identyczne jak bez `checkpoint`.
+  Na kodzie sprzed naprawy ta sama próba wykrywa różnice w 131 z 300 programów. Segment CPU nie tworzy kontekstu CUDA (`cuCtxGetCurrent` zwraca 3).
+- **Literały zespolone.** 414 porównań typów i wartości na urządzenie, także dla zwykłych liczb, bez różnic. W 10 z nich PyTorch nie obsługuje działania (odejmowanie bool, porządek liczb zespolonych).
+  `Tensor(1+2j, dtype="float64")` nadal zgłasza `TypeError`.
+
+**Kontrola czułości na kopii poza repo**, 53 uszkodzenia. Wszystkie warianty z promptu T wykryły dotychczasowe testy. 32 przeszły niezauważone:
+23 wykrywają nowe testy, a 9 nie zmienia zachowania (np. kolejność rejestratorów losowań, bo `checkpoint` wewnątrz forwardu innego `checkpoint` działa w `no_grad()`).
+
+| Uszkodzenia niewykryte przez dotychczasowe testy | Dopisany test |
+|---|---|
+| Brak kontroli w `Parameter.data`, `Parameter.grad` i przy wczytywaniu wag lub gradientu | `test_parameter_rejects_complex_update` |
+| Brak kontroli w `Tensor.load_state_dict` | `test_tracked_tensor_rejects_complex_state` |
+| Pominięty gradient początkowy, pominięte liście albo graf urwany na zespolonym `astype` lub `to` | `test_backward_rejects_every_complex_path` |
+| Kontrola dopiero przy odwiedzeniu węzła | `test_rejected_complex_pass_changes_no_gradient` |
+| Zawsze complex64, zawsze complex128, pominięty `backend.DTYPE` albo typ tensora | `test_complex_literal_dtype_matches_torch` |
+| Sprawdzane tylko maksimum listy, pominięte krotki, skalary NumPy w liście mieszanej | `test_integer_sequence_overflow` |
+| Pusta lista, utrata precyzji int64 przez float64 | `test_integer_sequence_matches_torch` |
+| `0 ** −1` lub `log(0)` liczone mimo wyzerowania wyniku | `test_power_at_zero_matches_torch_without_warnings` |
+| Brak zera dla wykładnika 0 przy nieskończonym gradiencie | `test_power_zero_exponent_stops_infinite_gradient` |
+| `slice` z pojedynczym indeksem GPU poza krotką | `test_slice_host_array_with_single_gpu_index` |
+| Rejestrator losowań aktywny po wyjściu z segmentu | `test_checkpoint_stops_recording_after_forward` |
 
 ### F3.2N — naprawa przypadków brzegowych rdzenia
 
@@ -294,8 +331,8 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Obszar | Ścieżka | Status | Cel | Teraz | Uwagi / problemy |
 |---|---|---|---|---|---|
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L4 | Pomocniki, konteksty, CLI, stan generatorów i wycofanie zmian po błędach sprawdzone na CPU/GPU. Po `use_gpu()` predykcja, gradient i krok SGD w float32 zgadzają się z CPU. Wynik CPU potwierdzony w PyTorchu. Strażnik K-004 przechodzi. F3.2N potwierdziło obsługę oczekującego ziarna w `checkpoint` na CPU i GPU. |
-| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L4 | Gradienty, hooki, kopie, maski i promocja typów sprawdzone na CPU. Transfery z gradientem i `checkpoint` zgodne z PyTorchem, także na CuPy. Sprawdzono wczytywanie danych i gradientów między urządzeniami oraz narzędzia konwolucji i interpolacji grupy C. F1.7dN potwierdza zwalnianie wyników pośrednich w `checkpoint` (K-195). Sprawdzono rzeczywisty brak pamięci w puli CuPy i ponowienia po `MemoryError` (K-194). F3.1N potwierdziło zwalnianie grafu po `backward` oraz odtwarzanie losowań i `autocast` w `checkpoint` na CPU i GPU. F3.2N zamknęło K-099, K-109, K-220, K-221, K-420, K-422, K-424 i K-427. Otwarte K-423 i K-425 (F3.2a), K-419 (F3.9), K-015 (F3.26) oraz K-421 (F3.14, F7). F2.7N potwierdziło D-062 (K-252). |
-| Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. Grupa C obejmuje ścieżki awaryjnego przetwarzania kolumn z F1.7c, a grupa A granice `clip` z F1.7e. Grupa B przechodzi przypadki brzegowe `logsumexp`, powtórzonych zapisów `scatter` i gradientów `concatenate(axis=None)`. Testy A–D działają po przełączeniu w jednym procesie. 469 przypadków float32 sprawdza urządzenie wyników i gradientów przy przeciwnym ustawieniu backendu. F3.2N zamknęło K-109, K-221, K-313 i K-350. |
+| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L4 | Gradienty, hooki, kopie, maski i promocja typów sprawdzone na CPU. Transfery z gradientem i `checkpoint` zgodne z PyTorchem, także na CuPy. Sprawdzono wczytywanie danych i gradientów między urządzeniami oraz narzędzia konwolucji i interpolacji grupy C. F1.7dN potwierdza zwalnianie wyników pośrednich w `checkpoint` (K-195). Sprawdzono rzeczywisty brak pamięci w puli CuPy i ponowienia po `MemoryError` (K-194). F3.1N potwierdziło zwalnianie grafu po `backward` oraz odtwarzanie losowań i `autocast` w `checkpoint` na CPU i GPU. F3.2N zamknęło K-099, K-109, K-220, K-221, K-420, K-422, K-424 i K-427. Otwarte K-423 i K-425 (F3.2a), K-428, K-430 i K-431 (Z-071), K-419 (F3.9), K-015 (F3.26) oraz K-421 (F3.14, F7). F2.7N potwierdziło D-062 (K-252). |
+| Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. Grupa C obejmuje ścieżki awaryjnego przetwarzania kolumn z F1.7c, a grupa A granice `clip` z F1.7e. Grupa B przechodzi przypadki brzegowe `logsumexp`, powtórzonych zapisów `scatter` i gradientów `concatenate(axis=None)`. Testy A–D działają po przełączeniu w jednym procesie. 469 przypadków float32 sprawdza urządzenie wyników i gradientów przy przeciwnym ustawieniu backendu. F3.2N zamknęło K-109, K-221, K-313 i K-350. Otwarte K-429 (Z-071). |
 | Mixed precision | `amp/` | Rdzeń | L4 | L4 | D-058 wdrożona. Redukcje i straty zachowują typ mastera. Potwierdzono gradienty na CPU i GPU, na CPU również wspólną skalę dwóch modeli względem `torch.amp.GradScaler`. F1.10b pokrywa akumulację, przerwanie iteracji, zwalnianie modeli oraz stan skalera. F2.7N potwierdziło integrację z `Trainer`, w tym odskalowanie przed clippingiem i aktualizację skali po odrzuceniu kroku. |
 | Module, kontenery, Stateful | `nn/*.py`, `nn/layers/base_layer.py`, `core/stateful.py` | Rdzeń | L4 | L2 | Zgodność forwardu i gradientów `Sequential` z PyTorchem. F2.1N potwierdziło przejście po drzewie, unikatowe parametry, inspekcję, niezależne kopie stanu i wczytanie leniwych wag przed pierwszym forwardem. Sprawdzono wczytanie stanu CPU ↔ GPU i zachowanie cykli oraz współdzielenia przez `Stateful.to`. F2.1a pokrywa kopie zwykłych tablic, ponowny zapis stanu odłożonego, tryby po `summary`, liczniki i krotki. F2.1aN potwierdza gradienty po `summary`, inspekcję dzieci warstw, `SharedBlock` dla zwykłego `Module`, przejście po zagnieżdżonych sekwencjach i walidację ich długości przy wczytywaniu stanu. F2.5N potwierdziło czyszczenie gradientu przez `Module.zero_grad` (K-095). Otwarte K-304 (F3, F7), K-302 i K-305 (F4). |
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L4 | F2.2N potwierdziło wartości i gradienty aktywacji oraz rozkłady i ortogonalność wag na CPU i w przypadkach GPU z F2.2. F2.2a sprawdza flagę `uniform`, losowość `Orthogonal` i domyślny bias. F2.2aN potwierdziło pojedyncze wywołanie hooków na wyniku końcowym, zachowanie float32 przy skalowaniu wag i działanie `leaky_relu` na CPU przy aktywnym GPU. Integracja z warstwami konwolucyjnymi i RNN pozostaje w K-060 i K-265. F3.2N potwierdziło gradient przybliżonego GELU po naprawie `power` (K-313). |
@@ -701,6 +738,10 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-425 | otwarte | `core/tensor/utils.py:393–410` | Sprzątanie prywatnego grafu zaczyna się dopiero po rekalkulacji i sprawdzeniu jej wyniku. Na CPU i GPU przy wyłączonym `gc` słaba referencja do iloczynu w segmencie pozostaje żywa po wyjątku hooka aktywacji rzucanym tylko przy włączonym autogradzie. Tak samo przy zmianie kształtu z (1,) na () podczas rekalkulacji. Objąć sprzątaniem tworzenie i walidację, śledzić lokalne węzły również przed powstaniem `re_out`. Zachować grafy zewnętrzne (Z-068). Zadanie: F3.2a. |
 | K-426 | otwarte | `ml/linear/logistic_regression.py:29–32,49–58` | Regresja po `3930b3f`. Dla X = [−2, −1, 1, 2] z `requires_grad=True`, etykiet [0, 0, 1, 1] i `max_iter=2` druga iteracja `fit` wpada na zwolniony graf `reshape` utworzony przed pętlą. Tak samo dla macierzy cech będącej wynikiem operacji z gradientem. CPU i GPU, bez AMP, na `f323e7f` oba przypadki kończą trening. Traktować cechy jako stałe dane estymatora i odłączyć je przed zmianą kształtu (Z-069). Zadanie: F5. |
 | K-427 | naprawione (`f5166ef`) | `core/tensor/utils.py:52–64`, `tensor.py:65,179` | Dla rzeczywistego x wyrażenie `x * 1j` zgłasza `TypeError` już w przód. `_operand_dtype` rozpoznaje wyższy rodzaj `c`, ale wybiera rzeczywisty `backend.DTYPE`. PyTorch daje wynik zespolony. Wymagana promocja przy typie wywnioskowanym z `like`, bez zmiany błędu przy jawnym rzutowaniu na float (K-213). Po promocji pozostaje K-109. W F3.2 ścisły xfail, Z-070. Literał zespolony dostaje complex64 dla float16/32 i complex128 dla float64. Przy typie całkowitym lub bool decyduje `backend.DTYPE`. Jawny typ rzeczywisty nadal powoduje `TypeError` dla `1+2j`. |
+| K-428 | otwarte | `core/tensor/tensor.py:786–796` (`_backpropagate`) | Hook gradientu może zwrócić tablicę zespoloną, a kontrola K-109 obejmuje tylko gradient początkowy i dane tensorów. Dla x = [0,5, 2] i `(x * 2).sum()` hook `lambda g: g * 1j` na x zostawia po cichu `x.grad = [2j, 2j]`. Na wyniku pośrednim `x * 2` daje `x.grad = [0, 0]`, bo rzutowanie odrzuca część urojoną (`ComplexWarning`). CPU i GPU. PyTorch zgłasza `RuntimeError` o zmianie typu przez hook. Naprawa: sprawdzić typ wyniku hooka w pętli hooków. Proponowane zadanie: F3.2a (Z-071). |
+| K-429 | otwarte | `core/tensor/ops.py:1396–1401` (`_extreme_reduction`: `max`, `min`) | Regresja po `f5166ef`. Dla x = [NaN, 1, 2] wynik to NaN, ale gradient wynosi [0, 0, 0]. Przed naprawą K-350 był to NaN w całym wycinku. `torch.max(x, dim)` daje [1, 0, 0], a `torch.amax` NaN. Przyczyna: `NaN == NaN` to fałsz, więc żadna pozycja nie jest ekstremum, a `where` wybiera same zera. NaN znika z gradientu i może ominąć kontrolę kroku w AMP. CPU i GPU. Próba na kopii: `tied = (a.data == extrema) \| (xp.isnan(a.data) & xp.isnan(extrema))` daje wynik jak `torch.max`, a `tests/core` przechodzi na CPU. Proponowane zadanie: F3.2a (Z-071). |
+| K-430 | otwarte | `core/tensor/tensor.py:12–24,87–90` | `Tensor([1+2j], dtype="float32")` i `Tensor([1+2j], dtype="int64")` dają 1 tylko z `ComplexWarning`. Tak samo bez `dtype`, bo domyślny typ jest rzeczywisty. Skalar `1+2j` zgłasza `TypeError` (K-213), PyTorch robi to także dla list. Błąd sprzed F3.2. Tablice i skalary NumPy PyTorch rzutuje na float z ostrzeżeniem, więc tu bez zmian. Proponowane zadanie: F3.2a (Z-071). |
+| K-431 | otwarte, drobne | `core/tensor/tensor.py:758–765`, `core/tensor/utils.py` (`checkpoint`) | Gdy zespolony jest tylko wynik pośredni wewnątrz segmentu, błąd pojawia się dopiero przy rekalkulacji. Dla `checkpoint(lambda v: ops.abs(v * 1j), x).sum() + (w * w).sum()` w zależności od kolejności składników `w.grad` zostaje wpisany przed `RuntimeError`. Bez `checkpoint` odrzucony przebieg nie zmienia gradientów. Gradient x nie powstaje w żadnym wariancie. Wystarczy opisać to w docstringu albo zapamiętać z forwardu, że segment miał wynik zespolony. Proponowane zadanie: F3.2a (Z-071). |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -722,7 +763,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`.
-Ostatni numer: Z-070.
+Ostatni numer: Z-071.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -741,3 +782,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-068 | 2026-12-14 | F3.1N-C, Codex | Przed F3.9 dodać osobną parę T/N dla K-423 i K-425. Sprawdzić granice grafu przy wewnętrznym `no_grad()` i zwalnianie częściowego grafu przy wyjątku w trakcie rekalkulacji. | przyjęta → nowe F3.2a, F3.2aN i F3.2aN-C zaraz po F3.2 (tabela F3 i prompty w PLAN.md) |
 | Z-069 | 2026-12-14 | F3.1N-C, Codex | W F5 przy `ml/linear` uwzględnić K-426. Sprawdzić dwie iteracje regresji logistycznej dla wektora wymagającego gradientu i macierzy obliczonej z innego tensora, także na GPU. | przyjęta → szkic F5 w PLAN.md |
 | Z-070 | 2026-12-14 | F3.2, Codex | Dopisać K-427 do F3.2N i przeglądu F3.2N-C oraz rozszerzyć zakres `utils.py` o `_operand_dtype`. Bez promocji literału zespolonego przykład z `x * 1j` w punkcie 1 kończy się przed `backward`. | przyjęta → K-427 w F3.2N i F3.2N-C, `_operand_dtype` w zakresie F3.2N (tabela F3 i prompty w PLAN.md) |
+| Z-071 | 2026-12-14 | F3.2N-C, Claude Code | Dopisać K-428, K-429, K-430 i K-431 do F3.2a i F3.2aN. Trzy dotyczą `tensor.py` i `utils.py`, które to zadanie i tak zmienia. Dla K-429 (regresja po F3.2N) zakres trzeba rozszerzyć o `_extreme_reduction` w `ops.py`. Testy: hook zwracający tablicę zespoloną na liściu i wyniku pośrednim, `max` i `min` z NaN względem `torch.max/min(dim)`, listy liczb zespolonych z typem rzeczywistym i całkowitym. | pilna |

@@ -521,6 +521,25 @@ def test_checkpoint_first_gpu_use(lunar, gpu, entry):
     gpu.testing.assert_array_equal(actual_after, after)
 
 
+@pytest.mark.gpu
+@pytest.mark.parametrize("fail", [False, True], ids=["success", "exception"])
+def test_checkpoint_stops_recording_after_forward(lunar, gpu, fail):
+    from lunarlearn.core.tensor import checkpoint
+
+    def segment(value):
+        if fail:
+            raise ValueError("forward interrupted")
+        return value * value
+
+    lunar.set_seed(333)
+    generator = gpu.random.get_random_state()
+    with pytest.raises(ValueError, match="forward interrupted") if fail else nullcontext():
+        checkpoint(segment, lunar.Tensor([1.0, 2.0], requires_grad=True))
+    # The first GPU use comes after the segment, so its draws must not be logged.
+    lunar.use_gpu(warmup=False)
+    assert gpu.random.get_random_state() is generator
+
+
 def test_checkpoint_cpu_keeps_gpu_seed_pending(lunar, monkeypatch):
     import sys
     from types import SimpleNamespace

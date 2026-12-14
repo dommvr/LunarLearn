@@ -132,6 +132,94 @@ def test_complex_scalar_in_real_loss(lunar):
         loss.backward()
 
 
+@pytest.mark.parametrize("field", ["data", "grad"])
+def test_tracked_tensor_rejects_complex_state(lunar, field):
+    x = lunar.Tensor([1.0, 2.0], requires_grad=True)
+    with pytest.raises(ValueError, match="(?i)complex"):
+        x.load_state_dict({field: np.array([1j, 2.0])})
+    np.testing.assert_array_equal(x.data, [1.0, 2.0])
+    assert x.grad is None
+
+
+@pytest.mark.parametrize(
+    "path", ["astype", "to", "concatenate", "checkpoint", "upstream", "leaf", "assigned data"]
+)
+@pytest.mark.filterwarnings("ignore:Casting complex values")
+def test_backward_rejects_every_complex_path(lunar, path):
+    from lunarlearn.core.tensor import checkpoint
+
+    x = lunar.Tensor([0.25, 2.0], requires_grad=True)
+    other = lunar.Tensor([1.0, 3.0], requires_grad=True)
+    upstream = np.array([1j, 2.0])
+    factor = lunar.Tensor(upstream, dtype="complex128")
+    with pytest.raises(RuntimeError, match="(?i)complex"):
+        if path == "upstream":
+            (x * other).backward(upstream)
+        elif path == "leaf":
+            x.backward(upstream)
+        else:
+            if path == "astype":
+                # The result is real again, so only the intermediate tensors are complex.
+                out = lunar.ops.abs(x.astype("complex128") * factor)
+            elif path == "to":
+                out = lunar.ops.abs(x.to(dtype="complex128") * factor)
+            elif path == "concatenate":
+                out = lunar.ops.abs(lunar.ops.concatenate([x, factor]))[:2]
+            elif path == "checkpoint":
+                out = checkpoint(lambda value: lunar.ops.abs(value * factor), x)
+            else:
+                x.data = upstream
+                out = lunar.ops.abs(x)
+            (out * 2.0).backward(np.ones(2))
+    assert x.grad is None
+
+
+def test_rejected_complex_pass_changes_no_gradient(lunar):
+    x = lunar.Tensor([0.25, 2.0], requires_grad=True)
+    other = lunar.Tensor([1.0, 3.0], requires_grad=True)
+    calls = []
+    other.register_grad_hook(calls.append)
+    for parts in ([lunar.ops.abs(x * 1j), other * 2.0], [other * 2.0, lunar.ops.abs(x * 1j)]):
+        with pytest.raises(RuntimeError, match="(?i)complex"):
+            (parts[0] + parts[1]).sum().backward()
+        assert x.grad is None and other.grad is None and not calls
+
+
+@pytest.mark.parametrize(
+    "value,dtype",
+    [
+        ([-129, 0], "int8"),
+        ((np.int64(300), 0), "uint8"),
+        # NumPy infers float64 for this mix, which cannot hold 2**64 - 1 exactly.
+        ([np.uint64(2**64 - 1), np.int64(-1)], "int64"),
+        ([0.5, np.int64(300)], "uint8"),
+    ],
+    ids=["lower bound", "tuple", "mixed integers", "float"],
+)
+def test_integer_sequence_overflow(lunar, value, dtype):
+    with pytest.raises((RuntimeError, ValueError), match="(?i)overflow"):
+        torch.tensor(value, dtype=getattr(torch, dtype))
+    with pytest.raises(OverflowError):
+        lunar.Tensor(value, dtype=dtype)
+
+
+@pytest.mark.parametrize(
+    "value,dtype",
+    [
+        ([np.uint64(2**53 + 1), np.int64(-1)], "int64"),
+        ([-128, 127], "int8"),
+        ([[], []], "int64"),
+        ([0.5, -2.7], "int32"),
+    ],
+    ids=["mixed integers", "bounds", "empty", "float"],
+)
+def test_integer_sequence_matches_torch(lunar, value, dtype):
+    expected = torch.tensor(value, dtype=getattr(torch, dtype)).numpy()
+    actual = lunar.Tensor(value, dtype=dtype)
+    assert actual.dtype == expected.dtype and actual.shape == expected.shape
+    np.testing.assert_array_equal(actual.data, expected)
+
+
 @pytest.mark.parametrize(
     "encoding",
     [

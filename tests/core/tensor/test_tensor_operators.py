@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 import torch
 
+from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 
 
@@ -17,6 +18,32 @@ def test_complex_forward_without_grad(lunar, name):
     assert not actual.requires_grad
     assert actual.dtype == expected.numpy().dtype
     assert_close_torch(actual, expected)
+
+
+@pytest.mark.parametrize("default", ["float32", "float64"])
+@pytest.mark.parametrize(
+    "dtype", ["float16", "float32", "float64", "int64", "uint8", "bool", "complex64", "complex128"]
+)
+def test_complex_literal_dtype_matches_torch(lunar, ops_backend, dtype, default):
+    # torch promotes float16 to complex32, which NumPy lacks, so its reference is float32.
+    reference = "float32" if dtype == "float16" else dtype
+    values = np.array([0, 1, 1]).astype(dtype)
+    lunar.set_dtype(default)
+    x = lunar.Tensor(ops_backend.xp.asarray(values), dtype=dtype)
+    previous = torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(getattr(torch, default))
+        ref = to_torch(values.astype(reference))
+        for fn in (
+            lambda v: v * 1j, lambda v: 1j * v, lambda v: v + 1j, lambda v: v / 1j,
+            lambda v: (v + 2) ** 1j,
+        ):
+            actual, expected = fn(x), fn(ref)
+            assert actual.device == ops_backend.get_device()
+            assert actual.dtype == expected.numpy().dtype
+            assert_close_torch(actual, expected)
+    finally:
+        torch.set_default_dtype(previous)
 
 
 @pytest.mark.parametrize("op", [2, 3, "gelu"])
@@ -95,6 +122,35 @@ def test_finite_gradient_shared_between_tied_extrema(lunar, name):
     assert_close_torch(x.grad, ref.grad)
 
 
+@pytest.mark.parametrize("tracked", [False, True], ids=["fixed", "tracked"])
+def test_power_at_zero_matches_torch_without_warnings(lunar, tracked):
+    # Exponents 0, 1 and 2 keep both derivatives finite for a zero base.
+    base, powers = np.array([[0.0], [2.0]]), np.array([0.0, 1.0, 2.0])
+    x = lunar.Tensor(base, requires_grad=True)
+    exponent = lunar.Tensor(powers, requires_grad=tracked)
+    ref, ref_exponent = to_torch(base, requires_grad=True), to_torch(powers, requires_grad=tracked)
+    upstream = np.array([[1.5, -2.0, 0.5], [3.0, 1.0, -1.0]])
+    (ref ** ref_exponent).backward(to_torch(upstream))
+    with np.errstate(all="raise"):
+        (x ** exponent).backward(upstream)
+    assert_close_torch(x.grad, ref.grad)
+    if tracked:
+        assert_close_torch(exponent.grad, ref_exponent.grad)
+    else:
+        assert exponent.grad is None
+
+
+def test_power_zero_exponent_stops_infinite_gradient(lunar, ops_backend):
+    # x ** 0 is the constant 1, so an overflowed upstream gradient must not give inf * 0 = NaN.
+    values = np.array([0.0, 2.0, -3.0])
+    upstream = np.array([np.inf, -np.inf, np.inf])
+    x = lunar.Tensor(values, requires_grad=True)
+    ref = to_torch(values, requires_grad=True)
+    (x ** 0).backward(ops_backend.xp.asarray(upstream))
+    (ref ** 0).backward(to_torch(upstream))
+    assert_close_torch(x.grad, ref.grad, rtol=0, atol=0)
+
+
 @pytest.mark.gpu
 @pytest.mark.parametrize("kind", ["tensor", "array"])
 def test_slice_host_array_with_gpu_index(lunar, gpu, kind):
@@ -107,6 +163,14 @@ def test_slice_host_array_with_gpu_index(lunar, gpu, kind):
     actual = lunar.ops.slice(values, (index, slice(1, None)))
     assert actual.device == "gpu"
     assert_close_torch(actual, to_torch(values)[to_torch(indices), 1:])
+
+
+@pytest.mark.gpu
+def test_slice_host_array_with_single_gpu_index(lunar, gpu):
+    values = np.arange(12, dtype=np.float64).reshape(4, 3)
+    actual = lunar.ops.slice(values, gpu.asarray([3, 0]))
+    assert actual.device == "gpu"
+    assert_close_torch(actual, values[[3, 0]])
 
 
 @pytest.mark.parametrize("op", [sub, truediv, pow])
