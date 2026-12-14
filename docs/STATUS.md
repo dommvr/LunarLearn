@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-14 — F2.9 zakończone, M1 potwierdzony, F3 rozpisana. Następne zadanie to F3.1.
+Ostatnia aktualizacja: 2026-12-14 — F3.1 (T) zakończone. Następne zadanie to F3.1N.
 
 ---
 
@@ -14,9 +14,38 @@ Ostatnia aktualizacja: 2026-12-14 — F2.9 zakończone, M1 potwierdzony, F3 rozp
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.1 (T)** — zwalnianie grafu po `backward` i `checkpoint`. Potem F3.1N w Claude Code. |
-| Testy | F2.9 na `c132837`. `pytest` — 4618 passed (89 s). `pytest -m gpu` — 3899 passed (239 s). `slow` bez `gpu` i `network` — 60 passed (97 s). `network` — 2 passed. W każdym przebiegu 0 failed, 0 xfailed, 0 skipped. Ruff `lunarlearn` — 70 problemów. |
+| Następne zadanie | **F3.1N** — Claude Code, K-354, K-106 i K-253 według D-070 i testów F3.1. Przed naprawą zobacz Z-064 i wyniki poniżej. |
+| Testy | F3.1 na `8e6d5fe` z nowymi testami. `pytest` — 4614 passed, 22 xfailed (75 s). `pytest -m gpu` dla obu plików F3.1 — 10 xfailed. W obu przebiegach 0 failed, 0 skipped. `ruff check lunarlearn tests` — 70 wcześniejszych problemów, zmienione pliki czyste. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
+
+### F3.1 — testy zwalniania grafu i checkpointingu
+
+Dodano 28 przypadków. Pięć istniejących wariantów testu hooków zachowuje graf przy pierwszym przebiegu.
+W dwóch plikach łącznie 44 passed i 32 ścisłe xfail. Poziom rdzenia pozostaje L4. Bez nowych K, decyzji i pytań.
+
+| Grupa | CPU | GPU | Problem |
+|---|---|---|---|
+| `weakref` bez GC, ponowne przejście, wspólne straty, `retain_graph`, liść i pięć wariantów hooków | 1 passed (liść), 13 xfailed | 1 xfailed (pula CuPy) | K-354 |
+| `Dropout`, `ops.dropout`, `xp.random`, jawne `preserve_rng_state=True/False` | 5 xfailed | 5 xfailed | K-106 |
+| `autocast` tylko w przód lub tylko wstecz, jawny typ i zagnieżdżone wyłączenie | 4 xfailed | 4 xfailed | K-253 |
+
+- K-354. Dwie warstwy Dense na GPU, wyłączony GC, pula CuPy po kroku 3 i 20 wynosiła odpowiednio 23 040 i 127 488 B.
+  Samo sprzątanie w `Tensor.backward` pozostawia cykle w grafie budowanym przez `checkpoint`. Rekalkulacja woła
+  `_backpropagate` bezpośrednio. Trzeba zwolnić też ten graf, zatrzymując się na wejściach segmentu.
+- Wyrocznią jest PyTorch z `use_reentrant=False`. Mnożniki losowe odtwarza niezależnie ten sam backend z ustalonym ziarnem.
+  Dla AMP na CPU test podstawia dostępność GPU, żeby uruchomić politykę rzutowania na NumPy. Na GPU używa rzeczywistej dostępności.
+- Kopia poza repo z próbnymi poprawkami, oba pliki z CPU i GPU oraz `--runxfail` — 76 passed.
+  Na CPU próba przywracała stan NumPy. Dla CuPy w próbie zapisano i powtórzono próbki `random_sample` użyte przez segment.
+  To sprawdza asercje testów. Ogólne odtwarzanie stanu na GPU pozostaje do rozwiązania w F3.1N.
+
+| Uszkodzenie na kopii | Testy, które je wykryły |
+|---|---|
+| Zwolnienie tylko `_prev` albo tylko `_backward` (dwie próby) | `test_backward_releases_intermediates` i `test_backward_releases_dense_activations` (po 4 porażki) |
+| Ignorowanie `retain_graph=True` | `test_retain_graph_accumulates_until_release` i `test_checkpoint_joins_gradient_contributions_before_hooks` (7) |
+| Cichy powrót ze zwolnionego grafu | `test_backward_rejects_released_graph` i `test_retain_graph_accumulates_until_release` (4) |
+| Odtworzenie RNG bez przywrócenia stanu sprzed rekalkulacji | `test_checkpoint_preserves_rng` (3 na CPU, różne losowania po `backward`) |
+| Odtworzenie tylko `enabled` | `test_checkpoint_replays_autocast` (wariant `override` na CPU i GPU) |
+| Zwolnienie tylko grafu zewnętrznego | `test_backward_releases_dense_activations[checkpoint-block]` (1) |
 
 ### Środowisko F0.1
 
@@ -142,7 +171,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Obszar | Ścieżka | Status | Cel | Teraz | Uwagi / problemy |
 |---|---|---|---|---|---|
 | Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L4 | Pomocniki, konteksty, CLI, stan generatorów i wycofanie zmian po błędach sprawdzone na CPU/GPU. Po `use_gpu()` predykcja, gradient i krok SGD w float32 zgadzają się z CPU. Wynik CPU potwierdzony w PyTorchu. Strażnik K-004 przechodzi. |
-| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L4 | Gradienty, hooki, kopie, maski i promocja typów sprawdzone na CPU. Transfery z gradientem i `checkpoint` zgodne z PyTorchem, także na CuPy. Sprawdzono wczytywanie danych i gradientów między urządzeniami oraz narzędzia konwolucji i interpolacji grupy C. F1.7dN potwierdza zwalnianie wyników pośrednich w `checkpoint` (K-195). Sprawdzono rzeczywisty brak pamięci w puli CuPy i ponowienia po `MemoryError` (K-194). Otwarte K-354, K-106 i K-253 (F3.1), K-099, K-109, K-220 i K-221 (F3.2) oraz K-015 (F3.26). F2.7N potwierdziło D-062 (K-252). |
+| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L4 | Gradienty, hooki, kopie, maski i promocja typów sprawdzone na CPU. Transfery z gradientem i `checkpoint` zgodne z PyTorchem, także na CuPy. Sprawdzono wczytywanie danych i gradientów między urządzeniami oraz narzędzia konwolucji i interpolacji grupy C. F1.7dN potwierdza zwalnianie wyników pośrednich w `checkpoint` (K-195). Sprawdzono rzeczywisty brak pamięci w puli CuPy i ponowienia po `MemoryError` (K-194). Otwarte K-354, K-106 i K-253 (F3.1 potwierdziło je na CPU i GPU, naprawa w F3.1N), K-099, K-109, K-220 i K-221 (F3.2) oraz K-015 (F3.26). F2.7N potwierdziło D-062 (K-252). |
 | Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. Grupa C obejmuje ścieżki awaryjnego przetwarzania kolumn z F1.7c, a grupa A granice `clip` z F1.7e. Grupa B przechodzi przypadki brzegowe `logsumexp`, powtórzonych zapisów `scatter` i gradientów `concatenate(axis=None)`. Testy A–D działają po przełączeniu w jednym procesie. 469 przypadków float32 sprawdza urządzenie wyników i gradientów przy przeciwnym ustawieniu backendu. K-109, K-313 i K-350 pozostają otwarte (F3.2). |
 | Mixed precision | `amp/` | Rdzeń | L4 | L4 | D-058 wdrożona. Redukcje i straty zachowują typ mastera. Potwierdzono gradienty na CPU i GPU, na CPU również wspólną skalę dwóch modeli względem `torch.amp.GradScaler`. F1.10b pokrywa akumulację, przerwanie iteracji, zwalnianie modeli oraz stan skalera. F2.7N potwierdziło integrację z `Trainer`, w tym odskalowanie przed clippingiem i aktualizację skali po odrzuceniu kroku. |
 | Module, kontenery, Stateful | `nn/*.py`, `nn/layers/base_layer.py`, `core/stateful.py` | Rdzeń | L4 | L2 | Zgodność forwardu i gradientów `Sequential` z PyTorchem. F2.1N potwierdziło przejście po drzewie, unikatowe parametry, inspekcję, niezależne kopie stanu i wczytanie leniwych wag przed pierwszym forwardem. Sprawdzono wczytanie stanu CPU ↔ GPU i zachowanie cykli oraz współdzielenia przez `Stateful.to`. F2.1a pokrywa kopie zwykłych tablic, ponowny zapis stanu odłożonego, tryby po `summary`, liczniki i krotki. F2.1aN potwierdza gradienty po `summary`, inspekcję dzieci warstw, `SharedBlock` dla zwykłego `Module`, przejście po zagnieżdżonych sekwencjach i walidację ich długości przy wczytywaniu stanu. F2.5N potwierdziło czyszczenie gradientu przez `Module.zero_grad` (K-095). Otwarte K-304 (F3, F7), K-302 i K-305 (F4). |
@@ -416,7 +445,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-097 | otwarte | `nn/normalization/weightnorm.py:13-14`, `spectralnorm.py:27-53` | `WeightNorm` nie da się utworzyć (`Tensor` nie ma `copy`, potem `ops.norm` dostaje `Parameter` i trafia na K-090). Wywołanie `SpectralNorm` rzuca `TypeError`, bo miesza tablice z tensorem `u`. `WeightNorm.load_state_dict` (`:27,32`) przypisuje gradient ze stanu bez kopii i bez przeniesienia na urządzenie modelu, więc dwa modele wczytane z jednego stanu mają wspólną tablicę gradientu (przegląd F2.1N-C). Zadanie: F3.26. |
 | K-098 | otwarte | `nn/layers/embedding.py:22` | Przy `padding_idx` hook gradientu używa składni JAX-a `g.at[...].set(0)`, której nie ma w NumPy ani CuPy (z lektury kodu). Zadanie: F3.9. |
 | K-099 | otwarte | `core/tensor/tensor.py:503,526` (`visualize`) | Znak `↳` w trybie tekstowym rzuca `UnicodeEncodeError`, gdy wyjście używa kodowania Windows (cp1250, cp1252), np. po przekierowaniu do pliku. Potwierdzone pod cp1250 w F2.9. Zadanie: F3.2. |
-| K-106 | otwarte | `core/tensor/utils.py` (`checkpoint`) | Rekalkulacja nie odtwarza stanu RNG z forward. Dla `z * Tensor(np.random.random(3))` gradient powinien równać się mnożnikowi z forward, a dostaje świeże losowanie. Dotyczy m.in. bloków z dropout. Zadanie: F3.1, jak `preserve_rng_state=True` w PyTorchu. |
+| K-106 | otwarte | `core/tensor/utils.py:181,207,223` | Rekalkulacja nie odtwarza stanu RNG z forward. Dla `z * Tensor(np.random.random(3))` gradient powinien równać się mnożnikowi z forward, a dostaje świeże losowanie. Dotyczy m.in. bloków z dropout. `preserve_rng_state` trafia dziś do funkcji segmentu jako zwykły argument. F3.1 potwierdza na CPU i GPU, naprawa w F3.1N (Z-064). |
 | K-109 | otwarte | `core/tensor/ops.py` (`_exp_impl`, `_log_impl`, `_sqrt_impl`, `_tanh_impl`, `_multiply_impl` i inne) | Backward liczb zespolonych nie stosuje sprzężenia z konwencji PyTorcha (`grad * conj(f'(z))`). Dla `z=0.3+0.7j` oraz upstream 1 `exp` daje `1.0324+0.8696j`, a PyTorch `1.0324-0.8696j`. W przeglądzie F1.4N-C to samo wyszło dla `log`, `sqrt`, `tanh` i `multiply` (z `w=-0.4+0.2j` daje `-0.4+0.2j`, PyTorch `-0.4-0.2j`). To konwencja całego autogradu, nie jednej operacji. Według D-060 ma zgłaszać czytelny błąd. Sonda F2.9: D-060 nie jest jeszcze wdrożone. `ops.abs(x * 1j)` dla x > 0 daje gradient −1 zamiast 1, a `Parameter` z tensora zespolonego po cichu staje się rzeczywisty. Zadanie: F3.2. |
 | K-161 | otwarte | `nn/layers/conv_transpose_nd.py:119` | Z lektury warstwy wynika, że rozmiar wyjścia pomija dylatację. Efektywny rozmiar jądra to `dilation * (kernel - 1) + 1`. Przy jądrze 3 i dylatacji 2 brakuje dwóch pozycji. Zadanie: F3.7. |
 | K-162 | otwarte | `nn/layers/conv_nd.py:163,193`, `nn/layers/conv_transpose_nd.py:143,175` | Warstwy wpisują wyniki tensorowe grup do surowego bufora `xp.zeros`. Na CPU osobna próba przypisania tensora 4D do wycinka NumPy rzuca `ValueError`. Zapis samych danych utraciłby graf autogradu. Sprawdzić warstwy po K-060 i K-013. Zadanie: F3.3 (`conv_nd.py`) i F3.7 (`conv_transpose_nd.py`). |
@@ -437,7 +466,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-232 | otwarte | `nn/transformer/transformer.py:66–80`, `nn/transformer/decoder_block.py:23` | `Transformer` wywołuje `DecoderBlock(cross_attn=...)`, którego argument nazywa się `use_cross_attn`. `GPT2Small(vocab_size=16)` kończy się `TypeError` na CPU. Zadanie: F3.11. |
 | K-233 | otwarte | `train/models/vision/resnet.py:17–26,31` | `ResNet` ustawia `self.groups` po wywołaniach `_make_layer`, które już odczytują to pole. `ResNet18(stem=False)` kończy się `AttributeError` na CPU. Zadanie: F7. |
 | K-234 | otwarte | `utils/serialization.py:22,29` | `serialize_value` pozostawia elementy zespolone zwrócone przez NumPy, których `json.dumps` nie obsługuje. Na CPU `json.dumps(serialize_value(np.array([1 + 2j])))` zwraca `TypeError`. Stara funkcja z `core/engine/engine.py` zachowywała się tak samo. Zadanie: F4 (zapis i odczyt). |
-| K-253 | otwarte | `core/tensor/utils.py:221–223` | `checkpoint` nie odtwarza ustawień `autocast` przy ponownym liczeniu segmentu. Mnożenie liczone w przód w float16 powtarza się w float32, więc gradient odpowiada innym wartościom pośrednim. Zadanie: F3.1. |
+| K-253 | otwarte | `core/tensor/utils.py:221–223` | `checkpoint` nie odtwarza ustawień `autocast` przy ponownym liczeniu segmentu. Mnożenie liczone w przód w float16 powtarza się w float32, więc gradient odpowiada innym wartościom pośrednim. F3.1 potwierdza też odwrotny kierunek na CPU i GPU. F3.1N ma odtworzyć flagę i typ obliczeń. |
 | K-254 | otwarte | `nn/optim/lr_finder/lr_finder.py:80–84` | `LRFinder.find` skaluje stratę przed `_check_loss`. Gdy odrzuci inf i przerwie pętlę przed krokiem, pozostaje aktywne skalowanie (regresja z `267fb8a`, na `c558c05` strata wraca bez zmian). Przy S = 16 następne `scale_loss` po `autocast(enabled=False)` zwróciło 48 dla straty 3. Sprawdzić stratę przed skalowaniem. Zadanie: F3.24 (Z-050). |
 | K-255 | otwarte | `nn/gans/utils.py:81–87,95–99` | `r1_penalty` i `standard_penalty` liczą normę gradientu wejścia po skalowaniu pomocniczej straty bez dzielenia przez S. Na GPU dla D(x) = −x, x o kształcie (2, 1) i γ = 2 kara R1 wyniosła 1 bez AMP i 256 przy S = 16 (czynnik S²). Zadanie: F7 (Z-050). |
 | K-256 | otwarte | `nn/gans/gan.py:80,94,102` | `GAN.step` zwraca `d_loss` i `g_loss` po `scale_loss`, czyli pomnożone przez S, np. 1328 przy S = 1024. Zapamiętać wartości przed skalowaniem. Błąd sprzed F1.10. Zadanie: F7. |
@@ -467,7 +496,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-350 | otwarte | `core/tensor/ops.py:3184` (`_relu_impl`), `ops.py:1393` (`_extreme_reduction`: `max`, `min`) | Pochodna mnoży gradient przez maskę, więc inf · 0 = NaN w pozycjach, które nie biorą udziału w wyniku. `torch.relu`, `torch.max(x, dim)` i `torch.min(x, dim)` dają tam 0. `torch.amax` i `torch.amin` dają NaN, więc nie są tu wyrocznią (F2.9). Przy AMP i skali bliskiej przepełnieniu float16 `Trainer` odrzuca przez to kroki przyjmowane przez `GradScaler`, np. 19 z 400 losowych gradientów sieci Dense(relu) → Dense. Skala potem spada, więc trening trwa dalej. `clip`, `maximum`, `minimum`, `where` i `relu6` są poprawne. Sprawdzona próba dla ReLU: `xp.where(data > 0, grad_out, 0)` z zachowaniem typu. Zadanie: F3.2. |
 | K-351 | otwarte | `nn/resblocks/preact_resblock.py:44`, `resnext_block.py:58`, `seres_block.py:60`, `core/tensor/utils.py:1455` (`RecurrentDropout`) | Wybierają float16 według samej flagi `MIXED_PRECISION`, także bez aktywnego `autocast`, wbrew D-062. `RecurrentDropout` potwierdzony: maska i współczynnik są w float16, więc 1/0,9 wynosi 1,1113. Bloki z lektury, bo ich forward zatrzymuje K-060. Zadanie: F3.15 (`RecurrentDropout`) i F3.17 (bloki). |
 | K-352 | otwarte | `nn/optim/lr_finder/lr_finder.py:73,97` | `find()` ustawia `learning_rate` jako `float`, a `load_state_dict` czyta z niego `.dtype`, więc każde wywołanie kończy się `AttributeError` i nie przywraca ustawień optymalizatora. Przypisywać tablicę w `backend.DTYPE`. Zadanie: F3.24, razem z K-254. |
-| K-354 | otwarte | `core/tensor/tensor.py` (`backward`) | Domknięcie `_backward` trzyma wynik operacji, a wynik trzyma domknięcie, więc cały graf zostaje w pamięci do odśmiecania. Na GPU pamięć małej CNN z partią 16 rosła ze 137 do 627 MiB w 6 krokach, a z partią 128 zajęła ok. 5,8 GB i trening stanął. Próba: po `_backpropagate(grad)` wyzerować `_prev` i `_backward` tensorów niebędących liśćmi, z 1047 testów padło 5 świadomych podwójnych przebiegów (D-070). Zadanie: F3.1. |
+| K-354 | otwarte | `core/tensor/tensor.py:623–655`, `core/tensor/utils.py:234` | Domknięcie `_backward` trzyma wynik operacji, a wynik trzyma domknięcie, więc cały graf zostaje w pamięci do odśmiecania. Na GPU pamięć małej CNN z partią 16 rosła ze 137 do 627 MiB w 6 krokach, a z partią 128 zajęła ok. 5,8 GB i trening stanął. Próba: po `_backpropagate(grad)` wyzerować `_prev` i `_backward` tensorów niebędących liśćmi, z 1047 testów padło 5 świadomych podwójnych przebiegów (D-070). F3.1 potwierdza wyciek także w osobnym grafie rekalkulacji. Naprawa obu w F3.1N. |
 | K-355 | otwarte | `nn/layers/conv_nd.py`, `conv_transpose_nd.py`, `maxpool2d.py`, `averagepool2d.py`, `patch_embedding.py` | Rozmiar wyjścia jest liczony raz, przy inicjalizacji. Następne wejście o innym rozmiarze zgłasza `ValueError`. Wagi od rozmiaru nie zależą, więc powinno działać, jak w PyTorchu. Zadanie: F3.3, F3.4, F3.7, F3.9 (`PatchEmbedding`). |
 | K-356 | otwarte | `nn/layers/conv_nd.py:106–114`, `maxpool2d.py`, `averagepool2d.py` | `padding="same"` przy stride > 1 zachowuje rozmiar zamiast go dzielić, dla jąder parzystych daje n − 1, a pooling liczy padding tylko z wysokości. Bloki ResNet z `strides=2` mają przez to niezgodne gałęzie. Kontrakt: D-071. Zadanie: F3.3, F3.4. |
 | K-357 | otwarte | `nn/layers/maxpool2d.py`, `averagepool2d.py` | Kolumny z `im2col` mają układ `(C·k·k, pozycje·N)`, a warstwy robią `reshape(k·k, C, -1)`. Wynik miesza wartości różnych kanałów. Poprawnie `reshape(C, k·k, -1)` i redukcja po osi 1. Zadanie: F3.4. |
@@ -553,7 +582,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`.
-Ostatni numer: Z-063.
+Ostatni numer: Z-064.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -565,3 +594,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | ID | Data | Zgłosił (zadanie, agent) | Propozycja i uzasadnienie | Status |
 |---|---|---|---|---|
 | Z-063 | 2026-12-14 | F2.9, Claude Code | Przenieść zamknięte wpisy F2 (weryfikacje, przeglądy, naprawione K) i prompty F2 do `docs/archive/F2.md`, tak jak zrobiono z F0–F1. STATUS.md ma ponad 1200 linii i agent czyta go na starcie każdego zadania. | przyjęta → `docs/archive/F2.md` |
+| Z-064 | 2026-12-14 | F3.1, Codex | Skorygować wskazówkę F3.1N o gotowych pomocnikach stanu RNG w `core/backend`. Są tam funkcje ustawiania ziarna, brakuje zapisu i odtwarzania stanu CuPy. W CuPy 14.2.0 `get_random_state()` zwraca ten sam zmienny obiekt bez `get_state()`. Próba `get_random_state()` → losowanie → `set_random_state()` z tym obiektem nie powtórzyła losowania. W F3.1N sprawdzić odtwarzanie po wcześniejszych losowaniach oraz zachowanie losowań między forwardem i `backward`. | pilna |

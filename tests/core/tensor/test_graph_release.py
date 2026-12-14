@@ -1,0 +1,168 @@
+"""Graph lifetime and repeated backward passes against PyTorch."""
+
+import gc
+import weakref
+
+import numpy as np
+import pytest
+from torch.utils.checkpoint import checkpoint as torch_checkpoint
+
+from tests.helpers import assert_close_torch, to_torch
+
+
+@pytest.fixture
+def without_gc():
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if enabled:
+            gc.enable()
+
+
+def _check_backward(loss, expected, *leaves):
+    # Non-leaves only store their own gradient on explicit request.
+    loss.retain_grad()
+    expected.retain_grad()
+    expected.backward()
+    loss.backward()
+    for actual, reference in ((loss, expected), *leaves):
+        assert_close_torch(actual.data, reference)
+        assert_close_torch(actual.grad, reference.grad)
+
+
+@pytest.mark.xfail(strict=True, reason="K-354")
+@pytest.mark.parametrize("branched", [False, True], ids=["chain", "branch"])
+def test_backward_releases_intermediates(lunar, without_gc, branched):
+    x = lunar.Tensor([[0.5, -1.5], [2.0, 0.25]], requires_grad=True)
+    weight = lunar.Parameter([0.75, -0.5])
+    ref_x = to_torch(x, requires_grad=True)
+    ref_weight = to_torch(weight.data, requires_grad=True)
+
+    def graph(value, scale):
+        shared = value * scale
+        left = shared * shared
+        right = shared + 1 if branched else left + 1
+        output = left * right if branched else right * 2
+        return output.sum(), [weakref.ref(t) for t in (shared, left, right, output)]
+
+    loss, refs = graph(x, weight.to_compute())
+    expected, _ = graph(ref_x, ref_weight)
+    assert all(ref() is not None for ref in refs)
+    _check_backward(loss, expected, (x, ref_x), (weight, ref_weight))
+    assert all(ref() is None for ref in refs)
+
+
+@pytest.mark.xfail(strict=True, reason="K-354")
+@pytest.mark.parametrize("checkpointed", [False, True], ids=["dense", "checkpoint-block"])
+def test_backward_releases_dense_activations(lunar, without_gc, checkpointed):
+    from lunarlearn.nn.layers.checkpoint_block import CheckpointBlock
+    from lunarlearn.nn.layers.dense import Dense
+
+    first, last = Dense(3, activation="tanh"), Dense(1)
+    x = lunar.Tensor([[0.25, -0.75]], requires_grad=True)
+    activations = []
+
+    def segment(value):
+        hidden = first(value)
+        output = last(hidden)
+        activations.append((weakref.ref(hidden), weakref.ref(output)))
+        return output
+
+    model = CheckpointBlock(segment) if checkpointed else segment
+    output = model(x)
+    result = weakref.ref(output)
+    loss = output.sum()
+    del output
+
+    params = (first.W, first.b, last.W, last.b)
+    references = [to_torch(p.data, requires_grad=True) for p in params]
+    ref_x = to_torch(x, requires_grad=True)
+
+    def ref_segment(value, w1, b1, w2, b2):
+        return (value @ w1.T + b1).tanh() @ w2.T + b2
+
+    if checkpointed:
+        expected = torch_checkpoint(ref_segment, ref_x, *references, use_reentrant=False)
+    else:
+        expected = ref_segment(ref_x, *references)
+    _check_backward(loss, expected.sum(), (x, ref_x), *zip(params, references, strict=True))
+    assert result() is None
+    # The checkpoint's private recomputation graph must also disappear.
+    assert len(activations) == (2 if checkpointed else 1)
+    assert all(ref() is None for pair in activations for ref in pair)
+
+
+def _losses(x, shared):
+    square = x * x
+    first = square.sum()
+    second = (square * 3).sum() if shared else first
+    return first, second, weakref.ref(square)
+
+
+@pytest.mark.xfail(strict=True, reason="K-354")
+@pytest.mark.parametrize("shared", [False, True], ids=["same-loss", "shared-graph"])
+def test_backward_rejects_released_graph(lunar, shared):
+    x = lunar.Tensor([0.5, -1.25], requires_grad=True)
+    ref_x = to_torch(x, requires_grad=True)
+    first, second, _ = _losses(x, shared)
+    ref_first, ref_second, _ = _losses(ref_x, shared)
+    ref_first.backward()
+    first.backward()
+    assert_close_torch(x.grad, ref_x.grad)
+    with pytest.raises(RuntimeError, match="retain_graph=True"):
+        ref_second.backward()
+    with pytest.raises(RuntimeError, match="retain_graph=True"):
+        second.backward()
+
+
+@pytest.mark.xfail(strict=True, reason="K-354")
+@pytest.mark.parametrize("shared", [False, True], ids=["same-loss", "shared-graph"])
+def test_retain_graph_accumulates_until_release(lunar, without_gc, shared):
+    x = lunar.Tensor([0.5, -1.25], requires_grad=True)
+    ref_x = to_torch(x, requires_grad=True)
+    first, second, intermediate = _losses(x, shared)
+    ref_first, ref_second, _ = _losses(ref_x, shared)
+    ref_first.backward(retain_graph=True)
+    first.backward(retain_graph=True)
+    assert intermediate() is not None
+    assert_close_torch(x.grad, ref_x.grad)
+    ref_second.backward(to_torch(-0.25), retain_graph=False)
+    second.backward(lunar.Tensor(-0.25), retain_graph=False)
+    assert_close_torch(x.grad, ref_x.grad)
+    if not shared:
+        assert intermediate() is None
+    with pytest.raises(RuntimeError, match="retain_graph=True"):
+        second.backward()
+
+
+def test_backward_on_leaf_is_repeatable(lunar):
+    x = lunar.Tensor(0.75, requires_grad=True)
+    reference = to_torch(x, requires_grad=True)
+    for grad in (None, np.array(-0.25), None, np.array(2.0)):
+        x.backward(grad)
+        reference.backward(None if grad is None else to_torch(grad))
+        assert_close_torch(x.grad, reference.grad)
+
+
+@pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-354")
+def test_backward_gpu_memory_plateaus(lunar, gpu, without_gc):
+    from lunarlearn.nn.layers.dense import Dense
+
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    first, last = Dense(16, activation="tanh"), Dense(2)
+    x = lunar.Tensor(gpu.ones((8, 4), dtype=gpu.float32))
+    pool = gpu.get_default_memory_pool()
+    for step in range(1, 21):
+        loss = last(first(x)).sum()
+        assert loss.device == "gpu"
+        loss.backward()
+        for param in (first.W, first.b, last.W, last.b):
+            param.data[...] -= 0.001 * param.grad
+            param.zero_grad()
+        if step == 3:
+            warm = pool.used_bytes()
+    assert pool.used_bytes() == warm

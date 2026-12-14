@@ -5,6 +5,7 @@ from operator import matmul
 import numpy as np
 import pytest
 
+from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, check_grad, to_torch
 
 _DTYPES = ("bool", "int32", "int64", "float16", "float32", "float64")
@@ -221,6 +222,7 @@ def test_checkpoint_preserves_gradient_path_from_nonleaf_input(lunar):
     )
 
 
+@pytest.mark.xfail(strict=True, reason="K-354")
 @pytest.mark.parametrize("dependency", ["keyword", "keyword-only", "closure", "parameter", "nested"])
 def test_checkpoint_joins_gradient_contributions_before_hooks(lunar, dependency):
     import torch
@@ -269,13 +271,145 @@ def test_checkpoint_joins_gradient_contributions_before_hooks(lunar, dependency)
     ref_loss = (expected + reference * 2).sum()
     assert_close_torch(loss, ref_loss)
     for pass_num in (1, 2):
-        loss.backward()
+        loss.backward(retain_graph=pass_num == 1)
         ref_loss.backward(retain_graph=True)
         assert len(recorded) == len(ref_recorded) == pass_num
         np.testing.assert_allclose(recorded, ref_recorded)
         assert_close_torch(target.grad, reference.grad)
     if dependency == "parameter":
         assert grad_modes == [False, True, True]
+
+
+@pytest.mark.xfail(strict=True, reason="K-106")
+@pytest.mark.parametrize("kind", ["layer", "op", "random"])
+def test_checkpoint_preserves_rng(lunar, ops_backend, kind):
+    from torch.utils.checkpoint import checkpoint as torch_checkpoint
+
+    from lunarlearn.core.tensor import checkpoint
+    from lunarlearn.nn.layers.dropout import Dropout
+
+    xp = ops_backend.xp
+    values = np.linspace(0.1, 1.5, 15).reshape(3, 5)
+    dropout = Dropout(keep_prob=0.5)
+
+    def segment(x):
+        if kind == "layer":
+            return dropout(x)
+        if kind == "op":
+            return lunar.ops.dropout(x, keep_prob=0.5)
+        return x * lunar.Tensor(xp.random.random((1, 5)))
+
+    # Torch and xp have different generators. Draw the reference multiplier
+    # independently from the backend's seeded stream and let torch compute dx.
+    lunar.set_seed(42)
+    xp.random.random(3)
+    if kind == "random":
+        multiplier = xp.random.random((1, 5))
+    else:
+        multiplier = (xp.random.rand(*values.shape) < 0.5) * 2.0
+    ref_x = to_torch(values, requires_grad=True)
+    expected = torch_checkpoint(
+        lambda x, m: x * m, ref_x, to_torch(multiplier), use_reentrant=False, preserve_rng_state=True
+    )
+    expected.sum().backward()
+    between = xp.random.random(7)
+    after = xp.random.random(9)
+
+    for checkpointed in (False, True):
+        lunar.set_seed(42)
+        xp.random.random(3)  # Replaying from the seed alone would use the wrong mask.
+        x = lunar.Tensor(values, requires_grad=True)
+        out = checkpoint(segment, x) if checkpointed else segment(x)
+        assert out.device == ops_backend.get_device()
+        assert_close_torch(out, expected)
+        # Backward must preserve draws made since the original forward.
+        xp.testing.assert_array_equal(xp.random.random(7), between)
+        out.sum().backward()
+        assert_close_torch(x.grad, ref_x.grad)
+        xp.testing.assert_array_equal(xp.random.random(9), after)
+
+
+@pytest.mark.xfail(strict=True, reason="K-106")
+@pytest.mark.parametrize("preserve", [True, False])
+def test_checkpoint_explicit_rng_policy(lunar, ops_backend, preserve):
+    from lunarlearn.core.tensor import checkpoint
+
+    xp = ops_backend.xp
+    lunar.set_seed(71)
+    first = xp.random.random(5)
+    # For y = x * r, the gradient of sum(y) is the replayed multiplier r.
+    replay = first if preserve else xp.random.random(5)
+    after = xp.random.random(5)
+    lunar.set_seed(71)
+    x = lunar.Tensor(xp.ones(5), requires_grad=True)
+    out = checkpoint(lambda z: z * lunar.Tensor(xp.random.random(5)), x, preserve_rng_state=preserve)
+    xp.testing.assert_array_equal(out.data, first)
+    out.sum().backward()
+    xp.testing.assert_array_equal(x.grad, replay)
+    xp.testing.assert_array_equal(xp.random.random(5), after)
+
+
+@pytest.mark.xfail(strict=True, reason="K-253")
+@pytest.mark.parametrize("policy", ["forward", "backward", "override", "nested"])
+def test_checkpoint_replays_autocast(lunar, ops_backend, monkeypatch, policy):
+    from contextlib import nullcontext
+
+    import torch
+    from torch.utils.checkpoint import checkpoint as torch_checkpoint
+
+    from lunarlearn.amp import amp
+    from lunarlearn.core.tensor import checkpoint
+
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    if not ops_backend.is_gpu():
+        # Exercise the actual dispatch policy on NumPy even on CPU-only hosts.
+        monkeypatch.setattr(ops_backend, "gpu_available", lambda: True)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    values = np.array([0.3333, -1.2345, 0.7001], dtype=np.float32)
+    dtype, torch_dtype = {
+        "backward": (np.float32, torch.float32),
+        "override": (np.float64, torch.float64),
+    }.get(policy, (np.float16, torch.float16))
+    override = np.float64 if policy == "override" else None
+    observed = []
+
+    def segment(x):
+        square = x * x
+        if policy == "nested":
+            with amp.autocast(enabled=False):
+                inner = x * x
+            result = square + inner
+            observed.append((square.dtype, inner.dtype, result.dtype))
+            return result
+        observed.append((square.dtype,))
+        return square
+
+    def ref_segment(x):
+        # Torch CPU autocast has a different multiply policy. Cast explicitly.
+        compute = x.to(torch_dtype)
+        square = compute * compute
+        if policy == "nested":
+            return square + (x * x).to(compute.dtype)
+        return square
+
+    ref_x = to_torch(values, requires_grad=True)
+    expected = torch_checkpoint(ref_segment, ref_x, use_reentrant=False)
+    expected.sum().backward()
+    expected_types = (dtype, np.float32, dtype) if policy == "nested" else (dtype,)
+    for checkpointed in (False, True):
+        observed.clear()
+        x = lunar.Tensor(values, requires_grad=True)
+        with amp.autocast(dtype=override) if policy != "backward" else nullcontext():
+            out = checkpoint(segment, x) if checkpointed else segment(x)
+        assert out.dtype == dtype
+        assert_close_torch(out, expected)
+        loss = out.sum()
+        with amp.autocast() if policy == "backward" else nullcontext():
+            loss.backward()
+            assert amp.STATE.enabled == (policy == "backward")
+        assert observed == [expected_types] * (2 if checkpointed else 1)
+        assert_close_torch(x.grad, ref_x.grad, rtol=0, atol=0)
 
 
 def test_checkpoint_bool_output_does_not_require_grad(lunar):
