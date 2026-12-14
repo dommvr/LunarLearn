@@ -42,7 +42,7 @@ Próby poza zestawem testów:
 | Krok 4 × `CheckpointBlock` z czterema `Dense(32)`, najlepszy z 3 przebiegów | 8,5 ms | 8,4 ms |
 | Tensor z listy 2 mln elementów (cztery połączenia typów) | 137–807 ms | 140–853 ms, w granicach szumu |
 
-Sam `torch.utils.checkpoint` zgłasza błąd dla części takich programów z zagnieżdżeniem, dlatego wyrocznią był zwykły przebieg PyTorcha.
+Osobno 1000 z tych programów na CPU porównano z `torch.utils.checkpoint` (`use_reentrant=False`), także bez różnic.
 
 ### F3.2a — testy granic grafu, zwalniania pamięci i typów
 
