@@ -32,7 +32,6 @@ def _check_backward(loss, expected, *leaves):
         assert_close_torch(actual.grad, reference.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-354")
 @pytest.mark.parametrize("branched", [False, True], ids=["chain", "branch"])
 def test_backward_releases_intermediates(lunar, without_gc, branched):
     x = lunar.Tensor([[0.5, -1.5], [2.0, 0.25]], requires_grad=True)
@@ -54,7 +53,6 @@ def test_backward_releases_intermediates(lunar, without_gc, branched):
     assert all(ref() is None for ref in refs)
 
 
-@pytest.mark.xfail(strict=True, reason="K-354")
 @pytest.mark.parametrize("checkpointed", [False, True], ids=["dense", "checkpoint-block"])
 def test_backward_releases_dense_activations(lunar, without_gc, checkpointed):
     from lunarlearn.nn.layers.checkpoint_block import CheckpointBlock
@@ -101,7 +99,6 @@ def _losses(x, shared):
     return first, second, weakref.ref(square)
 
 
-@pytest.mark.xfail(strict=True, reason="K-354")
 @pytest.mark.parametrize("shared", [False, True], ids=["same-loss", "shared-graph"])
 def test_backward_rejects_released_graph(lunar, shared):
     x = lunar.Tensor([0.5, -1.25], requires_grad=True)
@@ -117,7 +114,6 @@ def test_backward_rejects_released_graph(lunar, shared):
         second.backward()
 
 
-@pytest.mark.xfail(strict=True, reason="K-354")
 @pytest.mark.parametrize("shared", [False, True], ids=["same-loss", "shared-graph"])
 def test_retain_graph_accumulates_until_release(lunar, without_gc, shared):
     x = lunar.Tensor([0.5, -1.25], requires_grad=True)
@@ -147,7 +143,6 @@ def test_backward_on_leaf_is_repeatable(lunar):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-354")
 def test_backward_gpu_memory_plateaus(lunar, gpu, without_gc):
     from lunarlearn.nn.layers.dense import Dense
 

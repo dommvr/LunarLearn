@@ -75,6 +75,7 @@ class Tensor(Stateful):
         self.is_leaf = True
         self._backward = lambda: None
         self._prev = ()
+        self._graph_released = False
         scope = _checkpoint_scope.get()
         if scope is not None:
             self._checkpoint_scope = scope
@@ -505,6 +506,8 @@ class Tensor(Stateful):
         Visualize the autograd graph.
         mode="text" -> prints a tree structure
         mode="graph" -> renders with Graphviz (requires graphviz installed)
+
+        `backward()` releases the graph, so call this method first or pass retain_graph=True.
         """
         if mode == "text":
             if visited is None:
@@ -541,8 +544,8 @@ class Tensor(Stateful):
                     for p in t._prev:
                         dot.edge(str(id(p)), str(id(t)))
                 return dot
-            except ImportError:
-                raise ImportError("Graphviz is not installed. Run `pip install graphviz`")
+            except ImportError as exc:
+                raise ImportError("Graphviz is not installed. Run `pip install graphviz`") from exc
         else:
             raise ValueError("mode must be 'text' or 'graph'")
 
@@ -620,7 +623,7 @@ class Tensor(Stateful):
             for t, saved_grad in zip(tensors, saved, strict=True):
                 t.grad = saved_grad
 
-    def backward(self, grad=None):
+    def backward(self, grad=None, retain_graph=False):
         """
         Backpropagate gradients through the computation graph.
 
@@ -632,13 +635,27 @@ class Tensor(Stateful):
         x passes it on to its parents. Leaves and tensors marked with `retain_grad()` add
         dL/dx to their `grad`, which therefore accumulates over several calls.
 
+        Afterwards the graph is released, even if the pass fails. Intermediate tensors that
+        are not used elsewhere are freed at once, and the others keep their data and `grad`.
+        A leaf has no graph, so `backward()` may be called on it any number of times.
+
         Args:
             grad (xp.ndarray or Tensor, optional): Gradient of L with respect to this tensor,
                 of the same shape. Defaults to one, only for single-element tensors.
+            retain_graph (bool): Keep the graph and its intermediate results in memory for
+                another backward pass, e.g. when two losses share a part of the graph.
+                Defaults to False.
 
         Raises:
-            RuntimeError: If grad is missing for a tensor with more than one element
-                or its shape or device differs from that of this tensor.
+            RuntimeError: If grad is missing for a tensor with more than one element,
+                its shape or device differs from that of this tensor, or an earlier
+                backward pass released a part of the graph.
+
+        Example:
+            >>> x = Tensor([1.0, 2.0], requires_grad=True)
+            >>> loss = (x * x).sum()
+            >>> loss.backward(retain_graph=True)  # x.grad = [2, 4]
+            >>> loss.backward()                   # x.grad = [4, 8], the graph is released
         """
         if isinstance(grad, Tensor):
             grad = grad.data
@@ -652,15 +669,52 @@ class Tensor(Stateful):
         if not self.requires_grad:
             return
 
-        self._backpropagate(grad)
+        try:
+            self._backpropagate(grad)
+        finally:
+            if not retain_graph:
+                self._release_graph()
+
+    def _release_graph(self, grad_only=False, stop_at=()):
+        """
+        Unlink the tensors of this tensor's graph from their parents and backward rules.
+
+        The backward rule of an operation is a closure that reads `out.grad`, and `out`
+        stores that closure:
+
+            out -> out._backward -> out
+
+        Reference counting cannot free such a cycle. Until Python's cyclic garbage collector
+        runs, it keeps `out`, its parents and all their arrays in memory. The collector counts
+        objects, not bytes, so on a GPU the memory may run out first.
+
+        Args:
+            grad_only (bool): Skip tensors that do not require a gradient. Defaults to False.
+            stop_at (Collection[Tensor]): Keep the graphs of these tensors.
+        """
+        for t in self._topological_order(grad_only=grad_only, stop_at=stop_at):
+            if t._prev and t not in stop_at:
+                t._prev = ()
+                t._backward = lambda: None
+                # Without its parents the tensor would look like the start of a graph,
+                # and another pass would silently stop here.
+                t._graph_released = True
 
     def _backpropagate(self, grad, stop_at=()):
         """Propagate gradients and return contributions at the given graph boundary."""
+        order = self._topological_order(grad_only=True, stop_at=stop_at)
+        # Check before the first hook or gradient, so that a rejected pass changes neither
+        if any(t._graph_released for t in order):
+            raise RuntimeError(
+                "Cannot run backward through a graph that an earlier backward() released. "
+                "Call the earlier backward with retain_graph=True or repeat the forward pass."
+            )
+
         # dL/dt of this pass only. Tensor.grad may also hold the results of earlier passes,
         # which were already propagated.
         pass_grads = {self: grad.astype(self.dtype, copy=False)}
 
-        for t in reversed(self._topological_order(grad_only=True, stop_at=stop_at)):
+        for t in reversed(order):
             if t in stop_at:
                 # The outer pass runs hooks and stores gradients for these tensors.
                 continue

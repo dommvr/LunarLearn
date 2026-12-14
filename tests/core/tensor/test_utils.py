@@ -222,7 +222,6 @@ def test_checkpoint_preserves_gradient_path_from_nonleaf_input(lunar):
     )
 
 
-@pytest.mark.xfail(strict=True, reason="K-354")
 @pytest.mark.parametrize("dependency", ["keyword", "keyword-only", "closure", "parameter", "nested"])
 def test_checkpoint_joins_gradient_contributions_before_hooks(lunar, dependency):
     import torch
@@ -280,7 +279,6 @@ def test_checkpoint_joins_gradient_contributions_before_hooks(lunar, dependency)
         assert grad_modes == [False, True, True]
 
 
-@pytest.mark.xfail(strict=True, reason="K-106")
 @pytest.mark.parametrize("kind", ["layer", "op", "random"])
 def test_checkpoint_preserves_rng(lunar, ops_backend, kind):
     from torch.utils.checkpoint import checkpoint as torch_checkpoint
@@ -329,7 +327,6 @@ def test_checkpoint_preserves_rng(lunar, ops_backend, kind):
         xp.testing.assert_array_equal(xp.random.random(9), after)
 
 
-@pytest.mark.xfail(strict=True, reason="K-106")
 @pytest.mark.parametrize("preserve", [True, False])
 def test_checkpoint_explicit_rng_policy(lunar, ops_backend, preserve):
     from lunarlearn.core.tensor import checkpoint
@@ -349,7 +346,6 @@ def test_checkpoint_explicit_rng_policy(lunar, ops_backend, preserve):
     xp.testing.assert_array_equal(xp.random.random(5), after)
 
 
-@pytest.mark.xfail(strict=True, reason="K-253")
 @pytest.mark.parametrize("policy", ["forward", "backward", "override", "nested"])
 def test_checkpoint_replays_autocast(lunar, ops_backend, monkeypatch, policy):
     from contextlib import nullcontext

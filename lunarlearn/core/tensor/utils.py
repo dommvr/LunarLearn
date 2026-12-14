@@ -1,3 +1,6 @@
+from contextlib import contextmanager, nullcontext
+from functools import cache, partialmethod
+
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
@@ -146,6 +149,155 @@ def debug_topo(tensor: Tensor):
     for node in tensor._topological_order():
         print(f"{node.grad_fn} -> {node.shape}")
 
+# ======================================================
+# Gradient checkpointing
+# ======================================================
+@cache
+def _cupy_draw_log():
+    """
+    Build the class that stands in for CuPy's global generator during a checkpointed segment.
+
+    NumPy can copy the state of its generator, so a recomputation starts from that copy. CuPy
+    draws from a cuRAND generator, whose state cannot be read. Its seed and position would not
+    be enough either. The default generator interleaves 4096 subsequences, and a float64 or
+    normal draw can move some of them further than others, so no single position describes the
+    state. The log therefore keeps the drawn values. They are stored in host memory, because
+    checkpointing is meant to save memory on the GPU.
+
+    Returns:
+        type: Subclass of cupy.random.RandomState, created on first use as CuPy is optional.
+    """
+    import cupy
+
+    class DrawLog(cupy.random.RandomState):
+        """Record draws from `source`, or repeat `draws` if `source` is None."""
+
+        def __init__(self, source, draws=()):
+            # The base initializer would create another cuRAND generator
+            self.source = source
+            self.draws = list(draws)
+
+        def _draw(self, name, *args, **kwargs):
+            # Arguments may be arrays, which have no single truth value, so compare their text
+            call = f"{name}{args}{kwargs}"
+            if self.source is not None:
+                values = getattr(self.source, name)(*args, **kwargs)
+                self.draws.append((call, cupy.asnumpy(values)))
+                return values
+
+            while self.draws:
+                recorded_call, values = self.draws.pop(0)
+                if recorded_call == call:
+                    return cupy.asarray(values)
+                # Skip draws that are not repeated, such as the initial values of lazy weights
+            raise RuntimeError(
+                f"Checkpoint recomputation called cupy.random.{name} with arguments that the forward "
+                "pass did not use. Make the function repeat its draws or pass preserve_rng_state=False."
+            )
+
+        def seed(self, seed=None):
+            # The recorded values already follow any seed set inside the segment
+            if self.source is not None:
+                self.source.seed(seed)
+
+        def shuffle(self, a):
+            # Works in place, so record the permutation instead of the result
+            a[:] = a[self.permutation(len(a))]
+
+    for name, member in vars(cupy.random.RandomState).items():
+        if callable(member) and not name.startswith("_") and name not in ("seed", "shuffle"):
+            setattr(DrawLog, name, partialmethod(DrawLog._draw, name))
+    return DrawLog
+
+@contextmanager
+def _cupy_generator(generator):
+    """Make `generator` the global CuPy generator and restore the previous one on exit."""
+    import cupy
+
+    previous = cupy.random.get_random_state()
+    cupy.random.set_random_state(generator)
+    try:
+        yield
+    finally:
+        cupy.random.set_random_state(previous)
+
+@contextmanager
+def _record_rng(inputs):
+    """
+    Prepare to repeat the random draws made in this block.
+
+    Args:
+        inputs (Iterable): Arguments of the segment.
+
+    Yields:
+        tuple: State of the NumPy generator on entry and the list of CuPy draws, which is
+            None if the GPU is not in use.
+    """
+    numpy_state = np.random.get_state()
+    if any(isinstance(value, (Tensor, Parameter)) and ensure_tensor(value).device == "gpu" for value in inputs):
+        backend._apply_pending_seed()
+    if backend._CUPY_SEED_PENDING:
+        # The backend seeds CuPy on the first use of the GPU. Do not start CUDA just to look.
+        yield numpy_state, None
+        return
+
+    import cupy
+
+    log = _cupy_draw_log()(cupy.random.get_random_state())
+    with _cupy_generator(log):
+        yield numpy_state, log.draws
+
+@contextmanager
+def _replay_rng(recorded):
+    """
+    Repeat the recorded draws in this block without changing the global generators.
+
+    Args:
+        recorded (tuple or None): Result of `_record_rng`. None draws new values.
+    """
+    if recorded is None:
+        yield
+        return
+
+    numpy_state, cupy_draws = recorded
+    current_state = np.random.get_state()
+    np.random.set_state(numpy_state)
+    try:
+        if cupy_draws is None:
+            yield
+        else:
+            # A seed set since the forward pass belongs to the global generator, not to the log
+            backend._apply_pending_seed()
+            with _cupy_generator(_cupy_draw_log()(None, cupy_draws)):
+                yield
+    finally:
+        np.random.set_state(current_state)
+
+@contextmanager
+def _replay_autocast(enabled, compute_dtype):
+    """
+    Apply the casting policy of the forward pass in this block.
+
+    `amp.autocast` does not fit here, because leaving the outermost one also decides whether
+    later losses are scaled. Recomputation is not a new forward pass, so it must not affect that.
+
+    Args:
+        enabled (bool): Whether operations cast their operands.
+        compute_dtype (dtype or None): Dtype override of FP16-safe operations.
+    """
+    # Import here because amp imports Tensor
+    from lunarlearn.amp import amp
+
+    state = amp.STATE
+    previous = state.enabled, state.compute_dtype
+    state.enabled, state.compute_dtype = enabled, compute_dtype
+    state.depth += 1  # an autocast inside the segment stays nested, as in the forward pass
+    try:
+        yield
+    finally:
+        state.depth -= 1
+        state.enabled, state.compute_dtype = previous
+
 def _checkpoint_forward(fn, args, kwargs):
     """Run fn and find the differentiable tensors it reads from the outer graph."""
     scope = object()
@@ -178,7 +330,7 @@ def _checkpoint_forward(fn, args, kwargs):
             inputs.append(tensor)
     return out, tuple(inputs)
 
-def checkpoint(fn, *args, **kwargs):
+def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     """
     Compute `fn(*args, **kwargs)` and recompute its intermediates during backward.
 
@@ -187,9 +339,21 @@ def checkpoint(fn, *args, **kwargs):
     During backward, recomputation stops gradient propagation at those inputs. The outer
     pass combines their contributions before running hooks or visiting their parents.
 
+    The gradient is correct only if recomputation repeats the forward pass. For y = x * r
+    with a random r, dy/dx = r, so a new draw would give the derivative of another function.
+    The recomputation therefore repeats the random draws and uses the `autocast` settings of
+    the forward pass, wherever `backward()` is called. Draws from `np.random` are repeated
+    from a saved state. Draws from `cupy.random` are copied to host memory, e.g. 8 bytes per
+    element of a dropout mask. They are recorded if the GPU is the current backend, holds one
+    of the arguments or was used since the last `set_seed()`. Separate generator objects are
+    not covered.
+
     Args:
         fn (callable): Function/layer to run with checkpointing.
         *args: Positional Tensor/non-Tensor arguments.
+        preserve_rng_state (bool): Repeat the random draws of the forward pass and leave the
+            global generators unchanged by recomputation. False saves the copies if `fn` is
+            deterministic. Defaults to True.
         **kwargs: Keyword arguments.
 
     Returns:
@@ -198,12 +362,18 @@ def checkpoint(fn, *args, **kwargs):
 
     Raises:
         TypeError: If the function returns a non-Tensor during differentiation.
-        RuntimeError: If recomputation uses different differentiable inputs.
+        RuntimeError: If recomputation uses different differentiable inputs or makes
+            different draws from CuPy's generator.
     """
     if not backend.is_grad_enabled():
         return fn(*args, **kwargs)
 
-    with backend.no_grad():
+    # Import here because amp imports Tensor
+    from lunarlearn.amp import amp
+
+    autocast_settings = amp.STATE.enabled, amp.STATE.compute_dtype
+    recording = _record_rng((*args, *kwargs.values())) if preserve_rng_state else nullcontext()
+    with backend.no_grad(), recording as recorded_rng:
         out, inputs = _checkpoint_forward(fn, args, kwargs)
 
     if not isinstance(out, Tensor):
@@ -220,7 +390,8 @@ def checkpoint(fn, *args, **kwargs):
 
     def _backward():
         with backend.enabled_grad():
-            re_out, re_inputs = _checkpoint_forward(fn, args, kwargs)
+            with _replay_rng(recorded_rng), _replay_autocast(*autocast_settings):
+                re_out, re_inputs = _checkpoint_forward(fn, args, kwargs)
             if not isinstance(re_out, Tensor):
                 raise TypeError("Recomputed output must be a Tensor.")
             if re_out.shape != out_cp.shape:
@@ -231,7 +402,13 @@ def checkpoint(fn, *args, **kwargs):
             if set(re_inputs) != boundary:
                 raise RuntimeError("Checkpoint recomputation used different differentiable inputs.")
             if re_out.requires_grad:
-                for parent, contribution in re_out._backpropagate(out_cp.grad, stop_at=boundary).items():
+                try:
+                    contributions = re_out._backpropagate(out_cp.grad, stop_at=boundary)
+                finally:
+                    # Another pass recomputes the segment, so this graph is never reused. The
+                    # outer backward() releases only its own graph, which ends at the boundary.
+                    re_out._release_graph(grad_only=True, stop_at=boundary)
+                for parent, contribution in contributions.items():
                     parent._accumulate_grad(contribution)
 
     out_cp._backward = _backward
