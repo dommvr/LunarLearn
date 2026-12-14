@@ -478,3 +478,134 @@ def test_overfit_one_batch(lunar, request, device, mixed):
     loss, acc = trainer.evaluate(loader, enable_amp=mixed)
     assert loss < 0.05
     assert acc == 1.0
+
+
+@pytest.mark.gpu
+def test_amp_history_uses_unscaled_loss(gpu_amp):
+    trainer, _, loader = _linear([2.0])
+    trainer.train(loader)
+    assert trainer.history.records[0]["scale"] == 16
+    assert trainer.history.records[0]["loss"] == 2.0
+
+
+def test_evaluate_restores_mixed_modes():
+    trainer, layer = _classifier()
+    trainer.model.train()
+    layer.eval()
+    trainer.evaluate(_loader(_data(3)))
+    assert trainer.model.training
+    assert not layer.training
+
+
+def test_train_reactivates_all_modules():
+    trainer, _ = _classifier()
+    trainer.model.eval()
+    modes = []
+
+    def observe(sender, **kwargs):
+        modes.append([module.training for module in sender.model.modules()])
+
+    trainer.register_hook("on_batch_start", observe)
+    trainer.train(_loader(_data(3)))
+    assert modes == [[True, True]]
+
+
+def test_scheduler_indices():
+    trainer, _ = _classifier()
+    epoch = Mock(mode="epoch")
+    batch = Mock(mode="batch")
+    trainer.scheduler_manager.register(epoch)
+    trainer.scheduler_manager.register(batch)
+    trainer.train(_loader(_data(9)), epochs=2)
+    assert [call.args for call in epoch.step.call_args_list] == [(0,), (1,)]
+    assert [call.args for call in batch.step.call_args_list] == [(0,), (1,), (2,)] * 2
+
+
+# Interrupted epochs
+
+
+class _Interrupt(BaseException):
+    """Simulate Ctrl+C without interrupting pytest."""
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu_amp", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("source,accumulation", [
+    ("loader", 1),
+    ("loss", 1),
+    ("hook", 1),
+    pytest.param("accumulate", 1, marks=pytest.mark.xfail(strict=True, reason="K-347")),
+    pytest.param("loader", 2, marks=pytest.mark.xfail(strict=True, reason="K-347")),
+    pytest.param("loss", 2, marks=pytest.mark.xfail(strict=True, reason="K-347")),
+    pytest.param("hook", 2, marks=pytest.mark.xfail(strict=True, reason="K-347")),
+    pytest.param("accumulate", 2, marks=pytest.mark.xfail(strict=True, reason="K-347")),
+    pytest.param("policy", 1, marks=pytest.mark.xfail(strict=True, reason="K-348")),
+    pytest.param("policy", 2, marks=pytest.mark.xfail(strict=True, reason="K-348")),
+])
+def test_interrupted_epoch(request, monkeypatch, device, source, accumulation):
+    if device == "gpu_amp":
+        request.getfixturevalue("gpu_amp")
+    trainer, weight, loader = _linear([2.0, 6.0])
+    trainer.gradient_options["accumulation_steps"] = accumulation
+    error = _Interrupt() if source == "accumulate" else RuntimeError("interrupted")
+
+    def broken_loader():
+        yield next(iter(loader))
+        raise error
+
+    def second_loss(pred, y):
+        if loss.call_count == 2:
+            raise error
+        return pred.mean()
+
+    with monkeypatch.context() as patch:
+        batches = loader
+        if source == "loader":
+            batches = broken_loader()
+        elif source == "loss":
+            loss = Mock(side_effect=second_loss)
+            patch.setattr(trainer, "loss_fn", loss)
+        elif source == "hook":
+            patch.setitem(trainer.hooks, "on_batch_end", [Mock(side_effect=error)])
+        elif source == "accumulate":
+            patch.setattr(trainer.grad_processor, "accumulate", Mock(side_effect=error))
+        elif source == "policy":
+            # With accumulation=2, process() runs on the short final group.
+            batches = [next(iter(loader))]
+            patch.setitem(trainer.gradient_options, "nan_inf_policy", "ignore")
+
+        if source == "policy":
+            with pytest.raises(ValueError, match="nan_inf_policy.*ignore"):
+                trainer.train(batches)
+        else:
+            with pytest.raises(type(error)) as caught:
+                trainer.train(batches)
+            assert caught.value is error
+
+    assert weight.grad is None
+    assert trainer.grad_processor.accum_step == 0
+    assert amp.STATE.loss_scaled is False
+    _check_history(trainer, [])
+    # Only a completed step before the interruption can have changed W.
+    stepped = accumulation == 1 and source in ("loader", "loss", "hook")
+    before = 1.0 - _LR * 2 if stepped else 1.0
+    assert weight.data.item() == before
+    trainer.train(loader)
+    # Separate SGD steps subtract lr * (2 + 6), a single group uses their mean.
+    assert weight.data.item() == before - _LR * (8 if accumulation == 1 else 4)
+    assert trainer.trained_epochs == 1
+
+
+@pytest.mark.xfail(strict=True, reason="K-349")
+def test_exhausted_iterator():
+    trainer, _, loader = _linear([2.0])
+    with pytest.raises(ValueError):
+        trainer.train(iter(list(loader)), epochs=2)
+    _check_history(trainer, [{"loss": 2.0}])
+
+
+@pytest.mark.xfail(strict=True, reason="K-349")
+def test_empty_epoch():
+    trainer, _, _ = _linear([2.0])
+    with pytest.raises(ValueError):
+        trainer.train([])
+    _check_history(trainer, [])

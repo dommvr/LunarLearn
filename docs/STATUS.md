@@ -653,6 +653,12 @@ Kontrola czułości na tej samej kopii, każda zmiana osobno.
 - Próba przed F2.8 (skrypt i dane poza repo, kod z `284cfaf`): MLP z promptu F2.8 po 5 epokach osiąga accuracy na zbiorze testowym
   0,977 na CPU, 0,979 na GPU i 0,978 na GPU z AMP, bez obejść. To nie zastępuje pomiaru w F2.8, M1 pozostaje otwarty.
 
+### Weryfikacja F2.8a — Trainer
+
+- Etap T, `tests/train/test_trainer.py -m "not slow"` na CPU i GPU — 52 passed, 16 xfailed. Spośród 26 nowych przypadków 10 przeszło od razu. K-347 obejmuje 10 xfail, K-348 cztery (w tym krok niepełnej grupy), K-349 dwa.
+- Na kopii poza repo wszystkie 26 przeszło z próbną naprawą. Testy historii AMP, mieszanych trybów, powrotu do treningu i indeksów schedulerów wykryły odpowiednio skalowanie zapisanej straty, wspólny tryb po walidacji, brak `model.train()` oraz osobno brak kroku epoki i partii (po jednej porażce).
+- `test_interrupted_epoch` wykrył usunięcie obsługi wyjątków (14 porażek), zawężenie do `Exception` (4) i pominięcie `reset()` (10). Bez wyjątku dla pustej epoki zawiodły oba testy K-349.
+
 ### Weryfikacja F2.8 — MLP na MNIST
 
 `python examples/01_mlp_mnist.py` z opcjami z tabeli. Każdy przebieg obejmował 5 epok na 60 000 obrazów, seed 42, partie po 128, Adam z lr 0,001. Po treningu `Trainer.evaluate` ocenił 10 000 obrazów testowych. Czas to średnia z epok 2–5 z historii `Trainer`, bez oceny na zbiorze testowym.
