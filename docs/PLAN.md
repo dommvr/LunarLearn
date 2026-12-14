@@ -283,6 +283,7 @@ w tabeli są potwierdzone, a kolejność wynika z tego, co blokuje kolejne zadan
 | F2.7 | T | `Trainer`: `train`, `evaluate`, akumulacja, AMP (uwaga pod tabelą), historia; kontrakt `to_compute()` (D-062) | ta sama pętla w PyTorchu, `torch.amp.GradScaler`; przeuczenie partii (`slow`) | testy + xfail K-245, K-252, K-257, K-282–K-285 | Codex · xhigh |
 | F2.7N | N | Naprawa K-245, K-252, K-257, K-282–K-285 | jw. | zielone na CPU i GPU; Trainer = L3 | Codex · xhigh |
 | F2.8 | S | `examples/01_mlp_mnist.py` — trening na CPU i po `use_gpu()`; czasy do STATUS.md | accuracy na zbiorze testowym | ≥ 97% na CPU i GPU → **M1** | Codex · medium |
+| F2.8a | T+N | Luki z przeglądu F2.7N-C (Z-061): strata w historii przy AMP, tryb każdego modułu, schedulery, przerwana epoka, pusta epoka; potem naprawa K-347–K-349 i K-353 | ręcznie policzone wartości i kontrakt D-064 | zielone na CPU i GPU; uszkodzenia z promptu dają porażkę | Codex · medium |
 | F2.9 | R | Punkt kontrolny F2 → potwierdzenie M1, rozpisanie F3 | | plan zaktualizowany | Claude Code · xhigh |
 
 Przeglądy C (Claude Code · high, po F2.7N xhigh): zalecane po F2.1N, F2.2N, F2.3N, F2.5N, F2.6aN i F2.7N, opcjonalne po F2.4N i F2.6N.
@@ -313,7 +314,8 @@ backward) na CPU. Transformera (gr. 10) i GPU sonda nie objęła.
    liczb zespolonych (K-109, D-060); `Tensor(np.int64(300), dtype="uint8")` i listy spoza zakresu → błąd jak w PyTorchu (K-220);
    `ops.slice` z tablicą hosta i indeksem na GPU (K-221); `visualize` w konsoli cp1250 (K-099); potęga o stałym całkowitym wykładniku
    i ujemnej podstawie bez zbędnego `log(x)` w backwardzie, sprawdzana z `np.errstate(invalid="raise")`, także przez `gelu` (K-313,
-   Z-054). Wyrocznia: PyTorch. Effort: xhigh dla K-106 i K-253, reszta medium, więc warto podzielić na dwie pary.
+   Z-054); gradient `relu`, `max` i `min` dla nieskończonego gradientu wyniku równy 0 poza aktywnymi pozycjami, zamiast inf · 0 = NaN
+   (K-350, Z-062). Wyrocznia: PyTorch. Effort: xhigh dla K-106 i K-253, reszta medium, więc warto podzielić na dwie pary.
 1. **Konwolucje i pooling:** `conv_nd`, `conv_transpose_nd`, `depthwise_separable`, MaxPool, AveragePool, global pooling
    (vs `torch.nn.functional.conv{1,2,3}d`, `conv_transpose*`, stride/padding/groups/dilation). Błędy zasłaniają się kolejno: K-060
    (`auto`), K-203 (zerowane atrybuty), K-299 (`transpose` z krotką), K-162 (zapis do bufora), K-013 (nazwy operacji). W N także K-161
@@ -329,6 +331,7 @@ backward) na CPU. Transformera (gr. 10) i GPU sonda nie objęła.
 4. **Rekurencyjne:** RNN/LSTM/GRU (komórki i wrappery) vs torch — **uwaga na kolejność bramek przy kopiowaniu wag**; ConvLSTM po gr. 1.
    K-061 (wrappery nie powstają), K-296 (komórka użyta samodzielnie nie inicjalizuje wag), K-265 (układ wag `(n_in, hs)`; od F2.2N
    odchylenie He i LeCun jest tu złe, więc test porównuje je ze wzorem dla `n_in` różnego od `hs`).
+   K-351: `RecurrentDropout` tworzy maskę w float16 tylko w aktywnym `autocast` (D-062).
 5. **Pozostałe straty:** Focal, Huber, KL, Dice, Triplet (YOLOLoss → F7). K-231: `Focal` nie daje się utworzyć, a jej docstring nie
    zgadza się z `ops.focal`. Ten sam błąd konstruktora ma `GANLoss`, więc naprawić oba.
 6. **Pozostałe 19 optymalizatorów** — wiersze w tabeli testów z F2.5; torch gdzie istnieje odpowiednik, inaczej wzór z publikacji.
@@ -344,6 +347,7 @@ backward) na CPU. Transformera (gr. 10) i GPU sonda nie objęła.
 7. **22 schedulery + LR finder** (sekwencja LR vs `torch.optim.lr_scheduler` lub wzór). K-226: `WarmRestartsCosineAnnealing` nie daje się
    utworzyć. K-254: przerwany `LRFinder` zostawia włączone skalowanie AMP. Test z markerem `gpu`: po przerwaniu na inf `scale_loss` przy
    wyłączonym AMP nie zmienia straty. Drugi test ma padać po usunięciu `update_scale()` (Z-050, Z-051).
+   K-352: `LRFinder.find()` kończy się `AttributeError` i nie przywraca optymalizatora. Test: po `find()` wagi i krok są takie jak przed.
 8. **Regularyzatory** (bez zamrożonych) + `nn/normalization/` (SpectralNorm, WeightNorm; K-097 razem z kopiowaniem gradientu przy wczytywaniu
    stanu, wymaga decyzji co do K-015) + dokończenie
    warstwy-wrappera `nn/layers/spectralnorm.py` (typ F, D-007): `SpectralNorm(layer)` korzysta z `nn/normalization/spectralnorm.py`,
@@ -351,6 +355,7 @@ backward) na CPU. Transformera (gr. 10) i GPU sonda nie objęła.
    `param ** 2` na `Parameter`, który nie ma operatorów.
 9. **ResBlocki, Inception, DeepSupervision** — kształty, przepływ gradientu, przeuczenie partii. Po gr. 1 i 2.
    K-304: `shortcut` powstaje w forwardzie, więc stan wczytany do leniwego bloku przepada. Test dla każdego bloku z `shortcut`.
+   K-351: `PreActResBlock`, `ResNeXtBlock` i `SEResBlock` rzutują wynik według samej flagi. Test: bez `autocast` wynik zachowuje float32 (D-062).
 10. **Transformer:** kernele attention vs `torch.nn.functional.scaled_dot_product_attention`, MHA vs `torch.nn.MultiheadAttention`, maski,
     rotary, bloki encoder/decoder, ViT, Swin (K-035). W N także K-205 (forward causal attention rzuca `TypeError`), K-232 (`Transformer`
     podaje `DecoderBlock` nieistniejący argument `cross_attn`, więc GPT-2 nie daje się utworzyć) i K-269 (wspólna waga z embeddingiem).
@@ -1612,19 +1617,70 @@ Nie zmieniaj kodu w lunarlearn/ ani istniejących testów. Zacznij dopiero, gdy 
 
 1. Napisz examples/01_mlp_mnist.py na publicznym API, jak dla nowego użytkownika biblioteki: `load_mnist`, `DataLoader`,
    `Sequential(Flatten(), Dense(256, activation="relu"), Dense(10))`, `CrossEntropy`, `Adam(1e-3)`, `Trainer`. Partia 128, stały seed, do 10 epok.
-   Argumenty: `--device cpu|gpu`, `--epochs`, `--batch-size`, `--amp`. `use_gpu()` przed utworzeniem modelu. Docstring na początku pliku:
+   Argumenty: `--device cpu|gpu`, `--epochs`, `--batch-size`, `--amp`. `use_gpu()` przed utworzeniem modelu.
+   Dla `--amp` także `set_mixed_precision(True)`, bo bez tej flagi `train_amp=True` po cichu nic nie włącza. `--amp` z `--device cpu`
+   odrzuć z czytelnym błędem. Bez `--amp` podaj `train_amp=False` i `eval_amp=False`. Docstring na początku pliku:
    cel, sposób uruchomienia, oczekiwany wynik. Komentarze i wypisywany tekst po angielsku (AGENTS.md §6.2).
-2. Uruchom na CPU, na GPU i na GPU z `--amp`. Accuracy na zbiorze testowym ma wynieść co najmniej 97% w każdym wariancie.
+2. Uruchom na CPU, na GPU i na GPU z `--amp`. Przy AMP sprawdź, że skala w historii jest inna niż początkowe 1024. Accuracy na zbiorze
+   testowym ma wynieść co najmniej 97% w każdym wariancie. W próbie poza repo po 5 epokach wyszło 0,977, 0,979 i 0,978.
    Zapisz w STATUS.md: accuracy, stratę, liczbę epok, średni czas epoki bez pierwszej i sprzęt. GPU może być wolniejsze, bo sieć jest mała.
    Napisz to wprost.
 3. Dodaj test z markerami `slow` i `network`: skrypt z `--epochs 1` na CPU kończy się i osiąga co najmniej 90%. Pomiar ≥ 97% zostaje
    w STATUS.md.
 4. Jeśli skrypt wymaga obejścia błędu biblioteki albo nie osiąga 97%, nie stosuj obejścia. Zapisz K, zatrzymaj się i zgłoś.
-5. Przy ≥ 97% na CPU i GPU oznacz w STATUS.md M1 jako osiągnięty i ustaw następne zadanie na F2.9.
+5. Przy ≥ 97% na CPU i GPU oznacz w STATUS.md M1 jako osiągnięty i ustaw następne zadanie na F2.8a. K-347–K-353 są znane
+   i nie przeszkadzają w tym przykładzie. Nie naprawiaj ich tutaj.
 Na końcu `pytest`, `ruff check lunarlearn tests examples/01_mlp_mnist.py`, commit, raport wg AGENTS.md §7.
 ```
 
-Po F2.8 można uruchomić W2 (prompt w „Dane dla strony”). F2.9 na nie nie czeka.
+Po F2.8 można uruchomić W2 (prompt w „Dane dla strony”). F2.8a i F2.9 na nie nie czekają.
+
+#### F2.8a — przerwany trening i luki w testach Trainer (T+N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F2.8a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
+Zakres testów: tests/train/test_trainer.py. Istniejących testów nie zmieniaj.
+Zakres naprawy: lunarlearn/train/trainer.py oraz docstring klasy w lunarlearn/core/tensor/parameter.py.
+Przeczytaj w docs/STATUS.md „Przegląd F2.7N-C”, D-058, D-062, D-064, D-068 i K-347–K-349, K-353. Użyj istniejących `_linear`,
+`_classifier`, `_loader` i `gpu_amp`. Testy i poprawki z tego promptu sprawdzono próbnie poza repo.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki.
+Część A. Kod jest tu poprawny, więc testy mają przejść od razu, bez xfail. Jeśli któryś nie przechodzi, zapisz K i zgłoś.
+1. Strata w historii przy AMP (marker `gpu`): `_linear([2.0])` i S = 16 → loss równe 2, a nie 32.
+2. `evaluate` przywraca tryb każdego modułu osobno: podmoduł ustawiony wcześniej w `eval` zostaje w `eval`, a reszta modelu w `train`.
+3. `train()` po `model.eval()` uczy w trybie treningowym. Sprawdź tryb wszystkich modułów w hooku `on_batch_start`.
+4. Schedulery (atrapy z `mode` "epoch" i "batch" zarejestrowane w `trainer.scheduler_manager`): przy dwóch epokach po trzy partie
+   pierwszy dostaje kolejno 0, 1, a drugi 0, 1, 2, 0, 1, 2.
+Część B. xfail(strict=True) z numerem K. Przypadek, który przechodzi już dziś, zostaje bez xfail (np. wyjątek w stracie przy akumulacji 1).
+5. K-347: przerwanie epoki, na CPU i z markerem `gpu` z AMP, akumulacja 1 i 2. Osobno wyjątek loadera po pierwszej partii, wyjątek funkcji
+   straty w drugiej partii, wyjątek w hooku `on_batch_end` i wyjątek w `grad_processor.accumulate` (przerwanie tuż po `backward`).
+   Wyjątek dziedziczący po BaseException, jak Ctrl+C, też ma być sprawdzony. `train()` zgłasza pierwotny wyjątek, potem gradient jest None,
+   licznik równy 0, `amp.STATE.loss_scaled` False, a `trained_epochs` się nie zmienia. Ponowne `train()` na gradientach 2 i 6 zmienia wagę
+   o lr · 8 przy akumulacji 1 i o lr · 4 przy akumulacji 2.
+6. K-348: ten sam test, gdy przyczyną jest `gradient_options["nan_inf_policy"] = "ignore"` (ValueError), poprawiona przed ponowieniem.
+7. K-349: `train(iter(list(loader)), epochs=2)` → ValueError w drugiej epoce. W historii i `trained_epochs` zostaje jedna epoka.
+   Osobno loader pusty od początku → ValueError i pusta historia.
+
+Kontrola czułości, na kopii poza repo. Każda zmiana musi dać porażkę:
+- cztery pierwsze uszkodzenia z tabeli w „Przeglądzie F2.7N-C” (przy schedulerze osobno wywołanie dla epok i dla partii);
+- z tymczasowymi poprawkami: brak bloku `except`, `except Exception` zamiast `except BaseException`, brak `reset()` w metodzie
+  czyszczącej i brak wyjątku z K-349.
+
+COMMIT 2 — naprawa K-347, K-348, K-349 i K-353. W testach usuń tylko markery xfail.
+- Czyszczenie grupy wydziel do jednej metody: `grad_processor.reset()`, `amp.update_scale()`, `optimizer.zero_grad(...)`. Wołaj ją na końcu
+  `_optimizer_step` oraz w `except BaseException` wokół pętli partii i kroku niepełnej grupy, po czym zgłoś wyjątek dalej (K-347).
+  Ten sam blok obejmuje wyjątek z `process` (K-348), więc `try/finally` w `_optimizer_step` nie jest już potrzebne.
+  Przerwana grupa nie wykonuje kroku. Bez odskalowania `update_scale()` nie zmienia skali ani licznika wzrostu i tak ma zostać.
+- K-349: ValueError po pętli, gdy epoka nie dała żadnej partii, przed walidacją. W komunikacie podpowiedz loader, który można przejść ponownie.
+- K-353: docstring `Parameter` według D-062. W `train` dopisz, że przy AMP NaN/inf odrzuca grupę niezależnie od `nan_inf_policy`,
+  że `train_loader` jest przechodzony raz na epokę oraz sekcję `Raises` dla pustej epoki.
+Wyjątek z K-349 i czyszczenie po przerwaniu zmieniają publiczne zachowanie, więc zapisz je w dzienniku decyzji jako uzupełnienie D-064.
+K-286, K-350, K-351 i K-352 zostają otwarte.
+W opisie commita wyjaśnij, dlaczego licznik i gradienty trzeba czyścić razem (gradient 2 podzielony przez 2 partie zamiast 1).
+Na końcu `pytest`, `pytest -m gpu`, `pytest -m slow tests/train` i `ruff check`. Ustaw następne zadanie na F2.9.
+```
 
 #### F2.9 — punkt kontrolny F2 (R)
 
@@ -1727,3 +1783,4 @@ Commit: "W{n}: ...".
 | 2026-12-13 | Nowe zadania F2.5a (T) i F2.5aN (N) przed F2.6: dwie luki w testach z przeglądu F2.5N-C, zanik na GPU oraz K-332 (cztery klasy podstawowe) i K-334 (Z-058). W F3 gr. 6 reszta K-332, K-333 i poprawiony opis K-270. K-328 do F4. | Polecenie właściciela po F2.5N-C. Delegowany krok gubi ustawienia warstwy, więc `AdamW` stosuje zanik mimo `decay_exempt`. Cztery klasy z K-270 mają już własny zanik i poprawka skopiowana z `AdamW` zastosowałaby go dwa razy. STATUS.md kierował K-328 do F4 bez wpisu w planie. |
 | 2026-12-14 | F6 obejmuje wspólne testy loaderów na lokalnych danych na CPU i GPU (Z-059). | Decyzja właściciela po F2.6. K-276 dotyczy wielu zbiorów, a F2.6 sprawdza tylko MNIST. |
 | 2026-12-14 | Nowe zadanie F2.6b (T+N) przed F2.7: dwie luki w testach z przeglądu F2.6aN-C oraz K-341–K-345 (Z-060). W F2.7 test opcji zmienionych po utworzeniu `Trainer`, w F2.7N opis `gradient_options`. | Polecenie właściciela po F2.6aN-C. Polityka NaN/inf i szum ustawione w `Trainer.gradient_options` są dziś po cichu ignorowane, a skalarny parametr traci typ przy akumulacji. Jedno zadanie zamiast pary, bo poprawki są małe i leżą w dwóch plikach. |
+| 2026-12-14 | Nowe zadanie F2.8a (T+N) po F2.8, przed F2.9: pięć luk w testach z przeglądu F2.7N-C oraz K-347–K-349 i K-353 (Z-061). K-350 do F3 gr. 0, K-351 do gr. 4 i 9, K-352 do gr. 7 (Z-062). W prompcie F2.8 `set_mixed_precision(True)` dla `--amp` i wyniki próby. | Polecenie właściciela po F2.7N-C. Przerwany trening psuje następny, a wyczerpany iterator zapisuje zerową stratę. Żaden z tych błędów nie dotyczy przykładu MNIST, więc F2.8 idzie pierwsze, a F2.8a domyka `Trainer` przed punktem kontrolnym. |
