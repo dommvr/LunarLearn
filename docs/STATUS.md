@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-14 — F2.6N zakończone. Następne zadanie to F2.6a.
+Ostatnia aktualizacja: 2026-12-14 — F2.6a zakończone. Następne zadanie to F2.6aN.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-14 — F2.6N zakończone. Następne zadanie to F2
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.6a — testy komponentów pętli treningowej. Opcjonalnie wcześniej przegląd F2.6N-C. |
-| Testy | F2.6N. `pytest` — 4487 passed, `pytest -m gpu` — 3871 passed, MNIST network — 1 passed. Łącznie 0 failed, 0 xfailed, 0 skipped. Ruff zgłasza 73 problemy (wcześniej 76). |
+| Następne zadanie | F2.6aN — naprawa K-258, K-279–K-281, K-289, K-290 i K-338–K-340. K-245 pozostaje w F2.7N. |
+| Testy | F2.6a. `pytest` — 4516 passed, 33 xfailed, 0 failed. GPU w zakresie F2.6a — 3 passed, 0 failed, 0 xfailed (zapisywalny `CUPY_CACHE_DIR`). Ruff nadal zgłasza 73 problemy, nowe pliki czyste. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -525,6 +525,23 @@ Kontrola czułości na kopii poza repo. Po tymczasowym przekazaniu parametru wra
 - Jedna epoka samego DataLoadera (60 000 × 784 float32 na hoście, etykiety int64, bs 128, 469 partii, shuffle i to_tensor włączone). Przed (`cafa4c1`) i po (`f0b1fa9`) na CPU 0,230 s → 0,162 s, na GPU GTX 1060 4,610 s → 0,391 s (ok. 11,8×). Wspólny proces, zapisywalny `CUPY_CACHE_DIR`, rozgrzewka jedną partią, seed 42, synchronizacja GPU po obu stronach pomiaru. Wszystkie 60 000 indeksów identyczne przed i po na każdym urządzeniu. Test GPU potwierdził jeden transfer permutacji.
 - W testach usunięto wyłącznie xfaile. W zmienionych plikach pozostały trzy wcześniejsze F841 w `data/datasets/datasets.py`. Bez nowych K, pytań i propozycji. Wspólne testy innych loaderów pozostają w F6 (Z-059).
 
+### Weryfikacja F2.6a
+
+| Grupa | passed CPU | passed GPU | xfailed CPU | K |
+|---|---:|---:|---:|---|
+| GradientProcessor | 19 | 1 | 19 | K-258, K-280, K-289, K-338 |
+| SchedulerManager | 1 | 0 | 5 | K-279, K-339 |
+| accuracy | 7 | 0 | 5 | K-281 |
+| bar | 1 | 0 | 3 | K-290 |
+| History | 1 | 2 | 1 | K-340 |
+
+- Testy D-064 porównują rzeczywiste backward z PyTorchem (strata dzielona przez liczbę zebranych partii). W testach samych transformacji ustawiono `accum_step = 1`, żeby brak `accumulate()` nie zasłaniał kolejnych błędów. Dla szumu przyjęto t = liczba wcześniejszych zaakceptowanych kroków, począwszy od 0. Przy „skip” procesor pozostawia gradienty bez zmian, ich wyzerowanie w pętli należy do F2.7. K-289 obejmuje też centralizację, która przed kontrolą NaN niszczy cały wiersz.
+- Na kopii poza repo po tymczasowym usunięciu przyczyn błędów wszystkie 65 przypadków CPU i GPU przeszło z `--runxfail`. Kontrola czułości na tej kopii, każda zmiana osobno:
+  - dzielenie przez skonfigurowane 3 zamiast faktycznych 2 → `test_accumulation_matches_mean_loss[3-2]`;
+  - clipping przed kontrolą NaN/inf → `test_invalid_before_clipping` (skip dla ±inf oraz zero dla NaN i ±inf);
+  - dzielenie przez B zamiast liczby etykiet → `test_accuracy` (maps i perfect_maps, tablice i tensory).
+- Bez zmian biblioteki i testów Trainer. Brak nowych decyzji, pytań i propozycji zmian planu. F2.6aN obejmuje wszystkie nowe xfaile.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -574,7 +591,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Transformer, attention | `nn/transformer/` | Zostaje | L3 | L0 | F1.7N dodało `ops.elu` używane w linear attention. Otwarte K-035 i brak `__init__.py` w `transformer/utils/`. |
 | GAN | `nn/gans/` | Zostaje | L3 | L0 | `sample_noise` używa aktualnego typu wag przy włączonym i wyłączonym AMP (L1 dla tego pomocnika). K-255 dotyczy kar gradientowych, K-256 zwracanych strat, K-231 konstruktora `GANLoss`. |
 | Trainer | `train/trainer.py` | Rdzeń | L3 | L0 | Kolejność importów zweryfikowana w F1.1 (K-028). Otwarte K-245, K-252, K-257, K-282–K-285 (F2.7) i K-286 (F4). W sondzie F1.11, po tymczasowych poprawkach, przeucza partię na CPU i GPU. |
-| Callbacki, metryki, grad processor, scheduler manager, freeze manager | `train/callbacks/`, `metrics/`, `gradient_processor/`, `scheduler_manager/`, `freezemanager/`, `utils/` | Zostaje | L2 | L0 | K-023 i K-286 (F4), K-258, K-279–K-281, K-289 (F2.6a) |
+| Callbacki, metryki, grad processor, scheduler manager, freeze manager | `train/callbacks/`, `metrics/`, `gradient_processor/`, `scheduler_manager/`, `freezemanager/`, `utils/` | Zostaje | L2 | L1 częściowo | F2.6a potwierdza transformacje gradientów, ręczną rejestrację i część accuracy. K-258, K-279–K-281, K-289, K-338–K-339 (F2.6aN). Pozostałe L0, K-023 i K-286 (F4). |
 | Finetuning (LoRA, adaptery…) | `train/finetuning/` | Zostaje | L3 | L0 | |
 | Zoo: vision | `train/models/vision/` | Zostaje | L1 (ResNet: L3) | L0 | `pretrained=True` zgłasza błąd zgodnie z D-010. Otwarte K-035, K-060, K-233. |
 | Zoo: nlp | `train/models/nlp/` | Zostaje | L1 (GPT-2 mały: L3) | L0 | `pretrained=True` zgłasza błąd zgodnie z D-010. Otwarte K-232. |
@@ -588,7 +605,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Generatory syntetyczne | `data/synthetic/` | Zostaje | L2 | L0 | K-030 (`train_test_split_interactions.py`), K-225, K-227–K-229 |
 | Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | L0 | `Normalizer` zgodny ze scikit-learn dla `l1`, `l2` i `max`. Akumulacja wierszy z powtórzonymi indeksami sprawdzona na CPU i GPU. K-224. |
 | Tokenizery | `tokenizer/` | Zostaje | L2 | L2 | Scalenia BPE i prawdopodobieństwa Unigram potwierdzone obliczeniami ręcznymi. Sprawdzono segmentację, zapis i odczyt oraz oba silniki regex. Otwarte K-046. |
-| Logi, serializacja, pasek postępu | `utils/` | Zostaje | L2 | L0 | Zapis i odczyt przez JSON danych historii oraz konfiguracji i wartości zagnieżdżonych (L1 dla serializacji). Otwarte K-234, K-290. |
+| Logi, serializacja, pasek postępu | `utils/` | Zostaje | L2 | L1 częściowo | Serializacja konfiguracji, History (CSV na CPU i GPU, JSON na GPU), średnie bar przy znanej długości. Otwarte K-234, K-290, K-340. |
 | Kwantyzacja | `quantization/` | **Zamrożony** | — | L0 | D-009, K-021, K-198 |
 
 ---
@@ -937,6 +954,9 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-335 | naprawione (`f0b1fa9`) | `data/dataloader/utils.py:215` | Statystyki dopuszczają próbki (D,), z jedną obserwacją każdej cechy na wiersz. |
 | K-336 | naprawione (`f0b1fa9`) | `data/dataloader/datasets.py:136` | DictDataset wywołuje _is_np_scalar(v), więc napisy i None pozostają metadanymi. |
 | K-337 | naprawione (`f0b1fa9`) | `data/dataloader/datasets.py:71–72` | ArrayDataset i analogiczne konwersje par przekazują typy danych przy tworzeniu tensorów przed collate. |
+| K-338 | otwarte | `train/gradient_processor/gradient_processor.py:22,54–69,186–189` | Nieznana polityka NaN/inf jest pomijana przez wszystkie gałęzie i krok z NaN zostaje przyjęty. Wymagany ValueError. F2.6aN. |
+| K-339 | otwarte | `train/scheduler_manager/scheduler_manager.py:16,21,26,36,41` | Każde źródło dopisuje scheduler bez sprawdzenia tożsamości. Po obejściu K-279 na kopii wspólna atrapa przypięta w pięciu miejscach trafia do listy pięć razy, więc jeden krok wywoła ją wielokrotnie. F2.6aN. |
+| K-340 | otwarte | `utils/loggers/history.py:95–102` | `History.to_json` konwertuje tablice, ale skalar `np.float32` ze średniej pozostaje bez konwersji i `json.dump` zgłasza TypeError. CSV oraz oba formaty dla wyniku średniej CuPy przechodzą. F2.6aN. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
