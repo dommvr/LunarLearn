@@ -15,7 +15,7 @@ Ostatnia aktualizacja: 2026-12-14 — F2.5aN zakończone. Następne zadanie to F
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
 | Następne zadanie | F2.6N — naprawa DataLoadera i MNIST, w tym K-335–K-337 z nowych xfaili. |
-| Testy | F2.5aN. `pytest` — 4437 passed. `pytest -m gpu` — 3862 passed. W obu przebiegach 0 failed, 0 xfailed, 0 skipped. |
+| Testy | F2.6. `pytest` — 4464 passed, 23 xfailed. Tylko F2.6 na GPU — 1 passed, 8 xfailed. MNIST network — 1 xfailed. Łącznie 0 failed i 0 skipped. Ruff zgłasza 76 dotychczasowych problemów, oba nowe pliki czyste. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
