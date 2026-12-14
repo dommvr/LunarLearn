@@ -784,6 +784,79 @@ def test_checkpoint_respects_cut_gradient_paths(lunar, cut):
     assert_close_torch(scale.grad, ref_scale.grad)
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "shared",
+        pytest.param("cut", marks=pytest.mark.xfail(strict=True, reason="K-423")),
+        pytest.param("parameter", marks=pytest.mark.xfail(strict=True, reason="K-423")),
+        pytest.param("enabled", marks=pytest.mark.xfail(strict=True, reason="K-423")),
+        pytest.param("nested", marks=pytest.mark.xfail(strict=True, reason="K-423")),
+        pytest.param("all", marks=pytest.mark.xfail(strict=True, reason="K-423")),
+    ],
+)
+def test_checkpoint_user_no_grad(lunar, ops_backend, case):
+    import torch
+    from torch.utils.checkpoint import checkpoint as torch_checkpoint
+
+    from lunarlearn.core.tensor import checkpoint
+
+    x = lunar.Tensor([3.0], requires_grad=True)
+    y = lunar.Tensor([4.0], requires_grad=True)
+    ref_x, ref_y = (to_torch(t, requires_grad=True) for t in (x, y))
+    u, ref_u = x * x, ref_x * ref_x
+    weight = lunar.Parameter([2.0]) if case == "parameter" else None
+    ref_weight = torch.nn.Parameter(to_torch(weight.data)) if weight is not None else None
+
+    def run(value, scale, wrap, no_grad, enable_grad, parameter):
+        def segment(v):
+            with no_grad():
+                constant = parameter() * v if case == "parameter" else 2 * v
+                if case == "all":
+                    return constant * scale
+                if case == "enabled":
+                    with enable_grad():
+                        return constant * scale
+            if case == "shared":
+                return (constant + v) * scale
+            return constant * scale
+
+        if case == "nested":
+            return wrap(lambda v: wrap(segment, v), value)
+        return wrap(segment, value)
+
+    actual = run(
+        u, y, checkpoint, ops_backend.no_grad, ops_backend.enabled_grad,
+        weight.to_compute if weight is not None else None,
+    )
+    expected = run(
+        ref_u, ref_y, lambda fn, v: torch_checkpoint(fn, v, use_reentrant=False),
+        torch.no_grad, torch.enable_grad, lambda: ref_weight,
+    )
+    assert_close_torch(actual, expected)
+    parents = tuple(map(id, actual._prev))
+    assert actual.requires_grad == expected.requires_grad
+    if case == "all":
+        assert parents == ()
+        return
+
+    expected.sum().backward()
+    actual.sum().backward()
+    assert_close_torch(y.grad, ref_y.grad)
+    if case == "shared":
+        assert_close_torch(x.grad, ref_x.grad)
+        assert parents == (id(u), id(y))
+    else:
+        assert x.grad is ref_x.grad is None
+        if case == "parameter":
+            assert weight.grad is ref_weight.grad is None
+        # A spurious edge can release u even when no gradient reached x.
+        ref_u.sum().backward()
+        u.sum().backward()
+        assert_close_torch(x.grad, ref_x.grad)
+        assert parents == (id(y),)
+
+
 def test_checkpoint_orders_distinct_closure_inputs_by_first_use(lunar):
     from lunarlearn.core.tensor import checkpoint
 

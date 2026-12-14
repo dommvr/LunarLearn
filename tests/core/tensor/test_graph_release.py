@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from torch.utils.checkpoint import checkpoint as torch_checkpoint
 
+from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 
 
@@ -207,3 +208,120 @@ def test_gradient_hook_failure_releases_graph(lunar, without_gc, checkpointed):
         loss.backward()
     (x * x).backward()
     assert x.grad.item() == 5.0
+
+
+def _check_failed_backward(loss, backend, failure, error, retain):
+    from lunarlearn.amp import amp
+
+    def draws():
+        cpu = np.random.rand(5)
+        if backend.is_gpu():
+            return cpu, backend.xp.random.rand(7).get()
+        return (cpu,)
+
+    # Advance both streams past a fresh seed so a simple reseed cannot pass.
+    backend.set_seed(71)
+    draws()
+    expected_draws = draws()
+    backend.set_seed(71)
+    draws()
+    seed_state = backend.SEED, backend._CUPY_SEED_PENDING
+    messages = {
+        "shape": r"recomputed shape \(\), expected \(1,\)",
+        "inputs": "different differentiable inputs",
+    }
+    with backend.no_grad(), amp.autocast(dtype=np.float32):
+        state = amp.STATE
+        before = state.enabled, state.active, state.compute_dtype, state.depth
+        exception = RuntimeError if failure in messages else ValueError
+        with pytest.raises(exception, match=messages.get(failure)) as excinfo:
+            loss.backward(retain_graph=retain)
+        if failure not in messages:
+            assert excinfo.value is error
+        # A traceback holds the segment frame and all its local tensors alive.
+        excinfo.value.__traceback__ = None
+        del excinfo
+        assert not backend.is_grad_enabled()
+        assert (state.enabled, state.active, state.compute_dtype, state.depth) == before
+    assert (backend.SEED, backend._CUPY_SEED_PENDING) == seed_state
+    for actual, expected in zip(draws(), expected_draws, strict=True):
+        np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("failure", ["activation", "segment", "shape", "inputs"])
+@pytest.mark.parametrize("nested", [False, True], ids=["direct", "nested"])
+@pytest.mark.parametrize(
+    "retain",
+    [pytest.param(False, marks=pytest.mark.xfail(strict=True, reason="K-425")), True],
+    ids=["release", "retry"],
+)
+def test_checkpoint_recomputation_failure(lunar, ops_backend, without_gc, monkeypatch, failure, nested, retain):
+    from lunarlearn.amp import amp
+    from lunarlearn.core.tensor import checkpoint
+
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    if not ops_backend.is_gpu():
+        monkeypatch.setattr(ops_backend, "gpu_available", lambda: True)
+    lunar.set_mixed_precision(True)
+    xp = ops_backend.xp
+    x = lunar.Tensor([1.5], requires_grad=True)
+    u = x * x
+    external = x * 3
+    other_loss = (external * external).sum()
+    refs = []
+    interrupt = True
+    error = ValueError("interrupted recomputation")
+
+    def activation(out):
+        if interrupt and lunar.is_grad_enabled():
+            refs.append(weakref.ref(out))
+            raise error
+
+    def segment(value):
+        np.random.rand(2)
+        if ops_backend.is_gpu():
+            xp.random.rand(3)
+        hidden = value + 1
+        if failure == "activation":
+            hidden.register_activation_hook(activation)
+        result = hidden * value
+        if interrupt and lunar.is_grad_enabled():
+            refs.extend((weakref.ref(hidden), weakref.ref(result)))
+            if failure == "segment":
+                raise error
+            if failure == "shape":
+                return result.sum()
+            if failure == "inputs":
+                return result + external
+        return result
+
+    def outer(value):
+        return checkpoint(segment, value)
+
+    lunar.set_seed(42)
+    loss = checkpoint(outer if nested else segment, u).sum()
+    _check_failed_backward(loss, ops_backend, failure, error, retain)
+    assert x.grad is None
+    assert refs
+
+    ref_x = to_torch(x, requires_grad=True)
+    ref_external = ref_x * 3
+    (ref_external * ref_external).sum().backward()
+    other_loss.backward()
+    assert_close_torch(x.grad, ref_x.grad)
+    if retain:
+        interrupt = False
+
+        def ref_segment(value):
+            return (value + 1) * value
+
+        def ref_outer(value):
+            return torch_checkpoint(ref_segment, value, use_reentrant=False)
+
+        ref_loss = torch_checkpoint(ref_outer if nested else ref_segment, ref_x * ref_x, use_reentrant=False)
+        assert_close_torch(loss, ref_loss.sum())
+        ref_loss.sum().backward()
+        loss.backward()
+        assert_close_torch(x.grad, ref_x.grad)
+    else:
+        assert all(ref() is None for ref in refs)

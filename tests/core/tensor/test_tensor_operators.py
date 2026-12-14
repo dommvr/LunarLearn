@@ -46,6 +46,13 @@ def test_complex_literal_dtype_matches_torch(lunar, ops_backend, dtype, default)
         torch.set_default_dtype(previous)
 
 
+def test_complex_sequence_operand(lunar, ops_backend):
+    x = lunar.Tensor([[1.0], [-3.0]], dtype="float32")
+    actual = x * [1j, 2]
+    assert actual.dtype == np.complex64
+    assert_close_torch(actual, to_torch(x) * torch.tensor([1j, 2], dtype=torch.complex64))
+
+
 @pytest.mark.parametrize("op", [2, 3, "gelu"])
 def test_negative_base_with_constant_exponent(lunar, op):
     from lunarlearn.nn.activations.activations import gelu
@@ -106,6 +113,46 @@ def test_infinite_upstream_gradient(lunar, dtype, name, axis, keepdims):
     actual.backward(upstream)
     assert x.grad.dtype == dtype
     assert_close_torch(x.grad, ref.grad, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("name", ["max", "min"])
+@pytest.mark.parametrize("dtype", [np.float32, np.float16])
+@pytest.mark.parametrize("axis,keepdims", [(0, False), (-1, True), (None, False), (None, True)])
+@pytest.mark.parametrize("grad", [3.0, np.inf])
+@pytest.mark.xfail(strict=True, reason="K-429")
+def test_nan_extrema_gradient(lunar, ops_backend, name, dtype, axis, keepdims, grad):
+    values = np.array([[-3, np.nan, 2], [4, -2, 1]], dtype=dtype)
+    x = lunar.Tensor(values, dtype=dtype, requires_grad=True)
+    ref = to_torch(values, requires_grad=True)
+    actual = getattr(lunar.ops, name)(x, axis=axis, keepdims=keepdims)
+    reduce = getattr(torch, name)
+    if axis is None:
+        expected = reduce(ref.flatten(), dim=0).values
+        if keepdims:
+            expected = expected.reshape(1, 1)
+    else:
+        expected = reduce(ref, dim=axis, keepdim=keepdims).values
+    torch.testing.assert_close(to_torch(actual), expected, equal_nan=True, atol=0, rtol=0)
+    upstream = np.full(expected.shape, grad, dtype=dtype)
+    upstream.flat[1::2] *= -1
+    expected.backward(to_torch(upstream))
+    actual.backward(ops_backend.xp.asarray(upstream))
+    assert x.grad.dtype == dtype
+    assert_close_torch(x.grad, ref.grad, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("name", ["max", "min"])
+@pytest.mark.parametrize("dtype", [np.float32, np.float16])
+@pytest.mark.xfail(strict=True, reason="K-429")
+def test_nan_extrema_ties(lunar, ops_backend, name, dtype):
+    # torch.max/min(dim) select the first NaN. LunarLearn splits ties equally.
+    values = [[np.nan, 5, np.nan], [np.nan, np.nan, np.nan]]
+    x = lunar.Tensor(values, dtype=dtype, requires_grad=True)
+    actual = getattr(lunar.ops, name)(x, axis=1)
+    np.testing.assert_array_equal(actual.numpy(), [np.nan, np.nan])
+    actual.backward(ops_backend.xp.asarray([6, -6], dtype=dtype))
+    assert x.grad.dtype == dtype
+    assert_close_torch(x.grad, [[3, 0, 3], [-2, -2, -2]], rtol=0, atol=0)
 
 
 @pytest.mark.parametrize("name", ["max", "min"])

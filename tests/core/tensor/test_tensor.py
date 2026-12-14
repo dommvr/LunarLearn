@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 import torch
 
+from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, check_grad, to_torch
 
 
@@ -94,6 +95,44 @@ def test_explicit_array_cast_wraps(lunar, value):
     np.testing.assert_array_equal(actual.data, value.astype(np.uint8))
 
 
+@pytest.mark.parametrize(
+    "values", [[2, 1 + 2j], (2, 1 + 2j), [[2, 3], [4, 1 + 2j]]],
+    ids=["list", "tuple", "nested"],
+)
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        "complex64",
+        pytest.param(None, marks=pytest.mark.xfail(strict=True, reason="K-430")),
+        pytest.param("float32", marks=pytest.mark.xfail(strict=True, reason="K-430")),
+        pytest.param("float64", marks=pytest.mark.xfail(strict=True, reason="K-430")),
+        pytest.param("int64", marks=pytest.mark.xfail(strict=True, reason="K-430")),
+    ],
+)
+def test_complex_sequence_constructor(lunar, values, dtype):
+    if dtype == "complex64":
+        actual = lunar.Tensor(values, dtype=dtype)
+        assert actual.dtype == np.complex64
+        assert_close_torch(actual, torch.tensor(values, dtype=torch.complex64))
+        return
+
+    # LunarLearn defaults to the real backend dtype, whereas torch infers complex.
+    if dtype is not None:
+        with pytest.raises(TypeError):
+            torch.tensor(values, dtype=getattr(torch, dtype))
+    with pytest.raises(TypeError):
+        lunar.Tensor(values, dtype=dtype)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64", "int64"])
+def test_complex_array_cast_warns(lunar, dtype):
+    data = np.array([1 + 2j, -3j])
+    with pytest.warns(np.exceptions.ComplexWarning):
+        actual = lunar.Tensor(data, dtype=dtype)
+    assert actual.dtype == np.dtype(dtype)
+    np.testing.assert_array_equal(actual.data, data.real.astype(dtype))
+
+
 @pytest.mark.parametrize("entry", ["constructor", "method", "assignment"])
 def test_complex_tensor_rejects_grad_tracking(lunar, entry):
     values = [0.3 + 0.7j]
@@ -172,6 +211,61 @@ def test_backward_rejects_every_complex_path(lunar, path):
                 out = lunar.ops.abs(x)
             (out * 2.0).backward(np.ones(2))
     assert x.grad is None
+
+
+@pytest.mark.parametrize("site", ["leaf", "intermediate", "parameter", "checkpoint"])
+@pytest.mark.parametrize(
+    "result", ["none", "real", pytest.param("complex", marks=pytest.mark.xfail(strict=True, reason="K-428"))]
+)
+def test_gradient_hook_result(lunar, ops_backend, site, result):
+    from torch.utils.checkpoint import checkpoint as torch_checkpoint
+
+    from lunarlearn.core.tensor import checkpoint
+
+    values = np.array([0.5, 2.0])
+    ref = to_torch(values, requires_grad=True)
+    if site == "parameter":
+        x = lunar.Parameter(values)
+        ref = torch.nn.Parameter(ref)
+    else:
+        x = lunar.Tensor(values, requires_grad=True)
+
+    calls = []
+
+    def hook(grad):
+        calls.append(grad)
+        if result == "none":
+            return None
+        return grad * (1j if result == "complex" else -3)
+
+    def segment(value, register):
+        hidden = value * 2
+        if site in ("intermediate", "checkpoint"):
+            register(hidden, hook)
+        return hidden * hidden
+
+    if site in ("leaf", "parameter"):
+        x.register_grad_hook(hook)
+        ref.register_hook(hook)
+    if site == "checkpoint":
+        actual = checkpoint(segment, x, lunar.Tensor.register_grad_hook)
+        expected = torch_checkpoint(segment, ref, torch.Tensor.register_hook, use_reentrant=False)
+    else:
+        actual = segment(x.to_compute() if site == "parameter" else x, lunar.Tensor.register_grad_hook)
+        expected = segment(ref, torch.Tensor.register_hook)
+    assert_close_torch(actual, expected)
+    if result == "complex":
+        with pytest.raises(RuntimeError, match="changed the type"):
+            expected.sum().backward()
+        with pytest.raises(RuntimeError):
+            actual.sum().backward()
+        assert x.grad is ref.grad is None
+    else:
+        expected.sum().backward()
+        actual.sum().backward()
+        assert_close_torch(x.grad, ref.grad)
+    assert len(calls) == 2
+    assert_close_torch(calls[1], calls[0])
 
 
 def test_rejected_complex_pass_changes_no_gradient(lunar):
