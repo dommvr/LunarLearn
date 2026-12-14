@@ -325,3 +325,73 @@ def test_checkpoint_recomputation_failure(lunar, ops_backend, without_gc, monkey
         assert_close_torch(x.grad, ref_x.grad)
     else:
         assert all(ref() is None for ref in refs)
+
+
+def test_checkpoint_releases_nested_enabled_graph(lunar, ops_backend, without_gc):
+    from lunarlearn.core.tensor import checkpoint
+
+    x = lunar.Tensor([3.0], requires_grad=True)
+    ref_x = to_torch(x, requires_grad=True)
+    refs = []
+
+    def segment(v):
+        with ops_backend.enabled_grad():
+            h = v * 2
+            r = h * v
+        refs.extend((weakref.ref(h), weakref.ref(r)))
+        return r
+
+    out = checkpoint(lambda v: checkpoint(segment, v), x * x)
+    # Ignore the unused graph of the outer forward pass (K-421). Backward runs
+    # both the inner forward and its recomputation, each creating h and r.
+    refs.clear()
+    ref_v = ref_x * ref_x
+    _check_backward(out.sum(), ((ref_v * 2) * ref_v).sum(), (x, ref_x))
+    assert len(refs) == 4
+    assert all(ref() is None for ref in refs)
+
+
+def test_checkpoint_releases_no_grad_temporaries_immediately(lunar, ops_backend, without_gc):
+    from lunarlearn.core.tensor import checkpoint
+
+    x = lunar.Tensor([3.0], requires_grad=True)
+    y = lunar.Tensor([4.0], requires_grad=True)
+    ref_x, ref_y = (to_torch(t, requires_grad=True) for t in (x, y))
+    released = []
+
+    def segment(v):
+        with ops_backend.no_grad():
+            t = v * 2
+            first = weakref.ref(t)
+            t = t * 3
+            released.append(first() is None)
+        return t * y
+
+    out = checkpoint(segment, x * x)
+    expected = (ref_x * ref_x).detach() * 2 * 3 * ref_y
+    _check_backward(out.sum(), expected.sum(), (y, ref_y))
+    assert x.grad is ref_x.grad is None
+    assert released == [True, True]
+
+
+def test_checkpoint_releases_unused_replay_branch(lunar, ops_backend, without_gc):
+    from lunarlearn.core.tensor import checkpoint
+
+    x = lunar.Tensor([3.0], requires_grad=True)
+    ref_x = to_torch(x, requires_grad=True)
+    refs = []
+
+    def segment(v):
+        unused = v * v
+        refs.append(weakref.ref(unused))
+        return v * 2
+
+    loss = checkpoint(segment, x * x).sum()
+    expected = (ref_x * ref_x * 2).sum()
+    # Retaining the outer graph never requires keeping a private replay graph.
+    for retain in (True, False):
+        expected.backward(retain_graph=retain)
+        loss.backward(retain_graph=retain)
+        assert_close_torch(x.grad, ref_x.grad)
+        assert refs[-1]() is None
+    assert len(refs) == 3

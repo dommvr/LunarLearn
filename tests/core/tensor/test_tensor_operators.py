@@ -154,6 +154,22 @@ def test_nan_extrema_ties(lunar, ops_backend, name, dtype):
 
 
 @pytest.mark.parametrize("name", ["max", "min"])
+def test_nan_and_infinite_extrema(lunar, ops_backend, name):
+    # Reduce the outer axes, leaving one slice with a NaN and one with tied infinities.
+    values = [[[np.inf, np.nan], [np.inf, -np.inf]], [[-np.inf, 1], [np.inf, -np.inf]]]
+    x = lunar.Tensor(values, dtype="float32", requires_grad=True)
+    ref = to_torch(x, requires_grad=True)
+    first = getattr(torch, name)(ref[:, 0, :].flatten(), dim=0).values
+    second = getattr(torch, "a" + name)(ref[:, 1, :])
+    expected = torch.stack([first, second])
+    actual = getattr(lunar.ops, name)(x, axis=(0, 2))
+    torch.testing.assert_close(to_torch(actual), expected, equal_nan=True, atol=0, rtol=0)
+    expected.backward(torch.tensor([3.0, -6.0], dtype=ref.dtype))
+    actual.backward(ops_backend.xp.asarray([3.0, -6.0], dtype=x.dtype))
+    assert_close_torch(x.grad, ref.grad, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("name", ["max", "min"])
 def test_finite_gradient_shared_between_tied_extrema(lunar, name):
     values = np.array([[2, 2, -1, -1], [3, 3, 3, 3]], dtype=np.float64)
     x = lunar.Tensor(values, requires_grad=True)

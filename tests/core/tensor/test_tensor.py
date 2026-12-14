@@ -268,6 +268,45 @@ def test_gradient_hook_result(lunar, ops_backend, site, result):
     assert_close_torch(calls[1], calls[0])
 
 
+@pytest.mark.parametrize("real_first", [False, True], ids=["first", "middle"])
+def test_gradient_hook_rejects_complex_before_next_hook(lunar, ops_backend, real_first):
+    x = lunar.Tensor([0.5, 2.0], requires_grad=True)
+    ref = to_torch(x, requires_grad=True)
+    calls = []
+
+    def restore_real(grad):
+        calls.append(grad)
+        return abs(grad)
+
+    for register in (ref.register_hook, x.register_grad_hook):
+        if real_first:
+            register(lambda grad: grad * 3)
+        register(lambda grad: grad * 1j)
+        register(restore_real)
+
+    with pytest.raises(RuntimeError, match="changed the type"):
+        (ref * 2).sum().backward()
+    with pytest.raises(RuntimeError, match="complex"):
+        (x * 2).sum().backward()
+    assert not calls
+    assert x.grad is ref.grad is None
+
+
+def test_complex_list_to_bool(lunar, ops_backend):
+    values = [1j, 0]
+    actual = lunar.Tensor(values, dtype="bool")
+    assert actual.dtype == np.bool_
+    assert_close_torch(actual, torch.tensor(values, dtype=torch.bool))
+
+
+def test_complex_unsigned_sequence(lunar, ops_backend):
+    values = [2, 1j]
+    with pytest.raises(TypeError):
+        torch.tensor(values, dtype=torch.uint8)
+    with pytest.raises(TypeError):
+        lunar.Tensor(values, dtype="uint8")
+
+
 def test_rejected_complex_pass_changes_no_gradient(lunar):
     x = lunar.Tensor([0.25, 2.0], requires_grad=True)
     other = lunar.Tensor([1.0, 3.0], requires_grad=True)

@@ -857,6 +857,42 @@ def test_checkpoint_user_no_grad(lunar, ops_backend, case):
         assert parents == (id(y),)
 
 
+@pytest.mark.parametrize("case", ["first", "middle", "nested"])
+def test_checkpoint_enabled_grad_dependencies(lunar, ops_backend, case):
+    import torch
+    from torch.utils.checkpoint import checkpoint as torch_checkpoint
+
+    from lunarlearn.core.tensor import checkpoint
+
+    def run(x, y, wrap, enable_grad):
+        def segment(v):
+            if case == "first":
+                with enable_grad():
+                    h = v * 2
+                return h * y
+
+            h = v * 2
+            with enable_grad():
+                if case == "middle":
+                    r = h * y
+                else:
+                    r = wrap(lambda t: t * t, h)
+            return r * 3 if case == "middle" else r * y
+
+        return wrap(segment, x * x)
+
+    x = lunar.Tensor([3.0], requires_grad=True)
+    y = lunar.Tensor([4.0], requires_grad=True)
+    ref_x, ref_y = (to_torch(t, requires_grad=True) for t in (x, y))
+    actual = run(x, y, checkpoint, ops_backend.enabled_grad)
+    expected = run(ref_x, ref_y, lambda fn, v: torch_checkpoint(fn, v, use_reentrant=False), torch.enable_grad)
+    assert_close_torch(actual, expected)
+    expected.sum().backward()
+    actual.sum().backward()
+    assert_close_torch(x.grad, ref_x.grad)
+    assert_close_torch(y.grad, ref_y.grad)
+
+
 def test_checkpoint_orders_distinct_closure_inputs_by_first_use(lunar):
     from lunarlearn.core.tensor import checkpoint
 

@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-14 — naprawy F3.2aN i przyjęcie Z-072. Następne zadanie F3.2aN-C.
+Ostatnia aktualizacja: 2026-12-14 — przegląd F3.2aN-C i realizacja Z-072. Następne zadanie F3.3.
 
 ---
 
@@ -14,9 +14,49 @@ Ostatnia aktualizacja: 2026-12-14 — naprawy F3.2aN i przyjęcie Z-072. Następ
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.2aN-C** — przegląd F3.2a i F3.2aN, z testami dla siedmiu uszkodzeń z Z-072 (punkt 5 promptu). Potem F3.3. |
-| Testy | F3.2aN na `879e767`. `pytest` — 4834 passed (86 s). `pytest -m gpu` — 4021 passed (120 s). `pytest -m slow` — 63 passed (102 s). Wszędzie 0 failed, 0 skipped i 0 xfailed. `ruff check lunarlearn tests` — 69 wcześniejszych problemów, bez nowych. |
+| Następne zadanie | **F3.3** — testy konwolucji 1D, 2D i 3D z `nn/layers/conv_nd.py` względem PyTorcha. |
+| Testy | F3.2aN-C. `pytest` — 4846 passed (112 s). `pytest -m gpu` — 4033 passed (236 s). W obu 0 failed, 0 skipped i 0 xfailed. `ruff check lunarlearn tests` — 69 wcześniejszych problemów, bez nowych. Ostatnie `pytest -m slow` w F3.2aN na `879e767` — 63 passed (102 s). |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
+
+### Przegląd F3.2aN-C — F3.2a i F3.2aN
+
+Sprawdzono `3b2f787`, `cc5130d`, `879e767`, `018babb` i `f58818c`. Bez uwag do napraw, zakresu, API i opisów commitów.
+W N usunięto z testów wyłącznie 13 markerów `xfail`. Wyrocznie są niezależne, tolerancje zgodne z typami, dla ekstremów porównania dokładne.
+Poziomy L4 bez zmian. Bez nowych K, decyzji, pytań i propozycji Z.
+
+- **Graf.** 1500 losowych segmentów CPU i 600 GPU z `no_grad`, `enabled_grad`, `detach`, zagnieżdżeniami, broadcastingiem i domknięciami.
+  Wyniki, gradienty i możliwość osobnego `backward` na każdym z czterech grafów zewnętrznych zgodne z `torch.utils.checkpoint(use_reentrant=False)`.
+  Na `fea6f38` różnice w 100 z pierwszych 200 prób CPU.
+- **Wyjątki.** Po 360 przerwanych rekalkulacji na urządzenie, w tym 60 wewnątrz rekalkulacji zagnieżdżonych, także z `retain_graph=True`.
+  Przy wyłączonym `gc` po obsłudze wyjątku nie pozostał żaden z 27 088 tensorów obserwowanych przez słabe referencje.
+  Wróciły tryb gradientów, ustawienia backendu, `autocast` i ziarno. Dalsze losowania NumPy i CuPy zgodne z kontrolą.
+  W 120 próbach GPU zastosowano oczekujące ziarno, więc flaga oczekiwania zgasła zgodnie z K-424.
+- **K-428–K-430.** W podwójnym `checkpoint` hook zespolony na parametrze, jego kopii i wyniku pośrednim odrzucony przed zapisem gradientu parametru,
+  z AMP i bez niego. Po 1200 losowych redukcji na urządzenie w float16 i float32 z NaN, ±∞, remisami i różnymi osiami, bez różnic.
+  Wyrocznie to `torch.max/min(dim)` dla pojedynczego ekstremum, `torch.amax/amin` dla remisów bez NaN ze skończonym gradientem i wzór g/k dla pozostałych remisów.
+  Odtworzenie K-350 na GPU z własnym ziarnem 350 i skalą 65 536 dało te same decyzje co `GradScaler` (219 kroków przyjętych, 181 odrzuconych).
+  W 62 przyjętych krokach nieskończony gradient trafił na nieaktywną gałąź ReLU.
+- **K-195 i czas kroku.** Na CPU i GPU przy 20 mnożeniach tablicy 1 MB w pierwszym przebiegu po każdym kroku żył tylko ostatni wynik
+  (słabe referencje do tensorów i tablic, `gc` wyłączony). Graf z jawnego `enabled_grad` w tym przebiegu nadal czeka na `gc` (K-421).
+  Dwa pomiary na wersję w kolejności przed–po–po–przed, po rozgrzewce, względem `fea6f38`. Mediana czasu kroku SGD dla czterech
+  `CheckpointBlock` po cztery `Dense(32, activation="relu")`, partia 32, wyniosła 11,76 → 11,71 ms na CPU i 49,80 → 42,56 ms na GPU.
+  Dla list 2 mln elementów na CPU mediany w ms wyniosły 127 → 113 (int → int64), 129 → 116 (int → float32),
+  713 → 637 (float → int64) i 151 → 128 (float → float32). Brak oznak spowolnienia. Duży rozrzut pierwszego pomiaru
+  wersji sprzed zmian nie pozwala wnioskować o przyspieszeniu.
+
+**Kontrola czułości na kopii poza repo.** Wykryto wszystkie 24 uszkodzenia. Wszystkie 13 z promptu T wykryły te same testy co w tabeli F3.2a.
+Pozostałe 11 przeszło po 384 dotychczasowe testy CPU z `tests/core/tensor`. Dopisano 12 przypadków na CPU i 12 na GPU (D-076).
+
+| Uszkodzenie | Dopisany test |
+|---|---|
+| Z-072 (1–3) — pominięcie rodzica z grafem, brak zapisu w `enabled_grad` lub osobny `checkpoint` w pierwszym przebiegu | `test_checkpoint_enabled_grad_dependencies` |
+| Z-072 (4) — brak śledzenia wewnętrznego forwardu podczas rekalkulacji | `test_checkpoint_releases_nested_enabled_graph` |
+| Z-072 (5) — mocne referencje do wyników | `test_checkpoint_releases_no_grad_temporaries_immediately` |
+| Z-072 (6) — kontrola tylko ostatniego hooka lub dodatkowy wariant z kontrolą tylko pierwszego | `test_gradient_hook_rejects_complex_before_next_hook` |
+| Z-072 (7) — odrzucenie listy zespolonej dla bool | `test_complex_list_to_bool` |
+| Pominięcie typów bez znaku | `test_complex_unsigned_sequence` |
+| Przypisanie gradientu NaN również pozycjom ±∞ | `test_nan_and_infinite_extrema` |
+| Sprzątanie tylko węzłów osiągalnych z wyniku | `test_checkpoint_releases_unused_replay_branch` |
 
 ### F3.2aN — naprawa granic grafu i sprzątania w `checkpoint`
 
@@ -829,7 +869,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`.
-Ostatni numer: Z-071.
+Ostatni numer: Z-072.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -849,4 +889,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-069 | 2026-12-14 | F3.1N-C, Codex | W F5 przy `ml/linear` uwzględnić K-426. Sprawdzić dwie iteracje regresji logistycznej dla wektora wymagającego gradientu i macierzy obliczonej z innego tensora, także na GPU. | przyjęta → szkic F5 w PLAN.md |
 | Z-070 | 2026-12-14 | F3.2, Codex | Dopisać K-427 do F3.2N i przeglądu F3.2N-C oraz rozszerzyć zakres `utils.py` o `_operand_dtype`. Bez promocji literału zespolonego przykład z `x * 1j` w punkcie 1 kończy się przed `backward`. | przyjęta → K-427 w F3.2N i F3.2N-C, `_operand_dtype` w zakresie F3.2N (tabela F3 i prompty w PLAN.md) |
 | Z-071 | 2026-12-14 | F3.2N-C, Claude Code | Dopisać K-428, K-429, K-430 i K-431 do F3.2a i F3.2aN. Trzy dotyczą `tensor.py` i `utils.py`, które to zadanie i tak zmienia. Dla K-429 (regresja po F3.2N) zakres trzeba rozszerzyć o `_extreme_reduction` w `ops.py`. Testy: hook zwracający tablicę zespoloną na liściu i wyniku pośrednim, `max` i `min` z NaN względem `torch.max/min(dim)`, listy liczb zespolonych z typem rzeczywistym i całkowitym. | przyjęta → K-428–K-431 w F3.2a, F3.2aN i F3.2aN-C, `_extreme_reduction` w zakresie F3.2aN (tabela F3 i prompty w PLAN.md) |
-| Z-072 | 2026-12-14 | F3.2aN, Claude Code | W F3.2aN-C dopisać testy (D-076) dla siedmiu uszkodzeń, które na kopii poza repo przeszły `tests/core/tensor` niezauważone: (1) `_record_checkpoint_inputs` pomija rodziców z grafem z `enabled_grad()`; (2) nie zapisuje wejść w `enabled_grad()`; (3) `checkpoint` zagnieżdżony w `enabled_grad()` w pierwszym przebiegu nie jest liczony wprost; (4) zakres pierwszego przebiegu segmentu zagnieżdżonego nie dopisuje tensorów do zewnętrznej rekalkulacji; (5) rekalkulacja trzyma mocne referencje; (6) sprawdzany jest tylko wynik ostatniego hooka; (7) lista zespolona odrzucana także dla bool. Programy do (1)–(3): `h = v * 2`, w `enabled_grad()` `r = h * y`, wynik `r * 3`; w `enabled_grad()` `h = v * 2`, wynik `h * y`; w `enabled_grad()` `checkpoint(lambda a: a * a, v * 2)`, wynik razy y. Wyrocznia: PyTorch. | przyjęta → punkt 5 promptu F3.2aN-C w PLAN.md |
+| Z-072 | 2026-12-14 | F3.2aN, Claude Code | W F3.2aN-C dopisać testy (D-076) dla siedmiu uszkodzeń, które na kopii poza repo przeszły `tests/core/tensor` niezauważone: (1) `_record_checkpoint_inputs` pomija rodziców z grafem z `enabled_grad()`; (2) nie zapisuje wejść w `enabled_grad()`; (3) `checkpoint` zagnieżdżony w `enabled_grad()` w pierwszym przebiegu nie jest liczony wprost; (4) zakres pierwszego przebiegu segmentu zagnieżdżonego nie dopisuje tensorów do zewnętrznej rekalkulacji; (5) rekalkulacja trzyma mocne referencje; (6) sprawdzany jest tylko wynik ostatniego hooka; (7) lista zespolona odrzucana także dla bool. Programy do (1)–(3): `h = v * 2`, w `enabled_grad()` `r = h * y`, wynik `r * 3`; w `enabled_grad()` `h = v * 2`, wynik `h * y`; w `enabled_grad()` `checkpoint(lambda a: a * a, v * 2)`, wynik razy y. Wyrocznia: PyTorch. | przyjęta → punkt 5 promptu F3.2aN-C w PLAN.md, wykonano w przeglądzie |
