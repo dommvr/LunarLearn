@@ -54,7 +54,9 @@ class IterableDataset:
 
 class ArrayDataset(Dataset):
     """
-    Simple Dataset for in-memory arrays.
+    Pair in-memory arrays X and Y along their leading sample axis.
+
+    With to_tensor=True (default False), each sample keeps its input and label dtypes.
     """
     def __init__(self, X, Y, to_tensor=False):
         super().__init__(to_tensor=to_tensor)
@@ -68,8 +70,8 @@ class ArrayDataset(Dataset):
     def __getitem__(self, idx):
         x, y = self.X[idx], self.Y[idx]
         if self.to_tensor:
-            x = Tensor(x, requires_grad=False)
-            y = Tensor(y, requires_grad=False)
+            x = Tensor(x, dtype=getattr(x, "dtype", None), requires_grad=False)
+            y = Tensor(y, dtype=getattr(y, "dtype", None), requires_grad=False)
         return x, y
    
 
@@ -131,9 +133,9 @@ class DictDataset(Dataset):
         else:
             sample = self.data[idx]
 
-        # convert numpy->xp if needed (light-touch)
+        # Only wrap NumPy scalars. Strings and missing fields are metadata.
         for k, v in list(sample.items()):
-            if _is_np_scalar:
+            if _is_np_scalar(v):
                 sample[k] = np.asarray(v)
         return _to_tensor_tree(sample) if self.to_tensor else sample
 
@@ -373,8 +375,8 @@ class ImageDataset(Dataset):
         x = np.asarray(x, dtype=self.x_dtype)
 
         if self.to_tensor:
-            x = Tensor(x, requires_grad=False)
-            y = Tensor(y, requires_grad=False)
+            x = Tensor(x, dtype=getattr(x, "dtype", None), requires_grad=False)
+            y = Tensor(y, dtype=getattr(y, "dtype", None), requires_grad=False)
 
         if self.return_path:
             return x, y, img_path
@@ -461,8 +463,8 @@ class CSVImageDataset(Dataset):
         x = np.asarray(x, dtype=self.x_dtype)
 
         if self.to_tensor:
-            x = Tensor(x, requires_grad=False)
-            y = Tensor(y, requires_grad=False)
+            x = Tensor(x, dtype=getattr(x, "dtype", None), requires_grad=False)
+            y = Tensor(y, dtype=getattr(y, "dtype", None), requires_grad=False)
 
         if self.return_path:
             return x, y, img_path
@@ -952,8 +954,8 @@ class LazyDataset(Dataset):
     def __getitem__(self, idx):
         x, y = self.loader_fn(idx)
         if self.to_tensor:
-            x = Tensor(x, requires_grad=False)
-            y = Tensor(y, requires_grad=False)
+            x = Tensor(x, dtype=getattr(x, "dtype", None), requires_grad=False)
+            y = Tensor(y, dtype=getattr(y, "dtype", None), requires_grad=False)
         return x, y
 
 
@@ -980,8 +982,8 @@ class ConcatDataset(Dataset):
             sample_idx = idx - self.cumulative_sizes[dataset_idx - 1]
         x, y = self.datasets[dataset_idx][sample_idx]
         if self.to_tensor:
-            x = Tensor(x, requires_grad=False)
-            y = Tensor(y, requires_grad=False)
+            x = Tensor(x, dtype=getattr(x, "dtype", None), requires_grad=False)
+            y = Tensor(y, dtype=getattr(y, "dtype", None), requires_grad=False)
         return x, y
 
 
@@ -1007,8 +1009,8 @@ class PairedDataset(Dataset):
         x, y = self.X[idx], self.Y[idx]
 
         if self.to_tensor:
-            x = Tensor(x, requires_grad=False)
-            y = Tensor(y, requires_grad=False)
+            x = Tensor(x, dtype=getattr(x, "dtype", None), requires_grad=False)
+            y = Tensor(y, dtype=getattr(y, "dtype", None), requires_grad=False)
 
         return x, y
     
@@ -1048,8 +1050,8 @@ class MixedDataset(Dataset):
         sample_idx = random.randint(0, len(dataset) - 1)
         x, y = dataset[sample_idx]
         if self.to_tensor:
-            x = Tensor(x, requires_grad=False)
-            y = Tensor(y, requires_grad=False)
+            x = Tensor(x, dtype=getattr(x, "dtype", None), requires_grad=False)
+            y = Tensor(y, dtype=getattr(y, "dtype", None), requires_grad=False)
         return x, y
 
 

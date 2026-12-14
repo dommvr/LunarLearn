@@ -59,7 +59,6 @@ def test_shuffle_epochs(lunar):
 
 
 @pytest.mark.parametrize("field", [0, 1], ids=["images", "labels"])
-@pytest.mark.xfail(strict=True, reason="K-274")
 def test_tensor_dtype(lunar, field):
     x, y = _pairs(4)
     data = (x.reshape(4, 1, 1, 2), y)
@@ -68,7 +67,6 @@ def test_tensor_dtype(lunar, field):
     np.testing.assert_array_equal(batch[field].data, data[field], strict=True)
 
 
-@pytest.mark.xfail(strict=True, reason="K-337")
 def test_array_dataset_tensor_types(lunar):
     x, y = _pairs()
     a, b = ArrayDataset(x, y, to_tensor=True)[2]
@@ -76,7 +74,6 @@ def test_array_dataset_tensor_types(lunar):
     np.testing.assert_array_equal(b.data, np.asarray(y[2]), strict=True)
 
 
-@pytest.mark.xfail(strict=True, reason="K-274")
 def test_cross_entropy_batch(lunar):
     x = np.array([[1, 2, -1], [3, 0, 2]], dtype=np.float32)
     y = np.array([1, 0], dtype=np.int64)
@@ -88,7 +85,6 @@ def test_cross_entropy_batch(lunar):
 
 
 @pytest.mark.parametrize("size", [0, -2])
-@pytest.mark.xfail(strict=True, reason="K-277")
 def test_invalid_batch_size(lunar, size):
     with pytest.raises(ValueError, match="batch_size"):
         DataLoader(ArrayDataset(*_pairs()), batch_size=size)
@@ -96,7 +92,6 @@ def test_invalid_batch_size(lunar, size):
 
 @pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("n", [2, 8, 11])
-@pytest.mark.xfail(strict=True, reason="K-277")
 def test_drop_last(lunar, n, stream):
     x, y = _pairs(n)
     dataset = (
@@ -167,7 +162,6 @@ def test_nested_collate(lunar):
     np.testing.assert_array_equal(ids, [2, 3])
 
 
-@pytest.mark.xfail(strict=True, reason="K-336")
 def test_dict_metadata(lunar):
     rows = [{"name": "a", "note": None}, {"name": "b", "note": None}]
     batch = next(iter(DataLoader(DictDataset(rows), shuffle=False)))
@@ -182,9 +176,6 @@ def test_dict_metadata(lunar):
             channel,
             source,
             id=f"{layout}-{source}",
-            marks=pytest.mark.xfail(strict=True, reason=issue)
-            if issue and source != "provided"
-            else (),
         )
         for layout, shape, channel, issue in [
             ("nchw", (5, 2, 3, 4), 1, None),
@@ -252,22 +243,19 @@ def test_gpu_default_device(lunar, gpu):
     "options",
     [
         pytest.param(
-            {}, id="default", marks=pytest.mark.xfail(strict=True, reason="K-274")
+            {}, id="default"
         ),
         pytest.param(
             {"to_tensor": False},
             id="arrays",
-            marks=pytest.mark.xfail(strict=True, reason="K-223"),
         ),
         pytest.param(
             {"normalize": True, "to_tensor": False},
             id="normalized",
-            marks=pytest.mark.xfail(strict=True, reason="K-223"),
         ),
         pytest.param(
             {"normalize": True},
             id="normalized-tensor",
-            marks=pytest.mark.xfail(strict=True, reason="K-223"),
         ),
     ],
 )
@@ -297,7 +285,6 @@ def test_gpu_batches(lunar, gpu, options):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-278")
 def test_gpu_index_transfers(lunar, gpu, monkeypatch):
     backend.use_gpu()
     permutation = gpu.random.permutation

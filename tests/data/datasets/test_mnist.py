@@ -103,7 +103,7 @@ def test_invalid_subset(tmp_path):
         "cpu",
         pytest.param(
             "gpu",
-            marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-276")],
+            marks=[pytest.mark.gpu],
         ),
     ],
 )
@@ -111,8 +111,8 @@ def test_invalid_subset(tmp_path):
     "as_dataset,shuffle",
     [
         (False, True),
-        pytest.param(True, False, marks=pytest.mark.xfail(strict=True, reason="K-276")),
-        pytest.param(True, True, marks=pytest.mark.xfail(strict=True, reason="K-276")),
+        pytest.param(True, False),
+        pytest.param(True, True),
     ],
 )
 def test_mnist_order(lunar, tmp_path, mini, device, as_dataset, shuffle):
@@ -146,7 +146,6 @@ def test_mnist_order(lunar, tmp_path, mini, device, as_dataset, shuffle):
         np.testing.assert_array_equal(y, labels[order].astype(np.int64), strict=True)
 
 
-@pytest.mark.xfail(strict=True, raises=TypeError, reason="K-275")
 def test_download_cache(tmp_path, monkeypatch):
     labels = np.array([4, 7], dtype=np.uint8)
     pixels, images, targets = _idx(labels)
@@ -195,7 +194,6 @@ def test_download_cache(tmp_path, monkeypatch):
     assert len(calls) == 3 and calls[-1] == "train-labels-idx1-ubyte.gz"
 
 
-@pytest.mark.xfail(strict=True, raises=TypeError, reason="K-275")
 def test_reject_bad_md5(tmp_path, monkeypatch):
     calls = []
     _, valid_idx, _ = _idx(np.array([1], dtype=np.uint8))
@@ -212,7 +210,6 @@ def test_reject_bad_md5(tmp_path, monkeypatch):
 
 
 @pytest.mark.network
-@pytest.mark.xfail(strict=True, raises=TypeError, reason="K-275")
 def test_real_mnist(tmp_path):
     for subset, n in [("train", 60000), ("test", 10000)]:
         x, y = load_mnist(data_home=tmp_path, subset=subset, dtype=np.float32)

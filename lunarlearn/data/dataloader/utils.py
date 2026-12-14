@@ -50,7 +50,8 @@ def _try_stack_any(batch):
     if isinstance(first, Tensor):
         try:
             data = [b.data if isinstance(b, Tensor) else b for b in batch]
-            return Tensor(xp.stack(data, axis=0), requires_grad=False)
+            stacked = xp.stack(data, axis=0)
+            return Tensor(stacked, dtype=stacked.dtype, requires_grad=False)
         except Exception:
             return list(batch)
     if _is_xp_array(first):
@@ -60,7 +61,7 @@ def _try_stack_any(batch):
 
 def _to_tensor_tree(obj):
     """
-    Recursively convert xp arrays to Tensor.
+    Recursively convert arrays to tensors without changing their dtypes.
     Leaves strings alone.
     Keeps lists for variable-length stuff.
     """
@@ -73,7 +74,7 @@ def _to_tensor_tree(obj):
     if isinstance(obj, str):
         return obj
     if _is_xp_array(obj):
-        return Tensor(obj, requires_grad=False)
+        return Tensor(obj, dtype=obj.dtype, requires_grad=False)
     return obj
 
 
@@ -163,7 +164,7 @@ def compute_channel_mean_std(
     Compute per-channel mean/std over a map-style dataset by iterating dataset[i].
 
     Assumptions:
-      - Each sample x is an image-like array with shape (C,H,W) or (H,W,C) etc.
+      - Each sample is a feature vector (D,) or an array such as (C,H,W) or (H,W,C).
       - You choose channel_dim relative to the SAMPLE (not batched) array.
         Examples:
           channel-first sample: (C,H,W) -> channel_dim=0
@@ -212,8 +213,8 @@ def compute_channel_mean_std(
         # Cast to float for meaningful statistics (uint8 will betray you)
         x = x.astype(xp.float32, copy=False)
 
-        if x.ndim < 2:
-            raise ValueError(f"Expected image-like sample with ndim>=2, got shape {x.shape} at index {i}")
+        if x.ndim < 1:
+            raise ValueError(f"Expected at least one feature axis, got shape {x.shape} at index {i}")
 
         cd = channel_dim if channel_dim >= 0 else (x.ndim + channel_dim)
         if cd < 0 or cd >= x.ndim:
@@ -221,7 +222,7 @@ def compute_channel_mean_std(
 
         C = x.shape[cd]
 
-        # Sum over all axes except channel axis
+        # A feature vector has no reduction axes and contributes one value per channel.
         axes = tuple(ax for ax in range(x.ndim) if ax != cd)
 
         s = x.sum(axis=axes)          # (C,)
@@ -258,13 +259,12 @@ def to_backend(batch, *, dtype=None, wrap_tensors=False):
     Recursively move a collated CPU batch (NumPy / Python structures) to the current backend xp.
 
     Rules:
-      - np.ndarray -> xp.asarray (one big transfer for stacked arrays)
+      - NumPy or CuPy array -> current device, preserving dtype unless overridden
       - python scalars / np scalars -> xp.asarray (vector/scalar)
       - dict/list/tuple -> recurse
       - str -> keep as-is
       - None -> keep as-is
       - Tensor -> leave as-is by default
-      - xp arrays -> leave as-is
     Args:
       dtype: if not None, casts numeric arrays to this dtype on backend.
              (Use carefully: token ids should stay int64.)
@@ -283,20 +283,12 @@ def to_backend(batch, *, dtype=None, wrap_tensors=False):
     if isinstance(batch, Tensor):
         return batch
 
-    # xp arrays: already on backend
-    if _is_xp_array(batch):
-        out = batch
+    if backend.is_array(batch):
+        out = backend.to_device(batch, backend.get_device())
         if dtype is not None:
-            out = xp.asarray(out, dtype=dtype)
+            out = out.astype(dtype, copy=False)
         if wrap_tensors:
-            out = Tensor(out, requires_grad=False)
-        return out
-
-    # NumPy arrays -> backend
-    if _is_np_array(batch):
-        out = xp.asarray(batch, dtype=(dtype if dtype is not None else None))
-        if wrap_tensors:
-            out = Tensor(out, requires_grad=False)
+            out = Tensor(out, dtype=out.dtype, requires_grad=False)
         return out
 
     # dict
@@ -312,7 +304,7 @@ def to_backend(batch, *, dtype=None, wrap_tensors=False):
     if isinstance(batch, (int, float, bool)) or _is_np_scalar(batch):
         out = xp.asarray(batch, dtype=(dtype if dtype is not None else None))
         if wrap_tensors:
-            out = Tensor(out, requires_grad=False)
+            out = Tensor(out, dtype=out.dtype, requires_grad=False)
         return out
 
     # Fallback: keep as-is

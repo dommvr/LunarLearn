@@ -55,7 +55,7 @@ def load_iris(*, return_X_y=True, as_dataset=False, dtype=None, shuffle=False, r
     X, y = _maybe_shuffle(X, y, shuffle, random_state)
 
     if as_dataset:
-        return ArrayDataset(X, y, dtype=dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
     return DatasetBundle(X=X, y=y,
@@ -90,7 +90,7 @@ def load_wine(*, return_X_y=True, as_dataset=False, dtype=None, shuffle=False, r
     X, y = _maybe_shuffle(X, y, shuffle, random_state)
 
     if as_dataset:
-        return ArrayDataset(X, y, dtype=dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
     return DatasetBundle(X=X, y=y, description="Wine (UCI)")
@@ -125,7 +125,7 @@ def load_breast_cancer_wisconsin(*, return_X_y=True, as_dataset=False, dtype=Non
     X, y = _maybe_shuffle(X, y, shuffle, random_state)
 
     if as_dataset:
-        return ArrayDataset(X, y, dtype=dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
     return DatasetBundle(X=X, y=y, target_names=["benign", "malignant"], description="WDBC (UCI)")
@@ -178,7 +178,7 @@ def load_digits(*, return_X_y=True, as_dataset=False, dtype=None, shuffle=False,
     X, y = _maybe_shuffle(X, y, shuffle, random_state)
 
     if as_dataset:
-        return ArrayDataset(X, y, dtype=dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
     return DatasetBundle(X=X, y=y, description="Optdigits (UCI)")
@@ -271,7 +271,7 @@ def load_titanic(*, return_X_y=True, as_dataset=False, dtype=None, shuffle=False
     if as_dataset:
         if encode == "none":
             raise ValueError("as_dataset=True requires encode != 'none' (ArrayDataset expects numeric arrays).")
-        return ArrayDataset(X, y, dtype=dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
     return DatasetBundle(X=X, y=y, target_names=["died", "survived"], description="Titanic (OpenML CSV export)")
@@ -335,7 +335,7 @@ def load_adult(
                 parts = [p.strip() for p in line.split(",")]
                 if len(parts) != 15:
                     continue
-                d = dict(zip(cols, parts))
+                d = dict(zip(cols, parts, strict=True))
                 d["income"] = d["income"].replace(".", "")
                 rows.append(d)
         return rows
@@ -400,7 +400,7 @@ def load_adult(
     X, y = _maybe_shuffle(X, y, shuffle, random_state)
 
     if as_dataset:
-        return ArrayDataset(X, y, dtype=dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
     return DatasetBundle(X=X, y=y, description="Adult / Census Income (UCI)")
@@ -459,7 +459,7 @@ def load_california_housing(
     X, y = _maybe_shuffle(X, y, shuffle, random_state)
 
     if as_dataset:
-        return ArrayDataset(X, y, dtype=dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
     return DatasetBundle(X=X, y=y, description="California Housing (regression)")
@@ -511,7 +511,7 @@ def load_diabetes(
     X, y = _maybe_shuffle(X, y, shuffle, random_state)
 
     if as_dataset:
-        return ArrayDataset(X, y, dtype=dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
     return DatasetBundle(X=X, y=y, description="Diabetes (regression)")
@@ -657,7 +657,7 @@ def load_ames_housing(
     X, y = _maybe_shuffle(X, y, shuffle, random_state)
 
     if as_dataset:
-        return ArrayDataset(X, y, dtype=dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
     return DatasetBundle(X=X, y=y, description=f"Ames Housing (regression), target={target_col}")
@@ -920,7 +920,24 @@ def load_mnist(
     normalize=True,            # scale to [0,1]
 ):
     """
-    MNIST (IDX gzip). Returns X as (N,1,28,28) float in NCHW.
+    Load MNIST from cached IDX archives, downloading missing or corrupt files.
+
+    Args:
+        subset (str): "train" (default), "test" or "all".
+        return_X_y (bool): Return arrays (default True) or a DatasetBundle.
+        as_dataset (bool): Return an ArrayDataset instead (default False).
+        dtype: NumPy image dtype, defaulting to backend.DTYPE.
+        shuffle (bool): Permute paired samples on the CPU (default False).
+        random_state (int): Shuffle seed, defaulting to backend.SEED.
+        data_home (str): Optional root directory for the cache.
+        normalize (bool): Divide pixel values by 255 (default True).
+
+    Returns:
+        Images (N, 1, 28, 28) and int64 labels (N,) as a pair, bundle or dataset.
+
+    Raises:
+        ValueError: If subset is unknown.
+        RuntimeError: If no mirror supplies a file matching its MD5 checksum.
     """
     if dtype is None:
         dtype = np.dtype(backend.DTYPE)
@@ -977,7 +994,7 @@ def load_mnist(
     X, y = _maybe_shuffle(X, y, shuffle, random_state)
 
     if as_dataset:
-        return ArrayDataset(X, y, dtype=dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
     return DatasetBundle(X=X, y=y, target_names=[str(i) for i in range(10)], description="MNIST")
@@ -1044,7 +1061,7 @@ def load_fashion_mnist(
     X, y = _maybe_shuffle(X, y, shuffle, random_state)
 
     if as_dataset:
-        return ArrayDataset(X, y, dtype=dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
     return DatasetBundle(X=X, y=y, description="Fashion-MNIST")
@@ -1081,7 +1098,6 @@ def load_olivetti_faces(
     _download(url, fpath)
 
     try:
-        import scipy.io
         from scipy.io import loadmat
     except Exception as e:
         raise RuntimeError(
@@ -1113,7 +1129,7 @@ def load_olivetti_faces(
     X, y = _maybe_shuffle(X, y, shuffle, random_state)
 
     if as_dataset:
-        return ArrayDataset(X, y, dtype=dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
     return DatasetBundle(X=X, y=y, description="Olivetti Faces")
@@ -1192,7 +1208,7 @@ def load_movielens(
     X, y = _maybe_shuffle(X, y, shuffle, random_state)
 
     if as_dataset:
-        return ArrayDataset(X, y, dtype=dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
     return DatasetBundle(X=X, y=y, description=f"MovieLens {version}")
@@ -1249,7 +1265,7 @@ def load_goodbooks_10k(
     X, y = _maybe_shuffle(X, y, shuffle, random_state)
 
     if as_dataset:
-        return ArrayDataset(X, y, dtype=dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
     return DatasetBundle(X=X, y=y, description="GoodBook-10k ratings")
@@ -1325,7 +1341,7 @@ def load_cifar10(
     X, y = _maybe_shuffle(X, y, shuffle, random_state)
 
     if as_dataset:
-        return ArrayDataset(X, y, dtype=dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
     return DatasetBundle(X=X, y=y, target_names=target_names, description="CIFAR-10 (python version)")
@@ -1403,7 +1419,7 @@ def load_cifar100(
 
     desc = f"CIFAR-100 (python version, label_mode={label_mode})"
     if as_dataset:
-        return ArrayDataset(X, y, dtype=dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
     return DatasetBundle(X=X, y=y, target_names=target_names, description=desc)
@@ -1488,7 +1504,7 @@ def load_svhn(
 
     target_names = [str(i) for i in range(10)]
     if as_dataset:
-        return ArrayDataset(X, y, dtype=dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
     return DatasetBundle(X=X, y=y, target_names=target_names, description="SVHN (cropped digits)")
@@ -1596,7 +1612,7 @@ def load_stl10(
         "dog", "horse", "monkey", "ship", "truck"
     ]
     if as_dataset:
-        return ArrayDataset(X, y, dtype=dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
     return DatasetBundle(X=X, y=y, target_names=target_names, description="STL-10 (binary)")
@@ -1769,7 +1785,7 @@ def load_tiny_shakespeare(
 
     if as_dataset:
         # Dense windows -> ArrayDataset works perfectly
-        return ArrayDataset(X, y, dtype=X.dtype, to_tensor=False)
+        return ArrayDataset(X, y, to_tensor=False)
 
     if return_X_y:
         return X, y

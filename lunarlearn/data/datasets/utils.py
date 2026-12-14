@@ -4,6 +4,8 @@ import math
 import hashlib
 import urllib.request
 import tarfile
+import tempfile
+import shutil
 import numpy as np
 import gzip
 import zipfile
@@ -39,73 +41,43 @@ def _md5(path, chunk=1 << 20):
     return h.hexdigest()
 
 
-def _download(url: str, dst_path: str, *, overwrite=False, timeout=30):
-    os.makedirs(os.path.dirname(dst_path), exist_ok=True)
-    if (not overwrite) and os.path.exists(dst_path) and os.path.getsize(dst_path) > 0:
-        return
+def _download(url: str, dst_path: str, *, overwrite=False, timeout=30, expected_md5=None):
+    """Reuse a valid cache entry or replace it atomically after verification."""
+    directory = os.path.dirname(dst_path) or "."
+    os.makedirs(directory, exist_ok=True)
+    if not overwrite and os.path.isfile(dst_path) and os.path.getsize(dst_path) > 0:
+        if expected_md5 is None or _md5(dst_path) == expected_md5:
+            return
 
-    tmp = dst_path + ".tmp"
-    with urllib.request.urlopen(url, timeout=timeout) as r, open(tmp, "wb") as f:
-        while True:
-            chunk = r.read(1024 * 1024)
-            if not chunk:
-                break
-            f.write(chunk)
-    os.replace(tmp, dst_path)
+    # Keep the temporary file on the same filesystem and close it before replace on Windows.
+    with tempfile.TemporaryDirectory(dir=directory) as staging:
+        tmp = os.path.join(staging, "download")
+        with urllib.request.urlopen(url, timeout=timeout) as response, open(tmp, "wb") as stream:
+            shutil.copyfileobj(response, stream)
+        if expected_md5 is not None:
+            got = _md5(tmp)
+            if got != expected_md5:
+                raise RuntimeError(f"MD5 mismatch for {dst_path}: got {got}, expected {expected_md5}")
+        os.replace(tmp, dst_path)
 
 
-"""
-def _download(url, fpath, *, overwrite=False, expected_md5=None):
-    import urllib.request
-    os.makedirs(os.path.dirname(fpath), exist_ok=True)
-
-    if (not overwrite) and os.path.exists(fpath) and os.path.getsize(fpath) > 0:
-        if expected_md5 is None or _md5(fpath) == expected_md5:
-            return fpath
-
-    tmp = fpath + ".tmp"
-    with urllib.request.urlopen(url) as r, open(tmp, "wb") as w:
-        w.write(r.read())
-    os.replace(tmp, fpath)
-
-    if expected_md5 is not None:
-        got = _md5(fpath)
-        if got != expected_md5:
-            raise RuntimeError(f"MD5 mismatch for {fpath}: got {got}, expected {expected_md5}")
-    return fpath
-
-def _download_from_mirrors(mirrors, filename, fpath, *, expected_md5=None):
+def _download_from_mirrors(mirrors, filename, fpath, *, timeout=30, expected_md5=None):
+    """Try the next mirror if the transfer or checksum verification fails."""
     last_err = None
     for base in mirrors:
         url = base.rstrip("/") + "/" + filename
         try:
-            return _download(url, fpath, overwrite=True, expected_md5=expected_md5)
+            return _download(url, fpath, overwrite=True, timeout=timeout, expected_md5=expected_md5)
         except Exception as e:
             last_err = e
-    raise RuntimeError(f"Failed to download {filename} from mirrors. Last error: {last_err}")
-"""
-
-
-def _download_from_mirrors(mirrors, filename, fpath, *, timeout=30):
-    last_err = None
-    for base in mirrors:
-        url = base.rstrip("/") + "/" + filename
-        try:
-            return _download(url, fpath, overwrite=True, timeout=timeout)
-        except Exception as e:
-            last_err = e
-    raise RuntimeError(f"Failed to download {filename} from mirrors. Last error: {last_err}")
+    raise RuntimeError(f"Failed to download {filename} from mirrors. Last error: {last_err}") from last_err
 
 
 def _get_rng(random_state):
-    """
-    Return a RandomState-like object for both numpy and cupy.
-    """
-    xp = backend.xp
+    """Dataset loaders index NumPy arrays and Python lists even when training on GPU."""
     if random_state is None:
         random_state = backend.SEED
-    # numpy.random.RandomState, cupy.random.RandomState both exist
-    return xp.random.RandomState(int(random_state))
+    return np.random.RandomState(int(random_state))
 
 
 def _maybe_shuffle(X, y, shuffle: bool, random_state=None):
