@@ -252,7 +252,7 @@ def _check_failed_backward(loss, backend, failure, error, retain):
 @pytest.mark.parametrize("nested", [False, True], ids=["direct", "nested"])
 @pytest.mark.parametrize(
     "retain",
-    [pytest.param(False, marks=pytest.mark.xfail(strict=True, reason="K-425")), True],
+    [False, True],
     ids=["release", "retry"],
 )
 def test_checkpoint_recomputation_failure(lunar, ops_backend, without_gc, monkeypatch, failure, nested, retain):

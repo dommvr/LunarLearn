@@ -788,11 +788,11 @@ def test_checkpoint_respects_cut_gradient_paths(lunar, cut):
     "case",
     [
         "shared",
-        pytest.param("cut", marks=pytest.mark.xfail(strict=True, reason="K-423")),
-        pytest.param("parameter", marks=pytest.mark.xfail(strict=True, reason="K-423")),
-        pytest.param("enabled", marks=pytest.mark.xfail(strict=True, reason="K-423")),
-        pytest.param("nested", marks=pytest.mark.xfail(strict=True, reason="K-423")),
-        pytest.param("all", marks=pytest.mark.xfail(strict=True, reason="K-423")),
+        "cut",
+        "parameter",
+        "enabled",
+        "nested",
+        "all",
     ],
 )
 def test_checkpoint_user_no_grad(lunar, ops_backend, case):

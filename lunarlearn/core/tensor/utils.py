@@ -5,7 +5,7 @@ from functools import cache, partialmethod
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
-from .tensor import Tensor, _checkpoint_scope
+from .tensor import Tensor, _checkpoint_scope, _CheckpointScope, _external_inputs
 from .parameter import Parameter
 from . import ops
 
@@ -341,9 +341,8 @@ def _replay_autocast(enabled, compute_dtype):
         state.depth -= 1
         state.enabled, state.compute_dtype = previous
 
-def _checkpoint_forward(fn, args, kwargs):
-    """Run fn and find the differentiable tensors it reads from the outer graph."""
-    scope = object()
+def _checkpoint_forward(scope, fn, args, kwargs):
+    """Run fn in the given scope and find the differentiable tensors it reads from the outer graph."""
     token = _checkpoint_scope.set(scope)
     try:
         out = fn(*args, **kwargs)
@@ -353,32 +352,17 @@ def _checkpoint_forward(fn, args, kwargs):
     if not isinstance(out, Tensor) or out.dtype.kind not in "fc":
         return out, ()
 
-    # Stop at tensors created outside fn. Positional arguments, keyword arguments
-    # and captured parameters can all be dependencies of the same checkpoint.
-    inputs, seen = [], set()
-    stack = [out]
-    while stack:
-        tensor = stack.pop()
-        if tensor in seen:
-            continue
-        seen.add(tensor)
-        if getattr(tensor, "_checkpoint_scope", None) is scope:
-            # Recomputation builds a graph. No-grad results carry only external inputs.
-            if tensor.requires_grad and tensor._prev:
-                dependencies = tuple(tensor._prev)
-            else:
-                dependencies = tensor._checkpoint_inputs
-            stack.extend(reversed(dependencies))
-        elif tensor.requires_grad:
-            inputs.append(tensor)
-    return out, tuple(inputs)
+    # Positional arguments, keyword arguments and captured parameters can all be
+    # dependencies of the same checkpoint.
+    return out, _external_inputs(out, scope)
 
 def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     """
     Compute `fn(*args, **kwargs)` and recompute its intermediates during backward.
 
-    Forward runs under no_grad(). Each operation carries its external differentiable
+    Forward runs with autograd off. Each operation carries its external differentiable
     inputs forward so intermediate tensors can be freed as soon as they are unused.
+    Results computed under no_grad() inside `fn` are constants, as without checkpointing.
     During backward, recomputation stops gradient propagation at those inputs. The outer
     pass combines their contributions before running hooks or visiting their parents.
 
@@ -409,7 +393,10 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
         RuntimeError: If recomputation uses different differentiable inputs or makes
             different draws from CuPy's generator.
     """
-    if not backend.is_grad_enabled():
+    outer = _checkpoint_scope.get()
+    if not backend.is_grad_enabled() or (outer is not None and not outer.recomputing):
+        # The forward pass of an outer checkpoint collects the inputs of this segment itself,
+        # even under enabled_grad(), where its earlier results have inputs but no graph.
         return fn(*args, **kwargs)
 
     # Import here because amp imports Tensor
@@ -418,8 +405,8 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     autocast_settings = amp.STATE.enabled, amp.STATE.compute_dtype
     settings = _backend_settings()
     recording = _record_rng() if preserve_rng_state else nullcontext()
-    with backend.no_grad(), recording as recorded_rng:
-        out, inputs = _checkpoint_forward(fn, args, kwargs)
+    with backend._grad_mode(False, by_checkpoint=True), recording as recorded_rng:
+        out, inputs = _checkpoint_forward(_CheckpointScope(recomputing=False), fn, args, kwargs)
 
     if not isinstance(out, Tensor):
         if any(isinstance(a, Tensor) and a.requires_grad for a in (*args, *kwargs.values())):
@@ -435,27 +422,29 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     out_cp.grad_fn = "checkpoint"
 
     def _backward():
-        with backend.enabled_grad():
-            with _replay_backend(settings), _replay_rng(recorded_rng), _replay_autocast(*autocast_settings):
-                re_out, re_inputs = _checkpoint_forward(fn, args, kwargs)
-            if not isinstance(re_out, Tensor):
-                raise TypeError("Recomputed output must be a Tensor.")
-            if re_out.shape != out_cp.shape:
-                raise RuntimeError(
-                    f"Checkpoint recomputed shape {re_out.shape}, expected {out_cp.shape}."
-                )
-            boundary = {t for t in inputs if t.requires_grad}
-            if set(re_inputs) != boundary:
-                raise RuntimeError("Checkpoint recomputation used different differentiable inputs.")
-            if re_out.requires_grad:
-                try:
+        scope = _CheckpointScope(recomputing=True)
+        try:
+            with backend.enabled_grad():
+                with _replay_backend(settings), _replay_rng(recorded_rng), _replay_autocast(*autocast_settings):
+                    re_out, re_inputs = _checkpoint_forward(scope, fn, args, kwargs)
+                if not isinstance(re_out, Tensor):
+                    raise TypeError("Recomputed output must be a Tensor.")
+                if re_out.shape != out_cp.shape:
+                    raise RuntimeError(
+                        f"Checkpoint recomputed shape {re_out.shape}, expected {out_cp.shape}."
+                    )
+                boundary = {t for t in inputs if t.requires_grad}
+                if set(re_inputs) != boundary:
+                    raise RuntimeError("Checkpoint recomputation used different differentiable inputs.")
+                if re_out.requires_grad:
                     contributions = re_out._backpropagate(out_cp.grad, stop_at=boundary)
-                finally:
-                    # Another pass recomputes the segment, so this graph is never reused. The
-                    # outer backward() releases only its own graph, which ends at the boundary.
-                    re_out._release_graph(grad_only=True, stop_at=boundary)
-                for parent, contribution in contributions.items():
-                    parent._accumulate_grad(contribution)
+                    for parent, contribution in contributions.items():
+                        parent._accumulate_grad(contribution)
+        finally:
+            # Another pass recomputes the segment, so this graph is never reused, also if fn
+            # raised halfway. The outer backward() releases only its own graph, which ends
+            # at the boundary.
+            scope.release_graph()
 
     out_cp._backward = _backward
     out_cp._prev = inputs

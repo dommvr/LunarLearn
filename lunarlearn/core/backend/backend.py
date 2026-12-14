@@ -60,6 +60,7 @@ SCALING_FACTOR = CONFIG.get("scaling_factor", 1024)
 
 # Autograd switch
 AUTOGRAD_ENABLED = CONFIG.get("autograd", True)
+_CHECKPOINT_NO_GRAD = False    # True if checkpoint, not the user, switched autograd off
 
 
 # ===========================
@@ -440,25 +441,36 @@ def is_grad_enabled() -> bool:
 
 
 @contextmanager
+def _grad_mode(enabled, by_checkpoint=False):
+    """
+    Switch autograd in this block and restore the previous mode on exit.
+
+    The forward pass of `checkpoint` builds no graph, but it still records which inputs need
+    a gradient. A no_grad() block inside the segment has to cut that path too, and
+    AUTOGRAD_ENABLED alone is False in both cases. The innermost block decides.
+
+    Args:
+        enabled (bool): Whether operations build a graph.
+        by_checkpoint (bool): Whether `checkpoint` switches autograd off for its forward
+            pass. Defaults to False.
+    """
+    global AUTOGRAD_ENABLED, _CHECKPOINT_NO_GRAD
+    previous = AUTOGRAD_ENABLED, _CHECKPOINT_NO_GRAD
+    AUTOGRAD_ENABLED, _CHECKPOINT_NO_GRAD = enabled, by_checkpoint
+    try:
+        yield
+    finally:
+        AUTOGRAD_ENABLED, _CHECKPOINT_NO_GRAD = previous
+
+
 def no_grad():
-    global AUTOGRAD_ENABLED
-    _prev = AUTOGRAD_ENABLED
-    AUTOGRAD_ENABLED = False
-    try:
-        yield
-    finally:
-        AUTOGRAD_ENABLED = _prev
+    """Return a context manager in which operations build no graph. Their results are constants."""
+    return _grad_mode(False)
 
 
-@contextmanager
 def enabled_grad():
-    global AUTOGRAD_ENABLED
-    _prev = AUTOGRAD_ENABLED
-    AUTOGRAD_ENABLED = True
-    try:
-        yield
-    finally:
-        AUTOGRAD_ENABLED = _prev
+    """Return a context manager in which operations build a graph, also inside no_grad()."""
+    return _grad_mode(True)
 
 
 # Initialize once before other modules read the backend state.

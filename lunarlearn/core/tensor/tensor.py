@@ -1,13 +1,11 @@
 import sys
+import weakref
 from contextvars import ContextVar
 
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
-
-_checkpoint_scope = ContextVar("checkpoint_scope", default=None)
-
 
 def _integer_list_array(data, dtype):
     """Apply Python integer range checks to lists, including NumPy scalar elements."""
@@ -24,16 +22,85 @@ def _integer_list_array(data, dtype):
     return values.astype(dtype, copy=False)
 
 
+# ======================================================
+# Gradient checkpointing
+# ======================================================
+_checkpoint_scope = ContextVar("checkpoint_scope", default=None)
+
+
+class _CheckpointScope:
+    """
+    One run of a checkpointed segment, stored on every tensor created in that run.
+
+    The forward pass builds no graph, so its results carry their external inputs instead
+    (see `_record_checkpoint_inputs`). Recomputation builds a private graph. Its scope lists
+    all new tensors, because a segment that raises returns no result from which the graph
+    could be found and released.
+
+    Args:
+        recomputing (bool): Whether this run builds the graph during backward.
+    """
+
+    def __init__(self, recomputing):
+        self.recomputing = recomputing
+        if recomputing:
+            self._tensors = []
+        else:
+            # The forward pass of a nested checkpoint is a part of the recomputation around it
+            outer = _checkpoint_scope.get()
+            self._tensors = None if outer is None else outer._tensors
+
+    def add(self, tensor):
+        """Mark a new tensor as created in this run."""
+        tensor._checkpoint_scope = self
+        tensor._checkpoint_inputs = ()
+        if self._tensors is not None:
+            # A weak reference does not keep temporary results and their arrays alive
+            self._tensors.append(weakref.ref(tensor))
+
+    def release_graph(self):
+        """Release the graph built during recomputation. Graphs of external tensors stay intact."""
+        for reference in self._tensors:
+            tensor = reference()
+            if tensor is not None and tensor._prev:
+                tensor._unlink()
+        self._tensors.clear()
+
+
+def _external_inputs(tensor, scope):
+    """Find the differentiable tensors from outside the segment that `tensor` depends on."""
+    inputs, seen = [], set()
+    stack = [tensor]
+    while stack:
+        t = stack.pop()
+        if t in seen:
+            continue
+        seen.add(t)
+        if getattr(t, "_checkpoint_scope", None) is scope:
+            # Recomputation and enabled_grad() build a graph. Other results carry their inputs.
+            has_graph = t.requires_grad and t._prev
+            stack.extend(reversed(tuple(t._prev) if has_graph else t._checkpoint_inputs))
+        elif t.requires_grad:
+            inputs.append(t)
+    return tuple(inputs)
+
+
 def _record_checkpoint_inputs(out, *parents):
-    """Keep the segment's external inputs in order of first use."""
+    """
+    Keep the segment's external inputs in order of first use.
+
+    Results created in the user's no_grad() are constants and get no inputs, as in
+    recomputation, where they have no graph. An input recorded by mistake would become
+    a parent of the checkpoint, and backward() would release its graph.
+    """
     scope = _checkpoint_scope.get()
-    if scope is None:
+    if scope is None or not (backend.is_grad_enabled() or backend._CHECKPOINT_NO_GRAD):
         return
 
     inputs = []
     for parent in parents:
         if getattr(parent, "_checkpoint_scope", None) is scope:
-            inputs.extend(parent._checkpoint_inputs)
+            inputs.extend(_external_inputs(parent, scope) if parent._prev else parent._checkpoint_inputs)
         elif parent.requires_grad:
             inputs.append(parent)
     # Keeping only these inputs lets intermediate tensors and their arrays be freed.
@@ -102,8 +169,7 @@ class Tensor(Stateful):
         self._graph_released = False
         scope = _checkpoint_scope.get()
         if scope is not None:
-            self._checkpoint_scope = scope
-            self._checkpoint_inputs = ()
+            scope.add(self)
 
     def state_dict(self):
         return {
@@ -730,7 +796,7 @@ class Tensor(Stateful):
             if not retain_graph:
                 self._release_graph()
 
-    def _release_graph(self, grad_only=False, stop_at=()):
+    def _release_graph(self):
         """
         Unlink the tensors of this tensor's graph from their parents and backward rules.
 
@@ -742,18 +808,18 @@ class Tensor(Stateful):
         Reference counting cannot free such a cycle. Until Python's cyclic garbage collector
         runs, it keeps `out`, its parents and all their arrays in memory. The collector counts
         objects, not bytes, so on a GPU the memory may run out first.
-
-        Args:
-            grad_only (bool): Skip tensors that do not require a gradient. Defaults to False.
-            stop_at (Collection[Tensor]): Keep the graphs of these tensors.
         """
-        for t in self._topological_order(grad_only=grad_only, stop_at=stop_at):
-            if t._prev and t not in stop_at:
-                t._prev = ()
-                t._backward = lambda: None
-                # Without its parents the tensor would look like the start of a graph,
-                # and another pass would silently stop here.
-                t._graph_released = True
+        for t in self._topological_order():
+            if t._prev:
+                t._unlink()
+
+    def _unlink(self):
+        """Drop the parents and the backward rule of this tensor."""
+        self._prev = ()
+        self._backward = lambda: None
+        # Without its parents the tensor would look like the start of a graph,
+        # and another pass would silently stop here.
+        self._graph_released = True
 
     def _backpropagate(self, grad, stop_at=()):
         """Propagate gradients and return contributions at the given graph boundary."""
