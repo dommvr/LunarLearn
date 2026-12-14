@@ -317,7 +317,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 |---|---|---|---|---|---|
 | F3.1 | T, N | Rdzeń: zwalnianie grafu po `backward`, `checkpoint` z RNG i `autocast` | torch | K-106, K-253, K-354 | T: Codex · xhigh, N: Claude Code · xhigh, C: Codex · xhigh |
 | F3.2 | T, N | Rdzeń: zakaz autogradu zespolonego (D-060), zakresy typów, promocja literału zespolonego, `visualize`, potęga, inf w `relu`/`max`/`min`, ustawienia backendu i ziarno w `checkpoint` | torch | K-099, K-109, K-220, K-221, K-313, K-350, K-420, K-422, K-424, K-427 | Codex · xhigh, C: Claude Code · high |
-| F3.2a | T, N | Rdzeń: `no_grad()` w segmencie `checkpoint`, zwalnianie grafu po wyjątku w rekalkulacji | torch | K-423, K-425 | T: Codex · xhigh, N: Claude Code · xhigh, C: Codex · xhigh |
+| F3.2a | T, N | Rdzeń: `no_grad()` w segmencie `checkpoint`, zwalnianie grafu po wyjątku w rekalkulacji, poprawki po F3.2N (hook zespolony, NaN w `max` i `min`, listy liczb zespolonych) | torch | K-423, K-425, K-428, K-429, K-430, K-431 | T: Codex · xhigh, N: Claude Code · xhigh, C: Codex · xhigh |
 | F3.3 | T, N | `Conv1D`–`Conv3D` | torch | K-060, K-162, K-169, K-203, K-265, K-299, K-355, K-356, K-359 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.4 | T+N | MaxPool, AveragePool, GlobalAveragePool | torch | K-291, K-355, K-356, K-357, K-358 | Codex · high, C: Claude Code · high |
 | F3.5 | T, N | BatchNorm 1D/2D/3D | torch | K-292, K-361, K-362 | Codex · xhigh, C: Claude Code · xhigh |
@@ -885,8 +885,9 @@ Oprócz punktów szablonu sprawdź:
 ```text
 Zadanie F3.2a (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
 Zakres: `checkpoint` z core/tensor/utils.py i `_record_checkpoint_inputs` z core/tensor/tensor.py → tests/core/tensor/test_utils.py
-i tests/core/tensor/test_graph_release.py. Wyrocznia: PyTorch (`torch.utils.checkpoint` z `use_reentrant=False`).
-Przeczytaj w docs/STATUS.md „Przegląd F3.1N-C”, D-054, D-070, K-195, K-354, K-423 i K-425.
+i tests/core/tensor/test_graph_release.py. Punkty 5–7: `_backpropagate` i konstruktor z tensor.py, `max` i `min` z ops.py
+→ tests/core/tensor/test_tensor.py i test_tensor_operators.py. Wyrocznia: PyTorch (`torch.utils.checkpoint` z `use_reentrant=False`).
+Przeczytaj w docs/STATUS.md „Przegląd F3.1N-C” i „Przegląd F3.2N-C”, D-054, D-060, D-070, K-195, K-213, K-350, K-354, K-423, K-425 i K-428–K-431.
 
 1. K-423, przykład z wpisu: `u = x * x`, x = 3, y = 4, segment liczy `c = 2 * u` w `no_grad()` i zwraca `c * y` poza nim. Po `backward` y ma
    gradient 18, x nie ma żadnego, a osobne `u.sum().backward()` nadal działa i daje 6. Na CPU i GPU.
@@ -903,10 +904,22 @@ Przeczytaj w docs/STATUS.md „Przegląd F3.1N-C”, D-054, D-070, K-195, K-354,
    Ślad wyjątku trzyma ramki segmentu, więc przed sprawdzeniem referencji usuń go razem z `excinfo`.
 4. Po takim wyjątku: tryb gradientów, `autocast` i generatory są takie jak przed `backward`. Graf, którego ten przebieg nie obejmuje, np. druga strata
    z tego samego x, nadal działa. Z `retain_graph=True` następny przebieg, już bez wyjątku, daje gradient jak w PyTorchu.
+5. K-428: hook gradientu zwracający tablicę zespoloną → `RuntimeError`, jak w PyTorchu. Przypadki: hook na liściu, na wyniku pośrednim, na `Parameter`
+   i na tensorze wewnątrz segmentu `checkpoint`, na CPU i GPU. x nie dostaje gradientu. Hooki zwracające `None` lub tablicę rzeczywistą działają jak dotąd.
+6. K-429: `max` i `min` dla wycinka z jednym NaN dają gradient jak `torch.max/min(x, dim)`, czyli całość w pozycji NaN. Przypadki: float32 i float16,
+   `axis` z `keepdims` i bez, `axis=None`, wycinki z NaN i bez NaN w jednym tensorze, także nieskończony gradient wyniku. Na CPU i GPU.
+   Kilka NaN w wycinku dzieli gradient po równo, jak remisy (PyTorch wybiera pierwszy, więc tu nie jest wyrocznią).
+7. K-430: lista, krotka i lista zagnieżdżona z liczbą zespoloną Pythona → `TypeError` dla `dtype` float32, float64 i int64, jak skalar (K-213)
+   i PyTorch. Tak samo bez `dtype`, bo domyślny typ LunarLearn jest rzeczywisty (PyTorch tworzy wtedy tensor zespolony,
+   więc tu nie jest wyrocznią). Z `dtype="complex64"` działa. Jawne rzutowanie tablicy NumPy nadal
+   tylko ostrzega, a `x * [1j, 2]` nadal daje wynik zespolony (K-427).
+K-431 dotyczy samego docstringu, więc nie ma tu testu.
 
 Kontrola czułości, na kopii z próbną poprawką (opisy w K-423 i K-425): zależności odcięte tylko w pierwszym przebiegu; odcięte tylko przy rekalkulacji;
 każde wejście użyte w `no_grad()` pominięte, także gdy jest używane poza nim; sprzątanie bez wyjątku z `fn`; sprzątanie bez walidacji wyniku;
-sprzątanie, które przechodzi przez wejścia segmentu i zwalnia graf zewnętrzny.
+sprzątanie, które przechodzi przez wejścia segmentu i zwalnia graf zewnętrzny; typ wyniku hooka sprawdzany tylko na liściach albo tylko poza segmentem;
+NaN rozpoznany tylko w `max` albo tylko w `min`; pełny gradient dla każdego z kilku NaN; listy zespolone odrzucane tylko dla typów całkowitych
+albo tylko dla list niezagnieżdżonych.
 ```
 
 #### F3.2aN — naprawa granic grafu i sprzątania w `checkpoint`
@@ -915,17 +928,25 @@ sprzątanie, które przechodzi przez wejścia segmentu i zwalnia graf zewnętrzn
 
 ```text
 Zadanie F3.2aN (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-423 i K-425 oraz wszystkie xfaile dodane w F3.2a. Kontrakt: D-070 i prompt F3.2a.
-Zakres zmian: lunarlearn/core/tensor/utils.py i core/tensor/tensor.py, a `no_grad` i `enabled_grad` w core/backend/backend.py tylko wtedy,
-gdy bez tego nie da się odróżnić obu źródeł wyłączenia gradientów.
+Napraw: K-423, K-425, K-428, K-429, K-430 i K-431 oraz wszystkie xfaile dodane w F3.2a. Kontrakt: D-060, D-070 i prompt F3.2a.
+Zakres zmian: lunarlearn/core/tensor/utils.py, core/tensor/tensor.py i `_extreme_reduction` w core/tensor/ops.py,
+a `no_grad` i `enabled_grad` w core/backend/backend.py tylko wtedy, gdy bez tego nie da się odróżnić obu źródeł wyłączenia gradientów.
 - K-423: w pierwszym przebiegu gradienty wyłącza sam `checkpoint`, więc `_record_checkpoint_inputs` zapisuje zależności mimo wyłączonego autogradu.
   Nie odróżnia tego od `no_grad()` użytkownika. Wynik utworzony w `no_grad()` użytkownika ma nie mieć wejść zewnętrznych w obu przebiegach.
   Oba przebiegi muszą dawać ten sam zbiór wejść, inaczej `checkpoint` zgłosi własny błąd o różnych wejściach.
 - K-425: obejmij sprzątaniem wywołanie `fn` i sprawdzanie wyniku, nie tylko `_backpropagate`. Gdy `fn` zgłosi wyjątek, `re_out` nie istnieje,
   więc węzły segmentu trzeba śledzić wcześniej. Śledzenie nie może przedłużać życia wyników pośrednich w pierwszym przebiegu (K-195).
   Nie zwalniaj wejść segmentu ani grafów spoza niego.
+- K-428: sprawdź wynik każdego hooka w pętli hooków w `_backpropagate`, zanim trafi do `grad` liścia albo do `_parent_grads`.
+- K-429: pozycja NaN jest ekstremum, gdy wynik wycinka jest NaN: `(a == e) | (isnan(a) & isnan(e))`. Próba w F3.2N-C dała wynik jak `torch.max`
+  i przeszła `tests/core` na CPU. Podział gradientu przy remisach i `where` z K-350 zostają bez zmian. Dane całkowite i bool działają jak dotąd.
+- K-430: odrzuć listy i krotki z liczbami zespolonymi przy typie rzeczywistym w konstruktorze, obok kontroli zakresu z K-220. Uzupełnij `Raises`.
+- K-431: opisz w docstringu `checkpoint`, że wynik zespolony wewnątrz segmentu wykrywa dopiero rekalkulacja, więc inne liście mogą już mieć
+  gradient z przerwanego przebiegu. Nie dodawaj śledzenia typów w forwardzie.
 Nie dodawaj `gc.collect()`.
-W opisie commita wyjaśnij, dlaczego fałszywa zależność zwalniała cudzy graf, choć gradienty w tym przebiegu były poprawne.
+K-423 i K-425 oraz K-428–K-431 to dwa tematy, więc zrób dwa commity.
+W opisie commita wyjaśnij, dlaczego fałszywa zależność zwalniała cudzy graf, choć gradienty w tym przebiegu były poprawne, a w drugim, dlaczego
+NaN == NaN = fałsz zerowało gradient.
 ```
 
 ##### F3.2aN-C — przegląd krzyżowy (zalecany)
@@ -943,6 +964,8 @@ Oprócz punktów szablonu sprawdź:
 2. Wyjątek w losowym miejscu rekalkulacji przy wyłączonym `gc`. Czy znikają wszystkie wyniki pośrednie, a stan backendu, `autocast`, ziarno
    i generatory są takie jak przed przebiegiem (także po zmianach z F3.2N)?
 3. Czy pierwszy przebieg nadal zwalnia wyniki pośrednie na bieżąco (K-195) i czy czas kroku MLP z `CheckpointBlock` się nie zmienił?
+4. K-428–K-430: losowe tensory z NaN, ±∞ i remisami w `max` i `min` względem PyTorcha (float16, float32, CPU i GPU). Czy próba z K-350 nadal daje
+   te same decyzje AMP? Czy hook zespolony jest odrzucany także w `checkpoint` i na `Parameter`? Czy czas tworzenia tensorów z dużych list się nie zmienił?
 ```
 
 #### F3.3 — konwolucje `Conv1D`–`Conv3D` (T)
@@ -2259,3 +2282,4 @@ Commit: "W{n}: ...".
 | 2026-12-14 | K-422 i K-424 w F3.2 i F3.2N, których zakres obejmuje teraz też obsługę ziarna w `core/backend/backend.py` (Z-067). Nowa para F3.2a (T) i F3.2aN (N) po F3.2 dla K-423 i K-425 (Z-068). K-426 w szkicu F5 (Z-069). | Polecenie właściciela po F3.1N-C. Przegląd znalazł cztery błędy `checkpoint` i regresję w `LogisticRegression`. F3.2a idzie od razu po F3.2, a nie dopiero przed F3.9, bo dotyczy tego samego kodu. Osobne zadanie, bo F3.2 ma już dziewięć K. |
 | 2026-12-14 | F3.2 i F3.2N: effort high → xhigh. Przegląd C bez zmian. | Polecenie właściciela. Po Z-065 i Z-067 trzy z dziewięciu K dotyczą `checkpoint` i stanu backendu, a dla rdzenia autogradu i backendu §2 zaleca xhigh. |
 | 2026-12-14 | K-427 w F3.2N i F3.2N-C, zakres F3.2N rozszerzony o `_operand_dtype` w `core/tensor/utils.py` (Z-070). | Polecenie właściciela po F3.2. Literał `1j` przy rzeczywistym tensorze zgłasza `TypeError` już w przód, więc przykład z D-060 nie dochodzi do `backward`. Test już istnieje, więc osobne zadanie T nie jest potrzebne. |
+| 2026-12-14 | K-428–K-431 w F3.2a, F3.2aN i F3.2aN-C (Z-071). Zakres F3.2aN obejmuje teraz też `_extreme_reduction` w `ops.py`. | Polecenie właściciela po F3.2N-C. K-429 to regresja po naprawie K-350, a pozostałe problemy dotyczą plików, które F3.2aN i tak zmienia. K-431 wystarczy opisać w docstringu, bo błąd i tak dociera do użytkownika. |
