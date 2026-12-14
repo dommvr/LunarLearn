@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-14 — przegląd F2.7N-C zakończony, Z-061 i Z-062 przyjęte. Następne zadanie to F2.8.
+Ostatnia aktualizacja: 2026-12-14 — F2.8 zakończone, M1 osiągnięty. Następne zadanie to F2.8a.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-14 — przegląd F2.7N-C zakończony, Z-061 i Z-0
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.8 — MLP na MNIST (PLAN.md §6), potem F2.8a — przerwany trening i luki w testach `Trainer`. Otwarte K z F2.8a nie blokują F2.8. |
-| Testy | F2.7N. `pytest` — 4603 passed. `pytest -m gpu` — 3888 passed. `pytest -m slow tests/train` — 3 passed. W każdym przebiegu 0 failed, 0 xfailed, 0 skipped. Ruff — 70 dotychczasowych problemów poza zmienionymi plikami. |
+| Następne zadanie | F2.8a (T+N) — przerwany trening i luki w testach `Trainer` (Z-061, K-347–K-349 i K-353). |
+| Testy | F2.8. `pytest` — 4603 passed, 65 ostrzeżeń. Test przykładu (slow + network) — 1 passed. W obu przebiegach 0 failed, 0 xfailed, 0 skipped. Ruff — 70 dotychczasowych problemów poza zmienionymi plikami. Ostatnie pełne `pytest -m gpu` w F2.7N — 3888 passed. |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -653,12 +653,26 @@ Kontrola czułości na tej samej kopii, każda zmiana osobno.
 - Próba przed F2.8 (skrypt i dane poza repo, kod z `284cfaf`): MLP z promptu F2.8 po 5 epokach osiąga accuracy na zbiorze testowym
   0,977 na CPU, 0,979 na GPU i 0,978 na GPU z AMP, bez obejść. To nie zastępuje pomiaru w F2.8, M1 pozostaje otwarty.
 
+### Weryfikacja F2.8 — MLP na MNIST
+
+`python examples/01_mlp_mnist.py` z opcjami z tabeli. Każdy przebieg obejmował 5 epok na 60 000 obrazów, seed 42, partie po 128, Adam z lr 0,001. Po treningu `Trainer.evaluate` ocenił 10 000 obrazów testowych. Czas to średnia z epok 2–5 z historii `Trainer`, bez oceny na zbiorze testowym.
+
+| Opcje | Accuracy na zbiorze testowym | CrossEntropy na zbiorze testowym | Średni czas epoki |
+|---|---:|---:|---:|
+| `--device cpu` | 97,79% | 0,074667 | 4,414 s |
+| `--device gpu` | 97,90% | 0,072182 | 5,466 s |
+| `--device gpu --amp` | 97,89% | 0,072576 | 6,719 s |
+
+- Sprzęt użyty do pomiarów to Intel Core i5-4460 3,20 GHz i NVIDIA GeForce GTX 1060 6 GB. Przy tak małej sieci GPU może być wolniejsze od CPU. W obu pomiarach GPU epoka trwała dłużej niż na CPU.
+- Przy AMP skala straty wzrosła z początkowych 1024 do 65 536 już w pierwszej epoce. Historia pokazuje 65 536 na końcu każdej z pięciu epok. Próba `--device cpu --amp` zakończyła się błędem argumentów (kod 2).
+- `pytest -m "slow and network" tests/examples/test_mlp_mnist.py` — 1 passed. Test uruchamia skrypt na CPU na jedną epokę i wymaga ≥ 90% na zbiorze testowym. Bez nowych K, decyzji, pytań i propozycji zmian planu.
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
 |---|---|---|
 | M0 | Wszystkie podpakiety się importują; rdzeń (ops + autograd) zgodny z PyTorchem; przełączanie CPU/GPU działa | ✓ 2026-12-13 (F1.11, `68d34b8`) |
-| M1 | MLP na MNIST ≥ 97% test accuracy, na CPU i GPU, przez `Trainer` | ✗ |
+| M1 | MLP na MNIST ≥ 97% test accuracy, na CPU i GPU, przez `Trainer` | ✓ 2026-12-14 (F2.8) |
 | M2 | Mała CNN na CIFAR-10 ≥ 70% test accuracy (GPU) | ✗ |
 | M3 | Mały GPT na poziomie znaków generuje sensowny tekst (np. Tiny Shakespeare) | ✗ |
 | M4 | Wszystkie estymatory `ml` zgodne ze scikit-learn | ✗ |
@@ -701,7 +715,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | ResBlocki, Inception, DeepSupervision | `nn/resblocks/`, `nn/inception/`, `nn/deepsupervision/` | Zostaje | L3 | L0 | K-304, K-351 |
 | Transformer, attention | `nn/transformer/` | Zostaje | L3 | L0 | F1.7N dodało `ops.elu` używane w linear attention. Otwarte K-035 i brak `__init__.py` w `transformer/utils/`. |
 | GAN | `nn/gans/` | Zostaje | L3 | L0 | `sample_noise` używa aktualnego typu wag przy włączonym i wyłączonym AMP (L1 dla tego pomocnika). K-255 dotyczy kar gradientowych, K-256 zwracanych strat, K-231 konstruktora `GANLoss`. |
-| Trainer | `train/trainer.py` | Rdzeń | L3 | L3 | F2.7N potwierdziło zgodność z PyTorchem, historię, akumulację, obsługę NaN/inf i walidację. Model przeucza jedną partię na CPU i na GPU z AMP i bez AMP. Otwarte K-286 (callbacki, F4) oraz K-347–K-349 i K-353 (F2.8a). |
+| Trainer | `train/trainer.py` | Rdzeń | L3 | L3 | F2.7N potwierdziło zgodność z PyTorchem, historię, akumulację, obsługę NaN/inf i walidację. Model przeucza jedną partię na CPU i na GPU z AMP i bez AMP. F2.8 potwierdziło zbieżność na pełnym MNIST we wszystkich trzech wariantach (M1). Otwarte K-286 (callbacki, F4) oraz K-347–K-349 i K-353 (F2.8a). |
 | Callbacki, metryki, grad processor, scheduler manager, freeze manager | `train/callbacks/`, `metrics/`, `gradient_processor/`, `scheduler_manager/`, `freezemanager/`, `utils/` | Zostaje | L2 | L2 częściowo | F2.6b rozszerza testy GradientProcessor i accuracy (K-341–K-345). F2.6aN potwierdza GradientProcessor, rejestrację i wywołania SchedulerManager na atrapach oraz accuracy. Pozostałe L0, K-023 i K-286 (F4). |
 | Finetuning (LoRA, adaptery…) | `train/finetuning/` | Zostaje | L3 | L0 | |
 | Zoo: vision | `train/models/vision/` | Zostaje | L1 (ResNet: L3) | L0 | `pretrained=True` zgłasza błąd zgodnie z D-010. Otwarte K-035, K-060, K-233. |
