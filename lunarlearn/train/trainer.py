@@ -96,18 +96,18 @@ class Trainer:
         """Attach a global normalizer"""
         self.normalizer = norm
 
+    def _clear_group(self):
+        """Discard the gradient sum and its batch count together."""
+        self.grad_processor.reset()
+        amp.update_scale()
+        self.optimizer.zero_grad(self.model.parameters())
+
     def _optimizer_step(self):
         """Finish one full or partial group of accumulated gradients."""
-        try:
-            # Clipping thresholds apply to unscaled gradients.
-            if not amp.unscale_grads(self.model):
-                self.grad_processor.reset()
-            elif self.grad_processor.process(self.model):
-                amp.step_if_ready(self.optimizer, self.model)
-        finally:
-            # Overflow must lower the scale and leave the next group clean.
-            amp.update_scale()
-            self.optimizer.zero_grad(self.model.parameters())
+        # Reject AMP overflow before applying gradient policies or clipping.
+        if amp.unscale_grads(self.model) and self.grad_processor.process(self.model):
+            amp.step_if_ready(self.optimizer, self.model)
+        self._clear_group()
 
     def train(self, train_loader, val_loader=None, epochs=1, train_amp=True, eval_amp=True):
         """Train until the total number of completed epochs reaches `epochs`.
@@ -115,14 +115,16 @@ class Trainer:
         Each batch contributes one backward pass. Gradients are averaged over
         the actual number of batches in each group, including a short final
         group. AMP uses one loss scale per group and unscales before clipping.
-        An overflow discards the group and updates the scale. Training loss
+        With AMP, NaN or infinite gradients discard the entire group and update
+        the scale regardless of nan_inf_policy. If training is interrupted,
+        pending gradients are discarded and completed steps stand. Training loss
         and accuracy in history are arithmetic means of batch values, so a
         smaller last batch has the same weight as a full batch.
 
         Args:
             train_loader (iterable): Batches (X, y) with inputs (B, ...) and
                 targets (B, ...) accepted by the loss and accuracy functions.
-                The number of batches may be unknown.
+                Iterated once per epoch. The number of batches may be unknown.
             val_loader (iterable, optional): Batches for evaluate() after each
                 epoch. Defaults to None, which disables validation.
             epochs (int): Total target across calls, default 1. No epochs run
@@ -136,8 +138,8 @@ class Trainer:
             None. Each completed epoch appends a record to `history`.
 
         Raises:
-            ValueError: If the gradient policy is unknown or target shapes
-                are incompatible with the predicted classes.
+            ValueError: If an epoch yields no batches, the gradient policy is
+                unknown, or target shapes are incompatible with the predicted classes.
         """
         self.model.train()
         if not hasattr(self, "history") or self.history is None:
@@ -158,54 +160,66 @@ class Trainer:
             # Epoch-level scheduler step
             self.scheduler_manager.step(epoch=epoch)
 
-            for i, (X, y) in enumerate(train_loader):
-                self._run_hooks("on_batch_start", epoch=epoch, batch=i, X=X, y=y)
+            i = None
+            try:
+                for i, (X, y) in enumerate(train_loader):
+                    self._run_hooks("on_batch_start", epoch=epoch, batch=i, X=X, y=y)
 
-                # Batch-level scheduler step
-                self.scheduler_manager.step(batch=i)
+                    # Batch-level scheduler step
+                    self.scheduler_manager.step(batch=i)
 
-                # Forward
-                with amp.autocast(enabled=train_amp):
-                    if self.deep_supervision is None:
-                        preds = self.model(X)
+                    # Forward
+                    with amp.autocast(enabled=train_amp):
+                        if self.deep_supervision is None:
+                            preds = self.model(X)
+                        else:
+                            preds, activations = self.model(X, return_activations=True, activations_mode='dict')
+                        main_loss = self.loss_fn(preds, y)
+
+                    if self.deep_supervision is not None:
+                        # Compute deep supervision loss (already weighted inside)
+                        ds_loss, ds_details = self.deep_supervision(activations, y, return_each_loss=True)
+                        loss = main_loss + ds_loss
                     else:
-                        preds, activations = self.model(X, return_activations=True, activations_mode='dict')
-                    main_loss = self.loss_fn(preds, y)
+                        loss = main_loss
 
-                if self.deep_supervision is not None:
-                    # Compute deep supervision loss (already weighted inside)
-                    ds_loss, ds_details = self.deep_supervision(activations, y, return_each_loss=True)
-                    loss = main_loss + ds_loss
-                else:
-                    loss = main_loss
+                    acc = accuracy(preds, y)
 
-                acc = accuracy(preds, y)
+                    batch_loss = loss.data.item()
 
-                batch_loss = loss.data.item()
+                    # Regularization
+                    if self.regularizer is not None:
+                        loss += self.regularizer(self.model)
 
-                # Regularization
-                if self.regularizer is not None:
-                    loss += self.regularizer(self.model)
+                    loss = amp.scale_loss(loss)
 
-                loss = amp.scale_loss(loss)
+                    loss.backward()
 
-                loss.backward()
+                    self.grad_processor.accumulate()
+                    if self.grad_processor.step_ready():
+                        self._optimizer_step()
 
-                self.grad_processor.accumulate()
-                if self.grad_processor.step_ready():
+                    epoch_loss += batch_loss
+
+                    progress_bar.update(i, acc, batch_loss)
+
+                    for cb in self.callbacks:
+                        cb.on_batch_end(epoch, i, self.model.parameters(), batch_loss, acc)
+
+                    self._run_hooks("on_batch_end", epoch=epoch, batch=i, loss=batch_loss, acc=acc)
+
+                if self.grad_processor.accum_step:
                     self._optimizer_step()
+            except BaseException:
+                # A retry must start clean even after Ctrl+C during backward.
+                self._clear_group()
+                raise
 
-                epoch_loss += batch_loss
-
-                progress_bar.update(i, acc, batch_loss)
-
-                for cb in self.callbacks:
-                    cb.on_batch_end(epoch, i, self.model.parameters(), batch_loss, acc)
-
-                self._run_hooks("on_batch_end", epoch=epoch, batch=i, loss=batch_loss, acc=acc)
-
-            if self.grad_processor.accum_step:
-                self._optimizer_step()
+            if i is None:
+                raise ValueError(
+                    f"train_loader yielded no batches in epoch {epoch + 1}. "
+                    "Provide a nonempty loader that can be iterated again each epoch."
+                )
 
             # ---------- Validation ----------
             val_loss, val_acc = (None, None)

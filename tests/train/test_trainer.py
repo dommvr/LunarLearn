@@ -533,13 +533,13 @@ class _Interrupt(BaseException):
     ("loader", 1),
     ("loss", 1),
     ("hook", 1),
-    pytest.param("accumulate", 1, marks=pytest.mark.xfail(strict=True, reason="K-347")),
-    pytest.param("loader", 2, marks=pytest.mark.xfail(strict=True, reason="K-347")),
-    pytest.param("loss", 2, marks=pytest.mark.xfail(strict=True, reason="K-347")),
-    pytest.param("hook", 2, marks=pytest.mark.xfail(strict=True, reason="K-347")),
-    pytest.param("accumulate", 2, marks=pytest.mark.xfail(strict=True, reason="K-347")),
-    pytest.param("policy", 1, marks=pytest.mark.xfail(strict=True, reason="K-348")),
-    pytest.param("policy", 2, marks=pytest.mark.xfail(strict=True, reason="K-348")),
+    ("accumulate", 1),
+    ("loader", 2),
+    ("loss", 2),
+    ("hook", 2),
+    ("accumulate", 2),
+    ("policy", 1),
+    ("policy", 2),
 ])
 def test_interrupted_epoch(request, monkeypatch, device, source, accumulation):
     if device == "gpu_amp":
@@ -595,7 +595,6 @@ def test_interrupted_epoch(request, monkeypatch, device, source, accumulation):
     assert trainer.trained_epochs == 1
 
 
-@pytest.mark.xfail(strict=True, reason="K-349")
 def test_exhausted_iterator():
     trainer, _, loader = _linear([2.0])
     with pytest.raises(ValueError):
@@ -603,7 +602,6 @@ def test_exhausted_iterator():
     _check_history(trainer, [{"loss": 2.0}])
 
 
-@pytest.mark.xfail(strict=True, reason="K-349")
 def test_empty_epoch():
     trainer, _, _ = _linear([2.0])
     with pytest.raises(ValueError):

@@ -7,7 +7,8 @@ class Parameter(Stateful):
     """
     Trainable parameter with automatic AMP support:
     - Stores a master weight in the backend dtype
-    - Maintains a compute copy for forward ops, using FP16 only with mixed precision
+    - Casts the compute copy only inside active autocast. Enabling mixed
+      precision alone leaves the copy in the master dtype.
     - Casts grads back to the master dtype during backward
 
     Args:
