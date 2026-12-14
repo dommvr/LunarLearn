@@ -7,6 +7,32 @@ from lunarlearn.train.utils import accuracy
 from lunarlearn.amp import amp
 
 class Trainer:
+    """Train a classifier and record training and validation metrics by epoch.
+
+    Args:
+        model (Module): Maps inputs of shape (B, ...) to predictions of shape
+            (B, C) for C classes or (B, 1) for binary classification.
+        optimizer (BaseOptimizer): Updates the model's parameters.
+        loss_fn (callable): Takes predictions and targets and returns a scalar
+            Tensor containing the mean batch loss.
+
+    Attributes:
+        gradient_options (dict): Options for GradientProcessor, including
+            accumulation_steps (default 1), clip_norm and clip_value (both
+            disabled by default). Edit this dictionary in place. The processor
+            holds a reference to it and cannot see a replacement dictionary.
+        trained_epochs (int): Number of completed epochs, initially zero.
+        history (History or None): Epoch records, initialized on the first
+            call to train().
+
+    Example:
+        >>> trainer = Trainer(model, optimizer, loss_fn)
+        >>> trainer.gradient_options.update(accumulation_steps=2, clip_norm=2.0)
+        >>> trainer.train(train_loader, val_loader, epochs=1)
+        >>> trainer.train(train_loader, val_loader, epochs=2)  # One more epoch.
+        >>> loss, acc = trainer.evaluate(test_loader)
+    """
+
     def __init__(self, model, optimizer, loss_fn):
         self.model = model
         self.optimizer = optimizer
@@ -34,9 +60,9 @@ class Trainer:
                                  "centralize": False,
                                  "accumulation_steps": 1,
                                  "nan_inf_policy": "skip",
-                                 "grad_noise_std": None,
-                                 "grad_noise_decay": None,
-                                 "grad_ema_decay": None}
+                                 "grad_noise_std": 0.0,
+                                 "grad_noise_decay": 0.999,
+                                 "grad_ema_decay": 0.9}
         self.grad_processor = GradientProcessor(self.gradient_options)
         self.callbacks = []
 
@@ -70,7 +96,49 @@ class Trainer:
         """Attach a global normalizer"""
         self.normalizer = norm
 
+    def _optimizer_step(self):
+        """Finish one full or partial group of accumulated gradients."""
+        try:
+            # Clipping thresholds apply to unscaled gradients.
+            if not amp.unscale_grads(self.model):
+                self.grad_processor.reset()
+            elif self.grad_processor.process(self.model):
+                amp.step_if_ready(self.optimizer, self.model)
+        finally:
+            # Overflow must lower the scale and leave the next group clean.
+            amp.update_scale()
+            self.optimizer.zero_grad(self.model.parameters())
+
     def train(self, train_loader, val_loader=None, epochs=1, train_amp=True, eval_amp=True):
+        """Train until the total number of completed epochs reaches `epochs`.
+
+        Each batch contributes one backward pass. Gradients are averaged over
+        the actual number of batches in each group, including a short final
+        group. AMP uses one loss scale per group and unscales before clipping.
+        An overflow discards the group and updates the scale. Training loss
+        and accuracy in history are arithmetic means of batch values, so a
+        smaller last batch has the same weight as a full batch.
+
+        Args:
+            train_loader (iterable): Batches (X, y) with inputs (B, ...) and
+                targets (B, ...) accepted by the loss and accuracy functions.
+                The number of batches may be unknown.
+            val_loader (iterable, optional): Batches for evaluate() after each
+                epoch. Defaults to None, which disables validation.
+            epochs (int): Total target across calls, default 1. No epochs run
+                if this target has already been reached.
+            train_amp (bool): Use autocast and loss scaling when available.
+                Defaults to True.
+            eval_amp (bool): Use autocast for validation when available.
+                Defaults to True.
+
+        Returns:
+            None. Each completed epoch appends a record to `history`.
+
+        Raises:
+            ValueError: If the gradient policy is unknown or target shapes
+                are incompatible with the predicted classes.
+        """
         self.model.train()
         if not hasattr(self, "history") or self.history is None:
             self.history = History()
@@ -81,7 +149,10 @@ class Trainer:
             # ---------- Training ----------
             self._run_hooks("on_epoch_start", epoch=epoch)
             epoch_loss = 0.0
-            total_batches = len(train_loader)
+            try:
+                total_batches = len(train_loader)
+            except TypeError:
+                total_batches = None  # Streaming loaders may have no length.
             progress_bar = bar(total_batches, epoch, epochs)
 
             # Epoch-level scheduler step
@@ -95,7 +166,10 @@ class Trainer:
 
                 # Forward
                 with amp.autocast(enabled=train_amp):
-                    preds, activations = self.model(X, return_activations=True, activations_mode='dict')
+                    if self.deep_supervision is None:
+                        preds = self.model(X)
+                    else:
+                        preds, activations = self.model(X, return_activations=True, activations_mode='dict')
                     main_loss = self.loss_fn(preds, y)
 
                 if self.deep_supervision is not None:
@@ -118,14 +192,8 @@ class Trainer:
                 loss.backward()
 
                 self.grad_processor.accumulate()
-                end_of_group = self.grad_processor.step_ready() or i + 1 == total_batches
-                if end_of_group and self.grad_processor.process(self.model):
-                    # Optimizer step
-                    amp.step_if_ready(self.optimizer, self.model)
-                    amp.update_scale()
-
-                    # Reset gradients
-                    self.optimizer.zero_grad(self.model.parameters())
+                if self.grad_processor.step_ready():
+                    self._optimizer_step()
 
                 epoch_loss += batch_loss
 
@@ -135,6 +203,9 @@ class Trainer:
                     cb.on_batch_end(epoch, i, self.model.parameters(), batch_loss, acc)
 
                 self._run_hooks("on_batch_end", epoch=epoch, batch=i, loss=batch_loss, acc=acc)
+
+            if self.grad_processor.accum_step:
+                self._optimizer_step()
 
             # ---------- Validation ----------
             val_loss, val_acc = (None, None)
@@ -153,7 +224,7 @@ class Trainer:
                 val_acc=val_acc,
                 lr=self.optimizer.learning_rate,
                 time=progress_bar.epoch_time,
-                scale=self.scaler.scale
+                scale=amp.STATE.scaler.scale
             )
 
             self._run_hooks("on_epoch_end", epoch=epoch, val_loss=val_loss, val_acc=val_acc)
@@ -163,34 +234,44 @@ class Trainer:
                     cb.on_epoch_end(epoch, i, self.model.parameters(), epoch_loss, acc)
 
     def evaluate(self, data_loader, enable_amp=True):
-        """
-        Evaluate the model on a dataset.
+        """Measure loss and accuracy without tracking gradients or updating weights.
 
-        Computes both mean loss and mean accuracy across the data_loader.
+        Both means weight each batch by its sample count. Evaluation restores
+        each module's previous training mode even if a batch raises an error.
 
         Args:
-            data_loader: Iterable of (X, y) batches.
+            data_loader (iterable): Nonempty stream of (X, y) batches with
+                inputs (B, ...) and targets (B, ...). Batch sizes may differ.
+            enable_amp (bool): Use autocast when available. Defaults to True.
+                Evaluation does not scale the loss.
 
         Returns:
-            tuple: (mean_loss, mean_accuracy)
+            tuple[float, float]: Mean loss and accuracy over all samples.
+
+        Raises:
+            ValueError: If target shapes are incompatible with predicted classes.
+            ZeroDivisionError: If the loader yields no samples.
         """
         total_loss = 0.0
         total_correct = 0
         total_samples = 0
 
-        self.model.eval()
-        with backend.no_grad():  # disable grad tracking
-            for X, y in data_loader:
-                with amp.autocast(enabled=enable_amp):
-                    preds = self.model(X)
-                    loss = self.loss_fn(preds, y)
-                total_loss += loss.data.item()
+        modes = [(module, module.training) for module in self.model.modules()]
+        try:
+            self.model.eval()
+            with backend.no_grad():
+                for X, y in data_loader:
+                    with amp.autocast(enabled=enable_amp):
+                        preds = self.model(X)
+                        loss = self.loss_fn(preds, y)
+                    batch_size = len(y)
+                    total_loss += loss.data.item() * batch_size
+                    total_correct += accuracy(preds, y) * batch_size
+                    total_samples += batch_size
+        finally:
+            for module, training in modes:
+                module.training = training
 
-                # Compute batch accuracy
-                acc_batch = accuracy(preds, y)
-                total_correct += acc_batch * len(y)
-                total_samples += len(y)
-
-        mean_loss = total_loss / len(data_loader)
+        mean_loss = total_loss / total_samples
         mean_acc = total_correct / total_samples
         return mean_loss, mean_acc

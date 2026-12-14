@@ -24,7 +24,6 @@ def amp(lunar, monkeypatch):
     return amp
 
 
-@pytest.mark.xfail(strict=True, reason="K-252")
 def test_compute_outside_autocast(lunar, amp):
     lunar.set_dtype("float32")
     lunar.set_mixed_precision(True)
@@ -40,7 +39,6 @@ def test_compute_outside_autocast(lunar, amp):
 
 
 @pytest.mark.parametrize("options", [{"enabled": False}, {"dtype": np.float32}])
-@pytest.mark.xfail(strict=True, reason="K-252")
 def test_compute_respects_nested_autocast(lunar, amp, options):
     lunar.set_dtype("float32")
     lunar.set_mixed_precision(True)
@@ -54,7 +52,6 @@ def test_compute_respects_nested_autocast(lunar, amp, options):
         assert parameter.to_compute().dtype == np.float16
 
 
-@pytest.mark.xfail(strict=True, reason="K-252")
 def test_compute_without_amp_device(lunar, amp, monkeypatch):
     lunar.set_mixed_precision(True)
     monkeypatch.setattr(amp._AmpState, "available", False)

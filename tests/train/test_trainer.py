@@ -130,7 +130,6 @@ def _check_steps(trainer, layer, loader, reference, *, epochs=1):
 @pytest.mark.parametrize("accumulation", [1, 2, 3])
 @pytest.mark.parametrize("clipping", [{}, {"clip_norm": 0.2}, {"clip_value": 0.1}],
                          ids=["plain", "norm", "value"])
-@pytest.mark.xfail(strict=True, reason="K-257")
 def test_two_epochs(optimizer, torch_optimizer, accumulation, clipping):
     data = _data()
     trainer, layer = _classifier(optimizer)
@@ -139,7 +138,6 @@ def test_two_epochs(optimizer, torch_optimizer, accumulation, clipping):
     _check_steps(trainer, layer, _loader(data), reference, epochs=2)
 
 
-@pytest.mark.xfail(strict=True, reason="K-257, K-284")
 def test_forward_without_activation_kwargs():
     data = _data(6)
     trainer, layer = _classifier(model=_Classifier)
@@ -147,7 +145,6 @@ def test_forward_without_activation_kwargs():
 
 
 @pytest.mark.parametrize("accumulation,steps", [(1, 12), (3, 2)])
-@pytest.mark.xfail(strict=True, reason="K-257, K-282")
 def test_nan_discards_group_and_restarts(accumulation, steps):
     data = _data(45)
     # Corrupt batches 0, 7 and 10 of 15, with a clean group after the last rejection.
@@ -169,7 +166,6 @@ def _linear(inputs, initial=1.0):
     return trainer, layer.W, _loader((x, np.zeros(len(x), dtype=np.int64)), batch_size=1)
 
 
-@pytest.mark.xfail(strict=True, reason="K-257")
 def test_live_nan_policy():
     trainer, weight, loader = _linear([[np.nan, 3.0]])
     trainer.gradient_options["nan_inf_policy"] = "zero"
@@ -178,7 +174,6 @@ def test_live_nan_policy():
     assert_close_torch(weight.data, np.array([[1.0, 1.0 - _LR * 3]]))
 
 
-@pytest.mark.xfail(strict=True, reason="K-257")
 def test_live_gradient_noise():
     trainer, weight, loader = _linear([2.0, 3.0])
     trainer.gradient_options.update(grad_noise_std=0.25, grad_noise_decay=0.5)
@@ -192,7 +187,6 @@ def test_live_gradient_noise():
 # Evaluation and epoch bookkeeping
 
 
-@pytest.mark.xfail(strict=True, reason="K-285")
 def test_evaluate_weights_by_sample():
     trainer, _ = _classifier()
     x, y = _data(20)
@@ -205,7 +199,7 @@ def test_evaluate_weights_by_sample():
 
 
 @pytest.mark.parametrize("training", [
-    False, pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-283")),
+    False, True,
 ])
 @pytest.mark.parametrize("raises", [False, True])
 def test_evaluate_restores_mode(training, raises):
@@ -246,7 +240,6 @@ def test_evaluate_has_no_graph_or_updates():
         assert_close_torch(param.data, initial, rtol=0, atol=0)
 
 
-@pytest.mark.xfail(strict=True, reason="K-257, K-283")
 def test_dropout_after_validation():
     dropout = Dropout(keep_prob=0.5)
     forward = dropout.forward
@@ -281,7 +274,6 @@ def _check_history(trainer, records):
                 assert actual[key] == pytest.approx(value, abs=1e-12)
 
 
-@pytest.mark.xfail(strict=True, reason="K-257")
 def test_history_and_absolute_epochs():
     data, validation = _data(11), _data(9)
     trainer, layer = _classifier()
@@ -299,7 +291,6 @@ def test_history_and_absolute_epochs():
     assert_close_torch(layer.b.data, b)
 
 
-@pytest.mark.xfail(strict=True, reason="K-257, K-346")
 def test_unsized_loader():
     data = _data(13)
     dataset = GeneratorDataset(lambda: zip(*data, strict=True))
@@ -311,7 +302,6 @@ def test_unsized_loader():
     _check_history(trainer, reference[3])
 
 
-@pytest.mark.xfail(strict=True, reason="K-257")
 def test_hook_order():
     trainer, _ = _classifier()
     events = []
@@ -392,7 +382,6 @@ def _trace_amp(monkeypatch, trainer, weight):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("accumulation", [1, 2])
-@pytest.mark.xfail(strict=True, reason="K-245, K-257")
 def test_amp_step_order_and_growth(gpu_amp, monkeypatch, accumulation):
     inputs = [3, 3, 0.5, 1, -4, -2, 1.5]
     trainer, weight, loader = _linear(inputs)
@@ -415,7 +404,6 @@ def test_amp_step_order_and_growth(gpu_amp, monkeypatch, accumulation):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-245, K-257, K-282")
 def test_last_rejection_ends_loss_scaling(gpu_amp):
     trainer, weight, loader = _linear([float("inf")])
     trainer.train(loader)
@@ -429,7 +417,6 @@ def test_last_rejection_ends_loss_scaling(gpu_amp):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("invalid", [float("inf"), float("nan")], ids=["inf", "nan"])
-@pytest.mark.xfail(strict=True, reason="K-245, K-257, K-282")
 def test_amp_rejection_and_final_cleanup(gpu_amp, monkeypatch, invalid):
     # Reject a full group, resume with two good groups, then reject a short tail.
     inputs = [1, invalid, 0.5, 1.5, -1, 0.5, invalid]
@@ -450,7 +437,6 @@ def test_amp_rejection_and_final_cleanup(gpu_amp, monkeypatch, invalid):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-252, K-257")
 def test_train_amp_false_keeps_tiny_gradient(gpu_amp):
     trainer, weight, loader = _linear([1e-8], initial=0.0)
     trainer.train(loader, train_amp=False)
@@ -461,8 +447,8 @@ def test_train_amp_false_keeps_tiny_gradient(gpu_amp):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("enabled", [
-    pytest.param(False, marks=pytest.mark.xfail(strict=True, reason="K-252, K-257")),
-    pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-257")),
+    False,
+    True,
 ])
 def test_validation_precision(gpu_amp, enabled):
     trainer, weight, loader = _linear([1.5])
@@ -476,7 +462,6 @@ def test_validation_precision(gpu_amp, enabled):
     pytest.param("gpu", False, marks=pytest.mark.gpu, id="gpu"),
     pytest.param("gpu", True, marks=pytest.mark.gpu, id="gpu-amp"),
 ])
-@pytest.mark.xfail(strict=True, reason="K-257")
 def test_overfit_one_batch(lunar, request, device, mixed):
     if device == "gpu":
         request.getfixturevalue("gpu")

@@ -157,15 +157,23 @@ class Parameter(Stateful):
 
     def _compute_copy(self):
         """Use the same precision at construction and on every forward pass."""
-        if backend.MIXED_PRECISION:
-            return self.master.astype(backend.C_DTYPE, copy=False)
+        from lunarlearn.amp import amp
+
+        if amp.STATE.enabled:
+            dtype = amp.STATE.compute_dtype
+            return self.master.astype(backend.C_DTYPE if dtype is None else dtype, copy=False)
         return self.master.clone()
 
     def to_compute(self):
-        """Return a new compute copy for the forward pass (FP16 if AMP is enabled).
+        """Prepare weights for the current forward pass.
 
-        The copy is a graph node computed from the master, so backward() adds the gradients
-        of all copies to `master.grad` in the master dtype.
+        Active autocast selects its dtype override or the backend compute dtype.
+        Outside active autocast the copy keeps the master dtype, even when mixed
+        precision is configured. Backward accumulates gradients from all copies
+        into `master.grad` in the master dtype.
+
+        Returns:
+            Tensor: Compute weights with the master's shape, after optional normalization.
         """
         self.compute = self._compute_copy()
 
