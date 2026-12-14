@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-14 — F2.5aN zakończone. Następne zadanie to F2.6.
+Ostatnia aktualizacja: 2026-12-14 — F2.6N zakończone. Następne zadanie to F2.6a.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-14 — F2.5aN zakończone. Następne zadanie to F
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3` na `main` |
 | Bieżąca faza | **F2 — pierwszy działający model** (F0 zakończona w F0.4, F1 w F1.11 z M0) |
-| Następne zadanie | F2.6N — naprawa DataLoadera i MNIST, w tym K-335–K-337 z nowych xfaili. |
-| Testy | F2.6. `pytest` — 4464 passed, 23 xfailed. Tylko F2.6 na GPU — 1 passed, 8 xfailed. MNIST network — 1 xfailed. Łącznie 0 failed i 0 skipped. Ruff zgłasza 76 dotychczasowych problemów, oba nowe pliki czyste. |
+| Następne zadanie | F2.6a — testy komponentów pętli treningowej. Opcjonalnie wcześniej przegląd F2.6N-C. |
+| Testy | F2.6N. `pytest` — 4487 passed, `pytest -m gpu` — 3871 passed, MNIST network — 1 passed. Łącznie 0 failed, 0 xfailed, 0 skipped. Ruff zgłasza 73 problemy (wcześniej 76). |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
 
 ### Środowisko F0.1
@@ -519,6 +519,12 @@ Kontrola czułości na kopii poza repo. Po tymczasowym przekazaniu parametru wra
 - Kontrola czułości na tej samej kopii, po jednej zmianie naraz. Przesunięcie y o jeden indeks wykryły `test_batches_match_torch` i `test_shuffle_epochs`. Pominięcie krótkiej partii wykrył `test_batches_match_torch` dla N=1 i 11. Rzutowanie etykiet na float32 wykryły `test_tensor_dtype[labels]` i `test_cross_entropy_batch`. Pominięcie kontroli MD5 wykrył `test_reject_bad_md5`, a dzielenie przez 256 zamiast 255 wykrył `test_mnist_arrays` dla wszystkich trzech podzbiorów.
 - Brak nowych decyzji i pytań. Propozycja Z-059 dotyczy F6.
 
+### Weryfikacja F2.6N (`f0b1fa9`)
+
+- Przeszło 59 testów offline F2.6 oraz test sieciowy MNIST (60 000 próbek treningowych i 10 000 testowych). Dodatkowa próba z błędną sumą pierwszego źródła potwierdziła zachowanie starego pliku do chwili sprawdzenia drugiego źródła oraz przekazanie timeout.
+- Jedna epoka samego DataLoadera (60 000 × 784 float32 na hoście, etykiety int64, bs 128, 469 partii, shuffle i to_tensor włączone). Przed (`cafa4c1`) i po (`f0b1fa9`) na CPU 0,230 s → 0,162 s, na GPU GTX 1060 4,610 s → 0,391 s (ok. 11,8×). Wspólny proces, zapisywalny `CUPY_CACHE_DIR`, rozgrzewka jedną partią, seed 42, synchronizacja GPU po obu stronach pomiaru. Wszystkie 60 000 indeksów identyczne przed i po na każdym urządzeniu. Test GPU potwierdził jeden transfer permutacji.
+- W testach usunięto wyłącznie xfaile. W zmienionych plikach pozostały trzy wcześniejsze F841 w `data/datasets/datasets.py`. Bez nowych K, pytań i propozycji. Wspólne testy innych loaderów pozostają w F6 (Z-059).
+
 ### Kamienie milowe
 
 | ID | Kryterium | Status |
@@ -576,8 +582,8 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Zoo: detection | `train/models/detection/` | Zostaje | L1 | L0 | `FasterRCNN` i publiczne komponenty eksportowane od F1.1 (D-015) |
 | Zoo: diffusion, hybrid | `train/models/diffusion/`, `hybrid/` | Zostaje | L1 (DDPM toy: L3) | L0 | |
 | Skrypty treningowe | `examples/train_yolo.py`, `examples/train_clip.py`, `examples/train_dino.py` | Zostaje | — | — | Przeniesione zgodnie z D-011. K-026 otwarte. |
-| DataLoader, splity, collate | `data/dataloader/` | Rdzeń | L3 | L1 częściowo | Podstawowe partie i domyślny collate. K-223, K-274, K-277, K-278, K-335–K-337 (F2.6N). Splity i pozostałe collate L0 (F6, K-059). |
-| Pobieranie zbiorów | `data/datasets/` | Zostaje | L2 | L1 częściowo | MNIST z lokalnych IDX. Pobieranie, shuffle GPU i as_dataset blokują K-275 i K-276. Pozostałe zbiory L0 (F6, K-059). |
+| DataLoader, splity, collate | `data/dataloader/` | Rdzeń | L3 | L2 częściowo | F2.6N potwierdziło partie, typy, shuffle, normalizację, drop_last i domyślny collate. Splity i pozostałe collate L0 (F6, K-059). |
+| Pobieranie zbiorów | `data/datasets/` | Zostaje | L2 | L2 częściowo | MNIST z lokalnych IDX i z sieci, cache MD5, shuffle oraz as_dataset na CPU i GPU. Pozostałe zbiory L0 (F6, Z-059). |
 | Augmentacje | `data/augmentation/` | Zostaje | L2 | L0 | Konwersja listy do tablicy obrazu używa typu backendu (L1 dla pomocnika). K-059. |
 | Generatory syntetyczne | `data/synthetic/` | Zostaje | L2 | L0 | K-030 (`train_test_split_interactions.py`), K-225, K-227–K-229 |
 | Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | L0 | `Normalizer` zgodny ze scikit-learn dla `l1`, `l2` i `max`. Akumulacja wierszy z powtórzonymi indeksami sprawdzona na CPU i GPU. K-224. |
@@ -657,6 +663,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-064 | 2026-12-13 | **Kontrakt pętli treningowej** (K-280, K-282–K-285, K-289). `GradientProcessor.accumulate()` liczy wykonane `backward`, a `process()` wywołuje się raz na krok, po odskalowaniu. Gradient jest średnią z faktycznej liczby partii, więc niepełna grupa na końcu epoki też daje poprawny krok. NaN/inf jest wykrywany przed clippingiem, a odrzucony krok zeruje gradienty. `evaluate` waży wyniki liczbą próbek i przywraca tryb modelu. `train(epochs=n)` oznacza łączną liczbę epok. Model nie musi przyjmować `return_activations`. Wdrożenie: F2.6aN i F2.7N. |
 | D-065 | 2026-12-13 | **Cykle w `state_dict()`** (K-302, Z-052). Odwołanie do modułu, który jest właśnie zapisywany (np. `child.parent`), jest pomijane zamiast kończyć się `RecursionError`. Nic nie przepada, bo stan tego modułu jest już w wyniku, a `load_state_dict` zostawia brakujący atrybut bez zmian. Moduł współdzielony bez cyklu nadal zapisuje się pod każdą ścieżką. To świadoma różnica: PyTorch zgłasza tu `RecursionError`. Tak samo cykle obsługują już `parameters()`, `repr` i `Stateful.to()`. Wdrożenie: F4. |
 | D-066 | 2026-12-13 | **Konfiguracja `Dropout` poza stanem warstwy** (F2.3aN, K-325). `keep_prob` jest skalarem Pythona ustawianym przy tworzeniu warstwy. Nowy stan `Dropout` nie zawiera `keep_prob`, a klucz ze starego stanu nie zmienia ustawienia warstwy. |
+| D-067 | 2026-12-14 | **DataLoader (F2.6N)**. Ostatni argument `drop_last=False` pozwala pomijać niepełną partię. Konwersja na tensor zachowuje typy obrazów i etykiet. Loader losuje kolejność na aktywnym backendzie, a funkcje wczytujące zbiory na hoście używają NumPy. |
 
 ### 4.2. Otwarte pytania do właściciela
 
@@ -832,7 +839,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-220 | otwarte | `core/tensor/tensor.py:63` | `Tensor(np.int64(300), dtype="uint8")` daje 44, a `Tensor([300], dtype="uint8")` daje `[44]`. PyTorch w obu przypadkach zgłasza `RuntimeError`. To nie regresja, tak samo było przed F1.8. K-213 objęło tylko skalary Pythona, a plan zostawił listy bez zmian. Zadanie: F3 gr. 0. |
 | K-221 | otwarte | `core/tensor/ops.py:2104` (`_slice_impl`) | Przy backendzie CPU `ops.slice(tablica_numpy, (indeks_na_gpu,))` zgłasza błąd D6, choć dane hosta powinny przejść na urządzenie tensora (D6 planu F1.8), jak w `add` i `gather`. `ensure_tensor(a)` nie uwzględnia urządzenia indeksów. Komunikat jest czytelny, a przypadek rzadki. Zadanie: F3 gr. 0. |
 | K-222 | otwarte | `nn/optim/optimizers/adafactor.py:31` | `AdaFactor` z domyślnym `relative_step=True` czyta nieistniejące `self.learning_rate0` i w pierwszym kroku zgłasza `AttributeError`. Z `relative_step=False` krok się wykonuje. Potwierdzone na CPU na `a127852`. → F3 gr. 6. |
-| K-223 | otwarte | `data/dataloader/utils.py:287` (`to_backend`) | `_is_xp_array` (l. 31) uznaje także tablice NumPy, więc `to_backend` zwraca je bez przeniesienia, a gałąź dla NumPy niżej jest nieosiągalna. Po `use_gpu()` `DataLoader(normalize=True)` zgłasza `TypeError: Unsupported type <class 'numpy.ndarray'>` (`dataloader.py:93`), a `to_tensor=False` zwraca partie NumPy. Domyślne ustawienia działają, bo `Tensor` przenosi dane hosta (D-052). Sprawdzona poprawka: `if backend.is_array(batch): out = backend.to_device(batch, backend.get_device())`. → F2.6. |
+| K-223 | naprawione (`f0b1fa9`) | `data/dataloader/utils.py:287` (`to_backend`) | Tablice NumPy przechodziły bez transferu na GPU. `to_backend` przenosi tablice na bieżące urządzenie przed normalizacją. |
 | K-224 | otwarte | `ml/cluster/kmeans.py:77` | CuPy nie obsługuje `random.choice(n, p=probs)` bez `size`, więc `KMeans` i `MiniBatchKMeans` zgłaszają na GPU `NotImplementedError`. Sprawdzona poprawka: `int(xp.random.choice(n_samples, size=1, p=probs)[0])`, która na CPU daje te same losowania. → F5. |
 | K-225 | otwarte | `data/synthetic/utils.py:208,246`, `data/synthetic/make_shapes_detection_occluded.py:108-109` | `xp.clip` dostaje liczbę `float`, co w CuPy daje `AttributeError: 'float' object has no attribute 'clip'`. Na GPU nie działają `make_shapes_detection`, `make_shapes_detection_occluded`, `make_shapes_segmentation` i `make_bouncing_shapes_tracking`. W `utils.py` wystarczy przyciąć gotową tablicę ramki (sprawdzone), a w `occluded` użyć `min` i `max` na liczbach (niesprawdzone). → F6. |
 | K-226 | otwarte | `nn/optim/schedulers/warm_restarts_cosine_annealing.py:8` | `super().__init(...)` zamiast `super().__init__(...)`, więc utworzenie `WarmRestartsCosineAnnealing` zgłasza `AttributeError`. → F3 gr. 7. |
@@ -866,11 +873,11 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-271 | otwarte częściowo | Wywołania `_apply_weight_decay` w `nn/optim/optimizers/` | Zanik po aktualizacji dodaje składnik lr²·wd·u względem zaniku starych wag. `SGD`, `SGDMomentum`, `Adam` i `AdamW` wykonują poprawną kolejność od `c9b0d81`. F3 gr. 6 obejmuje 18 pozostałych klas: `AdaBound`, `AdaDelta`, `AdaFactor`, `AdaGrad`, `Adan`, `AdaNorm`, `LAMB`, `Lion`, `Muon`, `Nadam`, `QHAdam`, `QHAdamW`, `RAdam`, `Ranger`, `Ranger21`, `RMSProp`, `Shampoo` i `Sophia`. |
 | K-272 | otwarte | `nn/optim/optimizers/base_optimizer.py:15–52` | `state_dict()` kopiuje głęboko słownik, którego kluczami są obiekty `Parameter`. Po wczytaniu klucze to inne obiekty, więc stan traci powiązanie z parametrami, w tym momenty i liczniki aktualizacji. Klucze powinny być nazwami parametrów. Zadanie: F4 (zapis i odczyt). |
 | K-273 | naprawione (`c9b0d81`) | `nn/optim/optimizers/base_optimizer.py:150–160` | Słowniki z `model.parameters(with_layer=True)` były pomijane. `zero_grad` odczytuje z nich parametr i czyści gradient tak samo jak dla listy parametrów. |
-| K-274 | otwarte | `data/dataloader/utils.py:61–77` (`_to_tensor_tree`) | `Tensor(tablica)` bez typu rzutuje etykiety int64 na float, więc `CrossEntropy` zgłasza `IndexError`. Zadanie: F2.6N. |
-| K-275 | otwarte | `data/datasets/datasets.py:952`, `data/datasets/utils.py:42–98` | Plik ma dwie definicje `_download` i `_download_from_mirrors`. Druga, aktywna, nie przyjmuje `expected_md5`, więc pierwsze pobranie MNIST zgłasza `TypeError`. Zadanie: F2.6N. |
-| K-276 | otwarte | `data/datasets/datasets.py` (19 loaderów), `data/datasets/utils.py:111` | `as_dataset=True` przekazuje `ArrayDataset` nieistniejący argument `dtype` (`TypeError`). `shuffle=True` na GPU indeksuje tablicę NumPy permutacją CuPy (`TypeError`). Zadanie: F2.6N. |
-| K-277 | otwarte | `data/dataloader/dataloader.py:15–60` | `batch_size=0` daje `ZeroDivisionError`, brakuje `drop_last`, a statystyki do normalizacji liczą się zawsze po osi 0 próbki, niezależnie od `channel_dim`. Zadanie: F2.6N. |
-| K-278 | otwarte | `data/dataloader/dataloader.py:65,155` | Na GPU permutacja jest tablicą CuPy, a `int(i)` przenosi każdy indeks osobno (ok. 85 µs). Epoka 60 tys. próbek zajmuje ok. 5 s zamiast 0,2 s na CPU. Wynik jest poprawny. Zadanie: F2.6N. |
+| K-274 | naprawione (`f0b1fa9`) | `data/dataloader/utils.py:61–77` (`_to_tensor_tree`) | Domyślny typ tensora zmieniał etykiety int64 na float. Konwersja partii zachowuje dtype tablic i działa z CrossEntropy. |
+| K-275 | naprawione (`f0b1fa9`) | `data/datasets/datasets.py:952`, `data/datasets/utils.py:42–98` | Kod MD5 znajdował się w napisie. Aktywna para pomocników obsługuje timeout i expected_md5 oraz podmienia plik dopiero po weryfikacji. |
+| K-276 | naprawione (`f0b1fa9`) | `data/datasets/datasets.py` (19 loaderów), `data/datasets/utils.py:111` | Usunięto nieobsługiwany argument dtype w 19 wywołaniach ArrayDataset. Permutacje zbiorów na hoście tworzy NumPy. |
+| K-277 | naprawione (`f0b1fa9`) | `data/dataloader/dataloader.py:15–60` | DataLoader sprawdza dodatni batch_size, uwzględnia drop_last w iteracji i długości oraz przelicza oś kanałów partii na oś próbki. |
+| K-278 | naprawione (`f0b1fa9`) | `data/dataloader/dataloader.py:65,155` | Zamiast pobierać każdy indeks osobno, loader przenosi całą permutację CuPy na CPU raz na epokę. Pomiary w §1. |
 | K-279 | otwarte | `train/scheduler_manager/scheduler_manager.py:14,19–20,38,43` | `auto_register_all` woła nieistniejące `model.layers()` i czyta `layer.optimizer.scheduler`, gdy `optimizer` jest None. `Trainer` nie daje się utworzyć. Zadanie: F2.6aN. |
 | K-280 | otwarte | `train/gradient_processor/gradient_processor.py:32–39,136,190–198`, `train/trainer.py:115–124` | `process` zeruje licznik akumulacji, zanim `Trainer` zapyta `step_ready()`. Dla `accumulation_steps` równego 2 lub 3 optymalizator nie wykonuje żadnego kroku. Clipping działa na każdej partii, przed uśrednieniem. Szum i wypis statystyk liczą partie zamiast kroków. Kontrakt: D-064. Zadanie: F2.6aN. |
 | K-281 | otwarte | `train/utils/utils.py:27–37` (`accuracy`) | Etykiety one-hot jako `Tensor` zgłaszają `AttributeError` (`argmax`). Dla map (B, C, H, W) wynik jest dzielony przez B, więc idealna predykcja 4 × 4 daje 16 zamiast 1. Zadanie: F2.6aN. |
@@ -927,9 +934,9 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-332 | otwarte częściowo | `nn/optim/optimizers/` (np. `adagrad.py:17`, `ranger.py:27`) | `custom_optim.step([param])` gubi warstwę, więc delegowany optymalizator ignoruje jej `decay_exempt`, `weight_decay`, `weight_decay_scale`, `lr_scale` i `base_lr`. `frozen` jest sprawdzane wcześniej przez `_iter_params`. Przed naprawą warstwa z `decay_exempt=True` i własnym `AdamW(0.1, weight_decay=0.5)` zmieniała wagę 2,0 na 1,9 przy zerowym gradiencie. F2.5aN (`c104ef7`) przekazuje `{"param": param, "layer": layer}` w `SGD`, `SGDMomentum`, `Adam` i `AdamW`. Pozostałe 19 klas nadal wywołuje `custom_optim.step([param])`. W F3 gr. 6 przekazać deskryptor warstwy i dodać testy obu wariantów delegowania, do optymalizatora parametru i do optymalizatora warstwy. |
 | K-333 | otwarte | `nn/optim/optimizers/ranger.py:56`, `ranger21.py:92` | `data = state["slow"].copy()` zmienia tylko zmienną lokalną, więc Lookahead nigdy nie zapisuje wolnych wag do parametru. Po synchronizacji w 6. kroku (waga 2,0, gradient 1, `lr=0.1`) `Ranger` ma wagę 1,596 przy wolnej wadze 1,798. Potrzebny zapis w miejscu `data[...] = state["slow"]`. Zadanie: F3 gr. 6. |
 | K-334 | naprawione (`c104ef7`) | `nn/optim/optimizers/adam.py:62–70`, `adamw.py:56–63` | `state.get("step", 0)` ukrywało brak licznika i wznawiało korekcję obciążenia od pierwszego kroku mimo nagromadzonych momentów. Po 10 krokach z `lr=0.1` i gradientem 1 dawało to następny krok ok. 0,21 zamiast 0,1. Nowy stan zaczyna od `"step": 0`, a istniejący stan z momentami bez licznika zgłasza `KeyError('step')`. Wczytywanie stanu optymalizatora opisuje K-272 (F4). |
-| K-335 | otwarte | `data/dataloader/utils.py:215` | `compute_channel_mean_std` wymaga co najmniej dwóch osi próbki. Wiersz (D,) tabeli (N, D) daje ValueError zarówno dla datasetu, jak i dla stats_from. Wystarczy dopuścić jedną oś, wtedy każda cecha ma jedną obserwację na wiersz. F2.6N. |
-| K-336 | otwarte | `data/dataloader/datasets.py:136` | `DictDataset` sprawdza samą funkcję `_is_np_scalar` zamiast wywołać ją dla v. Zamienia także napisy i None na tablice, przez co domyślny collate gubi metadane przy konwersji do tensora. F2.6N. |
-| K-337 | otwarte | `data/dataloader/datasets.py:71–72` | `ArrayDataset(to_tensor=True)` tworzy tensory bez dtype jeszcze przed collate, poza ścieżką K-274. Obraz float32 i etykieta int64 przy ustawieniu float64 tracą swoje typy. F2.6N. |
+| K-335 | naprawione (`f0b1fa9`) | `data/dataloader/utils.py:215` | Statystyki dopuszczają próbki (D,), z jedną obserwacją każdej cechy na wiersz. |
+| K-336 | naprawione (`f0b1fa9`) | `data/dataloader/datasets.py:136` | DictDataset wywołuje _is_np_scalar(v), więc napisy i None pozostają metadanymi. |
+| K-337 | naprawione (`f0b1fa9`) | `data/dataloader/datasets.py:71–72` | ArrayDataset i analogiczne konwersje par przekazują typy danych przy tworzeniu tensorów przed collate. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
