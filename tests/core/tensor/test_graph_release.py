@@ -161,3 +161,49 @@ def test_backward_gpu_memory_plateaus(lunar, gpu, without_gc):
         if step == 3:
             warm = pool.used_bytes()
     assert pool.used_bytes() == warm
+
+
+def test_released_branch_rejects_pass_before_hooks_or_gradients(lunar):
+    x = lunar.Tensor(2.0, requires_grad=True)
+    y = lunar.Tensor(3.0, requires_grad=True)
+    square = x * x
+    loss = (square + y).retain_grad()
+    square.backward()
+    calls = []
+    loss.register_grad_hook(calls.append)
+
+    with pytest.raises(RuntimeError, match="retain_graph=True"):
+        loss.backward()
+
+    assert calls == []
+    assert loss.grad is y.grad is None
+    assert x.grad.item() == 4.0
+
+
+@pytest.mark.parametrize("checkpointed", [False, True])
+def test_gradient_hook_failure_releases_graph(lunar, without_gc, checkpointed):
+    from lunarlearn.core.tensor import checkpoint
+
+    x = lunar.Tensor(2.0, requires_grad=True)
+    x.backward()
+    refs = []
+
+    def fail(grad):
+        raise ValueError("failed hook")
+
+    def segment(value):
+        square = value * value
+        square.register_grad_hook(fail)
+        refs.append(weakref.ref(square))
+        return square * 3
+
+    loss = (checkpoint(segment, x) if checkpointed else segment(x)).sum()
+    with pytest.raises(ValueError, match="failed hook"):
+        loss.backward()
+
+    assert all(ref() is None for ref in refs)
+    assert x.grad.item() == 1.0
+    with pytest.raises(RuntimeError, match="retain_graph=True"):
+        loss.backward()
+    (x * x).backward()
+    assert x.grad.item() == 5.0
