@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-15 — F3.4 zakończone.
+Ostatnia aktualizacja: 2026-12-15 — przegląd F3.4-C.
 
 ---
 
@@ -14,13 +14,45 @@ Ostatnia aktualizacja: 2026-12-15 — F3.4 zakończone.
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.4-C** — zalecany przegląd poolingu, potem F3.5 (BatchNorm 1D/2D/3D). |
-| Testy | F3.4. `pytest` — 4976 passed (70 s), `pytest -m gpu` — 4067 passed (244 s), oba 0 failed, 0 xfailed. `test_pooling.py` z GPU i slow — 59 passed. `ruff check lunarlearn tests` — 69 wcześniejszych problemów, bez nowych. Ostatni pełny zestaw slow w F3.2aN (63 passed, 102 s). |
+| Następne zadanie | **F3.5** — BatchNorm 1D, 2D i 3D (T). Przed F3.7 rozstrzygnąć Z-075. |
+| Testy | Przegląd F3.4-C. `pytest` — 4979 passed (78 s), `pytest -m gpu` — 4070 passed (283 s), oba 0 failed, 0 xfailed. `test_pooling.py` z GPU i slow — 65 passed. `ruff check lunarlearn tests` — 69 wcześniejszych problemów, bez nowych. Ostatni pełny zestaw slow w F3.2aN (63 passed, 102 s). |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
+
+### Przegląd F3.4-C — F3.4
+
+Sprawdzono `45c26d4` i `83379c2`. Bez poważnych uwag do napraw, zakresu, API i opisu commitów. W N usunięto z testów wyłącznie markery `xfail`
+i komentarze o kolejności zasłaniania. Przykład `[1,2,3,4,10,20,30,40]` w opisie naprawy poprawnie pokazuje mieszanie kanałów
+(stare `reshape(4, 2)` i maksimum po osi 0 dają 30 zamiast 4). Wyrocznie są niezależne (`F.max_pool2d`, `F.avg_pool2d` z `count_include_pad=True`,
+`F.adaptive_avg_pool2d`, `F.pad` z −∞ dla „same”). Tolerancje zależą od typu. Pooling zostaje na L4. Nowe drobne K-435 i K-436, propozycja Z-075.
+Dopisano 6 przypadków (D-076). W K-291, K-356–K-358 i K-434 wpisano commit `83379c2` zamiast „F3.4”.
+
+- **PyTorch, 300 losowych konfiguracji** na CPU w float64 i 300 na GPU w float32. Okno i krok 1–5, padding 0–⌊k/2⌋ albo `same` (106),
+  110 z parzystym oknem, 276 z H ≠ W (1–13), partia 1–3, kanały 1–4, unikatowe wartości. Wynik i gradient wejścia obu warstw:
+  na CPU największy błąd bezwzględny 2,7·10⁻¹⁵, na GPU 1,3·10⁻⁵ przy wartościach do ok. 80 (względnie ok. 10⁻⁷).
+- **Remisy.** `MaxPool2D` dzieli gradient okna po równo między równe maksima, co mówi docstring klasy i `ops.max`. PyTorch wysyła cały gradient
+  do jednego maksimum, a suma jest ta sama. Dla stałej mapy 4×4 i okna 2 z krokiem 2 każda komórka dostaje 0,25, a w PyTorchu 1 trafia do pierwszej.
+  Żaden test tego nie sprawdzał, bo `_check` używa unikatowych wartości. Dopisano test z wyrocznią liczoną ręcznie.
+- **float16 w `autocast` na GPU.** Dla wejścia float16 i float32, paddingu 1 i „same” oraz straty skalowanej przez `scale_loss` gradient nie ma NaN
+  ani inf. Wynik ma typ float16, a gradient typ wejścia. Dla gradientu z góry 60000 w float16 gradient zawiera inf, ale bez NaN, bo `_extreme_reduction`
+  wybiera zera przez `where`. Komórki −∞ nigdy nie remisują z prawdziwym maksimum, bo ⌊k/2⌋ i „same” gwarantują w każdym oknie co najmniej jedną komórkę wejścia.
+- **Dwa poolingi w sieci.** `Conv2D(4, 3, padding=1)` → `MaxPool2D(2, 2)` → `Conv2D(5, 3)` → `AveragePool2D(3, 2, "same")` lub `MaxPool2D(3, 2, "same")`
+  → `GlobalAveragePool2D` → `Dense(3)`, wejście 3×2×11×9. Wynik oraz gradienty wejścia, wag i biasu obu konwolucji zgodne z PyTorchem:
+  względnie do 3,5·10⁻¹⁶ na CPU i 1,7·10⁻⁷ na GPU. Ta sama warstwa „same” dla dwóch rozmiarów w jednym grafie daje gradienty identyczne z PyTorchem.
+- Okno większe od wejścia daje czytelny `ValueError` z `im2col`. Wejście 3D daje mało czytelne „not enough values to unpack” (bez K, jak w konwolucjach).
+
+**Kontrola czułości na kopii poza repo.** 17 uszkodzeń, każde osobno, 58 szybkich przypadków `test_pooling.py` (CPU i GPU).
+Wszystkie 8 z promptu T wykryto (7–22 porażki): dawny `reshape` w maksimum i średniej, zamiana H z W w obu, zera w maksimum,
+średnia bez dopełnionych pól, zapamiętany rozmiar w obu. Z 9 własnych wykryto 8: partia jako najwolniejsza oś wyniku, pominięty krok w średniej,
+padding tylko wzdłuż H, dodatkowa komórka „same” po lewej, granica paddingu `< ⌊k/2⌋` i `≤ k`, wynik maksimum rzutowany na float64,
+`GlobalAveragePool2D` bez odświeżania kształtu. Przeszło jedno, dopisano test:
+
+| Uszkodzenie | Dopisany test |
+|---|---|
+| Cały gradient remisu trafia do pierwszego maksimum (`argmax` + `gather`), wbrew docstringowi | `test_max_pool_ties_share_gradient` (okno 2/krok 2, 3/1 i 3/2 z paddingiem 1, CPU i GPU). Wariant z paddingiem wykrywa też zera zamiast −∞ i padding tylko wzdłuż H |
 
 ### F3.4 — pooling
 
-Testy `45c26d4`, naprawa w kolejnym commicie (`git log -1 --grep="^F3.4: Fix"`).
+Testy `45c26d4`, naprawa `83379c2`.
 W obu warstwach lokalnych `_window_geometry` oblicza rozmiar i dopełnienie osobno dla każdej osi przy każdym wywołaniu.
 Redukcja po osi 1 w `(C, k², H_out·W_out·N)` zachowuje kanały. Maksimum używa −∞, a średnia uwzględnia dopełnione zera.
 `GlobalAveragePool2D` odświeża kształt i liczbę kanałów. Bez zmian publicznego API, bez nowych Q i Z.
@@ -865,7 +897,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-272 | otwarte | `nn/optim/optimizers/base_optimizer.py:15–52` | `state_dict()` kopiuje głęboko słownik, którego kluczami są obiekty `Parameter`. Po wczytaniu klucze to inne obiekty, więc stan traci powiązanie z parametrami, w tym momenty i liczniki aktualizacji. Klucze powinny być nazwami parametrów. Zadanie: F4 (zapis i odczyt). |
 | K-286 | otwarte | `train/trainer.py:202–203,233–234`, `train/callbacks/` | `Trainer` woła `on_batch_end` i `on_epoch_end` z innymi argumentami, niż przyjmują `EarlyStopping` i `ModelCheckpoint`, które nie mają też `on_batch_end`. `stop_training` nikt nie czyta. Zadanie: F4. |
 | K-288 | otwarte częściowo | Korekcja momentów w `nn/optim/optimizers/` | Wspólny licznik błędnie koryguje momenty parametrów, które pomijają kroki. Adam i AdamW używają liczby aktualizacji parametru od `c9b0d81`. F3.20–F3.22 obejmują pozostałe klasy: `AdaBound`, `AdaFactor`, `Adan`, `AdaNorm`, `LAMB`, `Muon`, `Nadam`, `QHAdam`, `QHAdamW`, `RAdam`, `RAdamW`, `Ranger`, `Ranger21`, `Shampoo` i `Sophia`. Korekta z F2.9: `AdaFactor`, `QHAdam`, `QHAdamW` i `Sophia` nie używają dziś licznika `t`, więc błędu w nich nie ma. Po K-375 i K-381 korekta się pojawi i też musi liczyć kroki osobno dla parametru. |
-| K-291 | naprawione (F3.4) | `nn/layers/maxpool2d.py:92–100` | Brak wywołania `initialize` zostawiał `n_H` i `n_W` równe None i powodował `TypeError`. Forward inicjalizuje teraz rozmiar. |
+| K-291 | naprawione (`83379c2`) | `nn/layers/maxpool2d.py:92–100` | Brak wywołania `initialize` zostawiał `n_H` i `n_W` równe None i powodował `TypeError`. Forward inicjalizuje teraz rozmiar. |
 | K-292 | otwarte | `nn/layers/batchnorm.py:129` | `BatchNorm1D` dla wejścia (N, C) zgłasza błąd osi. `torch.nn.BatchNorm1d` przyjmuje (N, C) i (N, C, L). Zadanie: F3.5. |
 | K-293 | otwarte | `nn/layers/instancenorm.py:15` | Liczba kanałów pochodzi z `input_shape[1]`, czyli z wysokości, zamiast z `input_shape[0]`. Zadanie: F3.8. |
 | K-294 | otwarte | `nn/layers/embedding.py:20–26` | Dla indeksów (N, T) leniwa inicjalizacja czyta `input_shape[1]` i zgłasza `IndexError`. `padding_idx` nie ma wartości domyślnej. Zadanie: F3.9, razem z K-098. |
@@ -886,9 +918,9 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-352 | otwarte | `nn/optim/lr_finder/lr_finder.py:73,97` | `find()` ustawia `learning_rate` jako `float`, a `load_state_dict` czyta z niego `.dtype`, więc każde wywołanie kończy się `AttributeError` i nie przywraca ustawień optymalizatora. Przypisywać tablicę w `backend.DTYPE`. Zadanie: F3.24, razem z K-254. |
 | K-354 | naprawione (`3930b3f`) | `core/tensor/tensor.py:623–655`, `core/tensor/utils.py:234` | Domknięcie `_backward` trzyma wynik operacji, a wynik trzyma domknięcie, więc cały graf zostaje w pamięci do odśmiecania. Na GPU pamięć małej CNN z partią 16 rosła ze 137 do 627 MiB w 6 krokach, a z partią 128 zajęła ok. 5,8 GB i trening stanął. Próba: po `_backpropagate(grad)` wyzerować `_prev` i `_backward` tensorów niebędących liśćmi, z 1047 testów padło 5 świadomych podwójnych przebiegów (D-070). F3.1 potwierdza wyciek także w osobnym grafie rekalkulacji. Naprawa zwalnia oba grafy po propagacji. Ograniczenia opisują K-421, K-423 i K-425. |
 | K-355 | otwarte częściowo | `nn/layers/conv_nd.py:98–103,163–169`, `conv_transpose_nd.py:110–122`, `maxpool2d.py:53–63`, `averagepool2d.py:60–75`, `patch_embedding.py:17–27` | Rozmiar wyjścia zapamiętany przy inicjalizacji przestaje pasować do kolejnego wejścia. F3.3N (`43794ed`) przelicza `output_shape` i padding dla bieżącego wejścia bez ponownego losowania wag. F3.4 przelicza kształty także w obu poolingach lokalnych i w `global_averagepool2d.py:44`, gdzie po zmianie liczby kanałów pozostawał stary kształt. Pozostają `Transpose` (F3.7) i `PatchEmbedding` (F3.9). |
-| K-356 | naprawione (F3.4) | `core/tensor/utils.py:477–501`, `nn/layers/maxpool2d.py:57–63`, `averagepool2d.py:69–75` | `same` przy kroku > 1 próbowało zachować rozmiar, a symetryczny padding gubił pozycję przy parzystym efektywnym jądrze. F3.3N (`43794ed`) wprowadziło podział `d·(k−1)` i rozmiar ⌈n/s⌉ na każdej osi w `Conv1D`–`Conv3D` (D-071). F3.4 stosuje `_window_geometry` także w obu poolingach bez nadpisywania `self.padding`. |
-| K-357 | naprawione (F3.4) | `nn/layers/maxpool2d.py`, `averagepool2d.py` | Kolumny z `im2col` mają układ `(C·k·k, pozycje·N)`, a warstwy robiły `reshape(k·k, C, -1)`. Wynik mieszał wartości różnych kanałów. Poprawnie `reshape(C, k·k, -1)` i redukcja po osi 1. |
-| K-358 | naprawione (F3.4) | `nn/layers/maxpool2d.py` | Dopełnienie zerami dawało 0 na ujemnym brzegu. Zastąpiono je przez −∞ w typie wejścia. |
+| K-356 | naprawione (`83379c2`) | `core/tensor/utils.py:477–501`, `nn/layers/maxpool2d.py:57–63`, `averagepool2d.py:69–75` | `same` przy kroku > 1 próbowało zachować rozmiar, a symetryczny padding gubił pozycję przy parzystym efektywnym jądrze. F3.3N (`43794ed`) wprowadziło podział `d·(k−1)` i rozmiar ⌈n/s⌉ na każdej osi w `Conv1D`–`Conv3D` (D-071). F3.4 stosuje `_window_geometry` także w obu poolingach bez nadpisywania `self.padding`. |
+| K-357 | naprawione (`83379c2`) | `nn/layers/maxpool2d.py`, `averagepool2d.py` | Kolumny z `im2col` mają układ `(C·k·k, pozycje·N)`, a warstwy robiły `reshape(k·k, C, -1)`. Wynik mieszał wartości różnych kanałów. Poprawnie `reshape(C, k·k, -1)` i redukcja po osi 1. |
+| K-358 | naprawione (`83379c2`) | `nn/layers/maxpool2d.py` | Dopełnienie zerami dawało 0 na ujemnym brzegu. Zastąpiono je przez −∞ w typie wejścia. |
 | K-359 | naprawione (`43794ed`) | `nn/layers/conv_nd.py:70–74,132–135,205–206` | Sprawdzanie kluczy rejestru wykluczało `None` i funkcje. `Conv1D`–`Conv3D` używają `get_activation` jak `Dense`, z wyborem Xaviera dla `auto` przy `None` i własnej funkcji. |
 | K-360 | otwarte | `nn/layers/conv_transpose_nd.py:186–203` | Podklasy przekazują `bias` pozycyjnie w miejsce `dilation`, więc `bias=False` ustawia dylatację, a bias zostaje. Argumentu `dilation` w podklasach nie ma. Zadanie: F3.7. |
 | K-361 | otwarte | `nn/layers/batchnorm.py` (`initialize`) | `output_shape = input_shape[1:]` gubi kanały. Zadanie: F3.5. |
@@ -964,7 +996,9 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-431 | naprawione (`879e767`) | `core/tensor/tensor.py:758–765`, `core/tensor/utils.py` (`checkpoint`) | Gdy zespolony jest tylko wynik pośredni wewnątrz segmentu, błąd pojawia się dopiero przy rekalkulacji. Dla `checkpoint(lambda v: ops.abs(v * 1j), x).sum() + (w * w).sum()` w zależności od kolejności składników `w.grad` zostaje wpisany przed `RuntimeError`. Bez `checkpoint` odrzucony przebieg nie zmienia gradientów. Gradient x nie powstaje w żadnym wariancie. Opisane w docstringu `checkpoint`, bez śledzenia typów w forwardzie. |
 | K-432 | otwarte częściowo | `core/tensor/utils.py:460–474`, `nn/layers/conv_nd.py:79–86`, `nn/layers/conv_transpose_nd.py:31–52` | W F3.3 `Conv2D` przyjęło 7 z 16 niepoprawnych argumentów, a dla 9 nie podało wartości w `ValueError`. F3.3N (`43794ed`) sprawdza w `_to_tuple` typ i minimum przed `int(v)`, które obcinało ułamki. `minimum=1` dla jądra, kroku i dylatacji, `minimum=0` dla paddingu. Komunikat podaje nazwę i wartość. W F3.7 pozostaje włączyć te kontrole w `Transpose`, także dla `dilation` po K-360 (Z-073). |
 | K-433 | otwarte | `nn/layers/conv_nd.py:67,88`, `core/tensor/utils.py:1430` (`_normalize_groups`), `nn/layers/conv_transpose_nd.py:29–32` | `Conv2D(True, 3)` i `Conv2D(4, 3, groups=True)` tworzą warstwę z 1 filtrem lub 1 grupą, bo `bool` jest podklasą `int`. Od F3.3N `_to_tuple` z `minimum` odrzuca `bool` w `kernel_size`, `strides`, `padding` i `dilation`, więc kontrola jest niespójna. `_normalize_groups` sprawdza też `groups` w operacjach kolumnowych (D-042). Znalezione w przeglądzie F3.3N-C. Zadanie: F3.7 i F3.7N (Z-074). |
-| K-434 | naprawione (F3.4) | `nn/layers/maxpool2d.py:41–44`, `averagepool2d.py:48–52` | Oba konstruktory sprawdzały tylko dolną granicę paddingu. Teraz dla p > ⌊k/2⌋ zgłaszają ValueError. |
+| K-434 | naprawione (`83379c2`) | `nn/layers/maxpool2d.py:41–44`, `averagepool2d.py:48–52` | Oba konstruktory sprawdzały tylko dolną granicę paddingu. Teraz dla p > ⌊k/2⌋ zgłaszają ValueError. |
+| K-435 | otwarte | `nn/layers/maxpool2d.py:24–29`, `averagepool2d.py:26–39` | Walidacja argumentów poolingu odbiega od konwolucji po F3.3N. `MaxPool2D(True, 1)` i `padding=True` dają okno lub padding 1, bo `bool` jest podklasą `int` (jak K-433). `np.int64(2)` jako okno, krok lub padding daje `ValueError`, choć `Conv2D` go przyjmuje. Komunikaty nie podają wartości, a `AveragePool2D` dla `pool_size` pisze „kernel_size must be an integer”. Poprawka: `_to_tuple(..., name=, minimum=)` jak w `conv_nd.py`. Znalezione w przeglądzie F3.4-C. Zadanie: do decyzji (Z-075). |
+| K-436 | otwarte | `nn/layers/maxpool2d.py:7–22`, `averagepool2d.py:7–22`, `global_averagepool2d.py:6–24` | Docstringi klas poolingu po F3.4 nie spełniają AGENTS.md §6.2. `MaxPool2D` i `AveragePool2D` mają to samo pierwsze zdanie, które nie mówi, czy liczą maksimum, czy średnią. Brakuje wzoru, kształtów wejścia i wyjścia oraz sekcji atrybutów (`n_C`, `n_H`, `n_W`, `pad`, `output_shape`), którą F3.4 usunęło. Format `Args:` zamiast NumPy-style z `conv_nd.py`. `GlobalAveragePool2D` zostało przy starym formacie. Zdanie o remisach nie mówi, że PyTorch wysyła gradient do jednego maksimum. Znalezione w przeglądzie F3.4-C. Zadanie: do decyzji (Z-075). |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -986,7 +1020,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`.
-Ostatni numer: Z-074.
+Ostatni numer: Z-075.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -1009,3 +1043,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-072 | 2026-12-14 | F3.2aN, Claude Code | W F3.2aN-C dopisać testy (D-076) dla siedmiu uszkodzeń, które na kopii poza repo przeszły `tests/core/tensor` niezauważone: (1) `_record_checkpoint_inputs` pomija rodziców z grafem z `enabled_grad()`; (2) nie zapisuje wejść w `enabled_grad()`; (3) `checkpoint` zagnieżdżony w `enabled_grad()` w pierwszym przebiegu nie jest liczony wprost; (4) zakres pierwszego przebiegu segmentu zagnieżdżonego nie dopisuje tensorów do zewnętrznej rekalkulacji; (5) rekalkulacja trzyma mocne referencje; (6) sprawdzany jest tylko wynik ostatniego hooka; (7) lista zespolona odrzucana także dla bool. Programy do (1)–(3): `h = v * 2`, w `enabled_grad()` `r = h * y`, wynik `r * 3`; w `enabled_grad()` `h = v * 2`, wynik `h * y`; w `enabled_grad()` `checkpoint(lambda a: a * a, v * 2)`, wynik razy y. Wyrocznia: PyTorch. | przyjęta → punkt 5 promptu F3.2aN-C w PLAN.md, wykonano w przeglądzie |
 | Z-073 | 2026-12-15 | F3.3, Codex | Rozszerzyć punkt 4 F3.7 i zakres F3.7N o walidację z K-432. `Conv2DTranspose` przyjmuje te same niepoprawne kroki i jądra co `Conv2D`. Sprawdzić też `dilation` po odsłonięciu przez K-360 oraz treść `ValueError`. | przyjęta → K-432 w F3.7, F3.7N i F3.7N-C (tabela F3 i prompty w PLAN.md) |
 | Z-074 | 2026-12-15 | F3.3N-C, Claude Code | Dopisać K-433 do F3.7 i F3.7N razem z K-432 (Z-073): odrzucać `bool` w `filters` i `groups` w `Conv1D`–`Conv3D` i w `Transpose`, tak jak `_to_tuple` w argumentach przestrzennych. Zmiana `_normalize_groups` dotyczy też operacji kolumnowych, więc test powinien objąć `ops.im2col(..., groups=True)`. Drobne, nie blokuje F3.4. | przyjęta → K-433 w F3.7, F3.7N i F3.7N-C, `conv_nd.py` i `_normalize_groups` w zakresie F3.7N (tabela F3 i prompty w PLAN.md) |
+| Z-075 | 2026-12-15 | F3.4-C, Claude Code | Dopisać K-435 i K-436 do F3.7 i F3.7N, gdzie i tak powstają testy walidacji przez `_to_tuple` (K-432, K-433). Zakres F3.7N trzeba wtedy rozszerzyć o trzy pliki poolingu. Test: `bool` i `np.int64` jako okno, krok i padding oraz wartość w treści `ValueError`. Docstringi w NumPy-style jak w `conv_nd.py`, ze wzorem i uwagą o remisach. Druga możliwość to krótkie N zaraz po F3.5. Drobne, nie blokuje F3.5. | otwarta |

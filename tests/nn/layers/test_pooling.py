@@ -68,6 +68,27 @@ def test_pool_negative_border(ops_backend, cls):
     _check(cls(3, 1, padding=1), (2, 1, 4, 7))
 
 
+def _tie_shares(height, width, kernel, stride, pad):
+    # On constant input every real cell of a window is a maximum, so a window
+    # passes 1/m of its gradient to each of its m real cells. Padded cells hold -inf.
+    share = np.zeros((height, width))
+    for i in range(0, height + 2 * pad - kernel + 1, stride):
+        for j in range(0, width + 2 * pad - kernel + 1, stride):
+            rows = slice(max(i - pad, 0), min(i - pad + kernel, height))
+            cols = slice(max(j - pad, 0), min(j - pad + kernel, width))
+            share[rows, cols] += 1 / share[rows, cols].size
+    return share
+
+
+@pytest.mark.parametrize("kernel,stride,pad", [(2, 2, 0), (3, 1, 0), (3, 2, 1)])
+def test_max_pool_ties_share_gradient(ops_backend, kernel, stride, pad):
+    # The docstring promises an equal split. PyTorch sends it to one maximum instead.
+    x = Tensor(backend.xp.full((1, 2, 4, 5), -3.0), requires_grad=True)
+    MaxPool2D(kernel, stride, padding=pad)(x).sum().backward()
+    expected = np.broadcast_to(_tie_shares(4, 5, kernel, stride, pad), x.shape)
+    assert_close_torch(x.grad, expected)
+
+
 @pytest.mark.parametrize("cls", [
     pytest.param(MaxPool2D),
     pytest.param(AveragePool2D),
