@@ -327,7 +327,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12 i F3.14a. K i Z op
 | F3.8a | T+N | Normalizacje w `autocast` ze statystykami w float32 (D-083), kontrola liczby cech i kanałów | torch w float32 | K-446, K-448 | Codex · high, C: Claude Code · high |
 | F3.9 | T, N | Embedding, kodowanie pozycji, łatki, `ClassEncoding`, warstwy pomocnicze | torch, wzór | K-060, K-098, K-294, K-295, K-304, K-355, K-366, K-367, K-368, K-419, K-444, K-445, K-449 | Codex · high, C: Claude Code · high |
 | F3.10 | T, N | Kernele attention i `MultiHeadAttention` (maski, RoPE, ALiBi, GQA, cache) | torch, publikacje | K-205, K-405–K-410 | Codex · xhigh, C: Claude Code · xhigh |
-| F3.11 | T, N | `EncoderBlock`, `DecoderBlock`, `Transformer`, padding `Embedding` przy wspólnej wadze | torch | K-232, K-269, K-404, K-411–K-414, K-453, K-454 | Codex · high, C: Claude Code · high |
+| F3.11 | T, N | `EncoderBlock`, `DecoderBlock`, `Transformer`, padding `Embedding` przy wspólnej wadze, uwaga krzyżowa bez pozycji | torch | K-232, K-269, K-404, K-411–K-414, K-453, K-454, K-466 | Codex · high, C: Claude Code · high |
 | F3.12 | T+N | `Unigram.decode` | cykl encode/decode | K-046 | Codex · medium |
 | F3.13 | S | `examples/03_char_gpt.py` → **M3** | strata walidacyjna, próbka tekstu | — | Codex · high |
 | F3.14 | R | Krótki punkt kontrolny po M3 | | | Claude Code · high |
@@ -1546,7 +1546,8 @@ Zakres: lunarlearn/nn/transformer/encoder_block.py, decoder_block.py, feedforwar
 → tests/nn/transformer/test_blocks.py, test_transformer.py i test_masks.py.
 Wyrocznia: `torch.nn.TransformerEncoderLayer` i `TransformerDecoderLayer` (`norm_first` True i False) oraz mały Transformer złożony w torch
 z tych samych wag.
-Przeczytaj w docs/STATUS.md D-061, D-074, D-084, K-232, K-269, K-404, K-411–K-414, K-453, K-454 i „Przegląd F3.9N-C”.
+Przeczytaj w docs/STATUS.md D-061, D-074, D-084, D-085, K-232, K-269, K-404, K-411–K-414, K-453, K-454, K-466, „Przegląd F3.9N-C”
+i „Przegląd F3.10N-C”.
 Dla K-453 i K-454 także nowe testy w tests/nn/layers/test_embedding.py (istniejących nie zmieniaj).
 
 1. Bloki: forward i gradienty wszystkich parametrów dla `pre` i `post`, z maską i bez niej, także `res_scale` różne od 1. `EncoderBlock` zgadzał
@@ -1566,8 +1567,12 @@ Dla K-453 i K-454 także nowe testy w tests/nn/layers/test_embedding.py (istniej
    z `padding_idx`. Gradient wiersza paddingu równy sumie udziału projekcji i zera z wyszukiwania, jak `nn.Embedding(padding_idx=...)`
    ze wspólną wagą w torch, na CPU i GPU. Bez drugiego użycia wiersz paddingu nadal ma gradient zero.
    K-454: `padding_idx=True` i `padding_idx=vocab_size` → `ValueError` już w konstruktorze. `padding_idx=-1` działa jak w torch (ostatni wiersz).
+12. K-466 (D-085): `MultiHeadAttention` z `context` nie stosuje `pos_mode` rotary, alibi ani relative. Wynik uwagi krzyżowej nie zmienia się
+   po przełączeniu trybu pozycji ani po przesunięciu pozycji zapytań. `DecoderBlock` z rotary, alibi i relative (osobno) i kontekstem innej
+   długości niż cel daje token po tokenie z cache ten sam wynik co pełny forward. Cache uwagi krzyżowej nie rośnie w kolejnych krokach.
 Kontrola czułości: normalizacja po złej stronie skrótu, wspólny cache, maska źródła użyta dla celu, softmax w wyjściu, kopia wagi zamiast
-współdzielenia, brak biasu projekcji, pominięte `res_scale`, hook paddingu na parametrze zamiast na wyniku wyszukiwania.
+współdzielenia, brak biasu projekcji, pominięte `res_scale`, hook paddingu na parametrze zamiast na wyniku wyszukiwania, RoPE lub ALiBi
+w uwadze krzyżowej, kontekst doklejany do cache w każdym kroku.
 ```
 
 #### F3.11N — naprawa bloków i `Transformer`
@@ -1576,9 +1581,9 @@ współdzielenia, brak biasu projekcji, pominięte `res_scale`, hook paddingu na
 
 ```text
 Zadanie F3.11N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-232, K-269 (część `Transformer`), K-404, K-411–K-414, K-453 i K-454 oraz wszystkie xfaile dodane w F3.11. Kontrakt: D-061, D-074
-i prompt F3.11. Zakres zmian: lunarlearn/nn/transformer/encoder_block.py, decoder_block.py, feedforward.py, transformer.py i utils/masks.py,
-a dla K-453 i K-454 lunarlearn/nn/layers/embedding.py. nn/layers/dense.py tylko wtedy, gdy współdzielenia wagi nie da się zrobić inaczej. train/models/nlp/ (K-269 w BERT i K-417) zostaje dla F7.
+Napraw: K-232, K-269 (część `Transformer`), K-404, K-411–K-414, K-453, K-454 i K-466 oraz wszystkie xfaile dodane w F3.11. Kontrakt: D-061,
+D-074, D-085 i prompt F3.11. Zakres zmian: lunarlearn/nn/transformer/encoder_block.py, decoder_block.py, feedforward.py, transformer.py
+i utils/masks.py, dla K-453 i K-454 lunarlearn/nn/layers/embedding.py, a dla K-466 lunarlearn/nn/transformer/multihead_attention.py. nn/layers/dense.py tylko wtedy, gdy współdzielenia wagi nie da się zrobić inaczej. train/models/nlp/ (K-269 w BERT i K-417) zostaje dla F7.
 - K-232 i K-404: argument nazywa się `use_cross_attn`. Sprawdzaj flagę, a nie obiekt uwagi, bo obiekt jest zawsze prawdą.
 - K-269: `Dense` tworzy parametry tylko przy `W is None`, więc ręcznie wstawiona waga zostawia `b` i kształty puste. Projekcja dostaje gotową
   wagę (vocab, d) w układzie domyślnym, a bias i kształty powstają normalnie. Współdzielenie działa także, gdy embedding inicjalizuje się
@@ -1589,6 +1594,8 @@ a dla K-453 i K-454 lunarlearn/nn/layers/embedding.py. nn/layers/dense.py tylko 
 - K-453: zeruj gradient na wyniku wyszukiwania dla pozycji z `x == padding_idx` (np. hook gradientu na tensorze wyniku), a nie hookiem na `W`.
   Wynik forwardu bez zmian, także gdy wiersz paddingu jest niezerowy.
 - K-454: sprawdzaj `vocab_size`, `emb_dim` i `padding_idx` w konstruktorze, z wartością w komunikacie. `bool` odrzucaj.
+- K-466 (D-085): przy podanym `context` MHA pomija obrót RoPE i odchylenia ALiBi oraz relative. Uwaga własna działa bez zmian (testy F3.10
+  i F3.10N-C mają przejść). Cache uwagi krzyżowej, jeśli powstaje, trzyma K i V kontekstu raz i nie jest doklejany. Opisz to w docstringu.
 Dopisz sha wdrożenia do D-074. W opisie commita pokaż, dlaczego softmax przed `CrossEntropy` spłaszcza gradient.
 ```
 
@@ -1609,6 +1616,8 @@ Oprócz punktów szablonu sprawdź:
 4. Jeśli zmieniono `Dense`: czy testy F2.3 przechodzą, a zwykłe użycie warstwy działa tak samo?
 5. K-453: 20 kroków SGD i AdamW modelu ze wspólną wagą i paddingiem względem torch, także z zanikiem wag. Czy testy `Embedding` z F3.9
    i F3.9N-C przechodzą bez zmian na CPU i GPU?
+6. K-466 (D-085): dekoder z rotary, alibi i relative generuje token po tokenie to samo co pełny forward, a testy F3.10 i F3.10N-C
+   przechodzą bez zmian. Czy zmiana w MHA nie dotyka uwagi własnej?
 ```
 
 #### F3.12 — `Unigram.decode` zachowuje białe znaki (T+N)
