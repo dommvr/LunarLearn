@@ -70,8 +70,8 @@ def test_mha(lunar, kind):
 @pytest.mark.parametrize(
     "heads",
     [
-        pytest.param(1, marks=pytest.mark.xfail(strict=True, reason="K-410")),
-        pytest.param(2, marks=pytest.mark.xfail(strict=True, reason="K-410")),
+        pytest.param(1),
+        pytest.param(2),
         4,
     ],
 )
@@ -103,16 +103,16 @@ def test_grouped_projections(lunar, heads):
     "mode,heads",
     [
         *(
-            pytest.param(mode, heads, marks=pytest.mark.xfail(strict=True, reason="K-410"))
+            pytest.param(mode, heads)
             for mode in _MODES
             for heads in (1, 2)
         ),
         ("none", 4),
         ("sinusoidal", 4),
         ("learnable", 4),
-        pytest.param("rotary", 4, marks=pytest.mark.xfail(strict=True, reason="K-409")),
-        pytest.param("alibi", 4, marks=pytest.mark.xfail(strict=True, reason="K-406")),
-        pytest.param("relative", 4, marks=pytest.mark.xfail(strict=True, reason="K-407")),
+        pytest.param("rotary", 4),
+        pytest.param("alibi", 4),
+        pytest.param("relative", 4),
     ],
 )
 def test_cache(lunar, heads, mode):
@@ -137,7 +137,7 @@ def test_cache(lunar, heads, mode):
     "mode",
     [
         "sinusoidal",
-        pytest.param("relative", marks=pytest.mark.xfail(strict=True, reason="K-407")),
+        pytest.param("relative"),
     ],
 )
 def test_lazy_state(lunar, mode):
@@ -155,7 +155,6 @@ def test_lazy_state(lunar, mode):
     assert_close_torch(restored, weights)
 
 
-@pytest.mark.xfail(strict=True, reason="K-461")
 def test_parameter_settings(lunar):
     layer = MultiHeadAttention(16, 4)
     for i, name in enumerate(_NAMES):
@@ -187,7 +186,6 @@ def test_gpu_mha(ops_backend, mixed, monkeypatch):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
-@pytest.mark.xfail(strict=True, reason="K-464")
 def test_gpu_score_dtype(ops_backend):
     ops_backend.set_dtype("float32")
     layer = MultiHeadAttention(16, 4)

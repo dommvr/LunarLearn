@@ -34,7 +34,6 @@ def _alibi(heads, t, s):
 
 
 @pytest.mark.parametrize("heads,t,s", [(8, 3, 3), (6, 3, 5)])
-@pytest.mark.xfail(strict=True, reason="K-406")
 def test_alibi_slopes(lunar, heads, t, s):
     q, k = [Tensor(np.zeros((2, heads, length, 4))) for length in (t, s)]
     bias = to_torch(get_alibi_bias(q, k))
@@ -43,7 +42,6 @@ def test_alibi_slopes(lunar, heads, t, s):
 
 @pytest.mark.parametrize("kernel", _KERNELS)
 # Causal reaches K-205 after K-406. Local also slices the wrong axes.
-@pytest.mark.xfail(strict=True, reason="K-406")
 def test_alibi_scores(lunar, kernel):
     inputs = [Tensor(np.random.randn(2, 3, 5, 4), requires_grad=True) for _ in range(3)]
     refs = [to_torch(x, requires_grad=True) for x in inputs]
@@ -65,7 +63,6 @@ def test_alibi_scores(lunar, kernel):
 
 @pytest.mark.parametrize("kernel", _KERNELS)
 # K-407 precedes K-205 in the causal kernel and K-463 in zero_grad.
-@pytest.mark.xfail(strict=True, reason="K-407")
 def test_relative_log_odds(lunar, kernel):
     layer = kernel()
     q = Tensor(np.zeros((2, 3, 5, 5)))
@@ -100,7 +97,6 @@ def test_relative_log_odds(lunar, kernel):
 
 
 @pytest.mark.parametrize("kernel", _KERNELS)
-@pytest.mark.xfail(strict=True, reason="K-461")
 def test_relative_parameter(lunar, kernel):
     layer = kernel()
     layer.set_param("rel_bias", frozen=True, decay_exempt=True, lr_scale=0.25)
@@ -110,7 +106,6 @@ def test_relative_parameter(lunar, kernel):
 
 
 @pytest.mark.parametrize("kernel", _KERNELS)
-@pytest.mark.xfail(strict=True, reason="K-463")
 def test_relative_trainable(lunar, kernel):
     layer = kernel()
     layer.initialize(3, 5)
@@ -125,7 +120,6 @@ def _rotate(x, start):
 
 
 @pytest.mark.parametrize("start", [0, 7])
-@pytest.mark.xfail(strict=True, reason="K-409")
 def test_rope_complex(lunar, start):
     inputs = [Tensor(np.random.randn(2, 3, 5, 8), requires_grad=True) for _ in range(2)]
     refs = [to_torch(x, requires_grad=True) for x in inputs]
@@ -141,7 +135,6 @@ def test_rope_complex(lunar, start):
         assert_close_torch(x.grad, r.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-409")
 def test_rope_translation(lunar):
     inputs = [Tensor(np.random.randn(2, 3, 5, 8)) for _ in range(2)]
     scores = []
@@ -151,7 +144,6 @@ def test_rope_translation(lunar):
     assert_close_torch(*scores)
 
 
-@pytest.mark.xfail(strict=True, reason="K-462")
 def test_window_relative_index(lunar):
     # Enumerate signed offsets in row-major order for a non-square window.
     coords = [(i, j) for i in range(2) for j in range(3)]
@@ -162,8 +154,8 @@ def test_window_relative_index(lunar):
 @pytest.mark.parametrize(
     "mode",
     [
-        pytest.param("rotary", marks=pytest.mark.xfail(strict=True, reason="K-409")),
-        pytest.param("alibi", marks=pytest.mark.xfail(strict=True, reason="K-406")),
+        pytest.param("rotary"),
+        pytest.param("alibi"),
     ],
 )
 def test_decoding_positions(lunar, mode):

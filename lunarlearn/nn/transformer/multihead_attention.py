@@ -1,20 +1,50 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers import BaseLayer
-from lunarlearn.nn.transformer.attention import ScaledDotProductAttention
+from lunarlearn.nn.transformer.attention.scaled_dot_product_attention import ScaledDotProductAttention
 from lunarlearn.core import Tensor, Parameter, ops
-from lunarlearn.nn.transformer.utils.positional_encoding import apply_rope
+from lunarlearn.nn.transformer.utils.positional_encoding import _rotate_pairs
 
 
 class MultiHeadAttention(BaseLayer):
+    """Project queries, keys and values and combine the attended heads.
+
+    Parameters
+    ----------
+    d_model : int
+        Input and output width, divisible by num_heads.
+    num_heads : int
+        Number of query heads.
+    n_kv_heads : int or None, default=None
+        Number of key/value heads shared across groups of query heads.
+        Defaults to num_heads and must divide it.
+    attention : class, default=ScaledDotProductAttention
+        Kernel applied to the projected heads.
+    pos_mode : str, default="sinusoidal"
+        "rotary" rotates Q and K. "alibi" and "relative" add score biases
+        in supported kernels. Other modes leave positions to the caller.
+    keep_prob : float, default=1.0
+        Keep probability for attention and output dropout during training.
+
+    Raises
+    ------
+    ValueError
+        If the head counts do not allow equal groups.
+    """
+
     def __init__(self, d_model, num_heads, n_kv_heads=None, attention=ScaledDotProductAttention, pos_mode="sinusoidal", keep_prob=1.0):
         super().__init__(trainable=True)
-        assert d_model % num_heads == 0, "d_model must be divisible by num_heads"
+        if num_heads <= 0 or d_model % num_heads:
+            raise ValueError(f"num_heads must be positive and divide d_model={d_model}, got {num_heads}")
+        if n_kv_heads is None:
+            n_kv_heads = num_heads
+        if n_kv_heads <= 0 or num_heads % n_kv_heads:
+            raise ValueError(f"n_kv_heads must be positive and divide num_heads={num_heads}, got {n_kv_heads}")
 
         self.d_model = d_model
         self.num_heads = num_heads
-        self.n_kv_heads = n_kv_heads or num_heads
+        self.n_kv_heads = n_kv_heads
         self.d_k = d_model // num_heads
-        self.d_kv = d_model // self.n_kv_heads
+        self.d_kv = self.d_k
         self.keep_prob = keep_prob
 
         # Projection matrices for Q, K, V, and output
@@ -27,8 +57,9 @@ class MultiHeadAttention(BaseLayer):
         self.pos_mode = pos_mode
 
     def initialize(self, input_shape):
+        """Create projection weights for input_shape (T, d_model)."""
         xp = backend.xp
-        scale = 1 / xp.sqrt(self.d_model)
+        scale = self.d_model ** -0.5
         Wq = xp.random.randn(self.d_model, self.d_model) * scale
         Wk = xp.random.randn(self.d_model, self.n_kv_heads * self.d_k) * scale
         Wv = xp.random.randn(self.d_model, self.n_kv_heads * self.d_k) * scale
@@ -40,6 +71,7 @@ class MultiHeadAttention(BaseLayer):
         self.Wo = Parameter(Wo, requires_grad=True)
 
         self.output_shape = input_shape
+        self._apply_param_settings()
 
     def _split_heads(self, x: Tensor, is_kv: bool = False) -> Tensor:
         """Split last dim into (num_heads, d_k) and transpose to (B, heads, L, d_k)."""
@@ -64,12 +96,19 @@ class MultiHeadAttention(BaseLayer):
         x = ops.transpose(x, (0, 2, 1, 3))
         return x.reshape(B, L, H * Dk)
 
-    def forward(self, x: Tensor, mask=None, context=None, cache=None, use_cache=False) -> Tensor:
-        """
+    def forward(self, x: Tensor, mask=None, context=None, cache=None, use_cache=False):
+        """Return output, optional attention weights and optional updated cache.
+
         Args:
-            x: (B, L, D_model) - query input
-            mask: optional attention mask
-            context: optional encoder output for cross-attention (default: self-attn)
+            x (Tensor): Query input (B, T, d_model).
+            mask (Tensor, optional): Keep mask for the kernel, including cached keys.
+            context (Tensor, optional): Source (B, S, d_model), defaulting to x.
+            cache (tuple, optional): Unrotated K and V of shape (B, n_kv_heads, P, d_k).
+            use_cache (bool): Return the appended cache when True (default False).
+
+        Returns:
+            Output (B, T, d_model), weights (B, num_heads, T, P + S) or None,
+            and a pair of cached tensors with P + S positions or None.
         """
         # Import here because train.finetuning depends on the nn package.
         from lunarlearn.train.finetuning.lora import LoRAParameter
@@ -102,22 +141,27 @@ class MultiHeadAttention(BaseLayer):
         K = self._split_heads(K, is_kv=True)
         V = self._split_heads(V, is_kv=True)
 
+        start_pos = 0
         if cache is not None:
             past_K, past_V = cache
+            start_pos = past_K.shape[2]
             K = ops.concatenate([past_K, K], axis=2)
             V = ops.concatenate([past_V, V], axis=2)
 
-        # Repeat KV heads to match Q
+        # Cache each unrotated KV head once, independent of its group size.
+        new_cache = (K, V) if use_cache else None
+        if self.pos_mode == "rotary":
+            Q = _rotate_pairs(Q, start_pos)
+            K = _rotate_pairs(K, 0)
+
         K = self._repeat_kv(K)
         V = self._repeat_kv(V)
 
-        # Apply rope if enabled
-        start_pos = past_K.shape[2] if cache is not None else 0
-        if self.pos_mode == "rotary":
-            Q, K = apply_rope(Q, K, start_pos=start_pos)
-
-        # Attention per head
-        attn_out, attn = self.attention(Q, K, V, mask=mask, pos_mode=self.pos_mode)
+        # A rectangular score matrix alone cannot distinguish a prefix from cross-attention.
+        if start_pos and isinstance(self.attention, ScaledDotProductAttention):
+            attn_out, attn = self.attention._forward_with_offset(Q, K, V, mask, self.pos_mode, start_pos)
+        else:
+            attn_out, attn = self.attention(Q, K, V, mask=mask, pos_mode=self.pos_mode)
 
         # Combine heads
         concat = self._combine_heads(attn_out)
@@ -130,7 +174,5 @@ class MultiHeadAttention(BaseLayer):
 
         # Optional dropout
         out = ops.dropout(out, self.keep_prob, self.training)
-
-        new_cache = (K, V) if use_cache else None
 
         return out, attn, new_cache

@@ -51,14 +51,14 @@ def _mask(kind, t, s):
         *((kernel, kind) for kernel in _KERNELS[:2] for kind in (None, "matrix", "padding", "heads")),
         (LocalAttention, None),
         (LocalAttention, "heads"),
-        pytest.param(LocalAttention, "matrix", marks=pytest.mark.xfail(strict=True, reason="K-459")),
-        pytest.param(LocalAttention, "padding", marks=pytest.mark.xfail(strict=True, reason="K-459")),
+        pytest.param(LocalAttention, "matrix"),
+        pytest.param(LocalAttention, "padding"),
         *(
-            pytest.param(kernel, "empty", marks=pytest.mark.xfail(strict=True, reason="K-458"))
+            pytest.param(kernel, "empty")
             for kernel in _KERNELS[:3]
         ),
         *(
-            pytest.param(Causal, kind, marks=pytest.mark.xfail(strict=True, reason="K-205"))
+            pytest.param(Causal, kind)
             for kind in (None, "matrix", "padding", "heads", "empty")
         ),
     ],
@@ -86,7 +86,6 @@ def test_sdpa(lunar, kernel, kind):
         assert_close_torch(weights.data.sum(-1), allowed.any(-1).expand(2, 3, t).double())
 
 
-@pytest.mark.xfail(strict=True, reason="K-460")
 def test_local_cross_attention(lunar):
     inputs = _inputs(5, 6)
     refs = [to_torch(x, requires_grad=True) for x in inputs]
@@ -96,7 +95,6 @@ def test_local_cross_attention(lunar):
     _check(out, expected, inputs, refs)
 
 
-@pytest.mark.xfail(strict=True, reason="K-205")
 def test_causal_prefix(lunar):
     layer = Causal()
     inputs = _inputs(5, 5)
@@ -112,8 +110,8 @@ def test_causal_prefix(lunar):
     "kernel",
     [
         *_KERNELS[:3],
-        pytest.param(Causal, marks=pytest.mark.xfail(strict=True, reason="K-205")),
-        pytest.param(LinearAttention, marks=pytest.mark.xfail(strict=True, reason="K-408")),
+        pytest.param(Causal),
+        pytest.param(LinearAttention),
     ],
 )
 def test_dropout(lunar, kernel):
@@ -138,7 +136,6 @@ def test_dropout(lunar, kernel):
 
 @pytest.mark.parametrize("feature", ["elu", "relu", "identity"])
 @pytest.mark.parametrize("t,s", [(5, 5), (3, 6)])
-@pytest.mark.xfail(strict=True, reason="K-408")
 def test_linear_attention(lunar, feature, t, s):
     inputs = _inputs(t, s)
     if feature != "elu":
