@@ -323,7 +323,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.5 | T, N | BatchNorm 1D/2D/3D | torch | K-292, K-361, K-362 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.6 | S | `examples/02_cnn_cifar10.py` → **M2** (≥ 70%) | zbiór testowy | — | Codex · high |
 | F3.7 | T, N | Konwolucje transponowane i depthwise separable | torch, sprzężenie | K-013, K-060, K-161, K-162, K-169, K-203, K-265, K-355, K-360, K-418, K-432, K-433, K-435, K-436 | Codex · high, C: Claude Code · high |
-| F3.8 | T, N | LayerNorm, GroupNorm, InstanceNorm, RMSNorm | torch | K-293, K-363, K-364, K-365, K-366 | Codex · high, C: Claude Code · high |
+| F3.8 | T, N | LayerNorm, GroupNorm, InstanceNorm, RMSNorm, poprawki BatchNorm po F3.5N-C | torch | K-293, K-363, K-364, K-365, K-366, K-438–K-441 | Codex · high, C: Claude Code · high |
 | F3.9 | T, N | Embedding, kodowanie pozycji, łatki, `ClassEncoding`, warstwy pomocnicze | torch, wzór | K-060, K-098, K-294, K-295, K-304, K-355, K-366, K-367, K-368, K-419 | Codex · high, C: Claude Code · high |
 | F3.10 | T, N | Kernele attention i `MultiHeadAttention` (maski, RoPE, ALiBi, GQA, cache) | torch, publikacje | K-205, K-405–K-410 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.11 | T, N | `EncoderBlock`, `DecoderBlock`, `Transformer` | torch | K-232, K-269, K-404, K-411–K-414 | Codex · high, C: Claude Code · high |
@@ -706,7 +706,7 @@ Wspólne dla promptów tej fazy:
   dopiero przy nowej przyczynie, której prompt nie wymienia.
 - Błędy często zasłaniają się kolejno. Zasłonięte przypadki sprawdź na kopii pakietu poza repo z tymczasową poprawką. W xfail podaj K, które
   zatrzymuje test jako pierwsze, a w komentarzu następne.
-- Kontrakty, których kod jeszcze nie spełnia, opisują decyzje D-060–D-063, D-070–D-077 i D-079 w STATUS.md §4.
+- Kontrakty, których kod jeszcze nie spełnia, opisują decyzje D-060–D-063, D-070–D-077, D-079 i D-081 w STATUS.md §4.
 - K, których nie ma w STATUS.md §6, są naprawione. Ich opisy znajdziesz po numerze w docs/archive/.
 - Minimum dla każdej warstwy z wagami, o ile prompt nie mówi inaczej:
   1. forward oraz gradienty wejścia i wszystkich parametrów w float64 zgodne z wyrocznią, z tymi samymi wagami;
@@ -1167,6 +1167,7 @@ w docs/PLAN.md §6 i examples/01_mlp_mnist.py. Nie zmieniaj kodu w lunarlearn/ a
    i partią 128 potrzebuje ok. 150–170 s na epokę i 3,3 GiB. Uruchom bez AMP i z AMP. Na CPU sprawdź tylko, że trening startuje.
 3. Dodaj test w tests/examples/ z markerami `slow`, `network` i `gpu`: jedna epoka, accuracy ≥ 35%.
 4. Zapisz w STATUS.md komendy, accuracy, czas epoki, szczyt pamięci i skalę AMP. Zaktualizuj M2 i poziomy modułów.
+Wybierz urządzenie i typ przed budową modelu, jak w examples/01_mlp_mnist.py. BatchNorm2D utworzony na CPU pada po `use_gpu()` (K-438, naprawa w F3.8N).
 Jeśli po trzech próbach wynik jest poniżej 70% albo przykład wymaga obejścia błędu biblioteki, zapisz K, nie omijaj błędu w skrypcie i zgłoś.
 Commit: "F3.6: Train a CIFAR-10 CNN with Trainer".
 ```
@@ -1255,7 +1256,7 @@ Oprócz punktów szablonu sprawdź:
 Zadanie F3.8 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
 Zakres: lunarlearn/nn/layers/layernorm.py, groupnorm.py, instancenorm.py i rmsnorm.py → tests/nn/layers/test_normalization.py.
 Wyrocznia: `torch.nn.LayerNorm`, `GroupNorm`, `InstanceNorm1d/2d/3d(affine=True)` i `RMSNorm`, z tym samym epsilon podanym jawnie.
-Przeczytaj w docs/STATUS.md D-073, K-293 i K-363–K-366.
+Przeczytaj w docs/STATUS.md D-073, D-081, K-293, K-363–K-366 i K-438–K-441.
 
 1. K-365 (D-073): `LayerNorm()` normalizuje ostatnią oś. Dla (N, T, d) waga ma kształt (d,), a wynik w pozycji t nie zależy od innych pozycji.
    Dziś średnia po T i d miesza pozycje. Sprawdź też `axis` podany jawnie, w tym krotkę osi, i zmianę T w drugim wywołaniu.
@@ -1265,8 +1266,17 @@ Przeczytaj w docs/STATUS.md D-073, K-293 i K-363–K-366.
    w następnym. Dziś każdy forward tworzy ją od nowa. Epsilon jest uwzględniony, a wejście z samych zer daje 0, bez NaN także w gradiencie.
 4. K-366: ustawienia warstwy docierają do `W` i `b` we wszystkich czterech klasach.
 5. Forward i gradienty wejścia, `W` i `b` w float64. Marker `gpu`: float32 i `autocast`.
+6. BatchNorm1D–3D (dopisz do tests/nn/layers/test_batchnorm.py, istniejących testów nie zmieniaj):
+   - K-438: warstwa utworzona na CPU, forward po `use_gpu()` w treningu i ewaluacji (marker `gpu`), wynik i statystyki na GPU. Warstwa utworzona
+     w float64 i użyta po `set_dtype("float32")` daje wynik i gradienty float32. To samo dla czterech klas z zakresu.
+   - K-439: trening na pustej partii (0, C) i (0, C, H, W) daje pusty wynik i zostawia statystyki bez zmian, jak PyTorch.
+   - K-440: zła liczba wymiarów → `ValueError` jak w PyTorchu (BatchNorm1D: 2 lub 3, BatchNorm2D: 4, BatchNorm3D: 5). Zła wartość `momentum`
+     i `epsilon` → `ValueError` z tą wartością w treści, a `np.float32(0.9)` jest przyjmowane.
+   - D-081: `frozen` na warstwie, `set_param(..., frozen=True)` i `Module.freeze()` nie zatrzymują wartości bieżących w treningu,
+     jak PyTorch z `requires_grad=False`. `eval()` je zatrzymuje.
 Kontrola czułości: wariancja nieobciążona, epsilon poza pierwiastkiem, średnia po osi partii, kanały z `input_shape[1]`, waga tworzona
-w każdym forwardzie, normalizacja po wszystkich osiach poza partią.
+w każdym forwardzie, normalizacja po wszystkich osiach poza partią. Dla BatchNorm: aktualizacja statystyk przy n = 0, brak kontroli liczby wymiarów,
+`frozen` zatrzymujący statystyki.
 ```
 
 #### F3.8N — naprawa pozostałych normalizacji
@@ -1275,12 +1285,17 @@ w każdym forwardzie, normalizacja po wszystkich osiach poza partią.
 
 ```text
 Zadanie F3.8N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-293, K-363, K-364 i K-365 oraz część K-366 dotyczącą czterech klas z zakresu, a także wszystkie xfaile dodane w F3.8. Kontrakt: D-073.
-Zakres zmian: lunarlearn/nn/layers/layernorm.py, groupnorm.py, instancenorm.py i rmsnorm.py.
+Napraw: K-293, K-363, K-364 i K-365 oraz część K-366 dotyczącą czterech klas z zakresu, K-438–K-441, a także wszystkie xfaile dodane w F3.8.
+Kontrakt: D-073 i D-081.
+Zakres zmian: lunarlearn/nn/layers/layernorm.py, groupnorm.py, instancenorm.py, rmsnorm.py, batchnorm.py i batchnorm1d/2d/3d.py.
 - K-365: domyślne `axis=-1`. Kształt wag wynika z osi, więc nie zależy od T. Z `LayerNorm()` korzystają `PatchEmbedding`, `PatchMerging`,
   `ConvPatchEmbedding`, bloki Transformera i ViT. Nie zmieniaj ich teraz, tylko sprawdź, że nowa wartość domyślna do nich pasuje.
 - K-364: inicjalizuj tylko, gdy `W is None`, a nie gdy brakuje `b`, której ta warstwa nie ma.
 - K-366: wołaj `_apply_param_settings` na końcu `initialize`, jak `Dense`.
+- K-438: przechowuj `momentum` i `epsilon` jako `float`, nie tablice backendu z chwili konstrukcji. Dotyczy BatchNorm i czterech klas z zakresu.
+- K-439: dla n = 0 pomiń aktualizację statystyk. K-440: sprawdzaj liczbę wymiarów z `ndim`, a komunikaty podają wartość.
+- K-441 (D-081): docstringi BatchNorm mówią, że `frozen` blokuje tylko `W` i `b`, a do zamrożenia statystyk służy `eval()`. Wartości bieżące
+  nie są parametrami. `momentum=0.9` odpowiada `momentum=0.1` w PyTorchu.
 W opisie commita wyjaśnij, dlaczego normalizacja po całej sekwencji jest błędem w modelu przyczynowym: pozycja t widzi przyszłość.
 Dopisz sha wdrożenia do D-073.
 ```
@@ -1299,6 +1314,8 @@ Oprócz punktów szablonu sprawdź:
 2. Czy wynik `LayerNorm` w pozycji t zostaje bez zmian po zmianie pozycji t + 1?
 3. Czy stan zapisany przy starej domyślnej osi daje czytelny błąd kształtu, zamiast po cichu się rozgłosić?
 4. Czy warstwy korzystające z `LayerNorm()` działają z nową wartością domyślną?
+5. BatchNorm (K-438–K-441): model zbudowany na CPU trenuje po `use_gpu()` i po zmianie typu, stan zapisany przed zmianą `momentum` i `epsilon`
+   na `float` daje się wczytać, a testy BatchNorm z F3.5 i F3.5N-C przechodzą bez zmian.
 ```
 
 #### F3.9 — Embedding i warstwy pomocnicze (T)
@@ -2321,3 +2338,4 @@ Commit: "W{n}: ...".
 | 2026-12-15 | K-432 (walidacja argumentów przestrzennych) w F3.7, F3.7N i F3.7N-C (Z-073). | Decyzja właściciela po F3.3. `Conv2DTranspose` przyjmuje te same niepoprawne kroki i jądra co `Conv2D`, a F3.3N naprawia tylko `conv_nd.py`. |
 | 2026-12-15 | K-433 (`bool` w `filters` i `groups`) w F3.7, F3.7N i F3.7N-C (Z-074). Zakres F3.7N obejmuje też kontrolę `filters` w `conv_nd.py` i `_normalize_groups` w `core/tensor/utils.py`. | Decyzja właściciela po F3.3N-C. Ta sama walidacja co K-432, a `_normalize_groups` jest wspólny dla warstw i operacji kolumnowych. |
 | 2026-12-15 | K-435 (walidacja argumentów poolingu) w F3.7, F3.7N i F3.7N-C, K-436 (docstringi poolingu) w F3.7N i F3.7N-C (Z-075). Zakres F3.7N obejmuje też trzy pliki poolingu. | Decyzja właściciela po F3.4-C. Ta sama walidacja przez `_to_tuple` co K-432 i K-433, a poprawka docstringów jest mała i dotyczy tych samych plików. |
+| 2026-12-15 | K-438–K-441 (BatchNorm: stan backendu z konstrukcji, pusta partia, liczba wymiarów, docstringi) w F3.8, F3.8N i F3.8N-C. Zakres F3.8N obejmuje też pliki BatchNorm. W prompcie F3.6 wybór urządzenia przed budową modelu (Z-076). | Decyzja właściciela po F3.5N-C. Cztery normalizacje z F3.8 mają ten sam wzorzec `epsilon`, a F3.6 trenuje BatchNorm2D na GPU. `frozen` zostaje jak w PyTorchu (D-081). |
