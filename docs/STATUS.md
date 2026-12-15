@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-16 — przegląd F3.11N-C. Następne zadanie F3.12.
+Ostatnia aktualizacja: 2026-12-16 — F3.12 (testy). Następna jest naprawa K-046.
 
 ---
 
@@ -16,6 +16,16 @@ Ostatnia aktualizacja: 2026-12-16 — przegląd F3.11N-C. Następne zadanie F3.1
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
 | Następne zadanie | **F3.12** — `Unigram.decode` (T+N). |
 | Testy | Przegląd F3.11N-C (z dopisanym testem). `pytest` — 5507 passed, 0 failed, 0 xfailed (76,89 s). `pytest -m gpu tests/nn` — 207 passed. Ruff — 67 wcześniejszych problemów, nowy kod czysty. F3.11N. `pytest` — 5503 passed, 0 failed, 0 xfailed (113,36 s). GPU — 4191 passed, 1 failed, 0 xfailed w piaskownicy. Jedyny nieudany test (CIFAR-10) przeszedł poza nią z dokładnością 63,59%. Ruff — 67 wcześniejszych problemów, zmienione pliki czyste. |
+
+### F3.12 — białe znaki w Unigram i BPE
+
+- `tests/tokenizer/test_whitespace.py` sprawdza 9 presetów, własne wzorce z `build_regex` i brak wzorca.
+  Domyślny Unigram scala odstępy i pomija skrajne, BPE bez wzorca zachowuje je w obu trybach.
+  Przy wyłączonych `keep_whitespace` i `leading_space` pozostają same słowa.
+- Przed naprawą 324 nowe przypadki przeszły, a 66 ujawniło K-046 (ścisły xfail).
+  Na kopii poza repo po usunięciu tylko pierwszego znacznika przeszło 390/390.
+  W `test_unigram_boundary_whitespace` dopisanie `.strip()` dało 66 porażek,
+  `.lstrip()` i `.rstrip()` po 55 (odpowiednio m.in. `" ala"` i `"ala "`).
 
 ### Przegląd F3.11N-C — F3.11 i F3.11N
 
