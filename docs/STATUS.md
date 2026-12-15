@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-15 — Q-21 i Q-22 rozstrzygnięte (D-085, D-086), przyjęte Z-085 (K-466 w F3.11) i Z-086 (K-465, K-467, K-468 w F3.14a). Następne F3.11.
+Ostatnia aktualizacja: 2026-12-15 — F3.11 (testy). Następne F3.11N.
 
 ---
 
@@ -14,8 +14,32 @@ Ostatnia aktualizacja: 2026-12-15 — Q-21 i Q-22 rozstrzygnięte (D-085, D-086)
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.11** — testy bloków i `Transformer`, w tym uwagi krzyżowej bez pozycji (K-466, D-085). |
-| Testy | Przegląd F3.10N-C. `pytest` — 5442 passed, 0 failed, 0 xfailed. `pytest -m gpu` — 4161 passed, 0 failed, 0 xfailed. `ruff check lunarlearn tests` — 67 wcześniejszych problemów, zmienione pliki czyste. Ostatnie slow w F3.2aN (63 passed). |
+| Następne zadanie | **F3.11N** — naprawy bloków, Transformera i Embedding, w tym K-469 (pozycje przy dekodowaniu z cache). |
+| Testy | F3.11. `pytest` — 5471 passed, 0 failed, 32 xfailed (136,69 s w piaskownicy). Cztery pliki F3.11 na GPU — 39 passed, 0 failed, 10 xfailed. Nowy slow — 1 xfailed. Ruff — 67 wcześniejszych problemów, zmienione pliki czyste. |
+
+### F3.11 — testy bloków i Transformer
+
+93 nowe przypadki. Bez zmian w bibliotece, decyzjach, Q i Z. Następne F3.11N obejmuje także K-469 ukryte za K-232.
+Wyniki poniżej dotyczą tylko nowych przypadków (passed / xfailed). Wszystkie xfail są ścisłe i podają pierwszą przeszkodę.
+
+| Grupa | CPU szybkie | GPU | slow | Przyczyny |
+|---|---|---|---|---|
+| Bloki i FeedForward | 21 / 9 | 17 / 0 | — | K-404, K-411, K-466 |
+| Maski sekwencji | 3 / 0 | 2 / 1 | — | K-413 (`None` na GPU) |
+| Transformer | 3 / 14 | 0 / 7 | 0 / 1 | K-232, K-269, K-413, K-414, dalej K-404, K-411, K-412, K-453, K-469 |
+| Embedding | 2 / 9 | 2 / 2 | — | K-453, K-454 |
+
+- PyTorch CPU z tymi samymi wagami, `norm_first` w obu wariantach, mnożenie gałęzi przed dodaniem skrótu,
+  gradienty wejścia, pamięci i parametrów. Model referencyjny rozdziela wkłady wyszukiwania i projekcji do gradientu W.
+  `padding_idx=-1` działa dla samego wyszukiwania, a z projekcją ujawnia K-453. Maski przesuwanych okien pozostają w F3.19 (K-416).
+- Na kopii poza repo po tymczasowym usunięciu znanych przeszkód test modelu z cache wykrył K-469.
+  Po uwzględnieniu długości prefiksu wszystkie cztery pliki z `--runxfail`, GPU i slow dały 150 passed,
+  w tym przeuczenie tekstu i `autocast`. W repo te dwa testy zatrzymuje konstruktor (K-232).
+- Kontrola czułości na kopii, wykryto 11/11 pojedynczych zmian. `test_block` wykrył normalizację po złej stronie
+  skrótu i pominięcie `res_scale`. `test_decoder_cache` wykrył wspólny cache i ponowne doklejanie kontekstu (12 zamiast 6).
+  `test_padding_isolation` wykrył użycie maski źródła dla celu, `test_initial_logits` softmax na wyjściu,
+  `test_transformer` kopię W i brak biasu, `test_padding_contributions` hook na parametrze,
+  a `test_cross_positions` osobno RoPE i ALiBi w uwadze krzyżowej.
 
 ### Przegląd F3.10N-C — F3.10 i F3.10N
 
@@ -1150,7 +1174,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Regularyzatory | `nn/regularizers/` | Zostaje | L2 | L0 | jacobian, hessian_trace (i inne wymagające pochodnych 2. rzędu — do ustalenia w F3) **zamrożone** (D-008, K-014). K-298, K-395–K-397 (F3.25), K-398 (F4). |
 | Reparametryzacje wag | `nn/normalization/` | Zostaje | L2 | L0 | K-015, K-097, K-399, K-400 (F3.26) |
 | ResBlocki, Inception, DeepSupervision | `nn/resblocks/`, `nn/inception/`, `nn/deepsupervision/` | Zostaje | L3 | L0 | K-304, K-351, K-401 (F3.17), K-402, K-403 (F3.18) |
-| Transformer, attention | `nn/transformer/` | Zostaje | L3 | L4 (kernele F3.10 i `MultiHeadAttention`), L0 (pozostałe) | F3.10N potwierdziło działanie na CPU i GPU, w tym GQA, cache i tryby pozycji. Przegląd F3.10N-C potwierdził 700 losowych konfiguracji MHA z referencją torch (CPU, GPU, `autocast`), 3600 kroków dekodowania z cache i brak przecieku przyszłości także w float16. Otwarte K-465, K-467 i K-468 (F3.14a), K-035, K-232, K-269, K-404, K-411–K-416 i K-466 (F3.11, F3.19) oraz brak `__init__.py` w `transformer/utils/`. |
+| Transformer, attention | `nn/transformer/` | Zostaje | L3 | L4 (kernele F3.10 i `MultiHeadAttention`), L4 (FeedForward, EncoderBlock i podstawowy DecoderBlock z kontekstem), L0 (Transformer i pozostałe) | F3.10N potwierdziło działanie na CPU i GPU, w tym GQA, cache i tryby pozycji. Przegląd F3.10N-C potwierdził 700 losowych konfiguracji MHA z referencją torch (CPU, GPU, `autocast`), 3600 kroków dekodowania z cache i brak przecieku przyszłości także w float16. Otwarte K-465, K-467 i K-468 (F3.14a), K-035, K-232, K-269, K-404, K-411–K-416 oraz K-466 i K-469 (F3.11N, F3.19) oraz brak `__init__.py` w `transformer/utils/`. |
 | GAN | `nn/gans/` | Zostaje | L3 | L0 | `sample_noise` używa aktualnego typu wag przy włączonym i wyłączonym AMP (L1 dla tego pomocnika). K-255 dotyczy kar gradientowych, K-256 zwracanych strat, K-231 konstruktora `GANLoss`. |
 | Trainer | `train/trainer.py` | Rdzeń | L3 | L3 | F2.7N potwierdziło zgodność z PyTorchem, historię, akumulację, obsługę NaN/inf i walidację. Model przeucza jedną partię na CPU i na GPU z AMP i bez AMP. F2.8 potwierdziło zbieżność na pełnym MNIST we wszystkich trzech wariantach (M1). F2.8a potwierdziło ponowienie po przerwaniu na CPU i GPU z AMP oraz odrzucanie pustych epok. F3.6 potwierdziło zbieżność CNN na CIFAR-10 na GPU z AMP i bez AMP. Otwarte K-286 (callbacki, F4) oraz K-384–K-386 (schedulery krokowe i metryka, F3.24). |
 | Callbacki, metryki, grad processor, scheduler manager, freeze manager | `train/callbacks/`, `metrics/`, `gradient_processor/`, `scheduler_manager/`, `freezemanager/`, `utils/` | Zostaje | L2 | L2 częściowo | F2.6b rozszerza testy GradientProcessor i accuracy (K-341–K-345). F2.6aN potwierdza GradientProcessor, rejestrację i wywołania SchedulerManager na atrapach oraz accuracy. Pozostałe L0, K-023 i K-286 (F4). |
@@ -1596,6 +1620,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-466 | otwarte | `nn/transformer/multihead_attention.py:144-164`, `nn/transformer/decoder_block.py:44,54` | Uwaga krzyżowa (`context`) stosuje `pos_mode` rotary, alibi i relative z pozycjami zapytań od 0. Przy dekodowaniu zapytanie podane samo znów dostaje pozycję 0: różnica do pełnego forwardu wynosi do 1,47 (relative), 0,63 (rotary) i 0,32 (alibi), a none i sinusoidal są zgodne. Cache podany razem z `context` dokleja projekcje kontekstu ponownie (po dwóch krokach 12 kluczy dla kontekstu 6). MHA nie ma argumentu z pozycją pierwszego zapytania bez cache. Według D-085 uwaga krzyżowa nie stosuje tych trybów. Zadanie: F3.11 (Z-085). |
 | K-467 | otwarte | `nn/transformer/attention/linear_attention.py:41` | `LinearAttention` przyjmuje tylko maskę (B, S), a pozostałe kernele maskę rozgłaszaną do (B, H, T, S). `MultiHeadAttention` przekazuje tę samą maskę każdemu kernelowi, więc maska z `make_pad_mask` (B, 1, 1, S) kończy się `ValueError: operands could not be broadcast together with shapes (2,4,5,4) (2,1,1,1,1,5)`. Zadanie: F3.14a (Z-086). |
 | K-468 | otwarte | `nn/transformer/attention/scaled_dot_product_attention.py:46-59`, `nn/transformer/multihead_attention.py:34,56` | Przegląd F3.10N-C, D-086. W trybie relative zakres tabeli `rel_bias` ustala pierwsze wywołanie, a odległości poza tabelą dostają 0 (`ops.pad` zerami). Według D-086 mają dostać wartość brzegową dla swojego znaku, jak u Shaw et al. (2018), a `MultiHeadAttention` ma przyjmować `max_len`. Zadanie: F3.14a. |
+| K-469 | otwarte | `nn/transformer/transformer.py:109` | `Transformer.decoder` wywołuje `dec_pos_encoding(x)` bez uwzględnienia długości prefiksu z cache. Przy podawaniu pojedynczych tokenów każdy dostaje pozycję 0. Na kopii po odblokowaniu K-232, K-269, K-404 i cache bloków `test_model_cache` przechodzi dla none, a dla learnable i sinusoidal od drugiego tokenu logity różnią się od pełnego forwardu. Uwzględnienie prefiksu przy wyborze pozycji usuwa obie różnice. Zadanie F3.11N, test w repo zatrzymuje K-232. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 

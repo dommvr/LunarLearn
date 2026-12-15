@@ -262,3 +262,39 @@ def test_patch_settings(lunar, cls):
     layer(*args)
     for child in (proj, layer.norm):
         assert child.W.frozen and child.W.decay_exempt and child.W.lr_scale == 0.25
+
+
+@pytest.mark.parametrize("padding", [True, 6, -7])
+@pytest.mark.xfail(strict=True, reason="K-454")
+def test_invalid_padding(lunar, padding):
+    with pytest.raises(ValueError, match=str(padding)):
+        Embedding(6, 4, padding_idx=padding)
+
+
+@pytest.mark.parametrize("vocab, width", [(0, 4), (6, -1), (True, 4), (6, True)])
+@pytest.mark.xfail(strict=True, reason="K-454")
+def test_invalid_dimensions(lunar, vocab, width):
+    with pytest.raises(ValueError):
+        Embedding(vocab, width)
+
+
+@pytest.mark.parametrize("project", [False, pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-453"))])
+@pytest.mark.parametrize("padding", [0, -1])
+def test_padding_contributions(device, padding, project):
+    from lunarlearn.core import ops
+
+    ids = np.array([[2, padding % 6, 2], [1, 3, padding % 6]])
+    layer = Embedding(6, 4, padding_idx=padding)
+    layer(_ids(ids))
+    assert not layer.W.data[padding].any()
+    # A loaded or previously updated padding vector can be nonzero.
+    layer.W.data[padding] = 0.4
+    ref = torch.nn.Embedding(6, 4, padding_idx=padding, dtype=to_torch(layer.W).dtype)
+    ref.weight.detach().copy_(to_torch(layer.W))
+    out = layer(_ids(ids))
+    expected = ref(torch.tensor(ids))
+    if project:
+        out = ops.matmul(out, ops.transpose(layer.W.to_compute(), (1, 0)))
+        expected = F.linear(expected, ref.weight)
+    _check(out, expected, [(layer.W, ref.weight)])
+    assert bool(ref.weight.grad[padding].any()) == project
