@@ -265,20 +265,18 @@ def test_patch_settings(lunar, cls):
 
 
 @pytest.mark.parametrize("padding", [True, 6, -7])
-@pytest.mark.xfail(strict=True, reason="K-454")
 def test_invalid_padding(lunar, padding):
     with pytest.raises(ValueError, match=str(padding)):
         Embedding(6, 4, padding_idx=padding)
 
 
 @pytest.mark.parametrize("vocab, width", [(0, 4), (6, -1), (True, 4), (6, True)])
-@pytest.mark.xfail(strict=True, reason="K-454")
 def test_invalid_dimensions(lunar, vocab, width):
     with pytest.raises(ValueError):
         Embedding(vocab, width)
 
 
-@pytest.mark.parametrize("project", [False, pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-453"))])
+@pytest.mark.parametrize("project", [False, pytest.param(True)])
 @pytest.mark.parametrize("padding", [0, -1])
 def test_padding_contributions(device, padding, project):
     from lunarlearn.core import ops

@@ -77,12 +77,12 @@ def _reference(model, kind, src, tgt, padding, head):
 # After construction: K-404 (decoder), K-413 (masks), K-269 (projection),
 # K-412 (logits) and K-453 (padding gradient).
 @pytest.mark.parametrize("kind, ops_backend", [
-    pytest.param("encoder", "cpu", marks=pytest.mark.xfail(strict=True, reason="K-269")),
-    pytest.param("encoder", "gpu", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-413")]),
-    pytest.param("decoder", "cpu", marks=pytest.mark.xfail(strict=True, reason="K-232")),
-    pytest.param("decoder", "gpu", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-232")]),
-    pytest.param("both", "cpu", marks=pytest.mark.xfail(strict=True, reason="K-232")),
-    pytest.param("both", "gpu", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-232")]),
+    pytest.param("encoder", "cpu"),
+    pytest.param("encoder", "gpu", marks=[pytest.mark.gpu]),
+    pytest.param("decoder", "cpu"),
+    pytest.param("decoder", "gpu", marks=[pytest.mark.gpu]),
+    pytest.param("both", "cpu"),
+    pytest.param("both", "gpu", marks=[pytest.mark.gpu]),
 ], indirect=["ops_backend"])
 @pytest.mark.parametrize("padding", [None, 0])
 def test_transformer(ops_backend, kind, padding):
@@ -115,7 +115,6 @@ def test_transformer(ops_backend, kind, padding):
     _tied(fresh)
 
 
-@pytest.mark.xfail(strict=True, reason="K-414")
 def test_encoder_return(lunar):
     model = _model("encoder")
     src = _ids([[1, 3, 4]])
@@ -147,9 +146,9 @@ def test_shared_encoder(lunar):
 
 # K-413 is hidden behind construction and projection (also K-404 for decoder-only).
 @pytest.mark.parametrize("kind", [
-    pytest.param("encoder", marks=pytest.mark.xfail(strict=True, reason="K-269")),
-    pytest.param("decoder", marks=pytest.mark.xfail(strict=True, reason="K-232")),
-    pytest.param("both", marks=pytest.mark.xfail(strict=True, reason="K-232")),
+    pytest.param("encoder"),
+    pytest.param("decoder"),
+    pytest.param("both"),
 ])
 def test_padding_isolation(lunar, kind):
     model = _model(kind, padding_idx=0)
@@ -180,7 +179,6 @@ def test_exclusive_modes(lunar):
 
 
 # K-412 becomes visible once the tied projection works.
-@pytest.mark.xfail(strict=True, reason="K-269")
 def test_initial_logits(lunar):
     model = Transformer(d_model=16, n_heads=2, vocab_size=257, n_enc_layers=1, ff_dim=23, encoder_only=True)
     src = _ids(np.random.randint(257, size=(8, 10)))
@@ -202,7 +200,6 @@ def _text():
 
 # Both text tests also exercise K-404, K-269 and K-412 (GPU also K-413).
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="K-232")
 def test_overfit_text(lunar):
     model = _model("decoder")
     tokens = _text()
@@ -219,7 +216,6 @@ def test_overfit_text(lunar):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
-@pytest.mark.xfail(strict=True, reason="K-232")
 def test_text_autocast(ops_backend):
     from lunarlearn.amp import amp
 
@@ -240,7 +236,6 @@ def test_text_autocast(ops_backend):
 
 # K-404, K-269 and K-411 precede K-469 for absolute positions.
 @pytest.mark.parametrize("mode", ["none", "learnable", "sinusoidal"])
-@pytest.mark.xfail(strict=True, reason="K-232")
 def test_model_cache(lunar, mode):
     model = _model("decoder", pos_mode=mode)
     tokens = _ids([[1, 2, 4, 3]])

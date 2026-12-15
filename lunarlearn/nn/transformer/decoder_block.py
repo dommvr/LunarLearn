@@ -4,7 +4,34 @@ from lunarlearn.nn.transformer.feedforward import FeedForward
 from lunarlearn.nn.transformer.attention import ScaledDotProductAttention
 from lunarlearn.core import Tensor
 
+
 class DecoderBlock(BaseLayer):
+    """Apply self-attention, optional source attention and a feed-forward layer.
+
+    Parameters
+    ----------
+    d_model, n_heads : int
+        Token width and number of query heads.
+    n_kv_heads : int or None, default=None
+        KV heads, defaulting to n_heads.
+    pos_mode : str or None, default=None
+        Position scheme for self-attention.
+    att1_keep_prob, att2_keep_prob, ff_keep_prob : float, default=1.0
+        Keep probabilities for self-attention, cross-attention and feed-forward.
+    ff_layer1_nodes, ff_layer2_nodes : int, default=2048, 512
+        Hidden and output widths. The output must match d_model.
+    ff_activation : str, default="relu"
+        Hidden activation.
+    attention, norm : class, default=ScaledDotProductAttention, LayerNorm
+        Attention kernel and normalization layer.
+    norm_position : str, default="post"
+        Use norm(x + s * f(x)) or, for "pre", x + s * f(norm(x)).
+    res_scale : float, default=1.0
+        Residual branch multiplier s.
+    use_cross_attn : bool, default=True
+        Include attention over the encoder context.
+    """
+
     def __init__(self,
                  d_model,
                  n_heads,
@@ -20,7 +47,7 @@ class DecoderBlock(BaseLayer):
                  norm=LayerNorm,
                  norm_position="post",
                  res_scale=1.0,
-                 use_cross_attn=True): #pre
+                 use_cross_attn=True):
         super().__init__(trainable=True)
         self.self_attn = MultiHeadAttention(d_model, n_heads, n_kv_heads, attention, pos_mode, att1_keep_prob)
         self.cross_attn = MultiHeadAttention(d_model, n_heads, n_kv_heads, attention, pos_mode, att2_keep_prob)
@@ -35,35 +62,41 @@ class DecoderBlock(BaseLayer):
         self.res_scale = res_scale
         self.use_cross_attn = use_cross_attn
 
-    def forward(self, x: Tensor, mask=None, context=None, return_attn=False, cache=None, use_cache=False) -> Tensor:
+    def forward(self, x: Tensor, mask=None, context=None, return_attn=False, cache=None, use_cache=False):
+        """Return hidden states (B, T, D), optional attention maps and optional cache.
+
+        For input x (B, T, D) and context (B, S, D), mask can be a self-attention
+        keep mask or a pair (self_mask, cross_mask). Both maps and cache use
+        "self" and "cross" keys. Pass the previous cache for the same source
+        and set use_cache=True to obtain the next one.
+        """
+        self_mask, cross_mask = mask if isinstance(mask, tuple) else (mask, None)
+        self_cache = cache["self"] if cache is not None else None
+        cross_cache = cache["cross"] if cache is not None else None
+        attn2 = cache2 = None
         if self.norm_position == "pre":
-            attn1_out, attn1, cache1 = self.self_attn(self.norm1(x), mask=mask, cache=cache, use_cache=use_cache)
+            attn1_out, attn1, cache1 = self.self_attn(self.norm1(x), mask=self_mask, cache=self_cache, use_cache=use_cache)
             x = x + attn1_out * self.res_scale
 
-            if self.cross_attn:
-                attn2_out, attn2, cache2 = self.cross_attn(self.norm2(x), context=context, cache=cache, use_cache=use_cache)
+            if self.use_cross_attn:
+                attn2_out, attn2, cache2 = self.cross_attn(self.norm2(x), context=context, mask=cross_mask,
+                                                         cache=cross_cache, use_cache=use_cache)
                 x = x + attn2_out * self.res_scale
 
             ff_out = self.feedforward(self.norm3(x))
             out = x + ff_out * self.res_scale
         else:
-            attn1_out, attn1, cache1 = self.self_attn(x, mask=mask, cache=cache, use_cache=use_cache)
+            attn1_out, attn1, cache1 = self.self_attn(x, mask=self_mask, cache=self_cache, use_cache=use_cache)
             x = self.norm1(x + attn1_out * self.res_scale)
 
-            if self.cross_attn:
-                attn2_out, attn2, cache2 = self.cross_attn(x, context=context, cache=cache, use_cache=use_cache)
+            if self.use_cross_attn:
+                attn2_out, attn2, cache2 = self.cross_attn(x, context=context, mask=cross_mask,
+                                                         cache=cross_cache, use_cache=use_cache)
                 x = self.norm2(x + attn2_out * self.res_scale)
 
             ff_out = self.feedforward(x)
             out = self.norm3(x + ff_out * self.res_scale)
 
-
-
-        # Only self-attn uses cache
-        new_cache = cache1 if use_cache else None
-
-        return (
-            out,
-            {"self": attn1, "cross": attn2 if self.use_cross_attn else None},
-            new_cache
-        ) if return_attn else (out, None, new_cache)
+        new_cache = {"self": cache1, "cross": cache2} if use_cache else None
+        maps = {"self": attn1, "cross": attn2} if return_attn else None
+        return out, maps, new_cache

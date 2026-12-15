@@ -148,7 +148,6 @@ def test_child_settings(lunar, cls):
 
 
 @pytest.mark.parametrize("position", ["pre", "post"])
-@pytest.mark.xfail(strict=True, reason="K-404")
 def test_no_cross_attention(lunar, position, monkeypatch):
     layer = DecoderBlock(8, 2, ff_layer1_nodes=13, ff_layer2_nodes=8,
                          norm_position=position, use_cross_attn=False)
@@ -164,7 +163,6 @@ def test_no_cross_attention(lunar, position, monkeypatch):
 
 
 @pytest.mark.parametrize("mode", ["rotary", "alibi", "relative"])
-@pytest.mark.xfail(strict=True, reason="K-466")
 def test_cross_positions(lunar, mode):
     layer = MultiHeadAttention(8, 2, pos_mode=mode)
     x = Tensor(np.random.randn(2, 4, 8))
@@ -184,7 +182,6 @@ def test_cross_positions(lunar, mode):
 
 @pytest.mark.parametrize("mode", ["none", "rotary", "alibi", "relative"])
 # K-466 also affects incremental cross-attention after cache separation.
-@pytest.mark.xfail(strict=True, reason="K-411")
 def test_decoder_cache(lunar, mode):
     layer = DecoderBlock(8, 2, n_kv_heads=1, pos_mode=mode, ff_layer1_nodes=13, ff_layer2_nodes=8)
     x = Tensor(np.random.randn(2, 4, 8))

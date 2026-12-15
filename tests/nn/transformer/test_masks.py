@@ -27,7 +27,7 @@ def test_keep_masks(ops_backend, length):
 
 @pytest.mark.parametrize("ops_backend", [
     "cpu",
-    pytest.param("gpu", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-413")]),
+    pytest.param("gpu", marks=[pytest.mark.gpu]),
 ], indirect=True)
 def test_no_padding(ops_backend):
     seq = Tensor([[0, 1, 2]], dtype=ops_backend.xp.int64)

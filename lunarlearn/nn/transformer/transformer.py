@@ -8,6 +8,38 @@ from lunarlearn.core import Tensor, ops
 
 
 class Transformer(BaseLayer):
+    """Encode and/or decode token IDs with a tied vocabulary projection.
+
+    Parameters
+    ----------
+    d_model, n_heads : int, default=512, 8
+        Token width and number of attention heads.
+    n_kv_heads : int or None, default=None
+        Decoder KV heads, defaulting to n_heads.
+    vocab_size : int, default=32000
+        Number of rows in the shared embedding and output weight W.
+    padding_idx : int or None, default=None
+        Token excluded from attention keys and lookup gradients.
+    max_len, pos_mode : int, str, default=512, "learnable"
+        Position table length and encoding scheme.
+    n_enc_layers, n_dec_layers : int, default=6, 6
+        Number of blocks in each stack.
+    ff_dim, ff_activation : int, str, default=2048, "relu"
+        Feed-forward hidden width and activation.
+    keep_prob : float, default=1.0
+        Dropout keep probability.
+    attention, norm : class, default=ScaledDotProductAttention, LayerNorm
+        Attention kernel and normalization layer.
+    norm_position : str, default="post"
+        Normalize before ("pre") or after ("post") each residual branch.
+    enc_share_weights, use_output_head : bool, default=False
+        Share encoder blocks or add normalization and a dense layer before projection.
+    encoder_only, decoder_only : bool, default=False
+        Select a single stack. Both flags cannot be true.
+    res_scale : float, default=1.0
+        Multiplier for residual branches.
+    """
+
     def __init__(self,
                  d_model=512,
                  n_heads=8,
@@ -77,9 +109,8 @@ class Transformer(BaseLayer):
                                         norm,
                                         norm_position,
                                         res_scale,
-                                        cross_attn=not(decoder_only)) for _ in range(n_dec_layers)])
-        self.linear = Dense(vocab_size, transpose_weight=True)
-        self.linear.W = self.enc_embedding.W
+                                        use_cross_attn=not decoder_only) for _ in range(n_dec_layers)])
+        self.linear = Dense(vocab_size)
 
         if use_output_head:
             self.out_head = ModuleList([norm(), Dense(d_model, activation=ff_activation, keep_prob=keep_prob)])
@@ -89,69 +120,107 @@ class Transformer(BaseLayer):
         self.encoder_only = encoder_only
         self.decoder_only = decoder_only
 
-    def encoder(self, src: Tensor, mask=None, return_attn=False) -> Tensor:
+    def encoder(self, src: Tensor, mask=None, return_attn=False):
+        """Encode source IDs (B, S) with an optional key mask.
+
+        Return states (B, S, D), paired with layer maps if return_attn=True.
+        """
         attn_list = []
         x = self.enc_embedding(src)
-        if self.linear.W is None and self.enc_embedding.W is not None:
-            self.linear.W = self.enc_embedding.W
         x = self.enc_pos_encoding(x)
         for layer in self.encoderblock:
-            x, attn = layer(x, mask=mask, return_attn=True)
+            x, attn = layer(x, mask=mask, return_attn=return_attn)
             if return_attn:
                 attn_list.append(attn)
-        return x, attn_list if return_attn else x
+        return (x, attn_list) if return_attn else x
 
     def decoder(self, tgt: Tensor, mask=None, context=None, return_attn=False, cache=None, use_cache=False):
+        """Decode target IDs (B, T) against optional context (B, S, D).
+
+        Pass a self mask or (self, cross) keep masks and optional layer caches.
+        Return states (B, T, D), layer maps if requested and updated caches
+        if use_cache=True, with empty lists for unrequested results.
+        """
         attn_list = []
         x = self.dec_embedding(tgt)
-        if self.linear.W is None and self.dec_embedding.W is not None:
-            self.linear.W = self.dec_embedding.W
-        x = self.dec_pos_encoding(x)
+        prefix = cache[0]["self"][0].shape[2] if cache else 0
+        if prefix and self.dec_pos_encoding.mode in ("learnable", "sinusoidal"):
+            # Read absolute positions [prefix, prefix + T) from the same layer.
+            positions = self.dec_pos_encoding(ops.zeros((1, prefix + x.shape[1], x.shape[2]), dtype=x.dtype))
+            x = x + positions[:, prefix:]
+        else:
+            x = self.dec_pos_encoding(x)
 
         new_cache = []
 
         for i, layer in enumerate(self.decoderblock):
-            layer_cache = cache[i] if cache is not None else None
-            x, attn, layer_new_cache = layer(x, mask=mask, context=context, return_attn=True, cache=layer_cache, use_cache=use_cache)
+            layer_cache = cache[i] if cache else None
+            x, attn, layer_new_cache = layer(x, mask=mask, context=context, return_attn=return_attn,
+                                             cache=layer_cache, use_cache=use_cache)
             if return_attn:
                 attn_list.append(attn)
             if use_cache:
                 new_cache.append(layer_new_cache)
-        return x, attn_list, new_cache 
+        return x, attn_list, new_cache
 
-    def forward(self, src: Tensor, tgt: Tensor = None, pad_idx=None, return_attn=False, cache=None, use_cache=False) -> Tensor:
+    def forward(self, src: Tensor, tgt: Tensor = None, pad_idx=None, return_attn=False, cache=None, use_cache=False):
+        """Return logits h @ W.T + b, optional attention maps and decoder caches.
+
+        src contains IDs (B, S). Supply tgt (B, T) for two stacks. In decoder-only
+        mode src supplies the target. pad_idx overrides the configured padding
+        ID for masking. Pass the previous cache for the same source and only
+        new target tokens during incremental decoding.
+
+        Logits have shape (B, T, vocab_size), or (B, S, vocab_size) for one
+        stack. return_attn=True includes encoder and decoder attention maps.
+        use_cache=True returns one cache per decoder layer.
+
+        Raises ValueError for mutually exclusive modes or a missing target.
+        """
         if self.encoder_only and self.decoder_only:
             raise ValueError("Cannot enable both encoder_only and decoder_only at once.")
-        
         if self.decoder_only:
             tgt = src
-    
-        pad_mask = make_pad_mask(src, pad_idx)
-        if self.encoder_only:
-            mask = pad_mask
-        else:
-            causal_mask = make_causal_mask(tgt.shape[1])
-            mask = merge_masks(pad_mask, causal_mask)
+        elif not self.encoder_only and tgt is None:
+            raise ValueError("Expected target IDs for encoder-decoder mode, got tgt=None")
 
-        enc_attn = dec_attn = None
-
+        if pad_idx is None:
+            pad_idx = self.enc_embedding.padding_idx
+        enc_attn = dec_attn = new_cache = None
+        enc_out = src_mask = None
         if not self.decoder_only:
-            enc_out, enc_attn = self.encoder(src, return_attn=return_attn)
-        else:
-            enc_out = None
+            src_mask = make_pad_mask(src, pad_idx)
+            encoded = self.encoder(src, mask=src_mask, return_attn=return_attn)
+            if return_attn:
+                enc_out, enc_attn = encoded
+            else:
+                enc_out = encoded
 
-        if not self.encoder_only:
-            out, dec_attn, new_cache = self.decoder(tgt, mask=mask, context=enc_out if not self.decoder_only else None,
-                                                    return_attn=return_attn, cache=cache, use_cache=use_cache)
-        else:
+        if self.encoder_only:
             out = enc_out
+        else:
+            prefix = cache[0]["self"][0].shape[2] if cache else 0
+            target_pad = make_pad_mask(tgt, pad_idx)
+            if prefix and target_pad is not None:
+                target_pad = ops.concatenate([cache[0]["padding"], target_pad], axis=-1)
+            causal = make_causal_mask(prefix + tgt.shape[1])[:, :, prefix:, :]
+            target_mask = merge_masks(target_pad, causal)
+            # Cross-attention queries use the same source keys as the encoder.
+            cross_mask = src_mask
+            out, dec_attn, new_cache = self.decoder(
+                tgt, mask=(target_mask, cross_mask), context=enc_out,
+                return_attn=return_attn, cache=cache, use_cache=use_cache,
+            )
+            if new_cache and target_pad is not None:
+                new_cache[0]["padding"] = target_pad
 
         if self.out_head is not None:
             out = self.out_head(out)
 
-        out = self.linear(out)
-        out = ops.softmax(out, axis=-1)
-        out_attn = {"enc_attn": enc_attn if not self.decoder_only else None,
-                "dec_attn": dec_attn if not self.encoder_only else None}
-        new_cache = new_cache if not self.encoder_only else None
-        return (out, out_attn, new_cache) if return_attn else (out, None, new_cache)
+        # Let Dense create its bias and shapes and restore deferred state before tying W.
+        if self.linear.W is None:
+            self.linear.initialize(out.shape[1:])
+            self.linear.W = self.enc_embedding.W
+        logits = self.linear(out)
+        maps = {"enc_attn": enc_attn, "dec_attn": dec_attn} if return_attn else None
+        return logits, maps, new_cache

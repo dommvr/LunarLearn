@@ -20,7 +20,7 @@ class MultiHeadAttention(BaseLayer):
     attention : class, default=ScaledDotProductAttention
         Kernel applied to the projected heads.
     pos_mode : str, default="sinusoidal"
-        "rotary" rotates Q and K. "alibi" and "relative" add score biases
+        In self-attention, "rotary" rotates Q and K. "alibi" and "relative" add score biases
         in supported kernels. Other modes leave positions to the caller.
     keep_prob : float, default=1.0
         Keep probability for attention and output dropout during training.
@@ -104,11 +104,16 @@ class MultiHeadAttention(BaseLayer):
             mask (Tensor, optional): Keep mask for the kernel, including cached keys.
             context (Tensor, optional): Source (B, S, d_model), defaulting to x.
             cache (tuple, optional): Unrotated K and V of shape (B, n_kv_heads, P, d_k).
-            use_cache (bool): Return the appended cache when True (default False).
+            use_cache (bool): Return the updated cache when True (default False).
+
+        With context, skip RoPE, ALiBi and relative biases. Reuse cached
+        context projections unchanged across queries for the same source.
+        Start with an empty cache when the source changes.
 
         Returns:
-            Output (B, T, d_model), weights (B, num_heads, T, P + S) or None,
-            and a pair of cached tensors with P + S positions or None.
+            Output (B, T, d_model), weights (B, num_heads, T, L) or None,
+            and a pair of cached tensors with L positions or None. L is P + T
+            for self-attention and S for cross-attention.
         """
         # Import here because train.finetuning depends on the nn package.
         from lunarlearn.train.finetuning.lora import LoRAParameter
@@ -116,41 +121,29 @@ class MultiHeadAttention(BaseLayer):
         if self.Wq is None:
             self.initialize(x.shape[1:])
 
-        Q_in = x
-        K_in = context if context is not None else x
-        V_in = K_in
+        def project(inputs, weight):
+            if isinstance(weight, LoRAParameter):
+                return weight.forward(inputs)
+            return ops.matmul(inputs, weight.to_compute())
 
-        # Linear projections
-        if isinstance(self.Wq, LoRAParameter):
-            Q = self.Wq.forward(Q_in)
-        else:
-            Q = ops.matmul(Q_in, self.Wq.to_compute())
-
-        if isinstance(self.Wk, LoRAParameter):
-            K = self.Wk.forward(K_in)
-        else:
-            K = ops.matmul(K_in, self.Wk.to_compute())
-
-        if isinstance(self.Wv, LoRAParameter):
-            V = self.Wv.forward(V_in)
-        else:
-            V = ops.matmul(V_in, self.Wv.to_compute())
-
-        # Split heads
-        Q = self._split_heads(Q)
-        K = self._split_heads(K, is_kv=True)
-        V = self._split_heads(V, is_kv=True)
-
+        Q = self._split_heads(project(x, self.Wq))
+        pos_mode = self.pos_mode if context is None else None
         start_pos = 0
-        if cache is not None:
-            past_K, past_V = cache
-            start_pos = past_K.shape[2]
-            K = ops.concatenate([past_K, K], axis=2)
-            V = ops.concatenate([past_V, V], axis=2)
+        if context is not None and cache is not None:
+            K, V = cache
+        else:
+            source = x if context is None else context
+            K = self._split_heads(project(source, self.Wk), is_kv=True)
+            V = self._split_heads(project(source, self.Wv), is_kv=True)
+            if cache is not None:
+                past_K, past_V = cache
+                start_pos = past_K.shape[2]
+                K = ops.concatenate([past_K, K], axis=2)
+                V = ops.concatenate([past_V, V], axis=2)
 
         # Cache each unrotated KV head once, independent of its group size.
         new_cache = (K, V) if use_cache else None
-        if self.pos_mode == "rotary":
+        if pos_mode == "rotary":
             Q = _rotate_pairs(Q, start_pos)
             K = _rotate_pairs(K, 0)
 
@@ -159,18 +152,15 @@ class MultiHeadAttention(BaseLayer):
 
         # A rectangular score matrix alone cannot distinguish a prefix from cross-attention.
         if start_pos and isinstance(self.attention, ScaledDotProductAttention):
-            attn_out, attn = self.attention._forward_with_offset(Q, K, V, mask, self.pos_mode, start_pos)
+            attn_out, attn = self.attention._forward_with_offset(Q, K, V, mask, pos_mode, start_pos)
         else:
-            attn_out, attn = self.attention(Q, K, V, mask=mask, pos_mode=self.pos_mode)
+            attn_out, attn = self.attention(Q, K, V, mask=mask, pos_mode=pos_mode)
 
         # Combine heads
         concat = self._combine_heads(attn_out)
 
         # Final linear projection
-        if isinstance(self.Wo, LoRAParameter):
-            out = self.Wo.forward(concat)
-        else:
-            out = ops.matmul(concat, self.Wo.to_compute())
+        out = project(concat, self.Wo)
 
         # Optional dropout
         out = ops.dropout(out, self.keep_prob, self.training)
