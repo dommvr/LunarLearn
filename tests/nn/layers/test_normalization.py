@@ -284,3 +284,48 @@ def test_autocast_range(lunar, gpu, monkeypatch, make, reference, shape, high, l
     assert gpu.isfinite(grad).all()
     assert result.dtype == backend.DTYPE
     assert grad.dtype == np.float16
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("make", _SMALL, ids=_NAMES)
+def test_autocast_affine(lunar, gpu, monkeypatch, make):
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    lunar.set_dtype("float32")
+    lunar.use_gpu(warmup=False)
+    lunar.set_mixed_precision(True)
+    layer, ref = make(epsilon=_EPS), _reference(make, _SHAPE)
+    layer(Tensor(_values(_SHAPE)))
+    # Random W and b are inexact in float16, unlike the defaults 1 and 0.
+    _set_affine(layer, ref)
+    values = _values(_SHAPE, 7).astype(np.float16).astype(np.float32)
+    upstream = _values(_SHAPE, 23).astype(np.float16).astype(np.float32)
+    x = Tensor(values, dtype="float16", requires_grad=True)
+    tx = to_torch(values, requires_grad=True)
+    with amp.autocast():
+        actual = layer(x)
+        # The layer's float32 scope must end with the layer.
+        assert amp.STATE.enabled
+    assert amp.scale_loss(Tensor([1.0], dtype="float32")).data.item() == amp.STATE.scaler.scale
+    expected = ref(tx)
+    # Float32 tolerances: the affine transform must not round W or b to float16.
+    assert_close_torch(actual, expected)
+    actual.backward(gpu.asarray(upstream))
+    expected.backward(to_torch(upstream))
+    assert_close_torch(x.grad, tx.grad, rtol=5e-3, atol=5e-3)
+    for param, target in _parameters(layer, ref):
+        assert param.data.dtype == np.float32
+        assert_close_torch(param.grad.reshape(-1), target.grad.flatten())
+
+
+@pytest.mark.parametrize("size", [1, 6])
+@pytest.mark.parametrize("make", [_TUPLE, partial(RMSNorm, (4, 5))], ids=["layer-tuple", "rms-matrix"])
+def test_changed_leading_size(lunar, make, size):
+    # Axis 2 is learned but not last, so checking only the last size would let 1 broadcast.
+    layer = make()
+    shape = [2, 3, 4, 5]
+    layer(Tensor(_values(shape)))
+    shape[2] = size
+    with pytest.raises(ValueError) as error:
+        layer(Tensor(_values(shape)))
+    assert type(layer).__name__ in str(error.value)
+    assert "4" in str(error.value) and str(size) in str(error.value)

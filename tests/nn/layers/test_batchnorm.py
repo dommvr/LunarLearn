@@ -440,3 +440,36 @@ def test_autocast_eval(lunar, gpu, monkeypatch):
     assert amp.scale_loss(loss).data.item() == amp.STATE.scaler.scale
     assert actual.dtype == backend.DTYPE
     assert_close_torch(actual, ref(to_torch(values)), rtol=1e-6, atol=1e-6)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("training", [True, False])
+def test_autocast_affine(lunar, gpu, monkeypatch, training):
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    lunar.set_dtype("float32")
+    lunar.use_gpu(warmup=False)
+    lunar.set_mixed_precision(True)
+    spatial = _SPATIAL[BatchNorm2D]
+    # W and b from _pair include 0.4, 0.2 and 1.1, which float16 cannot store exactly.
+    layer, ref = _pair(BatchNorm2D, spatial)
+    layer(Tensor(_batch(spatial, 1)))
+    ref(to_torch(_batch(spatial, 1)))
+    if not training:
+        layer.eval()
+        ref.eval()
+    values = _batch(spatial).astype(np.float16).astype(np.float32)
+    upstream = np.random.default_rng(11).normal(size=values.shape).astype(np.float16).astype(np.float32)
+    x = Tensor(values, dtype="float16", requires_grad=True)
+    tx = to_torch(values, requires_grad=True)
+    with amp.autocast():
+        actual = layer(x)
+    expected = ref(tx)
+    # Float32 tolerances: the affine transform must not round W or b to float16.
+    assert_close_torch(actual, expected)
+    actual.backward(gpu.asarray(upstream))
+    expected.backward(to_torch(upstream))
+    assert_close_torch(x.grad, tx.grad, rtol=5e-3, atol=5e-3)
+    assert_close_torch(layer.W.grad.reshape(-1), ref.weight.grad)
+    assert_close_torch(layer.b.grad.reshape(-1), ref.bias.grad)
+    for name in _STATS:
+        assert_close_torch(getattr(layer, name).reshape(-1), getattr(ref, name))
