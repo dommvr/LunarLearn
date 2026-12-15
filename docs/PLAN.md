@@ -311,7 +311,7 @@ Po F2.8: W2 (dane dla strony, niżej).
 ### F3 — Pełne `nn`
 
 Zadania w kolejności wykonania. „T, N” to dwie sesje i dwa osobne commity. „T+N” to jedna sesja i dwa commity. Po każdym zadaniu z testami i naprawą
-jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12 i F3.14a. K i Z opisuje STATUS.md §6 i §8, decyzje D-070–D-077 §4.
+jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STATUS.md §6 i §8, decyzje D-070–D-077 §4.
 
 | ID | Typ | Zakres | Wyrocznia | K | Agent · effort |
 |---|---|---|---|---|---|
@@ -331,7 +331,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12 i F3.14a. K i Z op
 | F3.12 | T+N | `Unigram.decode` | cykl encode/decode | K-046 | Codex · medium |
 | F3.13 | S | `examples/03_char_gpt.py` → **M3** | strata walidacyjna, próbka tekstu | — | Codex · high |
 | F3.14 | R | Krótki punkt kontrolny po M3 | | | Claude Code · high |
-| F3.14a | T+N | Drobne poprawki po F3.9N-C i F3.10N-C: rozgrzewka `CheckpointBlock`, `output_shape` w `Reshape`, walidacja `PatchMerging`, `LinearAttention` w `autocast` i z maską paddingu, przycinanie odległości `rel_bias` | torch, licznik wywołań | K-455, K-456, K-457, K-465, K-467, K-468 | Codex · medium |
+| F3.14a | T+N | Drobne poprawki po F3.9N-C i F3.10N-C: rozgrzewka `CheckpointBlock`, `output_shape` w `Reshape`, walidacja `PatchMerging`, `LinearAttention` w `autocast` i z maską paddingu, przycinanie odległości `rel_bias` | torch, licznik wywołań | K-455, K-456, K-457, K-465, K-467, K-468 | Codex · medium, C: Claude Code · high |
 | F3.15 | T, N | RNN, LSTM, GRU i komórki, `RecurrentDropout`, ConvLSTM | torch, wzór | K-060, K-061, K-265, K-296, K-351, K-369–K-372 | Codex · high, C: Claude Code · high |
 | F3.16 | T+N | Pozostałe straty i `GANLoss` | torch, wzór | K-231, K-373 | Codex · medium, C: Claude Code · high |
 | F3.17 | T, N | ResBlocki | torch | K-304, K-351, K-401 | Codex · high, C: Claude Code · high |
@@ -1712,7 +1712,27 @@ w float32 nie wystarczy, jeśli gradient rzędu 10⁶ wraca potem do float16. Dl
 K-467: maskę rozgłaszaną do (B, 1, 1, S) lub (B, S) sprowadź do (B, 1, S, 1) dla kluczy. K-468 (D-086): indeks `c + clip(i − j, −c, c)` zamiast
 dopełniania zerami. `MultiHeadAttention` dostaje argument `max_len=None` przekazywany do `initialize` kernela w trybie relative,
 a `None` zostawia zakres z pierwszego wywołania. Uzupełnij docstringi `LinearAttention`, `ScaledDotProductAttention` i `MultiHeadAttention`.
-Zmiany są małe, więc to zadanie nie ma przeglądu C.
+```
+
+##### F3.14a-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F3.14a (testy i naprawa w dwóch commitach) na gałęzi rework: drobne poprawki warstw pomocniczych, `LinearAttention`
+i przycinanie odległości `rel_bias`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F3” w §6, D-086 i prompty tego zadania. Zakres: commity z `git log --oneline --grep="^F3.14a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. K-465: na GPU w `autocast` losowe konfiguracje `LinearAttention` (`elu`, `relu`, tożsamość; zasłonięte próbki i zapytania z φ(q) = 0)
+   oraz `MultiHeadAttention` z tym kernelem. Gradienty skończone i zgodne z wyrocznią w torch w float32 w tolerancji float16. Czy dla
+   dodatniego mianownika wynik w float64 jest taki jak przed zmianą (testy F3.10)?
+2. K-468 (D-086): porównaj tryb relative z referencją w torch z `clamp` dla sekwencji dłuższych niż tabela, z cache i bez, także uwagę krzyżową
+   według D-085. Gradient komórek brzegowych to suma wszystkich dalszych par. `max_len` w MHA przechodzi przez `state_dict` i leniwe tworzenie.
+3. K-467: maski (B, S), (B, 1, 1, S) i (B, 1, S) w `LinearAttention` dają ten sam wynik. Czy maski zależne od zapytań lub głowic dają
+   czytelny `ValueError`?
+4. Czy testy F3.9, F3.9N-C, F3.10 i F3.10N-C przechodzą bez zmian na CPU i GPU?
 ```
 
 #### F3.15 — warstwy rekurencyjne (T)
@@ -2489,4 +2509,4 @@ Commit: "W{n}: ...".
 | 2026-12-15 | K-453 (hook paddingu `Embedding` na parametrze zeruje udział wspólnej projekcji) i K-454 (brak walidacji argumentów `Embedding`) w F3.11, F3.11N i F3.11N-C (Z-083). Zakres F3.11N obejmuje też `nn/layers/embedding.py`. | Decyzja właściciela po F3.9N-C. F3.11 pkt 8 wymaga sumy udziałów wspólnej wagi jak w torch, czego obecny hook nie pozwala spełnić przy `padding_idx`. |
 | 2026-12-15 | Nowe zadanie F3.14a (T+N, bez przeglądu C) dla K-455, K-456 i K-457 (Z-084), po punkcie kontrolnym F3.14. | Decyzja właściciela po F3.9N-C. Trzy drobne problemy warstw pomocniczych, bez wpływu na M3. F3.14 jako R nie zmienia kodu. |
 | 2026-12-15 | K-466 (pozycje w uwadze krzyżowej przy dekodowaniu) w F3.11, F3.11N i F3.11N-C (Z-085, D-085). Zakres F3.11N obejmuje też `nn/transformer/multihead_attention.py`. | Decyzja właściciela po F3.10N-C (Q-21, wariant zalecany). Bez zmiany w MHA zgodności token po tokenie z F3.11 pkt 3 nie da się uzyskać dla rotary, alibi i relative. |
-| 2026-12-15 | K-465 (`LinearAttention` w `autocast`), K-467 (maska `LinearAttention`) i K-468 (przycinanie odległości `rel_bias`, `max_len` w MHA) w F3.14a (Z-086, D-086). Zakres F3.14a obejmuje też `linear_attention.py`, `scaled_dot_product_attention.py`, `multihead_attention.py` i trzy pliki testów uwagi. | Decyzja właściciela po F3.10N-C (Q-22, wariant zalecany). Problemy nie blokują F3.11–F3.13, bo `Transformer` i bloki domyślnie używają `ScaledDotProductAttention` bez trybu relative. |
+| 2026-12-15 | K-465 (`LinearAttention` w `autocast`), K-467 (maska `LinearAttention`) i K-468 (przycinanie odległości `rel_bias`, `max_len` w MHA) w F3.14a (Z-086, D-086). Zakres F3.14a obejmuje też `linear_attention.py`, `scaled_dot_product_attention.py`, `multihead_attention.py` i trzy pliki testów uwagi. Nowy zalecany przegląd F3.14a-C. | Decyzja właściciela po F3.10N-C (Q-22, wariant zalecany). Problemy nie blokują F3.11–F3.13, bo `Transformer` i bloki domyślnie używają `ScaledDotProductAttention` bez trybu relative. Zadanie zmienia numerykę uwagi w `autocast`, semantykę `rel_bias` i API MHA, więc wyjątek „bez przeglądu C” z Z-084 przestał obowiązywać. |
