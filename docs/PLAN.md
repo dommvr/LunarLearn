@@ -322,7 +322,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.4 | T+N | MaxPool, AveragePool, GlobalAveragePool | torch | K-291, K-355, K-356, K-357, K-358 | Codex · high, C: Claude Code · high |
 | F3.5 | T, N | BatchNorm 1D/2D/3D | torch | K-292, K-361, K-362 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.6 | S | `examples/02_cnn_cifar10.py` → **M2** (≥ 70%) | zbiór testowy | — | Codex · high |
-| F3.7 | T, N | Konwolucje transponowane i depthwise separable | torch, sprzężenie | K-013, K-060, K-161, K-162, K-169, K-203, K-265, K-355, K-360, K-418, K-432, K-433, K-435, K-436 | Codex · high, C: Claude Code · high |
+| F3.7 | T, N | Konwolucje transponowane i depthwise separable | torch, sprzężenie | K-013, K-060, K-161, K-162, K-169, K-203, K-265, K-355, K-360, K-418, K-432, K-433, K-435, K-436, K-443 | Codex · high, C: Claude Code · high |
 | F3.8 | T, N | LayerNorm, GroupNorm, InstanceNorm, RMSNorm, poprawki BatchNorm po F3.5N-C | torch | K-293, K-363, K-364, K-365, K-366, K-438–K-441 | Codex · high, C: Claude Code · high |
 | F3.9 | T, N | Embedding, kodowanie pozycji, łatki, `ClassEncoding`, warstwy pomocnicze | torch, wzór | K-060, K-098, K-294, K-295, K-304, K-355, K-366, K-367, K-368, K-419 | Codex · high, C: Claude Code · high |
 | F3.10 | T, N | Kernele attention i `MultiHeadAttention` (maski, RoPE, ALiBi, GQA, cache) | torch, publikacje | K-205, K-405–K-410 | Codex · xhigh, C: Claude Code · xhigh |
@@ -1214,7 +1214,7 @@ zamienione grupy, wycinek „same” przesunięty o jedną pozycję, brak odrzuc
 
 ```text
 Zadanie F3.7N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-161, K-360, K-418, K-432, K-433, K-435 i K-436 oraz części K-013, K-060, K-162, K-169, K-203, K-265 i K-355 dotyczące plików z zakresu, a także wszystkie xfaile
+Napraw: K-161, K-360, K-418, K-432, K-433, K-435, K-436 i K-443 oraz części K-013, K-060, K-162, K-169, K-203, K-265 i K-355 dotyczące plików z zakresu, a także wszystkie xfaile
 dodane w F3.7. Zakres zmian: lunarlearn/nn/layers/conv_transpose_nd.py i depthwise_separable_conv2d_transpose.py. Wzorem jest conv_nd.py po F3.3.
 Dla K-433 także kontrola `filters` w conv_nd.py i `_normalize_groups` w core/tensor/utils.py. Dla K-435 i K-436 także
 lunarlearn/nn/layers/maxpool2d.py, averagepool2d.py i global_averagepool2d.py.
@@ -1230,6 +1230,9 @@ lunarlearn/nn/layers/maxpool2d.py, averagepool2d.py i global_averagepool2d.py.
 - K-436: docstringi trzech klas poolingu w NumPy-style jak w conv_nd.py: wzór maksimum lub średniej, kształty wejścia i wyjścia, atrybuty
   (`n_C`, `n_H`, `n_W`, `pad`, `output_shape`), uwaga, że remisy w `MaxPool2D` dzielą gradient po równo, a PyTorch wysyła go do jednego maksimum.
 - K-265: wagi mają układ `(G, in, out, *k)`. Fan policz dla jednej grupy i opisz przyjętą konwencję w docstringu.
+- K-443: `DepthwiseSeparableConv2DTranspose` ustawia `output_shape` po każdym forwardzie na kształt wyniku etapu pointwise
+  (bez wymiaru partii), także po zmianie rozmiaru wejścia. Sprawdzają to `test_transpose_separable` i `test_transpose_lazy_state_and_resize`
+  po usunięciu xfaili K-203 i K-060.
 W K-013 zostaje tylko `grad` (K-014). Pozostałe K zamknij albo zapisz, co zostaje na F3.9 i F3.15.
 ```
 
@@ -1249,6 +1252,8 @@ Oprócz punktów szablonu sprawdź:
 4. Czy wspólne pomocniki z F3.3 pozostały zgodne z testami konwolucji? Czy walidacja K-432 obejmuje też `dilation` i transponowane 1D i 3D?
    Czy `bool` w `filters` i `groups` odrzucają wszystkie konwolucje i operacje kolumnowe, a `np.int64` nadal przechodzi (K-433)?
 5. Czy pooling waliduje argumenty jak konwolucje (K-435), nadal przechodzi `test_pooling.py` z GPU i slow, a docstringi spełniają K-436?
+6. Czy `output_shape` warstwy separowalnej zgadza się z kształtem wyniku po pierwszym i kolejnych wywołaniach, także przy zmianie
+   rozmiaru wejścia, z `bias=False` i z `norm_layer` (K-443)?
 ```
 
 #### F3.8 — LayerNorm, GroupNorm, InstanceNorm, RMSNorm (T)
@@ -2343,3 +2348,4 @@ Commit: "W{n}: ...".
 | 2026-12-15 | K-435 (walidacja argumentów poolingu) w F3.7, F3.7N i F3.7N-C, K-436 (docstringi poolingu) w F3.7N i F3.7N-C (Z-075). Zakres F3.7N obejmuje też trzy pliki poolingu. | Decyzja właściciela po F3.4-C. Ta sama walidacja przez `_to_tuple` co K-432 i K-433, a poprawka docstringów jest mała i dotyczy tych samych plików. |
 | 2026-12-15 | K-438–K-441 (BatchNorm: stan backendu z konstrukcji, pusta partia, liczba wymiarów, docstringi) w F3.8, F3.8N i F3.8N-C. Zakres F3.8N obejmuje też pliki BatchNorm. W prompcie F3.6 wybór urządzenia przed budową modelu (Z-076). | Decyzja właściciela po F3.5N-C. Cztery normalizacje z F3.8 mają ten sam wzorzec `epsilon`, a F3.6 trenuje BatchNorm2D na GPU. `frozen` zostaje jak w PyTorchu (D-081). |
 | 2026-12-15 | K-442 (MD5 w `load_cifar10` i `load_cifar100`) w szkicu F6 (Z-077). | Decyzja właściciela po F3.6. Błąd nie blokuje F3, bo poprawne archiwum przechodzi kontrolę, a F6 i tak testuje cache i sumy kontrolne zbiorów. |
+| 2026-12-15 | K-443 (nieaktualne `output_shape` w `DepthwiseSeparableConv2DTranspose`) w F3.7, F3.7N i F3.7N-C (Z-078). | Decyzja właściciela po F3.7. Plik warstwy separowalnej jest już w zakresie F3.7N, a testy F3.7 sprawdzają `output_shape` za blokadami K-203 i K-060. |
