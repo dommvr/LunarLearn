@@ -331,7 +331,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12 i F3.14a. K i Z op
 | F3.12 | T+N | `Unigram.decode` | cykl encode/decode | K-046 | Codex · medium |
 | F3.13 | S | `examples/03_char_gpt.py` → **M3** | strata walidacyjna, próbka tekstu | — | Codex · high |
 | F3.14 | R | Krótki punkt kontrolny po M3 | | | Claude Code · high |
-| F3.14a | T+N | Drobne poprawki po F3.9N-C: rozgrzewka `CheckpointBlock`, `output_shape` w `Reshape`, walidacja `PatchMerging` | torch, licznik wywołań | K-455, K-456, K-457 | Codex · medium |
+| F3.14a | T+N | Drobne poprawki po F3.9N-C i F3.10N-C: rozgrzewka `CheckpointBlock`, `output_shape` w `Reshape`, walidacja `PatchMerging`, `LinearAttention` w `autocast` i z maską paddingu, przycinanie odległości `rel_bias` | torch, licznik wywołań | K-455, K-456, K-457, K-465, K-467, K-468 | Codex · medium |
 | F3.15 | T, N | RNN, LSTM, GRU i komórki, `RecurrentDropout`, ConvLSTM | torch, wzór | K-060, K-061, K-265, K-296, K-351, K-369–K-372 | Codex · high, C: Claude Code · high |
 | F3.16 | T+N | Pozostałe straty i `GANLoss` | torch, wzór | K-231, K-373 | Codex · medium, C: Claude Code · high |
 | F3.17 | T, N | ResBlocki | torch | K-304, K-351, K-401 | Codex · high, C: Claude Code · high |
@@ -1681,9 +1681,12 @@ Commit po akceptacji: "plan: checkpoint F3 (M3)".
 
 ```text
 Zadanie F3.14a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
-Przeczytaj też wstęp „Faza F3” w §6 i w docs/STATUS.md K-455, K-456, K-457 oraz „Przegląd F3.9N-C”.
-Zakres testów: tests/nn/layers/test_utility_layers.py i test_embedding.py (istniejących nie zmieniaj).
-Zakres naprawy: lunarlearn/nn/layers/checkpoint_block.py, reshape.py i patch_merging.py.
+Przeczytaj też wstęp „Faza F3” w §6 i w docs/STATUS.md K-455, K-456, K-457, K-465, K-467, K-468, D-086 oraz „Przegląd F3.9N-C”
+i „Przegląd F3.10N-C”.
+Zakres testów: tests/nn/layers/test_utility_layers.py i test_embedding.py, tests/nn/transformer/test_attention.py, test_multihead_attention.py
+i test_positional_bias.py (istniejących nie zmieniaj).
+Zakres naprawy: lunarlearn/nn/layers/checkpoint_block.py, reshape.py i patch_merging.py, lunarlearn/nn/transformer/attention/linear_attention.py
+i scaled_dot_product_attention.py oraz lunarlearn/nn/transformer/multihead_attention.py.
 
 COMMIT 1 — testy, bez zmian w kodzie biblioteki.
 1. K-455: `CheckpointBlock` z `ModuleList` bez wag (np. `LambdaLayer` z licznikiem wywołań) i z zagnieżdżonym `CheckpointBlock` bez wag. Od drugiego
@@ -1692,10 +1695,24 @@ COMMIT 1 — testy, bez zmian w kodzie biblioteki.
    ustal z właścicielem kontrakt (Q w STATUS.md): czy cel `Reshape` obejmuje oś partii, jak dziś i jak w testach F3.9, czy ją pomija, jak w Keras.
    Bez decyzji opisz oba warianty i nie pisz testu kształtu.
 3. K-457: `PatchMerging` z L ≠ H · W → `ValueError` z L, H i W.
-Kontrola czułości: rozgrzewka dla kontenerów bez wag, `output_shape` liczony z samego wejścia, `assert` zamiast `ValueError`.
+4. K-465 (marker `gpu`, `autocast`): `LinearAttention` z jedną w pełni zasłoniętą próbką oraz `feature_map="relu"` bez maski przy φ(q) = 0 dla
+   części zapytań. Gradienty Q, K i V skończone, wynik i gradient wierszy z zerowym mianownikiem równe zeru. `MultiHeadAttention(attention=
+   LinearAttention)` z zasłoniętą próbką: skończone `Wq.grad`, `Wk.grad` i `Wv.grad`, zgodne z przebiegiem bez `autocast` (tolerancja float16).
+5. K-467: `MultiHeadAttention(attention=LinearAttention)` z maską z `make_pad_mask` (B, 1, 1, S) daje ten sam wynik i gradienty co z maską
+   (B, S). Maska zależna od zapytań lub głowic → `ValueError` z kształtem maski, bo uwaga liniowa maskuje tylko klucze.
+6. K-468 (D-086): kernel po `initialize(3, 3)` na sekwencji długości 6. Tabela obejmuje odległości do ±2, a |i − j| ≥ 3 dostaje wartość brzegową dla swojego
+   znaku, a gradient tych par sumuje się w komórce brzegowej. Wyrocznia w torch z `clamp`. `MultiHeadAttention(..., pos_mode="relative",
+   max_len=8)`: pierwsze wywołanie długości 3 tworzy tabelę (H, 15), a stan wczytany do nowej warstwy daje ten sam wynik.
+Kontrola czułości: rozgrzewka dla kontenerów bez wag, `output_shape` liczony z samego wejścia, `assert` zamiast `ValueError`, iloraz uwagi
+liniowej bez zabezpieczenia zerowego mianownika, maska paddingu rozwinięta w złej osi, zero zamiast wartości brzegowej, pominięte `max_len`.
 COMMIT 2 — naprawa. K-455: w warunku rozgrzewki bierz tylko warstwy liściowe (bez podwarstw `BaseLayer`). K-456 według decyzji właściciela.
 K-457: `ValueError` przed `reshape`. Uzupełnij angielskie docstringi `DropPath` (komunikat z wartością `keep_prob`) i `PatchMerging`.
-Zmiana jest mała, więc to zadanie nie ma przeglądu C.
+K-465: przy mianowniku równym zeru wynik zero bez dzielenia przez niego, np. `where(d > 0, n / where(d > 0, d + 1e-6, 1), 0)`. Sam iloraz
+w float32 nie wystarczy, jeśli gradient rzędu 10⁶ wraca potem do float16. Dla dodatniego mianownika wzór z `+ 1e-6` bez zmian (testy F3.10).
+K-467: maskę rozgłaszaną do (B, 1, 1, S) lub (B, S) sprowadź do (B, 1, S, 1) dla kluczy. K-468 (D-086): indeks `c + clip(i − j, −c, c)` zamiast
+dopełniania zerami. `MultiHeadAttention` dostaje argument `max_len=None` przekazywany do `initialize` kernela w trybie relative,
+a `None` zostawia zakres z pierwszego wywołania. Uzupełnij docstringi `LinearAttention`, `ScaledDotProductAttention` i `MultiHeadAttention`.
+Zmiany są małe, więc to zadanie nie ma przeglądu C.
 ```
 
 #### F3.15 — warstwy rekurencyjne (T)
@@ -2471,3 +2488,5 @@ Commit: "W{n}: ...".
 | 2026-12-15 | K-449 (hooki aktywacji wejścia gubione przez rzutowanie normalizacji w `autocast`) w F3.9, F3.9N i F3.9N-C (Z-082). Zakres F3.9N obejmuje też pięć plików normalizacji. | Decyzja właściciela po F3.8a-C. Poprawka to jedna linia w każdej klasie, a F3.9N i tak rozszerza zakres o drobne poprawki spoza warstw pomocniczych (Z-079). |
 | 2026-12-15 | K-453 (hook paddingu `Embedding` na parametrze zeruje udział wspólnej projekcji) i K-454 (brak walidacji argumentów `Embedding`) w F3.11, F3.11N i F3.11N-C (Z-083). Zakres F3.11N obejmuje też `nn/layers/embedding.py`. | Decyzja właściciela po F3.9N-C. F3.11 pkt 8 wymaga sumy udziałów wspólnej wagi jak w torch, czego obecny hook nie pozwala spełnić przy `padding_idx`. |
 | 2026-12-15 | Nowe zadanie F3.14a (T+N, bez przeglądu C) dla K-455, K-456 i K-457 (Z-084), po punkcie kontrolnym F3.14. | Decyzja właściciela po F3.9N-C. Trzy drobne problemy warstw pomocniczych, bez wpływu na M3. F3.14 jako R nie zmienia kodu. |
+| 2026-12-15 | K-466 (pozycje w uwadze krzyżowej przy dekodowaniu) w F3.11, F3.11N i F3.11N-C (Z-085, D-085). Zakres F3.11N obejmuje też `nn/transformer/multihead_attention.py`. | Decyzja właściciela po F3.10N-C (Q-21, wariant zalecany). Bez zmiany w MHA zgodności token po tokenie z F3.11 pkt 3 nie da się uzyskać dla rotary, alibi i relative. |
+| 2026-12-15 | K-465 (`LinearAttention` w `autocast`), K-467 (maska `LinearAttention`) i K-468 (przycinanie odległości `rel_bias`, `max_len` w MHA) w F3.14a (Z-086, D-086). Zakres F3.14a obejmuje też `linear_attention.py`, `scaled_dot_product_attention.py`, `multihead_attention.py` i trzy pliki testów uwagi. | Decyzja właściciela po F3.10N-C (Q-22, wariant zalecany). Problemy nie blokują F3.11–F3.13, bo `Transformer` i bloki domyślnie używają `ScaledDotProductAttention` bez trybu relative. |
