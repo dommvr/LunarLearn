@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-16 — F3.11N. Następny zalecany przegląd F3.11N-C.
+Ostatnia aktualizacja: 2026-12-16 — przegląd F3.11N-C. Następne zadanie F3.12.
 
 ---
 
@@ -14,8 +14,47 @@ Ostatnia aktualizacja: 2026-12-16 — F3.11N. Następny zalecany przegląd F3.11
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.11N-C** — zalecany przegląd F3.11 i F3.11N, potem F3.12. |
-| Testy | F3.11N. `pytest` — 5503 passed, 0 failed, 0 xfailed (113,36 s). GPU — 4191 passed, 1 failed, 0 xfailed w piaskownicy. Jedyny nieudany test (CIFAR-10) przeszedł poza nią z dokładnością 63,59%. Ruff — 67 wcześniejszych problemów, zmienione pliki czyste. |
+| Następne zadanie | **F3.12** — `Unigram.decode` (T+N). |
+| Testy | Przegląd F3.11N-C (z dopisanym testem). `pytest` — 5507 passed, 0 failed, 0 xfailed (76,89 s). `pytest -m gpu tests/nn` — 207 passed. Ruff — 67 wcześniejszych problemów, nowy kod czysty. F3.11N. `pytest` — 5503 passed, 0 failed, 0 xfailed (113,36 s). GPU — 4191 passed, 1 failed, 0 xfailed w piaskownicy. Jedyny nieudany test (CIFAR-10) przeszedł poza nią z dokładnością 63,59%. Ruff — 67 wcześniejszych problemów, zmienione pliki czyste. |
+
+### Przegląd F3.11N-C — F3.11 i F3.11N
+
+Sprawdzono `d1a700a`, `6fa6b57` i `5e3ec84`. Naprawy są poprawne matematycznie i usuwają przyczyny, bez obejść. W N z testów usunięto wyłącznie markery
+`xfail` (zostały nieaktualne komentarze o kolejności K w `test_transformer.py:77,147,181,201,237` i `test_blocks.py:184` oraz `pytest.param` bez markerów).
+Zmiany obejmują tylko pliki z zakresu. `Dense` bez zmian, więc pkt 4 nie dotyczy (F2.3 przechodzi w pełnym `pytest`). Opis commita poprawnie wyprowadza
+K-412: dL/dz = (diag(p) − ppᵀ)(softmax(p) − y), co przy jednostajnym p daje (softmax(p) − y)/V. Nowe K-470 i K-471 (poza zakresem), propozycja Z-087.
+Dopisano 8 przypadków (D-076).
+
+- **Model enkoder–dekoder kontra torch** (pkt 1 i 5). Niezależny model z `nn.TransformerEncoderLayer` i `nn.TransformerDecoderLayer` (2 + 2 warstwy,
+  `norm_first` True i False), `F.embedding(padding_idx=0)` i `F.linear` z tym samym W, prawy padding źródła i celu, także `encoder_only` i `decoder_only`.
+  Strata, gradienty wszystkich parametrów i parametry po każdym z 20 kroków: Adam, SGD, SGD z zanikiem 0,1 (w torch sprzężony, tu odłączony, dla SGD
+  bez momentu to ten sam krok) i AdamW z zanikiem 0,05. CPU float64: 24/24 konfiguracji do 2·10⁻¹². GPU float32: 24/24 do 6·10⁻⁵. Wiersz paddingu W
+  zgadza się z torch, czyli projekcja go uczy, a wyszukiwanie nie.
+- **Wspólna waga po wczytaniu stanu i przeniesieniu** (pkt 2). 45 sprawdzeń dla trzech odmian: stan wczytany do świeżego modelu przed pierwszym forwardem,
+  do modelu już zainicjalizowanego, świeży model ze stanem przeniesiony `to("gpu")` przed forwardem, zainicjalizowany model przeniesiony na GPU oraz stan
+  z GPU wczytany do świeżego modelu na CPU. Za każdym razem `linear.W is enc_embedding.W`, bias (1, V) leży na właściwym urządzeniu, `parameters()`
+  podaje W raz, a po kolejnych krokach Adama tablica wyszukiwania jest tą samą tablicą co projekcja.
+- **Cache w partii z paddingiem** (pkt 3 i 6). Dekoder i enkoder–dekoder, 6 trybów pozycji, `pre` i `post`, GQA 4/4, 4/2 i 4/1, dwie warstwy dekodera,
+  partia 3 z lewym, prawym i środkowym paddingiem celu oraz paddingiem źródła. Podziały po tokenie, 2+1+3, 3+3 i 1+4+1, a także zachłanne generowanie
+  6 tokenów z promptów różnej długości z lewym paddingiem. 3074 porównania z pełnym forwardem na CPU (10⁻⁹) i GPU (2·10⁻⁴), bez rozbieżności.
+  Cache uwagi krzyżowej to ten sam obiekt we wszystkich krokach i ma długość źródła. `encoder_only` z `use_cache=True` zwraca `None` i ten sam wynik.
+- **Uwaga własna po zmianie MHA** (pkt 6). Obecna MHA i wersja sprzed `6fa6b57` z tymi samymi wagami: 4 kernele × 5 trybów (z losowym `rel_bias`)
+  × GQA 4/4, 4/2 i 4/1 × z maską i bez × podziały cache 5, 2+3 i po tokenie. Wynik oraz gradienty x, Wq, Wk, Wv, Wo i `rel_bias` są identyczne bit w bit
+  na CPU (360 konfiguracji). Na GPU różnica wynosi najwyżej 1,5·10⁻⁵. Testy F3.9, F3.9N-C, F3.10 i F3.10N-C przechodzą bez zmian na CPU i GPU.
+- **Kontrola czułości** na kopii poza repo. Wykryto 11/11 zmian z promptu T, w tym osobno samo ALiBi i relative w uwadze krzyżowej. Wykryto też 12 z 16
+  własnych zmian: pominięte lub przesunięte o jeden pozycje w cache (`test_model_cache`), brak maski krzyżowej lub maski enkodera (`test_padding_isolation`,
+  `test_transformer`), ujemny `padding_idx` bez normalizacji i `True` jako indeks (`test_embedding.py`), wiązanie W bez inicjalizacji `Dense`, `pad_idx`
+  nie z embeddingu, RoPE zapytań bez przesunięcia, `encoder` zawsze zwracający krotkę oraz `if self.cross_attn`. Przeżyły trzy uszkodzenia: zapomniana
+  maska paddingu prefiksu, brak maski przyczynowej po prefiksie i maska paddingu zapisana tylko z pierwszego kawałka. Dotychczasowe testy cache modelu
+  podają pojedyncze tokeny bez paddingu. Czwarta przeżyła zmiana (cache krzyżowy zwracany jako `None`, czyli K i V kontekstu liczone w każdym kroku)
+  jest dozwolona przez D-085.
+- **Dopisany test** `test_transformer.py::test_model_cache_padded_chunks` (dekoder i enkoder–dekoder × learnable i rotary × CPU i GPU, 8 przypadków).
+  Partia 2 z lewym i środkowym paddingiem celu oraz paddingiem źródła, kawałki 2+1+3, porównanie z pełnym forwardem i długość cache. Wykrywa wszystkie
+  trzy przeżyłe uszkodzenia (po 4 porażki na CPU).
+- **Uwagi drobne, bez K.** (1) Enkoder–dekoder przy dekodowaniu z cache liczy enkoder od nowa w każdym kroku, choć uwaga krzyżowa bierze K i V z cache
+  (`transformer.py:191-193`). Wynik jest poprawny, koszt rośnie o jeden przebieg enkodera na krok. Do rozważenia przy generowaniu T5 w F7.
+  (2) Pierwszy forward tworzy losową macierz (V, d) w `Dense` tylko po to, by ją zastąpić wspólną W (`transformer.py:222`). To jednorazowy koszt
+  i przesunięcie generatora, a komentarz wyjaśnia powód. (3) Kosmetyka testów opisana wyżej.
 
 ### F3.11N — bloki, Transformer i Embedding (`6fa6b57`)
 
@@ -1632,6 +1671,8 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-467 | otwarte | `nn/transformer/attention/linear_attention.py:41` | `LinearAttention` przyjmuje tylko maskę (B, S), a pozostałe kernele maskę rozgłaszaną do (B, H, T, S). `MultiHeadAttention` przekazuje tę samą maskę każdemu kernelowi, więc maska z `make_pad_mask` (B, 1, 1, S) kończy się `ValueError: operands could not be broadcast together with shapes (2,4,5,4) (2,1,1,1,1,5)`. Zadanie: F3.14a (Z-086). |
 | K-468 | otwarte | `nn/transformer/attention/scaled_dot_product_attention.py:46-59`, `nn/transformer/multihead_attention.py:34,56` | Przegląd F3.10N-C, D-086. W trybie relative zakres tabeli `rel_bias` ustala pierwsze wywołanie, a odległości poza tabelą dostają 0 (`ops.pad` zerami). Według D-086 mają dostać wartość brzegową dla swojego znaku, jak u Shaw et al. (2018), a `MultiHeadAttention` ma przyjmować `max_len`. Zadanie: F3.14a. |
 | K-469 | naprawione (`6fa6b57`) | `nn/transformer/transformer.py` | Przy dekodowaniu z cache pozycje learnable i sinusoidal oraz maska przyczynowa uwzględniają długość prefiksu. |
+| K-470 | otwarte | `train/models/nlp/gpt2.py:71`, `train/models/nlp/llama.py:63`, `train/models/nlp/t5.py:56-61` | Przegląd F3.11N-C. `generate` podaje w każdym kroku całą sekwencję razem z cache. `Transformer.forward` traktuje wejście jako nowe tokeny po prefiksie z cache, więc prefiks się dubluje, pozycje przesuwają, a po kilku krokach przekroczony jest `max_len`. Błąd był też przed F3.11N (cache doklejał całą sekwencję). `T5.generate` rozpakowuje dwie wartości z `Transformer.decoder`, który zwraca trzy, i traktuje stany ukryte jako logity. Poprawka: przy cache podawać tylko nowe tokeny, w T5 dodać projekcję. Zadanie: F7, razem z K-417. |
+| K-471 | otwarte | `nn/transformer/transformer.py:220-223`, `nn/layers/base_layer.py:116-135` | Przegląd F3.11N-C. Stan `Transformer` zapisuje wspólną W pod `enc_embedding`, `dec_embedding` i `linear` (zgodnie z F4/D-065: moduł współdzielony pod każdą ścieżką). Gdy kopie się różnią, świeży model bierze W z `enc_embedding`, a zainicjalizowany z `linear`, bo wczytuje kolejno do tego samego parametru. Sprawdzone: stan z `linear.W + 1` daje różne modele zależnie od tego, czy model był już uruchomiony. Dotyczy tylko niespójnego stanu, np. ręcznie zmienionego. Zadanie: F4 (zapis i odczyt, `strict`). |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1688,3 +1729,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-084 | 2026-12-15 | F3.9N-C, Claude Code | K-455, K-456 i K-457 (drobne, warstwy pomocnicze) zebrać w jedno małe T+N po M3, np. przy punkcie kontrolnym F3.14. Test K-455: licznik wywołań forwardu bloku z `ModuleList` bez wag w drugim kroku równy 1. K-456: `output_shape` po `initialize` równy kształtowi wyniku bez partii dla celu z osią partii, oraz decyzja, czy `Reshape` ma obejmować oś partii. K-457: `ValueError` z L, H i W. | przyjęta → nowe zadanie F3.14a (T+N, bez przeglądu C) po F3.14 w tabeli F3 i §6 (PLAN.md) |
 | Z-085 | 2026-12-15 | F3.10N-C, Claude Code | Przed F3.11 rozstrzygnąć Q-21, dopisać K-466 do F3.11, F3.11N i F3.11N-C i rozszerzyć zakres F3.11N o `nn/transformer/multihead_attention.py`. Bez tego zgodność token po tokenie z pkt 3 F3.11 (K-411) da się uzyskać tylko dla `pos_mode` none, sinusoidal i learnable. Test T: `DecoderBlock` (albo sama MHA z `context`) przy rotary, alibi i relative, kontekst innej długości niż cel, wynik token po tokenie równy pełnemu forwardowi. Przy wariancie (a) także test, że wynik uwagi krzyżowej nie zależy od przesunięcia pozycji zapytań. | przyjęta, wariant (a) (D-085) → K-466 w tabeli F3 i promptach F3.11, F3.11N i F3.11N-C, `multihead_attention.py` w zakresie F3.11N (PLAN.md) |
 | Z-086 | 2026-12-15 | F3.10N-C, Claude Code | Dopisać K-465 i K-467 do F3.14a (T+N) i rozszerzyć jej zakres o `nn/transformer/attention/linear_attention.py`. Testy: na GPU w `autocast` jedna w pełni zasłonięta próbka oraz `feature_map="relu"` przy φ(q) = 0 dają skończone gradienty, a zasłonięta próbka wynik i gradient zero. `MultiHeadAttention(attention=LinearAttention)` z maską z `make_pad_mask` daje ten sam wynik co z maską (B, S). Nie blokuje F3.11–F3.13, bo `Transformer` i bloki domyślnie używają `ScaledDotProductAttention`. | przyjęta → K-465 i K-467, a także K-468 (D-086) w tabeli F3 i prompcie F3.14a, trzy pliki uwagi i trzy pliki testów w zakresie F3.14a, nowy zalecany przegląd F3.14a-C (PLAN.md) |
+| Z-087 | 2026-12-16 | F3.11N-C, Claude Code | W punkcie kontrolnym F3.14 dopisać K-470 do szkicu F7 obok K-417 (generowanie GPT2, LLaMA i T5 ma przy cache podawać tylko nowe tokeny, T5 potrzebuje projekcji) i K-471 do szkicu F4 (zapis i odczyt, niespójne kopie wspólnej wagi). Nie blokuje F3.12 ani F3.13, bo przykład F3.13 pisze generowanie sam, a docstring `Transformer.forward` opisuje kontrakt cache. | nowa |

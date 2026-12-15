@@ -255,3 +255,24 @@ def test_model_settings(lunar):
     model.encoder(_ids([[1, 2]]), return_attn=True)
     for p in (model.enc_embedding.W, model.enc_pos_encoding.P):
         assert p.frozen and p.decay_exempt and p.lr_scale == 0.25
+
+
+# F3.11N-C: chunks longer than one token after a prefix need causal rows offset by the prefix
+# and the key padding of every earlier chunk. Single-token steps without padding see neither.
+@pytest.mark.parametrize("ops_backend", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)], indirect=True)
+@pytest.mark.parametrize("kind", ["decoder", "both"])
+@pytest.mark.parametrize("mode", ["learnable", "rotary"])
+def test_model_cache_padded_chunks(ops_backend, kind, mode):
+    if ops_backend.get_device() == "gpu":
+        ops_backend.set_dtype("float32")
+    model = _model(kind, padding_idx=0, pos_mode=mode)
+    src = _ids([[3, 5, 0, 0], [4, 1, 9, 8]])
+    tokens = _ids([[0, 0, 3, 5, 7, 2], [4, 0, 9, 8, 0, 6]])
+    context = (src,) if kind == "both" else ()
+    full = model(*context, tokens)[0]
+    cache, start = None, 0
+    for size in [2, 1, 3]:
+        step, _, cache = model(*context, tokens[:, start:start + size], cache=cache, use_cache=True)
+        assert cache[0]["self"][0].shape[2] == start + size
+        assert_close_torch(step, full[:, start:start + size])
+        start += size
