@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-15 — przyjęte Z-083 (K-453, K-454 w F3.11) i Z-084 (nowe F3.14a). Następne F3.10.
+Ostatnia aktualizacja: 2026-12-15 — F3.10 (T). Następne F3.10N.
 
 ---
 
@@ -14,8 +14,44 @@ Ostatnia aktualizacja: 2026-12-15 — przyjęte Z-083 (K-453, K-454 w F3.11) i Z
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.10** — kernele attention i `MultiHeadAttention` (T). |
-| Testy | F3.9N-C. `pytest` — 5344 passed, 0 failed, 0 xfailed. `pytest -m gpu` — 4158 passed, 0 failed, 0 xfailed (446 s, poza piaskownicą). `ruff check lunarlearn tests` — 68 wcześniejszych problemów, nowy test czysty. Ostatnie pełne slow w F3.2aN (63 passed). |
+| Następne zadanie | **F3.10N** — naprawa kerneli uwagi i `MultiHeadAttention` (K-205, K-405–K-410 i K-458–K-464). |
+| Testy | F3.10. `pytest` — 5365 passed, 0 failed, 63 xfailed. GPU F3.10 — 2 passed, 0 failed, 1 xfailed. `ruff check lunarlearn tests` — 68 wcześniejszych problemów, nowe pliki czyste. Ostatnie pełne GPU w F3.9N-C (4158 passed), slow w F3.2aN (63 passed). |
+
+### F3.10 — testy uwagi i MultiHeadAttention
+
+T na rework. Bez zmian biblioteki i PLAN.md. Razem z GPU 23 passed, 0 failed, 64 xfailed.
+Każdy xfail jest ścisły i wskazuje pierwszą przeszkodę. Na kopii poza repo po tymczasowym usunięciu przyczyn
+`--runxfail` dało 87 passed na CPU i GPU. GPU z osobnym CUPY_CACHE_DIR i OMP_NUM_THREADS=1.
+
+| Grupa | passed | xfailed | K |
+|---|---:|---:|---|
+| Kernele, maski, dropout, Q/K/V | 13 | 20 | K-205, K-405, K-408, K-458–K-460 |
+| MHA, projekcje, GQA, stan, cache (CPU) | 8 | 19 | K-406, K-407, K-409–K-410, K-461 |
+| MHA GPU, float32 i autocast | 2 | 1 | K-464 |
+| Pozycje, rel_bias, dekodowanie dwóch tokenów po prefiksie | 0 | 24 | K-406, K-407, K-409, K-461–K-463 |
+
+SDPA i torch.nn.MultiheadAttention potwierdzają zwykłą uwagę własną, krzyżową, przyczynową z maską i cache.
+Po samej poprawce K-205 padding 4D daje (2,1,2,3,5,4) zamiast (2,3,5,4) przez K-405.
+W K-408 kod już sumuje po czasie, ale (B,H,1,d) wymaga transpozycji do (B,H,d,1).
+Dla K-406 test prostokątnego biasu bez cache liczy obie pozycje od 0, przy dekodowaniu Q zaczyna od długości prefiksu.
+LocalAttention: po K-406 wycinać dwie ostatnie osie biasu (wiersz 43). W K-407 osobno sprawdzić K-461 i K-463.
+Dla K-410 testy porównują wszystkie sześć trybów z pełnym przebiegiem, w tym niezerowe uczone odchylenia.
+Dla K-409 i K-406 dodatkowo porównują dekodowanie z obliczeniem w torch bez cache.
+
+Kontrola czułości na kopii z tymczasowymi poprawkami, każda zmiana osobno, 8/8 wykrytych:
+
+| Zmiana | Test, który upadł |
+|---|---|
+| Bez dzielenia przez √d | `test_sdpa[None-ScaledDotProductAttention]` |
+| Maska dopiero po softmaxie | `test_sdpa[matrix-ScaledDotProductAttention]` |
+| Zamiana czasu i głowic przez pominięcie transpozycji | `test_mha[self]` |
+| RoPE tylko dla Q | `test_rope_complex[0]` |
+| Cache po powieleniu głowic | `test_cache[none-2]` |
+| ALiBi od i=0 | `test_alibi_slopes[8-3-3]` |
+| Suma mianownika po cechach | `test_linear_attention[3-6-elu]` |
+| Maska przyczynowa z k=1 | `test_causal_prefix` |
+
+Bez nowych D, Q i Z. F3.10N już obejmuje wszystkie xfaile. Poziom całego modułu pozostaje L0 do napraw.
 
 ### Przegląd F3.9N-C — F3.9 i F3.9N
 
@@ -1044,7 +1080,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Regularyzatory | `nn/regularizers/` | Zostaje | L2 | L0 | jacobian, hessian_trace (i inne wymagające pochodnych 2. rzędu — do ustalenia w F3) **zamrożone** (D-008, K-014). K-298, K-395–K-397 (F3.25), K-398 (F4). |
 | Reparametryzacje wag | `nn/normalization/` | Zostaje | L2 | L0 | K-015, K-097, K-399, K-400 (F3.26) |
 | ResBlocki, Inception, DeepSupervision | `nn/resblocks/`, `nn/inception/`, `nn/deepsupervision/` | Zostaje | L3 | L0 | K-304, K-351, K-401 (F3.17), K-402, K-403 (F3.18) |
-| Transformer, attention | `nn/transformer/` | Zostaje | L3 | L0 | F1.7N dodało `ops.elu` używane w linear attention. Otwarte K-035, K-205, K-232, K-269 i K-404–K-416 (F3.10, F3.11, F3.19) oraz brak `__init__.py` w `transformer/utils/`. |
+| Transformer, attention | `nn/transformer/` | Zostaje | L3 | L0 | F1.7N dodało `ops.elu` używane w linear attention. Otwarte K-035, K-205, K-232, K-269, K-404–K-416 i K-458–K-464 (F3.10N, F3.11, F3.19) oraz brak `__init__.py` w `transformer/utils/`. |
 | GAN | `nn/gans/` | Zostaje | L3 | L0 | `sample_noise` używa aktualnego typu wag przy włączonym i wyłączonym AMP (L1 dla tego pomocnika). K-255 dotyczy kar gradientowych, K-256 zwracanych strat, K-231 konstruktora `GANLoss`. |
 | Trainer | `train/trainer.py` | Rdzeń | L3 | L3 | F2.7N potwierdziło zgodność z PyTorchem, historię, akumulację, obsługę NaN/inf i walidację. Model przeucza jedną partię na CPU i na GPU z AMP i bez AMP. F2.8 potwierdziło zbieżność na pełnym MNIST we wszystkich trzech wariantach (M1). F2.8a potwierdziło ponowienie po przerwaniu na CPU i GPU z AMP oraz odrzucanie pustych epok. F3.6 potwierdziło zbieżność CNN na CIFAR-10 na GPU z AMP i bez AMP. Otwarte K-286 (callbacki, F4) oraz K-384–K-386 (schedulery krokowe i metryka, F3.24). |
 | Callbacki, metryki, grad processor, scheduler manager, freeze manager | `train/callbacks/`, `metrics/`, `gradient_processor/`, `scheduler_manager/`, `freezemanager/`, `utils/` | Zostaje | L2 | L2 częściowo | F2.6b rozszerza testy GradientProcessor i accuracy (K-341–K-345). F2.6aN potwierdza GradientProcessor, rejestrację i wywołania SchedulerManager na atrapach oraz accuracy. Pozostałe L0, K-023 i K-286 (F4). |
@@ -1477,6 +1513,13 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-455 | otwarte (drobne) | `nn/layers/checkpoint_block.py:39–42` | Przegląd F3.9N-C. Warunek rozgrzewki uznaje za leniwą każdą warstwę `BaseLayer` z `trainable=True` bez parametrów i `output_shape`. `ModuleList` i zagnieżdżony `CheckpointBlock` bez wag spełniają go zawsze, więc blok w każdym kroku wykonuje dodatkowy forward w `no_grad()` (licznik wywołań: 2 zamiast 1). Wynik i gradienty są poprawne. Poprawka: sprawdzać tylko warstwy liściowe (bez podwarstw `BaseLayer`). Zadanie: F3.14a (Z-084). |
 | K-456 | otwarte (drobne) | `nn/layers/reshape.py:24–25` | Przegląd F3.9N-C. `initialize` ustawia `output_shape = (prod(input_shape),)` niezależnie od docelowego kształtu. `Reshape(-1, 3, 4).initialize((12,))` daje (12,), a wynik ma próbki (3, 4). `Reshape(-1)` łączy też oś partii, więc wynik nie ma osi próbek. Wartość jest dziś tylko informacyjna (`Sequential` nie łączy kształtów). Zadanie: F3.14a (Z-084). |
 | K-457 | otwarte (drobne) | `nn/layers/patch_merging.py:17` | Przegląd F3.9N-C. `PatchMerging.forward` sprawdza `L == H * W` przez `assert`, jak K-451: `AssertionError` bez komunikatu, kontrola znika z `python -O`. Powinien być `ValueError` z L, H i W. Zadanie: F3.14a (Z-084). |
+| K-458 | otwarte | `nn/transformer/attention/scaled_dot_product_attention.py:39`, `flash_attention_like.py:39`, `local_attention.py:48`, `causal_scaled_dot_product_attention.py:32–40` | Dodanie −1e9 wszystkim logitom wiersza nie zeruje rozkładu. Dla całkowicie zasłoniętego zapytania SDPA daje zera i zerowy wkład do gradientów. W causal zasłonięte przez K-205 i K-405. F3.10N. |
+| K-459 | otwarte | `nn/transformer/attention/local_attention.py:48` | Indeksowanie maski jak pełnej 4D odrzuca (T,S) i wycina pustą oś czasu od drugiego wiersza dla (B,1,1,S). Potrzebne rozgłoszenie przed wycięciem okna. F3.10N. |
+| K-460 | otwarte | `nn/transformer/attention/local_attention.py:32` | Prawa granica okna używa długości Q zamiast K. Dla T=5, S=6 dwa ostatnie zapytania tracą szósty klucz przy promieniu 2. F3.10N. |
+| K-461 | otwarte | `nn/transformer/multihead_attention.py:37–42`, `attention/scaled_dot_product_attention.py:15`, `flash_attention_like.py:15`, `local_attention.py:16` | Po utworzeniu projekcji i rel_bias inicjalizatory pomijają `_apply_param_settings()`. Ustawienia frozen, decay_exempt i lr_scale z set_param przepadają. F3.10N. |
+| K-462 | otwarte | `nn/transformer/utils/positional_encoding.py:39` | `get_relative_position_index(2, 3)` wywołuje permute na ndarray (AttributeError). Potrzebna transpozycja osi (1,2,0). F3.10N obejmuje ten pomocnik, WindowAttention pozostaje w F3.19. |
+| K-463 | otwarte | `nn/transformer/attention/scaled_dot_product_attention.py:9–15`, `flash_attention_like.py:9–15`, `local_attention.py:9–16` | Po initialize kernele nadal mają trainable=False. parameters() pomija uczony rel_bias, więc zero_grad i optymalizator do niego nie docierają. Dotyczy też dziedziczącego causal. F3.10N. |
+| K-464 | otwarte | `nn/transformer/attention/scaled_dot_product_attention.py:25`, `flash_attention_like.py:25`, `local_attention.py:26`, `causal_scaled_dot_product_attention.py:16` | Na GPU bez AMP skala 1/xp.sqrt(d) w float64 promuje wyniki mnożenia z float32 do float64, w tym wagi uwagi i wynik MHA. Sonda d=4 dla tej samej macierzy z mnożnikiem Python 0.5 zachowuje float32. F3.10N. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
