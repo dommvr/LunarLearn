@@ -311,7 +311,7 @@ Po F2.8: W2 (dane dla strony, niżej).
 ### F3 — Pełne `nn`
 
 Zadania w kolejności wykonania. „T, N” to dwie sesje i dwa osobne commity. „T+N” to jedna sesja i dwa commity. Po każdym zadaniu z testami i naprawą
-jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STATUS.md §6 i §8, decyzje D-070–D-077 §4.
+jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12 i F3.14a. K i Z opisuje STATUS.md §6 i §8, decyzje D-070–D-077 §4.
 
 | ID | Typ | Zakres | Wyrocznia | K | Agent · effort |
 |---|---|---|---|---|---|
@@ -327,10 +327,11 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.8a | T+N | Normalizacje w `autocast` ze statystykami w float32 (D-083), kontrola liczby cech i kanałów | torch w float32 | K-446, K-448 | Codex · high, C: Claude Code · high |
 | F3.9 | T, N | Embedding, kodowanie pozycji, łatki, `ClassEncoding`, warstwy pomocnicze | torch, wzór | K-060, K-098, K-294, K-295, K-304, K-355, K-366, K-367, K-368, K-419, K-444, K-445, K-449 | Codex · high, C: Claude Code · high |
 | F3.10 | T, N | Kernele attention i `MultiHeadAttention` (maski, RoPE, ALiBi, GQA, cache) | torch, publikacje | K-205, K-405–K-410 | Codex · xhigh, C: Claude Code · xhigh |
-| F3.11 | T, N | `EncoderBlock`, `DecoderBlock`, `Transformer` | torch | K-232, K-269, K-404, K-411–K-414 | Codex · high, C: Claude Code · high |
+| F3.11 | T, N | `EncoderBlock`, `DecoderBlock`, `Transformer`, padding `Embedding` przy wspólnej wadze | torch | K-232, K-269, K-404, K-411–K-414, K-453, K-454 | Codex · high, C: Claude Code · high |
 | F3.12 | T+N | `Unigram.decode` | cykl encode/decode | K-046 | Codex · medium |
 | F3.13 | S | `examples/03_char_gpt.py` → **M3** | strata walidacyjna, próbka tekstu | — | Codex · high |
 | F3.14 | R | Krótki punkt kontrolny po M3 | | | Claude Code · high |
+| F3.14a | T+N | Drobne poprawki po F3.9N-C: rozgrzewka `CheckpointBlock`, `output_shape` w `Reshape`, walidacja `PatchMerging` | torch, licznik wywołań | K-455, K-456, K-457 | Codex · medium |
 | F3.15 | T, N | RNN, LSTM, GRU i komórki, `RecurrentDropout`, ConvLSTM | torch, wzór | K-060, K-061, K-265, K-296, K-351, K-369–K-372 | Codex · high, C: Claude Code · high |
 | F3.16 | T+N | Pozostałe straty i `GANLoss` | torch, wzór | K-231, K-373 | Codex · medium, C: Claude Code · high |
 | F3.17 | T, N | ResBlocki | torch | K-304, K-351, K-401 | Codex · high, C: Claude Code · high |
@@ -1545,7 +1546,8 @@ Zakres: lunarlearn/nn/transformer/encoder_block.py, decoder_block.py, feedforwar
 → tests/nn/transformer/test_blocks.py, test_transformer.py i test_masks.py.
 Wyrocznia: `torch.nn.TransformerEncoderLayer` i `TransformerDecoderLayer` (`norm_first` True i False) oraz mały Transformer złożony w torch
 z tych samych wag.
-Przeczytaj w docs/STATUS.md D-061, D-074, K-232, K-269, K-404 i K-411–K-414.
+Przeczytaj w docs/STATUS.md D-061, D-074, D-084, K-232, K-269, K-404, K-411–K-414, K-453, K-454 i „Przegląd F3.9N-C”.
+Dla K-453 i K-454 także nowe testy w tests/nn/layers/test_embedding.py (istniejących nie zmieniaj).
 
 1. Bloki: forward i gradienty wszystkich parametrów dla `pre` i `post`, z maską i bez niej, także `res_scale` różne od 1. `EncoderBlock` zgadzał
    się z PyTorchem już w sondzie.
@@ -1560,8 +1562,12 @@ Przeczytaj w docs/STATUS.md D-061, D-074, K-232, K-269, K-404 i K-411–K-414.
    gradient. Gradient wspólnej wagi to suma udziałów embeddingu i projekcji, jak w torch. `parameters()` podaje ją raz.
 9. `enc_share_weights=True` ma jeden zestaw wag bloków. Stan wczytany do nowego modelu daje ten sam wynik.
 10. Marker `slow`: `Transformer(decoder_only=True)` przeucza krótki tekst. Marker `gpu`: ten sam model w `autocast`.
+11. K-453: `Embedding` z `padding_idx` i ta sama waga użyta drugi raz, np. `ops.matmul(emb(ids), W)` po transpozycji oraz `Transformer`
+   z `padding_idx`. Gradient wiersza paddingu równy sumie udziału projekcji i zera z wyszukiwania, jak `nn.Embedding(padding_idx=...)`
+   ze wspólną wagą w torch, na CPU i GPU. Bez drugiego użycia wiersz paddingu nadal ma gradient zero.
+   K-454: `padding_idx=True` i `padding_idx=vocab_size` → `ValueError` już w konstruktorze. `padding_idx=-1` działa jak w torch (ostatni wiersz).
 Kontrola czułości: normalizacja po złej stronie skrótu, wspólny cache, maska źródła użyta dla celu, softmax w wyjściu, kopia wagi zamiast
-współdzielenia, brak biasu projekcji, pominięte `res_scale`.
+współdzielenia, brak biasu projekcji, pominięte `res_scale`, hook paddingu na parametrze zamiast na wyniku wyszukiwania.
 ```
 
 #### F3.11N — naprawa bloków i `Transformer`
@@ -1570,9 +1576,9 @@ współdzielenia, brak biasu projekcji, pominięte `res_scale`.
 
 ```text
 Zadanie F3.11N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-232, K-269 (część `Transformer`), K-404 i K-411–K-414 oraz wszystkie xfaile dodane w F3.11. Kontrakt: D-061, D-074 i prompt F3.11.
-Zakres zmian: lunarlearn/nn/transformer/encoder_block.py, decoder_block.py, feedforward.py, transformer.py i utils/masks.py. nn/layers/dense.py tylko
-wtedy, gdy współdzielenia wagi nie da się zrobić inaczej. train/models/nlp/ (K-269 w BERT i K-417) zostaje dla F7.
+Napraw: K-232, K-269 (część `Transformer`), K-404, K-411–K-414, K-453 i K-454 oraz wszystkie xfaile dodane w F3.11. Kontrakt: D-061, D-074
+i prompt F3.11. Zakres zmian: lunarlearn/nn/transformer/encoder_block.py, decoder_block.py, feedforward.py, transformer.py i utils/masks.py,
+a dla K-453 i K-454 lunarlearn/nn/layers/embedding.py. nn/layers/dense.py tylko wtedy, gdy współdzielenia wagi nie da się zrobić inaczej. train/models/nlp/ (K-269 w BERT i K-417) zostaje dla F7.
 - K-232 i K-404: argument nazywa się `use_cross_attn`. Sprawdzaj flagę, a nie obiekt uwagi, bo obiekt jest zawsze prawdą.
 - K-269: `Dense` tworzy parametry tylko przy `W is None`, więc ręcznie wstawiona waga zostawia `b` i kształty puste. Projekcja dostaje gotową
   wagę (vocab, d) w układzie domyślnym, a bias i kształty powstają normalnie. Współdzielenie działa także, gdy embedding inicjalizuje się
@@ -1580,6 +1586,9 @@ wtedy, gdy współdzielenia wagi nie da się zrobić inaczej. train/models/nlp/ 
 - K-411: cache z osobnymi wpisami dla uwagi własnej i krzyżowej.
 - K-412: usuń softmax z wyjścia i napisz w docstringu, że wynik to logity.
 - K-413: zbuduj osobno maskę źródła, maskę celu i maskę krzyżową.
+- K-453: zeruj gradient na wyniku wyszukiwania dla pozycji z `x == padding_idx` (np. hook gradientu na tensorze wyniku), a nie hookiem na `W`.
+  Wynik forwardu bez zmian, także gdy wiersz paddingu jest niezerowy.
+- K-454: sprawdzaj `vocab_size`, `emb_dim` i `padding_idx` w konstruktorze, z wartością w komunikacie. `bool` odrzucaj.
 Dopisz sha wdrożenia do D-074. W opisie commita pokaż, dlaczego softmax przed `CrossEntropy` spłaszcza gradient.
 ```
 
@@ -1598,6 +1607,8 @@ Oprócz punktów szablonu sprawdź:
 2. Sprawdź współdzielenie wagi po wczytaniu stanu do nowego modelu, także przed pierwszym forwardem, i po przeniesieniu na GPU.
 3. Generowanie z cache w partii z różnymi długościami i paddingiem, dla wszystkich trzech odmian modelu.
 4. Jeśli zmieniono `Dense`: czy testy F2.3 przechodzą, a zwykłe użycie warstwy działa tak samo?
+5. K-453: 20 kroków SGD i AdamW modelu ze wspólną wagą i paddingiem względem torch, także z zanikiem wag. Czy testy `Embedding` z F3.9
+   i F3.9N-C przechodzą bez zmian na CPU i GPU?
 ```
 
 #### F3.12 — `Unigram.decode` zachowuje białe znaki (T+N)
@@ -1653,6 +1664,29 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 6. K-421 (Z-066): graf bez `backward` czeka na `gc`, bo reguły w `ops.py` czytają `out.grad`. Zmierz w treningu z M2 i M3, czy to realny problem, i przedstaw
    właścicielowi wybór: osobne zadanie mechaniczne (reguła dostaje gradient jako argument) albo pozostawienie zasady „ewaluacja w `no_grad()`”.
 Commit po akceptacji: "plan: checkpoint F3 (M3)".
+```
+
+#### F3.14a — drobne poprawki warstw pomocniczych (T+N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F3.14a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
+Przeczytaj też wstęp „Faza F3” w §6 i w docs/STATUS.md K-455, K-456, K-457 oraz „Przegląd F3.9N-C”.
+Zakres testów: tests/nn/layers/test_utility_layers.py i test_embedding.py (istniejących nie zmieniaj).
+Zakres naprawy: lunarlearn/nn/layers/checkpoint_block.py, reshape.py i patch_merging.py.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki.
+1. K-455: `CheckpointBlock` z `ModuleList` bez wag (np. `LambdaLayer` z licznikiem wywołań) i z zagnieżdżonym `CheckpointBlock` bez wag. Od drugiego
+   kroku forward bloku wywołuje warstwy raz. Pierwszy krok bloku z leniwą warstwą nadal jest poprawny (testy F3.9 i F3.9N-C).
+2. K-456: `output_shape` po `initialize` równy kształtowi wyniku bez partii, np. dla `Reshape(-1, 3, 4)` na wejściu (N, 12). Najpierw
+   ustal z właścicielem kontrakt (Q w STATUS.md): czy cel `Reshape` obejmuje oś partii, jak dziś i jak w testach F3.9, czy ją pomija, jak w Keras.
+   Bez decyzji opisz oba warianty i nie pisz testu kształtu.
+3. K-457: `PatchMerging` z L ≠ H · W → `ValueError` z L, H i W.
+Kontrola czułości: rozgrzewka dla kontenerów bez wag, `output_shape` liczony z samego wejścia, `assert` zamiast `ValueError`.
+COMMIT 2 — naprawa. K-455: w warunku rozgrzewki bierz tylko warstwy liściowe (bez podwarstw `BaseLayer`). K-456 według decyzji właściciela.
+K-457: `ValueError` przed `reshape`. Uzupełnij angielskie docstringi `DropPath` (komunikat z wartością `keep_prob`) i `PatchMerging`.
+Zmiana jest mała, więc to zadanie nie ma przeglądu C.
 ```
 
 #### F3.15 — warstwy rekurencyjne (T)
@@ -2426,3 +2460,5 @@ Commit: "W{n}: ...".
 | 2026-12-15 | K-443 (nieaktualne `output_shape` w `DepthwiseSeparableConv2DTranspose`) w F3.7, F3.7N i F3.7N-C (Z-078). | Decyzja właściciela po F3.7. Plik warstwy separowalnej jest już w zakresie F3.7N, a testy F3.7 sprawdzają `output_shape` za blokadami K-203 i K-060. |
 | 2026-12-15 | K-444 (warstwa separowalna bez `output_shape` po samym `initialize` i z walidacją dopiero w forwardzie) i K-445 (komunikaty poolingu z wartością w krotce) w F3.9, F3.9N i F3.9N-C (Z-079). Zakres F3.9N obejmuje też `depthwise_separable_conv2d_transpose.py`, `maxpool2d.py` i `averagepool2d.py`. | Decyzja właściciela po F3.7N-C. Oba problemy są drobne i dotyczą tego samego wzorca co K-355 w F3.9: kształt i walidacja warstw pomocniczych. |
 | 2026-12-15 | K-449 (hooki aktywacji wejścia gubione przez rzutowanie normalizacji w `autocast`) w F3.9, F3.9N i F3.9N-C (Z-082). Zakres F3.9N obejmuje też pięć plików normalizacji. | Decyzja właściciela po F3.8a-C. Poprawka to jedna linia w każdej klasie, a F3.9N i tak rozszerza zakres o drobne poprawki spoza warstw pomocniczych (Z-079). |
+| 2026-12-15 | K-453 (hook paddingu `Embedding` na parametrze zeruje udział wspólnej projekcji) i K-454 (brak walidacji argumentów `Embedding`) w F3.11, F3.11N i F3.11N-C (Z-083). Zakres F3.11N obejmuje też `nn/layers/embedding.py`. | Decyzja właściciela po F3.9N-C. F3.11 pkt 8 wymaga sumy udziałów wspólnej wagi jak w torch, czego obecny hook nie pozwala spełnić przy `padding_idx`. |
+| 2026-12-15 | Nowe zadanie F3.14a (T+N, bez przeglądu C) dla K-455, K-456 i K-457 (Z-084), po punkcie kontrolnym F3.14. | Decyzja właściciela po F3.9N-C. Trzy drobne problemy warstw pomocniczych, bez wpływu na M3. F3.14 jako R nie zmienia kodu. |
