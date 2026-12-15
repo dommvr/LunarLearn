@@ -26,10 +26,11 @@ class GlobalAveragePool2D(BaseLayer):
         super().__init__(trainable=False)
 
     def initialize(self, input_shape):
-        # input_shape: (C, H, W)
-        n_C, n_H, n_W = input_shape
-        self.filters = n_C
-        self.output_shape = (n_C,)
+        """Set output_shape to (C,) for a (C, H, W) input tuple."""
+        self.input_shape = input_shape
+        self.n_C, _, _ = input_shape
+        self.filters = self.n_C
+        self.output_shape = (self.n_C,)
 
     def forward(self, A_prev: Tensor) -> Tensor:
         """
@@ -37,14 +38,9 @@ class GlobalAveragePool2D(BaseLayer):
 
         Args:
             A_prev (Tensor): Input tensor of shape (N, C, H, W).
-            training (bool, optional): Indicates training mode. Currently unused
-                but included for API consistency.
 
         Returns:
             Tensor: Tensor of shape (N, C) containing spatial averages.
         """
-        
-        # Compute mean over H and W
-        A = ops.mean(A_prev, axis=(2, 3))
-
-        return A
+        self.initialize(A_prev.shape[1:])
+        return ops.mean(A_prev, axis=(2, 3))

@@ -49,8 +49,8 @@ def _check(layer, shape, dtype=None):
 
 
 @pytest.mark.parametrize("cls", [
-    pytest.param(MaxPool2D, marks=pytest.mark.xfail(strict=True, reason="K-291")),  # then K-357
-    pytest.param(AveragePool2D, marks=pytest.mark.xfail(strict=True, reason="K-357")),
+    pytest.param(MaxPool2D),
+    pytest.param(AveragePool2D),
 ])
 @pytest.mark.parametrize("kernel", [2, 3])
 @pytest.mark.parametrize("stride", [1, 2, 3])
@@ -61,7 +61,7 @@ def test_pool_windows(ops_backend, cls, kernel, stride):
 
 
 @pytest.mark.parametrize("cls", [
-    pytest.param(MaxPool2D, marks=pytest.mark.xfail(strict=True, reason="K-291")),  # then K-358
+    pytest.param(MaxPool2D),
     AveragePool2D,
 ])
 def test_pool_negative_border(ops_backend, cls):
@@ -69,8 +69,8 @@ def test_pool_negative_border(ops_backend, cls):
 
 
 @pytest.mark.parametrize("cls", [
-    pytest.param(MaxPool2D, marks=pytest.mark.xfail(strict=True, reason="K-291")),  # then K-356, K-358
-    pytest.param(AveragePool2D, marks=pytest.mark.xfail(strict=True, reason="K-356")),
+    pytest.param(MaxPool2D),
+    pytest.param(AveragePool2D),
 ])
 @pytest.mark.parametrize("stride", [1, 2, 3])
 def test_pool_same(ops_backend, cls, stride):
@@ -81,7 +81,6 @@ def test_pool_same(ops_backend, cls, stride):
         assert layer.output_shape == (1, -(-h // stride), -(-w // stride))
 
 
-@pytest.mark.xfail(strict=True, reason="K-355")
 @pytest.mark.parametrize("cls", [MaxPool2D, AveragePool2D])
 def test_pool_reuses_layer(lunar, cls):
     layer = cls(2, 2)
@@ -92,7 +91,6 @@ def test_pool_reuses_layer(lunar, cls):
     assert layer.output_shape == (1, 2, 5)
 
 
-@pytest.mark.xfail(strict=True, reason="K-434")
 @pytest.mark.parametrize("cls", [MaxPool2D, AveragePool2D])
 @pytest.mark.parametrize("kernel", [2, 3])
 def test_pool_rejects_excess_padding(lunar, cls, kernel):
@@ -115,7 +113,6 @@ def test_global_average(ops_backend):
     _check(layer, (1, 4, 1, 5))
 
 
-@pytest.mark.xfail(strict=True, reason="K-355")
 def test_global_average_reuses_layer(lunar):
     layer = GlobalAveragePool2D()
     layer.initialize((3, 6, 8))
@@ -124,7 +121,6 @@ def test_global_average_reuses_layer(lunar):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-291")  # then K-358
 def test_max_pool_half(lunar, gpu, monkeypatch):
     monkeypatch.setattr(amp, "STATE", amp._AmpState())
     lunar.use_gpu(warmup=False)
@@ -135,7 +131,6 @@ def test_max_pool_half(lunar, gpu, monkeypatch):
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="K-291")  # then K-357
 def test_pool_overfits_one_batch(lunar):
     model = Sequential(Conv2D(8, 3), MaxPool2D(2, 2), Conv2D(8, 3), GlobalAveragePool2D(), Dense(3))
     optimizer = SGD(learning_rate=0.05)
