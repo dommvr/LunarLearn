@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-15 — F3.9N (naprawy). Następny przegląd F3.9N-C.
+Ostatnia aktualizacja: 2026-12-15 — przegląd F3.9N-C. Następne F3.10.
 
 ---
 
@@ -14,8 +14,62 @@ Ostatnia aktualizacja: 2026-12-15 — F3.9N (naprawy). Następny przegląd F3.9N
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.9N-C** — zalecany przegląd F3.9 i F3.9N, potem F3.10. |
-| Testy | F3.9N. `pytest` — 5343 passed, 0 failed, 0 xfailed. `pytest -m gpu` — 4157 passed, 0 failed, 0 xfailed (581 s, poza piaskownicą z dostępem do CIFAR-10). `ruff check lunarlearn tests` — 68 wcześniejszych problemów (było 69). Ostatnie pełne slow w F3.2aN (63 passed). |
+| Następne zadanie | **F3.10** — kernele attention i `MultiHeadAttention` (T). Przed F3.11 rozstrzygnąć Z-083. |
+| Testy | F3.9N-C. `pytest` — 5344 passed, 0 failed, 0 xfailed. `pytest -m gpu` — 4158 passed, 0 failed, 0 xfailed (446 s, poza piaskownicą). `ruff check lunarlearn tests` — 68 wcześniejszych problemów, nowy test czysty. Ostatnie pełne slow w F3.2aN (63 passed). |
+
+### Przegląd F3.9N-C — F3.9 i F3.9N
+
+Sprawdzono `35e4f69`, `5431ac4` i `dc44474`. Naprawy są poprawne i usuwają przyczyny. W N z testów usunięto wyłącznie markery `xfail`
+(zostały dwa nieaktualne komentarze o zasłoniętych K). Opisy commitów poprawnie wyjaśniają błędy, także przesunięcie masek dropout przy
+rekalkulacji (dy/dx = maska dla y = maska · x). D-084 (opcjonalny `padding_idx`) wynika wprost z promptu F3.9N. Bez zmian w `amp/`.
+Nowe K-453–K-457, propozycje Z-083 i Z-084. Dopisano 2 przypadki (D-076).
+
+- **Trening względem PyTorcha** (punkty 1–3). `Embedding(7, 5, padding_idx=2)` i uczone `PositionalEncoding(5, 8)`, 20 kroków SGD, Adam i AdamW,
+  SGD z zanikiem wag 0,3 i AdamW z 0,3. Każdy krok ma padding i powtórzony indeks, a długość sekwencji zmienia się 3 → 8 → 5 → 1 i partia 2 ↔ 3.
+  Wyrocznia `nn.Embedding(padding_idx=2)` i `nn.Parameter` z tymi samymi wagami. Wagi po każdym kroku zgodne do 10⁻¹⁰ (CPU, float64) i 2·10⁻⁵
+  (GPU, float32) we wszystkich 20 konfiguracjach (także z wierszem paddingu ustawionym na niezerowy). Wiersz paddingu zachowuje się jak
+  w PyTorchu: zerowy zostaje zerem, niezerowy maleje tylko przez zanik wag (SGD o 1,17, AdamW o 0,667, tak samo w torch). Kształty wag
+  się nie zmieniają. Ponowne losowanie wag przy kolejnym wywołaniu Embedding, PositionalEncoding i ClassEncoding wykrywają istniejące testy.
+- **Wiązanie wag** (K-453). Hook paddingu jest zarejestrowany na parametrze, więc zeruje też gradient wiersza paddingu z innych użyć tej
+  samej wagi. `ops.matmul(emb(ids), W.T)` daje w LunarLearn gradient wiersza 0 równy zeru, a w PyTorchu [0,733; −0,202; −0,646].
+  `Transformer` wiąże `linear.W` z `enc_embedding.W` (`transformer.py:82`), a F3.11 pkt 8 wymaga sumy obu udziałów jak w torch.
+- **K-419** (punkt 5). Sonda zapisuje maski z wyników `Dropout` i `DropPath` i liczy w PyTorchu pochodną zwróconego wyniku. Zgodne na CPU
+  i GPU po 5 ziaren: blok leniwy, zagnieżdżony `CheckpointBlock`, blok z częścią wag gotową, stan wczytany do nowego leniwego bloku (płaskiego
+  i zagnieżdżonego; wagi równe źródłu). Na pakiecie z `35e4f69` na CPU wszystkie te warianty dają błąd gradientu 8–25. Tryby warstw
+  po rozgrzewce przywrócone, BatchNorm zgodny z `torch.utils.checkpoint`.
+- **Powtarzalność na GPU** (punkt 4). `DropPath` sam i `CheckpointBlock` (płaski i zagnieżdżony, leniwy i gotowy) z `DropPath`
+  i `Dropout` dają przy tym samym ziarnie identyczne wyniki i gradienty bit w bit, na CPU i GPU.
+- **K-444 i K-445** (punkt 6). `DepthwiseSeparableConv2DTranspose`: jądra 3, (2, 3) i 1, kroki 1, 2, 3 i (1, 3), padding 0, 1, „same” i (1, 0),
+  dwa rozmiary wejścia. We wszystkich 96 konfiguracjach na CPU i GPU `output_shape` po samym `initialize` równa się kształtowi pierwszego
+  forwardu i rozmiarowi `F.conv_transpose2d` (dla paddingu liczbowego). Drugi rozmiar wejścia nie zmienia wag. Komunikaty `MaxPool2D`
+  i `AveragePool2D` podają wartość użytkownika (`True`, `(2, 2)`, `2.0`, `'valid'`), `np.int64` jest przyjmowane i zamieniane na `int`.
+  Oba pliki testów przechodzą z GPU.
+- **K-449** (punkt 7). Hook `out * 0.5` na wejściu LayerNorm, GroupNorm, InstanceNorm, RMSNorm i BatchNorm2D (trening i ewaluacja), GPU:
+  w `autocast`, w `checkpoint(layer, x)` i w `CheckpointBlock` liczba wywołań w forwardzie jest jak bez `autocast` (3, 1, 3, 2, 3 i 1),
+  rekalkulacja wywołuje je ponownie, a wynik i gradient wejścia są zgodne z przebiegiem bez `autocast` i bez `checkpoint` (dx do 4·10⁻⁴
+  względnie, float16). Testy F3.8a i F3.8a-C są niezmienione i przechodzą z GPU.
+- **Rozgrzewka przy każdym kroku** (K-455). Warunek w `CheckpointBlock` traktuje jak leniwą warstwę każdy `BaseLayer` z `trainable=True` bez
+  parametrów i `output_shape`. `ModuleList` i zagnieżdżony `CheckpointBlock` bez wag spełniają go zawsze, więc blok robi dodatkowy forward
+  w `no_grad()` w każdym kroku (sonda z licznikiem wywołań: 2 zamiast 1). Poprawność bez zmian.
+- **Drobne.** `Embedding(6, 4, padding_idx=True)` zeruje całą tabelę i gradient wszystkich wierszy na obu urządzeniach, a `padding_idx=6` pada
+  dopiero przy pierwszym forwardzie surowym `IndexError` (K-454). `Reshape(-1, 3, 4).initialize((12,))` ustawia `output_shape == (12,)`,
+  choć wynik ma próbki (3, 4); `test_reshape` nie sprawdza tej wartości (K-456). `PatchMerging` sprawdza długość przez `assert` (K-457).
+  `DropPath` nie ma docstringu, a komunikat „keep_prob must be in (0, 1].” nie podaje wartości (§6.2, poza zakresem N).
+
+**Kontrola czułości na kopii poza repo.** 29 uszkodzeń, każde osobno, odpowiednie pliki testów z GPU. Wszystkie 15 z promptu T wykryto: brak
+zerowania gradientu paddingu (`test_lookup`, `test_padding_grid_gradient`), zamiana sin i cos oraz wykładnik bez czynnika 2 (`test_positions`),
+zamiana H i W łatek oraz siatka zapamiętana z pierwszego obrazu (`test_patches`), maska na element i brak dzielenia (`test_drop_path`), brak
+rozgrzewki przed `checkpoint` (`test_lazy_checkpoint`), kształt bez kroku (`test_separable_initialize_shape`), krotka w komunikacie
+(`test_pool_message`), pominięte przeniesienie hooków osobno w każdej z pięciu normalizacji (`test_autocast_input_hook`,
+`test_batchnorm_autocast_input_hook`). Z 14 własnych 12 wykryto: `all` zamiast `any` w warunku rozgrzewki, brak przywrócenia trybów,
+rozgrzewka w trybie treningu (`test_checkpoint_statistics`), dopuszczone ujemne indeksy, ponowna inicjalizacja przy każdym wywołaniu
+w Embedding, PositionalEncoding i ClassEncoding, `>=` w limicie `max_len`, brak ustawień w Embedding, brak ustawień depthwise
+(`test_transpose_parameter_settings`), padding pominięty w etapie depthwise, brak górnej granicy paddingu poolingu. Przeszły: szukanie leniwych
+warstw tylko na najwyższym poziomie bloku oraz zły `output_shape` w `Reshape` (sama wartość jest błędna, K-456, więc bez testu).
+
+**Dopisane testy (D-076).** `test_utility_layers.py::test_nested_lazy_checkpoint` (CPU i GPU): blok `[Dense gotowy, Dropout,
+Sequential(Dense leniwy, Dropout)]`, gradient pierwszego kroku równy pochodnej zwróconego wyniku przy odczytanych maskach. Wykrywa szukanie
+leniwych warstw tylko na najwyższym poziomie, a także brak rozgrzewki i `all` zamiast `any`.
 
 ### F3.9N — naprawy embeddingów i warstw pomocniczych (`5431ac4`)
 
@@ -1418,6 +1472,11 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-450 | naprawione (`5431ac4`) | `nn/layers/embedding.py:29` | Embedding odrzuca indeksy spoza [0, vocab_size) przed indeksowaniem CPU i GPU. |
 | K-451 | naprawione (`5431ac4`) | `nn/layers/patch_embedding.py:19,26` | PatchEmbedding sprawdza podzielność H i W przy każdym wywołaniu i zgłasza ValueError. |
 | K-452 | naprawione (`5431ac4`) | `nn/layers/conv_patch_embedding.py:16–17` | ConvPatchEmbedding odrzuca niepełne łatki przed konwolucją. |
+| K-453 | otwarte | `nn/layers/embedding.py:35`, `nn/transformer/transformer.py:82` | Przegląd F3.9N-C. Hook zerujący wiersz `padding_idx` jest zarejestrowany na parametrze `W`, więc zeruje gradient tego wiersza ze wszystkich użyć wagi. Przy wiązaniu wag (`Transformer`: `linear.W = enc_embedding.W`) projekcja wyjściowa nie uczy wiersza paddingu. Przykład: `ops.matmul(emb(ids), W.T)` daje w LunarLearn gradient wiersza 0 równy zeru, w PyTorchu [0,733; −0,202; −0,646]. PyTorch zeruje tylko udział wyszukiwania. Poprawka: zerować gradient na wyjściu wyszukiwania dla pozycji z `x == padding_idx` (np. hook na tensorze wyniku albo własny backward gather), a nie na parametrze. Zadanie: Z-083. |
+| K-454 | otwarte (drobne) | `nn/layers/embedding.py:19–35` | Przegląd F3.9N-C. Konstruktor nie sprawdza argumentów. `padding_idx=True` jest indeksem logicznym: `W[True] = 0` zeruje całą tabelę, a hook zeruje gradient wszystkich wierszy (CPU i GPU). `padding_idx=6` przy słowniku 6 pada dopiero przy pierwszym forwardzie surowym `IndexError` z NumPy lub CuPy. Brak też kontroli `vocab_size` i `emb_dim`. PyTorch odrzuca `padding_idx` spoza [−V, V). Zadanie: Z-083. |
+| K-455 | otwarte (drobne) | `nn/layers/checkpoint_block.py:39–42` | Przegląd F3.9N-C. Warunek rozgrzewki uznaje za leniwą każdą warstwę `BaseLayer` z `trainable=True` bez parametrów i `output_shape`. `ModuleList` i zagnieżdżony `CheckpointBlock` bez wag spełniają go zawsze, więc blok w każdym kroku wykonuje dodatkowy forward w `no_grad()` (licznik wywołań: 2 zamiast 1). Wynik i gradienty są poprawne. Poprawka: sprawdzać tylko warstwy liściowe (bez podwarstw `BaseLayer`). Zadanie: Z-084. |
+| K-456 | otwarte (drobne) | `nn/layers/reshape.py:24–25` | Przegląd F3.9N-C. `initialize` ustawia `output_shape = (prod(input_shape),)` niezależnie od docelowego kształtu. `Reshape(-1, 3, 4).initialize((12,))` daje (12,), a wynik ma próbki (3, 4). `Reshape(-1)` łączy też oś partii, więc wynik nie ma osi próbek. Wartość jest dziś tylko informacyjna (`Sequential` nie łączy kształtów). Zadanie: Z-084. |
+| K-457 | otwarte (drobne) | `nn/layers/patch_merging.py:17` | Przegląd F3.9N-C. `PatchMerging.forward` sprawdza `L == H * W` przez `assert`, jak K-451: `AssertionError` bez komunikatu, kontrola znika z `python -O`. Powinien być `ValueError` z L, H i W. Zadanie: Z-084. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1439,7 +1498,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`.
-Ostatni numer: Z-081.
+Ostatni numer: Z-084.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -1470,3 +1529,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-080 | 2026-12-15 | F3.8N-C, Claude Code | Przed F3.11 i F3.13 (M3 z `--amp`) dodać zadanie T+N „normalizacje w `autocast`” dla K-446 i K-448. Zakres: pięć plików normalizacji z F3.8N, testy w `test_normalization.py` i `test_batchnorm.py`. Decyzja właściciela: (a) każda normalizacja liczy statystyki, `+ epsilon` i odwrotność pierwiastka w `backend.DTYPE`, np. rzutuje wejście pod `_suspend_casting()` i zwraca wynik w tym typie, jak `layer_norm` w PyTorchu, albo (b) `dispatch_amp` nie obniża typu argumentu float32 w `add`, gdy drugi to skalar Pythona. (b) zmienia `amp`, więc dotyczy całego rdzenia i wymaga przeglądu xhigh. Testy: s ∈ {10⁻³, 300} i d = 512 w `autocast` z wyrocznią PyTorch w float32, skończony gradient, a dla K-448 `ValueError` po zmianie liczby kanałów lub cech, także na 1. | przyjęta, wariant (a) (D-083) → F3.8a i F3.8a-C po F3.8N-C (tabela F3, zależności i prompty w PLAN.md) |
 | Z-081 | 2026-12-15 | F3.8N-C, Claude Code | Dopisać K-447 do szkicu F4, do punktu „niezgodne kształty w `load_state_dict` → czytelny błąd”. Kontrola powinna objąć `Parameter.load_state_dict` i `Tensor.load_state_dict` (dane i gradient) oraz stan odłożony do pierwszego forwardu. Test: stara waga LayerNorm (1, 3, 4) przy nowej (4,) i stan (4,) przy wadze (3, 4) dają `ValueError` z nazwą parametru i oboma kształtami. | przyjęta → K-447 w szkicu F4 (PLAN.md) |
 | Z-082 | 2026-12-15 | F3.8a-C, Claude Code | Dopisać K-449 do F3.9 i F3.9N, jak Z-079 dla K-444 i K-445. Test T z markerem `gpu` w `test_normalization.py` i `test_batchnorm.py`: hook aktywacji na wejściu każdej z pięciu normalizacji w `autocast` wywołuje się dla tych samych operacji co bez `autocast` (LayerNorm: `mean`, `var`, `subtract`). Poprawka N: w `forward` pięciu klas przenieść `_activation_hooks` na wynik `Z.astype(...)`, jak `amp._cast_arg_to`. Zakres F3.9N trzeba rozszerzyć o pięć plików normalizacji. Alternatywa: osobne małe T+N przed F3.11. | przyjęta → K-449 w tabeli F3 i promptach F3.9, F3.9N i F3.9N-C, zakres F3.9N rozszerzony o pięć plików normalizacji (PLAN.md) |
+| Z-083 | 2026-12-15 | F3.9N-C, Claude Code | Dopisać K-453 i K-454 do F3.11 i F3.11N i rozszerzyć zakres F3.11N o `nn/layers/embedding.py`. F3.11 pkt 8 wymaga, by gradient wspólnej wagi był sumą udziałów embeddingu i projekcji jak w torch, a obecny hook paddingu zeruje udział projekcji w wierszu paddingu. Test T: `Transformer` (lub sam `Embedding` z `ops.matmul(h, W.T)`) z `padding_idx`, gradient wiersza paddingu porównany z `nn.Embedding(padding_idx)` z wiązaniem wag; `padding_idx=True` i `padding_idx=V` → `ValueError` w konstruktorze. Alternatywa: osobne małe T+N przed F3.11. | otwarta |
+| Z-084 | 2026-12-15 | F3.9N-C, Claude Code | K-455, K-456 i K-457 (drobne, warstwy pomocnicze) zebrać w jedno małe T+N po M3, np. przy punkcie kontrolnym F3.14. Test K-455: licznik wywołań forwardu bloku z `ModuleList` bez wag w drugim kroku równy 1. K-456: `output_shape` po `initialize` równy kształtowi wyniku bez partii dla celu z osią partii, oraz decyzja, czy `Reshape` ma obejmować oś partii. K-457: `ValueError` z L, H i W. | otwarta |

@@ -149,6 +149,28 @@ def test_lazy_checkpoint(ops_backend):
     _check(out, expected, pairs)
 
 
+@pytest.mark.parametrize("ops_backend", [
+    pytest.param("cpu"),
+    pytest.param("gpu", marks=pytest.mark.gpu),
+], indirect=True)
+def test_nested_lazy_checkpoint(ops_backend):
+    # Only a layer inside a nested container lacks weights; the block must still find it.
+    if backend.get_device() == "gpu":
+        backend.set_dtype("float32")
+    backend.set_seed(41)
+    a, b = Dense(16), Dense(4)
+    a.initialize((3,))
+    first, second = _RecordDropout(0.5), _RecordDropout(0.5)
+    x = Tensor(np.random.randn(8, 3), requires_grad=True)
+    out = CheckpointBlock([a, first, Sequential(b, second)])(x)
+    assert first.nonzero and second.nonzero
+    pairs = [(p, to_torch(p, requires_grad=True)) for p in (x, a.W, a.b, b.W, b.b)]
+    tx, w1, b1, w2, b2 = (ref for _, ref in pairs)
+    hidden = F.linear(tx, w1, b1.flatten()) * first.mask * 2
+    expected = F.linear(hidden, w2, b2.flatten()) * second.mask * 2
+    _check(out, expected, pairs)
+
+
 @pytest.mark.parametrize("ready", [True, False])
 def test_checkpoint_statistics(lunar, ready):
     bn = BatchNorm1D()
