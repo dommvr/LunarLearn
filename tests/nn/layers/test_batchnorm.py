@@ -473,3 +473,12 @@ def test_autocast_affine(lunar, gpu, monkeypatch, training):
     assert_close_torch(layer.b.grad.reshape(-1), ref.bias.grad)
     for name in _STATS:
         assert_close_torch(getattr(layer, name).reshape(-1), getattr(ref, name))
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("training", [True, False])
+@pytest.mark.xfail(strict=True, reason="K-449")
+def test_batchnorm_autocast_input_hook(lunar, gpu, monkeypatch, training):
+    from tests.nn.layers.test_normalization import _check_input_hook
+
+    _check_input_hook(lunar, monkeypatch, BatchNorm2D, training)

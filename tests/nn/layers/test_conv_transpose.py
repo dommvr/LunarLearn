@@ -395,3 +395,20 @@ def test_transpose_rejects_empty_output(lunar, padding):
         layer(Tensor(np.ones((1, 2, 2))))
     with pytest.raises(RuntimeError):
         F.conv_transpose1d(torch.ones(1, 2, 2), torch.ones(2, 3, 1), padding=padding)
+
+
+@pytest.mark.parametrize("padding, stride", [(0, 1), (0, 2), ("same", 2)])
+@pytest.mark.xfail(strict=True, reason="K-444")
+def test_separable_initialize_shape(lunar, padding, stride):
+    layer = DepthwiseSeparableConv2DTranspose(5, 3, strides=stride, padding=padding)
+    layer.initialize((3, 4, 6))
+    shape = layer.output_shape
+    out = layer(Tensor(np.ones((2, 3, 4, 6))))
+    assert shape == out.shape[1:]
+
+
+@pytest.mark.parametrize("argument, value", [("filters", True), ("strides", 0), ("kernel_size", 1.5)])
+@pytest.mark.xfail(strict=True, reason="K-444")
+def test_separable_constructor(lunar, argument, value):
+    with pytest.raises(ValueError):
+        DepthwiseSeparableConv2DTranspose(**{"filters": 5, "kernel_size": 3, argument: value})

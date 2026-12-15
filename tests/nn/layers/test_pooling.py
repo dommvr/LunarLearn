@@ -183,3 +183,19 @@ def test_pool_overfits_one_batch(lunar):
     logits = model(x)
     assert loss(logits, y).item() < 0.05
     np.testing.assert_array_equal(logits.data.argmax(axis=1), y.data)
+
+
+@pytest.mark.parametrize("cls", [MaxPool2D, AveragePool2D])
+@pytest.mark.parametrize("argument, value", [
+    ("pool_size", True), ("pool_size", (2, 2)), ("strides", 0), ("padding", -1), ("padding", "valid"),
+])
+@pytest.mark.xfail(strict=True, reason="K-445")
+def test_pool_message(lunar, cls, argument, value):
+    with pytest.raises(ValueError) as error:
+        cls(**{"pool_size": 3, "strides": 2, argument: value})
+    message = str(error.value)
+    assert argument in message
+    if value == "valid":
+        assert "same" in message
+    else:
+        assert f"got {value}" in message

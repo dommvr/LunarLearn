@@ -329,3 +329,48 @@ def test_changed_leading_size(lunar, make, size):
         layer(Tensor(_values(shape)))
     assert type(layer).__name__ in str(error.value)
     assert "4" in str(error.value) and str(size) in str(error.value)
+
+
+def _check_input_hook(lunar, monkeypatch, make, training=True):
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    lunar.set_dtype("float32")
+    lunar.use_gpu(warmup=False)
+    lunar.set_mixed_precision(True)
+    values = np.random.randn(*_SHAPE).astype(np.float16)
+    grad = backend.xp.asarray(np.random.randn(*_SHAPE), dtype=backend.DTYPE)
+
+    def run(mixed, hooked):
+        layer = make()
+        if not training:
+            layer.eval()
+        seen = []
+
+        def halve(out):
+            seen.append(out.grad_fn)
+            return out * 0.5
+
+        x = Tensor(values, dtype=backend.xp.float16 if mixed else backend.DTYPE, requires_grad=True)
+        if hooked:
+            x.register_activation_hook(halve)
+        with amp.autocast(enabled=mixed):
+            out = layer(x)
+        assert out.dtype == backend.DTYPE
+        out.backward(grad)
+        return seen, out.data, x.grad
+
+    _, plain, dx = run(False, False)
+    ops, expected, expected_dx = run(False, True)
+    assert ops
+    assert not backend.xp.allclose(expected, plain)
+    assert not backend.xp.allclose(expected_dx, dx)
+    actual_ops, actual, actual_dx = run(True, True)
+    assert actual_ops == ops
+    assert_close_torch(actual, expected)
+    assert_close_torch(actual_dx, expected_dx.astype(values.dtype))
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("make", _SMALL, ids=_NAMES)
+@pytest.mark.xfail(strict=True, reason="K-449")
+def test_autocast_input_hook(lunar, gpu, monkeypatch, make):
+    _check_input_hook(lunar, monkeypatch, make)
