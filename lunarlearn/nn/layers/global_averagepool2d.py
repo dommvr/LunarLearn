@@ -4,23 +4,16 @@ from lunarlearn.core import Tensor, ops
 
 class GlobalAveragePool2D(BaseLayer):
     """
-    Global Average Pooling layer for 2D feature maps.
+    Average each spatial feature map of a (N, C, H, W) input.
 
-    This layer computes the mean value across the spatial dimensions (H, W)
-    for each channel, reducing (N, C, H, W) input to (N, C). It is often used
-    before fully connected layers to reduce parameters and spatial dimensions.
+    The output has shape (N, C), with y[n, c] = sum(x[n, c, :, :]) / (H * W).
 
-    Attributes:
-        n_C (int):
-            Number of channels in the input tensor.
-        output_shape (tuple):
-            Output tensor shape (C,) after pooling.
-
-    Methods:
-        initialize(input_shape):
-            Sets up the layer based on input shape (C, H, W).
-        forward(A_prev: Tensor) -> Tensor:
-            Computes the mean over spatial dimensions and returns (N, C).
+    Attributes
+    ----------
+    n_C : int
+        Number of input channels.
+    output_shape : tuple
+        Latest output shape (C,), excluding the batch.
     """
     def __init__(self):
         super().__init__(trainable=False)

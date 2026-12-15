@@ -64,7 +64,7 @@ class ConvND(BaseLayer):
                  w_init='auto', uniform=False, gain=1, groups=1, dilation=1, bias=True):
         if dim not in (1, 2, 3):
             raise ValueError(f"dim must be 1, 2, or 3, got {dim!r}")
-        if not isinstance(filters, Integral) or filters <= 0:
+        if isinstance(filters, bool) or not isinstance(filters, Integral) or filters <= 0:
             raise ValueError(f"filters must be a positive integer, got {filters!r}")
 
         try:

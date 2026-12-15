@@ -1,44 +1,51 @@
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, ops
-from lunarlearn.core.tensor.utils import _window_geometry
+from lunarlearn.core.tensor.utils import _to_tuple, _window_geometry
 
 
 class AveragePool2D(BaseLayer):
     """
-    Reduce each square spatial window independently per sample and channel.
+    Average each square window of a (N, C, H, W) input.
 
-    The mean divides the sum by pool_size ** 2, including padded zeros.
+    For each sample and channel, y[i, j] = sum(window[i, j]) / k**2.
+    Padded zeros count towards the divisor.
+    The output has shape (N, C, H_out, W_out).
 
-    Args:
-        pool_size (int): Positive side length k of the pooling window.
-        strides (int): Positive step s along both axes.
-        padding (int or str, optional): Symmetric padding p in [0, k // 2],
-            default 0. Output length is (n + 2*p - k) // s + 1.
-            'same' splits k - 1 cells between the two sides, with any extra
-            cell on the right or bottom, giving ceil(n / s).
+    Parameters
+    ----------
+    pool_size : int
+        Positive side length k of each window.
+    strides : int
+        Positive step s along both spatial axes.
+    padding : int or 'same', default=0
+        Symmetric padding p in [0, k // 2] gives (n + 2*p - k) // s + 1
+        outputs per axis of length n. 'same' splits k - 1 cells across both
+        sides, with any extra cell on the right or bottom, giving ceil(n / s).
 
-    Raises:
-        ValueError: If the window, stride or padding is invalid.
+    Attributes
+    ----------
+    n_C : int
+        Number of channels.
+    n_H, n_W : int
+        Output height and width.
+    pad : tuple
+        Padding widths ((top, bottom), (left, right)).
+    output_shape : tuple
+        Latest (C, H_out, W_out), excluding the batch.
+
+    Raises
+    ------
+    ValueError
+        If the window, stride or padding is invalid.
     """
     def __init__(self, pool_size, strides, padding=0):
-
-        # Validate pool_size
-        if not isinstance(pool_size, int):
-            raise ValueError("kernel_size must be an integer")
-        if pool_size <= 0:
-            raise ValueError("pool_size must be > 0")
-        
-        # Validate strides
-        if not isinstance(strides, int):
-            raise ValueError("strides must be an integer")
-        if strides <= 0:
-            raise ValueError("strides must be > 0")
-        
-        # Validate padding
-        if not (padding == 'same' or isinstance(padding, int)):
-            raise ValueError("padding must be either 'same' or an integer")
-        if isinstance(padding, int) and not 0 <= padding <= pool_size // 2:
-            raise ValueError(f"padding must be between 0 and {pool_size // 2}, got {padding}")
+        # Each option must be a scalar shared by both spatial axes.
+        pool_size = _to_tuple((pool_size,), 1, name="pool_size", minimum=1)[0]
+        strides = _to_tuple((strides,), 1, name="strides", minimum=1)[0]
+        if not (isinstance(padding, str) and padding == 'same'):
+            padding = _to_tuple((padding,), 1, name="padding", minimum=0)[0]
+            if padding > pool_size // 2:
+                raise ValueError(f"padding must be between 0 and {pool_size // 2}, got {padding}")
 
         super().__init__(trainable=False)
         self.pool_size = pool_size

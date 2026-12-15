@@ -17,7 +17,6 @@ from tests.helpers import assert_close_torch, to_torch
 
 @pytest.mark.parametrize("cls", [MaxPool2D, AveragePool2D])
 @pytest.mark.parametrize("argument", ["pool_size", "strides", "padding"])
-@pytest.mark.xfail(strict=True, reason="K-435")
 def test_pool_bool_options(lunar, cls, argument):
     with pytest.raises(ValueError) as exc:
         cls(**{"pool_size": 3, "strides": 2, argument: True})
@@ -26,7 +25,6 @@ def test_pool_bool_options(lunar, cls, argument):
 
 @pytest.mark.parametrize("cls", [MaxPool2D, AveragePool2D])
 @pytest.mark.parametrize("argument", ["pool_size", "strides", "padding"])
-@pytest.mark.xfail(strict=True, reason="K-435")
 def test_pool_numpy_options(lunar, cls, argument):
     options = dict(pool_size=3, strides=2, padding=1)
     x = Tensor(np.arange(35.0).reshape(1, 1, 5, 7))

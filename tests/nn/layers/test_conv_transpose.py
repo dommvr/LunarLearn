@@ -100,29 +100,24 @@ def _check(cls, kernel_size, *, strides=1, padding=0, groups=1, bias=True,
     _compare(layer, values, ref_x, expected, refs, rng)
 
 
-_OPTIONS = pytest.mark.xfail(strict=True, reason="K-203")
-_DILATION = pytest.mark.xfail(strict=True, reason="K-360")
-_AUTO = pytest.mark.xfail(strict=True, reason="K-060")
-_NUMPY = pytest.mark.xfail(strict=True, reason="K-169")
-_INVALID = pytest.mark.xfail(strict=True, reason="K-432")
 
 
 # K-360 can hide K-203. After initialization K-013 hides K-162 in forward.
 @pytest.mark.parametrize("cls,kernel,options", [
     pytest.param(Conv1DTranspose, 3, {},
-                 id="1d", marks=_OPTIONS),
+                 id="1d"),
     pytest.param(Conv1DTranspose, 4, dict(strides=2, padding=1, groups=2, bias=False, dilation=2),
-                 id="1d-dilated", marks=_DILATION),
+                 id="1d-dilated"),
     pytest.param(Conv2DTranspose, (2, 3), dict(strides=(2, 1), padding=(1, 0), groups=2),
-                 id="2d-grouped", marks=_OPTIONS),
+                 id="2d-grouped"),
     pytest.param(Conv2DTranspose, (3, 2), dict(dilation=(2, 1), bias=False),
-                 id="2d-dilated", marks=_DILATION),
+                 id="2d-dilated"),
     pytest.param(Conv2DTranspose, 1, dict(strides=3, activation="tanh"),
-                 id="2d-pointwise", marks=_OPTIONS),
+                 id="2d-pointwise"),
     pytest.param(Conv3DTranspose, (2, 3, 1), dict(strides=(1, 2, 3), padding=1, bias=False),
-                 id="3d-box", marks=_OPTIONS),
+                 id="3d-box"),
     pytest.param(Conv3DTranspose, (2, 1, 3), dict(groups=2, dilation=(1, 2, 2)),
-                 id="3d-grouped", marks=_DILATION),
+                 id="3d-grouped"),
 ])
 def test_transpose_matches_torch(ops_backend, cls, kernel, options):
     if ops_backend.get_device() == "gpu":
@@ -133,18 +128,17 @@ def test_transpose_matches_torch(ops_backend, cls, kernel, options):
 # K-418 after K-360/K-203 and the forward blockers above.
 @pytest.mark.parametrize("stride", [1, 2, 3])
 @pytest.mark.parametrize("cls,kernel,options", [
-    pytest.param(Conv1DTranspose, 3, {}, marks=_OPTIONS),
-    pytest.param(Conv1DTranspose, 2, {}, marks=_OPTIONS),
-    pytest.param(Conv2DTranspose, (1, 4), {}, marks=_OPTIONS),
-    pytest.param(Conv2DTranspose, (3, 2), dict(dilation=2), marks=_DILATION),
-    pytest.param(Conv3DTranspose, (2, 3, 1), dict(dilation=(2, 1, 2)), marks=_DILATION),
+    pytest.param(Conv1DTranspose, 3, {}),
+    pytest.param(Conv1DTranspose, 2, {}),
+    pytest.param(Conv2DTranspose, (1, 4), {}),
+    pytest.param(Conv2DTranspose, (3, 2), dict(dilation=2)),
+    pytest.param(Conv3DTranspose, (2, 3, 1), dict(dilation=(2, 1, 2))),
 ])
 def test_transpose_same(lunar, cls, kernel, options, stride):
     _check(cls, kernel, strides=stride, padding="same", **options)
 
 
 # Exercise K-161 through the base class independently of K-360, before forward.
-@pytest.mark.xfail(strict=True, reason="K-203")
 def test_transpose_dilated_shape(lunar):
     layer = ConvTransposeND(2, 6, (3, 2), strides=(2, 3), padding=(1, 2), dilation=(2, 3), w_init="he")
     layer.initialize((4, 5, 6))
@@ -152,7 +146,6 @@ def test_transpose_dilated_shape(lunar):
 
 
 @pytest.mark.parametrize("cls", _LAYERS)
-@pytest.mark.xfail(strict=True, reason="K-360")
 def test_transpose_bias_argument(lunar, cls):
     layer = cls(6, 3, bias=False, w_init="he")
     assert layer.bias is False
@@ -160,7 +153,6 @@ def test_transpose_bias_argument(lunar, cls):
 
 
 @pytest.mark.parametrize("cls", _LAYERS)
-@pytest.mark.xfail(strict=True, reason="K-203")
 def test_transpose_preserves_options(lunar, cls):
     dim = len(_LAYERS[cls][1])
     layer = cls(6, 3, strides=2, padding=1, activation="relu", w_init="he", uniform=True, gain=1.5, groups=2)
@@ -173,10 +165,10 @@ def test_transpose_preserves_options(lunar, cls):
 # K-060 hides K-203 for auto. K-265 is measurable once the options survive.
 @pytest.mark.parametrize("groups", [1, 4])
 @pytest.mark.parametrize("w_init,activation,uniform,gain", [
-    pytest.param("auto", "relu", False, 1, marks=_AUTO),
-    pytest.param("auto", "linear", False, 1, marks=_AUTO),
-    pytest.param("he", "linear", False, 1, marks=_OPTIONS),
-    pytest.param("he", "linear", True, 1.75, marks=_OPTIONS),
+    pytest.param("auto", "relu", False, 1),
+    pytest.param("auto", "linear", False, 1),
+    pytest.param("he", "linear", False, 1),
+    pytest.param("he", "linear", True, 1.75),
 ])
 def test_transpose_initialization(lunar, groups, w_init, activation, uniform, gain):
     kernel = (3, 5)
@@ -197,25 +189,24 @@ def test_transpose_initialization(lunar, groups, w_init, activation, uniform, ga
 
 
 @pytest.mark.parametrize("argument,value", [
-    pytest.param("kernel_size", np.int64(2), marks=_NUMPY),
-    pytest.param("strides", np.int64(2), marks=_NUMPY),
-    pytest.param("padding", np.int64(2), marks=_NUMPY),
-    pytest.param("dilation", np.int64(2), marks=_DILATION),
-    pytest.param("kernel_size", (np.int64(2), np.int64(1)), marks=_OPTIONS),
-    pytest.param("strides", (np.int64(2), np.int64(1)), marks=_OPTIONS),
-    pytest.param("padding", (np.int64(2), np.int64(1)), marks=_OPTIONS),
-    pytest.param("dilation", (np.int64(2), np.int64(1)), marks=_DILATION),
+    pytest.param("kernel_size", np.int64(2)),
+    pytest.param("strides", np.int64(2)),
+    pytest.param("padding", np.int64(2)),
+    pytest.param("dilation", np.int64(2)),
+    pytest.param("kernel_size", (np.int64(2), np.int64(1))),
+    pytest.param("strides", (np.int64(2), np.int64(1))),
+    pytest.param("padding", (np.int64(2), np.int64(1))),
+    pytest.param("dilation", (np.int64(2), np.int64(1))),
 ])
 def test_transpose_numpy_options(lunar, argument, value):
     _check(Conv2DTranspose, **{"kernel_size": 3, argument: value})
 
 
-@pytest.mark.xfail(strict=True, reason="K-169")
 def test_transpose_numpy_groups(lunar):
     _check(Conv2DTranspose, 3, groups=np.int64(2))
 
 
-@pytest.mark.parametrize("channels,filters", [(3, 4), pytest.param(4, 5, marks=_OPTIONS)])
+@pytest.mark.parametrize("channels,filters", [(3, 4), pytest.param(4, 5)])
 def test_transpose_indivisible_groups(lunar, channels, filters):
     with pytest.raises(ValueError, match="groups"):
         Conv2DTranspose(filters, 3, w_init="he", groups=2).initialize((channels, 4, 5))
@@ -223,23 +214,23 @@ def test_transpose_indivisible_groups(lunar, channels, filters):
 
 # K-360 hides K-432 for dilation.
 @pytest.mark.parametrize("argument,value", [
-    pytest.param("kernel_size", 0, marks=_INVALID),
-    pytest.param("kernel_size", (3, -2), marks=_INVALID),
-    pytest.param("kernel_size", (2, 1.5), marks=_INVALID),
-    pytest.param("kernel_size", (3,), marks=_INVALID),
-    pytest.param("strides", 0, marks=_INVALID),
-    pytest.param("strides", -1, marks=_INVALID),
-    pytest.param("strides", 1.5, marks=_INVALID),
-    pytest.param("strides", (0, 2), marks=_INVALID),
-    pytest.param("strides", (1, 2, 3), marks=_INVALID),
-    pytest.param("padding", -2, marks=_INVALID),
-    pytest.param("padding", (1, -3), marks=_INVALID),
-    pytest.param("padding", (2,), marks=_INVALID),
-    pytest.param("padding", "invalid", marks=_INVALID),
-    pytest.param("dilation", (1, 0), marks=_DILATION),
-    pytest.param("dilation", -1, marks=_DILATION),
-    pytest.param("dilation", 2.5, marks=_DILATION),
-    pytest.param("dilation", (2,), marks=_DILATION),
+    pytest.param("kernel_size", 0),
+    pytest.param("kernel_size", (3, -2)),
+    pytest.param("kernel_size", (2, 1.5)),
+    pytest.param("kernel_size", (3,)),
+    pytest.param("strides", 0),
+    pytest.param("strides", -1),
+    pytest.param("strides", 1.5),
+    pytest.param("strides", (0, 2)),
+    pytest.param("strides", (1, 2, 3)),
+    pytest.param("padding", -2),
+    pytest.param("padding", (1, -3)),
+    pytest.param("padding", (2,)),
+    pytest.param("padding", "invalid"),
+    pytest.param("dilation", (1, 0)),
+    pytest.param("dilation", -1),
+    pytest.param("dilation", 2.5),
+    pytest.param("dilation", (2,)),
 ])
 def test_transpose_invalid_spatial_options(lunar, argument, value):
     with pytest.raises(ValueError) as exc:
@@ -249,14 +240,12 @@ def test_transpose_invalid_spatial_options(lunar, argument, value):
 
 @pytest.mark.parametrize("cls", _LAYERS)
 @pytest.mark.parametrize("argument", ["filters", "groups"])
-@pytest.mark.xfail(strict=True, reason="K-433")
 def test_transpose_bool_channels(lunar, cls, argument):
     with pytest.raises(ValueError, match=argument):
         cls(kernel_size=3, w_init="he", **{"filters": 4, argument: True})
 
 
 @pytest.mark.parametrize("cls", [*_LAYERS, DepthwiseSeparableConv2DTranspose])
-@pytest.mark.xfail(strict=True, reason="K-203")
 def test_transpose_parameter_settings(lunar, cls):
     layer = cls(6, 2, w_init="he")
     if cls is DepthwiseSeparableConv2DTranspose:
@@ -277,7 +266,6 @@ def test_transpose_parameter_settings(lunar, cls):
 
 # K-060 and K-203 precede K-013/K-162. K-355 affects the second batch.
 @pytest.mark.parametrize("cls", [*_LAYERS, DepthwiseSeparableConv2DTranspose])
-@pytest.mark.xfail(strict=True, reason="K-060")
 def test_transpose_lazy_state_and_resize(lunar, cls):
     source = cls(6, 3, strides=2, padding=1)
     spatial = (4, 5) if cls is DepthwiseSeparableConv2DTranspose else _LAYERS[cls][1]
@@ -310,7 +298,6 @@ def test_transpose_lazy_state_and_resize(lunar, cls):
 
 # K-203 hides K-013, K-162 and the stale output_shape (K-443).
 @pytest.mark.parametrize("bias,norm_layer", [(True, None), (False, None), (True, ReLU)])
-@pytest.mark.xfail(strict=True, reason="K-203")
 def test_transpose_separable(ops_backend, bias, norm_layer):
     if ops_backend.get_device() == "gpu":
         ops_backend.set_dtype("float32")
@@ -345,7 +332,6 @@ def test_transpose_separable(ops_backend, bias, norm_layer):
 
 @pytest.mark.parametrize("cls", _LAYERS)
 @pytest.mark.parametrize("padding", [1, "same"])
-@pytest.mark.xfail(strict=True, reason="K-203")
 def test_transpose_adjoint(lunar, cls, padding):
     _, spatial, direct = _LAYERS[cls]
     # k=4, p=1, s=2 gives an exact tiling on even inputs. D-071 uses (1, 2).

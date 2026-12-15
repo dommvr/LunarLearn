@@ -643,7 +643,6 @@ def test_patch_groups(ops_backend, name, groups):
 
 
 @pytest.mark.parametrize("name", ["im2col", "col2im", "im2col_transpose_flat", "col2im_transpose_gather"])
-@pytest.mark.xfail(strict=True, reason="K-433")
 def test_patch_bool_groups(ops_backend, name):
     from lunarlearn.core.tensor import ops
 

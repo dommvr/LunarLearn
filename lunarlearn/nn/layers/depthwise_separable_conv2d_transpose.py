@@ -5,6 +5,41 @@ from lunarlearn.core import Tensor
 
 
 class DepthwiseSeparableConv2DTranspose(BaseLayer):
+    """
+    Upsample each channel independently and mix channels with a 1x1 convolution.
+
+    Each stage computes activation(norm(conv(x))) with optional normalization.
+    Input shape is (N, C, H, W). The depthwise Conv2DTranspose determines the
+    spatial size of the output (N, filters, H_out, W_out).
+
+    Parameters
+    ----------
+    filters : int
+        Number of pointwise output channels.
+    kernel_size : int or pair of int
+        Depthwise kernel size.
+    strides : int or pair of int, default=1
+        Depthwise stride.
+    padding : int, pair of int or 'same', default=0
+        Depthwise crop as defined by ConvTransposeND.
+    activation : str, callable or None, default='linear'
+        Activation after each stage.
+    w_init : str or callable, default='auto'
+        Initializer for both linear convolutions.
+    uniform : bool, default=False
+        Use uniform sampling when supported.
+    gain : float, default=1
+        Initial weight multiplier.
+    norm_layer : callable or None, default=None
+        Factory for a separate normalization layer per stage.
+    bias : bool, default=True
+        Learn a bias in each convolution.
+
+    Attributes
+    ----------
+    output_shape : tuple
+        Latest pointwise shape (filters, H_out, W_out).
+    """
     def __init__(
         self,
         filters,
@@ -38,6 +73,7 @@ class DepthwiseSeparableConv2DTranspose(BaseLayer):
         self.norm2 = None
 
     def initialize(self, input_shape):
+        """Build both stages for an input shape (C, H, W) without the batch."""
         in_channels = input_shape[0]
 
         # Depthwise: groups = in_channels
@@ -76,7 +112,8 @@ class DepthwiseSeparableConv2DTranspose(BaseLayer):
         self.output_shape = (self.filters, None, None)  # Computed at runtime
 
     def forward(self, X: Tensor) -> Tensor:
-        from lunarlearn.nn.activations import get_activation
+        """Map X of shape (N, C, H, W) to (N, filters, H_out, W_out)."""
+        from lunarlearn.nn.activations.activations import get_activation
 
         # Lazy init on first pass
         if self.depthwise is None or self.pointwise is None:
@@ -92,6 +129,7 @@ class DepthwiseSeparableConv2DTranspose(BaseLayer):
 
         # Pointwise step
         out = self.pointwise(out)
+        self.output_shape = out.shape[1:]
         if self.norm2:
             out = self.norm2(out)
         out = activation(out)

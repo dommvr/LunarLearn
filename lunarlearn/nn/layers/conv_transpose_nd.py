@@ -1,81 +1,138 @@
+from numbers import Integral
+
 import lunarlearn.core.backend.backend as backend
+from lunarlearn.core.tensor.utils import _normalize_groups, _to_tuple, _window_padding
+from lunarlearn.nn.activations.activations import get_activation
+from lunarlearn.nn.initializations.initializations import get_initialization, initialize_weights
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 
 
-
 class ConvTransposeND(BaseLayer):
     """
-    Generic transposed convolution (a.k.a. deconvolution) for 1D/2D/3D.
+    Apply grouped transposed convolution to (N, C_in, *spatial) inputs.
 
-    Input:  (m, C_in, *spatial)
-    Output: (m, C_out, *out_spatial)
+    Within a group, input x[c, i] contributes x[c, i] * W[c, o, j] to
+    channel o at i * s + j * d - left. Overlapping contributions add up
+    before bias and activation. For input length n on each axis, the output
+    length is (n - 1) * s + d * (k - 1) + 1 - left - right.
 
-    Uses im2col_transpose_nd / col2im_transpose_nd (or per-dim versions via dispatch).
+    Parameters
+    ----------
+    dim : int
+        Number of spatial axes (1, 2 or 3).
+    filters : int
+        Number of output channels.
+    kernel_size : int or sequence of int
+        Positive kernel length, shared or given per spatial axis.
+    strides : int or sequence of int, default=1
+        Positive step between input positions in the output on each axis.
+    padding : int, sequence of int or 'same', default=0
+        Crop this many positions from both ends. For 'same', remove
+        left = d * (k - 1) // 2 and right = d * (k - 1) - left + 1 - s
+        to obtain n * s outputs. A negative right crop adds zeros before bias.
+    activation : str, callable or None, default='linear'
+        Named activation, Tensor function or None for the identity.
+    w_init : str or callable, default='auto'
+        Initializer for one group in (out, in, *kernel) layout. 'auto' uses
+        the named activation or selects Xavier for None and custom functions.
+    uniform : bool, default=False
+        Use uniform sampling when supported by the initializer.
+    gain : float, default=1
+        Weight multiplier at initialization.
+    groups : int, default=1
+        Number of independent groups. Must divide both channel counts.
+    dilation : int or sequence of int, default=1
+        Positive spacing between kernel elements on each axis.
+    bias : bool, default=True
+        Learn one offset per output channel.
 
-    NOTE: This matches your current approach (im2col_transpose + matmul + col2im_transpose),
-    but makes it consistent with ConvND conventions:
-      - tuple-normalized kernel/stride/padding
-      - grouped weights stored as (G, Cin_g, Cout_g, *k)
-      - per-group computation
+    Attributes
+    ----------
+    W : Parameter
+        Stored as (groups, C_in/groups, filters/groups, *kernel).
+        Each group uses fan_in = (C_in/groups) * prod(kernel) and
+        fan_out = (filters/groups) * prod(kernel) before swapping axes.
+    b : Parameter or None
+        Bias of shape (filters, 1) when enabled.
+    output_shape : tuple
+        Latest output shape (filters, *out_spatial), excluding the batch.
+
+    Raises
+    ------
+    ValueError
+        If dimensions, spatial options, activation or initializer are invalid.
     """
     def __init__(self, dim, filters, kernel_size, strides=1, padding=0, activation='linear',
                  w_init='auto', uniform=False, gain=1, groups=1, dilation=1, bias=True):
-        from lunarlearn.nn.activations import activations
-        from lunarlearn.nn.initializations import initializations
-
         if dim not in (1, 2, 3):
-            raise ValueError("dim must be 1, 2, or 3")
-        if not isinstance(filters, int) or filters <= 0:
-            raise ValueError("filters must be a positive integer")
-        if not isinstance(groups, int) or groups < 1:
-            raise ValueError("groups must be >= 1")
-        if not (padding == 'same' or isinstance(padding, int) or isinstance(padding, (tuple, list))):
-            raise ValueError("padding must be 'same', int, or tuple/list")
-        if activation not in activations.ACTIVATIONS:
-            raise ValueError(f"Unsupported activation '{activation}'")
-        if w_init not in initializations.ALL_INITIALIZATIONS:
-            raise ValueError(f"Unsupported weight initialization '{w_init}'")
+            raise ValueError(f"dim must be 1, 2, or 3, got {dim!r}")
+        if isinstance(filters, bool) or not isinstance(filters, Integral) or filters <= 0:
+            raise ValueError(f"filters must be a positive integer, got {filters!r}")
 
-        def _to_tuple(x, name):
-            if isinstance(x, int):
-                return (x,) * dim
-            if isinstance(x, (tuple, list)) and len(x) == dim:
-                return tuple(int(v) for v in x)
-            raise ValueError(f"{name} must be int or tuple/list of length {dim}")
+        try:
+            get_activation(activation)
+            get_initialization(w_init, None if callable(activation) else activation)
+        except TypeError as exc:
+            raise ValueError(str(exc)) from exc
 
+        super().__init__(trainable=True)
         self.dim = dim
-        self.filters = filters
-        self.kernel_size = _to_tuple(kernel_size, "kernel_size")
-        self.strides = _to_tuple(strides, "strides")
-        self.padding = padding  # handled in initialize
+        self.filters = int(filters)
+        self.kernel_size = _to_tuple(kernel_size, dim, name="kernel_size", minimum=1)
+        self.strides = _to_tuple(strides, dim, name="strides", minimum=1)
+        self.dilation = _to_tuple(dilation, dim, name="dilation", minimum=1)
+        if isinstance(padding, str) and padding == 'same':
+            self.padding = padding
+        else:
+            widths = _to_tuple(padding, dim, name="padding", minimum=0)
+            self.padding = widths[0] if isinstance(padding, Integral) else widths
+        self.bias = bias
+        self.groups = _normalize_groups(groups)
+
         self.activation = activation
         self.w_init = w_init
         self.uniform = uniform
         self.gain = gain
-        self.groups = groups
-        self.dilation = dilation
-        self.bias = bias
 
-        super().__init__(trainable=True)
+        self.pad = None
+        self.out_spatial = None
 
-        self.W = None
-        self.b = None
+    def _update_shape(self, input_shape):
+        widths = _window_padding(self.kernel_size, self.dilation, self.padding)
+        output = []
+        for n, k, s, d, (left, right) in zip(
+            input_shape[1:], self.kernel_size, self.strides, self.dilation, widths, strict=True
+        ):
+            if self.padding == 'same':
+                # The full scatter spans (n - 1) strides plus one effective kernel.
+                right -= s - 1
+            size = (n - 1) * s + d * (k - 1) + 1 - left - right
+            if size <= 0:
+                raise ValueError(f"Output size {size} must be positive, reduce padding={self.padding!r}")
+            output.append(size)
 
-        self.pad = None           # tuple length dim
-        self.out_spatial = None   # tuple length dim
-        self.output_shape = None  # (C_out, *out_spatial)
+        # Scatter uses the left offset and the target extent to enforce both crops.
+        self.pad = tuple(left for left, _ in widths)
+        self.out_spatial = tuple(output)
+        self.input_shape = tuple(input_shape)
+        self.output_shape = (self.filters, *self.out_spatial)
 
     def initialize(self, input_shape):
-        from lunarlearn.nn.initializations import initialize_weights
+        """
+        Allocate independent weights for each channel group and record shapes.
 
-        if input_shape is None:
-            raise ValueError("input_shape must be provided")
+        Args:
+            input_shape (tuple[int, ...]): (C_in, *spatial), excluding the batch.
 
-        C_in, *spatial = input_shape
-        if len(spatial) != self.dim:
-            raise ValueError(f"Expected {self.dim} spatial dims, got {len(spatial)}")
+        Raises:
+            ValueError: If the rank is incorrect or groups do not divide
+                both channel counts, or cropping leaves an empty output.
+        """
+        if input_shape is None or len(input_shape) != self.dim + 1:
+            raise ValueError(f"Expected channels and {self.dim} spatial axes, got {input_shape!r}")
 
+        C_in = input_shape[0]
         if C_in % self.groups != 0:
             raise ValueError(f"Input channels ({C_in}) must be divisible by groups ({self.groups})")
         if self.filters % self.groups != 0:
@@ -84,96 +141,74 @@ class ConvTransposeND(BaseLayer):
         Cin_g = C_in // self.groups
         Cout_g = self.filters // self.groups
 
-        # For transposed conv, your original weight shape was (C_in, C_out, kH, kW).
-        # Make it grouped: (G, Cin_g, Cout_g, *k)
-        W_shape = (self.groups, Cin_g, Cout_g, *self.kernel_size)
-        b_shape = (self.filters, 1)
+        # A filter sees only Cin_g channels. Keep the group axis out of both fans.
+        xp = backend.xp
+        weights, biases = [], []
+        for _ in range(self.groups):
+            W, b = initialize_weights(
+                (Cout_g, Cin_g, *self.kernel_size), (Cout_g, 1),
+                self.w_init, None if callable(self.activation) else self.activation,
+                self.uniform, self.gain, bias=self.bias,
+            )
+            weights.append(W.swapaxes(0, 1))
+            if b is not None:
+                biases.append(b)
 
-        W, b = initialize_weights(
-            W_shape, b_shape,
-            self.w_init, self.activation,
-            self.uniform, self.gain
-        )
-
-        self.W = Parameter(W, requires_grad=True)
-        self.b = Parameter(b, requires_grad=True) if self.bias else None
+        self.W = Parameter(xp.stack(weights), requires_grad=True)
+        self.b = Parameter(xp.concatenate(biases), requires_grad=True) if self.bias else None
         self._apply_param_settings()
-
-        # Padding: keep behavior similar to your old code:
-        # if padding == 'same': pad = floor(k/2) per dim
-        if self.padding == 'same':
-            self.pad = tuple(k // 2 for k in self.kernel_size)
-        elif isinstance(self.padding, int):
-            self.pad = (self.padding,) * self.dim
-        else:
-            # tuple/list padding
-            if len(self.padding) != self.dim:
-                raise ValueError(f"padding tuple must be length {self.dim}")
-            self.pad = tuple(int(p) for p in self.padding)
-
-        # Output spatial size for transposed conv (standard formula):
-        # out = (in - 1) * stride - 2*pad + kernel
-        out_spatial = []
-        for i in range(self.dim):
-            out_i = (spatial[i] - 1) * self.strides[i] - 2 * self.pad[i] + self.kernel_size[i]
-            out_spatial.append(int(out_i))
-        self.out_spatial = tuple(out_spatial)
-
-        self.output_shape = (self.filters, *self.out_spatial)
+        self._update_shape(input_shape)
 
     def forward(self, A_prev: Tensor) -> Tensor:
-        xp = backend.xp
-        from lunarlearn.nn.activations import get_activation
+        """Apply transposed convolution, reusing weights across spatial sizes.
 
+        Args:
+            A_prev (Tensor): Input of shape (N, C_in, *spatial).
+
+        Returns:
+            Tensor: Activated output of shape (N, filters, *out_spatial).
+
+        Raises:
+            ValueError: If the input rank or channel count is incompatible
+                or cropping leaves an empty output.
+        """
+        if A_prev.ndim != self.dim + 2:
+            raise ValueError(f"Expected {self.dim + 2} input axes, got shape {A_prev.shape}")
+
+        m, C_in = A_prev.shape[:2]
         if self.W is None:
-            _, C_in, *spatial = A_prev.shape
-            self.initialize((C_in, *spatial))
+            self.initialize(A_prev.shape[1:])
+        else:
+            expected = self.groups * self.W.shape[1]
+            if C_in != expected:
+                raise ValueError(f"Expected {expected} input channels, got {C_in}")
+            self._update_shape(A_prev.shape[1:])
 
         W = self.W.to_compute()                          # (G, Cin_g, Cout_g, *k)
         b = self.b.to_compute() if self.b is not None else None
 
-        m, C_in, *spatial = A_prev.shape
         G = self.groups
         Cin_g = C_in // G
         Cout_g = self.filters // G
 
-        out_spatial = self.out_spatial
-        out_shape_full = (m, self.filters, *out_spatial)
-
-        out = xp.zeros(out_shape_full, dtype=A_prev.data.dtype if hasattr(A_prev, "data") else backend.DTYPE)
-
-        # per-group computation
+        output_shape = (m, Cout_g, *self.out_spatial)
+        outputs = []
         for g in range(G):
-            in_start = g * Cin_g
-            in_end   = (g + 1) * Cin_g
-            out_start = g * Cout_g
-            out_end   = (g + 1) * Cout_g
-
-            A_g = A_prev[(slice(None), slice(in_start, in_end), *([slice(None)] * self.dim))]    # (m, Cin_g, ...)
-
-            X_col = ops.im2col_transpose(
-                A_g, self.kernel_size, self.strides,
-                output_shape=(m, Cout_g, *out_spatial),  # per-group output shape
-                padding=self.pad, dilation=self.dilation
+            A_g = A_prev[:, g * Cin_g:(g + 1) * Cin_g]
+            X_col = ops.im2col_transpose_flat(
+                A_g, kernel_size=self.kernel_size, s=self.strides, output_shape=output_shape,
+                padding=self.pad, dilation=self.dilation,
             )
-            # For group: W[g] is (Cin_g, Cout_g, *k)
-            W_g = W[g]  # (Cin_g, Cout_g, *k)
-            W_col = W_g.reshape(Cin_g, -1).T            # (Cout_g*prod(k), Cin_g)
-
+            # One column per input position and sample, one row per output channel and offset.
+            W_col = W[g].reshape(Cin_g, -1).T
             out_col = ops.matmul(W_col, X_col)
+            z_g = ops.col2im_transpose_gather(
+                out_col, X_shape=A_g.shape, kernel_size=self.kernel_size, s=self.strides,
+                output_shape=output_shape, padding=self.pad, dilation=self.dilation,
+            )
+            outputs.append(z_g)
 
-            z_g = ops.col2im_transpose(
-                out_col,
-                input_shape=A_g.shape,                  # (m, Cin_g, ...)
-                kernel_size=self.kernel_size,
-                strides=self.strides,
-                output_shape=(m, Cout_g, *out_spatial),
-                padding=self.pad,
-                dilation=self.dilation
-            )  # (m, Cout_g, *out_spatial)
-
-            out[(slice(None), slice(out_start, out_end), *([slice(None)] * self.dim))] = z_g
-
+        out = ops.concatenate(outputs, axis=1)
         if b is not None:
             # b is (C_out, 1) -> broadcast to (m, C_out, *out_spatial)
             out += b.reshape(1, self.filters, *([1] * self.dim))
@@ -183,21 +218,42 @@ class ConvTransposeND(BaseLayer):
 
 
 class Conv1DTranspose(ConvTransposeND):
+    """Apply ConvTransposeND to (N, C_in, L), returning (N, filters, L_out).
+
+    See ConvTransposeND for parameters and the output formula with dim fixed to 1.
+    """
     def __init__(self, filters, kernel_size, strides=1, padding=0, activation='linear',
-                 w_init='auto', uniform=False, gain=1, groups=1, bias=True):
-        super().__init__(1, filters, kernel_size, strides, padding, activation,
-                         w_init, uniform, gain, groups, bias)
+                 w_init='auto', uniform=False, gain=1, groups=1, dilation=1, bias=True):
+        super().__init__(
+            dim=1, filters=filters, kernel_size=kernel_size, strides=strides, padding=padding,
+            activation=activation, w_init=w_init, uniform=uniform, gain=gain, groups=groups,
+            dilation=dilation, bias=bias,
+        )
 
 
 class Conv2DTranspose(ConvTransposeND):
+    """Apply ConvTransposeND to (N, C_in, H, W), returning (N, filters, H_out, W_out).
+
+    See ConvTransposeND for parameters and the output formula with dim fixed to 2.
+    """
     def __init__(self, filters, kernel_size, strides=1, padding=0, activation='linear',
-                 w_init='auto', uniform=False, gain=1, groups=1, bias=True):
-        super().__init__(2, filters, kernel_size, strides, padding, activation,
-                         w_init, uniform, gain, groups, bias)
+                 w_init='auto', uniform=False, gain=1, groups=1, dilation=1, bias=True):
+        super().__init__(
+            dim=2, filters=filters, kernel_size=kernel_size, strides=strides, padding=padding,
+            activation=activation, w_init=w_init, uniform=uniform, gain=gain, groups=groups,
+            dilation=dilation, bias=bias,
+        )
 
 
 class Conv3DTranspose(ConvTransposeND):
+    """Apply ConvTransposeND to (N, C_in, D, H, W), returning (N, filters, D_out, H_out, W_out).
+
+    See ConvTransposeND for parameters and the output formula with dim fixed to 3.
+    """
     def __init__(self, filters, kernel_size, strides=1, padding=0, activation='linear',
-                 w_init='auto', uniform=False, gain=1, groups=1, bias=True):
-        super().__init__(3, filters, kernel_size, strides, padding, activation,
-                         w_init, uniform, gain, groups, bias)
+                 w_init='auto', uniform=False, gain=1, groups=1, dilation=1, bias=True):
+        super().__init__(
+            dim=3, filters=filters, kernel_size=kernel_size, strides=strides, padding=padding,
+            activation=activation, w_init=w_init, uniform=uniform, gain=gain, groups=groups,
+            dilation=dilation, bias=bias,
+        )

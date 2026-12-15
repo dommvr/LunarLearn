@@ -1427,7 +1427,7 @@ def _validate_window(spatial, kernel_size, dilation):
 
 def _normalize_groups(groups):
     """Use a Python integer for channel counts and slice indices."""
-    if not isinstance(groups, (int, np.integer)) or groups < 1:
+    if isinstance(groups, bool) or not isinstance(groups, (int, np.integer)) or groups < 1:
         raise ValueError(f"groups must be a positive integer, got {groups!r}")
     return int(groups)
 
