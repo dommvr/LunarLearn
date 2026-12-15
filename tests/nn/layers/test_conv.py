@@ -292,6 +292,14 @@ def test_conv_groups_draw_independent_weights(lunar, w_init):
     assert np.abs(off_diagonal).max() < 0.1
 
 
+@pytest.mark.parametrize("cls", _LAYERS)
+@pytest.mark.parametrize("argument", ["filters", "groups"])
+@pytest.mark.xfail(strict=True, reason="K-433")
+def test_conv_bool_channels(lunar, cls, argument):
+    with pytest.raises(ValueError, match=argument):
+        cls(kernel_size=3, w_init="he", **{"filters": 4, argument: True})
+
+
 def _classifier():
     return Sequential(Conv2D(6, 3), ReLU(), Flatten(), Dense(3))
 

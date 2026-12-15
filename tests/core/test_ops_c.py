@@ -642,6 +642,18 @@ def test_patch_groups(ops_backend, name, groups):
     _assert_output(ops_backend, op(*args, **kwargs), expected)
 
 
+@pytest.mark.parametrize("name", ["im2col", "col2im", "im2col_transpose_flat", "col2im_transpose_gather"])
+@pytest.mark.xfail(strict=True, reason="K-433")
+def test_patch_bool_groups(ops_backend, name):
+    from lunarlearn.core.tensor import ops
+
+    spec = _SPECS[name]
+    case = next(case for case in spec.inputs() if case.name == "2d")
+    args, _ = _inputs(ops_backend, spec, case, np.float64)
+    with pytest.raises(ValueError, match="groups"):
+        getattr(ops, name)(*args, **dict(case.kwargs, groups=True))
+
+
 @pytest.mark.parametrize("name", ["im2col", "col2im", "col2im_transpose_gather"])
 @pytest.mark.parametrize("dim", [1, 2, 3])
 @pytest.mark.parametrize("argument", ["kernel", "stride"])
