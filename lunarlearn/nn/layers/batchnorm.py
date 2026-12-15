@@ -1,4 +1,5 @@
 from math import prod
+from numbers import Real
 
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
@@ -14,13 +15,18 @@ class BatchNorm(BaseLayer):
     of values per channel. Evaluation uses running estimates updated with
     the batch mean and the sample variance with divisor n - 1.
 
+    Empty batches leave both estimates unchanged. The running statistics
+    are buffers. Setting frozen or calling freeze() freezes only W and b.
+    Call eval() to stop updates to the running statistics.
+
     Parameters
     ----------
     ndim : int
         Number of spatial dimensions. BatchNorm1D also accepts (N, C).
     momentum : float, optional
         Fraction of previous statistics retained, in (0, 1). Default is 0.9.
-        The current batch contributes 1 - momentum.
+        The current batch contributes 1 - momentum, so momentum=0.9
+        corresponds to momentum=0.1 in PyTorch.
     epsilon : float, optional
         Positive constant added to the variance. Default is 1e-5.
     zero_init : bool, optional
@@ -44,31 +50,23 @@ class BatchNorm(BaseLayer):
     Methods
     -------
     initialize(input_shape)
-        Initializes scale, shift, running mean, and running variance parameters.
+        Initialize scale and shift parameters and running statistics.
     forward(Z: Tensor) -> Tensor
         Normalizes input activations, applies scale and shift, and returns the result.
     """
     def __init__(self, ndim, momentum=0.9, epsilon=1e-5, zero_init=False):
 
-        xp = backend.xp
-        # Validate momentum
-        if not isinstance(momentum, (float, int)):
-            raise ValueError("momentum must be a float")
-        if not (0 < momentum < 1):
-            raise ValueError("momentum must be in the range (0, 1)")
+        if not isinstance(momentum, Real) or not 0 < momentum < 1:
+            raise ValueError(f"momentum must be in (0, 1), got {momentum}")
+        if not isinstance(epsilon, Real) or not epsilon > 0:
+            raise ValueError(f"epsilon must be positive, got {epsilon}")
 
-        # Validate epsilon
-        if not isinstance(epsilon, (float, int)):
-            raise ValueError("epsilon must be a float")
-        if epsilon <= 0:
-            raise ValueError("epsilon must be > 0")
-        
         super().__init__(trainable=True)
 
         self.ndim = ndim
 
-        self.momentum = xp.array(momentum, dtype=backend.DTYPE)
-        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
+        self.momentum = float(momentum)
+        self.epsilon = float(epsilon)
         self.zero_init = zero_init
 
         self.custom_hook_metrics = ["running_mean", "running_var"]
@@ -130,8 +128,12 @@ class BatchNorm(BaseLayer):
         Raises
         ------
         ValueError
-            If training with a single value per channel.
+            If the rank is invalid or training has exactly one value per channel.
         """
+        if Z.ndim != self.ndim + 2 and not (self.ndim == 1 and Z.ndim == 2):
+            expected = "2D or 3D" if self.ndim == 1 else f"{self.ndim + 2}D"
+            raise ValueError(f"Expected {expected} input, got {Z.ndim}D with shape {Z.shape}")
+
         if self.W is None or self.b is None:
             self.initialize(Z.shape[1:])
             
@@ -148,6 +150,9 @@ class BatchNorm(BaseLayer):
         if self.training:
             axis = (0,) + tuple(range(2, Z.ndim))
             n = prod(Z.shape[i] for i in axis)
+            if n == 0:
+                # Preserve the affine gradient paths without reducing empty axes.
+                return W * Z + b
             if n == 1:
                 raise ValueError(f"Training requires more than one value per channel, got shape {Z.shape}")
 

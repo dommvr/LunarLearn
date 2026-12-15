@@ -4,27 +4,58 @@ from lunarlearn.core import Tensor, Parameter, ops
 
 
 class RMSNorm(BaseLayer):
+    """
+    Scale inputs by the reciprocal root mean square over trailing axes.
+
+    The output is W * Z / sqrt(mean(Z**2) + epsilon).
+
+    Parameters
+    ----------
+    normalize_shape : int or tuple of int
+        Trailing dimensions shared by the input and the learned scale W.
+    epsilon : float, optional
+        Constant added under the square root. Default is 1e-5.
+    """
     def __init__(self, normalize_shape, epsilon=1e-5):
-        xp = backend.xp
         super().__init__(trainable=True)
-        self.normalize_shape = normalize_shape # e.g. (C,) or (C, H, W)
-        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
+        self.normalize_shape = normalize_shape  # e.g. (C,) or (C, H, W)
+        self.epsilon = float(epsilon)
 
     def initialize(self, input_shape):
+        """Allocate the scale for an input shape excluding the batch axis.
+
+        Parameters
+        ----------
+        input_shape : tuple of int
+            Input shape (..., *normalize_shape) without the batch axis.
+        """
         xp = backend.xp
         W = xp.ones(self.normalize_shape, dtype=backend.DTYPE)
 
         self.W = Parameter(W, requires_grad=True)
         self.output_shape = input_shape
+        self._apply_param_settings()
 
     def forward(self, Z: Tensor) -> Tensor:
-        if self.W is None or self.b is None:
+        """Normalize the trailing dimensions and apply the learned scale.
+
+        Parameters
+        ----------
+        Z : Tensor
+            Input of shape (..., *normalize_shape).
+
+        Returns
+        -------
+        Tensor
+            Normalized activations with the same shape as Z.
+        """
+        if self.W is None:
             self.initialize(Z.shape[1:])
 
         W = self.W.to_compute()
 
-        axes = tuple(range(1, Z.ndim))
-        rms = ops.sqrt(ops.mean(Z * Z, axis=axes, keepdims=True))
+        axes = tuple(range(Z.ndim - W.ndim, Z.ndim))
+        rms = ops.sqrt(ops.mean(Z * Z, axis=axes, keepdims=True) + self.epsilon)
         inv_denom = 1.0 / rms
         Z_norm = Z * inv_denom
         Z_out = W * Z_norm

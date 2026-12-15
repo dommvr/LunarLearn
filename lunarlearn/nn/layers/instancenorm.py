@@ -4,15 +4,33 @@ from lunarlearn.core import Tensor, Parameter, ops
 
 
 class InstanceNorm(BaseLayer):
+    """
+    Normalize each channel over spatial axes independently per sample.
+
+    The output is W * (Z - mean) / sqrt(variance + epsilon) + b.
+
+    Parameters
+    ----------
+    ndim : int
+        Number of spatial dimensions following the channel axis.
+    epsilon : float, optional
+        Constant added under the square root. Default is 1e-5.
+    """
     def __init__(self, ndim, epsilon=1e-5):
-        xp = backend.xp
         super().__init__(trainable=True)
         self.ndim = ndim
-        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
+        self.epsilon = float(epsilon)
 
     def initialize(self, input_shape):
+        """Allocate one scale and shift per channel for shape (C, *spatial).
+
+        Parameters
+        ----------
+        input_shape : tuple of int
+            Input shape (C, *spatial) without the batch axis.
+        """
         xp = backend.xp
-        n_C= input_shape[1]
+        n_C = input_shape[0]
         shape = (1, n_C, *([1] * self.ndim))
         
         W = xp.ones(shape, dtype=backend.DTYPE)
@@ -21,11 +39,24 @@ class InstanceNorm(BaseLayer):
         self.W = Parameter(W, requires_grad=True)
         self.b = Parameter(b, requires_grad=True)
         self.output_shape = input_shape
+        self._apply_param_settings()
 
     def _axis(self):
         return tuple(range(2, 2 + self.ndim))
     
     def forward(self, Z: Tensor) -> Tensor:
+        """Normalize spatial positions and apply per-channel scale and shift.
+
+        Parameters
+        ----------
+        Z : Tensor
+            Input of shape (N, C, *spatial).
+
+        Returns
+        -------
+        Tensor
+            Normalized activations with the same shape as Z.
+        """
         if self.W is None or self.b is None:
             self.initialize(Z.shape[1:])
 

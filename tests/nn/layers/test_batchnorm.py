@@ -298,7 +298,6 @@ def test_overfits_one_batch(lunar):
 
 
 @pytest.mark.parametrize("cls", _SPATIAL)
-@pytest.mark.xfail(strict=True, reason="K-438")
 def test_dtype_change(lunar, cls):
     layer = cls(momentum=_MOMENTUM, epsilon=_EPS)
     lunar.set_dtype("float32")
@@ -309,7 +308,6 @@ def test_dtype_change(lunar, cls):
 @pytest.mark.gpu
 @pytest.mark.parametrize("cls", _SPATIAL)
 @pytest.mark.parametrize("training", [True, False])
-@pytest.mark.xfail(strict=True, reason="K-438")
 def test_construct_on_cpu_run_on_gpu(lunar, gpu, cls, training):
     layer = cls(momentum=_MOMENTUM, epsilon=_EPS)
     ref = _TORCH[cls](3, eps=_EPS, momentum=1 - _MOMENTUM).double()
@@ -325,7 +323,6 @@ def test_construct_on_cpu_run_on_gpu(lunar, gpu, cls, training):
 
 
 @pytest.mark.parametrize("cls, spatial", [_MATRIX, (BatchNorm2D, (2, 5))])
-@pytest.mark.xfail(strict=True, reason="K-439")
 def test_empty_batch(lunar, cls, spatial):
     layer, ref = _pair(cls, spatial)
     values = _batch(spatial)
@@ -344,7 +341,6 @@ def test_empty_batch(lunar, cls, spatial):
     (BatchNorm2D, 2), (BatchNorm2D, 3), (BatchNorm2D, 5),
     (BatchNorm3D, 4), (BatchNorm3D, 6),
 ])
-@pytest.mark.xfail(strict=True, reason="K-440")
 def test_wrong_rank(lunar, cls, rank):
     values = np.ones((3,) * rank)
     with pytest.raises(ValueError):
@@ -359,7 +355,6 @@ def test_wrong_rank(lunar, cls, rank):
     ("momentum", -0.25), ("momentum", 1.25), ("epsilon", -0.125),
     ("momentum", "bad"), ("epsilon", "bad"),
 ])
-@pytest.mark.xfail(strict=True, reason="K-440")
 def test_invalid_option_message(lunar, cls, name, value):
     with pytest.raises(ValueError) as error:
         cls(**{name: value})
@@ -368,7 +363,6 @@ def test_invalid_option_message(lunar, cls, name, value):
 
 @pytest.mark.parametrize("cls", _SPATIAL)
 @pytest.mark.parametrize("name", ["momentum", "epsilon"])
-@pytest.mark.xfail(strict=True, reason="K-440")
 def test_numpy_scalar(lunar, cls, name):
     layer = cls(**{name: np.float32(0.9)})
     assert getattr(layer, name) == float(np.float32(0.9))

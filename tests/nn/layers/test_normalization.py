@@ -16,11 +16,6 @@ from tests.helpers import assert_close_torch, to_torch
 _EPS = 0.013
 _INSTANCE = (torch.nn.InstanceNorm1d, torch.nn.InstanceNorm2d, torch.nn.InstanceNorm3d)
 _SPATIAL = [(5,), (3, 5), (3, 2, 5)]
-_K293 = pytest.mark.xfail(strict=True, reason="K-293")
-_K363 = pytest.mark.xfail(strict=True, reason="K-363")
-_K364 = pytest.mark.xfail(strict=True, reason="K-364")
-_K365 = pytest.mark.xfail(strict=True, reason="K-365")
-_K438 = pytest.mark.xfail(strict=True, reason="K-438")
 
 # Factories take epsilon at construction so the backend may change before first use.
 _TUPLE = partial(LayerNorm, axis=(2, 3))
@@ -28,16 +23,16 @@ _LAYER = partial(LayerNorm, axis=-1)
 _GROUP = partial(GroupNorm, 2)
 _RMS = partial(RMSNorm, (4,))
 _CASES = [
-    pytest.param(LayerNorm, (3, 4), (5, 4), id="default", marks=_K365),
+    pytest.param(LayerNorm, (3, 4), (5, 4), id="default"),
     pytest.param(_LAYER, (3, 4), (1, 4), id="last"),
     pytest.param(_TUPLE, (3, 2, 4), (5, 2, 4), id="tuple"),
-    pytest.param(_RMS, (3, 4), (5, 4), id="rms-vector", marks=_K364),
-    pytest.param(partial(RMSNorm, (2, 4)), (3, 2, 4), (5, 2, 4), id="rms-matrix", marks=_K364),
+    pytest.param(_RMS, (3, 4), (5, 4), id="rms-vector"),
+    pytest.param(partial(RMSNorm, (2, 4)), (3, 2, 4), (5, 2, 4), id="rms-matrix"),
 ]
 for _rank, _dims in enumerate(_SPATIAL, 1):
-    for _name, _make, _bug in [("group", _GROUP, _K363), ("instance", partial(InstanceNorm, _rank), _K293)]:
+    for _name, _make in [("group", _GROUP), ("instance", partial(InstanceNorm, _rank))]:
         _CASES.append(pytest.param(
-            _make, (4, *_dims), (4, *(n + 1 for n in _dims)), id=f"{_name}-{_rank}d", marks=_bug,
+            _make, (4, *_dims), (4, *(n + 1 for n in _dims)), id=f"{_name}-{_rank}d",
         ))
 
 # Keep C equal to H here to isolate backend and parameter settings from channel selection.
@@ -127,7 +122,6 @@ def test_lazy_state(lunar, make, first, second):
     assert_close_torch(restored(Tensor(values)), ref(to_torch(values)))
 
 
-@_K365
 def test_default_position_independence(lunar):
     layer = LayerNorm()
     values = _values((2, 3, 4))
@@ -136,7 +130,6 @@ def test_default_position_independence(lunar):
     np.testing.assert_array_equal(layer(Tensor(values)).data[:, 1], before[:, 1])
 
 
-@_K365
 def test_default_weight_and_sequence_length(lunar):
     layer = LayerNorm()
     layer(Tensor(_values((2, 3, 4))))
@@ -168,7 +161,6 @@ def test_non_trailing_axis(lunar):
 
 @pytest.mark.parametrize("spatial", _SPATIAL)
 # K-363 masks K-293 on the InstanceNorm call.
-@_K363
 def test_one_group_per_channel(lunar, spatial):
     x = Tensor(_values((2, 4, *spatial)))
     group = GroupNorm(4, epsilon=_EPS)
@@ -176,7 +168,6 @@ def test_one_group_per_channel(lunar, spatial):
     assert_close_torch(group(x), instance(x))
 
 
-@_K363
 def test_indivisible_channels(lunar):
     with pytest.raises(ValueError):
         torch.nn.GroupNorm(3, 4, eps=_EPS)
@@ -185,7 +176,6 @@ def test_indivisible_channels(lunar):
         GroupNorm(3).initialize((4, 6, 5))
 
 
-@_K364
 def test_rms_keeps_weight(lunar):
     layer = RMSNorm((4,), epsilon=_EPS)
     values = _values((2, 4))
@@ -198,7 +188,6 @@ def test_rms_keeps_weight(lunar):
 
 
 @pytest.mark.parametrize("scale", [0.0, 1e-3])
-@_K364
 def test_rms_epsilon(lunar, scale):
     layer = RMSNorm((4,), epsilon=_EPS)
     ref = torch.nn.RMSNorm(4, eps=_EPS).double()
@@ -206,7 +195,6 @@ def test_rms_epsilon(lunar, scale):
 
 
 @pytest.mark.parametrize("make", _SMALL, ids=_NAMES)
-@pytest.mark.xfail(strict=True, reason="K-366")
 def test_parameter_settings(lunar, make):
     layer = make()
     layer.set_param("W", frozen=True, decay_exempt=True, lr_scale=0.25)
@@ -220,8 +208,8 @@ def test_parameter_settings(lunar, make):
 
 # RMSNorm ignores epsilon entirely (K-364), masking the stale dtype (K-438).
 @pytest.mark.parametrize("make", [
-    *(pytest.param(make, marks=_K438) for make in _SMALL[:-1]),
-    pytest.param(_RMS, marks=_K364),
+    *(pytest.param(make) for make in _SMALL[:-1]),
+    pytest.param(_RMS),
 ], ids=_NAMES)
 def test_dtype_change(lunar, make):
     layer = make(epsilon=_EPS)
@@ -230,7 +218,7 @@ def test_dtype_change(lunar, make):
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("make", [*_SMALL[:-1], pytest.param(_RMS, marks=_K364)], ids=_NAMES)
+@pytest.mark.parametrize("make", [*_SMALL[:-1], pytest.param(_RMS)], ids=_NAMES)
 @pytest.mark.parametrize("mode", ["train", "eval", "autocast"])
 def test_gpu(lunar, gpu, monkeypatch, make, mode):
     monkeypatch.setattr(amp, "STATE", amp._AmpState())
