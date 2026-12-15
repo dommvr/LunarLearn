@@ -2,6 +2,7 @@ from math import prod
 from numbers import Real
 
 import lunarlearn.core.backend.backend as backend
+from lunarlearn.amp import amp
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 
@@ -18,6 +19,9 @@ class BatchNorm(BaseLayer):
     Empty batches leave both estimates unchanged. The running statistics
     are buffers. Setting frozen or calling freeze() freezes only W and b.
     Call eval() to stop updates to the running statistics.
+
+    Under autocast, normalization and the affine transform use backend.DTYPE
+    (normally float32). The input gradient retains the input dtype.
 
     Parameters
     ----------
@@ -136,7 +140,13 @@ class BatchNorm(BaseLayer):
 
         if self.W is None or self.b is None:
             self.initialize(Z.shape[1:])
-            
+
+        if amp.STATE.enabled:
+            with amp.autocast(enabled=False):
+                return self._normalize(Z.astype(backend.DTYPE, copy=False))
+        return self._normalize(Z)
+
+    def _normalize(self, Z):
         W = self.W.to_compute()
         b = self.b.to_compute()
         # A single BatchNorm1D can alternate between matrices and sequences.

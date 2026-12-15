@@ -395,7 +395,6 @@ def test_frozen_running_statistics(lunar, cls, freeze):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("scale", [1e-3, 300])
-@pytest.mark.xfail(strict=True, reason="K-446")
 def test_autocast_range(lunar, gpu, monkeypatch, scale):
     monkeypatch.setattr(amp, "STATE", amp._AmpState())
     lunar.use_gpu(warmup=False)
@@ -425,7 +424,6 @@ def test_autocast_range(lunar, gpu, monkeypatch, scale):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-446")
 def test_autocast_eval(lunar, gpu, monkeypatch):
     monkeypatch.setattr(amp, "STATE", amp._AmpState())
     lunar.use_gpu(warmup=False)

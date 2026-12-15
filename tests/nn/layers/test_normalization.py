@@ -254,7 +254,6 @@ def test_gpu(lunar, gpu, monkeypatch, make, mode):
 @pytest.mark.parametrize("make, axis", [
     (_LAYER, -1), (partial(GroupNorm, 1), 1), (partial(InstanceNorm, 2), 1), (_RMS, -1),
 ], ids=_NAMES)
-@pytest.mark.xfail(strict=True, reason="K-448")
 def test_changed_size(lunar, make, axis, size):
     layer = make()
     shape = [2, 3, 4] if axis == -1 else [2, 4, 3, 5]
@@ -274,7 +273,6 @@ def test_changed_size(lunar, make, axis, size):
     (partial(InstanceNorm, 2), partial(torch.nn.InstanceNorm2d, 4, affine=True), (2, 4, 16, 32), 300),
     (partial(RMSNorm, 512), partial(torch.nn.RMSNorm, 512), (2, 3, 512), 100),
 ], ids=_NAMES)
-@pytest.mark.xfail(strict=True, reason="K-446")
 def test_autocast_range(lunar, gpu, monkeypatch, make, reference, shape, high, large):
     monkeypatch.setattr(amp, "STATE", amp._AmpState())
     lunar.use_gpu(warmup=False)

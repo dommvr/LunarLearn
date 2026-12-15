@@ -1,4 +1,5 @@
 import lunarlearn.core.backend.backend as backend
+from lunarlearn.amp import amp
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 
@@ -8,6 +9,9 @@ class InstanceNorm(BaseLayer):
     Normalize each channel over spatial axes independently per sample.
 
     The output is W * (Z - mean) / sqrt(variance + epsilon) + b.
+
+    Under autocast, normalization and the affine transform use backend.DTYPE
+    (normally float32). The input gradient retains the input dtype.
 
     Parameters
     ----------
@@ -56,10 +60,25 @@ class InstanceNorm(BaseLayer):
         -------
         Tensor
             Normalized activations with the same shape as Z.
+
+        Raises
+        ------
+        ValueError
+            If the normalized features or channels do not match the learned parameters.
         """
         if self.W is None or self.b is None:
             self.initialize(Z.shape[1:])
 
+        shape = (1, Z.shape[1]) + (1,) * (Z.ndim - 2)
+        if shape != self.W.shape:
+            raise ValueError(f"{type(self).__name__} expected parameter shape {self.W.shape}, got {shape}")
+
+        if amp.STATE.enabled:
+            with amp.autocast(enabled=False):
+                return self._normalize(Z.astype(backend.DTYPE, copy=False))
+        return self._normalize(Z)
+
+    def _normalize(self, Z):
         W = self.W.to_compute()
         b = self.b.to_compute()
 
