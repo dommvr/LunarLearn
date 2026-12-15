@@ -258,6 +258,40 @@ def test_conv_rejects_indivisible_groups(lunar, channels, filters):
         Conv2D(filters, 3, groups=2, w_init="he").initialize((channels, 7, 9))
 
 
+@pytest.mark.parametrize("argument,value", [
+    ("kernel_size", True), ("strides", (1, True)), ("padding", False), ("dilation", (True, 1)),
+])
+def test_conv_rejects_bool_spatial_options(lunar, argument, value):
+    # bool is an int subclass, so without an explicit check True would act as 1.
+    with pytest.raises(ValueError, match=argument):
+        Conv2D(4, w_init="he", **{"kernel_size": 3, argument: value})
+
+
+@pytest.mark.parametrize("cls", _LAYERS)
+def test_conv_rejects_changed_channel_count(lunar, cls):
+    # With 2 groups, 5 channels still give 5 // 2 == 2 channels per group, so
+    # only the check keeps the last channel from being silently ignored.
+    spatial = _SPATIAL[cls]
+    layer = cls(4, 1, groups=2, w_init="he")
+    layer(Tensor(np.ones((1, 4, *spatial))))
+    with pytest.raises(ValueError, match="channels"):
+        layer(Tensor(np.ones((1, 5, *spatial))))
+
+
+@pytest.mark.parametrize("w_init", ["auto", "he", "xavier"])
+def test_conv_groups_draw_independent_weights(lunar, w_init):
+    # Each group is a separate draw. Tiling one draw would pass the scale checks
+    # in test_conv_initialization, but give every group the same filters.
+    groups = 4
+    layer = Conv2D(128, (3, 5), groups=groups, w_init=w_init)
+    layer.initialize((64, 7, 9))
+    flat = layer.W.data.reshape(groups, -1)  # 7680 weights per group
+    corr = np.corrcoef(flat)
+    off_diagonal = corr[~np.eye(groups, dtype=bool)]
+    # Independent draws: |r| ~ 1/sqrt(7680) ~ 0.011, so 0.1 is about 9 standard deviations.
+    assert np.abs(off_diagonal).max() < 0.1
+
+
 def _classifier():
     return Sequential(Conv2D(6, 3), ReLU(), Flatten(), Dense(3))
 

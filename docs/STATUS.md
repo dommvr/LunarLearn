@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-15 — zakończono F3.3N. Zalecany przegląd F3.3N-C.
+Ostatnia aktualizacja: 2026-12-15 — zakończono przegląd F3.3N-C. Następne zadanie F3.4.
 
 ---
 
@@ -14,9 +14,49 @@ Ostatnia aktualizacja: 2026-12-15 — zakończono F3.3N. Zalecany przegląd F3.3
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.3N-C** — zalecany przegląd F3.3 i F3.3N, następnie **F3.4** — pooling. |
-| Testy | F3.3N. `pytest` — 4930 passed (97 s), `pytest -m gpu` — 4045 passed (279 s), oba 0 failed, 0 xfailed. `test_conv.py` z GPU i slow — 97 passed. `ruff check lunarlearn tests` — 69 wcześniejszych problemów, bez nowych. Ostatni pełny zestaw slow w F3.2aN (63 passed, 102 s). |
+| Następne zadanie | **F3.4** — pooling. |
+| Testy | Przegląd F3.3N-C. `pytest` — 4940 passed (64 s), `pytest -m gpu` — 4045 passed (231 s), oba 0 failed, 0 xfailed. `test_conv.py` z GPU i slow — 107 passed. `ruff check lunarlearn tests` — 69 wcześniejszych problemów, bez nowych. Ostatni pełny zestaw slow w F3.2aN (63 passed, 102 s). |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
+
+### Przegląd F3.3N-C — F3.3 i F3.3N
+
+Sprawdzono `d20282e`, `43794ed` i `299903f`. Bez poważnych uwag do napraw, zakresu, API i opisów commitów.
+W N usunięto z testów wyłącznie markery `xfail` (94 przypadki) i komentarze o kolejności zasłaniania.
+Wyrocznie są niezależne (`torch.nn.functional.conv1d/2d/3d`, `F.pad`, wzory fan), tolerancje zależą od typu.
+Wyprowadzenie ⌈n/s⌉ i uzasadnienie fan_in w opisie `43794ed` są poprawne. `Conv1D`–`Conv3D` zostają na L4.
+Nowy drobny K-433 i propozycja Z-074. Dopisano 10 przypadków (D-076).
+
+- **PyTorch, 200 losowych konfiguracji** na CPU w float64 i na GPU w float32. Wymiar 1–3, jądro 1–5 na osi (112 z parzystym),
+  krok i dylatacja 1–3, padding 0, liczba, krotka i `same` (62), grupy 1–4 (155 z grupami, w tym 72 depthwise).
+  Rozmiary 1–24, niekwadratowe, partia 1–3, z biasem i bez. Forward i gradienty wejścia, wag i biasu bez różnic:
+  największy błąd względny 2,4·10⁻¹⁵ na CPU i 7,1·10⁻⁷ na GPU.
+- **Dwa rozmiary w jednym grafie.** Ta sama warstwa z 2 grupami dla dwóch rozmiarów i partii w 1D–3D, z paddingiem liczbowym,
+  krotką i `same`. Suma ważona obu wyników, jeden `backward`. Gradienty wag, biasu i obu wejść zgodne z PyTorchem
+  (względnie 1·10⁻¹³ na CPU, 2,6·10⁻⁵ na GPU). Zgodność wynika z konstrukcji: padding zależy tylko od k, d i `padding`,
+  a kształty zapamiętują operacje grafu. `checkpoint(layer, x)` daje te same gradienty co zwykły przebieg.
+- **Wariancja w głębokiej sieci.** 20 warstw `Conv2D(64, 3, padding="same")` z `auto`, wejście 64×64, pomiar w środku poza zasięgiem brzegów,
+  4 ziarna. Średni współczynnik E[y²] na warstwę: ReLU 0,985 dla `groups=1` i 1,035 dla `groups=8`, liniowa 1,000 i 0,993.
+  Przy fan_in bez dzielenia przez grupy wyniósłby ok. 1/8. Rozrzut po 20 warstwach między ziarnami jest większy dla 8 grup
+  (fan_in 72 zamiast 576), czego należy się spodziewać przy iloczynie losowych wzmocnień. `tanh` z Xavierem maleje tak samo dla obu.
+- **`core/tensor/utils.py`.** Porównanie AST: zmieniono tylko `_to_tuple`, dodano `_window_padding` i `_window_geometry`.
+  Stary i nowy `_to_tuple` bez `minimum` dają ten sam wynik albo wyjątek tego samego typu dla 60 wejść. Zmienił się tylko tekst
+  komunikatu, na którym nic nie polega. Wyniki i gradienty `im2col` (1D–3D, grupy, krok, dylatacja), `AveragePool2D` i `GlobalAveragePool2D`
+  są identyczne bitowo przed i po F3.3N. `MaxPool2D` i konwolucje transponowane zgłaszają te same wyjątki co przed zmianą (znane K na F3.4 i F3.7).
+  Pliki poolingu i `conv_transpose_nd.py` nie zmieniły się.
+- Drobne: `filters=True` i `groups=True` dają 1, a `_to_tuple` odrzuca `bool` (K-433). `test_conv_reuses_weights_across_shapes` sprawdza
+  tylko forward. Gradienty przy zmianie rozmiaru potwierdził skrypt i nie znaleziono uszkodzenia, które ta luka by przepuściła.
+
+**Kontrola czułości na kopii poza repo.** 23 uszkodzenia, każde osobno, 97 przypadków `test_conv.py` z GPU i slow.
+Wszystkie 9 z promptu T wykryto (od 3 do 51 porażek). Z 14 własnych 10 wykryto: przeplecione kanały grup, pominięte `to_compute()`,
+zignorowana aktywacja wywoływalna, partia jako najwolniejsza oś kolumn, bias pierwszej grupy dla wszystkich, `padding` zawsze jako krotka,
+zignorowane `bias=False`, obcięcie ułamków przed kontrolą, symetryczny padding `same` i `None` zamiast aktywacji przy `auto`.
+Rzutowanie wag na float64 nie zmienia zachowania, bo `Parameter` rzutuje na `backend.DTYPE`. Trzy przeszły, dopisano testy:
+
+| Uszkodzenie | Dopisany test |
+|---|---|
+| Brak kontroli liczby kanałów po inicjalizacji. Przy 2 grupach 5 kanałów daje 2 na grupę, więc piąty kanał był po cichu pomijany | `test_conv_rejects_changed_channel_count` (1D–3D) |
+| Jedno losowanie wag powielone we wszystkich grupach (skala nadal zgodna ze wzorem) | `test_conv_groups_draw_independent_weights` (`auto`, `he`, `xavier`) |
+| `_to_tuple` przyjmuje `bool` jako 0 lub 1 | `test_conv_rejects_bool_spatial_options` |
 
 ### F3.3N — naprawa konwolucji 1D, 2D i 3D
 
@@ -900,6 +940,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-430 | naprawione (`879e767`) | `core/tensor/tensor.py:12–24,87–90` | `Tensor([1+2j], dtype="float32")` i `Tensor([1+2j], dtype="int64")` dają 1 tylko z `ComplexWarning`. Tak samo bez `dtype`, bo domyślny typ jest rzeczywisty. Skalar `1+2j` zgłasza `TypeError` (K-213), PyTorch robi to także dla list. Błąd sprzed F3.2. Tablice i skalary NumPy PyTorch rzutuje na float z ostrzeżeniem, więc tu bez zmian. Konstruktor zgłasza `TypeError` dla list i krotek zespolonych przy typie całkowitym lub zmiennoprzecinkowym. |
 | K-431 | naprawione (`879e767`) | `core/tensor/tensor.py:758–765`, `core/tensor/utils.py` (`checkpoint`) | Gdy zespolony jest tylko wynik pośredni wewnątrz segmentu, błąd pojawia się dopiero przy rekalkulacji. Dla `checkpoint(lambda v: ops.abs(v * 1j), x).sum() + (w * w).sum()` w zależności od kolejności składników `w.grad` zostaje wpisany przed `RuntimeError`. Bez `checkpoint` odrzucony przebieg nie zmienia gradientów. Gradient x nie powstaje w żadnym wariancie. Opisane w docstringu `checkpoint`, bez śledzenia typów w forwardzie. |
 | K-432 | otwarte częściowo | `core/tensor/utils.py:460–474`, `nn/layers/conv_nd.py:79–86`, `nn/layers/conv_transpose_nd.py:31–52` | W F3.3 `Conv2D` przyjęło 7 z 16 niepoprawnych argumentów, a dla 9 nie podało wartości w `ValueError`. F3.3N (`43794ed`) sprawdza w `_to_tuple` typ i minimum przed `int(v)`, które obcinało ułamki. `minimum=1` dla jądra, kroku i dylatacji, `minimum=0` dla paddingu. Komunikat podaje nazwę i wartość. W F3.7 pozostaje włączyć te kontrole w `Transpose`, także dla `dilation` po K-360 (Z-073). |
+| K-433 | otwarte | `nn/layers/conv_nd.py:67,88`, `core/tensor/utils.py:1430` (`_normalize_groups`), `nn/layers/conv_transpose_nd.py:29–32` | `Conv2D(True, 3)` i `Conv2D(4, 3, groups=True)` tworzą warstwę z 1 filtrem lub 1 grupą, bo `bool` jest podklasą `int`. Od F3.3N `_to_tuple` z `minimum` odrzuca `bool` w `kernel_size`, `strides`, `padding` i `dilation`, więc kontrola jest niespójna. `_normalize_groups` sprawdza też `groups` w operacjach kolumnowych (D-042). Znalezione w przeglądzie F3.3N-C. Zadanie: propozycja Z-074. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -921,7 +962,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`.
-Ostatni numer: Z-073.
+Ostatni numer: Z-074.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -943,3 +984,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-071 | 2026-12-14 | F3.2N-C, Claude Code | Dopisać K-428, K-429, K-430 i K-431 do F3.2a i F3.2aN. Trzy dotyczą `tensor.py` i `utils.py`, które to zadanie i tak zmienia. Dla K-429 (regresja po F3.2N) zakres trzeba rozszerzyć o `_extreme_reduction` w `ops.py`. Testy: hook zwracający tablicę zespoloną na liściu i wyniku pośrednim, `max` i `min` z NaN względem `torch.max/min(dim)`, listy liczb zespolonych z typem rzeczywistym i całkowitym. | przyjęta → K-428–K-431 w F3.2a, F3.2aN i F3.2aN-C, `_extreme_reduction` w zakresie F3.2aN (tabela F3 i prompty w PLAN.md) |
 | Z-072 | 2026-12-14 | F3.2aN, Claude Code | W F3.2aN-C dopisać testy (D-076) dla siedmiu uszkodzeń, które na kopii poza repo przeszły `tests/core/tensor` niezauważone: (1) `_record_checkpoint_inputs` pomija rodziców z grafem z `enabled_grad()`; (2) nie zapisuje wejść w `enabled_grad()`; (3) `checkpoint` zagnieżdżony w `enabled_grad()` w pierwszym przebiegu nie jest liczony wprost; (4) zakres pierwszego przebiegu segmentu zagnieżdżonego nie dopisuje tensorów do zewnętrznej rekalkulacji; (5) rekalkulacja trzyma mocne referencje; (6) sprawdzany jest tylko wynik ostatniego hooka; (7) lista zespolona odrzucana także dla bool. Programy do (1)–(3): `h = v * 2`, w `enabled_grad()` `r = h * y`, wynik `r * 3`; w `enabled_grad()` `h = v * 2`, wynik `h * y`; w `enabled_grad()` `checkpoint(lambda a: a * a, v * 2)`, wynik razy y. Wyrocznia: PyTorch. | przyjęta → punkt 5 promptu F3.2aN-C w PLAN.md, wykonano w przeglądzie |
 | Z-073 | 2026-12-15 | F3.3, Codex | Rozszerzyć punkt 4 F3.7 i zakres F3.7N o walidację z K-432. `Conv2DTranspose` przyjmuje te same niepoprawne kroki i jądra co `Conv2D`. Sprawdzić też `dilation` po odsłonięciu przez K-360 oraz treść `ValueError`. | przyjęta → K-432 w F3.7, F3.7N i F3.7N-C (tabela F3 i prompty w PLAN.md) |
+| Z-074 | 2026-12-15 | F3.3N-C, Claude Code | Dopisać K-433 do F3.7 i F3.7N razem z K-432 (Z-073): odrzucać `bool` w `filters` i `groups` w `Conv1D`–`Conv3D` i w `Transpose`, tak jak `_to_tuple` w argumentach przestrzennych. Zmiana `_normalize_groups` dotyczy też operacji kolumnowych, więc test powinien objąć `ops.im2col(..., groups=True)`. Drobne, nie blokuje F3.4. | otwarta |
