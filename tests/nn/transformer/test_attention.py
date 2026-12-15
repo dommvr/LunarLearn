@@ -155,3 +155,11 @@ def test_linear_attention(lunar, feature, t, s):
     out, weights = LinearAttention(feature)(*inputs, mask=None if mask is None else Tensor(mask))
     assert weights is None
     _check(out, expected, inputs, refs)
+
+
+def test_flash_large_scores(lunar):
+    # Logits near 1e3 overflow exp in float64 unless the row maximum is subtracted first.
+    inputs = [Tensor(np.random.randn(2, 3, 5, 4) * scale, requires_grad=True) for scale in (40, 40, 1)]
+    refs = [to_torch(x, requires_grad=True) for x in inputs]
+    out, _ = FlashAttentionLike()(*inputs)
+    _check(out, F.scaled_dot_product_attention(*refs), inputs, refs)

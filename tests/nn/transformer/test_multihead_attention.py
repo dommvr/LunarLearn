@@ -8,7 +8,11 @@ import torch
 import torch.nn.functional as F
 
 from lunarlearn.core import Tensor
-from lunarlearn.nn.transformer.attention import FlashAttentionLike
+from lunarlearn.nn.transformer.attention import (
+    CausalScaledDotProductAttention,
+    FlashAttentionLike,
+    LocalAttention,
+)
 from lunarlearn.nn.transformer.multihead_attention import MultiHeadAttention
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
@@ -192,3 +196,43 @@ def test_gpu_score_dtype(ops_backend):
     x = Tensor(np.random.randn(2, 5, 16))
     out, weights, _ = layer(x)
     assert weights.dtype == out.dtype == x.dtype == np.float32
+
+
+@pytest.mark.parametrize("mode", ["none", "rotary", "alibi", "relative"])
+@pytest.mark.parametrize("kernel", [CausalScaledDotProductAttention, LocalAttention, FlashAttentionLike])
+def test_cache_chunks(lunar, kernel, mode):
+    # Chunks after a prefix shift the causal triangle and the local window by the cache length.
+    layer = MultiHeadAttention(16, 4, n_kv_heads=2, attention=kernel, pos_mode=mode)
+    if kernel is LocalAttention:
+        layer.attention.window_size = 1
+    layer.eval()
+    x = Tensor(np.random.randn(3, 6, 16))
+    if mode == "relative":
+        layer(x)
+        bias = layer.attention.rel_bias
+        bias.data[...] = np.random.randn(*bias.data.shape)
+    causal = kernel is CausalScaledDotProductAttention
+    full, weights, _ = layer(x, mask=None if causal else Tensor(np.tri(6)))
+    cache, start = None, 0
+    for size in (2, 1, 3):
+        mask = None if causal else Tensor(np.tri(size, start + size, k=start))
+        step, step_weights, cache = layer(x[:, start : start + size], mask=mask, cache=cache, use_cache=True)
+        assert_close_torch(step, full[:, start : start + size])
+        if weights is not None:
+            assert_close_torch(step_weights, weights[:, :, start : start + size, : start + size])
+        start += size
+
+
+def test_lazy_state_longer_table(lunar):
+    # A table saved after a long sequence must survive a shorter first call.
+    layer = MultiHeadAttention(16, 4, pos_mode="relative")
+    layer(Tensor(np.random.randn(1, 7, 16)))
+    bias = layer.attention.rel_bias
+    bias.data[...] = np.random.randn(*bias.data.shape)
+    x = Tensor(np.random.randn(2, 4, 16))
+    expected, _, _ = layer(x)
+    fresh = MultiHeadAttention(16, 4, pos_mode="relative")
+    fresh.load_state_dict(layer.state_dict())
+    actual, _, _ = fresh(x)
+    assert fresh.attention.rel_bias.data.shape == bias.data.shape
+    assert_close_torch(actual, expected)

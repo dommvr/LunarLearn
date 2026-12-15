@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-15 — F3.10N. Następne F3.10N-C (zalecane), potem F3.11.
+Ostatnia aktualizacja: 2026-12-15 — przegląd F3.10N-C. Następne F3.11, po rozstrzygnięciu pilnych Q-21 i Z-085.
 
 ---
 
@@ -14,8 +14,58 @@ Ostatnia aktualizacja: 2026-12-15 — F3.10N. Następne F3.10N-C (zalecane), pot
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.10N-C** — zalecany przegląd uwagi i `MultiHeadAttention`, potem **F3.11** — testy bloków i `Transformer`. |
-| Testy | F3.10N. `pytest` — 5428 passed, 0 failed, 0 xfailed. `pytest -m gpu` — łącznie 4161 passed po powtórzeniu CIFAR-10, 0 failed, 0 xfailed. `ruff check lunarlearn tests` — 67 wcześniejszych problemów, zmienione pliki czyste. Ostatnie slow w F3.2aN (63 passed). |
+| Następne zadanie | **F3.11** — testy bloków i `Transformer`. Najpierw właściciel rozstrzyga pilne Q-21 i Z-085 (pozycje w uwadze krzyżowej, K-466). |
+| Testy | Przegląd F3.10N-C. `pytest` — 5442 passed, 0 failed, 0 xfailed. `pytest -m gpu` — 4161 passed, 0 failed, 0 xfailed. `ruff check lunarlearn tests` — 67 wcześniejszych problemów, zmienione pliki czyste. Ostatnie slow w F3.2aN (63 passed). |
+
+### Przegląd F3.10N-C — F3.10 i F3.10N
+
+Sprawdzono `5099bb3`, `d2d3bfc` i `f5f74d5`. Naprawy są poprawne matematycznie i usuwają przyczyny. W N z testów usunięto wyłącznie markery `xfail`
+(zostały nieaktualne komentarze o K w `test_attention.py:47`, `test_positional_bias.py:44,65` i nad `test_cache` oraz `pytest.param` bez markerów).
+Opis commita poprawnie wyprowadza, że iloczyn po RoPE zależy tylko od j − i. Zmiany obejmują tylko 7 plików z zakresu, publiczne sygnatury
+bez zmian. Nowe K-465–K-467, pytania Q-21 (pilne) i Q-22, propozycje Z-085 (pilna, przed F3.11) i Z-086. Dopisano 14 przypadków (D-076).
+
+- **Referencja MHA w torch** (punkt 1). Niezależna implementacja: projekcje, GQA przez `F.scaled_dot_product_attention(enable_gqa=True)`,
+  RoPE na liczbach zespolonych, nachylenia ALiBi z oryginalnego `get_slopes` Press et al., odchylenie względne `table[h, c + i − j]` (0 poza
+  tabelą). Losowe konfiguracje: 4 kernele, tryby none, sinusoidal, rotary, alibi i relative, H ∈ {1, 2, 3, 4, 6, 8} z każdym dzielnikiem jako
+  `n_kv_heads`, d_k ∈ {2, 4, 6}, B 1–3, T 1–7, uwaga krzyżowa z S 1–8, maski (T, S), (B, 1, 1, S) z całą próbką zasłoniętą i (B, H, T, S).
+  Wynik, wagi i gradienty x, kontekstu, Wq/Wk/Wv/Wo i `rel_bias`: CPU float64 300/300 do 5·10⁻¹², GPU float32 200/200, GPU `autocast`
+  (wynik float16) 200 konfiguracji w granicach float16. Największy błąd względem normy wyniósł tam 1,2·10⁻³ (dWk, GQA 8/1). Większe błędy
+  względne wystąpiły tylko przy gradiencie wyroczni ≈10⁻¹⁴.
+- **Cache kontra pełny forward** (punkt 2). 4 kernele × 6 trybów × `n_kv_heads` 1, 2 i 4 × długości 1, 4 i 7 × podziały (po tokenie, 3+1+3,
+  2+5, 4+2+1 i inne), B = 3, z lewym paddingiem jednej próbki i bez niego. W 3600 krokach wynik, wagi i kształt cache są zgodne na CPU (10⁻⁹)
+  i GPU (10⁻⁴).
+- **Przeciek przyszłości** (punkt 3). Zmiana tokenów późniejszych niż t (×10) dla kernela przyczynowego oraz SDPA, Flash i Local z maską
+  trójkątną, w trybach None, alibi i relative, z paddingiem i bez. W MHA także rotary oraz GQA 4/1 i 4/4. Wynik na pozycjach ≤ t jest
+  identyczny bit w bit, a gradient K, V i x na pozycjach > t dokładnie zerowy. Po 680 sprawdzeń na CPU float64, CPU float16 (tensory float16),
+  GPU float32 i GPU `autocast`, bez przecieków. Sonda wykrywa maskę przesuniętą o jeden (170 przecieków).
+- **Wiersz w całości zasłonięty** (punkt 4). MHA z 4 kernelami, trybami none, rotary, alibi i relative oraz GQA 4/1 i 4/4: pusty wiersz jednej
+  głowicy, cała próbka zasłonięta, pierwszy klucz zasłonięty przy kernelu przyczynowym. Gradienty x, projekcji i `rel_bias` są skończone,
+  gradient pozostałych próbek równy liczonemu dla nich osobno, a zasłonięta próbka ma gradient zero. 289 sprawdzeń na CPU, GPU i w `autocast`.
+  Wyjątek: `LinearAttention` w `autocast` (K-465). Usunięcie `where(mask.any(...))` w `_attend` niczego nie zmienia, bo backward `where`
+  zatrzymuje NaN z softmaxu. To zabezpieczenie forwardu, nie warunek poprawności.
+- **Uwaga krzyżowa przy dekodowaniu** (K-466). Pełny forward uwagi krzyżowej w trybach rotary, alibi i relative liczy pozycje zapytań od 0.
+  Zapytanie dekodowane samo znów dostaje pozycję 0, a cache podany z `context` dokleja kontekst ponownie. F3.11 pkt 3 wymaga zgodności token
+  po tokenie, a zakres F3.11N nie obejmuje MHA (Q-21, Z-085).
+- **Drobne.** `MultiHeadAttention(attention=LinearAttention)` z maską z `make_pad_mask` kończy się `ValueError` (K-467). W trybie relative
+  zakres tabeli ustala pierwsze wywołanie, a dalsze odległości dostają 0. Publikacje przycinają odległość (Q-22).
+
+**Kontrola czułości na kopii poza repo.** 39 uszkodzeń, każde osobno, `tests/nn/transformer` z GPU. Wykryto wszystkie 8 zmian z promptu T w 9 wariantach (RoPE
+tylko dla Q osobno: w MHA `test_decoding_positions[rotary]`, w `apply_rope` `test_rope_complex` i `test_rope_translation`). Z 30 własnych
+wykryto 23: Q od 0 i K od prefiksu w RoPE, cache po obrocie, ALiBi i relative bez przesunięcia, pominięta ścieżka z przesunięciem w MHA
+(`test_cache`), powielanie głowic przez `concatenate` zamiast `repeat` (`test_grouped_projections[2]`), puste wiersze bez zerowania
+(`test_sdpa[*-empty]`), węższe okno i prawa granica od T (`test_local_cross_attention`), brak ustawień i `trainable` (`test_relative_parameter`,
+`test_relative_trainable`, `test_parameter_settings`), `d_kv` od liczby głowic KV, dropout w ewaluacji, skala jako tablica float64
+(`test_gpu_score_dtype`), znak i nieparzyste nachylenia ALiBi, połówki zamiast par i zła podstawa częstotliwości RoPE, utrata maski użytkownika
+w kernelu przyczynowym, ignorowana maska w `LinearAttention`, bias wycinany w złych osiach w `LocalAttention`. Przeszły: (1) trójkąt przyczynowy
+bez przesunięcia o cache, (2) okno lokalne bez przesunięcia, (3) szerokość zapisanej tabeli `rel_bias` pominięta przy krótszym pierwszym
+wywołaniu, (4) Flash bez odjęcia maksimum. Wszystkie cztery wykrywają dopisane testy. (5) Brak `where(mask.any)` jest równoważny, a (6) znak
+j − i i (7) środek tabeli przesunięty o 1 to tylko inna spójna konwencja układu tabeli. Trzy dodatkowe uszkodzenia urządzenia (NumPy zamiast
+`xp` w RoPE, ALiBi i relative) przechodzą testy i sondę cache na GPU, bo `ensure_tensor` przenosi dane na urządzenie. Nie są błędami.
+
+**Dopisane testy (D-076).** `test_multihead_attention.py::test_cache_chunks` (12 przypadków: Causal, Local z oknem 1 i Flash × none, rotary,
+alibi i relative, GQA 4/2, B = 3, fragmenty 2+1+3, wynik i wagi względem pełnego forwardu) wykrywa (1) i (2). `test_lazy_state_longer_table`
+(stan po sekwencji długości 7 wczytany do nowej warstwy, pierwsze wywołanie długości 4) wykrywa (3). `test_attention.py::test_flash_large_scores`
+(logity rzędu 10³, wyrocznia SDPA, gradienty Q, K i V) wykrywa (4).
 
 ### F3.10N — naprawy uwagi i MultiHeadAttention (`d2d3bfc`)
 
@@ -1100,7 +1150,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Regularyzatory | `nn/regularizers/` | Zostaje | L2 | L0 | jacobian, hessian_trace (i inne wymagające pochodnych 2. rzędu — do ustalenia w F3) **zamrożone** (D-008, K-014). K-298, K-395–K-397 (F3.25), K-398 (F4). |
 | Reparametryzacje wag | `nn/normalization/` | Zostaje | L2 | L0 | K-015, K-097, K-399, K-400 (F3.26) |
 | ResBlocki, Inception, DeepSupervision | `nn/resblocks/`, `nn/inception/`, `nn/deepsupervision/` | Zostaje | L3 | L0 | K-304, K-351, K-401 (F3.17), K-402, K-403 (F3.18) |
-| Transformer, attention | `nn/transformer/` | Zostaje | L3 | L4 (kernele F3.10 i `MultiHeadAttention`), L0 (pozostałe) | F3.10N potwierdziło działanie na CPU i GPU, w tym GQA, cache i tryby pozycji. Otwarte K-035, K-232, K-269, K-404 i K-411–K-416 (F3.11, F3.19) oraz brak `__init__.py` w `transformer/utils/`. |
+| Transformer, attention | `nn/transformer/` | Zostaje | L3 | L4 (kernele F3.10 i `MultiHeadAttention`), L0 (pozostałe) | F3.10N potwierdziło działanie na CPU i GPU, w tym GQA, cache i tryby pozycji. Przegląd F3.10N-C potwierdził 700 losowych konfiguracji MHA z referencją torch (CPU, GPU, `autocast`), 3600 kroków dekodowania z cache i brak przecieku przyszłości także w float16. Otwarte K-465–K-467 (Z-085, Z-086), K-035, K-232, K-269, K-404 i K-411–K-416 (F3.11, F3.19) oraz brak `__init__.py` w `transformer/utils/`. |
 | GAN | `nn/gans/` | Zostaje | L3 | L0 | `sample_noise` używa aktualnego typu wag przy włączonym i wyłączonym AMP (L1 dla tego pomocnika). K-255 dotyczy kar gradientowych, K-256 zwracanych strat, K-231 konstruktora `GANLoss`. |
 | Trainer | `train/trainer.py` | Rdzeń | L3 | L3 | F2.7N potwierdziło zgodność z PyTorchem, historię, akumulację, obsługę NaN/inf i walidację. Model przeucza jedną partię na CPU i na GPU z AMP i bez AMP. F2.8 potwierdziło zbieżność na pełnym MNIST we wszystkich trzech wariantach (M1). F2.8a potwierdziło ponowienie po przerwaniu na CPU i GPU z AMP oraz odrzucanie pustych epok. F3.6 potwierdziło zbieżność CNN na CIFAR-10 na GPU z AMP i bez AMP. Otwarte K-286 (callbacki, F4) oraz K-384–K-386 (schedulery krokowe i metryka, F3.24). |
 | Callbacki, metryki, grad processor, scheduler manager, freeze manager | `train/callbacks/`, `metrics/`, `gradient_processor/`, `scheduler_manager/`, `freezemanager/`, `utils/` | Zostaje | L2 | L2 częściowo | F2.6b rozszerza testy GradientProcessor i accuracy (K-341–K-345). F2.6aN potwierdza GradientProcessor, rejestrację i wywołania SchedulerManager na atrapach oraz accuracy. Pozostałe L0, K-023 i K-286 (F4). |
@@ -1213,7 +1263,10 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 
 ### 4.2. Otwarte pytania do właściciela
 
-Brak.
+| ID | Data | Pytanie |
+|---|---|---|
+| Q-21 | 2026-12-15 | **Pozycje w uwadze krzyżowej** (K-466, pilne przed F3.11). Czy `MultiHeadAttention` z `context` ma stosować `pos_mode` rotary, alibi i relative? (a) Nie: pozycje tylko w uwadze własnej, jak w T5 i w publikacjach RoPE i ALiBi, które opisują uwagę własną. Dekoder liczy wtedy uwagę krzyżową w każdym kroku bez cache albo ze stałym cache kontekstu. (b) Tak: MHA dostaje argument z pozycją pierwszego zapytania, używany także bez cache. Zalecane (a). |
+| Q-22 | 2026-12-15 | **Odległości poza tabelą `rel_bias`** (niepilne, do F3.14). Zakres ustala pierwsze wywołanie albo `initialize(n_heads, max_len)` kernela, a dalsze odległości dostają 0 (F3.10N, opisane w docstringu). Shaw et al. (2018) przycinają odległość do ±k, a T5 przypisuje dalekie odległości ostatniemu kubełkowi. `MultiHeadAttention` nie pozwala podać `max_len`. (a) Zostawić zero; (b) przycinać do ±(max_len − 1); (c) dodać `max_len` do MHA, osobno lub razem z (b). |
 
 Rozstrzygnięte: Q-1 → D-007 · Q-2 → D-013 · Q-3 → D-014 · Q-4 → D-015 · Q-5 → D-059 · Q-6 → D-028 · Q-7 → D-031 · Q-8 → D-060 · Q-9 → D-038 · Q-10 → D-041 · Q-11 → D-056 · Q-12 → D-058 ·
 Q-13 → D-070 · Q-14 → D-071 · Q-15 → D-072 · Q-16 → D-073 · Q-17 → D-074 · Q-18 → D-075 · Q-19 → D-076 · Q-20 → D-079.
@@ -1540,6 +1593,9 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-462 | naprawione (`d2d3bfc`) | `nn/transformer/utils/positional_encoding.py` | `get_relative_position_index` transponuje osie tablicy do `(1, 2, 0)`. Samo `WindowAttention` pozostaje w F3.19. |
 | K-463 | naprawione (`d2d3bfc`) | `nn/transformer/attention/scaled_dot_product_attention.py` | Po utworzeniu `rel_bias` kernel ma `trainable=True`, więc `parameters()` i `zero_grad()` uwzględniają wagę. |
 | K-464 | naprawione (`d2d3bfc`) | `nn/transformer/attention/scaled_dot_product_attention.py` | Wspólna skala `d ** -0.5` jest skalarem Pythona. Wagi uwagi i wynik na GPU zachowują float32 bez AMP. |
+| K-465 | otwarte | `nn/transformer/attention/linear_attention.py:48` | W `autocast` (float16) przy φ(q)·Σφ(k) = 0 backward daje inf i NaN: 1/(0 + 10⁻⁶) ≈ 10⁶ przekracza zakres float16 (65504), a (10⁻⁶)² znika. Zdarza się dla w pełni zasłoniętej próbki, a przy `feature_map="relu"` także bez maski, gdy φ(q) = 0. Forward jest skończony. W `MultiHeadAttention(attention=LinearAttention)` z jedną zasłoniętą próbką wszystkie elementy `Wq.grad`, `Wk.grad` i `Wv.grad` są nieskończone, więc krok psuje udziały całej partii. W float32 bez `autocast` gradienty są skończone. Przed F3.10N NaN był już w wyniku (`1.0 / (denom + 1e-6)`). Możliwe poprawki: iloraz w float32 jak w normalizacjach (D-083) albo dzielenie tylko przy dodatnim mianowniku z bezpieczną wartością w drugiej gałęzi `where`. Zadanie: Z-086. |
+| K-466 | otwarte | `nn/transformer/multihead_attention.py:144-164`, `nn/transformer/decoder_block.py:44,54` | Uwaga krzyżowa (`context`) stosuje `pos_mode` rotary, alibi i relative z pozycjami zapytań od 0. Przy dekodowaniu zapytanie podane samo znów dostaje pozycję 0: różnica do pełnego forwardu wynosi do 1,47 (relative), 0,63 (rotary) i 0,32 (alibi), a none i sinusoidal są zgodne. Cache podany razem z `context` dokleja projekcje kontekstu ponownie (po dwóch krokach 12 kluczy dla kontekstu 6). MHA nie ma argumentu z pozycją pierwszego zapytania bez cache. F3.11 pkt 3 (K-411) wymaga zgodności token po tokenie, a zakres F3.11N nie obejmuje `multihead_attention.py`. Q-21, Z-085. |
+| K-467 | otwarte | `nn/transformer/attention/linear_attention.py:41` | `LinearAttention` przyjmuje tylko maskę (B, S), a pozostałe kernele maskę rozgłaszaną do (B, H, T, S). `MultiHeadAttention` przekazuje tę samą maskę każdemu kernelowi, więc maska z `make_pad_mask` (B, 1, 1, S) kończy się `ValueError: operands could not be broadcast together with shapes (2,4,5,4) (2,1,1,1,1,5)`. Zadanie: Z-086. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1561,7 +1617,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`.
-Ostatni numer: Z-084.
+Ostatni numer: Z-086.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -1594,3 +1650,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-082 | 2026-12-15 | F3.8a-C, Claude Code | Dopisać K-449 do F3.9 i F3.9N, jak Z-079 dla K-444 i K-445. Test T z markerem `gpu` w `test_normalization.py` i `test_batchnorm.py`: hook aktywacji na wejściu każdej z pięciu normalizacji w `autocast` wywołuje się dla tych samych operacji co bez `autocast` (LayerNorm: `mean`, `var`, `subtract`). Poprawka N: w `forward` pięciu klas przenieść `_activation_hooks` na wynik `Z.astype(...)`, jak `amp._cast_arg_to`. Zakres F3.9N trzeba rozszerzyć o pięć plików normalizacji. Alternatywa: osobne małe T+N przed F3.11. | przyjęta → K-449 w tabeli F3 i promptach F3.9, F3.9N i F3.9N-C, zakres F3.9N rozszerzony o pięć plików normalizacji (PLAN.md) |
 | Z-083 | 2026-12-15 | F3.9N-C, Claude Code | Dopisać K-453 i K-454 do F3.11 i F3.11N i rozszerzyć zakres F3.11N o `nn/layers/embedding.py`. F3.11 pkt 8 wymaga, by gradient wspólnej wagi był sumą udziałów embeddingu i projekcji jak w torch, a obecny hook paddingu zeruje udział projekcji w wierszu paddingu. Test T: `Transformer` (lub sam `Embedding` z `ops.matmul(h, W.T)`) z `padding_idx`, gradient wiersza paddingu porównany z `nn.Embedding(padding_idx)` z wiązaniem wag; `padding_idx=True` i `padding_idx=V` → `ValueError` w konstruktorze. Alternatywa: osobne małe T+N przed F3.11. | przyjęta → K-453 i K-454 w tabeli F3 i promptach F3.11, F3.11N i F3.11N-C, zakres F3.11N rozszerzony o `nn/layers/embedding.py` (PLAN.md) |
 | Z-084 | 2026-12-15 | F3.9N-C, Claude Code | K-455, K-456 i K-457 (drobne, warstwy pomocnicze) zebrać w jedno małe T+N po M3, np. przy punkcie kontrolnym F3.14. Test K-455: licznik wywołań forwardu bloku z `ModuleList` bez wag w drugim kroku równy 1. K-456: `output_shape` po `initialize` równy kształtowi wyniku bez partii dla celu z osią partii, oraz decyzja, czy `Reshape` ma obejmować oś partii. K-457: `ValueError` z L, H i W. | przyjęta → nowe zadanie F3.14a (T+N, bez przeglądu C) po F3.14 w tabeli F3 i §6 (PLAN.md) |
+| Z-085 | 2026-12-15 | F3.10N-C, Claude Code | Przed F3.11 rozstrzygnąć Q-21, dopisać K-466 do F3.11, F3.11N i F3.11N-C i rozszerzyć zakres F3.11N o `nn/transformer/multihead_attention.py`. Bez tego zgodność token po tokenie z pkt 3 F3.11 (K-411) da się uzyskać tylko dla `pos_mode` none, sinusoidal i learnable. Test T: `DecoderBlock` (albo sama MHA z `context`) przy rotary, alibi i relative, kontekst innej długości niż cel, wynik token po tokenie równy pełnemu forwardowi. Przy wariancie (a) także test, że wynik uwagi krzyżowej nie zależy od przesunięcia pozycji zapytań. | pilna |
+| Z-086 | 2026-12-15 | F3.10N-C, Claude Code | Dopisać K-465 i K-467 do F3.14a (T+N) i rozszerzyć jej zakres o `nn/transformer/attention/linear_attention.py`. Testy: na GPU w `autocast` jedna w pełni zasłonięta próbka oraz `feature_map="relu"` przy φ(q) = 0 dają skończone gradienty, a zasłonięta próbka wynik i gradient zero. `MultiHeadAttention(attention=LinearAttention)` z maską z `make_pad_mask` daje ten sam wynik co z maską (B, S). Nie blokuje F3.11–F3.13, bo `Transformer` i bloki domyślnie używają `ScaledDotProductAttention`. | otwarta |
