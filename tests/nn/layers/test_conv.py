@@ -24,12 +24,6 @@ from tests.helpers import assert_close_torch, to_torch
 _LAYERS = {Conv1D: F.conv1d, Conv2D: F.conv2d, Conv3D: F.conv3d}
 _SPATIAL = {Conv1D: (11,), Conv2D: (7, 11), Conv3D: (5, 7, 8)}
 
-# Mark the first failure only. Tuple padding (K-169) and auto (K-060) precede
-# the constructor reset (K-203), then transpose (K-299) and group assembly (K-162).
-_AUTO = pytest.mark.xfail(strict=True, reason="K-060")
-_SPATIAL_TYPE = pytest.mark.xfail(strict=True, reason="K-169")
-_RESET = pytest.mark.xfail(strict=True, reason="K-203")
-
 
 def _axes(value, dim):
     return tuple(map(int, value)) if isinstance(value, tuple) else (int(value),) * dim
@@ -98,17 +92,17 @@ def _check_conv(cls, kernel_size, *, strides=1, padding=0, dilation=1, groups=1,
 
 
 @pytest.mark.parametrize("cls,kernel,options", [
-    pytest.param(Conv1D, 3, {}, id="1d-valid", marks=_RESET),
-    pytest.param(Conv1D, 4, dict(strides=2, padding=2, groups=2, dilation=2), id="1d-groups", marks=_RESET),
-    pytest.param(Conv1D, 1, dict(groups=4, bias=False, padding=(1,)), id="1d-depthwise", marks=_SPATIAL_TYPE),
-    pytest.param(Conv2D, (2, 3), dict(strides=(2, 1), dilation=(1, 2)), id="2d-rectangular", marks=_RESET),
-    pytest.param(Conv2D, (3, 2), dict(padding=(1, 2), groups=2, bias=False), id="2d-groups", marks=_SPATIAL_TYPE),
-    pytest.param(Conv2D, 3, dict(padding=1, groups=4), id="2d-depthwise", marks=_RESET),
-    pytest.param(Conv2D, 1, dict(strides=3, bias=False), id="2d-pointwise", marks=_RESET),
-    pytest.param(Conv3D, (2, 3, 4), dict(strides=(1, 2, 3), padding=1), id="3d-box", marks=_RESET),
-    pytest.param(Conv3D, (2, 1, 3), dict(dilation=(2, 1, 2), groups=2, bias=False), id="3d-groups", marks=_RESET),
-    pytest.param(Conv3D, 1, dict(padding=(0, 1, 2), groups=4), id="3d-depthwise", marks=_SPATIAL_TYPE),
-    pytest.param(Conv3D, (2, 3, 4), dict(strides=(3, 1, 2), padding="same"), id="3d-same", marks=_RESET),
+    pytest.param(Conv1D, 3, {}, id="1d-valid"),
+    pytest.param(Conv1D, 4, dict(strides=2, padding=2, groups=2, dilation=2), id="1d-groups"),
+    pytest.param(Conv1D, 1, dict(groups=4, bias=False, padding=(1,)), id="1d-depthwise"),
+    pytest.param(Conv2D, (2, 3), dict(strides=(2, 1), dilation=(1, 2)), id="2d-rectangular"),
+    pytest.param(Conv2D, (3, 2), dict(padding=(1, 2), groups=2, bias=False), id="2d-groups"),
+    pytest.param(Conv2D, 3, dict(padding=1, groups=4), id="2d-depthwise"),
+    pytest.param(Conv2D, 1, dict(strides=3, bias=False), id="2d-pointwise"),
+    pytest.param(Conv3D, (2, 3, 4), dict(strides=(1, 2, 3), padding=1), id="3d-box"),
+    pytest.param(Conv3D, (2, 1, 3), dict(dilation=(2, 1, 2), groups=2, bias=False), id="3d-groups"),
+    pytest.param(Conv3D, 1, dict(padding=(0, 1, 2), groups=4), id="3d-depthwise"),
+    pytest.param(Conv3D, (2, 3, 4), dict(strides=(3, 1, 2), padding="same"), id="3d-same"),
 ])
 def test_conv_matches_torch(ops_backend, cls, kernel, options):
     if ops_backend.get_device() == "gpu":
@@ -116,7 +110,6 @@ def test_conv_matches_torch(ops_backend, cls, kernel, options):
     _check_conv(cls, kernel, **options)
 
 
-@_RESET  # K-299 and K-162 mask the padding errors in K-356.
 @pytest.mark.parametrize("stride", [1, 2, 3])
 @pytest.mark.parametrize("cls,kernel,dilation", [
     (Conv1D, 3, 1), (Conv1D, 4, 1),
@@ -127,7 +120,6 @@ def test_conv_same(lunar, cls, kernel, dilation, stride):
     _check_conv(cls, kernel, padding="same", strides=stride, dilation=dilation)
 
 
-@_RESET  # K-355 on the second call after K-299 and K-162.
 @pytest.mark.parametrize("cls,small,large", [
     (Conv1D, (16,), (21,)),
     (Conv2D, (16, 16), (20, 24)),
@@ -154,16 +146,14 @@ def _square(x):
 
 
 @pytest.mark.parametrize("activation,reference", [
-    # K-359 precedes K-060 for None and custom activations.
-    pytest.param(None, None, marks=pytest.mark.xfail(strict=True, reason="K-359")),
-    pytest.param(_square, torch.square, marks=pytest.mark.xfail(strict=True, reason="K-359")),
-    pytest.param("tanh", torch.tanh, marks=_AUTO),
+    pytest.param(None, None),
+    pytest.param(_square, torch.square),
+    pytest.param("tanh", torch.tanh),
 ])
 def test_conv_activation(lunar, activation, reference):
     _check_conv(Conv2D, (2, 3), activation=activation, w_init="auto", reference_activation=reference)
 
 
-@_AUTO
 @pytest.mark.parametrize("cls", _LAYERS)
 def test_conv_defaults_and_lazy_state(lunar, cls):
     source = cls(3, 2)
@@ -180,7 +170,6 @@ def test_conv_defaults_and_lazy_state(lunar, cls):
     assert_close_torch(source(Tensor(values)), expected)
 
 
-@_RESET
 @pytest.mark.parametrize("cls", _LAYERS)
 def test_conv_parameter_settings(lunar, cls):
     layer = cls(3, 2, w_init="he")
@@ -191,7 +180,6 @@ def test_conv_parameter_settings(lunar, cls):
     assert layer.b.decay_exempt and layer.b.lr_scale == 0.5
 
 
-@_RESET
 @pytest.mark.parametrize("cls", _LAYERS)
 def test_conv_constructor_preserves_options(lunar, cls):
     dim = len(_SPATIAL[cls])
@@ -209,12 +197,12 @@ def test_conv_constructor_preserves_options(lunar, cls):
 # K-265 is visible after K-060 and K-203, before the first forward pass.
 @pytest.mark.parametrize("groups", [1, 4])
 @pytest.mark.parametrize("w_init,activation,uniform,gain", [
-    pytest.param("auto", "relu", False, 1, marks=_AUTO),
-    pytest.param("auto", "linear", False, 1, marks=_AUTO),
-    pytest.param("he", "linear", False, 1, marks=_RESET),
-    pytest.param("xavier", "relu", False, 1, marks=_RESET),
-    pytest.param("he", "linear", True, 1.75, marks=_RESET),
-    pytest.param("xavier", "linear", True, 1.75, marks=_RESET),
+    pytest.param("auto", "relu", False, 1),
+    pytest.param("auto", "linear", False, 1),
+    pytest.param("he", "linear", False, 1),
+    pytest.param("xavier", "relu", False, 1),
+    pytest.param("he", "linear", True, 1.75),
+    pytest.param("xavier", "linear", True, 1.75),
 ])
 def test_conv_initialization(lunar, groups, w_init, activation, uniform, gain):
     channels, filters, kernel = 64, 128, (3, 5)
@@ -233,20 +221,19 @@ def test_conv_initialization(lunar, groups, w_init, activation, uniform, gain):
 
 
 @pytest.mark.parametrize("argument,value", [
-    pytest.param("kernel_size", np.int64(2), marks=_SPATIAL_TYPE),
-    pytest.param("strides", np.int64(2), marks=_SPATIAL_TYPE),
-    pytest.param("padding", np.int64(2), marks=_SPATIAL_TYPE),
-    pytest.param("dilation", np.int64(2), marks=_SPATIAL_TYPE),
-    pytest.param("kernel_size", (np.int64(2), np.int64(1)), marks=_RESET),
-    pytest.param("strides", (np.int64(2), np.int64(1)), marks=_RESET),
-    pytest.param("padding", (np.int64(2), np.int64(1)), marks=_SPATIAL_TYPE),
-    pytest.param("dilation", (np.int64(2), np.int64(1)), marks=_RESET),
+    pytest.param("kernel_size", np.int64(2)),
+    pytest.param("strides", np.int64(2)),
+    pytest.param("padding", np.int64(2)),
+    pytest.param("dilation", np.int64(2)),
+    pytest.param("kernel_size", (np.int64(2), np.int64(1))),
+    pytest.param("strides", (np.int64(2), np.int64(1))),
+    pytest.param("padding", (np.int64(2), np.int64(1))),
+    pytest.param("dilation", (np.int64(2), np.int64(1))),
 ])
 def test_conv_numpy_options(lunar, argument, value):
     _check_conv(Conv2D, **{"kernel_size": 3, argument: value})
 
 
-@pytest.mark.xfail(strict=True, reason="K-432")
 @pytest.mark.parametrize("argument,value", [
     ("kernel_size", 0), ("strides", 0), ("padding", -2), ("dilation", -1),
     ("kernel_size", (3, -2)), ("strides", (0, 2)), ("padding", (1, -3)), ("dilation", (1, 0)),
@@ -265,7 +252,7 @@ def test_conv_rejects_invalid_names(lunar, argument, value):
         Conv2D(4, 3, **{argument: value})
 
 
-@pytest.mark.parametrize("channels,filters", [(3, 4), pytest.param(4, 5, marks=_RESET)])
+@pytest.mark.parametrize("channels,filters", [(3, 4), pytest.param(4, 5)])
 def test_conv_rejects_indivisible_groups(lunar, channels, filters):
     with pytest.raises(ValueError, match="groups"):
         Conv2D(filters, 3, groups=2, w_init="he").initialize((channels, 7, 9))
@@ -276,7 +263,6 @@ def _classifier():
 
 
 @pytest.mark.slow
-@_AUTO
 def test_conv_overfits_one_batch(lunar):
     model = _classifier()
     optimizer = SGD(learning_rate=0.1)
@@ -293,7 +279,6 @@ def test_conv_overfits_one_batch(lunar):
 
 
 @pytest.mark.gpu
-@_AUTO
 def test_conv_autocast(lunar, gpu, monkeypatch):
     monkeypatch.setattr(amp, "STATE", amp._AmpState())
     lunar.use_gpu(warmup=False)

@@ -457,12 +457,49 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     return out_cp
 
 
-def _to_tuple(x, dim):
+def _to_tuple(x, dim, *, name="value", minimum=None):
+    """Expand a spatial option, optionally checking layer arguments before conversion."""
     if isinstance(x, (int, np.integer)):
-        return (int(x),) * dim
-    if isinstance(x, (tuple, list)) and len(x) == dim:
-        return tuple(int(v) for v in x)
-    raise ValueError(f"Expected int or tuple/list of length {dim}, got {x!r}")
+        values = (x,) * dim
+    elif isinstance(x, (tuple, list)) and len(x) == dim:
+        values = x
+    else:
+        raise ValueError(f"{name} must be an int or tuple/list of length {dim}, got {x!r}")
+
+    if minimum is not None and any(
+        not isinstance(v, (int, np.integer)) or isinstance(v, bool) or v < minimum
+        for v in values
+    ):
+        raise ValueError(f"{name} must contain only integers >= {minimum}, got {x!r}")
+    return tuple(int(v) for v in values)
+
+
+def _window_padding(kernel_size, dilation, padding):
+    """Return (left, right) per axis for a window or its transpose's crop origin."""
+    if padding != "same":
+        return tuple((p, p) for p in _to_tuple(padding, len(kernel_size)))
+
+    widths = []
+    for k, d in zip(kernel_size, dilation, strict=True):
+        total = d * (k - 1)
+        left = total // 2
+        widths.append((left, total - left))
+    return tuple(widths)
+
+
+def _window_geometry(spatial, kernel_size, strides, padding, dilation=1):
+    """Return spatial padding pairs and output sizes for convolution or pooling."""
+    dim = len(spatial)
+    kernel = _to_tuple(kernel_size, dim)
+    stride = _to_tuple(strides, dim)
+    dilation = _to_tuple(dilation, dim)
+    widths = _window_padding(kernel, dilation, padding)
+    output = []
+    for n, k, s, d, (left, right) in zip(spatial, kernel, stride, dilation, widths, strict=True):
+        effective = d * (k - 1) + 1
+        # With 'same', left + right = effective - 1, giving ceil(n / s).
+        output.append((n + left + right - effective) // s + 1)
+    return widths, tuple(output)
 
 
 def _prod(xs):
