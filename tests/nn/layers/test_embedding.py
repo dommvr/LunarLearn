@@ -49,7 +49,6 @@ def _ids(values):
 @pytest.mark.parametrize("matrix", [False, True])
 @pytest.mark.parametrize("padding", [None, 1])
 # Padding backward also hits K-098 after initialization.
-@pytest.mark.xfail(strict=True, reason="K-294")
 def test_lookup(device, matrix, padding):
     def make():
         return Embedding(6, 4) if padding is None else Embedding(6, 4, padding_idx=padding)
@@ -71,20 +70,17 @@ def test_lookup(device, matrix, padding):
 
 @pytest.mark.parametrize("index", [-1, 6])
 # After initialization, negative indices and CuPy overflow wrap around (K-450).
-@pytest.mark.xfail(strict=True, reason="K-294")
 def test_index_bounds(device, index):
     with pytest.raises((IndexError, ValueError), match=rf"{index}\b"):
         Embedding(6, 4, None)(_ids([index]))
 
 
 # A grid of token IDs reaches indexing and backward even before K-294 is fixed.
-@pytest.mark.xfail(strict=True, reason="K-450")
 def test_negative_grid_index(device):
     with pytest.raises((IndexError, ValueError), match=r"-1\b"):
         Embedding(6, 4, None)(_ids([[[0, -1]]]))
 
 
-@pytest.mark.xfail(strict=True, reason="K-098")
 def test_padding_grid_gradient(device):
     ids = np.array([[[1, 0], [2, 1]]])
     layer = Embedding(6, 4, padding_idx=0)
@@ -95,7 +91,6 @@ def test_padding_grid_gradient(device):
 
 
 @pytest.mark.parametrize("training", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-294")
 def test_embedding_dropout(lunar, training):
     layer = Embedding(6, 4, None, keep_prob=0.4)
     ids = _ids([[1, 2, 2], [4, 5, 3]])
@@ -146,7 +141,6 @@ def test_position_passthrough(lunar, mode):
 
 
 @pytest.mark.parametrize("mode", ["sinusoidal", "learnable"])
-@pytest.mark.xfail(strict=True, reason="K-367")
 def test_position_limit(lunar, mode):
     with pytest.raises(ValueError) as error:
         PositionalEncoding(4, 7, mode)(Tensor(np.ones((2, 9, 4))))
@@ -154,7 +148,6 @@ def test_position_limit(lunar, mode):
     assert "max_len" in str(error.value)
 
 
-@pytest.mark.xfail(strict=True, reason="K-367")
 def test_position_mode(lunar):
     with pytest.raises(ValueError) as error:
         PositionalEncoding(4, 7, "unknown")(Tensor(np.ones((2, 3, 4))))
@@ -163,7 +156,6 @@ def test_position_mode(lunar):
 
 
 @pytest.mark.parametrize("distillation", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-295")
 def test_class_tokens(device, distillation):
     layer = ClassEncoding(distillation)
     for n, length in [(3, 5), (1, 2)]:
@@ -179,7 +171,6 @@ def test_class_tokens(device, distillation):
 
 @pytest.mark.parametrize("distillation", [False, True])
 # After expand succeeds, pending state is lost (K-304).
-@pytest.mark.xfail(strict=True, reason="K-295")
 def test_class_state(lunar, distillation):
     layer = ClassEncoding(distillation)
     x = Tensor(np.random.randn(3, 5, 4))
@@ -189,9 +180,9 @@ def test_class_state(lunar, distillation):
 
 @pytest.mark.parametrize("make, names", [
     # K-294 and K-295 also mask K-366.
-    pytest.param(lambda: Embedding(6, 4, None), ["W"], marks=pytest.mark.xfail(strict=True, reason="K-294")),
-    pytest.param(lambda: PositionalEncoding(4, 7, "learnable"), ["P"], marks=pytest.mark.xfail(strict=True, reason="K-366")),
-    pytest.param(lambda: ClassEncoding(True), ["cls_token", "dist_token"], marks=pytest.mark.xfail(strict=True, reason="K-295")),
+    pytest.param(lambda: Embedding(6, 4, None), ["W"]),
+    pytest.param(lambda: PositionalEncoding(4, 7, "learnable"), ["P"]),
+    pytest.param(lambda: ClassEncoding(True), ["cls_token", "dist_token"]),
 ])
 def test_embedding_settings(lunar, make, names):
     layer = make()
@@ -212,7 +203,7 @@ def _normalize(x, layer, pairs):
 
 
 @pytest.mark.parametrize("cls", [
-    pytest.param(PatchEmbedding, marks=pytest.mark.xfail(strict=True, reason="K-355")), ConvPatchEmbedding,
+    pytest.param(PatchEmbedding), ConvPatchEmbedding,
 ])
 @pytest.mark.parametrize("norm", [False, True])
 def test_patches(device, cls, norm):
@@ -230,8 +221,8 @@ def test_patches(device, cls, norm):
 
 
 @pytest.mark.parametrize("cls", [
-    pytest.param(PatchEmbedding, marks=pytest.mark.xfail(strict=True, reason="K-451")),
-    pytest.param(ConvPatchEmbedding, marks=pytest.mark.xfail(strict=True, reason="K-452")),
+    pytest.param(PatchEmbedding),
+    pytest.param(ConvPatchEmbedding),
 ])
 @pytest.mark.parametrize("shape", [(1, 3, 5, 6), (1, 3, 4, 7)])
 def test_partial_patch(lunar, cls, shape):

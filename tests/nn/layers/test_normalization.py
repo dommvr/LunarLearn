@@ -371,6 +371,5 @@ def _check_input_hook(lunar, monkeypatch, make, training=True):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("make", _SMALL, ids=_NAMES)
-@pytest.mark.xfail(strict=True, reason="K-449")
 def test_autocast_input_hook(lunar, gpu, monkeypatch, make):
     _check_input_hook(lunar, monkeypatch, make)

@@ -189,7 +189,6 @@ def test_pool_overfits_one_batch(lunar):
 @pytest.mark.parametrize("argument, value", [
     ("pool_size", True), ("pool_size", (2, 2)), ("strides", 0), ("padding", -1), ("padding", "valid"),
 ])
-@pytest.mark.xfail(strict=True, reason="K-445")
 def test_pool_message(lunar, cls, argument, value):
     with pytest.raises(ValueError) as error:
         cls(**{"pool_size": 3, "strides": 2, argument: value})

@@ -366,6 +366,10 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     During backward, recomputation stops gradient propagation at those inputs. The outer
     pass combines their contributions before running hooks or visiting their parents.
 
+    Initialize lazy weights before calling checkpoint. It cannot discover layers
+    inside an arbitrary callable. Random draws used only to initialize weights
+    during forward would shift subsequent draws (such as dropout) during replay.
+
     The gradient is correct only if recomputation repeats the forward pass. For y = x * r
     with a random r, dy/dx = r, so a new draw would give the derivative of another function.
     Recomputation uses the device, precision and `autocast` settings of the forward pass,

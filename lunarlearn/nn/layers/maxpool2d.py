@@ -1,6 +1,20 @@
+from numbers import Integral
+
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, ops
-from lunarlearn.core.tensor.utils import _to_tuple, _window_geometry
+from lunarlearn.core.tensor.utils import _window_geometry
+
+
+def _pool_options(pool_size, strides, padding):
+    for name, value in (("pool_size", pool_size), ("strides", strides)):
+        if isinstance(value, bool) or not isinstance(value, Integral) or value <= 0:
+            raise ValueError(f"{name} must be a positive integer, got {value!r}")
+    if not (isinstance(padding, str) and padding == "same"):
+        limit = int(pool_size) // 2
+        if isinstance(padding, bool) or not isinstance(padding, Integral) or not 0 <= padding <= limit:
+            raise ValueError(f"padding must be 'same' or an integer between 0 and {limit}, got {padding!r}")
+        padding = int(padding)
+    return int(pool_size), int(strides), padding
 
 
 class MaxPool2D(BaseLayer):
@@ -41,12 +55,7 @@ class MaxPool2D(BaseLayer):
     """
     def __init__(self, pool_size: int, strides: int, padding=0):
         # Each option must be a scalar shared by both spatial axes.
-        pool_size = _to_tuple((pool_size,), 1, name="pool_size", minimum=1)[0]
-        strides = _to_tuple((strides,), 1, name="strides", minimum=1)[0]
-        if not (isinstance(padding, str) and padding == 'same'):
-            padding = _to_tuple((padding,), 1, name="padding", minimum=0)[0]
-            if padding > pool_size // 2:
-                raise ValueError(f"padding must be between 0 and {pool_size // 2}, got {padding}")
+        pool_size, strides, padding = _pool_options(pool_size, strides, padding)
 
         super().__init__(trainable=False)
         self.pool_size = pool_size

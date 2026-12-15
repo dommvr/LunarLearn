@@ -477,7 +477,6 @@ def test_autocast_affine(lunar, gpu, monkeypatch, training):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("training", [True, False])
-@pytest.mark.xfail(strict=True, reason="K-449")
 def test_batchnorm_autocast_input_hook(lunar, gpu, monkeypatch, training):
     from tests.nn.layers.test_normalization import _check_input_hook
 

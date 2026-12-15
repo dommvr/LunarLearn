@@ -27,8 +27,8 @@ def _check(out, expected, pairs):
 
 
 @pytest.mark.parametrize("shape", [
-    pytest.param((2, 12), marks=pytest.mark.xfail(strict=True, reason="K-368")),
-    pytest.param((2, 3, 4), marks=pytest.mark.xfail(strict=True, reason="K-368")),
+    pytest.param((2, 12)),
+    pytest.param((2, 3, 4)),
     (2, 2, 2, 3),
 ])
 @pytest.mark.parametrize("target", [(-1,), (-1, 3, 4)])
@@ -41,8 +41,8 @@ def test_reshape(lunar, shape, target):
 
 
 @pytest.mark.parametrize("shape", [
-    pytest.param((2, 12), marks=pytest.mark.xfail(strict=True, reason="K-368")),
-    pytest.param((2, 3, 4), marks=pytest.mark.xfail(strict=True, reason="K-368")),
+    pytest.param((2, 12)),
+    pytest.param((2, 3, 4)),
     (2, 2, 2, 3),
 ])
 @pytest.mark.parametrize("alpha", [0.01, 0.3])
@@ -129,7 +129,7 @@ class _RecordDropout(Dropout):
 
 
 @pytest.mark.parametrize("ops_backend", [
-    pytest.param("cpu", marks=pytest.mark.xfail(strict=True, reason="K-419")),
+    pytest.param("cpu"),
     pytest.param("gpu", marks=pytest.mark.gpu),
 ], indirect=True)
 def test_lazy_checkpoint(ops_backend):

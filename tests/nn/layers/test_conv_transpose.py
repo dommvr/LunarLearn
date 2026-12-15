@@ -398,7 +398,6 @@ def test_transpose_rejects_empty_output(lunar, padding):
 
 
 @pytest.mark.parametrize("padding, stride", [(0, 1), (0, 2), ("same", 2)])
-@pytest.mark.xfail(strict=True, reason="K-444")
 def test_separable_initialize_shape(lunar, padding, stride):
     layer = DepthwiseSeparableConv2DTranspose(5, 3, strides=stride, padding=padding)
     layer.initialize((3, 4, 6))
@@ -408,7 +407,6 @@ def test_separable_initialize_shape(lunar, padding, stride):
 
 
 @pytest.mark.parametrize("argument, value", [("filters", True), ("strides", 0), ("kernel_size", 1.5)])
-@pytest.mark.xfail(strict=True, reason="K-444")
 def test_separable_constructor(lunar, argument, value):
     with pytest.raises(ValueError):
         DepthwiseSeparableConv2DTranspose(**{"filters": 5, "kernel_size": 3, argument: value})

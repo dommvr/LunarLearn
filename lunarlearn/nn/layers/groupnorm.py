@@ -80,7 +80,9 @@ class GroupNorm(BaseLayer):
 
         if amp.STATE.enabled:
             with amp.autocast(enabled=False):
-                return self._normalize(Z.astype(backend.DTYPE, copy=False))
+                cast = Z.astype(backend.DTYPE, copy=False)
+                cast._activation_hooks = Z._activation_hooks.copy()
+                return self._normalize(cast)
         return self._normalize(Z)
 
     def _normalize(self, Z):

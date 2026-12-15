@@ -1,6 +1,7 @@
 from lunarlearn.nn.layers.base_layer import BaseLayer
+from lunarlearn.nn.layers.maxpool2d import _pool_options
 from lunarlearn.core import Tensor, ops
-from lunarlearn.core.tensor.utils import _to_tuple, _window_geometry
+from lunarlearn.core.tensor.utils import _window_geometry
 
 
 class AveragePool2D(BaseLayer):
@@ -40,12 +41,7 @@ class AveragePool2D(BaseLayer):
     """
     def __init__(self, pool_size, strides, padding=0):
         # Each option must be a scalar shared by both spatial axes.
-        pool_size = _to_tuple((pool_size,), 1, name="pool_size", minimum=1)[0]
-        strides = _to_tuple((strides,), 1, name="strides", minimum=1)[0]
-        if not (isinstance(padding, str) and padding == 'same'):
-            padding = _to_tuple((padding,), 1, name="padding", minimum=0)[0]
-            if padding > pool_size // 2:
-                raise ValueError(f"padding must be between 0 and {pool_size // 2}, got {padding}")
+        pool_size, strides, padding = _pool_options(pool_size, strides, padding)
 
         super().__init__(trainable=False)
         self.pool_size = pool_size
