@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-15 — F3.5N. Następne zadanie F3.5N-C.
+Ostatnia aktualizacja: 2026-12-15 — przegląd F3.5N-C. Następne zadanie F3.6 (przed nim pilna Z-076).
 
 ---
 
@@ -14,9 +14,52 @@ Ostatnia aktualizacja: 2026-12-15 — F3.5N. Następne zadanie F3.5N-C.
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.5N-C** — zalecany przegląd F3.5 i F3.5N, potem F3.6. |
-| Testy | F3.5N. `pytest` — 5026 passed, 0 failed, 0 xfailed (102 s). `pytest -m gpu` — 4080 passed, 0 failed, 0 xfailed (313 s). BatchNorm z GPU i slow — 58 passed. `ruff check lunarlearn tests` — 69 wcześniejszych problemów, bez nowych. Ostatnie pełne slow w F3.2aN (63 passed). |
+| Następne zadanie | **F3.6** — `examples/02_cnn_cifar10.py` (M2). Przed nim rozstrzygnąć pilną Z-076. |
+| Testy | F3.5N-C. `pytest` — 5032 passed, 0 failed, 0 xfailed (73 s). `pytest -m gpu` — 4080 passed, 0 failed, 0 xfailed (252 s). BatchNorm z GPU i slow — 64 passed. `ruff check lunarlearn tests` — 69 wcześniejszych problemów, bez nowych. Ostatnie pełne slow w F3.2aN (63 passed). |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
+
+### Przegląd F3.5N-C — F3.5 i F3.5N
+
+Sprawdzono `bf1bb61`, `933afd6` i `64f9ee6`. Bez poważnych uwag do napraw, zakresu, API i opisów commitów. Porównanie AST potwierdziło, że w N z testów
+usunięto wyłącznie markery `xfail`. Zostały dwa nieaktualne komentarze o zasłanianiu (`test_batchnorm.py:86`, `:194`). Wyrocznią jest niezależny
+`torch.nn.BatchNorm1d/2d/3d` z momentum 1 − momentum, a tolerancje zależą od typu. Opis `933afd6` poprawnie wyjaśnia wariancję obciążoną w forwardzie
+i czynnik n/(n−1) w wartościach bieżących. BatchNorm1D–3D zostają na L4. Nowe K-438–K-441 i pilna propozycja Z-076. Dopisano 6 przypadków (D-076).
+
+- **50 kroków z PyTorchem.** Cztery sieci zakończone ReLU i `Dense(3)`: `Dense → BatchNorm1D` dla (N, C), `Conv1D → BatchNorm1D`, `Conv2D → BatchNorm2D`
+  i `Conv3D → BatchNorm3D`. Domyślne `momentum` i `epsilon`, partie 3–8 o zmiennej skali, SGD i Adam. Strata `CrossEntropy(eps=0)`, bo domyślne
+  `eps=1e-8` zmienia ją o ok. 10⁻⁸ (archiwum F2). Wagi, wartości bieżące i wynik w ewaluacji zgodne z PyTorchem float64: na CPU względnie do 1,7·10⁻¹⁵,
+  na GPU w float32 do 1,2·10⁻⁶. Wyjątek to Adam z biasem warstwy przed BatchNorm: 6·10⁻⁹ na CPU i do 50% w `running_mean` na GPU.
+  Gradient tego biasu jest matematycznie zerowy, więc Adam normalizuje szum zaokrągleń. Sam PyTorch w float32 i float64 różni się w tym wariancie o 10%.
+  Bez tego biasu Adam zgadza się jak SGD.
+- **Małe N i wariancja 0.** N = 2 dla macierzy (n = 2) i N = 1 dla (1, C, 2), (1, C, 1, 2) i (1, C, 1, 1, 2): trzy kroki i ewaluacja zgodne z PyTorchem
+  na CPU i GPU. Kanały stałe (7,25, 1000,3, −0,1 i cała macierz) dają skończone i zgodne wyniki, gradienty i statystyki. Dla 1000,3 w float64 różnica
+  1,5·10⁻¹⁰ to zaokrąglenie średniej pomnożone przez 1/√ε. Pusta partia (n = 0) wpisuje NaN do statystyk (K-439).
+- **`frozen`.** `layer.frozen`, `set_param(..., frozen=True)` i `Module.freeze()` blokują zmianę `W` i `b`. Wartości bieżące nadal zmieniają się
+  w treningu, jak w PyTorchu przy `requires_grad=False`. Żaden docstring tego nie opisuje (K-441).
+- **Jeden stan w dwóch modelach.** Stan wczytany do dwóch zainicjalizowanych i dwóch leniwych warstw na CPU i GPU. Żadne dwie tablice statystyk
+  nie dzielą pamięci, także ze źródłem i ze stanem. Trening jednej warstwy nie zmienia pozostałych ani zapisanego stanu.
+- **Akumulacja w `Trainer`.** `Dense → BatchNorm1D → ReLU → Dense`, 7 partii po 3, akumulacja 1, 2 i 3 z krótką ostatnią grupą, 2 epoki z walidacją.
+  BatchNorm w treningu wywołano 14 razy, tyle samo, ile wynosi `num_batches_tracked` w PyTorchu. Wartości bieżące zmieniają się więc raz na mikro-partię,
+  a walidacja ich nie zmienia. Statystyki i wagi zgodne do 8,9·10⁻¹⁶ na CPU i 1,7·10⁻⁶ na GPU. Z AMP różnica do 10⁻² pochodzi z zaokrąglenia
+  wyniku `Dense` do float16. Pod `autocast` statystyki mają precyzję float32 (5·10⁻⁸ względem dokładnych statystyk wejścia float16).
+- Warstwa utworzona na CPU pada po `use_gpu()` z `TypeError`, a utworzona w float64 po `set_dtype("float32")` daje wynik float64 (K-438).
+  Wejście o złej liczbie wymiarów przechodzi bez błędu (K-440).
+
+**Kontrola czułości na kopii poza repo.** 23 uszkodzenia, każde osobno, `test_batchnorm.py` z GPU i slow. Wszystkie 8 z promptu T wykryto:
+wariancja obciążona w stanie i nieobciążona w forwardzie, odwrócone momentum, aktualizacja w ewaluacji, odłączona średnia i osobno wariancja,
+redukcja tylko po osi partii i tylko po osiach przestrzennych. Z 15 własnych 11 wykryły dotychczasowe testy: ε poza pierwiastkiem,
+statystyki partii w ewaluacji, n/(n−1) z liczby próbek, utrata aktualizacji przez kopię, `output_shape` bez kanałów, `zero_init` i ε = 10⁻³
+w podklasie, ewaluacja bez ε, pominięte ustawienia parametrów, statystyki w pamięci hosta i `running_var` z E[x²]. Przeszły cztery,
+dla trzech dopisano testy:
+
+| Uszkodzenie | Dopisany test |
+|---|---|
+| `W` i `b` bez dopasowania kształtu, gdy jedna `BatchNorm1D` dostaje na zmianę (N, C) i (N, C, L) | `test_matrix_and_sequence_share_one_layer` (2 przypadki, jedna instancja PyTorcha, trening i ewaluacja) |
+| Statystyki bez dopasowania kształtu w tej samej sytuacji | ten sam test |
+| Kontrola n = 1 dopiero po aktualizacji `running_mean` | `test_rejected_batch_keeps_statistics` (4 przypadki, statystyki po odrzuconej partii jak w PyTorchu) |
+
+Bez testu zostało zatrzymanie wartości bieżących przez `frozen`. Tego zachowania nie opisano, więc test czeka na decyzję z Z-076.
+Po dopisaniu testów każde z 22 wykrytych uszkodzeń daje od 1 do 38 porażek.
 
 ### F3.5N — naprawa BatchNorm
 
@@ -626,7 +669,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Mixed precision | `amp/` | Rdzeń | L4 | L4 | D-058 wdrożona. Redukcje i straty zachowują typ mastera. Potwierdzono gradienty na CPU i GPU, na CPU również wspólną skalę dwóch modeli względem `torch.amp.GradScaler`. F1.10b pokrywa akumulację, przerwanie iteracji, zwalnianie modeli oraz stan skalera. F2.7N potwierdziło integrację z `Trainer`, w tym odskalowanie przed clippingiem i aktualizację skali po odrzuceniu kroku. |
 | Module, kontenery, Stateful | `nn/*.py`, `nn/layers/base_layer.py`, `core/stateful.py` | Rdzeń | L4 | L2 | Zgodność forwardu i gradientów `Sequential` z PyTorchem. F2.1N potwierdziło przejście po drzewie, unikatowe parametry, inspekcję, niezależne kopie stanu i wczytanie leniwych wag przed pierwszym forwardem. Sprawdzono wczytanie stanu CPU ↔ GPU i zachowanie cykli oraz współdzielenia przez `Stateful.to`. F2.1a pokrywa kopie zwykłych tablic, ponowny zapis stanu odłożonego, tryby po `summary`, liczniki i krotki. F2.1aN potwierdza gradienty po `summary`, inspekcję dzieci warstw, `SharedBlock` dla zwykłego `Module`, przejście po zagnieżdżonych sekwencjach i walidację ich długości przy wczytywaniu stanu. F2.5N potwierdziło czyszczenie gradientu przez `Module.zero_grad` (K-095). Otwarte K-304 (F3, F7), K-302 i K-305 (F4). |
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L4 | F2.2N potwierdziło wartości i gradienty aktywacji oraz rozkłady i ortogonalność wag na CPU i w przypadkach GPU z F2.2. F2.2a sprawdza flagę `uniform`, losowość `Orthogonal` i domyślny bias. F2.2aN potwierdziło pojedyncze wywołanie hooków na wyniku końcowym, zachowanie float32 przy skalowaniu wag i działanie `leaky_relu` na CPU przy aktywnym GPU. F3.3N potwierdziło inicjalizację `Conv1D`–`Conv3D`. Dla konwolucji transponowanych i warstw rekurencyjnych pozostają K-060 i K-265. F3.2N potwierdziło gradient przybliżonego GELU po naprawie `power` (K-313). |
-| Warstwy | `nn/layers/` | Rdzeń | L4 | L4 (podstawowe, `Conv1D`–`Conv3D`, pooling i BatchNorm1D–3D), L0 (pozostałe) | F2.3N potwierdziło na CPU i GPU wartości oraz gradienty `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU` i `Identity` w przypadkach opisanych w docs/archive/F2.md. `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Przegląd F2.3N-C potwierdził te wyniki. F2.3a potwierdziło inicjalizację `auto`, skalę i normalizację przy transpozycji wag, metadane kształtu oraz `Dense` i `Dropout` na GPU w `autocast`. F2.3aN zamknęło K-325–K-327. Nadmiarowy klucz odłożonego stanu opisuje K-328. F3.3N potwierdziło wyniki i gradienty `Conv1D`–`Conv3D` na CPU i GPU, a dla `Conv2D` również trening na jednej partii i `autocast`. F3.4 potwierdziło wyniki i gradienty trzech warstw poolingu na CPU i GPU. F3.5N potwierdziło BatchNorm1D–3D na CPU i GPU, w tym statystyki bieżące i gradienty. Pozostałe warstwy czekają na F3.6–F3.9, F3.15 i F3.26. Większość dziś nie powstaje lub nie przechodzi forwardu, a wartości po odsłonięciu opisuje „Punkt kontrolny F2.9”. Notatka z F1.11, że `AveragePool2D` działa, dotyczyła tylko kształtu. Wartości naprawiono w F3.4 (K-357). `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
+| Warstwy | `nn/layers/` | Rdzeń | L4 | L4 (podstawowe, `Conv1D`–`Conv3D`, pooling i BatchNorm1D–3D), L0 (pozostałe) | F2.3N potwierdziło na CPU i GPU wartości oraz gradienty `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU` i `Identity` w przypadkach opisanych w docs/archive/F2.md. `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Przegląd F2.3N-C potwierdził te wyniki. F2.3a potwierdziło inicjalizację `auto`, skalę i normalizację przy transpozycji wag, metadane kształtu oraz `Dense` i `Dropout` na GPU w `autocast`. F2.3aN zamknęło K-325–K-327. Nadmiarowy klucz odłożonego stanu opisuje K-328. F3.3N potwierdziło wyniki i gradienty `Conv1D`–`Conv3D` na CPU i GPU, a dla `Conv2D` również trening na jednej partii i `autocast`. F3.4 potwierdziło wyniki i gradienty trzech warstw poolingu na CPU i GPU. F3.5N potwierdziło BatchNorm1D–3D na CPU i GPU, w tym statystyki bieżące i gradienty. Przegląd F3.5N-C potwierdził 50 kroków treningu zgodnych z PyTorchem i akumulację w `Trainer`. Otwarte K-438–K-441 (F3.8, Z-076). Pozostałe warstwy czekają na F3.6–F3.9, F3.15 i F3.26. Większość dziś nie powstaje lub nie przechodzi forwardu, a wartości po odsłonięciu opisuje „Punkt kontrolny F2.9”. Notatka z F1.11, że `AveragePool2D` działa, dotyczyła tylko kształtu. Wartości naprawiono w F3.4 (K-357). `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L2 (podstawowe), L0 (pozostałe) | F2.4–F2.4N potwierdziły wartości i gradienty `CrossEntropy`, `MeanSquaredError` i obu strat binarnych na CPU, w tym dla predykcji `(N, 1)` i celów `(N,)` w obu stratach binarnych. Zaktualizowano docstringi czterech klas. `YOLOLoss` zależy od `train/models/detection/utils.py` (F7). Pozostałe: K-231 i K-373 (F3.16). |
 | Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L4 (podstawowe), L0 (pozostałe) | F2.5–F2.5N potwierdziły pięć kroków `SGD`, `SGDMomentum`, `Adam` i `AdamW` względem PyTorcha na CPU i GPU, priorytet ustawień, kolejność zaniku oraz korekcję momentów po opóźnionym gradiencie. `Adam` przechodzi też test kontynuacji treningu po przeniesieniu stanu na GPU. Przegląd F2.5N-C potwierdził te wyniki przez 50 losowych kroków. F2.5a potwierdziło zanik `AdamW` na CPU i GPU oraz zanik po zmianie efektywnego kroku na CPU. F2.5aN potwierdziło zachowanie ustawień warstwy przy delegowaniu w czterech podstawowych klasach (K-332) i zgłaszanie braku licznika w stanie `Adam` i `AdamW` (K-334). K-270, K-271, K-288 i reszta K-332 oraz K-222, K-297, K-333 i K-374–K-383 należą do F3.20–F3.22. Zapis i odczyt stanu to K-272 (F4). |
 | Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L0 | K-226, K-254, K-352, K-384–K-394 (F3.23, F3.24). |
@@ -1042,6 +1085,10 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-435 | otwarte | `nn/layers/maxpool2d.py:24–29`, `averagepool2d.py:26–39` | Walidacja argumentów poolingu odbiega od konwolucji po F3.3N. `MaxPool2D(True, 1)` i `padding=True` dają okno lub padding 1, bo `bool` jest podklasą `int` (jak K-433). `np.int64(2)` jako okno, krok lub padding daje `ValueError`, choć `Conv2D` go przyjmuje. Komunikaty nie podają wartości, a `AveragePool2D` dla `pool_size` pisze „kernel_size must be an integer”. Poprawka: `_to_tuple(..., name=, minimum=)` jak w `conv_nd.py`. Znalezione w przeglądzie F3.4-C. Zadanie: F3.7 i F3.7N (Z-075). |
 | K-436 | otwarte | `nn/layers/maxpool2d.py:7–22`, `averagepool2d.py:7–22`, `global_averagepool2d.py:6–24` | Docstringi klas poolingu po F3.4 nie spełniają AGENTS.md §6.2. `MaxPool2D` i `AveragePool2D` mają to samo pierwsze zdanie, które nie mówi, czy liczą maksimum, czy średnią. Brakuje wzoru, kształtów wejścia i wyjścia oraz sekcji atrybutów (`n_C`, `n_H`, `n_W`, `pad`, `output_shape`), którą F3.4 usunęło. Format `Args:` zamiast NumPy-style z `conv_nd.py`. `GlobalAveragePool2D` zostało przy starym formacie. Zdanie o remisach nie mówi, że PyTorch wysyła gradient do jednego maksimum. Znalezione w przeglądzie F3.4-C. Zadanie: F3.7N (Z-075). |
 | K-437 | naprawione (`933afd6`) | `nn/layers/batchnorm.py` | Trening dla jednej wartości na kanał zgłasza `ValueError` przed aktualizacją statystyk. Ewaluacja nadal obsługuje taki przypadek. |
+| K-438 | otwarte | `nn/layers/batchnorm.py:70–71`, `:158–161`, `:172` | `momentum` i `epsilon` są tablicami `backend.xp` w typie `backend.DTYPE` z chwili konstrukcji, a wagi i statystyki powstają leniwie w pierwszym forwardzie. Warstwa utworzona na CPU i uruchomiona po `use_gpu()` kończy trening i ewaluację błędem `TypeError: Unsupported type <class 'numpy.ndarray'>` w surowych działaniach na tablicach (`running_mean *= self.momentum`, `running_var + self.epsilon`). Opis `Stateful.to` dopuszcza budowę modelu przed `use_gpu()`. Warstwa utworzona w float64 i uruchomiona po `set_dtype("float32")` zwraca w treningu wynik float64. Poprawka: przechowywać `float(momentum)` i `float(epsilon)`. `epsilon` jako tablicę mają też GroupNorm, InstanceNorm, LayerNorm i RMSNorm. LayerNorm w tej samej próbie działa, bo liczy przez `ops`. Znalezione w przeglądzie F3.5N-C. Zadanie: F3.8 i F3.8N (Z-076). |
+| K-439 | otwarte | `nn/layers/batchnorm.py:149–161` | Trening na pustej partii (n = 0) wpisuje NaN do `running_mean` i `running_var`: na CPU z ostrzeżeniami NumPy, na GPU bez. Każda późniejsza ewaluacja zwraca NaN. PyTorch zwraca pusty wynik i zostawia statystyki bez zmian. Poprawka: dla n = 0 pominąć aktualizację. Znalezione w przeglądzie F3.5N-C. Zadanie: F3.8 i F3.8N (Z-076). |
+| K-440 | otwarte | `nn/layers/batchnorm.py:55–68`, `:141` | `ndim` nie jest używany, więc liczba wymiarów wejścia nie jest sprawdzana. `BatchNorm1D` przyjmuje (N, C, H, W), a `BatchNorm2D` przyjmuje (N, C) i (N, C, L). PyTorch zgłasza `ValueError` („expected 4D input (got 2D input)”). Komunikaty walidacji `momentum` i `epsilon` nie podają wartości, a `np.float32(0.9)` daje „momentum must be a float”. Znalezione w przeglądzie F3.5N-C. Zadanie: F3.8 i F3.8N (Z-076). |
+| K-441 | otwarte | `nn/layers/batchnorm.py:9–50`, `batchnorm1d.py`–`batchnorm3d.py` | Docstringi nie mówią, że `frozen` i `freeze()` blokują tylko zmianę `W` i `b`, a wartości bieżące zmieniają się w każdym forwardzie w trybie treningu, jak w PyTorchu przy `requires_grad=False`. Do zamrożenia statystyk służy `eval()`. Sekcja `Methods` nazywa wartości bieżące parametrami, a opis `ndim` sugeruje kontrolę, której nie ma (K-440). Brakuje zdania, że `momentum=0.9` odpowiada `momentum=0.1` w PyTorchu. Znalezione w przeglądzie F3.5N-C. Zadanie: F3.8N (Z-076). |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1063,7 +1110,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`.
-Ostatni numer: Z-075.
+Ostatni numer: Z-076.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -1087,3 +1134,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-073 | 2026-12-15 | F3.3, Codex | Rozszerzyć punkt 4 F3.7 i zakres F3.7N o walidację z K-432. `Conv2DTranspose` przyjmuje te same niepoprawne kroki i jądra co `Conv2D`. Sprawdzić też `dilation` po odsłonięciu przez K-360 oraz treść `ValueError`. | przyjęta → K-432 w F3.7, F3.7N i F3.7N-C (tabela F3 i prompty w PLAN.md) |
 | Z-074 | 2026-12-15 | F3.3N-C, Claude Code | Dopisać K-433 do F3.7 i F3.7N razem z K-432 (Z-073): odrzucać `bool` w `filters` i `groups` w `Conv1D`–`Conv3D` i w `Transpose`, tak jak `_to_tuple` w argumentach przestrzennych. Zmiana `_normalize_groups` dotyczy też operacji kolumnowych, więc test powinien objąć `ops.im2col(..., groups=True)`. Drobne, nie blokuje F3.4. | przyjęta → K-433 w F3.7, F3.7N i F3.7N-C, `conv_nd.py` i `_normalize_groups` w zakresie F3.7N (tabela F3 i prompty w PLAN.md) |
 | Z-075 | 2026-12-15 | F3.4-C, Claude Code | Dopisać K-435 i K-436 do F3.7 i F3.7N, gdzie i tak powstają testy walidacji przez `_to_tuple` (K-432, K-433). Zakres F3.7N trzeba wtedy rozszerzyć o trzy pliki poolingu. Test: `bool` i `np.int64` jako okno, krok i padding oraz wartość w treści `ValueError`. Docstringi w NumPy-style jak w `conv_nd.py`, ze wzorem i uwagą o remisach. Druga możliwość to krótkie N zaraz po F3.5. Drobne, nie blokuje F3.5. | przyjęta → K-435 w F3.7, F3.7N i F3.7N-C, K-436 w F3.7N i F3.7N-C, pliki poolingu w zakresie F3.7N (tabela F3 i prompty w PLAN.md) |
+| Z-076 | 2026-12-15 | F3.5N-C, Claude Code | (1) Do promptu F3.6 dopisać: wybierz urządzenie przed budową modelu, jak w `01_mlp_mnist.py`, bo BatchNorm2D utworzony na CPU pada po `use_gpu()` (K-438). (2) Dopisać K-438–K-441 do F3.8 i F3.8N, które i tak testują normalizacje z tym samym `epsilon` jako tablicą, i rozszerzyć zakres F3.8N o `batchnorm.py` i `batchnorm1d/2d/3d.py`. Testy: warstwa utworzona na CPU z forwardem po `use_gpu()` w treningu i ewaluacji, warstwa utworzona w float64 po `set_dtype("float32")`, pusta partia z wyrocznią PyTorch, `ValueError` dla złej liczby wymiarów z wartością w treści. (3) Domyślnie docstring opisuje zachowanie PyTorcha dla `frozen` (K-441). Jeśli właściciel woli zamrażanie statystyk razem z wagami, jak `trainable=False` w Kerasie, potrzebna decyzja przed F3.8N. | pilna |

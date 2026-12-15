@@ -207,6 +207,36 @@ def test_single_value_per_channel(lunar, cls, spatial):
     assert not isinstance(error.value, IndexError)
 
 
+# Like torch.nn.BatchNorm1d, one BatchNorm1D accepts (N, C) and (N, C, L) in any order.
+@pytest.mark.parametrize("first", [(), (5,)], ids=["matrix-first", "sequence-first"])
+def test_matrix_and_sequence_share_one_layer(lunar, first):
+    layer, ref = _pair(BatchNorm1D, first)
+    other = (4,) if first == () else ()
+    for step, spatial in enumerate((first, other, first)):
+        _check_gradients(layer, ref, _batch(spatial, step))
+    for name in _STATS:
+        assert_close_torch(getattr(layer, name).reshape(-1), getattr(ref, name))
+    layer.eval()
+    ref.eval()
+    for step, spatial in enumerate((other, first), start=3):
+        _check_gradients(layer, ref, _batch(spatial, step, size=2))
+
+
+@pytest.mark.parametrize("cls, spatial", _CASES)
+def test_rejected_batch_keeps_statistics(lunar, cls, spatial):
+    layer, ref = _pair(cls, spatial)
+    values = _batch(spatial)
+    layer(Tensor(values))
+    ref(to_torch(values))
+    single = _batch((1,) * len(spatial), step=1, size=1)
+    with pytest.raises(ValueError):
+        ref(to_torch(single))
+    with pytest.raises(ValueError):
+        layer(Tensor(single))
+    for name in _STATS:
+        assert_close_torch(getattr(layer, name).reshape(-1), getattr(ref, name))
+
+
 @pytest.mark.gpu
 @pytest.mark.parametrize("cls, spatial", _CASES)
 def test_gpu_training(lunar, gpu, cls, spatial):
