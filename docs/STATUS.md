@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-15 — przyjęte Z-080 i Z-081 (D-083). Następne zadanie F3.8a.
+Ostatnia aktualizacja: 2026-12-15 — F3.8a — testy K-446 i K-448. Następna jest naprawa F3.8a.
 
 ---
 
@@ -14,8 +14,21 @@ Ostatnia aktualizacja: 2026-12-15 — przyjęte Z-080 i Z-081 (D-083). Następne
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.8a** — normalizacje w `autocast` i kontrola liczby cech (K-446, K-448, D-083), potem F3.8a-C i F3.9. |
+| Następne zadanie | **F3.8a** — naprawa po testach, normalizacje w `autocast` i kontrola liczby cech (K-446, K-448, D-083), potem F3.8a-C i F3.9. |
 | Testy | Przegląd F3.8N-C. `pytest` — 5250 passed, 0 failed, 0 xfailed (66 s). `pytest -m gpu tests/nn tests/core` — 4035 passed. Pełne `pytest -m gpu` ostatnio w F3.8N (4113 passed). `ruff check lunarlearn tests` — 69 wcześniejszych problemów, bez nowych. Ostatnie pełne slow w F3.2aN (63 passed). |
+
+### F3.8a — testy normalizacji
+
+Oba pliki razem z GPU przed naprawą — 166 passed, 19 xfailed (strict). K-446 obejmuje 10 przypadków
+`test_autocast_range` i `test_autocast_eval` (BatchNorm1D ze sprawdzeniem skalowania straty).
+Po 512 wartości na statystykę, wejście i gradient wyjścia zaokrąglone do float16, wyrocznia torch.nn w float32.
+Przy s = 10⁻³ gradienty są nieskończone lub NaN, przy s = 300 (RMSNorm 100) wyniki zerowe.
+K-448 obejmuje 8 przypadków `test_changed_size` (4 → 1 lub 6). Zmiany N, T i rozmiarów przestrzennych nadal sprawdza `test_forward_backward`.
+
+Kontrola czułości na kopii poza repo z tymczasową poprawką — 19/19 przeszło przed uszkodzeniami.
+`test_autocast_range` wykrył osobno dodawanie epsilonu w float16 (LayerNorm), kwadrat w float16 (RMSNorm),
+wynik w float16 (GroupNorm) i bufor running_var w float16 (BatchNorm1D).
+`test_changed_size[instance-1]` wykrył pominięcie kontroli dla jednego kanału.
 
 ### Przegląd F3.8N-C — F3.8 i F3.8N
 

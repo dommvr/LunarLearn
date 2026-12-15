@@ -98,6 +98,7 @@ def _check(layer, ref, values, mixed=False):
         assert isinstance(array, backend.xp.ndarray)
         if not mixed:
             assert array.dtype == backend.DTYPE
+    return actual, x.grad
 
 
 @pytest.mark.parametrize("make, first, second", _CASES)
@@ -247,3 +248,41 @@ def test_gpu(lunar, gpu, monkeypatch, make, mode):
     _check(layer, ref, _values(_SHAPE), mixed)
     _set_affine(layer, ref)
     _check(layer, ref, _values(_SHAPE, 7), mixed)
+
+
+@pytest.mark.parametrize("size", [1, 6])
+@pytest.mark.parametrize("make, axis", [
+    (_LAYER, -1), (partial(GroupNorm, 1), 1), (partial(InstanceNorm, 2), 1), (_RMS, -1),
+], ids=_NAMES)
+@pytest.mark.xfail(strict=True, reason="K-448")
+def test_changed_size(lunar, make, axis, size):
+    layer = make()
+    shape = [2, 3, 4] if axis == -1 else [2, 4, 3, 5]
+    layer(Tensor(_values(shape)))
+    shape[axis] = size
+    with pytest.raises(ValueError) as error:
+        layer(Tensor(_values(shape)))
+    assert type(layer).__name__ in str(error.value)
+    assert "4" in str(error.value) and str(size) in str(error.value)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("large", [False, True], ids=["small", "large"])
+@pytest.mark.parametrize("make, reference, shape, high", [
+    (LayerNorm, partial(torch.nn.LayerNorm, 512), (2, 3, 512), 300),
+    (_GROUP, partial(torch.nn.GroupNorm, 2, 4), (2, 4, 16, 16), 300),
+    (partial(InstanceNorm, 2), partial(torch.nn.InstanceNorm2d, 4, affine=True), (2, 4, 16, 32), 300),
+    (partial(RMSNorm, 512), partial(torch.nn.RMSNorm, 512), (2, 3, 512), 100),
+], ids=_NAMES)
+@pytest.mark.xfail(strict=True, reason="K-446")
+def test_autocast_range(lunar, gpu, monkeypatch, make, reference, shape, high, large):
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    # Each statistic uses 512 samples. Small inputs stress backward, large ones forward.
+    values = (high if large else 1e-3) * _values(shape)
+    result, grad = _check(make(), reference(eps=1e-5).float(), values, mixed=True)
+    assert gpu.isfinite(grad).all()
+    assert result.dtype == backend.DTYPE
+    assert grad.dtype == np.float16

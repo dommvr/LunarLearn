@@ -391,3 +391,54 @@ def test_frozen_running_statistics(lunar, cls, freeze):
             assert layer.W.frozen and layer.b.frozen
         for name in _STATS:
             assert_close_torch(getattr(layer, name).reshape(-1), getattr(ref, name))
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("scale", [1e-3, 300])
+@pytest.mark.xfail(strict=True, reason="K-446")
+def test_autocast_range(lunar, gpu, monkeypatch, scale):
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    layer = BatchNorm1D()
+    ref = torch.nn.BatchNorm1d(4, eps=1e-5).float()
+    rng = np.random.default_rng(42)
+    values = rng.normal(0, scale, (512, 4)).astype(np.float16).astype(np.float32)
+    upstream = rng.normal(size=values.shape).astype(np.float16).astype(np.float32)
+    x = Tensor(values, dtype="float16", requires_grad=True)
+    tx = to_torch(values, requires_grad=True)
+    with amp.autocast():
+        actual = layer(x)
+    expected = ref(tx)
+    actual.backward(gpu.asarray(upstream))
+    expected.backward(to_torch(upstream))
+    assert gpu.isfinite(x.grad).all()
+    assert_close_torch(actual, expected, rtol=5e-5, atol=5e-6)
+    assert_close_torch(x.grad, tx.grad, rtol=1e-3, atol=1e-4)
+    assert actual.dtype == backend.DTYPE
+    assert x.grad.dtype == x.dtype
+    for name in _STATS:
+        value = getattr(layer, name)
+        assert value.dtype == np.float32
+        assert_close_torch(value.reshape(-1), getattr(ref, name), rtol=5e-5, atol=5e-6)
+
+
+@pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-446")
+def test_autocast_eval(lunar, gpu, monkeypatch):
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    layer = BatchNorm1D()
+    layer.eval()
+    ref = torch.nn.BatchNorm1d(3, eps=1e-5).float().eval()
+    values = _batch(()).astype(np.float16).astype(np.float32)
+    with amp.autocast():
+        actual = layer(Tensor(values, dtype="float16"))
+        assert amp.STATE.enabled
+    loss = Tensor([1.0], dtype="float32")
+    assert amp.scale_loss(loss).data.item() == amp.STATE.scaler.scale
+    assert actual.dtype == backend.DTYPE
+    assert_close_torch(actual, ref(to_torch(values)), rtol=1e-6, atol=1e-6)
