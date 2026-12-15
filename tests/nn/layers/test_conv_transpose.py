@@ -349,3 +349,49 @@ def test_transpose_adjoint(lunar, cls, padding):
     aty = adjoint(Tensor(y))
     assert aty.shape == x.shape
     np.testing.assert_allclose(np.vdot(ax.data, y), np.vdot(x, aty.data), atol=1e-10, rtol=1e-10)
+
+
+# F3.7N-C (D-076): the subclasses must not bypass the K-432 checks of the base class.
+@pytest.mark.parametrize("cls", [Conv1DTranspose, Conv3DTranspose])
+@pytest.mark.parametrize("argument,value", [
+    ("kernel_size", 1.5), ("kernel_size", 0), ("strides", 0), ("strides", True),
+    ("padding", -1), ("dilation", 0), ("dilation", 2.5), ("dilation", True),
+])
+def test_transpose_invalid_options_1d_3d(lunar, cls, argument, value):
+    # A scalar in 1D, the last axis of a tuple in 3D.
+    dim = len(_LAYERS[cls][1])
+    if dim > 1:
+        value = (*(2,) * (dim - 1), value)
+    with pytest.raises(ValueError) as exc:
+        cls(4, w_init="he", **{"kernel_size": 3, argument: value})
+    assert argument in str(exc.value) and str(value) in str(exc.value)
+
+
+@pytest.mark.parametrize("cls", _LAYERS)
+def test_transpose_rejects_changed_channel_count(lunar, cls):
+    # With 2 groups, 5 channels still give 5 // 2 == 2 channels per group, so
+    # only the check keeps the last channel from being silently ignored.
+    spatial = _LAYERS[cls][1]
+    layer = cls(4, 1, groups=2, w_init="he")
+    layer(Tensor(np.ones((1, 4, *spatial))))
+    with pytest.raises(ValueError, match="channels"):
+        layer(Tensor(np.ones((1, 5, *spatial))))
+
+
+@pytest.mark.parametrize("cls", _LAYERS)
+def test_transpose_rejects_wrong_rank(lunar, cls):
+    spatial = _LAYERS[cls][1]
+    layer = cls(4, 1, w_init="he")
+    layer(Tensor(np.ones((1, 2, *spatial))))
+    with pytest.raises(ValueError, match="axes"):
+        layer(Tensor(np.ones((1, 2, *spatial, 2))))
+
+
+# n=2, k=1, s=1 gives a full length of 2. PyTorch also rejects an empty or negative output.
+@pytest.mark.parametrize("padding", [1, 2])
+def test_transpose_rejects_empty_output(lunar, padding):
+    layer = Conv1DTranspose(3, 1, padding=padding, w_init="he")
+    with pytest.raises(ValueError, match="padding"):
+        layer(Tensor(np.ones((1, 2, 2))))
+    with pytest.raises(RuntimeError):
+        F.conv_transpose1d(torch.ones(1, 2, 2), torch.ones(2, 3, 1), padding=padding)
