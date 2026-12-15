@@ -325,7 +325,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.7 | T, N | Konwolucje transponowane i depthwise separable | torch, sprzężenie | K-013, K-060, K-161, K-162, K-169, K-203, K-265, K-355, K-360, K-418, K-432, K-433, K-435, K-436, K-443 | Codex · high, C: Claude Code · high |
 | F3.8 | T, N | LayerNorm, GroupNorm, InstanceNorm, RMSNorm, poprawki BatchNorm po F3.5N-C | torch | K-293, K-363, K-364, K-365, K-366, K-438–K-441 | Codex · high, C: Claude Code · high |
 | F3.8a | T+N | Normalizacje w `autocast` ze statystykami w float32 (D-083), kontrola liczby cech i kanałów | torch w float32 | K-446, K-448 | Codex · high, C: Claude Code · high |
-| F3.9 | T, N | Embedding, kodowanie pozycji, łatki, `ClassEncoding`, warstwy pomocnicze | torch, wzór | K-060, K-098, K-294, K-295, K-304, K-355, K-366, K-367, K-368, K-419, K-444, K-445 | Codex · high, C: Claude Code · high |
+| F3.9 | T, N | Embedding, kodowanie pozycji, łatki, `ClassEncoding`, warstwy pomocnicze | torch, wzór | K-060, K-098, K-294, K-295, K-304, K-355, K-366, K-367, K-368, K-419, K-444, K-445, K-449 | Codex · high, C: Claude Code · high |
 | F3.10 | T, N | Kernele attention i `MultiHeadAttention` (maski, RoPE, ALiBi, GQA, cache) | torch, publikacje | K-205, K-405–K-410 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.11 | T, N | `EncoderBlock`, `DecoderBlock`, `Transformer` | torch | K-232, K-269, K-404, K-411–K-414 | Codex · high, C: Claude Code · high |
 | F3.12 | T+N | `Unigram.decode` | cykl encode/decode | K-046 | Codex · medium |
@@ -1387,9 +1387,11 @@ Zadanie F3.9 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuj
 Zakres: w lunarlearn/nn/layers/ pliki embedding.py, positional_encoding.py, class_encoding.py, patch_embedding.py, conv_patch_embedding.py,
 patch_merging.py, reshape.py, concat.py, lambda_layer.py, droppath.py, checkpoint_block.py i leaky_relu.py
 → tests/nn/layers/test_embedding.py i test_utility_layers.py.
-Dla K-444 także nowe testy w tests/nn/layers/test_conv_transpose.py, dla K-445 w tests/nn/layers/test_pooling.py (istniejących nie zmieniaj).
+Dla K-444 także nowe testy w tests/nn/layers/test_conv_transpose.py, dla K-445 w tests/nn/layers/test_pooling.py, a dla K-449
+w tests/nn/layers/test_normalization.py i test_batchnorm.py (istniejących nie zmieniaj).
 Wyrocznia: `torch.nn.Embedding(padding_idx=...)`, `F.conv2d` dla podziału na łatki, wzór sinusoidalny z „Attention Is All You Need”, `F.leaky_relu`.
-Przeczytaj w docs/STATUS.md D-054, K-060, K-098, K-294, K-295, K-304, K-355, K-366–K-368, K-419, K-444 i K-445.
+Przeczytaj w docs/STATUS.md D-054, D-083, K-060, K-098, K-294, K-295, K-304, K-355, K-366–K-368, K-419, K-444, K-445, K-449
+i „Przegląd F3.8a-C”.
 
 1. K-294 i K-098: `Embedding(vocab, d)` bez `padding_idx` i z nim, indeksy (N, T) i (N,). Gradient wiersza `padding_idx` jest zerem,
    a powtórzony indeks sumuje gradienty. Indeks spoza zakresu → czytelny błąd. `keep_prob` działa jak w `Dropout`.
@@ -1411,9 +1413,13 @@ Przeczytaj w docs/STATUS.md D-054, K-060, K-098, K-294, K-295, K-304, K-355, K-3
    bez partii, także z „same” i krokiem 2. `filters=True`, `strides=0` i `kernel_size=1.5` dają `ValueError` już w konstruktorze.
    K-445: w `MaxPool2D` i `AveragePool2D` komunikat `ValueError` podaje wartość bez opakowania w krotkę (`True` jako `pool_size` → „got True”,
    nie „(True,)”), a `padding="valid"` daje komunikat wspominający „same”.
+10. K-449 (marker `gpu`): hook aktywacji zarejestrowany na wejściu LayerNorm, GroupNorm, InstanceNorm, RMSNorm i BatchNorm (trening i ewaluacja)
+   w `autocast` wywołuje się dla tych samych operacji co bez `autocast`, np. w LayerNorm `mean`, `var` i `subtract`. Hook zwracający
+   `out * 0.5` zmienia wynik i gradient wejścia tak samo jak bez `autocast`. Wynik nadal ma typ `backend.DTYPE` (D-083).
 Kontrola czułości: gradient paddingu bez zerowania, zamienione sinus i cosinus, zły wykładnik w kodowaniu pozycji, zamienione H i W łatek, maska
 `DropPath` losowana dla każdego elementu, brak dzielenia przez `keep_prob`, liczba łatek zapamiętana z pierwszego wejścia, wagi bloku tworzone
-dopiero wewnątrz `checkpoint`, `output_shape` warstwy separowalnej liczony bez kroku, komunikat poolingu z wartością w krotce.
+dopiero wewnątrz `checkpoint`, `output_shape` warstwy separowalnej liczony bez kroku, komunikat poolingu z wartością w krotce,
+hooki przeniesione na wynik rzutowania tylko w czterech z pięciu normalizacji.
 ```
 
 #### F3.9N — naprawa Embedding i warstw pomocniczych
@@ -1422,10 +1428,11 @@ dopiero wewnątrz `checkpoint`, `output_shape` warstwy separowalnej liczony bez 
 
 ```text
 Zadanie F3.9N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-098, K-294, K-295, K-367, K-368, K-419, K-444 i K-445 oraz części K-060 (`ConvPatchEmbedding`), K-304 (`ClassEncoding`), K-355 (`PatchEmbedding`)
-i K-366 dotyczące plików z zakresu,
-a także wszystkie xfaile dodane w F3.9. Zakres zmian: pliki warstw wymienione w prompcie F3.9, a dla K-444 i K-445 także
-lunarlearn/nn/layers/depthwise_separable_conv2d_transpose.py, maxpool2d.py i averagepool2d.py.
+Napraw: K-098, K-294, K-295, K-367, K-368, K-419, K-444, K-445 i K-449 oraz części K-060 (`ConvPatchEmbedding`), K-304 (`ClassEncoding`),
+K-355 (`PatchEmbedding`) i K-366 dotyczące plików z zakresu,
+a także wszystkie xfaile dodane w F3.9. Zakres zmian: pliki warstw wymienione w prompcie F3.9, dla K-444 i K-445 także
+lunarlearn/nn/layers/depthwise_separable_conv2d_transpose.py, maxpool2d.py i averagepool2d.py, a dla K-449 layernorm.py, groupnorm.py,
+instancenorm.py, rmsnorm.py i batchnorm.py. Nie zmieniaj lunarlearn/amp/ (D-083).
 - K-294: rozmiar wag zależy tylko od `vocab_size` i `emb_dim`, więc inicjalizacja nie czyta `input_shape[1]`. `padding_idx=None` domyślnie.
 - K-098: wyzeruj wiersz na kopii gradientu zamiast składni JAX-a `g.at[...]`.
 - K-295: `Tensor.expand(shape)` przyjmuje jeden argument, pełny kształt.
@@ -1440,6 +1447,8 @@ Opisz w docstringu `CheckpointBlock` podwójną aktualizację wartości bieżąc
   Argumenty sprawdzaj w konstruktorze jak `conv_transpose_nd.py` (`filters`, `_to_tuple` z `name=` i `minimum=`). Forward nadal ustawia kształt po etapie pointwise.
 - K-445: komunikat walidacji poolingu podaje wartość, którą przekazał użytkownik, a dla błędnego `padding` wspomina „same”.
   Zachowaj odrzucanie `bool`, przyjmowanie `np.int64`, górną granicę ⌊k/2⌋ i skalary `int` po walidacji (K-435).
+- K-449: w `forward` pięciu normalizacji przenieś `_activation_hooks` wejścia na wynik `Z.astype(backend.DTYPE, copy=False)`,
+  jak `amp._cast_arg_to` (kopia listy). Ścieżka bez `autocast` zostaje bez zmian.
 ```
 
 ##### F3.9N-C — przegląd krzyżowy (zalecany)
@@ -1459,6 +1468,8 @@ Oprócz punktów szablonu sprawdź:
 5. K-419: czy pierwszy krok `CheckpointBlock` jest poprawny także dla zagnieżdżonych bloków, po wczytaniu `state_dict` i gdy tylko część warstw ma wagi?
 6. K-444 i K-445: czy `output_shape` warstwy separowalnej po samym `initialize` zgadza się z pierwszym forwardem dla paddingu 0, 1 i „same”
    oraz kroków 1–3? Czy komunikaty poolingu podają wartość użytkownika, a `test_pooling.py` i `test_conv_transpose.py` przechodzą z GPU?
+7. K-449: czy hooki wejścia normalizacji w `autocast` działają jak bez niego, także wewnątrz `checkpoint`, a testy z F3.8a i F3.8a-C
+   w `test_normalization.py` i `test_batchnorm.py` przechodzą z GPU bez zmian?
 ```
 
 #### F3.10 — kernele attention i `MultiHeadAttention` (T)
@@ -2414,3 +2425,4 @@ Commit: "W{n}: ...".
 | 2026-12-15 | K-442 (MD5 w `load_cifar10` i `load_cifar100`) w szkicu F6 (Z-077). | Decyzja właściciela po F3.6. Błąd nie blokuje F3, bo poprawne archiwum przechodzi kontrolę, a F6 i tak testuje cache i sumy kontrolne zbiorów. |
 | 2026-12-15 | K-443 (nieaktualne `output_shape` w `DepthwiseSeparableConv2DTranspose`) w F3.7, F3.7N i F3.7N-C (Z-078). | Decyzja właściciela po F3.7. Plik warstwy separowalnej jest już w zakresie F3.7N, a testy F3.7 sprawdzają `output_shape` za blokadami K-203 i K-060. |
 | 2026-12-15 | K-444 (warstwa separowalna bez `output_shape` po samym `initialize` i z walidacją dopiero w forwardzie) i K-445 (komunikaty poolingu z wartością w krotce) w F3.9, F3.9N i F3.9N-C (Z-079). Zakres F3.9N obejmuje też `depthwise_separable_conv2d_transpose.py`, `maxpool2d.py` i `averagepool2d.py`. | Decyzja właściciela po F3.7N-C. Oba problemy są drobne i dotyczą tego samego wzorca co K-355 w F3.9: kształt i walidacja warstw pomocniczych. |
+| 2026-12-15 | K-449 (hooki aktywacji wejścia gubione przez rzutowanie normalizacji w `autocast`) w F3.9, F3.9N i F3.9N-C (Z-082). Zakres F3.9N obejmuje też pięć plików normalizacji. | Decyzja właściciela po F3.8a-C. Poprawka to jedna linia w każdej klasie, a F3.9N i tak rozszerza zakres o drobne poprawki spoza warstw pomocniczych (Z-079). |
