@@ -23,7 +23,7 @@ _TORCH = {
     BatchNorm2D: torch.nn.BatchNorm2d,
     BatchNorm3D: torch.nn.BatchNorm3d,
 }
-_MATRIX = pytest.param(BatchNorm1D, (), marks=pytest.mark.xfail(strict=True, reason="K-292"))
+_MATRIX = pytest.param(BatchNorm1D, ())
 _CASES = [_MATRIX, *_SPATIAL.items()]
 _MOMENTUM = 0.73
 _EPS = 0.002
@@ -86,7 +86,7 @@ def test_training(lunar, cls, spatial):
 # For matrices K-292 masks K-362 on running_var.
 @pytest.mark.parametrize("name", [
     "running_mean",
-    pytest.param("running_var", marks=pytest.mark.xfail(strict=True, reason="K-362")),
+    pytest.param("running_var"),
 ])
 @pytest.mark.parametrize("cls, spatial", _CASES)
 def test_running_statistics(lunar, cls, spatial, name):
@@ -140,7 +140,6 @@ def test_lazy_state(lunar, cls, spatial):
         np.testing.assert_array_equal(getattr(restored, name), state[name])
 
 
-@pytest.mark.xfail(strict=True, reason="K-361")
 @pytest.mark.parametrize("cls, spatial", [(BatchNorm1D, ()), *_SPATIAL.items()])
 def test_output_shape(lunar, cls, spatial):
     layer = cls()
@@ -155,7 +154,6 @@ def test_summary(lunar, cls, spatial):
 
 
 @pytest.mark.parametrize("cls", [BatchNorm, *_SPATIAL])
-@pytest.mark.xfail(strict=True, reason="K-362")
 def test_defaults(lunar, cls):
     layer = BatchNorm(ndim=2) if cls is BatchNorm else cls()
     assert layer.momentum == 0.9
@@ -168,7 +166,7 @@ def test_defaults(lunar, cls):
 
 @pytest.mark.parametrize("cls", [
     BatchNorm,
-    *(pytest.param(cls, marks=pytest.mark.xfail(strict=True, reason="K-362")) for cls in _SPATIAL),
+    *(pytest.param(cls) for cls in _SPATIAL),
 ])
 def test_zero_init(lunar, cls):
     layer = BatchNorm(ndim=2, zero_init=True) if cls is BatchNorm else cls(zero_init=True)
@@ -196,7 +194,7 @@ def test_invalid_options(lunar, kwargs):
 # K-292 masks missing singleton validation (K-437) for matrices.
 @pytest.mark.parametrize("cls, spatial", [
     _MATRIX,
-    *(pytest.param(cls, spatial, marks=pytest.mark.xfail(strict=True, reason="K-437"))
+    *(pytest.param(cls, spatial)
       for cls, spatial in _SPATIAL.items()),
 ])
 def test_single_value_per_channel(lunar, cls, spatial):
