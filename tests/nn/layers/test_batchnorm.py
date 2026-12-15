@@ -1,0 +1,269 @@
+"""Channel-wise BatchNorm against CPU PyTorch, including persistent statistics."""
+
+import numpy as np
+import pytest
+import torch
+
+from lunarlearn.amp import amp
+from lunarlearn.core import Tensor
+from lunarlearn.core.backend import backend
+from lunarlearn.nn.container import Sequential
+from lunarlearn.nn.layers import BatchNorm, BatchNorm1D, BatchNorm2D, BatchNorm3D, Conv2D, Dense, Flatten, ReLU
+from lunarlearn.nn.loss import CrossEntropy
+from lunarlearn.nn.optim.optimizers import SGD
+from tests.helpers import assert_close_torch, to_torch
+
+_SPATIAL = {
+    BatchNorm1D: (5,),
+    BatchNorm2D: (2, 5),
+    BatchNorm3D: (2, 4, 5),
+}
+_TORCH = {
+    BatchNorm1D: torch.nn.BatchNorm1d,
+    BatchNorm2D: torch.nn.BatchNorm2d,
+    BatchNorm3D: torch.nn.BatchNorm3d,
+}
+_MATRIX = pytest.param(BatchNorm1D, (), marks=pytest.mark.xfail(strict=True, reason="K-292"))
+_CASES = [_MATRIX, *_SPATIAL.items()]
+_MOMENTUM = 0.73
+_EPS = 0.002
+_STATS = ("running_mean", "running_var")
+
+
+def _batch(spatial, step=0, size=4):
+    rng = np.random.default_rng(42 + step)
+    shape = (1, 3, *([1] * len(spatial)))
+    scale = np.array([0.3, 1.2, 2.5]).reshape(shape)
+    shift = np.array([-2.0, 0.1, 4.0]).reshape(shape)
+    noise = rng.normal(size=(size, 3, *spatial))
+    return (shift + step + scale * (1 + step) * noise).astype(backend.DTYPE)
+
+
+def _pair(cls, spatial):
+    layer = cls(momentum=_MOMENTUM, epsilon=_EPS)
+    layer.initialize((3, *spatial))
+    dtype = torch.float64 if backend.DTYPE == np.float64 else torch.float32
+    ref = _TORCH[cls](3, eps=_EPS, momentum=1 - _MOMENTUM, dtype=dtype)
+    with torch.no_grad():
+        for param, target, values in (
+            (layer.W, ref.weight, [-1.5, 0.4, 2.0]),
+            (layer.b, ref.bias, [0.2, -0.5, 1.1]),
+        ):
+            param.data[...] = backend.xp.asarray(values).reshape(param.shape)
+            target.copy_(torch.tensor(values, dtype=dtype))
+    return layer, ref
+
+
+def _check_gradients(layer, ref, values):
+    xp = backend.xp
+    layer.zero_grad()
+    ref.zero_grad()
+    x = Tensor(values, requires_grad=True)
+    tx = to_torch(values, requires_grad=True)
+    actual = layer(x)
+    expected = ref(tx)
+    assert_close_torch(actual, expected)
+    # A constant upstream would hide a detached variance in training.
+    upstream = np.random.default_rng(11).normal(size=values.shape).astype(values.dtype)
+    actual.backward(xp.asarray(upstream))
+    expected.backward(to_torch(upstream))
+    assert_close_torch(x.grad, tx.grad)
+    assert_close_torch(layer.W.grad.reshape(-1), ref.weight.grad)
+    assert_close_torch(layer.b.grad.reshape(-1), ref.bias.grad)
+    for array in (actual.data, x.grad, layer.W.data, layer.b.data, layer.W.grad, layer.b.grad):
+        assert isinstance(array, xp.ndarray)
+        assert array.dtype == backend.DTYPE
+
+
+@pytest.mark.parametrize("cls, spatial", _CASES)
+def test_training(lunar, cls, spatial):
+    layer, ref = _pair(cls, spatial)
+    _check_gradients(layer, ref, _batch(spatial))
+    changed = tuple(n + 1 for n in spatial)
+    _check_gradients(layer, ref, _batch(changed, step=1, size=2))
+
+
+# For matrices K-292 masks K-362 on running_var.
+@pytest.mark.parametrize("name", [
+    "running_mean",
+    pytest.param("running_var", marks=pytest.mark.xfail(strict=True, reason="K-362")),
+])
+@pytest.mark.parametrize("cls, spatial", _CASES)
+def test_running_statistics(lunar, cls, spatial, name):
+    layer, ref = _pair(cls, spatial)
+    for step in range(5):
+        values = _batch(spatial, step, size=step + 2)
+        layer(Tensor(values))
+        ref(to_torch(values))
+    assert_close_torch(getattr(layer, name).reshape(-1), getattr(ref, name))
+
+
+@pytest.mark.parametrize("cls, spatial", _CASES)
+def test_train_eval_train(lunar, cls, spatial):
+    layer, ref = _pair(cls, spatial)
+    layer(Tensor(_batch(spatial)))
+    saved = {name: getattr(layer, name).copy() for name in _STATS}
+    # Isolate evaluation from the estimator used to update running_var.
+    for name, value in saved.items():
+        getattr(ref, name).copy_(to_torch(value.reshape(-1)))
+    layer.eval()
+    ref.eval()
+    _check_gradients(layer, ref, _batch(spatial, step=2, size=1))
+    for name, value in saved.items():
+        np.testing.assert_array_equal(getattr(layer, name), value)
+    layer.train()
+    ref.train()
+    _check_gradients(layer, ref, _batch(spatial, step=3))
+    assert_close_torch(layer.running_mean.reshape(-1), ref.running_mean)
+    assert not np.array_equal(layer.running_var, saved["running_var"])
+
+
+@pytest.mark.parametrize("cls, spatial", _CASES)
+def test_lazy_state(lunar, cls, spatial):
+    layer, ref = _pair(cls, spatial)
+    _check_gradients(layer, ref, _batch(spatial))
+    assert {id(p) for p in layer.parameters()} == {id(layer.W), id(layer.b)}
+    state = layer.state_dict()
+    for name in _STATS:
+        value = getattr(layer, name)
+        assert getattr(value, "grad", None) is None
+        assert not getattr(value, "requires_grad", False)
+        np.testing.assert_array_equal(state[name], value)
+    restored = cls(momentum=_MOMENTUM, epsilon=_EPS)
+    restored.load_state_dict(state)
+    assert restored.W is None
+    restored.eval()
+    layer.eval()
+    x = Tensor(_batch(spatial, step=1))
+    assert_close_torch(restored(x), layer(x))
+    for name in _STATS:
+        np.testing.assert_array_equal(getattr(restored, name), state[name])
+
+
+@pytest.mark.xfail(strict=True, reason="K-361")
+@pytest.mark.parametrize("cls, spatial", [(BatchNorm1D, ()), *_SPATIAL.items()])
+def test_output_shape(lunar, cls, spatial):
+    layer = cls()
+    layer.initialize((3, *spatial))
+    assert layer.output_shape == (3, *spatial)
+
+
+@pytest.mark.parametrize("cls, spatial", _CASES)
+def test_summary(lunar, cls, spatial):
+    summary = Sequential(cls()).summary(input_shape=(3, *spatial), as_dict=True)
+    assert tuple(summary["layers"][-1]["output_shape"]) == (1, 3, *spatial)
+
+
+@pytest.mark.parametrize("cls", [BatchNorm, *_SPATIAL])
+@pytest.mark.xfail(strict=True, reason="K-362")
+def test_defaults(lunar, cls):
+    layer = BatchNorm(ndim=2) if cls is BatchNorm else cls()
+    assert layer.momentum == 0.9
+    assert layer.epsilon == 1e-5
+    spatial = _SPATIAL.get(cls, (2, 5))
+    ref = _TORCH.get(cls, torch.nn.BatchNorm2d)(3).double()
+    values = _batch(spatial) * 0.001
+    assert_close_torch(layer(Tensor(values)), ref(to_torch(values)))
+
+
+@pytest.mark.parametrize("cls", [
+    BatchNorm,
+    *(pytest.param(cls, marks=pytest.mark.xfail(strict=True, reason="K-362")) for cls in _SPATIAL),
+])
+def test_zero_init(lunar, cls):
+    layer = BatchNorm(ndim=2, zero_init=True) if cls is BatchNorm else cls(zero_init=True)
+    out = layer(Tensor(_batch(_SPATIAL.get(cls, (2, 5)))))
+    np.testing.assert_array_equal(layer.W.data, 0)
+    np.testing.assert_array_equal(out.data, 0)
+
+
+@pytest.mark.parametrize("cls", _SPATIAL)
+def test_parameter_settings(lunar, cls):
+    layer = cls()
+    layer.set_param("W", frozen=True, lr_scale=0.25)
+    layer.set_param("b", decay_exempt=True, lr_scale=0.5)
+    layer.initialize((3, *_SPATIAL[cls]))
+    assert layer.W.frozen and layer.W.lr_scale == 0.25
+    assert layer.b.decay_exempt and layer.b.lr_scale == 0.5
+
+
+@pytest.mark.parametrize("kwargs", [{"momentum": 0}, {"momentum": 1}, {"epsilon": 0}, {"epsilon": -1}])
+def test_invalid_options(lunar, kwargs):
+    with pytest.raises(ValueError):
+        BatchNorm(ndim=1, **kwargs)
+
+
+# K-292 masks missing singleton validation (K-437) for matrices.
+@pytest.mark.parametrize("cls, spatial", [
+    _MATRIX,
+    *(pytest.param(cls, spatial, marks=pytest.mark.xfail(strict=True, reason="K-437"))
+      for cls, spatial in _SPATIAL.items()),
+])
+def test_single_value_per_channel(lunar, cls, spatial):
+    values = _batch((1,) * len(spatial), size=1)
+    with pytest.raises(ValueError):
+        _TORCH[cls](3).double()(to_torch(values))
+    with pytest.raises(ValueError) as error:
+        cls()(Tensor(values))
+    # NumPy's AxisError also inherits from ValueError.
+    assert not isinstance(error.value, IndexError)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("cls, spatial", _CASES)
+def test_gpu_training(lunar, gpu, cls, spatial):
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    layer, ref = _pair(cls, spatial)
+    _check_gradients(layer, ref, _batch(spatial))
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("cls", _SPATIAL)
+def test_device_round_trip(lunar, gpu, cls):
+    layer = cls()
+    layer(Tensor(_batch(_SPATIAL[cls])))
+    saved = {name: getattr(layer, name).copy() for name in _STATS}
+    for device in ("gpu", "cpu"):
+        layer.to(device)
+        for name, value in saved.items():
+            moved = getattr(layer, name)
+            assert backend.device_of(moved) == device
+            np.testing.assert_array_equal(gpu.asnumpy(moved), value)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("cls", _SPATIAL)
+def test_autocast(lunar, gpu, monkeypatch, cls):
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    values = _batch(_SPATIAL[cls])
+    baseline = cls()
+    expected = baseline(Tensor(values))
+    lunar.set_mixed_precision(True)
+    layer = cls()
+    with amp.autocast():
+        actual = layer(Tensor(values, dtype="float16"))
+    assert actual.device == "gpu"
+    assert_close_torch(actual, expected, rtol=5e-3, atol=5e-3)
+    for name in _STATS:
+        value = getattr(layer, name)
+        assert isinstance(value, gpu.ndarray) and value.dtype == np.float32
+        assert_close_torch(value, getattr(baseline, name), rtol=5e-3, atol=5e-3)
+
+
+@pytest.mark.slow
+def test_overfits_one_batch(lunar):
+    model = Sequential(Conv2D(6, 3), BatchNorm2D(), ReLU(), Flatten(), Dense(3))
+    optimizer = SGD(learning_rate=0.1)
+    loss = CrossEntropy()
+    x = Tensor(np.random.default_rng(37).normal(size=(12, 2, 6, 7)))
+    y = Tensor(np.arange(12) % 3, dtype="int64")
+    for _ in range(60):
+        model.zero_grad()
+        loss(model(x), y).backward()
+        optimizer.step(model.parameters())
+    logits = model(x)
+    assert loss(logits, y).item() < 0.05
+    np.testing.assert_array_equal(logits.data.argmax(axis=1), y.data)

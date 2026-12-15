@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-15 — przyjęte Z-075. Następne zadanie F3.5.
+Ostatnia aktualizacja: 2026-12-15 — F3.5. Następne zadanie F3.5N.
 
 ---
 
@@ -14,9 +14,38 @@ Ostatnia aktualizacja: 2026-12-15 — przyjęte Z-075. Następne zadanie F3.5.
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.5** — BatchNorm 1D, 2D i 3D (T). |
-| Testy | Przegląd F3.4-C. `pytest` — 4979 passed (78 s), `pytest -m gpu` — 4070 passed (283 s), oba 0 failed, 0 xfailed. `test_pooling.py` z GPU i slow — 65 passed. `ruff check lunarlearn tests` — 69 wcześniejszych problemów, bez nowych. Ostatni pełny zestaw slow w F3.2aN (63 passed, 102 s). |
+| Następne zadanie | **F3.5N** — naprawa BatchNorm (K-292, K-361, K-362 i K-437). |
+| Testy | F3.5. `pytest` — 5002 passed, 0 failed, 24 xfailed (83 s). BatchNorm z GPU i slow — 33 passed, 0 failed, 25 xfailed. `ruff check lunarlearn tests` — 69 wcześniejszych problemów, bez nowych. Ostatnie pełne GPU w F3.4-C (4070 passed), slow w F3.2aN (63 passed). |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
+
+### F3.5 — testy BatchNorm
+
+W `tests/nn/layers/test_batchnorm.py` z GPU i slow **33 passed, 0 failed, 25 xfailed** (strict).
+Pierwsze przyczyny to K-292 (8), K-361 (4), K-362 (10) i K-437 (3). Bez zmian biblioteki, poziomów, decyzji, pytań i propozycji Z.
+Nowy K-437 dotyczy walidacji już przewidzianej w F3.5N.
+
+| Grupa | passed / xfailed | K |
+|---|---|---|
+| Trening, zmiana rozmiarów, train → eval → train, odtworzenie stanu | 9 / 3 | K-292 |
+| Statystyki po pięciu partiach | 3 / 5 | K-292, K-362 |
+| `output_shape`, `summary()` | 3 / 5 | K-361, K-292 |
+| Domyślne ustawienia i `zero_init` | 1 / 7 | K-362 |
+| Ustawienia parametrów i walidacja | 7 / 4 | K-292, K-437 |
+| GPU float32, transfer, autocast | 9 / 1 | K-292 |
+| Przeuczenie partii | 1 / 0 | — |
+
+Wyrocznią jest CPU PyTorch z momentum równym 1 − momentum LunarLearn. W ewaluacji PyTorch dostaje kopię tych samych statystyk,
+żeby K-362 nie zasłaniał gradientów. Dla macierzy K-292 zasłania K-362 i K-437. Na kopii poza repo po tymczasowym
+uwzględnieniu wszystkich czterech K przeszło 58/58 testów BatchNorm z `--runxfail`, w tym GPU i slow.
+
+Kontrola czułości na tej kopii (każda zmiana osobno, CPU, `--runxfail`)
+
+- Wariancja obciążona w stanie → `test_running_statistics` dla `running_var` (4).
+- Wariancja nieobciążona w forwardzie → `test_training` (4).
+- Odwrócone momentum → `test_running_statistics` dla `running_mean` (4).
+- Zmiana średniej w ewaluacji → `test_train_eval_train` (4).
+- Odłączenie średniej przy centrowaniu i osobno wariancji w mianowniku → `test_training` (po 4, gradient wejścia).
+- Redukcja tylko po osi partii → `test_training` (3, dla macierzy ta oś jest poprawna).
 
 ### Przegląd F3.4-C — F3.4
 
@@ -584,7 +613,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Mixed precision | `amp/` | Rdzeń | L4 | L4 | D-058 wdrożona. Redukcje i straty zachowują typ mastera. Potwierdzono gradienty na CPU i GPU, na CPU również wspólną skalę dwóch modeli względem `torch.amp.GradScaler`. F1.10b pokrywa akumulację, przerwanie iteracji, zwalnianie modeli oraz stan skalera. F2.7N potwierdziło integrację z `Trainer`, w tym odskalowanie przed clippingiem i aktualizację skali po odrzuceniu kroku. |
 | Module, kontenery, Stateful | `nn/*.py`, `nn/layers/base_layer.py`, `core/stateful.py` | Rdzeń | L4 | L2 | Zgodność forwardu i gradientów `Sequential` z PyTorchem. F2.1N potwierdziło przejście po drzewie, unikatowe parametry, inspekcję, niezależne kopie stanu i wczytanie leniwych wag przed pierwszym forwardem. Sprawdzono wczytanie stanu CPU ↔ GPU i zachowanie cykli oraz współdzielenia przez `Stateful.to`. F2.1a pokrywa kopie zwykłych tablic, ponowny zapis stanu odłożonego, tryby po `summary`, liczniki i krotki. F2.1aN potwierdza gradienty po `summary`, inspekcję dzieci warstw, `SharedBlock` dla zwykłego `Module`, przejście po zagnieżdżonych sekwencjach i walidację ich długości przy wczytywaniu stanu. F2.5N potwierdziło czyszczenie gradientu przez `Module.zero_grad` (K-095). Otwarte K-304 (F3, F7), K-302 i K-305 (F4). |
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L4 | F2.2N potwierdziło wartości i gradienty aktywacji oraz rozkłady i ortogonalność wag na CPU i w przypadkach GPU z F2.2. F2.2a sprawdza flagę `uniform`, losowość `Orthogonal` i domyślny bias. F2.2aN potwierdziło pojedyncze wywołanie hooków na wyniku końcowym, zachowanie float32 przy skalowaniu wag i działanie `leaky_relu` na CPU przy aktywnym GPU. F3.3N potwierdziło inicjalizację `Conv1D`–`Conv3D`. Dla konwolucji transponowanych i warstw rekurencyjnych pozostają K-060 i K-265. F3.2N potwierdziło gradient przybliżonego GELU po naprawie `power` (K-313). |
-| Warstwy | `nn/layers/` | Rdzeń | L4 | L4 (podstawowe, `Conv1D`–`Conv3D` i pooling), L0 (pozostałe) | F2.3N potwierdziło na CPU i GPU wartości oraz gradienty `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU` i `Identity` w przypadkach opisanych w docs/archive/F2.md. `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Przegląd F2.3N-C potwierdził te wyniki. F2.3a potwierdziło inicjalizację `auto`, skalę i normalizację przy transpozycji wag, metadane kształtu oraz `Dense` i `Dropout` na GPU w `autocast`. F2.3aN zamknęło K-325–K-327. Nadmiarowy klucz odłożonego stanu opisuje K-328. F3.3N potwierdziło wyniki i gradienty `Conv1D`–`Conv3D` na CPU i GPU, a dla `Conv2D` również trening na jednej partii i `autocast`. F3.4 potwierdziło wyniki i gradienty trzech warstw poolingu na CPU i GPU. Pozostałe warstwy czekają na F3.5–F3.9, F3.15 i F3.26. Większość dziś nie powstaje lub nie przechodzi forwardu, a wartości po odsłonięciu opisuje „Punkt kontrolny F2.9”. Notatka z F1.11, że `AveragePool2D` działa, dotyczyła tylko kształtu. Wartości naprawiono w F3.4 (K-357). `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
+| Warstwy | `nn/layers/` | Rdzeń | L4 | L4 (podstawowe, `Conv1D`–`Conv3D` i pooling), L0 (pozostałe) | F2.3N potwierdziło na CPU i GPU wartości oraz gradienty `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU` i `Identity` w przypadkach opisanych w docs/archive/F2.md. `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Przegląd F2.3N-C potwierdził te wyniki. F2.3a potwierdziło inicjalizację `auto`, skalę i normalizację przy transpozycji wag, metadane kształtu oraz `Dense` i `Dropout` na GPU w `autocast`. F2.3aN zamknęło K-325–K-327. Nadmiarowy klucz odłożonego stanu opisuje K-328. F3.3N potwierdziło wyniki i gradienty `Conv1D`–`Conv3D` na CPU i GPU, a dla `Conv2D` również trening na jednej partii i `autocast`. F3.4 potwierdziło wyniki i gradienty trzech warstw poolingu na CPU i GPU. BatchNorm pozostaje na L0 do F3.5N z powodu K-292, K-361, K-362 i K-437. Pozostałe warstwy czekają na F3.6–F3.9, F3.15 i F3.26. Większość dziś nie powstaje lub nie przechodzi forwardu, a wartości po odsłonięciu opisuje „Punkt kontrolny F2.9”. Notatka z F1.11, że `AveragePool2D` działa, dotyczyła tylko kształtu. Wartości naprawiono w F3.4 (K-357). `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L2 (podstawowe), L0 (pozostałe) | F2.4–F2.4N potwierdziły wartości i gradienty `CrossEntropy`, `MeanSquaredError` i obu strat binarnych na CPU, w tym dla predykcji `(N, 1)` i celów `(N,)` w obu stratach binarnych. Zaktualizowano docstringi czterech klas. `YOLOLoss` zależy od `train/models/detection/utils.py` (F7). Pozostałe: K-231 i K-373 (F3.16). |
 | Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L4 (podstawowe), L0 (pozostałe) | F2.5–F2.5N potwierdziły pięć kroków `SGD`, `SGDMomentum`, `Adam` i `AdamW` względem PyTorcha na CPU i GPU, priorytet ustawień, kolejność zaniku oraz korekcję momentów po opóźnionym gradiencie. `Adam` przechodzi też test kontynuacji treningu po przeniesieniu stanu na GPU. Przegląd F2.5N-C potwierdził te wyniki przez 50 losowych kroków. F2.5a potwierdziło zanik `AdamW` na CPU i GPU oraz zanik po zmianie efektywnego kroku na CPU. F2.5aN potwierdziło zachowanie ustawień warstwy przy delegowaniu w czterech podstawowych klasach (K-332) i zgłaszanie braku licznika w stanie `Adam` i `AdamW` (K-334). K-270, K-271, K-288 i reszta K-332 oraz K-222, K-297, K-333 i K-374–K-383 należą do F3.20–F3.22. Zapis i odczyt stanu to K-272 (F4). |
 | Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L0 | K-226, K-254, K-352, K-384–K-394 (F3.23, F3.24). |
@@ -898,7 +927,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-286 | otwarte | `train/trainer.py:202–203,233–234`, `train/callbacks/` | `Trainer` woła `on_batch_end` i `on_epoch_end` z innymi argumentami, niż przyjmują `EarlyStopping` i `ModelCheckpoint`, które nie mają też `on_batch_end`. `stop_training` nikt nie czyta. Zadanie: F4. |
 | K-288 | otwarte częściowo | Korekcja momentów w `nn/optim/optimizers/` | Wspólny licznik błędnie koryguje momenty parametrów, które pomijają kroki. Adam i AdamW używają liczby aktualizacji parametru od `c9b0d81`. F3.20–F3.22 obejmują pozostałe klasy: `AdaBound`, `AdaFactor`, `Adan`, `AdaNorm`, `LAMB`, `Muon`, `Nadam`, `QHAdam`, `QHAdamW`, `RAdam`, `RAdamW`, `Ranger`, `Ranger21`, `Shampoo` i `Sophia`. Korekta z F2.9: `AdaFactor`, `QHAdam`, `QHAdamW` i `Sophia` nie używają dziś licznika `t`, więc błędu w nich nie ma. Po K-375 i K-381 korekta się pojawi i też musi liczyć kroki osobno dla parametru. |
 | K-291 | naprawione (`83379c2`) | `nn/layers/maxpool2d.py:92–100` | Brak wywołania `initialize` zostawiał `n_H` i `n_W` równe None i powodował `TypeError`. Forward inicjalizuje teraz rozmiar. |
-| K-292 | otwarte | `nn/layers/batchnorm.py:129` | `BatchNorm1D` dla wejścia (N, C) zgłasza błąd osi. `torch.nn.BatchNorm1d` przyjmuje (N, C) i (N, C, L). Zadanie: F3.5. |
+| K-292 | otwarte | `nn/layers/batchnorm.py:75,94,129` | `BatchNorm1D` dla wejścia (N, C) zakłada jedną oś przestrzenną. Trening zgłasza błąd osi 2, a `summary()` w ewaluacji podaje (1, C, C) przez broadcasting. `torch.nn.BatchNorm1d` przyjmuje (N, C) i (N, C, L). Zadanie: F3.5N. |
 | K-293 | otwarte | `nn/layers/instancenorm.py:15` | Liczba kanałów pochodzi z `input_shape[1]`, czyli z wysokości, zamiast z `input_shape[0]`. Zadanie: F3.8. |
 | K-294 | otwarte | `nn/layers/embedding.py:20–26` | Dla indeksów (N, T) leniwa inicjalizacja czyta `input_shape[1]` i zgłasza `IndexError`. `padding_idx` nie ma wartości domyślnej. Zadanie: F3.9, razem z K-098. |
 | K-295 | otwarte | `nn/layers/class_encoding.py:28` | Wywołanie `expand(batch, -1, -1)` nie pasuje do podpisu `Tensor.expand`, więc `ClassEncoding` zgłasza `TypeError`. Zadanie: F3.9. |
@@ -923,8 +952,8 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-358 | naprawione (`83379c2`) | `nn/layers/maxpool2d.py` | Dopełnienie zerami dawało 0 na ujemnym brzegu. Zastąpiono je przez −∞ w typie wejścia. |
 | K-359 | naprawione (`43794ed`) | `nn/layers/conv_nd.py:70–74,132–135,205–206` | Sprawdzanie kluczy rejestru wykluczało `None` i funkcje. `Conv1D`–`Conv3D` używają `get_activation` jak `Dense`, z wyborem Xaviera dla `auto` przy `None` i własnej funkcji. |
 | K-360 | otwarte | `nn/layers/conv_transpose_nd.py:186–203` | Podklasy przekazują `bias` pozycyjnie w miejsce `dilation`, więc `bias=False` ustawia dylatację, a bias zostaje. Argumentu `dilation` w podklasach nie ma. Zadanie: F3.7. |
-| K-361 | otwarte | `nn/layers/batchnorm.py` (`initialize`) | `output_shape = input_shape[1:]` gubi kanały. Zadanie: F3.5. |
-| K-362 | otwarte | `nn/layers/batchnorm.py`, `batchnorm1d.py`, `batchnorm2d.py`, `batchnorm3d.py` | `running_var` zapisuje wariancję obciążoną, domyślny `epsilon` to 1e-3 zamiast 1e-5, a `zero_init` nie jest dostępne w podklasach. Kontrakt: D-073. Zadanie: F3.5. |
+| K-361 | otwarte | `nn/layers/batchnorm.py:91` (`initialize`) | `output_shape = input_shape[1:]` gubi kanały. Zadanie: F3.5N. |
+| K-362 | otwarte | `nn/layers/batchnorm.py:42,135`, `batchnorm1d.py:4`, `batchnorm2d.py:4`, `batchnorm3d.py:4` | `running_var` zapisuje wariancję obciążoną, domyślny `epsilon` to 1e-3 zamiast 1e-5, a `zero_init` nie jest dostępne w podklasach. Kontrakt: D-073. Zadanie: F3.5N. |
 | K-363 | otwarte | `nn/layers/groupnorm.py:13–16` | Liczba kanałów pochodzi z `input_shape[1]`, czyli z wysokości, zamiast z `input_shape[0]` (jak K-293). Zadanie: F3.8. |
 | K-364 | otwarte | `nn/layers/rmsnorm.py` | Forward sprawdza `self.b is None`, a warstwa nie ma `b`, więc tworzy wagę od nowa w każdym wywołaniu i niczego się nie uczy. Ignoruje też epsilon (NaN dla zer) i `normalize_shape` przy wyborze osi. Zadanie: F3.8. |
 | K-365 | otwarte | `nn/layers/layernorm.py:13–16` | Domyślnie normalizuje po wszystkich osiach poza partią. Waga zależy od długości sekwencji, a pozycja t widzi przyszłe pozycje. Dotyczy też `PatchEmbedding`, `ConvPatchEmbedding`, `PatchMerging`, ViT i Swin. Kontrakt: D-073. Zadanie: F3.8. |
@@ -999,6 +1028,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-434 | naprawione (`83379c2`) | `nn/layers/maxpool2d.py:41–44`, `averagepool2d.py:48–52` | Oba konstruktory sprawdzały tylko dolną granicę paddingu. Teraz dla p > ⌊k/2⌋ zgłaszają ValueError. |
 | K-435 | otwarte | `nn/layers/maxpool2d.py:24–29`, `averagepool2d.py:26–39` | Walidacja argumentów poolingu odbiega od konwolucji po F3.3N. `MaxPool2D(True, 1)` i `padding=True` dają okno lub padding 1, bo `bool` jest podklasą `int` (jak K-433). `np.int64(2)` jako okno, krok lub padding daje `ValueError`, choć `Conv2D` go przyjmuje. Komunikaty nie podają wartości, a `AveragePool2D` dla `pool_size` pisze „kernel_size must be an integer”. Poprawka: `_to_tuple(..., name=, minimum=)` jak w `conv_nd.py`. Znalezione w przeglądzie F3.4-C. Zadanie: F3.7 i F3.7N (Z-075). |
 | K-436 | otwarte | `nn/layers/maxpool2d.py:7–22`, `averagepool2d.py:7–22`, `global_averagepool2d.py:6–24` | Docstringi klas poolingu po F3.4 nie spełniają AGENTS.md §6.2. `MaxPool2D` i `AveragePool2D` mają to samo pierwsze zdanie, które nie mówi, czy liczą maksimum, czy średnią. Brakuje wzoru, kształtów wejścia i wyjścia oraz sekcji atrybutów (`n_C`, `n_H`, `n_W`, `pad`, `output_shape`), którą F3.4 usunęło. Format `Args:` zamiast NumPy-style z `conv_nd.py`. `GlobalAveragePool2D` zostało przy starym formacie. Zdanie o remisach nie mówi, że PyTorch wysyła gradient do jednego maksimum. Znalezione w przeglądzie F3.4-C. Zadanie: F3.7N (Z-075). |
+| K-437 | otwarte | `nn/layers/batchnorm.py:128–135` | Brak kontroli liczby wartości na kanał w treningu. Dla n = 1 warstwa aktualizuje stan, choć n/(n−1) jest nieokreślone i PyTorch zgłasza `ValueError`. Dla (1, C) K-292 zasłania problem, bo `AxisError` dziedziczy też po `ValueError`. Test `test_single_value_per_channel`. Zadanie F3.5N. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
