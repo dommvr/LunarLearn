@@ -295,3 +295,105 @@ def test_overfits_one_batch(lunar):
     logits = model(x)
     assert loss(logits, y).item() < 0.05
     np.testing.assert_array_equal(logits.data.argmax(axis=1), y.data)
+
+
+@pytest.mark.parametrize("cls", _SPATIAL)
+@pytest.mark.xfail(strict=True, reason="K-438")
+def test_dtype_change(lunar, cls):
+    layer = cls(momentum=_MOMENTUM, epsilon=_EPS)
+    lunar.set_dtype("float32")
+    ref = _TORCH[cls](3, eps=_EPS, momentum=1 - _MOMENTUM).float()
+    _check_gradients(layer, ref, _batch(_SPATIAL[cls]))
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("cls", _SPATIAL)
+@pytest.mark.parametrize("training", [True, False])
+@pytest.mark.xfail(strict=True, reason="K-438")
+def test_construct_on_cpu_run_on_gpu(lunar, gpu, cls, training):
+    layer = cls(momentum=_MOMENTUM, epsilon=_EPS)
+    ref = _TORCH[cls](3, eps=_EPS, momentum=1 - _MOMENTUM).double()
+    if not training:
+        layer.eval()
+        ref.eval()
+    lunar.use_gpu(warmup=False)
+    _check_gradients(layer, ref, _batch(_SPATIAL[cls]))
+    for name in _STATS:
+        value = getattr(layer, name)
+        assert isinstance(value, gpu.ndarray)
+        assert_close_torch(value.reshape(-1), getattr(ref, name))
+
+
+@pytest.mark.parametrize("cls, spatial", [_MATRIX, (BatchNorm2D, (2, 5))])
+@pytest.mark.xfail(strict=True, reason="K-439")
+def test_empty_batch(lunar, cls, spatial):
+    layer, ref = _pair(cls, spatial)
+    values = _batch(spatial)
+    layer(Tensor(values))
+    ref(to_torch(values))
+    saved = {name: getattr(layer, name).copy() for name in _STATS}
+    empty = _batch(spatial, size=0)
+    assert_close_torch(layer(Tensor(empty)), ref(to_torch(empty)))
+    for name in _STATS:
+        np.testing.assert_array_equal(getattr(layer, name), saved[name])
+        assert_close_torch(saved[name].reshape(-1), getattr(ref, name))
+
+
+@pytest.mark.parametrize("cls, rank", [
+    (BatchNorm1D, 1), (BatchNorm1D, 4),
+    (BatchNorm2D, 2), (BatchNorm2D, 3), (BatchNorm2D, 5),
+    (BatchNorm3D, 4), (BatchNorm3D, 6),
+])
+@pytest.mark.xfail(strict=True, reason="K-440")
+def test_wrong_rank(lunar, cls, rank):
+    values = np.ones((3,) * rank)
+    with pytest.raises(ValueError):
+        _TORCH[cls](3).double()(to_torch(values))
+    with pytest.raises(ValueError) as error:
+        cls()(Tensor(values))
+    assert str(rank) in str(error.value)
+
+
+@pytest.mark.parametrize("cls", _SPATIAL)
+@pytest.mark.parametrize("name, value", [
+    ("momentum", -0.25), ("momentum", 1.25), ("epsilon", -0.125),
+    ("momentum", "bad"), ("epsilon", "bad"),
+])
+@pytest.mark.xfail(strict=True, reason="K-440")
+def test_invalid_option_message(lunar, cls, name, value):
+    with pytest.raises(ValueError) as error:
+        cls(**{name: value})
+    assert str(value) in str(error.value)
+
+
+@pytest.mark.parametrize("cls", _SPATIAL)
+@pytest.mark.parametrize("name", ["momentum", "epsilon"])
+@pytest.mark.xfail(strict=True, reason="K-440")
+def test_numpy_scalar(lunar, cls, name):
+    layer = cls(**{name: np.float32(0.9)})
+    assert getattr(layer, name) == float(np.float32(0.9))
+
+
+@pytest.mark.parametrize("cls", _SPATIAL)
+@pytest.mark.parametrize("freeze", ["layer", "parameters", "module"])
+def test_frozen_running_statistics(lunar, cls, freeze):
+    layer = cls(momentum=_MOMENTUM, epsilon=_EPS)
+    ref = _TORCH[cls](3, eps=_EPS, momentum=1 - _MOMENTUM).double().requires_grad_(False)
+    if freeze == "layer":
+        layer.frozen = True
+    elif freeze == "parameters":
+        for name in ("W", "b"):
+            layer.set_param(name, frozen=True)
+    else:
+        layer.initialize((3, *_SPATIAL[cls]))
+        layer.freeze()
+    for step in range(3):
+        if step == 2:
+            layer.eval()
+            ref.eval()
+        values = _batch(_SPATIAL[cls], step)
+        assert_close_torch(layer(Tensor(values)), ref(to_torch(values)))
+        if freeze != "layer":
+            assert layer.W.frozen and layer.b.frozen
+        for name in _STATS:
+            assert_close_torch(getattr(layer, name).reshape(-1), getattr(ref, name))

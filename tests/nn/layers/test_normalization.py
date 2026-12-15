@@ -1,0 +1,247 @@
+"""Normalization axes, affine parameters and gradients against CPU PyTorch."""
+
+from contextlib import nullcontext
+from functools import partial
+
+import numpy as np
+import pytest
+import torch
+
+from lunarlearn.amp import amp
+from lunarlearn.core import Tensor
+from lunarlearn.core.backend import backend
+from lunarlearn.nn.layers import GroupNorm, InstanceNorm, LayerNorm, RMSNorm
+from tests.helpers import assert_close_torch, to_torch
+
+_EPS = 0.013
+_INSTANCE = (torch.nn.InstanceNorm1d, torch.nn.InstanceNorm2d, torch.nn.InstanceNorm3d)
+_SPATIAL = [(5,), (3, 5), (3, 2, 5)]
+_K293 = pytest.mark.xfail(strict=True, reason="K-293")
+_K363 = pytest.mark.xfail(strict=True, reason="K-363")
+_K364 = pytest.mark.xfail(strict=True, reason="K-364")
+_K365 = pytest.mark.xfail(strict=True, reason="K-365")
+_K438 = pytest.mark.xfail(strict=True, reason="K-438")
+
+# Factories take epsilon at construction so the backend may change before first use.
+_TUPLE = partial(LayerNorm, axis=(2, 3))
+_LAYER = partial(LayerNorm, axis=-1)
+_GROUP = partial(GroupNorm, 2)
+_RMS = partial(RMSNorm, (4,))
+_CASES = [
+    pytest.param(LayerNorm, (3, 4), (5, 4), id="default", marks=_K365),
+    pytest.param(_LAYER, (3, 4), (1, 4), id="last"),
+    pytest.param(_TUPLE, (3, 2, 4), (5, 2, 4), id="tuple"),
+    pytest.param(_RMS, (3, 4), (5, 4), id="rms-vector", marks=_K364),
+    pytest.param(partial(RMSNorm, (2, 4)), (3, 2, 4), (5, 2, 4), id="rms-matrix", marks=_K364),
+]
+for _rank, _dims in enumerate(_SPATIAL, 1):
+    for _name, _make, _bug in [("group", _GROUP, _K363), ("instance", partial(InstanceNorm, _rank), _K293)]:
+        _CASES.append(pytest.param(
+            _make, (4, *_dims), (4, *(n + 1 for n in _dims)), id=f"{_name}-{_rank}d", marks=_bug,
+        ))
+
+# Keep C equal to H here to isolate backend and parameter settings from channel selection.
+_SMALL = [_LAYER, _GROUP, partial(InstanceNorm, 2), _RMS]
+_NAMES = ["layer", "group", "instance", "rms"]
+_SHAPE = (2, 4, 4, 4)
+
+
+def _reference(make, shape):
+    if make is _GROUP:
+        ref = torch.nn.GroupNorm(2, 4, eps=_EPS)
+    elif isinstance(make, partial) and make.func is InstanceNorm:
+        ref = _INSTANCE[len(shape) - 3](4, affine=True, eps=_EPS)
+    elif isinstance(make, partial) and make.func is RMSNorm:
+        ref = torch.nn.RMSNorm(make.args[0], eps=_EPS)
+    else:
+        ref = torch.nn.LayerNorm(shape[-2:] if make is _TUPLE else shape[-1:], eps=_EPS)
+    return ref.double() if backend.DTYPE == np.float64 else ref.float()
+
+
+def _values(shape, seed=42):
+    return np.random.default_rng(seed).normal(size=shape).astype(backend.DTYPE)
+
+
+def _parameters(layer, ref):
+    yield layer.W, ref.weight
+    if not isinstance(layer, RMSNorm):
+        yield layer.b, ref.bias
+
+
+def _set_affine(layer, ref):
+    with torch.no_grad():
+        for seed, (param, target) in enumerate(_parameters(layer, ref)):
+            values = _values(target.shape, seed)
+            param.data[...] = backend.xp.asarray(values).reshape(param.shape)
+            target.copy_(to_torch(values))
+
+
+def _check(layer, ref, values, mixed=False):
+    layer.zero_grad()
+    ref.zero_grad()
+    upstream = _values(values.shape, 23)
+    if mixed:
+        # Compare with FP32 arithmetic on exactly the same FP16 inputs and cotangents.
+        values = values.astype(np.float16).astype(np.float32)
+        upstream = upstream.astype(np.float16).astype(np.float32)
+    x = Tensor(values, requires_grad=True, dtype="float16" if mixed else backend.DTYPE)
+    tx = to_torch(values, requires_grad=True)
+    with amp.autocast() if mixed else nullcontext():
+        actual = layer(x)
+    expected = ref(tx)
+    tol = dict(rtol=5e-3, atol=5e-3) if mixed else {}
+    assert_close_torch(actual, expected, **tol)
+    actual.backward(backend.xp.asarray(upstream))
+    expected.backward(to_torch(upstream))
+    assert_close_torch(x.grad, tx.grad, **tol)
+    arrays = [actual.data, x.grad]
+    for param, target in _parameters(layer, ref):
+        assert param.data.size == target.numel()
+        assert_close_torch(param.grad.reshape(-1), target.grad.flatten(), **tol)
+        arrays.extend([param.data, param.grad])
+    for array in arrays:
+        assert isinstance(array, backend.xp.ndarray)
+        if not mixed:
+            assert array.dtype == backend.DTYPE
+
+
+@pytest.mark.parametrize("make, first, second", _CASES)
+def test_forward_backward(lunar, make, first, second):
+    layer = make(epsilon=_EPS)
+    ref = _reference(make, (2, *first))
+    _check(layer, ref, _values((2, *first)))
+    _set_affine(layer, ref)
+    _check(layer, ref, _values((1, *second), 7))
+
+
+@pytest.mark.parametrize("make, first, second", _CASES)
+def test_lazy_state(lunar, make, first, second):
+    layer = make(epsilon=_EPS)
+    layer(Tensor(_values((2, *first))))
+    ref = _reference(make, (2, *first))
+    _set_affine(layer, ref)
+    restored = make(epsilon=_EPS)
+    restored.load_state_dict(layer.state_dict())
+    assert restored.W is None
+    values = _values((1, *second), 7)
+    assert_close_torch(restored(Tensor(values)), ref(to_torch(values)))
+
+
+@_K365
+def test_default_position_independence(lunar):
+    layer = LayerNorm()
+    values = _values((2, 3, 4))
+    before = layer(Tensor(values)).data.copy()
+    values[:, [0, 2]] += 20
+    np.testing.assert_array_equal(layer(Tensor(values)).data[:, 1], before[:, 1])
+
+
+@_K365
+def test_default_weight_and_sequence_length(lunar):
+    layer = LayerNorm()
+    layer(Tensor(_values((2, 3, 4))))
+    assert layer.W.shape == layer.b.shape == (4,)
+    values = _values((1, 7, 4))
+    ref = torch.nn.LayerNorm(4, eps=1e-5).double()
+    assert_close_torch(layer(Tensor(values)), ref(to_torch(values)))
+
+
+def test_non_trailing_axis(lunar):
+    # Move the selected axis to the end for PyTorch and undo the permutation.
+    layer = LayerNorm(axis=1, epsilon=_EPS)
+    values = _values((2, 3, 4))
+    layer(Tensor(values))
+    ref = torch.nn.LayerNorm(3, eps=_EPS).double()
+    _set_affine(layer, ref)
+    x = Tensor(values, requires_grad=True)
+    tx = to_torch(values, requires_grad=True)
+    actual = layer(x)
+    expected = ref(tx.transpose(1, 2)).transpose(1, 2)
+    assert_close_torch(actual, expected)
+    upstream = _values(values.shape, 8)
+    actual.backward(upstream)
+    expected.backward(to_torch(upstream))
+    assert_close_torch(x.grad, tx.grad)
+    for param, target in _parameters(layer, ref):
+        assert_close_torch(param.grad.reshape(-1), target.grad)
+
+
+@pytest.mark.parametrize("spatial", _SPATIAL)
+# K-363 masks K-293 on the InstanceNorm call.
+@_K363
+def test_one_group_per_channel(lunar, spatial):
+    x = Tensor(_values((2, 4, *spatial)))
+    group = GroupNorm(4, epsilon=_EPS)
+    instance = InstanceNorm(len(spatial), epsilon=_EPS)
+    assert_close_torch(group(x), instance(x))
+
+
+@_K363
+def test_indivisible_channels(lunar):
+    with pytest.raises(ValueError):
+        torch.nn.GroupNorm(3, 4, eps=_EPS)
+    # Check initialization to exclude an accidental ValueError from reshape.
+    with pytest.raises(ValueError):
+        GroupNorm(3).initialize((4, 6, 5))
+
+
+@_K364
+def test_rms_keeps_weight(lunar):
+    layer = RMSNorm((4,), epsilon=_EPS)
+    values = _values((2, 4))
+    layer(Tensor(values))
+    weight = layer.W
+    weight.data[...] = -2
+    layer(Tensor(values))
+    assert layer.W is weight
+    np.testing.assert_array_equal(layer.W.data, -2)
+
+
+@pytest.mark.parametrize("scale", [0.0, 1e-3])
+@_K364
+def test_rms_epsilon(lunar, scale):
+    layer = RMSNorm((4,), epsilon=_EPS)
+    ref = torch.nn.RMSNorm(4, eps=_EPS).double()
+    _check(layer, ref, scale * _values((2, 4)))
+
+
+@pytest.mark.parametrize("make", _SMALL, ids=_NAMES)
+@pytest.mark.xfail(strict=True, reason="K-366")
+def test_parameter_settings(lunar, make):
+    layer = make()
+    layer.set_param("W", frozen=True, decay_exempt=True, lr_scale=0.25)
+    if not isinstance(layer, RMSNorm):
+        layer.set_param("b", frozen=True, decay_exempt=True, lr_scale=0.5)
+    layer(Tensor(_values(_SHAPE)))
+    assert layer.W.frozen and layer.W.decay_exempt and layer.W.lr_scale == 0.25
+    if not isinstance(layer, RMSNorm):
+        assert layer.b.frozen and layer.b.decay_exempt and layer.b.lr_scale == 0.5
+
+
+# RMSNorm ignores epsilon entirely (K-364), masking the stale dtype (K-438).
+@pytest.mark.parametrize("make", [
+    *(pytest.param(make, marks=_K438) for make in _SMALL[:-1]),
+    pytest.param(_RMS, marks=_K364),
+], ids=_NAMES)
+def test_dtype_change(lunar, make):
+    layer = make(epsilon=_EPS)
+    lunar.set_dtype("float32")
+    _check(layer, _reference(make, _SHAPE), _values(_SHAPE))
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("make", [*_SMALL[:-1], pytest.param(_RMS, marks=_K364)], ids=_NAMES)
+@pytest.mark.parametrize("mode", ["train", "eval", "autocast"])
+def test_gpu(lunar, gpu, monkeypatch, make, mode):
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    lunar.set_dtype("float32")
+    layer = make(epsilon=_EPS)
+    if mode == "eval":
+        layer.eval()
+    lunar.use_gpu(warmup=False)
+    mixed = mode == "autocast"
+    lunar.set_mixed_precision(mixed)
+    ref = _reference(make, _SHAPE)
+    _check(layer, ref, _values(_SHAPE), mixed)
+    _set_affine(layer, ref)
+    _check(layer, ref, _values(_SHAPE, 7), mixed)
