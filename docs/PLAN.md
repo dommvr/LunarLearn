@@ -324,6 +324,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.6 | S | `examples/02_cnn_cifar10.py` → **M2** (≥ 70%) | zbiór testowy | — | Codex · high |
 | F3.7 | T, N | Konwolucje transponowane i depthwise separable | torch, sprzężenie | K-013, K-060, K-161, K-162, K-169, K-203, K-265, K-355, K-360, K-418, K-432, K-433, K-435, K-436, K-443 | Codex · high, C: Claude Code · high |
 | F3.8 | T, N | LayerNorm, GroupNorm, InstanceNorm, RMSNorm, poprawki BatchNorm po F3.5N-C | torch | K-293, K-363, K-364, K-365, K-366, K-438–K-441 | Codex · high, C: Claude Code · high |
+| F3.8a | T+N | Normalizacje w `autocast` ze statystykami w float32 (D-083), kontrola liczby cech i kanałów | torch w float32 | K-446, K-448 | Codex · high, C: Claude Code · high |
 | F3.9 | T, N | Embedding, kodowanie pozycji, łatki, `ClassEncoding`, warstwy pomocnicze | torch, wzór | K-060, K-098, K-294, K-295, K-304, K-355, K-366, K-367, K-368, K-419, K-444, K-445 | Codex · high, C: Claude Code · high |
 | F3.10 | T, N | Kernele attention i `MultiHeadAttention` (maski, RoPE, ALiBi, GQA, cache) | torch, publikacje | K-205, K-405–K-410 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.11 | T, N | `EncoderBlock`, `DecoderBlock`, `Transformer` | torch | K-232, K-269, K-404, K-411–K-414 | Codex · high, C: Claude Code · high |
@@ -345,7 +346,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.27 | R | Punkt kontrolny F3 → rozpisanie F4 | | | Claude Code · xhigh |
 
 **Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.2 → F3.2a → F3.9. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18.
-F3.5 → F3.6 i F3.17. F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.22. F3.23 → F3.24. Zadania F3.16 i F3.20–F3.26 nie zależą
+F3.5 → F3.6 i F3.17. F3.8 → F3.8a → F3.11 i F3.13. F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.22. F3.23 → F3.24. Zadania F3.16 i F3.20–F3.26 nie zależą
 od warstw, więc mogą iść wcześniej, gdy inne zadanie utknie.
 
 **Dlaczego ta kolejność:** M2 i M3 powstają w pierwszej połowie fazy. Rdzeń idzie pierwszy, bo bez zwalniania grafu CNN z partią 128 nie mieści się w 6 GB (K-354).
@@ -369,8 +370,10 @@ K-023: niezdefiniowane `ops` i `box_iou` w metrykach. K-286: `Trainer` woła cal
 a `stop_training` nikt nie czyta. Zapis i odczyt: K-272 (stan optymalizatora przepada, bo kluczami są kopie parametrów, więc klucze
 powinny być nazwami z `named_parameters`), K-234 (liczby zespolone w `serialize_value`), brakujące i nadmiarowe klucze
 oraz niezgodne kształty w `load_state_dict` → czytelny błąd, jak `strict=True` w PyTorchu, także dla warstwy z częścią wag
-tworzoną leniwie (K-305). Nadmiarowy klucz wczytany do warstwy bez parametrów, np. `keep_prob` ze starego stanu `Dropout`, nie może
-trafić do ponownego zapisu (K-328). K-302 (D-065): `state_dict()` pomija odwołanie do modułu, który jest właśnie zapisywany. Testy: dziecko
+tworzoną leniwie (K-305). K-447: `Parameter.load_state_dict` i `Tensor.load_state_dict` przypisują przez `data[...] = …`, więc mniejszy kształt
+cicho się rozgłasza, a gradient nie jest sprawdzany. Błąd ma podać nazwę parametru i oba kształty, także w stanie odłożonym do pierwszego forwardu.
+Test: stara waga LayerNorm (1, 3, 4) przy nowej (4,) oraz stan (4,) przy wadze (3, 4).
+Nadmiarowy klucz wczytany do warstwy bez parametrów, np. `keep_prob` ze starego stanu `Dropout`, nie może trafić do ponownego zapisu (K-328). K-302 (D-065): `state_dict()` pomija odwołanie do modułu, który jest właśnie zapisywany. Testy: dziecko
 z referencją do rodzica (wprost, w liście, w `Sequential` i `ModuleList`), wczytanie do drugiego modelu daje te same wyjścia,
 a jego referencje wskazują na jego własne moduły. Moduł współdzielony bez cyklu nadal zapisuje się pod każdą ścieżką.
 
@@ -1324,6 +1327,55 @@ Oprócz punktów szablonu sprawdź:
 4. Czy warstwy korzystające z `LayerNorm()` działają z nową wartością domyślną?
 5. BatchNorm (K-438–K-441): model zbudowany na CPU trenuje po `use_gpu()` i po zmianie typu, stan zapisany przed zmianą `momentum` i `epsilon`
    na `float` daje się wczytać, a testy BatchNorm z F3.5 i F3.5N-C przechodzą bez zmian.
+```
+
+#### F3.8a — normalizacje w `autocast` i kontrola liczby cech (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F3.8a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
+Przeczytaj też wstęp „Faza F3” w §6.
+Zakres testów: tests/nn/layers/test_normalization.py i test_batchnorm.py. Zakres naprawy: lunarlearn/nn/layers/layernorm.py, groupnorm.py,
+instancenorm.py, rmsnorm.py i batchnorm.py. Nie zmieniaj lunarlearn/amp/ (D-083).
+Przeczytaj w docs/STATUS.md D-083, K-446, K-448 i „Przegląd F3.8N-C”.
+Wyrocznia: moduły `torch.nn` w float32 na tych samych wejściach i gradientach wyjścia zaokrąglonych do float16, jak `_check(..., mixed=True)`.
+`autocast` działa tylko z CuPy, więc testy K-446 mają marker `gpu`.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki.
+1. K-446 wstecz: pięć normalizacji w `autocast` (BatchNorm1D w treningu), wejście N(0, s²) z s = 10⁻³, 512 wartości na jedną statystykę,
+   gradient wyjścia N(0, 1). Gradient wejścia jest skończony i zgodny z wyrocznią. Dziś jest NaN, bo `var + epsilon` wraca do float16.
+2. K-446 wprzód: s = 300 dla LayerNorm, GroupNorm, InstanceNorm i BatchNorm1D, s = 100 dla RMSNorm. Dziś wynik to zera.
+3. D-083: w `autocast` wynik ma typ `backend.DTYPE`, gradient wejścia ma typ wejścia, a wartości bieżące BatchNorm zostają float32.
+4. K-448: po pierwszym wywołaniu zmiana liczby cech (LayerNorm z `axis=-1`, RMSNorm) albo kanałów (GroupNorm, InstanceNorm) daje `ValueError`
+   z oboma rozmiarami, także zmiana na 1. PyTorch też zgłasza błąd. Zmiana N, T i rozmiarów przestrzennych nadal działa.
+Kontrola czułości: `+ epsilon` w float16, `Z * Z` w RMSNorm w float16, wynik rzutowany z powrotem do float16, statystyki BatchNorm w float16,
+kontrola rozmiaru pomijająca rozmiar 1.
+
+COMMIT 2 — naprawa K-446 i K-448. W testach usuń tylko markery xfail.
+- D-083: w `autocast` normalizacja rzutuje wejście na `backend.DTYPE` i bez rzutowania do float16 liczy średnią, wariancję, `+ epsilon`,
+  pierwiastek, normalizację oraz W i b, np. w `amp.autocast(enabled=False)`. Sprawdź, że zagnieżdżone wyłączenie nie zmienia skalowania straty
+  po wyjściu z bloku. Bez `autocast` wynik i typy zostają bez zmian. Ewaluacja BatchNorm też liczy w `backend.DTYPE`.
+- K-448: przed forwardem porównaj rozmiar wybranych osi z kształtem `W` i zgłoś `ValueError` z oboma kształtami, jak konwolucje po F3.7N-C.
+- Docstringi pięciu klas mówią, w jakim typie liczą w `autocast`.
+W opisie commita wyjaśnij, dlaczego gradient węzła `var + epsilon` przekracza 65504, gdy σ² ≈ ε, i dlaczego PyTorch liczy `layer_norm` w float32.
+```
+
+##### F3.8a-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F3.8a (testy i naprawa w dwóch commitach) na gałęzi rework: normalizacje w `autocast` i kontrola liczby cech. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F3” w §6, D-083 i prompty tego zadania. Zakres: commity z `git log --oneline --grep="^F3.8a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Na GPU w `autocast` przemiataj s od 10⁻⁴ do 10³ i liczbę wartości na statystykę od 8 do 1024 dla pięciu klas. Wynik i gradienty x, W, b
+   mają być skończone i zgodne z PyTorchem w float32.
+2. Czy kilka kroków treningu z `autocast` i skalowaniem straty (Dense → LayerNorm → Dense oraz Conv2D → BatchNorm2D → Dense) nie pomija kroków
+   przez inf i zachowuje skalę straty po wyjściu z normalizacji?
+3. Czy testy normalizacji z F3.5, F3.8 i F3.8N-C przechodzą bez zmian, a poza `autocast` wynik i typy są takie jak przed zmianą?
 ```
 
 #### F3.9 — Embedding i warstwy pomocnicze (T)
