@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-15 — przyjęte Z-074. Następne zadanie F3.4.
+Ostatnia aktualizacja: 2026-12-15 — F3.4 (testy).
 
 ---
 
@@ -14,9 +14,21 @@ Ostatnia aktualizacja: 2026-12-15 — przyjęte Z-074. Następne zadanie F3.4.
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.4** — pooling. |
+| Następne zadanie | **F3.4** — naprawa poolingu. |
 | Testy | Przegląd F3.3N-C. `pytest` — 4940 passed (64 s), `pytest -m gpu` — 4045 passed (231 s), oba 0 failed, 0 xfailed. `test_conv.py` z GPU i slow — 107 passed. `ruff check lunarlearn tests` — 69 wcześniejszych problemów, bez nowych. Ostatni pełny zestaw slow w F3.2aN (63 passed, 102 s). |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
+
+### F3.4 — testy poolingu
+
+`test_pooling.py` z GPU i slow przed naprawą — 12 passed, 47 xfailed, 0 failed. Szybki pytest 4950 passed, 26 xfailed, 0 failed. Ruff 69 jak przed F3.4.
+K-291 zasłania K-357 w 12 porównaniach okien maksimum, K-358 na brzegach i K-356 przy „same”.
+Średnia globalna i jej gradient są poprawne, ale po zmianie liczby kanałów pozostaje stare `output_shape` (K-355).
+Osobny K-434 dotyczy braku górnej granicy paddingu. Na kopii poza repo po tymczasowych poprawkach przeszło 59/59.
+
+Kontrola czułości na tej kopii, każde uszkodzenie osobno na CPU:
+- `test_pool_windows` wykrył dawny reshape maksimum (k=2, s=1) i zamianę H z W w średniej (k=s=2).
+- `test_pool_negative_border` wykrył zera zamiast −∞ w maksimum i dzielenie przez liczbę pól bez dopełnienia w średniej.
+- `test_pool_reuses_layer` wykrył użycie rozmiaru z pierwszego wywołania średniej.
 
 ### Przegląd F3.3N-C — F3.3 i F3.3N
 
@@ -941,6 +953,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-431 | naprawione (`879e767`) | `core/tensor/tensor.py:758–765`, `core/tensor/utils.py` (`checkpoint`) | Gdy zespolony jest tylko wynik pośredni wewnątrz segmentu, błąd pojawia się dopiero przy rekalkulacji. Dla `checkpoint(lambda v: ops.abs(v * 1j), x).sum() + (w * w).sum()` w zależności od kolejności składników `w.grad` zostaje wpisany przed `RuntimeError`. Bez `checkpoint` odrzucony przebieg nie zmienia gradientów. Gradient x nie powstaje w żadnym wariancie. Opisane w docstringu `checkpoint`, bez śledzenia typów w forwardzie. |
 | K-432 | otwarte częściowo | `core/tensor/utils.py:460–474`, `nn/layers/conv_nd.py:79–86`, `nn/layers/conv_transpose_nd.py:31–52` | W F3.3 `Conv2D` przyjęło 7 z 16 niepoprawnych argumentów, a dla 9 nie podało wartości w `ValueError`. F3.3N (`43794ed`) sprawdza w `_to_tuple` typ i minimum przed `int(v)`, które obcinało ułamki. `minimum=1` dla jądra, kroku i dylatacji, `minimum=0` dla paddingu. Komunikat podaje nazwę i wartość. W F3.7 pozostaje włączyć te kontrole w `Transpose`, także dla `dilation` po K-360 (Z-073). |
 | K-433 | otwarte | `nn/layers/conv_nd.py:67,88`, `core/tensor/utils.py:1430` (`_normalize_groups`), `nn/layers/conv_transpose_nd.py:29–32` | `Conv2D(True, 3)` i `Conv2D(4, 3, groups=True)` tworzą warstwę z 1 filtrem lub 1 grupą, bo `bool` jest podklasą `int`. Od F3.3N `_to_tuple` z `minimum` odrzuca `bool` w `kernel_size`, `strides`, `padding` i `dilation`, więc kontrola jest niespójna. `_normalize_groups` sprawdza też `groups` w operacjach kolumnowych (D-042). Znalezione w przeglądzie F3.3N-C. Zadanie: F3.7 i F3.7N (Z-074). |
+| K-434 | otwarte | `nn/layers/maxpool2d.py:41–44`, `averagepool2d.py:48–52` | Oba konstruktory sprawdzają tylko dolną granicę paddingu. Przyjmują 2 dla okna 2 lub 3, choć dozwolone jest najwyżej ⌊k/2⌋. F3.4. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
