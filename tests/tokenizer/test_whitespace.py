@@ -27,7 +27,6 @@ def _round_trip(kind, pattern, text):
     return tokenizer.decode(tokenizer.encode(text))
 
 
-@pytest.mark.xfail(strict=True, reason="K-046")
 @pytest.mark.parametrize("preset", PRESERVING)
 @pytest.mark.parametrize("text", EDGES)
 def test_unigram_boundary_whitespace(preset, text):

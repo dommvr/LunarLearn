@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-16 — F3.12 (testy). Następna jest naprawa K-046.
+Ostatnia aktualizacja: 2026-12-16 — F3.12 (T+N). Następne zadanie F3.13.
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-16 — F3.12 (testy). Następna jest naprawa K-04
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.12** — `Unigram.decode` (T+N). |
-| Testy | Przegląd F3.11N-C (z dopisanym testem). `pytest` — 5507 passed, 0 failed, 0 xfailed (76,89 s). `pytest -m gpu tests/nn` — 207 passed. Ruff — 67 wcześniejszych problemów, nowy kod czysty. F3.11N. `pytest` — 5503 passed, 0 failed, 0 xfailed (113,36 s). GPU — 4191 passed, 1 failed, 0 xfailed w piaskownicy. Jedyny nieudany test (CIFAR-10) przeszedł poza nią z dokładnością 63,59%. Ruff — 67 wcześniejszych problemów, zmienione pliki czyste. |
+| Następne zadanie | **F3.13** — przykład `examples/03_char_gpt.py` (M3). |
+| Testy | F3.12. `pytest` — 5897 passed, 0 failed, 0 xfailed (98,61 s). GPU — 4195 passed, 1 failed, 0 xfailed w piaskownicy. CIFAR-10 przeszedł poza nią z dokładnością 65,52%. Ruff — 67 wcześniejszych problemów, zmienione pliki czyste. |
 
 ### F3.12 — białe znaki w Unigram i BPE
 
@@ -26,6 +26,8 @@ Ostatnia aktualizacja: 2026-12-16 — F3.12 (testy). Następna jest naprawa K-04
   Na kopii poza repo po usunięciu tylko pierwszego znacznika przeszło 390/390.
   W `test_unigram_boundary_whitespace` dopisanie `.strip()` dało 66 porażek,
   `.lstrip()` i `.rstrip()` po 55 (odpowiednio m.in. `" ala"` i `"ala "`).
+- Testy w `3f8e398` — pełny szybki zestaw 5831 passed, 0 failed, 66 xfailed.
+  Po naprawie K-046 usunięto marker xfail. W `tests/tokenizer/` przeszły wszystkie 433 przypadki.
 
 ### Przegląd F3.11N-C — F3.11 i F3.11N
 
@@ -1250,7 +1252,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Augmentacje | `data/augmentation/` | Zostaje | L2 | L0 | Konwersja listy do tablicy obrazu używa typu backendu (L1 dla pomocnika). K-059. |
 | Generatory syntetyczne | `data/synthetic/` | Zostaje | L2 | L0 | K-030 (`train_test_split_interactions.py`), K-225, K-227–K-229 |
 | Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | L0 | `Normalizer` zgodny ze scikit-learn dla `l1`, `l2` i `max`. Akumulacja wierszy z powtórzonymi indeksami sprawdzona na CPU i GPU. Otwarte w F5: K-224 i K-426 (powtórne użycie grafu cech przez `LogisticRegression.fit`). |
-| Tokenizery | `tokenizer/` | Zostaje | L2 | L2 | Scalenia BPE i prawdopodobieństwa Unigram potwierdzone obliczeniami ręcznymi. Sprawdzono segmentację, zapis i odczyt oraz oba silniki regex. Otwarte K-046. |
+| Tokenizery | `tokenizer/` | Zostaje | L2 | L2 | Scalenia BPE i prawdopodobieństwa Unigram potwierdzone obliczeniami ręcznymi. Sprawdzono segmentację, zapis i odczyt, oba silniki regex oraz białe znaki w cyklu encode/decode (F3.12). |
 | Logi, serializacja, pasek postępu | `utils/` | Zostaje | L2 | L2 częściowo | F2.6aN potwierdza History (CSV i JSON na CPU i GPU) oraz bar dla znanej i nieznanej długości. Serializacja konfiguracji L1, otwarte K-234. |
 | Kwantyzacja | `quantization/` | **Zamrożony** | — | L0 | D-009, K-021, K-198 |
 
@@ -1507,7 +1509,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-026 | otwarte | `examples/train_clip.py:45,55`, `examples/train_dino.py` | Niezdefiniowane nazwy (`optimizer`; `ops`, `DINO`, `VisionTransformer`, `AdamW`, `multi_crop_loader`). Naprawa w F7. |
 | K-030 | częściowo naprawione (`d8ff62e`) | `train/models/detection/__init__.py`, `train/models/vision/__init__.py`, `data/synthetic/train_test_split_interactions.py` | Wyeksportowano FasterRCNN z publicznymi komponentami, GoogLeNet i rodzinę Swin (D-015). Decyzja o eksporcie `train_test_split_interactions.py`: zadanie F6. |
 | K-035 | otwarte | `nn/transformer/swin_transformer.py:12-13,23-24`, `train/models/vision/swin.py:12-13,24-25` | Domyślne `depths` i `num_heads` to listy zachowywane w atrybutach bez kopiowania. Zmiana listy w jednej instancji może zmienić konfigurację innych instancji utworzonych z wartościami domyślnymi. Zadanie: F3.19 (`nn/transformer/`), F7 (`train/models/vision/swin.py`). |
-| K-046 | otwarte | `tokenizer/unigram.py:276` | `decode()` usuwa początkowe i końcowe białe znaki przez `.strip()`, także te zachowane przez pretokenizer. W dodatkowej próbie z `wordpunct` po treningu na `[" ala "]` cykl encode/decode zwraca `"ala"`. Zadanie: F3.12. |
+| K-046 | naprawione (F3.12, commit po `3f8e398`) | `tokenizer/unigram.py` | `decode()` przez `.strip()` gubiło skrajne białe znaki. Teraz usuwa jeden początkowy znacznik `▁` dodany przez `_normalize_text`, po czym odtwarza spacje z pozostałych znaczników. |
 | K-059 | otwarte częściowo | `data/datasets/datasets.py:1086,1436`, `data/augmentation/utils.py:272` | Wczytywanie plików MAT używa SciPy, a synonimy wymagają NLTK i WordNet. Importy są leniwe. Zależności trafią do extra `data` (D-059). Zadanie: F6. Naprawy K-155, K-157 i K-158 w `e17ea43` usunęły zależność interpolacji od SciPy. |
 | K-060 | otwarte częściowo | `nn/layers/conv_nd.py:70–72`, `nn/layers/conv_transpose_nd.py:37` | F2.2N (`07f318c`) przekazuje `activation` do `get_initialization`. F2.3N (`f71e81f`) używa tego resolvera do walidacji `Dense`, więc domyślne `w_init='auto'` działa. F3.3N (`43794ed`) stosuje tę samą walidację w `Conv1D`–`Conv3D`. F3.7N (`68a9255`) waliduje `auto` przez ten sam resolver w `Transpose`. F3.9N (`5431ac4`) potwierdziło domyślne `auto` w `ConvPatchEmbedding` bez zmiany inicjalizatora. Pozostają `ConvLSTMCell` i `ConvLSTM` (F3.15), które nie udostępniają wyboru inicjalizatora. |
 | K-061 | otwarte | `nn/layers/rnn.py:37`, `nn/layers/lstm.py:31`, `nn/layers/gru.py:49` | `RNN`, `LSTM` i `GRU` nie dają się utworzyć: `TypeError: RecurrentBase.__init__() got an unexpected keyword argument 'zero_bias'`. Przekazują `zero_bias`, `bias` (LSTM także `forget_bias`) do `RecurrentBase.__init__` (`recurrent_base.py:44`), które tych argumentów nie przyjmuje ani nie przekazuje do komórki. Same komórki (`RNNCell`, `LSTMCell`, `GRUCell`) powstają poprawnie. Potwierdzone uruchomieniem (przegląd F1.1, `8de285c`). Zadanie: F3.15. |
