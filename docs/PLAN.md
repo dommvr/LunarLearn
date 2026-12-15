@@ -322,7 +322,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.4 | T+N | MaxPool, AveragePool, GlobalAveragePool | torch | K-291, K-355, K-356, K-357, K-358 | Codex · high, C: Claude Code · high |
 | F3.5 | T, N | BatchNorm 1D/2D/3D | torch | K-292, K-361, K-362 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.6 | S | `examples/02_cnn_cifar10.py` → **M2** (≥ 70%) | zbiór testowy | — | Codex · high |
-| F3.7 | T, N | Konwolucje transponowane i depthwise separable | torch, sprzężenie | K-013, K-060, K-161, K-162, K-169, K-203, K-265, K-355, K-360, K-418, K-432 | Codex · high, C: Claude Code · high |
+| F3.7 | T, N | Konwolucje transponowane i depthwise separable | torch, sprzężenie | K-013, K-060, K-161, K-162, K-169, K-203, K-265, K-355, K-360, K-418, K-432, K-433 | Codex · high, C: Claude Code · high |
 | F3.8 | T, N | LayerNorm, GroupNorm, InstanceNorm, RMSNorm | torch | K-293, K-363, K-364, K-365, K-366 | Codex · high, C: Claude Code · high |
 | F3.9 | T, N | Embedding, kodowanie pozycji, łatki, `ClassEncoding`, warstwy pomocnicze | torch, wzór | K-060, K-098, K-294, K-295, K-304, K-355, K-366, K-367, K-368, K-419 | Codex · high, C: Claude Code · high |
 | F3.10 | T, N | Kernele attention i `MultiHeadAttention` (maski, RoPE, ALiBi, GQA, cache) | torch, publikacje | K-205, K-405–K-410 | Codex · xhigh, C: Claude Code · xhigh |
@@ -1178,8 +1178,9 @@ Commit: "F3.6: Train a CIFAR-10 CNN with Trainer".
 ```text
 Zadanie F3.7 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
 Zakres: lunarlearn/nn/layers/conv_transpose_nd.py i depthwise_separable_conv2d_transpose.py → tests/nn/layers/test_conv_transpose.py.
+Dla K-433 także nowe testy w tests/nn/layers/test_conv.py i tests/core/test_ops_c.py.
 Wyrocznia: `torch.nn.functional.conv_transpose1d/2d/3d`. Przestawienie wag między układem warstwy i PyTorcha opisz w teście.
-Przeczytaj w docs/STATUS.md D-061, D-071, D-079, K-013, K-060, K-161, K-162, K-169, K-203, K-265, K-355, K-360, K-418 i K-432. Wzorem są testy F3.3.
+Przeczytaj w docs/STATUS.md D-061, D-071, D-079, K-013, K-060, K-161, K-162, K-169, K-203, K-265, K-355, K-360, K-418, K-432 i K-433. Wzorem są testy F3.3.
 
 1. Tabela dla 1D, 2D i 3D: `strides`, `padding`, `dilation`, `groups`, jądro i wejście niekwadratowe, `bias=False`. Forward i gradienty
    wejścia, wag i biasu. K-360: dziś `Conv2DTranspose(..., bias=False)` ustawia `dilation`, a podklasy nie mają argumentu `dilation`.
@@ -1191,11 +1192,14 @@ Przeczytaj w docs/STATUS.md D-061, D-071, D-079, K-013, K-060, K-161, K-162, K-1
    Walidacja (K-432), jak w testach F3.3 dla `Conv2D`: zerowe, ujemne i ułamkowe `kernel_size`, `strides` i `dilation` oraz ujemny `padding`
    dają `ValueError` z podaną wartością. Dziś `Conv2DTranspose` przyjmuje m.in. `strides=0` i `kernel_size=(2, 1.5)`. Przypadki `dilation`
    w podklasach odsłania dopiero K-360, więc oznacz je xfailem K-360.
+   K-433: `filters=True` i `groups=True` dają `ValueError` w transponowanych i w `Conv1D`–`Conv3D` (nowy test w test_conv.py, istniejących
+   nie zmieniaj). `groups=True` w czterech operacjach kolumnowych z `test_patch_groups` daje `ValueError` (nowy test obok niego).
 5. `DepthwiseSeparableConv2DTranspose`: forward i gradienty jak dwa kolejne wywołania `conv_transpose2d`, grupowe i z jądrem 1×1.
 6. Sprzężenie, niezależnie od PyTorcha: ⟨conv(x), y⟩ = ⟨x, conv_transpose(y)⟩ dla tych samych wag i bez biasu,
    także gdy obie warstwy mają `padding="same"`, a rozmiar x dzieli się przez stride.
 Kontrola czułości: rozmiar bez dylatacji, `bias` podany jako `dilation`, zamienione osie in i out, padding odjęty raz zamiast dwa razy,
-zamienione grupy, wycinek „same” przesunięty o jedną pozycję, brak odrzucenia `strides=0` i ułamkowego jądra.
+zamienione grupy, wycinek „same” przesunięty o jedną pozycję, brak odrzucenia `strides=0` i ułamkowego jądra,
+`bool` przyjęty w `filters` i osobno w `_normalize_groups`.
 ```
 
 #### F3.7N — naprawa konwolucji transponowanych
@@ -1204,13 +1208,16 @@ zamienione grupy, wycinek „same” przesunięty o jedną pozycję, brak odrzuc
 
 ```text
 Zadanie F3.7N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-161, K-360, K-418 i K-432 oraz części K-013, K-060, K-162, K-169, K-203, K-265 i K-355 dotyczące plików z zakresu, a także wszystkie xfaile
+Napraw: K-161, K-360, K-418, K-432 i K-433 oraz części K-013, K-060, K-162, K-169, K-203, K-265 i K-355 dotyczące plików z zakresu, a także wszystkie xfaile
 dodane w F3.7. Zakres zmian: lunarlearn/nn/layers/conv_transpose_nd.py i depthwise_separable_conv2d_transpose.py. Wzorem jest conv_nd.py po F3.3.
+Dla K-433 także kontrola `filters` w conv_nd.py i `_normalize_groups` w core/tensor/utils.py.
 - K-013: operacje nazywają się `im2col_transpose_flat` i `col2im_transpose_gather` i mają inne nazwy argumentów. Sprawdź ich docstringi.
 - K-360: podklasy przekazują argumenty po nazwie i przyjmują `dilation` przed `bias`, jak `Conv2D`.
 - K-418 (D-079): lewe i prawe obcięcie licz osobno. Prawe może być ujemne i wtedy oznacza dopełnienie zerami. Dodaj w docstringu wzór na rozmiar.
 - K-432: przed konwersją sprawdź całkowitość i zakres (jądro, krok i dylatacja dodatnie, padding nieujemny), jak `conv_nd.py` po F3.3N.
   Komunikat `ValueError` podaje nazwę argumentu i otrzymaną wartość. Jeśli F3.3N dodało wspólny pomocnik, użyj go.
+- K-433: odrzucaj `bool` w `filters` i `groups`, jak `_to_tuple` w argumentach przestrzennych. `_normalize_groups` sprawdza też `groups`
+  operacji kolumnowych (D-042), więc `np.int64` musi nadal przechodzić.
 - K-265: wagi mają układ `(G, in, out, *k)`. Fan policz dla jednej grupy i opisz przyjętą konwencję w docstringu.
 W K-013 zostaje tylko `grad` (K-014). Pozostałe K zamknij albo zapisz, co zostaje na F3.9 i F3.15.
 ```
@@ -1229,6 +1236,7 @@ Oprócz punktów szablonu sprawdź:
 2. Czy `padding="same"` spełnia D-079, także dla stride 2 i 3, jąder parzystych i jądra mniejszego niż stride, a docstring to opisuje?
 3. Czy wariancja wyjścia przy `w_init="auto"` jest rozsądna dla stride 1 i 2 oraz `groups` > 1?
 4. Czy wspólne pomocniki z F3.3 pozostały zgodne z testami konwolucji? Czy walidacja K-432 obejmuje też `dilation` i transponowane 1D i 3D?
+   Czy `bool` w `filters` i `groups` odrzucają wszystkie konwolucje i operacje kolumnowe, a `np.int64` nadal przechodzi (K-433)?
 ```
 
 #### F3.8 — LayerNorm, GroupNorm, InstanceNorm, RMSNorm (T)
@@ -2303,3 +2311,4 @@ Commit: "W{n}: ...".
 | 2026-12-14 | K-428–K-431 w F3.2a, F3.2aN i F3.2aN-C (Z-071). Zakres F3.2aN obejmuje teraz też `_extreme_reduction` w `ops.py`. | Polecenie właściciela po F3.2N-C. K-429 to regresja po naprawie K-350, a pozostałe problemy dotyczą plików, które F3.2aN i tak zmienia. K-431 wystarczy opisać w docstringu, bo błąd i tak dociera do użytkownika. |
 | 2026-12-14 | Siedem brakujących testów w prompcie F3.2aN-C (Z-072). | Polecenie właściciela po F3.2aN. Zadanie N nie zmienia testów, a przegląd może je dopisać (D-076), więc osobne zadanie T nie jest potrzebne. |
 | 2026-12-15 | K-432 (walidacja argumentów przestrzennych) w F3.7, F3.7N i F3.7N-C (Z-073). | Decyzja właściciela po F3.3. `Conv2DTranspose` przyjmuje te same niepoprawne kroki i jądra co `Conv2D`, a F3.3N naprawia tylko `conv_nd.py`. |
+| 2026-12-15 | K-433 (`bool` w `filters` i `groups`) w F3.7, F3.7N i F3.7N-C (Z-074). Zakres F3.7N obejmuje też kontrolę `filters` w `conv_nd.py` i `_normalize_groups` w `core/tensor/utils.py`. | Decyzja właściciela po F3.3N-C. Ta sama walidacja co K-432, a `_normalize_groups` jest wspólny dla warstw i operacji kolumnowych. |
