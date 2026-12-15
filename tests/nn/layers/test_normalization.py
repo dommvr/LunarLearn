@@ -159,6 +159,20 @@ def test_non_trailing_axis(lunar):
         assert_close_torch(param.grad.reshape(-1), target.grad)
 
 
+@pytest.mark.parametrize("axis, normalized, second", [
+    (None, (3, 2, 4), (1, 3, 2, 4)),
+    ((-2, -1), (2, 4), (1, 5, 2, 4)),
+], ids=["none", "negative-tuple"])
+def test_explicit_axes(lunar, axis, normalized, second):
+    # D-073: axis=None keeps all non-batch axes, and negative axes count from the end.
+    layer = LayerNorm(axis=axis, epsilon=_EPS)
+    ref = torch.nn.LayerNorm(normalized, eps=_EPS).double()
+    _check(layer, ref, _values((2, 3, 2, 4)))
+    assert layer.W.shape == layer.b.shape == normalized
+    _set_affine(layer, ref)
+    _check(layer, ref, _values(second, 7))
+
+
 @pytest.mark.parametrize("spatial", _SPATIAL)
 # K-363 masks K-293 on the InstanceNorm call.
 def test_one_group_per_channel(lunar, spatial):
