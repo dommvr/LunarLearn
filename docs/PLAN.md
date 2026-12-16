@@ -91,6 +91,10 @@ poleceniem w tym czacie), a w następnym prompcie wystarczy jedno zdanie z odes�
 Ten sam czat przez kilka zadań nie daje „pełnego kontekstu”: długa rozmowa jest automatycznie streszczana
 (gubi szczegóły), a świeży kontekst jest warunkiem rozdzielenia T/N, przeglądu C i etapu E.
 
+**Zadania z dopiskiem „pod RTX 4090”** w linii „Agent · effort” uruchamiają treningi na zdalnym GPU (D-087, AGENTS.md §4.1).
+Przed wklejeniem promptu uruchom pod i sprawdź adres w `~/.ssh/config`. Po raporcie zatrzymaj pod, gdy `status` nie pokazuje działających zadań.
+Kroki: `docs/REMOTE_GPU.md` §4.
+
 ### Typy zadań
 
 | Typ | Co robi agent | Czego NIE robi |
@@ -329,8 +333,8 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.10 | T, N | Kernele attention i `MultiHeadAttention` (maski, RoPE, ALiBi, GQA, cache) | torch, publikacje | K-205, K-405–K-410 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.11 | T, N | `EncoderBlock`, `DecoderBlock`, `Transformer`, padding `Embedding` przy wspólnej wadze, uwaga krzyżowa bez pozycji | torch | K-232, K-269, K-404, K-411–K-414, K-453, K-454, K-466 | Codex · high, C: Claude Code · high |
 | F3.12 | T+N | `Unigram.decode` | cykl encode/decode | K-046 | Codex · medium |
-| F3.13 | S | `examples/03_char_gpt.py` → **M3** | strata walidacyjna, próbka tekstu | — | Codex · high |
-| F3.14 | R | Krótki punkt kontrolny po M3 | | | Claude Code · high |
+| F3.13 | S | `examples/03_char_gpt.py` → **M3** | strata walidacyjna, próbka tekstu | — | Codex · high · pod RTX 4090 |
+| F3.14 | R | Krótki punkt kontrolny po M3 | | | Claude Code · high · pod RTX 4090 |
 | F3.14a | T+N | Drobne poprawki po F3.9N-C i F3.10N-C: rozgrzewka `CheckpointBlock`, `output_shape` w `Reshape`, walidacja `PatchMerging`, `LinearAttention` w `autocast` i z maską paddingu, przycinanie odległości `rel_bias` | torch, licznik wywołań | K-455, K-456, K-457, K-465, K-467, K-468 | Codex · medium, C: Claude Code · high |
 | F3.15 | T, N | RNN, LSTM, GRU i komórki, `RecurrentDropout`, ConvLSTM | torch, wzór | K-060, K-061, K-265, K-296, K-351, K-369–K-372 | Codex · high, C: Claude Code · high |
 | F3.16 | T+N | Pozostałe straty i `GANLoss` | torch, wzór | K-231, K-373 | Codex · medium, C: Claude Code · high |
@@ -1638,11 +1642,12 @@ Zmiana jest mała, więc to zadanie nie ma przeglądu C.
 
 #### F3.13 — `examples/03_char_gpt.py` (M3)
 
-**Agent · effort:** Codex · high
+**Agent · effort:** Codex · high · **pod RTX 4090** (uruchom go przed startem, `docs/REMOTE_GPU.md` §4)
 
 ```text
-Zadanie F3.13 (typ S — przykład). Przeczytaj docs/STATUS.md (M3 w „Kamieniach milowych”, „Punkt kontrolny F2.9”, D-074), wstęp „Faza F3”
-w docs/PLAN.md §6 i examples/02_cnn_cifar10.py. Nie zmieniaj kodu w lunarlearn/ ani istniejących testów.
+Zadanie F3.13 (typ S — przykład). Przeczytaj docs/STATUS.md (M3 w „Kamieniach milowych”, „Punkt kontrolny F2.9”, D-074, D-087), wstęp „Faza F3”
+w docs/PLAN.md §6, AGENTS.md §4.1 i examples/02_cnn_cifar10.py. Nie zmieniaj kodu w lunarlearn/ ani istniejących testów.
+Pełne treningi uruchamiasz na zdalnym GPU RTX 4090 (`python scripts/remote_gpu.py`). Na początku sprawdź go przez `check`.
 
 1. Napisz examples/03_char_gpt.py: GPT na poziomie znaków na Tiny Shakespeare, zbudowany z `Transformer(decoder_only=True)`. Argumenty `--device`,
    `--steps`, `--batch-size`, `--amp`, `--prompt`, stały seed, angielski docstring. Dane pobierz raz do katalogu danych biblioteki. Podział 90/10.
@@ -1650,24 +1655,32 @@ w docs/PLAN.md §6 i examples/02_cnn_cifar10.py. Nie zmieniaj kodu w lunarlearn/
    krótką pętlę i zapisz w raporcie, czego brakuje w `Trainer`.
 3. Generowanie z temperaturą, top-k i cache napisz w przykładzie. `GPT2.generate` z train/models ma błąd K-417 i należy do F7.
 4. Cel M3: strata walidacyjna ≤ 1,9 oraz próbka 500 znaków z angielskimi słowami i układem dialogu. Pomiar F2.9 na GTX 1060: d = 128, 4 warstwy,
-   T = 128 i partia 64 to 739 ms na krok i 3,1 GiB, czyli ok. 25 minut na 2000 kroków. Uruchom bez AMP i z AMP.
+   T = 128 i partia 64 to 739 ms na krok i 3,1 GiB, czyli ok. 25 minut na 2000 kroków. Pełne przebiegi bez AMP i z AMP uruchom na podzie
+   przez `start` (nazwy `F3.13-noamp` i `F3.13-amp`). Lokalnie na GTX 1060 zmierz ok. 50 kroków obu wariantów (czas na krok, pamięć) do porównania.
+   Szczytową pamięć GPU mierz w procesie przykładu (np. pula pamięci CuPy). `nvidia-smi` na podzie wolno użyć tylko jako dodatkowej informacji.
+   Jeśli pod jest niedostępny (AGENTS.md §4.1), pełne przebiegi wykonaj na GTX 1060 w tle i zapisz brak pomiaru na RTX 4090.
 5. Dodaj test w tests/examples/ z markerami `slow`, `network` i `gpu`: 50 kroków, strata spada wyraźnie poniżej ln(vocab).
-6. Zapisz w STATUS.md komendy, stratę, próbkę tekstu, czas i pamięć. Zaktualizuj M3 i poziomy modułów.
+   Uruchom go lokalnie i na podzie (`run`).
+6. Zapisz w STATUS.md komendy, stratę, próbkę tekstu, czas i pamięć, przy każdym wyniku z kartą i wersją kodu (AGENTS.md §4.1).
+   Porównaj czas kroku i zysk z AMP na obu kartach. Zaktualizuj M3 i poziomy modułów. Przed końcem `status` nie pokazuje działających zadań.
 Jeśli przykład wymaga obejścia błędu biblioteki albo po trzech próbach nie osiąga celu, zapisz K i zgłoś.
 Commit: "F3.13: Train a character-level GPT on Tiny Shakespeare".
 ```
 
 #### F3.14 — krótki punkt kontrolny po M3 (R)
 
-**Agent · effort:** Claude Code · high
+**Agent · effort:** Claude Code · high · **pod RTX 4090** (uruchom go przed startem, `docs/REMOTE_GPU.md` §4)
 
 ```text
 Krótki punkt kontrolny po F3.13 (zadanie F3.14). Szablon: docs/PLAN.md §5.5, ale bez rozpisywania nowej fazy: prompty F3.15–F3.27 już istnieją.
-Typ R: nie edytuj kodu biblioteki ani testów.
+Typ R: nie edytuj kodu biblioteki ani testów. Zdalne GPU: AGENTS.md §4.1.
 
-1. Potwierdź M2 i M3: uruchom oba przykłady i porównaj z zapisanymi wynikami. Jeśli któryś nie spełnia kryterium, zaproponuj zadania domykające.
-2. Uruchom `pytest`, `pytest -m gpu` i `ruff check lunarlearn --statistics`. Sprawdź, czy domyślny `pytest` mieści się w 2 minutach.
-3. Czy prompty F3.15–F3.26 są aktualne po zmianach z F3.1–F3.13 (nazwy plików, pomocniki, kontrakty, otwarte K i Z)? Zaproponuj poprawki.
+1. Potwierdź M2 i M3: uruchom oba przykłady na podzie RTX 4090 (`start`) i porównaj z zapisanymi wynikami, uwzględniając kartę, na której powstały.
+   Jeśli któryś nie spełnia kryterium, zaproponuj zadania domykające.
+2. Uruchom `pytest` i `pytest -m gpu` lokalnie, `pytest -m gpu` także na podzie, oraz `ruff check lunarlearn --statistics`. Sprawdź, czy domyślny `pytest`
+   mieści się w 2 minutach. Oceń, czy podział z D-087 (szybkie testy GPU lokalnie, treningi na podzie) się sprawdza.
+3. Czy prompty F3.15–F3.26 są aktualne po zmianach z F3.1–F3.13 (nazwy plików, pomocniki, kontrakty, otwarte K i Z)? Zaproponuj poprawki,
+   w tym listę zadań, które powinny dostać dopisek „pod RTX 4090” (treningi, AMP, pomiary wydajności; D-087).
 4. Oceń D-076: ile testów dopisały przeglądy C i ile osobnych zadań dzięki temu nie powstało.
 5. Zaproponuj merge `rework` → `main` po M3, ale sam go nie wykonuj. Sprawdź, czy W3 ma dane, których potrzebuje.
 6. K-421 (Z-066): graf bez `backward` czeka na `gc`, bo reguły w `ops.py` czytają `out.grad`. Zmierz w treningu z M2 i M3, czy to realny problem, i przedstaw
@@ -2510,3 +2523,4 @@ Commit: "W{n}: ...".
 | 2026-12-15 | Nowe zadanie F3.14a (T+N, bez przeglądu C) dla K-455, K-456 i K-457 (Z-084), po punkcie kontrolnym F3.14. | Decyzja właściciela po F3.9N-C. Trzy drobne problemy warstw pomocniczych, bez wpływu na M3. F3.14 jako R nie zmienia kodu. |
 | 2026-12-15 | K-466 (pozycje w uwadze krzyżowej przy dekodowaniu) w F3.11, F3.11N i F3.11N-C (Z-085, D-085). Zakres F3.11N obejmuje też `nn/transformer/multihead_attention.py`. | Decyzja właściciela po F3.10N-C (Q-21, wariant zalecany). Bez zmiany w MHA zgodności token po tokenie z F3.11 pkt 3 nie da się uzyskać dla rotary, alibi i relative. |
 | 2026-12-15 | K-465 (`LinearAttention` w `autocast`), K-467 (maska `LinearAttention`) i K-468 (przycinanie odległości `rel_bias`, `max_len` w MHA) w F3.14a (Z-086, D-086). Zakres F3.14a obejmuje też `linear_attention.py`, `scaled_dot_product_attention.py`, `multihead_attention.py` i trzy pliki testów uwagi. Nowy zalecany przegląd F3.14a-C. | Decyzja właściciela po F3.10N-C (Q-22, wariant zalecany). Problemy nie blokują F3.11–F3.13, bo `Transformer` i bloki domyślnie używają `ScaledDotProductAttention` bez trybu relative. Zadanie zmienia numerykę uwagi w `autocast`, semantykę `rel_bias` i API MHA, więc wyjątek „bez przeglądu C” z Z-084 przestał obowiązywać. |
+| 2026-12-16 | Zdalne GPU (D-087): `scripts/remote_gpu.py`, `docs/REMOTE_GPU.md`, AGENTS.md §4.1. F3.13 i F3.14 mają dopisek „pod RTX 4090”. Pełne treningi M3 i powtórka M2 idą na pod, a GTX 1060 daje pomiar porównawczy. F3.14 ocenia podział i wskazuje kolejne zadania dla poda. Notka o podzie w §2. | Polecenie właściciela przed F3.13. GTX 1060 nie ma Tensor Cores, więc AMP nic na niej nie przyspiesza (F3.6), a pełny trening M3 trwa na niej ok. 25 minut na wariant. |

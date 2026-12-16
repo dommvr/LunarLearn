@@ -24,6 +24,8 @@ To nie jest zamiennik PyTorcha. Nie dodawaj funkcji „na zapas”.
   Format i cykl życia: `docs/plans/README.md`.
 - **`docs/archive/F0-F1.md`** i **`docs/archive/F2.md`** — zamknięte wpisy z F0–F2: weryfikacje, naprawione K, rozpatrzone Z i stare prompty.
   Nie czytaj ich na starcie. Wyszukaj w nich konkretny numer, gdy prompt albo wpis do niego odsyła.
+- **`docs/REMOTE_GPU.md`** — zdalne GPU (RTX 4090 na RunPod): kroki właściciela i działanie `scripts/remote_gpu.py`.
+  Zasady dla agenta są w §4.1.
 - **`docs/arch/00-inventory.md`** — mapa architektury (API, graf importów, cykle). Wygenerowana statycznie
   na commicie `681c9c4`; dobra jako mapa, ale **nie wykrywa błędów runtime** i może być nieaktualna.
 
@@ -71,6 +73,44 @@ poleceniem `pip install -e ".[gpu]"`. Polecenie użyte na stanowisku oraz wynik 
 
 Jeśli `pytest` zgłasza `PermissionError` dla katalogu `pytest-of-<użytkownik>` (np. w sandboksie Claude Code),
 uruchom go z `--basetemp=<katalog tymczasowy sesji>`; nie zmieniaj z tego powodu testów ani konfiguracji.
+
+### 4.1. Zdalne GPU — RTX 4090 na RunPod (D-087)
+
+Lokalna karta to GTX 1060 (Pascal, bez Tensor Cores). Cięższe przebiegi idą na pod RunPod z RTX 4090.
+Agent pracuje lokalnie, a pod służy tylko do uruchamiania komend. `scripts/remote_gpu.py` kopiuje drzewo robocze,
+razem z niezacommitowanymi zmianami, i uruchamia komendę przez SSH. Git, commity i STATUS.md zostają lokalnie.
+Kroki właściciela i szczegóły: `docs/REMOTE_GPU.md`.
+
+```bash
+python scripts/remote_gpu.py check                        # połączenie, GPU, wersje, działające zadania
+python scripts/remote_gpu.py run -- pytest -m gpu -q      # sync + komenda; wynik na bieżąco, kod wyjścia jak zdalnie
+python scripts/remote_gpu.py start F3.13-amp -- python examples/03_char_gpt.py --device gpu --amp
+python scripts/remote_gpu.py status                       # zadania w tle i ich stan
+python scripts/remote_gpu.py log F3.13-amp --tail 60      # wersja kodu i koniec logu
+python scripts/remote_gpu.py stop F3.13-amp
+```
+
+- **Kiedy.** Gdy prompt tego wymaga (w PLAN.md linia „Agent · effort” ma dopisek „pod RTX 4090”). Także przy treningu
+  i testach zbieżności na GPU (`slow` z `gpu`, przykłady z `--device gpu`), pomiarach AMP i wydajności oraz gdy przebieg
+  na GTX 1060 trwałby ponad ~10 min. Szybkie `pytest -m gpu` dalej uruchamiaj lokalnie. Na podzie uruchom je dodatkowo,
+  gdy zadanie dotyczy AMP, `autocast` albo numeryki GPU.
+- **Długie komendy.** Wszystko, co trwa ponad ~5 min, uruchamiaj przez `start`. Takie zadanie przeżywa rozłączenie SSH
+  i nie blokuje narzędzia. Nazwa ma postać `<ID zadania>-<wariant>`, np. `F3.13-noamp`, i nie może się powtórzyć.
+  `status` i `log` sprawdzaj co kilka minut, nie w ciasnej pętli.
+- **Zapis wyników.** Przy każdym wyniku z GPU w STATUS.md podaj urządzenie (`RTX 4090, RunPod` albo `GTX 1060`)
+  i wersję kodu z `log` (`<sha> (clean)` albo `<sha> + uncommitted changes`). Czasy z różnych kart zapisuj osobno, z oznaczeniem karty.
+- **Pod niedostępny.** Kod 3 z `check` oznacza brak środowiska: wolno wtedy uruchomić `setup`. Kod 255 oznacza brak
+  połączenia. Wtedy nie obchodź problemu: nie zmieniaj `~/.ssh/config` i niczego nie instaluj ręcznie. Zrób resztę zadania
+  lokalnie, jeśli prompt na to pozwala, zapisz w STATUS.md brakujące przebiegi i zgłoś to właścicielowi.
+- **Agent nie zarządza podem.** Nie tworzy, nie uruchamia i nie zatrzymuje poda. Nie instaluje pakietów poza `setup`
+  i nie przenosi na pod kluczy ani haseł. Zmiana środowiska poda to zmiana `scripts/remote_gpu_setup.sh` w osobnym
+  zadaniu S, za zgodą właściciela.
+- **Jeden agent naraz.** `sync` podmienia kopię repo na podzie. Zadania w tle działają z własnej kopii
+  (`/workspace/runs/<nazwa>/src`), więc późniejszy `sync` ich nie zmienia.
+- **Koniec zadania.** `status` nie pokazuje działających zadań tej sesji (niepotrzebne zatrzymaj przez `stop`).
+  W raporcie napisz właścicielowi, że pod można zatrzymać, bo płaci za każdą godzinę.
+- Na podzie wyrocznia PyTorch też jest w wersji CPU, a TF32 jest wyłączone (`CUPY_TF32=0`). Wyniki float32 mieszczą się więc
+  w tych samych tolerancjach. `--basetemp` nie jest tam potrzebne.
 
 ## 5. Zasady testowania (najważniejsza sekcja)
 

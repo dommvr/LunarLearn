@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-16 — F3.12 (T+N). Następne zadanie F3.13.
+Ostatnia aktualizacja: 2026-12-16 — zdalne GPU (D-087) po F3.12. Następne zadanie F3.13 (pierwsze z podem RTX 4090).
 
 ---
 
@@ -14,7 +14,8 @@ Ostatnia aktualizacja: 2026-12-16 — F3.12 (T+N). Następne zadanie F3.13.
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.13** — przykład `examples/03_char_gpt.py` (M3). |
+| Następne zadanie | **F3.13** — przykład `examples/03_char_gpt.py` (M3), treningi na podzie RTX 4090. Wcześniej jednorazowa konfiguracja z `docs/REMOTE_GPU.md` §1–§3. |
+| Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py` (D-087, AGENTS.md §4.1). **Niezweryfikowane na prawdziwym podzie**, zob. „Środowisko zdalnego GPU (D-087)”. |
 | Testy | F3.12. `pytest` — 5897 passed, 0 failed, 0 xfailed (98,61 s). GPU — 4195 passed, 1 failed, 0 xfailed w piaskownicy. CIFAR-10 przeszedł poza nią z dokładnością 65,52%. Ruff — 67 wcześniejszych problemów, zmienione pliki czyste. |
 
 ### F3.12 — białe znaki w Unigram i BPE
@@ -1113,6 +1114,16 @@ W dwóch plikach łącznie 44 passed i 32 ścisłe xfail (stan przed F3.1N). Poz
 - `pytest` zebrał 0 testów (kod wyjścia 5). Na tymczasowych testach sprawdzono domyślny filtr i każdą z trzech opcji `-m`.
 - `ruff check lunarlearn` (Ruff 0.17.6) zgłosił 183 problemy w istniejącym kodzie, w tym 4 błędy składni dla Pythona 3.10 (K-034).
 
+### Środowisko zdalnego GPU (D-087)
+
+- `scripts/remote_gpu.py` i `scripts/remote_gpu_setup.sh` dodano po F3.12. Skrypt sprawdzono na symulowanym hoście,
+  w którym Git Bash zastępował SSH: `sync` (483 pliki, 0,9 MB, bez `lunarlearn/tekst.txt`, końce linii LF w `.sh`), `run`
+  z przekazaniem kodu wyjścia, `start` z kopią kodu (import `lunarlearn` z `runs/<nazwa>/src`), `status`, `log`,
+  powtórzona i niepoprawna nazwa zadania oraz komunikat przy braku hosta (kod 255). `stop` zabija grupę procesów przez
+  `setsid`, którego Git Bash nie ma, więc tę ścieżkę sprawdzi dopiero prawdziwy pod. `check` i `setup` nie były uruchomione na podzie.
+- **Do uzupełnienia przy pierwszej weryfikacji** (`docs/REMOTE_GPU.md` §3.1): GPU, sterownik i CUDA, Python, CuPy, PyTorch,
+  wyniki `pytest -m gpu` i `pytest` na podzie z czasami oraz data.
+
 ### Punkt kontrolny F1.11
 
 Stan na `68d34b8`. Kodu ani testów nie zmieniono.
@@ -1348,6 +1359,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-084 | 2026-12-15 | **Embedding** (polecenie F3.9N, K-294). Argument `padding_idx` jest opcjonalny i domyślnie ma wartość `None`. Dotychczasowe wywołania z indeksem pozostają poprawne. |
 | D-085 | 2026-12-15 | **Uwaga krzyżowa bez pozycji** (odpowiedź na Q-21, K-466). `MultiHeadAttention` z `context` nie stosuje `pos_mode` rotary, alibi ani relative. Pozycje działają tylko w uwadze własnej, jak w T5 i w publikacjach RoPE i ALiBi. Dekoder liczy uwagę krzyżową w każdym kroku bez cache albo z cache K i V kontekstu zapisanym raz. Wdrożenie: F3.11N (`6fa6b57`). |
 | D-086 | 2026-12-15 | **Odległości poza tabelą `rel_bias` przycinane** (odpowiedź na Q-22, K-468). W trybie relative odległość i − j jest przycinana do ±(max_len − 1), więc dalsze pary dostają wartość brzegową tabeli dla swojego znaku, jak u Shaw et al. (2018). `MultiHeadAttention` przyjmuje opcjonalne `max_len` dla tego trybu, a `None` zostawia zakres z pierwszego wywołania. Wdrożenie: F3.14a. |
+| D-087 | 2026-12-16 | **Zdalne GPU: RTX 4090 na RunPod jako runner** (polecenie właściciela przed F3.13). Agenci pracują lokalnie. `scripts/remote_gpu.py` kopiuje drzewo robocze na pod przez SSH (alias `lunarlearn-gpu`) i uruchamia tam komendy, także w tle (`start`/`status`/`log`/`stop`). Środowisko poda instaluje `scripts/remote_gpu_setup.sh` (Miniforge, Python 3.12, PyTorch CPU, CuPy z bibliotekami CUDA 12.6 z pip, `CUPY_TF32=0`), wszystko na trwałym `/workspace`. Pod tworzy, uruchamia i zatrzymuje tylko właściciel. Agent nie instaluje na nim niczego poza `setup` i nie przenosi tam kluczy. Poda wymagają prompty z dopiskiem „pod RTX 4090”, a także treningi, pomiary AMP i wydajności oraz przebiegi dłuższe niż ~10 min na GTX 1060. Szybkie `pytest -m gpu` dalej działa lokalnie, a wyniki z GPU mają oznaczenie karty. Zasady: AGENTS.md §4.1. Kroki właściciela: `docs/REMOTE_GPU.md`. |
 
 ### 4.2. Otwarte pytania do właściciela
 

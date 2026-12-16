@@ -1,0 +1,2 @@
+# Shell scripts run on the Linux GPU pod (scripts/remote_gpu.py), which needs LF line ends.
+*.sh text eol=lf
