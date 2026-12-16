@@ -91,9 +91,9 @@ poleceniem w tym czacie), a w następnym prompcie wystarczy jedno zdanie z odes�
 Ten sam czat przez kilka zadań nie daje „pełnego kontekstu”: długa rozmowa jest automatycznie streszczana
 (gubi szczegóły), a świeży kontekst jest warunkiem rozdzielenia T/N, przeglądu C i etapu E.
 
-**Zadania z dopiskiem „pod RTX 4090”** w linii „Agent · effort” uruchamiają treningi na zdalnym GPU (D-087, AGENTS.md §4.1).
-Przed wklejeniem promptu uruchom pod i sprawdź adres w `~/.ssh/config`. Po raporcie zatrzymaj pod, gdy `status` nie pokazuje działających zadań.
-Kroki: `docs/REMOTE_GPU.md` §4.
+**Zadania z dopiskiem „pod RTX 4090”** w linii „Agent · effort” uruchamiają treningi na zdalnym GPU (D-087, D-088, AGENTS.md §4.1).
+Agent sam włącza i wyłącza pod przez MCP RunPod i podaje w raporcie okres jego pracy. Po raporcie sprawdź, czy pod jest zatrzymany.
+Kroki: `docs/REMOTE_GPU.md` §5.
 
 ### Typy zadań
 
@@ -1642,12 +1642,13 @@ Zmiana jest mała, więc to zadanie nie ma przeglądu C.
 
 #### F3.13 — `examples/03_char_gpt.py` (M3)
 
-**Agent · effort:** Codex · high · **pod RTX 4090** (uruchom go przed startem, `docs/REMOTE_GPU.md` §4)
+**Agent · effort:** Codex · high · **pod RTX 4090** (agent włącza go i wyłącza sam, `docs/REMOTE_GPU.md` §5)
 
 ```text
-Zadanie F3.13 (typ S — przykład). Przeczytaj docs/STATUS.md (M3 w „Kamieniach milowych”, „Punkt kontrolny F2.9”, D-074, D-087), wstęp „Faza F3”
+Zadanie F3.13 (typ S — przykład). Przeczytaj docs/STATUS.md (M3 w „Kamieniach milowych”, „Punkt kontrolny F2.9”, D-074, D-087, D-088), wstęp „Faza F3”
 w docs/PLAN.md §6, AGENTS.md §4.1 i examples/02_cnn_cifar10.py. Nie zmieniaj kodu w lunarlearn/ ani istniejących testów.
-Pełne treningi uruchamiasz na zdalnym GPU RTX 4090 (`python scripts/remote_gpu.py`). Na początku sprawdź go przez `check`.
+Pełne treningi uruchamiasz na zdalnym GPU RTX 4090 (`python scripts/remote_gpu.py`). Pod włącz przez MCP dopiero wtedy, gdy przykład działa
+lokalnie na kilku krokach, a wyłącz po przebiegach (AGENTS.md §4.1).
 
 1. Napisz examples/03_char_gpt.py: GPT na poziomie znaków na Tiny Shakespeare, zbudowany z `Transformer(decoder_only=True)`. Argumenty `--device`,
    `--steps`, `--batch-size`, `--amp`, `--prompt`, stały seed, angielski docstring. Dane pobierz raz do katalogu danych biblioteki. Podział 90/10.
@@ -1669,7 +1670,7 @@ Commit: "F3.13: Train a character-level GPT on Tiny Shakespeare".
 
 #### F3.14 — krótki punkt kontrolny po M3 (R)
 
-**Agent · effort:** Claude Code · high · **pod RTX 4090** (uruchom go przed startem, `docs/REMOTE_GPU.md` §4)
+**Agent · effort:** Claude Code · high · **pod RTX 4090** (agent włącza go i wyłącza sam, `docs/REMOTE_GPU.md` §5)
 
 ```text
 Krótki punkt kontrolny po F3.13 (zadanie F3.14). Szablon: docs/PLAN.md §5.5, ale bez rozpisywania nowej fazy: prompty F3.15–F3.27 już istnieją.
@@ -1678,7 +1679,8 @@ Typ R: nie edytuj kodu biblioteki ani testów. Zdalne GPU: AGENTS.md §4.1.
 1. Potwierdź M2 i M3: uruchom oba przykłady na podzie RTX 4090 (`start`) i porównaj z zapisanymi wynikami, uwzględniając kartę, na której powstały.
    Jeśli któryś nie spełnia kryterium, zaproponuj zadania domykające.
 2. Uruchom `pytest` i `pytest -m gpu` lokalnie, `pytest -m gpu` także na podzie, oraz `ruff check lunarlearn --statistics`. Sprawdź, czy domyślny `pytest`
-   mieści się w 2 minutach. Oceń, czy podział z D-087 (szybkie testy GPU lokalnie, treningi na podzie) się sprawdza.
+   mieści się w 2 minutach. Oceń, czy podział z D-087 (szybkie testy GPU lokalnie, treningi na podzie) się sprawdza, a z raportów
+   F3.13 i tego zadania: czy agenci wyłączali pod zgodnie z D-088 i ile godzin działał.
 3. Czy prompty F3.15–F3.26 są aktualne po zmianach z F3.1–F3.13 (nazwy plików, pomocniki, kontrakty, otwarte K i Z)? Zaproponuj poprawki,
    w tym listę zadań, które powinny dostać dopisek „pod RTX 4090” (treningi, AMP, pomiary wydajności; D-087).
 4. Oceń D-076: ile testów dopisały przeglądy C i ile osobnych zadań dzięki temu nie powstało.
@@ -2524,3 +2526,4 @@ Commit: "W{n}: ...".
 | 2026-12-15 | K-466 (pozycje w uwadze krzyżowej przy dekodowaniu) w F3.11, F3.11N i F3.11N-C (Z-085, D-085). Zakres F3.11N obejmuje też `nn/transformer/multihead_attention.py`. | Decyzja właściciela po F3.10N-C (Q-21, wariant zalecany). Bez zmiany w MHA zgodności token po tokenie z F3.11 pkt 3 nie da się uzyskać dla rotary, alibi i relative. |
 | 2026-12-15 | K-465 (`LinearAttention` w `autocast`), K-467 (maska `LinearAttention`) i K-468 (przycinanie odległości `rel_bias`, `max_len` w MHA) w F3.14a (Z-086, D-086). Zakres F3.14a obejmuje też `linear_attention.py`, `scaled_dot_product_attention.py`, `multihead_attention.py` i trzy pliki testów uwagi. Nowy zalecany przegląd F3.14a-C. | Decyzja właściciela po F3.10N-C (Q-22, wariant zalecany). Problemy nie blokują F3.11–F3.13, bo `Transformer` i bloki domyślnie używają `ScaledDotProductAttention` bez trybu relative. Zadanie zmienia numerykę uwagi w `autocast`, semantykę `rel_bias` i API MHA, więc wyjątek „bez przeglądu C” z Z-084 przestał obowiązywać. |
 | 2026-12-16 | Zdalne GPU (D-087): `scripts/remote_gpu.py`, `docs/REMOTE_GPU.md`, AGENTS.md §4.1. F3.13 i F3.14 mają dopisek „pod RTX 4090”. Pełne treningi M3 i powtórka M2 idą na pod, a GTX 1060 daje pomiar porównawczy. F3.14 ocenia podział i wskazuje kolejne zadania dla poda. Notka o podzie w §2. | Polecenie właściciela przed F3.13. GTX 1060 nie ma Tensor Cores, więc AMP nic na niej nie przyspiesza (F3.6), a pełny trening M3 trwa na niej ok. 25 minut na wariant. |
+| 2026-12-16 | Agent włącza i wyłącza pod przez MCP RunPod (D-088, zmienia D-087). Skrypt ma komendy `pod --id/--address` i `check --wait`. AGENTS.md §4.1 dostał procedurę włączania i wyłączania oraz granice MCP, a `docs/REMOTE_GPU.md` nowe prompty konfiguracji. W F3.13 i F3.14 właściciel nie uruchamia już poda, a F3.14 ocenia, czy agenci go wyłączali. | Polecenie właściciela. Pod po każdym wznowieniu ma nowy adres, a ręczne włączanie i wyłączanie wymagało obecności właściciela przy każdym zadaniu. |

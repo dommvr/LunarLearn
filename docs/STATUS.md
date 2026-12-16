@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-16 — zdalne GPU (D-087) po F3.12. Następne zadanie F3.13 (pierwsze z podem RTX 4090).
+Ostatnia aktualizacja: 2026-12-16 — zdalne GPU (D-087, D-088) po F3.12. Następne zadanie F3.13 (pierwsze z podem RTX 4090).
 
 ---
 
@@ -14,8 +14,8 @@ Ostatnia aktualizacja: 2026-12-16 — zdalne GPU (D-087) po F3.12. Następne zad
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.13** — przykład `examples/03_char_gpt.py` (M3), treningi na podzie RTX 4090. Wcześniej jednorazowa konfiguracja z `docs/REMOTE_GPU.md` §1–§3. |
-| Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py` (D-087, AGENTS.md §4.1). **Niezweryfikowane na prawdziwym podzie**, zob. „Środowisko zdalnego GPU (D-087)”. |
+| Następne zadanie | **F3.13** — przykład `examples/03_char_gpt.py` (M3), treningi na podzie RTX 4090. Wcześniej jednorazowa konfiguracja z `docs/REMOTE_GPU.md` §1–§4. |
+| Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. Agent włącza i wyłącza pod przez MCP RunPod (D-087, D-088, AGENTS.md §4.1). **Niezweryfikowane na prawdziwym podzie ani z MCP**, zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
 | Testy | F3.12. `pytest` — 5897 passed, 0 failed, 0 xfailed (98,61 s). GPU — 4195 passed, 1 failed, 0 xfailed w piaskownicy. CIFAR-10 przeszedł poza nią z dokładnością 65,52%. Ruff — 67 wcześniejszych problemów, zmienione pliki czyste. |
 
 ### F3.12 — białe znaki w Unigram i BPE
@@ -1114,15 +1114,21 @@ W dwóch plikach łącznie 44 passed i 32 ścisłe xfail (stan przed F3.1N). Poz
 - `pytest` zebrał 0 testów (kod wyjścia 5). Na tymczasowych testach sprawdzono domyślny filtr i każdą z trzech opcji `-m`.
 - `ruff check lunarlearn` (Ruff 0.17.6) zgłosił 183 problemy w istniejącym kodzie, w tym 4 błędy składni dla Pythona 3.10 (K-034).
 
-### Środowisko zdalnego GPU (D-087)
+### Środowisko zdalnego GPU (D-087, D-088)
 
 - `scripts/remote_gpu.py` i `scripts/remote_gpu_setup.sh` dodano po F3.12. Skrypt sprawdzono na symulowanym hoście,
   w którym Git Bash zastępował SSH: `sync` (483 pliki, 0,9 MB, bez `lunarlearn/tekst.txt`, końce linii LF w `.sh`), `run`
   z przekazaniem kodu wyjścia, `start` z kopią kodu (import `lunarlearn` z `runs/<nazwa>/src`), `status`, `log`,
   powtórzona i niepoprawna nazwa zadania oraz komunikat przy braku hosta (kod 255). `stop` zabija grupę procesów przez
   `setsid`, którego Git Bash nie ma, więc tę ścieżkę sprawdzi dopiero prawdziwy pod. `check` i `setup` nie były uruchomione na podzie.
-- **Do uzupełnienia przy pierwszej weryfikacji** (`docs/REMOTE_GPU.md` §3.1): GPU, sterownik i CUDA, Python, CuPy, PyTorch,
-  wyniki `pytest -m gpu` i `pytest` na podzie z czasami oraz data.
+- D-088 dodało `pod --id/--address` i `check --wait`. Sprawdzono walidację ID, hosta i portu, zapis `.remote_gpu/state.json`,
+  czyszczenie `known_hosts` przy nowym adresie, nadpisanie `HostName` i `Port` w prawdziwym `ssh` (próba połączenia
+  z 203.0.113.1:22114 bez wpisu w `~/.ssh/config`) oraz `check --wait 15` zakończone kodem 255 po ok. 20 s.
+  Serwera MCP RunPod nie dodano ani nie sprawdzono.
+- **Do uzupełnienia przy pierwszej weryfikacji** (`docs/REMOTE_GPU.md` §4.1): GPU, sterownik i CUDA, Python, CuPy, PyTorch,
+  wyniki `pytest -m gpu` i `pytest` na podzie z czasami, data, czas od startu poda do udanego `check`, wynik testu `stop`.
+  **Narzędzia MCP `runpod`:** dokładne nazwy narzędzi do odczytu stanu i adresu poda oraz do start i stop, pola z IP i portem
+  zmapowanym na 22/tcp, lista narzędzi zablokowanych w Claude Code i Codexie.
 
 ### Punkt kontrolny F1.11
 
@@ -1360,6 +1366,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-085 | 2026-12-15 | **Uwaga krzyżowa bez pozycji** (odpowiedź na Q-21, K-466). `MultiHeadAttention` z `context` nie stosuje `pos_mode` rotary, alibi ani relative. Pozycje działają tylko w uwadze własnej, jak w T5 i w publikacjach RoPE i ALiBi. Dekoder liczy uwagę krzyżową w każdym kroku bez cache albo z cache K i V kontekstu zapisanym raz. Wdrożenie: F3.11N (`6fa6b57`). |
 | D-086 | 2026-12-15 | **Odległości poza tabelą `rel_bias` przycinane** (odpowiedź na Q-22, K-468). W trybie relative odległość i − j jest przycinana do ±(max_len − 1), więc dalsze pary dostają wartość brzegową tabeli dla swojego znaku, jak u Shaw et al. (2018). `MultiHeadAttention` przyjmuje opcjonalne `max_len` dla tego trybu, a `None` zostawia zakres z pierwszego wywołania. Wdrożenie: F3.14a. |
 | D-087 | 2026-12-16 | **Zdalne GPU: RTX 4090 na RunPod jako runner** (polecenie właściciela przed F3.13). Agenci pracują lokalnie. `scripts/remote_gpu.py` kopiuje drzewo robocze na pod przez SSH (alias `lunarlearn-gpu`) i uruchamia tam komendy, także w tle (`start`/`status`/`log`/`stop`). Środowisko poda instaluje `scripts/remote_gpu_setup.sh` (Miniforge, Python 3.12, PyTorch CPU, CuPy z bibliotekami CUDA 12.6 z pip, `CUPY_TF32=0`), wszystko na trwałym `/workspace`. Pod tworzy, uruchamia i zatrzymuje tylko właściciel. Agent nie instaluje na nim niczego poza `setup` i nie przenosi tam kluczy. Poda wymagają prompty z dopiskiem „pod RTX 4090”, a także treningi, pomiary AMP i wydajności oraz przebiegi dłuższe niż ~10 min na GTX 1060. Szybkie `pytest -m gpu` dalej działa lokalnie, a wyniki z GPU mają oznaczenie karty. Zasady: AGENTS.md §4.1. Kroki właściciela: `docs/REMOTE_GPU.md`. |
+| D-088 | 2026-12-16 | **Agent włącza i wyłącza pod przez MCP RunPod** (polecenie właściciela, zmienia D-087 w części „pod uruchamia i zatrzymuje tylko właściciel”). Claude Code i Codex mają hostowany serwer MCP `runpod` (`https://mcp.runpod.io/`, logowanie OAuth, bez pluginu ze skillami). Agent działa tylko na podzie o ID zapisanym przez właściciela (`python scripts/remote_gpu.py pod`). Pod włącza dopiero przed przebiegami, odczytuje IP i port zmapowany na 22/tcp i zapisuje je przez `pod --address`. Gdy zadania w tle się skończą albo nastąpi przerwa ≥ 30 min, zatrzymuje poda (stop, nigdy terminate). Pod, który działał już przed startem agenta, zostaje włączony. Wolno: odczyt i start/stop tego poda. Nie wolno: tworzyć, usuwać ani zmieniać podów, wolumenów, szablonów, endpointów, sekretów i ustawień konta. `exec-pod` jest zablokowany, bo komendy idą przez skrypt. Te granice wymuszają też reguły deny i allowlisty w konfiguracji obu agentów (`docs/REMOTE_GPU.md` §4). Raport podaje okres pracy poda i jego stan końcowy. Zasady: AGENTS.md §4.1. |
 
 ### 4.2. Otwarte pytania do właściciela
 
@@ -1718,7 +1725,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`.
-Ostatni numer: Z-086.
+Ostatni numer: Z-088.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -1754,3 +1761,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-085 | 2026-12-15 | F3.10N-C, Claude Code | Przed F3.11 rozstrzygnąć Q-21, dopisać K-466 do F3.11, F3.11N i F3.11N-C i rozszerzyć zakres F3.11N o `nn/transformer/multihead_attention.py`. Bez tego zgodność token po tokenie z pkt 3 F3.11 (K-411) da się uzyskać tylko dla `pos_mode` none, sinusoidal i learnable. Test T: `DecoderBlock` (albo sama MHA z `context`) przy rotary, alibi i relative, kontekst innej długości niż cel, wynik token po tokenie równy pełnemu forwardowi. Przy wariancie (a) także test, że wynik uwagi krzyżowej nie zależy od przesunięcia pozycji zapytań. | przyjęta, wariant (a) (D-085) → K-466 w tabeli F3 i promptach F3.11, F3.11N i F3.11N-C, `multihead_attention.py` w zakresie F3.11N (PLAN.md) |
 | Z-086 | 2026-12-15 | F3.10N-C, Claude Code | Dopisać K-465 i K-467 do F3.14a (T+N) i rozszerzyć jej zakres o `nn/transformer/attention/linear_attention.py`. Testy: na GPU w `autocast` jedna w pełni zasłonięta próbka oraz `feature_map="relu"` przy φ(q) = 0 dają skończone gradienty, a zasłonięta próbka wynik i gradient zero. `MultiHeadAttention(attention=LinearAttention)` z maską z `make_pad_mask` daje ten sam wynik co z maską (B, S). Nie blokuje F3.11–F3.13, bo `Transformer` i bloki domyślnie używają `ScaledDotProductAttention`. | przyjęta → K-465 i K-467, a także K-468 (D-086) w tabeli F3 i prompcie F3.14a, trzy pliki uwagi i trzy pliki testów w zakresie F3.14a, nowy zalecany przegląd F3.14a-C (PLAN.md) |
 | Z-087 | 2026-12-16 | F3.11N-C, Claude Code | W punkcie kontrolnym F3.14 dopisać K-470 do szkicu F7 obok K-417 (generowanie GPT2, LLaMA i T5 ma przy cache podawać tylko nowe tokeny, T5 potrzebuje projekcji) i K-471 do szkicu F4 (zapis i odczyt, niespójne kopie wspólnej wagi). Nie blokuje F3.12 ani F3.13, bo przykład F3.13 pisze generowanie sam, a docstring `Transformer.forward` opisuje kontrakt cache. | nowa |
+| Z-088 | 2026-12-16 | zdalne GPU (D-088), Claude Code | Zabezpieczenie przed podem zostawionym na noc, gdy sesja agenta przerwie się w trakcie. Pod mógłby sam zatrzymać się po N minutach bez działających zadań z `runs/` i bez sesji SSH. Wymaga sprawdzenia, czy w kontenerze RunPod działa `runpodctl stop pod $RUNPOD_POD_ID` bez dodatkowego klucza. To osobne zadanie S, do decyzji w F3.14 po pierwszych raportach z okresem pracy poda. | nowa |

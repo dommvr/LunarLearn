@@ -6,8 +6,17 @@ uncommitted changes. The pod is a plain runner: git, commits and reports stay
 on the local machine. Usage and rules: AGENTS.md section 4.1 and
 docs/REMOTE_GPU.md.
 
+The pod is started and stopped outside this script, through the RunPod MCP
+server. Each start may give the pod a new public IP and SSH port, so the agent
+reads them with MCP and stores them with `pod --address`. The local state
+lives in .remote_gpu/ (ignored by git): state.json with the pod id and
+address, and known_hosts with the pod's SSH host key.
+
 Commands:
-    check                  test the connection and print GPU, Python and CuPy info
+    pod [--id ID] [--address IP PORT]
+                           show or set the pod id and its current SSH address
+    check [--wait SEC]     test the connection and print GPU, Python and CuPy info;
+                           --wait retries the connection for up to SEC seconds
     setup                  sync, then install or update the environment on the pod
     sync                   mirror the working tree to <root>/LunarLearn
     run -- CMD...          sync, then run CMD in the mirror and stream its output
@@ -25,13 +34,17 @@ Only the Python standard library is used, so any Python 3.10+ can run it.
 """
 
 import argparse
+import datetime
+import functools
 import io
+import json
 import os
 import re
 import shlex
 import subprocess
 import sys
 import tarfile
+import time
 
 HOST = os.environ.get("LUNAR_GPU_HOST", "lunarlearn-gpu")
 ROOT = os.environ.get("LUNAR_GPU_ROOT", "/workspace").rstrip("/")
@@ -46,30 +59,100 @@ EXCLUDED = {"lunarlearn/tekst.txt"}
 EXCLUDED_NAMES = {".DS_Store"}
 
 RUN_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+POD_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+HOSTNAME = re.compile(r"^[A-Za-z0-9.:-]{1,253}$")
+
+STATE_DIR = ".remote_gpu"  # in the repository root, ignored by git
+
+
+# =============================================================================
+# Local state: pod id and current address
+# =============================================================================
+
+def state_path(name):
+    path = os.path.join(repo_root(), STATE_DIR)
+    os.makedirs(path, exist_ok=True)
+    return os.path.join(path, name)
+
+
+def load_state():
+    try:
+        with open(state_path("state.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
+def save_state(state):
+    with open(state_path("state.json"), "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2)
+        f.write("\n")
+
+
+def describe_target(state):
+    pod = state.get("pod_id") or "not set (owner: python scripts/remote_gpu.py pod --id <ID>)"
+    if state.get("host"):
+        address = f"{state['host']}:{state['port']} (set {state.get('updated', '?')})"
+    else:
+        address = f"HostName and Port of {HOST!r} in ~/.ssh/config"
+    return f"pod {pod}, address {address}"
 
 
 # =============================================================================
 # SSH and the local working tree
 # =============================================================================
 
-def ssh(script, stdin_bytes=None):
-    """Run a bash script on the pod and return its exit code.
+def ssh_command(script):
+    """The ssh argument list that runs a bash script on the pod.
 
-    Output is streamed to the local terminal. BatchMode makes SSH fail instead
-    of asking for a password or passphrase, which an agent cannot type.
+    The alias in ~/.ssh/config gives the user and the key. The address saved
+    with `pod --address` overrides HostName and Port, because options on the
+    command line take precedence over the config file. BatchMode makes SSH
+    fail instead of asking for a password, which an agent cannot type.
     """
-    cmd = SSH + ["-o", "BatchMode=yes", "-o", "ConnectTimeout=20", HOST,
-                 "bash -c " + shlex.quote(script)]
+    state = load_state()
+    known_hosts = state_path("known_hosts").replace("\\", "/")
+    options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=20",
+               "-o", "StrictHostKeyChecking=accept-new",
+               "-o", f'UserKnownHostsFile="{known_hosts}"']
+    if state.get("host"):
+        options += ["-o", f"HostName={state['host']}", "-o", f"Port={state['port']}"]
+    return SSH + options + [HOST, "bash -c " + shlex.quote(script)]
+
+
+def ssh(script, stdin_bytes=None):
+    """Run a bash script on the pod, stream its output and return its exit code."""
     try:
-        result = subprocess.run(cmd, input=stdin_bytes)
+        result = subprocess.run(ssh_command(script), input=stdin_bytes)
     except FileNotFoundError:
         sys.exit(f"remote_gpu: SSH client {SSH[0]!r} not found. Install OpenSSH or set LUNAR_GPU_SSH.")
     if result.returncode == 255:
-        print(f"remote_gpu: SSH to {HOST!r} failed (exit 255). Is the pod running and is "
-              f"~/.ssh/config up to date? See docs/REMOTE_GPU.md.", file=sys.stderr)
+        print(f"remote_gpu: SSH failed (exit 255) for {describe_target(load_state())}. "
+              f"Is the pod running? After a start, save its address with "
+              f"`python scripts/remote_gpu.py pod --address IP PORT` (AGENTS.md section 4.1).",
+              file=sys.stderr)
     return result.returncode
 
 
+def wait_for_ssh(timeout):
+    """Retry a no-op SSH command until it succeeds or `timeout` seconds pass.
+
+    A pod reported as running by RunPod may need a minute more before its
+    SSH server accepts connections.
+    """
+    deadline = time.monotonic() + timeout
+    print(f"remote_gpu: waiting up to {timeout} s for SSH ...", file=sys.stderr)
+    while True:
+        probe = subprocess.run(ssh_command("true"), capture_output=True)
+        if probe.returncode == 0:
+            return 0
+        if time.monotonic() >= deadline:
+            sys.stderr.write(probe.stderr.decode("utf-8", errors="replace"))
+            return probe.returncode
+        time.sleep(10)
+
+
+@functools.lru_cache(maxsize=1)
 def repo_root():
     out = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
     if out.returncode != 0:
@@ -146,8 +229,43 @@ source {ENV_FILE}
 """
 
 
-def cmd_check():
+def cmd_pod(pod_id=None, address=None):
+    """Show the target pod, or save its id (owner, once) and current address (agent, after a start).
+
+    Saving an address resets known_hosts: the next connection trusts the key the
+    pod presents then (trust on first use). A restarted pod may get both a
+    new address and a new host key, because its container disk is reset.
+    """
+    state = load_state()
+    if pod_id is not None:
+        if not POD_ID.match(pod_id):
+            sys.exit(f"remote_gpu: invalid pod id {pod_id!r}. Copy it from the RunPod console or MCP.")
+        state["pod_id"] = pod_id
+    if address is not None:
+        host, port = address
+        if not HOSTNAME.match(host):
+            sys.exit(f"remote_gpu: invalid host {host!r}. Give the pod's public IP.")
+        if not port.isdigit() or not 1 <= int(port) <= 65535:
+            sys.exit(f"remote_gpu: invalid port {port!r}. Give the public port mapped to 22/tcp.")
+        state.update(host=host, port=int(port),
+                     updated=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        known_hosts = state_path("known_hosts")
+        if os.path.exists(known_hosts):
+            os.remove(known_hosts)
+    if pod_id is not None or address is not None:
+        save_state(state)
+    print(f"remote_gpu: {describe_target(state)}")
+    return 0
+
+
+def cmd_check(wait=0):
     """Print what the agent needs to record: GPU, driver, Python, CuPy and running jobs."""
+    print(f"remote_gpu: {describe_target(load_state())}", file=sys.stderr)
+    if wait > 0:
+        code = wait_for_ssh(wait)
+        if code != 0:
+            print(f"remote_gpu: no SSH connection within {wait} s (exit {code}).", file=sys.stderr)
+            return code
     script = env_prelude() + f"""
 echo "== GPU"
 nvidia-smi --query-gpu=name,driver_version,memory.total,memory.used --format=csv,noheader
@@ -282,7 +400,13 @@ def check_name(name):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("check", help="test the connection and print GPU, Python and CuPy info")
+    pod = sub.add_parser("pod", help="show or set the pod id and its current SSH address")
+    pod.add_argument("--id", dest="pod_id", help="RunPod pod id (set once by the owner)")
+    pod.add_argument("--address", nargs=2, metavar=("IP", "PORT"),
+                     help="public IP and the public port mapped to 22/tcp, read after each start")
+    check = sub.add_parser("check", help="test the connection and print GPU, Python and CuPy info")
+    check.add_argument("--wait", type=int, default=0, metavar="SEC",
+                       help="retry the connection for up to SEC seconds first (after a pod start)")
     sub.add_parser("setup", help="sync, then install or update the environment on the pod")
     sub.add_parser("sync", help="mirror the working tree to the pod")
     run = sub.add_parser("run", help="sync, then run a command in the mirror")
@@ -304,8 +428,10 @@ def main(argv=None):
         if not command:
             parser.error(f"{args.command}: give the command after --, e.g. -- pytest -m gpu -q")
 
+    if args.command == "pod":
+        return cmd_pod(args.pod_id, args.address)
     if args.command == "check":
-        return cmd_check()
+        return cmd_check(args.wait)
     if args.command == "setup":
         return cmd_setup()
     if args.command == "sync":

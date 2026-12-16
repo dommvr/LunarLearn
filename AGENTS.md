@@ -74,15 +74,18 @@ poleceniem `pip install -e ".[gpu]"`. Polecenie użyte na stanowisku oraz wynik 
 Jeśli `pytest` zgłasza `PermissionError` dla katalogu `pytest-of-<użytkownik>` (np. w sandboksie Claude Code),
 uruchom go z `--basetemp=<katalog tymczasowy sesji>`; nie zmieniaj z tego powodu testów ani konfiguracji.
 
-### 4.1. Zdalne GPU — RTX 4090 na RunPod (D-087)
+### 4.1. Zdalne GPU — RTX 4090 na RunPod (D-087, D-088)
 
 Lokalna karta to GTX 1060 (Pascal, bez Tensor Cores). Cięższe przebiegi idą na pod RunPod z RTX 4090.
 Agent pracuje lokalnie, a pod służy tylko do uruchamiania komend. `scripts/remote_gpu.py` kopiuje drzewo robocze,
 razem z niezacommitowanymi zmianami, i uruchamia komendę przez SSH. Git, commity i STATUS.md zostają lokalnie.
-Kroki właściciela i szczegóły: `docs/REMOTE_GPU.md`.
+Pod włącza i wyłącza agent przez serwer MCP RunPod (`runpod`). Kroki właściciela i szczegóły: `docs/REMOTE_GPU.md`.
+Nazwy narzędzi MCP sprawdzone przy konfiguracji zapisuje STATUS.md („Środowisko zdalnego GPU”).
 
 ```bash
-python scripts/remote_gpu.py check                        # połączenie, GPU, wersje, działające zadania
+python scripts/remote_gpu.py pod                          # ID poda i zapisany adres SSH
+python scripts/remote_gpu.py pod --address 203.0.113.7 22114   # adres po starcie: publiczne IP i port zmapowany na 22/tcp
+python scripts/remote_gpu.py check --wait 300             # po starcie czeka na SSH; połączenie, GPU, wersje, działające zadania
 python scripts/remote_gpu.py run -- pytest -m gpu -q      # sync + komenda; wynik na bieżąco, kod wyjścia jak zdalnie
 python scripts/remote_gpu.py start F3.13-amp -- python examples/03_char_gpt.py --device gpu --amp
 python scripts/remote_gpu.py status                       # zadania w tle i ich stan
@@ -99,16 +102,35 @@ python scripts/remote_gpu.py stop F3.13-amp
   `status` i `log` sprawdzaj co kilka minut, nie w ciasnej pętli.
 - **Zapis wyników.** Przy każdym wyniku z GPU w STATUS.md podaj urządzenie (`RTX 4090, RunPod` albo `GTX 1060`)
   i wersję kodu z `log` (`<sha> (clean)` albo `<sha> + uncommitted changes`). Czasy z różnych kart zapisuj osobno, z oznaczeniem karty.
-- **Pod niedostępny.** Kod 3 z `check` oznacza brak środowiska: wolno wtedy uruchomić `setup`. Kod 255 oznacza brak
-  połączenia. Wtedy nie obchodź problemu: nie zmieniaj `~/.ssh/config` i niczego nie instaluj ręcznie. Zrób resztę zadania
-  lokalnie, jeśli prompt na to pozwala, zapisz w STATUS.md brakujące przebiegi i zgłoś to właścicielowi.
-- **Agent nie zarządza podem.** Nie tworzy, nie uruchamia i nie zatrzymuje poda. Nie instaluje pakietów poza `setup`
-  i nie przenosi na pod kluczy ani haseł. Zmiana środowiska poda to zmiana `scripts/remote_gpu_setup.sh` w osobnym
-  zadaniu S, za zgodą właściciela.
+- **Włączanie poda (MCP).** Działasz tylko na podzie o ID z `python scripts/remote_gpu.py pod`. Bez zapisanego ID
+  nie szukaj innego poda, tylko zgłoś to właścicielowi. Poda włączaj dopiero wtedy, gdy kod jest gotowy do uruchomienia.
+  1. Odczytaj przez MCP stan poda. Zapamiętaj, czy już działał. Jeśli jest zatrzymany, włącz go narzędziem start/resume.
+  2. Poczekaj, aż MCP pokaże stan „running”. Odczytaj publiczne IP i port publiczny zmapowany na `22/tcp`.
+  3. Zapisz adres przez `python scripts/remote_gpu.py pod --address IP PORT`, nawet jeśli się nie zmienił, bo komenda
+     odświeża też klucz hosta (wznowiony pod ma nowy). Potem uruchom `check --wait 300`.
+  Jeśli start nie przydzieli GPU (maszyna zajęta) albo pod nie osiągnie stanu „running” w ~10 min, zatrzymaj go. Nie twórz
+  nowego poda. Zrób resztę zadania lokalnie, jeśli prompt na to pozwala, i zgłoś problem.
+- **Wyłączanie poda (MCP).** Gdy przebiegi się skończą i `status` nie pokazuje działających zadań, zatrzymaj poda
+  narzędziem stop (nigdy terminate) i sprawdź przez MCP, że jest zatrzymany. Jeśli nie będziesz nic uruchamiać przez
+  ≥ 30 min (np. dłuższa praca nad kodem), też go zatrzymaj, a później włącz ponownie. Wyjątek: jeśli pod działał już przed
+  Twoim startem, zostaw go włączonego i napisz to w raporcie.
+- **Granice MCP.** Wolno: odczyt (pody, katalog GPU, ceny, rozliczenia) oraz start i stop poda z `pod`. Nie wolno:
+  tworzyć, usuwać ani kończyć (terminate) podów, zmieniać konfiguracji poda (GPU, obraz, dyski, porty, zmienne)
+  ani ruszać wolumenów, szablonów, endpointów serverless, sekretów, rejestrów i ustawień konta. Jeśli potrzebujesz
+  czegoś spoza tej listy, przerwij i zapytaj właściciela. Gdy MCP nie działa (brak serwera albo autoryzacji), nie obchodź
+  tego, np. przez REST API z `curl` albo `runpodctl`. Jeśli pod działa i SSH przechodzi, pracuj dalej. W przeciwnym razie
+  zrób resztę lokalnie i zgłoś problem.
+- **Brak połączenia.** Kod 255 z `check` oznacza brak połączenia. Najpierw odczytaj adres przez MCP i w razie potrzeby
+  zapisz go przez `pod --address`. Jeśli kod dalej wynosi 255, nie zmieniaj `~/.ssh/config` i niczego nie instaluj ręcznie.
+  Zrób resztę zadania lokalnie, jeśli prompt na to pozwala, zapisz w STATUS.md brakujące przebiegi i zgłoś to właścicielowi.
+  Kod 3 oznacza brak środowiska na podzie: wolno wtedy uruchomić `setup`.
+- **Środowisko poda.** Nie instaluj pakietów poza `setup` i nie przenoś na pod kluczy ani haseł. Zmiana środowiska poda
+  to zmiana `scripts/remote_gpu_setup.sh` w osobnym zadaniu S, za zgodą właściciela.
 - **Jeden agent naraz.** `sync` podmienia kopię repo na podzie. Zadania w tle działają z własnej kopii
   (`/workspace/runs/<nazwa>/src`), więc późniejszy `sync` ich nie zmienia.
-- **Koniec zadania.** `status` nie pokazuje działających zadań tej sesji (niepotrzebne zatrzymaj przez `stop`).
-  W raporcie napisz właścicielowi, że pod można zatrzymać, bo płaci za każdą godzinę.
+- **Koniec zadania.** `status` nie pokazuje działających zadań tej sesji (niepotrzebne zatrzymaj przez `stop`), a pod
+  jest zatrzymany zgodnie z punktem „Wyłączanie poda”. W raporcie podaj, kiedy pod był włączony (od–do, UTC),
+  i jego stan na koniec zadania.
 - Na podzie wyrocznia PyTorch też jest w wersji CPU, a TF32 jest wyłączone (`CUPY_TF32=0`). Wyniki float32 mieszczą się więc
   w tych samych tolerancjach. `--basetemp` nie jest tam potrzebne.
 

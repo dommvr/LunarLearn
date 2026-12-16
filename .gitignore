@@ -13,3 +13,6 @@ dist/
 # The dataset cache defaults to ~/.cache/myml/datasets.
 # Ignore the same path when MYML_DATA points to a cache in the repository.
 /.cache/myml/datasets/
+
+# Local state of scripts/remote_gpu.py: pod id, address, SSH host key.
+/.remote_gpu/
