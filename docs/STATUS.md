@@ -12,7 +12,7 @@ Ostatnia aktualizacja: 2026-12-17 — punkt kontrolny F3.14 (M2 i M3 potwierdzon
 | | |
 |---|---|
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
-| Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
+| Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
 | Następne zadanie | **F3.14a** — drobne poprawki warstw pomocniczych (T+N), kontrakt `Reshape` według D-092. Potem F3.14b (K-421, D-091) i F3.14c (K-472). |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. W Claude Code skrypt uruchamiaj w PowerShellu (K-472). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
@@ -52,8 +52,7 @@ Stan na `211daf2 (clean)`. Kodu ani testów nie zmieniono. Właściciel przyją�
 - **D-076.** W F2 sześć przeglądów znalazło 26 niewykrywanych uszkodzeń i dało zadania F2.1a, F2.2a, F2.3a, F2.5a (oraz F2.6a i F2.8a).
   W F3 dwanaście przeglądów (F3.1N-C–F3.11N-C) dopisało 45 funkcji testowych (ok. 830 linii) i żadne nie wymagało zadania na luki w testach.
   Oszczędność: ok. 10 zadań T. Zadania F3.2a, F3.8a i F3.14a wynikły z nowych K, zgodnie z D-076. Zasada zostaje.
-- **Merge po M3.** `main` nie ma własnych zmian poza dwoma commitami merge, więc `git switch main && git merge --no-ff rework -m "Merge branch 'rework' after M3 (F3.14)"`
-  przejdzie bez konfliktów. Agent go nie wykonuje, czeka na polecenie właściciela (D-078).
+- **Merge po M3.** Na polecenie właściciela (D-078) `git merge --no-ff rework` na `main` dał `8a5f45a` (2026-12-18) bez konfliktów. `main` ma stan `8f27b83`.
 - **W3 nie jest gotowe.** Specyfikacje podstron istnieją tylko dla `home` i `autograd`, więc format 6 z 7 slotów W3 nie jest opisany (sesje T1–T3 strony).
   W1 i W2 jeszcze nie ruszyły. Biblioteka daje potrzebne dane (`Trainer.history`, mapy uwagi z `MultiHeadAttention`), a `home.milestones` dla M3 ma decyzję D-093.
   W3 wymaga poda (treningi M2 i M3).
