@@ -1676,8 +1676,12 @@ Commit: "F3.13: Train a character-level GPT on Tiny Shakespeare".
 Krótki punkt kontrolny po F3.13 (zadanie F3.14). Szablon: docs/PLAN.md §5.5, ale bez rozpisywania nowej fazy: prompty F3.15–F3.27 już istnieją.
 Typ R: nie edytuj kodu biblioteki ani testów. Zdalne GPU: AGENTS.md §4.1.
 
-1. Potwierdź M2 i M3: uruchom oba przykłady na podzie RTX 4090 (`start`) i porównaj z zapisanymi wynikami, uwzględniając kartę, na której powstały.
-   Jeśli któryś nie spełnia kryterium, zaproponuj zadania domykające.
+1. Potwierdź M2 i M3 na podstawie zapisanych pomiarów z RTX 4090: docs/STATUS.md „F3.6 — Powtórka na RTX 4090” (kod `b1a9a7e`)
+   i „F3.13” (kod `15eaec5 + uncommitted changes`, zacommitowany jako `7dd7901`). Sprawdź `git diff --stat b1a9a7e HEAD -- lunarlearn`
+   i `git diff --stat 7dd7901 HEAD -- lunarlearn examples`. Jeśli kod się nie zmienił, nie powtarzaj pełnych treningów, tylko porównaj
+   zapisane wyniki z GTX 1060 i kryteriami M2/M3. Jeśli się zmienił, uruchom zmienione przykłady na podzie (`start`) i porównaj.
+   Przebiegi potrzebne do pkt 6 (K-421) możesz skrócić do tylu kroków, ile wymaga pomiar.
+   Jeśli któryś przykład nie spełnia kryterium, zaproponuj zadania domykające.
 2. Uruchom `pytest` i `pytest -m gpu` lokalnie, `pytest -m gpu` także na podzie, oraz `ruff check lunarlearn --statistics`. Sprawdź, czy domyślny `pytest`
    mieści się w 2 minutach. Oceń, czy podział z D-087 (szybkie testy GPU lokalnie, treningi na podzie) się sprawdza, a z raportów
    F3.13 i tego zadania: ile godzin przebiegi zajęły na podzie i czy agenci przestrzegali D-090 (bez włączania i zatrzymywania poda).
