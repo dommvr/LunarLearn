@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-17 — weryfikacja zdalnego GPU i MCP RunPod (D-087, D-088). Następne zadanie F3.13 (pierwsze z podem RTX 4090).
+Ostatnia aktualizacja: 2026-12-17 — ponowna weryfikacja zdalnego GPU na nowym podzie z Network Volume (D-087, D-088). Następne zadanie F3.13 (pierwsze z podem RTX 4090).
 
 ---
 
@@ -15,7 +15,7 @@ Ostatnia aktualizacja: 2026-12-17 — weryfikacja zdalnego GPU i MCP RunPod (D-0
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
 | Następne zadanie | **F3.13** — przykład `examples/03_char_gpt.py` (M3), treningi na podzie RTX 4090. Wcześniej jednorazowa konfiguracja z `docs/REMOTE_GPU.md` §1–§4. |
-| Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. Agent włącza i wyłącza pod przez MCP RunPod (D-087, D-088, AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code): środowisko zainstalowane, `pytest -m gpu` 4196 passed, `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają, a MCP `get-pod` i `pod-action` stop też. Start przez MCP jeszcze się nie udał (host bez wolnego GPU, Z-091). W Claude Code skrypt uruchamiaj w PowerShellu (K-472). Według D-089 start ma `stopAt`, a pod zostaje włączony między przebiegami sesji. Codex: `docs/REMOTE_GPU.md` §4.2 do zrobienia. Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
+| Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. Agent włącza i wyłącza pod przez MCP RunPod (D-087, D-088, AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code), ponownie na nowym podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie, `pytest -m gpu` 4196 passed (1747 s, Z-093), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają, a MCP `get-pod` i `pod-action` stop też. Start przez MCP jeszcze się nie udał: host bez wolnego GPU także z Network Volume (Z-091, Z-092 **pilna**). W Claude Code skrypt uruchamiaj w PowerShellu (K-472). Według D-089 start ma `stopAt`, a pod zostaje włączony między przebiegami sesji. Codex: `docs/REMOTE_GPU.md` §4.2 do zrobienia. Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
 | Testy | F3.12. `pytest` — 5897 passed, 0 failed, 0 xfailed (98,61 s). GPU — 4195 passed, 1 failed, 0 xfailed w piaskownicy. CIFAR-10 przeszedł poza nią z dokładnością 65,52%. Ruff — 67 wcześniejszych problemów, zmienione pliki czyste. |
 
 ### F3.12 — białe znaki w Unigram i BPE
@@ -1143,6 +1143,23 @@ W dwóch plikach łącznie 44 passed i 32 ścisłe xfail (stan przed F3.1N). Poz
     to start this pod”. Zatrzymany pod z dyskiem wolumenu jest przypięty do hosta, zob. Z-091. Pomiar zrobi pierwsze zadanie, któremu start się uda.
   - Git Bash: skrypt nie łączy się, bo `ssh` z Gita (msys, OpenSSH 9.7p1) odrzuca opcję `UserKnownHostsFile="…"` (K-472).
     Z PowerShella (Windows OpenSSH 9.5p1) działa. **W Claude Code uruchamiaj `scripts/remote_gpu.py` w narzędziu PowerShell.**
+- **Nowy pod na Network Volume — 2026-12-17, Claude Code, kod `ba17788 (clean)`.** Właściciel utworzył nowy pod, bo stary nie dostał GPU (Z-091).
+  - Pod `a73neha00eocfh` (`lunarlearn-gpu`): RTX 4090, Secure Cloud, **EU-RO-1**, 0,89 $/h, ten sam obraz, `/workspace` na Network Volume
+    `77rwos9kxi` (w `get-pod`: `mounts.network[]`), container disk 50 GB. Środowisko przetrwa usunięcie poda: nowy pod na tym wolumenie
+    nie potrzebuje `setup`. **Zapisane ID poda: `a73neha00eocfh`.**
+  - `check`: sterownik **595.112.13** (CUDA 13.2 według RunPod), 24564 MiB, Python 3.12.16, **CuPy 14.3.0** (CUDA runtime 12090),
+    compute capability 8.9, mnożenie float16 poprawne, PyTorch 2.16.0+cpu.
+  - Pod włączył właściciel o 14:23:24 UTC (bez `stopAt`). Pierwszy `check` o 14:31:15 UTC dał kod 3 (pusty wolumen). `setup` trwał 743 s
+    (14:31–14:43 UTC) i zakończył się kodem 0. `check` o 14:44 UTC dał kod 0.
+  - **RTX 4090, RunPod (EU-RO-1, Network Volume):** `pytest -m gpu -q`: 4196 passed, 0 failed, 1747,42 s (z `sync` 1758 s).
+    `pytest -q`: 5897 passed, 0 failed, 110,37 s (z `sync` 122 s). Liczby jak na poprzednim podzie, brak nowych K.
+    Zestaw GPU trwał ponad 3 razy dłużej niż na podzie `6qo9ni4jghet2o` (518 s), zob. Z-093.
+  - Zadania w tle: `start S-remote-smoke` → `exit 0`, `log` pokazuje `source: ba17788 (clean)` i `b'NVIDIA GeForce RTX 4090'`.
+    `start S-remote-stop -- sleep 600` → `running`, `bash -c` i `sleep 600` w grupie PGID 2911. Po `stop` `status` pokazuje `stopped`,
+    a `ps aux` nie zawiera `sleep 600`.
+  - Agent zatrzymał pod przez MCP o 15:16:40 UTC (`status: EXITED`). Start ze `stopAt` 2026-12-17T16:17:00Z o 15:16:46 UTC zwrócił
+    400 „There are not enough free GPUs on the host machine to start this pod.” Network Volume nie zwalnia poda z przypięcia do hosta (Z-092).
+    **Czas od startu poda do udanego `check` i działanie `stopAt` dalej nie są zmierzone.** Pod na koniec sesji: `EXITED`.
 - **Narzędzia MCP `runpod`** (serwer `https://mcp.runpod.io/`, OAuth, w Claude Code prefiks `mcp__runpod__`):
   - Stan i adres poda: `get-pod` (argument `id`). Pola: `status` (`RUNNING`, `EXITED`, …), `actions` (dozwolone teraz akcje),
     `runtime.ports[]` z wpisem `{"ip", "private": 22, "public", "type": "tcp"}`. IP i port do `pod --address` to `ip`
@@ -1801,3 +1818,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-089 | 2026-12-17 | weryfikacja zdalnego GPU, Claude Code | **pilna** (F3.13 to pierwsze zadanie z podem). Przed F3.13 dopisać do AGENTS.md §4.1, że w Claude Code `scripts/remote_gpu.py` uruchamia się w narzędziu PowerShell, bo w Git Bash pada z powodu K-472. Później małe zadanie S naprawi K-472 w skrypcie: ścieżka `known_hosts` bez cudzysłowów i test parsowania opcji prawdziwym `ssh -G`. | przyjęta (D-089) → zasada PowerShell w AGENTS.md §4.1; naprawa K-472 czeka na małe zadanie S |
 | Z-090 | 2026-12-17 | weryfikacja zdalnego GPU, Claude Code | Alternatywa dla Z-088 bez `runpodctl`: `pod-action` z `start` przyjmuje `body.stopAt` (ISO 8601), a RunPod sam zatrzymuje pod o tej godzinie. AGENTS.md §4.1 mogłoby nakazać start ze `stopAt` = teraz + przewidywany czas przebiegów + zapas (np. 1 h), z przedłużaniem przy dłuższej pracy. Nie sprawdzono w praktyce, bo start się nie udał (Z-091). Do decyzji razem z Z-088. | przyjęta (D-089) → start ze `stopAt` w AGENTS.md §4.1 i `docs/REMOTE_GPU.md` §8; pierwszy udany start ma sprawdzić pole `stopAt` w `get-pod` i zapisać wynik tutaj |
 | Z-091 | 2026-12-17 | weryfikacja zdalnego GPU, Claude Code | Pod z dyskiem wolumenu jest przypięty do hosta. Po zatrzymaniu o 01:47 UTC start dwa razy zwrócił 400 „not enough free GPUs on the host machine”, bo karty zajął ktoś inny. Każde zadanie z podem może więc utknąć na starcie. Do decyzji właściciela: Network Volume w tym samym data center (US-TX-3) i nowy pod tworzony przez właściciela, gdy host jest zajęty (`docs/REMOTE_GPU.md` §5 pkt 3). Druga możliwość: zgoda, by agent po nieudanym starcie zostawiał pod włączony między zadaniami jednej sesji. | przyjęta, wariant: pod włączony między przebiegami jednej sesji (D-089) → AGENTS.md §4.1 „Wyłączanie poda”; bez Network Volume |
+| Z-092 | 2026-12-17 | ponowna weryfikacja zdalnego GPU, Claude Code | **pilna** (F3.13 to pierwsze zadanie z podem). Network Volume nie zwalnia poda z przypięcia do hosta. Nowy pod `a73neha00eocfh` (EU-RO-1, wolumen `77rwos9kxi`) agent zatrzymał o 15:16:40 UTC, a start ze `stopAt` 6 s później zwrócił 400 „not enough free GPUs on the host machine”. Wolumen tylko skraca odtworzenie: nowy pod na tym samym wolumenie ma od razu środowisko, bez `setup` (~12 min). Do decyzji właściciela: (a) przed każdym zadaniem z podem właściciel włącza poda sam albo, gdy start się nie uda, tworzy nowy na `77rwos9kxi` i zapisuje `pod --id`, a AGENTS.md §4.1 opisuje ten krok; (b) dopisać do §4.1, że przy błędzie 400 agent zgłasza właścicielowi ID wolumenu i data center zamiast samej porażki. | nowa |
+| Z-093 | 2026-12-17 | ponowna weryfikacja zdalnego GPU, Claude Code | `pytest -m gpu` na podzie z Network Volume trwał 1747 s, a na poprzednim podzie z dyskiem wolumenu 518 s (ta sama karta i liczba testów). Prawdopodobna przyczyna to wolny sieciowy system plików `/workspace` (MooseFS), na którym leżą conda, `CUPY_CACHE_DIR` i kopia repo. Nie sprawdzono tego pomiarem. Propozycja: małe zadanie S, które zmierzy jeden plik testów GPU z `CUPY_CACHE_DIR` na `/workspace` i na dysku kontenera, a przy potwierdzeniu przeniesie cache (lub kopię roboczą) na dysk kontenera w `scripts/remote_gpu_setup.sh`. Wpływa na czasy w F3.13 i każde porównanie czasów między podami. | nowa |
