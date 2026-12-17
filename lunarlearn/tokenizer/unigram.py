@@ -7,6 +7,12 @@ from .utils import _restore_pattern, compile_pattern
 
 
 class UnigramTokenizer:
+    """Learn subword probabilities and encode text with Viterbi segmentation.
+
+    With a regex pattern, only matched text is retained. Without one, whitespace
+    runs become single spaces and leading and trailing whitespace is discarded.
+    """
+
     def __init__(self,
                  vocab_size=32000,
                  max_vocab_mul=10,
@@ -269,12 +275,17 @@ class UnigramTokenizer:
         return [self.encode(t, add_bos=add_bos, add_eos=add_eos) for t in texts]
 
     def decode(self, ids, strip_specials=True):
+        """Return the normalized text for a sequence of integer token IDs.
+
+        If strip_specials is True (default), omit enabled special tokens.
+        Whitespace retained by the pretokenizer is preserved.
+        """
         tokens = [self.id2sym[i] if i < len(self.id2sym) else "<unk>" for i in ids]
         if strip_specials and self.add_special_tokens:
             specials = {"<pad>", "<unk>", "<bos>", "<eos>"}
             tokens = [t for t in tokens if t not in specials]
-        text = "".join(tokens).replace("▁", " ").strip()
-        return text
+        # Only the first marker is synthetic. Each subsequent marker encodes a space.
+        return "".join(tokens).removeprefix("▁").replace("▁", " ")
     
     def decode_batch(self, batch_ids, strip_specials=True):
         return [self.decode(ids, strip_specials=strip_specials) for ids in batch_ids]

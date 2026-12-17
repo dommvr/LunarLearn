@@ -1,56 +1,47 @@
 from lunarlearn.nn.layers.base_layer import BaseLayer
+from lunarlearn.nn.layers.maxpool2d import _pool_options
 from lunarlearn.core import Tensor, ops
+from lunarlearn.core.tensor.utils import _window_geometry
 
 
 class AveragePool2D(BaseLayer):
     """
-    2D Average Pooling layer with autograd support.
+    Average each square window of a (N, C, H, W) input.
 
-    This layer performs downsampling by computing the average over 
-    non-overlapping or strided patches of the input tensor. Supports
-    mixed precision and integrates with the autograd system.
+    For each sample and channel, y[i, j] = sum(window[i, j]) / k**2.
+    Padded zeros count towards the divisor.
+    The output has shape (N, C, H_out, W_out).
 
-    Args:
-        pool_size (int): Size of the square pooling window (f x f).
-        strides (int): Stride of the pooling operation.
-        padding (int or str, optional): Padding mode. Default is 0.
-            - int: number of zero-padding pixels around height and width
-            - 'same': automatic padding to preserve spatial dimensions
+    Parameters
+    ----------
+    pool_size : int
+        Positive side length k of each window.
+    strides : int
+        Positive step s along both spatial axes.
+    padding : int or 'same', default=0
+        Symmetric padding p in [0, k // 2] gives (n + 2*p - k) // s + 1
+        outputs per axis of length n. 'same' splits k - 1 cells across both
+        sides, with any extra cell on the right or bottom, giving ceil(n / s).
 
-    Attributes:
-        pool_size (int): Pooling window size.
-        strides (int): Pooling stride.
-        padding (int): Padding applied to height and width.
-        n_C (int): Number of channels in input.
-        n_H (int): Height of output after pooling.
-        n_W (int): Width of output after pooling.
-        output_shape (tuple): Output tensor shape (C, H_out, W_out).
+    Attributes
+    ----------
+    n_C : int
+        Number of channels.
+    n_H, n_W : int
+        Output height and width.
+    pad : tuple
+        Padding widths ((top, bottom), (left, right)).
+    output_shape : tuple
+        Latest (C, H_out, W_out), excluding the batch.
 
-    Methods:
-        initialize(input_shape):
-            Lazily computes output dimensions given an input shape (C, H, W).
-        forward(A_prev: Tensor) -> Tensor:
-            Performs average pooling on the input tensor.
+    Raises
+    ------
+    ValueError
+        If the window, stride or padding is invalid.
     """
     def __init__(self, pool_size, strides, padding=0):
-
-        # Validate pool_size
-        if not isinstance(pool_size, int):
-            raise ValueError("kernel_size must be an integer")
-        if pool_size <= 0:
-            raise ValueError("pool_size must be > 0")
-        
-        # Validate strides
-        if not isinstance(strides, int):
-            raise ValueError("strides must be an integer")
-        if strides <= 0:
-            raise ValueError("strides must be > 0")
-        
-        # Validate padding
-        if not (padding == 'same' or isinstance(padding, int)):
-            raise ValueError("padding must be either 'same' or an integer")
-        if isinstance(padding, int) and padding < 0:
-            raise ValueError("padding must be >= 0")
+        # Each option must be a scalar shared by both spatial axes.
+        pool_size, strides, padding = _pool_options(pool_size, strides, padding)
 
         super().__init__(trainable=False)
         self.pool_size = pool_size
@@ -58,54 +49,34 @@ class AveragePool2D(BaseLayer):
         self.padding = padding
 
     def initialize(self, input_shape):
-
-        # Validate input_shape 
+        """Set padding widths and output_shape for a (C, H, W) input tuple."""
         if input_shape is None:
             raise ValueError("input_shape must be provided to initialize the layer")
 
-        n_C_prev, n_H_prev, n_W_prev = input_shape
-        f = self.pool_size
-
-        if self.padding == 'same':
-            self.padding = ((self.strides-1) * n_H_prev + f - self.strides) // 2
-
-        self.n_C = n_C_prev
-        self.n_H = int((n_H_prev + 2 * self.padding - f) / self.strides) + 1
-        self.n_W = int((n_W_prev + 2 * self.padding - f) / self.strides) + 1
+        self.input_shape = input_shape
+        self.n_C, height, width = input_shape
+        self.pad, (self.n_H, self.n_W) = _window_geometry(
+            (height, width), self.pool_size, self.strides, self.padding
+        )
         self.output_shape = (self.n_C, self.n_H, self.n_W)
 
     def forward(self, A_prev: Tensor) -> Tensor:
         """
-        Compute the forward pass of average pooling.
+        Compute the spatial mean for the current input size.
 
         Args:
-            A_prev (Tensor): Input tensor of shape (N, C, H, W).
-            training (bool, optional): Indicates whether in training mode. 
-                                    Currently not used as pooling has no trainable parameters.
+            A_prev (Tensor): Input of shape (N, C, H, W).
 
         Returns:
-            Tensor: Output tensor after average pooling of shape (N, C, H_out, W_out).
+            Tensor: Pooled values of shape (N, C, H_out, W_out).
         """
-        if self.output_shape is None:
-            _, n_C_prev, n_H_prev, n_W_prev = A_prev.shape
-            self.initialize((n_C_prev, n_H_prev, n_W_prev))
-
-        # A_prev: (N, C, H, W)
-        self.m, self.n_C, H_prev, W_prev = A_prev.shape
+        self.initialize(A_prev.shape[1:])
+        self.m = A_prev.shape[0]
         f = self.pool_size
-        pad = self.padding
+        padded = ops.pad(A_prev, ((0, 0), (0, 0), *self.pad))
+        cols = ops.im2col(padded, f, self.strides)
 
-        # Pad input
-        A_prev_pad = ops.pad(A_prev,
-                            ((0,0),(0,0),(pad,pad),(pad,pad)),
-                            mode='constant')
-
-        cols = ops.im2col(A_prev_pad, f, self.strides)
-        cols_reshaped = cols.reshape(f * f, self.n_C, -1)
-
-        out = ops.mean(cols_reshaped, axis=0)  # shape: (C, N*out_h*out_w)
-        out = out.reshape(self.n_C, self.n_H, self.n_W, self.m).transpose(3, 0, 1, 2)  # (N, C, H, W)
-
-        A = out
-
-        return A
+        # Each channel occupies f*f consecutive rows. Batch varies fastest in columns.
+        windows = cols.reshape(self.n_C, f * f, -1)
+        out = ops.mean(windows, axis=1)
+        return out.reshape(self.n_C, self.n_H, self.n_W, self.m).transpose(3, 0, 1, 2)

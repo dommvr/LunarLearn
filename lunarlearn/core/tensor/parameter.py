@@ -1,6 +1,14 @@
+import numpy as np
+
 from .tensor import Tensor
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
+
+
+def _check_real(data):
+    """Reject complex values before conversion could discard the imaginary part."""
+    if np.iscomplexobj(data):
+        raise ValueError("Parameter weights and gradients must be real. Got complex data.")
 
 
 class Parameter(Stateful):
@@ -14,8 +22,12 @@ class Parameter(Stateful):
     Args:
         data (array-like or Tensor): Initial weights of any shape.
         requires_grad (bool): Track gradients of the master weights. Defaults to True.
+
+    Raises:
+        ValueError: If the initial weights are complex.
     """
     def __init__(self, data, requires_grad=True):
+        _check_real(data)
         self.master = Tensor(data, requires_grad=requires_grad, dtype=backend.DTYPE)
         # A parameter's tracking flag is independent of no_grad and the input tensor.
         self.master.requires_grad_(requires_grad)
@@ -78,6 +90,9 @@ class Parameter(Stateful):
         return out
     
     def load_state_dict(self, state):
+        """Restore weights and settings. Complex weights or gradients raise ValueError."""
+        _check_real(state.get("master_data"))
+        _check_real(state.get("master_grad"))
         # restore tensor data safely
         if "master_data" in state:
             self.master.data[...] = backend.to_device(state["master_data"], self.master.device)
@@ -112,6 +127,7 @@ class Parameter(Stateful):
 
     @data.setter
     def data(self, value):
+        _check_real(value)
         self.master.data = value
 
     @property
@@ -121,6 +137,7 @@ class Parameter(Stateful):
 
     @grad.setter
     def grad(self, value):
+        _check_real(value)
         self.master.grad = value
 
     @property

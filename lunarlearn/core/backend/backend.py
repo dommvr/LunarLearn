@@ -25,6 +25,7 @@ from __future__ import annotations
 import warnings
 import numpy as _np
 from contextlib import contextmanager
+from contextvars import ContextVar
 from lunarlearn.core.backend.config import CONFIG, _validate_config
 
 
@@ -46,6 +47,7 @@ xp = _np                       # current array module (NumPy or CuPy)
 USING = "cpu"                  # "cpu" | "gpu"
 SEED = CONFIG.get("seed", 997)
 _CUPY_SEED_PENDING = False
+_gpu_recorders = ContextVar("gpu_recorders", default=())
 
 # Dtypes
 DTYPE = _np.float32            # master/FP32
@@ -58,6 +60,7 @@ SCALING_FACTOR = CONFIG.get("scaling_factor", 1024)
 
 # Autograd switch
 AUTOGRAD_ENABLED = CONFIG.get("autograd", True)
+_CHECKPOINT_NO_GRAD = False    # True if checkpoint, not the user, switched autograd off
 
 
 # ===========================
@@ -144,11 +147,13 @@ def _require_gpu():
 
 
 def _apply_pending_seed():
-    """Seed CuPy once, even when a transfer precedes the first backend switch."""
+    """Seed CuPy once and let checkpoints start recording before the first draw."""
     global _CUPY_SEED_PENDING
     if _CUPY_SEED_PENDING:
         _cp.random.seed(SEED)
         _CUPY_SEED_PENDING = False
+    for start_recording in _gpu_recorders.get():
+        start_recording()
 
 
 def to_device(array, device: str):
@@ -436,25 +441,36 @@ def is_grad_enabled() -> bool:
 
 
 @contextmanager
+def _grad_mode(enabled, by_checkpoint=False):
+    """
+    Switch autograd in this block and restore the previous mode on exit.
+
+    The forward pass of `checkpoint` builds no graph, but it still records which inputs need
+    a gradient. A no_grad() block inside the segment has to cut that path too, and
+    AUTOGRAD_ENABLED alone is False in both cases. The innermost block decides.
+
+    Args:
+        enabled (bool): Whether operations build a graph.
+        by_checkpoint (bool): Whether `checkpoint` switches autograd off for its forward
+            pass. Defaults to False.
+    """
+    global AUTOGRAD_ENABLED, _CHECKPOINT_NO_GRAD
+    previous = AUTOGRAD_ENABLED, _CHECKPOINT_NO_GRAD
+    AUTOGRAD_ENABLED, _CHECKPOINT_NO_GRAD = enabled, by_checkpoint
+    try:
+        yield
+    finally:
+        AUTOGRAD_ENABLED, _CHECKPOINT_NO_GRAD = previous
+
+
 def no_grad():
-    global AUTOGRAD_ENABLED
-    _prev = AUTOGRAD_ENABLED
-    AUTOGRAD_ENABLED = False
-    try:
-        yield
-    finally:
-        AUTOGRAD_ENABLED = _prev
+    """Return a context manager in which operations build no graph. Their results are constants."""
+    return _grad_mode(False)
 
 
-@contextmanager
 def enabled_grad():
-    global AUTOGRAD_ENABLED
-    _prev = AUTOGRAD_ENABLED
-    AUTOGRAD_ENABLED = True
-    try:
-        yield
-    finally:
-        AUTOGRAD_ENABLED = _prev
+    """Return a context manager in which operations build a graph, also inside no_grad()."""
+    return _grad_mode(True)
 
 
 # Initialize once before other modules read the backend state.

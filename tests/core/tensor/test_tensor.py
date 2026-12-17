@@ -1,6 +1,8 @@
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+from io import BytesIO, TextIOWrapper
 from operator import add, mul, neg
 from pathlib import Path
 
@@ -8,6 +10,7 @@ import numpy as np
 import pytest
 import torch
 
+from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, check_grad, to_torch
 
 
@@ -52,6 +55,329 @@ def test_invalid_scalar_casts(lunar, value, dtype, error):
         ensure_tensor(value, dtype=dtype)
     with pytest.raises(error):
         ensure_tensor(value, dtype=dtype, like=like)
+
+
+@pytest.mark.parametrize(
+    "value,dtype",
+    [
+        (np.int64(300), "uint8"),
+        ([300], "uint8"),
+        ([[0, 255], [3, 300]], "uint8"),
+        ([0, 2**40], "int32"),
+    ],
+)
+def test_integer_constructor_overflow(lunar, value, dtype):
+    with pytest.raises(RuntimeError, match="overflow"):
+        torch.tensor(value, dtype=getattr(torch, dtype))
+    with pytest.raises(OverflowError):
+        lunar.Tensor(value, dtype=dtype)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        -1,
+        pytest.param(np.int64(-1)),
+        pytest.param([-1]),
+    ],
+    ids=["python", "numpy", "list"],
+)
+def test_uint8_rejects_negative_input(lunar, value):
+    # K-213 requires a strict range check even though torch wraps -1 to 255.
+    with pytest.raises(OverflowError):
+        lunar.Tensor(value, dtype="uint8")
+
+
+@pytest.mark.parametrize("value", [np.array(300), np.array([[-1, 0], [255, 300]])])
+def test_explicit_array_cast_wraps(lunar, value):
+    actual = lunar.Tensor(value, dtype="uint8")
+    assert actual.dtype == np.uint8
+    np.testing.assert_array_equal(actual.data, value.astype(np.uint8))
+
+
+@pytest.mark.parametrize(
+    "values", [[2, 1 + 2j], (2, 1 + 2j), [[2, 3], [4, 1 + 2j]]],
+    ids=["list", "tuple", "nested"],
+)
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        "complex64",
+        None,
+        "float32",
+        "float64",
+        "int64",
+    ],
+)
+def test_complex_sequence_constructor(lunar, values, dtype):
+    if dtype == "complex64":
+        actual = lunar.Tensor(values, dtype=dtype)
+        assert actual.dtype == np.complex64
+        assert_close_torch(actual, torch.tensor(values, dtype=torch.complex64))
+        return
+
+    # LunarLearn defaults to the real backend dtype, whereas torch infers complex.
+    if dtype is not None:
+        with pytest.raises(TypeError):
+            torch.tensor(values, dtype=getattr(torch, dtype))
+    with pytest.raises(TypeError):
+        lunar.Tensor(values, dtype=dtype)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64", "int64"])
+def test_complex_array_cast_warns(lunar, dtype):
+    data = np.array([1 + 2j, -3j])
+    with pytest.warns(np.exceptions.ComplexWarning):
+        actual = lunar.Tensor(data, dtype=dtype)
+    assert actual.dtype == np.dtype(dtype)
+    np.testing.assert_array_equal(actual.data, data.real.astype(dtype))
+
+
+@pytest.mark.parametrize("entry", ["constructor", "method", "assignment"])
+def test_complex_tensor_rejects_grad_tracking(lunar, entry):
+    values = [0.3 + 0.7j]
+    if entry == "constructor":
+        with pytest.raises(ValueError, match="(?i)complex"):
+            lunar.Tensor(values, dtype="complex64", requires_grad=True)
+        return
+
+    x = lunar.Tensor(values, dtype="complex64")
+    with pytest.raises(ValueError, match="(?i)complex"):
+        if entry == "method":
+            x.requires_grad_()
+        else:
+            x.requires_grad = True
+    assert not x.requires_grad
+
+
+@pytest.mark.parametrize("intermediate", [False, True], ids=["output", "intermediate"])
+def test_backward_rejects_complex_path(lunar, intermediate):
+    values = np.array([0.25, 2.0])
+    x = lunar.Tensor(values, requires_grad=True)
+    z = x * lunar.Tensor(1j, dtype="complex128")
+    assert_close_torch(z, to_torch(values) * 1j)
+    out = lunar.ops.abs(z).sum() if intermediate else z
+    with pytest.raises(RuntimeError, match="(?i)complex"):
+        out.backward(np.ones_like(out.data))
+
+
+def test_complex_scalar_in_real_loss(lunar):
+    # Once the scalar is promoted, K-109 must still reject the complex intermediate.
+    values = np.array([0.25, 2.0])
+    x = lunar.Tensor(values, requires_grad=True)
+    loss = lunar.ops.abs(x * 1j).sum()
+    assert_close_torch(loss, torch.abs(to_torch(values) * 1j).sum())
+    with pytest.raises(RuntimeError, match="(?i)complex"):
+        loss.backward()
+
+
+@pytest.mark.parametrize("field", ["data", "grad"])
+def test_tracked_tensor_rejects_complex_state(lunar, field):
+    x = lunar.Tensor([1.0, 2.0], requires_grad=True)
+    with pytest.raises(ValueError, match="(?i)complex"):
+        x.load_state_dict({field: np.array([1j, 2.0])})
+    np.testing.assert_array_equal(x.data, [1.0, 2.0])
+    assert x.grad is None
+
+
+@pytest.mark.parametrize(
+    "path", ["astype", "to", "concatenate", "checkpoint", "upstream", "leaf", "assigned data"]
+)
+@pytest.mark.filterwarnings("ignore:Casting complex values")
+def test_backward_rejects_every_complex_path(lunar, path):
+    from lunarlearn.core.tensor import checkpoint
+
+    x = lunar.Tensor([0.25, 2.0], requires_grad=True)
+    other = lunar.Tensor([1.0, 3.0], requires_grad=True)
+    upstream = np.array([1j, 2.0])
+    factor = lunar.Tensor(upstream, dtype="complex128")
+    with pytest.raises(RuntimeError, match="(?i)complex"):
+        if path == "upstream":
+            (x * other).backward(upstream)
+        elif path == "leaf":
+            x.backward(upstream)
+        else:
+            if path == "astype":
+                # The result is real again, so only the intermediate tensors are complex.
+                out = lunar.ops.abs(x.astype("complex128") * factor)
+            elif path == "to":
+                out = lunar.ops.abs(x.to(dtype="complex128") * factor)
+            elif path == "concatenate":
+                out = lunar.ops.abs(lunar.ops.concatenate([x, factor]))[:2]
+            elif path == "checkpoint":
+                out = checkpoint(lambda value: lunar.ops.abs(value * factor), x)
+            else:
+                x.data = upstream
+                out = lunar.ops.abs(x)
+            (out * 2.0).backward(np.ones(2))
+    assert x.grad is None
+
+
+@pytest.mark.parametrize("site", ["leaf", "intermediate", "parameter", "checkpoint"])
+@pytest.mark.parametrize(
+    "result", ["none", "real", "complex"]
+)
+def test_gradient_hook_result(lunar, ops_backend, site, result):
+    from torch.utils.checkpoint import checkpoint as torch_checkpoint
+
+    from lunarlearn.core.tensor import checkpoint
+
+    values = np.array([0.5, 2.0])
+    ref = to_torch(values, requires_grad=True)
+    if site == "parameter":
+        x = lunar.Parameter(values)
+        ref = torch.nn.Parameter(ref)
+    else:
+        x = lunar.Tensor(values, requires_grad=True)
+
+    calls = []
+
+    def hook(grad):
+        calls.append(grad)
+        if result == "none":
+            return None
+        return grad * (1j if result == "complex" else -3)
+
+    def segment(value, register):
+        hidden = value * 2
+        if site in ("intermediate", "checkpoint"):
+            register(hidden, hook)
+        return hidden * hidden
+
+    if site in ("leaf", "parameter"):
+        x.register_grad_hook(hook)
+        ref.register_hook(hook)
+    if site == "checkpoint":
+        actual = checkpoint(segment, x, lunar.Tensor.register_grad_hook)
+        expected = torch_checkpoint(segment, ref, torch.Tensor.register_hook, use_reentrant=False)
+    else:
+        actual = segment(x.to_compute() if site == "parameter" else x, lunar.Tensor.register_grad_hook)
+        expected = segment(ref, torch.Tensor.register_hook)
+    assert_close_torch(actual, expected)
+    if result == "complex":
+        with pytest.raises(RuntimeError, match="changed the type"):
+            expected.sum().backward()
+        with pytest.raises(RuntimeError):
+            actual.sum().backward()
+        assert x.grad is ref.grad is None
+    else:
+        expected.sum().backward()
+        actual.sum().backward()
+        assert_close_torch(x.grad, ref.grad)
+    assert len(calls) == 2
+    assert_close_torch(calls[1], calls[0])
+
+
+@pytest.mark.parametrize("real_first", [False, True], ids=["first", "middle"])
+def test_gradient_hook_rejects_complex_before_next_hook(lunar, ops_backend, real_first):
+    x = lunar.Tensor([0.5, 2.0], requires_grad=True)
+    ref = to_torch(x, requires_grad=True)
+    calls = []
+
+    def restore_real(grad):
+        calls.append(grad)
+        return abs(grad)
+
+    for register in (ref.register_hook, x.register_grad_hook):
+        if real_first:
+            register(lambda grad: grad * 3)
+        register(lambda grad: grad * 1j)
+        register(restore_real)
+
+    with pytest.raises(RuntimeError, match="changed the type"):
+        (ref * 2).sum().backward()
+    with pytest.raises(RuntimeError, match="complex"):
+        (x * 2).sum().backward()
+    assert not calls
+    assert x.grad is ref.grad is None
+
+
+def test_complex_list_to_bool(lunar, ops_backend):
+    values = [1j, 0]
+    actual = lunar.Tensor(values, dtype="bool")
+    assert actual.dtype == np.bool_
+    assert_close_torch(actual, torch.tensor(values, dtype=torch.bool))
+
+
+def test_complex_unsigned_sequence(lunar, ops_backend):
+    values = [2, 1j]
+    with pytest.raises(TypeError):
+        torch.tensor(values, dtype=torch.uint8)
+    with pytest.raises(TypeError):
+        lunar.Tensor(values, dtype="uint8")
+
+
+def test_rejected_complex_pass_changes_no_gradient(lunar):
+    x = lunar.Tensor([0.25, 2.0], requires_grad=True)
+    other = lunar.Tensor([1.0, 3.0], requires_grad=True)
+    calls = []
+    other.register_grad_hook(calls.append)
+    for parts in ([lunar.ops.abs(x * 1j), other * 2.0], [other * 2.0, lunar.ops.abs(x * 1j)]):
+        with pytest.raises(RuntimeError, match="(?i)complex"):
+            (parts[0] + parts[1]).sum().backward()
+        assert x.grad is None and other.grad is None and not calls
+
+
+@pytest.mark.parametrize(
+    "value,dtype",
+    [
+        ([-129, 0], "int8"),
+        ((np.int64(300), 0), "uint8"),
+        # NumPy infers float64 for this mix, which cannot hold 2**64 - 1 exactly.
+        ([np.uint64(2**64 - 1), np.int64(-1)], "int64"),
+        ([0.5, np.int64(300)], "uint8"),
+    ],
+    ids=["lower bound", "tuple", "mixed integers", "float"],
+)
+def test_integer_sequence_overflow(lunar, value, dtype):
+    with pytest.raises((RuntimeError, ValueError), match="(?i)overflow"):
+        torch.tensor(value, dtype=getattr(torch, dtype))
+    with pytest.raises(OverflowError):
+        lunar.Tensor(value, dtype=dtype)
+
+
+@pytest.mark.parametrize(
+    "value,dtype",
+    [
+        ([np.uint64(2**53 + 1), np.int64(-1)], "int64"),
+        ([-128, 127], "int8"),
+        ([[], []], "int64"),
+        ([0.5, -2.7], "int32"),
+    ],
+    ids=["mixed integers", "bounds", "empty", "float"],
+)
+def test_integer_sequence_matches_torch(lunar, value, dtype):
+    expected = torch.tensor(value, dtype=getattr(torch, dtype)).numpy()
+    actual = lunar.Tensor(value, dtype=dtype)
+    assert actual.dtype == expected.dtype and actual.shape == expected.shape
+    np.testing.assert_array_equal(actual.data, expected)
+
+
+@pytest.mark.parametrize(
+    "encoding",
+    [
+        pytest.param("cp1250"),
+        pytest.param("cp1252"),
+        "utf-8",
+    ],
+)
+def test_visualize_shared_subgraph(lunar, encoding):
+    x = lunar.Tensor([1.0, 2.0], requires_grad=True)
+    shared = x * x
+    root = shared + (-shared)
+    with TextIOWrapper(BytesIO(), encoding=encoding, errors="strict") as stream:
+        with redirect_stdout(stream):
+            root.visualize(mode="text")
+        stream.flush()
+        tree = stream.buffer.getvalue().decode(encoding)
+
+    lines = tree.splitlines()
+    assert lines[0].startswith("Tensor(") and "<- add" in lines[0]
+    assert sum("<- multiply" in line for line in lines) == 2
+    assert any(line.startswith("    Tensor(") for line in lines)
+    assert "(already visited)" in tree
+    if encoding == "utf-8":
+        assert "↳ (already visited)" in tree
 
 
 @pytest.mark.parametrize("requires_grad", [False, True])

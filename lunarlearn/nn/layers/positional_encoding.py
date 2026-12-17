@@ -4,6 +4,23 @@ from lunarlearn.core import Tensor, Parameter
 
 
 class PositionalEncoding(BaseLayer):
+    """Add positions to a tensor of shape (N, T, emb_dim).
+
+    Parameters
+    ----------
+    emb_dim, max_len : int
+        Feature width and maximum length of the position table.
+    mode : str, default="sinusoidal"
+        Use sine and cosine at angles t / 10000**(2*i/emb_dim) for pair i,
+        or "learnable" for a trained table. "rotary", "alibi", "relative"
+        and "none" leave the input unchanged.
+
+    Raises
+    ------
+    ValueError
+        For an unknown mode or a sequence longer than the selected table.
+    """
+
     def __init__(self, emb_dim, max_len, mode="sinusoidal"):
         super().__init__(trainable=True if mode == "learnable" else False)
         self.P = None
@@ -12,14 +29,18 @@ class PositionalEncoding(BaseLayer):
         self.mode = mode
 
         modes = ["sinusoidal", "learnable", "rotary", "alibi", "relative", "none"]
+        if mode not in modes:
+            raise ValueError(f"mode must be one of {modes}, got {mode!r}")
 
     def initialize(self, input_shape):
+        """Allocate a position table for learnable encodings only."""
         xp = backend.xp
         if self.mode == "learnable":
             scale = 1 / xp.sqrt(self.emb_dim)
             P = xp.random.randn(self.max_len, self.emb_dim) * scale
             self.P = Parameter(P, requires_grad=True)
         self.output_shape = input_shape
+        self._apply_param_settings()
 
     def _get_angles(self):
         xp = backend.xp
@@ -29,11 +50,15 @@ class PositionalEncoding(BaseLayer):
         return angles
     
     def forward(self, x: Tensor) -> Tensor:
+        """Return a tensor of the same shape with the selected encoding."""
         xp = backend.xp
         if self.output_shape is None:
             self.initialize(x.shape[1:])
 
         seq_len = x.shape[1]
+        if self.mode in ("sinusoidal", "learnable") and seq_len > self.max_len:
+            raise ValueError(f"Sequence length {seq_len} exceeds max_len={self.max_len}")
+        self.output_shape = x.shape[1:]
 
         if self.mode == "sinusoidal":
             angle_rads = self._get_angles()

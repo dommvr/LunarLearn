@@ -32,7 +32,7 @@ def test_module_moves_shared_state_and_cycles_without_following_graph(lunar, gpu
     child = Module()
     parent = lunar.Tensor([1.5, -2.0], requires_grad=True)
     child.output = (parent * 2).retain_grad()
-    child.output.backward(np.array([0.75, -0.5]))
+    child.output.backward(np.array([0.75, -0.5]), retain_graph=True)
     child.owner = root
     shared = child.output.data
     items = [child, shared]

@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-14 — F2.9 zakończone, M1 potwierdzony, F3 rozpisana. Następne zadanie to F3.1.
+Ostatnia aktualizacja: 2026-12-17 — punkt kontrolny F3.14 (M2 i M3 potwierdzone, K-421 → F3.14b, D-091–D-094). Następne zadanie F3.14a.
 
 ---
 
@@ -14,9 +14,1302 @@ Ostatnia aktualizacja: 2026-12-14 — F2.9 zakończone, M1 potwierdzony, F3 rozp
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.1 (T)** — zwalnianie grafu po `backward` i `checkpoint`. Potem F3.1N w Claude Code. |
-| Testy | F2.9 na `c132837`. `pytest` — 4618 passed (89 s). `pytest -m gpu` — 3899 passed (239 s). `slow` bez `gpu` i `network` — 60 passed (97 s). `network` — 2 passed. W każdym przebiegu 0 failed, 0 xfailed, 0 skipped. Ruff `lunarlearn` — 70 problemów. |
+| Następne zadanie | **F3.14a** — drobne poprawki warstw pomocniczych (T+N), kontrakt `Reshape` według D-092. Potem F3.14b (K-421, D-091) i F3.14c (K-472). |
+| Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. W Claude Code skrypt uruchamiaj w PowerShellu (K-472). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
+| Testy | F3.14 (`211daf2`). `pytest` — 5897 passed, 0 failed, 0 xfailed (85 s). `pytest -m gpu` — 4197 passed na GTX 1060 (685 s) i na RTX 4090, RunPod (107 s). Ruff — 67 problemów w `lunarlearn`, `tests` czyste. |
+
+### Punkt kontrolny F3.14
+
+Stan na `211daf2 (clean)`. Kodu ani testów nie zmieniono. Właściciel przyjął wszystkie rekomendacje (D-091–D-094).
+
+- **M2 i M3 potwierdzone bez powtarzania treningów.** `git diff --stat b1a9a7e HEAD -- lunarlearn` i `git diff --stat 7dd7901 HEAD -- lunarlearn examples` są puste
+  (od `b1a9a7e` w `examples` doszedł tylko `03_char_gpt.py`). M2: 82,39% / 81,91% na GTX 1060 (`fb6ee9b`) i 81,98% / 81,93% na RTX 4090, RunPod (`b1a9a7e`),
+  próg 70%. M3: strata walidacyjna 1,517552 / 1,527485 na RTX 4090, RunPod (`15eaec5 + uncommitted changes`, zacommitowane bez zmian jako `7dd7901`), próg 1,9.
+  Na GTX 1060 zapisano tylko 50 kroków (3,343311, zgodne z RTX do ok. 10⁻⁵). Próbki mają imiona postaci i układ dialogu. Właściciel uznał je za sensowny tekst (D-093).
+- **Testy.** `pytest` 5897 passed w 85 s (limit 2 min). `pytest -m gpu` 4197 passed: GTX 1060 685 s, RTX 4090, RunPod 107 s (22:30:52–22:32:45 UTC).
+  Lokalnie ok. 9 z 11 minut zajmują dwa testy treningowe `slow`. Stąd D-094: lokalnie `pytest -m "gpu and not slow"`, pełne `-m gpu` na podzie.
+  Ruff: 67 (F2.9: 70) — F841 18, B905 18, F401 12, B007 9, B006 6, F821 3, B904 1. Zasada Z-005 działa dalej.
+- **Pod.** `j3c526au4kieo1` (RTX 4090, EU-RO-1, wolumen `77rwos9kxi`) utworzony przez właściciela o 20:36:41 UTC, `restarts: 0`, `startedAt` = `createdAt`.
+  Agenci F3.6 (powtórka), F3.13 i F3.14 nie włączali ani nie zatrzymywali poda (D-090). Przebiegi wieczoru zajęły ok. 20 min (F3.6 4,4 min, F3.13 ok. 7,5 min
+  z testami, F3.14 22:30:52–22:35:40 UTC), a pod działał ok. 2,2 h (ok. 2 USD przy 0,89 USD/h). Większość kosztu to czas bezczynności: pod warto zatrzymać zaraz po raporcie.
+  Na koniec F3.14 pod `RUNNING`, bez działających zadań, pozostawiony właścicielowi.
+- **K-421 zmierzone** (RTX 4090, RunPod, `211daf2 (clean)`, sonda poza repo, losowe dane w kształtach przykładów, 30 kroków `Trainer`, `gc` wyłączony):
+
+| | CNN (M2) | CNN + AMP | GPT (M3) | GPT + AMP |
+|---|---|---|---|---|
+| Krok treningu: przyrost puli i liczby tensorów na krok | 0 | 0 | 0 | 0 |
+| `Trainer.evaluate` (`no_grad`) | 0 | 0 | 0 | 0 |
+| Forward + strata bez `no_grad()`, na partię | 604 MiB | 463 MiB | 1301 MiB | 953 MiB |
+| To samo przy włączonym `gc`, szczyt w 40 partiach | +9,5 GiB | +9,2 GiB | +22,2 GiB | +15,3 GiB |
+
+  Trening i przykłady nie są dotknięte. Forward poza `no_grad()` zostawia graf na 10–20 partii, bo `gc` zbiera go dopiero w starszych pokoleniach
+  (93–305 przebiegów pokolenia 0, 8–27 pokolenia 1). Na GTX 1060 (6 GB) wystarczy kilka partii do braku pamięci. `gc.collect()` zwalnia całość, więc jedyną
+  przyczyną jest cykl `out` ↔ `_backward`. Decyzja: D-091 (zadanie F3.14b).
+- **Prompty F3.15–F3.26.** Wszystkie wymienione pliki istnieją, a cytowane K są otwarte poza K-366 (naprawione w F3.9N, usunięte z F3.19) i K-095 (tło w F3.21N).
+  Poprawki wynikają z K-421: wstęp „Faza F3”, F3.15 pkt 5 (test słabych referencji po `backward` albo w `no_grad()`), F3.26N (iteracja potęgowa w `no_grad()`
+  albo na tablicach, nie przez `detach`; wzorzec jest już w `nn/layers/spectralnorm.py:28,35`), szkic F7 (`nn/gans/utils.py:76`).
+  Dopisek „pod RTX 4090”: F3.27, W3 i pomiar AMP z Z-095 (F4). Zadania F3.15–F3.26 nie potrzebują poda.
+- **D-076.** W F2 sześć przeglądów znalazło 26 niewykrywanych uszkodzeń i dało zadania F2.1a, F2.2a, F2.3a, F2.5a (oraz F2.6a i F2.8a).
+  W F3 dwanaście przeglądów (F3.1N-C–F3.11N-C) dopisało 45 funkcji testowych (ok. 830 linii) i żadne nie wymagało zadania na luki w testach.
+  Oszczędność: ok. 10 zadań T. Zadania F3.2a, F3.8a i F3.14a wynikły z nowych K, zgodnie z D-076. Zasada zostaje.
+- **Merge po M3.** `main` nie ma własnych zmian poza dwoma commitami merge, więc `git switch main && git merge --no-ff rework -m "Merge branch 'rework' after M3 (F3.14)"`
+  przejdzie bez konfliktów. Agent go nie wykonuje, czeka na polecenie właściciela (D-078).
+- **W3 nie jest gotowe.** Specyfikacje podstron istnieją tylko dla `home` i `autograd`, więc format 6 z 7 slotów W3 nie jest opisany (sesje T1–T3 strony).
+  W1 i W2 jeszcze nie ruszyły. Biblioteka daje potrzebne dane (`Trainer.history`, mapy uwagi z `MultiHeadAttention`), a `home.milestones` dla M3 ma decyzję D-093.
+  W3 wymaga poda (treningi M2 i M3).
+- **Z-087, Z-094, Z-095** rozpatrzone (§8). Nowych K i Z brak.
+- Zdalne GPU, Codex: właściciel potwierdził (2026-12-18), że konfiguracja z `docs/REMOTE_GPU.md` §4.2 jest wykonana, a Codex pracuje na podzie (F3.13). Wiersz „Zdalne GPU” w §1 zaktualizowany.
+
+### F3.13 — znakowy GPT na Tiny Shakespeare (M3)
+
+`examples/03_char_gpt.py` korzysta z `load_tiny_shakespeare(return_text=True)` (cache biblioteki), słownika 65 znaków i podziału tekstu 90/10 przed utworzeniem okien.
+Seed 42, losowe okna treningowe, T = 128, partia 64, `Transformer(decoder_only=True)`, d = 128, 4 głowy, 4 bloki, FFN 512, RoPE.
+`Trainer` dostaje logity (B·T, 65) i cele (B·T,), Adam z rozgrzewką przez 20 kroków do 0,0015 i liniowym spadkiem w drugiej połowie.
+Walidacja w float32 liczy średnią CrossEntropy po każdej parze kolejnych znaków w ostatnich 10% tekstu, włącznie z krótką końcówką.
+Generowanie w przykładzie używa temperatury 0,8, top-k = 10 i cache KV. Po 128 znakach odbudowuje cache z ostatnich 64. Bez zmian biblioteki i obejść, K-417 pozostaje w F7.
+
+Wszystkie wyniki GPU poniżej dotyczą `15eaec5 + uncommitted changes` (F3.13). Czas treningu obejmuje rozgrzewkę, średnia kroku pomija pierwsze 5 kroków i uwzględnia synchronizację GPU.
+Pamięć to maksimum `cupy.get_default_memory_pool().total_bytes()` po krokach treningu w procesie przykładu, łącznie z wolnymi blokami puli. Pomiar nie obejmuje kontekstu CUDA ani alokacji poza pulą.
+
+| Karta | Kroki | AMP | Strata walidacyjna | Trening | ms/krok | GiB |
+|---|---:|---|---:|---:|---:|---:|
+| GTX 1060 | 50 | nie | 3,343311 | 30,4 s | 623,31 | 1,348 |
+| GTX 1060 | 50 | tak | 3,343293 | 40,0 s | 798,59 | 1,021 |
+| RTX 4090, RunPod | 50 (test) | nie | 3,343323 | 33,5 s | 30,09 | 1,348 |
+| RTX 4090, RunPod | 2000 | nie | **1,517552** | 63,1 s | 30,90 | 1,348 |
+| RTX 4090, RunPod | 2000 | tak | **1,527485** | 97,4 s | 45,90 | 1,023 |
+
+AMP zmniejszyło rezerwację puli o 24,3% na GTX i 24,1% na RTX, ale wydłużyło krok odpowiednio o 28,1% i 48,5%.
+Porównując 50 kroków GTX z 2000 na RTX po rozgrzewce, RTX wykonuje krok ok. 20,2× szybciej bez AMP i 17,4× szybciej z AMP.
+Na RTX pierwszy krok testu 50 kroków trwał 32 s. Wyniki dotyczą tej konfiguracji, a pomiar GTX bez AMP częściowo pokrywał się z testami CPU.
+
+Komendy z katalogu repozytorium (17.12.2026 UTC, pod `j3c526au4kieo1`, RTX 4090, RunPod):
+
+```text
+python scripts/remote_gpu.py check --wait 300
+python examples/03_char_gpt.py --device gpu --steps 3 --batch-size 4
+python examples/03_char_gpt.py --device gpu --steps 50
+python examples/03_char_gpt.py --device gpu --steps 50 --amp
+python -m pytest -q -s -m "slow and network and gpu" tests/examples/test_char_gpt.py
+python scripts/remote_gpu.py run -- python -m pytest -q -s -m "slow and network and gpu" tests/examples/test_char_gpt.py
+python scripts/remote_gpu.py start F3.13-noamp -- python examples/03_char_gpt.py --device gpu
+python scripts/remote_gpu.py start F3.13-amp -- python examples/03_char_gpt.py --device gpu --amp
+python scripts/remote_gpu.py log F3.13-noamp --tail 45
+python scripts/remote_gpu.py log F3.13-amp --tail 45
+python scripts/remote_gpu.py status
+```
+
+- GTX 1060, próba 3 kroków z partią 4 przed uproszczeniem odczytu logitów podczas generowania: walidacja 4,188815, 19,2 s, 216,89 ms/krok po 2 krokach rozgrzewki, 0,101 GiB.
+- `tests/examples/test_char_gpt.py` po 50 krokach wymaga straty poniżej ln(65) − 0,5 ≈ 3,6744. GTX 1060 i RTX 4090, RunPod po 1 passed, 0 failed, 0 xfailed (97,69 i 61,18 s, zdalnie ok. 22:12–22:13).
+- RTX 4090, RunPod, `F3.13-noamp` 22:13:56–22:15:12, `F3.13-amp` 22:15:42–22:17:32, oba exit 0. Łącznie 186 s (0,052 h) z walidacją i generowaniem. Czasy według `started` i mtime `exit_code`.
+- Dodatkowa kontrola na CPU potwierdziła kolejność celów walidacji z krótką końcówką, 500 znaków po długim prompcie i zgodność logitów dla pozycji 128 z cache i bez (maks. różnica 1,09·10⁻⁶).
+- Szybkie testy `python -m pytest -q`: 5897 passed (112,67 s). `python -m pytest -q -m "gpu and not slow and not network"` na GTX 1060 i `python scripts/remote_gpu.py run --no-sync -- python -m pytest -q -m "gpu and not slow and not network"` na RTX 4090, RunPod: po 4193 passed (130,65 i 63,81 s, zdalnie ok. 22:17:40–22:18:50). Wszędzie 0 failed, 0 xfailed.
+- `ruff check lunarlearn tests --statistics`: 67 istniejących problemów. `ruff check examples/03_char_gpt.py tests/examples/test_char_gpt.py` czysty.
+- O 22:19 UTC `status` bez działających zadań, MCP `RUNNING`. Pod pozostawiony właścicielowi (D-090). Bez nowych K, Q ani Z.
+
+RTX 4090, RunPod, bez AMP, prompt `ROMEO:\n` i 500 nowych znaków:
+
+```text
+ROMEO:
+I will not stay, he would I am the nurse
+That I had, the wise and mocks of your high.
+
+LEONTES:
+At thou hast meet in the plate.
+
+LEONTES:
+Well, sir, in painted forget thee by discover:
+And he met the condation of the gods of treachery,
+What sentence with thine, both orgess are touch
+And was to the provost. By a tribunes stands,
+And frame in the honour of the gentleman harm;
+For thou shouldst, and my wife may go.
+
+CLARENCE:
+Will you are nothing defend; and his face?
+
+GREGORY:
+To him in the matter
+```
+
+RTX 4090, RunPod, AMP, ten sam prompt i 500 nowych znaków:
+
+```text
+ROMEO:
+The truth is not do stand fled on his brother,
+I am a brave him and patient by the bitter
+In burnt to make at as home and free day;
+And, whose words be now her dier souls
+To close the complexions of my beward:
+And that hath he, will the pinch of his prison,
+Or woe marking, and thy tears wounded by thine.
+
+DUCHESS OF YORK:
+I will go has were a pressent for a mirit,
+That hast not so fairer combined of cousin,
+To rive thing to your human to the sorrow.
+Welcome the proclaim'd with a good word.
+
+LUCI
+```
+
+### F3.12 — białe znaki w Unigram i BPE
+
+- `tests/tokenizer/test_whitespace.py` sprawdza 9 presetów, własne wzorce z `build_regex` i brak wzorca.
+  Domyślny Unigram scala odstępy i pomija skrajne, BPE bez wzorca zachowuje je w obu trybach.
+  Przy wyłączonych `keep_whitespace` i `leading_space` pozostają same słowa.
+- Przed naprawą 324 nowe przypadki przeszły, a 66 ujawniło K-046 (ścisły xfail).
+  Na kopii poza repo po usunięciu tylko pierwszego znacznika przeszło 390/390.
+  W `test_unigram_boundary_whitespace` dopisanie `.strip()` dało 66 porażek,
+  `.lstrip()` i `.rstrip()` po 55 (odpowiednio m.in. `" ala"` i `"ala "`).
+- Testy w `3f8e398` — pełny szybki zestaw 5831 passed, 0 failed, 66 xfailed.
+  Po naprawie K-046 usunięto marker xfail. W `tests/tokenizer/` przeszły wszystkie 433 przypadki.
+
+### Przegląd F3.11N-C — F3.11 i F3.11N
+
+Sprawdzono `d1a700a`, `6fa6b57` i `5e3ec84`. Naprawy są poprawne matematycznie i usuwają przyczyny, bez obejść. W N z testów usunięto wyłącznie markery
+`xfail` (zostały nieaktualne komentarze o kolejności K w `test_transformer.py:77,147,181,201,237` i `test_blocks.py:184` oraz `pytest.param` bez markerów).
+Zmiany obejmują tylko pliki z zakresu. `Dense` bez zmian, więc pkt 4 nie dotyczy (F2.3 przechodzi w pełnym `pytest`). Opis commita poprawnie wyprowadza
+K-412: dL/dz = (diag(p) − ppᵀ)(softmax(p) − y), co przy jednostajnym p daje (softmax(p) − y)/V. Nowe K-470 i K-471 (poza zakresem), propozycja Z-087.
+Dopisano 8 przypadków (D-076).
+
+- **Model enkoder–dekoder kontra torch** (pkt 1 i 5). Niezależny model z `nn.TransformerEncoderLayer` i `nn.TransformerDecoderLayer` (2 + 2 warstwy,
+  `norm_first` True i False), `F.embedding(padding_idx=0)` i `F.linear` z tym samym W, prawy padding źródła i celu, także `encoder_only` i `decoder_only`.
+  Strata, gradienty wszystkich parametrów i parametry po każdym z 20 kroków: Adam, SGD, SGD z zanikiem 0,1 (w torch sprzężony, tu odłączony, dla SGD
+  bez momentu to ten sam krok) i AdamW z zanikiem 0,05. CPU float64: 24/24 konfiguracji do 2·10⁻¹². GPU float32: 24/24 do 6·10⁻⁵. Wiersz paddingu W
+  zgadza się z torch, czyli projekcja go uczy, a wyszukiwanie nie.
+- **Wspólna waga po wczytaniu stanu i przeniesieniu** (pkt 2). 45 sprawdzeń dla trzech odmian: stan wczytany do świeżego modelu przed pierwszym forwardem,
+  do modelu już zainicjalizowanego, świeży model ze stanem przeniesiony `to("gpu")` przed forwardem, zainicjalizowany model przeniesiony na GPU oraz stan
+  z GPU wczytany do świeżego modelu na CPU. Za każdym razem `linear.W is enc_embedding.W`, bias (1, V) leży na właściwym urządzeniu, `parameters()`
+  podaje W raz, a po kolejnych krokach Adama tablica wyszukiwania jest tą samą tablicą co projekcja.
+- **Cache w partii z paddingiem** (pkt 3 i 6). Dekoder i enkoder–dekoder, 6 trybów pozycji, `pre` i `post`, GQA 4/4, 4/2 i 4/1, dwie warstwy dekodera,
+  partia 3 z lewym, prawym i środkowym paddingiem celu oraz paddingiem źródła. Podziały po tokenie, 2+1+3, 3+3 i 1+4+1, a także zachłanne generowanie
+  6 tokenów z promptów różnej długości z lewym paddingiem. 3074 porównania z pełnym forwardem na CPU (10⁻⁹) i GPU (2·10⁻⁴), bez rozbieżności.
+  Cache uwagi krzyżowej to ten sam obiekt we wszystkich krokach i ma długość źródła. `encoder_only` z `use_cache=True` zwraca `None` i ten sam wynik.
+- **Uwaga własna po zmianie MHA** (pkt 6). Obecna MHA i wersja sprzed `6fa6b57` z tymi samymi wagami: 4 kernele × 5 trybów (z losowym `rel_bias`)
+  × GQA 4/4, 4/2 i 4/1 × z maską i bez × podziały cache 5, 2+3 i po tokenie. Wynik oraz gradienty x, Wq, Wk, Wv, Wo i `rel_bias` są identyczne bit w bit
+  na CPU (360 konfiguracji). Na GPU różnica wynosi najwyżej 1,5·10⁻⁵. Testy F3.9, F3.9N-C, F3.10 i F3.10N-C przechodzą bez zmian na CPU i GPU.
+- **Kontrola czułości** na kopii poza repo. Wykryto 11/11 zmian z promptu T, w tym osobno samo ALiBi i relative w uwadze krzyżowej. Wykryto też 12 z 16
+  własnych zmian: pominięte lub przesunięte o jeden pozycje w cache (`test_model_cache`), brak maski krzyżowej lub maski enkodera (`test_padding_isolation`,
+  `test_transformer`), ujemny `padding_idx` bez normalizacji i `True` jako indeks (`test_embedding.py`), wiązanie W bez inicjalizacji `Dense`, `pad_idx`
+  nie z embeddingu, RoPE zapytań bez przesunięcia, `encoder` zawsze zwracający krotkę oraz `if self.cross_attn`. Przeżyły trzy uszkodzenia: zapomniana
+  maska paddingu prefiksu, brak maski przyczynowej po prefiksie i maska paddingu zapisana tylko z pierwszego kawałka. Dotychczasowe testy cache modelu
+  podają pojedyncze tokeny bez paddingu. Czwarta przeżyła zmiana (cache krzyżowy zwracany jako `None`, czyli K i V kontekstu liczone w każdym kroku)
+  jest dozwolona przez D-085.
+- **Dopisany test** `test_transformer.py::test_model_cache_padded_chunks` (dekoder i enkoder–dekoder × learnable i rotary × CPU i GPU, 8 przypadków).
+  Partia 2 z lewym i środkowym paddingiem celu oraz paddingiem źródła, kawałki 2+1+3, porównanie z pełnym forwardem i długość cache. Wykrywa wszystkie
+  trzy przeżyłe uszkodzenia (po 4 porażki na CPU).
+- **Uwagi drobne, bez K.** (1) Enkoder–dekoder przy dekodowaniu z cache liczy enkoder od nowa w każdym kroku, choć uwaga krzyżowa bierze K i V z cache
+  (`transformer.py:191-193`). Wynik jest poprawny, koszt rośnie o jeden przebieg enkodera na krok. Do rozważenia przy generowaniu T5 w F7.
+  (2) Pierwszy forward tworzy losową macierz (V, d) w `Dense` tylko po to, by ją zastąpić wspólną W (`transformer.py:222`). To jednorazowy koszt
+  i przesunięcie generatora, a komentarz wyjaśnia powód. (3) Kosmetyka testów opisana wyżej.
+
+### F3.11N — bloki, Transformer i Embedding (`6fa6b57`)
+
+- Usunięto wyłącznie markery `xfail` z F3.11. Przechodzą też testy uwagi F3.10 i F3.10N-C oraz przeuczenie tekstu na CPU.
+- Wspólny parametr W trafia do projekcji po inicjalizacji `Dense` i odtworzeniu stanu. Bez zmian w `Dense` i w sygnaturach wywołań.
+  Maska dekodera może być parą masek uwagi własnej i krzyżowej. Cache warstwy ma klucze `self` i `cross`.
+  Przy paddingu pierwsza warstwa przechowuje też maskę kluczy prefiksu dla całego stosu.
+- Dodatkowa sonda CPU float64 dla sześciu trybów pozycji, dwóch warstw dekodera i GQA (2/1).
+  Fragmenty długości 2, 1 i 2 z paddingiem dały logity pełnego przebiegu (atol i rtol 1e-10).
+  Klucze kontekstu zachowały tożsamość. Po wczytaniu stanu z niezerowym biasem pierwszy wynik i współdzielenie W były poprawne.
+  Konstruktor `GPT2Small(vocab_size=16)` działa. K-269 w BERT i K-417 zostają w F7. Bez nowych K, Q ani Z.
+
+### F3.11 — testy bloków i Transformer
+
+93 nowe przypadki. Bez zmian w bibliotece, decyzjach, Q i Z. Następne F3.11N obejmuje także K-469 ukryte za K-232.
+Wyniki poniżej dotyczą tylko nowych przypadków (passed / xfailed). Wszystkie xfail są ścisłe i podają pierwszą przeszkodę.
+
+| Grupa | CPU szybkie | GPU | slow | Przyczyny |
+|---|---|---|---|---|
+| Bloki i FeedForward | 21 / 9 | 17 / 0 | — | K-404, K-411, K-466 |
+| Maski sekwencji | 3 / 0 | 2 / 1 | — | K-413 (`None` na GPU) |
+| Transformer | 3 / 14 | 0 / 7 | 0 / 1 | K-232, K-269, K-413, K-414, dalej K-404, K-411, K-412, K-453, K-469 |
+| Embedding | 2 / 9 | 2 / 2 | — | K-453, K-454 |
+
+- PyTorch CPU z tymi samymi wagami, `norm_first` w obu wariantach, mnożenie gałęzi przed dodaniem skrótu,
+  gradienty wejścia, pamięci i parametrów. Model referencyjny rozdziela wkłady wyszukiwania i projekcji do gradientu W.
+  `padding_idx=-1` działa dla samego wyszukiwania, a z projekcją ujawnia K-453. Maski przesuwanych okien pozostają w F3.19 (K-416).
+- Na kopii poza repo po tymczasowym usunięciu znanych przeszkód test modelu z cache wykrył K-469.
+  Po uwzględnieniu długości prefiksu wszystkie cztery pliki z `--runxfail`, GPU i slow dały 150 passed,
+  w tym przeuczenie tekstu i `autocast`. W repo te dwa testy zatrzymuje konstruktor (K-232).
+- Kontrola czułości na kopii, wykryto 11/11 pojedynczych zmian. `test_block` wykrył normalizację po złej stronie
+  skrótu i pominięcie `res_scale`. `test_decoder_cache` wykrył wspólny cache i ponowne doklejanie kontekstu (12 zamiast 6).
+  `test_padding_isolation` wykrył użycie maski źródła dla celu, `test_initial_logits` softmax na wyjściu,
+  `test_transformer` kopię W i brak biasu, `test_padding_contributions` hook na parametrze,
+  a `test_cross_positions` osobno RoPE i ALiBi w uwadze krzyżowej.
+
+### Przegląd F3.10N-C — F3.10 i F3.10N
+
+Sprawdzono `5099bb3`, `d2d3bfc` i `f5f74d5`. Naprawy są poprawne matematycznie i usuwają przyczyny. W N z testów usunięto wyłącznie markery `xfail`
+(zostały nieaktualne komentarze o K w `test_attention.py:47`, `test_positional_bias.py:44,65` i nad `test_cache` oraz `pytest.param` bez markerów).
+Opis commita poprawnie wyprowadza, że iloczyn po RoPE zależy tylko od j − i. Zmiany obejmują tylko 7 plików z zakresu, publiczne sygnatury
+bez zmian. Nowe K-465–K-467, pytania Q-21 i Q-22 (rozstrzygnięte, D-085 i D-086), propozycje Z-085 (przyjęta, F3.11) i Z-086 (przyjęta, F3.14a). Dopisano 14 przypadków (D-076).
+
+- **Referencja MHA w torch** (punkt 1). Niezależna implementacja: projekcje, GQA przez `F.scaled_dot_product_attention(enable_gqa=True)`,
+  RoPE na liczbach zespolonych, nachylenia ALiBi z oryginalnego `get_slopes` Press et al., odchylenie względne `table[h, c + i − j]` (0 poza
+  tabelą). Losowe konfiguracje: 4 kernele, tryby none, sinusoidal, rotary, alibi i relative, H ∈ {1, 2, 3, 4, 6, 8} z każdym dzielnikiem jako
+  `n_kv_heads`, d_k ∈ {2, 4, 6}, B 1–3, T 1–7, uwaga krzyżowa z S 1–8, maski (T, S), (B, 1, 1, S) z całą próbką zasłoniętą i (B, H, T, S).
+  Wynik, wagi i gradienty x, kontekstu, Wq/Wk/Wv/Wo i `rel_bias`: CPU float64 300/300 do 5·10⁻¹², GPU float32 200/200, GPU `autocast`
+  (wynik float16) 200 konfiguracji w granicach float16. Największy błąd względem normy wyniósł tam 1,2·10⁻³ (dWk, GQA 8/1). Większe błędy
+  względne wystąpiły tylko przy gradiencie wyroczni ≈10⁻¹⁴.
+- **Cache kontra pełny forward** (punkt 2). 4 kernele × 6 trybów × `n_kv_heads` 1, 2 i 4 × długości 1, 4 i 7 × podziały (po tokenie, 3+1+3,
+  2+5, 4+2+1 i inne), B = 3, z lewym paddingiem jednej próbki i bez niego. W 3600 krokach wynik, wagi i kształt cache są zgodne na CPU (10⁻⁹)
+  i GPU (10⁻⁴).
+- **Przeciek przyszłości** (punkt 3). Zmiana tokenów późniejszych niż t (×10) dla kernela przyczynowego oraz SDPA, Flash i Local z maską
+  trójkątną, w trybach None, alibi i relative, z paddingiem i bez. W MHA także rotary oraz GQA 4/1 i 4/4. Wynik na pozycjach ≤ t jest
+  identyczny bit w bit, a gradient K, V i x na pozycjach > t dokładnie zerowy. Po 680 sprawdzeń na CPU float64, CPU float16 (tensory float16),
+  GPU float32 i GPU `autocast`, bez przecieków. Sonda wykrywa maskę przesuniętą o jeden (170 przecieków).
+- **Wiersz w całości zasłonięty** (punkt 4). MHA z 4 kernelami, trybami none, rotary, alibi i relative oraz GQA 4/1 i 4/4: pusty wiersz jednej
+  głowicy, cała próbka zasłonięta, pierwszy klucz zasłonięty przy kernelu przyczynowym. Gradienty x, projekcji i `rel_bias` są skończone,
+  gradient pozostałych próbek równy liczonemu dla nich osobno, a zasłonięta próbka ma gradient zero. 289 sprawdzeń na CPU, GPU i w `autocast`.
+  Wyjątek: `LinearAttention` w `autocast` (K-465). Usunięcie `where(mask.any(...))` w `_attend` niczego nie zmienia, bo backward `where`
+  zatrzymuje NaN z softmaxu. To zabezpieczenie forwardu, nie warunek poprawności.
+- **Uwaga krzyżowa przy dekodowaniu** (K-466). Pełny forward uwagi krzyżowej w trybach rotary, alibi i relative liczy pozycje zapytań od 0.
+  Zapytanie dekodowane samo znów dostaje pozycję 0, a cache podany z `context` dokleja kontekst ponownie. F3.11 pkt 3 wymaga zgodności token
+  po tokenie, a zakres F3.11N nie obejmuje MHA (Q-21, Z-085).
+- **Drobne.** `MultiHeadAttention(attention=LinearAttention)` z maską z `make_pad_mask` kończy się `ValueError` (K-467). W trybie relative
+  zakres tabeli ustala pierwsze wywołanie, a dalsze odległości dostają 0. Publikacje przycinają odległość (Q-22 → D-086, K-468).
+
+**Kontrola czułości na kopii poza repo.** 39 uszkodzeń, każde osobno, `tests/nn/transformer` z GPU. Wykryto wszystkie 8 zmian z promptu T w 9 wariantach (RoPE
+tylko dla Q osobno: w MHA `test_decoding_positions[rotary]`, w `apply_rope` `test_rope_complex` i `test_rope_translation`). Z 30 własnych
+wykryto 23: Q od 0 i K od prefiksu w RoPE, cache po obrocie, ALiBi i relative bez przesunięcia, pominięta ścieżka z przesunięciem w MHA
+(`test_cache`), powielanie głowic przez `concatenate` zamiast `repeat` (`test_grouped_projections[2]`), puste wiersze bez zerowania
+(`test_sdpa[*-empty]`), węższe okno i prawa granica od T (`test_local_cross_attention`), brak ustawień i `trainable` (`test_relative_parameter`,
+`test_relative_trainable`, `test_parameter_settings`), `d_kv` od liczby głowic KV, dropout w ewaluacji, skala jako tablica float64
+(`test_gpu_score_dtype`), znak i nieparzyste nachylenia ALiBi, połówki zamiast par i zła podstawa częstotliwości RoPE, utrata maski użytkownika
+w kernelu przyczynowym, ignorowana maska w `LinearAttention`, bias wycinany w złych osiach w `LocalAttention`. Przeszły: (1) trójkąt przyczynowy
+bez przesunięcia o cache, (2) okno lokalne bez przesunięcia, (3) szerokość zapisanej tabeli `rel_bias` pominięta przy krótszym pierwszym
+wywołaniu, (4) Flash bez odjęcia maksimum. Wszystkie cztery wykrywają dopisane testy. (5) Brak `where(mask.any)` jest równoważny, a (6) znak
+j − i i (7) środek tabeli przesunięty o 1 to tylko inna spójna konwencja układu tabeli. Trzy dodatkowe uszkodzenia urządzenia (NumPy zamiast
+`xp` w RoPE, ALiBi i relative) przechodzą testy i sondę cache na GPU, bo `ensure_tensor` przenosi dane na urządzenie. Nie są błędami.
+
+**Dopisane testy (D-076).** `test_multihead_attention.py::test_cache_chunks` (12 przypadków: Causal, Local z oknem 1 i Flash × none, rotary,
+alibi i relative, GQA 4/2, B = 3, fragmenty 2+1+3, wynik i wagi względem pełnego forwardu) wykrywa (1) i (2). `test_lazy_state_longer_table`
+(stan po sekwencji długości 7 wczytany do nowej warstwy, pierwsze wywołanie długości 4) wykrywa (3). `test_attention.py::test_flash_large_scores`
+(logity rzędu 10³, wyrocznia SDPA, gradienty Q, K i V) wykrywa (4).
+
+### F3.10N — naprawy uwagi i MultiHeadAttention (`d2d3bfc`)
+
+Wszystkie 87 przypadków F3.10 przechodzi (84 CPU, 3 GPU), w tym 64 wcześniejsze xfaile.
+W testach usunięto tylko markery. Bez zmian w `WindowAttention`, blokach i publicznych sygnaturach.
+K-205, K-405–K-410 i K-458–K-464 zamknięte. Bez nowych K, D, Q i Z.
+
+- Przy dekodowaniu Q zaczyna od długości prefiksu, a całe K od zera. Dotyczy to RoPE, ALiBi,
+  różnic i−j, trójkąta przyczynowego i okna lokalnego. Bez cache obie sekwencje zaczynają od zera także dla T ≠ S.
+- `rel_bias` ma kształt `(H, 2 * max_len - 1)`. Zakres ustala `initialize(n_heads, max_len)`, pierwszy forward
+  lub wczytany stan. Dalsze odległości otrzymują zero, co pozwala zachować obiekt parametru i stan optymalizatora.
+  Aby uczyć wszystkie odległości, przy zmiennych długościach ustaw `max_len` przed treningiem.
+- Dodatkowe próby CPU i GPU porównały cztery kernele z SDPA (T=6, S=3, całkowicie zasłonięta próbka,
+  puste okna lokalne, gradienty Q/K/V). Po wczytaniu stanu dekodowanie przyczynowe fragmentami 1+3+3
+  zgadzało się z pełnym przebiegiem dla GQA 6/2 z RoPE, ALiBi i niezerowym `rel_bias`. Cache porównano z projekcjami.
+- Zgodność CPU i GPU w float32 w 13 konfiguracjach GQA 6/2 (cztery kernele × trzy tryby pozycji oraz
+  uwaga liniowa z RoPE) objęła wyniki, dostępne wagi uwagi i gradienty wejścia oraz parametrów.
+  GPU uruchomiono z osobnym `CUPY_CACHE_DIR` i `OMP_NUM_THREADS=1`.
+- W piaskownicy GPU dało 4160 passed i 1 failed. Odczyt archiwum CIFAR-10 w profilu użytkownika zwracał
+  `PermissionError`. Poza piaskownicą sam test przykładu przeszedł z dokładnością 63,95% po jednej epoce.
+
+### F3.10 — testy uwagi i MultiHeadAttention
+
+T na rework. Bez zmian biblioteki i PLAN.md. Razem z GPU 23 passed, 0 failed, 64 xfailed.
+Każdy xfail jest ścisły i wskazuje pierwszą przeszkodę. Na kopii poza repo po tymczasowym usunięciu przyczyn
+`--runxfail` dało 87 passed na CPU i GPU. GPU z osobnym CUPY_CACHE_DIR i OMP_NUM_THREADS=1.
+
+| Grupa | passed | xfailed | K |
+|---|---:|---:|---|
+| Kernele, maski, dropout, Q/K/V | 13 | 20 | K-205, K-405, K-408, K-458–K-460 |
+| MHA, projekcje, GQA, stan, cache (CPU) | 8 | 19 | K-406, K-407, K-409–K-410, K-461 |
+| MHA GPU, float32 i autocast | 2 | 1 | K-464 |
+| Pozycje, rel_bias, dekodowanie dwóch tokenów po prefiksie | 0 | 24 | K-406, K-407, K-409, K-461–K-463 |
+
+SDPA i torch.nn.MultiheadAttention potwierdzają zwykłą uwagę własną, krzyżową, przyczynową z maską i cache.
+Po samej poprawce K-205 padding 4D daje (2,1,2,3,5,4) zamiast (2,3,5,4) przez K-405.
+W K-408 kod już sumuje po czasie, ale (B,H,1,d) wymaga transpozycji do (B,H,d,1).
+Dla K-406 test prostokątnego biasu bez cache liczy obie pozycje od 0, przy dekodowaniu Q zaczyna od długości prefiksu.
+LocalAttention: po K-406 wycinać dwie ostatnie osie biasu (wiersz 43). W K-407 osobno sprawdzić K-461 i K-463.
+Dla K-410 testy porównują wszystkie sześć trybów z pełnym przebiegiem, w tym niezerowe uczone odchylenia.
+Dla K-409 i K-406 dodatkowo porównują dekodowanie z obliczeniem w torch bez cache.
+
+Kontrola czułości na kopii z tymczasowymi poprawkami, każda zmiana osobno, 8/8 wykrytych:
+
+| Zmiana | Test, który upadł |
+|---|---|
+| Bez dzielenia przez √d | `test_sdpa[None-ScaledDotProductAttention]` |
+| Maska dopiero po softmaxie | `test_sdpa[matrix-ScaledDotProductAttention]` |
+| Zamiana czasu i głowic przez pominięcie transpozycji | `test_mha[self]` |
+| RoPE tylko dla Q | `test_rope_complex[0]` |
+| Cache po powieleniu głowic | `test_cache[none-2]` |
+| ALiBi od i=0 | `test_alibi_slopes[8-3-3]` |
+| Suma mianownika po cechach | `test_linear_attention[3-6-elu]` |
+| Maska przyczynowa z k=1 | `test_causal_prefix` |
+
+Bez nowych D, Q i Z. F3.10N już obejmuje wszystkie xfaile. Poziom całego modułu pozostaje L0 do napraw.
+
+### Przegląd F3.9N-C — F3.9 i F3.9N
+
+Sprawdzono `35e4f69`, `5431ac4` i `dc44474`. Naprawy są poprawne i usuwają przyczyny. W N z testów usunięto wyłącznie markery `xfail`
+(zostały dwa nieaktualne komentarze o zasłoniętych K). Opisy commitów poprawnie wyjaśniają błędy, także przesunięcie masek dropout przy
+rekalkulacji (dy/dx = maska dla y = maska · x). D-084 (opcjonalny `padding_idx`) wynika wprost z promptu F3.9N. Bez zmian w `amp/`.
+Nowe K-453–K-457, propozycje Z-083 (przyjęta, F3.11) i Z-084 (przyjęta, F3.14a). Dopisano 2 przypadki (D-076).
+
+- **Trening względem PyTorcha** (punkty 1–3). `Embedding(7, 5, padding_idx=2)` i uczone `PositionalEncoding(5, 8)`, 20 kroków SGD, Adam i AdamW,
+  SGD z zanikiem wag 0,3 i AdamW z 0,3. Każdy krok ma padding i powtórzony indeks, a długość sekwencji zmienia się 3 → 8 → 5 → 1 i partia 2 ↔ 3.
+  Wyrocznia `nn.Embedding(padding_idx=2)` i `nn.Parameter` z tymi samymi wagami. Wagi po każdym kroku zgodne do 10⁻¹⁰ (CPU, float64) i 2·10⁻⁵
+  (GPU, float32) we wszystkich 20 konfiguracjach (także z wierszem paddingu ustawionym na niezerowy). Wiersz paddingu zachowuje się jak
+  w PyTorchu: zerowy zostaje zerem, niezerowy maleje tylko przez zanik wag (SGD o 1,17, AdamW o 0,667, tak samo w torch). Kształty wag
+  się nie zmieniają. Ponowne losowanie wag przy kolejnym wywołaniu Embedding, PositionalEncoding i ClassEncoding wykrywają istniejące testy.
+- **Wiązanie wag** (K-453). Hook paddingu jest zarejestrowany na parametrze, więc zeruje też gradient wiersza paddingu z innych użyć tej
+  samej wagi. `ops.matmul(emb(ids), W.T)` daje w LunarLearn gradient wiersza 0 równy zeru, a w PyTorchu [0,733; −0,202; −0,646].
+  `Transformer` wiąże `linear.W` z `enc_embedding.W` (`transformer.py:82`), a F3.11 pkt 8 wymaga sumy obu udziałów jak w torch.
+- **K-419** (punkt 5). Sonda zapisuje maski z wyników `Dropout` i `DropPath` i liczy w PyTorchu pochodną zwróconego wyniku. Zgodne na CPU
+  i GPU po 5 ziaren: blok leniwy, zagnieżdżony `CheckpointBlock`, blok z częścią wag gotową, stan wczytany do nowego leniwego bloku (płaskiego
+  i zagnieżdżonego; wagi równe źródłu). Na pakiecie z `35e4f69` na CPU wszystkie te warianty dają błąd gradientu 8–25. Tryby warstw
+  po rozgrzewce przywrócone, BatchNorm zgodny z `torch.utils.checkpoint`.
+- **Powtarzalność na GPU** (punkt 4). `DropPath` sam i `CheckpointBlock` (płaski i zagnieżdżony, leniwy i gotowy) z `DropPath`
+  i `Dropout` dają przy tym samym ziarnie identyczne wyniki i gradienty bit w bit, na CPU i GPU.
+- **K-444 i K-445** (punkt 6). `DepthwiseSeparableConv2DTranspose`: jądra 3, (2, 3) i 1, kroki 1, 2, 3 i (1, 3), padding 0, 1, „same” i (1, 0),
+  dwa rozmiary wejścia. We wszystkich 96 konfiguracjach na CPU i GPU `output_shape` po samym `initialize` równa się kształtowi pierwszego
+  forwardu i rozmiarowi `F.conv_transpose2d` (dla paddingu liczbowego). Drugi rozmiar wejścia nie zmienia wag. Komunikaty `MaxPool2D`
+  i `AveragePool2D` podają wartość użytkownika (`True`, `(2, 2)`, `2.0`, `'valid'`), `np.int64` jest przyjmowane i zamieniane na `int`.
+  Oba pliki testów przechodzą z GPU.
+- **K-449** (punkt 7). Hook `out * 0.5` na wejściu LayerNorm, GroupNorm, InstanceNorm, RMSNorm i BatchNorm2D (trening i ewaluacja), GPU:
+  w `autocast`, w `checkpoint(layer, x)` i w `CheckpointBlock` liczba wywołań w forwardzie jest jak bez `autocast` (3, 1, 3, 2, 3 i 1),
+  rekalkulacja wywołuje je ponownie, a wynik i gradient wejścia są zgodne z przebiegiem bez `autocast` i bez `checkpoint` (dx do 4·10⁻⁴
+  względnie, float16). Testy F3.8a i F3.8a-C są niezmienione i przechodzą z GPU.
+- **Rozgrzewka przy każdym kroku** (K-455). Warunek w `CheckpointBlock` traktuje jak leniwą warstwę każdy `BaseLayer` z `trainable=True` bez
+  parametrów i `output_shape`. `ModuleList` i zagnieżdżony `CheckpointBlock` bez wag spełniają go zawsze, więc blok robi dodatkowy forward
+  w `no_grad()` w każdym kroku (sonda z licznikiem wywołań: 2 zamiast 1). Poprawność bez zmian.
+- **Drobne.** `Embedding(6, 4, padding_idx=True)` zeruje całą tabelę i gradient wszystkich wierszy na obu urządzeniach, a `padding_idx=6` pada
+  dopiero przy pierwszym forwardzie surowym `IndexError` (K-454). `Reshape(-1, 3, 4).initialize((12,))` ustawia `output_shape == (12,)`,
+  choć wynik ma próbki (3, 4); `test_reshape` nie sprawdza tej wartości (K-456). `PatchMerging` sprawdza długość przez `assert` (K-457).
+  `DropPath` nie ma docstringu, a komunikat „keep_prob must be in (0, 1].” nie podaje wartości (§6.2, poza zakresem N).
+
+**Kontrola czułości na kopii poza repo.** 29 uszkodzeń, każde osobno, odpowiednie pliki testów z GPU. Wszystkie 15 z promptu T wykryto: brak
+zerowania gradientu paddingu (`test_lookup`, `test_padding_grid_gradient`), zamiana sin i cos oraz wykładnik bez czynnika 2 (`test_positions`),
+zamiana H i W łatek oraz siatka zapamiętana z pierwszego obrazu (`test_patches`), maska na element i brak dzielenia (`test_drop_path`), brak
+rozgrzewki przed `checkpoint` (`test_lazy_checkpoint`), kształt bez kroku (`test_separable_initialize_shape`), krotka w komunikacie
+(`test_pool_message`), pominięte przeniesienie hooków osobno w każdej z pięciu normalizacji (`test_autocast_input_hook`,
+`test_batchnorm_autocast_input_hook`). Z 14 własnych 12 wykryto: `all` zamiast `any` w warunku rozgrzewki, brak przywrócenia trybów,
+rozgrzewka w trybie treningu (`test_checkpoint_statistics`), dopuszczone ujemne indeksy, ponowna inicjalizacja przy każdym wywołaniu
+w Embedding, PositionalEncoding i ClassEncoding, `>=` w limicie `max_len`, brak ustawień w Embedding, brak ustawień depthwise
+(`test_transpose_parameter_settings`), padding pominięty w etapie depthwise, brak górnej granicy paddingu poolingu. Przeszły: szukanie leniwych
+warstw tylko na najwyższym poziomie bloku oraz zły `output_shape` w `Reshape` (sama wartość jest błędna, K-456, więc bez testu).
+
+**Dopisane testy (D-076).** `test_utility_layers.py::test_nested_lazy_checkpoint` (CPU i GPU): blok `[Dense gotowy, Dropout,
+Sequential(Dense leniwy, Dropout)]`, gradient pierwszego kroku równy pochodnej zwróconego wyniku przy odczytanych maskach. Wykrywa szukanie
+leniwych warstw tylko na najwyższym poziomie, a także brak rozgrzewki i `all` zamiast `any`.
+
+### F3.9N — naprawy embeddingów i warstw pomocniczych (`5431ac4`)
+
+Wszystkie 69 przypadków z markerami F3.9 przechodzi (51 CPU i 18 GPU). W testach zdjęto tylko markery.
+W `core/tensor/utils.py` zmieniono wyłącznie docstring `checkpoint`. Pozostało tam wcześniejsze F841 (`outN`).
+Warstwy i testy zmienione w F3.9N są czyste w Ruff. Bez zmian w `amp/` (D-083).
+
+- `CheckpointBlock` tworzy leniwe wagi w `no_grad()` przed zapisem stanu generatora i przywraca tryb każdej
+  podwarstwy. W treningu BatchNorm aktualizuje statystyki przy forwardzie i ponownie przy rekalkulacji.
+  Wagi ukryte w domknięciu trzeba utworzyć samodzielnie przed `checkpoint`.
+- K-444 wymaga też zastosowania ustawień depthwise sprzed pierwszego forwardu, bo `initialize` tworzy już jego
+  wagi. Potwierdza to wcześniejszy `test_transpose_parameter_settings`.
+- Dodatkowe próby CPU potwierdziły zachowanie mieszanych trybów i statystyk BatchNorm w ewaluacji oraz
+  odrzucanie niepełnych łatek przy drugim wywołaniu obu wariantów. Bez nowych K, Q i Z.
+
+### F3.9 — testy embeddingów i warstw pomocniczych
+
+108 nowych przypadków na CPU i GPU, 39 passed, 69 xfailed (strict). Bez zmian w bibliotece i istniejących testach.
+W F3.9N uwzględnić także K-450–K-452 z nowych markerów. Bez nowych decyzji, pytań i propozycji Z.
+W piaskownicy `pytest -m gpu` dało 4138 passed, 1 failed, 18 xfailed. Odczyt archiwum CIFAR-10 w profilu użytkownika
+zwracał `PermissionError`. Poza piaskownicą sam test przykładu przeszedł z dokładnością 65,67% po jednej epoce.
+
+| Grupa | passed | xfailed | Pierwsze przyczyny |
+|---|---:|---:|---|
+| Embedding, zakres, padding i dropout | 0 | 18 | K-294, K-098, K-450 |
+| Pozycje | 8 | 3 | K-367 |
+| Tokeny klasy i stan | 0 | 6 | K-295 |
+| Ustawienia trzech embeddingów | 0 | 3 | K-294, K-366, K-295 |
+| Łatki, Swin i ustawienia podwarstw | 11 | 8 | K-355, K-451, K-452 |
+| Reshape i LeakyReLU | 4 | 8 | K-368 |
+| Concat, LambdaLayer i DropPath | 9 | 0 | — |
+| CheckpointBlock | 7 | 1 | K-419 na CPU |
+| Transpose i pooling | 0 | 16 | K-444, K-445 |
+| Hooki w autocast | 0 | 6 | K-449 |
+
+- Po usunięciu K-294 na kopii wychodzą K-098, K-366 i K-450. Siatka indeksów pozwala też sprawdzić K-098 i ujemny indeks bez poprawek.
+  Po poprawieniu wyłącznie `expand` w ClassEncoding widać utratę obu tokenów po wczytaniu stanu (K-304) i K-366.
+- `ConvPatchEmbedding` z domyślnym `auto` przechodzi na obu urządzeniach (K-060). Wynik i gradienty łatek sprawdzono przez
+  `F.conv2d`, a kolejność w Swin przez `unfold`, również po dopełnieniu nieparzystych wymiarów.
+- K-419 potwierdzony dla pierwszego kroku na CPU. Maski odczytano z niezerowych aktywacji i wyników obu Dropout przed backward.
+  PyTorch liczy pochodne dwóch map afinicznych z tymi maskami i tymi samymi wagami. GPU przechodzi. BatchNorm aktualizuje statystyki dwukrotnie.
+- Na kopii poza repo po tymczasowym usunięciu przyczyn przeszło **108/108** z `--runxfail`, w tym sześć przypadków K-449.
+
+**Kontrola czułości na kopii poza repo** wykryła 15/15 zmian, każdą osobno.
+
+| Uszkodzenie | Test |
+|---|---|
+| Brak zerowania gradientu paddingu | `test_lookup` |
+| Zamiana sin i cos oraz osobno brak czynnika 2 w wykładniku | `test_positions` |
+| Zamiana osi H i W oraz osobno siatka zapamiętana z pierwszego obrazu | `test_patches` |
+| Maska na element oraz osobno brak dzielenia przez keep_prob | `test_drop_path` |
+| Tworzenie wag dopiero w checkpoint | `test_lazy_checkpoint[cpu]` |
+| Kształt po initialize bez uwzględnienia kroku | `test_separable_initialize_shape` |
+| Wartość w krotce w komunikacie MaxPool2D | `test_pool_message` |
+| Pominięcie przeniesienia hooków kolejno w LayerNorm, GroupNorm, InstanceNorm, RMSNorm i BatchNorm | `test_autocast_input_hook`, `test_batchnorm_autocast_input_hook` |
+
+### Przegląd F3.8a-C — F3.8a
+
+Sprawdzono `e01c0fa` i `a5f624b`. Poprawki K-446 i K-448 są poprawne i usuwają przyczynę. W `autocast` warstwa rzutuje wejście na `backend.DTYPE`
+i liczy statystyki oraz przekształcenie afiniczne w zagnieżdżonym `autocast(enabled=False)`, bez zmian w `amp/`. W N z testów usunięto wyłącznie markery `xfail`.
+Wyrocznią jest `torch.nn` w float32 na tych samych danych zaokrąglonych do float16. Opis `a5f624b` poprawnie szacuje |dL/dv| ≈ √(512·10⁻⁵) / (2·(2·10⁻⁵)^1,5) ≈ 4·10⁵ > 65504.
+Nowe K-449 (drobne), propozycja Z-082 (przyjęta, F3.9). Dopisano 10 przypadków (D-076).
+
+- **Przemiatanie na GPU** (punkt 1). s ∈ {10⁻⁴, 3·10⁻⁴, 10⁻³, 3·10⁻³, 10⁻², 0,1, 1, 10, 100, 300, 1000} i n ∈ {8, 16, 64, 128, 512, 1024} wartości na statystykę.
+  Siedem wariantów: LayerNorm, RMSNorm, GroupNorm, InstanceNorm 1D, BatchNorm1D i BatchNorm2D w treningu, BatchNorm1D w ewaluacji. Losowe W i b,
+  wejście i gradient wyjścia zaokrąglone do float16. We wszystkich 462 konfiguracjach wynik, dx, dW, db i statystyki bieżące są skończone i zgodne
+  z PyTorchem w float32: wynik do 2·10⁻⁵, dW i db do 10⁻⁴, dx (float16) do 2·10⁻³ maksimum modułu. Wynik ma typ float32, dx float16, W float32.
+  Ten sam skrypt na `e01c0fa` daje 462 porażki (wynik float16, NaN w dx).
+- **Trening z `autocast` i skalowaniem straty** (punkt 2). Dense(64) → LayerNorm → Dense(3) oraz Conv2D(6, 3) → BatchNorm2D → ReLU → Flatten → Dense(3),
+  CrossEntropy i SGD, 15 kroków na GPU, wejście w skali s ∈ {10⁻³, 1, 300}. Żaden krok nie jest pomijany, skala rośnie z 1024 do 8192, a `scale_loss`
+  po wyjściu z `autocast` zwraca S·loss. Strata maleje jak w float32 bez `autocast` (przy s = 10⁻³ i lr = 0,05 oba przebiegi oscylują tak samo).
+  Na `e01c0fa` przy s = 10⁻³ pominięto 4 kroki (Dense) i 6 (Conv), przy s = 300 po jednym. LayerNorm w `checkpoint` pod `autocast` daje te same gradienty
+  co bez `checkpoint`. Odtworzenie zwiększa `depth`, więc zagnieżdżone wyłączenie nie kończy skalowania.
+- **Poza `autocast`** (punkt 3). Oba pliki testów z GPU i slow przechodzą (185 passed przed dopisaniem). Testy z F3.5, F3.8 i F3.8N-C są niezmienione
+  (T dodało tylko `return` w `_check`). Pakiet z `e01c0fa` i obecny na 9 konfiguracjach: LayerNorm z `axis` równym -1, krotką i `None`, GroupNorm, InstanceNorm,
+  RMSNorm, BatchNorm1D dla macierzy i sekwencji, BatchNorm2D. Trening i ewaluacja, CPU w float64 i float32, GPU w float32 z `set_mixed_precision` i bez.
+  Wszystkie 1392 tablice (wynik, gradienty, W, b, statystyki) są identyczne bit w bit, typy też.
+- **Hooki aktywacji** (K-449). Hook na wejściu LayerNorm bez `autocast` wywołuje się 3 razy (`mean`, `var`, `subtract`), w `autocast` przed naprawą też 3, po naprawie 0.
+  `Z.astype` nie przenosi `_activation_hooks`, a `amp._cast_arg_to` je kopiuje. Hooki wag działają w obu trybach.
+- **Drobne, bez K.** Komunikat K-448 podaje wewnętrzny kształt parametru i nie mówi, jak naprawić błąd (§6.2). Przy zmianie rangi GroupNorm i InstanceNorm
+  zgłaszają „expected parameter shape (1, 4, 1, 1), got (1, 4, 1)”, choć liczba kanałów się zgadza. Lepiej „expected 4 channels, got 6” i osobny komunikat
+  o randze, jak w BatchNorm. `test_autocast_range` w `test_normalization.py` porównuje wynik z tolerancją 5·10⁻³ z `_check`, choć wynik jest już w float32.
+  Dokładność przekształcenia afinicznego sprawdza nowy `test_autocast_affine`.
+
+**Kontrola czułości na kopii poza repo.** 25 uszkodzeń, każde osobno, oba pliki testów z GPU. Wszystkie z promptu T wykryto: epsilon w float16 (LayerNorm, 15 testów),
+kwadrat w float16 (RMSNorm, 11), wynik rzutowany do float16 (GroupNorm, 2), statystyki BatchNorm w float16 (53), pominięcie rozmiaru 1 osobno w LayerNorm, RMSNorm,
+GroupNorm i InstanceNorm (po 1). Z 17 własnych 9 wykryły dotychczasowe testy: brak zagnieżdżonego wyłączenia (LayerNorm 2, BatchNorm 3), brak rzutowania wejścia
+(InstanceNorm 2), ewaluacja BatchNorm w float16 (1), `running_var` aktualizowane w float16 (25), średnia w float16 (14), wejście odcięte od grafu (3),
+W i b w float16 także poza `autocast` (LayerNorm 12, BatchNorm 27). Osiem przeszło: W i b w float16 tylko w `autocast` (LayerNorm, GroupNorm, BatchNorm).
+Testy mają W = 1 i b = 0, które float16 zapisuje dokładnie, albo tolerancję 5·10⁻³. Wyciek `amp.STATE.enabled = False` z warstwy (LayerNorm, GroupNorm, RMSNorm)
+też przeszedł: zewnętrzny `autocast` przywraca stan dopiero na końcu bloku, więc następne warstwy liczyłyby w float32. Przeszła też kontrola tylko ostatniej osi
+(LayerNorm z `axis=(2, 3)`, RMSNorm z `(4, 5)`): rozmiar 1 na wcześniejszej uczonej osi cicho się rozgłasza.
+
+**Dopisane testy (D-076).** `test_normalization.py::test_autocast_affine` (4, GPU): losowe W i b, wynik oraz dW i db z tolerancją float32, `amp.STATE.enabled`
+po warstwie i `scale_loss` po bloku. `test_batchnorm.py::test_autocast_affine` (2, GPU, trening i ewaluacja): BatchNorm2D z W i b z `_pair`.
+`test_normalization.py::test_changed_leading_size` (4): zmiana rozmiaru wcześniejszej uczonej osi na 1 lub 6. Każde z ośmiu uszkodzeń wykrywa 1–2 z tych testów.
+
+### F3.8a — naprawa normalizacji
+
+Testy `e01c0fa`, naprawa w kolejnym commicie F3.8a. Wszystkie 19 nowych przypadków przechodzi.
+D-083 wdrożona lokalnie w pięciu warstwach. Rzutowanie wejścia zachowuje ścieżkę gradientu, a zagnieżdżone
+`autocast(enabled=False)` obejmuje także `to_compute()` i ewaluację BatchNorm. Po powrocie działa skalowanie straty.
+Sonda GPU z wejściem float32, W = 1,00027 i b = 0,11115 (gdy występuje) dała identyczne wyniki z autocast i bez niego oraz poprawną skalę straty dla każdej warstwy.
+Pełny GPU z osobnym `--basetemp` po 9 błędach dostępu do plików tymczasowych w pierwszym przebiegu.
+Poza `autocast` obliczenia bez zmian. Kształty parametrów są sprawdzane przed rozgłaszaniem. Bez zmian API i poziomów.
+K-447 (`load_state_dict`) pozostaje w F4. Bez nowych K, Q i Z.
+
+### F3.8a — testy normalizacji
+
+Oba pliki razem z GPU przed naprawą — 166 passed, 19 xfailed (strict). K-446 obejmuje 10 przypadków
+`test_autocast_range` i `test_autocast_eval` (BatchNorm1D ze sprawdzeniem skalowania straty).
+Po 512 wartości na statystykę, wejście i gradient wyjścia zaokrąglone do float16, wyrocznia torch.nn w float32.
+Przy s = 10⁻³ gradienty są nieskończone lub NaN, przy s = 300 (RMSNorm 100) wyniki zerowe.
+K-448 obejmuje 8 przypadków `test_changed_size` (4 → 1 lub 6). Zmiany N, T i rozmiarów przestrzennych nadal sprawdza `test_forward_backward`.
+
+Kontrola czułości na kopii poza repo z tymczasową poprawką — 19/19 przeszło przed uszkodzeniami.
+`test_autocast_range` wykrył osobno dodawanie epsilonu w float16 (LayerNorm), kwadrat w float16 (RMSNorm),
+wynik w float16 (GroupNorm) i bufor running_var w float16 (BatchNorm1D).
+`test_changed_size[instance-1]` wykrył pominięcie kontroli dla jednego kanału.
+
+### Przegląd F3.8N-C — F3.8 i F3.8N
+
+Sprawdzono `368f890`, `558fdab` i `553708c`. Poprawki K-293, K-363–K-365, K-438–K-441 i część K-366 są poprawne matematycznie i usuwają przyczyny.
+W N z testów usunięto wyłącznie markery `xfail` (z uproszczeniem wpisów `pytest.param`). Wyrocznią są moduły `torch.nn` z jawnym epsilonem.
+Opis `558fdab` wyjaśnia, że średnia i wariancja po T pokazują pozycji t przyszłe tokeny mimo maski przyczynowej. D-073 ma sha wdrożenia.
+Nowe K-446 (poważne, `autocast`), K-447 i K-448 (drobne), propozycje Z-080 i Z-081. Dopisano 2 przypadki (D-076).
+
+- **PyTorch, 600 losowych konfiguracji** (3 ziarna po 200, po 150 na klasę). LayerNorm z rangą 2–5, `axis` równym -1, krotką dodatnią i ujemną,
+  `None` albo jedną osią środkową. GroupNorm i InstanceNorm 1D–3D z C = 1 i rozmiarami 1. RMSNorm z `normalize_shape` jako liczbą lub krotką.
+  Każda konfiguracja ma trzy wywołania: pierwsze, drugie z innym N i T (albo rozmiarem przestrzennym) przy losowych W i b, trzecie ze stałym wejściem.
+  Na CPU w float64 wynik i gradienty x, W, b są zgodne z tolerancją 10⁻¹⁰. Na GPU w float32 15 z 1800 wywołań różni się tylko w `dW`
+  dla stałego wejścia i ε = 10⁻⁵, o 2·10⁻⁴–9·10⁻⁴. Średnia liczona jako suma/n różni się od stałej o 1 ulp, a 1/√ε wzmacnia to do ~10⁻⁵ w wyniku.
+  PyTorch (Welford) daje dokładne 0. Na CPU w float32 jest tak samo, więc to szum zaokrągleń, bez K. Gdy na grupę przypada jedna wartość,
+  PyTorch zgłasza błąd, a nasza warstwa zwraca `b`.
+- **Małe i duże wartości w float16 (`autocast`).** Dla wejść N(0, s²) i gradientu wyjścia N(0, 1) gradient wejścia ma NaN, gdy σ² ≈ ε.
+  LayerNorm z d = 8 przy s = 10⁻³ i 3·10⁻³, z d = 512 dla każdego s od 3·10⁻⁴ do 10⁻². To samo dotyczy GroupNorm, InstanceNorm, RMSNorm i BatchNorm1D
+  w treningu. Wprzód s ≳ 300 daje same zera w LayerNorm, RMSNorm i BatchNorm1D, a RMSNorm psuje się już przy s = 100. Przyczyna: K-446.
+  Testy F3.8 w `autocast` używają s = 1, więc tego nie widzą. Testu nie dopisano, bo pada na obecnym kodzie.
+- **Pozycja t** (punkt 2). `test_default_position_independence` zmienia pozycje 0 i 2 i sprawdza dokładną równość w pozycji 1. Wystarcza.
+- **Stan zapisany przed F3.8N** (stary pakiet z `git archive 558fdab^`). Waga LayerNorm (1, 3, 4) wczytana do `LayerNorm()` przed i po inicjalizacji daje
+  `ValueError: could not broadcast input array from shape (3,4) into shape (4,)`. To błąd NumPy bez nazwy parametru. Dla T = 1 stan wczytuje się
+  i daje ten sam wynik. W drugą stronę stan (d,) cicho rozgłasza się do wagi (T, d) z `axis=None` (K-447). BatchNorm2D z `momentum` i `epsilon` jako tablicami
+  w stanie wczytuje się przed i po inicjalizacji. Oba zostają `float` z konstruktora, a ponowny zapis ich nie zawiera.
+- **Odbiorcy `LayerNorm()`** (punkt 4). Wszystkie normalizują tokeny (B, L, C), więc `axis=-1` pasuje jak `nn.LayerNorm(dim)`. Oprócz sondy F3.8N
+  sprawdzono `DINOHead` (waga (8,)). `Transformer` z `out_head`, BERT i `SwinTransformer` padają wcześniej z powodów spoza zakresu
+  (K-232, `Embedding.initialize` w F3.9, inny podpis konstruktora). ConvNeXt wybiera jawnie `axis=(1,)`.
+- **BatchNorm** (punkt 5). `Conv2D → BatchNorm2D → ReLU → Flatten → Dense → BatchNorm1D → ReLU → Dense` zbudowany na CPU w float64, potem `set_dtype("float32")`
+  i `use_gpu()`. Przez 40 kroków SGD strata spada z 1,25 do 0,07. Wynik w ewaluacji oraz `running_var` są w float32 na GPU. Ten sam model po samym
+  `set_dtype("float32")` na CPU: z 1,20 do 0,10. Testy BatchNorm z F3.5 i F3.5N-C przechodzą bez zmian, razem z GPU i slow (164 passed w obu plikach).
+- **Drobne, bez K.** Nieaktualne komentarze `test_normalization.py:177` („K-363 masks K-293”) i `:223` („RMSNorm ignores epsilon”). Parametryzacja
+  `:224–227` i `:235` jest po zdjęciu markerów równa `_SMALL`. Docstring `LayerNorm.initialize` mówi „for the full input shape”, a parametry mają
+  kształt wybranych osi. `LayerNorm.initialize` przyjmuje kształt z osią partii, inne warstwy bez niej (opisane w docstringu). `output_shape` też ma N.
+  Ponowne wywołanie z inną liczbą kanałów lub cech daje błąd rozgłaszania bez wyjaśnienia, a rozmiar 1 przechodzi bez błędu (K-448).
+
+**Kontrola czułości na kopii poza repo.** 25 uszkodzeń, każde osobno, oba pliki testów z GPU. Wszystkie 9 z promptu T wykryto (od 2 do 13 testów):
+wariancja nieobciążona, epsilon poza pierwiastkiem (InstanceNorm, RMSNorm), średnia także po partii, kanały z `input_shape[1]` (GroupNorm, InstanceNorm),
+nowa waga w każdym forwardzie, wszystkie osie poza partią domyślnie, statystyki przy n = 0, brak kontroli rangi, `frozen` zatrzymujący statystyki.
+Z 16 własnych 14 wykryły dotychczasowe testy: RMSNorm po wszystkich osiach, waga RMSNorm z `input_shape`, grupy przeplatane, brak kontroli podzielności,
+brak `_apply_param_settings` (LayerNorm, RMSNorm), epsilon LayerNorm i momentum BatchNorm jako tablice backendu, InstanceNorm także po kanałach,
+parametry LayerNorm bez osi jednostkowych, BatchNorm1D przyjmujący 4D, komunikat bez wartości, parametry `axis=None` bez osi T. Przeszły dwa, dopisano test:
+
+| Uszkodzenie | Dopisany test |
+|---|---|
+| Jawne `axis=None` normalizuje tylko ostatnią oś | `test_explicit_axes[none]` |
+| Ujemne osie w krotce nieprzeliczone (`axis=(-2, -1)` daje parametry (2, 4, 1, 1, 1, 1)) | `test_explicit_axes[negative-tuple]` |
 | Import biblioteki | W F1.9 wszystkie 59 pakietów i podpakietów z listy `test_imports` przechodzi próbę z zablokowanymi zależnościami opcjonalnymi, niezatwierdzonymi i testowymi. |
+
+### F3.8N — naprawa normalizacji (`558fdab`)
+
+- W piaskownicy GPU dało 4112 passed i 1 failed (282 s). Odczyt archiwum CIFAR-10 zwracał `PermissionError`.
+  Poza piaskownicą `pytest -m gpu tests/examples/test_cnn_cifar10.py` przeszedł (391 s, 65,08% po jednej epoce).
+- Zdjęto oznaczenia xfail z 68 przypadków CPU i 9 GPU. W obu plikach normalizacji 163 passed bez slow,
+  dodatkowo 1 passed w teście slow przeuczenia BatchNorm. Ruff nie zgłasza problemów w zmienionych plikach.
+- D-073 i D-081 wdrożone. Dla `(N, T, d)` domyślne `LayerNorm()` ma `W` i `b` o kształcie `(d,)`.
+  Jawne `axis=None` zachowuje normalizację po wszystkich osiach poza partią.
+- Sonda CPU bez zmian w odbiorcach. `PatchEmbedding` i `ConvPatchEmbedding` dla obrazów 8×8 i łatek 2×2
+  dały (2, 16, 8) z wagą (8,). `PatchMerging` normalizuje 4C z wagą (32,) przed redukcją do 2C.
+  Normalizacje w `EncoderBlock` i `DecoderBlock` jawnie wybierają -1 i przyjęły T=3 oraz T=7.
+  Obie głowice ViT przyjęły (2, 8) i zwróciły (2, 3). Sprawdzono same głowice i normalizacje bloków.
+- Sonda CPU z n=0 dla BatchNorm1D–3D, także z pustą osią przestrzenną, potwierdziła pusty
+  gradient wejścia, zerowe gradienty W i b oraz niezmienione statystyki. K-366 pozostaje w F3.9.
+  Bez nowych K, Q i Z.
+
+### F3.8 — testy normalizacji
+
+Dodano 100 przypadków. CPU — 14 passed, 68 xfailed. GPU — 9 passed, 9 xfailed.
+Oba pliki razem z wcześniejszymi testami bez slow — 86 passed, 77 xfailed, w tym GPU 19 passed, 9 xfailed.
+Na kopii poza repo po tymczasowym usunięciu przyczyn z tabeli `--runxfail -m "not slow"` dało 163 passed.
+`tests/nn/layers/__init__.py` rozróżnia przy zbieraniu testów dwa moduły `test_normalization.py` (drugi w `tests/ml/preprocessing`).
+
+| Grupa nowych testów | passed | xfailed | Przyczyna pierwszej porażki |
+|---|---:|---:|---|
+| Forward, gradienty, drugie wywołanie, odtworzenie stanu, osie LayerNorm | 5 | 20 | K-365 (4), K-363 (6), K-293 (6), K-364 (4) |
+| GroupNorm(C) i podzielność kanałów | 0 | 4 | K-363 zasłania K-293 przy porównaniu warstw |
+| RMSNorm, trwałość wagi i epsilon | 0 | 3 | K-364 |
+| Ustawienia parametrów | 0 | 4 | K-366 |
+| Zmiana dtype i GPU z autocast w czterech klasach | 9 | 7 | K-438 (3), K-364 (4) |
+| BatchNorm, zmiana dtype i urządzenia | 0 | 9 | K-438 |
+| BatchNorm, pusta partia i walidacja | 0 | 30 | K-439 (2), K-440 (28) |
+| BatchNorm, zamrożenie i eval | 9 | 0 | D-081 potwierdzone, K-441 dotyczy dokumentacji |
+
+W F3.8N zachować dokładnie `(d,)` dla domyślnej wagi i biasu LayerNorm (D-073). W RMSNorm K-364 zasłania K-438.
+W autocast wyrocznia CPU liczy w float32 na wejściu i gradiencie wyjścia zaokrąglonych do float16.
+Tolerancje pozostały bez zmian. Bez nowych K, Q, decyzji ani propozycji Z.
+
+Kontrola czułości na kopii po tymczasowych poprawkach, każda zmiana osobno, z wyłączonymi oznaczeniami xfail.
+
+| Zmiana | Test, który ją wykrył |
+|---|---|
+| Wariancja razy 4/3 dla d=4, epsilon poza pierwiastkiem, średnia po partii (trzy próby) | `test_forward_backward[last]` |
+| Kanały z `input_shape[1]` w GroupNorm i InstanceNorm (dwie próby) | `test_forward_backward[group-2d]`, `test_forward_backward[instance-2d]` |
+| Nowa waga w każdym forwardzie RMSNorm | `test_rms_keeps_weight` |
+| LayerNorm po wszystkich osiach poza partią | `test_default_position_independence` |
+| BatchNorm aktualizuje statystyki przy n=0 | `test_empty_batch` (2) |
+| Brak kontroli liczby wymiarów | `test_wrong_rank` (7) |
+| Zamrożenie blokuje aktualizację statystyk w treningu | `test_frozen_running_statistics` (9) |
+
+### Przegląd F3.7N-C — F3.7 i F3.7N
+
+Sprawdzono `9346a87`, `68a9255` i `d3debb7`. Bez poważnych uwag do napraw, zakresu, API i opisów commitów. W N z testów usunięto wyłącznie markery `xfail`
+i nieużywane już stałe z markerami. Zostały nieaktualne komentarze o zasłanianiu (`test_conv_transpose.py:105`, `:128`, `:141`, `:165`, `:215`, `:267`,
+`:299`) i trzy puste linie po `_check`. Wyrocznią jest `F.conv_transpose1d/2d/3d`, a dla „same” wycinek wyniku z `output_padding`. Sprzężenie sprawdza
+ConvND bez PyTorcha. Opis `68a9255` poprawnie wyprowadza n·s z odjęcia s − 1 od prawego obcięcia. Transpose i warstwa separowalna zostają na L4.
+Nowe drobne K-444 i K-445, propozycja Z-079 (przyjęta, F3.9). Dopisano 24 przypadki (D-076).
+
+- **PyTorch, 600 losowych konfiguracji** (3 ziarna po 200) na CPU w float64 i na GPU w float32. Wymiar 1–3, jądro 1–4, krok 1–3, dylatacja 1–2,
+  grupy 1–3, partia 1–2, padding liczbowy albo „same” (178, w tym 75 z efektywnym jądrem mniejszym niż krok i 69 z nieparzystym d·(k − 1)).
+  Wynik oraz gradienty wejścia, wag i biasu zgodne: na CPU z tolerancją 10⁻¹⁰, na GPU 10⁻⁴. Dla „same” wyrocznią jest pełny wynik PyTorcha
+  dopełniony zerami przed biasem i wycięty od d·(k − 1) // 2 na długości n·s. Wszystkie 600 konfiguracji spełnia też ⟨conv(x), y⟩ = ⟨x, convᵀ(y)⟩ z ConvND.
+- **D-079.** Docstring `ConvTransposeND` podaje wzór na rozmiar i oba obcięcia „same” (prawe może być ujemne), podklasy do niego odsyłają.
+- **Wariancja przy `w_init="auto"`** (Conv2DTranspose 64 → 64, jądro 3, wejście N(0, 1)). Przy kroku 1 Var(z) ≈ 1,0 dla `linear` (Xavier)
+  i ≈ 2,0 dla `relu` (He, E[y²] ≈ 1,0), także przy `groups=4`. Przy kroku 2 każda pozycja wyjścia zbiera k²/s² składników, więc wariancja spada
+  4 razy (0,25 i 0,50). Domyślna inicjalizacja PyTorcha zachowuje się tak samo (0,31 → 0,08). To wynik konwencji fan_in = C_in/G·∏k
+  opisanej w docstringu. Sam docstring nie mówi o czynniku 1/∏s. Bez K.
+- **Walidacja.** Sonda sześciu konwolucji z 22 błędnymi wartościami skalarnymi i 5 krotkami (`kernel_size`, `strides`, `dilation`, `padding`, `filters`,
+  `groups`, w tym `bool`) dała `ValueError` z nazwą i wartością. `np.int64` we wszystkich argumentach daje skalary `int` i poprawny forward.
+  Cztery operacje kolumnowe odrzucają `groups=True` i przyjmują `np.int32`/`np.int64`. Warstwa separowalna sprawdza argumenty dopiero
+  przy pierwszym forwardzie (K-444). Komunikaty poolingu pokazują wartość opakowaną w krotkę (K-445).
+- **Warstwa separowalna, 72 wywołania.** `bias` tak i nie, `norm_layer` None, ReLU i BatchNorm2D, padding 0, 1 i „same”, cztery kolejne rozmiary
+  wejścia. Po każdym forwardzie `output_shape` jest krotką równą kształtowi wyniku bez partii. Po samym `initialize()` zostaje (filters, None, None),
+  choć `Conv2DTranspose` w tej samej sytuacji podaje pełny kształt (K-444).
+- `pytest` w zakresie (`test_conv_transpose.py`, `test_conv.py`, `test_pooling.py`, `test_ops_c.py`): 1204 passed. Z GPU i slow: 49 passed.
+
+**Kontrola czułości na kopii poza repo.** 38 uszkodzeń, każde osobno, cztery pliki testów z GPU. Wszystkie 14 z promptu T wykryto
+(od 1 do 14 testów): rozmiar bez dylatacji, bias jako dylatacja w 2D i 3D, zamienione osie in/out, padding odjęty raz, odwrócone grupy,
+wycinek „same” przesunięty o 1, krok 0 i ułamkowe jądro, `bool` w `filters` obu rodzin i w `_normalize_groups`, `bool` jako okno i padding poolingu,
+odrzucone `np.int64` w poolingu. Z 24 własnych 19 wykryły dotychczasowe testy: fan liczony dla wszystkich grup, prawe obcięcie „same” bez s − 1
+i obcięte do zera, `output_shape` warstwy separowalnej tylko po pierwszym wywołaniu i z wymiarem partii, rozmiar zapamiętany z pierwszego wejścia,
+brak kontroli dylatacji i ujemnego paddingu, padding zawsze jako krotka, etap depthwise z `groups=1`, brak górnej granicy paddingu poolingu,
+okno 0, pominięty bias, `auto` zawsze jako Xavier, zamienione lewe i prawe pole w `_window_padding`, pominięte ustawienia parametrów,
+bias pointwise mimo `bias=False`, pominięty `norm2`. Przeszło pięć, dopisano testy:
+
+| Uszkodzenie | Dopisany test |
+|---|---|
+| Brak kontroli liczby kanałów przy ponownym wywołaniu (5 kanałów przy 2 grupach gubi ostatni) | `test_transpose_rejects_changed_channel_count` (3 klasy) |
+| Brak kontroli liczby osi wejścia | `test_transpose_rejects_wrong_rank` (3 klasy) |
+| Pusty wynik (rozmiar 0) przyjęty bez błędu | `test_transpose_rejects_empty_output` (rozmiar 0 i −1, PyTorch też zgłasza błąd) |
+| `Conv3DTranspose` obcina ułamkowe jądro przed klasą bazową | `test_transpose_invalid_options_1d_3d` (16 przypadków, skalar w 1D, ostatnia oś krotki w 3D) |
+| `Conv1DTranspose` podnosi skalarną dylatację do 1 | ten sam test |
+
+### F3.7N — naprawa konwolucji transponowanych i walidacji (`68a9255`)
+
+- W pełnym przebiegu GPU piaskownica zablokowała odczyt archiwum CIFAR-10 w profilu użytkownika.
+  Poza piaskownicą `pytest -m gpu tests/examples/test_cnn_cifar10.py` dało 64,63% po jednej epoce przy progu 35%.
+  Łącznie przeszło 4095 przypadków GPU. Użyto osobnego `CUPY_CACHE_DIR` i `OMP_NUM_THREADS=1`.
+- Wszystkie przypadki F3.7 przechodzą bez markerów xfail (109 CPU i 14 GPU wcześniej oznaczonych).
+  Sprawdzono wartości i gradienty względem PyTorcha, sprzężenie z ConvND, skalę wag grup,
+  odtworzenie stanu przed pierwszym wywołaniem, ustawienia parametrów i zmianę rozmiaru bez ponownego losowania.
+- Dodatkowa sonda CPU dla `same` z jądrem (1, 4), krokiem (3, 2) i dylatacją (1, 2)
+  potwierdziła równoczesne dopełnienie i obcięcie na różnych osiach, wynik z niezerowym biasem
+  i gradient biasu 36 dla każdej mapy 6×6. Obie warstwy poolingu zachowują skalary typu `int` po podaniu `np.int64`.
+- D-061 i D-079 wdrożone w Transpose. Zmiana podpisów w D-082. W K-013 pozostaje tylko `grad` (K-014).
+  F3.9 sprawdza K-060 i K-355 w embeddingach, F3.15 K-060 i K-265 w warstwach rekurencyjnych.
+  Bez nowych K, Q i Z. Wynik Ruff w każdym zmienionym pliku identyczny jak przed naprawą.
+
+### F3.7 — testy konwolucji transponowanych
+
+Nowe testy CPU dały 1 passed (niepodzielna liczba kanałów wejścia), 0 failed i 109 xfailed.
+Pierwsze blokady to K-203 (38), K-360 (18), K-060 (8), K-169 (4), K-432 (13), K-433 (16) i K-435 (12).
+Na GPU 14 xfailed (K-203, K-360, K-433). Wszystkie markery są ścisłe. Bez zmian w bibliotece, decyzjach i pytaniach.
+
+- Na kopii poza repo po przesunięciu konstruktora klasy bazowej K-161 daje 4 zamiast 6 dla n=4, k=3, d=2, p=1, s=1.
+  K-418 daje 7 zamiast 8 dla n=4, k=3, s=2 i „same”. Forward zatrzymuje brak operacji (K-013),
+  a po zmianie nazw i argumentów przypisanie tensora do tablicy NumPy (K-162).
+- Po tymczasowych poprawkach sprawdzono skalę według fan jednej grupy (K-265), zmianę rozmiaru (K-355),
+  stan, ustawienia parametrów, forward i gradienty z PyTorchem oraz sprzężenie bez PyTorcha.
+  W drugim etapie separowalnym zwykłe 1×1 jest równoważne transponowanemu po zamianie osi kanałów.
+  Pozostało nieaktualne `output_shape` (K-443, Z-078). Po jego uzupełnieniu na kopii 124 passed
+  z `--runxfail` (110 CPU, 14 GPU, osobny katalog `CUPY_CACHE_DIR`).
+- Kontrola czułości na tej samej kopii, każda zmiana osobno, 13/13 wykrytych.
+  Pominięcie dylatacji wykrył `test_transpose_dilated_shape`, bias w miejscu dylatacji `test_transpose_bias_argument`.
+  Zamianę osi in/out, odjęcie paddingu raz i odwrócenie grup wag wykrył `test_transpose_matches_torch`,
+  przesunięcie wycinka o 1 wykrył `test_transpose_same`. Dopuszczenie kroku 0 i obcięcie jądra (2, 1.5)
+  wykrył `test_transpose_invalid_spatial_options`. Przyjęcie bool w filters w każdym z dwóch plików wykryły
+  `test_conv_bool_channels` i `test_transpose_bool_channels`, w `_normalize_groups` wykrył je `test_patch_bool_groups`.
+  Okno bool i odrzucenie np.int64 w MaxPool2D wykryły `test_pool_bool_options` i `test_pool_numpy_options`.
+
+### F3.6 — CNN na CIFAR-10 (M2)
+
+GTX 1060 6 GB, seed 42, partia 128, 8 epok po 391 kroków. Urządzenie i float32 ustawione przed budową modelu (K-438).
+Średnia i odchylenie standardowe każdego kanału pochodzą z 50 000 obrazów treningowych. Ocena po treningu obejmuje wszystkie 10 000 obrazów testowych.
+Sześć konwolucji 3×3 (32, 48, 64, 96, 128, 128 filtrów) z BatchNorm2D i ReLU, MaxPool2D po warstwach 1, 3 i 4, GlobalAveragePool2D i Dense(10).
+Adam z początkowym LR 0,002 i CosineAnnealing. Oba warianty przekroczyły 70% w pierwszej próbie.
+
+| Komenda | Test accuracy | Test loss | Pierwsza epoka | Średnia epok 2–8 | VRAM przed startem → szczyt |
+|---|---|---|---|---|---|
+| `python examples/02_cnn_cifar10.py --device gpu` | 82,39% | 0,576294 | 362,5 s | 342,664 s | 592 → 2357 MiB |
+| `python examples/02_cnn_cifar10.py --device gpu --amp` | 81,91% | 0,570795 | 358,8 s | 357,036 s | 594 → 2031 MiB |
+
+- Skala AMP na koniec kolejnych epok wynosiła 32768, 65536, 32768, 32768, 65536, 32768, 65536, 32768.
+- `nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -lms 500` mierzy zajętość całej karty co 0,5 s, łącznie z pulpitem.
+- `python examples/02_cnn_cifar10.py --device cpu --epochs 1 --batch-size 8` przerwano zgodnie z zakresem po pierwszej partii (loss 2,5936).
+- `python -m pytest -q -s -m "slow and network and gpu" tests/examples/test_cnn_cifar10.py` — 1 passed, 0 failed, 0 xfailed (365,80 s). Jedna epoka bez AMP dała 64,30% na zbiorze testowym przy progu 35%. Ostrzeżenia dotyczą wykrywania ścieżki CUDA i braku dostępu do zapisu cache pytest.
+- MD5 pobranego archiwum zgodne z oczekiwanym. Osobny problem przy uszkodzonym cache opisuje K-442 (Z-077).
+- Ruff bez uwag w nowych plikach. W `lunarlearn tests` nadal 69 wcześniejszych problemów.
+
+#### Powtórka na RTX 4090
+
+Zadanie S, 2026-12-17. RTX 4090, RunPod, pod `j3c526au4kieo1`, EU-RO-1, Network Volume `77rwos9kxi`.
+Seed 42, partia 128, 8 epok, 10 000 obrazów testowych. Oba warianty potwierdzają M2. **F3.14 pkt 1 może odwołać się
+do tego pomiaru zamiast powtarzać M2.** Kolejka bez zmian, następne zadanie to F3.13.
+
+| Karta | Kod | Wariant | Test accuracy | Test loss | Epoka 1 | Średnia 2–8 | VRAM przed → szczyt (MiB) | Skala AMP na koniec epok 1–8 |
+|---|---|---|---|---|---|---|---|---|
+| GTX 1060 | `fb6ee9b` | bez AMP | 82,39% | 0,576294 | 362,5 s | 342,664 s | 592 → 2357 | — |
+| GTX 1060 | `fb6ee9b` | AMP | 81,91% | 0,570795 | 358,8 s | 357,036 s | 594 → 2031 | 32768, 65536, 32768, 32768, 65536, 32768, 65536, 32768 |
+| RTX 4090, RunPod | `b1a9a7e (clean)` | bez AMP | 81,98% | 0,576944 | 14,1 s | 12,501 s | 1 → 2413 | — |
+| RTX 4090, RunPod | `b1a9a7e (clean)` | AMP | 81,93% | 0,566157 | 15,5 s | 13,264 s | 1 → 1824 | 65536 we wszystkich 8 epokach |
+
+Przebiegi na RTX 4090, RunPod (`b1a9a7e (clean)` według obu logów), kolejno, oba `exit 0`:
+
+- 21:43:15–21:45:08 UTC, `F3.6-4090-noamp`, `python examples/02_cnn_cifar10.py --device gpu`.
+- 21:45:39–21:47:37 UTC, `F3.6-4090-amp`, `python examples/02_cnn_cifar10.py --device gpu --amp`.
+
+Poniższy szablon PowerShell pokazuje pierwszy przebieg. W drugim zmieniono nazwę zadania i dodano `--amp` po `--device gpu`.
+Pierwsza próbka i maksimum z `/workspace/runs/<nazwa>/vram.txt` obejmują całą kartę, jak w F3.6.
+
+```powershell
+python scripts/remote_gpu.py start F3.6-4090-noamp -- bash -c '
+date -u
+ls -la /workspace/cache/datasets
+stdbuf -oL nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -lms 500 > ../vram.txt &
+monitor=$!
+sleep 1
+export PYTHONUNBUFFERED=1
+python examples/02_cnn_cifar10.py --device gpu
+rc=$?
+kill $monitor
+wait $monitor
+head -1 ../vram.txt
+sort -nr ../vram.txt | head -1
+date -u
+exit $rc'
+```
+
+Archiwum i rozpakowany CIFAR-10 były już w `/workspace/cache/datasets/cifar10` od 15:11 UTC.
+Pierwszy przebieg nie wymagał pobrania. Wczytanie i normalizacja poprzedzają pomiar epok.
+Epoka 1 obejmuje rozgrzewkę i ewentualną kompilację brakujących kerneli CuPy na wolumenie (Z-093).
+Log nie rozdziela tych kosztów.
+
+**Porównanie średnich z epok 2–8.** Czas GTX 1060 podzielony przez czas RTX 4090 daje **27,41× bez AMP**
+i **26,92× z AMP**. Różnice accuracy (RTX minus GTX) to −0,41 i +0,02 pkt proc. Zysk z AMP (czas bez AMP / czas z AMP)
+wynosi **0,960× na GTX 1060** i **0,942× na RTX 4090**. Epoki wydłużyły się odpowiednio o 4,2% i 6,1%,
+a szczyt zajętości karty spadł o 326 i 589 MiB. Porównanie obejmuje różne wersje kodu i różne hosty.
+
+**Kontrola na GTX 1060 (`b1a9a7e (clean)`).** Lokalnie wykonano po jednej epoce:
+
+| Komenda | Epoka 1 | Zmiana względem GTX 1060 (`fb6ee9b`) | Test accuracy | Test loss | Skala AMP |
+|---|---|---|---|---|---|
+| `python examples/02_cnn_cifar10.py --device gpu --epochs 1` | 396,3 s | +33,8 s (+9,3%) | 65,42% | 0,988202 | — |
+| `python examples/02_cnn_cifar10.py --device gpu --epochs 1 --amp` | 391,5 s | +32,7 s (+9,1%) | 65,18% | 0,979201 | 65536 |
+
+Na tym samym kodzie (`b1a9a7e (clean)`) pierwsza epoka na RTX 4090, RunPod była 28,11× szybsza niż na GTX 1060
+bez AMP i 25,26× z AMP. Jedna próba obejmuje rozgrzewkę. Nie pozwala przypisać całej zmiany czasu na GTX 1060
+zmianom w kodzie ani wyodrębnić wpływu samego BatchNorm.
+
+**AMP na RTX 4090, RunPod (`b1a9a7e (clean)`).** Po rozgrzewce krok trwał średnio 32,0 ms bez AMP
+i 33,9 ms z AMP (391 kroków). Epoki 2–8 trwały 12,1–13,0 s oraz 12,9–13,4 s. Log odnotował obniżenie
+skali w trakcie treningu mimo tej samej wartości na końcu każdej epoki. Nie zawiera czasów poszczególnych kerneli
+ani liczników Tensor Cores. Z odczytu kodu wynikają trzy możliwe źródła kosztu (Z-095):
+
+- `nn/layers/conv_nd.py:191–195` rozkłada konwolucję na `im2col` i `matmul`. Poza mnożeniem macierzy
+  trzeba zbudować okna, a w backwardzie utworzyć indeksy i zsumować nakładające się gradienty
+  (`core/tensor/utils.py:931–964`). FP16 nie zmniejsza rozmiaru indeksów.
+- Każdy z sześciu BatchNorm po F3.8N wyłącza autocast i normalizuje w float32 (`nn/layers/batchnorm.py:144–171`).
+- AMP sprawdza skończoność każdego gradientu w warunku Pythona, co wymaga synchronizacji z GPU,
+  a potem dzieli gradienty przez skalę (`amp/loss_scaler.py:93–112`).
+
+**Weryfikacja lokalna.** Pierwszy `pytest` zgłosił 64 błędy uprawnień. Z osobnym `--basetemp` uzyskano
+5897 passed, 0 failed, 0 xfailed, 7 ostrzeżeń (119,45 s). `ruff check lunarlearn tests` wykazał 67 wcześniejszych problemów.
+
+### Przegląd F3.5N-C — F3.5 i F3.5N
+
+Sprawdzono `bf1bb61`, `933afd6` i `64f9ee6`. Bez poważnych uwag do napraw, zakresu, API i opisów commitów. Porównanie AST potwierdziło, że w N z testów
+usunięto wyłącznie markery `xfail`. Zostały dwa nieaktualne komentarze o zasłanianiu (`test_batchnorm.py:86`, `:194`). Wyrocznią jest niezależny
+`torch.nn.BatchNorm1d/2d/3d` z momentum 1 − momentum, a tolerancje zależą od typu. Opis `933afd6` poprawnie wyjaśnia wariancję obciążoną w forwardzie
+i czynnik n/(n−1) w wartościach bieżących. BatchNorm1D–3D zostają na L4. Nowe K-438–K-441 i propozycja Z-076 (przyjęta, D-081). Dopisano 6 przypadków (D-076).
+
+- **50 kroków z PyTorchem.** Cztery sieci zakończone ReLU i `Dense(3)`: `Dense → BatchNorm1D` dla (N, C), `Conv1D → BatchNorm1D`, `Conv2D → BatchNorm2D`
+  i `Conv3D → BatchNorm3D`. Domyślne `momentum` i `epsilon`, partie 3–8 o zmiennej skali, SGD i Adam. Strata `CrossEntropy(eps=0)`, bo domyślne
+  `eps=1e-8` zmienia ją o ok. 10⁻⁸ (archiwum F2). Wagi, wartości bieżące i wynik w ewaluacji zgodne z PyTorchem float64: na CPU względnie do 1,7·10⁻¹⁵,
+  na GPU w float32 do 1,2·10⁻⁶. Wyjątek to Adam z biasem warstwy przed BatchNorm: 6·10⁻⁹ na CPU i do 50% w `running_mean` na GPU.
+  Gradient tego biasu jest matematycznie zerowy, więc Adam normalizuje szum zaokrągleń. Sam PyTorch w float32 i float64 różni się w tym wariancie o 10%.
+  Bez tego biasu Adam zgadza się jak SGD.
+- **Małe N i wariancja 0.** N = 2 dla macierzy (n = 2) i N = 1 dla (1, C, 2), (1, C, 1, 2) i (1, C, 1, 1, 2): trzy kroki i ewaluacja zgodne z PyTorchem
+  na CPU i GPU. Kanały stałe (7,25, 1000,3, −0,1 i cała macierz) dają skończone i zgodne wyniki, gradienty i statystyki. Dla 1000,3 w float64 różnica
+  1,5·10⁻¹⁰ to zaokrąglenie średniej pomnożone przez 1/√ε. Pusta partia (n = 0) wpisuje NaN do statystyk (K-439).
+- **`frozen`.** `layer.frozen`, `set_param(..., frozen=True)` i `Module.freeze()` blokują zmianę `W` i `b`. Wartości bieżące nadal zmieniają się
+  w treningu, jak w PyTorchu przy `requires_grad=False`. Żaden docstring tego nie opisuje (K-441).
+- **Jeden stan w dwóch modelach.** Stan wczytany do dwóch zainicjalizowanych i dwóch leniwych warstw na CPU i GPU. Żadne dwie tablice statystyk
+  nie dzielą pamięci, także ze źródłem i ze stanem. Trening jednej warstwy nie zmienia pozostałych ani zapisanego stanu.
+- **Akumulacja w `Trainer`.** `Dense → BatchNorm1D → ReLU → Dense`, 7 partii po 3, akumulacja 1, 2 i 3 z krótką ostatnią grupą, 2 epoki z walidacją.
+  BatchNorm w treningu wywołano 14 razy, tyle samo, ile wynosi `num_batches_tracked` w PyTorchu. Wartości bieżące zmieniają się więc raz na mikro-partię,
+  a walidacja ich nie zmienia. Statystyki i wagi zgodne do 8,9·10⁻¹⁶ na CPU i 1,7·10⁻⁶ na GPU. Z AMP różnica do 10⁻² pochodzi z zaokrąglenia
+  wyniku `Dense` do float16. Pod `autocast` statystyki mają precyzję float32 (5·10⁻⁸ względem dokładnych statystyk wejścia float16).
+- Warstwa utworzona na CPU pada po `use_gpu()` z `TypeError`, a utworzona w float64 po `set_dtype("float32")` daje wynik float64 (K-438).
+  Wejście o złej liczbie wymiarów przechodzi bez błędu (K-440).
+
+**Kontrola czułości na kopii poza repo.** 23 uszkodzenia, każde osobno, `test_batchnorm.py` z GPU i slow. Wszystkie 8 z promptu T wykryto:
+wariancja obciążona w stanie i nieobciążona w forwardzie, odwrócone momentum, aktualizacja w ewaluacji, odłączona średnia i osobno wariancja,
+redukcja tylko po osi partii i tylko po osiach przestrzennych. Z 15 własnych 11 wykryły dotychczasowe testy: ε poza pierwiastkiem,
+statystyki partii w ewaluacji, n/(n−1) z liczby próbek, utrata aktualizacji przez kopię, `output_shape` bez kanałów, `zero_init` i ε = 10⁻³
+w podklasie, ewaluacja bez ε, pominięte ustawienia parametrów, statystyki w pamięci hosta i `running_var` z E[x²]. Przeszły cztery,
+dla trzech dopisano testy:
+
+| Uszkodzenie | Dopisany test |
+|---|---|
+| `W` i `b` bez dopasowania kształtu, gdy jedna `BatchNorm1D` dostaje na zmianę (N, C) i (N, C, L) | `test_matrix_and_sequence_share_one_layer` (2 przypadki, jedna instancja PyTorcha, trening i ewaluacja) |
+| Statystyki bez dopasowania kształtu w tej samej sytuacji | ten sam test |
+| Kontrola n = 1 dopiero po aktualizacji `running_mean` | `test_rejected_batch_keeps_statistics` (4 przypadki, statystyki po odrzuconej partii jak w PyTorchu) |
+
+Bez testu zostało zatrzymanie wartości bieżących przez `frozen`. Według D-081 ma działać jak w PyTorchu, test dopisze F3.8.
+Po dopisaniu testów każde z 22 wykrytych uszkodzeń daje od 1 do 38 porażek.
+
+### F3.5N — naprawa BatchNorm
+
+`933afd6` zamyka K-292, K-361, K-362 i K-437. BatchNorm1D–3D przechodzą z L0 na L4.
+Porównanie AST potwierdziło, że w testach usunięto wyłącznie markery 25 przypadków xfail. Bez nowych K, decyzji, pytań i propozycji Z.
+
+- 47 szybkich testów, 10 GPU i 1 slow potwierdziły wyniki i gradienty względem PyTorcha, statystyki po pięciu partiach,
+  odtworzenie stanu, transfer CPU ↔ GPU, autocast i przeuczenie jednej partii. Po zatrzymaniu pierwszej próby na GPU
+  zestaw BatchNorm i pełne GPU uruchomiono z osobnym `CUPY_CACHE_DIR` i `OMP_NUM_THREADS=1`.
+- Dodatkowa próba na CPU sprawdziła jedną instancję BatchNorm1D dla (N, C) i (N, C, L) w obu kolejnościach w treningu
+  i ewaluacji. Wyniki, gradienty i statystyki zgodne z PyTorchem w tolerancjach projektu dla float64 i float32.
+  W float32 różnica gradientu wejścia dla (1, 4, 3) wyniosła do 3,29e-5 i wystąpiła także bez zmiany liczby wymiarów.
+- Dla wszystkich czterech kształtów odrzucenie partii z n = 1 zachowuje obie statystyki. Ewaluacja przyjmuje takie wejście.
+
+### F3.5 — testy BatchNorm
+
+W `tests/nn/layers/test_batchnorm.py` z GPU i slow **33 passed, 0 failed, 25 xfailed** (strict).
+Pierwsze przyczyny to K-292 (8), K-361 (4), K-362 (10) i K-437 (3). Bez zmian biblioteki, poziomów, decyzji, pytań i propozycji Z.
+Nowy K-437 dotyczy walidacji już przewidzianej w F3.5N.
+
+| Grupa | passed / xfailed | K |
+|---|---|---|
+| Trening, zmiana rozmiarów, train → eval → train, odtworzenie stanu | 9 / 3 | K-292 |
+| Statystyki po pięciu partiach | 3 / 5 | K-292, K-362 |
+| `output_shape`, `summary()` | 3 / 5 | K-361, K-292 |
+| Domyślne ustawienia i `zero_init` | 1 / 7 | K-362 |
+| Ustawienia parametrów i walidacja | 7 / 4 | K-292, K-437 |
+| GPU float32, transfer, autocast | 9 / 1 | K-292 |
+| Przeuczenie partii | 1 / 0 | — |
+
+Wyrocznią jest CPU PyTorch z momentum równym 1 − momentum LunarLearn. W ewaluacji PyTorch dostaje kopię tych samych statystyk,
+żeby K-362 nie zasłaniał gradientów. Dla macierzy K-292 zasłania K-362 i K-437. Na kopii poza repo po tymczasowym
+uwzględnieniu wszystkich czterech K przeszło 58/58 testów BatchNorm z `--runxfail`, w tym GPU i slow.
+
+Kontrola czułości na tej kopii (każda zmiana osobno, CPU, `--runxfail`)
+
+- Wariancja obciążona w stanie → `test_running_statistics` dla `running_var` (4).
+- Wariancja nieobciążona w forwardzie → `test_training` (4).
+- Odwrócone momentum → `test_running_statistics` dla `running_mean` (4).
+- Zmiana średniej w ewaluacji → `test_train_eval_train` (4).
+- Odłączenie średniej przy centrowaniu i osobno wariancji w mianowniku → `test_training` (po 4, gradient wejścia).
+- Redukcja tylko po osi partii → `test_training` (3, dla macierzy ta oś jest poprawna).
+
+### Przegląd F3.4-C — F3.4
+
+Sprawdzono `45c26d4` i `83379c2`. Bez poważnych uwag do napraw, zakresu, API i opisu commitów. W N usunięto z testów wyłącznie markery `xfail`
+i komentarze o kolejności zasłaniania. Przykład `[1,2,3,4,10,20,30,40]` w opisie naprawy poprawnie pokazuje mieszanie kanałów
+(stare `reshape(4, 2)` i maksimum po osi 0 dają 30 zamiast 4). Wyrocznie są niezależne (`F.max_pool2d`, `F.avg_pool2d` z `count_include_pad=True`,
+`F.adaptive_avg_pool2d`, `F.pad` z −∞ dla „same”). Tolerancje zależą od typu. Pooling zostaje na L4. Nowe drobne K-435 i K-436, propozycja Z-075.
+Dopisano 6 przypadków (D-076). W K-291, K-356–K-358 i K-434 wpisano commit `83379c2` zamiast „F3.4”.
+
+- **PyTorch, 300 losowych konfiguracji** na CPU w float64 i 300 na GPU w float32. Okno i krok 1–5, padding 0–⌊k/2⌋ albo `same` (106),
+  110 z parzystym oknem, 276 z H ≠ W (1–13), partia 1–3, kanały 1–4, unikatowe wartości. Wynik i gradient wejścia obu warstw:
+  na CPU największy błąd bezwzględny 2,7·10⁻¹⁵, na GPU 1,3·10⁻⁵ przy wartościach do ok. 80 (względnie ok. 10⁻⁷).
+- **Remisy.** `MaxPool2D` dzieli gradient okna po równo między równe maksima, co mówi docstring klasy i `ops.max`. PyTorch wysyła cały gradient
+  do jednego maksimum, a suma jest ta sama. Dla stałej mapy 4×4 i okna 2 z krokiem 2 każda komórka dostaje 0,25, a w PyTorchu 1 trafia do pierwszej.
+  Żaden test tego nie sprawdzał, bo `_check` używa unikatowych wartości. Dopisano test z wyrocznią liczoną ręcznie.
+- **float16 w `autocast` na GPU.** Dla wejścia float16 i float32, paddingu 1 i „same” oraz straty skalowanej przez `scale_loss` gradient nie ma NaN
+  ani inf. Wynik ma typ float16, a gradient typ wejścia. Dla gradientu z góry 60000 w float16 gradient zawiera inf, ale bez NaN, bo `_extreme_reduction`
+  wybiera zera przez `where`. Komórki −∞ nigdy nie remisują z prawdziwym maksimum, bo ⌊k/2⌋ i „same” gwarantują w każdym oknie co najmniej jedną komórkę wejścia.
+- **Dwa poolingi w sieci.** `Conv2D(4, 3, padding=1)` → `MaxPool2D(2, 2)` → `Conv2D(5, 3)` → `AveragePool2D(3, 2, "same")` lub `MaxPool2D(3, 2, "same")`
+  → `GlobalAveragePool2D` → `Dense(3)`, wejście 3×2×11×9. Wynik oraz gradienty wejścia, wag i biasu obu konwolucji zgodne z PyTorchem:
+  względnie do 3,5·10⁻¹⁶ na CPU i 1,7·10⁻⁷ na GPU. Ta sama warstwa „same” dla dwóch rozmiarów w jednym grafie daje gradienty identyczne z PyTorchem.
+- Okno większe od wejścia daje czytelny `ValueError` z `im2col`. Wejście 3D daje mało czytelne „not enough values to unpack” (bez K, jak w konwolucjach).
+
+**Kontrola czułości na kopii poza repo.** 17 uszkodzeń, każde osobno, 58 szybkich przypadków `test_pooling.py` (CPU i GPU).
+Wszystkie 8 z promptu T wykryto (7–22 porażki): dawny `reshape` w maksimum i średniej, zamiana H z W w obu, zera w maksimum,
+średnia bez dopełnionych pól, zapamiętany rozmiar w obu. Z 9 własnych wykryto 8: partia jako najwolniejsza oś wyniku, pominięty krok w średniej,
+padding tylko wzdłuż H, dodatkowa komórka „same” po lewej, granica paddingu `< ⌊k/2⌋` i `≤ k`, wynik maksimum rzutowany na float64,
+`GlobalAveragePool2D` bez odświeżania kształtu. Przeszło jedno, dopisano test:
+
+| Uszkodzenie | Dopisany test |
+|---|---|
+| Cały gradient remisu trafia do pierwszego maksimum (`argmax` + `gather`), wbrew docstringowi | `test_max_pool_ties_share_gradient` (okno 2/krok 2, 3/1 i 3/2 z paddingiem 1, CPU i GPU). Wariant z paddingiem wykrywa też zera zamiast −∞ i padding tylko wzdłuż H |
+
+### F3.4 — pooling
+
+Testy `45c26d4`, naprawa `83379c2`.
+W obu warstwach lokalnych `_window_geometry` oblicza rozmiar i dopełnienie osobno dla każdej osi przy każdym wywołaniu.
+Redukcja po osi 1 w `(C, k², H_out·W_out·N)` zachowuje kanały. Maksimum używa −∞, a średnia uwzględnia dopełnione zera.
+`GlobalAveragePool2D` odświeża kształt i liczbę kanałów. Bez zmian publicznego API, bez nowych Q i Z.
+
+Po naprawie 59/59 z GPU i slow, w tym porównania z PyTorchem dla wartości i gradientu wejścia,
+`MaxPool2D` w GPU float16 z `autocast` oraz przeuczenie partii przez dwie konwolucje, maksimum, średnią globalną i Dense.
+Dodatkowo poza pytest po 100 porównań z PyTorchem na CPU i GPU (seed 42, okno i krok 1–5, padding liczbowy i „same”).
+
+#### Stan przed naprawą
+
+`test_pooling.py` z GPU i slow przed naprawą — 12 passed, 47 xfailed, 0 failed. Szybki pytest 4950 passed, 26 xfailed, 0 failed. Ruff 69 jak przed F3.4.
+K-291 zasłania K-357 w 12 porównaniach okien maksimum, K-358 na brzegach i K-356 przy „same”.
+Średnia globalna i jej gradient są poprawne, ale po zmianie liczby kanałów pozostaje stare `output_shape` (K-355).
+Osobny K-434 dotyczy braku górnej granicy paddingu. Na kopii poza repo po tymczasowych poprawkach przeszło 59/59.
+
+Kontrola czułości na tej kopii, każde uszkodzenie osobno na CPU:
+- `test_pool_windows` wykrył dawny reshape maksimum (k=2, s=1) i zamianę H z W w średniej (k=s=2).
+- `test_pool_negative_border` wykrył zera zamiast −∞ w maksimum i dzielenie przez liczbę pól bez dopełnienia w średniej.
+- `test_pool_reuses_layer` wykrył użycie rozmiaru z pierwszego wywołania średniej.
+
+### Przegląd F3.3N-C — F3.3 i F3.3N
+
+Sprawdzono `d20282e`, `43794ed` i `299903f`. Bez poważnych uwag do napraw, zakresu, API i opisów commitów.
+W N usunięto z testów wyłącznie markery `xfail` (94 przypadki) i komentarze o kolejności zasłaniania.
+Wyrocznie są niezależne (`torch.nn.functional.conv1d/2d/3d`, `F.pad`, wzory fan), tolerancje zależą od typu.
+Wyprowadzenie ⌈n/s⌉ i uzasadnienie fan_in w opisie `43794ed` są poprawne. `Conv1D`–`Conv3D` zostają na L4.
+Nowy drobny K-433 i propozycja Z-074. Dopisano 10 przypadków (D-076).
+
+- **PyTorch, 200 losowych konfiguracji** na CPU w float64 i na GPU w float32. Wymiar 1–3, jądro 1–5 na osi (112 z parzystym),
+  krok i dylatacja 1–3, padding 0, liczba, krotka i `same` (62), grupy 1–4 (155 z grupami, w tym 72 depthwise).
+  Rozmiary 1–24, niekwadratowe, partia 1–3, z biasem i bez. Forward i gradienty wejścia, wag i biasu bez różnic:
+  największy błąd względny 2,4·10⁻¹⁵ na CPU i 7,1·10⁻⁷ na GPU.
+- **Dwa rozmiary w jednym grafie.** Ta sama warstwa z 2 grupami dla dwóch rozmiarów i partii w 1D–3D, z paddingiem liczbowym,
+  krotką i `same`. Suma ważona obu wyników, jeden `backward`. Gradienty wag, biasu i obu wejść zgodne z PyTorchem
+  (względnie 1·10⁻¹³ na CPU, 2,6·10⁻⁵ na GPU). Zgodność wynika z konstrukcji: padding zależy tylko od k, d i `padding`,
+  a kształty zapamiętują operacje grafu. `checkpoint(layer, x)` daje te same gradienty co zwykły przebieg.
+- **Wariancja w głębokiej sieci.** 20 warstw `Conv2D(64, 3, padding="same")` z `auto`, wejście 64×64, pomiar w środku poza zasięgiem brzegów,
+  4 ziarna. Średni współczynnik E[y²] na warstwę: ReLU 0,985 dla `groups=1` i 1,035 dla `groups=8`, liniowa 1,000 i 0,993.
+  Przy fan_in bez dzielenia przez grupy wyniósłby ok. 1/8. Rozrzut po 20 warstwach między ziarnami jest większy dla 8 grup
+  (fan_in 72 zamiast 576), czego należy się spodziewać przy iloczynie losowych wzmocnień. `tanh` z Xavierem maleje tak samo dla obu.
+- **`core/tensor/utils.py`.** Porównanie AST: zmieniono tylko `_to_tuple`, dodano `_window_padding` i `_window_geometry`.
+  Stary i nowy `_to_tuple` bez `minimum` dają ten sam wynik albo wyjątek tego samego typu dla 60 wejść. Zmienił się tylko tekst
+  komunikatu, na którym nic nie polega. Wyniki i gradienty `im2col` (1D–3D, grupy, krok, dylatacja), `AveragePool2D` i `GlobalAveragePool2D`
+  są identyczne bitowo przed i po F3.3N. `MaxPool2D` i konwolucje transponowane zgłaszają te same wyjątki co przed zmianą (znane K na F3.4 i F3.7).
+  Pliki poolingu i `conv_transpose_nd.py` nie zmieniły się.
+- Drobne: `filters=True` i `groups=True` dają 1, a `_to_tuple` odrzuca `bool` (K-433). `test_conv_reuses_weights_across_shapes` sprawdza
+  tylko forward. Gradienty przy zmianie rozmiaru potwierdził skrypt i nie znaleziono uszkodzenia, które ta luka by przepuściła.
+
+**Kontrola czułości na kopii poza repo.** 23 uszkodzenia, każde osobno, 97 przypadków `test_conv.py` z GPU i slow.
+Wszystkie 9 z promptu T wykryto (od 3 do 51 porażek). Z 14 własnych 10 wykryto: przeplecione kanały grup, pominięte `to_compute()`,
+zignorowana aktywacja wywoływalna, partia jako najwolniejsza oś kolumn, bias pierwszej grupy dla wszystkich, `padding` zawsze jako krotka,
+zignorowane `bias=False`, obcięcie ułamków przed kontrolą, symetryczny padding `same` i `None` zamiast aktywacji przy `auto`.
+Rzutowanie wag na float64 nie zmienia zachowania, bo `Parameter` rzutuje na `backend.DTYPE`. Trzy przeszły, dopisano testy:
+
+| Uszkodzenie | Dopisany test |
+|---|---|
+| Brak kontroli liczby kanałów po inicjalizacji. Przy 2 grupach 5 kanałów daje 2 na grupę, więc piąty kanał był po cichu pomijany | `test_conv_rejects_changed_channel_count` (1D–3D) |
+| Jedno losowanie wag powielone we wszystkich grupach (skala nadal zgodna ze wzorem) | `test_conv_groups_draw_independent_weights` (`auto`, `he`, `xavier`) |
+| `_to_tuple` przyjmuje `bool` jako 0 lub 1 | `test_conv_rejects_bool_spatial_options` |
+
+### F3.3N — naprawa konwolucji 1D, 2D i 3D
+
+`43794ed` zamyka K-299 i K-359 oraz naprawia K-060, K-162, K-169, K-203, K-265, K-355, K-356 i K-432 w `conv_nd.py`.
+`Conv1D`–`Conv3D` przechodzą z L0 na L4. Bez zmian publicznych podpisów, nowych K, decyzji, pytań i propozycji Z.
+
+- W `tests/nn/layers/test_conv.py` **97 passed** (84 szybkie, 12 GPU i 1 slow). Zniknęły wszystkie 94 przypadki `xfail`.
+  Porównanie AST po pominięciu markerów potwierdziło identyczność pozostałego kodu testów.
+  Po zatrzymaniu pierwszej próby na GPU pełne przebiegi wykonano z osobnym `CUPY_CACHE_DIR` w katalogu tymczasowym i `OMP_NUM_THREADS=1`.
+- Wyniki i gradienty wejścia, wag oraz biasu zgodne z PyTorchem na CPU w float64 i na GPU w float32.
+  Sieć z `Conv2D` po 60 krokach SGD osiągnęła 100% trafności i stratę poniżej 0,05 na jednej partii.
+  Na GPU w `autocast` wynik i kopie obliczeniowe były w float16, parametry i ich gradienty w float32.
+- Dodatkowo poza zestawem testów sprawdzono 3200 kombinacji długości, jądra, dylatacji i kroku dla D-071.
+  W 1D–3D sprawdzono też własny inicjalizator dla trzech grup, `gain`, zmianę liczby kanałów i 60 błędnych argumentów.
+- F3.4 może wywołać `_window_geometry((H, W), pool_size, strides, padding)` z `core/tensor/utils.py`.
+  Zwraca pary dopełnień dla osi przestrzennych oraz krotkę rozmiarów wyjścia.
+  W F3.7 `_window_padding` dla krotek jądra i dylatacji daje lewą granicę obcięcia dla D-079.
+  Prawą trzeba wyznaczyć z docelowej długości n·s. Walidację przed konwersją włącza `_to_tuple` z `name` i `minimum`.
+
+### F3.3 — testy konwolucji 1D, 2D i 3D
+
+W `tests/nn/layers/test_conv.py` 97 przypadków z GPU i slow, 3 passed, 0 failed, 94 xfailed (strict).
+Przechodzą błędne nazwy aktywacji i inicjalizacji oraz odrzucenie niepodzielnej liczby kanałów wejścia.
+Pierwsze przyczyny to K-203 (55), K-169 (11), K-060 (10), K-359 (2) i nowy K-432 (16).
+Naprawy wykonano w F3.3N. Na etapie T bez zmian poziomów, decyzji i pytań. Propozycja Z-073 dla F3.7 przyjęta.
+
+Na kopii poza repo potwierdzono kolejno K-060 → K-203 → K-299 → K-162.
+Po tymczasowej poprawce tych czterech błędów 36 passed i 61 failed z `--runxfail`.
+Pozostały K-169 (11), K-356 (17), K-355 (3), K-359 (2), K-265 (12) i K-432 (16).
+Po tymczasowym uwzględnieniu również tych wymagań **97 passed** z `--runxfail`, w tym 12 GPU i 1 slow.
+
+- Forward i gradienty wejścia, wag oraz biasu porównano z `torch.nn.functional.conv1d/2d/3d` na CPU dla tych samych danych i wag.
+  LunarLearn liczy na CPU w float64 i na GPU w float32. Dla D-071 użyto `F.pad` i konwolucji bez paddingu, dla kroku 1 dodatkowo natywnego „same”.
+- Sprawdzono zmianę rozmiaru i partii, `output_shape`, pierwszy forward po wczytaniu stanu, `set_param`, aktywacje, opcje i inicjalizację.
+  Dla Xaviera zarówno fan_in, jak i fan_out dotyczą jednej grupy. Najmniejsza próba ma 30 720 wag.
+- Na kopii sieć `Conv2D → ReLU → Flatten → Dense` po 60 krokach SGD osiągnęła 100% trafności i stratę poniżej 0,05 na jednej partii.
+  Na GPU w `autocast` wynik i kopie obliczeniowe były w float16, parametry i ich gradienty w float32.
+
+**Kontrola czułości.** Każde uszkodzenie osobno na poprawionej kopii, 84 szybkie przypadki z `--runxfail`.
+
+| Zmiana | Porażki | Przykład testu |
+|---|---:|---|
+| Odwrócona kolejność osi przestrzennych jądra | 32 | `test_conv_matches_torch[cpu-2d-rectangular]` |
+| Dodatkowo odbicie wag wzdłuż osi przestrzennych | 43 | `test_conv_matches_torch[cpu-1d-valid]` |
+| Rozmiar bez dylatacji | 14 | `test_conv_matches_torch[cpu-1d-groups]` |
+| Nadmiarowa komórka paddingu po lewej | 10 | `test_conv_same[Conv1D-4-1-1]` |
+| ⌊n/s⌋ zamiast ⌈n/s⌉ | 13 | `test_conv_same[Conv1D-3-1-2]` |
+| Odwrotna kolejność grup w wyniku | 6 | `test_conv_matches_torch[cpu-2d-groups]` |
+| fan_in z pełną liczbą kanałów | 6 | `test_conv_initialization` dla 4 grup |
+| Gradient biasu tylko z pierwszego położenia w każdej próbce | 36 | `test_conv_matches_torch[cpu-1d-valid]` |
+| Rozmiar zapamiętany z pierwszego wejścia | 3 | `test_conv_reuses_weights_across_shapes` |
+
+### Przegląd F3.2aN-C — F3.2a i F3.2aN
+
+Sprawdzono `3b2f787`, `cc5130d`, `879e767`, `018babb` i `f58818c`. Bez uwag do napraw, zakresu, API i opisów commitów.
+W N usunięto z testów wyłącznie 13 markerów `xfail`. Wyrocznie są niezależne, tolerancje zgodne z typami, dla ekstremów porównania dokładne.
+Poziomy L4 bez zmian. Bez nowych K, decyzji, pytań i propozycji Z.
+
+- **Graf.** 1500 losowych segmentów CPU i 600 GPU z `no_grad`, `enabled_grad`, `detach`, zagnieżdżeniami, broadcastingiem i domknięciami.
+  Wyniki, gradienty i możliwość osobnego `backward` na każdym z czterech grafów zewnętrznych zgodne z `torch.utils.checkpoint(use_reentrant=False)`.
+  Na `fea6f38` różnice w 100 z pierwszych 200 prób CPU.
+- **Wyjątki.** Po 360 przerwanych rekalkulacji na urządzenie, w tym 60 wewnątrz rekalkulacji zagnieżdżonych, także z `retain_graph=True`.
+  Przy wyłączonym `gc` po obsłudze wyjątku nie pozostał żaden z 27 088 tensorów obserwowanych przez słabe referencje.
+  Wróciły tryb gradientów, ustawienia backendu, `autocast` i ziarno. Dalsze losowania NumPy i CuPy zgodne z kontrolą.
+  W 120 próbach GPU zastosowano oczekujące ziarno, więc flaga oczekiwania zgasła zgodnie z K-424.
+- **K-428–K-430.** W podwójnym `checkpoint` hook zespolony na parametrze, jego kopii i wyniku pośrednim odrzucony przed zapisem gradientu parametru,
+  z AMP i bez niego. Po 1200 losowych redukcji na urządzenie w float16 i float32 z NaN, ±∞, remisami i różnymi osiami, bez różnic.
+  Wyrocznie to `torch.max/min(dim)` dla pojedynczego ekstremum, `torch.amax/amin` dla remisów bez NaN ze skończonym gradientem i wzór g/k dla pozostałych remisów.
+  Odtworzenie K-350 na GPU z własnym ziarnem 350 i skalą 65 536 dało te same decyzje co `GradScaler` (219 kroków przyjętych, 181 odrzuconych).
+  W 62 przyjętych krokach nieskończony gradient trafił na nieaktywną gałąź ReLU.
+- **K-195 i czas kroku.** Na CPU i GPU przy 20 mnożeniach tablicy 1 MB w pierwszym przebiegu po każdym kroku żył tylko ostatni wynik
+  (słabe referencje do tensorów i tablic, `gc` wyłączony). Graf z jawnego `enabled_grad` w tym przebiegu nadal czeka na `gc` (K-421).
+  Dwa pomiary na wersję w kolejności przed–po–po–przed, po rozgrzewce, względem `fea6f38`. Mediana czasu kroku SGD dla czterech
+  `CheckpointBlock` po cztery `Dense(32, activation="relu")`, partia 32, wyniosła 11,76 → 11,71 ms na CPU i 49,80 → 42,56 ms na GPU.
+  Dla list 2 mln elementów na CPU mediany w ms wyniosły 127 → 113 (int → int64), 129 → 116 (int → float32),
+  713 → 637 (float → int64) i 151 → 128 (float → float32). Brak oznak spowolnienia. Duży rozrzut pierwszego pomiaru
+  wersji sprzed zmian nie pozwala wnioskować o przyspieszeniu.
+
+**Kontrola czułości na kopii poza repo.** Wykryto wszystkie 24 uszkodzenia. Wszystkie 13 z promptu T wykryły te same testy co w tabeli F3.2a.
+Pozostałe 11 przeszło po 384 dotychczasowe testy CPU z `tests/core/tensor`. Dopisano 12 przypadków na CPU i 12 na GPU (D-076).
+
+| Uszkodzenie | Dopisany test |
+|---|---|
+| Z-072 (1–3) — pominięcie rodzica z grafem, brak zapisu w `enabled_grad` lub osobny `checkpoint` w pierwszym przebiegu | `test_checkpoint_enabled_grad_dependencies` |
+| Z-072 (4) — brak śledzenia wewnętrznego forwardu podczas rekalkulacji | `test_checkpoint_releases_nested_enabled_graph` |
+| Z-072 (5) — mocne referencje do wyników | `test_checkpoint_releases_no_grad_temporaries_immediately` |
+| Z-072 (6) — kontrola tylko ostatniego hooka lub dodatkowy wariant z kontrolą tylko pierwszego | `test_gradient_hook_rejects_complex_before_next_hook` |
+| Z-072 (7) — odrzucenie listy zespolonej dla bool | `test_complex_list_to_bool` |
+| Pominięcie typów bez znaku | `test_complex_unsigned_sequence` |
+| Przypisanie gradientu NaN również pozycjom ±∞ | `test_nan_and_infinite_extrema` |
+| Sprzątanie tylko węzłów osiągalnych z wyniku | `test_checkpoint_releases_unused_replay_branch` |
+
+### F3.2aN — naprawa granic grafu i sprzątania w `checkpoint`
+
+`cc5130d` zamyka K-423 i K-425, a `879e767` K-428–K-431. W testach usunięto wyłącznie 13 markerów `xfail` (118 przypadków CPU i GPU).
+Poziomy L4 bez zmian, bez nowych K, decyzji i pytań. Propozycja Z-072 przyjęta.
+
+- **K-423.** Tryb gradientów pamięta teraz, czy autograd wyłączył `checkpoint`, czy użytkownik (`_grad_mode` i `_CHECKPOINT_NO_GRAD` w `backend.py`).
+  Zagnieżdżony `no_grad()` nie zostawiał innego śladu, więc zmiana w `backend.py` była potrzebna. `is_grad_enabled()` w pierwszym przebiegu nadal zwraca `False`.
+- **Druga strona K-423.** Graf zbudowany w segmencie w `enabled_grad()` nie zapisywał zależności. Operacja za tym blokiem gubiła gradient po cichu
+  (`h = v * 2`, w `enabled_grad()` `r = h * y`, wynik `r * 3`: gradienty `None` zamiast 144 i 54) albo `checkpoint` zgłaszał różne wejścia. Naprawione razem z K-423.
+- **K-425.** Rekalkulacja śledzi swoje tensory słabymi referencjami od pierwszego i zwalnia je w `finally`, także gałęzie, które nie trafiły do wyniku segmentu.
+  Obejmuje to pierwszy przebieg segmentu zagnieżdżonego. Pierwszy przebieg zewnętrznego segmentu niczego nie śledzi (K-195).
+- **K-430.** Odrzucane są też listy ze skalarami i tablicami zespolonymi NumPy. To ostrzej niż w PyTorchu, który dla typów zmiennoprzecinkowych tylko ostrzega.
+  Typ bool przyjmuje takie listy jak dotąd i jak PyTorch. Samodzielna tablica lub skalar NumPy nadal tylko ostrzega.
+
+Próby poza zestawem testów:
+
+| Próba | Przed naprawą | Po naprawie |
+|---|---|---|
+| Losowe segmenty z `no_grad`, `enabled_grad`, `detach`, zagnieżdżonym `checkpoint` i wejściem z domknięcia, względem PyTorcha bez `checkpoint`. Porównano wynik, gradienty i to, które grafy zewnętrzne są zwolnione | CPU: 149 z 400 błędnych | 0 różnic: 3000 na CPU, 400 na GPU |
+| Te same programy z wyjątkiem w losowym miejscu rekalkulacji, `gc` wyłączony. Liczono żywe tensory | CPU: wyciek w 104 z 213 przerwanych | 0 wycieków |
+| `max` i `min` z NaN, ±∞ i remisami, float16 i float32, gradient skończony lub nieskończony | CPU: 1109 z 2000 błędnych | 0 różnic: 2000 na CPU, 400 na GPU |
+| Krok 4 × `CheckpointBlock` z czterema `Dense(32)`, najlepszy z 3 przebiegów | 8,5 ms | 8,4 ms |
+| Tensor z listy 2 mln elementów (cztery połączenia typów) | 137–807 ms | 140–853 ms, w granicach szumu |
+
+Osobno 1000 z tych programów na CPU porównano z `torch.utils.checkpoint` (`use_reentrant=False`), także bez różnic.
+
+### F3.2a — testy granic grafu, zwalniania pamięci i typów
+
+Dodano 160 przypadków w czterech plikach `tests/core/tensor/`. Na `fea6f38` bez markerów przeszły 42, a 118 odtworzyło pięć znanych problemów.
+Tylko te 118 przypadków ma ścisły `xfail`. K-431 dotyczy docstringu w F3.2aN. Poziomy L4 bez zmian, bez nowych K, decyzji, pytań i propozycji Z.
+
+| Grupa | CPU | GPU | Problem |
+|---|---|---|---|
+| `no_grad()` użytkownika, dwie drogi z u, `Parameter`, `enabled_grad()`, zagnieżdżenie i odcięcie całego segmentu | 1 passed, 5 xfailed | 1 passed, 5 xfailed | K-423 |
+| Wyjątek hooka aktywacji lub segmentu, zmiana kształtu albo wejść, także w zagnieżdżeniu | 8 passed, 8 xfailed | 8 passed, 8 xfailed | K-425 |
+| Hook gradientu na liściu, węźle pośrednim, parametrze i wewnątrz segmentu | 8 passed, 4 xfailed | 8 passed, 4 xfailed | K-428 |
+| `max` i `min` z NaN, float16 i float32, gradient skończony lub nieskończony, remisy | 36 xfailed | 36 xfailed | K-429 |
+| Sekwencje zespolone, rzutowanie tablicy NumPy i promocja w `x * [1j, 2]` | 7 passed, 12 xfailed | 1 passed | K-430 |
+
+- K-423. PyTorch z `use_reentrant=False` daje `y.grad = 18`, `x.grad = None` i po osobnym przejściu przez u daje `x.grad = 6`.
+  LunarLearn zwalnia u mimo braku gradientu. Gdy u jest użyte także poza `no_grad()`, gradient z aktywnej drogi i rodzice wyniku są poprawne.
+- K-425. Po odłączeniu śladu wyjątku i usunięciu `excinfo` przy wyłączonym GC nadal żyją wyniki rekalkulacji.
+  Tryb gradientów, stan `autocast`, kolejne losowania NumPy i CuPy oraz niezależna strata są poprawne.
+  Osobne przypadki z `retain_graph=True` potwierdzają zgodność po ponowieniu z PyTorchem. Wejście segmentu jest wynikiem `x * x`,
+  a dodatkowe wejście przy błędzie walidacji należy do drugiej straty. Dzięki temu testy wykrywają zwolnienie obu zewnętrznych grafów.
+- K-428. PyTorch odrzuca zmianę typu przez hook. W LunarLearn hooki zwracające `None` lub tablicę rzeczywistą działają we wszystkich czterech miejscach.
+- K-429. Dla jednego NaN wyrocznią jest `torch.max/min(dim)`, po spłaszczeniu dla `axis=None`. Dla k remisujących NaN każda pozycja dostaje g/k.
+- K-430. PyTorch potwierdza `TypeError` przy jawnym typie rzeczywistym lub całkowitym. Bez `dtype` obowiązuje rzeczywisty typ domyślny LunarLearn.
+
+**Kontrola czułości na kopii poza repo.** Z próbnymi poprawkami `--runxfail` dało 160 passed na CPU i GPU.
+Następnie na CPU wprowadzono osobno 13 uszkodzeń. Testy wykryły wszystkie.
+
+| Uszkodzenie | Testy, które je wykryły (liczba porażek) |
+|---|---|
+| Odcięcie zależności tylko w pierwszym przebiegu, tylko w rekalkulacji albo pominięcie wejścia także na aktywnej drodze | `test_checkpoint_user_no_grad` (4, 5, 1) |
+| Brak sprzątania po wyjątku w `fn` albo przy walidacji wyniku | `test_checkpoint_recomputation_failure` (4, 4) |
+| Sprzątanie przez wejścia segmentu aż po graf zewnętrzny | `test_checkpoint_recomputation_failure` (10, w tym 8 z ponowieniem) |
+| Sprawdzanie typu wyniku hooka tylko na liściach albo tylko poza segmentem | `test_gradient_hook_result` (2, 1) |
+| Rozpoznanie NaN tylko w `max` albo tylko w `min` | `test_nan_extrema_gradient` (po 16) i `test_nan_extrema_ties` (po 2) |
+| Pełny gradient dla każdego NaN przy remisie | `test_nan_extrema_ties` (4) |
+| Odrzucenie liczb zespolonych tylko przy typie całkowitym albo tylko w płaskich sekwencjach | `test_complex_sequence_constructor` (9, 4) |
+
+### Przegląd F3.2N-C — F3.2 i F3.2N
+
+Sprawdzono `dfb0791`, `f5166ef` i `7bb54f2`. Naprawy dziesięciu K są poprawne i usuwają przyczyny. Wyrocznie testów są niezależne, a diff testów
+w N to wyłącznie 15 markerów `xfail`. Zakres i opisy commitów są zgodne z promptami. Przegląd dodał 61 przypadków (41 CPU, 20 GPU).
+Poziomy modułów bez zmian. Nowe problemy K-428–K-431 opisuje §6, propozycję Z-071 §8.
+
+- **Gradient zespolony.** Na CPU i GPU sprawdzono 55 dróg. `astype`, `to`, `concatenate`, `Parameter.data = ...`, `load_state_dict`, AMP i `checkpoint`
+  kończą się błędem. Pozostaje hook gradientu (K-428).
+- **±∞ w `relu`, `max`, `min`.** Po 1500 losowych prób na urządzenie w float16 i float32 dokładnie zgodnych z PyTorchem. W powtórzonej próbie K-350 (400 sieci z AMP, GPU)
+  decyzje o odrzuceniu kroku są identyczne. Wejście z NaN daje jednak w `max` i `min` gradient 0 (K-429).
+- **`power`.** 195 porównań na urządzenie, w tym podstawa 0, −0, ∞ i NaN. Jedyna różnica: dla −0 i stałego wykładnika ±0,5 PyTorch liczy przez `sqrt` i daje przeciwny znak
+  nieskończoności. LunarLearn trzyma się reguły IEEE dla `pow`.
+- **Czas tworzenia z list**, 2 mln elementów: listy liczb całkowitych bez zmian (ok. 112 ms). Listy liczb zmiennoprzecinkowych z typem całkowitym 115 → 612 ms,
+  bo przechodzą przez tablicę obiektów. Przypadek rzadki, bez K.
+- **`checkpoint`.** 3000 losowych programów na CPU i 2000 na GPU, w tym 2247 z wyjątkiem przy rekalkulacji: zagnieżdżenie do trzech poziomów, `gpu_scope`, `precision_scope`, `autocast`,
+  `use_cpu`, `use_gpu`, `set_seed` i dropout w segmencie, przed nim i przed `backward`. Wyniki, gradienty, dalsze losowania i ustawienia są identyczne jak bez `checkpoint`.
+  Na kodzie sprzed naprawy ta sama próba wykrywa różnice w 131 z 300 programów. Segment CPU nie tworzy kontekstu CUDA (`cuCtxGetCurrent` zwraca 3).
+- **Literały zespolone.** 414 porównań typów i wartości na urządzenie, także dla zwykłych liczb, bez różnic. W 10 z nich PyTorch nie obsługuje działania (odejmowanie bool, porządek liczb zespolonych).
+  `Tensor(1+2j, dtype="float64")` nadal zgłasza `TypeError`.
+
+**Kontrola czułości na kopii poza repo**, 53 uszkodzenia. Wszystkie warianty z promptu T wykryły dotychczasowe testy. 32 przeszły niezauważone:
+23 wykrywają nowe testy, a 9 nie zmienia zachowania (np. kolejność rejestratorów losowań, bo `checkpoint` wewnątrz forwardu innego `checkpoint` działa w `no_grad()`).
+
+| Uszkodzenia niewykryte przez dotychczasowe testy | Dopisany test |
+|---|---|
+| Brak kontroli w `Parameter.data`, `Parameter.grad` i przy wczytywaniu wag lub gradientu | `test_parameter_rejects_complex_update` |
+| Brak kontroli w `Tensor.load_state_dict` | `test_tracked_tensor_rejects_complex_state` |
+| Pominięty gradient początkowy, pominięte liście albo graf urwany na zespolonym `astype` lub `to` | `test_backward_rejects_every_complex_path` |
+| Kontrola dopiero przy odwiedzeniu węzła | `test_rejected_complex_pass_changes_no_gradient` |
+| Zawsze complex64, zawsze complex128, pominięty `backend.DTYPE` albo typ tensora | `test_complex_literal_dtype_matches_torch` |
+| Sprawdzane tylko maksimum listy, pominięte krotki, skalary NumPy w liście mieszanej | `test_integer_sequence_overflow` |
+| Pusta lista, utrata precyzji int64 przez float64 | `test_integer_sequence_matches_torch` |
+| `0 ** −1` lub `log(0)` liczone mimo wyzerowania wyniku | `test_power_at_zero_matches_torch_without_warnings` |
+| Brak zera dla wykładnika 0 przy nieskończonym gradiencie | `test_power_zero_exponent_stops_infinite_gradient` |
+| `slice` z pojedynczym indeksem GPU poza krotką | `test_slice_host_array_with_single_gpu_index` |
+| Rejestrator losowań aktywny po wyjściu z segmentu | `test_checkpoint_stops_recording_after_forward` |
+
+### F3.2N — naprawa przypadków brzegowych rdzenia
+
+`f5166ef` zamyka K-099, K-109, K-220, K-221, K-313, K-350, K-420, K-422, K-424 i K-427. W testach usunięto wyłącznie 15 markerów
+`xfail` (48 przypadków CPU i 15 GPU). Poziomy rdzenia pozostają L4. Wdrożono D-060, bez nowych decyzji, pytań, K lub Z.
+
+- **Autograd.** Jawne ustawienie `requires_grad` przechodzi przez setter. Wyniki operacji w 48 miejscach dziedziczą flagę po rodzicach w `_record_backward`.
+  Wspólna kontrola w `_backpropagate` obejmuje też graf z rekalkulacji. Dla x > 0 strata `abs(x * 1j)` wymaga sprzężenia pochodnej
+  mnożenia przez i, bo i · (−i) = 1. Bez sprzężenia wychodziło i · i = −1.
+- **Próby poza zestawem testów, CPU i GPU.** Z PyTorchem zgodziło się 120 porównań typów i wartości działań z `1j` (dla float16 wyrocznia
+  w float32) oraz 120 losowych prób gradientów z ±∞ dla `relu`, `max` i `min` w float16 i float32. Sprawdzono potęgi przy zerze, odrzucanie
+  zespolonych danych parametru i gradientu ze stanu oraz ścieżki przez `astype`, `to`, `concatenate` i `checkpoint`.
+- **Losowania.** W 36 porównaniach z przebiegiem bez `checkpoint` wyniki, gradienty po dwóch przebiegach i dalsze losowania NumPy i CuPy
+  były identyczne. Warianty obejmowały zagnieżdżenie, zmianę urządzenia i ziarna w segmencie oraz ziarno oczekujące lub już użyte przed `backward`.
+  Osobna próba potwierdziła, że pusty zapis po wcześniejszym użyciu GPU pozostawia nowe ziarno w oczekiwaniu przy rekalkulacji CPU.
+- K-423 i K-425 pozostają dla F3.2a i F3.2aN. K-419 i K-421 mają osobne zadania.
+
+### F3.2 — testy przypadków brzegowych rdzenia
+
+Dodano 77 przypadków w czterech istniejących plikach `tests/core/tensor/`. Bez zmian kodu biblioteki, poziomów L4, decyzji i pytań.
+Na `dea099e` 14 nowych przypadków przechodzi, 63 mają ścisły `xfail`. Wszystkie dziewięć K z promptu potwierdzone. Nowy K-427 opisuje błąd przed K-109.
+
+| Grupa | CPU | GPU | Problem |
+|---|---|---|---|
+| D-060, trzy sposoby włączenia gradientu, `Parameter`, wynik i węzeł pośredni, sześć operacji bez gradientu | 6 passed, 8 xfailed | — | K-109 |
+| `ops.abs(x * 1j).sum().backward()` z literałem Pythona | 1 xfailed | — | K-427, potem K-109 |
+| Zakresy skalarów i list, jawne rzutowanie tablic NumPy | 3 passed, 6 xfailed | — | K-220 |
+| `slice` tablicy hosta z indeksem GPU w krotce (Tensor i CuPy) | — | 2 xfailed | K-221 |
+| `visualize` ze wspólnym podgrafem w UTF-8, cp1250 i cp1252 | 1 passed, 2 xfailed | — | K-099 |
+| Stałe potęgi, przybliżony GELU, gradient po wykładniku z broadcastingiem | 1 passed, 3 xfailed | — | K-313 |
+| `relu`, `max`, `min` z ±∞ w float16 i float32 oraz remisy ze skończonym gradientem | 2 passed, 18 xfailed | — | K-350 |
+| `checkpoint` i zmiany precyzji, AMP lub urządzenia w obie strony, także przy wyjątku | 8 xfailed | 4 xfailed | K-420 |
+| Pierwsze użycie GPU w segmencie i kontrola dostępu do CUDA na CPU | 1 passed | 3 xfailed | K-422 |
+| Ziarno zmieniane w segmencie i przed `backward`, także przy wyjątku | 2 xfailed | 6 xfailed | K-424 |
+
+- Dla `uint8` PyTorch 2.15.0+cpu zgłasza `RuntimeError` przy 300, ale dla `-1`, `np.int64(-1)` i `[-1]` zwraca 255.
+  Testy wymagają `OverflowError` według promptu i kontraktu skalarów Pythona z K-213. Dla tablic, także 0D, wyrocznią jest `astype`.
+- K-350 bez remisów sprawdza `torch.max/min(dim=...)`, dla wszystkich osi po spłaszczeniu. Tylko skończone remisy używają `torch.amax/amin`.
+- K-420 porównuje wynik i gradient dokładnie z PyTorchem. Dla AMP na CPU test podstawia dostępność GPU i stosuje jawne rzuty w wyroczni.
+  K-422 i K-424 porównują losowania z przebiegiem bez `checkpoint`. Dla jedynek i mnożnika r pochodna sumy x·r jest równa wynikowi w przód.
+  Po `set_seed(968)` rekalkulacja zostawia 71, także po wyjątku. Generator NumPy wraca na miejsce, ale CuPy może dostać złe ziarno albo zacząć od początku.
+
+**Kontrola czułości poza repo.** Na kopii z próbnymi poprawkami `--runxfail` dało 77 passed na CPU i GPU.
+W kopii zapis CuPy zaczynał się przy zastosowaniu oczekującego ziarna. Próby dotyczą wyłącznie badanych ścieżek.
+
+| Uszkodzenie na kopii | Testy, które je wykryły (liczba porażek) |
+|---|---|
+| Kontrola zespolonych tylko w konstruktorze | `test_complex_tensor_rejects_grad_tracking` (2), `test_backward_rejects_complex_path` (2), `test_complex_scalar_in_real_loss` (1) |
+| Brak promocji literału `1j` | `test_complex_scalar_in_real_loss` (1) |
+| Kontrola zakresu tylko dla skalarów | `test_integer_constructor_overflow` (3), `test_uint8_rejects_negative_input` (1) |
+| Wypisywanie `↳` w każdym kodowaniu | `test_visualize_shared_subgraph` (2) |
+| Pominięcie urządzenia indeksu | `test_slice_host_array_with_gpu_index` (2) |
+| Przywrócenie `log(x)` dla stałego wykładnika albo wyzerowanie gradientu po zmiennym | `test_negative_base_with_constant_exponent` (3), `test_broadcast_exponent_gradient` (1) |
+| Mnożenie przez maskę osobno w `relu`, `max`, `min` | `test_infinite_upstream_gradient` (odpowiednio 2, 8, 8) |
+| Pełny gradient dla każdego remisu | `test_finite_gradient_shared_between_tied_extrema` (2) |
+| Odtworzone tylko urządzenie, pominięta tylko flaga `MIXED_PRECISION`, potem osobno brak powrotu do stanu sprzed rekalkulacji | `test_checkpoint_backend_scope` (8, 4, 12) |
+| Zapis CuPy przy oczekującym ziarnie tylko dla jawnych argumentów GPU albo dodatkowe losowanie CuPy po odtworzeniu | `test_checkpoint_first_gpu_use` (3, 3) |
+| Stosowanie ziarna GPU na wejściu do każdego segmentu | `test_checkpoint_cpu_keeps_gpu_seed_pending` (1) |
+| Przywrócone tylko `SEED`, tylko `_CUPY_SEED_PENDING`, oba tylko po sukcesie albo dodatkowe losowanie NumPy | `test_checkpoint_segment_seed` (2, 8, 4, 8) |
+
+### Przegląd F3.1N-C — F3.1 i F3.1N
+
+Sprawdzono `f323e7f`, `3930b3f` i `353d800`. Opisy wyjaśniają cykl, koszt pamięci GPU i pochodną mnożenia przez losowy współczynnik.
+Wyrocznie są niezależne (PyTorch, jawne rzuty dla AMP, maski z osobnego przebiegu generatora). Tolerancje z helpera wystarczają do porównań z PyTorchem,
+losowania i gradienty AMP są sprawdzane dokładnie. W N usunięto 9 markerów i dodano `retain_graph=True` w jednym teście GPU (D-080).
+Zmiany API odpowiadają promptom. Przegląd dodał 12 przypadków według D-076. Poziomy modułów bez zmian. Nowe problemy K-422–K-426 opisuje §6.
+
+- CPU i GPU, po 120 losowych grafów z każdym z dwóch trybów (jeden przebieg lub dwa z zachowaniem grafu po pierwszym), razem 480.
+  Rozgałęzienia, broadcasting, wspólne podgrafy, hooki, `detach`, `no_grad` i `stop_gradient` dały gradienty jak w PyTorchu.
+  Przy wyłączonym `gc` wygasły wszystkie 23 032 obserwowane słabe referencje. Źródło użyte tylko przez `detach` nadal czeka na `gc` (K-421).
+- Wyjątek hooka gradientu zwalnia graf. Gradienty wpisane wcześniej do innych liści pozostają jak w PyTorchu.
+  Po błędzie hooka aktywacji przy rekalkulacji pozostaje cykl (K-425). W obu próbach wróciły ustawienia AMP, tryb gradientów i stan RNG.
+- Zagnieżdżenie, dwa segmenty szeregowo lub równolegle oraz przełączenie `autocast` w segmencie z dropoutem dały takie same wyniki,
+  gradienty i kolejne losowania jak bez `checkpoint` na obu urządzeniach, także przy powtórzeniu `backward`. Wyjątki dla ziaren opisują K-422 i K-424.
+- Akumulacja w `Trainer` przeszła testy z PyTorchem. Na CPU i GPU `LinearRegression` odtworzył prostą, a wagi `LogisticRegression` po 8 krokach
+  dla zwykłych danych zgadzają się z PyTorchem. Wyjątek od wniosku F3.1N o świeżym grafie w każdej iteracji opisuje K-426.
+  `LRFinder` wykonał 5 kroków przed K-352. Konstruktor GAN blokuje K-231. Po podstawieniu w procesie czterech funkcji strat z `MODES`
+  po 3 kroki `GAN.step` na tryb z dwoma krokami D, bez AMP, EMA i kary gradientowej, przeszły na CPU i GPU.
+- MNIST GPU, 5 epok, partia 128, średnia po rozgrzewce w dwóch uruchomieniach 8,057 s i 5,931 s wobec 6,757 s w F2.9.
+  W obu accuracy 97,90% jak w F2.9. Rozrzut nie pozwala potwierdzić zmiany szybkości.
+
+**Kontrola czułości na kopii poza repo.** Każdy z sześciu wariantów z promptu T wykryły dotychczasowe testy.
+Zwolnienie tylko `_prev` lub tylko `_backward` wykryły `test_backward_releases_intermediates`, `test_backward_releases_dense_activations` i
+`test_retain_graph_accumulates_until_release`, pierwszy wariant też `test_backward_gpu_memory_plateaus` (6 i 5 porażek).
+Ignorowanie `retain_graph` wykryły test akumulacji i `test_checkpoint_joins_gradient_contributions_before_hooks` (7),
+brak błędu przy powtórzeniu — test akumulacji i `test_backward_rejects_released_graph` (4).
+Brak przywrócenia RNG wykrył `test_checkpoint_preserves_rng` (3), utratę typu `test_checkpoint_replays_autocast` (2).
+Pominięcie sprzątania prywatnego grafu wykrył `test_backward_releases_dense_activations` (1).
+
+| Uszkodzenia niewykryte przez pierwotne 76 przypadków | Dopisany test |
+|---|---|
+| Sprawdzanie zwolnienia dopiero przy odwiedzeniu węzła | `test_released_branch_rejects_pass_before_hooks_or_gradients` |
+| Sprzątanie tylko po sukcesie, osobno w grafie głównym i prywatnym | `test_gradient_hook_failure_releases_graph` |
+| Brak zagnieżdżenia przy rekalkulacji, także przy pominięciu obu zmian licznika głębokości | `test_checkpoint_inner_autocast_preserves_loss_scaling` |
+| Utrata ziarna ustawionego na CPU przed rekalkulacją GPU | `test_checkpoint_preserves_seed_set_on_cpu_before_backward` |
+| Użycie pierwszego losowania bez pomijania inicjalizacji wag | `test_checkpoint_lazy_dense_replays_dropout_after_initialization` |
+| Brak zapisu wewnętrznych losowań lub zużycie listy losowań w pierwszym przebiegu | `test_checkpoint_replays_two_dropout_masks_on_each_pass` |
+| Pominięcie tasowania w miejscu | `test_checkpoint_replays_in_place_shuffle` |
+
+### F3.1N — naprawa zwalniania grafu i checkpointingu
+
+`3930b3f` zamyka K-106, K-253 i K-354. Usunięto 9 markerów xfail (32 przypadki na CPU i GPU). Za zgodą właściciela zmieniono jeden test (D-080).
+Poziom rdzenia pozostaje L4.
+
+| Pamięć GPU w użyciu, wyłączony `gc` | Przed | Po |
+|---|---|---|
+| 5 warstw `Dense` (4 × 1024), partia 512, float32, krok 1 → 10 | 90,3 → 595,6 MiB | stałe 50,2 MiB |
+| To samo w `CheckpointBlock` | 74,2 → 579,8 MiB | stałe 34,1 MiB |
+| `Trainer` z Adamem, krok 1 → 8 | 0,5 → 30,8 MiB | 3,1 MiB od drugiego kroku |
+
+- **Podwójne przejścia.** `nn/gans`, `lr_finder`, `ml`, `train` i `examples` zawsze wołają `backward` na świeżym grafie, więc te pliki się nie zmieniły.
+  Uruchomiono na CPU i GPU `LogisticRegression`, `Trainer` oraz `GAN.step` bez AMP z czterema funkcjami strat podanymi wprost, bo `GANLoss` nie powstaje (K-231). `LRFinder` przechodzi całą pętlę i pada dopiero na K-352.
+- **Stan generatora CuPy (Z-064).** cuRAND nie udostępnia stanu. Para (ziarno, przesunięcie) też nie wystarcza: losowania float64 i normalne przesuwają
+  4096 podciągów nierówno (po `rand(10)` skok o 8192 wypada na pozycji 4095). Na czas segmentu generator zastępuje pośrednik, który zapisuje wylosowane wartości
+  w pamięci hosta i je powtarza. Koszt to 8 B na element maski dropout i ok. 95 ms na segment z maską o 8,4 mln elementów (GTX 1060).
+- **Próby poza repo** (CPU i GPU): 300 losowych grafów zgodnych z PyTorchem, z `retain_graph` i bez, po których wszystkie wyniki pośrednie znikają bez `gc`.
+  Zagnieżdżone i sąsiednie segmenty z dropoutem dają te same gradienty i ten sam stan generatorów co bez `checkpoint`. Wyjątek w hooku zwalnia graf
+  i przywraca generatory oraz `autocast`. Powtórzono losowania 45 funkcji `cupy.random`, w tym `shuffle`. `checkpoint` na CPU nie uruchamia CUDA.
+- **MNIST** (`examples/01_mlp_mnist.py`, 3 epoki), czas epoki przed → po: GPU 5,91 → 5,78 s, CPU 3,30 → 3,49 s. Accuracy bez zmian (97,20% i 97,28%).
+- **Koszt na CPU.** Krok MLP (784 → 256 → 10, partia 128) trwa 3,0–4,0 ms zamiast 2,8 ms. Samo zwalnianie to ok. 0,16 ms. Resztę traci forward, którego kod się nie zmienił:
+  tablice zwalniane od razu wracają do Windows, więc liczba błędów stron na krok rośnie z 380 do 570–870. Na GPU działa pula CuPy i różnicy nie widać.
+- **Bez testów w repo, do rozważenia w F3.1N-C:** odrzucony przebieg nie zmienia gradientów ani nie woła hooków; wyjątek w hooku zwalnia graf;
+  rekalkulacja nie zmienia `amp.STATE.active`; ziarno ustawione na CPU między forwardem i `backward` nie ginie; leniwe wagi w segmencie na GPU.
+
+### F3.1 — testy zwalniania grafu i checkpointingu
+
+Dodano 28 przypadków. Pięć istniejących wariantów testu hooków zachowuje graf przy pierwszym przebiegu.
+W dwóch plikach łącznie 44 passed i 32 ścisłe xfail (stan przed F3.1N). Poziom rdzenia pozostaje L4. Bez nowych K, decyzji i pytań.
+
+| Grupa | CPU | GPU | Problem |
+|---|---|---|---|
+| `weakref` bez GC, ponowne przejście, wspólne straty, `retain_graph`, liść i pięć wariantów hooków | 1 passed (liść), 13 xfailed | 1 xfailed (pula CuPy) | K-354 |
+| `Dropout`, `ops.dropout`, `xp.random`, jawne `preserve_rng_state=True/False` | 5 xfailed | 5 xfailed | K-106 |
+| `autocast` tylko w przód lub tylko wstecz, jawny typ i zagnieżdżone wyłączenie | 4 xfailed | 4 xfailed | K-253 |
+
+- K-354. Dwie warstwy Dense na GPU, wyłączony GC, pula CuPy po kroku 3 i 20 wynosiła odpowiednio 23 040 i 127 488 B.
+  Samo sprzątanie w `Tensor.backward` pozostawia cykle w grafie budowanym przez `checkpoint`. Rekalkulacja woła
+  `_backpropagate` bezpośrednio. Trzeba zwolnić też ten graf, zatrzymując się na wejściach segmentu.
+- Wyrocznią jest PyTorch z `use_reentrant=False`. Mnożniki losowe odtwarza niezależnie ten sam backend z ustalonym ziarnem.
+  Dla AMP na CPU test podstawia dostępność GPU, żeby uruchomić politykę rzutowania na NumPy. Na GPU używa rzeczywistej dostępności.
+- Kopia poza repo z próbnymi poprawkami, oba pliki z CPU i GPU oraz `--runxfail` — 76 passed.
+  Na CPU próba przywracała stan NumPy. Dla CuPy w próbie zapisano i powtórzono próbki `random_sample` użyte przez segment.
+  To sprawdza asercje testów. Ogólne odtwarzanie stanu na GPU pozostaje do rozwiązania w F3.1N.
+
+| Uszkodzenie na kopii | Testy, które je wykryły |
+|---|---|
+| Zwolnienie tylko `_prev` albo tylko `_backward` (dwie próby) | `test_backward_releases_intermediates` i `test_backward_releases_dense_activations` (po 4 porażki) |
+| Ignorowanie `retain_graph=True` | `test_retain_graph_accumulates_until_release` i `test_checkpoint_joins_gradient_contributions_before_hooks` (7) |
+| Cichy powrót ze zwolnionego grafu | `test_backward_rejects_released_graph` i `test_retain_graph_accumulates_until_release` (4) |
+| Odtworzenie RNG bez przywrócenia stanu sprzed rekalkulacji | `test_checkpoint_preserves_rng` (3 na CPU, różne losowania po `backward`) |
+| Odtworzenie tylko `enabled` | `test_checkpoint_replays_autocast` (wariant `override` na CPU i GPU) |
+| Zwolnienie tylko grafu zewnętrznego | `test_backward_releases_dense_activations[checkpoint-block]` (1) |
 
 ### Środowisko F0.1
 
@@ -30,6 +1323,123 @@ Ostatnia aktualizacja: 2026-12-14 — F2.9 zakończone, M1 potwierdzony, F3 rozp
 - `pip check` potwierdził spójność zainstalowanych zależności.
 - `pytest` zebrał 0 testów (kod wyjścia 5). Na tymczasowych testach sprawdzono domyślny filtr i każdą z trzech opcji `-m`.
 - `ruff check lunarlearn` (Ruff 0.17.6) zgłosił 183 problemy w istniejącym kodzie, w tym 4 błędy składni dla Pythona 3.10 (K-034).
+
+### Środowisko zdalnego GPU (D-087, D-088)
+
+- `scripts/remote_gpu.py` i `scripts/remote_gpu_setup.sh` dodano po F3.12. Skrypt sprawdzono na symulowanym hoście,
+  w którym Git Bash zastępował SSH: `sync` (483 pliki, 0,9 MB, bez `lunarlearn/tekst.txt`, końce linii LF w `.sh`), `run`
+  z przekazaniem kodu wyjścia, `start` z kopią kodu (import `lunarlearn` z `runs/<nazwa>/src`), `status`, `log`,
+  powtórzona i niepoprawna nazwa zadania oraz komunikat przy braku hosta (kod 255). `stop` zabija grupę procesów przez
+  `setsid`, którego Git Bash nie ma, więc tę ścieżkę sprawdzi dopiero prawdziwy pod. `check` i `setup` nie były uruchomione na podzie.
+- D-088 dodało `pod --id/--address` i `check --wait`. Sprawdzono walidację ID, hosta i portu, zapis `.remote_gpu/state.json`,
+  czyszczenie `known_hosts` przy nowym adresie, nadpisanie `HostName` i `Port` w prawdziwym `ssh` (próba połączenia
+  z 203.0.113.1:22114 bez wpisu w `~/.ssh/config`) oraz `check --wait 15` zakończone kodem 255 po ok. 20 s.
+  Serwera MCP RunPod nie dodano ani nie sprawdzono.
+- **Weryfikacja na prawdziwym podzie i z MCP — 2026-12-17, Claude Code (`docs/REMOTE_GPU.md` §4.1), kod `fd985d0 (clean)`.**
+  - Pod `6qo9ni4jghet2o` (`lunarlearn-gpu`): RTX 4090, Secure Cloud, US-TX-3, 0,89 $/h, obraz
+    `runpod/pytorch:3.1.0-cu1320-torch280-ubuntu2404`, `/workspace` 30 GB.
+    `check`: sterownik 595.112.07 (CUDA 13.2 według RunPod), 24564 MiB, Python 3.12.16, CuPy 14.2.0 (CUDA runtime 12090),
+    compute capability 8.9, mnożenie float16 poprawne, PyTorch 2.16.0+cpu.
+  - `setup` za pierwszym razem kończy się kodem 0 po ok. 11 min (01:24–01:35 UTC). Potem `check` daje kod 0.
+  - **RTX 4090, RunPod:** `pytest -m gpu -q`: 4196 passed, 0 failed, 518,24 s (z `sync` 529 s).
+    `pytest -q`: 5897 passed, 0 failed, 98,43 s (z `sync` 108 s). Lokalny wynik F3.12 (GTX 1060) to 5897 passed w szybkim
+    zestawie i 4195 passed, 1 failed w zestawie GPU w piaskownicy. Na podzie wszystkie testy GPU przechodzą, więc nie ma nowych K
+    z numeryki Tensor Cores.
+  - Zadania w tle: `start S-remote-smoke` → `exit 0`, `log` pokazuje `source: fd985d0 (clean)` i `b'NVIDIA GeForce RTX 4090'`.
+    `start S-remote-stop -- sleep 600` → `running`. `ps` pokazało `bash -c` i `sleep 600` w tej samej grupie procesów (PGID 6153).
+    Po `stop` `status` pokazuje `stopped`, a `ps aux` nie zawiera `sleep 600`. Ścieżka `setsid` i `kill -- -PGID` działa.
+  - **Czas od startu poda do udanego `check` nie został zmierzony.** Właściciel włączył pod o 01:03:41 UTC przed sesją. Agent zatrzymał go
+    przez MCP o ok. 01:47 UTC, a dwa ponowne starty (01:47 i 01:49) zwróciły 400 „There are not enough free GPUs on the host machine
+    to start this pod”. Zatrzymany pod z dyskiem wolumenu jest przypięty do hosta, zob. Z-091. Pomiar zrobi pierwsze zadanie, któremu start się uda.
+  - Git Bash: skrypt nie łączy się, bo `ssh` z Gita (msys, OpenSSH 9.7p1) odrzuca opcję `UserKnownHostsFile="…"` (K-472).
+    Z PowerShella (Windows OpenSSH 9.5p1) działa. **W Claude Code uruchamiaj `scripts/remote_gpu.py` w narzędziu PowerShell.**
+- **Nowy pod na Network Volume — 2026-12-17, Claude Code, kod `ba17788 (clean)`.** Właściciel utworzył nowy pod, bo stary nie dostał GPU (Z-091).
+  - Pod `a73neha00eocfh` (`lunarlearn-gpu`): RTX 4090, Secure Cloud, **EU-RO-1**, 0,89 $/h, ten sam obraz, `/workspace` na Network Volume
+    `77rwos9kxi` (w `get-pod`: `mounts.network[]`), container disk 50 GB. Środowisko przetrwa usunięcie poda: nowy pod na tym wolumenie
+    nie potrzebuje `setup`. **Zapisane ID poda: `a73neha00eocfh`.**
+  - `check`: sterownik **595.112.13** (CUDA 13.2 według RunPod), 24564 MiB, Python 3.12.16, **CuPy 14.3.0** (CUDA runtime 12090),
+    compute capability 8.9, mnożenie float16 poprawne, PyTorch 2.16.0+cpu.
+  - Pod włączył właściciel o 14:23:24 UTC (bez `stopAt`). Pierwszy `check` o 14:31:15 UTC dał kod 3 (pusty wolumen). `setup` trwał 743 s
+    (14:31–14:43 UTC) i zakończył się kodem 0. `check` o 14:44 UTC dał kod 0.
+  - **RTX 4090, RunPod (EU-RO-1, Network Volume):** `pytest -m gpu -q`: 4196 passed, 0 failed, 1747,42 s (z `sync` 1758 s).
+    `pytest -q`: 5897 passed, 0 failed, 110,37 s (z `sync` 122 s). Liczby jak na poprzednim podzie, brak nowych K.
+    Zestaw GPU trwał ponad 3 razy dłużej niż na podzie `6qo9ni4jghet2o` (518 s), zob. Z-093.
+  - Zadania w tle: `start S-remote-smoke` → `exit 0`, `log` pokazuje `source: ba17788 (clean)` i `b'NVIDIA GeForce RTX 4090'`.
+    `start S-remote-stop -- sleep 600` → `running`, `bash -c` i `sleep 600` w grupie PGID 2911. Po `stop` `status` pokazuje `stopped`,
+    a `ps aux` nie zawiera `sleep 600`.
+  - Agent zatrzymał pod przez MCP o 15:16:40 UTC (`status: EXITED`). Start ze `stopAt` 2026-12-17T16:17:00Z o 15:16:46 UTC zwrócił
+    400 „There are not enough free GPUs on the host machine to start this pod.” Network Volume nie zwalnia poda z przypięcia do hosta (Z-092).
+    **Czas od startu poda do udanego `check` i działanie `stopAt` dalej nie są zmierzone.** Pod na koniec sesji: `EXITED`.
+- **Z-093 — pomiar, 2026-12-17, Claude Code, kod `4b35776 (clean)`, RTX 4090, RunPod.** Pod `j3c526au4kieo1` (`lunarlearn-gpu`),
+  Secure Cloud, **EU-RO-1**, 0,89 $/h, Network Volume `77rwos9kxi` jako `/workspace`, container disk 50 GB, utworzony przez właściciela
+  o 20:36:41 UTC. `check` o 20:40:46 UTC: kod 0, sterownik 595.112.13, CuPy 14.3.0, Python 3.12.16. `setup` nie był potrzebny.
+  - **Host:** AMD Ryzen 9 7950X (16 rdzeni / 32 wątki, `nproc` 32; RunPod przydziela podowi 8 vCPU), 187 GB RAM, NUMA 1.
+    PCIe: maks. Gen4 x16, bieżąco x16 (generacja 1 w spoczynku, oszczędzanie energii). `/workspace`: FUSE `mfs#euro-4.runpod.net:9421`
+    (MooseFS); `/` i `/root`: overlay 50 GB.
+  - **System plików** (`dd`, pętla bash):
+
+    | | `/workspace` (MooseFS) | `/root` (dysk kontenera) |
+    |---|---|---|
+    | zapis 1 GB (`conv=fdatasync`) | 0,96 s (1,1 GB/s) | 1,08 s (1,0 GB/s) |
+    | odczyt 1 GB / `iflag=direct` | 1,11 s / 1,05 s | 0,05 s / 0,14 s (z cache stron) |
+    | utworzenie 2000 plików 4 KB (`cp` w pętli) | 22,8 s | 2,9 s |
+    | `stat` 2000 plików | 3,5 s | 2,4 s |
+    | odczyt 2000 plików (`cat`) | 2,81 s | 0,06 s |
+    | usunięcie | 1,08 s | 0,08 s |
+
+    Duże pliki: przepustowość podobna. Małe pliki: ok. 10 ms na utworzenie i 1,4 ms na odczyt na MooseFS, kilkadziesiąt razy wolniej.
+  - **Import:** `python -c "import cupy, lunarlearn"` 1,9 s (z `/tmp`), `-X importtime`: `cupy` 1,63 s (w tym `numpy` 0,48 s).
+    Raz na proces pytest, więc nie tłumaczy różnicy. `/workspace/miniforge3` 11 GB; w `site-packages` `cupy` 500 MB, `nvidia` 1,6 GB
+    (2443 nagłówki `.h/.cuh/.hpp`, które NVRTC czyta przy każdej kompilacji kernela). Cache `/workspace/cache/cupy`: 872 pliki `.cubin`, 9,3 MB,
+    wszystkie z przebiegu 1747 s (14:44–15:13 UTC).
+  - **Podzbiór `python -m pytest tests/core/test_ops_a.py -m gpu -q`** (523 testy), każdy wariant zimny (nowy pusty katalog cache) i ciepły,
+    20:45–20:57 UTC. Każdy przebieg tworzy 252 kernele. Czasy z pytest:
+
+    | Wariant | Zimny | Ciepły | passed/failed |
+    |---|---|---|---|
+    | A: `CUPY_CACHE_DIR` na `/workspace/cache/…`, kod w `/workspace/LunarLearn` | 143,4 s | 16,6 s; powtórka 12,1 s | 523/0 |
+    | B: `CUPY_CACHE_DIR=/root/…`, kod jak w A | 144,1 s | 11,0 s | 523/0 |
+    | C: jak B, kod w `/root/LunarLearn-test` (import `lunarlearn` stamtąd sprawdzony) | 142,4 s | 10,7 s | 523/0 |
+    | D (dodatkowy, tylko pomiar): jak B + kopia `cupy`, `cupy_backends`, `nvidia` z `site-packages` na `/root` przez `PYTHONPATH` | **38,4 s** | 9,9 s | 523/0 |
+
+    Położenie cache i kodu nie zmienia zimnego czasu (±1%). Ciepły B jest o 33% krótszy od pierwszego ciepłego A, ale tylko o 9% od powtórki A
+    (12,1 s), więc różnica to szum rzędu kilku sekund. Kopia pakietów (23 s) skraca zimny przebieg o 73%.
+    Mikropomiar: 40 różnych `ElementwiseKernel` z pustym cache na `/root`: mediana **0,53 s** na kernel z pakietami na `/workspace`
+    i **0,085 s** z kopią na `/root` (dwie serie: 21,6 s i 20,7 s wobec 3,3 s i 3,6 s).
+  - **Pełny zestaw `start S-z093-gpu -- pytest -m gpu -q`** (20:57:35–20:59:22 UTC, `source: 4b35776 (clean)`), setup bez zmian,
+    cache `/workspace/cache/cupy` ciepły (872 kernele, żaden nowy): **4196 passed, 0 failed, 103,74 s**, wobec 1747 s z pustym cache.
+  - **Wniosek.** Ok. 94% z 1747 s (1643 s) to praca, której ciepły cache kerneli nie powtarza, czyli kompilacja kerneli CuPy. Kompilacja na tym podzie
+    jest wolna, bo NVRTC czyta nagłówki CUDA i CuPy z `site-packages` na MooseFS: 0,53 s zamiast 0,085 s na kernel (6×). Położenie
+    `CUPY_CACHE_DIR` i kopii repo nie ma znaczenia, import pakietów daje ok. 2 s, host (7950X, PCIe Gen4 x16) nie jest wolny.
+    Na podzie `6qo9ni4jghet2o` (518 s) conda leżała na lokalnym dysku wolumenu, więc ta sama kompilacja była szybsza; nie da się już tego
+    zmierzyć bezpośrednio. 104 s ciepłe + kompilacja 3,7–6× szybsza niż 1643 s daje 380–550 s, czyli zgodnie z 518 s.
+  - **Setup bez zmian.** B nie daje 30% (zimny −0,5%, ciepły −9% względem powtórki). Do tego cache na wolumenie przeżywa poda: kolejne pody
+    zaczynają z ciepłym cache (zestaw GPU ok. 104 s), a cache na dysku kontenera byłby zimny na początku każdego zadania (D-090).
+    Szybszą zimną kompilację daje kopia pakietów na dysk kontenera (wariant D), zob. Z-094.
+  - **Uwaga dla agentów:** czas `pytest -m gpu` zależy od stanu cache kerneli (zimny 1747 s, ciepły 104 s na tym samym wolumenie). Przy
+    porównaniach czasów podawaj, czy cache był ciepły. W PowerShellu 5.1 `run -- bash -c $skrypt` gubi cudzysłowy `"` w skrypcie
+    (błąd składni bash); skrypty przekazywane tak pisz bez `"` albo z apostrofami.
+  - Pod na koniec sesji (MCP `get-pod`, ok. 21:03 UTC): `RUNNING`, uptime 1511 s, bez zadań w tle tej sesji. Pod zostaje włączony (D-090).
+- **Narzędzia MCP `runpod`** (serwer `https://mcp.runpod.io/`, OAuth, w Claude Code prefiks `mcp__runpod__`):
+  - Stan i adres poda: `get-pod` (argument `id`). Pola: `status` (`RUNNING`, `EXITED`, …), `actions` (dozwolone teraz akcje),
+    `runtime.ports[]` z wpisem `{"ip", "private": 22, "public", "type": "tcp"}`. IP i port do `pod --address` to `ip`
+    i `public` wpisu z `private: 22` i `type: "tcp"`. To samo podaje `ssh.direct.host` i `ssh.direct.port`.
+    Po zatrzymaniu `runtime` i `ssh.direct` mają wartość `null`. Lista: `list-pods`.
+  - Start i stop: **jedno narzędzie `pod-action`** z argumentami `id` i `body: {"action": "start" | "stop"}`. Obsługuje też
+    `restart` i `terminate`. Przy `start` opcjonalne pole `body.stopAt` (ISO 8601) ustawia automatyczne zatrzymanie (Z-090).
+    Odpowiedź zawiera zaktualizowany pod. Brak GPU przy starcie: błąd 400 „There are not enough free GPUs on the host machine…”.
+  - **Claude Code (`.claude/settings.local.json`, lokalnie, poza gitem):** allow dla 83 narzędzi tylko do odczytu
+    (`get-*`, `list-*`, `describe-tool`, `endpoint-health`, `lookup-concept`, `search-*`, `read-guide`, `stream-*`), bez `get-secret`.
+    **Od D-090 `pod-action` jest w deny** (agent nie włącza ani nie zatrzymuje poda). Hook `PreToolUse` dla `pod-action`
+    (`.remote_gpu/pod_action_guard.py`, ignorowany przez git) został jako druga warstwa: przepuszcza tylko `start` i `stop`,
+    blokuje `restart`, `terminate` i każde wejście, którego nie umie odczytać (kod 2). Bez reguły (pytanie): `get-secret`, `read_journal`.
+    **Deny (64):** `pod-action` (D-090); `exec-pod`; `create-`, `update-`, `delete-pod`, `delete-queued-pod`; `create-`, `update-`, `delete-cluster`;
+    `create-`, `update-`, `delete-` dla `network-volume`, `global-volume`, `external-volume` (+ `update-external-volume-authentication`),
+    `template`, `endpoint`, `secret`, `registry`, `tag`, `cost-center`, `organization-group`, `organization-role`;
+    `set-endpoint-gpus`, `deploy-hub-repo`, `run-endpoint`, `runsync-endpoint`, `cancel-job`, `retry-job`, `purge-endpoint-queue`,
+    `update-ssh-keys`, `attach-`/`detach-tag-resource`, `attach-`/`detach-cost-center-resource`, `create-`/`revoke-delegation`,
+    `add-`/`remove-organization-group-member`, `create-`/`delete-organization-invite`, `update-`/`delete-organization-user`,
+    `set_ai_feedback_consent`. Codex: do uzupełnienia w zadaniu `docs/REMOTE_GPU.md` §4.2.
 
 ### Punkt kontrolny F1.11
 
@@ -114,8 +1524,8 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 |---|---|---|
 | M0 | Wszystkie podpakiety się importują; rdzeń (ops + autograd) zgodny z PyTorchem; przełączanie CPU/GPU działa | ✓ 2026-12-13 (F1.11, `68d34b8`) |
 | M1 | MLP na MNIST ≥ 97% test accuracy, na CPU i GPU, przez `Trainer` | ✓ 2026-12-14 (F2.8), potwierdzony w F2.9 |
-| M2 | Mała CNN na CIFAR-10 ≥ 70% test accuracy (GPU) | ✗ |
-| M3 | Mały GPT na poziomie znaków generuje sensowny tekst (np. Tiny Shakespeare) | ✗ |
+| M2 | Mała CNN na CIFAR-10 ≥ 70% test accuracy (GPU) | ✓ F3.6, 8 epok, bez AMP / z AMP. GTX 1060 (`fb6ee9b`) 82,39% / 81,91%. RTX 4090, RunPod (`b1a9a7e (clean)`) 81,98% / 81,93% |
+| M3 | Mały GPT na poziomie znaków generuje sensowny tekst (np. Tiny Shakespeare) | ✓ F3.13, Tiny Shakespeare, strata 1,517552 bez AMP i 1,527485 z AMP (RTX 4090, RunPod, `15eaec5 + uncommitted changes`, zacommitowane jako `7dd7901`). Potwierdzony w F3.14, próbki uznane za sensowne (D-093) |
 | M4 | Wszystkie estymatory `ml` zgodne ze scikit-learn | ✗ |
 | M5 | Portfolio-ready: README, przykłady, benchmarki, `rework` zmergowany do `main` | ✗ |
 
@@ -141,36 +1551,36 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 
 | Obszar | Ścieżka | Status | Cel | Teraz | Uwagi / problemy |
 |---|---|---|---|---|---|
-| Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L4 | Pomocniki, konteksty, CLI, stan generatorów i wycofanie zmian po błędach sprawdzone na CPU/GPU. Po `use_gpu()` predykcja, gradient i krok SGD w float32 zgadzają się z CPU. Wynik CPU potwierdzony w PyTorchu. Strażnik K-004 przechodzi. |
-| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L4 | Gradienty, hooki, kopie, maski i promocja typów sprawdzone na CPU. Transfery z gradientem i `checkpoint` zgodne z PyTorchem, także na CuPy. Sprawdzono wczytywanie danych i gradientów między urządzeniami oraz narzędzia konwolucji i interpolacji grupy C. F1.7dN potwierdza zwalnianie wyników pośrednich w `checkpoint` (K-195). Sprawdzono rzeczywisty brak pamięci w puli CuPy i ponowienia po `MemoryError` (K-194). Otwarte K-354, K-106 i K-253 (F3.1), K-099, K-109, K-220 i K-221 (F3.2) oraz K-015 (F3.26). F2.7N potwierdziło D-062 (K-252). |
-| Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. Grupa C obejmuje ścieżki awaryjnego przetwarzania kolumn z F1.7c, a grupa A granice `clip` z F1.7e. Grupa B przechodzi przypadki brzegowe `logsumexp`, powtórzonych zapisów `scatter` i gradientów `concatenate(axis=None)`. Testy A–D działają po przełączeniu w jednym procesie. 469 przypadków float32 sprawdza urządzenie wyników i gradientów przy przeciwnym ustawieniu backendu. K-109, K-313 i K-350 pozostają otwarte (F3.2). |
+| Backend CPU/GPU, config | `core/backend/` | Rdzeń | L4 | L4 | Pomocniki, konteksty, CLI, stan generatorów i wycofanie zmian po błędach sprawdzone na CPU/GPU. Po `use_gpu()` predykcja, gradient i krok SGD w float32 zgadzają się z CPU. Wynik CPU potwierdzony w PyTorchu. Strażnik K-004 przechodzi. F3.2N potwierdziło obsługę oczekującego ziarna w `checkpoint` na CPU i GPU. |
+| Tensor, Parameter, autograd | `core/tensor/tensor.py`, `parameter.py`, `utils.py` | Rdzeń | L4 | L4 | Gradienty, hooki, kopie, maski i promocja typów sprawdzone na CPU. Transfery z gradientem i `checkpoint` zgodne z PyTorchem, także na CuPy. Sprawdzono wczytywanie danych i gradientów między urządzeniami oraz narzędzia konwolucji i interpolacji grupy C. F1.7dN potwierdza zwalnianie wyników pośrednich w `checkpoint` (K-195). Sprawdzono rzeczywisty brak pamięci w puli CuPy i ponowienia po `MemoryError` (K-194). F3.1N potwierdziło zwalnianie grafu po `backward` oraz odtwarzanie losowań i `autocast` w `checkpoint` na CPU i GPU. F3.2N zamknęło K-099, K-109, K-220, K-221, K-420, K-422, K-424 i K-427. F3.2aN zamknęło K-423, K-425, K-428, K-430 i K-431. F3.9N zamknęło K-419. Otwarte K-015 (F3.26) oraz K-421 (F3.14b, F7). F2.7N potwierdziło D-062 (K-252). |
+| Operacje (114 funkcji) | `core/tensor/ops.py` | Rdzeń | L4 | L4 | Grupy A–D przechodzą przypadki z rejestru na CPU i GPU, w tym hooki, krańce sigmoidu i zakres etykiet. Grupa C obejmuje ścieżki awaryjnego przetwarzania kolumn z F1.7c, a grupa A granice `clip` z F1.7e. Grupa B przechodzi przypadki brzegowe `logsumexp`, powtórzonych zapisów `scatter` i gradientów `concatenate(axis=None)`. Testy A–D działają po przełączeniu w jednym procesie. 469 przypadków float32 sprawdza urządzenie wyników i gradientów przy przeciwnym ustawieniu backendu. F3.2N zamknęło K-109, K-221, K-313 i K-350, a F3.2aN K-429. |
 | Mixed precision | `amp/` | Rdzeń | L4 | L4 | D-058 wdrożona. Redukcje i straty zachowują typ mastera. Potwierdzono gradienty na CPU i GPU, na CPU również wspólną skalę dwóch modeli względem `torch.amp.GradScaler`. F1.10b pokrywa akumulację, przerwanie iteracji, zwalnianie modeli oraz stan skalera. F2.7N potwierdziło integrację z `Trainer`, w tym odskalowanie przed clippingiem i aktualizację skali po odrzuceniu kroku. |
 | Module, kontenery, Stateful | `nn/*.py`, `nn/layers/base_layer.py`, `core/stateful.py` | Rdzeń | L4 | L2 | Zgodność forwardu i gradientów `Sequential` z PyTorchem. F2.1N potwierdziło przejście po drzewie, unikatowe parametry, inspekcję, niezależne kopie stanu i wczytanie leniwych wag przed pierwszym forwardem. Sprawdzono wczytanie stanu CPU ↔ GPU i zachowanie cykli oraz współdzielenia przez `Stateful.to`. F2.1a pokrywa kopie zwykłych tablic, ponowny zapis stanu odłożonego, tryby po `summary`, liczniki i krotki. F2.1aN potwierdza gradienty po `summary`, inspekcję dzieci warstw, `SharedBlock` dla zwykłego `Module`, przejście po zagnieżdżonych sekwencjach i walidację ich długości przy wczytywaniu stanu. F2.5N potwierdziło czyszczenie gradientu przez `Module.zero_grad` (K-095). Otwarte K-304 (F3, F7), K-302 i K-305 (F4). |
-| Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L4 | F2.2N potwierdziło wartości i gradienty aktywacji oraz rozkłady i ortogonalność wag na CPU i w przypadkach GPU z F2.2. F2.2a sprawdza flagę `uniform`, losowość `Orthogonal` i domyślny bias. F2.2aN potwierdziło pojedyncze wywołanie hooków na wyniku końcowym, zachowanie float32 przy skalowaniu wag i działanie `leaky_relu` na CPU przy aktywnym GPU. Integracja z warstwami konwolucyjnymi i RNN pozostaje w K-060 i K-265. K-313 dotyczy gradientu `power` w rdzeniu. |
-| Warstwy | `nn/layers/` | Rdzeń | L4 | L4 (podstawowe), L0 (pozostałe) | F2.3N potwierdziło na CPU i GPU wartości oraz gradienty `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU` i `Identity` w przypadkach opisanych w docs/archive/F2.md. `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Przegląd F2.3N-C potwierdził te wyniki. F2.3a potwierdziło inicjalizację `auto`, skalę i normalizację przy transpozycji wag, metadane kształtu oraz `Dense` i `Dropout` na GPU w `autocast`. F2.3aN zamknęło K-325–K-327. Nadmiarowy klucz odłożonego stanu opisuje K-328. Pozostałe warstwy czekają na F3.3–F3.9, F3.15 i F3.26. Większość dziś nie powstaje lub nie przechodzi forwardu, a wartości po odsłonięciu opisuje „Punkt kontrolny F2.9”. Notatka z F1.11, że `AveragePool2D` działa, dotyczyła tylko kształtu. Wynik jest błędny (K-357). `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
+| Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L4 | F2.2N potwierdziło wartości i gradienty aktywacji oraz rozkłady i ortogonalność wag na CPU i w przypadkach GPU z F2.2. F2.2a sprawdza flagę `uniform`, losowość `Orthogonal` i domyślny bias. F2.2aN potwierdziło pojedyncze wywołanie hooków na wyniku końcowym, zachowanie float32 przy skalowaniu wag i działanie `leaky_relu` na CPU przy aktywnym GPU. F3.3N potwierdziło inicjalizację `Conv1D`–`Conv3D`, F3.7N konwolucji transponowanych. Dla warstw rekurencyjnych pozostają K-060 i K-265 (F3.15), dla `ConvPatchEmbedding` K-060 (F3.9). F3.2N potwierdziło gradient przybliżonego GELU po naprawie `power` (K-313). |
+| Warstwy | `nn/layers/` | Rdzeń | L4 | L5 (`Conv2D`, `BatchNorm2D`, `ReLU`, `MaxPool2D`, `GlobalAveragePool2D`, `Dense` w przykładzie F3.6 oraz `Embedding` i `LayerNorm` w F3.13), L4 (pozostałe podstawowe, `Conv1D`–`Conv3D`, `Conv1DTranspose`–`Conv3DTranspose`, `DepthwiseSeparableConv2DTranspose`, pooling, BatchNorm1D–3D, GroupNorm, InstanceNorm i RMSNorm, PositionalEncoding, ClassEncoding, PatchEmbedding, ConvPatchEmbedding, PatchMerging i CheckpointBlock), L2 (Reshape, LeakyReLU, Concat, LambdaLayer, DropPath), L0 (pozostałe) | F2.3N potwierdziło na CPU i GPU wartości oraz gradienty `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU` i `Identity` w przypadkach opisanych w docs/archive/F2.md. `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Przegląd F2.3N-C potwierdził te wyniki. F2.3a potwierdziło inicjalizację `auto`, skalę i normalizację przy transpozycji wag, metadane kształtu oraz `Dense` i `Dropout` na GPU w `autocast`. F2.3aN zamknęło K-325–K-327. Nadmiarowy klucz odłożonego stanu opisuje K-328. F3.3N potwierdziło wyniki i gradienty `Conv1D`–`Conv3D` na CPU i GPU, a dla `Conv2D` również trening na jednej partii i `autocast`. F3.4 potwierdziło wyniki i gradienty trzech warstw poolingu na CPU i GPU. F3.5N potwierdziło BatchNorm1D–3D na CPU i GPU, w tym statystyki bieżące i gradienty. Przegląd F3.5N-C potwierdził 50 kroków treningu zgodnych z PyTorchem i akumulację w `Trainer`. F3.7N potwierdziło wyniki i gradienty Transpose oraz warstwy separowalnej na CPU i GPU. F3.8N potwierdziło wartości i gradienty czterech normalizacji na CPU i GPU, w tym autocast, oraz poprawki BatchNorm (K-438–K-441). Przegląd F3.8N-C potwierdził 600 losowych konfiguracji z PyTorchem i trening BatchNorm po zmianie urządzenia i typu. F3.8a potwierdziło na GPU poprawność normalizacji przy małych i dużych wariancjach w `autocast` oraz na CPU kontrolę rozmiarów cech i kanałów (K-446, K-448). Przegląd F3.8a-C potwierdził na GPU 462 konfiguracje skali i liczby wartości oraz trening z `autocast` bez pomijanych kroków. F3.9 potwierdziło dodatkowo CheckpointBlock z gotowymi wagami na CPU i GPU. F3.9N potwierdziło też pierwszy krok z leniwymi wagami oraz embeddingi. F3.11N sprawdziło gradient paddingu przy wiązaniu wag na CPU i GPU. Pozostałe warstwy czekają na F3.15 i F3.26. Większość dziś nie powstaje lub nie przechodzi forwardu, a wartości po odsłonięciu opisuje „Punkt kontrolny F2.9”. Notatka z F1.11, że `AveragePool2D` działa, dotyczyła tylko kształtu. Wartości naprawiono w F3.4 (K-357). `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L2 (podstawowe), L0 (pozostałe) | F2.4–F2.4N potwierdziły wartości i gradienty `CrossEntropy`, `MeanSquaredError` i obu strat binarnych na CPU, w tym dla predykcji `(N, 1)` i celów `(N,)` w obu stratach binarnych. Zaktualizowano docstringi czterech klas. `YOLOLoss` zależy od `train/models/detection/utils.py` (F7). Pozostałe: K-231 i K-373 (F3.16). |
 | Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L4 (podstawowe), L0 (pozostałe) | F2.5–F2.5N potwierdziły pięć kroków `SGD`, `SGDMomentum`, `Adam` i `AdamW` względem PyTorcha na CPU i GPU, priorytet ustawień, kolejność zaniku oraz korekcję momentów po opóźnionym gradiencie. `Adam` przechodzi też test kontynuacji treningu po przeniesieniu stanu na GPU. Przegląd F2.5N-C potwierdził te wyniki przez 50 losowych kroków. F2.5a potwierdziło zanik `AdamW` na CPU i GPU oraz zanik po zmianie efektywnego kroku na CPU. F2.5aN potwierdziło zachowanie ustawień warstwy przy delegowaniu w czterech podstawowych klasach (K-332) i zgłaszanie braku licznika w stanie `Adam` i `AdamW` (K-334). K-270, K-271, K-288 i reszta K-332 oraz K-222, K-297, K-333 i K-374–K-383 należą do F3.20–F3.22. Zapis i odczyt stanu to K-272 (F4). |
-| Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L0 | K-226, K-254, K-352, K-384–K-394 (F3.23, F3.24). |
+| Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L1 (`CosineAnnealing` w F3.6), L0 (pozostałe) | K-226, K-254, K-352, K-384–K-394 (F3.23, F3.24). |
 | Regularyzatory | `nn/regularizers/` | Zostaje | L2 | L0 | jacobian, hessian_trace (i inne wymagające pochodnych 2. rzędu — do ustalenia w F3) **zamrożone** (D-008, K-014). K-298, K-395–K-397 (F3.25), K-398 (F4). |
 | Reparametryzacje wag | `nn/normalization/` | Zostaje | L2 | L0 | K-015, K-097, K-399, K-400 (F3.26) |
 | ResBlocki, Inception, DeepSupervision | `nn/resblocks/`, `nn/inception/`, `nn/deepsupervision/` | Zostaje | L3 | L0 | K-304, K-351, K-401 (F3.17), K-402, K-403 (F3.18) |
-| Transformer, attention | `nn/transformer/` | Zostaje | L3 | L0 | F1.7N dodało `ops.elu` używane w linear attention. Otwarte K-035, K-205, K-232, K-269 i K-404–K-416 (F3.10, F3.11, F3.19) oraz brak `__init__.py` w `transformer/utils/`. |
+| Transformer, attention | `nn/transformer/` | Zostaje | L3 | L5 (`Transformer` w trybie decoder-only, F3.13), L4 (kernele F3.10 i `MultiHeadAttention`), L4 (FeedForward, EncoderBlock, DecoderBlock, maski sekwencji i pozostałe tryby Transformer), L0 (pozostałe) | F3.10N potwierdziło działanie na CPU i GPU, w tym GQA, cache i tryby pozycji. Przegląd F3.10N-C potwierdził 700 losowych konfiguracji MHA z referencją torch (CPU, GPU, `autocast`), 3600 kroków dekodowania z cache i brak przecieku przyszłości także w float16. F3.11N potwierdziło trzy warianty modelu z PyTorchem i dekoder GPU w `autocast`. Otwarte K-465, K-467 i K-468 (F3.14a), K-035, K-415 i K-416 (F3.19) oraz brak `__init__.py` w `transformer/utils/`. |
 | GAN | `nn/gans/` | Zostaje | L3 | L0 | `sample_noise` używa aktualnego typu wag przy włączonym i wyłączonym AMP (L1 dla tego pomocnika). K-255 dotyczy kar gradientowych, K-256 zwracanych strat, K-231 konstruktora `GANLoss`. |
-| Trainer | `train/trainer.py` | Rdzeń | L3 | L3 | F2.7N potwierdziło zgodność z PyTorchem, historię, akumulację, obsługę NaN/inf i walidację. Model przeucza jedną partię na CPU i na GPU z AMP i bez AMP. F2.8 potwierdziło zbieżność na pełnym MNIST we wszystkich trzech wariantach (M1). F2.8a potwierdziło ponowienie po przerwaniu na CPU i GPU z AMP oraz odrzucanie pustych epok. Otwarte K-286 (callbacki, F4) oraz K-384–K-386 (schedulery krokowe i metryka, F3.24). |
+| Trainer | `train/trainer.py` | Rdzeń | L3 | L3 | F3.13 potwierdziło trening GPT i walidację po spłaszczeniu osi partii i czasu. F2.7N potwierdziło zgodność z PyTorchem, historię, akumulację, obsługę NaN/inf i walidację. Model przeucza jedną partię na CPU i na GPU z AMP i bez AMP. F2.8 potwierdziło zbieżność na pełnym MNIST we wszystkich trzech wariantach (M1). F2.8a potwierdziło ponowienie po przerwaniu na CPU i GPU z AMP oraz odrzucanie pustych epok. F3.6 potwierdziło zbieżność CNN na CIFAR-10 na GPU z AMP i bez AMP. Otwarte K-286 (callbacki, F4) oraz K-384–K-386 (schedulery krokowe i metryka, F3.24). |
 | Callbacki, metryki, grad processor, scheduler manager, freeze manager | `train/callbacks/`, `metrics/`, `gradient_processor/`, `scheduler_manager/`, `freezemanager/`, `utils/` | Zostaje | L2 | L2 częściowo | F2.6b rozszerza testy GradientProcessor i accuracy (K-341–K-345). F2.6aN potwierdza GradientProcessor, rejestrację i wywołania SchedulerManager na atrapach oraz accuracy. Pozostałe L0, K-023 i K-286 (F4). |
 | Finetuning (LoRA, adaptery…) | `train/finetuning/` | Zostaje | L3 | L0 | |
 | Zoo: vision | `train/models/vision/` | Zostaje | L1 (ResNet: L3) | L0 | `pretrained=True` zgłasza błąd zgodnie z D-010. Otwarte K-035, K-060, K-233. |
-| Zoo: nlp | `train/models/nlp/` | Zostaje | L1 (GPT-2 mały: L3) | L0 | `pretrained=True` zgłasza błąd zgodnie z D-010. Otwarte K-232, K-269 (BERT) i K-417. |
+| Zoo: nlp | `train/models/nlp/` | Zostaje | L1 (GPT-2 mały: L3) | L0 | `pretrained=True` zgłasza błąd zgodnie z D-010. Otwarte K-269 (BERT) i K-417. |
 | Zoo: segmentation | `train/models/segmentation/` | Zostaje | L1 (U-Net: L3) | L0 | `pretrained=True` zgłasza błąd zgodnie z D-010. |
 | Zoo: detection | `train/models/detection/` | Zostaje | L1 | L0 | `FasterRCNN` i publiczne komponenty eksportowane od F1.1 (D-015) |
 | Zoo: diffusion, hybrid | `train/models/diffusion/`, `hybrid/` | Zostaje | L1 (DDPM toy: L3) | L0 | |
 | Skrypty treningowe | `examples/train_yolo.py`, `examples/train_clip.py`, `examples/train_dino.py` | Zostaje | — | — | Przeniesione zgodnie z D-011. K-026 otwarte. |
 | DataLoader, splity, collate | `data/dataloader/` | Rdzeń | L3 | L2 częściowo | F2.6N potwierdziło partie, typy, shuffle, normalizację, drop_last i domyślny collate. Splity i pozostałe collate L0 (F6, K-059). |
-| Pobieranie zbiorów | `data/datasets/` | Zostaje | L2 | L2 częściowo | MNIST z lokalnych IDX i z sieci, cache MD5, shuffle oraz as_dataset na CPU i GPU. Pozostałe zbiory L0 (F6, Z-059). |
+| Pobieranie zbiorów | `data/datasets/` | Zostaje | L2 | L2 częściowo | MNIST z lokalnych IDX i z sieci, cache MD5, shuffle oraz as_dataset na CPU i GPU. `load_cifar10` L1 (F3.6, oba splity w `ArrayDataset`, K-442). `load_tiny_shakespeare(return_text=True)` L1 (F3.13, pobranie i odczyt z cache). Pozostałe zbiory L0 (F6, Z-059). |
 | Augmentacje | `data/augmentation/` | Zostaje | L2 | L0 | Konwersja listy do tablicy obrazu używa typu backendu (L1 dla pomocnika). K-059. |
 | Generatory syntetyczne | `data/synthetic/` | Zostaje | L2 | L0 | K-030 (`train_test_split_interactions.py`), K-225, K-227–K-229 |
-| Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | L0 | `Normalizer` zgodny ze scikit-learn dla `l1`, `l2` i `max`. Akumulacja wierszy z powtórzonymi indeksami sprawdzona na CPU i GPU. K-224. |
-| Tokenizery | `tokenizer/` | Zostaje | L2 | L2 | Scalenia BPE i prawdopodobieństwa Unigram potwierdzone obliczeniami ręcznymi. Sprawdzono segmentację, zapis i odczyt oraz oba silniki regex. Otwarte K-046. |
+| Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | L0 | `Normalizer` zgodny ze scikit-learn dla `l1`, `l2` i `max`. Akumulacja wierszy z powtórzonymi indeksami sprawdzona na CPU i GPU. Otwarte w F5: K-224 i K-426 (powtórne użycie grafu cech przez `LogisticRegression.fit`). |
+| Tokenizery | `tokenizer/` | Zostaje | L2 | L2 | Scalenia BPE i prawdopodobieństwa Unigram potwierdzone obliczeniami ręcznymi. Sprawdzono segmentację, zapis i odczyt, oba silniki regex oraz białe znaki w cyklu encode/decode (F3.12). |
 | Logi, serializacja, pasek postępu | `utils/` | Zostaje | L2 | L2 częściowo | F2.6aN potwierdza History (CSV i JSON na CPU i GPU) oraz bar dla znanej i nieznanej długości. Serializacja konfiguracji L1, otwarte K-234. |
 | Kwantyzacja | `quantization/` | **Zamrożony** | — | L0 | D-009, K-021, K-198 |
 
@@ -239,8 +1649,8 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-057 | 2026-12-13 | **Stan skalera dynamicznego** (F1.10, K-241). `DynamicLossScaler.state_dict()` zapisuje stan między krokami optymalizatora. `load_state_dict(state)` odtwarza w tym samym obiekcie bieżącą skalę, `temp_scale`, mnożnik, granice, interwał i licznik poprawnych kroków. Istniejące `get_config` i `from_config` zachowują swój format. |
 | D-058 | 2026-12-13 | **Osobna aktualizacja skali i redukcje w float32** (odpowiedź na Q-12, K-246–K-250). Obie zmiany są zgodne z PyTorchem. (1) `unscale_grads` i `step_if_ready` nie zmieniają skali. Zmienia ją `amp.update_scale()` (na skalerze `update()`), wywoływane raz po krokach wszystkich modeli. Własna pętla treningowa z AMP musi je dodać. Powtórzone odskalowanie lub krok tego samego modelu przed aktualizacją zgłasza `RuntimeError`, jeśli stratę przeskalowano. (2) Operacje z `REDUCE_FP32` i `nll_loss` zwracają typ mastera (domyślnie float32) także dla wejść float16, mimo większego zużycia pamięci. Wyniki całkowite bez zmian. Wdrożono w F1.10aN (`267fb8a`), potwierdzono na CPU i GPU. |
 | D-059 | 2026-12-13 | **Extra `data` dla zbiorów danych** (odpowiedź na Q-5, K-059). `pyproject.toml` dostanie extra `data` = Pillow, SciPy, NLTK. Importy zostają leniwe, a brak pakietu daje błąd z poleceniem instalacji. Rdzeń, w tym `erf`, nie używa SciPy (Z-015). Wdrożenie: F6. |
-| D-060 | 2026-12-13 | **Autograd tylko dla liczb rzeczywistych** (odpowiedź na Q-8, K-109). Obliczenia w przód na liczbach zespolonych pozostają dozwolone. `requires_grad=True` dla tensora zespolonego i `backward` przez wynik zespolony zgłaszają czytelny błąd zamiast zwracać gradient bez sprzężenia. Biblioteka nie używa nigdzie autogradu zespolonego. Wdrożenie: F3.2N. |
-| D-061 | 2026-12-13 | **Moduły i wagi jak w PyTorchu** (K-260–K-266). `parameters()` i `train`/`eval` obejmują całe drzewo, także listy i Parameter wprost w Module, a wspólna waga pojawia się raz. Nazwy to ścieżki dla `get_submodule`, np. `0.W` w `Sequential`. `state_dict()` zwraca niezależną kopię, a stan wczytany do leniwej warstwy działa od pierwszego forwardu. Wagi mają układ `(out, in, *kernel)` i z niego wynika fan_in, a `gain` działa dla każdej inicjalizacji. Wdrożenie drzewa modułów i stanu: F2.1N (`7a20f74`) i F2.1aN (`fe772b2`). Inicjalizacje wdrożono w F2.2N (`07f318c`). F2.3N (`f71e81f`) inicjalizuje `Dense` w układzie (out, in) i transponuje wynik do zapisu wyłącznie dla `transpose_weight=True`. Konwolucje w F3.3N i F3.7N, komórki RNN w F3.15N. |
+| D-060 | 2026-12-13 | **Autograd tylko dla liczb rzeczywistych** (odpowiedź na Q-8, K-109). Obliczenia w przód na liczbach zespolonych pozostają dozwolone. `requires_grad=True` dla tensora zespolonego i `backward` przez wynik zespolony zgłaszają czytelny błąd zamiast zwracać gradient bez sprzężenia. Biblioteka nie używa nigdzie autogradu zespolonego. Wdrożono w F3.2N (`f5166ef`). |
+| D-061 | 2026-12-13 | **Moduły i wagi jak w PyTorchu** (K-260–K-266). `parameters()` i `train`/`eval` obejmują całe drzewo, także listy i Parameter wprost w Module, a wspólna waga pojawia się raz. Nazwy to ścieżki dla `get_submodule`, np. `0.W` w `Sequential`. `state_dict()` zwraca niezależną kopię, a stan wczytany do leniwej warstwy działa od pierwszego forwardu. Wagi mają układ `(out, in, *kernel)` i z niego wynika fan_in, a `gain` działa dla każdej inicjalizacji. Wdrożenie drzewa modułów i stanu: F2.1N (`7a20f74`) i F2.1aN (`fe772b2`). Inicjalizacje wdrożono w F2.2N (`07f318c`). F2.3N (`f71e81f`) inicjalizuje `Dense` w układzie (out, in) i transponuje wynik do zapisu wyłącznie dla `transpose_weight=True`. F3.3N (`43794ed`) inicjalizuje `Conv1D`–`Conv3D` osobno dla każdej grupy. F3.7N (`68a9255`) liczy fan dla jednej grupy również w Transpose przed zamianą osi kanałów. Pozostają komórki RNN w F3.15N. |
 | D-062 | 2026-12-13 | **`Parameter.to_compute()` rzutuje tylko wewnątrz aktywnego `autocast()`** (K-252), jak w PyTorchu. Samo `mixed_precision: true` bez `autocast` nie zmienia typu wag. Dotąd decydowała tylko flaga, więc wagi były w float16 mimo wyłączonego skalowania straty. Pięć testów, które zakładały stare zachowanie, dostosowano w F2.7. Wdrożono w F2.7N (`04e39dc`). |
 | D-063 | 2026-12-13 | **Zanik wag** (K-270, K-271, K-288). Optymalizator z argumentem `weight_decay` stosuje go bez ustawiania `enable_weight_decay`. Zanik liczy się od wag sprzed kroku: θ ← θ(1 − lr·wd) − lr·u, jak w publikacji o AdamW i w PyTorchu. Licznik kroków do korekcji obciążenia jest osobny dla każdego parametru. Wdrożenie: F2.5N, pozostałe optymalizatory w F3.20N–F3.22N. |
 | D-064 | 2026-12-13 | **Kontrakt pętli treningowej** (K-280, K-282–K-285, K-289). `GradientProcessor.accumulate()` liczy wykonane `backward`, a `process()` wywołuje się raz na krok, po odskalowaniu. Gradient jest średnią z faktycznej liczby partii, więc niepełna grupa na końcu epoki też daje poprawny krok. NaN/inf jest wykrywany przed clippingiem, a odrzucony krok zeruje gradienty. `evaluate` waży wyniki liczbą próbek i przywraca tryb modelu. `train(epochs=n)` oznacza łączną liczbę epok. Model nie musi przyjmować `return_activations`. Wdrożono w F2.6aN i F2.7N (`04e39dc`). |
@@ -249,23 +1659,38 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | D-067 | 2026-12-14 | **DataLoader (F2.6N)**. Ostatni argument `drop_last=False` pozwala pomijać niepełną partię. Konwersja na tensor zachowuje typy obrazów i etykiet. Loader losuje kolejność na aktywnym backendzie, a funkcje wczytujące zbiory na hoście używają NumPy. |
 | D-068 | 2026-12-14 | **Uzupełnienie D-064 (F2.6b, K-342, K-344)**. `GradientProcessor` odczytuje opcje ze słownika w chwili użycia. `nan_inf_policy`, `noise_std`, `noise_decay` i `ema_decay` pozostają dostępne do odczytu. Konstruktor i `process()` odrzucają nieznaną politykę przez `ValueError` przed zmianą stanu grupy. Po każdym `backward()` trzeba wywołać `accumulate()`. Bez zarejestrowanej partii `process()` zgłasza `RuntimeError`. Tylko „skip” zwraca False i pozostawia sumy gradientów do wyzerowania przez pętlę. |
 | D-069 | 2026-12-14 | **Uzupełnienie D-064 (F2.8a, K-347–K-349)**. Po wyjątku w pętli partii lub przy kroku niepełnej grupy `train()` odrzuca oczekujące gradienty, zeruje licznik, kończy skalowanie AMP i zgłasza pierwotny wyjątek. Wykonane kroki pozostają w mocy. Bez odskalowania skala i licznik wzrostu pozostają bez zmian. Każda epoka wymaga nowego przejścia po `train_loader`. Brak partii powoduje `ValueError` przed walidacją. Pusta ani przerwana epoka nie trafia do historii i nie zwiększa `trained_epochs`. |
-| D-070 | 2026-12-14 | **`backward()` zwalnia graf** (odpowiedź na Q-13, K-354), jak w PyTorchu. Po przejściu wyniki pośrednie tracą powiązania z grafem i znikają od razu, a nie dopiero przy `gc`. `retain_graph=True` zachowuje graf. Drugi `backward` na zwolnionym grafie zgłasza `RuntimeError`. Próba na kopii: z 1047 testów padło 5, bo świadomie wołają `backward` dwa razy. Wdrożenie: F3.1N. |
-| D-071 | 2026-12-14 | **`padding="same"` daje ⌈n/stride⌉** (odpowiedź na Q-14, K-356) w konwolucjach i poolingu. Łączny padding to `dilation·(k−1)`, po lewej `total // 2`, po prawej reszta. Dla stride 1 to dokładnie PyTorch. PyTorch nie pozwala na „same” przy stride > 1, więc tu przyjęto rozszerzenie tej samej reguły. Dla nieparzystych jąder bez dylatacji daje zwykłe `k // 2`. Wdrożenie: F3.3N i F3.4. Konwolucje transponowane opisuje D-079. |
+| D-070 | 2026-12-14 | **`backward()` zwalnia graf** (odpowiedź na Q-13, K-354), jak w PyTorchu. Po przejściu wyniki pośrednie tracą powiązania z grafem i znikają od razu, a nie dopiero przy `gc`. `retain_graph=True` zachowuje graf. Drugi `backward` na zwolnionym grafie zgłasza `RuntimeError`. Próba na kopii: z 1047 testów padło 5, bo świadomie wołają `backward` dwa razy. Wdrożono w F3.1N (`3930b3f`). Graf jest zwalniany także po wyjątku w trakcie przebiegu. |
+| D-071 | 2026-12-14 | **`padding="same"` daje ⌈n/stride⌉** (odpowiedź na Q-14, K-356) w konwolucjach i poolingu. Łączny padding to `dilation·(k−1)`, po lewej `total // 2`, po prawej reszta. Dla stride 1 to dokładnie PyTorch. PyTorch nie pozwala na „same” przy stride > 1, więc tu przyjęto rozszerzenie tej samej reguły. Dla nieparzystych jąder bez dylatacji daje zwykłe `k // 2`. Wdrożono dla `Conv1D`–`Conv3D` w F3.3N (`43794ed`). W poolingu wdrożono w F3.4. Konwolucje transponowane opisuje D-079. |
 | D-072 | 2026-12-14 | **Optymalizatory zgodne z `torch.optim`** (odpowiedź na Q-15, K-374–K-383), a gdy odpowiednika nie ma, z publikacją i oficjalną implementacją. `Muon` zostanie napisany od nowa, bo obecny nie ortogonalizuje aktualizacji (wyrocznia `torch.optim.Muon`). Wzór `SGDMomentum` zostaje (Z-032). Wdrożenie: F3.20N–F3.22N. |
-| D-073 | 2026-12-14 | **Domyślne ustawienia normalizacji jak w PyTorchu** (odpowiedź na Q-16, K-362, K-365). `LayerNorm()` normalizuje ostatnią oś (`axis=-1`), więc waga nie zależy od długości sekwencji, a pozycja nie widzi przyszłości. BatchNorm zapisuje w `running_var` wariancję nieobciążoną i ma `epsilon=1e-5`. Wdrożenie: F3.5N i F3.8N. |
-| D-074 | 2026-12-14 | **`Transformer` zwraca logity** (odpowiedź na Q-17, K-412) zamiast wyniku softmaxu, zgodnie z D-056. Wdrożenie: F3.11N. |
+| D-073 | 2026-12-14 | **Domyślne ustawienia normalizacji jak w PyTorchu** (odpowiedź na Q-16, K-362, K-365). `LayerNorm()` normalizuje ostatnią oś (`axis=-1`), więc waga nie zależy od długości sekwencji, a pozycja nie widzi przyszłości. BatchNorm zapisuje w `running_var` wariancję nieobciążoną i ma `epsilon=1e-5`. Wdrożenie: F3.5N (`933afd6`, BatchNorm) i F3.8N (`558fdab`, LayerNorm). |
+| D-074 | 2026-12-14 | **`Transformer` zwraca logity** (odpowiedź na Q-17, K-412) zamiast wyniku softmaxu, zgodnie z D-056. Wdrożenie: F3.11N (`6fa6b57`). |
 | D-075 | 2026-12-14 | **Schedulery w treningu** (odpowiedź na Q-18, K-384–K-386). `Trainer` podaje schedulerom krokowym globalny numer wykonanego kroku optymalizatora, a epokowym numer epoki, oba od 0. Rozgrzewka zaczyna od wartości większej od 0. `ReduceLROnPlateau` i `AdaS` dostają na końcu epoki stratę walidacyjną, a bez walidacji treningową. Wdrożenie: F3.23N i F3.24N. |
 | D-076 | 2026-12-14 | **Przegląd C dopisuje testy** (odpowiedź na Q-19). Przegląd może sam dodać brakujący test, jeśli przechodzi on na obecnym kodzie i pada na uszkodzeniu, które ma wykrywać. Robi to w osobnym commicie `<ID>-C`, bez zmian w kodzie biblioteki i w istniejących testach. Nowy błąd nadal trafia do K i osobnego zadania. Zasada: AGENTS.md §5 pkt 11, szablon PLAN.md §5.4. |
 | D-077 | 2026-12-14 | **Ustalenia do planu F3.** (1) K-015: `SpectralNorm` liczy W/σ operacjami z grafu, a u i v są odłączone, więc `skip_grad` nie będzie implementowane. (2) Regularyzatory czytające `layer.A` (K-398) przechodzą do F4. (3) Osobnego pomiaru wydajności GPU przed F3 nie będzie. (4) Reguła ruff Z-005 zostaje bez zmian. |
 | D-078 | 2026-12-14 | **Merge `rework` → `main` po M1** wykonany w F2.9 na polecenie właściciela, jako commit merge, bez pusha. Reguła „nigdy nie commituj na `main`” z AGENTS.md obowiązuje dalej. Każdy następny merge wymaga osobnego polecenia. |
-| D-079 | 2026-12-14 | **`padding="same"` w konwolucjach transponowanych daje n·stride** (odpowiedź na Q-20, K-418), więc dekoder wraca do rozmiaru enkodera. Warstwa jest sprzężeniem konwolucji „same” z D-071: z pełnego wyniku o długości (n − 1)·s + d·(k − 1) + 1 odrzuca d·(k − 1) // 2 pozycji po lewej i zostawia następne n·s. Gdy po prawej brakuje pozycji, wynik uzupełniają zera przed dodaniem biasu, jak `output_padding` w PyTorchu. PyTorch nie ma tego trybu. Wdrożenie: F3.7N. |
+| D-079 | 2026-12-14 | **`padding="same"` w konwolucjach transponowanych daje n·stride** (odpowiedź na Q-20, K-418), więc dekoder wraca do rozmiaru enkodera. Warstwa jest sprzężeniem konwolucji „same” z D-071: z pełnego wyniku o długości (n − 1)·s + d·(k − 1) + 1 odrzuca d·(k − 1) // 2 pozycji po lewej i zostawia następne n·s. Gdy po prawej brakuje pozycji, wynik uzupełniają zera przed dodaniem biasu, jak `output_padding` w PyTorchu. PyTorch nie ma tego trybu. Wdrożono w F3.7N (`68a9255`). |
+| D-080 | 2026-12-14 | **Zgoda na zmianę testu w F3.1N.** `test_module_moves_shared_state_and_cycles_without_following_graph` (`tests/core/test_stateful.py:35`) sprawdza `_prev` po `backward`, więc woła go z `retain_graph=True`. Asercje bez zmian. Test ma marker `gpu`, dlatego nie wykryły go próba F2.9 ani F3.1. |
+| D-081 | 2026-12-15 | **`frozen` w BatchNorm jak w PyTorchu** (odpowiedź na Z-076, K-441). `frozen` i `freeze()` blokują tylko zmianę `W` i `b`. Wartości bieżące aktualizują się w każdym forwardzie w trybie treningu, jak w PyTorchu przy `requires_grad=False`. Do ich zamrożenia służy `eval()`. Docstring to opisuje, a test sprawdza. Wdrożenie: F3.8 i F3.8N. |
+| D-082 | 2026-12-15 | **Dylatacja przed biasem w Conv1DTranspose–Conv3DTranspose** (polecenie F3.7N, K-360). Tak jak w Conv2D po `groups` występują `dilation=1` i `bias=True`. Dotychczasowy ostatni argument pozycyjny `bias` należy podać po nazwie. |
+| D-083 | 2026-12-15 | **Normalizacje w `autocast` liczą w float32** (odpowiedź na Z-080, K-446). LayerNorm, GroupNorm, InstanceNorm, RMSNorm i BatchNorm rzutują wejście na `backend.DTYPE` i liczą statystyki, `+ epsilon`, pierwiastek i przekształcenie afiniczne bez rzutowania do float16, jak `layer_norm` i `group_norm` w PyTorchu. Wynik ma typ `backend.DTYPE`, gradient wejścia typ wejścia. Polityka `amp` (`add` w FP16_SAFE) zostaje bez zmian. Wdrożenie: F3.8a. |
+| D-084 | 2026-12-15 | **Embedding** (polecenie F3.9N, K-294). Argument `padding_idx` jest opcjonalny i domyślnie ma wartość `None`. Dotychczasowe wywołania z indeksem pozostają poprawne. |
+| D-085 | 2026-12-15 | **Uwaga krzyżowa bez pozycji** (odpowiedź na Q-21, K-466). `MultiHeadAttention` z `context` nie stosuje `pos_mode` rotary, alibi ani relative. Pozycje działają tylko w uwadze własnej, jak w T5 i w publikacjach RoPE i ALiBi. Dekoder liczy uwagę krzyżową w każdym kroku bez cache albo z cache K i V kontekstu zapisanym raz. Wdrożenie: F3.11N (`6fa6b57`). |
+| D-086 | 2026-12-15 | **Odległości poza tabelą `rel_bias` przycinane** (odpowiedź na Q-22, K-468). W trybie relative odległość i − j jest przycinana do ±(max_len − 1), więc dalsze pary dostają wartość brzegową tabeli dla swojego znaku, jak u Shaw et al. (2018). `MultiHeadAttention` przyjmuje opcjonalne `max_len` dla tego trybu, a `None` zostawia zakres z pierwszego wywołania. Wdrożenie: F3.14a. |
+| D-087 | 2026-12-16 | **Zdalne GPU: RTX 4090 na RunPod jako runner** (polecenie właściciela przed F3.13). Agenci pracują lokalnie. `scripts/remote_gpu.py` kopiuje drzewo robocze na pod przez SSH (alias `lunarlearn-gpu`) i uruchamia tam komendy, także w tle (`start`/`status`/`log`/`stop`). Środowisko poda instaluje `scripts/remote_gpu_setup.sh` (Miniforge, Python 3.12, PyTorch CPU, CuPy z bibliotekami CUDA 12.6 z pip, `CUPY_TF32=0`), wszystko na trwałym `/workspace`. Pod tworzy, uruchamia i zatrzymuje tylko właściciel. Agent nie instaluje na nim niczego poza `setup` i nie przenosi tam kluczy. Poda wymagają prompty z dopiskiem „pod RTX 4090”, a także treningi, pomiary AMP i wydajności oraz przebiegi dłuższe niż ~10 min na GTX 1060. Szybkie `pytest -m gpu` dalej działa lokalnie, a wyniki z GPU mają oznaczenie karty. Zasady: AGENTS.md §4.1. Kroki właściciela: `docs/REMOTE_GPU.md`. |
+| D-088 | 2026-12-16 | **Agent włącza i wyłącza pod przez MCP RunPod** (polecenie właściciela, zmienia D-087 w części „pod uruchamia i zatrzymuje tylko właściciel”). Claude Code i Codex mają hostowany serwer MCP `runpod` (`https://mcp.runpod.io/`, logowanie OAuth, bez pluginu ze skillami). Agent działa tylko na podzie o ID zapisanym przez właściciela (`python scripts/remote_gpu.py pod`). Pod włącza dopiero przed przebiegami, odczytuje IP i port zmapowany na 22/tcp i zapisuje je przez `pod --address`. Gdy zadania w tle się skończą albo nastąpi przerwa ≥ 30 min, zatrzymuje poda (stop, nigdy terminate). Pod, który działał już przed startem agenta, zostaje włączony. Wolno: odczyt i start/stop tego poda. Nie wolno: tworzyć, usuwać ani zmieniać podów, wolumenów, szablonów, endpointów, sekretów i ustawień konta. `exec-pod` jest zablokowany, bo komendy idą przez skrypt. Te granice wymuszają też reguły deny i allowlisty w konfiguracji obu agentów (`docs/REMOTE_GPU.md` §4). Raport podaje okres pracy poda i jego stan końcowy. Zasady: AGENTS.md §4.1. |
+| D-089 | 2026-12-17 | **Zdalne GPU po pierwszej weryfikacji** (właściciel przyjął Z-089, Z-090 i Z-091 w wariancie z podem włączonym między przebiegami, zmienia D-088 w części „przerwa ≥ 30 min”). (1) Claude Code uruchamia `scripts/remote_gpu.py` w narzędziu PowerShell, nie Bash (K-472). Naprawa skryptu to osobne małe zadanie S. (2) Agent włącza pod przez `pod-action` z `body.stopAt`: teraz + łączny przewidywany czas przebiegów sesji + ≥ 1 h zapasu. RunPod zatrzyma pod sam, gdy sesja się przerwie. Agent nie przedłuża `stopAt` (`update-pod` zablokowany). (3) W trakcie sesji pod zostaje włączony między przebiegami, także podczas dłuższej pracy nad kodem, bo zatrzymany pod jest przypięty do hosta, a ponowny start może nie dostać GPU. Agent zatrzymuje go po ostatnim przebiegu sesji. Network Volume nie wprowadzamy. Raport podaje okres pracy poda, `stopAt` i stan końcowy. Zasady: AGENTS.md §4.1, `docs/REMOTE_GPU.md` §8. |
+| D-090 | 2026-12-17 | **Pod tworzy i zatrzymuje właściciel** (właściciel przyjął Z-092 i Z-093; zmienia D-088 i pkt 2–3 D-089, pkt 1 D-089 zostaje). Zatrzymanego poda nie da się ponownie uruchomić, także z Network Volume. (1) Przed każdym zadaniem z dopiskiem „pod RTX 4090” właściciel tworzy nowy pod na Network Volume `77rwos9kxi` (EU-RO-1) ze środowiskiem i zapisuje jego ID i adres (`pod --id`, `pod --address`, opcjonalnie `~/.ssh/config`). (2) Agent nie włącza, nie zatrzymuje i nie restartuje poda. Przez MCP tylko odczytuje stan i adres (`get-pod`), a adres różny od zapisanego może zapisać przez `pod --address`. Jeśli pod nie działa, agent robi resztę lokalnie i zgłasza potrzebę nowego poda. `stopAt` nie jest używane. (3) Po zadaniu pod zostaje włączony, a zatrzymuje go albo usuwa właściciel. Raport agenta podaje czasy przebiegów, zadania w tle i stan poda. (4) W Claude Code `pod-action` jest w deny. (5) Z-093: osobne małe zadanie S zmierzy wpływ sieciowego `/workspace` na czas testów GPU. Zasady: AGENTS.md §4.1, `docs/REMOTE_GPU.md` §5 i §8. |
+| D-091 | 2026-12-17 | **Graf bez `backward` zwalnia się bez `gc`** (punkt kontrolny F3.14, K-421, Z-066). Reguła wsteczna operacji dostaje gradient wyniku jako argument (`_backward(grad)`) zamiast czytać `out.grad`, więc domknięcie nie trzyma `out` i nie ma cyklu `out` ↔ `_backward`. Graf, którego nikt nie przepuści przez `backward`, znika razem z ostatnią referencją do wyniku, jak w PyTorchu. Pomiar F3.14: forward poza `no_grad()` trzymał 0,5–1,3 GiB na partię aż do `gc`. Wdrożenie: F3.14b (T+N), przed F3.15. Do tego czasu i nadal jako dobra praktyka: ewaluacja w `no_grad()`, a wartości pomocnicze w bibliotece (statystyki, iteracje, próbki) w `no_grad()` zamiast przez `detach`. |
+| D-092 | 2026-12-17 | **Kontrakt `Reshape`** (punkt kontrolny F3.14, K-456). Cel obejmuje oś partii, jak dziś w docstringu i testach F3.9 (`A_prev.reshape(*shape)`). `output_shape` po `initialize(input_shape)` to cel bez pierwszego elementu, z wyliczonym −1, gdy pierwszy element celu to −1, a pozostałe są stałe, np. `Reshape(-1, 3, 4).initialize((12,))` → (3, 4). W pozostałych przypadkach (np. `Reshape(-1)`, który łączy oś partii, albo stała pierwsza oś) `output_shape` wynosi `None`, a docstring to opisuje. Wariant jak w Kerasie (cel bez osi partii) odrzucony, bo zmienia API i istniejące testy. Wdrożenie: F3.14a. |
+| D-093 | 2026-12-17 | **M3 osiągnięty** (punkt kontrolny F3.14). Właściciel uznaje próbki z F3.13 (RTX 4090, RunPod, bez AMP i z AMP, prompt `ROMEO:`) za sensowny tekst. Eksport `home.milestones` (W3) ustawia dla M3 `status: reached` na podstawie tej decyzji (`docs/website/pages/home.md` §9). |
+| D-094 | 2026-12-17 | **Podział testów GPU** (punkt kontrolny F3.14, doprecyzowuje D-087). Lokalnie na GTX 1060 agent uruchamia `pytest -m "gpu and not slow"` (ok. 2 min). Pełne `pytest -m gpu`, z testami treningowymi `slow`, idzie na pod (107 s na RTX 4090 wobec 685 s lokalnie). Zadanie bez poda uruchamia lokalnie także `slow and gpu` tylko w swoim zakresie. Zasady: AGENTS.md §4.1. |
 
 ### 4.2. Otwarte pytania do właściciela
 
 Brak.
 
 Rozstrzygnięte: Q-1 → D-007 · Q-2 → D-013 · Q-3 → D-014 · Q-4 → D-015 · Q-5 → D-059 · Q-6 → D-028 · Q-7 → D-031 · Q-8 → D-060 · Q-9 → D-038 · Q-10 → D-041 · Q-11 → D-056 · Q-12 → D-058 ·
-Q-13 → D-070 · Q-14 → D-071 · Q-15 → D-072 · Q-16 → D-073 · Q-17 → D-074 · Q-18 → D-075 · Q-19 → D-076 · Q-20 → D-079.
+Q-13 → D-070 · Q-14 → D-071 · Q-15 → D-072 · Q-16 → D-073 · Q-17 → D-074 · Q-18 → D-075 · Q-19 → D-076 · Q-20 → D-079 · Q-21 → D-085 · Q-22 → D-086.
 
 ---
 
@@ -335,12 +1760,23 @@ Ustalane w zadaniach F0–F1; agent dopisuje tu wzorce, które obowiązują w ca
     Operand z bieżącego zakresu wnosi swoją krotkę `_checkpoint_inputs`. Operand spoza zakresu wnosi siebie,
     jeśli wymaga gradientu. Powtórzenia są usuwane w kolejności pierwszego użycia (K-071). Wyniki pośrednie
     mogą zostać zwolnione, gdy obliczenia przestają ich używać (K-195). Rekalkulacja sprawdza granicę segmentu
-    przez `_prev` z grafu autogradu. Dla wyniku bez grafu `_checkpoint_forward` odczytuje jego krotkę.
+    przez `_prev` z grafu autogradu. Dla wyniku bez grafu `_external_inputs` odczytuje jego krotkę.
+  - Wynik utworzony w `no_grad()` użytkownika jest stałą i nie zapisuje wejść w żadnym przebiegu (K-423). `no_grad()` i `enabled_grad()`
+    przechodzą przez `backend._grad_mode`. Tylko `checkpoint` podaje `by_checkpoint=True`. Nie ustawiaj `AUTOGRAD_ENABLED` bezpośrednio w segmencie.
+  - `_CheckpointScope` oznacza jeden przebieg segmentu. Przy rekalkulacji trzyma słabe referencje do wszystkich nowych tensorów
+    i zwalnia ich graf także po wyjątku (K-425). Tensor zapamiętany przez segment w trakcie rekalkulacji nie ma więc po `backward` grafu.
   - Po podpięciu grafu operacja zwraca `_apply_activation_hooks(out, a, b)` (K-079 i K-084).
     Hooki gradientu wywołuje `Tensor.backward`.
     Stan po F1.7a: op-y proste nie wywołują hooków `target` w `nll_loss`, `condition` w `where`
     ani `sorted_sequence` w `searchsorted`. `gather` i `scatter` wywołują hooki `index`, a złożenia
     (np. `cross_entropy`) hooki `target`. Porównania, operacje logiczne i `*_like` nie wywołują hooków.
+  - `backward()` po przejściu zwalnia graf (`_release_graph`, D-070): tensory z `_prev` tracą krawędzie i regułę oraz dostają `_graph_released`.
+    Następny przebieg przez taki tensor zgłasza `RuntimeError`, zanim zmieni gradienty. Kod, który przechodzi ten sam graf drugi raz
+    lub czyta `_prev` po `backward`, podaje `retain_graph=True`. Przebieg bez `backward` (np. ewaluacja) wykonuj w `no_grad()`,
+    bo jego graf nadal czeka na `gc` (K-421).
+  - `checkpoint` powtarza przy rekalkulacji losowania z `np.random` i `cupy.random` oraz `enabled` i `compute_dtype` z `autocast`.
+    Prywatny graf rekalkulacji zwalnia sam. Losuj przez globalne `xp.random`. Osobne obiekty generatorów nie są odtwarzane.
+    Ograniczenie przy leniwych wagach opisuje K-419, a wykrywanie typu zespolonego dopiero przy rekalkulacji docstring (K-431).
   - Operacja złożona oblicza kroki pośrednie w `with _suppress_activation_hooks():`. Kontekst zawiesza
     wyłącznie hooki aktywacji, także w zagnieżdżonych operacjach złożonych. Po wyjściu z bloku złożenie
     wywołuje `_apply_activation_hooks(out, ...)` dla swoich pierwotnych wejść. Autograd śledzi
@@ -401,7 +1837,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 
 | ID | Status | Miejsce | Opis |
 |---|---|---|---|
-| K-013 | otwarte częściowo | różne | `expand_dims` dodano w `319330e`, a `elu` i `stop_gradient` w `172044c` (D-043). F1.9 usunęło pliki z D-006 i ich odwołania do brakujących operacji. Pozostają `grad` (`nn/regularizers/jacobian.py:62`, → K-014) oraz `ops.im2col_transpose` i `ops.col2im_transpose` w `nn/layers/conv_transpose_nd.py:154,165`. Grupa C udostępnia `im2col_transpose_flat` i `col2im_transpose_gather` z innymi nazwami argumentów. Zadanie: F3.7 (`grad` → K-014). |
+| K-013 | otwarte częściowo | różne | `expand_dims` dodano w `319330e`, a `elu` i `stop_gradient` w `172044c` (D-043). F1.9 usunęło pliki z D-006 i ich odwołania do brakujących operacji. F3.7N (`68a9255`) używa `im2col_transpose_flat` i `col2im_transpose_gather` z argumentami `s` i `X_shape`. Pozostaje tylko `grad` (`nn/regularizers/jacobian.py:62`, K-014). |
 | K-014 | zamrożone | `nn/regularizers/jacobian.py:62`, `nn/regularizers/hessian_trace.py:67` | Autograd nie wspiera pochodnych 2. rzędu (`ops.grad`, `backend.BACKWARD_CREATE_GRAPH`). D-008. |
 | K-015 | otwarte | `core/tensor/tensor.py:65`, `nn/normalization/spectralnorm.py:62` | Flaga `skip_grad` istnieje, ale autograd jej nie obsługuje (punkt z TODO). `SpectralNorm` z `normalization` na niej polega → gradient przez W/σ niepoprawny. Po F1.3N wynik `normalization` musi być policzony operacjami z grafu, bo gradient nie jest już przepisywany na `master` hookiem. Wywołanie `SpectralNorm` kończy się dziś `TypeError` w `xp.linalg.norm` (K-097). Rozwiązanie według D-077: W/σ z operacji grafu, u i v odłączone, bez `skip_grad`. Zadanie: F3.26. |
 | K-021 | zamrożone | `quantization/quantized_model.py:8`, `quantization/quantization.py:24` | `super.__init__()` zamiast `super().__init__()`; niezdefiniowane `model`; `Tensor._activation_hooks` jako globalny hook. |
@@ -409,23 +1845,23 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-026 | otwarte | `examples/train_clip.py:45,55`, `examples/train_dino.py` | Niezdefiniowane nazwy (`optimizer`; `ops`, `DINO`, `VisionTransformer`, `AdamW`, `multi_crop_loader`). Naprawa w F7. |
 | K-030 | częściowo naprawione (`d8ff62e`) | `train/models/detection/__init__.py`, `train/models/vision/__init__.py`, `data/synthetic/train_test_split_interactions.py` | Wyeksportowano FasterRCNN z publicznymi komponentami, GoogLeNet i rodzinę Swin (D-015). Decyzja o eksporcie `train_test_split_interactions.py`: zadanie F6. |
 | K-035 | otwarte | `nn/transformer/swin_transformer.py:12-13,23-24`, `train/models/vision/swin.py:12-13,24-25` | Domyślne `depths` i `num_heads` to listy zachowywane w atrybutach bez kopiowania. Zmiana listy w jednej instancji może zmienić konfigurację innych instancji utworzonych z wartościami domyślnymi. Zadanie: F3.19 (`nn/transformer/`), F7 (`train/models/vision/swin.py`). |
-| K-046 | otwarte | `tokenizer/unigram.py:276` | `decode()` usuwa początkowe i końcowe białe znaki przez `.strip()`, także te zachowane przez pretokenizer. W dodatkowej próbie z `wordpunct` po treningu na `[" ala "]` cykl encode/decode zwraca `"ala"`. Zadanie: F3.12. |
+| K-046 | naprawione (F3.12, commit po `3f8e398`) | `tokenizer/unigram.py` | `decode()` przez `.strip()` gubiło skrajne białe znaki. Teraz usuwa jeden początkowy znacznik `▁` dodany przez `_normalize_text`, po czym odtwarza spacje z pozostałych znaczników. |
 | K-059 | otwarte częściowo | `data/datasets/datasets.py:1086,1436`, `data/augmentation/utils.py:272` | Wczytywanie plików MAT używa SciPy, a synonimy wymagają NLTK i WordNet. Importy są leniwe. Zależności trafią do extra `data` (D-059). Zadanie: F6. Naprawy K-155, K-157 i K-158 w `e17ea43` usunęły zależność interpolacji od SciPy. |
-| K-060 | otwarte częściowo | `nn/layers/conv_nd.py:36`, `nn/layers/conv_transpose_nd.py:37` | F2.2N (`07f318c`) przekazuje `activation` do `get_initialization`. F2.3N (`f71e81f`) używa tego resolvera do walidacji `Dense`, więc domyślne `w_init='auto'` działa. Zadanie: F3.3 (`Conv1D`–`Conv3D`), F3.7 (`Transpose`), F3.9 i F3.15 (potwierdzenie w `ConvPatchEmbedding` i ConvLSTM). Konstruktory `Conv1D`–`Conv3D` i ich wersji `Transpose` nadal odrzucają `auto`, bo sprawdzają bezpośrednio `ALL_INITIALIZATIONS`. `ConvPatchEmbedding`, `ConvLSTMCell` i `ConvLSTM` korzystają z tych konstruktorów i nie pozwalają przekazać jawnego inicjalizatora. |
+| K-060 | otwarte częściowo | `nn/layers/conv_nd.py:70–72`, `nn/layers/conv_transpose_nd.py:37` | F2.2N (`07f318c`) przekazuje `activation` do `get_initialization`. F2.3N (`f71e81f`) używa tego resolvera do walidacji `Dense`, więc domyślne `w_init='auto'` działa. F3.3N (`43794ed`) stosuje tę samą walidację w `Conv1D`–`Conv3D`. F3.7N (`68a9255`) waliduje `auto` przez ten sam resolver w `Transpose`. F3.9N (`5431ac4`) potwierdziło domyślne `auto` w `ConvPatchEmbedding` bez zmiany inicjalizatora. Pozostają `ConvLSTMCell` i `ConvLSTM` (F3.15), które nie udostępniają wyboru inicjalizatora. |
 | K-061 | otwarte | `nn/layers/rnn.py:37`, `nn/layers/lstm.py:31`, `nn/layers/gru.py:49` | `RNN`, `LSTM` i `GRU` nie dają się utworzyć: `TypeError: RecurrentBase.__init__() got an unexpected keyword argument 'zero_bias'`. Przekazują `zero_bias`, `bias` (LSTM także `forget_bias`) do `RecurrentBase.__init__` (`recurrent_base.py:44`), które tych argumentów nie przyjmuje ani nie przekazuje do komórki. Same komórki (`RNNCell`, `LSTMCell`, `GRUCell`) powstają poprawnie. Potwierdzone uruchomieniem (przegląd F1.1, `8de285c`). Zadanie: F3.15. |
 | K-097 | otwarte | `nn/normalization/weightnorm.py:13-14`, `spectralnorm.py:27-53` | `WeightNorm` nie da się utworzyć (`Tensor` nie ma `copy`, potem `ops.norm` dostaje `Parameter` i trafia na K-090). Wywołanie `SpectralNorm` rzuca `TypeError`, bo miesza tablice z tensorem `u`. `WeightNorm.load_state_dict` (`:27,32`) przypisuje gradient ze stanu bez kopii i bez przeniesienia na urządzenie modelu, więc dwa modele wczytane z jednego stanu mają wspólną tablicę gradientu (przegląd F2.1N-C). Zadanie: F3.26. |
-| K-098 | otwarte | `nn/layers/embedding.py:22` | Przy `padding_idx` hook gradientu używa składni JAX-a `g.at[...].set(0)`, której nie ma w NumPy ani CuPy (z lektury kodu). Zadanie: F3.9. |
-| K-099 | otwarte | `core/tensor/tensor.py:503,526` (`visualize`) | Znak `↳` w trybie tekstowym rzuca `UnicodeEncodeError`, gdy wyjście używa kodowania Windows (cp1250, cp1252), np. po przekierowaniu do pliku. Potwierdzone pod cp1250 w F2.9. Zadanie: F3.2. |
-| K-106 | otwarte | `core/tensor/utils.py` (`checkpoint`) | Rekalkulacja nie odtwarza stanu RNG z forward. Dla `z * Tensor(np.random.random(3))` gradient powinien równać się mnożnikowi z forward, a dostaje świeże losowanie. Dotyczy m.in. bloków z dropout. Zadanie: F3.1, jak `preserve_rng_state=True` w PyTorchu. |
-| K-109 | otwarte | `core/tensor/ops.py` (`_exp_impl`, `_log_impl`, `_sqrt_impl`, `_tanh_impl`, `_multiply_impl` i inne) | Backward liczb zespolonych nie stosuje sprzężenia z konwencji PyTorcha (`grad * conj(f'(z))`). Dla `z=0.3+0.7j` oraz upstream 1 `exp` daje `1.0324+0.8696j`, a PyTorch `1.0324-0.8696j`. W przeglądzie F1.4N-C to samo wyszło dla `log`, `sqrt`, `tanh` i `multiply` (z `w=-0.4+0.2j` daje `-0.4+0.2j`, PyTorch `-0.4-0.2j`). To konwencja całego autogradu, nie jednej operacji. Według D-060 ma zgłaszać czytelny błąd. Sonda F2.9: D-060 nie jest jeszcze wdrożone. `ops.abs(x * 1j)` dla x > 0 daje gradient −1 zamiast 1, a `Parameter` z tensora zespolonego po cichu staje się rzeczywisty. Zadanie: F3.2. |
-| K-161 | otwarte | `nn/layers/conv_transpose_nd.py:119` | Z lektury warstwy wynika, że rozmiar wyjścia pomija dylatację. Efektywny rozmiar jądra to `dilation * (kernel - 1) + 1`. Przy jądrze 3 i dylatacji 2 brakuje dwóch pozycji. Zadanie: F3.7. |
-| K-162 | otwarte | `nn/layers/conv_nd.py:163,193`, `nn/layers/conv_transpose_nd.py:143,175` | Warstwy wpisują wyniki tensorowe grup do surowego bufora `xp.zeros`. Na CPU osobna próba przypisania tensora 4D do wycinka NumPy rzuca `ValueError`. Zapis samych danych utraciłby graf autogradu. Sprawdzić warstwy po K-060 i K-013. Zadanie: F3.3 (`conv_nd.py`) i F3.7 (`conv_transpose_nd.py`). |
-| K-169 | otwarte częściowo | `nn/layers/conv_nd.py:40`, `nn/layers/conv_transpose_nd.py:41` | W `8bb7b96` naprawiono `groups=np.int64(2)` w czterech operacjach kolumnowych (D-042). Pozostają `Conv1D`, `Conv2D` i `Conv2DTranspose`, które z `kernel_size=np.int64(3)` rzucają `ValueError` przez własne kopie `_to_tuple`. Zadanie: F3.3 i F3.7. Użyć wspólnego `_to_tuple` z `core/tensor/utils.py` (Z-025). |
+| K-098 | naprawione (`5431ac4`) | `nn/layers/embedding.py:22` | Hook zeruje wiersz paddingu na kopii gradientu NumPy lub CuPy. |
+| K-099 | naprawione (`f5166ef`) | `core/tensor/tensor.py:503,529` (`visualize`) | Znak `↳` w trybie tekstowym rzuca `UnicodeEncodeError`, gdy wyjście używa kodowania Windows (cp1250, cp1252), np. po przekierowaniu do pliku. F3.2 potwierdza oba kodowania przy ponownej wizycie we wspólnym węźle. UTF-8 działa. Drzewo używa `->`, gdy strumień nie obsługuje znaku `↳`. |
+| K-106 | naprawione (`3930b3f`) | `core/tensor/utils.py:181,207,223` | Rekalkulacja nie odtwarza stanu RNG z forward. Dla `z * Tensor(np.random.random(3))` gradient powinien równać się mnożnikowi z forward, a dostaje świeże losowanie. Dotyczy m.in. bloków z dropout. `preserve_rng_state` trafia dziś do funkcji segmentu jako zwykły argument. Naprawa: stan NumPy jest odtwarzany, a losowania CuPy zapisywane i powtarzane (Z-064). Ograniczenia opisują K-419, K-422 i K-424. |
+| K-109 | naprawione (`f5166ef`) | `core/tensor/tensor.py:54–68,494,705`, `parameter.py:19`, `ops.py:764` (`_exp_impl`, `_log_impl`, `_sqrt_impl`, `_tanh_impl`, `_multiply_impl` i inne) | Backward liczb zespolonych nie stosuje sprzężenia z konwencji PyTorcha (`grad * conj(f'(z))`). Dla `z=0.3+0.7j` oraz upstream 1 `exp` daje `1.0324+0.8696j`, a PyTorch `1.0324-0.8696j`. W przeglądzie F1.4N-C to samo wyszło dla `log`, `sqrt`, `tanh` i `multiply` (z `w=-0.4+0.2j` daje `-0.4+0.2j`, PyTorch `-0.4-0.2j`). To konwencja całego autogradu, nie jednej operacji. Według D-060 ma zgłaszać czytelny błąd. W chwili sondy F2.9 D-060 czekało na wdrożenie. F3.2 potwierdza gradient −1 zamiast 1 dla `ops.abs(x * Tensor(1j, dtype="complex128"))` przy x > 0. Literał `1j` bez opakowania zatrzymuje K-427. `Parameter` rzutuje dane zespolone na rzeczywisty typ wag przed kontrolą gradientu. Setter odrzuca włączenie gradientu dla typu zespolonego, a `Parameter` sprawdza dane przed rzutowaniem. Wynik operacji może być zespolony. `_backpropagate` odrzuca taką ścieżkę przed uruchomieniem hooków danego grafu. |
+| K-161 | naprawione (`68a9255`) | `nn/layers/conv_transpose_nd.py:119` | Rozmiar wyjścia pomijał dylatację. Efektywne jądro ma długość d·(k−1)+1, więc n=4, k=3, d=2, p=1, s=1 daje 6 zamiast 4. |
+| K-162 | naprawione (`68a9255`) | `nn/layers/conv_nd.py:202–204`, `nn/layers/conv_transpose_nd.py:143,175` | Zapis tensora grupy do wycinka tablicy zgłaszał wyjątek, a zapis danych gubiłby graf. Po ConvND w F3.3N także Transpose łączy grupy przez `ops.concatenate` po osi kanałów. |
+| K-169 | naprawione (`68a9255`) | `nn/layers/conv_nd.py:79–88`, `nn/layers/conv_transpose_nd.py:41` | Po operacjach kolumnowych (D-042) i ConvND (F3.3N) również Transpose używa wspólnych `_to_tuple` i `_normalize_groups`. Skalary NumPy działają także w krotkach przestrzennych. |
 | K-198 | zamrożone | `quantization/utils.py:112` (`quantize_4bit`) | `fake_quantize_4bit` z włączonym gradientem trafia na `ops.argmin(diffs, dim=1)` i zgłasza `TypeError`, ponieważ `argmin` przyjmuje `axis`. Potwierdzone przed i po F1.7dN. W `no_grad()` `fake_quantize_4bit` zwraca wejście bezpośrednio, więc ręczne `_prev` z tej funkcji nie uczestniczy w forwardzie `checkpoint`. |
-| K-203 | otwarte | `nn/layers/conv_nd.py:61`, `nn/layers/conv_transpose_nd.py:61` | `super().__init__()` jest wywołane po ustawieniu atrybutów, a `BaseLayer.__init__` zeruje m.in. `filters`, `kernel_size`, `strides`, `padding`, `activation` i `w_init`. Pierwszy forward `Conv1D`–`Conv3D` i ich wersji `Transpose` z `w_init="he"` rzuca `TypeError` (`None % int`). Z domyślnym `w_init="auto"` warstwa nie powstaje wcale (K-060). Potwierdzone na CPU na `7dc109a`. Zasłania K-013 i K-162. Zadanie: F3.3 i F3.7. |
-| K-205 | otwarte | `nn/transformer/attention/causal_scaled_dot_product_attention.py:29` | `ops.ones(seq_len, seq_len)` przekazuje drugi wymiar jako `dtype`, więc forward rzuca `TypeError`. Potrzebne `ops.ones((seq_len, seq_len))`. Potwierdzone na CPU na `7dc109a`. Zadanie: F3.10. |
-| K-220 | otwarte | `core/tensor/tensor.py:63` | `Tensor(np.int64(300), dtype="uint8")` daje 44, a `Tensor([300], dtype="uint8")` daje `[44]`. PyTorch w obu przypadkach zgłasza `RuntimeError`. To nie regresja, tak samo było przed F1.8. K-213 objęło tylko skalary Pythona, a plan zostawił listy bez zmian. Zadanie: F3.2. |
-| K-221 | otwarte | `core/tensor/ops.py:2104` (`_slice_impl`) | Przy backendzie CPU `ops.slice(tablica_numpy, (indeks_na_gpu,))` zgłasza błąd D6, choć dane hosta powinny przejść na urządzenie tensora (D6 planu F1.8), jak w `add` i `gather`. `ensure_tensor(a)` nie uwzględnia urządzenia indeksów. Komunikat jest czytelny, a przypadek rzadki. Zadanie: F3.2. |
+| K-203 | naprawione (`68a9255`) | `nn/layers/conv_nd.py:76`, `nn/layers/conv_transpose_nd.py:61` | `BaseLayer.__init__` zerował opcje warstwy. Transpose, tak jak ConvND po F3.3N, ustawia je po `super().__init__()`. |
+| K-205 | naprawione (`d2d3bfc`) | `nn/transformer/attention/causal_scaled_dot_product_attention.py` | `ops.ones((T, S))` dostaje kształt jako jeden argument. |
+| K-220 | naprawione (`f5166ef`) | `core/tensor/tensor.py:63–67` | `Tensor(np.int64(300), dtype="uint8")` daje 44, a `Tensor([300], dtype="uint8")` daje `[44]`. PyTorch w obu przypadkach zgłasza `RuntimeError`. To nie regresja, tak samo było przed F1.8. K-213 objęło tylko skalary Pythona, a plan zostawił listy bez zmian. NumPy zawija skalar `np.int64` przy tworzeniu tablicy, a listy przy `astype`. Jawne rzutowanie istniejącej tablicy ma zachować zawijanie. Wyjątek od zgodności z PyTorchem dla −1 opisuje §1. Skalary NumPy i granice zakresu list przechodzą przez kontrolę skalarów Pythona. Dla tablic, również 0D, pozostało `astype`. |
+| K-221 | naprawione (`f5166ef`) | `core/tensor/ops.py:2104` (`_slice_impl`) | Przy backendzie CPU `ops.slice(tablica_numpy, (indeks_na_gpu,))` zgłasza błąd D6, choć dane hosta powinny przejść na urządzenie tensora (D6 planu F1.8), jak w `add` i `gather`. `ensure_tensor(a)` nie uwzględnia urządzenia indeksów. Komunikat jest czytelny, a przypadek rzadki. `_operand_device` uwzględnia źródło i indeksy przed utworzeniem tensora z danych hosta. |
 | K-222 | otwarte | `nn/optim/optimizers/adafactor.py:31` | `AdaFactor` z domyślnym `relative_step=True` czyta nieistniejące `self.learning_rate0` i w pierwszym kroku zgłasza `AttributeError`. Z `relative_step=False` krok się wykonuje. Potwierdzone na CPU na `a127852`. Zadanie: F3.22. |
 | K-224 | otwarte | `ml/cluster/kmeans.py:77` | CuPy nie obsługuje `random.choice(n, p=probs)` bez `size`, więc `KMeans` i `MiniBatchKMeans` zgłaszają na GPU `NotImplementedError`. Sprawdzona poprawka: `int(xp.random.choice(n_samples, size=1, p=probs)[0])`, która na CPU daje te same losowania. → F5. |
 | K-225 | otwarte | `data/synthetic/utils.py:208,246`, `data/synthetic/make_shapes_detection_occluded.py:108-109` | `xp.clip` dostaje liczbę `float`, co w CuPy daje `AttributeError: 'float' object has no attribute 'clip'`. Na GPU nie działają `make_shapes_detection`, `make_shapes_detection_occluded`, `make_shapes_segmentation` i `make_bouncing_shapes_tracking`. W `utils.py` wystarczy przyciąć gotową tablicę ramki (sprawdzone), a w `occluded` użyć `min` i `max` na liczbach (niesprawdzone). → F6. |
@@ -434,54 +1870,54 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-228 | otwarte | `data/synthetic/utils.py:187` (`_triangle_mask`), wywołania w `make_shapes.py:108,131`, `make_bouncing_shapes.py:86`, `make_shapes_caption.py:67`, `make_attribute_binding.py:66` | Wywołania nie pasują do `_triangle_mask(yy, xx, cy, cx, size, theta, dtype)`, które zwraca parę (maska, wierzchołki). `make_shapes` pomija `dtype`, a `make_bouncing_shapes` podaje `r` (`TypeError`). `make_shapes_caption` i `make_attribute_binding` z kształtem `triangle` używają całej pary jako maski (`IndexError`). → F6. |
 | K-229 | otwarte | `data/synthetic/make_sparse_classification.py:83` | `inf_sorted[pos]` jest liczone przed odrzuceniem `pos == n_informative`, więc na CPU `make_sparse_classification()` zgłasza `IndexError: index 50 is out of bounds`. Na GPU błąd się nie pojawia, bo CuPy nie zgłasza indeksów spoza zakresu. → F6. |
 | K-231 | otwarte | `nn/loss/loss.py:100–130` (`Focal`) | `Focal()` zgłasza `TypeError`, bo `__init__` woła `super().__init__(trainable=False)`, a `BaseLoss` nie ma konstruktora. Potwierdzone na CPU. Docstring obiecuje prawdopodobieństwa po softmax oraz indeksy klas lub one-hot, a `ops.focal` przyjmuje logity i etykiety z [0, 1] dla każdego elementu. Ten sam `TypeError` z konstruktora daje `GANLoss()` (`nn/gans/ganloss.py:14`), więc `GAN` nie da się utworzyć. Zadanie: F3.16. |
-| K-232 | otwarte | `nn/transformer/transformer.py:66–80`, `nn/transformer/decoder_block.py:23` | `Transformer` wywołuje `DecoderBlock(cross_attn=...)`, którego argument nazywa się `use_cross_attn`. `GPT2Small(vocab_size=16)` kończy się `TypeError` na CPU. Zadanie: F3.11. |
+| K-232 | naprawione (`6fa6b57`) | `nn/transformer/transformer.py` | Konstruktor przekazuje do bloku argument `use_cross_attn`. |
 | K-233 | otwarte | `train/models/vision/resnet.py:17–26,31` | `ResNet` ustawia `self.groups` po wywołaniach `_make_layer`, które już odczytują to pole. `ResNet18(stem=False)` kończy się `AttributeError` na CPU. Zadanie: F7. |
 | K-234 | otwarte | `utils/serialization.py:22,29` | `serialize_value` pozostawia elementy zespolone zwrócone przez NumPy, których `json.dumps` nie obsługuje. Na CPU `json.dumps(serialize_value(np.array([1 + 2j])))` zwraca `TypeError`. Stara funkcja z `core/engine/engine.py` zachowywała się tak samo. Zadanie: F4 (zapis i odczyt). |
-| K-253 | otwarte | `core/tensor/utils.py:221–223` | `checkpoint` nie odtwarza ustawień `autocast` przy ponownym liczeniu segmentu. Mnożenie liczone w przód w float16 powtarza się w float32, więc gradient odpowiada innym wartościom pośrednim. Zadanie: F3.1. |
+| K-253 | naprawione (`3930b3f`) | `core/tensor/utils.py:221–223` | `checkpoint` nie odtwarza ustawień `autocast` przy ponownym liczeniu segmentu. Mnożenie liczone w przód w float16 powtarza się w float32, więc gradient odpowiada innym wartościom pośrednim. F3.1 potwierdza też odwrotny kierunek na CPU i GPU. Naprawa: rekalkulacja używa `enabled` i `compute_dtype` z forwardu. |
 | K-254 | otwarte | `nn/optim/lr_finder/lr_finder.py:80–84` | `LRFinder.find` skaluje stratę przed `_check_loss`. Gdy odrzuci inf i przerwie pętlę przed krokiem, pozostaje aktywne skalowanie (regresja z `267fb8a`, na `c558c05` strata wraca bez zmian). Przy S = 16 następne `scale_loss` po `autocast(enabled=False)` zwróciło 48 dla straty 3. Sprawdzić stratę przed skalowaniem. Zadanie: F3.24 (Z-050). |
 | K-255 | otwarte | `nn/gans/utils.py:81–87,95–99` | `r1_penalty` i `standard_penalty` liczą normę gradientu wejścia po skalowaniu pomocniczej straty bez dzielenia przez S. Na GPU dla D(x) = −x, x o kształcie (2, 1) i γ = 2 kara R1 wyniosła 1 bez AMP i 256 przy S = 16 (czynnik S²). Zadanie: F7 (Z-050). |
 | K-256 | otwarte | `nn/gans/gan.py:80,94,102` | `GAN.step` zwraca `d_loss` i `g_loss` po `scale_loss`, czyli pomnożone przez S, np. 1328 przy S = 1024. Zapamiętać wartości przed skalowaniem. Błąd sprzed F1.10. Zadanie: F7. |
-| K-265 | otwarte częściowo | `nn/initializations/initializations.py:6`, `nn/layers/conv_nd.py:92`, `nn/layers/conv_transpose_nd.py:89`, `nn/layers/rnncell.py:50`, `nn/layers/grucell.py:49`, `nn/layers/lstmcell.py:52` | F2.2N (`07f318c`) liczy fan z układu `(out, in, *kernel)` według D-061. `Dense(400)` dla 100 wejść dostaje odchylenie He 0,141 zamiast 0,071. W sondzie dla sieci 784 → 256 → 10 zamiana wejść z wyjściami zwiększała stratę startową z ok. 3,2 do 20,3. Pozostałe wywołania wymagają dostosowania. Konwolucje przekazują `(G, out, in, *k)`, a transponowane `(G, in, out, *k)` → F3.3 i F3.7. Macierze wejściowe komórek RNN przekazują `(n_in, hs)` → F3.15. Do tego czasu skala jest gorsza niż przed F2.2N, bo `(n_in, hs)` pasowało do starej konwencji. Odchylenie He względem docelowego: RNN 32 → 256 z 1,00 na 0,35, `Conv` 3 → 64 z jądrem 3×3 z 0,21 na 0,12. Xavier w RNN jest symetryczny, więc domyślne `tanh` nie ucierpiało (przegląd F2.2N-C). |
-| K-269 | otwarte częściowo | `nn/layers/dense.py:110–121`, `nn/transformer/transformer.py:81–82,95–96,107–108`, `train/models/nlp/bert.py:48,66–67` | Od F2.3N (`f71e81f`) własna inicjalizacja z `transpose_weight=True` zapisuje W w układzie (n_in, nodes) i forward liczy `A @ W`. Zadanie: F3.11 (`Transformer`), F7 (BERT). Projekcje Transformera i BERT muszą używać układu domyślnego i `A @ W.T` dla współdzielonego parametru embeddingu o kształcie (vocab, d). Współdzielenie ma zachować ten sam obiekt `Parameter`. Sam układ wag nie wystarczy. `Dense` tworzy parametry tylko przy `W is None`, więc po ręcznym wstawieniu wspólnej wagi `b`, `input_shape` i `output_shape` zostają `None`, mimo `bias=True` i bez ostrzeżenia (przegląd F2.3N-C, sprawdzone na samej `Dense`). |
+| K-265 | otwarte częściowo | `nn/initializations/initializations.py:6`, `nn/layers/conv_nd.py:125–142`, `nn/layers/conv_transpose_nd.py:89`, `nn/layers/rnncell.py:50`, `nn/layers/grucell.py:49`, `nn/layers/lstmcell.py:52` | F2.2N (`07f318c`) liczy fan z układu `(out, in, *kernel)` według D-061. `Dense(400)` dla 100 wejść dostaje odchylenie He 0,141 zamiast 0,071. W sondzie dla sieci 784 → 256 → 10 zamiana wejść z wyjściami zwiększała stratę startową z ok. 3,2 do 20,3. F3.3N (`43794ed`) przekazuje do inicjalizacji `(out, in, *k)` jednej grupy. Poprzednio oś grup psuła obie wartości fan, np. dla `Conv` 3 → 64 z jądrem 3×3 odchylenie He wynosiło 0,12 zamiast 0,21. F3.7N (`68a9255`) inicjalizuje każdą grupę `Transpose` jako `(out, in, *k)` i zapisuje `(G, in, out, *k)`. W F3.15 pozostają macierze wejściowe `(n_in, hs)` komórek RNN, GRU i LSTM. Dla RNN 32 → 256 odchylenie He wynosi 0,35 zamiast 1,00. Xavier w RNN jest symetryczny, więc domyślne `tanh` nie ucierpiało (przegląd F2.2N-C). |
+| K-269 | otwarte częściowo | `nn/transformer/transformer.py`, `train/models/nlp/bert.py:48,66–67` | F2.3N (`f71e81f`) poprawiło układ wag Dense. F3.11N (`6fa6b57`) wiąże W (vocab, d) z projekcją Transformera po utworzeniu biasu i kształtów. W F7 pozostaje BERT. Powinien liczyć A @ W.T z tym samym parametrem embeddingu w układzie domyślnym. Wstawienie W przed inicjalizacją pomija bias i kształty. |
 | K-270 | otwarte częściowo | `nn/optim/optimizers/adan.py:45–50`, `qhadamw.py:42–46`, `ranger21.py:87–95`, `rmsprop.py:30–33`, `radamw.py` | `AdamW` włącza zanik w `c9b0d81` i zachowuje jawny wyłącznik. Poprzedni opis pozostałych klas był błędny (przegląd F2.5N-C). `Adan`, `QHAdamW`, `Ranger21` i `RMSProp` mają własny zanik w `step` i stosują go bez flagi. Dla `lr=0.1`, `weight_decay=0.5`, wagi 2,0 i zerowego gradientu dają 1,9. Z `enable_weight_decay=True` dają 1,805, bo `_apply_weight_decay` stosuje zanik drugi raz, a z `False` nadal 1,9. Własny zanik pomija wyłącznik, `decay_exempt` oraz ustawienia parametru i warstwy. Nie kopiować samej flagi z `AdamW`. Usunąć własny zanik, włączyć flagę w konstruktorze i wołać `_apply_weight_decay` przed krokiem. `RAdamW` nie stosuje zaniku, bo jego `step` jest urwany (K-297). Zadanie: F3.20 (`RMSProp`), F3.21 (`Adan`, `QHAdamW`, `Ranger21`). |
 | K-271 | otwarte częściowo | Wywołania `_apply_weight_decay` w `nn/optim/optimizers/` | Zanik po aktualizacji dodaje składnik lr²·wd·u względem zaniku starych wag. `SGD`, `SGDMomentum`, `Adam` i `AdamW` wykonują poprawną kolejność od `c9b0d81`. F3.20–F3.22 obejmują 18 pozostałych klas: `AdaBound`, `AdaDelta`, `AdaFactor`, `AdaGrad`, `Adan`, `AdaNorm`, `LAMB`, `Lion`, `Muon`, `Nadam`, `QHAdam`, `QHAdamW`, `RAdam`, `Ranger`, `Ranger21`, `RMSProp`, `Shampoo` i `Sophia`. |
 | K-272 | otwarte | `nn/optim/optimizers/base_optimizer.py:15–52` | `state_dict()` kopiuje głęboko słownik, którego kluczami są obiekty `Parameter`. Po wczytaniu klucze to inne obiekty, więc stan traci powiązanie z parametrami, w tym momenty i liczniki aktualizacji. Klucze powinny być nazwami parametrów. Zadanie: F4 (zapis i odczyt). |
 | K-286 | otwarte | `train/trainer.py:202–203,233–234`, `train/callbacks/` | `Trainer` woła `on_batch_end` i `on_epoch_end` z innymi argumentami, niż przyjmują `EarlyStopping` i `ModelCheckpoint`, które nie mają też `on_batch_end`. `stop_training` nikt nie czyta. Zadanie: F4. |
 | K-288 | otwarte częściowo | Korekcja momentów w `nn/optim/optimizers/` | Wspólny licznik błędnie koryguje momenty parametrów, które pomijają kroki. Adam i AdamW używają liczby aktualizacji parametru od `c9b0d81`. F3.20–F3.22 obejmują pozostałe klasy: `AdaBound`, `AdaFactor`, `Adan`, `AdaNorm`, `LAMB`, `Muon`, `Nadam`, `QHAdam`, `QHAdamW`, `RAdam`, `RAdamW`, `Ranger`, `Ranger21`, `Shampoo` i `Sophia`. Korekta z F2.9: `AdaFactor`, `QHAdam`, `QHAdamW` i `Sophia` nie używają dziś licznika `t`, więc błędu w nich nie ma. Po K-375 i K-381 korekta się pojawi i też musi liczyć kroki osobno dla parametru. |
-| K-291 | otwarte | `nn/layers/maxpool2d.py:92–100` | Forward nie woła `initialize`, więc `n_H` i `n_W` są None i `MaxPool2D` zgłasza `TypeError`. Zadanie: F3.4. |
-| K-292 | otwarte | `nn/layers/batchnorm.py:129` | `BatchNorm1D` dla wejścia (N, C) zgłasza błąd osi. `torch.nn.BatchNorm1d` przyjmuje (N, C) i (N, C, L). Zadanie: F3.5. |
-| K-293 | otwarte | `nn/layers/instancenorm.py:15` | Liczba kanałów pochodzi z `input_shape[1]`, czyli z wysokości, zamiast z `input_shape[0]`. Zadanie: F3.8. |
-| K-294 | otwarte | `nn/layers/embedding.py:20–26` | Dla indeksów (N, T) leniwa inicjalizacja czyta `input_shape[1]` i zgłasza `IndexError`. `padding_idx` nie ma wartości domyślnej. Zadanie: F3.9, razem z K-098. |
-| K-295 | otwarte | `nn/layers/class_encoding.py:28` | Wywołanie `expand(batch, -1, -1)` nie pasuje do podpisu `Tensor.expand`, więc `ClassEncoding` zgłasza `TypeError`. Zadanie: F3.9. |
+| K-291 | naprawione (`83379c2`) | `nn/layers/maxpool2d.py:92–100` | Brak wywołania `initialize` zostawiał `n_H` i `n_W` równe None i powodował `TypeError`. Forward inicjalizuje teraz rozmiar. |
+| K-292 | naprawione (`933afd6`) | `nn/layers/batchnorm.py` | Osie redukcji i kształty parametrów wynikają z wymiarów wejścia. BatchNorm1D obsługuje (N, C) i (N, C, L), również w tej samej instancji. |
+| K-293 | naprawione (`558fdab`) | `nn/layers/instancenorm.py` | InstanceNorm pobiera C z `input_shape[0]` bez wymiaru partii. |
+| K-294 | naprawione (`5431ac4`) | `nn/layers/embedding.py:20–26` | Tabela zależy tylko od rozmiaru słownika i szerokości. Indeksy mogą mieć dowolny kształt, padding_idx domyślnie None. |
+| K-295 | naprawione (`5431ac4`) | `nn/layers/class_encoding.py:28` | ClassEncoding rozwija oba tokeny do (N, 1, D) jednym argumentem expand. |
 | K-296 | otwarte | `nn/layers/rnncell.py:44`, `lstmcell.py:45`, `grucell.py:42` | Komórki użyte samodzielnie nie inicjalizują wag w forwardzie i zgłaszają `AttributeError`. Zadanie: F3.15. |
 | K-297 | otwarte | `nn/optim/optimizers/radamw.py` (koniec pliku) | `step` urywa się po policzeniu `v_hat`, więc `RAdamW` nigdy nie zmienia wag. Tak samo było w `pre-rework`. Zadanie: F3.20. |
 | K-298 | otwarte | `nn/regularizers/l2.py:21`, `maxnorm.py:25` | `param ** 2` na `Parameter` zgłasza `TypeError`, bo `Parameter` nie ma operatorów. Potwierdzone dla `L2` i `ElasticNet`, dla `MaxNorm` z lektury. Zadanie: F3.25. |
-| K-299 | otwarte | `nn/layers/conv_nd.py:191` | `Z.transpose(perm)` przekazuje krotkę do metody, która oczekuje osobnych osi (`TypeError`). Widoczne po obejściu K-060 i K-203. Dalej czeka K-162. Zadanie: F3.3. |
+| K-299 | naprawione (`43794ed`) | `nn/layers/conv_nd.py:202` | `Z.transpose(perm)` przekazywało krotkę do metody oczekującej osobnych osi (`TypeError`). `ops.transpose(Z, perm)` przenosi oś partii na początek po odtworzeniu układu kolumn w 1D, 2D i 3D. |
 | K-302 | otwarte | `nn/module.py:9–14,103–107` | `state_dict()` dla pary modułów, w której dziecko ma atrybut wskazujący na rodzica, kończy się `RecursionError`. Potwierdzone przed i po F2.1N. Przejście do zapisu nie pamięta odwiedzonych modułów. Zadanie: F4, zachowanie według D-065. |
-| K-304 | otwarte | `nn/resblocks/base_resblock.py:36`, `preact_resblock.py:21`, `resnext_block.py:26`, `seres_block.py:26`, `nn/layers/class_encoding.py:13`, `train/models/vision/regnet.py:52` | Pozostałość po K-263. Odłożony stan stosuje się po `initialize()`, a bloki resztkowe tworzą `shortcut` w forwardzie i `ClassEncoding` używa `_initialize`. Po `load_state_dict` na leniwym bloku zostają losowe wagi, bez błędu. Potwierdzone na podklasie `BaseResBlock` z `Dense` i na `ClassEncoding`, dla pozostałych z lektury. Naprawa: `initialize` zamiast `_initialize`, a po `_make_shortcut` wywołanie `apply_pending_state_if_any()`. Zadanie: F3.9 (`ClassEncoding`), F3.17 (bloki), F7 (`RegNetBlock`). |
+| K-304 | otwarte częściowo | `nn/resblocks/base_resblock.py:36`, `preact_resblock.py:21`, `resnext_block.py:26`, `seres_block.py:26`, `nn/layers/class_encoding.py:13`, `train/models/vision/regnet.py:52` | F3.9N (`5431ac4`) przywraca odłożony stan ClassEncoding przez initialize. Bloki tworzące shortcut w forwardzie nadal wymagają apply_pending_state_if_any() po _make_shortcut. Pozostają F3.17 (bloki) i F7 (RegNetBlock). |
 | K-305 | otwarte | `nn/layers/base_layer.py:120–127` | Warstwa z jednym Parameter z `__init__` i drugim tworzonym leniwie uchodzi za zainicjalizowaną, więc `load_state_dict` po cichu odrzuca stan drugiego. W repo nie ma dziś takiej klasy. Zadanie: F4, razem z kontrolą brakujących i nadmiarowych kluczy. |
-| K-313 | otwarte | `core/tensor/ops.py:886–894`, `nn/activations/activations.py:231` | Dla ujemnego wejścia `x ** 3` wylicza pochodną po stałym wykładniku przez `log(x)`. Przy domyślnym NumPy daje ostrzeżenie znane z K-111, a w `np.errstate(invalid="raise")` przerywa backward, np. `gelu(Tensor([-3.0, 0.4], requires_grad=True)).sum().backward()` na CPU. Potwierdzone w F2.2N. Zadanie: F3.2. |
+| K-313 | naprawione (`f5166ef`) | `core/tensor/ops.py:886–894`, `nn/activations/activations.py:231` | Dla ujemnego wejścia `x ** 3` wylicza pochodną po stałym wykładniku przez `log(x)`. Przy domyślnym NumPy daje ostrzeżenie znane z K-111, a w `np.errstate(invalid="raise")` przerywa backward, np. `gelu(Tensor([-3.0, 0.4], requires_grad=True)).sum().backward()` na CPU. Potwierdzone w F2.2N. Pochodna po stałym wykładniku jest pomijana, więc ujemna podstawa z całkowitym wykładnikiem nie trafia do `log`. |
 | K-328 | otwarte | `nn/layers/base_layer.py:107,129–130` | `BaseLayer` odkłada nadmiarowe klucze wczytane do warstwy bez parametrów. Po wczytaniu starego stanu `Dropout` ponowny zapis przed `initialize()` zachowuje odłożony klucz `keep_prob`. Próba z wartością 0,8 w stanie i 0,5 w konstruktorze potwierdziła ustawienie 0,5 oraz zniknięcie odłożonego klucza po `initialize()`. Do uwzględnienia przy sprawdzaniu nadmiarowych kluczy w F4. |
 | K-332 | otwarte częściowo | `nn/optim/optimizers/` (np. `adagrad.py:17`, `ranger.py:27`) | `custom_optim.step([param])` gubi warstwę, więc delegowany optymalizator ignoruje jej `decay_exempt`, `weight_decay`, `weight_decay_scale`, `lr_scale` i `base_lr`. `frozen` jest sprawdzane wcześniej przez `_iter_params`. Przed naprawą warstwa z `decay_exempt=True` i własnym `AdamW(0.1, weight_decay=0.5)` zmieniała wagę 2,0 na 1,9 przy zerowym gradiencie. F2.5aN (`c104ef7`) przekazuje `{"param": param, "layer": layer}` w `SGD`, `SGDMomentum`, `Adam` i `AdamW`. Pozostałe 19 klas nadal wywołuje `custom_optim.step([param])`. W F3.20–F3.22 przekazać deskryptor warstwy i dodać testy obu wariantów delegowania, do optymalizatora parametru i do optymalizatora warstwy. |
 | K-333 | otwarte | `nn/optim/optimizers/ranger.py:56`, `ranger21.py:92` | `data = state["slow"].copy()` zmienia tylko zmienną lokalną, więc Lookahead nigdy nie zapisuje wolnych wag do parametru. Po synchronizacji w 6. kroku (waga 2,0, gradient 1, `lr=0.1`) `Ranger` ma wagę 1,596 przy wolnej wadze 1,798. Potrzebny zapis w miejscu `data[...] = state["slow"]`. Zadanie: F3.21. |
-| K-350 | otwarte | `core/tensor/ops.py:3184` (`_relu_impl`), `ops.py:1393` (`_extreme_reduction`: `max`, `min`) | Pochodna mnoży gradient przez maskę, więc inf · 0 = NaN w pozycjach, które nie biorą udziału w wyniku. `torch.relu`, `torch.max(x, dim)` i `torch.min(x, dim)` dają tam 0. `torch.amax` i `torch.amin` dają NaN, więc nie są tu wyrocznią (F2.9). Przy AMP i skali bliskiej przepełnieniu float16 `Trainer` odrzuca przez to kroki przyjmowane przez `GradScaler`, np. 19 z 400 losowych gradientów sieci Dense(relu) → Dense. Skala potem spada, więc trening trwa dalej. `clip`, `maximum`, `minimum`, `where` i `relu6` są poprawne. Sprawdzona próba dla ReLU: `xp.where(data > 0, grad_out, 0)` z zachowaniem typu. Zadanie: F3.2. |
+| K-350 | naprawione (`f5166ef`) | `core/tensor/ops.py:3184` (`_relu_impl`), `ops.py:1393` (`_extreme_reduction`: `max`, `min`) | Pochodna mnoży gradient przez maskę, więc inf · 0 = NaN w pozycjach, które nie biorą udziału w wyniku. `torch.relu`, `torch.max(x, dim)` i `torch.min(x, dim)` dają tam 0. `torch.amax` i `torch.amin` dają NaN, więc nie są tu wyrocznią (F2.9). Przy AMP i skali bliskiej przepełnieniu float16 `Trainer` odrzuca przez to kroki przyjmowane przez `GradScaler`, np. 19 z 400 losowych gradientów sieci Dense(relu) → Dense. Skala potem spada, więc trening trwa dalej. `clip`, `maximum`, `minimum`, `where` i `relu6` są poprawne. Sprawdzona próba dla ReLU: `xp.where(data > 0, grad_out, 0)` z zachowaniem typu. `xp.where` wybiera zero w nieaktywnych pozycjach. Remisy nadal dzielą gradient po równo. |
 | K-351 | otwarte | `nn/resblocks/preact_resblock.py:44`, `resnext_block.py:58`, `seres_block.py:60`, `core/tensor/utils.py:1455` (`RecurrentDropout`) | Wybierają float16 według samej flagi `MIXED_PRECISION`, także bez aktywnego `autocast`, wbrew D-062. `RecurrentDropout` potwierdzony: maska i współczynnik są w float16, więc 1/0,9 wynosi 1,1113. Bloki z lektury, bo ich forward zatrzymuje K-060. Zadanie: F3.15 (`RecurrentDropout`) i F3.17 (bloki). |
 | K-352 | otwarte | `nn/optim/lr_finder/lr_finder.py:73,97` | `find()` ustawia `learning_rate` jako `float`, a `load_state_dict` czyta z niego `.dtype`, więc każde wywołanie kończy się `AttributeError` i nie przywraca ustawień optymalizatora. Przypisywać tablicę w `backend.DTYPE`. Zadanie: F3.24, razem z K-254. |
-| K-354 | otwarte | `core/tensor/tensor.py` (`backward`) | Domknięcie `_backward` trzyma wynik operacji, a wynik trzyma domknięcie, więc cały graf zostaje w pamięci do odśmiecania. Na GPU pamięć małej CNN z partią 16 rosła ze 137 do 627 MiB w 6 krokach, a z partią 128 zajęła ok. 5,8 GB i trening stanął. Próba: po `_backpropagate(grad)` wyzerować `_prev` i `_backward` tensorów niebędących liśćmi, z 1047 testów padło 5 świadomych podwójnych przebiegów (D-070). Zadanie: F3.1. |
-| K-355 | otwarte | `nn/layers/conv_nd.py`, `conv_transpose_nd.py`, `maxpool2d.py`, `averagepool2d.py`, `patch_embedding.py` | Rozmiar wyjścia jest liczony raz, przy inicjalizacji. Następne wejście o innym rozmiarze zgłasza `ValueError`. Wagi od rozmiaru nie zależą, więc powinno działać, jak w PyTorchu. Zadanie: F3.3, F3.4, F3.7, F3.9 (`PatchEmbedding`). |
-| K-356 | otwarte | `nn/layers/conv_nd.py:106–114`, `maxpool2d.py`, `averagepool2d.py` | `padding="same"` przy stride > 1 zachowuje rozmiar zamiast go dzielić, dla jąder parzystych daje n − 1, a pooling liczy padding tylko z wysokości. Bloki ResNet z `strides=2` mają przez to niezgodne gałęzie. Kontrakt: D-071. Zadanie: F3.3, F3.4. |
-| K-357 | otwarte | `nn/layers/maxpool2d.py`, `averagepool2d.py` | Kolumny z `im2col` mają układ `(C·k·k, pozycje·N)`, a warstwy robią `reshape(k·k, C, -1)`. Wynik miesza wartości różnych kanałów. Poprawnie `reshape(C, k·k, -1)` i redukcja po osi 1. Zadanie: F3.4. |
-| K-358 | otwarte | `nn/layers/maxpool2d.py` | Dopełnia zerami zamiast −inf, więc dla ujemnych wartości na brzegu zwraca 0. Zadanie: F3.4. |
-| K-359 | otwarte | `nn/layers/conv_nd.py:35` | Konwolucje odrzucają `activation=None` i obiekt wywoływalny, które `Dense` przyjmuje. Zadanie: F3.3. |
-| K-360 | otwarte | `nn/layers/conv_transpose_nd.py:186–203` | Podklasy przekazują `bias` pozycyjnie w miejsce `dilation`, więc `bias=False` ustawia dylatację, a bias zostaje. Argumentu `dilation` w podklasach nie ma. Zadanie: F3.7. |
-| K-361 | otwarte | `nn/layers/batchnorm.py` (`initialize`) | `output_shape = input_shape[1:]` gubi kanały. Zadanie: F3.5. |
-| K-362 | otwarte | `nn/layers/batchnorm.py`, `batchnorm1d.py`, `batchnorm2d.py`, `batchnorm3d.py` | `running_var` zapisuje wariancję obciążoną, domyślny `epsilon` to 1e-3 zamiast 1e-5, a `zero_init` nie jest dostępne w podklasach. Kontrakt: D-073. Zadanie: F3.5. |
-| K-363 | otwarte | `nn/layers/groupnorm.py:13–16` | Liczba kanałów pochodzi z `input_shape[1]`, czyli z wysokości, zamiast z `input_shape[0]` (jak K-293). Zadanie: F3.8. |
-| K-364 | otwarte | `nn/layers/rmsnorm.py` | Forward sprawdza `self.b is None`, a warstwa nie ma `b`, więc tworzy wagę od nowa w każdym wywołaniu i niczego się nie uczy. Ignoruje też epsilon (NaN dla zer) i `normalize_shape` przy wyborze osi. Zadanie: F3.8. |
-| K-365 | otwarte | `nn/layers/layernorm.py:13–16` | Domyślnie normalizuje po wszystkich osiach poza partią. Waga zależy od długości sekwencji, a pozycja t widzi przyszłe pozycje. Dotyczy też `PatchEmbedding`, `ConvPatchEmbedding`, `PatchMerging`, ViT i Swin. Kontrakt: D-073. Zadanie: F3.8. |
-| K-366 | otwarte | `nn/layers/layernorm.py`, `groupnorm.py`, `instancenorm.py`, `rmsnorm.py`, `embedding.py`, `positional_encoding.py`, `class_encoding.py` | Brak `_apply_param_settings`, więc `frozen`, `decay_exempt`, `lr_scale` i inne ustawienia warstwy nie docierają do wag (częściowo z lektury). Zadanie: F3.8, F3.9. |
-| K-367 | otwarte | `nn/layers/positional_encoding.py:12–14` | Nieznany tryb nie zgłasza błędu i wyłącza kodowanie. Sekwencja dłuższa niż `max_len` kończy się surowym błędem kształtu. Zadanie: F3.9. |
-| K-368 | otwarte | `nn/layers/reshape.py:13`, `leaky_relu.py:16` | `initialize` przyjmuje tylko wejście (C, H, W). Dla (N, d) i (N, T, d) zgłasza `ValueError`. Zadanie: F3.9. |
+| K-354 | naprawione (`3930b3f`) | `core/tensor/tensor.py:623–655`, `core/tensor/utils.py:234` | Domknięcie `_backward` trzyma wynik operacji, a wynik trzyma domknięcie, więc cały graf zostaje w pamięci do odśmiecania. Na GPU pamięć małej CNN z partią 16 rosła ze 137 do 627 MiB w 6 krokach, a z partią 128 zajęła ok. 5,8 GB i trening stanął. Próba: po `_backpropagate(grad)` wyzerować `_prev` i `_backward` tensorów niebędących liśćmi, z 1047 testów padło 5 świadomych podwójnych przebiegów (D-070). F3.1 potwierdza wyciek także w osobnym grafie rekalkulacji. Naprawa zwalnia oba grafy po propagacji. Ograniczenia opisują K-421, K-423 i K-425. |
+| K-355 | naprawione (`5431ac4`) | `nn/layers/conv_nd.py:98–103,163–169`, `conv_transpose_nd.py:110–122`, `maxpool2d.py:53–63`, `averagepool2d.py:60–75`, `patch_embedding.py:17–27` | Rozmiar wyjścia zapamiętany przy inicjalizacji przestaje pasować do kolejnego wejścia. F3.3N (`43794ed`) przelicza `output_shape` i padding dla bieżącego wejścia bez ponownego losowania wag. F3.4 przelicza kształty także w obu poolingach lokalnych i w `global_averagepool2d.py:44`, gdzie po zmianie liczby kanałów pozostawał stary kształt. F3.7N (`68a9255`) przelicza rozmiar `Transpose` przy każdym wywołaniu. F3.9N przelicza siatkę PatchEmbedding dla każdego obrazu. |
+| K-356 | naprawione (`83379c2`) | `core/tensor/utils.py:477–501`, `nn/layers/maxpool2d.py:57–63`, `averagepool2d.py:69–75` | `same` przy kroku > 1 próbowało zachować rozmiar, a symetryczny padding gubił pozycję przy parzystym efektywnym jądrze. F3.3N (`43794ed`) wprowadziło podział `d·(k−1)` i rozmiar ⌈n/s⌉ na każdej osi w `Conv1D`–`Conv3D` (D-071). F3.4 stosuje `_window_geometry` także w obu poolingach bez nadpisywania `self.padding`. |
+| K-357 | naprawione (`83379c2`) | `nn/layers/maxpool2d.py`, `averagepool2d.py` | Kolumny z `im2col` mają układ `(C·k·k, pozycje·N)`, a warstwy robiły `reshape(k·k, C, -1)`. Wynik mieszał wartości różnych kanałów. Poprawnie `reshape(C, k·k, -1)` i redukcja po osi 1. |
+| K-358 | naprawione (`83379c2`) | `nn/layers/maxpool2d.py` | Dopełnienie zerami dawało 0 na ujemnym brzegu. Zastąpiono je przez −∞ w typie wejścia. |
+| K-359 | naprawione (`43794ed`) | `nn/layers/conv_nd.py:70–74,132–135,205–206` | Sprawdzanie kluczy rejestru wykluczało `None` i funkcje. `Conv1D`–`Conv3D` używają `get_activation` jak `Dense`, z wyborem Xaviera dla `auto` przy `None` i własnej funkcji. |
+| K-360 | naprawione (`68a9255`) | `nn/layers/conv_transpose_nd.py:186–203` | Podklasy przekazywały `bias` w miejsce dylatacji. Przyjmują `dilation=1` przed `bias=True` i przekazują wszystkie argumenty po nazwie. |
+| K-361 | naprawione (`933afd6`) | `nn/layers/batchnorm.py` | `output_shape = input_shape` zachowuje kanały także dla macierzy. |
+| K-362 | naprawione (`933afd6`) | `nn/layers/batchnorm.py`, `batchnorm1d.py`, `batchnorm2d.py`, `batchnorm3d.py` | Forward dzieli sumę kwadratów odchyleń przez n, a aktualizacja `running_var` przez n−1. Zgodnie z D-073 domyślne `epsilon=1e-5`. Podklasy przekazują `zero_init=False` lub wartość podaną przez użytkownika. |
+| K-363 | naprawione (`558fdab`) | `nn/layers/groupnorm.py` | GroupNorm pobiera C z `input_shape[0]` bez wymiaru partii i sprawdza podzielność C przez liczbę grup. |
+| K-364 | naprawione (`558fdab`) | `nn/layers/rmsnorm.py` | RMSNorm inicjalizuje tylko przy `W is None`. Liczy średnią kwadratów po końcowych osiach określonych przez `normalize_shape` i dodaje epsilon pod pierwiastkiem. |
+| K-365 | naprawione (`558fdab`) | `nn/layers/layernorm.py` | Domyślne `axis=-1` rozdziela pozycje sekwencji. Kształt parametrów wynika z wybranych osi (D-073). |
+| K-366 | naprawione (`5431ac4`) | `nn/layers/layernorm.py`, `groupnorm.py`, `instancenorm.py`, `rmsnorm.py`, `embedding.py`, `positional_encoding.py`, `class_encoding.py` | F3.8N (`558fdab`) wywołuje `_apply_param_settings` po utworzeniu parametrów czterech normalizacji. F3.9N stosuje ustawienia także w Embedding, PositionalEncoding i ClassEncoding. |
+| K-367 | naprawione (`5431ac4`) | `nn/layers/positional_encoding.py:12–14` | Nieznany tryb zgłasza listę możliwości. Przekroczenie tabeli podaje długość i max_len. |
+| K-368 | naprawione (`5431ac4`) | `nn/layers/reshape.py:13`, `leaky_relu.py:16` | Reshape liczy iloczyn wymiarów próbki, LeakyReLU zachowuje kształt dowolnej rangi. |
 | K-369 | otwarte | `nn/layers/recurrent_base.py:113` | Stan podany jawnie jest traktowany jak jeden tensor, więc `LSTM` nie przyjmuje `(h, c)`. Zadanie: F3.15. |
 | K-370 | otwarte | `nn/layers/recurrent_base.py`, `convlstm.py` | `x_cache` i `h_cache` zostają w warstwie i trafiają do `state_dict`. Trzymają graf i pamięć poprzedniej partii. Zadanie: F3.15. |
 | K-371 | otwarte | `core/tensor/utils.py` (`RecurrentDropout`) | `keep_prob=0` wyłącza dropout, a wartości < 0 i > 1 są przyjmowane bez błędu. Zadanie: F3.15. |
@@ -517,21 +1953,75 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-401 | otwarte | `nn/resblocks/bottleneck_resblock.py`, `base_resblock.py` | `expansion` zostaje nadpisane na 1, więc blok nie rozszerza kanałów. `shortcut` nie ma normalizacji, inaczej niż w ResNet. Zadanie: F3.17. |
 | K-402 | otwarte | `nn/inception/inception_v2_block.py`, `inception_resnet_block.py`, `inception_resnext_block.py` | Konstruktory podają bazie listę gałęzi i `norm_layer`, których ona nie przyjmuje (`TypeError`), i ustawiają atrybuty przed `super().__init__`. Zadanie: F3.18. |
 | K-403 | otwarte | `nn/deepsupervision/auxiliary_classifier.py`, `deepsupervision.py` | `AuxiliaryClassifier` nie ma `__call__`, więc strata pomocnicza zgłasza błąd. Parametry głowic nie trafiają do optymalizatora, a `global_weight` jest ignorowane. Zadanie: F3.18. |
-| K-404 | otwarte | `nn/transformer/decoder_block.py` | Warunek `if self.cross_attn:` sprawdza obiekt warstwy, który jest zawsze prawdą, więc `use_cross_attn=False` nie wyłącza uwagi krzyżowej. Zadanie: F3.11. |
-| K-405 | otwarte | `nn/transformer/attention/causal_scaled_dot_product_attention.py` | Maska 4D dostaje dwa dodatkowe wymiary i wynik jest 6D. Widoczne po K-205, zatrzymuje GPT-2. Zadanie: F3.10. |
-| K-406 | otwarte | `nn/transformer/utils/positional_encoding.py` (`get_alibi_bias`) | Nachylenia głowic nie są równe 2^(−8i/n), a kształt `(H, 1, T, T)` nie pasuje do wyników uwagi `(B, H, T, T)`. Zadanie: F3.10. |
-| K-407 | otwarte | `nn/transformer/multihead_attention.py` (tryb `relative`) | Kod indeksuje `Parameter`, co zgłasza błąd, i przechowuje odchylenie dla pary pozycji absolutnych zamiast dla ich różnicy. Zadanie: F3.10. |
-| K-408 | otwarte | `nn/transformer/attention/linear_attention.py` | Suma φ(K) w mianowniku jest liczona po złej osi i ma zły kształt. Zadanie: F3.10. |
-| K-409 | otwarte | `nn/transformer/utils/positional_encoding.py` (`apply_rope`) | `xp.stack` na tensorach zgłasza błąd, a kształty cos i sin nie pasują do całego wymiaru głowicy. Zadanie: F3.10. |
-| K-410 | otwarte | `nn/transformer/multihead_attention.py` | Rozmiar głowicy K i V to `d_model // n_kv_heads` zamiast `d_k`, więc GQA nie działa. Cache zapisuje K i V po powieleniu głowic i po RoPE. Zadanie: F3.10. |
-| K-411 | otwarte | `nn/transformer/decoder_block.py` | Cache uwagi własnej trafia też do uwagi krzyżowej (z lektury). Zadanie: F3.11. |
-| K-412 | otwarte | `nn/transformer/transformer.py` | Wynik przechodzi przez softmax, a `CrossEntropy` oczekuje logitów. Podwójny softmax spłaszcza gradient. Kontrakt: D-074. Zadanie: F3.11. |
-| K-413 | otwarte | `nn/transformer/transformer.py`, `utils/masks.py` | Maska paddingu nie trafia do enkodera ani do uwagi krzyżowej, a maska źródła jest łączona z maską celu. `make_pad_mask(pad_idx=None)` zgłasza błąd na GPU. Zadanie: F3.11. |
-| K-414 | otwarte | `nn/transformer/transformer.py` (`encoder`) | `return x, attn_list if return_attn else x` zawsze zwraca krotkę. Zadanie: F3.11. |
+| K-404 | naprawione (`6fa6b57`) | `nn/transformer/decoder_block.py` | W obu wariantach normalizacji o uwadze krzyżowej decyduje `use_cross_attn`. |
+| K-405 | naprawione (`d2d3bfc`) | `nn/transformer/attention/causal_scaled_dot_product_attention.py` | `merge_masks` łączy trójkąt `(T, S)` przesunięty o długość prefiksu z maską użytkownika bez dodawania osi. |
+| K-406 | naprawione (`d2d3bfc`) | `nn/transformer/utils/positional_encoding.py` (`get_alibi_bias`) | ALiBi ma kształt `(1, H, T, S)` i nachylenia 2^(−8i/n) od i=1. Dodatkowe głowice biorą nieparzyste wykładniki dla 2n. Pozycje Q uwzględniają cache. |
+| K-407 | naprawione (`d2d3bfc`) | `nn/transformer/attention/scaled_dot_product_attention.py` | Wspólna ścieżka w `ScaledDotProductAttention` indeksuje `rel_bias.to_compute()` różnicą i−j. Wkłady gradientu tych samych różnic sumują się. Oba rodzaje odchyleń trafiają do wyników przed softmaxem. |
+| K-408 | naprawione (`d2d3bfc`) | `nn/transformer/attention/linear_attention.py` | Suma φ(K) po czasie po transpozycji ma kształt `(B, H, d, 1)`. Iloczyn z φ(Q) daje osobny mianownik dla każdego zapytania. |
+| K-409 | naprawione (`d2d3bfc`) | `nn/transformer/utils/positional_encoding.py` (`apply_rope`) | Obrót sąsiednich par cech i `ops.stack` zachowują graf. Pozycje Q zaczynają się po prefiksie, całe K od zera. |
+| K-410 | naprawione (`d2d3bfc`) | `nn/transformer/multihead_attention.py` | `d_kv = d_k`. Cache zawiera K i V przed powieleniem i obrotem, z `n_kv_heads` głowicami. |
+| K-411 | naprawione (`6fa6b57`) | `nn/transformer/decoder_block.py` | Osobne wpisy cache dla uwagi własnej i krzyżowej zapobiegają mieszaniu kluczy celu i źródła. |
+| K-412 | naprawione (`6fa6b57`) | `nn/transformer/transformer.py` | Wynikiem są logity bez dodatkowego softmaxu przed CrossEntropy (D-074). |
+| K-413 | naprawione (`6fa6b57`) | `nn/transformer/transformer.py`, `utils/masks.py` | Enkoder i uwaga krzyżowa maskują klucze źródła. Dekoder łączy padding celu z przyczynowością. Przy braku indeksu paddingu nie ma maski paddingu także na GPU. |
+| K-414 | naprawione (`6fa6b57`) | `nn/transformer/transformer.py` | `encoder` zwraca krotkę tylko na żądanie map uwagi. |
 | K-415 | otwarte | `nn/transformer/vit.py` | `EncoderBlock` zwraca krotkę, którą następny blok dostaje jako wejście. Zadanie: F3.19. |
 | K-416 | otwarte | `nn/transformer/swin_block.py`, `swin_transformer.py`, `attention/window_attention.py`, `utils/masks.py` | Kod używa metod PyTorcha, których `Tensor` nie ma (`permute`, `unsqueeze`, `roll(shifts=)`), ignoruje wyniki `reshape`, myli nazwy argumentów, przesuwa okna co etap zamiast co blok i nie używa `mlp_ratio`. Dalsze błędy mogą być zasłonięte. Zadanie: F3.19. |
 | K-417 | otwarte | `train/models/nlp/gpt2.py` | `pad_idx` podawane pozycyjnie trafia do `tgt`, `generate` jest zawsze generatorem, a `concatenate(dim=)` zgłasza `TypeError`. Zadanie: F7. |
-| K-418 | otwarte | `nn/layers/conv_transpose_nd.py:103–104` | `padding="same"` odejmuje `k // 2` z każdej strony, więc dla jądra 3 daje (n − 1)·stride + 1, np. 4 → 7 przy stride 2. Nie odtwarza rozmiaru sprzed konwolucji „same”. Z lektury kodu, bo forward zatrzymują K-060 i K-203. Kontrakt: D-079. Zadanie: F3.7. |
+| K-418 | naprawione (`68a9255`) | `nn/layers/conv_transpose_nd.py:103–104` | Symetryczne obcięcie dla „same” dawało np. 7 zamiast 8 przy n=4, k=3, s=2. Teraz lewy brzeg wyznacza `_window_padding`, a prawy jest mniejszy o s−1 od prawego paddingu ConvND. Ujemny oznacza zera przed biasem (D-079). |
+| K-419 | naprawione (`5431ac4`) | `core/tensor/utils.py` (`checkpoint`), `nn/layers/checkpoint_block.py` | Losowanie wag przed checkpoint zapobiega przesunięciu masek dropout przy rekalkulacji pierwszego kroku. |
+| K-420 | naprawione (`f5166ef`) | `core/tensor/utils.py:374,393` (`checkpoint`) | Rekalkulacja nie odtwarza ustawień backendu z forwardu: urządzenia, `DTYPE` i `MIXED_PRECISION`. Gdy forward był w `with gpu_scope():`, a `backward` poza nim, segment tworzący tablicę przez `backend.xp` zgłasza błąd mieszania urządzeń. Gdy forward był w `with mixed_precision(), autocast():`, mnożenie powtarza się w float32 zamiast float16. Gdy był w `precision_scope("float64")`, stała 0,1 utworzona w segmencie powtarza się w float32 i gradient wynosi 0,100000001. Istniało przed F3.1N. Rekalkulacja odtwarza sześć pól z `_BackendScope` bez wywoływania przełączników urządzeń. W `finally` przywraca ustawienia wywołującego. |
+| K-421 | otwarte | `core/tensor/tensor.py` (`_release_graph`), `core/tensor/ops.py`, `nn/gans/gan.py:72` | Graf, na którym nikt nie wywoła `backward`, nadal czeka na `gc`, bo cykl `out` ↔ `_backward` przerywa dopiero `backward`. Na GPU dwie warstwy `Dense(1024)` z partią 512 przy wyłączonym `gc` zajmują dodatkowe 28 MiB na wywołanie, także dla `model(x).detach()`. Tak `GAN.step` tworzy próbki dla dyskryminatora. W `no_grad()` graf nie powstaje. Tak samo czeka graf zbudowany w `enabled_grad()` w pierwszym przebiegu `checkpoint` (sprawdzone w F3.2aN, także przed naprawą). Pomiar F3.14 (RTX 4090, RunPod): krok `Trainer` w M2 i M3 bez przyrostu, forward + strata poza `no_grad()` 0,46–1,30 GiB na partię, przy włączonym `gc` szczyt +9,2–22,2 GiB w 40 partiach. Zadanie: F3.14b — reguły wsteczne dostają gradient jako argument (D-091). `GAN.step` i `nn/gans/utils.py:76` (`detach` w karze gradientowej): F7. |
+| K-422 | naprawione (`f5166ef`) | `core/tensor/utils.py:236–242,375`, `core/tensor/ops.py:3924–3926` | `checkpoint` pomija zapis losowań CuPy przy oczekującym ziarnie i tensorze GPU z domknięcia. Dla 50 jedynek na GPU z gradientem, po `use_cpu()` i `set_seed(333)`, `checkpoint(lambda: ops.dropout(x, keep_prob=0.5))` daje ten sam wynik co bez opakowania, lecz po `out.sum().backward()` 31 z 50 wartości `x.grad` różni się od `out.data`. Kolejne losowania GPU też się różnią. Sprawdzane są tylko jawne argumenty. Przy oczekującym ziarnie `_apply_pending_seed` włącza zapis przy pierwszym użyciu GPU, również z domknięcia, transferu i `gpu_scope`. Gdy generator jest już aktywny, zapis obejmuje też bezpośrednie losowania od początku segmentu. |
+| K-423 | naprawione (`cc5130d`) | `core/tensor/tensor.py:27–40`, `core/tensor/utils.py:344–374,421–422,440–449` | Wewnętrzny `no_grad()` w segmencie nie odcina zależności zapisanych przez `_record_checkpoint_inputs`. Dla `u=x*x`, x=3, y=4, segment oblicza `c=2*u` w `no_grad()` i zwraca `c*y` poza nim. Po `backward` x nie ma gradientu, lecz graf u został zwolniony. Osobne `u.sum().backward()` zgłasza błąd na CPU i GPU. W PyTorchu (`use_reentrant=False`) i na `f323e7f` daje 6. Rozróżniać wyłączenie gradientów przez checkpoint i przez użytkownika podczas zbierania zależności (Z-068). Tryb gradientów rozróżnia wyłączenie przez `checkpoint` i przez użytkownika. Zapis wejść obejmuje też grafy z `enabled_grad()` w segmencie. |
+| K-424 | naprawione (`f5166ef`) | `core/tensor/utils.py:251–274`, `core/backend/backend.py:319–325` | Rekalkulacja przywraca stan NumPy, lecz pozostawia zmiany `SEED` i `_CUPY_SEED_PENDING` dokonane przez segment. Na CPU segment wywołuje `set_seed(71)` i dropout. Po `set_seed(968)` między forwardem i `backward` pierwsze przełączenie na GPU używa 71 zamiast 968. Sprawdzono dalsze losowania z i bez checkpointu. Po ewentualnym zastosowaniu ziarna do globalnego generatora GPU rekalkulacja zachowuje `SEED` i `_CUPY_SEED_PENDING` i odtwarza oba w `finally`, także po wyjątku. |
+| K-425 | naprawione (`cc5130d`) | `core/tensor/utils.py:440–455` | Sprzątanie prywatnego grafu zaczyna się dopiero po rekalkulacji i sprawdzeniu jej wyniku. Na CPU i GPU przy wyłączonym `gc` słaba referencja do iloczynu w segmencie pozostaje żywa po wyjątku hooka aktywacji rzucanym tylko przy włączonym autogradzie. Tak samo przy zmianie kształtu z (1,) na () podczas rekalkulacji. Objąć sprzątaniem tworzenie i walidację, śledzić lokalne węzły również przed powstaniem `re_out`. Zachować grafy zewnętrzne (Z-068). Rekalkulacja śledzi swoje tensory słabymi referencjami i zwalnia je w `finally`. |
+| K-426 | otwarte | `ml/linear/logistic_regression.py:29–32,49–58` | Regresja po `3930b3f`. Dla X = [−2, −1, 1, 2] z `requires_grad=True`, etykiet [0, 0, 1, 1] i `max_iter=2` druga iteracja `fit` wpada na zwolniony graf `reshape` utworzony przed pętlą. Tak samo dla macierzy cech będącej wynikiem operacji z gradientem. CPU i GPU, bez AMP, na `f323e7f` oba przypadki kończą trening. Traktować cechy jako stałe dane estymatora i odłączyć je przed zmianą kształtu (Z-069). Zadanie: F5. |
+| K-427 | naprawione (`f5166ef`) | `core/tensor/utils.py:52–64`, `tensor.py:65,179` | Dla rzeczywistego x wyrażenie `x * 1j` zgłasza `TypeError` już w przód. `_operand_dtype` rozpoznaje wyższy rodzaj `c`, ale wybiera rzeczywisty `backend.DTYPE`. PyTorch daje wynik zespolony. Wymagana promocja przy typie wywnioskowanym z `like`, bez zmiany błędu przy jawnym rzutowaniu na float (K-213). Po promocji pozostaje K-109. W F3.2 ścisły xfail, Z-070. Literał zespolony dostaje complex64 dla float16/32 i complex128 dla float64. Przy typie całkowitym lub bool decyduje `backend.DTYPE`. Jawny typ rzeczywisty nadal powoduje `TypeError` dla `1+2j`. |
+| K-428 | naprawione (`879e767`) | `core/tensor/tensor.py:786–796` (`_backpropagate`) | Hook gradientu może zwrócić tablicę zespoloną, a kontrola K-109 obejmuje tylko gradient początkowy i dane tensorów. Dla x = [0,5, 2] i `(x * 2).sum()` hook `lambda g: g * 1j` na x zostawia po cichu `x.grad = [2j, 2j]`. Na wyniku pośrednim `x * 2` daje `x.grad = [0, 0]`, bo rzutowanie odrzuca część urojoną (`ComplexWarning`). CPU i GPU. PyTorch zgłasza `RuntimeError` o zmianie typu przez hook. Naprawa: sprawdzić typ wyniku hooka w pętli hooków. Wynik każdego hooka jest sprawdzany w pętli i zespolony zgłasza `RuntimeError`. |
+| K-429 | naprawione (`879e767`) | `core/tensor/ops.py:1396–1401` (`_extreme_reduction`: `max`, `min`) | Regresja po `f5166ef`. Dla x = [NaN, 1, 2] wynik to NaN, ale gradient wynosi [0, 0, 0]. Przed naprawą K-350 był to NaN w całym wycinku. `torch.max(x, dim)` daje [1, 0, 0], a `torch.amax` NaN. Przyczyna: `NaN == NaN` to fałsz, więc żadna pozycja nie jest ekstremum, a `where` wybiera same zera. NaN znika z gradientu i może ominąć kontrolę kroku w AMP. CPU i GPU. Próba na kopii: `tied = (a.data == extrema) \| (xp.isnan(a.data) & xp.isnan(extrema))` daje wynik jak `torch.max`, a `tests/core` przechodzi na CPU. Pozycja NaN jest ekstremum, gdy wynik wycinka jest NaN. |
+| K-430 | naprawione (`879e767`) | `core/tensor/tensor.py:12–24,87–90` | `Tensor([1+2j], dtype="float32")` i `Tensor([1+2j], dtype="int64")` dają 1 tylko z `ComplexWarning`. Tak samo bez `dtype`, bo domyślny typ jest rzeczywisty. Skalar `1+2j` zgłasza `TypeError` (K-213), PyTorch robi to także dla list. Błąd sprzed F3.2. Tablice i skalary NumPy PyTorch rzutuje na float z ostrzeżeniem, więc tu bez zmian. Konstruktor zgłasza `TypeError` dla list i krotek zespolonych przy typie całkowitym lub zmiennoprzecinkowym. |
+| K-431 | naprawione (`879e767`) | `core/tensor/tensor.py:758–765`, `core/tensor/utils.py` (`checkpoint`) | Gdy zespolony jest tylko wynik pośredni wewnątrz segmentu, błąd pojawia się dopiero przy rekalkulacji. Dla `checkpoint(lambda v: ops.abs(v * 1j), x).sum() + (w * w).sum()` w zależności od kolejności składników `w.grad` zostaje wpisany przed `RuntimeError`. Bez `checkpoint` odrzucony przebieg nie zmienia gradientów. Gradient x nie powstaje w żadnym wariancie. Opisane w docstringu `checkpoint`, bez śledzenia typów w forwardzie. |
+| K-432 | naprawione (`68a9255`) | `core/tensor/utils.py:460–474`, `nn/layers/conv_nd.py:79–86`, `nn/layers/conv_transpose_nd.py:31–52` | `_to_tuple` z F3.3N sprawdza również w Transpose całkowitość i minimum przed konwersją. Ułamki nie są obcinane, a wyjątek podaje nazwę i wartość. |
+| K-433 | naprawione (`68a9255`) | `nn/layers/conv_nd.py:67,88`, `core/tensor/utils.py:1430` (`_normalize_groups`), `nn/layers/conv_transpose_nd.py:29–32` | `bool` jako podklasa `int` przechodził w `filters` i `groups`. Obie rodziny konwolucji i cztery operacje kolumnowe odrzucają teraz wartości logiczne, zachowując `np.int64`. |
+| K-434 | naprawione (`83379c2`) | `nn/layers/maxpool2d.py:41–44`, `averagepool2d.py:48–52` | Oba konstruktory sprawdzały tylko dolną granicę paddingu. Teraz dla p > ⌊k/2⌋ zgłaszają ValueError. |
+| K-435 | naprawione (`68a9255`) | `nn/layers/maxpool2d.py:24–29`, `averagepool2d.py:26–39` | MaxPool2D i AveragePool2D walidują skalary przez `_to_tuple`. Odrzucają `bool`, przyjmują `np.int64` i zachowują granicę ⌊k/2⌋ oraz „same”. |
+| K-436 | naprawione (`68a9255`) | `nn/layers/maxpool2d.py:7–22`, `averagepool2d.py:7–22`, `global_averagepool2d.py:6–24` | Docstringi trzech klas poolingu opisują wzory, kształty i atrybuty w NumPy-style. MaxPool2D dzieli gradient między remisy, PyTorch wybiera jedno maksimum. |
+| K-437 | naprawione (`933afd6`) | `nn/layers/batchnorm.py` | Trening dla jednej wartości na kanał zgłasza `ValueError` przed aktualizacją statystyk. Ewaluacja nadal obsługuje taki przypadek. |
+| K-438 | naprawione (`558fdab`) | `nn/layers/batchnorm.py` | BatchNorm przechowuje momentum i epsilon jako float, podobnie epsilon w GroupNorm, InstanceNorm, LayerNorm i RMSNorm. Zmiana urządzenia lub dtype przed inicjalizacją nie pozostawia tablic z poprzedniego backendu. |
+| K-439 | naprawione (`558fdab`) | `nn/layers/batchnorm.py` | Dla n=0 BatchNorm pomija redukcje i aktualizacje statystyk, zachowując ścieżki gradientów przez W i b. |
+| K-440 | naprawione (`558fdab`) | `nn/layers/batchnorm.py` | BatchNorm sprawdza rangę przed inicjalizacją według ndim (dla 1D dopuszcza 2 lub 3), przyjmuje rzeczywiste skalary NumPy i podaje błędną wartość w komunikacie. |
+| K-441 | naprawione (`558fdab`) | `nn/layers/batchnorm.py`, `batchnorm1d.py`–`batchnorm3d.py` | Docstringi BatchNorm i podklas opisują statystyki jako bufory, wpływ frozen i eval() (D-081) oraz przeliczenie momentum na konwencję PyTorcha. |
+| K-442 | otwarte | `data/datasets/datasets.py:1301–1304`, `:1379–1381`, `data/datasets/utils.py:43–50` | Przy niezgodnym MD5 `load_cifar10` wywołuje `_download(url, tgz)` bez `expected_md5`. Pomocnik uznaje każdy niepusty plik za poprawny i nie sprawdza też nowego pobrania. Sonda F3.6 na tymczasowym pliku z treścią `b'bad'` potwierdziła powrót bez próby pobrania. Ten sam wzorzec ma `load_cifar100` (`datasets.py:1379–1381`). Przekazać oczekiwane MD5 do pomocnika (F6, Z-077). |
+| K-443 | naprawione (`68a9255`) | `nn/layers/depthwise_separable_conv2d_transpose.py:76,78–99` | Po inicjalizacji pozostawało (filters, None, None). Warstwa separowalna zapisuje po każdym etapie pointwise kształt bez partii, także po zmianie rozmiaru wejścia. Kształt po samym `initialize()` poprawiono w K-444. |
+| K-444 | naprawione (`5431ac4`) | `nn/layers/depthwise_separable_conv2d_transpose.py:43–67`, `:112` | Konstruktor sprawdza parametry przestrzenne i filters. Inicjalizacja depthwise wyznacza kształt przed forwardem. |
+| K-445 | naprawione (`5431ac4`) | `nn/layers/maxpool2d.py:44–47`, `averagepool2d.py:43–46` | Wspólna walidacja skalarów obu poolingów pokazuje oryginalną wartość i opcję same dla paddingu. |
+| K-446 | naprawione (F3.8a po `e01c0fa`) | `nn/layers/layernorm.py`, `groupnorm.py`, `instancenorm.py`, `rmsnorm.py`, `batchnorm.py` | Powrót do float16 przy dodawaniu epsilonu powodował przepełnienie gradientu dla małych wariancji i zerowanie wyniku dla dużych. RMSNorm przepełniał także kwadrat wejścia. Obliczenia w backend.DTYPE według D-083. |
+| K-447 | otwarte | `core/tensor/parameter.py:98`, `core/tensor/tensor.py:205` | Przegląd F3.8N-C. `load_state_dict` przypisuje dane przez `data[...] = …`, więc zapisany kształt rozgłasza się do bieżącego. Stan `LayerNorm()` z wagą (4,) wczytany do `LayerNorm(axis=None)` z wagą (3, 4) daje 3 kopie wiersza bez błędu. Bias `Dense` z kształtu (1,) wypełnia wszystkie 3 elementy. Niezgodny kształt daje `ValueError` NumPy bez nazwy parametru, np. stara waga LayerNorm (1, 3, 4) przy nowej (4,). `master_grad` jest kopiowany bez kontroli kształtu. PyTorch zgłasza „size mismatch for weight” z oboma kształtami. Zadanie: F4, punkt „niezgodne kształty w `load_state_dict`” (Z-081). |
+| K-448 | naprawione (F3.8a po `e01c0fa`) | `nn/layers/layernorm.py`, `groupnorm.py`, `instancenorm.py`, `rmsnorm.py` | Zmiana liczby cech lub kanałów, także na 1, daje ValueError z nazwą warstwy i oboma kształtami przed rozgłaszaniem. |
+| K-449 | naprawione (`5431ac4`) | `nn/layers/layernorm.py:85`, `groupnorm.py:83`, `instancenorm.py:78`, `rmsnorm.py:70`, `batchnorm.py:146` | Pięć normalizacji kopiuje listę hooków na rzutowane wejście w autocast. |
+| K-450 | naprawione (`5431ac4`) | `nn/layers/embedding.py:29` | Embedding odrzuca indeksy spoza [0, vocab_size) przed indeksowaniem CPU i GPU. |
+| K-451 | naprawione (`5431ac4`) | `nn/layers/patch_embedding.py:19,26` | PatchEmbedding sprawdza podzielność H i W przy każdym wywołaniu i zgłasza ValueError. |
+| K-452 | naprawione (`5431ac4`) | `nn/layers/conv_patch_embedding.py:16–17` | ConvPatchEmbedding odrzuca niepełne łatki przed konwolucją. |
+| K-453 | naprawione (`6fa6b57`) | `nn/layers/embedding.py` | Hook na wyniku wyszukiwania zeruje tylko wkład pozycji paddingu. Projekcja nadal uczy ten wiersz (Z-083). |
+| K-454 | naprawione (`6fa6b57`) | `nn/layers/embedding.py` | Konstruktor sprawdza dodatnie całkowite wymiary i indeks w [−V, V), odrzuca bool i normalizuje ujemny indeks (Z-083). |
+| K-455 | otwarte (drobne) | `nn/layers/checkpoint_block.py:39–42` | Przegląd F3.9N-C. Warunek rozgrzewki uznaje za leniwą każdą warstwę `BaseLayer` z `trainable=True` bez parametrów i `output_shape`. `ModuleList` i zagnieżdżony `CheckpointBlock` bez wag spełniają go zawsze, więc blok w każdym kroku wykonuje dodatkowy forward w `no_grad()` (licznik wywołań: 2 zamiast 1). Wynik i gradienty są poprawne. Poprawka: sprawdzać tylko warstwy liściowe (bez podwarstw `BaseLayer`). Zadanie: F3.14a (Z-084). |
+| K-456 | otwarte (drobne) | `nn/layers/reshape.py:24–25` | Przegląd F3.9N-C. `initialize` ustawia `output_shape = (prod(input_shape),)` niezależnie od docelowego kształtu. `Reshape(-1, 3, 4).initialize((12,))` daje (12,), a wynik ma próbki (3, 4). `Reshape(-1)` łączy też oś partii, więc wynik nie ma osi próbek. Wartość jest dziś tylko informacyjna (`Sequential` nie łączy kształtów). Kontrakt: D-092. Zadanie: F3.14a (Z-084). |
+| K-457 | otwarte (drobne) | `nn/layers/patch_merging.py:17` | Przegląd F3.9N-C. `PatchMerging.forward` sprawdza `L == H * W` przez `assert`, jak K-451: `AssertionError` bez komunikatu, kontrola znika z `python -O`. Powinien być `ValueError` z L, H i W. Zadanie: F3.14a (Z-084). |
+| K-458 | naprawione (`d2d3bfc`) | `nn/transformer/attention/scaled_dot_product_attention.py` | Zasłonięte logity dostają −∞. W pełni zasłonięte wiersze mają skończone logity przed softmaxem, zerowe wagi po nim i zerowy wkład do gradientu. |
+| K-459 | naprawione (`d2d3bfc`) | `nn/transformer/attention/local_attention.py` | Maska rozgłaszana do `(B, H, T, S)` przed wycięciem okna. Odchylenia są wycinane w dwóch ostatnich osiach. |
+| K-460 | naprawione (`d2d3bfc`) | `nn/transformer/attention/local_attention.py` | Prawa granica okna zależy od S. Przy T > S okno całkowicie poza kluczami daje zerową sumę. |
+| K-461 | naprawione (`d2d3bfc`) | `nn/transformer/multihead_attention.py`, `attention/scaled_dot_product_attention.py` | Inicjalizatory projekcji i `rel_bias` stosują `_apply_param_settings()` po utworzeniu parametrów. |
+| K-462 | naprawione (`d2d3bfc`) | `nn/transformer/utils/positional_encoding.py` | `get_relative_position_index` transponuje osie tablicy do `(1, 2, 0)`. Samo `WindowAttention` pozostaje w F3.19. |
+| K-463 | naprawione (`d2d3bfc`) | `nn/transformer/attention/scaled_dot_product_attention.py` | Po utworzeniu `rel_bias` kernel ma `trainable=True`, więc `parameters()` i `zero_grad()` uwzględniają wagę. |
+| K-464 | naprawione (`d2d3bfc`) | `nn/transformer/attention/scaled_dot_product_attention.py` | Wspólna skala `d ** -0.5` jest skalarem Pythona. Wagi uwagi i wynik na GPU zachowują float32 bez AMP. |
+| K-465 | otwarte | `nn/transformer/attention/linear_attention.py:48` | W `autocast` (float16) przy φ(q)·Σφ(k) = 0 backward daje inf i NaN: 1/(0 + 10⁻⁶) ≈ 10⁶ przekracza zakres float16 (65504), a (10⁻⁶)² znika. Zdarza się dla w pełni zasłoniętej próbki, a przy `feature_map="relu"` także bez maski, gdy φ(q) = 0. Forward jest skończony. W `MultiHeadAttention(attention=LinearAttention)` z jedną zasłoniętą próbką wszystkie elementy `Wq.grad`, `Wk.grad` i `Wv.grad` są nieskończone, więc krok psuje udziały całej partii. W float32 bez `autocast` gradienty są skończone. Przed F3.10N NaN był już w wyniku (`1.0 / (denom + 1e-6)`). Możliwe poprawki: iloraz w float32 jak w normalizacjach (D-083) albo dzielenie tylko przy dodatnim mianowniku z bezpieczną wartością w drugiej gałęzi `where`. Zadanie: F3.14a (Z-086). |
+| K-466 | naprawione (`6fa6b57`) | `nn/transformer/multihead_attention.py` | MHA z kontekstem pomija rotary, ALiBi i relative, a cache przechowuje K i V źródła raz (D-085). |
+| K-467 | otwarte | `nn/transformer/attention/linear_attention.py:41` | `LinearAttention` przyjmuje tylko maskę (B, S), a pozostałe kernele maskę rozgłaszaną do (B, H, T, S). `MultiHeadAttention` przekazuje tę samą maskę każdemu kernelowi, więc maska z `make_pad_mask` (B, 1, 1, S) kończy się `ValueError: operands could not be broadcast together with shapes (2,4,5,4) (2,1,1,1,1,5)`. Zadanie: F3.14a (Z-086). |
+| K-468 | otwarte | `nn/transformer/attention/scaled_dot_product_attention.py:46-59`, `nn/transformer/multihead_attention.py:34,56` | Przegląd F3.10N-C, D-086. W trybie relative zakres tabeli `rel_bias` ustala pierwsze wywołanie, a odległości poza tabelą dostają 0 (`ops.pad` zerami). Według D-086 mają dostać wartość brzegową dla swojego znaku, jak u Shaw et al. (2018), a `MultiHeadAttention` ma przyjmować `max_len`. Zadanie: F3.14a. |
+| K-469 | naprawione (`6fa6b57`) | `nn/transformer/transformer.py` | Przy dekodowaniu z cache pozycje learnable i sinusoidal oraz maska przyczynowa uwzględniają długość prefiksu. |
+| K-470 | otwarte | `train/models/nlp/gpt2.py:71`, `train/models/nlp/llama.py:63`, `train/models/nlp/t5.py:56-61` | Przegląd F3.11N-C. `generate` podaje w każdym kroku całą sekwencję razem z cache. `Transformer.forward` traktuje wejście jako nowe tokeny po prefiksie z cache, więc prefiks się dubluje, pozycje przesuwają, a po kilku krokach przekroczony jest `max_len`. Błąd był też przed F3.11N (cache doklejał całą sekwencję). `T5.generate` rozpakowuje dwie wartości z `Transformer.decoder`, który zwraca trzy, i traktuje stany ukryte jako logity. Poprawka: przy cache podawać tylko nowe tokeny, w T5 dodać projekcję. Zadanie: F7, razem z K-417. |
+| K-471 | otwarte | `nn/transformer/transformer.py:220-223`, `nn/layers/base_layer.py:116-135` | Przegląd F3.11N-C. Stan `Transformer` zapisuje wspólną W pod `enc_embedding`, `dec_embedding` i `linear` (zgodnie z F4/D-065: moduł współdzielony pod każdą ścieżką). Gdy kopie się różnią, świeży model bierze W z `enc_embedding`, a zainicjalizowany z `linear`, bo wczytuje kolejno do tego samego parametru. Sprawdzone: stan z `linear.W + 1` daje różne modele zależnie od tego, czy model był już uruchomiony. Dotyczy tylko niespójnego stanu, np. ręcznie zmienionego. Zadanie: F4 (zapis i odczyt, `strict`). |
+| K-472 | otwarte | `scripts/remote_gpu.py:117` | Weryfikacja zdalnego GPU (2026-12-17). W Git Bash `ssh` w `PATH` to klient msys z Gita (`E:\Programs\Git\usr\bin\ssh.EXE`, OpenSSH 9.7p1). Opcję `-o UserKnownHostsFile="C:/…/known_hosts"` odrzuca on komunikatem `command-line line 0: invalid quotes`, więc każde połączenie kończy się kodem 255, także `check --wait` po pełnym czasie oczekiwania. Windows OpenSSH 9.5p1 (PowerShell) przyjmuje tę opcję. Obejście: uruchamiać skrypt z PowerShella albo ustawić `LUNAR_GPU_SSH` na `C:/Windows/System32/OpenSSH/ssh.exe`. Poprawka: podawać ścieżkę bez cudzysłowów, gdy nie ma spacji, albo przekazać ją inaczej. Testy skryptu na symulowanym hoście tego nie wykryły, bo nie parsowały opcji. Zadanie: F3.14c (S, Z-089). |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -553,7 +2043,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`.
-Ostatni numer: Z-063.
+Ostatni numer: Z-095.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -565,3 +2055,35 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | ID | Data | Zgłosił (zadanie, agent) | Propozycja i uzasadnienie | Status |
 |---|---|---|---|---|
 | Z-063 | 2026-12-14 | F2.9, Claude Code | Przenieść zamknięte wpisy F2 (weryfikacje, przeglądy, naprawione K) i prompty F2 do `docs/archive/F2.md`, tak jak zrobiono z F0–F1. STATUS.md ma ponad 1200 linii i agent czyta go na starcie każdego zadania. | przyjęta → `docs/archive/F2.md` |
+| Z-064 | 2026-12-14 | F3.1, Codex | Skorygować wskazówkę F3.1N o gotowych pomocnikach stanu RNG w `core/backend`. Są tam funkcje ustawiania ziarna, brakuje zapisu i odtwarzania stanu CuPy. W CuPy 14.2.0 `get_random_state()` zwraca ten sam zmienny obiekt bez `get_state()`. Próba `get_random_state()` → losowanie → `set_random_state()` z tym obiektem nie powtórzyła losowania. W F3.1N sprawdzić odtwarzanie po wcześniejszych losowaniach oraz zachowanie losowań między forwardem i `backward`. | wdrożona w F3.1N (`3930b3f`): losowania CuPy są zapisywane w pamięci hosta i powtarzane, bo stanu cuRAND nie da się odczytać |
+| Z-065 | 2026-12-14 | F3.1N, Claude Code | Dopisać K-420 do F3.2 i F3.2N, bo to przypadek brzegowy rdzenia: test z `gpu_scope`, `precision_scope` i `mixed_precision` wokół forwardu oraz `backward` poza nimi. Zakres F3.2N trzeba wtedy rozszerzyć o `core/tensor/utils.py`. Dopisać K-419 do F3.9 i F3.9N, gdzie punkt 7 testuje `CheckpointBlock` z `Dropout`. Bez tego test z leniwymi wagami padnie na CPU w pierwszym kroku. | przyjęta → K-420 w F3.2, F3.2N i F3.2N-C, K-419 w F3.9, F3.9N i F3.9N-C (tabela F3 i prompty w PLAN.md) |
+| Z-066 | 2026-12-14 | F3.1N, Claude Code | K-421: w `GAN.step` liczyć próbki dla dyskryminatora w `no_grad()` zamiast `detach()` (mała zmiana, przy testach GAN w F7). Usunięcie samego cyklu wymagałoby, żeby reguły w `ops.py` dostawały gradient jako argument zamiast czytać `out.grad`. To zmiana mechaniczna w całym `ops.py`, do decyzji w F3.14. | przyjęta → `GAN.step` w szkicu F7, pytanie o cykl w prompcie F3.14 |
+| Z-067 | 2026-12-14 | F3.1N-C, Codex | Rozszerzyć F3.2 i F3.2N o K-422 i K-424 przy pracy nad K-420. Sprawdzić pierwsze użycie GPU z domknięcia po ustawieniu ziarna na CPU oraz ziarno zmieniane wewnątrz segmentu. Uwzględnić obsługę oczekującego ziarna w `core/backend/backend.py`. | przyjęta → K-422 i K-424 w F3.2, F3.2N i F3.2N-C (tabela F3 i prompty w PLAN.md) |
+| Z-068 | 2026-12-14 | F3.1N-C, Codex | Przed F3.9 dodać osobną parę T/N dla K-423 i K-425. Sprawdzić granice grafu przy wewnętrznym `no_grad()` i zwalnianie częściowego grafu przy wyjątku w trakcie rekalkulacji. | przyjęta → nowe F3.2a, F3.2aN i F3.2aN-C zaraz po F3.2 (tabela F3 i prompty w PLAN.md) |
+| Z-069 | 2026-12-14 | F3.1N-C, Codex | W F5 przy `ml/linear` uwzględnić K-426. Sprawdzić dwie iteracje regresji logistycznej dla wektora wymagającego gradientu i macierzy obliczonej z innego tensora, także na GPU. | przyjęta → szkic F5 w PLAN.md |
+| Z-070 | 2026-12-14 | F3.2, Codex | Dopisać K-427 do F3.2N i przeglądu F3.2N-C oraz rozszerzyć zakres `utils.py` o `_operand_dtype`. Bez promocji literału zespolonego przykład z `x * 1j` w punkcie 1 kończy się przed `backward`. | przyjęta → K-427 w F3.2N i F3.2N-C, `_operand_dtype` w zakresie F3.2N (tabela F3 i prompty w PLAN.md) |
+| Z-071 | 2026-12-14 | F3.2N-C, Claude Code | Dopisać K-428, K-429, K-430 i K-431 do F3.2a i F3.2aN. Trzy dotyczą `tensor.py` i `utils.py`, które to zadanie i tak zmienia. Dla K-429 (regresja po F3.2N) zakres trzeba rozszerzyć o `_extreme_reduction` w `ops.py`. Testy: hook zwracający tablicę zespoloną na liściu i wyniku pośrednim, `max` i `min` z NaN względem `torch.max/min(dim)`, listy liczb zespolonych z typem rzeczywistym i całkowitym. | przyjęta → K-428–K-431 w F3.2a, F3.2aN i F3.2aN-C, `_extreme_reduction` w zakresie F3.2aN (tabela F3 i prompty w PLAN.md) |
+| Z-072 | 2026-12-14 | F3.2aN, Claude Code | W F3.2aN-C dopisać testy (D-076) dla siedmiu uszkodzeń, które na kopii poza repo przeszły `tests/core/tensor` niezauważone: (1) `_record_checkpoint_inputs` pomija rodziców z grafem z `enabled_grad()`; (2) nie zapisuje wejść w `enabled_grad()`; (3) `checkpoint` zagnieżdżony w `enabled_grad()` w pierwszym przebiegu nie jest liczony wprost; (4) zakres pierwszego przebiegu segmentu zagnieżdżonego nie dopisuje tensorów do zewnętrznej rekalkulacji; (5) rekalkulacja trzyma mocne referencje; (6) sprawdzany jest tylko wynik ostatniego hooka; (7) lista zespolona odrzucana także dla bool. Programy do (1)–(3): `h = v * 2`, w `enabled_grad()` `r = h * y`, wynik `r * 3`; w `enabled_grad()` `h = v * 2`, wynik `h * y`; w `enabled_grad()` `checkpoint(lambda a: a * a, v * 2)`, wynik razy y. Wyrocznia: PyTorch. | przyjęta → punkt 5 promptu F3.2aN-C w PLAN.md, wykonano w przeglądzie |
+| Z-073 | 2026-12-15 | F3.3, Codex | Rozszerzyć punkt 4 F3.7 i zakres F3.7N o walidację z K-432. `Conv2DTranspose` przyjmuje te same niepoprawne kroki i jądra co `Conv2D`. Sprawdzić też `dilation` po odsłonięciu przez K-360 oraz treść `ValueError`. | przyjęta → K-432 w F3.7, F3.7N i F3.7N-C (tabela F3 i prompty w PLAN.md) |
+| Z-074 | 2026-12-15 | F3.3N-C, Claude Code | Dopisać K-433 do F3.7 i F3.7N razem z K-432 (Z-073): odrzucać `bool` w `filters` i `groups` w `Conv1D`–`Conv3D` i w `Transpose`, tak jak `_to_tuple` w argumentach przestrzennych. Zmiana `_normalize_groups` dotyczy też operacji kolumnowych, więc test powinien objąć `ops.im2col(..., groups=True)`. Drobne, nie blokuje F3.4. | przyjęta → K-433 w F3.7, F3.7N i F3.7N-C, `conv_nd.py` i `_normalize_groups` w zakresie F3.7N (tabela F3 i prompty w PLAN.md) |
+| Z-075 | 2026-12-15 | F3.4-C, Claude Code | Dopisać K-435 i K-436 do F3.7 i F3.7N, gdzie i tak powstają testy walidacji przez `_to_tuple` (K-432, K-433). Zakres F3.7N trzeba wtedy rozszerzyć o trzy pliki poolingu. Test: `bool` i `np.int64` jako okno, krok i padding oraz wartość w treści `ValueError`. Docstringi w NumPy-style jak w `conv_nd.py`, ze wzorem i uwagą o remisach. Druga możliwość to krótkie N zaraz po F3.5. Drobne, nie blokuje F3.5. | przyjęta → K-435 w F3.7, F3.7N i F3.7N-C, K-436 w F3.7N i F3.7N-C, pliki poolingu w zakresie F3.7N (tabela F3 i prompty w PLAN.md) |
+| Z-076 | 2026-12-15 | F3.5N-C, Claude Code | (1) Do promptu F3.6 dopisać: wybierz urządzenie przed budową modelu, jak w `01_mlp_mnist.py`, bo BatchNorm2D utworzony na CPU pada po `use_gpu()` (K-438). (2) Dopisać K-438–K-441 do F3.8 i F3.8N, które i tak testują normalizacje z tym samym `epsilon` jako tablicą, i rozszerzyć zakres F3.8N o `batchnorm.py` i `batchnorm1d/2d/3d.py`. Testy: warstwa utworzona na CPU z forwardem po `use_gpu()` w treningu i ewaluacji, warstwa utworzona w float64 po `set_dtype("float32")`, pusta partia z wyrocznią PyTorch, `ValueError` dla złej liczby wymiarów z wartością w treści. (3) Domyślnie docstring opisuje zachowanie PyTorcha dla `frozen` (K-441). Jeśli właściciel woli zamrażanie statystyk razem z wagami, jak `trainable=False` w Kerasie, potrzebna decyzja przed F3.8N. | przyjęta → K-438–K-441 w F3.8, F3.8N i F3.8N-C, pliki BatchNorm w zakresie F3.8N, zdanie o urządzeniu w F3.6 (tabela F3 i prompty w PLAN.md). `frozen` jak w PyTorchu (D-081) |
+| Z-077 | 2026-12-15 | F3.6, Codex | W F6 objąć K-442 testami lokalnymi CIFAR-10 dla uszkodzonego cache i niepoprawnej sumy pobranego pliku przed rozpakowaniem. | przyjęta → K-442 w szkicu F6 (PLAN.md), razem z tym samym wzorcem w `load_cifar100` |
+| Z-078 | 2026-12-15 | F3.7, Codex | Dopisać K-443 do F3.7N i F3.7N-C. Plik warstwy separowalnej jest już w zakresie. Po usunięciu K-203 i K-060 testy sprawdzają też `output_shape` po pierwszym i kolejnych wywołaniach. | przyjęta → K-443 w F3.7, F3.7N i F3.7N-C (tabela F3 i prompty w PLAN.md) |
+| Z-079 | 2026-12-15 | F3.7N-C, Claude Code | Dopisać K-444 i K-445 do F3.9 i F3.9N, które też poprawiają `output_shape` i walidację warstw pomocniczych (K-355). Zakres F3.9N trzeba rozszerzyć o `depthwise_separable_conv2d_transpose.py`, `maxpool2d.py` i `averagepool2d.py`. Testy: `output_shape` warstwy separowalnej po samym `initialize` równy kształtowi z pierwszego forwardu, `ValueError` w konstruktorze dla `filters=True` i `strides=0`, a w poolingu komunikat z wartością bez opakowania (np. „got True”) i wzmianką o „same” dla `padding="valid"`. Druga możliwość to punkt kontrolny F3.27. Drobne, nie blokuje F3.8. | przyjęta → K-444 i K-445 w F3.9, F3.9N i F3.9N-C, trzy pliki w zakresie F3.9N (tabela F3 i prompty w PLAN.md) |
+| Z-080 | 2026-12-15 | F3.8N-C, Claude Code | Przed F3.11 i F3.13 (M3 z `--amp`) dodać zadanie T+N „normalizacje w `autocast`” dla K-446 i K-448. Zakres: pięć plików normalizacji z F3.8N, testy w `test_normalization.py` i `test_batchnorm.py`. Decyzja właściciela: (a) każda normalizacja liczy statystyki, `+ epsilon` i odwrotność pierwiastka w `backend.DTYPE`, np. rzutuje wejście pod `_suspend_casting()` i zwraca wynik w tym typie, jak `layer_norm` w PyTorchu, albo (b) `dispatch_amp` nie obniża typu argumentu float32 w `add`, gdy drugi to skalar Pythona. (b) zmienia `amp`, więc dotyczy całego rdzenia i wymaga przeglądu xhigh. Testy: s ∈ {10⁻³, 300} i d = 512 w `autocast` z wyrocznią PyTorch w float32, skończony gradient, a dla K-448 `ValueError` po zmianie liczby kanałów lub cech, także na 1. | przyjęta, wariant (a) (D-083) → F3.8a i F3.8a-C po F3.8N-C (tabela F3, zależności i prompty w PLAN.md) |
+| Z-081 | 2026-12-15 | F3.8N-C, Claude Code | Dopisać K-447 do szkicu F4, do punktu „niezgodne kształty w `load_state_dict` → czytelny błąd”. Kontrola powinna objąć `Parameter.load_state_dict` i `Tensor.load_state_dict` (dane i gradient) oraz stan odłożony do pierwszego forwardu. Test: stara waga LayerNorm (1, 3, 4) przy nowej (4,) i stan (4,) przy wadze (3, 4) dają `ValueError` z nazwą parametru i oboma kształtami. | przyjęta → K-447 w szkicu F4 (PLAN.md) |
+| Z-082 | 2026-12-15 | F3.8a-C, Claude Code | Dopisać K-449 do F3.9 i F3.9N, jak Z-079 dla K-444 i K-445. Test T z markerem `gpu` w `test_normalization.py` i `test_batchnorm.py`: hook aktywacji na wejściu każdej z pięciu normalizacji w `autocast` wywołuje się dla tych samych operacji co bez `autocast` (LayerNorm: `mean`, `var`, `subtract`). Poprawka N: w `forward` pięciu klas przenieść `_activation_hooks` na wynik `Z.astype(...)`, jak `amp._cast_arg_to`. Zakres F3.9N trzeba rozszerzyć o pięć plików normalizacji. Alternatywa: osobne małe T+N przed F3.11. | przyjęta → K-449 w tabeli F3 i promptach F3.9, F3.9N i F3.9N-C, zakres F3.9N rozszerzony o pięć plików normalizacji (PLAN.md) |
+| Z-083 | 2026-12-15 | F3.9N-C, Claude Code | Dopisać K-453 i K-454 do F3.11 i F3.11N i rozszerzyć zakres F3.11N o `nn/layers/embedding.py`. F3.11 pkt 8 wymaga, by gradient wspólnej wagi był sumą udziałów embeddingu i projekcji jak w torch, a obecny hook paddingu zeruje udział projekcji w wierszu paddingu. Test T: `Transformer` (lub sam `Embedding` z `ops.matmul(h, W.T)`) z `padding_idx`, gradient wiersza paddingu porównany z `nn.Embedding(padding_idx)` z wiązaniem wag; `padding_idx=True` i `padding_idx=V` → `ValueError` w konstruktorze. Alternatywa: osobne małe T+N przed F3.11. | przyjęta → K-453 i K-454 w tabeli F3 i promptach F3.11, F3.11N i F3.11N-C, zakres F3.11N rozszerzony o `nn/layers/embedding.py` (PLAN.md) |
+| Z-084 | 2026-12-15 | F3.9N-C, Claude Code | K-455, K-456 i K-457 (drobne, warstwy pomocnicze) zebrać w jedno małe T+N po M3, np. przy punkcie kontrolnym F3.14. Test K-455: licznik wywołań forwardu bloku z `ModuleList` bez wag w drugim kroku równy 1. K-456: `output_shape` po `initialize` równy kształtowi wyniku bez partii dla celu z osią partii, oraz decyzja, czy `Reshape` ma obejmować oś partii. K-457: `ValueError` z L, H i W. | przyjęta → nowe zadanie F3.14a (T+N, bez przeglądu C) po F3.14 w tabeli F3 i §6 (PLAN.md) |
+| Z-085 | 2026-12-15 | F3.10N-C, Claude Code | Przed F3.11 rozstrzygnąć Q-21, dopisać K-466 do F3.11, F3.11N i F3.11N-C i rozszerzyć zakres F3.11N o `nn/transformer/multihead_attention.py`. Bez tego zgodność token po tokenie z pkt 3 F3.11 (K-411) da się uzyskać tylko dla `pos_mode` none, sinusoidal i learnable. Test T: `DecoderBlock` (albo sama MHA z `context`) przy rotary, alibi i relative, kontekst innej długości niż cel, wynik token po tokenie równy pełnemu forwardowi. Przy wariancie (a) także test, że wynik uwagi krzyżowej nie zależy od przesunięcia pozycji zapytań. | przyjęta, wariant (a) (D-085) → K-466 w tabeli F3 i promptach F3.11, F3.11N i F3.11N-C, `multihead_attention.py` w zakresie F3.11N (PLAN.md) |
+| Z-086 | 2026-12-15 | F3.10N-C, Claude Code | Dopisać K-465 i K-467 do F3.14a (T+N) i rozszerzyć jej zakres o `nn/transformer/attention/linear_attention.py`. Testy: na GPU w `autocast` jedna w pełni zasłonięta próbka oraz `feature_map="relu"` przy φ(q) = 0 dają skończone gradienty, a zasłonięta próbka wynik i gradient zero. `MultiHeadAttention(attention=LinearAttention)` z maską z `make_pad_mask` daje ten sam wynik co z maską (B, S). Nie blokuje F3.11–F3.13, bo `Transformer` i bloki domyślnie używają `ScaledDotProductAttention`. | przyjęta → K-465 i K-467, a także K-468 (D-086) w tabeli F3 i prompcie F3.14a, trzy pliki uwagi i trzy pliki testów w zakresie F3.14a, nowy zalecany przegląd F3.14a-C (PLAN.md) |
+| Z-087 | 2026-12-16 | F3.11N-C, Claude Code | W punkcie kontrolnym F3.14 dopisać K-470 do szkicu F7 obok K-417 (generowanie GPT2, LLaMA i T5 ma przy cache podawać tylko nowe tokeny, T5 potrzebuje projekcji) i K-471 do szkicu F4 (zapis i odczyt, niespójne kopie wspólnej wagi). Nie blokuje F3.12 ani F3.13, bo przykład F3.13 pisze generowanie sam, a docstring `Transformer.forward` opisuje kontrakt cache. | przyjęta → K-470 w szkicu F7 obok K-417, K-471 w szkicu F4 (zapis i odczyt) (PLAN.md, F3.14) |
+| Z-088 | 2026-12-16 | zdalne GPU (D-088), Claude Code | Zabezpieczenie przed podem zostawionym na noc, gdy sesja agenta przerwie się w trakcie. Pod mógłby sam zatrzymać się po N minutach bez działających zadań z `runs/` i bez sesji SSH. Wymaga sprawdzenia, czy w kontenerze RunPod działa `runpodctl stop pod $RUNPOD_POD_ID` bez dodatkowego klucza. To osobne zadanie S, do decyzji w F3.14 po pierwszych raportach z okresem pracy poda. | nieaktualna (D-090): pod zatrzymuje właściciel |
+| Z-089 | 2026-12-17 | weryfikacja zdalnego GPU, Claude Code | **pilna** (F3.13 to pierwsze zadanie z podem). Przed F3.13 dopisać do AGENTS.md §4.1, że w Claude Code `scripts/remote_gpu.py` uruchamia się w narzędziu PowerShell, bo w Git Bash pada z powodu K-472. Później małe zadanie S naprawi K-472 w skrypcie: ścieżka `known_hosts` bez cudzysłowów i test parsowania opcji prawdziwym `ssh -G`. | przyjęta (D-089) → zasada PowerShell w AGENTS.md §4.1; naprawa K-472 czeka na małe zadanie S |
+| Z-090 | 2026-12-17 | weryfikacja zdalnego GPU, Claude Code | Alternatywa dla Z-088 bez `runpodctl`: `pod-action` z `start` przyjmuje `body.stopAt` (ISO 8601), a RunPod sam zatrzymuje pod o tej godzinie. AGENTS.md §4.1 mogłoby nakazać start ze `stopAt` = teraz + przewidywany czas przebiegów + zapas (np. 1 h), z przedłużaniem przy dłuższej pracy. Nie sprawdzono w praktyce, bo start się nie udał (Z-091). Do decyzji razem z Z-088. | przyjęta (D-089) → start ze `stopAt` w AGENTS.md §4.1 i `docs/REMOTE_GPU.md` §8; pierwszy udany start ma sprawdzić pole `stopAt` w `get-pod` i zapisać wynik tutaj; nieaktualna od D-090 (agent nie włącza poda, `stopAt` nie sprawdzone) |
+| Z-091 | 2026-12-17 | weryfikacja zdalnego GPU, Claude Code | Pod z dyskiem wolumenu jest przypięty do hosta. Po zatrzymaniu o 01:47 UTC start dwa razy zwrócił 400 „not enough free GPUs on the host machine”, bo karty zajął ktoś inny. Każde zadanie z podem może więc utknąć na starcie. Do decyzji właściciela: Network Volume w tym samym data center (US-TX-3) i nowy pod tworzony przez właściciela, gdy host jest zajęty (`docs/REMOTE_GPU.md` §5 pkt 3). Druga możliwość: zgoda, by agent po nieudanym starcie zostawiał pod włączony między zadaniami jednej sesji. | przyjęta, wariant: pod włączony między przebiegami jednej sesji (D-089) → AGENTS.md §4.1 „Wyłączanie poda”; bez Network Volume |
+| Z-092 | 2026-12-17 | ponowna weryfikacja zdalnego GPU, Claude Code | **pilna** (F3.13 to pierwsze zadanie z podem). Network Volume nie zwalnia poda z przypięcia do hosta. Nowy pod `a73neha00eocfh` (EU-RO-1, wolumen `77rwos9kxi`) agent zatrzymał o 15:16:40 UTC, a start ze `stopAt` 6 s później zwrócił 400 „not enough free GPUs on the host machine”. Wolumen tylko skraca odtworzenie: nowy pod na tym samym wolumenie ma od razu środowisko, bez `setup` (~12 min). Do decyzji właściciela: (a) przed każdym zadaniem z podem właściciel włącza poda sam albo, gdy start się nie uda, tworzy nowy na `77rwos9kxi` i zapisuje `pod --id`, a AGENTS.md §4.1 opisuje ten krok; (b) dopisać do §4.1, że przy błędzie 400 agent zgłasza właścicielowi ID wolumenu i data center zamiast samej porażki. | przyjęta (D-090), wariant: właściciel tworzy nowy pod przed każdym zadaniem i sam go zatrzymuje, agent nie włącza ani nie zatrzymuje poda → AGENTS.md §4.1, `docs/REMOTE_GPU.md` §5, PLAN.md F3.13 i F3.14 |
+| Z-093 | 2026-12-17 | ponowna weryfikacja zdalnego GPU, Claude Code | `pytest -m gpu` na podzie z Network Volume trwał 1747 s, a na poprzednim podzie z dyskiem wolumenu 518 s (ta sama karta i liczba testów). Prawdopodobna przyczyna to wolny sieciowy system plików `/workspace` (MooseFS), na którym leżą conda, `CUPY_CACHE_DIR` i kopia repo. Nie sprawdzono tego pomiarem. Propozycja: małe zadanie S, które zmierzy jeden plik testów GPU z `CUPY_CACHE_DIR` na `/workspace` i na dysku kontenera, a przy potwierdzeniu przeniesie cache (lub kopię roboczą) na dysk kontenera w `scripts/remote_gpu_setup.sh`. Wpływa na czasy w F3.13 i każde porównanie czasów między podami. | zrealizowana (zadanie S, 2026-12-17): różnicę tłumaczy kompilacja kerneli CuPy, którą NVRTC spowalnia 6× czytaniem nagłówków z `site-packages` na MooseFS, a nie położenie `CUPY_CACHE_DIR` ani repo; z ciepłym cache na wolumenie zestaw GPU trwa 104 s, setup bez zmian (pomiar w „Środowisko zdalnego GPU”, wpis „Z-093 — pomiar”) → Z-094 |
+| Z-094 | 2026-12-17 | zadanie S Z-093, Claude Code | Zimna kompilacja kerneli na podzie z Network Volume trwa 0,53 s na kernel, bo NVRTC czyta nagłówki z `site-packages` na MooseFS. Kopia `cupy`, `cupy_backends` i `nvidia` (2,1 GB, 23 s) na dysk kontenera daje 0,085 s na kernel i skraca zimny przebieg `tests/core/test_ops_a.py -m gpu` ze 143 s do 38 s (−73%). Zysk jest tylko przy pustym albo nieaktualnym cache (nowe kernele, nowy wolumen, aktualizacja CuPy przez `setup`), bo cache na wolumenie przeżywa poda, a ciepły zestaw GPU trwa 104 s. Propozycja do decyzji: (a) nic nie zmieniać, bo zwykle cache jest ciepły; (b) osobne zadanie S, w którym `remote_gpu.py` lub `remote_gpu_setup.sh` raz na poda kopiuje te pakiety na dysk kontenera i ustawia `PYTHONPATH`, tylko gdy sesja spodziewa się wielu nowych kerneli. Polecam (a). | odrzucona — wariant (a): cache kerneli na wolumenie jest ciepły, `pytest -m gpu` na podzie trwał w F3.14 107 s; wrócić, jeśli zimne przebiegi staną się częste (F3.14) |
+| Z-095 | 2026-12-17 | zadanie S, powtórka F3.6 | Na RTX 4090, RunPod (`b1a9a7e (clean)`) AMP wydłuża średnią epok 2–8 z 12,501 do 13,264 s mimo spadku szczytu VRAM o 589 MiB. Proponuję osobny pomiar S po rozgrzewce. Porównać w obu wariantach czas mnożeń macierzy, im2col/col2im, BatchNorm i konwersji typów oraz synchronizacji przy kontroli gradientów. Sprawdzić wykorzystanie Tensor Cores, zanim wybierzemy optymalizację. | przyjęta ze zmianą → zadanie S w szkicu F4 (pod RTX 4090, przed kernelami F8): profil AMP dla M2 i M3, bo w F3.13 AMP wydłużył też krok GPT o 48% na RTX 4090 i 28% na GTX 1060 (F3.14) |

@@ -1,14 +1,23 @@
+import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import checkpoint
 
 class CheckpointBlock(BaseLayer):
     """
-    Wrap any sub-layer or callable block to checkpoint its forward.
+    Recompute a block during backward to save intermediate activation memory.
 
-    Example:
-        block = Sequential(Conv2D(...), BatchNorm2D(...), ReLU())
-        x = CheckpointBlock(block)(x)
+    Parameters
+    ----------
+    block : callable or list of layers
+        Map an input tensor to an output tensor. Lists run sequentially.
+
+    Notes
+    -----
+    Lazy layers run once in evaluation mode before checkpointing so weight
+    initialization cannot shift dropout draws during recomputation. In training,
+    BatchNorm updates its running statistics twice per step, once in forward
+    and once during backward. Initialize weights hidden in closures yourself.
     """
     def __init__(self, block):
         # Import here because loading the containers also loads the layers package.
@@ -20,17 +29,25 @@ class CheckpointBlock(BaseLayer):
         self.block = block
 
     def initialize(self, input_shape):
-        # delegate to sub-block if it requires shape lazily
+        """Delegate the non-batch shape to blocks with an initializer."""
         if hasattr(self.block, "initialize"):
             self.block.initialize(input_shape)
         self.output_shape = getattr(self.block, "output_shape", None)
 
     def forward(self, x: Tensor) -> Tensor:
-        # Important: pass a closure that uses current training flag
-        def fn(inp):
-            # Make sure the sub-block sees the current training mode if it uses it
-            if hasattr(self.block, "training"):
-                self.block.training = self.training
-            return self.block(inp)
+        """Return the block output with the same shape as a direct call."""
+        layers = self.modules()[1:]
+        if any(isinstance(layer, BaseLayer) and layer.trainable and
+               layer.output_shape is None and not layer.parameters() for layer in layers):
+            # Preserve mixed train/eval modes, including frozen BatchNorm layers.
+            modes = [(layer, layer.training) for layer in layers]
+            try:
+                for layer in layers:
+                    layer.training = False
+                with backend.no_grad():
+                    self.block(x)
+            finally:
+                for layer, training in modes:
+                    layer.training = training
 
-        return checkpoint(fn, x)
+        return checkpoint(self.block, x)

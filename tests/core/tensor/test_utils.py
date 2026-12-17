@@ -1,10 +1,12 @@
 import weakref
+from contextlib import contextmanager, nullcontext
 from itertools import product
 from operator import matmul
 
 import numpy as np
 import pytest
 
+from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, check_grad, to_torch
 
 _DTYPES = ("bool", "int32", "int64", "float16", "float32", "float64")
@@ -269,13 +271,358 @@ def test_checkpoint_joins_gradient_contributions_before_hooks(lunar, dependency)
     ref_loss = (expected + reference * 2).sum()
     assert_close_torch(loss, ref_loss)
     for pass_num in (1, 2):
-        loss.backward()
+        loss.backward(retain_graph=pass_num == 1)
         ref_loss.backward(retain_graph=True)
         assert len(recorded) == len(ref_recorded) == pass_num
         np.testing.assert_allclose(recorded, ref_recorded)
         assert_close_torch(target.grad, reference.grad)
     if dependency == "parameter":
         assert grad_modes == [False, True, True]
+
+
+@pytest.mark.parametrize("kind", ["layer", "op", "random"])
+def test_checkpoint_preserves_rng(lunar, ops_backend, kind):
+    from torch.utils.checkpoint import checkpoint as torch_checkpoint
+
+    from lunarlearn.core.tensor import checkpoint
+    from lunarlearn.nn.layers.dropout import Dropout
+
+    xp = ops_backend.xp
+    values = np.linspace(0.1, 1.5, 15).reshape(3, 5)
+    dropout = Dropout(keep_prob=0.5)
+
+    def segment(x):
+        if kind == "layer":
+            return dropout(x)
+        if kind == "op":
+            return lunar.ops.dropout(x, keep_prob=0.5)
+        return x * lunar.Tensor(xp.random.random((1, 5)))
+
+    # Torch and xp have different generators. Draw the reference multiplier
+    # independently from the backend's seeded stream and let torch compute dx.
+    lunar.set_seed(42)
+    xp.random.random(3)
+    if kind == "random":
+        multiplier = xp.random.random((1, 5))
+    else:
+        multiplier = (xp.random.rand(*values.shape) < 0.5) * 2.0
+    ref_x = to_torch(values, requires_grad=True)
+    expected = torch_checkpoint(
+        lambda x, m: x * m, ref_x, to_torch(multiplier), use_reentrant=False, preserve_rng_state=True
+    )
+    expected.sum().backward()
+    between = xp.random.random(7)
+    after = xp.random.random(9)
+
+    for checkpointed in (False, True):
+        lunar.set_seed(42)
+        xp.random.random(3)  # Replaying from the seed alone would use the wrong mask.
+        x = lunar.Tensor(values, requires_grad=True)
+        out = checkpoint(segment, x) if checkpointed else segment(x)
+        assert out.device == ops_backend.get_device()
+        assert_close_torch(out, expected)
+        # Backward must preserve draws made since the original forward.
+        xp.testing.assert_array_equal(xp.random.random(7), between)
+        out.sum().backward()
+        assert_close_torch(x.grad, ref_x.grad)
+        xp.testing.assert_array_equal(xp.random.random(9), after)
+
+
+@pytest.mark.parametrize("preserve", [True, False])
+def test_checkpoint_explicit_rng_policy(lunar, ops_backend, preserve):
+    from lunarlearn.core.tensor import checkpoint
+
+    xp = ops_backend.xp
+    lunar.set_seed(71)
+    first = xp.random.random(5)
+    # For y = x * r, the gradient of sum(y) is the replayed multiplier r.
+    replay = first if preserve else xp.random.random(5)
+    after = xp.random.random(5)
+    lunar.set_seed(71)
+    x = lunar.Tensor(xp.ones(5), requires_grad=True)
+    out = checkpoint(lambda z: z * lunar.Tensor(xp.random.random(5)), x, preserve_rng_state=preserve)
+    xp.testing.assert_array_equal(out.data, first)
+    out.sum().backward()
+    xp.testing.assert_array_equal(x.grad, replay)
+    xp.testing.assert_array_equal(xp.random.random(5), after)
+
+
+@pytest.mark.parametrize("policy", ["forward", "backward", "override", "nested"])
+def test_checkpoint_replays_autocast(lunar, ops_backend, monkeypatch, policy):
+    from contextlib import nullcontext
+
+    import torch
+    from torch.utils.checkpoint import checkpoint as torch_checkpoint
+
+    from lunarlearn.amp import amp
+    from lunarlearn.core.tensor import checkpoint
+
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    if not ops_backend.is_gpu():
+        # Exercise the actual dispatch policy on NumPy even on CPU-only hosts.
+        monkeypatch.setattr(ops_backend, "gpu_available", lambda: True)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    values = np.array([0.3333, -1.2345, 0.7001], dtype=np.float32)
+    dtype, torch_dtype = {
+        "backward": (np.float32, torch.float32),
+        "override": (np.float64, torch.float64),
+    }.get(policy, (np.float16, torch.float16))
+    override = np.float64 if policy == "override" else None
+    observed = []
+
+    def segment(x):
+        square = x * x
+        if policy == "nested":
+            with amp.autocast(enabled=False):
+                inner = x * x
+            result = square + inner
+            observed.append((square.dtype, inner.dtype, result.dtype))
+            return result
+        observed.append((square.dtype,))
+        return square
+
+    def ref_segment(x):
+        # Torch CPU autocast has a different multiply policy. Cast explicitly.
+        compute = x.to(torch_dtype)
+        square = compute * compute
+        if policy == "nested":
+            return square + (x * x).to(compute.dtype)
+        return square
+
+    ref_x = to_torch(values, requires_grad=True)
+    expected = torch_checkpoint(ref_segment, ref_x, use_reentrant=False)
+    expected.sum().backward()
+    expected_types = (dtype, np.float32, dtype) if policy == "nested" else (dtype,)
+    for checkpointed in (False, True):
+        observed.clear()
+        x = lunar.Tensor(values, requires_grad=True)
+        with amp.autocast(dtype=override) if policy != "backward" else nullcontext():
+            out = checkpoint(segment, x) if checkpointed else segment(x)
+        assert out.dtype == dtype
+        assert_close_torch(out, expected)
+        loss = out.sum()
+        with amp.autocast() if policy == "backward" else nullcontext():
+            loss.backward()
+            assert amp.STATE.enabled == (policy == "backward")
+        assert observed == [expected_types] * (2 if checkpointed else 1)
+        assert_close_torch(x.grad, ref_x.grad, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("scope", ["double", "mixed", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("inside", ["forward", "backward"])
+@pytest.mark.parametrize("fail", [False, True], ids=["success", "exception"])
+def test_checkpoint_backend_scope(lunar, monkeypatch, scope, inside, fail):
+    import torch
+
+    from lunarlearn.amp import amp
+    from lunarlearn.core.backend import backend
+    from lunarlearn.core.tensor import checkpoint
+
+    lunar.set_dtype("float32")
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    if scope == "mixed":
+        # Use the same casting policy on hosts without CUDA.
+        monkeypatch.setattr(backend, "gpu_available", lambda: True)
+
+    @contextmanager
+    def settings():
+        if scope == "mixed":
+            with lunar.mixed_precision(), amp.autocast():
+                yield
+        else:
+            with lunar.gpu_scope() if scope == "gpu" else lunar.precision_scope("float64"):
+                yield
+
+    def state():
+        return (
+            backend.xp, backend.USING, backend.DTYPE, backend.C_DTYPE, backend.GLOBAL_DTYPE,
+            backend.MIXED_PRECISION, amp.STATE.enabled, amp.STATE.compute_dtype,
+        )
+
+    observed = []
+
+    def segment(x):
+        array = backend.xp.full((1,), 0.1)
+        weight = lunar.Tensor(array)
+        result = x * weight
+        observed.append((state(), type(array), weight.device, weight.dtype, result.device, result.dtype))
+        if fail and len(observed) == 2:
+            raise ValueError("replay interrupted")
+        return result
+
+    # Explicit casts model LunarLearn's multiplication policy on torch CPU.
+    policy = scope if inside == "forward" else None
+    device = "gpu" if policy == "gpu" else "cpu"
+    master = torch.float64 if policy == "double" else torch.float32
+    compute = torch.float16 if policy == "mixed" else master
+    values = [0.3333, -1.2345]
+    ref = torch.tensor(values, dtype=master, requires_grad=True)
+    expected = ref.to(compute) * torch.tensor([0.1], dtype=master).to(compute)
+    expected.sum().backward()
+    with settings() if inside == "forward" else nullcontext():
+        x = lunar.Tensor(values, requires_grad=True)
+        out = checkpoint(segment, x)
+        forward = (
+            state(), backend.xp.ndarray, device, ref.detach().numpy().dtype,
+            device, expected.detach().numpy().dtype,
+        )
+    assert observed == [forward]
+    assert out.device == device and out.dtype == expected.detach().numpy().dtype
+    assert_close_torch(out, expected, rtol=0, atol=0)
+    loss = out.sum()
+    with settings() if inside == "backward" else nullcontext():
+        before = state()
+        with pytest.raises(ValueError, match="replay interrupted") if fail else nullcontext():
+            loss.backward()
+        assert state() == before
+    assert observed == [forward, forward]
+    if not fail:
+        assert backend.device_of(x.grad) == device
+        assert x.grad.dtype == ref.grad.numpy().dtype
+        assert_close_torch(x.grad, ref.grad, rtol=0, atol=0)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("entry", ["closure", "transfer", "scope"])
+def test_checkpoint_first_gpu_use(lunar, gpu, entry):
+    from lunarlearn.core.tensor import checkpoint
+
+    def run(wrapped):
+        x = lunar.Tensor(np.ones(50), device="gpu" if entry == "closure" else "cpu", requires_grad=True)
+        lunar.use_cpu()
+        lunar.set_seed(333)
+
+        def segment(value):
+            if entry == "scope":
+                with lunar.gpu_scope():
+                    # The first draw precedes any transfer or GPU tensor creation.
+                    scale = lunar.Tensor(gpu.random.rand(*value.shape))
+                    return value.to("gpu") * scale
+            return lunar.ops.dropout(value.to("gpu"), keep_prob=0.5)
+
+        if not wrapped:
+            out = segment(x)
+        elif entry == "closure":
+            out = checkpoint(lambda: lunar.ops.dropout(x, keep_prob=0.5))
+        else:
+            out = checkpoint(segment, x)
+        assert out.device == "gpu"
+        between = gpu.random.rand(5)
+        out.sum().backward()
+        return out.data, x.grad, between, gpu.random.rand(11)
+
+    # For all-ones input, y = x * r equals the derivative of sum(y).
+    expected, _, between, after = run(False)
+    output, grad, actual_between, actual_after = run(True)
+    gpu.testing.assert_array_equal(output, expected)
+    gpu.testing.assert_array_equal(actual_between, between)
+    assert_close_torch(grad, to_torch(expected), rtol=0, atol=0)
+    gpu.testing.assert_array_equal(actual_after, after)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("fail", [False, True], ids=["success", "exception"])
+def test_checkpoint_stops_recording_after_forward(lunar, gpu, fail):
+    from lunarlearn.core.tensor import checkpoint
+
+    def segment(value):
+        if fail:
+            raise ValueError("forward interrupted")
+        return value * value
+
+    lunar.set_seed(333)
+    generator = gpu.random.get_random_state()
+    with pytest.raises(ValueError, match="forward interrupted") if fail else nullcontext():
+        checkpoint(segment, lunar.Tensor([1.0, 2.0], requires_grad=True))
+    # The first GPU use comes after the segment, so its draws must not be logged.
+    lunar.use_gpu(warmup=False)
+    assert gpu.random.get_random_state() is generator
+
+
+def test_checkpoint_cpu_keeps_gpu_seed_pending(lunar, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from lunarlearn.core.backend import backend
+    from lunarlearn.core.tensor import checkpoint
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("A CPU-only checkpoint accessed CUDA")
+
+    random = SimpleNamespace(seed=unexpected, get_random_state=unexpected, set_random_state=unexpected)
+    cupy = SimpleNamespace(ndarray=type("GPUArray", (), {}), random=random)
+    monkeypatch.setitem(sys.modules, "cupy", cupy)
+    monkeypatch.setattr(backend, "_cp", cupy)
+    monkeypatch.setattr(backend, "_CUPY_AVAILABLE", True)
+    monkeypatch.setattr(backend, "gpu_available", unexpected)
+    lunar.set_seed(333)
+    x = lunar.Tensor([1.0, 2.0], requires_grad=True)
+    out = checkpoint(lambda v: v * v, x)
+    assert backend._CUPY_SEED_PENDING
+    out.sum().backward()
+    assert backend.SEED == 333 and backend._CUPY_SEED_PENDING
+    np.testing.assert_array_equal(x.grad, 2 * x.data)
+
+
+@pytest.mark.parametrize("fail", [False, True], ids=["success", "exception"])
+@pytest.mark.parametrize(
+    "stream",
+    [
+        "cpu",
+        pytest.param("pending", marks=pytest.mark.gpu),
+        pytest.param("applied", marks=pytest.mark.gpu),
+        pytest.param("gpu-segment", marks=pytest.mark.gpu),
+    ],
+)
+def test_checkpoint_segment_seed(lunar, request, stream, fail):
+    from lunarlearn.core.backend import backend
+    from lunarlearn.core.tensor import checkpoint
+
+    gpu = request.getfixturevalue("gpu") if stream != "cpu" else None
+
+    def run(wrapped):
+        lunar.use_cpu()
+        lunar.set_seed(42)
+        if stream == "gpu-segment":
+            lunar.use_gpu(warmup=False)
+        x = lunar.Tensor(np.ones(16), requires_grad=True)
+        calls = 0
+
+        def segment(value):
+            nonlocal calls
+            calls += 1
+            lunar.set_seed(71)
+            out = lunar.ops.dropout(value, keep_prob=0.5)
+            if fail and calls == 2:
+                raise ValueError("replay interrupted")
+            return out
+
+        out = checkpoint(segment, x) if wrapped else segment(x)
+        if stream == "applied":
+            lunar.use_gpu(warmup=False)
+        lunar.set_seed(968)
+        np.random.rand(3)
+        if stream in ("applied", "gpu-segment"):
+            gpu.random.rand(5)  # Reseeding with 968 would rewind this stream.
+        if stream == "applied":
+            lunar.use_cpu()
+        with pytest.raises(ValueError, match="replay interrupted") if wrapped and fail else nullcontext():
+            out.sum().backward()
+        assert calls == (2 if wrapped else 1)
+        state = backend.SEED, backend._CUPY_SEED_PENDING
+        cpu_draw = np.random.rand(11)
+        if gpu is not None:
+            lunar.use_gpu(warmup=False)
+            return state, cpu_draw, gpu.random.rand(11)
+        return state, cpu_draw, None
+
+    expected_state, cpu, cuda = run(False)
+    state, actual_cpu, actual_cuda = run(True)
+    np.testing.assert_array_equal(actual_cpu, cpu)
+    if gpu is not None:
+        gpu.testing.assert_array_equal(actual_cuda, cuda)
+    assert state == expected_state
 
 
 def test_checkpoint_bool_output_does_not_require_grad(lunar):
@@ -437,6 +784,115 @@ def test_checkpoint_respects_cut_gradient_paths(lunar, cut):
     assert_close_torch(scale.grad, ref_scale.grad)
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "shared",
+        "cut",
+        "parameter",
+        "enabled",
+        "nested",
+        "all",
+    ],
+)
+def test_checkpoint_user_no_grad(lunar, ops_backend, case):
+    import torch
+    from torch.utils.checkpoint import checkpoint as torch_checkpoint
+
+    from lunarlearn.core.tensor import checkpoint
+
+    x = lunar.Tensor([3.0], requires_grad=True)
+    y = lunar.Tensor([4.0], requires_grad=True)
+    ref_x, ref_y = (to_torch(t, requires_grad=True) for t in (x, y))
+    u, ref_u = x * x, ref_x * ref_x
+    weight = lunar.Parameter([2.0]) if case == "parameter" else None
+    ref_weight = torch.nn.Parameter(to_torch(weight.data)) if weight is not None else None
+
+    def run(value, scale, wrap, no_grad, enable_grad, parameter):
+        def segment(v):
+            with no_grad():
+                constant = parameter() * v if case == "parameter" else 2 * v
+                if case == "all":
+                    return constant * scale
+                if case == "enabled":
+                    with enable_grad():
+                        return constant * scale
+            if case == "shared":
+                return (constant + v) * scale
+            return constant * scale
+
+        if case == "nested":
+            return wrap(lambda v: wrap(segment, v), value)
+        return wrap(segment, value)
+
+    actual = run(
+        u, y, checkpoint, ops_backend.no_grad, ops_backend.enabled_grad,
+        weight.to_compute if weight is not None else None,
+    )
+    expected = run(
+        ref_u, ref_y, lambda fn, v: torch_checkpoint(fn, v, use_reentrant=False),
+        torch.no_grad, torch.enable_grad, lambda: ref_weight,
+    )
+    assert_close_torch(actual, expected)
+    parents = tuple(map(id, actual._prev))
+    assert actual.requires_grad == expected.requires_grad
+    if case == "all":
+        assert parents == ()
+        return
+
+    expected.sum().backward()
+    actual.sum().backward()
+    assert_close_torch(y.grad, ref_y.grad)
+    if case == "shared":
+        assert_close_torch(x.grad, ref_x.grad)
+        assert parents == (id(u), id(y))
+    else:
+        assert x.grad is ref_x.grad is None
+        if case == "parameter":
+            assert weight.grad is ref_weight.grad is None
+        # A spurious edge can release u even when no gradient reached x.
+        ref_u.sum().backward()
+        u.sum().backward()
+        assert_close_torch(x.grad, ref_x.grad)
+        assert parents == (id(y),)
+
+
+@pytest.mark.parametrize("case", ["first", "middle", "nested"])
+def test_checkpoint_enabled_grad_dependencies(lunar, ops_backend, case):
+    import torch
+    from torch.utils.checkpoint import checkpoint as torch_checkpoint
+
+    from lunarlearn.core.tensor import checkpoint
+
+    def run(x, y, wrap, enable_grad):
+        def segment(v):
+            if case == "first":
+                with enable_grad():
+                    h = v * 2
+                return h * y
+
+            h = v * 2
+            with enable_grad():
+                if case == "middle":
+                    r = h * y
+                else:
+                    r = wrap(lambda t: t * t, h)
+            return r * 3 if case == "middle" else r * y
+
+        return wrap(segment, x * x)
+
+    x = lunar.Tensor([3.0], requires_grad=True)
+    y = lunar.Tensor([4.0], requires_grad=True)
+    ref_x, ref_y = (to_torch(t, requires_grad=True) for t in (x, y))
+    actual = run(x, y, checkpoint, ops_backend.enabled_grad)
+    expected = run(ref_x, ref_y, lambda fn, v: torch_checkpoint(fn, v, use_reentrant=False), torch.enable_grad)
+    assert_close_torch(actual, expected)
+    expected.sum().backward()
+    actual.sum().backward()
+    assert_close_torch(x.grad, ref_x.grad)
+    assert_close_torch(y.grad, ref_y.grad)
+
+
 def test_checkpoint_orders_distinct_closure_inputs_by_first_use(lunar):
     from lunarlearn.core.tensor import checkpoint
 
@@ -456,6 +912,125 @@ def test_checkpoint_orders_distinct_closure_inputs_by_first_use(lunar):
     expected.sum().backward()
     for tensor, reference in ((value, ref_value), (scale, ref_scale), (offset, ref_offset)):
         assert_close_torch(tensor.grad, reference.grad)
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["adjacent", "nested"])
+def test_checkpoint_replays_two_dropout_masks_on_each_pass(lunar, ops_backend, nested):
+    from lunarlearn.core.tensor import checkpoint
+
+    xp = ops_backend.xp
+    lunar.set_seed(73)
+    first, second = [(xp.random.rand(32) < 0.5) * 2.0 for _ in range(2)]
+    after = [xp.random.rand(7) for _ in range(2)]
+
+    def drop(value):
+        return lunar.ops.dropout(value, keep_prob=0.5)
+
+    def segment(value):
+        return checkpoint(drop, value) + 3 * drop(value)
+
+    lunar.set_seed(73)
+    x = lunar.Tensor(xp.ones(32), requires_grad=True)
+    if nested:
+        output = checkpoint(segment, x)
+    else:
+        output = checkpoint(drop, x) + 3 * checkpoint(drop, x)
+    # Distinct coefficients expose a swap of two draws with identical signatures.
+    multiplier = first + 3 * second
+    xp.testing.assert_array_equal(output.data, multiplier)
+    loss = output.sum()
+    for step in (1, 2):
+        loss.backward(retain_graph=step == 1)
+        xp.testing.assert_array_equal(x.grad, step * multiplier)
+        xp.testing.assert_array_equal(xp.random.rand(7), after[step - 1])
+
+
+def test_checkpoint_inner_autocast_preserves_loss_scaling(lunar, ops_backend, monkeypatch):
+    from lunarlearn.amp import amp
+    from lunarlearn.core.tensor import checkpoint
+
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    if not ops_backend.is_gpu():
+        monkeypatch.setattr(ops_backend, "gpu_available", lambda: True)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+
+    def segment(x):
+        with amp.autocast():
+            return x * x
+
+    loss = checkpoint(segment, lunar.Tensor(2.0, requires_grad=True))
+    # A later forward decides whether to scale the next loss.
+    with amp.autocast(enabled=False):
+        other = lunar.Tensor(3.0, requires_grad=True)
+    loss.backward()
+    assert amp.STATE.depth == 0
+    assert not amp.STATE.active
+    assert amp.scale_loss(other) is other
+
+
+@pytest.mark.gpu
+def test_checkpoint_preserves_seed_set_on_cpu_before_backward(lunar, gpu):
+    from lunarlearn.core.tensor import checkpoint
+
+    lunar.use_gpu(warmup=False)
+    lunar.set_seed(41)
+    expected = gpu.random.rand(11)
+    lunar.set_seed(13)
+    x = lunar.Tensor(gpu.ones(32), requires_grad=True)
+    out = checkpoint(lambda z: lunar.ops.dropout(z, keep_prob=0.5), x)
+    loss = out.sum()
+    lunar.use_cpu()
+    lunar.set_seed(41)
+    loss.backward()
+    lunar.use_gpu(warmup=False)
+    gpu.testing.assert_array_equal(gpu.random.rand(11), expected)
+
+
+@pytest.mark.gpu
+def test_checkpoint_lazy_dense_replays_dropout_after_initialization(lunar, gpu):
+    from lunarlearn.core.tensor import checkpoint
+    from lunarlearn.nn.layers.dense import Dense
+
+    lunar.use_gpu(warmup=False)
+    lunar.set_seed(43)
+    # Only the first forward draws weights before drawing the mask.
+    Dense(5).initialize((3,))
+    mask = (gpu.random.rand(4, 5) < 0.5) * 2.0
+    lunar.set_seed(43)
+    layer = Dense(5, keep_prob=0.5)
+    x = lunar.Tensor(gpu.arange(12).reshape(4, 3), requires_grad=True)
+    out = checkpoint(layer, x)
+    rx, rw, rb = (to_torch(t.data, requires_grad=True) for t in (x, layer.W, layer.b))
+    expected = (rx @ rw.T + rb) * to_torch(mask)
+    expected.sum().backward()
+    out.sum().backward()
+    assert_close_torch(out, expected)
+    for tensor, ref in ((x, rx), (layer.W, rw), (layer.b, rb)):
+        assert_close_torch(tensor.grad, ref.grad)
+
+
+@pytest.mark.gpu
+def test_checkpoint_replays_in_place_shuffle(lunar, gpu):
+    from lunarlearn.core.tensor import checkpoint
+
+    def segment(x):
+        weights = gpu.arange(12, dtype=gpu.float64)
+        gpu.random.shuffle(weights)
+        return x * lunar.Tensor(weights)
+
+    lunar.use_gpu(warmup=False)
+    lunar.set_seed(53)
+    expected = gpu.arange(12, dtype=gpu.float64)
+    gpu.random.shuffle(expected)
+    after = gpu.random.rand(5)
+    lunar.set_seed(53)
+    x = lunar.Tensor(gpu.ones(12), requires_grad=True)
+    out = checkpoint(segment, x)
+    out.sum().backward()
+    gpu.testing.assert_array_equal(out.data, expected)
+    gpu.testing.assert_array_equal(x.grad, expected)
+    gpu.testing.assert_array_equal(gpu.random.rand(5), after)
 
 
 @pytest.mark.parametrize("axis", [0, -1])

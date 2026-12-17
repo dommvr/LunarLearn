@@ -24,6 +24,8 @@ To nie jest zamiennik PyTorcha. Nie dodawaj funkcji „na zapas”.
   Format i cykl życia: `docs/plans/README.md`.
 - **`docs/archive/F0-F1.md`** i **`docs/archive/F2.md`** — zamknięte wpisy z F0–F2: weryfikacje, naprawione K, rozpatrzone Z i stare prompty.
   Nie czytaj ich na starcie. Wyszukaj w nich konkretny numer, gdy prompt albo wpis do niego odsyła.
+- **`docs/REMOTE_GPU.md`** — zdalne GPU (RTX 4090 na RunPod): kroki właściciela i działanie `scripts/remote_gpu.py`.
+  Zasady dla agenta są w §4.1.
 - **`docs/arch/00-inventory.md`** — mapa architektury (API, graf importów, cykle). Wygenerowana statycznie
   na commicie `681c9c4`; dobra jako mapa, ale **nie wykrywa błędów runtime** i może być nieaktualna.
 
@@ -59,7 +61,7 @@ conda activate lunarlearn
 python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -e ".[dev]"                                   # instalacja w trybie edytowalnym
 pytest                                                     # szybkie testy (domyślnie bez slow/gpu/network)
-pytest -m gpu                                              # testy GPU (wymagają CuPy + karty NVIDIA)
+pytest -m "gpu and not slow"                               # testy GPU lokalnie (CuPy + karta NVIDIA); pełne -m gpu na podzie (§4.1)
 pytest -m slow                                             # testy zbieżności / treningu
 pytest tests/core/test_ops_c.py -k matmul -x               # wąsko, podczas pracy
 ruff check lunarlearn tests                                # lint
@@ -71,6 +73,68 @@ poleceniem `pip install -e ".[gpu]"`. Polecenie użyte na stanowisku oraz wynik 
 
 Jeśli `pytest` zgłasza `PermissionError` dla katalogu `pytest-of-<użytkownik>` (np. w sandboksie Claude Code),
 uruchom go z `--basetemp=<katalog tymczasowy sesji>`; nie zmieniaj z tego powodu testów ani konfiguracji.
+
+### 4.1. Zdalne GPU — RTX 4090 na RunPod (D-087, D-088, D-090)
+
+Lokalna karta to GTX 1060 (Pascal, bez Tensor Cores). Cięższe przebiegi idą na pod RunPod z RTX 4090.
+Agent pracuje lokalnie, a pod służy tylko do uruchamiania komend. `scripts/remote_gpu.py` kopiuje drzewo robocze,
+razem z niezacommitowanymi zmianami, i uruchamia komendę przez SSH. Git, commity i STATUS.md zostają lokalnie.
+**Pod tworzy, zatrzymuje i usuwa tylko właściciel (D-090).** Przed zadaniem z podem właściciel tworzy nowy pod na Network Volume
+ze środowiskiem i zapisuje jego ID i adres. Agent nie włącza i nie zatrzymuje poda. Serwer MCP RunPod (`runpod`) służy mu
+tylko do odczytu stanu i adresu poda. Kroki właściciela i szczegóły: `docs/REMOTE_GPU.md`.
+Nazwy narzędzi MCP sprawdzone przy konfiguracji zapisuje STATUS.md („Środowisko zdalnego GPU”).
+**Claude Code uruchamia `scripts/remote_gpu.py` w narzędziu PowerShell, nie Bash.** W Git Bash skrypt trafia na `ssh` z Gita,
+który odrzuca jego opcje, więc każde połączenie kończy się kodem 255 (K-472).
+
+```bash
+python scripts/remote_gpu.py pod                          # ID poda i zapisany adres SSH
+python scripts/remote_gpu.py pod --address 203.0.113.7 22114   # adres z MCP: publiczne IP i port zmapowany na 22/tcp
+python scripts/remote_gpu.py check --wait 300             # czeka na SSH; połączenie, GPU, wersje, działające zadania
+python scripts/remote_gpu.py run -- pytest -m gpu -q      # sync + komenda; wynik na bieżąco, kod wyjścia jak zdalnie
+python scripts/remote_gpu.py start F3.13-amp -- python examples/03_char_gpt.py --device gpu --amp
+python scripts/remote_gpu.py status                       # zadania w tle i ich stan
+python scripts/remote_gpu.py log F3.13-amp --tail 60      # wersja kodu i koniec logu
+python scripts/remote_gpu.py stop F3.13-amp
+```
+
+- **Kiedy.** Gdy prompt tego wymaga (w PLAN.md linia „Agent · effort” ma dopisek „pod RTX 4090”). Także przy treningu
+  i testach zbieżności na GPU (`slow` z `gpu`, przykłady z `--device gpu`), pomiarach AMP i wydajności oraz gdy przebieg
+  na GTX 1060 trwałby ponad ~10 min. Lokalnie uruchamiaj `pytest -m "gpu and not slow"` (ok. 2 min). Pełne `pytest -m gpu`,
+  z testami treningowymi `slow`, idzie na pod (ok. 2 min wobec ok. 11 min na GTX 1060, D-094). Bez poda uruchom lokalnie
+  tylko testy `slow` z `gpu` z zakresu zadania. Na podzie uruchom pełne `pytest -m gpu` zawsze, gdy zadanie ma pod, oraz gdy
+  dotyczy AMP, `autocast` albo numeryki GPU.
+- **Długie komendy.** Wszystko, co trwa ponad ~5 min, uruchamiaj przez `start`. Takie zadanie przeżywa rozłączenie SSH
+  i nie blokuje narzędzia. Nazwa ma postać `<ID zadania>-<wariant>`, np. `F3.13-noamp`, i nie może się powtórzyć.
+  `status` i `log` sprawdzaj co kilka minut, nie w ciasnej pętli.
+- **Zapis wyników.** Przy każdym wyniku z GPU w STATUS.md podaj urządzenie (`RTX 4090, RunPod` albo `GTX 1060`)
+  i wersję kodu z `log` (`<sha> (clean)` albo `<sha> + uncommitted changes`). Czasy z różnych kart zapisuj osobno, z oznaczeniem karty.
+- **Przed przebiegami.** Działasz tylko na podzie o ID z `python scripts/remote_gpu.py pod`. Bez zapisanego ID
+  nie szukaj innego poda, tylko zgłoś to właścicielowi.
+  1. Odczytaj przez MCP (`get-pod`) stan poda i jego adres: publiczne IP i port publiczny zmapowany na `22/tcp`.
+  2. Jeśli pod ma stan `RUNNING`, a adres różni się od zapisanego, zapisz go przez `python scripts/remote_gpu.py pod --address IP PORT`.
+     Potem uruchom `check --wait 300`.
+  3. Jeśli pod nie działa (`EXITED`, brak poda, błąd), **nie włączaj go**. Zrób resztę zadania lokalnie, jeśli prompt na to pozwala,
+     zapisz w STATUS.md brakujące przebiegi i zgłoś właścicielowi, że potrzebny jest nowy pod (D-090).
+- **Nie zatrzymuj poda (D-090).** Pod zostaje włączony także po ostatnim przebiegu. Zatrzymuje go albo usuwa właściciel po raporcie.
+- **Granice MCP.** Wolno tylko odczytywać (pody, katalog GPU, ceny, rozliczenia). Nie wolno: włączać, zatrzymywać, restartować,
+  tworzyć, usuwać ani kończyć (terminate) podów, zmieniać konfiguracji poda (GPU, obraz, dyski, porty, zmienne)
+  ani ruszać wolumenów, szablonów, endpointów serverless, sekretów, rejestrów i ustawień konta. Jeśli potrzebujesz
+  czegoś spoza tej listy, przerwij i zapytaj właściciela. Gdy MCP nie działa (brak serwera albo autoryzacji), nie obchodź
+  tego, np. przez REST API z `curl` albo `runpodctl`. Jeśli pod działa i SSH przechodzi, pracuj dalej. W przeciwnym razie
+  zrób resztę lokalnie i zgłoś problem.
+- **Brak połączenia.** Kod 255 z `check` oznacza brak połączenia. Najpierw odczytaj adres przez MCP i w razie potrzeby
+  zapisz go przez `pod --address`. Jeśli kod dalej wynosi 255, nie zmieniaj `~/.ssh/config` i niczego nie instaluj ręcznie.
+  Zrób resztę zadania lokalnie, jeśli prompt na to pozwala, zapisz w STATUS.md brakujące przebiegi i zgłoś to właścicielowi.
+  Kod 3 oznacza brak środowiska na podzie: wolno wtedy uruchomić `setup`.
+- **Środowisko poda.** Nie instaluj pakietów poza `setup` i nie przenoś na pod kluczy ani haseł. Zmiana środowiska poda
+  to zmiana `scripts/remote_gpu_setup.sh` w osobnym zadaniu S, za zgodą właściciela.
+- **Jeden agent naraz.** `sync` podmienia kopię repo na podzie. Zadania w tle działają z własnej kopii
+  (`/workspace/runs/<nazwa>/src`), więc późniejszy `sync` ich nie zmienia.
+- **Koniec zadania.** `status` nie pokazuje działających zadań tej sesji (niepotrzebne zatrzymaj przez `stop`). Poda nie zatrzymuj.
+  W raporcie podaj czasy przebiegów na podzie (od–do, UTC), zadania w tle, które celowo zostawiłeś, i stan poda z MCP,
+  żeby właściciel wiedział, że może go zatrzymać.
+- Na podzie wyrocznia PyTorch też jest w wersji CPU, a TF32 jest wyłączone (`CUPY_TF32=0`). Wyniki float32 mieszczą się więc
+  w tych samych tolerancjach. `--basetemp` nie jest tam potrzebne.
 
 ## 5. Zasady testowania (najważniejsza sekcja)
 

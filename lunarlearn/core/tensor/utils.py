@@ -1,7 +1,11 @@
+from contextlib import ExitStack, contextmanager, nullcontext
+from dataclasses import dataclass
+from functools import cache, partialmethod
+
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
-from .tensor import Tensor, _checkpoint_scope
+from .tensor import Tensor, _checkpoint_scope, _CheckpointScope, _external_inputs
 from .parameter import Parameter
 from . import ops
 
@@ -51,13 +55,19 @@ def _operand_dtype(value, tensor):
     Choose the dtype of a number, list or array used in an operation with `tensor`.
 
     The value takes the dtype of the tensor, so 0.5 * x stays float16 for a float16 x.
-    It keeps its own kind only if that is higher (bool < integer < float). As in PyTorch,
+    It keeps its own kind only if that is higher (bool < integer < float < complex). As in PyTorch,
     integers then become int64, e.g. in 1 - mask, and floats get the backend dtype.
+    A complex literal uses complex128 for float64 and complex64 for float32 or float16
+    (NumPy has no complex32). For integer and bool tensors the backend float dtype
+    determines the complex precision. Explicit casts do not use these rules.
     """
     rank = {"b": 0, "u": 1, "i": 1, "f": 2}
     kind = np.asarray(value).dtype.kind
     if rank.get(kind, 3) <= rank.get(tensor.dtype.kind, 3):
         return tensor.dtype
+    if kind == "c":
+        precision = tensor.dtype if tensor.dtype.kind == "f" else backend.DTYPE
+        return np.complex128 if precision == np.float64 else np.complex64
     return np.int64 if kind in "ui" else backend.DTYPE
 
 def normalize_index(idx):
@@ -146,9 +156,193 @@ def debug_topo(tensor: Tensor):
     for node in tensor._topological_order():
         print(f"{node.grad_fn} -> {node.shape}")
 
-def _checkpoint_forward(fn, args, kwargs):
-    """Run fn and find the differentiable tensors it reads from the outer graph."""
-    scope = object()
+# ======================================================
+# Gradient checkpointing
+# ======================================================
+@cache
+def _cupy_draw_log():
+    """
+    Build the class that stands in for CuPy's global generator during a checkpointed segment.
+
+    NumPy can copy the state of its generator, so a recomputation starts from that copy. CuPy
+    draws from a cuRAND generator, whose state cannot be read. Its seed and position would not
+    be enough either. The default generator interleaves 4096 subsequences, and a float64 or
+    normal draw can move some of them further than others, so no single position describes the
+    state. The log therefore keeps the drawn values. They are stored in host memory, because
+    checkpointing is meant to save memory on the GPU.
+
+    Returns:
+        type: Subclass of cupy.random.RandomState, created on first use as CuPy is optional.
+    """
+    import cupy
+
+    class DrawLog(cupy.random.RandomState):
+        """Record draws from `source`, or repeat `draws` if `source` is None."""
+
+        def __init__(self, source, draws=()):
+            # The base initializer would create another cuRAND generator
+            self.source = source
+            self.draws = list(draws)
+
+        def _draw(self, name, *args, **kwargs):
+            # Arguments may be arrays, which have no single truth value, so compare their text
+            call = f"{name}{args}{kwargs}"
+            if self.source is not None:
+                values = getattr(self.source, name)(*args, **kwargs)
+                self.draws.append((call, cupy.asnumpy(values)))
+                return values
+
+            while self.draws:
+                recorded_call, values = self.draws.pop(0)
+                if recorded_call == call:
+                    return cupy.asarray(values)
+                # Skip draws that are not repeated, such as the initial values of lazy weights
+            raise RuntimeError(
+                f"Checkpoint recomputation called cupy.random.{name} with arguments that the forward "
+                "pass did not use. Make the function repeat its draws or pass preserve_rng_state=False."
+            )
+
+        def seed(self, seed=None):
+            # The recorded values already follow any seed set inside the segment
+            if self.source is not None:
+                self.source.seed(seed)
+
+        def shuffle(self, a):
+            # Works in place, so record the permutation instead of the result
+            a[:] = a[self.permutation(len(a))]
+
+    for name, member in vars(cupy.random.RandomState).items():
+        if callable(member) and not name.startswith("_") and name not in ("seed", "shuffle"):
+            setattr(DrawLog, name, partialmethod(DrawLog._draw, name))
+    return DrawLog
+
+@contextmanager
+def _cupy_generator(generator):
+    """Make `generator` the global CuPy generator and restore the previous one on exit."""
+    import cupy
+
+    previous = cupy.random.get_random_state()
+    cupy.random.set_random_state(generator)
+    try:
+        yield
+    finally:
+        cupy.random.set_random_state(previous)
+
+@dataclass
+class _RngState:
+    """Generator state at segment entry, with a draw log added on first GPU use."""
+
+    numpy_state: tuple
+    seed: int
+    pending: bool
+    cupy_draws: list | None = None
+
+
+@contextmanager
+def _record_rng():
+    """Record nested segments from the outside in, restoring generators in reverse order."""
+    recorded = _RngState(np.random.get_state(), backend.SEED, backend._CUPY_SEED_PENDING)
+    with ExitStack() as stack:
+        def start_recording():
+            if recorded.cupy_draws is not None:
+                return
+            import cupy
+
+            log = _cupy_draw_log()(cupy.random.get_random_state())
+            stack.enter_context(_cupy_generator(log))
+            recorded.cupy_draws = log.draws
+
+        if not recorded.pending:
+            # CuPy is already active. A direct random draw may precede any tensor operation.
+            start_recording()
+        else:
+            # A transfer, device scope or captured GPU tensor may activate CuPy later.
+            recorders = backend._gpu_recorders
+            token = recorders.set((*recorders.get(), start_recording))
+            stack.callback(recorders.reset, token)
+        yield recorded
+
+@contextmanager
+def _replay_rng(recorded):
+    """
+    Repeat the recorded draws in this block without changing the global generators.
+
+    Args:
+        recorded (_RngState or None): Result of `_record_rng`. None draws new values.
+    """
+    if recorded is None:
+        yield
+        return
+
+    if recorded.cupy_draws:
+        # Apply the caller's seed once before replaying draws. An empty log can
+        # belong to a CPU-only segment and must not consume a pending GPU seed.
+        backend._apply_pending_seed()
+    current_seed = backend.SEED, backend._CUPY_SEED_PENDING
+    current_state = np.random.get_state()
+    try:
+        np.random.set_state(recorded.numpy_state)
+        backend.SEED, backend._CUPY_SEED_PENDING = recorded.seed, recorded.pending
+        if recorded.cupy_draws is None:
+            yield
+        else:
+            with _cupy_generator(_cupy_draw_log()(None, recorded.cupy_draws)):
+                yield
+    finally:
+        backend.SEED, backend._CUPY_SEED_PENDING = current_seed
+        np.random.set_state(current_state)
+
+def _backend_settings():
+    """Capture the device and precision fields managed by _BackendScope."""
+    return (
+        backend.xp, backend.USING, backend.DTYPE, backend.C_DTYPE,
+        backend.GLOBAL_DTYPE, backend.MIXED_PRECISION,
+    )
+
+def _set_backend_settings(settings):
+    """Restore the fields directly so switching scopes cannot consume a pending seed."""
+    (
+        backend.xp, backend.USING, backend.DTYPE, backend.C_DTYPE,
+        backend.GLOBAL_DTYPE, backend.MIXED_PRECISION,
+    ) = settings
+
+@contextmanager
+def _replay_backend(settings):
+    """Use the forward device and precision only while recomputing the segment."""
+    previous = _backend_settings()
+    try:
+        _set_backend_settings(settings)
+        yield
+    finally:
+        _set_backend_settings(previous)
+
+@contextmanager
+def _replay_autocast(enabled, compute_dtype):
+    """
+    Apply the casting policy of the forward pass in this block.
+
+    `amp.autocast` does not fit here, because leaving the outermost one also decides whether
+    later losses are scaled. Recomputation is not a new forward pass, so it must not affect that.
+
+    Args:
+        enabled (bool): Whether operations cast their operands.
+        compute_dtype (dtype or None): Dtype override of FP16-safe operations.
+    """
+    # Import here because amp imports Tensor
+    from lunarlearn.amp import amp
+
+    state = amp.STATE
+    previous = state.enabled, state.compute_dtype
+    state.enabled, state.compute_dtype = enabled, compute_dtype
+    state.depth += 1  # an autocast inside the segment stays nested, as in the forward pass
+    try:
+        yield
+    finally:
+        state.depth -= 1
+        state.enabled, state.compute_dtype = previous
+
+def _checkpoint_forward(scope, fn, args, kwargs):
+    """Run fn in the given scope and find the differentiable tensors it reads from the outer graph."""
     token = _checkpoint_scope.set(scope)
     try:
         out = fn(*args, **kwargs)
@@ -158,38 +352,45 @@ def _checkpoint_forward(fn, args, kwargs):
     if not isinstance(out, Tensor) or out.dtype.kind not in "fc":
         return out, ()
 
-    # Stop at tensors created outside fn. Positional arguments, keyword arguments
-    # and captured parameters can all be dependencies of the same checkpoint.
-    inputs, seen = [], set()
-    stack = [out]
-    while stack:
-        tensor = stack.pop()
-        if tensor in seen:
-            continue
-        seen.add(tensor)
-        if getattr(tensor, "_checkpoint_scope", None) is scope:
-            # Recomputation builds a graph. No-grad results carry only external inputs.
-            if tensor.requires_grad and tensor._prev:
-                dependencies = tuple(tensor._prev)
-            else:
-                dependencies = tensor._checkpoint_inputs
-            stack.extend(reversed(dependencies))
-        elif tensor.requires_grad:
-            inputs.append(tensor)
-    return out, tuple(inputs)
+    # Positional arguments, keyword arguments and captured parameters can all be
+    # dependencies of the same checkpoint.
+    return out, _external_inputs(out, scope)
 
-def checkpoint(fn, *args, **kwargs):
+def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     """
     Compute `fn(*args, **kwargs)` and recompute its intermediates during backward.
 
-    Forward runs under no_grad(). Each operation carries its external differentiable
+    Forward runs with autograd off. Each operation carries its external differentiable
     inputs forward so intermediate tensors can be freed as soon as they are unused.
+    Results computed under no_grad() inside `fn` are constants, as without checkpointing.
     During backward, recomputation stops gradient propagation at those inputs. The outer
     pass combines their contributions before running hooks or visiting their parents.
+
+    Initialize lazy weights before calling checkpoint. It cannot discover layers
+    inside an arbitrary callable. Random draws used only to initialize weights
+    during forward would shift subsequent draws (such as dropout) during replay.
+
+    The gradient is correct only if recomputation repeats the forward pass. For y = x * r
+    with a random r, dy/dx = r, so a new draw would give the derivative of another function.
+    Recomputation uses the device, precision and `autocast` settings of the forward pass,
+    wherever `backward()` is called. Draws from `np.random` are repeated
+    from a saved state. Draws from `cupy.random` are copied to host memory, e.g. 8 bytes per
+    element of a dropout mask. Recording starts when LunarLearn first uses the GPU, including
+    through a captured tensor, transfer or device scope. If CuPy is already seeded, recording
+    starts at segment entry. CPU-only runs do not initialize CUDA. Separate generators are
+    not covered.
+
+    `backward()` rejects a graph with complex tensors before it changes any gradient. A complex
+    intermediate inside `fn` is not a part of this graph, so only recomputation finds it. Other
+    leaves may then already hold gradients of the interrupted pass. Clear them before another
+    `backward()`.
 
     Args:
         fn (callable): Function/layer to run with checkpointing.
         *args: Positional Tensor/non-Tensor arguments.
+        preserve_rng_state (bool): Repeat the random draws of the forward pass and leave the
+            global generators unchanged by recomputation. False saves the copies if `fn` is
+            deterministic. Defaults to True.
         **kwargs: Keyword arguments.
 
     Returns:
@@ -198,13 +399,24 @@ def checkpoint(fn, *args, **kwargs):
 
     Raises:
         TypeError: If the function returns a non-Tensor during differentiation.
-        RuntimeError: If recomputation uses different differentiable inputs.
+        RuntimeError: During backward, if recomputation uses different differentiable inputs,
+            changes the output shape, finds a complex intermediate or makes different draws
+            from CuPy's generator.
     """
-    if not backend.is_grad_enabled():
+    outer = _checkpoint_scope.get()
+    if not backend.is_grad_enabled() or (outer is not None and not outer.recomputing):
+        # The forward pass of an outer checkpoint collects the inputs of this segment itself,
+        # even under enabled_grad(), where its earlier results have inputs but no graph.
         return fn(*args, **kwargs)
 
-    with backend.no_grad():
-        out, inputs = _checkpoint_forward(fn, args, kwargs)
+    # Import here because amp imports Tensor
+    from lunarlearn.amp import amp
+
+    autocast_settings = amp.STATE.enabled, amp.STATE.compute_dtype
+    settings = _backend_settings()
+    recording = _record_rng() if preserve_rng_state else nullcontext()
+    with backend._grad_mode(False, by_checkpoint=True), recording as recorded_rng:
+        out, inputs = _checkpoint_forward(_CheckpointScope(recomputing=False), fn, args, kwargs)
 
     if not isinstance(out, Tensor):
         if any(isinstance(a, Tensor) and a.requires_grad for a in (*args, *kwargs.values())):
@@ -214,37 +426,84 @@ def checkpoint(fn, *args, **kwargs):
     if not inputs:
         return out.detach()
 
-    out_cp = Tensor(out.data, requires_grad=True, dtype=out.dtype, device=out.device)
+    out_cp = Tensor(out.data, dtype=out.dtype, device=out.device)
+    out_cp._inherit_grad(*inputs)
     out_cp.is_leaf = False
     out_cp.grad_fn = "checkpoint"
 
     def _backward():
-        with backend.enabled_grad():
-            re_out, re_inputs = _checkpoint_forward(fn, args, kwargs)
-            if not isinstance(re_out, Tensor):
-                raise TypeError("Recomputed output must be a Tensor.")
-            if re_out.shape != out_cp.shape:
-                raise RuntimeError(
-                    f"Checkpoint recomputed shape {re_out.shape}, expected {out_cp.shape}."
-                )
-            boundary = {t for t in inputs if t.requires_grad}
-            if set(re_inputs) != boundary:
-                raise RuntimeError("Checkpoint recomputation used different differentiable inputs.")
-            if re_out.requires_grad:
-                for parent, contribution in re_out._backpropagate(out_cp.grad, stop_at=boundary).items():
-                    parent._accumulate_grad(contribution)
+        scope = _CheckpointScope(recomputing=True)
+        try:
+            with backend.enabled_grad():
+                with _replay_backend(settings), _replay_rng(recorded_rng), _replay_autocast(*autocast_settings):
+                    re_out, re_inputs = _checkpoint_forward(scope, fn, args, kwargs)
+                if not isinstance(re_out, Tensor):
+                    raise TypeError("Recomputed output must be a Tensor.")
+                if re_out.shape != out_cp.shape:
+                    raise RuntimeError(
+                        f"Checkpoint recomputed shape {re_out.shape}, expected {out_cp.shape}."
+                    )
+                boundary = {t for t in inputs if t.requires_grad}
+                if set(re_inputs) != boundary:
+                    raise RuntimeError("Checkpoint recomputation used different differentiable inputs.")
+                if re_out.requires_grad:
+                    contributions = re_out._backpropagate(out_cp.grad, stop_at=boundary)
+                    for parent, contribution in contributions.items():
+                        parent._accumulate_grad(contribution)
+        finally:
+            # Another pass recomputes the segment, so this graph is never reused, also if fn
+            # raised halfway. The outer backward() releases only its own graph, which ends
+            # at the boundary.
+            scope.release_graph()
 
     out_cp._backward = _backward
     out_cp._prev = inputs
     return out_cp
 
 
-def _to_tuple(x, dim):
+def _to_tuple(x, dim, *, name="value", minimum=None):
+    """Expand a spatial option, optionally checking layer arguments before conversion."""
     if isinstance(x, (int, np.integer)):
-        return (int(x),) * dim
-    if isinstance(x, (tuple, list)) and len(x) == dim:
-        return tuple(int(v) for v in x)
-    raise ValueError(f"Expected int or tuple/list of length {dim}, got {x!r}")
+        values = (x,) * dim
+    elif isinstance(x, (tuple, list)) and len(x) == dim:
+        values = x
+    else:
+        raise ValueError(f"{name} must be an int or tuple/list of length {dim}, got {x!r}")
+
+    if minimum is not None and any(
+        not isinstance(v, (int, np.integer)) or isinstance(v, bool) or v < minimum
+        for v in values
+    ):
+        raise ValueError(f"{name} must contain only integers >= {minimum}, got {x!r}")
+    return tuple(int(v) for v in values)
+
+
+def _window_padding(kernel_size, dilation, padding):
+    """Return (left, right) per axis for a window or its transpose's crop origin."""
+    if padding != "same":
+        return tuple((p, p) for p in _to_tuple(padding, len(kernel_size)))
+
+    widths = []
+    for k, d in zip(kernel_size, dilation, strict=True):
+        total = d * (k - 1)
+        left = total // 2
+        widths.append((left, total - left))
+    return tuple(widths)
+
+
+def _window_geometry(spatial, kernel_size, strides, padding, dilation=1):
+    """Return spatial padding pairs and output sizes for convolution or pooling."""
+    dim = len(spatial)
+    kernel = _to_tuple(kernel_size, dim)
+    stride = _to_tuple(strides, dim)
+    dilation = _to_tuple(dilation, dim)
+    widths = _window_padding(kernel, dilation, padding)
+    output = []
+    for n, k, s, d, (left, right) in zip(spatial, kernel, stride, dilation, widths, strict=True):
+        effective = d * (k - 1) + 1
+        # With 'same', left + right = effective - 1, giving ceil(n / s).
+        output.append((n + left + right - effective) // s + 1)
+    return widths, tuple(output)
 
 
 def _prod(xs):
@@ -1172,7 +1431,7 @@ def _validate_window(spatial, kernel_size, dilation):
 
 def _normalize_groups(groups):
     """Use a Python integer for channel counts and slice indices."""
-    if not isinstance(groups, (int, np.integer)) or groups < 1:
+    if isinstance(groups, bool) or not isinstance(groups, (int, np.integer)) or groups < 1:
         raise ValueError(f"groups must be a positive integer, got {groups!r}")
     return int(groups)
 

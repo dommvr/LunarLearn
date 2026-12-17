@@ -1,3 +1,5 @@
+import sys
+import weakref
 from contextvars import ContextVar
 
 import numpy as np
@@ -5,19 +7,112 @@ import numpy as np
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 
+
+def _check_real_list(values, dtype):
+    """Reject the array of a complex list if a cast to dtype would drop its imaginary parts."""
+    # A cast to bool uses both parts, as bool(1j) is True
+    if values.dtype.kind == "c" and np.dtype(dtype).kind in "iuf":
+        raise TypeError(
+            f"Cannot convert a list with complex numbers to the real dtype {np.dtype(dtype)}. "
+            "Use dtype='complex64' or 'complex128', or pass only the real parts."
+        )
+
+
+def _integer_list_array(data, dtype):
+    """Apply Python integer range checks to lists, including NumPy scalar elements."""
+    values = np.asarray(data)
+    _check_real_list(values, dtype)
+    if values.dtype.kind in "iu" and values.size:
+        # A cast of the array itself would wrap. Only its bounds need checking.
+        np.array([int(values.min()), int(values.max())], dtype=dtype)
+    elif values.dtype.kind in "fO":
+        # Mixing signed and large unsigned integers can infer float64 and lose bits.
+        # Recover the original scalars before converting them to the target dtype.
+        original = np.asarray(data, dtype=object)
+        scalars = (int(v) if isinstance(v, np.integer) else v for v in original.flat)
+        return np.fromiter(scalars, dtype=dtype, count=original.size).reshape(original.shape)
+    return values.astype(dtype, copy=False)
+
+
+# ======================================================
+# Gradient checkpointing
+# ======================================================
 _checkpoint_scope = ContextVar("checkpoint_scope", default=None)
 
 
+class _CheckpointScope:
+    """
+    One run of a checkpointed segment, stored on every tensor created in that run.
+
+    The forward pass builds no graph, so its results carry their external inputs instead
+    (see `_record_checkpoint_inputs`). Recomputation builds a private graph. Its scope lists
+    all new tensors, because a segment that raises returns no result from which the graph
+    could be found and released.
+
+    Args:
+        recomputing (bool): Whether this run builds the graph during backward.
+    """
+
+    def __init__(self, recomputing):
+        self.recomputing = recomputing
+        if recomputing:
+            self._tensors = []
+        else:
+            # The forward pass of a nested checkpoint is a part of the recomputation around it
+            outer = _checkpoint_scope.get()
+            self._tensors = None if outer is None else outer._tensors
+
+    def add(self, tensor):
+        """Mark a new tensor as created in this run."""
+        tensor._checkpoint_scope = self
+        tensor._checkpoint_inputs = ()
+        if self._tensors is not None:
+            # A weak reference does not keep temporary results and their arrays alive
+            self._tensors.append(weakref.ref(tensor))
+
+    def release_graph(self):
+        """Release the graph built during recomputation. Graphs of external tensors stay intact."""
+        for reference in self._tensors:
+            tensor = reference()
+            if tensor is not None and tensor._prev:
+                tensor._unlink()
+        self._tensors.clear()
+
+
+def _external_inputs(tensor, scope):
+    """Find the differentiable tensors from outside the segment that `tensor` depends on."""
+    inputs, seen = [], set()
+    stack = [tensor]
+    while stack:
+        t = stack.pop()
+        if t in seen:
+            continue
+        seen.add(t)
+        if getattr(t, "_checkpoint_scope", None) is scope:
+            # Recomputation and enabled_grad() build a graph. Other results carry their inputs.
+            has_graph = t.requires_grad and t._prev
+            stack.extend(reversed(tuple(t._prev) if has_graph else t._checkpoint_inputs))
+        elif t.requires_grad:
+            inputs.append(t)
+    return tuple(inputs)
+
+
 def _record_checkpoint_inputs(out, *parents):
-    """Keep the segment's external inputs in order of first use."""
+    """
+    Keep the segment's external inputs in order of first use.
+
+    Results created in the user's no_grad() are constants and get no inputs, as in
+    recomputation, where they have no graph. An input recorded by mistake would become
+    a parent of the checkpoint, and backward() would release its graph.
+    """
     scope = _checkpoint_scope.get()
-    if scope is None:
+    if scope is None or not (backend.is_grad_enabled() or backend._CHECKPOINT_NO_GRAD):
         return
 
     inputs = []
     for parent in parents:
         if getattr(parent, "_checkpoint_scope", None) is scope:
-            inputs.extend(parent._checkpoint_inputs)
+            inputs.extend(_external_inputs(parent, scope) if parent._prev else parent._checkpoint_inputs)
         elif parent.requires_grad:
             inputs.append(parent)
     # Keeping only these inputs lets intermediate tensors and their arrays be freed.
@@ -30,7 +125,9 @@ class Tensor(Stateful):
     Args:
         data (Tensor or array-like): Values to copy, including scalars.
         requires_grad (bool): Track gradients. Defaults to False. A tensor
-            input also passes on its gradient flag.
+            input also passes on its gradient flag. Complex data supports forward
+            operations only. A real input may produce a complex intermediate, but
+            backward cannot propagate through it.
         dtype (str or dtype, optional): Defaults to the input tensor's dtype
             or the current backend dtype for other inputs.
         device (str, optional): 'cpu', 'gpu' or 'cuda'. By default tensors
@@ -38,9 +135,12 @@ class Tensor(Stateful):
             scalars and NumPy arrays use the current backend.
 
     Raises:
-        ValueError: If the device name is unsupported.
-        OverflowError: If a Python integer does not fit the requested integer dtype.
-        TypeError: If a scalar cannot be converted to the requested dtype.
+        ValueError: If the device name is unsupported or a complex tensor requests gradients.
+        OverflowError: If an integer scalar or list element is outside the requested
+            integer dtype. Existing arrays use the casting rules of `astype`.
+        TypeError: If a scalar or list element cannot be converted to the dtype, e.g. a
+            complex number to a real one. This includes the default dtype. Casting an
+            existing complex array only warns that the imaginary part is lost.
         ImportError: If the requested GPU requires a missing CuPy installation.
         RuntimeError: If CUDA cannot access the requested GPU.
     """
@@ -52,20 +152,28 @@ class Tensor(Stateful):
         if isinstance(data, Tensor):
             device = data.device if device is None else device
             dtype = data.dtype if dtype is None else dtype
-            self.requires_grad = requires_grad or data.requires_grad
+            requires_grad = requires_grad or data.requires_grad
             data = data.data
         else:
             if device is None:
                 device = "gpu" if backend.device_of(data) == "gpu" else backend.get_device()
             dtype = backend.DTYPE if dtype is None else dtype
-            self.requires_grad = requires_grad and backend.is_grad_enabled()
+            requires_grad = requires_grad and backend.is_grad_enabled()
 
+        if isinstance(data, np.integer):
+            # NumPy integer scalars wrap on conversion, Python integers check the range.
+            data = int(data)
         if np.isscalar(data):
-            # Casting an existing array would silently wrap out-of-range integers.
             self.data = backend.to_device(np.array(data, dtype=dtype), device)
+        elif isinstance(data, (tuple, list)) and np.dtype(dtype).kind in "iu":
+            self.data = backend.to_device(_integer_list_array(data, dtype), device)
         else:
-            self.data = backend.to_device(data, device).astype(dtype)
+            values = backend.to_device(data, device)
+            if isinstance(data, (tuple, list)):
+                _check_real_list(values, dtype)
+            self.data = values.astype(dtype)
         self.dtype = self.data.dtype
+        self.requires_grad = requires_grad
         self.grad = None
         self.grad_fn = None
         self._activation_hooks = []
@@ -75,10 +183,10 @@ class Tensor(Stateful):
         self.is_leaf = True
         self._backward = lambda: None
         self._prev = ()
+        self._graph_released = False
         scope = _checkpoint_scope.get()
         if scope is not None:
-            self._checkpoint_scope = scope
-            self._checkpoint_inputs = ()
+            scope.add(self)
 
     def state_dict(self):
         return {
@@ -88,7 +196,11 @@ class Tensor(Stateful):
         }
     
     def load_state_dict(self, state):
-        """Restore data, gradient and tracking flag on this tensor's device."""
+        """Restore data, gradient and tracking flag. Complex autograd state raises ValueError."""
+        if state.get("requires_grad", self.requires_grad) and (
+            np.iscomplexobj(state.get("data")) or np.iscomplexobj(state.get("grad"))
+        ):
+            raise ValueError("Cannot load complex data or gradients into a tensor that tracks gradients.")
         if "data" in state:
             self.data[...] = backend.to_device(state["data"], self.device)
         if "grad" in state:
@@ -349,8 +461,9 @@ class Tensor(Stateful):
         returns to the source device and _parent_grads restores the source dtype.
         """
         differentiable = data.dtype.kind in "fc"
-        requires_grad = self.requires_grad and differentiable
-        out = Tensor(data, requires_grad=requires_grad, dtype=data.dtype, device=backend.device_of(data))
+        out = Tensor(data, dtype=data.dtype, device=backend.device_of(data))
+        if differentiable:
+            out._inherit_grad(self)
         if out.requires_grad:
             out.is_leaf = False
             out.grad_fn = name
@@ -380,6 +493,7 @@ class Tensor(Stateful):
         Args:
             hook_fn (Callable): A function that takes the total gradient of the pass as an array
                 (the sum over all uses of this tensor) and returns a replacement or None.
+                A complex replacement makes `backward()` raise RuntimeError.
         Returns:
             The hook function (so it can be removed later if desired).
         """
@@ -484,11 +598,32 @@ class Tensor(Stateful):
     # ======================================================
     # Autograd
     # ======================================================
+    @property
+    def requires_grad(self):
+        """Whether autograd tracks this tensor. Only real tensors can opt in."""
+        return self._requires_grad
+
+    @requires_grad.setter
+    def requires_grad(self, requires):
+        if requires and self.data.dtype.kind == "c":
+            raise ValueError("Complex tensors do not support autograd. Use requires_grad=False.")
+        self._requires_grad = requires
+
+    def _inherit_grad(self, *parents):
+        """Keep complex operation results in the graph so backward can reject the whole path."""
+        self._requires_grad = backend.is_grad_enabled() and any(p.requires_grad for p in parents)
+
     def requires_grad_(self, requires=True):
         """
         Set requires_grad in-place.
         Args:
-            requires (bool): track gradients if True.
+            requires (bool): Track gradients if True (default).
+
+        Returns:
+            Tensor: This tensor.
+
+        Raises:
+            ValueError: If enabling gradients on a complex tensor.
         """
         self.requires_grad = requires
         return self
@@ -503,10 +638,17 @@ class Tensor(Stateful):
     def visualize(self, mode="text", indent=0, visited=None):
         """
         Visualize the autograd graph.
-        mode="text" -> prints a tree structure
+        mode="text" -> prints a tree, using ASCII for streams without the Unicode arrow
         mode="graph" -> renders with Graphviz (requires graphviz installed)
+
+        `backward()` releases the graph, so call this method first or pass retain_graph=True.
         """
         if mode == "text":
+            arrow = "↳"
+            try:
+                arrow.encode(getattr(sys.stdout, "encoding", None) or "utf-8")
+            except UnicodeEncodeError:
+                arrow = "->"
             if visited is None:
                 visited = set()
 
@@ -523,7 +665,7 @@ class Tensor(Stateful):
                 print(f"{prefix}{node_type} [{grad_info}]")
 
                 if t in visited:
-                    print(f"{prefix}  ↳ (already visited)")
+                    print(f"{prefix}  {arrow} (already visited)")
                     continue
                 visited.add(t)
 
@@ -541,8 +683,8 @@ class Tensor(Stateful):
                     for p in t._prev:
                         dot.edge(str(id(p)), str(id(t)))
                 return dot
-            except ImportError:
-                raise ImportError("Graphviz is not installed. Run `pip install graphviz`")
+            except ImportError as exc:
+                raise ImportError("Graphviz is not installed. Run `pip install graphviz`") from exc
         else:
             raise ValueError("mode must be 'text' or 'graph'")
 
@@ -620,7 +762,7 @@ class Tensor(Stateful):
             for t, saved_grad in zip(tensors, saved, strict=True):
                 t.grad = saved_grad
 
-    def backward(self, grad=None):
+    def backward(self, grad=None, retain_graph=False):
         """
         Backpropagate gradients through the computation graph.
 
@@ -632,13 +774,29 @@ class Tensor(Stateful):
         x passes it on to its parents. Leaves and tensors marked with `retain_grad()` add
         dL/dx to their `grad`, which therefore accumulates over several calls.
 
+        Afterwards the graph is released, even if the pass fails. Intermediate tensors that
+        are not used elsewhere are freed at once, and the others keep their data and `grad`.
+        A leaf has no graph, so `backward()` may be called on it any number of times.
+
         Args:
             grad (xp.ndarray or Tensor, optional): Gradient of L with respect to this tensor,
                 of the same shape. Defaults to one, only for single-element tensors.
+            retain_graph (bool): Keep the graph and its intermediate results in memory for
+                another backward pass, e.g. when two losses share a part of the graph.
+                Defaults to False.
 
         Raises:
-            RuntimeError: If grad is missing for a tensor with more than one element
-                or its shape or device differs from that of this tensor.
+            RuntimeError: If grad is missing for a tensor with more than one element,
+                its shape or device differs from that of this tensor, the gradient or
+                a tracked tensor is complex, or an earlier pass released part of the graph.
+                Also if a gradient hook returns a complex array. Tensors visited before
+                this hook may already have their gradients.
+
+        Example:
+            >>> x = Tensor([1.0, 2.0], requires_grad=True)
+            >>> loss = (x * x).sum()
+            >>> loss.backward(retain_graph=True)  # x.grad = [2, 4]
+            >>> loss.backward()                   # x.grad = [4, 8], the graph is released
         """
         if isinstance(grad, Tensor):
             grad = grad.data
@@ -652,15 +810,56 @@ class Tensor(Stateful):
         if not self.requires_grad:
             return
 
-        self._backpropagate(grad)
+        try:
+            self._backpropagate(grad)
+        finally:
+            if not retain_graph:
+                self._release_graph()
+
+    def _release_graph(self):
+        """
+        Unlink the tensors of this tensor's graph from their parents and backward rules.
+
+        The backward rule of an operation is a closure that reads `out.grad`, and `out`
+        stores that closure:
+
+            out -> out._backward -> out
+
+        Reference counting cannot free such a cycle. Until Python's cyclic garbage collector
+        runs, it keeps `out`, its parents and all their arrays in memory. The collector counts
+        objects, not bytes, so on a GPU the memory may run out first.
+        """
+        for t in self._topological_order():
+            if t._prev:
+                t._unlink()
+
+    def _unlink(self):
+        """Drop the parents and the backward rule of this tensor."""
+        self._prev = ()
+        self._backward = lambda: None
+        # Without its parents the tensor would look like the start of a graph,
+        # and another pass would silently stop here.
+        self._graph_released = True
 
     def _backpropagate(self, grad, stop_at=()):
         """Propagate gradients and return contributions at the given graph boundary."""
+        order = self._topological_order(grad_only=True, stop_at=stop_at)
+        # Check before the first hook or gradient, so that a rejected pass changes neither
+        if grad.dtype.kind == "c" or any(t.data.dtype.kind == "c" for t in order):
+            raise RuntimeError(
+                "Backward through complex tensors is unsupported. Use real inputs and intermediates."
+            )
+        if any(t._graph_released for t in order):
+            raise RuntimeError(
+                "Cannot run backward through a graph that an earlier backward() released. "
+                "Call the earlier backward with retain_graph=True or repeat the forward pass."
+            )
+
         # dL/dt of this pass only. Tensor.grad may also hold the results of earlier passes,
         # which were already propagated.
         pass_grads = {self: grad.astype(self.dtype, copy=False)}
 
-        for t in reversed(self._topological_order(grad_only=True, stop_at=stop_at)):
+        for t in reversed(order):
             if t in stop_at:
                 # The outer pass runs hooks and stores gradients for these tensors.
                 continue
@@ -672,8 +871,14 @@ class Tensor(Stateful):
                 grad = grad.copy()  # a hook may modify it in place
             for hook in t._grad_hooks:
                 new_grad = hook(grad)
-                if new_grad is not None:
-                    grad = new_grad
+                if new_grad is None:
+                    continue
+                if np.iscomplexobj(new_grad):
+                    # A leaf would store it, and a cast further on would drop the imaginary part
+                    raise RuntimeError(
+                        "A gradient hook returned a complex array. Gradients of real tensors must be real."
+                    )
+                grad = new_grad
 
             if t.is_leaf or t._retain_grad:
                 # Always a new array, as other tensors may share this one

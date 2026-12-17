@@ -3,17 +3,21 @@ from lunarlearn.core import Tensor, ops
 
 
 def make_pad_mask(seq: Tensor, pad_idx=0):
-    xp = backend.xp
-    # seq: (B, L)
+    """Return a (B, 1, 1, L) keep mask for IDs (B, L), or None without padding."""
+    if pad_idx is None:
+        return None
+    xp = backend.get_array_module(seq.data)
     mask = (seq != pad_idx).astype(backend.DTYPE)
     return mask[:, xp.newaxis, xp.newaxis, :]  # (B,1,1,L)
 
 def make_causal_mask(L):
+    """Keep keys j <= i for L queries, returning shape (1, 1, L, L)."""
     xp = backend.xp
     return xp.tril(xp.ones((L, L), dtype=backend.DTYPE))[xp.newaxis, xp.newaxis, :, :]
 
 def merge_masks(pad_mask=None, causal_mask=None):
-    if pad_mask is None: 
+    """Intersect broadcastable keep masks, treating None as unrestricted."""
+    if pad_mask is None:
         return causal_mask
     if causal_mask is None:
         return pad_mask

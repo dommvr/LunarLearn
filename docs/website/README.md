@@ -7,7 +7,7 @@ potem sama strona. Tu nie ma kodu strony ani grafik.
 |---|---|
 | `README.md` | koncepcja, mapa strony, zasady wspólne, rejestr danych, sesje |
 | `page-template.md` | szablon specyfikacji podstrony |
-| `pages/<slug>.md` | specyfikacja jednej podstrony. Wzorzec: `pages/autograd.md` |
+| `pages/<slug>.md` | specyfikacja jednej podstrony. Wzorzec: `pages/autograd.md`. Strona główna: `pages/home.md` |
 
 Stan biblioteki opisany w tych plikach odpowiada commitowi `7dc109a`, jeśli nie podano innego.
 Źródłem prawdy o stanie modułów pozostaje `docs/STATUS.md`.
@@ -52,7 +52,7 @@ do pliku w repo, który to robi.
 
 | P | Slug | Prefiks | Główna wizualizacja i interakcja | Źródło | Stan | Na co czekają dane |
 |---|---|---|---|---|---|---|
-| 1 | `/` (Home) | HO | Mała sieć uczy się na żywo. Przycisk „krok” pokazuje forward, backward i zmianę wag. | B | — | wyniki M1–M4 |
+| 1 | `/` (Home) | HO | Mała sieć (2–4–1, `tanh`) uczy się na żywo odróżniać dwa okręgi punktów. Pauza i krok pokazują fazy forward, strata, backward i aktualizacja. | B, L | — (plakietki na kartach mapy) | W2, W3, W5 (M1–M4), W9 (liczba testów) |
 | 3 | `getting-started` | GS | Instalacja i pierwszy gradient w trzech krokach | S | verified (CPU) | F9 |
 
 ### Foundations / Podstawy
@@ -261,7 +261,7 @@ Ostatnia kolumna podaje zadanie, po którym dane można policzyć.
 
 | Slot | Co | Skąd to wziąć | Zadanie z PLAN.md |
 |---|---|---|---|
-| `home.milestones` | osiągnięte wyniki M1–M4 | przykłady w `examples/`, STATUS.md §1 | F2.8, F3.6, F3.13, F5 |
+| `home.milestones` | wyniki M1–M4 z urządzeniem, precyzją i commitem; format w `pages/home.md` §9 | przykłady w `examples/`, STATUS.md §1 | W2 (M1), W3 (M2, M3), W5 (M4) |
 | `operations.registry` | nazwa, grupa, kształty i reguła gradientu każdej operacji | eksport z `tests/core/ops_registry.py` i docstringów | W1, możliwe dziś |
 | `testing.counts` | liczba testów według obszaru | wynik `pytest` przy wydaniu | F9 |
 | `checkpointing.memory` | szczyt pamięci dla długości segmentów | pomiar na łańcuchu mnożeń, jak przy K-195 | W1, możliwe dziś |
@@ -296,7 +296,7 @@ Trzy tory idą równolegle: treść (T), design (D) i budowa (B). Tor danych (L)
 | Sesja | Zakres | Wymaga | Status |
 |---|---|---|---|
 | T0 | README, szablon, `autograd` | — | zrobiona 2026-12-12 |
-| T1 | Home, `neural-network`, `optimizers` | T0 | do zrobienia |
+| T1 | Home, `neural-network`, `optimizers` | T0 | Home zrobiona 2026-12-17. `neural-network`, `optimizers` do zrobienia |
 | T2 | `tokenizer`, `attention`, `transformer` | T0 | do zrobienia |
 | T3 | `cnn`, `rnn`, `residual-inception`, `testing` | T0 | do zrobienia |
 | T4 | `tensor`, `operations`, `numerical-stability`, `checkpointing` | T0 | do zrobienia |
@@ -318,6 +318,7 @@ Sesja T, której zakres okaże się za duży, kończy na pełnej podstronie, a r
 | Podstrona | Stan |
 |---|---|
 | `autograd` | treść gotowa |
+| `/` (Home, `home.md`) | treść gotowa |
 | pozostałe | brak specyfikacji |
 
 ### Prompt dla sesji T

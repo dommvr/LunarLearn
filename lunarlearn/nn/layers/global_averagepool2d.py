@@ -4,32 +4,26 @@ from lunarlearn.core import Tensor, ops
 
 class GlobalAveragePool2D(BaseLayer):
     """
-    Global Average Pooling layer for 2D feature maps.
+    Average each spatial feature map of a (N, C, H, W) input.
 
-    This layer computes the mean value across the spatial dimensions (H, W)
-    for each channel, reducing (N, C, H, W) input to (N, C). It is often used
-    before fully connected layers to reduce parameters and spatial dimensions.
+    The output has shape (N, C), with y[n, c] = sum(x[n, c, :, :]) / (H * W).
 
-    Attributes:
-        n_C (int):
-            Number of channels in the input tensor.
-        output_shape (tuple):
-            Output tensor shape (C,) after pooling.
-
-    Methods:
-        initialize(input_shape):
-            Sets up the layer based on input shape (C, H, W).
-        forward(A_prev: Tensor) -> Tensor:
-            Computes the mean over spatial dimensions and returns (N, C).
+    Attributes
+    ----------
+    n_C : int
+        Number of input channels.
+    output_shape : tuple
+        Latest output shape (C,), excluding the batch.
     """
     def __init__(self):
         super().__init__(trainable=False)
 
     def initialize(self, input_shape):
-        # input_shape: (C, H, W)
-        n_C, n_H, n_W = input_shape
-        self.filters = n_C
-        self.output_shape = (n_C,)
+        """Set output_shape to (C,) for a (C, H, W) input tuple."""
+        self.input_shape = input_shape
+        self.n_C, _, _ = input_shape
+        self.filters = self.n_C
+        self.output_shape = (self.n_C,)
 
     def forward(self, A_prev: Tensor) -> Tensor:
         """
@@ -37,14 +31,9 @@ class GlobalAveragePool2D(BaseLayer):
 
         Args:
             A_prev (Tensor): Input tensor of shape (N, C, H, W).
-            training (bool, optional): Indicates training mode. Currently unused
-                but included for API consistency.
 
         Returns:
             Tensor: Tensor of shape (N, C) containing spatial averages.
         """
-        
-        # Compute mean over H and W
-        A = ops.mean(A_prev, axis=(2, 3))
-
-        return A
+        self.initialize(A_prev.shape[1:])
+        return ops.mean(A_prev, axis=(2, 3))

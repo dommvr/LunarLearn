@@ -1,55 +1,42 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.nn.layers import BaseLayer
-from lunarlearn.core import Tensor, Parameter, ops
-from lunarlearn.nn.transformer.utils.positional_encoding import get_alibi_bias
+from lunarlearn.core import ops
+from lunarlearn.nn.transformer.attention.scaled_dot_product_attention import ScaledDotProductAttention
 
 
-class LocalAttention(BaseLayer):
+class LocalAttention(ScaledDotProductAttention):
+    """Restrict scaled attention to keys within a symmetric window.
+
+    Parameters
+    ----------
+    window_size : int, default=64
+        Maximum absolute distance between a query and a visible key.
+    keep_prob : float, default=1.0
+        Probability of retaining an attention weight during training.
+    """
+
     def __init__(self, window_size=64, keep_prob=1.0):
-        super().__init__(trainable=False)
+        super().__init__(keep_prob=keep_prob)
         self.window_size = window_size
-        self.keep_prob = keep_prob
-        self.rel_bias = None
 
-    def initialize(self, n_heads, max_len):
-        xp = backend.xp
-        self.rel_bias = Parameter(xp.zeros((n_heads, max_len, max_len)), requires_grad=True)
-
-    def forward(self, Q: Tensor, K: Tensor, V: Tensor, mask=None, pos_mode=None) -> Tensor:
-        xp = backend.xp
-        B, H, L, D = Q.shape
-
-        # Lazy init for relative bias
-        if pos_mode == "relative" and self.rel_bias is None:
-            self.initialize(H, L)
-
-        scale = 1.0 / xp.sqrt(D)
+    def _forward_with_offset(self, Q, K, V, mask, pos_mode, start_pos):
+        B, H, T, _ = Q.shape
+        S = K.shape[2]
+        bias = self._position_bias(Q, K, pos_mode, start_pos)
+        if mask is not None:
+            mask = ops.expand(mask, (B, H, T, S))
 
         output = []
-        for i in range(L):
-            # Local slice boundaries
-            start = max(0, i - self.window_size)
-            end = min(L, i + self.window_size + 1)
+        for i in range(T):
+            position = start_pos + i
+            start = max(0, position - self.window_size)
+            end = min(S, position + self.window_size + 1)
 
             Qi = Q[:, :, i:i+1, :]             # (B,H,1,D)
             Ki = K[:, :, start:end, :]         # (B,H,W,D)
             Vi = V[:, :, start:end, :]         # (B,H,W,D)
 
-            scores = ops.matmul(Qi, ops.transpose(Ki, (0, 1, 3, 2))) * scale  # (B,H,1,W)
-
-            # Add position-based bias
-            if pos_mode == "alibi":
-                alibi_bias = get_alibi_bias(Q, K)
-                scores += alibi_bias[:, i:i+1, start:end]
-            elif pos_mode == "relative":
-                scores += self.rel_bias[:, i:i+1, start:end]
-
-            if mask is not None:
-                scores += (1.0 - mask[:, :, i:i+1, start:end]) * -1e9
-
-            attn = ops.softmax(scores, axis=-1)
-            attn = ops.dropout(attn, self.keep_prob, self.training)
-            out = ops.matmul(attn, Vi)         # (B,H,1,D)
+            local_bias = None if bias is None else bias[..., i:i+1, start:end]
+            local_mask = None if mask is None else mask[..., i:i+1, start:end]
+            out, _ = self._attend(Qi, Ki, Vi, local_mask, local_bias)
             output.append(out)
 
         output = ops.concatenate(output, axis=2)

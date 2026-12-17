@@ -7,6 +7,33 @@ from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 
 
+@pytest.mark.parametrize("source", ["array", "tensor", "list"])
+def test_parameter_rejects_complex_data(lunar, source):
+    data = np.array([0.3 + 0.7j], dtype=np.complex64)
+    if source == "tensor":
+        data = lunar.Tensor(data, dtype=data.dtype)
+    elif source == "list":
+        data = data.tolist()
+    with pytest.raises(ValueError, match="(?i)complex"):
+        lunar.Parameter(data)
+
+
+@pytest.mark.parametrize("entry", ["data", "grad", "load_data", "load_grad"])
+def test_parameter_rejects_complex_update(lunar, entry):
+    parameter = lunar.Parameter([1.0, 2.0])
+    parameter.grad = np.array([3.0, 4.0])
+    value = np.array([1j, 2.0])
+    with pytest.raises(ValueError, match="(?i)complex"):
+        if entry == "load_data":
+            parameter.load_state_dict({"master_data": value})
+        elif entry == "load_grad":
+            parameter.load_state_dict({"master_grad": value})
+        else:
+            setattr(parameter, entry, value)
+    np.testing.assert_array_equal(parameter.data, [1.0, 2.0])
+    np.testing.assert_array_equal(parameter.grad, [3.0, 4.0])
+
+
 def test_initial_compute_preserves_full_precision_without_amp(ops_backend, lunar):
     parameter = lunar.Parameter([1 + 2**-30])
     assert parameter.compute.dtype == np.float64

@@ -1,18 +1,40 @@
 import lunarlearn.core.backend.backend as backend
+from lunarlearn.amp import amp
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 
 
 class InstanceNorm(BaseLayer):
+    """
+    Normalize each channel over spatial axes independently per sample.
+
+    The output is W * (Z - mean) / sqrt(variance + epsilon) + b.
+
+    Under autocast, normalization and the affine transform use backend.DTYPE
+    (normally float32). The input gradient retains the input dtype.
+
+    Parameters
+    ----------
+    ndim : int
+        Number of spatial dimensions following the channel axis.
+    epsilon : float, optional
+        Constant added under the square root. Default is 1e-5.
+    """
     def __init__(self, ndim, epsilon=1e-5):
-        xp = backend.xp
         super().__init__(trainable=True)
         self.ndim = ndim
-        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
+        self.epsilon = float(epsilon)
 
     def initialize(self, input_shape):
+        """Allocate one scale and shift per channel for shape (C, *spatial).
+
+        Parameters
+        ----------
+        input_shape : tuple of int
+            Input shape (C, *spatial) without the batch axis.
+        """
         xp = backend.xp
-        n_C= input_shape[1]
+        n_C = input_shape[0]
         shape = (1, n_C, *([1] * self.ndim))
         
         W = xp.ones(shape, dtype=backend.DTYPE)
@@ -21,14 +43,44 @@ class InstanceNorm(BaseLayer):
         self.W = Parameter(W, requires_grad=True)
         self.b = Parameter(b, requires_grad=True)
         self.output_shape = input_shape
+        self._apply_param_settings()
 
     def _axis(self):
         return tuple(range(2, 2 + self.ndim))
     
     def forward(self, Z: Tensor) -> Tensor:
+        """Normalize spatial positions and apply per-channel scale and shift.
+
+        Parameters
+        ----------
+        Z : Tensor
+            Input of shape (N, C, *spatial).
+
+        Returns
+        -------
+        Tensor
+            Normalized activations with the same shape as Z.
+
+        Raises
+        ------
+        ValueError
+            If the normalized features or channels do not match the learned parameters.
+        """
         if self.W is None or self.b is None:
             self.initialize(Z.shape[1:])
 
+        shape = (1, Z.shape[1]) + (1,) * (Z.ndim - 2)
+        if shape != self.W.shape:
+            raise ValueError(f"{type(self).__name__} expected parameter shape {self.W.shape}, got {shape}")
+
+        if amp.STATE.enabled:
+            with amp.autocast(enabled=False):
+                cast = Z.astype(backend.DTYPE, copy=False)
+                cast._activation_hooks = Z._activation_hooks.copy()
+                return self._normalize(cast)
+        return self._normalize(Z)
+
+    def _normalize(self, Z):
         W = self.W.to_compute()
         b = self.b.to_compute()
 
