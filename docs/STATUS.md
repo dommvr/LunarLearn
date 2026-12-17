@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-16 — zdalne GPU (D-087, D-088) po F3.12. Następne zadanie F3.13 (pierwsze z podem RTX 4090).
+Ostatnia aktualizacja: 2026-12-17 — weryfikacja zdalnego GPU i MCP RunPod (D-087, D-088). Następne zadanie F3.13 (pierwsze z podem RTX 4090).
 
 ---
 
@@ -15,7 +15,7 @@ Ostatnia aktualizacja: 2026-12-16 — zdalne GPU (D-087, D-088) po F3.12. Nastę
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
 | Następne zadanie | **F3.13** — przykład `examples/03_char_gpt.py` (M3), treningi na podzie RTX 4090. Wcześniej jednorazowa konfiguracja z `docs/REMOTE_GPU.md` §1–§4. |
-| Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. Agent włącza i wyłącza pod przez MCP RunPod (D-087, D-088, AGENTS.md §4.1). **Niezweryfikowane na prawdziwym podzie ani z MCP**, zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
+| Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. Agent włącza i wyłącza pod przez MCP RunPod (D-087, D-088, AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code): środowisko zainstalowane, `pytest -m gpu` 4196 passed, `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają, a MCP `get-pod` i `pod-action` stop też. Start przez MCP jeszcze się nie udał (host bez wolnego GPU, Z-091). W Claude Code skrypt uruchamiaj w PowerShellu (K-472). Codex: `docs/REMOTE_GPU.md` §4.2 do zrobienia. Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
 | Testy | F3.12. `pytest` — 5897 passed, 0 failed, 0 xfailed (98,61 s). GPU — 4195 passed, 1 failed, 0 xfailed w piaskownicy. CIFAR-10 przeszedł poza nią z dokładnością 65,52%. Ruff — 67 wcześniejszych problemów, zmienione pliki czyste. |
 
 ### F3.12 — białe znaki w Unigram i BPE
@@ -1125,10 +1125,44 @@ W dwóch plikach łącznie 44 passed i 32 ścisłe xfail (stan przed F3.1N). Poz
   czyszczenie `known_hosts` przy nowym adresie, nadpisanie `HostName` i `Port` w prawdziwym `ssh` (próba połączenia
   z 203.0.113.1:22114 bez wpisu w `~/.ssh/config`) oraz `check --wait 15` zakończone kodem 255 po ok. 20 s.
   Serwera MCP RunPod nie dodano ani nie sprawdzono.
-- **Do uzupełnienia przy pierwszej weryfikacji** (`docs/REMOTE_GPU.md` §4.1): GPU, sterownik i CUDA, Python, CuPy, PyTorch,
-  wyniki `pytest -m gpu` i `pytest` na podzie z czasami, data, czas od startu poda do udanego `check`, wynik testu `stop`.
-  **Narzędzia MCP `runpod`:** dokładne nazwy narzędzi do odczytu stanu i adresu poda oraz do start i stop, pola z IP i portem
-  zmapowanym na 22/tcp, lista narzędzi zablokowanych w Claude Code i Codexie.
+- **Weryfikacja na prawdziwym podzie i z MCP — 2026-12-17, Claude Code (`docs/REMOTE_GPU.md` §4.1), kod `fd985d0 (clean)`.**
+  - Pod `6qo9ni4jghet2o` (`lunarlearn-gpu`): RTX 4090, Secure Cloud, US-TX-3, 0,89 $/h, obraz
+    `runpod/pytorch:3.1.0-cu1320-torch280-ubuntu2404`, `/workspace` 30 GB.
+    `check`: sterownik 595.112.07 (CUDA 13.2 według RunPod), 24564 MiB, Python 3.12.16, CuPy 14.2.0 (CUDA runtime 12090),
+    compute capability 8.9, mnożenie float16 poprawne, PyTorch 2.16.0+cpu.
+  - `setup` za pierwszym razem kończy się kodem 0 po ok. 11 min (01:24–01:35 UTC). Potem `check` daje kod 0.
+  - **RTX 4090, RunPod:** `pytest -m gpu -q`: 4196 passed, 0 failed, 518,24 s (z `sync` 529 s).
+    `pytest -q`: 5897 passed, 0 failed, 98,43 s (z `sync` 108 s). Lokalny wynik F3.12 (GTX 1060) to 5897 passed w szybkim
+    zestawie i 4195 passed, 1 failed w zestawie GPU w piaskownicy. Na podzie wszystkie testy GPU przechodzą, więc nie ma nowych K
+    z numeryki Tensor Cores.
+  - Zadania w tle: `start S-remote-smoke` → `exit 0`, `log` pokazuje `source: fd985d0 (clean)` i `b'NVIDIA GeForce RTX 4090'`.
+    `start S-remote-stop -- sleep 600` → `running`. `ps` pokazało `bash -c` i `sleep 600` w tej samej grupie procesów (PGID 6153).
+    Po `stop` `status` pokazuje `stopped`, a `ps aux` nie zawiera `sleep 600`. Ścieżka `setsid` i `kill -- -PGID` działa.
+  - **Czas od startu poda do udanego `check` nie został zmierzony.** Właściciel włączył pod o 01:03:41 UTC przed sesją. Agent zatrzymał go
+    przez MCP o ok. 01:47 UTC, a dwa ponowne starty (01:47 i 01:49) zwróciły 400 „There are not enough free GPUs on the host machine
+    to start this pod”. Zatrzymany pod z dyskiem wolumenu jest przypięty do hosta, zob. Z-091. Pomiar zrobi pierwsze zadanie, któremu start się uda.
+  - Git Bash: skrypt nie łączy się, bo `ssh` z Gita (msys, OpenSSH 9.7p1) odrzuca opcję `UserKnownHostsFile="…"` (K-472).
+    Z PowerShella (Windows OpenSSH 9.5p1) działa. **W Claude Code uruchamiaj `scripts/remote_gpu.py` w narzędziu PowerShell.**
+- **Narzędzia MCP `runpod`** (serwer `https://mcp.runpod.io/`, OAuth, w Claude Code prefiks `mcp__runpod__`):
+  - Stan i adres poda: `get-pod` (argument `id`). Pola: `status` (`RUNNING`, `EXITED`, …), `actions` (dozwolone teraz akcje),
+    `runtime.ports[]` z wpisem `{"ip", "private": 22, "public", "type": "tcp"}`. IP i port do `pod --address` to `ip`
+    i `public` wpisu z `private: 22` i `type: "tcp"`. To samo podaje `ssh.direct.host` i `ssh.direct.port`.
+    Po zatrzymaniu `runtime` i `ssh.direct` mają wartość `null`. Lista: `list-pods`.
+  - Start i stop: **jedno narzędzie `pod-action`** z argumentami `id` i `body: {"action": "start" | "stop"}`. Obsługuje też
+    `restart` i `terminate`. Przy `start` opcjonalne pole `body.stopAt` (ISO 8601) ustawia automatyczne zatrzymanie (Z-090).
+    Odpowiedź zawiera zaktualizowany pod. Brak GPU przy starcie: błąd 400 „There are not enough free GPUs on the host machine…”.
+  - **Claude Code (`.claude/settings.local.json`, lokalnie, poza gitem):** allow dla `pod-action` i 83 narzędzi tylko do odczytu
+    (`get-*`, `list-*`, `describe-tool`, `endpoint-health`, `lookup-concept`, `search-*`, `read-guide`, `stream-*`), bez `get-secret`.
+    Hook `PreToolUse` dla `pod-action` (`.remote_gpu/pod_action_guard.py`, ignorowany przez git) przepuszcza tylko `start` i `stop`.
+    Blokuje `restart`, `terminate` i każde wejście, którego nie umie odczytać (kod 2), także przy braku pliku.
+    Sprawdzono: `terminate` na nieistniejącym ID poda zablokował hook. Bez reguły (pytanie): `get-secret`, `read_journal`.
+    **Deny (63):** `exec-pod`; `create-`, `update-`, `delete-pod`, `delete-queued-pod`; `create-`, `update-`, `delete-cluster`;
+    `create-`, `update-`, `delete-` dla `network-volume`, `global-volume`, `external-volume` (+ `update-external-volume-authentication`),
+    `template`, `endpoint`, `secret`, `registry`, `tag`, `cost-center`, `organization-group`, `organization-role`;
+    `set-endpoint-gpus`, `deploy-hub-repo`, `run-endpoint`, `runsync-endpoint`, `cancel-job`, `retry-job`, `purge-endpoint-queue`,
+    `update-ssh-keys`, `attach-`/`detach-tag-resource`, `attach-`/`detach-cost-center-resource`, `create-`/`revoke-delegation`,
+    `add-`/`remove-organization-group-member`, `create-`/`delete-organization-invite`, `update-`/`delete-organization-user`,
+    `set_ai_feedback_consent`. Codex: do uzupełnienia w zadaniu `docs/REMOTE_GPU.md` §4.2.
 
 ### Punkt kontrolny F1.11
 
@@ -1704,6 +1738,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-469 | naprawione (`6fa6b57`) | `nn/transformer/transformer.py` | Przy dekodowaniu z cache pozycje learnable i sinusoidal oraz maska przyczynowa uwzględniają długość prefiksu. |
 | K-470 | otwarte | `train/models/nlp/gpt2.py:71`, `train/models/nlp/llama.py:63`, `train/models/nlp/t5.py:56-61` | Przegląd F3.11N-C. `generate` podaje w każdym kroku całą sekwencję razem z cache. `Transformer.forward` traktuje wejście jako nowe tokeny po prefiksie z cache, więc prefiks się dubluje, pozycje przesuwają, a po kilku krokach przekroczony jest `max_len`. Błąd był też przed F3.11N (cache doklejał całą sekwencję). `T5.generate` rozpakowuje dwie wartości z `Transformer.decoder`, który zwraca trzy, i traktuje stany ukryte jako logity. Poprawka: przy cache podawać tylko nowe tokeny, w T5 dodać projekcję. Zadanie: F7, razem z K-417. |
 | K-471 | otwarte | `nn/transformer/transformer.py:220-223`, `nn/layers/base_layer.py:116-135` | Przegląd F3.11N-C. Stan `Transformer` zapisuje wspólną W pod `enc_embedding`, `dec_embedding` i `linear` (zgodnie z F4/D-065: moduł współdzielony pod każdą ścieżką). Gdy kopie się różnią, świeży model bierze W z `enc_embedding`, a zainicjalizowany z `linear`, bo wczytuje kolejno do tego samego parametru. Sprawdzone: stan z `linear.W + 1` daje różne modele zależnie od tego, czy model był już uruchomiony. Dotyczy tylko niespójnego stanu, np. ręcznie zmienionego. Zadanie: F4 (zapis i odczyt, `strict`). |
+| K-472 | otwarte | `scripts/remote_gpu.py:117` | Weryfikacja zdalnego GPU (2026-12-17). W Git Bash `ssh` w `PATH` to klient msys z Gita (`E:\Programs\Git\usr\bin\ssh.EXE`, OpenSSH 9.7p1). Opcję `-o UserKnownHostsFile="C:/…/known_hosts"` odrzuca on komunikatem `command-line line 0: invalid quotes`, więc każde połączenie kończy się kodem 255, także `check --wait` po pełnym czasie oczekiwania. Windows OpenSSH 9.5p1 (PowerShell) przyjmuje tę opcję. Obejście: uruchamiać skrypt z PowerShella albo ustawić `LUNAR_GPU_SSH` na `C:/Windows/System32/OpenSSH/ssh.exe`. Poprawka: podawać ścieżkę bez cudzysłowów, gdy nie ma spacji, albo przekazać ją inaczej. Testy skryptu na symulowanym hoście tego nie wykryły, bo nie parsowały opcji. Zadanie: S (Z-089). |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1725,7 +1760,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`.
-Ostatni numer: Z-088.
+Ostatni numer: Z-091.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -1762,3 +1797,6 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-086 | 2026-12-15 | F3.10N-C, Claude Code | Dopisać K-465 i K-467 do F3.14a (T+N) i rozszerzyć jej zakres o `nn/transformer/attention/linear_attention.py`. Testy: na GPU w `autocast` jedna w pełni zasłonięta próbka oraz `feature_map="relu"` przy φ(q) = 0 dają skończone gradienty, a zasłonięta próbka wynik i gradient zero. `MultiHeadAttention(attention=LinearAttention)` z maską z `make_pad_mask` daje ten sam wynik co z maską (B, S). Nie blokuje F3.11–F3.13, bo `Transformer` i bloki domyślnie używają `ScaledDotProductAttention`. | przyjęta → K-465 i K-467, a także K-468 (D-086) w tabeli F3 i prompcie F3.14a, trzy pliki uwagi i trzy pliki testów w zakresie F3.14a, nowy zalecany przegląd F3.14a-C (PLAN.md) |
 | Z-087 | 2026-12-16 | F3.11N-C, Claude Code | W punkcie kontrolnym F3.14 dopisać K-470 do szkicu F7 obok K-417 (generowanie GPT2, LLaMA i T5 ma przy cache podawać tylko nowe tokeny, T5 potrzebuje projekcji) i K-471 do szkicu F4 (zapis i odczyt, niespójne kopie wspólnej wagi). Nie blokuje F3.12 ani F3.13, bo przykład F3.13 pisze generowanie sam, a docstring `Transformer.forward` opisuje kontrakt cache. | nowa |
 | Z-088 | 2026-12-16 | zdalne GPU (D-088), Claude Code | Zabezpieczenie przed podem zostawionym na noc, gdy sesja agenta przerwie się w trakcie. Pod mógłby sam zatrzymać się po N minutach bez działających zadań z `runs/` i bez sesji SSH. Wymaga sprawdzenia, czy w kontenerze RunPod działa `runpodctl stop pod $RUNPOD_POD_ID` bez dodatkowego klucza. To osobne zadanie S, do decyzji w F3.14 po pierwszych raportach z okresem pracy poda. | nowa |
+| Z-089 | 2026-12-17 | weryfikacja zdalnego GPU, Claude Code | **pilna** (F3.13 to pierwsze zadanie z podem). Przed F3.13 dopisać do AGENTS.md §4.1, że w Claude Code `scripts/remote_gpu.py` uruchamia się w narzędziu PowerShell, bo w Git Bash pada z powodu K-472. Później małe zadanie S naprawi K-472 w skrypcie: ścieżka `known_hosts` bez cudzysłowów i test parsowania opcji prawdziwym `ssh -G`. | nowa |
+| Z-090 | 2026-12-17 | weryfikacja zdalnego GPU, Claude Code | Alternatywa dla Z-088 bez `runpodctl`: `pod-action` z `start` przyjmuje `body.stopAt` (ISO 8601), a RunPod sam zatrzymuje pod o tej godzinie. AGENTS.md §4.1 mogłoby nakazać start ze `stopAt` = teraz + przewidywany czas przebiegów + zapas (np. 1 h), z przedłużaniem przy dłuższej pracy. Nie sprawdzono w praktyce, bo start się nie udał (Z-091). Do decyzji razem z Z-088. | nowa |
+| Z-091 | 2026-12-17 | weryfikacja zdalnego GPU, Claude Code | Pod z dyskiem wolumenu jest przypięty do hosta. Po zatrzymaniu o 01:47 UTC start dwa razy zwrócił 400 „not enough free GPUs on the host machine”, bo karty zajął ktoś inny. Każde zadanie z podem może więc utknąć na starcie. Do decyzji właściciela: Network Volume w tym samym data center (US-TX-3) i nowy pod tworzony przez właściciela, gdy host jest zajęty (`docs/REMOTE_GPU.md` §5 pkt 3). Druga możliwość: zgoda, by agent po nieudanym starcie zostawiał pod włączony między zadaniami jednej sesji. | nowa |
