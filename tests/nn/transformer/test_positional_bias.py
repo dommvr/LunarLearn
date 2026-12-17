@@ -181,7 +181,6 @@ def test_decoding_positions(lunar, mode):
     assert_close_torch(actual, expected)
 
 
-@pytest.mark.xfail(strict=True, reason="K-468")
 def test_relative_clipped_distances(lunar):
     layer = ScaledDotProductAttention()
     layer.initialize(3, 3)

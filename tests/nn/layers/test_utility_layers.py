@@ -191,7 +191,6 @@ def test_checkpoint_statistics(lunar, ready):
     assert_close_torch(bn.b.grad.ravel(), ref.bias.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-455")
 @pytest.mark.parametrize("container", [ModuleList, CheckpointBlock])
 def test_weightless_checkpoint(lunar, container):
     calls = 0
@@ -213,7 +212,6 @@ def test_weightless_checkpoint(lunar, container):
         np.testing.assert_array_equal(x.grad, 2)
 
 
-@pytest.mark.xfail(strict=True, reason="K-456")
 @pytest.mark.parametrize("target,expected", [((-1, 3, 4), (3, 4)), ((-1,), None), ((2, -1), None)])
 def test_reshape_output_shape(lunar, target, expected):
     layer = Reshape(*target)

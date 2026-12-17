@@ -239,7 +239,6 @@ def test_lazy_state_longer_table(lunar):
     assert_close_torch(actual, expected)
 
 
-@pytest.mark.xfail(strict=True, reason="K-465")
 @pytest.mark.gpu
 @pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
 def test_linear_projection_gradients(ops_backend, monkeypatch):
@@ -268,7 +267,6 @@ def test_linear_projection_gradients(ops_backend, monkeypatch):
                 assert_close_torch(actual, expected, rtol=0.01, atol=0.005)
 
 
-@pytest.mark.xfail(strict=True, reason="K-467")
 def test_linear_pad_mask(lunar):
     from lunarlearn.nn.transformer.utils.masks import make_pad_mask
 
@@ -290,7 +288,6 @@ def test_linear_pad_mask(lunar):
         assert_close_torch(a, b)
 
 
-@pytest.mark.xfail(strict=True, reason="K-467")
 @pytest.mark.parametrize("shape", [(2, 1, 5, 5), (2, 3, 1, 5)])
 def test_linear_rejects_non_key_mask(lunar, shape):
     layer = MultiHeadAttention(12, 3, attention=LinearAttention)
@@ -299,7 +296,6 @@ def test_linear_rejects_non_key_mask(lunar, shape):
     assert str(shape) in str(error.value)
 
 
-@pytest.mark.xfail(strict=True, reason="K-468")
 def test_relative_max_len(lunar):
     layer = MultiHeadAttention(12, 3, pos_mode="relative", max_len=8)
     x = Tensor(np.random.randn(2, 3, 12))

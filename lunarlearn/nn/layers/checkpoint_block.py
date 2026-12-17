@@ -14,7 +14,7 @@ class CheckpointBlock(BaseLayer):
 
     Notes
     -----
-    Lazy layers run once in evaluation mode before checkpointing so weight
+    Lazy leaf layers run once in evaluation mode before checkpointing so weight
     initialization cannot shift dropout draws during recomputation. In training,
     BatchNorm updates its running statistics twice per step, once in forward
     and once during backward. Initialize weights hidden in closures yourself.
@@ -38,7 +38,9 @@ class CheckpointBlock(BaseLayer):
         """Return the block output with the same shape as a direct call."""
         layers = self.modules()[1:]
         if any(isinstance(layer, BaseLayer) and layer.trainable and
-               layer.output_shape is None and not layer.parameters() for layer in layers):
+               layer.output_shape is None and not layer.parameters() and
+               not any(isinstance(child, BaseLayer) for child in layer.modules()[1:])
+               for layer in layers):
             # Preserve mixed train/eval modes, including frozen BatchNorm layers.
             modes = [(layer, layer.training) for layer in layers]
             try:

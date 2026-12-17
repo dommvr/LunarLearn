@@ -298,7 +298,6 @@ def test_padding_contributions(device, padding, project):
     assert bool(ref.weight.grad[padding].any()) == project
 
 
-@pytest.mark.xfail(strict=True, reason="K-457")
 def test_patch_merging_length(lunar):
     layer = PatchMerging((3, 4), 2)
     with pytest.raises(ValueError, match="L=11.*H=3.*W=4"):

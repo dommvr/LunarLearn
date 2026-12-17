@@ -17,7 +17,7 @@ class ScaledDotProductAttention(BaseLayer):
     rel_bias : Parameter or None
         One learned value per head and signed distance in relative mode.
         The first call sets the range unless initialize is called explicitly.
-        Distances outside that range receive zero bias.
+        Larger distances share the nearest endpoint and accumulate its gradient.
     """
 
     def __init__(self, keep_prob=1.0):
@@ -49,14 +49,9 @@ class ScaledDotProductAttention(BaseLayer):
 
         table = self.rel_bias.to_compute()
         center = table.shape[1] // 2
-        # Preserve parameter identity and optimizer state on longer sequences.
-        if max_len - 1 > center:
-            extra = max_len - 1 - center
-            table = ops.pad(table, ((0, 0), (extra, extra)))
-            center += extra
         queries = xp.arange(start_pos, start_pos + length)
         offsets = queries[:, None] - xp.arange(K.shape[2])
-        return table[:, center + offsets]  # (H, T, S), shared across the batch
+        return table[:, center + xp.clip(offsets, -center, center)]  # (H, T, S), shared across the batch
 
     def _softmax(self, scores):
         return ops.softmax(scores, axis=-1)

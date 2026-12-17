@@ -166,7 +166,6 @@ def test_flash_large_scores(lunar):
     _check(out, F.scaled_dot_product_attention(*refs), inputs, refs)
 
 
-@pytest.mark.xfail(strict=True, reason="K-465")
 @pytest.mark.gpu
 @pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
 @pytest.mark.parametrize("feature", ["elu", "relu"])

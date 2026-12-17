@@ -25,13 +25,18 @@ class MultiHeadAttention(BaseLayer):
     keep_prob : float, default=1.0
         Keep probability for attention and output dropout during training.
 
+    max_len : int or None, default=None
+        In relative self-attention, allocate 2 * max_len - 1 biases per head.
+        Larger signed distances use the nearest endpoint. None infers the
+        range from the first self-attention call.
+
     Raises
     ------
     ValueError
         If the head counts do not allow equal groups.
     """
 
-    def __init__(self, d_model, num_heads, n_kv_heads=None, attention=ScaledDotProductAttention, pos_mode="sinusoidal", keep_prob=1.0):
+    def __init__(self, d_model, num_heads, n_kv_heads=None, attention=ScaledDotProductAttention, pos_mode="sinusoidal", keep_prob=1.0, max_len=None):
         super().__init__(trainable=True)
         if num_heads <= 0 or d_model % num_heads:
             raise ValueError(f"num_heads must be positive and divide d_model={d_model}, got {num_heads}")
@@ -55,6 +60,7 @@ class MultiHeadAttention(BaseLayer):
 
         self.attention = attention(keep_prob=keep_prob)
         self.pos_mode = pos_mode
+        self.max_len = max_len
 
     def initialize(self, input_shape):
         """Create projection weights for input_shape (T, d_model)."""
@@ -101,7 +107,8 @@ class MultiHeadAttention(BaseLayer):
 
         Args:
             x (Tensor): Query input (B, T, d_model).
-            mask (Tensor, optional): Keep mask for the kernel, including cached keys.
+            mask (Tensor, optional): Keep mask including cached keys. Linear
+                attention accepts only key masks, (B, L) or (B, 1, 1, L).
             context (Tensor, optional): Source (B, S, d_model), defaulting to x.
             cache (tuple, optional): Unrotated K and V of shape (B, n_kv_heads, P, d_k).
             use_cache (bool): Return the updated cache when True (default False).
@@ -149,6 +156,11 @@ class MultiHeadAttention(BaseLayer):
 
         K = self._repeat_kv(K)
         V = self._repeat_kv(V)
+
+        if (pos_mode == "relative" and self.max_len is not None
+                and isinstance(self.attention, ScaledDotProductAttention)
+                and self.attention.rel_bias is None):
+            self.attention.initialize(self.num_heads, self.max_len)
 
         # A rectangular score matrix alone cannot distinguish a prefix from cross-attention.
         if start_pos and isinstance(self.attention, ScaledDotProductAttention):

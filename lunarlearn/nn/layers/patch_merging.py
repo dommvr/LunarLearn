@@ -5,6 +5,18 @@ from lunarlearn.core import Tensor, ops
 
 
 class PatchMerging(BaseLayer):
+    """Concatenate each 2 x 2 patch group and project it to twice the width.
+
+    Parameters
+    ----------
+    input_resolution : int or tuple of int
+        Nominal grid size. Forward uses the supplied height and width.
+    dim : int
+        Input channel count.
+    norm : bool, default=True
+        Apply layer normalization before the linear projection.
+    """
+
     def __init__(self, input_resolution, dim, norm: bool = True):
         super().__init__(trainable=True)
         self.input_resolution = input_resolution if isinstance(input_resolution, tuple) else (input_resolution, input_resolution)
@@ -13,8 +25,14 @@ class PatchMerging(BaseLayer):
         self.norm = LayerNorm() if norm else None
 
     def forward(self, x: Tensor, H: int, W: int) -> Tensor:
+        """Merge x (B, L, dim) on an H by W grid, zero-padding odd edges.
+
+        Return (B, ceil(H/2) * ceil(W/2), 2 * dim). Raise ValueError if
+        the sequence length differs from the number of grid cells.
+        """
         B, L, C = x.shape
-        assert L == H * W
+        if L != H * W:
+            raise ValueError(f"Expected L=H*W, got L={L}, H={H}, W={W}")
         x = x.reshape(B, H, W, C)
 
         pad_h = H % 2
