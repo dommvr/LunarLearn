@@ -158,6 +158,27 @@ def test_linear_attention(lunar, feature, t, s):
     _check(out, expected, inputs, refs)
 
 
+@pytest.mark.parametrize("feature,scale,sign", [("relu", 1e-5, 1), ("identity", 1, -1)])
+def test_linear_nonzero_denominators(lunar, feature, scale, sign):
+    # K-465 zeroes only rows with zero mass. Tiny positive (relu) and negative
+    # (identity) denominators keep the +1e-6 formula from F3.10.
+    inputs = _inputs(4, 5)
+    inputs[0].data[...] *= scale
+    inputs[0].data[..., 0] = sign * 2 * scale
+    inputs[1].data[..., 0] = 2
+    q, k, v = refs = [to_torch(x, requires_grad=True) for x in inputs]
+    phi = {"relu": F.relu, "identity": lambda x: x}[feature]
+    scores = phi(q) @ phi(k).transpose(-1, -2)
+    denominators = scores.sum(-1, keepdim=True)
+    if sign > 0:
+        assert bool(((denominators > 0) & (denominators < 1e-3)).all())
+    else:
+        assert bool((denominators < -1).all())
+    expected = (scores @ v) / (denominators + 1e-6)
+    out, _ = LinearAttention(feature)(*inputs)
+    _check(out, expected, inputs, refs)
+
+
 def test_flash_large_scores(lunar):
     # Logits near 1e3 overflow exp in float64 unless the row maximum is subtracted first.
     inputs = [Tensor(np.random.randn(2, 3, 5, 4) * scale, requires_grad=True) for scale in (40, 40, 1)]
