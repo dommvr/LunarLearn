@@ -1,4 +1,4 @@
-# Zdalne GPU — RTX 4090 na RunPod (D-087, D-088)
+# Zdalne GPU — RTX 4090 na RunPod (D-087, D-088, D-090)
 
 Lokalna karta GTX 1060 (Pascal, sm_61) nie ma Tensor Cores. AMP nic na niej nie przyspiesza:
 w F3.6 epoka CIFAR-10 trwała 357 s z AMP i 343 s bez niego. Dłuższe treningi trwają tam dziesiątki minut.
@@ -8,10 +8,11 @@ Do takich przebiegów służy pod RunPod z RTX 4090 (Ada, sm_89).
 Skrypt `scripts/remote_gpu.py` kopiuje drzewo robocze na pod, razem z niezacommitowanymi zmianami,
 i uruchamia tam komendy przez SSH. Git, commity i STATUS.md zostają lokalnie.
 
-**Włączanie i wyłączanie: agent przez MCP RunPod (D-088).** Agent ma dostęp do hostowanego serwera MCP RunPod
-(`https://mcp.runpod.io/`). Przed przebiegami włącza wskazany pod, odczytuje jego bieżący adres i zapisuje go
-w skrypcie (`pod --address`), a po przebiegach zatrzymuje poda. GPU nie jest więc opłacane, kiedy agent pisze kod.
-Na podzie nie ma żadnych kluczy API.
+**Tworzenie i zatrzymywanie poda: właściciel, ręcznie (D-090, zmienia D-088 i D-089).** Zatrzymanego poda nie da się
+ponownie uruchomić, bo jest przypięty do hosta, a karty tego hosta szybko zajmuje ktoś inny. Dzieje się tak także z Network Volume.
+Dlatego przed każdym zadaniem z dopiskiem „pod RTX 4090” właściciel tworzy nowy pod na Network Volume
+ze środowiskiem (§5). Pod zatrzymuje albo usuwa sam, po raporcie agenta. Agent nie włącza ani nie zatrzymuje poda.
+Przez hostowany serwer MCP RunPod (`https://mcp.runpod.io/`) tylko odczytuje stan i adres poda. Na podzie nie ma żadnych kluczy API.
 
 Zasady dla agentów: AGENTS.md §4.1. Ten plik opisuje kroki właściciela i działanie skryptu.
 
@@ -20,7 +21,7 @@ Zasady dla agentów: AGENTS.md §4.1. Ten plik opisuje kroki właściciela i dzi
 ## 1. Jednorazowo: konto, klucz SSH i pod (właściciel)
 
 1. **Konto RunPod** i doładowanie salda. RunPod rozlicza z przedpłaconego salda. Wyłącz automatyczne doładowanie,
-   a saldo stanie się górnym limitem kosztów, także gdy agent zapomni zatrzymać poda.
+   a saldo stanie się górnym limitem kosztów, także gdy pod zostanie włączony na noc.
 2. **Osobny klucz SSH bez hasła**, tylko dla poda. Agent łączy się w trybie `BatchMode`, więc nie wpisze hasła.
    W PowerShellu:
    ```powershell
@@ -34,9 +35,9 @@ Zasady dla agentów: AGENTS.md §4.1. Ten plik opisuje kroki właściciela i dzi
    - Template: **RunPod PyTorch** (dowolna wersja 2.x). Potrzebny jest tylko serwer SSH i otwarty port TCP 22,
      bo środowisko instaluje `setup` niezależnie od obrazu.
    - Jeśli kreator ma filtr wersji CUDA, wybierz **≥ 12.6** (sterownik zgodny z CuPy ze `setup`).
-   - **Volume disk** (montowany w `/workspace`): ok. **30 GB**. Środowisko zajmuje kilka GB, a zbiory danych i logi
-     resztę. Ten dysk przetrwa zatrzymanie poda, ale znika razem z usuniętym podem (*Terminate*).
-     Jeśli zamierzasz często usuwać pody, utwórz zamiast tego **Network Volume** i podepnij go jako `/workspace`.
+   - **Network Volume** podpięty jako `/workspace` (D-090). Obecny wolumen: `77rwos9kxi` w **EU-RO-1**, ze środowiskiem
+     zainstalowanym 2026-12-17. Pod musi powstać w tym samym data center co wolumen. Środowisko, zbiory danych i logi zadań
+     w tle przetrwają usunięcie poda, więc nowy pod nie potrzebuje `setup`. Nie używaj zwykłego Volume disk, bo znika z podem.
    - Container disk zostaw domyślny. Jest czyszczony przy każdym zatrzymaniu, dlatego `setup` niczego na nim nie trzyma.
    - Pod musi mieć **publiczne IP z wystawionym portem TCP** (w Connect widać „SSH over exposed TCP”).
      Proxy `ssh.runpod.io` nie wystarczy, bo nie przenosi danych przez stdin, a `sync` z tego korzysta.
@@ -47,7 +48,7 @@ Zasady dla agentów: AGENTS.md §4.1. Ten plik opisuje kroki właściciela i dzi
    python scripts/remote_gpu.py pod --id <ID poda>
    python scripts/remote_gpu.py pod --address 203.0.113.7 22114
    ```
-   Agent może działać tylko na podzie o tym ID. Jeśli kiedyś utworzysz nowy pod, zapisz jego ID tak samo.
+   Agent może działać tylko na podzie o tym ID. Przy każdym nowym podzie zapisz jego ID i adres tak samo (§5).
 
 ## 2. Jednorazowo: `~/.ssh/config` (właściciel)
 
@@ -96,7 +97,8 @@ Polecenia mogą się różnić między wersjami. Jeśli któreś nie działa, sp
 ## 4. Jednorazowo: konfiguracja agentów (prompty)
 
 Najpierw Claude Code (instaluje środowisko na podzie i zapisuje weryfikację w STATUS.md), potem Codex.
-Wcześniej wykonaj §1–§3. Pod może być zatrzymany, bo prompty same go włączą i wyłączą.
+Wcześniej wykonaj §1–§3 i utwórz pod według §5 pkt 1. Agent go nie włącza ani nie zatrzymuje (D-090).
+Prompt §4.1 jest potrzebny tylko przy nowym, pustym Network Volume. Wolumen `77rwos9kxi` ma już środowisko.
 
 ### 4.1. Claude Code — uprawnienia, MCP, instalacja środowiska na podzie, weryfikacja
 
@@ -109,32 +111,32 @@ i scripts/remote_gpu.py. Nie zmieniaj kodu w lunarlearn/, testów ani skryptów 
 1. Uprawnienia w .claude/settings.local.json (plik lokalny, ignorowany przez git). Zachowaj istniejące reguły.
    a) Bez pytania: `python scripts/remote_gpu.py` z dowolnymi argumentami, w narzędziach Bash i PowerShell. Nie dodawaj szerszych
       reguł (całe `ssh` albo `python`). Jeśli piaskownica blokuje sieć albo ssh, dodaj wyjątek tylko dla tej komendy.
-   b) Wypisz wszystkie narzędzia serwera MCP `runpod`. Bez pytania (allow): narzędzia tylko do odczytu oraz start/resume i stop poda.
-      Zablokuj (deny) każde narzędzie, które tworzy, usuwa, kończy (terminate) albo zmienia pody, wolumeny, szablony, endpointy,
-      sekrety, rejestry, klastry i ustawienia konta. Narzędzie do uruchamiania komend w podzie (np. `exec-pod`) też zablokuj,
+   b) Wypisz wszystkie narzędzia serwera MCP `runpod`. Bez pytania (allow): narzędzia tylko do odczytu.
+      Zablokuj (deny) każde narzędzie, które włącza, zatrzymuje, tworzy, usuwa, kończy (terminate) albo zmienia pody, wolumeny, szablony,
+      endpointy, sekrety, rejestry, klastry i ustawienia konta (D-090). Narzędzie do uruchamiania komend w podzie (np. `exec-pod`) też zablokuj,
       bo komendy idą przez skrypt. Narzędzia niejasne zostaw z pytaniem (bez reguły).
    Jeśli serwer `runpod` nie jest dostępny albo nie jest zalogowany, przerwij i zgłoś to (krok właściciela, docs/REMOTE_GPU.md §3).
 2. `python scripts/remote_gpu.py pod`. Bez ID poda przerwij i zgłoś.
-3. Włącz poda wg AGENTS.md §4.1 („Włączanie poda”): stan przez MCP, start, adres, `pod --address`, `check --wait 300`.
+3. Sprawdź poda wg AGENTS.md §4.1 („Przed przebiegami”): stan i adres przez MCP, `check --wait 300`.
    Kod 3 oznacza brak środowiska: `python scripts/remote_gpu.py setup`. Instalacja trwa kilka minut, więc uruchom ją w tle narzędzia
-   i poczekaj. Potem ponownie `check`. Jeśli `setup` albo skrypt zawiedzie, nie poprawiaj go: opisz błąd z pełnym komunikatem,
-   zatrzymaj poda i przerwij.
+   i poczekaj. Potem ponownie `check`. Jeśli `setup` albo skrypt zawiedzie, nie poprawiaj go: opisz błąd z pełnym komunikatem
+   i przerwij.
 4. `python scripts/remote_gpu.py run -- pytest -m gpu -q` i `python scripts/remote_gpu.py run -- pytest -q`. Porównaj z ostatnimi
    wynikami w STATUS.md §1. Nie naprawiaj porażek, których nie ma lokalnie. Zapisz je jako K: test, plik:linia, różnica wartości i tolerancja.
    Mogą wynikać z innej numeryki fp16 na Tensor Cores albo być prawdziwymi błędami.
 5. Tryb w tle: `start S-remote-smoke -- python -c "import cupy; print(cupy.cuda.runtime.getDeviceProperties(0)['name'])"`, potem `status`
    i `log S-remote-smoke`. Sprawdź `stop` na zadaniu `start S-remote-stop -- sleep 600`: po `stop` `status` ma pokazać `stopped`,
    a `ps` w `run --no-sync -- ps aux` nie może pokazywać procesu `sleep 600`.
-6. Zatrzymaj poda przez MCP i sprawdź jego stan (AGENTS.md §4.1, „Wyłączanie poda”).
-7. STATUS.md, sekcja „Środowisko zdalnego GPU (D-087)”: GPU, sterownik, CUDA, Python, CuPy, PyTorch, wyniki i czasy obu zestawów, data,
-   czas od startu poda do udanego `check`, wynik pkt 5. Dopisz dokładne nazwy narzędzi MCP do odczytu stanu i adresu poda oraz do start
-   i stop, a także pola odpowiedzi z IP i portem zmapowanym na 22/tcp. Wymień narzędzia zablokowane. W §1 zmień wiersz „Zdalne GPU”
+6. Nie zatrzymuj poda (D-090). Sprawdź, że `status` nie pokazuje działających zadań.
+7. STATUS.md, sekcja „Środowisko zdalnego GPU (D-087)”: GPU, sterownik, CUDA, Python, CuPy, PyTorch, ID wolumenu i data center, wyniki
+   i czasy obu zestawów, data, wynik pkt 5. Dopisz dokładne nazwy narzędzi MCP do odczytu stanu i adresu poda, a także pola odpowiedzi
+   z IP i portem zmapowanym na 22/tcp. Wymień narzędzia zablokowane. W §1 zmień wiersz „Zdalne GPU”
    na zweryfikowane. Dopisz nowe K i Z, jeśli są.
 8. Commit samego docs/STATUS.md: "infra: Verify the remote GPU pod and RunPod MCP" (AGENTS.md §3). Nie commituj .claude/settings.local.json.
-Raport: zmienione reguły uprawnień, wyniki testów, okres pracy poda (od–do, UTC) i jego stan końcowy, nowe K i Z.
+Raport: zmienione reguły uprawnień, wyniki testów, czas przebiegów na podzie (od–do, UTC) i stan poda na koniec, nowe K i Z.
 ```
 
-### 4.2. Codex — uprawnienia, MCP i test cyklu start–stop
+### 4.2. Codex — uprawnienia, MCP i połączenie z podem
 
 **Agent · effort:** Codex · medium
 
@@ -150,26 +152,34 @@ Nie zmieniaj plików repozytorium i nie commituj.
    nie ma, włącz dostęp do sieci w trybie workspace-write (`[sandbox_workspace_write] network_access = true`). Nie wyłączaj całej
    piaskownicy i nie zezwalaj na dowolne `ssh` albo `python`.
 3. Serwer MCP `runpod`: jeśli Twoja wersja obsługuje listę dozwolonych narzędzi serwera (np. `enabled_tools`), zostaw tylko narzędzia
-   do odczytu oraz start/resume i stop poda. W przeciwnym razie zablokuj narzędzia tworzące, usuwające, kończące i zmieniające zasoby
-   oraz `exec-pod` (np. `disabled_tools`). Gdy żadna z tych opcji nie istnieje, napisz to w raporcie: wtedy granice wyznacza tylko AGENTS.md §4.1.
+   do odczytu (D-090: agent nie włącza ani nie zatrzymuje poda). W przeciwnym razie zablokuj narzędzia włączające, zatrzymujące,
+   tworzące, usuwające, kończące i zmieniające zasoby, w tym `pod-action`, oraz `exec-pod` (np. `disabled_tools`). Gdy żadna z tych opcji nie istnieje, napisz to w raporcie: wtedy granice wyznacza tylko AGENTS.md §4.1.
    Przed zapisem zmian z pkt 2 i 3 pokaż je i poczekaj na moją zgodę.
-4. Sprawdź cykl: `python scripts/remote_gpu.py pod`, włączenie poda wg AGENTS.md §4.1, `check --wait 300`, `status`, a potem zatrzymanie
-   poda przez MCP i sprawdzenie jego stanu. Kod 255 po odświeżeniu adresu: opisz komunikat ssh, zatrzymaj poda i przerwij.
+4. Sprawdź połączenie z podem, który utworzyłem: `python scripts/remote_gpu.py pod`, stan i adres poda przez MCP wg AGENTS.md §4.1,
+   `check --wait 300`, `status`. Nie włączaj ani nie zatrzymuj poda (D-090). Kod 255 po odświeżeniu adresu: opisz komunikat ssh i przerwij.
    Kod 3: zgłoś to i nie uruchamiaj `setup` (robi to zadanie z docs/REMOTE_GPU.md §4.1). Jeśli zmiana konfiguracji zadziała dopiero
    po restarcie, napisz mi to, a po restarcie powtórzę pkt 4.
-Raport: zmienione pliki konfiguracji (ścieżka i różnica), wynik `check`, okres pracy poda (od–do, UTC) i jego stan końcowy.
+Raport: zmienione pliki konfiguracji (ścieżka i różnica), wynik `check`, stan poda na koniec.
 ```
 
 ## 5. Na co dzień (właściciel)
 
 Prompty, które potrzebują poda, mają w linii „Agent · effort” dopisek **pod RTX 4090** (PLAN.md).
-Poda nie musisz włączać sam, bo agent włącza go i wyłącza przez MCP.
+Pod tworzysz i zatrzymujesz sam (D-090). Agent go nie włącza ani nie zatrzymuje.
 
-1. Wklej prompt zadania.
-2. Po raporcie sprawdź, czy agent podał okres pracy poda i stan „zatrzymany”. W razie wątpliwości zajrzyj do konsoli RunPod.
-   Zostawiony włączony pod kosztuje każdą godzinę.
-3. Jeśli agent zgłosi brak GPU przy starcie (maszyna zajęta), możesz poczekać albo utworzyć nowy pod na tym samym
-   Network Volume i zapisać jego ID (`pod --id`).
+1. **Nowy pod przed zadaniem.** *Pods → Deploy* w data center wolumenu (EU-RO-1), z Network Volume `77rwos9kxi` jako `/workspace`.
+   Pozostałe ustawienia jak w §1 pkt 3. Stary, zatrzymany pod zwykle nie wystartuje, bo jest przypięty do zajętego hosta,
+   więc go nie wznawiaj. Usuń go (*Terminate*), żeby nie płacić za jego dysk kontenera. Wolumen zostaje.
+2. **Zapisz ID i adres** nowego poda (*Connect → SSH over exposed TCP*):
+   ```powershell
+   python scripts/remote_gpu.py pod --id <ID poda>
+   python scripts/remote_gpu.py pod --address <IP> <PORT>
+   python scripts/remote_gpu.py check
+   ```
+   Opcjonalnie popraw `HostName` i `Port` w `~/.ssh/config` (§2). Skrypt ich nie potrzebuje, bo adres z `pod --address` ma pierwszeństwo.
+3. Wklej prompt zadania.
+4. **Po raporcie** sprawdź, czy `status` nie pokazuje działających zadań, i zatrzymaj albo usuń pod w konsoli RunPod.
+   Włączony pod kosztuje każdą godzinę, także gdy agent już skończył.
 
 ## 6. Jak działa skrypt
 
@@ -211,21 +221,20 @@ Zmienne środowiskowe skryptu: `LUNAR_GPU_HOST` (alias SSH, domyślnie `lunarlea
 
 | Objaw | Przyczyna i rozwiązanie |
 |---|---|
-| `check` kończy się kodem 255, `Connection refused` albo `timed out` | Pod zatrzymany albo zmieniły się IP i port. Agent odczytuje adres przez MCP i zapisuje go przez `pod --address` |
+| `check` kończy się kodem 255, `Connection refused` albo `timed out` | Pod zatrzymany albo zapisany adres jest nieaktualny. Agent odczytuje stan i adres przez MCP i zapisuje adres przez `pod --address`. Zatrzymanego poda nie włącza, tylko zgłasza to właścicielowi (D-090) |
 | `REMOTE HOST IDENTIFICATION HAS CHANGED` | Pod wystartował ponownie, a adres nie został zapisany. Uruchom `pod --address` z bieżącym adresem |
 | `Permission denied (publickey)` | Klucz dodany w RunPod po utworzeniu poda. Utwórz pod od nowa albo dopisz klucz do `/root/.ssh/authorized_keys` |
 | `check` kończy się kodem 3, brak `lunarlearn-env.sh` | Nowy pod albo nowy wolumen. `python scripts/remote_gpu.py setup` |
-| Po starcie pod nie ma GPU | Maszyna jest zajęta przez innego użytkownika. Poczekaj albo utwórz pod w innym miejscu (z Network Volume dane zostają) i zapisz jego ID |
+| Start poda: 400 „not enough free GPUs on the host machine” | Zatrzymany pod jest przypięty do hosta, a jego karty zajął ktoś inny. Tak jest też z Network Volume (Z-092). Utwórz nowy pod na tym samym wolumenie (§5) i zapisz jego ID i adres |
 | Agent nie widzi narzędzi `runpod` | Serwer niedodany albo wylogowany. Powtórz §3 (`/mcp` w Claude Code, `codex mcp login runpod`) |
 | Zadanie w stanie `killed` | Pod zatrzymano w trakcie albo proces padł bez kodu wyjścia. Przeczytaj `log` |
 | `$'\r': command not found` | Skrypt `.sh` z końcami linii CRLF. `.gitattributes` wymusza LF, więc po `git checkout` problem nie powinien wrócić |
 
 ## 8. Koszty
 
-Płatna jest każda godzina działania poda, także gdy GPU stoi. Zatrzymany pod płaci tylko za dysk.
-Ceny sprawdzaj w RunPod; 4090 kosztuje kilkadziesiąt centów za godzinę, a Community Cloud jest tańszy od Secure.
-Agent włącza poda dopiero przed przebiegami i podaje w raporcie okres pracy poda. Między przebiegami jednej sesji pod zostaje
-włączony, bo zatrzymany pod jest przypięty do hosta, a ponowny start może nie dostać GPU. Agent zatrzymuje go po ostatnim
-przebiegu sesji (D-089). Każdy start ma ustawione `stopAt`: po upływie tego czasu RunPod sam zatrzyma poda, także gdy sesja agenta
-przerwie się w trakcie. Pod bez `stopAt`, np. włączony ręcznie, zatrzymaj w konsoli albo poleceniem w nowej sesji.
-Saldo bez automatycznego doładowania ogranicza najgorszy przypadek.
+Płatna jest każda godzina działania poda, także gdy GPU stoi. Zatrzymany pod płaci tylko za dysk kontenera, a Network Volume
+jest płatny osobno, za każdy GB miesięcznie. Ceny sprawdzaj w RunPod; 4090 kosztuje kilkadziesiąt centów za godzinę,
+a Community Cloud jest tańszy od Secure.
+Pod tworzysz tuż przed zadaniem i zatrzymujesz albo usuwasz zaraz po raporcie (D-090). Agent go nie zatrzymuje. W raporcie podaje
+czasy swoich przebiegów i to, czy zostawił działające zadania w tle. Przy tworzeniu poda możesz w konsoli ustawić automatyczne
+zatrzymanie, jeśli kreator to oferuje. Saldo bez automatycznego doładowania ogranicza najgorszy przypadek.

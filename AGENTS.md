@@ -74,20 +74,22 @@ poleceniem `pip install -e ".[gpu]"`. Polecenie użyte na stanowisku oraz wynik 
 Jeśli `pytest` zgłasza `PermissionError` dla katalogu `pytest-of-<użytkownik>` (np. w sandboksie Claude Code),
 uruchom go z `--basetemp=<katalog tymczasowy sesji>`; nie zmieniaj z tego powodu testów ani konfiguracji.
 
-### 4.1. Zdalne GPU — RTX 4090 na RunPod (D-087, D-088, D-089)
+### 4.1. Zdalne GPU — RTX 4090 na RunPod (D-087, D-088, D-090)
 
 Lokalna karta to GTX 1060 (Pascal, bez Tensor Cores). Cięższe przebiegi idą na pod RunPod z RTX 4090.
 Agent pracuje lokalnie, a pod służy tylko do uruchamiania komend. `scripts/remote_gpu.py` kopiuje drzewo robocze,
 razem z niezacommitowanymi zmianami, i uruchamia komendę przez SSH. Git, commity i STATUS.md zostają lokalnie.
-Pod włącza i wyłącza agent przez serwer MCP RunPod (`runpod`). Kroki właściciela i szczegóły: `docs/REMOTE_GPU.md`.
+**Pod tworzy, zatrzymuje i usuwa tylko właściciel (D-090).** Przed zadaniem z podem właściciel tworzy nowy pod na Network Volume
+ze środowiskiem i zapisuje jego ID i adres. Agent nie włącza i nie zatrzymuje poda. Serwer MCP RunPod (`runpod`) służy mu
+tylko do odczytu stanu i adresu poda. Kroki właściciela i szczegóły: `docs/REMOTE_GPU.md`.
 Nazwy narzędzi MCP sprawdzone przy konfiguracji zapisuje STATUS.md („Środowisko zdalnego GPU”).
 **Claude Code uruchamia `scripts/remote_gpu.py` w narzędziu PowerShell, nie Bash.** W Git Bash skrypt trafia na `ssh` z Gita,
 który odrzuca jego opcje, więc każde połączenie kończy się kodem 255 (K-472).
 
 ```bash
 python scripts/remote_gpu.py pod                          # ID poda i zapisany adres SSH
-python scripts/remote_gpu.py pod --address 203.0.113.7 22114   # adres po starcie: publiczne IP i port zmapowany na 22/tcp
-python scripts/remote_gpu.py check --wait 300             # po starcie czeka na SSH; połączenie, GPU, wersje, działające zadania
+python scripts/remote_gpu.py pod --address 203.0.113.7 22114   # adres z MCP: publiczne IP i port zmapowany na 22/tcp
+python scripts/remote_gpu.py check --wait 300             # czeka na SSH; połączenie, GPU, wersje, działające zadania
 python scripts/remote_gpu.py run -- pytest -m gpu -q      # sync + komenda; wynik na bieżąco, kod wyjścia jak zdalnie
 python scripts/remote_gpu.py start F3.13-amp -- python examples/03_char_gpt.py --device gpu --amp
 python scripts/remote_gpu.py status                       # zadania w tle i ich stan
@@ -104,23 +106,15 @@ python scripts/remote_gpu.py stop F3.13-amp
   `status` i `log` sprawdzaj co kilka minut, nie w ciasnej pętli.
 - **Zapis wyników.** Przy każdym wyniku z GPU w STATUS.md podaj urządzenie (`RTX 4090, RunPod` albo `GTX 1060`)
   i wersję kodu z `log` (`<sha> (clean)` albo `<sha> + uncommitted changes`). Czasy z różnych kart zapisuj osobno, z oznaczeniem karty.
-- **Włączanie poda (MCP).** Działasz tylko na podzie o ID z `python scripts/remote_gpu.py pod`. Bez zapisanego ID
-  nie szukaj innego poda, tylko zgłoś to właścicielowi. Poda włączaj dopiero wtedy, gdy kod jest gotowy do uruchomienia.
-  1. Odczytaj przez MCP stan poda. Zapamiętaj, czy już działał. Jeśli jest zatrzymany, włącz go narzędziem start
-     z automatycznym zatrzymaniem `stopAt` (UTC, ISO 8601). Ustaw je na teraz + łączny przewidywany czas wszystkich
-     przebiegów sesji + co najmniej 1 h zapasu (D-089). Agent nie przedłuży `stopAt` (zmiana poda jest zablokowana). Jeśli przed
-     długim `start` zostaje do `stopAt` mniej niż przewidywany czas przebiegu + 30 min, poczekaj z nim do końca sesji
-     i zgłoś to właścicielowi. Nie zatrzymuj poda tylko po to, żeby ustawić nowe `stopAt`.
-  2. Poczekaj, aż MCP pokaże stan „running”. Odczytaj publiczne IP i port publiczny zmapowany na `22/tcp`.
-  3. Zapisz adres przez `python scripts/remote_gpu.py pod --address IP PORT`, nawet jeśli się nie zmienił, bo komenda
-     odświeża też klucz hosta (wznowiony pod ma nowy). Potem uruchom `check --wait 300`.
-  Jeśli start nie przydzieli GPU (maszyna zajęta) albo pod nie osiągnie stanu „running” w ~10 min, zatrzymaj go. Nie twórz
-  nowego poda. Zrób resztę zadania lokalnie, jeśli prompt na to pozwala, i zgłoś problem.
-- **Wyłączanie poda (MCP).** W trakcie sesji pod zostaje włączony między przebiegami, także podczas dłuższej pracy nad kodem.
-  Zatrzymany pod jest przypięty do hosta, a ponowny start może nie dostać GPU (D-089). Zatrzymaj go, gdy skończysz ostatni
-  przebieg sesji, a `status` nie pokazuje działających zadań. Użyj narzędzia stop (nigdy terminate) i sprawdź przez MCP,
-  że jest zatrzymany. Wyjątek: jeśli pod działał już przed Twoim startem, zostaw go włączonego i napisz to w raporcie.
-- **Granice MCP.** Wolno: odczyt (pody, katalog GPU, ceny, rozliczenia) oraz start i stop poda z `pod`. Nie wolno:
+- **Przed przebiegami.** Działasz tylko na podzie o ID z `python scripts/remote_gpu.py pod`. Bez zapisanego ID
+  nie szukaj innego poda, tylko zgłoś to właścicielowi.
+  1. Odczytaj przez MCP (`get-pod`) stan poda i jego adres: publiczne IP i port publiczny zmapowany na `22/tcp`.
+  2. Jeśli pod ma stan `RUNNING`, a adres różni się od zapisanego, zapisz go przez `python scripts/remote_gpu.py pod --address IP PORT`.
+     Potem uruchom `check --wait 300`.
+  3. Jeśli pod nie działa (`EXITED`, brak poda, błąd), **nie włączaj go**. Zrób resztę zadania lokalnie, jeśli prompt na to pozwala,
+     zapisz w STATUS.md brakujące przebiegi i zgłoś właścicielowi, że potrzebny jest nowy pod (D-090).
+- **Nie zatrzymuj poda (D-090).** Pod zostaje włączony także po ostatnim przebiegu. Zatrzymuje go albo usuwa właściciel po raporcie.
+- **Granice MCP.** Wolno tylko odczytywać (pody, katalog GPU, ceny, rozliczenia). Nie wolno: włączać, zatrzymywać, restartować,
   tworzyć, usuwać ani kończyć (terminate) podów, zmieniać konfiguracji poda (GPU, obraz, dyski, porty, zmienne)
   ani ruszać wolumenów, szablonów, endpointów serverless, sekretów, rejestrów i ustawień konta. Jeśli potrzebujesz
   czegoś spoza tej listy, przerwij i zapytaj właściciela. Gdy MCP nie działa (brak serwera albo autoryzacji), nie obchodź
@@ -134,9 +128,9 @@ python scripts/remote_gpu.py stop F3.13-amp
   to zmiana `scripts/remote_gpu_setup.sh` w osobnym zadaniu S, za zgodą właściciela.
 - **Jeden agent naraz.** `sync` podmienia kopię repo na podzie. Zadania w tle działają z własnej kopii
   (`/workspace/runs/<nazwa>/src`), więc późniejszy `sync` ich nie zmienia.
-- **Koniec zadania.** `status` nie pokazuje działających zadań tej sesji (niepotrzebne zatrzymaj przez `stop`), a pod
-  jest zatrzymany zgodnie z punktem „Wyłączanie poda”. W raporcie podaj, kiedy pod był włączony (od–do, UTC),
-  ustawione `stopAt` i stan poda na koniec zadania.
+- **Koniec zadania.** `status` nie pokazuje działających zadań tej sesji (niepotrzebne zatrzymaj przez `stop`). Poda nie zatrzymuj.
+  W raporcie podaj czasy przebiegów na podzie (od–do, UTC), zadania w tle, które celowo zostawiłeś, i stan poda z MCP,
+  żeby właściciel wiedział, że może go zatrzymać.
 - Na podzie wyrocznia PyTorch też jest w wersji CPU, a TF32 jest wyłączone (`CUPY_TF32=0`). Wyniki float32 mieszczą się więc
   w tych samych tolerancjach. `--basetemp` nie jest tam potrzebne.
 
