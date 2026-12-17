@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-17 — ponowna weryfikacja zdalnego GPU na podzie z Network Volume; pod tworzy i zatrzymuje właściciel (D-090). Następne zadanie F3.13 (pierwsze z podem RTX 4090).
+Ostatnia aktualizacja: 2026-12-17 — zadanie S Z-093: pomiar wpływu Network Volume na testy GPU (przyczyna: kompilacja kerneli z nagłówkami na MFS; setup bez zmian). Następne zadanie F3.13 (pierwsze z podem RTX 4090).
 
 ---
 
@@ -15,7 +15,7 @@ Ostatnia aktualizacja: 2026-12-17 — ponowna weryfikacja zdalnego GPU na podzie
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
 | Następne zadanie | **F3.13** — przykład `examples/03_char_gpt.py` (M3), treningi na podzie RTX 4090. Przed nim właściciel tworzy nowy pod na wolumenie `77rwos9kxi` i zapisuje ID i adres (`docs/REMOTE_GPU.md` §5, D-090). |
-| Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s, wolniej niż na dysku lokalnym poda, Z-093 → zadanie S), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. W Claude Code skrypt uruchamiaj w PowerShellu (K-472). Codex: `docs/REMOTE_GPU.md` §4.2 do zrobienia. Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
+| Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. W Claude Code skrypt uruchamiaj w PowerShellu (K-472). Codex: `docs/REMOTE_GPU.md` §4.2 do zrobienia. Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
 | Testy | F3.12. `pytest` — 5897 passed, 0 failed, 0 xfailed (98,61 s). GPU — 4195 passed, 1 failed, 0 xfailed w piaskownicy. CIFAR-10 przeszedł poza nią z dokładnością 65,52%. Ruff — 67 wcześniejszych problemów, zmienione pliki czyste. |
 
 ### F3.12 — białe znaki w Unigram i BPE
@@ -1160,6 +1160,56 @@ W dwóch plikach łącznie 44 passed i 32 ścisłe xfail (stan przed F3.1N). Poz
   - Agent zatrzymał pod przez MCP o 15:16:40 UTC (`status: EXITED`). Start ze `stopAt` 2026-12-17T16:17:00Z o 15:16:46 UTC zwrócił
     400 „There are not enough free GPUs on the host machine to start this pod.” Network Volume nie zwalnia poda z przypięcia do hosta (Z-092).
     **Czas od startu poda do udanego `check` i działanie `stopAt` dalej nie są zmierzone.** Pod na koniec sesji: `EXITED`.
+- **Z-093 — pomiar, 2026-12-17, Claude Code, kod `4b35776 (clean)`, RTX 4090, RunPod.** Pod `j3c526au4kieo1` (`lunarlearn-gpu`),
+  Secure Cloud, **EU-RO-1**, 0,89 $/h, Network Volume `77rwos9kxi` jako `/workspace`, container disk 50 GB, utworzony przez właściciela
+  o 20:36:41 UTC. `check` o 20:40:46 UTC: kod 0, sterownik 595.112.13, CuPy 14.3.0, Python 3.12.16. `setup` nie był potrzebny.
+  - **Host:** AMD Ryzen 9 7950X (16 rdzeni / 32 wątki, `nproc` 32; RunPod przydziela podowi 8 vCPU), 187 GB RAM, NUMA 1.
+    PCIe: maks. Gen4 x16, bieżąco x16 (generacja 1 w spoczynku, oszczędzanie energii). `/workspace`: FUSE `mfs#euro-4.runpod.net:9421`
+    (MooseFS); `/` i `/root`: overlay 50 GB.
+  - **System plików** (`dd`, pętla bash):
+
+    | | `/workspace` (MooseFS) | `/root` (dysk kontenera) |
+    |---|---|---|
+    | zapis 1 GB (`conv=fdatasync`) | 0,96 s (1,1 GB/s) | 1,08 s (1,0 GB/s) |
+    | odczyt 1 GB / `iflag=direct` | 1,11 s / 1,05 s | 0,05 s / 0,14 s (z cache stron) |
+    | utworzenie 2000 plików 4 KB (`cp` w pętli) | 22,8 s | 2,9 s |
+    | `stat` 2000 plików | 3,5 s | 2,4 s |
+    | odczyt 2000 plików (`cat`) | 2,81 s | 0,06 s |
+    | usunięcie | 1,08 s | 0,08 s |
+
+    Duże pliki: przepustowość podobna. Małe pliki: ok. 10 ms na utworzenie i 1,4 ms na odczyt na MooseFS, kilkadziesiąt razy wolniej.
+  - **Import:** `python -c "import cupy, lunarlearn"` 1,9 s (z `/tmp`), `-X importtime`: `cupy` 1,63 s (w tym `numpy` 0,48 s).
+    Raz na proces pytest, więc nie tłumaczy różnicy. `/workspace/miniforge3` 11 GB; w `site-packages` `cupy` 500 MB, `nvidia` 1,6 GB
+    (2443 nagłówki `.h/.cuh/.hpp`, które NVRTC czyta przy każdej kompilacji kernela). Cache `/workspace/cache/cupy`: 872 pliki `.cubin`, 9,3 MB,
+    wszystkie z przebiegu 1747 s (14:44–15:13 UTC).
+  - **Podzbiór `python -m pytest tests/core/test_ops_a.py -m gpu -q`** (523 testy), każdy wariant zimny (nowy pusty katalog cache) i ciepły,
+    20:45–20:57 UTC. Każdy przebieg tworzy 252 kernele. Czasy z pytest:
+
+    | Wariant | Zimny | Ciepły | passed/failed |
+    |---|---|---|---|
+    | A: `CUPY_CACHE_DIR` na `/workspace/cache/…`, kod w `/workspace/LunarLearn` | 143,4 s | 16,6 s; powtórka 12,1 s | 523/0 |
+    | B: `CUPY_CACHE_DIR=/root/…`, kod jak w A | 144,1 s | 11,0 s | 523/0 |
+    | C: jak B, kod w `/root/LunarLearn-test` (import `lunarlearn` stamtąd sprawdzony) | 142,4 s | 10,7 s | 523/0 |
+    | D (dodatkowy, tylko pomiar): jak B + kopia `cupy`, `cupy_backends`, `nvidia` z `site-packages` na `/root` przez `PYTHONPATH` | **38,4 s** | 9,9 s | 523/0 |
+
+    Położenie cache i kodu nie zmienia zimnego czasu (±1%). Ciepły B jest o 33% krótszy od pierwszego ciepłego A, ale tylko o 9% od powtórki A
+    (12,1 s), więc różnica to szum rzędu kilku sekund. Kopia pakietów (23 s) skraca zimny przebieg o 73%.
+    Mikropomiar: 40 różnych `ElementwiseKernel` z pustym cache na `/root`: mediana **0,53 s** na kernel z pakietami na `/workspace`
+    i **0,085 s** z kopią na `/root` (dwie serie: 21,6 s i 20,7 s wobec 3,3 s i 3,6 s).
+  - **Pełny zestaw `start S-z093-gpu -- pytest -m gpu -q`** (20:57:35–20:59:22 UTC, `source: 4b35776 (clean)`), setup bez zmian,
+    cache `/workspace/cache/cupy` ciepły (872 kernele, żaden nowy): **4196 passed, 0 failed, 103,74 s**, wobec 1747 s z pustym cache.
+  - **Wniosek.** Ok. 94% z 1747 s (1643 s) to praca, której ciepły cache kerneli nie powtarza, czyli kompilacja kerneli CuPy. Kompilacja na tym podzie
+    jest wolna, bo NVRTC czyta nagłówki CUDA i CuPy z `site-packages` na MooseFS: 0,53 s zamiast 0,085 s na kernel (6×). Położenie
+    `CUPY_CACHE_DIR` i kopii repo nie ma znaczenia, import pakietów daje ok. 2 s, host (7950X, PCIe Gen4 x16) nie jest wolny.
+    Na podzie `6qo9ni4jghet2o` (518 s) conda leżała na lokalnym dysku wolumenu, więc ta sama kompilacja była szybsza; nie da się już tego
+    zmierzyć bezpośrednio. 104 s ciepłe + kompilacja 3,7–6× szybsza niż 1643 s daje 380–550 s, czyli zgodnie z 518 s.
+  - **Setup bez zmian.** B nie daje 30% (zimny −0,5%, ciepły −9% względem powtórki). Do tego cache na wolumenie przeżywa poda: kolejne pody
+    zaczynają z ciepłym cache (zestaw GPU ok. 104 s), a cache na dysku kontenera byłby zimny na początku każdego zadania (D-090).
+    Szybszą zimną kompilację daje kopia pakietów na dysk kontenera (wariant D), zob. Z-094.
+  - **Uwaga dla agentów:** czas `pytest -m gpu` zależy od stanu cache kerneli (zimny 1747 s, ciepły 104 s na tym samym wolumenie). Przy
+    porównaniach czasów podawaj, czy cache był ciepły. W PowerShellu 5.1 `run -- bash -c $skrypt` gubi cudzysłowy `"` w skrypcie
+    (błąd składni bash); skrypty przekazywane tak pisz bez `"` albo z apostrofami.
+  - Pod na koniec sesji (MCP `get-pod`, ok. 21:03 UTC): `RUNNING`, uptime 1511 s, bez zadań w tle tej sesji. Pod zostaje włączony (D-090).
 - **Narzędzia MCP `runpod`** (serwer `https://mcp.runpod.io/`, OAuth, w Claude Code prefiks `mcp__runpod__`):
   - Stan i adres poda: `get-pod` (argument `id`). Pola: `status` (`RUNNING`, `EXITED`, …), `actions` (dozwolone teraz akcje),
     `runtime.ports[]` z wpisem `{"ip", "private": 22, "public", "type": "tcp"}`. IP i port do `pod --address` to `ip`
@@ -1820,4 +1870,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-090 | 2026-12-17 | weryfikacja zdalnego GPU, Claude Code | Alternatywa dla Z-088 bez `runpodctl`: `pod-action` z `start` przyjmuje `body.stopAt` (ISO 8601), a RunPod sam zatrzymuje pod o tej godzinie. AGENTS.md §4.1 mogłoby nakazać start ze `stopAt` = teraz + przewidywany czas przebiegów + zapas (np. 1 h), z przedłużaniem przy dłuższej pracy. Nie sprawdzono w praktyce, bo start się nie udał (Z-091). Do decyzji razem z Z-088. | przyjęta (D-089) → start ze `stopAt` w AGENTS.md §4.1 i `docs/REMOTE_GPU.md` §8; pierwszy udany start ma sprawdzić pole `stopAt` w `get-pod` i zapisać wynik tutaj; nieaktualna od D-090 (agent nie włącza poda, `stopAt` nie sprawdzone) |
 | Z-091 | 2026-12-17 | weryfikacja zdalnego GPU, Claude Code | Pod z dyskiem wolumenu jest przypięty do hosta. Po zatrzymaniu o 01:47 UTC start dwa razy zwrócił 400 „not enough free GPUs on the host machine”, bo karty zajął ktoś inny. Każde zadanie z podem może więc utknąć na starcie. Do decyzji właściciela: Network Volume w tym samym data center (US-TX-3) i nowy pod tworzony przez właściciela, gdy host jest zajęty (`docs/REMOTE_GPU.md` §5 pkt 3). Druga możliwość: zgoda, by agent po nieudanym starcie zostawiał pod włączony między zadaniami jednej sesji. | przyjęta, wariant: pod włączony między przebiegami jednej sesji (D-089) → AGENTS.md §4.1 „Wyłączanie poda”; bez Network Volume |
 | Z-092 | 2026-12-17 | ponowna weryfikacja zdalnego GPU, Claude Code | **pilna** (F3.13 to pierwsze zadanie z podem). Network Volume nie zwalnia poda z przypięcia do hosta. Nowy pod `a73neha00eocfh` (EU-RO-1, wolumen `77rwos9kxi`) agent zatrzymał o 15:16:40 UTC, a start ze `stopAt` 6 s później zwrócił 400 „not enough free GPUs on the host machine”. Wolumen tylko skraca odtworzenie: nowy pod na tym samym wolumenie ma od razu środowisko, bez `setup` (~12 min). Do decyzji właściciela: (a) przed każdym zadaniem z podem właściciel włącza poda sam albo, gdy start się nie uda, tworzy nowy na `77rwos9kxi` i zapisuje `pod --id`, a AGENTS.md §4.1 opisuje ten krok; (b) dopisać do §4.1, że przy błędzie 400 agent zgłasza właścicielowi ID wolumenu i data center zamiast samej porażki. | przyjęta (D-090), wariant: właściciel tworzy nowy pod przed każdym zadaniem i sam go zatrzymuje, agent nie włącza ani nie zatrzymuje poda → AGENTS.md §4.1, `docs/REMOTE_GPU.md` §5, PLAN.md F3.13 i F3.14 |
-| Z-093 | 2026-12-17 | ponowna weryfikacja zdalnego GPU, Claude Code | `pytest -m gpu` na podzie z Network Volume trwał 1747 s, a na poprzednim podzie z dyskiem wolumenu 518 s (ta sama karta i liczba testów). Prawdopodobna przyczyna to wolny sieciowy system plików `/workspace` (MooseFS), na którym leżą conda, `CUPY_CACHE_DIR` i kopia repo. Nie sprawdzono tego pomiarem. Propozycja: małe zadanie S, które zmierzy jeden plik testów GPU z `CUPY_CACHE_DIR` na `/workspace` i na dysku kontenera, a przy potwierdzeniu przeniesie cache (lub kopię roboczą) na dysk kontenera w `scripts/remote_gpu_setup.sh`. Wpływa na czasy w F3.13 i każde porównanie czasów między podami. | przyjęta (D-090) → małe zadanie S (pomiar, ewentualna zmiana `scripts/remote_gpu_setup.sh`); prompt jeszcze nie powstał |
+| Z-093 | 2026-12-17 | ponowna weryfikacja zdalnego GPU, Claude Code | `pytest -m gpu` na podzie z Network Volume trwał 1747 s, a na poprzednim podzie z dyskiem wolumenu 518 s (ta sama karta i liczba testów). Prawdopodobna przyczyna to wolny sieciowy system plików `/workspace` (MooseFS), na którym leżą conda, `CUPY_CACHE_DIR` i kopia repo. Nie sprawdzono tego pomiarem. Propozycja: małe zadanie S, które zmierzy jeden plik testów GPU z `CUPY_CACHE_DIR` na `/workspace` i na dysku kontenera, a przy potwierdzeniu przeniesie cache (lub kopię roboczą) na dysk kontenera w `scripts/remote_gpu_setup.sh`. Wpływa na czasy w F3.13 i każde porównanie czasów między podami. | zrealizowana (zadanie S, 2026-12-17): różnicę tłumaczy kompilacja kerneli CuPy, którą NVRTC spowalnia 6× czytaniem nagłówków z `site-packages` na MooseFS, a nie położenie `CUPY_CACHE_DIR` ani repo; z ciepłym cache na wolumenie zestaw GPU trwa 104 s, setup bez zmian (pomiar w „Środowisko zdalnego GPU”, wpis „Z-093 — pomiar”) → Z-094 |
+| Z-094 | 2026-12-17 | zadanie S Z-093, Claude Code | Zimna kompilacja kerneli na podzie z Network Volume trwa 0,53 s na kernel, bo NVRTC czyta nagłówki z `site-packages` na MooseFS. Kopia `cupy`, `cupy_backends` i `nvidia` (2,1 GB, 23 s) na dysk kontenera daje 0,085 s na kernel i skraca zimny przebieg `tests/core/test_ops_a.py -m gpu` ze 143 s do 38 s (−73%). Zysk jest tylko przy pustym albo nieaktualnym cache (nowe kernele, nowy wolumen, aktualizacja CuPy przez `setup`), bo cache na wolumenie przeżywa poda, a ciepły zestaw GPU trwa 104 s. Propozycja do decyzji: (a) nic nie zmieniać, bo zwykle cache jest ciepły; (b) osobne zadanie S, w którym `remote_gpu.py` lub `remote_gpu_setup.sh` raz na poda kopiuje te pakiety na dysk kontenera i ustawia `PYTHONPATH`, tylko gdy sesja spodziewa się wielu nowych kerneli. Polecam (a). | nowa |
