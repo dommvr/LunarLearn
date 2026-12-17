@@ -224,6 +224,8 @@ Zmienne środowiskowe skryptu: `LUNAR_GPU_HOST` (alias SSH, domyślnie `lunarlea
 
 Płatna jest każda godzina działania poda, także gdy GPU stoi. Zatrzymany pod płaci tylko za dysk.
 Ceny sprawdzaj w RunPod; 4090 kosztuje kilkadziesiąt centów za godzinę, a Community Cloud jest tańszy od Secure.
-Agent włącza poda dopiero przed przebiegami, wyłącza go po nich (także przy przerwie ≥ 30 min) i podaje w raporcie okres pracy poda.
-Gdy sesja agenta przerwie się w trakcie, pod zostaje włączony. Wtedy zatrzymaj go w konsoli albo poleceniem w nowej sesji.
+Agent włącza poda dopiero przed przebiegami i podaje w raporcie okres pracy poda. Między przebiegami jednej sesji pod zostaje
+włączony, bo zatrzymany pod jest przypięty do hosta, a ponowny start może nie dostać GPU. Agent zatrzymuje go po ostatnim
+przebiegu sesji (D-089). Każdy start ma ustawione `stopAt`: po upływie tego czasu RunPod sam zatrzyma poda, także gdy sesja agenta
+przerwie się w trakcie. Pod bez `stopAt`, np. włączony ręcznie, zatrzymaj w konsoli albo poleceniem w nowej sesji.
 Saldo bez automatycznego doładowania ogranicza najgorszy przypadek.
