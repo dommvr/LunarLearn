@@ -579,6 +579,81 @@ Adam z początkowym LR 0,002 i CosineAnnealing. Oba warianty przekroczyły 70% w
 - MD5 pobranego archiwum zgodne z oczekiwanym. Osobny problem przy uszkodzonym cache opisuje K-442 (Z-077).
 - Ruff bez uwag w nowych plikach. W `lunarlearn tests` nadal 69 wcześniejszych problemów.
 
+#### Powtórka na RTX 4090
+
+Zadanie S, 2026-12-17. RTX 4090, RunPod, pod `j3c526au4kieo1`, EU-RO-1, Network Volume `77rwos9kxi`.
+Seed 42, partia 128, 8 epok, 10 000 obrazów testowych. Oba warianty potwierdzają M2. **F3.14 pkt 1 może odwołać się
+do tego pomiaru zamiast powtarzać M2.** Kolejka bez zmian, następne zadanie to F3.13.
+
+| Karta | Kod | Wariant | Test accuracy | Test loss | Epoka 1 | Średnia 2–8 | VRAM przed → szczyt (MiB) | Skala AMP na koniec epok 1–8 |
+|---|---|---|---|---|---|---|---|---|
+| GTX 1060 | `fb6ee9b` | bez AMP | 82,39% | 0,576294 | 362,5 s | 342,664 s | 592 → 2357 | — |
+| GTX 1060 | `fb6ee9b` | AMP | 81,91% | 0,570795 | 358,8 s | 357,036 s | 594 → 2031 | 32768, 65536, 32768, 32768, 65536, 32768, 65536, 32768 |
+| RTX 4090, RunPod | `b1a9a7e (clean)` | bez AMP | 81,98% | 0,576944 | 14,1 s | 12,501 s | 1 → 2413 | — |
+| RTX 4090, RunPod | `b1a9a7e (clean)` | AMP | 81,93% | 0,566157 | 15,5 s | 13,264 s | 1 → 1824 | 65536 we wszystkich 8 epokach |
+
+Przebiegi na RTX 4090, RunPod (`b1a9a7e (clean)` według obu logów), kolejno, oba `exit 0`:
+
+- 21:43:15–21:45:08 UTC, `F3.6-4090-noamp`, `python examples/02_cnn_cifar10.py --device gpu`.
+- 21:45:39–21:47:37 UTC, `F3.6-4090-amp`, `python examples/02_cnn_cifar10.py --device gpu --amp`.
+
+Poniższy szablon PowerShell pokazuje pierwszy przebieg. W drugim zmieniono nazwę zadania i dodano `--amp` po `--device gpu`.
+Pierwsza próbka i maksimum z `/workspace/runs/<nazwa>/vram.txt` obejmują całą kartę, jak w F3.6.
+
+```powershell
+python scripts/remote_gpu.py start F3.6-4090-noamp -- bash -c '
+date -u
+ls -la /workspace/cache/datasets
+stdbuf -oL nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -lms 500 > ../vram.txt &
+monitor=$!
+sleep 1
+export PYTHONUNBUFFERED=1
+python examples/02_cnn_cifar10.py --device gpu
+rc=$?
+kill $monitor
+wait $monitor
+head -1 ../vram.txt
+sort -nr ../vram.txt | head -1
+date -u
+exit $rc'
+```
+
+Archiwum i rozpakowany CIFAR-10 były już w `/workspace/cache/datasets/cifar10` od 15:11 UTC.
+Pierwszy przebieg nie wymagał pobrania. Wczytanie i normalizacja poprzedzają pomiar epok.
+Epoka 1 obejmuje rozgrzewkę i ewentualną kompilację brakujących kerneli CuPy na wolumenie (Z-093).
+Log nie rozdziela tych kosztów.
+
+**Porównanie średnich z epok 2–8.** Czas GTX 1060 podzielony przez czas RTX 4090 daje **27,41× bez AMP**
+i **26,92× z AMP**. Różnice accuracy (RTX minus GTX) to −0,41 i +0,02 pkt proc. Zysk z AMP (czas bez AMP / czas z AMP)
+wynosi **0,960× na GTX 1060** i **0,942× na RTX 4090**. Epoki wydłużyły się odpowiednio o 4,2% i 6,1%,
+a szczyt zajętości karty spadł o 326 i 589 MiB. Porównanie obejmuje różne wersje kodu i różne hosty.
+
+**Kontrola na GTX 1060 (`b1a9a7e (clean)`).** Lokalnie wykonano po jednej epoce:
+
+| Komenda | Epoka 1 | Zmiana względem GTX 1060 (`fb6ee9b`) | Test accuracy | Test loss | Skala AMP |
+|---|---|---|---|---|---|
+| `python examples/02_cnn_cifar10.py --device gpu --epochs 1` | 396,3 s | +33,8 s (+9,3%) | 65,42% | 0,988202 | — |
+| `python examples/02_cnn_cifar10.py --device gpu --epochs 1 --amp` | 391,5 s | +32,7 s (+9,1%) | 65,18% | 0,979201 | 65536 |
+
+Na tym samym kodzie (`b1a9a7e (clean)`) pierwsza epoka na RTX 4090, RunPod była 28,11× szybsza niż na GTX 1060
+bez AMP i 25,26× z AMP. Jedna próba obejmuje rozgrzewkę. Nie pozwala przypisać całej zmiany czasu na GTX 1060
+zmianom w kodzie ani wyodrębnić wpływu samego BatchNorm.
+
+**AMP na RTX 4090, RunPod (`b1a9a7e (clean)`).** Po rozgrzewce krok trwał średnio 32,0 ms bez AMP
+i 33,9 ms z AMP (391 kroków). Epoki 2–8 trwały 12,1–13,0 s oraz 12,9–13,4 s. Log odnotował obniżenie
+skali w trakcie treningu mimo tej samej wartości na końcu każdej epoki. Nie zawiera czasów poszczególnych kerneli
+ani liczników Tensor Cores. Z odczytu kodu wynikają trzy możliwe źródła kosztu (Z-095):
+
+- `nn/layers/conv_nd.py:191–195` rozkłada konwolucję na `im2col` i `matmul`. Poza mnożeniem macierzy
+  trzeba zbudować okna, a w backwardzie utworzyć indeksy i zsumować nakładające się gradienty
+  (`core/tensor/utils.py:931–964`). FP16 nie zmniejsza rozmiaru indeksów.
+- Każdy z sześciu BatchNorm po F3.8N wyłącza autocast i normalizuje w float32 (`nn/layers/batchnorm.py:144–171`).
+- AMP sprawdza skończoność każdego gradientu w warunku Pythona, co wymaga synchronizacji z GPU,
+  a potem dzieli gradienty przez skalę (`amp/loss_scaler.py:93–112`).
+
+**Weryfikacja lokalna.** Pierwszy `pytest` zgłosił 64 błędy uprawnień. Z osobnym `--basetemp` uzyskano
+5897 passed, 0 failed, 0 xfailed, 7 ostrzeżeń (119,45 s). `ruff check lunarlearn tests` wykazał 67 wcześniejszych problemów.
+
 ### Przegląd F3.5N-C — F3.5 i F3.5N
 
 Sprawdzono `bf1bb61`, `933afd6` i `64f9ee6`. Bez poważnych uwag do napraw, zakresu, API i opisów commitów. Porównanie AST potwierdziło, że w N z testów
@@ -1314,7 +1389,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 |---|---|---|
 | M0 | Wszystkie podpakiety się importują; rdzeń (ops + autograd) zgodny z PyTorchem; przełączanie CPU/GPU działa | ✓ 2026-12-13 (F1.11, `68d34b8`) |
 | M1 | MLP na MNIST ≥ 97% test accuracy, na CPU i GPU, przez `Trainer` | ✓ 2026-12-14 (F2.8), potwierdzony w F2.9 |
-| M2 | Mała CNN na CIFAR-10 ≥ 70% test accuracy (GPU) | ✓ F3.6, 8 epok, 82,39% bez AMP i 81,91% z AMP |
+| M2 | Mała CNN na CIFAR-10 ≥ 70% test accuracy (GPU) | ✓ F3.6, 8 epok, bez AMP / z AMP. GTX 1060 (`fb6ee9b`) 82,39% / 81,91%. RTX 4090, RunPod (`b1a9a7e (clean)`) 81,98% / 81,93% |
 | M3 | Mały GPT na poziomie znaków generuje sensowny tekst (np. Tiny Shakespeare) | ✗ |
 | M4 | Wszystkie estymatory `ml` zgodne ze scikit-learn | ✗ |
 | M5 | Portfolio-ready: README, przykłady, benchmarki, `rework` zmergowany do `main` | ✗ |
@@ -1872,3 +1947,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-092 | 2026-12-17 | ponowna weryfikacja zdalnego GPU, Claude Code | **pilna** (F3.13 to pierwsze zadanie z podem). Network Volume nie zwalnia poda z przypięcia do hosta. Nowy pod `a73neha00eocfh` (EU-RO-1, wolumen `77rwos9kxi`) agent zatrzymał o 15:16:40 UTC, a start ze `stopAt` 6 s później zwrócił 400 „not enough free GPUs on the host machine”. Wolumen tylko skraca odtworzenie: nowy pod na tym samym wolumenie ma od razu środowisko, bez `setup` (~12 min). Do decyzji właściciela: (a) przed każdym zadaniem z podem właściciel włącza poda sam albo, gdy start się nie uda, tworzy nowy na `77rwos9kxi` i zapisuje `pod --id`, a AGENTS.md §4.1 opisuje ten krok; (b) dopisać do §4.1, że przy błędzie 400 agent zgłasza właścicielowi ID wolumenu i data center zamiast samej porażki. | przyjęta (D-090), wariant: właściciel tworzy nowy pod przed każdym zadaniem i sam go zatrzymuje, agent nie włącza ani nie zatrzymuje poda → AGENTS.md §4.1, `docs/REMOTE_GPU.md` §5, PLAN.md F3.13 i F3.14 |
 | Z-093 | 2026-12-17 | ponowna weryfikacja zdalnego GPU, Claude Code | `pytest -m gpu` na podzie z Network Volume trwał 1747 s, a na poprzednim podzie z dyskiem wolumenu 518 s (ta sama karta i liczba testów). Prawdopodobna przyczyna to wolny sieciowy system plików `/workspace` (MooseFS), na którym leżą conda, `CUPY_CACHE_DIR` i kopia repo. Nie sprawdzono tego pomiarem. Propozycja: małe zadanie S, które zmierzy jeden plik testów GPU z `CUPY_CACHE_DIR` na `/workspace` i na dysku kontenera, a przy potwierdzeniu przeniesie cache (lub kopię roboczą) na dysk kontenera w `scripts/remote_gpu_setup.sh`. Wpływa na czasy w F3.13 i każde porównanie czasów między podami. | zrealizowana (zadanie S, 2026-12-17): różnicę tłumaczy kompilacja kerneli CuPy, którą NVRTC spowalnia 6× czytaniem nagłówków z `site-packages` na MooseFS, a nie położenie `CUPY_CACHE_DIR` ani repo; z ciepłym cache na wolumenie zestaw GPU trwa 104 s, setup bez zmian (pomiar w „Środowisko zdalnego GPU”, wpis „Z-093 — pomiar”) → Z-094 |
 | Z-094 | 2026-12-17 | zadanie S Z-093, Claude Code | Zimna kompilacja kerneli na podzie z Network Volume trwa 0,53 s na kernel, bo NVRTC czyta nagłówki z `site-packages` na MooseFS. Kopia `cupy`, `cupy_backends` i `nvidia` (2,1 GB, 23 s) na dysk kontenera daje 0,085 s na kernel i skraca zimny przebieg `tests/core/test_ops_a.py -m gpu` ze 143 s do 38 s (−73%). Zysk jest tylko przy pustym albo nieaktualnym cache (nowe kernele, nowy wolumen, aktualizacja CuPy przez `setup`), bo cache na wolumenie przeżywa poda, a ciepły zestaw GPU trwa 104 s. Propozycja do decyzji: (a) nic nie zmieniać, bo zwykle cache jest ciepły; (b) osobne zadanie S, w którym `remote_gpu.py` lub `remote_gpu_setup.sh` raz na poda kopiuje te pakiety na dysk kontenera i ustawia `PYTHONPATH`, tylko gdy sesja spodziewa się wielu nowych kerneli. Polecam (a). | nowa |
+| Z-095 | 2026-12-17 | zadanie S, powtórka F3.6 | Na RTX 4090, RunPod (`b1a9a7e (clean)`) AMP wydłuża średnią epok 2–8 z 12,501 do 13,264 s mimo spadku szczytu VRAM o 589 MiB. Proponuję osobny pomiar S po rozgrzewce. Porównać w obu wariantach czas mnożeń macierzy, im2col/col2im, BatchNorm i konwersji typów oraz synchronizacji przy kontroli gradientów. Sprawdzić wykorzystanie Tensor Cores, zanim wybierzemy optymalizację. | nowa |
