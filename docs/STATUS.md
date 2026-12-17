@@ -14,9 +14,102 @@ Ostatnia aktualizacja: 2026-12-17 — zadanie S Z-093: pomiar wpływu Network Vo
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.13** — przykład `examples/03_char_gpt.py` (M3), treningi na podzie RTX 4090. Przed nim właściciel tworzy nowy pod na wolumenie `77rwos9kxi` i zapisuje ID i adres (`docs/REMOTE_GPU.md` §5, D-090). |
+| Następne zadanie | **F3.14** — krótki punkt kontrolny po M3, z podanym przez właściciela podem RTX 4090 (D-090). |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. W Claude Code skrypt uruchamiaj w PowerShellu (K-472). Codex: `docs/REMOTE_GPU.md` §4.2 do zrobienia. Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | F3.12. `pytest` — 5897 passed, 0 failed, 0 xfailed (98,61 s). GPU — 4195 passed, 1 failed, 0 xfailed w piaskownicy. CIFAR-10 przeszedł poza nią z dokładnością 65,52%. Ruff — 67 wcześniejszych problemów, zmienione pliki czyste. |
+| Testy | F3.13. `pytest` — 5897 passed, 0 failed, 0 xfailed (112,67 s). Wyniki GPU poniżej. Ruff — 67 wcześniejszych problemów, nowe pliki czyste. |
+
+### F3.13 — znakowy GPT na Tiny Shakespeare (M3)
+
+`examples/03_char_gpt.py` korzysta z `load_tiny_shakespeare(return_text=True)` (cache biblioteki), słownika 65 znaków i podziału tekstu 90/10 przed utworzeniem okien.
+Seed 42, losowe okna treningowe, T = 128, partia 64, `Transformer(decoder_only=True)`, d = 128, 4 głowy, 4 bloki, FFN 512, RoPE.
+`Trainer` dostaje logity (B·T, 65) i cele (B·T,), Adam z rozgrzewką przez 20 kroków do 0,0015 i liniowym spadkiem w drugiej połowie.
+Walidacja w float32 liczy średnią CrossEntropy po każdej parze kolejnych znaków w ostatnich 10% tekstu, włącznie z krótką końcówką.
+Generowanie w przykładzie używa temperatury 0,8, top-k = 10 i cache KV. Po 128 znakach odbudowuje cache z ostatnich 64. Bez zmian biblioteki i obejść, K-417 pozostaje w F7.
+
+Wszystkie wyniki GPU poniżej dotyczą `15eaec5 + uncommitted changes` (F3.13). Czas treningu obejmuje rozgrzewkę, średnia kroku pomija pierwsze 5 kroków i uwzględnia synchronizację GPU.
+Pamięć to maksimum `cupy.get_default_memory_pool().total_bytes()` po krokach treningu w procesie przykładu, łącznie z wolnymi blokami puli. Pomiar nie obejmuje kontekstu CUDA ani alokacji poza pulą.
+
+| Karta | Kroki | AMP | Strata walidacyjna | Trening | ms/krok | GiB |
+|---|---:|---|---:|---:|---:|---:|
+| GTX 1060 | 50 | nie | 3,343311 | 30,4 s | 623,31 | 1,348 |
+| GTX 1060 | 50 | tak | 3,343293 | 40,0 s | 798,59 | 1,021 |
+| RTX 4090, RunPod | 50 (test) | nie | 3,343323 | 33,5 s | 30,09 | 1,348 |
+| RTX 4090, RunPod | 2000 | nie | **1,517552** | 63,1 s | 30,90 | 1,348 |
+| RTX 4090, RunPod | 2000 | tak | **1,527485** | 97,4 s | 45,90 | 1,023 |
+
+AMP zmniejszyło rezerwację puli o 24,3% na GTX i 24,1% na RTX, ale wydłużyło krok odpowiednio o 28,1% i 48,5%.
+Porównując 50 kroków GTX z 2000 na RTX po rozgrzewce, RTX wykonuje krok ok. 20,2× szybciej bez AMP i 17,4× szybciej z AMP.
+Na RTX pierwszy krok testu 50 kroków trwał 32 s. Wyniki dotyczą tej konfiguracji, a pomiar GTX bez AMP częściowo pokrywał się z testami CPU.
+
+Komendy z katalogu repozytorium (17.12.2026 UTC, pod `j3c526au4kieo1`, RTX 4090, RunPod):
+
+```text
+python scripts/remote_gpu.py check --wait 300
+python examples/03_char_gpt.py --device gpu --steps 3 --batch-size 4
+python examples/03_char_gpt.py --device gpu --steps 50
+python examples/03_char_gpt.py --device gpu --steps 50 --amp
+python -m pytest -q -s -m "slow and network and gpu" tests/examples/test_char_gpt.py
+python scripts/remote_gpu.py run -- python -m pytest -q -s -m "slow and network and gpu" tests/examples/test_char_gpt.py
+python scripts/remote_gpu.py start F3.13-noamp -- python examples/03_char_gpt.py --device gpu
+python scripts/remote_gpu.py start F3.13-amp -- python examples/03_char_gpt.py --device gpu --amp
+python scripts/remote_gpu.py log F3.13-noamp --tail 45
+python scripts/remote_gpu.py log F3.13-amp --tail 45
+python scripts/remote_gpu.py status
+```
+
+- GTX 1060, próba 3 kroków z partią 4 przed uproszczeniem odczytu logitów podczas generowania: walidacja 4,188815, 19,2 s, 216,89 ms/krok po 2 krokach rozgrzewki, 0,101 GiB.
+- `tests/examples/test_char_gpt.py` po 50 krokach wymaga straty poniżej ln(65) − 0,5 ≈ 3,6744. GTX 1060 i RTX 4090, RunPod po 1 passed, 0 failed, 0 xfailed (97,69 i 61,18 s, zdalnie ok. 22:12–22:13).
+- RTX 4090, RunPod, `F3.13-noamp` 22:13:56–22:15:12, `F3.13-amp` 22:15:42–22:17:32, oba exit 0. Łącznie 186 s (0,052 h) z walidacją i generowaniem. Czasy według `started` i mtime `exit_code`.
+- Dodatkowa kontrola na CPU potwierdziła kolejność celów walidacji z krótką końcówką, 500 znaków po długim prompcie i zgodność logitów dla pozycji 128 z cache i bez (maks. różnica 1,09·10⁻⁶).
+- Szybkie testy `python -m pytest -q`: 5897 passed (112,67 s). `python -m pytest -q -m "gpu and not slow and not network"` na GTX 1060 i `python scripts/remote_gpu.py run --no-sync -- python -m pytest -q -m "gpu and not slow and not network"` na RTX 4090, RunPod: po 4193 passed (130,65 i 63,81 s, zdalnie ok. 22:17:40–22:18:50). Wszędzie 0 failed, 0 xfailed.
+- `ruff check lunarlearn tests --statistics`: 67 istniejących problemów. `ruff check examples/03_char_gpt.py tests/examples/test_char_gpt.py` czysty.
+- O 22:19 UTC `status` bez działających zadań, MCP `RUNNING`. Pod pozostawiony właścicielowi (D-090). Bez nowych K, Q ani Z.
+
+RTX 4090, RunPod, bez AMP, prompt `ROMEO:\n` i 500 nowych znaków:
+
+```text
+ROMEO:
+I will not stay, he would I am the nurse
+That I had, the wise and mocks of your high.
+
+LEONTES:
+At thou hast meet in the plate.
+
+LEONTES:
+Well, sir, in painted forget thee by discover:
+And he met the condation of the gods of treachery,
+What sentence with thine, both orgess are touch
+And was to the provost. By a tribunes stands,
+And frame in the honour of the gentleman harm;
+For thou shouldst, and my wife may go.
+
+CLARENCE:
+Will you are nothing defend; and his face?
+
+GREGORY:
+To him in the matter
+```
+
+RTX 4090, RunPod, AMP, ten sam prompt i 500 nowych znaków:
+
+```text
+ROMEO:
+The truth is not do stand fled on his brother,
+I am a brave him and patient by the bitter
+In burnt to make at as home and free day;
+And, whose words be now her dier souls
+To close the complexions of my beward:
+And that hath he, will the pinch of his prison,
+Or woe marking, and thy tears wounded by thine.
+
+DUCHESS OF YORK:
+I will go has were a pressent for a mirit,
+That hast not so fairer combined of cousin,
+To rive thing to your human to the sorrow.
+Welcome the proclaim'd with a good word.
+
+LUCI
+```
 
 ### F3.12 — białe znaki w Unigram i BPE
 
@@ -1390,7 +1483,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 | M0 | Wszystkie podpakiety się importują; rdzeń (ops + autograd) zgodny z PyTorchem; przełączanie CPU/GPU działa | ✓ 2026-12-13 (F1.11, `68d34b8`) |
 | M1 | MLP na MNIST ≥ 97% test accuracy, na CPU i GPU, przez `Trainer` | ✓ 2026-12-14 (F2.8), potwierdzony w F2.9 |
 | M2 | Mała CNN na CIFAR-10 ≥ 70% test accuracy (GPU) | ✓ F3.6, 8 epok, bez AMP / z AMP. GTX 1060 (`fb6ee9b`) 82,39% / 81,91%. RTX 4090, RunPod (`b1a9a7e (clean)`) 81,98% / 81,93% |
-| M3 | Mały GPT na poziomie znaków generuje sensowny tekst (np. Tiny Shakespeare) | ✗ |
+| M3 | Mały GPT na poziomie znaków generuje sensowny tekst (np. Tiny Shakespeare) | ✓ F3.13, Tiny Shakespeare, strata 1,517552 bez AMP i 1,527485 z AMP (RTX 4090, RunPod, `15eaec5 + uncommitted changes`) |
 | M4 | Wszystkie estymatory `ml` zgodne ze scikit-learn | ✗ |
 | M5 | Portfolio-ready: README, przykłady, benchmarki, `rework` zmergowany do `main` | ✗ |
 
@@ -1422,16 +1515,16 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Mixed precision | `amp/` | Rdzeń | L4 | L4 | D-058 wdrożona. Redukcje i straty zachowują typ mastera. Potwierdzono gradienty na CPU i GPU, na CPU również wspólną skalę dwóch modeli względem `torch.amp.GradScaler`. F1.10b pokrywa akumulację, przerwanie iteracji, zwalnianie modeli oraz stan skalera. F2.7N potwierdziło integrację z `Trainer`, w tym odskalowanie przed clippingiem i aktualizację skali po odrzuceniu kroku. |
 | Module, kontenery, Stateful | `nn/*.py`, `nn/layers/base_layer.py`, `core/stateful.py` | Rdzeń | L4 | L2 | Zgodność forwardu i gradientów `Sequential` z PyTorchem. F2.1N potwierdziło przejście po drzewie, unikatowe parametry, inspekcję, niezależne kopie stanu i wczytanie leniwych wag przed pierwszym forwardem. Sprawdzono wczytanie stanu CPU ↔ GPU i zachowanie cykli oraz współdzielenia przez `Stateful.to`. F2.1a pokrywa kopie zwykłych tablic, ponowny zapis stanu odłożonego, tryby po `summary`, liczniki i krotki. F2.1aN potwierdza gradienty po `summary`, inspekcję dzieci warstw, `SharedBlock` dla zwykłego `Module`, przejście po zagnieżdżonych sekwencjach i walidację ich długości przy wczytywaniu stanu. F2.5N potwierdziło czyszczenie gradientu przez `Module.zero_grad` (K-095). Otwarte K-304 (F3, F7), K-302 i K-305 (F4). |
 | Aktywacje, inicjalizacje | `nn/activations/`, `nn/initializations/` | Rdzeń | L4 | L4 | F2.2N potwierdziło wartości i gradienty aktywacji oraz rozkłady i ortogonalność wag na CPU i w przypadkach GPU z F2.2. F2.2a sprawdza flagę `uniform`, losowość `Orthogonal` i domyślny bias. F2.2aN potwierdziło pojedyncze wywołanie hooków na wyniku końcowym, zachowanie float32 przy skalowaniu wag i działanie `leaky_relu` na CPU przy aktywnym GPU. F3.3N potwierdziło inicjalizację `Conv1D`–`Conv3D`, F3.7N konwolucji transponowanych. Dla warstw rekurencyjnych pozostają K-060 i K-265 (F3.15), dla `ConvPatchEmbedding` K-060 (F3.9). F3.2N potwierdziło gradient przybliżonego GELU po naprawie `power` (K-313). |
-| Warstwy | `nn/layers/` | Rdzeń | L4 | L5 (`Conv2D`, `BatchNorm2D`, `ReLU`, `MaxPool2D`, `GlobalAveragePool2D`, `Dense` w przykładzie F3.6), L4 (pozostałe podstawowe, `Conv1D`–`Conv3D`, `Conv1DTranspose`–`Conv3DTranspose`, `DepthwiseSeparableConv2DTranspose`, pooling, BatchNorm1D–3D, LayerNorm, GroupNorm, InstanceNorm i RMSNorm, Embedding, PositionalEncoding, ClassEncoding, PatchEmbedding, ConvPatchEmbedding, PatchMerging i CheckpointBlock), L2 (Reshape, LeakyReLU, Concat, LambdaLayer, DropPath), L0 (pozostałe) | F2.3N potwierdziło na CPU i GPU wartości oraz gradienty `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU` i `Identity` w przypadkach opisanych w docs/archive/F2.md. `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Przegląd F2.3N-C potwierdził te wyniki. F2.3a potwierdziło inicjalizację `auto`, skalę i normalizację przy transpozycji wag, metadane kształtu oraz `Dense` i `Dropout` na GPU w `autocast`. F2.3aN zamknęło K-325–K-327. Nadmiarowy klucz odłożonego stanu opisuje K-328. F3.3N potwierdziło wyniki i gradienty `Conv1D`–`Conv3D` na CPU i GPU, a dla `Conv2D` również trening na jednej partii i `autocast`. F3.4 potwierdziło wyniki i gradienty trzech warstw poolingu na CPU i GPU. F3.5N potwierdziło BatchNorm1D–3D na CPU i GPU, w tym statystyki bieżące i gradienty. Przegląd F3.5N-C potwierdził 50 kroków treningu zgodnych z PyTorchem i akumulację w `Trainer`. F3.7N potwierdziło wyniki i gradienty Transpose oraz warstwy separowalnej na CPU i GPU. F3.8N potwierdziło wartości i gradienty czterech normalizacji na CPU i GPU, w tym autocast, oraz poprawki BatchNorm (K-438–K-441). Przegląd F3.8N-C potwierdził 600 losowych konfiguracji z PyTorchem i trening BatchNorm po zmianie urządzenia i typu. F3.8a potwierdziło na GPU poprawność normalizacji przy małych i dużych wariancjach w `autocast` oraz na CPU kontrolę rozmiarów cech i kanałów (K-446, K-448). Przegląd F3.8a-C potwierdził na GPU 462 konfiguracje skali i liczby wartości oraz trening z `autocast` bez pomijanych kroków. F3.9 potwierdziło dodatkowo CheckpointBlock z gotowymi wagami na CPU i GPU. F3.9N potwierdziło też pierwszy krok z leniwymi wagami oraz embeddingi. F3.11N sprawdziło gradient paddingu przy wiązaniu wag na CPU i GPU. Pozostałe warstwy czekają na F3.15 i F3.26. Większość dziś nie powstaje lub nie przechodzi forwardu, a wartości po odsłonięciu opisuje „Punkt kontrolny F2.9”. Notatka z F1.11, że `AveragePool2D` działa, dotyczyła tylko kształtu. Wartości naprawiono w F3.4 (K-357). `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
+| Warstwy | `nn/layers/` | Rdzeń | L4 | L5 (`Conv2D`, `BatchNorm2D`, `ReLU`, `MaxPool2D`, `GlobalAveragePool2D`, `Dense` w przykładzie F3.6 oraz `Embedding` i `LayerNorm` w F3.13), L4 (pozostałe podstawowe, `Conv1D`–`Conv3D`, `Conv1DTranspose`–`Conv3DTranspose`, `DepthwiseSeparableConv2DTranspose`, pooling, BatchNorm1D–3D, GroupNorm, InstanceNorm i RMSNorm, PositionalEncoding, ClassEncoding, PatchEmbedding, ConvPatchEmbedding, PatchMerging i CheckpointBlock), L2 (Reshape, LeakyReLU, Concat, LambdaLayer, DropPath), L0 (pozostałe) | F2.3N potwierdziło na CPU i GPU wartości oraz gradienty `Dense`, `Dropout`, `Flatten`, `Activation`, `ReLU` i `Identity` w przypadkach opisanych w docs/archive/F2.md. `Dense` z `tanh`, `he` i bez biasu przechodzi wznowienie treningu z Adamem i krok SGD po zmianie urządzenia. Przegląd F2.3N-C potwierdził te wyniki. F2.3a potwierdziło inicjalizację `auto`, skalę i normalizację przy transpozycji wag, metadane kształtu oraz `Dense` i `Dropout` na GPU w `autocast`. F2.3aN zamknęło K-325–K-327. Nadmiarowy klucz odłożonego stanu opisuje K-328. F3.3N potwierdziło wyniki i gradienty `Conv1D`–`Conv3D` na CPU i GPU, a dla `Conv2D` również trening na jednej partii i `autocast`. F3.4 potwierdziło wyniki i gradienty trzech warstw poolingu na CPU i GPU. F3.5N potwierdziło BatchNorm1D–3D na CPU i GPU, w tym statystyki bieżące i gradienty. Przegląd F3.5N-C potwierdził 50 kroków treningu zgodnych z PyTorchem i akumulację w `Trainer`. F3.7N potwierdziło wyniki i gradienty Transpose oraz warstwy separowalnej na CPU i GPU. F3.8N potwierdziło wartości i gradienty czterech normalizacji na CPU i GPU, w tym autocast, oraz poprawki BatchNorm (K-438–K-441). Przegląd F3.8N-C potwierdził 600 losowych konfiguracji z PyTorchem i trening BatchNorm po zmianie urządzenia i typu. F3.8a potwierdziło na GPU poprawność normalizacji przy małych i dużych wariancjach w `autocast` oraz na CPU kontrolę rozmiarów cech i kanałów (K-446, K-448). Przegląd F3.8a-C potwierdził na GPU 462 konfiguracje skali i liczby wartości oraz trening z `autocast` bez pomijanych kroków. F3.9 potwierdziło dodatkowo CheckpointBlock z gotowymi wagami na CPU i GPU. F3.9N potwierdziło też pierwszy krok z leniwymi wagami oraz embeddingi. F3.11N sprawdziło gradient paddingu przy wiązaniu wag na CPU i GPU. Pozostałe warstwy czekają na F3.15 i F3.26. Większość dziś nie powstaje lub nie przechodzi forwardu, a wartości po odsłonięciu opisuje „Punkt kontrolny F2.9”. Notatka z F1.11, że `AveragePool2D` działa, dotyczyła tylko kształtu. Wartości naprawiono w F3.4 (K-357). `conv2d.py` i `conv2d_transpose.py` usunięto zgodnie z D-006. `spectralnorm.py` → dokończyć jako wrapper (D-007). |
 | Funkcje strat | `nn/loss/` | Rdzeń | L4 | L2 (podstawowe), L0 (pozostałe) | F2.4–F2.4N potwierdziły wartości i gradienty `CrossEntropy`, `MeanSquaredError` i obu strat binarnych na CPU, w tym dla predykcji `(N, 1)` i celów `(N,)` w obu stratach binarnych. Zaktualizowano docstringi czterech klas. `YOLOLoss` zależy od `train/models/detection/utils.py` (F7). Pozostałe: K-231 i K-373 (F3.16). |
 | Optymalizatory (23) | `nn/optim/optimizers/` | Rdzeń | L4 | L4 (podstawowe), L0 (pozostałe) | F2.5–F2.5N potwierdziły pięć kroków `SGD`, `SGDMomentum`, `Adam` i `AdamW` względem PyTorcha na CPU i GPU, priorytet ustawień, kolejność zaniku oraz korekcję momentów po opóźnionym gradiencie. `Adam` przechodzi też test kontynuacji treningu po przeniesieniu stanu na GPU. Przegląd F2.5N-C potwierdził te wyniki przez 50 losowych kroków. F2.5a potwierdziło zanik `AdamW` na CPU i GPU oraz zanik po zmianie efektywnego kroku na CPU. F2.5aN potwierdziło zachowanie ustawień warstwy przy delegowaniu w czterech podstawowych klasach (K-332) i zgłaszanie braku licznika w stanie `Adam` i `AdamW` (K-334). K-270, K-271, K-288 i reszta K-332 oraz K-222, K-297, K-333 i K-374–K-383 należą do F3.20–F3.22. Zapis i odczyt stanu to K-272 (F4). |
 | Schedulery (22), LR finder | `nn/optim/schedulers/`, `lr_finder/` | Zostaje | L2 | L1 (`CosineAnnealing` w F3.6), L0 (pozostałe) | K-226, K-254, K-352, K-384–K-394 (F3.23, F3.24). |
 | Regularyzatory | `nn/regularizers/` | Zostaje | L2 | L0 | jacobian, hessian_trace (i inne wymagające pochodnych 2. rzędu — do ustalenia w F3) **zamrożone** (D-008, K-014). K-298, K-395–K-397 (F3.25), K-398 (F4). |
 | Reparametryzacje wag | `nn/normalization/` | Zostaje | L2 | L0 | K-015, K-097, K-399, K-400 (F3.26) |
 | ResBlocki, Inception, DeepSupervision | `nn/resblocks/`, `nn/inception/`, `nn/deepsupervision/` | Zostaje | L3 | L0 | K-304, K-351, K-401 (F3.17), K-402, K-403 (F3.18) |
-| Transformer, attention | `nn/transformer/` | Zostaje | L3 | L4 (kernele F3.10 i `MultiHeadAttention`), L4 (FeedForward, EncoderBlock, DecoderBlock, maski sekwencji i Transformer), L0 (pozostałe) | F3.10N potwierdziło działanie na CPU i GPU, w tym GQA, cache i tryby pozycji. Przegląd F3.10N-C potwierdził 700 losowych konfiguracji MHA z referencją torch (CPU, GPU, `autocast`), 3600 kroków dekodowania z cache i brak przecieku przyszłości także w float16. F3.11N potwierdziło trzy warianty modelu z PyTorchem i dekoder GPU w `autocast`. Otwarte K-465, K-467 i K-468 (F3.14a), K-035, K-415 i K-416 (F3.19) oraz brak `__init__.py` w `transformer/utils/`. |
+| Transformer, attention | `nn/transformer/` | Zostaje | L3 | L5 (`Transformer` w trybie decoder-only, F3.13), L4 (kernele F3.10 i `MultiHeadAttention`), L4 (FeedForward, EncoderBlock, DecoderBlock, maski sekwencji i pozostałe tryby Transformer), L0 (pozostałe) | F3.10N potwierdziło działanie na CPU i GPU, w tym GQA, cache i tryby pozycji. Przegląd F3.10N-C potwierdził 700 losowych konfiguracji MHA z referencją torch (CPU, GPU, `autocast`), 3600 kroków dekodowania z cache i brak przecieku przyszłości także w float16. F3.11N potwierdziło trzy warianty modelu z PyTorchem i dekoder GPU w `autocast`. Otwarte K-465, K-467 i K-468 (F3.14a), K-035, K-415 i K-416 (F3.19) oraz brak `__init__.py` w `transformer/utils/`. |
 | GAN | `nn/gans/` | Zostaje | L3 | L0 | `sample_noise` używa aktualnego typu wag przy włączonym i wyłączonym AMP (L1 dla tego pomocnika). K-255 dotyczy kar gradientowych, K-256 zwracanych strat, K-231 konstruktora `GANLoss`. |
-| Trainer | `train/trainer.py` | Rdzeń | L3 | L3 | F2.7N potwierdziło zgodność z PyTorchem, historię, akumulację, obsługę NaN/inf i walidację. Model przeucza jedną partię na CPU i na GPU z AMP i bez AMP. F2.8 potwierdziło zbieżność na pełnym MNIST we wszystkich trzech wariantach (M1). F2.8a potwierdziło ponowienie po przerwaniu na CPU i GPU z AMP oraz odrzucanie pustych epok. F3.6 potwierdziło zbieżność CNN na CIFAR-10 na GPU z AMP i bez AMP. Otwarte K-286 (callbacki, F4) oraz K-384–K-386 (schedulery krokowe i metryka, F3.24). |
+| Trainer | `train/trainer.py` | Rdzeń | L3 | L3 | F3.13 potwierdziło trening GPT i walidację po spłaszczeniu osi partii i czasu. F2.7N potwierdziło zgodność z PyTorchem, historię, akumulację, obsługę NaN/inf i walidację. Model przeucza jedną partię na CPU i na GPU z AMP i bez AMP. F2.8 potwierdziło zbieżność na pełnym MNIST we wszystkich trzech wariantach (M1). F2.8a potwierdziło ponowienie po przerwaniu na CPU i GPU z AMP oraz odrzucanie pustych epok. F3.6 potwierdziło zbieżność CNN na CIFAR-10 na GPU z AMP i bez AMP. Otwarte K-286 (callbacki, F4) oraz K-384–K-386 (schedulery krokowe i metryka, F3.24). |
 | Callbacki, metryki, grad processor, scheduler manager, freeze manager | `train/callbacks/`, `metrics/`, `gradient_processor/`, `scheduler_manager/`, `freezemanager/`, `utils/` | Zostaje | L2 | L2 częściowo | F2.6b rozszerza testy GradientProcessor i accuracy (K-341–K-345). F2.6aN potwierdza GradientProcessor, rejestrację i wywołania SchedulerManager na atrapach oraz accuracy. Pozostałe L0, K-023 i K-286 (F4). |
 | Finetuning (LoRA, adaptery…) | `train/finetuning/` | Zostaje | L3 | L0 | |
 | Zoo: vision | `train/models/vision/` | Zostaje | L1 (ResNet: L3) | L0 | `pretrained=True` zgłasza błąd zgodnie z D-010. Otwarte K-035, K-060, K-233. |
@@ -1441,7 +1534,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Zoo: diffusion, hybrid | `train/models/diffusion/`, `hybrid/` | Zostaje | L1 (DDPM toy: L3) | L0 | |
 | Skrypty treningowe | `examples/train_yolo.py`, `examples/train_clip.py`, `examples/train_dino.py` | Zostaje | — | — | Przeniesione zgodnie z D-011. K-026 otwarte. |
 | DataLoader, splity, collate | `data/dataloader/` | Rdzeń | L3 | L2 częściowo | F2.6N potwierdziło partie, typy, shuffle, normalizację, drop_last i domyślny collate. Splity i pozostałe collate L0 (F6, K-059). |
-| Pobieranie zbiorów | `data/datasets/` | Zostaje | L2 | L2 częściowo | MNIST z lokalnych IDX i z sieci, cache MD5, shuffle oraz as_dataset na CPU i GPU. `load_cifar10` L1 (F3.6, oba splity w `ArrayDataset`, K-442). Pozostałe zbiory L0 (F6, Z-059). |
+| Pobieranie zbiorów | `data/datasets/` | Zostaje | L2 | L2 częściowo | MNIST z lokalnych IDX i z sieci, cache MD5, shuffle oraz as_dataset na CPU i GPU. `load_cifar10` L1 (F3.6, oba splity w `ArrayDataset`, K-442). `load_tiny_shakespeare(return_text=True)` L1 (F3.13, pobranie i odczyt z cache). Pozostałe zbiory L0 (F6, Z-059). |
 | Augmentacje | `data/augmentation/` | Zostaje | L2 | L0 | Konwersja listy do tablicy obrazu używa typu backendu (L1 dla pomocnika). K-059. |
 | Generatory syntetyczne | `data/synthetic/` | Zostaje | L2 | L0 | K-030 (`train_test_split_interactions.py`), K-225, K-227–K-229 |
 | Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | L0 | `Normalizer` zgodny ze scikit-learn dla `l1`, `l2` i `max`. Akumulacja wierszy z powtórzonymi indeksami sprawdzona na CPU i GPU. Otwarte w F5: K-224 i K-426 (powtórne użycie grafu cech przez `LogisticRegression.fit`). |
