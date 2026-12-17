@@ -179,3 +179,25 @@ def test_decoding_positions(lunar, mode):
     expected = (probs @ v).transpose(1, 2).reshape(2, 2, 16) @ to_torch(layer.Wo.data)
     assert_close_torch(weights, probs)
     assert_close_torch(actual, expected)
+
+
+@pytest.mark.xfail(strict=True, reason="K-468")
+def test_relative_clipped_distances(lunar):
+    layer = ScaledDotProductAttention()
+    layer.initialize(3, 3)
+    bias = layer.rel_bias
+    bias.data[...] = np.random.randn(3, 5)
+    q = Tensor(np.zeros((2, 3, 6, 4)))
+    v = Tensor(np.tile(np.eye(6), (2, 3, 1, 1)))
+    out, _ = layer(q, q, v, pos_mode="relative")
+
+    # Zero dot products and identity values expose the bias softmax directly.
+    table = to_torch(bias.data, requires_grad=True)
+    i = torch.arange(6)
+    indices = 2 + (i[:, None] - i).clamp(-2, 2)
+    expected = table[:, indices].softmax(-1).expand(2, -1, -1, -1)
+    assert_close_torch(out, expected)
+    grad = np.random.randn(*out.shape)
+    out.backward(grad)
+    expected.backward(torch.from_numpy(grad))
+    assert_close_torch(bias.grad, table.grad)

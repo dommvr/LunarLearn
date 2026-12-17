@@ -296,3 +296,10 @@ def test_padding_contributions(device, padding, project):
         expected = F.linear(expected, ref.weight)
     _check(out, expected, [(layer.W, ref.weight)])
     assert bool(ref.weight.grad[padding].any()) == project
+
+
+@pytest.mark.xfail(strict=True, reason="K-457")
+def test_patch_merging_length(lunar):
+    layer = PatchMerging((3, 4), 2)
+    with pytest.raises(ValueError, match="L=11.*H=3.*W=4"):
+        layer(Tensor(np.zeros((1, 11, 2))), 3, 4)

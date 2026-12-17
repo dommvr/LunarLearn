@@ -13,6 +13,7 @@ from lunarlearn.nn.transformer.attention import (
     LocalAttention,
     ScaledDotProductAttention,
 )
+from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 
 _KERNELS = [ScaledDotProductAttention, FlashAttentionLike, LocalAttention, Causal]
@@ -163,3 +164,37 @@ def test_flash_large_scores(lunar):
     refs = [to_torch(x, requires_grad=True) for x in inputs]
     out, _ = FlashAttentionLike()(*inputs)
     _check(out, F.scaled_dot_product_attention(*refs), inputs, refs)
+
+
+@pytest.mark.xfail(strict=True, reason="K-465")
+@pytest.mark.gpu
+@pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
+@pytest.mark.parametrize("feature", ["elu", "relu"])
+def test_linear_zero_denominator(ops_backend, monkeypatch, feature):
+    from lunarlearn.amp import amp
+
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    ops_backend.set_dtype("float32")
+    ops_backend.set_mixed_precision(True)
+    xp = ops_backend.xp
+    q, k, v = _inputs(4, 5)
+    if feature == "elu":
+        mask = Tensor(np.array([[0] * 5, [1] * 5]))
+        empty = 0
+    else:
+        mask = None
+        empty = np.s_[:, :, ::2]
+        q.data[empty] = -1
+        q.data[:, :, 1::2, 0] = 1
+        k.data[..., 0] = 1
+    with amp.autocast():
+        out, _ = LinearAttention(feature)(q, k, v, mask=mask)
+    assert out.dtype == np.float16
+    assert xp.isfinite(out.data).all() and xp.any(out.data != 0)
+    assert xp.all(out.data[empty] == 0)
+    out.backward(xp.ones_like(out.data))
+    for x in (q, k, v):
+        assert xp.isfinite(x.grad).all()
+    assert xp.all(q.grad[empty] == 0)
+    if mask is not None:
+        assert xp.all(k.grad[0] == 0) and xp.all(v.grad[0] == 0)

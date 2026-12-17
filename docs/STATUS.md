@@ -18,6 +18,12 @@ Ostatnia aktualizacja: 2026-12-17 — punkt kontrolny F3.14 (M2 i M3 potwierdzon
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. W Claude Code skrypt uruchamiaj w PowerShellu (K-472). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
 | Testy | F3.14 (`211daf2`). `pytest` — 5897 passed, 0 failed, 0 xfailed (85 s). `pytest -m gpu` — 4197 passed na GTX 1060 (685 s) i na RTX 4090, RunPod (107 s). Ruff — 67 problemów w `lunarlearn`, `tests` czyste. |
 
+### F3.14a — testy i naprawa
+
+- T na `e8f0eef + uncommitted changes`: pięć plików na CPU 175 passed, 11 xfailed (K-455–457, K-467–468).
+  GTX 1060, `e8f0eef + uncommitted changes`: trzy nowe przypadki AMP z `--runxfail` odtwarzają K-465.
+  Wszystkie 14 regresji ma ścisłe markery. Następny krok to naprawa w tej samej sesji.
+
 ### Punkt kontrolny F3.14
 
 Stan na `211daf2 (clean)`. Kodu ani testów nie zmieniono. Właściciel przyjął wszystkie rekomendacje (D-091–D-094).
