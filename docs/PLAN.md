@@ -336,6 +336,8 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.13 | S | `examples/03_char_gpt.py` → **M3** | strata walidacyjna, próbka tekstu | — | Codex · high · pod RTX 4090 |
 | F3.14 | R | Krótki punkt kontrolny po M3 | | | Claude Code · high · pod RTX 4090 |
 | F3.14a | T+N | Drobne poprawki po F3.9N-C i F3.10N-C: rozgrzewka `CheckpointBlock`, `output_shape` w `Reshape`, walidacja `PatchMerging`, `LinearAttention` w `autocast` i z maską paddingu, przycinanie odległości `rel_bias` | torch, licznik wywołań | K-455, K-456, K-457, K-465, K-467, K-468 | Codex · medium, C: Claude Code · high |
+| F3.14b | T+N | Rdzeń: reguła wsteczna dostaje gradient jako argument, graf bez `backward` zwalnia się bez `gc` (D-091) | słabe referencje i pula CuPy przy wyłączonym `gc`, rejestr op-ów | K-421 | Codex · xhigh, C: Claude Code · xhigh |
+| F3.14c | S | `scripts/remote_gpu.py` w Git Bash: ścieżka `known_hosts` bez cudzysłowów, test opcji przez `ssh -G` | `ssh -G` | K-472 | Codex · medium |
 | F3.15 | T, N | RNN, LSTM, GRU i komórki, `RecurrentDropout`, ConvLSTM | torch, wzór | K-060, K-061, K-265, K-296, K-351, K-369–K-372 | Codex · high, C: Claude Code · high |
 | F3.16 | T+N | Pozostałe straty i `GANLoss` | torch, wzór | K-231, K-373 | Codex · medium, C: Claude Code · high |
 | F3.17 | T, N | ResBlocki | torch | K-304, K-351, K-401 | Codex · high, C: Claude Code · high |
@@ -348,10 +350,10 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.24 | T, N | Schedulery w `Trainer`, `LRFinder` | pętla w torch | K-254, K-352, K-384–K-386, K-394 | Codex · high, C: Claude Code · xhigh |
 | F3.25 | T, N | Regularyzatory wag | wzór w torch | K-298, K-395–K-397 | Codex · high, C: Claude Code · high |
 | F3.26 | T, N | WeightNorm, SpectralNorm i warstwa-wrapper (D-007, D-077) | torch | K-015, K-097, K-399, K-400 | Codex · xhigh, C: Claude Code · xhigh |
-| F3.27 | R | Punkt kontrolny F3 → rozpisanie F4 | | | Claude Code · xhigh |
+| F3.27 | R | Punkt kontrolny F3 → rozpisanie F4 | | | Claude Code · xhigh · pod RTX 4090 |
 
 **Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.2 → F3.2a → F3.9. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18.
-F3.5 → F3.6 i F3.17. F3.8 → F3.8a → F3.11 i F3.13. F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.22. F3.23 → F3.24. Zadania F3.16 i F3.20–F3.26 nie zależą
+F3.5 → F3.6 i F3.17. F3.8 → F3.8a → F3.11 i F3.13. F3.14b → F3.15 (testy pamięci stanów) i F3.26 (iteracja potęgowa). F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.22. F3.23 → F3.24. Zadania F3.16 i F3.20–F3.26 nie zależą
 od warstw, więc mogą iść wcześniej, gdy inne zadanie utknie.
 
 **Dlaczego ta kolejność:** M2 i M3 powstają w pierwszej połowie fazy. Rdzeń idzie pierwszy, bo bez zwalniania grafu CNN z partią 128 nie mieści się w 6 GB (K-354).
@@ -381,6 +383,11 @@ Test: stara waga LayerNorm (1, 3, 4) przy nowej (4,) oraz stan (4,) przy wadze (
 Nadmiarowy klucz wczytany do warstwy bez parametrów, np. `keep_prob` ze starego stanu `Dropout`, nie może trafić do ponownego zapisu (K-328). K-302 (D-065): `state_dict()` pomija odwołanie do modułu, który jest właśnie zapisywany. Testy: dziecko
 z referencją do rodzica (wprost, w liście, w `Sequential` i `ModuleList`), wczytanie do drugiego modelu daje te same wyjścia,
 a jego referencje wskazują na jego własne moduły. Moduł współdzielony bez cyklu nadal zapisuje się pod każdą ścieżką.
+K-471 (Z-087): stan `Transformer` zapisuje wspólną wagę pod `enc_embedding`, `dec_embedding` i `linear`. Przy różnych kopiach odczyt ma dać czytelny błąd
+albo jedną, udokumentowaną regułę, a nie cicho wybrać pierwszą ścieżkę.
+Pomiar AMP (Z-095, zadanie S, pod RTX 4090, przed kernelami F8): AMP wydłuża epokę M2 (0,94× na RTX 4090, 0,96× na GTX 1060) i krok M3
+(o 48% na RTX 4090, 28% na GTX 1060). Po rozgrzewce zmierzyć w obu wariantach czas mnożeń macierzy, im2col/col2im, normalizacji, konwersji typów
+i synchronizacji przy kontroli gradientów w `amp/loss_scaler.py`, sprawdzić użycie Tensor Cores. Wynik wybiera optymalizacje dla F4 i F8.
 
 ### F5 — Klasyczne ML  *(szkic)*
 
@@ -420,9 +427,11 @@ K-233: `ResNet` czyta `self.groups` przed ustawieniem i nie daje się utworzyć.
 K-304: `RegNetBlock` gubi stan `shortcut` wczytany przed pierwszym forwardem.
 GAN z AMP (marker `gpu`): K-255 (kary gradientowe mają nie zależeć od S, porównanie z AMP i bez), K-256 (`GAN.step` zwraca
 straty pomnożone przez S), aktualizacja skali po kroku D i po kroku G (Z-050, Z-051). Wymaga naprawy `GANLoss` z F3.16 (K-231).
-K-421: `GAN.step` liczy próbki dla dyskryminatora w `no_grad()` zamiast `detach()`. Dziś graf generatora z kroku D czeka na `gc`. Test `gpu`: stałe użycie puli
-CuPy po kolejnych krokach przy wyłączonym `gc`.
-K-417: `GPT2` podaje `pad_idx` pozycyjnie jako `tgt`, a `generate` zawsze zwraca generator i używa `concatenate(dim=)`. K-269: BERT ma używać wspólnej wagi
+K-421: `GAN.step` liczy próbki dla dyskryminatora w `no_grad()` zamiast `detach()`. Po F3.14b graf generatora z kroku D zwalnia się sam, ale `no_grad()`
+go nie buduje. To samo w karze gradientowej (`nn/gans/utils.py:76`, `interp.detach()`). Test `gpu`: stałe użycie puli CuPy po kolejnych krokach przy wyłączonym `gc`.
+K-417: `GPT2` podaje `pad_idx` pozycyjnie jako `tgt`, a `generate` zawsze zwraca generator i używa `concatenate(dim=)`.
+K-470 (Z-087): `generate` w GPT2, LLaMA i T5 przy cache podaje całą sekwencję zamiast nowych tokenów, a T5 potrzebuje projekcji. Wzorem jest
+generowanie z cache w `examples/03_char_gpt.py`. K-269: BERT ma używać wspólnej wagi
 tak jak `Transformer` po F3.11. K-035 i K-416: te same błędy w `train/models/vision/swin.py`.
 
 ### F8 — Nowe funkcje  *(szkic)*
@@ -467,7 +476,7 @@ Zadania S, które eksportują wyniki LunarLearn do slotów strony (D-048, Z-031)
 |---|---|---|---|
 | W1 | po sesji T4 strony, najlepiej po F1.8; biblioteka jest gotowa już dziś | `operations.registry`, `checkpointing.memory`; wspólny zapis slotu do JSON | Codex · medium |
 | W2 | po F2.8 (M1); wymaga sesji T1 i T7 | `neural-network.mnist-history`, `optimizers.mnist-loss`, `optimizers.reference-paths` (`SGD`, `SGDMomentum`, `Adam`, `AdamW`), `cpu-gpu.timings`, `home.milestones` (M1) | Codex · medium |
-| W3 | po F3.22 (wymaga M2, M3, F3.18 i F3.22); wymaga sesji T1–T3 | `cnn.cifar10-history`, `cnn.feature-maps`, `attention.trained-maps`, `transformer.samples`, `residual-inception.gradient-norms`, `optimizers.reference-paths` (pozostałe), `home.milestones` (M2, M3) | Codex · medium |
+| W3 | po F3.22 (wymaga M2, M3, F3.18 i F3.22); wymaga sesji T1–T3 (format 6 z 7 slotów, stan F3.14); status M3 według D-093; pod RTX 4090 | `cnn.cifar10-history`, `cnn.feature-maps`, `attention.trained-maps`, `transformer.samples`, `residual-inception.gradient-norms`, `optimizers.reference-paths` (pozostałe), `home.milestones` (M2, M3) | Codex · medium |
 | W4 | po F4; wymaga sesji T5 i T7 | `training.history`, `mixed-precision.scale-history`, `benchmarks.table` (pierwsza wersja) | Codex · medium |
 | W5 | po F5 (M4); wymaga sesji T1 i T6 | `ml.reference`, `home.milestones` (M4) | Codex · medium |
 | W6 | po F6; wymaga sesji T8 | `data.samples` | Codex · medium |
@@ -718,6 +727,9 @@ Wspólne dla promptów tej fazy:
 - Błędy często zasłaniają się kolejno. Zasłonięte przypadki sprawdź na kopii pakietu poza repo z tymczasową poprawką. W xfail podaj K, które
   zatrzymuje test jako pierwsze, a w komentarzu następne.
 - Kontrakty, których kod jeszcze nie spełnia, opisują decyzje D-060–D-063, D-070–D-077, D-079 i D-081 w STATUS.md §4.
+- K-421 (D-091): do F3.14b graf, na którym nikt nie wywoła `backward`, czeka na `gc` (0,5–1,3 GiB na partię w M2 i M3). Testy pamięci i słabych referencji
+  sprawdzaj po `backward` albo w `no_grad()`. Kod biblioteki liczy wartości pomocnicze (statystyki, iteracje, próbki) w `no_grad()` albo na tablicach,
+  a nie operacjami z grafu zakończonymi `detach`.
 - K, których nie ma w STATUS.md §6, są naprawione. Ich opisy znajdziesz po numerze w docs/archive/.
 - Minimum dla każdej warstwy z wagami, o ile prompt nie mówi inaczej:
   1. forward oraz gradienty wejścia i wszystkich parametrów w float64 zgodne z wyrocznią, z tymi samymi wagami;
@@ -1710,9 +1722,9 @@ i scaled_dot_product_attention.py oraz lunarlearn/nn/transformer/multihead_atten
 COMMIT 1 — testy, bez zmian w kodzie biblioteki.
 1. K-455: `CheckpointBlock` z `ModuleList` bez wag (np. `LambdaLayer` z licznikiem wywołań) i z zagnieżdżonym `CheckpointBlock` bez wag. Od drugiego
    kroku forward bloku wywołuje warstwy raz. Pierwszy krok bloku z leniwą warstwą nadal jest poprawny (testy F3.9 i F3.9N-C).
-2. K-456: `output_shape` po `initialize` równy kształtowi wyniku bez partii, np. dla `Reshape(-1, 3, 4)` na wejściu (N, 12). Najpierw
-   ustal z właścicielem kontrakt (Q w STATUS.md): czy cel `Reshape` obejmuje oś partii, jak dziś i jak w testach F3.9, czy ją pomija, jak w Keras.
-   Bez decyzji opisz oba warianty i nie pisz testu kształtu.
+2. K-456 (D-092): cel `Reshape` obejmuje oś partii, jak dziś i w testach F3.9. Gdy pierwszy element celu to −1, a pozostałe są stałe, `output_shape`
+   po `initialize` to cel bez pierwszego elementu, np. `Reshape(-1, 3, 4).initialize((12,))` → (3, 4), zgodny z kształtem wyniku dla partii 1 i 5.
+   W pozostałych przypadkach (`Reshape(-1)`, stała pierwsza oś) `output_shape` wynosi `None`.
 3. K-457: `PatchMerging` z L ≠ H · W → `ValueError` z L, H i W.
 4. K-465 (marker `gpu`, `autocast`): `LinearAttention` z jedną w pełni zasłoniętą próbką oraz `feature_map="relu"` bez maski przy φ(q) = 0 dla
    części zapytań. Gradienty Q, K i V skończone, wynik i gradient wierszy z zerowym mianownikiem równe zeru. `MultiHeadAttention(attention=
@@ -1724,7 +1736,7 @@ COMMIT 1 — testy, bez zmian w kodzie biblioteki.
    max_len=8)`: pierwsze wywołanie długości 3 tworzy tabelę (H, 15), a stan wczytany do nowej warstwy daje ten sam wynik.
 Kontrola czułości: rozgrzewka dla kontenerów bez wag, `output_shape` liczony z samego wejścia, `assert` zamiast `ValueError`, iloraz uwagi
 liniowej bez zabezpieczenia zerowego mianownika, maska paddingu rozwinięta w złej osi, zero zamiast wartości brzegowej, pominięte `max_len`.
-COMMIT 2 — naprawa. K-455: w warunku rozgrzewki bierz tylko warstwy liściowe (bez podwarstw `BaseLayer`). K-456 według decyzji właściciela.
+COMMIT 2 — naprawa. K-455: w warunku rozgrzewki bierz tylko warstwy liściowe (bez podwarstw `BaseLayer`). K-456 według D-092, z docstringiem opisującym oba przypadki `output_shape`.
 K-457: `ValueError` przed `reshape`. Uzupełnij angielskie docstringi `DropPath` (komunikat z wartością `keep_prob`) i `PatchMerging`.
 K-465: przy mianowniku równym zeru wynik zero bez dzielenia przez niego, np. `where(d > 0, n / where(d > 0, d + 1e-6, 1), 0)`. Sam iloraz
 w float32 nie wystarczy, jeśli gradient rzędu 10⁶ wraca potem do float16. Dla dodatniego mianownika wzór z `+ 1e-6` bez zmian (testy F3.10).
@@ -1754,6 +1766,71 @@ Oprócz punktów szablonu sprawdź:
 4. Czy testy F3.9, F3.9N-C, F3.10 i F3.10N-C przechodzą bez zmian na CPU i GPU?
 ```
 
+#### F3.14b — reguła wsteczna dostaje gradient jako argument (T+N)
+
+**Agent · effort:** Codex · xhigh
+
+```text
+Zadanie F3.14b (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
+Przeczytaj też wstęp „Faza F3” w §6 i w docs/STATUS.md K-421, D-091, D-070 oraz „Punkt kontrolny F3.14” (pomiar).
+Zakres testów: tests/core/tensor/test_graph_release.py (istniejących testów nie zmieniaj). Zakres naprawy: lunarlearn/core/tensor/ops.py, tensor.py
+i utils.py (`checkpoint`). `quantization/` jest zamrożone, nie zmieniaj go.
+Dziś reguła wsteczna to domknięcie, które czyta `out.grad`, a `out` trzyma to domknięcie w `_backward`. Cykl przerywa tylko `backward` (`_release_graph`),
+więc graf bez `backward` czeka na `gc`. Po zmianie domknięcie nie trzyma `out` i graf znika razem z ostatnią referencją do wyniku, jak w PyTorchu.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Każdy test wyłącza `gc` i przywraca go w `finally`. Przypadki padające dziś: xfail(strict=True, reason="K-421").
+1. Tabela po rejestrze op-ów (tests/core/ops_registry.py): dla każdej operacji z gradientem forward na wejściach z `requires_grad=True`, bez `backward`,
+   potem `del` wyniku. Słabe referencje do wyniku i do tensorów pośrednich wygasają.
+2. `model(x).detach()` dla dwóch warstw `Dense`, graf z `enabled_grad()` w pierwszym przebiegu `checkpoint` i forward w `autocast` (marker `gpu`).
+3. Marker `gpu`: `cupy.get_default_memory_pool().used_bytes()` po 5 forwardach bez `backward` wraca do poziomu sprzed nich (wagi i wejście zostają).
+4. Regresje: `backward`, `retain_graph=True` z drugim `backward`, hooki gradientu i zwalnianie grafu po `backward` działają jak w testach F3.1 i F3.2a.
+Kontrola czułości: jedna reguła (np. `add`) znowu trzyma `out` w domknięciu → test tabeli pada dla tej operacji; reguła, która trzyma wynik jako tensor
+zamiast tablicy; `_parent_grads` nie przekazuje gradientu; `retain_graph=True` zwalnia graf.
+COMMIT 2 — naprawa, mechaniczna w ok. 52 regułach (48 w ops.py, 3 w tensor.py, 1 w utils.py).
+- `Tensor._parent_grads` woła `self._backward(grad)`. Reguła ma postać `def _backward(grad_out)` i nie odwołuje się do `out`. Rodzicom nadal dopisuje
+  wkład w `p.grad`, jak dziś, chyba że zwracanie wkładów okaże się prostsze. Wybór opisz w docstringu `_parent_grads`.
+- Reguły, które potrzebują wyniku (`exp`, `sigmoid`, `tanh`, `sqrt`, `softmax` i podobne), zapisują w domknięciu tablicę `out.data` w zmiennej lokalnej,
+  a nie tensor. Tablica nie wskazuje na tensor, więc cyklu nie ma.
+- `_release_graph` zostaje: po `backward` nadal od razu zwalnia wyniki pośrednie i chroni przed drugim przejściem. Zaktualizuj jego docstring o cykl.
+- Usuń xfail K-421. `GAN.step` i `nn/gans/utils.py:76` zostają dla F7.
+- Diff ponad ~800 linii poza zamianą mechaniczną albo reguła, której nie da się przepisać bez zmiany wyniku → zatrzymaj się i opisz.
+W opisie commita wyjaśnij, czemu licznik referencji nie zwalniał cyklu, podaj pomiar z F3.14 i porównaj z `backward(ctx, grad_output)` w PyTorchu.
+Na koniec `pytest`, `pytest -m "gpu and not slow"` (D-094) i `ruff check`.
+```
+
+##### F3.14b-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · xhigh
+
+```text
+Przegląd krzyżowy zadania F3.14b (testy i naprawa w dwóch commitach) na gałęzi rework: reguły wsteczne z gradientem jako argumentem (D-091, K-421).
+Zmiany napisał inny agent. Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F3” w §6 i prompt F3.14b. Zakres: commity z `git log --oneline --grep="^F3.14b:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Czy żadna reguła w ops.py, tensor.py i utils.py nie trzyma `out` (także pośrednio, np. przez metodę związaną albo `functools.partial`)? Wyszukaj
+   automatycznie i potwierdź testem tabeli.
+2. Czy diff jest wyłącznie mechaniczny: te same wzory i kolejność obliczeń co przed zmianą? Porównaj gradienty rejestru op-ów przed i po w float64 (równość).
+3. Powtórz pomiar z „Punktu kontrolnego F3.14” lokalnie na GPU (krótko): forward + strata M2 i M3 bez `no_grad()` przy wyłączonym `gc` nie zwiększa puli.
+4. Czy `checkpoint`, hooki, `retain_graph` i AMP działają na CPU i GPU bez zmian (pełne `pytest` i `pytest -m "gpu and not slow"`)?
+```
+
+#### F3.14c — `remote_gpu.py` w Git Bash (S)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F3.14c (typ S — infrastruktura). Przeczytaj docs/STATUS.md (K-472, D-089, D-090, „Środowisko zdalnego GPU”), AGENTS.md §4.1 i docs/REMOTE_GPU.md §6.
+Nie zmieniaj kodu w lunarlearn/ ani istniejących testów. Pod nie jest potrzebny. Jeśli właściciel go podał, wolno tylko `pod`, `check` i `status` (D-090).
+1. K-472: `ssh_command` (scripts/remote_gpu.py:117) podaje `UserKnownHostsFile="…"` w cudzysłowach, które klient ssh z Gita odrzuca
+   („invalid quotes”). Wybierz zapis działający w Windows OpenSSH i w ssh z Gita, także dla ścieżki ze spacją.
+2. Test bez sieci w tests/scripts/test_remote_gpu.py: opcje z `ssh_command` przechodzą przez `ssh -G` (parsowanie bez połączenia) dla każdego klienta
+   dostępnego na stanowisku. Brak klienta → `skip` z nazwą klienta. Stan skryptu (adres, ID) bierz z katalogu tymczasowego, nie z prawdziwego.
+3. Sprawdź `ssh -G` z obu powłok (Git Bash i PowerShell), a gdy pod działa, także `python scripts/remote_gpu.py check`.
+4. Gdy skrypt działa w Git Bash, złagodź w AGENTS.md §4.1 zdanie o PowerShellu i zapisz to w dzienniku decyzji jako zmianę pkt 1 D-089.
+Na koniec `pytest` i `ruff check scripts tests/scripts`. Commit: "F3.14c: ...".
+```
+
 #### F3.15 — warstwy rekurencyjne (T)
 
 **Agent · effort:** Codex · high
@@ -1773,6 +1850,7 @@ zgadzały się w sondzie F2.9 z wyrocznią.
 4. K-369: stan początkowy podany jawnie, dla `LSTM` jako `(h, c)`, i zwracany stan końcowy. Podział sekwencji na dwie części ze stanem przekazanym
    dalej daje ten sam wynik co jedno wywołanie. Tryb stateful i jego reset.
 5. K-370: po forwardzie `state_dict()` nie zawiera pamięci wejść i stanów, a warstwa nie trzyma tensorów z poprzedniej partii (`weakref`, bez `gc`).
+   Sprawdzaj po `backward` albo w `no_grad()`, żeby wynik nie zależał od K-421 (wstęp „Faza F3”).
 6. K-371 i K-351: `RecurrentDropout` ma jedną maskę na całą sekwencję. `keep_prob` spoza (0, 1] → `ValueError`. Maska i współczynnik są w float16
    tylko w aktywnym `autocast` (D-062).
 7. K-372: `activation` w `LSTMCell` i `GRUCell` ma wpływ na wynik albo argument nie istnieje. Przyjmij docstring jako kontrakt.
@@ -1965,7 +2043,7 @@ Zadanie F3.19 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązu
 Zakres: lunarlearn/nn/transformer/vit.py, swin_block.py, swin_transformer.py, attention/window_attention.py i pomocniki okien w utils/
 → tests/nn/transformer/test_vit.py i test_swin.py. `PatchMerging` jako warstwę sprawdziło F3.9, tu tylko w składzie Swin.
 Wyrocznia: małe modele złożone w torch z tych samych wag według publikacji o ViT i Swin.
-Przeczytaj w docs/STATUS.md D-061, D-073, K-035, K-366, K-415 i K-416.
+Przeczytaj w docs/STATUS.md D-061, D-073, K-035, K-415 i K-416 (K-366 dla kodowań pozycji i łatek naprawiło F3.9N).
 
 1. K-415: `VisionTransformer` z dwoma blokami. Forward, gradienty, token klasy, destylacja, dwa rozmiary partii, wczytanie stanu.
 2. Pomocniki: podział na okna i złożenie z powrotem dają wejście. Indeks pozycji względnych w oknie M×M ma wartości 0…(2M−1)²−1, zgodne ze wzorem.
@@ -2387,7 +2465,9 @@ Kontrola czułości: norma po osi `dim` zamiast po pozostałych, σ bez gradient
 Zadanie F3.26N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
 Napraw: K-015, K-097, K-399 i K-400 oraz wszystkie xfaile dodane w F3.26. Kontrakt: D-007, D-077 i prompt F3.26.
 Zakres zmian: lunarlearn/nn/normalization/ i nn/layers/spectralnorm.py, a w core/tensor/ tylko miejsce, w którym warstwa pobiera znormalizowaną wagę.
-- K-015 (D-077): nie implementuj `skip_grad`. W/σ licz operacjami z grafu, a u i v odłącz (`detach`). Usuń użycie flagi w `SpectralNorm`.
+- K-015 (D-077): nie implementuj `skip_grad`. W/σ licz operacjami z grafu. Iterację potęgową dla u i v licz w `no_grad()` albo na tablicach, tak żeby u i v
+  były stałymi bez grafu, a nie operacjami z grafu zakończonymi `detach` (wstęp „Faza F3”, K-421; tak robi dziś `nn/layers/spectralnorm.py:28,35`).
+  Usuń użycie flagi w `SpectralNorm`.
 - K-399: usuń osobny parametr v. W wagi warstwy pozostaje kierunek, a g jest nowym parametrem.
 - K-400: warstwa-wrapper korzysta z `nn/normalization/spectralnorm.py`, bez drugiej implementacji iteracji potęgowej (D-007).
 - `load_state_dict` kopiuje dane i gradienty na urządzenie modelu.
@@ -2413,21 +2493,22 @@ Oprócz punktów szablonu sprawdź:
 
 #### F3.27 — punkt kontrolny F3 (R)
 
-**Agent · effort:** Claude Code · xhigh
+**Agent · effort:** Claude Code · xhigh · **pod RTX 4090** (pod tworzy i zatrzymuje właściciel, `docs/REMOTE_GPU.md` §5, D-090)
 
 ```text
 Punkt kontrolny po fazie F3 (zadanie F3.27). Szablon: docs/PLAN.md §5.5 — obowiązuje w całości.
 Typ R: nie edytuj kodu biblioteki ani testów.
 
 Dodatkowo:
-- potwierdź M2 i M3 na aktualnym kodzie, bo F3.15–F3.26 zmieniały `Trainer`, schedulery i optymalizatory;
+- potwierdź M2 i M3 na aktualnym kodzie, bo F3.14b i F3.15–F3.26 zmieniały rdzeń, `Trainer`, schedulery i optymalizatory. Pełne treningi uruchom na podzie
+  (`start`, AGENTS.md §4.1) i porównaj z wynikami RTX 4090 z F3.6 i F3.13. Powtórz pomiar K-421 z „Punktu kontrolnego F3.14” w STATUS.md;
 - rozpisz F4 na podstawie szkicu z §4: tabela i sekcja „Faza F4” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F4;
 - przed pisaniem promptów wykonaj sondę każdej części F4: callbacki, metryki, History, zapis i odczyt, FreezeManager. Wpisz do promptów wszystkie
   otwarte K, które STATUS.md §6 kieruje do F4, w tym K-023, K-272, K-286, K-302, K-305, K-328 i K-398;
 - sprawdź, czy K-013, K-060, K-162, K-169, K-203, K-265, K-269, K-270, K-271, K-288, K-304, K-332, K-351, K-355 i K-366 są zamknięte, a pozostałe
   części mają zadanie;
 - oceń D-076 (testy dopisywane w przeglądach C), zadania T+N i podział optymalizatorów na trzy grupy;
-- sprawdź czas `pytest` (limit 2 min) i `pytest -m gpu`;
+- sprawdź czas `pytest` (limit 2 min), `pytest -m "gpu and not slow"` lokalnie i pełnego `pytest -m gpu` na podzie (D-094);
 - zaproponuj merge `rework` → `main` po F3. Sam go nie wykonuj.
 Commit po akceptacji: "plan: checkpoint F3".
 ```
@@ -2532,3 +2613,4 @@ Commit: "W{n}: ...".
 | 2026-12-16 | Zdalne GPU (D-087): `scripts/remote_gpu.py`, `docs/REMOTE_GPU.md`, AGENTS.md §4.1. F3.13 i F3.14 mają dopisek „pod RTX 4090”. Pełne treningi M3 i powtórka M2 idą na pod, a GTX 1060 daje pomiar porównawczy. F3.14 ocenia podział i wskazuje kolejne zadania dla poda. Notka o podzie w §2. | Polecenie właściciela przed F3.13. GTX 1060 nie ma Tensor Cores, więc AMP nic na niej nie przyspiesza (F3.6), a pełny trening M3 trwa na niej ok. 25 minut na wariant. |
 | 2026-12-16 | Agent włącza i wyłącza pod przez MCP RunPod (D-088, zmienia D-087). Skrypt ma komendy `pod --id/--address` i `check --wait`. AGENTS.md §4.1 dostał procedurę włączania i wyłączania oraz granice MCP, a `docs/REMOTE_GPU.md` nowe prompty konfiguracji. W F3.13 i F3.14 właściciel nie uruchamia już poda, a F3.14 ocenia, czy agenci go wyłączali. | Polecenie właściciela. Pod po każdym wznowieniu ma nowy adres, a ręczne włączanie i wyłączanie wymagało obecności właściciela przy każdym zadaniu. |
 | 2026-12-17 | Pod tworzy i zatrzymuje właściciel (D-090, zmienia D-088 i D-089). Przed F3.13, F3.14 i każdym zadaniem z dopiskiem „pod RTX 4090” powstaje nowy pod na Network Volume `77rwos9kxi` (EU-RO-1) ze środowiskiem. Agent tylko odczytuje stan i adres przez MCP, a poda nie włącza ani nie zatrzymuje. Notka w §2 i linie „Agent · effort” F3.13 i F3.14. | Decyzja właściciela po ponownej weryfikacji poda (Z-092). Zatrzymanego poda nie da się ponownie uruchomić, także z Network Volume, bo karty hosta szybko zajmuje ktoś inny. |
+| 2026-12-17 | Punkt kontrolny F3.14 (M3): M2 i M3 potwierdzone z zapisanych pomiarów RTX 4090. Nowe zadania F3.14b (T+N, reguła wsteczna dostaje gradient jako argument, K-421, D-091) z przeglądem F3.14b-C i F3.14c (S, K-472). F3.14a dostał kontrakt `Reshape` (D-092). Wstęp „Faza F3”, F3.15, F3.19, F3.26N i szkic F7 uwzględniają K-421. F3.27 i W3 mają dopisek „pod RTX 4090”, W3 status M3 według D-093. Szkic F4: K-471 i pomiar AMP (Z-087, Z-095), szkic F7: K-470. AGENTS.md §4.1: lokalnie `pytest -m "gpu and not slow"`, pełne `-m gpu` na podzie (D-094). | Pomiar F3.14: forward poza `no_grad()` trzymał 0,5–1,3 GiB na partię do `gc`, a pełne `pytest -m gpu` trwało 685 s na GTX 1060 i 107 s na RTX 4090. Właściciel przyjął wszystkie rekomendacje. |

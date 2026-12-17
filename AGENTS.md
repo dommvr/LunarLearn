@@ -61,7 +61,7 @@ conda activate lunarlearn
 python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -e ".[dev]"                                   # instalacja w trybie edytowalnym
 pytest                                                     # szybkie testy (domyślnie bez slow/gpu/network)
-pytest -m gpu                                              # testy GPU (wymagają CuPy + karty NVIDIA)
+pytest -m "gpu and not slow"                               # testy GPU lokalnie (CuPy + karta NVIDIA); pełne -m gpu na podzie (§4.1)
 pytest -m slow                                             # testy zbieżności / treningu
 pytest tests/core/test_ops_c.py -k matmul -x               # wąsko, podczas pracy
 ruff check lunarlearn tests                                # lint
@@ -99,8 +99,10 @@ python scripts/remote_gpu.py stop F3.13-amp
 
 - **Kiedy.** Gdy prompt tego wymaga (w PLAN.md linia „Agent · effort” ma dopisek „pod RTX 4090”). Także przy treningu
   i testach zbieżności na GPU (`slow` z `gpu`, przykłady z `--device gpu`), pomiarach AMP i wydajności oraz gdy przebieg
-  na GTX 1060 trwałby ponad ~10 min. Szybkie `pytest -m gpu` dalej uruchamiaj lokalnie. Na podzie uruchom je dodatkowo,
-  gdy zadanie dotyczy AMP, `autocast` albo numeryki GPU.
+  na GTX 1060 trwałby ponad ~10 min. Lokalnie uruchamiaj `pytest -m "gpu and not slow"` (ok. 2 min). Pełne `pytest -m gpu`,
+  z testami treningowymi `slow`, idzie na pod (ok. 2 min wobec ok. 11 min na GTX 1060, D-094). Bez poda uruchom lokalnie
+  tylko testy `slow` z `gpu` z zakresu zadania. Na podzie uruchom pełne `pytest -m gpu` zawsze, gdy zadanie ma pod, oraz gdy
+  dotyczy AMP, `autocast` albo numeryki GPU.
 - **Długie komendy.** Wszystko, co trwa ponad ~5 min, uruchamiaj przez `start`. Takie zadanie przeżywa rozłączenie SSH
   i nie blokuje narzędzia. Nazwa ma postać `<ID zadania>-<wariant>`, np. `F3.13-noamp`, i nie może się powtórzyć.
   `status` i `log` sprawdzaj co kilka minut, nie w ciasnej pętli.
