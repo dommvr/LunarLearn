@@ -278,7 +278,6 @@ def test_model_cache_padded_chunks(ops_backend, kind, mode):
         start += size
 
 
-@pytest.mark.xfail(strict=True, reason="K-475")
 @pytest.mark.parametrize("decoder_only,shared", [(True, False), (False, False), (False, True)])
 def test_transformer_relative_max_len(lunar, decoder_only, shared):
     def make():

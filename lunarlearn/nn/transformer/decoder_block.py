@@ -30,6 +30,10 @@ class DecoderBlock(BaseLayer):
         Residual branch multiplier s.
     use_cross_attn : bool, default=True
         Include attention over the encoder context.
+    max_len : int or None, default=None
+        Positive length for relative self-attention. Each head learns biases
+        for distances from 1 - max_len to max_len - 1. None uses the length
+        of the first self-attention call.
     """
 
     def __init__(self,
@@ -47,9 +51,10 @@ class DecoderBlock(BaseLayer):
                  norm=LayerNorm,
                  norm_position="post",
                  res_scale=1.0,
-                 use_cross_attn=True):
+                 use_cross_attn=True,
+                 max_len=None):
         super().__init__(trainable=True)
-        self.self_attn = MultiHeadAttention(d_model, n_heads, n_kv_heads, attention, pos_mode, att1_keep_prob)
+        self.self_attn = MultiHeadAttention(d_model, n_heads, n_kv_heads, attention, pos_mode, att1_keep_prob, max_len=max_len)
         self.cross_attn = MultiHeadAttention(d_model, n_heads, n_kv_heads, attention, pos_mode, att2_keep_prob)
 
         self.norm1 = norm(axis=-1)

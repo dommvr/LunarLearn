@@ -227,7 +227,6 @@ def test_custom_branches(lunar):
     assert_close_torch(layer(x, context=memory)[0], out)
 
 
-@pytest.mark.xfail(strict=True, reason="K-475")
 @pytest.mark.parametrize("block", [EncoderBlock, DecoderBlock])
 @pytest.mark.parametrize("max_len,width", [(6, 11), (None, 3)])
 def test_block_relative_max_len(lunar, block, max_len, width):

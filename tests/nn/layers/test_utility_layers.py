@@ -223,7 +223,6 @@ def test_reshape_output_shape(lunar, target, expected):
             assert out.shape == (batch, *expected)
 
 
-@pytest.mark.xfail(strict=True, reason="K-473")
 def test_checkpoint_lazy_mha(lunar):
     from lunarlearn.nn.layers import BaseLayer
     from lunarlearn.nn.transformer import MultiHeadAttention

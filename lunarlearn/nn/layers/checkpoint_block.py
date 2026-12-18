@@ -14,8 +14,10 @@ class CheckpointBlock(BaseLayer):
 
     Notes
     -----
-    Lazy leaf layers run once in evaluation mode before checkpointing so weight
-    initialization cannot shift dropout draws during recomputation. In training,
+    On the first forward, a trainable layer without parameters or an output
+    shape triggers one evaluation pass through the block. This initializes
+    lazy weights before checkpointing, even in layers with children, so
+    recomputation draws the same dropout masks. In training,
     BatchNorm updates its running statistics twice per step, once in forward
     and once during backward. Initialize weights hidden in closures yourself.
     """
@@ -27,6 +29,7 @@ class CheckpointBlock(BaseLayer):
         if isinstance(block, list):
             block = Sequential(*block)
         self.block = block
+        self._first_forward = True
 
     def initialize(self, input_shape):
         """Delegate the non-batch shape to blocks with an initializer."""
@@ -36,10 +39,15 @@ class CheckpointBlock(BaseLayer):
 
     def forward(self, x: Tensor) -> Tensor:
         """Return the block output with the same shape as a direct call."""
+        if self._first_forward:
+            self._warm_up(x)
+            self._first_forward = False
+        return checkpoint(self.block, x)
+
+    def _warm_up(self, x):
         layers = self.modules()[1:]
         if any(isinstance(layer, BaseLayer) and layer.trainable and
-               layer.output_shape is None and not layer.parameters() and
-               not any(isinstance(child, BaseLayer) for child in layer.modules()[1:])
+               layer.output_shape is None and not layer.parameters()
                for layer in layers):
             # Preserve mixed train/eval modes, including frozen BatchNorm layers.
             modes = [(layer, layer.training) for layer in layers]
@@ -51,5 +59,3 @@ class CheckpointBlock(BaseLayer):
             finally:
                 for layer, training in modes:
                     layer.training = training
-
-        return checkpoint(self.block, x)

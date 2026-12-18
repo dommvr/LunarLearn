@@ -311,7 +311,6 @@ def test_relative_max_len(lunar):
     assert_close_torch(restored, weights)
 
 
-@pytest.mark.xfail(strict=True, reason="K-474")
 @pytest.mark.parametrize("value", [0, -1, 2.5, True])
 def test_invalid_relative_max_len(lunar, value):
     with pytest.raises(ValueError) as exc:

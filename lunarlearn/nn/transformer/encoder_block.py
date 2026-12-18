@@ -5,6 +5,32 @@ from lunarlearn.nn.transformer.attention import ScaledDotProductAttention
 from lunarlearn.core import Tensor
 
 class EncoderBlock(BaseLayer):
+    """Apply self-attention and a feed-forward layer.
+
+    Parameters
+    ----------
+    d_model, n_heads : int
+        Token width and number of query heads.
+    pos_mode : str or None, default=None
+        Position scheme for self-attention.
+    att_keep_prob, ff_keep_prob : float, default=1.0
+        Keep probabilities for self-attention and feed-forward.
+    ff_layer1_nodes, ff_layer2_nodes : int, default=2048, 512
+        Hidden and output widths. The output must match d_model.
+    ff_activation : str, default="relu"
+        Hidden activation.
+    attention, norm : class, default=ScaledDotProductAttention, LayerNorm
+        Attention kernel and normalization layer.
+    norm_position : str, default="post"
+        Use norm(x + s * f(x)) or, for "pre", x + s * f(norm(x)).
+    res_scale : float, default=1.0
+        Residual branch multiplier s.
+    max_len : int or None, default=None
+        Positive length for relative self-attention. Each head learns biases
+        for distances from 1 - max_len to max_len - 1. None uses the length
+        of the first self-attention call.
+    """
+
     def __init__(self,
                  d_model,
                  n_heads,
@@ -17,9 +43,10 @@ class EncoderBlock(BaseLayer):
                  attention=ScaledDotProductAttention,
                  norm=LayerNorm,
                  norm_position="post",
-                 res_scale=1.0):
+                 res_scale=1.0,
+                 max_len=None):
         super().__init__(trainable=True)
-        self.mhattention = MultiHeadAttention(d_model, n_heads, None, attention, pos_mode, att_keep_prob)
+        self.mhattention = MultiHeadAttention(d_model, n_heads, None, attention, pos_mode, att_keep_prob, max_len=max_len)
         self.norm1 = norm(axis=-1)
         self.norm2 = norm(axis=-1)
 
@@ -29,6 +56,7 @@ class EncoderBlock(BaseLayer):
         self.res_scale = res_scale
     
     def forward(self, x: Tensor, mask=None, return_attn=False) -> Tensor:
+        """Return hidden states shaped like x (B, T, D) and optional attention weights."""
         if self.norm_position == "pre":
             attn_out, attn, _ = self.mhattention(self.norm1(x), mask=mask)
             x = x + attn_out * self.res_scale

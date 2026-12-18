@@ -1,3 +1,5 @@
+from numbers import Integral
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers import BaseLayer
 from lunarlearn.nn.transformer.attention.scaled_dot_product_attention import ScaledDotProductAttention
@@ -24,7 +26,6 @@ class MultiHeadAttention(BaseLayer):
         in supported kernels. Other modes leave positions to the caller.
     keep_prob : float, default=1.0
         Keep probability for attention and output dropout during training.
-
     max_len : int or None, default=None
         In relative self-attention, allocate 2 * max_len - 1 biases per head.
         Larger signed distances use the nearest endpoint. None infers the
@@ -33,7 +34,8 @@ class MultiHeadAttention(BaseLayer):
     Raises
     ------
     ValueError
-        If the head counts do not allow equal groups.
+        If the head counts do not allow equal groups or max_len is neither
+        None nor a positive integer.
     """
 
     def __init__(self, d_model, num_heads, n_kv_heads=None, attention=ScaledDotProductAttention, pos_mode="sinusoidal", keep_prob=1.0, max_len=None):
@@ -44,6 +46,9 @@ class MultiHeadAttention(BaseLayer):
             n_kv_heads = num_heads
         if n_kv_heads <= 0 or num_heads % n_kv_heads:
             raise ValueError(f"n_kv_heads must be positive and divide num_heads={num_heads}, got {n_kv_heads}")
+
+        if max_len is not None and (isinstance(max_len, bool) or not isinstance(max_len, Integral) or max_len <= 0):
+            raise ValueError(f"max_len must be a positive integer or None, got {max_len}")
 
         self.d_model = d_model
         self.num_heads = num_heads
@@ -60,7 +65,7 @@ class MultiHeadAttention(BaseLayer):
 
         self.attention = attention(keep_prob=keep_prob)
         self.pos_mode = pos_mode
-        self.max_len = max_len
+        self.max_len = None if max_len is None else int(max_len)
 
     def initialize(self, input_shape):
         """Create projection weights for input_shape (T, d_model)."""
