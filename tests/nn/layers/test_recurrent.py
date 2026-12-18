@@ -2,6 +2,7 @@
 
 import inspect
 import weakref
+from collections import Counter
 from contextlib import nullcontext
 
 import numpy as np
@@ -9,7 +10,7 @@ import pytest
 import torch
 
 from lunarlearn.amp import amp
-from lunarlearn.core import Tensor
+from lunarlearn.core import Parameter, Tensor
 from lunarlearn.core.backend import backend
 from lunarlearn.core.tensor import RecurrentDropout
 from lunarlearn.nn.layers import GRU, LSTM, RNN, GRUCell, LSTMCell, RNNCell
@@ -497,3 +498,92 @@ def test_stateful_truncates_graph(lunar, cls):
     assert_close_torch(second.grad, ref.grad)
     for name, value in layer.cell.named_parameters():
         assert_close_torch(value.grad, p[name].grad)
+
+
+# F3.15a: runtime state and the lifetime of compute weights.
+@pytest.mark.parametrize("cls", LAYERS)
+@pytest.mark.xfail(strict=True, reason="K-477")
+def test_stateful_checkpoint(lunar, cls):
+    source, target = (cls(4, stateful=True, return_sequences=True) for _ in range(2))
+    source(_random(2, 2, 3))
+    target(_random(5, 2, 3))
+    stored = tuple(to_torch(t) for t in _tuple(target.h_state))
+    checkpoint = source.state_dict()
+    target.load_state_dict(checkpoint)
+    assert {"h_state", "c_state"}.isdisjoint(checkpoint)
+    x = _random(5, 3, 3)
+    p = {k: to_torch(v) for k, v in source.cell.named_parameters()}
+    expected, _ = _reference(source.cell, p, to_torch(x), stored if cls is LSTM else stored[0])
+    assert_close_torch(target(x), expected)
+
+
+@pytest.mark.parametrize("cls", LAYERS)
+@pytest.mark.xfail(strict=True, reason="K-477")
+def test_legacy_state(lunar, cls):
+    layer = cls(4, stateful=True)
+    h = _random(2, 4).state_dict()
+    layer.load_state_dict({"h_state": (h, h) if cls is LSTM else h})
+    assert "h_state" not in getattr(layer, "_pending_state", {})
+    assert "h_state" not in layer.state_dict()
+
+
+@pytest.mark.parametrize("cls", LAYERS)
+@pytest.mark.parametrize("batch,reset", [(1, False), (2, False), (2, True)])
+@pytest.mark.xfail(strict=True, reason="K-478")
+def test_stored_shape(lunar, cls, batch, reset):
+    layer = cls(4, stateful=True)
+    if reset:
+        layer.reset_state(batch)
+    else:
+        layer(_random(batch, 2, 3))
+    with pytest.raises(ValueError) as error:
+        layer(_random(3, 2, 3))
+    assert all(part in str(error.value) for part in (str((batch, 4)), "(3, 4)", "reset_state()"))
+
+
+@pytest.mark.parametrize("cls,index", [(RNN, 0), (GRU, 0), (LSTM, 0), (LSTM, 1)])
+@pytest.mark.parametrize("shape", [(1, 4), (2, 4), (3, 1)])
+@pytest.mark.xfail(strict=True, reason="K-478")
+def test_initial_shape(lunar, cls, index, shape):
+    layer = cls(4)
+    states = list(_tuple(_state(layer.cell, 3)))
+    states[index] = _random(*shape)
+    with pytest.raises(ValueError) as error:
+        layer(_random(3, 2, 3), initial_state=tuple(states) if cls is LSTM else states[0])
+    assert str(shape) in str(error.value) and "(3, 4)" in str(error.value)
+
+
+@pytest.mark.parametrize("cls", LAYERS)
+@pytest.mark.parametrize("ops_backend", DEVICES, indirect=True)
+@pytest.mark.parametrize("return_state,keep", [(False, 1.0), (True, 0.5)])
+@pytest.mark.xfail(strict=True, reason="K-479")
+def test_compute_once(ops_backend, monkeypatch, cls, return_state, keep):
+    mixed = backend.get_device() == "gpu"
+    if mixed:
+        monkeypatch.setattr(amp, "STATE", amp._AmpState())
+        backend.set_dtype("float32")
+        backend.set_mixed_precision(True)
+    calls = Counter()
+    original = Parameter.to_compute
+
+    def counted(param):
+        calls[id(param)] += 1
+        return original(param)
+
+    monkeypatch.setattr(Parameter, "to_compute", counted)
+    layer = cls(4, recurrent_keep_prob=keep)
+    with amp.autocast() if mixed else nullcontext():
+        layer(_random(2, 6, 3), return_state=return_state)
+    assert calls == Counter(id(p) for p in layer.parameters())
+
+
+@pytest.mark.parametrize("cls", LAYERS)
+def test_compute_after_adam(lunar, cls):
+    from lunarlearn.nn.optim.optimizers.adam import Adam
+
+    layer = cls(4, return_sequences=True)
+    layer(_random(2, 6, 3)).sum().backward()
+    Adam(learning_rate=0.01).step(layer.parameters())
+    # A new batch needs fresh weights, both in the sequence and in a standalone step.
+    _check(layer, _random(3, 6, 3))
+    _check(layer.cell, _random(3, 3), _state(layer.cell, 3))

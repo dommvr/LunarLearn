@@ -143,3 +143,45 @@ def test_conv_stateful_truncates_graph(lunar):
     assert first.grad is None
     for a, b in zip((second, conv.W, conv.b), (ref, *weights), strict=True):
         assert_close_torch(a.grad, b.grad)
+
+
+@pytest.mark.parametrize("stateful", [
+    pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-477")), False,
+])
+def test_conv_checkpoint_batches(lunar, stateful):
+    source, target = (ConvLSTM(2, stateful=stateful, return_sequences=True) for _ in range(2))
+    source(_random(2, 2, 3, 4, 5))
+    target(_random(5 if stateful else 2, 2, 3, 4, 5))
+    stored = (to_torch(target.h_state), to_torch(target.c_state)) if stateful else None
+    checkpoint = source.state_dict()
+    target.load_state_dict(checkpoint)
+    assert {"h_state", "c_state"}.isdisjoint(checkpoint)
+    x = _random(5, 3, 3, 4, 5)
+    conv = source.cell.gate_conv
+    expected, _ = _reference(to_torch(x), to_torch(conv.W), to_torch(conv.b).flatten(), stored)
+    assert_close_torch(target(x), expected)
+
+
+@pytest.mark.xfail(strict=True, reason="K-477")
+def test_conv_legacy_state(lunar):
+    layer = ConvLSTM(2, stateful=True)
+    legacy = {key: _random(2, 2, 4, 5).state_dict() for key in ("h_state", "c_state")}
+    layer.load_state_dict(legacy)
+    assert legacy.keys().isdisjoint(getattr(layer, "_pending_state", {}))
+    assert legacy.keys().isdisjoint(layer.state_dict())
+
+
+@pytest.mark.parametrize("batch,height,width,reset", [
+    (1, 4, 5, False), (2, 4, 5, False), (2, 4, 5, True), (3, 6, 5, False), (3, 4, 6, False),
+])
+@pytest.mark.xfail(strict=True, reason="K-478")
+def test_conv_stored_shape(lunar, batch, height, width, reset):
+    layer = ConvLSTM(2, stateful=True)
+    if reset:
+        layer.reset_state(batch, (height, width))
+    else:
+        layer(_random(batch, 2, 3, height, width))
+    with pytest.raises(ValueError) as error:
+        layer(_random(3, 2, 3, 4, 5))
+    got = (batch, 2, height, width)
+    assert all(part in str(error.value) for part in (str(got), "(3, 2, 4, 5)", "reset_state()"))
