@@ -341,6 +341,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.14d | T+N | Po przeglądzie F3.14a-C: rozgrzewka `CheckpointBlock` dla warstwy z własnymi leniwymi wagami i podwarstwą (MHA), walidacja `max_len` w `MultiHeadAttention`, `max_len` z `Transformer` przez bloki do MHA w trybie relative (D-095) | licznik wywołań, wynik przeliczenia równy forwardowi, kształt tabeli `rel_bias` | K-473, K-474 | Codex · medium |
 | F3.15 | T, N | RNN, LSTM, GRU i komórki, `RecurrentDropout`, ConvLSTM | torch, wzór | K-060, K-061, K-265, K-296, K-351, K-369–K-372 | Codex · high, C: Claude Code · high |
 | F3.16 | T+N | Pozostałe straty i `GANLoss` | torch, wzór | K-231, K-373 | Codex · medium, C: Claude Code · high |
+| F3.15a | T+N | Po przeglądzie F3.15N-C: stan stateful poza `state_dict`, kontrola kształtu stanu, wagi do obliczeń raz na sekwencję, docstringi komórek (D-098) | torch, licznik wywołań | K-477, K-478, K-479 | Codex · high, C: Claude Code · high |
 | F3.17 | T, N | ResBlocki | torch | K-304, K-351, K-401 | Codex · high, C: Claude Code · high |
 | F3.18 | T, N | Inception, DeepSupervision | torch | K-402, K-403 | Codex · high, C: Claude Code · high |
 | F3.19 | T, N | ViT, Swin, `WindowAttention` | torch, publikacje | K-035, K-415, K-416 | Codex · high, C: Claude Code · high |
@@ -353,7 +354,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.26 | T, N | WeightNorm, SpectralNorm i warstwa-wrapper (D-007, D-077) | torch | K-015, K-097, K-399, K-400 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.27 | R | Punkt kontrolny F3 → rozpisanie F4 | | | Claude Code · xhigh · pod RTX 4090 |
 
-**Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.2 → F3.2a → F3.9. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18.
+**Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.2 → F3.2a → F3.9. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18. F3.15 → F3.15a.
 F3.5 → F3.6 i F3.17. F3.8 → F3.8a → F3.11 i F3.13. F3.14b → F3.15 (testy pamięci stanów) i F3.26 (iteracja potęgowa). F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.22. F3.23 → F3.24. Zadania F3.16 i F3.20–F3.26 nie zależą
 od warstw, więc mogą iść wcześniej, gdy inne zadanie utknie.
 
@@ -1971,6 +1972,61 @@ Oprócz punktów szablonu sprawdź:
 3. Czy żadna ze strat nie daje NaN dla jednej próbki, pustej klasy i identycznych wektorów?
 ```
 
+#### F3.15a — stan warstw rekurencyjnych i kopie wag (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F3.15a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
+Przeczytaj też wstęp „Faza F3” w §6 i w docs/STATUS.md K-477, K-478, K-479, D-061, D-062, D-098 oraz „Przegląd F3.15N-C”.
+Zakres testów: tests/nn/layers/test_recurrent.py i test_convlstm.py (istniejących nie zmieniaj). Zakres naprawy: w lunarlearn/nn/layers/
+recurrent_base.py, rnncell.py, lstmcell.py, grucell.py, rnn.py, lstm.py, gru.py, convlstm.py i convlstm_cell.py. `conv_nd.py`, `base_layer.py`
+i `core/tensor/parameter.py` nie zmieniaj.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki.
+1. K-477: RNN, LSTM, GRU i ConvLSTM ze `stateful=True` po forwardzie: `state_dict()` nie zawiera `h_state` ani `c_state`. Stan warstwy, która
+   pracowała z partią 2, wczytany do używanej warstwy stateful z partią 5 nie zgłasza błędu i nie zmienia jej zapisanego stanu: następny forward
+   z partią 5 kontynuuje jej własny stan (wyrocznia torch). Starszy stan z kluczem `h_state` (zbuduj go ręcznie) wczytany do świeżej warstwy
+   nie zostaje w `_pending_state` i nie wraca w kolejnym `state_dict()`.
+2. K-478: zapisany stan partii 1 przy wejściu partii 3 oraz partii 2 przy 3, także po `reset_state(2)`, a także jawny `initial_state` o złej partii
+   albo szerokości (dla LSTM osobno zły h i zły c) → `ValueError` z oboma kształtami. ConvLSTM: zmiana partii albo H, W przy zapisanym stanie
+   → `ValueError`. Bez `stateful` zmiana partii między wywołaniami działa jak dziś.
+3. K-479: w jednym forwardzie `RNN`, `LSTM` i `GRU` (T = 6, także z `return_state` i `recurrent_keep_prob`) `Parameter.to_compute` jest wołane
+   raz na parametr (licznik przez `monkeypatch`), również na GPU w `autocast` (marker `gpu`). Zmiana wag między dwoma forwardami (krok `Adam`)
+   daje wynik jak torch z nowymi wagami. Komórka użyta samodzielnie (`cell(x, state)`) daje ten sam wynik co dziś.
+Kontrola czułości: `h_state` znowu w `state_dict`, stan odłożony do `_pending_state`, brak kontroli kształtu, kontrola tylko h w LSTM, kontrola
+pominięta dla jawnego stanu, ConvLSTM bez kontroli H i W, `to_compute` w każdym kroku, wagi do obliczeń zapamiętane między forwardami.
+
+COMMIT 2 — naprawa.
+- K-477: `RecurrentBase` i `ConvLSTM` pomijają `h_state` i `c_state` przy zapisie i wczytaniu stanu (np. nadpisane `_named_state_items`
+  albo `state_dict` i `load_state_dict`). Zapisany stan zeruje tylko `reset_state()`. Opisz to w docstringach (D-098).
+- K-478: kontrola w `forward` przed pętlą. Stan (h, a w LSTM także c) ma kształt (batch, hidden_size), w ConvLSTM (B, hidden_channels, H, W).
+  Komunikat podaje oczekiwany i otrzymany kształt, a przy stanie zapisanym wskazuje `reset_state()`, np. `ValueError(f"stored state has shape
+  {got}, but the input needs {expected}; call reset_state() before changing the batch size")`. Warstwa nie zeruje stanu sama (D-098).
+- K-479: komórki RNN, LSTM i GRU liczą wagi do obliczeń (`to_compute`) w jednej metodzie i mają wewnętrzny krok, który je przyjmuje.
+  `forward` komórki woła obie, a `RecurrentBase.forward` liczy wagi raz przed pętlą, po leniwej inicjalizacji komórki. Publiczne podpisy
+  bez zmian. ConvLSTM zostaje przy kopii w każdym kroku (D-098).
+- Docstringi: wzory `RNNCell` i `GRUCell` z dwoma biasami (`bxh + bhh`, `bz_ih + bz_hh` itd.) i nazwami parametrów, w GRU uwaga, że PyTorch
+  liczy `r * (h @ Uh + b_hh)` i waży przez z poprzedni stan. Docstring klasy `ConvLSTMCell` oraz wzór z kolejnością bramek i, f, o, g w `ConvLSTM`.
+Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`.
+```
+
+##### F3.15a-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F3.15a (testy i naprawa w dwóch commitach) na gałęzi rework: stan warstw rekurencyjnych i kopie wag. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F3” w §6 i prompty tego zadania. Zakres: commity z `git log --oneline --grep="^F3.15a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Pamięć GPU trzymaną przez graf na krok dla LSTM 256 → 256, N = 8, T = 50 i 100, z `autocast` i bez. Przed naprawą 2,26 MB na krok („Przegląd F3.15N-C”).
+2. Zgodność z torch dla 20 kroków czasu i 20 kroków Adama na CPU i GPU, jak w F3.15N-C, oraz testy `slow` uczenia LSTM i GRU.
+3. Czy stan stateful zostaje poza `state_dict` także w `Sequential` z warstwą rekurencyjną i czy taki model wczytuje się przy innej partii.
+4. Czy komunikaty błędów kształtu podają oba kształty i wskazują `reset_state()`?
+```
+
 #### F3.17 — ResBlocki (T)
 
 **Agent · effort:** Codex · high
@@ -2651,3 +2707,4 @@ Commit: "W{n}: ...".
 | 2026-12-17 | Pod tworzy i zatrzymuje właściciel (D-090, zmienia D-088 i D-089). Przed F3.13, F3.14 i każdym zadaniem z dopiskiem „pod RTX 4090” powstaje nowy pod na Network Volume `77rwos9kxi` (EU-RO-1) ze środowiskiem. Agent tylko odczytuje stan i adres przez MCP, a poda nie włącza ani nie zatrzymuje. Notka w §2 i linie „Agent · effort” F3.13 i F3.14. | Decyzja właściciela po ponownej weryfikacji poda (Z-092). Zatrzymanego poda nie da się ponownie uruchomić, także z Network Volume, bo karty hosta szybko zajmuje ktoś inny. |
 | 2026-12-17 | Punkt kontrolny F3.14 (M3): M2 i M3 potwierdzone z zapisanych pomiarów RTX 4090. Nowe zadania F3.14b (T+N, reguła wsteczna dostaje gradient jako argument, K-421, D-091) z przeglądem F3.14b-C i F3.14c (S, K-472). F3.14a dostał kontrakt `Reshape` (D-092). Wstęp „Faza F3”, F3.15, F3.19, F3.26N i szkic F7 uwzględniają K-421. F3.27 i W3 mają dopisek „pod RTX 4090”, W3 status M3 według D-093. Szkic F4: K-471 i pomiar AMP (Z-087, Z-095), szkic F7: K-470. AGENTS.md §4.1: lokalnie `pytest -m "gpu and not slow"`, pełne `-m gpu` na podzie (D-094). | Pomiar F3.14: forward poza `no_grad()` trzymał 0,5–1,3 GiB na partię do `gc`, a pełne `pytest -m gpu` trwało 685 s na GTX 1060 i 107 s na RTX 4090. Właściciel przyjął wszystkie rekomendacje. |
 | 2026-12-18 | Przegląd F3.14a-C: nowe zadanie F3.14d (T+N, K-473 i K-474, D-095) po F3.14c w tabeli F3 i §6, bez przeglądu C. Na polecenie właściciela F3.14d obejmuje też przekazanie `max_len` z `Transformer` przez `EncoderBlock` i `DecoderBlock` do MHA. | Właściciel przyjął Z-096. Naprawa K-455 pomija rozgrzewkę bloku, w którym leniwe wagi ma tylko MHA, więc pierwszy krok z dropoutem daje zły gradient. |
+| 2026-12-18 | Przegląd F3.15N-C: nowe zadanie F3.15a (T+N, K-477–K-479, D-098) po F3.16 w tabeli F3 i §6, z przeglądem F3.15a-C. | Właściciel przyjął Z-097 z rekomendacją: zmiana partii przy zapisanym stanie daje błąd zamiast cichego zerowania. Stan stateful trafiał do `state_dict`, a graf sekwencji trzymał kopię wag w każdym kroku. |
