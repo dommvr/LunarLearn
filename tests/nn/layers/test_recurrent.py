@@ -582,3 +582,39 @@ def test_compute_after_adam(lunar, cls):
     # A new batch needs fresh weights, both in the sequence and in a standalone step.
     _check(layer, _random(3, 6, 3))
     _check(layer.cell, _random(3, 3), _state(layer.cell, 3))
+
+
+# F3.15a-C: an explicit state replaces the stored one, and an interrupted sequence
+# must not leave its compute weights to later calls.
+@pytest.mark.parametrize("cls", LAYERS)
+def test_explicit_state_new_batch(lunar, cls):
+    layer = cls(4, return_sequences=True, stateful=True)
+    layer(_random(2, 3, 3))
+    x, state = _random(3, 5, 3), _state(layer.cell, 3)
+    p = {k: to_torch(v) for k, v in layer.cell.named_parameters()}
+    initial = tuple(map(to_torch, state)) if isinstance(state, tuple) else to_torch(state)
+    expected, _ = _reference(layer.cell, p, to_torch(x), initial)
+    assert_close_torch(layer(x, initial_state=state), expected)
+
+
+@pytest.mark.parametrize("cls", LAYERS)
+def test_compute_after_error(lunar, cls, monkeypatch):
+    from lunarlearn.nn.optim.optimizers.adam import Adam
+
+    layer = cls(4)
+    forward, calls = layer.cell.forward, []
+
+    def failing(*args):
+        calls.append(None)
+        if len(calls) == 3:
+            raise RuntimeError("interrupted step")
+        return forward(*args)
+
+    monkeypatch.setattr(layer.cell, "forward", failing)
+    with pytest.raises(RuntimeError, match="interrupted step"):
+        layer(_random(2, 6, 3))
+    monkeypatch.undo()
+    out = layer.cell(_random(2, 3), _state(layer.cell, 2))
+    sum(t.sum() for t in _tuple(out)).backward()
+    Adam(learning_rate=0.01).step(layer.parameters())
+    _check(layer.cell, _random(3, 3), _state(layer.cell, 3))
