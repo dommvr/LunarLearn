@@ -406,13 +406,13 @@ def _unary_op(a, op, grad_fn, name, *, promote_integral=False, preserve_dtype=Tr
     out.is_leaf = False
     out.grad_fn = name
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not a.requires_grad:
             return
         
-        grad_a = grad_fn(out.grad, a.data.astype(dtype, copy=False))
+        grad_a = grad_fn(grad_out, a.data.astype(dtype, copy=False))
         if isinstance(grad_a, tuple):
             (grad_a,) = grad_a
         a._accumulate_grad(unbroadcast(grad_a, a.shape))
@@ -576,10 +576,10 @@ def _norm_impl(a: Tensor, ord=2, axis=None, keepdims=False, eps=1e-8) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "norm"
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
-        grad = _restore_reduced_axes(out.grad, axis, keepdims)
+        grad = _restore_reduced_axes(grad_out, axis, keepdims)
         a._accumulate_grad(grad * _vector_norm_grad(values, magnitude, norm_value, ord, axis))
 
     _record_backward(out, _backward, a)
@@ -641,8 +641,8 @@ def _clip_impl(a: Tensor, a_min, a_max) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "clip"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not a.requires_grad:
             return
@@ -653,7 +653,7 @@ def _clip_impl(a: Tensor, a_min, a_max) -> Tensor:
             inside = inside & (values > a_min)
         if a_max is not None:
             inside = inside & (values < a_max)
-        grad_a = xp.where(inside, out.grad, 0)
+        grad_a = xp.where(inside, grad_out, 0)
         a._accumulate_grad(unbroadcast(grad_a, a.shape))
 
     _record_backward(out, _backward, a)
@@ -766,13 +766,13 @@ def elementwise_op(a: Tensor, b: Tensor, op, grad_fn, name):
     out.is_leaf = False
     out.grad_fn = name
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not (a.requires_grad or b.requires_grad):
             return
         
-        grad_out = out.grad.astype(dtype, copy=False)
+        grad_out = grad_out.astype(dtype, copy=False)
 
         grad_a, grad_b = grad_fn(grad_out, a.data, b.data)
         if a.requires_grad:
@@ -1005,14 +1005,12 @@ def _where_impl(condition: Tensor, a: Tensor, b: Tensor) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "where"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not (a.requires_grad or b.requires_grad):
             return
         
-        grad_out = out.grad
-
         # Sum the selected contributions across axes expanded by broadcasting.
         if a.requires_grad:
             grad_a = xp.where(mask, grad_out, 0)
@@ -1279,10 +1277,10 @@ def _sum_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "sum"
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
-        grad = _restore_reduced_axes(out.grad, axis, keepdims)
+        grad = _restore_reduced_axes(grad_out, axis, keepdims)
         a._accumulate_grad(xp.broadcast_to(grad, a.shape))
 
     _record_backward(out, _backward, a)
@@ -1314,12 +1312,12 @@ def _cumsum_impl(a: Tensor, axis: int = -1) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "cumsum"
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
         # Each input contributes to its own prefix sum and all later ones.
         dim = -1 if axis is None else axis
-        grad = xp.atleast_1d(out.grad)
+        grad = xp.atleast_1d(grad_out)
         grad = xp.flip(xp.cumsum(xp.flip(grad, axis=dim), axis=dim), axis=dim)
         a._accumulate_grad(grad.reshape(a.shape))
 
@@ -1351,15 +1349,15 @@ def _mean_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "mean"
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
         axes = axis if isinstance(axis, tuple) else (axis,)
         count = a.size if axis is None else math.prod(a.shape[dim] for dim in axes)
         if count == 0:
             a._accumulate_grad(xp.zeros_like(a.data))
             return
-        grad = _restore_reduced_axes(out.grad, axis, keepdims)
+        grad = _restore_reduced_axes(grad_out, axis, keepdims)
         a._accumulate_grad(xp.broadcast_to(grad / count, a.shape))
 
     _record_backward(out, _backward, a)
@@ -1388,11 +1386,11 @@ def _extreme_reduction(a, axis, keepdims, reduce, name):
     out.is_leaf = False
     out.grad_fn = name
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
         extrema = _restore_reduced_axes(data, axis, keepdims)
-        grad = _restore_reduced_axes(out.grad, axis, keepdims)
+        grad = _restore_reduced_axes(grad_out, axis, keepdims)
         # A NaN in the slice makes the result NaN. It is the extremum, although NaN == NaN is False.
         tied = (a.data == extrema) | (xp.isnan(a.data) & xp.isnan(extrema))
         # Each of k equal extrema receives 1/k of the gradient for its slice.
@@ -1602,8 +1600,8 @@ def _matmul_impl(a: Tensor, b: Tensor) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "matmul"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not (a.requires_grad or b.requires_grad):
             return
@@ -1611,7 +1609,7 @@ def _matmul_impl(a: Tensor, b: Tensor) -> Tensor:
         # Restore the row and column axes that matmul drops for vectors.
         left = a.data.astype(dtype, copy=False)
         right = b.data.astype(dtype, copy=False)
-        grad = out.grad.astype(dtype, copy=False)
+        grad = grad_out.astype(dtype, copy=False)
         if b.ndim == 1:
             right = right[:, None]
             grad = grad[..., None]
@@ -1659,13 +1657,13 @@ def _dot_impl(a: Tensor, b: Tensor) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "dot"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not (a.requires_grad or b.requires_grad):
             return
         
-        grad = out.grad.astype(dtype, copy=False)
+        grad = grad_out.astype(dtype, copy=False)
         if a.ndim == 0 or b.ndim == 0:
             if a.requires_grad:
                 a._accumulate_grad(unbroadcast(grad * b.data, a.shape))
@@ -1737,10 +1735,10 @@ def _flatten_impl(a: Tensor, start_dim: int = 0, end_dim: int = -1) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "flatten"
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
-        a._accumulate_grad(out.grad.reshape(a.shape))
+        a._accumulate_grad(grad_out.reshape(a.shape))
 
     _record_backward(out, _backward, a)
     return _apply_activation_hooks(out, a)
@@ -1771,8 +1769,8 @@ def _transpose_impl(a: Tensor, axes=None) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "transpose"
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
 
         inverse = None
@@ -1781,7 +1779,7 @@ def _transpose_impl(a: Tensor, axes=None) -> Tensor:
             for output_axis, input_axis in enumerate(axes):
                 inverse[input_axis] = output_axis
             inverse = tuple(inverse)
-        a._accumulate_grad(xp.transpose(out.grad, axes=inverse))
+        a._accumulate_grad(xp.transpose(grad_out, axes=inverse))
 
     _record_backward(out, _backward, a)
     return _apply_activation_hooks(out, a)
@@ -1806,13 +1804,13 @@ def _reshape_impl(a: Tensor, new_shape) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "reshape"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not a.requires_grad:
             return
         
-        grad_a = out.grad.reshape(a.shape)
+        grad_a = grad_out.reshape(a.shape)
         a._accumulate_grad(grad_a)
 
     _record_backward(out, _backward, a)
@@ -1840,8 +1838,8 @@ def _pad_impl(a: Tensor, pad_width, mode='constant', constant_values=0) -> Tenso
     out.is_leaf = False
     out.grad_fn = "pad"
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
 
         widths = np.broadcast_to(pad_width, (a.ndim, 2))
@@ -1851,13 +1849,13 @@ def _pad_impl(a: Tensor, pad_width, mode='constant', constant_values=0) -> Tenso
                 _index_slice(before, before + size)
                 for (before, _), size in zip(widths, a.shape, strict=True)
             )
-            a._accumulate_grad(out.grad[interior])
+            a._accumulate_grad(grad_out[interior])
             return
         if mode not in ("edge", "reflect", "symmetric", "wrap"):
             raise NotImplementedError(f"pad backward does not support mode={mode!r}")
 
         # Reverse padding one axis at a time, adding every copy back to its source.
-        grad = out.grad
+        grad = grad_out
         for axis in reversed(range(a.ndim)):
             before, after = widths[axis]
             if before == after == 0:
@@ -1904,8 +1902,8 @@ def _concatenate_impl(tensors: list[Tensor], axis=0) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "concatenate"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not any(t.requires_grad for t in tensors):
             return
@@ -1915,7 +1913,7 @@ def _concatenate_impl(tensors: list[Tensor], axis=0) -> Tensor:
         else:
             sizes = (t.shape[axis] for t in tensors[:-1])
         split_axis = 0 if axis is None else axis
-        grads = xp.split(out.grad, list(accumulate(sizes)), axis=split_axis)
+        grads = xp.split(grad_out, list(accumulate(sizes)), axis=split_axis)
         for t, g in zip(tensors, grads, strict=True):
             if t.requires_grad:
                 t._accumulate_grad(g.reshape(t.shape))
@@ -1955,14 +1953,12 @@ def _stack_impl(tensors: list[Tensor], axis=0) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "stack"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not any(t.requires_grad for t in tensors):
             return
         
-        grad_out = out.grad
-
         # Taking one slice removes the axis that stack inserted.
         for i, t in enumerate(tensors):
             if t.requires_grad:
@@ -2002,12 +1998,12 @@ def _split_impl(a: Tensor, sections, axis=0):
         out.grad_fn = "split"
         region = (_index_slice(None),) * axis + (_index_slice(start, start + part.shape[axis]),)
 
-        def _backward():
-            if out.grad is None or not a.requires_grad:
+        def _backward(grad_out):
+            if grad_out is None or not a.requires_grad:
                 return
             # Each output routes only its own upstream gradient to the parent.
             grad = xp.zeros_like(a.data)
-            grad[region] = out.grad
+            grad[region] = grad_out
             a._accumulate_grad(grad)
 
         _record_backward(out, _backward, a)
@@ -2038,10 +2034,10 @@ def _squeeze_impl(a: Tensor, axis=None) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "squeeze"
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
-        a._accumulate_grad(out.grad.reshape(a.shape))
+        a._accumulate_grad(grad_out.reshape(a.shape))
 
     _record_backward(out, _backward, a)
     return _apply_activation_hooks(out, a)
@@ -2071,11 +2067,11 @@ def _expand_dims_impl(a: Tensor, axis, *, name="expand_dims") -> Tensor:
     out.is_leaf = False
     out.grad_fn = name
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
         # Inserting singleton axes changes shape without changing element order.
-        a._accumulate_grad(out.grad.reshape(a.shape))
+        a._accumulate_grad(grad_out.reshape(a.shape))
 
     _record_backward(out, _backward, a)
     return _apply_activation_hooks(out, a)
@@ -2121,18 +2117,18 @@ def _slice_impl(a: Tensor, slices) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "slice"
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
 
         grad_a = xp.zeros_like(a.data)
         index = slices if isinstance(slices, tuple) else (slices,)
         if all(i is None or i is Ellipsis or isinstance(i, (int, _index_slice)) for i in index):
             # Slices and integers select each element at most once.
-            grad_a[slices] = out.grad
+            grad_a[slices] = grad_out
         else:
             # Index arrays may repeat an element, which then receives every contribution.
-            xp.add.at(grad_a, slices, out.grad)
+            xp.add.at(grad_a, slices, grad_out)
         a._accumulate_grad(grad_a)
 
     _record_backward(out, _backward, a)
@@ -2159,13 +2155,13 @@ def _flip_impl(a: Tensor, axis=None) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "flip"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not a.requires_grad:
             return
         
-        grad_input = xp.flip(out.grad, axis=axis)
+        grad_input = xp.flip(grad_out, axis=axis)
         a._accumulate_grad(grad_input)
 
     _record_backward(out, _backward, a)
@@ -2192,11 +2188,11 @@ def _roll_impl(a: Tensor, shift, axis=None) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "roll"
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
         inverse_shift = -shift if np.ndim(shift) == 0 else tuple(-value for value in shift)
-        a._accumulate_grad(xp.roll(out.grad, inverse_shift, axis=axis))
+        a._accumulate_grad(xp.roll(grad_out, inverse_shift, axis=axis))
 
     _record_backward(out, _backward, a)
     return _apply_activation_hooks(out, a)
@@ -2222,16 +2218,17 @@ def _inv_impl(a: Tensor) -> Tensor:
     out = Tensor(data, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "inv"
+    out_data = out.data
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not a.requires_grad:
             return
 
         # d(A^-1) = -A^-1 dA A^-1, independently for each batch item.
-        inv_t = out.data.swapaxes(-1, -2)
-        a._accumulate_grad(-inv_t @ (out.grad @ inv_t))
+        inv_t = out_data.swapaxes(-1, -2)
+        a._accumulate_grad(-inv_t @ (grad_out @ inv_t))
 
     _record_backward(out, _backward, a)
     return _apply_activation_hooks(out, a)
@@ -2276,14 +2273,15 @@ def _det_impl(a: Tensor) -> Tensor:
     out = Tensor(data, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "det"
+    out_data = out.data
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not a.requires_grad:
             return
         
-        a._accumulate_grad(out.grad[..., None, None] * _cofactors(a.data, out.data))
+        a._accumulate_grad(grad_out[..., None, None] * _cofactors(a.data, out_data))
 
     _record_backward(out, _backward, a)
     return _apply_activation_hooks(out, a)
@@ -2315,14 +2313,14 @@ def _trace_impl(a: Tensor) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "trace"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not a.requires_grad:
             return
         
         # Only the main diagonal contributes, even for rectangular matrices.
-        a._accumulate_grad(out.grad * xp.eye(*a.shape, dtype=a.dtype))
+        a._accumulate_grad(grad_out * xp.eye(*a.shape, dtype=a.dtype))
 
     _record_backward(out, _backward, a)
     return _apply_activation_hooks(out, a)
@@ -2400,14 +2398,14 @@ def _einsum_impl(subscripts: str, *operands: Tensor) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "einsum"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         
         terms, output = _einsum_labels(subscripts, operands)
         for i, t in enumerate(operands):
             if t.requires_grad:
-                t._accumulate_grad(_einsum_grad(terms, output, datas, out.grad, i))
+                t._accumulate_grad(_einsum_grad(terms, output, datas, grad_out, i))
 
     _record_backward(out, _backward, *operands)
     return _apply_activation_hooks(out, *operands)
@@ -2459,10 +2457,10 @@ def _svd_impl(a: Tensor, full_matrices=False) -> tuple[Tensor, Tensor, Tensor]:
         out.is_leaf = False
         out.grad_fn = "svd"
 
-        def _backward():
+        def _backward(grad_out):
             # A retained sibling gradient belongs to its own graph edge.
-            if out.grad is not None and a.requires_grad:
-                a._accumulate_grad(derivative(out.grad))
+            if grad_out is not None and a.requires_grad:
+                a._accumulate_grad(derivative(grad_out))
 
         _record_backward(out, _backward, a)
         return _apply_activation_hooks(out, a)
@@ -2516,18 +2514,18 @@ def _repeat_impl(a: Tensor, repeats, axis=None) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "repeat"
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
 
         # Repeat the input positions so every output maps to its source position.
         # C order makes the flattened gradient a view, so the sums below reach grad.
         grad = xp.zeros_like(a.data, order="C")
         if axis is None or a.ndim == 0:
-            target, upstream = grad.reshape(-1), out.grad
+            target, upstream = grad.reshape(-1), grad_out
         else:
             target = xp.moveaxis(grad, axis, 0)
-            upstream = xp.moveaxis(out.grad, axis, 0)
+            upstream = xp.moveaxis(grad_out, axis, 0)
         positions = xp.repeat(xp.arange(target.shape[0]), repeats)
         xp.add.at(target, positions, upstream)
         a._accumulate_grad(grad)
@@ -2557,8 +2555,8 @@ def _tile_impl(a: Tensor, reps: tuple) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "tile"
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
 
         counts = (reps,) if np.ndim(reps) == 0 else tuple(reps)
@@ -2567,7 +2565,7 @@ def _tile_impl(a: Tensor, reps: tuple) -> Tensor:
         shape = (1,) * (rank - a.ndim) + a.shape
         # (r0 * d0, r1 * d1, ...) -> (r0, d0, r1, d1, ...)
         interleaved = tuple(size for pair in zip(counts, shape, strict=True) for size in pair)
-        grad = out.grad.reshape(interleaved).sum(axis=tuple(range(0, 2 * rank, 2)))
+        grad = grad_out.reshape(interleaved).sum(axis=tuple(range(0, 2 * rank, 2)))
         a._accumulate_grad(grad.reshape(a.shape))
 
     _record_backward(out, _backward, a)
@@ -2604,13 +2602,13 @@ def _tril_impl(a: Tensor, k: int = 0) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "tril"
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
 
         # Gradients only pass through the kept elements
         grad_mask = xp.tril(xp.ones_like(a.data), k=k)
-        grad_in = out.grad * grad_mask
+        grad_in = grad_out * grad_mask
 
         a._accumulate_grad(grad_in)
 
@@ -2638,13 +2636,12 @@ def _expand_impl(a: Tensor, shape: tuple) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "expand"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not a.requires_grad:
             return
         
-        grad_out = out.grad
         grad_out = unbroadcast(grad_out, a.shape)
         a._accumulate_grad(grad_out)
 
@@ -2676,12 +2673,12 @@ def _normalize_impl(a: Tensor, axis=None, epsilon=1e-8, *, name="normalize") -> 
     out.is_leaf = False
     out.grad_fn = name
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
         # With r = ||a||_2, differentiate a / (r + eps) using dr/da = a/r.
         direction = values / xp.where(norm_value == 0, 1, norm_value)
-        grad = out.grad / divisor
+        grad = grad_out / divisor
         projection = xp.sum((data.conj() * grad).real, axis=axis, keepdims=True)
         a._accumulate_grad(grad - direction * projection)
 
@@ -2741,14 +2738,14 @@ def _renorm_impl(a: Tensor, p=2.0, dim=0, maxnorm=1.0) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "renorm"
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
         # For a clipped vector, differentiate the scale maxnorm / ||a||_p.
-        projection = xp.sum((scaled.conj() * out.grad).real, axis=dim, keepdims=True)
+        projection = xp.sum((scaled.conj() * grad_out).real, axis=dim, keepdims=True)
         norm_grad = _vector_norm_grad(values, magnitude, norms, p, dim)
         correction = xp.where(clipped, projection / divisor * norm_grad, 0)
-        a._accumulate_grad(out.grad * scale - correction)
+        a._accumulate_grad(grad_out * scale - correction)
 
     _record_backward(out, _backward, a)
     return _apply_activation_hooks(out, a)
@@ -2786,12 +2783,12 @@ def _sort_impl(a: Tensor, dim: int = -1, descending: bool = False) -> tuple[Tens
     values_tensor.grad_fn = "sort_values"
     indices_tensor.grad_fn = "sort_indices"
 
-    def _backward():
-        if values_tensor.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
         # The sort indices map every output value back to its original position.
         grad = xp.empty_like(a.data)
-        xp.put_along_axis(grad, idx, values_tensor.grad, axis=dim)
+        xp.put_along_axis(grad, idx, grad_out, axis=dim)
         a._accumulate_grad(grad)
 
     _record_backward(values_tensor, _backward, a)
@@ -2851,14 +2848,14 @@ def _im2col_impl(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, group
     out.is_leaf = False
     out.grad_fn = "im2col"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not X.requires_grad:
             return
         
         # Gradient w.r.t. input X comes from col2im of upstream gradient
-        dX = col2im(out.grad, X.shape, kernel_size, s, dilation, groups)
+        dX = col2im(grad_out, X.shape, kernel_size, s, dilation, groups)
         X._accumulate_grad(dX)
 
     _record_backward(out, _backward, X)
@@ -2893,14 +2890,14 @@ def _col2im_impl(cols: Tensor, X_shape, kernel_size: tuple, s: int, dilation: in
     out.is_leaf = False
     out.grad_fn = "col2im"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not cols.requires_grad:
             return
         
         # Gradient w.r.t. cols comes from im2col of upstream gradient
-        dcols = im2col(out.grad, kernel_size, s, dilation, groups)
+        dcols = im2col(grad_out, kernel_size, s, dilation, groups)
         cols._accumulate_grad(dcols)
 
     _record_backward(out, _backward, cols)
@@ -2935,19 +2932,19 @@ def _im2col_transpose_flat_impl(X: Tensor, kernel_size: tuple, s: int, output_sh
     out.is_leaf = False
     out.grad_fn = "im2col_transpose"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not X.requires_grad:
             return
         
-        # out.grad shape: (C, prod(spatial)*m)
+        # grad_out shape: (C, prod(spatial)*m)
         m = X.shape[0]
         C = X.shape[1]
         spatial = X.shape[2:]  # (L) or (H,W) or (D,H,W)
 
         # reshape back to (C, *spatial, m) then transpose to (m, C, *spatial)
-        dX = out.grad.reshape(C, *spatial, m)
+        dX = grad_out.reshape(C, *spatial, m)
         perm = (len(spatial) + 1, 0, *range(1, len(spatial) + 1))
         dX = dX.transpose(perm)
         X._accumulate_grad(dX)
@@ -2989,14 +2986,14 @@ def _col2im_transpose_gather_impl(cols: Tensor, X_shape: tuple, kernel_size: tup
     out.is_leaf = False
     out.grad_fn = "col2im_transpose"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not cols.requires_grad:
             return
         
         dcols = _im2col_transpose_grad(
-            out.grad, X_shape, kernel_size, s, padding, dilation, groups
+            grad_out, X_shape, kernel_size, s, padding, dilation, groups
         )
         cols._accumulate_grad(dcols)
 
@@ -3040,14 +3037,14 @@ def _gather_impl(a: Tensor, dim: int, index: Tensor) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "gather"
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
 
         # C order makes the flattened gradient a view, so the sums below reach grad.
         grad = xp.zeros_like(a.data, order="C")
         if dim is None:
-            xp.add.at(grad.reshape(-1), index.data, out.grad)
+            xp.add.at(grad.reshape(-1), index.data, grad_out)
         else:
             axis = dim % a.ndim
             coords = []
@@ -3058,7 +3055,7 @@ def _gather_impl(a: Tensor, dim: int, index: Tensor) -> Tensor:
                     # Singleton source axes use coordinate 0 for every broadcast copy.
                     shape = (1,) * i + (size,) + (1,) * (a.ndim - i - 1)
                     coords.append(xp.arange(size).reshape(shape))
-            xp.add.at(grad, tuple(coords), out.grad)
+            xp.add.at(grad, tuple(coords), grad_out)
         a._accumulate_grad(grad)
 
     _record_backward(out, _backward, a)
@@ -3122,17 +3119,17 @@ def _scatter_impl(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "scatter"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
 
         # An overwritten element no longer depends on the base tensor.
         if a.requires_grad:
-            a._accumulate_grad(xp.where(written.reshape(a.shape), 0, out.grad))
+            a._accumulate_grad(xp.where(written.reshape(a.shape), 0, grad_out))
 
         if src.requires_grad:
             won = winners[coords] == writes
-            upstream = out.grad.reshape(destination_shape)[coords]
+            upstream = grad_out.reshape(destination_shape)[coords]
             # Mask losing writes before summing gradients from broadcast copies.
             grad_src = xp.where(won, upstream, 0)
             grad_shape = (1,) * (src.ndim - grad_src.ndim) + grad_src.shape
@@ -3266,13 +3263,13 @@ def _sigmoid_impl(a: Tensor) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "sigmoid"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not a.requires_grad:
             return
         # Computing 1 - sig loses the positive-tail derivative when sig rounds to 1.
-        grad_input = out.grad * (z / denominator**2)
+        grad_input = grad_out * (z / denominator**2)
         a._accumulate_grad(grad_input)
 
     _record_backward(out, _backward, a)
@@ -3304,15 +3301,16 @@ def _softmax_impl(a: Tensor, axis=-1) -> Tensor:
     out = Tensor(data, dtype=values.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "softmax"
+    out_data = out.data
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not a.requires_grad:
             return
         
         # Jacobian-vector product trick
-        grad_input = out.data * (out.grad - xp.sum(out.grad * out.data, axis=axis, keepdims=True))
+        grad_input = out_data * (grad_out - xp.sum(grad_out * out_data, axis=axis, keepdims=True))
         a._accumulate_grad(grad_input)
 
     _record_backward(out, _backward, a)
@@ -3347,13 +3345,13 @@ def _log_softmax_impl(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "log_softmax"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not a.requires_grad:
             return
         
-        grad_input = out.grad - xp.exp(data) * xp.sum(out.grad, axis=axis, keepdims=True)
+        grad_input = grad_out - xp.exp(data) * xp.sum(grad_out, axis=axis, keepdims=True)
         if epsilon:
             # Each shifted logit is x_i - max(x). The shared peak receives the
             # negative sum of their gradients, split across equal maxima.
@@ -3392,14 +3390,14 @@ def _log_sigmoid_impl(a: Tensor) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "log_sigmoid"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not a.requires_grad:
             return
         
         # d log(sigmoid(x))/dx = sigmoid(-x) = exp(-softplus(x)).
-        grad_input = xp.exp(-xp.logaddexp(0, a.data)) * out.grad
+        grad_input = xp.exp(-xp.logaddexp(0, a.data)) * grad_out
         a._accumulate_grad(grad_input)
 
     _record_backward(out, _backward, a)
@@ -3499,14 +3497,14 @@ def _nll_loss_impl(log_probs: Tensor, target: Tensor) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "nll_loss"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not log_probs.requires_grad:
             return
         
         grad = xp.zeros_like(log_probs.data)
-        xp.put_along_axis(grad, indices, -out.grad, axis=1)
+        xp.put_along_axis(grad, indices, -grad_out, axis=1)
         grad = grad / target.size
         log_probs._accumulate_grad(grad)
 
@@ -4027,16 +4025,16 @@ def _upsample_impl(a: Tensor, scale_factor: int = 2, mode: str = "bilinear", ali
         "in_shape": a.shape
     }
 
-    def _backward():
-        if out.grad is None or not a.requires_grad:
+    def _backward(grad_out):
+        if grad_out is None or not a.requires_grad:
             return
 
         if mode == "nearest":
             # Sum both repetition axes before either one disappears.
-            grad = out.grad.reshape(B, C, H, scale_factor, W, scale_factor).sum(axis=(3, 5))
+            grad = grad_out.reshape(B, C, H, scale_factor, W, scale_factor).sum(axis=(3, 5))
         else:
             # Transpose the two interpolation steps in reverse order.
-            grad = _linear_resize(out.grad, 3, W, scale_factor, align_corners, backward=True)
+            grad = _linear_resize(grad_out, 3, W, scale_factor, align_corners, backward=True)
             grad = _linear_resize(grad, 2, H, scale_factor, align_corners, backward=True)
         a._accumulate_grad(grad)
 
@@ -4162,13 +4160,13 @@ def _solve_impl(a: Tensor, b: Tensor) -> Tensor:
     out.is_leaf = False
     out.grad_fn = "solve"
 
-    def _backward():
-        if out.grad is None:
+    def _backward(grad_out):
+        if grad_out is None:
             return
         if not (a.requires_grad or b.requires_grad):
             return
 
-        grad_out = out.grad.astype(dtype, copy=False)
+        grad_out = grad_out.astype(dtype, copy=False)
         if b_was_vector:
             grad_out = grad_out[..., None]
 

@@ -430,8 +430,9 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     out_cp._inherit_grad(*inputs)
     out_cp.is_leaf = False
     out_cp.grad_fn = "checkpoint"
+    output_shape = out_cp.shape
 
-    def _backward():
+    def _backward(grad_out):
         scope = _CheckpointScope(recomputing=True)
         try:
             with backend.enabled_grad():
@@ -439,15 +440,15 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
                     re_out, re_inputs = _checkpoint_forward(scope, fn, args, kwargs)
                 if not isinstance(re_out, Tensor):
                     raise TypeError("Recomputed output must be a Tensor.")
-                if re_out.shape != out_cp.shape:
+                if re_out.shape != output_shape:
                     raise RuntimeError(
-                        f"Checkpoint recomputed shape {re_out.shape}, expected {out_cp.shape}."
+                        f"Checkpoint recomputed shape {re_out.shape}, expected {output_shape}."
                     )
                 boundary = {t for t in inputs if t.requires_grad}
                 if set(re_inputs) != boundary:
                     raise RuntimeError("Checkpoint recomputation used different differentiable inputs.")
                 if re_out.requires_grad:
-                    contributions = re_out._backpropagate(out_cp.grad, stop_at=boundary)
+                    contributions = re_out._backpropagate(grad_out, stop_at=boundary)
                     for parent, contribution in contributions.items():
                         parent._accumulate_grad(contribution)
         finally:

@@ -409,7 +409,6 @@ def _graph_refs(result):
 
 
 @pytest.mark.parametrize("spec", [spec for spec in OPS if spec.differentiable], ids=lambda spec: spec.name)
-@pytest.mark.xfail(strict=True, reason="K-421")
 def test_op_releases_graph_without_backward(lunar, without_gc, spec):
     def convert(value, grad):
         if isinstance(value, (tuple, list)):
@@ -426,7 +425,6 @@ def test_op_releases_graph_without_backward(lunar, without_gc, spec):
     assert all(ref() is None for ref in refs)
 
 
-@pytest.mark.xfail(strict=True, reason="K-421")
 def test_detach_releases_dense_graph(lunar, without_gc):
     from lunarlearn.nn.layers.dense import Dense
 
@@ -445,7 +443,6 @@ def test_detach_releases_dense_graph(lunar, without_gc):
     assert all(ref() is None for ref in refs)
 
 
-@pytest.mark.xfail(strict=True, reason="K-421")
 def test_checkpoint_releases_enabled_forward(lunar, ops_backend, without_gc):
     from lunarlearn.core.tensor import checkpoint
 
@@ -466,7 +463,6 @@ def test_checkpoint_releases_enabled_forward(lunar, ops_backend, without_gc):
     assert all(ref() is None for ref in refs)
 
 
-@pytest.mark.xfail(strict=True, reason="K-421")
 def test_checkpoint_releases_outer_graph_without_backward(lunar, without_gc):
     from lunarlearn.core.tensor import checkpoint
 
@@ -478,7 +474,6 @@ def test_checkpoint_releases_outer_graph_without_backward(lunar, without_gc):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-421")
 def test_autocast_releases_graph_without_backward(lunar, gpu, without_gc, monkeypatch):
     from lunarlearn.amp import amp
 
@@ -496,7 +491,6 @@ def test_autocast_releases_graph_without_backward(lunar, gpu, without_gc, monkey
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-421")
 def test_forward_gpu_memory_returns_to_baseline(lunar, gpu, without_gc):
     from lunarlearn.core.backend import backend
     from lunarlearn.nn.layers.dense import Dense
