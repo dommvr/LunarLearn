@@ -5,7 +5,31 @@ from lunarlearn.core import Tensor, ops
 
 
 
-class RecurrentBase(BaseLayer):
+class _RecurrentLayer(BaseLayer):
+    """Keep transient sequence state separate from model checkpoints."""
+
+    def _named_state_items(self):
+        for name, value in super()._named_state_items():
+            if name not in ("h_state", "c_state"):
+                yield name, value
+
+    def load_state_dict(self, state):
+        """Restore weights from a dict, ignoring legacy hidden and memory states.
+
+        The current stream continues until reset_state() is called.
+        """
+        # Filter before BaseLayer can defer unknown keys on a lazy layer.
+        super().load_state_dict({k: v for k, v in state.items() if k not in ("h_state", "c_state")})
+
+    @staticmethod
+    def _check_state_shape(state, expected, stored):
+        if state.shape != expected:
+            source = "stored state" if stored else "initial_state"
+            hint = "call reset_state() before changing the input shape" if stored else "provide a matching initial_state"
+            raise ValueError(f"{source} has shape {state.shape}, but the input needs {expected}; {hint}")
+
+
+class RecurrentBase(_RecurrentLayer):
     """
     Base class for all recurrent layers (RNN, GRU, LSTM).
 
@@ -14,7 +38,7 @@ class RecurrentBase(BaseLayer):
     cell type (e.g., `RNNCell`, `GRUCell`, `LSTMCell`).
 
     Features:
-        - Stateful operation (retain hidden state between batches)
+        - Detached state across batches, excluded from state_dict() and cleared by reset_state()
         - Recurrent dropout with per-sequence masking
         - Autograd-compatible sequence unrolling
         - Mixed precision support
@@ -92,7 +116,8 @@ class RecurrentBase(BaseLayer):
             axis 1, paired with the final state if requested.
 
         Raises:
-            ValueError: If recurrent_keep_prob is outside (0, 1].
+            ValueError: If a state shape differs from (batch, hidden_size) or
+                recurrent_keep_prob is outside (0, 1].
         """
         from lunarlearn.core.tensor.utils import RecurrentDropout
 
@@ -103,23 +128,38 @@ class RecurrentBase(BaseLayer):
         if state is None:
             state = self._zero_state(batch_size)
 
-        dropout = RecurrentDropout((batch_size, self.hidden_size), self.recurrent_keep_prob, self.training)
         is_lstm = isinstance(self.cell, LSTMCell)
         if is_lstm:
             h, c = state
         else:
             h = state
 
-        hs = []
-        for t in range(timesteps):
-            x_t = inputs[:, t, :]
-            # Mask only the hidden connection, leaving the LSTM memory path intact.
-            if is_lstm:
-                h, c = self.cell(x_t, (dropout(h), c))
-            else:
-                h = self.cell(x_t, dropout(h))
-            if self.return_sequences:
-                hs.append(h.astype(backend.DTYPE, copy=False))
+        expected = (batch_size, self.hidden_size)
+        self._check_state_shape(h, expected, initial_state is None)
+        if is_lstm:
+            self._check_state_shape(c, expected, initial_state is None)
+
+        dropout = RecurrentDropout(expected, self.recurrent_keep_prob, self.training)
+        if not self.cell.is_initialized():
+            self.cell.initialize((inputs.shape[-1],))
+
+        # Keep the normal cell call path while sharing one differentiable copy
+        # per parameter. Never reuse that graph after an optimizer or dtype change.
+        self.cell._sequence_weights = self.cell._compute_weights()
+        try:
+            hs = []
+            for t in range(timesteps):
+                x_t = inputs[:, t, :]
+                # Mask only the hidden connection, leaving the LSTM memory path intact.
+                if is_lstm:
+                    h, c = self.cell(x_t, (dropout(h), c))
+                else:
+                    h = self.cell(x_t, dropout(h))
+                if self.return_sequences:
+                    hs.append(h.astype(backend.DTYPE, copy=False))
+
+        finally:
+            del self.cell._sequence_weights
 
         state = (h, c) if is_lstm else h
         if self.stateful:

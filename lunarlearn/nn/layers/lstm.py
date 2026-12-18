@@ -8,6 +8,9 @@ class LSTM(RecurrentBase):
     Extends `RecurrentBase` to manage both hidden and cell states using an `LSTMCell`.
     Supports stateful sequence processing, recurrent dropout, and mixed precision.
 
+    Stateful batches must keep the same size until reset_state() is called.
+    Saving or loading a state_dict leaves the running state untouched.
+
     Args:
         hidden_size (int): Number of hidden units.
         return_sequences (bool, optional): Whether to return all timesteps or only the last.

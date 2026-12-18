@@ -6,6 +6,19 @@ from lunarlearn.core import Tensor, ops
 
 
 class ConvLSTMCell(BaseLayer):
+    """Update hidden and memory maps with a single convolution per frame.
+
+    Split the convolution of concatenated input and hidden channels into
+    i, f, o (sigmoid) and g (tanh). Then c = f * c_prev + i * g and
+    h = o * tanh(c).
+
+    Args:
+        hidden_channels (int): Channels in each output map.
+        kernel_size (int or tuple): Gate kernel size (default 3).
+        padding (int or str): Spatially preserving padding (default "same").
+        bias (bool): Include gate biases (default True).
+    """
+
     def __init__(self,
                  hidden_channels: int,
                  kernel_size: int | tuple = 3,
@@ -49,6 +62,11 @@ class ConvLSTMCell(BaseLayer):
                 h_prev: Tensor | None = None,
                 c_prev: Tensor | None = None) -> tuple[Tensor, Tensor]:
 
+        """Return (h, c) maps of shape (B, hidden_channels, H, W) for x_t (B, C, H, W).
+
+        Both prior maps must match the output shape. Omitting either starts
+        both maps at zero.
+        """
         if h_prev is None or c_prev is None:
             h_prev, c_prev = self._init_state(x_t)
 

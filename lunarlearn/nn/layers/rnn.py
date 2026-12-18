@@ -12,6 +12,9 @@ class RNN(RecurrentBase):
         - Recurrent dropout
         - Mixed precision
 
+    Stateful batches must keep the same size until reset_state() is called.
+    Saving or loading a state_dict leaves the running state untouched.
+
     Args:
         hidden_size (int): Number of hidden units.
         return_sequences (bool, optional): Return full sequence or only last state.

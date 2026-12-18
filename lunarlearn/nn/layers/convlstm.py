@@ -1,12 +1,18 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.nn.layers.base_layer import BaseLayer
+from lunarlearn.nn.layers.recurrent_base import _RecurrentLayer
 from lunarlearn.nn.layers.convlstm_cell import ConvLSTMCell
 from lunarlearn.core import Tensor, ops
 
 
 
-class ConvLSTM(BaseLayer):
+class ConvLSTM(_RecurrentLayer):
     """Unroll convolutional LSTM gates over (batch, time, channels, H, W).
+
+    Split Conv2D(concat(x, h_prev)) along channels in i, f, o, g order.
+    With sigmoid gates i, f, o and tanh candidate g, the update is
+    c = f * c_prev + i * g and h = o * tanh(c).
+    Running states are excluded from state_dict() and survive weight loads.
+    Call reset_state() before changing batch size or spatial dimensions.
 
     Args:
         hidden_channels (int): Channels in each hidden and memory state.
@@ -86,6 +92,10 @@ class ConvLSTM(BaseLayer):
     def forward(self, x: Tensor) -> Tensor:
         """
         Return (B, C_h, H, W) or (B, T, C_h, H, W) from x of shape (B, T, C_in, H, W).
+
+        Raises:
+            ValueError: If stored maps differ from (B, C_h, H, W) or the
+                recurrent keep probability is outside (0, 1].
         """
         xp = backend.xp
         from lunarlearn.core.tensor import RecurrentDropout
@@ -96,6 +106,9 @@ class ConvLSTM(BaseLayer):
         if self.stateful and self.h_state is not None and self.c_state is not None:
             h = self.h_state
             c = self.c_state
+            expected = (B, self.hidden_channels, H, W)
+            self._check_state_shape(h, expected, stored=True)
+            self._check_state_shape(c, expected, stored=True)
         else:
             h = Tensor(xp.zeros((B, self.hidden_channels, H, W), dtype=x.dtype),
                        requires_grad=False, dtype=x.dtype)

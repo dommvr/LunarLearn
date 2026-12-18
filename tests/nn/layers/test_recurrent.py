@@ -502,7 +502,6 @@ def test_stateful_truncates_graph(lunar, cls):
 
 # F3.15a: runtime state and the lifetime of compute weights.
 @pytest.mark.parametrize("cls", LAYERS)
-@pytest.mark.xfail(strict=True, reason="K-477")
 def test_stateful_checkpoint(lunar, cls):
     source, target = (cls(4, stateful=True, return_sequences=True) for _ in range(2))
     source(_random(2, 2, 3))
@@ -518,7 +517,6 @@ def test_stateful_checkpoint(lunar, cls):
 
 
 @pytest.mark.parametrize("cls", LAYERS)
-@pytest.mark.xfail(strict=True, reason="K-477")
 def test_legacy_state(lunar, cls):
     layer = cls(4, stateful=True)
     h = _random(2, 4).state_dict()
@@ -529,7 +527,6 @@ def test_legacy_state(lunar, cls):
 
 @pytest.mark.parametrize("cls", LAYERS)
 @pytest.mark.parametrize("batch,reset", [(1, False), (2, False), (2, True)])
-@pytest.mark.xfail(strict=True, reason="K-478")
 def test_stored_shape(lunar, cls, batch, reset):
     layer = cls(4, stateful=True)
     if reset:
@@ -543,7 +540,6 @@ def test_stored_shape(lunar, cls, batch, reset):
 
 @pytest.mark.parametrize("cls,index", [(RNN, 0), (GRU, 0), (LSTM, 0), (LSTM, 1)])
 @pytest.mark.parametrize("shape", [(1, 4), (2, 4), (3, 1)])
-@pytest.mark.xfail(strict=True, reason="K-478")
 def test_initial_shape(lunar, cls, index, shape):
     layer = cls(4)
     states = list(_tuple(_state(layer.cell, 3)))
@@ -556,7 +552,6 @@ def test_initial_shape(lunar, cls, index, shape):
 @pytest.mark.parametrize("cls", LAYERS)
 @pytest.mark.parametrize("ops_backend", DEVICES, indirect=True)
 @pytest.mark.parametrize("return_state,keep", [(False, 1.0), (True, 0.5)])
-@pytest.mark.xfail(strict=True, reason="K-479")
 def test_compute_once(ops_backend, monkeypatch, cls, return_state, keep):
     mixed = backend.get_device() == "gpu"
     if mixed:

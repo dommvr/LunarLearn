@@ -9,13 +9,14 @@ class GRUCell(BaseLayer):
     Gated Recurrent Unit (GRU) cell.
 
     Computes the hidden state using gating mechanisms:
-        z_t = sigmoid(x_t @ Wz + h_{t-1} @ Uz + bz)
-        r_t = sigmoid(x_t @ Wr + h_{t-1} @ Ur + br)
-        h̃_t = activation(x_t @ Wh + (r_t * h_{t-1}) @ Uh + bh)
+        z_t = sigmoid(x_t @ Wz + h_{t-1} @ Uz + bz_ih + bz_hh)
+        r_t = sigmoid(x_t @ Wr + h_{t-1} @ Ur + br_ih + br_hh)
+        h̃_t = activation(x_t @ Wh + (r_t * h_{t-1}) @ Uh + bh_ih + bh_hh)
         h_t = (1 - z_t) * h_{t-1} + z_t * h̃_t
 
-    Designed for efficient sequence modeling and implemented with
-    autograd and mixed-precision support.
+    Reset precedes the recurrent projection and z weights the candidate.
+    PyTorch instead uses r * (h @ Uh + b_hh) and weights the previous
+    hidden state by z. The two conventions are not interchangeable.
 
     Args:
         hidden_size (int): Number of hidden units.
@@ -101,11 +102,15 @@ class GRUCell(BaseLayer):
 
     def forward(self, x_t, h_prev):
         """Update h of shape (batch, hidden_size) from x_t of shape (batch, features)."""
-        from lunarlearn.nn.activations.activations import get_activation
-
         if getattr(self, "Wz", None) is None:
             self.initialize(x_t.shape[1:])
 
+        weights = getattr(self, "_sequence_weights", None)
+        if weights is None:
+            weights = self._compute_weights()
+        return self._step(x_t, h_prev, weights)
+
+    def _compute_weights(self):
         xp = backend.xp
         Wz, Wr, Wh = self.Wz.to_compute(), self.Wr.to_compute(), self.Wh.to_compute()
         Uz, Ur, Uh = self.Uz.to_compute(), self.Ur.to_compute(), self.Uh.to_compute()
@@ -114,11 +119,16 @@ class GRUCell(BaseLayer):
             bz_ih, br_ih, bh_ih = self.bz_ih.to_compute(), self.br_ih.to_compute(), self.bh_ih.to_compute()
             bz_hh, br_hh, bh_hh = self.bz_hh.to_compute(), self.br_hh.to_compute(), self.bh_hh.to_compute()
         else:
-            # safer than raw Python 0 if your backend gets picky about dtype/device
             z0 = xp.array(0, dtype=backend.DTYPE)
             bz_ih = br_ih = bh_ih = z0
             bz_hh = br_hh = bh_hh = z0
 
+        return Wz, Wr, Wh, Uz, Ur, Uh, bz_ih, br_ih, bh_ih, bz_hh, br_hh, bh_hh
+
+    def _step(self, x_t, h_prev, weights):
+        from lunarlearn.nn.activations.activations import get_activation
+
+        Wz, Wr, Wh, Uz, Ur, Uh, bz_ih, br_ih, bh_ih, bz_hh, br_hh, bh_hh = weights
         z_t = ops.sigmoid(ops.matmul(x_t, Wz) + bz_ih + ops.matmul(h_prev, Uz) + bz_hh)
         r_t = ops.sigmoid(ops.matmul(x_t, Wr) + br_ih + ops.matmul(h_prev, Ur) + br_hh)
         activation = get_activation(self.activation)

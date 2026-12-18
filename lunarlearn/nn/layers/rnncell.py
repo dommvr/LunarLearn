@@ -8,7 +8,7 @@ class RNNCell(BaseLayer):
     Vanilla Recurrent Neural Network (RNN) cell.
 
     Computes the hidden state update at a single timestep:
-        h_t = activation(x_t @ Wxh + h_{t-1} @ Whh + b)
+        h_t = activation(x_t @ Wxh + h_{t-1} @ Whh + bxh + bhh)
 
     Supports mixed precision and autograd, and is designed to be unrolled
     inside a `RecurrentBase`-derived layer (e.g., `RNN`, `GRU`, or `LSTM`).
@@ -74,11 +74,15 @@ class RNNCell(BaseLayer):
 
     def forward(self, x_t: Tensor, h_prev: Tensor) -> Tensor:
         """Update h of shape (batch, hidden_size) from x_t of shape (batch, features)."""
-        from lunarlearn.nn.activations.activations import get_activation
-
         if self.Wxh is None:
             self.initialize(x_t.shape[1:])
 
+        weights = getattr(self, "_sequence_weights", None)
+        if weights is None:
+            weights = self._compute_weights()
+        return self._step(x_t, h_prev, weights)
+
+    def _compute_weights(self):
         xp = backend.xp
 
         Wxh = self.Wxh.to_compute()
@@ -90,6 +94,12 @@ class RNNCell(BaseLayer):
             z0 = xp.array(0, dtype=backend.DTYPE)
             bxh = bhh = z0
 
+        return Wxh, Whh, bxh, bhh
+
+    def _step(self, x_t, h_prev, weights):
+        from lunarlearn.nn.activations.activations import get_activation
+
+        Wxh, Whh, bxh, bhh = weights
         z = ops.matmul(x_t, Wxh) + ops.matmul(h_prev, Whh) + bxh + bhh
 
         activation = get_activation(self.activation)

@@ -15,6 +15,9 @@ class GRU(RecurrentBase):
     dropout, and dtype consistency automatically. It supports both returning
     the full output sequence or only the last hidden state.
 
+    Stateful batches must keep the same size until reset_state() is called.
+    Saving or loading a state_dict leaves the running state untouched.
+
     Args:
         hidden_size (int): Number of hidden units in the GRU cell.
         return_sequences (bool, optional): If True, returns the full sequence of

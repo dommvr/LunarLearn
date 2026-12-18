@@ -9,10 +9,10 @@ class LSTMCell(BaseLayer):
     Long Short-Term Memory (LSTM) cell.
 
     Computes hidden and cell states using gating:
-        i_t = sigmoid(x_t @ Wi + h_{t-1} @ Ui + bi)
-        f_t = sigmoid(x_t @ Wf + h_{t-1} @ Uf + bf)
-        o_t = sigmoid(x_t @ Wo + h_{t-1} @ Uo + bo)
-        g_t = activation(x_t @ Wg + h_{t-1} @ Ug + bg)
+        i_t = sigmoid(x_t @ Wi + h_{t-1} @ Ui + bi + ubi)
+        f_t = sigmoid(x_t @ Wf + h_{t-1} @ Uf + bf + ubf)
+        o_t = sigmoid(x_t @ Wo + h_{t-1} @ Uo + bo + ubo)
+        g_t = activation(x_t @ Wg + h_{t-1} @ Ug + bg + ubg)
         c_t = f_t * c_{t-1} + i_t * g_t
         h_t = o_t * tanh(c_t)
 
@@ -111,17 +111,20 @@ class LSTMCell(BaseLayer):
 
     def forward(self, x_t, h_prev_c_prev):
         """Update (h, c) of shape (batch, hidden_size) from x_t of shape (batch, features)."""
-        from lunarlearn.nn.activations.activations import get_activation
-
         if getattr(self, "Wi", None) is None:
             self.initialize(x_t.shape[1:])
 
+        weights = getattr(self, "_sequence_weights", None)
+        if weights is None:
+            weights = self._compute_weights()
+        return self._step(x_t, h_prev_c_prev, weights)
+
+    def _compute_weights(self):
         xp = backend.xp
-        h_prev, c_prev = h_prev_c_prev
 
         Wi, Wf, Wo, Wg = self.Wi.to_compute(), self.Wf.to_compute(), self.Wo.to_compute(), self.Wg.to_compute()
         Ui, Uf, Uo, Ug = self.Ui.to_compute(), self.Uf.to_compute(), self.Uo.to_compute(), self.Ug.to_compute()
-        
+
         if self.bias:
             bi, bf, bo, bg = self.bi.to_compute(), self.bf.to_compute(), self.bo.to_compute(), self.bg.to_compute()
             ubi, ubf, ubo, ubg = self.ubi.to_compute(), self.ubf.to_compute(), self.ubo.to_compute(), self.ubg.to_compute()
@@ -130,6 +133,13 @@ class LSTMCell(BaseLayer):
             bi = bf = bo = bg = z0
             ubi = ubf = ubo = ubg = z0
 
+        return Wi, Wf, Wo, Wg, Ui, Uf, Uo, Ug, bi, bf, bo, bg, ubi, ubf, ubo, ubg
+
+    def _step(self, x_t, h_prev_c_prev, weights):
+        from lunarlearn.nn.activations.activations import get_activation
+
+        h_prev, c_prev = h_prev_c_prev
+        Wi, Wf, Wo, Wg, Ui, Uf, Uo, Ug, bi, bf, bo, bg, ubi, ubf, ubo, ubg = weights
         i_t = ops.sigmoid(ops.matmul(x_t, Wi) + ops.matmul(h_prev, Ui) + bi + ubi)
         f_t = ops.sigmoid(ops.matmul(x_t, Wf) + ops.matmul(h_prev, Uf) + bf + ubf)
         o_t = ops.sigmoid(ops.matmul(x_t, Wo) + ops.matmul(h_prev, Uo) + bo + ubo)
