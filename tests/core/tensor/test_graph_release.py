@@ -532,3 +532,27 @@ def test_backward_passes_hook_gradient_and_releases_graph(lunar, without_gc):
         assert (intermediate() is not None) == retain
     with pytest.raises(RuntimeError, match="retain_graph=True"):
         out.backward(grad)
+
+
+@pytest.mark.parametrize("checkpointed", [False, True], ids=["plain", "checkpoint"])
+def test_retained_graph_released_with_result(lunar, without_gc, checkpointed):
+    # D-091: a graph kept by retain_graph=True also goes away with its last reference.
+    from lunarlearn.core.tensor import checkpoint
+
+    x = lunar.Tensor([0.5, -1.25], requires_grad=True)
+    ref_x = to_torch(x, requires_grad=True)
+
+    def segment(value):
+        return lunar.ops.tanh(value * value)
+
+    hidden = checkpoint(segment, x) if checkpointed else segment(x)
+    out = (hidden * x).sum()
+    expected = (torch_checkpoint(lambda v: (v * v).tanh(), ref_x, use_reentrant=False) * ref_x).sum()
+    refs = _graph_refs(out)
+    del hidden
+    expected.backward(retain_graph=True)
+    out.backward(retain_graph=True)
+    assert_close_torch(x.grad, ref_x.grad)
+    assert all(ref() is not None for ref in refs)
+    del out
+    assert all(ref() is None for ref in refs)

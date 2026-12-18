@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-18 — F3.14b, naprawa K-421 (D-091). Następny zalecany przegląd F3.14b-C.
+Ostatnia aktualizacja: 2026-12-18 — przegląd F3.14b-C (K-421, D-091). Następne zadanie F3.14c.
 
 ---
 
@@ -14,9 +14,46 @@ Ostatnia aktualizacja: 2026-12-18 — F3.14b, naprawa K-421 (D-091). Następny z
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). |
 | Bieżąca faza | **F3 — pełne `nn`** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1) |
-| Następne zadanie | **F3.14b-C** (zalecany przegląd), potem F3.14c (K-472) i F3.14d (K-473, K-474, D-095). |
+| Następne zadanie | **F3.14c** (K-472), potem F3.14d (K-473, K-474, D-095). |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. W Claude Code skrypt uruchamiaj w PowerShellu (K-472). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | F3.14b, `655aafa + uncommitted changes`. CPU 6003 passed (108,21 s). GTX 1060, `gpu and not slow` 4199 passed (364,94 s, nowy katalog cache CuPy). Łącznie 0 failed, 0 xfailed. W zakresie brak testów `slow` na GPU (D-094). Ruff 67 dotychczasowych problemów w `lunarlearn tests`, 83 w całym repo z przykładami (K-026). |
+| Testy | Przegląd F3.14b-C, `8d1b28f + uncommitted changes` (dopisany test). CPU 6005 passed (95,24 s). GTX 1060, `gpu and not slow` na `8d1b28f (clean)` 4199 passed (115,74 s), testy GPU z `test_graph_release.py` po dopisaniu 23 passed. Łącznie 0 failed, 0 xfailed. Pełne `pytest -m gpu` nie było uruchomione: pod `j3c526au4kieo1` ma w MCP stan `EXITED` (D-090), w zakresie brak testów `slow` na GPU. Ruff 67 dotychczasowych problemów w `lunarlearn tests`, 83 w całym repo z przykładami (K-026). |
+
+### Przegląd F3.14b-C — F3.14b
+
+Sprawdzono `655aafa` (testy) i `8d1b28f` (naprawa). Naprawa jest poprawna i mechaniczna, usuwa przyczynę K-421 (cykl `out` ↔ `_backward`).
+W N z testów usunięto wyłącznie markery `xfail` K-421. Zmiany obejmują tylko `ops.py`, `tensor.py`, `utils.py`, test z zakresu i STATUS.md.
+Docstringi `_parent_grads` i `_release_graph` opisują wybór (wkłady nadal dopisywane do `p.grad`) i cykl. Opis commita wyjaśnia, czemu licznik
+referencji nie zwalniał cyklu, podaje pomiar F3.14 i porównuje z `backward(ctx, grad_output)` w PyTorchu. Nowych K i Z brak. Dopisano 1 test (2 przypadki, D-076).
+
+- **Punkt 1, `out` w regułach.** Analiza `symtable` wolnych zmiennych wszystkich funkcji zagnieżdżonych w trzech plikach: przed naprawą 47 reguł w `ops.py`
+  przechwytywało `out` (`sort` — `values_tensor`), po naprawie żadna. Jedyna inna zmiana zbioru wolnych zmiennych to tablica `out_data` w `inv`, `det` i `softmax`.
+  Reguła kopii w `tensor.py` trzyma tylko źródło (`self`), `checkpoint` kształt `output_shape`. Wszystkie 48 funkcji z regułami w `ops.py` jest w rejestrze.
+  Kontrola dynamiczna: wtyczka pytest poza repo podmienia `Tensor.__setattr__` i przy każdym przypisaniu `_backward` szuka wyniku wśród obiektów osiągalnych
+  z reguły (komórki domknięć, `functools.partial`, metody związane, wartości domyślne, kontenery). Na `8d1b28f (clean)`: `pytest` 6003 passed,
+  220 751 reguł bez naruszeń; GTX 1060 `gpu and not slow` 4199 passed, 152 712 reguł bez naruszeń. Na `655aafa` ta sama wtyczka zgłasza naruszenia.
+  Test tabeli przechodzi dla wszystkich 89 operacji.
+- **Punkt 2, wzory bez zmian.** Ten sam skrypt na kopiach `655aafa` i `8d1b28f`, CPU float64, stałe ziarno, losowe projekcje wszystkich wyników:
+  404 przypadki rejestru (89 operacji), 423 tablice forward i 526 gradientów wejść są bitowo identyczne, wyjątków brak. Diff `ops.py` to wyłącznie
+  `out.grad` → `grad_out`, usunięte przypisania `grad_out = out.grad` i `out.data` → `out_data`. W bibliotece nie ma operacji in-place na wynikach
+  z regułami `inv`, `det` i `softmax`, więc zapisana tablica daje to samo co dawne `out.data`.
+- **Punkt 3, pomiar puli** (GTX 1060, sonda poza repo, modele z `02_cnn_cifar10.py` i `03_char_gpt.py`, losowe dane, partie 128 i 64, float32,
+  rozgrzewka z `backward` i `gc.collect()`, potem `gc` wyłączony, forward + `CrossEntropy` bez `no_grad()` i `del`). Na `8d1b28f (clean)` przyrost
+  `used_bytes()` po każdej z 5 partii wynosi 0 B dla CNN, CNN + AMP, GPT i GPT + AMP. Na `655aafa` po 1 i 2 partiach: CNN 672,5 / 1346,4 MiB,
+  CNN + AMP 532,0 / 1064,6 MiB, GPT 1298,2 / 2599,4 MiB, GPT + AMP 952,0 / 1905,5 MiB (F3.14, RTX 4090: 604, 463, 1301, 953 MiB na partię).
+- **Punkt 4.** `checkpoint`, hooki, `retain_graph` i AMP: wyniki w wierszu „Testy” w §1, 0 failed. Pełne `-m gpu` czeka na nowy pod; w zakresie nie ma testów `slow`.
+- **Kontrola czułości** (kopia `8d1b28f` poza repo, `test_graph_release.py`, CPU). Wykryto 14/14 uszkodzeń. Z promptu: `out` w regule `elementwise_op`
+  (29 porażek, m.in. `[add]`), `softmax` trzyma tensor wyniku (`[softmax]`), `_parent_grads` przekazuje `None` (31), `retain_graph=True` zwalnia graf (12).
+  Własne: `out` przez `functools.partial` w `sum` (`[sum]` i 6 strat), metoda związana `out.numpy` w `inv` (`[inv]`), `out_cp.shape` w `checkpoint`
+  i `out` w regule kopii (`test_checkpoint_releases_outer_graph_without_backward`), przekazanie zapisanego `self.grad` (`test_backward_passes_hook_gradient_and_releases_graph`),
+  brak przywracania gradientów rodziców (31), `out` w regułach `split`, `svd` i `sort` (warianty tabeli) oraz w `_unary_op` (22).
+  Nie wykryto: cyklu na samym wyniku tworzonego tylko przy `retain_graph=True` (wynik w liście na sobie albo w domknięciu własnego hooka).
+- **Dopisany test (D-076).** `test_graph_release.py::test_retained_graph_released_with_result[plain|checkpoint]`: po `backward(retain_graph=True)`
+  graf zostaje, dopóki żyje wynik (gradient jak w torch z `checkpoint`), a po `del` wyniku słabe referencje wygasają przy wyłączonym `gc`.
+  Przechodzi na `8d1b28f`, pada na `655aafa` (K-421) i na obu uszkodzeniach wyżej, których pełne `pytest` poza nim nie wykrywa.
+- **Drobne.** (1) Prompt mówił o 3 regułach w `tensor.py`. Reguła jest jedna (kopia), dwie pozostałe zmiany to puste reguły domyślne. (2) Reguła `tile` trzyma
+  tablicę wyniku `data` tylko po to, żeby odczytać `data.ndim` (`ops.py:2563`). To nie cykl i tak było przed zmianą, ale `grad_out.ndim` wystarczy. Bez K.
+  (3) Przy jednym uszkodzeniu pełnego `pytest` padł też `test_tensor.py::test_visualize_shared_subgraph[utf-8]`, który nie woła `backward`. To przypadkowy
+  skutek uboczny zepsutego kodu; na czystym kodzie test przechodzi w każdym przebiegu.
 
 ### F3.14b — naprawa K-421 (D-091)
 
