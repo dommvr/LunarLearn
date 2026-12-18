@@ -340,8 +340,8 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.14c | S | `scripts/remote_gpu.py` w Git Bash: ścieżka `known_hosts` bez cudzysłowów, test opcji przez `ssh -G` | `ssh -G` | K-472 | Codex · medium |
 | F3.14d | T+N | Po przeglądzie F3.14a-C: rozgrzewka `CheckpointBlock` dla warstwy z własnymi leniwymi wagami i podwarstwą (MHA), walidacja `max_len` w `MultiHeadAttention`, `max_len` z `Transformer` przez bloki do MHA w trybie relative (D-095) | licznik wywołań, wynik przeliczenia równy forwardowi, kształt tabeli `rel_bias` | K-473, K-474 | Codex · medium |
 | F3.15 | T, N | RNN, LSTM, GRU i komórki, `RecurrentDropout`, ConvLSTM | torch, wzór | K-060, K-061, K-265, K-296, K-351, K-369–K-372 | Codex · high, C: Claude Code · high |
-| F3.16 | T+N | Pozostałe straty i `GANLoss` | torch, wzór | K-231, K-373 | Codex · medium, C: Claude Code · high |
 | F3.15a | T+N | Po przeglądzie F3.15N-C: stan stateful poza `state_dict`, kontrola kształtu stanu, wagi do obliczeń raz na sekwencję, docstringi komórek (D-098) | torch, licznik wywołań | K-477, K-478, K-479 | Codex · high, C: Claude Code · high |
+| F3.16 | T+N | Pozostałe straty i `GANLoss` | torch, wzór | K-231, K-373 | Codex · medium, C: Claude Code · high |
 | F3.17 | T, N | ResBlocki | torch | K-304, K-351, K-401 | Codex · high, C: Claude Code · high |
 | F3.18 | T, N | Inception, DeepSupervision | torch | K-402, K-403 | Codex · high, C: Claude Code · high |
 | F3.19 | T, N | ViT, Swin, `WindowAttention` | torch, publikacje | K-035, K-415, K-416 | Codex · high, C: Claude Code · high |
@@ -1932,46 +1932,6 @@ Oprócz punktów szablonu sprawdź:
 4. Czy docstring GRU opisuje wzór, który naprawdę liczy kod?
 ```
 
-#### F3.16 — pozostałe straty i `GANLoss` (T+N)
-
-**Agent · effort:** Codex · medium
-
-```text
-Zadanie F3.16 (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
-Przeczytaj też wstęp „Faza F3” w §6.
-Zakres testów: tests/nn/loss/test_loss.py i tests/nn/gans/test_ganloss.py. Zakres naprawy: lunarlearn/nn/loss/loss.py, nn/loss/__init__.py
-i nn/gans/ganloss.py. `YOLOLoss` należy do F7, a kary gradientowe i `GAN.step` (K-255, K-256) też.
-Przeczytaj w docs/STATUS.md K-231 i K-373. Wartości Huber, KL, MAE, Cosine, Dice i BCEDice zgadzały się w sondzie F2.9 z wyrocznią.
-Wyrocznia: `F.huber_loss`, `F.kl_div`, `F.l1_loss`, `F.cosine_embedding_loss` lub `F.cosine_similarity`, `F.triplet_margin_loss`, a dla Focal, Dice,
-IoU i strat GAN wzory z publikacji w torch.
-
-COMMIT 1 — testy. Dla każdej straty: wartość, gradient predykcji, wszystkie argumenty konstruktora i redukcje, partia o wielkości 1, przypadki
-brzegowe (próg Hubera, zerowy wektor w Cosine, pusta maska w Dice, skrajne logity w Focal). K-231: `Focal()` i `GANLoss()` dziś nie powstają.
-`GANLoss` we wszystkich trybach osobno dla generatora i dyskryminatora. Dodaj stratę trójkową z parą identycznych embeddingów: gradient bez NaN.
-K-373: `IoU` importuje się z `lunarlearn.nn.loss`. Marker `gpu`: każda strata w `autocast` zwraca float32.
-Kontrola czułości: suma zamiast średniej, zły próg Hubera, zamienione argumenty KL, brak marginesu, gamma pominięta w gradiencie, zamienione etykiety w GAN.
-
-COMMIT 2 — naprawa K-231 i K-373.
-- K-231: `BaseLoss` nie ma konstruktora z `trainable`, więc wywołaj `super().__init__()` bez argumentów.
-- K-373: popraw docstringi (MAE, KL, Triplet, Focal) tak, żeby opisywały to, co liczy kod i potwierdziły testy. Dopisz brakujące docstringi
-  i eksport `IoU`.
-```
-
-##### F3.16-C — przegląd krzyżowy (zalecany)
-
-**Agent · effort:** Claude Code · high
-
-```text
-Przegląd krzyżowy zadania F3.16 (testy i naprawa w dwóch commitach) na gałęzi rework: pozostałe straty i `GANLoss`. Zmiany napisał inny agent.
-Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
-Przeczytaj też wstęp „Faza F3” w §6 i prompty tego zadania. Zakres: commity z `git log --oneline --grep="^F3.16:"`.
-
-Oprócz punktów szablonu sprawdź:
-1. Porównaj losowe wejścia z PyTorchem lub wzorem dla każdej straty, wartość i gradient, w tym float16 na GPU i skrajne logity.
-2. Czy docstringi podają wzory, które naprawdę liczy kod: znormalizowana odległość w Triplet, epsilon w KL, postać celów w Focal?
-3. Czy żadna ze strat nie daje NaN dla jednej próbki, pustej klasy i identycznych wektorów?
-```
-
 #### F3.15a — stan warstw rekurencyjnych i kopie wag (T+N)
 
 **Agent · effort:** Codex · high
@@ -2025,6 +1985,46 @@ Oprócz punktów szablonu sprawdź:
 2. Zgodność z torch dla 20 kroków czasu i 20 kroków Adama na CPU i GPU, jak w F3.15N-C, oraz testy `slow` uczenia LSTM i GRU.
 3. Czy stan stateful zostaje poza `state_dict` także w `Sequential` z warstwą rekurencyjną i czy taki model wczytuje się przy innej partii.
 4. Czy komunikaty błędów kształtu podają oba kształty i wskazują `reset_state()`?
+```
+
+#### F3.16 — pozostałe straty i `GANLoss` (T+N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F3.16 (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
+Przeczytaj też wstęp „Faza F3” w §6.
+Zakres testów: tests/nn/loss/test_loss.py i tests/nn/gans/test_ganloss.py. Zakres naprawy: lunarlearn/nn/loss/loss.py, nn/loss/__init__.py
+i nn/gans/ganloss.py. `YOLOLoss` należy do F7, a kary gradientowe i `GAN.step` (K-255, K-256) też.
+Przeczytaj w docs/STATUS.md K-231 i K-373. Wartości Huber, KL, MAE, Cosine, Dice i BCEDice zgadzały się w sondzie F2.9 z wyrocznią.
+Wyrocznia: `F.huber_loss`, `F.kl_div`, `F.l1_loss`, `F.cosine_embedding_loss` lub `F.cosine_similarity`, `F.triplet_margin_loss`, a dla Focal, Dice,
+IoU i strat GAN wzory z publikacji w torch.
+
+COMMIT 1 — testy. Dla każdej straty: wartość, gradient predykcji, wszystkie argumenty konstruktora i redukcje, partia o wielkości 1, przypadki
+brzegowe (próg Hubera, zerowy wektor w Cosine, pusta maska w Dice, skrajne logity w Focal). K-231: `Focal()` i `GANLoss()` dziś nie powstają.
+`GANLoss` we wszystkich trybach osobno dla generatora i dyskryminatora. Dodaj stratę trójkową z parą identycznych embeddingów: gradient bez NaN.
+K-373: `IoU` importuje się z `lunarlearn.nn.loss`. Marker `gpu`: każda strata w `autocast` zwraca float32.
+Kontrola czułości: suma zamiast średniej, zły próg Hubera, zamienione argumenty KL, brak marginesu, gamma pominięta w gradiencie, zamienione etykiety w GAN.
+
+COMMIT 2 — naprawa K-231 i K-373.
+- K-231: `BaseLoss` nie ma konstruktora z `trainable`, więc wywołaj `super().__init__()` bez argumentów.
+- K-373: popraw docstringi (MAE, KL, Triplet, Focal) tak, żeby opisywały to, co liczy kod i potwierdziły testy. Dopisz brakujące docstringi
+  i eksport `IoU`.
+```
+
+##### F3.16-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F3.16 (testy i naprawa w dwóch commitach) na gałęzi rework: pozostałe straty i `GANLoss`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F3” w §6 i prompty tego zadania. Zakres: commity z `git log --oneline --grep="^F3.16:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Porównaj losowe wejścia z PyTorchem lub wzorem dla każdej straty, wartość i gradient, w tym float16 na GPU i skrajne logity.
+2. Czy docstringi podają wzory, które naprawdę liczy kod: znormalizowana odległość w Triplet, epsilon w KL, postać celów w Focal?
+3. Czy żadna ze strat nie daje NaN dla jednej próbki, pustej klasy i identycznych wektorów?
 ```
 
 #### F3.17 — ResBlocki (T)
@@ -2707,4 +2707,4 @@ Commit: "W{n}: ...".
 | 2026-12-17 | Pod tworzy i zatrzymuje właściciel (D-090, zmienia D-088 i D-089). Przed F3.13, F3.14 i każdym zadaniem z dopiskiem „pod RTX 4090” powstaje nowy pod na Network Volume `77rwos9kxi` (EU-RO-1) ze środowiskiem. Agent tylko odczytuje stan i adres przez MCP, a poda nie włącza ani nie zatrzymuje. Notka w §2 i linie „Agent · effort” F3.13 i F3.14. | Decyzja właściciela po ponownej weryfikacji poda (Z-092). Zatrzymanego poda nie da się ponownie uruchomić, także z Network Volume, bo karty hosta szybko zajmuje ktoś inny. |
 | 2026-12-17 | Punkt kontrolny F3.14 (M3): M2 i M3 potwierdzone z zapisanych pomiarów RTX 4090. Nowe zadania F3.14b (T+N, reguła wsteczna dostaje gradient jako argument, K-421, D-091) z przeglądem F3.14b-C i F3.14c (S, K-472). F3.14a dostał kontrakt `Reshape` (D-092). Wstęp „Faza F3”, F3.15, F3.19, F3.26N i szkic F7 uwzględniają K-421. F3.27 i W3 mają dopisek „pod RTX 4090”, W3 status M3 według D-093. Szkic F4: K-471 i pomiar AMP (Z-087, Z-095), szkic F7: K-470. AGENTS.md §4.1: lokalnie `pytest -m "gpu and not slow"`, pełne `-m gpu` na podzie (D-094). | Pomiar F3.14: forward poza `no_grad()` trzymał 0,5–1,3 GiB na partię do `gc`, a pełne `pytest -m gpu` trwało 685 s na GTX 1060 i 107 s na RTX 4090. Właściciel przyjął wszystkie rekomendacje. |
 | 2026-12-18 | Przegląd F3.14a-C: nowe zadanie F3.14d (T+N, K-473 i K-474, D-095) po F3.14c w tabeli F3 i §6, bez przeglądu C. Na polecenie właściciela F3.14d obejmuje też przekazanie `max_len` z `Transformer` przez `EncoderBlock` i `DecoderBlock` do MHA. | Właściciel przyjął Z-096. Naprawa K-455 pomija rozgrzewkę bloku, w którym leniwe wagi ma tylko MHA, więc pierwszy krok z dropoutem daje zły gradient. |
-| 2026-12-18 | Przegląd F3.15N-C: nowe zadanie F3.15a (T+N, K-477–K-479, D-098) po F3.16 w tabeli F3 i §6, z przeglądem F3.15a-C. | Właściciel przyjął Z-097 z rekomendacją: zmiana partii przy zapisanym stanie daje błąd zamiast cichego zerowania. Stan stateful trafiał do `state_dict`, a graf sekwencji trzymał kopię wag w każdym kroku. |
+| 2026-12-18 | Przegląd F3.15N-C: nowe zadanie F3.15a (T+N, K-477–K-479, D-098) po F3.15N-C, a przed F3.16 w tabeli F3 i §6 (kolejność numeracji), z przeglądem F3.15a-C. | Właściciel przyjął Z-097 z rekomendacją: zmiana partii przy zapisanym stanie daje błąd zamiast cichego zerowania. Stan stateful trafiał do `state_dict`, a graf sekwencji trzymał kopię wag w każdym kroku. |
