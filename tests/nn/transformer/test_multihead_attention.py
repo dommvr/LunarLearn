@@ -309,3 +309,18 @@ def test_relative_max_len(lunar):
     actual, restored, _ = fresh(x)
     assert_close_torch(actual, expected)
     assert_close_torch(restored, weights)
+
+
+@pytest.mark.xfail(strict=True, reason="K-474")
+@pytest.mark.parametrize("value", [0, -1, 2.5, True])
+def test_invalid_relative_max_len(lunar, value):
+    with pytest.raises(ValueError) as exc:
+        MultiHeadAttention(12, 3, pos_mode="relative", max_len=value)
+    assert str(value) in str(exc.value)
+
+
+@pytest.mark.parametrize("value,width", [(None, 5), (1, 1), (np.int64(6), 11)])
+def test_valid_relative_max_len(lunar, value, width):
+    layer = MultiHeadAttention(12, 3, pos_mode="relative", max_len=value)
+    layer(Tensor(np.random.randn(2, 3, 12)))
+    assert layer.attention.rel_bias.shape == (3, width)

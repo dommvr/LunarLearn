@@ -221,3 +221,35 @@ def test_reshape_output_shape(lunar, target, expected):
         out = layer(Tensor(np.ones((batch, 12))))
         if expected is not None:
             assert out.shape == (batch, *expected)
+
+
+@pytest.mark.xfail(strict=True, reason="K-473")
+def test_checkpoint_lazy_mha(lunar):
+    from lunarlearn.nn.layers import BaseLayer
+    from lunarlearn.nn.transformer import MultiHeadAttention
+
+    class RecordingAttention(BaseLayer):
+        def __init__(self):
+            super().__init__(trainable=True)
+            self.mha = MultiHeadAttention(8, 2, keep_prob=0.5)
+            self.outputs = []
+
+        def forward(self, x):
+            out = self.mha(x)[0]
+            self.outputs.append(out.data.copy())
+            return out
+
+    backend.set_seed(41)
+    layer = RecordingAttention()
+    block = CheckpointBlock(layer)
+    block.train()
+    for step in range(3):
+        x = Tensor(np.random.randn(2, 4, 8), requires_grad=True)
+        before = len(layer.outputs)
+        out = block(x)
+        calls = len(layer.outputs)
+        if step:
+            assert calls - before == 1
+        out.backward(np.ones(out.shape))
+        assert len(layer.outputs) == calls + 1
+        np.testing.assert_array_equal(layer.outputs[-1], out.data)

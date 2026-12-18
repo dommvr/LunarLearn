@@ -225,3 +225,19 @@ def test_custom_branches(lunar):
         assert isinstance(mha.attention, FlashAttentionLike)
     assert all(norm.epsilon == 0.01 for norm in (layer.norm1, layer.norm2, layer.norm3))
     assert_close_torch(layer(x, context=memory)[0], out)
+
+
+@pytest.mark.xfail(strict=True, reason="K-475")
+@pytest.mark.parametrize("block", [EncoderBlock, DecoderBlock])
+@pytest.mark.parametrize("max_len,width", [(6, 11), (None, 3)])
+def test_block_relative_max_len(lunar, block, max_len, width):
+    layer = block(8, 2, pos_mode="relative", max_len=max_len, ff_layer1_nodes=13, ff_layer2_nodes=8)
+    x = Tensor(np.random.randn(2, 2, 8))
+    if block is EncoderBlock:
+        layer(x)
+        mha = layer.mhattention
+    else:
+        layer(x, context=Tensor(np.random.randn(2, 4, 8)))
+        assert layer.cross_attn.attention.rel_bias is None
+        mha = layer.self_attn
+    assert mha.attention.rel_bias.shape == (2, width)
