@@ -83,8 +83,7 @@ razem z niezacommitowanymi zmianami, i uruchamia komendę przez SSH. Git, commit
 ze środowiskiem i zapisuje jego ID i adres. Agent nie włącza i nie zatrzymuje poda. Serwer MCP RunPod (`runpod`) służy mu
 tylko do odczytu stanu i adresu poda. Kroki właściciela i szczegóły: `docs/REMOTE_GPU.md`.
 Nazwy narzędzi MCP sprawdzone przy konfiguracji zapisuje STATUS.md („Środowisko zdalnego GPU”).
-**Claude Code uruchamia `scripts/remote_gpu.py` w narzędziu PowerShell, nie Bash.** W Git Bash skrypt trafia na `ssh` z Gita,
-który odrzuca jego opcje, więc każde połączenie kończy się kodem 255 (K-472).
+Claude Code może uruchamiać `scripts/remote_gpu.py` zarówno w PowerShellu, jak i w Git Bash (D-096).
 
 ```bash
 python scripts/remote_gpu.py pod                          # ID poda i zapisany adres SSH
