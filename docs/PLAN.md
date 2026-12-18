@@ -351,7 +351,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.23 | T, N | 22 schedulery: wzory | torch, wzór | K-226, K-384, K-386–K-393 | Codex · high, C: Claude Code · high |
 | F3.24 | T, N | Schedulery w `Trainer`, `LRFinder` | pętla w torch | K-254, K-352, K-384–K-386, K-394 | Codex · high, C: Claude Code · xhigh |
 | F3.25 | T, N | Regularyzatory wag | wzór w torch | K-298, K-395–K-397 | Codex · high, C: Claude Code · high |
-| F3.26 | T, N | WeightNorm, SpectralNorm i warstwa-wrapper (D-007, D-077) | torch | K-015, K-097, K-399, K-400 | Codex · xhigh, C: Claude Code · xhigh |
+| F3.26 | T, N | WeightNorm, SpectralNorm i warstwa-wrapper (D-007, D-077), a także para (h, c) w `initial_state` LSTM (D-099) | torch | K-015, K-097, K-399, K-400, K-480 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.27 | R | Punkt kontrolny F3 → rozpisanie F4 | | | Claude Code · xhigh · pod RTX 4090 |
 
 **Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.2 → F3.2a → F3.9. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18. F3.15 → F3.15a.
@@ -2533,8 +2533,9 @@ Oprócz punktów szablonu sprawdź:
 ```text
 Zadanie F3.26 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
 Zakres: lunarlearn/nn/normalization/weightnorm.py i spectralnorm.py oraz nn/layers/spectralnorm.py → tests/nn/normalization/test_reparametrization.py
-i tests/nn/layers/test_spectralnorm.py. Wyrocznia: `torch.nn.utils.parametrizations.weight_norm` i `spectral_norm`.
-Przeczytaj w docs/STATUS.md D-007, D-077, K-015, K-097, K-399 i K-400.
+i tests/nn/layers/test_spectralnorm.py, a dla pkt 8 lunarlearn/nn/layers/recurrent_base.py → tests/nn/layers/test_recurrent.py (istniejących testów nie zmieniaj).
+Wyrocznia: `torch.nn.utils.parametrizations.weight_norm` i `spectral_norm`.
+Przeczytaj w docs/STATUS.md D-007, D-077, D-099, K-015, K-097, K-399, K-400 i K-480.
 
 1. K-097 i K-399, `WeightNorm`: w = g·v/‖v‖ z normą po wszystkich osiach poza `dim`. `Dense` i `Conv2D`: wynik i gradienty g oraz v jak w torch.
    Waga warstwy pełni rolę v, więc osobny parametr v nie powinien istnieć, a `parameters()` podaje v i g raz. Wiersz z samych zer nie daje NaN.
@@ -2546,7 +2547,11 @@ Przeczytaj w docs/STATUS.md D-007, D-077, K-015, K-097, K-399 i K-400.
    leniwej inicjalizacji. Parametry, stan i tryby opakowanej warstwy są widoczne przez opakowanie.
 6. K-097: dwa modele wczytane z jednego stanu nie dzielą tablic ani gradientów.
 7. Trening przez 5 kroków jak w torch. Marker `gpu`: to samo w float32 i w `autocast`.
-Kontrola czułości: norma po osi `dim` zamiast po pozostałych, σ bez gradientu, u aktualizowane w ewaluacji, zamienione u i v, waga spłaszczona po złej osi, podwójny forward.
+8. K-480 (D-099), niezależne od normalizacji: `LSTM(4)` z `initial_state` jako jeden tensor (N, 4) dla N = 2 i N = 3, a także krotka z jednym albo trzema
+   tensorami → `ValueError`, którego komunikat mówi, że LSTM oczekuje pary (h, c). Para o złym kształcie h albo c → komunikat nazywa ten element i podaje
+   oba kształty. RNN i GRU z jednym tensorem działają jak dziś.
+Kontrola czułości: norma po osi `dim` zamiast po pozostałych, σ bez gradientu, u aktualizowane w ewaluacji, zamienione u i v, waga spłaszczona po złej osi, podwójny forward,
+LSTM bez kontroli pary, komunikat LSTM bez nazwy h lub c.
 ```
 
 #### F3.26N — naprawa WeightNorm i SpectralNorm
@@ -2555,8 +2560,9 @@ Kontrola czułości: norma po osi `dim` zamiast po pozostałych, σ bez gradient
 
 ```text
 Zadanie F3.26N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-015, K-097, K-399 i K-400 oraz wszystkie xfaile dodane w F3.26. Kontrakt: D-007, D-077 i prompt F3.26.
+Napraw: K-015, K-097, K-399, K-400 i K-480 oraz wszystkie xfaile dodane w F3.26. Kontrakt: D-007, D-077, D-099 i prompt F3.26.
 Zakres zmian: lunarlearn/nn/normalization/ i nn/layers/spectralnorm.py, a w core/tensor/ tylko miejsce, w którym warstwa pobiera znormalizowaną wagę.
+Dla K-480 tylko nn/layers/recurrent_base.py.
 - K-015 (D-077): nie implementuj `skip_grad`. W/σ licz operacjami z grafu. Iterację potęgową dla u i v licz w `no_grad()` albo na tablicach, tak żeby u i v
   były stałymi bez grafu, a nie operacjami z grafu zakończonymi `detach` (wstęp „Faza F3”, K-421; tak robi dziś `nn/layers/spectralnorm.py:28,35`).
   Usuń użycie flagi w `SpectralNorm`.
@@ -2564,6 +2570,8 @@ Zakres zmian: lunarlearn/nn/normalization/ i nn/layers/spectralnorm.py, a w core
 - K-400: warstwa-wrapper korzysta z `nn/normalization/spectralnorm.py`, bez drugiej implementacji iteracji potęgowej (D-007).
 - `load_state_dict` kopiuje dane i gradienty na urządzenie modelu.
 Jeśli potrzebna jest większa zmiana w `Parameter` niż jeden punkt pobrania wagi, zatrzymaj się i opisz warianty.
+- K-480 (D-099): `RecurrentBase.forward` sprawdza przed rozpakowaniem, że stan LSTM to para (h, c), i zgłasza `ValueError` z tą informacją.
+  `_check_state_shape` dostaje nazwę elementu (h albo c), która trafia do komunikatu.
 W opisie commita wyprowadź gradient W/σ(W) i pokaż, który składnik ginie po odłączeniu σ.
 ```
 
@@ -2581,6 +2589,7 @@ Oprócz punktów szablonu sprawdź:
 2. Czy zanik wag, `frozen`, `state_dict` i współdzielenie wag działają po nałożeniu normalizacji?
 3. Czy forward w `no_grad` i w `eval()` nie zmienia u, a dwa forwardy w jednym grafie dają poprawny gradient?
 4. Czy flaga `skip_grad` nie jest już nigdzie używana? Jeśli została w rdzeniu, zgłoś ją do usunięcia.
+5. K-480: czy komunikaty LSTM o parze (h, c) i o kształcie h lub c są jasne, a RNN i GRU działają bez zmian?
 ```
 
 #### F3.27 — punkt kontrolny F3 (R)
@@ -2708,3 +2717,4 @@ Commit: "W{n}: ...".
 | 2026-12-17 | Punkt kontrolny F3.14 (M3): M2 i M3 potwierdzone z zapisanych pomiarów RTX 4090. Nowe zadania F3.14b (T+N, reguła wsteczna dostaje gradient jako argument, K-421, D-091) z przeglądem F3.14b-C i F3.14c (S, K-472). F3.14a dostał kontrakt `Reshape` (D-092). Wstęp „Faza F3”, F3.15, F3.19, F3.26N i szkic F7 uwzględniają K-421. F3.27 i W3 mają dopisek „pod RTX 4090”, W3 status M3 według D-093. Szkic F4: K-471 i pomiar AMP (Z-087, Z-095), szkic F7: K-470. AGENTS.md §4.1: lokalnie `pytest -m "gpu and not slow"`, pełne `-m gpu` na podzie (D-094). | Pomiar F3.14: forward poza `no_grad()` trzymał 0,5–1,3 GiB na partię do `gc`, a pełne `pytest -m gpu` trwało 685 s na GTX 1060 i 107 s na RTX 4090. Właściciel przyjął wszystkie rekomendacje. |
 | 2026-12-18 | Przegląd F3.14a-C: nowe zadanie F3.14d (T+N, K-473 i K-474, D-095) po F3.14c w tabeli F3 i §6, bez przeglądu C. Na polecenie właściciela F3.14d obejmuje też przekazanie `max_len` z `Transformer` przez `EncoderBlock` i `DecoderBlock` do MHA. | Właściciel przyjął Z-096. Naprawa K-455 pomija rozgrzewkę bloku, w którym leniwe wagi ma tylko MHA, więc pierwszy krok z dropoutem daje zły gradient. |
 | 2026-12-18 | Przegląd F3.15N-C: nowe zadanie F3.15a (T+N, K-477–K-479, D-098) po F3.15N-C, a przed F3.16 w tabeli F3 i §6 (kolejność numeracji), z przeglądem F3.15a-C. | Właściciel przyjął Z-097 z rekomendacją: zmiana partii przy zapisanym stanie daje błąd zamiast cichego zerowania. Stan stateful trafiał do `state_dict`, a graf sekwencji trzymał kopię wag w każdym kroku. |
+| 2026-12-18 | Przegląd F3.15a-C: K-480 (para (h, c) w `initial_state` LSTM, D-099) dopisane do F3.26 (pkt 8), F3.26N i F3.26N-C, a zakres F3.26N rozszerzony o `nn/layers/recurrent_base.py`. | Właściciel przyjął Z-098 z rekomendacją. W F3 nie ma już innego zadania z warstwami rekurencyjnymi, a poprawka jest mała i nie blokuje F3.16. |
