@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-18 — przegląd F3.14a-C, przyjęta Z-096 (D-095). Następne F3.14b.
+Ostatnia aktualizacja: 2026-12-18 — F3.14b, testy K-421. Następna naprawa w F3.14b.
 
 ---
 
@@ -17,6 +17,23 @@ Ostatnia aktualizacja: 2026-12-18 — przegląd F3.14a-C, przyjęta Z-096 (D-095
 | Następne zadanie | **F3.14b** (K-421, D-091), potem F3.14c (K-472) i F3.14d (K-473, K-474, D-095). |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. W Claude Code skrypt uruchamiaj w PowerShellu (K-472). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
 | Testy | Przegląd F3.14a-C, `2b11830 + uncommitted changes` (dopisany test). CPU 5910 passed (71 s). GTX 1060, `gpu and not slow` 4196 passed (93 s). Łącznie 0 failed, 0 xfailed. Ruff 67 dotychczasowych problemów, zmieniony plik testów czysty. Pełne `pytest -m gpu` na podzie nie zostało uruchomione (pod `EXITED`, D-090). |
+
+### F3.14b — testy czasu życia grafu
+
+Przed naprawą (`9e87ee5 + uncommitted changes`, CPU i GTX 1060) w `test_graph_release.py` 52 passed, 95 xfailed (strict, K-421).
+Przy wyłączonym `gc` słabe referencje pozostawały żywe. W `add`, `softmax`, `clone` i `checkpoint` potwierdzono bezpośrednią referencję do wyniku w domknięciu.
+
+| Nowe przypadki | Przed naprawą | Przyczyna |
+|---|---|---|
+| Pierwszy przypadek każdej operacji z gradientem w `OPS`, także wszystkie wyniki `split`, `sort` i `svd` | 89 xfailed | K-421 |
+| Dwie warstwy Dense z `detach()`, pierwszy przebieg `checkpoint` z `enabled_grad()` na CPU i GPU, porzucony wynik `checkpoint` z `clone` | 4 xfailed | K-421 |
+| GPU, `autocast` i pula po 5 forwardach (osobny pomiar 4608 → 30 720 B) | 2 xfailed | K-421 |
+| Dwa przejścia z różnymi gradientami, hook, akumulacja jak w PyTorchu, zwolnienie po drugim przejściu | 1 passed | — |
+
+Kontrola czułości na kopii poza repo z tymczasową naprawą (CPU i GTX 1060, `9e87ee5 + uncommitted changes`, `--runxfail` 147 passed).
+Każda zmiana osobno spowodowała porażkę. Odczyt `out.requires_grad` w regule `elementwise_op` wykrył
+`test_op_releases_graph_without_backward[add]`, odczyt `out.data` zamiast zapisanej tablicy wykrył wariant `[softmax]`.
+`test_backward_passes_hook_gradient_and_releases_graph` wykrył wywołanie `_backward()` bez gradientu oraz zwolnienie grafu mimo `retain_graph=True`.
 
 ### Przegląd F3.14a-C — F3.14a
 
