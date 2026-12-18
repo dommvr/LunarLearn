@@ -411,3 +411,89 @@ def test_sequence_mask(lunar, monkeypatch):
     layer = RecurrentBase(RNNCell, 16, recurrent_keep_prob=0.5)
     layer.initialize((6, 3))
     _check_sequence_mask(layer, _random(4, 6, 3), monkeypatch)
+
+
+# F3.15N-C: gradient through the returned state, dropout path and stored-state boundaries.
+@pytest.mark.parametrize("cls", CELLS)
+def test_returned_state_gradient(lunar, cls):
+    layer = RecurrentBase(cls, 4)
+    layer.initialize((5, 3))
+    x, state = _random(2, 5, 3), _state(layer.cell, 2)
+    inputs = (x, *_tuple(state))
+    refs = [to_torch(t, requires_grad=True) for t in inputs]
+    p = {k: to_torch(v, requires_grad=True) for k, v in layer.cell.named_parameters()}
+    _, final = layer(x, initial_state=state, return_state=True)
+    ref_state = tuple(refs[1:]) if isinstance(state, tuple) else refs[1]
+    _, expected = _reference(layer.cell, p, refs[0], ref_state)
+    # Only the final state reaches the loss, including the LSTM memory c.
+    _compare_and_backward(final, expected, False)
+    for value, ref in zip(inputs, refs, strict=True):
+        assert_close_torch(value.grad, ref.grad)
+    for name, value in layer.cell.named_parameters():
+        assert_close_torch(value.grad, p[name].grad)
+
+
+@pytest.mark.parametrize("cls", LAYERS)
+def test_dropout_masks_hidden_only(lunar, cls, monkeypatch):
+    layer = cls(4, return_sequences=True, recurrent_keep_prob=0.5)
+    masks = []
+    call = RecurrentDropout.__call__
+
+    def observe(drop, h):
+        masks.append(drop.mask.data.copy())
+        return call(drop, h)
+
+    monkeypatch.setattr(RecurrentDropout, "__call__", observe)
+    x = _random(3, 5, 3)
+    y = layer(x)
+    assert len(masks) == 5
+    p = {k: to_torch(v) for k, v in layer.cell.named_parameters()}
+    zeros = torch.zeros(3, 4, dtype=torch.float64)
+    state = (zeros, zeros.clone()) if cls is LSTM else zeros
+    expected = []
+    for t, mask in enumerate(masks):
+        # Inverted dropout scales kept units by 1 / keep_prob. LSTM memory c is never masked.
+        keep = torch.from_numpy(mask) / 0.5
+        dropped = (state[0] * keep, state[1]) if cls is LSTM else state * keep
+        state, _ = _reference(layer.cell, p, to_torch(x)[:, t], dropped)
+        expected.append(state[0] if cls is LSTM else state)
+    assert_close_torch(y, torch.stack(expected, 1))
+
+
+@pytest.mark.parametrize("cls", LAYERS)
+def test_eval_disables_dropout(lunar, cls):
+    layer = cls(4, return_sequences=True, recurrent_keep_prob=0.5)
+    layer.eval()
+    x = _random(3, 5, 3)
+    y = layer(x)
+    p = {k: to_torch(v) for k, v in layer.cell.named_parameters()}
+    expected, _ = _reference(layer.cell, p, to_torch(x))
+    assert_close_torch(y, expected)
+
+
+@pytest.mark.parametrize("cls", LAYERS)
+def test_explicit_state_overrides_stored(lunar, cls):
+    layer = cls(4, return_sequences=True, stateful=True)
+    layer(_random(2, 3, 3))
+    x, state = _random(2, 5, 3), _state(layer.cell, 2)
+    p = {k: to_torch(v) for k, v in layer.cell.named_parameters()}
+    initial = tuple(map(to_torch, state)) if isinstance(state, tuple) else to_torch(state)
+    expected, _ = _reference(layer.cell, p, to_torch(x), initial)
+    assert_close_torch(layer(x, initial_state=state), expected)
+
+
+@pytest.mark.parametrize("cls", LAYERS)
+def test_stateful_truncates_graph(lunar, cls):
+    layer = cls(4, return_sequences=True, stateful=True)
+    first, second = _random(2, 3, 3), _random(2, 4, 3)
+    layer(first)
+    stored = tuple(map(to_torch, _tuple(layer.h_state)))
+    ref = to_torch(second, requires_grad=True)
+    p = {k: to_torch(v, requires_grad=True) for k, v in layer.cell.named_parameters()}
+    expected, _ = _reference(layer.cell, p, ref, stored if cls is LSTM else stored[0])
+    _compare_and_backward(layer(second), expected, False)
+    # The stored state is a constant, so nothing flows back into the previous batch.
+    assert first.grad is None
+    assert_close_torch(second.grad, ref.grad)
+    for name, value in layer.cell.named_parameters():
+        assert_close_torch(value.grad, p[name].grad)

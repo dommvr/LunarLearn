@@ -116,3 +116,30 @@ def test_conv_stateful(lunar):
 def test_conv_sequence_mask(lunar, monkeypatch):
     layer = ConvLSTM(2, recurrent_keep_prob=0.5)
     _check_sequence_mask(layer, _random(2, 6, 3, 4, 5), monkeypatch)
+
+
+# F3.15N-C: evaluation mode and the batch boundary of the stored state.
+def test_conv_eval_disables_dropout(lunar):
+    layer = ConvLSTM(2, return_sequences=True, recurrent_keep_prob=0.5)
+    layer.eval()
+    x = _random(2, 4, 3, 4, 5)
+    y = layer(x)
+    conv = layer.cell.gate_conv
+    expected, _ = _reference(to_torch(x), to_torch(conv.W), to_torch(conv.b).flatten())
+    assert_close_torch(y, expected)
+
+
+def test_conv_stateful_truncates_graph(lunar):
+    layer = ConvLSTM(2, return_sequences=True, stateful=True)
+    first, second = _random(2, 2, 3, 4, 5), _random(2, 3, 3, 4, 5)
+    layer(first)
+    stored = to_torch(layer.h_state), to_torch(layer.c_state)
+    conv = layer.cell.gate_conv
+    ref = to_torch(second, requires_grad=True)
+    weights = [to_torch(a, requires_grad=True) for a in (conv.W, conv.b)]
+    expected, _ = _reference(ref, weights[0], weights[1].flatten(), stored)
+    _compare_and_backward(layer(second), expected, False)
+    # Only the second batch receives gradient; the stored maps are constants.
+    assert first.grad is None
+    for a, b in zip((second, conv.W, conv.b), (ref, *weights), strict=True):
+        assert_close_torch(a.grad, b.grad)
