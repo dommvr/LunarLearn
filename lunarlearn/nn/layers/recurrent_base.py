@@ -1,5 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
+from lunarlearn.nn.layers.lstmcell import LSTMCell
 from lunarlearn.core import Tensor, ops
 
 
@@ -19,7 +20,7 @@ class RecurrentBase(BaseLayer):
         - Mixed precision support
 
     Args:
-        cell_class (type): The recurrent cell class to unroll.
+        cell_class (type or BaseLayer): A cell class or configured cell instance.
         hidden_size (int): Number of hidden units.
         return_sequences (bool, optional): If True, returns all timesteps.
             Defaults to False.
@@ -43,26 +44,31 @@ class RecurrentBase(BaseLayer):
         super().__init__(trainable=True)
         self.hidden_size = hidden_size
         self.return_sequences = return_sequences
-        self.cell_class = cell_class
-        self.cell = cell_class(hidden_size, activation, w_init, uniform, gain)
+        if isinstance(cell_class, BaseLayer):
+            self.cell = cell_class
+            self.cell_class = type(cell_class)
+        else:
+            self.cell_class = cell_class
+            self.cell = cell_class(hidden_size, activation, w_init, uniform, gain)
 
         # Stateful and dropout options
         self.stateful = stateful
         self.recurrent_keep_prob = recurrent_keep_prob
         self.h_state = None  # persistent hidden state if stateful
 
-        # Caches
-        self.h_cache = None
-        self.x_cache = None
+    def _zero_state(self, batch_size):
+        shape = (batch_size, self.hidden_size)
+        h = ops.zeros(shape, dtype=backend.DTYPE)
+        if isinstance(self.cell, LSTMCell):
+            return h, ops.zeros(shape, dtype=backend.DTYPE)
+        return h
 
     def reset_state(self, batch_size=None):
-        """Reset internal state (used between epochs or sequences)."""
-        xp = backend.xp
-        self.h_state = None if batch_size is None else Tensor(
-            xp.zeros((batch_size, self.hidden_size), dtype=backend.DTYPE), requires_grad=True
-        )
+        """Clear stored state or allocate zeros for batch_size (int), including LSTM memory."""
+        self.h_state = None if batch_size is None else self._zero_state(batch_size)
 
     def initialize(self, input_shape):
+        """Initialize the cell for input_shape=(timesteps, features)."""
         timesteps, features = input_shape
         self.cell.initialize((features,))
         self.output_shape = (
@@ -71,57 +77,54 @@ class RecurrentBase(BaseLayer):
             (self.hidden_size,)
         )
 
-    def forward(self, inputs: Tensor) -> Tensor:
-        """
-        Forward pass through recurrent sequence with dropout, mixed precision, and stateful control.
+    def forward(self, inputs: Tensor, initial_state=None, return_state=False):
+        """Unroll the cell with one recurrent dropout mask per sequence.
 
         Args:
-            inputs (Tensor): (batch, timesteps, features)
-            training (bool): Whether in training mode
+            inputs (Tensor): Sequence of shape (batch, timesteps, features).
+            initial_state (Tensor or tuple, optional): Hidden state (batch, hidden_size)
+                or LSTM pair (h, c) of that shape. Defaults to stored state in
+                stateful mode and zeros otherwise.
+            return_state (bool): Also return the differentiable final state (default False).
 
         Returns:
-            Tensor: Output (batch, hidden_size) or (batch, timesteps, hidden_size)
+            Tensor or tuple: Last hidden state or all hidden states stacked on
+            axis 1, paired with the final state if requested.
+
+        Raises:
+            ValueError: If recurrent_keep_prob is outside (0, 1].
         """
-        xp = backend.xp
-        from lunarlearn.core.tensor import RecurrentDropout
+        from lunarlearn.core.tensor.utils import RecurrentDropout
 
-        batch_size, timesteps, features = inputs.shape
+        batch_size, timesteps, _ = inputs.shape
+        state = initial_state
+        if state is None and self.stateful:
+            state = self.h_state
+        if state is None:
+            state = self._zero_state(batch_size)
 
-        # Initialize or reuse hidden state
-        h = (
-            self.h_state
-            if self.stateful and self.h_state is not None
-            else Tensor(xp.zeros((batch_size, self.hidden_size), dtype=backend.DTYPE), requires_grad=True)
-        )
+        dropout = RecurrentDropout((batch_size, self.hidden_size), self.recurrent_keep_prob, self.training)
+        is_lstm = isinstance(self.cell, LSTMCell)
+        if is_lstm:
+            h, c = state
+        else:
+            h = state
 
         hs = []
-        self.x_cache, self.h_cache = inputs, []
-
-        # Pre-create dropout mask once per sequence
-        dropout = RecurrentDropout((batch_size, self.hidden_size), self.recurrent_keep_prob, self.training)
-
         for t in range(timesteps):
             x_t = inputs[:, t, :]
-
-            # Recurrent Dropout
-            h = dropout(h)
-
-            # Forward step
-            h = self.cell.forward(x_t, h)
-
-            h_cache_entry = h.astype(backend.DTYPE, copy=False)
-            self.h_cache.append(h_cache_entry)
+            # Mask only the hidden connection, leaving the LSTM memory path intact.
+            if is_lstm:
+                h, c = self.cell(x_t, (dropout(h), c))
+            else:
+                h = self.cell(x_t, dropout(h))
             if self.return_sequences:
-                hs.append(h_cache_entry)
+                hs.append(h.astype(backend.DTYPE, copy=False))
 
-        # Stateful Handling
+        state = (h, c) if is_lstm else h
         if self.stateful:
-            self.h_state = h.detach()  # store FP32 master hidden state
+            # Only implicit carry between batches truncates backpropagation.
+            self.h_state = (h.detach(), c.detach()) if is_lstm else h.detach()
 
-        # Output Formatting
-        if self.return_sequences:
-            out = ops.stack(hs, axis=1)  # (batch, timesteps, hidden)
-        else:
-            out = h
-
-        return out
+        out = ops.stack(hs, axis=1) if self.return_sequences else h
+        return (out, state) if return_state else out

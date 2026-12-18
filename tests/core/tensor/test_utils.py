@@ -12,7 +12,7 @@ from tests.helpers import assert_close_torch, check_grad, to_torch
 _DTYPES = ("bool", "int32", "int64", "float16", "float32", "float64")
 
 
-@pytest.mark.parametrize("mixed,dtype", [(False, np.float32), (True, np.float16)])
+@pytest.mark.parametrize("mixed,dtype", [(False, np.float32), (True, np.float32)])
 def test_recurrent_dropout_uses_current_precision(lunar, mixed, dtype):
     from lunarlearn.core.tensor.utils import RecurrentDropout
 

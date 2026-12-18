@@ -95,7 +95,6 @@ def test_conv_restore(lunar, cls):
 
 
 @pytest.mark.parametrize("snapshot", [True, False])
-@pytest.mark.xfail(strict=True, reason="K-370")
 def test_conv_batch_lifetime(lunar, snapshot, monkeypatch):
     _check_cache(ConvLSTM(2), _random(2, 3, 3, 4, 5), snapshot, monkeypatch)
 

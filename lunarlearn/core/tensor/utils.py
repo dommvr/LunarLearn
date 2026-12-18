@@ -7,7 +7,6 @@ import numpy as np
 import lunarlearn.core.backend.backend as backend
 from .tensor import Tensor, _checkpoint_scope, _CheckpointScope, _external_inputs
 from .parameter import Parameter
-from . import ops
 
 
 def ensure_tensor(obj, dtype=None, like=None, device=None):
@@ -1701,8 +1700,16 @@ class RecurrentDropout:
     """
     Recurrent dropout with fixed mask across timesteps.
 
-    During training, generates a single mask of shape (1, batch_size, *feature_dims)
-    and reuses it for every timestep. During evaluation, acts as identity.
+    Training returns h * Bernoulli(keep_prob) / keep_prob with a single
+    mask per sequence. Evaluation returns h unchanged.
+
+    Args:
+        mask_shape (tuple[int, ...]): Shape of one hidden state, including batch.
+        keep_prob (float): Probability of retaining a unit in (0, 1].
+        training (bool): Enable dropout (default True).
+
+    Raises:
+        ValueError: If keep_prob is outside (0, 1].
 
     Usage:
         dropout = RecurrentDropout((batch_size, hidden_size), keep_prob, training=True)
@@ -1710,19 +1717,23 @@ class RecurrentDropout:
             h = dropout(h)  # same mask every step
     """
     def __init__(self, mask_shape: tuple[int, ...], keep_prob: float, training: bool = True):
+        from lunarlearn.amp import amp
+
+        if not 0 < keep_prob <= 1:
+            raise ValueError(f"keep_prob must be in (0, 1], got {keep_prob}")
+
         xp = backend.xp
         self.training = training
-        dtype = backend.C_DTYPE if backend.MIXED_PRECISION else backend.DTYPE
+        dtype = backend.DTYPE
+        if amp.STATE.enabled:
+            dtype = backend.C_DTYPE if amp.STATE.compute_dtype is None else amp.STATE.compute_dtype
 
-        if self.training and 0 < keep_prob < 1.0:
+        if self.training and keep_prob < 1:
             mask = (xp.random.rand(*mask_shape) < keep_prob).astype(dtype)
             mask = Tensor(mask, requires_grad=False, dtype=dtype)
 
             # Scaling factor
             scale = Tensor(1.0 / keep_prob, requires_grad=False, dtype=dtype)
-        elif self.training and keep_prob < 0:
-            mask = ops.zeros(mask_shape, dtype=dtype)
-            scale = ops.zeros((), dtype=dtype)
         else:
             mask = None
             scale = None

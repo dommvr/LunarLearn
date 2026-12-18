@@ -21,11 +21,14 @@ class LSTM(RecurrentBase):
             Defaults to False.
         recurrent_keep_prob (float, optional): Dropout keep probability for recurrent state.
             Defaults to 1.0.
+        zero_bias (bool): Initialize ordinary biases to zero (default True).
+        bias (bool): Include bias parameters (default True).
+        forget_bias (float): Total forget offset split across both biases (default 1.0).
     """
     def __init__(self, hidden_size, return_sequences=False,
                  activation="tanh", w_init="auto", uniform=False, gain=1,
                  stateful=False, recurrent_keep_prob=1.0, zero_bias=True, forget_bias=1.0, bias=True):
-        super().__init__(LSTMCell, hidden_size, return_sequences,
-                         activation, w_init, uniform, gain,
-                         stateful=stateful, recurrent_keep_prob=recurrent_keep_prob,
-                         zero_bias=zero_bias, forget_bias=forget_bias, bias=bias)
+        cell = LSTMCell(hidden_size, activation, w_init, uniform, gain,
+                        zero_bias=zero_bias, forget_bias=forget_bias, bias=bias)
+        super().__init__(cell, hidden_size, return_sequences,
+                         stateful=stateful, recurrent_keep_prob=recurrent_keep_prob)

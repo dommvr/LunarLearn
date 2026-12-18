@@ -22,6 +22,8 @@ class RNNCell(BaseLayer):
         uniform (bool, optional): Whether to use uniform distribution for initialization.
             Defaults to False.
         gain (float, optional): Scaling gain for initialization. Defaults to 1.
+        zero_bias (bool): Initialize ordinary biases to zero (default True).
+        bias (bool): Include bias parameters (default True).
 
     Returns:
         Tensor: Hidden state at current timestep of shape `(batch, hidden_size)`.
@@ -42,13 +44,15 @@ class RNNCell(BaseLayer):
         self.bhh = None
 
     def initialize(self, input_shape):
-        from lunarlearn.nn.initializations import initialize_weights
+        """Initialize parameters for one timestep with input_shape=(features,)."""
+        from lunarlearn.nn.initializations.initializations import initialize_weights
 
         n_in = input_shape[-1]
         hs = self.hidden_size
+        # Compute fan_in in (out, in) order, then store (in, out) for x_t @ W.
 
         Wxh, bxh = initialize_weights(
-            (n_in, hs), (1, hs), self.w_init, self.activation,
+            (hs, n_in), (1, hs), self.w_init, self.activation,
             uniform=self.uniform, gain=self.gain,
             zero_bias=self.zero_bias, bias=self.bias
         )
@@ -58,7 +62,7 @@ class RNNCell(BaseLayer):
             zero_bias=self.zero_bias, bias=self.bias
         )
 
-        self.Wxh = Parameter(Wxh, requires_grad=True)
+        self.Wxh = Parameter(Wxh.T, requires_grad=True)
         self.Whh = Parameter(Whh, requires_grad=True)
         if self.bias:
             self.bxh = Parameter(bxh, requires_grad=True)
@@ -69,8 +73,13 @@ class RNNCell(BaseLayer):
         self.output_shape = (self.hidden_size,)
 
     def forward(self, x_t: Tensor, h_prev: Tensor) -> Tensor:
+        """Update h of shape (batch, hidden_size) from x_t of shape (batch, features)."""
+        from lunarlearn.nn.activations.activations import get_activation
+
+        if self.Wxh is None:
+            self.initialize(x_t.shape[1:])
+
         xp = backend.xp
-        from lunarlearn.nn.activations import get_activation
 
         Wxh = self.Wxh.to_compute()
         Whh = self.Whh.to_compute()

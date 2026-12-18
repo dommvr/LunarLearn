@@ -135,7 +135,6 @@ def test_cell_gradients(ops_backend, cls, bias):
 
 
 @pytest.mark.parametrize("cls", CELLS)
-@pytest.mark.xfail(strict=True, reason="K-296")
 def test_lazy_cell_and_restore(lunar, cls):
     cell = cls(4)
     name = INPUTS[cls][0]
@@ -152,7 +151,6 @@ def test_lazy_cell_and_restore(lunar, cls):
 
 @pytest.mark.parametrize("cls", CELLS)
 @pytest.mark.parametrize("mode,variance,uniform", [("he", 2, False), ("lecun", 1, True)])
-@pytest.mark.xfail(strict=True, reason="K-265")
 def test_input_fan(lunar, cls, mode, variance, uniform):
     cell = cls(64, w_init=mode, uniform=uniform, gain=1.5)
     cell.initialize((256,))
@@ -166,7 +164,6 @@ def test_input_fan(lunar, cls, mode, variance, uniform):
 
 
 @pytest.mark.parametrize("cls", [LSTMCell, GRUCell])
-@pytest.mark.xfail(strict=True, reason="K-372")
 def test_candidate_activation(lunar, cls):
     if "activation" not in inspect.signature(cls).parameters:
         return
@@ -198,7 +195,6 @@ def test_forget_bias(lunar, bias):
 @pytest.mark.parametrize("cls", LAYERS)
 @pytest.mark.parametrize("options", [{}, {"bias": False}, {"return_sequences": True, "zero_bias": False}])
 @pytest.mark.parametrize("ops_backend", DEVICES, indirect=True)
-@pytest.mark.xfail(strict=True, reason="K-061")
 def test_sequence(ops_backend, cls, options):
     if backend.get_device() == "gpu":
         backend.set_dtype("float32")
@@ -218,7 +214,6 @@ def test_sequence(ops_backend, cls, options):
     assert all(a is b for a, b in zip(params, layer.parameters(), strict=True))
 
 
-@pytest.mark.xfail(strict=True, reason="K-061")
 def test_sequence_forget_bias(lunar):
     layer = LSTM(4, forget_bias=2.5)
     layer(_random(2, 6, 3))
@@ -226,7 +221,6 @@ def test_sequence_forget_bias(lunar):
 
 
 @pytest.mark.parametrize("cls", LAYERS)
-@pytest.mark.xfail(strict=True, reason="K-061")
 def test_sequence_restore(lunar, cls):
     layer = cls(4)
     name = INPUTS[type(layer.cell)][0]
@@ -241,7 +235,6 @@ def test_sequence_restore(lunar, cls):
 
 
 @pytest.mark.parametrize("cls", CELLS)
-@pytest.mark.xfail(strict=True, reason="K-369")
 def test_explicit_state(lunar, cls):
     layer = RecurrentBase(cls, 4, return_sequences=True)
     layer.initialize((6, 3))
@@ -261,7 +254,6 @@ def test_explicit_state(lunar, cls):
 
 
 @pytest.mark.parametrize("cls", LAYERS)
-@pytest.mark.xfail(strict=True, reason="K-061")
 def test_stateful_reset(lunar, cls):
     layer = cls(4, return_sequences=True, stateful=True)
     x = _random(2, 6, 3)
@@ -297,7 +289,6 @@ def _check_cache(layer, x, snapshot, monkeypatch):
 
 
 @pytest.mark.parametrize("snapshot", [True, False])
-@pytest.mark.xfail(strict=True, reason="K-370")
 def test_batch_lifetime(lunar, snapshot, monkeypatch):
     layer = RecurrentBase(RNNCell, 4)
     layer.initialize((6, 3))
@@ -305,7 +296,6 @@ def test_batch_lifetime(lunar, snapshot, monkeypatch):
 
 
 @pytest.mark.parametrize("prob", [-0.1, 0, 1.1])
-@pytest.mark.xfail(strict=True, reason="K-371")
 def test_dropout_probability(lunar, prob):
     with pytest.raises(ValueError):
         RecurrentDropout((3, 4), prob)
@@ -328,8 +318,8 @@ def test_fixed_mask(lunar, training, prob):
 
 
 @pytest.mark.parametrize("ops_backend,active", [
-    pytest.param("cpu", False, marks=pytest.mark.xfail(strict=True, reason="K-351")),
-    pytest.param("gpu", False, marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-351")]),
+    pytest.param("cpu", False),
+    pytest.param("gpu", False, marks=pytest.mark.gpu),
     pytest.param("gpu", True, marks=pytest.mark.gpu),
 ], indirect=["ops_backend"])
 def test_mask_precision(ops_backend, active, monkeypatch):
@@ -345,7 +335,6 @@ def test_mask_precision(ops_backend, active, monkeypatch):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
-@pytest.mark.xfail(strict=True, reason="K-351")
 def test_mask_after_autocast(ops_backend, monkeypatch):
     monkeypatch.setattr(amp, "STATE", amp._AmpState())
     backend.set_dtype("float32")
@@ -360,7 +349,6 @@ def test_mask_after_autocast(ops_backend, monkeypatch):
 @pytest.mark.gpu
 @pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
 @pytest.mark.parametrize("cls", LAYERS)
-@pytest.mark.xfail(strict=True, reason="K-061")
 def test_sequence_autocast(ops_backend, cls, monkeypatch):
     monkeypatch.setattr(amp, "STATE", amp._AmpState())
     backend.set_dtype("float32")
@@ -370,7 +358,6 @@ def test_sequence_autocast(ops_backend, cls, monkeypatch):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("cls", [LSTM, GRU])
-@pytest.mark.xfail(strict=True, reason="K-061")
 def test_marked_sum(lunar, cls):
     from lunarlearn.nn.optim.optimizers.adam import Adam
 

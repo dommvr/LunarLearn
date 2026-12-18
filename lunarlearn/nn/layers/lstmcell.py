@@ -12,7 +12,7 @@ class LSTMCell(BaseLayer):
         i_t = sigmoid(x_t @ Wi + h_{t-1} @ Ui + bi)
         f_t = sigmoid(x_t @ Wf + h_{t-1} @ Uf + bf)
         o_t = sigmoid(x_t @ Wo + h_{t-1} @ Uo + bo)
-        g_t = tanh(x_t @ Wg + h_{t-1} @ Ug + bg)
+        g_t = activation(x_t @ Wg + h_{t-1} @ Ug + bg)
         c_t = f_t * c_{t-1} + i_t * g_t
         h_t = o_t * tanh(c_t)
 
@@ -27,6 +27,9 @@ class LSTMCell(BaseLayer):
         uniform (bool, optional): Whether to use uniform weight initialization.
             Defaults to False.
         gain (float, optional): Scaling gain for initialization. Defaults to 1.
+        zero_bias (bool): Initialize ordinary biases to zero (default True).
+        bias (bool): Include bias parameters (default True).
+        forget_bias (float): Total forget offset split across both biases (default 1.0).
 
     Returns:
         Tuple[Tensor, Tensor]: `(h_t, c_t)` — updated hidden and cell states.
@@ -43,29 +46,30 @@ class LSTMCell(BaseLayer):
         self.bias = bias
 
     def initialize(self, input_shape):
-        from lunarlearn.nn.initializations import initialize_weights
+        """Initialize parameters for one timestep with input_shape=(features,)."""
+        from lunarlearn.nn.initializations.initializations import initialize_weights
 
         n_in = input_shape[-1]
         hs = self.hidden_size
 
         # Input gates
         self.Wi, self.bi = initialize_weights(
-            (n_in, hs), (1, hs), self.w_init, self.activation,
+            (hs, n_in), (1, hs), self.w_init, self.activation,
             self.uniform, self.gain,
             zero_bias=self.zero_bias, bias=self.bias
         )
         self.Wf, self.bf = initialize_weights(
-            (n_in, hs), (1, hs), self.w_init, self.activation,
+            (hs, n_in), (1, hs), self.w_init, self.activation,
             self.uniform, self.gain,
             bias_value=self.forget_bias, bias=self.bias
         )
         self.Wo, self.bo = initialize_weights(
-            (n_in, hs), (1, hs), self.w_init, self.activation,
+            (hs, n_in), (1, hs), self.w_init, self.activation,
             self.uniform, self.gain,
             zero_bias=self.zero_bias, bias=self.bias
         )
         self.Wg, self.bg = initialize_weights(
-            (n_in, hs), (1, hs), self.w_init, self.activation,
+            (hs, n_in), (1, hs), self.w_init, self.activation,
             self.uniform, self.gain,
             zero_bias=self.zero_bias, bias=self.bias
         )
@@ -96,6 +100,9 @@ class LSTMCell(BaseLayer):
                      "bi", "bf", "bo", "bg", "ubi", "ubf", "ubo", "ubg"]:
             arr = getattr(self, name, None)
             if arr is not None:
+                # Input matrices use (out, in) for fan_in and (in, out) for x_t @ W.
+                if name.startswith("W"):
+                    arr = arr.T
                 setattr(self, name, Parameter(arr, requires_grad=True))
 
         self._apply_param_settings()
@@ -103,6 +110,12 @@ class LSTMCell(BaseLayer):
         self.output_shape = (self.hidden_size,)
 
     def forward(self, x_t, h_prev_c_prev):
+        """Update (h, c) of shape (batch, hidden_size) from x_t of shape (batch, features)."""
+        from lunarlearn.nn.activations.activations import get_activation
+
+        if getattr(self, "Wi", None) is None:
+            self.initialize(x_t.shape[1:])
+
         xp = backend.xp
         h_prev, c_prev = h_prev_c_prev
 
@@ -120,7 +133,8 @@ class LSTMCell(BaseLayer):
         i_t = ops.sigmoid(ops.matmul(x_t, Wi) + ops.matmul(h_prev, Ui) + bi + ubi)
         f_t = ops.sigmoid(ops.matmul(x_t, Wf) + ops.matmul(h_prev, Uf) + bf + ubf)
         o_t = ops.sigmoid(ops.matmul(x_t, Wo) + ops.matmul(h_prev, Uo) + bo + ubo)
-        g_t = ops.tanh(ops.matmul(x_t, Wg) + ops.matmul(h_prev, Ug) + bg + ubg)
+        activation = get_activation(self.activation)
+        g_t = activation(ops.matmul(x_t, Wg) + ops.matmul(h_prev, Ug) + bg + ubg)
 
         c_t = f_t * c_prev + i_t * g_t
         h_t = o_t * ops.tanh(c_t)
