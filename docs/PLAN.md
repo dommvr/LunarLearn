@@ -338,7 +338,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.14a | T+N | Drobne poprawki po F3.9N-C i F3.10N-C: rozgrzewka `CheckpointBlock`, `output_shape` w `Reshape`, walidacja `PatchMerging`, `LinearAttention` w `autocast` i z maską paddingu, przycinanie odległości `rel_bias` | torch, licznik wywołań | K-455, K-456, K-457, K-465, K-467, K-468 | Codex · medium, C: Claude Code · high |
 | F3.14b | T+N | Rdzeń: reguła wsteczna dostaje gradient jako argument, graf bez `backward` zwalnia się bez `gc` (D-091) | słabe referencje i pula CuPy przy wyłączonym `gc`, rejestr op-ów | K-421 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.14c | S | `scripts/remote_gpu.py` w Git Bash: ścieżka `known_hosts` bez cudzysłowów, test opcji przez `ssh -G` | `ssh -G` | K-472 | Codex · medium |
-| F3.14d | T+N | Po przeglądzie F3.14a-C: rozgrzewka `CheckpointBlock` dla warstwy z własnymi leniwymi wagami i podwarstwą (MHA), walidacja `max_len` w `MultiHeadAttention` (D-095) | licznik wywołań, wynik przeliczenia równy forwardowi | K-473, K-474 | Codex · medium |
+| F3.14d | T+N | Po przeglądzie F3.14a-C: rozgrzewka `CheckpointBlock` dla warstwy z własnymi leniwymi wagami i podwarstwą (MHA), walidacja `max_len` w `MultiHeadAttention`, `max_len` z `Transformer` przez bloki do MHA w trybie relative (D-095) | licznik wywołań, wynik przeliczenia równy forwardowi, kształt tabeli `rel_bias` | K-473, K-474 | Codex · medium |
 | F3.15 | T, N | RNN, LSTM, GRU i komórki, `RecurrentDropout`, ConvLSTM | torch, wzór | K-060, K-061, K-265, K-296, K-351, K-369–K-372 | Codex · high, C: Claude Code · high |
 | F3.16 | T+N | Pozostałe straty i `GANLoss` | torch, wzór | K-231, K-373 | Codex · medium, C: Claude Code · high |
 | F3.17 | T, N | ResBlocki | torch | K-304, K-351, K-401 | Codex · high, C: Claude Code · high |
@@ -1832,15 +1832,16 @@ Nie zmieniaj kodu w lunarlearn/ ani istniejących testów. Pod nie jest potrzebn
 Na koniec `pytest` i `ruff check scripts tests/scripts`. Commit: "F3.14c: ...".
 ```
 
-#### F3.14d — rozgrzewka `CheckpointBlock` i `max_len` w MHA (T+N)
+#### F3.14d — rozgrzewka `CheckpointBlock` i `max_len` w MHA i blokach (T+N)
 
 **Agent · effort:** Codex · medium
 
 ```text
 Zadanie F3.14d (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
 Przeczytaj też wstęp „Faza F3” w §6 i w docs/STATUS.md K-455, K-473, K-474, D-086, D-095 oraz „Przegląd F3.14a-C”.
-Zakres testów: tests/nn/layers/test_utility_layers.py i tests/nn/transformer/test_multihead_attention.py (istniejących nie zmieniaj).
-Zakres naprawy: lunarlearn/nn/layers/checkpoint_block.py i lunarlearn/nn/transformer/multihead_attention.py.
+Zakres testów: tests/nn/layers/test_utility_layers.py, tests/nn/transformer/test_multihead_attention.py, test_blocks.py i test_transformer.py
+(istniejących nie zmieniaj). Zakres naprawy: lunarlearn/nn/layers/checkpoint_block.py oraz w lunarlearn/nn/transformer/ multihead_attention.py,
+encoder_block.py, decoder_block.py i transformer.py. `vit.py` nie zmieniaj (F3.19).
 
 COMMIT 1 — testy, bez zmian w kodzie biblioteki.
 1. K-473: własna warstwa `BaseLayer` (`trainable=True`) owija `MultiHeadAttention(8, 2, keep_prob=0.5)`, zwraca pierwszy element jej wyniku
@@ -1849,13 +1850,21 @@ COMMIT 1 — testy, bez zmian w kodzie biblioteki.
    Testy F3.9, F3.9N-C i F3.14a dla `CheckpointBlock` (leniwy, zagnieżdżony, bez wag) nadal przechodzą.
 2. K-474: `MultiHeadAttention(12, 3, pos_mode="relative", max_len=v)` dla v = 0, −1 i 2.5 → `ValueError` z wartością już w konstruktorze.
    `max_len=None` i dodatnia liczba całkowita, także `np.int64`, działają jak w testach F3.14a.
+3. `max_len` w blokach (D-095): `EncoderBlock(..., pos_mode="relative", max_len=6)` i `DecoderBlock(...)` z tym samym argumentem po pierwszym
+   wywołaniu długości 2 mają w MHA uwagi własnej tabelę (H, 11). Uwaga krzyżowa `DecoderBlock` nie tworzy tabeli (D-085). `max_len=None` zostawia
+   zakres z pierwszego wywołania (testy F3.11). `Transformer(..., pos_mode="relative", max_len=8)` w wariantach decoder-only i encoder-decoder:
+   po wywołaniu długości 3 każda tabela uwagi własnej ma kształt (H, 15), a stan wczytany do nowego modelu daje ten sam wynik dla długości 3 i 8.
 Kontrola czułości: rozgrzewka znowu tylko dla liści, rozgrzewka w każdym kroku, flaga rozgrzewki ustawiona już w `__init__`,
-walidacja przepuszczająca 0, brak sprawdzenia typu (2.5).
+walidacja przepuszczająca 0, brak sprawdzenia typu (2.5), blok bez przekazania `max_len` do MHA, `DecoderBlock` przekazujący `max_len`
+tylko do uwagi krzyżowej, `Transformer` bez przekazania `max_len` do bloków.
 COMMIT 2 — naprawa. K-473: rozgrzewka tylko przy pierwszym forwardzie bloku (flaga w instancji), z warunkiem z F3.9N bez wymogu liścia:
 `BaseLayer` z `trainable=True`, bez parametrów i bez `output_shape`. Po pierwszym forwardzie wagi istnieją, więc kontenery bez wag nie wymuszają
 dalszych rozgrzewek. Popraw notatkę w docstringu `CheckpointBlock`. K-474: `ValueError` w `__init__`, gdy `max_len` nie jest `None` ani dodatnią
 liczbą całkowitą, np. `ValueError(f"max_len must be a positive integer or None, got {max_len}")`, oraz opis w docstringu.
-Usuń pustą linię między `keep_prob` i `max_len` w docstringu MHA. Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`.
+Usuń pustą linię między `keep_prob` i `max_len` w docstringu MHA. Bloki: `max_len=None` jako ostatni argument `EncoderBlock` i `DecoderBlock`
+(kolejność argumentów pozycyjnych bez zmian), przekazywany do MHA uwagi własnej. `Transformer` przekazuje swoje `max_len` do bloków nazwanym
+argumentem, więc w trybie relative tabela obejmuje odległości do ±(max_len − 1). Uzupełnij docstringi trzech klas. Zmiana publicznego API
+jest przyjęta w D-095. Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`.
 ```
 
 #### F3.15 — warstwy rekurencyjne (T)
@@ -2641,4 +2650,4 @@ Commit: "W{n}: ...".
 | 2026-12-16 | Agent włącza i wyłącza pod przez MCP RunPod (D-088, zmienia D-087). Skrypt ma komendy `pod --id/--address` i `check --wait`. AGENTS.md §4.1 dostał procedurę włączania i wyłączania oraz granice MCP, a `docs/REMOTE_GPU.md` nowe prompty konfiguracji. W F3.13 i F3.14 właściciel nie uruchamia już poda, a F3.14 ocenia, czy agenci go wyłączali. | Polecenie właściciela. Pod po każdym wznowieniu ma nowy adres, a ręczne włączanie i wyłączanie wymagało obecności właściciela przy każdym zadaniu. |
 | 2026-12-17 | Pod tworzy i zatrzymuje właściciel (D-090, zmienia D-088 i D-089). Przed F3.13, F3.14 i każdym zadaniem z dopiskiem „pod RTX 4090” powstaje nowy pod na Network Volume `77rwos9kxi` (EU-RO-1) ze środowiskiem. Agent tylko odczytuje stan i adres przez MCP, a poda nie włącza ani nie zatrzymuje. Notka w §2 i linie „Agent · effort” F3.13 i F3.14. | Decyzja właściciela po ponownej weryfikacji poda (Z-092). Zatrzymanego poda nie da się ponownie uruchomić, także z Network Volume, bo karty hosta szybko zajmuje ktoś inny. |
 | 2026-12-17 | Punkt kontrolny F3.14 (M3): M2 i M3 potwierdzone z zapisanych pomiarów RTX 4090. Nowe zadania F3.14b (T+N, reguła wsteczna dostaje gradient jako argument, K-421, D-091) z przeglądem F3.14b-C i F3.14c (S, K-472). F3.14a dostał kontrakt `Reshape` (D-092). Wstęp „Faza F3”, F3.15, F3.19, F3.26N i szkic F7 uwzględniają K-421. F3.27 i W3 mają dopisek „pod RTX 4090”, W3 status M3 według D-093. Szkic F4: K-471 i pomiar AMP (Z-087, Z-095), szkic F7: K-470. AGENTS.md §4.1: lokalnie `pytest -m "gpu and not slow"`, pełne `-m gpu` na podzie (D-094). | Pomiar F3.14: forward poza `no_grad()` trzymał 0,5–1,3 GiB na partię do `gc`, a pełne `pytest -m gpu` trwało 685 s na GTX 1060 i 107 s na RTX 4090. Właściciel przyjął wszystkie rekomendacje. |
-| 2026-12-18 | Przegląd F3.14a-C: nowe zadanie F3.14d (T+N, K-473 i K-474, D-095) po F3.14c w tabeli F3 i §6, bez przeglądu C. | Właściciel przyjął Z-096. Naprawa K-455 pomija rozgrzewkę bloku, w którym leniwe wagi ma tylko MHA, więc pierwszy krok z dropoutem daje zły gradient. |
+| 2026-12-18 | Przegląd F3.14a-C: nowe zadanie F3.14d (T+N, K-473 i K-474, D-095) po F3.14c w tabeli F3 i §6, bez przeglądu C. Na polecenie właściciela F3.14d obejmuje też przekazanie `max_len` z `Transformer` przez `EncoderBlock` i `DecoderBlock` do MHA. | Właściciel przyjął Z-096. Naprawa K-455 pomija rozgrzewkę bloku, w którym leniwe wagi ma tylko MHA, więc pierwszy krok z dropoutem daje zły gradient. |
