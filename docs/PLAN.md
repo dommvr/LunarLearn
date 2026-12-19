@@ -347,6 +347,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.18 | T, N | Inception, DeepSupervision | torch | K-402, K-403, K-495–K-497 | Codex · high, C: Claude Code · high |
 | F3.18a | T+N | Po przeglądzie F3.18N-C: Inception-ResNet i InceptionResNeXt z liniową 1×1 i skrótem tożsamościowym, konwolucje bez biasu przy normie, waga głowicy jako liczba, docstringi bloków (D-102) | torch, publikacje, liczba parametrów wzorem | K-498–K-501 | Codex · high, C: Claude Code · high |
 | F3.19 | T, N | ViT, Swin, `WindowAttention` | torch, publikacje | K-035, K-415, K-416 | Codex · high, C: Claude Code · high |
+| F3.19a | T+N | Po przeglądzie F3.19N-C: Swin bez przesunięcia przy siatce nie większej od okna, czytelny błąd siatki niepasującej do okna, ViT odrzuca obraz innego rozmiaru przy tabeli pozycji, inicjalizacja odchyleń względnych (D-105) | torch według kodu autorów Swin, publikacje | K-522, K-523, K-524, K-526 | Codex · high, C: Claude Code · high |
 | F3.20 | T, N | AdaGrad, AdaDelta, RMSProp, LAMB, AdaBound, Nadam, RAdam, RAdamW | `torch.optim`, publikacje | K-270, K-271, K-288, K-297, K-332, K-376, K-377, K-383 | Codex · high, C: Claude Code · high |
 | F3.21 | T, N | Adan, QHAdam, QHAdamW, Ranger, Ranger21, AdaNorm, Lion | publikacje | K-270, K-271, K-288, K-332, K-333, K-374, K-375, K-378, K-383 | Codex · high, C: Claude Code · high |
 | F3.22 | T, N | AdaFactor, Sophia, Shampoo, Muon | `torch.optim`, publikacje | K-222, K-271, K-288, K-332, K-379–K-382 | Codex · high, C: Claude Code · high |
@@ -356,7 +357,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.26 | T, N | WeightNorm, SpectralNorm i warstwa-wrapper (D-007, D-077), a także para (h, c) w `initial_state` LSTM (D-099) | torch | K-015, K-097, K-399, K-400, K-480 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.27 | R | Punkt kontrolny F3 → rozpisanie F4 | | | Claude Code · xhigh · pod RTX 4090 |
 
-**Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.2 → F3.2a → F3.9. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18. F3.15 → F3.15a. F3.17 → F3.17a. F3.18 → F3.18a.
+**Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.2 → F3.2a → F3.9. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18. F3.15 → F3.15a. F3.17 → F3.17a. F3.18 → F3.18a. F3.19 → F3.19a.
 F3.5 → F3.6 i F3.17. F3.8 → F3.8a → F3.11 i F3.13. F3.14b → F3.15 (testy pamięci stanów) i F3.26 (iteracja potęgowa). F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.22. F3.23 → F3.24. Zadania F3.16 i F3.20–F3.26 nie zależą
 od warstw, więc mogą iść wcześniej, gdy inne zadanie utknie.
 
@@ -448,7 +449,13 @@ go nie buduje. To samo w karze gradientowej (`nn/gans/utils.py:76`, `interp.deta
 K-417: `GPT2` podaje `pad_idx` pozycyjnie jako `tgt`, a `generate` zawsze zwraca generator i używa `concatenate(dim=)`.
 K-470 (Z-087): `generate` w GPT2, LLaMA i T5 przy cache podaje całą sekwencję zamiast nowych tokenów, a T5 potrzebuje projekcji. Wzorem jest
 generowanie z cache w `examples/03_char_gpt.py`. K-269: BERT ma używać wspólnej wagi
-tak jak `Transformer` po F3.11. K-035 i K-416: te same błędy w `train/models/vision/swin.py`.
+tak jak `Transformer` po F3.11.
+Swin (Z-107, D-106): po F3.19a, przed testem L1, jedno zadanie N dla `train/models/vision/swin.py`. Zoo owija `nn.transformer.SwinTransformer`,
+więc poprawki F3.19N i F3.19a już ma. Zostają: krotki zamiast list w domyślnych `depths` i `num_heads` (K-035, dziś bez skutków, bo `SwinTransformer` kopiuje),
+`patch_size=4` domyślnie w `SwinTiny`, `SwinSmall`, `SwinBase` i docstringi (K-527), bias projekcji łatek (K-525). Przy rozpisaniu F7 (F3.27) rozstrzygnąć,
+czy `ConvPatchEmbedding` i `PatchEmbedding` dostają argument `bias` przekazywany przez `SwinTransformer` i `VisionTransformer`, czy bias na stałe.
+Test: konstrukcja i forward `SwinTiny()` na 224×224 (ok. 2,5 s na CPU w float32), liczba parametrów 28 288 354, 49 606 258 i 87 768 224
+(Swin-T, Swin-S, Swin-B według torchvision, 1000 klas).
 
 ### F8 — Nowe funkcje  *(szkic)*
 
@@ -2320,6 +2327,62 @@ Oprócz punktów szablonu sprawdź:
 4. Czy te same pomocniki w train/models/vision/swin.py mają te same błędy? Zapisz je dla F7.
 ```
 
+#### F3.19a — rozmiar wejścia w ViT i Swin (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F3.19a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
+Przeczytaj też wstęp „Faza F3” w §6 i w docs/STATUS.md K-521–K-524, K-526, D-104, D-105 oraz „Przegląd F3.19N-C”.
+Zakres testów: tests/nn/transformer/test_swin.py i test_vit.py. D-105 pozwala zmienić w `test_vit` tylko drugie wywołanie (dziś obraz 4×4 przy
+`img_size=6` we wszystkich trybach) zgodnie z pkt 3. Pozostałych asercji nie zmieniaj. Zakres naprawy: lunarlearn/nn/transformer/swin_block.py,
+swin_transformer.py, vit.py i attention/window_attention.py. `train/models/vision/` nie zmieniaj (F7, D-106).
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki.
+1. K-522 (D-105 b): blok z `shift_size > 0` nie przesuwa okien i nie używa maski, gdy min(H, W) <= window_size, jak `SwinTransformerBlock`
+   w microsoft/Swin-Transformer. Atrybut `shift_size` się nie zmienia. `SwinTransformer(patch_size=2, embed_dim=8, depths=(2, 2), num_heads=(2, 4),
+   window_size=4, mlp_ratio=1.5, n_classes=3)` na obrazach 16×16 i 16×32 (siatki 8×8 → 4×4 i 8×16 → 4×8): wynik, gradient wejścia i gradienty
+   wszystkich parametrów jak w referencji `_window_block` z przeglądu, z przesunięciem 2 w etapie 1 i 0 w obu blokach etapu 2, partie 2 i 1, CPU i GPU.
+   Ten sam `SwinBlock(8, 2, 4, 2)` na siatce 4×8 daje wynik bloku bez przesunięcia.
+2. K-523 (D-105 b): siatka etapu, której bok nie dzieli się przez okno albo jest od niego mniejszy, daje `ValueError` z siatką i `window_size`
+   zamiast błędu NumPy: obraz 12×12 przy łatce 2 i oknie 4 (siatka 6×6) oraz 8×8 przy oknie 4 (etap 2 ma siatkę 2×2). `SwinBlock` z L ≠ H·W
+   też daje `ValueError`.
+3. K-524 (D-105 a): `VisionTransformer` w trybach `learnable` i `sinusoidal` dla obrazu innego niż `img_size`×`img_size` (4×4, 6×4 i 8×8 przy
+   `img_size=6`) daje `ValueError` z rozmiarem obrazu i `img_size`. Tryby `none`, `rotary` i `alibi` dla obrazów 4×4 i 8×8 dają wynik i gradienty
+   jak `_reference`. W `test_vit` drugie wywołanie dla trybów z tabelą ma ten sam bok 6 i inną liczbę próbek, a dla pozostałych bok 4.
+4. K-526 (D-105 c): `relative_bias_table` po inicjalizacji `WindowAttention(64, 8, 7)` ma średnią bliską 0 i odchylenie standardowe w przedziale
+   (0,018; 0,022) przy stałym seedzie.
+Kontrola czułości: przesunięcie zostawione przy min(H, W) == window_size, przesunięcie zerowane osobno dla każdej osi (wariant torchvision),
+kontrola podzielności usunięta, kontrola rozmiaru ViT tylko dla `learnable`, tabela odchyleń z N(0, 1).
+
+COMMIT 2 — naprawa.
+- K-522: `SwinBlock.forward` liczy przesunięcie w miejscu użycia: 0, gdy min(H, W) <= window_size, w przeciwnym razie `shift_size`.
+  Okno się nie zmienia (tabela odchyleń ma rozmiar okna, a wagi zostają po zmianie rozdzielczości, K-521).
+- K-523: `SwinBlock.forward` sprawdza L == H·W oraz H % window_size == 0 i W % window_size == 0. Komunikat podaje siatkę, okno i radę (rozmiar
+  obrazu, przy którym każdy etap ma całe okna).
+- K-524: `VisionTransformer` zapisuje `img_size` i `pos_mode`. Dla `learnable` i `sinusoidal` sprawdza rozmiar obrazu przed łatkami.
+- K-526: `relative_bias_table` z N(0, 0,02²). Oryginalne `trunc_normal_(std=.02)` ma granice ±2, które przy tym odchyleniu nic nie obcinają.
+- Docstringi `SwinBlock`, `SwinTransformer` i `VisionTransformer` (NumPy-style): reguła przesunięcia, wymagania wobec siatki, rozmiar obrazu ViT
+  zależny od trybu pozycji, źródło (Liu i in. 2021 i kod autorów, Dosovitskiy i in. 2021 §3.2).
+Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`.
+```
+
+##### F3.19a-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F3.19a (testy i naprawa w dwóch commitach) na gałęzi rework: rozmiar wejścia w ViT i Swin (D-105). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F3” w §6 i prompty tego zadania. Zakres: commity z `git log --oneline --grep="^F3.19a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Czy zmiana `test_vit` ogranicza się do drugiego wywołania według D-105, a reszta asercji została?
+2. Niezależna referencja Swin w torch według kodu microsoft/Swin-Transformer (reguła min(H, W) <= window_size): obrazy, w których siatka któregoś
+   etapu równa się oknu na jednej i na obu osiach, oraz siatki większe od okna. Wynik i gradienty wszystkich parametrów na CPU i GPU.
+3. Czy komunikaty błędów Swin i ViT podają rozmiary i radę, a tryby ViT bez tabeli pozycji działają dla innych rozmiarów obrazu?
+```
+
 #### F3.20 — optymalizatory: AdaGrad, AdaDelta, RMSProp, LAMB, AdaBound, NAdam, RAdam, RAdamW (T)
 
 **Agent · effort:** Codex · high
@@ -2870,3 +2933,4 @@ Commit: "W{n}: ...".
 | 2026-12-19 | F3.18: K-495–K-497 (opcje gałęzi Inception, projekcja skrótu, rejestracja harmonogramów głowic w `Trainer`) wprost w tabeli F3, F3.18N i F3.18N-C (pkt 5). Zakres F3.18N obejmuje rejestrację harmonogramów w `train/trainer.py` bez zmian w `train/scheduler_manager/`. | Właściciel przyjął Z-102. Markery F3.18 wskazują tylko K-402 i K-403, a zasłonięte błędy blokują zaświecenie xfaili (AGENTS.md §5 pkt 9). |
 | 2026-12-19 | Przegląd F3.18N-C: nowe zadanie F3.18a (T+N, K-498–K-501, D-102) po F3.18N-C, a przed F3.19 w tabeli F3 i §6 (kolejność numeracji), z przeglądem F3.18a-C. Zależność F3.18 → F3.18a, W3 wymaga też F3.18a. | Właściciel przyjął Q-24 z rekomendacją i Z-103. Inception-ResNet bez liniowej 1×1 ma nieujemne residuum, a blok trafia do danych strony w W3 (`residual-inception.gradient-norms`). Biasy przed normą psują liczbę parametrów GoogLeNet w F7. |
 | 2026-12-19 | Przegląd F3.18a-C: zadanie N dla `train/models/vision/googlenet.py` (K-502, K-503) i K-504 (docstring V2) w szkicu F7, przed testem L1 GoogLeNet. Model według torchvision (D-103), z `kernel_5x5` w `InceptionV1Block` i `ceil_mode` w `MaxPool2D` i `AveragePool2D`. | Właściciel przyjął Z-104 i wybrał wariant torchvision, żeby dało się wczytać wagi. Model ma 381 248 parametrów więcej niż torchvision: 320 biasów łodygi przed BN i gałąź 5×5, którą torchvision buduje jako 3×3. Bez `ceil_mode` okna poolingu zaczynają się od −1 zamiast od 0. |
+| 2026-12-19 | Przegląd F3.19N-C: nowe zadanie F3.19a (T+N, K-522–K-524, K-526, D-105) po F3.19N-C, a przed F3.20 w tabeli F3 i §6, z przeglądem F3.19a-C. Zależność F3.19 → F3.19a. Zadanie N dla `train/models/vision/swin.py` (K-035, K-525, K-527, D-106) w szkicu F7 w miejscu zdania o K-035 i K-416. | Właściciel przyjął Z-106, Z-107 oraz Q-25 i Q-26 z rekomendacjami. Swin przesuwał okna przy siatce równej oknu (etap 4 Swin-T przy 224), a ViT po cichu obcinał tabelę pozycji dla innego rozmiaru obrazu. Liczba parametrów Swin w F7 wymaga biasu łatek. |
