@@ -456,6 +456,11 @@ więc poprawki F3.19N i F3.19a już ma. Zostają: krotki zamiast list w domyśln
 czy `ConvPatchEmbedding` i `PatchEmbedding` dostają argument `bias` przekazywany przez `SwinTransformer` i `VisionTransformer`, czy bias na stałe.
 Test: konstrukcja i forward `SwinTiny()` na 224×224 (ok. 2,5 s na CPU w float32), liczba parametrów 28 288 354, 49 606 258 i 87 768 224
 (Swin-T, Swin-S, Swin-B według torchvision, 1000 klas).
+W tym samym zadaniu K-528 (Z-108, D-107), z zakresem rozszerzonym o `nn/transformer/swin_transformer.py`: `SwinTransformer.forward` sprawdza rozmiar
+obrazu przed łatkami. Każdy bok musi być wielokrotnością `patch_size·window_size·2^(etapy−1)`, bo każdy etap potrzebuje całych okien. `ValueError` podaje
+rozmiar obrazu, pierwszy etap z niepasującą siatką, siatkę, okno, wymaganą wielokrotność i najbliższe poprawne rozmiary. Błąd w `SwinBlock.forward`
+zostaje dla bezpośredniego użycia bloku. Test: `SwinTransformer(patch_size=2, embed_dim=8, depths=(2, 2), num_heads=(2, 4), window_size=4)` na 8×8
+i 12×12 (wielokrotność 16) oraz `SwinTiny()` na 192×192 (wielokrotność 224) dają `ValueError` z rozmiarem obrazu i wielokrotnością.
 
 ### F8 — Nowe funkcje  *(szkic)*
 
@@ -2934,3 +2939,4 @@ Commit: "W{n}: ...".
 | 2026-12-19 | Przegląd F3.18N-C: nowe zadanie F3.18a (T+N, K-498–K-501, D-102) po F3.18N-C, a przed F3.19 w tabeli F3 i §6 (kolejność numeracji), z przeglądem F3.18a-C. Zależność F3.18 → F3.18a, W3 wymaga też F3.18a. | Właściciel przyjął Q-24 z rekomendacją i Z-103. Inception-ResNet bez liniowej 1×1 ma nieujemne residuum, a blok trafia do danych strony w W3 (`residual-inception.gradient-norms`). Biasy przed normą psują liczbę parametrów GoogLeNet w F7. |
 | 2026-12-19 | Przegląd F3.18a-C: zadanie N dla `train/models/vision/googlenet.py` (K-502, K-503) i K-504 (docstring V2) w szkicu F7, przed testem L1 GoogLeNet. Model według torchvision (D-103), z `kernel_5x5` w `InceptionV1Block` i `ceil_mode` w `MaxPool2D` i `AveragePool2D`. | Właściciel przyjął Z-104 i wybrał wariant torchvision, żeby dało się wczytać wagi. Model ma 381 248 parametrów więcej niż torchvision: 320 biasów łodygi przed BN i gałąź 5×5, którą torchvision buduje jako 3×3. Bez `ceil_mode` okna poolingu zaczynają się od −1 zamiast od 0. |
 | 2026-12-19 | Przegląd F3.19N-C: nowe zadanie F3.19a (T+N, K-522–K-524, K-526, D-105) po F3.19N-C, a przed F3.20 w tabeli F3 i §6, z przeglądem F3.19a-C. Zależność F3.19 → F3.19a. Zadanie N dla `train/models/vision/swin.py` (K-035, K-525, K-527, D-106) w szkicu F7 w miejscu zdania o K-035 i K-416. | Właściciel przyjął Z-106, Z-107 oraz Q-25 i Q-26 z rekomendacjami. Swin przesuwał okna przy siatce równej oknu (etap 4 Swin-T przy 224), a ViT po cichu obcinał tabelę pozycji dla innego rozmiaru obrazu. Liczba parametrów Swin w F7 wymaga biasu łatek. |
+| 2026-12-19 | Przegląd F3.19a-C: K-528 (błąd siatki Swin bez rozmiaru obrazu) w zadaniu N dla Swin w szkicu F7, z zakresem rozszerzonym o `nn/transformer/swin_transformer.py` (D-107). | Właściciel przyjął Z-108 z rekomendacją. Błąd z `SwinBlock` podaje siatkę etapu, której użytkownik nie zna, a Swin-T przy 192×192 zgłasza siatkę 48×48 zamiast wymaganej wielokrotności 224. |
