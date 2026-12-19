@@ -4,6 +4,20 @@ from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 
 
 class OneCycleLR(BaseScheduler):
+    """Use two cosine phases with inverse momentum (momentum, beta or beta1).
+
+    Args:
+        target (object): Object holding the scheduled scalar.
+        attr_name (str): Name of the scalar attribute.
+        max_value (float): Peak of the scheduled attribute.
+        total_steps (int): Cycle length, ending at total_steps - 1.
+        pct_start (float): Peak index is pct_start * total_steps - 1 (0.3).
+        div_factor (float): Divide max_value by this for the start (25).
+        final_div_factor (float): Divide the start by this for the end (1e4).
+        max_momentum (float): Momentum at either end (0.95).
+        min_momentum (float): Momentum at the peak (0.85).
+    """
+
     def __init__(
         self,
         target,
@@ -16,19 +30,6 @@ class OneCycleLR(BaseScheduler):
         max_momentum=0.95,
         min_momentum=0.85,
     ):
-        """
-        OneCycleLR Scheduler.
-
-        Args:
-            optimizer: Optimizer object (with learning_rate and learning_rate0).
-            max_lr: The peak learning rate reached during training.
-            total_steps: Total number of steps (epochs * steps_per_epoch, or manually passed).
-            pct_start: Fraction of total_steps where LR increases from initial_lr to max_lr.
-            div_factor: Determines initial_lr = max_lr / div_factor.
-            final_div_factor: Determines min_lr = initial_lr / final_div_factor.
-            max_momentum: Starting (high) momentum value.
-            min_momentum: Lowest momentum value during cycle.
-        """
         super().__init__(target, attr_name, mode="step")
         self.max_value = float(max_value)
         self.total_steps = int(total_steps)
@@ -43,40 +44,31 @@ class OneCycleLR(BaseScheduler):
         self.min_value = self.initial_value / self.final_div_factor
 
         super().set_new_value(self.initial_value)
-        if hasattr(self.target, "momentum"):
-            self.target.momentum = self.max_momentum
+        self._set_momentum(self.max_momentum)
+
+    def _set_momentum(self, value):
+        for name in ("momentum", "beta", "beta1"):
+            if hasattr(self.target, name) and name != self.attr_name:
+                setattr(self.target, name, float(value))
+                break
 
     def step(self, step=None):
+        """Update in place at a zero-based step (int), advancing if omitted."""
         xp = backend.xp
         step = super().step(step)
-        progress = step / float(self.total_steps)
-        base_value = self.initial_value
-
-        # -------------------
-        # Learning Rate
-        # -------------------
-        if progress <= self.pct_start:
-            # Phase 1: increase LR linearly
-            scale = progress / self.pct_start
-            new_value = base_value + (self.max_value - base_value) * scale
+        # Both phase endpoints are zero-based, including fractional peaks.
+        peak = self.pct_start * self.total_steps - 1
+        last = self.total_steps - 1
+        index = min(step, last)
+        if index <= peak:
+            progress = index / peak if peak > 0 else 1.0
+            weight = 0.5 * (1 - xp.cos(xp.pi * progress))
+            low = self.initial_value
         else:
-            # Phase 2: cosine decay
-            scale = (progress - self.pct_start) / (1 - self.pct_start)
-            new_value = self.min_value + 0.5 * (self.max_value - self.min_value) * (1 + xp.cos(xp.pi * scale))
+            progress = (index - peak) / (last - peak)
+            weight = 0.5 * (1 + xp.cos(xp.pi * progress))
+            low = self.min_value
 
-        super().set_new_value(new_value)
-
-        # -------------------
-        # Momentum
-        # -------------------
-        if hasattr(self.target, "momentum"):
-            if progress <= self.pct_start:
-                # Phase 1: momentum decreases linearly (inverse to LR)
-                scale = progress / self.pct_start
-                mom = self.max_momentum - (self.max_momentum - self.min_momentum) * scale
-            else:
-                # Phase 2: momentum increases back via cosine
-                scale = (progress - self.pct_start) / (1 - self.pct_start)
-                mom = self.min_momentum + 0.5 * (self.max_momentum - self.min_momentum) * (1 + xp.cos(xp.pi * scale))
-
-            self.target.momentum = float(mom)
+        # The same cosine weight moves momentum in the opposite direction.
+        super().set_new_value(low + (self.max_value - low) * weight)
+        self._set_momentum(self.max_momentum - (self.max_momentum - self.min_momentum) * weight)

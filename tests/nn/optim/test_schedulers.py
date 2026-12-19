@@ -93,54 +93,42 @@ CASES = [
     # K-547: after construction the amplitude is zero.
     *[pytest.param(s.WarmRestartsCosineAnnealing, dict(min_value=LOW, max_value=0.5, milestone=3, multiplier=m),
                    _torch(ref.CosineAnnealingWarmRestarts, initial=0.5, T_0=3, T_mult=m, eta_min=LOW),
-                   24, id=f"restarts-{m}", marks=pytest.mark.xfail(strict=True, reason="K-226"))
+                   24, id=f"restarts-{m}")
       for m in (1, 2)],
     pytest.param(s.FlatAnnealing, dict(max_epochs=8, flat_fraction=0.25, min_value=LOW),
-                 _formula(lambda i: _cosine(BASE, max(i - 2, 0) / 6)), 12,
-                 marks=pytest.mark.xfail(strict=True, reason="K-387")),
+                 _formula(lambda i: _cosine(BASE, max(i - 2, 0) / 6)), 12),
     # ULMFiT, eq. 3. The nonzero lower bound is the peak divided by ratio.
     pytest.param(s.SlantedTriangularLR, dict(max_epochs=8, cut_frac=0.25, ratio=10),
-                 _formula(lambda i: LOW + 0.18 * max(0, min(i / 2, (8 - i) / 6))), 12,
-                 marks=pytest.mark.xfail(strict=True, reason="K-387")),
+                 _formula(lambda i: LOW + 0.18 * max(0, min(i / 2, (8 - i) / 6))), 12),
     pytest.param(s.LinearWarmup, dict(warmup_epochs=3, total_epochs=8, min_value=LOW),
-                 _formula(lambda i: LOW + 0.18 * ((i + 1) / 3 if i < 3 else max(0, (8 - i) / 5))), 12,
-                 marks=pytest.mark.xfail(strict=True, reason="K-386")),
+                 _formula(lambda i: LOW + 0.18 * ((i + 1) / 3 if i < 3 else max(0, (8 - i) / 5))), 12),
     pytest.param(s.ExponentialWarmup, dict(warmup_epochs=3),
-                 _formula(lambda i: BASE * expm1(min(i + 1, 3) / 3) / expm1(1)), 8,
-                 marks=pytest.mark.xfail(strict=True, reason="K-386")),
+                 _formula(lambda i: BASE * expm1(min(i + 1, 3) / 3) / expm1(1)), 8),
     # K-387 also affects both tails.
     pytest.param(s.ExponentialWarmup, dict(warmup_epochs=3, max_epochs=8, min_value=LOW),
                  _formula(lambda i: BASE * expm1((i + 1) / 3) / expm1(1) if i < 3
-                          else LOW + 0.18 * max(0, (8 - i) / 5)), 12,
-                 marks=pytest.mark.xfail(strict=True, reason="K-386")),
+                          else LOW + 0.18 * max(0, (8 - i) / 5)), 12),
     pytest.param(s.WarmCosineAnnealing, dict(warmup_epochs=3, max_epochs=8, min_value=LOW),
-                 _formula(lambda i: BASE * (i + 1) / 3 if i < 3 else _cosine(BASE, (i - 3) / 5)), 12,
-                 marks=pytest.mark.xfail(strict=True, reason="K-386")),
+                 _formula(lambda i: BASE * (i + 1) / 3 if i < 3 else _cosine(BASE, (i - 3) / 5)), 12),
     pytest.param(s.Noam, dict(model_dim=16, warmup_steps=4, factor=1.5),
-                 _formula(lambda i: 1.5 / 4 * min((i + 1) / 8, 1 / sqrt(i + 1))), 12,
-                 marks=pytest.mark.xfail(strict=True, reason="K-386")),
+                 _formula(lambda i: 1.5 / 4 * min((i + 1) / 8, 1 / sqrt(i + 1))), 12),
     # K-389 also affects the cosine phase.
     pytest.param(s.NoamWarmCosine, dict(model_dim=16, warmup_steps=4, max_steps=16, min_value=LOW, factor=1.5),
-                 _formula(_noam_cosine), 20, marks=pytest.mark.xfail(strict=True, reason="K-386")),
-    pytest.param(s.GradualWarmup, dict(warmup_epochs=4), _formula(lambda i: BASE * min(i + 1, 4) / 4), 9,
-                 marks=pytest.mark.xfail(strict=True, reason="K-393")),
+                 _formula(_noam_cosine), 20),
+    pytest.param(s.GradualWarmup, dict(warmup_epochs=4), _formula(lambda i: BASE * min(i + 1, 4) / 4), 9),
     pytest.param(s.GradualWarmup, dict(warmup_epochs=4, multiplier=3),
-                 _formula(lambda i: BASE * (1 + 2 * min(i + 1, 4) / 4)), 9,
-                 marks=pytest.mark.xfail(strict=True, reason="K-386")),
+                 _formula(lambda i: BASE * (1 + 2 * min(i + 1, 4) / 4)), 9),
     *[pytest.param(s.TanhDecay, dict(max_epochs=8, min_value=LOW, alpha=2, reverse=reverse),
-                   _formula(lambda i, r=reverse: _tanh(i, r)), 12, id=f"tanh-reverse-{reverse}",
-                   marks=pytest.mark.xfail(strict=True, reason="K-388")) for reverse in (False, True)],
+                   _formula(lambda i, r=reverse: _tanh(i, r)), 12, id=f"tanh-reverse-{reverse}") for reverse in (False, True)],
     # K-387 also affects the tail after total_steps.
-    pytest.param(s.OneCycleLR, CYCLE, _one_cycle("lr"), 14, marks=pytest.mark.xfail(strict=True, reason="K-548")),
+    pytest.param(s.OneCycleLR, CYCLE, _one_cycle("lr"), 14),
     pytest.param(s.ReduceLROnPlateau, dict(mode="max", patience=1, factor=0.5, min_value=0.03, threshold=0.015),
                  _plateau("max", 0), 12),
     pytest.param(s.ReduceLROnPlateau, dict(mode="min", patience=1, factor=0.5, min_value=0.03,
-                                         threshold=0.015, cooldown=2), _plateau("min", 2), 12,
-                 marks=pytest.mark.xfail(strict=True, reason="K-392")),
+                                         threshold=0.015, cooldown=2), _plateau("min", 2), 12),
     # Improvements compound up to 0.6. Each pair of bad losses halves the current value.
     pytest.param(s.AdaS, dict(patience=2, factor_up=1.5, factor_down=0.5, min_value=0.1, max_value=0.6),
-                 lambda n: [0.3, 0.3, 0.45, 0.6, 0.6, 0.3, 0.3, 0.15, 0.15, 0.1][:n], 10,
-                 marks=pytest.mark.xfail(strict=True, reason="K-391")),
+                 lambda n: [0.3, 0.3, 0.45, 0.6, 0.6, 0.3, 0.3, 0.15, 0.15, 0.1][:n], 10),
 ]
 
 
@@ -182,7 +170,6 @@ def test_resume_other_attribute(cls, kwargs, oracle, n):
 
 
 @pytest.mark.parametrize("optimizer,field", [(Muon, "momentum"), (SGDMomentum, "beta"), (Adam, "beta1")])
-@pytest.mark.xfail(strict=True, reason="K-390")
 def test_one_cycle_momentum(optimizer, field):
     target = optimizer()
     schedule = s.OneCycleLR(target, "learning_rate", **CYCLE)
@@ -197,20 +184,17 @@ def test_one_cycle_momentum(optimizer, field):
     (s.CyclicLR, dict(base_value=LOW, max_value=BASE, step_size=2, mode="exp_range"), "step"),
     (s.ReduceLROnPlateau, dict(mode="max"), "epoch"),
 ])
-@pytest.mark.xfail(strict=True, reason="K-384")
 def test_scheduler_mode(cls, kwargs, mode):
     schedule = cls(SimpleNamespace(rate=BASE), "rate", **kwargs)
     assert schedule.mode == mode
 
 
 @pytest.mark.parametrize("cls", [s.ExponentialWarmup, s.WarmCosineAnnealing])
-@pytest.mark.xfail(strict=True, reason="K-387")
 def test_warmup_tail(cls):
     schedule = cls(SimpleNamespace(rate=BASE), "rate", warmup_epochs=3, max_epochs=8, min_value=LOW)
     assert _run(schedule, range(8, 12)) == pytest.approx([LOW] * 4)
 
 
-@pytest.mark.xfail(strict=True, reason="K-389")
 def test_noam_cosine_never_exceeds_peak():
     schedule = s.NoamWarmCosine(SimpleNamespace(rate=BASE), "rate", model_dim=16,
                                 warmup_steps=4, max_steps=16, factor=1.5, min_value=LOW)
@@ -228,13 +212,11 @@ def test_gradual_handoff(multiplier):
     assert values[3:] == pytest.approx([multiplier * BASE * 0.5 ** (i // 2) for i in range(7)])
 
 
-@pytest.mark.xfail(strict=True, reason="K-387")
 def test_one_cycle_tail():
     schedule = s.OneCycleLR(SimpleNamespace(rate=BASE), "rate", **CYCLE)
     assert _run(schedule, range(10, 14)) == pytest.approx([0.01] * 4)
 
 
-@pytest.mark.xfail(strict=True, reason="K-391")
 def test_adas_compounds_without_waiting():
     target = SimpleNamespace(rate=BASE)
     schedule = s.AdaS(target, "rate", max_value=1, patience=1, factor_up=1.5, factor_down=0.4, mode="step")
