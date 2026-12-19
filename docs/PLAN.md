@@ -350,7 +350,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.22 | T, N | AdaFactor, Sophia, Shampoo, Muon | `torch.optim`, publikacje | K-222, K-271, K-288, K-332, K-379–K-382 | Codex · high, C: Claude Code · high |
 | F3.23 | T, N | 22 schedulery: wzory | torch, wzór | K-226, K-384, K-386–K-393 | Codex · high, C: Claude Code · high |
 | F3.24 | T, N | Schedulery w `Trainer`, `LRFinder` | pętla w torch | K-254, K-352, K-384–K-386, K-394 | Codex · high, C: Claude Code · xhigh |
-| F3.25 | T, N | Regularyzatory wag | wzór w torch | K-298, K-395–K-397 | Codex · high, C: Claude Code · high |
+| F3.25 | T, N | Regularyzatory wag, a także walidacja argumentów konstruktorów strat (D-100) | wzór w torch | K-298, K-395–K-397, K-482 | Codex · high, C: Claude Code · high |
 | F3.26 | T, N | WeightNorm, SpectralNorm i warstwa-wrapper (D-007, D-077), a także para (h, c) w `initial_state` LSTM (D-099) | torch | K-015, K-097, K-399, K-400, K-480 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.27 | R | Punkt kontrolny F3 → rozpisanie F4 | | | Claude Code · xhigh · pod RTX 4090 |
 
@@ -2481,10 +2481,11 @@ Oprócz punktów szablonu sprawdź:
 ```text
 Zadanie F3.25 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
 Zakres: lunarlearn/nn/regularizers/: l1.py, l2.py, elasticnet.py, orthogonal.py, nuclearnorm.py, spectralnorm.py, maxnorm.py, group_lasso.py, gradient_hook.py,
-composite.py, information_bottleneck.py, sharpness_aware.py i base_regularizer.py → tests/nn/regularizers/test_regularizers.py.
+composite.py, information_bottleneck.py, sharpness_aware.py i base_regularizer.py → tests/nn/regularizers/test_regularizers.py,
+a dla pkt 8 lunarlearn/nn/loss/loss.py → tests/nn/loss/test_loss.py (istniejących testów nie zmieniaj).
 Poza zakresem: `Jacobian` i `HessianTrace` (D-008) oraz `Activity`, `Noise`, `Contractive`, `ActivationHook` i `FisherLogit`, które czekają na K-398 w F4.
 Wyrocznia: wzór z docstringa w torch, wartość i gradient. Dla `NuclearNorm` `torch.linalg.matrix_norm(ord="nuc")`.
-Przeczytaj w docs/STATUS.md K-298 i K-395–K-398. W sondzie po obejściu K-298 zgodne były L1, L2, ElasticNet, Orthogonal, NuclearNorm i SpectralNorm.
+Przeczytaj w docs/STATUS.md K-298, K-395–K-398, K-482 i D-100. W sondzie po obejściu K-298 zgodne były L1, L2, ElasticNet, Orthogonal, NuclearNorm i SpectralNorm.
 
 1. K-298: wartość i gradient każdej kary dla `Parameter` 2D i wagi konwolucji 4D, osobno przez `loss(param)` i wywołanie na modelu.
 2. Które parametry obejmuje wywołanie na modelu: bias, wagi z `decay_exempt`, wspólna waga (raz), regularyzator warstwy i modelu z `combine_mode`.
@@ -2493,7 +2494,12 @@ Przeczytaj w docs/STATUS.md K-298 i K-395–K-398. W sondzie po obejściu K-298 
 5. K-397: `SharpnessAware` powstaje i daje gradient. Porównaj ze wzorem z docstringa. Jeśli wzór wymaga drugiej pochodnej, zgłoś to i zostaw klasę zamrożoną (D-008).
 6. `CompositeRegularizer` i operator `+`: suma kar, zagnieżdżenie. Dodawanie nie zmienia składników.
 7. Trening z regularyzatorem w `Trainer`: wagi po 3 krokach jak w torch, także z akumulacją i AMP (marker `gpu`).
-Kontrola czułości: brak czynnika λ, norma bez pierwiastka, WWᵀ zamiast WᵀW, pominięta część kary w Composite, MaxNorm zwracający nową tablicę, bias w karze.
+8. K-482 (D-100), niezależne od regularyzatorów: konstruktory strat zgłaszają `ValueError` z nazwą argumentu, wartością i zakresem dla `Huber(delta <= 0)`,
+   `Focal(alpha <= 0)`, `Focal(gamma < 0)`, `Dice(smooth < 0)`, `KLDivergence(eps <= 0 lub eps >= 0.5)`, `CosineSimilarity(eps <= 0)`, `IoU(eps <= 0)`,
+   `Triplet(margin <= 0)` i `Triplet(eps < 0)`, także dla NaN. Granice `gamma = 0`, `smooth = 0` i Triplet `eps = 0` działają, a wartości domyślne się nie zmieniają.
+   `Dice(smooth=0)` z pustą maską i zerową predykcją daje NaN, co opisuje docstring.
+Kontrola czułości: brak czynnika λ, norma bez pierwiastka, WWᵀ zamiast WᵀW, pominięta część kary w Composite, MaxNorm zwracający nową tablicę, bias w karze,
+`gamma <= 0` zamiast `gamma < 0` w Focal, warunek `delta < 0` zamiast `not delta > 0` w Huber (przepuszcza 0 i NaN).
 ```
 
 #### F3.25N — naprawa regularyzatorów wag
@@ -2502,12 +2508,13 @@ Kontrola czułości: brak czynnika λ, norma bez pierwiastka, WWᵀ zamiast Wᵀ
 
 ```text
 Zadanie F3.25N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-298, K-395, K-396 i K-397 oraz wszystkie xfaile dodane w F3.25. Zakres zmian: pliki z promptu F3.25 i fisher_logit_trace.py (tylko konstruktor),
-a w train/trainer.py tylko wywołanie rzutowania po kroku.
+Napraw: K-298, K-395, K-396, K-397 i K-482 oraz wszystkie xfaile dodane w F3.25. Zakres zmian: pliki z promptu F3.25 i fisher_logit_trace.py (tylko konstruktor),
+a w train/trainer.py tylko wywołanie rzutowania po kroku. Dla K-482 tylko konstruktory i docstringi w nn/loss/loss.py.
 - K-298: pracuj na `param.to_compute()` albo na operacjach z `ops`, jak `L1`.
 - K-395: rzutowanie zapisuje wynik w miejscu do wag (`data[...]`) po kroku optymalizatora. `Trainer` woła je dla regularyzatorów, które je mają.
 - K-396: zachowaj nazwę klasy i zastąp kopię `GradientHook` prawdziwą karą. Zmianę konstruktora zapisz w dzienniku decyzji.
 - K-397: `super().__init__()` w obu klasach.
+- K-482 (D-100): walidacja w `__init__` strat jak w warstwach, warunki zapisane tak, żeby NaN nie przechodził (`not delta > 0`). Docstringi podają zakresy.
 K-398 zostaje otwarte dla F4.
 ```
 
@@ -2524,6 +2531,7 @@ Oprócz punktów szablonu sprawdź:
 1. Porównaj z torch wartości i gradienty dla losowych kształtów 2D i 4D oraz trening z karą przez 10 kroków, na CPU i GPU.
 2. Czy `MaxNorm` działa po odrzuconym kroku AMP i z `decay_exempt`, a wagi wspólne rzutuje raz?
 3. Czy kara liczona w `autocast` nie traci precyzji dla małych λ?
+4. K-482: czy każda granica z D-100 zgłasza czytelny `ValueError`, a wartości dopuszczalne na granicy (`gamma = 0`, `smooth = 0`) dalej działają?
 ```
 
 #### F3.26 — WeightNorm i SpectralNorm (T)
@@ -2718,3 +2726,4 @@ Commit: "W{n}: ...".
 | 2026-12-18 | Przegląd F3.14a-C: nowe zadanie F3.14d (T+N, K-473 i K-474, D-095) po F3.14c w tabeli F3 i §6, bez przeglądu C. Na polecenie właściciela F3.14d obejmuje też przekazanie `max_len` z `Transformer` przez `EncoderBlock` i `DecoderBlock` do MHA. | Właściciel przyjął Z-096. Naprawa K-455 pomija rozgrzewkę bloku, w którym leniwe wagi ma tylko MHA, więc pierwszy krok z dropoutem daje zły gradient. |
 | 2026-12-18 | Przegląd F3.15N-C: nowe zadanie F3.15a (T+N, K-477–K-479, D-098) po F3.15N-C, a przed F3.16 w tabeli F3 i §6 (kolejność numeracji), z przeglądem F3.15a-C. | Właściciel przyjął Z-097 z rekomendacją: zmiana partii przy zapisanym stanie daje błąd zamiast cichego zerowania. Stan stateful trafiał do `state_dict`, a graf sekwencji trzymał kopię wag w każdym kroku. |
 | 2026-12-18 | Przegląd F3.15a-C: K-480 (para (h, c) w `initial_state` LSTM, D-099) dopisane do F3.26 (pkt 8), F3.26N i F3.26N-C, a zakres F3.26N rozszerzony o `nn/layers/recurrent_base.py`. | Właściciel przyjął Z-098 z rekomendacją. W F3 nie ma już innego zadania z warstwami rekurencyjnymi, a poprawka jest mała i nie blokuje F3.16. |
+| 2026-12-19 | Przegląd F3.16-C: K-482 (walidacja argumentów konstruktorów strat, D-100) dopisane do F3.25 (pkt 8), F3.25N i F3.25N-C, a zakres F3.25N rozszerzony o konstruktory i docstringi w `nn/loss/loss.py`. | Właściciel przyjął Z-099. `nn/loss/loss.py` nie należy do żadnego innego zadania F3, a poprawka jest mała i nie blokuje F3.17. |
