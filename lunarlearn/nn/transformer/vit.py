@@ -4,7 +4,7 @@ from lunarlearn.nn.transformer.encoder_block import EncoderBlock
 from lunarlearn.nn.transformer.attention import ScaledDotProductAttention
 
 class VisionTransformer(BaseLayer):
-    """Encode square images with a class token and optional distillation token.
+    """Encode images with a class token and optional distillation token.
 
     Parameters
     ----------
@@ -13,7 +13,9 @@ class VisionTransformer(BaseLayer):
     n_classes, d_model, n_heads : int, defaults 1000, 768 and 12
         Class count, token width and attention head count.
     pos_mode : str, default="learnable"
-        Position encoding mode.
+        "learnable" and "sinusoidal" require img_size by img_size images.
+        "none", "rotary", "alibi" and "relative" allow variable image
+        dimensions divisible by patch_size.
     n_layers, ff_dim : int, defaults 12 and 3072
         Encoder depth and hidden feed-forward width.
     ff_activation : str, default="relu"
@@ -30,6 +32,19 @@ class VisionTransformer(BaseLayer):
         Residual branch multiplier.
     distillation : bool, default=False
         Add a second token with its own optional classifier.
+
+    Raises
+    ------
+    ValueError
+        If the image does not match the fixed position grid or cannot
+        be divided into whole patches.
+
+    Notes
+    -----
+    Dosovitskiy et al. (2021, section 3.2) interpolate learned positions
+    on the 2D patch grid when changing resolution. This implementation
+    keeps absolute position tables fixed because taking a prefix can
+    assign patches to the wrong rows.
     """
 
     def __init__(self,
@@ -52,6 +67,8 @@ class VisionTransformer(BaseLayer):
                  distillation=False,
                  ):
         super().__init__(trainable=True)
+        self.img_size = img_size
+        self.pos_mode = pos_mode
         self.patch_emb = PatchEmbedding(patch_size=patch_size, emb_dim=d_model)
         grid_size = img_size // patch_size
         num_patches = grid_size ** 2
@@ -103,6 +120,11 @@ class VisionTransformer(BaseLayer):
         D is n_classes with heads and d_model otherwise. The second
         output is None when distillation is disabled.
         """
+        if self.pos_mode in ("learnable", "sinusoidal"):
+            h, w = x.shape[-2:]
+            if (h, w) != (self.img_size, self.img_size):
+                raise ValueError(f"Got image {h}x{w} for img_size={self.img_size} and pos_mode={self.pos_mode!r}. "
+                                 f"Resize the image to {self.img_size}x{self.img_size} before patch embedding.")
         x = self.patch_emb(x)
         x = self.cls_encoding(x)
         x = self.pos_encoding(x)

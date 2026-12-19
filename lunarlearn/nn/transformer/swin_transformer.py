@@ -26,6 +26,20 @@ class SwinTransformer(BaseLayer):
         and disables the final normalization.
     use_head : bool, default=True
         Project mean token features to class logits.
+
+    Raises
+    ------
+    ValueError
+        If either side of any stage grid is smaller than window_size
+        or is not a multiple of it.
+
+    Notes
+    -----
+    The patch grid is halved along both axes after each merge, rounding
+    up. Following Liu et al. (2021) and the authors' implementation in
+    microsoft/Swin-Transformer, alternating blocks shift by half a window
+    only when both grid sides exceed the window side. All stages use the
+    configured window size, including after a change in image resolution.
     """
 
     def __init__(self,

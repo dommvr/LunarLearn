@@ -144,7 +144,6 @@ def test_vit(ops_backend, distill, head, shared, mode):
 
 @pytest.mark.parametrize("mode", ["learnable", "sinusoidal"])
 @pytest.mark.parametrize("h,w", [(4, 4), (6, 4), (8, 8)])
-@pytest.mark.xfail(strict=True, reason="K-524")
 def test_fixed_position_grid(lunar, mode, h, w):
     model = _vit(pos_mode=mode)
     with backend.no_grad(), pytest.raises(ValueError, match=rf"{h}x{w}.*img_size=6"):

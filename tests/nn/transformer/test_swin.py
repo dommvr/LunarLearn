@@ -301,8 +301,8 @@ def _window_block(block, x, w, h, width, heads, m, shift):
 
 @pytest.mark.parametrize("h,width,last_shift", [
     (16, 32, 2),
-    pytest.param(8, 8, 0, marks=pytest.mark.xfail(strict=True, reason="K-522")),
-    pytest.param(8, 16, 0, marks=pytest.mark.xfail(strict=True, reason="K-522")),
+    (8, 8, 0),
+    (8, 16, 0),
 ])
 def test_window_four(device, h, width, last_shift):
     # Only the first stage shifts when the final grid is 4 x 4 or 4 x 8.
@@ -329,7 +329,6 @@ def test_window_four(device, h, width, last_shift):
     assert [[b.shift_size for b in stage] for stage in (model.layers[0], model.layers[2])] == [[0, 2], [0, 2]]
 
 
-@pytest.mark.xfail(strict=True, reason="K-522")
 def test_shift_on_short_grid(device):
     block = SwinBlock(8, 2, 4, 2)
     for h, shift in [(4, 0), (8, 2)]:
@@ -341,20 +340,17 @@ def test_shift_on_short_grid(device):
 
 
 @pytest.mark.parametrize("height,width,h,w", [(12, 12, 6, 6), (8, 8, 2, 2), (16, 12, 8, 6), (12, 16, 6, 8)])
-@pytest.mark.xfail(strict=True, reason="K-523")
 def test_incomplete_windows(lunar, height, width, h, w):
     model = SwinTransformer(patch_size=2, embed_dim=8, depths=(2, 2), num_heads=(2, 4), window_size=4)
     with backend.no_grad(), pytest.raises(ValueError, match=rf"grid {h}x{w}.*window_size=4"):
         model(Tensor(np.ones((1, 2, height, width))))
 
 
-@pytest.mark.xfail(strict=True, reason="K-523")
 def test_grid_token_count(lunar):
     with pytest.raises(ValueError, match=r"31.*4x8.*window_size=4"):
         SwinBlock(8, 2, 4, 2)(Tensor(np.ones((1, 31, 8))), 4, 8)
 
 
-@pytest.mark.xfail(strict=True, reason="K-526")
 def test_relative_bias_initialization(lunar):
     layer = WindowAttention(64, 8, 7)
     layer.initialize((49, 64))

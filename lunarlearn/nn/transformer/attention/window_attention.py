@@ -34,7 +34,7 @@ class WindowAttention(BaseLayer):
     def initialize(self, input_shape):
         """Create one bias per relative offset and head, preserving input shape."""
         xp = backend.xp
-        p = xp.random.randn((2 * self.window_size - 1) ** 2, self.num_heads)
+        p = 0.02 * xp.random.randn((2 * self.window_size - 1) ** 2, self.num_heads)
         self.relative_bias_table = Parameter(p, requires_grad=True)
         self.coords = get_relative_position_index(self.window_size, self.window_size)
         self.output_shape = input_shape
