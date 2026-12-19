@@ -10,7 +10,9 @@ from lunarlearn.nn.layers.dense import Dense
 from lunarlearn.nn.layers.groupnorm import GroupNorm
 from lunarlearn.nn.layers.grucell import GRUCell
 from lunarlearn.nn.layers.instancenorm import InstanceNorm
+from lunarlearn.nn.layers.layernorm import LayerNorm
 from lunarlearn.nn.layers.lstmcell import LSTMCell
+from lunarlearn.nn.layers.rmsnorm import RMSNorm
 from lunarlearn.nn.layers.rnncell import RNNCell
 from lunarlearn.nn.transformer.multihead_attention import MultiHeadAttention
 
@@ -46,18 +48,31 @@ _VECTOR_LAYOUTS.extend([
 ])
 _VECTOR_LAYOUTS.append(pytest.param(BatchNorm, (1,), {}, (4,), (), id="batchnorm-flat"))
 
+_VECTOR_LAYOUTS.extend([
+    pytest.param(LayerNorm, (), {"axis": -1}, (2, 3, 4), (),
+                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="ln-last"),
+    pytest.param(LayerNorm, (), {"axis": 1}, (2, 3, 4, 5), (),
+                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="ln-channel"),
+    pytest.param(LayerNorm, (), {"axis": 1}, (2, 3, 4), (),
+                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="ln-time"),
+    pytest.param(LayerNorm, (), {"axis": (1, 2)}, (2, 3, 4, 5), (),
+                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="ln-pair"),
+    pytest.param(LayerNorm, (), {"axis": None}, (2, 3, 4), (),
+                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="ln-all"),
+    pytest.param(RMSNorm, ((4,),), {}, (3, 4), (),
+                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="rms-1d"),
+    pytest.param(RMSNorm, ((3, 4, 5),), {}, (3, 4, 5), (),
+                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="rms-3d"),
+])
 
-_LAYOUTS += [
-    pytest.param(*row.values, id=row.id)
-    for row in _VECTOR_LAYOUTS
-]
+_LAYOUTS += _VECTOR_LAYOUTS
 
 
 def _check_layout(layer, axes):
     params = dict(layer.named_parameters())
     assert params
     if not axes:
-        if not isinstance(layer, (BatchNorm, GroupNorm, InstanceNorm)):
+        if not isinstance(layer, (BatchNorm, GroupNorm, InstanceNorm, LayerNorm, RMSNorm)):
             params = {name: p for name, p in params.items() if name.startswith(("b", "ub"))}
         assert params
     for name, param in params.items():

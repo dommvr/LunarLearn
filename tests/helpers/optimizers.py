@@ -269,6 +269,10 @@ class ShampooReference:
         for p, g_matrices in self.grams.items():
             if p.grad is None:
                 continue
+            # With no modes, use the signed graft, including Adam momentum.
+            if p.ndim == 0:
+                p.add_(self.deltas[p] if self.adam else -p.grad, alpha=self.lr)
+                continue
             self.steps[p] += 1
             direction = p.grad
             for axis, gram in enumerate(g_matrices):

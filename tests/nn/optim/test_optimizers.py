@@ -13,7 +13,9 @@ from lunarlearn.nn.layers.dense import Dense
 from lunarlearn.nn.layers.groupnorm import GroupNorm
 from lunarlearn.nn.layers.grucell import GRUCell
 from lunarlearn.nn.layers.instancenorm import InstanceNorm
+from lunarlearn.nn.layers.layernorm import LayerNorm
 from lunarlearn.nn.layers.lstmcell import LSTMCell
+from lunarlearn.nn.layers.rmsnorm import RMSNorm
 from lunarlearn.nn.layers.rnncell import RNNCell
 from lunarlearn.nn.module import Module
 from lunarlearn.nn.optim.optimizers import (
@@ -1208,6 +1210,12 @@ _VECTOR_LAYERS = [
     pytest.param(None, (), (4,), id="vector"),
     *(pytest.param(*row.values, id=row.id)
       for row in _VECTOR_LAYERS),
+    pytest.param(LayerNorm, (1e-5, 1), (2, 3, 4, 5),
+                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="ln-channel"),
+    pytest.param(LayerNorm, (1e-5, 1), (2, 3, 4),
+                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="ln-time"),
+    pytest.param(RMSNorm, ((3, 4, 5),), (3, 4, 5),
+                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="rms-3d"),
 ])
 def test_ranger21_vectors(lunar, factory, args, shape):
     if factory is None:
@@ -1216,7 +1224,7 @@ def test_ranger21_vectors(lunar, factory, args, shape):
         layer = factory(*args)
         layer.initialize(shape)
         params = [p for name, p in layer.named_parameters()
-                  if name.startswith(("b", "ub")) or factory in (BatchNorm, GroupNorm, InstanceNorm)]
+                  if name.startswith(("b", "ub")) or factory in (BatchNorm, GroupNorm, InstanceNorm, LayerNorm, RMSNorm)]
     assert params
     rng = np.random.default_rng(541)
     for p in params:
@@ -1232,6 +1240,17 @@ def test_ranger21_vectors(lunar, factory, args, shape):
         reference.step()
         for p, ref in zip(params, refs, strict=True):
             assert_close_torch(p.data.flatten(), ref)
+
+
+@pytest.mark.xfail(strict=True, reason="K-543")
+def test_ranger21_layernorm_scale_moves(lunar):
+    layer = LayerNorm(axis=1)
+    layer.initialize((2, 3, 4, 5))
+    scale = layer.W
+    old = scale.data.copy()
+    scale.master.grad = np.ones_like(old)
+    Ranger21(use_gc=True, use_norm_loss=False, weight_decay=0).step([scale])
+    assert np.all(scale.data < old)
 
 
 def test_ranger21_conv_bias_moves(lunar):
@@ -1391,11 +1410,19 @@ def test_muon_singular_values(lunar):
     assert (to_torch(param.data) - ref).norm() < 0.12 * ref.norm()
 
 
-@pytest.mark.parametrize("layer,shape", [(None, (4,)), (Dense, (3,)), (Conv2D, (2, 5, 5))])
+@pytest.mark.parametrize("layer,shape", [
+    (None, (4,)), (Dense, (3,)), (Conv2D, (2, 5, 5)),
+    pytest.param(LayerNorm, (2, 3, 4, 5),
+                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="ln-channel"),
+])
 def test_muon_vectors(lunar, layer, shape):
     # Vectors use undamped SGD momentum without Newton-Schulz (D-112).
     if layer is None:
         param = lunar.Parameter(np.zeros(shape))
+    elif layer is LayerNorm:
+        module = LayerNorm(axis=1)
+        module.initialize(shape)
+        param = module.W
     else:
         module = Dense(4) if layer is Dense else Conv2D(4, 2)
         module.initialize(shape)
@@ -1469,3 +1496,97 @@ def test_shampoo_rank_one_default_epsilon(lunar):
         param.master.grad = grad.copy()
         optimizer.step([param])
         np.testing.assert_allclose(param.data, -0.1 * step * grad, rtol=1e-9)
+
+
+@pytest.mark.xfail(strict=True, reason="K-545")
+def test_adafactor_default_schedule(lunar):
+    optimizer = AdaFactor()
+    assert optimizer.beta2 is None
+    pair = _parameter_pair(lunar, [1., -2.])
+    reference = torch.optim.Adafactor([pair[1]], lr=0.001)
+    for grad in _SIX_GRADS:
+        _step_and_compare(optimizer, reference, [pair], [grad[0]])
+
+
+def test_adafactor_capped_schedule(lunar):
+    param = lunar.Parameter(np.ones(2))
+    optimizer = AdaFactor(beta2=0.5)
+    variance = np.zeros(2)
+    for t, grad in enumerate(_GRADIENTS[:4], start=1):
+        param.master.grad = np.array(grad[0])
+        optimizer.step([param])
+        retention = min(0.5, 1 - t ** -0.8)
+        variance = retention * variance + (1 - retention) * np.square(grad[0])
+        np.testing.assert_allclose(optimizer.state[param]["v"], variance, rtol=1e-12)
+
+
+@pytest.mark.xfail(strict=True, reason="K-545")
+def test_adafactor_explicit_legacy_cap(lunar):
+    # At t=10000 the schedule exceeds 0.999. Start both runs at v=4.
+    for kwargs, retention in [({}, 1 - 10000 ** -0.8), ({"beta2": 0.999}, 0.999)]:
+        param = lunar.Parameter(np.ones(1))
+        optimizer = AdaFactor(relative_step=False, **kwargs)
+        param.master.grad = np.array([2.])
+        optimizer.step([param])
+        optimizer.state[param]["step"] = 9999
+        before = param.data.copy()
+        param.master.grad = np.ones(1)
+        optimizer.step([param])
+        variance = 4 * retention + (1 - retention)
+        np.testing.assert_allclose(optimizer.state[param]["v"], variance, rtol=1e-12)
+        np.testing.assert_allclose(before - param.data, 0.001 / np.sqrt(variance), rtol=1e-12)
+
+
+def _shampoo_squeezed_history(param, graft, freq):
+    ref = to_torch(param.data.squeeze(), requires_grad=True)
+    optimizer = Shampoo(learning_rate=0.1, update_freq=freq, epsilon=0.02, graft=graft)
+    reference = ShampooReference([ref], lr=0.1, eps=0.02, freq=freq, graft=graft)
+    rng = np.random.default_rng(544)
+    history = []
+    for step in range(6):
+        grad = rng.normal(size=param.shape)
+        if ref.ndim == 0 and step in (0, 3):
+            grad.fill(0.)
+        param.master.grad = backend.xp.asarray(grad, dtype=backend.DTYPE)
+        ref.grad = to_torch(param.grad.squeeze())
+        optimizer.step([param])
+        reference.step()
+        assert_close_torch(param.data, ref.reshape(param.shape))
+        history.append(to_torch(param.data))
+    return history
+
+
+@pytest.mark.parametrize("graft", ["sgd", "adam"])
+@pytest.mark.parametrize("freq", [1, 2])
+@pytest.mark.parametrize("factory,args,shape,name", [
+    pytest.param(Conv2D, (4, 2), (3, 5, 5), "W", id="conv-weight"),
+    pytest.param(Conv2D, (4, 2), (3, 5, 5), "b", id="conv-bias"),
+    pytest.param(Dense, (4,), (3,), "b", id="dense-bias"),
+    pytest.param(BatchNorm, (2,), (4, 3, 5), "W", id="batch-scale"),
+    pytest.param(None, (), (3, 1, 4), None, id="middle"),
+    pytest.param(None, (), (1, 1), None, id="singletons"),
+    pytest.param(None, (), (), None, id="scalar"),
+])
+@pytest.mark.xfail(strict=True, reason="K-544")
+def test_shampoo_squeezed(lunar, factory, args, shape, name, freq, graft):
+    if factory is None:
+        param = lunar.Parameter(np.zeros(shape))
+    else:
+        layer = factory(*args)
+        layer.initialize(shape)
+        param = getattr(layer, name)
+    _shampoo_squeezed_history(param, graft, freq)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("shape", [(1, 4, 1, 1), (3, 1, 4)])
+@pytest.mark.xfail(strict=True, reason="K-544")
+def test_shampoo_squeezed_float32(lunar, gpu, shape):
+    lunar.use_gpu(warmup=False)
+    backend.set_dtype("float32")
+    device = _shampoo_squeezed_history(lunar.Parameter(np.zeros(shape)), "sgd", 1)
+    lunar.use_cpu()
+    backend.set_dtype("float32")
+    host = _shampoo_squeezed_history(lunar.Parameter(np.zeros(shape)), "sgd", 1)
+    for actual, expected in zip(device, host, strict=True):
+        assert_close_torch(actual, expected)
