@@ -1393,7 +1393,7 @@ def test_muon_singular_values(lunar):
 
 @pytest.mark.parametrize("layer,shape", [(None, (4,)), (Dense, (3,)), (Conv2D, (2, 5, 5))])
 def test_muon_vectors(lunar, layer, shape):
-    # Use SGD momentum for vectors without Newton-Schulz (provisional, Q-31).
+    # Vectors use undamped SGD momentum without Newton-Schulz (D-112).
     # K-380 masks K-541 for biases stored with an extra singleton axis.
     if layer is None:
         param = lunar.Parameter(np.zeros(shape))
