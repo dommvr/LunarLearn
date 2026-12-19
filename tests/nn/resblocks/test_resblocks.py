@@ -129,9 +129,9 @@ def _check(block, shape, stride=1, training=True, norm=BatchNorm2D, activate=F.r
 # K-483 also affects both stride-2 Bottleneck cases after projection is fixed.
 @pytest.mark.parametrize("channels,stride", [
     (8, 1),
-    pytest.param(4, 1, marks=pytest.mark.xfail(strict=True, reason="K-401")),
-    pytest.param(8, 2, marks=pytest.mark.xfail(strict=True, reason="K-401")),
-    pytest.param(4, 2, marks=pytest.mark.xfail(strict=True, reason="K-401")),
+    pytest.param(4, 1),
+    pytest.param(8, 2),
+    pytest.param(4, 2),
 ])
 @pytest.mark.parametrize("training", [True, False])
 def test_residual(lunar, cls, channels, stride, training):
@@ -146,7 +146,7 @@ def test_residual(lunar, cls, channels, stride, training):
 
 @pytest.mark.parametrize("cls", [
     BasicResBlock,
-    pytest.param(BottleneckResBlock, marks=pytest.mark.xfail(strict=True, reason="K-483")),
+    pytest.param(BottleneckResBlock),
     PreActResBlock,
     ResNeXtBlock,
     SEResBlock,
@@ -166,7 +166,6 @@ def test_group_norm(lunar, cls, fusion):
 
 
 @pytest.mark.parametrize("cls", BLOCKS)
-@pytest.mark.xfail(strict=True, reason="K-401")
 def test_group_projection(lunar, cls):
     block = cls(**BLOCKS[cls], norm_layer=lambda: GroupNorm(2))
     _check(block, (2, 4, 3, 5), norm=GroupNorm)
@@ -179,7 +178,6 @@ def test_expansion(lunar, expansion):
 
 
 @pytest.mark.parametrize("expansion", [2, 4])
-@pytest.mark.xfail(strict=True, reason="K-401")
 def test_expansion_attribute(lunar, expansion):
     assert BottleneckResBlock(3, expansion=expansion).expansion == expansion
 
@@ -195,7 +193,6 @@ def test_settings(lunar, cls):
 
 
 @pytest.mark.parametrize("cls", BLOCKS)
-@pytest.mark.xfail(strict=True, reason="K-304")
 def test_restore(lunar, cls):
     source = cls(**BLOCKS[cls], strides=2)
     x = _input(2, 4, 5, 6)
@@ -215,9 +212,9 @@ def test_restore(lunar, cls):
 @pytest.mark.parametrize("cls", [
     BasicResBlock,
     BottleneckResBlock,
-    pytest.param(PreActResBlock, marks=pytest.mark.xfail(strict=True, reason="K-351")),
-    pytest.param(ResNeXtBlock, marks=pytest.mark.xfail(strict=True, reason="K-351")),
-    pytest.param(SEResBlock, marks=pytest.mark.xfail(strict=True, reason="K-351")),
+    pytest.param(PreActResBlock),
+    pytest.param(ResNeXtBlock),
+    pytest.param(SEResBlock),
     WideResBlock,
 ])
 def test_flag_without_autocast(lunar, cls):
@@ -244,7 +241,7 @@ def test_gpu(ops_backend, cls, mixed, monkeypatch):
 @pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
 @pytest.mark.parametrize("cls", [
     BasicResBlock,
-    pytest.param(BottleneckResBlock, marks=pytest.mark.xfail(strict=True, reason="K-483")),
+    pytest.param(BottleneckResBlock),
     PreActResBlock,
     ResNeXtBlock,
     SEResBlock,

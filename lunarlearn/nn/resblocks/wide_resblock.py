@@ -14,13 +14,16 @@ class WideResBlock(BaseResBlock):
     Args:
         filters (int): Base number of filters for the block.
         widen_factor (int): Factor to widen the number of filters (default: 2).
-        strides (int): Convolution stride for the first conv layer.
-        norm_layer (callable or None): Normalization layer (e.g., BatchNorm2D) or None to disable.
+        strides (int): Stride of the first convolution (default 1).
+        norm_layer (callable or None): Normalization factory (default BatchNorm2D) or None to disable.
         activation (str): Activation function name (default: "relu").
+
+    For input (N, C, H, W), return activation(F(x) + S(x)) with shape
+    (N, filters * widen_factor, ceil(H / strides), ceil(W / strides)).
     """
     def __init__(self, filters, widen_factor=2, strides=1, norm_layer=BatchNorm2D, activation="relu"):
         widened_filters = filters * widen_factor
-        super().__init__(filters=widened_filters, strides=strides, activation=activation)
+        super().__init__(filters=widened_filters, strides=strides, norm_layer=norm_layer, activation=activation)
 
         self.conv1 = Conv2D(widened_filters, kernel_size=3, strides=strides, padding="same")
         self.norm1 = norm_layer() if norm_layer else None
