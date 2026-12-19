@@ -22,7 +22,7 @@ from lunarlearn.nn.loss import (
     Triplet,
 )
 from lunarlearn.nn.loss.loss import IoU
-from tests.helpers import assert_close_torch, to_torch
+from tests.helpers import assert_close_torch, check_grad, to_torch
 
 
 def _assert_loss_and_backward(actual, expected, *inputs):
@@ -251,6 +251,14 @@ def test_cosine(lunar, batch, custom):
     ref = to_torch(x, requires_grad=True)
     expected = (1 - F.cosine_similarity(ref, to_torch(y), eps=eps)).mean()
     _assert_loss_and_backward(loss(x, y), expected, (x, ref))
+
+
+def test_cosine_gradient_below_norm_floor(lunar):
+    # Below eps the divisor is the constant eps, so d(x / eps)/dx has no projection term.
+    # torch clamps the norm without tracking it, so the finite difference is the oracle here.
+    x = np.array([[0.03, -0.05], [1.0, 2.0], [0.02, 0.01]])
+    y = np.array([[0.3, 0.1], [0.04, -0.06], [0.05, 0.02]])
+    check_grad(lambda a, b: CosineSimilarity(eps=0.1)(a, b), (x, y))
 
 
 @pytest.mark.parametrize("batch", [1, 3])
