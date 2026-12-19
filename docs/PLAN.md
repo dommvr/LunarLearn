@@ -349,7 +349,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.19 | T, N | ViT, Swin, `WindowAttention` | torch, publikacje | K-035, K-415, K-416 | Codex · high, C: Claude Code · high |
 | F3.19a | T+N | Po przeglądzie F3.19N-C: Swin bez przesunięcia przy siatce nie większej od okna, czytelny błąd siatki niepasującej do okna, ViT odrzuca obraz innego rozmiaru przy tabeli pozycji, inicjalizacja odchyleń względnych (D-105) | torch według kodu autorów Swin, publikacje | K-522, K-523, K-524, K-526 | Codex · high, C: Claude Code · high |
 | F3.20 | T, N | AdaGrad, AdaDelta, RMSProp, LAMB, AdaBound, Nadam, RAdam, RAdamW | `torch.optim`, publikacje | K-270, K-271, K-288, K-297, K-332, K-376, K-377, K-383 | Codex · high, C: Claude Code · high |
-| F3.21 | T, N | Adan, QHAdam, QHAdamW, Ranger, Ranger21, AdaNorm, Lion | publikacje | K-270, K-271, K-288, K-332, K-333, K-374, K-375, K-378, K-383 | Codex · high, C: Claude Code · high |
+| F3.21 | T, N | Adan, QHAdam, QHAdamW, Ranger, Ranger21, AdaNorm, Lion; granice AdaBound i zanik LAMB (D-108) | publikacje | K-270, K-271, K-288, K-332, K-333, K-374, K-375, K-378, K-383, K-531, K-532 | Codex · high, C: Claude Code · high |
 | F3.22 | T, N | AdaFactor, Sophia, Shampoo, Muon | `torch.optim`, publikacje | K-222, K-271, K-288, K-332, K-379–K-382 | Codex · high, C: Claude Code · high |
 | F3.23 | T, N | 22 schedulery: wzory | torch, wzór | K-226, K-384, K-386–K-393 | Codex · high, C: Claude Code · high |
 | F3.24 | T, N | Schedulery w `Trainer`, `LRFinder` | pętla w torch | K-254, K-352, K-384–K-386, K-394 | Codex · high, C: Claude Code · xhigh |
@@ -2446,14 +2446,16 @@ Oprócz punktów szablonu sprawdź:
 3. Czy `frozen`, `decay_exempt` i ustawienia warstwy działają we wszystkich ośmiu klasach?
 ```
 
-#### F3.21 — optymalizatory: Adan, QHAdam, QHAdamW, Ranger, Ranger21, AdaNorm, Lion (T)
+#### F3.21 — optymalizatory: Adan, QHAdam, QHAdamW, Ranger, Ranger21, AdaNorm, Lion oraz AdaBound i LAMB (T)
 
 **Agent · effort:** Codex · high
 
 ```text
 Zadanie F3.21 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
 Zakres: adan.py, qhadam.py, qhadamw.py, ranger.py, ranger21.py, adanorm.py i lion.py w lunarlearn/nn/optim/optimizers/
-→ tests/nn/optim/test_optimizers.py. Przeczytaj w docs/STATUS.md D-063, D-072, K-270, K-271, K-288, K-332, K-333, K-374, K-375, K-378 i K-383.
+→ tests/nn/optim/test_optimizers.py. Dodatkowo (D-108) adabound.py tylko dla K-531 i lamb.py tylko dla K-532, a wyrocznie w tests/helpers/optimizers.py.
+Przeczytaj w docs/STATUS.md D-063, D-072, D-108, K-270, K-271, K-288, K-332, K-333, K-374, K-375, K-378, K-383, K-531 i K-532
+oraz wpis „Przegląd F3.20N-C”.
 Wyrocznia: publikacja i oficjalna implementacja przepisane do torch w tests/helpers. W docstringu referencji podaj źródło i konwencję β, bo publikacja
 o Adan zapisuje β odwrotnie niż kod.
 Wspólne kryteria każdego optymalizatora, jako kolejne wiersze tabel z F2.5 i F2.5a:
@@ -2474,7 +2476,15 @@ Osobno:
 - `Ranger21` i `AdaNorm` porównaj najpierw z publikacją. Sonda F2.9 ich wzorów nie oceniła, więc różnice zapisz jako nowe K. Jeśli docstring
   celowo opisuje wersję uproszczoną, testuj docstring i zadaj właścicielowi pytanie Q.
 - K-270: `Adan`, `QHAdamW` i `Ranger21` mają własny zanik w `step`.
-Kontrola czułości: Δg w pierwszym kroku, odwrotne β, brak korekty, stan Lion z β1, synchronizacja o krok za późno, wolne wagi niezapisane, próg 4.
+- K-531, `AdaBound` (D-108): zmiana `learning_rate` w połowie przebiegu, tak jak robi to scheduler (`set_new_value`). Wyrocznią jest kod autorów
+  (Luolc/AdaBound) z granicami z `final_lr · lr / base_lr`. Osobno `lr_scale` albo `base_lr` warstwy przy stałym lr optymalizatora: granice się nie zmieniają.
+- K-532, `LAMB` (D-108): wyrocznia TFA z zanikiem. u' = u + wd·θ przed ilorazem norm, θ ← θ − lr·‖θ‖/‖u'‖·u' (1 przy zerowej normie), licznik
+  lokalny. Współczynnik z parametru, warstwy i `weight_decay_scale`, `decay_exempt` i wyłączona flaga dają krok bez zaniku. Zaktualizuj docstring
+  `LAMBReference`: licznik lokalny zamiast globalnego `iterations` (D-063). Testy LAMB z zanikiem `test_adaptive_decay_uses_old_weights[LAMB]`
+  (F3.20) i `test_adaptive_frozen_steps_leave_no_state[*-LAMB]` (F3.20N-C) sprawdzają D-063. Przepisz ich oczekiwania na D-108, oznacz je xfail
+  K-532 i opisz zmianę w raporcie z powołaniem na D-108. Pozostałe klasy w tych testach zostają bez zmian.
+Kontrola czułości: Δg w pierwszym kroku, odwrotne β, brak korekty, stan Lion z β1, synchronizacja o krok za późno, wolne wagi niezapisane, próg 4,
+granice AdaBound bez skalowania, granice skalowane przez lr z `lr_scale` warstwy, zanik LAMB poza ilorazem norm, zanik LAMB pomijający `decay_exempt`.
 ```
 
 #### F3.21N — naprawa drugiej grupy optymalizatorów
@@ -2483,8 +2493,13 @@ Kontrola czułości: Δg w pierwszym kroku, odwrotne β, brak korekty, stan Lion
 
 ```text
 Zadanie F3.21N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-333, K-374, K-375 i K-378, resztę K-383 oraz części K-270, K-271, K-288 i K-332 dotyczące siedmiu klas z zakresu, K dopisane w F3.21
-i wszystkie xfaile dodane w F3.21. Kontrakt: D-063, D-072 i prompt F3.21. Wzorem są klasy naprawione w F3.20.
+Napraw: K-333, K-374, K-375, K-378, K-531 i K-532, resztę K-383 oraz części K-270, K-271, K-288 i K-332 dotyczące siedmiu klas z zakresu, K dopisane
+w F3.21 i wszystkie xfaile dodane w F3.21. Kontrakt: D-063, D-072, D-108 i prompt F3.21. Wzorem są klasy naprawione w F3.20.
+- K-531: `AdaBound` zapamiętuje w konstruktorze `initial_lr` i liczy granice z `final_lr · learning_rate / initial_lr`. lr z `_get_lr` (z ustawieniami
+  warstwy) zostaje w kroku, ale nie zmienia granic.
+- K-532: w `BaseOptimizer` wydziel `_get_weight_decay(param, layer)`, który zwraca efektywny współczynnik (0 przy wyłączonej fladze, `decay_exempt`,
+  `frozen`) bez zmiany wag. `_apply_weight_decay` korzysta z niego i działa jak dotąd. `LAMB` dodaje wd·θ do u przed normami, a `_apply_weight_decay`
+  nie woła. Docstring `LAMB` opisuje wzór i źródło (publikacja, alg. 2; TFA).
 - K-333: `data[...] = state["slow"]`. Przypisanie kopii do zmiennej lokalnej nie zmienia parametru.
 - K-374: zapamiętaj pierwszy gradient jako poprzedni, zanim policzysz różnicę.
 - K-270: usuń własny zanik z `step`, jak w `RMSProp`.
@@ -2505,6 +2520,8 @@ Oprócz punktów szablonu sprawdź:
 1. 50 losowych kroków względem oficjalnych implementacji przepisanych niezależnie od testów, na CPU i GPU, z zanikiem i opuszczanymi krokami.
 2. Czy konwencja β w Adan zgadza się z kodem autorów, a docstring mówi, co oznacza każda β?
 3. Czy Lookahead działa poprawnie, gdy parametr pomija kroki, i po wczytaniu stanu?
+4. AdaBound (K-531) i LAMB (K-532) według D-108: 50 kroków ze zmianą lr przez scheduler i z zanikiem warstwy względem kodu autorów i TFA.
+   Czy `_get_weight_decay` nie zmienił zaniku pozostałych klas?
 ```
 
 #### F3.22 — optymalizatory: AdaFactor, Sophia, Shampoo, Muon (T)
