@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-18 — przegląd F3.15a-C (K-480), Z-098 przyjęta (D-099). Następne zadanie F3.16.
+Ostatnia aktualizacja: 2026-12-19 — F3.16, testy strat.
 
 ---
 
@@ -17,6 +17,22 @@ Ostatnia aktualizacja: 2026-12-18 — przegląd F3.15a-C (K-480), Z-098 przyjęt
 | Następne zadanie | **F3.16** (pozostałe straty i `GANLoss`). |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
 | Testy | Przegląd F3.15a-C, `94f9eaa + uncommitted changes` (dopisane testy). CPU `pytest` 6151 passed (82,41 s), GTX 1060 `gpu and not slow` 4232 passed (109,85 s), `slow` z `test_recurrent.py` i `test_convlstm.py` na CPU 2 passed. 0 failed, 0 xfailed. Pełne `pytest -m gpu` nie było uruchomione: pod `j3c526au4kieo1` ma w MCP stan `EXITED` (D-090), a w zakresie nie ma testów `slow` z `gpu`. Ruff 67 wcześniejszych problemów, zmienione testy czyste. F3.15a, `2d6cee9 + uncommitted changes`. CPU `pytest` 6145 passed (142,10 s), testy slow obu plików na CPU 2 passed (10,97 s). GTX 1060 `gpu and not slow` 4232 passed (434,50 s). 0 failed, 0 xfailed. Ruff 67 wcześniejszych problemów, zmienione pliki czyste. Przegląd F3.15N-C, `3b1be28 + uncommitted changes` (dopisane testy). CPU `pytest` 6101 passed (98,80 s), GTX 1060 `gpu and not slow` 4226 passed (333,89 s), `slow` z `test_recurrent.py` i `test_convlstm.py` na CPU 2 passed. 0 failed, 0 xfailed. Pełne `pytest -m gpu` nie było uruchomione: pod `j3c526au4kieo1` ma w MCP stan `EXITED` (D-090), a w zakresie nie ma testów `slow` z `gpu`. Ruff 67 wcześniejszych problemów, zmienione testy czyste. F3.15N (`6f5fbd4`), CPU 6084 passed (144,90 s), GTX 1060 `gpu and not slow` 4226 passed (310,83 s), 0 failed, 0 xfailed. Ruff 67 wcześniejszych problemów. F3.15, `ea80d84 + uncommitted changes`. CPU `pytest` 6046 passed, 38 xfailed (87,63 s). GTX 1060 `gpu and not slow` 4212 passed, 14 xfailed (114,47 s). 0 failed. Ruff 67 wcześniejszych problemów, nowe pliki czyste. F3.14d, `d1f4ec8 + uncommitted changes`. CPU `pytest` 6024 passed (137,73 s), GTX 1060 `gpu and not slow` 4199 passed (170,33 s), 0 failed, 0 xfailed. Ruff 67 wcześniejszych problemów w `lunarlearn tests`, zmienione pliki czyste. F3.14c, CPU `pytest` 6009 passed, 0 failed, 0 xfailed (110,59 s), `ruff check scripts tests/scripts` bez uwag. Przegląd F3.14b-C, `8d1b28f + uncommitted changes` (dopisany test). CPU 6005 passed (95,24 s). GTX 1060, `gpu and not slow` na `8d1b28f (clean)` 4199 passed (115,74 s), testy GPU z `test_graph_release.py` po dopisaniu 23 passed. Łącznie 0 failed, 0 xfailed. Pełne `pytest -m gpu` nie było uruchomione: pod `j3c526au4kieo1` ma w MCP stan `EXITED` (D-090), w zakresie brak testów `slow` na GPU. Ruff 67 dotychczasowych problemów w `lunarlearn tests`, 83 w całym repo z przykładami (K-026). |
+
+### F3.16 — testy strat
+
+Oba pliki razem na CPU i GTX 1060 (`7338cdc + uncommitted changes`) dały 62 passed, 41 xfailed
+(40 K-231, 1 K-373), 0 failed. Na kopii poza repo po poprawieniu konstruktorów i eksportu
+pozostały cztery porażki K-481. Po objęciu całego celu GAN przez `dispatch_amp` na kopii 103 passed.
+Triplet ma kwadraty odległości po normalizacji, dlatego wyrocznią jest
+`F.triplet_margin_with_distance_loss` oraz `F.triplet_margin_loss` przy trzech równych wektorach.
+KL sprawdza `F.kl_div` z poprawką na log(t + eps). IoU zwraca wektor strat.
+
+Kontrola czułości na kopii poza repo wykryła wszystkie sześć zmian.
+- `test_huber_threshold` wykrył sumę zamiast średniej i próg delta/2 (po 4 porażki).
+- `test_kl` wykrył zamianę predykcji z celem (4).
+- `test_triplet` i `test_triplet_identical_embeddings` wykryły brak marginesu (5).
+- `test_focal` wykrył usunięcie składnika z gamma z pochodnej modulacji (4).
+- `test_gan_loss` wykrył zamianę etykiet w vanilla i dla D w LSGAN (14).
 
 ### Przegląd F3.15a-C — F3.15a
 
@@ -2358,6 +2374,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-478 | naprawione (F3.15a, `94f9eaa`) | `nn/layers/recurrent_base.py:100–104`, `nn/layers/convlstm.py:95–97` | Przegląd F3.15N-C. Tryb stateful i jawny `initial_state` nie sprawdzają kształtu stanu. Zapisany stan partii 1 przy partii 3 cicho rozgłasza stan próbki 0 na wszystkie próbki (RNN, LSTM, GRU), a 2 → 3 kończy się błędem rozgłaszania NumPy bez wskazówki. ConvLSTM przy zmianie partii albo H, W zgłasza błąd `concatenate`. Poprawka: `ValueError` z oboma kształtami i wskazaniem `reset_state()`, jak w Keras. Zadanie: F3.15a (D-098). |
 | K-479 | naprawione (F3.15a, `94f9eaa`) | `nn/layers/rnncell.py:84–88`, `lstmcell.py:122–127`, `grucell.py:110–115`, `convlstm_cell.py:58`, `core/tensor/parameter.py:183` | Przegląd F3.15N-C. Komórki wołają `to_compute()` w każdym kroku czasu, a poza `autocast` robi ono `master.clone()` (w `autocast` `astype`). Graf sekwencji trzyma więc T kopii wszystkich wag: LSTM 256 → 256, N = 8, GTX 1060 float32: 2,26 MB na krok przy 2,01 MB wag i ok. 0,09 MB bramek i stanów (przy T = 100 228 MB zamiast ok. 10 MB). Wynik i gradienty są poprawne, a pamięć wraca po `backward` lub `del`. Poprawka: kopie wag raz na sekwencję w `RecurrentBase` (komórka przyjmuje gotowe wagi). ConvLSTM zostaje, bo wagi to 0,3% pamięci kroku (D-098). Test: liczba wywołań `to_compute` w jednym forwardzie równa liczbie parametrów (dziś T × liczba parametrów). Zadanie: F3.15a (D-098). |
 | K-480 | otwarte | `nn/layers/recurrent_base.py:131–135` | Przegląd F3.15a-C. `LSTM` rozpakowuje `initial_state` przez `h, c = state` bez sprawdzenia, że to para. Pojedynczy tensor (N, hs) dla N ≠ 2 kończy się `ValueError: too many values to unpack`, a dla N = 2 wiersze trafiają do h i c, i dopiero kontrola kształtu zgłasza `(hs,)`. Wynik nie jest cicho błędny, tylko komunikat nie mówi, że LSTM oczekuje pary (h, c). Poprawka: `TypeError` lub `ValueError` z tą informacją przed rozpakowaniem. Zadanie: F3.26 i F3.26N (Z-098, D-099). |
+| K-481 | otwarte | `nn/gans/ganloss.py:24` | F3.16, za K-231. W autocast na GTX 1060 (`7338cdc + uncommitted changes`, kopia z poprawionymi konstruktorami i eksportem) strata D we wszystkich czterech trybach wraca w float16. Suma lub różnica redukcji float32 ponownie trafia do float16, podobnie negacja średniej dla G w hinge. Cała funkcja celu powinna działać w precyzji redukcji. |
 
 Dodatkowo ruff zgłasza 19× F841 (nieużywane zmienne) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
