@@ -17,13 +17,21 @@ class SEResBlock(BaseResBlock):
     For input (N, C, H, W), the default output is
     activation(gate(F(x)) * F(x) + S(x)) with shape
     (N, filters, ceil(H / strides), ceil(W / strides)).
+
+    Raises:
+        ValueError: If filters, reduction or strides is not a positive integer,
+            or filters // reduction would give an empty hidden layer.
     """
 
     def __init__(self, filters, reduction=16, strides=1, norm_layer=BatchNorm2D, activation="relu"):
         super().__init__(filters, strides=strides, norm_layer=norm_layer, activation=activation)
-        self.conv1 = Conv2D(filters, kernel_size=3, strides=strides, padding="same")
+        self._positive_int("reduction", reduction)
+        if reduction > filters:
+            raise ValueError(f"reduction must be at most filters ({filters}), got {reduction}")
+        bias = norm_layer is None
+        self.conv1 = Conv2D(filters, kernel_size=3, strides=strides, padding="same", bias=bias)
         self.norm1 = norm_layer() if norm_layer else None
-        self.conv2 = Conv2D(filters, kernel_size=3, strides=1, padding="same")
+        self.conv2 = Conv2D(filters, kernel_size=3, strides=1, padding="same", bias=bias)
         self.norm2 = norm_layer() if norm_layer else None
 
         # --- SE attention layers ---
@@ -37,12 +45,7 @@ class SEResBlock(BaseResBlock):
         """Map an NCHW tensor to the block output, projecting x when shapes differ."""
         from lunarlearn.nn.activations import get_activation
 
-        # Create shortcut path if not built yet
-        if self.shortcut is None:
-            self._make_shortcut(x.shape)
-
-        # Identity branch
-        identity = self.shortcut(x)
+        identity = self._shortcut_output(x)
 
         activation = get_activation(self.activation)
 
