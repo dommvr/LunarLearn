@@ -52,12 +52,13 @@ class BaseOptimizer(Stateful):
     def _unit_reduce_axes(param):
         """Return axes within one output unit, or None for a scalar or vector.
 
+        A bias of shape (out, 1) with unit_axes=() is a single vector.
         A dense (out, in) matrix reduces axis 1, its transpose axis 0.
         Grouped kernels (G, out, in, *k) keep axes (0, 1), transposed
         kernels (G, in, out, *k) keep (0, 2). Unmarked weights keep axis 0.
         """
         ndim = param.data.ndim
-        if ndim <= 1:
+        if ndim <= 1 or param.unit_axes == ():
             return None
         units = param.unit_axes if param.unit_axes is not None else (0,)
         return tuple(axis for axis in range(ndim) if axis not in units)

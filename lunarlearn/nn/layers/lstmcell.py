@@ -106,6 +106,8 @@ class LSTMCell(BaseLayer):
                 param = Parameter(arr, requires_grad=True)
                 if name.startswith(("W", "U")):
                     param.unit_axes = (1,)
+                else:
+                    param.unit_axes = ()
                 setattr(self, name, param)
 
         self._apply_param_settings()

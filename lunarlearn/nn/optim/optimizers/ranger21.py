@@ -20,7 +20,10 @@ class Ranger21(BaseOptimizer):
     Both centering and norm loss reduce over its remaining dimensions.
     Unmarked weights keep axis 0, so a 3D tensor reduces axes 1 and 2
     even though the authors' unit_norm reduces only axis 1 for 3D.
-    Scalars and vectors skip centering and use a single norm.
+    Thus a Conv1D filter (3D weights in torch) uses its full norm
+    over input channels and kernel positions, not just input channels.
+    Scalars and vectors, including parameters marked with unit_axes=(),
+    skip centering and use a single norm.
 
     The RAdam core, weight EMA and ordinary clipping are extensions.
     We omit the authors' default denominator softplus and gradient

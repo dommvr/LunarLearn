@@ -120,6 +120,7 @@ class Dense(BaseLayer):
         self.W.unit_axes = (1,) if self.transpose_weight else (0,)
         if b is not None:
             self.b = Parameter(b, requires_grad=True)
+            self.b.unit_axes = ()
         else:
             self.b = None
 

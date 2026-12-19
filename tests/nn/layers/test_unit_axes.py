@@ -48,7 +48,7 @@ _VECTOR_LAYOUTS.append(pytest.param(BatchNorm, (1,), {}, (4,), (), id="batchnorm
 
 
 _LAYOUTS += [
-    pytest.param(*row.values, id=row.id, marks=pytest.mark.xfail(strict=True, reason="K-541"))
+    pytest.param(*row.values, id=row.id)
     for row in _VECTOR_LAYOUTS
 ]
 

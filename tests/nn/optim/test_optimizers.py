@@ -591,20 +591,15 @@ _STRUCTURED = (AdaFactor, Sophia, Shampoo, Muon)
 # K-222 masks K-381. For alternating gradients also check K-288 after
 # correcting the moment schedule and the Shampoo roots (K-382).
 _STRUCTURED_CASES = [
-    pytest.param(AdaFactor, {}, torch.optim.Adafactor, dict(lr=0.001), id="AdaFactor",
-                 marks=pytest.mark.xfail(strict=True, reason="K-222")),
+    pytest.param(AdaFactor, {}, torch.optim.Adafactor, dict(lr=0.001), id="AdaFactor"),
     pytest.param(Sophia, dict(learning_rate=0.1, beta1=0.7, beta2=0.8, rho=2., epsilon=0.03),
-                 SophiaReference, dict(lr=0.1, betas=(0.7, 0.8), rho=2., eps=0.03), id="Sophia",
-                 marks=pytest.mark.xfail(strict=True, reason="K-379")),
-    pytest.param(Sophia, dict(mode="h"), SophiaReference, dict(lr=0.001, mode="H"), id="Sophia-H",
-                 marks=pytest.mark.xfail(strict=True, reason="K-379")),
+                 SophiaReference, dict(lr=0.1, betas=(0.7, 0.8), rho=2., eps=0.03), id="Sophia"),
+    pytest.param(Sophia, dict(mode="h"), SophiaReference, dict(lr=0.001, mode="H"), id="Sophia-H"),
     pytest.param(Shampoo, dict(learning_rate=0.1, update_freq=1, graft="sgd", epsilon=0.02),
-                 ShampooReference, dict(lr=0.1, eps=0.02), id="Shampoo",
-                 marks=pytest.mark.xfail(strict=True, reason="K-382")),
+                 ShampooReference, dict(lr=0.1, eps=0.02), id="Shampoo"),
     pytest.param(Shampoo, dict(learning_rate=0.1, update_freq=2, beta=0.7, beta2=0.8, epsilon=0.01),
                  ShampooReference, dict(lr=0.1, freq=2, graft="adam", betas=(0.7, 0.8), eps=0.01),
-                 id="Shampoo-adam",
-                 marks=pytest.mark.xfail(strict=True, reason="K-382")),
+                 id="Shampoo-adam"),
 ]
 _COLUMNS = "factory,kwargs,torch_factory,torch_kwargs"
 _SIX_GRADS = (*_GRADIENTS, [[0.55, -0.2], [0.35, -0.6]])
@@ -660,10 +655,7 @@ def test_adaptive_float32_matches_torch_and_cpu(lunar, factory, kwargs, torch_fa
 
 
 @pytest.mark.parametrize("factory,enabled", [
-    pytest.param(factory, enabled, marks=(
-        pytest.mark.xfail(strict=True, reason="K-222") if factory is AdaFactor else
-        pytest.mark.xfail(strict=True, reason="K-380") if factory is Muon else ()
-    ))
+    pytest.param(factory, enabled)
     for factory in (*_DEFAULTS, *_STRUCTURED)
     for enabled in (True, False)
 ])
@@ -727,7 +719,7 @@ def test_rmsprop_respects_layer_decay(lunar, setting, value, expected_lr, expect
 
 @pytest.mark.parametrize("factory", [
     *_DEFAULTS,
-    *(pytest.param(cls, marks=pytest.mark.xfail(strict=True, reason="K-332")) for cls in _STRUCTURED),
+    *(pytest.param(cls) for cls in _STRUCTURED),
 ])
 @pytest.mark.parametrize("owner", ["parameter", "layer"])
 @pytest.mark.parametrize("settings,lr,decay", [
@@ -1107,10 +1099,10 @@ def test_ranger21_swap_with_frozen_layer(lunar):
 
 
 @pytest.mark.parametrize("factory", [
-    *(pytest.param(cls, marks=pytest.mark.xfail(strict=True, reason="K-271"))
+    *(pytest.param(cls)
       for cls in (AdaFactor, Sophia, Shampoo)),
     # K-380 masks K-271 until Muon accepts weight_decay.
-    pytest.param(Muon, marks=pytest.mark.xfail(strict=True, reason="K-380")),
+    pytest.param(Muon),
 ])
 def test_structured_decay_uses_old_weights(lunar, factory):
     # Subtract two otherwise identical steps to isolate decay even if the
@@ -1131,7 +1123,6 @@ def test_structured_decay_uses_old_weights(lunar, factory):
 
 
 @pytest.mark.parametrize("shape", [(3,), (2, 3)])
-@pytest.mark.xfail(strict=True, reason="K-381")
 def test_adafactor_second_moments(lunar, shape):
     param, ref = _parameter_pair(lunar, np.ones(shape))
     optimizer = AdaFactor(relative_step=False)
@@ -1151,7 +1142,6 @@ def test_adafactor_second_moments(lunar, shape):
             assert all(getattr(value, "shape", None) != shape for value in state.values())
 
 
-@pytest.mark.xfail(strict=True, reason="K-542")
 def test_adafactor_zero_matrix(lunar):
     # The factored second moment is zero on both axes at initialization.
     param, ref = _parameter_pair(lunar, _WEIGHTS)
@@ -1160,7 +1150,6 @@ def test_adafactor_zero_matrix(lunar):
     assert_close_torch(param.data, ref)
 
 
-@pytest.mark.xfail(strict=True, reason="K-381")
 def test_adafactor_rms_clip(lunar):
     param = lunar.Parameter([1., -2.])
     optimizer = AdaFactor(learning_rate=0.1, relative_step=False)
@@ -1176,7 +1165,6 @@ def test_adafactor_rms_clip(lunar):
         np.testing.assert_allclose(old - param.data, 0.1 * update / max(1, rms))
 
 
-@pytest.mark.xfail(strict=True, reason="K-222")
 def test_adafactor_relative_rate(lunar):
     # Shazeer & Stern, arXiv:1804.04235, Algorithm 5. Constant unit
     # gradients make the normalized direction exactly one at every step.
@@ -1190,7 +1178,6 @@ def test_adafactor_relative_rate(lunar):
         np.testing.assert_allclose(param.data, old - rate)
 
 
-@pytest.mark.xfail(strict=True, reason="K-379")
 def test_sophia_clips_direction(lunar):
     # m = g, h = g^2. The middle two coordinates saturate with opposite signs.
     param = lunar.Parameter(np.zeros(5))
@@ -1199,7 +1186,6 @@ def test_sophia_clips_direction(lunar):
     np.testing.assert_allclose(param.data, -0.1 * np.array([-0.25, -0.5, 0.5, 0.25, 0.1]))
 
 
-@pytest.mark.xfail(strict=True, reason="K-382")
 def test_shampoo_tensor_roots(lunar):
     pair = _parameter_pair(lunar, np.zeros((2, 3, 2)))
     optimizer = Shampoo(learning_rate=0.1, update_freq=1, epsilon=0.02, graft="sgd")
@@ -1220,7 +1206,7 @@ _VECTOR_LAYERS = [
 
 @pytest.mark.parametrize("factory,args,shape", [
     pytest.param(None, (), (4,), id="vector"),
-    *(pytest.param(*row.values, id=row.id, marks=pytest.mark.xfail(strict=True, reason="K-541"))
+    *(pytest.param(*row.values, id=row.id)
       for row in _VECTOR_LAYERS),
 ])
 def test_ranger21_vectors(lunar, factory, args, shape):
@@ -1248,7 +1234,6 @@ def test_ranger21_vectors(lunar, factory, args, shape):
             assert_close_torch(p.data.flatten(), ref)
 
 
-@pytest.mark.xfail(strict=True, reason="K-541")
 def test_ranger21_conv_bias_moves(lunar):
     layer = Conv2D(4, 2)
     layer.initialize((2, 5, 5))
@@ -1259,7 +1244,6 @@ def test_ranger21_conv_bias_moves(lunar):
     assert np.all(bias.data < old)
 
 
-@pytest.mark.xfail(strict=True, reason="K-541")
 def test_ranger21_conv_bias_norm_loss(lunar):
     # Disable GC to isolate the norm even before gradient centering is fixed.
     layer = Conv2D(4, 2)
@@ -1276,7 +1260,7 @@ def test_ranger21_conv_bias_norm_loss(lunar):
 
 @pytest.mark.parametrize("shape,units,axes", [
     ((4,), None, None), ((1, 4), None, (1,)), ((4, 1), None, (1,)),
-    pytest.param((1, 4), (), None, marks=pytest.mark.xfail(strict=True, reason="K-541")),
+    pytest.param((1, 4), (), None),
 ])
 def test_vector_reduction_axes(lunar, shape, units, axes):
     param = lunar.Parameter(np.ones(shape))
@@ -1286,7 +1270,7 @@ def test_vector_reduction_axes(lunar, shape, units, axes):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("factory", [
-    pytest.param(AdaFactor, marks=pytest.mark.xfail(strict=True, reason="K-222")),
+    pytest.param(AdaFactor),
     Sophia, Shampoo, Muon,
 ])
 def test_structured_regression(lunar, factory):
@@ -1317,7 +1301,6 @@ _MUON_LAYOUTS = [
 
 @pytest.mark.parametrize("factory,kwargs,shape,units", _MUON_LAYOUTS)
 @pytest.mark.parametrize("nesterov,steps", [(True, 5), (False, 3)])
-@pytest.mark.xfail(strict=True, reason="K-380")
 def test_muon_matrix(lunar, factory, kwargs, shape, units, nesterov, steps):
     if factory is None:
         param = lunar.Parameter(np.zeros(shape))
@@ -1378,7 +1361,6 @@ def _muon_history(param, units, nesterov, steps, count, alternate=False):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-380")
 def test_muon_float32(lunar, gpu):
     histories = []
     for device in ("gpu", "cpu"):
@@ -1393,12 +1375,10 @@ def test_muon_float32(lunar, gpu):
         assert_close_torch(actual, expected)
 
 
-@pytest.mark.xfail(strict=True, reason="K-380")
 def test_muon_alternating_gradient(lunar):
     _muon_history(lunar.Parameter(_WEIGHTS), (0,), True, 5, 6, alternate=True)
 
 
-@pytest.mark.xfail(strict=True, reason="K-380")
 def test_muon_singular_values(lunar):
     param = lunar.Parameter(np.zeros((2, 3)))
     param.master.grad = np.array([[2., 0., 0.], [0., 1.6, 0.]])
@@ -1412,7 +1392,6 @@ def test_muon_singular_values(lunar):
 
 
 @pytest.mark.parametrize("layer,shape", [(None, (4,)), (Dense, (3,)), (Conv2D, (2, 5, 5))])
-@pytest.mark.xfail(strict=True, reason="K-380")
 def test_muon_vectors(lunar, layer, shape):
     # Use SGD momentum for vectors without Newton-Schulz (provisional, Q-31).
     # K-380 masks K-541 for biases stored with an extra singleton axis.
@@ -1441,7 +1420,6 @@ def _muon_vector_history(param, count):
     return history
 
 
-@pytest.mark.xfail(strict=True, reason="K-288")
 def test_shampoo_local_adam_graft(lunar):
     # No root refresh within six steps, so only Adam's local clock matters.
     pairs = [_parameter_pair(lunar, _WEIGHTS), _parameter_pair(lunar, [1., -2.])]
