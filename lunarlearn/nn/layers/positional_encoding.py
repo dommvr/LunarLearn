@@ -64,7 +64,8 @@ class PositionalEncoding(BaseLayer):
             angle_rads = self._get_angles()
             angle_rads[:, 0::2] = xp.sin(angle_rads[:, 0::2])
             angle_rads[:, 1::2] = xp.cos(angle_rads[:, 1::2])
-            pos_encoding = angle_rads[xp.newaxis, :seq_len, :]
+            # Keep angle precision until the addition, without promoting x.
+            pos_encoding = angle_rads[xp.newaxis, :seq_len, :].astype(x.dtype, copy=False)
         elif self.mode == "learnable":
             P = self.P.to_compute()
             pos_encoding = P[:seq_len][xp.newaxis, :, :]

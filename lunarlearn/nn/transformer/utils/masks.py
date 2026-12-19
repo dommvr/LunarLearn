@@ -1,5 +1,5 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.core import Tensor, ops
+from lunarlearn.core import Tensor
 
 
 def make_pad_mask(seq: Tensor, pad_idx=0):
@@ -24,9 +24,10 @@ def merge_masks(pad_mask=None, causal_mask=None):
     return pad_mask * causal_mask
 
 def _window_partition(x, window_size):
+    """Group grid axes before local axes for both tokens and region IDs."""
     B, H, W, C = x.shape
     x = x.reshape(B, H // window_size, window_size, W // window_size, window_size, C)
-    x = x.permute(0, 1, 3, 2, 4, 5).reshape(-1, window_size, window_size, C)
+    x = x.transpose(0, 1, 3, 2, 4, 5).reshape(-1, window_size, window_size, C)
     return x
 
 def get_shifted_window_mask(H: int, W: int, window_size: int, shift_size: int) -> Tensor:
@@ -43,7 +44,8 @@ def get_shifted_window_mask(H: int, W: int, window_size: int, shift_size: int) -
         Tensor: Attention mask of shape (num_windows, N, N) where N = window_size ** 2.
     """
     # Create image mask with region IDs
-    img_mask = ops.zeros((1, H, W, 1))
+    xp = backend.xp
+    img_mask = xp.zeros((1, H, W, 1), dtype=xp.int32)
     
     # Define slices for regions created by shift
     h_slices = (slice(0, -window_size),
@@ -64,7 +66,5 @@ def get_shifted_window_mask(H: int, W: int, window_size: int, shift_size: int) -
     mask_windows = mask_windows.reshape(-1, window_size * window_size)  # (num_windows, N)
     
     # Compute mask: -100 where different regions, 0 where same
-    attn_mask = mask_windows.unsqueeze(1) - mask_windows.unsqueeze(2)  # (num_windows, N, N)
-    attn_mask = ops.where(attn_mask != 0, ops.full_like(attn_mask, -100.0), ops.full_like(attn_mask, 0.0))
-    
-    return attn_mask
+    blocked = mask_windows[:, None, :] != mask_windows[:, :, None]
+    return Tensor(xp.where(blocked, -100.0, 0.0), dtype=backend.DTYPE)

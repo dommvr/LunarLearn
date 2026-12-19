@@ -32,7 +32,6 @@ def _tiles(h, w, m):
 
 @pytest.mark.parametrize("m", [1, 2, 3])
 # K-517 follows when the helpers are correctly bound.
-@pytest.mark.xfail(strict=True, reason="K-505")
 def test_windows(lunar, m):
     h, width = 2 * m, 3 * m
     x = Tensor(np.arange(2 * h * width * 3).reshape(2, h, width, 3))
@@ -70,7 +69,6 @@ def _mask(h, width, m, shift):
 
 @pytest.mark.parametrize("m,shift", [(2, 1), (3, 1), (3, 2)])
 # K-517 and K-520 follow region assignment.
-@pytest.mark.xfail(strict=True, reason="K-506")
 def test_shift_mask(lunar, m, shift):
     actual = get_shifted_window_mask(2*m, 3*m, m, shift)
     np.testing.assert_array_equal(actual.data, _mask(2*m, 3*m, m, shift))
@@ -91,7 +89,6 @@ def _attention(layer, x, weights, heads, mask):
 
 @pytest.mark.parametrize("masked", [False, True])
 # Masked batches also need K-520 and K-508.
-@pytest.mark.xfail(strict=True, reason="K-507")
 def test_window_attention(device, masked):
     model = WindowAttention(8, 2, 2)
     mask = _mask(4, 6, 2, 1) if masked else None
@@ -106,7 +103,6 @@ def test_window_attention(device, masked):
     assert_close_torch(fresh(x, mask=additive), expected)
 
 
-@pytest.mark.xfail(strict=True, reason="K-509")
 def test_relative_bias_settings(lunar):
     model = WindowAttention(8, 2, 2)
     model.set_param("relative_bias_table", frozen=True, decay_exempt=True, lr_scale=0.25)
@@ -137,8 +133,8 @@ def _block(block, x, w, h, width, heads, shift):
 # Both paths also require K-518, K-517 and K-507. Shifted windows
 # additionally need K-506, K-520, K-505 and K-508.
 @pytest.mark.parametrize("shift", [
-    pytest.param(0, marks=pytest.mark.xfail(strict=True, reason="K-505")),
-    pytest.param(1, marks=pytest.mark.xfail(strict=True, reason="K-519")),
+    pytest.param(0),
+    pytest.param(1),
 ])
 def test_swin_block(device, shift):
     model = SwinBlock(8, 2, 2, shift)
@@ -153,7 +149,6 @@ def test_swin_block(device, shift):
 
 
 # Then K-506, K-517, K-520, K-505, K-518, K-507 and K-508.
-@pytest.mark.xfail(strict=True, reason="K-519")
 def test_zero_attention(lunar):
     block = SwinBlock(8, 2, 2, 1)
     x = Tensor(np.random.randn(2, 24, 8))
@@ -171,7 +166,6 @@ def _swin(**kwargs):
 
 @pytest.mark.parametrize("name,default", [("depths", [2, 2, 6, 2]), ("num_heads", [3, 6, 12, 24])])
 # K-035 follows construction.
-@pytest.mark.xfail(strict=True, reason="K-416")
 def test_defaults(lunar, name, default):
     first = SwinTransformer()
     values = getattr(first, name)
@@ -187,7 +181,6 @@ def test_defaults(lunar, name, default):
 
 
 # Then K-515 and K-516.
-@pytest.mark.xfail(strict=True, reason="K-416")
 def test_stage_configuration(lunar):
     model = _swin()
     model.initialize((2, 2, 8, 8))
@@ -196,7 +189,6 @@ def test_stage_configuration(lunar):
 
 
 # Then K-513.
-@pytest.mark.xfail(strict=True, reason="K-416")
 def test_custom_norm(lunar):
     class CustomNorm(LayerNorm):
         pass
@@ -210,7 +202,6 @@ def test_custom_norm(lunar):
 
 
 # Then the stage failures below and K-512.
-@pytest.mark.xfail(strict=True, reason="K-416")
 def test_no_final_norm(lunar):
     model = _swin(norm_layer=None, use_head=False)
     x = Tensor(np.random.randn(1, 2, 8, 8))
@@ -221,7 +212,6 @@ def test_no_final_norm(lunar):
 
 
 # Then K-510 and K-521, in addition to the stage failures.
-@pytest.mark.xfail(strict=True, reason="K-416")
 def test_new_grid(lunar):
     model = _swin()
     # The patch grid must come from the image, even when embed_dim differs from its side.
@@ -251,7 +241,6 @@ def _reference(model, x, w, head):
 
 @pytest.mark.parametrize("head", [True, False])
 # Then K-510, K-515/K-516, the block failures above and K-511.
-@pytest.mark.xfail(strict=True, reason="K-416")
 def test_swin(device, head):
     def make():
         model = _swin(use_head=head, keep_prob=0.75)
@@ -278,7 +267,6 @@ def test_swin(device, head):
 
 @pytest.mark.slow
 # Same downstream failures as test_swin.
-@pytest.mark.xfail(strict=True, reason="K-416")
 def test_swin_overfit(lunar):
     _overfit(_swin(), lambda m, x: m(x))
 
@@ -286,7 +274,6 @@ def test_swin_overfit(lunar):
 @pytest.mark.gpu
 @pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
 # Same downstream failures as test_swin.
-@pytest.mark.xfail(strict=True, reason="K-416")
 def test_swin_autocast(ops_backend):
     ops_backend.set_dtype("float32")
     _autocast(_swin(), lambda m, x: m(x))

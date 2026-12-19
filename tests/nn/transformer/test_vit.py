@@ -119,7 +119,6 @@ def _reference(model, x, w, distill, head, shared, mode):
     (True, False, True, "sinusoidal"), (False, True, True, "none"),
 ])
 # K-514 follows on GPU with sinusoidal positions.
-@pytest.mark.xfail(strict=True, reason="K-415")
 def test_vit(ops_backend, distill, head, shared, mode):
     if ops_backend.get_device() == "gpu":
         ops_backend.set_dtype("float32")
@@ -188,14 +187,12 @@ def _classifier():
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="K-415")
 def test_vit_overfit(lunar):
     _overfit(_classifier(), lambda m, x: m(x)[0])
 
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
-@pytest.mark.xfail(strict=True, reason="K-415")
 def test_vit_autocast(ops_backend):
     ops_backend.set_dtype("float32")
     _autocast(_classifier(), lambda m, x: m(x)[0])

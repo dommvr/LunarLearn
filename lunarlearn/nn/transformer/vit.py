@@ -4,6 +4,34 @@ from lunarlearn.nn.transformer.encoder_block import EncoderBlock
 from lunarlearn.nn.transformer.attention import ScaledDotProductAttention
 
 class VisionTransformer(BaseLayer):
+    """Encode square images with a class token and optional distillation token.
+
+    Parameters
+    ----------
+    img_size, patch_size : int, defaults 224 and 16
+        Image and non-overlapping patch side lengths in pixels.
+    n_classes, d_model, n_heads : int, defaults 1000, 768 and 12
+        Class count, token width and attention head count.
+    pos_mode : str, default="learnable"
+        Position encoding mode.
+    n_layers, ff_dim : int, defaults 12 and 3072
+        Encoder depth and hidden feed-forward width.
+    ff_activation : str, default="relu"
+        Feed-forward activation.
+    keep_prob : float, default=1
+        Attention and feed-forward dropout retention probability.
+    attention, norm : classes, defaults ScaledDotProductAttention and LayerNorm
+        Attention kernel and normalization layer.
+    norm_position : str, default="post"
+        Apply normalization before ("pre") or after ("post") residuals.
+    enc_share_weights, use_output_head : bool, default=False
+        Reuse one encoder block across depth and optionally project to logits.
+    res_scale : float, default=1.0
+        Residual branch multiplier.
+    distillation : bool, default=False
+        Add a second token with its own optional classifier.
+    """
+
     def __init__(self,
                  img_size=224,
                  patch_size=16,
@@ -70,10 +98,16 @@ class VisionTransformer(BaseLayer):
             self.dist_head = None
 
     def forward(self, x):
+        """Map (B, C, H, W) to class and distillation outputs (B, D).
+
+        D is n_classes with heads and d_model otherwise. The second
+        output is None when distillation is disabled.
+        """
         x = self.patch_emb(x)
         x = self.cls_encoding(x)
         x = self.pos_encoding(x)
-        x = self.encoder(x)
+        for layer in self.encoder:
+            x, _ = layer(x)
 
         cls_out = x[:, 0]
         dist_out = x[:, 1] if self.distillation else None
