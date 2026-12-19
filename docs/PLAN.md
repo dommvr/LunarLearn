@@ -433,12 +433,13 @@ pozycyjnymi w łodydze i głowie (K-490), `zero_init()` wywołane na fladze i ze
 łodygi przed BN (K-492), etapy `ResNeXt50` z `filters` 64·2^i zamiast 256·2^i przy `bottleneck_ratio=2` (K-493). Test: konstrukcja i forward
 `ResNet18`, `ResNet50`, `ResNeXt50`, liczba parametrów 11 689 512, 25 557 032 i 25 028 904 (torchvision) oraz szerokości etapów ResNeXt.
 W tym samym zadaniu K-494: walidacja ResBlocków (`nn/resblocks/base_resblock.py`) przyjmuje `numbers.Integral`, jak `Conv2D` i `Dense`.
-GoogLeNet (Z-104): przed testem L1 jedno zadanie N dla `train/models/vision/googlenet.py` z K-502 i K-503: bias konwolucji łodygi przed BN
-(K-502, `ConvBlock` z `bias=None` jak `InceptionV1Block`) i wariant modelu (K-503). Wariant wybiera właściciel przed zadaniem: według publikacji
-(gałąź 5×5, 7 005 832 parametrów z BatchNorm2D bez biasów łodygi, 1000 klas, bez głowic pomocniczych) albo według torchvision (gałąź 3×3, BN `eps=1e-3`,
-max pool z `ceil_mode=True` bez paddingu, ostatni pool 2×2, 6 624 904 parametrów, wczytanie wag). Bez decyzji agent zatrzymuje się i opisuje warianty.
+GoogLeNet (Z-104, D-103): przed testem L1 jedno zadanie N dla `train/models/vision/googlenet.py` z K-502 i K-503. Model według torchvision
+(`googlenet(aux_logits=False)`, 0.20.1): łodyga bez biasu przy normie (K-502, `ConvBlock` z `bias=None` jak `InceptionV1Block`), gałąź „5×5” z jądrem 3×3,
+BatchNorm2D z `epsilon=1e-3`, max pool 3×3/2 i przed etapem 5 2×2/2, oba z `ceil_mode=True` bez paddingu, `keep_prob=0.8`, bez głowic pomocniczych.
+Zmiany API z D-103: `InceptionV1Block(kernel_5x5=5)` (zoo podaje 3) oraz `ceil_mode=False` w `MaxPool2D` i `AveragePool2D` jak w PyTorch.
 W tym samym zadaniu K-504: docstring `InceptionV2Block` podaje max pool jako odstępstwo od average pooling z Inception-v3 i torchvision.
-Test: konstrukcja, forward, liczba parametrów wzorem dla wybranego wariantu.
+Test: `ceil_mode` wobec torch (wynik i gradient, różne n, k, s i padding, `AveragePool2D` z paddingiem), `kernel_5x5=3` wobec torch, konstrukcja
+i forward GoogLeNet, liczba parametrów 6 624 904 (1000 klas), kształty map po każdym poolingu jak w torchvision dla wejścia 224×224.
 K-304: `RegNetBlock` gubi stan `shortcut` wczytany przed pierwszym forwardem.
 GAN z AMP (marker `gpu`): K-255 (kary gradientowe mają nie zależeć od S, porównanie z AMP i bez), K-256 (`GAN.step` zwraca
 straty pomnożone przez S), aktualizacja skali po kroku D i po kroku G (Z-050, Z-051). Wymaga naprawy `GANLoss` z F3.16 (K-231).
@@ -2868,4 +2869,4 @@ Commit: "W{n}: ...".
 | 2026-12-19 | Przegląd F3.17a-C: zadanie N dla `train/models/vision/resnet.py` (K-233, K-490–K-493) i K-494 (walidacja ResBlocków) w szkicu F7, przed testem L1 ResNetu. | Właściciel przyjął Z-101. Pięć błędów jednego pliku, trzy blokują konstruktor po kolei, a K-493 po D-101 buduje po cichu zły ResNeXt-50. K-494 dotyczy tych samych bloków i jest drobne. |
 | 2026-12-19 | F3.18: K-495–K-497 (opcje gałęzi Inception, projekcja skrótu, rejestracja harmonogramów głowic w `Trainer`) wprost w tabeli F3, F3.18N i F3.18N-C (pkt 5). Zakres F3.18N obejmuje rejestrację harmonogramów w `train/trainer.py` bez zmian w `train/scheduler_manager/`. | Właściciel przyjął Z-102. Markery F3.18 wskazują tylko K-402 i K-403, a zasłonięte błędy blokują zaświecenie xfaili (AGENTS.md §5 pkt 9). |
 | 2026-12-19 | Przegląd F3.18N-C: nowe zadanie F3.18a (T+N, K-498–K-501, D-102) po F3.18N-C, a przed F3.19 w tabeli F3 i §6 (kolejność numeracji), z przeglądem F3.18a-C. Zależność F3.18 → F3.18a, W3 wymaga też F3.18a. | Właściciel przyjął Q-24 z rekomendacją i Z-103. Inception-ResNet bez liniowej 1×1 ma nieujemne residuum, a blok trafia do danych strony w W3 (`residual-inception.gradient-norms`). Biasy przed normą psują liczbę parametrów GoogLeNet w F7. |
-| 2026-12-19 | Przegląd F3.18a-C: zadanie N dla `train/models/vision/googlenet.py` (K-502, K-503) i K-504 (docstring V2) w szkicu F7, przed testem L1 GoogLeNet. Wariant publikacja albo torchvision wybiera właściciel przed zadaniem. | Właściciel przyjął Z-104. Model ma 381 248 parametrów więcej niż torchvision: 320 biasów łodygi przed BN i gałąź 5×5, którą torchvision buduje jako 3×3. Wariant decyduje o liczbie parametrów w teście i o wczytaniu wag. |
+| 2026-12-19 | Przegląd F3.18a-C: zadanie N dla `train/models/vision/googlenet.py` (K-502, K-503) i K-504 (docstring V2) w szkicu F7, przed testem L1 GoogLeNet. Model według torchvision (D-103), z `kernel_5x5` w `InceptionV1Block` i `ceil_mode` w `MaxPool2D` i `AveragePool2D`. | Właściciel przyjął Z-104 i wybrał wariant torchvision, żeby dało się wczytać wagi. Model ma 381 248 parametrów więcej niż torchvision: 320 biasów łodygi przed BN i gałąź 5×5, którą torchvision buduje jako 3×3. Bez `ceil_mode` okna poolingu zaczynają się od −1 zamiast od 0. |
