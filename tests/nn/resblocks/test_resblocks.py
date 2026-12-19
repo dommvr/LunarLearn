@@ -1,0 +1,274 @@
+"""Residual blocks against independent functional PyTorch graphs (NCHW)."""
+
+from contextlib import nullcontext
+
+import numpy as np
+import pytest
+import torch
+from torch.nn import functional as F
+
+from lunarlearn.amp import amp
+from lunarlearn.core import Tensor
+from lunarlearn.core.backend import backend
+from lunarlearn.nn.activations import tanh
+from lunarlearn.nn.layers import BatchNorm2D, Conv2D, GroupNorm
+from lunarlearn.nn.resblocks import (
+    BasicResBlock, BottleneckResBlock, PreActResBlock, ResNeXtBlock, SEResBlock, WideResBlock,
+)
+from tests.core.ops_checks import ops_backend as ops_backend
+from tests.helpers import assert_close_torch, to_torch
+
+# All configurations produce eight channels, including the two width multipliers.
+BLOCKS = {
+    BasicResBlock: dict(filters=8),
+    BottleneckResBlock: dict(filters=2, expansion=4),
+    PreActResBlock: dict(filters=8),
+    ResNeXtBlock: dict(filters=8, groups=2, bottleneck_ratio=2),
+    SEResBlock: dict(filters=8, reduction=2),
+    WideResBlock: dict(filters=4),
+}
+
+
+def _input(*shape):
+    return Tensor(np.random.randn(*shape).astype(backend.DTYPE), requires_grad=True)
+
+
+def _reference(block, x, stride, training, norm, activate, fusion):
+    pairs = []
+
+    def weights(layer):
+        w, b = (to_torch(p, requires_grad=True) for p in (layer.W, layer.b))
+        pairs.extend([(layer.W, w), (layer.b, b)])
+        return w, b.flatten()
+
+    def conv(layer, z, channels, kernel, step=1, groups=1):
+        w, b = weights(layer)
+        assert w.shape == (groups, channels // groups, z.shape[1] // groups, kernel, kernel)
+        return F.conv2d(z, w.flatten(0, 1), b, step, kernel // 2, groups=groups)
+
+    def normalize(layer, z):
+        if norm is None:
+            assert layer is None
+            return z
+        assert isinstance(layer, norm)
+        w, b = weights(layer)
+        if norm is GroupNorm:
+            return F.group_norm(z, 2, w.flatten(), b)
+        mean = to_torch(layer.running_mean).flatten()
+        var = to_torch(layer.running_var).flatten()
+        return F.batch_norm(z, mean, var, w.flatten(), b, training)
+
+    identity = x
+    if stride != 1 or x.shape[1] != 8:
+        layers = block.shortcut.modules()
+        projection, = [m for m in layers if isinstance(m, Conv2D)]
+        identity = conv(projection, x, 8, 1, stride)
+        if norm is not None:
+            norms = [m for m in layers if isinstance(m, norm)]
+            assert len(norms) == 1, "The 1x1 projection needs normalization"
+            identity = normalize(norms[0], identity)
+
+    preact = isinstance(block, PreActResBlock)
+    if preact:
+        z = conv(block.conv1, activate(normalize(block.norm1, x)), 8, 3, stride)
+        z = conv(block.conv2, activate(normalize(block.norm2, z)), 8, 3)
+    elif isinstance(block, (BottleneckResBlock, ResNeXtBlock)):
+        # Original ResNet v1 downsamples at 1x1. ResNeXt uses the grouped 3x3.
+        grouped = isinstance(block, ResNeXtBlock)
+        width = 4 if grouped else 2
+        z = conv(block.conv1, x, width, 1, 1 if grouped else stride)
+        z = activate(normalize(block.norm1, z))
+        z = conv(block.conv2, z, width, 3, stride if grouped else 1, 2 if grouped else 1)
+        z = activate(normalize(block.norm2, z))
+        z = normalize(block.norm3, conv(block.conv3, z, 8, 1))
+    else:
+        # Basic and widened B(3,3) with post-activation, optionally SE-gated.
+        z = conv(block.conv1, x, 8, 3, stride)
+        z = activate(normalize(block.norm1, z))
+        z = normalize(block.norm2, conv(block.conv2, z, 8, 3))
+        if isinstance(block, SEResBlock):
+            hidden = F.relu(F.linear(z.mean((2, 3)), *weights(block.fc1)))
+            assert hidden.shape == (len(x), 4)
+            gate = F.linear(hidden, *weights(block.fc2)).sigmoid()
+            z = z * gate[:, :, None, None]
+
+    if fusion:
+        z = fusion(z, identity) if callable(fusion) else z + identity
+    return (z if preact else activate(z)), pairs
+
+
+def _check(block, shape, stride=1, training=True, norm=BatchNorm2D, activate=F.relu,
+           fusion=True, mixed=False):
+    x = _input(*shape)
+    block.zero_grad()
+    with amp.autocast() if mixed else nullcontext():
+        y = block(x)
+    assert y.device == backend.get_device()
+    assert y.shape == (shape[0], 8, *((n + stride - 1) // stride for n in shape[2:]))
+    if mixed:
+        assert block.conv1.W.compute.dtype == np.float16
+    else:
+        assert y.data.dtype == backend.DTYPE
+        assert all(p.compute.dtype == backend.DTYPE for p in block.parameters())
+    assert all(m.training == training for m in block.modules() if isinstance(m, BatchNorm2D))
+    ref = to_torch(x, requires_grad=True)
+    expected, pairs = _reference(block, ref, stride, training, norm, activate, fusion)
+    assert {id(p) for p in block.parameters()} == {id(p) for p, _ in pairs}
+    tol = dict(atol=0.005, rtol=0.02) if mixed else {}
+    assert_close_torch(y, expected, **tol)
+    seed = _input(*y.shape) / np.sqrt(y.data.size)
+    (y * seed).sum().backward()
+    expected.backward(to_torch(seed))
+    for p, target in [(x, ref), *pairs]:
+        assert isinstance(p.data, backend.xp.ndarray) and p.data.dtype == backend.DTYPE
+        assert p.grad is not None and target.grad is not None
+        assert_close_torch(p.grad, target.grad, **tol)
+
+
+@pytest.mark.parametrize("cls", BLOCKS)
+# K-483 also affects both stride-2 Bottleneck cases after projection is fixed.
+@pytest.mark.parametrize("channels,stride", [
+    (8, 1),
+    pytest.param(4, 1, marks=pytest.mark.xfail(strict=True, reason="K-401")),
+    pytest.param(8, 2, marks=pytest.mark.xfail(strict=True, reason="K-401")),
+    pytest.param(4, 2, marks=pytest.mark.xfail(strict=True, reason="K-401")),
+])
+@pytest.mark.parametrize("training", [True, False])
+def test_residual(lunar, cls, channels, stride, training):
+    block = cls(**BLOCKS[cls], strides=stride)
+    if training:
+        block.train()
+    else:
+        block.eval()
+    _check(block, (2, channels, 5, 6), stride, training)
+    _check(block, (1, channels, 4, 3), stride, training)
+
+
+@pytest.mark.parametrize("cls", [
+    BasicResBlock,
+    pytest.param(BottleneckResBlock, marks=pytest.mark.xfail(strict=True, reason="K-483")),
+    PreActResBlock,
+    ResNeXtBlock,
+    SEResBlock,
+    WideResBlock,
+])
+def test_no_norm(lunar, cls):
+    block = cls(**BLOCKS[cls], strides=2, norm_layer=None, activation="tanh")
+    _check(block, (1, 4, 5, 4), 2, norm=None, activate=torch.tanh)
+
+
+@pytest.mark.parametrize("cls", BLOCKS)
+@pytest.mark.parametrize("fusion", [False, lambda main, skip: main - 0.25 * skip])
+def test_group_norm(lunar, cls, fusion):
+    block = cls(**BLOCKS[cls], norm_layer=lambda: GroupNorm(2), activation=tanh)
+    block.use_shortcut = fusion
+    _check(block, (2, 8, 3, 5), norm=GroupNorm, activate=torch.tanh, fusion=fusion)
+
+
+@pytest.mark.parametrize("cls", BLOCKS)
+@pytest.mark.xfail(strict=True, reason="K-401")
+def test_group_projection(lunar, cls):
+    block = cls(**BLOCKS[cls], norm_layer=lambda: GroupNorm(2))
+    _check(block, (2, 4, 3, 5), norm=GroupNorm)
+
+
+@pytest.mark.parametrize("expansion", [2, 4])
+def test_expansion(lunar, expansion):
+    block = BottleneckResBlock(3, expansion=expansion)
+    assert block(_input(2, 4, 3, 5)).shape == (2, 3 * expansion, 3, 5)
+
+
+@pytest.mark.parametrize("expansion", [2, 4])
+@pytest.mark.xfail(strict=True, reason="K-401")
+def test_expansion_attribute(lunar, expansion):
+    assert BottleneckResBlock(3, expansion=expansion).expansion == expansion
+
+
+@pytest.mark.parametrize("cls", BLOCKS)
+def test_settings(lunar, cls):
+    block = cls(**BLOCKS[cls])
+    block.conv1.set_param("W", frozen=True, lr_scale=0.25)
+    block.conv1.set_param("b", decay_exempt=True)
+    block(_input(2, 8, 3, 3))
+    assert block.conv1.W.frozen and block.conv1.W.lr_scale == 0.25
+    assert block.conv1.b.decay_exempt
+
+
+@pytest.mark.parametrize("cls", BLOCKS)
+@pytest.mark.xfail(strict=True, reason="K-304")
+def test_restore(lunar, cls):
+    source = cls(**BLOCKS[cls], strides=2)
+    x = _input(2, 4, 5, 6)
+    with backend.no_grad():
+        source(x)
+        source.eval()
+        expected = source(x)
+        clone = cls(**BLOCKS[cls], strides=2)
+        clone.load_state_dict(source.state_dict())
+        clone.eval()
+        actual = clone(x)
+    for p, q in zip(source.shortcut.parameters(), clone.shortcut.parameters(), strict=True):
+        assert_close_torch(p, q)
+    assert_close_torch(actual, expected)
+
+
+@pytest.mark.parametrize("cls", [
+    BasicResBlock,
+    BottleneckResBlock,
+    pytest.param(PreActResBlock, marks=pytest.mark.xfail(strict=True, reason="K-351")),
+    pytest.param(ResNeXtBlock, marks=pytest.mark.xfail(strict=True, reason="K-351")),
+    pytest.param(SEResBlock, marks=pytest.mark.xfail(strict=True, reason="K-351")),
+    WideResBlock,
+])
+def test_flag_without_autocast(lunar, cls):
+    backend.set_dtype("float32")
+    backend.set_mixed_precision(True)
+    block = cls(**BLOCKS[cls], activation="tanh")
+    _check(block, (2, 8, 3, 4), activate=torch.tanh)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
+@pytest.mark.parametrize("cls", BLOCKS)
+@pytest.mark.parametrize("mixed", [False, True])
+def test_gpu(ops_backend, cls, mixed, monkeypatch):
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    backend.set_dtype("float32")
+    backend.set_mixed_precision(mixed)
+    block = cls(**BLOCKS[cls], activation="tanh")
+    block.eval()
+    _check(block, (2, 8, 3, 4), training=False, activate=torch.tanh, mixed=mixed)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
+@pytest.mark.parametrize("cls", [
+    BasicResBlock,
+    pytest.param(BottleneckResBlock, marks=pytest.mark.xfail(strict=True, reason="K-483")),
+    PreActResBlock,
+    ResNeXtBlock,
+    SEResBlock,
+    WideResBlock,
+])
+def test_gpu_projection(ops_backend, cls):
+    backend.set_dtype("float32")
+    block = cls(**BLOCKS[cls], strides=2, norm_layer=None)
+    _check(block, (2, 4, 5, 6), 2, norm=None)
+
+
+@pytest.mark.slow
+def test_overfit_batch(lunar):
+    blocks = [BasicResBlock(4, activation="tanh") for _ in range(2)]
+    x = Tensor(np.random.randn(2, 4, 3, 3))
+    target = Tensor(np.random.uniform(-0.5, 0.5, x.shape))
+    for step in range(151):
+        for block in blocks:
+            block.zero_grad()
+        loss = ((blocks[1](blocks[0](x)) - target) ** 2).mean()
+        if step == 0:
+            initial = loss.data.item()
+        loss.backward()
+        for block in blocks:
+            for p in block.parameters():
+                p.data[...] -= 0.2 * p.grad
+    assert loss.data.item() < 0.05 * initial
