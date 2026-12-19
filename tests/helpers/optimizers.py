@@ -173,15 +173,27 @@ class RangerReference:
 
     def __init__(self, params, *, lr, betas=(0.9, 0.999), eps=1e-8, k=6, alpha=0.5,
                  weight_decay=0, use_gc=False, use_radam=True, use_norm_loss=False,
-                 clip_value=None, clip_norm=None, ema_decay=None):
+                 clip_value=None, clip_norm=None, ema_decay=None, unit_axes=None):
         core = torch.optim.RAdam if use_radam else torch.optim.Adam
         self.core = core(params, lr=lr, betas=betas, eps=eps)
         self.k, self.alpha, self.decay = k, alpha, lr * weight_decay
+        self.unit_axes = unit_axes or {}
         self.gc, self.norm_loss = use_gc, use_norm_loss
         self.clip_value, self.clip_norm = clip_value, clip_norm
         self.ema_decay = ema_decay
         self.slow = {p: p.detach().clone() for p in params}
         self.ema = {p: p.detach().clone() for p in params}
+
+    def _unit_stat(self, p, values, reduction):
+        # Put output units first, then flatten each filter like a row of a
+        # torch weight matrix. D-110 includes both trailing axes for 3D.
+        axes = self.unit_axes.get(p, (0,))
+        front = tuple(range(len(axes)))
+        ordered = values.movedim(axes, front)
+        rows = ordered.flatten(start_dim=len(axes))
+        result = reduction(rows, dim=-1)
+        broadcast = result.shape + (1,) * (values.ndim - len(axes))
+        return result.reshape(broadcast).movedim(front, axes)
 
     @torch.no_grad()
     def step(self):
@@ -191,7 +203,7 @@ class RangerReference:
             if g is None:
                 continue
             if self.gc and g.ndim > 1:
-                g = g - g.mean(dim=tuple(range(1, g.ndim)), keepdim=True)
+                g = g - self._unit_stat(p, g, torch.mean)
             if self.clip_value is not None:
                 g = g.clamp(-self.clip_value, self.clip_value)
             p.grad = g
@@ -200,7 +212,7 @@ class RangerReference:
             p.mul_(1 - self.decay)
             if self.norm_loss:
                 # Official norm loss uses a per-unit penalty with lambda=1e-4.
-                norm = p.norm(dim=1 if p.ndim > 1 else None, keepdim=True)
+                norm = self._unit_stat(p, p, torch.linalg.vector_norm) if p.ndim > 1 else p.norm()
                 penalty = 2e-4 * (1 - (norm + self.core.param_groups[0]["eps"]).reciprocal())
                 p.mul_(1 - self.core.param_groups[0]["lr"] * penalty)
         self.core.step()

@@ -6,6 +6,9 @@ import torch
 
 from lunarlearn.core.backend import backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
+from lunarlearn.nn.layers.conv_nd import Conv2D
+from lunarlearn.nn.layers.conv_transpose_nd import Conv2DTranspose
+from lunarlearn.nn.layers.dense import Dense
 from lunarlearn.nn.module import Module
 from lunarlearn.nn.optim.optimizers import (
     AdaNorm, Adan, Lion, QHAdam, QHAdamW, Ranger, Ranger21,
@@ -983,3 +986,69 @@ def test_lamb_decay_inside_trust_ratio(lunar, param_settings, layer_settings, en
     params = model.parameters(with_layer=True)
     for grad in [None, _GRADIENTS[0], None, *_GRADIENTS[1:]]:
         _step_and_compare(optimizer, reference, (pair,), (grad,), params=params)
+
+
+@pytest.mark.parametrize("factory,kwargs,shape,units,reduce_axes", [
+    pytest.param(Conv2D, dict(filters=6, kernel_size=2), (4, 5, 5), (0, 1), (2, 3, 4), id="conv"),
+    pytest.param(Conv2D, dict(filters=6, kernel_size=2, groups=2), (4, 5, 5), (0, 1), (2, 3, 4), id="grouped"),
+    pytest.param(Conv2DTranspose, dict(filters=6, kernel_size=2, groups=2), (4, 5, 5), (0, 2), (1, 3, 4),
+                 id="deconv"),
+    pytest.param(Dense, dict(nodes=3, transpose_weight=True), (4,), (1,), (0,), id="dense-transposed"),
+    pytest.param(None, {}, (2, 3, 4), None, (1, 2), id="unmarked-3d"),
+])
+@pytest.mark.xfail(strict=True, reason="K-539")
+def test_ranger21_unit_axes(lunar, factory, kwargs, shape, units, reduce_axes):
+    rng = np.random.default_rng(539)
+    model = Module()
+    if factory is None:
+        param = model.weight = lunar.Parameter(rng.normal(size=shape))
+    else:
+        model.layer = factory(**kwargs, bias=False)
+        model.layer.initialize(shape)
+        param = model.layer.W
+    ref = to_torch(param.data, requires_grad=True)
+    optimizer = Ranger21(learning_rate=0.1, weight_decay=0, use_clip=False, ema_decay=0.7)
+    reference = RangerReference([ref], lr=0.1, use_gc=True, use_norm_loss=True, ema_decay=0.7,
+                                unit_axes={ref: units} if units else None)
+    for _ in range(6):
+        grad = rng.normal(size=param.shape)
+        previous = optimizer.state[param]["m"].copy() if param in optimizer.state else 0
+        _step_and_compare(optimizer, reference, [(param, ref)], [grad], params=model.parameters(with_layer=True))
+        # Recover the actual gradient used by the optimizer from the first moment.
+        state = optimizer.state[param]
+        centered = (state["m"] - 0.9 * previous) / 0.1
+        np.testing.assert_allclose(centered.mean(axis=reduce_axes), 0, atol=1e-14)
+        assert_close_torch(state["ema"], reference.ema[ref])
+
+
+@pytest.mark.parametrize("with_layer", [False, True])
+@pytest.mark.parametrize("enabled", [False, pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-538"))])
+def test_ranger21_swap_after_zero_grad(lunar, with_layer, enabled):
+    model, layer, (weight, _) = _layer_parameter(lunar, _WEIGHTS)
+    bias = layer.b = lunar.Parameter([1., -2.])
+    unused = model.unused = lunar.Parameter([3.])
+    optimizer = Ranger21(learning_rate=0.1, use_ema=enabled, ema_decay=0.6)
+    weight.master.grad = np.array(_GRADIENTS[0])
+    bias.master.grad = np.array([0.3, -0.5])
+    params = model.parameters(with_layer=with_layer)
+    optimizer.step(params)
+    model.zero_grad()
+    weight.frozen = True
+    training = {p: p.data.copy() for p in (weight, bias, unused)}
+    averages = {}
+    for p in (weight, bias):
+        assert p.grad is None
+        if enabled:
+            averages[p] = optimizer.state[p]["ema"].copy()
+            assert not np.array_equal(averages[p], training[p])
+    optimizer.swap_weights_with_ema(params)
+    for p, values in training.items():
+        np.testing.assert_array_equal(p.data, averages.get(p, values))
+        if p in averages:
+            np.testing.assert_array_equal(optimizer.state[p]["ema"], values)
+    optimizer.swap_weights_with_ema(params)
+    for p, values in training.items():
+        np.testing.assert_array_equal(p.data, values)
+        if p in averages:
+            np.testing.assert_array_equal(optimizer.state[p]["ema"], averages[p])
+    assert unused not in optimizer.state
