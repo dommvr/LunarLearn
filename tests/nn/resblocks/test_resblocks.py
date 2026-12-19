@@ -428,3 +428,16 @@ def test_resnet_count(lunar, cls, depths, expansion, total):
             count += _block_count(cls(filters, strides=stride), channels)
             channels = filters * expansion
     assert count + (channels + 1) * 1000 == total
+
+
+# The validation boundaries themselves are valid widths (F3.17a-C, D-076).
+@pytest.mark.parametrize("cls,kwargs,channels,check", [
+    (SEResBlock, dict(filters=4, reduction=4), 4, lambda b: b.fc1.W.shape == (1, 4)),
+    (ResNeXtBlock, dict(filters=2, groups=1, bottleneck_ratio=2), 2,
+     lambda b: b.conv2.W.shape == (1, 1, 1, 3, 3)),
+    (BottleneckResBlock, dict(filters=3, expansion=1), 3, lambda b: b.conv3.W.shape == (1, 3, 3, 1, 1)),
+])
+def test_smallest_valid_width(lunar, cls, kwargs, channels, check):
+    block = cls(**kwargs)
+    assert block(_input(2, channels, 3, 3)).shape == (2, channels, 3, 3)
+    assert check(block)
