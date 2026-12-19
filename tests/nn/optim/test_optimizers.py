@@ -1426,3 +1426,46 @@ def test_shampoo_local_adam_graft(lunar):
     reference = ShampooReference([ref for _, ref in pairs], lr=0.1, eps=1e-12, freq=10, graft="adam")
     for i, grad in enumerate(_SIX_GRADS):
         _step_and_compare(optimizer, reference, pairs, (grad, grad[1] if i % 2 else None))
+
+
+@pytest.mark.parametrize("shape,units", [((6, 3), None), ((3, 6), (1,))])
+def test_muon_decay_uses_unadjusted_rate(lunar, shape, units):
+    # torch.optim.Muon decays by lr*wd*theta but steps with lr*sqrt(max(1, A/B)).
+    # Both layouts have six output units and three inputs, so A/B = 2.
+    rng = np.random.default_rng(113)
+    weights, grad = rng.normal(size=shape), rng.normal(size=shape)
+    results = []
+    for enabled in (False, True):
+        param = lunar.Parameter(weights)
+        param.unit_axes = units
+        param.master.grad = grad.copy()
+        optimizer = Muon(learning_rate=0.1, weight_decay=0.5)
+        optimizer.enable_weight_decay = enabled
+        optimizer.step([param])
+        results.append(param.data)
+    np.testing.assert_allclose(results[0] - results[1], 0.05 * weights)
+
+
+def test_adafactor_relative_step_zero_weights(lunar):
+    # Zero-initialized weights take the parameter-scale floor eps2 = 1e-3
+    # (Shazeer & Stern, Algorithm 4; eps[1] in torch.optim.Adafactor).
+    pairs = (_parameter_pair(lunar, np.zeros((2, 3))), _parameter_pair(lunar, np.zeros(3)))
+    optimizer = AdaFactor(learning_rate=0.01)
+    reference = torch.optim.Adafactor([ref for _, ref in pairs], lr=0.01)
+    rng = np.random.default_rng(222)
+    for _ in range(4):
+        _step_and_compare(optimizer, reference, pairs, [rng.normal(size=p.shape) for p, _ in pairs])
+
+
+def test_shampoo_rank_one_default_epsilon(lunar):
+    # For G = s*u v^T the only large eigenvectors of G G^T and G^T G are u and v,
+    # so L^(-1/4) G R^(-1/4) is parallel to G and SGD grafting moves by lr*G.
+    # The default ridge (1e-12) lies below the roundoff of the zero eigenvalues.
+    u, v = np.array([3., -1., 2.]), np.array([1., 4.])
+    grad = 50 * np.outer(u, v)
+    param = lunar.Parameter(np.zeros((3, 2)))
+    optimizer = Shampoo(learning_rate=0.1, update_freq=1, graft="sgd")
+    for step in range(1, 5):
+        param.master.grad = grad.copy()
+        optimizer.step([param])
+        np.testing.assert_allclose(param.data, -0.1 * step * grad, rtol=1e-9)
