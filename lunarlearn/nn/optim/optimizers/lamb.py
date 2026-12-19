@@ -3,9 +3,11 @@ from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
 
 class LAMB(BaseOptimizer):
-    """Scale the Adam direction u by ||weights|| / ||u|| before updating.
+    """Apply LAMB (You et al., Algorithm 2, TensorFlow Addons LAMB).
 
-    Use a unit ratio if either norm is zero. Both norms precede weight decay.
+    Form u = m_hat / (sqrt(v_hat) + epsilon) + wd * w, then subtract
+    lr * (||w|| / ||u||) * u. Use a unit ratio if either norm is zero.
+    Bias correction uses each parameter's update count.
 
     Args:
         learning_rate (float): Base learning rate. Defaults to 0.001.
@@ -27,7 +29,7 @@ class LAMB(BaseOptimizer):
         self.state = {}
 
     def step(self, params):
-        """Update parameters, applying enabled decay first.
+        """Update parameters, including enabled decay in the trust ratio.
 
         Args:
             params (Iterable[Parameter | dict]): Parameters or descriptors
@@ -59,9 +61,9 @@ class LAMB(BaseOptimizer):
             m_hat = state["m"] / (1 - xp.power(self.beta1, step))
             v_hat = state["v"] / (1 - xp.power(self.beta2, step))
             update = m_hat / (xp.sqrt(v_hat) + self.epsilon)
+            update += self._get_weight_decay(param, layer) * data
             w_norm = xp.linalg.norm(data)
             u_norm = xp.linalg.norm(update)
             trust_ratio = w_norm / u_norm if w_norm > 0 and u_norm > 0 else 1.0
             lr = self._get_lr(param, layer)
-            self._apply_weight_decay(param, layer, lr)
             data -= lr * trust_ratio * update

@@ -94,28 +94,15 @@ class BaseOptimizer(Stateful):
 
         return lr * scale
     
-    def _apply_weight_decay(self, param, layer=None, lr=None):
-        """Decay the current weights in place before the gradient update.
-
-        For enabled decay, weights change by `-lr * wd * weights`. The decay
-        coefficient comes from the parameter, layer, or optimizer, in that order.
-        The parameter and layer decay scales both multiply this coefficient.
-        """
-        wd = 0.0
-
-        if getattr(param, "decay_exempt", False):
-            return
-        if getattr(param, "frozen", False):
-            return
-        if layer is not None:
-            if getattr(layer, "decay_exempt", False):
-                return
-            if getattr(layer, "frozen", False):
-                return
-        
+    def _get_weight_decay(self, param, layer=None):
+        """Return the scaled parameter, layer or optimizer decay without changing weights."""
         if not self.enable_weight_decay:
-            return
+            return 0.0
+        for source in (param, layer):
+            if getattr(source, "decay_exempt", False) or getattr(source, "frozen", False):
+                return 0.0
 
+        wd = 0.0
         # 1. Per-param setting
         if getattr(param, "weight_decay", None) is not None:
             wd = param.weight_decay
@@ -130,11 +117,19 @@ class BaseOptimizer(Stateful):
 
         # If no weight decay, bail out
         if wd == 0.0:
-            return
-        
+            return 0.0
+
         wd = wd * getattr(param, "weight_decay_scale", 1.0)
         if layer is not None:
             wd = wd * getattr(layer, "weight_decay_scale", 1.0)
+
+        return wd
+
+    def _apply_weight_decay(self, param, layer=None, lr=None):
+        """Subtract lr * wd * weights in place before the gradient update."""
+        wd = self._get_weight_decay(param, layer)
+        if wd == 0.0:
+            return
 
         # Resolve LR if not passed
         if lr is None:

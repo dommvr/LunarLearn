@@ -515,24 +515,9 @@ _DECAY_ARG = (RMSProp, RAdamW, Adan, QHAdamW, Ranger21)
 _DEFAULTS.update(_EXTRA)
 
 
-# First visible failure. Corrections expose K-288 on skipped steps,
-# K-271 on decay, and K-383, K-534 and K-333 in longer Ranger runs.
-_FORMULA = {Adan: 374, QHAdam: 375, QHAdamW: 375, Lion: 378, AdaNorm: 533, Ranger: 383, Ranger21: 535}
-_DECAY = {**_FORMULA, LAMB: 532, Ranger: 271, Lion: 271}
-_FROZEN = {**_DECAY, Ranger: 288}
-
-
-def _known(issue):
-    return pytest.mark.xfail(strict=True, reason=f"K-{issue}") if issue else ()
-
-
-def _factories(issues):
-    return [pytest.param(factory, marks=_known(issues.get(factory))) for factory in _DEFAULTS]
-
-
-def _default_rows(issues=_FORMULA):
+def _default_rows():
     return [
-        pytest.param(factory, {}, reference, options, marks=_known(issues.get(factory)), id=factory.__name__.lower())
+        pytest.param(factory, {}, reference, options, id=factory.__name__.lower())
         for factory, (reference, options) in _DEFAULTS.items()
     ]
 
@@ -541,21 +526,21 @@ def _default_rows(issues=_FORMULA):
 _ADAPTIVE_CASES = _default_rows()
 _CUSTOM_CASES = [
     pytest.param(Adan, dict(**_CUSTOM, beta3=0.8, weight_decay=0.2), AdanReference,
-                 dict(lr=0.07, betas=(*_BETAS, 0.8), eps=0.03, weight_decay=0.2), marks=_known(374), id="adan-custom"),
+                 dict(lr=0.07, betas=(*_BETAS, 0.8), eps=0.03, weight_decay=0.2), id="adan-custom"),
     pytest.param(Lion, dict(learning_rate=0.07, beta1=0.65, beta2=0.9), LionReference,
-                 dict(lr=0.07, betas=_BETAS), marks=_known(378), id="lion-custom"),
+                 dict(lr=0.07, betas=_BETAS), id="lion-custom"),
     pytest.param(AdaNorm, dict(**_CUSTOM, rms_beta=0.4, bias_correction=False), AdaNormReference,
-                 dict(**_TORCH_CUSTOM, gamma=0.4, bias_correction=False), marks=_known(533), id="adanorm-custom"),
+                 dict(**_TORCH_CUSTOM, gamma=0.4, bias_correction=False), id="adanorm-custom"),
     pytest.param(Ranger, dict(**_CUSTOM, k=3, alpha=0.25), RangerReference,
-                 dict(**_TORCH_CUSTOM, k=3, alpha=0.25), marks=_known(333), id="ranger-custom"),
+                 dict(**_TORCH_CUSTOM, k=3, alpha=0.25), id="ranger-custom"),
     pytest.param(Ranger21, dict(**_CUSTOM, k=3, alpha=0.25, use_radam=False, use_gc=False,
                                 use_norm_loss=False, clip_norm=0.3, clip_value=0.4, ema_decay=0.8),
                  RangerReference, dict(**_TORCH_CUSTOM, k=3, alpha=0.25, use_radam=False,
                                        weight_decay=0.01, clip_norm=0.3, clip_value=0.4, ema_decay=0.8),
-                 marks=_known(333), id="ranger21-custom"),
+                 id="ranger21-custom"),
     *[
         pytest.param(factory, dict(**_CUSTOM, nu1=0.4, nu2=0.6), QHAdamReference,
-                     dict(**_TORCH_CUSTOM, nus=(0.4, 0.6), weight_decay=wd), marks=_known(375), id=f"{factory.__name__}-custom")
+                     dict(**_TORCH_CUSTOM, nus=(0.4, 0.6), weight_decay=wd), id=f"{factory.__name__}-custom")
         for factory, wd in [(QHAdam, 0), (QHAdamW, 0.01)]
     ],
     pytest.param(
@@ -625,7 +610,7 @@ def test_adaptive_six_steps(lunar, factory, kwargs, torch_factory, torch_kwargs)
     _adaptive_history(lunar, factory, kwargs, torch_factory, torch_kwargs, steps=6)
 
 
-@pytest.mark.parametrize(_COLUMNS, _default_rows({**_FORMULA, Ranger: 288}))
+@pytest.mark.parametrize(_COLUMNS, _default_rows())
 def test_adaptive_alternating_gradient(lunar, factory, kwargs, torch_factory, torch_kwargs):
     _adaptive_history(lunar, factory, kwargs, torch_factory, torch_kwargs, steps=6, alternate=True)
 
@@ -646,10 +631,7 @@ def test_adaptive_float32_matches_torch_and_cpu(lunar, factory, kwargs, torch_fa
 
 
 @pytest.mark.parametrize("factory,enabled", [
-    pytest.param(factory, enabled, marks=_known(
-        532 if factory is LAMB and enabled else
-        270 if factory in (Adan, QHAdamW, Ranger21) and not enabled else None
-    ))
+    pytest.param(factory, enabled)
     for factory in _DEFAULTS
     for enabled in (True, False)
 ])
@@ -671,7 +653,7 @@ def test_adaptive_zero_gradient_decay(lunar, factory, enabled):
     assert_close_torch(param.data, ref * (factor if enabled else 1.0))
 
 
-@pytest.mark.parametrize("factory", _factories(_DECAY))
+@pytest.mark.parametrize("factory", list(_DEFAULTS))
 def test_adaptive_decay_uses_old_weights(lunar, factory):
     torch_factory, torch_kwargs = _DEFAULTS[factory]
     model, layer, pair = _layer_parameter(lunar, _WEIGHTS)
@@ -710,7 +692,7 @@ def test_rmsprop_respects_layer_decay(lunar, setting, value, expected_lr, expect
     assert_close_torch(pair[0].data, pair[1] * (1 - expected_lr * expected_decay))
 
 
-@pytest.mark.parametrize("factory", _factories({factory: 332 for factory in _EXTRA}))
+@pytest.mark.parametrize("factory", list(_DEFAULTS))
 @pytest.mark.parametrize("owner", ["parameter", "layer"])
 @pytest.mark.parametrize("settings,lr,decay", [
     pytest.param({"decay_exempt": True}, 0.1, 0.0, id="exempt"),
@@ -746,7 +728,7 @@ def test_nadam_custom_momentum_decay(lunar):
 
 
 # Without delegation each class must still read the layer's LR settings itself.
-@pytest.mark.parametrize("factory", _factories(_FORMULA))
+@pytest.mark.parametrize("factory", list(_DEFAULTS))
 @pytest.mark.parametrize("settings,lr", [
     pytest.param({"lr_scale": 0.5}, 0.05, id="scale"),
     pytest.param({"base_lr": 0.2}, 0.2, id="base"),
@@ -765,7 +747,7 @@ def test_adaptive_layer_learning_rate(lunar, factory, settings, lr):
 
 # Frozen steps change neither the weights nor the state, so the later updates
 # match a reference that starts at the first unfrozen step.
-@pytest.mark.parametrize("factory", _factories(_FROZEN))
+@pytest.mark.parametrize("factory", list(_DEFAULTS))
 @pytest.mark.parametrize("owner", ["parameter", "layer"])
 def test_adaptive_frozen_steps_leave_no_state(lunar, factory, owner):
     torch_factory, torch_kwargs = _DEFAULTS[factory]
@@ -805,14 +787,12 @@ def test_adaptive_frozen_steps_leave_no_state(lunar, factory, owner):
 
 
 @pytest.mark.parametrize("factory", [QHAdam, QHAdamW])
-@pytest.mark.xfail(strict=True, reason="K-375")
 def test_qhadam_unit_nus_match_adam(lunar, factory):
     options = dict(weight_decay=0) if factory is QHAdamW else {}
     _adaptive_history(lunar, factory, dict(**_CUSTOM, **options, nu1=1., nu2=1.),
                       torch.optim.Adam, _TORCH_CUSTOM, steps=6)
 
 
-@pytest.mark.xfail(strict=True, reason="K-374")
 def test_adan_first_difference_is_zero(lunar):
     param, _ = _parameter_pair(lunar, _WEIGHTS)
     optimizer = Adan()
@@ -821,7 +801,6 @@ def test_adan_first_difference_is_zero(lunar):
     assert_close_torch(optimizer.state[param]["d"], torch.zeros_like(to_torch(param.data)))
 
 
-@pytest.mark.xfail(strict=True, reason="K-374")
 def test_adan_second_moment_uses_extrapolated_gradient(lunar):
     # Starting at zero isolates the beta2 convention from initialization.
     pair = _parameter_pair(lunar, _WEIGHTS)
@@ -831,7 +810,6 @@ def test_adan_second_moment_uses_extrapolated_gradient(lunar):
         _step_and_compare(optimizer, reference, (pair,), (grad,))
 
 
-@pytest.mark.xfail(strict=True, reason="K-378")
 def test_lion_stores_beta2_momentum(lunar):
     pair = _parameter_pair(lunar, _WEIGHTS)
     optimizer = Lion()
@@ -841,7 +819,6 @@ def test_lion_stores_beta2_momentum(lunar):
 
 
 @pytest.mark.parametrize("use_plus", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-533")
 def test_adanorm_small_gradient_after_large_gradient(lunar, use_plus):
     # A unit first norm isolates the boost on the subsequent small sample.
     pair = _parameter_pair(lunar, [1.])
@@ -852,7 +829,6 @@ def test_adanorm_small_gradient_after_large_gradient(lunar, use_plus):
 
 
 @pytest.mark.parametrize("factory", [Ranger, Ranger21])
-@pytest.mark.xfail(strict=True, reason="K-333")
 def test_ranger_lookahead_and_ema(lunar, factory):
     # k=2 gives two synchronizations before the first rectification.
     pair = _parameter_pair(lunar, _WEIGHTS)
@@ -891,11 +867,11 @@ def test_ranger21_swap_ema_twice(lunar, enabled):
 
 @pytest.mark.parametrize("factory,warmup", [
     pytest.param(Ranger, 0),
-    pytest.param(Ranger21, 0, marks=_known(535)),
-    pytest.param(Ranger, 4, marks=_known(383)),
-    pytest.param(Ranger21, 4, marks=_known(383)),  # Then K-535.
-    pytest.param(Ranger, 5, marks=_known(534)),
-    pytest.param(Ranger21, 5, marks=_known(534)),
+    pytest.param(Ranger21, 0),
+    pytest.param(Ranger, 4),
+    pytest.param(Ranger21, 4),
+    pytest.param(Ranger, 5),
+    pytest.param(Ranger21, 5),
 ])
 def test_ranger_radam_core(lunar, factory, warmup):
     # A single nonzero gradient at t=1, 5 or 6 isolates each branch.
@@ -907,7 +883,6 @@ def test_ranger_radam_core(lunar, factory, warmup):
         _step_and_compare(optimizer, reference, (pair,), (grad,))
 
 
-@pytest.mark.xfail(strict=True, reason="K-536")
 def test_ranger21_norm_loss_without_gradient(lunar):
     pair = _parameter_pair(lunar, _WEIGHTS)
     optimizer = Ranger21(learning_rate=0.1, weight_decay=0)
@@ -917,7 +892,6 @@ def test_ranger21_norm_loss_without_gradient(lunar):
 
 @pytest.mark.parametrize("factory", [Adan, QHAdamW, Ranger21])
 @pytest.mark.parametrize("exempt", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-270")
 def test_constructor_decay_applied_once(lunar, factory, exempt):
     model, layer, pair = _layer_parameter(lunar, _WEIGHTS)
     layer.decay_exempt = exempt
@@ -930,7 +904,7 @@ def test_constructor_decay_applied_once(lunar, factory, exempt):
 
 
 @pytest.mark.parametrize("setting,scale", [
-    pytest.param(None, 1., marks=_known(531)), ("lr_scale", 0.25), ("base_lr", 2.),
+    pytest.param(None, 1.), ("lr_scale", 0.25), ("base_lr", 2.),
 ])
 def test_adabound_scheduler_bounds(lunar, setting, scale):
     model, layer, pair = _layer_parameter(lunar, [1., -1., 0.5])
@@ -950,9 +924,9 @@ def test_adabound_scheduler_bounds(lunar, setting, scale):
 
 
 @pytest.mark.parametrize("param_settings,layer_settings,enabled,wd", [
-    pytest.param({}, {}, True, 0.4, marks=_known(532), id="layer"),
-    pytest.param(dict(weight_decay=0.2), {}, True, 0.2, marks=_known(532), id="parameter"),
-    pytest.param(dict(weight_decay_scale=0.5), dict(weight_decay_scale=0.25), True, 0.05, marks=_known(532), id="scales"),
+    pytest.param({}, {}, True, 0.4, id="layer"),
+    pytest.param(dict(weight_decay=0.2), {}, True, 0.2, id="parameter"),
+    pytest.param(dict(weight_decay_scale=0.5), dict(weight_decay_scale=0.25), True, 0.05, id="scales"),
     pytest.param(dict(decay_exempt=True), {}, True, 0., id="exempt-param"),
     pytest.param({}, dict(decay_exempt=True), True, 0., id="exempt-layer"),
     pytest.param({}, {}, False, 0., id="disabled"),

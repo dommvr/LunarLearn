@@ -3,6 +3,40 @@ from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
 
 class Ranger21(BaseOptimizer):
+    """Apply a subset of Ranger21 (Wright and Demeure, arXiv:2106.13731,
+    lessw2020/Ranger21).
+
+    Centralize and clip gradients, then apply decoupled decay to old
+    weights. Norm loss multiplies each unit by
+    1 - lr*2e-4*(1 - 1/(||w||_2 + epsilon)). Take an Adam or RAdam
+    step, synchronize Lookahead every k local updates via
+    slow += alpha*(fast - slow), then average the resulting weights.
+    Betas and ema_decay retain history.
+
+    This subset omits positive-negative momentum (PNM), adaptive gradient
+    clipping (AGC), stable weight decay, learning rate warmup and warmdown.
+
+    Args:
+        learning_rate (float): Base learning rate. Defaults to 0.001.
+        beta1 (float): First moment retention. Defaults to 0.9.
+        beta2 (float): Second moment retention. Defaults to 0.999.
+        epsilon (float): Stability constant. Defaults to 1e-8.
+        weight_decay (float): Decoupled decay coefficient. Defaults to 0.01.
+        k (int): Lookahead interval. Defaults to 6.
+        alpha (float): Lookahead interpolation factor. Defaults to 0.5.
+        ema_decay (float): Weight EMA retention. Defaults to 0.999.
+        use_gc (bool): Centralize multidimensional gradients. Defaults to True.
+        use_radam (bool): Use RAdam (rho_t > 5) or, if False, Adam. Defaults to True.
+        use_norm_loss (bool): Encourage unit norms. Defaults to True.
+        use_ema (bool): Track average weights. Defaults to True.
+        use_clip (bool): Enable ordinary gradient clipping. Defaults to True.
+        clip_value (float or None): Absolute element limit. Defaults to 1.0.
+        clip_norm (float or None): Per-tensor norm limit. Defaults to None.
+
+    Attributes:
+        t (int): Number of calls to step, independent of local update counts.
+    """
+
     def __init__(self, learning_rate=0.001, beta1=0.9, beta2=0.999, epsilon=1e-8,
                  weight_decay=0.01, k=6, alpha=0.5, ema_decay=0.999,
                  use_gc=True, use_radam=True, use_norm_loss=True, use_ema=True,
@@ -12,6 +46,7 @@ class Ranger21(BaseOptimizer):
         self.beta1 = xp.array(beta1, dtype=backend.DTYPE)
         self.beta2 = xp.array(beta2, dtype=backend.DTYPE)
         self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
+        self.enable_weight_decay = True
         self.weight_decay = xp.array(weight_decay, dtype=backend.DTYPE)
         self.alpha = xp.array(alpha, dtype=backend.DTYPE)
         self.ema_decay = xp.array(ema_decay, dtype=backend.DTYPE)
@@ -44,15 +79,22 @@ class Ranger21(BaseOptimizer):
         return g
 
     def step(self, params):
+        """Update parameters, applying enabled decay first.
+
+        Args:
+            params (Iterable[Parameter | dict]): Parameters or descriptors
+                from `Module.parameters(with_layer=True)`.
+
+        Raises:
+            KeyError: If an existing parameter state lacks its update count.
+        """
         xp = backend.xp
         self.t += 1
         self.step_counter += 1
         for param, layer, custom_optim in self._iter_params(params):
-            # If param has its own optimizer → delegate and skip
             if custom_optim is not None and custom_optim is not self:
-                custom_optim.step([param])
+                custom_optim.step([{"param": param, "layer": layer}])
                 continue
-            # Otherwise, use *this* optimizer to update it
             grad = param.grad
             data = param.data
             if self.use_gc:
@@ -62,42 +104,56 @@ class Ranger21(BaseOptimizer):
             lr = self._get_lr(param, layer)
             if param not in self.state:
                 self.state[param] = {
+                    "step": 0,
                     "m": xp.zeros_like(data, dtype=backend.DTYPE),
                     "v": xp.zeros_like(data, dtype=backend.DTYPE),
                     "slow": data.copy(),
                     "ema": data.copy() if self.use_ema else None,
                 }
             state = self.state[param]
+            state["step"] += 1
+            step = state["step"]
             state["m"] = self.beta1 * state["m"] + (1 - self.beta1) * grad
-            m_hat = state["m"] / (1 - xp.power(self.beta1, self.t))
+            m_hat = state["m"] / (1 - xp.power(self.beta1, step))
             state["v"] = self.beta2 * state["v"] + (1 - self.beta2) * (grad * grad)
-            v_hat = state["v"] / (1 - xp.power(self.beta2, self.t))
-            r_t = 1.0
+            beta2_t = xp.power(self.beta2, step)
             if self.use_radam:
-                beta2_t = xp.power(self.beta2, self.t)
-                rho_t = self.rho_inf - 2.0 * self.t * beta2_t / (1.0 - beta2_t)
-                if rho_t > 4:
+                rho_t = self.rho_inf - 2.0 * step * beta2_t / (1.0 - beta2_t)
+                if rho_t > 5:
                     r_t = xp.sqrt(((rho_t - 4.0) * (rho_t - 2.0) * self.rho_inf) /
                                   ((self.rho_inf - 4.0) * (self.rho_inf - 2.0) * rho_t))
-            update = r_t * m_hat / (xp.sqrt(v_hat) + self.epsilon)
+                    adaptive_lr = xp.sqrt(1 - beta2_t) / (xp.sqrt(state["v"]) + self.epsilon)
+                    update = r_t * m_hat * adaptive_lr
+                else:
+                    update = m_hat
+            else:
+                v_hat = state["v"] / (1 - beta2_t)
+                update = m_hat / (xp.sqrt(v_hat) + self.epsilon)
+
+            self._apply_weight_decay(param, layer, lr)
             if self.use_norm_loss:
-                w_norm = xp.linalg.norm(data)
-                if w_norm > 0:
-                    update /= w_norm
-            if self.weight_decay > 0:
-                data -= lr * self.weight_decay * data
+                # Pull each unit toward norm one after decay and before the fast step.
+                axis = 1 if data.ndim > 1 else None
+                norm = xp.linalg.norm(data, axis=axis, keepdims=True)
+                penalty = 2e-4 * (1 - 1 / (norm + self.epsilon))
+                data *= 1 - lr * penalty
             data -= lr * update
-            if self.step_counter % self.k == 0:
+            if step % self.k == 0:
                 state["slow"] += self.alpha * (data - state["slow"])
-                data = state["slow"].copy()
+                data[...] = state["slow"]
             if self.use_ema:
                 state["ema"] = self.ema_decay * state["ema"] + (1 - self.ema_decay) * data
-            self._apply_weight_decay(param, layer, lr)
 
     def swap_weights_with_ema(self, params):
+        """Exchange trainable weights with their EMA. Call twice to restore.
+
+        Args:
+            params (Iterable[Parameter | dict]): Parameters or descriptors
+                with gradients and initialized EMA state.
+        """
         if not self.use_ema:
             return
-        for param, layer, custom_optim in self._iter_params(params):
+        for param, _, _ in self._iter_params(params):
             if param not in self.state or self.state[param]["ema"] is None:
                 continue
             param.data, self.state[param]["ema"] = self.state[param]["ema"], param.data

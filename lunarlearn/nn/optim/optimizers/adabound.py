@@ -10,7 +10,8 @@ class AdaBound(BaseOptimizer):
     on learning rates to combine the benefits of adaptive methods like Adam with
     the generalization of SGD by transitioning to fixed learning rates over time.
     Clip lr * sqrt(1 - beta2**t) / ((1 - beta1**t) * (sqrt(v) + epsilon))
-    before multiplying by the uncorrected first moment.
+    before multiplying by the uncorrected first moment. Bounds follow
+    final_lr * learning_rate / initial_lr independently of layer overrides.
 
     Args:
         learning_rate (float, optional):
@@ -39,6 +40,7 @@ class AdaBound(BaseOptimizer):
                  gamma=1e-3, epsilon=1e-8):
         xp = backend.xp
         super().__init__(learning_rate)
+        self.initial_lr = self.learning_rate.copy()
         self.final_lr = xp.array(final_lr, dtype=backend.DTYPE)
         self.beta1 = xp.array(beta1, dtype=backend.DTYPE)
         self.beta2 = xp.array(beta2, dtype=backend.DTYPE)
@@ -81,9 +83,9 @@ class AdaBound(BaseOptimizer):
             # Clipping is nonlinear, so both bias corrections must precede it.
             scale = lr * xp.sqrt(1 - xp.power(self.beta2, step)) / (1 - xp.power(self.beta1, step))
             step_size = scale / (xp.sqrt(state["v"]) + self.epsilon)
-            # Dynamic bounds on learning rate
-            lower_bound = self.final_lr * (1 - 1 / (self.gamma * step + 1))
-            upper_bound = self.final_lr * (1 + 1 / (self.gamma * step))
+            final_lr = self.final_lr * self.learning_rate / self.initial_lr
+            lower_bound = final_lr * (1 - 1 / (self.gamma * step + 1))
+            upper_bound = final_lr * (1 + 1 / (self.gamma * step))
             step_size = xp.clip(step_size, lower_bound, upper_bound)
             self._apply_weight_decay(param, layer, lr)
             data -= step_size * state["m"]
