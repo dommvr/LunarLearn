@@ -1581,3 +1581,25 @@ def test_shampoo_squeezed_float32(lunar, gpu, shape):
     host = _shampoo_squeezed_history(lunar.Parameter(np.zeros(shape)), "sgd", 1)
     for actual, expected in zip(device, host, strict=True):
         assert_close_torch(actual, expected)
+
+
+def test_adafactor_capped_matrix_schedule(lunar):
+    # Shazeer & Stern, arXiv:1804.04235, Algorithm 4 with retention
+    # min(beta2, 1 - t**-0.8) (D-115). The cap also bounds the factored
+    # row and column averages. It is active from t=3 (0.585 > 0.5).
+    param = lunar.Parameter(_WEIGHTS)
+    optimizer = AdaFactor(learning_rate=0.1, beta2=0.5, relative_step=False)
+    rows, cols = np.zeros(2), np.zeros(2)
+    for t, grad in enumerate(_GRADIENTS[:4], start=1):
+        grad = np.array(grad)
+        retention = min(0.5, 1 - t ** -0.8)
+        rows = retention * rows + (1 - retention) * np.mean(grad**2, axis=1)
+        cols = retention * cols + (1 - retention) * np.mean(grad**2, axis=0)
+        update = grad / np.sqrt(np.outer(rows, cols) / np.mean(rows))
+        update /= max(1, np.sqrt(np.mean(update**2)))
+        old = param.data.copy()
+        param.master.grad = grad
+        optimizer.step([param])
+        np.testing.assert_allclose(optimizer.state[param]["row_avg"], rows, rtol=1e-12)
+        np.testing.assert_allclose(optimizer.state[param]["col_avg"], cols, rtol=1e-12)
+        np.testing.assert_allclose(old - param.data, 0.1 * update, rtol=1e-12)
