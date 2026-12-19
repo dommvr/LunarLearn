@@ -12,8 +12,9 @@ class AdaFactor(BaseOptimizer):
 
     Args:
         learning_rate (float): Base rate. Defaults to 0.001.
-        beta2 (float): The legacy default (0.999) selects the full
-            1 - t**(-0.8) schedule. Other values cap its retention.
+        beta2 (float or None): None (default) uses the full 1 - t**(-0.8)
+            schedule. A number caps this retention at the given value,
+            including when beta2=0.999.
         epsilon (float): Floor for the row mean and root of the
             estimated variance. Defaults to 1e-8.
         relative_step (bool): Use min(lr, 1/sqrt(t)) times the parameter
@@ -21,7 +22,7 @@ class AdaFactor(BaseOptimizer):
             Weight decay always uses the unadjusted effective rate.
     """
 
-    def __init__(self, learning_rate=1e-3, beta2=0.999, epsilon=1e-8, relative_step=True):
+    def __init__(self, learning_rate=1e-3, beta2=None, epsilon=1e-8, relative_step=True):
         xp = backend.xp
         super().__init__(learning_rate)
         self.beta2 = beta2
@@ -63,7 +64,7 @@ class AdaFactor(BaseOptimizer):
             state["step"] += 1
             t = state["step"]
             beta2 = 1 - t ** -0.8
-            if self.beta2 != 0.999:
+            if self.beta2 is not None:
                 beta2 = min(beta2, self.beta2)
             rate = lr
             if self.relative_step:

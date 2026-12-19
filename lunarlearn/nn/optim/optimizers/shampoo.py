@@ -3,7 +3,11 @@ from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
 
 class Shampoo(BaseOptimizer):
-    """Precondition a rank-k gradient along each of its k axes.
+    """Precondition the gradient along its k axes of length greater than one.
+
+    A bias of shape (F, 1) with F > 1 has k = 1. For ConvND weights
+    with G = 1, the group axis is ignored, as is any other singleton
+    axis. Scalars and all-singleton tensors use the graft step directly.
 
     Each unfolding G contributes G @ G.T to a cumulative Gram matrix
     initialized with epsilon * I. Apply its power -1/(2k) along that
@@ -48,14 +52,17 @@ class Shampoo(BaseOptimizer):
             data = param.data
             lr = self._get_lr(param, layer)
             shape = data.shape
-            rank = len(shape)
+            axes = [axis for axis, size in enumerate(shape) if size > 1]
+            rank = len(axes)
 
             # Initialize state
             if param not in self.state:
                 self.state[param] = {
                     "step": 0,
-                    "preconds": [self.epsilon * xp.eye(dim, dtype=backend.DTYPE) for dim in shape],
-                    "invs": [xp.eye(dim, dtype=backend.DTYPE) for dim in shape],
+                    "preconds": [
+                        self.epsilon * xp.eye(shape[i], dtype=backend.DTYPE) for i in axes
+                    ],
+                    "invs": [xp.eye(shape[i], dtype=backend.DTYPE) for i in axes],
                 }
                 if self.graft == "adam":
                     self.state[param].update({
@@ -67,7 +74,8 @@ class Shampoo(BaseOptimizer):
 
             state["step"] += 1
             t = state["step"]
-            for mode, gram in enumerate(state["preconds"]):
+            for index, mode in enumerate(axes):
+                gram = state["preconds"][index]
                 rows = xp.moveaxis(grad, mode, 0).reshape(shape[mode], -1)
                 gram += rows @ rows.T
                 if t % self.update_freq == 0:
@@ -75,12 +83,12 @@ class Shampoo(BaseOptimizer):
                     # erase the ridge in numerically singular Gram matrices.
                     values, basis = xp.linalg.eigh(gram)
                     powers = xp.maximum(values, self.epsilon) ** (-0.5 / rank)
-                    state["invs"][mode] = (basis * powers) @ basis.T
+                    state["invs"][index] = (basis * powers) @ basis.T
 
             # Apply preconditioning
             g_pre = grad
-            for mode in range(rank):
-                inv_root = state["invs"][mode]
+            for index, mode in enumerate(axes):
+                inv_root = state["invs"][index]
                 g_pre = xp.tensordot(inv_root, g_pre, axes=[[1], [mode]])
                 g_pre = xp.moveaxis(g_pre, 0, mode)
 
@@ -96,10 +104,14 @@ class Shampoo(BaseOptimizer):
             else:
                 raise ValueError(f"Unknown graft type: {self.graft}")
 
-            # Norm scaling
-            graft_norm = xp.linalg.norm(graft_step)
-            shampoo_norm = xp.linalg.norm(g_pre) + self.epsilon
-            scaled_update = g_pre * (graft_norm / shampoo_norm)
+            # Without a preconditioned direction, keep the signed graft
+            # (Adam momentum can persist even when the gradient is zero).
+            if axes:
+                graft_norm = xp.linalg.norm(graft_step)
+                shampoo_norm = xp.linalg.norm(g_pre) + self.epsilon
+                scaled_update = g_pre * (graft_norm / shampoo_norm)
+            else:
+                scaled_update = graft_step
 
             # Apply update
             self._apply_weight_decay(param, layer, lr)

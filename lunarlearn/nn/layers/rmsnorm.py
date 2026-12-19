@@ -10,6 +10,9 @@ class RMSNorm(BaseLayer):
 
     The output is W * Z / sqrt(mean(Z**2) + epsilon).
 
+    W has unit_axes = () so Ranger21 and Muon treat the entire scale
+    as a vector for any normalize_shape.
+
     Under autocast, normalization and the affine transform use backend.DTYPE
     (normally float32). The input gradient retains the input dtype.
 
@@ -37,6 +40,7 @@ class RMSNorm(BaseLayer):
         W = xp.ones(self.normalize_shape, dtype=backend.DTYPE)
 
         self.W = Parameter(W, requires_grad=True)
+        self.W.unit_axes = ()
         self.output_shape = input_shape
         self._apply_param_settings()
 

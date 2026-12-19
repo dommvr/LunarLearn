@@ -49,20 +49,13 @@ _VECTOR_LAYOUTS.extend([
 _VECTOR_LAYOUTS.append(pytest.param(BatchNorm, (1,), {}, (4,), (), id="batchnorm-flat"))
 
 _VECTOR_LAYOUTS.extend([
-    pytest.param(LayerNorm, (), {"axis": -1}, (2, 3, 4), (),
-                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="ln-last"),
-    pytest.param(LayerNorm, (), {"axis": 1}, (2, 3, 4, 5), (),
-                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="ln-channel"),
-    pytest.param(LayerNorm, (), {"axis": 1}, (2, 3, 4), (),
-                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="ln-time"),
-    pytest.param(LayerNorm, (), {"axis": (1, 2)}, (2, 3, 4, 5), (),
-                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="ln-pair"),
-    pytest.param(LayerNorm, (), {"axis": None}, (2, 3, 4), (),
-                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="ln-all"),
-    pytest.param(RMSNorm, ((4,),), {}, (3, 4), (),
-                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="rms-1d"),
-    pytest.param(RMSNorm, ((3, 4, 5),), {}, (3, 4, 5), (),
-                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="rms-3d"),
+    pytest.param(LayerNorm, (), {"axis": -1}, (2, 3, 4), (), id="ln-last"),
+    pytest.param(LayerNorm, (), {"axis": 1}, (2, 3, 4, 5), (), id="ln-channel"),
+    pytest.param(LayerNorm, (), {"axis": 1}, (2, 3, 4), (), id="ln-time"),
+    pytest.param(LayerNorm, (), {"axis": (1, 2)}, (2, 3, 4, 5), (), id="ln-pair"),
+    pytest.param(LayerNorm, (), {"axis": None}, (2, 3, 4), (), id="ln-all"),
+    pytest.param(RMSNorm, ((4,),), {}, (3, 4), (), id="rms-1d"),
+    pytest.param(RMSNorm, ((3, 4, 5),), {}, (3, 4, 5), (), id="rms-3d"),
 ])
 
 _LAYOUTS += _VECTOR_LAYOUTS

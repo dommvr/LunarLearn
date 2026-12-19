@@ -1210,12 +1210,9 @@ _VECTOR_LAYERS = [
     pytest.param(None, (), (4,), id="vector"),
     *(pytest.param(*row.values, id=row.id)
       for row in _VECTOR_LAYERS),
-    pytest.param(LayerNorm, (1e-5, 1), (2, 3, 4, 5),
-                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="ln-channel"),
-    pytest.param(LayerNorm, (1e-5, 1), (2, 3, 4),
-                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="ln-time"),
-    pytest.param(RMSNorm, ((3, 4, 5),), (3, 4, 5),
-                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="rms-3d"),
+    pytest.param(LayerNorm, (1e-5, 1), (2, 3, 4, 5), id="ln-channel"),
+    pytest.param(LayerNorm, (1e-5, 1), (2, 3, 4), id="ln-time"),
+    pytest.param(RMSNorm, ((3, 4, 5),), (3, 4, 5), id="rms-3d"),
 ])
 def test_ranger21_vectors(lunar, factory, args, shape):
     if factory is None:
@@ -1242,7 +1239,6 @@ def test_ranger21_vectors(lunar, factory, args, shape):
             assert_close_torch(p.data.flatten(), ref)
 
 
-@pytest.mark.xfail(strict=True, reason="K-543")
 def test_ranger21_layernorm_scale_moves(lunar):
     layer = LayerNorm(axis=1)
     layer.initialize((2, 3, 4, 5))
@@ -1412,8 +1408,7 @@ def test_muon_singular_values(lunar):
 
 @pytest.mark.parametrize("layer,shape", [
     (None, (4,)), (Dense, (3,)), (Conv2D, (2, 5, 5)),
-    pytest.param(LayerNorm, (2, 3, 4, 5),
-                 marks=pytest.mark.xfail(strict=True, reason="K-543"), id="ln-channel"),
+    pytest.param(LayerNorm, (2, 3, 4, 5), id="ln-channel"),
 ])
 def test_muon_vectors(lunar, layer, shape):
     # Vectors use undamped SGD momentum without Newton-Schulz (D-112).
@@ -1498,7 +1493,6 @@ def test_shampoo_rank_one_default_epsilon(lunar):
         np.testing.assert_allclose(param.data, -0.1 * step * grad, rtol=1e-9)
 
 
-@pytest.mark.xfail(strict=True, reason="K-545")
 def test_adafactor_default_schedule(lunar):
     optimizer = AdaFactor()
     assert optimizer.beta2 is None
@@ -1520,7 +1514,6 @@ def test_adafactor_capped_schedule(lunar):
         np.testing.assert_allclose(optimizer.state[param]["v"], variance, rtol=1e-12)
 
 
-@pytest.mark.xfail(strict=True, reason="K-545")
 def test_adafactor_explicit_legacy_cap(lunar):
     # At t=10000 the schedule exceeds 0.999. Start both runs at v=4.
     for kwargs, retention in [({}, 1 - 10000 ** -0.8), ({"beta2": 0.999}, 0.999)]:
@@ -1567,7 +1560,6 @@ def _shampoo_squeezed_history(param, graft, freq):
     pytest.param(None, (), (1, 1), None, id="singletons"),
     pytest.param(None, (), (), None, id="scalar"),
 ])
-@pytest.mark.xfail(strict=True, reason="K-544")
 def test_shampoo_squeezed(lunar, factory, args, shape, name, freq, graft):
     if factory is None:
         param = lunar.Parameter(np.zeros(shape))
@@ -1580,7 +1572,6 @@ def test_shampoo_squeezed(lunar, factory, args, shape, name, freq, graft):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("shape", [(1, 4, 1, 1), (3, 1, 4)])
-@pytest.mark.xfail(strict=True, reason="K-544")
 def test_shampoo_squeezed_float32(lunar, gpu, shape):
     lunar.use_gpu(warmup=False)
     backend.set_dtype("float32")
