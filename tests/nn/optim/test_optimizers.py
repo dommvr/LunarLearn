@@ -7,8 +7,11 @@ import torch
 from lunarlearn.core.backend import backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.nn.module import Module
-from lunarlearn.nn.optim.optimizers import SGD, Adam, AdamW, SGDMomentum
+from lunarlearn.nn.optim.optimizers import (
+    LAMB, SGD, AdaBound, AdaDelta, AdaGrad, Adam, AdamW, Nadam, RAdam, RAdamW, RMSProp, SGDMomentum,
+)
 from tests.helpers import assert_close_torch, to_torch
+from tests.helpers.optimizers import AdaBoundReference, LAMBReference
 
 _WEIGHTS = [[1.75, -0.75], [0.125, -2.5]]
 _GRADIENTS = (
@@ -431,6 +434,10 @@ def test_optimizer_delegates_to_parameter_and_layer_optimizers(
 def test_optimizer_preserves_layer_settings_when_delegating(
     lunar, factory, owner, param_settings, layer_settings, expected_lr, expected_decay,
 ):
+    _check_delegation(lunar, factory, owner, param_settings, layer_settings, expected_lr, expected_decay)
+
+
+def _check_delegation(lunar, factory, owner, param_settings, layer_settings, expected_lr, expected_decay):
     model, layer, pair = _layer_parameter(lunar, 1.75)
     param, ref = pair
     for name, value in param_settings.items():
@@ -470,3 +477,231 @@ def test_optimizer_zero_grad_clears_backward_gradients(lunar, with_layer):
     torch.optim.SGD([reference, ref_offset], lr=0.01).zero_grad(set_to_none=True)
     assert param.grad is reference.grad is None
     assert model.offset.grad is ref_offset.grad is None
+
+
+# F3.20 uses the same factory columns as OPTIMIZER_CASES. A wider epsilon
+# makes its placement visible even in float32.
+_BETAS = (0.65, 0.9)
+_CUSTOM = dict(learning_rate=0.07, beta1=0.65, beta2=0.9, epsilon=0.03)
+_TORCH_CUSTOM = dict(lr=0.07, betas=_BETAS, eps=0.03)
+_DEFAULTS = {
+    AdaGrad: (torch.optim.Adagrad, dict(lr=0.001, eps=1e-8)),
+    AdaDelta: (torch.optim.Adadelta, dict(rho=0.95, eps=1e-8)),
+    RMSProp: (torch.optim.RMSprop, dict(lr=0.001, alpha=0.9)),
+    LAMB: (LAMBReference, dict(lr=0.001)),
+    AdaBound: (AdaBoundReference, dict(lr=0.001)),
+    Nadam: (torch.optim.NAdam, dict(lr=0.001, momentum_decay=0.004)),
+    RAdam: (torch.optim.RAdam, {}),
+    RAdamW: (torch.optim.RAdam, dict(decoupled_weight_decay=True, weight_decay=0.01)),
+}
+
+
+def _known(reason):
+    return pytest.mark.xfail(strict=True, reason=reason)
+
+
+def _default_rows(failures):
+    return [
+        pytest.param(factory, {}, reference, options, id=factory.__name__.lower(),
+                     marks=_known(failures[factory]) if factory in failures else ())
+        for factory, (reference, options) in _DEFAULTS.items()
+    ]
+
+
+# At beta2=0.999, rho_5 is 4.996 and rho_6 is 5.994. K-297 masks K-383.
+_ADAPTIVE_CASES = _default_rows({Nadam: "K-376", RAdam: "K-383", RAdamW: "K-297"})
+_CUSTOM_CASES = [
+    pytest.param(
+        AdaGrad, dict(learning_rate=0.07, epsilon=0.03), torch.optim.Adagrad,
+        dict(lr=0.07, eps=0.03), id="adagrad-custom",
+    ),
+    pytest.param(
+        AdaDelta, dict(learning_rate=0.07, rho=0.75, epsilon=0.03), torch.optim.Adadelta,
+        dict(lr=0.07, rho=0.75, eps=0.03), id="adadelta-custom",
+    ),
+    pytest.param(
+        RMSProp, dict(learning_rate=0.07, beta=0.75, epsilon=0.03), torch.optim.RMSprop,
+        dict(lr=0.07, alpha=0.75, eps=0.03), id="rmsprop-custom",
+    ),
+    pytest.param(LAMB, _CUSTOM, LAMBReference, _TORCH_CUSTOM, marks=_known("K-529"), id="lamb-custom"),
+    # First gradient includes coordinates below, inside and above the bounds.
+    pytest.param(
+        AdaBound, dict(**_CUSTOM, final_lr=0.31, gamma=3.0), AdaBoundReference,
+        dict(**_TORCH_CUSTOM, final_lr=0.31, gamma=3.0), marks=_known("K-377"), id="adabound-custom",
+    ),
+    pytest.param(
+        Nadam, _CUSTOM, torch.optim.NAdam, dict(**_TORCH_CUSTOM, momentum_decay=0.004),
+        marks=_known("K-376"), id="nadam-custom",
+    ),
+    # K-383 masks K-530 at the sixth step. K-297 masks both in RAdamW.
+    pytest.param(
+        RAdam, _CUSTOM, torch.optim.RAdam, _TORCH_CUSTOM, marks=_known("K-383"), id="radam-custom",
+    ),
+    pytest.param(
+        RAdamW, dict(weight_decay=0), torch.optim.RAdam,
+        dict(decoupled_weight_decay=True, weight_decay=0), marks=_known("K-297"), id="radamw-no-decay",
+    ),
+    pytest.param(
+        RAdamW, dict(**_CUSTOM, weight_decay=0.25), torch.optim.RAdam,
+        dict(**_TORCH_CUSTOM, decoupled_weight_decay=True, weight_decay=0.25), marks=_known("K-297"), id="radamw-custom",
+    ),
+]
+_COLUMNS = "factory,kwargs,torch_factory,torch_kwargs"
+_SIX_GRADS = (*_GRADIENTS, [[0.55, -0.2], [0.35, -0.6]])
+
+
+def _adaptive_history(lunar, factory, kwargs, torch_factory, torch_kwargs, *, steps, alternate=False):
+    pairs = (_parameter_pair(lunar, _WEIGHTS), _parameter_pair(lunar, [0.125, -0.5]))
+    optimizer = factory(**kwargs)
+    reference = torch_factory([ref for _, ref in pairs], **torch_kwargs)
+    history = []
+    for i, matrix in enumerate(_SIX_GRADS[:steps]):
+        vector = matrix[1]
+        if alternate:
+            # Tiny unequal coordinates keep LAMB's second-moment correction
+            # visible after normalization. Stop the other parameter before rho_5.
+            if factory is LAMB:
+                vector = np.array(vector) * 1e-6
+            if i % 2 == 0:
+                vector = None
+            if i >= 4:
+                matrix = None
+        _step_and_compare(optimizer, reference, pairs, (matrix, vector))
+        for param, _ in pairs:
+            assert isinstance(param.data, backend.xp.ndarray)
+            assert param.data.dtype == backend.DTYPE
+        history.append(tuple(to_torch(param.data) for param, _ in pairs))
+    return history
+
+
+@pytest.mark.parametrize(_COLUMNS, _ADAPTIVE_CASES + _CUSTOM_CASES)
+def test_adaptive_six_steps(lunar, factory, kwargs, torch_factory, torch_kwargs):
+    _adaptive_history(lunar, factory, kwargs, torch_factory, torch_kwargs, steps=6)
+
+
+# K-376 and K-297 mask the per-parameter counter in Nadam and RAdamW.
+@pytest.mark.parametrize(_COLUMNS, _default_rows({
+    LAMB: "K-288", AdaBound: "K-288", Nadam: "K-376", RAdam: "K-288", RAdamW: "K-297",
+}))
+def test_adaptive_alternating_gradient(lunar, factory, kwargs, torch_factory, torch_kwargs):
+    _adaptive_history(lunar, factory, kwargs, torch_factory, torch_kwargs, steps=6, alternate=True)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize(_COLUMNS, _ADAPTIVE_CASES + _CUSTOM_CASES)
+def test_adaptive_float32_matches_torch_and_cpu(lunar, factory, kwargs, torch_factory, torch_kwargs):
+    # Exercise CuPy even when a known formula error also affects the CPU path.
+    lunar.use_gpu(warmup=False)
+    backend.set_dtype("float32")
+    gpu = _adaptive_history(lunar, factory, kwargs, torch_factory, torch_kwargs, steps=5)
+    lunar.use_cpu()
+    backend.set_dtype("float32")
+    cpu = _adaptive_history(lunar, factory, kwargs, torch_factory, torch_kwargs, steps=5)
+    for gpu_step, cpu_step in zip(gpu, cpu, strict=True):
+        for actual, expected in zip(gpu_step, cpu_step, strict=True):
+            assert_close_torch(actual, expected)
+
+
+_ZERO_FAILURES = {
+    (RAdamW, True): _known("K-297"),
+    (RMSProp, False): _known("K-270"),
+}
+
+
+@pytest.mark.parametrize("factory,enabled", [
+    pytest.param(factory, enabled, marks=_ZERO_FAILURES.get((factory, enabled), ()))
+    for factory in _DEFAULTS
+    for enabled in (True, False)
+])
+def test_adaptive_zero_gradient_decay(lunar, factory, enabled):
+    param, ref = _parameter_pair(lunar, _WEIGHTS)
+    if factory in (RMSProp, RAdamW):
+        optimizer = factory(learning_rate=0.1, weight_decay=0.5)
+        if not enabled:
+            optimizer.enable_weight_decay = False
+    else:
+        param.weight_decay = 0.5
+        optimizer = factory(learning_rate=0.1)
+        optimizer.enable_weight_decay = enabled
+    param.master.grad = np.zeros_like(param.data)
+    optimizer.step([param])
+    assert_close_torch(param.data, ref * (0.95 if enabled else 1.0))
+
+
+# K-270 and K-376 also mask K-271. K-297 hides the entire RAdamW update.
+@pytest.mark.parametrize("factory", [
+    pytest.param(factory, marks=_known({
+        RMSProp: "K-270", Nadam: "K-376", RAdamW: "K-297",
+    }.get(factory, "K-271")))
+    for factory in _DEFAULTS
+])
+def test_adaptive_decay_uses_old_weights(lunar, factory):
+    torch_factory, torch_kwargs = _DEFAULTS[factory]
+    model, layer, pair = _layer_parameter(lunar, _WEIGHTS)
+    param, ref = pair
+    layer.weight_decay = 0.5
+    options = {"weight_decay": 0.2} if factory in (RMSProp, RAdamW) else {}
+    optimizer = factory(learning_rate=0.1, **options)
+    optimizer.enable_weight_decay = True
+    options = dict(torch_kwargs, lr=0.1)
+    if factory is RAdamW:
+        options["weight_decay"] = 0
+    reference = torch_factory([ref], **options)
+    _set_gradients((pair,), (_GRADIENTS[0],))
+    optimizer.step(model.parameters(with_layer=True))
+    old = ref.detach().clone()
+    reference.step()
+    # LAMB's trust ratio also uses the original weight norm.
+    assert_close_torch(param.data, ref - 0.1 * 0.5 * old)
+
+
+@pytest.mark.xfail(strict=True, reason="K-270")
+@pytest.mark.parametrize("setting,value,expected_lr,expected_decay", [
+    ("decay_exempt", True, 0.1, 0.0),
+    ("weight_decay", 0.4, 0.1, 0.4),
+])
+def test_rmsprop_respects_layer_decay(lunar, setting, value, expected_lr, expected_decay):
+    model, layer, pair = _layer_parameter(lunar, _WEIGHTS)
+    setattr(layer, setting, value)
+    optimizer = RMSProp(learning_rate=0.1, weight_decay=0.5)
+    _set_gradients((pair,), (np.zeros_like(_WEIGHTS),))
+    optimizer.step(model.parameters(with_layer=True))
+    assert_close_torch(pair[0].data, pair[1] * (1 - expected_lr * expected_decay))
+
+
+@pytest.mark.xfail(strict=True, reason="K-332")
+@pytest.mark.parametrize("factory", _DEFAULTS.keys())
+@pytest.mark.parametrize("owner", ["parameter", "layer"])
+@pytest.mark.parametrize("settings,lr,decay", [
+    pytest.param({"decay_exempt": True}, 0.1, 0.0, id="exempt"),
+    pytest.param({"weight_decay": 0.4}, 0.1, 0.4, id="decay"),
+    pytest.param({"lr_scale": 0.5}, 0.05, 0.5, id="scale"),
+])
+def test_adaptive_delegation(lunar, factory, owner, settings, lr, decay):
+    _check_delegation(lunar, factory, owner, {}, settings, lr, decay)
+
+
+@pytest.mark.xfail(strict=True, reason="K-530")
+def test_radam_epsilon_before_second_moment_correction(lunar):
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    optimizer = RAdam(**_CUSTOM)
+    reference = torch.optim.RAdam([pair[1]], **_TORCH_CUSTOM)
+    # Zero updates isolate epsilon at step six from the rho threshold at five.
+    for grad in [np.zeros_like(_WEIGHTS)] * 5 + [_GRADIENTS[0]]:
+        _step_and_compare(optimizer, reference, (pair,), (grad,))
+
+
+def test_lamb_zero_weight_norm_uses_unit_ratio(lunar):
+    pair = _parameter_pair(lunar, [0.0])
+    optimizer = LAMB(**_CUSTOM)
+    reference = LAMBReference([pair[1]], **_TORCH_CUSTOM)
+    _step_and_compare(optimizer, reference, (pair,), ([0.2],))
+
+
+@pytest.mark.xfail(strict=True, reason="K-376")
+def test_nadam_custom_momentum_decay(lunar):
+    # F3.20N exposes the exponent in mu_t = beta1 * (1 - 0.5 * 0.96**(t * decay)).
+    _adaptive_history(
+        lunar, Nadam, dict(**_CUSTOM, momentum_decay=0.2),
+        torch.optim.NAdam, dict(**_TORCH_CUSTOM, momentum_decay=0.2), steps=6,
+    )
