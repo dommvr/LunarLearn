@@ -67,6 +67,9 @@ def _reference(block, x, options):
         return F.conv2d(z, w.flatten(0, 1), b, padding="same", groups=groups)
 
     activate = {"relu": torch.relu, "tanh": torch.tanh}[options.get("activation", "relu")]
+    bias = options.get("bias")
+    if bias is None:
+        bias = cls is Inception or options.get("norm_layer", BatchNorm2D) is None
     outputs = []
     assert len(block.branches) == len(SPECS[cls])
     for i, (branch, spec) in enumerate(zip(block.branches, SPECS[cls], strict=True)):
@@ -77,7 +80,7 @@ def _reference(block, x, options):
         layers = iter(m for m in branch.modules() if isinstance(m, (Conv2D, BatchNorm2D)))
         for n, kernel in spec:
             groups = options.get("cardinality", 32) if cls is InceptionResNeXtBlock and kernel == 3 else 1
-            z = conv(z, next(layers), n, kernel, groups, options.get("bias", True))
+            z = conv(z, next(layers), n, kernel, groups, bias)
             if cls is not Inception:
                 if options.get("norm_layer", BatchNorm2D) is not None:
                     norm = next(layers, None)
@@ -89,12 +92,8 @@ def _reference(block, x, options):
 
     out = torch.cat(outputs, dim=options.get("axis", 1))
     if cls in (InceptionResNetBlock, InceptionResNeXtBlock):
-        shortcut = x
-        if x.shape[1] != out.shape[1]:
-            branches = {m for branch in block.branches for m in branch.modules()}
-            projection, = [m for m in block.modules() if isinstance(m, Conv2D) and m not in branches]
-            shortcut = conv(x, projection, out.shape[1], 1, bias=projection.b is not None)
-        out = activate(shortcut + options.get("scale", 0.1) * out)
+        residual = conv(out, block.expand, x.shape[1], 1)
+        out = activate(x + options.get("scale", 0.1) * residual)
     return out, pairs
 
 
@@ -153,7 +152,7 @@ def test_restore(lunar, cls):
 
 @pytest.mark.parametrize("cls", BLOCKS)
 def test_settings(lunar, cls):
-    block = _make(cls)
+    block = _make(cls) if cls is Inception else _make(cls, norm_layer=None)
     layers = [m for m in block.modules() if isinstance(m, Conv2D)]
     for layer in layers:
         layer.set_param("W", frozen=True, lr_scale=0.25)
@@ -186,3 +185,81 @@ def test_overfit_batch(lunar):
         loss.backward()
         optimizer.step(block.parameters())
     assert loss.item() < 0.001
+
+
+RESIDUAL = [InceptionResNetBlock, InceptionResNeXtBlock]
+
+
+@pytest.mark.parametrize("cls", RESIDUAL)
+def test_residual_width_and_count(lunar, cls):
+    block = _make(cls)
+    c = 3
+    _check(block, (2, c, 4, 5), {})
+    if cls is InceptionResNetBlock:
+        kernels = c * (2 + 3 + 2) + 3 * 4 * 9 + 2 * 3 * 25
+        norms = 2 * (2 + 3 + 4 + 2 + 3)
+        width = 2 + 4 + 3
+    else:
+        kernels = c * (2 + 32) + (32 // 32) * 32 * 9
+        norms = 2 * (2 + 32 + 32)
+        width = 2 + 32
+    assert block.count_parameters() == kernels + norms + (width + 1) * c
+    _check(block, (1, c, 3, 2), {})
+
+
+@pytest.mark.parametrize("cls", RESIDUAL)
+def test_negative_residual(lunar, cls):
+    block = _make(cls, activation=None, scale=0.25)
+    x = _input(2, 3, 4, 5)
+    with backend.no_grad():
+        block(x)
+        block.expand.W.data.fill(0)
+        block.expand.b.data.fill(-2)
+        y = block(x)
+        assert np.all(y.data < x.data)
+        np.testing.assert_allclose(y.data, x.data - 0.5)
+
+
+@pytest.mark.parametrize("cls", [InceptionV1Block, InceptionV2Block, *RESIDUAL])
+@pytest.mark.parametrize("norm", [BatchNorm2D, None])
+def test_branch_bias(lunar, cls, norm):
+    block = _make(cls, norm_layer=norm)
+    with backend.no_grad():
+        block(_input(2, 3, 4, 5))
+    for branch in block.branches:
+        for layer in branch.modules():
+            if isinstance(layer, Conv2D):
+                assert (layer.b is None) == (norm is not None)
+    if cls in RESIDUAL:
+        assert block.expand.b is not None
+
+
+@pytest.mark.parametrize("norm, bias", [(BatchNorm2D, True), (None, False), (BatchNorm2D, None), (None, None)])
+def test_v1_bias(lunar, norm, bias):
+    options = dict(norm_layer=norm, bias=bias)
+    _check(_make(InceptionV1Block, **options), (2, 3, 4, 5), options)
+
+
+@pytest.mark.parametrize("norm", [BatchNorm2D, None])
+def test_googlenet_3a(lunar, norm):
+    block = InceptionV1Block(64, 96, 128, 16, 32, 32, norm_layer=norm)
+    with backend.no_grad():
+        assert block(_input(2, 192, 3, 4)).shape == (2, 256, 3, 4)
+    kernels = 192 * (64 + 96 + 16 + 32) + 96 * 128 * 9 + 16 * 32 * 25
+    channels = 64 + 96 + 128 + 16 + 32 + 32
+    assert block.count_parameters() == kernels + (1 if norm is None else 2) * channels
+
+
+# Branch biases (K-500) mask the missing expand (K-499) in normalized residual blocks.
+@pytest.fixture(autouse=True)
+def _known_failures(request):
+    name = request.node.originalname
+    params = request.node.callspec.params if hasattr(request.node, "callspec") else {}
+    cls = params.get("cls")
+    if (name in {"test_branches", "test_gpu"} and cls is not Inception
+            or name == "test_residual_width_and_count"
+            or name in {"test_branch_bias", "test_googlenet_3a"} and params["norm"] is not None
+            or name == "test_v1_bias" and params["norm"] is None and params["bias"] is None):
+        request.node.add_marker(pytest.mark.xfail(strict=True, reason="K-500"))
+    elif cls in RESIDUAL and name in {"test_options_and_projection", "test_negative_residual", "test_branch_bias"}:
+        request.node.add_marker(pytest.mark.xfail(strict=True, reason="K-499"))

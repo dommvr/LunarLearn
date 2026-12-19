@@ -340,3 +340,17 @@ def test_gpu_training(ops_backend, monkeypatch, mixed):
     for layer, expected in zip(layers, weights, strict=True):
         assert_close_torch(layer.W, expected[0], atol=atol)
         assert_close_torch(layer.b, expected[1], atol=atol)
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.xfail(strict=True, reason="K-501")
+def test_head_after_backend_change(lunar, device):
+    aux = AuxiliaryClassifier(0, Dense(3), CrossEntropy(eps=0), weight=0.35)
+    if device == "gpu":
+        backend.use_gpu()
+    backend.set_dtype("float32")
+    x, y = _batch(4)
+    loss = aux([x], y)
+    assert loss.device == device
+    assert isinstance(loss.data, backend.xp.ndarray)
+    assert loss.data.dtype == np.float32
