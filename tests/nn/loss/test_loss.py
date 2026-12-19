@@ -309,7 +309,6 @@ def test_dice(lunar, batch, kind):
 
 @pytest.mark.parametrize("batch", [1, 2])
 @pytest.mark.parametrize("custom", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-231")
 def test_focal(lunar, batch, custom):
     alpha, gamma = (0.3, 1.5) if custom else (1.0, 2.0)
     loss = Focal(alpha=alpha, gamma=gamma) if custom else Focal()
@@ -322,7 +321,6 @@ def test_focal(lunar, batch, custom):
     _assert_loss_and_backward(loss(x, y), expected, (x, ref))
 
 
-@pytest.mark.xfail(strict=True, reason="K-373")
 def test_iou_export():
     from lunarlearn.nn import loss
     from lunarlearn.nn.loss import IoU as exported
@@ -352,7 +350,7 @@ def test_iou(lunar, batch, custom):
 @pytest.mark.gpu
 @pytest.mark.parametrize("cls", [
     Huber, KLDivergence, MeanAbsoluteError, CosineSimilarity, Triplet,
-    Dice, BinaryCrossEntropyDice, pytest.param(Focal, marks=pytest.mark.xfail(strict=True, reason="K-231")), IoU,
+    Dice, BinaryCrossEntropyDice, Focal, IoU,
 ])
 def test_loss_autocast(lunar, gpu, monkeypatch, cls):
     monkeypatch.setattr(amp, "STATE", amp._AmpState())

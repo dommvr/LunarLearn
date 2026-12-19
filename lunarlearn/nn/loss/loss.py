@@ -4,15 +4,37 @@ from lunarlearn.core import Tensor, ops
 
 
 class BaseLoss:
+    """Callable interface for loss functions."""
+
     def __call__(self, *args, **kwargs):
         return self.forward(*args, **kwargs)
 
     def forward(self, *args, **kwargs):
+        """Compute the loss from the positional and keyword inputs of a subclass.
+
+        Raises:
+            NotImplementedError: If the subclass does not define its loss.
+        """
         raise NotImplementedError
 
 
 class BinaryCrossEntropyDice(BaseLoss):
+    """Add mean binary cross-entropy on logits to global Dice loss.
+
+    For logits z and mask y, compute BCEWithLogits(z, y) + Dice(sigmoid(z), y)
+    with Dice smoothing of 1.0.
+    """
+
     def forward(self, predictions: Tensor, targets: Tensor) -> Tensor:
+        """Compute the combined segmentation loss.
+
+        Args:
+            predictions (Tensor): Raw logits of shape (N, ...).
+            targets (Tensor): Mask in [0, 1] with the same shape.
+
+        Returns:
+            Tensor: Scalar sum of the two losses.
+        """
         return ops.binary_cross_entropy_dice(predictions, targets)
    
 
@@ -72,32 +94,27 @@ class BinaryCrossEntropy(BaseLoss):
 
 
 class CosineSimilarity(BaseLoss):
-    """
-    Cosine similarity loss with autograd support.
+    """Average one minus the cosine similarity along axis 1.
 
-    Computes 1 - cosine similarity between predicted vectors and target vectors.
-    Fully compatible with autograd: gradients flow through normalization and
-    vector operations.
+    Divide each vector by max(L2 norm, eps) before taking the dot product.
 
     Args:
-        None (all parameters are passed to `forward`).
-
-    Methods:
-        forward(predictions: Tensor, targets: Tensor, epsilon: float = 1e-15) -> Tensor:
-            Computes the mean 1 - cosine similarity loss over a batch.
-
-            Args:
-                predictions (Tensor): Predicted vectors of shape (B, D).
-                targets (Tensor): Target vectors of shape (B, D).
-                epsilon (float, optional): Small constant to avoid division by zero. Default 1e-15.
-
-            Returns:
-                Tensor: Scalar tensor containing the mean loss. Gradients are tracked automatically.
+        eps (float, optional): Positive norm floor. Defaults to 1e-8.
     """
+
     def __init__(self, eps: float = 1e-8):
         self.eps = eps
 
     def forward(self, predictions: Tensor, targets: Tensor) -> Tensor:
+        """Compute the mean cosine distance.
+
+        Args:
+            predictions (Tensor): Vectors of shape (N, D).
+            targets (Tensor): Matching vectors of shape (N, D).
+
+        Returns:
+            Tensor: Scalar mean distance.
+        """
         return ops.cosine_similarity(predictions, targets, epsilon=self.eps)
 
 
@@ -148,135 +165,153 @@ class CrossEntropy(BaseLoss):
 
 
 class Dice(BaseLoss):
+    """Compute soft Dice loss over all elements of the batch together.
+
+    For probabilities p, mask y and smoothing s, the loss is
+    1 - (2 * sum(p * y) + s) / (sum(p) + sum(y) + s).
+
+    Args:
+        smooth (float, optional): Offset for empty masks. Defaults to 1.0.
+    """
+
     def __init__(self, smooth: float = 1.0):
         self.smooth = smooth
 
     def forward(self, predictions: Tensor, targets: Tensor) -> Tensor:
+        """Compare flattened probabilities and targets.
+
+        Args:
+            predictions (Tensor): Probabilities of shape (N, ...).
+            targets (Tensor): Mask with the same number of elements.
+
+        Returns:
+            Tensor: Scalar Dice loss.
+        """
         return ops.dice(predictions, targets, smooth=self.smooth)
 
 
 class Focal(BaseLoss):
-    """
-    Focal loss with autograd support.
+    """Compute mean binary focal loss from logits.
 
-    This loss is designed to address class imbalance by down-weighting well-classified examples.
-    It extends the standard cross-entropy loss by a modulating factor that reduces the loss for
-    easy examples.
+    For elementwise binary cross-entropy b on logits, average
+    alpha * (1 - exp(-b)) ** gamma * b over all elements.
 
     Args:
-        alpha (float, optional): Weighting factor for the rare class. Default is 1.0.
-        gamma (float, optional): Focusing parameter that reduces loss contribution from easy examples. Default is 2.0.
-
-    Methods:
-        forward(predictions: Tensor, targets: Tensor, epsilon: float = 1e-15) -> Tensor:
-            Computes the focal loss over a batch of predictions and targets.
-
-            Args:
-                predictions (Tensor): Predicted probabilities (softmax output) of shape (B, C).
-                targets (Tensor): Target labels. Either integer indices (B,) or one-hot (B, C).
-                epsilon (float, optional): Small constant to avoid log(0). Default is 1e-15.
-
-            Returns:
-                Tensor: Scalar tensor containing the mean focal loss. Gradients are tracked automatically.
+        alpha (float, optional): Weight applied to all terms. Defaults to 1.0.
+        gamma (float, optional): Focusing exponent. Defaults to 2.0.
     """
+
     def __init__(self, alpha: float = 1.0, gamma: float = 2.0):
-        super().__init__(trainable=False)
+        super().__init__()
         self.alpha = alpha
         self.gamma = gamma
 
     def forward(self, predictions: Tensor, targets: Tensor) -> Tensor:
+        """Downweight easy binary predictions.
+
+        Args:
+            predictions (Tensor): Raw logits of shape (N, ...).
+            targets (Tensor): Elementwise labels in [0, 1], broadcastable
+                with the logits.
+
+        Returns:
+            Tensor: Scalar mean focal loss.
+        """
         return ops.focal(predictions, targets, alpha=self.alpha, gamma=self.gamma)
 
 
 class Huber(BaseLoss):
-    """
-    Huber loss with autograd support.
+    """Average Huber loss over all elements.
 
-    The Huber loss is less sensitive to outliers than mean squared error (MSE). 
-    It behaves like MSE for small errors and like mean absolute error (MAE) for 
-    large errors, with a transition defined by the delta threshold.
+    For error e, use e**2 / 2 when abs(e) < delta and
+    delta * (abs(e) - delta / 2) otherwise.
 
     Args:
-        delta (float, optional): Threshold at which the loss switches from quadratic 
-            to linear. Default is 1.0.
-
-    Methods:
-        forward(predictions: Tensor, targets: Tensor, delta: float = 1.0) -> Tensor:
-            Computes the Huber loss over a batch of predictions and targets.
-
-            Args:
-                predictions (Tensor): Predicted values of shape (B, D) or (B, C).
-                targets (Tensor): Target values or labels. Can be integer indices, one-hot,
-                    or continuous values depending on the task.
-                delta (float, optional): Threshold at which to switch from quadratic to linear loss.
-                    Default is 1.0.
-
-            Returns:
-                Tensor: Scalar tensor containing the mean Huber loss. Gradients are tracked automatically.
+        delta (float, optional): Positive transition threshold. Defaults to 1.0.
     """
+
     def __init__(self, delta: float = 1.0):
         self.delta = delta
 
     def forward(self, predictions: Tensor, targets: Tensor) -> Tensor:
+        """Compute the loss for prediction errors.
+
+        Args:
+            predictions (Tensor): Predicted values of shape (N, ...).
+            targets (Tensor): Numerical values broadcastable with predictions.
+
+        Returns:
+            Tensor: Scalar mean Huber loss.
+        """
         return ops.huber(predictions, targets, delta=self.delta)
 
 
 class IoU(BaseLoss):
+    """Compute one minus intersection over union for aligned boxes.
+
+    Each pair contributes 1 - intersection_area / (union_area + eps).
+
+    Args:
+        eps (float, optional): Offset added to the union area. Defaults to 1e-8.
+    """
+
     def __init__(self, eps: float = 1e-8):
         self.eps = eps
 
     def forward(self, preds: Tensor, targets: Tensor) -> Tensor:
+        """Compare boxes without reducing across pairs.
+
+        Args:
+            preds (Tensor): Boxes of shape (..., 4) in (xmin, ymin, xmax, ymax) order.
+            targets (Tensor): Broadcastable boxes in the same format.
+
+        Returns:
+            Tensor: One loss per pair, with the broadcast shape of the leading axes.
+        """
         return ops.iou_loss(preds, targets, eps=self.eps)
 
 
 class KLDivergence(BaseLoss):
+    """Compute a stabilized KL divergence from targets to predictions.
+
+    For target t and prediction p, sum t * (log(t + eps) - log(clip(p)))
+    along axis 1 and average over the remaining axes. The clipping interval
+    is [eps, 1 - eps].
+
+    Args:
+        eps (float, optional): Target offset and prediction floor. Defaults to 1e-8.
     """
-    Kullback-Leibler (KL) Divergence loss with autograd support.
 
-    This loss measures the divergence between two probability distributions. 
-    It is often used when comparing a predicted probability distribution to 
-    a target distribution (e.g., soft labels or teacher-student models).
-
-    Methods:
-        forward(predictions: Tensor, targets: Tensor, epsilon: float = 1e-15) -> Tensor:
-            Computes the KL divergence over a batch of predictions and targets.
-
-            Args:
-                predictions (Tensor): Predicted probabilities (softmax output) of shape (B, C).
-                targets (Tensor): Target probability distributions of shape (B, C).
-                epsilon (float, optional): Small constant to avoid log(0). Default is 1e-15.
-
-            Returns:
-                Tensor: Scalar tensor containing the mean KL divergence. Gradients are tracked automatically.
-    """
     def __init__(self, eps: float = 1e-8):
         self.eps = eps
 
     def forward(self, predictions: Tensor, targets: Tensor) -> Tensor:
+        """Compare probability distributions.
+
+        Args:
+            predictions (Tensor): Probabilities of shape (N, C).
+            targets (Tensor): Target probabilities broadcastable with predictions.
+
+        Returns:
+            Tensor: Scalar mean divergence.
+        """
         return ops.kl_divergence(predictions, targets, epsilon=self.eps)
 
 
 class MeanAbsoluteError(BaseLoss):
+    """Compute mean(abs(predictions - targets)) over all broadcast elements.
     """
-    Mean Absolute Error (MAE) loss with autograd support.
 
-    This loss computes the average absolute difference between predictions and targets.
-    It supports integer class labels (converted to one-hot) or direct target values.
-
-    Methods:
-        forward(predictions: Tensor, targets: Tensor) -> Tensor:
-            Computes the MAE over a batch of predictions and targets.
-
-            Args:
-                predictions (Tensor): Predicted values of shape (B, C) or (B, 1).
-                targets (Tensor): Target values. Either integer class indices (B,) 
-                                  or one-hot / continuous targets (B, C).
-
-            Returns:
-                Tensor: Scalar tensor containing the mean absolute error. 
-                        Gradients are tracked automatically.
-    """
     def forward(self, predictions: Tensor, targets: Tensor) -> Tensor:
+        """Compare numerical values directly without encoding class indices.
+
+        Args:
+            predictions (Tensor): Predicted values of shape (N, ...).
+            targets (Tensor): Numerical values broadcastable with predictions.
+
+        Returns:
+            Tensor: Scalar mean absolute error.
+        """
         return ops.mean_absolute_error(predictions, targets)
 
 
@@ -305,34 +340,32 @@ class MeanSquaredError(BaseLoss):
 
 
 class Triplet(BaseLoss):
+    """Compute a margin loss on normalized embeddings.
+
+    Map each vector x to (x + eps) / (norm(x + eps, 2) + 1e-8) along axis 1.
+    For the transformed anchor a, positive p and negative n, average
+    max(0, ||a - p||**2 - ||a - n||**2 + margin).
+
+    Args:
+        margin (float, optional): Required squared distance gap. Defaults to 0.2.
+        eps (float, optional): Coordinate offset before normalization. Defaults to 1e-8.
     """
-    Triplet loss with autograd support.
 
-    This loss encourages the distance between an anchor and a positive sample 
-    (same class) to be smaller than the distance between the anchor and a negative 
-    sample (different class) by at least a margin. It is commonly used in 
-    metric learning and embedding models.
-
-    Methods:
-        forward(anchor: Tensor, positive: Tensor, negative: Tensor, epsilon: float = 1e-15) -> Tensor:
-            Computes the triplet loss over a batch of embeddings.
-
-            Args:
-                anchor (Tensor): Anchor embeddings of shape (B, D).
-                positive (Tensor): Positive embeddings (same class as anchor), shape (B, D).
-                negative (Tensor): Negative embeddings (different class), shape (B, D).
-                epsilon (float, optional): Small constant for numerical stability. 
-                                        Default is 1e-15.
-
-            Returns:
-                Tensor: Scalar tensor containing the mean triplet loss. 
-                        Gradients are tracked automatically.
-    """
     def __init__(self, margin: float = 0.2, eps: float = 1e-8):
         self.margin = margin
         self.eps = eps
 
     def forward(self, anchor: Tensor, positive: Tensor, negative: Tensor) -> Tensor:
+        """Compare positive and negative distances to each anchor.
+
+        Args:
+            anchor (Tensor): Reference embeddings of shape (N, D).
+            positive (Tensor): Matching embeddings of shape (N, D).
+            negative (Tensor): Nonmatching embeddings of shape (N, D).
+
+        Returns:
+            Tensor: Scalar mean triplet loss.
+        """
         return ops.triplet(anchor, positive, negative, margin=self.margin, epsilon=self.eps)
 
 

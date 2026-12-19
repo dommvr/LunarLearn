@@ -25,7 +25,6 @@ def _reference(mode, real, fake):
 @pytest.mark.parametrize("mode", [None, *_MODES])
 @pytest.mark.parametrize("batch", [1, 3])
 @pytest.mark.parametrize("role", ["discriminator", "generator", "generator-only"])
-@pytest.mark.xfail(strict=True, reason="K-231")
 def test_gan_loss(lunar, mode, batch, role):
     loss = GANLoss() if mode is None else GANLoss(mode=mode)
     real = lunar.Tensor([[0.3], [1.5], [-2]][:batch], requires_grad=True)
@@ -44,7 +43,6 @@ def test_gan_loss(lunar, mode, batch, role):
         assert real.grad is None
 
 
-@pytest.mark.xfail(strict=True, reason="K-231")
 def test_unknown_gan_mode():
     with pytest.raises(ValueError, match="unknown"):
         GANLoss(mode="unknown")
@@ -53,7 +51,6 @@ def test_unknown_gan_mode():
 @pytest.mark.gpu
 @pytest.mark.parametrize("mode", _MODES)
 # K-481: combining float32 reductions must preserve their precision.
-@pytest.mark.xfail(strict=True, reason="K-231")
 def test_gan_autocast(lunar, gpu, monkeypatch, mode):
     monkeypatch.setattr(amp, "STATE", amp._AmpState())
     lunar.use_gpu(warmup=False)
