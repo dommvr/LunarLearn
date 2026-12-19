@@ -890,6 +890,46 @@ def test_ranger21_norm_loss_without_gradient(lunar):
     _step_and_compare(optimizer, reference, (pair,), (np.zeros_like(_WEIGHTS),))
 
 
+def test_adan_previous_gradient_survives_buffer_reuse(lunar):
+    # Backward stores the first contribution without copying, and user code may
+    # change a gradient in place. The stored g_{t-1} must not follow that buffer.
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    param, ref = pair
+    optimizer = Adan(**_CUSTOM, beta3=0.8)
+    reference = AdanReference([ref], lr=0.07, betas=(*_BETAS, 0.8), eps=0.03)
+    _set_gradients((pair,), (_GRADIENTS[0],))
+    for values in _GRADIENTS[1:]:
+        optimizer.step([param])
+        reference.step()
+        assert_close_torch(param.data, ref)
+        param.grad[...] = backend.xp.asarray(values, dtype=param.data.dtype)
+        ref.grad = to_torch(values, dtype=ref.dtype)
+    optimizer.step([param])
+    reference.step()
+    assert_close_torch(param.data, ref)
+
+
+def test_ranger21_centralizes_before_clipping(lunar):
+    # Gradients above clip_value make the order of centralization and clipping visible.
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    options = dict(use_gc=True, clip_value=0.3, clip_norm=0.4, use_norm_loss=False, ema_decay=0.8)
+    optimizer = Ranger21(learning_rate=0.07, k=3, use_radam=False, weight_decay=0, **options)
+    reference = RangerReference([pair[1]], lr=0.07, k=3, use_radam=False, **options)
+    for gradient in _SIX_GRADS:
+        _step_and_compare(optimizer, reference, (pair,), (gradient,))
+
+
+def test_ranger21_norm_loss_keeps_zero_units(lunar):
+    # Zero-initialized biases and rows have unit norm 0; epsilon keeps 1/||w|| finite.
+    pairs = (_parameter_pair(lunar, [[0., 0.], [0.125, -2.5]]), _parameter_pair(lunar, [0., 0.]))
+    optimizer = Ranger21(learning_rate=0.1)
+    reference = RangerReference([ref for _, ref in pairs], lr=0.1, **_RANGER21)
+    _step_and_compare(optimizer, reference, pairs, (np.zeros((2, 2)), [0., 0.]))
+    for param, _ in pairs:
+        assert backend.xp.isfinite(param.data).all()
+    _step_and_compare(optimizer, reference, pairs, (_GRADIENTS[0], [0.25, -0.5]))
+
+
 @pytest.mark.parametrize("factory", [Adan, QHAdamW, Ranger21])
 @pytest.mark.parametrize("exempt", [False, True])
 def test_constructor_decay_applied_once(lunar, factory, exempt):
