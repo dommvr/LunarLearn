@@ -343,6 +343,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.15a | T+N | Po przeglądzie F3.15N-C: stan stateful poza `state_dict`, kontrola kształtu stanu, wagi do obliczeń raz na sekwencję, docstringi komórek (D-098) | torch, licznik wywołań | K-477, K-478, K-479 | Codex · high, C: Claude Code · high |
 | F3.16 | T+N | Pozostałe straty i `GANLoss` | torch, wzór | K-231, K-373 | Codex · medium, C: Claude Code · high |
 | F3.17 | T, N | ResBlocki | torch | K-304, K-351, K-401 | Codex · high, C: Claude Code · high |
+| F3.17a | T+N | Po przeglądzie F3.17N-C: PreAct i Wide według publikacji, Bottleneck v1.5, konwolucje bez biasu przy normie, domyślne `bottleneck_ratio=2` w ResNeXt, walidacja konstruktorów (D-101) | torch, publikacje, liczba parametrów z torchvision | K-484–K-489 | Codex · high, C: Claude Code · high |
 | F3.18 | T, N | Inception, DeepSupervision | torch | K-402, K-403 | Codex · high, C: Claude Code · high |
 | F3.19 | T, N | ViT, Swin, `WindowAttention` | torch, publikacje | K-035, K-415, K-416 | Codex · high, C: Claude Code · high |
 | F3.20 | T, N | AdaGrad, AdaDelta, RMSProp, LAMB, AdaBound, Nadam, RAdam, RAdamW | `torch.optim`, publikacje | K-270, K-271, K-288, K-297, K-332, K-376, K-377, K-383 | Codex · high, C: Claude Code · high |
@@ -354,7 +355,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.26 | T, N | WeightNorm, SpectralNorm i warstwa-wrapper (D-007, D-077), a także para (h, c) w `initial_state` LSTM (D-099) | torch | K-015, K-097, K-399, K-400, K-480 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.27 | R | Punkt kontrolny F3 → rozpisanie F4 | | | Claude Code · xhigh · pod RTX 4090 |
 
-**Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.2 → F3.2a → F3.9. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18. F3.15 → F3.15a.
+**Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.2 → F3.2a → F3.9. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18. F3.15 → F3.15a. F3.17 → F3.17a.
 F3.5 → F3.6 i F3.17. F3.8 → F3.8a → F3.11 i F3.13. F3.14b → F3.15 (testy pamięci stanów) i F3.26 (iteracja potęgowa). F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.22. F3.23 → F3.24. Zadania F3.16 i F3.20–F3.26 nie zależą
 od warstw, więc mogą iść wcześniej, gdy inne zadanie utknie.
 
@@ -2075,6 +2076,63 @@ Oprócz punktów szablonu sprawdź:
 3. Czy wczytanie stanu przed pierwszym forwardem działa także w `Sequential` z kilkoma blokami?
 ```
 
+#### F3.17a — ResBlocki według publikacji (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F3.17a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
+Przeczytaj też wstęp „Faza F3” w §6 i w docs/STATUS.md K-483–K-489, D-062, D-101 oraz „Przegląd F3.17N-C”.
+Zakres testów: tests/nn/resblocks/test_resblocks.py. D-101 pozwala zmienić w nim wyrocznię `_reference` i pomocnika `_check` tylko tam, gdzie
+zmienia się forma bloku (PreAct, Wide, Bottleneck, bias konwolucji), oraz liczbę norm w `test_restore_sequential`. Pozostałych asercji nie zmieniaj.
+Zakres naprawy: lunarlearn/nn/resblocks/. `train/models/vision/` nie zmieniaj (F7).
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki.
+1. K-484: PreAct z projekcją. Skrót to konwolucja 1×1 bez normy na relu(norm1(x)), a skrót tożsamościowy dostaje x (He i in. 2016, dodatek).
+   Przy `norm_layer=None` projekcja dostaje act(x). Bez aktywacji po sumie.
+2. K-485: WideResBlock jak WRN (Zagoruyko i Komodakis 2016, funkcja `block` w kodzie referencyjnym): norm-act-conv dwa razy, projekcja 1×1
+   bez normy na wyjściu pierwszej normy i aktywacji, skrót tożsamościowy na x, bez aktywacji po sumie.
+3. K-489: Bottleneck ze stride w 3×3, jak torchvision v1.5. ResNeXt bez zmian (stride w grupowanej 3×3).
+4. K-486: przy podanej normie konwolucje bloku i projekcji nie mają biasu (`b is None`), a przy `norm_layer=None` mają.
+5. Liczba parametrów (`count_parameters()` po pierwszym forwardzie) równa wartościom z torchvision i publikacji, liczonym w teście wzorem:
+   ResNet-18 `layer1[0]` 73 984 i `layer2[0]` 230 144, ResNet-50 `layer1[0]` 75 008, `layer1[1]` 70 400 i `layer4[0]` 6 039 552,
+   ResNeXt-50 32×4d `layer1[0]` (64 → 256) 63 488 z domyślnym `bottleneck_ratio`, PreAct (64 → 128, stride 2) 229 760, WRN-28-10 `conv2[0]`
+   (16 → 160) 256 352, SE (C = 64, r = 16, z biasami `Dense`) 74 564. Całe ResNet-18 i ResNet-50 złożone z bloków, z łodygą i `fc`
+   liczonymi wzorem: 11 689 512 i 25 557 032 (torchvision).
+6. K-487: `ResNeXtBlock(256)` ma szerokość wewnętrzną 128, a `ResNeXtBlock(64)` działa z domyślnym `groups=32`.
+7. K-488: `ValueError` w konstruktorze dla `filters`, `strides`, `expansion`, `widen_factor`, `bottleneck_ratio` i `reduction` < 1 albo innego
+   typu niż int, dla `filters // reduction` = 0 w SE i dla szerokości wewnętrznej ResNeXt niepodzielnej przez `groups`. Przy `use_shortcut=False`
+   blok nie ma parametrów projekcji, a wszystkie jego parametry dostają gradient.
+Kontrola czułości: projekcja PreAct na surowym x, norma w projekcji PreAct albo Wide, Wide z post-activation, aktywacja po sumie w Wide, stride
+Bottleneck w pierwszej 1×1, bias przy normie, brak biasu bez normy, `bottleneck_ratio=4`, brak walidacji `reduction`, projekcja przy `use_shortcut=False`.
+
+COMMIT 2 — naprawa.
+- K-484, K-485: PreAct i Wide liczą relu(norm1(x)) raz i podają to projekcji (bez normy) i pierwszej konwolucji. Bloki post-activation (Basic,
+  Bottleneck, ResNeXt, SE) zostają przy projekcji z normą. Wspólne `_make_shortcut` dostaje parametr albo atrybut klasy, który wyłącza normę,
+  zamiast kopii w każdej klasie. Wide nie dostaje argumentu dropoutu (D-101). Docstringi z wzorem bloku i źródłem.
+- K-489: stride w `conv2` (3×3), docstring „ResNet v1.5 (torchvision)”.
+- K-486: konwolucje bloku i projekcji mają `bias=norm_layer is None`.
+- K-487: domyślne `bottleneck_ratio=2` (zmiana API według D-101), docstring z przykładem ResNeXt-50 32×4d.
+- K-488: walidacja w `__init__` z czytelnym `ValueError`. Projekcji nie buduj, gdy `use_shortcut` jest fałszywe.
+Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`.
+```
+
+##### F3.17a-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F3.17a (testy i naprawa w dwóch commitach) na gałęzi rework: ResBlocki według publikacji (D-101). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F3” w §6 i prompty tego zadania. Zakres: commity z `git log --oneline --grep="^F3.17a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Czy zmiany w `_reference` i `_check` z commita testów ograniczają się do form zmienionych przez D-101, a reszta asercji została?
+2. 10 kroków SGD względem niezależnych modułów torch dla sześciu bloków, w treningu i ewaluacji, na CPU i GPU, jak w „Przegląd F3.17N-C”.
+3. Liczbę parametrów całych ResNet-18, ResNet-50 i ResNeXt-50 32×4d złożonych z bloków wobec torchvision (11 689 512, 25 557 032, 25 028 904).
+4. Czy `train/models/vision/resnet.py` korzysta z bloków zgodnie z nowymi domyślnymi wartościami? Rozbieżności zapisz jako K dla F7, nie naprawiaj.
+```
+
 #### F3.18 — Inception i DeepSupervision (T)
 
 **Agent · effort:** Codex · high
@@ -2727,3 +2785,4 @@ Commit: "W{n}: ...".
 | 2026-12-18 | Przegląd F3.15N-C: nowe zadanie F3.15a (T+N, K-477–K-479, D-098) po F3.15N-C, a przed F3.16 w tabeli F3 i §6 (kolejność numeracji), z przeglądem F3.15a-C. | Właściciel przyjął Z-097 z rekomendacją: zmiana partii przy zapisanym stanie daje błąd zamiast cichego zerowania. Stan stateful trafiał do `state_dict`, a graf sekwencji trzymał kopię wag w każdym kroku. |
 | 2026-12-18 | Przegląd F3.15a-C: K-480 (para (h, c) w `initial_state` LSTM, D-099) dopisane do F3.26 (pkt 8), F3.26N i F3.26N-C, a zakres F3.26N rozszerzony o `nn/layers/recurrent_base.py`. | Właściciel przyjął Z-098 z rekomendacją. W F3 nie ma już innego zadania z warstwami rekurencyjnymi, a poprawka jest mała i nie blokuje F3.16. |
 | 2026-12-19 | Przegląd F3.16-C: K-482 (walidacja argumentów konstruktorów strat, D-100) dopisane do F3.25 (pkt 8), F3.25N i F3.25N-C, a zakres F3.25N rozszerzony o konstruktory i docstringi w `nn/loss/loss.py`. | Właściciel przyjął Z-099. `nn/loss/loss.py` nie należy do żadnego innego zadania F3, a poprawka jest mała i nie blokuje F3.17. |
+| 2026-12-19 | Przegląd F3.17N-C: nowe zadanie F3.17a (T+N, K-484–K-489, D-101) po F3.17N-C, a przed F3.18 w tabeli F3 i §6 (kolejność numeracji), z przeglądem F3.17a-C. Zależność F3.17 → F3.17a. | Właściciel przyjął Q-23 z rekomendacją i Z-100. PreAct i Wide odbiegały od publikacji, biasy przed normą i domyślna szerokość ResNeXt psuły liczbę parametrów względem torchvision, a F7 testuje liczbę parametrów i wczytanie wag. |
