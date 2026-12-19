@@ -1051,3 +1051,23 @@ def test_ranger21_swap_after_zero_grad(lunar, with_layer, enabled):
         if p in averages:
             np.testing.assert_array_equal(optimizer.state[p]["ema"], averages[p])
     assert unused not in optimizer.state
+
+
+def test_ranger21_swap_with_frozen_layer(lunar):
+    # D-110: freezing the owning layer stops training, not the exchange with an existing EMA.
+    model, layer, (weight, _) = _layer_parameter(lunar, _WEIGHTS)
+    optimizer = Ranger21(learning_rate=0.1, ema_decay=0.6)
+    weight.master.grad = np.array(_GRADIENTS[0])
+    params = model.parameters(with_layer=True)
+    optimizer.step(params)
+    model.zero_grad()
+    layer.frozen = True
+    training = weight.data.copy()
+    average = optimizer.state[weight]["ema"].copy()
+    assert not np.array_equal(average, training)
+    optimizer.swap_weights_with_ema(params)
+    np.testing.assert_array_equal(weight.data, average)
+    np.testing.assert_array_equal(optimizer.state[weight]["ema"], training)
+    optimizer.swap_weights_with_ema(params)
+    np.testing.assert_array_equal(weight.data, training)
+    np.testing.assert_array_equal(optimizer.state[weight]["ema"], average)
