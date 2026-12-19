@@ -3,10 +3,13 @@
 import numpy as np
 import pytest
 
+from lunarlearn.nn.layers.batchnorm import BatchNorm
 from lunarlearn.nn.layers.conv_nd import Conv1D, Conv2D, Conv3D
 from lunarlearn.nn.layers.conv_transpose_nd import Conv1DTranspose, Conv2DTranspose, Conv3DTranspose
 from lunarlearn.nn.layers.dense import Dense
+from lunarlearn.nn.layers.groupnorm import GroupNorm
 from lunarlearn.nn.layers.grucell import GRUCell
+from lunarlearn.nn.layers.instancenorm import InstanceNorm
 from lunarlearn.nn.layers.lstmcell import LSTMCell
 from lunarlearn.nn.layers.rnncell import RNNCell
 from lunarlearn.nn.transformer.multihead_attention import MultiHeadAttention
@@ -30,12 +33,38 @@ _LAYOUTS = [
 ]
 
 
+# Keep the original weight checks active while vector metadata is missing.
+_VECTOR_LAYOUTS = [
+    pytest.param(factory, args, kwargs, shape, (), id=f"{row.id}-vectors")
+    for row in _LAYOUTS
+    for factory, args, kwargs, shape, _ in [row.values]
+    if factory is not MultiHeadAttention
+]
+_VECTOR_LAYOUTS.extend([
+    pytest.param(norm, (2,), {}, (4, 3, 5), (), id=norm.__name__)
+    for norm in (BatchNorm, GroupNorm, InstanceNorm)
+])
+_VECTOR_LAYOUTS.append(pytest.param(BatchNorm, (1,), {}, (4,), (), id="batchnorm-flat"))
+
+
+_LAYOUTS += [
+    pytest.param(*row.values, id=row.id, marks=pytest.mark.xfail(strict=True, reason="K-541"))
+    for row in _VECTOR_LAYOUTS
+]
+
+
 def _check_layout(layer, axes):
     params = dict(layer.named_parameters())
     assert params
+    if not axes:
+        if not isinstance(layer, (BatchNorm, GroupNorm, InstanceNorm)):
+            params = {name: p for name, p in params.items() if name.startswith(("b", "ub"))}
+        assert params
     for name, param in params.items():
-        # Recurrent biases can be row vectors, even though they are not matrices of weights.
-        assert param.unit_axes == (axes if name.startswith(("W", "U")) else None), name
+        if not axes or name.startswith(("W", "U")):
+            assert param.unit_axes == axes, name
+        elif isinstance(layer, MultiHeadAttention):
+            assert param.unit_axes is None, name
 
 
 @pytest.mark.parametrize("factory,args,kwargs,shape,axes", _LAYOUTS)

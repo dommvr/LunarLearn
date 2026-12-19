@@ -224,3 +224,60 @@ class RangerReference:
                 p.copy_(slow)
             if self.ema_decay is not None:
                 self.ema[p].lerp_(p, 1 - self.ema_decay)
+
+
+class SophiaReference(_MomentReference):
+    """Liu et al., arXiv:2305.14342, Eq. 6 in the equivalent +/-rho form.
+
+    Use the supplied gradient as a batch-of-one sample. H is LunarLearn's
+    scalar curvature approximation, not a Hutchinson Hessian estimate.
+    """
+
+    def __init__(self, params, *, lr, betas=(0.965, 0.99), eps=1e-8, rho=0.04, mode="G"):
+        super().__init__(params, lr=lr, betas=betas, eps=eps)
+        self.rho, self.mode = rho, mode
+
+    def _delta(self, p, t, m, v):
+        h = v if self.mode == "G" else v.mean()
+        return self.lr * (m / h.clamp_min(self.eps)).clamp(-self.rho, self.rho)
+
+
+class ShampooReference:
+    """Gupta et al., arXiv:1802.09568, Algorithm 2, with norm grafting.
+
+    Accumulate one regularized Gram matrix per mode. Between refreshes
+    reuse the last inverse roots, starting with the identity. Grafting
+    borrows only the length of the SGD or bias-corrected Adam update.
+    """
+
+    def __init__(self, params, *, lr, eps, freq=1, graft="sgd", betas=(0.9, 0.999)):
+        self.lr, self.eps, self.freq = lr, eps, freq
+        self.steps = dict.fromkeys(params, 0)
+        self.roots = {p: [torch.eye(n, dtype=p.dtype) for n in p.shape] for p in params}
+        self.grams = {p: [eps * eye for eye in roots] for p, roots in self.roots.items()}
+        self.deltas = {p: torch.zeros_like(p) for p in params}
+        self.adam = torch.optim.Adam(self.deltas.values(), lr=1., betas=betas, eps=eps) if graft == "adam" else None
+
+    @torch.no_grad()
+    def step(self):
+        """Apply each inverse root along its own axis of the gradient."""
+        if self.adam:
+            for p, delta in self.deltas.items():
+                delta.zero_()
+                delta.grad = p.grad
+            self.adam.step()
+        for p, g_matrices in self.grams.items():
+            if p.grad is None:
+                continue
+            self.steps[p] += 1
+            direction = p.grad
+            for axis, gram in enumerate(g_matrices):
+                rows = p.grad.movedim(axis, 0).reshape(p.size(axis), -1)
+                gram.addmm_(rows, rows.T)
+                if self.steps[p] % self.freq == 0:
+                    values, basis = torch.linalg.eigh(gram)
+                    self.roots[p][axis] = (basis * values.pow(-0.5 / p.ndim)) @ basis.T
+                root = self.roots[p][axis]
+                direction = (direction.movedim(axis, -1) @ root).movedim(-1, axis)
+            length = (self.deltas[p] if self.adam else p.grad).norm()
+            p.sub_(self.lr * length * direction / (direction.norm() + self.eps))
