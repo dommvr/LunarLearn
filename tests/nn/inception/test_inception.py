@@ -248,18 +248,3 @@ def test_googlenet_3a(lunar, norm):
     kernels = 192 * (64 + 96 + 16 + 32) + 96 * 128 * 9 + 16 * 32 * 25
     channels = 64 + 96 + 128 + 16 + 32 + 32
     assert block.count_parameters() == kernels + (1 if norm is None else 2) * channels
-
-
-# Branch biases (K-500) mask the missing expand (K-499) in normalized residual blocks.
-@pytest.fixture(autouse=True)
-def _known_failures(request):
-    name = request.node.originalname
-    params = request.node.callspec.params if hasattr(request.node, "callspec") else {}
-    cls = params.get("cls")
-    if (name in {"test_branches", "test_gpu"} and cls is not Inception
-            or name == "test_residual_width_and_count"
-            or name in {"test_branch_bias", "test_googlenet_3a"} and params["norm"] is not None
-            or name == "test_v1_bias" and params["norm"] is None and params["bias"] is None):
-        request.node.add_marker(pytest.mark.xfail(strict=True, reason="K-500"))
-    elif cls in RESIDUAL and name in {"test_options_and_projection", "test_negative_residual", "test_branch_bias"}:
-        request.node.add_marker(pytest.mark.xfail(strict=True, reason="K-499"))

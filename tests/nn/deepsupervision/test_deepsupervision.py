@@ -343,7 +343,6 @@ def test_gpu_training(ops_backend, monkeypatch, mixed):
 
 
 @pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
-@pytest.mark.xfail(strict=True, reason="K-501")
 def test_head_after_backend_change(lunar, device):
     aux = AuxiliaryClassifier(0, Dense(3), CrossEntropy(eps=0), weight=0.35)
     if device == "gpu":
