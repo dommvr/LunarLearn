@@ -683,3 +683,58 @@ def test_nadam_custom_momentum_decay(lunar):
         lunar, Nadam, dict(**_CUSTOM, momentum_decay=0.2),
         torch.optim.NAdam, dict(**_TORCH_CUSTOM, momentum_decay=0.2), steps=6,
     )
+
+
+# Without delegation each class must still read the layer's LR settings itself.
+@pytest.mark.parametrize("factory", _DEFAULTS.keys())
+@pytest.mark.parametrize("settings,lr", [
+    pytest.param({"lr_scale": 0.5}, 0.05, id="scale"),
+    pytest.param({"base_lr": 0.2}, 0.2, id="base"),
+])
+def test_adaptive_layer_learning_rate(lunar, factory, settings, lr):
+    torch_factory, torch_kwargs = _DEFAULTS[factory]
+    model, layer, pair = _layer_parameter(lunar, _WEIGHTS)
+    for name, value in settings.items():
+        setattr(layer, name, value)
+    optimizer = factory(learning_rate=0.1)
+    reference = torch_factory([pair[1]], **dict(torch_kwargs, lr=lr))
+    params = model.parameters(with_layer=True)
+    for gradient in _SIX_GRADS:
+        _step_and_compare(optimizer, reference, (pair,), (gradient,), params=params)
+
+
+# Frozen steps change neither the weights nor the state, so the later updates
+# match a reference that starts at the first unfrozen step.
+@pytest.mark.parametrize("factory", _DEFAULTS.keys())
+@pytest.mark.parametrize("owner", ["parameter", "layer"])
+def test_adaptive_frozen_steps_leave_no_state(lunar, factory, owner):
+    torch_factory, torch_kwargs = _DEFAULTS[factory]
+    model, layer, pair = _layer_parameter(lunar, _WEIGHTS)
+    param, ref = pair
+    holder = param if owner == "parameter" else layer
+    layer.weight_decay = 0.5
+    optimizer = factory(learning_rate=0.1)
+    optimizer.enable_weight_decay = True
+    options = dict(torch_kwargs, lr=0.1)
+    if factory is RAdamW:
+        options["weight_decay"] = 0
+    reference = torch_factory([ref], **options)
+    params = model.parameters(with_layer=True)
+    data = param.data
+    holder.frozen = True
+    for gradient in _SIX_GRADS[:2]:
+        _set_gradients((pair,), (gradient,))
+        optimizer.step(params)
+        assert param.data is data
+        assert_close_torch(param.data, ref)
+    holder.frozen = False
+    for gradient in _SIX_GRADS[2:]:
+        _set_gradients((pair,), (gradient,))
+        old = ref.detach().clone()
+        optimizer.step(params)
+        reference.step()
+        with torch.no_grad():
+            # D-063: decay the old weights by lr * wd next to the update.
+            ref.sub_(0.1 * 0.5 * old)
+        assert param.data is data
+        assert_close_torch(param.data, ref)
