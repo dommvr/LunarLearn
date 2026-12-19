@@ -64,6 +64,7 @@ class RNNCell(BaseLayer):
 
         self.Wxh = Parameter(Wxh.T, requires_grad=True)
         self.Whh = Parameter(Whh, requires_grad=True)
+        self.Wxh.unit_axes = self.Whh.unit_axes = (1,)
         if self.bias:
             self.bxh = Parameter(bxh, requires_grad=True)
             self.bhh = Parameter(bhh, requires_grad=True)

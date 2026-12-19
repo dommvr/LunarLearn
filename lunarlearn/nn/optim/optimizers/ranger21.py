@@ -16,6 +16,17 @@ class Ranger21(BaseOptimizer):
     This subset omits positive-negative momentum (PNM), adaptive gradient
     clipping (AGC), stable weight decay, learning rate warmup and warmdown.
 
+    A unit is an output neuron or filter, identified by Parameter.unit_axes.
+    Both centering and norm loss reduce over its remaining dimensions.
+    Unmarked weights keep axis 0, so a 3D tensor reduces axes 1 and 2
+    even though the authors' unit_norm reduces only axis 1 for 3D.
+    Scalars and vectors skip centering and use a single norm.
+
+    The RAdam core, weight EMA and ordinary clipping are extensions.
+    We omit the authors' default denominator softplus and gradient
+    normalization. Their global Lookahead counter with lookahead_mergetime=5
+    is replaced by a per-parameter counter with k=6 by default.
+
     Args:
         learning_rate (float): Base learning rate. Defaults to 0.001.
         beta1 (float): First moment retention. Defaults to 0.9.
@@ -63,9 +74,11 @@ class Ranger21(BaseOptimizer):
         self.rho_inf = 2.0 / (1.0 - self.beta2) - 1.0
         self.state = {}
 
-    def _centralize_grad(self, g):
-        if g.ndim > 1:
-            return g - g.mean(axis=tuple(range(1, g.ndim)), keepdims=True)
+    def _centralize_grad(self, param):
+        g = param.grad
+        axes = self._unit_reduce_axes(param)
+        if axes is not None:
+            return g - g.mean(axis=axes, keepdims=True)
         return g
 
     def _clip_grad(self, g):
@@ -95,10 +108,8 @@ class Ranger21(BaseOptimizer):
             if custom_optim is not None and custom_optim is not self:
                 custom_optim.step([{"param": param, "layer": layer}])
                 continue
-            grad = param.grad
             data = param.data
-            if self.use_gc:
-                grad = self._centralize_grad(grad)
+            grad = self._centralize_grad(param) if self.use_gc else param.grad
             if self.use_clip:
                 grad = self._clip_grad(grad)
             lr = self._get_lr(param, layer)
@@ -133,8 +144,8 @@ class Ranger21(BaseOptimizer):
             self._apply_weight_decay(param, layer, lr)
             if self.use_norm_loss:
                 # Pull each unit toward norm one after decay and before the fast step.
-                axis = 1 if data.ndim > 1 else None
-                norm = xp.linalg.norm(data, axis=axis, keepdims=True)
+                axes = self._unit_reduce_axes(param)
+                norm = xp.sqrt(xp.sum(data * data, axis=axes, keepdims=True))
                 penalty = 2e-4 * (1 - 1 / (norm + self.epsilon))
                 data *= 1 - lr * penalty
             data -= lr * update
@@ -145,15 +156,16 @@ class Ranger21(BaseOptimizer):
                 state["ema"] = self.ema_decay * state["ema"] + (1 - self.ema_decay) * data
 
     def swap_weights_with_ema(self, params):
-        """Exchange trainable weights with their EMA. Call twice to restore.
+        """Swap weights with existing EMA values. Call twice to restore.
 
         Args:
             params (Iterable[Parameter | dict]): Parameters or descriptors
-                with gradients and initialized EMA state.
+                from Module.parameters(with_layer=True). Frozen weights and
+                weights without gradients participate if they have an EMA.
         """
         if not self.use_ema:
             return
-        for param, _, _ in self._iter_params(params):
-            if param not in self.state or self.state[param]["ema"] is None:
+        for param, _ in self._parameter_entries(params):
+            if self.state.get(param, {}).get("ema") is None:
                 continue
             param.data, self.state[param]["ema"] = self.state[param]["ema"], param.data

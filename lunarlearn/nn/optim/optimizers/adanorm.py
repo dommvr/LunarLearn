@@ -11,6 +11,11 @@ class AdaNorm(BaseOptimizer):
     0 < ||g||_2 < e and g otherwise. The second always uses g^2.
     Subtract lr * m_hat / (sqrt(v_hat) + epsilon). Betas retain history.
 
+    The authors' CIFAR10/AdamNorm.py fixes gamma at 0.95, defaults to
+    coupled L2 decay and adds epsilon to v in place on every update,
+    giving a floor near epsilon / (1 - beta2). Here rms_beta controls
+    gamma, decay is decoupled and only the denominator uses epsilon.
+
     Args:
         learning_rate (float): Base learning rate. Defaults to 0.001.
         beta1 (float): First moment retention. Defaults to 0.9.

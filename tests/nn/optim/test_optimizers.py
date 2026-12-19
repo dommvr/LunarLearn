@@ -996,7 +996,6 @@ def test_lamb_decay_inside_trust_ratio(lunar, param_settings, layer_settings, en
     pytest.param(Dense, dict(nodes=3, transpose_weight=True), (4,), (1,), (0,), id="dense-transposed"),
     pytest.param(None, {}, (2, 3, 4), None, (1, 2), id="unmarked-3d"),
 ])
-@pytest.mark.xfail(strict=True, reason="K-539")
 def test_ranger21_unit_axes(lunar, factory, kwargs, shape, units, reduce_axes):
     rng = np.random.default_rng(539)
     model = Module()
@@ -1022,7 +1021,7 @@ def test_ranger21_unit_axes(lunar, factory, kwargs, shape, units, reduce_axes):
 
 
 @pytest.mark.parametrize("with_layer", [False, True])
-@pytest.mark.parametrize("enabled", [False, pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-538"))])
+@pytest.mark.parametrize("enabled", [False, True])
 def test_ranger21_swap_after_zero_grad(lunar, with_layer, enabled):
     model, layer, (weight, _) = _layer_parameter(lunar, _WEIGHTS)
     bias = layer.b = lunar.Parameter([1., -2.])

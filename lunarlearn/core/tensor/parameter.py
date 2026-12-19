@@ -38,6 +38,7 @@ class Parameter(Stateful):
         self._share_activation_hooks()
         self.requires_grad = requires_grad
 
+        self.unit_axes = None
         self.normalization = None
         self.regularizer = None
         self.weight_decay = None

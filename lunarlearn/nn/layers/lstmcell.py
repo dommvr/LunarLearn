@@ -103,7 +103,10 @@ class LSTMCell(BaseLayer):
                 # Input matrices use (out, in) for fan_in and (in, out) for x_t @ W.
                 if name.startswith("W"):
                     arr = arr.T
-                setattr(self, name, Parameter(arr, requires_grad=True))
+                param = Parameter(arr, requires_grad=True)
+                if name.startswith(("W", "U")):
+                    param.unit_axes = (1,)
+                setattr(self, name, param)
 
         self._apply_param_settings()
 

@@ -117,6 +117,7 @@ class Dense(BaseLayer):
 
         # Initialize in (out, in) layout so fan_in stays n_in in either layout.
         self.W = Parameter(W.T if self.transpose_weight else W, requires_grad=True)
+        self.W.unit_axes = (1,) if self.transpose_weight else (0,)
         if b is not None:
             self.b = Parameter(b, requires_grad=True)
         else:

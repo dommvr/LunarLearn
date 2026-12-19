@@ -48,8 +48,23 @@ class BaseOptimizer(Stateful):
         if "scheduler" in state and self.scheduler is not None:
             self.scheduler.load_state_dict(state["scheduler"])
     
-    def _iter_params(self, params):
-        """Yield trainable Parameter objects from a params list."""
+    @staticmethod
+    def _unit_reduce_axes(param):
+        """Return axes within one output unit, or None for a scalar or vector.
+
+        A dense (out, in) matrix reduces axis 1, its transpose axis 0.
+        Grouped kernels (G, out, in, *k) keep axes (0, 1), transposed
+        kernels (G, in, out, *k) keep (0, 2). Unmarked weights keep axis 0.
+        """
+        ndim = param.data.ndim
+        if ndim <= 1:
+            return None
+        units = param.unit_axes if param.unit_axes is not None else (0,)
+        return tuple(axis for axis in range(ndim) if axis not in units)
+
+    @staticmethod
+    def _parameter_entries(params):
+        """Unpack parameters and optional layer context without training filters."""
         for desc in params:
             if isinstance(desc, dict):
                 param = desc["param"]
@@ -58,8 +73,12 @@ class BaseOptimizer(Stateful):
                 param = desc
                 layer = None
 
-            if not isinstance(param, Parameter):
-                continue
+            if isinstance(param, Parameter):
+                yield param, layer
+
+    def _iter_params(self, params):
+        """Yield trainable parameters with gradients and optimizer overrides."""
+        for param, layer in self._parameter_entries(params):
             if param.grad is None:
                 continue
 

@@ -80,6 +80,8 @@ class MultiHeadAttention(BaseLayer):
         self.Wk = Parameter(Wk, requires_grad=True)
         self.Wv = Parameter(Wv, requires_grad=True)
         self.Wo = Parameter(Wo, requires_grad=True)
+        for weight in (self.Wq, self.Wk, self.Wv, self.Wo):
+            weight.unit_axes = (1,)
 
         self.output_shape = input_shape
         self._apply_param_settings()

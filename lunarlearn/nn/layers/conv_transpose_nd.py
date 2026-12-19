@@ -155,6 +155,7 @@ class ConvTransposeND(BaseLayer):
                 biases.append(b)
 
         self.W = Parameter(xp.stack(weights), requires_grad=True)
+        self.W.unit_axes = (0, 2)
         self.b = Parameter(xp.concatenate(biases), requires_grad=True) if self.bias else None
         self._apply_param_settings()
         self._update_shape(input_shape)

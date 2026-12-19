@@ -9,6 +9,11 @@ class Adan(BaseOptimizer):
     difference d (zero on the first update), and (g + beta2*d)^2.
     Subtract lr * (m_hat + beta2*d_hat) / (sqrt(s_hat) + epsilon).
 
+    This matches the authors' no_prox=True decay, multiplying the old
+    weights by 1 - lr*weight_decay before the update. Their default
+    divides by 1 + lr*weight_decay after the update. Bias correction
+    counts updates per parameter instead of using group['step'].
+
     Args:
         learning_rate (float): Base learning rate. Defaults to 0.001.
         beta1 (float): Gradient retention. Defaults to 0.98.

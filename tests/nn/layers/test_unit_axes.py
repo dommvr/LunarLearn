@@ -39,7 +39,6 @@ def _check_layout(layer, axes):
 
 
 @pytest.mark.parametrize("factory,args,kwargs,shape,axes", _LAYOUTS)
-@pytest.mark.xfail(strict=True, reason="K-539")
 def test_unit_axes_lazy_restore(lunar, factory, args, kwargs, shape, axes):
     layer = factory(*args, **kwargs)
     layer.initialize(shape)
@@ -54,7 +53,6 @@ def test_unit_axes_lazy_restore(lunar, factory, args, kwargs, shape, axes):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("factory,args,kwargs,shape,axes", _LAYOUTS)
-@pytest.mark.xfail(strict=True, reason="K-539")
 def test_unit_axes_device_round_trip(lunar, gpu, factory, args, kwargs, shape, axes):
     layer = factory(*args, **kwargs)
     layer.initialize(shape)
@@ -64,6 +62,5 @@ def test_unit_axes_device_round_trip(lunar, gpu, factory, args, kwargs, shape, a
         assert all(isinstance(p.data, array_type) for p in layer.parameters())
 
 
-@pytest.mark.xfail(strict=True, reason="K-539")
 def test_unit_axes_vector(lunar):
     assert lunar.Parameter([1., 2.]).unit_axes is None
