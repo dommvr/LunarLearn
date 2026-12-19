@@ -350,6 +350,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.19a | T+N | Po przeglądzie F3.19N-C: Swin bez przesunięcia przy siatce nie większej od okna, czytelny błąd siatki niepasującej do okna, ViT odrzuca obraz innego rozmiaru przy tabeli pozycji, inicjalizacja odchyleń względnych (D-105) | torch według kodu autorów Swin, publikacje | K-522, K-523, K-524, K-526 | Codex · high, C: Claude Code · high |
 | F3.20 | T, N | AdaGrad, AdaDelta, RMSProp, LAMB, AdaBound, Nadam, RAdam, RAdamW | `torch.optim`, publikacje | K-270, K-271, K-288, K-297, K-332, K-376, K-377, K-383 | Codex · high, C: Claude Code · high |
 | F3.21 | T, N | Adan, QHAdam, QHAdamW, Ranger, Ranger21, AdaNorm, Lion; granice AdaBound i zanik LAMB (D-108); warianty AdaNorm i Ranger21 (D-109) | publikacje | K-270, K-271, K-288, K-332, K-333, K-374, K-375, K-378, K-383, K-531–K-537 | Codex · high, C: Claude Code · high |
+| F3.21a | T+N | Po przeglądzie F3.21N-C: jednostka parametru (`unit_axes`) dla centralizacji i norm loss w Ranger21, zamiana EMA po `zero_grad`, docstringi AdaNorm, Ranger21 i Adan z odstępstwami od kodu autorów (D-110) | kod autorów Ranger21 w układzie wag torch, wzór | K-538, K-539, K-540 | Codex · high, C: Claude Code · high |
 | F3.22 | T, N | AdaFactor, Sophia, Shampoo, Muon | `torch.optim`, publikacje | K-222, K-271, K-288, K-332, K-379–K-382 | Codex · high, C: Claude Code · high |
 | F3.23 | T, N | 22 schedulery: wzory | torch, wzór | K-226, K-384, K-386–K-393 | Codex · high, C: Claude Code · high |
 | F3.24 | T, N | Schedulery w `Trainer`, `LRFinder` | pętla w torch | K-254, K-352, K-384–K-386, K-394 | Codex · high, C: Claude Code · xhigh |
@@ -358,7 +359,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.27 | R | Punkt kontrolny F3 → rozpisanie F4 | | | Claude Code · xhigh · pod RTX 4090 |
 
 **Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.2 → F3.2a → F3.9. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18. F3.15 → F3.15a. F3.17 → F3.17a. F3.18 → F3.18a. F3.19 → F3.19a.
-F3.5 → F3.6 i F3.17. F3.8 → F3.8a → F3.11 i F3.13. F3.14b → F3.15 (testy pamięci stanów) i F3.26 (iteracja potęgowa). F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.22. F3.23 → F3.24. Zadania F3.16 i F3.20–F3.26 nie zależą
+F3.5 → F3.6 i F3.17. F3.8 → F3.8a → F3.11 i F3.13. F3.14b → F3.15 (testy pamięci stanów) i F3.26 (iteracja potęgowa). F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.21a → F3.22. F3.23 → F3.24. Zadania F3.16 i F3.20–F3.26 nie zależą
 od warstw, więc mogą iść wcześniej, gdy inne zadanie utknie.
 
 **Dlaczego ta kolejność:** M2 i M3 powstają w pierwszej połowie fazy. Rdzeń idzie pierwszy, bo bez zwalniania grafu CNN z partią 128 nie mieści się w 6 GB (K-354).
@@ -2536,6 +2537,60 @@ Oprócz punktów szablonu sprawdź:
    kombinacją flag względem podzbioru kodu lessw2020/Ranger21. Czy docstringi podają źródła i wszystkie odstępstwa od publikacji?
 ```
 
+#### F3.21a — jednostka parametru w optymalizatorach, EMA Ranger21 i docstringi (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F3.21a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
+Przeczytaj też wstęp „Faza F3” w §6 i w docs/STATUS.md K-538–K-540, D-063, D-109, D-110 oraz „Przegląd F3.21N-C”.
+Zakres testów: tests/nn/optim/test_optimizers.py, tests/helpers/optimizers.py (`RangerReference`) i testy warstw, które dostają `unit_axes`
+(tests/nn/layers/). Zakres naprawy: lunarlearn/core/tensor/parameter.py (tylko nowy atrybut), nn/optim/optimizers/base_optimizer.py, ranger21.py,
+adanorm.py i adan.py (w dwóch ostatnich tylko docstringi) oraz warstwy z pkt 1.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki.
+1. D-110, `unit_axes`: `Dense` (0,), `Dense(transpose_weight=True)` (1,), `ConvND` (0, 1) dla 1D–3D, także z `groups` > 1, `ConvTransposeND` (0, 2).
+   Bias i parametry 1D bez oznaczenia. Atrybut zostaje po `to("gpu")` i `to("cpu")` oraz po wczytaniu `state_dict()` do niezainicjalizowanej warstwy.
+   Sprawdź układ pozostałych wag co najmniej 2D w nn/ (komórki rekurencyjne, ConvLSTM, `MultiHeadAttention`, `Embedding`, łatki, depthwise separable).
+   Gdy jednostka nie leży na osi 0, dopisz oczekiwane `unit_axes` do testu tej warstwy. Listę warstw z układami wag zapisz w STATUS.md.
+2. K-539, `Ranger21`: centralizacja i norm loss redukują po osiach spoza jednostki (D-110). `RangerReference` dostaje osie jednostki, przenosi je
+   na przód i liczy GC oraz normę jak kod autorów (lessw2020/Ranger21, `centralize_gradient`, `unit_norm`). 6 kroków z `Conv2D` (groups 1 i 2),
+   `Conv2DTranspose` i `Dense(transpose_weight=True)` w modelu: wagi i EMA jak wyrocznia, a po GC średnia gradientu każdego filtra wynosi 0.
+   Parametr 3D bez oznaczenia redukuje osie 1 i 2 (D-110, odstępstwo od `unit_norm` autorów, który dla 3D bierze tylko oś 1).
+3. K-538: `swap_weights_with_ema` po `zero_grad()` zamienia wagi każdego parametru z EMA, podanego jako `Parameter` i jako deskryptor warstwy.
+   Drugie wywołanie przywraca wagi treningowe. Parametr `frozen` z EMA też się zamienia (D-110). Parametr bez stanu i `use_ema=False` zostają bez zmian.
+4. K-540 bez testu (docstringi).
+Kontrola czułości: GC po osiach 1…n−1 dla `ConvND`, norm loss po osi 1 dla każdego ndim, `unit_axes` gubione przy `to`, `Dense` transponowany bez
+oznaczenia, zamiana EMA tylko dla parametrów z gradientem albo bez zamrożonych.
+
+COMMIT 2 — naprawa.
+- D-110: `Parameter.unit_axes = None` w konstruktorze. Warstwy z pkt 1 ustawiają go w `initialize`. `BaseOptimizer._unit_reduce_axes(param)` zwraca
+  None dla ndim ≤ 1, osie spoza `unit_axes` dla oznaczonego parametru, a bez oznaczenia osie 1…n−1. Docstring z przykładami układów.
+- K-539: `Ranger21._centralize_grad` i norm loss korzystają z pomocnika. Docstring mówi, co jest jednostką.
+- K-538: `swap_weights_with_ema` wybiera parametry ze stanem EMA z tych samych deskryptorów co `step`, bez wymagania gradientu i niezależnie od `frozen`.
+- K-540: docstringi `AdaNorm`, `Ranger21` i `Adan` wymieniają odstępstwa od kodu autorów według wpisu K-540. `Ranger21` mówi też, że rdzeń RAdam,
+  EMA wag i zwykłe obcinanie to dodatki spoza Ranger21.
+Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`.
+```
+
+##### F3.21a-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F3.21a (testy i naprawa w dwóch commitach) na gałęzi rework: jednostka parametru w optymalizatorach, EMA Ranger21
+i docstringi (D-110). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F3” w §6 i prompty tego zadania. Zakres: commity z `git log --oneline --grep="^F3.21a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. 50 losowych kroków Ranger21 z `Conv2D` (groups 1 i 2), `Conv2DTranspose` i `Dense` w obu układach względem kodu autorów zastosowanego do wag
+   przeniesionych do układu torch ((out, in, *k) i (out, in)), z każdą kombinacją `use_gc` i `use_norm_loss`, na CPU i GPU.
+2. Czy `unit_axes` przeżywa `to`, `state_dict`, delegowanie do optymalizatora warstwy i `CheckpointBlock`, a parametry bez oznaczenia liczą się jak przed zadaniem?
+3. Czy lista warstw w STATUS.md obejmuje każdy parametr co najmniej 2D w nn/?
+4. Czy docstringi AdaNorm, Ranger21 i Adan wymieniają wszystkie odstępstwa z K-540, a zamiana EMA działa po `zero_grad` i dla zamrożonych parametrów?
+```
+
 #### F3.22 — optymalizatory: AdaFactor, Sophia, Shampoo, Muon (T)
 
 **Agent · effort:** Codex · high
@@ -2543,7 +2598,7 @@ Oprócz punktów szablonu sprawdź:
 ```text
 Zadanie F3.22 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
 Zakres: adafactor.py, sophia.py, shampoo.py i muon.py w lunarlearn/nn/optim/optimizers/ → tests/nn/optim/test_optimizers.py.
-Przeczytaj w docs/STATUS.md D-063, D-072, K-222, K-271, K-288, K-332 i K-379–K-382.
+Przeczytaj w docs/STATUS.md D-063, D-072, D-110, K-222, K-271, K-288, K-332 i K-379–K-382.
 Wyrocznia: `torch.optim.Adafactor` i `torch.optim.Muon`, a dla `Sophia` i `Shampoo` publikacje przepisane do torch w tests/helpers.
 Wspólne kryteria każdego optymalizatora, jako kolejne wiersze tabel z F2.5 i F2.5a:
 - 6 kroków z gradientem zmieniającym się między krokami, porównanie po każdym kroku, parametr 1D i 2D;
@@ -2560,7 +2615,8 @@ Osobno:
 - K-379, `Sophia`: obcinany jest krok, a nie hesjan: θ ← θ − lr·clip(m / max(h, ε), ±ρ). Przypadki po obu stronach progu.
 - K-382, `Shampoo`: macierze G·Gᵀ sumują się bez zapominania, a wykładnik to −1/(2k) dla tensora o k wymiarach, czyli −1/4 dla macierzy.
 - K-380, `Muon`: pęd, ortogonalizacja Newtona–Schulza i krok jak w `torch.optim.Muon`. Wartości osobliwe aktualizacji są bliskie 1. Parametr 1D → zachowanie
-  opisane w docstringu (PyTorch przyjmuje tylko 2D).
+  opisane w docstringu (PyTorch przyjmuje tylko 2D). Parametr o więcej niż dwóch osiach (wagi `ConvND`) jako macierz jednostka × reszta według
+  `BaseOptimizer._unit_reduce_axes` (D-110), wyrocznia `torch.optim.Muon` na tej macierzy.
 Marker `slow`: każda z czterech klas zmniejsza stratę na prostej regresji.
 Kontrola czułości: hesjan obcięty zamiast kroku, wykładnik −1/2, EMA zamiast sumy, brak obcinania RMS, o jedną iterację mniej w Newtonie–Schulzu,
 zamienione wiersze i kolumny.
@@ -2593,7 +2649,7 @@ Przeczytaj też wstęp „Faza F3” w §6 i prompty tego zadania. Zakres: commi
 Oprócz punktów szablonu sprawdź:
 1. 50 losowych kroków względem torch.optim (`Adafactor`, `Muon`) i niezależnie napisanych wzorów (`Sophia`, `Shampoo`), na CPU i GPU.
 2. Czy macierze źle uwarunkowane i zerowy gradient nie dają NaN w `Shampoo` i `Muon`?
-3. Wagi konwolucji mają 4 wymiary. Czy każda z czterech klas obsługuje je zgodnie z docstringiem?
+3. Wagi `ConvND` mają kształt (G, Cout_g, Cin_g, *k). Czy każda z czterech klas obsługuje je zgodnie z docstringiem, a Muon według D-110?
 4. Czy po tym zadaniu żaden z 23 optymalizatorów nie ma starej kolejności zaniku, wspólnego licznika ani delegowania bez warstwy?
 ```
 
@@ -2969,3 +3025,4 @@ Commit: "W{n}: ...".
 | 2026-12-19 | Przegląd F3.18a-C: zadanie N dla `train/models/vision/googlenet.py` (K-502, K-503) i K-504 (docstring V2) w szkicu F7, przed testem L1 GoogLeNet. Model według torchvision (D-103), z `kernel_5x5` w `InceptionV1Block` i `ceil_mode` w `MaxPool2D` i `AveragePool2D`. | Właściciel przyjął Z-104 i wybrał wariant torchvision, żeby dało się wczytać wagi. Model ma 381 248 parametrów więcej niż torchvision: 320 biasów łodygi przed BN i gałąź 5×5, którą torchvision buduje jako 3×3. Bez `ceil_mode` okna poolingu zaczynają się od −1 zamiast od 0. |
 | 2026-12-19 | Przegląd F3.19N-C: nowe zadanie F3.19a (T+N, K-522–K-524, K-526, D-105) po F3.19N-C, a przed F3.20 w tabeli F3 i §6, z przeglądem F3.19a-C. Zależność F3.19 → F3.19a. Zadanie N dla `train/models/vision/swin.py` (K-035, K-525, K-527, D-106) w szkicu F7 w miejscu zdania o K-035 i K-416. | Właściciel przyjął Z-106, Z-107 oraz Q-25 i Q-26 z rekomendacjami. Swin przesuwał okna przy siatce równej oknu (etap 4 Swin-T przy 224), a ViT po cichu obcinał tabelę pozycji dla innego rozmiaru obrazu. Liczba parametrów Swin w F7 wymaga biasu łatek. |
 | 2026-12-19 | Przegląd F3.19a-C: K-528 (błąd siatki Swin bez rozmiaru obrazu) w zadaniu N dla Swin w szkicu F7, z zakresem rozszerzonym o `nn/transformer/swin_transformer.py` (D-107). | Właściciel przyjął Z-108 z rekomendacją. Błąd z `SwinBlock` podaje siatkę etapu, której użytkownik nie zna, a Swin-T przy 192×192 zgłasza siatkę 48×48 zamiast wymaganej wielokrotności 224. |
+| 2026-12-19 | Przegląd F3.21N-C: nowe zadanie F3.21a (T+N, K-538–K-540, D-110) po F3.21N-C, a przed F3.22 w tabeli F3 i §6, z przeglądem F3.21a-C. Zależność F3.21 → F3.21a → F3.22. Prompt F3.22 dostał D-110 dla Muon na wagach splotu, a F3.22N-C pkt 3 kształt wag `ConvND`. | Właściciel przyjął Q-29 (a) i Z-112. GC i norm loss w Ranger21 liczą jednostkę z kształtu, a wagi splotu (G, Cout_g, Cin_g, *k) i `Dense` transponowany tego nie spełniają. Ten sam pomocnik potrzebny Muonowi w F3.22. Zadanie obejmuje też K-538 (Z-111) i docstringi (K-540). |
