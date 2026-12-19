@@ -11,6 +11,7 @@ from lunarlearn.amp import amp
 from lunarlearn.core import Tensor
 from lunarlearn.core.backend import backend
 from lunarlearn.nn.activations import tanh
+from lunarlearn.nn.container import Sequential
 from lunarlearn.nn.layers import BatchNorm2D, Conv2D, GroupNorm
 from lunarlearn.nn.resblocks import (
     BasicResBlock, BottleneckResBlock, PreActResBlock, ResNeXtBlock, SEResBlock, WideResBlock,
@@ -207,6 +208,37 @@ def test_restore(lunar, cls):
     for p, q in zip(source.shortcut.parameters(), clone.shortcut.parameters(), strict=True):
         assert_close_torch(p, q)
     assert_close_torch(actual, expected)
+
+
+@pytest.mark.parametrize("training", [False, True])
+def test_restore_sequential(lunar, training):
+    # Projections in Basic, ResNeXt and Wide (stride 2), identities in the other three.
+    def build():
+        return Sequential(*(
+            cls(**BLOCKS[cls], strides=2 if cls in (BasicResBlock, ResNeXtBlock, WideResBlock) else 1)
+            for cls in BLOCKS
+        ))
+
+    source = build()
+    x = _input(3, 4, 12, 10)
+    with backend.no_grad():
+        source(x)
+        # Saved in training mode: the clone must switch its new projections to the requested mode.
+        clone = build()
+        clone.load_state_dict(source.state_dict())
+        for model in (source, clone):
+            model.train() if training else model.eval()
+        expected = source(x)
+        actual = clone(x)
+    assert all(m.training == training for m in clone.modules())
+    assert_close_torch(actual, expected)
+    for p, q in zip(source.parameters(), clone.parameters(), strict=True):
+        assert_close_torch(p, q)
+    norms = [[m for m in model.modules() if isinstance(m, BatchNorm2D)] for model in (source, clone)]
+    assert len(norms[0]) == len(norms[1]) == 17
+    for a, b in zip(*norms, strict=True):
+        assert_close_torch(b.running_mean, a.running_mean)
+        assert_close_torch(b.running_var, a.running_var)
 
 
 @pytest.mark.parametrize("cls", [
