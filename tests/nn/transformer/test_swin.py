@@ -339,6 +339,16 @@ def test_shift_on_short_grid(device):
         assert block.shift_size == 2
 
 
+def test_shift_on_narrow_grid(device):
+    # On an 8 x 4 grid only the width equals the window, so a rule checking H alone would still shift.
+    block = SwinBlock(8, 2, 4, 2)
+    for batch in (2, 1):
+        block.zero_grad()
+        x = Tensor(np.random.randn(batch, 32, 8), requires_grad=True)
+        _compare(block, x, block(x, 8, 4), lambda tx, w: _window_block(block, tx, w, 8, 4, 2, 4, 0))
+    assert block.shift_size == 2
+
+
 @pytest.mark.parametrize("height,width,h,w", [(12, 12, 6, 6), (8, 8, 2, 2), (16, 12, 8, 6), (12, 16, 6, 8)])
 def test_incomplete_windows(lunar, height, width, h, w):
     model = SwinTransformer(patch_size=2, embed_dim=8, depths=(2, 2), num_heads=(2, 4), window_size=4)
