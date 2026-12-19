@@ -277,3 +277,49 @@ def test_swin_overfit(lunar):
 def test_swin_autocast(ops_backend):
     ops_backend.set_dtype("float32")
     _autocast(_swin(), lambda m, x: m(x))
+
+
+def _window_block(block, x, w, h, width, heads, m, shift):
+    # Any window side m: cut the windows from the rolled grid and paste them back.
+    batch, _, channels = x.shape
+    grid = w.norm(x, block.norm1).reshape(batch, h, width, channels).roll((-shift, -shift), (1, 2))
+    tiles = list(_tiles(h, width, m))
+    windows = torch.stack([grid[:, r, c] for r, c in tiles], 1).reshape(-1, m * m, channels)
+    q, k, v = [z.unflatten(-1, (heads, -1)).transpose(1, 2)
+               for z in w.linear(windows, block.attn.qkv).chunk(3, dim=-1)]
+    scores = q @ k.transpose(-2, -1) / q.size(-1)**0.5
+    scores = scores + w(block.attn.relative_bias_table)[_index(m)].permute(2, 0, 1)
+    if shift:
+        scores = scores + torch.as_tensor(_mask(h, width, m, shift), dtype=x.dtype).repeat(batch, 1, 1)[:, None]
+    z = w.linear((scores.softmax(-1) @ v).transpose(1, 2).flatten(2), block.attn.proj)
+    z = z.reshape(batch, len(tiles), m, m, channels)
+    out = torch.zeros_like(grid)
+    for t, (r, c) in enumerate(tiles):
+        out[:, r, c] = z[:, t]
+    return _residual_mlp(block, x + out.roll((shift, shift), (1, 2)).flatten(1, 2), w)
+
+
+def test_window_four(device):
+    # Two shifted stages with M = 4 on 16 x 32 and 8 x 16 grids: the shift is M // 2 = 2.
+    # Both grids exceed M, so every implementation of the paper shifts here.
+    model = SwinTransformer(patch_size=2, n_classes=3, embed_dim=8, depths=(2, 2),
+                            num_heads=(2, 4), window_size=4, mlp_ratio=1.5)
+
+    def reference(tx, w):
+        z = F.conv2d(tx, w(model.patch_embed.proj.W).reshape(8, 2, 2, 2), stride=2)
+        z = w.norm(z.flatten(2).transpose(1, 2), model.patch_embed.norm)
+        first, merge, last = model.layers
+        for i, block in enumerate(first):
+            z = _window_block(block, z, w, 16, 32, 2, 4, 2 * i)
+        grid = z.reshape(len(z), 16, 32, 8)
+        z = torch.cat([grid[:, r::2, c::2] for c in range(2) for r in range(2)], -1).flatten(1, 2)
+        z = w.linear(w.norm(z, merge.norm), merge.reduction)
+        for i, block in enumerate(last):
+            z = _window_block(block, z, w, 8, 16, 4, 4, 2 * i)
+        return w.linear(w.norm(z, model.norm).mean(1), model.head)
+
+    for batch in (2, 1):
+        model.zero_grad()
+        x = Tensor(np.random.randn(batch, 2, 32, 64), requires_grad=True)
+        _compare(model, x, model(x), reference)
+    assert [[b.shift_size for b in stage] for stage in (model.layers[0], model.layers[2])] == [[0, 2], [0, 2]]
