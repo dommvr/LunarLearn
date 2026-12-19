@@ -29,12 +29,11 @@ SPECS = {
     InceptionResNeXtBlock: [[(2, 1)], [(32, 1), (32, 3)]],
 }
 # K-402 masks ignored branch options (K-495) and missing projections (K-496).
-K402 = pytest.mark.xfail(strict=True, reason="K-402")
 BLOCKS = [
     Inception, InceptionV1Block,
-    pytest.param(InceptionV2Block, marks=K402),
-    pytest.param(InceptionResNetBlock, marks=K402),
-    pytest.param(InceptionResNeXtBlock, marks=K402),
+    pytest.param(InceptionV2Block),
+    pytest.param(InceptionResNetBlock),
+    pytest.param(InceptionResNeXtBlock),
 ]
 
 
@@ -128,9 +127,9 @@ def test_branches(lunar, cls):
 @pytest.mark.parametrize("cls, options", [
     (Inception, dict(axis=3)),
     (InceptionV1Block, dict(pool_type="avg", norm_layer=None, activation="tanh", bias=False, axis=-3)),
-    pytest.param(InceptionV2Block, dict(pool_type="avg", norm_layer=None, activation="tanh"), marks=K402),
-    pytest.param(InceptionResNetBlock, dict(scale=0.37, norm_layer=None, activation="tanh"), marks=K402),
-    pytest.param(InceptionResNeXtBlock, dict(cardinality=4, scale=0.23, norm_layer=None, activation="tanh"), marks=K402),
+    pytest.param(InceptionV2Block, dict(pool_type="avg", norm_layer=None, activation="tanh")),
+    pytest.param(InceptionResNetBlock, dict(scale=0.37, norm_layer=None, activation="tanh")),
+    pytest.param(InceptionResNeXtBlock, dict(cardinality=4, scale=0.23, norm_layer=None, activation="tanh")),
 ])
 def test_options_and_projection(lunar, cls, options):
     _check(_make(cls, **options), (2, 3, 4, 5), options)

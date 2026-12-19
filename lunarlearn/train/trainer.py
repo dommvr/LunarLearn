@@ -1,4 +1,5 @@
 import lunarlearn.core.backend.backend as backend
+from lunarlearn.nn.container import ModuleList
 from lunarlearn.train.scheduler_manager import SchedulerManager 
 from lunarlearn.train.gradient_processor import GradientProcessor
 from lunarlearn.utils.loggers import History
@@ -17,6 +18,8 @@ class Trainer:
             Tensor containing the mean batch loss.
 
     Attributes:
+        deep_supervision (DeepSupervision or None): Optional auxiliary heads.
+            Assign before train() to optimize them jointly with the model.
         gradient_options (dict): Options for GradientProcessor, including
             accumulation_steps (default 1), clip_norm and clip_value (both
             disabled by default). Edit this dictionary in place. The processor
@@ -96,18 +99,18 @@ class Trainer:
         """Attach a global normalizer"""
         self.normalizer = norm
 
-    def _clear_group(self):
+    def _clear_group(self, modules):
         """Discard the gradient sum and its batch count together."""
         self.grad_processor.reset()
         amp.update_scale()
-        self.optimizer.zero_grad(self.model.parameters())
+        self.optimizer.zero_grad(modules.parameters())
 
-    def _optimizer_step(self):
+    def _optimizer_step(self, modules):
         """Finish one full or partial group of accumulated gradients."""
         # Reject AMP overflow before applying gradient policies or clipping.
-        if amp.unscale_grads(self.model) and self.grad_processor.process(self.model):
-            amp.step_if_ready(self.optimizer, self.model)
-        self._clear_group()
+        if amp.unscale_grads(modules) and self.grad_processor.process(modules):
+            amp.step_if_ready(self.optimizer, modules)
+        self._clear_group(modules)
 
     def train(self, train_loader, val_loader=None, epochs=1, train_amp=True, eval_amp=True):
         """Train until the total number of completed epochs reaches `epochs`.
@@ -141,7 +144,14 @@ class Trainer:
             ValueError: If an epoch yields no batches, the gradient policy is
                 unknown, or target shapes are incompatible with the predicted classes.
         """
-        self.model.train()
+        modules = self.model
+        if self.deep_supervision is not None:
+            # Keep one parameter tree for unscaling, clipping, stepping and clearing.
+            modules = ModuleList([self.model, self.deep_supervision])
+            for classifier in self.deep_supervision.classifiers:
+                self.scheduler_manager.register(classifier.scheduler)
+            self.scheduler_manager.register(self.deep_supervision.global_scheduler)
+        modules.train()
         if not hasattr(self, "history") or self.history is None:
             self.history = History()
 
@@ -197,22 +207,22 @@ class Trainer:
 
                     self.grad_processor.accumulate()
                     if self.grad_processor.step_ready():
-                        self._optimizer_step()
+                        self._optimizer_step(modules)
 
                     epoch_loss += batch_loss
 
                     progress_bar.update(i, acc, batch_loss)
 
                     for cb in self.callbacks:
-                        cb.on_batch_end(epoch, i, self.model.parameters(), batch_loss, acc)
+                        cb.on_batch_end(epoch, i, modules.parameters(), batch_loss, acc)
 
                     self._run_hooks("on_batch_end", epoch=epoch, batch=i, loss=batch_loss, acc=acc)
 
                 if self.grad_processor.accum_step:
-                    self._optimizer_step()
+                    self._optimizer_step(modules)
             except BaseException:
                 # A retry must start clean even after Ctrl+C during backward.
-                self._clear_group()
+                self._clear_group(modules)
                 raise
 
             if i is None:
@@ -245,7 +255,7 @@ class Trainer:
 
             # ---------- Callbacks ----------
             for cb in self.callbacks:
-                    cb.on_epoch_end(epoch, i, self.model.parameters(), epoch_loss, acc)
+                    cb.on_epoch_end(epoch, i, modules.parameters(), epoch_loss, acc)
 
     def evaluate(self, data_loader, enable_amp=True):
         """Measure loss and accuracy without tracking gradients or updating weights.

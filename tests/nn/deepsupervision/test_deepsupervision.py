@@ -76,14 +76,12 @@ def _check_losses(levels, as_list):
 
 
 @pytest.mark.parametrize("levels, as_list", [(("early", "late"), False), ((0, 1), False), ((0, 1), True)])
-@pytest.mark.xfail(strict=True, reason="K-403")
 def test_weighted_losses(lunar, levels, as_list):
     _check_losses(levels, as_list)
 
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
-@pytest.mark.xfail(strict=True, reason="K-403")
 def test_gpu(ops_backend):
     backend.set_dtype("float32")
     _check_losses(("early", 1), False)
@@ -124,7 +122,6 @@ def test_head_schedule(lunar):
         assert_close_torch(aux.forward([x], y), weight * loss)
 
 
-@pytest.mark.xfail(strict=True, reason="K-403")
 def test_modes(lunar):
     ds, heads = _heads()
     ds.eval()
@@ -135,7 +132,6 @@ def test_modes(lunar):
     assert all(m.training for m in (*ds.classifiers, *heads))
 
 
-@pytest.mark.xfail(strict=True, reason="K-403")
 def test_parameters_and_settings(lunar):
     ds, heads = _heads()
     for head in heads:
@@ -146,7 +142,6 @@ def test_parameters_and_settings(lunar):
     assert {id(p) for p in ds.parameters()} == {id(p) for h in heads for p in (h.W, h.b)}
 
 
-@pytest.mark.xfail(strict=True, reason="K-403")
 def test_restore(lunar):
     ds, heads = _heads()
     x, y = _batch(4)
@@ -181,7 +176,6 @@ def training(lunar, monkeypatch):
 
 
 @pytest.mark.parametrize("accumulation, clip", [(1, None), (2, None), (2, 0.05)])
-@pytest.mark.xfail(strict=True, reason="K-403")
 def test_two_steps(training, accumulation, clip):
     trainer, layers = training
     trainer.deep_supervision.eval()
@@ -229,7 +223,6 @@ def test_two_steps(training, accumulation, clip):
     assert all(not torch.equal(p, q) for p, q in zip(initial, params, strict=True))
 
 
-@pytest.mark.xfail(strict=True, reason="K-403")
 # K-403 masks missing schedule registration in Trainer (K-497).
 def test_trainer_schedules(training):
     trainer, _ = training
@@ -243,7 +236,6 @@ def test_trainer_schedules(training):
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="K-403")
 def test_overfit_batch(training):
     trainer, layers = training
     x, y = _batch(6)
