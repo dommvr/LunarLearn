@@ -43,7 +43,13 @@ def _reference(block, x, stride, training, norm, activate, fusion):
         return w, b.flatten()
 
     def conv(layer, z, channels, kernel, step=1, groups=1):
-        w, b = weights(layer)
+        w = to_torch(layer.W, requires_grad=True)
+        pairs.append((layer.W, w))
+        b = None
+        if norm is None:
+            b = to_torch(layer.b, requires_grad=True)
+            pairs.append((layer.b, b))
+            b = b.flatten()
         assert w.shape == (groups, channels // groups, z.shape[1] // groups, kernel, kernel)
         return F.conv2d(z, w.flatten(0, 1), b, step, kernel // 2, groups=groups)
 
@@ -59,31 +65,34 @@ def _reference(block, x, stride, training, norm, activate, fusion):
         var = to_torch(layer.running_var).flatten()
         return F.batch_norm(z, mean, var, w.flatten(), b, training)
 
+    preact = isinstance(block, (PreActResBlock, WideResBlock))
+    first = activate(normalize(block.norm1, x)) if preact else x
     identity = x
     if stride != 1 or x.shape[1] != 8:
         layers = block.shortcut.modules()
         projection, = [m for m in layers if isinstance(m, Conv2D)]
-        identity = conv(projection, x, 8, 1, stride)
-        if norm is not None:
+        identity = conv(projection, first, 8, 1, stride)
+        if preact:
+            assert layers == [projection]
+        elif norm is not None:
             norms = [m for m in layers if isinstance(m, norm)]
             assert len(norms) == 1, "The 1x1 projection needs normalization"
             identity = normalize(norms[0], identity)
 
-    preact = isinstance(block, PreActResBlock)
     if preact:
-        z = conv(block.conv1, activate(normalize(block.norm1, x)), 8, 3, stride)
+        z = conv(block.conv1, first, 8, 3, stride)
         z = conv(block.conv2, activate(normalize(block.norm2, z)), 8, 3)
     elif isinstance(block, (BottleneckResBlock, ResNeXtBlock)):
-        # Original ResNet v1 downsamples at 1x1. ResNeXt uses the grouped 3x3.
+        # ResNet v1.5 and ResNeXt both downsample in the 3x3.
         grouped = isinstance(block, ResNeXtBlock)
         width = 4 if grouped else 2
-        z = conv(block.conv1, x, width, 1, 1 if grouped else stride)
+        z = conv(block.conv1, x, width, 1)
         z = activate(normalize(block.norm1, z))
-        z = conv(block.conv2, z, width, 3, stride if grouped else 1, 2 if grouped else 1)
+        z = conv(block.conv2, z, width, 3, stride, 2 if grouped else 1)
         z = activate(normalize(block.norm2, z))
         z = normalize(block.norm3, conv(block.conv3, z, 8, 1))
     else:
-        # Basic and widened B(3,3) with post-activation, optionally SE-gated.
+        # Basic B(3,3) with post-activation, optionally SE-gated.
         z = conv(block.conv1, x, 8, 3, stride)
         z = activate(normalize(block.norm1, z))
         z = normalize(block.norm2, conv(block.conv2, z, 8, 3))
@@ -127,7 +136,6 @@ def _check(block, shape, stride=1, training=True, norm=BatchNorm2D, activate=F.r
 
 
 @pytest.mark.parametrize("cls", BLOCKS)
-# K-483 also affects both stride-2 Bottleneck cases after projection is fixed.
 @pytest.mark.parametrize("channels,stride", [
     (8, 1),
     pytest.param(4, 1),
@@ -185,7 +193,7 @@ def test_expansion_attribute(lunar, expansion):
 
 @pytest.mark.parametrize("cls", BLOCKS)
 def test_settings(lunar, cls):
-    block = cls(**BLOCKS[cls])
+    block = cls(**BLOCKS[cls], norm_layer=None)
     block.conv1.set_param("W", frozen=True, lr_scale=0.25)
     block.conv1.set_param("b", decay_exempt=True)
     block(_input(2, 8, 3, 3))
@@ -235,7 +243,7 @@ def test_restore_sequential(lunar, training):
     for p, q in zip(source.parameters(), clone.parameters(), strict=True):
         assert_close_torch(p, q)
     norms = [[m for m in model.modules() if isinstance(m, BatchNorm2D)] for model in (source, clone)]
-    assert len(norms[0]) == len(norms[1]) == 17
+    assert len(norms[0]) == len(norms[1]) == 16
     for a, b in zip(*norms, strict=True):
         assert_close_torch(b.running_mean, a.running_mean)
         assert_close_torch(b.running_var, a.running_var)
@@ -301,3 +309,160 @@ def test_overfit_batch(lunar):
             for p in block.parameters():
                 p.data[...] -= 0.2 * p.grad
     assert loss.data.item() < 0.05 * initial
+
+
+@pytest.mark.parametrize("cls", BLOCKS)
+@pytest.mark.parametrize("norm", [BatchNorm2D, None])
+def test_conv_bias(lunar, cls, norm):
+    block = cls(**BLOCKS[cls], norm_layer=norm, strides=2)
+    block(_input(2, 4, 3, 3))
+    convs = [m for m in block.modules() if isinstance(m, Conv2D)]
+    assert len(convs) == (4 if cls in (BottleneckResBlock, ResNeXtBlock) else 3)
+    for conv in convs:
+        assert (conv.b is None) == (norm is not None)
+
+
+@pytest.mark.parametrize("cls", BLOCKS)
+def test_disabled_shortcut(lunar, cls):
+    block = cls(**BLOCKS[cls], strides=2)
+    block.use_shortcut = False
+    block(_input(2, 4, 5, 6)).sum().backward()
+    assert block.shortcut is None
+    assert all(p.grad is not None for p in block.parameters())
+
+
+@pytest.mark.parametrize("cls", [PreActResBlock, WideResBlock])
+def test_shared_preactivation(lunar, cls):
+    calls = []
+
+    def activate(x):
+        calls.append(x.shape)
+        return tanh(x)
+
+    block = cls(**BLOCKS[cls], strides=2, activation=activate)
+    block(_input(2, 4, 5, 6))
+    assert calls == [(2, 4, 5, 6), (2, 8, 3, 3)]
+
+
+@pytest.mark.parametrize("cls,key", [
+    *((cls, key) for cls in BLOCKS for key in ("filters", "strides")),
+    (BottleneckResBlock, "expansion"),
+    (WideResBlock, "widen_factor"),
+    (ResNeXtBlock, "bottleneck_ratio"),
+    (ResNeXtBlock, "groups"),
+    (SEResBlock, "reduction"),
+])
+@pytest.mark.parametrize("value", [0, -1, 2.0, True, "2"])
+def test_positive_integer(lunar, cls, key, value):
+    with pytest.raises(ValueError, match=key):
+        cls(**{**BLOCKS[cls], key: value})
+
+
+@pytest.mark.parametrize("cls,kwargs,key", [
+    (SEResBlock, dict(filters=8), "reduction"),
+    (ResNeXtBlock, dict(filters=10, groups=2, bottleneck_ratio=2), "groups"),
+    (ResNeXtBlock, dict(filters=2, groups=1, bottleneck_ratio=4), "bottleneck_ratio"),
+])
+def test_invalid_width(lunar, cls, kwargs, key):
+    with pytest.raises(ValueError, match=key):
+        cls(**kwargs)
+
+
+@pytest.mark.parametrize("filters,width", [(64, 32), (256, 128)])
+def test_resnext_defaults(lunar, filters, width):
+    block = ResNeXtBlock(filters)
+    assert block(_input(2, 64, 3, 3)).shape == (2, filters, 3, 3)
+    assert block.conv2.W.shape == (32, width // 32, width // 32, 3, 3)
+
+
+def _block_count(block, channels):
+    with backend.no_grad():
+        block.eval()
+        block(_input(1, channels, 2, 2))
+    return block.count_parameters()
+
+
+# Each normalized output channel contributes a scale and a shift.
+def _basic_count(c, out, *, preact=False):
+    weights = 9 * (c * out + out * out)
+    norms = 2 * ((c if preact else out) + out)
+    projection = c * out + (0 if preact else 2 * out) if c != out else 0
+    return weights + norms + projection
+
+
+def _bottleneck_count(c, width, out, groups=1):
+    weights = c * width + 9 * width * width // groups + width * out
+    norms = 2 * (2 * width + out)
+    projection = c * out + 2 * out if c != out else 0
+    return weights + norms + projection
+
+
+@pytest.mark.parametrize("cls,kwargs,c,formula,total", [
+    (BasicResBlock, dict(filters=64), 64, _basic_count(64, 64), 73_984),
+    (BasicResBlock, dict(filters=128, strides=2), 64, _basic_count(64, 128), 230_144),
+    (BottleneckResBlock, dict(filters=64), 64, _bottleneck_count(64, 64, 256), 75_008),
+    (BottleneckResBlock, dict(filters=64), 256, _bottleneck_count(256, 64, 256), 70_400),
+    (BottleneckResBlock, dict(filters=512, strides=2), 1024,
+     _bottleneck_count(1024, 512, 2048), 6_039_552),
+    (ResNeXtBlock, dict(filters=256), 64, _bottleneck_count(64, 128, 256, 32), 63_488),
+    (PreActResBlock, dict(filters=128, strides=2), 64, _basic_count(64, 128, preact=True), 229_760),
+    (WideResBlock, dict(filters=16, widen_factor=10), 16, _basic_count(16, 160, preact=True), 256_352),
+    (SEResBlock, dict(filters=64), 64, _basic_count(64, 64) + (64 + 1) * 4 + (4 + 1) * 64, 74_564),
+])
+def test_block_count(lunar, cls, kwargs, c, formula, total):
+    assert formula == total
+    assert _block_count(cls(**kwargs), c) == formula
+
+
+@pytest.mark.parametrize("cls,depths,expansion,total", [
+    (BasicResBlock, (2, 2, 2, 2), 1, 11_689_512),
+    (BottleneckResBlock, (3, 4, 6, 3), 4, 25_557_032),
+])
+def test_resnet_count(lunar, cls, depths, expansion, total):
+    count = 7 * 7 * 3 * 64 + 2 * 64
+    channels = 64
+    for stage, depth in enumerate(depths):
+        filters = 64 * 2**stage
+        for index in range(depth):
+            stride = 2 if stage and index == 0 else 1
+            count += _block_count(cls(filters, strides=stride), channels)
+            channels = filters * expansion
+    assert count + (channels + 1) * 1000 == total
+
+
+@pytest.fixture(autouse=True)
+def _known_resblock_failures(request):
+    # K-486 masks the stride change (K-489) and some pre-activation cases.
+    name = request.node.originalname
+    args = request.node.callspec.params if hasattr(request.node, "callspec") else {}
+    cls = args.get("cls")
+    reason = None
+    if name in ("test_no_norm", "test_gpu_projection"):
+        reason = {PreActResBlock: "K-484", WideResBlock: "K-485", BottleneckResBlock: "K-489"}.get(cls)
+    elif name in ("test_residual", "test_group_projection") and cls in (PreActResBlock, WideResBlock) and (
+        name == "test_group_projection" or args["channels"] != 8 or args["stride"] != 1
+    ):
+        reason = "K-484" if cls is PreActResBlock else "K-485"
+    elif name in ("test_residual", "test_group_norm", "test_group_projection", "test_gpu",
+                  "test_flag_without_autocast", "test_resnet_count"):
+        reason = "K-486"
+    elif name == "test_conv_bias" and args["norm"] is not None:
+        reason = "K-486"
+    elif name == "test_restore_sequential" or (name == "test_shared_preactivation" and cls is WideResBlock):
+        reason = "K-485"
+    elif name == "test_block_count":
+        reason = {PreActResBlock: "K-484", WideResBlock: "K-485", ResNeXtBlock: "K-487"}.get(cls, "K-486")
+    elif name == "test_resnext_defaults":
+        reason = "K-487"
+    elif name in ("test_disabled_shortcut", "test_invalid_width"):
+        reason = "K-488"
+    elif name == "test_positive_integer":
+        if args["key"] in ("expansion", "widen_factor", "bottleneck_ratio", "reduction") or (
+            args["key"] == "filters" and (
+                (cls is WideResBlock and args["value"] is True)
+                or (cls is ResNeXtBlock and args["value"] == "2")
+            )
+        ):
+            reason = "K-488"
+    if reason:
+        request.node.add_marker(pytest.mark.xfail(strict=True, reason=reason))
