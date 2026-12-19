@@ -8,10 +8,15 @@ from lunarlearn.core.backend import backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.nn.module import Module
 from lunarlearn.nn.optim.optimizers import (
+    AdaNorm, Adan, Lion, QHAdam, QHAdamW, Ranger, Ranger21,
     LAMB, SGD, AdaBound, AdaDelta, AdaGrad, Adam, AdamW, Nadam, RAdam, RAdamW, RMSProp, SGDMomentum,
 )
+from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 from tests.helpers import assert_close_torch, to_torch
-from tests.helpers.optimizers import AdaBoundReference, LAMBReference
+from tests.helpers.optimizers import (
+    AdaBoundReference, AdaNormReference, AdanReference, LAMBReference,
+    LionReference, QHAdamReference, RangerReference,
+)
 
 _WEIGHTS = [[1.75, -0.75], [0.125, -2.5]]
 _GRADIENTS = (
@@ -496,9 +501,38 @@ _DEFAULTS = {
 }
 
 
-def _default_rows():
+_RANGER21 = dict(weight_decay=0.01, use_gc=True, use_norm_loss=True, clip_value=1., ema_decay=0.999)
+_EXTRA = {
+    Adan: (AdanReference, dict(lr=0.001)),
+    QHAdam: (QHAdamReference, dict(lr=0.001)),
+    QHAdamW: (QHAdamReference, dict(lr=0.001, betas=(0.95, 0.999), weight_decay=0.01)),
+    Lion: (LionReference, dict(lr=0.01)),
+    AdaNorm: (AdaNormReference, dict(lr=0.001)),
+    Ranger: (RangerReference, dict(lr=0.001)),
+    Ranger21: (RangerReference, dict(lr=0.001, **_RANGER21)),
+}
+_DECAY_ARG = (RMSProp, RAdamW, Adan, QHAdamW, Ranger21)
+_DEFAULTS.update(_EXTRA)
+
+
+# First visible failure. Corrections expose K-288 on skipped steps,
+# K-271 on decay, and K-383, K-534 and K-333 in longer Ranger runs.
+_FORMULA = {Adan: 374, QHAdam: 375, QHAdamW: 375, Lion: 378, AdaNorm: 533, Ranger: 383, Ranger21: 535}
+_DECAY = {**_FORMULA, LAMB: 532, Ranger: 271, Lion: 271}
+_FROZEN = {**_DECAY, Ranger: 288}
+
+
+def _known(issue):
+    return pytest.mark.xfail(strict=True, reason=f"K-{issue}") if issue else ()
+
+
+def _factories(issues):
+    return [pytest.param(factory, marks=_known(issues.get(factory))) for factory in _DEFAULTS]
+
+
+def _default_rows(issues=_FORMULA):
     return [
-        pytest.param(factory, {}, reference, options, id=factory.__name__.lower())
+        pytest.param(factory, {}, reference, options, marks=_known(issues.get(factory)), id=factory.__name__.lower())
         for factory, (reference, options) in _DEFAULTS.items()
     ]
 
@@ -506,6 +540,24 @@ def _default_rows():
 # At beta2=0.999, rho_5 is 4.996 and rho_6 is 5.994.
 _ADAPTIVE_CASES = _default_rows()
 _CUSTOM_CASES = [
+    pytest.param(Adan, dict(**_CUSTOM, beta3=0.8, weight_decay=0.2), AdanReference,
+                 dict(lr=0.07, betas=(*_BETAS, 0.8), eps=0.03, weight_decay=0.2), marks=_known(374), id="adan-custom"),
+    pytest.param(Lion, dict(learning_rate=0.07, beta1=0.65, beta2=0.9), LionReference,
+                 dict(lr=0.07, betas=_BETAS), marks=_known(378), id="lion-custom"),
+    pytest.param(AdaNorm, dict(**_CUSTOM, rms_beta=0.4, bias_correction=False), AdaNormReference,
+                 dict(**_TORCH_CUSTOM, gamma=0.4, bias_correction=False), marks=_known(533), id="adanorm-custom"),
+    pytest.param(Ranger, dict(**_CUSTOM, k=3, alpha=0.25), RangerReference,
+                 dict(**_TORCH_CUSTOM, k=3, alpha=0.25), marks=_known(333), id="ranger-custom"),
+    pytest.param(Ranger21, dict(**_CUSTOM, k=3, alpha=0.25, use_radam=False, use_gc=False,
+                                use_norm_loss=False, clip_norm=0.3, clip_value=0.4, ema_decay=0.8),
+                 RangerReference, dict(**_TORCH_CUSTOM, k=3, alpha=0.25, use_radam=False,
+                                       weight_decay=0.01, clip_norm=0.3, clip_value=0.4, ema_decay=0.8),
+                 marks=_known(333), id="ranger21-custom"),
+    *[
+        pytest.param(factory, dict(**_CUSTOM, nu1=0.4, nu2=0.6), QHAdamReference,
+                     dict(**_TORCH_CUSTOM, nus=(0.4, 0.6), weight_decay=wd), marks=_known(375), id=f"{factory.__name__}-custom")
+        for factory, wd in [(QHAdam, 0), (QHAdamW, 0.01)]
+    ],
     pytest.param(
         AdaGrad, dict(learning_rate=0.07, epsilon=0.03), torch.optim.Adagrad,
         dict(lr=0.07, eps=0.03), id="adagrad-custom",
@@ -573,7 +625,7 @@ def test_adaptive_six_steps(lunar, factory, kwargs, torch_factory, torch_kwargs)
     _adaptive_history(lunar, factory, kwargs, torch_factory, torch_kwargs, steps=6)
 
 
-@pytest.mark.parametrize(_COLUMNS, _default_rows())
+@pytest.mark.parametrize(_COLUMNS, _default_rows({**_FORMULA, Ranger: 288}))
 def test_adaptive_alternating_gradient(lunar, factory, kwargs, torch_factory, torch_kwargs):
     _adaptive_history(lunar, factory, kwargs, torch_factory, torch_kwargs, steps=6, alternate=True)
 
@@ -594,14 +646,18 @@ def test_adaptive_float32_matches_torch_and_cpu(lunar, factory, kwargs, torch_fa
 
 
 @pytest.mark.parametrize("factory,enabled", [
-    pytest.param(factory, enabled)
+    pytest.param(factory, enabled, marks=_known(
+        532 if factory is LAMB and enabled else
+        270 if factory in (Adan, QHAdamW, Ranger21) and not enabled else None
+    ))
     for factory in _DEFAULTS
     for enabled in (True, False)
 ])
 def test_adaptive_zero_gradient_decay(lunar, factory, enabled):
     param, ref = _parameter_pair(lunar, _WEIGHTS)
-    if factory in (RMSProp, RAdamW):
-        optimizer = factory(learning_rate=0.1, weight_decay=0.5)
+    if factory in _DECAY_ARG:
+        options = dict(use_norm_loss=False) if factory is Ranger21 else {}
+        optimizer = factory(learning_rate=0.1, weight_decay=0.5, **options)
         if not enabled:
             optimizer.enable_weight_decay = False
     else:
@@ -610,31 +666,35 @@ def test_adaptive_zero_gradient_decay(lunar, factory, enabled):
         optimizer.enable_weight_decay = enabled
     param.master.grad = np.zeros_like(param.data)
     optimizer.step([param])
-    assert_close_torch(param.data, ref * (0.95 if enabled else 1.0))
+    # For LAMB the ratio cancels positive wd when the gradient is zero.
+    factor = 0.9 if factory is LAMB else 0.95
+    assert_close_torch(param.data, ref * (factor if enabled else 1.0))
 
 
-@pytest.mark.parametrize("factory", [
-    pytest.param(factory)
-    for factory in _DEFAULTS
-])
+@pytest.mark.parametrize("factory", _factories(_DECAY))
 def test_adaptive_decay_uses_old_weights(lunar, factory):
     torch_factory, torch_kwargs = _DEFAULTS[factory]
     model, layer, pair = _layer_parameter(lunar, _WEIGHTS)
     param, ref = pair
     layer.weight_decay = 0.5
-    options = {"weight_decay": 0.2} if factory in (RMSProp, RAdamW) else {}
+    options = {"weight_decay": 0.2} if factory in _DECAY_ARG else {}
+    if factory is Ranger21:
+        options["use_norm_loss"] = False
+        torch_kwargs = dict(torch_kwargs, use_norm_loss=False)
     optimizer = factory(learning_rate=0.1, **options)
     optimizer.enable_weight_decay = True
     options = dict(torch_kwargs, lr=0.1)
-    if factory is RAdamW:
+    if factory in (RAdamW, QHAdamW, Ranger21):
         options["weight_decay"] = 0
+    if factory is LAMB:
+        options["weight_decay"] = 0.5
     reference = torch_factory([ref], **options)
     _set_gradients((pair,), (_GRADIENTS[0],))
     optimizer.step(model.parameters(with_layer=True))
     old = ref.detach().clone()
     reference.step()
     # LAMB's trust ratio also uses the original weight norm.
-    assert_close_torch(param.data, ref - 0.1 * 0.5 * old)
+    assert_close_torch(param.data, ref if factory is LAMB else ref - 0.1 * 0.5 * old)
 
 
 @pytest.mark.parametrize("setting,value,expected_lr,expected_decay", [
@@ -650,7 +710,7 @@ def test_rmsprop_respects_layer_decay(lunar, setting, value, expected_lr, expect
     assert_close_torch(pair[0].data, pair[1] * (1 - expected_lr * expected_decay))
 
 
-@pytest.mark.parametrize("factory", _DEFAULTS.keys())
+@pytest.mark.parametrize("factory", _factories({factory: 332 for factory in _EXTRA}))
 @pytest.mark.parametrize("owner", ["parameter", "layer"])
 @pytest.mark.parametrize("settings,lr,decay", [
     pytest.param({"decay_exempt": True}, 0.1, 0.0, id="exempt"),
@@ -686,7 +746,7 @@ def test_nadam_custom_momentum_decay(lunar):
 
 
 # Without delegation each class must still read the layer's LR settings itself.
-@pytest.mark.parametrize("factory", _DEFAULTS.keys())
+@pytest.mark.parametrize("factory", _factories(_FORMULA))
 @pytest.mark.parametrize("settings,lr", [
     pytest.param({"lr_scale": 0.5}, 0.05, id="scale"),
     pytest.param({"base_lr": 0.2}, 0.2, id="base"),
@@ -705,7 +765,7 @@ def test_adaptive_layer_learning_rate(lunar, factory, settings, lr):
 
 # Frozen steps change neither the weights nor the state, so the later updates
 # match a reference that starts at the first unfrozen step.
-@pytest.mark.parametrize("factory", _DEFAULTS.keys())
+@pytest.mark.parametrize("factory", _factories(_FROZEN))
 @pytest.mark.parametrize("owner", ["parameter", "layer"])
 def test_adaptive_frozen_steps_leave_no_state(lunar, factory, owner):
     torch_factory, torch_kwargs = _DEFAULTS[factory]
@@ -713,11 +773,14 @@ def test_adaptive_frozen_steps_leave_no_state(lunar, factory, owner):
     param, ref = pair
     holder = param if owner == "parameter" else layer
     layer.weight_decay = 0.5
-    optimizer = factory(learning_rate=0.1)
+    options = dict(use_norm_loss=False) if factory is Ranger21 else {}
+    optimizer = factory(learning_rate=0.1, **options)
     optimizer.enable_weight_decay = True
-    options = dict(torch_kwargs, lr=0.1)
-    if factory is RAdamW:
+    options = dict(torch_kwargs, lr=0.1, **options)
+    if factory in (RAdamW, QHAdamW, Ranger21):
         options["weight_decay"] = 0
+    if factory is LAMB:
+        options["weight_decay"] = 0.5
     reference = torch_factory([ref], **options)
     params = model.parameters(with_layer=True)
     data = param.data
@@ -733,8 +796,176 @@ def test_adaptive_frozen_steps_leave_no_state(lunar, factory, owner):
         old = ref.detach().clone()
         optimizer.step(params)
         reference.step()
-        with torch.no_grad():
+        if factory is not LAMB:
             # D-063: decay the old weights by lr * wd next to the update.
-            ref.sub_(0.1 * 0.5 * old)
+            with torch.no_grad():
+                ref.sub_(0.1 * 0.5 * old)
         assert param.data is data
         assert_close_torch(param.data, ref)
+
+
+@pytest.mark.parametrize("factory", [QHAdam, QHAdamW])
+@pytest.mark.xfail(strict=True, reason="K-375")
+def test_qhadam_unit_nus_match_adam(lunar, factory):
+    options = dict(weight_decay=0) if factory is QHAdamW else {}
+    _adaptive_history(lunar, factory, dict(**_CUSTOM, **options, nu1=1., nu2=1.),
+                      torch.optim.Adam, _TORCH_CUSTOM, steps=6)
+
+
+@pytest.mark.xfail(strict=True, reason="K-374")
+def test_adan_first_difference_is_zero(lunar):
+    param, _ = _parameter_pair(lunar, _WEIGHTS)
+    optimizer = Adan()
+    param.master.grad = np.array(_GRADIENTS[0])
+    optimizer.step([param])
+    assert_close_torch(optimizer.state[param]["d"], torch.zeros_like(to_torch(param.data)))
+
+
+@pytest.mark.xfail(strict=True, reason="K-374")
+def test_adan_second_moment_uses_extrapolated_gradient(lunar):
+    # Starting at zero isolates the beta2 convention from initialization.
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    optimizer = Adan()
+    reference = AdanReference([pair[1]], lr=0.001)
+    for grad in [np.zeros_like(_WEIGHTS), *_GRADIENTS]:
+        _step_and_compare(optimizer, reference, (pair,), (grad,))
+
+
+@pytest.mark.xfail(strict=True, reason="K-378")
+def test_lion_stores_beta2_momentum(lunar):
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    optimizer = Lion()
+    reference = LionReference([pair[1]], lr=0.01)
+    _step_and_compare(optimizer, reference, (pair,), (_GRADIENTS[0],))
+    assert_close_torch(optimizer.state[pair[0]]["m"], reference.momentum[pair[1]])
+
+
+@pytest.mark.parametrize("use_plus", [False, True])
+@pytest.mark.xfail(strict=True, reason="K-533")
+def test_adanorm_small_gradient_after_large_gradient(lunar, use_plus):
+    # A unit first norm isolates the boost on the subsequent small sample.
+    pair = _parameter_pair(lunar, [1.])
+    optimizer = AdaNorm(use_plus=use_plus, rms_beta=0.5, epsilon=0.)
+    reference = AdaNormReference([pair[1]], lr=0.001, gamma=0.5, eps=0.)
+    for grad in [[1.], [0.01], [0.2]]:
+        _step_and_compare(optimizer, reference, (pair,), (grad,))
+
+
+@pytest.mark.parametrize("factory", [Ranger, Ranger21])
+@pytest.mark.xfail(strict=True, reason="K-333")
+def test_ranger_lookahead_and_ema(lunar, factory):
+    # k=2 gives two synchronizations before the first rectification.
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    param, ref = pair
+    options = {}
+    if factory is Ranger21:
+        options = dict(use_gc=False, use_clip=False, use_norm_loss=False, use_radam=False,
+                       weight_decay=0, ema_decay=0.7)
+    optimizer = factory(k=2, alpha=0.3, **options)
+    reference = RangerReference([ref], lr=0.001, k=2, alpha=0.3, use_radam=factory is Ranger, ema_decay=0.7)
+    for step, grad in enumerate(_GRADIENTS[:4], 1):
+        _set_gradients((pair,), (grad,))
+        optimizer.step([param])
+        reference.step()
+        if step % 2 == 0:
+            assert_close_torch(optimizer.state[param]["slow"], reference.slow[ref])
+            assert_close_torch(param.data, reference.slow[ref])
+        assert_close_torch(param.data, ref)
+        if factory is Ranger21:
+            assert_close_torch(optimizer.state[param]["ema"], reference.ema[ref])
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_ranger21_swap_ema_twice(lunar, enabled):
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    param, ref = pair
+    optimizer = Ranger21(use_ema=enabled, use_radam=False, use_norm_loss=False)
+    reference = RangerReference([ref], lr=0.001, use_radam=False,
+                                **dict(_RANGER21, use_norm_loss=False))
+    _step_and_compare(optimizer, reference, (pair,), (_GRADIENTS[0],))
+    optimizer.swap_weights_with_ema([param])
+    assert_close_torch(param.data, reference.ema[ref] if enabled else ref)
+    optimizer.swap_weights_with_ema([param])
+    assert_close_torch(param.data, ref)
+
+
+@pytest.mark.parametrize("factory,warmup", [
+    pytest.param(Ranger, 0),
+    pytest.param(Ranger21, 0, marks=_known(535)),
+    pytest.param(Ranger, 4, marks=_known(383)),
+    pytest.param(Ranger21, 4, marks=_known(383)),  # Then K-535.
+    pytest.param(Ranger, 5, marks=_known(534)),
+    pytest.param(Ranger21, 5, marks=_known(534)),
+])
+def test_ranger_radam_core(lunar, factory, warmup):
+    # A single nonzero gradient at t=1, 5 or 6 isolates each branch.
+    options = dict(use_gc=False, use_norm_loss=False, weight_decay=0) if factory is Ranger21 else {}
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    optimizer = factory(k=10, **_CUSTOM, **options)
+    reference = torch.optim.RAdam([pair[1]], **_TORCH_CUSTOM)
+    for grad in [np.zeros_like(_WEIGHTS)] * warmup + [_GRADIENTS[0]]:
+        _step_and_compare(optimizer, reference, (pair,), (grad,))
+
+
+@pytest.mark.xfail(strict=True, reason="K-536")
+def test_ranger21_norm_loss_without_gradient(lunar):
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    optimizer = Ranger21(learning_rate=0.1, weight_decay=0)
+    reference = RangerReference([pair[1]], lr=0.1, use_norm_loss=True)
+    _step_and_compare(optimizer, reference, (pair,), (np.zeros_like(_WEIGHTS),))
+
+
+@pytest.mark.parametrize("factory", [Adan, QHAdamW, Ranger21])
+@pytest.mark.parametrize("exempt", [False, True])
+@pytest.mark.xfail(strict=True, reason="K-270")
+def test_constructor_decay_applied_once(lunar, factory, exempt):
+    model, layer, pair = _layer_parameter(lunar, _WEIGHTS)
+    layer.decay_exempt = exempt
+    layer.weight_decay = 0.4
+    options = dict(use_norm_loss=False) if factory is Ranger21 else {}
+    optimizer = factory(learning_rate=0.1, weight_decay=0.5, **options)
+    _set_gradients((pair,), (np.zeros_like(_WEIGHTS),))
+    optimizer.step(model.parameters(with_layer=True))
+    assert_close_torch(pair[0].data, pair[1] * (1 if exempt else 0.96))
+
+
+@pytest.mark.parametrize("setting,scale", [
+    pytest.param(None, 1., marks=_known(531)), ("lr_scale", 0.25), ("base_lr", 2.),
+])
+def test_adabound_scheduler_bounds(lunar, setting, scale):
+    model, layer, pair = _layer_parameter(lunar, [1., -1., 0.5])
+    optimizer = AdaBound(learning_rate=0.1, gamma=0.5)
+    scheduler = BaseScheduler(optimizer, "learning_rate")
+    reference = AdaBoundReference([pair[1]], lr=0.1, gamma=0.5)
+    if setting:
+        setattr(layer, setting, scale if setting == "lr_scale" else 0.1 * scale)
+        reference.layer_scale = scale
+    params = model.parameters(with_layer=True)
+    for i in range(12):
+        if i == 6 and setting is None:
+            scheduler.set_new_value(0.01)
+            reference.lr = 0.01
+        # Both clipping limits and an interior rate.
+        _step_and_compare(optimizer, reference, (pair,), ([0.01, 10., 1.],), params=params)
+
+
+@pytest.mark.parametrize("param_settings,layer_settings,enabled,wd", [
+    pytest.param({}, {}, True, 0.4, marks=_known(532), id="layer"),
+    pytest.param(dict(weight_decay=0.2), {}, True, 0.2, marks=_known(532), id="parameter"),
+    pytest.param(dict(weight_decay_scale=0.5), dict(weight_decay_scale=0.25), True, 0.05, marks=_known(532), id="scales"),
+    pytest.param(dict(decay_exempt=True), {}, True, 0., id="exempt-param"),
+    pytest.param({}, dict(decay_exempt=True), True, 0., id="exempt-layer"),
+    pytest.param({}, {}, False, 0., id="disabled"),
+])
+def test_lamb_decay_inside_trust_ratio(lunar, param_settings, layer_settings, enabled, wd):
+    model, layer, pair = _layer_parameter(lunar, _WEIGHTS)
+    layer.weight_decay = 0.4
+    for target, settings in [(pair[0], param_settings), (layer, layer_settings)]:
+        for name, value in settings.items():
+            setattr(target, name, value)
+    optimizer = LAMB(**_CUSTOM)
+    optimizer.enable_weight_decay = enabled
+    reference = LAMBReference([pair[1]], **_TORCH_CUSTOM, weight_decay=wd)
+    params = model.parameters(with_layer=True)
+    for grad in [None, _GRADIENTS[0], None, *_GRADIENTS[1:]]:
+        _step_and_compare(optimizer, reference, (pair,), (grad,), params=params)
