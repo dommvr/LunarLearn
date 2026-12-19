@@ -345,6 +345,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.17 | T, N | ResBlocki | torch | K-304, K-351, K-401 | Codex · high, C: Claude Code · high |
 | F3.17a | T+N | Po przeglądzie F3.17N-C: PreAct i Wide według publikacji, Bottleneck v1.5, konwolucje bez biasu przy normie, domyślne `bottleneck_ratio=2` w ResNeXt, walidacja konstruktorów (D-101) | torch, publikacje, liczba parametrów z torchvision | K-484–K-489 | Codex · high, C: Claude Code · high |
 | F3.18 | T, N | Inception, DeepSupervision | torch | K-402, K-403, K-495–K-497 | Codex · high, C: Claude Code · high |
+| F3.18a | T+N | Po przeglądzie F3.18N-C: Inception-ResNet i InceptionResNeXt z liniową 1×1 i skrótem tożsamościowym, konwolucje bez biasu przy normie, waga głowicy jako liczba, docstringi bloków (D-102) | torch, publikacje, liczba parametrów wzorem | K-498–K-501 | Codex · high, C: Claude Code · high |
 | F3.19 | T, N | ViT, Swin, `WindowAttention` | torch, publikacje | K-035, K-415, K-416 | Codex · high, C: Claude Code · high |
 | F3.20 | T, N | AdaGrad, AdaDelta, RMSProp, LAMB, AdaBound, Nadam, RAdam, RAdamW | `torch.optim`, publikacje | K-270, K-271, K-288, K-297, K-332, K-376, K-377, K-383 | Codex · high, C: Claude Code · high |
 | F3.21 | T, N | Adan, QHAdam, QHAdamW, Ranger, Ranger21, AdaNorm, Lion | publikacje | K-270, K-271, K-288, K-332, K-333, K-374, K-375, K-378, K-383 | Codex · high, C: Claude Code · high |
@@ -355,7 +356,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.26 | T, N | WeightNorm, SpectralNorm i warstwa-wrapper (D-007, D-077), a także para (h, c) w `initial_state` LSTM (D-099) | torch | K-015, K-097, K-399, K-400, K-480 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.27 | R | Punkt kontrolny F3 → rozpisanie F4 | | | Claude Code · xhigh · pod RTX 4090 |
 
-**Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.2 → F3.2a → F3.9. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18. F3.15 → F3.15a. F3.17 → F3.17a.
+**Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.2 → F3.2a → F3.9. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18. F3.15 → F3.15a. F3.17 → F3.17a. F3.18 → F3.18a.
 F3.5 → F3.6 i F3.17. F3.8 → F3.8a → F3.11 i F3.13. F3.14b → F3.15 (testy pamięci stanów) i F3.26 (iteracja potęgowa). F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.22. F3.23 → F3.24. Zadania F3.16 i F3.20–F3.26 nie zależą
 od warstw, więc mogą iść wcześniej, gdy inne zadanie utknie.
 
@@ -484,7 +485,7 @@ Zadania S, które eksportują wyniki LunarLearn do slotów strony (D-048, Z-031)
 |---|---|---|---|
 | W1 | po sesji T4 strony, najlepiej po F1.8; biblioteka jest gotowa już dziś | `operations.registry`, `checkpointing.memory`; wspólny zapis slotu do JSON | Codex · medium |
 | W2 | po F2.8 (M1); wymaga sesji T1 i T7 | `neural-network.mnist-history`, `optimizers.mnist-loss`, `optimizers.reference-paths` (`SGD`, `SGDMomentum`, `Adam`, `AdamW`), `cpu-gpu.timings`, `home.milestones` (M1) | Codex · medium |
-| W3 | po F3.22 (wymaga M2, M3, F3.18 i F3.22); wymaga sesji T1–T3 (format 6 z 7 slotów, stan F3.14); status M3 według D-093; pod RTX 4090 | `cnn.cifar10-history`, `cnn.feature-maps`, `attention.trained-maps`, `transformer.samples`, `residual-inception.gradient-norms`, `optimizers.reference-paths` (pozostałe), `home.milestones` (M2, M3) | Codex · medium |
+| W3 | po F3.22 (wymaga M2, M3, F3.18, F3.18a i F3.22); wymaga sesji T1–T3 (format 6 z 7 slotów, stan F3.14); status M3 według D-093; pod RTX 4090 | `cnn.cifar10-history`, `cnn.feature-maps`, `attention.trained-maps`, `transformer.samples`, `residual-inception.gradient-norms`, `optimizers.reference-paths` (pozostałe), `home.milestones` (M2, M3) | Codex · medium |
 | W4 | po F4; wymaga sesji T5 i T7 | `training.history`, `mixed-precision.scale-history`, `benchmarks.table` (pierwsza wersja) | Codex · medium |
 | W5 | po F5 (M4); wymaga sesji T1 i T6 | `ml.reference`, `home.milestones` (M4) | Codex · medium |
 | W6 | po F6; wymaga sesji T8 | `data.samples` | Codex · medium |
@@ -2200,6 +2201,62 @@ Oprócz punktów szablonu sprawdź:
    także przy kolejnym `train`, oraz `train/scheduler_manager/` bez zmian.
 ```
 
+#### F3.18a — Inception według publikacji (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F3.18a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
+Przeczytaj też wstęp „Faza F3” w §6 i w docs/STATUS.md K-496, K-498–K-501, D-061, D-101, D-102 oraz „Przegląd F3.18N-C”.
+Zakres testów: tests/nn/inception/test_inception.py i tests/nn/deepsupervision/test_deepsupervision.py. D-102 pozwala zmienić w test_inception.py
+wyrocznię `_reference` tylko dla formy bloków rezydualnych i domyślnego biasu oraz dodać `norm_layer=None` w `test_settings`. Pozostałych asercji
+nie zmieniaj. Zakres naprawy: lunarlearn/nn/inception/ i nn/deepsupervision/auxiliary_classifier.py. `train/models/vision/` nie zmieniaj (F7).
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki.
+1. K-499 (D-102 a): `InceptionResNetBlock` i `InceptionResNeXtBlock` liczą activation(x + scale·expand(cat(gałęzie))), gdzie expand to konwolucja
+   1×1 z biasem, bez normy i aktywacji, z sumy szerokości gałęzi do C wejścia (Szegedy i in. 2017, Inception-ResNet-A). Wyjście ma C wejścia,
+   także gdy suma szerokości jest inna (np. C = 3 i C = suma). Parametry bloku to dokładnie gałęzie i expand, bez projekcji skrótu.
+   Forward i gradienty wszystkich parametrów jak w torch, dwa rozmiary partii i przestrzeni. Przy zerowych wagach expand, ujemnym biasie
+   i `activation=None` wynik jest mniejszy od x (residuum może być ujemne).
+2. Stan: `state_dict()` bloku rezydualnego po pierwszym forwardzie wczytany do nowego bloku przed jego pierwszym forwardem daje ten sam wynik.
+   `count_parameters()` po pierwszym forwardzie równa się wzorowi.
+3. K-500 (D-102 b): we wszystkich czterech blokach przy podanej normie konwolucje gałęzi nie mają biasu (`b is None`), a przy `norm_layer=None` mają.
+   `InceptionV1Block` z jawnym `bias=True` przy normie ma bias, a z `bias=False` bez normy go nie ma. expand zawsze ma bias.
+4. Liczba parametrów `InceptionV1Block(64, 96, 128, 16, 32, 32)` (GoogLeNet 3a) dla 192 kanałów wejścia, liczona w teście wzorem: 164 064
+   z BatchNorm2D i 163 696 przy `norm_layer=None`. Wyjście ma 256 kanałów.
+5. K-501 (D-102 c): `AuxiliaryClassifier` zbudowany w float64 na CPU, użyty po `set_dtype("float32")`, daje stratę float32. Test z markerem `gpu`:
+   zbudowany na CPU, użyty po `use_gpu()`, daje stratę na GPU w float32. `FixedStep` na atrybucie `weight` działa jak dotąd.
+Kontrola czułości: aktywacja albo norma w expand, skala przed expand (inny wynik przez bias), projekcja skrótu zostawiona obok expand, bias przy normie,
+`bias=None` w V1 traktowane jak True, waga głowicy jako tablica z typem z konstrukcji.
+
+COMMIT 2 — naprawa.
+- K-499: `_ResidualInception` tworzy expand w `initialize(input_shape)` przy pierwszym forwardzie (Conv2D(C wejścia, 1), bez normy i aktywacji).
+  Wrapper `initialize` z `BaseLayer` stosuje stan wczytany wcześniej. Atrybut `shortcut` i projekcja znikają. Gałęzie bez zmian.
+- K-500: konwolucje gałęzi `bias=norm_layer is None`. `InceptionV1Block(bias=None)` jako domyślna wartość oznacza tę regułę (zmiana API, D-102).
+- K-501: `self.weight = float(weight)`.
+- K-498: docstringi `Inception`, czterech bloków i `_ResidualInception` w formacie NumPy-style (`Parameters`, `Attributes`) z wzorem, kształtami,
+  źródłem (GoogLeNet 2015, „Rethinking the Inception Architecture” 2016, Inception-v4/Inception-ResNet 2017) i odstępstwami: BatchNorm domyślnie w V1,
+  pary 1×3/3×1 i 1×5/5×1 oraz max pool w V2, gałąź 5×5 w Inception-ResNet, InceptionResNeXt bez publikacji, podzielność szerokości 3×3 przez `cardinality`.
+Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`.
+```
+
+##### F3.18a-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F3.18a (testy i naprawa w dwóch commitach) na gałęzi rework: Inception według publikacji (D-102). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F3” w §6 i prompty tego zadania. Zakres: commity z `git log --oneline --grep="^F3.18a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Czy zmiany w `_reference` i `test_settings` z commita testów ograniczają się do form zmienionych przez D-102, a reszta asercji została?
+2. Inception-ResNet-A z Inception-ResNet-v2 (Szegedy i in. 2017, rys. 16) złożony w torch z tych samych wag, z gałęzią 1×1 → 5×5 bloku w miejscu 1×1 → 3×3 → 3×3:
+   wynik, gradienty i 10 kroków SGD, w treningu i ewaluacji, na CPU i GPU.
+3. Liczbę parametrów całego GoogLeNet z `train/models/vision/googlenet.py` po zmianie biasu. Rozbieżności z torchvision zapisz jako K dla F7, nie naprawiaj.
+4. Czy docstringi opisują wszystkie odstępstwa od publikacji wymienione w D-102 i K-498?
+```
+
 #### F3.19 — ViT, Swin, WindowAttention (T)
 
 **Agent · effort:** Codex · high
@@ -2804,3 +2861,4 @@ Commit: "W{n}: ...".
 | 2026-12-19 | Przegląd F3.17N-C: nowe zadanie F3.17a (T+N, K-484–K-489, D-101) po F3.17N-C, a przed F3.18 w tabeli F3 i §6 (kolejność numeracji), z przeglądem F3.17a-C. Zależność F3.17 → F3.17a. | Właściciel przyjął Q-23 z rekomendacją i Z-100. PreAct i Wide odbiegały od publikacji, biasy przed normą i domyślna szerokość ResNeXt psuły liczbę parametrów względem torchvision, a F7 testuje liczbę parametrów i wczytanie wag. |
 | 2026-12-19 | Przegląd F3.17a-C: zadanie N dla `train/models/vision/resnet.py` (K-233, K-490–K-493) i K-494 (walidacja ResBlocków) w szkicu F7, przed testem L1 ResNetu. | Właściciel przyjął Z-101. Pięć błędów jednego pliku, trzy blokują konstruktor po kolei, a K-493 po D-101 buduje po cichu zły ResNeXt-50. K-494 dotyczy tych samych bloków i jest drobne. |
 | 2026-12-19 | F3.18: K-495–K-497 (opcje gałęzi Inception, projekcja skrótu, rejestracja harmonogramów głowic w `Trainer`) wprost w tabeli F3, F3.18N i F3.18N-C (pkt 5). Zakres F3.18N obejmuje rejestrację harmonogramów w `train/trainer.py` bez zmian w `train/scheduler_manager/`. | Właściciel przyjął Z-102. Markery F3.18 wskazują tylko K-402 i K-403, a zasłonięte błędy blokują zaświecenie xfaili (AGENTS.md §5 pkt 9). |
+| 2026-12-19 | Przegląd F3.18N-C: nowe zadanie F3.18a (T+N, K-498–K-501, D-102) po F3.18N-C, a przed F3.19 w tabeli F3 i §6 (kolejność numeracji), z przeglądem F3.18a-C. Zależność F3.18 → F3.18a, W3 wymaga też F3.18a. | Właściciel przyjął Q-24 z rekomendacją i Z-103. Inception-ResNet bez liniowej 1×1 ma nieujemne residuum, a blok trafia do danych strony w W3 (`residual-inception.gradient-norms`). Biasy przed normą psują liczbę parametrów GoogLeNet w F7. |
