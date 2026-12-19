@@ -244,3 +244,99 @@ def test_overfit_batch(training):
         logits, acts = trainer.model(x, return_activations=True)
         for out in (logits, layers[3](acts[0]), layers[4](acts[1])):
             assert F.cross_entropy(to_torch(out), to_torch(y)).item() < 0.15
+
+
+# Review F3.18N-C (D-076): shared heads, repeated train calls and AMP.
+
+
+def _joint_sgd(weights, heads, batches, accumulation=1, clip=None):
+    """Update torch parameters in place by SGD on main + 0.6 * (0.25 * early + 0.75 * late)."""
+    # A head shared with the model appears once, so it gets one summed update.
+    params = list({id(p): p for pair in (*weights, *heads) for p in pair}.values())
+    optimizer = torch.optim.SGD(params, lr=0.1)
+    for i in range(0, len(batches), accumulation):
+        group = batches[i:i + accumulation]
+        optimizer.zero_grad()
+        for x, y in group:
+            target = to_torch(y)
+            a = torch.tanh(_linear(to_torch(x, dtype=torch.float64), weights[0]))
+            b = torch.tanh(_linear(a, weights[1]))
+            main = F.cross_entropy(_linear(b, weights[2]), target)
+            early = F.cross_entropy(_linear(a, heads[0]), target)
+            late = F.cross_entropy(_linear(b, heads[1]), target)
+            ((main + 0.6 * (0.25 * early + 0.75 * late)) / len(group)).backward()
+        if clip is not None:
+            assert torch.nn.utils.clip_grad_norm_(params, clip) > clip
+        optimizer.step()
+
+
+def _initialized(trainer, layers, x):
+    with backend.no_grad():
+        _, acts = trainer.model(x, return_activations=True)
+        for aux, act in zip(trainer.deep_supervision.classifiers, acts[:2], strict=True):
+            aux.head(act)
+    return [[to_torch(p, dtype=torch.float64, requires_grad=True) for p in (layer.W, layer.b)] for layer in layers]
+
+
+def test_shared_head(training):
+    # The final layer also classifies the four early features, so it gets one summed update.
+    first, second, final, late = Dense(4, activation="tanh"), Dense(4, activation="tanh"), Dense(3), Dense(3)
+    first.name = "early"
+    trainer = Trainer(Sequential(first, second, final), SGD(0.1), CrossEntropy(eps=0))
+    trainer.deep_supervision = DeepSupervision(global_weight=0.6)
+    trainer.deep_supervision.add([
+        AuxiliaryClassifier("early", final, CrossEntropy(eps=0), weight=0.25),
+        AuxiliaryClassifier(1, late, CrossEntropy(eps=0), weight=0.75),
+    ])
+    trainer.gradient_options.update(clip_norm=0.05)
+    batches = [_batch(n) for n in (4, 3, 2)]
+    weights = _initialized(trainer, (first, second, final, late), batches[0][0])
+    _joint_sgd(weights[:3], (weights[2], weights[3]), batches, clip=0.05)
+    trainer.train(batches, train_amp=False)
+    for layer, expected in zip((first, second, final, late), weights, strict=True):
+        assert_close_torch(layer.W, expected[0])
+        assert_close_torch(layer.b, expected[1])
+
+
+class _Recorder:
+    """Epoch schedule that records each step it receives."""
+
+    mode = "epoch"
+
+    def __init__(self):
+        self.epochs = []
+
+    def step(self, epoch):
+        self.epochs.append(epoch)
+
+
+def test_schedules_step_once_across_calls(training):
+    trainer, _ = training
+    ds = trainer.deep_supervision
+    head, overall = _Recorder(), _Recorder()
+    ds.classifiers[0].scheduler = head
+    ds.global_scheduler = overall
+    trainer.train([_batch(4)], epochs=1, train_amp=False)
+    trainer.train([_batch(4)], epochs=3, train_amp=False)
+    assert head.epochs == [0, 1, 2] and overall.epochs == [0, 1, 2]
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
+@pytest.mark.parametrize("mixed", [False, True])
+def test_gpu_training(ops_backend, monkeypatch, mixed):
+    backend.set_dtype("float32")
+    backend.set_mixed_precision(mixed)
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    trainer, layers = _trainer()
+    trainer.gradient_options.update(accumulation_steps=2)
+    batches = [_batch(8) for _ in range(10)]
+    weights = _initialized(trainer, layers, batches[0][0])
+    _joint_sgd(weights[:3], weights[3:], batches, accumulation=2)
+    trainer.train(batches, train_amp=mixed)
+    # float16 keeps 11 significant bits (relative error 2**-11 ~ 5e-4). Five SGD steps with lr 0.1
+    # and gradients below 1 move each weight by at most 5 * 0.1 * 5e-4 ~ 2.5e-4 from float64.
+    atol = 1e-3 if mixed else None
+    for layer, expected in zip(layers, weights, strict=True):
+        assert_close_torch(layer.W, expected[0], atol=atol)
+        assert_close_torch(layer.b, expected[1], atol=atol)
