@@ -1,0 +1,254 @@
+"""Auxiliary losses and joint SGD updates against independent PyTorch graphs."""
+
+import numpy as np
+import pytest
+import torch
+import torch.nn.functional as F
+
+from lunarlearn.amp import amp
+from lunarlearn.core import Tensor
+from lunarlearn.core.backend import backend
+from lunarlearn.nn.container import Sequential
+from lunarlearn.nn.deepsupervision import AuxiliaryClassifier, DeepSupervision
+from lunarlearn.nn.layers import Dense
+from lunarlearn.nn.loss import CrossEntropy
+from lunarlearn.nn.optim.optimizers import SGD
+from lunarlearn.nn.optim.schedulers import FixedStep
+from lunarlearn.train.scheduler_manager import SchedulerManager
+from lunarlearn.train.trainer import Trainer
+from tests.core.ops_checks import ops_backend as ops_backend
+from tests.helpers import assert_close_torch, to_torch
+
+
+def _batch(n):
+    x = Tensor(np.random.randn(n, 4).astype(backend.DTYPE), requires_grad=True)
+    return x, Tensor(np.arange(n) % 3, dtype="int64")
+
+
+def _heads(levels=("early", 1)):
+    first, second = Dense(3), Dense(3)
+    ds = DeepSupervision(global_weight=0.6)
+    ds.add([
+        AuxiliaryClassifier(levels[0], [first], CrossEntropy(eps=0), weight=0.25),
+        AuxiliaryClassifier(levels[1], second, CrossEntropy(eps=0), weight=0.75),
+    ])
+    return ds, (first, second)
+
+
+def _linear(x, params):
+    w, b = params
+    return F.linear(x, w, b.flatten())
+
+
+def _weights(layer):
+    return [to_torch(p, requires_grad=True) for p in (layer.W, layer.b)]
+
+
+def _check_losses(levels, as_list):
+    ds, heads = _heads(levels)
+    for n in (5, 1):
+        for head in heads:
+            head.zero_grad()
+        x, y = _batch(n)
+        z = Tensor(np.random.randn(n, 2).astype(backend.DTYPE), requires_grad=True)
+        acts = [x, z] if as_list else {"early": x, "late": z}
+        total, details = ds(acts, y)
+        assert total.device == backend.get_device() and total.data.dtype == backend.DTYPE
+        assert set(details) == set(levels)
+        pairs = []
+        expected = 0
+        for level, head, act, weight in zip(levels, heads, (x, z), (0.25, 0.75), strict=True):
+            ref = to_torch(act, requires_grad=True)
+            params = _weights(head)
+            loss = weight * F.cross_entropy(_linear(ref, params), to_torch(y))
+            assert_close_torch(details[level], loss)
+            expected += 0.6 * loss
+            pairs.extend(zip((act, head.W, head.b), (ref, *params), strict=True))
+        assert_close_torch(total, expected)
+        with backend.no_grad():
+            assert_close_torch(ds(acts, y, return_each_loss=False), expected)
+        total.backward()
+        expected.backward()
+        for p, t in pairs:
+            assert isinstance(p.data, backend.xp.ndarray) and p.data.dtype == backend.DTYPE
+            assert p.grad is not None and t.grad is not None
+            assert_close_torch(p.grad, t.grad)
+
+
+@pytest.mark.parametrize("levels, as_list", [(("early", "late"), False), ((0, 1), False), ((0, 1), True)])
+@pytest.mark.xfail(strict=True, reason="K-403")
+def test_weighted_losses(lunar, levels, as_list):
+    _check_losses(levels, as_list)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
+@pytest.mark.xfail(strict=True, reason="K-403")
+def test_gpu(ops_backend):
+    backend.set_dtype("float32")
+    _check_losses(("early", 1), False)
+
+
+@pytest.mark.parametrize("level", ["late", 1])
+def test_auxiliary_forward(ops_backend, level):
+    if backend.get_device() == "gpu":
+        backend.set_dtype("float32")
+    head = Dense(3)
+    aux = AuxiliaryClassifier(level, head, CrossEntropy(eps=0), weight=0.35)
+    x, y = _batch(4)
+    loss = aux.forward({"early": x * 2, "late": x}, y)
+    ref = to_torch(x, requires_grad=True)
+    params = _weights(head)
+    expected = 0.35 * F.cross_entropy(_linear(ref, params), to_torch(y))
+    assert loss.device == backend.get_device() and loss.data.dtype == backend.DTYPE
+    assert_close_torch(loss, expected)
+    loss.backward()
+    expected.backward()
+    for p, t in zip((x, head.W, head.b), (ref, *params), strict=True):
+        assert isinstance(p.data, backend.xp.ndarray) and p.data.dtype == backend.DTYPE
+        assert_close_torch(p.grad, t.grad)
+
+
+def test_head_schedule(lunar):
+    ds = DeepSupervision()
+    head = Dense(3)
+    aux = AuxiliaryClassifier(0, head, CrossEntropy(eps=0), weight=0.8)
+    aux.scheduler = FixedStep(aux, "weight", milestone=2, decay_rate=1)
+    ds.add(aux)
+    manager = SchedulerManager(deep_supervision=ds)
+    manager.auto_register_all()
+    x, y = _batch(3)
+    loss = F.cross_entropy(to_torch(head(x)), to_torch(y))
+    for epoch, weight in enumerate((0.8, 0.8, 0.4)):
+        manager.step(epoch=epoch)
+        assert_close_torch(aux.forward([x], y), weight * loss)
+
+
+@pytest.mark.xfail(strict=True, reason="K-403")
+def test_modes(lunar):
+    ds, heads = _heads()
+    ds.eval()
+    assert all(not m.training for m in (*ds.classifiers, *heads))
+    ds.train()
+    x, y = _batch(3)
+    ds({"early": x, "late": 2 * x}, y)
+    assert all(m.training for m in (*ds.classifiers, *heads))
+
+
+@pytest.mark.xfail(strict=True, reason="K-403")
+def test_parameters_and_settings(lunar):
+    ds, heads = _heads()
+    for head in heads:
+        head.set_param("W", frozen=True, lr_scale=0.25)
+        head.set_param("b", decay_exempt=True)
+        head(_batch(2)[0])
+        assert head.W.frozen and head.W.lr_scale == 0.25 and head.b.decay_exempt
+    assert {id(p) for p in ds.parameters()} == {id(p) for h in heads for p in (h.W, h.b)}
+
+
+@pytest.mark.xfail(strict=True, reason="K-403")
+def test_restore(lunar):
+    ds, heads = _heads()
+    x, y = _batch(4)
+    acts = {"early": x, "late": x * 2}
+    with backend.no_grad():
+        expected, losses = ds(acts, y)
+        clone, restored = _heads()
+        state = ds.state_dict()
+        for head in heads:
+            head.W.data.fill(0)
+        clone.load_state_dict(state)
+        actual, details = clone(acts, y)
+        assert_close_torch(actual, expected)
+        for level in losses:
+            assert_close_torch(details[level], losses[level])
+        assert len(clone.parameters()) == 2 * len(restored)
+
+
+def _trainer():
+    first, second, final = Dense(5, activation="tanh"), Dense(4, activation="tanh"), Dense(3)
+    first.name = "early"
+    trainer = Trainer(Sequential(first, second, final), SGD(0.1), CrossEntropy(eps=0))
+    ds, heads = _heads()
+    trainer.deep_supervision = ds
+    return trainer, (first, second, final, *heads)
+
+
+@pytest.fixture
+def training(lunar, monkeypatch):
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    return _trainer()
+
+
+@pytest.mark.parametrize("accumulation, clip", [(1, None), (2, None), (2, 0.05)])
+@pytest.mark.xfail(strict=True, reason="K-403")
+def test_two_steps(training, accumulation, clip):
+    trainer, layers = training
+    trainer.deep_supervision.eval()
+    trainer.gradient_options.update(accumulation_steps=accumulation, clip_norm=clip)
+    batches = [_batch(n) for n in ((4, 2) if accumulation == 1 else (4, 3, 2))]
+    with backend.no_grad():
+        _, acts = trainer.model(batches[0][0], return_activations=True)
+        for head, act in zip(layers[3:], acts[:2], strict=True):
+            head(act)
+
+    weights = [_weights(layer) for layer in layers]
+    params = [p for pair in weights for p in pair]
+    optimizer = torch.optim.SGD(params, lr=0.1)
+    initial = [p.detach().clone() for p in params]
+    snapshots = []
+    for i in range(0, len(batches), accumulation):
+        group = batches[i:i + accumulation]
+        optimizer.zero_grad()
+        for x, y in group:
+            target = to_torch(y)
+            a = torch.tanh(_linear(to_torch(x), weights[0]))
+            b = torch.tanh(_linear(a, weights[1]))
+            main = F.cross_entropy(_linear(b, weights[2]), target)
+            early = F.cross_entropy(_linear(a, weights[3]), target)
+            late = F.cross_entropy(_linear(b, weights[4]), target)
+            ((main + 0.6 * (0.25 * early + 0.75 * late)) / len(group)).backward()
+        if clip is not None:
+            assert torch.nn.utils.clip_grad_norm_(params, clip) > clip
+        optimizer.step()
+        snapshots.append([p.detach().clone() for p in params])
+
+    def check_step(index):
+        actual = [p for layer in layers for p in (layer.W, layer.b)]
+        for p, expected in zip(actual, snapshots[index], strict=True):
+            assert_close_torch(p, expected)
+
+    def after_batch(trainer, batch, **kwargs):
+        if batch == accumulation - 1:
+            check_step(0)
+
+    trainer.register_hook("on_batch_end", after_batch)
+    trainer.train(batches, train_amp=False)
+    assert all(head.training for head in layers[3:])
+    check_step(1)
+    assert all(not torch.equal(p, q) for p, q in zip(initial, params, strict=True))
+
+
+@pytest.mark.xfail(strict=True, reason="K-403")
+# K-403 masks missing schedule registration in Trainer (K-497).
+def test_trainer_schedules(training):
+    trainer, _ = training
+    ds = trainer.deep_supervision
+    aux = ds.classifiers[0]
+    aux.scheduler = FixedStep(aux, "weight", milestone=1, decay_rate=1)
+    ds.global_scheduler = FixedStep(ds, "global_weight", milestone=1, decay_rate=2)
+    trainer.train([_batch(4)], epochs=2, train_amp=False)
+    assert float(aux.weight) == pytest.approx(0.125)
+    assert float(ds.global_weight) == pytest.approx(0.2)
+
+
+@pytest.mark.slow
+@pytest.mark.xfail(strict=True, reason="K-403")
+def test_overfit_batch(training):
+    trainer, layers = training
+    x, y = _batch(6)
+    trainer.train([(x, y)] * 800, train_amp=False)
+    with backend.no_grad():
+        logits, acts = trainer.model(x, return_activations=True)
+        for out in (logits, layers[3](acts[0]), layers[4](acts[1])):
+            assert F.cross_entropy(to_torch(out), to_torch(y)).item() < 0.15
