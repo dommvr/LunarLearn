@@ -349,7 +349,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.19 | T, N | ViT, Swin, `WindowAttention` | torch, publikacje | K-035, K-415, K-416 | Codex · high, C: Claude Code · high |
 | F3.19a | T+N | Po przeglądzie F3.19N-C: Swin bez przesunięcia przy siatce nie większej od okna, czytelny błąd siatki niepasującej do okna, ViT odrzuca obraz innego rozmiaru przy tabeli pozycji, inicjalizacja odchyleń względnych (D-105) | torch według kodu autorów Swin, publikacje | K-522, K-523, K-524, K-526 | Codex · high, C: Claude Code · high |
 | F3.20 | T, N | AdaGrad, AdaDelta, RMSProp, LAMB, AdaBound, Nadam, RAdam, RAdamW | `torch.optim`, publikacje | K-270, K-271, K-288, K-297, K-332, K-376, K-377, K-383 | Codex · high, C: Claude Code · high |
-| F3.21 | T, N | Adan, QHAdam, QHAdamW, Ranger, Ranger21, AdaNorm, Lion; granice AdaBound i zanik LAMB (D-108) | publikacje | K-270, K-271, K-288, K-332, K-333, K-374, K-375, K-378, K-383, K-531, K-532 | Codex · high, C: Claude Code · high |
+| F3.21 | T, N | Adan, QHAdam, QHAdamW, Ranger, Ranger21, AdaNorm, Lion; granice AdaBound i zanik LAMB (D-108); warianty AdaNorm i Ranger21 (D-109) | publikacje | K-270, K-271, K-288, K-332, K-333, K-374, K-375, K-378, K-383, K-531–K-537 | Codex · high, C: Claude Code · high |
 | F3.22 | T, N | AdaFactor, Sophia, Shampoo, Muon | `torch.optim`, publikacje | K-222, K-271, K-288, K-332, K-379–K-382 | Codex · high, C: Claude Code · high |
 | F3.23 | T, N | 22 schedulery: wzory | torch, wzór | K-226, K-384, K-386–K-393 | Codex · high, C: Claude Code · high |
 | F3.24 | T, N | Schedulery w `Trainer`, `LRFinder` | pętla w torch | K-254, K-352, K-384–K-386, K-394 | Codex · high, C: Claude Code · xhigh |
@@ -2493,8 +2493,8 @@ granice AdaBound bez skalowania, granice skalowane przez lr z `lr_scale` warstwy
 
 ```text
 Zadanie F3.21N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-333, K-374, K-375, K-378, K-531 i K-532, resztę K-383 oraz części K-270, K-271, K-288 i K-332 dotyczące siedmiu klas z zakresu, K dopisane
-w F3.21 i wszystkie xfaile dodane w F3.21. Kontrakt: D-063, D-072, D-108 i prompt F3.21. Wzorem są klasy naprawione w F3.20.
+Napraw: K-333, K-374, K-375, K-378 i K-531–K-537, resztę K-383 oraz części K-270, K-271, K-288 i K-332 dotyczące siedmiu klas z zakresu, K dopisane
+w F3.21 i wszystkie xfaile dodane w F3.21. Kontrakt: D-063, D-072, D-108, D-109 i prompt F3.21. Wzorem są klasy naprawione w F3.20.
 - K-531: `AdaBound` zapamiętuje w konstruktorze `initial_lr` i liczy granice z `final_lr · learning_rate / initial_lr`. lr z `_get_lr` (z ustawieniami
   warstwy) zostaje w kroku, ale nie zmienia granic.
 - K-532: w `BaseOptimizer` wydziel `_get_weight_decay(param, layer)`, który zwraca efektywny współczynnik (0 przy wyłączonej fladze, `decay_exempt`,
@@ -2503,6 +2503,16 @@ w F3.21 i wszystkie xfaile dodane w F3.21. Kontrakt: D-063, D-072, D-108 i promp
 - K-333: `data[...] = state["slow"]`. Przypisanie kopii do zmiennej lokalnej nie zmienia parametru.
 - K-374: zapamiętaj pierwszy gradient jako poprzedni, zanim policzysz różnicę.
 - K-270: usuń własny zanik z `step`, jak w `RMSProp`.
+- K-533, `AdaNorm` (D-109): AdamNorm z publikacji (alg. 2) w obu trybach `use_plus`. e = γ·e + (1 − γ)·‖g‖₂ z γ = `rms_beta` i e₀ = 0, norma
+  z całego tensora, bez ε. Gdy 0 < ‖g‖₂ < e, pierwszy moment dostaje g·e/‖g‖₂, w przeciwnym razie g. Drugi moment z g². `use_plus` zostaje
+  w podpisie i nie zmienia wyniku. Kontraktem jest `AdaNormReference`.
+- K-534–K-537, `Ranger21` (D-109): podzbiór z dotychczasowym API, kontraktem jest `RangerReference`. Rdzeń RAdam jak `RAdam` (ε po korekcie
+  jak w D-072, przed rektyfikacją sam m̂) albo Adam według `use_radam`. Norm loss jak w kodzie autorów, na jednostkę, z λ = 1e−4, zamiast dzielenia
+  kroku przez globalną normę wag. K-534 dotyczy też `Ranger`.
+- Docstringi `AdaNorm` i `Ranger21` w stylu `RAdam` (Args/Attributes) ze źródłem (publikacja, kod autorów), wzorem i konwencją β. `AdaNorm` mówi,
+  że publikacja nie definiuje `use_plus` i że flaga nie zmienia wyniku. `Ranger21` wymienia realizowane składniki (zanik D-063, centralizacja,
+  zwykłe obcinanie, rdzeń Adam/RAdam, norm loss, Lookahead, EMA) i brakujące względem publikacji (m.in. PNM, AGC, stabilizowany zanik,
+  harmonogram rozgrzewki i wygaszania lr). To zamyka K-537. Pełnego Ranger21 nie implementuj (D-109).
 Sprawdź też, czy EMA w `Ranger21` po zmianie liczy się od wag po synchronizacji, a `swap_weights_with_ema` działa po poprawce K-095.
 Zmiany wyników odnotuj w D-072. W opisie commita wyjaśnij, dlaczego pierwszy krok Adan bez poprawki traktuje cały gradient jako zmianę.
 ```
@@ -2522,6 +2532,8 @@ Oprócz punktów szablonu sprawdź:
 3. Czy Lookahead działa poprawnie, gdy parametr pomija kroki, i po wczytaniu stanu?
 4. AdaBound (K-531) i LAMB (K-532) według D-108: 50 kroków ze zmianą lr przez scheduler i z zanikiem warstwy względem kodu autorów i TFA.
    Czy `_get_weight_decay` nie zmienił zaniku pozostałych klas?
+5. AdaNorm i Ranger21 według D-109: 50 kroków AdaNorm w obu trybach `use_plus` względem kodu autorów (shivram1987/AdaNorm) i Ranger21 z każdą
+   kombinacją flag względem podzbioru kodu lessw2020/Ranger21. Czy docstringi podają źródła i wszystkie odstępstwa od publikacji?
 ```
 
 #### F3.22 — optymalizatory: AdaFactor, Sophia, Shampoo, Muon (T)
