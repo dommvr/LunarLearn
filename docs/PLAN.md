@@ -344,7 +344,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.16 | T+N | Pozostałe straty i `GANLoss` | torch, wzór | K-231, K-373 | Codex · medium, C: Claude Code · high |
 | F3.17 | T, N | ResBlocki | torch | K-304, K-351, K-401 | Codex · high, C: Claude Code · high |
 | F3.17a | T+N | Po przeglądzie F3.17N-C: PreAct i Wide według publikacji, Bottleneck v1.5, konwolucje bez biasu przy normie, domyślne `bottleneck_ratio=2` w ResNeXt, walidacja konstruktorów (D-101) | torch, publikacje, liczba parametrów z torchvision | K-484–K-489 | Codex · high, C: Claude Code · high |
-| F3.18 | T, N | Inception, DeepSupervision | torch | K-402, K-403 | Codex · high, C: Claude Code · high |
+| F3.18 | T, N | Inception, DeepSupervision | torch | K-402, K-403, K-495–K-497 | Codex · high, C: Claude Code · high |
 | F3.19 | T, N | ViT, Swin, `WindowAttention` | torch, publikacje | K-035, K-415, K-416 | Codex · high, C: Claude Code · high |
 | F3.20 | T, N | AdaGrad, AdaDelta, RMSProp, LAMB, AdaBound, Nadam, RAdam, RAdamW | `torch.optim`, publikacje | K-270, K-271, K-288, K-297, K-332, K-376, K-377, K-383 | Codex · high, C: Claude Code · high |
 | F3.21 | T, N | Adan, QHAdam, QHAdamW, Ranger, Ranger21, AdaNorm, Lion | publikacje | K-270, K-271, K-288, K-332, K-333, K-374, K-375, K-378, K-383 | Codex · high, C: Claude Code · high |
@@ -2165,12 +2165,21 @@ Kontrola czułości: pominięta gałąź, zła oś łączenia, pominięte `globa
 
 ```text
 Zadanie F3.18N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-402 i K-403 oraz wszystkie xfaile dodane w F3.18.
-Zakres zmian: lunarlearn/nn/inception/, nn/deepsupervision/ i train/trainer.py (tylko obsługa głowic).
+Napraw: K-402, K-403 i K-495–K-497 oraz wszystkie xfaile dodane w F3.18. Markery xfail wskazują tylko pierwsze błędy K-402 i K-403.
+K-495–K-497 F3.18 znalazło za nimi na kopii poza repo (Z-102). Bez nich xfaile się nie zaświecą.
+Zakres zmian: lunarlearn/nn/inception/, nn/deepsupervision/ i train/trainer.py (tylko obsługa głowic i rejestracja ich harmonogramów).
+train/scheduler_manager/ bez zmian.
 - K-402: `Inception.__init__` przyjmuje gałęzie jako `*branches`. Wywołaj `super().__init__()` przed ustawieniem atrybutów.
+- K-495: `InceptionV2Block`, `InceptionResNetBlock` i `InceptionResNeXtBlock` przekazują do `_make_conv_layers` `norm_layer` i `activation`
+  z konstruktora (domyślnie BatchNorm2D i ReLU, jak `InceptionV1Block`).
+- K-496: `InceptionResNetBlock` i `InceptionResNeXtBlock` przy innej liczbie kanałów wejścia i wyjścia rzutują skrót konwolucją 1×1, przy zgodnej
+  skrót to x. Wynik: activation(skrót + scale·cat(gałęzie)), jak wyrocznia F3.18.
 - K-403: `AuxiliaryClassifier` i `DeepSupervision` mają dziedziczyć po `Module`, wtedy głowice mają `parameters()`, `state_dict` i tryby. `Trainer`
   przekazuje do optymalizatora parametry modelu i głowic. Zastosuj `global_weight`.
-Jeśli dziedziczenie po `Module` psuje rejestrację harmonogramów w `SchedulerManager`, zatrzymaj się i opisz warianty.
+- K-497: `deep_supervision` przypisuje się po konstruktorze `Trainer`, a ten zbiera harmonogramy w konstruktorze. `Trainer` rejestruje harmonogram
+  każdej głowicy i `global_scheduler` po przypisaniu `deep_supervision` (np. na początku `train`) przez `SchedulerManager.register`, który pomija
+  już zarejestrowane obiekty. Test: `test_trainer_schedules` (waga głowicy 0,125, `global_weight` 0,2 po dwóch epokach).
+Jeśli rejestracja wymaga zmiany `SchedulerManager`, zatrzymaj się i opisz warianty.
 ```
 
 ##### F3.18N-C — przegląd krzyżowy (zalecany)
@@ -2187,6 +2196,8 @@ Oprócz punktów szablonu sprawdź:
 2. Czy głowica użyta także w modelu głównym jest aktualizowana raz?
 3. Czy `Trainer` bez `deep_supervision` działa dokładnie tak jak przed zmianą?
 4. Czy liczby kanałów i kolejność warstw w blokach zgadzają się z publikacjami, a odstępstwa opisuje docstring?
+5. K-495–K-497 (Z-102): opcje gałęzi i projekcja skrótu we wszystkich trzech blokach, harmonogramy głowic i `global_scheduler` rejestrowane raz,
+   także przy kolejnym `train`, oraz `train/scheduler_manager/` bez zmian.
 ```
 
 #### F3.19 — ViT, Swin, WindowAttention (T)
@@ -2792,3 +2803,4 @@ Commit: "W{n}: ...".
 | 2026-12-19 | Przegląd F3.16-C: K-482 (walidacja argumentów konstruktorów strat, D-100) dopisane do F3.25 (pkt 8), F3.25N i F3.25N-C, a zakres F3.25N rozszerzony o konstruktory i docstringi w `nn/loss/loss.py`. | Właściciel przyjął Z-099. `nn/loss/loss.py` nie należy do żadnego innego zadania F3, a poprawka jest mała i nie blokuje F3.17. |
 | 2026-12-19 | Przegląd F3.17N-C: nowe zadanie F3.17a (T+N, K-484–K-489, D-101) po F3.17N-C, a przed F3.18 w tabeli F3 i §6 (kolejność numeracji), z przeglądem F3.17a-C. Zależność F3.17 → F3.17a. | Właściciel przyjął Q-23 z rekomendacją i Z-100. PreAct i Wide odbiegały od publikacji, biasy przed normą i domyślna szerokość ResNeXt psuły liczbę parametrów względem torchvision, a F7 testuje liczbę parametrów i wczytanie wag. |
 | 2026-12-19 | Przegląd F3.17a-C: zadanie N dla `train/models/vision/resnet.py` (K-233, K-490–K-493) i K-494 (walidacja ResBlocków) w szkicu F7, przed testem L1 ResNetu. | Właściciel przyjął Z-101. Pięć błędów jednego pliku, trzy blokują konstruktor po kolei, a K-493 po D-101 buduje po cichu zły ResNeXt-50. K-494 dotyczy tych samych bloków i jest drobne. |
+| 2026-12-19 | F3.18: K-495–K-497 (opcje gałęzi Inception, projekcja skrótu, rejestracja harmonogramów głowic w `Trainer`) wprost w tabeli F3, F3.18N i F3.18N-C (pkt 5). Zakres F3.18N obejmuje rejestrację harmonogramów w `train/trainer.py` bez zmian w `train/scheduler_manager/`. | Właściciel przyjął Z-102. Markery F3.18 wskazują tylko K-402 i K-403, a zasłonięte błędy blokują zaświecenie xfaili (AGENTS.md §5 pkt 9). |
