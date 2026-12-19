@@ -351,7 +351,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.20 | T, N | AdaGrad, AdaDelta, RMSProp, LAMB, AdaBound, Nadam, RAdam, RAdamW | `torch.optim`, publikacje | K-270, K-271, K-288, K-297, K-332, K-376, K-377, K-383 | Codex · high, C: Claude Code · high |
 | F3.21 | T, N | Adan, QHAdam, QHAdamW, Ranger, Ranger21, AdaNorm, Lion; granice AdaBound i zanik LAMB (D-108); warianty AdaNorm i Ranger21 (D-109) | publikacje | K-270, K-271, K-288, K-332, K-333, K-374, K-375, K-378, K-383, K-531–K-537 | Codex · high, C: Claude Code · high |
 | F3.21a | T+N | Po przeglądzie F3.21N-C: jednostka parametru (`unit_axes`) dla centralizacji i norm loss w Ranger21, zamiana EMA po `zero_grad`, docstringi AdaNorm, Ranger21 i Adan z odstępstwami od kodu autorów (D-110) | kod autorów Ranger21 w układzie wag torch, wzór | K-538, K-539, K-540 | Codex · high, C: Claude Code · high |
-| F3.22 | T, N | AdaFactor, Sophia, Shampoo, Muon | `torch.optim`, publikacje | K-222, K-271, K-288, K-332, K-379–K-382 | Codex · high, C: Claude Code · high |
+| F3.22 | T, N | AdaFactor, Sophia, Shampoo, Muon; biasy i skale normalizacji jako wektory w jednostkach parametru dla Ranger21 i Muon (D-111) | `torch.optim`, publikacje, kod autorów Ranger21 na wektorze | K-222, K-271, K-288, K-332, K-379–K-382, K-541 | Codex · high, C: Claude Code · high |
 | F3.23 | T, N | 22 schedulery: wzory | torch, wzór | K-226, K-384, K-386–K-393 | Codex · high, C: Claude Code · high |
 | F3.24 | T, N | Schedulery w `Trainer`, `LRFinder` | pętla w torch | K-254, K-352, K-384–K-386, K-394 | Codex · high, C: Claude Code · xhigh |
 | F3.25 | T, N | Regularyzatory wag, a także walidacja argumentów konstruktorów strat (D-100) | wzór w torch | K-298, K-395–K-397, K-482 | Codex · high, C: Claude Code · high |
@@ -2597,8 +2597,9 @@ Oprócz punktów szablonu sprawdź:
 
 ```text
 Zadanie F3.22 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Zakres: adafactor.py, sophia.py, shampoo.py i muon.py w lunarlearn/nn/optim/optimizers/ → tests/nn/optim/test_optimizers.py.
-Przeczytaj w docs/STATUS.md D-063, D-072, D-110, K-222, K-271, K-288, K-332 i K-379–K-382.
+Zakres: adafactor.py, sophia.py, shampoo.py i muon.py w lunarlearn/nn/optim/optimizers/ → tests/nn/optim/test_optimizers.py,
+a dla K-541 także ranger21.py i oznaczenia warstw → tests/nn/optim/test_optimizers.py i tests/nn/layers/test_unit_axes.py.
+Przeczytaj w docs/STATUS.md D-063, D-072, D-110, D-111, K-222, K-271, K-288, K-332, K-379–K-382, K-541 i „Przegląd F3.21a-C”.
 Wyrocznia: `torch.optim.Adafactor` i `torch.optim.Muon`, a dla `Sophia` i `Shampoo` publikacje przepisane do torch w tests/helpers.
 Wspólne kryteria każdego optymalizatora, jako kolejne wiersze tabel z F2.5 i F2.5a:
 - 6 kroków z gradientem zmieniającym się między krokami, porównanie po każdym kroku, parametr 1D i 2D;
@@ -2615,11 +2616,18 @@ Osobno:
 - K-379, `Sophia`: obcinany jest krok, a nie hesjan: θ ← θ − lr·clip(m / max(h, ε), ±ρ). Przypadki po obu stronach progu.
 - K-382, `Shampoo`: macierze G·Gᵀ sumują się bez zapominania, a wykładnik to −1/(2k) dla tensora o k wymiarach, czyli −1/4 dla macierzy.
 - K-380, `Muon`: pęd, ortogonalizacja Newtona–Schulza i krok jak w `torch.optim.Muon`. Wartości osobliwe aktualizacji są bliskie 1. Parametr 1D → zachowanie
-  opisane w docstringu (PyTorch przyjmuje tylko 2D). Parametr o więcej niż dwóch osiach (wagi `ConvND`) jako macierz jednostka × reszta według
-  `BaseOptimizer._unit_reduce_axes` (D-110), wyrocznia `torch.optim.Muon` na tej macierzy.
+  opisane w docstringu (PyTorch przyjmuje tylko 2D), tak samo parametr oznaczony jako wektor (D-111), np. bias `Dense` (1, out) i bias `Conv2D` (F, 1).
+  Każdy inny parametr co najmniej 2D jako macierz jednostka × reszta według `BaseOptimizer._unit_reduce_axes` (D-110, D-111): wagi `ConvND`
+  i `ConvTransposeND`, a także 2D z jednostką na osi 1 (`Dense(transpose_weight=True)`), bo `torch.optim.Muon` skaluje lr przez √max(1, A/B)
+  z kształtu macierzy. Wyrocznia `torch.optim.Muon` na tej macierzy.
+- K-541 (D-111), `Ranger21`: biasy `Conv2D`, `Conv2DTranspose`, `Dense` i komórek rekurencyjnych oraz skale i przesunięcia BatchNorm, GroupNorm i InstanceNorm jak kod autorów
+  na wektorze torch: GC pominięte, norm loss z jednej normy całego tensora. 6 kroków `RangerReference` z tymi parametrami jako wektorami 1D w torch. Bias `Conv2D`
+  zmienia się przy `use_gc=True`. `unit_axes == ()` dla tych parametrów, także po `to` i po `state_dict` wczytanym do niezainicjalizowanej warstwy
+  (rozszerz `_check_layout` w test_unit_axes.py bez zmiany istniejących przypadków). Parametr 1D i nieoznaczony parametr 2D liczą się jak dotąd.
 Marker `slow`: każda z czterech klas zmniejsza stratę na prostej regresji.
 Kontrola czułości: hesjan obcięty zamiast kroku, wykładnik −1/2, EMA zamiast sumy, brak obcinania RMS, o jedną iterację mniej w Newtonie–Schulzu,
-zamienione wiersze i kolumny.
+zamienione wiersze i kolumny, Muon na transponowanym `Dense` bez przeniesienia jednostki na przód, GC biasu splotu zerujące gradient, centrowanie biasu `Dense`,
+pusta krotka `unit_axes` traktowana jak zwykłe osie.
 ```
 
 #### F3.22N — naprawa trzeciej grupy optymalizatorów
@@ -2628,12 +2636,15 @@ zamienione wiersze i kolumny.
 
 ```text
 Zadanie F3.22N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-222 i K-379–K-382 oraz pozostałe części K-271, K-288 i K-332, a także wszystkie xfaile dodane w F3.22.
-Kontrakt: D-063, D-072 i prompt F3.22. Po tym zadaniu K-270, K-271, K-288 i K-332 mają być zamknięte.
+Napraw: K-222, K-379–K-382 i K-541 oraz pozostałe części K-271, K-288 i K-332, a także wszystkie xfaile dodane w F3.22.
+Kontrakt: D-063, D-072, D-110, D-111 i prompt F3.22. Po tym zadaniu K-270, K-271, K-288 i K-332 mają być zamknięte.
 - `Muon` napisz od nowa (D-072). Argumenty ustaw jak w `torch.optim.Muon` (`momentum`, `nesterov`, `ns_steps`, zanik), w nazewnictwie biblioteki.
   Stare argumenty `beta2` i `damping` znikają. Zmianę API zapisz w dzienniku decyzji.
 - `Shampoo`: pierwiastek macierzy licz przez rozkład własny macierzy symetrycznej w float64 lub float32, także wewnątrz `autocast`.
 - `AdaFactor`: zachowaj rozróżnienie `relative_step`.
+- K-541 (D-111): `BaseOptimizer._unit_reduce_axes` zwraca None dla `unit_axes == ()` (docstring z przykładem biasu). Warstwy oznaczają biasy i skale jako wektory:
+  conv_nd.py, conv_transpose_nd.py, dense.py, rnncell.py, grucell.py, lstmcell.py, batchnorm.py, groupnorm.py i instancenorm.py w nn/layers/. Format zapisu bez zmian.
+  Docstring `Ranger21` mówi, że wektory to także parametry oznaczone `()`, i że filtr `Conv1D` (w torch 3D) ma normę z całego filtra, a nie tylko po osi wejścia.
 W opisie commita wyjaśnij, dlaczego ortogonalna aktualizacja ma wartości osobliwe bliskie 1 i co daje obcinanie kroku w Sophii.
 ```
 
@@ -2651,6 +2662,8 @@ Oprócz punktów szablonu sprawdź:
 2. Czy macierze źle uwarunkowane i zerowy gradient nie dają NaN w `Shampoo` i `Muon`?
 3. Wagi `ConvND` mają kształt (G, Cout_g, Cin_g, *k). Czy każda z czterech klas obsługuje je zgodnie z docstringiem, a Muon według D-110?
 4. Czy po tym zadaniu żaden z 23 optymalizatorów nie ma starej kolejności zaniku, wspólnego licznika ani delegowania bez warstwy?
+5. K-541 (D-111): czy 50 losowych kroków Ranger21 z biasami i skalami (`Conv2D`, `Dense`, komórki rekurencyjne, BatchNorm, GroupNorm) zgadza się z kodem autorów
+   na wektorach torch, czy każdy bias i skala w nn/ mają oznaczenie wektora, a Muon dla transponowanego `Dense` skaluje lr jak `torch.optim.Muon` dla (out, in)?
 ```
 
 #### F3.23 — 22 schedulery: wzory (T)
@@ -2838,6 +2851,7 @@ Przeczytaj w docs/STATUS.md D-007, D-077, D-099, K-015, K-097, K-399, K-400 i K-
 
 1. K-097 i K-399, `WeightNorm`: w = g·v/‖v‖ z normą po wszystkich osiach poza `dim`. `Dense` i `Conv2D`: wynik i gradienty g oraz v jak w torch.
    Waga warstwy pełni rolę v, więc osobny parametr v nie powinien istnieć, a `parameters()` podaje v i g raz. Wiersz z samych zer nie daje NaN.
+   D-111 (Z-114): v zachowuje `unit_axes` wagi warstwy (`Dense(transpose_weight=True)` (1,), `Conv2D` (0, 1)), a g ma `unit_axes == ()`.
 2. K-015 i K-097, `SpectralNorm`: W/σ, gdzie σ = uᵀWv, a u i v są stałymi. Po tej samej liczbie iteracji i z tym samym u wynik i gradient W jak w torch.
    Dla gradientu G względem W/σ ma wyjść (G − ⟨G, W/σ⟩·u·vᵀ)/σ. Porównaj go też z gradientem numerycznym.
 3. K-400: waga konwolucji `(G, out, in, *k)` spłaszczona do (out, reszta). σ po wielu iteracjach równa największej wartości osobliwej z `torch.linalg.svdvals`.
@@ -2865,7 +2879,7 @@ Dla K-480 tylko nn/layers/recurrent_base.py.
 - K-015 (D-077): nie implementuj `skip_grad`. W/σ licz operacjami z grafu. Iterację potęgową dla u i v licz w `no_grad()` albo na tablicach, tak żeby u i v
   były stałymi bez grafu, a nie operacjami z grafu zakończonymi `detach` (wstęp „Faza F3”, K-421; tak robi dziś `nn/layers/spectralnorm.py:28,35`).
   Usuń użycie flagi w `SpectralNorm`.
-- K-399: usuń osobny parametr v. W wagi warstwy pozostaje kierunek, a g jest nowym parametrem.
+- K-399: usuń osobny parametr v. W wagi warstwy pozostaje kierunek, a g jest nowym parametrem oznaczonym jako wektor (`unit_axes = ()`, D-111).
 - K-400: warstwa-wrapper korzysta z `nn/normalization/spectralnorm.py`, bez drugiej implementacji iteracji potęgowej (D-007).
 - `load_state_dict` kopiuje dane i gradienty na urządzenie modelu.
 Jeśli potrzebna jest większa zmiana w `Parameter` niż jeden punkt pobrania wagi, zatrzymaj się i opisz warianty.
@@ -3026,3 +3040,4 @@ Commit: "W{n}: ...".
 | 2026-12-19 | Przegląd F3.19N-C: nowe zadanie F3.19a (T+N, K-522–K-524, K-526, D-105) po F3.19N-C, a przed F3.20 w tabeli F3 i §6, z przeglądem F3.19a-C. Zależność F3.19 → F3.19a. Zadanie N dla `train/models/vision/swin.py` (K-035, K-525, K-527, D-106) w szkicu F7 w miejscu zdania o K-035 i K-416. | Właściciel przyjął Z-106, Z-107 oraz Q-25 i Q-26 z rekomendacjami. Swin przesuwał okna przy siatce równej oknu (etap 4 Swin-T przy 224), a ViT po cichu obcinał tabelę pozycji dla innego rozmiaru obrazu. Liczba parametrów Swin w F7 wymaga biasu łatek. |
 | 2026-12-19 | Przegląd F3.19a-C: K-528 (błąd siatki Swin bez rozmiaru obrazu) w zadaniu N dla Swin w szkicu F7, z zakresem rozszerzonym o `nn/transformer/swin_transformer.py` (D-107). | Właściciel przyjął Z-108 z rekomendacją. Błąd z `SwinBlock` podaje siatkę etapu, której użytkownik nie zna, a Swin-T przy 192×192 zgłasza siatkę 48×48 zamiast wymaganej wielokrotności 224. |
 | 2026-12-19 | Przegląd F3.21N-C: nowe zadanie F3.21a (T+N, K-538–K-540, D-110) po F3.21N-C, a przed F3.22 w tabeli F3 i §6, z przeglądem F3.21a-C. Zależność F3.21 → F3.21a → F3.22. Prompt F3.22 dostał D-110 dla Muon na wagach splotu, a F3.22N-C pkt 3 kształt wag `ConvND`. | Właściciel przyjął Q-29 (a) i Z-112. GC i norm loss w Ranger21 liczą jednostkę z kształtu, a wagi splotu (G, Cout_g, Cin_g, *k) i `Dense` transponowany tego nie spełniają. Ten sam pomocnik potrzebny Muonowi w F3.22. Zadanie obejmuje też K-538 (Z-111) i docstringi (K-540). |
+| 2026-12-19 | Przegląd F3.21a-C: K-541 (biasy i skale normalizacji jako wektory, D-111) dołączone do F3.22 w tabeli F3, F3.22, F3.22N i F3.22N-C (pkt 5). Zakres F3.22 i F3.22N rozszerzony o ranger21.py, base_optimizer.py i oznaczenia biasów i skal w warstwach. Muon widzi jako macierz jednostka × reszta także oznaczone wagi 2D. F3.26 pkt 1 i F3.26N oznaczają g z `WeightNorm` jako wektor. | Właściciel przyjął Q-30 (a) z rekomendacją oraz Z-113 i Z-114, małe zadanie dołączone do F3.22. GC Ranger21 zeruje gradient biasu splotu (F, 1) i centruje biasy `Dense` oraz skale normalizacji, a Muon potraktowałby bias (1, out) jak macierz. Obie klasy korzystają z tego samego pomocnika. |
