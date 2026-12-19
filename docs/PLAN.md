@@ -352,6 +352,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.21 | T, N | Adan, QHAdam, QHAdamW, Ranger, Ranger21, AdaNorm, Lion; granice AdaBound i zanik LAMB (D-108); warianty AdaNorm i Ranger21 (D-109) | publikacje | K-270, K-271, K-288, K-332, K-333, K-374, K-375, K-378, K-383, K-531–K-537 | Codex · high, C: Claude Code · high |
 | F3.21a | T+N | Po przeglądzie F3.21N-C: jednostka parametru (`unit_axes`) dla centralizacji i norm loss w Ranger21, zamiana EMA po `zero_grad`, docstringi AdaNorm, Ranger21 i Adan z odstępstwami od kodu autorów (D-110) | kod autorów Ranger21 w układzie wag torch, wzór | K-538, K-539, K-540 | Codex · high, C: Claude Code · high |
 | F3.22 | T, N | AdaFactor, Sophia, Shampoo, Muon; biasy i skale normalizacji jako wektory w jednostkach parametru dla Ranger21 i Muon (D-111) | `torch.optim`, publikacje, kod autorów Ranger21 na wektorze | K-222, K-271, K-288, K-332, K-379–K-382, K-541, K-542 | Codex · high, C: Claude Code · high |
+| F3.22a | T+N | Po przeglądzie F3.22N-C: parametry LayerNorm i RMSNorm jako wektory, Shampoo warunkuje tylko osie dłuższe niż 1, `beta2=None` w AdaFactor (D-114, D-115) | kod autorów Ranger21 i `torch.optim.SGD` na wektorze, Shampoo (publikacja) na tensorze torch bez osi jednostkowych, `torch.optim.Adafactor`, wzór | K-543, K-544 | Codex · high, C: Claude Code · high |
 | F3.23 | T, N | 22 schedulery: wzory | torch, wzór | K-226, K-384, K-386–K-393 | Codex · high, C: Claude Code · high |
 | F3.24 | T, N | Schedulery w `Trainer`, `LRFinder` | pętla w torch | K-254, K-352, K-384–K-386, K-394 | Codex · high, C: Claude Code · xhigh |
 | F3.25 | T, N | Regularyzatory wag, a także walidacja argumentów konstruktorów strat (D-100) | wzór w torch | K-298, K-395–K-397, K-482 | Codex · high, C: Claude Code · high |
@@ -359,7 +360,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.27 | R | Punkt kontrolny F3 → rozpisanie F4 | | | Claude Code · xhigh · pod RTX 4090 |
 
 **Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.2 → F3.2a → F3.9. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18. F3.15 → F3.15a. F3.17 → F3.17a. F3.18 → F3.18a. F3.19 → F3.19a.
-F3.5 → F3.6 i F3.17. F3.8 → F3.8a → F3.11 i F3.13. F3.14b → F3.15 (testy pamięci stanów) i F3.26 (iteracja potęgowa). F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.21a → F3.22. F3.23 → F3.24. Zadania F3.16 i F3.20–F3.26 nie zależą
+F3.5 → F3.6 i F3.17. F3.8 → F3.8a → F3.11 i F3.13. F3.14b → F3.15 (testy pamięci stanów) i F3.26 (iteracja potęgowa). F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.21a → F3.22 → F3.22a. F3.23 → F3.24. Zadania F3.16 i F3.20–F3.26 nie zależą
 od warstw, więc mogą iść wcześniej, gdy inne zadanie utknie.
 
 **Dlaczego ta kolejność:** M2 i M3 powstają w pierwszej połowie fazy. Rdzeń idzie pierwszy, bo bez zwalniania grafu CNN z partią 128 nie mieści się w 6 GB (K-354).
@@ -2668,6 +2669,62 @@ Oprócz punktów szablonu sprawdź:
    na wektorach torch, czy każdy bias i skala w nn/ mają oznaczenie wektora, a Muon dla transponowanego `Dense` skaluje lr jak `torch.optim.Muon` dla (out, in)?
 ```
 
+#### F3.22a — wektory LayerNorm i RMSNorm, osie Shampoo i `beta2` AdaFactor (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F3.22a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
+Przeczytaj też wstęp „Faza F3” w §6 i w docs/STATUS.md K-543, K-544, D-110–D-115 oraz „Przegląd F3.22N-C”.
+Zakres testów: tests/nn/optim/test_optimizers.py, tests/helpers/optimizers.py (`ShampooReference`) i tests/nn/layers/test_unit_axes.py.
+Zakres naprawy: lunarlearn/nn/layers/layernorm.py i rmsnorm.py, nn/optim/optimizers/shampoo.py i adafactor.py.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki.
+1. K-543 (D-114): W i b `LayerNorm` mają `unit_axes == ()` dla `axis=-1`, `axis=1` na wejściu (C, H, W) i (T, d), `axis=(1, 2)` i `axis=None`, a W `RMSNorm`
+   dla `normalize_shape` 1D i 3D. Oznaczenie zostaje po `to` i po `state_dict` wczytanym do niezainicjalizowanej warstwy (nowe wiersze `_VECTOR_LAYOUTS`
+   w test_unit_axes.py, istniejące przypadki bez zmian).
+2. K-543: 6 kroków `RangerReference` z parametrami `LayerNorm(axis=1)` o kształtach (C, 1, 1) i (T, 1) oraz `RMSNorm` spłaszczonymi do wektora torch
+   (nowe wiersze `test_ranger21_vectors`). Skala `LayerNorm(axis=1)` zmienia się przy `use_gc=True` i stałym gradiencie. Muon na W `LayerNorm(axis=1)`
+   jak `torch.optim.SGD`, czyli ścieżka wektorowa D-112 (nowy wiersz `test_muon_vectors`).
+3. K-544 (D-114): Shampoo jak `ShampooReference` na tym samym tensorze po `squeeze` osi długości 1: wagi `Conv2D` z G=1, bias `Conv2D` (F, 1), bias `Dense`
+   (1, out), skala BatchNorm2D (1, C, 1, 1) i parametr (3, 1, 4), po 6 kroków z graftem sgd i adam oraz `update_freq` 1 i 2. Parametr złożony z samych osi
+   długości 1, np. (1, 1), oraz skalar dostają sam krok graftu, bez NaN także przy zerowym gradiencie. Test `gpu`: parametry (1, C, 1, 1) i (3, 1, 4)
+   w float32 jak na CPU.
+4. Z-117 (D-115): `AdaFactor()` ma `beta2=None` i pełny harmonogram 1 − t^(−0,8), jak `torch.optim.Adafactor`. Jawne `beta2` ogranicza go z góry:
+   `beta2=0.5` przez 4 kroki według wzoru, a `beta2=0.999` po kroku 5623 daje β2 = 0,999, czyli inny wynik niż wartość domyślna (licznik parametru
+   ustawiony w stanie przed krokiem albo pętla z markerem `slow`).
+Kontrola czułości: brak oznaczenia W albo b `LayerNorm`, brak oznaczenia `RMSNorm`, Shampoo z k = ndim, Shampoo pomijający osie długości 1 tylko w wykładniku
+albo tylko w warunkowaniu, `beta2=0.999` traktowane jak brak ograniczenia.
+
+COMMIT 2 — naprawa.
+- D-114: `LayerNorm` i `RMSNorm` ustawiają `unit_axes = ()` w `initialize`, a ich docstringi o tym mówią. Format zapisu bez zmian.
+- D-114: Shampoo warunkuje tylko osie o długości > 1, k to ich liczba, wykładnik −1/(2k). Bez takich osi krok to sam graft, z dotychczasowym zabezpieczeniem
+  zerowej normy. Docstring opisuje regułę na przykładzie biasu (F, 1) i wag `ConvND` z G=1.
+- D-115: `AdaFactor(..., beta2=None, ...)`. None oznacza pełny harmonogram, liczba ogranicza go z góry, bez porównania z 0.999. Docstring opisuje oba
+  przypadki. Zmianę domyślnej wartości opisuje D-115 w dzienniku decyzji.
+Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`.
+```
+
+##### F3.22a-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F3.22a (testy i naprawa w dwóch commitach) na gałęzi rework: wektory LayerNorm i RMSNorm, osie Shampoo i `beta2` AdaFactor
+(D-114, D-115). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F3” w §6 i prompty tego zadania. Zakres: commity z `git log --oneline --grep="^F3.22a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. 50 losowych kroków Ranger21 i Muona z parametrami `LayerNorm` (osie 1, (1, 2), −1 i None) i `RMSNorm` względem kodu autorów Ranger21 i `torch.optim.SGD`
+   na wektorach torch, na CPU i GPU.
+2. 50 losowych kroków Shampoo z wagami `Conv2D` (G 1 i 2), biasami, skalami normalizacji i parametrami z osiami długości 1 w różnych miejscach względem Shampoo
+   napisanego niezależnie na tensorze bez tych osi, na CPU i GPU. Czy parametr bez osi dłuższych niż 1 i zerowy gradient nie dają NaN?
+3. Czy blok ConvNeXt (`train/models/vision/convnext.py`) z Ranger21 i `use_gc=True` zmienia skale i przesunięcia `LayerNorm` w kilku krokach na jednej partii?
+   Jeśli model się nie buduje, zapisz K zamiast naprawy.
+4. Czy `AdaFactor` z domyślnym `beta2` daje te same wyniki co przed zadaniem, a każda jawna wartość ogranicza harmonogram?
+```
+
 #### F3.23 — 22 schedulery: wzory (T)
 
 **Agent · effort:** Codex · high
@@ -3044,3 +3101,4 @@ Commit: "W{n}: ...".
 | 2026-12-19 | Przegląd F3.21N-C: nowe zadanie F3.21a (T+N, K-538–K-540, D-110) po F3.21N-C, a przed F3.22 w tabeli F3 i §6, z przeglądem F3.21a-C. Zależność F3.21 → F3.21a → F3.22. Prompt F3.22 dostał D-110 dla Muon na wagach splotu, a F3.22N-C pkt 3 kształt wag `ConvND`. | Właściciel przyjął Q-29 (a) i Z-112. GC i norm loss w Ranger21 liczą jednostkę z kształtu, a wagi splotu (G, Cout_g, Cin_g, *k) i `Dense` transponowany tego nie spełniają. Ten sam pomocnik potrzebny Muonowi w F3.22. Zadanie obejmuje też K-538 (Z-111) i docstringi (K-540). |
 | 2026-12-19 | Przegląd F3.21a-C: K-541 (biasy i skale normalizacji jako wektory, D-111) dołączone do F3.22 w tabeli F3, F3.22, F3.22N i F3.22N-C (pkt 5). Zakres F3.22 i F3.22N rozszerzony o ranger21.py, base_optimizer.py i oznaczenia biasów i skal w warstwach. Muon widzi jako macierz jednostka × reszta także oznaczone wagi 2D. F3.26 pkt 1 i F3.26N oznaczają g z `WeightNorm` jako wektor. | Właściciel przyjął Q-30 (a) z rekomendacją oraz Z-113 i Z-114, małe zadanie dołączone do F3.22. GC Ranger21 zeruje gradient biasu splotu (F, 1) i centruje biasy `Dense` oraz skale normalizacji, a Muon potraktowałby bias (1, out) jak macierz. Obie klasy korzystają z tego samego pomocnika. |
 | 2026-12-19 | F3.22: krok wektorowy Muona (D-112) i K-542 (zerowy gradient macierzy w AdaFactor) wprost w tabeli F3 i prompcie F3.22N. Prompt F3.22N opisuje ścieżkę wektorową i docstring `Muon`. | Właściciel przyjął Q-31 z rekomendacją i Z-115. `torch.optim.Muon` przyjmuje tylko macierze, a testy F3.22 sprawdzały wektory roboczo pędem SGD z Nesterovem. K-542 i tak należał do F3.22N przez xfail. |
+| 2026-12-20 | Przegląd F3.22N-C: nowe zadanie F3.22a (T+N, K-543, K-544, D-114, D-115) po F3.22N-C, a przed F3.23 w tabeli F3 i §6, z przeglądem F3.22a-C. Zależność F3.22 → F3.22a. | Właściciel przyjął Q-32 (a) z rekomendacją oraz Z-116 i Z-117. `LayerNorm` z osią bez ostatniej ma parametry z osiami długości 1, więc GC Ranger21 zeruje ich gradient (ConvNeXt), a Muon traktuje je jak macierz. Shampoo liczy osie długości 1 do rzędu tensora, więc biasy i skale dostają inny kierunek niż wektor. AdaFactor rozpoznawał domyślne `beta2` porównaniem z 0.999. |
