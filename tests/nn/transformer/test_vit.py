@@ -132,7 +132,7 @@ def test_vit(ops_backend, distill, head, shared, mode):
         return model
 
     model = make()
-    for batch, side in [(1, 6), (3, 4)]:
+    for batch, side in [(1, 6), (3, 6 if mode in ("learnable", "sinusoidal") else 4)]:
         model.zero_grad()
         x = Tensor(np.random.randn(batch, 2, side, side), requires_grad=True)
         actual = _outputs(model, x, distill)
@@ -140,6 +140,27 @@ def test_vit(ops_backend, distill, head, shared, mode):
     fresh = make()
     fresh.load_state_dict(model.state_dict())
     assert_close_torch(_outputs(fresh, x, distill), expected)
+
+
+@pytest.mark.parametrize("mode", ["learnable", "sinusoidal"])
+@pytest.mark.parametrize("h,w", [(4, 4), (6, 4), (8, 8)])
+@pytest.mark.xfail(strict=True, reason="K-524")
+def test_fixed_position_grid(lunar, mode, h, w):
+    model = _vit(pos_mode=mode)
+    with backend.no_grad(), pytest.raises(ValueError, match=rf"{h}x{w}.*img_size=6"):
+        model(Tensor(np.ones((1, 2, h, w))))
+
+
+@pytest.mark.parametrize("mode", ["none", "rotary", "alibi"])
+def test_variable_position_grid(ops_backend, mode):
+    if ops_backend.get_device() == "gpu":
+        ops_backend.set_dtype("float32")
+    model = _vit(pos_mode=mode, use_output_head=True)
+    for batch, side in [(2, 4), (1, 8)]:
+        model.zero_grad()
+        x = Tensor(np.random.randn(batch, 2, side, side), requires_grad=True)
+        _compare(model, x, _outputs(model, x, False),
+                 lambda tx, w: _reference(model, tx, w, False, True, False, mode))
 
 
 def test_token_settings(lunar):

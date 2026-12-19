@@ -299,9 +299,13 @@ def _window_block(block, x, w, h, width, heads, m, shift):
     return _residual_mlp(block, x + out.roll((shift, shift), (1, 2)).flatten(1, 2), w)
 
 
-def test_window_four(device):
-    # Two shifted stages with M = 4 on 16 x 32 and 8 x 16 grids: the shift is M // 2 = 2.
-    # Both grids exceed M, so every implementation of the paper shifts here.
+@pytest.mark.parametrize("h,width,last_shift", [
+    (16, 32, 2),
+    pytest.param(8, 8, 0, marks=pytest.mark.xfail(strict=True, reason="K-522")),
+    pytest.param(8, 16, 0, marks=pytest.mark.xfail(strict=True, reason="K-522")),
+])
+def test_window_four(device, h, width, last_shift):
+    # Only the first stage shifts when the final grid is 4 x 4 or 4 x 8.
     model = SwinTransformer(patch_size=2, n_classes=3, embed_dim=8, depths=(2, 2),
                             num_heads=(2, 4), window_size=4, mlp_ratio=1.5)
 
@@ -310,16 +314,50 @@ def test_window_four(device):
         z = w.norm(z.flatten(2).transpose(1, 2), model.patch_embed.norm)
         first, merge, last = model.layers
         for i, block in enumerate(first):
-            z = _window_block(block, z, w, 16, 32, 2, 4, 2 * i)
-        grid = z.reshape(len(z), 16, 32, 8)
+            z = _window_block(block, z, w, h, width, 2, 4, 2 * i)
+        grid = z.reshape(len(z), h, width, 8)
         z = torch.cat([grid[:, r::2, c::2] for c in range(2) for r in range(2)], -1).flatten(1, 2)
         z = w.linear(w.norm(z, merge.norm), merge.reduction)
         for i, block in enumerate(last):
-            z = _window_block(block, z, w, 8, 16, 4, 4, 2 * i)
+            z = _window_block(block, z, w, h // 2, width // 2, 4, 4, last_shift * i)
         return w.linear(w.norm(z, model.norm).mean(1), model.head)
 
     for batch in (2, 1):
         model.zero_grad()
-        x = Tensor(np.random.randn(batch, 2, 32, 64), requires_grad=True)
+        x = Tensor(np.random.randn(batch, 2, 2 * h, 2 * width), requires_grad=True)
         _compare(model, x, model(x), reference)
     assert [[b.shift_size for b in stage] for stage in (model.layers[0], model.layers[2])] == [[0, 2], [0, 2]]
+
+
+@pytest.mark.xfail(strict=True, reason="K-522")
+def test_shift_on_short_grid(device):
+    block = SwinBlock(8, 2, 4, 2)
+    for h, shift in [(4, 0), (8, 2)]:
+        block.zero_grad()
+        x = Tensor(np.random.randn(1, h * 8, 8), requires_grad=True)
+        _compare(block, x, block(x, h, 8),
+                 lambda tx, w, h=h, shift=shift: _window_block(block, tx, w, h, 8, 2, 4, shift))
+        assert block.shift_size == 2
+
+
+@pytest.mark.parametrize("height,width,h,w", [(12, 12, 6, 6), (8, 8, 2, 2), (16, 12, 8, 6), (12, 16, 6, 8)])
+@pytest.mark.xfail(strict=True, reason="K-523")
+def test_incomplete_windows(lunar, height, width, h, w):
+    model = SwinTransformer(patch_size=2, embed_dim=8, depths=(2, 2), num_heads=(2, 4), window_size=4)
+    with backend.no_grad(), pytest.raises(ValueError, match=rf"grid {h}x{w}.*window_size=4"):
+        model(Tensor(np.ones((1, 2, height, width))))
+
+
+@pytest.mark.xfail(strict=True, reason="K-523")
+def test_grid_token_count(lunar):
+    with pytest.raises(ValueError, match=r"31.*4x8.*window_size=4"):
+        SwinBlock(8, 2, 4, 2)(Tensor(np.ones((1, 31, 8))), 4, 8)
+
+
+@pytest.mark.xfail(strict=True, reason="K-526")
+def test_relative_bias_initialization(lunar):
+    layer = WindowAttention(64, 8, 7)
+    layer.initialize((49, 64))
+    table = layer.relative_bias_table.data
+    assert 0.018 < table.std() < 0.022
+    assert abs(table.mean()) < 0.002
