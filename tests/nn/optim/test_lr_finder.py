@@ -42,7 +42,6 @@ def _assert_rate(opt, before):
     np.testing.assert_array_equal(opt.learning_rate, before, strict=True)
 
 
-@pytest.mark.xfail(strict=True, reason="K-352")
 def test_python_float_rate():
     opt = SGD(learning_rate=0.125)
     before = opt.learning_rate.copy()
@@ -72,7 +71,6 @@ def test_restore_model(training):
     _assert_rate(opt, rate)
 
 
-@pytest.mark.xfail(strict=True, reason="K-272")
 def test_restore_adam_moments():
     model, opt = Sequential(Dense(1)), Adam()
     batches = _batches([1, 1])
@@ -88,7 +86,6 @@ def test_restore_adam_moments():
         np.testing.assert_equal(opt.state[p], state)
 
 
-@pytest.mark.xfail(strict=True, reason="K-394")
 def test_lazy_next_forward():
     batches = _batches([1, 2, 3])
     rng = np.random.get_state()
@@ -129,7 +126,6 @@ def test_grid_suggestion_and_reset():
     assert finder.best_loss == float("inf")
 
 
-@pytest.mark.xfail(strict=True, reason="K-556")
 def test_bias_corrected_history():
     values = [4, 1, 2, 3]
     finder = _search(values, beta=0.75)
@@ -141,20 +137,18 @@ def test_bias_corrected_history():
     assert finder.best_loss == pytest.approx(min(expected))
 
 
-@pytest.mark.xfail(strict=True, reason="K-557")
 def test_loss_threshold():
     finder = _search([2, 1, 2, 8, 1], beta=0, increase_threshold=2)
     assert finder.history["loss"] == [2, 1, 2]
     assert len(finder.history["lr"]) == 3
 
 
-@pytest.mark.xfail(strict=True, reason="K-557")
 def test_zero_minimum():
     assert _search([0, 0, 1], beta=0).history["loss"] == [0, 0]
 
 
 @pytest.mark.parametrize("enabled", [
-    pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-558")), False,
+    pytest.param(True), False,
 ])
 def test_gradient_threshold(enabled):
     def steep(pred, slope):
@@ -174,7 +168,6 @@ def gpu_amp(lunar, gpu):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-254")
 def test_inf_cleanup(gpu_amp):
     finder = _search([float("inf")])
     assert not finder.history["lr"]
@@ -192,7 +185,6 @@ def test_scale_update_per_step(gpu_amp):
     assert amp.STATE.scaler.scale == 16 * amp.STATE.scaler.scale_factor
 
 
-@pytest.mark.xfail(strict=True, reason="K-559")
 def test_snapshot_at_find_entry():
     layer, opt = Dense(1), SGD()
     layer.initialize((2,))
