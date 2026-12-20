@@ -607,10 +607,7 @@ def _layer_state(state, path):
     return state
 
 
-@pytest.mark.parametrize("kind", [
-    *[pytest.param(kind, marks=pytest.mark.xfail(strict=True, reason="K-594")) for kind in _FORWARD_CASES],
-    *_POSITION_MODES,
-])
+@pytest.mark.parametrize("kind", [*_FORWARD_CASES, *_POSITION_MODES])
 @pytest.mark.parametrize("extra", ["array", "module"])
 @pytest.mark.parametrize("strict", [True, False])
 @pytest.mark.parametrize("warm", [True, False], ids=["after", "before"])

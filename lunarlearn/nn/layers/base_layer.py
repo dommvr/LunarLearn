@@ -29,19 +29,9 @@ class BaseLayer(Module):
             if getattr(self, "_initializing", False):
                 return initialize(self, *args, **kwargs)
 
-            before = vars(self).copy() if hasattr(self, "_pending_state") else None
             self._initializing = True
             try:
-                result = initialize(self, *args, **kwargs)
-                self.apply_pending_state_if_any()
-                self._initialized = True
-                return result
-            except Exception:
-                # A failed check must not leave new weights that bypass the next initialization.
-                if before is not None:
-                    vars(self).clear()
-                    vars(self).update(before)
-                raise
+                return self._run_with_pending_state(partial(initialize, self), *args, **kwargs)
             finally:
                 vars(self).pop("_initializing", None)
 
@@ -50,6 +40,7 @@ class BaseLayer(Module):
     def __init__(self, trainable: bool = False):
         super().__init__()
         self.trainable = trainable
+        self._initialized = False
         
         # Parameters
         self.W, self.b = None, None
@@ -98,10 +89,15 @@ class BaseLayer(Module):
         ]
 
     def _awaiting_initialization(self):
-        return type(self).initialize is not BaseLayer.initialize and not getattr(self, "_initialized", False)
+        return type(self).initialize is not BaseLayer.initialize and not self._initialized
 
     def is_initialized(self):
-        """Return whether the layer has finished creating its own parameters."""
+        """Return True if initialization is complete and this layer owns parameters.
+
+        A successful forward can finish lazy initialization without creating
+        parameters. Layers with only buffers or parameters in child modules
+        still return False.
+        """
         if self._awaiting_initialization():
             return False
         return any(isinstance(value, Parameter) for _, value in self._named_members())
@@ -134,7 +130,7 @@ class BaseLayer(Module):
                 continue
             # Initializers can create parameters and buffers without a placeholder.
             # Some blocks also create a child projection on the first forward.
-            child = isinstance(value, dict) and "_type" in value and hasattr(self, name)
+            child = not self._initialized and isinstance(value, dict) and "_type" in value and hasattr(self, name)
             if child or (lazy and (backend.is_array(value) or _contains_model_members(value, serialized=True))):
                 plan.check_copy((id(self), name), prefix + name, value)
                 pending[name] = state.pop(name)
@@ -164,8 +160,19 @@ class BaseLayer(Module):
     def apply_pending_state_if_any(self):
         """Check all newly created weights and buffers before restoring any of them.
 
-        Raises KeyError for strict key differences and ValueError for invalid shapes
-        or incompatible children, using the original path in the parent model.
+        Called after initialize or, if skipped, after the first successful
+        forward. Until then an unknown array in an unused layer (for example
+        decoder cross-attention) cannot be distinguished from a future weight.
+
+        Use the original model path and strict flag. Ignore unexpected keys
+        in partial loads. On failure keep the deferred state for a retry.
+
+        Raises
+        ------
+        KeyError
+            For missing or unexpected keys in a strict load.
+        ValueError
+            For incompatible shapes or children.
         """
         if not hasattr(self, "_pending_state"):
             return
@@ -176,8 +183,25 @@ class BaseLayer(Module):
         plan.finish()
         self._clear_pending_state()
 
+    def _run_with_pending_state(self, operation, /, *args, **kwargs):
+        before = vars(self).copy() if hasattr(self, "_pending_state") else None
+        try:
+            result = operation(*args, **kwargs)
+            # initialize may already have consumed the state during forward.
+            self.apply_pending_state_if_any()
+            self._initialized = True
+            return result
+        except Exception:
+            # New weights or first-call flags must not bypass validation on retry.
+            if before is not None:
+                vars(self).clear()
+                vars(self).update(before)
+            raise
+
     def __call__(self, x: Tensor, *args, **kwargs) -> Tensor:
-        return self.forward(x, *args, **kwargs)
+        if self._initialized:
+            return self.forward(x, *args, **kwargs)
+        return self._run_with_pending_state(self.forward, x, *args, **kwargs)
     
     @recursive_repr()
     def __repr__(self):
