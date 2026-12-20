@@ -398,6 +398,8 @@ albo jedną, udokumentowaną regułę, a nie cicho wybrać pierwszą ścieżkę.
 K-574 (Z-126): `BaseRegularizer.state_dict` zapisuje tylko bezpośrednie skalary i tablice, więc stan ElasticNet i kompozytu, np. L1 + (L2 + GroupLasso),
 to sam `combine_mode`, a λ składowych przepada. Ustalić format zagnieżdżonych kar. Testy: stan ElasticNet i kompozytu z λ = 0,17 i 0,34 wczytany do kar
 o tych samych składowych z λ = 0,01 i 0,02 odtwarza λ i wynik kary. Stan prostej kary (L1, L2, GroupLasso) zachowuje dotychczasowy płaski format.
+Z-128: pierwsze zadanie F4, które zmienia `core/tensor/tensor.py`, usuwa nieużywaną inicjalizację `self.skip_grad = False` w `Tensor.__init__`.
+Po K-015 nic w pakiecie jej nie czyta, a D-077 wyklucza implementację flagi. Przed usunięciem `grep skip_grad` w `lunarlearn/`, `tests/` i `examples/`.
 Pomiar AMP (Z-095, zadanie S, pod RTX 4090, przed kernelami F8): AMP wydłuża epokę M2 (0,94× na RTX 4090, 0,96× na GTX 1060) i krok M3
 (o 48% na RTX 4090, 28% na GTX 1060). Po rozgrzewce zmierzyć w obu wariantach czas mnożeń macierzy, im2col/col2im, normalizacji, konwersji typów
 i synchronizacji przy kontroli gradientów w `amp/loss_scaler.py`, sprawdzić użycie Tensor Cores. Wynik wybiera optymalizacje dla F4 i F8.
@@ -3208,6 +3210,7 @@ Dodatkowo:
 - rozpisz F4 na podstawie szkicu z §4: tabela i sekcja „Faza F4” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F4;
 - przed pisaniem promptów wykonaj sondę każdej części F4: callbacki, metryki, History, zapis i odczyt, FreezeManager. Wpisz do promptów wszystkie
   otwarte K, które STATUS.md §6 kieruje do F4, w tym K-023, K-272, K-286, K-302, K-305, K-328, K-398 i K-574;
+- usunięcie nieużywanego `self.skip_grad = False` z `core/tensor/tensor.py` (Z-128) dopisz do promptu pierwszego zadania F4, które zmienia ten plik;
 - sprawdź, czy K-013, K-060, K-162, K-169, K-203, K-265, K-269, K-270, K-271, K-288, K-304, K-332, K-351, K-355 i K-366 są zamknięte, a pozostałe
   części mają zadanie;
 - oceń D-076 (testy dopisywane w przeglądach C), zadania T+N i podział optymalizatorów na trzy grupy;

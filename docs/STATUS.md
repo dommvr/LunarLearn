@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-20 — F3.26N (`9c27d51`). Zamknięto K-015, K-097, K-399, K-400, K-480 i K-575–K-577.
+Ostatnia aktualizacja: 2026-12-20 — F3.26N (`9c27d51`). Zamknięto K-015, K-097, K-399, K-400, K-480 i K-575–K-577. Z-128 przyjęta (→ szkic F4 i F3.27).
 
 ---
 
@@ -21,7 +21,7 @@ Ostatnia aktualizacja: 2026-12-20 — F3.26N (`9c27d51`). Zamknięto K-015, K-09
 ### F3.26N — naprawa normalizacji wag i walidacji stanu LSTM (`9c27d51`)
 
 Wszystkie 83 przypadki F3.26 przeszły razem na CPU i GTX 1060 (`9c27d51 + uncommitted changes`, zmieniony tylko STATUS.md, 12,31 s).
-W testach usunięto oznaczenia xfail dla 74 przypadków. Bez nowych K, decyzji i pytań. Z-127 zrealizowana, Z-128 otwarta.
+W testach usunięto oznaczenia xfail dla 74 przypadków. Bez nowych K, decyzji i pytań. Z-127 zrealizowana, Z-128 przyjęta (szkic F4 i prompt F3.27).
 
 - K-097, K-399, K-577. W jest kierunkiem. Skala g ma `unit_axes=()`, a jej stan i gradient wczytuje `Parameter.load_state_dict`.
   Na kopii po odblokowaniu K-097 g miało (False, False, 1.0) przy W z (True, True, 0.25). Po naprawie g dziedziczy
@@ -3676,4 +3676,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-125 | 2026-12-20 | F3.25a-C, Claude Code | Małe T+N w `nn/regularizers/` (np. F3.25b, Codex · medium, C opcjonalny) po decyzji o Q-37, albo dołączenie do punktu kontrolnego F3.27: K-570 (λ jako liczba Pythona w L1, L2, Orthogonal, NuclearNorm, SpectralNorm), K-571 (KL na statystykach w dtype wag głównych) i K-572 (docstring i ewentualnie jednostka 1D według Q-37). Opcjonalnie `loss(param)` wprost w `autocast` w jednym miejscu (`__init_subclass__` w `BaseRegularizer`), z docstringami L1, L2 i ElasticNet. Nie blokuje F3.26. | przyjęta (Q-37 (a), D-121) → F3.25b (T+N, K-570–K-573) i opcjonalny F3.25b-C w tabeli F3 i §6 PLAN.md, zależność F3.25a → F3.25b |
 | Z-126 | 2026-12-20 | F3.25b, Codex | Przy zapisie stanu w F4 ustalić format zagnieżdżonych kar (K-574). Przetestować odtworzenie λ i wyniku ElasticNet oraz kompozytu o tych samych składowych z innymi wartościami początkowymi i zgodność z płaskimi stanami. | przyjęta → K-574 w szkicu F4 (zapis i odczyt) i w liście K promptu F3.27 w PLAN.md |
 | Z-127 | 2026-12-20 | F3.26, Codex | **Pilna.** W F3.26N uwzględnić K-575–K-577, w tym K-576 i K-577 zasłonięte przez K-097. Dopuścić minimalną zmianę w `nn/layers/base_layer.py` przy podpinaniu normalizacji przez `set_param`, żeby SpectralNorm mógł odczytać bieżący tryb warstwy również bez wrappera. Sama flaga autograd nie rozróżnia treningu i ewaluacji. | zrealizowana w F3.26N (`9c27d51`) → K-575–K-577 w tabeli F3, F3.26N (zakres z `nn/layers/base_layer.py`) i F3.26N-C (pkt 6) w PLAN.md |
-| Z-128 | 2026-12-20 | F3.26N, Codex | Przy kolejnej zmianie rdzenia usunąć nieużywaną inicjalizację `self.skip_grad = False` w `core/tensor/tensor.py:182`. Po K-015 w plikach Python zostało tylko to przypisanie. D-077 wyklucza implementację flagi. | otwarta |
+| Z-128 | 2026-12-20 | F3.26N, Codex | Przy kolejnej zmianie rdzenia usunąć nieużywaną inicjalizację `self.skip_grad = False` w `core/tensor/tensor.py:182`. Po K-015 w plikach Python zostało tylko to przypisanie. D-077 wyklucza implementację flagi. | przyjęta → szkic F4 w §4 (pierwsze zadanie F4 zmieniające `core/tensor/tensor.py`) i prompt F3.27 w PLAN.md, na polecenie właściciela |
