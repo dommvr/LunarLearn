@@ -359,7 +359,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.25 | T, N | Regularyzatory wag, a także walidacja argumentów konstruktorów strat (D-100) | wzór w torch | K-298, K-395–K-397, K-482, K-564–K-566 | Codex · high, C: Claude Code · high |
 | F3.25a | T+N | Po przeglądzie F3.25N-C: jednostki wag (`unit_axes`) w GroupLasso, Orthogonal, NuclearNorm, SpectralNorm i MaxNorm, domyślna oś MaxNorm (D-120), MaxNorm po zmianie urządzenia, kara w `autocast` na wagach głównych | wzór w torch na wagach w układzie torch, publikacje | K-567, K-568, K-569 | Codex · high, C: Claude Code · high |
 | F3.25b | T+N | Po przeglądzie F3.25a-C: λ jako liczba w L1, L2, Orthogonal, NuclearNorm i SpectralNorm, KL na statystykach float16 w precyzji wag głównych, wektor bez `unit_axes` jako jedna jednostka (D-121), `loss(param)` wprost w `autocast` na wagach głównych | wzór w torch | K-570, K-571, K-572, K-573 | Codex · medium, C: Claude Code · high (opcjonalny) |
-| F3.26 | T, N | WeightNorm, SpectralNorm i warstwa-wrapper (D-007, D-077), a także para (h, c) w `initial_state` LSTM (D-099) | torch | K-015, K-097, K-399, K-400, K-480 | Codex · xhigh, C: Claude Code · xhigh |
+| F3.26 | T, N | WeightNorm, SpectralNorm i warstwa-wrapper (D-007, D-077), a także para (h, c) w `initial_state` LSTM (D-099) | torch | K-015, K-097, K-399, K-400, K-480, K-575–K-577 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.27 | R | Punkt kontrolny F3 → rozpisanie F4 | | | Claude Code · xhigh · pod RTX 4090 |
 
 **Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.2 → F3.2a → F3.9. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18. F3.15 → F3.15a. F3.17 → F3.17a. F3.18 → F3.18a. F3.19 → F3.19a.
@@ -3152,15 +3152,22 @@ LSTM bez kontroli pary, komunikat LSTM bez nazwy h lub c.
 
 ```text
 Zadanie F3.26N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-015, K-097, K-399, K-400 i K-480 oraz wszystkie xfaile dodane w F3.26. Kontrakt: D-007, D-077, D-099 i prompt F3.26.
+Napraw: K-015, K-097, K-399, K-400, K-480 i K-575–K-577 oraz wszystkie xfaile dodane w F3.26. Kontrakt: D-007, D-077, D-099 i prompt F3.26.
+K-576 i K-577 są dziś zasłonięte przez K-097: po naprawie K-097 sprawdź je wprost (wpisy K w STATUS.md i sekcja F3.26 w STATUS.md).
 Zakres zmian: lunarlearn/nn/normalization/ i nn/layers/spectralnorm.py, a w core/tensor/ tylko miejsce, w którym warstwa pobiera znormalizowaną wagę.
-Dla K-480 tylko nn/layers/recurrent_base.py.
+Dla K-576 także minimalna zmiana w nn/layers/base_layer.py (`_apply_param_settings`, Z-127). Dla K-480 tylko nn/layers/recurrent_base.py.
 - K-015 (D-077): nie implementuj `skip_grad`. W/σ licz operacjami z grafu. Iterację potęgową dla u i v licz w `no_grad()` albo na tablicach, tak żeby u i v
   były stałymi bez grafu, a nie operacjami z grafu zakończonymi `detach` (wstęp „Faza F3”, K-421; tak robi dziś `nn/layers/spectralnorm.py:28,35`).
   Usuń użycie flagi w `SpectralNorm`.
 - K-399: usuń osobny parametr v. W wagi warstwy pozostaje kierunek, a g jest nowym parametrem oznaczonym jako wektor (`unit_axes = ()`, D-111).
 - K-400: warstwa-wrapper korzysta z `nn/normalization/spectralnorm.py`, bez drugiej implementacji iteracji potęgowej (D-007).
-- `load_state_dict` kopiuje dane i gradienty na urządzenie modelu.
+- `load_state_dict` kopiuje dane i gradienty na urządzenie modelu. K-575: u wczytuj na urządzenie docelowego u, a nie przez xp bieżącego backendu
+  (stan z GPU wczytany do modelu na CPU).
+- K-576 (Z-127): u zmienia się tylko w trybie treningu warstwy, także gdy normalizację podpięto przez `set_param` bez wrappera. Sama flaga autograd
+  nie rozróżnia treningu i ewaluacji: `eval()` z aktywnym grafem też nie zmienia u. W `BaseLayer._apply_param_settings` wolno tylko przekazać
+  normalizacji właściciela (warstwę) albo równoważny dostęp do jej bieżącego trybu. Nie zmieniaj przy tym innych ustawień ani API `set_param`.
+- K-577: g tworzony przez `WeightNorm` dziedziczy ustawienia wagi z `set_param` (`frozen`, `decay_exempt`, `lr_scale`), tak żeby zamrożenie
+  wagi zamrażało też skalę. `unit_axes` g zostaje `()` (D-111).
 Jeśli potrzebna jest większa zmiana w `Parameter` niż jeden punkt pobrania wagi, zatrzymaj się i opisz warianty.
 - K-480 (D-099): `RecurrentBase.forward` sprawdza przed rozpakowaniem, że stan LSTM to para (h, c), i zgłasza `ValueError` z tą informacją.
   `_check_state_shape` dostaje nazwę elementu (h albo c), która trafia do komunikatu.
@@ -3182,6 +3189,9 @@ Oprócz punktów szablonu sprawdź:
 3. Czy forward w `no_grad` i w `eval()` nie zmienia u, a dwa forwardy w jednym grafie dają poprawny gradient?
 4. Czy flaga `skip_grad` nie jest już nigdzie używana? Jeśli została w rdzeniu, zgłoś ją do usunięcia.
 5. K-480: czy komunikaty LSTM o parze (h, c) i o kształcie h lub c są jasne, a RNN i GRU działają bez zmian?
+6. K-575–K-577 (Z-127): czy stan u z GPU wczytuje się do modelu na CPU i odwrotnie? Czy SpectralNorm podpięty przez `set_param`, bez wrappera,
+   nie zmienia u po `eval()`, także z aktywnym grafem? Czy g z `WeightNorm` ma `frozen`, `decay_exempt` i `lr_scale` wagi, a zamrożona waga
+   nie zmienia skali w kroku optymalizatora? Czy zmiana w `nn/layers/base_layer.py` jest minimalna i nie zmienia innych ustawień `set_param`?
 ```
 
 #### F3.27 — punkt kontrolny F3 (R)
@@ -3329,3 +3339,4 @@ Commit: "W{n}: ...".
 | 2026-12-20 | Przegląd F3.25N-C: nowe zadanie F3.25a (T+N, K-567–K-569, D-120) po F3.25N-C, a przed F3.26 w tabeli F3 i §6, z przeglądem F3.25a-C. Zależność F3.25 → F3.25a. | Właściciel przyjął Z-124 i rekomendowany wariant (a) Q-36 (D-120). Kary GroupLasso, Orthogonal, NuclearNorm i SpectralNorm oraz domyślny MaxNorm na wagach `Conv*` biorą oś grup za jednostkę. MaxNorm zgłasza błąd po zmianie urządzenia. Kara w `autocast` traci precyzję w float16. |
 | 2026-12-20 | Przegląd F3.25a-C: nowe zadanie F3.25b (T+N, K-570–K-573, D-121) po F3.25a-C, a przed F3.26 w tabeli F3 i §6, z opcjonalnym przeglądem F3.25b-C. Zależność F3.25a → F3.25b. | Właściciel przyjął Z-125 i rekomendowany wariant (a) Q-37 (D-121). Kary L1, L2, Orthogonal, NuclearNorm i SpectralNorm zapisują λ w dtype backendu z konstruktora, KL na statystykach float16 traci λ = 1e-8, a `loss(param)` wprost w `autocast` liczy w float16. Goły wektor bez `unit_axes` był w regularyzatorach zbiorem jednostek po jednym elemencie, a w optymalizatorach jedną jednostką. |
 | 2026-12-20 | F3.25b: K-574 dopisane do szkicu F4 (zapis i odczyt) oraz do listy K w prompcie F3.27. | Właściciel przyjął Z-126. `BaseRegularizer.state_dict` zapisuje tylko bezpośrednie skalary i tablice, więc stan ElasticNet i kar złożonych gubi λ składowych. Format zagnieżdżonego stanu należy do zapisu i odczytu w F4. |
+| 2026-12-20 | F3.26: K-575–K-577 dopisane do tabeli F3, F3.26N i F3.26N-C (pkt 6). Zakres F3.26N obejmuje minimalną zmianę w `nn/layers/base_layer.py` (`_apply_param_settings`) dla K-576. | Właściciel przyjął Z-127. Testy F3.26 wykryły odczyt u ze stanu GPU na CPU (K-575), zmianę u po `eval()` przy normalizacji podpiętej przez `set_param`, która nie zna trybu warstwy (K-576), i g z `WeightNorm` bez ustawień wagi, przez co zamrożona waga nadal zmienia skalę (K-577). K-576 i K-577 zasłania dziś K-097. |
