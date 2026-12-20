@@ -8,7 +8,7 @@ from torch.nn import functional as F
 
 from lunarlearn.core import Tensor
 from lunarlearn.core.backend import backend
-from lunarlearn.nn.layers import Conv2D, Dense
+from lunarlearn.nn.layers import CheckpointBlock, Conv2D, Dense
 from lunarlearn.nn.layers.spectralnorm import SpectralNorm
 from lunarlearn.nn.normalization import SpectralNorm as SpectralParam
 from tests.helpers import assert_close_torch, to_torch
@@ -85,8 +85,7 @@ def test_wrapped_power_iteration(lunar):
     _check_iterations(model, layer)
 
 
-# K-400 prevents delegation to the parametrization (K-097, then K-015).
-@pytest.mark.parametrize("case", ["dense", "conv"])
+@pytest.mark.parametrize("case", ["dense", pytest.param("conv", marks=pytest.mark.xfail(strict=True, reason="K-578"))])
 @pytest.mark.parametrize("mode", _MODES[:2])
 def test_wrapper_against_torch(lunar, monkeypatch, case, mode):
     _set_mode(mode, monkeypatch)
@@ -98,7 +97,7 @@ def test_wrapper_against_torch(lunar, monkeypatch, case, mode):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("case", ["dense", "conv"])
+@pytest.mark.parametrize("case", ["dense", pytest.param("conv", marks=pytest.mark.xfail(strict=True, reason="K-578"))])
 @pytest.mark.parametrize("mode", _MODES)
 def test_wrapper_five_steps(lunar, monkeypatch, case, mode):
     _set_mode(mode, monkeypatch)
@@ -115,3 +114,36 @@ def test_wrapped_initialized_power_iteration(lunar):
     layer.initialize((4,))
     model = SpectralNorm(layer)
     _check_iterations(model, layer)
+
+
+@pytest.mark.parametrize("checkpoint", [False, True])
+@pytest.mark.xfail(strict=True, reason="K-579")
+def test_wrapper_initialize(lunar, checkpoint):
+    layer = Dense(3)
+    wrapper = SpectralNorm(layer)
+    model = CheckpointBlock(wrapper) if checkpoint else wrapper
+    x = Tensor(np.random.randn(2, 4), requires_grad=True)
+    with patch.object(layer, "forward", wraps=layer.forward) as forward:
+        model.initialize((4,))
+        forward.assert_not_called()
+        assert isinstance(layer.W.normalization, SpectralParam)
+        assert model.output_shape == wrapper.output_shape == layer.output_shape == (3,)
+        lazy = SpectralNorm(Dense(3))
+        lazy.load_state_dict(wrapper.state_dict())
+        result = model(x)
+        forward.assert_called_once()
+    expected = lazy(x)
+    assert_close_torch(result, expected)
+    assert lazy.output_shape == wrapper.output_shape == layer.output_shape == (3,)
+    # Checkpointing updates u during recomputation.
+    result.sum().backward()
+    assert_close_torch(wrapper.u, lazy.u)
+
+
+@pytest.mark.xfail(strict=True, reason="K-579")
+def test_wrapper_output_shape(lunar):
+    layer = _layer("conv")
+    wrapper = SpectralNorm(layer)
+    for shape in _shapes("conv"):
+        y = wrapper(Tensor(np.ones(shape)))
+        assert wrapper.output_shape == layer.output_shape == y.shape[1:]

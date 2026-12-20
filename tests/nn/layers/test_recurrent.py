@@ -640,3 +640,17 @@ def test_lstm_names_bad_state(lunar, name):
 @pytest.mark.parametrize("batch", [2, 3])
 def test_single_tensor_initial_state(lunar, cls, batch):
     _check(cls(4), _random(batch, 2, 3), _random(batch, 4))
+
+
+@pytest.mark.parametrize("kind,detail", [
+    ("tensor", "Tensor of shape (2, 4)"),
+    ("tuple", "tuple of length 3"),
+    ("list", "list of length 1"),
+])
+@pytest.mark.xfail(strict=True, reason="K-580")
+def test_lstm_received_state(lunar, kind, detail):
+    h = _random(2, 4)
+    state = {"tensor": h, "tuple": (h, h, h), "list": [h]}[kind]
+    with pytest.raises(ValueError) as error:
+        LSTM(4)(_random(2, 2, 3), initial_state=state)
+    assert detail in str(error.value)

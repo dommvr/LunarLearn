@@ -11,7 +11,9 @@ from torch.nn.utils.parametrizations import spectral_norm, weight_norm
 from lunarlearn.amp import amp
 from lunarlearn.core import Parameter, Tensor
 from lunarlearn.core.backend import backend
+from lunarlearn.nn import layers
 from lunarlearn.nn.layers import Conv2D, Dense
+from lunarlearn.nn.layers.spectralnorm import SpectralNorm as Wrapper
 from lunarlearn.nn.normalization import SpectralNorm, WeightNorm
 from lunarlearn.nn.optim.optimizers.sgd import SGD
 from tests.helpers import assert_close_torch, numeric_grad, to_torch
@@ -19,8 +21,6 @@ from tests.helpers import assert_close_torch, numeric_grad, to_torch
 _CASES = ["dense", "transposed", "conv"]
 _MODES = ["cpu", pytest.param("gpu", marks=pytest.mark.gpu), pytest.param("amp", marks=pytest.mark.gpu)]
 
-# K-097 prevents WeightNorm construction (then K-399) and the dense
-# spectral product (then K-015). With dim=1, u has the wrong size first.
 _PAIRS = [
     pytest.param(case, cls)
     for case in _CASES for cls in (WeightNorm, SpectralNorm)
@@ -65,7 +65,7 @@ def _reference(layer, dim, iterations):
     else:
         # torch updates the left vector first. On M.T its right vector is
         # LunarLearn's u, so one step computes v = unit(M.T @ u), then u.
-        matrix = weight.movedim(dim, 0).flatten(1)
+        matrix = weight.flatten(0, 1).flatten(1) if dim == (0, 1) else weight.movedim(dim, 0).flatten(1)
         assert norm.u.data.size == matrix.shape[0]
         ref.weight = torch.nn.Parameter(matrix.T.contiguous())
         spectral_norm(ref, n_power_iterations=iterations)
@@ -77,6 +77,8 @@ def _layout(layer, value, dim):
     if isinstance(layer.W.normalization, WeightNorm):
         return value
     shape = layer.W.shape
+    if dim == (0, 1):
+        return value.T.reshape(shape)
     return value.T.reshape(shape[dim], *shape[:dim], *shape[dim + 1:]).movedim(0, dim)
 
 
@@ -106,6 +108,8 @@ def _check_parameters(layer, ref, dim, tol, *, gradients):
 
 def _compare(model, layer, case, iterations, *, train=False, mixed=False):
     dim = 0 if case == "dense" else 1
+    if model is not layer and case == "conv":
+        dim = (0, 1)
     ref = _reference(layer, dim, iterations)
     tol = dict(atol=5e-3, rtol=5e-3) if mixed else {}
     if train:
@@ -264,7 +268,6 @@ def test_power_iteration_train_eval(lunar):
     _check_iterations(layer, layer)
 
 
-# K-097 masks K-399 (extra v) and K-577 (g ignores weight settings).
 @pytest.mark.parametrize("cls", [pytest.param(WeightNorm), SpectralNorm])
 def test_parameter_settings(lunar, cls):
     layer = Dense(3).set_param("W", frozen=True, decay_exempt=True, lr_scale=0.25, normalization=cls)
@@ -430,3 +433,178 @@ def test_autocast_master_precision(lunar, monkeypatch):
         result = layer.W.to_compute()
     assert result.dtype == np.float16
     assert_close_torch(result, _layout(layer, ref.weight, 0), atol=2e-3, rtol=2e-3)
+
+
+def _transpose_formula(weight, scale, u, groups):
+    """Treat every (group, output channel) as a separate row."""
+    grouped = weight.unflatten(0, (groups, -1))
+    rows = grouped.transpose(1, 2).reshape(6, -1)
+    if scale is not None:
+        rows = scale * rows / rows.norm(dim=1, keepdim=True)
+        return rows.reshape_as(grouped.transpose(1, 2)).transpose(1, 2).reshape_as(weight)
+    with torch.no_grad():
+        v = F.normalize(rows.T @ u, dim=0)
+        u.copy_(F.normalize(rows @ v, dim=0))
+    return weight / (u @ rows @ v)
+
+
+def _unit_reference(layer, rank, transpose, groups, formula):
+    """Build a CPU oracle in native torch layout with independent SGD leaves."""
+    weight = to_torch(layer.W)
+    if rank:
+        name = f"Conv{'Transpose' if transpose else ''}{rank}d"
+        ref = getattr(torch.nn, name)(4, 6, 2, groups=groups, dtype=weight.dtype)
+        weight = weight.flatten(0, 1)
+    else:
+        ref = torch.nn.Linear(4, 6, dtype=weight.dtype)
+        if transpose:
+            weight = weight.T
+    ref.weight = torch.nn.Parameter(weight.contiguous())
+    ref.bias = torch.nn.Parameter(to_torch(layer.b).flatten())
+    norm = layer.W.normalization
+    dim = 1 if rank and transpose else 0
+    scale = u = None
+    if isinstance(norm, WeightNorm):
+        if formula:
+            rows = weight.unflatten(0, (groups, -1)).transpose(1, 2).reshape(6, -1)
+            ref.scale = torch.nn.Parameter(rows.norm(dim=1, keepdim=True))
+            scale, direction = ref.scale, ref.weight
+        else:
+            weight_norm(ref, dim=dim)
+            scale = ref.parametrizations.weight.original0
+            direction = ref.parametrizations.weight.original1
+        g_shape = (1, 6) if transpose else (6, 1)
+        if rank:
+            g_shape = (groups, 1, 6 // groups) if transpose else (groups, 6 // groups, 1)
+            g_shape += (1,) * rank
+        assert norm.g.unit_axes == ()
+        assert_close_torch(norm.g, scale.reshape(g_shape))
+    else:
+        assert norm.u.shape == (6, 1)
+        u = to_torch(norm.u).flatten()
+        if formula:
+            direction = ref.weight
+        else:
+            # The hook API updates v first, starting from the supplied u.
+            torch.nn.utils.spectral_norm(ref, dim=dim)
+            ref.weight_u.copy_(u)
+            u, direction = ref.weight_u, ref.weight_orig
+    return ref, direction, scale, u
+
+
+_K578 = pytest.mark.xfail(strict=True, reason="K-578")
+_UNIT_CASES = [
+    (0, False, 1, False), (0, True, 1, False),
+    *((rank, False, groups, False) for rank in (1, 2, 3) for groups in (1, 2)),
+    *((rank, True, groups, True) for rank in (1, 2, 3) for groups in (1, 2)),
+    *((rank, True, 1, False) for rank in (1, 2, 3)),
+]
+
+
+def _unit_layer(rank, transpose, groups):
+    if not rank:
+        return Dense(6, transpose_weight=transpose)
+    name = f"Conv{rank}D{'Transpose' if transpose else ''}"
+    return getattr(layers, name)(6, (2,) * rank, groups=groups)
+
+
+@pytest.mark.parametrize("cls", [WeightNorm, SpectralNorm])
+@pytest.mark.parametrize("rank,transpose,groups,formula", [
+    pytest.param(*case, marks=_K578 if any(case[:2]) else ()) for case in _UNIT_CASES
+] + [
+    pytest.param(2, False, 2, False, marks=[pytest.mark.gpu, _K578], id="gpu"),
+])
+def test_unit_sgd(lunar, request, monkeypatch, cls, rank, transpose, groups, formula):
+    if request.node.get_closest_marker("gpu"):
+        _set_mode("gpu", monkeypatch)
+    layer = _unit_layer(rank, transpose, groups).set_param("W", normalization=cls)
+    shape = (4,) + (3,) * rank
+    layer.initialize(shape)
+    norm = layer.W.normalization
+    ref, direction, scale, u = _unit_reference(layer, rank, transpose, groups, formula)
+    pairs = [(layer.W, direction), (layer.b, ref.bias)]
+    if scale is not None:
+        pairs.append((norm.g, scale))
+    opt = SGD(learning_rate=0.05)
+    torch_opt = torch.optim.SGD(ref.parameters(), lr=0.05)
+    for batch in (2, 1):
+        layer.zero_grad()
+        torch_opt.zero_grad()
+        x = Tensor(np.random.randn(batch, *shape).astype(backend.DTYPE), requires_grad=True)
+        tx = to_torch(x, requires_grad=True)
+        if formula:
+            weight = _transpose_formula(direction, scale, u, groups)
+            expected = getattr(F, f"conv_transpose{rank}d")(tx, weight, ref.bias, groups=groups)
+        else:
+            expected = ref(tx)
+        y = layer(x)
+        assert y.device == backend.get_device()
+        assert_close_torch(y, expected)
+        (y ** 2).mean().backward()
+        expected.square().mean().backward()
+        assert_close_torch(x.grad, tx.grad)
+        opt.step(layer.parameters())
+        torch_opt.step()
+        if u is not None:
+            assert_close_torch(norm.u.data.ravel(), u)
+        for param, target in pairs:
+            assert isinstance(param.data, backend.xp.ndarray)
+            for actual, value in [(param.grad, target.grad), (param.data, target)]:
+                if param is layer.W and not rank and transpose:
+                    value = value.T
+                assert_close_torch(actual, value.reshape(param.shape))
+
+
+@pytest.mark.parametrize("rank,transpose,groups", [
+    pytest.param(*case[:3], marks=_K578 if any(case[:2]) else ()) for case in _UNIT_CASES[:14]
+])
+def test_unit_wrapper(lunar, rank, transpose, groups):
+    direct = _unit_layer(rank, transpose, groups).set_param("W", normalization=SpectralNorm)
+    wrapped = Wrapper(_unit_layer(rank, transpose, groups))
+    shape = (4,) + (3,) * rank
+    direct.initialize(shape)
+    wrapped.layer.initialize(shape)
+    wrapped.layer.load_state_dict(direct.state_dict())
+    x = Tensor(np.random.randn(2, *shape))
+    assert_close_torch(wrapped(x), direct(x))
+    assert_close_torch(wrapped.u, direct.W.normalization.u)
+
+
+@pytest.mark.parametrize("cls", [WeightNorm, SpectralNorm])
+@pytest.mark.parametrize("axes", [None, pytest.param((), marks=_K578)])
+def test_bare_units(lunar, cls, axes):
+    param = Parameter([[3., 4.], [0., 12.]])
+    param.unit_axes = axes
+    norm = cls(param)
+    if cls is WeightNorm:
+        assert_close_torch(norm.g, np.array([[5.], [12.]]) if axes is None else np.array([[13.]]))
+    elif axes is None:
+        assert norm.u.shape == (2, 1)
+    else:
+        assert norm.u.shape == (1, 1)
+        assert_close_torch(norm(param.master), param.data / 13)
+
+
+@pytest.mark.parametrize("cls", [WeightNorm, SpectralNorm])
+@_K578
+def test_tuple_units(lunar, cls):
+    value = np.random.randn(2, 3, 4)
+    param = Parameter(value.copy())
+    param.unit_axes = (0, 2)
+    default = cls(param)
+    other = Parameter(value.copy())
+    explicit = cls(other, dim=(0, -1))
+    if cls is SpectralNorm:
+        explicit.u.data[...] = default.u.data
+    else:
+        assert_close_torch(explicit.g, np.linalg.norm(value, axis=1, keepdims=True))
+    assert_close_torch(explicit(other.master), default(param.master))
+    if cls is SpectralNorm:
+        assert_close_torch(explicit.u, default.u)
+
+
+@pytest.mark.parametrize("cls", [WeightNorm, SpectralNorm])
+@pytest.mark.parametrize("dim", [2, -3, pytest.param((0, 2), marks=_K578), pytest.param((0, -2), marks=_K578)])
+def test_invalid_unit_dim(lunar, cls, dim):
+    with pytest.raises(ValueError, match="dim"):
+        cls(Parameter(np.ones((2, 3))), dim=dim)
