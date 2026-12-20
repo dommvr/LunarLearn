@@ -187,8 +187,8 @@ Zadania faz szkicowych (F5–F9) dostaną agenta i effort przy rozpisywaniu w pu
 | M4 | Estymatory `ml` zgodne ze scikit-learn | F5 |
 | M5 | Portfolio-ready, `rework` → `main` | F9 |
 
-Merge `rework` → `main` po M1 wykonano w F2.9, a po M3 w F3.14, oba na polecenie właściciela (D-078). Następne merge proponuje punkt kontrolny
-każdej fazy (F3.27 po F3), a wykonuje je agent dopiero na polecenie właściciela. Praca dalej toczy się na `rework`.
+Merge `rework` → `main` po M1 wykonano w F2.9, po M3 w F3.14, a po F3 po F3.27 (`f2c9647`), wszystkie na polecenie właściciela (D-078). Następne merge proponuje punkt kontrolny
+każdej fazy, a wykonuje je agent dopiero na polecenie właściciela. Praca dalej toczy się na `rework`.
 
 ---
 
@@ -391,6 +391,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 
 | ID | Typ | Zakres | Wyrocznia | K | Agent · effort |
 |---|---|---|---|---|---|
+| F4.0 | S | Archiwum F3 (Z-130): zamknięte wpisy F3 z STATUS.md i prompty F3 z PLAN.md §6 bez zmian do `docs/archive/F3.md` | wiersze przeniesione 1:1 (skrypt porównujący) | — | Codex · medium |
 | F4.1 | T, N | Stan modułów: ścisłe `load_state_dict` (brakujące i nadmiarowe klucze, kształty z nazwą parametru, także w stanie odłożonym), cykle dziecko → rodzic, wspólna waga `Transformer`, warstwa z leniwą częścią wag, stary klucz `Dropout`. Z-128 w N | `torch.nn.Module.load_state_dict` (`strict`), wyjścia po odczycie | K-302, K-305, K-328, K-447, K-471, K-592 | T: Codex · high, N: Codex · xhigh, C: Claude Code · high |
 | F4.2 | T+N | Stan kar złożonych, odczyt i CSV `History`, liczby zespolone w `serialize_value`, `GradsLogger` | wzór w torch, cykl zapis → odczyt, NumPy | K-234, K-574, K-588 | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F4.3 | [PLAN] | Zapis i wznowienie treningu: stan 23 optymalizatorów po nazwach parametrów, plik `.npz` (D-123), `Trainer.state_dict` (epoki, kroki, historia, schedulery, skaler AMP, RNG) | trening wznowiony = trening bez przerwy, `torch.optim` dla Adama i SGD z momentum | K-272 | P: Claude Code · xhigh, E: Codex · według planu, C: Claude Code · xhigh |
@@ -403,7 +404,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.10 | S | Pomiar AMP (Z-095) i benchmark CPU vs GPU, skrypt `scripts/benchmark.py` | profil CuPy, zdarzenia CUDA | — | Codex · high · pod RTX 4090 |
 | F4.11 | R | Punkt kontrolny F4 → rozpisanie F5 | | | Claude Code · xhigh |
 
-**Zależności:** F4.1 → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.4 (ModelCheckpoint), F4.4 → F4.7 i F4.8 (protokół callbacków).
+**Zależności:** F4.0 przed F4.1 (krótszy STATUS.md dla wszystkich dalszych zadań). F4.1 → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.4 (ModelCheckpoint), F4.4 → F4.7 i F4.8 (protokół callbacków).
 F4.5 → F4.6 (kontrakt `BaseMetric`) → F4.7. F4.9 zależy tylko od F4.1 i może iść wcześniej, gdy inne zadanie utknie. F4.10 można uruchomić w dowolnym
 momencie, gdy jest pod.
 
@@ -3315,6 +3316,49 @@ Wspólne dla promptów tej fazy:
   Uzupełnij angielskie docstringi naprawianych klas. Nowe zachowanie publicznego API dopisz do decyzji, którą wdrażasz.
 - Zadanie T+N to jedna sesja i dwa commity z tym samym numerem: najpierw testy bez zmian w kodzie biblioteki, potem naprawa.
 
+#### F4.0 — archiwum F3 (S)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F4.0 (typ S — porządki w dokumentacji). Z-130. Nie zmieniaj kodu biblioteki, testów ani skryptów.
+
+Po merge po F3 (`f2c9647`, D-078) przenieś zamknięte wpisy F3 bez zmian do nowego pliku docs/archive/F3.md, tak jak commit 8e6d5fe
+zrobił to dla F2 (Z-063). Agent czyta STATUS.md na starcie każdego zadania. Ma on ok. 3800 linii, z czego ok. 3000 to zamknięta historia F3.
+PLAN.md ma ok. 2500 linii promptów F3.
+
+1. Przeczytaj docs/archive/F2.md (wstęp i nagłówki `##`) oraz `git show 8e6d5fe --stat`. docs/archive/F3.md ma ten sam układ:
+   tytuł „# Archiwum fazy F3”, wstęp (wpisy przeniesione bez zmian po punkcie kontrolnym F3.27, Z-130; nie trzeba go czytać na starcie;
+   zajrzyj, gdy prompt albo wpis odsyła do zamkniętego K, Z lub zadania z F3), potem cztery sekcje:
+   - „## STATUS.md §1 — weryfikacje i przeglądy”: wszystkie sekcje `###` z §1 od „F3.26a — …” do „F3.1 — testy zwalniania grafu i checkpointingu”,
+     w obecnej kolejności, także F3.6 (M2), F3.13 (M3) i F3.14a–F3.14d. W STATUS.md §1 zostają: tabela na górze, „Punkt kontrolny F3 (F3.27)”,
+     „Punkt kontrolny F3.14” (K-421, D-091), „Środowisko F0.1”, „Środowisko zdalnego GPU”, „Punkt kontrolny F1.11”, „Punkt kontrolny F2.9”
+     i „Kamienie milowe”;
+   - „## STATUS.md §6 — naprawione problemy”: nagłówek tabeli i wszystkie wiersze ze statusem `naprawione (…)` albo `zamknięte`, w obecnej
+     kolejności. Wiersze `otwarte`, `częściowo naprawione` i `zamrożone` zostają;
+   - „## STATUS.md §8 — rozpatrzone propozycje”: nagłówek tabeli i wiersze Z o statusie innym niż `otwarta`, których zadanie jest już wykonane
+     albo które odrzucono. Zostają w STATUS.md: `otwarta`, Z-130 i Z, których status wskazuje zadanie jeszcze niewykonane (F4.x, szkice F5–F9, W),
+     np. Z-081, Z-087, Z-095, Z-126, Z-128. W razie wątpliwości wiersz zostaje;
+   - „## PLAN.md §6 — prompty”: cała sekcja „### Faza F3” z PLAN.md §6, od nagłówka do linii przed „### Faza F4”.
+2. Wpisy przenoś bajt w bajt: bez redakcji, skracania i zmiany numerów. Dziennik decyzji (§4), tabele §3 i §4 w PLAN.md oraz §7 PLAN.md zostają.
+3. Zaktualizuj odesłania:
+   - „Prompty zamkniętych faz” w PLAN.md §6 oraz „Zamknięte wpisy” w STATUS.md §6 i §8: dopisz „F3 w `docs/archive/F3.md`”;
+   - AGENTS.md §2: punkt o `docs/archive/F0-F1.md` i `docs/archive/F2.md` obejmuje też `docs/archive/F3.md` (F0–F3);
+   - odesłania w pozostałej części STATUS.md i PLAN.md do przeniesionych sekcji (np. kamienie milowe M2 i M3 → F3.6 i F3.13, wpisy K
+     z „patrz Przegląd F3.xN-C”). Wyszukaj je, np. `grep -n "Przegląd F3\|„F3\." docs/STATUS.md docs/PLAN.md`, i dopisz „(docs/archive/F3.md)”
+     tylko tam, gdzie odesłanie przestało działać.
+4. Weryfikacja przed commitem (skrypt w katalogu tymczasowym, poza repo):
+   - każda usunięta z STATUS.md i PLAN.md linia (`git diff`) występuje w docs/archive/F3.md tyle samo razy; jedyne linie bez pary to wstęp
+     archiwum, nagłówki `##` i zmienione odesłania z pkt 3;
+   - w PLAN.md i docs/archive/F3.md liczba linii z ``` jest parzysta; nagłówki „### Faza F4”, „### Dalej” i §7 są na miejscu;
+   - `git diff --stat` pokazuje tylko AGENTS.md, docs/STATUS.md, docs/PLAN.md i docs/archive/F3.md.
+   Podaj w raporcie liczby linii STATUS.md i PLAN.md przed i po.
+5. STATUS.md: w §1 krótka sekcja „### F4.0 — archiwum F3” (2–4 linie: co przeniesiono, liczby linii przed i po) nad „Punkt kontrolny F3 (F3.27)”,
+   „Następne zadanie” → F4.1, Z-130 → `wykonana (F4.0)`. Uruchom `pytest` i `ruff check lunarlearn tests` (AGENTS.md §7); wynik ma być
+   taki jak w F3.27 (7556 passed, ruff 56), bo kod się nie zmienia.
+6. Commit: "F4.0: archive closed F3 entries" z uzasadnieniem (Z-130, długość STATUS.md czytanego na starcie każdego zadania).
+```
+
 #### F4.1 — stan modułów: ścisły odczyt, cykle i kształty (T)
 
 **Agent · effort:** Codex · high
@@ -3993,3 +4037,4 @@ Commit: "W{n}: ...".
 | 2026-12-20 | F3.26: K-575–K-577 dopisane do tabeli F3, F3.26N i F3.26N-C (pkt 6). Zakres F3.26N obejmuje minimalną zmianę w `nn/layers/base_layer.py` (`_apply_param_settings`) dla K-576. | Właściciel przyjął Z-127. Testy F3.26 wykryły odczyt u ze stanu GPU na CPU (K-575), zmianę u po `eval()` przy normalizacji podpiętej przez `set_param`, która nie zna trybu warstwy (K-576), i g z `WeightNorm` bez ustawień wagi, przez co zamrożona waga nadal zmienia skalę (K-577). K-576 i K-577 zasłania dziś K-097. |
 | 2026-12-20 | Przegląd F3.26N-C: nowe zadanie F3.26a (T+N, K-578–K-580, D-122) po F3.26N-C, a przed F3.27 w tabeli F3 i §6, z opcjonalnym przeglądem F3.26a-C. Zależność F3.26 → F3.26a. F3.27 obejmuje zmiany z F3.26a. | Właściciel przyjął Q-38 (a) z rekomendacją (D-122) i Z-129. Domyślne `dim=0` na splocie (G, out, in, *k) dzieliło przez normę Frobeniusa i dawało jedną skalę na cały splot. Przy grupach jednostka różniła się od torch `Conv2d(groups)` i od regularyzatorów (D-120). `initialize` wrappera przyjmował `Parameter` zamiast kształtu wejścia. |
 | 2026-12-20 | Punkt kontrolny F3 (F3.27): szkic F4 zastąpiony tabelą F4.1–F4.11 (§4) i sekcją „Faza F4” w §6 z promptami T, N, T+N, F, [PLAN] F4.3 (P, E, C), przeglądami C, pomiarem S na podzie i punktem kontrolnym F4.11. Z-128 w F4.1N. Kontrakty fazy D-123–D-127, GitHub Actions do F9 (D-128). §2: zasada wspólnego kontraktu przed T i opcjonalny C po T+N (D-129). Szkic F8: `Contractive` i kolejność optymalizacji z F4.10. Merge po F3 zaproponowany. | Właściciel przyjął propozycję punktu kontrolnego i Q-39–Q-44 z rekomendacjami. M2 i M3 potwierdzone na `a82dff3` (RTX 4090), K-421 zamknięte w pomiarze. Sonda F4 dała K-581–K-593. W F3 kontrakt `unit_axes` odkrywany po kawałku dał pięć zadań „a”. |
+| 2026-12-20 | Merge `rework` → `main` po F3 (`f2c9647`, D-078). Nowe zadanie F4.0 (S, Codex · medium) przed F4.1 w tabeli F4 i §6: zamknięte wpisy F3 z STATUS.md i prompty F3 do `docs/archive/F3.md`. | Właściciel polecił merge i przyjął Z-130. STATUS.md ma ok. 3800 linii, z czego ok. 3000 to zamknięta historia F3, a agent czyta go na starcie każdego zadania. |
