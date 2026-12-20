@@ -1,6 +1,7 @@
 import json
 
 import numpy as np
+import pytest
 
 from lunarlearn.amp.loss_scaler import DynamicLossScaler
 from lunarlearn.utils.loggers.history import History
@@ -75,3 +76,28 @@ def test_scaler_config_round_trip_preserves_state():
     assert isinstance(restored, DynamicLossScaler)
     assert (restored.scale, restored.temp_scale, restored.good_steps) == (32, 32, 2)
     assert (restored.scale_factor, restored.min_scale, restored.max_scale, restored.step) == (4, 2, 128, 3)
+
+
+def test_nested_numpy_scalars():
+    values = [np.float32(0.125), np.int64(45), np.bool_(True)]
+    result = deserialize_value(_through_json(serialize_value({"items": [values]})))
+    assert result == {"items": [[0.125, 45, True]]}
+    assert [type(x) for x in result["items"][0]] == [float, int, bool]
+
+
+@pytest.mark.parametrize("value", [1 - 2j, np.complex64(-4 + 0.5j)])
+@pytest.mark.xfail(strict=True, reason="K-234")
+def test_complex_scalar(value):
+    assert deserialize_value(_through_json(serialize_value(value))) == value
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.xfail(strict=True, reason="K-234")
+def test_complex_array(lunar, request, device):
+    xp = np
+    if device == "gpu":
+        xp = request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+    values = [[1 + 2j, -3j], [4.5, 5 - 1j]]
+    data = [{"weights": xp.asarray(values, dtype=xp.complex64)}]
+    assert deserialize_value(_through_json(serialize_value(data))) == [{"weights": values}]

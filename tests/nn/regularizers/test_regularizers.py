@@ -796,3 +796,91 @@ def test_half_latent_statistics(_gpu_amp, lunar, gpu, lam, enabled, path):
             # One half-precision rounding at the encoder output, before division by lambda.
             assert_close_torch(stat.grad.astype(gpu.float64) / lam, ref.grad, rtol=5e-4, atol=3e-4)
 
+
+
+@pytest.mark.parametrize("kind", [reg.L1, reg.L2, reg.GroupLasso])
+def test_flat_penalty_state(kind):
+    state = kind(0.17).state_dict()
+    assert state == {"combine_mode": "override", "lam": 0.17}
+    target = kind(0.01)
+    target.load_state_dict(state)
+    assert target.lam == 0.17
+
+
+def _combined(a, b):
+    return reg.L1(a) + (reg.L2(b) + reg.GroupLasso(a))
+
+
+@pytest.mark.parametrize("factory", [reg.ElasticNet, _combined])
+def test_legacy_penalty_state(factory):
+    target = factory(0.01, 0.02)
+    target.load_state_dict({"combine_mode": "additive"})
+    assert target.combine_mode == "additive"
+    assert target.state_dict() == {**factory(0.01, 0.02).state_dict(), "combine_mode": "additive"}
+
+
+@pytest.mark.parametrize("factory", [reg.ElasticNet, _combined])
+@pytest.mark.xfail(strict=True, reason="K-574")
+def test_nested_penalty_state(lunar, factory):
+    source = factory(0.17, 0.34)
+    target = factory(0.01, 0.02)
+    target.load_state_dict(source.state_dict())
+    values = np.array([[1., -2., 3.], [-4., 1., 2.]])
+    p = Parameter(values)
+    w = to_torch(values, requires_grad=True)
+    expected = 0.17 * w.abs().sum() + 0.17 * w.square().sum()
+    if factory is reg.ElasticNet:
+        assert (target.l1.lam, target.l2.lam) == (0.17, 0.34)
+    else:
+        assert [r.lam for r in target.regularizers] == [0.17, 0.34, 0.17]
+        expected = expected + _group_lasso(w)
+    _check(target.loss(p), expected, (p, w))
+
+
+def _wrong_components():
+    return (reg.L1(0.17) + reg.L2(0.34) + reg.L1(0.17)).state_dict()
+
+
+@pytest.mark.xfail(strict=True, reason="K-574")
+def test_penalty_component_mismatch():
+    target = _combined(0.01, 0.02)
+    before = target.state_dict()
+    with pytest.raises(ValueError, match=r"regularizers\.2"):
+        target.load_state_dict(_wrong_components())
+    assert target.state_dict() == before
+
+
+# K-595: once K-574 detects the mismatch, validation must precede all writes.
+@pytest.mark.parametrize("parameter", [True, False])
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.xfail(strict=True, reason="K-574")
+def test_penalty_load_is_atomic(lunar, parameter, strict):
+    first, last = Dense(3), Dense(2)
+    model = Sequential(first, last)
+    first.initialize((4,))
+    last.initialize((3,))
+    owner = last.W if parameter else last
+    owner.regularizer = _combined(0.01, 0.02)
+    before = model.state_dict()
+    state = model.state_dict()
+    state["0"]["W"]["master_data"].fill(42)
+    entry = state["1"]["W"] if parameter else state["1"]
+    entry["regularizer"] = _wrong_components()
+    path = r"1\.W\." if parameter else r"1\."
+    with pytest.raises(ValueError, match=path + r"regularizer\.regularizers\.2"):
+        model.load_state_dict(state, strict=strict)
+    np.testing.assert_equal(model.state_dict(), before)
+
+
+@pytest.mark.xfail(strict=True, reason="K-574")
+def test_attached_penalties_restore(lunar):
+    layer = Dense(2)
+    layer.initialize((3,))
+    layer.regularizer = reg.ElasticNet(0.17, 0.34)
+    layer.W.regularizer = _combined(0.17, 0.34)
+    state = layer.state_dict()
+    layer.regularizer = reg.ElasticNet(0.01, 0.02)
+    layer.W.regularizer = _combined(0.01, 0.02)
+    layer.load_state_dict(state)
+    assert (layer.regularizer.l1.lam, layer.regularizer.l2.lam) == (0.17, 0.34)
+    assert [r.lam for r in layer.W.regularizer.regularizers] == [0.17, 0.34, 0.17]
