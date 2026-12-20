@@ -280,3 +280,18 @@ def test_loading_parameter_state_updates_master_and_future_compute(lunar, requir
         (compute * compute).sum().backward()
         (reference * reference).sum().backward()
         assert_close_torch(target.grad, reference.grad)
+
+
+@pytest.mark.parametrize("field", ["master_data", "master_grad"])
+@pytest.mark.parametrize("saved", [(1,), (2, 3)])
+@pytest.mark.xfail(strict=True, reason="K-447")
+def test_parameter_load_shape_mismatch(lunar, field, saved):
+    target = lunar.Parameter(np.arange(3.), requires_grad=True)
+    target.grad = np.full(3, 2.)
+    state = {"master_data": np.full(3, 7.), field: np.ones(saved)}
+    with pytest.raises(ValueError) as error:
+        target.load_state_dict(state)
+    message = str(error.value)
+    assert field in message and str(saved) in message and "(3,)" in message
+    np.testing.assert_array_equal(target.data, np.arange(3.))
+    np.testing.assert_array_equal(target.grad, np.full(3, 2.))

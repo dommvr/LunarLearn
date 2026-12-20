@@ -1,0 +1,446 @@
+"""Module checkpoints: D-065 (cycles) and D-123 (validation before writes)."""
+
+import re
+
+import numpy as np
+import pytest
+import torch
+from torch import nn
+
+from lunarlearn.core import Parameter, Tensor
+from lunarlearn.core.backend import backend
+from lunarlearn.nn.container import ModuleList, Sequential
+from lunarlearn.nn.layers import (
+    LSTM, BaseLayer, BatchNorm1D, BatchNorm2D, Conv2D, Dense, Dropout,
+    GlobalAveragePool2D, LayerNorm, MaxPool2D, ReLU,
+)
+from lunarlearn.nn.module import Module
+from lunarlearn.nn.normalization import WeightNorm
+from lunarlearn.nn.transformer import Transformer
+from tests.helpers import assert_close_torch
+
+
+def _paths(message, *paths):
+    for path in paths:
+        assert re.search(rf"(?<![\w.]){re.escape(path)}(?!\w|\.\w)", message), message
+
+
+def _container(kind):
+    layers = [Dense(3), BatchNorm1D(), Dense(2)]
+    model = Sequential(*layers) if kind == "seq" else ModuleList(layers)
+    model(Tensor(np.arange(12.).reshape(4, 3)))
+    return model
+
+
+def _reference(kind, model):
+    layers = [nn.Linear(3, 3), nn.BatchNorm1d(3), nn.Linear(3, 2)]
+    ref = nn.Sequential(*layers) if kind == "seq" else nn.ModuleList(layers)
+    ref.double()
+    with torch.no_grad():
+        for index, other in enumerate(ref):
+            layer = model.get_submodule(str(index))
+            for name, value in other.named_parameters():
+                param = layer.W if name == "weight" else layer.b
+                value.copy_(torch.from_numpy(param.data).reshape_as(value))
+        for name in ("running_mean", "running_var"):
+            getattr(ref[1], name).copy_(torch.from_numpy(getattr(model.get_submodule("1"), name)).flatten())
+    return ref
+
+
+@pytest.mark.parametrize("kind", ["seq", "list"])
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.xfail(strict=True, reason="K-592")
+def test_all_key_differences(lunar, kind, strict):
+    source, target = _container(kind), _container(kind)
+    target.get_submodule("0").b.data[...] = -2
+    source.eval()
+    source.get_submodule("0").lr_scale = 0.25
+    source.get_submodule("0").frozen = True
+    source.get_submodule("1").running_mean[...] = 7
+    source.get_submodule("1").running_var[...] = 9
+    state = source.state_dict()
+    ref = _reference(kind, target)
+    weights = _reference(kind, source).state_dict()
+    del state["0"]["b"], state["1"]["running_var"]
+    state["3"] = state.pop("2")
+    state["0"]["extra"] = state["0"]["W"]
+    state["1"]["obsolete"] = True
+    del weights["0.bias"], weights["1.running_var"]
+    for field in ("weight", "bias"):
+        weights[f"3.{field}"] = weights.pop(f"2.{field}")
+    weights["0.extra"] = weights["0.weight"]
+    weights["1.obsolete"] = torch.tensor(True)
+
+    missing = ["0.b", "1.running_var", "2"]
+    extra = ["0.extra", "1.obsolete", "3"]
+    if strict:
+        with pytest.raises(RuntimeError) as torch_error:
+            ref.load_state_dict(weights, strict=True)
+        _paths(str(torch_error.value), "0.bias", "1.running_var", "2.weight", "2.bias",
+               "0.extra", "1.obsolete", "3.weight", "3.bias")
+        before = target.state_dict()
+        with pytest.raises(KeyError) as error:
+            target.load_state_dict(state, strict=True)
+        _paths(str(error.value), *missing, *extra)
+        np.testing.assert_equal(target.state_dict(), before)
+    else:
+        result = ref.load_state_dict(weights, strict=False)
+        assert sorted(result.missing_keys) == ["0.bias", "1.running_var", "2.bias", "2.weight"]
+        assert sorted(result.unexpected_keys) == ["0.extra", "1.obsolete", "3.bias", "3.weight"]
+        absent, unexpected = target.load_state_dict(state, strict=False)
+        assert sorted(absent) == missing
+        assert sorted(unexpected) == extra
+        actual = _reference(kind, target).state_dict()
+        for key, tensor in ref.state_dict().items():
+            torch.testing.assert_close(actual[key], tensor, rtol=0, atol=0)
+        assert target.get_submodule("0").frozen and not target.get_submodule("0").training
+        assert target.get_submodule("0").lr_scale == 0.25
+
+
+@pytest.mark.parametrize("key", ["b", "extra", "obsolete"])
+@pytest.mark.xfail(strict=True, reason="K-592")
+def test_default_strict(lunar, key):
+    model = _container("seq")
+    state = model.state_dict()
+    if key == "b":
+        del state["0"][key]
+    else:
+        state["0"][key] = state["0"]["W"] if key == "extra" else 42
+    with pytest.raises(KeyError) as error:
+        model.load_state_dict(state)
+    _paths(str(error.value), f"0.{key}")
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.xfail(strict=True, reason="K-592")
+def test_wrong_child_type_is_atomic(lunar, strict):
+    model = _container("seq")
+    before = model.state_dict()
+    state = _container("seq").state_dict()
+    state["0"]["training"] = False
+    state["1"]["running_var"][...] = 27
+    state["2"]["_type"] = "Dropout"
+    with pytest.raises((ValueError, KeyError, TypeError)) as error:
+        model.load_state_dict(state, strict=strict)
+    _paths(str(error.value), "2")
+    np.testing.assert_equal(model.state_dict(), before)
+
+
+def test_missing_settings_are_optional(lunar):
+    layer = _container("seq").get_submodule("0")
+    state = layer.state_dict()
+    settings = dict(training=False, lr_scale=0.4, frozen=True, base_lr=0.2,
+                    weight_decay=0.1, weight_decay_scale=0.3, decay_exempt=True)
+    for name, value in settings.items():
+        state.pop(name, None)
+        setattr(layer, name, value)
+    state["W"]["master_data"][...] = 5
+    layer.load_state_dict(state)
+    for name, value in settings.items():
+        assert getattr(layer, name) == value
+    np.testing.assert_array_equal(layer.W.data, 5)
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.xfail(strict=True, reason="K-592")
+def test_complete_layer_state(lunar, strict):
+    source, target = _container("seq"), _container("seq")
+    layer = target.get_submodule("0")
+    state = source.get_submodule("0").state_dict()
+    del state["lr_scale"]
+    layer.lr_scale = 0.125
+    assert layer.load_state_dict(state, strict=strict) == ([], [])
+    assert layer.lr_scale == 0.125
+    np.testing.assert_array_equal(layer.W.data, state["W"]["master_data"])
+
+
+@pytest.mark.xfail(strict=True, reason="K-592")
+def test_nested_module_error_is_atomic(lunar):
+    model = Module()
+    model.block = _container("seq")
+    before = model.state_dict()
+    state = model.state_dict()
+    state["training"] = False
+    state["block"]["0"]["W"]["master_data"][...] = 13
+    state["block"]["1"]["running_mean"][...] = -5
+    del state["block"]["2"]["b"]
+    state["block"]["2"]["unknown"] = 42
+    with pytest.raises(KeyError) as error:
+        model.load_state_dict(state)
+    _paths(str(error.value), "block.2.b", "block.2.unknown")
+    np.testing.assert_equal(model.state_dict(), before)
+
+
+@pytest.mark.parametrize("case", ["legacy", "broadcast", "bias", "gradient"])
+@pytest.mark.parametrize("lazy", [False, True])
+# K-592 masks K-447 until the loader accepts strict=False.
+@pytest.mark.parametrize("strict", [
+    pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-447")),
+    pytest.param(False, marks=pytest.mark.xfail(strict=True, reason="K-592")),
+])
+def test_shape_mismatch(lunar, case, lazy, strict):
+    x = Tensor(np.arange(24.).reshape(2, 3, 4))
+    if case in ("bias", "gradient"):
+        layer, ref = Dense(3), nn.Linear(4, 3)
+        field, saved = "b", (1,)
+    else:
+        axis = None if case == "broadcast" else -1
+        layer = LayerNorm(axis=axis)
+        ref = nn.LayerNorm((3, 4) if axis is None else 4)
+        field, saved = "W", (4,) if axis is None else (1, 3, 4)
+    layer(x)
+    expected = getattr(layer, field).shape
+    state = layer.state_dict()
+    entry = "master_grad" if case == "gradient" else "master_data"
+    state[field][entry] = np.ones(saved)
+    state["training"] = False
+    if field == "b":
+        state["W"]["master_data"][...] = 12
+    if case != "gradient":
+        key = "bias" if field == "b" else "weight"
+        weights = ref.state_dict()
+        weights[key] = torch.ones(saved)
+        with pytest.raises(RuntimeError, match=f"size mismatch for {key}"):
+            ref.load_state_dict(weights, strict=strict)
+
+    options = {} if strict else {"strict": False}
+    if lazy:
+        layer = Dense(3) if field == "b" else LayerNorm(axis=axis)
+        layer.load_state_dict(state, **options)
+        with pytest.raises(ValueError) as error:
+            layer(x)
+    else:
+        before = layer.state_dict()
+        with pytest.raises(ValueError) as error:
+            layer.load_state_dict(state, **options)
+        np.testing.assert_equal(layer.state_dict(), before)
+    message = str(error.value)
+    assert re.search(rf"\b{field}\b", message)
+    assert str(saved) in message and str(expected) in message
+
+
+class _Affine(BaseLayer):
+    def __init__(self):
+        super().__init__(trainable=True)
+        self.scale = Parameter(np.ones(1))
+        self.offset = None
+
+    def initialize(self, input_shape):
+        self.offset = Parameter(np.zeros(input_shape[-1]))
+
+    def forward(self, x):
+        if self.offset is None:
+            self.initialize(x.shape)
+        return x * self.scale.to_compute() + self.offset.to_compute()
+
+
+@pytest.mark.xfail(strict=True, reason="K-305")
+def test_partly_lazy_layer(lunar):
+    source, target = _Affine(), _Affine()
+    x = Tensor(np.arange(6.).reshape(2, 3))
+    source(x)
+    source.scale.data[...] = 3
+    source.offset.data[...] = [-1, 2, 4]
+    target.load_state_dict(source.state_dict())
+    np.testing.assert_array_equal(target.scale.data, source.scale.data)
+    np.testing.assert_array_equal(target(x).data, source(x).data)
+    np.testing.assert_array_equal(target.offset.data, source.offset.data)
+
+
+# K-592 masks K-328 until the loader accepts strict=False.
+@pytest.mark.parametrize("strict", [
+    pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-328")),
+    pytest.param(False, marks=pytest.mark.xfail(strict=True, reason="K-592")),
+])
+def test_legacy_dropout(lunar, strict):
+    layer = Dropout(0.5)
+    state = dict(layer.state_dict(), keep_prob=0.8)
+    if strict:
+        with pytest.raises(KeyError, match="keep_prob"):
+            layer.load_state_dict(state)
+    else:
+        result = layer.load_state_dict(state, strict=False)
+        assert "keep_prob" not in layer.state_dict()
+        layer.initialize((2, 3))
+        assert "keep_prob" not in layer.state_dict()
+        assert result == ([], ["keep_prob"])
+    assert layer.keep_prob == 0.5
+
+
+class _Parent(Module):
+    def __init__(self, kind):
+        super().__init__()
+        self.child = Dense(2)
+        self.child.parent = {
+            "direct": self, "list": [self], "seq": Sequential(self), "modules": ModuleList([self]),
+        }[kind]
+
+    def forward(self, x):
+        return self.child(x)
+
+
+@pytest.mark.parametrize("kind", ["direct", "list", "seq", "modules"])
+@pytest.mark.xfail(strict=True, reason="K-302")
+def test_parent_cycle(lunar, kind):
+    source, target = _Parent(kind), _Parent(kind)
+    x = Tensor(np.arange(6.).reshape(2, 3))
+    expected = source(x)
+    state = source.state_dict()
+    if kind == "direct":
+        assert "parent" not in state["child"]
+    target.load_state_dict(state)
+    np.testing.assert_array_equal(target(x).data, expected.data)
+    link = target.child.parent
+    if kind == "seq":
+        assert link.get_submodule("0") is target
+    else:
+        assert (link if kind == "direct" else link[0]) is target
+
+
+def test_shared_layer_has_both_paths(lunar):
+    layer = Dense(3)
+    model = Sequential(layer, layer)
+    model(Tensor(np.eye(3)))
+    state = model.state_dict()
+    for path in ("0", "1"):
+        np.testing.assert_array_equal(state[path]["W"]["master_data"], layer.W.data)
+
+
+def _decoder():
+    return Transformer(decoder_only=True, d_model=8, n_heads=2, vocab_size=17,
+                       max_len=8, pos_mode="rotary", n_dec_layers=1, ff_dim=16)
+
+
+@pytest.mark.parametrize("warm", [False, True])
+@pytest.mark.parametrize("changed", [
+    None,
+    *[pytest.param(name, marks=pytest.mark.xfail(strict=True, reason="K-471"))
+      for name in ("linear", "enc_embedding", "dec_embedding")],
+])
+def test_tied_weight(lunar, warm, changed):
+    source, target = _decoder(), _decoder()
+    tokens = Tensor([[1, 2, 3]], dtype=np.int64)
+    expected = source(tokens)[0]
+    state = source.state_dict()
+    if warm:
+        target(tokens)
+    if changed:
+        before = target.state_dict()
+        state[changed]["W"]["master_data"] += 1
+        with pytest.raises(ValueError) as error:
+            target.load_state_dict(state)
+        message = str(error.value)
+        paths = ["linear", "enc_embedding", "dec_embedding"]
+        assert f"{changed}.W" in message
+        assert any(f"{name}.W" in message for name in paths if name != changed)
+        np.testing.assert_equal(target.state_dict(), before)
+    else:
+        target.load_state_dict(state)
+        np.testing.assert_array_equal(target(tokens)[0].data, expected.data)
+        assert target.linear.W is target.enc_embedding.W is target.dec_embedding.W
+
+
+def _cnn():
+    layers = []
+    for i, filters in enumerate((32, 48, 64, 96, 128, 128), start=1):
+        layers.extend([Conv2D(filters, 3, padding=1, bias=False), BatchNorm2D(), ReLU()])
+        if i in (1, 3, 4):
+            layers.append(MaxPool2D(2, 2))
+    return Sequential(*layers, GlobalAveragePool2D(), Dense(10))
+
+
+_CASES = [
+    pytest.param(_cnn, (2, 3, 8, 8), id="cnn"),
+    pytest.param(_decoder, (2, 4), id="decoder"),
+    pytest.param(lambda: LSTM(4, return_sequences=True), (2, 3, 5), id="lstm"),
+    pytest.param(BatchNorm1D, (4, 3), id="batchnorm"),
+    pytest.param(lambda: Dense(3).set_param("W", normalization=WeightNorm), (4, 5), id="weightnorm"),
+]
+
+
+def _check_device(state, device):
+    if isinstance(state, dict):
+        for value in state.values():
+            _check_device(value, device)
+    elif isinstance(state, (list, tuple)):
+        for value in state:
+            _check_device(value, device)
+    elif backend.is_array(state):
+        assert backend.device_of(state) == device
+
+
+def _round_trip(factory, shape, start, end):
+    is_decoder = factory is _decoder
+    data = np.random.randint(1, 17, shape) if is_decoder else np.random.randn(*shape)
+    dtype = "float64" if start == end == "cpu" else "float32"
+
+    def run(model):
+        x = Tensor(data, dtype=backend.xp.int64 if is_decoder else backend.DTYPE)
+        out = model(x)
+        return out[0] if is_decoder else out
+
+    if start == "gpu":
+        backend.use_gpu(warmup=False)
+    backend.set_dtype(dtype)
+    source = factory()
+    run(source)
+    if isinstance(source, Dense):
+        source.W.normalization.g.data[...] *= 1.7
+    source.eval()
+    expected = run(source)
+    state = source.state_dict()
+    _check_device(state, start)
+    if end == "gpu":
+        backend.use_gpu(warmup=False)
+    else:
+        backend.use_cpu()
+    backend.set_dtype(dtype)
+    target = factory()
+    target.load_state_dict(state)
+    actual = run(target)
+    assert actual.device == end
+    _check_device(target.state_dict(), end)
+    assert_close_torch(actual, expected)
+
+
+@pytest.mark.parametrize("factory,shape", _CASES)
+def test_first_forward(lunar, factory, shape):
+    _round_trip(factory, shape, "cpu", "cpu")
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("factory,shape", _CASES)
+@pytest.mark.parametrize("start,end", [("cpu", "gpu"), ("gpu", "cpu")])
+def test_first_forward_across_devices(lunar, gpu, factory, shape, start, end):
+    _round_trip(factory, shape, start, end)
+
+
+@pytest.mark.parametrize("kind", ["seq", "list", "module"])
+@pytest.mark.xfail(strict=True, reason="K-592")
+def test_complete_state_returns_empty_lists(lunar, kind):
+    if kind == "module":
+        model = Module()
+        model.child = _container("seq")
+    else:
+        model = _container(kind)
+    assert model.load_state_dict(model.state_dict()) == ([], [])
+
+
+def test_restored_dense_backward(lunar):
+    source, target = Dense(3), Dense(3)
+    x = Tensor(np.arange(8.).reshape(2, 4), requires_grad=True)
+    source(x)
+    target.load_state_dict(source.state_dict())
+    ref = nn.Linear(4, 3).double()
+    ref.load_state_dict({"weight": torch.from_numpy(source.W.data),
+                         "bias": torch.from_numpy(source.b.data.flatten())})
+    inputs = torch.tensor(x.data, requires_grad=True)
+    expected = ref(inputs)
+    actual = target(x)
+    assert_close_torch(actual, expected)
+    grad = np.arange(6.).reshape(2, 3)
+    expected.backward(torch.from_numpy(grad))
+    actual.backward(grad)
+    assert_close_torch(x.grad, inputs.grad)
+    assert_close_torch(target.W.grad, ref.weight.grad)
+    assert_close_torch(target.b.grad, ref.bias.grad.reshape(1, 3))
