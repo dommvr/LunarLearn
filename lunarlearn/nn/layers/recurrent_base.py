@@ -22,9 +22,11 @@ class _RecurrentLayer(BaseLayer):
         super().load_state_dict({k: v for k, v in state.items() if k not in ("h_state", "c_state")})
 
     @staticmethod
-    def _check_state_shape(state, expected, stored):
+    def _check_state_shape(state, expected, stored, name=None):
         if state.shape != expected:
             source = "stored state" if stored else "initial_state"
+            if name is not None:
+                source = f"{source} {name}"
             hint = "call reset_state() before changing the input shape" if stored else "provide a matching initial_state"
             raise ValueError(f"{source} has shape {state.shape}, but the input needs {expected}; {hint}")
 
@@ -116,8 +118,8 @@ class RecurrentBase(_RecurrentLayer):
             axis 1, paired with the final state if requested.
 
         Raises:
-            ValueError: If a state shape differs from (batch, hidden_size) or
-                recurrent_keep_prob is outside (0, 1].
+            ValueError: If the LSTM state is not a pair (h, c), a state shape
+                differs from (batch, hidden_size) or recurrent_keep_prob is outside (0, 1].
         """
         from lunarlearn.core.tensor.utils import RecurrentDropout
 
@@ -130,14 +132,16 @@ class RecurrentBase(_RecurrentLayer):
 
         is_lstm = isinstance(self.cell, LSTMCell)
         if is_lstm:
+            if not isinstance(state, (tuple, list)) or len(state) != 2:
+                raise ValueError("LSTM initial_state must be a pair (h, c) of hidden and cell states")
             h, c = state
         else:
             h = state
 
         expected = (batch_size, self.hidden_size)
-        self._check_state_shape(h, expected, initial_state is None)
+        self._check_state_shape(h, expected, initial_state is None, "h" if is_lstm else None)
         if is_lstm:
-            self._check_state_shape(c, expected, initial_state is None)
+            self._check_state_shape(c, expected, initial_state is None, "c")
 
         dropout = RecurrentDropout(expected, self.recurrent_keep_prob, self.training)
         if not self.cell.is_initialized():

@@ -188,16 +188,25 @@ class Parameter(Stateful):
 
         Active autocast selects its dtype override or the backend compute dtype.
         Outside active autocast the copy keeps the master dtype, even when mixed
-        precision is configured. Backward accumulates gradients from all copies
-        into `master.grad` in the master dtype.
+        precision is configured. Normalization runs in master precision before
+        casting. Backward accumulates gradients from all copies into `master.grad`
+        in the master dtype.
 
         Returns:
             Tensor: Compute weights with the master's shape, after optional normalization.
         """
-        self.compute = self._compute_copy()
+        if self.normalization is None:
+            self.compute = self._compute_copy()
+        else:
+            from lunarlearn.amp import amp
 
-        if self.normalization is not None:
-            self.compute = self.normalization(self.compute)
+            # Keep norms and power iteration in master precision. Only the
+            # resulting weight participates in the layer's low-precision op.
+            with amp._suspend_casting():
+                self.compute = self.normalization(self.master.clone())
+            if amp.STATE.enabled:
+                dtype = amp.STATE.compute_dtype
+                self.compute = self.compute.astype(backend.C_DTYPE if dtype is None else dtype, copy=False)
 
         self._share_activation_hooks()
         return self.compute

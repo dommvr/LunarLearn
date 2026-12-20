@@ -21,10 +21,8 @@ _MODES = ["cpu", pytest.param("gpu", marks=pytest.mark.gpu), pytest.param("amp",
 
 # K-097 prevents WeightNorm construction (then K-399) and the dense
 # spectral product (then K-015). With dim=1, u has the wrong size first.
-_BROKEN = pytest.mark.xfail(strict=True, reason="K-097")
-_AXIS = pytest.mark.xfail(strict=True, reason="K-400")
 _PAIRS = [
-    pytest.param(case, cls, marks=_AXIS if cls is SpectralNorm and case != "dense" else _BROKEN)
+    pytest.param(case, cls)
     for case in _CASES for cls in (WeightNorm, SpectralNorm)
 ]
 
@@ -176,7 +174,6 @@ def test_five_steps(lunar, monkeypatch, cls, case, mode):
     _compare(layer, layer, case, 2, train=True, mixed=mode == "amp")
 
 
-@_BROKEN
 @pytest.mark.parametrize("case,unit_axes", [("dense", (0,)), ("transposed", (1,)), ("conv", (0, 1))])
 def test_weight_parameters(lunar, case, unit_axes):
     layer = _configured(case, WeightNorm)
@@ -189,7 +186,6 @@ def test_weight_parameters(lunar, case, unit_axes):
     assert len(layer.parameters()) == 3 and set(layer.parameters()) == {v, norm.g, layer.b}
 
 
-@_BROKEN
 def test_weight_zero_row(lunar):
     v = Parameter([[0., 0.], [3., 4.]])
     norm = WeightNorm(v, epsilon=1e-6)
@@ -201,7 +197,6 @@ def test_weight_zero_row(lunar):
         assert np.isfinite(array).all()
 
 
-@_BROKEN
 @pytest.mark.parametrize("columns", [2, 3])
 def test_spectral_gradient(lunar, columns):
     # On a nonsymmetric square matrix swapping u and v is shape-compatible.
@@ -227,7 +222,6 @@ def test_spectral_gradient(lunar, columns):
     assert not norm.u.requires_grad and norm.u.grad is None
 
 
-@_AXIS
 @pytest.mark.parametrize("groups", [1, 2])
 def test_conv_singular_value(lunar, groups):
     layer = Conv2D(3 * groups, (2, 3), groups=groups)
@@ -264,7 +258,6 @@ def _check_iterations(model, layer):
 
 
 # Once the array product works, K-576 updates u even during evaluation.
-@_BROKEN
 def test_power_iteration_train_eval(lunar):
     layer = Dense(3).set_param("W", normalization=SpectralNorm)
     layer.initialize((4,))
@@ -272,7 +265,7 @@ def test_power_iteration_train_eval(lunar):
 
 
 # K-097 masks K-399 (extra v) and K-577 (g ignores weight settings).
-@pytest.mark.parametrize("cls", [pytest.param(WeightNorm, marks=_BROKEN), SpectralNorm])
+@pytest.mark.parametrize("cls", [pytest.param(WeightNorm), SpectralNorm])
 def test_parameter_settings(lunar, cls):
     layer = Dense(3).set_param("W", frozen=True, decay_exempt=True, lr_scale=0.25, normalization=cls)
     layer.initialize((4,))
@@ -280,7 +273,6 @@ def test_parameter_settings(lunar, cls):
         assert param.frozen and param.decay_exempt and param.lr_scale == 0.25
 
 
-@_BROKEN
 @pytest.mark.parametrize("case", _CASES)
 @pytest.mark.parametrize("cls", [WeightNorm, SpectralNorm])
 def test_lazy_restore(lunar, case, cls):
@@ -318,7 +310,7 @@ def _arrays(layer):
         yield layer.W.normalization.u.data
 
 
-@pytest.mark.parametrize("cls", [pytest.param(WeightNorm, marks=_BROKEN), SpectralNorm])
+@pytest.mark.parametrize("cls", [pytest.param(WeightNorm), SpectralNorm])
 def test_independent_loads(lunar, cls):
     source = _populated(cls)
     state = source.state_dict()
@@ -338,8 +330,8 @@ def test_independent_loads(lunar, cls):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("cls", [
-    pytest.param(WeightNorm, marks=_BROKEN),
-    pytest.param(SpectralNorm, marks=pytest.mark.xfail(strict=True, reason="K-575")),
+    pytest.param(WeightNorm),
+    pytest.param(SpectralNorm),
 ])
 def test_load_across_devices(lunar, gpu, cls):
     source = _populated(cls)

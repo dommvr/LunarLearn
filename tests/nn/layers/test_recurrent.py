@@ -620,7 +620,6 @@ def test_compute_after_error(lunar, cls, monkeypatch):
     _check(layer.cell, _random(3, 3), _state(layer.cell, 3))
 
 
-@pytest.mark.xfail(strict=True, reason="K-480")
 @pytest.mark.parametrize("batch,length", [(2, None), (3, None), (2, 1), (2, 3)])
 def test_lstm_requires_pair(lunar, batch, length):
     # A two-row tensor unpacks successfully but its rows are not h and c.
@@ -629,7 +628,6 @@ def test_lstm_requires_pair(lunar, batch, length):
         LSTM(4)(_random(batch, 2, 3), initial_state=state)
 
 
-@pytest.mark.xfail(strict=True, reason="K-480")
 @pytest.mark.parametrize("name", ["h", "c"])
 def test_lstm_names_bad_state(lunar, name):
     state = tuple(_random(3, 5 if key == name else 4) for key in ("h", "c"))

@@ -189,6 +189,8 @@ class BaseLayer(Module):
                     setattr(param, k, v)
                 else:
                     setattr(param, k, v)
+            if "normalization" in settings and hasattr(param.normalization, "_bind_layer"):
+                param.normalization._bind_layer(self, name)
     
     # -------------------------------
     # Abstracts (implemented in child)

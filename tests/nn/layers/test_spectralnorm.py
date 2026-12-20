@@ -23,10 +23,6 @@ from tests.nn.normalization.test_reparametrization import (
 )
 
 
-_WRAPPER = pytest.mark.xfail(strict=True, reason="K-400")
-
-
-@_WRAPPER
 @pytest.mark.parametrize("case", ["dense", "conv"])
 @pytest.mark.parametrize("lazy", [True, False])
 def test_one_forward(lunar, case, lazy):
@@ -42,7 +38,6 @@ def test_one_forward(lunar, case, lazy):
             assert isinstance(layer.W.normalization, SpectralParam)
 
 
-@_WRAPPER
 @pytest.mark.parametrize("case", ["dense", "conv"])
 def test_normalized_first_call(lunar, case):
     # One output makes the matrix rank one. The first power step is exact
@@ -77,13 +72,11 @@ def test_wrapped_layer_visible(lunar, case):
     assert model.training and layer.training
 
 
-@_WRAPPER
 @pytest.mark.parametrize("case", ["dense", "conv"])
 def test_wrapped_restore(lunar, case):
     _check_restore(lambda: SpectralNorm(_layer(case)), case)
 
 
-@_WRAPPER
 def test_wrapped_power_iteration(lunar):
     layer = Dense(3)
     model = SpectralNorm(layer)
@@ -93,7 +86,6 @@ def test_wrapped_power_iteration(lunar):
 
 
 # K-400 prevents delegation to the parametrization (K-097, then K-015).
-@_WRAPPER
 @pytest.mark.parametrize("case", ["dense", "conv"])
 @pytest.mark.parametrize("mode", _MODES[:2])
 def test_wrapper_against_torch(lunar, monkeypatch, case, mode):
@@ -105,7 +97,6 @@ def test_wrapper_against_torch(lunar, monkeypatch, case, mode):
     _compare(model, layer, case, 3)
 
 
-@_WRAPPER
 @pytest.mark.slow
 @pytest.mark.parametrize("case", ["dense", "conv"])
 @pytest.mark.parametrize("mode", _MODES)
