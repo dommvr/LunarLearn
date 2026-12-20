@@ -12,7 +12,7 @@ from lunarlearn.data.dataloader.dataloader import DataLoader
 from lunarlearn.data.dataloader.datasets import ArrayDataset
 from lunarlearn.nn import regularizers as reg
 from lunarlearn.nn.container import Sequential
-from lunarlearn.nn.layers import Dense
+from lunarlearn.nn.layers import GRU, LSTM, RNN, Dense
 from lunarlearn.nn.loss import CrossEntropy
 from lunarlearn.nn.module import Module
 from lunarlearn.nn.optim.optimizers import SGD
@@ -288,3 +288,130 @@ def test_empty_composite(lunar):
     model.W = Parameter(np.ones((2, 2)))
     assert empty.loss(model.W).data.item() == 0
     assert empty(model).data.item() == 0
+
+
+# ---------------------------------------------------------------- review F3.25N-C (D-076)
+
+@pytest.mark.parametrize("setting", ["decay_exempt", "frozen"])
+def test_layer_exclusion(lunar, setting):
+    kept, excluded = Dense(2, bias=False), Dense(2, bias=False)
+    kept.initialize((3,))
+    excluded.initialize((2,))
+    setattr(excluded, setting, True)
+    w = to_torch(kept.W.data, requires_grad=True)
+    _check(reg.L1(0.17)(Sequential(kept, excluded)), 0.17 * w.abs().sum(), (kept.W, w))
+    assert excluded.W.grad is None or not excluded.W.grad.any()
+
+
+# Gate weights by name. Every other recurrent parameter is a bias (K-565).
+_RECURRENT_WEIGHTS = [
+    (RNN, {"Wxh", "Whh"}),
+    (LSTM, {"Wi", "Wf", "Wo", "Wg", "Ui", "Uf", "Uo", "Ug"}),
+    (GRU, {"Wz", "Wr", "Wh", "Uz", "Ur", "Uh"}),
+]
+
+
+@pytest.mark.parametrize("cls,weights", _RECURRENT_WEIGHTS, ids=lambda v: getattr(v, "__name__", ""))
+def test_recurrent_biases(lunar, cls, weights):
+    model = Sequential(cls(3))
+    model(lunar.Tensor(np.random.default_rng(4).normal(size=(2, 4, 3))))
+    named = dict(model.named_parameters())
+    for param in named.values():
+        param.data[...] += 1  # Nonzero biases expose any bias in the penalty.
+    pairs = [(p, to_torch(p.data, requires_grad=True))
+             for name, p in named.items() if name.rsplit(".", 1)[-1] in weights]
+    assert len(pairs) == len(weights) < len(named)
+    expected = 0.17 * sum(w.abs().sum() for _, w in pairs)
+    _check(reg.L1(0.17)(model), expected, *pairs)
+
+
+@pytest.mark.parametrize("mode", ["override", "additive"])
+def test_local_precedence_nested(lunar, mode):
+    layer = Dense(2, bias=False)
+    layer.initialize((3,))
+    layer.regularizer = reg.L1(0.31)
+    layer.W.regularizer = reg.L1(0.05)
+    inner = reg.L1(0.1, combine_mode="additive") + reg.L1(0.07)
+    penalty = reg.CompositeRegularizer([inner, reg.L1(0.02)], combine_mode=mode)
+    # Override keeps only the parameter setting. Additive counts each level once.
+    factor = 0.05 if mode == "override" else 0.19 + 0.31 + 0.05
+    w = to_torch(layer.W.data, requires_grad=True)
+    _check(penalty(Sequential(layer)), factor * w.abs().sum(), (layer.W, w))
+
+
+def _constrained_model():
+    first, second = Dense(2), Dense(2, bias=False)
+    first.initialize((3,))
+    second.initialize((2,))
+    xp = backend.xp
+    first.W.data[...] = xp.asarray([[3., 0.1, 0.], [0.2, 0.3, 0.1]])
+    first.b.data[...] = xp.asarray([[5., -4.]])
+    second.W.data[...] = xp.asarray([[2., 2.], [0.1, 0.1]])
+    second.decay_exempt = True
+    return first, second
+
+
+def test_max_norm_composite_scope(lunar):
+    first, second = _constrained_model()
+    w1, b1, w2 = (to_torch(p.data, requires_grad=True) for p in (first.W, first.b, second.W))
+    trainer = Trainer(Sequential(first, second), SGD(learning_rate=0.01), CrossEntropy(eps=0))
+    trainer.regularization(reg.L1(0.0) + reg.MaxNorm(1., axis=1))
+    rng = np.random.default_rng(0)
+    x, y = rng.normal(size=(3, 3)), np.array([0, 1, 1])
+    trainer.train(DataLoader(ArrayDataset(x, y), batch_size=3, shuffle=False))
+    loss = F.cross_entropy(F.linear(F.linear(to_torch(x), w1, b1[0]), w2), to_torch(y))
+    grads = torch.autograd.grad(loss, (w1, b1, w2))
+    w1, b1, w2 = (t - 0.01 * g for t, g in zip((w1, b1, w2), grads, strict=True))
+    # Only the global weight is projected. The bias and the exempt layer keep the SGD update.
+    w1 = w1 / torch.linalg.vector_norm(w1, dim=1, keepdim=True).clamp_min(1)
+    for actual, expected in zip((first.W, first.b, second.W), (w1, b1, w2), strict=True):
+        assert_close_torch(actual.data, expected, atol=1e-12, rtol=1e-12)
+
+
+def test_max_norm_after_skipped_step(lunar):
+    first, _ = _constrained_model()
+    before = first.W.data.copy()
+    trainer = Trainer(Sequential(first), SGD(learning_rate=0.01), CrossEntropy(eps=0))
+    trainer.regularization(reg.MaxNorm(1., axis=1))
+    x = np.full((3, 3), np.nan)
+    with np.errstate(invalid="ignore"):
+        trainer.train(DataLoader(ArrayDataset(x, np.array([0, 1, 1])), batch_size=3, shuffle=False))
+    assert trainer.trained_steps == 0
+    np.testing.assert_array_equal(first.W.data, before)
+
+
+@pytest.mark.gpu
+def test_max_norm_after_amp_overflow(lunar, gpu, monkeypatch):
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    lunar.set_scaling_factor(2.0 ** 100)  # The scaled loss overflows float16 gradients.
+    first, _ = _constrained_model()
+    before = gpu.asnumpy(first.W.data).copy()
+    trainer = Trainer(Sequential(first), SGD(learning_rate=0.01), CrossEntropy(eps=0))
+    trainer.regularization(reg.MaxNorm(1., axis=1))
+    x = np.random.default_rng(0).normal(size=(3, 3))
+    trainer.train(DataLoader(ArrayDataset(x, np.array([0, 1, 1])), batch_size=3, shuffle=False), train_amp=True)
+    assert trainer.trained_steps == 0
+    np.testing.assert_array_equal(gpu.asnumpy(first.W.data), before)
+
+
+@pytest.mark.parametrize("mode", ["override", "additive"])
+def test_information_bottleneck_in_composite(lunar, mode):
+    rng = np.random.default_rng(8)
+    layer = Dense(2, bias=False)
+    layer.initialize((3,))
+    layer.regularizer = reg.L1(0.31)
+    model = Sequential(layer)
+    # Latent statistics are activations, not parameters.
+    model.mu = lunar.Tensor(rng.normal(size=(4, 2)), requires_grad=True)
+    model.logvar = lunar.Tensor(rng.normal(size=(4, 2)), requires_grad=True)
+    w, mu, logvar = (to_torch(t, requires_grad=True) for t in (layer.W, model.mu, model.logvar))
+    penalty = reg.CompositeRegularizer(
+        [reg.L2(0.2), reg.InformationBottleneck(0.17) + reg.GroupLasso(0.1)], combine_mode=mode)
+    kl = 0.085 * (mu.square() + logvar.exp() - logvar - 1).sum()
+    local = 0.31 * w.abs().sum()
+    if mode == "additive":
+        local = local + 0.1 * w.square().sum() + 0.1 * 3 ** 0.5 * torch.linalg.vector_norm(w, dim=1).sum()
+    _check(penalty(model), kl + local, (layer.W, w), (model.mu, mu), (model.logvar, logvar))
