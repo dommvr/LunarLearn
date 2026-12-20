@@ -11,12 +11,13 @@ from lunarlearn.core import Parameter, Tensor
 from lunarlearn.core.backend import backend
 from lunarlearn.nn.container import ModuleList, Sequential
 from lunarlearn.nn.layers import (
-    LSTM, BaseLayer, BatchNorm1D, BatchNorm2D, Conv2D, Dense, Dropout,
+    GRU, LSTM, RNN, Activation, CheckpointBlock, ConvLSTM, Flatten,
+    BaseLayer, BatchNorm1D, BatchNorm2D, Conv2D, Dense, Dropout,
     GlobalAveragePool2D, LayerNorm, MaxPool2D, ReLU,
 )
 from lunarlearn.nn.module import Module
 from lunarlearn.nn.normalization import SpectralNorm, WeightNorm
-from lunarlearn.nn.transformer import Transformer
+from lunarlearn.nn.transformer import MultiHeadAttention, Transformer
 from tests.helpers import assert_close_torch
 
 
@@ -565,3 +566,114 @@ def test_lstm_ignores_legacy_memory_in_strict_mode(lunar):
     state["h_state"], state["c_state"] = (memory, memory), memory
     assert layer.load_state_dict(state) == ([], [])
     assert {"h_state", "c_state"}.isdisjoint(layer.state_dict())
+
+
+# Layers that can finish a forward without initializing their own weights.
+_FORWARD_CASES = {
+    "relu": ReLU,
+    "flatten": Flatten,
+    "activation": lambda: Activation("tanh"),
+    "dropout": Dropout,
+    "attention": lambda: MultiHeadAttention(4, 2),
+    "checkpoint": lambda: CheckpointBlock(Dense(3)),
+    "rnn": lambda: RNN(3),
+    "gru": lambda: GRU(3),
+    "lstm": lambda: LSTM(3),
+    "convlstm": lambda: ConvLSTM(2, kernel_size=1),
+}
+_POSITION_MODES = ("sinusoidal", "rotary")
+
+
+def _forward_case(kind):
+    if kind in _POSITION_MODES:
+        model = Transformer(decoder_only=True, d_model=4, n_heads=2, vocab_size=7,
+                            n_enc_layers=0, max_len=4, pos_mode=kind, n_dec_layers=1, ff_dim=8)
+        return model, Tensor([[1, 2, 3]], dtype="int64"), "dec_pos_encoding"
+    shape = (1, 2, 2, 2, 3) if kind == "convlstm" else (2, 3, 3)
+    model = Sequential(Dense(4), _FORWARD_CASES[kind]())
+    path = "1.attention" if kind == "attention" else "1"
+    return model, Tensor(np.arange(np.prod(shape)).reshape(shape) / 10), path
+
+
+def _run_forward(model, x):
+    model.eval()
+    result = model(x)
+    return result[0] if isinstance(result, tuple) else result
+
+
+def _layer_state(state, path):
+    for name in path.split("."):
+        state = state[name]
+    return state
+
+
+@pytest.mark.parametrize("kind", [
+    *[pytest.param(kind, marks=pytest.mark.xfail(strict=True, reason="K-594")) for kind in _FORWARD_CASES],
+    *_POSITION_MODES,
+])
+@pytest.mark.parametrize("extra", ["array", "module"])
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("warm", [True, False], ids=["after", "before"])
+def test_extra_forward_state(lunar, kind, extra, strict, warm):
+    source, x, path = _forward_case(kind)
+    expected = _run_forward(source, x)
+    state = source.state_dict()
+    surplus = np.ones(2) if extra == "array" else _dense_state()[1]["0"]
+    _layer_state(state, path)["extra"] = surplus
+    target, _, _ = _forward_case(kind)
+    if warm:
+        _run_forward(target, x)
+    if strict:
+        if not warm:
+            target.load_state_dict(state)
+        before = target.state_dict()
+        for _ in range(1 if warm else 2):
+            with pytest.raises(KeyError) as error:
+                if warm:
+                    target.load_state_dict(state, strict=True)
+                else:
+                    _run_forward(target, x)
+            _paths(str(error.value), f"{path}.extra")
+            np.testing.assert_equal(target.state_dict(), before)
+    else:
+        report = target.load_state_dict(state, strict=False)
+        if warm:
+            assert report == ([], [f"{path}.extra"])
+            assert "extra" not in _layer_state(target.state_dict(), path)
+        actual = _run_forward(target, x)
+        assert "extra" not in _layer_state(target.state_dict(), path)
+        np.testing.assert_allclose(actual.data, expected.data, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("kind", [*_FORWARD_CASES, *_POSITION_MODES])
+def test_forward_initialization_flags(lunar, kind):
+    model, x, _ = _forward_case(kind)
+    _run_forward(model, x)
+    # LRFinder checks ownership of parameters, including in nested layers.
+    expected = {"0"}
+    if kind in _POSITION_MODES:
+        expected = {"enc_embedding", "linear", "decoderblock.0.self_attn",
+                    "decoderblock.0.norm1", "decoderblock.0.norm3",
+                    "decoderblock.0.feedforward.dense1", "decoderblock.0.feedforward.dense2"}
+    elif kind == "attention":
+        expected.add("1")
+    elif kind == "checkpoint":
+        expected.add("1.block")
+    elif kind == "convlstm":
+        expected.add("1.cell.gate_conv")
+    elif kind in ("rnn", "gru", "lstm"):
+        expected.add("1.cell")
+    assert {name for name, layer in model.named_modules()
+            if isinstance(layer, BaseLayer) and layer.is_initialized()} == expected
+
+
+@pytest.mark.parametrize("factory", [lambda: Dense(2), _Affine, lambda: LSTM(2)])
+def test_forward_restores_lazy_weights(lunar, factory):
+    source, target = factory(), factory()
+    x = Tensor(np.arange(12.).reshape(2, 2, 3) / 10)
+    source(x)
+    for i, weight in enumerate(source.parameters(), start=1):
+        weight.data[...] = i / 10
+    target.load_state_dict(source.state_dict())
+    np.testing.assert_array_equal(target(x).data, source(x).data)
+    np.testing.assert_equal(target.state_dict(), source.state_dict())
