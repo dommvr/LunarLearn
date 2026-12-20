@@ -39,6 +39,18 @@ class Adan(BaseOptimizer):
         self.t = 0
         self.state = {}
 
+    def _init_state(self, param, grad):
+        """Start three moments and a count, seeding the previous gradient so the first difference is zero."""
+        data = param.data
+        xp = backend.get_array_module(data)
+        return {
+            "step": 0,
+            "m": xp.zeros_like(data, dtype=backend.DTYPE),
+            "d": xp.zeros_like(data, dtype=backend.DTYPE),
+            "s": xp.zeros_like(data, dtype=backend.DTYPE),
+            "prev_grad": grad.copy(),
+        }
+
     def step(self, params):
         """Update parameters, applying enabled decay first.
 
@@ -58,13 +70,7 @@ class Adan(BaseOptimizer):
             grad = param.grad
             data = param.data
             if param not in self.state:
-                self.state[param] = {
-                    "step": 0,
-                    "m": xp.zeros_like(data, dtype=backend.DTYPE),
-                    "d": xp.zeros_like(data, dtype=backend.DTYPE),
-                    "s": xp.zeros_like(data, dtype=backend.DTYPE),
-                    "prev_grad": grad.copy(),
-                }
+                self.state[param] = self._init_state(param, grad)
             state = self.state[param]
             state["step"] += 1
             step = state["step"]

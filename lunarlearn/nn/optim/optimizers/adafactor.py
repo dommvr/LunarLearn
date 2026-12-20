@@ -31,6 +31,21 @@ class AdaFactor(BaseOptimizer):
         self.t = 0
         self.state = {}
 
+    def _init_state(self, param, grad):
+        """Track local steps and row/column means for matrices or a full second moment otherwise."""
+        data = param.data
+        xp = backend.get_array_module(data)
+        if data.ndim == 2:
+            state = {
+                "row_avg": xp.zeros(data.shape[0], dtype=backend.DTYPE),
+                "col_avg": xp.zeros(data.shape[1], dtype=backend.DTYPE),
+            }
+        else:
+            state = {"v": xp.zeros_like(data, dtype=backend.DTYPE)}
+
+        state["step"] = 0
+        return state
+
     def step(self, params):
         """Update parameters in place after any enabled weight decay.
 
@@ -50,15 +65,7 @@ class AdaFactor(BaseOptimizer):
 
             # Initialize state
             if param not in self.state:
-                if data.ndim == 2:
-                    self.state[param] = {
-                        "row_avg": xp.zeros(data.shape[0], dtype=backend.DTYPE),
-                        "col_avg": xp.zeros(data.shape[1], dtype=backend.DTYPE),
-                    }
-                else:
-                    self.state[param] = {"v": xp.zeros_like(data, dtype=backend.DTYPE)}
-
-                self.state[param]["step"] = 0
+                self.state[param] = self._init_state(param, grad)
 
             state = self.state[param]
             state["step"] += 1

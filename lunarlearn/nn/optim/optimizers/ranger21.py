@@ -94,6 +94,18 @@ class Ranger21(BaseOptimizer):
                 g = g * (self.clip_norm / (norm + 1e-6))
         return g
 
+    def _init_state(self, param, grad):
+        """Start moments, count and Lookahead weights, plus a separate EMA copy when enabled."""
+        data = param.data
+        xp = backend.get_array_module(data)
+        return {
+            "step": 0,
+            "m": xp.zeros_like(data, dtype=backend.DTYPE),
+            "v": xp.zeros_like(data, dtype=backend.DTYPE),
+            "slow": data.copy(),
+            "ema": data.copy() if self.use_ema else None,
+        }
+
     def step(self, params):
         """Update parameters, applying enabled decay first.
 
@@ -117,13 +129,7 @@ class Ranger21(BaseOptimizer):
                 grad = self._clip_grad(grad)
             lr = self._get_lr(param, layer)
             if param not in self.state:
-                self.state[param] = {
-                    "step": 0,
-                    "m": xp.zeros_like(data, dtype=backend.DTYPE),
-                    "v": xp.zeros_like(data, dtype=backend.DTYPE),
-                    "slow": data.copy(),
-                    "ema": data.copy() if self.use_ema else None,
-                }
+                self.state[param] = self._init_state(param, grad)
             state = self.state[param]
             state["step"] += 1
             step = state["step"]

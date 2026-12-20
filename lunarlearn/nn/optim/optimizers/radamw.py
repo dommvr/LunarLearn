@@ -35,6 +35,16 @@ class RAdamW(BaseOptimizer):
         self.rho_inf = 2.0 / (1.0 - self.beta2) - 1.0
         self.state = {}
 
+    def _init_state(self, param, grad):
+        """Start both gradient moments and the local update count at zero."""
+        data = param.data
+        xp = backend.get_array_module(data)
+        return {
+            "m": xp.zeros_like(data, dtype=backend.DTYPE),
+            "v": xp.zeros_like(data, dtype=backend.DTYPE),
+            "step": 0,
+        }
+
     def step(self, params):
         """Update parameters, applying enabled decay first.
 
@@ -55,11 +65,7 @@ class RAdamW(BaseOptimizer):
             grad = param.grad
             data = param.data
             if param not in self.state:
-                self.state[param] = {
-                    "m": xp.zeros_like(data, dtype=backend.DTYPE),
-                    "v": xp.zeros_like(data, dtype=backend.DTYPE),
-                    "step": 0,
-                }
+                self.state[param] = self._init_state(param, grad)
             state = self.state[param]
             state["step"] += 1
             step = state["step"]

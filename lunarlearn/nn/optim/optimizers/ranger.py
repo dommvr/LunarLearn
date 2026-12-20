@@ -35,6 +35,17 @@ class Ranger(BaseOptimizer):
         self.rho_inf = 2.0 / (1.0 - self.beta2) - 1.0
         self.state = {}
 
+    def _init_state(self, param, grad):
+        """Start moments and a local count, copying the initial weights for Lookahead."""
+        data = param.data
+        xp = backend.get_array_module(data)
+        return {
+            "step": 0,
+            "m": xp.zeros_like(data, dtype=backend.DTYPE),
+            "v": xp.zeros_like(data, dtype=backend.DTYPE),
+            "slow": data.copy(),
+        }
+
     def step(self, params):
         """Update parameters, applying enabled decay first.
 
@@ -55,12 +66,7 @@ class Ranger(BaseOptimizer):
             grad = param.grad
             data = param.data
             if param not in self.state:
-                self.state[param] = {
-                    "step": 0,
-                    "m": xp.zeros_like(data, dtype=backend.DTYPE),
-                    "v": xp.zeros_like(data, dtype=backend.DTYPE),
-                    "slow": data.copy(),
-                }
+                self.state[param] = self._init_state(param, grad)
             state = self.state[param]
             state["step"] += 1
             step = state["step"]

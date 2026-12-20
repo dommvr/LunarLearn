@@ -158,6 +158,10 @@ class BaseOptimizer(Stateful):
         # Decoupled weight decay update
         param.data -= lr * wd * param.data
 
+    def _init_state(self, param, grad):
+        """Return fresh buffers and counters for one parameter and its first gradient."""
+        raise NotImplementedError
+
     def step(self, params):
         """Update parameters based on their gradients."""
         raise NotImplementedError

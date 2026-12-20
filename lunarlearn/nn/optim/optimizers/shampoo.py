@@ -35,6 +35,26 @@ class Shampoo(BaseOptimizer):
         self.t = 0
         self.state = {}
 
+    def _init_state(self, param, grad):
+        """Store a Gram matrix and inverse root per non-singleton axis, a count and optional Adam moments."""
+        data = param.data
+        xp = backend.get_array_module(data)
+        shape = data.shape
+        axes = [axis for axis, size in enumerate(shape) if size > 1]
+        state = {
+            "step": 0,
+            "preconds": [
+                self.epsilon * xp.eye(shape[i], dtype=backend.DTYPE) for i in axes
+            ],
+            "invs": [xp.eye(shape[i], dtype=backend.DTYPE) for i in axes],
+        }
+        if self.graft == "adam":
+            state.update({
+                "m": xp.zeros_like(data, dtype=backend.DTYPE),
+                "v": xp.zeros_like(data, dtype=backend.DTYPE),
+            })
+        return state
+
     def step(self, params):
         """Update parameters in place after any enabled weight decay.
 
@@ -57,18 +77,7 @@ class Shampoo(BaseOptimizer):
 
             # Initialize state
             if param not in self.state:
-                self.state[param] = {
-                    "step": 0,
-                    "preconds": [
-                        self.epsilon * xp.eye(shape[i], dtype=backend.DTYPE) for i in axes
-                    ],
-                    "invs": [xp.eye(shape[i], dtype=backend.DTYPE) for i in axes],
-                }
-                if self.graft == "adam":
-                    self.state[param].update({
-                        "m": xp.zeros_like(data, dtype=backend.DTYPE),
-                        "v": xp.zeros_like(data, dtype=backend.DTYPE),
-                    })
+                self.state[param] = self._init_state(param, grad)
 
             state = self.state[param]
 

@@ -54,6 +54,12 @@ class Muon(BaseOptimizer):
             x = 3.4445 * x + polynomial @ x
         return x.T if tall else x
 
+    def _init_state(self, param, grad):
+        """Store momentum in the original parameter shape, before any matrix reshaping."""
+        data = param.data
+        xp = backend.get_array_module(data)
+        return {"m": xp.zeros_like(data, dtype=backend.DTYPE)}
+
     def step(self, params):
         """Update parameters in place.
 
@@ -70,7 +76,7 @@ class Muon(BaseOptimizer):
 
             axes = self._unit_reduce_axes(param)
             if param not in self.state:
-                self.state[param] = {"m": xp.zeros_like(param.data, dtype=backend.DTYPE)}
+                self.state[param] = self._init_state(param, param.grad)
             buffer = self.state[param]["m"]
             gradient = param.grad if axes is None else (1 - self.momentum) * param.grad
             buffer *= self.momentum

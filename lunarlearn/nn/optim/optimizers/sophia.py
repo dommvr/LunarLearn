@@ -33,6 +33,17 @@ class Sophia(BaseOptimizer):
         self.t = 0
         self.state = {}
 
+    def _init_state(self, param, grad):
+        """Start momentum and curvature, elementwise in G mode or with scalar curvature in H mode."""
+        data = param.data
+        xp = backend.get_array_module(data)
+        state = {"m": xp.zeros_like(data, dtype=backend.DTYPE)}
+        if self.mode == "G":
+            state["h"] = xp.zeros_like(data, dtype=backend.DTYPE)
+        elif self.mode == "H":
+            state["h"] = xp.array(0.0, dtype=backend.DTYPE)
+        return state
+
     def step(self, params):
         """Update parameters in place after any enabled weight decay.
 
@@ -51,14 +62,8 @@ class Sophia(BaseOptimizer):
             lr = self._get_lr(param, layer)
 
             if param not in self.state:
-                state = {"m": xp.zeros_like(data, dtype=backend.DTYPE)}
-                if self.mode == "G":
-                    state["h"] = xp.zeros_like(data, dtype=backend.DTYPE)
-                elif self.mode == "H":
-                    state["h"] = xp.array(0.0, dtype=backend.DTYPE)
-                self.state[param] = state
-            else:
-                state = self.state[param]
+                self.state[param] = self._init_state(param, grad)
+            state = self.state[param]
 
             # Update momentum
             state["m"] = self.beta1 * state["m"] + (1 - self.beta1) * grad
