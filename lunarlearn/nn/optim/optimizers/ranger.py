@@ -21,6 +21,8 @@ class Ranger(BaseOptimizer):
         t (int): Number of calls to step, independent of local update counts.
     """
 
+    _saved_fields = BaseOptimizer._saved_fields + ("step_counter",)
+
     def __init__(self, learning_rate=0.001, beta1=0.9, beta2=0.999,
                  epsilon=1e-8, k=6, alpha=0.5):
         xp = backend.xp

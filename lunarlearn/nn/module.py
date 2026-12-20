@@ -20,7 +20,10 @@ def _snapshot(value, active=None):
         out.update(_snapshot(getattr(value, "_pending_state", {}), active))
         for name, item in value._named_state_items():
             if id(item) not in active:
-                out[name] = _snapshot(item, active)
+                if hasattr(item, "_owned_state_dict"):
+                    out[name] = item._owned_state_dict(value)
+                else:
+                    out[name] = _snapshot(item, active)
         active.remove(id(value))
         return out
     if isinstance(value, Stateful):
@@ -80,13 +83,14 @@ class _StateLoad:
         self.strict = strict
         self.missing = []
         self.unexpected = []
+        self.hint = ""
         self.active = set()
         self.copies = {}
         self.writes = []
 
     def finish(self):
         if self.strict and (self.missing or self.unexpected):
-            raise KeyError(f"Missing keys: {self.missing}. Unexpected keys: {self.unexpected}")
+            raise KeyError(f"Missing keys: {self.missing}. Unexpected keys: {self.unexpected}{self.hint}")
         for write in self.writes:
             write()
         return self.missing, self.unexpected

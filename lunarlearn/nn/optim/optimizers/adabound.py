@@ -36,6 +36,8 @@ class AdaBound(BaseOptimizer):
             Perform one optimization step over a list of parameters. Supports
             both raw Parameters and dictionaries containing {"param": Parameter, "layer": Layer}.
     """
+    _saved_fields = BaseOptimizer._saved_fields + ("initial_lr",)
+
     def __init__(self, learning_rate=1e-3, final_lr=0.1, beta1=0.9, beta2=0.999,
                  gamma=1e-3, epsilon=1e-8):
         xp = backend.xp

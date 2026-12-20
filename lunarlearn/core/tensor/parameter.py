@@ -79,7 +79,7 @@ class Parameter(Stateful):
         if self.regularizer is not None:
             out["regularizer"] = deepcopy(self.regularizer.state_dict())
         if self.optimizer is not None:
-            out["optimizer"] = self.optimizer.state_dict()
+            out["optimizer"] = self.optimizer._owned_state_dict(self)
         if self.scheduler is not None:
             out["scheduler"] = self.scheduler.state_dict()
 
@@ -122,7 +122,7 @@ class Parameter(Stateful):
             self.regularizer.load_state_dict(state["regularizer"])
 
         if "optimizer" in state and self.optimizer is not None:
-            self.optimizer.load_state_dict(state["optimizer"])
+            self.optimizer.load_state_dict(state["optimizer"], model=self)
         if "scheduler" in state and self.scheduler is not None:
             self.scheduler.load_state_dict(state["scheduler"])
 

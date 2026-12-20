@@ -51,6 +51,8 @@ class Ranger21(BaseOptimizer):
         t (int): Number of calls to step, independent of local update counts.
     """
 
+    _saved_fields = BaseOptimizer._saved_fields + ("step_counter",)
+
     def __init__(self, learning_rate=0.001, beta1=0.9, beta2=0.999, epsilon=1e-8,
                  weight_decay=0.01, k=6, alpha=0.5, ema_decay=0.999,
                  use_gc=True, use_radam=True, use_norm_loss=True, use_ema=True,
