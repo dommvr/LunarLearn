@@ -354,7 +354,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.22 | T, N | AdaFactor, Sophia, Shampoo, Muon; biasy i skale normalizacji jako wektory w jednostkach parametru dla Ranger21 i Muon (D-111) | `torch.optim`, publikacje, kod autorów Ranger21 na wektorze | K-222, K-271, K-288, K-332, K-379–K-382, K-541, K-542 | Codex · high, C: Claude Code · high |
 | F3.22a | T+N | Po przeglądzie F3.22N-C: parametry LayerNorm i RMSNorm jako wektory, Shampoo warunkuje tylko osie dłuższe niż 1, `beta2=None` w AdaFactor (D-114, D-115) | kod autorów Ranger21 i `torch.optim.SGD` na wektorze, Shampoo (publikacja) na tensorze torch bez osi jednostkowych, `torch.optim.Adafactor`, wzór | K-543, K-544 | Codex · high, C: Claude Code · high |
 | F3.23 | T, N | 22 schedulery: wzory | torch, wzór | K-226, K-384, K-386–K-393 | Codex · high, C: Claude Code · high |
-| F3.24 | T, N | Schedulery w `Trainer`, `LRFinder` | pętla w torch | K-254, K-352, K-384–K-386, K-394 | Codex · high, C: Claude Code · xhigh |
+| F3.24 | T, N | Schedulery w `Trainer`, `LRFinder` | pętla w torch | K-254, K-352, K-384–K-386, K-394, K-549–K-555 | Codex · high, C: Claude Code · xhigh |
 | F3.25 | T, N | Regularyzatory wag, a także walidacja argumentów konstruktorów strat (D-100) | wzór w torch | K-298, K-395–K-397, K-482 | Codex · high, C: Claude Code · high |
 | F3.26 | T, N | WeightNorm, SpectralNorm i warstwa-wrapper (D-007, D-077), a także para (h, c) w `initial_state` LSTM (D-099) | torch | K-015, K-097, K-399, K-400, K-480 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.27 | R | Punkt kontrolny F3 → rozpisanie F4 | | | Claude Code · xhigh · pod RTX 4090 |
@@ -2791,9 +2791,9 @@ Oprócz punktów szablonu sprawdź:
 ```text
 Zadanie F3.24 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
 Zakres: lunarlearn/train/scheduler_manager/, train/trainer.py (wywołania schedulerów) i nn/optim/lr_finder/ → tests/train/scheduler_manager/,
-tests/train/test_trainer_schedulers.py i tests/nn/optim/test_lr_finder.py.
+tests/train/test_trainer_schedulers.py i tests/nn/optim/test_lr_finder.py. K-549–K-555 (pkt 8): nn/optim/schedulers/ → tests/nn/optim/test_schedulers.py.
 Wyrocznia: niezależna pętla w PyTorchu z tym samym schedulerem oraz stan modelu i optymalizatora zapisany przed `find()`.
-Przeczytaj w docs/STATUS.md D-058, D-064, D-075, K-254, K-352, K-384–K-386 i K-394.
+Przeczytaj w docs/STATUS.md D-058, D-064, D-075, D-116, K-254, K-352, K-384–K-386, K-394 i K-549–K-555 oraz „Przegląd F3.23N-C”.
 
 1. K-384 i K-385 (D-075): schedulery z trybem `step` dostają globalny numer wykonanego kroku optymalizatora, liczony od 0 przez wszystkie epoki i przez kolejne
    wywołania `train()`. Przy akumulacji jest jeden krok na grupę, a odrzucony krok nie zwiększa numeru. `OneCycleLR` i `Noam` w trzech epokach jak w torch.
@@ -2805,8 +2805,19 @@ Przeczytaj w docs/STATUS.md D-058, D-064, D-075, K-254, K-352, K-384–K-386 i K
    także dla modelu, który przed `find()` nie miał jeszcze wag.
 6. K-254, marker `gpu`: po przerwaniu na inf `scale_loss` przy wyłączonym AMP nie zmienia straty. Drugi test ma padać po usunięciu `update_scale()`.
 7. Wynik `find()`: rosnąca siatka LR, strata wygładzona według wzoru, przerwanie po przekroczeniu progu.
+8. Schedulery wołane wprost, jak w F3.23 (przegląd F3.23N-C, Z-119, Z-120):
+   - K-549: `GradualWarmup` z `after_scheduler` wznowiony ze `state_dict` w fazie po rozgrzewce daje dalszy ciąg sekwencji, przy wspólnym i osobnym celu.
+   - K-550 (D-116): przy mnożniku 3 i wspólnym celu `after_scheduler` startuje od bazowej razy mnożnik, bez skoku w dół.
+   - K-551: `after_scheduler=ReduceLROnPlateau` dostaje metrykę, a nie numer epoki, albo konstruktor zgłasza `ValueError`. Test opisuje wariant wybrany w F3.24N,
+     więc do naprawy oznacz go xfail i sprawdzaj samą sekwencję LR z metryką jak w torch.
+   - K-552: `OneCycleLR` nie zmienia `RMSProp.beta`, a nadal zmienia momentum SGDMomentum, Muon i Adam.
+   - K-553: `ReduceLROnPlateau` i `AdaS` z metryką `np.float32` wznowione ze `state_dict` w każdym kroku dają tę samą sekwencję co bez przerwy.
+   - K-554: rozgrzewka (część płaska, `cut_epoch`) równa całości daje minimum w indeksie `max_epochs`, a dłuższa od całości `ValueError`.
+   - K-555: `ValueError` dla `warmup_steps=0` w Noam i NoamWarmCosine, `milestone <= 0` i `multiplier` < 1 w WarmRestartsCosineAnnealing, `pct_start` poza [0, 1]
+     w OneCycleLR i `multiplier` < 1 w GradualWarmup. Test nieskończonej pętli uruchamiaj z limitem czasu albo tylko na konstruktorze.
 Kontrola czułości: numer partii zamiast kroku, zerowanie numeru w nowej epoce, metryka z poprzedniej epoki, licznik rosnący przy odrzuconym kroku, brak przywrócenia
-jednego elementu stanu w `LRFinder` (każdy osobno).
+jednego elementu stanu w `LRFinder` (każdy osobno). Do pkt 8: stan `after_scheduler` pominięty w `state_dict`, przekazanie bez zmiany `initial_value`,
+momentum zapisane w `beta` RMSProp, `best` zapisywane tylko dla `float`.
 ```
 
 #### F3.24N — naprawa schedulerów w `Trainer` i `LRFinder`
@@ -2815,14 +2826,24 @@ jednego elementu stanu w `LRFinder` (każdy osobno).
 
 ```text
 Zadanie F3.24N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-254, K-352, K-385 i K-394 oraz resztę K-384 i K-386, a także wszystkie xfaile dodane w F3.24. Kontrakt: D-058, D-064, D-075 i prompt F3.24.
-Zakres zmian: lunarlearn/train/scheduler_manager/, train/trainer.py, nn/optim/lr_finder/ i jeden znacznik w klasach schedulerów, które potrzebują metryki.
+Napraw: K-254, K-352, K-385, K-394 i K-549–K-555 oraz resztę K-384 i K-386, a także wszystkie xfaile dodane w F3.24.
+Kontrakt: D-058, D-064, D-075, D-116 i prompt F3.24.
+Zakres zmian: lunarlearn/train/scheduler_manager/, train/trainer.py, nn/optim/lr_finder/, jeden znacznik w klasach schedulerów, które potrzebują metryki,
+oraz dla K-549–K-555 nn/optim/schedulers/ (gradual_warmup.py, onecycle_lr.py, base_scheduler.py i walidacja argumentów w klasach z K-555).
 - K-385: numer kroku trzymaj w `Trainer` obok `trained_epochs` i ustaw LR przed pierwszą partią grupy.
 - K-384: `SchedulerManager` rozpoznaje `step` (i `batch` jako dawną nazwę), a metrykę przekazuje tylko klasom, które ją deklarują.
 - K-254: sprawdź stratę przed skalowaniem i zakończ skalowanie na każdej ścieżce.
 - K-352: `learning_rate` to tablica w `backend.DTYPE`, a nie `float`.
 - K-394: leniwy model zainicjalizuj jednym forwardem w `no_grad` przed zapisaniem stanu albo po `find()` przywróć stan niezainicjalizowany. Wybierz wariant,
   w którym następny trening zaczyna od tych samych wag co bez `find()`, i opisz go w docstringu.
+- K-549: `GradualWarmup.state_dict()` i `load_state_dict()` zawierają zagnieżdżony stan `after_scheduler`.
+- K-550 (D-116): przy przekazaniu ustaw `after_scheduler.initial_value` na `initial_value * multiplier`.
+- K-551: `GradualWarmup` przekazuje metrykę do `after_scheduler`, który jej potrzebuje, i deklaruje wtedy ten sam znacznik metryki. Jeśli to nie pasuje
+  do `SchedulerManager`, zgłoś `ValueError` w konstruktorze. Wybrany wariant opisz w docstringu.
+- K-552: momentum zmieniaj tylko w atrybucie, który jest momentum. `RMSProp.beta` zostaje bez zmian.
+- K-553: `state_dict` zapisuje skalary NumPy (`np.generic`) jak liczby Pythona.
+- K-554: `_decay_progress` zwraca 1 dla `end <= start`, a rozgrzewka dłuższa od całości zgłasza `ValueError` w konstruktorze.
+- K-555: `ValueError` z wartością i zakresem, jak w warstwach.
 Nowe zachowanie `Trainer` dopisz do D-075.
 ```
 
@@ -2839,6 +2860,8 @@ Oprócz punktów szablonu sprawdź:
 1. Porównaj z torch losowe konfiguracje: scheduler krokowy i epokowy naraz, akumulacja 1–4, AMP z odrzuconymi krokami, dwa kolejne `train()`.
 2. Przerwij trening wyjątkiem i uruchom ponownie. Czy numer kroku i LR są zgodne z liczbą wykonanych kroków (D-069)?
 3. `LRFinder` na modelu z BatchNorm, Dropout i optymalizatorem przypiętym do warstwy: czy cały stan wraca?
+4. K-549–K-555: `GradualWarmup` z każdym rodzajem `after_scheduler` (formuła, `ReduceLROnPlateau`, `AdaS`) w treningu i po wznowieniu, `OneCycleLR` z każdym
+   optymalizatorem, który ma `momentum`, `beta` albo `beta1`, oraz skrajne argumenty z przeglądu F3.23N-C.
 ```
 
 #### F3.25 — regularyzatory wag (T)
@@ -3107,3 +3130,4 @@ Commit: "W{n}: ...".
 | 2026-12-19 | F3.22: krok wektorowy Muona (D-112) i K-542 (zerowy gradient macierzy w AdaFactor) wprost w tabeli F3 i prompcie F3.22N. Prompt F3.22N opisuje ścieżkę wektorową i docstring `Muon`. | Właściciel przyjął Q-31 z rekomendacją i Z-115. `torch.optim.Muon` przyjmuje tylko macierze, a testy F3.22 sprawdzały wektory roboczo pędem SGD z Nesterovem. K-542 i tak należał do F3.22N przez xfail. |
 | 2026-12-20 | Przegląd F3.22N-C: nowe zadanie F3.22a (T+N, K-543, K-544, D-114, D-115) po F3.22N-C, a przed F3.23 w tabeli F3 i §6, z przeglądem F3.22a-C. Zależność F3.22 → F3.22a. | Właściciel przyjął Q-32 (a) z rekomendacją oraz Z-116 i Z-117. `LayerNorm` z osią bez ostatniej ma parametry z osiami długości 1, więc GC Ranger21 zeruje ich gradient (ConvNeXt), a Muon traktuje je jak macierz. Shampoo liczy osie długości 1 do rzędu tensora, więc biasy i skale dostają inny kierunek niż wektor. AdaFactor rozpoznawał domyślne `beta2` porównaniem z 0.999. |
 | 2026-12-20 | Przegląd F3.22a-C: zadanie T+N dla ConvNeXt z K-546 (Z-118) w szkicu F7, przed testem L1. | Właściciel przyjął Z-118. LayerScale `gamma` (1, C, 1, 1) w `ConvNeXtBlock` nie ma oznaczenia wektora, więc GC Ranger21 odejmuje średnią gradientu po kanałach, a Muon normalizuje krok jak dla macierzy (1, C). Ten sam objaw co K-541 i K-543, ale w pliku zoo, który dostanie testy dopiero w F7. |
+| 2026-12-20 | Przegląd F3.23N-C: K-549–K-555 dołączone do F3.24 w tabeli F3, F3.24 (pkt 8 i kontrola czułości), F3.24N (zakres rozszerzony o `nn/optim/schedulers/`) i F3.24N-C (pkt 4). | Właściciel przyjął Z-119 w wariancie z F3.24/F3.24N, Z-120 i Q-33 (a) (D-116). `GradualWarmup` gubi stan `after_scheduler` przy wznowieniu, przy wspólnym celu i mnożniku > 1 spada do bazowej, a schedulerom z metryką podaje numer epoki. `OneCycleLR` nadpisuje `RMSProp.beta`, a skalary `np.float32` znikają ze stanu. Do tego zanik przy rozgrzewce równej całości i walidacja argumentów. K-551 łączy się ze znacznikiem metryki z F3.24N, więc jedno zadanie zamiast osobnego F3.23a. |
