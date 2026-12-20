@@ -16,8 +16,11 @@ class MaxNorm(BaseRegularizer):
         axis (int, tuple or None): Reduction axes. By default (None), reduce
             every axis outside param.unit_axes. Dense weights (out, in) reduce
             axis 1. Conv2D kernels (G, out/G, in/G, H, W) reduce (2, 3, 4)
-            and Conv2DTranspose kernels reduce (1, 3, 4). Unmarked weights
-            keep axis 0. Empty unit_axes give one vector for the whole weight.
+            and Conv2DTranspose kernels reduce (1, 3, 4). For unmarked weights
+            of rank two or higher, axis 0 indexes units and all remaining
+            axes are reduced. An unmarked vector or scalar forms one unit,
+            as does any weight with empty unit_axes. Pass axis=0 to restore
+            the previous reduction along the first axis.
         combine_mode (str): 'override' (default) or 'additive' for local penalties.
     """
     def __init__(self, max_norm=3.0, axis=None, combine_mode="override"):

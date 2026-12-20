@@ -11,7 +11,7 @@ def _unit_axes(param):
     ndim = len(param.shape)
     units = getattr(param, "unit_axes", None)
     if units is None:
-        units = (0,) if ndim else ()
+        units = (0,) if ndim > 1 else ()
     return units, tuple(i for i in range(ndim) if i not in units)
 
 
@@ -39,7 +39,9 @@ class BaseRegularizer(Stateful):
     Matrix penalties use one row per output unit. Dense(out, in) weights
     keep axis 0, transposed Dense weights keep axis 1, and Conv2D kernels
     (groups, out/group, in/group, height, width) keep axes (0, 1).
-    An unmarked weight keeps axis 0. Empty unit_axes mean one unit.
+    For unmarked weights of rank two or higher, axis 0 indexes units
+    and reductions span all other axes. An unmarked scalar or vector
+    forms one unit, as does any weight with empty unit_axes.
 
     Methods:
         __call__(model):
@@ -47,6 +49,12 @@ class BaseRegularizer(Stateful):
         loss(param):
             Compute regularization loss for a single parameter tensor.
     """
+    def __init_subclass__(cls, **kwargs):
+        """Suspend autocast once per loss override, including direct calls."""
+        super().__init_subclass__(**kwargs)
+        if "loss" in cls.__dict__:
+            cls.loss = amp._suspend_casting()(cls.loss)
+
     def __init__(self, combine_mode="override"):
         if combine_mode not in ["override", "additive"]:
             raise ValueError("combine_mode must be 'override' or 'additive'")
@@ -137,8 +145,8 @@ class BaseRegularizer(Stateful):
     def loss(self, param):
         """Return a scalar Tensor for one parameter of arbitrary shape.
 
-        Subclasses define the penalty. Direct loss calls follow the caller's
-        autocast policy. Use regularizer(model) for master-weight precision.
+        Subclass weight penalties use master weights even when loss is
+        called directly inside autocast. The base penalty is zero.
         """
         return Tensor(0.0)
 

@@ -634,8 +634,8 @@ def test_autocast_information_bottleneck(lunar, gpu, monkeypatch, lam):
 
 
 @pytest.mark.parametrize("cls,vector", [
-    pytest.param(reg.GroupLasso, True, marks=pytest.mark.xfail(strict=True, reason="K-572")),
-    pytest.param(reg.Orthogonal, True, marks=pytest.mark.xfail(strict=True, reason="K-572")),
+    pytest.param(reg.GroupLasso, True),
+    pytest.param(reg.Orthogonal, True),
     (reg.NuclearNorm, True), (reg.SpectralNorm, True),
     *((cls, False) for cls in _UNIT_PENALTIES),
 ])
@@ -650,7 +650,7 @@ def test_unmarked_units(lunar, cls, vector):
 
 
 @pytest.mark.parametrize("vector,axis", [
-    pytest.param(True, None, marks=pytest.mark.xfail(strict=True, reason="K-572")),
+    pytest.param(True, None),
     (True, 0), (False, None),
 ])
 def test_unmarked_max_norm(lunar, vector, axis):
@@ -710,7 +710,6 @@ def _gpu_dense(gpu):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("cls", _WEIGHT_CASES)
-@pytest.mark.xfail(strict=True, reason="K-570")
 def test_penalty_switch_precision(lunar, gpu, cls):
     penalty = _weight_penalty(cls, 0.17)
     lunar.use_gpu(warmup=False)
@@ -743,7 +742,6 @@ def _gpu_amp(lunar, gpu, monkeypatch):
 @pytest.mark.gpu
 @pytest.mark.parametrize("cls", [*_WEIGHT_CASES, reg.GroupLasso])
 @pytest.mark.parametrize("lam", [1e-4, 1e-6, 1e-8])
-@pytest.mark.xfail(strict=True, reason="K-573")
 def test_direct_autocast_penalty(_gpu_amp, gpu, cls, lam):
     penalty = _weight_penalty(cls, lam)
     p = _gpu_dense(gpu).W
@@ -755,7 +753,6 @@ def test_direct_autocast_penalty(_gpu_amp, gpu, cls, lam):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-573")
 def test_loss_exception_restores_autocast(_gpu_amp, gpu):
     def fail(param):
         assert not amp.STATE.enabled
@@ -771,7 +768,6 @@ def test_loss_exception_restores_autocast(_gpu_amp, gpu):
 @pytest.mark.parametrize("lam", [1e-4, 1e-8])
 @pytest.mark.parametrize("enabled", [False, True])
 @pytest.mark.parametrize("path", ["model", "composite", "direct"])
-@pytest.mark.xfail(strict=True, reason="K-571")
 def test_half_latent_statistics(_gpu_amp, lunar, gpu, lam, enabled, path):
     model = _gpu_dense(gpu)
     x = lunar.Tensor(gpu.eye(4, dtype=gpu.float32))

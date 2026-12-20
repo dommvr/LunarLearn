@@ -1,5 +1,15 @@
 from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer
 from lunarlearn.core import ops
+from lunarlearn.core.backend import backend
+from lunarlearn.core.tensor.utils import ensure_tensor
+
+
+def _promote_statistic(value):
+    """Preserve higher precision and the gradient path to the encoder."""
+    tensor = ensure_tensor(value)
+    if tensor.dtype.itemsize < backend.xp.dtype(backend.DTYPE).itemsize:
+        return tensor.astype(backend.DTYPE)
+    return tensor
 
 
 class InformationBottleneck(BaseRegularizer):
@@ -36,7 +46,11 @@ class InformationBottleneck(BaseRegularizer):
     def loss(self, mu, logvar):
         """Return scalar KL for broadcastable Tensor or Parameter inputs.
 
-        Direct calls inherit autocast. Use regularizer(model) to suspend it.
+        Autocast is suspended even for direct calls. Parameters use master
+        weights. Lower-precision statistics are promoted to backend.DTYPE
+        with gradients flowing back to the original encoder outputs.
         """
+        mu = _promote_statistic(mu)
+        logvar = _promote_statistic(logvar)
         kl = 0.5 * ops.sum(ops.power(mu, 2) + ops.exp(logvar) - logvar - 1)
         return self.lam * kl

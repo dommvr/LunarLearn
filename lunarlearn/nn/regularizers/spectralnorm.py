@@ -1,4 +1,3 @@
-import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer, _unit_matrix
 from lunarlearn.core import Tensor, ops
 
@@ -17,7 +16,7 @@ class SpectralNorm(BaseRegularizer):
     """
     def __init__(self, lam=1e-4, n_iter=1, combine_mode="override"):
         super().__init__(combine_mode=combine_mode)
-        self.lam = backend.xp.array(lam, dtype=backend.DTYPE)
+        self.lam = float(lam)
         self.n_iter = n_iter
 
     def _spectral_norm(self, param):
@@ -33,6 +32,6 @@ class SpectralNorm(BaseRegularizer):
     def loss(self, param):
         """Estimate the scalar λ * σ_max(W) for the unit matrix of param.
 
-        Direct calls inherit autocast. Use regularizer(model) for master precision.
+        Use master weights even when called directly inside autocast.
         """
         return self.lam * self._spectral_norm(param)

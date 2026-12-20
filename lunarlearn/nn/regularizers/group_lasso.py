@@ -18,8 +18,7 @@ class GroupLasso(BaseRegularizer):
 
         Each Dense neuron or Conv2D output filter forms one group g
         according to param.unit_axes. A zero group has zero subgradient.
-        Direct calls inherit autocast. Call the regularizer on a model
-        to compute the scalar Tensor in master precision.
+        The scalar penalty uses master weights even inside autocast.
         """
         groups = _unit_matrix(param)
         norms = ops.norm(groups, axis=1, eps=0)

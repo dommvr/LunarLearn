@@ -42,7 +42,7 @@ class CompositeRegularizer(BaseRegularizer):
     def loss(self, param):
         """Return a scalar sum for param, excluding model-level KL terms.
 
-        Direct calls inherit autocast. Use regularizer(model) for master precision.
+        Use master weights even when called directly inside autocast.
         """
         total_loss = None
 
