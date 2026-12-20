@@ -15,6 +15,8 @@ class AdaS(BaseScheduler):
         mode (str): Update by "epoch" (default) or "step".
     """
 
+    requires_metric = True
+
     def __init__(self, target, attr_name: str, min_value=1e-5, max_value=1e-2, patience=3,
                  factor_down=0.5, factor_up=1.1, mode='epoch'):
         super().__init__(target, attr_name, mode=mode)

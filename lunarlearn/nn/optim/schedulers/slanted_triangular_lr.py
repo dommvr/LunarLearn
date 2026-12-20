@@ -11,9 +11,14 @@ class SlantedTriangularLR(BaseScheduler):
         max_epochs (int): Final decay index.
         cut_frac (float): Fraction before the peak (0.1).
         ratio (float): Peak divided by minimum (32).
+
+    Raises:
+        ValueError: If cut_frac is outside its valid range.
     """
 
     def __init__(self, target, attr_name: str, max_epochs, cut_frac=0.1, ratio=32):
+        if not (0 <= cut_frac <= 1):
+            raise ValueError(f"cut_frac must be in [0, 1], got {cut_frac}")
         super().__init__(target, attr_name, mode="epoch")
         self.max_epochs = max_epochs
         self.cut_frac = cut_frac

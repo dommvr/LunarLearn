@@ -10,9 +10,14 @@ class LinearWarmup(BaseScheduler):
         warmup_epochs (int): Length W of the ramp with fraction (i+1)/W.
         total_epochs (int): Final decay index.
         min_value (float): Lower endpoint of both ramps (0.0).
+
+    Raises:
+        ValueError: If warmup_epochs is outside its valid range.
     """
 
     def __init__(self, target, attr_name: str, warmup_epochs, total_epochs, min_value=0.0):
+        if not (0 <= warmup_epochs <= total_epochs):
+            raise ValueError(f"warmup_epochs must be in [0, {total_epochs}], got {warmup_epochs}")
         super().__init__(target, attr_name, mode='epoch')
         self.warmup_epochs = warmup_epochs
         self.total_epochs = total_epochs

@@ -24,6 +24,7 @@ class Trainer:
             accumulation_steps (default 1), clip_norm and clip_value (both
             disabled by default). Edit this dictionary in place. The processor
             holds a reference to it and cannot see a replacement dictionary.
+        trained_steps (int): Completed optimizer updates across all train calls.
         trained_epochs (int): Number of completed epochs, initially zero.
         history (History or None): Epoch records, initialized on the first
             call to train().
@@ -70,6 +71,7 @@ class Trainer:
         self.callbacks = []
 
         self.trained_epochs = 0
+        self.trained_steps = 0
         
     def register_hook(self, event, func):
         """
@@ -110,6 +112,7 @@ class Trainer:
         # Reject AMP overflow before applying gradient policies or clipping.
         if amp.unscale_grads(modules) and self.grad_processor.process(modules):
             amp.step_if_ready(self.optimizer, modules)
+            self.trained_steps += 1
         self._clear_group(modules)
 
     def train(self, train_loader, val_loader=None, epochs=1, train_amp=True, eval_amp=True):
@@ -175,8 +178,9 @@ class Trainer:
                 for i, (X, y) in enumerate(train_loader):
                     self._run_hooks("on_batch_start", epoch=epoch, batch=i, X=X, y=y)
 
-                    # Batch-level scheduler step
-                    self.scheduler_manager.step(batch=i)
+                    # A rejected group retries the same schedule index.
+                    if self.grad_processor.accum_step == 0:
+                        self.scheduler_manager.step(batch=self.trained_steps)
 
                     # Forward
                     with amp.autocast(enabled=train_amp):
@@ -238,6 +242,8 @@ class Trainer:
 
             self.trained_epochs += 1
             progress_bar.finish(val_acc, val_loss)
+            metric = val_loss if val_loss is not None else progress_bar.epoch_avg_loss
+            self.scheduler_manager.step(metric=metric)
 
             # History logging
             self.history.add(

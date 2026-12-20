@@ -11,9 +11,14 @@ class ExponentialWarmup(BaseScheduler):
         warmup_epochs (int): Warmup length W.
         max_epochs (int or None): Final decay index, or None to hold the peak.
         min_value (float): Value at and after max_epochs (0.0).
+
+    Raises:
+        ValueError: If warmup_epochs is outside its valid range.
     """
 
     def __init__(self, target, attr_name, warmup_epochs, max_epochs=None, min_value=0.0):
+        if not (warmup_epochs >= 0 and (max_epochs is None or warmup_epochs <= max_epochs)):
+            raise ValueError(f"warmup_epochs must be nonnegative and within max_epochs={max_epochs}, got {warmup_epochs}")
         super().__init__(target, attr_name, mode='epoch')
         self.warmup_epochs = warmup_epochs
         self.max_epochs = max_epochs

@@ -1,3 +1,5 @@
+import numpy as np
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 
@@ -32,7 +34,9 @@ class BaseScheduler(Stateful):
         for k, v in self.__dict__.items():
             if k in ("target", "attr_name", "mode"):
                 continue
-            if isinstance(v, (int, float, str, bool)) or backend.is_array(v):
+            if isinstance(v, np.generic):
+                out[k] = v.item()
+            elif isinstance(v, (int, float, str, bool)) or backend.is_array(v):
                 out[k] = v
 
         return out
@@ -64,7 +68,9 @@ class BaseScheduler(Stateful):
     @staticmethod
     def _decay_progress(index, start, end):
         """Return elapsed fraction from the peak through the final plateau."""
-        return min((index - start) / max(1, end - start), 1.0)
+        if end <= start:
+            return 1.0
+        return min((index - start) / (end - start), 1.0)
 
     def set_new_value(self, new_value):
         """Store the new scalar on the target using the active backend dtype."""

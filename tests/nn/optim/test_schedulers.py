@@ -280,7 +280,6 @@ def test_plateau_max_threshold():
 
 @pytest.mark.parametrize("shared", [True, False])
 @pytest.mark.parametrize("multiplier", [1, 3])
-@pytest.mark.xfail(strict=True, reason="K-549")
 def test_gradual_resume_after_decay(shared, multiplier):
     def make(rate):
         target = SimpleNamespace(rate=rate)
@@ -300,7 +299,6 @@ def test_gradual_resume_after_decay(shared, multiplier):
     assert _run(restored, range(5, 10)) == pytest.approx(expected)
 
 
-@pytest.mark.xfail(strict=True, reason="K-550")
 def test_gradual_shared_peak():
     target = SimpleNamespace(rate=BASE)
     after = s.CosineAnnealing(target, "rate", max_epochs=6, min_value=LOW)
@@ -310,7 +308,6 @@ def test_gradual_shared_peak():
     assert float(after.initial_value) == pytest.approx(3 * BASE)
 
 
-@pytest.mark.xfail(strict=True, reason="K-551")
 def test_gradual_plateau_metrics():
     target = SimpleNamespace(rate=BASE)
     after = s.ReduceLROnPlateau(target, "rate", patience=0, factor=0.5)
@@ -328,7 +325,6 @@ def test_gradual_plateau_metrics():
     assert actual == pytest.approx(expected)
 
 
-@pytest.mark.xfail(strict=True, reason="K-552")
 def test_one_cycle_rmsprop_decay():
     opt = RMSProp(beta=0.99)
     schedule = s.OneCycleLR(opt, "learning_rate", **CYCLE)
@@ -346,7 +342,6 @@ def test_one_cycle_rmsprop_decay():
     (s.ReduceLROnPlateau, dict(patience=1, factor=0.5)),
     (s.AdaS, dict(patience=2, factor_up=1., max_value=BASE)),
 ])
-@pytest.mark.xfail(strict=True, reason="K-553")
 def test_float32_metric_resume(cls, kwargs):
     metrics = np.array([5, 4, 4.5, 4.5, 4.5, 4.5], dtype=np.float32)
 
@@ -379,14 +374,12 @@ _PHASES = [
 
 
 @pytest.mark.parametrize("cls,kwargs", _PHASES)
-@pytest.mark.xfail(strict=True, reason="K-554")
 def test_phase_fills_schedule(cls, kwargs):
     schedule = cls(SimpleNamespace(rate=BASE), "rate", **kwargs(5))
     assert _run(schedule, [5, 6]) == pytest.approx([LOW, LOW])
 
 
 @pytest.mark.parametrize("cls,kwargs", _PHASES)
-@pytest.mark.xfail(strict=True, reason="K-554")
 def test_phase_too_long(cls, kwargs):
     with pytest.raises(ValueError):
         cls(SimpleNamespace(rate=BASE), "rate", **kwargs(6))
@@ -402,7 +395,6 @@ def test_phase_too_long(cls, kwargs):
     (s.OneCycleLR, dict(CYCLE, pct_start=1.1)),
     (s.GradualWarmup, dict(warmup_epochs=2, multiplier=0.5)),
 ])
-@pytest.mark.xfail(strict=True, reason="K-555")
 def test_invalid_constructor(cls, kwargs):
     # Invalid restart periods can make step() loop forever.
     with pytest.raises(ValueError):

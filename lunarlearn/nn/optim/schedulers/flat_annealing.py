@@ -11,9 +11,14 @@ class FlatAnnealing(BaseScheduler):
         max_epochs (int): Final decay index.
         flat_fraction (float): Fraction spent at the initial value (0.3).
         min_value (float): Value at and after max_epochs (0.0).
+
+    Raises:
+        ValueError: If flat_fraction is outside its valid range.
     """
 
     def __init__(self, target, attr_name: str, max_epochs, flat_fraction=0.3, min_value=0.0):
+        if not (0 <= flat_fraction <= 1):
+            raise ValueError(f"flat_fraction must be in [0, 1], got {flat_fraction}")
         super().__init__(target, attr_name, mode='epoch')
         self.max_epochs = max_epochs
         self.flat_fraction = flat_fraction

@@ -11,9 +11,14 @@ class Noam(BaseScheduler):
         model_dim (int): Transformer width.
         warmup_steps (int): Steps W to peak (4000).
         factor (float): Overall scale (1.0).
+
+    Raises:
+        ValueError: If warmup_steps is outside its valid range.
     """
 
     def __init__(self, target, attr_name: str, model_dim, warmup_steps=4000, factor=1.0):
+        if not (int(warmup_steps) > 0):
+            raise ValueError(f"warmup_steps must be positive, got {warmup_steps}")
         super().__init__(target, attr_name, mode="step")
         self.model_dim = float(model_dim)
         self.warmup_steps = int(warmup_steps)

@@ -15,6 +15,8 @@ class ReduceLROnPlateau(BaseScheduler):
         cooldown (int): Full epochs exempt from patience after a cut (0).
     """
 
+    requires_metric = True
+
     def __init__(self, target, attr_name: str, mode='min', factor=0.1, patience=10, min_value=1e-6, threshold=1e-4, cooldown=0):
         super().__init__(target, attr_name, mode='epoch')
         self.metric_mode = mode

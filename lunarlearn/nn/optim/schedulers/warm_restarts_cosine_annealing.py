@@ -12,9 +12,16 @@ class WarmRestartsCosineAnnealing(BaseScheduler):
         max_value (float): Peak at the start of each cycle.
         milestone (int): First cycle length in epochs.
         multiplier (int): Cycle length multiplier at each restart (1).
+
+    Raises:
+        ValueError: If milestone or multiplier is outside its valid range.
     """
 
     def __init__(self, target, attr_name: str, min_value, max_value, milestone, multiplier=1):
+        if not (milestone > 0):
+            raise ValueError(f"milestone must be positive, got {milestone}")
+        if not (multiplier >= 1):
+            raise ValueError(f"multiplier must be at least 1, got {multiplier}")
         super().__init__(target, attr_name, mode='epoch')
         self.min_value = min_value
         self.max_value = max_value

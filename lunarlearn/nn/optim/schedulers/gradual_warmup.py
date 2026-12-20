@@ -11,19 +11,46 @@ class GradualWarmup(BaseScheduler):
         multiplier (float): Start from zero for 1.0 (default), otherwise
             start from the initial value.
         after_scheduler (BaseScheduler or None): Scheduler starting at its
-            own index zero after warmup. By default the peak is held.
+            own index zero from the warmup peak. By default the peak is held.
+            With a metric scheduler, call step(loss) once per epoch from
+            epoch zero. Only post-warmup losses reach the nested scheduler.
+
+    Raises:
+        ValueError: If multiplier is outside its valid range.
     """
 
     def __init__(self, target, attr_name: str, warmup_epochs, multiplier=1.0, after_scheduler=None):
+        if not (multiplier >= 1):
+            raise ValueError(f"multiplier must be at least 1, got {multiplier}")
         super().__init__(target, attr_name, mode='epoch')
         self.warmup_epochs = warmup_epochs
         self.multiplier = multiplier
         self.after_scheduler = after_scheduler
+        self.requires_metric = getattr(after_scheduler, "requires_metric", False) is True
+        if self.requires_metric:
+            self.epoch = -1
         self.finished = False
 
+    def state_dict(self):
+        """Return warmup state including the nested scheduler, if configured."""
+        state = super().state_dict()
+        if self.after_scheduler is not None:
+            state["after_scheduler"] = self.after_scheduler.state_dict()
+        return state
+
+    def load_state_dict(self, state):
+        """Restore both phases in place, keeping their configured targets."""
+        state = state.copy()
+        nested = state.pop("after_scheduler", None)
+        super().load_state_dict(state)
+        if nested is not None:
+            if self.after_scheduler is None:
+                raise ValueError("Nested state requires an after_scheduler, got None")
+            self.after_scheduler.load_state_dict(nested)
+
     def step(self, step=None):
-        """Update in place at a zero-based epoch (int), advancing if omitted."""
-        epoch = super().step(step)
+        """Pass a scalar loss in metric mode, otherwise an optional epoch index."""
+        epoch = super().step(None if self.requires_metric else step)
         base_value = self.initial_value
 
         if epoch < self.warmup_epochs:
@@ -33,10 +60,13 @@ class GradualWarmup(BaseScheduler):
             new_value = base_value * factor
         else:
             if self.after_scheduler is not None:
-                # Hand over control to after_scheduler
-                self.after_scheduler.step(epoch - self.warmup_epochs)
-                new_value = getattr(self.after_scheduler.target, self.attr_name)
-                self.finished = True
+                if not self.finished:
+                    peak = base_value * self.multiplier
+                    self.after_scheduler.initial_value = peak
+                    self.after_scheduler.set_new_value(peak)
+                    self.finished = True
+                self.after_scheduler.step(step if self.requires_metric else epoch - self.warmup_epochs)
+                new_value = self.after_scheduler.get_value()
             else:
                 new_value = base_value * self.multiplier
 

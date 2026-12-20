@@ -39,9 +39,9 @@ def _check(layer, w, b):
 
 # K-384 hides K-385 for step schedulers. Legacy batch exposes K-385 directly.
 @pytest.mark.parametrize("kind", [
-    pytest.param("cycle", marks=pytest.mark.xfail(strict=True, reason="K-384")),
-    pytest.param("noam", marks=pytest.mark.xfail(strict=True, reason="K-384")),
-    pytest.param("batch", marks=pytest.mark.xfail(strict=True, reason="K-385")),
+    pytest.param("cycle"),
+    pytest.param("noam"),
+    pytest.param("batch"),
 ])
 def test_global_steps(kind):
     trainer, layer = _classifier()
@@ -71,8 +71,8 @@ def test_global_steps(kind):
 
 
 @pytest.mark.parametrize("mode", [
-    pytest.param("step", marks=pytest.mark.xfail(strict=True, reason="K-384")),
-    pytest.param("batch", marks=pytest.mark.xfail(strict=True, reason="K-385")),
+    pytest.param("step"),
+    pytest.param("batch"),
 ])
 def test_rejected_group_reuses_index(mode):
     trainer, layer = _classifier()
@@ -126,7 +126,6 @@ def test_epoch_targets(owner, monkeypatch):
 
 @pytest.mark.parametrize("validation", [True, False])
 @pytest.mark.parametrize("cls", [s.ReduceLROnPlateau, s.AdaS])
-@pytest.mark.xfail(strict=True, reason="K-384")
 def test_end_of_epoch_metric(cls, validation):
     trainer, layer = _classifier()
     if cls is s.AdaS:

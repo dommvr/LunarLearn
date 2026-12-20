@@ -75,7 +75,7 @@ def test_manual_optimizer_and_deep_supervision_dispatch():
 
 
 @pytest.mark.parametrize("mode", [
-    pytest.param("step", marks=pytest.mark.xfail(strict=True, reason="K-384")), "batch",
+    pytest.param("step"), "batch",
 ])
 def test_optimizer_step_dispatch(mode):
     manager = SchedulerManager()

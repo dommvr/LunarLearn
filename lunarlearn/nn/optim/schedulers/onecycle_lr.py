@@ -1,4 +1,6 @@
 import lunarlearn.core.backend.backend as backend
+from lunarlearn.nn.optim.optimizers.sgd_momentum import SGDMomentum
+from lunarlearn.nn.optim.optimizers.shampoo import Shampoo
 from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 
 
@@ -16,6 +18,9 @@ class OneCycleLR(BaseScheduler):
         final_div_factor (float): Divide the start by this for the end (1e4).
         max_momentum (float): Momentum at either end (0.95).
         min_momentum (float): Momentum at the peak (0.85).
+
+    Raises:
+        ValueError: If pct_start is outside its valid range.
     """
 
     def __init__(
@@ -30,6 +35,8 @@ class OneCycleLR(BaseScheduler):
         max_momentum=0.95,
         min_momentum=0.85,
     ):
+        if not (0 <= pct_start <= 1):
+            raise ValueError(f"pct_start must be in [0, 1], got {pct_start}")
         super().__init__(target, attr_name, mode="step")
         self.max_value = float(max_value)
         self.total_steps = int(total_steps)
@@ -47,7 +54,9 @@ class OneCycleLR(BaseScheduler):
         self._set_momentum(self.max_momentum)
 
     def _set_momentum(self, value):
-        for name in ("momentum", "beta", "beta1"):
+        # Only these optimizers use beta for the first moment.
+        names = ("beta",) if isinstance(self.target, (SGDMomentum, Shampoo)) else ("momentum", "beta1")
+        for name in names:
             if hasattr(self.target, name) and name != self.attr_name:
                 setattr(self.target, name, float(value))
                 break
