@@ -415,3 +415,197 @@ def test_information_bottleneck_in_composite(lunar, mode):
     if mode == "additive":
         local = local + 0.1 * w.square().sum() + 0.1 * 3 ** 0.5 * torch.linalg.vector_norm(w, dim=1).sum()
     _check(penalty(model), kl + local, (layer.W, w), (model.mu, mu), (model.logvar, logvar))
+
+
+_UNIT_PENALTIES = {
+    reg.GroupLasso: _group_lasso,
+    reg.Orthogonal: _orthogonal,
+    reg.NuclearNorm: lambda w: 0.17 * torch.linalg.matrix_norm(w, ord="nuc"),
+    reg.SpectralNorm: lambda w: 0.17 * torch.linalg.matrix_norm(w, ord=2),
+}
+
+
+def _unit_penalty(cls):
+    return cls(0.17, n_iter=32) if cls is reg.SpectralNorm else cls(0.17)
+
+
+def _unit_cases():
+    from lunarlearn.nn.layers import Conv1D, Conv2D, Conv2DTranspose, Conv3D
+
+    for cls in _UNIT_PENALTIES:
+        for layer, dim in [(Conv1D, 1), (Conv2D, 2), (Conv3D, 3), (Conv2DTranspose, 2)]:
+            for groups in (1, 2):
+                yield pytest.param(cls, layer, dim, groups, marks=pytest.mark.xfail(strict=True, reason="K-567"))
+        yield cls, Dense, 0, False
+        # Both singular-value penalties are invariant under matrix transposition.
+        yield pytest.param(cls, Dense, 0, True, marks=pytest.mark.xfail(
+            cls in (reg.GroupLasso, reg.Orthogonal), strict=True, reason="K-567"))
+
+
+@pytest.mark.parametrize("cls,layer_type,dim,option", list(_unit_cases()))
+@pytest.mark.parametrize("on_model", [False, True])
+def test_layer_units(lunar, cls, layer_type, dim, option, on_model):
+    from lunarlearn.nn.layers import Conv2DTranspose
+
+    if dim:
+        layer = layer_type(4, 2, groups=option, bias=False)
+    else:
+        layer = Dense(4, transpose_weight=option, bias=False)
+    layer.initialize((6,) + (3,) * dim)
+    values = np.random.default_rng(42).normal(size=layer.W.shape)
+    values.flat[0] = 50  # Separate the leading singular value in either layout.
+    layer.W.data[...] = values
+    w = to_torch(values, requires_grad=True)
+    if dim:
+        # (G, in/group, out/group, *k) -> (G, out/group, in/group, *k)
+        filters = w.transpose(1, 2) if layer_type is Conv2DTranspose else w
+        matrix = filters.reshape(4, 6 // option, *([2] * dim)).flatten(1)
+    else:
+        matrix = w.T if option else w
+    penalty = _unit_penalty(cls)
+    actual = penalty(Sequential(layer)) if on_model else penalty.loss(layer.W)
+    _check(actual, _UNIT_PENALTIES[cls](matrix), (layer.W, w),
+           tol=1e-8 if cls is reg.SpectralNorm else 1e-11)
+
+
+@pytest.mark.parametrize("kind", ["dense", "conv", "transpose"])
+@pytest.mark.xfail(strict=True, reason="K-567")
+def test_default_max_norm_step(lunar, kind):
+    from lunarlearn.nn.layers import Conv2D, Conv2DTranspose, Flatten
+
+    rng = np.random.default_rng(42)
+    if kind == "dense":
+        layer = Dense(4, bias=False)
+        shape, axes = (6,), (1,)
+    elif kind == "conv":
+        layer = Conv2D(4, 2, groups=2, bias=False)
+        shape, axes = (6, 3, 3), (2, 3, 4)
+    else:
+        layer = Conv2DTranspose(4, 2, groups=2, bias=False)
+        shape, axes = (6, 3, 3), (1, 3, 4)
+    layer.initialize(shape)
+    layer.W.data[...] = rng.normal(size=layer.W.shape)
+    layer.W.data[0] *= 0.01
+    w = to_torch(layer.W.data.copy(), requires_grad=True)
+    x, y = rng.normal(size=(3, *shape)), np.array([0, 1, 2])
+    trainer = Trainer(Sequential(layer, Flatten()), SGD(learning_rate=0.1), CrossEntropy(eps=0))
+    trainer.regularization(reg.MaxNorm(1.5))
+    trainer.train(DataLoader(ArrayDataset(x, y), batch_size=3, shuffle=False))
+    assert trainer.trained_steps == 1
+    if kind == "dense":
+        logits = F.linear(to_torch(x), w)
+    else:
+        conv = F.conv2d if kind == "conv" else F.conv_transpose2d
+        logits = conv(to_torch(x), w.flatten(0, 1), groups=2).flatten(1)
+    grad, = torch.autograd.grad(F.cross_entropy(logits, to_torch(y)), w)
+    updated = w - 0.1 * grad
+    norms = torch.linalg.vector_norm(updated, dim=axes, keepdim=True)
+    assert norms.min() < 1.5 < norms.max()
+    assert_close_torch(layer.W.data, updated / (norms / 1.5).clamp_min(1), atol=1e-11, rtol=1e-11)
+
+
+def test_max_norm_tuple(lunar):
+    p = Parameter(np.random.default_rng(42).normal(size=(2, 3, 4)))
+    w = to_torch(p.data.copy())
+    reg.MaxNorm(2, axis=(0, 2)).project(p)
+    norms = torch.linalg.vector_norm(w, dim=(0, 2), keepdim=True)
+    assert_close_torch(p.data, w / (norms / 2).clamp_min(1), atol=1e-12, rtol=1e-12)
+
+
+@pytest.mark.xfail(strict=True, reason="K-567")
+def test_local_group_vector(lunar):
+    model = Module()
+    model.b = Parameter(np.array([3., 4.]))
+    model.b.unit_axes = ()
+    model.b.regularizer = reg.GroupLasso(0.17)
+    w = to_torch(model.b.data, requires_grad=True)
+    _check(reg.L2()(model), _group_lasso(w[None]), (model.b, w))
+
+
+def test_local_vector_unit(lunar):
+    model = Module()
+    model.b = Parameter(np.array([3., 4.]))
+    model.b.unit_axes = ()
+    model.b.regularizer = reg.MaxNorm(2)
+    reg.L2()._project_model(model)
+    np.testing.assert_allclose(model.b.data, [1.2, 1.6], atol=1e-12, rtol=1e-12)
+
+
+@pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-568")
+def test_max_norm_switch_device(lunar, gpu):
+    constraint = reg.MaxNorm(2., axis=1)
+    values = np.array([[3., 4.], [0.1, 0.2]])
+    cpu = Parameter(values.copy())
+    constraint.project(cpu)
+    lunar.use_gpu(warmup=False)
+    p = Parameter(gpu.asarray(values))
+    constraint.project(p)
+    assert isinstance(p.data, gpu.ndarray)
+    np.testing.assert_allclose(gpu.asnumpy(p.data), cpu.data, atol=1e-12, rtol=1e-12)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("cls", _UNIT_PENALTIES)
+def test_penalty_switch_device(lunar, gpu, cls):
+    penalty = _unit_penalty(cls)
+    values = np.random.default_rng(42).normal(size=(3, 5))
+    values[0] *= 10
+    cpu = Parameter(values.copy())
+    expected = penalty.loss(cpu)
+    expected.backward()
+    lunar.use_gpu(warmup=False)
+    p = Parameter(gpu.asarray(values))
+    actual = penalty.loss(p)
+    actual.backward()
+    assert isinstance(p.data, gpu.ndarray)
+    tol = 1e-8 if cls is reg.SpectralNorm else 1e-11
+    for result, reference in [(actual.data, expected.data), (p.grad, cpu.grad)]:
+        assert isinstance(result, gpu.ndarray)
+        np.testing.assert_allclose(gpu.asnumpy(result), reference, atol=tol, rtol=tol)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("lam", [1e-4, 1e-6, 1e-8])
+@pytest.mark.parametrize("cls", [reg.L1, reg.L2, reg.ElasticNet, reg.GroupLasso, reg.Orthogonal,
+                                 reg.NuclearNorm, reg.CompositeRegularizer])
+@pytest.mark.parametrize("enabled", [False, pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-569"))])
+def test_autocast_penalty(lunar, gpu, monkeypatch, lam, cls, enabled):
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    lunar.set_scaling_factor(1)
+    rng = np.random.default_rng(42)
+    model = Module()
+    values = rng.normal(scale=0.05, size=(16, 8)).astype(np.float32)
+    model.W = Parameter(gpu.asarray(values))
+    w = to_torch(values.astype(np.float64), requires_grad=True)
+    pairs = [(model.W, w)]
+    if cls is reg.CompositeRegularizer:
+        model.mu, model.logvar = (lunar.Tensor(gpu.asarray(a), requires_grad=True) for a in values[:2])
+        mu, logvar = (to_torch(a.astype(np.float64), requires_grad=True) for a in values[:2])
+        pairs.extend([(model.mu, mu), (model.logvar, logvar)])
+        penalty = reg.L2(lam) + reg.InformationBottleneck(lam)
+        expected = 0.5 * (w.square().sum() + (mu.square() + logvar.exp() - logvar - 1).sum())
+    else:
+        penalty = cls(lam, lam) if cls is reg.ElasticNet else cls(lam)
+        if cls is reg.L1:
+            expected = w.abs().sum()
+        elif cls is reg.L2:
+            expected = 0.5 * w.square().sum()
+        elif cls is reg.ElasticNet:
+            expected = w.abs().sum() + 0.5 * w.square().sum()
+        else:
+            expected = _UNIT_PENALTIES[cls](w) / 0.17
+    with amp.autocast(enabled=enabled):
+        assert model.W.to_compute().dtype == (gpu.float16 if enabled else gpu.float32)
+        actual = penalty(model)
+        assert amp.STATE.enabled == enabled
+    assert actual.dtype == gpu.float32
+    # Compare in units of lambda so absolute tolerance cannot hide underflow.
+    actual.backward()
+    expected.backward()
+    assert_close_torch(actual.data / lam, expected, rtol=2e-5, atol=2e-6)
+    for param, ref in pairs:
+        assert_close_torch(param.grad / lam, ref.grad, rtol=2e-5, atol=2e-6)
