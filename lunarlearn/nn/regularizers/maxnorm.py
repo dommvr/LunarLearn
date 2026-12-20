@@ -1,6 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer
-from lunarlearn.core import Tensor, ops
+from lunarlearn.core import Tensor
 
 
 class MaxNorm(BaseRegularizer):
@@ -17,12 +17,15 @@ class MaxNorm(BaseRegularizer):
         self.axis = axis
 
     def loss(self, param):
-        # No scalar penalty term — handled by projection after update.
+        """Return zero because projection acts after the optimizer step."""
         return Tensor(0.0)
 
     def project(self, param):
-        """Applies max-norm constraint directly to the parameter."""
-        norms = ops.sqrt(ops.sum(param ** 2, axis=self.axis, keepdims=True)) + 1e-8
-        desired = ops.clip(norms, 0, self.max_norm)
-        scale = desired / norms
-        return param * scale
+        """Scale vectors longer than max_norm in place, preserving master storage."""
+        data = param.data
+        xp = backend.get_array_module(data)
+        norms = xp.sqrt(xp.sum(data ** 2, axis=self.axis, keepdims=True))
+        # Avoid dividing zero vectors by zero, including for a zero radius.
+        outside = norms > self.max_norm
+        scale = xp.where(outside, self.max_norm / xp.where(outside, norms, 1), 1)
+        data[...] = data * scale

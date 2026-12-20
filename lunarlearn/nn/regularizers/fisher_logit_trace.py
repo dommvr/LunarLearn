@@ -17,6 +17,7 @@ class FisherLogit(BaseRegularizer):
         reduce (str): 'mean' or 'sum' over batch.
     """
     def __init__(self, lam: float = 1e-4, attr: str = "A", reduce: str = "mean"):
+        super().__init__()
         self.lam = lam
         self.attr = attr
         if reduce not in ("mean", "sum"):

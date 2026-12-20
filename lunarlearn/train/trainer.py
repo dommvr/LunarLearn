@@ -112,6 +112,8 @@ class Trainer:
         # Reject AMP overflow before applying gradient policies or clipping.
         if amp.unscale_grads(modules) and self.grad_processor.process(modules):
             amp.step_if_ready(self.optimizer, modules)
+            if hasattr(self.regularizer, "_project_model"):
+                self.regularizer._project_model(self.model)
             self.trained_steps += 1
         self._clear_group(modules)
 

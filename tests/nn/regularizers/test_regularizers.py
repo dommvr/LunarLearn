@@ -74,14 +74,12 @@ def _orthogonal(w):
     return 0.17 * (matrix.T @ matrix - torch.eye(matrix.size(1), dtype=w.dtype)).square().sum()
 
 
-_PARAMETER = pytest.mark.xfail(strict=True, reason="K-298")
-_GROUP = pytest.mark.xfail(strict=True, reason="K-396")
 
 _PENALTIES = [
     pytest.param(lambda: reg.L1(0.17), lambda w: 0.17 * w.abs().sum(), id="l1"),
-    pytest.param(lambda: reg.L2(0.17), lambda w: 0.085 * w.square().sum(), id="l2", marks=_PARAMETER),
+    pytest.param(lambda: reg.L2(0.17), lambda w: 0.085 * w.square().sum(), id="l2"),
     pytest.param(lambda: reg.ElasticNet(0.17, 0.26),
-                 lambda w: 0.17 * w.abs().sum() + 0.13 * w.square().sum(), id="elastic", marks=_PARAMETER),
+                 lambda w: 0.17 * w.abs().sum() + 0.13 * w.square().sum(), id="elastic"),
     pytest.param(lambda: reg.Orthogonal(0.17), _orthogonal, id="orthogonal"),
     pytest.param(lambda: reg.NuclearNorm(0.17),
                  lambda w: 0.17 * torch.linalg.matrix_norm(w.flatten(1), ord="nuc"), id="nuclear"),
@@ -89,7 +87,7 @@ _PENALTIES = [
                  lambda w: 0.17 * torch.linalg.matrix_norm(w.flatten(1), ord=2), id="spectral"),
     pytest.param(lambda: reg.GradientHook(lambda p: ops.sum(p.to_compute() ** 3)),
                  lambda w: w.pow(3).sum(), id="hook"),
-    pytest.param(lambda: reg.GroupLasso(lam=0.17), _group_lasso, id="group", marks=_GROUP),
+    pytest.param(lambda: reg.GroupLasso(lam=0.17), _group_lasso, id="group"),
 ]
 
 
@@ -120,7 +118,6 @@ def test_penalty(lunar, factory, formula, shape, on_model):
 
 
 @pytest.mark.parametrize("shape", [(2, 3), (2, 1, 2, 2)])
-@_GROUP
 def test_zero_group(lunar, shape):
     values = np.ones(shape)
     values[0] = 0
@@ -132,8 +129,8 @@ def test_zero_group(lunar, shape):
 @pytest.mark.parametrize("shape", [(2, 3), (2, 1, 2, 2)])
 # The model adapter must also handle Parameter arithmetic (K-298).
 @pytest.mark.parametrize("on_model", [
-    pytest.param(False, marks=_PARAMETER),
-    pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-564")),
+    pytest.param(False),
+    pytest.param(True),
 ])
 def test_information_bottleneck(lunar, shape, on_model):
     rng = np.random.default_rng(6)
@@ -147,7 +144,6 @@ def test_information_bottleneck(lunar, shape, on_model):
     _check(actual, expected, (model.mu, mu), (model.logvar, logvar))
 
 
-@pytest.mark.xfail(strict=True, reason="K-565")
 def test_bias(lunar):
     layer = Dense(2)
     layer.initialize((3,))
@@ -158,7 +154,7 @@ def test_bias(lunar):
 
 
 @pytest.mark.parametrize("excluded", [
-    pytest.param("decay_exempt", marks=pytest.mark.xfail(strict=True, reason="K-565")),
+    pytest.param("decay_exempt"),
     "requires_grad",
 ])
 def test_excluded_weight(lunar, excluded):
@@ -180,7 +176,7 @@ def test_shared_weight(lunar):
 @pytest.mark.parametrize("mode", ["override", "additive"])
 @pytest.mark.parametrize("local", ["layer", "param"])
 @pytest.mark.parametrize("composite", [
-    False, pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-566")),
+    False, pytest.param(True),
 ])
 def test_combine(lunar, mode, local, composite):
     layer = Dense(2, bias=False)
@@ -227,7 +223,6 @@ def test_mode_and_state(lunar):
     assert restored.loss(Parameter(np.ones((1, 1)))).data.item() == pytest.approx(0.17)
 
 
-@pytest.mark.xfail(strict=True, reason="K-397")
 def test_sharpness_state(lunar):
     assert reg.SharpnessAware().state_dict()["combine_mode"] == "override"
 
@@ -247,7 +242,6 @@ def test_sharpness_value(lunar, with_layer, detach):
 
 
 @pytest.mark.parametrize("axis", [0, 1])
-@pytest.mark.xfail(strict=True, reason="K-395")
 def test_max_norm_step(lunar, axis):
     weights = np.array([[3., 0.1], [0.2, 0.3]])
     actual, x, y = _train(reg.MaxNorm(1., axis), weights, 1, 1)
@@ -260,7 +254,6 @@ def test_max_norm_step(lunar, axis):
 
 
 # K-395 also requires updating the original storage after K-298.
-@pytest.mark.xfail(strict=True, reason="K-298")
 def test_max_norm_in_place(lunar):
     p = Parameter(np.array([[3., 4.], [0., 0.], [0.1, 0.2]]))
     data = p.data

@@ -405,7 +405,6 @@ def _invalid_arguments():
 
 
 @pytest.mark.parametrize("cls,name,value,domain", list(_invalid_arguments()))
-@pytest.mark.xfail(strict=True, reason="K-482")
 def test_loss_domain(cls, name, value, domain):
     import re
 
@@ -454,7 +453,6 @@ def test_empty_unsmoothed_dice(lunar):
         assert np.isnan(Dice(smooth=0)(zeros, zeros).data.item())
 
 
-@pytest.mark.xfail(strict=True, reason="K-482")
 def test_dice_documents_empty_mask():
     docs = " ".join(obj.__doc__ or "" for obj in (Dice, Dice.__init__, Dice.forward)).lower()
     assert "nan" in docs and "empty" in docs and "smooth" in docs

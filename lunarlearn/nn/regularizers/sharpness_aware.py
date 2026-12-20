@@ -10,7 +10,8 @@ class SharpnessAware(BaseRegularizer):
     Encourages parameters to converge to flatter minima by penalizing
     high gradient norms — an indirect estimate of local curvature.
 
-    Unlike HessianTraceRegularizer, this requires only first-order grads.
+    The value uses stored first-order gradients. Differentiating it would
+    require a Hessian-vector product, which is unsupported even with detach=False.
 
     Concept:
         penalty ≈ lam * ||∇_θ L||²
@@ -24,6 +25,7 @@ class SharpnessAware(BaseRegularizer):
     """
 
     def __init__(self, lam: float = 1e-4, with_layer: bool = True, detach: bool = True):
+        super().__init__()
         self.lam = lam
         self.with_layer = with_layer
         self.detach = detach

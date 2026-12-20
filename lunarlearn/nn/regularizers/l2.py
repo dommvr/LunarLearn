@@ -9,7 +9,8 @@ class L2(BaseRegularizer):
     Penalizes large weights by adding 0.5 * λ * ||W||².
 
     Args:
-        lam (float): Regularization strength.
+        lam (float): Regularization strength (default: 1e-4).
+        combine_mode (str): 'override' (default) or 'additive' for local penalties.
     """
     def __init__(self, lam=1e-4, combine_mode="override"):
         xp = backend.xp
@@ -18,4 +19,4 @@ class L2(BaseRegularizer):
 
     def loss(self, param):
         """Compute L2 regularization loss for a single parameter tensor."""
-        return 0.5 * self.lam * ops.sum(param ** 2)
+        return ops.sum(ops.power(param, 2)) * (0.5 * self.lam)

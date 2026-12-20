@@ -99,10 +99,15 @@ class CosineSimilarity(BaseLoss):
     Divide each vector by max(L2 norm, eps) before taking the dot product.
 
     Args:
-        eps (float, optional): Positive norm floor. Defaults to 1e-8.
+        eps (float, optional): Positive norm floor. Requires eps > 0. Defaults to 1e-8.
+
+    Raises:
+        ValueError: If an argument is outside its stated range, including NaN.
     """
 
     def __init__(self, eps: float = 1e-8):
+        if not eps > 0:
+            raise ValueError(f"Expected eps > 0, got {eps}")
         self.eps = eps
 
     def forward(self, predictions: Tensor, targets: Tensor) -> Tensor:
@@ -170,11 +175,18 @@ class Dice(BaseLoss):
     For probabilities p, mask y and smoothing s, the loss is
     1 - (2 * sum(p * y) + s) / (sum(p) + sum(y) + s).
 
+    With smooth=0, an empty mask and all-zero prediction give NaN (0/0).
+
     Args:
-        smooth (float, optional): Offset for empty masks. Defaults to 1.0.
+        smooth (float, optional): Offset for empty masks. Requires smooth >= 0. Defaults to 1.0.
+
+    Raises:
+        ValueError: If an argument is outside its stated range, including NaN.
     """
 
     def __init__(self, smooth: float = 1.0):
+        if not smooth >= 0:
+            raise ValueError(f"Expected smooth >= 0, got {smooth}")
         self.smooth = smooth
 
     def forward(self, predictions: Tensor, targets: Tensor) -> Tensor:
@@ -197,12 +209,19 @@ class Focal(BaseLoss):
     alpha * (1 - exp(-b)) ** gamma * b over all elements.
 
     Args:
-        alpha (float, optional): Weight applied to all terms. Defaults to 1.0.
-        gamma (float, optional): Focusing exponent. Defaults to 2.0.
+        alpha (float, optional): Weight applied to all terms. Requires alpha > 0. Defaults to 1.0.
+        gamma (float, optional): Focusing exponent. Requires gamma >= 0. Defaults to 2.0.
+
+    Raises:
+        ValueError: If an argument is outside its stated range, including NaN.
     """
 
     def __init__(self, alpha: float = 1.0, gamma: float = 2.0):
         super().__init__()
+        if not alpha > 0:
+            raise ValueError(f"Expected alpha > 0, got {alpha}")
+        if not gamma >= 0:
+            raise ValueError(f"Expected gamma >= 0, got {gamma}")
         self.alpha = alpha
         self.gamma = gamma
 
@@ -227,10 +246,15 @@ class Huber(BaseLoss):
     delta * (abs(e) - delta / 2) otherwise.
 
     Args:
-        delta (float, optional): Positive transition threshold. Defaults to 1.0.
+        delta (float, optional): Positive transition threshold. Requires delta > 0. Defaults to 1.0.
+
+    Raises:
+        ValueError: If an argument is outside its stated range, including NaN.
     """
 
     def __init__(self, delta: float = 1.0):
+        if not delta > 0:
+            raise ValueError(f"Expected delta > 0, got {delta}")
         self.delta = delta
 
     def forward(self, predictions: Tensor, targets: Tensor) -> Tensor:
@@ -252,10 +276,15 @@ class IoU(BaseLoss):
     Each pair contributes 1 - intersection_area / (union_area + eps).
 
     Args:
-        eps (float, optional): Offset added to the union area. Defaults to 1e-8.
+        eps (float, optional): Offset added to the union area. Requires eps > 0. Defaults to 1e-8.
+
+    Raises:
+        ValueError: If an argument is outside its stated range, including NaN.
     """
 
     def __init__(self, eps: float = 1e-8):
+        if not eps > 0:
+            raise ValueError(f"Expected eps > 0, got {eps}")
         self.eps = eps
 
     def forward(self, preds: Tensor, targets: Tensor) -> Tensor:
@@ -279,10 +308,15 @@ class KLDivergence(BaseLoss):
     is [eps, 1 - eps].
 
     Args:
-        eps (float, optional): Target offset and prediction floor. Defaults to 1e-8.
+        eps (float, optional): Target offset and prediction floor. Requires 0 < eps < 0.5. Defaults to 1e-8.
+
+    Raises:
+        ValueError: If an argument is outside its stated range, including NaN.
     """
 
     def __init__(self, eps: float = 1e-8):
+        if not 0 < eps < 0.5:
+            raise ValueError(f"Expected 0 < eps < 0.5, got {eps}")
         self.eps = eps
 
     def forward(self, predictions: Tensor, targets: Tensor) -> Tensor:
@@ -347,11 +381,18 @@ class Triplet(BaseLoss):
     max(0, ||a - p||**2 - ||a - n||**2 + margin).
 
     Args:
-        margin (float, optional): Required squared distance gap. Defaults to 0.2.
-        eps (float, optional): Coordinate offset before normalization. Defaults to 1e-8.
+        margin (float, optional): Required squared distance gap. Requires margin > 0. Defaults to 0.2.
+        eps (float, optional): Coordinate offset before normalization. Requires eps >= 0. Defaults to 1e-8.
+
+    Raises:
+        ValueError: If an argument is outside its stated range, including NaN.
     """
 
     def __init__(self, margin: float = 0.2, eps: float = 1e-8):
+        if not margin > 0:
+            raise ValueError(f"Expected margin > 0, got {margin}")
+        if not eps >= 0:
+            raise ValueError(f"Expected eps >= 0, got {eps}")
         self.margin = margin
         self.eps = eps
 

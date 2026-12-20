@@ -18,6 +18,15 @@ class InformationBottleneck(BaseRegularizer):
         super().__init__(combine_mode=combine_mode)
         self.lam = lam
 
+    def __call__(self, model):
+        """Return the scalar KL penalty or raise ValueError for missing latent statistics."""
+        mu = getattr(model, "mu", None)
+        logvar = getattr(model, "logvar", None)
+        if mu is None or logvar is None:
+            raise ValueError("InformationBottleneck requires both model.mu and model.logvar")
+        return self.loss(mu, logvar)
+
     def loss(self, mu, logvar):
-        kl = -0.5 * ops.sum(1 + logvar - mu**2 - ops.exp(logvar))
+        """Sum the KL terms over broadcastable Tensor or Parameter inputs."""
+        kl = 0.5 * ops.sum(ops.power(mu, 2) + ops.exp(logvar) - logvar - 1)
         return self.lam * kl
