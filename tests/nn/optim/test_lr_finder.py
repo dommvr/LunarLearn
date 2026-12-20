@@ -4,6 +4,7 @@ from copy import deepcopy
 
 import numpy as np
 import pytest
+import torch
 
 from lunarlearn.amp import amp
 from lunarlearn.core import Tensor
@@ -107,6 +108,35 @@ def test_lazy_next_forward():
     _assert_rate(opt, rate)
 
 
+def test_trial_continues_adam_moments():
+    # Review F3.24N-C: moments copied with the model stay bound to the trial
+    # parameters (local K-272), so the first trial step continues them as torch does.
+    model, opt = Sequential(Dense(1)), Adam(learning_rate=0.1)
+    batches = _batches([0, 0])
+    x = batches[0][0]
+    model(x)
+    w0, b0 = (p.data.copy() for p in model.parameters())
+    _loss(model(x), 0).backward()
+    opt.step(model.parameters())
+    opt.zero_grad(model.parameters())
+    finder = LRFinder(model, opt, _loss, batches, lr_min=START, num_iters=2, beta=0, check_grad=False)
+    finder.find()
+
+    w, b = (torch.tensor(a, requires_grad=True) for a in (w0, b0))
+    ref = torch.optim.Adam([w, b], lr=0.1)
+    tx = torch.tensor(x.data)
+
+    def ref_loss():
+        return ((tx @ w.T + b) ** 2).mean()
+
+    for lr in (0.1, float(START)):
+        ref.param_groups[0]["lr"] = lr
+        ref.zero_grad()
+        ref_loss().backward()
+        ref.step()
+    np.testing.assert_allclose(finder.history["loss"][1], ref_loss().item(), rtol=1e-10)
+
+
 def _search(values, **kwargs):
     finder = LRFinder(Sequential(Dense(1)), SGD(), _fixed, _batches(values),
                       lr_min=START, lr_max=1., **kwargs)
@@ -195,3 +225,19 @@ def test_snapshot_at_find_entry():
     finder.find()
     np.testing.assert_array_equal(layer.W.data, before)
     _assert_rate(opt, rate)
+
+
+@pytest.mark.gpu
+def test_gradient_threshold_after_unscale(gpu_amp):
+    # Review F3.24N-C (K-558): the scale doubles after each step, so only the
+    # unscaled norm of this constant gradient stays below 1.5 times the first one.
+    amp.STATE.scaler.step = 1
+
+    def steep(pred, slope):
+        return 1 + slope * (pred - pred.detach()).sum()
+
+    finder = LRFinder(Sequential(Dense(1)), SGD(), steep, _batches([1, 1, 1]),
+                      lr_min=np.float32(START), with_amp=True, grad_increase_threshold=1.5)
+    finder.find()
+    assert amp.STATE.scaler.scale == 16 * 2 ** 3
+    assert len(finder.history["lr"]) == 3

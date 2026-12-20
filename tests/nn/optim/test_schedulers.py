@@ -399,3 +399,38 @@ def test_invalid_constructor(cls, kwargs):
     # Invalid restart periods can make step() loop forever.
     with pytest.raises(ValueError):
         cls(SimpleNamespace(rate=BASE), "rate", **kwargs)
+
+
+@pytest.mark.parametrize("shared", [True, False])
+@pytest.mark.parametrize("cls,kwargs", [
+    (s.ReduceLROnPlateau, dict(patience=0, factor=0.5, threshold=0.)),
+    # With no upward adjustment, one miss matches torch patience=0.
+    (s.AdaS, dict(patience=1, factor_up=1., factor_down=0.5, max_value=1.)),
+])
+def test_gradual_metric_resume_from_peak(cls, kwargs, shared):
+    # Review F3.24N-C: the metric phase starts from the warmup peak on its own
+    # target and keeps its best loss and miss counter across every resume point.
+    losses = [8., 7., 0.9, 0.75, 0.75, 0.6, 0.6, 0.5]
+
+    def make(rate):
+        target = SimpleNamespace(rate=rate)
+        other = target if shared else SimpleNamespace(rate=rate)
+        return s.GradualWarmup(target, "rate", 2, multiplier=3, after_scheduler=cls(other, "rate", **kwargs))
+
+    opt = torch.optim.SGD([torch.zeros(1)], lr=3 * BASE)
+    oracle = ref.ReduceLROnPlateau(opt, patience=0, factor=0.5, threshold=0.)
+    # Warmup factors 1 + 2 * (i + 1) / 2 for i = 0, 1, then post-warmup losses only.
+    expected = [2 * BASE, 3 * BASE]
+    for loss in losses[2:]:
+        oracle.step(loss)
+        expected.append(opt.param_groups[0]["lr"])
+    for split in [None, *range(1, len(losses))]:
+        schedule, actual = make(BASE), []
+        for i, loss in enumerate(losses):
+            if i == split:
+                state = schedule.state_dict()
+                schedule = make(actual[-1])
+                schedule.load_state_dict(state)
+            schedule.step(loss)
+            actual.append(float(schedule.get_value()))
+        assert actual == pytest.approx(expected), f"resumed at {split}"
