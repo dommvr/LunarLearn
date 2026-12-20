@@ -308,7 +308,6 @@ def test_gradual_shared_peak():
     assert float(after.initial_value) == pytest.approx(3 * BASE)
 
 
-@pytest.mark.xfail(strict=True, reason="K-560")
 def test_gradual_plateau_metrics():
     target = SimpleNamespace(rate=BASE)
     after = s.ReduceLROnPlateau(target, "rate", patience=0, factor=0.5)
@@ -394,9 +393,9 @@ def test_phase_too_long(cls, kwargs):
     (s.WarmRestartsCosineAnnealing, dict(min_value=LOW, max_value=BASE, milestone=3, multiplier=0.5)),
     (s.OneCycleLR, dict(CYCLE, pct_start=-0.1)),
     (s.OneCycleLR, dict(CYCLE, pct_start=1.1)),
-    pytest.param(s.OneCycleLR, dict(CYCLE, total_steps=0), marks=pytest.mark.xfail(strict=True, reason="K-562")),
-    pytest.param(s.OneCycleLR, dict(CYCLE, total_steps=-1), marks=pytest.mark.xfail(strict=True, reason="K-562")),
-    pytest.param(s.GradualWarmup, dict(warmup_epochs=-1), marks=pytest.mark.xfail(strict=True, reason="K-563")),
+    (s.OneCycleLR, dict(CYCLE, total_steps=0)),
+    (s.OneCycleLR, dict(CYCLE, total_steps=-1)),
+    (s.GradualWarmup, dict(warmup_epochs=-1)),
     (s.GradualWarmup, dict(warmup_epochs=2, multiplier=0.5)),
 ])
 def test_invalid_constructor(cls, kwargs):
@@ -411,7 +410,6 @@ def test_invalid_constructor(cls, kwargs):
     # With no upward adjustment, one miss matches torch patience=0.
     (s.AdaS, dict(patience=1, factor_up=1., factor_down=0.5, max_value=1.)),
 ])
-@pytest.mark.xfail(strict=True, reason="K-560")
 def test_gradual_metric_resume_from_peak(cls, kwargs, shared):
     # Review F3.24N-C: the metric phase starts from the warmup peak on its own
     # target and keeps its best loss and miss counter across every resume point.
@@ -449,7 +447,6 @@ def test_gradual_metric_resume_from_peak(cls, kwargs, shared):
 @pytest.mark.parametrize("mode", ["min", "max"])
 @pytest.mark.parametrize("patience", [0, 1])
 @pytest.mark.parametrize("resume", [None, 0, 1, "legacy"])
-@pytest.mark.xfail(strict=True, reason="K-561")
 def test_plateau_first_nan(mode, patience, resume):
     values = [1., 0.9, 0.8, 0.7, 0.6]
     metrics = [np.nan, *(values if mode == "min" else reversed(values))]
@@ -479,7 +476,6 @@ def test_one_cycle_single_step():
     assert float(target.rate) == pytest.approx(0.4 / 4 / 10)
 
 
-@pytest.mark.xfail(strict=True, reason="K-560")
 def test_gradual_zero_metric_warmup():
     target = SimpleNamespace(rate=BASE)
     after = s.ReduceLROnPlateau(target, "rate", patience=0, factor=0.5)

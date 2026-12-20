@@ -171,7 +171,6 @@ def _epoch_rates(trainer):
 @pytest.mark.parametrize("validation", [True, False])
 @pytest.mark.parametrize("multiplier", [1, 3])
 @pytest.mark.parametrize("cls", [s.ReduceLROnPlateau, s.AdaS])
-@pytest.mark.xfail(strict=True, reason="K-560")
 def test_gradual_epoch_rates(cls, multiplier, validation, ends):
     trainer, layer = _classifier()
     if cls is s.AdaS:
@@ -208,7 +207,6 @@ def test_gradual_epoch_rates(cls, multiplier, validation, ends):
 
 
 @pytest.mark.parametrize("patience", [0, 1])
-@pytest.mark.xfail(strict=True, reason="K-561")
 def test_plateau_skipped_first_batch(patience):
     trainer, layer = _classifier()
     trainer.gradient_options["nan_inf_policy"] = "skip"

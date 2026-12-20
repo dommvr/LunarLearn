@@ -26,17 +26,18 @@ class ReduceLROnPlateau(BaseScheduler):
         self.threshold = threshold
         self.cooldown = cooldown
 
-        self.best = None
+        self.best = float('inf') if mode == 'min' else float('-inf')
         self.num_bad_epochs = 0
         self.cooldown_counter = 0
 
-    def step(self, current_metric):
-        """Track scalar current_metric and return the current value on the first call."""
-        # First epoch setup
-        if self.best is None:
-            self.best = current_metric
-            return getattr(self.target, self.attr_name)
+    def load_state_dict(self, state):
+        """Restore counters and accept legacy states with a missing or unset best."""
+        super().load_state_dict(state)
+        if state.get("best") is None:
+            self.best = float('inf') if self.metric_mode == 'min' else float('-inf')
 
+    def step(self, current_metric):
+        """Update from a scalar metric. NaN counts as a miss even on the first call."""
         improved = ((self.metric_mode == 'min' and current_metric < self.best - self.threshold) or
                     (self.metric_mode == 'max' and current_metric > self.best + self.threshold))
 

@@ -20,7 +20,7 @@ class OneCycleLR(BaseScheduler):
         min_momentum (float): Momentum at the peak (0.85).
 
     Raises:
-        ValueError: If pct_start is outside its valid range.
+        ValueError: If total_steps is below one or pct_start is outside [0, 1].
     """
 
     def __init__(
@@ -35,6 +35,8 @@ class OneCycleLR(BaseScheduler):
         max_momentum=0.95,
         min_momentum=0.85,
     ):
+        if not (total_steps >= 1):
+            raise ValueError(f"total_steps must be at least 1, got {total_steps}")
         if not (0 <= pct_start <= 1):
             raise ValueError(f"pct_start must be in [0, 1], got {pct_start}")
         super().__init__(target, attr_name, mode="step")
