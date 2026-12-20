@@ -395,6 +395,9 @@ z referencją do rodzica (wprost, w liście, w `Sequential` i `ModuleList`), wcz
 a jego referencje wskazują na jego własne moduły. Moduł współdzielony bez cyklu nadal zapisuje się pod każdą ścieżką.
 K-471 (Z-087): stan `Transformer` zapisuje wspólną wagę pod `enc_embedding`, `dec_embedding` i `linear`. Przy różnych kopiach odczyt ma dać czytelny błąd
 albo jedną, udokumentowaną regułę, a nie cicho wybrać pierwszą ścieżkę.
+K-574 (Z-126): `BaseRegularizer.state_dict` zapisuje tylko bezpośrednie skalary i tablice, więc stan ElasticNet i kompozytu, np. L1 + (L2 + GroupLasso),
+to sam `combine_mode`, a λ składowych przepada. Ustalić format zagnieżdżonych kar. Testy: stan ElasticNet i kompozytu z λ = 0,17 i 0,34 wczytany do kar
+o tych samych składowych z λ = 0,01 i 0,02 odtwarza λ i wynik kary. Stan prostej kary (L1, L2, GroupLasso) zachowuje dotychczasowy płaski format.
 Pomiar AMP (Z-095, zadanie S, pod RTX 4090, przed kernelami F8): AMP wydłuża epokę M2 (0,94× na RTX 4090, 0,96× na GTX 1060) i krok M3
 (o 48% na RTX 4090, 28% na GTX 1060). Po rozgrzewce zmierzyć w obu wariantach czas mnożeń macierzy, im2col/col2im, normalizacji, konwersji typów
 i synchronizacji przy kontroli gradientów w `amp/loss_scaler.py`, sprawdzić użycie Tensor Cores. Wynik wybiera optymalizacje dla F4 i F8.
@@ -3194,7 +3197,7 @@ Dodatkowo:
   (`start`, AGENTS.md §4.1) i porównaj z wynikami RTX 4090 z F3.6 i F3.13. Powtórz pomiar K-421 z „Punktu kontrolnego F3.14” w STATUS.md;
 - rozpisz F4 na podstawie szkicu z §4: tabela i sekcja „Faza F4” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F4;
 - przed pisaniem promptów wykonaj sondę każdej części F4: callbacki, metryki, History, zapis i odczyt, FreezeManager. Wpisz do promptów wszystkie
-  otwarte K, które STATUS.md §6 kieruje do F4, w tym K-023, K-272, K-286, K-302, K-305, K-328 i K-398;
+  otwarte K, które STATUS.md §6 kieruje do F4, w tym K-023, K-272, K-286, K-302, K-305, K-328, K-398 i K-574;
 - sprawdź, czy K-013, K-060, K-162, K-169, K-203, K-265, K-269, K-270, K-271, K-288, K-304, K-332, K-351, K-355 i K-366 są zamknięte, a pozostałe
   części mają zadanie;
 - oceń D-076 (testy dopisywane w przeglądach C), zadania T+N i podział optymalizatorów na trzy grupy;
@@ -3325,3 +3328,4 @@ Commit: "W{n}: ...".
 | 2026-12-20 | F3.25: K-564–K-566 dopisane do F3.25 w tabeli F3, F3.25N (K-397, K-564, K-565, K-566) i F3.25N-C (pkt 5). | Właściciel przyjął Z-123. Testy F3.25 wykryły, że `InformationBottleneck` na modelu dostaje pojedynczy parametr zamiast pary, globalna kara obejmuje biasy i wagi z `decay_exempt`, a `CompositeRegularizer` nalicza lokalną karę raz na składnik i ignoruje własny `combine_mode`. Różniczkowanie `SharpnessAware` wymaga drugiego rzędu, więc zostaje zamrożone (D-008). |
 | 2026-12-20 | Przegląd F3.25N-C: nowe zadanie F3.25a (T+N, K-567–K-569, D-120) po F3.25N-C, a przed F3.26 w tabeli F3 i §6, z przeglądem F3.25a-C. Zależność F3.25 → F3.25a. | Właściciel przyjął Z-124 i rekomendowany wariant (a) Q-36 (D-120). Kary GroupLasso, Orthogonal, NuclearNorm i SpectralNorm oraz domyślny MaxNorm na wagach `Conv*` biorą oś grup za jednostkę. MaxNorm zgłasza błąd po zmianie urządzenia. Kara w `autocast` traci precyzję w float16. |
 | 2026-12-20 | Przegląd F3.25a-C: nowe zadanie F3.25b (T+N, K-570–K-573, D-121) po F3.25a-C, a przed F3.26 w tabeli F3 i §6, z opcjonalnym przeglądem F3.25b-C. Zależność F3.25a → F3.25b. | Właściciel przyjął Z-125 i rekomendowany wariant (a) Q-37 (D-121). Kary L1, L2, Orthogonal, NuclearNorm i SpectralNorm zapisują λ w dtype backendu z konstruktora, KL na statystykach float16 traci λ = 1e-8, a `loss(param)` wprost w `autocast` liczy w float16. Goły wektor bez `unit_axes` był w regularyzatorach zbiorem jednostek po jednym elemencie, a w optymalizatorach jedną jednostką. |
+| 2026-12-20 | F3.25b: K-574 dopisane do szkicu F4 (zapis i odczyt) oraz do listy K w prompcie F3.27. | Właściciel przyjął Z-126. `BaseRegularizer.state_dict` zapisuje tylko bezpośrednie skalary i tablice, więc stan ElasticNet i kar złożonych gubi λ składowych. Format zagnieżdżonego stanu należy do zapisu i odczytu w F4. |
