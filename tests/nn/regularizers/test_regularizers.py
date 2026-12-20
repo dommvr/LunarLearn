@@ -605,3 +605,29 @@ def test_autocast_penalty(lunar, gpu, monkeypatch, lam, cls, enabled):
     assert_close_torch(actual.data / lam, expected, rtol=2e-5, atol=2e-6)
     for param, ref in pairs:
         assert_close_torch(param.grad / lam, ref.grad, rtol=2e-5, atol=2e-6)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("lam", [1e-4, 1e-8])
+def test_autocast_information_bottleneck(lunar, gpu, monkeypatch, lam):
+    # Review F3.25a-C: the composite case above cannot see InformationBottleneck's own __call__.
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    lunar.set_scaling_factor(1)
+    values = np.random.default_rng(42).normal(scale=0.05, size=(2, 8)).astype(np.float32)
+    model = Module()
+    model.mu, model.logvar = (lunar.Tensor(gpu.asarray(a), requires_grad=True) for a in values)
+    mu, logvar = (to_torch(a.astype(np.float64), requires_grad=True) for a in values)
+    with amp.autocast():
+        actual = reg.InformationBottleneck(lam)(model)
+        assert amp.STATE.enabled
+    assert actual.dtype == gpu.float32
+    actual.backward()
+    expected = 0.5 * (mu.square() + logvar.exp() - logvar - 1).sum()
+    expected.backward()
+    # Units of lambda: a float16 product lam * KL would underflow to zero at 1e-8.
+    assert_close_torch(actual.data / lam, expected, rtol=2e-5, atol=2e-6)
+    for param, ref in [(model.mu, mu), (model.logvar, logvar)]:
+        assert_close_torch(param.grad / lam, ref.grad, rtol=2e-5, atol=2e-6)
