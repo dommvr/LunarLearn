@@ -1,0 +1,372 @@
+"""Weight parametrizations against PyTorch, including grouped LunarLearn kernels."""
+
+from contextlib import nullcontext
+
+import numpy as np
+import pytest
+import torch
+from torch.nn import functional as F
+from torch.nn.utils.parametrizations import spectral_norm, weight_norm
+
+from lunarlearn.amp import amp
+from lunarlearn.core import Parameter, Tensor
+from lunarlearn.core.backend import backend
+from lunarlearn.nn.layers import Conv2D, Dense
+from lunarlearn.nn.normalization import SpectralNorm, WeightNorm
+from lunarlearn.nn.optim.optimizers.sgd import SGD
+from tests.helpers import assert_close_torch, numeric_grad, to_torch
+
+_CASES = ["dense", "transposed", "conv"]
+_MODES = ["cpu", pytest.param("gpu", marks=pytest.mark.gpu), pytest.param("amp", marks=pytest.mark.gpu)]
+
+# K-097 prevents WeightNorm construction (then K-399) and the dense
+# spectral product (then K-015). With dim=1, u has the wrong size first.
+_BROKEN = pytest.mark.xfail(strict=True, reason="K-097")
+_AXIS = pytest.mark.xfail(strict=True, reason="K-400")
+_PAIRS = [
+    pytest.param(case, cls, marks=_AXIS if cls is SpectralNorm and case != "dense" else _BROKEN)
+    for case in _CASES for cls in (WeightNorm, SpectralNorm)
+]
+
+
+def _layer(case):
+    if case == "conv":
+        return Conv2D(6, (2, 3), groups=2)
+    return Dense(3, transpose_weight=case == "transposed")
+
+
+def _shapes(case):
+    if case == "conv":
+        return [(2, 4, 4, 5), (1, 4, 2, 3)]
+    return [(2, 4), (1, 4)]
+
+
+def _configured(case, cls):
+    dim = 0 if case == "dense" else 1
+    options = dict(dim=dim)
+    if cls is SpectralNorm:
+        options["n_iter"] = 2
+    return _layer(case).set_param("W", normalization=(cls, options))
+
+
+def _reference(layer, dim, iterations):
+    """Keep torch leaves independent of LunarLearn, even after an SGD update."""
+    ref = torch.nn.Module()
+    weight = to_torch(layer.W)
+    ref.bias = torch.nn.Parameter(to_torch(layer.b))
+    norm = layer.W.normalization
+    if isinstance(norm, WeightNorm):
+        ref.weight = torch.nn.Parameter(weight)
+        weight_norm(ref, dim=dim)
+        g = ref.parametrizations.weight.original0
+        assert_close_torch(norm.g, g)
+        # A nontrivial scale distinguishes g*v/||v|| from an identity map.
+        with torch.no_grad():
+            g.mul_(torch.tensor([0.6, -1.3, 0.9], dtype=g.dtype).reshape_as(g))
+        norm.g.data[...] = backend.xp.asarray(g.detach().numpy())
+    else:
+        # torch updates the left vector first. On M.T its right vector is
+        # LunarLearn's u, so one step computes v = unit(M.T @ u), then u.
+        matrix = weight.movedim(dim, 0).flatten(1)
+        assert norm.u.data.size == matrix.shape[0]
+        ref.weight = torch.nn.Parameter(matrix.T.contiguous())
+        spectral_norm(ref, n_power_iterations=iterations)
+        ref.parametrizations.weight[0]._v.copy_(to_torch(norm.u).flatten())
+    return ref
+
+
+def _layout(layer, value, dim):
+    if isinstance(layer.W.normalization, WeightNorm):
+        return value
+    shape = layer.W.shape
+    return value.T.reshape(shape[dim], *shape[:dim], *shape[dim + 1:]).movedim(0, dim)
+
+
+def _torch_forward(layer, ref, x, dim):
+    weight = _layout(layer, ref.weight, dim)
+    if isinstance(layer, Conv2D):
+        return F.conv2d(x, weight.flatten(0, 1), ref.bias.flatten(), groups=layer.groups)
+    return F.linear(x, weight.T if layer.transpose_weight else weight, ref.bias.flatten())
+
+
+def _check_parameters(layer, ref, dim, tol, *, gradients):
+    weights = ref.parametrizations.weight
+    norm = layer.W.normalization
+    pairs = [(layer.b, ref.bias)]
+    if isinstance(norm, WeightNorm):
+        pairs.extend([(layer.W, weights.original1), (norm.g, weights.original0)])
+    else:
+        pairs.append((layer.W, weights.original))
+        assert_close_torch(norm.u.data.ravel(), weights[0]._v, **tol)
+    for param, target in pairs:
+        actual, expected = (param.grad, target.grad) if gradients else (param.data, target)
+        assert isinstance(actual, backend.xp.ndarray) and actual.dtype == backend.DTYPE
+        if param is layer.W:
+            expected = _layout(layer, expected, dim)
+        assert_close_torch(actual, expected, **tol)
+
+
+def _compare(model, layer, case, iterations, *, train=False, mixed=False):
+    dim = 0 if case == "dense" else 1
+    ref = _reference(layer, dim, iterations)
+    tol = dict(atol=5e-3, rtol=5e-3) if mixed else {}
+    if train:
+        opt = SGD(learning_rate=0.05)
+        torch_opt = torch.optim.SGD(ref.parameters(), lr=0.05)
+    rng = np.random.default_rng(42)
+    shapes = _shapes(case)
+    for step in range(5 if train else 2):
+        model.zero_grad()
+        ref.zero_grad()
+        x = Tensor(rng.normal(size=shapes[step % 2]).astype(backend.DTYPE), requires_grad=True)
+        tx = to_torch(x, requires_grad=True)
+        expected = _torch_forward(layer, ref, tx, dim)
+        with amp.autocast() if mixed else nullcontext():
+            actual = model(x)
+        assert actual.device == backend.get_device()
+        if mixed:
+            assert actual.dtype == np.float16
+        assert_close_torch(actual, expected, **tol)
+        values = rng.normal(size=actual.shape).astype(backend.DTYPE)
+        if train:
+            target = Tensor(values)
+            loss = ((actual - target) ** 2).mean()
+            reference_loss = F.mse_loss(expected, to_torch(target))
+            assert_close_torch(loss, reference_loss, **tol)
+            loss.backward()
+            reference_loss.backward()
+        else:
+            actual.backward(backend.xp.asarray(values))
+            expected.backward(to_torch(values))
+        assert isinstance(x.grad, backend.xp.ndarray)
+        assert_close_torch(x.grad, tx.grad, **tol)
+        _check_parameters(layer, ref, dim, tol, gradients=True)
+        if train:
+            opt.step(model.parameters())
+            torch_opt.step()
+        _check_parameters(layer, ref, dim, tol, gradients=False)
+
+
+def _set_mode(mode, monkeypatch):
+    if mode != "cpu":
+        backend.use_gpu(warmup=False)
+        backend.set_dtype("float32")
+        backend.xp.random.seed(997)
+    if mode == "amp":
+        monkeypatch.setattr(amp, "STATE", amp._AmpState())
+        backend.set_mixed_precision(True)
+
+
+@pytest.mark.parametrize("case,cls", _PAIRS)
+@pytest.mark.parametrize("mode", _MODES[:2])
+def test_forward_backward(lunar, monkeypatch, cls, case, mode):
+    _set_mode(mode, monkeypatch)
+    layer = _configured(case, cls)
+    layer.initialize(_shapes(case)[0][1:])
+    _compare(layer, layer, case, 2)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("case,cls", _PAIRS)
+@pytest.mark.parametrize("mode", _MODES)
+def test_five_steps(lunar, monkeypatch, cls, case, mode):
+    _set_mode(mode, monkeypatch)
+    layer = _configured(case, cls)
+    layer.initialize(_shapes(case)[0][1:])
+    _compare(layer, layer, case, 2, train=True, mixed=mode == "amp")
+
+
+@_BROKEN
+@pytest.mark.parametrize("case,unit_axes", [("dense", (0,)), ("transposed", (1,)), ("conv", (0, 1))])
+def test_weight_parameters(lunar, case, unit_axes):
+    layer = _configured(case, WeightNorm)
+    layer.initialize(_shapes(case)[0][1:])
+    v = layer.W
+    norm = v.normalization
+    assert getattr(norm, "v", None) in (None, v)
+    assert v.unit_axes == unit_axes and norm.g.unit_axes == ()
+    assert len(v.parameters()) == 2 and set(v.parameters()) == {v, norm.g}
+    assert len(layer.parameters()) == 3 and set(layer.parameters()) == {v, norm.g, layer.b}
+
+
+@_BROKEN
+def test_weight_zero_row(lunar):
+    v = Parameter([[0., 0.], [3., 4.]])
+    norm = WeightNorm(v, epsilon=1e-6)
+    norm.g.data[0] = 2
+    result = v.to_compute()
+    result.sum().backward()
+    np.testing.assert_array_equal(result.data[0], [0., 0.])
+    for array in (result.data, norm.g.grad, v.grad):
+        assert np.isfinite(array).all()
+
+
+@_BROKEN
+@pytest.mark.parametrize("columns", [2, 3])
+def test_spectral_gradient(lunar, columns):
+    # On a nonsymmetric square matrix swapping u and v is shape-compatible.
+    w = np.array([[2., -1., 0.5], [1., 0.2, 3.]])[:, :columns]
+    g = np.array([[0.7, -2., 1.], [2., 0.3, -1.]])[:, :columns]
+    param = Parameter(w.copy())
+    norm = SpectralNorm(param, epsilon=1e-14)
+    start = np.array([0.6, 0.8])
+    norm.u.data[...] = start.reshape(norm.u.shape)
+    v = w.T @ start
+    v /= np.linalg.norm(v)
+    u = w @ v
+    u /= np.linalg.norm(u)
+    sigma = u @ w @ v
+    result = param.to_compute()
+    assert_close_torch(result, w / sigma)
+    result.backward(g)
+    # The iteration is outside the graph. Perturb W with both vectors fixed.
+    expected = (g - np.vdot(g, w / sigma) * np.outer(u, v)) / sigma
+    numeric, = numeric_grad(lambda a: np.vdot(g, a / (u @ a @ v)), w)
+    assert_close_torch(param.grad, expected)
+    assert_close_torch(param.grad, numeric)
+    assert not norm.u.requires_grad and norm.u.grad is None
+
+
+@_AXIS
+@pytest.mark.parametrize("groups", [1, 2])
+def test_conv_singular_value(lunar, groups):
+    layer = Conv2D(3 * groups, (2, 3), groups=groups)
+    layer.initialize((4, 4, 5))
+    w = layer.W
+    # Give the leading singular value a clear gap even for grouped filters.
+    w.data[:, 0] *= 3
+    norm = SpectralNorm(w, dim=1, n_iter=64)
+    assert norm.u.data.size == 3
+    matrix = to_torch(w).movedim(1, 0).flatten(1)
+    sigma = torch.linalg.svdvals(matrix)[0]
+    assert_close_torch(w.to_compute(), to_torch(w) / sigma)
+
+
+def _check_iterations(model, layer):
+    norm = layer.W.normalization
+    w = layer.W.data
+    u = np.array([0.6, 0., 0.8])
+    norm.u.data[...] = u.reshape(norm.u.shape)
+    x = Tensor(np.ones((2, 4)))
+    for training in (True, False, False, True):
+        if training:
+            model.train()
+            v = w.T @ u
+            v /= np.linalg.norm(v)
+            u = w @ v
+            u /= np.linalg.norm(u)
+        else:
+            model.eval()
+        result = model(x)
+        assert_close_torch(norm.u.data.ravel(), u)
+        result.sum().backward()
+        assert_close_torch(norm.u.data.ravel(), u)
+
+
+# Once the array product works, K-576 updates u even during evaluation.
+@_BROKEN
+def test_power_iteration_train_eval(lunar):
+    layer = Dense(3).set_param("W", normalization=SpectralNorm)
+    layer.initialize((4,))
+    _check_iterations(layer, layer)
+
+
+# K-097 masks K-399 (extra v) and K-577 (g ignores weight settings).
+@pytest.mark.parametrize("cls", [pytest.param(WeightNorm, marks=_BROKEN), SpectralNorm])
+def test_parameter_settings(lunar, cls):
+    layer = Dense(3).set_param("W", frozen=True, decay_exempt=True, lr_scale=0.25, normalization=cls)
+    layer.initialize((4,))
+    for param in layer.W.parameters():
+        assert param.frozen and param.decay_exempt and param.lr_scale == 0.25
+
+
+@_BROKEN
+@pytest.mark.parametrize("case", _CASES)
+@pytest.mark.parametrize("cls", [WeightNorm, SpectralNorm])
+def test_lazy_restore(lunar, case, cls):
+    _check_restore(lambda: _configured(case, cls), case)
+
+
+def _check_restore(make, case):
+    model = make()
+    first, second = _shapes(case)
+    x = Tensor(np.random.randn(*second))
+    with backend.no_grad():
+        model(Tensor(np.random.randn(*first)))
+        state = model.state_dict()
+        expected = model(x)
+        restored = make()
+        restored.load_state_dict(state)
+        assert_close_torch(restored(x), expected)
+
+
+def _populated(cls):
+    # Load directly into initialized parameters as well. Lazy state takes a
+    # defensive copy before normalization.load_state_dict sees the arrays.
+    layer = Dense(3).set_param("W", normalization=cls)
+    layer.initialize((4,))
+    for i, p in enumerate(layer.parameters(), 1):
+        p.grad = backend.xp.full_like(p.data, i + 0.25)
+    return layer
+
+
+def _arrays(layer):
+    for p in layer.parameters():
+        yield p.data
+        yield p.grad
+    if isinstance(layer.W.normalization, SpectralNorm):
+        yield layer.W.normalization.u.data
+
+
+@pytest.mark.parametrize("cls", [pytest.param(WeightNorm, marks=_BROKEN), SpectralNorm])
+def test_independent_loads(lunar, cls):
+    source = _populated(cls)
+    state = source.state_dict()
+    a, b = _populated(cls), _populated(cls)
+    for model in (a, b):
+        model.zero_grad()
+        model.load_state_dict(state)
+    for saved, left, right in zip(_arrays(source), _arrays(a), _arrays(b), strict=True):
+        assert_close_torch(left, saved)
+        assert_close_torch(right, saved)
+        assert not np.shares_memory(left, right)
+        left[...] = -123
+    b.load_state_dict(state)
+    for saved, right in zip(_arrays(source), _arrays(b), strict=True):
+        assert_close_torch(right, saved)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("cls", [
+    pytest.param(WeightNorm, marks=_BROKEN),
+    pytest.param(SpectralNorm, marks=pytest.mark.xfail(strict=True, reason="K-575")),
+])
+def test_load_across_devices(lunar, gpu, cls):
+    source = _populated(cls)
+    backend.use_gpu(warmup=False)
+    on_gpu = _populated(cls)
+    on_gpu.zero_grad()
+    on_gpu.load_state_dict(source.state_dict())
+    backend.use_cpu()
+    restored = _populated(cls)
+    restored.zero_grad()
+    restored.load_state_dict(on_gpu.state_dict())
+    for original, device, host in zip(_arrays(source), _arrays(on_gpu), _arrays(restored), strict=True):
+        assert isinstance(device, gpu.ndarray) and isinstance(host, np.ndarray)
+        assert_close_torch(device, original)
+        assert_close_torch(host, original)
+
+
+@pytest.mark.gpu
+def test_spectral_buffer_transfer(lunar, gpu):
+    layer = _populated(SpectralNorm)
+    u = layer.W.normalization.u
+    expected = u.data.copy()
+    assert layer.parameters() == [layer.W, layer.b]
+    for device, xp in [("gpu", gpu), ("cpu", np)]:
+        layer.to(device)
+        assert isinstance(u.data, xp.ndarray)
+        assert_close_torch(u, expected)
+        saved = layer.state_dict()["W"]["normalization"]["u_data"]
+        assert isinstance(saved, xp.ndarray)
+        assert_close_torch(saved, expected)

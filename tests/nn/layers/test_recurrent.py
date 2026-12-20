@@ -618,3 +618,27 @@ def test_compute_after_error(lunar, cls, monkeypatch):
     sum(t.sum() for t in _tuple(out)).backward()
     Adam(learning_rate=0.01).step(layer.parameters())
     _check(layer.cell, _random(3, 3), _state(layer.cell, 3))
+
+
+@pytest.mark.xfail(strict=True, reason="K-480")
+@pytest.mark.parametrize("batch,length", [(2, None), (3, None), (2, 1), (2, 3)])
+def test_lstm_requires_pair(lunar, batch, length):
+    # A two-row tensor unpacks successfully but its rows are not h and c.
+    state = _random(batch, 4) if length is None else tuple(_random(batch, 4) for _ in range(length))
+    with pytest.raises(ValueError, match=r"(?i)(?=.*\bLSTM\b)(?=.*\(h,\s*c\))"):
+        LSTM(4)(_random(batch, 2, 3), initial_state=state)
+
+
+@pytest.mark.xfail(strict=True, reason="K-480")
+@pytest.mark.parametrize("name", ["h", "c"])
+def test_lstm_names_bad_state(lunar, name):
+    state = tuple(_random(3, 5 if key == name else 4) for key in ("h", "c"))
+    with pytest.raises(ValueError, match=rf"\b{name}\b") as error:
+        LSTM(4)(_random(3, 2, 3), initial_state=state)
+    assert "(3, 5)" in str(error.value) and "(3, 4)" in str(error.value)
+
+
+@pytest.mark.parametrize("cls", [RNN, GRU])
+@pytest.mark.parametrize("batch", [2, 3])
+def test_single_tensor_initial_state(lunar, cls, batch):
+    _check(cls(4), _random(batch, 2, 3), _random(batch, 4))
