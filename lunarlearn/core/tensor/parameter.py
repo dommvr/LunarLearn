@@ -101,9 +101,39 @@ class Parameter(Stateful):
 
         Weights and non-None gradients must be real and match the master shape
         exactly. Invalid values raise ValueError before either array is changed.
+
+        Args:
+            state (dict): Any subset of state_dict(), with complete snapshots
+                for any attached optimizer or scheduler included in the subset.
+
+        Raises:
+            KeyError: Missing or unexpected fields in an attached snapshot.
+            ValueError: Incompatible arrays or attached state.
+
+        Example:
+            param.load_state_dict({"master_grad": None})
         """
         self._validate_state_dict(state, "Parameter")
+        if "optimizer" in state or "scheduler" in state:
+            # Module imports Parameter, so create the standalone plan lazily.
+            from lunarlearn.nn.module import _StateLoad
+
+            plan = _StateLoad(strict=True)
+            for name in ("optimizer", "scheduler"):
+                if name in state and getattr(self, name) is None:
+                    plan.unexpected.append(f"Parameter.{name}")
+            state = self._plan_attachments(plan, state, "Parameter")
+            plan.finish()
         self._apply_state_dict(state)
+
+    def _plan_attachments(self, plan, state, path):
+        """Join the owner's load plan without consuming the caller's snapshot."""
+        state = state.copy()
+        if "optimizer" in state and self.optimizer is not None:
+            self.optimizer._plan_owned_load(plan, state.pop("optimizer"), f"{path}.optimizer.", self)
+        if "scheduler" in state and self.scheduler is not None:
+            self.scheduler._plan_load(plan, state.pop("scheduler"), f"{path}.scheduler.")
+        return state
 
     def _apply_state_dict(self, state):
         # restore tensor data safely
@@ -120,11 +150,6 @@ class Parameter(Stateful):
             self.normalization.load_state_dict(state["normalization"])
         if "regularizer" in state and self.regularizer is not None:
             self.regularizer.load_state_dict(state["regularizer"])
-
-        if "optimizer" in state and self.optimizer is not None:
-            self.optimizer.load_state_dict(state["optimizer"], model=self)
-        if "scheduler" in state and self.scheduler is not None:
-            self.scheduler.load_state_dict(state["scheduler"])
 
         # restore scalars
         for name in self._state_fields:

@@ -124,7 +124,7 @@ class _StateLoad:
                 continue
             if not isinstance(value, Module):
                 self.check_copy((id(module), name), path, state[name])
-            restored = self.restore(value, state[name], path)
+            restored = self.restore(value, state[name], path, owner=module)
             if restored is not value:
                 self.writes.append(partial(setattr, module, name, restored))
         self.unexpected.extend(prefix + name for name in state if name not in current)
@@ -154,9 +154,11 @@ class _StateLoad:
             if hasattr(current.regularizer, "_plan_load"):
                 state = state.copy()
                 current.regularizer._plan_load(self, state.pop("regularizer"), f"{path}.regularizer.")
+        if isinstance(current, Parameter):
+            state = current._plan_attachments(self, state, path)
         self.writes.append(partial(current._apply_state_dict, state))
 
-    def restore(self, current, state, path):
+    def restore(self, current, state, path, owner=None):
         """Return a replacement value or schedule an in-place load for an existing object."""
         if isinstance(current, Stateful):
             # Older snapshots could contain live children inside lists and tuples.
@@ -174,6 +176,8 @@ class _StateLoad:
                 self.fields(current, members, {k: v for k, v in state.items() if k != "_type"}, path + ".")
             elif isinstance(current, (Tensor, Parameter)):
                 self.tensor(current, state, path)
+            elif hasattr(current, "_plan_owned_load"):
+                current._plan_owned_load(self, state, path + ".", owner)
             elif hasattr(current, "_plan_load"):
                 current._plan_load(self, state, path + ".")
             else:
