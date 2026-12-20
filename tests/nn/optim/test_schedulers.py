@@ -241,3 +241,38 @@ def test_plateau_resume_during_cooldown():
     assert second.cooldown_counter == 2
     assert _run(second, range(3, 5)) == pytest.approx(_plateau("min", 2)(5)[3:])
     assert second.cooldown_counter == 0
+
+
+@pytest.mark.parametrize("total,pct", [(17, 0.3), (11, 0.55)])
+def test_one_cycle_fractional_peak(total, pct):
+    # PyTorch keeps the peak index pct_start * total_steps - 1 as a float, so it can fall between two steps.
+    reference = dict(max_lr=0.4, total_steps=total, pct_start=pct, div_factor=4, final_div_factor=10,
+                     base_momentum=0.7, max_momentum=0.96, last=total - 1)
+    target = SGDMomentum()
+    schedule = s.OneCycleLR(target, "learning_rate", max_value=0.4, total_steps=total, pct_start=pct,
+                            div_factor=4, final_div_factor=10, min_momentum=0.7, max_momentum=0.96)
+    rates, momenta = [], []
+    for i in range(total + 2):
+        schedule.step(i)
+        rates.append(float(target.learning_rate))
+        momenta.append(float(target.beta))
+    np.testing.assert_allclose(rates, _torch(ref.OneCycleLR, **reference)(total + 2), rtol=1e-12)
+    np.testing.assert_allclose(momenta, _torch(ref.OneCycleLR, field="momentum", **reference)(total + 2), rtol=1e-12)
+
+
+def test_plateau_max_threshold():
+    # In max mode a rise smaller than the absolute threshold is not an improvement.
+    metrics = (1, 1.01, 1.012, 1.03, 1.04, 1.05, 1.07, 1.08)
+    optimizer = torch.optim.SGD([torch.zeros(1, dtype=torch.float64)], lr=BASE)
+    reference = ref.ReduceLROnPlateau(optimizer, mode="max", factor=0.5, patience=1, min_lr=0.03,
+                                      threshold=0.015, threshold_mode="abs")
+    schedule = s.ReduceLROnPlateau(SimpleNamespace(rate=BASE), "rate", mode="max", factor=0.5, patience=1,
+                                   min_value=0.03, threshold=0.015)
+    expected, actual = [], []
+    for metric in metrics:
+        reference.step(metric)
+        expected.append(optimizer.param_groups[0]["lr"])
+        schedule.step(metric)
+        actual.append(float(schedule.get_value()))
+    assert min(expected) < BASE
+    np.testing.assert_allclose(actual, expected, rtol=1e-12)
