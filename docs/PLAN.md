@@ -393,8 +393,9 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 |---|---|---|---|---|---|
 | F4.0 | S | Archiwum F3 (Z-130): zamknięte wpisy F3 z STATUS.md i prompty F3 z PLAN.md §6 bez zmian do `docs/archive/F3.md` | wiersze przeniesione 1:1 (skrypt porównujący) | — | Codex · medium |
 | F4.1 | T, N | Stan modułów: ścisłe `load_state_dict` (brakujące i nadmiarowe klucze, kształty z nazwą parametru, także w stanie odłożonym), cykle dziecko → rodzic, wspólna waga `Transformer`, warstwa z leniwą częścią wag, stary klucz `Dropout`. Z-128 w N | `torch.nn.Module.load_state_dict` (`strict`), wyjścia po odczycie | K-302, K-305, K-328, K-447, K-471, K-592 | T: Codex · high, N: Codex · xhigh, C: Claude Code · high |
-| F4.2 | T+N | Stan kar złożonych, odczyt i CSV `History`, liczby zespolone w `serialize_value`, `GradsLogger` | wzór w torch, cykl zapis → odczyt, NumPy | K-234, K-574, K-588 | Codex · medium, C: Claude Code · high (opcjonalny) |
-| F4.3 | [PLAN] | Zapis i wznowienie treningu: stan 23 optymalizatorów po nazwach parametrów, plik `.npz` (D-123), `Trainer.state_dict` (epoki, kroki, historia, schedulery, skaler AMP, RNG) | trening wznowiony = trening bez przerwy, `torch.optim` dla Adama i SGD z momentum | K-272 | P: Claude Code · xhigh, E: Codex · według planu, C: Claude Code · xhigh |
+| F4.1a | T+N | Po przeglądzie F4.1N-C: nadmiarowy klucz w warstwie, której forward nie wywołuje `initialize` (`ReLU`, `Flatten`, `Dropout`, zewnętrzne RNN, `CheckpointBlock`…), nie zostaje na zawsze w stanie odłożonym | `torch.nn.Module.load_state_dict` (`strict`) | K-594 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F4.2 | T+N | Stan kar złożonych, odczyt i CSV `History`, liczby zespolone w `serialize_value`, `GradsLogger` | wzór w torch, cykl zapis → odczyt, NumPy | K-234, K-574, K-588, K-595 (kary) | Codex · medium, C: Claude Code · high (opcjonalny) |
+| F4.3 | [PLAN] | Zapis i wznowienie treningu: stan 23 optymalizatorów po nazwach parametrów, plik `.npz` (D-123), `Trainer.state_dict` (epoki, kroki, historia, schedulery, skaler AMP, RNG) | trening wznowiony = trening bez przerwy, `torch.optim` dla Adama i SGD z momentum | K-272, K-595 (optymalizator i scheduler) | P: Claude Code · xhigh, E: Codex · według planu, C: Claude Code · xhigh |
 | F4.4 | T, N | Callbacki: protokół, `stop_training`, EarlyStopping, ModelCheckpoint, `gradient_check` | logika z D-124 odtworzona w teście, różnice skończone w float64 | K-286, K-589 | Codex · high, C: Claude Code · high |
 | F4.5 | T, N | Metryki klasyfikacji i regresji: `BaseMetric`, Accuracy, Precision, Recall, F1, TopK, AUROC, AUPRC, MSE, MAE, RMSE, R2 | `sklearn.metrics` | K-581–K-584 | Codex · high, C: Claude Code · high |
 | F4.6 | T, N | Pozostałe metryki: IoU, Dice, BoxIoU, mAP, Perplexity, BLEU, CorpusBLEU, ROUGE-L, SSIM, FID, Inception Score | sklearn, torch, scipy, wzory z publikacji | K-023, K-585–K-587, K-593 | Codex · high, C: Claude Code · high |
@@ -404,7 +405,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.10 | S | Pomiar AMP (Z-095) i benchmark CPU vs GPU, skrypt `scripts/benchmark.py` | profil CuPy, zdarzenia CUDA | — | Codex · high · pod RTX 4090 |
 | F4.11 | R | Punkt kontrolny F4 → rozpisanie F5 | | | Claude Code · xhigh |
 
-**Zależności:** F4.0 przed F4.1 (krótszy STATUS.md dla wszystkich dalszych zadań). F4.1 → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.4 (ModelCheckpoint), F4.4 → F4.7 i F4.8 (protokół callbacków).
+**Zależności:** F4.0 przed F4.1 (krótszy STATUS.md dla wszystkich dalszych zadań). F4.1 → F4.1a → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.4 (ModelCheckpoint), F4.4 → F4.7 i F4.8 (protokół callbacków).
 F4.5 → F4.6 (kontrakt `BaseMetric`) → F4.7. F4.9 zależy tylko od F4.1 i może iść wcześniej, gdy inne zadanie utknie. F4.10 można uruchomić w dowolnym
 momencie, gdy jest pod.
 
@@ -906,22 +907,80 @@ Oprócz punktów szablonu sprawdź:
 5. Z-128: `skip_grad` usunięte tylko w `Tensor.__init__`, a wynik `grep` jest w raporcie F4.1N.
 ```
 
+#### F4.1a — nadmiarowe klucze w warstwach bez własnej inicjalizacji (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F4.1a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F4” w §6
+oraz w docs/STATUS.md D-123, K-328, K-594 i „Przegląd F4.1N-C”.
+Zakres testów: tests/nn/test_module_state.py. Zakres naprawy: lunarlearn/nn/layers/base_layer.py. Inne pliki biblioteki tylko wtedy, gdy bez nich nie da się
+spełnić kontraktu. Wtedy wypisz je w opisie commita.
+
+K-594: warstwa, której klasa definiuje `initialize`, ale forward go nie wywołuje, na zawsze ma `_awaiting_initialization()`. Nadmiarowy klucz z tablicą albo
+stanem modułu trafia wtedy do `_pending_state`. Przy `strict=True` nie ma błędu, przy `strict=False` klucza brak w `unexpected_keys`, a każdy `state_dict()`
+zapisuje go ponownie.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają na obecnym kodzie, oznacz xfail(strict=True) z K-594.
+1. Warstwy: `ReLU`, `Flatten`, `Activation`, `Dropout`, `PositionalEncoding` (sinusoidalne i rotary w małym `Transformer`), `ScaledDotProductAttention`
+   (dziecko `MultiHeadAttention`), `CheckpointBlock`, `RNN`, `GRU`, `LSTM` i `ConvLSTM`, każda w modelu z warstwą `Dense`, żeby ścieżka miała prefiks.
+   Po forwardzie dopisz pod ścieżką warstwy klucz z tablicą i osobno klucz ze stanem modułu (`Dense(2).state_dict()` po forwardzie):
+   - `strict=True` daje `KeyError` z pełną ścieżką, a model zostaje bez zmian;
+   - `strict=False` zwraca klucz w `unexpected_keys`, a ani ponowny `state_dict()`, ani `state_dict()` po kolejnym forwardzie go nie zawiera.
+2. Ten sam stan wczytany przed pierwszym forwardem (D-123: stan odłożony jest sprawdzany przy inicjalizacji):
+   - `strict=True` daje `KeyError` z pełną ścieżką najpóźniej przy pierwszym forwardzie, model zostaje bez zmian, a ponowny forward znów daje błąd;
+   - `strict=False` nie zostawia klucza w `state_dict()` po pierwszym forwardzie, a wyjście jest takie jak w modelu źródłowym.
+3. Bez regresji: leniwe `Dense`, `_Affine` (K-305) i `LSTM` wczytane przed pierwszym forwardem nadal dostają odłożone wagi. Dla wszystkich warstw modeli z pkt 1
+   `is_initialized()` po forwardzie daje to samo co dziś, bo korzysta z niej LRFinder.
+Ograniczenie D-123: w warstwie, która jeszcze nigdy nie działała (np. `cross_attn` dekodera bez cross-attention), nadmiarowej tablicy nie da się odróżnić
+od przyszłej wagi, więc zostaje odłożona. Opisz to w docstringu, nie testuj jako błędu.
+Kontrola czułości: odłożenie każdego nieznanego klucza w warstwie bez wag (dzisiejszy kod), kontrola stanu odłożonego tylko w `initialize`, kontrola bez
+prefiksu ścieżki z modelu, ponowny zapis odłożonego klucza po forwardzie.
+
+COMMIT 2 — naprawa.
+- Warstwa przestaje czekać na inicjalizację po pierwszym udanym forwardzie albo `initialize`. Stan odłożony, którego do tego momentu nikt nie użył, jest wtedy
+  sprawdzany jak przy inicjalizacji (`strict` z odczytu, ścieżka z modelu). Po błędzie model zostaje bez zmian, a stan odłożony pozostaje do kolejnej próby.
+- Wybierz miejsce w `BaseLayer` (np. `__call__`), które nie wymaga zmian w `forward` poszczególnych warstw. Jeśli trzeba zmienić forward wielu warstw albo kontrakt
+  D-123, zatrzymaj się i opisz warianty.
+- Uzupełnij docstringi `BaseLayer.is_initialized` i `apply_pending_state_if_any`. Wdrożenie dopisz do D-123.
+Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`.
+```
+
+##### F4.1a-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.1a na gałęzi rework: nadmiarowe klucze w warstwach bez własnej inicjalizacji (K-594). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F4” w §6 i prompt F4.1a. Zakres: commity z `git log --oneline --grep="^F4.1a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Powtórz sondę losowych mutacji stanu z przeglądu F4.1N-C (30 modeli z warstw F3, oba tryby, model przed pierwszym forwardem i po nim).
+   Nie może zostać żaden przypadek K-594.
+2. `strict=False` wobec torch na modelach `Sequential` z warstwami bez wag: te same `unexpected_keys`.
+3. LRFinder, `CheckpointBlock` i stanowe RNN po zmianie: ten sam przebieg i ten sam stan co przed nią.
+4. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
+```
+
 #### F4.2 — stan kar złożonych, `History`, serializacja i `GradsLogger` (T+N)
 
 **Agent · effort:** Codex · medium
 
 ```text
 Zadanie F4.2 (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
-Przeczytaj też wstęp „Faza F4” w §6 i w docs/STATUS.md D-123, K-234, K-574 i K-588.
+Przeczytaj też wstęp „Faza F4” w §6 i w docs/STATUS.md D-123, K-234, K-574, K-588, K-595 i „Przegląd F4.1N-C”.
 Zakres testów: tests/nn/regularizers/test_regularizers.py, tests/utils/loggers/test_history.py, tests/utils/loggers/test_grads_logger.py (nowy)
 i tests/utils/test_serialization.py.
 Zakres naprawy: lunarlearn/nn/regularizers/base_regularizer.py (oraz `state_dict` kar złożonych, jeśli mają własne), utils/loggers/history.py,
-utils/loggers/grads_logger.py i utils/serialization.py.
+utils/loggers/grads_logger.py i utils/serialization.py, a dla K-595 nn/module.py (`_StateLoad`) i core/tensor/parameter.py tylko w zakresie kontroli stanu kary.
 
 COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają na obecnym kodzie, oznacz xfail(strict=True) z K.
 1. K-574 (Z-126): stan ElasticNet i kompozytu L1 + (L2 + GroupLasso) z λ = 0,17 i 0,34 wczytany do kar o tych samych składowych z λ = 0,01 i 0,02 odtwarza λ
    i wartość kary (wzór w torch). Stan prostej kary (L1, L2, GroupLasso) zachowuje dotychczasowy płaski format. Inna struktura składowych daje `ValueError`
    ze ścieżką składowej (D-123).
+   K-595: ta sama niezgodność przy karze przypiętej do `1.W` i przy regularyzatorze warstwy 1 w `Sequential(Dense(3), Dense(2))`, ze zmienioną wagą `0.W`
+   w tym samym stanie, daje `ValueError` ze ścieżką kary, a cały model, także `0.W`, zostaje bez zmian. Oznacz xfail z K-574, a w komentarzu dopisz K-595.
 2. K-588: `History.to_csv`, gdy późniejszy rekord ma nowy klucz (`val_loss` od epoki 2, `scale` tylko z AMP): kolumny to suma kluczy w kolejności pierwszego
    wystąpienia, a brak wartości to puste pole. Odczyt przez moduł `csv` z biblioteki standardowej.
 3. Odczyt historii: nowe metody klasy `History.from_json(path)` i `History.from_csv(path)` odtwarzają rekordy z `to_json` i `to_csv` (liczby jako float,
@@ -933,12 +992,14 @@ COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają na obec
 6. `GradsLogger.add` po kilku krokach treningu małego modelu (CPU i `gpu`): statystyki na parametr i globalne (średnia, odchylenie, norma, stosunek grad/waga)
    równe policzonym w NumPy z `param.grad` i wag, w trybach `epoch` i `batch` z `grad_log_every`. `to_json` i `to_csv` w `tmp_path`, autozapis synchroniczny
    i asynchroniczny (poczekaj na wątek).
-Kontrola czułości: λ składowej pominięte w stanie, kolumny CSV z pierwszego rekordu, pole puste zapisane jako 0, część urojona odrzucona, statystyka gradientu
+Kontrola czułości: λ składowej pominięte w stanie, kontrola struktury kary dopiero w fazie zapisu (model zmieniony po błędzie), kolumny CSV z pierwszego rekordu, pole puste zapisane jako 0, część urojona odrzucona, statystyka gradientu
 z poprzedniego kroku, norma zamiast średniej.
 
 COMMIT 2 — naprawa.
 - K-574: `BaseRegularizer.state_dict` i `load_state_dict` zapisują składowe kar złożonych jako stan zagnieżdżony pod nazwami składowych. Prosta kara zostaje
   w płaskim formacie, a stary płaski stan kary złożonej (sam `combine_mode`) wczytuje się bez błędu.
+- K-595: stan kary przypiętej do parametru albo warstwy jest sprawdzany w fazie kontroli `_StateLoad`, przed zapisem (np. `_plan_load` jak w `WeightNorm`
+  i `SpectralNorm`), a zapisywany dopiero w fazie zapisu. Optymalizator i scheduler parametru należą do F4.3.
 - K-588 i odczyt historii: kolumny CSV jako suma kluczy. `from_json` i `from_csv` korzystają z `from_config` tam, gdzie się da.
 - K-234: liczba zespolona jako słownik ze znacznikiem (np. `{"__complex__": [re, im]}`), odtwarzany w `deserialize_value`.
 - `GradsLogger`: popraw tylko to, co wykażą testy, i zapisz to w opisie commita.
@@ -957,7 +1018,8 @@ Przeczytaj też wstęp „Faza F4” w §6 i prompt F4.2. Zakres: commity z `git
 Oprócz punktów szablonu sprawdź:
 1. Stan losowych kompozytów kar (zagnieżdżenie 1–3, każda prosta kara, KL) po zapisie i odczycie do kary z innymi λ: wartość i gradient kary jak w źródle.
 2. Historia z losowymi brakami kluczy w cyklu JSON i CSV oraz historia z AMP (`scale`) i walidacją tylko w części epok.
-3. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
+3. Błąd w stanie kary dowolnej warstwy losowego modelu nie zmienia modelu (K-595), w obu trybach `strict`.
+4. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
 ```
 
 #### F4.3 — zapis i wznowienie treningu [PLAN]
@@ -970,7 +1032,7 @@ Plan powstaje w `docs/plans/F4.3.md`. Sesje E wykonuje Codex z effortem z pliku 
 
 ```text
 Zadanie F4.3 — etap P (planowanie, [PLAN]). Pracujesz w trybie planowania: nie zmieniaj kodu ani testów.
-Szablon: docs/PLAN.md §5.7. Przeczytaj docs/STATUS.md (D-058, D-064, D-069, D-075, D-123, D-124; K-272; „Punkt kontrolny F3”, wpisy F4.1, F4.1N i F4.2),
+Szablon: docs/PLAN.md §5.7. Przeczytaj docs/STATUS.md (D-058, D-064, D-069, D-075, D-123, D-124; K-272, K-595; „Punkt kontrolny F3”, wpisy F4.1, F4.1N, przegląd F4.1N-C i F4.2),
 opis F4.3 w docs/PLAN.md §4, wstęp „Faza F4” w §6, AGENTS.md §8 i docs/plans/README.md.
 Cel: trening zapisany do pliku po dowolnej epoce i wczytany w nowym procesie daje te same wagi, historię, LR i skalę AMP co trening bez przerwy.
 
@@ -988,6 +1050,7 @@ Plan ma zawierać:
   w tolerancji, zapis na GPU i odczyt na CPU). `Trainer` z każdym rodzajem schedulera, z AMP (skala i licznik), z akumulacją i z `Dropout` (RNG), jeden przypadek w nowym
   procesie (`subprocess`). Adam i SGD z momentum także wobec `torch.optim` po `load_state_dict`. Domyślny `pytest` poniżej 2 min.
 - Stan niezgodny z modelem (inne nazwy, inne kształty momentów, brak optymalizatora) daje błąd ze ścieżką według D-123 i nie zmienia obiektów.
+  K-595: stan optymalizatora i schedulera przypiętych do parametru albo warstwy jest sprawdzany w fazie kontroli `_StateLoad`, przed zapisem modelu.
 Podział na sesje (sugestia, popraw, jeśli trzeba): sesja 1 — stan optymalizatorów po nazwach (K-272) z testami (Codex · xhigh); sesja 2 — plik zapisu i odczytu (Codex · high);
 sesja 3 — `Trainer.state_dict` i wznowienie z AMP i RNG (Codex · xhigh).
 Po akceptacji: zapisz plan do docs/plans/F4.3.md, zacommituj sam plik "plan: F4.3 implementation plan". Nie implementuj.
@@ -1512,3 +1575,4 @@ Commit: "W{n}: ...".
 | 2026-12-20 | Przegląd F3.26N-C: nowe zadanie F3.26a (T+N, K-578–K-580, D-122) po F3.26N-C, a przed F3.27 w tabeli F3 i §6, z opcjonalnym przeglądem F3.26a-C. Zależność F3.26 → F3.26a. F3.27 obejmuje zmiany z F3.26a. | Właściciel przyjął Q-38 (a) z rekomendacją (D-122) i Z-129. Domyślne `dim=0` na splocie (G, out, in, *k) dzieliło przez normę Frobeniusa i dawało jedną skalę na cały splot. Przy grupach jednostka różniła się od torch `Conv2d(groups)` i od regularyzatorów (D-120). `initialize` wrappera przyjmował `Parameter` zamiast kształtu wejścia. |
 | 2026-12-20 | Punkt kontrolny F3 (F3.27): szkic F4 zastąpiony tabelą F4.1–F4.11 (§4) i sekcją „Faza F4” w §6 z promptami T, N, T+N, F, [PLAN] F4.3 (P, E, C), przeglądami C, pomiarem S na podzie i punktem kontrolnym F4.11. Z-128 w F4.1N. Kontrakty fazy D-123–D-127, GitHub Actions do F9 (D-128). §2: zasada wspólnego kontraktu przed T i opcjonalny C po T+N (D-129). Szkic F8: `Contractive` i kolejność optymalizacji z F4.10. Merge po F3 zaproponowany. | Właściciel przyjął propozycję punktu kontrolnego i Q-39–Q-44 z rekomendacjami. M2 i M3 potwierdzone na `a82dff3` (RTX 4090), K-421 zamknięte w pomiarze. Sonda F4 dała K-581–K-593. W F3 kontrakt `unit_axes` odkrywany po kawałku dał pięć zadań „a”. |
 | 2026-12-20 | Merge `rework` → `main` po F3 (`f2c9647`, D-078). Nowe zadanie F4.0 (S, Codex · medium) przed F4.1 w tabeli F4 i §6: zamknięte wpisy F3 z STATUS.md i prompty F3 do `docs/archive/F3.md`. | Właściciel polecił merge i przyjął Z-130. STATUS.md ma ok. 3800 linii, z czego ok. 3000 to zamknięta historia F3, a agent czyta go na starcie każdego zadania. |
+| 2026-12-20 | Przegląd F4.1N-C: nowe zadanie F4.1a (T+N, K-594) po F4.1N-C, a przed F4.2 w tabeli F4 i §6, z opcjonalnym przeglądem F4.1a-C. Zależność F4.1 → F4.1a → F4.2. K-595 dopisane do F4.2 (kary: test, naprawa, kontrola czułości, pkt 3 F4.2-C) i do F4.3-P (optymalizator i scheduler). | Właściciel przyjął Z-132 i Z-133. Warstwy, których forward nie wywołuje `initialize`, odkładają nadmiarowe tablice na zawsze, więc `strict=True` ich nie zgłasza (K-594). Stan obiektów przypiętych do parametru i warstwy jest wczytywany dopiero w fazie zapisu, więc `ValueError` z K-574 zmieniłby model częściowo (K-595). |
