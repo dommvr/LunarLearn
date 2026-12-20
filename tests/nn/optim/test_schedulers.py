@@ -469,6 +469,28 @@ def test_plateau_first_nan(mode, patience, resume):
         assert schedule.best == oracle.best
 
 
+@pytest.mark.parametrize("mode", ["min", "max"])
+def test_plateau_legacy_state_without_best(mode):
+    # Review F3.24a-C: before F3.24a best started as None, and state_dict skips None,
+    # so a legacy state saved before the first call has no best key at all. Loading it
+    # into a scheduler built with the other mode and already holding a best must still
+    # start from the infinity of the saved mode, as torch does.
+    metrics = [np.nan, 1., 0.9, 0.95, 0.8] if mode == "min" else [np.nan, 0.8, 0.9, 0.85, 1.]
+    opt = torch.optim.SGD([torch.zeros(1)], lr=BASE)
+    oracle = ref.ReduceLROnPlateau(opt, mode=mode, patience=0, factor=0.5, threshold_mode="abs")
+    target = SimpleNamespace(rate=BASE)
+    state = s.ReduceLROnPlateau(target, "rate", mode=mode, patience=0, factor=0.5).state_dict()
+    del state["best"]
+    schedule = s.ReduceLROnPlateau(target, "rate", mode="max" if mode == "min" else "min", patience=3)
+    schedule.step(0.5)
+    schedule.load_state_dict(state)
+    for metric in metrics:
+        oracle.step(metric)
+        schedule.step(metric)
+        assert float(target.rate) == pytest.approx(opt.param_groups[0]["lr"])
+        assert schedule.best == oracle.best
+
+
 def test_one_cycle_single_step():
     target = SimpleNamespace(rate=BASE)
     cycle = s.OneCycleLR(target, "rate", **dict(CYCLE, total_steps=1))
