@@ -204,7 +204,7 @@ class BaseOptimizer(Stateful):
 
         plan.writes.append(partial(self._apply_loaded_state, settings, params.values(), entries))
         if self.scheduler is not None and "scheduler" in state:
-            plan.writes.append(partial(self.scheduler.load_state_dict, state["scheduler"]))
+            self.scheduler._plan_load(plan, state["scheduler"], prefix + "scheduler.")
 
     def _apply_loaded_state(self, settings, params, entries):
         for name, value in settings.items():

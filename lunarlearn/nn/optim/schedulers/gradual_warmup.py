@@ -51,25 +51,13 @@ class GradualWarmup(BaseScheduler):
         if self.after_scheduler is not None:
             state["after_scheduler"] = self.after_scheduler.state_dict()
         if self.requires_metric:
-            state["current_value"] = self.get_value()
-            state["after_value"] = self.after_scheduler.get_value()
+            state["after_value"] = state["after_scheduler"]["current_value"]
         return state
 
-    def load_state_dict(self, state):
-        """Restore both phases in place, keeping their configured targets."""
-        state = state.copy()
-        nested = state.pop("after_scheduler", None)
-        current = state.pop("current_value", None)
-        after_value = state.pop("after_value", None)
-        super().load_state_dict(state)
-        if nested is not None:
-            if self.after_scheduler is None:
-                raise ValueError("Nested state requires an after_scheduler, got None")
-            self.after_scheduler.load_state_dict(nested)
-            if after_value is not None:
-                self.after_scheduler.set_new_value(after_value)
-        if current is not None:
-            self.set_new_value(current)
+    def _apply_state_dict(self, fields):
+        if "after_value" in fields:
+            setattr(self.after_scheduler.target, self.after_scheduler.attr_name, fields.pop("after_value"))
+        super()._apply_state_dict(fields)
 
     def step(self, step=None):
         """Pass a scalar loss in metric mode, otherwise an optional epoch index."""
