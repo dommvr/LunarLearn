@@ -7,7 +7,12 @@ class InformationBottleneck(BaseRegularizer):
     Variational Information Bottleneck (VIB) regularizer.
     Encourages compressed latent representations.
 
-    Assumes the model (or a layer) exposes parameters:
+    Args:
+        lam (float): KL penalty strength (default: 1e-4).
+        combine_mode (str): Base regularizer mode (default: 'override').
+            The model-level KL term is independent of local weight penalties.
+
+    The model or layer must expose broadcastable tensors or parameters:
         mu: mean of latent distribution
         logvar: log-variance of latent distribution
 

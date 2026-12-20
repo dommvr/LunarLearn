@@ -8,7 +8,13 @@ class MaxNorm(BaseRegularizer):
     Max-Norm Constraint Regularizer.
     Projects parameters onto a max-norm ball during optimization.
 
-    Note: This is a constraint, not a penalty — returns zero loss.
+    For each vector w along axis, project to max_norm * w / ||w|| if its
+    length exceeds max_norm. Shorter vectors and zeros remain unchanged.
+
+    Args:
+        max_norm (float): Maximum vector length (default: 3.0).
+        axis (int or tuple): Axes defining each vector (default: 0).
+        combine_mode (str): 'override' (default) or 'additive' for local penalties.
     """
     def __init__(self, max_norm=3.0, axis=0, combine_mode="override"):
         xp = backend.xp
