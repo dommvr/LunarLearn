@@ -362,3 +362,71 @@ def test_spectral_buffer_transfer(lunar, gpu):
         saved = layer.state_dict()["W"]["normalization"]["u_data"]
         assert isinstance(saved, xp.ndarray)
         assert_close_torch(saved, expected)
+
+
+# Review F3.26N-C (D-076): cases the suite above did not pin down.
+@pytest.mark.parametrize("cls", [WeightNorm, SpectralNorm])
+def test_two_forwards_one_graph(lunar, cls):
+    # torch runs the parametrization on every weight access, so each call
+    # owns its u and v. The first call's gradient must not see the second u.
+    layer = Dense(3).set_param("W", normalization=cls)
+    layer.initialize((3,))
+    ref = _reference(layer, 0, 1)
+    x = Tensor(np.random.randn(2, 3), requires_grad=True)
+    tx = to_torch(x, requires_grad=True)
+    actual = layer(layer(x))
+    expected = _torch_forward(layer, ref, _torch_forward(layer, ref, tx, 0), 0)
+    assert_close_torch(actual, expected)
+    values = np.random.randn(2, 3)
+    actual.backward(values)
+    expected.backward(to_torch(values))
+    assert_close_torch(x.grad, tx.grad)
+    _check_parameters(layer, ref, 0, {}, gradients=True)
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_frozen_weight_keeps_scale(lunar, first):
+    settings = dict(normalization=WeightNorm, frozen=True) if first else dict(frozen=True, normalization=WeightNorm)
+    layer = Dense(3).set_param("W", **settings)
+    layer.initialize((4,))
+    g = layer.W.normalization.g
+    before = [p.data.copy() for p in (layer.W, g, layer.b)]
+    layer(Tensor(np.random.randn(2, 4))).sum().backward()
+    assert np.abs(g.grad).max() > 0
+    SGD(learning_rate=0.5).step(layer.parameters(with_layer=True))
+    np.testing.assert_array_equal(layer.W.data, before[0])
+    np.testing.assert_array_equal(g.data, before[1])
+    assert not np.array_equal(layer.b.data, before[2])
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_no_grad_keeps_u(lunar, wrapped):
+    from lunarlearn.nn.layers.spectralnorm import SpectralNorm as Wrapper
+
+    layer = Dense(3)
+    model = Wrapper(layer) if wrapped else layer.set_param("W", normalization=SpectralNorm)
+    x = Tensor(np.random.randn(2, 4))
+    with backend.no_grad():
+        model(x)
+    u = layer.W.normalization.u.data.copy()
+    with backend.no_grad():
+        model(x)
+    assert model.training
+    np.testing.assert_array_equal(layer.W.normalization.u.data, u)
+    model(x)
+    assert not np.allclose(layer.W.normalization.u.data, u)
+
+
+@pytest.mark.gpu
+def test_autocast_master_precision(lunar, monkeypatch):
+    # sigma of this weight exceeds the float16 range, while W / sigma does not.
+    # Parameter.to_compute normalizes the master copy and casts only the result.
+    _set_mode("amp", monkeypatch)
+    layer = Dense(3).set_param("W", normalization=(SpectralNorm, dict(n_iter=2)))
+    layer.initialize((64,))
+    layer.W.data[...] *= 3e4 / abs(layer.W.data).max()
+    ref = _reference(layer, 0, 2)
+    with amp.autocast():
+        result = layer.W.to_compute()
+    assert result.dtype == np.float16
+    assert_close_torch(result, _layout(layer, ref.weight, 0), atol=2e-3, rtol=2e-3)

@@ -107,3 +107,11 @@ def test_wrapper_five_steps(lunar, monkeypatch, case, mode):
     with backend.no_grad():
         model(Tensor(np.ones(_shapes(case)[0], dtype=backend.DTYPE)))
     _compare(model, layer, case, 1, train=True, mixed=mode == "amp")
+
+
+# Review F3.26N-C (D-076): the eager path binds the child for eval as well.
+def test_wrapped_initialized_power_iteration(lunar):
+    layer = Dense(3)
+    layer.initialize((4,))
+    model = SpectralNorm(layer)
+    _check_iterations(model, layer)
