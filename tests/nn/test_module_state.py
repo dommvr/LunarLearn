@@ -15,7 +15,7 @@ from lunarlearn.nn.layers import (
     GlobalAveragePool2D, LayerNorm, MaxPool2D, ReLU,
 )
 from lunarlearn.nn.module import Module
-from lunarlearn.nn.normalization import WeightNorm
+from lunarlearn.nn.normalization import SpectralNorm, WeightNorm
 from lunarlearn.nn.transformer import Transformer
 from tests.helpers import assert_close_torch
 
@@ -436,3 +436,132 @@ def test_restored_dense_backward(lunar):
     assert_close_torch(x.grad, inputs.grad)
     assert_close_torch(target.W.grad, ref.weight.grad)
     assert_close_torch(target.b.grad, ref.bias.grad.reshape(1, 3))
+
+
+# =====================================================================
+# Review F4.1N-C (D-076): entries inside parameters, deferred state,
+# reparametrizations and legacy recurrent state
+# =====================================================================
+
+def _dense_state():
+    source = Sequential(Dense(2))
+    x = Tensor(np.arange(6.).reshape(2, 3))
+    source(x)
+    return source, source.state_dict(), x
+
+
+@pytest.mark.parametrize("strict", [True, False])
+def test_parameter_entry_keys(lunar, strict):
+    _, state, x = _dense_state()
+    target = Sequential(Dense(2))
+    target(x)
+    before = target.state_dict()
+    state["0"]["W"]["bogus"] = 1
+    del state["0"]["b"]["master_data"]
+    if strict:
+        with pytest.raises(KeyError) as error:
+            target.load_state_dict(state)
+        _paths(str(error.value), "0.W.bogus", "0.b.master_data")
+        np.testing.assert_equal(target.state_dict(), before)
+    else:
+        assert target.load_state_dict(state, strict=False) == (["0.b.master_data"], ["0.W.bogus"])
+        np.testing.assert_array_equal(target.get_submodule("0").W.data, state["0"]["W"]["master_data"])
+
+
+def test_deferred_state_is_saved_again_before_forward(lunar):
+    _, state, _ = _dense_state()
+    target = Sequential(Dense(2))
+    target.load_state_dict(state)
+    np.testing.assert_equal(target.state_dict(), state)
+
+
+@pytest.mark.parametrize("case", ["missing", "shape"])
+def test_deferred_error_has_model_path_and_repeats(lunar, case):
+    _, state, x = _dense_state()
+    if case == "missing":
+        del state["0"]["b"]
+        error, path = KeyError, "0.b"
+    else:
+        state["0"]["b"]["master_data"] = np.ones(5)
+        error, path = ValueError, "0.b.master_data"
+    target = Sequential(Dense(2))
+    assert target.load_state_dict(state) == ([], [])
+    before = target.state_dict()
+    # A failed initialization must not leave weights that skip the check next time.
+    for _ in range(2):
+        with pytest.raises(error) as info:
+            target(x)
+        _paths(str(info.value), path)
+        np.testing.assert_equal(target.state_dict(), before)
+
+
+def test_partial_deferred_loads_are_merged(lunar):
+    source, state, x = _dense_state()
+    target = Sequential(Dense(2))
+    for name in ("W", "b"):
+        partial_state = {"_type": "Sequential", "0": {"_type": "Dense", name: state["0"][name]}}
+        target.load_state_dict(partial_state, strict=False)
+    np.testing.assert_array_equal(target(x).data, source(x).data)
+
+
+def test_partly_lazy_layer_reports_initialization(lunar):
+    layer = _Affine()
+    assert not layer.is_initialized()
+    layer(Tensor(np.ones((2, 3))))
+    assert layer.is_initialized()
+
+
+@pytest.mark.parametrize("norm,key,path", [
+    (WeightNorm, "g_master_data", "0.W.normalization.g.master_data"),
+    (SpectralNorm, "u_data", "0.W.normalization.u_data"),
+])
+def test_reparametrization_state(lunar, norm, key, path):
+    def model():
+        return Sequential(Dense(3).set_param("W", normalization=norm), Dense(2))
+
+    x = Tensor(np.arange(8.).reshape(2, 4))
+    source, target = model(), model()
+    source(x)
+    target(x)
+    before = target.state_dict()
+
+    state = source.state_dict()
+    state["0"]["W"]["normalization"]["bogus"] = 1
+    with pytest.raises(KeyError) as error:
+        target.load_state_dict(state)
+    _paths(str(error.value), "0.W.normalization.bogus")
+
+    state = source.state_dict()
+    del state["0"]["W"]["normalization"][key]
+    with pytest.raises(KeyError) as error:
+        target.load_state_dict(state)
+    _paths(str(error.value), path)
+
+    # The scale or singular vector of layer 0 stays unchanged after an error in layer 1.
+    state = source.state_dict()
+    del state["1"]["b"]
+    with pytest.raises(KeyError):
+        target.load_state_dict(state)
+    np.testing.assert_equal(target.state_dict(), before)
+
+
+def test_tied_weight_from_projection_only(lunar):
+    source, target = _decoder(), _decoder()
+    tokens = Tensor([[1, 2, 3]], dtype=np.int64)
+    expected = source(tokens)[0]
+    state = source.state_dict()
+    del state["enc_embedding"], state["dec_embedding"]
+    missing, unexpected = target.load_state_dict(state, strict=False)
+    assert sorted(missing) == ["dec_embedding", "enc_embedding"] and unexpected == []
+    np.testing.assert_array_equal(target(tokens)[0].data, expected.data)
+    assert target.linear.W is target.enc_embedding.W is target.dec_embedding.W
+
+
+def test_lstm_ignores_legacy_memory_in_strict_mode(lunar):
+    layer = LSTM(4, stateful=True)
+    layer(Tensor(np.random.randn(2, 3, 5)))
+    state = layer.state_dict()
+    memory = Tensor(np.zeros((2, 4))).state_dict()
+    state["h_state"], state["c_state"] = (memory, memory), memory
+    assert layer.load_state_dict(state) == ([], [])
+    assert {"h_state", "c_state"}.isdisjoint(layer.state_dict())
