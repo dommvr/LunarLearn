@@ -372,3 +372,89 @@ def test_loss_autocast(lunar, gpu, monkeypatch, cls):
         result = cls()(*args)
     assert result.device == "gpu" and result.dtype == np.float32
     assert gpu.isfinite(result.data).all()
+
+
+# Constructor domains from D-100. Keep zero separate from negative values and NaN.
+_DOMAINS = [
+    (Huber, "delta", 1.0, ">0"),
+    (Focal, "alpha", 1.0, ">0"),
+    (Focal, "gamma", 2.0, ">=0"),
+    (Dice, "smooth", 1.0, ">=0"),
+    (KLDivergence, "eps", 1e-8, "(0,0.5)"),
+    (CosineSimilarity, "eps", 1e-8, ">0"),
+    (IoU, "eps", 1e-8, ">0"),
+    (Triplet, "margin", 0.2, ">0"),
+    (Triplet, "eps", 1e-8, ">=0"),
+]
+
+
+@pytest.mark.parametrize("cls,name,default,domain", _DOMAINS)
+def test_loss_defaults(cls, name, default, domain):
+    assert getattr(cls(), name) == default
+
+
+def _invalid_arguments():
+    for cls, name, _, domain in _DOMAINS:
+        values = [-0.25, float("nan")]
+        if domain != ">=0":
+            values.append(0.0)
+        if cls is KLDivergence:
+            values.extend([0.5, 0.75])
+        for value in values:
+            yield pytest.param(cls, name, value, domain, id=f"{cls.__name__}-{name}-{value}")
+
+
+@pytest.mark.parametrize("cls,name,value,domain", list(_invalid_arguments()))
+@pytest.mark.xfail(strict=True, reason="K-482")
+def test_loss_domain(cls, name, value, domain):
+    import re
+
+    with pytest.raises(ValueError) as error:
+        cls(**{name: value})
+    message = str(error.value).lower()
+    assert re.search(rf"\b{name}\b", message)
+    compact = "".join(message.split()).replace("≥", ">=")
+    if domain == "(0,0.5)":
+        pattern = r"0(?:\.0+)?<eps<0\.5|\(0(?:\.0+)?,0\.5\)|>0(?:\.0+)?and<0\.5"
+    elif domain == ">0":
+        pattern = r">0(?:\.0+)?(?![\d.])|\(0(?:\.0+)?,(?:inf|∞)\)|positive"
+    else:
+        pattern = r">=0(?:\.0+)?(?![\d.])|\[0(?:\.0+)?,(?:inf|∞)\)|non-?negative"
+    # A bound such as 0.5 in the KL domain is not the reported invalid value.
+    remainder, count = re.subn(pattern, "", compact)
+    assert count
+    assert re.search(rf"(?<![\d.]){re.escape(str(value))}(?![\d.])", remainder)
+
+
+@pytest.mark.parametrize("cls", [Focal, Dice])
+def test_zero_gamma_or_smooth(lunar, cls):
+    x = lunar.Tensor([[0.2, 0.7]], requires_grad=True)
+    y = lunar.Tensor([[0., 1.]])
+    ref = to_torch(x, requires_grad=True)
+    if cls is Focal:
+        expected = F.binary_cross_entropy_with_logits(ref, to_torch(y))
+        loss = Focal(gamma=0)
+    else:
+        expected = 1 - 2 * ref[0, 1] / (ref.sum() + 1)
+        loss = Dice(smooth=0)
+    _assert_loss_and_backward(loss(x, y), expected, (x, ref))
+
+
+def test_triplet_zero_eps(lunar):
+    inputs = [lunar.Tensor([row], requires_grad=True) for row in ([1., 0.], [0., 1.], [1., 1.])]
+    refs = [to_torch(x, requires_grad=True) for x in inputs]
+    a, p, n = [x / (x.norm() + 1e-8) for x in refs]
+    expected = ((a - p).square().sum() - (a - n).square().sum() + 0.2).relu()
+    _assert_loss_and_backward(Triplet(eps=0)(*inputs), expected, *zip(inputs, refs, strict=True))
+
+
+def test_empty_unsmoothed_dice(lunar):
+    zeros = lunar.Tensor([[0., 0.]])
+    with np.errstate(invalid="ignore", divide="ignore"):
+        assert np.isnan(Dice(smooth=0)(zeros, zeros).data.item())
+
+
+@pytest.mark.xfail(strict=True, reason="K-482")
+def test_dice_documents_empty_mask():
+    docs = " ".join(obj.__doc__ or "" for obj in (Dice, Dice.__init__, Dice.forward)).lower()
+    assert "nan" in docs and "empty" in docs and "smooth" in docs
