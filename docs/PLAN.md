@@ -355,12 +355,13 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.22a | T+N | Po przeglądzie F3.22N-C: parametry LayerNorm i RMSNorm jako wektory, Shampoo warunkuje tylko osie dłuższe niż 1, `beta2=None` w AdaFactor (D-114, D-115) | kod autorów Ranger21 i `torch.optim.SGD` na wektorze, Shampoo (publikacja) na tensorze torch bez osi jednostkowych, `torch.optim.Adafactor`, wzór | K-543, K-544 | Codex · high, C: Claude Code · high |
 | F3.23 | T, N | 22 schedulery: wzory | torch, wzór | K-226, K-384, K-386–K-393 | Codex · high, C: Claude Code · high |
 | F3.24 | T, N | Schedulery w `Trainer`, `LRFinder` | pętla w torch | K-254, K-352, K-384–K-386, K-394, K-549–K-555 | Codex · high, C: Claude Code · xhigh |
+| F3.24a | T+N | Po przeglądzie F3.24N-C: rozgrzewka `GradualWarmup` ze schedulerem z metryką w `Trainer` od epoki 0 (D-118), NaN jako pierwsza metryka `ReduceLROnPlateau`, walidacja `total_steps` w OneCycleLR i `warmup_epochs` w GradualWarmup | pętla w torch, `torch.optim.lr_scheduler.ReduceLROnPlateau` | K-560, K-561 | Codex · high, C: Claude Code · high |
 | F3.25 | T, N | Regularyzatory wag, a także walidacja argumentów konstruktorów strat (D-100) | wzór w torch | K-298, K-395–K-397, K-482 | Codex · high, C: Claude Code · high |
 | F3.26 | T, N | WeightNorm, SpectralNorm i warstwa-wrapper (D-007, D-077), a także para (h, c) w `initial_state` LSTM (D-099) | torch | K-015, K-097, K-399, K-400, K-480 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.27 | R | Punkt kontrolny F3 → rozpisanie F4 | | | Claude Code · xhigh · pod RTX 4090 |
 
 **Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.2 → F3.2a → F3.9. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18. F3.15 → F3.15a. F3.17 → F3.17a. F3.18 → F3.18a. F3.19 → F3.19a.
-F3.5 → F3.6 i F3.17. F3.8 → F3.8a → F3.11 i F3.13. F3.14b → F3.15 (testy pamięci stanów) i F3.26 (iteracja potęgowa). F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.21a → F3.22 → F3.22a. F3.23 → F3.24. Zadania F3.16 i F3.20–F3.26 nie zależą
+F3.5 → F3.6 i F3.17. F3.8 → F3.8a → F3.11 i F3.13. F3.14b → F3.15 (testy pamięci stanów) i F3.26 (iteracja potęgowa). F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.21a → F3.22 → F3.22a. F3.23 → F3.24 → F3.24a. Zadania F3.16 i F3.20–F3.26 nie zależą
 od warstw, więc mogą iść wcześniej, gdy inne zadanie utknie.
 
 **Dlaczego ta kolejność:** M2 i M3 powstają w pierwszej połowie fazy. Rdzeń idzie pierwszy, bo bez zwalniania grafu CNN z partią 128 nie mieści się w 6 GB (K-354).
@@ -2869,6 +2870,61 @@ Oprócz punktów szablonu sprawdź:
 5. Diff testów w F3.24N: tylko zdjęte markery xfail i zmiana oczekiwania dla `batch` w `test_scheduler_indices` (D-117). Asercja epok bez zmian.
 ```
 
+#### F3.24a — `GradualWarmup` z metryką w `Trainer` i NaN w `ReduceLROnPlateau` (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F3.24a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
+Przeczytaj też wstęp „Faza F3” w §6 i w docs/STATUS.md D-075, D-116, D-118, K-560, K-561 oraz „Przegląd F3.24N-C”.
+Zakres testów: tests/nn/optim/test_schedulers.py i tests/train/test_trainer_schedulers.py.
+Zakres naprawy: lunarlearn/nn/optim/schedulers/gradual_warmup.py, reduce_lr_on_plateau.py i onecycle_lr.py. `SchedulerManager` i `Trainer` bez zmian,
+chyba że naprawa bez nich jest niemożliwa (wtedy opisz powód w commicie).
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają na obecnym kodzie, oznacz xfail(strict=True) z K.
+1. K-560 (D-118), `Trainer`: `GradualWarmup(W=2, after_scheduler=ReduceLROnPlateau)` i osobno z `AdaS`, mnożnik 1 i 3, z walidacją i bez. LR użyty w każdej epoce
+   (hook `on_batch_start` w partii 0) i wagi po 5 epokach jak w niezależnej pętli torch: epoka 0 z wartością (0+1)/W, epoka W−1 ze szczytem, od epoki W wartości
+   `torch.optim.lr_scheduler.ReduceLROnPlateau` startującego od szczytu i karmionego stratami epok W−1, W, … AdaS z `factor_up=1` i `patience=1`
+   odpowiada torch z `patience=0` (jak w `test_end_of_epoch_metric`). Także dwa kolejne `train()` z podziałem w trakcie rozgrzewki i po niej.
+2. D-118: zmień oczekiwania w `test_gradual_plateau_metrics` (F3.24) i `test_gradual_metric_resume_from_peak` (F3.24N-C) na nową semantykę: konstruktor ustawia
+   wartość epoki 0, a `step(loss)` po epoce e ustawia wartość epoki e+1. Wyrocznia i wznowienie w każdym kroku zostają, zmienia się tylko przesunięcie sekwencji.
+   Inne asercje tych testów bez zmian. Wznowienie: nowy `GradualWarmup` na celu z bieżącą wartością, potem `load_state_dict`; wartość celu po wczytaniu
+   ma być taka jak przed zapisem, także przy osobnym celu `after_scheduler`.
+3. K-561: `ReduceLROnPlateau` z metrykami NaN, 1,0, 0,9, 0,8, 0,7, 0,6 w trybie min oraz NaN i rosnącymi w trybie max, `patience` 0 i 1: sekwencja jak torch
+   (`threshold_mode="abs"`). `Trainer` bez walidacji, pierwsza epoka z partią NaN odrzuconą przez `nan_inf_policy="skip"`: LR w kolejnych epokach jak torch.
+   Wznowienie ze `state_dict` przed pierwszym krokiem i po nim daje tę samą sekwencję.
+4. Z-122: `ValueError` dla `total_steps` 0 i −1 w OneCycleLR oraz `warmup_epochs=-1` w GradualWarmup (nowe wiersze `test_invalid_constructor`).
+   `warmup_epochs=0` i `total_steps=1` nadal działają.
+Kontrola czułości: wartość epoki 0 nieustawiona w konstruktorze, `step(loss)` bez przesunięcia indeksu, pierwsza strata po rozgrzewce pominięta albo podana
+o epokę wcześniej, `load_state_dict` bez przywrócenia wartości celu, `best` startujące od pierwszej metryki, ten sam znak ±inf w trybach min i max.
+
+COMMIT 2 — naprawa.
+- K-560 (D-118): w trybie metryki konstruktor `GradualWarmup` ustawia wartość epoki 0, a `step(loss)` po epoce e ustawia wartość epoki e+1. Straty epok 0…W−2
+  są pomijane. Po epoce W−1 (pierwsza epoka ze szczytem) następuje przekazanie z D-116 i ta strata trafia do `after_scheduler`, który ustala wartość epoki W.
+  Tryb bez metryki (`step(epoch)` na początku epoki) bez zmian. `load_state_dict` przywraca wartość celu dla zapisanego stanu. Docstring opisuje kolejność
+  wywołań w `Trainer` i przy ręcznej pętli.
+- K-561: `best` startuje od `inf` w trybie min i `-inf` w trybie max, jak torch. Pierwsze wywołanie przechodzi zwykłą ścieżką, NaN liczy się jako epoka bez poprawy.
+  Stary zapis ze `best=None` wczytuje się poprawnie.
+- Z-122: walidacja `total_steps >= 1` w OneCycleLR i `warmup_epochs >= 0` w GradualWarmup, komunikat z wartością i zakresem.
+Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Nowe zachowanie dopisz do D-118.
+```
+
+##### F3.24a-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F3.24a na gałęzi rework: `GradualWarmup` z metryką w `Trainer` i NaN w `ReduceLROnPlateau`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F3” w §6 i prompt F3.24a. Zakres: commity z `git log --oneline --grep="^F3.24a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. LR w każdej epoce `Trainer` dla `GradualWarmup` z ReduceLROnPlateau, AdaS i CosineAnnealing, W ∈ {1, 2, 3}, mnożnik 1 i 3, wspólny i osobny cel, z walidacją
+   i bez, przerwanie wyjątkiem i dwa kolejne `train()`. Epoka 0 zawsze z wartością rozgrzewki.
+2. Diff testów: w istniejących testach tylko zdjęte markery xfail i przesunięcie oczekiwań w dwóch testach z D-118.
+3. Wznowienie ze `state_dict` w każdym kroku przy obu trybach `GradualWarmup` oraz wczytanie starego stanu `ReduceLROnPlateau` z `best=None`.
+```
+
 #### F3.25 — regularyzatory wag (T)
 
 **Agent · effort:** Codex · high
@@ -3136,3 +3192,4 @@ Commit: "W{n}: ...".
 | 2026-12-20 | Przegląd F3.22N-C: nowe zadanie F3.22a (T+N, K-543, K-544, D-114, D-115) po F3.22N-C, a przed F3.23 w tabeli F3 i §6, z przeglądem F3.22a-C. Zależność F3.22 → F3.22a. | Właściciel przyjął Q-32 (a) z rekomendacją oraz Z-116 i Z-117. `LayerNorm` z osią bez ostatniej ma parametry z osiami długości 1, więc GC Ranger21 zeruje ich gradient (ConvNeXt), a Muon traktuje je jak macierz. Shampoo liczy osie długości 1 do rzędu tensora, więc biasy i skale dostają inny kierunek niż wektor. AdaFactor rozpoznawał domyślne `beta2` porównaniem z 0.999. |
 | 2026-12-20 | Przegląd F3.22a-C: zadanie T+N dla ConvNeXt z K-546 (Z-118) w szkicu F7, przed testem L1. | Właściciel przyjął Z-118. LayerScale `gamma` (1, C, 1, 1) w `ConvNeXtBlock` nie ma oznaczenia wektora, więc GC Ranger21 odejmuje średnią gradientu po kanałach, a Muon normalizuje krok jak dla macierzy (1, C). Ten sam objaw co K-541 i K-543, ale w pliku zoo, który dostanie testy dopiero w F7. |
 | 2026-12-20 | Przegląd F3.23N-C: K-549–K-555 dołączone do F3.24 w tabeli F3, F3.24 (pkt 8 i kontrola czułości), F3.24N (zakres rozszerzony o `nn/optim/schedulers/`) i F3.24N-C (pkt 4). | Właściciel przyjął Z-119 w wariancie z F3.24/F3.24N, Z-120 i Q-33 (a) (D-116). `GradualWarmup` gubi stan `after_scheduler` przy wznowieniu, przy wspólnym celu i mnożniku > 1 spada do bazowej, a schedulerom z metryką podaje numer epoki. `OneCycleLR` nadpisuje `RMSProp.beta`, a skalary `np.float32` znikają ze stanu. Do tego zanik przy rozgrzewce równej całości i walidacja argumentów. K-551 łączy się ze znacznikiem metryki z F3.24N, więc jedno zadanie zamiast osobnego F3.23a. |
+| 2026-12-20 | Przegląd F3.24N-C: nowe zadanie F3.24a (T+N, K-560, K-561, D-118) po F3.24N-C, a przed F3.25 w tabeli F3 i §6, z przeglądem F3.24a-C. Zależność F3.24 → F3.24a. | Właściciel przyjął Q-35 (a) z rekomendacją i Z-122 (D-118). `GradualWarmup` z ReduceLROnPlateau albo AdaS dostaje w `Trainer` tylko stratę po epoce, więc epoka 0 trenuje bez rozgrzewki, a całość jest przesunięta o epokę. `ReduceLROnPlateau` zapisuje NaN z pierwszej epoki jako najlepszą metrykę i potem tnie LR mimo poprawy. Przy okazji walidacja `total_steps` i `warmup_epochs`. |
