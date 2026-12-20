@@ -647,7 +647,6 @@ def test_single_tensor_initial_state(lunar, cls, batch):
     ("tuple", "tuple of length 3"),
     ("list", "list of length 1"),
 ])
-@pytest.mark.xfail(strict=True, reason="K-580")
 def test_lstm_received_state(lunar, kind, detail):
     h = _random(2, 4)
     state = {"tensor": h, "tuple": (h, h, h), "list": [h]}[kind]

@@ -85,7 +85,7 @@ def test_wrapped_power_iteration(lunar):
     _check_iterations(model, layer)
 
 
-@pytest.mark.parametrize("case", ["dense", pytest.param("conv", marks=pytest.mark.xfail(strict=True, reason="K-578"))])
+@pytest.mark.parametrize("case", ["dense", pytest.param("conv")])
 @pytest.mark.parametrize("mode", _MODES[:2])
 def test_wrapper_against_torch(lunar, monkeypatch, case, mode):
     _set_mode(mode, monkeypatch)
@@ -97,7 +97,7 @@ def test_wrapper_against_torch(lunar, monkeypatch, case, mode):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("case", ["dense", pytest.param("conv", marks=pytest.mark.xfail(strict=True, reason="K-578"))])
+@pytest.mark.parametrize("case", ["dense", pytest.param("conv")])
 @pytest.mark.parametrize("mode", _MODES)
 def test_wrapper_five_steps(lunar, monkeypatch, case, mode):
     _set_mode(mode, monkeypatch)
@@ -117,7 +117,6 @@ def test_wrapped_initialized_power_iteration(lunar):
 
 
 @pytest.mark.parametrize("checkpoint", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-579")
 def test_wrapper_initialize(lunar, checkpoint):
     layer = Dense(3)
     wrapper = SpectralNorm(layer)
@@ -140,7 +139,6 @@ def test_wrapper_initialize(lunar, checkpoint):
     assert_close_torch(wrapper.u, lazy.u)
 
 
-@pytest.mark.xfail(strict=True, reason="K-579")
 def test_wrapper_output_shape(lunar):
     layer = _layer("conv")
     wrapper = SpectralNorm(layer)

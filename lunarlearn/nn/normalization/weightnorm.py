@@ -1,6 +1,22 @@
+from numbers import Integral
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 from lunarlearn.core import Tensor, Parameter, ops
+
+
+def _unit_axes(param, dim):
+    """Resolve unit axes in row order and reject duplicates after wrapping."""
+    if dim is None:
+        dim = param.unit_axes if param.unit_axes is not None else (0,)
+    axes = dim if isinstance(dim, tuple) else (dim,)
+    ndim = len(param.shape)
+    if any(not isinstance(i, Integral) or not -ndim <= i < ndim for i in axes):
+        raise ValueError(f"dim must index a weight of shape {param.shape}, got {dim}")
+    axes = tuple(i % ndim for i in axes)
+    if len(set(axes)) != len(axes):
+        raise ValueError(f"dim must contain distinct axes for shape {param.shape}, got {dim}")
+    return axes
 
 
 class WeightNorm(Stateful):
@@ -8,25 +24,31 @@ class WeightNorm(Stateful):
 
     Args:
         param (Parameter): Direction tensor of shape (*dims).
-        dim (int): Axis with one scale per index (default 0).
+        dim (int, tuple of int or None): Unit axes in the desired order.
+            None (default) uses param.unit_axes, falling back to axis 0 for
+            unmarked weights. An empty tuple treats the tensor as one unit.
         epsilon (float): Minimum divisor for zero or tiny norms (default 1e-8).
 
-    The scale g starts at the L2 norm over all axes except dim. Its other
+    The scale g starts at the L2 norm over all non-unit axes. Its other
     dimensions have size one so it broadcasts to the shape of the weight.
 
+    Dense uses axis 0 (1 for transposed weights). Convolutions use axes
+    (0, 1) of (groups, out_per_group, in_per_group, *kernel). Transposed
+    convolutions swap the channel axes and use (0, 2). Each output filter
+    has its own unit, whereas torch with dim=1 on grouped transposed
+    kernels shares a unit across groups at each output index.
+
     Raises:
-        ValueError: If dim is outside the weight or epsilon is not positive.
+        ValueError: If an axis is repeated or out of range or epsilon is not positive.
     """
 
-    def __init__(self, param: Parameter, dim=0, epsilon=1e-8):
-        ndim = len(param.shape)
-        if not -ndim <= dim < ndim:
-            raise ValueError(f"dim must index a weight of shape {param.shape}, got {dim}")
+    def __init__(self, param: Parameter, dim=None, epsilon=1e-8):
+        units = _unit_axes(param, dim)
         if epsilon <= 0:
             raise ValueError(f"epsilon must be positive, got {epsilon}")
-        self.dim = dim % ndim
+        self.dim = units[0] if len(units) == 1 else units
         self.epsilon = epsilon
-        self._axes = tuple(i for i in range(ndim) if i != self.dim)
+        self._axes = tuple(i for i in range(len(param.shape)) if i not in units)
 
         with backend.no_grad():
             g = ops.norm(param.master, axis=self._axes, keepdims=True, eps=0)

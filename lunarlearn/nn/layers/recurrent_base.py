@@ -108,7 +108,7 @@ class RecurrentBase(_RecurrentLayer):
 
         Args:
             inputs (Tensor): Sequence of shape (batch, timesteps, features).
-            initial_state (Tensor or tuple, optional): Hidden state (batch, hidden_size)
+            initial_state (Tensor, tuple or list, optional): Hidden state (batch, hidden_size)
                 or LSTM pair (h, c) of that shape. Defaults to stored state in
                 stateful mode and zeros otherwise.
             return_state (bool): Also return the differentiable final state (default False).
@@ -133,7 +133,14 @@ class RecurrentBase(_RecurrentLayer):
         is_lstm = isinstance(self.cell, LSTMCell)
         if is_lstm:
             if not isinstance(state, (tuple, list)) or len(state) != 2:
-                raise ValueError("LSTM initial_state must be a pair (h, c) of hidden and cell states")
+                received = type(state).__name__
+                if isinstance(state, (tuple, list)):
+                    received += f" of length {len(state)}"
+                elif isinstance(state, Tensor):
+                    received += f" of shape {state.shape}"
+                raise ValueError(
+                    f"LSTM initial_state must be a pair (h, c) of hidden and cell states, got {received}"
+                )
             h, c = state
         else:
             h = state

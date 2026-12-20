@@ -492,7 +492,6 @@ def _unit_reference(layer, rank, transpose, groups, formula):
     return ref, direction, scale, u
 
 
-_K578 = pytest.mark.xfail(strict=True, reason="K-578")
 _UNIT_CASES = [
     (0, False, 1, False), (0, True, 1, False),
     *((rank, False, groups, False) for rank in (1, 2, 3) for groups in (1, 2)),
@@ -510,9 +509,9 @@ def _unit_layer(rank, transpose, groups):
 
 @pytest.mark.parametrize("cls", [WeightNorm, SpectralNorm])
 @pytest.mark.parametrize("rank,transpose,groups,formula", [
-    pytest.param(*case, marks=_K578 if any(case[:2]) else ()) for case in _UNIT_CASES
+    pytest.param(*case) for case in _UNIT_CASES
 ] + [
-    pytest.param(2, False, 2, False, marks=[pytest.mark.gpu, _K578], id="gpu"),
+    pytest.param(2, False, 2, False, marks=pytest.mark.gpu, id="gpu"),
 ])
 def test_unit_sgd(lunar, request, monkeypatch, cls, rank, transpose, groups, formula):
     if request.node.get_closest_marker("gpu"):
@@ -556,7 +555,7 @@ def test_unit_sgd(lunar, request, monkeypatch, cls, rank, transpose, groups, for
 
 
 @pytest.mark.parametrize("rank,transpose,groups", [
-    pytest.param(*case[:3], marks=_K578 if any(case[:2]) else ()) for case in _UNIT_CASES[:14]
+    pytest.param(*case[:3]) for case in _UNIT_CASES[:14]
 ])
 def test_unit_wrapper(lunar, rank, transpose, groups):
     direct = _unit_layer(rank, transpose, groups).set_param("W", normalization=SpectralNorm)
@@ -571,7 +570,7 @@ def test_unit_wrapper(lunar, rank, transpose, groups):
 
 
 @pytest.mark.parametrize("cls", [WeightNorm, SpectralNorm])
-@pytest.mark.parametrize("axes", [None, pytest.param((), marks=_K578)])
+@pytest.mark.parametrize("axes", [None, pytest.param(())])
 def test_bare_units(lunar, cls, axes):
     param = Parameter([[3., 4.], [0., 12.]])
     param.unit_axes = axes
@@ -586,7 +585,6 @@ def test_bare_units(lunar, cls, axes):
 
 
 @pytest.mark.parametrize("cls", [WeightNorm, SpectralNorm])
-@_K578
 def test_tuple_units(lunar, cls):
     value = np.random.randn(2, 3, 4)
     param = Parameter(value.copy())
@@ -604,7 +602,7 @@ def test_tuple_units(lunar, cls):
 
 
 @pytest.mark.parametrize("cls", [WeightNorm, SpectralNorm])
-@pytest.mark.parametrize("dim", [2, -3, pytest.param((0, 2), marks=_K578), pytest.param((0, -2), marks=_K578)])
+@pytest.mark.parametrize("dim", [2, -3, pytest.param((0, 2)), pytest.param((0, -2))])
 def test_invalid_unit_dim(lunar, cls, dim):
     with pytest.raises(ValueError, match="dim"):
         cls(Parameter(np.ones((2, 3))), dim=dim)

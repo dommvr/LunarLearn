@@ -6,8 +6,11 @@ class SpectralNorm(BaseLayer):
     """Apply spectral normalization to the wrapped layer's weight W.
 
     The layer computes its usual forward pass with W / sigma(W). The
-    normalization uses the output axis of W, including when W is created
-    lazily. Parameters, buffers and training mode belong to the child layer.
+    normalization uses W.unit_axes even for lazy weights. A convolution
+    uses (group, output) on axes (0, 1), or (0, 2) for transposed kernels.
+    Unlike torch with dim=1 on grouped transposed convolutions, this gives
+    one row per output filter across all groups. The child supplies the
+    output shape, parameters, buffers and training mode.
 
     Parameters
     ----------
@@ -26,20 +29,28 @@ class SpectralNorm(BaseLayer):
         super().__init__(trainable=True)
         self.layer = layer
         self.n_power_iter = n_power_iter
-        layer.set_param("W", normalization=(SpectralParam, {"dim": None, "n_iter": n_power_iter}))
+        layer.set_param("W", normalization=(SpectralParam, {"n_iter": n_power_iter}))
         if layer.W is not None:
-            self.initialize(layer.W)
+            self._attach(layer.W)
+            self.output_shape = layer.output_shape
 
     @property
     def u(self):
         """Return the child's left singular vector, or None before initialization."""
         return None if self.layer.W is None else self.layer.W.normalization.u
 
-    def initialize(self, weight):
+    def initialize(self, input_shape):
+        """Initialize the child from its non-batch input shape without a forward pass."""
+        self.layer.initialize(input_shape)
+        self.output_shape = self.layer.output_shape
+
+    def _attach(self, weight):
         """Attach normalization to an existing weight Parameter without a forward pass."""
-        norm = SpectralParam(weight, dim=None, n_iter=self.n_power_iter)
+        norm = SpectralParam(weight, n_iter=self.n_power_iter)
         norm._bind_layer(self.layer, "W")
 
     def forward(self, x):
         """Run the child once on Tensor x, preserving its input and output shapes."""
-        return self.layer(x)
+        result = self.layer(x)
+        self.output_shape = self.layer.output_shape
+        return result

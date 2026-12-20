@@ -1,6 +1,9 @@
+from math import prod
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 from lunarlearn.core import Tensor, Parameter, ops
+from .weightnorm import _unit_axes
 
 
 class SpectralNorm(Stateful):
@@ -8,42 +11,46 @@ class SpectralNorm(Stateful):
 
     Args:
         param (Parameter): Weight to normalize, of shape (*dims).
-        dim (int or None): Output axis (default 0). Use 1 for grouped convolutions
-            with shape (groups, out, in, *kernel). None uses the last unit axis.
+        dim (int, tuple of int or None): Unit axes in the desired order.
+            None (default) uses param.unit_axes, falling back to axis 0 for
+            unmarked weights. An empty tuple treats the tensor as one unit.
         n_iter (int): Power iterations per forward pass (default 1).
         epsilon (float): Lower bound for divisors (default 1e-12).
 
     Power iteration estimates the left and right singular vectors of the
-    matrix M with shape (dims[dim], -1). Only M in sigma = u.T @ M @ v
-    participates in differentiation. The saved u is a non-trainable buffer.
+    matrix M with one row per unit and all remaining axes flattened.
+    Only M in sigma = u.T @ M @ v participates in differentiation. The saved u is a non-trainable buffer.
     Evaluation and no_grad() use temporary estimates without updating it.
+
+    Dense uses axis 0 (1 for transposed weights). Convolutions use axes
+    (0, 1) of (groups, out_per_group, in_per_group, *kernel). Transposed
+    convolutions swap the channel axes and use (0, 2). Each output filter
+    has its own unit, whereas torch with dim=1 on grouped transposed
+    kernels shares a unit across groups at each output index.
 
     Raises:
         ValueError: If dim is invalid or n_iter or epsilon is not positive.
     """
 
-    def __init__(self, param: Parameter, dim=0, n_iter=1, epsilon=1e-12):
-        ndim = len(param.shape)
-        if dim is None:
-            dim = param.unit_axes[-1] if param.unit_axes else 0
-        if not -ndim <= dim < ndim:
-            raise ValueError(f"dim must index a weight of shape {param.shape}, got {dim}")
+    def __init__(self, param: Parameter, dim=None, n_iter=1, epsilon=1e-12):
+        units = _unit_axes(param, dim)
         if n_iter < 1:
             raise ValueError(f"n_iter must be positive, got {n_iter}")
         if epsilon <= 0:
             raise ValueError(f"epsilon must be positive, got {epsilon}")
         self.param = param
-        self.dim = dim % ndim
+        self.dim = units[0] if len(units) == 1 else units
         self.n_iter = n_iter
         self.epsilon = epsilon
         self._layer = None
 
         W = param.master
         self.W_shape = W.shape
-        self._order = (self.dim,) + tuple(i for i in range(ndim) if i != self.dim)
+        self._order = units + tuple(i for i in range(len(W.shape)) if i not in units)
+        self._rows = prod(W.shape[i] for i in units)
 
         xp = backend.get_array_module(W.data)
-        u = xp.random.randn(W.shape[self.dim], 1)
+        u = xp.random.randn(self._rows, 1)
         u /= xp.maximum(xp.linalg.norm(u), epsilon)
         self.u = Tensor(u, dtype=W.dtype, device=W.device)
         param.normalization = self
@@ -63,9 +70,9 @@ class SpectralNorm(Stateful):
     def __call__(self, W: Tensor) -> Tensor:
         """Return W / sigma with the same shape as the input weight tensor W."""
         xp = backend.get_array_module(W.data)
-        # (groups, out, in, *kernel) -> (out, groups * in * kernel_size)
-        ordered = ops.transpose(W, axes=self._order) if self.dim else W
-        matrix = ordered.reshape(W.shape[self.dim], -1)
+        # Each row contains all incoming weights of one output unit.
+        ordered = ops.transpose(W, axes=self._order) if self._order != tuple(range(len(W.shape))) else W
+        matrix = ordered.reshape(self._rows, -1)
         u = self.u.data
 
         # Iterate on arrays so neither vector acquires a gradient history.
