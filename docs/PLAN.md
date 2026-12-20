@@ -357,11 +357,12 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.24 | T, N | Schedulery w `Trainer`, `LRFinder` | pętla w torch | K-254, K-352, K-384–K-386, K-394, K-549–K-555 | Codex · high, C: Claude Code · xhigh |
 | F3.24a | T+N | Po przeglądzie F3.24N-C: rozgrzewka `GradualWarmup` ze schedulerem z metryką w `Trainer` od epoki 0 (D-118), NaN jako pierwsza metryka `ReduceLROnPlateau`, walidacja `total_steps` w OneCycleLR i `warmup_epochs` w GradualWarmup | pętla w torch, `torch.optim.lr_scheduler.ReduceLROnPlateau` | K-560, K-561 | Codex · high, C: Claude Code · high |
 | F3.25 | T, N | Regularyzatory wag, a także walidacja argumentów konstruktorów strat (D-100) | wzór w torch | K-298, K-395–K-397, K-482, K-564–K-566 | Codex · high, C: Claude Code · high |
+| F3.25a | T+N | Po przeglądzie F3.25N-C: jednostki wag (`unit_axes`) w GroupLasso, Orthogonal, NuclearNorm, SpectralNorm i MaxNorm, domyślna oś MaxNorm (D-120), MaxNorm po zmianie urządzenia, kara w `autocast` na wagach głównych | wzór w torch na wagach w układzie torch, publikacje | K-567, K-568, K-569 | Codex · high, C: Claude Code · high |
 | F3.26 | T, N | WeightNorm, SpectralNorm i warstwa-wrapper (D-007, D-077), a także para (h, c) w `initial_state` LSTM (D-099) | torch | K-015, K-097, K-399, K-400, K-480 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.27 | R | Punkt kontrolny F3 → rozpisanie F4 | | | Claude Code · xhigh · pod RTX 4090 |
 
 **Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.2 → F3.2a → F3.9. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18. F3.15 → F3.15a. F3.17 → F3.17a. F3.18 → F3.18a. F3.19 → F3.19a.
-F3.5 → F3.6 i F3.17. F3.8 → F3.8a → F3.11 i F3.13. F3.14b → F3.15 (testy pamięci stanów) i F3.26 (iteracja potęgowa). F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.21a → F3.22 → F3.22a. F3.23 → F3.24 → F3.24a. Zadania F3.16 i F3.20–F3.26 nie zależą
+F3.5 → F3.6 i F3.17. F3.8 → F3.8a → F3.11 i F3.13. F3.14b → F3.15 (testy pamięci stanów) i F3.26 (iteracja potęgowa). F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.21a → F3.22 → F3.22a. F3.23 → F3.24 → F3.24a. F3.25 → F3.25a. Zadania F3.16 i F3.20–F3.26 nie zależą
 od warstw, więc mogą iść wcześniej, gdy inne zadanie utknie.
 
 **Dlaczego ta kolejność:** M2 i M3 powstają w pierwszej połowie fazy. Rdzeń idzie pierwszy, bo bez zwalniania grafu CNN z partią 128 nie mieści się w 6 GB (K-354).
@@ -2996,6 +2997,61 @@ Oprócz punktów szablonu sprawdź:
    Różniczkowanie `SharpnessAware` nadal zamrożone (D-008).
 ```
 
+#### F3.25a — jednostki wag w regularyzatorach, MaxNorm na GPU i kara w `autocast` (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F3.25a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
+Przeczytaj też wstęp „Faza F3” w §6 i w docs/STATUS.md D-110, D-119, D-120, K-567, K-568, K-569 oraz „Przegląd F3.25N-C”.
+Zakres testów: tests/nn/regularizers/test_regularizers.py (istniejących testów nie zmieniaj).
+Zakres naprawy: lunarlearn/nn/regularizers/: base_regularizer.py, group_lasso.py, orthogonal.py, nuclearnorm.py, spectralnorm.py, maxnorm.py, composite.py
+i information_bottleneck.py. Warstwy, `Parameter`, optymalizatory i `Trainer` bez zmian, chyba że naprawa bez nich jest niemożliwa (wtedy opisz powód w commicie).
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają na obecnym kodzie, oznacz xfail(strict=True) z K.
+1. K-567 (D-120): GroupLasso, Orthogonal, NuclearNorm i SpectralNorm (`n_iter=32`) na wagach prawdziwych warstw: `Conv1D`, `Conv2D` i `Conv3D` z groups 1 i 2,
+   `Conv2DTranspose` z groups 1 i 2 oraz `Dense` i `Dense(transpose_weight=True)`. Wartość i gradient w float64 przez `loss(layer.W)` i wywołanie na modelu,
+   jak w `test_penalty`. Wyrocznia: wzór z docstringa w torch na macierzy (liczba jednostek, reszta), z wagą przełożoną do układu torch: `ConvND` (G, F/G, C/G, *k)
+   → `reshape(F, C/G, *k)`, `ConvTransposeND` (G, C/G, F/G, *k) → jednostka to filtr wyjściowy (oś F/G w każdej grupie). Goły `Parameter` bez `unit_axes` nadal
+   jak dziś (oś 0, istniejący `test_penalty`).
+2. D-120, MaxNorm: domyślna oś na warstwie `Dense` ogranicza wiersz (wagi wchodzące do neuronu), na `Conv2D` i `Conv2DTranspose` normę filtra. Rzut po kroku w `Trainer`
+   jak w torch (`w / max(1, ‖w‖ / c)` po jednostce). Jawne `axis` (0, 1 i krotka) działa jak dotąd. Wektor z `unit_axes=()` w karze lokalnej: norma całego wektora.
+3. K-568, marker `gpu`: MaxNorm utworzony przy backendzie CPU, potem `use_gpu`, `project` na wagach CuPy daje wynik jak na CPU, wagi zostają na GPU. To samo dla
+   pozostałych kar z pkt 1 (wartość i gradient).
+4. K-569, marker `gpu`: L1, L2, ElasticNet, GroupLasso, Orthogonal i NuclearNorm z λ = 1e-4, 1e-6 i 1e-8 wywołane na modelu wewnątrz `autocast` (float32, wagi ~0,05):
+   wynik w float32, wartość i gradient względem float64 jak bez `autocast` (tolerancja float32). Także kompozyt z InformationBottleneck.
+Kontrola czułości: reshape po osi 0 zamiast po jednostkach, oś jednostki zamiast osi redukcji w MaxNorm, pominięte grupy przy groups=2, kolejność osi transponowanej
+konwolucji (C/G zamiast F/G), `max_norm` jako tablica z konstruktora, kara liczona na kopii float16.
+
+COMMIT 2 — naprawa.
+- K-567 (D-120): wspólny pomocnik w base_regularizer.py zwraca macierz (jednostki, reszta) z `param.unit_axes` tak jak `BaseOptimizer._unit_reduce_axes` (D-110):
+  osie jednostki na początek, potem spłaszczenie. `unit_axes=None` → oś 0 jak dziś, `unit_axes=()` → jedna jednostka. Używają go GroupLasso, Orthogonal, NuclearNorm
+  i SpectralNorm. MaxNorm: `axis=None` jako wartość domyślna, norma po osiach spoza `unit_axes`, jawne `axis` bez zmian. Docstringi opisują jednostkę i przykład dla
+  `Dense` i `Conv2D`. Zmianę wartości domyślnej dopisz do D-120.
+- K-568: MaxNorm porównuje i skaluje z progiem na urządzeniu i w dtype wag (liczba albo tablica z `get_array_module(data)`), bez stanu backendu z konstruktora.
+- K-569: kara liczona na wagach głównych także w `autocast` (np. `amp._suspend_casting()` w `__call__` regularyzatora, kompozytu i InformationBottleneck), w jednym
+  miejscu, bez kopiowania w każdej klasie. Jeśli `loss(param)` wywołane wprost w `autocast` wymaga osobnej zmiany w każdej klasie, ogranicz naprawę do `__call__`
+  i opisz to w docstringu `loss` oraz w commicie.
+Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Uzupełnij angielskie docstringi zmienionych klas.
+```
+
+##### F3.25a-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F3.25a na gałęzi rework: jednostki wag w regularyzatorach, MaxNorm na GPU i kara w `autocast`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F3” w §6 i prompt F3.25a. Zakres: commity z `git log --oneline --grep="^F3.25a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Kary i MaxNorm na wagach `Conv1D`–`Conv3D`, transponowanych i `Dense` (także `transpose_weight`), groups 1, 2 i 4, losowe kształty, wartość i gradient z torch
+   na CPU i GPU, oraz trening 10 kroków w `Trainer` z MaxNorm i GroupLasso na sieci z `Conv2D`.
+2. Wagi rekurencyjne (`unit_axes=(1,)`) i parametry normalizacji (`unit_axes=()`) w karze lokalnej: jednostka zgodna z D-110 i D-120.
+3. MaxNorm i pozostałe kary utworzone przed `use_gpu` oraz kara w `autocast` przy małych λ, także w kompozycie i przy wywołaniu `loss(param)` wprost.
+4. Diff testów w naprawie: wyłącznie zdjęte markery xfail.
+```
+
 #### F3.26 — WeightNorm i SpectralNorm (T)
 
 **Agent · effort:** Codex · xhigh
@@ -3205,3 +3261,4 @@ Commit: "W{n}: ...".
 | 2026-12-20 | Przegląd F3.23N-C: K-549–K-555 dołączone do F3.24 w tabeli F3, F3.24 (pkt 8 i kontrola czułości), F3.24N (zakres rozszerzony o `nn/optim/schedulers/`) i F3.24N-C (pkt 4). | Właściciel przyjął Z-119 w wariancie z F3.24/F3.24N, Z-120 i Q-33 (a) (D-116). `GradualWarmup` gubi stan `after_scheduler` przy wznowieniu, przy wspólnym celu i mnożniku > 1 spada do bazowej, a schedulerom z metryką podaje numer epoki. `OneCycleLR` nadpisuje `RMSProp.beta`, a skalary `np.float32` znikają ze stanu. Do tego zanik przy rozgrzewce równej całości i walidacja argumentów. K-551 łączy się ze znacznikiem metryki z F3.24N, więc jedno zadanie zamiast osobnego F3.23a. |
 | 2026-12-20 | Przegląd F3.24N-C: nowe zadanie F3.24a (T+N, K-560, K-561, D-118) po F3.24N-C, a przed F3.25 w tabeli F3 i §6, z przeglądem F3.24a-C. Zależność F3.24 → F3.24a. | Właściciel przyjął Q-35 (a) z rekomendacją i Z-122 (D-118). `GradualWarmup` z ReduceLROnPlateau albo AdaS dostaje w `Trainer` tylko stratę po epoce, więc epoka 0 trenuje bez rozgrzewki, a całość jest przesunięta o epokę. `ReduceLROnPlateau` zapisuje NaN z pierwszej epoki jako najlepszą metrykę i potem tnie LR mimo poprawy. Przy okazji walidacja `total_steps` i `warmup_epochs`. |
 | 2026-12-20 | F3.25: K-564–K-566 dopisane do F3.25 w tabeli F3, F3.25N (K-397, K-564, K-565, K-566) i F3.25N-C (pkt 5). | Właściciel przyjął Z-123. Testy F3.25 wykryły, że `InformationBottleneck` na modelu dostaje pojedynczy parametr zamiast pary, globalna kara obejmuje biasy i wagi z `decay_exempt`, a `CompositeRegularizer` nalicza lokalną karę raz na składnik i ignoruje własny `combine_mode`. Różniczkowanie `SharpnessAware` wymaga drugiego rzędu, więc zostaje zamrożone (D-008). |
+| 2026-12-20 | Przegląd F3.25N-C: nowe zadanie F3.25a (T+N, K-567–K-569, D-120) po F3.25N-C, a przed F3.26 w tabeli F3 i §6, z przeglądem F3.25a-C. Zależność F3.25 → F3.25a. | Właściciel przyjął Z-124 i rekomendowany wariant (a) Q-36 (D-120). Kary GroupLasso, Orthogonal, NuclearNorm i SpectralNorm oraz domyślny MaxNorm na wagach `Conv*` biorą oś grup za jednostkę. MaxNorm zgłasza błąd po zmianie urządzenia. Kara w `autocast` traci precyzję w float16. |
