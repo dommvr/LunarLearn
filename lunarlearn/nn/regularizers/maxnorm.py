@@ -1,5 +1,5 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer
+from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer, _unit_axes
 from lunarlearn.core import Tensor
 
 
@@ -13,13 +13,16 @@ class MaxNorm(BaseRegularizer):
 
     Args:
         max_norm (float): Maximum vector length (default: 3.0).
-        axis (int or tuple): Axes defining each vector (default: 0).
+        axis (int, tuple or None): Reduction axes. By default (None), reduce
+            every axis outside param.unit_axes. Dense weights (out, in) reduce
+            axis 1. Conv2D kernels (G, out/G, in/G, H, W) reduce (2, 3, 4)
+            and Conv2DTranspose kernels reduce (1, 3, 4). Unmarked weights
+            keep axis 0. Empty unit_axes give one vector for the whole weight.
         combine_mode (str): 'override' (default) or 'additive' for local penalties.
     """
-    def __init__(self, max_norm=3.0, axis=0, combine_mode="override"):
-        xp = backend.xp
+    def __init__(self, max_norm=3.0, axis=None, combine_mode="override"):
         super().__init__(combine_mode=combine_mode)
-        self.max_norm = xp.array(max_norm, dtype=backend.DTYPE)
+        self.max_norm = float(max_norm)
         self.axis = axis
 
     def loss(self, param):
@@ -27,11 +30,13 @@ class MaxNorm(BaseRegularizer):
         return Tensor(0.0)
 
     def project(self, param):
-        """Scale vectors longer than max_norm in place, preserving master storage."""
+        """Project param.data in place on its own device and return None."""
         data = param.data
         xp = backend.get_array_module(data)
-        norms = xp.sqrt(xp.sum(data ** 2, axis=self.axis, keepdims=True))
+        axis = self.axis if self.axis is not None else _unit_axes(param)[1]
+        radius = xp.asarray(self.max_norm, dtype=data.dtype)
+        norms = xp.sqrt(xp.sum(data ** 2, axis=axis, keepdims=True))
         # Avoid dividing zero vectors by zero, including for a zero radius.
-        outside = norms > self.max_norm
-        scale = xp.where(outside, self.max_norm / xp.where(outside, norms, 1), 1)
+        outside = norms > radius
+        scale = xp.where(outside, radius / xp.where(outside, norms, 1), 1)
         data[...] = data * scale

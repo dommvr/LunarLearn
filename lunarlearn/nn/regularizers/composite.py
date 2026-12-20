@@ -12,6 +12,10 @@ class CompositeRegularizer(BaseRegularizer):
     InformationBottleneck needs a pair of latent statistics, so it contributes
     once per model, outside the per-weight sum.
 
+    Args:
+        regularizers (iterable): Weight penalties, constraints or KL terms.
+        combine_mode (str): 'override' (default) or 'additive' for local penalties.
+
     Example:
         reg = L1(1e-4) + L2(1e-4)
         loss += reg(model)
@@ -27,16 +31,19 @@ class CompositeRegularizer(BaseRegularizer):
             else:
                 self.regularizers.append(r)
 
-    def __call__(self, model):
+    def _model_loss(self, model):
         """Combine weight penalties with the KL terms for the model's latent pair."""
-        total = super().__call__(model)
+        total = super()._model_loss(model)
         for regularizer in self.regularizers:
             if isinstance(regularizer, InformationBottleneck):
-                total = total + regularizer(model)
+                total = total + regularizer._model_loss(model)
         return total
 
     def loss(self, param):
-        """Sum the single-weight penalties, excluding model-level KL terms."""
+        """Return a scalar sum for param, excluding model-level KL terms.
+
+        Direct calls inherit autocast. Use regularizer(model) for master precision.
+        """
         total_loss = None
 
         for r in self.regularizers:

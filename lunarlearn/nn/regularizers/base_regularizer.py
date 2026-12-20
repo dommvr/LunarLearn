@@ -1,15 +1,45 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.core.stateful import Stateful
-from lunarlearn.core import Tensor
+from math import prod
 
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.amp import amp
+from lunarlearn.core import Tensor, ops
+from lunarlearn.core.stateful import Stateful
+
+
+def _unit_axes(param):
+    """Return axes identifying output units and axes within each unit."""
+    ndim = len(param.shape)
+    units = getattr(param, "unit_axes", None)
+    if units is None:
+        units = (0,) if ndim else ()
+    return units, tuple(i for i in range(ndim) if i not in units)
+
+
+def _unit_matrix(param):
+    """Arrange a weight as (output units, weights per unit), preserving autograd."""
+    units, remaining = _unit_axes(param)
+    rows = prod(param.shape[i] for i in units)
+    order = units + remaining
+    if order != tuple(range(len(param.shape))):
+        param = ops.transpose(param, axes=order)
+    return ops.reshape(param, (rows, -1))
 
 
 class BaseRegularizer(Stateful):
     """
-    Base class for all regularizers.
+    Combine differentiable penalties over trainable parameters.
 
-    Defines the interface for computing regularization losses in an
-    autograd-compatible way.
+    Args:
+        combine_mode (str): Local penalties replace global ones ('override',
+            the default) or accumulate with them ('additive').
+
+    Raises:
+        ValueError: If combine_mode is unknown.
+
+    Matrix penalties use one row per output unit. Dense(out, in) weights
+    keep axis 0, transposed Dense weights keep axis 1, and Conv2D kernels
+    (groups, out/group, in/group, height, width) keep axes (0, 1).
+    An unmarked weight keeps axis 0. Empty unit_axes mean one unit.
 
     Methods:
         __call__(model):
@@ -23,6 +53,7 @@ class BaseRegularizer(Stateful):
         self.combine_mode = combine_mode
 
     def state_dict(self):
+        """Return a dictionary of scalar and array settings."""
         out = {"combine_mode": self.combine_mode}
         for k, v in self.__dict__.items():
             if isinstance(v, (int, float, str, bool)) or backend.is_array(v):
@@ -30,6 +61,7 @@ class BaseRegularizer(Stateful):
         return out
     
     def load_state_dict(self, state):
+        """Restore recognized settings from a state dictionary."""
         for name, value in state.items():
             if hasattr(self, name):
                 setattr(self, name, value)
@@ -71,7 +103,11 @@ class BaseRegularizer(Stateful):
                 yield p, local
 
     def __call__(self, model):
-        """Return the scalar penalty over the model's unique trainable parameters.
+        """Return a scalar Tensor for a model, suspending autocast for the penalty.
+
+        Weight penalties use the master precision even inside an AMP forward
+        pass. Model-level terms such as KL use the supplied latent statistics.
+        InformationBottleneck raises ValueError if either statistic is missing.
 
         Global penalties skip decay_exempt parameters and layers. Biases are
         identified by the layer's b attribute or the final parameter name
@@ -80,6 +116,11 @@ class BaseRegularizer(Stateful):
         In override mode parameter settings take precedence over layer settings,
         then global settings. Additive mode sums all applicable penalties.
         """
+        with amp._suspend_casting():
+            return self._model_loss(model)
+
+    def _model_loss(self, model):
+        """Sum weight penalties under the precision policy of __call__."""
         total = None
         for param, regularizer in self._regularizers(model):
             value = regularizer.loss(param)
@@ -94,7 +135,11 @@ class BaseRegularizer(Stateful):
                 project(param)
 
     def loss(self, param):
-        """Override in subclass."""
+        """Return a scalar Tensor for one parameter of arbitrary shape.
+
+        Subclasses define the penalty. Direct loss calls follow the caller's
+        autocast policy. Use regularizer(model) for master-weight precision.
+        """
         return Tensor(0.0)
 
     def __add__(self, other):

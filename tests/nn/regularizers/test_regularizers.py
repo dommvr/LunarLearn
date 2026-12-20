@@ -435,11 +435,10 @@ def _unit_cases():
     for cls in _UNIT_PENALTIES:
         for layer, dim in [(Conv1D, 1), (Conv2D, 2), (Conv3D, 3), (Conv2DTranspose, 2)]:
             for groups in (1, 2):
-                yield pytest.param(cls, layer, dim, groups, marks=pytest.mark.xfail(strict=True, reason="K-567"))
+                yield pytest.param(cls, layer, dim, groups)
         yield cls, Dense, 0, False
         # Both singular-value penalties are invariant under matrix transposition.
-        yield pytest.param(cls, Dense, 0, True, marks=pytest.mark.xfail(
-            cls in (reg.GroupLasso, reg.Orthogonal), strict=True, reason="K-567"))
+        yield pytest.param(cls, Dense, 0, True)
 
 
 @pytest.mark.parametrize("cls,layer_type,dim,option", list(_unit_cases()))
@@ -469,7 +468,6 @@ def test_layer_units(lunar, cls, layer_type, dim, option, on_model):
 
 
 @pytest.mark.parametrize("kind", ["dense", "conv", "transpose"])
-@pytest.mark.xfail(strict=True, reason="K-567")
 def test_default_max_norm_step(lunar, kind):
     from lunarlearn.nn.layers import Conv2D, Conv2DTranspose, Flatten
 
@@ -512,7 +510,6 @@ def test_max_norm_tuple(lunar):
     assert_close_torch(p.data, w / (norms / 2).clamp_min(1), atol=1e-12, rtol=1e-12)
 
 
-@pytest.mark.xfail(strict=True, reason="K-567")
 def test_local_group_vector(lunar):
     model = Module()
     model.b = Parameter(np.array([3., 4.]))
@@ -532,7 +529,6 @@ def test_local_vector_unit(lunar):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-568")
 def test_max_norm_switch_device(lunar, gpu):
     constraint = reg.MaxNorm(2., axis=1)
     values = np.array([[3., 4.], [0.1, 0.2]])
@@ -569,7 +565,7 @@ def test_penalty_switch_device(lunar, gpu, cls):
 @pytest.mark.parametrize("lam", [1e-4, 1e-6, 1e-8])
 @pytest.mark.parametrize("cls", [reg.L1, reg.L2, reg.ElasticNet, reg.GroupLasso, reg.Orthogonal,
                                  reg.NuclearNorm, reg.CompositeRegularizer])
-@pytest.mark.parametrize("enabled", [False, pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-569"))])
+@pytest.mark.parametrize("enabled", [False, pytest.param(True)])
 def test_autocast_penalty(lunar, gpu, monkeypatch, lam, cls, enabled):
     monkeypatch.setattr(amp, "STATE", amp._AmpState())
     lunar.use_gpu(warmup=False)
