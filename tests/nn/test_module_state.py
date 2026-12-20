@@ -674,3 +674,129 @@ def test_forward_restores_lazy_weights(lunar, factory):
     target.load_state_dict(source.state_dict())
     np.testing.assert_array_equal(target(x).data, source(x).data)
     np.testing.assert_equal(target.state_dict(), source.state_dict())
+
+
+# Attached optimizer and scheduler checkpoints (K-595)
+def _attached_model(owner, kind, seed=42):
+    from lunarlearn.nn.optim.optimizers import Adam, SGDMomentum
+    from lunarlearn.nn.optim.schedulers import CosineAnnealing
+    from tests.nn.optim.test_optimizer_state import _model
+
+    model = _model(seed)
+    layer = model.get_submodule("1")
+    target = layer.W if owner == "parameter" else layer
+    if kind == "scheduler":
+        target.scheduler = CosineAnnealing(target, "lr_scale", max_epochs=6)
+    elif kind == "optimizer":
+        target.optimizer = SGDMomentum()
+    elif kind == "adam":
+        target.optimizer = Adam()
+        if owner == "shared":
+            model.get_submodule("0").optimizer = target.optimizer
+    return model
+
+
+@pytest.mark.parametrize("owner", ["layer", "parameter"])
+@pytest.mark.parametrize("kind", ["optimizer", "scheduler"])
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("damage", ["text", "shape", "extra"])
+def test_attached_validation(lunar, owner, kind, strict, damage):
+    from lunarlearn.nn.optim.optimizers import SGD
+    from tests.nn.optim.test_optimizer_state import _train
+
+    model = _attached_model(owner, kind)
+    _train(model, SGD(), 1)
+    before = model.state_dict()
+    state = model.state_dict()
+    state["0"]["W"]["master_data"][...] = 42
+    parameter = owner == "parameter"
+    path = ("1.W." if parameter else "1.") + kind + "."
+    fields = (state["1"]["W"] if parameter else state["1"])[kind]
+    if damage == "extra":
+        fields["unknown"] = 1
+        path += "unknown"
+        if not strict:
+            assert model.load_state_dict(state, strict=False) == ([], [path])
+            np.testing.assert_array_equal(model.get_submodule("0").W.data, 42)
+            return
+    elif damage == "shape" and kind == "optimizer":
+        name = "self" if parameter else "W"
+        fields["state"][name]["v"] = np.ones(7)
+        path += f"state.{name}.v"
+    else:
+        key = "learning_rate" if kind == "optimizer" else "initial_value"
+        fields[key] = "not a number" if damage == "text" else np.ones(7)
+        path += key
+    with pytest.raises(KeyError if damage == "extra" else ValueError) as exc:
+        model.load_state_dict(state, strict=strict)
+    _paths(str(exc.value), path)
+    np.testing.assert_equal(model.state_dict(), before)
+
+
+@pytest.mark.parametrize("owner", ["layer", "parameter", "shared"])
+def test_attached_adam_resume(lunar, owner):
+    from lunarlearn.nn.optim.optimizers import SGD
+    from tests.nn.optim.test_optimizer_state import _train
+
+    model = _attached_model(owner, "adam")
+    optimizer = SGD()
+    _train(model, optimizer, 2)
+    saved = model.state_dict()
+    restored = _attached_model(owner, "adam", seed=17)
+    assert restored.load_state_dict(saved) == ([], [])
+    layer = restored.get_submodule("1")
+    attached = layer.W.optimizer if owner == "parameter" else layer.optimizer
+    assert len(attached.state) == {"parameter": 1, "layer": 2, "shared": 4}[owner]
+    _train(model, optimizer, 2)
+    _train(restored, SGD(), 2)
+    np.testing.assert_equal(restored.state_dict(), model.state_dict())
+
+
+@pytest.mark.parametrize("scheduler", [False, True])
+def test_shared_optimizer_conflict(lunar, scheduler):
+    from lunarlearn.nn.optim.schedulers import CosineAnnealing
+
+    model = _attached_model("shared", "adam")
+    opt = model.get_submodule("1").optimizer
+    if scheduler:
+        opt.scheduler = CosineAnnealing(opt, "learning_rate", max_epochs=4)
+    state = model.state_dict()
+    path = "optimizer"
+    if scheduler:
+        state["1"]["optimizer"]["scheduler"]["epoch"] = 2
+        path += ".scheduler"
+    else:
+        state["1"]["optimizer"]["learning_rate"] = 0.4
+    with pytest.raises(ValueError, match="Conflicting shared state") as exc:
+        model.load_state_dict(state)
+    _paths(str(exc.value), "0." + path, "1." + path)
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_parameter_optimizer_key(lunar, missing):
+    plain = _attached_model("parameter", None)
+    attached = _attached_model("parameter", "optimizer")
+    source, target = (plain, attached) if missing else (attached, plain)
+    state = source.state_dict()
+    path = "1.W.optimizer"
+    with pytest.raises(KeyError, match=re.escape(path)):
+        target.load_state_dict(state)
+    expected = ([path], []) if missing else ([], [path])
+    assert target.load_state_dict(state, strict=False) == expected
+
+
+def test_standalone_parameter_attachment_atomicity(lunar):
+    from lunarlearn.nn.optim.schedulers import CosineAnnealing
+
+    param = _attached_model("parameter", "optimizer").get_submodule("1").W
+    param.scheduler = CosineAnnealing(param, "lr_scale", max_epochs=6)
+    before = param.state_dict()
+    state = param.state_dict()
+    state["master_data"][...] = 42
+    state["optimizer"]["learning_rate"] = 0.8
+    state["scheduler"]["epoch"] = "bad"
+    with pytest.raises(ValueError, match=r"Parameter\.scheduler\.epoch"):
+        param.load_state_dict(state)
+    np.testing.assert_equal(param.state_dict(), before)
+    param.load_state_dict({"optimizer": state["optimizer"]})
+    assert param.optimizer.learning_rate == 0.8

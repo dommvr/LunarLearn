@@ -1,0 +1,120 @@
+"""Scheduler continuation, validation and cross-device checkpoints (K-595, K-599)."""
+
+import numpy as np
+import pytest
+
+from lunarlearn.core.backend import backend
+from lunarlearn.nn.layers import Dropout
+from lunarlearn.nn.optim import schedulers as s
+from lunarlearn.nn.optim.optimizers import Adam
+from tests.nn.optim.test_optimizer_state import _assert_tree, _model, _to_cpu, _train
+from tests.nn.optim.test_schedulers import BASE, CASES, _run
+
+
+@pytest.mark.parametrize("cls,kwargs,oracle,n", CASES)
+def test_scheduler_resume(lunar, cls, kwargs, oracle, n):
+    original = cls(Adam(learning_rate=BASE), "learning_rate", **kwargs)
+    _run(original, range(3))
+    resumed = cls(Adam(learning_rate=BASE), "learning_rate", **kwargs)
+    resumed.load_state_dict(original.state_dict())
+    assert _run(resumed, range(3, n)) == _run(original, range(3, n))
+    np.testing.assert_equal(resumed.state_dict(), original.state_dict())
+
+
+@pytest.mark.parametrize("cls,kwargs,oracle,n", CASES)
+def test_scheduler_validation(lunar, cls, kwargs, oracle, n):
+    scheduler = cls(Adam(learning_rate=BASE), "learning_rate", **kwargs)
+    _run(scheduler, range(2))
+    before = scheduler.state_dict()
+    rate = scheduler.get_value().copy()
+    for key, value, error in [
+        ("extra", 1, KeyError), ("_type", "Other", ValueError),
+        ("epoch", "text", ValueError), ("initial_value", np.ones(2), ValueError),
+        ("last_step", None, KeyError),
+    ]:
+        state = scheduler.state_dict()
+        state["epoch"] = 99
+        if value is None:
+            del state[key]
+        else:
+            state[key] = value
+        with pytest.raises(error, match=key):
+            scheduler.load_state_dict(state)
+        np.testing.assert_equal(scheduler.state_dict(), before)
+        np.testing.assert_equal(scheduler.get_value(), rate)
+
+
+@pytest.mark.parametrize("cls", [s.ReduceLROnPlateau, s.AdaS])
+@pytest.mark.parametrize("layer", [True, False])
+def test_metric_target_resume(lunar, cls, layer):
+    def make():
+        target = Dropout(keep_prob=0.8) if layer else Adam(learning_rate=0.8)
+        return cls(target, "keep_prob" if layer else "learning_rate", patience=0)
+
+    original = make()
+    original.step(1.)
+    original.step(2.)
+    state = original.state_dict()
+    assert state["current_value"] == original.get_value() != 0.8
+    resumed = make()
+    resumed.load_state_dict(state)
+    assert resumed.get_value() == original.get_value()
+    original.step(3.)
+    resumed.step(3.)
+    assert resumed.get_value() == original.get_value()
+
+
+def test_plateau_legacy_best(lunar):
+    scheduler = s.ReduceLROnPlateau(Adam(), "learning_rate")
+    scheduler.step(2.)
+    scheduler.load_state_dict(dict(scheduler.state_dict(), best=None))
+    assert scheduler.best == np.inf
+
+
+def test_nested_scheduler_error_precedes_optimizer_writes(lunar):
+    opt = Adam()
+    after = s.AdaS(opt, "learning_rate")
+    opt.scheduler = s.GradualWarmup(opt, "learning_rate", 2, after_scheduler=after)
+    before = opt.state_dict()
+    state = opt.state_dict()
+    state["learning_rate"] = 0.9
+    state["scheduler"]["after_scheduler"]["current_value"] = "bad"
+    with pytest.raises(ValueError, match="scheduler.after_scheduler.current_value"):
+        opt.load_state_dict(state)
+    np.testing.assert_equal(opt.state_dict(), before)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("destination", ["cpu", "gpu"])
+def test_scheduler_device_resume(lunar, gpu, destination):
+    def build():
+        opt = Adam()
+        opt.scheduler = s.CosineAnnealing(opt, "learning_rate", max_epochs=6)
+        return opt
+
+    def advance(model, opt, indices):
+        for index in indices:
+            opt.scheduler.step(index)
+            _train(model, opt, 1)
+
+    if destination == "cpu":
+        backend.use_gpu(warmup=False)
+    backend.set_dtype("float32")
+    model, opt = _model(), build()
+    advance(model, opt, range(2))
+    weights, saved = model.state_dict(), opt.state_dict(model)
+    advance(model, opt, range(2, 5))
+    if destination == "cpu":
+        backend.use_cpu()
+    else:
+        backend.use_gpu(warmup=False)
+    restored, resumed = _model(seed=171), build()
+    restored.load_state_dict(weights)
+    resumed.load_state_dict(saved, restored)
+    # Only the comparison oracle is moved manually.
+    _assert_tree(resumed.state_dict(restored), _to_cpu(saved, gpu), exact=False)
+    advance(restored, resumed, range(2, 5))
+    for name, param in restored.named_parameters():
+        expected = dict(model.named_parameters())[name].data
+        _assert_tree(param.data, _to_cpu(expected, gpu), exact=False)
+    _assert_tree(resumed.state_dict(restored), _to_cpu(opt.state_dict(model), gpu), exact=False)
