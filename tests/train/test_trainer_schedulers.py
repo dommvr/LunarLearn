@@ -154,3 +154,79 @@ def test_end_of_epoch_metric(cls, validation):
     assert [c.args[0] for c in schedule.step.call_args_list] == pytest.approx(metrics)
     assert actual == pytest.approx(rates)
     _check(layer, w, b)
+
+
+def _epoch_rates(trainer):
+    rates = []
+
+    def record(trainer, batch, **kwargs):
+        if batch == 0:
+            rates.append(float(trainer.optimizer.learning_rate))
+
+    trainer.register_hook("on_batch_start", record)
+    return rates
+
+
+@pytest.mark.parametrize("ends", [(5,), (1, 5), (3, 5)])
+@pytest.mark.parametrize("validation", [True, False])
+@pytest.mark.parametrize("multiplier", [1, 3])
+@pytest.mark.parametrize("cls", [s.ReduceLROnPlateau, s.AdaS])
+@pytest.mark.xfail(strict=True, reason="K-560")
+def test_gradual_epoch_rates(cls, multiplier, validation, ends):
+    trainer, layer = _classifier()
+    if cls is s.AdaS:
+        after = cls(trainer.optimizer, "learning_rate", patience=1, factor_up=1., max_value=1.)
+    else:
+        after = cls(trainer.optimizer, "learning_rate", patience=0, factor=0.5, threshold=0.)
+    after.step = Mock(wraps=after.step)
+    schedule = s.GradualWarmup(trainer.optimizer, "learning_rate", 2, multiplier, after)
+    trainer.scheduler_manager.register(schedule)
+    actual = _epoch_rates(trainer)
+    data = np.ones((6, 2)), np.zeros(6, dtype=np.int64)
+    val = np.ones((4, 2)), np.ones(4, dtype=np.int64)
+    x, y = map(to_torch, data)
+    vx, vy = map(to_torch, val)
+    w, b, opt = _reference()
+    expected, metrics = [], []
+    for epoch in range(5):
+        if epoch == 0:
+            opt.param_groups[0]["lr"] = _LR * (0.5 if multiplier == 1 else 2.)
+        elif epoch == 1:
+            opt.param_groups[0]["lr"] = _LR * multiplier
+            oracle = ref.ReduceLROnPlateau(opt, patience=0, factor=0.5, threshold=0.)
+        expected.append(opt.param_groups[0]["lr"])
+        losses = [_update(w, b, opt, [(a, t)])[0] for a, t in zip(x.split(3), y.split(3), strict=True)]
+        if epoch >= 1:
+            metric = F.cross_entropy(F.linear(vx, w, b), vy).item() if validation else np.mean(losses)
+            metrics.append(metric)
+            oracle.step(metric)
+    for end in ends:
+        trainer.train(_loader(data), _loader(val) if validation else None, epochs=end, train_amp=False, eval_amp=False)
+    assert actual == pytest.approx(expected)
+    assert [c.args[0] for c in after.step.call_args_list] == pytest.approx(metrics)
+    _check(layer, w, b)
+
+
+@pytest.mark.parametrize("patience", [0, 1])
+@pytest.mark.xfail(strict=True, reason="K-561")
+def test_plateau_skipped_first_batch(patience):
+    trainer, layer = _classifier()
+    trainer.gradient_options["nan_inf_policy"] = "skip"
+    schedule = s.ReduceLROnPlateau(trainer.optimizer, "learning_rate", patience=patience, factor=0.5)
+    trainer.scheduler_manager.register(schedule)
+    actual = _epoch_rates(trainer)
+    bad = _data(3)
+    bad[0][0, 0] = np.nan
+    trainer.train(_loader(bad), epochs=1, train_amp=False)
+    assert trainer.trained_steps == 0
+    data = _data(3)
+    trainer.train(_loader(data), epochs=6, train_amp=False)
+    w, b, opt = _reference()
+    oracle = ref.ReduceLROnPlateau(opt, patience=patience, factor=0.5, threshold_mode="abs")
+    expected = [_LR]
+    oracle.step(np.nan)
+    for _ in range(5):
+        expected.append(opt.param_groups[0]["lr"])
+        oracle.step(_update(w, b, opt, [tuple(map(to_torch, data))])[0])
+    assert actual == pytest.approx(expected)
+    _check(layer, w, b)

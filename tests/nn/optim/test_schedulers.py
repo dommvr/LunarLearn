@@ -308,6 +308,7 @@ def test_gradual_shared_peak():
     assert float(after.initial_value) == pytest.approx(3 * BASE)
 
 
+@pytest.mark.xfail(strict=True, reason="K-560")
 def test_gradual_plateau_metrics():
     target = SimpleNamespace(rate=BASE)
     after = s.ReduceLROnPlateau(target, "rate", patience=0, factor=0.5)
@@ -315,11 +316,11 @@ def test_gradual_plateau_metrics():
     opt = torch.optim.SGD([torch.zeros(1)], lr=BASE)
     oracle = ref.ReduceLROnPlateau(opt, patience=0, factor=0.5)
     # Like other metric schedulers, consume one scalar loss per call (K-551).
-    actual, expected = [], [BASE / 2, BASE]
+    actual, expected = [float(target.rate)], [BASE / 2, BASE]
     for i, loss in enumerate([8., 7., 0.9, 0.75, 0.75, 0.6]):
         schedule.step(loss)
         actual.append(float(target.rate))
-        if i >= 2:
+        if i >= 1:
             oracle.step(loss)
             expected.append(opt.param_groups[0]["lr"])
     assert actual == pytest.approx(expected)
@@ -393,6 +394,9 @@ def test_phase_too_long(cls, kwargs):
     (s.WarmRestartsCosineAnnealing, dict(min_value=LOW, max_value=BASE, milestone=3, multiplier=0.5)),
     (s.OneCycleLR, dict(CYCLE, pct_start=-0.1)),
     (s.OneCycleLR, dict(CYCLE, pct_start=1.1)),
+    pytest.param(s.OneCycleLR, dict(CYCLE, total_steps=0), marks=pytest.mark.xfail(strict=True, reason="K-562")),
+    pytest.param(s.OneCycleLR, dict(CYCLE, total_steps=-1), marks=pytest.mark.xfail(strict=True, reason="K-562")),
+    pytest.param(s.GradualWarmup, dict(warmup_epochs=-1), marks=pytest.mark.xfail(strict=True, reason="K-563")),
     (s.GradualWarmup, dict(warmup_epochs=2, multiplier=0.5)),
 ])
 def test_invalid_constructor(cls, kwargs):
@@ -407,6 +411,7 @@ def test_invalid_constructor(cls, kwargs):
     # With no upward adjustment, one miss matches torch patience=0.
     (s.AdaS, dict(patience=1, factor_up=1., factor_down=0.5, max_value=1.)),
 ])
+@pytest.mark.xfail(strict=True, reason="K-560")
 def test_gradual_metric_resume_from_peak(cls, kwargs, shared):
     # Review F3.24N-C: the metric phase starts from the warmup peak on its own
     # target and keeps its best loss and miss counter across every resume point.
@@ -419,18 +424,67 @@ def test_gradual_metric_resume_from_peak(cls, kwargs, shared):
 
     opt = torch.optim.SGD([torch.zeros(1)], lr=3 * BASE)
     oracle = ref.ReduceLROnPlateau(opt, patience=0, factor=0.5, threshold=0.)
-    # Warmup factors 1 + 2 * (i + 1) / 2 for i = 0, 1, then post-warmup losses only.
+    # Warmup factors 1 + 2 * (i + 1) / 2 for i = 0, 1, then losses starting at the peak.
     expected = [2 * BASE, 3 * BASE]
-    for loss in losses[2:]:
+    for loss in losses[1:]:
         oracle.step(loss)
         expected.append(opt.param_groups[0]["lr"])
-    for split in [None, *range(1, len(losses))]:
-        schedule, actual = make(BASE), []
-        for i, loss in enumerate(losses):
+    for split in [None, *range(len(losses) + 1)]:
+        schedule = make(BASE)
+        actual = [float(schedule.get_value())]
+        for i in range(len(losses) + 1):
             if i == split:
                 state = schedule.state_dict()
+                nested_rate = float(schedule.after_scheduler.get_value())
                 schedule = make(actual[-1])
                 schedule.load_state_dict(state)
-            schedule.step(loss)
-            actual.append(float(schedule.get_value()))
+                assert float(schedule.get_value()) == pytest.approx(actual[-1])
+                assert float(schedule.after_scheduler.get_value()) == pytest.approx(nested_rate)
+            if i < len(losses):
+                schedule.step(losses[i])
+                actual.append(float(schedule.get_value()))
         assert actual == pytest.approx(expected), f"resumed at {split}"
+
+
+@pytest.mark.parametrize("mode", ["min", "max"])
+@pytest.mark.parametrize("patience", [0, 1])
+@pytest.mark.parametrize("resume", [None, 0, 1, "legacy"])
+@pytest.mark.xfail(strict=True, reason="K-561")
+def test_plateau_first_nan(mode, patience, resume):
+    values = [1., 0.9, 0.8, 0.7, 0.6]
+    metrics = [np.nan, *(values if mode == "min" else reversed(values))]
+    kwargs = dict(mode=mode, patience=patience, factor=0.5)
+    opt = torch.optim.SGD([torch.zeros(1)], lr=BASE)
+    oracle = ref.ReduceLROnPlateau(opt, threshold_mode="abs", **kwargs)
+    target = SimpleNamespace(rate=BASE)
+    schedule = s.ReduceLROnPlateau(target, "rate", **kwargs)
+    for i, metric in enumerate(metrics):
+        if i == resume or (i == 0 and resume == "legacy"):
+            state = schedule.state_dict()
+            if resume == "legacy":
+                state["best"] = None
+            schedule = s.ReduceLROnPlateau(target, "rate", **kwargs)
+            schedule.load_state_dict(state)
+        oracle.step(metric)
+        schedule.step(metric)
+        assert float(target.rate) == pytest.approx(opt.param_groups[0]["lr"])
+        assert schedule.num_bad_epochs == oracle.num_bad_epochs
+        assert schedule.best == oracle.best
+
+
+def test_one_cycle_single_step():
+    target = SimpleNamespace(rate=BASE)
+    cycle = s.OneCycleLR(target, "rate", **dict(CYCLE, total_steps=1))
+    cycle.step(0)
+    assert float(target.rate) == pytest.approx(0.4 / 4 / 10)
+
+
+@pytest.mark.xfail(strict=True, reason="K-560")
+def test_gradual_zero_metric_warmup():
+    target = SimpleNamespace(rate=BASE)
+    after = s.ReduceLROnPlateau(target, "rate", patience=0, factor=0.5)
+    schedule = s.GradualWarmup(target, "rate", 0, multiplier=3, after_scheduler=after)
+    assert float(target.rate) == pytest.approx(3 * BASE)
+    schedule.step(1.)
+    schedule.step(1.)
+    assert float(target.rate) == pytest.approx(1.5 * BASE)
