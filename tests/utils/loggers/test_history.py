@@ -55,7 +55,6 @@ def test_history_epochs(lunar, request, tmp_path, device, extension):
             ]
 
 
-@pytest.mark.xfail(strict=True, reason="K-588")
 def test_csv_new_columns(tmp_path):
     history = History()
     history.add(loss=1, lr=0.1)
@@ -74,7 +73,6 @@ def test_csv_new_columns(tmp_path):
 
 @pytest.mark.parametrize("fmt", ["json", "csv"])
 @pytest.mark.parametrize("trained", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-596")
 def test_read_history(lunar, tmp_path, fmt, trained):
     if trained:
         loader = DataLoader(ArrayDataset(np.eye(2), np.arange(2)), batch_size=2, shuffle=False)
@@ -121,7 +119,6 @@ def test_plot_selected_metrics(monkeypatch, tmp_path):
     plt.show.assert_not_called()
 
 
-@pytest.mark.xfail(strict=True, reason="K-598")
 def test_plot_missing_values(monkeypatch):
     plt = Mock()
     monkeypatch.setitem(sys.modules, "matplotlib", Mock(pyplot=plt))

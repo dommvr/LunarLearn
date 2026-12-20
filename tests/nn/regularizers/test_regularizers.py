@@ -820,7 +820,6 @@ def test_legacy_penalty_state(factory):
 
 
 @pytest.mark.parametrize("factory", [reg.ElasticNet, _combined])
-@pytest.mark.xfail(strict=True, reason="K-574")
 def test_nested_penalty_state(lunar, factory):
     source = factory(0.17, 0.34)
     target = factory(0.01, 0.02)
@@ -841,7 +840,6 @@ def _wrong_components():
     return (reg.L1(0.17) + reg.L2(0.34) + reg.L1(0.17)).state_dict()
 
 
-@pytest.mark.xfail(strict=True, reason="K-574")
 def test_penalty_component_mismatch():
     target = _combined(0.01, 0.02)
     before = target.state_dict()
@@ -853,7 +851,6 @@ def test_penalty_component_mismatch():
 # K-595: once K-574 detects the mismatch, validation must precede all writes.
 @pytest.mark.parametrize("parameter", [True, False])
 @pytest.mark.parametrize("strict", [True, False])
-@pytest.mark.xfail(strict=True, reason="K-574")
 def test_penalty_load_is_atomic(lunar, parameter, strict):
     first, last = Dense(3), Dense(2)
     model = Sequential(first, last)
@@ -872,7 +869,6 @@ def test_penalty_load_is_atomic(lunar, parameter, strict):
     np.testing.assert_equal(model.state_dict(), before)
 
 
-@pytest.mark.xfail(strict=True, reason="K-574")
 def test_attached_penalties_restore(lunar):
     layer = Dense(2)
     layer.initialize((3,))

@@ -3,7 +3,6 @@ import csv
 import json
 import threading
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.core import Tensor
 
 
 
@@ -13,7 +12,9 @@ class GradsLogger:
 
     Supports both standard and mixed-precision (AMP) training. Computes per-layer and
     global gradient metrics such as mean, std, norm, and grad/weight ratio. Can automatically
-    save logs to JSON or CSV at epoch or batch intervals.
+    save logs to JSON or CSV at epoch or batch intervals. Moments and norms
+    pool gradient entries. Ratios average one norm ratio per observed gradient
+    tensor, across batches for each parameter and across all tensors globally.
 
     Attributes:
         grad_log_mode (str): Logging mode, either "batch" or "epoch".
@@ -73,6 +74,7 @@ class GradsLogger:
             "grad_norm_sq": grad_norm_sq,
             "weight_norm": weight_norm,
             "ratio": ratio,
+            "ratio_count": 1,
             **scaled_stats
         }
 
@@ -83,7 +85,7 @@ class GradsLogger:
         grad_var = acc["grad_sq_sum"] / acc["count"] - grad_mean**2
         grad_std = xp.sqrt(xp.maximum(grad_var, 0.0))
         grad_norm = xp.sqrt(acc["grad_norm_sq"])
-        ratio = acc["ratio"]
+        ratio = acc["ratio"] / acc["ratio_count"]
 
         stats = {
             "grad_norm": float(grad_norm),

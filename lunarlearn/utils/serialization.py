@@ -14,11 +14,14 @@ def serialize_value(val):
         val (object): A scalar, array, sequence, string-keyed dictionary, or callable.
 
     Returns:
-        object: Arrays and tuples become lists. Named callables are stored by
-            module and name. Unsupported values become strings.
+        object: Arrays and tuples become lists. Complex numbers use a
+            __complex__ tag with real and imaginary parts. Named callables
+            are stored by module and name. Unsupported values become strings.
     """
     if isinstance(val, np.generic):
-        return val.item()
+        val = val.item()
+    if isinstance(val, complex):
+        return {"__complex__": [val.real, val.imag]}
     if isinstance(val, (int, float, str, bool)) or val is None:
         return val
     if isinstance(val, dict):
@@ -26,14 +29,14 @@ def serialize_value(val):
     if isinstance(val, (list, tuple)):
         return [serialize_value(value) for value in val]
     if backend.is_array(val):
-        return val.tolist()
+        return serialize_value(val.tolist())
     if callable(val):
         return {"__callable__": True, "module": val.__module__, "name": val.__name__}
     return str(val)
 
 
 def deserialize_value(val):
-    """Restore named callables from trusted JSON data, including nested values.
+    """Restore complex numbers and named callables from trusted JSON data, including nested values.
 
     Args:
         val (object): A decoded JSON value.
@@ -47,6 +50,8 @@ def deserialize_value(val):
         AttributeError: The named callable is missing from the module.
     """
     if isinstance(val, dict):
+        if val.keys() == {"__complex__"}:
+            return complex(*val["__complex__"])
         if val.get("__callable__"):
             return getattr(import_module(val["module"]), val["name"])
         return {key: deserialize_value(value) for key, value in val.items()}

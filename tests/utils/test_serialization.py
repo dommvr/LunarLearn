@@ -86,13 +86,11 @@ def test_nested_numpy_scalars():
 
 
 @pytest.mark.parametrize("value", [1 - 2j, np.complex64(-4 + 0.5j)])
-@pytest.mark.xfail(strict=True, reason="K-234")
 def test_complex_scalar(value):
     assert deserialize_value(_through_json(serialize_value(value))) == value
 
 
 @pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
-@pytest.mark.xfail(strict=True, reason="K-234")
 def test_complex_array(lunar, request, device):
     xp = np
     if device == "gpu":

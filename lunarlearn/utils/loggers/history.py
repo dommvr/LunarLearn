@@ -27,6 +27,7 @@ class History:
         self.records = []
 
     def get_config(self):
+        """Return a configuration dictionary containing the recorded metrics."""
         from lunarlearn.utils.serialization import serialize_value
 
         init_params = []
@@ -49,6 +50,7 @@ class History:
 
     @classmethod
     def from_config(cls, config):
+        """Rebuild a history from a trusted configuration dictionary."""
         import importlib
 
         # Import the module and class
@@ -100,11 +102,9 @@ class History:
 
     def to_csv(self, path):
         """
-        Save full record list to CSV file.
+        Write all metrics in first-seen order, leaving missing fields empty.
         """
-        if not self.records:
-            return
-        keys = list(self.records[0].keys())
+        keys = list(dict.fromkeys(key for row in self.records for key in row))
         serializable_records = []
         for rec in self.records:
             new_rec = {}
@@ -120,10 +120,46 @@ class History:
             writer.writeheader()
             writer.writerows(serializable_records)
 
+    @classmethod
+    def _from_records(cls, records):
+        config = cls().get_config()
+        config["extra"]["records"] = records
+        return cls.from_config(config)
+
+    @classmethod
+    def from_json(cls, path):
+        """Read a JSON file exported by to_json and return a new History.
+
+        Numeric metrics become floats and nulls become None. Invalid JSON
+        raises ValueError. The path may be a string or path-like object.
+        """
+        with open(path) as stream:
+            return cls._from_records(json.load(stream, parse_int=float))
+
+    @classmethod
+    def from_csv(cls, path):
+        """Return a History from a CSV file at a string or path-like path.
+
+        Empty fields become None. Nonempty fields must be numeric and
+        are parsed as floats, raising ValueError for invalid input.
+        """
+        with open(path, newline="") as stream:
+            return cls._from_records([
+                {k: float(v) if v else None for k, v in row.items()}
+                for row in csv.DictReader(stream)
+            ])
+
     def plot(self, keys=('loss','val_loss','acc','val_acc'), save=None):
         """
         Plot one or more metrics stored in history.
-        Converts arrays to NumPy if needed.
+        Missing values leave gaps and empty series are skipped.
+
+        Args:
+            keys (iterable): Metric names, defaulting to training and validation loss and accuracy.
+            save (str or path-like, optional): Save the plot here instead of displaying it.
+
+        Raises:
+            ImportError: Matplotlib is unavailable.
         """
         try:
             import matplotlib.pyplot as plt
@@ -132,25 +168,13 @@ class History:
                 "History.plot() requires matplotlib. Install it with: pip install matplotlib"
             ) from exc
 
-        data = self.to_dict()
         plt.figure(figsize=(10,4))
-        
-        for k in keys:
-            if k in data:
-                v = data[k]
-                
-                # If it's a single array, convert
-                if hasattr(v, 'dtype') and 'cupy' in str(type(v)):
-                    v = v.get()
-                elif hasattr(v, '__array__'):
-                    v = v.astype(float)
-                
-                # If it's a list, convert each element
-                if isinstance(v, list):
-                    v = [x.get() if 'cupy' in str(type(x)) else float(x) for x in v]
-                
-                plt.plot(v, label=k)
-        
+        for key in keys:
+            # Keep gaps aligned with their epochs, including absent CSV fields.
+            values = [row.get(key) for row in self.records]
+            if any(value is not None for value in values):
+                plt.plot([None if x is None else float(x) for x in values], label=key)
+
         plt.xlabel("Epoch")
         plt.legend()
         plt.grid(True)

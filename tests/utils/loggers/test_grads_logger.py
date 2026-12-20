@@ -45,7 +45,6 @@ def _stats(samples, prefix=""):
 @pytest.mark.parametrize("mode", [
     "batch", pytest.param(
         "epoch",
-        marks=pytest.mark.xfail(strict=True, reason="K-597"),
     ),
 ])
 def test_gradient_statistics(lunar, request, device, mode):

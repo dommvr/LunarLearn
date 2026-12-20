@@ -1,3 +1,4 @@
+from functools import partial
 from math import prod
 
 import lunarlearn.core.backend.backend as backend
@@ -60,19 +61,85 @@ class BaseRegularizer(Stateful):
             raise ValueError("combine_mode must be 'override' or 'additive'")
         self.combine_mode = combine_mode
 
+    def _state_items(self):
+        for name, value in vars(self).items():
+            if isinstance(value, (BaseRegularizer, int, float, str, bool)) or backend.is_array(value):
+                yield name, value
+            elif isinstance(value, list) and all(isinstance(r, BaseRegularizer) for r in value):
+                yield name, value
+
     def state_dict(self):
-        """Return a dictionary of scalar and array settings."""
-        out = {"combine_mode": self.combine_mode}
-        for k, v in self.__dict__.items():
-            if isinstance(v, (int, float, str, bool)) or backend.is_array(v):
-                out[k] = v
+        """Return flat settings and nested, typed states for component penalties.
+
+        Only children carry type tags so simple penalties retain their original
+        format. List order distinguishes repeated terms of the same type.
+        """
+        out = {}
+        for name, value in self._state_items():
+            if isinstance(value, BaseRegularizer):
+                out[name] = value._component_state()
+            elif isinstance(value, list):
+                out[name] = [r._component_state() for r in value]
+            else:
+                out[name] = value
         return out
-    
+
+    def _component_state(self):
+        return {"_type": type(self).__name__, **self.state_dict()}
+
     def load_state_dict(self, state):
-        """Restore recognized settings from a state dictionary."""
-        for name, value in state.items():
-            if hasattr(self, name):
-                setattr(self, name, value)
+        """Restore settings from a dict, retaining children for legacy mode-only states.
+
+        Raises:
+            ValueError: A component has a different type, position or structure.
+                Validation precedes all changes.
+        """
+        from lunarlearn.nn.module import _StateLoad
+
+        plan = _StateLoad(strict=True)
+        self._plan_load(plan, state, "")
+        plan.finish()
+
+    def _plan_load(self, plan, state, prefix):
+        """Check child identities before scheduling any setting changes."""
+        path = prefix.rstrip(".") or type(self).__name__
+        if not isinstance(state, dict):
+            raise ValueError(f"Expected a penalty state dict at '{path}'")
+        if "_type" in state and state["_type"] != type(self).__name__:
+            raise ValueError(f"Expected {type(self).__name__} at '{path}', got {state['_type']}")
+        state = {k: v for k, v in state.items() if k != "_type"}
+        plan.check_copy(id(self), path, state)
+        fields = dict(self._state_items())
+        for name in state.keys() - fields.keys():
+            raise ValueError(f"Unexpected penalty field at '{prefix}{name}'")
+        legacy = state.keys() == {"combine_mode"}
+        for name, current in fields.items():
+            key = prefix + name
+            if name not in state:
+                if isinstance(current, (list, BaseRegularizer)) and not legacy:
+                    raise ValueError(f"Missing component at '{key}'")
+                continue
+            value = state[name]
+            if isinstance(current, list):
+                if not isinstance(value, list) or len(value) != len(current):
+                    raise ValueError(f"Expected {len(current)} components at '{key}'")
+                for i, (child, saved) in enumerate(zip(current, value, strict=True)):
+                    child._plan_component(plan, saved, f"{key}.{i}")
+            elif isinstance(current, BaseRegularizer):
+                current._plan_component(plan, value, key)
+            else:
+                if isinstance(current, (int, float)) and not isinstance(value, (int, float)):
+                    raise ValueError(f"Expected a numeric setting at '{key}', got {value!r}")
+                if isinstance(value, (dict, list)) or (
+                    name == "combine_mode" and value not in ("override", "additive")
+                ):
+                    raise ValueError(f"Invalid penalty setting at '{key}': {value!r}")
+                plan.writes.append(partial(setattr, self, name, value))
+
+    def _plan_component(self, plan, state, path):
+        if not isinstance(state, dict) or "_type" not in state:
+            raise ValueError(f"Missing component type at '{path}'")
+        self._plan_load(plan, state, path + ".")
 
     def _regularizers(self, model):
         """Yield active (parameter, regularizer) pairs in model order."""

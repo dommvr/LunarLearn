@@ -146,6 +146,10 @@ class _StateLoad:
             if hasattr(norm, "_plan_load"):
                 state = state.copy()
                 norm._plan_load(self, state.pop("normalization"), f"{path}.normalization.")
+        if "regularizer" in required and "regularizer" in state:
+            if hasattr(current.regularizer, "_plan_load"):
+                state = state.copy()
+                current.regularizer._plan_load(self, state.pop("regularizer"), f"{path}.regularizer.")
         self.writes.append(partial(current._apply_state_dict, state))
 
     def restore(self, current, state, path):
@@ -166,6 +170,8 @@ class _StateLoad:
                 self.fields(current, members, {k: v for k, v in state.items() if k != "_type"}, path + ".")
             elif isinstance(current, (Tensor, Parameter)):
                 self.tensor(current, state, path)
+            elif hasattr(current, "_plan_load"):
+                current._plan_load(self, state, path + ".")
             else:
                 self.writes.append(partial(current.load_state_dict, state))
             return current
