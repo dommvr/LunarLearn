@@ -15,6 +15,7 @@ from lunarlearn.nn.optim.optimizers import (
     Lion, Muon, Nadam, QHAdam, QHAdamW, RAdam, RAdamW, Ranger, Ranger21, RMSProp,
     SGD, SGDMomentum, Shampoo, Sophia,
 )
+from lunarlearn.nn.optim.schedulers import CosineAnnealing, OneCycleLR, ReduceLROnPlateau
 from tests.helpers import assert_close_torch, to_torch
 
 
@@ -310,3 +311,66 @@ def test_invalid_structured_buffer(lunar, factory, key, bad):
         target.load_state_dict(saved, model)
     assert f"state.0.W.{key}" in str(error.value)
     assert not target.state
+
+
+# Review F4.3-C (D-076). With k=3 the save after 3 steps falls on a Lookahead sync, where
+# the slow weights equal the fast ones, so restoring them from the model went unnoticed.
+@pytest.mark.parametrize("factory,kwargs", [
+    pytest.param(Ranger, {"k": 2}, id="Ranger"),
+    pytest.param(Ranger21, {"k": 2, "use_ema": True}, id="Ranger21-ema"),
+    pytest.param(Ranger21, {"k": 2, "use_ema": False}, id="Ranger21"),
+])
+def test_resume_between_lookahead_syncs(lunar, factory, kwargs):
+    model, optimizer = _model(), factory(**kwargs)
+    _train(model, optimizer, 3)
+    # Synced at step 2, so after step 3 every slow copy lags its parameter.
+    for p in model.parameters():
+        assert not np.array_equal(optimizer.state[p]["slow"], p.data)
+    _resume(factory, kwargs)
+
+
+_METRICS = [1.0, 0.9, 0.95, 0.97, 0.96, 0.99]
+
+
+@pytest.mark.parametrize("make", [
+    pytest.param(lambda opt: CosineAnnealing(opt, "learning_rate", max_epochs=4), id="epoch"),
+    # OneCycleLR also drives beta1, which the snapshot leaves to the scheduler.
+    pytest.param(lambda opt: OneCycleLR(opt, "learning_rate", max_value=0.05, total_steps=8), id="step"),
+    # The plateau counters after step 3 decide both later reductions.
+    pytest.param(lambda opt: ReduceLROnPlateau(opt, "learning_rate", factor=0.5, patience=1), id="metric"),
+])
+def test_resume_with_attached_scheduler(lunar, make):
+    def run(model, optimizer, start, steps):
+        x, y = Tensor(_X), Tensor(_Y)
+        params = model.parameters(with_layer=True)
+        scheduler = optimizer.scheduler
+        for index in range(start, start + steps):
+            # Trainer steps index schedulers before the update and metric ones after it.
+            if not getattr(scheduler, "requires_metric", False):
+                scheduler.step(index)
+            optimizer.zero_grad(params)
+            ((model(x) - y) ** 2).mean().backward()
+            optimizer.step(params)
+            if getattr(scheduler, "requires_metric", False):
+                scheduler.step(_METRICS[index])
+
+    def build(seed, learning_rate=1e-3):
+        model, optimizer = _model(seed), Adam(learning_rate=learning_rate)
+        optimizer.scheduler = make(optimizer)
+        return model, optimizer
+
+    reference, uninterrupted = build(42)
+    run(reference, uninterrupted, 0, 6)
+    model, optimizer = build(42)
+    run(model, optimizer, 0, 3)
+    weights, saved = model.state_dict(), optimizer.state_dict(model)
+    assert "scheduler" in saved
+
+    # A different constructor rate shows that the scheduler's base value comes from the file.
+    restored, resumed = build(171, learning_rate=0.3)
+    restored.load_state_dict(weights)
+    resumed.load_state_dict(saved, restored)
+    run(restored, resumed, 3, 3)
+    for name, param in restored.named_parameters():
+        _assert_tree(param.data, dict(reference.named_parameters())[name].data)
+    _assert_tree(resumed.state_dict(restored), uninterrupted.state_dict(reference))
