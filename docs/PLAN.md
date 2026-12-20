@@ -356,7 +356,7 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.23 | T, N | 22 schedulery: wzory | torch, wzór | K-226, K-384, K-386–K-393 | Codex · high, C: Claude Code · high |
 | F3.24 | T, N | Schedulery w `Trainer`, `LRFinder` | pętla w torch | K-254, K-352, K-384–K-386, K-394, K-549–K-555 | Codex · high, C: Claude Code · xhigh |
 | F3.24a | T+N | Po przeglądzie F3.24N-C: rozgrzewka `GradualWarmup` ze schedulerem z metryką w `Trainer` od epoki 0 (D-118), NaN jako pierwsza metryka `ReduceLROnPlateau`, walidacja `total_steps` w OneCycleLR i `warmup_epochs` w GradualWarmup | pętla w torch, `torch.optim.lr_scheduler.ReduceLROnPlateau` | K-560, K-561 | Codex · high, C: Claude Code · high |
-| F3.25 | T, N | Regularyzatory wag, a także walidacja argumentów konstruktorów strat (D-100) | wzór w torch | K-298, K-395–K-397, K-482 | Codex · high, C: Claude Code · high |
+| F3.25 | T, N | Regularyzatory wag, a także walidacja argumentów konstruktorów strat (D-100) | wzór w torch | K-298, K-395–K-397, K-482, K-564–K-566 | Codex · high, C: Claude Code · high |
 | F3.26 | T, N | WeightNorm, SpectralNorm i warstwa-wrapper (D-007, D-077), a także para (h, c) w `initial_state` LSTM (D-099) | torch | K-015, K-097, K-399, K-400, K-480 | Codex · xhigh, C: Claude Code · xhigh |
 | F3.27 | R | Punkt kontrolny F3 → rozpisanie F4 | | | Claude Code · xhigh · pod RTX 4090 |
 
@@ -2959,12 +2959,20 @@ Kontrola czułości: brak czynnika λ, norma bez pierwiastka, WWᵀ zamiast Wᵀ
 
 ```text
 Zadanie F3.25N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F3” w §6.
-Napraw: K-298, K-395, K-396, K-397 i K-482 oraz wszystkie xfaile dodane w F3.25. Zakres zmian: pliki z promptu F3.25 i fisher_logit_trace.py (tylko konstruktor),
+Napraw: K-298, K-395, K-396, K-397, K-482 i K-564–K-566 oraz wszystkie xfaile dodane w F3.25 (Z-123). Zakres zmian: pliki z promptu F3.25 i fisher_logit_trace.py (tylko konstruktor),
 a w train/trainer.py tylko wywołanie rzutowania po kroku. Dla K-482 tylko konstruktory i docstringi w nn/loss/loss.py.
 - K-298: pracuj na `param.to_compute()` albo na operacjach z `ops`, jak `L1`.
 - K-395: rzutowanie zapisuje wynik w miejscu do wag (`data[...]`) po kroku optymalizatora. `Trainer` woła je dla regularyzatorów, które je mają.
 - K-396: zachowaj nazwę klasy i zastąp kopię `GradientHook` prawdziwą karą. Zmianę konstruktora zapisz w dzienniku decyzji.
-- K-397: `super().__init__()` w obu klasach.
+- K-397: `super().__init__()` w obu klasach. Różniczkowanie kary `SharpnessAware` zostaje zamrożone (D-008): pochodna λ‖∇L‖² po wagach to 2λ H(L)∇L,
+  więc wymaga drugiego rzędu. Naprawa obejmuje tylko inicjalizację i `state_dict`, wartość kary sprawdza `test_sharpness_value`, a gradientu kary nie dopisuj.
+- K-564: wywołanie `InformationBottleneck` na modelu pobiera parę `mu`, `logvar` z modelu, jak opisuje docstring, i przekazuje ją do `loss(mu, logvar)`.
+  Model bez tej pary zgłasza czytelny błąd. Dalej obowiązuje K-298.
+- K-565: globalna kara w `BaseRegularizer.__call__` pomija biasy i parametry z `decay_exempt` (parametru albo warstwy, jak `_get_weight_decay` w optymalizatorach).
+  Kryterium rozpoznania biasu opisz w docstringu i w opisie commita. Lokalny regularyzator warstwy albo parametru nadal działa według `combine_mode`.
+- K-566 (Z-123): `CompositeRegularizer` na modelu przechodzi po parametrach raz. Kara globalna to suma `loss(p)` składników, a lokalną karę warstwy
+  albo parametru dolicza się raz dla całej kompozycji, według `combine_mode` kompozytu. `combine_mode` składników nie ma znaczenia w kompozycie,
+  co opisuje docstring. Dodawanie i zagnieżdżanie nadal nie zmienia składników.
 - K-482 (D-100): walidacja w `__init__` strat jak w warstwach, warunki zapisane tak, żeby NaN nie przechodził (`not delta > 0`). Docstringi podają zakresy.
 K-398 zostaje otwarte dla F4.
 ```
@@ -2983,6 +2991,9 @@ Oprócz punktów szablonu sprawdź:
 2. Czy `MaxNorm` działa po odrzuconym kroku AMP i z `decay_exempt`, a wagi wspólne rzutuje raz?
 3. Czy kara liczona w `autocast` nie traci precyzji dla małych λ?
 4. K-482: czy każda granica z D-100 zgłasza czytelny `ValueError`, a wartości dopuszczalne na granicy (`gamma = 0`, `smooth = 0`) dalej działają?
+5. K-564–K-566 (Z-123): lokalna kara warstwy i parametru liczona raz w kompozycji z dwoma i trzema składnikami, także zagnieżdżonej, w obu `combine_mode`.
+   Bias i `decay_exempt` poza karą globalną, także w kompozycji i przy wadze wspólnej. `InformationBottleneck` na modelu i w kompozycji.
+   Różniczkowanie `SharpnessAware` nadal zamrożone (D-008).
 ```
 
 #### F3.26 — WeightNorm i SpectralNorm (T)
@@ -3193,3 +3204,4 @@ Commit: "W{n}: ...".
 | 2026-12-20 | Przegląd F3.22a-C: zadanie T+N dla ConvNeXt z K-546 (Z-118) w szkicu F7, przed testem L1. | Właściciel przyjął Z-118. LayerScale `gamma` (1, C, 1, 1) w `ConvNeXtBlock` nie ma oznaczenia wektora, więc GC Ranger21 odejmuje średnią gradientu po kanałach, a Muon normalizuje krok jak dla macierzy (1, C). Ten sam objaw co K-541 i K-543, ale w pliku zoo, który dostanie testy dopiero w F7. |
 | 2026-12-20 | Przegląd F3.23N-C: K-549–K-555 dołączone do F3.24 w tabeli F3, F3.24 (pkt 8 i kontrola czułości), F3.24N (zakres rozszerzony o `nn/optim/schedulers/`) i F3.24N-C (pkt 4). | Właściciel przyjął Z-119 w wariancie z F3.24/F3.24N, Z-120 i Q-33 (a) (D-116). `GradualWarmup` gubi stan `after_scheduler` przy wznowieniu, przy wspólnym celu i mnożniku > 1 spada do bazowej, a schedulerom z metryką podaje numer epoki. `OneCycleLR` nadpisuje `RMSProp.beta`, a skalary `np.float32` znikają ze stanu. Do tego zanik przy rozgrzewce równej całości i walidacja argumentów. K-551 łączy się ze znacznikiem metryki z F3.24N, więc jedno zadanie zamiast osobnego F3.23a. |
 | 2026-12-20 | Przegląd F3.24N-C: nowe zadanie F3.24a (T+N, K-560, K-561, D-118) po F3.24N-C, a przed F3.25 w tabeli F3 i §6, z przeglądem F3.24a-C. Zależność F3.24 → F3.24a. | Właściciel przyjął Q-35 (a) z rekomendacją i Z-122 (D-118). `GradualWarmup` z ReduceLROnPlateau albo AdaS dostaje w `Trainer` tylko stratę po epoce, więc epoka 0 trenuje bez rozgrzewki, a całość jest przesunięta o epokę. `ReduceLROnPlateau` zapisuje NaN z pierwszej epoki jako najlepszą metrykę i potem tnie LR mimo poprawy. Przy okazji walidacja `total_steps` i `warmup_epochs`. |
+| 2026-12-20 | F3.25: K-564–K-566 dopisane do F3.25 w tabeli F3, F3.25N (K-397, K-564, K-565, K-566) i F3.25N-C (pkt 5). | Właściciel przyjął Z-123. Testy F3.25 wykryły, że `InformationBottleneck` na modelu dostaje pojedynczy parametr zamiast pary, globalna kara obejmuje biasy i wagi z `decay_exempt`, a `CompositeRegularizer` nalicza lokalną karę raz na składnik i ignoruje własny `combine_mode`. Różniczkowanie `SharpnessAware` wymaga drugiego rzędu, więc zostaje zamrożone (D-008). |
