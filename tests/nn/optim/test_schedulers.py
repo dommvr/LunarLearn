@@ -9,7 +9,7 @@ import torch
 from torch.optim import lr_scheduler as ref
 
 from lunarlearn.nn.optim import schedulers as s
-from lunarlearn.nn.optim.optimizers import Adam, Muon, SGDMomentum
+from lunarlearn.nn.optim.optimizers import Adam, Muon, RMSProp, SGDMomentum
 
 pytestmark = pytest.mark.usefixtures("lunar")
 
@@ -276,3 +276,134 @@ def test_plateau_max_threshold():
         actual.append(float(schedule.get_value()))
     assert min(expected) < BASE
     np.testing.assert_allclose(actual, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("shared", [True, False])
+@pytest.mark.parametrize("multiplier", [1, 3])
+@pytest.mark.xfail(strict=True, reason="K-549")
+def test_gradual_resume_after_decay(shared, multiplier):
+    def make(rate):
+        target = SimpleNamespace(rate=rate)
+        other = target if shared else SimpleNamespace(rate=rate)
+        after = s.CosineAnnealing(other, "rate", max_epochs=6, min_value=LOW)
+        return s.GradualWarmup(target, "rate", 3, multiplier=multiplier, after_scheduler=after)
+
+    schedule = make(BASE)
+    _run(schedule, range(5))
+    restored = make(float(schedule.get_value()))
+    restored.load_state_dict(schedule.state_dict())
+    # Check the nested state before a new step can overwrite it (K-550).
+    assert restored.after_scheduler.epoch == 1
+    peak = BASE * multiplier
+    assert float(restored.after_scheduler.initial_value) == pytest.approx(peak)
+    expected = _torch(ref.CosineAnnealingLR, initial=peak, T_max=6, eta_min=LOW)(7)[2:]
+    assert _run(restored, range(5, 10)) == pytest.approx(expected)
+
+
+@pytest.mark.xfail(strict=True, reason="K-550")
+def test_gradual_shared_peak():
+    target = SimpleNamespace(rate=BASE)
+    after = s.CosineAnnealing(target, "rate", max_epochs=6, min_value=LOW)
+    schedule = s.GradualWarmup(target, "rate", 3, multiplier=3, after_scheduler=after)
+    expected = _torch(ref.CosineAnnealingLR, initial=3 * BASE, T_max=6, eta_min=LOW)(7)
+    assert _run(schedule, range(10))[2:] == pytest.approx([3 * BASE, *expected])
+    assert float(after.initial_value) == pytest.approx(3 * BASE)
+
+
+@pytest.mark.xfail(strict=True, reason="K-551")
+def test_gradual_plateau_metrics():
+    target = SimpleNamespace(rate=BASE)
+    after = s.ReduceLROnPlateau(target, "rate", patience=0, factor=0.5)
+    schedule = s.GradualWarmup(target, "rate", 2, after_scheduler=after)
+    opt = torch.optim.SGD([torch.zeros(1)], lr=BASE)
+    oracle = ref.ReduceLROnPlateau(opt, patience=0, factor=0.5)
+    # Like other metric schedulers, consume one scalar loss per call (K-551).
+    actual, expected = [], [BASE / 2, BASE]
+    for i, loss in enumerate([8., 7., 0.9, 0.75, 0.75, 0.6]):
+        schedule.step(loss)
+        actual.append(float(target.rate))
+        if i >= 2:
+            oracle.step(loss)
+            expected.append(opt.param_groups[0]["lr"])
+    assert actual == pytest.approx(expected)
+
+
+@pytest.mark.xfail(strict=True, reason="K-552")
+def test_one_cycle_rmsprop_decay():
+    opt = RMSProp(beta=0.99)
+    schedule = s.OneCycleLR(opt, "learning_rate", **CYCLE)
+    decay = [float(opt.beta)]
+    rates = []
+    for i in range(10):
+        schedule.step(i)
+        decay.append(float(opt.beta))
+        rates.append(float(opt.learning_rate))
+    assert rates == pytest.approx(_one_cycle("lr")(10))
+    assert decay == pytest.approx([0.99] * 11)
+
+
+@pytest.mark.parametrize("cls,kwargs", [
+    (s.ReduceLROnPlateau, dict(patience=1, factor=0.5)),
+    (s.AdaS, dict(patience=2, factor_up=1., max_value=BASE)),
+])
+@pytest.mark.xfail(strict=True, reason="K-553")
+def test_float32_metric_resume(cls, kwargs):
+    metrics = np.array([5, 4, 4.5, 4.5, 4.5, 4.5], dtype=np.float32)
+
+    def sequence(split):
+        target = SimpleNamespace(rate=BASE)
+        schedule = cls(target, "rate", **kwargs)
+        values = []
+        for i, metric in enumerate(metrics):
+            if i == split:
+                state = schedule.state_dict()
+                schedule = cls(SimpleNamespace(rate=values[-1]), "rate", **kwargs)
+                schedule.load_state_dict(state)
+            schedule.step(metric)
+            values.append(float(schedule.get_value()))
+        return values
+
+    expected = [BASE, BASE, BASE, BASE / 2, BASE / 2, BASE / 4]
+    assert sequence(None) == pytest.approx(expected)
+    for split in range(1, len(metrics)):
+        assert sequence(split) == pytest.approx(expected)
+
+
+_PHASES = [
+    (s.LinearWarmup, lambda w: dict(warmup_epochs=w, total_epochs=5, min_value=LOW)),
+    (s.ExponentialWarmup, lambda w: dict(warmup_epochs=w, max_epochs=5, min_value=LOW)),
+    (s.WarmCosineAnnealing, lambda w: dict(warmup_epochs=w, max_epochs=5, min_value=LOW)),
+    (s.FlatAnnealing, lambda w: dict(flat_fraction=w / 5, max_epochs=5, min_value=LOW)),
+    (s.SlantedTriangularLR, lambda w: dict(cut_frac=w / 5, max_epochs=5, ratio=10)),
+]
+
+
+@pytest.mark.parametrize("cls,kwargs", _PHASES)
+@pytest.mark.xfail(strict=True, reason="K-554")
+def test_phase_fills_schedule(cls, kwargs):
+    schedule = cls(SimpleNamespace(rate=BASE), "rate", **kwargs(5))
+    assert _run(schedule, [5, 6]) == pytest.approx([LOW, LOW])
+
+
+@pytest.mark.parametrize("cls,kwargs", _PHASES)
+@pytest.mark.xfail(strict=True, reason="K-554")
+def test_phase_too_long(cls, kwargs):
+    with pytest.raises(ValueError):
+        cls(SimpleNamespace(rate=BASE), "rate", **kwargs(6))
+
+
+@pytest.mark.parametrize("cls,kwargs", [
+    (s.Noam, dict(model_dim=16, warmup_steps=0)),
+    (s.NoamWarmCosine, dict(model_dim=16, warmup_steps=0)),
+    (s.WarmRestartsCosineAnnealing, dict(min_value=LOW, max_value=BASE, milestone=0)),
+    (s.WarmRestartsCosineAnnealing, dict(min_value=LOW, max_value=BASE, milestone=-1)),
+    (s.WarmRestartsCosineAnnealing, dict(min_value=LOW, max_value=BASE, milestone=3, multiplier=0.5)),
+    (s.OneCycleLR, dict(CYCLE, pct_start=-0.1)),
+    (s.OneCycleLR, dict(CYCLE, pct_start=1.1)),
+    (s.GradualWarmup, dict(warmup_epochs=2, multiplier=0.5)),
+])
+@pytest.mark.xfail(strict=True, reason="K-555")
+def test_invalid_constructor(cls, kwargs):
+    # Invalid restart periods can make step() loop forever.
+    with pytest.raises(ValueError):
+        cls(SimpleNamespace(rate=BASE), "rate", **kwargs)
