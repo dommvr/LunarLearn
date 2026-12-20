@@ -518,7 +518,7 @@ def test_scheduler_indices():
     trainer.scheduler_manager.register(batch)
     trainer.train(_loader(_data(9)), epochs=2)
     assert [call.args for call in epoch.step.call_args_list] == [(0,), (1,)]
-    assert [call.args for call in batch.step.call_args_list] == [(0,), (1,), (2,)] * 2
+    assert [call.args for call in batch.step.call_args_list] == [(0,), (1,), (2,), (3,), (4,), (5,)]
 
 
 # Interrupted epochs
