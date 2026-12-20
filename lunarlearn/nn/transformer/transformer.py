@@ -21,7 +21,10 @@ class Transformer(BaseLayer):
     padding_idx : int or None, default=None
         Token excluded from attention keys and lookup gradients.
     max_len, pos_mode : int, str, default=512, "learnable"
-        Position table length and encoding scheme.
+        Position table length and encoding scheme. In relative mode each
+        self-attention head learns 2 * max_len - 1 biases for distances
+        from 1 - max_len to max_len - 1, even on a shorter first call.
+        Cross-attention uses no relative bias.
     n_enc_layers, n_dec_layers : int, default=6, 6
         Number of blocks in each stack.
     ff_dim, ff_activation : int, str, default=2048, "relu"
@@ -79,7 +82,8 @@ class Transformer(BaseLayer):
                                         attention,
                                         norm,
                                         norm_position,
-                                        res_scale)
+                                        res_scale,
+                                        max_len=max_len)
             self.encoderblock = ModuleList([SharedBlock(shared_encoder) for _ in range(n_enc_layers)])
         elif not enc_share_weights and not decoder_only:
             self.encoderblock = ModuleList([EncoderBlock(d_model,
@@ -93,7 +97,8 @@ class Transformer(BaseLayer):
                                         attention,
                                         norm,
                                         norm_position,
-                                        res_scale) for _ in range(n_enc_layers)])
+                                        res_scale,
+                                        max_len=max_len) for _ in range(n_enc_layers)])
         if not encoder_only:
             self.decoderblock = ModuleList([DecoderBlock(d_model,
                                         n_heads,
@@ -109,7 +114,8 @@ class Transformer(BaseLayer):
                                         norm,
                                         norm_position,
                                         res_scale,
-                                        use_cross_attn=not decoder_only) for _ in range(n_dec_layers)])
+                                        use_cross_attn=not decoder_only,
+                                        max_len=max_len) for _ in range(n_dec_layers)])
         self.linear = Dense(vocab_size)
 
         if use_output_head:

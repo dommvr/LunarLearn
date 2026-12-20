@@ -13,6 +13,7 @@ from lunarlearn.nn.transformer.attention import (
     LocalAttention,
     ScaledDotProductAttention,
 )
+from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 
 _KERNELS = [ScaledDotProductAttention, FlashAttentionLike, LocalAttention, Causal]
@@ -157,9 +158,63 @@ def test_linear_attention(lunar, feature, t, s):
     _check(out, expected, inputs, refs)
 
 
+@pytest.mark.parametrize("feature,scale,sign", [("relu", 1e-5, 1), ("identity", 1, -1)])
+def test_linear_nonzero_denominators(lunar, feature, scale, sign):
+    # K-465 zeroes only rows with zero mass. Tiny positive (relu) and negative
+    # (identity) denominators keep the +1e-6 formula from F3.10.
+    inputs = _inputs(4, 5)
+    inputs[0].data[...] *= scale
+    inputs[0].data[..., 0] = sign * 2 * scale
+    inputs[1].data[..., 0] = 2
+    q, k, v = refs = [to_torch(x, requires_grad=True) for x in inputs]
+    phi = {"relu": F.relu, "identity": lambda x: x}[feature]
+    scores = phi(q) @ phi(k).transpose(-1, -2)
+    denominators = scores.sum(-1, keepdim=True)
+    if sign > 0:
+        assert bool(((denominators > 0) & (denominators < 1e-3)).all())
+    else:
+        assert bool((denominators < -1).all())
+    expected = (scores @ v) / (denominators + 1e-6)
+    out, _ = LinearAttention(feature)(*inputs)
+    _check(out, expected, inputs, refs)
+
+
 def test_flash_large_scores(lunar):
     # Logits near 1e3 overflow exp in float64 unless the row maximum is subtracted first.
     inputs = [Tensor(np.random.randn(2, 3, 5, 4) * scale, requires_grad=True) for scale in (40, 40, 1)]
     refs = [to_torch(x, requires_grad=True) for x in inputs]
     out, _ = FlashAttentionLike()(*inputs)
     _check(out, F.scaled_dot_product_attention(*refs), inputs, refs)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
+@pytest.mark.parametrize("feature", ["elu", "relu"])
+def test_linear_zero_denominator(ops_backend, monkeypatch, feature):
+    from lunarlearn.amp import amp
+
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    ops_backend.set_dtype("float32")
+    ops_backend.set_mixed_precision(True)
+    xp = ops_backend.xp
+    q, k, v = _inputs(4, 5)
+    if feature == "elu":
+        mask = Tensor(np.array([[0] * 5, [1] * 5]))
+        empty = 0
+    else:
+        mask = None
+        empty = np.s_[:, :, ::2]
+        q.data[empty] = -1
+        q.data[:, :, 1::2, 0] = 1
+        k.data[..., 0] = 1
+    with amp.autocast():
+        out, _ = LinearAttention(feature)(q, k, v, mask=mask)
+    assert out.dtype == np.float16
+    assert xp.isfinite(out.data).all() and xp.any(out.data != 0)
+    assert xp.all(out.data[empty] == 0)
+    out.backward(xp.ones_like(out.data))
+    for x in (q, k, v):
+        assert xp.isfinite(x.grad).all()
+    assert xp.all(q.grad[empty] == 0)
+    if mask is not None:
+        assert xp.all(k.grad[0] == 0) and xp.all(v.grad[0] == 0)

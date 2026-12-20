@@ -276,3 +276,32 @@ def test_model_cache_padded_chunks(ops_backend, kind, mode):
         assert cache[0]["self"][0].shape[2] == start + size
         assert_close_torch(step, full[:, start:start + size])
         start += size
+
+
+@pytest.mark.parametrize("decoder_only,shared", [(True, False), (False, False), (False, True)])
+def test_transformer_relative_max_len(lunar, decoder_only, shared):
+    def make():
+        return Transformer(d_model=8, n_heads=2, vocab_size=17, max_len=8, pos_mode="relative",
+                           n_enc_layers=2, n_dec_layers=2, ff_dim=13, decoder_only=decoder_only,
+                           enc_share_weights=shared)
+
+    def inputs(length):
+        src = _ids([list(range(1, length + 1))])
+        return src, None if decoder_only else _ids([list(range(length, 0, -1))])
+
+    model = make()
+    model(*inputs(3))
+    heads = [layer.self_attn for layer in model.decoderblock]
+    if not decoder_only:
+        heads.extend((layer.block if shared else layer).mhattention for layer in model.encoderblock)
+    for mha in heads:
+        table = mha.attention.rel_bias
+        assert table.shape == (2, 15)
+        # Nonzero biases distinguish restored tables from newly initialized ones.
+        table.data[...] = np.random.randn(2, 15)
+
+    fresh = make()
+    fresh.load_state_dict(model.state_dict())
+    for length in (3, 8):
+        args = inputs(length)
+        np.testing.assert_array_equal(fresh(*args)[0].data, model(*args)[0].data)

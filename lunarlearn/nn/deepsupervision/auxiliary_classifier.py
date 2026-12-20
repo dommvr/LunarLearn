@@ -1,20 +1,32 @@
-import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.container import Sequential
+from lunarlearn.nn.module import Module
 
 
-class AuxiliaryClassifier:
+class AuxiliaryClassifier(Module):
+    """Compute weight * loss_fn(head(activations[level]), y).
+
+    level is a layer name or integer position. head is a module or list
+    of layers mapping a batch of features to predictions. loss_fn takes
+    predictions and targets and returns a scalar Tensor. The float weight
+    defaults to 1.0 and may be updated by scheduler (default None).
+    """
+
     def __init__(self, level, head, loss_fn, weight=1.0, scheduler=None):
-        xp = backend.xp
+        super().__init__()
         self.level = level
         if isinstance(head, list):
             head = Sequential(*head)
         self.head = head
         self.loss_fn = loss_fn
-        self.weight = xp.array(weight, dtype=backend.DTYPE)
+        self.weight = float(weight)
         self.scheduler = scheduler
     
     def forward(self, activations, y):
-        # Get the activation
+        """Return the weighted scalar loss for a batch of targets y.
+
+        Select features by name or position in a dict, or by list index.
+        Other activation containers raise TypeError.
+        """
         if isinstance(activations, dict):
             if isinstance(self.level, int):
                 # allow numeric indexing into dict (convert to list)

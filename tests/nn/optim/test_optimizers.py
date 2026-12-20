@@ -6,9 +6,29 @@ import torch
 
 from lunarlearn.core.backend import backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
+from lunarlearn.nn.layers.batchnorm import BatchNorm
+from lunarlearn.nn.layers.conv_nd import Conv2D
+from lunarlearn.nn.layers.conv_transpose_nd import Conv2DTranspose
+from lunarlearn.nn.layers.dense import Dense
+from lunarlearn.nn.layers.groupnorm import GroupNorm
+from lunarlearn.nn.layers.grucell import GRUCell
+from lunarlearn.nn.layers.instancenorm import InstanceNorm
+from lunarlearn.nn.layers.layernorm import LayerNorm
+from lunarlearn.nn.layers.lstmcell import LSTMCell
+from lunarlearn.nn.layers.rmsnorm import RMSNorm
+from lunarlearn.nn.layers.rnncell import RNNCell
 from lunarlearn.nn.module import Module
-from lunarlearn.nn.optim.optimizers import SGD, Adam, AdamW, SGDMomentum
+from lunarlearn.nn.optim.optimizers import (
+    AdaFactor, Muon, Shampoo, Sophia,
+    AdaNorm, Adan, Lion, QHAdam, QHAdamW, Ranger, Ranger21,
+    LAMB, SGD, AdaBound, AdaDelta, AdaGrad, Adam, AdamW, Nadam, RAdam, RAdamW, RMSProp, SGDMomentum,
+)
+from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 from tests.helpers import assert_close_torch, to_torch
+from tests.helpers.optimizers import (
+    AdaBoundReference, AdaNormReference, AdanReference, LAMBReference,
+    LionReference, QHAdamReference, RangerReference, ShampooReference, SophiaReference,
+)
 
 _WEIGHTS = [[1.75, -0.75], [0.125, -2.5]]
 _GRADIENTS = (
@@ -431,6 +451,10 @@ def test_optimizer_delegates_to_parameter_and_layer_optimizers(
 def test_optimizer_preserves_layer_settings_when_delegating(
     lunar, factory, owner, param_settings, layer_settings, expected_lr, expected_decay,
 ):
+    _check_delegation(lunar, factory, owner, param_settings, layer_settings, expected_lr, expected_decay)
+
+
+def _check_delegation(lunar, factory, owner, param_settings, layer_settings, expected_lr, expected_decay):
     model, layer, pair = _layer_parameter(lunar, 1.75)
     param, ref = pair
     for name, value in param_settings.items():
@@ -470,3 +494,1112 @@ def test_optimizer_zero_grad_clears_backward_gradients(lunar, with_layer):
     torch.optim.SGD([reference, ref_offset], lr=0.01).zero_grad(set_to_none=True)
     assert param.grad is reference.grad is None
     assert model.offset.grad is ref_offset.grad is None
+
+
+# F3.20 uses the same factory columns as OPTIMIZER_CASES. A wider epsilon
+# makes its placement visible even in float32.
+_BETAS = (0.65, 0.9)
+_CUSTOM = dict(learning_rate=0.07, beta1=0.65, beta2=0.9, epsilon=0.03)
+_TORCH_CUSTOM = dict(lr=0.07, betas=_BETAS, eps=0.03)
+_DEFAULTS = {
+    AdaGrad: (torch.optim.Adagrad, dict(lr=0.001, eps=1e-8)),
+    AdaDelta: (torch.optim.Adadelta, dict(rho=0.95, eps=1e-8)),
+    RMSProp: (torch.optim.RMSprop, dict(lr=0.001, alpha=0.9)),
+    LAMB: (LAMBReference, dict(lr=0.001)),
+    AdaBound: (AdaBoundReference, dict(lr=0.001)),
+    Nadam: (torch.optim.NAdam, dict(lr=0.001, momentum_decay=0.004)),
+    RAdam: (torch.optim.RAdam, {}),
+    RAdamW: (torch.optim.RAdam, dict(decoupled_weight_decay=True, weight_decay=0.01)),
+}
+
+
+_RANGER21 = dict(weight_decay=0.01, use_gc=True, use_norm_loss=True, clip_value=1., ema_decay=0.999)
+_EXTRA = {
+    Adan: (AdanReference, dict(lr=0.001)),
+    QHAdam: (QHAdamReference, dict(lr=0.001)),
+    QHAdamW: (QHAdamReference, dict(lr=0.001, betas=(0.95, 0.999), weight_decay=0.01)),
+    Lion: (LionReference, dict(lr=0.01)),
+    AdaNorm: (AdaNormReference, dict(lr=0.001)),
+    Ranger: (RangerReference, dict(lr=0.001)),
+    Ranger21: (RangerReference, dict(lr=0.001, **_RANGER21)),
+}
+_DECAY_ARG = (RMSProp, RAdamW, Adan, QHAdamW, Ranger21)
+_DEFAULTS.update(_EXTRA)
+
+
+def _default_rows():
+    return [
+        pytest.param(factory, {}, reference, options, id=factory.__name__.lower())
+        for factory, (reference, options) in _DEFAULTS.items()
+    ]
+
+
+# At beta2=0.999, rho_5 is 4.996 and rho_6 is 5.994.
+_ADAPTIVE_CASES = _default_rows()
+_CUSTOM_CASES = [
+    pytest.param(Adan, dict(**_CUSTOM, beta3=0.8, weight_decay=0.2), AdanReference,
+                 dict(lr=0.07, betas=(*_BETAS, 0.8), eps=0.03, weight_decay=0.2), id="adan-custom"),
+    pytest.param(Lion, dict(learning_rate=0.07, beta1=0.65, beta2=0.9), LionReference,
+                 dict(lr=0.07, betas=_BETAS), id="lion-custom"),
+    pytest.param(AdaNorm, dict(**_CUSTOM, rms_beta=0.4, bias_correction=False), AdaNormReference,
+                 dict(**_TORCH_CUSTOM, gamma=0.4, bias_correction=False), id="adanorm-custom"),
+    pytest.param(Ranger, dict(**_CUSTOM, k=3, alpha=0.25), RangerReference,
+                 dict(**_TORCH_CUSTOM, k=3, alpha=0.25), id="ranger-custom"),
+    pytest.param(Ranger21, dict(**_CUSTOM, k=3, alpha=0.25, use_radam=False, use_gc=False,
+                                use_norm_loss=False, clip_norm=0.3, clip_value=0.4, ema_decay=0.8),
+                 RangerReference, dict(**_TORCH_CUSTOM, k=3, alpha=0.25, use_radam=False,
+                                       weight_decay=0.01, clip_norm=0.3, clip_value=0.4, ema_decay=0.8),
+                 id="ranger21-custom"),
+    *[
+        pytest.param(factory, dict(**_CUSTOM, nu1=0.4, nu2=0.6), QHAdamReference,
+                     dict(**_TORCH_CUSTOM, nus=(0.4, 0.6), weight_decay=wd), id=f"{factory.__name__}-custom")
+        for factory, wd in [(QHAdam, 0), (QHAdamW, 0.01)]
+    ],
+    pytest.param(
+        AdaGrad, dict(learning_rate=0.07, epsilon=0.03), torch.optim.Adagrad,
+        dict(lr=0.07, eps=0.03), id="adagrad-custom",
+    ),
+    pytest.param(
+        AdaDelta, dict(learning_rate=0.07, rho=0.75, epsilon=0.03), torch.optim.Adadelta,
+        dict(lr=0.07, rho=0.75, eps=0.03), id="adadelta-custom",
+    ),
+    pytest.param(
+        RMSProp, dict(learning_rate=0.07, beta=0.75, epsilon=0.03), torch.optim.RMSprop,
+        dict(lr=0.07, alpha=0.75, eps=0.03), id="rmsprop-custom",
+    ),
+    pytest.param(LAMB, _CUSTOM, LAMBReference, _TORCH_CUSTOM, id="lamb-custom"),
+    # First gradient includes coordinates below, inside and above the bounds.
+    pytest.param(
+        AdaBound, dict(**_CUSTOM, final_lr=0.31, gamma=3.0), AdaBoundReference,
+        dict(**_TORCH_CUSTOM, final_lr=0.31, gamma=3.0), id="adabound-custom",
+    ),
+    pytest.param(
+        Nadam, _CUSTOM, torch.optim.NAdam, dict(**_TORCH_CUSTOM, momentum_decay=0.004),
+        id="nadam-custom",
+    ),
+    pytest.param(
+        RAdam, _CUSTOM, torch.optim.RAdam, _TORCH_CUSTOM, id="radam-custom",
+    ),
+    pytest.param(
+        RAdamW, dict(weight_decay=0), torch.optim.RAdam,
+        dict(decoupled_weight_decay=True, weight_decay=0), id="radamw-no-decay",
+    ),
+    pytest.param(
+        RAdamW, dict(**_CUSTOM, weight_decay=0.25), torch.optim.RAdam,
+        dict(**_TORCH_CUSTOM, decoupled_weight_decay=True, weight_decay=0.25), id="radamw-custom",
+    ),
+]
+_STRUCTURED = (AdaFactor, Sophia, Shampoo, Muon)
+# K-222 masks K-381. For alternating gradients also check K-288 after
+# correcting the moment schedule and the Shampoo roots (K-382).
+_STRUCTURED_CASES = [
+    pytest.param(AdaFactor, {}, torch.optim.Adafactor, dict(lr=0.001), id="AdaFactor"),
+    pytest.param(Sophia, dict(learning_rate=0.1, beta1=0.7, beta2=0.8, rho=2., epsilon=0.03),
+                 SophiaReference, dict(lr=0.1, betas=(0.7, 0.8), rho=2., eps=0.03), id="Sophia"),
+    pytest.param(Sophia, dict(mode="h"), SophiaReference, dict(lr=0.001, mode="H"), id="Sophia-H"),
+    pytest.param(Shampoo, dict(learning_rate=0.1, update_freq=1, graft="sgd", epsilon=0.02),
+                 ShampooReference, dict(lr=0.1, eps=0.02), id="Shampoo"),
+    pytest.param(Shampoo, dict(learning_rate=0.1, update_freq=2, beta=0.7, beta2=0.8, epsilon=0.01),
+                 ShampooReference, dict(lr=0.1, freq=2, graft="adam", betas=(0.7, 0.8), eps=0.01),
+                 id="Shampoo-adam"),
+]
+_COLUMNS = "factory,kwargs,torch_factory,torch_kwargs"
+_SIX_GRADS = (*_GRADIENTS, [[0.55, -0.2], [0.35, -0.6]])
+
+
+def _adaptive_history(lunar, factory, kwargs, torch_factory, torch_kwargs, *, steps, alternate=False):
+    pairs = (_parameter_pair(lunar, _WEIGHTS), _parameter_pair(lunar, [0.125, -0.5]))
+    optimizer = factory(**kwargs)
+    reference = torch_factory([ref for _, ref in pairs], **torch_kwargs)
+    history = []
+    for i, matrix in enumerate(_SIX_GRADS[:steps]):
+        vector = matrix[1]
+        if alternate:
+            # Tiny unequal coordinates keep LAMB's second-moment correction
+            # visible after normalization. Stop the other parameter before rho_5.
+            if factory is LAMB:
+                vector = np.array(vector) * 1e-6
+            if i % 2 == 0:
+                vector = None
+            if i >= 4:
+                matrix = None
+        _step_and_compare(optimizer, reference, pairs, (matrix, vector))
+        for param, _ in pairs:
+            assert isinstance(param.data, backend.xp.ndarray)
+            assert param.data.dtype == backend.DTYPE
+        history.append(tuple(to_torch(param.data) for param, _ in pairs))
+    return history
+
+
+@pytest.mark.parametrize(_COLUMNS, _ADAPTIVE_CASES + _CUSTOM_CASES + _STRUCTURED_CASES)
+def test_adaptive_six_steps(lunar, factory, kwargs, torch_factory, torch_kwargs):
+    _adaptive_history(lunar, factory, kwargs, torch_factory, torch_kwargs, steps=6)
+
+
+@pytest.mark.parametrize(_COLUMNS, _default_rows() + _STRUCTURED_CASES)
+def test_adaptive_alternating_gradient(lunar, factory, kwargs, torch_factory, torch_kwargs):
+    _adaptive_history(lunar, factory, kwargs, torch_factory, torch_kwargs, steps=6, alternate=True)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize(_COLUMNS, _ADAPTIVE_CASES + _CUSTOM_CASES + _STRUCTURED_CASES)
+def test_adaptive_float32_matches_torch_and_cpu(lunar, factory, kwargs, torch_factory, torch_kwargs):
+    # Exercise CuPy even when a known formula error also affects the CPU path.
+    lunar.use_gpu(warmup=False)
+    backend.set_dtype("float32")
+    gpu = _adaptive_history(lunar, factory, kwargs, torch_factory, torch_kwargs, steps=5)
+    lunar.use_cpu()
+    backend.set_dtype("float32")
+    cpu = _adaptive_history(lunar, factory, kwargs, torch_factory, torch_kwargs, steps=5)
+    for gpu_step, cpu_step in zip(gpu, cpu, strict=True):
+        for actual, expected in zip(gpu_step, cpu_step, strict=True):
+            assert_close_torch(actual, expected)
+
+
+@pytest.mark.parametrize("factory,enabled", [
+    pytest.param(factory, enabled)
+    for factory in (*_DEFAULTS, *_STRUCTURED)
+    for enabled in (True, False)
+])
+def test_adaptive_zero_gradient_decay(lunar, factory, enabled):
+    # For AdaFactor, K-222 also masks the zero denominator in K-542.
+    param, ref = _parameter_pair(lunar, _WEIGHTS)
+    if factory in (*_DECAY_ARG, Muon):
+        options = dict(use_norm_loss=False) if factory is Ranger21 else {}
+        optimizer = factory(learning_rate=0.1, weight_decay=0.5, **options)
+        if not enabled:
+            optimizer.enable_weight_decay = False
+    else:
+        param.weight_decay = 0.5
+        optimizer = factory(learning_rate=0.1)
+        optimizer.enable_weight_decay = enabled
+    param.master.grad = np.zeros_like(param.data)
+    optimizer.step([param])
+    # For LAMB the ratio cancels positive wd when the gradient is zero.
+    factor = 0.9 if factory is LAMB else 0.95
+    assert_close_torch(param.data, ref * (factor if enabled else 1.0))
+
+
+@pytest.mark.parametrize("factory", list(_DEFAULTS))
+def test_adaptive_decay_uses_old_weights(lunar, factory):
+    torch_factory, torch_kwargs = _DEFAULTS[factory]
+    model, layer, pair = _layer_parameter(lunar, _WEIGHTS)
+    param, ref = pair
+    layer.weight_decay = 0.5
+    options = {"weight_decay": 0.2} if factory in _DECAY_ARG else {}
+    if factory is Ranger21:
+        options["use_norm_loss"] = False
+        torch_kwargs = dict(torch_kwargs, use_norm_loss=False)
+    optimizer = factory(learning_rate=0.1, **options)
+    optimizer.enable_weight_decay = True
+    options = dict(torch_kwargs, lr=0.1)
+    if factory in (RAdamW, QHAdamW, Ranger21):
+        options["weight_decay"] = 0
+    if factory is LAMB:
+        options["weight_decay"] = 0.5
+    reference = torch_factory([ref], **options)
+    _set_gradients((pair,), (_GRADIENTS[0],))
+    optimizer.step(model.parameters(with_layer=True))
+    old = ref.detach().clone()
+    reference.step()
+    # LAMB's trust ratio also uses the original weight norm.
+    assert_close_torch(param.data, ref if factory is LAMB else ref - 0.1 * 0.5 * old)
+
+
+@pytest.mark.parametrize("setting,value,expected_lr,expected_decay", [
+    ("decay_exempt", True, 0.1, 0.0),
+    ("weight_decay", 0.4, 0.1, 0.4),
+])
+def test_rmsprop_respects_layer_decay(lunar, setting, value, expected_lr, expected_decay):
+    model, layer, pair = _layer_parameter(lunar, _WEIGHTS)
+    setattr(layer, setting, value)
+    optimizer = RMSProp(learning_rate=0.1, weight_decay=0.5)
+    _set_gradients((pair,), (np.zeros_like(_WEIGHTS),))
+    optimizer.step(model.parameters(with_layer=True))
+    assert_close_torch(pair[0].data, pair[1] * (1 - expected_lr * expected_decay))
+
+
+@pytest.mark.parametrize("factory", [
+    *_DEFAULTS,
+    *(pytest.param(cls) for cls in _STRUCTURED),
+])
+@pytest.mark.parametrize("owner", ["parameter", "layer"])
+@pytest.mark.parametrize("settings,lr,decay", [
+    pytest.param({"decay_exempt": True}, 0.1, 0.0, id="exempt"),
+    pytest.param({"weight_decay": 0.4}, 0.1, 0.4, id="decay"),
+    pytest.param({"lr_scale": 0.5}, 0.05, 0.5, id="scale"),
+])
+def test_adaptive_delegation(lunar, factory, owner, settings, lr, decay):
+    _check_delegation(lunar, factory, owner, {}, settings, lr, decay)
+
+
+def test_radam_epsilon_before_second_moment_correction(lunar):
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    optimizer = RAdam(**_CUSTOM)
+    reference = torch.optim.RAdam([pair[1]], **_TORCH_CUSTOM)
+    # Zero updates isolate epsilon at step six from the rho threshold at five.
+    for grad in [np.zeros_like(_WEIGHTS)] * 5 + [_GRADIENTS[0]]:
+        _step_and_compare(optimizer, reference, (pair,), (grad,))
+
+
+def test_lamb_zero_weight_norm_uses_unit_ratio(lunar):
+    pair = _parameter_pair(lunar, [0.0])
+    optimizer = LAMB(**_CUSTOM)
+    reference = LAMBReference([pair[1]], **_TORCH_CUSTOM)
+    _step_and_compare(optimizer, reference, (pair,), ([0.2],))
+
+
+def test_nadam_custom_momentum_decay(lunar):
+    # F3.20N exposes the exponent in mu_t = beta1 * (1 - 0.5 * 0.96**(t * decay)).
+    _adaptive_history(
+        lunar, Nadam, dict(**_CUSTOM, momentum_decay=0.2),
+        torch.optim.NAdam, dict(**_TORCH_CUSTOM, momentum_decay=0.2), steps=6,
+    )
+
+
+# Without delegation each class must still read the layer's LR settings itself.
+@pytest.mark.parametrize("factory", list(_DEFAULTS))
+@pytest.mark.parametrize("settings,lr", [
+    pytest.param({"lr_scale": 0.5}, 0.05, id="scale"),
+    pytest.param({"base_lr": 0.2}, 0.2, id="base"),
+])
+def test_adaptive_layer_learning_rate(lunar, factory, settings, lr):
+    torch_factory, torch_kwargs = _DEFAULTS[factory]
+    model, layer, pair = _layer_parameter(lunar, _WEIGHTS)
+    for name, value in settings.items():
+        setattr(layer, name, value)
+    optimizer = factory(learning_rate=0.1)
+    reference = torch_factory([pair[1]], **dict(torch_kwargs, lr=lr))
+    params = model.parameters(with_layer=True)
+    for gradient in _SIX_GRADS:
+        _step_and_compare(optimizer, reference, (pair,), (gradient,), params=params)
+
+
+# Frozen steps change neither the weights nor the state, so the later updates
+# match a reference that starts at the first unfrozen step.
+@pytest.mark.parametrize("factory", list(_DEFAULTS))
+@pytest.mark.parametrize("owner", ["parameter", "layer"])
+def test_adaptive_frozen_steps_leave_no_state(lunar, factory, owner):
+    torch_factory, torch_kwargs = _DEFAULTS[factory]
+    model, layer, pair = _layer_parameter(lunar, _WEIGHTS)
+    param, ref = pair
+    holder = param if owner == "parameter" else layer
+    layer.weight_decay = 0.5
+    options = dict(use_norm_loss=False) if factory is Ranger21 else {}
+    optimizer = factory(learning_rate=0.1, **options)
+    optimizer.enable_weight_decay = True
+    options = dict(torch_kwargs, lr=0.1, **options)
+    if factory in (RAdamW, QHAdamW, Ranger21):
+        options["weight_decay"] = 0
+    if factory is LAMB:
+        options["weight_decay"] = 0.5
+    reference = torch_factory([ref], **options)
+    params = model.parameters(with_layer=True)
+    data = param.data
+    holder.frozen = True
+    for gradient in _SIX_GRADS[:2]:
+        _set_gradients((pair,), (gradient,))
+        optimizer.step(params)
+        assert param.data is data
+        assert_close_torch(param.data, ref)
+    holder.frozen = False
+    for gradient in _SIX_GRADS[2:]:
+        _set_gradients((pair,), (gradient,))
+        old = ref.detach().clone()
+        optimizer.step(params)
+        reference.step()
+        if factory is not LAMB:
+            # D-063: decay the old weights by lr * wd next to the update.
+            with torch.no_grad():
+                ref.sub_(0.1 * 0.5 * old)
+        assert param.data is data
+        assert_close_torch(param.data, ref)
+
+
+@pytest.mark.parametrize("factory", [QHAdam, QHAdamW])
+def test_qhadam_unit_nus_match_adam(lunar, factory):
+    options = dict(weight_decay=0) if factory is QHAdamW else {}
+    _adaptive_history(lunar, factory, dict(**_CUSTOM, **options, nu1=1., nu2=1.),
+                      torch.optim.Adam, _TORCH_CUSTOM, steps=6)
+
+
+def test_adan_first_difference_is_zero(lunar):
+    param, _ = _parameter_pair(lunar, _WEIGHTS)
+    optimizer = Adan()
+    param.master.grad = np.array(_GRADIENTS[0])
+    optimizer.step([param])
+    assert_close_torch(optimizer.state[param]["d"], torch.zeros_like(to_torch(param.data)))
+
+
+def test_adan_second_moment_uses_extrapolated_gradient(lunar):
+    # Starting at zero isolates the beta2 convention from initialization.
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    optimizer = Adan()
+    reference = AdanReference([pair[1]], lr=0.001)
+    for grad in [np.zeros_like(_WEIGHTS), *_GRADIENTS]:
+        _step_and_compare(optimizer, reference, (pair,), (grad,))
+
+
+def test_lion_stores_beta2_momentum(lunar):
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    optimizer = Lion()
+    reference = LionReference([pair[1]], lr=0.01)
+    _step_and_compare(optimizer, reference, (pair,), (_GRADIENTS[0],))
+    assert_close_torch(optimizer.state[pair[0]]["m"], reference.momentum[pair[1]])
+
+
+@pytest.mark.parametrize("use_plus", [False, True])
+def test_adanorm_small_gradient_after_large_gradient(lunar, use_plus):
+    # A unit first norm isolates the boost on the subsequent small sample.
+    pair = _parameter_pair(lunar, [1.])
+    optimizer = AdaNorm(use_plus=use_plus, rms_beta=0.5, epsilon=0.)
+    reference = AdaNormReference([pair[1]], lr=0.001, gamma=0.5, eps=0.)
+    for grad in [[1.], [0.01], [0.2]]:
+        _step_and_compare(optimizer, reference, (pair,), (grad,))
+
+
+@pytest.mark.parametrize("factory", [Ranger, Ranger21])
+def test_ranger_lookahead_and_ema(lunar, factory):
+    # k=2 gives two synchronizations before the first rectification.
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    param, ref = pair
+    options = {}
+    if factory is Ranger21:
+        options = dict(use_gc=False, use_clip=False, use_norm_loss=False, use_radam=False,
+                       weight_decay=0, ema_decay=0.7)
+    optimizer = factory(k=2, alpha=0.3, **options)
+    reference = RangerReference([ref], lr=0.001, k=2, alpha=0.3, use_radam=factory is Ranger, ema_decay=0.7)
+    for step, grad in enumerate(_GRADIENTS[:4], 1):
+        _set_gradients((pair,), (grad,))
+        optimizer.step([param])
+        reference.step()
+        if step % 2 == 0:
+            assert_close_torch(optimizer.state[param]["slow"], reference.slow[ref])
+            assert_close_torch(param.data, reference.slow[ref])
+        assert_close_torch(param.data, ref)
+        if factory is Ranger21:
+            assert_close_torch(optimizer.state[param]["ema"], reference.ema[ref])
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_ranger21_swap_ema_twice(lunar, enabled):
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    param, ref = pair
+    optimizer = Ranger21(use_ema=enabled, use_radam=False, use_norm_loss=False)
+    reference = RangerReference([ref], lr=0.001, use_radam=False,
+                                **dict(_RANGER21, use_norm_loss=False))
+    _step_and_compare(optimizer, reference, (pair,), (_GRADIENTS[0],))
+    optimizer.swap_weights_with_ema([param])
+    assert_close_torch(param.data, reference.ema[ref] if enabled else ref)
+    optimizer.swap_weights_with_ema([param])
+    assert_close_torch(param.data, ref)
+
+
+@pytest.mark.parametrize("factory,warmup", [
+    pytest.param(Ranger, 0),
+    pytest.param(Ranger21, 0),
+    pytest.param(Ranger, 4),
+    pytest.param(Ranger21, 4),
+    pytest.param(Ranger, 5),
+    pytest.param(Ranger21, 5),
+])
+def test_ranger_radam_core(lunar, factory, warmup):
+    # A single nonzero gradient at t=1, 5 or 6 isolates each branch.
+    options = dict(use_gc=False, use_norm_loss=False, weight_decay=0) if factory is Ranger21 else {}
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    optimizer = factory(k=10, **_CUSTOM, **options)
+    reference = torch.optim.RAdam([pair[1]], **_TORCH_CUSTOM)
+    for grad in [np.zeros_like(_WEIGHTS)] * warmup + [_GRADIENTS[0]]:
+        _step_and_compare(optimizer, reference, (pair,), (grad,))
+
+
+def test_ranger21_norm_loss_without_gradient(lunar):
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    optimizer = Ranger21(learning_rate=0.1, weight_decay=0)
+    reference = RangerReference([pair[1]], lr=0.1, use_norm_loss=True)
+    _step_and_compare(optimizer, reference, (pair,), (np.zeros_like(_WEIGHTS),))
+
+
+def test_adan_previous_gradient_survives_buffer_reuse(lunar):
+    # Backward stores the first contribution without copying, and user code may
+    # change a gradient in place. The stored g_{t-1} must not follow that buffer.
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    param, ref = pair
+    optimizer = Adan(**_CUSTOM, beta3=0.8)
+    reference = AdanReference([ref], lr=0.07, betas=(*_BETAS, 0.8), eps=0.03)
+    _set_gradients((pair,), (_GRADIENTS[0],))
+    for values in _GRADIENTS[1:]:
+        optimizer.step([param])
+        reference.step()
+        assert_close_torch(param.data, ref)
+        param.grad[...] = backend.xp.asarray(values, dtype=param.data.dtype)
+        ref.grad = to_torch(values, dtype=ref.dtype)
+    optimizer.step([param])
+    reference.step()
+    assert_close_torch(param.data, ref)
+
+
+def test_ranger21_centralizes_before_clipping(lunar):
+    # Gradients above clip_value make the order of centralization and clipping visible.
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    options = dict(use_gc=True, clip_value=0.3, clip_norm=0.4, use_norm_loss=False, ema_decay=0.8)
+    optimizer = Ranger21(learning_rate=0.07, k=3, use_radam=False, weight_decay=0, **options)
+    reference = RangerReference([pair[1]], lr=0.07, k=3, use_radam=False, **options)
+    for gradient in _SIX_GRADS:
+        _step_and_compare(optimizer, reference, (pair,), (gradient,))
+
+
+def test_ranger21_norm_loss_keeps_zero_units(lunar):
+    # Zero-initialized biases and rows have unit norm 0; epsilon keeps 1/||w|| finite.
+    pairs = (_parameter_pair(lunar, [[0., 0.], [0.125, -2.5]]), _parameter_pair(lunar, [0., 0.]))
+    optimizer = Ranger21(learning_rate=0.1)
+    reference = RangerReference([ref for _, ref in pairs], lr=0.1, **_RANGER21)
+    _step_and_compare(optimizer, reference, pairs, (np.zeros((2, 2)), [0., 0.]))
+    for param, _ in pairs:
+        assert backend.xp.isfinite(param.data).all()
+    _step_and_compare(optimizer, reference, pairs, (_GRADIENTS[0], [0.25, -0.5]))
+
+
+@pytest.mark.parametrize("factory", [Adan, QHAdamW, Ranger21])
+@pytest.mark.parametrize("exempt", [False, True])
+def test_constructor_decay_applied_once(lunar, factory, exempt):
+    model, layer, pair = _layer_parameter(lunar, _WEIGHTS)
+    layer.decay_exempt = exempt
+    layer.weight_decay = 0.4
+    options = dict(use_norm_loss=False) if factory is Ranger21 else {}
+    optimizer = factory(learning_rate=0.1, weight_decay=0.5, **options)
+    _set_gradients((pair,), (np.zeros_like(_WEIGHTS),))
+    optimizer.step(model.parameters(with_layer=True))
+    assert_close_torch(pair[0].data, pair[1] * (1 if exempt else 0.96))
+
+
+@pytest.mark.parametrize("setting,scale", [
+    pytest.param(None, 1.), ("lr_scale", 0.25), ("base_lr", 2.),
+])
+def test_adabound_scheduler_bounds(lunar, setting, scale):
+    model, layer, pair = _layer_parameter(lunar, [1., -1., 0.5])
+    optimizer = AdaBound(learning_rate=0.1, gamma=0.5)
+    scheduler = BaseScheduler(optimizer, "learning_rate")
+    reference = AdaBoundReference([pair[1]], lr=0.1, gamma=0.5)
+    if setting:
+        setattr(layer, setting, scale if setting == "lr_scale" else 0.1 * scale)
+        reference.layer_scale = scale
+    params = model.parameters(with_layer=True)
+    for i in range(12):
+        if i == 6 and setting is None:
+            scheduler.set_new_value(0.01)
+            reference.lr = 0.01
+        # Both clipping limits and an interior rate.
+        _step_and_compare(optimizer, reference, (pair,), ([0.01, 10., 1.],), params=params)
+
+
+@pytest.mark.parametrize("param_settings,layer_settings,enabled,wd", [
+    pytest.param({}, {}, True, 0.4, id="layer"),
+    pytest.param(dict(weight_decay=0.2), {}, True, 0.2, id="parameter"),
+    pytest.param(dict(weight_decay_scale=0.5), dict(weight_decay_scale=0.25), True, 0.05, id="scales"),
+    pytest.param(dict(decay_exempt=True), {}, True, 0., id="exempt-param"),
+    pytest.param({}, dict(decay_exempt=True), True, 0., id="exempt-layer"),
+    pytest.param({}, {}, False, 0., id="disabled"),
+])
+def test_lamb_decay_inside_trust_ratio(lunar, param_settings, layer_settings, enabled, wd):
+    model, layer, pair = _layer_parameter(lunar, _WEIGHTS)
+    layer.weight_decay = 0.4
+    for target, settings in [(pair[0], param_settings), (layer, layer_settings)]:
+        for name, value in settings.items():
+            setattr(target, name, value)
+    optimizer = LAMB(**_CUSTOM)
+    optimizer.enable_weight_decay = enabled
+    reference = LAMBReference([pair[1]], **_TORCH_CUSTOM, weight_decay=wd)
+    params = model.parameters(with_layer=True)
+    for grad in [None, _GRADIENTS[0], None, *_GRADIENTS[1:]]:
+        _step_and_compare(optimizer, reference, (pair,), (grad,), params=params)
+
+
+@pytest.mark.parametrize("factory,kwargs,shape,units,reduce_axes", [
+    pytest.param(Conv2D, dict(filters=6, kernel_size=2), (4, 5, 5), (0, 1), (2, 3, 4), id="conv"),
+    pytest.param(Conv2D, dict(filters=6, kernel_size=2, groups=2), (4, 5, 5), (0, 1), (2, 3, 4), id="grouped"),
+    pytest.param(Conv2DTranspose, dict(filters=6, kernel_size=2, groups=2), (4, 5, 5), (0, 2), (1, 3, 4),
+                 id="deconv"),
+    pytest.param(Dense, dict(nodes=3, transpose_weight=True), (4,), (1,), (0,), id="dense-transposed"),
+    pytest.param(None, {}, (2, 3, 4), None, (1, 2), id="unmarked-3d"),
+])
+def test_ranger21_unit_axes(lunar, factory, kwargs, shape, units, reduce_axes):
+    rng = np.random.default_rng(539)
+    model = Module()
+    if factory is None:
+        param = model.weight = lunar.Parameter(rng.normal(size=shape))
+    else:
+        model.layer = factory(**kwargs, bias=False)
+        model.layer.initialize(shape)
+        param = model.layer.W
+    ref = to_torch(param.data, requires_grad=True)
+    optimizer = Ranger21(learning_rate=0.1, weight_decay=0, use_clip=False, ema_decay=0.7)
+    reference = RangerReference([ref], lr=0.1, use_gc=True, use_norm_loss=True, ema_decay=0.7,
+                                unit_axes={ref: units} if units else None)
+    for _ in range(6):
+        grad = rng.normal(size=param.shape)
+        previous = optimizer.state[param]["m"].copy() if param in optimizer.state else 0
+        _step_and_compare(optimizer, reference, [(param, ref)], [grad], params=model.parameters(with_layer=True))
+        # Recover the actual gradient used by the optimizer from the first moment.
+        state = optimizer.state[param]
+        centered = (state["m"] - 0.9 * previous) / 0.1
+        np.testing.assert_allclose(centered.mean(axis=reduce_axes), 0, atol=1e-14)
+        assert_close_torch(state["ema"], reference.ema[ref])
+
+
+@pytest.mark.parametrize("with_layer", [False, True])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_ranger21_swap_after_zero_grad(lunar, with_layer, enabled):
+    model, layer, (weight, _) = _layer_parameter(lunar, _WEIGHTS)
+    bias = layer.b = lunar.Parameter([1., -2.])
+    unused = model.unused = lunar.Parameter([3.])
+    optimizer = Ranger21(learning_rate=0.1, use_ema=enabled, ema_decay=0.6)
+    weight.master.grad = np.array(_GRADIENTS[0])
+    bias.master.grad = np.array([0.3, -0.5])
+    params = model.parameters(with_layer=with_layer)
+    optimizer.step(params)
+    model.zero_grad()
+    weight.frozen = True
+    training = {p: p.data.copy() for p in (weight, bias, unused)}
+    averages = {}
+    for p in (weight, bias):
+        assert p.grad is None
+        if enabled:
+            averages[p] = optimizer.state[p]["ema"].copy()
+            assert not np.array_equal(averages[p], training[p])
+    optimizer.swap_weights_with_ema(params)
+    for p, values in training.items():
+        np.testing.assert_array_equal(p.data, averages.get(p, values))
+        if p in averages:
+            np.testing.assert_array_equal(optimizer.state[p]["ema"], values)
+    optimizer.swap_weights_with_ema(params)
+    for p, values in training.items():
+        np.testing.assert_array_equal(p.data, values)
+        if p in averages:
+            np.testing.assert_array_equal(optimizer.state[p]["ema"], averages[p])
+    assert unused not in optimizer.state
+
+
+def test_ranger21_swap_with_frozen_layer(lunar):
+    # D-110: freezing the owning layer stops training, not the exchange with an existing EMA.
+    model, layer, (weight, _) = _layer_parameter(lunar, _WEIGHTS)
+    optimizer = Ranger21(learning_rate=0.1, ema_decay=0.6)
+    weight.master.grad = np.array(_GRADIENTS[0])
+    params = model.parameters(with_layer=True)
+    optimizer.step(params)
+    model.zero_grad()
+    layer.frozen = True
+    training = weight.data.copy()
+    average = optimizer.state[weight]["ema"].copy()
+    assert not np.array_equal(average, training)
+    optimizer.swap_weights_with_ema(params)
+    np.testing.assert_array_equal(weight.data, average)
+    np.testing.assert_array_equal(optimizer.state[weight]["ema"], training)
+    optimizer.swap_weights_with_ema(params)
+    np.testing.assert_array_equal(weight.data, training)
+    np.testing.assert_array_equal(optimizer.state[weight]["ema"], average)
+
+
+@pytest.mark.parametrize("factory", [
+    *(pytest.param(cls)
+      for cls in (AdaFactor, Sophia, Shampoo)),
+    # K-380 masks K-271 until Muon accepts weight_decay.
+    pytest.param(Muon),
+])
+def test_structured_decay_uses_old_weights(lunar, factory):
+    # Subtract two otherwise identical steps to isolate decay even if the
+    # underlying direction is wrong. Fixed-rate AdaFactor bypasses K-222.
+    options = dict(relative_step=False) if factory is AdaFactor else {}
+    if factory is Muon:
+        options["weight_decay"] = 0.5
+    results = []
+    for enabled in (False, True):
+        param = lunar.Parameter(_WEIGHTS)
+        param.weight_decay = 0.5
+        param.master.grad = np.array(_GRADIENTS[0])
+        optimizer = factory(learning_rate=0.1, **options)
+        optimizer.enable_weight_decay = enabled
+        optimizer.step([param])
+        results.append(param.data)
+    np.testing.assert_allclose(results[0] - results[1], 0.05 * np.array(_WEIGHTS))
+
+
+@pytest.mark.parametrize("shape", [(3,), (2, 3)])
+def test_adafactor_second_moments(lunar, shape):
+    param, ref = _parameter_pair(lunar, np.ones(shape))
+    optimizer = AdaFactor(relative_step=False)
+    reference = torch.optim.Adafactor([ref])
+    rng = np.random.default_rng(381)
+    for _ in range(6):
+        _set_gradients([(param, ref)], [rng.normal(size=shape)])
+        optimizer.step([param])
+        reference.step()
+        state = optimizer.state[param]
+        expected = reference.state[ref]
+        if len(shape) == 1:
+            assert_close_torch(state["v"], expected["variance"])
+        else:
+            assert_close_torch(state["row_avg"], expected["row_var"].flatten())
+            assert_close_torch(state["col_avg"], expected["col_var"].flatten())
+            assert all(getattr(value, "shape", None) != shape for value in state.values())
+
+
+def test_adafactor_zero_matrix(lunar):
+    # The factored second moment is zero on both axes at initialization.
+    param, ref = _parameter_pair(lunar, _WEIGHTS)
+    param.master.grad = np.zeros_like(param.data)
+    AdaFactor(relative_step=False).step([param])
+    assert_close_torch(param.data, ref)
+
+
+def test_adafactor_rms_clip(lunar):
+    param = lunar.Parameter([1., -2.])
+    optimizer = AdaFactor(learning_rate=0.1, relative_step=False)
+    v = np.zeros(2)
+    for t, grad in enumerate(([0.01, 0.02], [5., -4.], [0.1, 0.3]), 1):
+        param.master.grad = np.array(grad)
+        v += t ** -0.8 * (np.square(grad) - v)
+        update = grad / np.sqrt(v)
+        rms = np.sqrt(np.mean(update**2))
+        assert (rms > 1) == (t == 2)
+        old = param.data.copy()
+        optimizer.step([param])
+        np.testing.assert_allclose(old - param.data, 0.1 * update / max(1, rms))
+
+
+def test_adafactor_relative_rate(lunar):
+    # Shazeer & Stern, arXiv:1804.04235, Algorithm 5. Constant unit
+    # gradients make the normalized direction exactly one at every step.
+    param = lunar.Parameter([2., -4.])
+    optimizer = AdaFactor(learning_rate=0.5, relative_step=True)
+    for t in range(1, 7):
+        param.master.grad = np.ones(2)
+        old = param.data.copy()
+        rate = min(0.5, t ** -0.5) * np.sqrt(np.mean(old**2))
+        optimizer.step([param])
+        np.testing.assert_allclose(param.data, old - rate)
+
+
+def test_sophia_clips_direction(lunar):
+    # m = g, h = g^2. The middle two coordinates saturate with opposite signs.
+    param = lunar.Parameter(np.zeros(5))
+    param.master.grad = np.array([-4., -1., 1., 4., 0.01])
+    Sophia(learning_rate=0.1, beta1=0., beta2=0., rho=0.5, epsilon=0.1).step([param])
+    np.testing.assert_allclose(param.data, -0.1 * np.array([-0.25, -0.5, 0.5, 0.25, 0.1]))
+
+
+def test_shampoo_tensor_roots(lunar):
+    pair = _parameter_pair(lunar, np.zeros((2, 3, 2)))
+    optimizer = Shampoo(learning_rate=0.1, update_freq=1, epsilon=0.02, graft="sgd")
+    reference = ShampooReference([pair[1]], lr=0.1, eps=0.02)
+    rng = np.random.default_rng(382)
+    for _ in range(6):
+        _step_and_compare(optimizer, reference, [pair], [rng.normal(size=pair[0].shape)])
+
+
+_VECTOR_LAYERS = [
+    pytest.param(Conv2D, (4, 2), (2, 4, 4), id="conv"),
+    pytest.param(Conv2DTranspose, (4, 2), (2, 4, 4), id="deconv"),
+    pytest.param(Dense, (4,), (3,), id="dense"),
+    *(pytest.param(cell, (4,), (3,), id=cell.__name__) for cell in (RNNCell, GRUCell, LSTMCell)),
+    *(pytest.param(norm, (2,), (4, 3, 5), id=norm.__name__) for norm in (BatchNorm, GroupNorm, InstanceNorm)),
+]
+
+
+@pytest.mark.parametrize("factory,args,shape", [
+    pytest.param(None, (), (4,), id="vector"),
+    *(pytest.param(*row.values, id=row.id)
+      for row in _VECTOR_LAYERS),
+    pytest.param(LayerNorm, (1e-5, 1), (2, 3, 4, 5), id="ln-channel"),
+    pytest.param(LayerNorm, (1e-5, 1), (2, 3, 4), id="ln-time"),
+    pytest.param(RMSNorm, ((3, 4, 5),), (3, 4, 5), id="rms-3d"),
+])
+def test_ranger21_vectors(lunar, factory, args, shape):
+    if factory is None:
+        params = [lunar.Parameter(np.zeros(shape))]
+    else:
+        layer = factory(*args)
+        layer.initialize(shape)
+        params = [p for name, p in layer.named_parameters()
+                  if name.startswith(("b", "ub")) or factory in (BatchNorm, GroupNorm, InstanceNorm, LayerNorm, RMSNorm)]
+    assert params
+    rng = np.random.default_rng(541)
+    for p in params:
+        p.data[...] = rng.normal(size=p.shape)
+    refs = [to_torch(p.data.flatten(), requires_grad=True) for p in params]
+    optimizer = Ranger21(learning_rate=0.1, weight_decay=0, use_gc=True, use_clip=False)
+    reference = RangerReference(refs, lr=0.1, use_gc=True, use_norm_loss=True)
+    for _ in range(6):
+        for p, ref in zip(params, refs, strict=True):
+            p.master.grad = rng.normal(loc=1., size=p.shape)
+            ref.grad = to_torch(p.grad.flatten())
+        optimizer.step(params)
+        reference.step()
+        for p, ref in zip(params, refs, strict=True):
+            assert_close_torch(p.data.flatten(), ref)
+
+
+def test_ranger21_layernorm_scale_moves(lunar):
+    layer = LayerNorm(axis=1)
+    layer.initialize((2, 3, 4, 5))
+    scale = layer.W
+    old = scale.data.copy()
+    scale.master.grad = np.ones_like(old)
+    Ranger21(use_gc=True, use_norm_loss=False, weight_decay=0).step([scale])
+    assert np.all(scale.data < old)
+
+
+def test_ranger21_conv_bias_moves(lunar):
+    layer = Conv2D(4, 2)
+    layer.initialize((2, 5, 5))
+    bias = layer.b
+    old = bias.data.copy()
+    bias.master.grad = np.ones_like(old)
+    Ranger21(use_gc=True, use_norm_loss=False, weight_decay=0).step([bias])
+    assert np.all(bias.data < old)
+
+
+def test_ranger21_conv_bias_norm_loss(lunar):
+    # Disable GC to isolate the norm even before gradient centering is fixed.
+    layer = Conv2D(4, 2)
+    layer.initialize((2, 5, 5))
+    bias = layer.b
+    bias.data[:, 0] = [0.25, -0.5, 1., -2.]
+    bias.master.grad = np.zeros_like(bias.data)
+    ref = to_torch(bias.data.flatten(), requires_grad=True)
+    ref.grad = torch.zeros_like(ref)
+    Ranger21(learning_rate=0.1, weight_decay=0, use_gc=False).step([bias])
+    RangerReference([ref], lr=0.1, use_norm_loss=True).step()
+    assert_close_torch(bias.data.flatten(), ref)
+
+
+@pytest.mark.parametrize("shape,units,axes", [
+    ((4,), None, None), ((1, 4), None, (1,)), ((4, 1), None, (1,)),
+    pytest.param((1, 4), (), None),
+])
+def test_vector_reduction_axes(lunar, shape, units, axes):
+    param = lunar.Parameter(np.ones(shape))
+    param.unit_axes = units
+    assert Ranger21._unit_reduce_axes(param) == axes
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("factory", [
+    pytest.param(AdaFactor),
+    Sophia, Shampoo, Muon,
+])
+def test_structured_regression(lunar, factory):
+    x = lunar.Tensor([[1., 0.], [0., 1.], [1., -1.]])
+    target = lunar.Tensor([[1., -1.], [-1., 1.], [2., -2.]])
+    weights = lunar.Parameter([[0.2, -0.2], [-0.2, 0.2]])
+    optimizer = factory(learning_rate=0.05)
+    for step in range(41):
+        loss = ((x @ weights - target) ** 2).mean()
+        if step == 0:
+            initial = loss.data.item()
+        loss.backward()
+        if step < 40:
+            optimizer.step([weights])
+            weights.zero_grad()
+    assert loss.data.item() < initial
+
+
+
+_MUON_LAYOUTS = [
+    pytest.param(None, {}, (3, 5), (0,), id="matrix"),
+    pytest.param(None, {}, (3, 2, 4), (0,), id="unmarked"),
+    pytest.param(Dense, dict(nodes=6, transpose_weight=True), (3,), (1,), id="dense-transposed"),
+    pytest.param(Conv2D, dict(filters=6, kernel_size=2, groups=2), (4, 5, 5), (0, 1), id="conv"),
+    pytest.param(Conv2DTranspose, dict(filters=6, kernel_size=2, groups=2), (4, 5, 5), (0, 2), id="deconv"),
+]
+
+
+@pytest.mark.parametrize("factory,kwargs,shape,units", _MUON_LAYOUTS)
+@pytest.mark.parametrize("nesterov,steps", [(True, 5), (False, 3)])
+def test_muon_matrix(lunar, factory, kwargs, shape, units, nesterov, steps):
+    if factory is None:
+        param = lunar.Parameter(np.zeros(shape))
+    else:
+        layer = factory(**kwargs)
+        layer.initialize(shape)
+        param = layer.W
+    _muon_history(param, units, nesterov, steps, 6)
+
+
+def _muon_history(param, units, nesterov, steps, count, alternate=False):
+    # The oracle knows the logical layout independently of _unit_reduce_axes.
+    def matrix(array):
+        ordered = to_torch(array).movedim(units, tuple(range(len(units))))
+        return ordered.flatten(0, len(units) - 1).flatten(1)
+
+    expected = matrix(param.data).clone()
+    ref = expected.clone().requires_grad_()
+    momentum, lr = 0.75, 0.1
+    options = dict(momentum=momentum, nesterov=nesterov, ns_steps=steps, weight_decay=0.)
+    optimizer = Muon(learning_rate=lr, **options)
+    reference = torch.optim.Muon([ref], lr=lr, **options)
+    buf = torch.zeros_like(ref)
+    rng = np.random.default_rng(380)
+    history = []
+    active = type(param)(backend.xp.zeros_like(param.data))
+    for i in range(count):
+        old = ref.detach().clone()
+        if alternate and i % 2 == 0:
+            param.zero_grad()
+            ref.grad = None
+        else:
+            param.master.grad = backend.xp.asarray(rng.normal(size=param.shape), dtype=backend.DTYPE)
+            ref.grad = matrix(param.grad)
+        if alternate:
+            active.master.grad = backend.xp.ones_like(active.data)
+        optimizer.step([active, param] if alternate else [param])
+        reference.step()
+        if ref.grad is not None:
+            buf.lerp_(ref.grad, 1 - momentum)
+            update = ref.grad.lerp(buf, momentum) if nesterov else buf
+            # torch.optim.Muon runs NS in bfloat16. Check its step and also
+            # evaluate the same polynomial on singular values in full precision.
+            u, s, vh = torch.linalg.svd(update, full_matrices=False)
+            s = s / s.norm()
+            for _ in range(steps):
+                s = s * (3.4445 - 4.775 * s**2 + 2.0315 * s**4)
+            rate = lr * np.sqrt(max(1, ref.size(0) / ref.size(1)))
+            delta = rate * ((u * s) @ vh)
+            actual = expected - matrix(param.data)
+            assert (actual - (old - ref)).norm() < 0.12 * delta.norm()
+            expected -= delta
+        assert isinstance(param.data, backend.xp.ndarray)
+        assert param.data.dtype == backend.DTYPE
+        assert_close_torch(matrix(param.data), expected)
+        history.append(matrix(param.data).clone())
+    return history
+
+
+@pytest.mark.gpu
+def test_muon_float32(lunar, gpu):
+    histories = []
+    for device in ("gpu", "cpu"):
+        if device == "gpu":
+            lunar.use_gpu(warmup=False)
+        else:
+            lunar.use_cpu()
+        backend.set_dtype("float32")
+        histories.append(_muon_history(lunar.Parameter(np.zeros((3, 5))), (0,), True, 5, 5)
+                         + _muon_vector_history(lunar.Parameter(np.zeros(4)), 5))
+    for actual, expected in zip(*histories, strict=True):
+        assert_close_torch(actual, expected)
+
+
+def test_muon_alternating_gradient(lunar):
+    _muon_history(lunar.Parameter(_WEIGHTS), (0,), True, 5, 6, alternate=True)
+
+
+def test_muon_singular_values(lunar):
+    param = lunar.Parameter(np.zeros((2, 3)))
+    param.master.grad = np.array([[2., 0., 0.], [0., 1.6, 0.]])
+    Muon(learning_rate=0.1).step([param])
+    singular = np.linalg.svd(param.data / 0.1, compute_uv=False)
+    assert np.all((singular > 0.65) & (singular < 1.35))
+    ref = torch.zeros_like(to_torch(param.data), requires_grad=True)
+    ref.grad = to_torch(param.grad)
+    torch.optim.Muon([ref], lr=0.1).step()
+    assert (to_torch(param.data) - ref).norm() < 0.12 * ref.norm()
+
+
+@pytest.mark.parametrize("layer,shape", [
+    (None, (4,)), (Dense, (3,)), (Conv2D, (2, 5, 5)),
+    pytest.param(LayerNorm, (2, 3, 4, 5), id="ln-channel"),
+])
+def test_muon_vectors(lunar, layer, shape):
+    # Vectors use undamped SGD momentum without Newton-Schulz (D-112).
+    if layer is None:
+        param = lunar.Parameter(np.zeros(shape))
+    elif layer is LayerNorm:
+        module = LayerNorm(axis=1)
+        module.initialize(shape)
+        param = module.W
+    else:
+        module = Dense(4) if layer is Dense else Conv2D(4, 2)
+        module.initialize(shape)
+        param = module.b
+    _muon_vector_history(param, 6)
+
+
+def _muon_vector_history(param, count):
+    ref = to_torch(param.data.flatten(), requires_grad=True)
+    optimizer = Muon(learning_rate=0.1, momentum=0.75, weight_decay=0.)
+    reference = torch.optim.SGD([ref], lr=0.1, momentum=0.75, nesterov=True)
+    rng = np.random.default_rng(111)
+    history = []
+    for _ in range(count):
+        param.master.grad = backend.xp.asarray(rng.normal(size=param.shape), dtype=backend.DTYPE)
+        ref.grad = to_torch(param.grad.flatten())
+        optimizer.step([param])
+        reference.step()
+        assert_close_torch(param.data.flatten(), ref)
+        history.append(to_torch(param.data))
+    return history
+
+
+def test_shampoo_local_adam_graft(lunar):
+    # No root refresh within six steps, so only Adam's local clock matters.
+    pairs = [_parameter_pair(lunar, _WEIGHTS), _parameter_pair(lunar, [1., -2.])]
+    optimizer = Shampoo(learning_rate=0.1)
+    reference = ShampooReference([ref for _, ref in pairs], lr=0.1, eps=1e-12, freq=10, graft="adam")
+    for i, grad in enumerate(_SIX_GRADS):
+        _step_and_compare(optimizer, reference, pairs, (grad, grad[1] if i % 2 else None))
+
+
+@pytest.mark.parametrize("shape,units", [((6, 3), None), ((3, 6), (1,))])
+def test_muon_decay_uses_unadjusted_rate(lunar, shape, units):
+    # torch.optim.Muon decays by lr*wd*theta but steps with lr*sqrt(max(1, A/B)).
+    # Both layouts have six output units and three inputs, so A/B = 2.
+    rng = np.random.default_rng(113)
+    weights, grad = rng.normal(size=shape), rng.normal(size=shape)
+    results = []
+    for enabled in (False, True):
+        param = lunar.Parameter(weights)
+        param.unit_axes = units
+        param.master.grad = grad.copy()
+        optimizer = Muon(learning_rate=0.1, weight_decay=0.5)
+        optimizer.enable_weight_decay = enabled
+        optimizer.step([param])
+        results.append(param.data)
+    np.testing.assert_allclose(results[0] - results[1], 0.05 * weights)
+
+
+def test_adafactor_relative_step_zero_weights(lunar):
+    # Zero-initialized weights take the parameter-scale floor eps2 = 1e-3
+    # (Shazeer & Stern, Algorithm 4; eps[1] in torch.optim.Adafactor).
+    pairs = (_parameter_pair(lunar, np.zeros((2, 3))), _parameter_pair(lunar, np.zeros(3)))
+    optimizer = AdaFactor(learning_rate=0.01)
+    reference = torch.optim.Adafactor([ref for _, ref in pairs], lr=0.01)
+    rng = np.random.default_rng(222)
+    for _ in range(4):
+        _step_and_compare(optimizer, reference, pairs, [rng.normal(size=p.shape) for p, _ in pairs])
+
+
+def test_shampoo_rank_one_default_epsilon(lunar):
+    # For G = s*u v^T the only large eigenvectors of G G^T and G^T G are u and v,
+    # so L^(-1/4) G R^(-1/4) is parallel to G and SGD grafting moves by lr*G.
+    # The default ridge (1e-12) lies below the roundoff of the zero eigenvalues.
+    u, v = np.array([3., -1., 2.]), np.array([1., 4.])
+    grad = 50 * np.outer(u, v)
+    param = lunar.Parameter(np.zeros((3, 2)))
+    optimizer = Shampoo(learning_rate=0.1, update_freq=1, graft="sgd")
+    for step in range(1, 5):
+        param.master.grad = grad.copy()
+        optimizer.step([param])
+        np.testing.assert_allclose(param.data, -0.1 * step * grad, rtol=1e-9)
+
+
+def test_adafactor_default_schedule(lunar):
+    optimizer = AdaFactor()
+    assert optimizer.beta2 is None
+    pair = _parameter_pair(lunar, [1., -2.])
+    reference = torch.optim.Adafactor([pair[1]], lr=0.001)
+    for grad in _SIX_GRADS:
+        _step_and_compare(optimizer, reference, [pair], [grad[0]])
+
+
+def test_adafactor_capped_schedule(lunar):
+    param = lunar.Parameter(np.ones(2))
+    optimizer = AdaFactor(beta2=0.5)
+    variance = np.zeros(2)
+    for t, grad in enumerate(_GRADIENTS[:4], start=1):
+        param.master.grad = np.array(grad[0])
+        optimizer.step([param])
+        retention = min(0.5, 1 - t ** -0.8)
+        variance = retention * variance + (1 - retention) * np.square(grad[0])
+        np.testing.assert_allclose(optimizer.state[param]["v"], variance, rtol=1e-12)
+
+
+def test_adafactor_explicit_legacy_cap(lunar):
+    # At t=10000 the schedule exceeds 0.999. Start both runs at v=4.
+    for kwargs, retention in [({}, 1 - 10000 ** -0.8), ({"beta2": 0.999}, 0.999)]:
+        param = lunar.Parameter(np.ones(1))
+        optimizer = AdaFactor(relative_step=False, **kwargs)
+        param.master.grad = np.array([2.])
+        optimizer.step([param])
+        optimizer.state[param]["step"] = 9999
+        before = param.data.copy()
+        param.master.grad = np.ones(1)
+        optimizer.step([param])
+        variance = 4 * retention + (1 - retention)
+        np.testing.assert_allclose(optimizer.state[param]["v"], variance, rtol=1e-12)
+        np.testing.assert_allclose(before - param.data, 0.001 / np.sqrt(variance), rtol=1e-12)
+
+
+def _shampoo_squeezed_history(param, graft, freq):
+    ref = to_torch(param.data.squeeze(), requires_grad=True)
+    optimizer = Shampoo(learning_rate=0.1, update_freq=freq, epsilon=0.02, graft=graft)
+    reference = ShampooReference([ref], lr=0.1, eps=0.02, freq=freq, graft=graft)
+    rng = np.random.default_rng(544)
+    history = []
+    for step in range(6):
+        grad = rng.normal(size=param.shape)
+        if ref.ndim == 0 and step in (0, 3):
+            grad.fill(0.)
+        param.master.grad = backend.xp.asarray(grad, dtype=backend.DTYPE)
+        ref.grad = to_torch(param.grad.squeeze())
+        optimizer.step([param])
+        reference.step()
+        assert_close_torch(param.data, ref.reshape(param.shape))
+        history.append(to_torch(param.data))
+    return history
+
+
+@pytest.mark.parametrize("graft", ["sgd", "adam"])
+@pytest.mark.parametrize("freq", [1, 2])
+@pytest.mark.parametrize("factory,args,shape,name", [
+    pytest.param(Conv2D, (4, 2), (3, 5, 5), "W", id="conv-weight"),
+    pytest.param(Conv2D, (4, 2), (3, 5, 5), "b", id="conv-bias"),
+    pytest.param(Dense, (4,), (3,), "b", id="dense-bias"),
+    pytest.param(BatchNorm, (2,), (4, 3, 5), "W", id="batch-scale"),
+    pytest.param(None, (), (3, 1, 4), None, id="middle"),
+    pytest.param(None, (), (1, 1), None, id="singletons"),
+    pytest.param(None, (), (), None, id="scalar"),
+])
+def test_shampoo_squeezed(lunar, factory, args, shape, name, freq, graft):
+    if factory is None:
+        param = lunar.Parameter(np.zeros(shape))
+    else:
+        layer = factory(*args)
+        layer.initialize(shape)
+        param = getattr(layer, name)
+    _shampoo_squeezed_history(param, graft, freq)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("shape", [(1, 4, 1, 1), (3, 1, 4)])
+def test_shampoo_squeezed_float32(lunar, gpu, shape):
+    lunar.use_gpu(warmup=False)
+    backend.set_dtype("float32")
+    device = _shampoo_squeezed_history(lunar.Parameter(np.zeros(shape)), "sgd", 1)
+    lunar.use_cpu()
+    backend.set_dtype("float32")
+    host = _shampoo_squeezed_history(lunar.Parameter(np.zeros(shape)), "sgd", 1)
+    for actual, expected in zip(device, host, strict=True):
+        assert_close_torch(actual, expected)
+
+
+def test_adafactor_capped_matrix_schedule(lunar):
+    # Shazeer & Stern, arXiv:1804.04235, Algorithm 4 with retention
+    # min(beta2, 1 - t**-0.8) (D-115). The cap also bounds the factored
+    # row and column averages. It is active from t=3 (0.585 > 0.5).
+    param = lunar.Parameter(_WEIGHTS)
+    optimizer = AdaFactor(learning_rate=0.1, beta2=0.5, relative_step=False)
+    rows, cols = np.zeros(2), np.zeros(2)
+    for t, grad in enumerate(_GRADIENTS[:4], start=1):
+        grad = np.array(grad)
+        retention = min(0.5, 1 - t ** -0.8)
+        rows = retention * rows + (1 - retention) * np.mean(grad**2, axis=1)
+        cols = retention * cols + (1 - retention) * np.mean(grad**2, axis=0)
+        update = grad / np.sqrt(np.outer(rows, cols) / np.mean(rows))
+        update /= max(1, np.sqrt(np.mean(update**2)))
+        old = param.data.copy()
+        param.master.grad = grad
+        optimizer.step([param])
+        np.testing.assert_allclose(optimizer.state[param]["row_avg"], rows, rtol=1e-12)
+        np.testing.assert_allclose(optimizer.state[param]["col_avg"], cols, rtol=1e-12)
+        np.testing.assert_allclose(old - param.data, 0.1 * update, rtol=1e-12)

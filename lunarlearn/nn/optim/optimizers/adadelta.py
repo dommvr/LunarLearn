@@ -8,6 +8,8 @@ class AdaDelta(BaseOptimizer):
     AdaDelta is an adaptive learning rate method that eliminates the need to 
     manually set a learning rate. Instead, it dynamically adapts updates using 
     a moving window of squared gradients and squared updates.
+    Subtract lr * RMS(delta) / RMS(g) * g at each step.
+
     Args:
         learning_rate (float, optional):
             Learning rate scaling factor. Default is 1.0.
@@ -31,13 +33,18 @@ class AdaDelta(BaseOptimizer):
         self.state = {} # store moments per parameter
 
     def step(self, params):
+        """Update parameters, applying enabled decay first.
+
+        Args:
+            params (Iterable[Parameter | dict]): Parameters or descriptors
+                from `Module.parameters(with_layer=True)`.
+        """
         xp = backend.xp
         for param, layer, custom_optim in self._iter_params(params):
-            # If param has its own optimizer → delegate and skip
+            # Keep layer settings when delegating the update.
             if custom_optim is not None and custom_optim is not self:
-                custom_optim.step([param]) # Step only that param
+                custom_optim.step([{"param": param, "layer": layer}])
                 continue
-            # Otherwise, use *this* optimizer to update it
             grad = param.grad
             data = param.data
             if param not in self.state:
@@ -52,6 +59,6 @@ class AdaDelta(BaseOptimizer):
             delta = (rms_dx / rms_g) * grad
             lr = self._get_lr(param, layer)
             update = -lr * delta
+            self._apply_weight_decay(param, layer, lr)
             data += update
             state["Edx2"] = self.rho * state["Edx2"] + (1 - self.rho) * (delta * delta)
-            self._apply_weight_decay(param, layer, lr)

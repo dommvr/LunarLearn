@@ -8,6 +8,7 @@ import pytest
 from torch.utils.checkpoint import checkpoint as torch_checkpoint
 
 from tests.core.ops_checks import ops_backend as ops_backend
+from tests.core.ops_registry import OPS
 from tests.helpers import assert_close_torch, to_torch
 
 
@@ -395,3 +396,163 @@ def test_checkpoint_releases_unused_replay_branch(lunar, ops_backend, without_gc
         assert_close_torch(x.grad, ref_x.grad)
         assert refs[-1]() is None
     assert len(refs) == 3
+
+
+def _graph_refs(result):
+    """Watch every output and intermediate, leaving the input leaves alive."""
+    outputs = result if isinstance(result, (tuple, list)) else (result,)
+    assert any(out.requires_grad and out._prev for out in outputs)
+    nodes = set(outputs)
+    for out in outputs:
+        nodes.update(t for t in out._topological_order() if t._prev)
+    return [weakref.ref(t) for t in nodes]
+
+
+@pytest.mark.parametrize("spec", [spec for spec in OPS if spec.differentiable], ids=lambda spec: spec.name)
+def test_op_releases_graph_without_backward(lunar, without_gc, spec):
+    def convert(value, grad):
+        if isinstance(value, (tuple, list)):
+            return type(value)(convert(item, grad) for item in value)
+        if isinstance(value, np.ndarray):
+            return lunar.Tensor(value, dtype=value.dtype, requires_grad=grad)
+        return value
+
+    case = spec.inputs()[0]
+    args = [convert(value, i in spec.grad_args) for i, value in enumerate(case.args)]
+    result = getattr(lunar.ops, spec.name)(*args, **case.kwargs)
+    refs = _graph_refs(result)
+    del result
+    assert all(ref() is None for ref in refs)
+
+
+def test_detach_releases_dense_graph(lunar, without_gc):
+    from lunarlearn.nn.layers.dense import Dense
+
+    first, last = Dense(3, activation="tanh"), Dense(1)
+    x = lunar.Tensor([[0.25, -0.75]], requires_grad=True)
+    refs = []
+
+    def model(value):
+        hidden = first(value)
+        output = last(hidden)
+        refs.extend((weakref.ref(hidden), weakref.ref(output)))
+        return output
+
+    detached = model(x).detach()
+    assert not detached.requires_grad
+    assert all(ref() is None for ref in refs)
+
+
+def test_checkpoint_releases_enabled_forward(lunar, ops_backend, without_gc):
+    from lunarlearn.core.tensor import checkpoint
+
+    x = lunar.Tensor([3.0], requires_grad=True)
+    refs = []
+
+    def segment(value):
+        with ops_backend.enabled_grad():
+            hidden = value * 2
+            result = hidden * value
+        assert result.requires_grad
+        refs.extend((weakref.ref(hidden), weakref.ref(result)))
+        return result
+
+    out = checkpoint(segment, x)
+    # The checkpoint is still live but the first pass will never be reused.
+    assert out.requires_grad and len(refs) == 2
+    assert all(ref() is None for ref in refs)
+
+
+def test_checkpoint_releases_outer_graph_without_backward(lunar, without_gc):
+    from lunarlearn.core.tensor import checkpoint
+
+    x = lunar.Tensor([3.0], requires_grad=True)
+    out = checkpoint(lambda v: v * v, x.clone())
+    refs = _graph_refs(out)
+    del out
+    assert all(ref() is None for ref in refs)
+
+
+@pytest.mark.gpu
+def test_autocast_releases_graph_without_backward(lunar, gpu, without_gc, monkeypatch):
+    from lunarlearn.amp import amp
+
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    x = lunar.Tensor(gpu.ones((2, 2), dtype=gpu.float32), requires_grad=True)
+    with amp.autocast():
+        out = x @ x
+        assert out.device == "gpu" and out.dtype == gpu.float16
+        refs = _graph_refs(out)
+    del out
+    assert all(ref() is None for ref in refs)
+
+
+@pytest.mark.gpu
+def test_forward_gpu_memory_returns_to_baseline(lunar, gpu, without_gc):
+    from lunarlearn.core.backend import backend
+    from lunarlearn.nn.layers.dense import Dense
+
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    first, last = Dense(16, activation="tanh"), Dense(2)
+    x = lunar.Tensor(gpu.ones((8, 4), dtype=gpu.float32))
+    # Allocate lazy weights and initialize GPU kernels before measuring.
+    with backend.no_grad():
+        last(first(x))
+    pool = gpu.get_default_memory_pool()
+    baseline = pool.used_bytes()
+    for _ in range(5):
+        out = last(first(x))
+        assert out.device == "gpu" and out.requires_grad
+        del out
+    assert pool.used_bytes() == baseline
+
+
+def test_backward_passes_hook_gradient_and_releases_graph(lunar, without_gc):
+    x = lunar.Tensor([0.5, -1.25], requires_grad=True)
+    ref_x = to_torch(x, requires_grad=True)
+    hidden = x * x
+    ref_hidden = ref_x * ref_x
+    hidden.register_grad_hook(lambda grad: grad * 3)
+    ref_hidden.register_hook(lambda grad: grad * 3)
+    out = (hidden + x).retain_grad()
+    expected = ref_hidden + ref_x
+    expected.retain_grad()
+    intermediate = weakref.ref(hidden)
+    del hidden
+
+    for grad, retain in [(np.array([2.0, -0.5]), True), (np.array([-0.25, 4.0]), False)]:
+        expected.backward(to_torch(grad), retain_graph=retain)
+        out.backward(grad, retain_graph=retain)
+        assert_close_torch(out.grad, expected.grad)
+        assert_close_torch(x.grad, ref_x.grad)
+        assert (intermediate() is not None) == retain
+    with pytest.raises(RuntimeError, match="retain_graph=True"):
+        out.backward(grad)
+
+
+@pytest.mark.parametrize("checkpointed", [False, True], ids=["plain", "checkpoint"])
+def test_retained_graph_released_with_result(lunar, without_gc, checkpointed):
+    # D-091: a graph kept by retain_graph=True also goes away with its last reference.
+    from lunarlearn.core.tensor import checkpoint
+
+    x = lunar.Tensor([0.5, -1.25], requires_grad=True)
+    ref_x = to_torch(x, requires_grad=True)
+
+    def segment(value):
+        return lunar.ops.tanh(value * value)
+
+    hidden = checkpoint(segment, x) if checkpointed else segment(x)
+    out = (hidden * x).sum()
+    expected = (torch_checkpoint(lambda v: (v * v).tanh(), ref_x, use_reentrant=False) * ref_x).sum()
+    refs = _graph_refs(out)
+    del hidden
+    expected.backward(retain_graph=True)
+    out.backward(retain_graph=True)
+    assert_close_torch(x.grad, ref_x.grad)
+    assert all(ref() is not None for ref in refs)
+    del out
+    assert all(ref() is None for ref in refs)

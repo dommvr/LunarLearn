@@ -3,26 +3,33 @@ from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 
 
 class CyclicLR(BaseScheduler):
-    def __init__(self, target, attr_name: str, base_value, max_value, step_size, mode="triangular", gamma=1.0):
-        """
-        Cyclical Learning Rate Scheduler
+    """Cycle between two values in equal rising and falling half-cycles.
 
-        Args:
-            optimizer: optimizer object with learning_rate and learning_rate0
-            base_lr: lower bound of the cycle
-            max_lr: upper bound of the cycle
-            step_size: number of iterations per half-cycle
-            mode: one of ["triangular", "triangular2", "exp_range"]
-            gamma: decay factor for 'exp_range' mode
-        """
+    Args:
+        target (object): Object holding the scheduled scalar.
+        attr_name (str): Name of the scalar attribute.
+        base_value (float): Lower bound.
+        max_value (float): Peak before amplitude scaling.
+        step_size (int): Steps per half-cycle.
+        mode (str): Keep amplitude ("triangular", default), halve it each
+            cycle ("triangular2") or scale by gamma**step ("exp_range").
+        gamma (float): Per-step amplitude multiplier (1.0).
+    """
+
+    def __init__(self, target, attr_name: str, base_value, max_value, step_size, mode="triangular", gamma=1.0):
         super().__init__(target, attr_name, mode='step')
         self.base_value = base_value
         self.max_value = max_value
         self.step_size = step_size
-        self.mode = mode
+        self.cycle_mode = mode
         self.gamma = gamma
 
     def step(self, step=None):
+        """Update in place at a zero-based step (int), advancing if omitted.
+
+        Raises:
+            ValueError: If the cycle mode is unknown.
+        """
         xp = backend.xp
         iteration = super().step(step)
         # Compute cycle index
@@ -36,14 +43,14 @@ class CyclicLR(BaseScheduler):
         value_delta = (self.max_value - self.base_value) * scale
 
         # Mode scaling
-        if self.mode == "triangular":
+        if self.cycle_mode == "triangular":
             factor = 1.0
-        elif self.mode == "triangular2":
+        elif self.cycle_mode == "triangular2":
             factor = 1 / (2.0 ** (cycle - 1))
-        elif self.mode == "exp_range":
+        elif self.cycle_mode == "exp_range":
             factor = self.gamma ** iteration
         else:
-            raise ValueError(f"Unknown mode: {self.mode}")
+            raise ValueError(f"Unknown mode: {self.cycle_mode}")
 
         # New value
         new_value = self.base_value + value_delta * factor

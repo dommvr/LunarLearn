@@ -1,3 +1,5 @@
+from numbers import Integral
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers import BaseLayer
 from lunarlearn.nn.transformer.attention.scaled_dot_product_attention import ScaledDotProductAttention
@@ -24,14 +26,19 @@ class MultiHeadAttention(BaseLayer):
         in supported kernels. Other modes leave positions to the caller.
     keep_prob : float, default=1.0
         Keep probability for attention and output dropout during training.
+    max_len : int or None, default=None
+        In relative self-attention, allocate 2 * max_len - 1 biases per head.
+        Larger signed distances use the nearest endpoint. None infers the
+        range from the first self-attention call.
 
     Raises
     ------
     ValueError
-        If the head counts do not allow equal groups.
+        If the head counts do not allow equal groups or max_len is neither
+        None nor a positive integer.
     """
 
-    def __init__(self, d_model, num_heads, n_kv_heads=None, attention=ScaledDotProductAttention, pos_mode="sinusoidal", keep_prob=1.0):
+    def __init__(self, d_model, num_heads, n_kv_heads=None, attention=ScaledDotProductAttention, pos_mode="sinusoidal", keep_prob=1.0, max_len=None):
         super().__init__(trainable=True)
         if num_heads <= 0 or d_model % num_heads:
             raise ValueError(f"num_heads must be positive and divide d_model={d_model}, got {num_heads}")
@@ -39,6 +46,9 @@ class MultiHeadAttention(BaseLayer):
             n_kv_heads = num_heads
         if n_kv_heads <= 0 or num_heads % n_kv_heads:
             raise ValueError(f"n_kv_heads must be positive and divide num_heads={num_heads}, got {n_kv_heads}")
+
+        if max_len is not None and (isinstance(max_len, bool) or not isinstance(max_len, Integral) or max_len <= 0):
+            raise ValueError(f"max_len must be a positive integer or None, got {max_len}")
 
         self.d_model = d_model
         self.num_heads = num_heads
@@ -55,6 +65,7 @@ class MultiHeadAttention(BaseLayer):
 
         self.attention = attention(keep_prob=keep_prob)
         self.pos_mode = pos_mode
+        self.max_len = None if max_len is None else int(max_len)
 
     def initialize(self, input_shape):
         """Create projection weights for input_shape (T, d_model)."""
@@ -69,6 +80,8 @@ class MultiHeadAttention(BaseLayer):
         self.Wk = Parameter(Wk, requires_grad=True)
         self.Wv = Parameter(Wv, requires_grad=True)
         self.Wo = Parameter(Wo, requires_grad=True)
+        for weight in (self.Wq, self.Wk, self.Wv, self.Wo):
+            weight.unit_axes = (1,)
 
         self.output_shape = input_shape
         self._apply_param_settings()
@@ -101,7 +114,8 @@ class MultiHeadAttention(BaseLayer):
 
         Args:
             x (Tensor): Query input (B, T, d_model).
-            mask (Tensor, optional): Keep mask for the kernel, including cached keys.
+            mask (Tensor, optional): Keep mask including cached keys. Linear
+                attention accepts only key masks, (B, L) or (B, 1, 1, L).
             context (Tensor, optional): Source (B, S, d_model), defaulting to x.
             cache (tuple, optional): Unrotated K and V of shape (B, n_kv_heads, P, d_k).
             use_cache (bool): Return the updated cache when True (default False).
@@ -149,6 +163,11 @@ class MultiHeadAttention(BaseLayer):
 
         K = self._repeat_kv(K)
         V = self._repeat_kv(V)
+
+        if (pos_mode == "relative" and self.max_len is not None
+                and isinstance(self.attention, ScaledDotProductAttention)
+                and self.attention.rel_bias is None):
+            self.attention.initialize(self.num_heads, self.max_len)
 
         # A rectangular score matrix alone cannot distinguish a prefix from cross-attention.
         if start_pos and isinstance(self.attention, ScaledDotProductAttention):

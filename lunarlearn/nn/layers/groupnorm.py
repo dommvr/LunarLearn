@@ -50,6 +50,7 @@ class GroupNorm(BaseLayer):
 
         self.W = Parameter(W, requires_grad=True)
         self.b = Parameter(b, requires_grad=True)
+        self.W.unit_axes = self.b.unit_axes = ()
         self.output_shape = input_shape
         self._apply_param_settings()
 

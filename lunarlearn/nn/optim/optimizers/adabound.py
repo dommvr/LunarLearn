@@ -9,6 +9,10 @@ class AdaBound(BaseOptimizer):
     This optimizer implements the AdaBound algorithm, which applies dynamic bounds
     on learning rates to combine the benefits of adaptive methods like Adam with
     the generalization of SGD by transitioning to fixed learning rates over time.
+    Clip lr * sqrt(1 - beta2**t) / ((1 - beta1**t) * (sqrt(v) + epsilon))
+    before multiplying by the uncorrected first moment. Bounds follow
+    final_lr * learning_rate / initial_lr independently of layer overrides.
+
     Args:
         learning_rate (float, optional):
             Initial learning rate. Default is 1e-3.
@@ -26,7 +30,7 @@ class AdaBound(BaseOptimizer):
         state (dict):
             Per-parameter state storing first and second moment estimates.
         t (int):
-            Global timestep, used for bias correction of moments.
+            Number of calls to step. Bias correction uses local counts.
     Methods:
         step(params: List[Union[Parameter, dict]]):
             Perform one optimization step over a list of parameters. Supports
@@ -36,6 +40,7 @@ class AdaBound(BaseOptimizer):
                  gamma=1e-3, epsilon=1e-8):
         xp = backend.xp
         super().__init__(learning_rate)
+        self.initial_lr = self.learning_rate.copy()
         self.final_lr = xp.array(final_lr, dtype=backend.DTYPE)
         self.beta1 = xp.array(beta1, dtype=backend.DTYPE)
         self.beta2 = xp.array(beta2, dtype=backend.DTYPE)
@@ -45,31 +50,42 @@ class AdaBound(BaseOptimizer):
         self.state = {} # store moments per parameter
         
     def step(self, params):
+        """Update parameters, applying enabled decay first.
+
+        Args:
+            params (Iterable[Parameter | dict]): Parameters or descriptors
+                from `Module.parameters(with_layer=True)`.
+
+        Raises:
+            KeyError: If an existing parameter state lacks its update count.
+        """
         xp = backend.xp
         self.t += 1
         for param, layer, custom_optim in self._iter_params(params):
-            # If param has its own optimizer → delegate and skip
+            # Keep layer settings when delegating the update.
             if custom_optim is not None and custom_optim is not self:
-                custom_optim.step([param]) # Step only that param
+                custom_optim.step([{"param": param, "layer": layer}])
                 continue
-            # Otherwise, use *this* optimizer to update it
             grad = param.grad
             data = param.data
             if param not in self.state:
                 self.state[param] = {
                     "m": xp.zeros_like(data, dtype=backend.DTYPE),
                     "v": xp.zeros_like(data, dtype=backend.DTYPE),
+                    "step": 0,
                 }
             state = self.state[param]
+            state["step"] += 1
+            step = state["step"]
             state["m"] = self.beta1 * state["m"] + (1 - self.beta1) * grad
             state["v"] = self.beta2 * state["v"] + (1 - self.beta2) * (grad * grad)
-            m_hat = state["m"] / (1 - xp.power(self.beta1, self.t))
-            v_hat = state["v"] / (1 - xp.power(self.beta2, self.t))
             lr = self._get_lr(param, layer)
-            step_size = lr / (xp.sqrt(v_hat) + self.epsilon)
-            # Dynamic bounds on learning rate
-            lower_bound = self.final_lr * (1 - 1 / (self.gamma * self.t + 1))
-            upper_bound = self.final_lr * (1 + 1 / (self.gamma * self.t))
+            # Clipping is nonlinear, so both bias corrections must precede it.
+            scale = lr * xp.sqrt(1 - xp.power(self.beta2, step)) / (1 - xp.power(self.beta1, step))
+            step_size = scale / (xp.sqrt(state["v"]) + self.epsilon)
+            final_lr = self.final_lr * self.learning_rate / self.initial_lr
+            lower_bound = final_lr * (1 - 1 / (self.gamma * step + 1))
+            upper_bound = final_lr * (1 + 1 / (self.gamma * step))
             step_size = xp.clip(step_size, lower_bound, upper_bound)
-            data -= step_size * m_hat
             self._apply_weight_decay(param, layer, lr)
+            data -= step_size * state["m"]

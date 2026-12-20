@@ -181,7 +181,7 @@ class Tensor(Stateful):
         self._retain_grad = False
         self.skip_grad = False
         self.is_leaf = True
-        self._backward = lambda: None
+        self._backward = lambda grad_out: None
         self._prev = ()
         self._graph_released = False
         scope = _checkpoint_scope.get()
@@ -467,7 +467,11 @@ class Tensor(Stateful):
         if out.requires_grad:
             out.is_leaf = False
             out.grad_fn = name
-            out._backward = lambda: self._accumulate_grad(backend.to_device(out.grad, self.device))
+
+            def _backward(grad_out):
+                self._accumulate_grad(backend.to_device(grad_out, self.device))
+
+            out._backward = _backward
             out._prev = (self,)
         elif differentiable:
             _record_checkpoint_inputs(out, self)
@@ -738,9 +742,10 @@ class Tensor(Stateful):
         """
         Apply the chain rule of the operation that produced this tensor.
 
-        `_backward` reads `self.grad` and leaves a contribution in the `grad` of each
-        parent. Outside this call these attributes hold gradients of earlier passes, so
-        they are set aside first and restored at the end.
+        Each rule receives this pass's gradient directly, so it need not capture the
+        output tensor. Rules accumulate contributions in each parent's `grad` to combine
+        repeated operands (e.g. both factors in x * x). Set aside earlier gradients and
+        restore them even if the rule raises.
 
         Args:
             grad (xp.ndarray): Total gradient of this tensor, dL/d(self).
@@ -749,18 +754,16 @@ class Tensor(Stateful):
             list[tuple[Tensor, xp.ndarray]]: Parents and their contributions dL/d(self) * d(self)/d(parent).
         """
         parents = [p for p in self._prev if p.requires_grad]
-        tensors = [self, *parents]
-        saved = [t.grad for t in tensors]
+        saved = [p.grad for p in parents]
         try:
-            self.grad = grad
             for p in parents:
                 p.grad = None
-            self._backward()
+            self._backward(grad)
             # Operations compute in a common dtype, but a gradient has the dtype of its tensor
             return [(p, p.grad.astype(p.dtype, copy=False)) for p in parents if p.grad is not None]
         finally:
-            for t, saved_grad in zip(tensors, saved, strict=True):
-                t.grad = saved_grad
+            for p, saved_grad in zip(parents, saved, strict=True):
+                p.grad = saved_grad
 
     def backward(self, grad=None, retain_graph=False):
         """
@@ -820,14 +823,11 @@ class Tensor(Stateful):
         """
         Unlink the tensors of this tensor's graph from their parents and backward rules.
 
-        The backward rule of an operation is a closure that reads `out.grad`, and `out`
-        stores that closure:
-
-            out -> out._backward -> out
-
-        Reference counting cannot free such a cycle. Until Python's cyclic garbage collector
-        runs, it keeps `out`, its parents and all their arrays in memory. The collector counts
-        objects, not bytes, so on a GPU the memory may run out first.
+        Passing the gradient to the rule avoids the cycle out -> _backward -> out.
+        Dropping the last reference to an unused result therefore frees its graph by
+        reference counting alone. After backward, unlink the graph even if the caller
+        keeps the result, freeing intermediates and rejecting another pass unless the
+        caller requested retain_graph=True.
         """
         for t in self._topological_order():
             if t._prev:
@@ -836,7 +836,7 @@ class Tensor(Stateful):
     def _unlink(self):
         """Drop the parents and the backward rule of this tensor."""
         self._prev = ()
-        self._backward = lambda: None
+        self._backward = lambda grad_out: None
         # Without its parents the tensor would look like the start of a graph,
         # and another pass would silently stop here.
         self._graph_released = True

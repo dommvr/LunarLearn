@@ -7,7 +7,6 @@ import numpy as np
 import lunarlearn.core.backend.backend as backend
 from .tensor import Tensor, _checkpoint_scope, _CheckpointScope, _external_inputs
 from .parameter import Parameter
-from . import ops
 
 
 def ensure_tensor(obj, dtype=None, like=None, device=None):
@@ -430,8 +429,9 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     out_cp._inherit_grad(*inputs)
     out_cp.is_leaf = False
     out_cp.grad_fn = "checkpoint"
+    output_shape = out_cp.shape
 
-    def _backward():
+    def _backward(grad_out):
         scope = _CheckpointScope(recomputing=True)
         try:
             with backend.enabled_grad():
@@ -439,15 +439,15 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
                     re_out, re_inputs = _checkpoint_forward(scope, fn, args, kwargs)
                 if not isinstance(re_out, Tensor):
                     raise TypeError("Recomputed output must be a Tensor.")
-                if re_out.shape != out_cp.shape:
+                if re_out.shape != output_shape:
                     raise RuntimeError(
-                        f"Checkpoint recomputed shape {re_out.shape}, expected {out_cp.shape}."
+                        f"Checkpoint recomputed shape {re_out.shape}, expected {output_shape}."
                     )
                 boundary = {t for t in inputs if t.requires_grad}
                 if set(re_inputs) != boundary:
                     raise RuntimeError("Checkpoint recomputation used different differentiable inputs.")
                 if re_out.requires_grad:
-                    contributions = re_out._backpropagate(out_cp.grad, stop_at=boundary)
+                    contributions = re_out._backpropagate(grad_out, stop_at=boundary)
                     for parent, contribution in contributions.items():
                         parent._accumulate_grad(contribution)
         finally:
@@ -1700,8 +1700,16 @@ class RecurrentDropout:
     """
     Recurrent dropout with fixed mask across timesteps.
 
-    During training, generates a single mask of shape (1, batch_size, *feature_dims)
-    and reuses it for every timestep. During evaluation, acts as identity.
+    Training returns h * Bernoulli(keep_prob) / keep_prob with a single
+    mask per sequence. Evaluation returns h unchanged.
+
+    Args:
+        mask_shape (tuple[int, ...]): Shape of one hidden state, including batch.
+        keep_prob (float): Probability of retaining a unit in (0, 1].
+        training (bool): Enable dropout (default True).
+
+    Raises:
+        ValueError: If keep_prob is outside (0, 1].
 
     Usage:
         dropout = RecurrentDropout((batch_size, hidden_size), keep_prob, training=True)
@@ -1709,19 +1717,23 @@ class RecurrentDropout:
             h = dropout(h)  # same mask every step
     """
     def __init__(self, mask_shape: tuple[int, ...], keep_prob: float, training: bool = True):
+        from lunarlearn.amp import amp
+
+        if not 0 < keep_prob <= 1:
+            raise ValueError(f"keep_prob must be in (0, 1], got {keep_prob}")
+
         xp = backend.xp
         self.training = training
-        dtype = backend.C_DTYPE if backend.MIXED_PRECISION else backend.DTYPE
+        dtype = backend.DTYPE
+        if amp.STATE.enabled:
+            dtype = backend.C_DTYPE if amp.STATE.compute_dtype is None else amp.STATE.compute_dtype
 
-        if self.training and 0 < keep_prob < 1.0:
+        if self.training and keep_prob < 1:
             mask = (xp.random.rand(*mask_shape) < keep_prob).astype(dtype)
             mask = Tensor(mask, requires_grad=False, dtype=dtype)
 
             # Scaling factor
             scale = Tensor(1.0 / keep_prob, requires_grad=False, dtype=dtype)
-        elif self.training and keep_prob < 0:
-            mask = ops.zeros(mask_shape, dtype=dtype)
-            scale = ops.zeros((), dtype=dtype)
         else:
             mask = None
             scale = None

@@ -1,25 +1,27 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer
+from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer, _unit_matrix
 from lunarlearn.core import Tensor, ops
 
 
 class SpectralNorm(BaseRegularizer):
     """
     Spectral Norm Regularizer.
-    Penalizes the largest singular value (o_max) of a parameter.
+    Penalizes the largest singular value (σ_max) of a parameter.
+
+    Rows of W follow param.unit_axes, one per Dense neuron or Conv2D filter.
 
     Args:
-        lam (float): Regularization strength.
-        n_iter (int): Power iteration steps for approximation.
+        lam (float): Regularization strength (default: 1e-4).
+        n_iter (int): Power iteration steps (default: 1).
+        combine_mode (str): 'override' (default) or 'additive' for local penalties.
     """
     def __init__(self, lam=1e-4, n_iter=1, combine_mode="override"):
         super().__init__(combine_mode=combine_mode)
-        self.lam = backend.xp.array(lam, dtype=backend.DTYPE)
+        self.lam = float(lam)
         self.n_iter = n_iter
 
     def _spectral_norm(self, param):
-        """Approximate o_max(W) via power iteration."""
-        W_flat = ops.reshape(param, (param.shape[0], -1))
+        """Approximate σ_max(W) via power iteration."""
+        W_flat = _unit_matrix(param)
         u = Tensor.randn((W_flat.shape[0], 1))
         for _ in range(self.n_iter):
             v = ops.normalize(ops.matmul(ops.transpose(W_flat), u))
@@ -28,5 +30,8 @@ class SpectralNorm(BaseRegularizer):
         return ops.squeeze(sigma)
 
     def loss(self, param):
-        """Compute spectral norm penalty: λ * o_max(W)."""
+        """Estimate the scalar λ * σ_max(W) for the unit matrix of param.
+
+        Use master weights even when called directly inside autocast.
+        """
         return self.lam * self._spectral_norm(param)

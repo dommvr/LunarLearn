@@ -1,11 +1,28 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.nn.layers.base_layer import BaseLayer
+from lunarlearn.nn.layers.recurrent_base import _RecurrentLayer
 from lunarlearn.nn.layers.convlstm_cell import ConvLSTMCell
 from lunarlearn.core import Tensor, ops
 
 
 
-class ConvLSTM(BaseLayer):
+class ConvLSTM(_RecurrentLayer):
+    """Unroll convolutional LSTM gates over (batch, time, channels, H, W).
+
+    Split Conv2D(concat(x, h_prev)) along channels in i, f, o, g order.
+    With sigmoid gates i, f, o and tanh candidate g, the update is
+    c = f * c_prev + i * g and h = o * tanh(c).
+    Running states are excluded from state_dict() and survive weight loads.
+    Call reset_state() before changing batch size or spatial dimensions.
+
+    Args:
+        hidden_channels (int): Channels in each hidden and memory state.
+        kernel_size (int or tuple): Gate kernel size (default 3).
+        padding (int or str): Padding preserving spatial size (default "same").
+        bias (bool): Include gate biases (default True).
+        return_sequences (bool): Return all hidden maps (default False).
+        stateful (bool): Carry detached states between batches (default False).
+        recurrent_keep_prob (float): Hidden keep probability in (0, 1] (default 1).
+    """
     def __init__(self,
                  hidden_channels: int,
                  kernel_size: int | tuple = 3,
@@ -35,10 +52,6 @@ class ConvLSTM(BaseLayer):
         # persistent states if stateful
         self.h_state = None
         self.c_state = None
-
-        # caches (if you later want BPTT tricks)
-        self.h_cache = None
-        self.x_cache = None
 
     def reset_state(self, batch_size=None, spatial_shape=None, dtype=None):
         """
@@ -78,7 +91,11 @@ class ConvLSTM(BaseLayer):
 
     def forward(self, x: Tensor) -> Tensor:
         """
-        x: (B, T, C_in, H, W)
+        Return (B, C_h, H, W) or (B, T, C_h, H, W) from x of shape (B, T, C_in, H, W).
+
+        Raises:
+            ValueError: If stored maps differ from (B, C_h, H, W) or the
+                recurrent keep probability is outside (0, 1].
         """
         xp = backend.xp
         from lunarlearn.core.tensor import RecurrentDropout
@@ -89,6 +106,9 @@ class ConvLSTM(BaseLayer):
         if self.stateful and self.h_state is not None and self.c_state is not None:
             h = self.h_state
             c = self.c_state
+            expected = (B, self.hidden_channels, H, W)
+            self._check_state_shape(h, expected, stored=True)
+            self._check_state_shape(c, expected, stored=True)
         else:
             h = Tensor(xp.zeros((B, self.hidden_channels, H, W), dtype=x.dtype),
                        requires_grad=False, dtype=x.dtype)
@@ -96,10 +116,8 @@ class ConvLSTM(BaseLayer):
                        requires_grad=False, dtype=x.dtype)
 
         hs = []
-        self.x_cache, self.h_cache = x, []
 
         # Recurrent dropout mask over h (one mask per sequence)
-        # If your RecurrentDropout is generic over shape, this will work.
         dropout = RecurrentDropout(
             (B, self.hidden_channels, H, W),
             self.recurrent_keep_prob,
@@ -115,14 +133,12 @@ class ConvLSTM(BaseLayer):
             # ConvLSTM step
             h, c = self.cell.forward(x_t, h, c)
 
-            h_cache_entry = h.astype(backend.DTYPE, copy=False)
-            self.h_cache.append(h_cache_entry)
             if self.return_sequences:
-                hs.append(h_cache_entry)
+                hs.append(h.astype(backend.DTYPE, copy=False))
 
         # handle stateful
         if self.stateful:
-            # detach to avoid crazy graph over epochs
+            # Truncate backpropagation at the batch boundary.
             self.h_state = h.detach()
             self.c_state = c.detach()
 

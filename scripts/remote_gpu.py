@@ -112,9 +112,12 @@ def ssh_command(script):
     """
     state = load_state()
     known_hosts = state_path("known_hosts").replace("\\", "/")
+    # Git's MSYS ssh can misread embedded double quotes in Windows argv.
+    # Escape spaces for the SSH config parser, which accepts a list of files.
+    known_hosts = known_hosts.replace(" ", "\\ ")
     options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=20",
                "-o", "StrictHostKeyChecking=accept-new",
-               "-o", f'UserKnownHostsFile="{known_hosts}"']
+               "-o", f"UserKnownHostsFile={known_hosts}"]
     if state.get("host"):
         options += ["-o", f"HostName={state['host']}", "-o", f"Port={state['port']}"]
     return SSH + options + [HOST, "bash -c " + shlex.quote(script)]

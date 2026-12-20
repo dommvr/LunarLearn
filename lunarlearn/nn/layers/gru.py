@@ -15,6 +15,9 @@ class GRU(RecurrentBase):
     dropout, and dtype consistency automatically. It supports both returning
     the full output sequence or only the last hidden state.
 
+    Stateful batches must keep the same size until reset_state() is called.
+    Saving or loading a state_dict leaves the running state untouched.
+
     Args:
         hidden_size (int): Number of hidden units in the GRU cell.
         return_sequences (bool, optional): If True, returns the full sequence of
@@ -34,6 +37,8 @@ class GRU(RecurrentBase):
         recurrent_keep_prob (float, optional): Dropout keep probability applied to
             the recurrent connection (`h_{t-1}`). Must be in (0, 1].
             Defaults to 1.0 (no dropout).
+        zero_bias (bool): Initialize ordinary biases to zero (default True).
+        bias (bool): Include bias parameters (default True).
 
     Returns:
         Tensor: Output tensor of shape:
@@ -43,7 +48,7 @@ class GRU(RecurrentBase):
     def __init__(self, hidden_size, return_sequences=False,
                  activation="tanh", w_init="auto", uniform=False, gain=1,
                  stateful=False, recurrent_keep_prob=1.0, zero_bias=True, bias=True):
-        super().__init__(GRUCell, hidden_size, return_sequences,
-                         activation, w_init, uniform, gain,
-                         stateful=stateful, recurrent_keep_prob=recurrent_keep_prob, 
-                         zero_bias=zero_bias, bias=bias)
+        cell = GRUCell(hidden_size, activation, w_init, uniform, gain,
+                       zero_bias=zero_bias, bias=bias)
+        super().__init__(cell, hidden_size, return_sequences,
+                         stateful=stateful, recurrent_keep_prob=recurrent_keep_prob)

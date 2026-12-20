@@ -8,7 +8,7 @@ from torch.utils.checkpoint import checkpoint
 
 from lunarlearn.core import Tensor
 from lunarlearn.core.backend import backend
-from lunarlearn.nn.container import Sequential
+from lunarlearn.nn.container import ModuleList, Sequential
 from lunarlearn.nn.layers import (
     BatchNorm1D, CheckpointBlock, Concat, Dense, Dropout, DropPath, LambdaLayer, LeakyReLU, Reshape,
 )
@@ -189,3 +189,66 @@ def test_checkpoint_statistics(lunar, ready):
     assert_close_torch(bn.running_var.ravel(), ref.running_var)
     assert_close_torch(bn.W.grad.ravel(), ref.weight.grad)
     assert_close_torch(bn.b.grad.ravel(), ref.bias.grad)
+
+
+@pytest.mark.parametrize("container", [ModuleList, CheckpointBlock])
+def test_weightless_checkpoint(lunar, container):
+    calls = 0
+
+    def counted(x):
+        nonlocal calls
+        calls += 1
+        return x * 2
+
+    leaf = LambdaLayer(counted)
+    block = CheckpointBlock(container([leaf]) if container is ModuleList else container(leaf))
+    for step in range(3):
+        x = Tensor(np.ones((2, 4)), requires_grad=True)
+        before = calls
+        out = block(x)
+        if step:
+            assert calls - before == 1
+        out.backward(np.ones(out.shape))
+        np.testing.assert_array_equal(x.grad, 2)
+
+
+@pytest.mark.parametrize("target,expected", [((-1, 3, 4), (3, 4)), ((-1,), None), ((2, -1), None)])
+def test_reshape_output_shape(lunar, target, expected):
+    layer = Reshape(*target)
+    layer.initialize((12,))
+    assert layer.output_shape == expected
+    for batch in (1, 5):
+        out = layer(Tensor(np.ones((batch, 12))))
+        if expected is not None:
+            assert out.shape == (batch, *expected)
+
+
+def test_checkpoint_lazy_mha(lunar):
+    from lunarlearn.nn.layers import BaseLayer
+    from lunarlearn.nn.transformer import MultiHeadAttention
+
+    class RecordingAttention(BaseLayer):
+        def __init__(self):
+            super().__init__(trainable=True)
+            self.mha = MultiHeadAttention(8, 2, keep_prob=0.5)
+            self.outputs = []
+
+        def forward(self, x):
+            out = self.mha(x)[0]
+            self.outputs.append(out.data.copy())
+            return out
+
+    backend.set_seed(41)
+    layer = RecordingAttention()
+    block = CheckpointBlock(layer)
+    block.train()
+    for step in range(3):
+        x = Tensor(np.random.randn(2, 4, 8), requires_grad=True)
+        before = len(layer.outputs)
+        out = block(x)
+        calls = len(layer.outputs)
+        if step:
+            assert calls - before == 1
+        out.backward(np.ones(out.shape))
+        assert len(layer.outputs) == calls + 1
+        np.testing.assert_array_equal(layer.outputs[-1], out.data)

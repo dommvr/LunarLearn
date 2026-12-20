@@ -139,7 +139,10 @@ class ConvND(BaseLayer):
                 biases.append(b)
 
         self.W = Parameter(xp.stack(weights), requires_grad=True)
+        self.W.unit_axes = (0, 1)
         self.b = Parameter(xp.concatenate(biases), requires_grad=True) if self.bias else None
+        if self.b is not None:
+            self.b.unit_axes = ()
         self._apply_param_settings()
         self._update_shape(input_shape)
 

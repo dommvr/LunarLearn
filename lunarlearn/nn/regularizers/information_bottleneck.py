@@ -1,5 +1,15 @@
 from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer
 from lunarlearn.core import ops
+from lunarlearn.core.backend import backend
+from lunarlearn.core.tensor.utils import ensure_tensor
+
+
+def _promote_statistic(value):
+    """Preserve higher precision and the gradient path to the encoder."""
+    tensor = ensure_tensor(value)
+    if tensor.dtype.itemsize < backend.xp.dtype(backend.DTYPE).itemsize:
+        return tensor.astype(backend.DTYPE)
+    return tensor
 
 
 class InformationBottleneck(BaseRegularizer):
@@ -7,7 +17,14 @@ class InformationBottleneck(BaseRegularizer):
     Variational Information Bottleneck (VIB) regularizer.
     Encourages compressed latent representations.
 
-    Assumes the model (or a layer) exposes parameters:
+    Args:
+        lam (float): KL penalty strength (default: 1e-4).
+        combine_mode (str): Base regularizer mode (default: 'override').
+            The model-level KL term is independent of local weight penalties.
+
+    Calling the regularizer on a model returns a scalar Tensor with
+    autocast suspended. Missing statistics raise ValueError.
+    The model or layer must expose broadcastable tensors or parameters:
         mu: mean of latent distribution
         logvar: log-variance of latent distribution
 
@@ -18,6 +35,22 @@ class InformationBottleneck(BaseRegularizer):
         super().__init__(combine_mode=combine_mode)
         self.lam = lam
 
+    def _model_loss(self, model):
+        """Return the scalar KL penalty or raise ValueError for missing latent statistics."""
+        mu = getattr(model, "mu", None)
+        logvar = getattr(model, "logvar", None)
+        if mu is None or logvar is None:
+            raise ValueError("InformationBottleneck requires both model.mu and model.logvar")
+        return self.loss(mu, logvar)
+
     def loss(self, mu, logvar):
-        kl = -0.5 * ops.sum(1 + logvar - mu**2 - ops.exp(logvar))
+        """Return scalar KL for broadcastable Tensor or Parameter inputs.
+
+        Autocast is suspended even for direct calls. Parameters use master
+        weights. Lower-precision statistics are promoted to backend.DTYPE
+        with gradients flowing back to the original encoder outputs.
+        """
+        mu = _promote_statistic(mu)
+        logvar = _promote_statistic(logvar)
+        kl = 0.5 * ops.sum(ops.power(mu, 2) + ops.exp(logvar) - logvar - 1)
         return self.lam * kl

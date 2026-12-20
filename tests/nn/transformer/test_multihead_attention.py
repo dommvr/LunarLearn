@@ -11,6 +11,7 @@ from lunarlearn.core import Tensor
 from lunarlearn.nn.transformer.attention import (
     CausalScaledDotProductAttention,
     FlashAttentionLike,
+    LinearAttention,
     LocalAttention,
 )
 from lunarlearn.nn.transformer.multihead_attention import MultiHeadAttention
@@ -236,3 +237,89 @@ def test_lazy_state_longer_table(lunar):
     actual, _, _ = fresh(x)
     assert fresh.attention.rel_bias.data.shape == bias.data.shape
     assert_close_torch(actual, expected)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
+def test_linear_projection_gradients(ops_backend, monkeypatch):
+    from lunarlearn.amp import amp
+
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    ops_backend.set_dtype("float32")
+    xp = ops_backend.xp
+    layer = MultiHeadAttention(16, 4, attention=LinearAttention)
+    x = Tensor(np.random.randn(2, 5, 16))
+    mask = Tensor(np.array([[0] * 5, [1] * 5]))
+    grad = xp.asarray(np.random.randn(*x.shape))
+    for mixed in (False, True):
+        layer.zero_grad()
+        ops_backend.set_mixed_precision(mixed)
+        with amp.autocast(enabled=mixed):
+            out, _, _ = layer(x, mask=mask)
+        assert out.dtype == (np.float16 if mixed else np.float32)
+        out.backward(grad.astype(out.dtype))
+        grads = [p.grad.copy() for p in (layer.Wq, layer.Wk, layer.Wv)]
+        if not mixed:
+            reference = grads
+        else:
+            for actual, expected in zip(grads, reference, strict=True):
+                assert xp.isfinite(actual).all()
+                assert_close_torch(actual, expected, rtol=0.01, atol=0.005)
+
+
+def test_linear_pad_mask(lunar):
+    from lunarlearn.nn.transformer.utils.masks import make_pad_mask
+
+    layer = MultiHeadAttention(12, 3, attention=LinearAttention)
+    values = np.random.randn(2, 5, 12)
+    grad = np.random.randn(*values.shape)
+    ids = np.array([[1, 2, 0, 0, 0], [0, 3, 4, 5, 6]])
+
+    def run(mask):
+        layer.zero_grad()
+        x = Tensor(values, requires_grad=True)
+        out, _, _ = layer(x, mask=mask)
+        out.backward(grad)
+        return [out.data, x.grad, *(p.grad.copy() for p in _projections(layer))]
+
+    expected = run(Tensor(ids != 0))
+    actual = run(make_pad_mask(Tensor(ids)))
+    for a, b in zip(actual, expected, strict=True):
+        assert_close_torch(a, b)
+
+
+@pytest.mark.parametrize("shape", [(2, 1, 5, 5), (2, 3, 1, 5)])
+def test_linear_rejects_non_key_mask(lunar, shape):
+    layer = MultiHeadAttention(12, 3, attention=LinearAttention)
+    with pytest.raises(ValueError) as error:
+        layer(Tensor(np.ones((2, 5, 12))), mask=Tensor(np.ones(shape)))
+    assert str(shape) in str(error.value)
+
+
+def test_relative_max_len(lunar):
+    layer = MultiHeadAttention(12, 3, pos_mode="relative", max_len=8)
+    x = Tensor(np.random.randn(2, 3, 12))
+    layer(x)
+    bias = layer.attention.rel_bias
+    assert bias.data.shape == (3, 15)
+    bias.data[...] = np.random.randn(3, 15)
+    expected, weights, _ = layer(x)
+    fresh = MultiHeadAttention(12, 3, pos_mode="relative", max_len=8)
+    fresh.load_state_dict(layer.state_dict())
+    actual, restored, _ = fresh(x)
+    assert_close_torch(actual, expected)
+    assert_close_torch(restored, weights)
+
+
+@pytest.mark.parametrize("value", [0, -1, 2.5, True])
+def test_invalid_relative_max_len(lunar, value):
+    with pytest.raises(ValueError) as exc:
+        MultiHeadAttention(12, 3, pos_mode="relative", max_len=value)
+    assert str(value) in str(exc.value)
+
+
+@pytest.mark.parametrize("value,width", [(None, 5), (1, 1), (np.int64(6), 11)])
+def test_valid_relative_max_len(lunar, value, width):
+    layer = MultiHeadAttention(12, 3, pos_mode="relative", max_len=value)
+    layer(Tensor(np.random.randn(2, 3, 12)))
+    assert layer.attention.rel_bias.shape == (3, width)

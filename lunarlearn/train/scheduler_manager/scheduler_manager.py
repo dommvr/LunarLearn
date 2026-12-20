@@ -53,21 +53,19 @@ class SchedulerManager:
         if self.deep_supervision is not None:
             self.auto_register_deep_supervision()
 
-    def step(self, epoch=None, batch=None):
-        """
-        Advance schedulers for the current training step.
+    def step(self, epoch=None, batch=None, metric=None):
+        """Dispatch a zero-based epoch, global update index or end-of-epoch loss.
 
-        - Call with epoch != None to update only epoch-based schedulers.
-        - Call with batch != None to update only batch-based schedulers.
+        Args:
+            epoch (int or None): Epoch about to start.
+            batch (int or None): Completed updates before the next group.
+            metric (float or None): Validation or training loss after the epoch.
         """
-        if epoch is not None:
-            # Step only epoch-based schedulers
-            for sched in self.schedulers:
-                if sched.mode == "epoch":
-                    sched.step(epoch)
-
-        if batch is not None:
-            # Step only batch-based schedulers
-            for sched in self.schedulers:
-                if sched.mode == "batch":
-                    sched.step(batch)
+        for sched in self.schedulers:
+            if getattr(sched, "requires_metric", False) is True:
+                if metric is not None:
+                    sched.step(metric)
+            elif epoch is not None and sched.mode == "epoch":
+                sched.step(epoch)
+            elif batch is not None and sched.mode in ("step", "batch"):
+                sched.step(batch)

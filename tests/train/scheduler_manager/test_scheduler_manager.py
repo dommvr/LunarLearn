@@ -72,3 +72,17 @@ def test_manual_optimizer_and_deep_supervision_dispatch():
     opt.step.assert_called_once_with(3)
     manual.step.assert_called_once_with(2)
     head.step.assert_called_once_with(2)
+
+
+@pytest.mark.parametrize("mode", [
+    pytest.param("step"), "batch",
+])
+def test_optimizer_step_dispatch(mode):
+    manager = SchedulerManager()
+    scheduler = SimpleNamespace(mode=mode, step=Mock())
+    manager.register(scheduler)
+    manager.step(epoch=0)
+    scheduler.step.assert_not_called()
+    manager.step(batch=0)
+    manager.step(batch=4)
+    assert [call.args for call in scheduler.step.call_args_list] == [(0,), (4,)]

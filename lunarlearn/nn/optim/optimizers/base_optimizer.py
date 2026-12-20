@@ -48,8 +48,24 @@ class BaseOptimizer(Stateful):
         if "scheduler" in state and self.scheduler is not None:
             self.scheduler.load_state_dict(state["scheduler"])
     
-    def _iter_params(self, params):
-        """Yield trainable Parameter objects from a params list."""
+    @staticmethod
+    def _unit_reduce_axes(param):
+        """Return axes within one output unit, or None for a scalar or vector.
+
+        A bias of shape (out, 1) with unit_axes=() is a single vector.
+        A dense (out, in) matrix reduces axis 1, its transpose axis 0.
+        Grouped kernels (G, out, in, *k) keep axes (0, 1), transposed
+        kernels (G, in, out, *k) keep (0, 2). Unmarked weights keep axis 0.
+        """
+        ndim = param.data.ndim
+        if ndim <= 1 or param.unit_axes == ():
+            return None
+        units = param.unit_axes if param.unit_axes is not None else (0,)
+        return tuple(axis for axis in range(ndim) if axis not in units)
+
+    @staticmethod
+    def _parameter_entries(params):
+        """Unpack parameters and optional layer context without training filters."""
         for desc in params:
             if isinstance(desc, dict):
                 param = desc["param"]
@@ -58,8 +74,12 @@ class BaseOptimizer(Stateful):
                 param = desc
                 layer = None
 
-            if not isinstance(param, Parameter):
-                continue
+            if isinstance(param, Parameter):
+                yield param, layer
+
+    def _iter_params(self, params):
+        """Yield trainable parameters with gradients and optimizer overrides."""
+        for param, layer in self._parameter_entries(params):
             if param.grad is None:
                 continue
 
@@ -94,28 +114,15 @@ class BaseOptimizer(Stateful):
 
         return lr * scale
     
-    def _apply_weight_decay(self, param, layer=None, lr=None):
-        """Decay the current weights in place before the gradient update.
-
-        For enabled decay, weights change by `-lr * wd * weights`. The decay
-        coefficient comes from the parameter, layer, or optimizer, in that order.
-        The parameter and layer decay scales both multiply this coefficient.
-        """
-        wd = 0.0
-
-        if getattr(param, "decay_exempt", False):
-            return
-        if getattr(param, "frozen", False):
-            return
-        if layer is not None:
-            if getattr(layer, "decay_exempt", False):
-                return
-            if getattr(layer, "frozen", False):
-                return
-        
+    def _get_weight_decay(self, param, layer=None):
+        """Return the scaled parameter, layer or optimizer decay without changing weights."""
         if not self.enable_weight_decay:
-            return
+            return 0.0
+        for source in (param, layer):
+            if getattr(source, "decay_exempt", False) or getattr(source, "frozen", False):
+                return 0.0
 
+        wd = 0.0
         # 1. Per-param setting
         if getattr(param, "weight_decay", None) is not None:
             wd = param.weight_decay
@@ -130,11 +137,19 @@ class BaseOptimizer(Stateful):
 
         # If no weight decay, bail out
         if wd == 0.0:
-            return
-        
+            return 0.0
+
         wd = wd * getattr(param, "weight_decay_scale", 1.0)
         if layer is not None:
             wd = wd * getattr(layer, "weight_decay_scale", 1.0)
+
+        return wd
+
+    def _apply_weight_decay(self, param, layer=None, lr=None):
+        """Subtract lr * wd * weights in place before the gradient update."""
+        wd = self._get_weight_decay(param, layer)
+        if wd == 0.0:
+            return
 
         # Resolve LR if not passed
         if lr is None:
