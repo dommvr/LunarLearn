@@ -360,10 +360,11 @@ jest przegląd C (prompt `<ID>N-C` albo `<ID>-C`), poza F3.12. K i Z opisuje STA
 | F3.25a | T+N | Po przeglądzie F3.25N-C: jednostki wag (`unit_axes`) w GroupLasso, Orthogonal, NuclearNorm, SpectralNorm i MaxNorm, domyślna oś MaxNorm (D-120), MaxNorm po zmianie urządzenia, kara w `autocast` na wagach głównych | wzór w torch na wagach w układzie torch, publikacje | K-567, K-568, K-569 | Codex · high, C: Claude Code · high |
 | F3.25b | T+N | Po przeglądzie F3.25a-C: λ jako liczba w L1, L2, Orthogonal, NuclearNorm i SpectralNorm, KL na statystykach float16 w precyzji wag głównych, wektor bez `unit_axes` jako jedna jednostka (D-121), `loss(param)` wprost w `autocast` na wagach głównych | wzór w torch | K-570, K-571, K-572, K-573 | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F3.26 | T, N | WeightNorm, SpectralNorm i warstwa-wrapper (D-007, D-077), a także para (h, c) w `initial_state` LSTM (D-099) | torch | K-015, K-097, K-399, K-400, K-480, K-575–K-577 | Codex · xhigh, C: Claude Code · xhigh |
+| F3.26a | T+N | Po przeglądzie F3.26N-C: jednostka wagi w `WeightNorm` i `SpectralNorm` według `unit_axes` (D-122), `initialize(input_shape)` warstwy-wrappera, komunikat o parze (h, c) w LSTM | natywne `torch.nn.Conv*d`, `ConvTranspose*d` i `Linear` z `weight_norm` i `spectral_norm`, wzór w układzie jednostek | K-578, K-579, K-580 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F3.27 | R | Punkt kontrolny F3 → rozpisanie F4 | | | Claude Code · xhigh · pod RTX 4090 |
 
 **Zależności:** F3.1 → F3.6, F3.9 (`CheckpointBlock`) i F3.13. F3.2 → F3.2a → F3.9. F3.3 → F3.4, F3.7, F3.9 (`ConvPatchEmbedding`), F3.15 (ConvLSTM), F3.17 i F3.18. F3.15 → F3.15a. F3.17 → F3.17a. F3.18 → F3.18a. F3.19 → F3.19a.
-F3.5 → F3.6 i F3.17. F3.8 → F3.8a → F3.11 i F3.13. F3.14b → F3.15 (testy pamięci stanów) i F3.26 (iteracja potęgowa). F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.21a → F3.22 → F3.22a. F3.23 → F3.24 → F3.24a. F3.25 → F3.25a → F3.25b. Zadania F3.16 i F3.20–F3.26 nie zależą
+F3.5 → F3.6 i F3.17. F3.8 → F3.8a → F3.11 i F3.13. F3.14b → F3.15 (testy pamięci stanów) i F3.26 (iteracja potęgowa). F3.8 → F3.9–F3.11 i F3.19. F3.10 → F3.11 i F3.19. F3.20 → F3.21 → F3.21a → F3.22 → F3.22a. F3.23 → F3.24 → F3.24a. F3.25 → F3.25a → F3.25b. F3.26 → F3.26a. Zadania F3.16 i F3.20–F3.26 nie zależą
 od warstw, więc mogą iść wcześniej, gdy inne zadanie utknie.
 
 **Dlaczego ta kolejność:** M2 i M3 powstają w pierwszej połowie fazy. Rdzeń idzie pierwszy, bo bez zwalniania grafu CNN z partią 128 nie mieści się w 6 GB (K-354).
@@ -3196,6 +3197,73 @@ Oprócz punktów szablonu sprawdź:
    nie zmienia skali w kroku optymalizatora? Czy zmiana w `nn/layers/base_layer.py` jest minimalna i nie zmienia innych ustawień `set_param`?
 ```
 
+#### F3.26a — jednostka wagi w normalizacjach, `initialize` wrappera, komunikat LSTM (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F3.26a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2.
+Przeczytaj też wstęp „Faza F3” w §6 i w docs/STATUS.md D-007, D-110, D-111, D-120, D-122, K-578–K-580 oraz „Przegląd F3.26N-C”.
+Zakres testów: tests/nn/normalization/test_reparametrization.py, tests/nn/layers/test_spectralnorm.py i tests/nn/layers/test_recurrent.py.
+Istniejących testów nie zmieniaj, z dwoma wyjątkami:
+(1) D-122 zmienia wyrocznię wrappera na splocie grupowym. W `test_wrapper_against_torch` i `test_wrapper_five_steps` (przypadek conv) przestaw ją na układ
+    jednostek i oznacz te przypadki xfail(strict=True) z K-578.
+(2) Usuń nieaktualne komentarze o K-097 i K-400 przy zdjętych xfail (test_reparametrization.py, test_spectralnorm.py).
+Testy z jawnym `dim` (int) zostają bez zmian, bo jawne `dim` działa jak dotąd.
+Zakres naprawy: lunarlearn/nn/normalization/weightnorm.py i spectralnorm.py, nn/layers/spectralnorm.py, nn/layers/recurrent_base.py (tylko komunikat K-580).
+`Parameter`, `BaseLayer`, `CheckpointBlock`, regularyzatory i optymalizatory bez zmian.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają na obecnym kodzie, oznacz xfail(strict=True) z K.
+1. K-578 (D-122): `set_param("W", normalization=cls)` bez `dim`, dla `WeightNorm` i `SpectralNorm`, na następujących warstwach: `Dense` z `transpose_weight`
+   i bez, `Conv1D`–`Conv3D` oraz `Conv1DTranspose`–`Conv3DTranspose`, każda z groups 1 i 2. Wyrocznia:
+   - `Dense`: natywny `nn.Linear`;
+   - `ConvND`: natywny `nn.Conv{1,2,3}d(groups=G)` z wagą `W.flatten(0, 1)` oraz `weight_norm` albo `spectral_norm` z dim=0;
+   - `ConvTransposeND`: wzór na wadze w układzie jednostek (G·out/G wierszy), a przy groups 1 także natywny `ConvTranspose*d`
+     z `weight_norm(dim=1)` i `spectral_norm(dim=1)`;
+   - u przekazuj do torch tak jak w istniejących testach.
+   Porównaj wynik oraz gradienty x, W, g i b, a także u po 2 krokach SGD. g ma osie jednostek, a na pozostałych osiach rozmiar 1 (`Conv2D`: (G, out/G, 1, 1, 1)),
+   i `unit_axes == ()`. Długość u to liczba jednostek. Wrapper `SpectralNorm(layer)` daje ten sam wynik co `set_param` bez `dim`.
+   Goły `Parameter` 2D z `unit_axes=None` dostaje oś 0 jak dziś. Z `unit_axes=()` cały tensor jest jedną jednostką: g ma kształt (1, …, 1), a σ = ‖w‖.
+   Krotka `dim` działa jak `unit_axes` o tych osiach. `dim` spoza zakresu albo powtórzona oś daje `ValueError`.
+   Marker `gpu`: `Conv2D` z groups 2 dla obu klas w float32.
+2. K-579: `SpectralNorm(Dense(3)).initialize((4,))` i `CheckpointBlock(SpectralNorm(Dense(3))).initialize((4,))` tworzą W z normalizacją bez forwardu.
+   Następny forward daje ten sam wynik i to samo u co warstwa zainicjalizowana leniwie z tym samym stanem. `output_shape` wrappera jest równe `output_shape`
+   warstwy po `initialize` i po forwardzie. Wrapper nadal wywołuje warstwę raz na forward.
+3. K-580: komunikat o parze LSTM podaje otrzymany typ oraz kształt (tensor) albo długość (krotka, lista).
+Kontrola czułości: domyślne `dim=0`, tylko ostatnia oś jednostki (dawne `dim=None`), oś grup za osią out w wierszach macierzy, g bez jedynek na osiach redukcji,
+`initialize` wrappera bez delegacji, `output_shape` bez kopiowania, komunikat LSTM bez otrzymanej wartości.
+
+COMMIT 2 — naprawa.
+- K-578 (D-122): `WeightNorm(param, dim=None, epsilon=1e-8)` i `SpectralNorm(param, dim=None, n_iter=1, epsilon=1e-12)`. `dim=None` oznacza osie
+  `param.unit_axes` (`None` → (0,), `()` → jedna jednostka). Jawne `dim` może być liczbą albo krotką liczb i wskazuje te osie.
+  `WeightNorm` redukuje po pozostałych osiach z `keepdims`. `SpectralNorm` przestawia osie jednostek na początek i spłaszcza wagę do (liczba jednostek, reszta),
+  jak `_unit_matrix` w nn/regularizers/base_regularizer.py (D-120). Nie importuj z regularyzatorów, jeśli powstaje cykl. Wtedy wystarczy mały pomocnik lokalny.
+  Iteracja potęgowa zostaje tylko w nn/normalization/spectralnorm.py (D-007). Wrapper nie podaje `dim`. Docstringi opisują jednostki i układ splotów
+  oraz różnicę względem torch dla grupowych splotów transponowanych.
+- K-579: `SpectralNorm.initialize(input_shape)` deleguje do `self.layer.initialize(input_shape)`, a normalizację podpina `set_param` z konstruktora wrappera.
+  Podpięcie do gotowej W przenieś do metody prywatnej. `output_shape` wrappera bierz z warstwy. Konstruktor bez zmian.
+- K-580: np. `LSTM initial_state must be a pair (h, c) of hidden and cell states, got Tensor of shape (2, 4)`.
+Zmiany zachowania dopisz do D-122. Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Uzupełnij angielskie docstringi zmienionych klas.
+```
+
+##### F3.26a-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F3.26a na gałęzi rework: jednostka wagi w normalizacjach (D-122), `initialize` wrappera, komunikat LSTM. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F3” w §6 i prompt F3.26a. Zakres: commity z `git log --oneline --grep="^F3.26a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Losowe `Dense`, `Conv1D`–`Conv3D` i `Conv1DTranspose`–`Conv3DTranspose` z groups 1, 2 i 4, bez `dim`. Wynik, gradienty i 20 kroków SGD porównaj z natywnym torch
+   (zwykłe sploty i `Dense`) albo z wyrocznią w układzie jednostek (sploty transponowane), na CPU i GPU. Regularyzator i normalizacja SpectralNorm muszą dawać
+   na tej samej wadze ten sam σ po zbieżności.
+2. Jawne `dim` (int) daje wynik sprzed zmiany, a `unit_axes` None i () działają jak w D-122.
+3. `initialize(input_shape)` wrappera: wywołanie wprost, w `CheckpointBlock` i po `load_state_dict` do leniwej warstwy. Jeden forward warstwy na wywołanie wrappera.
+4. Diff testów. W commicie testów dozwolone są tylko zmiana wyroczni wrappera dla splotu grupowego i komentarze opisane w prompcie. W naprawie wyłącznie zdjęte markery xfail.
+```
+
 #### F3.27 — punkt kontrolny F3 (R)
 
 **Agent · effort:** Claude Code · xhigh · **pod RTX 4090** (pod tworzy i zatrzymuje właściciel, `docs/REMOTE_GPU.md` §5, D-090)
@@ -3205,7 +3273,7 @@ Punkt kontrolny po fazie F3 (zadanie F3.27). Szablon: docs/PLAN.md §5.5 — obo
 Typ R: nie edytuj kodu biblioteki ani testów.
 
 Dodatkowo:
-- potwierdź M2 i M3 na aktualnym kodzie, bo F3.14b i F3.15–F3.26 zmieniały rdzeń, `Trainer`, schedulery i optymalizatory. Pełne treningi uruchom na podzie
+- potwierdź M2 i M3 na aktualnym kodzie, bo F3.14b i F3.15–F3.26a zmieniały rdzeń, `Trainer`, schedulery i optymalizatory. Pełne treningi uruchom na podzie
   (`start`, AGENTS.md §4.1) i porównaj z wynikami RTX 4090 z F3.6 i F3.13. Powtórz pomiar K-421 z „Punktu kontrolnego F3.14” w STATUS.md;
 - rozpisz F4 na podstawie szkicu z §4: tabela i sekcja „Faza F4” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F4;
 - przed pisaniem promptów wykonaj sondę każdej części F4: callbacki, metryki, History, zapis i odczyt, FreezeManager. Wpisz do promptów wszystkie
@@ -3343,3 +3411,4 @@ Commit: "W{n}: ...".
 | 2026-12-20 | Przegląd F3.25a-C: nowe zadanie F3.25b (T+N, K-570–K-573, D-121) po F3.25a-C, a przed F3.26 w tabeli F3 i §6, z opcjonalnym przeglądem F3.25b-C. Zależność F3.25a → F3.25b. | Właściciel przyjął Z-125 i rekomendowany wariant (a) Q-37 (D-121). Kary L1, L2, Orthogonal, NuclearNorm i SpectralNorm zapisują λ w dtype backendu z konstruktora, KL na statystykach float16 traci λ = 1e-8, a `loss(param)` wprost w `autocast` liczy w float16. Goły wektor bez `unit_axes` był w regularyzatorach zbiorem jednostek po jednym elemencie, a w optymalizatorach jedną jednostką. |
 | 2026-12-20 | F3.25b: K-574 dopisane do szkicu F4 (zapis i odczyt) oraz do listy K w prompcie F3.27. | Właściciel przyjął Z-126. `BaseRegularizer.state_dict` zapisuje tylko bezpośrednie skalary i tablice, więc stan ElasticNet i kar złożonych gubi λ składowych. Format zagnieżdżonego stanu należy do zapisu i odczytu w F4. |
 | 2026-12-20 | F3.26: K-575–K-577 dopisane do tabeli F3, F3.26N i F3.26N-C (pkt 6). Zakres F3.26N obejmuje minimalną zmianę w `nn/layers/base_layer.py` (`_apply_param_settings`) dla K-576. | Właściciel przyjął Z-127. Testy F3.26 wykryły odczyt u ze stanu GPU na CPU (K-575), zmianę u po `eval()` przy normalizacji podpiętej przez `set_param`, która nie zna trybu warstwy (K-576), i g z `WeightNorm` bez ustawień wagi, przez co zamrożona waga nadal zmienia skalę (K-577). K-576 i K-577 zasłania dziś K-097. |
+| 2026-12-20 | Przegląd F3.26N-C: nowe zadanie F3.26a (T+N, K-578–K-580, D-122) po F3.26N-C, a przed F3.27 w tabeli F3 i §6, z opcjonalnym przeglądem F3.26a-C. Zależność F3.26 → F3.26a. F3.27 obejmuje zmiany z F3.26a. | Właściciel przyjął Q-38 (a) z rekomendacją (D-122) i Z-129. Domyślne `dim=0` na splocie (G, out, in, *k) dzieliło przez normę Frobeniusa i dawało jedną skalę na cały splot. Przy grupach jednostka różniła się od torch `Conv2d(groups)` i od regularyzatorów (D-120). `initialize` wrappera przyjmował `Parameter` zamiast kształtu wejścia. |
