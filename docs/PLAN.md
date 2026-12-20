@@ -2844,6 +2844,10 @@ oraz dla K-549–K-555 nn/optim/schedulers/ (gradual_warmup.py, onecycle_lr.py, 
 - K-553: `state_dict` zapisuje skalary NumPy (`np.generic`) jak liczby Pythona.
 - K-554: `_decay_progress` zwraca 1 dla `end <= start`, a rozgrzewka dłuższa od całości zgłasza `ValueError` w konstruktorze.
 - K-555: `ValueError` z wartością i zakresem, jak w warstwach.
+- Q-34 (D-117, Z-121): poza zdjęciem markerów xfail wolno zmienić w testach tylko jedno. W `tests/train/test_trainer.py` (`test_scheduler_indices`, F2.6a)
+  oczekiwanie dla schedulera `batch` zmień z `[(0,), (1,), (2,)] * 2` na `[(0,), (1,), (2,), (3,), (4,), (5,)]`. Asercja epok `[(0,), (1,)]` zostaje.
+  Zrób to w osobnym commicie `F3.24N: …` z uzasadnieniem z D-075. Test używa `Mock`, który ma każdy atrybut. Znacznik metryki sprawdzaj więc tak,
+  żeby `Mock(mode="epoch")` nie dostał metryki, np. przez porównanie `is True`.
 Nowe zachowanie `Trainer` dopisz do D-075.
 ```
 
@@ -2862,6 +2866,7 @@ Oprócz punktów szablonu sprawdź:
 3. `LRFinder` na modelu z BatchNorm, Dropout i optymalizatorem przypiętym do warstwy: czy cały stan wraca?
 4. K-549–K-555: `GradualWarmup` z każdym rodzajem `after_scheduler` (formuła, `ReduceLROnPlateau`, `AdaS`) w treningu i po wznowieniu, `OneCycleLR` z każdym
    optymalizatorem, który ma `momentum`, `beta` albo `beta1`, oraz skrajne argumenty z przeglądu F3.23N-C.
+5. Diff testów w F3.24N: tylko zdjęte markery xfail i zmiana oczekiwania dla `batch` w `test_scheduler_indices` (D-117). Asercja epok bez zmian.
 ```
 
 #### F3.25 — regularyzatory wag (T)
