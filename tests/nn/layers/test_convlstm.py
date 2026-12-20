@@ -165,7 +165,7 @@ def test_conv_checkpoint_batches(lunar, stateful):
 def test_conv_legacy_state(lunar):
     layer = ConvLSTM(2, stateful=True)
     legacy = {key: _random(2, 2, 4, 5).state_dict() for key in ("h_state", "c_state")}
-    layer.load_state_dict(legacy)
+    layer.load_state_dict(legacy, strict=False)
     assert legacy.keys().isdisjoint(getattr(layer, "_pending_state", {}))
     assert legacy.keys().isdisjoint(layer.state_dict())
 

@@ -520,7 +520,7 @@ def test_stateful_checkpoint(lunar, cls):
 def test_legacy_state(lunar, cls):
     layer = cls(4, stateful=True)
     h = _random(2, 4).state_dict()
-    layer.load_state_dict({"h_state": (h, h) if cls is LSTM else h})
+    layer.load_state_dict({"h_state": (h, h) if cls is LSTM else h}, strict=False)
     assert "h_state" not in getattr(layer, "_pending_state", {})
     assert "h_state" not in layer.state_dict()
 

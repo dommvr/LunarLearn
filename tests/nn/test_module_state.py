@@ -49,7 +49,6 @@ def _reference(kind, model):
 
 @pytest.mark.parametrize("kind", ["seq", "list"])
 @pytest.mark.parametrize("strict", [True, False])
-@pytest.mark.xfail(strict=True, reason="K-592")
 def test_all_key_differences(lunar, kind, strict):
     source, target = _container(kind), _container(kind)
     target.get_submodule("0").b.data[...] = -2
@@ -98,7 +97,6 @@ def test_all_key_differences(lunar, kind, strict):
 
 
 @pytest.mark.parametrize("key", ["b", "extra", "obsolete"])
-@pytest.mark.xfail(strict=True, reason="K-592")
 def test_default_strict(lunar, key):
     model = _container("seq")
     state = model.state_dict()
@@ -112,7 +110,6 @@ def test_default_strict(lunar, key):
 
 
 @pytest.mark.parametrize("strict", [True, False])
-@pytest.mark.xfail(strict=True, reason="K-592")
 def test_wrong_child_type_is_atomic(lunar, strict):
     model = _container("seq")
     before = model.state_dict()
@@ -142,7 +139,6 @@ def test_missing_settings_are_optional(lunar):
 
 
 @pytest.mark.parametrize("strict", [True, False])
-@pytest.mark.xfail(strict=True, reason="K-592")
 def test_complete_layer_state(lunar, strict):
     source, target = _container("seq"), _container("seq")
     layer = target.get_submodule("0")
@@ -154,7 +150,6 @@ def test_complete_layer_state(lunar, strict):
     np.testing.assert_array_equal(layer.W.data, state["W"]["master_data"])
 
 
-@pytest.mark.xfail(strict=True, reason="K-592")
 def test_nested_module_error_is_atomic(lunar):
     model = Module()
     model.block = _container("seq")
@@ -175,8 +170,8 @@ def test_nested_module_error_is_atomic(lunar):
 @pytest.mark.parametrize("lazy", [False, True])
 # K-592 masks K-447 until the loader accepts strict=False.
 @pytest.mark.parametrize("strict", [
-    pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-447")),
-    pytest.param(False, marks=pytest.mark.xfail(strict=True, reason="K-592")),
+    pytest.param(True),
+    pytest.param(False),
 ])
 def test_shape_mismatch(lunar, case, lazy, strict):
     x = Tensor(np.arange(24.).reshape(2, 3, 4))
@@ -234,7 +229,6 @@ class _Affine(BaseLayer):
         return x * self.scale.to_compute() + self.offset.to_compute()
 
 
-@pytest.mark.xfail(strict=True, reason="K-305")
 def test_partly_lazy_layer(lunar):
     source, target = _Affine(), _Affine()
     x = Tensor(np.arange(6.).reshape(2, 3))
@@ -249,8 +243,8 @@ def test_partly_lazy_layer(lunar):
 
 # K-592 masks K-328 until the loader accepts strict=False.
 @pytest.mark.parametrize("strict", [
-    pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-328")),
-    pytest.param(False, marks=pytest.mark.xfail(strict=True, reason="K-592")),
+    pytest.param(True),
+    pytest.param(False),
 ])
 def test_legacy_dropout(lunar, strict):
     layer = Dropout(0.5)
@@ -280,7 +274,6 @@ class _Parent(Module):
 
 
 @pytest.mark.parametrize("kind", ["direct", "list", "seq", "modules"])
-@pytest.mark.xfail(strict=True, reason="K-302")
 def test_parent_cycle(lunar, kind):
     source, target = _Parent(kind), _Parent(kind)
     x = Tensor(np.arange(6.).reshape(2, 3))
@@ -314,7 +307,7 @@ def _decoder():
 @pytest.mark.parametrize("warm", [False, True])
 @pytest.mark.parametrize("changed", [
     None,
-    *[pytest.param(name, marks=pytest.mark.xfail(strict=True, reason="K-471"))
+    *[pytest.param(name)
       for name in ("linear", "enc_embedding", "dec_embedding")],
 ])
 def test_tied_weight(lunar, warm, changed):
@@ -416,7 +409,6 @@ def test_first_forward_across_devices(lunar, gpu, factory, shape, start, end):
 
 
 @pytest.mark.parametrize("kind", ["seq", "list", "module"])
-@pytest.mark.xfail(strict=True, reason="K-592")
 def test_complete_state_returns_empty_lists(lunar, kind):
     if kind == "module":
         model = Module()

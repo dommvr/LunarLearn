@@ -8,6 +8,13 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 
 
+def _check_state_shape(value, expected, path):
+    """Reject broadcasting when restoring a weight, gradient or buffer."""
+    shape = value.shape if hasattr(value, "shape") else np.shape(value)
+    if shape != expected:
+        raise ValueError(f"Cannot load '{path}': expected shape {expected}, got {shape}")
+
+
 def _check_real_list(values, dtype):
     """Reject the array of a complex list if a cast to dtype would drop its imaginary parts."""
     # A cast to bool uses both parts, as bool(1j) is True
@@ -179,7 +186,6 @@ class Tensor(Stateful):
         self._activation_hooks = []
         self._grad_hooks = []
         self._retain_grad = False
-        self.skip_grad = False
         self.is_leaf = True
         self._backward = lambda grad_out: None
         self._prev = ()
@@ -189,18 +195,32 @@ class Tensor(Stateful):
             scope.add(self)
 
     def state_dict(self):
+        """Return the data, gradient and tracking flag, without the autograd graph."""
         return {
             "data": self.data,
             "grad": self.grad,
             "requires_grad": self.requires_grad
         }
     
-    def load_state_dict(self, state):
-        """Restore data, gradient and tracking flag. Complex autograd state raises ValueError."""
+    def _validate_state_dict(self, state, path):
+        for field in ("data", "grad"):
+            if field in state and not (field == "grad" and state[field] is None):
+                _check_state_shape(state[field], self.shape, f"{path}.{field}")
         if state.get("requires_grad", self.requires_grad) and (
             np.iscomplexobj(state.get("data")) or np.iscomplexobj(state.get("grad"))
         ):
             raise ValueError("Cannot load complex data or gradients into a tensor that tracks gradients.")
+
+    def load_state_dict(self, state):
+        """Restore data, gradient and tracking flag from a dict on either device.
+
+        Data and non-None gradients must match the tensor shape exactly.
+        A shape mismatch or complex autograd state raises ValueError before any write.
+        """
+        self._validate_state_dict(state, "Tensor")
+        self._apply_state_dict(state)
+
+    def _apply_state_dict(self, state):
         if "data" in state:
             self.data[...] = backend.to_device(state["data"], self.device)
         if "grad" in state:

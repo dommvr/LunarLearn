@@ -999,7 +999,6 @@ def test_tensor_state_roundtrip_over_existing_tensor(lunar, with_grad):
 
 @pytest.mark.parametrize("field", ["data", "grad"])
 @pytest.mark.parametrize("saved", [(1,), (2, 3)])
-@pytest.mark.xfail(strict=True, reason="K-447")
 def test_tensor_load_shape_mismatch(lunar, field, saved):
     target = lunar.Tensor(np.arange(3.), requires_grad=True)
     target.grad = np.full(3, 2.)

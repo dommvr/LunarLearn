@@ -12,17 +12,11 @@ class ModuleList(BaseLayer):
         # store list of submodules (EncoderBlock, DecoderBlock, etc.)
         self._modules = list(modules) if modules is not None else []
 
-    def state_dict(self):
-        out = {"_type": self.__class__.__name__, "num_modules": len(self._modules)}
-        for i, module in enumerate(self._modules):
-            out[str(i)] = module.state_dict()
-        return out
-    
-    def load_state_dict(self, state):
-        for i, module in enumerate(self._modules):
-            key = str(i)
-            if key in state:
-                module.load_state_dict(state[key])
+    def _state_metadata(self):
+        return {"num_modules": len(self._modules)}
+
+    def _named_state_items(self):
+        return ((str(i), child) for i, child in enumerate(self._modules))
 
     def append(self, module):
         """Add a new submodule to the list."""
@@ -85,17 +79,11 @@ class Sequential(Module):
         super().__init__()
         self._layers = list(layers)
 
-    def state_dict(self):
-        out = {"_type": self.__class__.__name__, "num_layers": len(self._layers)}
-        for i, layer in enumerate(self._layers):
-            out[str(i)] = layer.state_dict()
-        return out
-    
-    def load_state_dict(self, state):
-        for i, layer in enumerate(self._layers):
-            key = str(i)
-            if key in state:
-                layer.load_state_dict(state[key])
+    def _state_metadata(self):
+        return {"num_layers": len(self._layers)}
+
+    def _named_state_items(self):
+        return ((str(i), child) for i, child in enumerate(self._layers))
 
     def add(self, layer: BaseLayer):
         """Append a new layer to the container."""

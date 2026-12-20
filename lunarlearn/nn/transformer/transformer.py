@@ -126,6 +126,33 @@ class Transformer(BaseLayer):
         self.encoder_only = encoder_only
         self.decoder_only = decoder_only
 
+    def _plan_load(self, plan, state, prefix):
+        # The projection acquires the embedding's Parameter only on the first forward.
+        # Check the future alias as well as aliases that already exist.
+        names = ("enc_embedding", "dec_embedding", "linear")
+        weight = None
+        for name in names:
+            child = state.get(name)
+            if isinstance(child, dict) and "W" in child:
+                weight = child["W"]
+                plan.check_copy((id(self), "W"), f"{prefix}{name}.W", weight)
+
+        # A partial checkpoint may have only the projection's copy. The first
+        # lookup needs that weight before the projection itself is initialized.
+        if weight is not None and self.linear.W is None:
+            for name in names:
+                child = state.get(name)
+                if isinstance(child, dict) and "W" not in child and getattr(self, name).W is None:
+                    # encoder() alone leaves the projection uninitialized. Its
+                    # bias and tied weight first appear together in forward().
+                    if name == "linear" and "b" not in child:
+                        continue
+                    plan.missing.append(f"{prefix}{name}.W")
+                    state[name] = {**child, "W": weight}
+            if not plan.strict and "enc_embedding" not in state and "dec_embedding" not in state:
+                plan.module(self.enc_embedding, {"W": weight}, prefix + "enc_embedding")
+        super()._plan_load(plan, state, prefix)
+
     def encoder(self, src: Tensor, mask=None, return_attn=False):
         """Encode source IDs (B, S) with an optional key mask.
 

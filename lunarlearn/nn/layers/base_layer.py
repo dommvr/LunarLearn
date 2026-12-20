@@ -1,11 +1,11 @@
-from functools import wraps
+from functools import partial, wraps
 from reprlib import recursive_repr
 
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 from lunarlearn.core.tensor.parameter import Parameter
 from lunarlearn.core.tensor.tensor import Tensor
-from lunarlearn.nn.module import Module, _restore, _snapshot
+from lunarlearn.nn.module import Module, _contains_model_members, _snapshot, _StateLoad
 
 
 def _has_state(value):
@@ -25,17 +25,25 @@ class BaseLayer(Module):
 
         @wraps(initialize)
         def initialize_with_state(self, *args, **kwargs):
-            if not hasattr(self, "_pending_state") or getattr(self, "_applying_lazy_state", False):
+            # A subclass may call super().initialize() before creating its own weights.
+            if getattr(self, "_initializing", False):
                 return initialize(self, *args, **kwargs)
 
-            # Wait for the outermost initializer if a subclass calls super().initialize().
-            self._applying_lazy_state = True
+            before = vars(self).copy() if hasattr(self, "_pending_state") else None
+            self._initializing = True
             try:
                 result = initialize(self, *args, **kwargs)
                 self.apply_pending_state_if_any()
+                self._initialized = True
                 return result
+            except Exception:
+                # A failed check must not leave new weights that bypass the next initialization.
+                if before is not None:
+                    vars(self).clear()
+                    vars(self).update(before)
+                raise
             finally:
-                del self._applying_lazy_state
+                vars(self).pop("_initializing", None)
 
         cls.initialize = initialize_with_state
 
@@ -89,8 +97,13 @@ class BaseLayer(Module):
             "decay_exempt"
         ]
 
+    def _awaiting_initialization(self):
+        return type(self).initialize is not BaseLayer.initialize and not getattr(self, "_initialized", False)
+
     def is_initialized(self):
-        """Return whether this layer has created parameters of its own."""
+        """Return whether the layer has finished creating its own parameters."""
+        if self._awaiting_initialization():
+            return False
         return any(isinstance(value, Parameter) for _, value in self._named_members())
 
     def _parameter_layer(self):
@@ -101,48 +114,67 @@ class BaseLayer(Module):
             if _has_state(value):
                 yield name, value
 
-    def state_dict(self):
-        """Return a snapshot of layer state, including any deferred weights."""
-        out = {"_type": self.__class__.__name__}
-        out.update(_snapshot(getattr(self, "_pending_state", {})))
-        for name, obj in self._named_state_items():
-            out[name] = _snapshot(obj)
         for name in self._state_fields:
             value = getattr(self, name, None)
-            if value is not None:
-                out[name] = _snapshot(value)
-        return out
+            if value is not None and not _has_state(value):
+                yield name, value
 
-    def load_state_dict(self, state):
-        """Restore existing state and defer missing weights until initialization.
+    def _plan_load(self, plan, state, prefix):
+        if self._child_sequence_name:
+            return super()._plan_load(plan, state, prefix)
 
-        Raises ValueError for incompatible lengths of module or parameter sequences.
-        """
-        existing = dict(self._named_state_items())
+        current = dict(self._named_state_items())
+        for name in self._state_fields:
+            current.setdefault(name, getattr(self, name, None))
+
+        lazy = self._awaiting_initialization()
         pending = {}
-        initialized = self.is_initialized()
-        for name, value in state.items():
-            if name in existing:
-                setattr(self, name, _restore(existing[name], value, name))
-            elif name in self._state_fields:
-                setattr(self, name, _snapshot(value))
-            elif name != "_type" and not initialized:
-                pending[name] = _snapshot(value)
+        for name, value in list(state.items()):
+            if name in current or getattr(self, name, None) is not None:
+                continue
+            # Initializers can create parameters and buffers without a placeholder.
+            # Some blocks also create a child projection on the first forward.
+            child = isinstance(value, dict) and "_type" in value and hasattr(self, name)
+            if child or (lazy and (backend.is_array(value) or _contains_model_members(value, serialized=True))):
+                plan.check_copy((id(self), name), prefix + name, value)
+                pending[name] = state.pop(name)
 
-        if pending:
-            self._pending_state = pending
-        elif hasattr(self, "_pending_state"):
-            del self._pending_state
+        plan.fields(self, current, state, prefix)
+        # A snapshot of an unused layer contains settings only. Its future
+        # weights should initialize normally, without a deferred empty load.
+        if pending or (plan.strict and hasattr(self, "_pending_state")):
+            plan.writes.append(partial(self._defer_state, _snapshot(pending), set(current), prefix, plan.strict))
+
+    def _defer_state(self, pending, existing, prefix, strict):
+        if not pending:
+            self._clear_pending_state()
+            return
+        # A second partial load (including another path to this layer) can
+        # supply different keys before the first forward creates the weights.
+        if not strict and hasattr(self, "_pending_state"):
+            pending = {**self._pending_state, **pending}
+        self._pending_state = pending
+        self._pending_context = (existing, prefix, strict)
+
+    def _clear_pending_state(self):
+        # A shared layer may receive the same empty snapshot along multiple paths.
+        vars(self).pop("_pending_state", None)
+        vars(self).pop("_pending_context", None)
 
     def apply_pending_state_if_any(self):
-        """Restore deferred weights after this layer creates them."""
-        pending = getattr(self, "_pending_state", None)
-        if pending is None:
+        """Check all newly created weights and buffers before restoring any of them.
+
+        Raises KeyError for strict key differences and ValueError for invalid shapes
+        or incompatible children, using the original path in the parent model.
+        """
+        if not hasattr(self, "_pending_state"):
             return
-        for name, value in self._named_state_items():
-            if name in pending:
-                setattr(self, name, _restore(value, pending[name], name))
-        del self._pending_state
+        existing, prefix, strict = self._pending_context
+        created = {k: v for k, v in self._named_state_items() if k not in existing}
+        plan = _StateLoad(strict)
+        plan.fields(self, created, self._pending_state, prefix)
+        plan.finish()
+        self._clear_pending_state()
 
     def __call__(self, x: Tensor, *args, **kwargs) -> Tensor:
         return self.forward(x, *args, **kwargs)

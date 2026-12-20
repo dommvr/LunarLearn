@@ -107,7 +107,7 @@ def test_dropout_preserves_input_dtype_without_autocast(lunar, input_dtype, back
 def test_dropout_load_state_retains_keep_probability(lunar, legacy):
     state = {"keep_prob": np.array(0.8)} if legacy else Dropout(0.8).state_dict()
     layer = Dropout(0.5)
-    layer.load_state_dict(state)
+    layer.load_state_dict(state, strict=not legacy)
     assert layer.keep_prob == 0.5
 
 

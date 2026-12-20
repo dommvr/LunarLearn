@@ -1,27 +1,57 @@
+from functools import partial
 from reprlib import recursive_repr
 
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 from lunarlearn.core.tensor.parameter import Parameter
-from lunarlearn.core.tensor.tensor import Tensor
+from lunarlearn.core.tensor.tensor import Tensor, _check_state_shape
 
 
-def _snapshot(value):
-    """Copy arrays and serialize stateful objects within a state value."""
+def _snapshot(value, active=None):
+    """Copy state, following each shared module once per non-cyclic path."""
+    if active is None:
+        active = set()
+    if isinstance(value, Module):
+        # A back edge inside a sequence needs a placeholder to keep indices stable.
+        if id(value) in active:
+            return None
+        active.add(id(value))
+        out = {"_type": type(value).__name__, **value._state_metadata()}
+        out.update(_snapshot(getattr(value, "_pending_state", {}), active))
+        for name, item in value._named_state_items():
+            if id(item) not in active:
+                out[name] = _snapshot(item, active)
+        active.remove(id(value))
+        return out
     if isinstance(value, Stateful):
         state = value.state_dict()
-        # Modules and parameters already copy their own state.
-        return state if isinstance(value, (Module, Parameter)) else _snapshot(state)
+        return state if isinstance(value, Parameter) else _snapshot(state, active)
     if backend.is_array(value):
         return value.copy()
     if isinstance(value, dict):
-        return {key: _snapshot(item) for key, item in value.items()}
+        return {key: _snapshot(item, active) for key, item in value.items() if id(item) not in active}
     if isinstance(value, list):
-        return [_snapshot(item) for item in value]
+        return [_snapshot(item, active) for item in value]
     if isinstance(value, tuple):
-        items = tuple(_snapshot(item) for item in value)
+        items = tuple(_snapshot(item, active) for item in value)
         return type(value)(*items) if hasattr(value, "_fields") else items
     return value
+
+
+def _same_state(left, right):
+    """Compare copies of a shared weight, including gradients and settings."""
+    if backend.is_array(left) or backend.is_array(right):
+        if not (backend.is_array(left) and backend.is_array(right)):
+            return False
+        xp = backend.get_array_module(left)
+        return xp.array_equal(left, backend.to_device(right, backend.device_of(left)), equal_nan=True)
+    if isinstance(left, dict):
+        return (isinstance(right, dict) and left.keys() == right.keys()
+                and all(_same_state(value, right[key]) for key, value in left.items()))
+    if isinstance(left, (list, tuple)):
+        return (isinstance(right, type(left)) and len(left) == len(right)
+                and all(_same_state(a, b) for a, b in zip(left, right, strict=True)))
+    return left == right
 
 
 def _is_module_state(value):
@@ -43,38 +73,132 @@ def _contains_model_members(value, *, serialized=False):
     )
 
 
-def _restore(current, state, path):
-    """Load state into existing objects and copy values owned by the snapshot."""
-    if isinstance(current, Stateful):
-        # Older snapshots could contain live children inside lists and tuples.
-        current.load_state_dict(_snapshot(state) if isinstance(state, Stateful) else state)
-        return current
-    if isinstance(state, dict):
-        previous = current if isinstance(current, dict) else {}
-        return {key: _restore(previous.get(key), item, f"{path}.{key}") for key, item in state.items()}
-    if isinstance(state, (list, tuple)):
-        previous = current if isinstance(current, (list, tuple)) else ()
-        if len(previous) != len(state) and (
-            _contains_model_members(previous) or _contains_model_members(state, serialized=True)
-        ):
-            raise ValueError(
-                f"Cannot load '{path}': expected {len(previous)} items, got {len(state)}"
-            )
-        items = [
-            _restore(previous[i] if i < len(previous) else None, item, f"{path}.{i}")
-            for i, item in enumerate(state)
-        ]
-        if isinstance(state, tuple):
-            return type(state)(*items) if hasattr(state, "_fields") else tuple(items)
-        if isinstance(current, list):
-            current[:] = items
+class _StateLoad:
+    """Collect writes while checking a whole module tree, then apply them together."""
+
+    def __init__(self, strict):
+        self.strict = strict
+        self.missing = []
+        self.unexpected = []
+        self.active = set()
+        self.copies = {}
+        self.writes = []
+
+    def finish(self):
+        if self.strict and (self.missing or self.unexpected):
+            raise KeyError(f"Missing keys: {self.missing}. Unexpected keys: {self.unexpected}")
+        for write in self.writes:
+            write()
+        return self.missing, self.unexpected
+
+    def check_copy(self, key, path, state):
+        previous, value = self.copies.setdefault(key, (path, state))
+        if previous != path and not _same_state(value, state):
+            raise ValueError(f"Conflicting shared state at '{previous}' and '{path}'")
+
+    def module(self, module, state, path=""):
+        if not isinstance(state, dict):
+            raise ValueError(f"Expected a state dict at '{path}', got {type(state).__name__}")
+        expected = type(module).__name__
+        if state.get("_type", expected) != expected:
+            raise ValueError(f"Cannot load '{path or expected}': expected {expected}, got {state['_type']}")
+        self.active.add(id(module))
+        metadata = module._state_metadata()
+        fields = {k: v for k, v in state.items() if k != "_type" and k not in metadata}
+        module._plan_load(self, fields, f"{path}." if path else "")
+        self.active.remove(id(module))
+
+    def fields(self, module, current, state, prefix):
+        """Check required members and prepare the intersection with the snapshot."""
+        for name, value in current.items():
+            if id(value) in self.active:
+                continue
+            path = prefix + name
+            if name not in state:
+                if name not in module._state_fields:
+                    self.missing.append(path)
+                continue
+            if not isinstance(value, Module):
+                self.check_copy((id(module), name), path, state[name])
+            restored = self.restore(value, state[name], path)
+            if restored is not value:
+                self.writes.append(partial(setattr, module, name, restored))
+        self.unexpected.extend(prefix + name for name in state if name not in current)
+
+    def tensor(self, current, state, path):
+        """Check tensor contents, including state attached to a master weight."""
+        self.check_copy(id(current), path, state)
+        current._validate_state_dict(state, path)
+        if isinstance(current, Parameter):
+            required = ["master_data"]
+            allowed = {"master_grad", "dtype", *current._state_fields}
+            for name in ("normalization", "regularizer", "optimizer", "scheduler"):
+                if getattr(current, name) is not None:
+                    required.append(name)
+        else:
+            required = ["data"]
+            allowed = {"grad", "requires_grad"}
+        self.missing.extend(f"{path}.{k}" for k in required if k not in state)
+        self.unexpected.extend(f"{path}.{k}" for k in state if k not in required and k not in allowed)
+        if "normalization" in required and "normalization" in state:
+            # Normalizers use flat keys for their own parameters and buffers.
+            norm = current.normalization
+            if hasattr(norm, "_plan_load"):
+                state = state.copy()
+                norm._plan_load(self, state.pop("normalization"), f"{path}.normalization.")
+        self.writes.append(partial(current._apply_state_dict, state))
+
+    def restore(self, current, state, path):
+        """Return a replacement value or schedule an in-place load for an existing object."""
+        if isinstance(current, Stateful):
+            # Older snapshots could contain live children inside lists and tuples.
+            if isinstance(state, Stateful):
+                state = _snapshot(state)
+            if isinstance(current, Module):
+                if id(current) not in self.active:
+                    self.module(current, state, path)
+            elif hasattr(current, "_named_state_items"):
+                # Composite parameters expose children instead of master_data.
+                if state.get("_type", type(current).__name__) != type(current).__name__:
+                    raise ValueError(f"Wrong parameter type at '{path}': got {state['_type']}")
+                members = dict(current._named_state_items())
+                members.update((k, getattr(current, k)) for k in current._state_fields)
+                self.fields(current, members, {k: v for k, v in state.items() if k != "_type"}, path + ".")
+            elif isinstance(current, (Tensor, Parameter)):
+                self.tensor(current, state, path)
+            else:
+                self.writes.append(partial(current.load_state_dict, state))
             return current
-        return items
-    if backend.is_array(state):
+        if current is None and _is_module_state(state):
+            raise ValueError(f"Cannot load module state into '{path}': initialize the module first")
         if backend.is_array(current):
-            state = backend.to_device(state, backend.device_of(current))
-        return state.copy()
-    return state
+            _check_state_shape(state, current.shape, path)
+            return backend.to_device(state, backend.device_of(current)).copy()
+        if isinstance(state, dict):
+            previous = current if isinstance(current, dict) else {}
+            result = {k: v for k, v in previous.items() if id(v) in self.active}
+            for key, item in state.items():
+                result[key] = self.restore(previous.get(key), item, f"{path}.{key}")
+            return result
+        if isinstance(state, (list, tuple)):
+            previous = current if isinstance(current, (list, tuple)) else ()
+            if len(previous) != len(state) and (
+                _contains_model_members(previous) or _contains_model_members(state, serialized=True)
+            ):
+                raise ValueError(
+                    f"Cannot load '{path}': expected {len(previous)} items, got {len(state)}"
+                )
+            items = [
+                self.restore(previous[i] if i < len(previous) else None, item, f"{path}.{i}")
+                for i, item in enumerate(state)
+            ]
+            if isinstance(state, tuple):
+                return type(state)(*items) if hasattr(state, "_fields") else tuple(items)
+            if isinstance(current, list):
+                self.writes.append(partial(current.__setitem__, slice(None), items))
+                return current
+            return items
+        return _snapshot(state)
 
 
 def _submodule_slot(current, part, target):
@@ -125,24 +249,45 @@ class Module(Stateful):
     def __init__(self):
         self.training = True
 
-    def state_dict(self):
-        """Return a snapshot of this module's attributes and child states."""
-        out = {"_type": self.__class__.__name__}
-        out.update((name, _snapshot(value)) for name, value in vars(self).items())
-        return out
-    
-    def load_state_dict(self, state):
-        """Restore a snapshot into this module and its existing children.
+    _state_fields = ("training",)
 
-        Raises ValueError for a missing child module or a length mismatch in
-        a sequence of modules or parameters.
+    def _state_metadata(self):
+        return {}
+
+    def _named_state_items(self):
+        return vars(self).items()
+
+    def _plan_load(self, plan, state, prefix):
+        plan.fields(self, dict(self._named_state_items()), state, prefix)
+
+    def state_dict(self):
+        """Snapshot each path to a shared module, omitting links to its ancestors."""
+        return _snapshot(self)
+
+    def load_state_dict(self, state, strict=True):
+        """Restore existing children, parameters, buffers and settings in place.
+
+        Args:
+            state (dict): A snapshot from state_dict(). Absent optional settings
+                such as training, lr_scale and frozen keep their current values.
+            strict (bool): Require all parameters, buffers and children and reject
+                unknown keys (default True). False loads only matching entries.
+
+        Returns:
+            tuple[list[str], list[str]]: (missing_keys, unexpected_keys) with
+                dot-separated paths. A complete load returns two empty lists.
+
+        Raises:
+            KeyError: All missing and unexpected paths when strict is True.
+            ValueError: In either mode, incompatible module types, shapes, sequence
+                lengths or conflicting copies of a shared weight.
+
+        Validation precedes writes. Lazy layers check deferred entries when
+        initialization determines their names and shapes.
         """
-        for name, value in state.items():
-            if name != "_type":
-                current = getattr(self, name, None)
-                if current is None and _is_module_state(value):
-                    raise ValueError(f"Cannot load module state into '{name}': initialize the module first")
-                setattr(self, name, _restore(current, value, name))
+        plan = _StateLoad(strict)
+        plan.module(self, state)
+        return plan.finish()
 
     def __call__(self, *inputs, **kwargs) -> Tensor:
         return self.forward(*inputs, **kwargs)

@@ -1,6 +1,6 @@
 import numpy as np
 
-from .tensor import Tensor
+from .tensor import Tensor, _check_state_shape
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 
@@ -90,10 +90,22 @@ class Parameter(Stateful):
         
         return out
     
+    def _validate_state_dict(self, state, path):
+        for field in ("master_data", "master_grad"):
+            if field in state and not (field == "master_grad" and state[field] is None):
+                _check_state_shape(state[field], self.shape, f"{path}.{field}")
+                _check_real(state[field])
+
     def load_state_dict(self, state):
-        """Restore weights and settings. Complex weights or gradients raise ValueError."""
-        _check_real(state.get("master_data"))
-        _check_real(state.get("master_grad"))
+        """Restore master weights, gradients and settings from a dict on either device.
+
+        Weights and non-None gradients must be real and match the master shape
+        exactly. Invalid values raise ValueError before either array is changed.
+        """
+        self._validate_state_dict(state, "Parameter")
+        self._apply_state_dict(state)
+
+    def _apply_state_dict(self, state):
         # restore tensor data safely
         if "master_data" in state:
             self.master.data[...] = backend.to_device(state["master_data"], self.master.device)

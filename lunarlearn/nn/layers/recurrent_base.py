@@ -13,13 +13,11 @@ class _RecurrentLayer(BaseLayer):
             if name not in ("h_state", "c_state"):
                 yield name, value
 
-    def load_state_dict(self, state):
-        """Restore weights from a dict, ignoring legacy hidden and memory states.
-
-        The current stream continues until reset_state() is called.
-        """
-        # Filter before BaseLayer can defer unknown keys on a lazy layer.
-        super().load_state_dict({k: v for k, v in state.items() if k not in ("h_state", "c_state")})
+    def _plan_load(self, plan, state, prefix):
+        """Ignore legacy stream state, including in a nested recurrent layer."""
+        state.pop("h_state", None)
+        state.pop("c_state", None)
+        super()._plan_load(plan, state, prefix)
 
     @staticmethod
     def _check_state_shape(state, expected, stored, name=None):

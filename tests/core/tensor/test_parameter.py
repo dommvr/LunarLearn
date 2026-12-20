@@ -284,7 +284,6 @@ def test_loading_parameter_state_updates_master_and_future_compute(lunar, requir
 
 @pytest.mark.parametrize("field", ["master_data", "master_grad"])
 @pytest.mark.parametrize("saved", [(1,), (2, 3)])
-@pytest.mark.xfail(strict=True, reason="K-447")
 def test_parameter_load_shape_mismatch(lunar, field, saved):
     target = lunar.Parameter(np.arange(3.), requires_grad=True)
     target.grad = np.full(3, 2.)
