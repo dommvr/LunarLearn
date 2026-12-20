@@ -631,3 +631,172 @@ def test_autocast_information_bottleneck(lunar, gpu, monkeypatch, lam):
     assert_close_torch(actual.data / lam, expected, rtol=2e-5, atol=2e-6)
     for param, ref in [(model.mu, mu), (model.logvar, logvar)]:
         assert_close_torch(param.grad / lam, ref.grad, rtol=2e-5, atol=2e-6)
+
+
+@pytest.mark.parametrize("cls,vector", [
+    pytest.param(reg.GroupLasso, True, marks=pytest.mark.xfail(strict=True, reason="K-572")),
+    pytest.param(reg.Orthogonal, True, marks=pytest.mark.xfail(strict=True, reason="K-572")),
+    (reg.NuclearNorm, True), (reg.SpectralNorm, True),
+    *((cls, False) for cls in _UNIT_PENALTIES),
+])
+def test_unmarked_units(lunar, cls, vector):
+    values = np.array([3., 4.] if vector else [[3., 4.], [0.2, -0.1]])
+    p = Parameter(values)
+    assert p.unit_axes is None
+    w = to_torch(values, requires_grad=True)
+    expected = _UNIT_PENALTIES[cls](w[None] if vector else w)
+    tol = 1e-8 if cls is reg.SpectralNorm else 1e-11
+    _check(_unit_penalty(cls).loss(p), expected, (p, w), tol=tol)
+
+
+@pytest.mark.parametrize("vector,axis", [
+    pytest.param(True, None, marks=pytest.mark.xfail(strict=True, reason="K-572")),
+    (True, 0), (False, None),
+])
+def test_unmarked_max_norm(lunar, vector, axis):
+    values = np.array([3., 4.] if vector else [[3., 4.], [0.2, -0.1]])
+    p = Parameter(values.copy())
+    constraint = reg.MaxNorm(2) if axis is None else reg.MaxNorm(2, axis=axis)
+    constraint.project(p)
+    w = to_torch(values)
+    norms = torch.linalg.vector_norm(w, dim=-1, keepdim=True)
+    assert_close_torch(p.data, w / (norms / 2).clamp_min(1), atol=1e-12, rtol=1e-12)
+
+
+_WEIGHT_CASES = [reg.L1, reg.L2, reg.ElasticNet, reg.Orthogonal, reg.NuclearNorm,
+                 reg.SpectralNorm, reg.CompositeRegularizer]
+
+
+def _weight_penalty(cls, lam):
+    if cls is reg.ElasticNet:
+        return cls(lam, 2 * lam)
+    if cls is reg.CompositeRegularizer:
+        return reg.L1(lam) + (reg.L2(2 * lam) + reg.GroupLasso(lam))
+    if cls is reg.SpectralNorm:
+        return cls(lam, n_iter=32)
+    return cls(lam)
+
+
+def _check_weight_penalty(actual, p, cls, lam, gpu):
+    w = to_torch(gpu.asnumpy(p.data).astype(np.float64), requires_grad=True)
+    if cls is reg.L1:
+        expected = w.abs().sum()
+    elif cls is reg.L2:
+        expected = 0.5 * w.square().sum()
+    elif cls in (reg.ElasticNet, reg.CompositeRegularizer):
+        expected = w.abs().sum() + w.square().sum()
+        if cls is reg.CompositeRegularizer:
+            expected = expected + _group_lasso(w) / 0.17
+    else:
+        expected = _UNIT_PENALTIES[cls](w) / 0.17
+    assert isinstance(actual.data, gpu.ndarray)
+    assert actual.dtype == gpu.float32
+    actual.backward()
+    expected.backward()
+    assert isinstance(p.grad, gpu.ndarray)
+    assert p.grad.dtype == gpu.float32
+    assert_close_torch(actual.data / lam, expected, rtol=2e-5, atol=2e-6)
+    assert_close_torch(p.grad / lam, w.grad, rtol=2e-5, atol=2e-6)
+
+
+def _gpu_dense(gpu):
+    layer = Dense(3, bias=False)
+    layer.initialize((4,))
+    values = np.random.default_rng(42).normal(scale=0.1, size=(3, 4))
+    values[0] *= 5  # Separate the leading singular value.
+    layer.W.data[...] = gpu.asarray(values)
+    return layer
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("cls", _WEIGHT_CASES)
+@pytest.mark.xfail(strict=True, reason="K-570")
+def test_penalty_switch_precision(lunar, gpu, cls):
+    penalty = _weight_penalty(cls, 0.17)
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    layer = _gpu_dense(gpu)
+    _check_weight_penalty(penalty(layer), layer.W, cls, 0.17, gpu)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("cls", [reg.L1, reg.L2, *_UNIT_PENALTIES])
+def test_strength_state(lunar, gpu, cls):
+    state = cls(0.17).state_dict()
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    restored = cls()
+    restored.load_state_dict(state)
+    assert restored.lam == 0.17
+    assert restored.state_dict()["lam"] == 0.17
+
+
+@pytest.fixture
+def _gpu_amp(lunar, gpu, monkeypatch):
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    lunar.set_scaling_factor(1)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("cls", [*_WEIGHT_CASES, reg.GroupLasso])
+@pytest.mark.parametrize("lam", [1e-4, 1e-6, 1e-8])
+@pytest.mark.xfail(strict=True, reason="K-573")
+def test_direct_autocast_penalty(_gpu_amp, gpu, cls, lam):
+    penalty = _weight_penalty(cls, lam)
+    p = _gpu_dense(gpu).W
+    with amp.autocast():
+        assert p.to_compute().dtype == gpu.float16
+        actual = penalty.loss(p)
+        assert amp.STATE.enabled
+    _check_weight_penalty(actual, p, cls, lam, gpu)
+
+
+@pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-573")
+def test_loss_exception_restores_autocast(_gpu_amp, gpu):
+    def fail(param):
+        assert not amp.STATE.enabled
+        raise RuntimeError("penalty failed")
+
+    with amp.autocast():
+        with pytest.raises(RuntimeError, match="penalty failed"):
+            reg.GradientHook(fail).loss(_gpu_dense(gpu).W)
+        assert amp.STATE.enabled
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("lam", [1e-4, 1e-8])
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("path", ["model", "composite", "direct"])
+@pytest.mark.xfail(strict=True, reason="K-571")
+def test_half_latent_statistics(_gpu_amp, lunar, gpu, lam, enabled, path):
+    model = _gpu_dense(gpu)
+    x = lunar.Tensor(gpu.eye(4, dtype=gpu.float32))
+    with amp.autocast():
+        model.mu = model(x)
+        model.logvar = model(-x)
+    for stat in (model.mu, model.logvar):
+        assert stat.dtype == gpu.float16
+        stat.retain_grad()
+    mu, logvar = (to_torch(gpu.asnumpy(stat.data).astype(np.float64), requires_grad=True)
+                  for stat in (model.mu, model.logvar))
+    expected = 0.5 * (mu.square() + logvar.exp() - logvar - 1).sum()
+    penalty = reg.InformationBottleneck(lam)
+    if path == "composite":
+        penalty = reg.L2(lam) + penalty
+        expected = expected + 0.5 * to_torch(gpu.asnumpy(model.W.data).astype(np.float64)).square().sum()
+    with amp.autocast(enabled=enabled):
+        actual = penalty.loss(model.mu, model.logvar) if path == "direct" else penalty(model)
+        assert amp.STATE.enabled == enabled
+    assert actual.dtype == gpu.float32
+    assert_close_torch(actual.data / lam, expected, rtol=2e-5, atol=2e-6)
+    if lam == 1e-4:
+        actual.backward()
+        expected.backward()
+        for stat, ref in [(model.mu, mu), (model.logvar, logvar)]:
+            # One half-precision rounding at the encoder output, before division by lambda.
+            assert_close_torch(stat.grad.astype(gpu.float64) / lam, ref.grad, rtol=5e-4, atol=3e-4)
+
