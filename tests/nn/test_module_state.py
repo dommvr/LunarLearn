@@ -800,3 +800,16 @@ def test_standalone_parameter_attachment_atomicity(lunar):
     np.testing.assert_equal(param.state_dict(), before)
     param.load_state_dict({"optimizer": state["optimizer"]})
     assert param.optimizer.learning_rate == 0.8
+
+
+# Added in review F4.3-C, session 2 (D-076).
+@pytest.mark.parametrize("kind", ["optimizer", "scheduler"])
+def test_standalone_parameter_rejects_unattached_state(lunar, kind):
+    source = _attached_model("parameter", kind).get_submodule("1").W
+    target = _attached_model("parameter", None, seed=17).get_submodule("1").W
+    before = target.state_dict()
+    state = source.state_dict()
+    assert kind in state and getattr(target, kind) is None
+    with pytest.raises(KeyError, match=re.escape(f"Parameter.{kind}")):
+        target.load_state_dict({"master_data": state["master_data"], kind: state[kind]})
+    np.testing.assert_equal(target.state_dict(), before)

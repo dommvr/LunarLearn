@@ -118,3 +118,30 @@ def test_scheduler_device_resume(lunar, gpu, destination):
         expected = dict(model.named_parameters())[name].data
         _assert_tree(param.data, _to_cpu(expected, gpu), exact=False)
     _assert_tree(resumed.state_dict(restored), _to_cpu(opt.state_dict(model), gpu), exact=False)
+
+
+# Added in review F4.3-C, session 2 (D-076).
+@pytest.mark.parametrize("cls,kwargs,oracle,n", CASES)
+def test_scheduler_arrays_take_destination_dtype(lunar, cls, kwargs, oracle, n):
+    # K-599 casts saved arrays to the working precision of the destination field.
+    original = cls(Adam(learning_rate=BASE), "learning_rate", **kwargs)
+    _run(original, range(3))
+    state = original.state_dict()
+    backend.set_dtype("float32")
+    resumed = cls(Adam(learning_rate=BASE), "learning_rate", **kwargs)
+    fresh = resumed.state_dict()
+    resumed.load_state_dict(state)
+    arrays = [name for name, value in fresh.items() if backend.is_array(value)]
+    for name in arrays:
+        assert state[name].dtype == np.float64
+        assert resumed.state_dict()[name].dtype == np.float32, name
+
+
+def test_scheduler_flag_rejects_text(lunar):
+    scheduler = s.GradualWarmup(Adam(learning_rate=BASE), "learning_rate", 2)
+    _run(scheduler, range(3))
+    before = scheduler.state_dict()
+    assert isinstance(before["finished"], bool)
+    with pytest.raises(ValueError, match="finished"):
+        scheduler.load_state_dict(dict(before, finished="yes", epoch=7))
+    np.testing.assert_equal(scheduler.state_dict(), before)
