@@ -309,6 +309,58 @@ def use_cpu():
 # ===========================
 # Runtime configuration
 # ===========================
+def _rng_state():
+    """Snapshot NumPy and give both CuPy continuations the same new seed."""
+    algorithm, keys, pos, has_gauss, cached = _np.random.get_state()
+    cupy_seed = None
+    if not _CUPY_SEED_PENDING and gpu_available():
+        # cuRAND does not expose its full generator state.
+        cupy_seed = int(_cp.random.randint(0, 2**31 - 1).item())
+        _cp.random.seed(cupy_seed)
+    return {
+        "numpy": {"algorithm": algorithm, "keys": keys, "pos": pos,
+                  "has_gauss": has_gauss, "cached_gaussian": cached},
+        "seed": SEED,
+        "cupy_seed_pending": _CUPY_SEED_PENDING,
+        "cupy_seed": cupy_seed,
+    }
+
+
+def _checked_rng_state(state):
+    """Check the MT19937 layout and seed ranges without consuming random numbers."""
+    if not isinstance(state, dict) or set(state) != {"numpy", "seed", "cupy_seed_pending", "cupy_seed"}:
+        raise ValueError("Invalid rng checkpoint fields")
+    saved = state["numpy"]
+    if not isinstance(saved, dict) or set(saved) != {"algorithm", "keys", "pos", "has_gauss", "cached_gaussian"}:
+        raise ValueError("Invalid rng.numpy checkpoint fields")
+    keys = saved["keys"]
+    if (saved["algorithm"] != "MT19937" or not isinstance(keys, _np.ndarray)
+            or keys.dtype != _np.uint32 or keys.shape != (624,)
+            or type(saved["pos"]) is not int or not 0 <= saved["pos"] <= 624
+            or type(saved["has_gauss"]) is not int or saved["has_gauss"] not in (0, 1)
+            or not isinstance(saved["cached_gaussian"], float)):
+        raise ValueError("Invalid rng.numpy MT19937 state")
+    for name in ("seed", "cupy_seed"):
+        value = state[name]
+        if name == "cupy_seed" and value is None:
+            continue
+        if type(value) is not int or not 0 <= value < 2**32:
+            raise ValueError(f"Expected rng.{name} in [0, 2**32), got {value!r}")
+    if type(state["cupy_seed_pending"]) is not bool:
+        raise ValueError("Expected a boolean rng.cupy_seed_pending")
+    return saved["algorithm"], keys, saved["pos"], saved["has_gauss"], saved["cached_gaussian"]
+
+
+def _set_rng_state(state):
+    """Restore a checked snapshot, preserving lazy GPU initialization on CPU."""
+    global SEED, _CUPY_SEED_PENDING
+    _np.random.set_state(_checked_rng_state(state))
+    SEED = state["seed"]
+    _CUPY_SEED_PENDING = state["cupy_seed_pending"]
+    if state["cupy_seed"] is not None and gpu_available():
+        _cp.random.seed(state["cupy_seed"])
+
+
 def set_seed(seed: int):
     """Seed NumPy and apply the same seed to CuPy on the next GPU use.
 

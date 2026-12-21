@@ -1,3 +1,4 @@
+from numbers import Real
 import lunarlearn.core.backend.backend as backend
 import math
 
@@ -43,6 +44,42 @@ class GradientProcessor:
     # ---------------------------------------------------------------------
     # --- State and accumulation tracking ---
     # ---------------------------------------------------------------------
+    def state_dict(self):
+        """Return optimizer_steps and the gradient norm EMA and variance as a dict.
+
+        Example:
+            snapshot = processor.state_dict()
+        """
+        return {"optimizer_steps": self.optimizer_steps, "grad_norm_ema": self.grad_norm_ema,
+                "grad_norm_var": self.grad_norm_var}
+
+    def load_state_dict(self, state):
+        """Restore the step counter and norm statistics between groups.
+
+        Args:
+            state (dict): A complete snapshot from state_dict().
+
+        Raises:
+            ValueError: If fields are missing, unknown or have invalid types.
+
+        Example:
+            processor.load_state_dict(snapshot)
+        """
+        if not isinstance(state, dict) or state.keys() != self.state_dict().keys():
+            raise ValueError("Invalid gradient_processor fields")
+        steps = state["optimizer_steps"]
+        if type(steps) is not int or steps < 0:
+            raise ValueError(f"Invalid gradient_processor.optimizer_steps: {steps!r}")
+        for key in ("grad_norm_ema", "grad_norm_var"):
+            value = state[key]
+            if key == "grad_norm_ema" and value is None:
+                continue
+            if not isinstance(value, Real):
+                raise ValueError(f"Invalid gradient_processor.{key}: {value!r}")
+        self.optimizer_steps = steps
+        self.grad_norm_ema = state["grad_norm_ema"]
+        self.grad_norm_var = state["grad_norm_var"]
+
     def _option(self, name, default=None):
         value = self.options.get(name)
         return default if value is None else value
