@@ -224,6 +224,53 @@ def test_bad_checkpoint_is_atomic(damage, error, path):
     np.testing.assert_equal(target.state_dict(), before)
 
 
+@pytest.mark.parametrize("field,value,path", [
+    ("_type", "Sequential", "Trainer"),
+    ("trained_epochs", -1, "trained_epochs"),
+    ("trained_epochs", 1.5, "trained_epochs"),
+    ("trained_steps", True, "trained_steps"),
+    ("accumulation_steps", 0, r"gradient_options\.accumulation_steps"),
+    ("clip_norm", "large", r"gradient_options\.clip_norm"),
+    ("centralize", 1, r"gradient_options\.centralize"),
+])
+def test_bad_training_field_is_atomic(field, value, path):
+    source, loader = _build("noise", 11)
+    source.train(loader, epochs=1)
+    state = source.state_dict()
+    if field in source.gradient_options:
+        state["gradient_options"][field] = value
+    else:
+        state[field] = value
+    target, batches = _build("noise", 97)
+    target.train(batches, epochs=2)
+    before = target.state_dict()
+    with pytest.raises(ValueError, match=path):
+        target.load_state_dict(state)
+    np.testing.assert_equal(target.state_dict(), before)
+
+
+def test_load_restores_rng_snapshot():
+    # On CPU the snapshot has no side effects, so it can be read back exactly.
+    source, loader = _build("shuffle", 11)
+    source.train(loader, epochs=1)
+    state = source.state_dict()
+    target, _ = _build("shuffle", 97)
+    target.load_state_dict(state)
+    np.testing.assert_equal(backend._rng_state(), state["rng"])
+
+
+def test_loaded_history_does_not_share_the_snapshot():
+    source, loader = _build("epoch", 11)
+    source.train(loader, epochs=1)
+    state = source.state_dict()
+    records = [dict(record) for record in state["history"]["extra"]["records"]]
+    target, batches = _build("epoch", 97)
+    target.load_state_dict(state)
+    target.train(batches, epochs=3)
+    assert len(target.history.records) == 3
+    assert state["history"]["extra"]["records"] == records
+
+
 def test_epoch_boundaries():
     trainer, batches = _build("plain", 11)
     initial = trainer.state_dict()
