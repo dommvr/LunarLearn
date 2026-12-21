@@ -201,6 +201,8 @@ class Trainer:
         forward pass through all lazy layers, including auxiliary heads,
         to create the parameters used by the optimizer. Loading also resets
         the global NumPy and available CuPy generators and AMP scaler.
+        A pending CuPy seed takes effect immediately on GPU or on the
+        first GPU use if you load the snapshot on CPU.
 
         Args:
             state (dict): Output of Trainer.state_dict() or lunarlearn.load().

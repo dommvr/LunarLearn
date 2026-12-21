@@ -272,7 +272,6 @@ def test_cpu_rng_restore_defers_cupy(lunar, monkeypatch, tmp_path):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-605")
 def test_cpu_rng_restore_on_gpu(lunar, gpu):
     from lunarlearn.core.backend import backend
     from lunarlearn.data.dataloader.dataloader import DataLoader

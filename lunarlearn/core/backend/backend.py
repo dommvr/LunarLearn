@@ -352,11 +352,17 @@ def _checked_rng_state(state):
 
 
 def _set_rng_state(state):
-    """Restore a checked snapshot, preserving lazy GPU initialization on CPU."""
+    """Restore NumPy state and the saved CuPy seed, if available.
+
+    Apply a pending seed immediately on GPU so direct CuPy draws use it.
+    On CPU leave it pending until the first GPU use to avoid starting CUDA.
+    """
     global SEED, _CUPY_SEED_PENDING
     _np.random.set_state(_checked_rng_state(state))
     SEED = state["seed"]
     _CUPY_SEED_PENDING = state["cupy_seed_pending"]
+    if is_gpu():
+        _apply_pending_seed()
     if state["cupy_seed"] is not None and gpu_available():
         _cp.random.seed(state["cupy_seed"])
 

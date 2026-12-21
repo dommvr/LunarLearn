@@ -165,7 +165,6 @@ def test_gpu_resume(gpu, tmp_path, case):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-605")
 def test_cpu_checkpoint_resumes_shuffle_and_noise_on_gpu(gpu, tmp_path):
     backend.use_cpu()
     backend.set_dtype("float32")
