@@ -607,3 +607,99 @@ def test_empty_epoch():
     with pytest.raises(ValueError):
         trainer.train([])
     _check_history(trainer, [])
+
+
+@pytest.mark.xfail(strict=True, reason="K-286")
+@pytest.mark.parametrize("validation", [False, True])
+@pytest.mark.parametrize("accumulation", [1, 2])
+def test_callback_events(validation, accumulation):
+    trainer, layer = _classifier()
+    trainer.gradient_options["accumulation_steps"] = accumulation
+    loader = _loader(_data(7))
+    val = _loader(_data(4)) if validation else None
+    events, metrics = [], []
+    callback = Mock()
+
+    def recorder(source, event):
+        def record(sender, /, **logs):
+            assert sender is trainer
+            events.append((source, event, logs))
+            if source == "hook" and event == "on_batch_start":
+                x, y = logs["X"], logs["y"]
+                logits = F.linear(to_torch(x.data), to_torch(layer.W.data), to_torch(layer.b.data))
+                metrics.append(_metrics(logits, to_torch(y.data)))
+            if event == "on_epoch_end":
+                # Hooks use zero-based indices, History counts completed epochs.
+                row = trainer.history.records[-1]
+                assert row["epoch"] == logs["epoch"] + 1
+                assert logs == dict(row, epoch=logs["epoch"])
+                assert (logs["val_loss"] is not None) == validation
+                assert (logs["val_acc"] is not None) == validation
+
+        return record
+
+    for name in ("on_train_start", "on_epoch_start", "on_batch_start",
+                 "on_batch_end", "on_epoch_end", "on_train_end"):
+        trainer.register_hook(name, recorder("hook", name))
+        setattr(callback, name, recorder("callback", name))
+    trainer.register_callbacks(callback)
+    expected = []
+    for first, target in [(0, 2), (2, 3)]:
+        trainer.train(loader, val, epochs=target)
+        expected.append(("on_train_start", {}))
+        for epoch in range(first, target):
+            expected.append(("on_epoch_start", dict(epoch=epoch)))
+            for batch in range(3):
+                indices = dict(epoch=epoch, batch=batch)
+                expected.append(("on_batch_start", indices))
+                loss, acc = metrics[3 * epoch + batch]
+                expected.append(("on_batch_end", dict(**indices, loss=pytest.approx(loss), acc=pytest.approx(acc))))
+            expected.append(("on_epoch_end", dict(epoch=epoch)))
+        expected.append(("on_train_end", {}))
+
+    assert len(events) == 2 * len(expected)
+    for i, (name, fields) in enumerate(expected):
+        hook, callback_event = events[2 * i:2 * i + 2]
+        assert hook[:2] == ("hook", name)
+        assert callback_event == ("callback", name, hook[2])
+        for key, value in fields.items():
+            assert hook[2][key] == value
+
+
+@pytest.mark.xfail(strict=True, reason="K-286")
+@pytest.mark.parametrize("stop_at", ["on_batch_end", "on_epoch_end"])
+def test_callback_stop_training(stop_at):
+    trainer, _ = _classifier()
+    loader = _loader(_data(6))
+    events = []
+
+    class Stop:
+        def on_train_start(self, sender, **logs):
+            assert sender.stop_training is False
+
+        def on_epoch_start(self, sender, **logs):
+            pass
+
+        def on_batch_start(self, sender, **logs):
+            pass
+
+        def on_batch_end(self, sender, **logs):
+            events.append((logs["epoch"], logs["batch"]))
+            if stop_at == "on_batch_end" and events[-1] == (2, 0):
+                sender.stop_training = True
+
+        def on_epoch_end(self, sender, **logs):
+            events.append((logs["epoch"], "end"))
+            if stop_at == "on_epoch_end" and logs["epoch"] == 2:
+                sender.stop_training = True
+
+        def on_train_end(self, sender, **logs):
+            events.append("done")
+
+    trainer.register_callbacks([Stop()])
+    for target in (3, 5):
+        events.clear()
+        start = trainer.trained_epochs
+        trainer.train(loader, epochs=5)
+        assert trainer.trained_epochs == len(trainer.history.records) == target
+        assert events == [(i, j) for i in range(start, target) for j in (0, 1, "end")] + ["done"]
