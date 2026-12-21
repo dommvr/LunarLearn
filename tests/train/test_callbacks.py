@@ -1,5 +1,8 @@
 """Callback contracts at epoch boundaries and numerical checks of master weights."""
 
+import gc
+import weakref
+
 import numpy as np
 import pytest
 
@@ -11,9 +14,9 @@ from lunarlearn.core.tensor import ops
 from lunarlearn.data.dataloader.dataloader import DataLoader
 from lunarlearn.data.dataloader.datasets import ArrayDataset
 from lunarlearn.nn.container import Sequential
-from lunarlearn.nn.layers import Conv2D, Dense, Dropout
+from lunarlearn.nn.layers import BatchNorm, Conv2D, Dense, Dropout
 from lunarlearn.nn.loss import CrossEntropy
-from lunarlearn.nn.optim.optimizers import SGD
+from lunarlearn.nn.optim.optimizers import SGD, Adam
 from lunarlearn.train import callbacks
 from lunarlearn.train.callbacks import EarlyStopping, ModelCheckpoint, gradient_check
 from lunarlearn.train.trainer import Trainer
@@ -248,3 +251,273 @@ def test_gradient_check(monkeypatch, conv, broken):
     np.testing.assert_array_equal(params[1].grad, np.full(params[1].shape, 7.0))
     assert [module.training for module in model.modules()] == modes
     assert result is (not broken)
+
+
+# Interruptions and repeated calls
+
+
+@pytest.mark.parametrize("where", ["batch", "validation"])
+def test_exception_skips_end_events(monkeypatch, where):
+    trainer, loader = _setup()
+    events = []
+
+    class Record(callbacks.Callback):
+        def on_train_start(self, trainer, **logs):
+            events.append("start")
+
+        def on_epoch_end(self, trainer, **logs):
+            events.append(logs["epoch"])
+
+        def on_train_end(self, trainer, **logs):
+            events.append("end")
+
+    def interrupt(*args, **kwargs):
+        if trainer.trained_epochs == 1 and kwargs.get("batch", 1) == 1:
+            raise RuntimeError("interrupted")
+        return 1.0, 0.0
+
+    trainer.register_callbacks([Record()])
+    with monkeypatch.context() as patch:
+        if where == "batch":
+            patch.setitem(trainer.hooks, "on_batch_end", [interrupt])
+        else:
+            patch.setattr(trainer, "evaluate", interrupt)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            trainer.train(loader, loader, epochs=3)
+    # The epoch in progress is not recorded (D-069) and training did not end normally.
+    assert events == ["start", 0]
+    assert len(trainer.history.records) == 1
+    trainer.train(loader, loader, epochs=3)
+    assert events == ["start", 0, "start", 1, 2, "end"]
+
+
+def test_early_stopping_restarts_for_each_train(monkeypatch):
+    trainer, loader = _setup()
+    callback = EarlyStopping(patience=2)
+    trainer.register_callbacks(callback)
+    snapshots = []
+    # The first call ends with one miss. Every later score is worse than its best.
+    scores = [0.5, 1.0, 4.0, 5.0, 3.0, 3.5, 3.0, 0.0]
+
+    def evaluate(*args, **kwargs):
+        snapshots.append(_weights(trainer.model))
+        return scores[len(snapshots) - 1], 0.0
+
+    monkeypatch.setattr(trainer, "evaluate", evaluate)
+    trainer.train(loader, loader, epochs=2)
+    _assert_weights(trainer.model, snapshots[0])
+    trainer.train(loader, loader, epochs=8)
+    assert trainer.trained_epochs == 7
+    assert callback.stopped_epoch == 6
+    _assert_weights(trainer.model, snapshots[4])
+
+
+# Contents of saved states
+
+
+def _leaves(state):
+    if isinstance(state, dict):
+        for value in state.values():
+            yield from _leaves(value)
+    else:
+        yield state
+
+
+@pytest.fixture
+def without_gc():
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if enabled:
+            gc.enable()
+
+
+@pytest.mark.parametrize("accumulation", [1, 3])
+def test_best_state_has_buffers_but_no_graph(monkeypatch, without_gc, accumulation):
+    _, loader = _setup()
+    model = Sequential(Dense(4, activation="tanh"), BatchNorm(0), Dense(2))
+    trainer = Trainer(model, SGD(learning_rate=0.2), CrossEntropy())
+    trainer.gradient_options["accumulation_steps"] = accumulation
+    callback = EarlyStopping(patience=5)
+    trainer.register_callbacks(callback)
+    probe, _ = next(iter(loader))
+    loss_fn, graph, outputs = trainer.loss_fn, [], []
+
+    def predict():
+        model.eval()
+        with backend.no_grad():
+            result = model(probe).data.copy()
+        model.train()
+        return result
+
+    def tracked_loss(pred, y):
+        loss = loss_fn(pred, y)
+        graph.extend([weakref.ref(pred), weakref.ref(loss)])
+        return loss
+
+    def evaluate(*args, **kwargs):
+        outputs.append(predict())
+        return [2.0, 1.0, 3.0][len(outputs) - 1], 0.0
+
+    monkeypatch.setattr(trainer, "loss_fn", tracked_loss)
+    monkeypatch.setattr(trainer, "evaluate", evaluate)
+    trainer.train(loader, loader, epochs=3)
+    assert len(graph) == 12
+    assert all(ref() is None for ref in graph)
+    assert not any(isinstance(value, Tensor) for value in _leaves(callback.best_weights))
+    for name in ("0", "1", "2"):
+        for field in ("W", "b"):
+            assert callback.best_weights[name][field]["master_grad"] is None
+    # Evaluation uses the running statistics, so restoring weights alone is not enough.
+    np.testing.assert_array_equal(predict(), outputs[1])
+
+
+def test_checkpoint_resumes_training(tmp_path):
+    path = tmp_path / "trainer.npz"
+
+    def build():
+        _, loader = _setup()
+        return Trainer(Sequential(Dense(2)), Adam(learning_rate=0.1), CrossEntropy()), loader
+
+    reference, loader = build()
+    reference.train(loader, epochs=4)
+    trainer, loader = build()
+    trainer.register_callbacks(ModelCheckpoint(path, save_best_only=False, period=2))
+    trainer.train(loader, epochs=3)
+
+    probe, _ = next(iter(loader))
+    model = Sequential(Dense(2))
+    assert ModelCheckpoint.load(path, model) == 2
+    resumed, _ = build()
+    resumed.model(probe)
+    resumed.load_state_dict(lunarlearn.load(path))
+    np.testing.assert_array_equal(model(probe).data, resumed.model(probe).data)
+    # Adam moments and the step count must continue from epoch 2.
+    resumed.train(loader, epochs=4)
+    assert resumed.trained_steps == reference.trained_steps == 8
+    _assert_weights(resumed.model, _weights(reference.model))
+
+
+@pytest.mark.gpu
+def test_best_snapshot_keeps_dropout_stream(gpu, monkeypatch):
+    backend.use_gpu(warmup=False)
+    backend.set_dtype("float32")
+    reference, loader = _setup(dropout=True)
+    reference.train(loader, epochs=3)
+    trainer, loader = _setup(dropout=True)
+    scores = iter([3.0, 2.0, 1.0])
+    monkeypatch.setattr(trainer, "evaluate", lambda *args, **kwargs: (next(scores), 0.0))
+    trainer.register_callbacks(EarlyStopping())
+    trainer.train(loader, loader, epochs=3)
+    # Each epoch saves a snapshot. A trainer snapshot would reseed CuPy and change the masks.
+    _assert_weights(trainer.model, _weights(reference.model))
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("seed", range(4))
+def test_callbacks_with_rejected_amp_steps(gpu, tmp_path, monkeypatch, seed):
+    backend.use_gpu(warmup=False)
+    backend.set_dtype("float32")
+    backend.set_mixed_precision(True)
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    rng = np.random.default_rng(seed)
+    scores = (rng.integers(9, size=8) / 4).tolist()
+    patience, delta = seed % 3, 0.25 * (seed % 2)
+    trainer, loader = _setup()
+    path = tmp_path / "best.npz"
+    snapshots, saved = [], []
+
+    def batches():
+        for i, (x, y) in enumerate(loader):
+            # Values above 65504 overflow float16, so every even epoch rejects its first step.
+            yield (x * 1e6 if i == 0 and trainer.trained_epochs % 2 == 0 else x), y
+
+    class Epochs:
+        def __iter__(self):
+            return batches()
+
+    class Inspect(ModelCheckpoint):
+        def on_epoch_end(self, trainer, **logs):
+            super().on_epoch_end(trainer, **logs)
+            if path.exists():
+                state = lunarlearn.load(path)
+                path.unlink()
+                assert state["trained_steps"] == trainer.trained_steps
+                assert state["amp_scaler"]["scale"] == amp.STATE.scaler.scale
+                np.testing.assert_array_equal(state["model"]["0"]["W"]["master_data"], snapshots[-1]["0.W"].get())
+                saved.append(logs["epoch"])
+
+    def evaluate(*args, **kwargs):
+        snapshots.append(_weights(trainer.model))
+        return scores[len(snapshots) - 1], 0.0
+
+    monkeypatch.setattr(trainer, "evaluate", evaluate)
+    trainer.register_callbacks([EarlyStopping(patience=patience, min_delta=delta), Inspect(path)])
+    trainer.train(Epochs(), loader, epochs=len(scores))
+    best, last = _epochs(scores, "min", patience, delta)
+    assert trainer.trained_epochs == last + 1
+    assert trainer.trained_steps == 2 * (last + 1) - (last // 2 + 1)
+    _assert_weights(trainer.model, snapshots[best])
+    assert saved == [i for i in range(last + 1) if scores[i] < min(scores[:i], default=np.inf)]
+
+
+# Gradient checker cleanup and options
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_gradient_check_restores_mixed_modes(fails):
+    # Dropout in training mode would make the two losses use different masks.
+    model = Sequential(Dense(3, activation="tanh"), Dropout(keep_prob=0.5), Dense(2))
+    x, y = Tensor(np.linspace(-1, 1, 12).reshape(4, 3)), Tensor(np.ones((4, 2)))
+    model(x)
+    model.train()
+    model._layers[2].eval()
+    modes = [module.training for module in model.modules()]
+    weights = _weights(model)
+    for p in model.parameters():
+        p.grad = np.full(p.shape, 7.0)
+    calls = 0
+
+    def loss_fn(pred, target):
+        nonlocal calls
+        calls += 1
+        if fails and calls == 3:
+            # The first call is analytical. The third has one weight at w - epsilon.
+            raise RuntimeError("broken loss")
+        return _loss(pred, target)
+
+    if fails:
+        with pytest.raises(RuntimeError, match="broken loss"):
+            gradient_check(model, x, y, loss_fn)
+    else:
+        assert gradient_check(model, x, y, loss_fn, tolerance=1e-5)
+    _assert_weights(model, weights)
+    assert [module.training for module in model.modules()] == modes
+    for p in model.parameters():
+        np.testing.assert_array_equal(p.grad, np.full(p.shape, 7.0))
+
+
+def test_gradient_check_skips_untracked_parameters():
+    model = Sequential(Dense(2))
+    x, y = Tensor(np.linspace(0.1, 1, 12).reshape(4, 3)), Tensor(np.full((4, 2), 5.0))
+    model(x)
+    weight = model._layers[0].W
+    weight.requires_grad = False
+    weight.master.requires_grad_(False)
+    assert gradient_check(model, x, y, _loss)
+    assert weight.grad is None
+
+
+@pytest.mark.parametrize("options", [{"epsilon": 0}, {"epsilon": -1e-5}, {"num_checks": 0}])
+def test_gradient_check_rejects_invalid_options(options):
+    x = Tensor(np.ones((2, 3)))
+    with pytest.raises(ValueError, match="epsilon and num_checks"):
+        gradient_check(Sequential(Dense(2)), x, x, _loss, **options)
+
+
+@pytest.mark.parametrize("period", [0, -1])
+def test_checkpoint_rejects_invalid_period(period):
+    with pytest.raises(ValueError, match="period"):
+        ModelCheckpoint("unused.npz", save_best_only=False, period=period)
