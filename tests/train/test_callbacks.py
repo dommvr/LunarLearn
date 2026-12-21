@@ -5,6 +5,7 @@ import weakref
 
 import numpy as np
 import pytest
+import torch
 
 import lunarlearn
 from lunarlearn.amp import amp
@@ -20,7 +21,7 @@ from lunarlearn.nn.optim.optimizers import SGD, Adam
 from lunarlearn.train import callbacks
 from lunarlearn.train.callbacks import EarlyStopping, ModelCheckpoint, gradient_check
 from lunarlearn.train.trainer import Trainer
-from tests.helpers import numeric_grad
+from tests.helpers import assert_close_torch, numeric_grad
 
 
 @pytest.fixture(autouse=True)
@@ -521,3 +522,174 @@ def test_gradient_check_rejects_invalid_options(options):
 def test_checkpoint_rejects_invalid_period(period):
     with pytest.raises(ValueError, match="period"):
         ModelCheckpoint("unused.npz", save_best_only=False, period=period)
+
+
+# D-132: scores are in minimization order. Negate them for maximization.
+_SCORE_SERIES = [
+    pytest.param([np.nan, 3, 2, 1], id="first", marks=pytest.mark.xfail(strict=True, reason="K-609")),
+    pytest.param([3, 4, np.nan, 2], id="middle"),
+    pytest.param([3, 2, np.nan, np.nan], id="last"),
+    pytest.param([np.nan] * 4, id="all", marks=pytest.mark.xfail(strict=True, reason="K-609")),
+    pytest.param([np.inf, 3, 2, 1], id="infinite"),
+]
+
+
+def _improvements(scores):
+    # Compare against every earlier usable score, independently of callback state.
+    return [
+        i for i, score in enumerate(scores)
+        if not np.isnan(score) and all(np.isnan(old) or score < old for old in scores[:i])
+    ]
+
+
+@pytest.mark.parametrize("scores", _SCORE_SERIES)
+@pytest.mark.parametrize("mode", ["min", "max"])
+@pytest.mark.parametrize("patience", [1, 2])
+@pytest.mark.parametrize("restore", [True, False])
+def test_early_stopping_nan(monkeypatch, scores, mode, patience, restore):
+    trainer, loader = _setup()
+    callback = EarlyStopping(mode=mode, patience=patience, restore_best_weights=restore)
+    trainer.register_callbacks(callback)
+    snapshots = []
+
+    def evaluate(*args, **kwargs):
+        score = scores[len(snapshots)]
+        snapshots.append(_weights(trainer.model))
+        return (score if mode == "min" else -score), 0.0
+
+    improvements = _improvements(scores)
+    best = None
+    for last in range(len(scores)):
+        if last in improvements:
+            best = last
+        misses = last + 1 if best is None else last - best
+        if misses >= patience:
+            break
+
+    monkeypatch.setattr(trainer, "evaluate", evaluate)
+    trainer.train(loader, loader, epochs=len(scores))
+    assert trainer.trained_epochs == len(snapshots) == last + 1
+    assert trainer.stop_training == (misses >= patience)
+    assert callback.wait == misses
+    if best is None:
+        assert callback.best is callback.best_weights is None
+    else:
+        assert callback.best == (scores[best] if mode == "min" else -scores[best])
+    _assert_weights(trainer.model, snapshots[best if restore and best is not None else last])
+
+
+@pytest.mark.parametrize("scores", _SCORE_SERIES)
+@pytest.mark.parametrize("mode", ["min", "max"])
+def test_checkpoint_nan(tmp_path, scores, mode):
+    trainer, loader = _setup()
+    path = tmp_path / "best.npz"
+    checkpoint = ModelCheckpoint(path, mode=mode)
+    trainer.train(loader)
+    saved = []
+    for epoch, score in enumerate(scores):
+        checkpoint.on_epoch_end(trainer, epoch=epoch, val_loss=score if mode == "min" else -score)
+        if path.exists():
+            saved.append(epoch)
+            path.unlink()
+    assert saved == _improvements(scores)
+    if not saved:
+        assert checkpoint.best is None
+
+
+def test_periodic_checkpoint_nan(tmp_path):
+    trainer, loader = _setup()
+    trainer.train(loader)
+    path = tmp_path / "periodic.npz"
+    checkpoint = ModelCheckpoint(path, save_best_only=False, period=2)
+    for epoch in range(4):
+        checkpoint.on_epoch_end(trainer, epoch=epoch, val_loss=np.nan)
+        assert path.exists() == (epoch % 2 == 1)
+        if path.exists():
+            path.unlink()
+
+
+@pytest.mark.xfail(strict=True, reason="K-609")
+def test_nan_loss_after_skipped_batch():
+    trainer, loader = _setup()
+    assert trainer.gradient_options["nan_inf_policy"] == "skip"
+    snapshots = []
+
+    def corrupt_first_batch(trainer, epoch, batch, X, **logs):
+        if epoch == batch == 0:
+            X.data.fill(np.nan)
+
+    def remember(trainer, **logs):
+        snapshots.append(_weights(trainer.model))
+
+    trainer.register_hook("on_batch_start", corrupt_first_batch)
+    trainer.register_hook("on_epoch_end", remember)
+    trainer.register_callbacks(EarlyStopping(monitor="loss", patience=2))
+    trainer.train(loader, epochs=5)
+    losses = [record["loss"] for record in trainer.history.records]
+    assert np.isnan(losses[0])
+    assert np.isfinite(losses[1:]).all()
+    assert trainer.trained_steps == 2 * len(losses) - 1
+    _assert_weights(trainer.model, snapshots[np.nanargmin(losses)])
+
+
+@pytest.mark.xfail(strict=True, reason="K-610")
+@pytest.mark.parametrize("gap", [1.0, 5000.0])
+def test_gradient_check_roundoff(gap):
+    model, x, y, loss_fn = _small_gradient_mlp(gap)
+    np.random.seed(42)
+    assert gradient_check(model, x, y, loss_fn) is True
+
+
+def _small_gradient_mlp(gap):
+    hidden, output = Dense(1, activation="tanh"), Dense(2)
+    model = Sequential(hidden, output)
+    x, y = Tensor([[1.0]]), Tensor([0], dtype="int64")
+    model(x)
+    hidden.W.data.fill(1)
+    hidden.b.data.fill(0)
+    # A small output weight gives a tiny hidden gradient even at large loss.
+    output.W.data[:] = [[1e-6], [0.0]]
+    output.b.data[:] = [[0.0, gap]]
+    loss_fn = CrossEntropy(eps=0)
+    loss = loss_fn(model(x), y)
+    loss.backward()
+
+    w, b, v, c = [
+        torch.tensor(p.data, requires_grad=True) for p in (hidden.W, hidden.b, output.W, output.b)
+    ]
+    logits = torch.tanh(torch.tensor(x.data) @ w.T + b) @ v.T + c
+    reference = torch.nn.functional.cross_entropy(logits, torch.tensor([0]))
+    reference.backward()
+    assert_close_torch(loss, reference)
+    for param, expected in zip((hidden.W, hidden.b, output.W, output.b), (w, b, v, c), strict=True):
+        assert_close_torch(param.grad, expected.grad)
+    return model, x, y, loss_fn
+
+
+@pytest.mark.parametrize("scale", [1.0, 1e-7])
+def test_gradient_check_wrong_backward(scale):
+    model, x, y, loss_fn = _small_gradient_mlp(1.0)
+
+    def wrong_loss(pred, target):
+        # Scaling the objective makes a 10% error small in absolute terms.
+        loss = loss_fn(pred, target) * scale
+        backward = loss._backward
+        loss._backward = lambda grad: backward(1.1 * grad)
+        return loss
+
+    np.random.seed(42)
+    assert gradient_check(model, x, y, wrong_loss) is False
+
+
+def test_gradient_check_float32():
+    backend.set_dtype("float32")
+    model, x, y, loss_fn = _small_gradient_mlp(1.0)
+    np.random.seed(42)
+    assert gradient_check(model, x, y, loss_fn) is False
+
+
+@pytest.mark.parametrize("offset", [np.nan, np.inf, -np.inf])
+def test_gradient_check_nonfinite_loss(offset):
+    model, x, y, loss_fn = _small_gradient_mlp(1.0)
+    np.random.seed(42)
+    assert gradient_check(model, x, y, lambda pred, target: loss_fn(pred, target) + offset) is False
