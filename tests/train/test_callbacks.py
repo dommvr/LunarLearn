@@ -526,10 +526,10 @@ def test_checkpoint_rejects_invalid_period(period):
 
 # D-132: scores are in minimization order. Negate them for maximization.
 _SCORE_SERIES = [
-    pytest.param([np.nan, 3, 2, 1], id="first", marks=pytest.mark.xfail(strict=True, reason="K-609")),
+    pytest.param([np.nan, 3, 2, 1], id="first"),
     pytest.param([3, 4, np.nan, 2], id="middle"),
     pytest.param([3, 2, np.nan, np.nan], id="last"),
-    pytest.param([np.nan] * 4, id="all", marks=pytest.mark.xfail(strict=True, reason="K-609")),
+    pytest.param([np.nan] * 4, id="all"),
     pytest.param([np.inf, 3, 2, 1], id="infinite"),
 ]
 
@@ -608,7 +608,6 @@ def test_periodic_checkpoint_nan(tmp_path):
             path.unlink()
 
 
-@pytest.mark.xfail(strict=True, reason="K-609")
 def test_nan_loss_after_skipped_batch():
     trainer, loader = _setup()
     assert trainer.gradient_options["nan_inf_policy"] == "skip"
@@ -632,7 +631,6 @@ def test_nan_loss_after_skipped_batch():
     _assert_weights(trainer.model, snapshots[np.nanargmin(losses)])
 
 
-@pytest.mark.xfail(strict=True, reason="K-610")
 @pytest.mark.parametrize("gap", [1.0, 5000.0])
 def test_gradient_check_roundoff(gap):
     model, x, y, loss_fn = _small_gradient_mlp(gap)

@@ -308,6 +308,9 @@ class Trainer:
         and accuracy in history are arithmetic means of batch values, so a
         smaller last batch has the same weight as a full batch.
 
+        An exception interrupting an epoch skips on_epoch_end for that
+        epoch and on_train_end for the run. A requested early stop runs both.
+
         Args:
             train_loader (iterable): Batches (X, y) with inputs (B, ...) and
                 targets (B, ...) accepted by the loss and accuracy functions.

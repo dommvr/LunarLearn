@@ -1,3 +1,4 @@
+import math
 import warnings
 
 from .callback import Callback
@@ -5,6 +6,12 @@ from .callback import Callback
 
 class EarlyStopping(Callback):
     """Stop after consecutive epochs without a significant improvement.
+
+    NaN counts as a miss, including in the first epoch. Infinities compare
+    normally. If every score is NaN, the final weights stay in place.
+    With restoration enabled, best_weights holds a copy of the best model
+    state. An exception interrupts training without restoring that snapshot,
+    which remains available until the next train() call.
 
     Args:
         monitor (str): Metric name, default 'val_loss'.
@@ -49,7 +56,7 @@ class EarlyStopping(Callback):
             warnings.warn(f"EarlyStopping skipped missing metric {self.monitor!r}", stacklevel=2)
             return
 
-        if self.best is None or self.monitor_op(current, self.best):
+        if not math.isnan(current) and (self.best is None or self.monitor_op(current, self.best)):
             self.best = current
             self.wait = 0
             if self.restore_best_weights:

@@ -1,3 +1,4 @@
+import math
 import warnings
 
 from .callback import Callback
@@ -10,6 +11,11 @@ class ModelCheckpoint(Callback):
     Each save after GPU use reseeds CuPy. Resuming reproduces the stream
     after that save, which can differ from training without checkpoints.
     To resume, call trainer.load_state_dict(lunarlearn.load(filepath)).
+
+    In best-only mode, NaN never triggers a save or changes best. Periodic
+    saves ignore the metric. The same callback retains best across train()
+    calls, but the file omits it. After resuming in a new process, the first
+    non-NaN score overwrites the previous file even if it is worse.
 
     Args:
         filepath (str or Path): Destination overwritten on each save.
@@ -44,7 +50,7 @@ class ModelCheckpoint(Callback):
             if current is None:
                 warnings.warn(f"ModelCheckpoint skipped missing metric {self.monitor!r}", stacklevel=2)
                 return
-            if self.best is not None and not self.monitor_op(current, self.best):
+            if math.isnan(current) or (self.best is not None and not self.monitor_op(current, self.best)):
                 return
             self.best = current
         else:

@@ -22,4 +22,8 @@ class Callback:
         """Receive the history record with a zero-based epoch index."""
 
     def on_train_end(self, trainer, **logs):
-        """Run after normal completion or an early stop."""
+        """Run after normal completion or an early stop.
+
+        An exception interrupting an epoch skips its on_epoch_end and
+        the training run's on_train_end.
+        """

@@ -8,6 +8,11 @@ def gradient_check(model, X, y, loss_fn, epsilon=1e-5, tolerance=1e-7, num_check
 
     Use float64 and a deterministic, differentiable loss. The check restores
     weights, parameter gradients and each module's training flag on exit.
+    If X requires gradients, its gradient is not restored.
+
+    A finite gradient passes if its relative error is within tolerance or
+    its absolute error is at most 10 * eps * max(1, abs(L)) / epsilon,
+    where L is the initial loss and eps is float64 machine epsilon.
 
     Args:
         model (Module): Maps the input batch to predictions.
@@ -34,6 +39,12 @@ def gradient_check(model, X, y, loss_fn, epsilon=1e-5, tolerance=1e-7, num_check
         with backend.enabled_grad():
             # The first forward may create parameters lazily.
             loss = loss_fn(model(X), y)
+            initial_loss = loss.data.item()
+            if not np.isfinite(initial_loss):
+                return False
+            # Each rounded loss contributes error of order eps * |L| to the
+            # numerator. Dividing by 2 * epsilon amplifies it for small steps.
+            roundoff = 10 * np.finfo(np.float64).eps * max(1, abs(initial_loss)) / epsilon
             gradients = [(p, p.grad) for _, p in model.named_parameters()]
             model.zero_grad()
             loss.backward()
@@ -55,8 +66,9 @@ def gradient_check(model, X, y, loss_fn, epsilon=1e-5, tolerance=1e-7, num_check
 
                     g_num = (loss_plus - loss_minus) / (2 * epsilon)
                     g_anal = 0.0 if param.grad is None else param.grad[idx].item()
-                    rel_error = abs(g_num - g_anal) / max(1e-8, abs(g_num) + abs(g_anal))
-                    if not np.isfinite(rel_error) or rel_error > tolerance:
+                    error = abs(g_num - g_anal)
+                    rel_error = error / max(1e-8, abs(g_num) + abs(g_anal))
+                    if not np.isfinite(rel_error) or (rel_error > tolerance and error > roundoff):
                         return False
         return True
     finally:
