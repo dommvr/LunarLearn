@@ -282,3 +282,119 @@ def test_highest_class_only_predicted(lunar, name):
         np.testing.assert_array_equal(actual[3], per_class)
     else:
         _check(actual, _reference(name, pred, target))
+
+
+# ---------------------------------------------------------------------------
+# Review F4.5N-C (D-076)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", DECISIONS)
+def test_absent_target_class(lunar, name):
+    # Class 3 is predicted but never a target: balanced accuracy skips it,
+    # the other averages keep it with zero support (D-125).
+    pred = SCORES
+    target = np.array([0, 1, 0, 2, 1, 2, 0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if name == "Accuracy":
+            labels = pred.argmax(axis=1)
+            micro = sk.accuracy_score(target, labels)
+            per_class = sk.recall_score(target, labels, labels=np.arange(4), average=None, zero_division=0)
+            expected = micro, sk.balanced_accuracy_score(target, labels), micro, per_class
+        else:
+            score = {"Precision": sk.precision_score, "Recall": sk.recall_score, "F1_score": sk.f1_score}[name]
+            expected = tuple(score(target, pred.argmax(axis=1), labels=np.arange(4), average=a, zero_division=0)
+                             for a in AVERAGES)
+    _check(_metric(name)(lunar.Tensor(pred), lunar.Tensor(target)), expected)
+
+
+@pytest.mark.parametrize("k", [1, 2, 3])
+@pytest.mark.parametrize("kind", ["numpy", pytest.param("cupy", marks=pytest.mark.gpu)])
+def test_top_k_ties(lunar, request, k, kind):
+    # sklearn breaks ties towards larger class indices, as the docstring says.
+    from lunarlearn.train.metrics import TopKAccuracy
+
+    scores = np.array([[1., 3, 3, 0], [2, 2, 1, 2], [5, 5, 5, 5], [0, 1, 1, 1], [4, 4, 0, 1]])
+    labels = np.array([2, 0, 3, 2, 1])
+    expected = sk.top_k_accuracy_score(labels, scores, k=k, labels=np.arange(4))
+    if kind == "cupy":
+        from lunarlearn.core.backend import backend
+
+        cupy = request.getfixturevalue("gpu")
+        backend.use_gpu(warmup=False)
+        backend.set_dtype("float32")
+        scores, labels = cupy.asarray(scores.astype("float32")), cupy.asarray(labels)
+    assert TopKAccuracy(k=k)(scores, labels) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("name", RANKING)
+def test_ranking_undefined_class(lunar, name):
+    # Class 2 has no samples, so its area is undefined and scores 0.0 without
+    # a warning (D-125). The other classes follow sklearn one-vs-rest.
+    score = sk.roc_auc_score if name == "Auroc" else sk.average_precision_score
+    pred = PROBS
+    target = np.array([0, 1, 1, 0, 1, 0, 0])
+    onehot = label_binarize(target, classes=np.arange(3))
+    per_class = np.array([score(onehot[:, 0], pred[:, 0]), score(onehot[:, 1], pred[:, 1]), 0.0])
+    support = onehot.sum(axis=0)
+    expected = (score(onehot.ravel(), pred.ravel()), per_class.mean(),
+                np.average(per_class, weights=support), per_class)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        actual = _metric(name)(lunar.Tensor(pred), lunar.Tensor(target, dtype=int))
+    _check(actual, expected)
+
+
+@pytest.mark.parametrize("name", RANKING)
+def test_ranking_snapshot(lunar, name):
+    # update must copy its inputs: a reused score buffer cannot change the state.
+    buffer = PROBS.copy()
+    metric = _metric(name)
+    metric.update(buffer, MULTI)
+    buffer[:] = 0.5
+    _check(metric.value(), _reference(name, PROBS, MULTI))
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("name", DECISIONS + RANKING + ("TopKAccuracy",))
+def test_classification_state_on_cpu(lunar, gpu, name):
+    # The running state keeps only CPU arrays and Python numbers, not tensors
+    # or device memory (D-125).
+    from lunarlearn.core import Tensor
+    from lunarlearn.core.backend import backend
+    from lunarlearn.train.metrics import TopKAccuracy
+
+    backend.use_gpu(warmup=False)
+    backend.set_dtype("float32")
+    metric = TopKAccuracy(k=2) if name == "TopKAccuracy" else _metric(name)
+    pred, target = (SCORES, LABELS) if name == "TopKAccuracy" else (PROBS, MULTI)
+    metric.update(Tensor(pred.astype("float32"), device="gpu"), Tensor(target, dtype=int, device="gpu"))
+
+    def leaves(value):
+        if isinstance(value, (list, tuple)):
+            for item in value:
+                yield from leaves(item)
+        else:
+            yield value
+
+    for value in leaves(list(vars(metric).values())):
+        assert not isinstance(value, (Tensor, gpu.ndarray)), type(value)
+
+
+@pytest.mark.parametrize("name", DECISIONS + RANKING + ("TopKAccuracy",))
+def test_update_result_and_empty_value(lunar, name):
+    # D-125: value() is 0.0 before the first update and after reset, and
+    # update returns the result of its own batch, not the running value.
+    from lunarlearn.train.metrics import TopKAccuracy
+
+    metric = TopKAccuracy(k=2) if name == "TopKAccuracy" else _metric(name)
+    pred, target = (SCORES, LABELS) if name == "TopKAccuracy" else (PROBS, MULTI)
+    assert metric.value() == 0.0
+    metric.update(pred[:3], target[:3])
+    batch = metric.update(pred[3:], target[3:])
+    if name == "TopKAccuracy":
+        assert batch == pytest.approx(sk.top_k_accuracy_score(LABELS[3:], SCORES[3:], k=2, labels=np.arange(4)))
+    else:
+        _check(batch, _reference(name, pred[3:], target[3:]))
+    metric.reset()
+    assert metric.value() == 0.0
