@@ -154,3 +154,46 @@ def test_scheduler_epoch_requires_integer(lunar, epoch):
     with pytest.raises(ValueError, match="epoch"):
         scheduler.load_state_dict(dict(before, epoch=epoch, max_epochs=12))
     np.testing.assert_equal(scheduler.state_dict(), before)
+
+
+@pytest.mark.parametrize("metric", [False, True])
+def test_keep_prob_strict_resume(lunar, metric):
+    from lunarlearn.core import Tensor
+    from lunarlearn.nn.container import Sequential
+    from lunarlearn.nn.layers import Dense
+
+    def build():
+        layer = Dropout(keep_prob=0.8)
+        model = Sequential(Dense(3), layer, Dense(2))
+        model(Tensor(np.ones((2, 4))))
+        layer.scheduler = (s.ReduceLROnPlateau(layer, "keep_prob", patience=0) if metric
+                           else s.CosineAnnealing(layer, "keep_prob", max_epochs=6))
+        return model, layer
+
+    model, layer = build()
+    for i in range(3):
+        layer.scheduler.step(i)
+    assert type(layer.keep_prob) is float
+    assert "keep_prob" not in layer.state_dict()
+    fresh, other = build()
+    fresh.load_state_dict(model.state_dict(), strict=True)
+    for i in range(3, 5):
+        layer.scheduler.step(i)
+        other.scheduler.step(i)
+        assert other.keep_prob == layer.keep_prob
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+def test_scheduler_target_types(lunar, request, device):
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        backend.use_gpu(warmup=False)
+        backend.set_dtype("float32")
+    opt = Adam()
+    layer = Dropout(keep_prob=0.8)
+    layer.lr_scale = 1.0
+    s.CosineAnnealing(layer, "lr_scale", max_epochs=4).step(2)
+    s.CosineAnnealing(opt, "learning_rate", max_epochs=4).step(2)
+    assert type(layer.lr_scale) is float
+    assert isinstance(opt.learning_rate, backend.xp.ndarray)
+    assert opt.learning_rate.dtype == backend.DTYPE

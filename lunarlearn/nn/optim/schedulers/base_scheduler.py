@@ -154,6 +154,10 @@ class BaseScheduler(Stateful):
         return min((index - start) / (end - start), 1.0)
 
     def set_new_value(self, new_value):
-        """Store the new scalar on the target using the active backend dtype."""
-        xp = backend.xp
-        setattr(self.target, self.attr_name, xp.array(new_value, dtype=backend.DTYPE))
+        """Store a scalar as a Python float or an array of the active dtype."""
+        if backend.is_array(self.get_value()):
+            xp = backend.xp
+            value = xp.array(new_value, dtype=backend.DTYPE)
+        else:
+            value = float(new_value)
+        setattr(self.target, self.attr_name, value)
