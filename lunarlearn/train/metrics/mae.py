@@ -1,10 +1,17 @@
-from lunarlearn.train.metrics.basemetric import BaseMetric
-from lunarlearn.core import Tensor, ops
+from lunarlearn.train.metrics.basemetric import _RegressionMetric
 
 
-class MAE(BaseMetric):
+class MAE(_RegressionMetric):
+    """Mean absolute error, uniformly averaged over outputs.
+
+    Predictions and targets are matching (N,) or (N, D) tensors or arrays.
+    """
+
     def __init__(self):
         super().__init__(expect_vector=False)
 
-    def compute(self, preds: Tensor, targets: Tensor, **kwargs):
-        return ops.mean_absolute_error(preds, targets)
+    def _sums(self, xp, error, targets):
+        return xp.sum(xp.abs(error), axis=0)
+
+    def _result(self, size, sums):
+        return float((sums / size).mean())

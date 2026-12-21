@@ -85,22 +85,18 @@ def _check(actual, expected):
     np.testing.assert_allclose(actual[:3], expected[:3], rtol=1e-6, atol=1e-10)
 
 
-def _xfail(issue):
-    return pytest.mark.xfail(strict=True, reason=issue)
-
-
 # K-584 also affects F1 after label conversion. K-612 and K-613 affect
 # average precision after shape handling, including the first update.
 @pytest.mark.parametrize("name,case", [
-    *(pytest.param(name, "labels", marks=_xfail("K-582")) for name in DECISIONS),
-    *(pytest.param(name, case, marks=_xfail("K-583"))
+    *(pytest.param(name, "labels") for name in DECISIONS),
+    *(pytest.param(name, case)
       for case in ("scores", "probabilities", "column") for name in DECISIONS + RANKING),
     # K-582 masks the missing threshold on flat binary scores (K-617).
-    *(pytest.param(name, "binary", marks=_xfail("K-582")) for name in DECISIONS),
-    *(pytest.param(name, "binary", marks=_xfail("K-583")) for name in RANKING),
+    *(pytest.param(name, "binary") for name in DECISIONS),
+    *(pytest.param(name, "binary") for name in RANKING),
     *((name, "multilabel") for name in ("Accuracy", "Precision", "Recall", "Auroc")),
-    pytest.param("F1_score", "multilabel", marks=_xfail("K-584")),
-    pytest.param("Auprc", "multilabel", marks=_xfail("K-612")),
+    pytest.param("F1_score", "multilabel"),
+    pytest.param("Auprc", "multilabel"),
 ])
 def test_classification(lunar, name, case):
     pred, target = CASES[case]
@@ -112,15 +108,14 @@ def test_classification(lunar, name, case):
 
 
 @pytest.mark.parametrize("name", DECISIONS + RANKING)
-@pytest.mark.xfail(strict=True, reason="K-611")
 def test_numpy(lunar, name):
     _check(_metric(name)(PROBS, MULTI), _reference(name, PROBS, MULTI))
 
 
 @pytest.mark.parametrize("case", [
-    pytest.param("labels", marks=_xfail("K-582")),
-    pytest.param("binary", marks=_xfail("K-582")),
-    *(pytest.param(case, marks=_xfail("K-583")) for case in ("scores", "probabilities", "column")),
+    pytest.param("labels"),
+    pytest.param("binary"),
+    *(pytest.param(case) for case in ("scores", "probabilities", "column")),
     "multilabel",
 ])
 def test_counts(lunar, case):
@@ -137,7 +132,6 @@ def test_counts(lunar, case):
 
 
 @pytest.mark.parametrize("name", DECISIONS)
-@pytest.mark.xfail(strict=True, reason="K-583")
 def test_missing_class(lunar, name):
     # The fourth score column has neither targets nor predictions.
     pred = SCORES.copy()
@@ -151,8 +145,8 @@ def test_missing_class(lunar, name):
 
 
 @pytest.mark.parametrize("name", [
-    *(pytest.param(name, marks=_xfail("K-581")) for name in DECISIONS + ("Auroc",)),
-    pytest.param("Auprc", marks=_xfail("K-612")),  # Then K-581 and K-613.
+    *(pytest.param(name) for name in DECISIONS + ("Auroc",)),
+    pytest.param("Auprc"),  # Then K-581 and K-613.
 ])
 def test_batches(lunar, name):
     metric = _metric(name)
@@ -173,7 +167,6 @@ def test_batches(lunar, name):
 
 @pytest.mark.parametrize("name", DECISIONS)
 # K-581 then fails to grow the per-class accumulator.
-@pytest.mark.xfail(strict=True, reason="K-582")
 def test_new_class(lunar, name):
     pred, target = CASES["labels"]
     metric = _metric(name)
@@ -185,7 +178,7 @@ def test_new_class(lunar, name):
 
 @pytest.mark.parametrize("k", [1, 2, 3])
 @pytest.mark.parametrize("kind", [
-    pytest.param("numpy", marks=_xfail("K-611")), "tensor", pytest.param("batches", marks=_xfail("K-581")),
+    pytest.param("numpy"), "tensor", pytest.param("batches"),
 ])
 def test_top_k(lunar, k, kind):
     from lunarlearn.train.metrics import TopKAccuracy
@@ -216,7 +209,6 @@ def test_zero_division(lunar, name):
     _check(actual, _reference(name, target, target))
 
 
-@pytest.mark.xfail(strict=True, reason="K-618")
 def test_auroc_ties(lunar):
     from lunarlearn.train.metrics import _binary_auroc
 
@@ -227,13 +219,13 @@ def test_auroc_ties(lunar):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("name,kind", [
-    *(pytest.param(name, "cupy", marks=_xfail("K-611")) for name in DECISIONS + RANKING + ("TopKAccuracy",)),
+    *(pytest.param(name, "cupy") for name in DECISIONS + RANKING + ("TopKAccuracy",)),
     # Returning the class vector on CPU will also expose K-584 and K-613.
-    *(pytest.param(name, "gpu", marks=_xfail("K-615")) for name in DECISIONS + RANKING),
+    *(pytest.param(name, "gpu") for name in DECISIONS + RANKING),
     ("TopKAccuracy", "gpu"),
     *((name, "cpu") for name in ("Accuracy", "Precision", "Recall")),
-    pytest.param("F1_score", "cpu", marks=_xfail("K-584")),
-    *(pytest.param(name, "cpu", marks=_xfail("K-616")) for name in RANKING + ("TopKAccuracy",)),
+    pytest.param("F1_score", "cpu"),
+    *(pytest.param(name, "cpu") for name in RANKING + ("TopKAccuracy",)),
 ])
 def test_classification_device(lunar, gpu, name, kind):
     from lunarlearn.core.backend import backend
@@ -251,7 +243,6 @@ def test_classification_device(lunar, gpu, name, kind):
         _check(_metric(name)(convert(pred), convert(MULTI)), _reference(name, pred, MULTI))
 
 
-@pytest.mark.xfail(strict=True, reason="K-581")
 def test_initial_reset(lunar):
     from lunarlearn.train.metrics import BaseMetric
 
@@ -267,7 +258,6 @@ def test_initial_reset(lunar):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-613")
 def test_average_precision(lunar, gpu):
     from lunarlearn.core.backend import backend
     from lunarlearn.train.metrics import _binary_auprc
@@ -281,7 +271,6 @@ def test_average_precision(lunar, gpu):
 
 
 @pytest.mark.parametrize("name", DECISIONS)
-@pytest.mark.xfail(strict=True, reason="K-582")
 def test_highest_class_only_predicted(lunar, name):
     pred = np.array([0, 1, 2, 1, 3])
     target = np.array([0, 1, 1, 2, 2])

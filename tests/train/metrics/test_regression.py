@@ -24,12 +24,12 @@ def _check(name, result, pred, target):
 
 # K-581 hides the pooled RMSE for multi-output data (K-614).
 @pytest.mark.parametrize("name,multi,tensor", [
-    *(pytest.param(name, multi, tensor, marks=pytest.mark.xfail(strict=True, reason="K-581"))
+    *(pytest.param(name, multi, tensor)
       for name in ("MSE", "MAE", "RMSE") for multi in (False, True) for tensor in (False, True)),
-    *(pytest.param("R2Score", multi, False, marks=pytest.mark.xfail(strict=True, reason="K-611"))
+    *(pytest.param("R2Score", multi, False)
       for multi in (False, True)),
     ("R2Score", False, True),
-    pytest.param("R2Score", True, True, marks=pytest.mark.xfail(strict=True, reason="K-614")),
+    pytest.param("R2Score", True, True),
 ])
 def test_regression(lunar, name, multi, tensor):
     from lunarlearn.train import metrics
@@ -43,7 +43,6 @@ def test_regression(lunar, name, multi, tensor):
 
 @pytest.mark.parametrize("name", ORACLES)
 @pytest.mark.parametrize("multi", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-581")
 def test_regression_batches(lunar, name, multi):
     from lunarlearn.train import metrics
 
@@ -65,9 +64,9 @@ def test_regression_batches(lunar, name, multi):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("name,kind", [
-    *(pytest.param(name, kind, marks=pytest.mark.xfail(strict=True, reason="K-581"))
+    *(pytest.param(name, kind)
       for name in ("MSE", "MAE", "RMSE") for kind in ("cupy", "gpu", "cpu")),
-    pytest.param("R2Score", "cupy", marks=pytest.mark.xfail(strict=True, reason="K-611")),
+    pytest.param("R2Score", "cupy"),
     ("R2Score", "gpu"),
     ("R2Score", "cpu"),
 ])
