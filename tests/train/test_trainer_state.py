@@ -165,6 +165,29 @@ def test_gpu_resume(gpu, tmp_path, case):
 
 
 @pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-605")
+def test_cpu_checkpoint_resumes_shuffle_and_noise_on_gpu(gpu, tmp_path):
+    backend.use_cpu()
+    backend.set_dtype("float32")
+    source, loader = _build("noise", 11)
+    loader.shuffle = True
+    source.train(loader, epochs=1)
+    path = tmp_path / "run.npz"
+    lunarlearn.save(source, path)
+
+    backend.use_gpu(warmup=False)
+    results = []
+    for seed in (5, 6):
+        target, batches = _build("noise", seed)
+        batches.shuffle = True
+        target.load_state_dict(lunarlearn.load(path))
+        target.train(batches, epochs=2)
+        assert target.trained_epochs == 2
+        results.append(_result(target))
+    _compare(results[0], results[1], exact=True)
+
+
+@pytest.mark.gpu
 @pytest.mark.parametrize("destination", ["cpu", "gpu"])
 @pytest.mark.parametrize("case", ["plain", "adas"])
 def test_cross_device(gpu, tmp_path, destination, case):
