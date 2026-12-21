@@ -398,6 +398,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.3 | [PLAN] | Zapis i wznowienie treningu: stan 23 optymalizatorów po nazwach parametrów, plik `.npz` (D-123), `Trainer.state_dict` (epoki, kroki, historia, schedulery, skaler AMP, RNG) | trening wznowiony = trening bez przerwy, `torch.optim` dla Adama i SGD z momentum | K-272, K-595 (optymalizator i scheduler) | P: Claude Code · xhigh, E: Codex · według planu, C: Claude Code · xhigh |
 | F4.3a | T+N | Po przeglądzie F4.3-C: stan RNG z CPU wczytany w procesie na GPU od razu stosuje zaległe ziarno CuPy, więc tasowanie `DataLoader` i szum gradientu zależą tylko od pliku | `cupy.random.seed(SEED)` z pliku, dwa procesy docelowe z różnym wcześniejszym ziarnem | K-605 | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F4.4 | T, N | Callbacki: protokół, `stop_training`, EarlyStopping, ModelCheckpoint, `gradient_check` | logika z D-124 odtworzona w teście, różnice skończone w float64 | K-286, K-589 | Codex · high, C: Claude Code · high |
+| F4.4a | T+N | Po przeglądzie F4.4N-C: `NaN` nigdy nie jest najlepszym wynikiem w EarlyStopping i ModelCheckpoint, a `gradient_check` nie odrzuca poprawnych gradientów przez zaokrąglenia straty (D-132) | logika D-132 odtworzona w teście, gradienty z PyTorcha | K-609, K-610 | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F4.5 | T, N | Metryki klasyfikacji i regresji: `BaseMetric`, Accuracy, Precision, Recall, F1, TopK, AUROC, AUPRC, MSE, MAE, RMSE, R2 | `sklearn.metrics` | K-581–K-584 | Codex · high, C: Claude Code · high |
 | F4.6 | T, N | Pozostałe metryki: IoU, Dice, BoxIoU, mAP, Perplexity, BLEU, CorpusBLEU, ROUGE-L, SSIM, FID, Inception Score | sklearn, torch, scipy, wzory z publikacji | K-023, K-585–K-587, K-593 | Codex · high, C: Claude Code · high |
 | F4.7 | F | Metryki w `Trainer`: historia, pasek postępu, `logs` callbacków, `evaluate` | sklearn na predykcjach z tych samych partii | — | Codex · high, C: Claude Code · high |
@@ -406,7 +407,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.10 | S | Pomiar AMP (Z-095) i benchmark CPU vs GPU, skrypt `scripts/benchmark.py` | profil CuPy, zdarzenia CUDA | — | Codex · high · pod RTX 4090 |
 | F4.11 | R | Punkt kontrolny F4 → rozpisanie F5 | | | Claude Code · xhigh |
 
-**Zależności:** F4.0 przed F4.1 (krótszy STATUS.md dla wszystkich dalszych zadań). F4.1 → F4.1a → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.3a → F4.4 (ModelCheckpoint wznawia przez stan RNG z F4.3), F4.4 → F4.7 i F4.8 (protokół callbacków).
+**Zależności:** F4.0 przed F4.1 (krótszy STATUS.md dla wszystkich dalszych zadań). F4.1 → F4.1a → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.3a → F4.4 (ModelCheckpoint wznawia przez stan RNG z F4.3), F4.4 → F4.4a → F4.7 (metryki trafiają do EarlyStopping i ModelCheckpoint), F4.4 → F4.8 (protokół callbacków).
 F4.5 → F4.6 (kontrakt `BaseMetric`) → F4.7. F4.9 zależy tylko od F4.1 i może iść wcześniej, gdy inne zadanie utknie. F4.10 można uruchomić w dowolnym
 momencie, gdy jest pod.
 
@@ -1198,6 +1199,62 @@ Oprócz punktów szablonu sprawdź:
 4. Przykłady w `examples/` i testy hooków działają bez zmian.
 ```
 
+#### F4.4a — `NaN` w callbackach i próg zaokrągleń w `gradient_check` (T+N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F4.4a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F4” w §6
+oraz w docs/STATUS.md D-124, D-132, K-609, K-610 i „Przegląd F4.4N-C”.
+Zakres testów: tests/train/test_callbacks.py (dopisane funkcje). Zakres naprawy: lunarlearn/train/callbacks/ (early_stopping.py, model_checkpoint.py, gradient_check.py
+i docstring w callback.py) oraz docstring `Trainer.train` w train/trainer.py.
+
+K-609: pierwsza metryka równa `NaN` zostaje najlepszą, a każde porównanie z `NaN` daje fałsz. EarlyStopping zatrzymuje trening mimo poprawy i przywraca wagi z epoki `NaN`,
+a ModelCheckpoint nie zapisuje już żadnej epoki. Wystarczy jedna odrzucona partia z `NaN` w pierwszej epoce, gdy callback monitoruje `loss`.
+K-610: zaokrąglenia straty dają różnicy centralnej błąd bezwzględny rzędu eps * |L| / epsilon, więc przy gradientach rzędu 1e-6 błąd względny przekracza 1e-7,
+a `gradient_check` zwraca `False` dla poprawnego modelu.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają na obecnym kodzie, oznacz xfail(strict=True) z K-609 albo K-610.
+1. EarlyStopping (D-132): sekwencje z `NaN` na początku, w środku, na końcu i wszędzie, mode min i max, patience 1 i 2, `restore_best_weights` True i False.
+   Wyrocznia: logika D-132 odtworzona w teście. Epoka zatrzymania i wagi po `train()` równe wagom zapamiętanym w teście. Przy samych `NaN` trening kończy się
+   po `patience` epokach z wagami ostatniej epoki. Nieskończoność pozostaje zwykłą wartością: po `inf` w mode min każdy skończony wynik jest poprawą.
+2. ModelCheckpoint z `save_best_only=True`: te same sekwencje, lista epok z zapisem. Epoka z `NaN` nigdy nie zapisuje pliku, a przy samych `NaN` plik nie powstaje.
+   `save_best_only=False` zapisuje co `period` epok także przy `NaN`.
+3. Prawdziwy trening: partia z `NaN` tylko w pierwszej epoce (krok odrzucony przez `nan_inf_policy="skip"`), `monitor="loss"`. `loss` pierwszego rekordu to `NaN`,
+   a po treningu wagi są z najlepszej skończonej epoki.
+4. `gradient_check` z domyślnymi argumentami: małe MLP z `tanh` i `CrossEntropy` w float64, na których obecny kod zwraca `False`, daje `True`. Najpierw potwierdź
+   gradienty przez PyTorch (`assert_close_torch`). Ziarno `np.random` ustaw tuż przed wywołaniem, bo elementy wag są losowane, albo weź `num_checks` na tyle duże,
+   żeby wynik nie zależał od losowania. Ten sam model z backward straty × 1,1 daje `False`. Model w float32 dalej daje `False` (próg liczony z eps float64).
+Kontrola czułości: obecny kod, `NaN` pomijany bez zwiększania licznika, `NaN` liczony jako poprawa, licznik zerowany po `NaN`, zapis pliku przy `NaN`, `inf` traktowane
+jak `NaN`, próg bez |L|, próg 1000 razy większy, próg z eps typu parametru.
+
+COMMIT 2 — naprawa (D-132).
+- EarlyStopping: `NaN` nigdy nie jest poprawą i zwiększa licznik. `best` i `best_weights` zostają `None`, dopóki nie pojawi się wynik inny niż `NaN`.
+- ModelCheckpoint: przy `save_best_only=True` `NaN` nie zmienia `best` i nie zapisuje pliku.
+- `gradient_check`: element przechodzi, gdy błąd względny mieści się w `tolerance` albo |g_num - g_anal| <= 10 * eps * max(1, |L|) / epsilon. L to strata z pierwszego
+  forwardu, a eps zawsze z float64. Wynik nieskończony lub `NaN` dalej daje `False`. Domyślne argumenty i sygnatura bez zmian. W komentarzu wyjaśnij, skąd bierze się próg.
+- Docstringi: `Callback.on_train_end` i `Trainer.train` (po wyjątku nie ma `on_epoch_end` przerwanej epoki ani `on_train_end`), EarlyStopping (`NaN`, brak przywrócenia
+  po wyjątku, wagi w `best_weights`), ModelCheckpoint (`NaN`, `best` trwa między `train()`, ale nie trafia do pliku, więc po wznowieniu w nowym procesie pierwszy zapis
+  zastępuje poprzedni plik), `gradient_check` (próg zaokrągleń, gradient `X` nie jest przywracany).
+Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Wdrożenie dopisz do D-132.
+```
+
+##### F4.4a-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.4a na gałęzi rework: `NaN` w EarlyStopping i ModelCheckpoint oraz próg zaokrągleń w `gradient_check` (K-609, K-610). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F4” w §6, D-132 i prompt F4.4a. Zakres: commity z `git log --oneline --grep="^F4.4a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Losowe sekwencje metryk z `NaN` i `inf` wobec własnej implementacji D-124 i D-132, także na GPU z AMP i partią z przepełnieniem w pierwszej epoce, `monitor="loss"`.
+2. `gradient_check` na co najmniej 100 losowych modelach (`Dense`, `Conv2D`, kilka strat): zero fałszywych `False`, a backward × 1,1 zawsze `False`.
+3. Próg nie ukrywa błędów przy małej i dużej stracie, a zachowanie dla float32 się nie zmieniło.
+4. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
+```
+
 #### F4.5 — metryki klasyfikacji i regresji (T)
 
 **Agent · effort:** Codex · high
@@ -1629,3 +1686,4 @@ Commit: "W{n}: ...".
 | 2026-12-20 | Merge `rework` → `main` po F3 (`f2c9647`, D-078). Nowe zadanie F4.0 (S, Codex · medium) przed F4.1 w tabeli F4 i §6: zamknięte wpisy F3 z STATUS.md i prompty F3 do `docs/archive/F3.md`. | Właściciel polecił merge i przyjął Z-130. STATUS.md ma ok. 3800 linii, z czego ok. 3000 to zamknięta historia F3, a agent czyta go na starcie każdego zadania. |
 | 2026-12-20 | Przegląd F4.1N-C: nowe zadanie F4.1a (T+N, K-594) po F4.1N-C, a przed F4.2 w tabeli F4 i §6, z opcjonalnym przeglądem F4.1a-C. Zależność F4.1 → F4.1a → F4.2. K-595 dopisane do F4.2 (kary: test, naprawa, kontrola czułości, pkt 3 F4.2-C) i do F4.3-P (optymalizator i scheduler). | Właściciel przyjął Z-132 i Z-133. Warstwy, których forward nie wywołuje `initialize`, odkładają nadmiarowe tablice na zawsze, więc `strict=True` ich nie zgłasza (K-594). Stan obiektów przypiętych do parametru i warstwy jest wczytywany dopiero w fazie zapisu, więc `ValueError` z K-574 zmieniłby model częściowo (K-595). |
 | 2026-12-21 | Przegląd F4.3-C sesji 4: nowe zadanie F4.3a (T+N, K-605) po F4.3-C, a przed F4.4 w tabeli F4 i §6, z opcjonalnym przeglądem F4.3a-C. Zależność F4.3 → F4.3a → F4.4. W F4.4 (pkt 3 i 4) i F4.4N skutek D13 dla EarlyStopping i ModelCheckpoint na GPU. | Właściciel przyjął Z-139 i Z-140. Stan RNG z CPU wczytany w procesie na GPU zostawia zaległe ziarno CuPy, więc tasowanie i szum gradientu zależą od procesu docelowego (K-605). `Trainer.state_dict()` na GPU ustawia nowe ziarno przy każdym wywołaniu. |
+| 2026-12-21 | Przegląd F4.4N-C: nowe zadanie F4.4a (T+N, K-609, K-610) po F4.4N-C, a przed F4.5 w tabeli F4 i §6, z opcjonalnym przeglądem F4.4a-C. Zależność F4.4 → F4.4a → F4.7. | Właściciel przyjął Z-143 i Z-144 (D-132). `NaN` w pierwszej epoce zostaje najlepszym wynikiem, więc EarlyStopping przywraca zły model, a ModelCheckpoint przestaje zapisywać. Domyślna tolerancja `gradient_check` jest mniejsza niż błąd zaokrągleń przy małych gradientach. |
