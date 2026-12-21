@@ -9,6 +9,7 @@ class AuxiliaryClassifier(Module):
     of layers mapping a batch of features to predictions. loss_fn takes
     predictions and targets and returns a scalar Tensor. The float weight
     defaults to 1.0 and may be updated by scheduler (default None).
+    Supply the same loss_fn when resuming. It is omitted from state_dict().
     """
 
     def __init__(self, level, head, loss_fn, weight=1.0, scheduler=None):
@@ -21,6 +22,10 @@ class AuxiliaryClassifier(Module):
         self.weight = float(weight)
         self.scheduler = scheduler
     
+    def _named_state_items(self):
+        # The loss is supplied by the caller, just like the main Trainer loss.
+        return ((name, value) for name, value in super()._named_state_items() if name != "loss_fn")
+
     def forward(self, activations, y):
         """Return the weighted scalar loss for a batch of targets y.
 

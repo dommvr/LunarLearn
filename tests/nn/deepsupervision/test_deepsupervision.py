@@ -353,3 +353,33 @@ def test_head_after_backend_change(lunar, device):
     assert loss.device == device
     assert isinstance(loss.data, backend.xp.ndarray)
     assert loss.data.dtype == np.float32
+
+
+def test_auxiliary_checkpoint_keeps_destination_loss(lunar, tmp_path):
+    import lunarlearn
+
+    def build():
+        aux = AuxiliaryClassifier(0, Dense(3), CrossEntropy(eps=0), weight=0.8)
+        aux.scheduler = FixedStep(aux, "weight", milestone=2, decay_rate=1)
+        ds = DeepSupervision()
+        ds.add(aux)
+        aux.head(x)
+        return ds, aux
+
+    x, _ = _batch(4)
+    source, head = build()
+    head.scheduler.step(2)
+    path = tmp_path / "heads.npz"
+    lunarlearn.save(source, path)
+    state = lunarlearn.load(path)
+    assert "loss_fn" not in state["classifiers"][0]
+    target, other = build()
+    loss = other.loss_fn
+    target.load_state_dict(state, strict=True)
+    assert other.loss_fn is loss
+    assert other.weight == head.weight == 0.4
+    np.testing.assert_equal(target.state_dict(), source.state_dict())
+    for _ in range(2):
+        head.scheduler.step()
+        other.scheduler.step()
+        assert other.weight == head.weight
