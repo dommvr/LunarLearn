@@ -396,6 +396,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.1a | T+N | Po przeglądzie F4.1N-C: nadmiarowy klucz w warstwie, której forward nie wywołuje `initialize` (`ReLU`, `Flatten`, `Dropout`, zewnętrzne RNN, `CheckpointBlock`…), nie zostaje na zawsze w stanie odłożonym | `torch.nn.Module.load_state_dict` (`strict`) | K-594 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F4.2 | T+N | Stan kar złożonych, odczyt i CSV `History`, liczby zespolone w `serialize_value`, `GradsLogger` | wzór w torch, cykl zapis → odczyt, NumPy | K-234, K-574, K-588, K-595 (kary) | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F4.3 | [PLAN] | Zapis i wznowienie treningu: stan 23 optymalizatorów po nazwach parametrów, plik `.npz` (D-123), `Trainer.state_dict` (epoki, kroki, historia, schedulery, skaler AMP, RNG) | trening wznowiony = trening bez przerwy, `torch.optim` dla Adama i SGD z momentum | K-272, K-595 (optymalizator i scheduler) | P: Claude Code · xhigh, E: Codex · według planu, C: Claude Code · xhigh |
+| F4.3a | T+N | Po przeglądzie F4.3-C: stan RNG z CPU wczytany w procesie na GPU od razu stosuje zaległe ziarno CuPy, więc tasowanie `DataLoader` i szum gradientu zależą tylko od pliku | `cupy.random.seed(SEED)` z pliku, dwa procesy docelowe z różnym wcześniejszym ziarnem | K-605 | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F4.4 | T, N | Callbacki: protokół, `stop_training`, EarlyStopping, ModelCheckpoint, `gradient_check` | logika z D-124 odtworzona w teście, różnice skończone w float64 | K-286, K-589 | Codex · high, C: Claude Code · high |
 | F4.5 | T, N | Metryki klasyfikacji i regresji: `BaseMetric`, Accuracy, Precision, Recall, F1, TopK, AUROC, AUPRC, MSE, MAE, RMSE, R2 | `sklearn.metrics` | K-581–K-584 | Codex · high, C: Claude Code · high |
 | F4.6 | T, N | Pozostałe metryki: IoU, Dice, BoxIoU, mAP, Perplexity, BLEU, CorpusBLEU, ROUGE-L, SSIM, FID, Inception Score | sklearn, torch, scipy, wzory z publikacji | K-023, K-585–K-587, K-593 | Codex · high, C: Claude Code · high |
@@ -405,7 +406,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.10 | S | Pomiar AMP (Z-095) i benchmark CPU vs GPU, skrypt `scripts/benchmark.py` | profil CuPy, zdarzenia CUDA | — | Codex · high · pod RTX 4090 |
 | F4.11 | R | Punkt kontrolny F4 → rozpisanie F5 | | | Claude Code · xhigh |
 
-**Zależności:** F4.0 przed F4.1 (krótszy STATUS.md dla wszystkich dalszych zadań). F4.1 → F4.1a → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.4 (ModelCheckpoint), F4.4 → F4.7 i F4.8 (protokół callbacków).
+**Zależności:** F4.0 przed F4.1 (krótszy STATUS.md dla wszystkich dalszych zadań). F4.1 → F4.1a → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.3a → F4.4 (ModelCheckpoint wznawia przez stan RNG z F4.3), F4.4 → F4.7 i F4.8 (protokół callbacków).
 F4.5 → F4.6 (kontrakt `BaseMetric`) → F4.7. F4.9 zależy tylko od F4.1 i może iść wcześniej, gdy inne zadanie utknie. F4.10 można uruchomić w dowolnym
 momencie, gdy jest pod.
 
@@ -1083,6 +1084,53 @@ Oprócz punktów szablonu sprawdź:
 4. Czy zmiany wychodzą poza plan i czy odstępstwa są zapisane w §7 planu.
 ```
 
+#### F4.3a — zaległe ziarno CuPy po odczycie stanu RNG na GPU (T+N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F4.3a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F4” w §6,
+D13 w docs/plans/F4.3.md oraz w docs/STATUS.md D-123, K-605 i „Przegląd F4.3-C — sesja 4 i całe zadanie”.
+Zakres testów: tests/train/test_trainer_state.py i tests/core/backend/ (dopisane funkcje). Zakres naprawy: lunarlearn/core/backend/backend.py (`_set_rng_state`).
+
+K-605: plik zapisany na CPU ma w `rng` wartości `cupy_seed_pending=True` i `cupy_seed=None`. `_set_rng_state` w procesie, który już działa na GPU, ustawia tylko
+`SEED` i flagę. Zaległe ziarno stosują Dropout i funkcje losujące (`ops.py:3935`, `4084`), ale nie tasowanie `DataLoader` (`dataloader.py:95`) ani szum
+gradientu (`gradient_processor.py:198`). Pierwsze tasowanie i szum po odczycie zależą więc od wcześniejszego stanu CuPy procesu docelowego, a nie od pliku.
+`set_seed` na GPU stosuje ziarno od razu (`backend.py:381–382`).
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają na obecnym kodzie, oznacz xfail(strict=True) z K-605.
+1. `gpu`, poziom backendu: stan z `backend.use_cpu()`, `set_seed(123)` i `_rng_state()`. Potem `use_gpu(warmup=False)`, `set_seed(p)` dla p = 5 i 6 oraz kilka
+   losowań CuPy. Po `_set_rng_state(state)` permutacja z `DataLoader(..., shuffle=True)._get_indices()` i `backend.xp.random.normal` są równe dla obu p i równe
+   losowaniom po `cupy.random.seed(123)` (wyrocznia). `_CUPY_SEED_PENDING` jest po odczycie False.
+2. `gpu`, trener: przypadek z tasowaniem i szumem gradientu (`_build` z tests/train/test_trainer_state.py). Plik zapisany na CPU (float32) wczytany do dwóch trenerów
+   na GPU zbudowanych z różnym ziarnem. Po jednej dalszej epoce wagi, stan optymalizatora i historia bez czasu są w obu bitowo równe.
+3. Bez regresji (CPU): odczyt na CPU zostawia `cupy_seed_pending=True` i nie uruchamia CUDA, a `backend._rng_state()` po odczycie równa się stanowi z pliku.
+   Stan zapisany na GPU (`cupy_seed` nie jest None) działa jak dotąd (`test_gpu_resume`).
+Kontrola czułości: obecny kod, zastosowanie ziarna przed ustawieniem `SEED` z pliku, ziarno stosowane także na CPU (start CUDA), flaga zostawiona jako True.
+
+COMMIT 2 — naprawa.
+- W `_set_rng_state`, po ustawieniu `SEED` i flagi, przy `is_gpu()` wywołaj `_apply_pending_seed()`, tak jak `set_seed`. Na CPU flaga zostaje zaległa.
+- Nie zmieniaj `DataLoader` ani `GradientProcessor`. Poprawka w miejscach losowania wymagałaby wywołania w każdym miejscu, które losuje z `backend.xp.random`.
+- Uzupełnij docstring `_set_rng_state` i `Trainer.load_state_dict` (zdanie o ziarnie CuPy) oraz dopisz wdrożenie do D-123.
+Na końcu `pytest`, `pytest -m "gpu and not slow"`, testy `slow` z `gpu` z tests/train/test_trainer_state.py i `ruff check lunarlearn tests`.
+```
+
+##### F4.3a-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.3a na gałęzi rework: zaległe ziarno CuPy po odczycie stanu RNG na GPU (K-605). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F4” w §6 i prompt F4.3a. Zakres: commity z `git log --oneline --grep="^F4.3a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Sonda z przeglądu F4.3-C (`probe_pending.py`): stan z CPU w dwóch procesach na GPU z różnym ziarnem daje to samo tasowanie, szum i maskę Dropout.
+2. Losowe wznowienia CPU → GPU z tasowaniem i szumem w nowym procesie: dwa procesy docelowe dają ten sam wynik.
+3. Odczyt na CPU nie uruchamia CUDA, a wznowienia CPU, GPU i GPU → CPU dają wyniki jak przed zmianą.
+4. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
+```
+
 #### F4.4 — callbacki (T)
 
 **Agent · effort:** Codex · high
@@ -1103,8 +1151,11 @@ Przeczytaj w docs/STATUS.md D-123, D-124, K-286 i K-589.
 3. EarlyStopping: tabela sekwencji `val_loss` i `val_acc` (mode min i max, patience 0–2, min_delta 0 i > 0, poprawa = wynik lepszy od najlepszego o więcej niż `min_delta`):
    epoka zatrzymania według D-124. `restore_best_weights=True`: wagi po `train()` równe wagom z najlepszej epoki (zapamiętanym w teście), także gdy trening skończył się
    bez zatrzymania. `False`: wagi ostatniej epoki. Brak monitorowanej metryki: ostrzeżenie i brak zatrzymania. Zły `mode`: `ValueError`.
+   `gpu` z `Dropout` (Z-140): EarlyStopping, który nie zatrzymał treningu, przy `restore_best_weights=False` daje wagi równe przebiegowi bez callbacku.
+   `Trainer.state_dict()` na GPU ustawia nowe ziarno CuPy (D13), więc kopia stanu trenera zamiast `model.state_dict()` zmieniłaby maski.
 4. ModelCheckpoint (zapis z F4.3): plik w `tmp_path`, `save_best_only=True` zapisuje tylko przy poprawie, `False` co `period` epok. Brak metryki przy `save_best_only`:
-   ostrzeżenie i brak zapisu. Odczyt pliku funkcją z F4.3 daje model z wyjściami z tej epoki.
+   ostrzeżenie i brak zapisu. Odczyt pliku funkcją z F4.3 daje model z wyjściami z tej epoki. Jeśli ModelCheckpoint zapisuje stan trenera, test `gpu`
+   z losowaniem porównuje z przebiegiem z tym samym callbackiem, a nie z przebiegiem bez niego (D13, Z-140).
 5. K-589 (D-124): `gradient_check(model, X, y, loss_fn, epsilon=1e-5, tolerance=1e-7, num_checks=10)` na modelu `Dense` i `Conv2D` w float64 zwraca `True`.
    Z regułą wsteczną jednej operacji zmienioną przez monkeypatch (gradient × 1,1) zwraca `False`. Po sprawdzeniu wagi, gradienty i tryb modelu są jak przed.
 Kontrola czułości: callback wołany przed hookiem albo bez `trainer`, `logs` z poprzedniej epoki, flaga sprawdzana przed `on_epoch_end`, flaga niezerowana w `train()`,
@@ -1124,8 +1175,9 @@ model_checkpoint.py i gradient_check.py.
 - `Trainer` woła hooki i callbacki w tych samych miejscach i z tymi samymi argumentami. Dodaj zdarzenia `on_train_start` i `on_train_end` także dla hooków.
   Dodatkowe klucze w argumentach hooków nie mogą zepsuć istniejących testów hooków. Jeśli psują, zatrzymaj się i opisz przypadek.
 - `trainer.stop_training` sprawdzaj po `on_epoch_end`, zeruj na początku `train()`. Zatrzymanie kończy `train()` jak po ostatniej epoce.
-- EarlyStopping i ModelCheckpoint dziedziczą po `Callback`. Najlepszy stan trzymaj jako kopię `model.state_dict()` w pamięci. ModelCheckpoint zapisuje funkcją z F4.3,
-  a statyczne `ModelCheckpoint.load` zastąp odczytem z F4.3 albo usuń, opisując to w D-124.
+- EarlyStopping i ModelCheckpoint dziedziczą po `Callback`. Najlepszy stan trzymaj jako kopię `model.state_dict()` w pamięci, nie `trainer.state_dict()`, które
+  na GPU ustawia nowe ziarno CuPy przy każdym wywołaniu (D13, Z-140). ModelCheckpoint zapisuje funkcją z F4.3, a statyczne `ModelCheckpoint.load` zastąp
+  odczytem z F4.3 albo usuń, opisując to w D-124. Jeśli zapisuje stan trenera, opisz w docstringu skutek D13 dla strumienia losowań na GPU.
 - `gradient_check` na obecnym API: parametry z `named_parameters()`, różnice centralne na wagach głównych, przywrócenie wag, gradientów i trybu.
 Zmiana sygnatur callbacków i `gradient_check` to zmiana publicznego API: dopisz wdrożenie do D-124.
 ```
@@ -1576,3 +1628,4 @@ Commit: "W{n}: ...".
 | 2026-12-20 | Punkt kontrolny F3 (F3.27): szkic F4 zastąpiony tabelą F4.1–F4.11 (§4) i sekcją „Faza F4” w §6 z promptami T, N, T+N, F, [PLAN] F4.3 (P, E, C), przeglądami C, pomiarem S na podzie i punktem kontrolnym F4.11. Z-128 w F4.1N. Kontrakty fazy D-123–D-127, GitHub Actions do F9 (D-128). §2: zasada wspólnego kontraktu przed T i opcjonalny C po T+N (D-129). Szkic F8: `Contractive` i kolejność optymalizacji z F4.10. Merge po F3 zaproponowany. | Właściciel przyjął propozycję punktu kontrolnego i Q-39–Q-44 z rekomendacjami. M2 i M3 potwierdzone na `a82dff3` (RTX 4090), K-421 zamknięte w pomiarze. Sonda F4 dała K-581–K-593. W F3 kontrakt `unit_axes` odkrywany po kawałku dał pięć zadań „a”. |
 | 2026-12-20 | Merge `rework` → `main` po F3 (`f2c9647`, D-078). Nowe zadanie F4.0 (S, Codex · medium) przed F4.1 w tabeli F4 i §6: zamknięte wpisy F3 z STATUS.md i prompty F3 do `docs/archive/F3.md`. | Właściciel polecił merge i przyjął Z-130. STATUS.md ma ok. 3800 linii, z czego ok. 3000 to zamknięta historia F3, a agent czyta go na starcie każdego zadania. |
 | 2026-12-20 | Przegląd F4.1N-C: nowe zadanie F4.1a (T+N, K-594) po F4.1N-C, a przed F4.2 w tabeli F4 i §6, z opcjonalnym przeglądem F4.1a-C. Zależność F4.1 → F4.1a → F4.2. K-595 dopisane do F4.2 (kary: test, naprawa, kontrola czułości, pkt 3 F4.2-C) i do F4.3-P (optymalizator i scheduler). | Właściciel przyjął Z-132 i Z-133. Warstwy, których forward nie wywołuje `initialize`, odkładają nadmiarowe tablice na zawsze, więc `strict=True` ich nie zgłasza (K-594). Stan obiektów przypiętych do parametru i warstwy jest wczytywany dopiero w fazie zapisu, więc `ValueError` z K-574 zmieniłby model częściowo (K-595). |
+| 2026-12-21 | Przegląd F4.3-C sesji 4: nowe zadanie F4.3a (T+N, K-605) po F4.3-C, a przed F4.4 w tabeli F4 i §6, z opcjonalnym przeglądem F4.3a-C. Zależność F4.3 → F4.3a → F4.4. W F4.4 (pkt 3 i 4) i F4.4N skutek D13 dla EarlyStopping i ModelCheckpoint na GPU. | Właściciel przyjął Z-139 i Z-140. Stan RNG z CPU wczytany w procesie na GPU zostawia zaległe ziarno CuPy, więc tasowanie i szum gradientu zależą od procesu docelowego (K-605). `Trainer.state_dict()` na GPU ustawia nowe ziarno przy każdym wywołaniu. |
