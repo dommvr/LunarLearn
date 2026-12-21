@@ -399,6 +399,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.3a | T+N | Po przeglądzie F4.3-C: stan RNG z CPU wczytany w procesie na GPU od razu stosuje zaległe ziarno CuPy, więc tasowanie `DataLoader` i szum gradientu zależą tylko od pliku | `cupy.random.seed(SEED)` z pliku, dwa procesy docelowe z różnym wcześniejszym ziarnem | K-605 | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F4.4 | T, N | Callbacki: protokół, `stop_training`, EarlyStopping, ModelCheckpoint, `gradient_check` | logika z D-124 odtworzona w teście, różnice skończone w float64 | K-286, K-589 | Codex · high, C: Claude Code · high |
 | F4.4a | T+N | Po przeglądzie F4.4N-C: `NaN` nigdy nie jest najlepszym wynikiem w EarlyStopping i ModelCheckpoint, a `gradient_check` nie odrzuca poprawnych gradientów przez zaokrąglenia straty (D-132) | logika D-132 odtworzona w teście, gradienty z PyTorcha | K-609, K-610 | Codex · medium, C: Claude Code · high (opcjonalny) |
+| F4.4b | T+N | Po F4.4 (Z-142): `Sequential` i `ModuleList` zapisują i wczytują własne pola ustawień (`training`, w `ModuleList` także pola `BaseLayer`), stan bez tych pól wczytuje się jak dotąd (D-123) | `torch.nn.Sequential` i `ModuleList`: tryb po `load_state_dict` wynika z zapisu, D-123 pkt 1 | K-608 | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F4.5 | T, N | Metryki klasyfikacji i regresji: `BaseMetric`, Accuracy, Precision, Recall, F1, TopK, AUROC, AUPRC, MSE, MAE, RMSE, R2 | `sklearn.metrics` | K-581–K-584, K-611–K-618 (N) | Codex · high, C: Claude Code · high |
 | F4.6 | T, N | Pozostałe metryki: IoU, Dice, BoxIoU, mAP, Perplexity, BLEU, CorpusBLEU, ROUGE-L, SSIM, FID, Inception Score | sklearn, torch, scipy, wzory z publikacji | K-023, K-585–K-587, K-593 | Codex · high, C: Claude Code · high |
 | F4.7 | F | Metryki w `Trainer`: historia, pasek postępu, `logs` callbacków, `evaluate` | sklearn na predykcjach z tych samych partii | — | Codex · high, C: Claude Code · high |
@@ -408,6 +409,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.11 | R | Punkt kontrolny F4 → rozpisanie F5 | | | Claude Code · xhigh |
 
 **Zależności:** F4.0 przed F4.1 (krótszy STATUS.md dla wszystkich dalszych zadań). F4.1 → F4.1a → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.3a → F4.4 (ModelCheckpoint wznawia przez stan RNG z F4.3), F4.4 → F4.4a → F4.7 (metryki trafiają do EarlyStopping i ModelCheckpoint), F4.4 → F4.8 (protokół callbacków).
+F4.4b zależy tylko od F4.1 i może iść w dowolnym momencie przed F4.11.
 F4.5 → F4.6 (kontrakt `BaseMetric`) → F4.7. F4.9 zależy tylko od F4.1 i może iść wcześniej, gdy inne zadanie utknie. F4.10 można uruchomić w dowolnym
 momencie, gdy jest pod.
 
@@ -1255,6 +1257,51 @@ Oprócz punktów szablonu sprawdź:
 4. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
 ```
 
+#### F4.4b — tryb i pola ustawień kontenerów w stanie (T+N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F4.4b (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F4” w §6
+oraz w docs/STATUS.md D-123, K-608, Z-142 i wpis „F4.4N — callbacki i gradient_check”.
+Zakres testów: tests/nn/test_module_state.py (dopisane funkcje). Zakres naprawy: lunarlearn/nn/container.py.
+
+K-608: `Sequential._named_state_items` i `ModuleList._named_state_items` zwracają tylko dzieci, więc stan kontenera nie ma pola `training`, a `ModuleList`
+(podklasa `BaseLayer`) gubi też `lr_scale`, `base_lr`, `frozen`, `weight_decay`, `weight_decay_scale` i `decay_exempt`. Każdy inny moduł zapisuje własne pola
+z `_state_fields` (D-123 pkt 1). Po zapisie w trybie train, `eval()` i `load_state_dict` tryby to [False, True]: dzieci wracają do train, kontener zostaje w eval.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają na obecnym kodzie, oznacz xfail(strict=True) z K-608.
+1. `Sequential(Dense, Dropout)` i `ModuleList([Dense, Dropout])`, także zagnieżdżone (kontener w kontenerze): `state_dict()` zawiera `training` kontenera.
+   Zapis w train, `eval()`, `load_state_dict` → wszystkie `module.training` w `modules()` są True; zapis w eval, `train()`, odczyt → wszystkie False.
+   Wyrocznia: `torch.nn.Sequential` i `torch.nn.ModuleList` nie zapisują trybu, więc oczekiwany tryb wynika z D-123 (pole ustawień w stanie, wartość z zapisu).
+2. To samo przez plik `.npz` (`utils/state_file.py`: `save` i `load`, D-123 pkt 2) oraz przez `Trainer.state_dict` / `load_state_dict` z modelem `Sequential`.
+3. `ModuleList`: pola `BaseLayer` (np. `lr_scale=0.5`, `frozen=True`) wracają po odczycie do nowego obiektu z wartościami domyślnymi.
+4. Zgodność wstecz (D-123 pkt 1): stan bez `training` kontenera (usuń klucz ze `state_dict()`) wczytuje się przy `strict=True` bez błędu, `missing_keys` i
+   `unexpected_keys` są puste, a tryb kontenera zostaje bieżący. To samo dla pól `BaseLayer` w `ModuleList`.
+5. Nadmiarowy klucz w stanie kontenera (np. `"x"`) przy `strict=True` dalej daje `KeyError` ze ścieżką, przy `strict=False` trafia do `unexpected_keys`.
+Kontrola czułości: obecny kod, zapis `training` bez odczytu, odczyt pola bez zapisu, brak `training` w stanie traktowany jako błąd przy `strict=True`.
+
+COMMIT 2 — naprawa (D-123 pkt 1).
+- `_named_state_items` obu kontenerów zwraca dzieci i własne pola z `_state_fields` o wartości różnej od `None`, jak `BaseLayer._named_state_items`. Metadane
+  (`num_layers`, `num_modules`) bez zmian. Nie ruszaj zachowywania trybów w `gradient_check` i `Trainer` (D-124): jest poprawne także po naprawie.
+- Sprawdź, że zapis `Sequential` nie powtarza pól dzieci ani nie zmienia ścieżek parametrów (`0.W` itd.), a stany zapisane przed naprawą wczytują się bez zmian.
+Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Wdrożenie dopisz do D-123.
+```
+
+##### F4.4b-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.4b na gałęzi rework: pola ustawień `Sequential` i `ModuleList` w stanie (K-608). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F4” w §6 i prompt F4.4b. Zakres: commity z `git log --oneline --grep="^F4.4b:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Inne moduły z własnym `_named_state_items` (`AuxiliaryClassifier`, `_RecurrentLayer`, LoRA) i podklasy kontenerów: czy zapisują własne pola ustawień.
+2. Modele zoo zbudowane z kontenerów (np. `Transformer`, ResNet): zapis w train, `eval()`, odczyt, tryby wszystkich modułów.
+```
+
 #### F4.5 — metryki klasyfikacji i regresji (T)
 
 **Agent · effort:** Codex · high
@@ -1551,7 +1598,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F4 (§4): uruchom przykład 02 przez 2 epoki z `ModelCheckpoint`, `EarlyStopping` i metryką z F4.7, przerwij po epoce 1 i wznów z pliku
   w nowym procesie (lokalnie, GTX 1060 albo CPU, bez poda); wynik porównaj z przebiegiem bez przerwy;
-- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593 i K-611–K-618 są zamknięte, a D-123–D-127 wdrożone i opisane;
+- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608 i K-611–K-618 są zamknięte, a D-123–D-127 wdrożone i opisane;
 - rozpisz F5 (klasyczne ML) na podstawie szkicu z §4: tabela i sekcja „Faza F5” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F5. Przed promptami
   wykonaj sondę każdego podpakietu `ml/` wobec scikit-learn (także K-224 i K-426);
 - oceń zadanie [PLAN] F4.3 (podział na sesje, przeglądy po sesjach) i zasadę wspólnego kontraktu przed T (D-129);
@@ -1692,3 +1739,4 @@ Commit: "W{n}: ...".
 | 2026-12-21 | Przegląd F4.3-C sesji 4: nowe zadanie F4.3a (T+N, K-605) po F4.3-C, a przed F4.4 w tabeli F4 i §6, z opcjonalnym przeglądem F4.3a-C. Zależność F4.3 → F4.3a → F4.4. W F4.4 (pkt 3 i 4) i F4.4N skutek D13 dla EarlyStopping i ModelCheckpoint na GPU. | Właściciel przyjął Z-139 i Z-140. Stan RNG z CPU wczytany w procesie na GPU zostawia zaległe ziarno CuPy, więc tasowanie i szum gradientu zależą od procesu docelowego (K-605). `Trainer.state_dict()` na GPU ustawia nowe ziarno przy każdym wywołaniu. |
 | 2026-12-21 | Przegląd F4.4N-C: nowe zadanie F4.4a (T+N, K-609, K-610) po F4.4N-C, a przed F4.5 w tabeli F4 i §6, z opcjonalnym przeglądem F4.4a-C. Zależność F4.4 → F4.4a → F4.7. | Właściciel przyjął Z-143 i Z-144 (D-132). `NaN` w pierwszej epoce zostaje najlepszym wynikiem, więc EarlyStopping przywraca zły model, a ModelCheckpoint przestaje zapisywać. Domyślna tolerancja `gradient_check` jest mniejsza niż błąd zaokrągleń przy małych gradientach. |
 | 2026-12-21 | F4.5: K-611–K-618 dopisane do F4.5 w tabeli F4 i do promptu F4.5N (lista K, błędy zasłonięte, przebieg z `--runxfail` po naprawie formatów wejść) oraz do listy K w F4.11. | Właściciel przyjął Z-145. Testy F4.5 wykryły osiem błędów poza K-581–K-584: `.data` na tablicy, brak `trapz` w NumPy 2, trapezy zamiast average precision, RMSE i R² liczone po wszystkich wyjściach, krotka z CuPy, `backend.xp` dla tensorów CPU, brak progu dla binarnych (N,) i rangi remisów w AUROC. Część z nich zasłaniają inne. |
+| 2026-12-21 | Z-142: nowe zadanie F4.4b (T+N, K-608) po F4.4a w tabeli F4 i §6, z opcjonalnym przeglądem F4.4b-C. Zależy tylko od F4.1, dowolnie przed F4.11. K-608 w liście K F4.11. | Właściciel zlecił agentowi decyzję w sprawie Z-142; agent przyjął propozycję. `Sequential` i `ModuleList` jako jedyne moduły nie zapisują własnego `training` (a `ModuleList` także pól `BaseLayer`), więc po odczycie tryb kontenera różni się od trybu dzieci, wbrew D-123 pkt 1. Naprawa to jedna metoda w `nn/container.py`, a odczyt starszych stanów bez tych pól już zapewnia D-123. |
