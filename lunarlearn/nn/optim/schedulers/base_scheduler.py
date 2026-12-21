@@ -1,5 +1,5 @@
 from functools import partial
-from numbers import Real
+from numbers import Integral, Real
 
 import numpy as np
 
@@ -101,6 +101,10 @@ class BaseScheduler(Stateful):
         if isinstance(current, (str, bool)):
             if not isinstance(value, type(current)):
                 raise ValueError(f"Expected {type(current).__name__} at '{path}', got {value!r}")
+            return value
+        if isinstance(current, Integral):
+            if not isinstance(value, Integral) or isinstance(value, bool):
+                raise ValueError(f"Expected an integer at '{path}', got {value!r}")
             return value
         if backend.is_array(value):
             if value.dtype.kind not in "iuf":

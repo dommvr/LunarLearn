@@ -11,6 +11,16 @@ def _check_real(data):
         raise ValueError("Parameter weights and gradients must be real. Got complex data.")
 
 
+def _restore_setting(current, value):
+    """Match scalar settings to the destination without moving unrelated buffers."""
+    if backend.is_array(value) and value.ndim == 0:
+        if backend.is_array(current):
+            _check_state_shape(value, current.shape, "setting")
+            return backend.to_device(value, backend.device_of(current)).astype(current.dtype, copy=True)
+        return value.item()
+    return value
+
+
 class Parameter(Stateful):
     """
     Trainable parameter with automatic AMP support:
@@ -104,7 +114,7 @@ class Parameter(Stateful):
 
         Args:
             state (dict): Any subset of state_dict(), with complete snapshots
-                for any attached optimizer or scheduler included in the subset.
+                for the included normalizer, regularizer, optimizer or scheduler.
 
         Raises:
             KeyError: Missing or unexpected fields in an attached snapshot.
@@ -114,12 +124,13 @@ class Parameter(Stateful):
             param.load_state_dict({"master_grad": None})
         """
         self._validate_state_dict(state, "Parameter")
-        if "optimizer" in state or "scheduler" in state:
+        attachments = ("normalization", "regularizer", "optimizer", "scheduler")
+        if any(name in state for name in attachments):
             # Module imports Parameter, so create the standalone plan lazily.
             from lunarlearn.nn.module import _StateLoad
 
             plan = _StateLoad(strict=True)
-            for name in ("optimizer", "scheduler"):
+            for name in attachments:
                 if name in state and getattr(self, name) is None:
                     plan.unexpected.append(f"Parameter.{name}")
             state = self._plan_attachments(plan, state, "Parameter")
@@ -129,6 +140,10 @@ class Parameter(Stateful):
     def _plan_attachments(self, plan, state, path):
         """Join the owner's load plan without consuming the caller's snapshot."""
         state = state.copy()
+        for name in ("normalization", "regularizer"):
+            child = getattr(self, name)
+            if name in state and hasattr(child, "_plan_load"):
+                child._plan_load(plan, state.pop(name), f"{path}.{name}.")
         if "optimizer" in state and self.optimizer is not None:
             self.optimizer._plan_owned_load(plan, state.pop("optimizer"), f"{path}.optimizer.", self)
         if "scheduler" in state and self.scheduler is not None:
@@ -154,7 +169,7 @@ class Parameter(Stateful):
         # restore scalars
         for name in self._state_fields:
             if name in state:
-                setattr(self, name, state[name])
+                setattr(self, name, _restore_setting(getattr(self, name), state[name]))
         if "requires_grad" in state:
             self.master.requires_grad_(self.requires_grad)
         

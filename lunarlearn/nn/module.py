@@ -3,7 +3,7 @@ from reprlib import recursive_repr
 
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
-from lunarlearn.core.tensor.parameter import Parameter
+from lunarlearn.core.tensor.parameter import Parameter, _restore_setting
 from lunarlearn.core.tensor.tensor import Tensor, _check_state_shape
 
 
@@ -124,7 +124,11 @@ class _StateLoad:
                 continue
             if not isinstance(value, Module):
                 self.check_copy((id(module), name), path, state[name])
-            restored = self.restore(value, state[name], path, owner=module)
+            saved = state[name]
+            if name in module._state_fields and backend.is_array(saved) and saved.ndim == 0:
+                restored = _restore_setting(value, saved)
+            else:
+                restored = self.restore(value, saved, path, owner=module)
             if restored is not value:
                 self.writes.append(partial(setattr, module, name, restored))
         self.unexpected.extend(prefix + name for name in state if name not in current)
@@ -144,16 +148,6 @@ class _StateLoad:
             allowed = {"grad", "requires_grad"}
         self.missing.extend(f"{path}.{k}" for k in required if k not in state)
         self.unexpected.extend(f"{path}.{k}" for k in state if k not in required and k not in allowed)
-        if "normalization" in required and "normalization" in state:
-            # Normalizers use flat keys for their own parameters and buffers.
-            norm = current.normalization
-            if hasattr(norm, "_plan_load"):
-                state = state.copy()
-                norm._plan_load(self, state.pop("normalization"), f"{path}.normalization.")
-        if "regularizer" in required and "regularizer" in state:
-            if hasattr(current.regularizer, "_plan_load"):
-                state = state.copy()
-                current.regularizer._plan_load(self, state.pop("regularizer"), f"{path}.regularizer.")
         if isinstance(current, Parameter):
             state = current._plan_attachments(self, state, path)
         self.writes.append(partial(current._apply_state_dict, state))
