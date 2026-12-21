@@ -978,7 +978,6 @@ def _mode_container(kind):
 @pytest.mark.parametrize("kind", ["seq", "list", "seq_list", "list_seq"])
 @pytest.mark.parametrize("training", [True, False])
 @pytest.mark.parametrize("via_file", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-608")
 def test_container_mode_round_trip(lunar, tmp_path, kind, training, via_file):
     from lunarlearn.utils.state_file import load, save
 
@@ -1005,7 +1004,6 @@ def test_container_mode_round_trip(lunar, tmp_path, kind, training, via_file):
 
 
 @pytest.mark.parametrize("training", [True, False])
-@pytest.mark.xfail(strict=True, reason="K-608")
 def test_container_trainer_mode(lunar, training):
     from lunarlearn.nn.loss import CrossEntropy
     from lunarlearn.nn.optim.optimizers import Adam
@@ -1032,7 +1030,6 @@ _LAYER_SETTINGS = {
 }
 
 
-@pytest.mark.xfail(strict=True, reason="K-608")
 def test_container_layer_settings(lunar):
     source = _mode_container("list")
     for name, value in _LAYER_SETTINGS.items():
@@ -1074,7 +1071,6 @@ def test_container_extra_key(lunar, kind):
     assert model.load_state_dict(state, strict=False) == ([], ["0.x"])
 
 
-@pytest.mark.xfail(strict=True, reason="K-608")
 def test_container_sequential_paths(lunar):
     model = _mode_container("seq")
     model(Tensor(np.ones((2, 3))))

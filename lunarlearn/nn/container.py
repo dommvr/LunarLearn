@@ -3,7 +3,11 @@ from lunarlearn.core.tensor.tensor import Tensor
 from lunarlearn.nn.module import Module
 
 class ModuleList(BaseLayer):
-    """Store an ordered collection of modules and apply them in sequence."""
+    """Apply modules from an optional iterable in order (default empty).
+
+    Checkpoints store children by index and include the list's own training
+    mode and layer settings. Missing settings keep their current values.
+    """
 
     _child_sequence_name = "_modules"
 
@@ -16,7 +20,19 @@ class ModuleList(BaseLayer):
         return {"num_modules": len(self._modules)}
 
     def _named_state_items(self):
-        return ((str(i), child) for i, child in enumerate(self._modules))
+        for i, child in enumerate(self._modules):
+            yield str(i), child
+        for name in self._state_fields:
+            value = getattr(self, name)
+            if value is not None:
+                yield name, value
+
+    def _plan_load(self, plan, state, prefix):
+        # A fresh list can receive settings omitted from its own snapshot (e.g. base_lr=None).
+        current = dict(self._named_state_items())
+        for name in self._state_fields:
+            current.setdefault(name, getattr(self, name))
+        plan.fields(self, current, state, prefix)
 
     def append(self, module):
         """Add a new submodule to the list."""
@@ -64,7 +80,9 @@ class Sequential(Module):
     """
     Sequential container for stacking layers.
 
-    Layers are applied in the order they are added.
+    Layers are applied in the order they are added. Checkpoints store
+    layers by index and include the sequence's own training mode.
+    Older checkpoints without this field leave the current mode unchanged.
 
     Example:
         model = Sequential(
@@ -83,7 +101,12 @@ class Sequential(Module):
         return {"num_layers": len(self._layers)}
 
     def _named_state_items(self):
-        return ((str(i), child) for i, child in enumerate(self._layers))
+        for i, child in enumerate(self._layers):
+            yield str(i), child
+        for name in self._state_fields:
+            value = getattr(self, name)
+            if value is not None:
+                yield name, value
 
     def add(self, layer: BaseLayer):
         """Append a new layer to the container."""
