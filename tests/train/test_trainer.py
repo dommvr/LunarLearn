@@ -609,7 +609,6 @@ def test_empty_epoch():
     _check_history(trainer, [])
 
 
-@pytest.mark.xfail(strict=True, reason="K-286")
 @pytest.mark.parametrize("validation", [False, True])
 @pytest.mark.parametrize("accumulation", [1, 2])
 def test_callback_events(validation, accumulation):
@@ -666,7 +665,6 @@ def test_callback_events(validation, accumulation):
             assert hook[2][key] == value
 
 
-@pytest.mark.xfail(strict=True, reason="K-286")
 @pytest.mark.parametrize("stop_at", ["on_batch_end", "on_epoch_end"])
 def test_callback_stop_training(stop_at):
     trainer, _ = _classifier()

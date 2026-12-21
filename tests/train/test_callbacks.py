@@ -44,7 +44,6 @@ def _assert_weights(model, expected):
         backend.xp.testing.assert_array_equal(actual[name], expected[name])
 
 
-@pytest.mark.xfail(strict=True, reason="K-286")
 def test_callback_base():
     base = callbacks.Callback()
     assert isinstance(EarlyStopping(), callbacks.Callback)
@@ -73,7 +72,6 @@ def _epochs(scores, mode, patience, delta):
     return best, len(scores) - 1
 
 
-@pytest.mark.xfail(strict=True, reason="K-286")
 @pytest.mark.parametrize("restore", [True, False])
 @pytest.mark.parametrize("mode,patience,delta,scores", [
     ("min", 0, 0, [4, 3, 3, 2]),
@@ -105,7 +103,6 @@ def test_early_stopping(monkeypatch, mode, patience, delta, scores, restore):
     _assert_weights(trainer.model, snapshots[best if restore else last])
 
 
-@pytest.mark.xfail(strict=True, reason="K-286")
 @pytest.mark.parametrize("logs", [{}, {"val_loss": None}])
 @pytest.mark.parametrize("checkpoint", [True, False])
 def test_missing_metric(tmp_path, logs, checkpoint):
@@ -120,7 +117,6 @@ def test_missing_metric(tmp_path, logs, checkpoint):
     assert not path.exists()
 
 
-@pytest.mark.xfail(strict=True, reason="K-286")
 @pytest.mark.parametrize("mode,best_only,period,expected", [
     ("min", True, 1, [0, 2]),
     ("max", True, 1, [0, 1, 4]),
@@ -162,7 +158,6 @@ def test_checkpoint(tmp_path, monkeypatch, mode, best_only, period, expected):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-286")
 def test_dropout_early_stopping(gpu):
     backend.use_gpu(warmup=False)
     backend.set_dtype("float32")
@@ -176,7 +171,6 @@ def test_dropout_early_stopping(gpu):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-286")
 def test_dropout_checkpoint(gpu, tmp_path):
     backend.use_gpu(warmup=False)
     backend.set_dtype("float32")
@@ -207,7 +201,6 @@ def _loss(pred, y):
     return ops.mean((pred - y) ** 2)
 
 
-@pytest.mark.xfail(strict=True, reason="K-589")
 @pytest.mark.parametrize("conv", [False, True])
 @pytest.mark.parametrize("broken", [False, True])
 def test_gradient_check(monkeypatch, conv, broken):

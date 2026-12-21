@@ -31,6 +31,8 @@ class Trainer:
             holds a reference to it and cannot see a replacement dictionary.
         trained_steps (int): Completed optimizer updates across all train calls.
         trained_epochs (int): Number of completed epochs, initially zero.
+        stop_training (bool): Set to True to finish after the current epoch.
+            Reset at the start of each train() call.
         history (History or None): Epoch records, initialized on the first
             call to train().
 
@@ -57,6 +59,8 @@ class Trainer:
 
         # Initialize hooks dictionary
         self.hooks = {
+            "on_train_start": [],
+            "on_train_end": [],
             "on_epoch_start": [],
             "on_epoch_end": [],
             "on_batch_start": [],
@@ -74,6 +78,7 @@ class Trainer:
                                  "grad_ema_decay": 0.9}
         self.grad_processor = GradientProcessor(self.gradient_options)
         self.callbacks = []
+        self.stop_training = False
 
         self.trained_epochs = 0
         self.trained_steps = 0
@@ -239,11 +244,17 @@ class Trainer:
         plan.finish()
 
     def register_hook(self, event, func):
-        """
-        Register a hook function to a specific event.
+        """Register a function to run before callbacks for the same event.
+
         Args:
-            event (str): one of 'on_epoch_start', 'on_epoch_end', 'on_batch_start', 'on_batch_end'
-            func (callable): function to call. Signature: func(model, **kwargs)
+            event (str): on_train_start, on_epoch_start, on_batch_start,
+                on_batch_end, on_epoch_end or on_train_end.
+            func (callable): Called as func(trainer, **logs). Epoch and batch
+                indices start at zero. Epoch end includes all history fields
+                with the zero-based epoch index.
+
+        Raises:
+            ValueError: If the event name is unknown.
         """
         if event not in self.hooks:
             raise ValueError(f"Unknown hook event '{event}'")
@@ -252,8 +263,11 @@ class Trainer:
     def _run_hooks(self, event, **kwargs):
         for func in self.hooks.get(event, []):
             func(self, **kwargs)
+        for callback in self.callbacks:
+            getattr(callback, event)(self, **kwargs)
 
     def register_callbacks(self, callbacks):
+        """Replace the registered callbacks with one Callback or an ordered list."""
         if not isinstance(callbacks, list):
             callbacks = [callbacks]
         self.callbacks = callbacks
@@ -314,6 +328,7 @@ class Trainer:
             ValueError: If an epoch yields no batches, the gradient policy is
                 unknown, or target shapes are incompatible with the predicted classes.
         """
+        self.stop_training = False
         modules = self._training_scope()
         if self.deep_supervision is not None:
             for classifier in self.deep_supervision.classifiers:
@@ -323,6 +338,7 @@ class Trainer:
         if not hasattr(self, "history") or self.history is None:
             self.history = History()
 
+        self._run_hooks("on_train_start")
         start_epoch = self.trained_epochs
 
         for epoch in range(start_epoch, epochs):
@@ -330,7 +346,6 @@ class Trainer:
             try:
                 # ---------- Training ----------
                 self._run_hooks("on_epoch_start", epoch=epoch)
-                epoch_loss = 0.0
                 try:
                     total_batches = len(train_loader)
                 except TypeError:
@@ -380,12 +395,7 @@ class Trainer:
                         if self.grad_processor.step_ready():
                             self._optimizer_step(modules)
 
-                        epoch_loss += batch_loss
-
                         progress_bar.update(i, acc, batch_loss)
-
-                        for cb in self.callbacks:
-                            cb.on_batch_end(epoch, i, modules.parameters(), batch_loss, acc)
 
                         self._run_hooks("on_batch_end", epoch=epoch, batch=i, loss=batch_loss, acc=acc)
 
@@ -426,11 +436,12 @@ class Trainer:
             finally:
                 self._epoch_running = False
 
-            self._run_hooks("on_epoch_end", epoch=epoch, val_loss=val_loss, val_acc=val_acc)
+            # History counts completed epochs, events use zero-based indices.
+            self._run_hooks("on_epoch_end", **dict(self.history.records[-1], epoch=epoch))
+            if self.stop_training:
+                break
 
-            # ---------- Callbacks ----------
-            for cb in self.callbacks:
-                    cb.on_epoch_end(epoch, i, modules.parameters(), epoch_loss, acc)
+        self._run_hooks("on_train_end")
 
     def evaluate(self, data_loader, enable_amp=True):
         """Measure loss and accuracy without tracking gradients or updating weights.
