@@ -145,3 +145,12 @@ def test_scheduler_flag_rejects_text(lunar):
     with pytest.raises(ValueError, match="finished"):
         scheduler.load_state_dict(dict(before, finished="yes", epoch=7))
     np.testing.assert_equal(scheduler.state_dict(), before)
+
+
+@pytest.mark.parametrize("epoch", [1.5, True])
+def test_scheduler_epoch_requires_integer(lunar, epoch):
+    scheduler = s.CosineAnnealing(Adam(), "learning_rate", max_epochs=6)
+    before = scheduler.state_dict()
+    with pytest.raises(ValueError, match="epoch"):
+        scheduler.load_state_dict(dict(before, epoch=epoch, max_epochs=12))
+    np.testing.assert_equal(scheduler.state_dict(), before)

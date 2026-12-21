@@ -813,3 +813,68 @@ def test_standalone_parameter_rejects_unattached_state(lunar, kind):
     with pytest.raises(KeyError, match=re.escape(f"Parameter.{kind}")):
         target.load_state_dict({"master_data": state["master_data"], kind: state[kind]})
     np.testing.assert_equal(target.state_dict(), before)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("destination,via_numpy", [("cpu", False), ("cpu", True), ("gpu", False)])
+@pytest.mark.parametrize("array_target", [False, True])
+def test_lr_scale_resume(lunar, gpu, destination, via_numpy, array_target):
+    from lunarlearn.nn.optim.optimizers import SGD
+    from tests.nn.optim.test_optimizer_state import _assert_tree, _model, _to_cpu, _train
+
+    if destination == "cpu":
+        backend.use_gpu(warmup=False)
+    backend.set_dtype("float32")
+    model = _model()
+    layer = model.get_submodule("1")
+    layer.lr_scale = backend.xp.array(0.5, dtype="float32")
+    layer.W.lr_scale = backend.xp.array(0.25, dtype="float32")
+    saved = model.state_dict()
+    if via_numpy:
+        saved = _to_cpu(saved, gpu)
+    _train(model, SGD(), 1)
+
+    if destination == "cpu":
+        backend.use_cpu()
+    else:
+        backend.use_gpu(warmup=False)
+    restored = _model(seed=171)
+    layer = restored.get_submodule("1")
+    if array_target:
+        for target in (layer, layer.W):
+            target.lr_scale = backend.xp.array(1., dtype="float64")
+    restored.load_state_dict(saved)
+    for target, scale in [(layer, 0.5), (layer.W, 0.25)]:
+        if array_target:
+            assert isinstance(target.lr_scale, backend.xp.ndarray)
+            assert target.lr_scale.dtype == np.float64
+        else:
+            assert isinstance(target.lr_scale, float)
+        assert target.lr_scale == scale
+    _train(restored, SGD(), 1)
+    for name, param in restored.named_parameters():
+        expected = dict(model.named_parameters())[name].data
+        _assert_tree(param.data, _to_cpu(expected, gpu), exact=False)
+
+
+@pytest.mark.parametrize("child", ["regularizer", "normalization"])
+def test_standalone_penalty_atomicity(lunar, child):
+    from lunarlearn.nn.optim.schedulers import CosineAnnealing
+    from lunarlearn.nn.regularizers import L2
+
+    param = _attached_model("parameter", "adam").get_submodule("1").W
+    param.scheduler = CosineAnnealing(param, "lr_scale", max_epochs=6)
+    param.regularizer = L2()
+    param.normalization = WeightNorm(param)
+    before = param.state_dict()
+    state = param.state_dict()
+    state["master_data"][...] = 42
+    state["optimizer"]["learning_rate"] = 0.8
+    state["scheduler"]["epoch"] = 2
+    if child == "regularizer":
+        state[child]["bogus"] = 1
+    else:
+        state[child]["g_master_data"] = np.zeros(7)
+    with pytest.raises(ValueError, match=f"Parameter[.]{child}"):
+        param.load_state_dict(state)
+    np.testing.assert_equal(param.state_dict(), before)
