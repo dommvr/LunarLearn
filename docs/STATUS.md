@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-21 — F4.5 (T) zakończone. Metryki czekają na F4.5N.
+Ostatnia aktualizacja: 2026-12-21 — F4.5 (T) zakończone, Z-145 przyjęta. Metryki czekają na F4.5N.
 
 ---
 
@@ -1338,4 +1338,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-142 | 2026-12-21 | F4.4, Codex | Oddzielnie sprawdzić zapis własnego trybu Sequential i ModuleList (K-608) z odczytem starszych stanów bez pola training. | do rozpatrzenia |
 | Z-143 | 2026-12-21 | Przegląd F4.4N-C, Claude Code | Krótkie zadanie F4.4a (T+N, Codex · medium) na K-609, najlepiej przed F4.7. `NaN` liczy się jako brak poprawy w obu klasach i nigdy nie zostaje najlepszym wynikiem. Gdy wszystkie wyniki to `NaN`, EarlyStopping zatrzymuje po `patience` epokach i zostawia bieżące wagi, a ModelCheckpoint nie zapisuje pliku. Test: sekwencje z `NaN` na początku, w środku i wszędzie, oba tryby. Przy okazji uzupełnić docstringi z drobnych uwag przeglądu. | zrealizowana w F4.4a (D-132) |
 | Z-144 | 2026-12-21 | Przegląd F4.4N-C, Claude Code | W F4.4a dodać K-610: `gradient_check` przyjmuje też różnicę mniejszą niż poziom zaokrągleń, np. `10 * eps * max(1, abs(L)) / epsilon`. Domyślne argumenty z D-124 zostają. Tańszy wariant: `tolerance=1e-5` domyślnie, co zmienia D-124. Test: modele z K-610 dają `True`, gradient × 1,1 nadal `False`. | zrealizowana w F4.4a (D-132) |
-| Z-145 | 2026-12-21 | F4.5, Codex | W F4.5N uwzględnić wszystkie K-611–K-618, także K-617 zasłonięte przez K-582. Sprawdzić z --runxfail po naprawie formatów wejść, żeby ujawnić wtórne błędy. | pilna |
+| Z-145 | 2026-12-21 | F4.5, Codex | W F4.5N uwzględnić wszystkie K-611–K-618, także K-617 zasłonięte przez K-582. Sprawdzić z --runxfail po naprawie formatów wejść, żeby ujawnić wtórne błędy. | przyjęta (właściciel, 2026-12-21) → PLAN.md: F4.5 w tabeli F4, prompt F4.5N (K-611–K-618, przebieg z `--runxfail`), lista K w F4.11 |
