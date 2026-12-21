@@ -126,7 +126,7 @@ class _StateLoad:
                 self.check_copy((id(module), name), path, state[name])
             saved = state[name]
             if name in module._state_fields and backend.is_array(saved) and saved.ndim == 0:
-                restored = _restore_setting(value, saved)
+                restored = _restore_setting(value, saved, path)
             else:
                 restored = self.restore(value, saved, path, owner=module)
             if restored is not value:
@@ -149,6 +149,7 @@ class _StateLoad:
         self.missing.extend(f"{path}.{k}" for k in required if k not in state)
         self.unexpected.extend(f"{path}.{k}" for k in state if k not in required and k not in allowed)
         if isinstance(current, Parameter):
+            state = current._plan_settings(state, path)
             state = current._plan_attachments(self, state, path)
         self.writes.append(partial(current._apply_state_dict, state))
 

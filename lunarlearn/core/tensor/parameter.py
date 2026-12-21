@@ -11,11 +11,13 @@ def _check_real(data):
         raise ValueError("Parameter weights and gradients must be real. Got complex data.")
 
 
-def _restore_setting(current, value):
+def _restore_setting(current, value, path):
     """Match scalar settings to the destination without moving unrelated buffers."""
     if backend.is_array(value) and value.ndim == 0:
+        if value.dtype.kind not in "biuf":
+            raise ValueError(f"Expected a real or boolean scalar at '{path}', got {value.dtype}")
         if backend.is_array(current):
-            _check_state_shape(value, current.shape, "setting")
+            _check_state_shape(value, current.shape, path)
             return backend.to_device(value, backend.device_of(current)).astype(current.dtype, copy=True)
         return value.item()
     return value
@@ -124,6 +126,7 @@ class Parameter(Stateful):
             param.load_state_dict({"master_grad": None})
         """
         self._validate_state_dict(state, "Parameter")
+        state = self._plan_settings(state, "Parameter")
         attachments = ("normalization", "regularizer", "optimizer", "scheduler")
         if any(name in state for name in attachments):
             # Module imports Parameter, so create the standalone plan lazily.
@@ -136,6 +139,14 @@ class Parameter(Stateful):
             state = self._plan_attachments(plan, state, "Parameter")
             plan.finish()
         self._apply_state_dict(state)
+
+    def _plan_settings(self, state, path):
+        """Convert scalar settings before any weights or attached objects change."""
+        state = state.copy()
+        for name in self._state_fields:
+            if name in state:
+                state[name] = _restore_setting(getattr(self, name), state[name], f"{path}.{name}")
+        return state
 
     def _plan_attachments(self, plan, state, path):
         """Join the owner's load plan without consuming the caller's snapshot."""
@@ -169,7 +180,7 @@ class Parameter(Stateful):
         # restore scalars
         for name in self._state_fields:
             if name in state:
-                setattr(self, name, _restore_setting(getattr(self, name), state[name]))
+                setattr(self, name, state[name])
         if "requires_grad" in state:
             self.master.requires_grad_(self.requires_grad)
         

@@ -932,3 +932,33 @@ def test_standalone_penalty_without_other_attachments(lunar, child, case):
     with pytest.raises(KeyError if case == "unattached" else ValueError, match=f"Parameter[.]{child}"):
         target.load_state_dict({"master_data": state["master_data"], child: state[child]})
     np.testing.assert_equal(target.state_dict(), before)
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("owner", ["weight", "layer", "standalone"])
+@pytest.mark.parametrize("value", [0.5, "abc", 1j])
+def test_invalid_setting_is_atomic(lunar, strict, owner, value):
+    from tests.nn.optim.test_optimizer_state import _model
+
+    model = _model()
+    layer = model.get_submodule("1")
+    target = layer if owner == "layer" else layer.W
+    if value == 0.5:
+        target.lr_scale = np.ones(2)
+
+    if owner == "standalone":
+        before = target.state_dict()
+        with pytest.raises(ValueError, match=r"Parameter\.lr_scale"):
+            target.load_state_dict({"master_data": np.full(target.shape, 42.), "lr_scale": np.array(value)})
+        np.testing.assert_equal(target.state_dict(), before)
+        return
+
+    before = model.state_dict()
+    state = model.state_dict()
+    state["0"]["W"]["master_data"][...] = 42
+    settings = state["1"] if owner == "layer" else state["1"]["W"]
+    settings["lr_scale"] = np.array(value)
+    path = r"1\.lr_scale" if owner == "layer" else r"1\.W\.lr_scale"
+    with pytest.raises(ValueError, match=path):
+        model.load_state_dict(state, strict=strict)
+    np.testing.assert_equal(model.state_dict(), before)
