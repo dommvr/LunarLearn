@@ -962,3 +962,124 @@ def test_invalid_setting_is_atomic(lunar, strict, owner, value):
     with pytest.raises(ValueError, match=path):
         model.load_state_dict(state, strict=strict)
     np.testing.assert_equal(model.state_dict(), before)
+
+
+def _mode_container(kind):
+    layers = [Dense(2), Dropout(0.5)]
+    if kind == "seq":
+        return Sequential(*layers)
+    if kind == "list":
+        return ModuleList(layers)
+    if kind == "seq_list":
+        return Sequential(ModuleList(layers))
+    return ModuleList([Sequential(*layers)])
+
+
+@pytest.mark.parametrize("kind", ["seq", "list", "seq_list", "list_seq"])
+@pytest.mark.parametrize("training", [True, False])
+@pytest.mark.parametrize("via_file", [False, True])
+@pytest.mark.xfail(strict=True, reason="K-608")
+def test_container_mode_round_trip(lunar, tmp_path, kind, training, via_file):
+    from lunarlearn.utils.state_file import load, save
+
+    # D-123 includes the mode in checkpoints, unlike torch.nn.Module.
+    model = _mode_container(kind)
+    if not training:
+        model.eval()
+    if via_file:
+        path = tmp_path / "model.npz"
+        save(model, path)
+        state = load(path)
+    else:
+        state = model.state_dict()
+    assert state["training"] is training
+    if kind in ("seq_list", "list_seq"):
+        assert state["0"]["training"] is training
+
+    if training:
+        model.eval()
+    else:
+        model.train()
+    assert model.load_state_dict(state) == ([], [])
+    assert all(module.training is training for module in model.modules())
+
+
+@pytest.mark.parametrize("training", [True, False])
+@pytest.mark.xfail(strict=True, reason="K-608")
+def test_container_trainer_mode(lunar, training):
+    from lunarlearn.nn.loss import CrossEntropy
+    from lunarlearn.nn.optim.optimizers import Adam
+    from lunarlearn.train.trainer import Trainer
+
+    model = _mode_container("seq")
+    model(Tensor(np.ones((2, 3))))
+    trainer = Trainer(model, Adam(learning_rate=0.01), CrossEntropy())
+    if not training:
+        model.eval()
+    state = trainer.state_dict()
+    assert state["model"]["training"] is training
+    if training:
+        model.eval()
+    else:
+        model.train()
+    trainer.load_state_dict(state)
+    assert all(module.training is training for module in model.modules())
+
+
+_LAYER_SETTINGS = {
+    "lr_scale": 0.5, "base_lr": 0.03, "frozen": True,
+    "weight_decay": 0.01, "weight_decay_scale": 0.25, "decay_exempt": True,
+}
+
+
+@pytest.mark.xfail(strict=True, reason="K-608")
+def test_container_layer_settings(lunar):
+    source = _mode_container("list")
+    for name, value in _LAYER_SETTINGS.items():
+        setattr(source, name, value)
+    state = source.state_dict()
+    target = _mode_container("list")
+    assert {"base_lr", "weight_decay"}.isdisjoint(target.state_dict())
+    assert target.load_state_dict(state) == ([], [])
+    for name, value in _LAYER_SETTINGS.items():
+        assert state[name] == getattr(target, name) == value
+
+
+@pytest.mark.parametrize("kind", ["seq", "list"])
+def test_container_legacy_state(lunar, kind):
+    state = _mode_container(kind).state_dict()
+    state.pop("training", None)
+    target = _mode_container(kind)
+    target.eval()
+    if kind == "list":
+        for name, value in _LAYER_SETTINGS.items():
+            state.pop(name, None)
+            setattr(target, name, value)
+    assert target.load_state_dict(state, strict=True) == ([], [])
+    assert target.training is False
+    assert target.get_submodule("0").training is True
+    if kind == "list":
+        for name, value in _LAYER_SETTINGS.items():
+            assert getattr(target, name) == value
+
+
+@pytest.mark.parametrize("kind", ["seq_list", "list_seq"])
+def test_container_extra_key(lunar, kind):
+    model = _mode_container(kind)
+    state = model.state_dict()
+    state["0"]["x"] = 42
+    with pytest.raises(KeyError) as exc:
+        model.load_state_dict(state, strict=True)
+    _paths(str(exc.value), "0.x")
+    assert model.load_state_dict(state, strict=False) == ([], ["0.x"])
+
+
+@pytest.mark.xfail(strict=True, reason="K-608")
+def test_container_sequential_paths(lunar):
+    model = _mode_container("seq")
+    model(Tensor(np.ones((2, 3))))
+    state = model.state_dict()
+    assert set(state) == {"_type", "num_layers", "training", "0", "1"}
+    assert state["num_layers"] == 2
+    assert set(dict(model.named_parameters())) == {"0.W", "0.b"}
+    assert {"W", "b"} <= state["0"].keys()
