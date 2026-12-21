@@ -878,3 +878,57 @@ def test_standalone_penalty_atomicity(lunar, child):
     with pytest.raises(ValueError, match=f"Parameter[.]{child}"):
         param.load_state_dict(state)
     np.testing.assert_equal(param.state_dict(), before)
+
+
+# Added in review F4.3-C, session 3 (D-076).
+@pytest.mark.parametrize("array_target", [False, True])
+def test_zero_dim_setting_takes_destination_form(lunar, array_target):
+    from tests.nn.optim.test_optimizer_state import _model
+
+    model = _model()
+    layer = model.get_submodule("1")
+    layer.lr_scale = np.array(0.5, dtype=np.float32)
+    layer.W.lr_scale = np.array(0.25, dtype=np.float32)
+    state = model.state_dict()
+
+    restored = _model(seed=17)
+    layer = restored.get_submodule("1")
+    if array_target:
+        for target in (layer, layer.W):
+            target.lr_scale = np.array(1., dtype=np.float64)
+    restored.load_state_dict(state)
+    for target, saved, scale in [(layer, state["1"]["lr_scale"], 0.5), (layer.W, state["1"]["W"]["lr_scale"], 0.25)]:
+        if array_target:
+            # A current array keeps its type and receives a copy.
+            assert type(target.lr_scale) is np.ndarray and target.lr_scale.dtype == np.float64
+            assert not np.shares_memory(target.lr_scale, saved)
+        else:
+            assert type(target.lr_scale) is float
+        assert target.lr_scale == scale
+
+
+# Added in review F4.3-C, session 3 (D-076).
+@pytest.mark.parametrize("child", ["regularizer", "normalization"])
+@pytest.mark.parametrize("case", ["unattached", "damaged"])
+def test_standalone_penalty_without_other_attachments(lunar, child, case):
+    from lunarlearn.nn.regularizers import L2
+
+    def penalized(seed):
+        param = _attached_model("parameter", None, seed=seed).get_submodule("1").W
+        param.regularizer = L2()
+        param.normalization = WeightNorm(param)
+        return param
+
+    source = penalized(42)
+    target = _attached_model("parameter", None, seed=17).get_submodule("1").W if case == "unattached" else penalized(17)
+    before = target.state_dict()
+    state = source.state_dict()
+    if case == "damaged":
+        if child == "regularizer":
+            state[child]["bogus"] = 1
+        else:
+            state[child]["g_master_data"] = np.zeros(7)
+    # Only the weights and one penalty, without an optimizer or scheduler in the snapshot.
+    with pytest.raises(KeyError if case == "unattached" else ValueError, match=f"Parameter[.]{child}"):
+        target.load_state_dict({"master_data": state["master_data"], child: state[child]})
+    np.testing.assert_equal(target.state_dict(), before)

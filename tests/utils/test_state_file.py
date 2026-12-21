@@ -198,3 +198,13 @@ def test_device_transfer(lunar, gpu, tmp_path, destination):
     for name, param in restored.named_parameters():
         assert backend.device_of(param.data) == destination
         np.testing.assert_array_equal(_to_cpu(param.data, gpu), _to_cpu(dict(model.named_parameters())[name].data, gpu))
+
+
+# Added in review F4.3-C, session 3 (D-076).
+def test_load_rejects_pickled_entries(tmp_path):
+    path = tmp_path / "pickled.npz"
+    metadata = {"format": "lunarlearn-state", "version": 1, "tree": {"x": {"__array__": "x"}}}
+    # np.savez pickles object arrays by default, as a foreign or edited file could.
+    np.savez(path, __lunarlearn__=json.dumps(metadata), x=np.array([{"a": 1}], dtype=object))
+    with pytest.raises(ValueError, match="allow_pickle"):
+        lunarlearn.load(path)
