@@ -860,3 +860,188 @@ def test_noise_set_before_gpu_recomputation_adds_no_penalty(lunar, gpu, mode):
     F.cross_entropy(net.head(params, net.layer(params, to_torch(x))), to_torch(y)).backward()
     for p, ref in zip(net.params, params, strict=True):
         assert_close_torch(p.grad, ref.grad.reshape(p.shape), rtol=1e-4, atol=1e-5)
+
+
+# =====================================================================
+# 10. ModuleList, FisherLogit devices and penalty roles (D-136 points 3-5)
+# =====================================================================
+# ModuleList is a BaseLayer, so its own activity_regularizer penalizes the
+# list output once per training call, next to the penalties of its children
+# (K-639). FisherLogit works on the device and in the dtype of the probabilities
+# (K-642). An output penalty set as a weight penalty fails when training starts,
+# with or without a global weight regularizer (K-643, D-127 message).
+
+@pytest.mark.xfail(strict=True, reason="K-639")
+@pytest.mark.parametrize("structure", ["list", "nested"])
+@pytest.mark.parametrize("children", ["list_only", "with_child"])
+@pytest.mark.parametrize("mode", ["l1", "l2"])
+def test_module_list_activity_matches_torch(mode, children, structure):
+    from lunarlearn.nn.container import ModuleList
+
+    net = _Net()
+    container = ModuleList([net.hidden, net.out])
+    container.activity_regularizer = reg.Activity(0.5, mode=mode)
+    own = _activity_penalty(0.5, mode)
+    child = None
+    if children == "with_child":
+        net.hidden.activity_regularizer = reg.Activity(0.25, mode="l1")
+        child = _activity_penalty(0.25, "l1")
+    net.model = container if structure == "list" else Sequential(container)
+    x, y = net.data(_STEPS)
+    trainer, observed = _trainer(net)
+    trainer.train(_loader(x, y))
+
+    def penalty(params, inputs, h, out):
+        # The output of the list is the head output.
+        total = own(params, inputs, out, out)
+        return total if child is None else total + child(params, inputs, h, out)
+
+    _check(net, trainer, observed, _reference(net, x, y, penalty))
+    assert net.model.pop_activity_penalties() == []
+
+
+_FISHER_PROBS = np.array([[0.125, 0.375, 0.5], [0.75, 0.0625, 0.1875]])
+
+
+def _torch_fisher(p, lam, reduce):
+    per_sample = (p * (1 - p)).sum(-1)
+    return lam * (per_sample.mean() if reduce == "mean" else per_sample.sum())
+
+
+@pytest.mark.parametrize("reduce", ["mean", "sum"])
+@pytest.mark.parametrize("dtype,tol", [("float16", dict(rtol=1e-3, atol=1e-4)),
+                                       ("float32", dict(rtol=1e-6, atol=1e-7))])
+def test_fisher_logit_keeps_output_dtype(dtype, tol, reduce):
+    # Multiples of 1/16 are exact in float16, so only the reductions round.
+    p = Tensor(_FISHER_PROBS, dtype=dtype, requires_grad=True)
+    penalty = reg.FisherLogit(lam=0.5, reduce=reduce).activity_loss(p, None, None)
+    assert penalty.dtype == np.dtype(dtype)
+    ref_p = to_torch(_FISHER_PROBS, requires_grad=True)
+    expected = _torch_fisher(ref_p, 0.5, reduce)
+    assert_close_torch(penalty, expected, **tol)
+    penalty.backward()
+    expected.backward()
+    assert p.grad.dtype == np.dtype(dtype)
+    assert_close_torch(p.grad, ref_p.grad, **tol)
+
+
+@pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-642")
+@pytest.mark.parametrize("reduce", ["mean", "sum"])
+@pytest.mark.parametrize("direction", ["cpu_input_gpu_active", "gpu_input_cpu_active"])
+def test_fisher_logit_on_input_device(lunar, gpu, direction, reduce):
+    if direction == "cpu_input_gpu_active":
+        p = Tensor(_FISHER_PROBS, requires_grad=True)
+        lunar.use_gpu(warmup=False)
+        device = "cpu"
+    else:
+        p = Tensor(gpu.asarray(_FISHER_PROBS), requires_grad=True)
+        device = "gpu"
+    assert p.device == device and p.dtype == np.float64
+    penalty = reg.FisherLogit(lam=0.5, reduce=reduce).activity_loss(p, None, None)
+    ref_p = to_torch(_FISHER_PROBS, requires_grad=True)
+    expected = _torch_fisher(ref_p, 0.5, reduce)
+    penalty.backward()
+    expected.backward()
+    assert penalty.device == device
+    assert backend.device_of(p.grad) == device
+    assert_close_torch(penalty, expected, **_EXACT)
+    assert_close_torch(p.grad, ref_p.grad, **_EXACT)
+
+
+_OUTPUT_PENALTIES = {
+    "activity": lambda: reg.Activity(0.5, mode="l2"),
+    "noise": lambda: reg.Noise(lam=0.5, sigma=0.4),
+    "hook": lambda: reg.ActivationHook(_hook_func),
+    "fisher": lambda: reg.FisherLogit(lam=0.5),
+}
+
+
+def _misplaced_penalty_model(target, penalty):
+    """Return (model, inner Dense) with penalty as a weight penalty of the inner layer.
+
+    Eager targets initialize their weights. Lazy targets create them in the
+    first forward pass, so a parameter penalty from set_param exists only then.
+    """
+    from lunarlearn.nn.container import ModuleList
+
+    lazy = target.startswith("lazy")
+    inner = Dense(4, activation="tanh")
+    head = Dense(3)
+    if not lazy:
+        inner.initialize((2,))
+        head.initialize((4,))
+    if target.endswith("nested_param"):
+        model = Sequential(ModuleList([Sequential(inner)]), head)
+    else:
+        model = Sequential(inner, head)
+    if target.endswith("layer"):
+        inner.regularizer = penalty
+    elif lazy:
+        inner.set_param("W", regularizer=penalty)
+    else:
+        inner.W.regularizer = penalty
+    return model, inner
+
+
+def _same_rng_state(left, right):
+    return (left[0] == right[0] and np.array_equal(left[1], right[1])
+            and left[2:] == right[2:])
+
+
+@pytest.mark.xfail(strict=True, reason="K-643")
+@pytest.mark.parametrize("target", ["layer", "param", "nested_param", "lazy_layer", "lazy_param", "lazy_nested_param"])
+@pytest.mark.parametrize("kind", list(_OUTPUT_PENALTIES))
+def test_output_penalty_as_weight_penalty_raises_at_train_start(kind, target):
+    model, inner = _misplaced_penalty_model(target, _OUTPUT_PENALTIES[kind]())
+    twin, _ = _misplaced_penalty_model(target, _OUTPUT_PENALTIES[kind]())
+    rng = np.random.default_rng(7)
+    x, y = rng.normal(size=(2 * _BATCH, 2)), rng.integers(3, size=2 * _BATCH)
+    # Without a global weight regularizer the zero main loss left a silent zero gradient.
+    trainer = Trainer(model, SGD(learning_rate=_LR), _zero_loss)
+    started = []
+    trainer.register_hook("on_train_start", lambda trainer, **logs: started.append(True))
+    before = [p.data.copy() for p in model.parameters()]
+    state = np.random.get_state()
+
+    with pytest.raises(TypeError, match=r"penalizes layer outputs.*layer\.activity_regularizer"):
+        trainer.train(_loader(x, y))
+
+    assert started == [] and trainer.trained_steps == 0
+    assert _same_rng_state(np.random.get_state(), state)
+    assert model.pop_activity_penalties() == []
+    if target.startswith("lazy"):
+        # The lazy preview (D-134) creates the weights from the restored RNG state.
+        np.random.set_state(state)
+        twin.eval()
+        with backend.no_grad():
+            twin(Tensor(x[:_BATCH]))
+        before = [p.data for p in twin.parameters()]
+        assert inner.W is not None
+    after = [p.data for p in model.parameters()]
+    assert len(after) == len(before) == 4
+    for value, ref in zip(after, before, strict=True):
+        np.testing.assert_array_equal(value, ref)
+
+
+@pytest.mark.parametrize("global_penalty", [False, True])
+def test_weight_penalties_and_activity_penalty_keep_their_roles(global_penalty):
+    net = _Net(hidden_bias=False)
+    net.hidden.regularizer = reg.L2(0.07)
+    net.out.W.regularizer = reg.L2(0.03)
+    net.hidden.activity_regularizer = reg.Activity(0.5, mode="l2")
+    x, y = net.data(_STEPS)
+    trainer, observed = _trainer(net)
+
+    def weight_penalty(params):
+        # Override mode: the parameter penalty of out.W and the layer penalty of
+        # hidden.W replace the zero global penalty, and out.b is exempt.
+        return 0.5 * 0.07 * params[0].square().sum() + 0.5 * 0.03 * params[1].square().sum()
+
+    if global_penalty:
+        trainer.regularization(reg.L2(0.0))
+    # Layer and parameter weight penalties apply through the global regularizer only.
+    trainer.train(_loader(x, y))
+    reference = _reference(net, x, y, _activity_penalty(0.5, "l2"),
+                           weight_penalty=weight_penalty if global_penalty else None)
+    _check(net, trainer, observed, reference)
