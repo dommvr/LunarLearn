@@ -410,6 +410,9 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.8 | T, N | Zamrażanie: `requires_grad` zgodne z masterem, `zero_grad`, polityki FreezeManager, FreezeManager jako callback | pętla torch z `requires_grad_(False)` | K-590, K-591, K-632 | T: Codex · high, N: Codex · xhigh, C: Claude Code · xhigh |
 | F4.8a | T+N | Po przeglądzie F4.8N-C (Z-155, D-134): `Trainer` inicjalizuje leniwe warstwy przed `on_train_start` bez zmiany RNG i statystyk, więc FreezeManager działa od epoki 0. Wykrywanie NaN/Inf, przycinanie, szum i statystyki gradientów, sprawdzenie AMP i `LRFinder` pomijają zamrożone parametry. Granice kilku argumentów w jednym `add` i walidacja epok | pętla torch z `requires_grad_(False)` i `clip_grad_norm_`, odczyt D-134 odtworzony w teście | K-634, K-635, K-636 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F4.9 | T, N | Regularyzatory aktywacji (D-127) | kara w torch na wyjściu warstwy | K-398 | Codex · high, C: Claude Code · high |
+| F4.9a | T+N | Po przeglądzie F4.9N-C (Z-157, D-136 pkt 1–2): kara aktywacji warstwy wewnątrz segmentu `checkpoint` daje `NotImplementedError` zamiast cichego pominięcia, a rekalkulacja nie dodaje kary. `LRFinder` odrzuca stare kary, dodaje kary partii do straty przed `_check_loss` i `scale_loss` i sprząta po przerwaniu | pętla torch ze stratą + karą na wyjściu warstwy, SGD z harmonogramem LR przeglądu | K-637, K-638 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F4.9b | T+N | Po przeglądzie F4.9N-C (Z-158, D-136 pkt 3–5): `ModuleList` liczy własną karę aktywacji przez `BaseLayer.__call__` i zapisuje jej stan, `FisherLogit` liczy na urządzeniu wyjścia, kara aktywacji jako `regularizer` warstwy albo parametru daje `TypeError` na starcie `Trainer.train` także bez globalnej kary wag | kara w torch na wyjściu kontenera, wzór λ·Σ p(1 − p) w float64, D-127 | K-639, K-642, K-643 | Codex · medium, C: Claude Code · high (opcjonalny) |
+| F4.9c | T+N | Po przeglądzie F4.9N-C (Z-159, D-136 pkt 6–7): drugi forward `Noise` w trybie `consistency` nie zbiera kar potomków i powtarza wywołanie z tymi samymi pozostałymi argumentami, a gdy nie da się go powtórzyć, zgłasza czytelny błąd | λ·mean((f(x + σε) − f(x))²) w torch z tym samym ε, σ = 0 daje karę 0 | K-640, K-641 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F4.10 | S | Pomiar AMP (Z-095) i benchmark CPU vs GPU, skrypt `scripts/benchmark.py` | profil CuPy, zdarzenia CUDA | — | Codex · high · pod RTX 4090 |
 | F4.11 | R | Punkt kontrolny F4 → rozpisanie F5 | | | Claude Code · xhigh |
 
@@ -418,6 +421,8 @@ F4.7 → F4.7a (wyniki metryk F4.6 w `Trainer`), F4.7a przed F4.8 (Z-151 pilna) 
 F4.7a → F4.7b (SSIM po F4.7a). F4.7b nie zależy od F4.8 i może iść w dowolnym momencie przed F4.11.
 F4.7b → F4.7c (ten sam wzorzec urządzenia danych, testy obok testów F4.7b). F4.7c nie zależy od F4.8 ani F4.9 i może iść w dowolnym momencie przed F4.11.
 F4.8 → F4.8a (FreezeManager i zamrażanie po F4.8N). F4.8a idzie przed F4.9 (Z-155 pilna) i przed F4.11.
+F4.9 → F4.9a → F4.9b → F4.9c, wszystkie przed F4.11. Kolejno, bo zmieniają te same pliki (`nn/layers/base_layer.py`, `nn/container.py`), a F4.9c sprawdza `Noise`
+także na `ModuleList` po F4.9b. Nie zależą od F4.10, więc mogą iść przed nim, gdy nie ma poda.
 F4.4b zależy tylko od F4.1 i może iść w dowolnym momencie przed F4.11.
 F4.5 → F4.6 (kontrakt `BaseMetric`) → F4.6a → F4.7 (mAP i CorpusBLEU w `Trainer`). F4.9 zależy tylko od F4.1 i może iść wcześniej, gdy inne zadanie utknie. F4.10 można uruchomić w dowolnym
 momencie, gdy jest pod.
@@ -504,6 +509,8 @@ Jeśli wcześniej inne zadanie zmieni `convnext.py`, K-546 trafia do niego.
 
 Backlog z STATUS.md §7, każda funkcja jako zadanie F (TDD). Na końcu: pochodne 2. rzędu (K-014) →
 odmrożenie regularyzatorów, także `Contractive` (reszta K-398, D-127); kwantyzacja (odmrożenie, K-021).
+Razem z D-008: pełna obsługa kar aktywacji wewnątrz segmentu `checkpoint` (D-136 pkt 1, wariant (b) z Z-157). Rekalkulacja dodaje gradient kary
+do gradientu segmentu zamiast odkładać karę na listę, co wymaga zmiany `checkpoint`. Do tego czasu taka kara daje `NotImplementedError` (F4.9a).
 Kolejność optymalizacji (w tym wyłączanie gradientu wag zamrożonych, D-126) wybiera pomiar F4.10.
 
 **Własne kernele CUDA dla wybranych operacji [PLAN]** (D-026). P: Claude Code · xhigh, E: Codex · xhigh.
@@ -1890,6 +1897,167 @@ Oprócz punktów szablonu sprawdź:
 3. `LRFinder` i `evaluate` przy warstwach z karą aktywacji.
 ```
 
+#### F4.9a — kary aktywacji w `checkpoint` i w `LRFinder` (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F4.9a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F4” w §6,
+prompty F4.9, F4.9N i F4.9N-C oraz w docs/STATUS.md D-008, D-127, D-135, D-136 (pkt 1–2), K-637, K-638, Z-157 i „Przegląd F4.9N-C — regularyzatory aktywacji”.
+Kontrakt: D-136 pkt 1–2. Nie projektuj go od nowa.
+Zakres testów: tests/nn/regularizers/test_activity_regularizers.py, tests/nn/optim/test_lr_finder.py (dopisane funkcje).
+Zakres naprawy: lunarlearn/nn/layers/base_layer.py (wywołanie warstwy), nn/optim/lr_finder/lr_finder.py, docstringi `CheckpointBlock`
+(nn/layers/checkpoint_block.py) i `checkpoint` (core/tensor/utils.py) bez zmian w ich logice.
+
+K-637: przy zerowej stracie głównej i karze 0,5·mean(|A|) na `Dense` wewnątrz `CheckpointBlock` gradient W jest zerowy (w `Sequential` maks. |∂L/∂W| ≠ 0),
+bo pierwszy przebieg `checkpoint` działa bez gradientu, a rekalkulacja zostawia jedną spóźnioną karę. `Noise` w bloku na GPU przerywa rekalkulację RuntimeError
+z zapisu RNG. K-638: `LRFinder._sweep` nie zbiera kar, więc przy zerowej stracie głównej historia zawiera same zera, a na kopii modelu zostaje kara z każdego kroku.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają na obecnym kodzie, oznacz xfail(strict=True, reason=...) z K, które zatrzymuje test jako pierwsze.
+1. K-637: `Activity` (`l1`, `l2`), `Noise` (oba tryby) i `ActivationHook` jako `activity_regularizer` warstwy wewnątrz `CheckpointBlock`, także zagnieżdżonej
+   w `Sequential` w bloku, i w bezpośrednim `checkpoint(fn, x)`. Forward w trybie treningu z gradientem daje `NotImplementedError` z D-136 pkt 1 (klasa warstwy,
+   odesłanie do F8, obejście). Lista kar oczekujących pusta, wagi bez zmian, także w `Trainer` (błąd w pierwszej partii, `_clear_group` jak przy innym wyjątku).
+   Marker `gpu`: `Noise` na GPU daje ten sam `NotImplementedError` zamiast RuntimeError z zapisu RNG.
+2. Bez zmian zachowania: kara na samym `CheckpointBlock` (wyjście bloku) jak w torch; warstwa z karą w bloku w trybie eval, w jawnym `no_grad()` i w `Trainer.evaluate`
+   bez błędu i bez kary; pierwszy forward bloku z leniwymi warstwami (`_warm_up` w eval i `no_grad`) bez błędu. Rekalkulacja nie dodaje kary: kara ustawiona
+   na warstwie w bloku między forwardem a `backward` nie zostawia po `backward` kary oczekującej, a gradient jest jak bez niej.
+3. K-638: `LRFinder` (`find`) z warstwą z `Activity` (`l2`) przy zerowej stracie głównej i β = 0: w każdym kroku historia `loss` równa stracie z karą z pętli torch
+   (SGD, ten sam harmonogram LR, wagi początkowe skopiowane). Kara z jawnego forwardu oryginału w trybie treningu przed `find` nie trafia do pierwszej straty.
+   Po `find` i po każdym przerwaniu przeglądu (rozbieżna strata w `_check_loss`, gradient w `_check_grad`, wyjątek w `loss_fn`) oryginał i kopia nie mają kar
+   oczekujących. Marker `gpu`: z AMP kara wchodzi do straty przed `scale_loss` (historia jak bez AMP w tolerancji wag AMP z F4.9).
+Kontrola czułości: brak kontroli przebiegu `checkpoint` bez gradientu (powrót do cichego pominięcia), kontrola tylko w rekalkulacji, błąd także w eval albo w jawnym
+`no_grad()`, kara dodana w rekalkulacji, kara w LRFinder po `_check_loss`, kara po `scale_loss`, brak odrzucenia kar przed forwardem, brak sprzątania po przerwaniu.
+
+COMMIT 2 — naprawa według D-136 pkt 1–2.
+- `BaseLayer.__call__`: warstwa z `activity_regularizer` w trybie treningu w przebiegu `checkpoint` bez gradientu (`backend._CHECKPOINT_NO_GRAD`) zgłasza
+  `NotImplementedError` przed swoim forwardem. W rekalkulacji (`_checkpoint_scope` z `recomputing=True`) kara nie powstaje. Jawne `no_grad()` użytkownika
+  i tryb eval działają jak dotąd.
+- `LRFinder._sweep`: przed forwardem odrzuć kary oczekujące modelu kopii (`pop_activity_penalties()`), po stracie dodaj sumę kar partii przed `_check_loss`
+  i `scale_loss`, tak jak `Trainer`. Przy przerwaniu i wyjątku odrzuć kary w `finally`. Opisz to w docstringu `find`.
+- Docstringi `CheckpointBlock` i `checkpoint`: kara aktywacji wewnątrz segmentu jest nieobsługiwana do F8 (D-008), kara na samym bloku działa.
+Zachowaj podpisy publiczne. Docstringi po angielsku. Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Wdrożenie dopisz do D-136.
+```
+
+##### F4.9a-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.9a na gałęzi rework: kary aktywacji w `checkpoint` i w `LRFinder` (K-637, K-638, Z-157, D-136 pkt 1–2).
+Zmiany napisał inny agent. Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F4” w §6 i prompt F4.9a. Zakres: commity z `git log --oneline --grep="^F4.9a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Zagnieżdżone segmenty `checkpoint`, `CheckpointBlock` w `SharedBlock` i `SpectralNorm`, AMP i akumulację: błąd pojawia się tylko tam, gdzie kara by zginęła.
+2. `LRFinder` z `with_amp`, `check_grad` i modelem z leniwymi warstwami wobec pętli torch, na CPU i GPU.
+3. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
+```
+
+#### F4.9b — kara własna `ModuleList`, urządzenie `FisherLogit` i rola kary w `regularizer` (T+N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F4.9b (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F4” w §6,
+prompty F4.9, F4.9N, F4.9N-C i F4.4b oraz w docs/STATUS.md D-123, D-127, D-134, D-136 (pkt 3–5), K-639, K-642, K-643, Z-158 i „Przegląd F4.9N-C — regularyzatory aktywacji”.
+Kontrakt: D-136 pkt 3–5. Nie projektuj go od nowa.
+Zakres testów: tests/nn/regularizers/test_activity_regularizers.py, tests/nn/test_container.py (dopisane funkcje).
+Zakres naprawy: lunarlearn/nn/container.py (`ModuleList`), nn/regularizers/fisher_logit_trace.py, nn/regularizers/base_regularizer.py (wspólny pomocnik kontroli roli),
+train/trainer.py (wywołanie kontroli).
+
+K-639: `ModuleList` ma własne `__call__`, które omija `BaseLayer.__call__`, a `_named_state_items` pomija konfigurację kary. Dla wyjścia [[2, 2]] i `Activity(0.5, 'l2')`
+na liście brak kary (wzór daje 2) i brak klucza w stanie. K-642: jedynka w `FisherLogit` powstaje na aktywnym urządzeniu, więc prawdopodobieństwa CPU przy aktywnym GPU
+i odwrotnie dają RuntimeError o dwóch urządzeniach. K-643: `layer.regularizer = Activity()` bez globalnej kary wag przechodzi po cichu (zerowy gradient przy zerowej stracie głównej).
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają na obecnym kodzie, oznacz xfail(strict=True, reason=...) z K, które zatrzymuje test jako pierwsze.
+1. K-639: `Activity` (`l1`, `l2`) jako `activity_regularizer` samej `ModuleList` (także obok kar dzieci): kara i wagi po 3 krokach SGD w `Trainer` jak w torch
+   (kara na wyjściu listy + kary dzieci, każda raz). Dodatkowe argumenty wywołania trafiają do każdego dziecka jak dotąd. Stan: klucz kary listy w `state_dict`,
+   cykl zapis → odczyt (także plik NPZ) odtwarza λ i tryb, stan bez tego klucza wczytuje się jak dotąd (D-123). Testy stanu `ModuleList` z F4.1, F4.1a i F4.4b przechodzą bez zmian.
+2. K-642: `FisherLogit` (`mean`, `sum`) na prawdopodobieństwach CPU przy aktywnym GPU i CuPy przy aktywnym CPU (marker `gpu`): kara i gradient wobec wzoru
+   λ·Σ p(1 − p) w float64, wynik na urządzeniu wejścia. Na CPU także float16 i float32 (dtype kary jak wyjście).
+3. K-643: kara aktywacji (`Activity`, `Noise`, `ActivationHook`, `FisherLogit`) jako `regularizer` warstwy albo parametru, bez globalnej kary wag: `Trainer.train` zgłasza
+   `TypeError` z podpowiedzią z D-127 przed pierwszym krokiem, także przy leniwych warstwach (po inicjalizacji D-134) i z karą na parametrze zagnieżdżonego modułu.
+   Wagi i stan RNG bez zmian. Kara wag w `regularizer` i kara aktywacji w `activity_regularizer` działają jak dotąd.
+Kontrola czułości: `ModuleList.__call__` bez kary, stan listy bez kary, jedynka na aktywnym urządzeniu, kontrola roli tylko przy globalnej karze, kontrola tylko warstwy
+(bez parametru), kontrola przed inicjalizacją leniwych warstw.
+
+COMMIT 2 — naprawa według D-136 pkt 3–5.
+- `ModuleList`: usuń własne `__call__`, żeby działało `BaseLayer.__call__` (kara, stan odłożony). `_named_state_items` zwraca też regularyzatory warstwy ze stanem
+  (`regularizer`, `activity_regularizer`) jak `BaseLayer._named_state_items`, bez `_activity_penalties`.
+- `FisherLogit.activity_loss`: jedynka na urządzeniu i w dtype wyjścia (np. `1.0 - output`).
+- `base_regularizer.py`: jeden pomocnik, który przechodzi `parameters(with_layer=True)` modelu i zgłasza `TypeError` (komunikat `_misuse_message()`), gdy kara aktywacji
+  jest `regularizer` warstwy albo parametru. `Trainer.train` wywołuje go po inicjalizacji leniwych warstw, a przed `on_train_start`, niezależnie od globalnej kary.
+Zachowaj podpisy publiczne. Docstringi po angielsku. Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Wdrożenie dopisz do D-136.
+```
+
+##### F4.9b-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.9b na gałęzi rework: kara własna `ModuleList`, urządzenie `FisherLogit` i rola kary w `regularizer` (K-639, K-642, K-643, Z-158, D-136 pkt 3–5).
+Zmiany napisał inny agent. Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F4” w §6 i prompt F4.9b. Zakres: commity z `git log --oneline --grep="^F4.9b:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. `ModuleList` w modelach z `named_modules`, FreezeManagerem (cele po indeksach, K-632), `CheckpointBlock` i stanem odłożonym przed pierwszym forwardem (F4.1a).
+2. Inne kontenery i wrappery z własnym `__call__`, które omijają `BaseLayer.__call__` (szukaj w `nn/`): zapisz jako K, nie naprawiaj.
+3. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
+```
+
+#### F4.9c — drugi forward `Noise` w trybie `consistency` (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F4.9c (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F4” w §6,
+prompty F4.9, F4.9N, F4.9N-C, F4.9a i F4.9b oraz w docs/STATUS.md D-127, D-135, D-136 (pkt 6–7), K-640, K-641, Z-159 i „Przegląd F4.9N-C — regularyzatory aktywacji”.
+Kontrakt: D-136 pkt 6–7. Nie projektuj go od nowa.
+Zakres testów: tests/nn/regularizers/test_activity_regularizers.py (dopisane funkcje).
+Zakres naprawy: lunarlearn/nn/regularizers/noise.py, nn/regularizers/base_regularizer.py (interfejs `activity_loss`), activity.py, activation_hook.py
+i fisher_logit_trace.py (tylko podpis `activity_loss`), nn/layers/base_layer.py (wywołanie warstwy).
+
+K-640: drugi forward `Noise` na wrapperze uruchamia `__call__` potomka i dopisuje jego karę. `SharedBlock(Dense)`, W = diag(2, 1), x = [[1, 2]], σ = 0, `Activity(0.5, 'l2')`
+na dziecku daje kary [0, 2, 2] i gradient W [[2, 4], [2, 4]] zamiast [[1, 2], [1, 2]]. Także w `SpectralNorm`. K-641: drugi forward powtarza tylko pierwszy argument.
+`RNN(1, bias=False)`, obie wagi 1, x = 0, `initial_state` = 1, λ = 1, σ = 0 daje tanh²(1) zamiast 0, bo drugi przebieg zaczyna od stanu 0.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają na obecnym kodzie, oznacz xfail(strict=True, reason=...) z K, które zatrzymuje test jako pierwsze.
+1. K-640: `Noise(mode='consistency')` na `SharedBlock`, `SpectralNorm` i `ModuleList` (po F4.9b) z `Activity` na dziecku. Przy σ = 0 kara `Noise` wynosi 0, a lista kar
+   i gradient W są jak bez `Noise` (wartości ze wzoru w teście). Przy σ > 0 kara i wagi po 3 krokach SGD w `Trainer` wobec torch z tym samym ε (stały seed),
+   kara dziecka liczona raz, z pierwszego przebiegu. Gradient płynie przez oba przebiegi.
+2. K-641: `RNN` z jawnym `initial_state` i warstwa z argumentem nazwanym: przy σ = 0 kara 0, przy σ > 0 wartość wobec torch z tymi samymi argumentami w obu przebiegach.
+   Wywołanie, którego nie da się powtórzyć (wyjście inne niż `Tensor`, inny kształt wyjścia drugiego przebiegu): błąd z D-136 pkt 7 z nazwą warstwy i podpowiedzią
+   trybu `additive`. Lista kar pusta po błędzie.
+3. Bez zmian zachowania: `Activity`, `ActivationHook`, `FisherLogit` i `Noise(mode='additive')` jak w testach F4.9, także na warstwach z dodatkowymi argumentami.
+   Własna podklasa `ActivityRegularizer` z podpisem `activity_loss(self, output, inputs, layer)` działa na warstwie wywołanej bez dodatkowych argumentów.
+Kontrola czułości: wyłączenie zbierania kar na stałe (a nie tylko na czas drugiego forwardu), wyłączenie także dla pierwszego przebiegu, brak przywrócenia po wyjątku
+w drugim forwardzie, drugi forward bez pozostałych argumentów, drugi forward w `no_grad()`.
+
+COMMIT 2 — naprawa według D-136 pkt 6–7.
+- `BaseLayer.__call__` przekazuje do `activity_loss` pozostałe argumenty wywołania (`*args`, `**kwargs`) tylko wtedy, gdy są. `Activity`, `ActivationHook` i `FisherLogit`
+  je przyjmują i pomijają.
+- `Noise`: drugi forward z tymi samymi pozostałymi argumentami, z gradientem, w zasięgu, który na czas tego forwardu wyłącza zbieranie kar w `BaseLayer.__call__`
+  (zmienna kontekstu w base_layer.py, przywracana w `finally`). Kontrola wyjścia drugiego przebiegu według D-136 pkt 7. Uzupełnij docstring (efekty uboczne drugiego przebiegu
+  bez zmian: BatchNorm i iteracja potęgowa jak dotąd).
+Rozszerzenie podpisu `activity_loss` to zmiana publicznego API: opisz ją w docstringu `ActivityRegularizer`. Docstringi po angielsku.
+Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Wdrożenie dopisz do D-136.
+```
+
+##### F4.9c-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.9c na gałęzi rework: drugi forward `Noise` w trybie `consistency` (K-640, K-641, Z-159, D-136 pkt 6–7).
+Zmiany napisał inny agent. Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F4” w §6 i prompt F4.9c. Zakres: commity z `git log --oneline --grep="^F4.9c:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. `Noise` na warstwach z dziećmi z karami (`Sequential` w `SharedBlock`, zagnieżdżone wrappery), z AMP i akumulacją, na CPU i GPU.
+2. Zasięg wyłączenia zbierania kar przy wyjątku, w wątkach i przy zagnieżdżonym `Noise` (kara `Noise` na dziecku warstwy z `Noise`).
+3. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
+```
+
 #### F4.10 — pomiar AMP i benchmark CPU vs GPU (S)
 
 **Agent · effort:** Codex · high · **pod RTX 4090** (pod tworzy i zatrzymuje właściciel, `docs/REMOTE_GPU.md` §5, D-090)
@@ -1920,7 +2088,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F4 (§4): uruchom przykład 02 przez 2 epoki z `ModelCheckpoint`, `EarlyStopping` i metryką z F4.7, przerwij po epoce 1 i wznów z pliku
   w nowym procesie (lokalnie, GTX 1060 albo CPU, bez poda); wynik porównaj z przebiegiem bez przerwy;
-- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608 i K-611–K-636 są zamknięte, a D-123–D-127 i D-134 wdrożone i opisane;
+- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608 i K-611–K-643 są zamknięte, a D-123–D-127, D-134 i D-136 wdrożone i opisane;
 - rozpisz F5 (klasyczne ML) na podstawie szkicu z §4: tabela i sekcja „Faza F5” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F5. Przed promptami
   wykonaj sondę każdego podpakietu `ml/` wobec scikit-learn (także K-224 i K-426);
 - oceń zadanie [PLAN] F4.3 (podział na sesje, przeglądy po sesjach) i zasadę wspólnego kontraktu przed T (D-129);
@@ -2070,3 +2238,4 @@ Commit: "W{n}: ...".
 | 2026-12-22 | F4.6a i F4.7a: nowe zadanie F4.7b (T+N, K-631) z opcjonalnym przeglądem F4.7b-C, po F4.7a-C w tabeli F4 i §6. Zależność F4.7a → F4.7b, niezależne od F4.8, przed F4.11. K-631 w liście K F4.11. | Właściciel przyjął zaległe Z-150 i Z-152. SSIM liczy filtr Gaussa w `backend.xp`, więc dane na innym urządzeniu niż aktywny backend dają TypeError (K-631). Test regresji mAP z Z-150 miał trafić do opcjonalnego przeglądu F4.6a-C, którego nie wykonano. Oba dotyczą urządzenia danych w metrykach, więc idą razem w jednym krótkim zadaniu. |
 | 2026-12-22 | F4.7b: nowe zadanie F4.7c (T+N, K-633) z opcjonalnym przeglądem F4.7c-C, po F4.7b-C w tabeli F4 i §6. Zależność F4.7b → F4.7c, niezależne od F4.8 i F4.9, przed F4.11. K-633 w liście K F4.11. | Właściciel przyjął Z-154. InceptionScoreSplit liczy wynik i łączy partie w `backend.xp`, więc logity na innym urządzeniu niż aktywny backend dają TypeError albo wektor wyników na niewłaściwym urządzeniu (K-633). Naprawa powtarza wzorzec SSIM z F4.7b: moduł z logitów, stan i wektor wyników podziałów na CPU (D-125). |
 | 2026-12-22 | Przegląd F4.8N-C: nowe zadanie F4.8a (T+N, K-634–K-636) z opcjonalnym przeglądem F4.8a-C, po F4.8N-C, a przed F4.9 w tabeli F4 i §6. Zależność F4.8 → F4.8a. K-634–K-636 i D-134 w liście F4.11. | Właściciel przyjął pilną Z-155 z wariantami (a), zapisanymi jako D-134. W modelu z leniwymi warstwami FreezeManager nie działa w epoce 0 (K-634). Przetwarzanie gradientów widzi gradienty zamrożonych parametrów, więc `clip_norm` i wykrywanie NaN odbiegają od torch z `requires_grad=False` (K-635). Kilka argumentów w jednym `add` ma złe pierwszeństwo i brak walidacji (K-636). |
+| 2026-12-22 | Przegląd F4.9N-C: nowe zadania F4.9a (T+N, K-637, K-638), F4.9b (T+N, K-639, K-642, K-643) i F4.9c (T+N, K-640, K-641), każde z opcjonalnym przeglądem C, po F4.9N-C w tabeli F4 i §6. Zależność F4.9 → F4.9a → F4.9b → F4.9c, przed F4.11, niezależnie od F4.10. K-637–K-643 i D-136 w liście F4.11. Szkic F8: pełna obsługa kar aktywacji w `checkpoint` razem z D-008. | Właściciel przyjął Z-157 (wariant (a) dla K-637), Z-158 i Z-159, zapisane jako D-136. Kara aktywacji wewnątrz `checkpoint` ginie po cichu, a `LRFinder` jej nie liczy (K-637, K-638). `ModuleList` omija `BaseLayer.__call__`, `FisherLogit` tworzy jedynkę na aktywnym urządzeniu, a kara aktywacji jako `regularizer` przechodzi bez błędu bez globalnej kary wag (K-639, K-642, K-643). Drugi forward `Noise` dubluje kary potomków i gubi pozostałe argumenty (K-640, K-641). Trzy zadania zamiast jednego, bo tak proponowały Z, a każde dotyczy innej ścieżki kodu. |
