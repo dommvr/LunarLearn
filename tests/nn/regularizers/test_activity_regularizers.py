@@ -474,3 +474,157 @@ def test_weight_and_activity_penalties_add():
     reference = _reference(net, x, y, _activity_penalty(0.5, "l2"),
                            weight_penalty=lambda params: 0.5 * 0.07 * params[0].square().sum())
     _check(net, trainer, observed, reference)
+
+
+# =====================================================================
+# 8. Composition and the lifetime of pending penalties (D-127, D-135)
+# =====================================================================
+
+def test_shared_block_collects_each_call_once():
+    from lunarlearn.nn.container import SharedBlock
+
+    layer = Dense(2, activation="tanh", bias=False)
+    layer.initialize((2,))
+    layer.W.data[...] = [[0.5, -0.25], [0.125, 0.75]]
+    layer.activity_regularizer = reg.ActivationHook(_hook_func)
+    model = Sequential(Sequential(layer), SharedBlock(layer))
+    x = np.array([[1., -2.], [0.5, 1.]])
+    w = to_torch(layer.W.data, requires_grad=True)
+    first = torch.tanh(F.linear(to_torch(x), w))
+    second = torch.tanh(F.linear(first, w))
+    expected = [_torch_hook_func(first), _torch_hook_func(second)]
+
+    model(Tensor(x))
+    penalties = model.pop_activity_penalties()
+    assert model.pop_activity_penalties() == []
+    for penalty, ref in zip(penalties, expected, strict=True):
+        assert_close_torch(penalty, ref, **_EXACT)
+    (penalties[0] + penalties[1]).backward()
+    sum(expected).backward()
+    assert_close_torch(layer.W.grad, w.grad, **_EXACT)
+
+
+def test_spectral_norm_child_penalty_uses_normalized_weight():
+    from lunarlearn.nn.layers.spectralnorm import SpectralNorm
+
+    layer = Dense(2, bias=False)
+    layer.initialize((2,))
+    layer.W.data[...] = np.diag([3., 1.])
+    model = SpectralNorm(layer)
+    model.u.data[...] = [[1.], [0.]]
+    layer.activity_regularizer = reg.Activity(0.5, mode="l2")
+    x = np.array([[2., -1.], [-1., 3.]])
+    # Exact leading singular vectors e1 give sigma = w[0, 0], including its derivative.
+    w = to_torch(layer.W.data, requires_grad=True)
+    expected = 0.5 * F.linear(to_torch(x), w / w[0, 0]).square().mean()
+    model(Tensor(x))
+    penalty, = model.pop_activity_penalties()
+    assert_close_torch(penalty, expected, **_EXACT)
+    penalty.backward()
+    expected.backward()
+    assert_close_torch(layer.W.grad, w.grad, **_EXACT)
+
+
+def test_checkpoint_output_and_head_penalties_in_trainer():
+    from lunarlearn.nn.layers import CheckpointBlock
+
+    net = _Net()
+    # The checkpoint's own output is outside the recomputed segment (K-637).
+    block = CheckpointBlock(net.hidden)
+    block.activity_regularizer = reg.Activity(0.5, mode="l2")
+    net.out.activity_regularizer = reg.ActivationHook(_hook_func)
+    net.model = Sequential(block, net.out)
+    x, y = net.data(_STEPS)
+    trainer, observed = _trainer(net)
+    trainer.train(_loader(x, y))
+    reference = _reference(net, x, y, lambda params, inputs, h, out: 0.5 * h.square().mean() + _torch_hook_func(out))
+    _check(net, trainer, observed, reference)
+    assert net.model.pop_activity_penalties() == []
+
+
+def test_pending_penalty_is_transient_during_state_save_and_evaluation():
+    net = _Net()
+    net.hidden.activity_regularizer = reg.Activity(0.5, mode="l2")
+    x, y = net.data(1)
+    before = net.hidden.state_dict()
+    net.model(Tensor(x))
+    saved = net.hidden.state_dict()
+    assert saved.keys() == before.keys()
+    assert saved["activity_regularizer"]["lam"] == 0.5
+    trainer, _ = _trainer(net)
+    loss, _ = trainer.evaluate(_loader(x, y))
+    params = net.torch_params()
+    h = net.layer(params, to_torch(x))
+    expected = F.cross_entropy(net.head(params, h), to_torch(y))
+    assert loss == pytest.approx(expected.item(), rel=1e-10)
+    # Evaluation must neither consume a training penalty nor create a new one.
+    penalty, = net.model.pop_activity_penalties()
+    assert_close_torch(penalty, 0.5 * h.square().mean(), **_EXACT)
+
+
+def test_aborted_batch_clears_earlier_layer_penalty(without_gc):
+    net = _Net()
+    recorder = _Recorder()
+    net.hidden.activity_regularizer = reg.ActivationHook(recorder)
+    net.out.activity_regularizer = reg.Contractive()
+    trainer, _ = _trainer(net)
+    with pytest.raises(NotImplementedError, match=r"(?i)second[- ]order"):
+        trainer.train(_loader(*net.data(1)))
+    assert len(recorder.penalties) == 1
+    assert net.model.pop_activity_penalties() == []
+    assert _alive(recorder.penalties) == []
+
+
+@pytest.mark.parametrize("role", ["global", "weight", "activity"])
+def test_activity_and_weight_penalties_reject_wrong_role(role):
+    net = _Net()
+    trainer, _ = _trainer(net)
+    if role == "global":
+        trainer.regularization(reg.Activity())
+    elif role == "weight":
+        net.hidden.regularizer = reg.Activity()
+        trainer.regularization(reg.L2())
+    else:
+        net.hidden.activity_regularizer = reg.L2()
+    with pytest.raises(TypeError, match="activity_regularizer|layer.regularizer"):
+        trainer.train(_loader(*net.data(1)))
+
+
+@pytest.mark.gpu
+def test_activity_gpu_memory_plateaus(lunar, gpu, without_gc):
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    net = _Net()
+    net.hidden.activity_regularizer = reg.Activity(0.5, mode="l2")
+    trainer = Trainer(net.model, SGD(learning_rate=_LR), CrossEntropy(eps=0))
+    pool = gpu.get_default_memory_pool()
+    used = []
+
+    def measure(trainer, **logs):
+        used.append(pool.used_bytes())
+
+    trainer.register_hook("on_batch_end", measure)
+    trainer.train(_loader(*net.data(20)), train_amp=False)
+    assert trainer.trained_steps == len(used) == 20
+    assert isinstance(net.hidden.W.data, gpu.ndarray)
+    # Compare live allocations after warm-up, excluding cached free blocks (D-091).
+    assert used[2:] == [used[2]] * 18
+
+
+@pytest.mark.parametrize("mode", ["additive", "consistency"])
+def test_noise_and_fisher_penalty_values_in_module_order(mode):
+    # A constant offset would change the penalty without changing any SGD step.
+    net = _Net(out="softmax")
+    net.hidden.activity_regularizer = reg.Noise(lam=0.5, sigma=0.4, mode=mode)
+    net.out.activity_regularizer = reg.FisherLogit(lam=0.25)
+    x, _ = net.data(1)
+    np.random.seed(_NOISE_SEED)
+    net.model(Tensor(x))
+    noise, fisher = net.model.pop_activity_penalties()
+
+    params, inputs = net.torch_params(), to_torch(x)
+    h = net.layer(params, inputs)
+    p = net.head(params, h)
+    expected_noise = _noise_penalty(net, 0.5, 0.4, mode)(params, inputs, h, p)
+    assert_close_torch(noise, expected_noise, **_EXACT)
+    assert_close_torch(fisher, 0.25 * (p * (1 - p)).sum(-1).mean(), **_EXACT)
