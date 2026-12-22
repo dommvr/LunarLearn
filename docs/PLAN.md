@@ -408,6 +408,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.7b | T+N | Po F4.7a (Z-150, Z-152): SSIM liczy filtr Gaussa w module tablic obrazu, więc CuPy przy aktywnym CPU i NumPy przy aktywnym GPU dają wynik jak przy zgodnym urządzeniu. Test regresji mAP z wejściami NumPy przy aktywnym GPU | `scipy.ndimage.gaussian_filter` z testów F4.6 i F4.7a, wynik na CPU w float64 | K-631 | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F4.7c | T+N | Po F4.7b (Z-154): InceptionScoreSplit liczy w module tablic logitów, więc CuPy i `Tensor` na GPU przy aktywnym CPU oraz NumPy przy aktywnym GPU dają w `compute` i `update`/`value` wynik jak przy zgodnym urządzeniu. Stan i wektor wyników podziałów na CPU (D-125) | Inception Score (Salimans i in., 2016) z `test_inception`, wynik na CPU w float64 | K-633 | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F4.8 | T, N | Zamrażanie: `requires_grad` zgodne z masterem, `zero_grad`, polityki FreezeManager, FreezeManager jako callback | pętla torch z `requires_grad_(False)` | K-590, K-591, K-632 | T: Codex · high, N: Codex · xhigh, C: Claude Code · xhigh |
+| F4.8a | T+N | Po przeglądzie F4.8N-C (Z-155, D-134): `Trainer` inicjalizuje leniwe warstwy przed `on_train_start` bez zmiany RNG i statystyk, więc FreezeManager działa od epoki 0. Wykrywanie NaN/Inf, przycinanie, szum i statystyki gradientów, sprawdzenie AMP i `LRFinder` pomijają zamrożone parametry. Granice kilku argumentów w jednym `add` i walidacja epok | pętla torch z `requires_grad_(False)` i `clip_grad_norm_`, odczyt D-134 odtworzony w teście | K-634, K-635, K-636 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F4.9 | T, N | Regularyzatory aktywacji (D-127) | kara w torch na wyjściu warstwy | K-398 | Codex · high, C: Claude Code · high |
 | F4.10 | S | Pomiar AMP (Z-095) i benchmark CPU vs GPU, skrypt `scripts/benchmark.py` | profil CuPy, zdarzenia CUDA | — | Codex · high · pod RTX 4090 |
 | F4.11 | R | Punkt kontrolny F4 → rozpisanie F5 | | | Claude Code · xhigh |
@@ -416,6 +417,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 F4.7 → F4.7a (wyniki metryk F4.6 w `Trainer`), F4.7a przed F4.8 (Z-151 pilna) i przed F4.11.
 F4.7a → F4.7b (SSIM po F4.7a). F4.7b nie zależy od F4.8 i może iść w dowolnym momencie przed F4.11.
 F4.7b → F4.7c (ten sam wzorzec urządzenia danych, testy obok testów F4.7b). F4.7c nie zależy od F4.8 ani F4.9 i może iść w dowolnym momencie przed F4.11.
+F4.8 → F4.8a (FreezeManager i zamrażanie po F4.8N). F4.8a idzie przed F4.9 (Z-155 pilna) i przed F4.11.
 F4.4b zależy tylko od F4.1 i może iść w dowolnym momencie przed F4.11.
 F4.5 → F4.6 (kontrakt `BaseMetric`) → F4.6a → F4.7 (mAP i CorpusBLEU w `Trainer`). F4.9 zależy tylko od F4.1 i może iść wcześniej, gdy inne zadanie utknie. F4.10 można uruchomić w dowolnym
 momencie, gdy jest pod.
@@ -1773,6 +1775,65 @@ Oprócz punktów szablonu sprawdź:
    i zamraża dokładnie te parametry, które ma pod sobą.
 ```
 
+#### F4.8a — zamrażanie: leniwe warstwy, przetwarzanie gradientów i granice polityk (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F4.8a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F4” w §6,
+prompty F4.8 i F4.8N oraz w docs/STATUS.md D-081, D-123, D-124, D-126, D-134, K-634, K-635, K-636, Z-155 i „Przegląd F4.8N-C — zamrażanie i FreezeManager”.
+Kontrakt: D-134 (uzupełnienie D-126). Nie projektuj go od nowa.
+Zakres testów: tests/train/test_freezemanager.py, tests/train/gradient_processor/test_gradient_processor.py, tests/amp/test_loss_scaler.py,
+tests/nn/optim/test_lr_finder.py (dopisane funkcje). Zakres naprawy: lunarlearn/train/trainer.py, train/gradient_processor/gradient_processor.py,
+amp/loss_scaler.py (i amp/amp.py, jeśli to konieczne), nn/optim/lr_finder/lr_finder.py, train/freezemanager/freezemanager.py.
+
+K-634: model bez `initialize` (np. `Dense(3)` jak w examples/) z `add("body", freeze_until=2)` trenuje `body` w epoce 0, a `add("body.W", freeze_until=2)` daje w epoce 0
+KeyError, bo parametry powstają dopiero w pierwszym forwardzie. K-635: przy `clip_norm=0.05` i zamrożonym `body` (SGD, LR 0,5) `head.W` różni się od pętli torch
+o 1,1e-2, a NaN/Inf w gradiencie zamrożonej warstwy odrzuca krok. K-636: `add("l", unfreeze_at=2, freeze_from=4)` nie zamraża od epoki 4.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają na obecnym kodzie, oznacz xfail(strict=True, reason=...) z K, które zatrzymuje test jako pierwsze.
+1. K-634: model z leniwymi warstwami, FreezeManager z celem `body` i osobno `body.W` (`freeze_until=2`), 4 epoki w Trainer, SGD i AdamW: stan `frozen` w każdej epoce
+   i wagi po każdej partii jak w pętli torch (wagi początkowe odczytane w `on_train_start`). DataLoader z `shuffle=True`: kolejność partii taka jak dla tego samego modelu
+   zainicjalizowanego jawnie przed `train()` przy tym samym stanie RNG. Inicjalizacja w trybie eval: BatchNorm bez zmiany `running_mean` i `running_var`, Dropout bez losowania,
+   tryby modułów przywrócone. Model zainicjalizowany i wznowienie z NPZ od epoki 2 (wzorzec `test_resume_at_thaw_without_callback_state`): wagi bitowo jak w treningu ciągłym.
+   Iterator jednorazowy (`iter(loader) is loader`) nie traci pierwszej partii (liczba kroków jak dotąd).
+2. K-635: `clip_norm` z `body` zamrożonym przez FreezeManager i przez `freeze()` warstwy (`layer.frozen`): wagi jak w torch z `requires_grad_(False)` i `clip_grad_norm_`.
+   NaN w gradiencie zamrożonej warstwy przy `nan_inf_policy` "skip" i "zero" oraz w ścieżce AMP (marker `gpu`): krok niezamrożonych parametrów wykonany jak w torch.
+   `centralize`, `clip_norm_per_layer`, `clip_value` i szum (`grad_noise_std` > 0) nie zmieniają gradientu zamrożonego parametru do `zero_grad`.
+   `LRFinder` z zamrożoną warstwą, której gradient rośnie: `_check_grad` liczy normę tylko z niezamrożonych parametrów (wartość wobec normy liczonej w teście).
+3. K-636 (tabela): każda kombinacja 1–3 argumentów `add` z epokami 0–4 wobec odczytu D-134 pkt 3 odtworzonego w teście. Stan w epokach 0–6 albo ValueError w `add`
+   dla sprzecznych granic. `add` bez epok, z epoką ujemną, ułamkową, `bool` albo napisem: ValueError lub TypeError zgodnie z D-134. `numpy.integer` przechodzi.
+Kontrola czułości: podgląd bez przywrócenia RNG, podgląd w trybie treningu, podgląd także dla zainicjalizowanego modelu, filtr zamrożenia tylko na parametrze (bez warstwy),
+filtr tylko w `clip_norm` (bez wykrywania NaN), granice w kolejności argumentów zamiast największej przekroczonej, brak ValueError dla `unfreeze_at` < `freeze_until`.
+
+COMMIT 2 — naprawa według D-134.
+- `Trainer.train`: gdy model ma niezainicjalizowane warstwy, przed `on_train_start` zapisz stan RNG (`backend._rng_state()`), pobierz pierwszą partię z osobnego
+  `iter(train_loader)` i wykonaj forward w `no_grad()` w trybie eval, jak `LRFinder._initialize`. Potem przywróć tryby modułów i stan RNG (`backend._set_rng_state`).
+  Iteratora jednorazowego nie podglądaj. Opisz to w docstringu `train`.
+- Przetwarzanie gradientów pomija parametry, których optymalizator nie zaktualizuje: `frozen` parametru albo warstwy z `parameters(with_layer=True)`, jak w
+  `BaseOptimizer._iter_params`. Dotyczy to `GradientProcessor.process` (NaN/Inf, centralizacja, oba przycinania, wartość, szum, statystyki), decyzji o kroku w `loss_scaler`
+  i `LRFinder._check_grad`. Odskalowanie AMP dzieli dalej wszystkie gradienty. Wspólny filtr w jednym miejscu, bez kopii logiki w każdym pliku.
+- `FreezeManager.add` sprawdza argumenty i zapisuje granice, a `step` stosuje w każdej polityce granicę z największym k ≤ epoka (D-134 pkt 3).
+Zachowaj podpisy publiczne. Docstringi po angielsku. Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Wdrożenie dopisz do D-134.
+```
+
+##### F4.8a-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.8a na gałęzi rework: leniwe warstwy, przetwarzanie gradientów i granice polityk FreezeManagera (K-634–K-636, Z-155, D-134).
+Zmiany napisał inny agent. Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F4” w §6 i prompt F4.8a. Zakres: commity z `git log --oneline --grep="^F4.8a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Podgląd pierwszej partii z `DataLoader` z tasowaniem, augmentacją i `drop_last`, z generatorem i z modelem zawierającym BatchNorm, Dropout i `CheckpointBlock`:
+   kolejność partii, statystyki i liczba kroków jak przy modelu zainicjalizowanym jawnie, na CPU i GPU.
+2. Losowe harmonogramy zamrażania z `clip_norm`, `centralize`, szumem i AMP wobec pętli torch z `requires_grad_(False)`.
+3. Granice polityk: losowe zestawy argumentów wobec odczytu D-134, także kilka polityk na tym samym celu.
+4. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
+```
+
 #### F4.9 — regularyzatory aktywacji (T)
 
 **Agent · effort:** Codex · high
@@ -1859,7 +1920,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F4 (§4): uruchom przykład 02 przez 2 epoki z `ModelCheckpoint`, `EarlyStopping` i metryką z F4.7, przerwij po epoce 1 i wznów z pliku
   w nowym procesie (lokalnie, GTX 1060 albo CPU, bez poda); wynik porównaj z przebiegiem bez przerwy;
-- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608 i K-611–K-633 są zamknięte, a D-123–D-127 wdrożone i opisane;
+- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608 i K-611–K-636 są zamknięte, a D-123–D-127 i D-134 wdrożone i opisane;
 - rozpisz F5 (klasyczne ML) na podstawie szkicu z §4: tabela i sekcja „Faza F5” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F5. Przed promptami
   wykonaj sondę każdego podpakietu `ml/` wobec scikit-learn (także K-224 i K-426);
 - oceń zadanie [PLAN] F4.3 (podział na sesje, przeglądy po sesjach) i zasadę wspólnego kontraktu przed T (D-129);
@@ -2008,3 +2069,4 @@ Commit: "W{n}: ...".
 | 2026-12-22 | F4.8: K-632 dopisane do F4.8 w tabeli F4, F4.8N (lista K, mapa celów z `named_modules` i `named_parameters`), F4.8N-C (pkt 4) i listy K w F4.11. | Właściciel przyjął Z-153. `FreezeManager._get_target` szuka celu przez `getattr`, więc nazwy `0` i `0.W` z `Sequential` dają `AttributeError`, a nieznana nazwa też `AttributeError` zamiast `KeyError` z listą celów. Testy F4.8 mają już xfail K-632, więc zadanie się nie powiększa. |
 | 2026-12-22 | F4.6a i F4.7a: nowe zadanie F4.7b (T+N, K-631) z opcjonalnym przeglądem F4.7b-C, po F4.7a-C w tabeli F4 i §6. Zależność F4.7a → F4.7b, niezależne od F4.8, przed F4.11. K-631 w liście K F4.11. | Właściciel przyjął zaległe Z-150 i Z-152. SSIM liczy filtr Gaussa w `backend.xp`, więc dane na innym urządzeniu niż aktywny backend dają TypeError (K-631). Test regresji mAP z Z-150 miał trafić do opcjonalnego przeglądu F4.6a-C, którego nie wykonano. Oba dotyczą urządzenia danych w metrykach, więc idą razem w jednym krótkim zadaniu. |
 | 2026-12-22 | F4.7b: nowe zadanie F4.7c (T+N, K-633) z opcjonalnym przeglądem F4.7c-C, po F4.7b-C w tabeli F4 i §6. Zależność F4.7b → F4.7c, niezależne od F4.8 i F4.9, przed F4.11. K-633 w liście K F4.11. | Właściciel przyjął Z-154. InceptionScoreSplit liczy wynik i łączy partie w `backend.xp`, więc logity na innym urządzeniu niż aktywny backend dają TypeError albo wektor wyników na niewłaściwym urządzeniu (K-633). Naprawa powtarza wzorzec SSIM z F4.7b: moduł z logitów, stan i wektor wyników podziałów na CPU (D-125). |
+| 2026-12-22 | Przegląd F4.8N-C: nowe zadanie F4.8a (T+N, K-634–K-636) z opcjonalnym przeglądem F4.8a-C, po F4.8N-C, a przed F4.9 w tabeli F4 i §6. Zależność F4.8 → F4.8a. K-634–K-636 i D-134 w liście F4.11. | Właściciel przyjął pilną Z-155 z wariantami (a), zapisanymi jako D-134. W modelu z leniwymi warstwami FreezeManager nie działa w epoce 0 (K-634). Przetwarzanie gradientów widzi gradienty zamrożonych parametrów, więc `clip_norm` i wykrywanie NaN odbiegają od torch z `requires_grad=False` (K-635). Kilka argumentów w jednym `add` ma złe pierwszeństwo i brak walidacji (K-636). |
