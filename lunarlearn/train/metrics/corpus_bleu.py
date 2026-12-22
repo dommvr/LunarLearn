@@ -13,6 +13,7 @@ class CorpusBLEU(BaseMetric):
     max_n (int, 4) sets the highest order. eps (float, 1e-12) is used
     when no candidate n-grams exist for an order. Each sequence may be
     a list of hashable tokens or a 1-D integer tensor or array.
+    The closest reference length wins, with ties going to the shorter one.
     
     preds: list of token lists   (K, *)
     targets: list of list of token lists  (K, R, *)
@@ -51,9 +52,9 @@ class CorpusBLEU(BaseMetric):
             pred_len = len(pred)
             preds_length += pred_len
 
-            # pick reference whose length is closest to candidate length
-            best_tgt_len = min(tgt_list, key=lambda r: abs(len(r) - pred_len))
-            targets_length += len(best_tgt_len)
+            # NLTK closest_ref_length and sacreBLEU break distance ties in favor of the shorter reference.
+            closest = min(tgt_list, key=lambda r: (abs(len(r) - pred_len), len(r)))
+            targets_length += len(closest)
 
             # aggregate n-gram counts
             for n in range(1, self.max_n + 1):

@@ -396,6 +396,11 @@ def _inception_score_split(
 
 
 def _box_iou(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-12):
+    """Return pairwise xyxy IoU for (N, 4) and (M, 4) tensors or arrays.
+
+    The (N, M) result is zero for zero union. The eps argument (float,
+    default 1e-12) is retained for compatibility and has no effect.
+    """
     boxes1 = boxes1.data if isinstance(boxes1, Tensor) else boxes1
     boxes2 = boxes2.data if isinstance(boxes2, Tensor) else boxes2
     xp = backend.get_array_module(boxes1, boxes2)
@@ -420,7 +425,9 @@ def _box_iou(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-12):
     area2 = (x22 - x21) * (y22 - y21)
 
     union = area1[:, None] + area2[None, :] - inter
-    return inter / (union + eps)
+    # Keep exact threshold matches and avoid dividing by zero on either backend.
+    nonempty = union != 0
+    return xp.where(nonempty, inter / xp.where(nonempty, union, 1), 0)
 
 
 def _mean_average_precision(
@@ -432,30 +439,37 @@ def _mean_average_precision(
     num_classes: int,
     iou_threshold: float = 0.5,
     eps: float = 1e-12,
-) -> Tuple[float, backend.xp.ndarray]:
+) -> Tuple[float, np.ndarray]:
     """
     VOC-style mAP@IoU threshold.
 
     Args:
-        pred_boxes:  list of (Pi, 4) Tensors - predicted boxes per image
-        pred_scores: list of (Pi,) Tensors - scores per predicted box
-        pred_labels: list of (Pi,) Tensors - predicted class ids
-        gt_boxes:    list of (Gi, 4) Tensors - ground truth boxes per image
-        gt_labels:   list of (Gi,) Tensors - GT class ids
+        pred_boxes:  list of (Pi, 4) tensors or arrays - predicted boxes per image
+        pred_scores: list of (Pi,) tensors or arrays - scores per predicted box
+        pred_labels: list of (Pi,) tensors or arrays - predicted class ids
+        gt_boxes:    list of (Gi, 4) tensors or arrays - ground truth boxes per image
+        gt_labels:   list of (Gi,) tensors or arrays - GT class ids
         num_classes: number of classes (int)
         iou_threshold: IoU threshold to consider a prediction TP
         eps: small constant
 
     Returns:
         mAP: float - mean of per-class AP over classes with at least one GT
-        per_class_ap: xp.ndarray of shape (num_classes,)
+        per_class_ap: numpy.ndarray of shape (num_classes,)
     """
 
-    xp = backend.xp
+    def arrays(items):
+        return [item.data if isinstance(item, Tensor) else item for item in items]
+
+    pred_boxes = arrays(pred_boxes)
+    pred_scores = arrays(pred_scores)
+    pred_labels = arrays(pred_labels)
+    gt_boxes = arrays(gt_boxes)
+    gt_labels = arrays(gt_labels)
+    xp = backend.get_array_module(*pred_boxes, *pred_scores, *pred_labels, *gt_boxes, *gt_labels)
     # Count GT boxes per class
     gt_per_class = xp.zeros(num_classes, dtype=xp.int64)
-    for g_lbl in gt_labels:
-        g = g_lbl.data
+    for g in gt_labels:
         for c in range(num_classes):
             gt_per_class[c] += xp.sum(g == c)
 
@@ -474,11 +488,10 @@ def _mean_average_precision(
         for img_idx, (p_boxes, p_scores, p_labels) in enumerate(
             zip(pred_boxes, pred_scores, pred_labels, strict=False)
         ):
-            lb = p_labels.data
-            mask = (lb == c)
+            mask = (p_labels == c)
             if xp.any(mask):
-                b = p_boxes.data[mask]
-                s = p_scores.data[mask]
+                b = p_boxes[mask]
+                s = p_scores[mask]
                 for j in range(b.shape[0]):
                     class_preds.append((float(s[j]), img_idx, b[j]))
 
@@ -494,10 +507,9 @@ def _mean_average_precision(
         gt_used_c = {}
 
         for img_idx, (g_boxes, g_labels) in enumerate(zip(gt_boxes, gt_labels, strict=False)):
-            g_lbl = g_labels.data
-            mask = (g_lbl == c)
+            mask = (g_labels == c)
             if xp.any(mask):
-                boxes_c = g_boxes.data[mask]
+                boxes_c = g_boxes[mask]
                 gt_boxes_c[img_idx] = boxes_c
                 gt_used_c[img_idx] = xp.zeros(boxes_c.shape[0], dtype=bool)
 
@@ -554,4 +566,4 @@ def _mean_average_precision(
     else:
         mAP = 0.0
 
-    return mAP, per_class_ap
+    return mAP, backend.to_device(per_class_ap, "cpu")

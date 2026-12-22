@@ -1,4 +1,4 @@
-import lunarlearn.core.backend.backend as backend
+import numpy as np
 from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.train.metrics.utils import _mean_average_precision
 from lunarlearn.core import Tensor
@@ -9,10 +9,18 @@ from typing import List, Tuple
 class MeanAveragePrecision(BaseMetric):
     """Mean interpolated AP across classes with ground truth.
 
-    num_classes (int) sets the class count. Predictions in descending
-    score order match unused boxes at iou_threshold (float, default 0.5).
-    Integrate the precision envelope over recall, using eps (float, 1e-12)
-    in denominators. Supply lists of tensors as described in update.
+    For each of num_classes (int) classes, VOC processes predictions in
+    descending score order, preserving input order for ties. Select the
+    highest-IoU ground truth in the same image and class (first on ties).
+    A match at or above iou_threshold (float, default 0.5) counts as a true
+    positive only if that box is unused. Otherwise count a false positive
+    without trying another box.
+
+    AP integrates the all-point precision envelope over recall. eps (float,
+    default 1e-12) stabilizes precision, recall and averaging, but not IoU.
+    Classes without ground truth have zero AP and are excluded from mAP.
+    compute and value return float mAP and a (num_classes,) numpy.ndarray
+    of AP scores on CPU.
     """
     def __init__(
         self,
@@ -54,7 +62,7 @@ class MeanAveragePrecision(BaseMetric):
         """
         Accumulate batch detections and ground truth.
 
-        Each argument is a list over images in the batch:
+        Each argument lists tensors or NumPy/CuPy arrays by image:
           - pred_boxes[i]: (Pi, 4)
           - pred_scores[i]: (Pi,)
           - pred_labels[i]: (Pi,)
@@ -76,7 +84,7 @@ class MeanAveragePrecision(BaseMetric):
         gt_boxes: List[Tensor],
         gt_labels: List[Tensor],
         **kwargs,
-    ) -> Tuple[float, backend.xp.ndarray]:
+    ) -> Tuple[float, np.ndarray]:
         """
         Return float mAP and a (num_classes,) AP array without changing state.
         """
@@ -91,14 +99,13 @@ class MeanAveragePrecision(BaseMetric):
             eps=self.eps,
         )
 
-    def value(self) -> Tuple[float, backend.xp.ndarray]:
+    def value(self) -> Tuple[float, np.ndarray]:
         """
         Compute mAP over all accumulated detections/GT.
         """
-        xp = backend.xp
         if len(self._pred_boxes) == 0:
-            # no data, return zero and empty per-class
-            return 0.0, xp.zeros(self.num_classes, dtype=xp.float32)
+            # no data, return zero and zero per-class AP
+            return 0.0, np.zeros(self.num_classes, dtype=np.float32)
 
         mAP, per_class_ap = _mean_average_precision(
             pred_boxes=self._pred_boxes,

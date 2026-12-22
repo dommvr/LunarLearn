@@ -190,12 +190,12 @@ def _detection_inputs(lunar, device, images, kind="tensor"):
 
 # On GPU, K-625 also hides K-626 for array inputs.
 @pytest.mark.parametrize("device,kind", [
-    pytest.param("cpu", "boxes", marks=pytest.mark.xfail(strict=True, reason="K-625")),
-    pytest.param("cpu", "arrays", marks=pytest.mark.xfail(strict=True, reason="K-625")),
+    pytest.param("cpu", "boxes"),
+    pytest.param("cpu", "arrays"),
     pytest.param("cpu", "tensor"),
-    pytest.param("gpu", "boxes", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-625")]),
-    pytest.param("gpu", "arrays", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-625")]),
-    pytest.param("gpu", "tensor", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-626")]),
+    pytest.param("gpu", "boxes", marks=[pytest.mark.gpu]),
+    pytest.param("gpu", "arrays", marks=[pytest.mark.gpu]),
+    pytest.param("gpu", "tensor", marks=[pytest.mark.gpu]),
 ], indirect=["device"])
 @pytest.mark.parametrize("stream", [False, True])
 def test_map_inputs(lunar, device, kind, stream):
@@ -222,7 +222,6 @@ def test_map_inputs(lunar, device, kind, stream):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-625")
 def test_map_uses_input_device(lunar, gpu):
     from lunarlearn.train.metrics import MeanAveragePrecision
 
@@ -240,7 +239,7 @@ def test_map_uses_input_device(lunar, gpu):
 @pytest.mark.parametrize("state", ["initial", "compute", "updated", "reset"])
 @pytest.mark.parametrize("device", [
     pytest.param("cpu"),
-    pytest.param("gpu", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-626")]),
+    pytest.param("gpu", marks=[pytest.mark.gpu]),
 ], indirect=True)
 def test_map_vector_on_cpu(lunar, device, state):
     from lunarlearn.train.metrics import MeanAveragePrecision
@@ -260,7 +259,6 @@ def test_map_vector_on_cpu(lunar, device, state):
     np.testing.assert_allclose(vector, [int(state in ("compute", "updated")), 0])
 
 
-@pytest.mark.xfail(strict=True, reason="K-627")
 def test_box_iou_exact(lunar, device):
     from lunarlearn.train.metrics import BoxIoU
 
@@ -272,7 +270,7 @@ def test_box_iou_exact(lunar, device):
 
 
 @pytest.mark.parametrize("device", [
-    pytest.param("cpu", marks=pytest.mark.xfail(strict=True, reason="K-627")),
+    pytest.param("cpu"),
     pytest.param("gpu", marks=[pytest.mark.gpu]),
 ], indirect=True)
 def test_map_inclusive_threshold(lunar, device):
@@ -329,7 +327,7 @@ def _voc_reference(images, classes, threshold):
 
 
 @pytest.mark.parametrize("device", [
-    pytest.param("cpu", marks=pytest.mark.xfail(strict=True, reason="K-627")),
+    pytest.param("cpu"),
     pytest.param("gpu", marks=[pytest.mark.gpu]),
 ], indirect=True)
 def test_map_random_voc(lunar, device):

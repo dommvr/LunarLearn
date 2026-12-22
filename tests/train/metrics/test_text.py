@@ -163,7 +163,7 @@ def test_random_sentences(lunar):
         assert RougeL(beta=beta, eps=1e-14)(*words) == pytest.approx(expected, rel=1e-9, abs=1e-12)
 
 
-@pytest.mark.parametrize("long_first", [pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-628")), False])
+@pytest.mark.parametrize("long_first", [pytest.param(True), False])
 def test_corpus_bleu_length_tie(lunar, long_first):
     from lunarlearn.train.metrics import CorpusBLEU
 
@@ -172,7 +172,6 @@ def test_corpus_bleu_length_tie(lunar, long_first):
     assert CorpusBLEU().compute([pred], [refs if long_first else refs[::-1]]) == pytest.approx(1)
 
 
-@pytest.mark.xfail(strict=True, reason="K-628")
 def test_corpus_bleu_random_ties(lunar):
     from lunarlearn.train.metrics import CorpusBLEU
 

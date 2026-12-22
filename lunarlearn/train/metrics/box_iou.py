@@ -5,7 +5,11 @@ from lunarlearn.core import Tensor
 
 
 class BoxIoU(BaseMetric):
-    """Pairwise intersection area divided by union area plus eps (float, 1e-12)."""
+    """Pairwise intersection over union, with zero for zero union.
+
+    The eps argument (float, default 1e-12) is kept for compatibility
+    and ignored so that exact IoU threshold matches are preserved.
+    """
     def __init__(self, eps: float = 1e-12):
         super().__init__(expect_vector=False)
         self.eps = eps
