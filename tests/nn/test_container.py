@@ -226,7 +226,6 @@ def test_shared_block_accepts_sequential_and_preserves_parameter_paths(lunar):
 # Own penalties of ModuleList (K-639, D-136 point 3)
 # =====================================================================
 
-@pytest.mark.xfail(strict=True, reason="K-639")
 def test_module_list_activity_penalty_on_own_output(lunar):
     from lunarlearn.nn.regularizers import Activity
 
@@ -249,7 +248,6 @@ def test_module_list_activity_penalty_on_own_output(lunar):
     assert_close_torch(layer.W.grad, w.grad, rtol=1e-12, atol=0)
 
 
-@pytest.mark.xfail(strict=True, reason="K-639")
 def test_module_list_penalty_keeps_extra_arguments_for_every_child(lunar):
     from lunarlearn.nn.regularizers import Activity
 
@@ -289,7 +287,6 @@ def _penalized_list(lam, mode, weight, nested):
     return container, (Sequential(container) if nested else container)
 
 
-@pytest.mark.xfail(strict=True, reason="K-639")
 @pytest.mark.parametrize("via", ["dict", "file"])
 @pytest.mark.parametrize("nested", [False, True], ids=["list", "nested"])
 def test_module_list_state_restores_own_penalties(lunar, tmp_path, via, nested):
@@ -315,8 +312,8 @@ def test_module_list_state_restores_own_penalties(lunar, tmp_path, via, nested):
 
 
 @pytest.mark.parametrize("missing", [
-    pytest.param("activity_regularizer", marks=pytest.mark.xfail(strict=True, reason="K-639")),
-    pytest.param("regularizer", marks=pytest.mark.xfail(strict=True, reason="K-639")),
+    "activity_regularizer",
+    "regularizer",
     "both",
 ])
 def test_module_list_state_without_own_penalty_loads_as_before(lunar, missing):

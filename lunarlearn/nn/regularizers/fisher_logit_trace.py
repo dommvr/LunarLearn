@@ -1,4 +1,4 @@
-from lunarlearn.core import Tensor, ops
+from lunarlearn.core import ops
 from lunarlearn.nn.regularizers.base_regularizer import ActivityRegularizer
 
 
@@ -31,8 +31,13 @@ class FisherLogit(ActivityRegularizer):
         self.reduce = reduce
 
     def activity_loss(self, output, inputs, layer):
-        """Return lam * reduce_n(sum_k p_nk (1 - p_nk)) for probabilities p = output."""
-        one = Tensor(1.0, requires_grad=False, dtype=output.dtype)
-        per_sample = ops.sum(output * (one - output), axis=-1)  # (N, C) -> (N,)
+        """Return lam * reduce_n(sum_k p_nk (1 - p_nk)) for probabilities p = output.
+
+        The penalty has the device and dtype of ``output``, whichever backend
+        is active (D-136).
+        """
+        # A Python scalar takes the device and dtype of output, unlike Tensor(1.0),
+        # which would be created on the active device.
+        per_sample = ops.sum(output * (1.0 - output), axis=-1)  # (N, C) -> (N,)
         reg = ops.mean(per_sample) if self.reduce == "mean" else ops.sum(per_sample)
         return reg * self.lam

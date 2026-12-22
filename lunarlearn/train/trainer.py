@@ -6,6 +6,7 @@ from lunarlearn.nn.module import _StateLoad
 from lunarlearn.nn.layers.base_layer import BaseLayer
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.container import ModuleList
+from lunarlearn.nn.regularizers.base_regularizer import _check_penalty_roles
 from lunarlearn.train.scheduler_manager import SchedulerManager 
 from lunarlearn.train.gradient_processor import GradientProcessor
 from lunarlearn.utils.loggers import History
@@ -340,6 +341,9 @@ class Trainer:
         An initialized model needs no preview. One-shot iterators are never
         consumed early, so initialize the model explicitly before training
         if callbacks need its parameters before the first forward pass.
+        Then, still before on_train_start, an output penalty (for example
+        Activity) set as a layer or parameter regularizer raises TypeError,
+        with or without a global regularizer (D-136).
 
         Each batch contributes one backward pass. Gradients are averaged over
         the actual number of batches in each group, including a short final
@@ -374,6 +378,8 @@ class Trainer:
             Validation keys have a val_ prefix and are None without validation.
 
         Raises:
+            TypeError: If an output penalty is a layer or parameter regularizer,
+                before on_train_start. Set it as layer.activity_regularizer.
             ValueError: If an epoch yields no batches, the gradient policy is
                 unknown, or target shapes are incompatible with the predicted classes.
         """
@@ -388,6 +394,8 @@ class Trainer:
             self.history = History()
 
         self._initialize_lazy_layers(train_loader)
+        # Parameter penalties of lazy layers exist only after initialization.
+        _check_penalty_roles(modules)
         self._run_hooks("on_train_start")
         start_epoch = self.trained_epochs
 

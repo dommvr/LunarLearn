@@ -871,7 +871,6 @@ def test_noise_set_before_gpu_recomputation_adds_no_penalty(lunar, gpu, mode):
 # (K-642). An output penalty set as a weight penalty fails when training starts,
 # with or without a global weight regularizer (K-643, D-127 message).
 
-@pytest.mark.xfail(strict=True, reason="K-639")
 @pytest.mark.parametrize("structure", ["list", "nested"])
 @pytest.mark.parametrize("children", ["list_only", "with_child"])
 @pytest.mark.parametrize("mode", ["l1", "l2"])
@@ -926,7 +925,6 @@ def test_fisher_logit_keeps_output_dtype(dtype, tol, reduce):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-642")
 @pytest.mark.parametrize("reduce", ["mean", "sum"])
 @pytest.mark.parametrize("direction", ["cpu_input_gpu_active", "gpu_input_cpu_active"])
 def test_fisher_logit_on_input_device(lunar, gpu, direction, reduce):
@@ -989,7 +987,6 @@ def _same_rng_state(left, right):
             and left[2:] == right[2:])
 
 
-@pytest.mark.xfail(strict=True, reason="K-643")
 @pytest.mark.parametrize("target", ["layer", "param", "nested_param", "lazy_layer", "lazy_param", "lazy_nested_param"])
 @pytest.mark.parametrize("kind", list(_OUTPUT_PENALTIES))
 def test_output_penalty_as_weight_penalty_raises_at_train_start(kind, target):

@@ -5,9 +5,19 @@ from lunarlearn.nn.module import Module
 class ModuleList(BaseLayer):
     """Apply modules from an optional iterable in order (default empty).
 
+    Calling the list runs BaseLayer.__call__, so its own
+    ``activity_regularizer`` penalizes the output of the last module once per
+    training call, in addition to the penalties of the children (D-136).
+    Extra positional and keyword arguments reach every child.
+
     Checkpoints store children by index and include the list's own training
-    mode and layer settings. Missing settings keep their current values.
+    mode, layer settings and penalties (``regularizer``,
+    ``activity_regularizer``). Missing settings and penalties, as in
+    snapshots saved before D-136, keep their current values.
     """
+
+    # Penalties of the list itself, saved like the layer settings above.
+    _penalty_names = ("regularizer", "activity_regularizer")
 
     _child_sequence_name = "_modules"
 
@@ -22,6 +32,11 @@ class ModuleList(BaseLayer):
     def _named_state_items(self):
         for i, child in enumerate(self._modules):
             yield str(i), child
+        # Pending penalties of one forward pass (_activity_penalties) are not state.
+        for name in self._penalty_names:
+            value = getattr(self, name)
+            if value is not None:
+                yield name, value
         for name in self._state_fields:
             value = getattr(self, name)
             if value is not None:
@@ -32,6 +47,10 @@ class ModuleList(BaseLayer):
         current = dict(self._named_state_items())
         for name in self._state_fields:
             current.setdefault(name, getattr(self, name))
+        # Snapshots saved before D-136 have no penalties of the list: keep the current ones.
+        for name in self._penalty_names:
+            if name not in state:
+                current.pop(name, None)
         plan.fields(self, current, state, prefix)
 
     def append(self, module):
@@ -41,9 +60,6 @@ class ModuleList(BaseLayer):
     def extend(self, modules):
         """Add multiple submodules."""
         self._modules.extend(modules)
-
-    def __call__(self, x: Tensor, *args, **kwargs) -> Tensor:
-        return self.forward(x, *args, **kwargs)
 
     def __getitem__(self, idx):
         return self._modules[idx]

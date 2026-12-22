@@ -279,3 +279,25 @@ class ActivityRegularizer(BaseRegularizer):
     def activity_loss(self, output, inputs, layer):
         """Return a scalar penalty for the layer output. See BaseRegularizer.activity_loss."""
         raise NotImplementedError
+
+
+def _check_penalty_roles(model):
+    """Raise TypeError if an output penalty is set as a weight penalty (D-136).
+
+    Weight penalties of a layer (``layer.regularizer``) or of a parameter
+    (``param.regularizer``) are evaluated only through a global regularizer,
+    so an ActivityRegularizer placed there would otherwise be ignored without
+    an error. Trainer.train calls this check once lazy layers have created
+    their parameters, before on_train_start, with or without a global penalty.
+
+    Args:
+        model (Module): Model whose parameters and their layers are checked.
+
+    Raises:
+        TypeError: With the hint of ActivityRegularizer, naming the parameter.
+    """
+    for name, desc in model.named_parameters(with_layer=True):
+        for owner, attribute in ((desc["param"], "parameter"), (desc.get("layer"), "layer")):
+            penalty = getattr(owner, "regularizer", None)
+            if isinstance(penalty, ActivityRegularizer):
+                raise TypeError(f"{penalty._misuse_message()} Found as the {attribute} regularizer of '{name}'.")
