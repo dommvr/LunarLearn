@@ -404,12 +404,14 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.6 | T, N | Pozostałe metryki: IoU, Dice, BoxIoU, mAP, Perplexity, BLEU, CorpusBLEU, ROUGE-L, SSIM, FID, Inception Score | sklearn, torch, scipy, wzory z publikacji | K-023, K-585–K-587, K-593 (zamknięte w F4.5N), K-619, K-620 (Z-146), K-621–K-624 (N, Z-147) | Codex · high, C: Claude Code · high |
 | F4.6a | T+N | Po przeglądzie F4.6N-C (Z-148, Z-149): mAP przyjmuje tablice NumPy i CuPy oraz tensory, wektor AP jako `numpy.ndarray` na CPU, IoU równe progowi daje TP niezależnie od typu danych, CorpusBLEU przy remisie długości wybiera krótszą referencję | definicja VOC odtworzona w teście, reguła długości referencji z nltk i sacreBLEU | K-625–K-628 | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F4.7 | F | Metryki w `Trainer`: historia, pasek postępu, `logs` callbacków, `evaluate` | sklearn na predykcjach z tych samych partii | — | Codex · high, C: Claude Code · high |
+| F4.7a | T+N | Po F4.7 (Z-151): metryki F4.6 z samym `compute` zbierają statystyki wystarczające, więc `value()` po nierównych partiach równa się wynikowi na całym zbiorze (CorpusBLEU, CorpusRougeL obu wariantów, Perplexity, SSIM, FID, InceptionScore), także w `Trainer`. `InceptionScore.update` bez celów. Zakres BLEU, RougeL i BoxIoU (D-125) | `compute` na połączonych danych, torch (`cross_entropy`), scipy (`sqrtm`), wzory z publikacji | K-629, K-630 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F4.8 | T, N | Zamrażanie: `requires_grad` zgodne z masterem, `zero_grad`, polityki FreezeManager, FreezeManager jako callback | pętla torch z `requires_grad_(False)` | K-590, K-591 | T: Codex · high, N: Codex · xhigh, C: Claude Code · xhigh |
 | F4.9 | T, N | Regularyzatory aktywacji (D-127) | kara w torch na wyjściu warstwy | K-398 | Codex · high, C: Claude Code · high |
 | F4.10 | S | Pomiar AMP (Z-095) i benchmark CPU vs GPU, skrypt `scripts/benchmark.py` | profil CuPy, zdarzenia CUDA | — | Codex · high · pod RTX 4090 |
 | F4.11 | R | Punkt kontrolny F4 → rozpisanie F5 | | | Claude Code · xhigh |
 
 **Zależności:** F4.0 przed F4.1 (krótszy STATUS.md dla wszystkich dalszych zadań). F4.1 → F4.1a → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.3a → F4.4 (ModelCheckpoint wznawia przez stan RNG z F4.3), F4.4 → F4.4a → F4.7 (metryki trafiają do EarlyStopping i ModelCheckpoint), F4.4 → F4.8 (protokół callbacków).
+F4.7 → F4.7a (wyniki metryk F4.6 w `Trainer`), F4.7a przed F4.8 (Z-151 pilna) i przed F4.11.
 F4.4b zależy tylko od F4.1 i może iść w dowolnym momencie przed F4.11.
 F4.5 → F4.6 (kontrakt `BaseMetric`) → F4.6a → F4.7 (mAP i CorpusBLEU w `Trainer`). F4.9 zależy tylko od F4.1 i może iść wcześniej, gdy inne zadanie utknie. F4.10 można uruchomić w dowolnym
 momencie, gdy jest pod.
@@ -1538,6 +1540,82 @@ Oprócz punktów szablonu sprawdź:
 4. Zgodność z projektem API przyjętym w sesji F4.7 i jego zapis w STATUS.md.
 ```
 
+#### F4.7a — agregacja metryk F4.6 po partiach (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F4.7a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F4” w §6
+oraz w docs/STATUS.md D-125, D-133, K-629, K-630, Z-151, „F4.7 — metryki w Trainer” i „Przegląd F4.7-C”.
+Zakres testów: tests/train/metrics/test_text.py, test_image.py, test_segmentation.py i tests/train/test_trainer_metrics.py (dopisane funkcje).
+Zakres naprawy: lunarlearn/train/metrics/corpus_bleu.py, corpus_rouge_l.py, corpus_rouge_l_multi_ref.py, perplexity.py, ssim.py, fid.py, inception_score.py,
+box_iou.py, utils.py (pomocniki FID), basemetric.py (tylko docstring) oraz docstringi bleu.py, rouge_l.py i metric.py.
+
+K-629: metryki z samym `compute` dziedziczą z `BaseMetric.update` średnią wyników partii, a D-125 wymaga, by `value()` po wielu `update()` równało się metryce
+na połączonych danych. CorpusBLEU(max_n=1) dla 1 pełnego trafienia i 3 zdań z połową trafień daje 0,75 zamiast 0,625. Na partiach 2+3 Perplexity daje 5,19453
+zamiast 4,72759, a FID 2 zamiast 2,64. To samo trafia do historii `Trainer` (F4.7).
+K-630: `InceptionScore.compute(preds)` nie przyjmuje celów, a odziedziczone `update(preds, targets)` przekazuje oba argumenty, więc `update(Tensor (2, 2), None)` zgłasza
+TypeError. `Trainer` zawsze woła `update(preds, targets)`.
+
+Reguła dla każdej metryki (rozszerzenie D-125): `update` zbiera statystyki wystarczające na CPU w float64 (wzorzec `_BatchMetric`: `_statistics`, `_merge`, `_result`
+w `basemetric.py`), `compute` to `_result(_statistics(...))` dla jednej partii, a `value()` po dowolnym podziale danych na partie równa się `compute` na całości
+(tolerancja jak w testach F4.6). Przed pierwszym `update` i po `reset` `value()` daje 0,0. Wyniki to liczby Pythona.
+- CorpusBLEU: na rząd n suma przyciętych i wszystkich n-gramów oraz suma długości kandydatów i wybranych referencji. BLEU i kara za zwięzłość liczone raz z sum.
+- CorpusRougeL i CorpusRougeLMultiRef: suma wyników ROUGE-L zdań (w MultiRef najlepsza referencja) i liczba zdań. Wynik to średnia po wszystkich zdaniach, nie po partiach.
+- Perplexity: suma `w · nll` i suma wag `w` po wszystkich tokenach (bez maski w = 1). Wynik `exp(suma w · nll / suma w)`, a dla sumy wag 0 wartość 1,0 (zerowa strata).
+  Ten sam wzór w `compute` (dziś z eps w mianowniku przy masce; zmiana rzędu 1e-12 względnie).
+- SSIM: suma mapy SSIM i liczba jej elementów. Wynik to średnia mapy po wszystkich elementach wszystkich partii (przy obrazach jednej wielkości równa SSIM partii połączonej).
+- FID: osobno dla `preds` i `targets` liczba próbek, średnia i macierz sum kwadratów odchyleń `M2`. Łączenie wzorem Chana:
+  `n = na + nb`, `delta = mean_b − mean_a`, `mean = mean_a + delta · nb / n`, `M2 = M2_a + M2_b + outer(delta, delta) · na · nb / n`. Kowariancja `M2 / (n − 1 + eps)`
+  jak w `_activation_stats`, reszta wzoru bez zmian. Mniej niż 2 próbki w którymś zbiorze przy `value()` daje ValueError jak dziś. Nie przechowuj całych cech.
+- InceptionScore (K-630): `update(preds, targets=None, **kwargs)` ignoruje cele. Statystyki: liczba próbek n, suma `p(y|x)` (C,) i suma `Σ_c p log p` po próbkach
+  (`log p` z `log_softmax`, jak dziś). Wynik `exp(S / n − Σ_c p̄_c log(p̄_c + eps))`, gdzie `p̄` to średnia `p(y|x)` ze wszystkich próbek. Przyjmuj `Tensor` i tablice
+  z backendem danych (`backend.get_array_module`), nie `backend.xp`.
+- BLEU i RougeL (zdania): bez zmian w obliczeniach. Jedno `update` to jedna para zdań, a `value()` to średnia wyników zdań. Opisz to w docstringu i wskaż wersje
+  korpusowe do całych zbiorów.
+- BoxIoU: wynik to macierz (N, M) bez naturalnego skalara. `update` i `value` zgłaszają TypeError z komunikatem, by użyć `compute` albo MeanAveragePrecision.
+  `compute` i `__call__` bez zmian.
+- `BaseMetric`: w docstringu, że domyślne `update` bez `_statistics` uśrednia wyniki wywołań z równą wagą, więc metryka użytkownika, która chce wyniku na całości,
+  definiuje `_statistics`, `_merge` i `_result`. Dopisz też, że `reset` przypisuje nowe obiekty stanu, a nie czyści ich w miejscu (`Trainer` kopiuje metrykę płytko,
+  uwaga z „Przegląd F4.7-C”). W docstringu `Metric` usuń ostrzeżenie o CorpusBLEU, Perplexity i FID.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają na obecnym kodzie, oznacz xfail(strict=True) z K pierwszego błędu (w komentarzu następne).
+1. K-629, metryki osobno: dla CorpusBLEU, obu CorpusRougeL, Perplexity (z maską i bez, logity (N, V) i (N, T, V)), SSIM i FID co najmniej 20 losowych zbiorów
+   na metrykę, podzielonych na 2–4 nierówne partie (także partia z jedną próbką tam, gdzie to możliwe; w FID każda partia ≥ 1 próbka, całość ≥ 2), porównane z wyrocznią
+   na całości: dla CorpusBLEU i ROUGE-L wzór z testów F4.6 (Counter, LCS), dla Perplexity `exp(torch.nn.functional.cross_entropy(..., reduction="sum") / liczba tokenów)`
+   z wagami maski, dla FID `scipy.linalg.sqrtm` na cechach połączonych, dla SSIM średnia mapy z wyroczni testu SSIM w F4.6. Także przykłady liczbowe z K-629.
+   `value()` po `reset` i przed `update` daje 0,0. Wynik nie zależy od kolejności partii.
+2. FID numerycznie: cechy z dużą średnią (np. 1e3 + szum o odchyleniu 1) w 5 partiach dają ten sam wynik co `compute` na całości (błąd względny < 1e-8). Wykrywa
+   sumy `Σx` i `Σxxᵀ` zamiast wzoru Chana.
+3. K-630: `InceptionScore().update(logits, None)` i `update(logits)` działają, `value()` po partiach równa się `compute` na całości i wzorowi z publikacji (Salimans i in., 2016)
+   liczonemu w teście w NumPy. Wejście NumPy przy aktywnym CPU i, w `gpu`, CuPy oraz `Tensor` na GPU (wynik jak na CPU w float32).
+4. BLEU i RougeL: `value()` po k wywołaniach `update` z parami zdań równa się średniej k wyników `compute`. BoxIoU: `update` i `value` zgłaszają TypeError, `compute` bez zmian.
+5. Trainer (tests/train/test_trainer_metrics.py): model klasyfikacji z partiami 4+4+1 i walidacją 4+2, metryki `Metric(Perplexity())` (wyrocznia: `exp` średniej
+   `cross_entropy` na kopiach wejść straty), `Metric(InceptionScore())` oraz `Metric(FID(), transform=...)` z transformacją `(preds, one_hot(targets))`. Historia
+   i `evaluate(return_dict=True)` wobec wyroczni na połączonych partiach. CorpusBLEU przez transformację z tokenami zależnymi od próbki (różne trafienia w różnych partiach).
+Kontrola czułości: obecny kod, CorpusBLEU z karą za zwięzłość liczoną w każdej partii, ROUGE-L ważony partiami zamiast zdań, Perplexity ważona wierszami zamiast sumy maski,
+FID bez członu `outer(delta, delta)` w łączeniu, InceptionScore z `p̄` z bieżącej partii, SSIM jako średnia wyników partii.
+
+COMMIT 2 — naprawa według reguł wyżej. Zachowaj nazwy klas, argumenty konstruktorów i podpisy `compute`. Uzupełnij angielskie docstringi poprawianych klas
+(wzór, kształty, sposób łączenia partii). Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Wdrożenie dopisz do D-125.
+```
+
+##### F4.7a-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.7a na gałęzi rework: agregacja metryk F4.6 po partiach i update w InceptionScore (K-629, K-630). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F4” w §6 i prompt F4.7a. Zakres: commity z `git log --oneline --grep="^F4.7a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Każdą metrykę z zakresu na co najmniej 100 losowych podziałach na partie (także jednoelementowe) wobec wyroczni na całości, na CPU i GPU.
+2. Łączenie FID wzorem Chana przy dużej średniej cech i przy D > N oraz brak przechowywania całych cech w stanie.
+3. Te metryki w `Trainer` (historia, `evaluate(return_dict=True)`) przy nierównych partiach.
+4. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
+```
+
 #### F4.8 — zamrażanie i FreezeManager (T)
 
 **Agent · effort:** Codex · high
@@ -1682,7 +1760,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F4 (§4): uruchom przykład 02 przez 2 epoki z `ModelCheckpoint`, `EarlyStopping` i metryką z F4.7, przerwij po epoce 1 i wznów z pliku
   w nowym procesie (lokalnie, GTX 1060 albo CPU, bez poda); wynik porównaj z przebiegiem bez przerwy;
-- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608 i K-611–K-628 są zamknięte, a D-123–D-127 wdrożone i opisane;
+- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608 i K-611–K-630 są zamknięte, a D-123–D-127 wdrożone i opisane;
 - rozpisz F5 (klasyczne ML) na podstawie szkicu z §4: tabela i sekcja „Faza F5” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F5. Przed promptami
   wykonaj sondę każdego podpakietu `ml/` wobec scikit-learn (także K-224 i K-426);
 - oceń zadanie [PLAN] F4.3 (podział na sesje, przeglądy po sesjach) i zasadę wspólnego kontraktu przed T (D-129);
@@ -1827,3 +1905,4 @@ Commit: "W{n}: ...".
 | 2026-12-22 | Przegląd F4.5N-C: K-619 i K-620 dopisane do F4.6 w tabeli F4, F4.6 (zakres o basemetric.py i pomocniki klasyfikacji, pkt 8–9, kontrola czułości), F4.6N (lista K, zakres i sposób naprawy), F4.6N-C (pkt 4) i listy K w F4.11. | Właściciel przyjął Z-146. Regresja sumuje w typie wejścia, więc `float16` daje `inf`, a cele spoza zakresu klas giną bez błędu, także etykiety w `Tensor` bez `dtype`. F4.6N i tak zmienia `utils.py`, więc osobne zadanie byłoby zbędne. |
 | 2026-12-22 | F4.6: K-621–K-624 dopisane do F4.6 w tabeli F4, F4.6N (lista K, sposób naprawy, mAP po K-023 i K-622 z `--runxfail`, promocja typów całkowitych przy K-619), F4.6N-C (pkt 4–5) i listy K w F4.11. K-593 oznaczone jako zamknięte. | Właściciel przyjął Z-147. Testy F4.6 wykryły cztery błędy masek: liczba klas z etykiet zamiast z logitów, `.data` na tablicach, wektor klas na GPU i średnią wyników partii zamiast sumy liczników. mAP zależy od obsługi tablic w `_box_iou`, a proponowane w K-619 `result_type(dtype, float32)` zdegradowałoby małe typy całkowite do `float32`. |
 | 2026-12-22 | Przegląd F4.6N-C: nowe zadanie F4.6a (T+N, K-625–K-628) po F4.6N-C, a przed F4.7 w tabeli F4 i §6, z opcjonalnym przeglądem F4.6a-C. Zależność F4.6 → F4.6a → F4.7. K-625–K-628 w liście K F4.11. | Właściciel przyjął Z-149, która rozszerza zadanie z Z-148. mAP odrzuca tablice NumPy i CuPy (K-625), zwraca wektor AP na GPU (K-626) i zależy od typu danych przy IoU równym progowi (K-627). CorpusBLEU zależy od kolejności referencji przy remisie długości (K-628). F4.7 przekaże mAP i CorpusBLEU do `Trainer`, więc naprawa idzie przed nim. |
+| 2026-12-22 | F4.7 i przegląd F4.7-C: nowe zadanie F4.7a (T+N, K-629, K-630) po F4.7-C, a przed F4.8 w tabeli F4 i §6, z opcjonalnym przeglądem F4.7a-C. Zależność F4.7 → F4.7a. K-629 i K-630 w liście K F4.11. | Właściciel przyjął Z-151. CorpusBLEU, oba CorpusRougeL, Perplexity, SSIM i FID mają tylko `compute`, więc po partiach dają średnią wyników partii zamiast wyniku na całości (K-629), także w historii `Trainer`. `InceptionScore.update` wymaga celów, których `compute` nie przyjmuje (K-630). Zadanie ustala też zakres BLEU i RougeL dla zdań i BoxIoU bez skalara. |
