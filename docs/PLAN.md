@@ -508,7 +508,7 @@ Jeśli wcześniej inne zadanie zmieni `convnext.py`, K-546 trafia do niego.
 ### F8 — Nowe funkcje  *(szkic)*
 
 Backlog z STATUS.md §7, każda funkcja jako zadanie F (TDD). Na końcu: pochodne 2. rzędu (K-014) →
-odmrożenie regularyzatorów, także `Contractive` (reszta K-398, D-127); kwantyzacja (odmrożenie, K-021).
+odmrożenie regularyzatorów, także `Contractive` (reszta K-398, D-127, podpis `activity_loss` z D-136 pkt 7: K-644, Z-161); kwantyzacja (odmrożenie, K-021).
 Razem z D-008: pełna obsługa kar aktywacji wewnątrz segmentu `checkpoint` (D-136 pkt 1, wariant (b) z Z-157). Rekalkulacja dodaje gradient kary
 do gradientu segmentu zamiast odkładać karę na listę, co wymaga zmiany `checkpoint`. Do tego czasu taka kara daje `NotImplementedError` (F4.9a).
 Kolejność optymalizacji (w tym wyłączanie gradientu wag zamrożonych, D-126) wybiera pomiar F4.10.
