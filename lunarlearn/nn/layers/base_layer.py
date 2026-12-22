@@ -15,7 +15,35 @@ def _has_state(value):
 
 
 class BaseLayer(Module):
-    """Base for layers with optional trainable parameters and lazy initialization."""
+    """
+    Base for layers with optional trainable parameters and lazy initialization.
+
+    Subclasses implement ``initialize(input_shape)`` (called by ``forward`` on
+    the first input when the weights do not exist yet) and ``forward(x)``.
+    Calling the layer runs ``forward`` and then the activity penalty below.
+
+    Parameters
+    ----------
+    trainable : bool, optional
+        Whether parameter collection includes this layer. Default is False.
+
+    Attributes
+    ----------
+    regularizer : BaseRegularizer or None
+        Weight penalty for the parameters of this layer, applied through
+        ``Trainer.regularization`` (see BaseRegularizer). Default is None.
+    activity_regularizer : ActivityRegularizer or None
+        Penalty on the output of this layer (D-127), for example
+        ``Activity(1e-3, mode="l1")``. Default is None. In training mode
+        with gradients enabled, each call computes
+        ``activity_regularizer.activity_loss(output, x, layer)`` right after
+        the forward pass and keeps only the scalar penalty, not the output.
+        ``Module.pop_activity_penalties()`` returns and clears the pending
+        penalties, and Trainer adds their sum to the loss before backward.
+        Evaluation mode and ``no_grad()`` compute no penalty.
+    frozen : bool
+        Skip optimizer updates and weight decay of this layer (D-126).
+    """
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -74,6 +102,9 @@ class BaseLayer(Module):
         self.custom_hook_metrics = []
 
         self.regularizer = None
+        self.activity_regularizer = None
+        # Penalties of training forwards not yet collected by pop_activity_penalties (D-135).
+        self._activity_penalties = []
         self.weight_decay = None
         self.weight_decay_scale = 1.0
         self.decay_exempt = False
@@ -107,7 +138,8 @@ class BaseLayer(Module):
 
     def _named_state_items(self):
         for name, value in vars(self).items():
-            if _has_state(value):
+            # Pending penalties are graph nodes of one forward pass, not state.
+            if name != "_activity_penalties" and _has_state(value):
                 yield name, value
 
         for name in self._state_fields:
@@ -200,8 +232,14 @@ class BaseLayer(Module):
 
     def __call__(self, x: Tensor, *args, **kwargs) -> Tensor:
         if self._initialized:
-            return self.forward(x, *args, **kwargs)
-        return self._run_with_pending_state(self.forward, x, *args, **kwargs)
+            out = self.forward(x, *args, **kwargs)
+        else:
+            out = self._run_with_pending_state(self.forward, x, *args, **kwargs)
+        if self.activity_regularizer is not None and self.training and backend.is_grad_enabled():
+            # The single place of the activity penalty (D-127). Keeping the scalar
+            # instead of the output lets the graph go after backward (D-091).
+            self._activity_penalties.append(self.activity_regularizer.activity_loss(out, x, self))
+        return out
     
     @recursive_repr()
     def __repr__(self):

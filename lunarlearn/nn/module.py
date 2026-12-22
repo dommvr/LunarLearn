@@ -471,6 +471,33 @@ class Module(Stateful):
         for module in self.modules():
             module.training = False
 
+    def pop_activity_penalties(self):
+        """Return and clear the pending activity penalties of this module tree (D-127).
+
+        Each training forward pass with gradients enabled of a layer with an
+        ``activity_regularizer`` leaves one scalar penalty on that layer.
+        This method collects them from this module and its descendants and
+        empties the lists, so a penalty is returned once. Trainer adds their
+        sum to the loss before backward and discards stale penalties of
+        forward passes without backward before each batch (D-135). A custom
+        training loop does the same::
+
+            loss = loss_fn(model(X), y)
+            for penalty in model.pop_activity_penalties():
+                loss = loss + penalty
+
+        Returns:
+            list[Tensor]: Scalar penalties in module traversal order, then in
+                call order for a layer called several times.
+        """
+        penalties = []
+        for module in self.modules():
+            pending = getattr(module, "_activity_penalties", None)
+            if pending:
+                penalties.extend(pending)
+                pending.clear()
+        return penalties
+
     def count_parameters(self) -> int:
         """Return the total number of scalar weights, counting shared weights once."""
         return sum(

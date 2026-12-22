@@ -225,7 +225,6 @@ def _torch_hook_func(h):
 # 1. Activity on Dense and Conv2D in Trainer (K-398)
 # =====================================================================
 
-@pytest.mark.xfail(strict=True, reason="K-398")
 @pytest.mark.parametrize("accumulation", [1, 2])
 @pytest.mark.parametrize("mode", ["l1", "l2"])
 @pytest.mark.parametrize("kind", ["dense", "conv"])
@@ -240,7 +239,6 @@ def test_activity_matches_torch(kind, mode, accumulation):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-398")
 @pytest.mark.parametrize("accumulation", [1, 2])
 @pytest.mark.parametrize("mode", ["l1", "l2"])
 @pytest.mark.parametrize("kind", ["dense", "conv"])
@@ -298,7 +296,6 @@ def test_no_penalty_without_training_gradient(without_gc, context):
     assert released() is None
 
 
-@pytest.mark.xfail(strict=True, reason="K-398")
 def test_validation_and_evaluate_exclude_penalty():
     net = _Net()
     recorder = _Recorder()
@@ -318,7 +315,6 @@ def test_validation_and_evaluate_exclude_penalty():
     assert net.model.training
 
 
-@pytest.mark.xfail(strict=True, reason="K-398")
 @pytest.mark.parametrize("accumulation", [1, 2])
 def test_penalties_released_after_each_backward(without_gc, accumulation):
     net = _Net()
@@ -341,7 +337,6 @@ def test_penalties_released_after_each_backward(without_gc, accumulation):
     _check(net, trainer, observed, _reference(net, x, y, _activity_penalty(0.5, "l1"), accumulation=accumulation))
 
 
-@pytest.mark.xfail(strict=True, reason="K-398")
 def test_training_forward_without_backward_is_discarded(without_gc):
     net = _Net()
     recorder = _Recorder()
@@ -364,7 +359,6 @@ def test_training_forward_without_backward_is_discarded(without_gc):
 # 3. ActivationHook
 # =====================================================================
 
-@pytest.mark.xfail(strict=True, reason="K-398")
 @pytest.mark.parametrize("kind", ["dense", "conv"])
 def test_activation_hook_matches_torch(kind):
     net = _Net(kind)
@@ -412,7 +406,6 @@ def _noise_penalty(net, lam, sigma, mode):
     return additive if mode == "additive" else consistency
 
 
-@pytest.mark.xfail(strict=True, reason="K-398")
 @pytest.mark.parametrize("loss", ["ce", "zero"])
 @pytest.mark.parametrize("mode", ["additive", "consistency"])
 def test_noise_matches_torch(mode, loss):
@@ -433,7 +426,6 @@ def test_noise_matches_torch(mode, loss):
 # 5. FisherLogit on a layer that outputs probabilities
 # =====================================================================
 
-@pytest.mark.xfail(strict=True, reason="K-398")
 @pytest.mark.parametrize("reduce", ["mean", "sum"])
 @pytest.mark.parametrize("out,nodes", [("softmax", 3), ("sigmoid", 1)])
 def test_fisher_logit_matches_torch(out, nodes, reduce):
@@ -455,7 +447,6 @@ def test_fisher_logit_matches_torch(out, nodes, reduce):
 # 6. Contractive needs second-order derivatives (D-008)
 # =====================================================================
 
-@pytest.mark.xfail(strict=True, reason="K-398")
 def test_contractive_raises_in_training():
     net = _Net()
     net.hidden.activity_regularizer = reg.Contractive(0.1)
@@ -471,7 +462,6 @@ def test_contractive_raises_in_training():
 # 7. Weight penalty of the same layer
 # =====================================================================
 
-@pytest.mark.xfail(strict=True, reason="K-398")
 def test_weight_and_activity_penalties_add():
     net = _Net(hidden_bias=False)
     net.hidden.regularizer = reg.L2(0.07)

@@ -217,9 +217,65 @@ class BaseRegularizer(Stateful):
         """
         return Tensor(0.0)
 
+    def activity_loss(self, output, inputs, layer):
+        """Return the penalty for one training forward of a layer (D-127).
+
+        BaseLayer.__call__ calls this method on ``layer.activity_regularizer``
+        right after the forward pass, in training mode with gradients enabled.
+
+        Args:
+            output (Tensor): Output of the layer, after its activation.
+            inputs: First positional input of the layer call.
+            layer (BaseLayer): The layer that produced ``output``.
+
+        Returns:
+            Tensor: Scalar penalty connected to the graph of ``output``.
+
+        Raises:
+            TypeError: Always for weight penalties, which belong in
+                ``layer.regularizer`` or ``Trainer.regularization``.
+        """
+        raise TypeError(
+            f"{type(self).__name__} penalizes weights, not layer outputs. "
+            "Set it as layer.regularizer or pass it to Trainer.regularization()."
+        )
+
     def __add__(self, other):
         from lunarlearn.nn.regularizers.composite import CompositeRegularizer
         return CompositeRegularizer([self, other])
 
     def __or__(self, other):
         return self.__add__(other)
+
+
+class ActivityRegularizer(BaseRegularizer):
+    """
+    Base for penalties on layer outputs, set as ``layer.activity_regularizer`` (D-127).
+
+    The layer computes the penalty once per training forward pass with
+    gradients enabled, from its own output, and keeps it until
+    ``Module.pop_activity_penalties()`` collects it. Trainer adds the sum of
+    these penalties to the loss before backward, together with the global
+    weight regularizer. No penalty arises in evaluation mode or in no_grad().
+
+    Subclasses implement ``activity_loss(output, inputs, layer)``. They are
+    not weight penalties: ``loss`` and ``__call__`` raise TypeError instead of
+    returning a silent zero.
+    """
+    def loss(self, param):
+        """Raise TypeError: output penalties do not apply to single weights."""
+        raise TypeError(self._misuse_message())
+
+    def __call__(self, model):
+        """Raise TypeError: output penalties are not global model penalties."""
+        raise TypeError(self._misuse_message())
+
+    def _misuse_message(self):
+        return (
+            f"{type(self).__name__} penalizes layer outputs. Set it as "
+            "layer.activity_regularizer instead of layer.regularizer or Trainer.regularization()."
+        )
+
+    def activity_loss(self, output, inputs, layer):
+        """Return a scalar penalty for the layer output. See BaseRegularizer.activity_loss."""
+        raise NotImplementedError

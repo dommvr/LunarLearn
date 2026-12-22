@@ -348,7 +348,9 @@ class Trainer:
         group and update the scale regardless of nan_inf_policy. If training is interrupted,
         pending gradients are discarded and completed steps stand. Training loss
         and accuracy in history are arithmetic means of batch values, so a
-        smaller last batch has the same weight as a full batch.
+        smaller last batch has the same weight as a full batch. The global
+        regularizer and the pending activity penalties of this batch's forward
+        (D-127) join the loss before scaling and backward, but not the history.
 
         An exception interrupting an epoch skips on_epoch_end for that
         epoch and on_train_end for the run. A requested early stop runs both.
@@ -413,6 +415,10 @@ class Trainer:
                         if self.grad_processor.accum_step == 0:
                             self.scheduler_manager.step(batch=self.trained_steps)
 
+                        # Penalties of forwards without backward, e.g. an explicit
+                        # initialization, must not reach this loss (D-135).
+                        modules.pop_activity_penalties()
+
                         # Forward
                         with amp.autocast(enabled=train_amp):
                             if self.deep_supervision is None:
@@ -436,6 +442,9 @@ class Trainer:
                         # Regularization
                         if self.regularizer is not None:
                             loss += self.regularizer(self.model)
+                        # Output penalties of this forward, scaled with the loss (D-127).
+                        for penalty in modules.pop_activity_penalties():
+                            loss = loss + penalty
 
                         loss = amp.scale_loss(loss)
 
@@ -454,6 +463,7 @@ class Trainer:
                 except BaseException:
                     # A retry must start clean even after Ctrl+C during backward.
                     self._clear_group(modules)
+                    modules.pop_activity_penalties()
                     raise
 
                 if i is None:
