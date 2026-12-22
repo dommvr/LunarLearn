@@ -13,6 +13,7 @@ from lunarlearn.nn.layers.batchnorm1d import BatchNorm1D
 from lunarlearn.nn.layers.dense import Dense
 from lunarlearn.nn.optim.lr_finder import LRFinder
 from lunarlearn.nn.optim.optimizers import SGD, Adam
+from tests.helpers import to_torch
 
 # A NumPy scalar carries dtype through the geometric progression. This lets
 # independent checks reach restoration and AMP cleanup despite K-352.
@@ -256,3 +257,121 @@ def test_check_grad_ignores_frozen_growth():
         body.W.grad = np.full_like(body.W.data, scale)
         assert finder._check_grad(model)
         assert finder.grad_norm == pytest.approx(np.linalg.norm(head.W.grad))
+
+
+# =====================================================================
+# Activity penalties in the sweep (K-638, D-136 point 2)
+# =====================================================================
+# The sweep adds the penalties of each forward to the loss before
+# _check_loss and loss scaling, as Trainer does. With a zero main loss and
+# beta = 0 every history entry is the penalty itself.
+
+_LAM = 0.5
+_RATES = dict(lr_min=0.25, lr_max=4., num_iters=4)
+
+
+def _activity_model():
+    """Dense(4, tanh) with Activity(l2) and a Dense(1) head, with fixed weights."""
+    from lunarlearn.core.backend import backend
+    from lunarlearn.nn import regularizers as reg
+
+    hidden, head = Dense(4, activation="tanh"), Dense(1)
+    hidden.initialize((2,))
+    head.initialize((4,))
+    rng = np.random.default_rng(42)
+    initial = [rng.normal(scale=0.5, size=p.shape) for p in (hidden.W, hidden.b, head.W, head.b)]
+    for p, value in zip((hidden.W, hidden.b, head.W, head.b), initial, strict=True):
+        p.data[...] = backend.xp.asarray(value)
+    hidden.activity_regularizer = reg.Activity(_LAM, mode="l2")
+    return Sequential(hidden, head), initial
+
+
+def _torch_penalty_losses(initial, steps):
+    """SGD on 0.5 * mean(tanh(x W^T + b)^2) with the grid of the sweep."""
+    w, b = (torch.tensor(value, requires_grad=True) for value in initial[:2])
+    optimizer = torch.optim.SGD([w, b], lr=_RATES["lr_min"])
+    x = to_torch(_batches([0])[0][0].data).double()
+    losses = []
+    for lr in np.geomspace(_RATES["lr_min"], _RATES["lr_max"], _RATES["num_iters"], endpoint=False)[:steps]:
+        optimizer.param_groups[0]["lr"] = float(lr)
+        optimizer.zero_grad()
+        loss = _LAM * torch.tanh(x @ w.T + b.flatten()).square().mean()
+        losses.append(loss.item())
+        loss.backward()
+        optimizer.step()
+    return losses
+
+
+@pytest.fixture
+def trial_models(monkeypatch):
+    # The trial copy is local to find(), so record it on the way into _sweep.
+    models = []
+    sweep = LRFinder._sweep
+
+    def record(self, model, optimizer, batches):
+        models.append(model)
+        return sweep(self, model, optimizer, batches)
+
+    monkeypatch.setattr(LRFinder, "_sweep", record)
+    return models
+
+
+@pytest.mark.xfail(strict=True, reason="K-638")
+@pytest.mark.parametrize("stale", [False, True])
+def test_activity_penalty_in_history(trial_models, stale):
+    model, initial = _activity_model()
+    if stale:
+        # A training forward before find leaves a penalty on the original,
+        # which the copy must not add to its first loss.
+        model(Tensor(np.array([[4., -3.], [2., 2.]])))
+    finder = LRFinder(model, SGD(), _fixed, _batches([0] * 4), beta=0, check_grad=False, **_RATES)
+    finder.find()
+    np.testing.assert_allclose(finder.history["loss"], _torch_penalty_losses(initial, 4), rtol=1e-10)
+    np.testing.assert_allclose(finder.history["lr"], np.geomspace(0.25, 4., 4, endpoint=False), rtol=1e-12)
+    trial, = trial_models
+    assert trial.pop_activity_penalties() == []
+    if not stale:
+        assert model.pop_activity_penalties() == []
+
+
+def _steep(pred, slope):
+    return 1 + slope * (pred - pred.detach()).sum()
+
+
+def _raise_on_none(pred, value):
+    if value is None:
+        raise RuntimeError("loss failed")
+    return _fixed(pred, value)
+
+
+@pytest.mark.xfail(strict=True, reason="K-638")
+@pytest.mark.parametrize("stop", ["loss", "grad", "error"])
+def test_interrupted_sweep_discards_penalties(trial_models, stop):
+    model, _ = _activity_model()
+    loss_fn, values, kwargs = {
+        "loss": (_fixed, [0, 0, float("inf"), 0], {}),
+        "grad": (_steep, [1, 1e4, 1, 1], dict(check_grad=True, grad_increase_threshold=3)),
+        "error": (_raise_on_none, [0, None, 0, 0], {}),
+    }[stop]
+    finder = LRFinder(model, SGD(), loss_fn, _batches(values), beta=0, **{"check_grad": False, **kwargs}, **_RATES)
+    if stop == "error":
+        with pytest.raises(RuntimeError, match="loss failed"):
+            finder.find()
+    else:
+        finder.find()
+    assert len(finder.history["loss"]) < 4
+    trial, = trial_models
+    assert trial.pop_activity_penalties() == []
+    assert model.pop_activity_penalties() == []
+
+
+@pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-638")
+def test_activity_penalty_in_history_amp(gpu_amp, gpu):
+    # A penalty added after scale_loss would get 1/S of its gradient (S = 16).
+    model, initial = _activity_model()
+    finder = LRFinder(model, SGD(), _fixed, _batches([0] * 4), beta=0, check_grad=False,
+                      with_amp=True, **_RATES)
+    finder.find()
+    assert isinstance(model.parameters()[0].data, gpu.ndarray)
+    np.testing.assert_allclose(finder.history["loss"], _torch_penalty_losses(initial, 4), rtol=1e-3, atol=2e-4)
