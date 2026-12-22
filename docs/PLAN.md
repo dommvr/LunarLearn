@@ -406,6 +406,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.7 | F | Metryki w `Trainer`: historia, pasek postępu, `logs` callbacków, `evaluate` | sklearn na predykcjach z tych samych partii | — | Codex · high, C: Claude Code · high |
 | F4.7a | T+N | Po F4.7 (Z-151): metryki F4.6 z samym `compute` zbierają statystyki wystarczające, więc `value()` po nierównych partiach równa się wynikowi na całym zbiorze (CorpusBLEU, CorpusRougeL obu wariantów, Perplexity, SSIM, FID, InceptionScore), także w `Trainer`. `InceptionScore.update` bez celów. Zakres BLEU, RougeL i BoxIoU (D-125) | `compute` na połączonych danych, torch (`cross_entropy`), scipy (`sqrtm`), wzory z publikacji | K-629, K-630 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F4.7b | T+N | Po F4.7a (Z-150, Z-152): SSIM liczy filtr Gaussa w module tablic obrazu, więc CuPy przy aktywnym CPU i NumPy przy aktywnym GPU dają wynik jak przy zgodnym urządzeniu. Test regresji mAP z wejściami NumPy przy aktywnym GPU | `scipy.ndimage.gaussian_filter` z testów F4.6 i F4.7a, wynik na CPU w float64 | K-631 | Codex · medium, C: Claude Code · high (opcjonalny) |
+| F4.7c | T+N | Po F4.7b (Z-154): InceptionScoreSplit liczy w module tablic logitów, więc CuPy i `Tensor` na GPU przy aktywnym CPU oraz NumPy przy aktywnym GPU dają w `compute` i `update`/`value` wynik jak przy zgodnym urządzeniu. Stan i wektor wyników podziałów na CPU (D-125) | Inception Score (Salimans i in., 2016) z `test_inception`, wynik na CPU w float64 | K-633 | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F4.8 | T, N | Zamrażanie: `requires_grad` zgodne z masterem, `zero_grad`, polityki FreezeManager, FreezeManager jako callback | pętla torch z `requires_grad_(False)` | K-590, K-591, K-632 | T: Codex · high, N: Codex · xhigh, C: Claude Code · xhigh |
 | F4.9 | T, N | Regularyzatory aktywacji (D-127) | kara w torch na wyjściu warstwy | K-398 | Codex · high, C: Claude Code · high |
 | F4.10 | S | Pomiar AMP (Z-095) i benchmark CPU vs GPU, skrypt `scripts/benchmark.py` | profil CuPy, zdarzenia CUDA | — | Codex · high · pod RTX 4090 |
@@ -414,6 +415,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 **Zależności:** F4.0 przed F4.1 (krótszy STATUS.md dla wszystkich dalszych zadań). F4.1 → F4.1a → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.3a → F4.4 (ModelCheckpoint wznawia przez stan RNG z F4.3), F4.4 → F4.4a → F4.7 (metryki trafiają do EarlyStopping i ModelCheckpoint), F4.4 → F4.8 (protokół callbacków).
 F4.7 → F4.7a (wyniki metryk F4.6 w `Trainer`), F4.7a przed F4.8 (Z-151 pilna) i przed F4.11.
 F4.7a → F4.7b (SSIM po F4.7a). F4.7b nie zależy od F4.8 i może iść w dowolnym momencie przed F4.11.
+F4.7b → F4.7c (ten sam wzorzec urządzenia danych, testy obok testów F4.7b). F4.7c nie zależy od F4.8 ani F4.9 i może iść w dowolnym momencie przed F4.11.
 F4.4b zależy tylko od F4.1 i może iść w dowolnym momencie przed F4.11.
 F4.5 → F4.6 (kontrakt `BaseMetric`) → F4.6a → F4.7 (mAP i CorpusBLEU w `Trainer`). F4.9 zależy tylko od F4.1 i może iść wcześniej, gdy inne zadanie utknie. F4.10 można uruchomić w dowolnym
 momencie, gdy jest pod.
@@ -1664,6 +1666,51 @@ Oprócz punktów szablonu sprawdź:
 3. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
 ```
 
+#### F4.7c — urządzenie danych w InceptionScoreSplit (T+N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F4.7c (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F4” w §6,
+prompt F4.7b oraz w docs/STATUS.md D-125, K-633, Z-154 i „F4.7b — urządzenie danych w SSIM i mAP”.
+Zakres testów: tests/train/metrics/test_image.py (dopisane funkcje). Zakres naprawy: lunarlearn/train/metrics/inception_score_split.py
+i `_inception_score_split` w lunarlearn/train/metrics/utils.py.
+
+K-633: `_inception_score_split` i konkatenacja w `InceptionScoreSplit.value` biorą `backend.xp` zamiast modułu tablic logitów. InceptionScoreSplit(2)
+dla `Tensor([[0, 1], [1, 0]] * 2)` na CPU przy aktywnym GPU zgłasza TypeError w `compute` i po `update` w `value`. Odwrotny kierunek (CuPy przy aktywnym CPU)
+daje średnią 1,11733234 i odchylenie 0, ale typ zwracanego wektora zależy od aktywnego backendu, a pusty stan zwraca `backend.xp.array([])`.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają na obecnym kodzie, oznacz xfail(strict=True, reason="K-633").
+1. K-633 (marker `gpu`): InceptionScoreSplit z `compute` oraz `update`/`value` po 2 nierównych partiach, (a) logity CuPy przy aktywnym CPU, (b) logity NumPy
+   i `Tensor` na CPU przy aktywnym GPU, (c) `Tensor` na GPU przy aktywnym CPU. Średnia, odchylenie i wyniki podziałów równe `_inception` z `test_inception`
+   na CPU w float64 (tolerancja jak w `test_inception`). Także przykład liczbowy z K-633 (średnia 1,11733234, odchylenie 0) i liczby podziałów z `test_inception`.
+2. Typy wyników (D-125, jak wektor AP w mAP po F4.6a): średnia i odchylenie to liczby Pythona, wektor wyników podziałów to `numpy.ndarray` na CPU w float32
+   o kształcie `(num_splits,)`, w `compute`, w `value` i w pustym stanie (przed `update` i po `reset`, rozmiar 0), na CPU i przy aktywnym GPU.
+3. Partie z różnych urządzeń w jednym stanie (np. pierwsza CuPy, druga NumPy, przy obu ustawieniach backendu): `value` jak na połączonych danych.
+Kontrola czułości: obecny kod (pkt 1–3), `backend.xp` z powrotem tylko w `_inception_score_split`, i osobno tylko w konkatenacji `value`.
+
+COMMIT 2 — naprawa. W `compute` i `_inception_score_split` moduł tablic wybieraj z logitów (`backend.get_array_module`), jak SSIM po F4.7b. `update` zapisuje
+odłączone logity na CPU (`backend.to_device(..., "cpu")`, stan na CPU zgodnie z D-125), więc `value` łączy partie w NumPy niezależnie od ich urządzenia.
+Wektor wyników podziałów zwracaj jako `numpy.ndarray` float32 na CPU, także w pustym stanie. Zachowaj podpisy publiczne i `num_splits`, `eps`.
+Docstringi i komentarze po angielsku. Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Wdrożenie dopisz do D-125.
+```
+
+##### F4.7c-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.7c na gałęzi rework: urządzenie danych w InceptionScoreSplit (K-633, Z-154). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F4” w §6 i prompt F4.7c. Zakres: commity z `git log --oneline --grep="^F4.7c:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. InceptionScoreSplit na co najmniej 50 losowych zestawach (rozmiary, klasy, liczba podziałów, nierówne partie z resztą próbek) wobec wzoru na CPU i GPU.
+2. InceptionScoreSplit w `Trainer` (D-133, pierwszy wynik w historii) z modelem na GPU: wynik jak na CPU.
+3. Pozostałe użycia `backend.xp` na danych wejściowych w `lunarlearn/train/metrics/`: błąd potwierdzony sondą zapisz jako K z propozycją Z.
+4. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
+```
+
 #### F4.8 — zamrażanie i FreezeManager (T)
 
 **Agent · effort:** Codex · high
@@ -1812,7 +1859,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F4 (§4): uruchom przykład 02 przez 2 epoki z `ModelCheckpoint`, `EarlyStopping` i metryką z F4.7, przerwij po epoce 1 i wznów z pliku
   w nowym procesie (lokalnie, GTX 1060 albo CPU, bez poda); wynik porównaj z przebiegiem bez przerwy;
-- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608 i K-611–K-632 są zamknięte, a D-123–D-127 wdrożone i opisane;
+- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608 i K-611–K-633 są zamknięte, a D-123–D-127 wdrożone i opisane;
 - rozpisz F5 (klasyczne ML) na podstawie szkicu z §4: tabela i sekcja „Faza F5” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F5. Przed promptami
   wykonaj sondę każdego podpakietu `ml/` wobec scikit-learn (także K-224 i K-426);
 - oceń zadanie [PLAN] F4.3 (podział na sesje, przeglądy po sesjach) i zasadę wspólnego kontraktu przed T (D-129);
@@ -1960,3 +2007,4 @@ Commit: "W{n}: ...".
 | 2026-12-22 | F4.7 i przegląd F4.7-C: nowe zadanie F4.7a (T+N, K-629, K-630) po F4.7-C, a przed F4.8 w tabeli F4 i §6, z opcjonalnym przeglądem F4.7a-C. Zależność F4.7 → F4.7a. K-629 i K-630 w liście K F4.11. | Właściciel przyjął Z-151. CorpusBLEU, oba CorpusRougeL, Perplexity, SSIM i FID mają tylko `compute`, więc po partiach dają średnią wyników partii zamiast wyniku na całości (K-629), także w historii `Trainer`. `InceptionScore.update` wymaga celów, których `compute` nie przyjmuje (K-630). Zadanie ustala też zakres BLEU i RougeL dla zdań i BoxIoU bez skalara. |
 | 2026-12-22 | F4.8: K-632 dopisane do F4.8 w tabeli F4, F4.8N (lista K, mapa celów z `named_modules` i `named_parameters`), F4.8N-C (pkt 4) i listy K w F4.11. | Właściciel przyjął Z-153. `FreezeManager._get_target` szuka celu przez `getattr`, więc nazwy `0` i `0.W` z `Sequential` dają `AttributeError`, a nieznana nazwa też `AttributeError` zamiast `KeyError` z listą celów. Testy F4.8 mają już xfail K-632, więc zadanie się nie powiększa. |
 | 2026-12-22 | F4.6a i F4.7a: nowe zadanie F4.7b (T+N, K-631) z opcjonalnym przeglądem F4.7b-C, po F4.7a-C w tabeli F4 i §6. Zależność F4.7a → F4.7b, niezależne od F4.8, przed F4.11. K-631 w liście K F4.11. | Właściciel przyjął zaległe Z-150 i Z-152. SSIM liczy filtr Gaussa w `backend.xp`, więc dane na innym urządzeniu niż aktywny backend dają TypeError (K-631). Test regresji mAP z Z-150 miał trafić do opcjonalnego przeglądu F4.6a-C, którego nie wykonano. Oba dotyczą urządzenia danych w metrykach, więc idą razem w jednym krótkim zadaniu. |
+| 2026-12-22 | F4.7b: nowe zadanie F4.7c (T+N, K-633) z opcjonalnym przeglądem F4.7c-C, po F4.7b-C w tabeli F4 i §6. Zależność F4.7b → F4.7c, niezależne od F4.8 i F4.9, przed F4.11. K-633 w liście K F4.11. | Właściciel przyjął Z-154. InceptionScoreSplit liczy wynik i łączy partie w `backend.xp`, więc logity na innym urządzeniu niż aktywny backend dają TypeError albo wektor wyników na niewłaściwym urządzeniu (K-633). Naprawa powtarza wzorzec SSIM z F4.7b: moduł z logitów, stan i wektor wyników podziałów na CPU (D-125). |
