@@ -402,6 +402,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.4b | T+N | Po F4.4 (Z-142): `Sequential` i `ModuleList` zapisują i wczytują własne pola ustawień (`training`, w `ModuleList` także pola `BaseLayer`), stan bez tych pól wczytuje się jak dotąd (D-123) | `torch.nn.Sequential` i `ModuleList`: tryb po `load_state_dict` wynika z zapisu, D-123 pkt 1 | K-608 | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F4.5 | T, N | Metryki klasyfikacji i regresji: `BaseMetric`, Accuracy, Precision, Recall, F1, TopK, AUROC, AUPRC, MSE, MAE, RMSE, R2 | `sklearn.metrics` | K-581–K-584, K-611–K-618 (N) | Codex · high, C: Claude Code · high |
 | F4.6 | T, N | Pozostałe metryki: IoU, Dice, BoxIoU, mAP, Perplexity, BLEU, CorpusBLEU, ROUGE-L, SSIM, FID, Inception Score | sklearn, torch, scipy, wzory z publikacji | K-023, K-585–K-587, K-593 (zamknięte w F4.5N), K-619, K-620 (Z-146), K-621–K-624 (N, Z-147) | Codex · high, C: Claude Code · high |
+| F4.6a | T+N | Po przeglądzie F4.6N-C (Z-148, Z-149): mAP przyjmuje tablice NumPy i CuPy oraz tensory, wektor AP jako `numpy.ndarray` na CPU, IoU równe progowi daje TP niezależnie od typu danych, CorpusBLEU przy remisie długości wybiera krótszą referencję | definicja VOC odtworzona w teście, reguła długości referencji z nltk i sacreBLEU | K-625–K-628 | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F4.7 | F | Metryki w `Trainer`: historia, pasek postępu, `logs` callbacków, `evaluate` | sklearn na predykcjach z tych samych partii | — | Codex · high, C: Claude Code · high |
 | F4.8 | T, N | Zamrażanie: `requires_grad` zgodne z masterem, `zero_grad`, polityki FreezeManager, FreezeManager jako callback | pętla torch z `requires_grad_(False)` | K-590, K-591 | T: Codex · high, N: Codex · xhigh, C: Claude Code · xhigh |
 | F4.9 | T, N | Regularyzatory aktywacji (D-127) | kara w torch na wyjściu warstwy | K-398 | Codex · high, C: Claude Code · high |
@@ -410,7 +411,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 
 **Zależności:** F4.0 przed F4.1 (krótszy STATUS.md dla wszystkich dalszych zadań). F4.1 → F4.1a → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.3a → F4.4 (ModelCheckpoint wznawia przez stan RNG z F4.3), F4.4 → F4.4a → F4.7 (metryki trafiają do EarlyStopping i ModelCheckpoint), F4.4 → F4.8 (protokół callbacków).
 F4.4b zależy tylko od F4.1 i może iść w dowolnym momencie przed F4.11.
-F4.5 → F4.6 (kontrakt `BaseMetric`) → F4.7. F4.9 zależy tylko od F4.1 i może iść wcześniej, gdy inne zadanie utknie. F4.10 można uruchomić w dowolnym
+F4.5 → F4.6 (kontrakt `BaseMetric`) → F4.6a → F4.7 (mAP i CorpusBLEU w `Trainer`). F4.9 zależy tylko od F4.1 i może iść wcześniej, gdy inne zadanie utknie. F4.10 można uruchomić w dowolnym
 momencie, gdy jest pod.
 
 **Kryterium ukończenia fazy:** model, optymalizator i trening zapisane do pliku i wczytane w nowym procesie dają ten sam dalszy trening na CPU i GPU.
@@ -1448,6 +1449,64 @@ Oprócz punktów szablonu sprawdź:
    `numpy.ndarray` i CuPy, wektor klas jako `numpy.ndarray` na CPU.
 ```
 
+#### F4.6a — mAP na tablicach, IoU na progu i remis referencji w CorpusBLEU (T+N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F4.6a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F4” w §6
+oraz w docs/STATUS.md D-125, K-625–K-628, Z-148, Z-149, „Przegląd F4.6N-C” i „F4.6N”.
+Zakres testów: tests/train/metrics/test_segmentation.py i test_text.py (dopisane funkcje). Zakres naprawy: lunarlearn/train/metrics/utils.py
+(`_box_iou`, `_mean_average_precision`), mean_average_precision.py, box_iou.py (docstring) i corpus_bleu.py.
+
+K-625: `_mean_average_precision` rozpakowuje `.data` także z tablic i bierze `backend.xp` zamiast backendu danych. Pudełka NumPy lub CuPy przy reszcie w `Tensor`
+dają `TypeError` (indeksowanie memoryview lub MemoryPointer). Same tablice NumPy dają mAP 0 zamiast 1, a CuPy `AttributeError` przy sumowaniu bool.
+K-626: dla `Tensor` na GPU `compute` i `value` zwracają wektor AP jako CuPy, także pusty `value()` przed `update`. D-125 wymaga `numpy.ndarray` na CPU.
+K-627: `_box_iou` dzieli przez `union + eps`, a mAP woła go z domyślnym eps. IoU równe progowi (8/16 przy 0,5) daje FP w float64 i TP w float32, więc mAP zależy
+od urządzenia: jedno takie pudełko daje mAP@0,5 równe 0 na CPU i 1 na GPU.
+K-628: CorpusBLEU przy remisie odległości długości bierze pierwszą referencję z listy. Kandydat [1, 2, 3, 4] z referencjami długości 5 i 3 daje 0,7788 albo 1,0
+zależnie od kolejności. nltk (`closest_ref_length`) i sacreBLEU biorą przy remisie krótszą.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają na obecnym kodzie, oznacz xfail(strict=True) z K pierwszego błędu (w komentarzu następne).
+1. K-625: przypadek z `test_map` (te same wartości AP) z pudełkami jako `numpy.ndarray` i resztą w `Tensor` oraz ze wszystkimi wejściami jako NumPy, `compute`
+   i `update`/`value` po obrazach. W `gpu` to samo z CuPy i z `Tensor` na GPU. Obraz bez predykcji i bez GT (puste tablice (0, 4)) nie zmienia wyniku.
+2. K-626: wektor AP to `numpy.ndarray` z `compute`, z `value()` po `update`, przed pierwszym `update` i po `reset`, także dla wejść z GPU (`gpu`).
+3. K-627: pudełko [0, 0, 2, 4] wobec GT [0, 0, 4, 4] (IoU dokładnie 0,5) przy progu 0,5 daje TP na CPU w float64 i na GPU w float32; `BoxIoU` daje dla tej pary 0,5
+   z tolerancją 1e-15. Losowe zestawy pudełek o współrzędnych całkowitych (1–3 klasy, 1–3 obrazy, remisy wyników, progi 0,3, 0,5, 0,75), co najmniej 50, na CPU i `gpu`,
+   wobec niezależnej definicji w teście: VOC z docstringu, predykcje malejąco po wyniku (stabilnie), dopasowanie do GT o największym IoU, a gdy to GT jest już
+   dopasowane, predykcja jest FP; AP to pole pod obwiednią precyzji (all-point); mAP to średnia po klasach z GT. Dodaj przypadek, w którym VOC różni się od COCO:
+   dwa GT z równym IoU 0,818 z predykcją, pierwsze zajęte przez predykcję o wyższym wyniku, oczekiwane AP 0,5.
+4. K-628: przykład z opisu w obu kolejnościach referencji daje 1,0. Losowe korpusy z remisami długości wobec wzoru z regułą krótszej referencji.
+Kontrola czułości: obecny kod, eps z powrotem w mianowniku IoU, rozpakowanie `.data` z tablic w mAP, wektor AP bez przeniesienia na CPU, dopasowanie do najlepszego
+wolnego GT (COCO) zamiast VOC, przy remisie dłuższa referencja.
+
+COMMIT 2 — naprawa (D-125).
+- K-625: w `_mean_average_precision` rozpakowuj `.data` tylko z `Tensor` (jeden pomocnik dla wszystkich list), backend wybieraj z danych (`backend.get_array_module`).
+- K-626: wektor AP zwracany jako `numpy.ndarray` na CPU (`backend.to_device(..., "cpu")`), także pusty `value()`.
+- K-627: `_box_iou` zwraca `inter / union`, a dla `union == 0` zero, bez eps w mianowniku. Argument eps zostaje dla zgodności, opisz to w docstringu `BoxIoU` i `_box_iou`.
+  Próg zostaje włącznie (`>=`, „at iou_threshold”).
+- K-628: klucz wyboru referencji `(abs(len(r) - pred_len), len(r))`, w komentarzu reguła remisu i źródło.
+- Docstring `MeanAveragePrecision`: reguła dopasowania VOC jak w pkt 3 (zamiast „match unused boxes”), wykluczenie klas bez GT, wektor AP jako `numpy.ndarray`.
+Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Wdrożenie dopisz do D-125.
+```
+
+##### F4.6a-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.6a na gałęzi rework: mAP na tablicach i na GPU, IoU równe progowi i remis referencji w CorpusBLEU (K-625–K-628). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F4” w §6 i prompt F4.6a. Zakres: commity z `git log --oneline --grep="^F4.6a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. mAP na co najmniej 300 losowych zestawach (współrzędne całkowite i zmiennoprzecinkowe, remisy wyników) wobec niezależnej definicji VOC, na CPU i GPU,
+   wejścia `Tensor`, NumPy, CuPy i mieszane, `compute` oraz `update`/`value`. Wynik nie zależy od urządzenia.
+2. CorpusBLEU na losowych korpusach z remisami długości wobec reguły nltk i sacreBLEU, wynik niezależny od kolejności referencji.
+3. `BoxIoU` dla pudełek zdegenerowanych (zerowe pole) zwraca 0 bez ostrzeżeń.
+4. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
+```
+
 #### F4.7 — metryki w `Trainer` (F)
 
 **Agent · effort:** Codex · high
@@ -1623,7 +1682,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F4 (§4): uruchom przykład 02 przez 2 epoki z `ModelCheckpoint`, `EarlyStopping` i metryką z F4.7, przerwij po epoce 1 i wznów z pliku
   w nowym procesie (lokalnie, GTX 1060 albo CPU, bez poda); wynik porównaj z przebiegiem bez przerwy;
-- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608 i K-611–K-624 są zamknięte, a D-123–D-127 wdrożone i opisane;
+- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608 i K-611–K-628 są zamknięte, a D-123–D-127 wdrożone i opisane;
 - rozpisz F5 (klasyczne ML) na podstawie szkicu z §4: tabela i sekcja „Faza F5” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F5. Przed promptami
   wykonaj sondę każdego podpakietu `ml/` wobec scikit-learn (także K-224 i K-426);
 - oceń zadanie [PLAN] F4.3 (podział na sesje, przeglądy po sesjach) i zasadę wspólnego kontraktu przed T (D-129);
@@ -1767,3 +1826,4 @@ Commit: "W{n}: ...".
 | 2026-12-21 | Z-142: nowe zadanie F4.4b (T+N, K-608) po F4.4a w tabeli F4 i §6, z opcjonalnym przeglądem F4.4b-C. Zależy tylko od F4.1, dowolnie przed F4.11. K-608 w liście K F4.11. | Właściciel zlecił agentowi decyzję w sprawie Z-142; agent przyjął propozycję. `Sequential` i `ModuleList` jako jedyne moduły nie zapisują własnego `training` (a `ModuleList` także pól `BaseLayer`), więc po odczycie tryb kontenera różni się od trybu dzieci, wbrew D-123 pkt 1. Naprawa to jedna metoda w `nn/container.py`, a odczyt starszych stanów bez tych pól już zapewnia D-123. |
 | 2026-12-22 | Przegląd F4.5N-C: K-619 i K-620 dopisane do F4.6 w tabeli F4, F4.6 (zakres o basemetric.py i pomocniki klasyfikacji, pkt 8–9, kontrola czułości), F4.6N (lista K, zakres i sposób naprawy), F4.6N-C (pkt 4) i listy K w F4.11. | Właściciel przyjął Z-146. Regresja sumuje w typie wejścia, więc `float16` daje `inf`, a cele spoza zakresu klas giną bez błędu, także etykiety w `Tensor` bez `dtype`. F4.6N i tak zmienia `utils.py`, więc osobne zadanie byłoby zbędne. |
 | 2026-12-22 | F4.6: K-621–K-624 dopisane do F4.6 w tabeli F4, F4.6N (lista K, sposób naprawy, mAP po K-023 i K-622 z `--runxfail`, promocja typów całkowitych przy K-619), F4.6N-C (pkt 4–5) i listy K w F4.11. K-593 oznaczone jako zamknięte. | Właściciel przyjął Z-147. Testy F4.6 wykryły cztery błędy masek: liczba klas z etykiet zamiast z logitów, `.data` na tablicach, wektor klas na GPU i średnią wyników partii zamiast sumy liczników. mAP zależy od obsługi tablic w `_box_iou`, a proponowane w K-619 `result_type(dtype, float32)` zdegradowałoby małe typy całkowite do `float32`. |
+| 2026-12-22 | Przegląd F4.6N-C: nowe zadanie F4.6a (T+N, K-625–K-628) po F4.6N-C, a przed F4.7 w tabeli F4 i §6, z opcjonalnym przeglądem F4.6a-C. Zależność F4.6 → F4.6a → F4.7. K-625–K-628 w liście K F4.11. | Właściciel przyjął Z-149, która rozszerza zadanie z Z-148. mAP odrzuca tablice NumPy i CuPy (K-625), zwraca wektor AP na GPU (K-626) i zależy od typu danych przy IoU równym progowi (K-627). CorpusBLEU zależy od kolejności referencji przy remisie długości (K-628). F4.7 przekaże mAP i CorpusBLEU do `Trainer`, więc naprawa idzie przed nim. |
