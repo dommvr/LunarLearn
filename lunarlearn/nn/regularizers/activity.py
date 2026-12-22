@@ -34,8 +34,11 @@ class Activity(ActivityRegularizer):
         if self.mode not in ("l1", "l2"):
             raise ValueError(f"Activity mode must be 'l1' or 'l2', got {mode!r}")
 
-    def activity_loss(self, output, inputs, layer):
-        """Return lam * mean(|A|) or lam * mean(A²) for the layer output A."""
+    def activity_loss(self, output, inputs, layer, *args, **kwargs):
+        """Return lam * mean(|A|) or lam * mean(A²) for the layer output A.
+
+        Remaining arguments of the layer call (D-136) are ignored.
+        """
         if self.mode == "l1":
             return self.lam * ops.mean(ops.abs(output))
         return self.lam * ops.mean(output ** 2)

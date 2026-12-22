@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import partial, wraps
 from reprlib import recursive_repr
 
@@ -26,6 +28,28 @@ def _recomputing_checkpoint():
     return scope is not None and (scope.recomputing or scope._tensors is not None)
 
 
+# False while an activity regularizer runs an auxiliary forward pass of its
+# layer (the second pass of Noise consistency, D-136). A context variable keeps
+# the setting local to the current thread and restores it on exit.
+_collecting_penalties = ContextVar("collecting_activity_penalties", default=True)
+
+
+@contextmanager
+def _activity_penalties_paused():
+    """Run a block in which BaseLayer.__call__ collects no activity penalties.
+
+    The block keeps gradients and training mode. Penalties of layers called
+    inside it were already collected by the first forward pass, so they are
+    not added a second time (D-136). The previous setting returns even if the
+    block raises.
+    """
+    token = _collecting_penalties.set(False)
+    try:
+        yield
+    finally:
+        _collecting_penalties.reset(token)
+
+
 class BaseLayer(Module):
     """
     Base for layers with optional trainable parameters and lazy initialization.
@@ -50,6 +74,9 @@ class BaseLayer(Module):
         with gradients enabled, each call computes
         ``activity_regularizer.activity_loss(output, x, layer)`` right after
         the forward pass and keeps only the scalar penalty, not the output.
+        Remaining call arguments follow as ``*args, **kwargs`` when the
+        layer receives any (D-136). During the second forward pass of
+        ``Noise(mode="consistency")`` no layer collects a penalty.
         ``Module.pop_activity_penalties()`` returns and clears the pending
         penalties, and Trainer adds their sum to the loss before backward.
         Evaluation mode and ``no_grad()`` compute no penalty. Inside a
@@ -263,10 +290,14 @@ class BaseLayer(Module):
             out = self.forward(x, *args, **kwargs)
         else:
             out = self._run_with_pending_state(self.forward, x, *args, **kwargs)
-        if penalized and backend.is_grad_enabled() and not _recomputing_checkpoint():
+        if (penalized and backend.is_grad_enabled() and _collecting_penalties.get()
+                and not _recomputing_checkpoint()):
             # The single place of the activity penalty (D-127). Keeping the scalar
             # instead of the output lets the graph go after backward (D-091).
-            self._activity_penalties.append(self.activity_regularizer.activity_loss(out, x, self))
+            # Remaining call arguments let Noise repeat the same call (D-136);
+            # without them this is activity_loss(out, x, self), as before.
+            penalty = self.activity_regularizer.activity_loss(out, x, self, *args, **kwargs)
+            self._activity_penalties.append(penalty)
         return out
     
     @recursive_repr()

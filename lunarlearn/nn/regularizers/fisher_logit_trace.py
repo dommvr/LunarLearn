@@ -30,11 +30,11 @@ class FisherLogit(ActivityRegularizer):
             raise ValueError(f"reduce must be 'mean' or 'sum', got {reduce!r}")
         self.reduce = reduce
 
-    def activity_loss(self, output, inputs, layer):
+    def activity_loss(self, output, inputs, layer, *args, **kwargs):
         """Return lam * reduce_n(sum_k p_nk (1 - p_nk)) for probabilities p = output.
 
         The penalty has the device and dtype of ``output``, whichever backend
-        is active (D-136).
+        is active (D-136). Remaining arguments of the layer call are ignored.
         """
         # A Python scalar takes the device and dtype of output, unlike Tensor(1.0),
         # which would be created on the active device.

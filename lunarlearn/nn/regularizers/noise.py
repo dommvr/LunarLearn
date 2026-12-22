@@ -1,5 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor, ops
+from lunarlearn.nn.layers.base_layer import _activity_penalties_paused
 from lunarlearn.nn.regularizers.base_regularizer import ActivityRegularizer
 
 
@@ -17,9 +18,22 @@ class Noise(ActivityRegularizer):
     The consistency term runs a second forward pass of the layer on the
     noisy input, so the penalty depends on the weights and pushes the layer
     towards outputs that change little under small input perturbations.
-    The second pass calls ``layer.forward`` with the first positional input
-    only. It repeats side effects of the forward pass, such as a new
-    dropout mask or another update of running statistics.
+    Gradients flow through both passes (D-127, D-136):
+
+    - The second pass calls ``layer.forward(x + eps, *args, **kwargs)`` with
+      the remaining arguments of the original call, for example the
+      ``initial_state`` of a recurrent layer.
+    - During the second pass no layer collects an activity penalty, so the
+      penalties of children (for example inside ``SharedBlock``,
+      ``SpectralNorm`` or ``ModuleList``) count once, from the first pass.
+    - Other side effects of a forward pass happen again, such as a new
+      dropout mask, another update of BatchNorm running statistics or
+      another power iteration of spectral normalization.
+
+    A call that cannot be repeated raises an error naming the layer:
+    TypeError when the output of either pass is not a Tensor (for example
+    ``return_state=True``), ValueError when the second pass returns another
+    shape. Use ``mode="additive"`` for such layers.
 
     Args:
         lam (float): Regularization strength (default: 1e-3).
@@ -49,20 +63,48 @@ class Noise(ActivityRegularizer):
         xp = backend.get_array_module(data)
         return xp.random.normal(0.0, self.sigma, size=data.shape).astype(data.dtype)
 
-    def activity_loss(self, output, inputs, layer):
+    def activity_loss(self, output, inputs, layer, *args, **kwargs):
         """Return the additive or consistency penalty for one forward pass.
 
         Args:
             output (Tensor): Layer output A = f(x).
             inputs (Tensor or array): Layer input x, used by 'consistency'.
             layer (BaseLayer): The layer, run again on x + eps by 'consistency'.
+            *args, **kwargs: Remaining arguments of the layer call, repeated
+                in the second pass of 'consistency' and ignored by 'additive'.
 
         Returns:
             Tensor: Scalar penalty.
+
+        Raises:
+            TypeError: In 'consistency', if the output of either pass is not a Tensor.
+            ValueError: In 'consistency', if the second pass returns another shape.
         """
         if self.mode == "additive":
             return self.lam * ops.mean(ops.abs(output + self._noise_like(output)))
 
-        # Both f(x + eps) and f(x) depend on the weights, so both pass gradients.
-        noisy_output = layer.forward(ops.add(inputs, self._noise_like(inputs)))
+        self._check_repeatable(layer, output, "first")
+        noisy_inputs = ops.add(inputs, self._noise_like(inputs))
+        # The second pass keeps gradients, because both f(x + eps) and f(x)
+        # depend on the weights. Penalties of layers inside it were already
+        # collected in the first pass, so collection pauses until it returns.
+        with _activity_penalties_paused():
+            noisy_output = layer.forward(noisy_inputs, *args, **kwargs)
+        self._check_repeatable(layer, noisy_output, "second")
+        if noisy_output.shape != output.shape:
+            raise ValueError(
+                f"Noise(mode='consistency') cannot compare two calls of {type(layer).__name__}: "
+                f"the second forward pass returned shape {tuple(noisy_output.shape)}, the first "
+                f"{tuple(output.shape)}. Use Noise(mode='additive') for this layer."
+            )
         return self.lam * ops.mean((noisy_output - output) ** 2)
+
+    @staticmethod
+    def _check_repeatable(layer, value, which):
+        """Raise TypeError unless the output of one pass of the layer is a Tensor."""
+        if not isinstance(value, Tensor):
+            raise TypeError(
+                f"Noise(mode='consistency') cannot repeat the call of {type(layer).__name__}: "
+                f"the {which} forward pass returned {type(value).__name__}, not a Tensor. "
+                "Use Noise(mode='additive') for this layer."
+            )

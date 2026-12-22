@@ -21,6 +21,6 @@ class ActivationHook(ActivityRegularizer):
         super().__init__()
         self.func = func
 
-    def activity_loss(self, output, inputs, layer):
-        """Return func(output)."""
+    def activity_loss(self, output, inputs, layer, *args, **kwargs):
+        """Return func(output), ignoring the remaining arguments of the layer call (D-136)."""
         return self.func(output)

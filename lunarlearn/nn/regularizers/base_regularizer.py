@@ -217,7 +217,7 @@ class BaseRegularizer(Stateful):
         """
         return Tensor(0.0)
 
-    def activity_loss(self, output, inputs, layer):
+    def activity_loss(self, output, inputs, layer, *args, **kwargs):
         """Return the penalty for one training forward of a layer (D-127).
 
         BaseLayer.__call__ calls this method on ``layer.activity_regularizer``
@@ -227,6 +227,8 @@ class BaseRegularizer(Stateful):
             output (Tensor): Output of the layer, after its activation.
             inputs: First positional input of the layer call.
             layer (BaseLayer): The layer that produced ``output``.
+            *args, **kwargs: Remaining arguments of the layer call, passed
+                only when the call has any (D-136).
 
         Returns:
             Tensor: Scalar penalty connected to the graph of ``output``.
@@ -258,9 +260,20 @@ class ActivityRegularizer(BaseRegularizer):
     these penalties to the loss before backward, together with the global
     weight regularizer. No penalty arises in evaluation mode or in no_grad().
 
-    Subclasses implement ``activity_loss(output, inputs, layer)``. They are
-    not weight penalties: ``loss`` and ``__call__`` raise TypeError instead of
-    returning a silent zero.
+    Subclasses implement ``activity_loss(output, inputs, layer, *args, **kwargs)``.
+    ``inputs`` is the first positional input of the layer call, and the
+    remaining call arguments (for example ``initial_state`` of a recurrent
+    layer) follow only when the call has any (D-136). A subclass with the
+    older signature ``activity_loss(output, inputs, layer)`` keeps working on
+    layers called with the input alone. Penalties that may run on layers
+    with extra arguments should accept and ignore them, like Activity, or
+    use them, like Noise in 'consistency' mode, which repeats the call.
+
+    During the second forward pass of ``Noise(mode="consistency")`` no layer
+    collects a penalty, so penalties of child layers count once per call.
+
+    They are not weight penalties: ``loss`` and ``__call__`` raise TypeError
+    instead of returning a silent zero.
     """
     def loss(self, param):
         """Raise TypeError: output penalties do not apply to single weights."""
@@ -276,7 +289,7 @@ class ActivityRegularizer(BaseRegularizer):
             "layer.activity_regularizer instead of layer.regularizer or Trainer.regularization()."
         )
 
-    def activity_loss(self, output, inputs, layer):
+    def activity_loss(self, output, inputs, layer, *args, **kwargs):
         """Return a scalar penalty for the layer output. See BaseRegularizer.activity_loss."""
         raise NotImplementedError
 

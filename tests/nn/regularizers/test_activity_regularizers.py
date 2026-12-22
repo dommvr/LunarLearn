@@ -1092,7 +1092,6 @@ def _spectral_twin(net, u):
     net.layer = layer
 
 
-@pytest.mark.xfail(strict=True, reason="K-640")
 @pytest.mark.parametrize("kind", _WRAPPERS)
 def test_noise_on_wrapper_without_noise_keeps_child_penalty(kind):
     layer = Dense(2, bias=False)
@@ -1127,7 +1126,6 @@ def test_noise_on_wrapper_without_noise_keeps_child_penalty(kind):
     assert len(wrapper.pop_activity_penalties()) == 1
 
 
-@pytest.mark.xfail(strict=True, reason="K-640")
 @pytest.mark.parametrize("loss", ["ce", "zero"])
 @pytest.mark.parametrize("kind", _WRAPPERS)
 def test_noise_on_wrapper_with_child_penalty_matches_torch(kind, loss):
@@ -1188,7 +1186,6 @@ def _call_with_state(layer, how, x, h0):
 _STATE_CALLS = ["positional", "keyword", "shared_keyword"]
 
 
-@pytest.mark.xfail(strict=True, reason="K-641")
 @pytest.mark.parametrize("how", _STATE_CALLS)
 def test_noise_repeats_initial_state_without_noise(how):
     layer = _rnn(1, 1, 1, 1.0, 1.0)
@@ -1210,7 +1207,6 @@ def test_noise_repeats_initial_state_without_noise(how):
     assert float(penalty.data) == 0.0
 
 
-@pytest.mark.xfail(strict=True, reason="K-641")
 @pytest.mark.parametrize("how", _STATE_CALLS)
 def test_noise_consistency_with_initial_state_matches_torch(how):
     from lunarlearn.nn.container import SharedBlock
@@ -1281,7 +1277,6 @@ _UNREPEATABLE = {
 }
 
 
-@pytest.mark.xfail(strict=True, reason="K-641")
 @pytest.mark.parametrize("case", list(_UNREPEATABLE))
 def test_noise_rejects_call_it_cannot_repeat(case):
     make, call, error, name = _UNREPEATABLE[case]
@@ -1293,7 +1288,6 @@ def test_noise_rejects_call_it_cannot_repeat(case):
     assert _probe_collects()
 
 
-@pytest.mark.xfail(strict=True, reason="K-641")
 def test_noise_checks_first_output_before_second_pass():
     layer = _rnn(2, 2, 1, np.eye(2), np.eye(2))
     layer.activity_regularizer = reg.Noise(lam=0.5, sigma=0.4, mode="consistency")
@@ -1314,8 +1308,8 @@ def test_noise_checks_first_output_before_second_pass():
 
 @pytest.mark.parametrize("second", [
     "forward",
-    pytest.param("shape", marks=pytest.mark.xfail(strict=True, reason="K-641")),
-    pytest.param("tuple", marks=pytest.mark.xfail(strict=True, reason="K-641")),
+    "shape",
+    "tuple",
 ])
 def test_penalty_collection_resumes_after_failed_second_pass(second):
     layer = _Unrepeatable(second)
