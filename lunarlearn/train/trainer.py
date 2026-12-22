@@ -10,6 +10,7 @@ from lunarlearn.train.gradient_processor import GradientProcessor
 from lunarlearn.utils.loggers import History
 from lunarlearn.utils.bar import bar
 from lunarlearn.train.utils import accuracy
+from lunarlearn.train.metrics.metric import _configure_metrics, _EpochMetrics
 from lunarlearn.amp import amp
 
 class Trainer:
@@ -21,6 +22,14 @@ class Trainer:
         optimizer (BaseOptimizer): Updates the model's parameters.
         loss_fn (callable): Takes predictions and targets and returns a scalar
             Tensor containing the mean batch loss.
+        metrics (dict or None): Optional names mapped to scalar BaseMetric
+            instances or Metric specifications. Use Metric for class averages
+            and input transforms. Names must avoid history and callback fields
+            and the val_ prefix. Recreate this configuration when resuming.
+
+    Raises:
+        ValueError: If a name is reserved or a class average is missing.
+        TypeError: If metrics is not a dictionary of metric instances.
 
     Attributes:
         deep_supervision (DeepSupervision or None): Optional auxiliary heads.
@@ -37,14 +46,16 @@ class Trainer:
             call to train().
 
     Example:
-        >>> trainer = Trainer(model, optimizer, loss_fn)
+        >>> from lunarlearn.train.metrics import Metric, F1_score
+        >>> trainer = Trainer(model, optimizer, loss_fn, metrics={"f1": Metric(F1_score(), average="macro")})
         >>> trainer.gradient_options.update(accumulation_steps=2, clip_norm=2.0)
         >>> trainer.train(train_loader, val_loader, epochs=1)
         >>> trainer.train(train_loader, val_loader, epochs=2)  # One more epoch.
         >>> loss, acc = trainer.evaluate(test_loader)
     """
 
-    def __init__(self, model, optimizer, loss_fn):
+    def __init__(self, model, optimizer, loss_fn, metrics=None):
+        self.metrics = _configure_metrics(metrics)
         self.model = model
         self.optimizer = optimizer
         self.loss_fn = loss_fn
@@ -326,6 +337,8 @@ class Trainer:
 
         Returns:
             None. Each completed epoch appends a record to `history`.
+            Named scores use metric.value() after all batches of each pass.
+            Validation keys have a val_ prefix and are None without validation.
 
         Raises:
             ValueError: If an epoch yields no batches, the gradient policy is
@@ -354,6 +367,7 @@ class Trainer:
                 except TypeError:
                     total_batches = None  # Streaming loaders may have no length.
                 progress_bar = bar(total_batches, epoch, epochs)
+                epoch_metrics = _EpochMetrics(self.metrics)
 
                 # Epoch-level scheduler step
                 self.scheduler_manager.step(epoch=epoch)
@@ -383,6 +397,7 @@ class Trainer:
                             loss = main_loss
 
                         acc = accuracy(preds, y)
+                        epoch_metrics.update(preds, y)
 
                         batch_loss = loss.data.item()
 
@@ -416,12 +431,20 @@ class Trainer:
                     )
 
                 # ---------- Validation ----------
+                scores = epoch_metrics.values()
                 val_loss, val_acc = (None, None)
                 if val_loader is not None:
-                    val_loss, val_acc = self.evaluate(val_loader, enable_amp=eval_amp)
+                    if self.metrics:
+                        validation = self.evaluate(val_loader, enable_amp=eval_amp, return_dict=True)
+                        val_loss, val_acc = validation["loss"], validation["acc"]
+                        scores.update({f"val_{name}": validation[name] for name in self.metrics})
+                    else:
+                        val_loss, val_acc = self.evaluate(val_loader, enable_amp=eval_amp)
+                else:
+                    scores.update({f"val_{name}": None for name in self.metrics})
 
                 self.trained_epochs += 1
-                progress_bar.finish(val_acc, val_loss)
+                progress_bar.finish(val_acc, val_loss, scores)
                 metric = val_loss if val_loss is not None else progress_bar.epoch_avg_loss
                 self.scheduler_manager.step(metric=metric)
 
@@ -434,7 +457,8 @@ class Trainer:
                     val_acc=val_acc,
                     lr=self.optimizer.learning_rate,
                     time=progress_bar.epoch_time,
-                    scale=amp.STATE.scaler.scale
+                    scale=amp.STATE.scaler.scale,
+                    **scores,
                 )
             finally:
                 self._epoch_running = False
@@ -446,7 +470,7 @@ class Trainer:
 
         self._run_hooks("on_train_end")
 
-    def evaluate(self, data_loader, enable_amp=True):
+    def evaluate(self, data_loader, enable_amp=True, *, return_dict=False):
         """Measure loss and accuracy without tracking gradients or updating weights.
 
         Both means weight each batch by its sample count. Evaluation restores
@@ -457,9 +481,12 @@ class Trainer:
                 inputs (B, ...) and targets (B, ...). Batch sizes may differ.
             enable_amp (bool): Use autocast when available. Defaults to True.
                 Evaluation does not scale the loss.
+            return_dict (bool): Include configured metric scores by name
+                alongside loss and acc in a dictionary. Defaults to False.
 
         Returns:
-            tuple[float, float]: Mean loss and accuracy over all samples.
+            tuple[float, float] or dict[str, float]: Mean loss and accuracy
+            over all samples, plus unprefixed scores in dictionary mode.
 
         Raises:
             ValueError: If target shapes are incompatible with predicted classes.
@@ -468,6 +495,7 @@ class Trainer:
         total_loss = 0.0
         total_correct = 0
         total_samples = 0
+        metrics = _EpochMetrics(self.metrics if return_dict else {})
 
         modes = [(module, module.training) for module in self.model.modules()]
         try:
@@ -480,6 +508,7 @@ class Trainer:
                     batch_size = len(y)
                     total_loss += loss.data.item() * batch_size
                     total_correct += accuracy(preds, y) * batch_size
+                    metrics.update(preds, y)
                     total_samples += batch_size
         finally:
             for module, training in modes:
@@ -487,4 +516,6 @@ class Trainer:
 
         mean_loss = total_loss / total_samples
         mean_acc = total_correct / total_samples
+        if return_dict:
+            return {"loss": mean_loss, "acc": mean_acc, **metrics.values()}
         return mean_loss, mean_acc

@@ -80,8 +80,12 @@ class bar:
         )
         sys.stdout.flush()
 
-    def finish(self, val_acc, val_loss):
-        """Store epoch means and print optional validation metrics."""
+    def finish(self, val_acc, val_loss, metrics=None):
+        """Store epoch means and print optional validation and named scores.
+
+        val_acc and val_loss are floats or None. metrics is an optional
+        dictionary of scalar epoch scores. Missing values are omitted.
+        """
         if hasattr(val_acc, "item"):
             val_acc = float(val_acc.item())
         if hasattr(val_loss, "item"):
@@ -96,6 +100,9 @@ class bar:
         val_info = ""
         if val_acc is not None and val_loss is not None:
             val_info = f"val_acc: {val_acc:.4f} - val_loss: {val_loss:.4f}"
+        if metrics:
+            fields = [f"{name}: {score:.4f}" for name, score in metrics.items() if score is not None]
+            val_info = " - ".join(([val_info] if val_info else []) + fields)
 
         sys.stdout.write('\r' + ' ' * 120 + '\r')
         sys.stdout.flush()
@@ -105,4 +112,3 @@ class bar:
             f"epoch_time: {self.epoch_time:.1f}s - "
             f"acc: {self.epoch_avg_acc:.4f} - loss: {self.epoch_avg_loss:.4f} - {val_info}\n"
         )
-        
