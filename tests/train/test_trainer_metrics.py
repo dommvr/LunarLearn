@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from sklearn.metrics import accuracy_score, f1_score, precision_score
+from sklearn.metrics import accuracy_score, f1_score, precision_score, top_k_accuracy_score
 
 import lunarlearn
 from lunarlearn.amp import amp
@@ -10,9 +10,9 @@ from lunarlearn.core.backend import backend
 from lunarlearn.data.dataloader.dataloader import DataLoader
 from lunarlearn.data.dataloader.datasets import ArrayDataset
 from lunarlearn.nn.container import Sequential
-from lunarlearn.nn.layers import Dense
+from lunarlearn.nn.layers import Dense, ReLU
 from lunarlearn.nn.loss import CrossEntropy
-from lunarlearn.nn.optim.optimizers import SGD
+from lunarlearn.nn.optim.optimizers import SGD, Adam
 from lunarlearn.train import Trainer
 from lunarlearn.train.callbacks import Callback, EarlyStopping, ModelCheckpoint
 from lunarlearn.train.metrics import (
@@ -169,3 +169,67 @@ def test_invalid_average():
         _trainer({"f1": F1_score()})
     with pytest.raises(ValueError):
         Metric(TopKAccuracy(1), average="macro")
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_epoch_metrics_random_batches(seed):
+    # Review F4.7-C: unequal class support (weighted differs from macro), a partial last batch
+    # with nonzero validation scores and three epochs in one train() call. One F1 object serves
+    # two names, its template holds stale counts, and a hook evaluates in the middle of epochs.
+    rng = np.random.default_rng(seed)
+
+    def loader(n):
+        x = rng.normal(size=(n, 5)).astype(backend.DTYPE)
+        y = rng.choice(4, size=n, p=[0.45, 0.3, 0.15, 0.1])
+        return DataLoader(ArrayDataset(x, y), batch_size=5, shuffle=True)
+
+    train, val = loader(23), loader(13)  # 5+5+5+5+3 and 5+5+3 samples
+    batches, recording = [], [True]
+    criterion = CrossEntropy()
+
+    def loss(preds, targets):
+        if recording[0]:
+            batches.append((preds.numpy().copy(), targets.numpy().copy()))
+        return criterion(preds, targets)
+
+    f1 = F1_score()
+    f1.update(np.eye(4)[[0, 1, 2]], np.array([3, 3, 3]))  # Stale state must not leak into a pass.
+    metrics = {
+        "f1": Metric(f1, average="macro"),
+        "weighted": Metric(f1, average="weighted"),
+        "precision": Metric(Precision(), average="micro"),
+        "top2": TopKAccuracy(k=2),
+    }
+    model = Sequential(Dense(8), ReLU(), Dense(4))
+    trainer = Trainer(model, Adam(learning_rate=0.05), loss, metrics=metrics)
+
+    def hook(trainer, **logs):
+        recording[0] = False
+        trainer.evaluate(val, return_dict=True)
+        recording[0] = True
+
+    trainer.register_hook("on_batch_end", hook)
+    trainer.train(train, val, epochs=3)
+    assert len(batches) == 3 * (5 + 3)
+
+    def oracle(parts):
+        scores, labels = (np.concatenate(part) for part in zip(*parts, strict=True))
+        predicted = scores.argmax(axis=1)
+        kwargs = dict(labels=range(4), zero_division=0)
+        return {
+            "f1": f1_score(labels, predicted, average="macro", **kwargs),
+            "weighted": f1_score(labels, predicted, average="weighted", **kwargs),
+            "precision": precision_score(labels, predicted, average="micro", **kwargs),
+            "top2": top_k_accuracy_score(labels, scores, k=2, labels=range(4)),
+        }
+
+    for epoch, record in enumerate(trainer.history.records):
+        parts = batches[8 * epoch:8 * (epoch + 1)]
+        expected = oracle(parts[:5])
+        expected.update({f"val_{key}": value for key, value in oracle(parts[5:]).items()})
+        for key, value in expected.items():
+            assert record[key] == pytest.approx(value, abs=1e-12), (epoch, key)
+
+    batches.clear()
+    result = trainer.evaluate(val, return_dict=True)
+    assert result == pytest.approx({"loss": result["loss"], "acc": result["acc"], **oracle(batches)}, abs=1e-12)
