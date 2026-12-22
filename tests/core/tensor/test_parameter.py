@@ -7,6 +7,33 @@ from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 
 
+@pytest.mark.xfail(strict=True, reason="K-591")
+def test_requires_grad_reads_master(lunar):
+    p = lunar.Parameter([1.5], requires_grad=False)
+    p.master.requires_grad_(True)
+    assert p.requires_grad is True
+    assert p.state_dict()["requires_grad"] is True
+
+
+@pytest.mark.xfail(strict=True, reason="K-591")
+def test_requires_grad_controls_backward(lunar):
+    p = lunar.Parameter([[0.5, -2.0]])
+    weight = to_torch(p.data)
+    for enabled in (False, True):
+        p.requires_grad = enabled
+        weight.requires_grad_(enabled)
+        x = lunar.Tensor([[1.0], [3.0]], requires_grad=True)
+        ref = to_torch(x, requires_grad=True)
+        (x * p.to_compute()).sum().backward()
+        (ref * weight).sum().backward()
+        assert_close_torch(x.grad, ref.grad)
+        if enabled:
+            assert_close_torch(p.grad, weight.grad)
+        else:
+            assert p.grad is weight.grad is None
+        assert p.master.requires_grad is enabled
+
+
 @pytest.mark.parametrize("source", ["array", "tensor", "list"])
 def test_parameter_rejects_complex_data(lunar, source):
     data = np.array([0.3 + 0.7j], dtype=np.complex64)

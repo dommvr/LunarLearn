@@ -496,6 +496,31 @@ def test_optimizer_zero_grad_clears_backward_gradients(lunar, with_layer):
     assert model.offset.grad is ref_offset.grad is None
 
 
+@pytest.mark.parametrize("clear,tracking,frozen", [
+    pytest.param(clear, tracking, frozen, marks=(
+        pytest.mark.xfail(strict=True, reason="K-591") if not tracking and clear != "module" else ()
+    ))
+    for clear in ("module", "optimizer", "with_layer")
+    for tracking, frozen in ((True, True), (False, True), (False, False))
+])
+def test_zero_grad_after_freeze(lunar, clear, tracking, frozen):
+    model, layer, (weight, _) = _layer_parameter(lunar, _WEIGHTS)
+    model.offset = lunar.Parameter(-0.6)
+    (weight.to_compute().sum() + model.offset.to_compute()).backward()
+    assert weight.grad is not None and model.offset.grad is not None
+    weight.requires_grad = tracking
+    if frozen:
+        layer.freeze()
+    assert weight.frozen is frozen and not model.offset.frozen
+    if clear == "module":
+        model.zero_grad()
+    else:
+        SGD().zero_grad(model.parameters(with_layer=clear == "with_layer"))
+    assert weight.grad is model.offset.grad is None
+    layer.unfreeze()
+    assert not weight.frozen and weight.requires_grad is tracking
+
+
 # F3.20 uses the same factory columns as OPTIMIZER_CASES. A wider epsilon
 # makes its placement visible even in float32.
 _BETAS = (0.65, 0.9)
