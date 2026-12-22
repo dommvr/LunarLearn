@@ -1,5 +1,6 @@
 from numbers import Real
 import lunarlearn.core.backend.backend as backend
+from lunarlearn.amp.loss_scaler import _parameters_with_grad
 import math
 
 
@@ -144,18 +145,16 @@ class GradientProcessor:
     # ---------------------------------------------------------------------
     # --- Gradient norm tracking (EMA) ---
     # ---------------------------------------------------------------------
-    def _update_grad_norm_stats(self, model):
+    def _update_grad_norm_stats(self, active):
         """Track gradient norm with EMA for diagnostics."""
         xp = backend.xp
         total_norm = 0.0
         count = 0
 
-        for param_desc in model.parameters(with_layer=True):
-            p = param_desc["param"]
-            if p.grad is not None:
-                norm = float(xp.sqrt(xp.sum(p.grad.astype(backend.DTYPE) ** 2)))
-                total_norm += norm
-                count += 1
+        for p in active:
+            norm = float(xp.sqrt(xp.sum(p.grad.astype(backend.DTYPE) ** 2)))
+            total_norm += norm
+            count += 1
 
         if count == 0:
             return
@@ -180,7 +179,7 @@ class GradientProcessor:
     # ---------------------------------------------------------------------
     # --- Gradient noise injection ---
     # ---------------------------------------------------------------------
-    def _add_gradient_noise(self, model):
+    def _add_gradient_noise(self, active):
         """
         Inject Gaussian noise into gradients for better exploration.
         Noise std decays over time: std_t = base_std * (decay ^ step)
@@ -192,11 +191,9 @@ class GradientProcessor:
         step_factor = self.noise_decay ** self.optimizer_steps
         noise_level = self.noise_std * step_factor
 
-        for param_desc in model.parameters(with_layer=True):
-            p = param_desc["param"]
-            if p.grad is not None:
-                noise = xp.random.normal(0, noise_level, size=p.grad.shape).astype(p.grad.dtype)
-                p.grad += noise
+        for p in active:
+            noise = xp.random.normal(0, noise_level, size=p.grad.shape).astype(p.grad.dtype)
+            p.grad += noise
 
     # ---------------------------------------------------------------------
     # --- Core processing logic ---
@@ -206,7 +203,8 @@ class GradientProcessor:
 
         Average over actual backward calls, handle NaN/Inf, centralize, clip
         globally, per parameter and by value, add noise, then update statistics.
-        The group counter resets on acceptance and rejection.
+        Frozen parameters and layers are excluded from all transformations
+        and diagnostics. The group counter resets on acceptance and rejection.
 
         Args:
             model (Module): Model with accumulated gradients of any shape.
@@ -226,7 +224,7 @@ class GradientProcessor:
             raise RuntimeError("Call accumulate() after each backward() before calling process().")
         self.reset()
 
-        active = [p for p in model.parameters() if p.grad is not None]
+        active = list(_parameters_with_grad(model))
         # Keep the original sums intact until the skip decision is known.
         averages = [xp.asarray(p.grad / count) if count > 1 else p.grad for p in active]
         if self._detect_invalid(averages):
@@ -271,8 +269,8 @@ class GradientProcessor:
                 xp.clip(p.grad, -clip_val, clip_val, out=p.grad)
 
         # --- 5. Add gradient noise (optional) ---
-        self._add_gradient_noise(model)
+        self._add_gradient_noise(active)
 
         self.optimizer_steps += 1
-        self._update_grad_norm_stats(model)
+        self._update_grad_norm_stats(active)
         return True

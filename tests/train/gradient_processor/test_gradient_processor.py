@@ -358,7 +358,6 @@ def test_warn_preserves_norm_stats(bad):
 
 @pytest.mark.parametrize("policy", ["skip", "zero"])
 @pytest.mark.parametrize("bad", [np.nan, np.inf])
-@pytest.mark.xfail(strict=True, reason="K-635")
 def test_frozen_nonfinite_does_not_affect_step(policy, bad):
     from lunarlearn.nn.layers import Dense
     from lunarlearn.nn.optim.optimizers import SGD
@@ -386,7 +385,6 @@ def test_frozen_nonfinite_does_not_affect_step(policy, bad):
 @pytest.mark.parametrize("option", [
     {"centralize": True}, {"clip_norm_per_layer": 0.1}, {"clip_value": 0.1}, {"grad_noise_std": 0.2},
 ])
-@pytest.mark.xfail(strict=True, reason="K-635")
 def test_frozen_gradient_untouched_until_zero_grad(option):
     grad = np.array([[1., 3.], [2., 4.]])
     model = _model(grad, grad)

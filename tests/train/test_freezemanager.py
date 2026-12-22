@@ -370,7 +370,6 @@ def _loader(shuffle=True):
 
 @pytest.mark.parametrize("cls", [SGD, AdamW])
 @pytest.mark.parametrize("target", ["body", "body.W"])
-@pytest.mark.xfail(strict=True, reason="K-634")
 def test_lazy_thaw_matches_torch(cls, target):
     model = _LazyModel()
     options = {"weight_decay": 0.3} if cls is AdamW else {}
@@ -410,7 +409,6 @@ def test_lazy_thaw_matches_torch(cls, target):
     assert epochs == [0, 0, 1, 1, 2, 2, 3, 3]
 
 
-@pytest.mark.xfail(strict=True, reason="K-634")
 def test_preview_preserves_shuffle():
     def order(initialized):
         model = _LazyModel()
@@ -427,7 +425,6 @@ def test_preview_preserves_shuffle():
     np.testing.assert_array_equal(order(False), order(True))
 
 
-@pytest.mark.xfail(strict=True, reason="K-634")
 def test_preview_eval_and_modes(monkeypatch):
     from lunarlearn.nn.layers import Dropout
 
@@ -496,7 +493,6 @@ def test_one_shot_loader_keeps_first_batch():
 
 
 @pytest.mark.parametrize("freeze", ["manager", "method", "layer_flag"])
-@pytest.mark.xfail(strict=True, reason="K-635")
 def test_clip_frozen_body_matches_torch(freeze):
     model = _Model()
     trainer = Trainer(model, SGD(learning_rate=0.5), CrossEntropy())
@@ -533,9 +529,6 @@ def _boundary_cases():
         conflict = (until is not None and (
             (thaw is not None and thaw < until) or (start is not None and start <= until)
         )) or (start is not None and start == thaw)
-        if conflict or (thaw is not None and start is not None and thaw < start):
-            yield pytest.param(until, thaw, start, conflict, marks=pytest.mark.xfail(strict=True, reason="K-636"))
-            continue
         yield pytest.param(until, thaw, start, conflict)
 
 
@@ -562,7 +555,6 @@ def test_combined_boundaries(until, thaw, start, conflict):
             assert model.body.W.frozen is expected
 
 
-@pytest.mark.xfail(strict=True, reason="K-636")
 def test_empty_policy():
     with pytest.raises(ValueError):
         FreezeManager(_Model()).add("body")
@@ -570,7 +562,6 @@ def test_empty_policy():
 
 @pytest.mark.parametrize("key", ["freeze_until", "unfreeze_at", "freeze_from"])
 @pytest.mark.parametrize("value,error", [(-1, ValueError), (0.5, TypeError), (True, TypeError), ("1", TypeError)])
-@pytest.mark.xfail(strict=True, reason="K-636")
 def test_invalid_epoch(key, value, error):
     with pytest.raises(error):
         FreezeManager(_Model()).add("body", **{key: value})

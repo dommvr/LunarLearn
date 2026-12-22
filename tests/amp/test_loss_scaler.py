@@ -472,7 +472,6 @@ def test_scaled_model_requires_update_before_reuse(lunar, active_scaler, action,
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("freeze_layer", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-635")
 def test_amp_frozen_nan_still_unscales_all(lunar, gpu, monkeypatch, freeze_layer):
     from lunarlearn.core.backend import backend
     from lunarlearn.nn import Module

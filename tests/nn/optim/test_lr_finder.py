@@ -243,7 +243,6 @@ def test_gradient_threshold_after_unscale(gpu_amp):
     assert len(finder.history["lr"]) == 3
 
 
-@pytest.mark.xfail(strict=True, reason="K-635")
 def test_check_grad_ignores_frozen_growth():
     body, head = Dense(2), Dense(1)
     model = Sequential(body, head)

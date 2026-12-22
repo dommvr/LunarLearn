@@ -1,3 +1,5 @@
+from numbers import Integral
+
 from lunarlearn.train.callbacks.callback import Callback
 
 
@@ -26,6 +28,9 @@ class FreezeManager(Callback):
         """
         Register a policy. Policies apply in registration order.
 
+        Within one policy the latest reached boundary wins. Before the
+        first boundary only freeze_until changes the incoming state.
+
         Args:
             target_name (str): Path from named_modules() or named_parameters(),
                 including numeric indices such as "0.W". Use "" for the model.
@@ -33,12 +38,34 @@ class FreezeManager(Callback):
                 from this epoch onward. Defaults to None.
             unfreeze_at (int, optional): Unfreeze starting at this epoch. Defaults to None.
             freeze_from (int, optional): Freeze starting at this epoch. Defaults to None.
+
+        Raises:
+            TypeError: If an epoch is not an integer or is a boolean.
+            ValueError: If no epoch is given, an epoch is negative, another
+                boundary precedes freeze_until, or opposite actions coincide.
         """
+        epochs = {"freeze_until": freeze_until, "unfreeze_at": unfreeze_at, "freeze_from": freeze_from}
+        boundaries = []
+        for name, value in epochs.items():
+            if value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, Integral):
+                raise TypeError(f"{name} must be an integer epoch, got {value!r}")
+            if value < 0:
+                raise ValueError(f"{name} must be nonnegative, got {value}")
+            boundaries.append((int(value), name == "freeze_from"))
+
+        if not boundaries:
+            raise ValueError("Provide at least one of freeze_until, unfreeze_at or freeze_from.")
+        if freeze_until is not None and any(k < freeze_until for k, _ in boundaries):
+            raise ValueError(f"No boundary may precede freeze_until, got {epochs}")
+        if freeze_from is not None and freeze_from in (freeze_until, unfreeze_at):
+            raise ValueError(f"Cannot freeze and unfreeze at epoch {freeze_from}, got {epochs}")
+
         self.policies.append({
             "name": target_name,
-            "freeze_until": freeze_until,
-            "unfreeze_at": unfreeze_at,
-            "freeze_from": freeze_from,
+            "initial": True if freeze_until is not None else None,
+            "boundaries": sorted(boundaries, reverse=True),
         })
 
     def _apply_freeze(self, target, freeze: bool):
@@ -73,11 +100,10 @@ class FreezeManager(Callback):
                 raise KeyError(f"Unknown freeze target {name!r}. Available targets: {list(targets)}")
             target = targets[name]
 
-            if pol["freeze_until"] is not None and epoch < pol["freeze_until"]:
-                self._apply_freeze(target, True)
-            elif pol["unfreeze_at"] is not None and epoch >= pol["unfreeze_at"]:
-                self._apply_freeze(target, False)
-            elif pol["freeze_from"] is not None and epoch >= pol["freeze_from"]:
-                self._apply_freeze(target, True)
-            elif pol["freeze_until"] is not None:
-                self._apply_freeze(target, False)
+            frozen = pol["initial"]
+            for boundary, action in pol["boundaries"]:
+                if boundary <= epoch:
+                    frozen = action
+                    break
+            if frozen is not None:
+                self._apply_freeze(target, frozen)

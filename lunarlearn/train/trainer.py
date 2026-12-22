@@ -3,6 +3,7 @@ from functools import partial
 from numbers import Real
 
 from lunarlearn.nn.module import _StateLoad
+from lunarlearn.nn.layers.base_layer import BaseLayer
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.container import ModuleList
 from lunarlearn.train.scheduler_manager import SchedulerManager 
@@ -307,14 +308,44 @@ class Trainer:
             self.trained_steps += 1
         self._clear_group(modules)
 
+    def _initialize_lazy_layers(self, train_loader):
+        """Create lazy parameters before callbacks inspect the model."""
+        modules = self.model.modules()
+        if not any(isinstance(m, BaseLayer) and m._awaiting_initialization() for m in modules):
+            return
+
+        modes = [m.training for m in modules]
+        state = backend._rng_state()
+        try:
+            iterator = iter(train_loader)
+            if iterator is train_loader:
+                return
+            batch = next(iterator, None)
+            if batch is None:
+                return  # The epoch loop reports an empty loader.
+            self.model.eval()
+            with backend.no_grad():
+                self.model(batch[0])
+        finally:
+            for module, training in zip(modules, modes, strict=True):
+                module.training = training
+            backend._set_rng_state(state)
+
     def train(self, train_loader, val_loader=None, epochs=1, train_amp=True, eval_amp=True):
         """Train until the total number of completed epochs reaches `epochs`.
+
+        Before on_train_start, lazy layers initialize on the first batch of
+        a separate iterator in evaluation mode without gradient tracking.
+        Module modes and the backend RNG snapshot are restored afterwards.
+        An initialized model needs no preview. One-shot iterators are never
+        consumed early, so initialize the model explicitly before training
+        if callbacks need its parameters before the first forward pass.
 
         Each batch contributes one backward pass. Gradients are averaged over
         the actual number of batches in each group, including a short final
         group. AMP uses one loss scale per group and unscales before clipping.
-        With AMP, NaN or infinite gradients discard the entire group and update
-        the scale regardless of nan_inf_policy. If training is interrupted,
+        With AMP, nonfinite gradients of unfrozen parameters discard the
+        group and update the scale regardless of nan_inf_policy. If training is interrupted,
         pending gradients are discarded and completed steps stand. Training loss
         and accuracy in history are arithmetic means of batch values, so a
         smaller last batch has the same weight as a full batch.
@@ -354,6 +385,7 @@ class Trainer:
         if not hasattr(self, "history") or self.history is None:
             self.history = History()
 
+        self._initialize_lazy_layers(train_loader)
         self._run_hooks("on_train_start")
         start_epoch = self.trained_epochs
 

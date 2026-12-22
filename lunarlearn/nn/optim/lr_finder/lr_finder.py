@@ -5,6 +5,7 @@ from itertools import chain, islice
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
+from lunarlearn.amp.loss_scaler import _parameters_with_grad
 from lunarlearn.amp import amp
 from lunarlearn.nn.layers.base_layer import BaseLayer
 
@@ -23,7 +24,7 @@ class LRFinder:
         with_amp (bool): Enable mixed precision when available (True).
         beta (float): EMA decay in [0, 1), default 0.98.
         increase_threshold (float): Stop above this multiple of the best loss (5).
-        check_grad (bool): Check gradient growth before each update (True).
+        check_grad (bool): Check unfrozen gradient growth before each update (True).
         grad_increase_threshold (float): Maximum multiple of the first
             nonzero gradient norm (10).
     """
@@ -69,7 +70,7 @@ class LRFinder:
     def _check_grad(self, model):
         xp = backend.xp
         norm = math.sqrt(sum(float(xp.sum(p.grad ** 2))
-                             for p in model.parameters() if p.grad is not None))
+                             for p in _parameters_with_grad(model)))
         if self.grad_norm == 0:
             self.grad_norm = norm
         return math.isfinite(norm) and norm <= self.grad_norm * self.grad_increase_threshold
