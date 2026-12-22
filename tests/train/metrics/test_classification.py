@@ -444,3 +444,20 @@ def test_explicit_integer_labels(lunar, name):
 def test_negative_label_target(lunar, name):
     with pytest.raises(ValueError, match="dtype=int"):
         _metric(name)(np.array([0, 2, 1]), np.array([0, -1, 1]))
+
+
+# Review F4.6N-C: D-125 rejects fractional labels and multilabel values other than 0/1.
+@pytest.mark.parametrize("name", DECISIONS + RANKING)
+@pytest.mark.parametrize("case", ["fraction", "multilabel"])
+def test_invalid_target_values(lunar, name, case):
+    from sklearn.utils.multiclass import type_of_target
+
+    if case == "fraction":
+        pred, target = np.eye(3), np.array([0, 1.5, 1])
+    else:
+        pred, target = PROBS, MULTI.copy()
+        target[1, 1] = 2
+    # sklearn does not accept these targets for classification either.
+    assert type_of_target(target) in ("continuous", "multiclass-multioutput")
+    with pytest.raises(ValueError):
+        _metric(name)(pred, target)

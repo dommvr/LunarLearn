@@ -105,3 +105,59 @@ def test_rouge_l(tokens, name):
         result = metric(pred, [[refs[0], tokens("z")], [refs[1], tokens("b a")]])
         expected = (first + 1) / 2
     assert result == pytest.approx(expected, rel=1e-10)
+
+
+def _ngram_counts(tokens, n):
+    from collections import Counter
+
+    return Counter(tuple(tokens[i:i + n]) for i in range(len(tokens) - n + 1))
+
+
+def _reference_bleu(pred, ref, max_n, eps):
+    # Papineni et al. (2002) with the docstring smoothing: eps replaces a zero precision.
+    if not pred:
+        return 0.0
+    log_mean = 0.0
+    for n in range(1, max_n + 1):
+        counts, limits = _ngram_counts(pred, n), _ngram_counts(ref, n)
+        total = sum(counts.values())
+        clipped = sum(min(c, limits[g]) for g, c in counts.items())
+        log_mean += math.log(clipped / total if clipped else eps) / max_n
+    penalty = math.exp(1 - len(ref) / len(pred)) if len(pred) < len(ref) else 1.0
+    return penalty * math.exp(log_mean)
+
+
+def _reference_rouge_l(pred, ref, beta):
+    # Lin (2004): F-measure of LCS recall and precision. LCS by memoized recursion.
+    from functools import lru_cache
+
+    @lru_cache(maxsize=None)
+    def lcs(i, j):
+        if i == len(pred) or j == len(ref):
+            return 0
+        if pred[i] == ref[j]:
+            return 1 + lcs(i + 1, j + 1)
+        return max(lcs(i + 1, j), lcs(i, j + 1))
+
+    length = lcs(0, 0) if pred and ref else 0
+    if length == 0:
+        return 0.0
+    recall, precision = length / len(ref), length / len(pred)
+    return (1 + beta**2) * recall * precision / (recall + beta**2 * precision)
+
+
+# Review F4.6N-C: random sentences over small vocabularies, including sentences shorter than n.
+def test_random_sentences(lunar):
+    from lunarlearn.train.metrics import BLEU, RougeL
+
+    rng = np.random.default_rng(5)
+    for _ in range(100):
+        vocab, max_n = rng.choice([3, 5, 10]), int(rng.integers(1, 5))
+        pred = rng.integers(0, vocab, rng.integers(0, 9)).tolist()
+        ref = rng.integers(0, vocab, rng.integers(1, 9)).tolist()
+        words = ([f"w{t}" for t in pred], [f"w{t}" for t in ref])
+        beta = float(rng.choice([0.5, 1.2, 2.0]))
+        expected = _reference_bleu(pred, ref, max_n, 1e-12)
+        assert BLEU(max_n=max_n, eps=1e-12)(*words) == pytest.approx(expected, rel=1e-9, abs=1e-15)
+        expected = _reference_rouge_l(pred, ref, beta)
+        assert RougeL(beta=beta, eps=1e-14)(*words) == pytest.approx(expected, rel=1e-9, abs=1e-12)

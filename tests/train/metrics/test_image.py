@@ -98,3 +98,34 @@ def test_invalid_activations(lunar, name, shape):
     args = (x, x) if name == "FID" else (x,)
     with pytest.raises(ValueError):
         getattr(metrics, name)()(*args)
+
+
+@pytest.fixture(params=["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+def device(lunar, request):
+    from lunarlearn.core.backend import backend
+
+    if request.param == "gpu":
+        request.getfixturevalue("gpu")
+        backend.use_gpu(warmup=False)
+        backend.set_dtype("float32")
+    return backend
+
+
+# Review F4.6N-C: with more features than samples both covariances are singular and
+# roundoff leaves eigenvalues just below zero, so the square roots must clip them.
+@pytest.mark.parametrize("samples,dim", [(3, 8), (5, 16), (10, 32)])
+def test_fid_rank_deficient(lunar, device, samples, dim):
+    from lunarlearn.train.metrics import FID
+
+    rng = np.random.default_rng(samples * dim)
+    x = rng.normal(size=(samples, dim)).astype(device.DTYPE)
+    y = (rng.normal(size=(samples + 2, dim)) * rng.uniform(0.2, 3, dim) + 0.3).astype(device.DTYPE)
+    a, b = np.cov(x.T.astype(float)), np.cov(y.T.astype(float))
+    distance = np.sum((x.mean(axis=0, dtype=float) - y.mean(axis=0, dtype=float)) ** 2)
+    expected = distance + np.trace(a + b) - 2 * np.trace(sqrtm(a @ b)).real
+    result = FID()(device.xp.asarray(x), lunar.Tensor(y))
+    # Zero eigenvalues of a @ b carry roundoff of about 1e-16, and their square roots
+    # about 1e-8. Both scipy and the eigenvalue route agree with a 50-digit mpmath
+    # reference to about 1e-8 relative here.
+    assert np.isfinite(result)
+    assert result == pytest.approx(expected, rel=1e-6)

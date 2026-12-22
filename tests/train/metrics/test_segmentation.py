@@ -146,3 +146,26 @@ def test_box_arrays(device):
     boxes = device.xp.asarray([[0, 0, 2, 2]], dtype=device.DTYPE)
     result = BoxIoU()(boxes, boxes)
     np.testing.assert_allclose(device.to_device(result, "cpu"), [[1]])
+
+
+# Review F4.6N-C: the docstring thresholds float targets at 0.5, not at the prediction threshold.
+@pytest.mark.parametrize("name,score", [("IoU", sk.jaccard_score), ("DiceCoefficient", sk.f1_score)])
+@pytest.mark.parametrize("multilabel", [False, True])
+def test_soft_mask_targets(lunar, device, name, score, multilabel):
+    from lunarlearn.train import metrics
+
+    rng = np.random.default_rng(3)
+    shape = (3, 2, 4, 5) if multilabel else (3, 4, 5)
+    pred = rng.choice([0.2, 0.6, 0.8], shape)
+    target = rng.choice([0.3, 0.6, 0.9], shape)
+    result = getattr(metrics, name)(threshold=0.7)(lunar.Tensor(pred), lunar.Tensor(target))
+    if multilabel:
+        y, p = ((a.transpose(0, 2, 3, 1).reshape(-1, 2)) for a in (target > 0.5, pred > 0.7))
+        labels = None
+    else:
+        y, p = (target > 0.5).ravel(), (pred > 0.7).ravel()
+        labels = [1]
+    expected = [score(y, p, labels=labels, average=a, zero_division=0)
+                for a in ("micro", "macro", "weighted", None)]
+    np.testing.assert_allclose(result[:3], expected[:3], atol=1e-12)
+    np.testing.assert_allclose(result[3], expected[3], atol=1e-12)
