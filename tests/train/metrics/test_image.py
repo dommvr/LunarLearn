@@ -59,6 +59,106 @@ def test_inception(lunar, splits):
     assert metric.value()[2].size == 0
 
 
+def _split_logits(splits):
+    if splits == 2:
+        return np.array([[0, 1], [1, 0]] * 2, dtype=np.float32)
+    return (np.random.default_rng(17).normal(size=(30, 4)) * 3 + 100).astype(np.float32)
+
+
+def _assert_split_result(result, expected):
+    mean, std, scores = result
+    assert type(mean) is float and type(std) is float
+    assert isinstance(scores, np.ndarray)
+    assert scores.dtype == np.float32
+    assert scores.shape == (len(expected),)
+    np.testing.assert_allclose(scores, expected, rtol=1e-6)
+    stats = (expected.mean(), expected.std()) if len(expected) else (0.0, 0.0)
+    np.testing.assert_allclose([mean, std], stats, rtol=1e-6)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("kind,method", [
+    pytest.param("cupy", "compute", marks=pytest.mark.xfail(strict=True, reason="K-633")),
+    pytest.param("numpy", "compute", marks=pytest.mark.xfail(strict=True, reason="K-633")),
+    pytest.param("cpu_tensor", "compute", marks=pytest.mark.xfail(strict=True, reason="K-633")),
+    pytest.param("gpu_tensor", "compute"),
+    pytest.param("cupy", "value", marks=pytest.mark.xfail(strict=True, reason="K-633")),
+    pytest.param("numpy", "value", marks=pytest.mark.xfail(strict=True, reason="K-633")),
+    pytest.param("cpu_tensor", "value", marks=pytest.mark.xfail(strict=True, reason="K-633")),
+    pytest.param("gpu_tensor", "value", marks=pytest.mark.xfail(strict=True, reason="K-633")),
+])
+@pytest.mark.parametrize("splits", [2, 3, 10])
+def test_split_uses_input_device(lunar, gpu, kind, splits, method):
+    from lunarlearn.core.backend import backend
+    from lunarlearn.train.metrics import InceptionScoreSplit
+
+    data = _split_logits(splits)
+    expected = np.array([_inception(chunk) for chunk in np.split(data.astype(np.float64), splits)])
+    if splits == 2:
+        assert expected.mean() == pytest.approx(1.11733234, rel=1e-6)
+        assert expected.std() == 0
+
+    backend.set_dtype("float32")
+    if kind in ("numpy", "cpu_tensor"):
+        backend.use_gpu(warmup=False)
+    if kind.endswith("_tensor"):
+        logits = lunar.Tensor(data, device=kind.split("_")[0], requires_grad=True)
+    else:
+        logits = gpu.asarray(data) if kind == "cupy" else data
+
+    metric = InceptionScoreSplit(splits)
+    if method == "compute":
+        _assert_split_result(metric.compute(logits), expected)
+    else:
+        cut = 1 if splits == 2 else 7
+        metric.update(logits[:cut])
+        metric.update(logits[cut:])
+        _assert_split_result(metric.value(), expected)
+        assert all(isinstance(batch, np.ndarray) for batch in metric._logits_list)
+
+
+@pytest.mark.parametrize("active", [
+    "cpu",
+    pytest.param("gpu", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-633")]),
+])
+def test_split_result_types(lunar, active, request):
+    from lunarlearn.core.backend import backend
+    from lunarlearn.train.metrics import InceptionScoreSplit
+
+    if active == "gpu":
+        request.getfixturevalue("gpu")
+        backend.use_gpu(warmup=False)
+        backend.set_dtype("float32")
+    metric = InceptionScoreSplit(2)
+    _assert_split_result(metric.value(), [])
+    data = _split_logits(2)
+    expected = np.array([_inception(chunk) for chunk in np.split(data.astype(np.float64), 2)])
+    logits = backend.xp.asarray(data)
+    _assert_split_result(metric.compute(logits), expected)
+    metric.update(logits)
+    _assert_split_result(metric.value(), expected)
+    metric.reset()
+    _assert_split_result(metric.value(), [])
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("active", ["cpu", "gpu"])
+@pytest.mark.xfail(strict=True, reason="K-633")
+def test_split_mixed_batches(lunar, gpu, active):
+    from lunarlearn.core.backend import backend
+    from lunarlearn.train.metrics import InceptionScoreSplit
+
+    if active == "gpu":
+        backend.use_gpu(warmup=False)
+    data = _split_logits(3)
+    metric = InceptionScoreSplit(3)
+    metric.update(gpu.asarray(data[:7]))
+    metric.update(data[7:])
+    expected = np.array([_inception(chunk) for chunk in np.split(data.astype(np.float64), 3)])
+    _assert_split_result(metric.value(), expected)
+    assert all(isinstance(batch, np.ndarray) for batch in metric._logits_list)
+
+
 def _ssim(x, y, scale, size, sigma):
     # Wang et al. (2004), population moments. Same-size convolution with zero padding.
     def blur(a):
