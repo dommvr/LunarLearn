@@ -678,7 +678,6 @@ def _assert_unsupported(info, layer="Dense"):
     assert "CheckpointBlock" in message
 
 
-@pytest.mark.xfail(strict=True, reason="K-637")
 @pytest.mark.parametrize("kind", list(_INSIDE))
 @pytest.mark.parametrize("structure", ["block", "nested", "function"])
 def test_penalty_inside_checkpoint_raises(structure, kind):
@@ -694,7 +693,6 @@ def test_penalty_inside_checkpoint_raises(structure, kind):
         np.testing.assert_array_equal(p.data, before)
 
 
-@pytest.mark.xfail(strict=True, reason="K-637")
 def test_penalty_inside_checkpoint_raises_before_lazy_forward():
     from lunarlearn.core.tensor import checkpoint
 
@@ -708,7 +706,6 @@ def test_penalty_inside_checkpoint_raises_before_lazy_forward():
     assert layer.pop_activity_penalties() == []
 
 
-@pytest.mark.xfail(strict=True, reason="K-637")
 @pytest.mark.parametrize("kind", ["l1", "consistency", "hook"])
 @pytest.mark.parametrize("structure", ["block", "nested"])
 def test_penalty_inside_checkpoint_stops_first_trainer_batch(without_gc, structure, kind):
@@ -808,7 +805,6 @@ def test_lazy_checkpoint_block_first_forward(context):
     assert_close_torch(inner.b.grad, b.grad.reshape(inner.b.shape), **_EXACT)
 
 
-@pytest.mark.xfail(strict=True, reason="K-637")
 @pytest.mark.parametrize("kind", list(_INSIDE))
 @pytest.mark.parametrize("structure", ["block", "nested", "function"])
 def test_recomputation_adds_no_penalty(structure, kind):
@@ -828,7 +824,6 @@ def test_recomputation_adds_no_penalty(structure, kind):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-637")
 @pytest.mark.parametrize("mode", ["additive", "consistency"])
 def test_noise_inside_checkpoint_raises_on_gpu(lunar, gpu, mode):
     # Today the recomputation draws noise that the forward pass did not record.
@@ -850,7 +845,6 @@ def test_noise_inside_checkpoint_raises_on_gpu(lunar, gpu, mode):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-637")
 @pytest.mark.parametrize("mode", ["additive", "consistency"])
 def test_noise_set_before_gpu_recomputation_adds_no_penalty(lunar, gpu, mode):
     lunar.use_gpu(warmup=False)

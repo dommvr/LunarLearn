@@ -316,7 +316,6 @@ def trial_models(monkeypatch):
     return models
 
 
-@pytest.mark.xfail(strict=True, reason="K-638")
 @pytest.mark.parametrize("stale", [False, True])
 def test_activity_penalty_in_history(trial_models, stale):
     model, initial = _activity_model()
@@ -344,7 +343,6 @@ def _raise_on_none(pred, value):
     return _fixed(pred, value)
 
 
-@pytest.mark.xfail(strict=True, reason="K-638")
 @pytest.mark.parametrize("stop", ["loss", "grad", "error"])
 def test_interrupted_sweep_discards_penalties(trial_models, stop):
     model, _ = _activity_model()
@@ -366,7 +364,6 @@ def test_interrupted_sweep_discards_penalties(trial_models, stop):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-638")
 def test_activity_penalty_in_history_amp(gpu_amp, gpu):
     # A penalty added after scale_loss would get 1/S of its gradient (S = 16).
     model, initial = _activity_model()

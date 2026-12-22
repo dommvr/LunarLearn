@@ -384,6 +384,12 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     leaves may then already hold gradients of the interrupted pass. Clear them before another
     `backward()`.
 
+    Activity penalties (`activity_regularizer`) of layers inside `fn` are not supported until
+    F8 (D-008, D-136). The forward pass builds no graph for them, and recomputation comes after
+    the loss. Such a layer raises NotImplementedError in training mode, and recomputation
+    adds no penalty. A penalty on the output of the whole segment, e.g. on a `CheckpointBlock`,
+    works.
+
     Args:
         fn (callable): Function/layer to run with checkpointing.
         *args: Positional Tensor/non-Tensor arguments.
@@ -401,6 +407,8 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
         RuntimeError: During backward, if recomputation uses different differentiable inputs,
             changes the output shape, finds a complex intermediate or makes different draws
             from CuPy's generator.
+        NotImplementedError: In the forward pass, from a layer with an `activity_regularizer`
+            in training mode inside `fn`.
     """
     outer = _checkpoint_scope.get()
     if not backend.is_grad_enabled() or (outer is not None and not outer.recomputing):
