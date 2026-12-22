@@ -160,7 +160,6 @@ def test_image_batches(lunar, name):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-631")
 @pytest.mark.parametrize("kind", ["cupy", "numpy", "tensor"])
 @pytest.mark.parametrize("channels,scale,size,sigma", [(1, 1, 3, 1.5), (1, 1, 11, 1.5), (3, 255, 5, 0.8)])
 def test_ssim_uses_input_device(lunar, gpu, kind, channels, scale, size, sigma):

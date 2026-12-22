@@ -328,8 +328,13 @@ def _matrix_sqrt(mat):
     return (v * xp.sqrt(xp.maximum(w, 0))) @ v.T
 
 
-def _gaussian_kernel(size: int, sigma: float):
-    xp = backend.xp
+def _gaussian_kernel(size: int, sigma: float, xp=None):
+    """Return normalized 1-D Gaussian weights of shape (size,) for standard deviation sigma.
+
+    The optional array module xp defaults to the active backend for standalone calls.
+    """
+    if xp is None:
+        xp = backend.xp
     ax = xp.arange(size) - size // 2
     kernel = xp.exp(-(ax**2) / (2 * sigma**2))
     kernel = kernel / xp.sum(kernel)
@@ -337,9 +342,10 @@ def _gaussian_kernel(size: int, sigma: float):
 
 
 def _gaussian_filter(img, size: int, sigma: float):
-    xp = backend.xp
-    # separable filter: conv along H then W
-    kernel = _gaussian_kernel(size, sigma)
+    """Blur an (N, C, H, W) array with a separable Gaussian of width size and standard deviation sigma."""
+    # Keep both the kernel and the horizontal and vertical convolutions on the image device.
+    xp = backend.get_array_module(img)
+    kernel = _gaussian_kernel(size, sigma, xp=xp)
     kernel = kernel.reshape(1, 1, 1, size)  # horizontal
     img = xp.apply_along_axis(lambda m: xp.convolve(m, kernel[0,0,0], mode="same"), 3, img)
     kernel = kernel.transpose(0, 1, 3, 2)      # vertical
