@@ -354,3 +354,47 @@ def test_warn_preserves_norm_stats(bad):
         assert processor.optimizer_steps == step
         assert processor.grad_norm_ema == 5
         assert processor.grad_norm_var == 0
+
+
+@pytest.mark.parametrize("policy", ["skip", "zero"])
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+@pytest.mark.xfail(strict=True, reason="K-635")
+def test_frozen_nonfinite_does_not_affect_step(policy, bad):
+    from lunarlearn.nn.layers import Dense
+    from lunarlearn.nn.optim.optimizers import SGD
+
+    model = Module()
+    model.body = Dense(1)
+    model.body.initialize((2,))
+    model.body.frozen = True
+    model.body.W.grad = np.array([[bad, 2.]])
+    model.head = Parameter([1., 2.])
+    model.head.grad = np.array([3., 4.])
+    frozen = to_torch(model.body.W.data, requires_grad=False)
+    ref = to_torch(model.head.data, requires_grad=True)
+    ref.grad = to_torch(model.head.grad)
+    torch.optim.SGD([frozen, ref], lr=0.5).step()
+    processor = GradientProcessor({"nan_inf_policy": policy})
+    assert _process_one(processor, model)
+    SGD(learning_rate=0.5).step(model.parameters(with_layer=True))
+    assert_close_torch(model.head.data, ref)
+    assert_close_torch(model.body.W.data, frozen)
+    np.testing.assert_array_equal(model.body.W.grad, [[bad, 2.]])
+    assert processor.grad_norm_ema == pytest.approx(5.0)
+
+
+@pytest.mark.parametrize("option", [
+    {"centralize": True}, {"clip_norm_per_layer": 0.1}, {"clip_value": 0.1}, {"grad_noise_std": 0.2},
+])
+@pytest.mark.xfail(strict=True, reason="K-635")
+def test_frozen_gradient_untouched_until_zero_grad(option):
+    grad = np.array([[1., 3.], [2., 4.]])
+    model = _model(grad, grad)
+    model.weight0.frozen = True
+    processor = GradientProcessor(option)
+    assert _process_one(processor, model)
+    np.testing.assert_array_equal(model.weight0.grad, grad)
+    assert not np.array_equal(model.weight1.grad, grad)
+    assert processor.grad_norm_ema == pytest.approx(np.linalg.norm(model.weight1.grad))
+    model.zero_grad()
+    assert model.weight0.grad is None

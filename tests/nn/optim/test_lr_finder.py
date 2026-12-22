@@ -241,3 +241,19 @@ def test_gradient_threshold_after_unscale(gpu_amp):
     finder.find()
     assert amp.STATE.scaler.scale == 16 * 2 ** 3
     assert len(finder.history["lr"]) == 3
+
+
+@pytest.mark.xfail(strict=True, reason="K-635")
+def test_check_grad_ignores_frozen_growth():
+    body, head = Dense(2), Dense(1)
+    model = Sequential(body, head)
+    model(_batches([0])[0][0])
+    body.frozen = True
+    head.b.frozen = True
+    finder = LRFinder(model, SGD(), _loss, _batches([0]))
+    head.W.grad = np.array([[3., -4.]])
+    head.b.grad = np.array([[10.]])
+    for scale in (1., 1e5):
+        body.W.grad = np.full_like(body.W.data, scale)
+        assert finder._check_grad(model)
+        assert finder.grad_norm == pytest.approx(np.linalg.norm(head.W.grad))

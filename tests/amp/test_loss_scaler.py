@@ -468,3 +468,38 @@ def test_scaled_model_requires_update_before_reuse(lunar, active_scaler, action,
         amp.scale_loss(p.master * 5).backward()
     with pytest.raises(RuntimeError):
         run()
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("freeze_layer", [False, True])
+@pytest.mark.xfail(strict=True, reason="K-635")
+def test_amp_frozen_nan_still_unscales_all(lunar, gpu, monkeypatch, freeze_layer):
+    from lunarlearn.core.backend import backend
+    from lunarlearn.nn import Module
+    from lunarlearn.nn.layers import Dense
+    from lunarlearn.nn.optim.optimizers import SGD
+
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    lunar.set_scaling_factor(16)
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    model = Module()
+    model.body = Dense(1)
+    model.body.initialize((2,))
+    model.body.frozen = freeze_layer
+    model.body.W.frozen = not freeze_layer
+    model.head = lunar.Parameter([1., 2.])
+    ref = torch.tensor([1., 2.], requires_grad=True)
+    (ref * 3).sum().backward()
+    torch.optim.SGD([ref], lr=0.5).step()
+    with amp.autocast():
+        loss = (model.head.master * 3).sum() + model.body.W.master.sum()
+    amp.scale_loss(loss).backward()
+    model.body.W.grad[0, 0] = np.nan
+    assert amp.unscale_grads(model)
+    assert backend.xp.isnan(model.body.W.grad[0, 0])
+    assert model.body.W.grad[0, 1].item() == 1
+    amp.step_if_ready(SGD(learning_rate=0.5), model)
+    amp.update_scale()
+    assert_close_torch(model.head.data, ref)

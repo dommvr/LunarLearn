@@ -242,6 +242,10 @@ def test_evaluate_has_no_graph_or_updates():
 
 def test_dropout_after_validation():
     dropout = Dropout(keep_prob=0.5)
+    dense = Dense(3)
+    # Observe only the training and validation passes, excluding lazy initialization.
+    dropout.initialize((8,))
+    dense.initialize((8,))
     forward = dropout.forward
     outputs = []
 
@@ -251,7 +255,7 @@ def test_dropout_after_validation():
         return result
 
     dropout.forward = observe
-    trainer = Trainer(Sequential(dropout, Dense(3)), SGD(), CrossEntropy())
+    trainer = Trainer(Sequential(dropout, dense), SGD(), CrossEntropy())
     loader = _loader((np.ones((8, 8)), np.arange(8) % 3), 8)
     trainer.train(loader, val_loader=loader, epochs=2)
     assert len(outputs) == 4

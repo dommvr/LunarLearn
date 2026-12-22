@@ -349,3 +349,236 @@ def test_resume_at_thaw_without_callback_state(tmp_path):
     resumed = _train(AdamW, [True, True, False, False], callback=True, checkpoint=tmp_path / "state.npz")
     for name in uninterrupted:
         np.testing.assert_array_equal(resumed[name], uninterrupted[name])
+
+
+class _LazyModel(Module):
+    def __init__(self):
+        super().__init__()
+        self.body = Dense(3)
+        self.head = Dense(2)
+        self.calls = []
+
+    def forward(self, x):
+        self.calls.append((self.training, backend.is_grad_enabled()))
+        return self.head(self.body(x))
+
+
+def _loader(shuffle=True):
+    x = np.array([[1, -2], [0.5, 1], [-1, 0.3], [2, 1]], dtype=np.float64)
+    return DataLoader(ArrayDataset(x, np.array([0, 1, 1, 0])), batch_size=2, shuffle=shuffle)
+
+
+@pytest.mark.parametrize("cls", [SGD, AdamW])
+@pytest.mark.parametrize("target", ["body", "body.W"])
+@pytest.mark.xfail(strict=True, reason="K-634")
+def test_lazy_thaw_matches_torch(cls, target):
+    model = _LazyModel()
+    options = {"weight_decay": 0.3} if cls is AdamW else {}
+    trainer = Trainer(model, cls(learning_rate=0.03, **options), CrossEntropy())
+    manager = FreezeManager(model)
+    manager.add(target, freeze_until=2)
+    weights = {}
+    reference = None
+    epochs = []
+
+    def snapshot(trainer, **logs):
+        nonlocal reference
+        weights.update({n: to_torch(p.data, requires_grad=True) for n, p in model.named_parameters()})
+        assert set(weights) == {"body.W", "body.b", "head.W", "head.b"}
+        reference = _reference(cls, list(weights.values()))
+
+    def predict_step(trainer, epoch, X, y, **logs):
+        epochs.append(epoch)
+        reference.zero_grad(set_to_none=True)
+        for name, p in model.named_parameters():
+            frozen = epoch < 2 and (name == target or name.startswith(target + "."))
+            assert p.frozen is frozen
+            weights[name].requires_grad_(not frozen)
+        hidden = to_torch(X) @ weights["body.W"].T + weights["body.b"]
+        logits = hidden @ weights["head.W"].T + weights["head.b"]
+        torch.nn.functional.cross_entropy(logits, to_torch(y).long()).backward()
+        reference.step()
+
+    def compare(trainer, **logs):
+        _check_step(trainer, reference, weights)
+
+    trainer.register_callbacks([manager])
+    trainer.register_hook("on_train_start", snapshot)
+    trainer.register_hook("on_batch_start", predict_step)
+    trainer.register_hook("on_batch_end", compare)
+    trainer.train(_loader(), epochs=4, train_amp=False)
+    assert epochs == [0, 0, 1, 1, 2, 2, 3, 3]
+
+
+@pytest.mark.xfail(strict=True, reason="K-634")
+def test_preview_preserves_shuffle():
+    def order(initialized):
+        model = _LazyModel()
+        if initialized:
+            model.body.initialize((2,))
+            model.head.initialize((3,))
+        trainer = Trainer(model, SGD(), CrossEntropy())
+        batches = []
+        trainer.register_hook("on_batch_start", lambda trainer, X, **kw: batches.append(X.data.copy()))
+        backend.set_seed(134)
+        trainer.train(_loader(), epochs=3, train_amp=False)
+        return batches
+
+    np.testing.assert_array_equal(order(False), order(True))
+
+
+@pytest.mark.xfail(strict=True, reason="K-634")
+def test_preview_eval_and_modes(monkeypatch):
+    from lunarlearn.nn.layers import Dropout
+
+    model = _LazyModel()
+    bn = BatchNorm(0)
+    dropout = Dropout(keep_prob=0.5)
+    model.body = Sequential(bn, dropout, Dense(3))
+    trainer = Trainer(model, SGD(), CrossEntropy())
+    draws = []
+    rand = np.random.rand
+
+    def draw(*shape):
+        draws.append(shape)
+        return rand(*shape)
+
+    def check(trainer, **logs):
+        assert model.calls == [(False, False)]
+        assert all(m.training for m in model.modules())
+        np.testing.assert_array_equal(bn.running_mean, 0)
+        np.testing.assert_array_equal(bn.running_var, 1)
+        assert not draws
+
+    monkeypatch.setattr(np.random, "rand", draw)
+    trainer.register_hook("on_train_start", check)
+    trainer.train(_loader(False), train_amp=False)
+    assert model.calls[1:] == [(True, True)] * 2
+    assert draws
+
+
+def test_initialized_resume_skips_preview(tmp_path):
+    def run(resume):
+        model = _LazyModel()
+        model.body.initialize((2,))
+        model.head.initialize((3,))
+        trainer = Trainer(model, AdamW(), CrossEntropy())
+        manager = FreezeManager(model)
+        manager.add("body.W", freeze_until=2)
+        trainer.register_callbacks([manager])
+        if resume:
+            trainer.load_state_dict(lunarlearn.load(tmp_path / "thaw.npz"))
+        else:
+            backend.set_seed(134)
+
+            def save(trainer, epoch, **logs):
+                if trainer.trained_epochs == 2:
+                    lunarlearn.save(trainer.state_dict(), tmp_path / "thaw.npz")
+
+            trainer.register_hook("on_epoch_end", save)
+        model.calls.clear()  # The checkpoint also restores the recorded calls.
+        trainer.train(_loader(), epochs=4, train_amp=False)
+        assert model.calls == [(True, True)] * (4 if resume else 8)
+        return {n: p.data.copy() for n, p in model.named_parameters()}
+
+    continuous = run(False)
+    resumed = run(True)
+    for name in continuous:
+        np.testing.assert_array_equal(resumed[name], continuous[name])
+
+
+def test_one_shot_loader_keeps_first_batch():
+    model = _LazyModel()
+    trainer = Trainer(model, SGD(), CrossEntropy())
+    trainer.train(iter(_loader()), train_amp=False)
+    assert trainer.trained_steps == 2
+    assert model.calls == [(True, True)] * 2
+
+
+@pytest.mark.parametrize("freeze", ["manager", "method", "layer_flag"])
+@pytest.mark.xfail(strict=True, reason="K-635")
+def test_clip_frozen_body_matches_torch(freeze):
+    model = _Model()
+    trainer = Trainer(model, SGD(learning_rate=0.5), CrossEntropy())
+    trainer.gradient_options["clip_norm"] = 0.05
+    if freeze == "manager":
+        manager = FreezeManager(model)
+        manager.add("body", freeze_from=0)
+        trainer.register_callbacks([manager])
+    elif freeze == "method":
+        model.body.freeze()
+    else:
+        model.body.frozen = True
+
+    weights = {n: to_torch(p.data, requires_grad=not n.startswith("body.")) for n, p in model.named_parameters()}
+    reference = torch.optim.SGD(weights.values(), lr=0.5)
+    loader = _loader(False)
+    for x, y in loader:
+        reference.zero_grad()
+        hidden = to_torch(x) @ weights["body.W"].T + weights["body.b"]
+        logits = hidden @ weights["head.W"].T + weights["head.b"]
+        torch.nn.functional.cross_entropy(logits, to_torch(y).long()).backward()
+        torch.nn.utils.clip_grad_norm_(weights.values(), 0.05)
+        reference.step()
+    trainer.train(loader, train_amp=False)
+    _check_step(trainer, reference, weights)
+
+
+def _boundary_cases():
+    from itertools import product
+
+    for until, thaw, start in product([None, *range(5)], repeat=3):
+        if until is thaw is start is None:
+            continue
+        conflict = (until is not None and (
+            (thaw is not None and thaw < until) or (start is not None and start <= until)
+        )) or (start is not None and start == thaw)
+        if conflict or (thaw is not None and start is not None and thaw < start):
+            yield pytest.param(until, thaw, start, conflict, marks=pytest.mark.xfail(strict=True, reason="K-636"))
+            continue
+        yield pytest.param(until, thaw, start, conflict)
+
+
+@pytest.mark.parametrize("until,thaw,start,conflict", list(_boundary_cases()))
+def test_combined_boundaries(until, thaw, start, conflict):
+    model = _Model()
+    manager = FreezeManager(model)
+    if conflict:
+        with pytest.raises(ValueError):
+            manager.add("body.W", until, thaw, start)
+        return
+    manager.add("body.W", until, thaw, start)
+    # Replay events in time order, testing both possible incoming states.
+    for initial in (False, True):
+        for epoch in range(7):
+            model.body.W.frozen = initial
+            expected = initial if until is None else True
+            for k in range(epoch + 1):
+                if k in (until, thaw):
+                    expected = False
+                if k == start:
+                    expected = True
+            manager.step(epoch)
+            assert model.body.W.frozen is expected
+
+
+@pytest.mark.xfail(strict=True, reason="K-636")
+def test_empty_policy():
+    with pytest.raises(ValueError):
+        FreezeManager(_Model()).add("body")
+
+
+@pytest.mark.parametrize("key", ["freeze_until", "unfreeze_at", "freeze_from"])
+@pytest.mark.parametrize("value,error", [(-1, ValueError), (0.5, TypeError), (True, TypeError), ("1", TypeError)])
+@pytest.mark.xfail(strict=True, reason="K-636")
+def test_invalid_epoch(key, value, error):
+    with pytest.raises(error):
+        FreezeManager(_Model()).add("body", **{key: value})
+
+
+def test_numpy_epoch():
+    model = _Model()
+    manager = FreezeManager(model)
+    manager.add("body", freeze_from=np.int64(1))
+    manager.step(1)
+    assert model.body.W.frozen
