@@ -27,7 +27,7 @@ from lunarlearn.data.dataloader.dataloader import DataLoader
 from lunarlearn.data.dataloader.datasets import ArrayDataset
 from lunarlearn.nn import regularizers as reg
 from lunarlearn.nn.container import Sequential
-from lunarlearn.nn.layers import Conv2D, Dense, Flatten
+from lunarlearn.nn.layers import BaseLayer, Conv2D, Dense, Flatten
 from lunarlearn.nn.loss import CrossEntropy
 from lunarlearn.nn.optim.optimizers import SGD
 from lunarlearn.train.trainer import Trainer
@@ -1042,3 +1042,353 @@ def test_weight_penalties_and_activity_penalty_keep_their_roles(global_penalty):
     reference = _reference(net, x, y, _activity_penalty(0.5, "l2"),
                            weight_penalty=weight_penalty if global_penalty else None)
     _check(net, trainer, observed, reference)
+
+
+# =====================================================================
+# 11. The second forward of Noise consistency (K-640, K-641, D-136 points 6-7)
+# =====================================================================
+# Noise(mode="consistency") runs the layer again on x + eps with the same
+# remaining call arguments and with gradients. During that pass
+# BaseLayer.__call__ collects no penalties, so the children of a wrapper are
+# penalized once, from the first pass (K-640), and a recurrent layer restarts
+# from the same initial_state (K-641). A call that cannot be repeated raises
+# TypeError (output is not a Tensor) or ValueError (the second output has
+# another shape), naming the layer and pointing to mode="additive".
+
+_WRAPPERS = ["shared", "spectral", "list"]
+
+
+def _wrap(kind, layer):
+    from lunarlearn.nn.container import ModuleList, SharedBlock
+    from lunarlearn.nn.layers.spectralnorm import SpectralNorm
+
+    if kind == "shared":
+        return SharedBlock(layer)
+    if kind == "list":
+        return ModuleList([layer])
+    return SpectralNorm(layer)
+
+
+def _spectral_twin(net, u):
+    """Replace net.layer by the same layer on W / sigma(W), with one power iteration per call.
+
+    Like SpectralNorm in training, every forward pass (the second pass of Noise
+    included) updates the stored u, and only W in sigma = u.T @ W @ v carries
+    a gradient.
+    """
+    plain = net.layer
+    state = {"u": to_torch(u)}
+
+    def layer(params, x):
+        w = params[0]
+        with torch.no_grad():
+            v = w.T @ state["u"]
+            v = v / v.norm()
+            state["u"] = w @ v
+            state["u"] = state["u"] / state["u"].norm()
+        sigma = (state["u"].T @ w @ v).squeeze()
+        return plain([w / sigma, *params[1:]], x)
+
+    net.layer = layer
+
+
+@pytest.mark.xfail(strict=True, reason="K-640")
+@pytest.mark.parametrize("kind", _WRAPPERS)
+def test_noise_on_wrapper_without_noise_keeps_child_penalty(kind):
+    layer = Dense(2, bias=False)
+    layer.initialize((2,))
+    layer.W.data[...] = np.diag([2., 1.])
+    wrapper = _wrap(kind, layer)
+    if kind == "spectral":
+        # e1 is the exact leading singular vector of diag(2, 1), so each power
+        # iteration keeps it and sigma = W[0, 0] in both passes.
+        wrapper.u.data[...] = [[1.], [0.]]
+    layer.activity_regularizer = reg.Activity(0.5, mode="l2")
+    wrapper.activity_regularizer = reg.Noise(lam=1.0, sigma=0.0, mode="consistency")
+    x = np.array([[1., 2.]])
+    w = to_torch(layer.W.data, requires_grad=True)
+    weight = w / w[0, 0] if kind == "spectral" else w
+    # Plain wrappers: A = x W.T = [[2, 2]], 0.5 * mean(A²) = 2 and dW = 0.5 * A.T x = [[1, 2], [1, 2]].
+    expected = 0.5 * F.linear(to_torch(x), weight).square().mean()
+
+    wrapper(Tensor(x))
+    child, = layer.pop_activity_penalties()
+    noise, = wrapper.pop_activity_penalties()
+    # sigma = 0 repeats the first pass exactly.
+    assert float(noise.data) == 0.0
+    assert_close_torch(child, expected, **_EXACT)
+    (noise + child).backward()
+    expected.backward()
+    assert_close_torch(layer.W.grad, w.grad, **_EXACT)
+
+    # Collection resumes once the second pass is over.
+    wrapper(Tensor(x))
+    assert len(layer.pop_activity_penalties()) == 1
+    assert len(wrapper.pop_activity_penalties()) == 1
+
+
+@pytest.mark.xfail(strict=True, reason="K-640")
+@pytest.mark.parametrize("loss", ["ce", "zero"])
+@pytest.mark.parametrize("kind", _WRAPPERS)
+def test_noise_on_wrapper_with_child_penalty_matches_torch(kind, loss):
+    net = _Net()
+    wrapper = _wrap(kind, net.hidden)
+    if kind == "spectral":
+        wrapper.u.data[...] = 0.5
+        _spectral_twin(net, wrapper.u.data)
+    net.model = Sequential(wrapper, net.out)
+    net.hidden.activity_regularizer = reg.Activity(0.25, mode="l1")
+    wrapper.activity_regularizer = reg.Noise(lam=0.5, sigma=0.4, mode="consistency")
+    x, y = net.data(_STEPS)
+    trainer, observed = _trainer(net, loss=loss)
+    np.random.seed(_NOISE_SEED)
+    trainer.train(_loader(x, y))
+
+    child = _activity_penalty(0.25, "l1")
+    # f(x + eps) runs the wrapped layer, so the gradient flows through both passes.
+    noise = _noise_penalty(net, 0.5, 0.4, "consistency")
+
+    def penalty(params, inputs, h, out):
+        # The child penalty uses the first pass only.
+        return child(params, inputs, h, out) + noise(params, inputs, h, out)
+
+    _check(net, trainer, observed, _reference(net, x, y, penalty, loss=loss))
+    assert net.model.pop_activity_penalties() == []
+
+
+def _rnn(hidden, features, timesteps, wxh, whh, **kwargs):
+    from lunarlearn.nn.layers import RNN
+
+    layer = RNN(hidden, bias=False, **kwargs)
+    layer.initialize((timesteps, features))
+    # Stored as (in, out) for x_t @ Wxh and h @ Whh.
+    layer.cell.Wxh.data[...] = wxh
+    layer.cell.Whh.data[...] = whh
+    return layer
+
+
+def _torch_rnn(x, h, wxh, whh):
+    for t in range(x.shape[1]):
+        h = torch.tanh(x[:, t] @ wxh + h @ whh)
+    return h
+
+
+def _call_with_state(layer, how, x, h0):
+    """Call a layer, or SharedBlock(layer), with the initial state as a second argument."""
+    from lunarlearn.nn.container import SharedBlock
+
+    if how == "positional":
+        return layer, layer(Tensor(x), Tensor(h0))
+    if how == "keyword":
+        return layer, layer(Tensor(x), initial_state=Tensor(h0))
+    wrapper = SharedBlock(layer)
+    return wrapper, wrapper(Tensor(x), initial_state=Tensor(h0))
+
+
+_STATE_CALLS = ["positional", "keyword", "shared_keyword"]
+
+
+@pytest.mark.xfail(strict=True, reason="K-641")
+@pytest.mark.parametrize("how", _STATE_CALLS)
+def test_noise_repeats_initial_state_without_noise(how):
+    layer = _rnn(1, 1, 1, 1.0, 1.0)
+    target = layer if how != "shared_keyword" else None
+    x, h0 = np.zeros((1, 1, 1)), np.ones((1, 1))
+    if target is not None:
+        target.activity_regularizer = reg.Noise(lam=1.0, sigma=0.0, mode="consistency")
+        _, out = _call_with_state(layer, how, x, h0)
+    else:
+        from lunarlearn.nn.container import SharedBlock
+
+        target = SharedBlock(layer)
+        target.activity_regularizer = reg.Noise(lam=1.0, sigma=0.0, mode="consistency")
+        out = target(Tensor(x), initial_state=Tensor(h0))
+    # h1 = tanh(0 * 1 + 1 * 1) in both passes. A second pass from the zero
+    # state would give tanh(0) = 0 and a penalty tanh(1)².
+    np.testing.assert_allclose(out.data, [[np.tanh(1.0)]], rtol=1e-12)
+    penalty, = target.pop_activity_penalties()
+    assert float(penalty.data) == 0.0
+
+
+@pytest.mark.xfail(strict=True, reason="K-641")
+@pytest.mark.parametrize("how", _STATE_CALLS)
+def test_noise_consistency_with_initial_state_matches_torch(how):
+    from lunarlearn.nn.container import SharedBlock
+
+    rng = np.random.default_rng(3)
+    wxh, whh = rng.normal(scale=0.5, size=(2, 2)), rng.normal(scale=0.5, size=(2, 2))
+    x, h0 = rng.normal(size=(2, 3, 2)), rng.normal(size=(2, 2))
+    layer = _rnn(2, 2, 3, wxh, whh)
+    target = SharedBlock(layer) if how == "shared_keyword" else layer
+    target.activity_regularizer = reg.Noise(lam=0.5, sigma=0.4, mode="consistency")
+    np.random.seed(_NOISE_SEED)
+    if how == "positional":
+        target(Tensor(x), Tensor(h0))
+    else:
+        target(Tensor(x), initial_state=Tensor(h0))
+    penalty, = target.pop_activity_penalties()
+
+    eps = np.random.RandomState(_NOISE_SEED).normal(0.0, 0.4, size=x.shape)
+    t_wxh, t_whh = to_torch(wxh, requires_grad=True), to_torch(whh, requires_grad=True)
+    t_x, t_h0 = to_torch(x), to_torch(h0)
+    # Both passes start from the same initial state.
+    first = _torch_rnn(t_x, t_h0, t_wxh, t_whh)
+    second = _torch_rnn(t_x + torch.from_numpy(eps), t_h0, t_wxh, t_whh)
+    expected = 0.5 * (second - first).square().mean()
+    assert_close_torch(penalty, expected, **_EXACT)
+    penalty.backward()
+    expected.backward()
+    assert_close_torch(layer.cell.Wxh.grad, t_wxh.grad, **_EXACT)
+    assert_close_torch(layer.cell.Whh.grad, t_whh.grad, **_EXACT)
+
+
+class _Unrepeatable(BaseLayer):
+    """Return tanh(x) on odd calls, and on even calls fail or return something else.
+
+    second: "shape" (one column fewer), "tuple" (not a Tensor) or "forward"
+    (RuntimeError inside the forward pass).
+    """
+
+    def __init__(self, second):
+        super().__init__()
+        self.second, self.calls = second, 0
+
+    def forward(self, x):
+        self.calls += 1
+        out = ops.tanh(x)
+        if self.calls % 2:
+            return out
+        if self.second == "forward":
+            raise RuntimeError("second forward failed")
+        return out[:, :1] if self.second == "shape" else (out, out)
+
+
+def _probe_collects():
+    """A fresh layer with an output penalty adds exactly one penalty per training call."""
+    probe = Dense(2, bias=False)
+    probe.initialize((2,))
+    probe.activity_regularizer = reg.Activity(0.5, mode="l2")
+    probe(Tensor(np.ones((1, 2))))
+    return len(probe.pop_activity_penalties()) == 1
+
+
+_UNREPEATABLE = {
+    # case: (make the layer, call it, expected error, layer name in the message)
+    "return_state": (lambda: _rnn(2, 2, 1, np.eye(2), np.eye(2)),
+                     lambda layer, x: layer(Tensor(x[:, None]), return_state=True), TypeError, "RNN"),
+    "tuple": (lambda: _Unrepeatable("tuple"), lambda layer, x: layer(Tensor(x)), TypeError, "_Unrepeatable"),
+    "shape": (lambda: _Unrepeatable("shape"), lambda layer, x: layer(Tensor(x)), ValueError, "_Unrepeatable"),
+}
+
+
+@pytest.mark.xfail(strict=True, reason="K-641")
+@pytest.mark.parametrize("case", list(_UNREPEATABLE))
+def test_noise_rejects_call_it_cannot_repeat(case):
+    make, call, error, name = _UNREPEATABLE[case]
+    layer = make()
+    layer.activity_regularizer = reg.Noise(lam=0.5, sigma=0.4, mode="consistency")
+    with pytest.raises(error, match=rf"(?s){name}\b.*additive"):
+        call(layer, np.ones((2, 2)))
+    assert layer.pop_activity_penalties() == []
+    assert _probe_collects()
+
+
+@pytest.mark.xfail(strict=True, reason="K-641")
+def test_noise_checks_first_output_before_second_pass():
+    layer = _rnn(2, 2, 1, np.eye(2), np.eye(2))
+    layer.activity_regularizer = reg.Noise(lam=0.5, sigma=0.4, mode="consistency")
+    calls = []
+    forward = layer.forward
+
+    def counted(*args, **kwargs):
+        calls.append(kwargs)
+        return forward(*args, **kwargs)
+
+    layer.forward = counted
+    # A tuple output cannot be compared, so no second pass (with its side effects) runs.
+    with pytest.raises(TypeError, match=r"(?s)RNN\b.*first.*additive"):
+        layer(Tensor(np.ones((2, 1, 2))), return_state=True)
+    assert calls == [{"return_state": True}]
+    assert layer.pop_activity_penalties() == []
+
+
+@pytest.mark.parametrize("second", [
+    "forward",
+    pytest.param("shape", marks=pytest.mark.xfail(strict=True, reason="K-641")),
+    pytest.param("tuple", marks=pytest.mark.xfail(strict=True, reason="K-641")),
+])
+def test_penalty_collection_resumes_after_failed_second_pass(second):
+    layer = _Unrepeatable(second)
+    layer.activity_regularizer = reg.Noise(lam=0.5, sigma=0.4, mode="consistency")
+    with pytest.raises((RuntimeError, TypeError, ValueError), match="second forward failed|additive"):
+        layer(Tensor(np.ones((2, 2))))
+    assert _probe_collects()
+    # The same layer works again on its next (odd) call, and so does its own penalty.
+    layer.activity_regularizer = reg.Activity(0.5, mode="l2")
+    layer(Tensor(np.ones((2, 2))))
+    assert len(layer.pop_activity_penalties()) == 1
+
+
+def _torch_fisher_rnn(h):
+    return 0.5 * (h * (1 - h)).sum(-1).mean()
+
+
+_STATE_PENALTIES = {
+    # kind: (LunarLearn penalty, torch penalty of the RNN output h)
+    "activity": (lambda: reg.Activity(0.5, mode="l2"), lambda h: 0.5 * h.square().mean()),
+    "hook": (lambda: reg.ActivationHook(_hook_func), _torch_hook_func),
+    "fisher": (lambda: reg.FisherLogit(0.5), _torch_fisher_rnn),
+    "additive": (lambda: reg.Noise(lam=0.5, sigma=0.4, mode="additive"),
+                 lambda h: 0.5 * (h + torch.from_numpy(
+                     np.random.RandomState(_NOISE_SEED).normal(0.0, 0.4, size=tuple(h.shape)))).abs().mean()),
+}
+
+
+@pytest.mark.parametrize("how", _STATE_CALLS[:2])
+@pytest.mark.parametrize("kind", list(_STATE_PENALTIES))
+def test_output_penalties_on_layer_with_extra_arguments(kind, how):
+    make, formula = _STATE_PENALTIES[kind]
+    rng = np.random.default_rng(5)
+    wxh, whh = rng.normal(scale=0.5, size=(2, 2)), rng.normal(scale=0.5, size=(2, 2))
+    x, h0 = rng.normal(size=(2, 3, 2)), rng.normal(size=(2, 2))
+    layer = _rnn(2, 2, 3, wxh, whh)
+    layer.activity_regularizer = make()
+    np.random.seed(_NOISE_SEED)
+    _call_with_state(layer, how, x, h0)
+    penalty, = layer.pop_activity_penalties()
+
+    t_wxh, t_whh = to_torch(wxh, requires_grad=True), to_torch(whh, requires_grad=True)
+    expected = formula(_torch_rnn(to_torch(x), to_torch(h0), t_wxh, t_whh))
+    assert_close_torch(penalty, expected, **_EXACT)
+    penalty.backward()
+    expected.backward()
+    assert_close_torch(layer.cell.Wxh.grad, t_wxh.grad, **_EXACT)
+    assert_close_torch(layer.cell.Whh.grad, t_whh.grad, **_EXACT)
+
+
+def test_three_argument_activity_loss_subclass_still_works():
+    from lunarlearn.nn.regularizers.base_regularizer import ActivityRegularizer
+
+    class ScaledByInput(ActivityRegularizer):
+        """A subclass written before D-136 point 7, with the original signature."""
+
+        def __init__(self):
+            super().__init__()
+            self.layers = []
+
+        def activity_loss(self, output, inputs, layer):
+            self.layers.append(layer)
+            return 0.5 * ops.mean(output ** 2) * ops.mean(Tensor(inputs) ** 2)
+
+    net = _Net()
+    penalty = ScaledByInput()
+    net.hidden.activity_regularizer = penalty
+    x, y = net.data(_STEPS)
+    trainer, observed = _trainer(net)
+    trainer.train(_loader(x, y))
+
+    def reference_penalty(params, inputs, h, out):
+        return 0.5 * h.square().mean() * inputs.square().mean()
+
+    _check(net, trainer, observed, _reference(net, x, y, reference_penalty))
+    assert penalty.layers == [net.hidden] * _STEPS
