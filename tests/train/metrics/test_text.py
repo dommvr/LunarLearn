@@ -161,3 +161,52 @@ def test_random_sentences(lunar):
         assert BLEU(max_n=max_n, eps=1e-12)(*words) == pytest.approx(expected, rel=1e-9, abs=1e-15)
         expected = _reference_rouge_l(pred, ref, beta)
         assert RougeL(beta=beta, eps=1e-14)(*words) == pytest.approx(expected, rel=1e-9, abs=1e-12)
+
+
+@pytest.mark.parametrize("long_first", [pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-628")), False])
+def test_corpus_bleu_length_tie(lunar, long_first):
+    from lunarlearn.train.metrics import CorpusBLEU
+
+    pred = [1, 2, 3, 4]
+    refs = [pred + [5], pred[:-1]]
+    assert CorpusBLEU().compute([pred], [refs if long_first else refs[::-1]]) == pytest.approx(1)
+
+
+@pytest.mark.xfail(strict=True, reason="K-628")
+def test_corpus_bleu_random_ties(lunar):
+    from lunarlearn.train.metrics import CorpusBLEU
+
+    rng = np.random.default_rng(628)
+    for _ in range(50):
+        preds, targets = [], []
+        ref_length = 0
+        for i in range(rng.integers(2, 6)):
+            pred = rng.integers(5, size=rng.integers(5, 10)).tolist()
+            gap = int(rng.integers(1, 3))
+            longer = pred + [0] * gap
+            if i == 0:
+                # A longer untied reference can keep the corpus penalty active.
+                refs = [pred + [1] * 4]
+                ref_length += len(pred) + 4
+            else:
+                longer[-gap - 1] = 9
+                refs = [longer, pred[:-gap]]
+                rng.shuffle(refs)
+                ref_length += len(pred) - gap
+            preds.append(pred)
+            targets.append(refs)
+
+        length = sum(map(len, preds))
+        penalty = math.exp(min(0, 1 - ref_length / length))
+        product = 1.0
+        for n in range(1, 5):
+            hits = total = 0
+            for pred, refs in zip(preds, targets, strict=True):
+                counts = _ngram_counts(pred, n)
+                limits = _ngram_counts(refs[0], n)
+                for ref in refs[1:]:
+                    limits |= _ngram_counts(ref, n)
+                hits += sum((counts & limits).values())
+                total += sum(counts.values())
+            product *= hits / total
+        assert CorpusBLEU().compute(preds, targets) == pytest.approx(penalty * product ** 0.25)

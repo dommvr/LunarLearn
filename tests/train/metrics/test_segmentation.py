@@ -169,3 +169,194 @@ def test_soft_mask_targets(lunar, device, name, score, multilabel):
                 for a in ("micro", "macro", "weighted", None)]
     np.testing.assert_allclose(result[:3], expected[:3], atol=1e-12)
     np.testing.assert_allclose(result[3], expected[3], atol=1e-12)
+
+
+def _detection_inputs(lunar, device, images, kind="tensor"):
+    inputs = []
+    for field, values in enumerate(zip(*images, strict=True)):
+        boxes = field in (0, 3)
+        dtype = int if field in (2, 4) else device.DTYPE
+        batch = []
+        for value in values:
+            array = device.xp.asarray(value, dtype=dtype)
+            if boxes:
+                array = array.reshape(-1, 4)
+            if kind == "tensor" or (kind == "boxes" and not boxes):
+                array = lunar.Tensor(array, dtype=dtype)
+            batch.append(array)
+        inputs.append(batch)
+    return inputs
+
+
+# On GPU, K-625 also hides K-626 for array inputs.
+@pytest.mark.parametrize("device,kind", [
+    pytest.param("cpu", "boxes", marks=pytest.mark.xfail(strict=True, reason="K-625")),
+    pytest.param("cpu", "arrays", marks=pytest.mark.xfail(strict=True, reason="K-625")),
+    pytest.param("cpu", "tensor"),
+    pytest.param("gpu", "boxes", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-625")]),
+    pytest.param("gpu", "arrays", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-625")]),
+    pytest.param("gpu", "tensor", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-626")]),
+], indirect=["device"])
+@pytest.mark.parametrize("stream", [False, True])
+def test_map_inputs(lunar, device, kind, stream):
+    from lunarlearn.train.metrics import MeanAveragePrecision
+
+    box, miss = [0, 0, 5, 4], [6, 6, 9, 9]
+    images = [
+        ([box, miss, box], [0.8, 0.9, 0.6], [0, 0, 0], [box, miss], [0, 1]),
+        ([], [], [], [], []),
+        ([[0, 0, 3, 4]], [0.7], [0], [box], [0]),
+    ]
+    inputs = _detection_inputs(lunar, device, images, kind)
+    for threshold, ap in [(0.5, 2 / 3), (0.75, 1 / 4)]:
+        metric = MeanAveragePrecision(3, threshold)
+        if stream:
+            for image in zip(*inputs, strict=True):
+                metric.update(*([item] for item in image))
+            score, vector = metric.value()
+        else:
+            score, vector = metric.compute(*inputs)
+        assert score == pytest.approx(ap / 2)
+        assert isinstance(vector, np.ndarray)
+        np.testing.assert_allclose(vector, [ap, 0, 0])
+
+
+@pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-625")
+def test_map_uses_input_device(lunar, gpu):
+    from lunarlearn.train.metrics import MeanAveragePrecision
+
+    # K-625 also hides K-626 when the result reaches NumPy.
+    # Keep the active backend on CPU while evaluating CuPy data.
+    box = gpu.asarray([[0, 0, 4, 4]], dtype=gpu.float32)
+    label = gpu.asarray([0])
+    score, vector = MeanAveragePrecision(1).compute(
+        [box], [gpu.ones(1, dtype=gpu.float32)], [label], [box], [label]
+    )
+    assert score == pytest.approx(1)
+    np.testing.assert_allclose(vector, [1])
+
+
+@pytest.mark.parametrize("state", ["initial", "compute", "updated", "reset"])
+@pytest.mark.parametrize("device", [
+    pytest.param("cpu"),
+    pytest.param("gpu", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-626")]),
+], indirect=True)
+def test_map_vector_on_cpu(lunar, device, state):
+    from lunarlearn.train.metrics import MeanAveragePrecision
+
+    metric = MeanAveragePrecision(2)
+    box = [0, 0, 4, 4]
+    inputs = _detection_inputs(lunar, device, [([box], [1], [0], [box], [0])])
+    if state == "compute":
+        _, vector = metric.compute(*inputs)
+    else:
+        if state != "initial":
+            metric.update(*inputs)
+        if state == "reset":
+            metric.reset()
+        _, vector = metric.value()
+    assert isinstance(vector, np.ndarray)
+    np.testing.assert_allclose(vector, [int(state in ("compute", "updated")), 0])
+
+
+@pytest.mark.xfail(strict=True, reason="K-627")
+def test_box_iou_exact(lunar, device):
+    from lunarlearn.train.metrics import BoxIoU
+
+    pred = lunar.Tensor([[0, 0, 2, 4], [0, 0, 0, 0]])
+    gt = lunar.Tensor([[0, 0, 4, 4], [0, 0, 0, 0]])
+    with np.errstate(divide="raise", invalid="raise"):
+        result = BoxIoU(eps=0.1)(pred, gt)
+    np.testing.assert_allclose(device.to_device(result, "cpu"), [[0.5, 0], [0, 0]], atol=1e-15, rtol=0)
+
+
+@pytest.mark.parametrize("device", [
+    pytest.param("cpu", marks=pytest.mark.xfail(strict=True, reason="K-627")),
+    pytest.param("gpu", marks=[pytest.mark.gpu]),
+], indirect=True)
+def test_map_inclusive_threshold(lunar, device):
+    from lunarlearn.train.metrics import MeanAveragePrecision
+
+    image = ([[0, 0, 2, 4]], [1], [0], [[0, 0, 4, 4]], [0])
+    score, _ = MeanAveragePrecision(1, 0.5).compute(*_detection_inputs(lunar, device, [image]))
+    assert score == pytest.approx(1)
+
+
+def test_map_voc_duplicate(lunar, device):
+    from lunarlearn.train.metrics import MeanAveragePrecision
+
+    left, right = [0, 0, 10, 4], [2, 0, 12, 4]
+    # The second prediction has IoU 9/11 with both boxes. VOC keeps the
+    # first (already claimed) match, so recall stays at 1/2.
+    image = ([left, [1, 0, 11, 4]], [1, 0.8], [0, 0], [left, right], [0, 0])
+    score, _ = MeanAveragePrecision(1).compute(*_detection_inputs(lunar, device, [image]))
+    assert score == pytest.approx(0.5)
+
+
+def _voc_reference(images, classes, threshold):
+    # For integer coordinates, sets of unit cells give exact areas.
+    def cells(box):
+        x1, y1, x2, y2 = box
+        return {(x, y) for x in range(x1, x2) for y in range(y1, y2)}
+
+    ap = np.zeros(classes)
+    present = 0
+    for cls in range(classes):
+        truth, ranked = {}, []
+        for i, (boxes, scores, labels, gt, targets) in enumerate(images):
+            for j, (box, label) in enumerate(zip(gt, targets, strict=True)):
+                if label == cls:
+                    truth[i, j] = cells(box)
+            for box, score, label in zip(boxes, scores, labels, strict=True):
+                if label == cls:
+                    ranked.append((score, i, cells(box)))
+        if not truth:
+            continue
+        present += 1
+        used, precisions = set(), []
+        for rank, (_, i, pred) in enumerate(sorted(ranked, key=lambda p: -p[0]), 1):
+            overlaps = {key: len(pred & gt) / len(pred | gt)
+                        for key, gt in truth.items() if key[0] == i}
+            if overlaps:
+                best = max(overlaps, key=overlaps.get)
+                if overlaps[best] >= threshold and best not in used:
+                    used.add(best)
+                    precisions.append(len(used) / rank)
+        # Each TP adds 1/G recall at the highest precision from this TP onward.
+        ap[cls] = sum(max(precisions[k:]) for k in range(len(precisions))) / len(truth)
+    return ap.sum() / present if present else 0.0, ap
+
+
+@pytest.mark.parametrize("device", [
+    pytest.param("cpu", marks=pytest.mark.xfail(strict=True, reason="K-627")),
+    pytest.param("gpu", marks=[pytest.mark.gpu]),
+], indirect=True)
+def test_map_random_voc(lunar, device):
+    from lunarlearn.train.metrics import MeanAveragePrecision
+
+    rng = np.random.default_rng(625)
+
+    def box():
+        x, y = rng.integers(0, 4, 2)
+        w, h = rng.integers(1, 6, 2)
+        return [x, y, x + w, y + h]
+
+    for case in range(60):
+        classes = int(rng.integers(1, 4))
+        threshold = (0.3, 0.5, 0.75)[case % 3]
+        images = []
+        for _ in range(rng.integers(1, 4)):
+            gt = [box() for _ in range(rng.integers(1, 4))]
+            targets = rng.integers(classes, size=len(gt))
+            boxes = [box(), *gt]
+            # Vary one edge to include partial matches and exact thresholds.
+            boxes[1] = gt[0].copy()
+            boxes[1][2] += rng.integers(0, 4)
+            scores = rng.integers(1, 3, size=len(boxes))
+            images.append((boxes, scores, [rng.integers(classes), *targets], gt, targets))
+        expected, ap = _voc_reference(images, classes, threshold)
+        metric = MeanAveragePrecision(classes, threshold)
+        score, vector = metric.compute(*_detection_inputs(lunar, device, images))
+        assert score == pytest.approx(expected), case
+        np.testing.assert_allclose(device.to_device(vector, "cpu"), ap, rtol=1e-6)
