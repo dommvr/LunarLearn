@@ -6,14 +6,15 @@ import torch
 
 import lunarlearn
 from lunarlearn.amp import amp
-from lunarlearn.core import Tensor
+from lunarlearn.core import Parameter, Tensor
 from lunarlearn.core.backend import backend
 from lunarlearn.data.dataloader.dataloader import DataLoader
 from lunarlearn.data.dataloader.datasets import ArrayDataset
-from lunarlearn.nn.container import Sequential
+from lunarlearn.nn.container import ModuleList, Sequential
 from lunarlearn.nn.layers import BatchNorm, Dense
 from lunarlearn.nn.loss import CrossEntropy
 from lunarlearn.nn.module import Module
+from lunarlearn.nn.normalization.weightnorm import WeightNorm
 from lunarlearn.nn.optim.optimizers import SGD, Adam, AdamW, SGDMomentum
 from lunarlearn.train.callbacks import Callback
 from lunarlearn.train.freezemanager import FreezeManager
@@ -98,6 +99,46 @@ def test_two_policies_by_name():
         assert not model.head.W.frozen
 
 
+def test_random_policies_follow_registration_order():
+    # Independent reading of D-126. Each policy may change the flags of its
+    # parameters, later policies win, and untouched flags carry over.
+    names = ["body.W", "body.b", "head.W", "head.b"]
+    targets = ["", "body", "head", *names]
+    kinds = ["freeze_until", "unfreeze_at", "freeze_from"]
+    rng = np.random.default_rng(126)
+    for _ in range(40):
+        model = _Model()
+        params = dict(model.named_parameters())
+        manager = FreezeManager(model)
+        policies = [(targets[rng.integers(7)], kinds[rng.integers(3)], int(rng.integers(5)))
+                    for _ in range(rng.integers(1, 5))]
+        for target, kind, k in policies:
+            manager.add(target, **{kind: k})
+        expected = dict.fromkeys(names, False)
+        for epoch in range(5):
+            for target, kind, k in policies:
+                if kind == "freeze_until":
+                    state = epoch < k
+                elif epoch >= k:
+                    state = kind == "freeze_from"
+                else:
+                    continue
+                for name in names:
+                    if target in ("", name) or name.startswith(target + "."):
+                        expected[name] = state
+            manager.step(epoch)
+            assert {n: p.frozen for n, p in params.items()} == expected, (policies, epoch)
+
+
+def test_freeze_until_then_freeze_from_in_one_policy():
+    model = _Model()
+    manager = FreezeManager(model)
+    manager.add("body", freeze_until=2, freeze_from=4)
+    for epoch, frozen in enumerate([True, True, False, False, True, True]):
+        manager.step(epoch)
+        assert all(p.frozen is frozen for p in model.body.parameters())
+
+
 @pytest.mark.parametrize("target", ["0", "0.W"])
 def test_sequential_names(target):
     model = Sequential(_Model().body)
@@ -107,6 +148,42 @@ def test_sequential_names(target):
     params = dict(model.named_parameters())
     assert params["0.W"].frozen
     assert params["0.b"].frozen is (target == "0")
+
+
+def _nested_model():
+    def dense(nodes, inputs):
+        layer = Dense(nodes)
+        layer.initialize((inputs,))
+        return layer
+
+    first = dense(3, 2)
+    WeightNorm(first.W)
+    inner = Module()
+    inner.seq = Sequential(dense(2, 3), dense(2, 2))
+    inner.extra = Parameter([1.0, 2.0])
+    inner.blocks = ModuleList([dense(2, 2), Sequential(dense(2, 2))])
+    model = Sequential(first, ModuleList([dense(3, 3), dense(3, 3)]), inner)
+    model.head = dense(1, 2)
+    return model
+
+
+def test_every_named_target_freezes_its_subtree():
+    # K-632: paths come from the model's own listings, including the empty
+    # root path, container indices and the WeightNorm scale under its weight.
+    model = _nested_model()
+    params = dict(model.named_parameters())
+    names = [name for name, _ in model.named_modules()] + list(params)
+    assert {"", "1.0", "2.blocks.1.0", "0.W.norm.g", "2.extra"} <= set(names)
+    for name in names:
+        expected = {n for n in params if name == "" or n == name or n.startswith(name + ".")}
+        for p in params.values():
+            p.frozen = False
+        manager = FreezeManager(model)
+        manager.add(name, freeze_until=1)
+        manager.step(0)
+        assert {n for n, p in params.items() if p.frozen} == expected, name
+        manager.step(1)
+        assert not any(p.frozen for p in params.values()), name
 
 
 def test_unknown_name_lists_available_targets():

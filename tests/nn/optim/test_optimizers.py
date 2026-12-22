@@ -679,6 +679,74 @@ def test_adaptive_float32_matches_torch_and_cpu(lunar, factory, kwargs, torch_fa
             assert_close_torch(actual, expected)
 
 
+_FREEZE_CASES = [
+    *OPTIMIZER_CASES, *_ADAPTIVE_CASES, *_CUSTOM_CASES, *_STRUCTURED_CASES,
+    pytest.param(Muon, dict(learning_rate=0.1, weight_decay=0.3), None, None, id="Muon"),
+]
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize(_COLUMNS, _FREEZE_CASES)
+def test_random_freeze_schedule(lunar, device, factory, kwargs, torch_factory, torch_kwargs):
+    # D-126: a frozen weight still has a gradient, but the optimizer treats it
+    # like a PyTorch weight with requires_grad=False. Its step count and moments
+    # stay, and decay skips it. A second optimizer that never sees frozen
+    # weights is an oracle for Muon, which has no float64 PyTorch reference.
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+        backend.set_dtype("float32")
+    rng = np.random.default_rng(126)
+    values = [rng.normal(size=(3, 2)), rng.normal(size=2)]
+
+    def build():
+        model = Module()
+        model.layers = [BaseLayer(trainable=True) for _ in values]
+        pairs = []
+        for layer, value in zip(model.layers, values, strict=True):
+            layer.W = lunar.Parameter(value)
+            pairs.append((layer.W, to_torch(layer.W.data, requires_grad=True)))
+        return model, pairs
+
+    model, pairs = build()
+    unseen, unseen_pairs = build()
+    optimizer, active_only = factory(**kwargs), factory(**kwargs)
+    reference = None if torch_factory is None else torch_factory([ref for _, ref in pairs], **torch_kwargs)
+    for _ in range(7):
+        frozen = rng.random(2) < 0.5
+        owners = [layer if rng.random() < 0.5 else layer.W for layer in model.layers]
+        grads = [rng.normal(size=value.shape) for value in values]
+        for owner, layer, flag in zip(owners, model.layers, frozen, strict=True):
+            layer.frozen = layer.W.frozen = False
+            owner.frozen = bool(flag)
+        for (param, ref), (twin, _), grad, flag in zip(pairs, unseen_pairs, grads, frozen, strict=True):
+            param.master.grad = backend.xp.asarray(grad, dtype=backend.DTYPE)
+            twin.master.grad = backend.xp.asarray(grad, dtype=backend.DTYPE)
+            ref.grad = None if flag else to_torch(grad, dtype=ref.dtype)
+        before = [param.data.copy() for param, _ in pairs]
+        optimizer.step(model.parameters(with_layer=True))
+        active_only.step([
+            desc for desc, flag in zip(unseen.parameters(with_layer=True), frozen, strict=True) if not flag
+        ])
+        if reference is not None:
+            reference.step()
+        for (param, ref), (twin, _), old, flag in zip(pairs, unseen_pairs, before, frozen, strict=True):
+            if flag:
+                backend.xp.testing.assert_array_equal(param.data, old)
+            backend.xp.testing.assert_array_equal(param.data, twin.data)
+            if reference is not None:
+                assert_close_torch(param.data, ref)
+            state = getattr(optimizer, "state", {}).get(param, {})
+            expected = getattr(active_only, "state", {}).get(twin, {})
+            assert state.keys() == expected.keys()
+            for key, value in state.items():
+                if backend.is_array(value):
+                    backend.xp.testing.assert_array_equal(value, expected[key])
+                elif isinstance(value, (int, float)):
+                    assert value == expected[key]
+        optimizer.zero_grad(model.parameters(with_layer=True))
+        assert all(param.grad is None for param, _ in pairs)
+
+
 @pytest.mark.parametrize("factory,enabled", [
     pytest.param(factory, enabled)
     for factory in (*_DEFAULTS, *_STRUCTURED)
