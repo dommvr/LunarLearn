@@ -12,6 +12,9 @@ class Accuracy(_DecisionMetric):
     Returns pooled micro, mean macro, support-weighted mean and class scores.
     Single-label macro averages only classes present in the targets.
     Undefined ratios give zero. eps (float, 1e-12) is kept for compatibility.
+    Targets must be nonnegative integer labels below the score width,
+    or 0/1 for binary and multilabel data. Invalid targets raise ValueError.
+    Use dtype=int for label tensors.
     """
 
     def _result(self, counts, size, multilabel):

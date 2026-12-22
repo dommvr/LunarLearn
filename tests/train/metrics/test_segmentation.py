@@ -18,7 +18,7 @@ def device(lunar, request):
 
 @pytest.mark.parametrize("name,score", [("IoU", sk.jaccard_score), ("DiceCoefficient", sk.f1_score)])
 @pytest.mark.parametrize("case", [
-    "logits", pytest.param("absent", marks=pytest.mark.xfail(strict=True, reason="K-621")),
+    "logits", pytest.param("absent"),
     "multilabel", "binary", "empty",
 ])
 def test_masks(lunar, device, name, score, case):
@@ -55,7 +55,6 @@ def test_masks(lunar, device, name, score, case):
 
 
 @pytest.mark.parametrize("name", ["IoU", "DiceCoefficient"])
-@pytest.mark.xfail(strict=True, reason="K-622")
 def test_mask_arrays(device, name):
     # K-622 also hides the CuPy result vector on GPU (K-623).
     from lunarlearn.train import metrics
@@ -83,7 +82,6 @@ def test_box_iou(lunar, device, empty):
 
 @pytest.mark.parametrize("threshold,ap", [(0.5, 2 / 3), (0.75, 1 / 4)])
 @pytest.mark.parametrize("stream", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-023")
 def test_map(lunar, threshold, ap, stream):
     from lunarlearn.train.metrics import MeanAveragePrecision
 
@@ -118,7 +116,6 @@ def test_map(lunar, threshold, ap, stream):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("name", ["IoU", "DiceCoefficient"])
-@pytest.mark.xfail(strict=True, reason="K-623")
 def test_mask_vector_on_cpu(lunar, gpu, name):
     from lunarlearn.core.backend import backend
     from lunarlearn.train import metrics
@@ -130,7 +127,6 @@ def test_mask_vector_on_cpu(lunar, gpu, name):
 
 
 @pytest.mark.parametrize("name,score", [("IoU", sk.jaccard_score), ("DiceCoefficient", sk.f1_score)])
-@pytest.mark.xfail(strict=True, reason="K-624")
 def test_mask_batches(lunar, name, score):
     from lunarlearn.train import metrics
 
@@ -144,7 +140,6 @@ def test_mask_batches(lunar, name, score):
     np.testing.assert_allclose(metric.value()[3], [expected])
 
 
-@pytest.mark.xfail(strict=True, reason="K-622")
 def test_box_arrays(device):
     from lunarlearn.train.metrics import BoxIoU
 

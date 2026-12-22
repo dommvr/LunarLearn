@@ -8,7 +8,11 @@ from typing import List
 
 class CorpusBLEU(BaseMetric):
     """
-    Compute corpus-level BLEU.
+    Compute corpus-level BLEU with clipped counts and a brevity penalty.
+
+    max_n (int, 4) sets the highest order. eps (float, 1e-12) is used
+    when no candidate n-grams exist for an order. Each sequence may be
+    a list of hashable tokens or a 1-D integer tensor or array.
     
     preds: list of token lists   (K, *)
     targets: list of list of token lists  (K, R, *)
@@ -33,6 +37,7 @@ class CorpusBLEU(BaseMetric):
         self.eps = eps
 
     def compute(self, preds: List[Tensor], targets: List[Tensor], **kwargs):
+        """Return float BLEU for candidates and their respective reference lists."""
         xp = backend.xp
         # total clipped counts per n
         clipped_counts = xp.zeros(self.max_n)
@@ -42,7 +47,7 @@ class CorpusBLEU(BaseMetric):
         preds_length = 0
         targets_length = 0
 
-        for pred, tgt_list in zip(preds, targets):
+        for pred, tgt_list in zip(preds, targets, strict=False):
             pred_len = len(pred)
             preds_length += pred_len
 
@@ -75,7 +80,7 @@ class CorpusBLEU(BaseMetric):
 
         # modified precisions p_n
         precisions = []
-        for clipped, total in zip(clipped_counts, total_counts):
+        for clipped, total in zip(clipped_counts, total_counts, strict=True):
             if total == 0:
                 precisions.append(self.eps)  # avoid log(0)
             else:

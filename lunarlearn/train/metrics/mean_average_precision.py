@@ -7,6 +7,13 @@ from typing import List, Tuple
 
 
 class MeanAveragePrecision(BaseMetric):
+    """Mean interpolated AP across classes with ground truth.
+
+    num_classes (int) sets the class count. Predictions in descending
+    score order match unused boxes at iou_threshold (float, default 0.5).
+    Integrate the precision envelope over recall, using eps (float, 1e-12)
+    in denominators. Supply lists of tensors as described in update.
+    """
     def __init__(
         self,
         num_classes: int,
@@ -27,6 +34,7 @@ class MeanAveragePrecision(BaseMetric):
         self._gt_labels: List[Tensor] = []
 
     def reset(self):
+        """Discard detections and ground truth for all images."""
         super().reset()
         self._pred_boxes = []
         self._pred_scores = []
@@ -70,7 +78,7 @@ class MeanAveragePrecision(BaseMetric):
         **kwargs,
     ) -> Tuple[float, backend.xp.ndarray]:
         """
-        One-shot compute: use if you already have all detections/GT.
+        Return float mAP and a (num_classes,) AP array without changing state.
         """
         return _mean_average_precision(
             pred_boxes=pred_boxes,

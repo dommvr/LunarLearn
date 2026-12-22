@@ -153,7 +153,7 @@ def test_update_result_and_empty_value(lunar, name):
 
 @pytest.mark.parametrize("name", ORACLES)
 @pytest.mark.parametrize("target_dtype", [
-    pytest.param(np.float16, marks=pytest.mark.xfail(strict=True, reason="K-619")), np.float32,
+    pytest.param(np.float16), np.float32,
 ])
 @pytest.mark.parametrize("stream", [False, True])
 def test_half_regression(lunar, name, target_dtype, stream):

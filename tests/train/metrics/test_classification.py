@@ -402,7 +402,6 @@ def test_update_result_and_empty_value(lunar, name):
 
 @pytest.mark.parametrize("name", DECISIONS + RANKING)
 @pytest.mark.parametrize("case", ["negative", "width", "above", "binary", "column", "implicit"])
-@pytest.mark.xfail(strict=True, reason="K-620")
 def test_invalid_class(lunar, name, case):
     from lunarlearn.train import metrics
 
@@ -422,7 +421,6 @@ def test_invalid_class(lunar, name, case):
 
 
 @pytest.mark.parametrize("name", RANKING)
-@pytest.mark.xfail(strict=True, reason="K-620")
 def test_nan_ranking(lunar, name):
     from lunarlearn.train import metrics
 
@@ -443,7 +441,6 @@ def test_explicit_integer_labels(lunar, name):
 
 
 @pytest.mark.parametrize("name", DECISIONS)
-@pytest.mark.xfail(strict=True, reason="K-620")
 def test_negative_label_target(lunar, name):
     with pytest.raises(ValueError, match="dtype=int"):
         _metric(name)(np.array([0, 2, 1]), np.array([0, -1, 1]))

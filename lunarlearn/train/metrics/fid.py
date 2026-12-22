@@ -6,12 +6,20 @@ from lunarlearn.core import Tensor
 
 
 class FID(BaseMetric):
+    """Frechet Inception Distance between two sets of feature vectors.
+
+    eps (float, default 1e-12) stabilizes the sample covariance denominator.
+    """
     def __init__(self, eps: float = 1e-12):
         super().__init__(expect_vector=False)
         self.eps = eps
 
     def compute(self, preds: Tensor, targets: Tensor):
-        xp = backend.xp
+        """Return the squared mean distance plus the covariance trace term.
+
+        Inputs are tensors or arrays (N, D) and (M, D). Fewer than two
+        samples or inputs of the wrong rank raise ValueError.
+        """
         mu_r, cov_r = _activation_stats(preds, self.eps)
         mu_g, cov_g = _activation_stats(targets, self.eps)
 
@@ -19,13 +27,17 @@ class FID(BaseMetric):
         diff = mu_r - mu_g
         diff_sq = float(diff @ diff)
 
-        # covariance term
-        cov_prod = cov_r @ cov_g
-        cov_prod_sqrt = _matrix_sqrt(cov_prod + self.eps * xp.eye(cov_r.shape[0], dtype=cov_r.dtype), eps=self.eps)
+        xp = backend.get_array_module(cov_r, cov_g)
+        # AB and BA share eigenvalues. With A = sqrt(R) and B = sqrt(R) G,
+        # tr(sqrtm(R G)) = tr(sqrt(sqrt(R) G sqrt(R))). Only the latter
+        # product is guaranteed symmetric PSD, so we can use eigvalsh.
+        root = _matrix_sqrt(cov_r)
+        product = root @ cov_g @ root
+        eigenvalues = xp.linalg.eigvalsh((product + product.T) / 2)
+        trace_sqrt = float(xp.sqrt(xp.maximum(eigenvalues, 0)).sum())
 
         trace_r = float(xp.trace(cov_r))
         trace_g = float(xp.trace(cov_g))
-        trace_sqrt = float(xp.trace(cov_prod_sqrt))
 
         fid_value = diff_sq + trace_r + trace_g - 2.0 * trace_sqrt
 

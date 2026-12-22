@@ -8,7 +8,6 @@ from scipy.special import rel_entr, softmax
 
 
 @pytest.mark.parametrize("dim", [2, 8, 32])
-@pytest.mark.xfail(strict=True, reason="K-587")
 def test_fid(lunar, dim):
     from lunarlearn.train.metrics import FID
 
@@ -21,7 +20,6 @@ def test_fid(lunar, dim):
     assert FID()(lunar.Tensor(x), lunar.Tensor(y)) == pytest.approx(expected, rel=1e-10)
 
 
-@pytest.mark.xfail(strict=True, reason="K-587")
 def test_fid_constant(lunar):
     from lunarlearn.train.metrics import FID
 
@@ -38,8 +36,8 @@ def _inception(logits):
 
 @pytest.mark.parametrize("splits", [
     None,
-    pytest.param(3, marks=pytest.mark.xfail(strict=True, reason="K-023")),
-    pytest.param(10, marks=pytest.mark.xfail(strict=True, reason="K-023")),
+    pytest.param(3),
+    pytest.param(10),
 ])
 def test_inception(lunar, splits):
     from lunarlearn.train.metrics import InceptionScore, InceptionScoreSplit

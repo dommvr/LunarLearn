@@ -9,7 +9,6 @@ import torch
 
 @pytest.mark.parametrize("shape", [(4, 5), (2, 3, 5)])
 @pytest.mark.parametrize("masked", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-585")
 def test_perplexity(lunar, shape, masked):
     from lunarlearn.train.metrics import Perplexity
 
@@ -42,9 +41,9 @@ def tokens(lunar, kind):
 
 
 @pytest.mark.parametrize("kind", [
-    pytest.param("str", marks=pytest.mark.xfail(strict=True, reason="K-586")),
+    pytest.param("str"),
     "int", "array",
-    pytest.param("tensor", marks=pytest.mark.xfail(strict=True, reason="K-586")),
+    pytest.param("tensor"),
 ])
 def test_bleu(tokens):
     from lunarlearn.train.metrics import BLEU
@@ -57,9 +56,9 @@ def test_bleu(tokens):
 
 
 @pytest.mark.parametrize("kind", [
-    pytest.param("str", marks=pytest.mark.xfail(strict=True, reason="K-586")),
+    pytest.param("str"),
     "int", "array",
-    pytest.param("tensor", marks=pytest.mark.xfail(strict=True, reason="K-586")),
+    pytest.param("tensor"),
 ])
 def test_corpus_bleu(tokens):
     from lunarlearn.train.metrics import CorpusBLEU

@@ -6,12 +6,18 @@ from lunarlearn.train.metrics.utils import _modified_precision
 
 
 class BLEU(BaseMetric):
+    """Sentence BLEU with clipped n-gram precision and a brevity penalty.
+
+    max_n (int, 4) sets the highest order. eps (float, 1e-12) replaces
+    zero precisions before averaging their logarithms.
+    """
     def __init__(self, max_n: int = 4, eps: float = 1e-12):
         super().__init__(expect_vector=False)
         self.max_n = max_n
         self.eps = eps
 
     def compute(self, preds: Tensor, targets: Tensor, **kwargs):
+        """Return a float for two sequences of hashable tokens or 1-D integer tensors or arrays."""
         xp = backend.xp
         # Modified precisions p1..pN
         precisions = []

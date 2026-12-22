@@ -9,6 +9,9 @@ class Auroc(_RankingMetric):
     Returns flattened micro, mean macro, positive-support-weighted mean and
     per-class scores. Undefined ratios give zero. eps (float, default 1e-12)
     is retained for compatibility.
+    Targets must be nonnegative integer labels below the score width,
+    or 0/1 for binary and multilabel data. Invalid targets raise ValueError.
+    Use dtype=int for label tensors. NaN scores also raise ValueError.
     """
 
     _binary = staticmethod(_binary_auroc)

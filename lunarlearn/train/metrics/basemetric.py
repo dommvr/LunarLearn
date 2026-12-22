@@ -104,10 +104,12 @@ def _arrays(preds, targets):
 class _RegressionMetric(_BatchMetric):
     def _statistics(self, preds, targets, **kwargs):
         xp, preds, targets = _arrays(preds, targets)
-        # Match the input precision for floating-point reductions. Promote
+        # Accumulate in at least float32 to avoid half-precision overflow. Promote
         # integer data before subtraction to avoid unsigned wraparound.
         dtype = xp.result_type(preds.dtype, targets.dtype)
-        if dtype.kind != "f":
+        if dtype.kind == "f":
+            dtype = xp.result_type(dtype, xp.float32)
+        else:
             dtype = xp.float64
         preds = preds.reshape(len(preds), -1).astype(dtype, copy=False)
         targets = targets.reshape(len(targets), -1).astype(dtype, copy=False)

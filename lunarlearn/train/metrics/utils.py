@@ -1,9 +1,23 @@
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.core import Tensor
+from lunarlearn.core.tensor.tensor import Tensor
+from lunarlearn.core.tensor import ops
 from lunarlearn.train.metrics.basemetric import _BatchMetric, _arrays
 from typing import Tuple, List
+
+
+def _validate_targets(xp, targets, width=None):
+    """Check labels before comparison so invalid rows cannot silently disappear."""
+    valid = targets >= 0
+    if width is not None:
+        valid &= targets < width
+    if targets.dtype.kind == "f":
+        valid &= xp.isfinite(targets) & (targets == xp.floor(targets))
+    if not valid.all():
+        expected = "nonnegative integers" if width is None else f"integers in [0, {width})"
+        bad = targets[~valid][0]
+        raise ValueError(f"Expected targets to be {expected}, got {bad}. Use dtype=int for class labels.")
 
 
 def _counts(preds, targets, threshold):
@@ -12,10 +26,12 @@ def _counts(preds, targets, threshold):
     if multilabel:
         if preds.shape != targets.shape:
             raise ValueError(f"Expected multilabel scores of shape {targets.shape}, got {preds.shape}")
+        _validate_targets(xp, targets, 2)
         predicted = preds > threshold if preds.dtype.kind == "f" else preds == 1
         actual = targets == 1
     else:
         targets = targets.ravel()
+        width = None
         if preds.ndim == 2 and preds.shape[1] > 1:
             width = preds.shape[1]
             labels = preds.argmax(axis=1)
@@ -24,6 +40,8 @@ def _counts(preds, targets, threshold):
             labels = preds.ravel() > threshold
         else:
             labels = preds.ravel()
+        _validate_targets(xp, targets, width)
+        if width is None:
             width = max(int(labels.max()), int(targets.max())) + 1
         classes = xp.arange(width)
         predicted = labels[:, None] == classes
@@ -70,6 +88,37 @@ class _DecisionMetric(_BatchMetric):
         total = denominator.sum()
         micro = numerator.sum() / total if total else 0.0
         return _averages(micro, per_class, tp + fn)
+
+
+class _MaskMetric(_DecisionMetric):
+    """Accumulate per-channel TP, FP and FN across images and batches."""
+
+    def _statistics(self, preds, targets, **kwargs):
+        p = preds.data if isinstance(preds, Tensor) else preds
+        t = targets.data if isinstance(targets, Tensor) else targets
+        xp = backend.get_array_module(p, t)
+
+        logits = p.ndim == 4 and t.shape == (p.shape[0], *p.shape[2:])
+        if logits:
+            # Broadcast class IDs over pixels, including channels never predicted.
+            classes = xp.arange(p.shape[1])[None, :, None, None]
+            predicted = p.argmax(axis=1, keepdims=True) == classes
+            actual = t[:, None] == classes
+        else:
+            if p.shape != t.shape or p.ndim not in (3, 4):
+                raise ValueError(f"Expected matching masks or (N,C,H,W) logits and (N,H,W) labels, "
+                                 f"got {p.shape} and {t.shape}")
+            if p.ndim == 3:
+                # Binary masks score only the foreground.
+                p, t = p[:, None], t[:, None]
+            predicted = p > self.threshold if p.dtype.kind == "f" else p == 1
+            actual = t > 0.5 if t.dtype.kind == "f" else t != 0
+        axes = (0, 2, 3)
+        tp = (predicted & actual).sum(axis=axes)
+        fp = predicted.sum(axis=axes) - tp
+        fn = actual.sum(axis=axes) - tp
+        counts = backend.to_device(xp.stack((tp, fp, fn)), "cpu")
+        return counts, actual.size // actual.shape[1], not logits
 
 
 def true_positive(preds, targets, threshold: float = 0.5):
@@ -122,12 +171,17 @@ def false_negative(preds, targets, threshold: float = 0.5):
 
 def _ranking_arrays(preds, targets):
     xp, preds, targets = _arrays(preds, targets)
+    if xp.isnan(preds).any():
+        raise ValueError("Ranking scores contain NaN. Provide scores without missing values.")
     if preds.ndim == 1:
         preds = preds[:, None]
     if targets.ndim == 1 or targets.shape[1] == 1:
+        _validate_targets(xp, targets, max(2, preds.shape[1]))
         targets = targets.reshape(-1, 1)
         if preds.shape[1] > 1:
             targets = targets == xp.arange(preds.shape[1])
+    else:
+        _validate_targets(xp, targets, 2)
     if preds.shape != targets.shape:
         raise ValueError(f"Expected targets matching scores {preds.shape}, got {targets.shape}")
     return preds, targets
@@ -185,15 +239,19 @@ def _binary_auprc(scores, labels, eps=1e-12):
     return float(xp.sum(precision * xp.diff(tp)) / tp[-1])
 
 
-def _count_ngrams(tokens: Tensor, n: int):
+def _count_ngrams(tokens, n: int):
+    if isinstance(tokens, Tensor):
+        tokens = tokens.data
+    if hasattr(tokens, "tolist"):
+        tokens = tokens.tolist()
     counts = {}
     for i in range(len(tokens) - n + 1):
-        ngram = tuple(int(x) for x in tokens[i:i+n])
+        ngram = tuple(tokens[i:i+n])
         counts[ngram] = counts.get(ngram, 0) + 1
     return counts
 
 
-def _modified_precision(preds: Tensor, targets: Tensor, n: int):
+def _modified_precision(preds, targets, n: int):
     preds_ngrams = _count_ngrams(preds, n)
     tgt_ngrams = _count_ngrams(targets, n)
 
@@ -238,8 +296,9 @@ def _activation_stats(acts: Tensor, eps: float = 1e-6):
         mu: xp.ndarray, shape (D,)
         cov: xp.ndarray, shape (D, D)
     """
-    xp = backend.xp
-    x = acts.data.astype(xp.float64)
+    x = acts.data if isinstance(acts, Tensor) else acts
+    xp = backend.get_array_module(x)
+    x = x.astype(xp.float64)
     if x.ndim != 2:
         raise ValueError("FID expects activations of shape (N, D).")
     N, D = x.shape
@@ -254,21 +313,12 @@ def _activation_stats(acts: Tensor, eps: float = 1e-6):
     return mu, cov
 
 
-def _matrix_sqrt(mat: backend.xp.ndarray, eps: float = 1e-6) -> backend.xp.ndarray:
-    """
-    Symmetric PSD matrix square root using eigen-decomposition.
-    mat: (D, D), assumed symmetric.
-    """
-    xp = backend.xp
-    # ensure symmetry (numerical)
-    mat = 0.5 * (mat + mat.T)
-
-    # eigen decomposition
-    w, v = xp.linalg.eigh(mat)  # for symmetric
-    w = xp.clip(w, a_min=0.0, a_max=None)
-    sqrt_w = xp.sqrt(w + eps)
-
-    return (v * sqrt_w[None, :]) @ v.T
+def _matrix_sqrt(mat):
+    """Return the symmetric square root of a positive semidefinite matrix."""
+    xp = backend.get_array_module(mat)
+    w, v = xp.linalg.eigh((mat + mat.T) / 2)
+    # Roundoff may put zero eigenvalues just below zero.
+    return (v * xp.sqrt(xp.maximum(w, 0))) @ v.T
 
 
 def _gaussian_kernel(size: int, sigma: float):
@@ -346,12 +396,9 @@ def _inception_score_split(
 
 
 def _box_iou(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-12):
-    xp = backend.xp
-    # unwrap Tensors
-    if hasattr(boxes1, "data"):
-        boxes1 = boxes1.data
-    if hasattr(boxes2, "data"):
-        boxes2 = boxes2.data
+    boxes1 = boxes1.data if isinstance(boxes1, Tensor) else boxes1
+    boxes2 = boxes2.data if isinstance(boxes2, Tensor) else boxes2
+    xp = backend.get_array_module(boxes1, boxes2)
 
     if boxes1.size == 0 or boxes2.size == 0:
         return xp.zeros((boxes1.shape[0], boxes2.shape[0]), dtype=xp.float32)
@@ -468,7 +515,7 @@ def _mean_average_precision(
             used = gt_used_c[img_idx]
 
             # IoU between this pred and all GT boxes of class c in this image
-            ious = box_iou(box_pred[None, :], g_boxes)[0]  # shape (G,)
+            ious = _box_iou(box_pred[None, :], g_boxes)[0]  # shape (G,)
 
             best_iou_idx = int(xp.argmax(ious))
             best_iou = float(ious[best_iou_idx])
