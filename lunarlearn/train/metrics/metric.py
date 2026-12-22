@@ -13,9 +13,6 @@ class Metric:
     Args:
         metric (BaseMetric): Template reset on a fresh copy for each pass.
             Its value() determines aggregation across batches.
-            Metrics implementing only compute(), such as CorpusBLEU,
-            Perplexity and FID, inherit an unweighted batch mean. Avoid
-            these for whole-dataset scores until they support accumulation.
         average (str or None): Required for class scores. Choose 'micro'
             (pooled counts), 'macro' (class mean) or 'weighted' (support
             weighted). Leave as None for scalars, mAP and InceptionScoreSplit.

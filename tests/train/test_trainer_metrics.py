@@ -237,16 +237,12 @@ def test_epoch_metrics_random_batches(seed):
 
 @pytest.mark.parametrize("name", [
     pytest.param("ppl",
-                 marks=pytest.mark.xfail(strict=True, reason="K-629"),
                  ),
     pytest.param("fid",
-                 marks=pytest.mark.xfail(strict=True, reason="K-629"),
                  ),
     pytest.param("bleu",
-                 marks=pytest.mark.xfail(strict=True, reason="K-629"),
                  ),
     pytest.param("inception",
-                 marks=pytest.mark.xfail(strict=True, reason="K-630"),
                  ),
 ])
 def test_dataset_metrics(name):

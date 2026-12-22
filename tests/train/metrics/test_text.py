@@ -244,7 +244,6 @@ def _corpus_score(preds, targets):
 
 
 @pytest.mark.parametrize("name", ["CorpusBLEU", "CorpusRougeL", "CorpusRougeLMultiRef"])
-@pytest.mark.xfail(strict=True, reason="K-629")
 def test_corpus_batches(lunar, name):
     from lunarlearn.train import metrics
 
@@ -270,7 +269,6 @@ def test_corpus_batches(lunar, name):
 
 @pytest.mark.parametrize("masked", [False, True])
 @pytest.mark.parametrize("tail", [(5,), (3, 5)])
-@pytest.mark.xfail(strict=True, reason="K-629")
 def test_perplexity_batches(lunar, tail, masked):
     from lunarlearn.train.metrics import Perplexity
 
@@ -303,14 +301,12 @@ def test_zero_token_weight(lunar):
     assert metric.value() == metric.compute(x, y, mask=lunar.Tensor([0.])) == 1.0
 
 
-@pytest.mark.xfail(strict=True, reason="K-629")
 def test_bleu_k629(lunar):
     from lunarlearn.train.metrics import CorpusBLEU
 
     _check_batches(CorpusBLEU(max_n=1), [[1, 2]] * 4, [[[1, 2]]] + [[[1, 3]]] * 3, [0, 1, 4], 5 / 8)
 
 
-@pytest.mark.xfail(strict=True, reason="K-629")
 def test_perplexity_k629(lunar):
     from lunarlearn.train.metrics import Perplexity
 

@@ -132,7 +132,6 @@ def test_fid_rank_deficient(lunar, device, samples, dim):
 
 
 @pytest.mark.parametrize("name", ["SSIM", "FID"])
-@pytest.mark.xfail(strict=True, reason="K-629")
 def test_image_batches(lunar, name):
     from lunarlearn.train.metrics import FID, SSIM
 
@@ -160,7 +159,6 @@ def test_image_batches(lunar, name):
         assert metric(lunar.Tensor(x), lunar.Tensor(y)) == pytest.approx(expected, rel=1e-10, abs=1e-10)
 
 
-@pytest.mark.xfail(strict=True, reason="K-629")
 def test_ssim_variable_sizes(lunar):
     from lunarlearn.train.metrics import SSIM
 
@@ -175,7 +173,6 @@ def test_ssim_variable_sizes(lunar):
     assert metric.value() == pytest.approx(sums / count, abs=1e-10)
 
 
-@pytest.mark.xfail(strict=True, reason="K-629")
 def test_fid_k629(lunar):
     from lunarlearn.train.metrics import FID
 
@@ -186,7 +183,6 @@ def test_fid_k629(lunar):
     assert metric.value() == pytest.approx(1.2**2 + 1.2, rel=1e-10)
 
 
-@pytest.mark.xfail(strict=True, reason="K-629")
 def test_fid_singleton(lunar):
     from lunarlearn.train.metrics import FID
 
@@ -198,7 +194,6 @@ def test_fid_singleton(lunar):
     assert metric.value() == pytest.approx(3)
 
 
-@pytest.mark.xfail(strict=True, reason="K-629")
 def test_fid_large_mean(lunar):
     from lunarlearn.train.metrics import FID
 
@@ -212,7 +207,6 @@ def test_fid_large_mean(lunar):
 
 
 @pytest.mark.parametrize("tensor", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-630")
 def test_inception_batches(lunar, device, tensor):
     from lunarlearn.train.metrics import InceptionScore
 

@@ -1,4 +1,4 @@
-import lunarlearn.core.backend.backend as backend
+import numpy as np
 from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.train.metrics.utils import _count_ngrams
 from lunarlearn.core import Tensor
@@ -13,6 +13,9 @@ class CorpusBLEU(BaseMetric):
     max_n (int, 4) sets the highest order. eps (float, 1e-12) is used
     when no candidate n-grams exist for an order. Each sequence may be
     a list of hashable tokens or a 1-D integer tensor or array.
+    Accumulate clipped and total counts per order across batches.
+    The score is exp(min(0, 1 - r/c)) times the geometric mean of
+    corpus precisions, where c and r are total candidate and reference lengths.
     The closest reference length wins, with ties going to the shorter one.
     
     preds: list of token lists   (K, *)
@@ -39,10 +42,12 @@ class CorpusBLEU(BaseMetric):
 
     def compute(self, preds: List[Tensor], targets: List[Tensor], **kwargs):
         """Return float BLEU for candidates and their respective reference lists."""
-        xp = backend.xp
+        return self._result(*self._statistics(preds, targets, **kwargs))
+
+    def _statistics(self, preds, targets, **kwargs):
         # total clipped counts per n
-        clipped_counts = xp.zeros(self.max_n)
-        total_counts = xp.zeros(self.max_n)
+        clipped_counts = np.zeros(self.max_n)
+        total_counts = np.zeros(self.max_n)
 
         # total reference length (closest reference for each candidate)
         preds_length = 0
@@ -79,23 +84,14 @@ class CorpusBLEU(BaseMetric):
                 clipped_counts[n-1] += clipped
                 total_counts[n-1] += total
 
-        # modified precisions p_n
-        precisions = []
-        for clipped, total in zip(clipped_counts, total_counts, strict=True):
-            if total == 0:
-                precisions.append(self.eps)  # avoid log(0)
-            else:
-                precisions.append(clipped / total)
+        return clipped_counts, total_counts, preds_length, targets_length
 
-        # geometric mean
-        geo_mean = xp.exp(
-            sum((1/self.max_n) * xp.log(p) for p in precisions)
-        )
-
-        # brevity penalty
+    def _result(self, clipped_counts, total_counts, preds_length, targets_length):
+        precisions = np.full(self.max_n, self.eps, dtype=np.float64)
+        np.divide(clipped_counts, total_counts, out=precisions, where=total_counts > 0)
+        if np.any(precisions == 0):
+            return 0.0
+        penalty = 1.0
         if preds_length < targets_length:
-            BP = xp.exp(1 - targets_length / (preds_length + self.eps))
-        else:
-            BP = 1.0
-
-        return float(BP * geo_mean)
+            penalty = np.exp(1 - targets_length / (preds_length + self.eps))
+        return float(penalty * np.exp(np.log(precisions).mean()))

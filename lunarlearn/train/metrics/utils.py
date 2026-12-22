@@ -296,21 +296,28 @@ def _activation_stats(acts: Tensor, eps: float = 1e-6):
         mu: xp.ndarray, shape (D,)
         cov: xp.ndarray, shape (D, D)
     """
+    return _mean_covariance(_activation_moments(acts), eps)
+
+
+def _activation_moments(acts):
+    """Return sample count, mean and centered scatter, including singletons."""
     x = acts.data if isinstance(acts, Tensor) else acts
     xp = backend.get_array_module(x)
     x = x.astype(xp.float64)
     if x.ndim != 2:
         raise ValueError("FID expects activations of shape (N, D).")
-    N, D = x.shape
-    if N < 2:
-        raise ValueError("Need at least 2 samples to compute covariance.")
-
+    if len(x) == 0:
+        raise ValueError("FID expects a nonempty feature batch.")
     mu = xp.mean(x, axis=0)
-
     xc = x - mu
-    # unbiased covariance: (X^T X) / (N - 1)
-    cov = (xc.T @ xc) / (N - 1 + eps)
-    return mu, cov
+    return len(x), mu, xc.T @ xc
+
+
+def _mean_covariance(moments, eps):
+    n, mean, m2 = moments
+    if n < 2:
+        raise ValueError("Need at least 2 samples to compute covariance.")
+    return mean, m2 / (n - 1 + eps)
 
 
 def _matrix_sqrt(mat):

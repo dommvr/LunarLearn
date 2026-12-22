@@ -10,6 +10,8 @@ class BLEU(BaseMetric):
 
     max_n (int, 4) sets the highest order. eps (float, 1e-12) replaces
     zero precisions before averaging their logarithms.
+    Each update scores one sentence pair. value() averages sentence
+    scores equally. Use CorpusBLEU for corpus-wide n-gram precision.
     """
     def __init__(self, max_n: int = 4, eps: float = 1e-12):
         super().__init__(expect_vector=False)

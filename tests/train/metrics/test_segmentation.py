@@ -361,7 +361,6 @@ def test_map_random_voc(lunar, device):
 
 
 @pytest.mark.parametrize("method", ["update", "value"])
-@pytest.mark.xfail(strict=True, reason="K-629")
 def test_box_matrix_only(lunar, method):
     from lunarlearn.train.metrics import BoxIoU
 

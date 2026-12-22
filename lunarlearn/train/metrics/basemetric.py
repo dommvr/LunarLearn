@@ -10,6 +10,11 @@ class BaseMetric(ABC):
     Classification and regression accept Tensor, NumPy or CuPy inputs. A class
     result is (micro, macro, weighted, per_class), with three Python floats
     and a NumPy vector. Scalar metrics return a Python float.
+
+    Without _statistics, update gives each compute call equal weight.
+    For whole-dataset results define _statistics for one batch, _merge
+    to combine states (elementwise addition by default), and _result
+    to reduce the accumulated statistics to a score.
     """
     def __init__(self, expect_vector=False):
         self.expect_vector = expect_vector
@@ -76,7 +81,11 @@ class BaseMetric(ABC):
             return self.scalar_total / self.count
 
     def reset(self):
-        """Discard all accumulated batches."""
+        """Discard all accumulated batches.
+
+        Assign fresh state objects instead of clearing containers in place.
+        Trainer makes shallow copies that would otherwise share mutable state.
+        """
         self._state = None
         self.micro_total = 0.0
         self.macro_total = 0.0
