@@ -149,3 +149,27 @@ def test_update_result_and_empty_value(lunar, name):
     _check(name, metric.update(PRED[2:], TARGET[2:]), PRED[2:], TARGET[2:])
     metric.reset()
     assert metric.value() == 0.0
+
+
+@pytest.mark.parametrize("name", ORACLES)
+@pytest.mark.parametrize("target_dtype", [
+    pytest.param(np.float16, marks=pytest.mark.xfail(strict=True, reason="K-619")), np.float32,
+])
+@pytest.mark.parametrize("stream", [False, True])
+def test_half_regression(lunar, name, target_dtype, stream):
+    from lunarlearn.train import metrics
+
+    rng = np.random.default_rng(42)
+    y = rng.normal(0, 300, 1000)
+    pred = (y + rng.normal(0, 50, y.size)).astype(np.float16)
+    target = y.astype(target_dtype)
+    expected = ORACLES[name](target.astype(float), pred.astype(float))
+    metric = getattr(metrics, name)()
+    if stream:
+        for i in range(0, y.size, 317):
+            metric.update(pred[i:i + 317], target[i:i + 317])
+        result = metric.value()
+    else:
+        result = metric(pred, target)
+    assert np.isfinite(result)
+    assert result == pytest.approx(expected, rel=1e-6)

@@ -398,3 +398,52 @@ def test_update_result_and_empty_value(lunar, name):
         _check(batch, _reference(name, pred[3:], target[3:]))
     metric.reset()
     assert metric.value() == 0.0
+
+
+@pytest.mark.parametrize("name", DECISIONS + RANKING)
+@pytest.mark.parametrize("case", ["negative", "width", "above", "binary", "column", "implicit"])
+@pytest.mark.xfail(strict=True, reason="K-620")
+def test_invalid_class(lunar, name, case):
+    from lunarlearn.train import metrics
+
+    if case == "implicit":
+        pred = lunar.Tensor([0, 2, 1, 2])
+        target = lunar.Tensor([0, 2, 2, 1])
+    elif case in ("binary", "column"):
+        pred = np.array([0.1, 0.9, 0.2])
+        if case == "column":
+            pred = pred[:, None]
+        target = np.array([0, 1, 2])
+    else:
+        pred = np.eye(3)
+        target = np.array([0, 1, {"negative": -1, "width": 3, "above": 5}[case]])
+    with pytest.raises(ValueError, match="dtype=int"):
+        getattr(metrics, name)()(pred, target)
+
+
+@pytest.mark.parametrize("name", RANKING)
+@pytest.mark.xfail(strict=True, reason="K-620")
+def test_nan_ranking(lunar, name):
+    from lunarlearn.train import metrics
+
+    pred = np.array([0.1, np.nan, 0.7])
+    target = np.array([0, 1, 1])
+    with pytest.raises(ValueError):
+        _reference(name, pred, target)
+    with pytest.raises(ValueError):
+        getattr(metrics, name)()(pred, target)
+
+
+@pytest.mark.parametrize("name", DECISIONS)
+def test_explicit_integer_labels(lunar, name):
+    pred = np.array([0, 2, 1, 2])
+    target = np.array([0, 2, 2, 1])
+    result = _metric(name)(lunar.Tensor(pred, dtype=int), lunar.Tensor(target, dtype=int))
+    _check(result, _reference(name, pred, target))
+
+
+@pytest.mark.parametrize("name", DECISIONS)
+@pytest.mark.xfail(strict=True, reason="K-620")
+def test_negative_label_target(lunar, name):
+    with pytest.raises(ValueError, match="dtype=int"):
+        _metric(name)(np.array([0, 2, 1]), np.array([0, -1, 1]))
