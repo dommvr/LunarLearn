@@ -405,6 +405,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.6a | T+N | Po przeglądzie F4.6N-C (Z-148, Z-149): mAP przyjmuje tablice NumPy i CuPy oraz tensory, wektor AP jako `numpy.ndarray` na CPU, IoU równe progowi daje TP niezależnie od typu danych, CorpusBLEU przy remisie długości wybiera krótszą referencję | definicja VOC odtworzona w teście, reguła długości referencji z nltk i sacreBLEU | K-625–K-628 | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F4.7 | F | Metryki w `Trainer`: historia, pasek postępu, `logs` callbacków, `evaluate` | sklearn na predykcjach z tych samych partii | — | Codex · high, C: Claude Code · high |
 | F4.7a | T+N | Po F4.7 (Z-151): metryki F4.6 z samym `compute` zbierają statystyki wystarczające, więc `value()` po nierównych partiach równa się wynikowi na całym zbiorze (CorpusBLEU, CorpusRougeL obu wariantów, Perplexity, SSIM, FID, InceptionScore), także w `Trainer`. `InceptionScore.update` bez celów. Zakres BLEU, RougeL i BoxIoU (D-125) | `compute` na połączonych danych, torch (`cross_entropy`), scipy (`sqrtm`), wzory z publikacji | K-629, K-630 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F4.7b | T+N | Po F4.7a (Z-150, Z-152): SSIM liczy filtr Gaussa w module tablic obrazu, więc CuPy przy aktywnym CPU i NumPy przy aktywnym GPU dają wynik jak przy zgodnym urządzeniu. Test regresji mAP z wejściami NumPy przy aktywnym GPU | `scipy.ndimage.gaussian_filter` z testów F4.6 i F4.7a, wynik na CPU w float64 | K-631 | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F4.8 | T, N | Zamrażanie: `requires_grad` zgodne z masterem, `zero_grad`, polityki FreezeManager, FreezeManager jako callback | pętla torch z `requires_grad_(False)` | K-590, K-591, K-632 | T: Codex · high, N: Codex · xhigh, C: Claude Code · xhigh |
 | F4.9 | T, N | Regularyzatory aktywacji (D-127) | kara w torch na wyjściu warstwy | K-398 | Codex · high, C: Claude Code · high |
 | F4.10 | S | Pomiar AMP (Z-095) i benchmark CPU vs GPU, skrypt `scripts/benchmark.py` | profil CuPy, zdarzenia CUDA | — | Codex · high · pod RTX 4090 |
@@ -412,6 +413,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 
 **Zależności:** F4.0 przed F4.1 (krótszy STATUS.md dla wszystkich dalszych zadań). F4.1 → F4.1a → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.3a → F4.4 (ModelCheckpoint wznawia przez stan RNG z F4.3), F4.4 → F4.4a → F4.7 (metryki trafiają do EarlyStopping i ModelCheckpoint), F4.4 → F4.8 (protokół callbacków).
 F4.7 → F4.7a (wyniki metryk F4.6 w `Trainer`), F4.7a przed F4.8 (Z-151 pilna) i przed F4.11.
+F4.7a → F4.7b (SSIM po F4.7a). F4.7b nie zależy od F4.8 i może iść w dowolnym momencie przed F4.11.
 F4.4b zależy tylko od F4.1 i może iść w dowolnym momencie przed F4.11.
 F4.5 → F4.6 (kontrakt `BaseMetric`) → F4.6a → F4.7 (mAP i CorpusBLEU w `Trainer`). F4.9 zależy tylko od F4.1 i może iść wcześniej, gdy inne zadanie utknie. F4.10 można uruchomić w dowolnym
 momencie, gdy jest pod.
@@ -1616,6 +1618,52 @@ Oprócz punktów szablonu sprawdź:
 4. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
 ```
 
+#### F4.7b — urządzenie danych w SSIM i mAP (T+N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F4.7b (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F4” w §6
+oraz w docs/STATUS.md D-125, K-631, Z-150, Z-152 i „F4.7a — agregacja metryk po partiach”.
+Zakres testów: tests/train/metrics/test_image.py i test_segmentation.py (dopisane funkcje). Zakres naprawy: lunarlearn/train/metrics/utils.py
+(`_gaussian_kernel`, `_gaussian_filter`) i, jeśli to konieczne, ssim.py.
+
+K-631: `_gaussian_kernel` i `_gaussian_filter` biorą `backend.xp` zamiast modułu tablic obrazu. SSIM dla (3, 1, 6, 6) i kernel_size=3 z CuPy przy aktywnym CPU
+albo NumPy przy aktywnym GPU zgłasza TypeError, a przy zgodnym urządzeniu daje 0,6404315356813268.
+Z-150: F4.6a naprawiło wybór backendu w `_mean_average_precision` (K-625), ale testy sprawdzają tylko CuPy przy aktywnym CPU (`test_map_uses_input_device`).
+Powrót do `backend.xp` przy wejściach NumPy i aktywnym GPU nie zostałby wykryty.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają na obecnym kodzie, oznacz xfail(strict=True, reason="K-631").
+1. K-631 (marker `gpu`): SSIM z `compute` oraz `update`/`value` po 2 nierównych partiach, (a) obrazy CuPy przy aktywnym CPU, (b) obrazy NumPy przy aktywnym GPU,
+   (c) `Tensor` na GPU przy aktywnym CPU. Wynik równy SSIM na CPU w float64 z tych samych danych (tolerancja jak w testach SSIM F4.7a), stan metryki na CPU (D-125).
+   Także przykład liczbowy z K-631 i kilka losowych rozmiarów, kanałów oraz `kernel_size`/`sigma` z `test_ssim`.
+2. Z-150 (marker `gpu`, test regresji, przechodzi na obecnym kodzie): mAP z wszystkimi wejściami jako `numpy.ndarray` przy aktywnym GPU, jedno idealne trafienie,
+   `compute` i `update`/`value` dają 1,0, a wektor AP to `numpy.ndarray`.
+3. Przejrzyj pozostałe użycia `backend.xp` w `lunarlearn/train/metrics/` na danych wejściowych (np. `_inception_score_split`). Błąd potwierdzony sondą zapisz jako nowy K
+   z propozycją Z, nie dopisuj go do tego zadania.
+Kontrola czułości: obecny kod (pkt 1), `backend.xp` z powrotem w `_mean_average_precision` (pkt 2), jądro Gaussa w module obrazu, ale filtr w `backend.xp`, i odwrotnie.
+
+COMMIT 2 — naprawa. Moduł tablic wybieraj z obrazu (`backend.get_array_module`) i przekazuj go do `_gaussian_kernel` (jądro na urządzeniu obrazu, ten sam dtype
+co dziś). Zachowaj podpisy pomocników zgodne wstecz (moduł jako argument opcjonalny albo jądro z argumentu). Komentarz i docstring po angielsku.
+Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Wdrożenie dopisz do D-125.
+```
+
+##### F4.7b-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.7b na gałęzi rework: urządzenie danych w SSIM i test regresji mAP (K-631, Z-150). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F4” w §6 i prompt F4.7b. Zakres: commity z `git log --oneline --grep="^F4.7b:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Każdą metrykę z `lunarlearn/train/metrics/` przy danych na innym urządzeniu niż aktywny backend (CuPy przy CPU, NumPy przy GPU, `Tensor` na GPU przy CPU):
+   wynik jak przy zgodnym urządzeniu, stan na CPU (D-125).
+2. SSIM na co najmniej 50 losowych zestawach wobec `scipy.ndimage.gaussian_filter` na CPU i GPU.
+3. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
+```
+
 #### F4.8 — zamrażanie i FreezeManager (T)
 
 **Agent · effort:** Codex · high
@@ -1764,7 +1812,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F4 (§4): uruchom przykład 02 przez 2 epoki z `ModelCheckpoint`, `EarlyStopping` i metryką z F4.7, przerwij po epoce 1 i wznów z pliku
   w nowym procesie (lokalnie, GTX 1060 albo CPU, bez poda); wynik porównaj z przebiegiem bez przerwy;
-- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608, K-611–K-630 i K-632 są zamknięte, a D-123–D-127 wdrożone i opisane;
+- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608 i K-611–K-632 są zamknięte, a D-123–D-127 wdrożone i opisane;
 - rozpisz F5 (klasyczne ML) na podstawie szkicu z §4: tabela i sekcja „Faza F5” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F5. Przed promptami
   wykonaj sondę każdego podpakietu `ml/` wobec scikit-learn (także K-224 i K-426);
 - oceń zadanie [PLAN] F4.3 (podział na sesje, przeglądy po sesjach) i zasadę wspólnego kontraktu przed T (D-129);
@@ -1911,3 +1959,4 @@ Commit: "W{n}: ...".
 | 2026-12-22 | Przegląd F4.6N-C: nowe zadanie F4.6a (T+N, K-625–K-628) po F4.6N-C, a przed F4.7 w tabeli F4 i §6, z opcjonalnym przeglądem F4.6a-C. Zależność F4.6 → F4.6a → F4.7. K-625–K-628 w liście K F4.11. | Właściciel przyjął Z-149, która rozszerza zadanie z Z-148. mAP odrzuca tablice NumPy i CuPy (K-625), zwraca wektor AP na GPU (K-626) i zależy od typu danych przy IoU równym progowi (K-627). CorpusBLEU zależy od kolejności referencji przy remisie długości (K-628). F4.7 przekaże mAP i CorpusBLEU do `Trainer`, więc naprawa idzie przed nim. |
 | 2026-12-22 | F4.7 i przegląd F4.7-C: nowe zadanie F4.7a (T+N, K-629, K-630) po F4.7-C, a przed F4.8 w tabeli F4 i §6, z opcjonalnym przeglądem F4.7a-C. Zależność F4.7 → F4.7a. K-629 i K-630 w liście K F4.11. | Właściciel przyjął Z-151. CorpusBLEU, oba CorpusRougeL, Perplexity, SSIM i FID mają tylko `compute`, więc po partiach dają średnią wyników partii zamiast wyniku na całości (K-629), także w historii `Trainer`. `InceptionScore.update` wymaga celów, których `compute` nie przyjmuje (K-630). Zadanie ustala też zakres BLEU i RougeL dla zdań i BoxIoU bez skalara. |
 | 2026-12-22 | F4.8: K-632 dopisane do F4.8 w tabeli F4, F4.8N (lista K, mapa celów z `named_modules` i `named_parameters`), F4.8N-C (pkt 4) i listy K w F4.11. | Właściciel przyjął Z-153. `FreezeManager._get_target` szuka celu przez `getattr`, więc nazwy `0` i `0.W` z `Sequential` dają `AttributeError`, a nieznana nazwa też `AttributeError` zamiast `KeyError` z listą celów. Testy F4.8 mają już xfail K-632, więc zadanie się nie powiększa. |
+| 2026-12-22 | F4.6a i F4.7a: nowe zadanie F4.7b (T+N, K-631) z opcjonalnym przeglądem F4.7b-C, po F4.7a-C w tabeli F4 i §6. Zależność F4.7a → F4.7b, niezależne od F4.8, przed F4.11. K-631 w liście K F4.11. | Właściciel przyjął zaległe Z-150 i Z-152. SSIM liczy filtr Gaussa w `backend.xp`, więc dane na innym urządzeniu niż aktywny backend dają TypeError (K-631). Test regresji mAP z Z-150 miał trafić do opcjonalnego przeglądu F4.6a-C, którego nie wykonano. Oba dotyczą urządzenia danych w metrykach, więc idą razem w jednym krótkim zadaniu. |
