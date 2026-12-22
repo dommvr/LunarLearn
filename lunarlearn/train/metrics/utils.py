@@ -357,7 +357,7 @@ def _inception_score_split(
     logits: Tensor,
     num_splits: int = 10,
     eps: float = 1e-12
-) -> Tuple[float, float, backend.xp.ndarray]:
+) -> Tuple[float, float, np.ndarray]:
     """
     Split Inception Score.
 
@@ -369,10 +369,10 @@ def _inception_score_split(
     Returns:
         mean_IS: float
         std_IS: float
-        split_IS: xp.ndarray of shape (num_splits,)
+        split_IS: float32 NumPy array of shape (num_splits,)
     """
-    xp = backend.xp
     x = logits.data
+    xp = backend.get_array_module(x)
     N = x.shape[0]
 
     if N < num_splits:
@@ -400,10 +400,10 @@ def _inception_score_split(
 
         split_scores.append(float(xp.exp(kl_mean)))
 
-    split_scores = xp.array(split_scores, dtype=xp.float32)
+    split_scores = np.array(split_scores, dtype=np.float32)
 
-    mean_IS = float(xp.mean(split_scores))
-    std_IS = float(xp.std(split_scores))
+    mean_IS = float(np.mean(split_scores))
+    std_IS = float(np.std(split_scores))
 
     return mean_IS, std_IS, split_scores
 

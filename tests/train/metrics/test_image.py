@@ -78,14 +78,14 @@ def _assert_split_result(result, expected):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("kind,method", [
-    pytest.param("cupy", "compute", marks=pytest.mark.xfail(strict=True, reason="K-633")),
-    pytest.param("numpy", "compute", marks=pytest.mark.xfail(strict=True, reason="K-633")),
-    pytest.param("cpu_tensor", "compute", marks=pytest.mark.xfail(strict=True, reason="K-633")),
+    pytest.param("cupy", "compute"),
+    pytest.param("numpy", "compute"),
+    pytest.param("cpu_tensor", "compute"),
     pytest.param("gpu_tensor", "compute"),
-    pytest.param("cupy", "value", marks=pytest.mark.xfail(strict=True, reason="K-633")),
-    pytest.param("numpy", "value", marks=pytest.mark.xfail(strict=True, reason="K-633")),
-    pytest.param("cpu_tensor", "value", marks=pytest.mark.xfail(strict=True, reason="K-633")),
-    pytest.param("gpu_tensor", "value", marks=pytest.mark.xfail(strict=True, reason="K-633")),
+    pytest.param("cupy", "value"),
+    pytest.param("numpy", "value"),
+    pytest.param("cpu_tensor", "value"),
+    pytest.param("gpu_tensor", "value"),
 ])
 @pytest.mark.parametrize("splits", [2, 3, 10])
 def test_split_uses_input_device(lunar, gpu, kind, splits, method):
@@ -119,7 +119,7 @@ def test_split_uses_input_device(lunar, gpu, kind, splits, method):
 
 @pytest.mark.parametrize("active", [
     "cpu",
-    pytest.param("gpu", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-633")]),
+    pytest.param("gpu", marks=[pytest.mark.gpu]),
 ])
 def test_split_result_types(lunar, active, request):
     from lunarlearn.core.backend import backend
@@ -143,7 +143,6 @@ def test_split_result_types(lunar, active, request):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("active", ["cpu", "gpu"])
-@pytest.mark.xfail(strict=True, reason="K-633")
 def test_split_mixed_batches(lunar, gpu, active):
     from lunarlearn.core.backend import backend
     from lunarlearn.train.metrics import InceptionScoreSplit
