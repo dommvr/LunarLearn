@@ -209,3 +209,122 @@ def test_corpus_bleu_random_ties(lunar):
                 total += sum(counts.values())
             product *= hits / total
         assert CorpusBLEU().compute(preds, targets) == pytest.approx(penalty * product ** 0.25)
+
+
+def _check_batches(metric, preds, targets, cuts, expected, mask=None):
+    parts = [slice(a, b) for a, b in zip(cuts[:-1], cuts[1:], strict=True)]
+    assert metric.value() == 0.0
+    for order in (parts, parts[::-1]):
+        for part in order:
+            kwargs = {} if mask is None else {"mask": mask[part]}
+            metric.update(preds[part], targets[part], **kwargs)
+        assert type(metric.value()) is float
+        assert metric.value() == pytest.approx(expected, rel=1e-10)
+        metric.reset()
+        assert metric.value() == 0.0
+    kwargs = {} if mask is None else {"mask": mask}
+    assert metric.compute(preds, targets, **kwargs) == pytest.approx(expected, rel=1e-10)
+    assert metric.value() == 0.0
+
+
+def _corpus_score(preds, targets):
+    pairs = list(zip(preds, targets, strict=True))
+    length = sum(map(len, preds))
+    closest = sum(min(map(len, refs), key=lambda r: (abs(r - len(p)), r)) for p, refs in pairs)
+    product = 1.0
+    for n in (1, 2, 3):
+        hits = total = 0
+        for p, (a, b) in pairs:
+            counts = _ngram_counts(p, n)
+            limits = _ngram_counts(a, n) | _ngram_counts(b, n)
+            hits += (counts & limits).total()
+            total += counts.total()
+        product *= hits / total
+    return math.exp(min(0, 1 - closest / length)) * product ** (1 / 3)
+
+
+@pytest.mark.parametrize("name", ["CorpusBLEU", "CorpusRougeL", "CorpusRougeLMultiRef"])
+@pytest.mark.xfail(strict=True, reason="K-629")
+def test_corpus_batches(lunar, name):
+    from lunarlearn.train import metrics
+
+    rng = np.random.default_rng(629)
+    for i in range(24):
+        cuts = [0, 1, 6, 9, 11][:3 + i % 3]
+        preds = [rng.integers(5, size=rng.integers(4, 9)).tolist() for _ in range(cuts[-1])]
+        refs = [[p[:3] + rng.integers(5, size=rng.integers(1, 10)).tolist(),
+                 rng.integers(5, size=rng.integers(4, 11)).tolist()] for p in preds]
+        if name == "CorpusBLEU":
+            metric = metrics.CorpusBLEU(max_n=3)
+            expected = _corpus_score(preds, refs)
+        else:
+            metric = getattr(metrics, name)(beta=2)
+            if name == "CorpusRougeL":
+                refs = [r[:1] for r in refs]
+            expected = np.mean([max(_reference_rouge_l(p, r, 2) for r in group)
+                                for p, group in zip(preds, refs, strict=True)])
+            if name == "CorpusRougeL":
+                refs = [r[0] for r in refs]
+        _check_batches(metric, preds, refs, cuts, expected)
+
+
+@pytest.mark.parametrize("masked", [False, True])
+@pytest.mark.parametrize("tail", [(5,), (3, 5)])
+@pytest.mark.xfail(strict=True, reason="K-629")
+def test_perplexity_batches(lunar, tail, masked):
+    from lunarlearn.train.metrics import Perplexity
+
+    rng = np.random.default_rng(630)
+    for i in range(24):
+        cuts = [0, 1, 6, 9, 11][:3 + i % 3]
+        logits = rng.normal(size=(cuts[-1], *tail))
+        labels = rng.integers(5, size=logits.shape[:-1])
+        x = torch.from_numpy(logits.reshape(-1, 5))
+        y = torch.from_numpy(labels.ravel())
+        mask = None
+        if masked:
+            weights = rng.random(labels.shape)
+            weights[0] = 0
+            losses = torch.nn.functional.cross_entropy(x, y, reduction="none")
+            mean = (losses @ torch.from_numpy(weights.ravel())) / weights.sum()
+            mask = lunar.Tensor(weights)
+        else:
+            mean = torch.nn.functional.cross_entropy(x, y, reduction="sum") / y.numel()
+        _check_batches(Perplexity(), lunar.Tensor(logits), lunar.Tensor(labels, dtype=int),
+                       cuts, math.exp(mean.item()), mask)
+
+
+def test_zero_token_weight(lunar):
+    from lunarlearn.train.metrics import Perplexity
+
+    metric = Perplexity()
+    x, y = lunar.Tensor([[1., 2.]]), lunar.Tensor([0], dtype=int)
+    metric.update(x, y, mask=lunar.Tensor([0.]))
+    assert metric.value() == metric.compute(x, y, mask=lunar.Tensor([0.])) == 1.0
+
+
+@pytest.mark.xfail(strict=True, reason="K-629")
+def test_bleu_k629(lunar):
+    from lunarlearn.train.metrics import CorpusBLEU
+
+    _check_batches(CorpusBLEU(max_n=1), [[1, 2]] * 4, [[[1, 2]]] + [[[1, 3]]] * 3, [0, 1, 4], 5 / 8)
+
+
+@pytest.mark.xfail(strict=True, reason="K-629")
+def test_perplexity_k629(lunar):
+    from lunarlearn.train.metrics import Perplexity
+
+    x = lunar.Tensor([[0., 0.]] * 2 + [[0., 2.]] * 3)
+    expected = (2**2 * (1 + math.exp(2))**3)**0.2
+    _check_batches(Perplexity(), x, lunar.Tensor([0] * 5, dtype=int), [0, 2, 5], expected)
+
+
+@pytest.mark.parametrize("name", ["BLEU", "RougeL"])
+def test_sentence_updates(lunar, name):
+    from lunarlearn.train import metrics
+
+    metric = getattr(metrics, name)()
+    pairs = [("abcd", "abcd"), ("abc", "cab"), ("d", "de")]
+    for pair in pairs:
+        metric.update(*pair)
+    assert metric.value() == pytest.approx(np.mean([metric.compute(*pair) for pair in pairs]))

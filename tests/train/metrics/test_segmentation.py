@@ -358,3 +358,17 @@ def test_map_random_voc(lunar, device):
         score, vector = metric.compute(*_detection_inputs(lunar, device, images))
         assert score == pytest.approx(expected), case
         np.testing.assert_allclose(device.to_device(vector, "cpu"), ap, rtol=1e-6)
+
+
+@pytest.mark.parametrize("method", ["update", "value"])
+@pytest.mark.xfail(strict=True, reason="K-629")
+def test_box_matrix_only(lunar, method):
+    from lunarlearn.train.metrics import BoxIoU
+
+    metric = BoxIoU()
+    a = np.array([[0, 0, 1, 1]])
+    b = np.array([[0, 0, 2, 2], [1, 1, 2, 2]])
+    for score in (metric.compute, metric):
+        np.testing.assert_array_equal(score(a, b), [[0.25, 0.]])
+    with pytest.raises(TypeError, match="compute.*MeanAveragePrecision"):
+        getattr(metric, method)(*((a, b) if method == "update" else ()))

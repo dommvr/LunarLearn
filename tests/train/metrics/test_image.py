@@ -129,3 +129,110 @@ def test_fid_rank_deficient(lunar, device, samples, dim):
     # reference to about 1e-8 relative here.
     assert np.isfinite(result)
     assert result == pytest.approx(expected, rel=1e-6)
+
+
+@pytest.mark.parametrize("name", ["SSIM", "FID"])
+@pytest.mark.xfail(strict=True, reason="K-629")
+def test_image_batches(lunar, name):
+    from lunarlearn.train.metrics import FID, SSIM
+
+    rng = np.random.default_rng(629)
+    for i in range(24):
+        cuts = [0, 1, 7, 10, 12][:3 + i % 3]
+        if name == "FID":
+            metric = FID()
+            x, y = rng.normal(size=(cuts[-1], 3)), rng.normal(size=(cuts[-1] + 2, 3))
+            a, b = np.cov(x.T), np.cov(y.T)
+            expected = np.sum((x.mean(0) - y.mean(0))**2) + np.trace(a + b - 2 * sqrtm(a @ b))
+        else:
+            metric = SSIM(kernel_size=3, sigma=0.8, eps=1e-14)
+            x, y = rng.random((2, cuts[-1], 1, 5, 6))
+            expected = _ssim(x, y, 1, 3, 0.8)
+        parts = list(zip(np.split(x, cuts[1:-1]), np.split(y, cuts[1:-1]), strict=True))
+        assert metric.value() == 0.0
+        for order in (parts, parts[::-1]):
+            for left, right in order:
+                metric.update(lunar.Tensor(left), lunar.Tensor(right))
+            assert type(metric.value()) is float
+            assert metric.value() == pytest.approx(expected, rel=1e-10, abs=1e-10)
+            metric.reset()
+            assert metric.value() == 0.0
+        assert metric(lunar.Tensor(x), lunar.Tensor(y)) == pytest.approx(expected, rel=1e-10, abs=1e-10)
+
+
+@pytest.mark.xfail(strict=True, reason="K-629")
+def test_ssim_variable_sizes(lunar):
+    from lunarlearn.train.metrics import SSIM
+
+    rng = np.random.default_rng(44)
+    metric = SSIM(kernel_size=3, eps=1e-14)
+    sums = count = 0
+    for width in (4, 9):
+        x, y = rng.random((2, 2, 1, 5, width))
+        sums += x.size * _ssim(x, y, 1, 3, 1.5)
+        count += x.size
+        metric.update(lunar.Tensor(x), lunar.Tensor(y))
+    assert metric.value() == pytest.approx(sums / count, abs=1e-10)
+
+
+@pytest.mark.xfail(strict=True, reason="K-629")
+def test_fid_k629(lunar):
+    from lunarlearn.train.metrics import FID
+
+    metric = FID()
+    for n, value in [(2, 0.), (3, 2.)]:
+        metric.update(np.tile([0., value], (n, 1)), np.zeros((n, 2)))
+    # Squared mean plus sample variance of [0, 0, 2, 2, 2].
+    assert metric.value() == pytest.approx(1.2**2 + 1.2, rel=1e-10)
+
+
+@pytest.mark.xfail(strict=True, reason="K-629")
+def test_fid_singleton(lunar):
+    from lunarlearn.train.metrics import FID
+
+    metric = FID()
+    metric.update(np.zeros((2, 3)), np.ones((1, 3)))
+    with pytest.raises(ValueError):
+        metric.value()
+    metric.update(np.zeros((1, 3)), np.ones((1, 3)))
+    assert metric.value() == pytest.approx(3)
+
+
+@pytest.mark.xfail(strict=True, reason="K-629")
+def test_fid_large_mean(lunar):
+    from lunarlearn.train.metrics import FID
+
+    rng = np.random.default_rng(81)
+    x = 1e5 + rng.normal(size=(35, 4))
+    y = 1e5 + rng.normal(size=(35, 4))
+    metric = FID()
+    for a, b in zip(np.split(x, 5), np.split(y, 5), strict=True):
+        metric.update(a, b)
+    assert metric.value() == pytest.approx(metric.compute(x, y), rel=1e-8, abs=0)
+
+
+@pytest.mark.parametrize("tensor", [False, True])
+@pytest.mark.xfail(strict=True, reason="K-630")
+def test_inception_batches(lunar, device, tensor):
+    from lunarlearn.train.metrics import InceptionScore
+
+    rng = np.random.default_rng(630)
+    metric = InceptionScore()
+    assert metric.value() == 0.0
+    for i in range(24):
+        logits = rng.normal(size=(13, 4)).astype(device.DTYPE)
+        p = np.exp(logits.astype(float) - logits.max(axis=1, keepdims=True))
+        p /= p.sum(axis=1, keepdims=True)
+        expected = np.exp((p * np.log(p / p.mean(0))).sum() / len(p))
+        data = lunar.Tensor(logits) if tensor else device.xp.asarray(logits)
+        parts = np.split(np.arange(13), [1, 5, 8][:1 + i % 3])
+        for order in (parts, parts[::-1]):
+            metric.update(data[order[0]], None)
+            for part in order[1:]:
+                metric.update(data[part])
+            tol = 1e-6 if logits.dtype == np.float32 else 1e-10
+            assert type(metric.value()) is float
+            assert metric.value() == pytest.approx(expected, rel=tol)
+            assert metric.compute(data) == pytest.approx(expected, rel=tol)
+            metric.reset()
+            assert metric.value() == 0.0

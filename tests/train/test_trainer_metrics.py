@@ -233,3 +233,67 @@ def test_epoch_metrics_random_batches(seed):
     batches.clear()
     result = trainer.evaluate(val, return_dict=True)
     assert result == pytest.approx({"loss": result["loss"], "acc": result["acc"], **oracle(batches)}, abs=1e-12)
+
+
+@pytest.mark.parametrize("name", [
+    pytest.param("ppl",
+                 marks=pytest.mark.xfail(strict=True, reason="K-629"),
+                 ),
+    pytest.param("fid",
+                 marks=pytest.mark.xfail(strict=True, reason="K-629"),
+                 ),
+    pytest.param("bleu",
+                 marks=pytest.mark.xfail(strict=True, reason="K-629"),
+                 ),
+    pytest.param("inception",
+                 marks=pytest.mark.xfail(strict=True, reason="K-630"),
+                 ),
+])
+def test_dataset_metrics(name):
+    import torch
+    from scipy.linalg import sqrtm
+    from scipy.special import rel_entr, softmax
+
+    from lunarlearn.train.metrics import FID, InceptionScore, Perplexity
+
+    def features(preds, targets):
+        return preds, np.eye(3)[targets.numpy().astype(int)]
+
+    def tokens(preds, targets):
+        labels = targets.numpy().astype(int)
+        return [[0, int(y)] for y in labels], [[[0, 2]] for _ in labels]
+
+    def reference(batches):
+        scores, labels = (np.concatenate(parts) for parts in zip(*batches, strict=True))
+        labels = labels.astype(np.int64)
+        if name == "ppl":
+            loss = torch.nn.functional.cross_entropy(torch.from_numpy(scores), torch.from_numpy(labels))
+            return np.exp(loss.item())
+        if name == "bleu":
+            return (1 + np.mean(labels == 2)) / 2
+        if name == "inception":
+            p = softmax(scores, axis=1)
+            return np.exp(rel_entr(p, p.mean(0)).sum() / len(p))
+        targets = np.eye(3)[labels]
+        a, b = np.cov(scores.T), np.cov(targets.T)
+        return np.sum((scores.mean(0) - targets.mean(0))**2) + np.trace(a + b - 2 * sqrtm(a @ b)).real
+
+    metrics = {
+        "ppl": Metric(Perplexity()),
+        "inception": Metric(InceptionScore()),
+        "fid": Metric(FID(), transform=features),
+        "bleu": Metric(CorpusBLEU(max_n=1), transform=tokens),
+    }
+    batches = []
+    trainer = _trainer({name: metrics[name]}, batches)
+    train, val = _loader(9), _loader(6)
+    trainer.train(train, val, epochs=1)
+    assert [len(x) for x, _ in batches] == [4, 4, 1, 4, 2]
+    record = trainer.history.records[0]
+    # The one-hot covariance has a zero eigenvalue.
+    tol = 1e-6 if name == "fid" else 1e-10
+    assert record[name] == pytest.approx(reference(batches[:3]), rel=tol)
+    assert record["val_" + name] == pytest.approx(reference(batches[3:]), rel=tol)
+    batches.clear()
+    result = trainer.evaluate(val, return_dict=True)
+    assert result[name] == pytest.approx(reference(batches), rel=tol)
