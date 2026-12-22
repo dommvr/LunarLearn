@@ -39,10 +39,8 @@ class _Model(Module):
 
 
 @pytest.mark.parametrize("policy,initial,expected", [
-    pytest.param({"freeze_until": 2}, False, [True, True, False, False],
-                 marks=pytest.mark.xfail(strict=True, reason="K-590")),
-    pytest.param({"freeze_until": 0}, True, [False] * 4,
-                 marks=pytest.mark.xfail(strict=True, reason="K-590")),
+    pytest.param({"freeze_until": 2}, False, [True, True, False, False]),
+    pytest.param({"freeze_until": 0}, True, [False] * 4),
     ({"unfreeze_at": 2}, True, [True, True, False, False]),
     ({"freeze_from": 2}, False, [False, False, True, True]),
 ])
@@ -58,7 +56,6 @@ def test_policy_boundaries(policy, initial, expected):
         assert not any(p.frozen for p in model.head.parameters())
 
 
-@pytest.mark.xfail(strict=True, reason="K-591")
 def test_freeze_preserves_tracking():
     model = _Model()
     model.body.b.requires_grad = False
@@ -70,7 +67,6 @@ def test_freeze_preserves_tracking():
         assert not model.body.b.requires_grad
 
 
-@pytest.mark.xfail(strict=True, reason="K-591")
 def test_first_update_excludes_frozen_gradients():
     model = _Model()
     manager = FreezeManager(model)
@@ -86,12 +82,10 @@ def test_first_update_excludes_frozen_gradients():
     np.testing.assert_allclose(model.body.b.data, initial - 0.1)
 
 
-@pytest.mark.xfail(strict=True, reason="K-590")
 def test_manager_is_callback():
     assert issubclass(FreezeManager, Callback)
 
 
-@pytest.mark.xfail(strict=True, reason="K-590")
 def test_two_policies_by_name():
     model = _Model()
     manager = FreezeManager(model)
@@ -104,7 +98,6 @@ def test_two_policies_by_name():
         assert not model.head.W.frozen
 
 
-@pytest.mark.xfail(strict=True, reason="K-632")
 @pytest.mark.parametrize("target", ["0", "0.W"])
 def test_sequential_names(target):
     model = Sequential(_Model().body)
@@ -116,7 +109,6 @@ def test_sequential_names(target):
     assert params["0.b"].frozen is (target == "0")
 
 
-@pytest.mark.xfail(strict=True, reason="K-632")
 def test_unknown_name_lists_available_targets():
     model = _Model()
     manager = FreezeManager(model)
@@ -128,7 +120,6 @@ def test_unknown_name_lists_available_targets():
             assert name in str(error.value)
 
 
-@pytest.mark.xfail(strict=True, reason="K-590")
 def test_step_requires_epoch():
     with pytest.raises(TypeError):
         FreezeManager(_Model()).step()
@@ -261,7 +252,7 @@ def _train(cls, schedule, *, callback=False, checkpoint=None):
 @pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
 # Missing callback methods (K-590) mask changes to requires_grad (K-591).
 @pytest.mark.parametrize("callback", [
-    False, pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-590")),
+    False, pytest.param(True),
 ])
 def test_thaw_matches_torch(cls, device, callback):
     if device == "gpu":
@@ -276,7 +267,6 @@ def test_existing_moments_pause(cls):
 
 
 # K-591 is also hidden until the manager supports callbacks.
-@pytest.mark.xfail(strict=True, reason="K-590")
 def test_resume_at_thaw_without_callback_state(tmp_path):
     uninterrupted = _train(AdamW, [True, True, False, False], callback=True)
     resumed = _train(AdamW, [True, True, False, False], callback=True, checkpoint=tmp_path / "state.npz")

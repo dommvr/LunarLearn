@@ -335,13 +335,14 @@ class BaseOptimizer(Stateful):
         raise NotImplementedError
 
     def zero_grad(self, params):
-        """Clear gradients by setting them to None.
+        """Set every supplied gradient to None, even after tracking stops.
+
+        Frozen parameters can still accumulate gradients during backward.
+        Clear them too so the first update after thawing uses fresh gradients.
 
         Args:
             params (Iterable[Parameter | dict]): Parameters or descriptors
                 from `Module.parameters(with_layer=True)`.
         """
-        for desc in params:
-            param = desc["param"] if isinstance(desc, dict) else desc
-            if isinstance(param, Parameter) and param.requires_grad:
-                param.grad = None
+        for param, _ in self._parameter_entries(params):
+            param.zero_grad()

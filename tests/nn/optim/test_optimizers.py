@@ -497,9 +497,7 @@ def test_optimizer_zero_grad_clears_backward_gradients(lunar, with_layer):
 
 
 @pytest.mark.parametrize("clear,tracking,frozen", [
-    pytest.param(clear, tracking, frozen, marks=(
-        pytest.mark.xfail(strict=True, reason="K-591") if not tracking and clear != "module" else ()
-    ))
+    pytest.param(clear, tracking, frozen)
     for clear in ("module", "optimizer", "with_layer")
     for tracking, frozen in ((True, True), (False, True), (False, False))
 ])

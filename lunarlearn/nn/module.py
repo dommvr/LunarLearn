@@ -479,19 +479,19 @@ class Module(Stateful):
         )
 
     def freeze(self):
-        """Freeze all parameters in this module."""
+        """Block optimizer updates and weight decay without changing gradient tracking or training mode."""
         for p in self.parameters():
             p.frozen = True
 
     def unfreeze(self):
-        """Unfreeze all parameters in this module."""
+        """Allow optimizer updates again, preserving each parameter's gradient tracking flag."""
         for p in self.parameters():
             p.frozen = False
 
     def zero_grad(self):
-        """Set gradients to zero."""
+        """Clear gradients of all returned parameters, including frozen ones and those with tracking off."""
         for p in self.parameters():
-            p.grad = None
+            p.zero_grad()
 
     def summary(self, input_shape: tuple = None, as_dict: bool = False):
         """

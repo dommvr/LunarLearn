@@ -31,6 +31,9 @@ class Parameter(Stateful):
       precision alone leaves the copy in the master dtype.
     - Casts grads back to the master dtype during backward
 
+    Gradient tracking belongs to the master tensor. Set `frozen` to skip
+    optimizer updates without changing how autograd tracks the weights.
+
     Args:
         data (array-like or Tensor): Initial weights of any shape.
         requires_grad (bool): Track gradients of the master weights. Defaults to True.
@@ -42,13 +45,12 @@ class Parameter(Stateful):
         _check_real(data)
         self.master = Tensor(data, requires_grad=requires_grad, dtype=backend.DTYPE)
         # A parameter's tracking flag is independent of no_grad and the input tensor.
-        self.master.requires_grad_(requires_grad)
+        self.requires_grad = requires_grad
         if getattr(self.master, "_checkpoint_scope", None) is not None:
             # A lazily initialized master survives the checkpoint's no-grad forward.
             self.master._checkpoint_scope = None
         self.compute = self._compute_copy()
         self._share_activation_hooks()
-        self.requires_grad = requires_grad
 
         self.unit_axes = None
         self.normalization = None
@@ -181,9 +183,16 @@ class Parameter(Stateful):
         for name in self._state_fields:
             if name in state:
                 setattr(self, name, state[name])
-        if "requires_grad" in state:
-            self.master.requires_grad_(self.requires_grad)
-        
+
+    @property
+    def requires_grad(self):
+        """Get or set whether autograd tracks the master weights (bool)."""
+        return self.master.requires_grad
+
+    @requires_grad.setter
+    def requires_grad(self, value):
+        self.master.requires_grad_(value)
+
     @property
     def data(self):
         """Get or set the master weight array in its current dtype and device."""

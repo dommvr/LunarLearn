@@ -7,7 +7,6 @@ from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 
 
-@pytest.mark.xfail(strict=True, reason="K-591")
 def test_requires_grad_reads_master(lunar):
     p = lunar.Parameter([1.5], requires_grad=False)
     p.master.requires_grad_(True)
@@ -15,7 +14,6 @@ def test_requires_grad_reads_master(lunar):
     assert p.state_dict()["requires_grad"] is True
 
 
-@pytest.mark.xfail(strict=True, reason="K-591")
 def test_requires_grad_controls_backward(lunar):
     p = lunar.Parameter([[0.5, -2.0]])
     weight = to_torch(p.data)
