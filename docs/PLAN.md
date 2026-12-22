@@ -401,7 +401,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.4a | T+N | Po przeglądzie F4.4N-C: `NaN` nigdy nie jest najlepszym wynikiem w EarlyStopping i ModelCheckpoint, a `gradient_check` nie odrzuca poprawnych gradientów przez zaokrąglenia straty (D-132) | logika D-132 odtworzona w teście, gradienty z PyTorcha | K-609, K-610 | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F4.4b | T+N | Po F4.4 (Z-142): `Sequential` i `ModuleList` zapisują i wczytują własne pola ustawień (`training`, w `ModuleList` także pola `BaseLayer`), stan bez tych pól wczytuje się jak dotąd (D-123) | `torch.nn.Sequential` i `ModuleList`: tryb po `load_state_dict` wynika z zapisu, D-123 pkt 1 | K-608 | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F4.5 | T, N | Metryki klasyfikacji i regresji: `BaseMetric`, Accuracy, Precision, Recall, F1, TopK, AUROC, AUPRC, MSE, MAE, RMSE, R2 | `sklearn.metrics` | K-581–K-584, K-611–K-618 (N) | Codex · high, C: Claude Code · high |
-| F4.6 | T, N | Pozostałe metryki: IoU, Dice, BoxIoU, mAP, Perplexity, BLEU, CorpusBLEU, ROUGE-L, SSIM, FID, Inception Score | sklearn, torch, scipy, wzory z publikacji | K-023, K-585–K-587, K-593, K-619, K-620 (Z-146) | Codex · high, C: Claude Code · high |
+| F4.6 | T, N | Pozostałe metryki: IoU, Dice, BoxIoU, mAP, Perplexity, BLEU, CorpusBLEU, ROUGE-L, SSIM, FID, Inception Score | sklearn, torch, scipy, wzory z publikacji | K-023, K-585–K-587, K-593 (zamknięte w F4.5N), K-619, K-620 (Z-146), K-621–K-624 (N, Z-147) | Codex · high, C: Claude Code · high |
 | F4.7 | F | Metryki w `Trainer`: historia, pasek postępu, `logs` callbacków, `evaluate` | sklearn na predykcjach z tych samych partii | — | Codex · high, C: Claude Code · high |
 | F4.8 | T, N | Zamrażanie: `requires_grad` zgodne z masterem, `zero_grad`, polityki FreezeManager, FreezeManager jako callback | pętla torch z `requires_grad_(False)` | K-590, K-591 | T: Codex · high, N: Codex · xhigh, C: Claude Code · xhigh |
 | F4.9 | T, N | Regularyzatory aktywacji (D-127) | kara w torch na wyjściu warstwy | K-398 | Codex · high, C: Claude Code · high |
@@ -1406,17 +1406,26 @@ Dla pkt 8–9 (na kopii z tymczasową poprawką): sumy regresji w typie wejścia
 
 ```text
 Zadanie F4.6N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F4” w §6.
-Napraw: K-023, K-585, K-586, K-587, K-593, K-619 i K-620 oraz wszystkie xfaile dodane w F4.6. Kontrakt: D-125 i prompt F4.6.
-Zakres zmian: pliki metryk z zakresu F4.6 i ich pomocniki w lunarlearn/train/metrics/utils.py, a dla K-619 i K-620 także basemetric.py
+Napraw: K-023, K-585, K-586, K-587, K-619–K-624 oraz wszystkie xfaile dodane w F4.6. Kontrakt: D-125 i prompt F4.6.
+K-593 jest już zamknięte (F4.5N, `42baeeb`), xfaile mAP wynikają z K-023 i K-622 (Z-147). Przeczytaj w docs/STATUS.md K-621–K-624 i sekcję „F4.6”.
+Zakres zmian: pliki metryk z zakresu F4.6 i ich pomocniki w lunarlearn/train/metrics/utils.py, a dla K-619, K-620 i K-624 także basemetric.py
 i pomocniki klasyfikacji w utils.py (`_counts`, `_ranking_arrays`, `_curve_counts`).
 - K-585: indeksy całkowite (`xp.arange` na tablicach albo `ops.arange` z typem całkowitym), wynik w float.
 - K-586: n-gramy jako krotki tokenów bez rzutowania na `int`. `Tensor` i tablice zamień na listy przed liczeniem.
 - K-587: pierwiastek z Σ1·Σ2 jako `sqrtm` iloczynu niesymetrycznego. W NumPy i CuPy przez `sqrt(Σ1)·Σ2·sqrt(Σ1)` (symetryczny, PSD) i ślad, bez dodawania eps
   do wartości własnych. Wzór opisz w komentarzu.
 - K-023: zdefiniuj albo zaimportuj brakujące nazwy z modułów definiujących.
-- K-619: `_RegressionMetric` sumuje co najmniej w `float32` (`xp.result_type(dtype, xp.float32)`). Wejścia float32 i float64 liczą się jak dotąd.
+- K-619: `_RegressionMetric` sumuje co najmniej w `float32` (`xp.result_type(dtype, xp.float32)` w gałęzi zmiennoprzecinkowej). Wejścia float32 i float64 liczą się
+  jak dotąd. Zachowaj obecną promocję wejść całkowitych i `bool` do `float64` (Z-147): samo `result_type(dtype, float32)` dałoby dla `int8`, `int16` i `uint8` tylko `float32`.
 - K-620: walidacja celów w `_counts` i `_ranking_arrays` (zakres `[0, C)`, w gałęzi binarnej {0, 1}) oraz `NaN` w wynikach rankingu, z czytelnym `ValueError`.
   Zachowanie poprawnych wejść z D-125 bez zmian. Dopisz walidację do docstringów metryk.
+- K-621: dla logitów IoU i Dice biorą liczbę klas C z szerokości logitów, nie z największej zaobserwowanej etykiety. Puste klasy końcowe wchodzą do wektora i średniej macro.
+- K-622: IoU, Dice i `_box_iou` rozpakowują `.data` tylko z `Tensor`, a backend dobierają z danych (`backend.get_array_module`, D-125). Tablice NumPy i CuPy przechodzą bez zmian.
+- K-623: wektor wyników klas zwracany jako `numpy.ndarray` na CPU (`backend.to_device(..., "cpu")`), także dla wejść z GPU.
+- K-624: IoU i Dice sumują liczniki klas (część wspólna, suma, liczba pikseli) po partiach i redukują dopiero w `value` (wzorzec `_BatchMetric` z basemetric.py, jak metryki klasyfikacji z F4.5N, D-125),
+  zamiast średniej wyników partii.
+- mAP (Z-147): po K-023 i K-622 testy mAP z F4.6 przechodzą. Uruchom je też z `--runxfail` przed usunięciem markerów, żeby ujawnić wtórne błędy, i sprawdź sondą
+  mAP z pudełkami jako `numpy.ndarray`, `Tensor` oraz na GPU (CuPy). Błąd spoza listy zapisz jako K.
 Usuń przy okazji B905 i F821 w zmienianych plikach (AGENTS.md §6).
 ```
 
@@ -1434,6 +1443,9 @@ Oprócz punktów szablonu sprawdź:
 2. BLEU i ROUGE-L na losowych zdaniach wobec niezależnej implementacji wzoru, w tym zdania krótsze od n.
 3. mAP z losowymi pudełkami wobec niezależnej implementacji definicji z docstringu.
 4. K-619 i K-620: walidacja nie odrzuca poprawnych wejść z D-125. Powtórz losową sondę klasyfikacji i regresji z przeglądu F4.5N-C (CPU i GPU) oraz `float16`.
+   Regresja dla wejść `int8`, `int16`, `uint8` i `bool` liczy się w `float64` (Z-147).
+5. K-621–K-624: IoU i Dice na losowych maskach w kilku partiach (puste klasy końcowe, partia 1, ostatnia niepełna) wobec sklearn na całości, wejścia jako `Tensor`,
+   `numpy.ndarray` i CuPy, wektor klas jako `numpy.ndarray` na CPU.
 ```
 
 #### F4.7 — metryki w `Trainer` (F)
@@ -1611,7 +1623,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F4 (§4): uruchom przykład 02 przez 2 epoki z `ModelCheckpoint`, `EarlyStopping` i metryką z F4.7, przerwij po epoce 1 i wznów z pliku
   w nowym procesie (lokalnie, GTX 1060 albo CPU, bez poda); wynik porównaj z przebiegiem bez przerwy;
-- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608 i K-611–K-620 są zamknięte, a D-123–D-127 wdrożone i opisane;
+- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608 i K-611–K-624 są zamknięte, a D-123–D-127 wdrożone i opisane;
 - rozpisz F5 (klasyczne ML) na podstawie szkicu z §4: tabela i sekcja „Faza F5” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F5. Przed promptami
   wykonaj sondę każdego podpakietu `ml/` wobec scikit-learn (także K-224 i K-426);
 - oceń zadanie [PLAN] F4.3 (podział na sesje, przeglądy po sesjach) i zasadę wspólnego kontraktu przed T (D-129);
@@ -1754,3 +1766,4 @@ Commit: "W{n}: ...".
 | 2026-12-21 | F4.5: K-611–K-618 dopisane do F4.5 w tabeli F4 i do promptu F4.5N (lista K, błędy zasłonięte, przebieg z `--runxfail` po naprawie formatów wejść) oraz do listy K w F4.11. | Właściciel przyjął Z-145. Testy F4.5 wykryły osiem błędów poza K-581–K-584: `.data` na tablicy, brak `trapz` w NumPy 2, trapezy zamiast average precision, RMSE i R² liczone po wszystkich wyjściach, krotka z CuPy, `backend.xp` dla tensorów CPU, brak progu dla binarnych (N,) i rangi remisów w AUROC. Część z nich zasłaniają inne. |
 | 2026-12-21 | Z-142: nowe zadanie F4.4b (T+N, K-608) po F4.4a w tabeli F4 i §6, z opcjonalnym przeglądem F4.4b-C. Zależy tylko od F4.1, dowolnie przed F4.11. K-608 w liście K F4.11. | Właściciel zlecił agentowi decyzję w sprawie Z-142; agent przyjął propozycję. `Sequential` i `ModuleList` jako jedyne moduły nie zapisują własnego `training` (a `ModuleList` także pól `BaseLayer`), więc po odczycie tryb kontenera różni się od trybu dzieci, wbrew D-123 pkt 1. Naprawa to jedna metoda w `nn/container.py`, a odczyt starszych stanów bez tych pól już zapewnia D-123. |
 | 2026-12-22 | Przegląd F4.5N-C: K-619 i K-620 dopisane do F4.6 w tabeli F4, F4.6 (zakres o basemetric.py i pomocniki klasyfikacji, pkt 8–9, kontrola czułości), F4.6N (lista K, zakres i sposób naprawy), F4.6N-C (pkt 4) i listy K w F4.11. | Właściciel przyjął Z-146. Regresja sumuje w typie wejścia, więc `float16` daje `inf`, a cele spoza zakresu klas giną bez błędu, także etykiety w `Tensor` bez `dtype`. F4.6N i tak zmienia `utils.py`, więc osobne zadanie byłoby zbędne. |
+| 2026-12-22 | F4.6: K-621–K-624 dopisane do F4.6 w tabeli F4, F4.6N (lista K, sposób naprawy, mAP po K-023 i K-622 z `--runxfail`, promocja typów całkowitych przy K-619), F4.6N-C (pkt 4–5) i listy K w F4.11. K-593 oznaczone jako zamknięte. | Właściciel przyjął Z-147. Testy F4.6 wykryły cztery błędy masek: liczba klas z etykiet zamiast z logitów, `.data` na tablicach, wektor klas na GPU i średnią wyników partii zamiast sumy liczników. mAP zależy od obsługi tablic w `_box_iou`, a proponowane w K-619 `result_type(dtype, float32)` zdegradowałoby małe typy całkowite do `float32`. |

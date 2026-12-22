@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-22 — F4.6, testy metryk, K-621–K-624, pilna Z-147.
+Ostatnia aktualizacja: 2026-12-22 — Z-147 przyjęta (K-621–K-624 w F4.6N); wcześniej F4.6, testy metryk.
 
 ---
 
@@ -1458,4 +1458,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-144 | 2026-12-21 | Przegląd F4.4N-C, Claude Code | W F4.4a dodać K-610: `gradient_check` przyjmuje też różnicę mniejszą niż poziom zaokrągleń, np. `10 * eps * max(1, abs(L)) / epsilon`. Domyślne argumenty z D-124 zostają. Tańszy wariant: `tolerance=1e-5` domyślnie, co zmienia D-124. Test: modele z K-610 dają `True`, gradient × 1,1 nadal `False`. | zrealizowana w F4.4a (D-132) |
 | Z-145 | 2026-12-21 | F4.5, Codex | W F4.5N uwzględnić wszystkie K-611–K-618, także K-617 zasłonięte przez K-582. Sprawdzić z --runxfail po naprawie formatów wejść, żeby ujawnić wtórne błędy. | przyjęta (właściciel, 2026-12-21) → PLAN.md: F4.5 w tabeli F4, prompt F4.5N (K-611–K-618, przebieg z `--runxfail`), lista K w F4.11. Zrealizowana w F4.5N. |
 | Z-146 | 2026-12-22 | Przegląd F4.5N-C, Claude Code | Dopisać K-619 i K-620 do F4.6 (xfail) i F4.6N (naprawa), bo F4.6N i tak zmienia `utils.py` i korzysta z `BaseMetric`. Testy: MSE, RMSE, MAE i R² dla `float16` wobec wzoru w float64; `ValueError` dla celów spoza `[0, C)` w gałęzi etykiet, argmax i binarnej (także etykiety w `Tensor` bez `dtype`); `NaN` w AUROC i AUPRC daje `ValueError`. Wariant: osobne krótkie zadanie F4.5a (T+N, Codex · medium) przed F4.7. | przyjęta (właściciel, 2026-12-22) → PLAN.md: F4.6 w tabeli F4, prompty F4.6 (pkt 8–9), F4.6N, F4.6N-C (pkt 4), lista K w F4.11. |
-| Z-147 | 2026-12-22 | F4.6, Codex | W F4.6N uwzględnić K-621–K-624 i sprawdzić mAP po naprawie obsługi tablic w BoxIoU. Przy K-619 zachować promocję typów całkowitych do float64. K-593 już zamknięte. | pilna |
+| Z-147 | 2026-12-22 | F4.6, Codex | W F4.6N uwzględnić K-621–K-624 i sprawdzić mAP po naprawie obsługi tablic w BoxIoU. Przy K-619 zachować promocję typów całkowitych do float64. K-593 już zamknięte. | przyjęta (właściciel, 2026-12-22) → PLAN.md: F4.6 w tabeli F4, prompt F4.6N (K-621–K-624, mAP po K-023 i K-622 z `--runxfail`, promocja typów całkowitych do `float64` przy K-619), F4.6N-C (pkt 4–5), lista K w F4.11. |
