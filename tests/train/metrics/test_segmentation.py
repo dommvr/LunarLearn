@@ -222,6 +222,24 @@ def test_map_inputs(lunar, device, kind, stream):
 
 
 @pytest.mark.gpu
+def test_map_numpy_with_active_gpu(lunar, gpu):
+    from lunarlearn.core.backend import backend
+    from lunarlearn.train.metrics import MeanAveragePrecision
+
+    backend.use_gpu(warmup=False)
+    metric = MeanAveragePrecision(1)
+    box = np.array([[0, 0, 4, 4]], dtype=np.float32)
+    label = np.array([0])
+    inputs = ([box], [np.ones(1, dtype=np.float32)], [label], [box], [label])
+    result = metric.compute(*inputs)
+    metric.update(*inputs)
+    for score, vector in (result, metric.value()):
+        assert score == pytest.approx(1.0)
+        assert isinstance(vector, np.ndarray)
+        np.testing.assert_allclose(vector, [1.0])
+
+
+@pytest.mark.gpu
 def test_map_uses_input_device(lunar, gpu):
     from lunarlearn.train.metrics import MeanAveragePrecision
 

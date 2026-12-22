@@ -159,6 +159,47 @@ def test_image_batches(lunar, name):
         assert metric(lunar.Tensor(x), lunar.Tensor(y)) == pytest.approx(expected, rel=1e-10, abs=1e-10)
 
 
+@pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-631")
+@pytest.mark.parametrize("kind", ["cupy", "numpy", "tensor"])
+@pytest.mark.parametrize("channels,scale,size,sigma", [(1, 1, 3, 1.5), (1, 1, 11, 1.5), (3, 255, 5, 0.8)])
+def test_ssim_uses_input_device(lunar, gpu, kind, channels, scale, size, sigma):
+    from lunarlearn.core.backend import backend
+    from lunarlearn.train.metrics import SSIM
+
+    if size == 3:
+        # K-631 recorded only the shape and score. This ramp and its dimmed
+        # copy reproduce that score with the independent SciPy formula.
+        x = np.linspace(0.25, 1, 108).reshape(3, 1, 6, 6)
+        y = x * 0.4801361948516087
+    else:
+        rng = np.random.default_rng(631 + size)
+        height, width = rng.integers(size, size + 6, size=2)
+        x, y = (scale * rng.random((2, 3, channels, height, width))).astype(np.float32)
+    metric = SSIM(data_range=scale, kernel_size=size, sigma=sigma, eps=1e-14)
+    left, right = x.astype(np.float64), y.astype(np.float64)
+    reference = _ssim(left, right, scale, size, sigma)
+    if size == 3:
+        assert reference == pytest.approx(0.6404315356813268, abs=1e-10)
+    expected = pytest.approx(reference, rel=1e-10, abs=1e-10)
+    assert metric.compute(left, right) == expected
+
+    if kind == "numpy":
+        backend.use_gpu(warmup=False)
+    elif kind == "cupy":
+        x, y = gpu.asarray(x), gpu.asarray(y)
+    else:
+        x, y = (lunar.Tensor(a, device="gpu", dtype=a.dtype) for a in (x, y))
+
+    assert metric.compute(x, y) == expected
+    assert metric.value() == 0.0
+    for part in (slice(1), slice(1, None)):
+        metric.update(x[part], y[part])
+        total, count = metric._state
+        assert type(total) is float and type(count) is int
+    assert metric.value() == expected
+
+
 def test_ssim_variable_sizes(lunar):
     from lunarlearn.train.metrics import SSIM
 
