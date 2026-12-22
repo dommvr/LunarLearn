@@ -414,6 +414,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.9b | T+N | Po przeglądzie F4.9N-C (Z-158, D-136 pkt 3–5): `ModuleList` liczy własną karę aktywacji przez `BaseLayer.__call__` i zapisuje jej stan, `FisherLogit` liczy na urządzeniu wyjścia, kara aktywacji jako `regularizer` warstwy albo parametru daje `TypeError` na starcie `Trainer.train` także bez globalnej kary wag | kara w torch na wyjściu kontenera, wzór λ·Σ p(1 − p) w float64, D-127 | K-639, K-642, K-643 | Codex · medium, C: Claude Code · high (opcjonalny) |
 | F4.9c | T+N | Po przeglądzie F4.9N-C (Z-159, D-136 pkt 6–7): drugi forward `Noise` w trybie `consistency` nie zbiera kar potomków i powtarza wywołanie z tymi samymi pozostałymi argumentami, a gdy nie da się go powtórzyć, zgłasza czytelny błąd | λ·mean((f(x + σε) − f(x))²) w torch z tym samym ε, σ = 0 daje karę 0 | K-640, K-641 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F4.10 | S | Pomiar AMP (Z-095) i benchmark CPU vs GPU, skrypt `scripts/benchmark.py` | profil CuPy, zdarzenia CUDA | — | Codex · high · pod RTX 4090 |
+| F4.10a | T+N | Po F4.10 (Z-162 pkt 1, D-137 pkt 1): sumy z rozproszeniem (`add.at`) do bufora float16 liczą w typie mastera i rzutują raz na końcu: backward `slice` z tablicą indeksów (`Embedding` pod AMP), `gather`, `pad`, `repeat`, col2im (1D–3D i transpozycje), `_linear_resize`. 4096 razy gradient 1 na jednym wierszu daje 4096, a nie 2048 | suma w float64 (torch `index_add_`), `scripts/benchmark.py --ops embedding` przed i po | K-645 | Codex · high · pod RTX 4090 do pomiaru (bez poda GTX 1060), C: Claude Code · high (opcjonalny) |
 | F4.11 | R | Punkt kontrolny F4 → rozpisanie F5 | | | Claude Code · xhigh |
 
 **Zależności:** F4.0 przed F4.1 (krótszy STATUS.md dla wszystkich dalszych zadań). F4.1 → F4.1a → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.3a → F4.4 (ModelCheckpoint wznawia przez stan RNG z F4.3), F4.4 → F4.4a → F4.7 (metryki trafiają do EarlyStopping i ModelCheckpoint), F4.4 → F4.8 (protokół callbacków).
@@ -425,13 +426,14 @@ F4.9 → F4.9a → F4.9b → F4.9c, wszystkie przed F4.11. Kolejno, bo zmieniaj�
 także na `ModuleList` po F4.9b. Nie zależą od F4.10, więc mogą iść przed nim, gdy nie ma poda.
 F4.4b zależy tylko od F4.1 i może iść w dowolnym momencie przed F4.11.
 F4.5 → F4.6 (kontrakt `BaseMetric`) → F4.6a → F4.7 (mAP i CorpusBLEU w `Trainer`). F4.9 zależy tylko od F4.1 i może iść wcześniej, gdy inne zadanie utknie. F4.10 można uruchomić w dowolnym
-momencie, gdy jest pod.
+momencie, gdy jest pod. F4.10 → F4.10a (K-645, D-137), przed F4.11.
 
 **Kryterium ukończenia fazy:** model, optymalizator i trening zapisane do pliku i wczytane w nowym procesie dają ten sam dalszy trening na CPU i GPU.
 Callbacki, metryki i FreezeManager działają w `Trainer`. K z tabeli są zamknięte. Callbacki, metryki, FreezeManager i logi mają w STATUS.md §3 co najmniej L2.
 
 Pomiar AMP (Z-095) w F4.10: w F3.27 obecny i stary kod na tym samym podzie dały ten sam czas (±3%). Wolniejsze wyniki AMP względem F3.6 i F3.13 wynikały z hosta.
 AMP wydłuża krok M3 o ok. 57% (49,95 wobec 31,91 ms) i epokę M2 o ok. 6% (13,3 wobec 12,5 s). Wynik pomiaru wybiera optymalizacje dla F8.
+Wynik F4.10: ok. 80% spowolnienia M3 to sumy atomowe w float16 w backwardzie `Embedding` (K-645, F4.10a), reszta to narzut hosta. Kolejność optymalizacji F8: D-137.
 
 ### F5 — Klasyczne ML  *(szkic)*
 
@@ -511,7 +513,12 @@ Backlog z STATUS.md §7, każda funkcja jako zadanie F (TDD). Na końcu: pochodn
 odmrożenie regularyzatorów, także `Contractive` (reszta K-398, D-127, podpis `activity_loss` z D-136 pkt 7: K-644, Z-161); kwantyzacja (odmrożenie, K-021).
 Razem z D-008: pełna obsługa kar aktywacji wewnątrz segmentu `checkpoint` (D-136 pkt 1, wariant (b) z Z-157). Rekalkulacja dodaje gradient kary
 do gradientu segmentu zamiast odkładać karę na listę, co wymaga zmiany `checkpoint`. Do tego czasu taka kara daje `NotImplementedError` (F4.9a).
-Kolejność optymalizacji (w tym wyłączanie gradientu wag zamrożonych, D-126) wybiera pomiar F4.10.
+Kolejność optymalizacji (D-137, Z-162, pomiar „F4.10” w STATUS.md; K-645 naprawia wcześniej F4.10a):
+(1) K-646: jedna kontrola skończoności gradientów na urządzeniu, wspólna dla skalera AMP i `GradientProcessor`, a normy tylko wtedy, gdy są potrzebne;
+(2) im2col/col2im: indeksy buforowane dla (kształt, kernel, krok, dylatacja), `col2im` jako suma po kH·kW przesunięciach zamiast `add.at` po indeksach każdego elementu;
+(3) Adam łączony (jeden kernel na parametr albo wiele tensorów naraz); (4) LayerNorm i BatchNorm łączone; (5) attention: rotary, maska przyczynowa i reshape z buforowaniem;
+(6) rzutowania AMP: wagi w float16 raz na krok; (7) GELU na CPU bez `x ** 3`; (8) D-126 (pomijanie gradientu zamrożonych wag) na końcu, bo M1–M3 nie mają zamrożonych parametrów.
+Każdy krok mierzy `scripts/benchmark.py` przed i po: te same kształty, `--profile`, a na podzie `nsys`.
 
 **Własne kernele CUDA dla wybranych operacji [PLAN]** (D-026). P: Claude Code · xhigh, E: Codex · xhigh.
 Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4.
@@ -523,6 +530,8 @@ Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4.
   ReLU bez zysku (to już jeden kernel CuPy), softmax 128×10 ~3× szybciej, ale 65536×64 ~6× wolniej (jeden wątek
   na wiersz). Zysk daje łączenie wielu kroków w jedno przejście. Przed kernelami sprawdź tańsze
   poprawki: zbędne kopie `astype` w `elementwise_op`, aktywacje składane z wielu op-ów w `nn/activations/`.
+  Pomiar F4.10 na kodzie biblioteki (RTX 4090, D-137): M3 zależy od hosta (kernele 12 z 30 ms kroku), M2 od im2col/col2im (15 z 20 ms kerneli).
+  Kandydaci według udziału: col2im/im2col, krok Adama (21 kerneli na parametr), LayerNorm/BatchNorm, rotary. GELU nie występuje w M1–M3.
 - *Zakres:* ReLU (najprostszy przykład), GELU (forward i backward, jeden węzeł autogradu), krok Adama,
   softmax (przykład, kiedy kernel szkodzi; w bibliotece tylko wersja szybsza od CuPy).
 - *Do ustalenia w etapie P:* miejsce kodu (propozycja: `core/backend/kernels.py`), sposób wyboru wersji
@@ -2077,6 +2086,61 @@ AGENTS.md §4.1 i opis F4.10 w docs/PLAN.md §4. Przebiegi na podzie przez `pyth
 Na końcu `pytest` i `ruff check lunarlearn tests scripts`. Poda nie zatrzymuj, w raporcie podaj czasy przebiegów (UTC) i stan poda z MCP.
 ```
 
+#### F4.10a — sumy z rozproszeniem w typie mastera (T+N)
+
+**Agent · effort:** Codex · high · **pod RTX 4090** do pomiaru po naprawie (bez poda pomiar na GTX 1060, a brakujące przebiegi zapisz w STATUS.md)
+
+```text
+Zadanie F4.10a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F4” w §6,
+prompt F4.10 oraz w docs/STATUS.md D-137, K-645, Z-162 i sekcję „F4.10 — pomiar AMP (Z-095) i benchmark CPU vs GPU”.
+Kontrakt: D-137 pkt 1. Nie projektuj go od nowa.
+Zakres testów: nowy plik tests/core/tensor/test_scatter_add_precision.py (albo dopisane funkcje w istniejącym pliku testów tych op-ów) i tests/amp/test_amp.py.
+Zakres naprawy: lunarlearn/core/tensor/ops.py (backward `slice`, `gather`, `pad`, `repeat`), lunarlearn/core/tensor/utils.py (`_scatter_add_flat`,
+`_linear_resize`), ewentualnie jeden wspólny pomocnik w core/tensor/utils.py.
+
+K-645: pod AMP `Embedding` indeksuje tablicę float16, a backward `slice` sumuje gradienty powtarzających się ID przez `xp.add.at` na buforze float16.
+Tak samo col2im pod AMP. Operacje atomowe float16 na tych samych adresach się kolejkują: backward `Embedding` 65×128 dla ID 64×128 o częstościach tekstu
+trwa 11,15 ms wobec 0,052 ms w float32 (RTX 4090), ok. 80% spowolnienia M3 z AMP. Suma tysięcy składników w float16 traci też dokładność: od 2048
+dodanie 1 zaokrągla się z powrotem do 2048.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają na obecnym kodzie, oznacz xfail(strict=True, reason="K-645").
+1. Na CPU w float16 (NumPy `add.at` też sumuje w float16): `W[x]` dla `W` (4, 8) w float16 z `requires_grad`, x z 4096 powtórzeniami ID 1 i 3 innymi ID,
+   backward z gradientem 1: wiersz 1 gradientu = 4096 (dokładnie), pozostałe wiersze jak suma w float64 z torch `index_add_` po rzutowaniu na float16.
+   To samo dla `gather` (oś 0 i `dim=None`), `pad` w trybie z sumowaniem (`reflect`, `symmetric` albo ten, który używa `add.at`), `repeat` i col2im
+   (`ops.col2im` 2D dla okien nakładających się co najmniej 2048 razy albo mniejszy przypadek z wartościami, na których float16 zaokrągla sumę częściową).
+   Wynik ma dtype float16 jak dziś. Bufor float32 i float64: wynik jak dziś (bez nowego rzutowania).
+2. Marker `gpu`: te same przypadki na CuPy, oraz `Embedding` pod `autocast` ze stratą skalowaną przez `amp.scale_loss`: gradient W (master float32)
+   równy sumie w float64 w tolerancji jednego zaokrąglenia float16 wyniku, także przy skali 65536 bez przepełnienia tam, gdzie suma mieści się w float16.
+3. Bez zmian: kolejność sumowania nie wpływa na wynik w float32 (dotychczasowe testy `slice`, `gather`, `pad`, `repeat`, im2col przechodzą bez zmian).
+Kontrola czułości: suma w float16 tylko w jednym z miejsc z zakresu, rzutowanie po każdym składniku zamiast na końcu, bufor pomocniczy dla float32 z innym dtype wyniku,
+pominięcie transpozycji col2im.
+
+COMMIT 2 — naprawa według D-137 pkt 1.
+- Każda suma z rozproszeniem do bufora float16 (`backend.C_DTYPE`) liczy w `backend.DTYPE` i rzutuje wynik raz, na końcu, na dtype bufora.
+  Dla float32 i float64 kod działa jak dziś. Polityka AMP (`FP16_SAFE`), dtype gradientów i publiczne API bez zmian.
+- Komentarz przy pomocniku wyjaśnia oba powody: dokładność (2048 + 1 = 2048 w float16) i szybkość (operacje atomowe float16 na tych samych adresach).
+Pomiar: `python scripts/benchmark.py --device gpu --suite ops --ops embedding conv2d_im2col` i `--suite models --models m2 m3` przed i po naprawie (pod: przez `start`,
+nazwy `F4.10a-<wariant>`; bez poda GTX 1060 z zastrzeżeniem o zegarze z STATUS.md „F4.10”). Oczekiwanie: backward `Embedding` z AMP blisko float32, krok M3 z AMP ok. 35 ms
+na RTX 4090. Wyniki z urządzeniem i wersją kodu w STATUS.md. Na końcu `pytest`, `pytest -m "gpu and not slow"`, na podzie pełne `pytest -m gpu`,
+i `ruff check lunarlearn tests scripts`. Wdrożenie dopisz do D-137.
+```
+
+##### F4.10a-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.10a na gałęzi rework: sumy z rozproszeniem w typie mastera (K-645, Z-162, D-137 pkt 1).
+Zmiany napisał inny agent. Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wstęp „Faza F4” w §6 i prompt F4.10a. Zakres: commity z `git log --oneline --grep="^F4.10a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Wszystkie wywołania `add.at` i `_scatter_add_flat` w `lunarlearn/core/` (`grep`), także 1D i 3D oraz transpozycje: żadne nie sumuje już w float16.
+2. Bufor float16 poza AMP (jawny dtype float16) i tablice nieciągłe (`reshape(-1)` jako widok w `gather`): wynik trafia do właściwego bufora.
+3. Pomiar z `scripts/benchmark.py` w STATUS.md: urządzenie, wersja kodu, M3 z AMP i bez.
+4. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
+```
+
 #### F4.11 — punkt kontrolny F4 (R)
 
 **Agent · effort:** Claude Code · xhigh
@@ -2088,11 +2152,11 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F4 (§4): uruchom przykład 02 przez 2 epoki z `ModelCheckpoint`, `EarlyStopping` i metryką z F4.7, przerwij po epoce 1 i wznów z pliku
   w nowym procesie (lokalnie, GTX 1060 albo CPU, bez poda); wynik porównaj z przebiegiem bez przerwy;
-- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608 i K-611–K-643 są zamknięte, a D-123–D-127, D-134 i D-136 wdrożone i opisane;
+- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608, K-611–K-643 i K-645 są zamknięte, a D-123–D-127, D-134, D-136 i D-137 pkt 1 wdrożone i opisane;
 - rozpisz F5 (klasyczne ML) na podstawie szkicu z §4: tabela i sekcja „Faza F5” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F5. Przed promptami
   wykonaj sondę każdego podpakietu `ml/` wobec scikit-learn (także K-224 i K-426);
 - oceń zadanie [PLAN] F4.3 (podział na sesje, przeglądy po sesjach) i zasadę wspólnego kontraktu przed T (D-129);
-- na podstawie F4.10 zaproponuj kolejność optymalizacji w F8;
+- sprawdź, czy kolejność optymalizacji F8 z D-137 pkt 2 pasuje do pomiaru po F4.10a (`scripts/benchmark.py --device gpu`, jeśli jest pod), i w razie zmian zaproponuj Z;
 - sprawdź czas `pytest` (limit 2 min) i `pytest -m "gpu and not slow"`;
 - zaproponuj merge `rework` → `main` po F4. Sam go nie wykonuj.
 Commit po akceptacji: "plan: checkpoint F4".
@@ -2239,3 +2303,4 @@ Commit: "W{n}: ...".
 | 2026-12-22 | F4.7b: nowe zadanie F4.7c (T+N, K-633) z opcjonalnym przeglądem F4.7c-C, po F4.7b-C w tabeli F4 i §6. Zależność F4.7b → F4.7c, niezależne od F4.8 i F4.9, przed F4.11. K-633 w liście K F4.11. | Właściciel przyjął Z-154. InceptionScoreSplit liczy wynik i łączy partie w `backend.xp`, więc logity na innym urządzeniu niż aktywny backend dają TypeError albo wektor wyników na niewłaściwym urządzeniu (K-633). Naprawa powtarza wzorzec SSIM z F4.7b: moduł z logitów, stan i wektor wyników podziałów na CPU (D-125). |
 | 2026-12-22 | Przegląd F4.8N-C: nowe zadanie F4.8a (T+N, K-634–K-636) z opcjonalnym przeglądem F4.8a-C, po F4.8N-C, a przed F4.9 w tabeli F4 i §6. Zależność F4.8 → F4.8a. K-634–K-636 i D-134 w liście F4.11. | Właściciel przyjął pilną Z-155 z wariantami (a), zapisanymi jako D-134. W modelu z leniwymi warstwami FreezeManager nie działa w epoce 0 (K-634). Przetwarzanie gradientów widzi gradienty zamrożonych parametrów, więc `clip_norm` i wykrywanie NaN odbiegają od torch z `requires_grad=False` (K-635). Kilka argumentów w jednym `add` ma złe pierwszeństwo i brak walidacji (K-636). |
 | 2026-12-22 | Przegląd F4.9N-C: nowe zadania F4.9a (T+N, K-637, K-638), F4.9b (T+N, K-639, K-642, K-643) i F4.9c (T+N, K-640, K-641), każde z opcjonalnym przeglądem C, po F4.9N-C w tabeli F4 i §6. Zależność F4.9 → F4.9a → F4.9b → F4.9c, przed F4.11, niezależnie od F4.10. K-637–K-643 i D-136 w liście F4.11. Szkic F8: pełna obsługa kar aktywacji w `checkpoint` razem z D-008. | Właściciel przyjął Z-157 (wariant (a) dla K-637), Z-158 i Z-159, zapisane jako D-136. Kara aktywacji wewnątrz `checkpoint` ginie po cichu, a `LRFinder` jej nie liczy (K-637, K-638). `ModuleList` omija `BaseLayer.__call__`, `FisherLogit` tworzy jedynkę na aktywnym urządzeniu, a kara aktywacji jako `regularizer` przechodzi bez błędu bez globalnej kary wag (K-639, K-642, K-643). Drugi forward `Noise` dubluje kary potomków i gubi pozostałe argumenty (K-640, K-641). Trzy zadania zamiast jednego, bo tak proponowały Z, a każde dotyczy innej ścieżki kodu. |
+| 2026-12-23 | F4.10: nowe zadanie F4.10a (T+N, K-645, D-137 pkt 1) z opcjonalnym przeglądem F4.10a-C po F4.10, a przed F4.11 w tabeli F4 i §6. Zależność F4.10 → F4.10a. Szkic F8: kolejność optymalizacji z D-137 pkt 2, uwaga z pomiaru w [PLAN] kerneli CUDA. F4.11: K-645 i D-137 w liście, sprawdzenie kolejności zamiast jej wyboru. | Właściciel przyjął Z-162 (D-137). Pomiar F4.10 pokazał, że ok. 80% spowolnienia M3 z AMP to sumy atomowe float16 w backwardzie `Embedding`, a reszta to narzut hosta. K-645 to mała zmiana w `ops`/`utils` i błąd dokładności, więc idzie przed F4.11 jak seria F4.9a–c. |
