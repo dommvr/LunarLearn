@@ -310,7 +310,8 @@ def test_embedding_gradient_sums_repeated_ids_in_master_precision(lunar, gpu, gp
     with gpu_amp.autocast():
         out = layer(lunar.Tensor(ids, dtype=np.int64))
         assert out.dtype == np.float16
-        loss = lunar.ops.sum(out.astype(np.float32) * weight)
+    # The loss stays in float32: a float16 multiply would receive the scale 65536 as inf.
+    loss = lunar.ops.sum(out.astype(np.float32) * weight)
     gpu_amp.scale_loss(loss).backward()
 
     grad = layer.W.grad
