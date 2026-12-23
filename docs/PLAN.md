@@ -417,7 +417,8 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.10a | T+N | Po F4.10 (Z-162 pkt 1, D-137 pkt 1): sumy z rozproszeniem (`add.at`) do bufora float16 liczą w typie mastera i rzutują raz na końcu: backward `slice` z tablicą indeksów (`Embedding` pod AMP), `gather`, `pad`, `repeat`, col2im (1D–3D i transpozycje), `_linear_resize`. 4096 razy gradient 1 na jednym wierszu daje 4096, a nie 2048 | suma w float64 (torch `index_add_`), `scripts/benchmark.py --ops embedding` przed i po | K-645 | Codex · high · pod RTX 4090 do pomiaru (bez poda GTX 1060), C: Claude Code · high (opcjonalny) |
 | F4.10b | S+N | Po F4.10 (D-138): drobne przyspieszenia bez zmiany wyników. Wątki BLAS na podzie według limitu cgroup (Z-163), sześcian w GELU bez ogólnego `power` na CPU, kąty rotary i maska przyczynowa z bufora zamiast liczenia w każdym forwardzie | torch (`gelu(approximate="tanh")`, attention z rotary), wynik identyczny z obliczonym bez bufora, `scripts/benchmark.py` przed i po | — | Codex · high · pod RTX 4090 do pomiaru (bez poda GTX 1060 i CPU), C: Claude Code · high (opcjonalny) |
 | F4.10c | T+N | Po F4.10b (K-646, D-138): krok `Trainer` bez synchronizacji na każdy parametr (jedna kontrola skończoności i jedna norma na krok w `GradientProcessor` i w skalerze AMP); rzutowania AMP zmierzone na krok, zbędne usunięte bez zmiany polityki `FP16_SAFE`; w docstringach AMP opis, kiedy daje zysk | torch (krok z AMP i bez, `GradScaler`), licznik odczytów na host, `scripts/benchmark.py --profile` | K-646 | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
-| F4.10d | T+N | Po F4.10c (D-138): im2col i col2im 1D–3D, grupowane i transponowane, jako pętla po przesunięciach jądra (wycinki z krokiem) zamiast tablic indeksów liczonych w każdym wywołaniu i `add.at` po każdym elemencie | torch `unfold`/`fold`, `conv1d`–`conv3d` i `conv_transpose1d`–`3d` z backwardem, `check_grad` w float64, `scripts/benchmark.py` | — | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
+| F4.10c2 | T+N | Po F4.10c (Z-166, D-138): rdzeń nie kopiuje tablic bez potrzeby. `astype(..., copy=False)` na wejściach operacji, wyniki operacji opakowane w `Tensor` bez kopii (konstruktor publiczny i operacje zwracające widok nadal kopiują), backward `log_softmax` i `max`/`min` bez float64 | `shares_memory`, wyniki bitowo jak przed zmianą, torch (remisy w `max`), `scripts/benchmark.py` z `--casts` i `m3l` | — | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
+| F4.10d | T+N | Po F4.10c2 (D-138): im2col i col2im 1D–3D, grupowane i transponowane, jako pętla po przesunięciach jądra (wycinki z krokiem) zamiast tablic indeksów liczonych w każdym wywołaniu i `add.at` po każdym elemencie | torch `unfold`/`fold`, `conv1d`–`conv3d` i `conv_transpose1d`–`3d` z backwardem, `check_grad` w float64, `scripts/benchmark.py` | — | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
 | F4.10e | T+N | Po F4.10d (D-138): mniej kerneli w gorących miejscach. Krok `Adam` w miejscu z korekcją obciążenia jako liczbą Pythona, LayerNorm i BatchNorm z jednym węzłem autogradu i analitycznym backwardem | torch (`Adam`, `layer_norm`, `BatchNorm1d`–`3d` z running stats), `check_grad` w float64, `scripts/benchmark.py` | — | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
 | F4.11 | R | Punkt kontrolny F4 → rozpisanie F5 | | | Claude Code · xhigh |
 
@@ -430,7 +431,7 @@ F4.9 → F4.9a → F4.9b → F4.9c, wszystkie przed F4.11. Kolejno, bo zmieniaj�
 także na `ModuleList` po F4.9b. Nie zależą od F4.10, więc mogą iść przed nim, gdy nie ma poda.
 F4.4b zależy tylko od F4.1 i może iść w dowolnym momencie przed F4.11.
 F4.5 → F4.6 (kontrakt `BaseMetric`) → F4.6a → F4.7 (mAP i CorpusBLEU w `Trainer`). F4.9 zależy tylko od F4.1 i może iść wcześniej, gdy inne zadanie utknie. F4.10 można uruchomić w dowolnym
-momencie, gdy jest pod. F4.10 → F4.10a (K-645, D-137) → F4.10b → F4.10c → F4.10d → F4.10e (optymalizacje, D-138), wszystkie przed F4.11.
+momencie, gdy jest pod. F4.10 → F4.10a (K-645, D-137) → F4.10b → F4.10c → F4.10c2 (Z-166) → F4.10d → F4.10e (optymalizacje, D-138), wszystkie przed F4.11.
 Kolejno, bo każde mierzy stan „przed” na kodzie po poprzednim, a F4.10d przepisuje col2im, które zmienia F4.10a. Bez poda zmiany, testy i pomiar idą na GTX 1060 i CPU,
 a brakujące przebiegi RTX 4090 trafiają do STATUS.md.
 
@@ -2152,7 +2153,7 @@ Oprócz punktów szablonu sprawdź:
 
 #### Optymalizacje F4.10b–F4.10e — wspólne zasady (D-138)
 
-Cztery zadania wprowadzają zmiany z pomiaru F4.10 (D-137 pkt 2, STATUS.md „F4.10 — pomiar AMP”). Każdy prompt zaczyna się od przeczytania tych zasad.
+Pięć zadań (F4.10b, F4.10c, F4.10c2, F4.10d, F4.10e) wprowadza zmiany z pomiaru F4.10 (D-137 pkt 2, STATUS.md „F4.10 — pomiar AMP”) i F4.10c (Z-166). Każdy prompt zaczyna się od przeczytania tych zasad.
 - **Cel:** krótszy krok treningu przy tych samych wynikach i tym samym publicznym API. Nowa wersja ma być co najmniej tak czytelna jak stara. Komentarz w kodzie
   wyjaśnia matematykę i to, dlaczego tak jest szybciej, bo to materiał na stronę. Bez własnych kerneli (`ElementwiseKernel`, `RawKernel`, `cupy.fuse`):
   to zadanie [PLAN] w F8 (D-026).
@@ -2278,6 +2279,71 @@ Oprócz punktów szablonu sprawdź:
 4. Pomiar w STATUS.md: urządzenie, wersja kodu, kopie GPU→host przed i po.
 ```
 
+#### F4.10c2 — zbędne kopie tablic w rdzeniu (T+N)
+
+**Agent · effort:** Codex · xhigh · **pod RTX 4090** (bez poda GTX 1060, a brakujące przebiegi zapisz w STATUS.md)
+
+```text
+Zadanie F4.10c2 (typ T+N, optymalizacja). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj „Optymalizacje F4.10b–F4.10e — wspólne zasady” w §6,
+wstęp „Faza F4”, a w docs/STATUS.md D-138 (z uzupełnieniem Z-166), Z-166 i sekcję „F4.10c” (listę rzutowań i tabelę wariantów A–D).
+Zakres: lunarlearn/core/tensor/ops.py i lunarlearn/core/tensor/tensor.py oraz testy w tests/core. Warstw, optymalizatorów i polityki AMP nie zmieniaj.
+
+W kroku M3 z AMP rdzeń robi 847 kopii tablic bez zmiany typu, bez AMP też robi ich setki. Są z dwóch źródeł: `astype(dtype)` kopiuje także wtedy,
+gdy typ się zgadza, a `Tensor.__init__` kopiuje każdy wynik operacji, choć operacja właśnie utworzyła nową tablicę.
+Kod po F4.10c wobec wariantu C (samo `copy=False` w ops.py) i D (C i konstruktor bez kopii), RTX 4090, ms bez AMP / z AMP: M3 27,96 / 32,15 → C 26,21 / 30,24 → D 23,15 / 26,99,
+m3l 125,36 / 92,34 → C 108,42 / 80,75 → D 90,95 / 64,74. D to górna granica: pomija też kopie z pkt 2b, a jego poprawności nie sprawdzano.
+
+1. Wejścia operacji (jeden commit). `astype(dtype, copy=False)` w forwardzie `_unary_op`, `elementwise_op`, `where`, `matmul` i `dot`.
+   Funkcja `op` przekazana do `elementwise_op` albo `elementwise_unary_op` może zwrócić swoje wejście (np. `lambda x: x`) albo zmienić je w miejscu.
+   Pierwszy przypadek chroni kopia w konstruktorze, dopóki pkt 2 jej nie pominie. Drugi sprawdź w wywołaniach w repo i opisz w docstringu, że `op` nie może zmieniać wejścia.
+2. Wyniki operacji (jeden commit). Prywatny pomocnik (np. `Tensor._from_result(array, ...)`) tworzy tensor bez kopiowania tablicy, której dtype już się zgadza.
+   Pola, flaga `requires_grad` i rejestracja w `_checkpoint_scope` mają być takie same jak w konstruktorze, najlepiej przez wspólny kod.
+   a) Używaj go tylko tam, gdzie operacja tworzy nową tablicę (arytmetyka, `matmul`, redukcje, `concatenate`, `where`, softmax, im2col). Dotyczy to też `Tensor._copy`,
+      które dostaje gotową kopię (`clone`, `astype`, `to`). Uwaga na `astype(copy=False)` i przenoszenie na to samo urządzenie: zwracają wejście bez kopii.
+   b) Operacje, które mogą zwrócić widok albo samo wejście, zostają przy kopii: `reshape`, `flatten`, `transpose`, `squeeze`, `expand_dims`, `slice`, `split`, `flip`,
+      `broadcast_to`, `op` zwracające wejście. Dla każdego wywołania `Tensor(...)` w ops.py ustal, do której grupy należy. W razie wątpliwości zostaw kopię.
+      Zmierz osobno, ile dałoby pominięcie kopii także tutaj (kopia kodu poza repo, wariant obok „po”). Wynik zapisz jako Z, bez wdrażania:
+      tensor współdzielący pamięć z wejściem to zmiana zachowania i decyduje o niej właściciel.
+   c) Publiczny `Tensor(data)` i `detach()` nadal kopiują. Kontrakt konstruktora („Values to copy”) zostaje.
+   d) Backward niektórych operacji trzyma w domknięciu tę samą tablicę `data` (np. `exp`, `log_softmax`, `max`). Po zmianie jest to tablica wyniku, więc
+      `out.data[...] = ...` między forwardem a backwardem zepsuje gradient. Sprawdź w `lunarlearn/` wszystkie zmiany tensorów w miejscu (`.data[...] =`, `.data +=`, `-=`,
+      `out=`), także w hookach aktywacji. Jeśli któraś dotyczy wyniku operacji, a nie liścia, zatrzymaj się i opisz przypadek. Jeśli nie, opisz tę zasadę
+      w docstringu `Tensor` i w STATUS.md §5.
+3. Backward `log_softmax` i `max`/`min` bez float64 (jeden commit). Liczba remisów ma dtype int64, więc float32 / int64 liczy się w float64 i dopiero potem wraca
+   do float32. Rzutuj liczbę remisów na dtype gradientu. Dla float16 dziel w `backend.DTYPE` i rzutuj raz na końcu, bo float16 nie reprezentuje
+   dokładnie liczb powyżej 2048. Sprawdź, czy ten sam wzorzec jest w innych backwardach w ops.py.
+Testy (commit 1, przechodzą na obecnym kodzie, dopisz brakujące):
+- własność pamięci: dla każdej operacji z rejestru w tests/core wynik nie współdzieli pamięci z żadnym wejściem (`shares_memory`), także gdy wejście ma już docelowy dtype,
+  oraz dla `op` zwracającego wejście, `clone`, `detach`, `astype` i `to` na to samo urządzenie. CPU, a na GPU float32 i AMP;
+- `Tensor(array)` nie współdzieli pamięci z tablicą użytkownika, a zmiana tablicy po utworzeniu tensora go nie zmienia;
+- operacja nie zmienia danych wejścia, także gdy to samo wejście występuje dwa razy (`x * x`, `x @ x.T`);
+- zmiana wag w miejscu między krokami (`param.data -= ...`) nie zmienia wcześniejszych wyników ani zachowanego `y.data`;
+- `checkpoint`, `no_grad`, `retain_grad` i hooki aktywacji na wynikach operacji, bez zmian;
+- backward `max`, `min` i `log_softmax` przy remisach wobec torch i wzoru, w float32, float64 i na GPU w float16 (`max`).
+Kontrola czułości: wynik `reshape`, `transpose` i `slice` bez kopii, `op` zwracające wejście bez kopii, konstruktor `Tensor(array)` bez kopii, `clone` bez kopii,
+pomocnik bez rejestracji w `_checkpoint_scope`, pomocnik gubiący `dtype`, liczba remisów bez uwzględnienia osi.
+Pomiar: przed i po, `--suite models --amp both`, `--models m3l --amp both`, `--profile m3`, `--casts --models m2 m3` (liczba kopii bez zmiany typu), pula pamięci,
+a także CPU poda (`--device cpu --suite models`). Podaj zysk po pkt 1 i po pkt 2 osobno. Punkt odniesienia dla F4.10d i F4.10e to wynik po tym zadaniu.
+Punkt stopu, oprócz wspólnych: zmiana wymaga współdzielenia pamięci z wejściem albo psuje bitową zgodność wyników w pkt 1 i 2 (pkt 3 może zmienić ostatni bit).
+```
+
+##### F4.10c2-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.10c2 na gałęzi rework: zbędne kopie tablic w rdzeniu (Z-166, D-138).
+Zmiany napisał inny agent. Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wspólne zasady optymalizacji i prompt F4.10c2. Zakres: commity z `git log --oneline --grep="^F4.10c2:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Każde wywołanie pomocnika bez kopii dostaje nową tablicę, a nie widok ani wejście, także dla kształtów brzegowych (0-d, puste, rozmiar 1), tego samego dtype i tego samego urządzenia.
+2. Żadna zmiana w miejscu w `lunarlearn/` (optymalizatory, `SpectralNorm`, `HessianTrace`, `load_state_dict`, `train/callbacks/gradient_check.py`) nie trafia w tablicę używaną przez backward albo przez inny tensor.
+3. Tensor z pomocnika ma te same pola co z konstruktora i działa w `checkpoint`, `no_grad` i hookach.
+4. Wyniki i gradienty M1–M3 po kilku krokach są bitowo takie same przed pkt 1 i po pkt 2 (CPU, float32 i float64).
+5. Pomiar w STATUS.md: urządzenie, wersja kodu, zysk po pkt 1 i 2 osobno, wariant z widokami zapisany jako Z.
+```
+
 #### F4.10d — im2col i col2im bez tablic indeksów (T+N)
 
 **Agent · effort:** Codex · xhigh · **pod RTX 4090** (bez poda GTX 1060, a brakujące przebiegi zapisz w STATUS.md)
@@ -2389,7 +2455,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F4 (§4): uruchom przykład 02 przez 2 epoki z `ModelCheckpoint`, `EarlyStopping` i metryką z F4.7, przerwij po epoce 1 i wznów z pliku
   w nowym procesie (lokalnie, GTX 1060 albo CPU, bez poda); wynik porównaj z przebiegiem bez przerwy;
-- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608, K-611–K-643, K-645 i K-646 są zamknięte, a D-123–D-127, D-134, D-136, D-137 pkt 1 i D-138 wdrożone i opisane;
+- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608, K-611–K-643, K-645 i K-646 są zamknięte, a D-123–D-127, D-134, D-136, D-137 pkt 1 i D-138 (z uzupełnieniem Z-166) wdrożone i opisane;
 - rozpisz F5 (klasyczne ML) na podstawie szkicu z §4: tabela i sekcja „Faza F5” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F5. Przed promptami
   wykonaj sondę każdego podpakietu `ml/` wobec scikit-learn (także K-224 i K-426);
 - oceń zadanie [PLAN] F4.3 (podział na sesje, przeglądy po sesjach) i zasadę wspólnego kontraktu przed T (D-129);
@@ -2544,3 +2610,4 @@ Commit: "W{n}: ...".
 | 2026-12-23 | F4.10: nowe zadanie F4.10a (T+N, K-645, D-137 pkt 1) z opcjonalnym przeglądem F4.10a-C po F4.10, a przed F4.11 w tabeli F4 i §6. Zależność F4.10 → F4.10a. Szkic F8: kolejność optymalizacji z D-137 pkt 2, uwaga z pomiaru w [PLAN] kerneli CUDA. F4.11: K-645 i D-137 w liście, sprawdzenie kolejności zamiast jej wyboru. | Właściciel przyjął Z-162 (D-137). Pomiar F4.10 pokazał, że ok. 80% spowolnienia M3 z AMP to sumy atomowe float16 w backwardzie `Embedding`, a reszta to narzut hosta. K-645 to mała zmiana w `ops`/`utils` i błąd dokładności, więc idzie przed F4.11 jak seria F4.9a–c. |
 | 2026-12-23 | Optymalizacje z pomiaru F4.10: nowe zadania F4.10b (S+N: wątki BLAS na podzie, Z-163, sześcian w `power`, bufor rotary i maski), F4.10c (T+N: K-646 i rzutowania AMP, opis zysku z AMP, model `m3l` w benchmarku), F4.10d (T+N: im2col i col2im bez tablic indeksów) i F4.10e (T+N: Adam w miejscu, LayerNorm i BatchNorm z jednym węzłem), ze wspólnymi zasadami i przeglądami C, po F4.10a, a przed F4.11. Szkic F8: zostają D-126 i [PLAN] kerneli CUDA. F4.11: K-646, D-138 i porównanie pomiaru po F4.10e. | Polecenie właściciela: prompty do zmian przyspieszających AMP i pracę bez AMP, zebrane w kilka zadań (D-138). Małe zmiany są razem w F4.10b, a zmiany w rdzeniu (im2col, normalizacje) mają osobne zadania z testami ochronnymi i przeglądem. |
 | 2026-12-23 | F4.10b: Z-165 w szkicu F7, przy zadaniu zoo NLP (maska przyczynowa `CausalScaledDotProductAttention` z bufora F4.10b). | Właściciel przyjął Z-165. Kernel używany przez GPT-2 i LLaMA nadal buduje maskę w każdej warstwie i każdym forwardzie. M1–M3 go nie używają, więc zmiana nie wpływa na F4.10c–F4.10e i może poczekać na testy zoo. |
+| 2026-12-23 | F4.10c: nowe zadanie F4.10c2 (T+N, Z-166) z zalecanym przeglądem F4.10c2-C po F4.10c, a przed F4.10d w tabeli F4 i §6. Zależność F4.10c → F4.10c2 → F4.10d. D-138 z uzupełnieniem w liście F4.11. | Właściciel przyjął Z-166. Kopie tablic bez zmiany typu to do 17% kroku M3 i do 30% kroku `m3l` (górna granica), także bez AMP. Idzie przed F4.10d, bo zmienia punkt odniesienia pomiarów F4.10d i F4.10e. Operacje zwracające widok zostają przy kopii, bo współdzielenie pamięci z wejściem zmienia zachowanie. |
