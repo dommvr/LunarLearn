@@ -11,7 +11,7 @@ import numpy as np
 import lunarlearn.core.backend.backend as backend
 from .parameter import Parameter
 from .tensor import Tensor, _record_checkpoint_inputs
-from .utils import _scatter_sum_dtype, ensure_tensor, normalize_index, unbroadcast, promote_dtype
+from .utils import _pack_sample_last, _scatter_sum_dtype, ensure_tensor, normalize_index, unbroadcast, promote_dtype
 
 
 def _array_module(*operands):
@@ -1839,7 +1839,7 @@ def _reshape_impl(a: Tensor, new_shape) -> Tensor:
         if not a.requires_grad:
             return
         
-        grad_a = grad_out.reshape(a.shape)
+        grad_a = _pack_sample_last(grad_out).reshape(a.shape)
         a._accumulate_grad(grad_a)
 
     _record_backward(out, _backward, a)

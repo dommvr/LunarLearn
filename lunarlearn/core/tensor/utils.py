@@ -521,6 +521,45 @@ def _prod(xs):
     return int(p)
 
 
+# Elements of the last axis copied together by `_pack_sample_last`. Typical L1 data caches
+# have 8 to 12 ways, so 8 cache lines whose addresses map to the same set still fit at once.
+# With 16, a gradient of shape (128, 32, 32, 32) took 30 times longer on an 8-way cache.
+_COPY_BLOCK = 8
+
+
+def _pack_sample_last(a):
+    """Copy a CPU view with widely spaced elements on its last axis into C order, in blocks.
+
+    A gradient (N, C, H, W) transposed to (C, H, W, N) is such a view. Neighbors on its
+    last axis lie C*H*W elements apart. NumPy copies in the order of the result, so it
+    reads one element from each of the N samples before it returns to the first one.
+    Each read needs a different cache line, and when the distance is a power of two, all
+    these lines compete for the same few places in the cache. They evict one another
+    before their remaining elements are read, so almost every read goes to slower memory.
+
+    A block of a few samples keeps all its lines in the cache, and each line then serves
+    several consecutive positions. The values do not change, only the order of copying.
+
+    Args:
+        a (xp.ndarray): Array to copy.
+
+    Returns:
+        xp.ndarray: New C-contiguous array, or `a` itself when blocks would not help: on
+            the GPU, for a contiguous array and when another axis has a larger stride.
+    """
+    if backend.get_array_module(a) is not np or a.flags.c_contiguous:
+        return a
+    # The stride of an axis with one element is never used.
+    others = [abs(step) for step, size in zip(a.strides[:-1], a.shape[:-1], strict=True) if size > 1]
+    if not others or abs(a.strides[-1]) <= max(others):
+        return a
+    out = np.empty(a.shape, dtype=a.dtype)
+    for start in range(0, a.shape[-1], _COPY_BLOCK):
+        block = slice(start, start + _COPY_BLOCK)
+        out[..., block] = a[..., block]
+    return out
+
+
 def _scatter_sum_dtype(dtype):
     """Return the dtype in which to accumulate repeated indices for a buffer of `dtype`.
 
