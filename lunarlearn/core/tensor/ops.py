@@ -901,9 +901,20 @@ def _power_impl(a: Tensor, b: Tensor) -> Tensor:
     a = ensure_tensor(a, like=b)
     b = ensure_tensor(b, like=a)
     xp = _array_module(a, b)
+    op = xp.power
+    if b.device == "cpu" and b.data.ndim == 0 and not b.requires_grad:
+        # NumPy computes a general power like exp(b * log(a)), one costly call per element.
+        # a * a and a * a * a equal it up to rounding and need only one or two multiplications
+        # in the same dtype. On the GPU, power is one cheap kernel, and reading b there would
+        # make Python wait for all queued work.
+        exponent = b.data.item()
+        if exponent == 2:
+            op = lambda base, _: base * base
+        elif exponent == 3:
+            op = lambda base, _: base * base * base
     return elementwise_op(
         a, b,
-        op=xp.power,
+        op=op,
         grad_fn=lambda grad, base, exponent: _power_grads(grad, base, exponent, b.requires_grad),
         name="power"
     )
