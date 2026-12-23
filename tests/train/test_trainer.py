@@ -705,3 +705,94 @@ def test_callback_stop_training(stop_at):
         trainer.train(loader, epochs=5)
         assert trainer.trained_epochs == len(trainer.history.records) == target
         assert events == [(i, j) for i in range(start, target) for j in (0, 1, "end")] + ["done"]
+
+
+# K-646: host reads per step. A read of a GPU array makes the host wait for the GPU.
+
+
+class _HostReads(np.ndarray):
+    """NumPy array that counts how often its values are turned into Python objects."""
+
+    count = 0
+
+    def __array_wrap__(self, array, context=None, return_scalar=False):
+        # Keep 0-d results as arrays, like CuPy does, so that reading them is counted too.
+        return np.asarray(array).view(_HostReads)
+
+    def __array_function__(self, func, types, args, kwargs):
+        result = super().__array_function__(func, types, args, kwargs)
+        return result.view(_HostReads) if isinstance(result, np.ndarray) else result
+
+    def _read(self):
+        _HostReads.count += 1
+        return self.view(np.ndarray)
+
+    def __bool__(self):
+        return bool(self._read())
+
+    def __float__(self):
+        return float(self._read())
+
+    def item(self, *args):
+        return self._read().item(*args)
+
+    def tolist(self):
+        return self._read().tolist()
+
+
+def _host_reads_per_step(monkeypatch, layers, mixed, options):
+    """Count the host reads of the second of three steps of an MLP with `layers` Dense layers."""
+    model = Sequential(*[Dense(4) for _ in range(layers - 1)], Dense(3))
+    trainer = Trainer(model, SGD(learning_rate=0.01), CrossEntropy())
+    trainer.gradient_options.update(options)
+    counts = []
+
+    if backend.is_gpu():
+        import cupy
+
+        # bool(), float(), item() and tolist() of a CuPy array all go through get().
+        get, reads = cupy.ndarray.get, []
+
+        def counting_get(array, *args, **kwargs):
+            reads.append(array.shape)
+            return get(array, *args, **kwargs)
+
+        monkeypatch.setattr(cupy.ndarray, "get", counting_get)
+        trainer.register_hook("on_batch_start", lambda trainer, **logs: counts.append(len(reads)))
+    else:
+        process = trainer.grad_processor.process
+
+        def process_counted(modules):
+            for p in modules.parameters():
+                p.grad = p.grad.view(_HostReads)
+            return process(modules)
+
+        monkeypatch.setattr(trainer.grad_processor, "process", process_counted)
+        monkeypatch.setattr(_HostReads, "count", 0)
+        trainer.register_hook("on_batch_start", lambda trainer, **logs: counts.append(_HostReads.count))
+
+    x, y = _data(9)
+    trainer.train(_loader((x.astype(backend.DTYPE), y)), train_amp=mixed)
+    assert trainer.trained_steps == 3
+    if mixed:
+        assert all(p.compute.dtype == np.float16 for p in model.parameters())
+    return counts[2] - counts[1]
+
+
+@pytest.mark.parametrize("options", [{}, {"clip_norm": 1e-3}, {"clip_norm_per_layer": 1e-3}],
+                         ids=["default", "clip-norm", "clip-per-parameter"])
+@pytest.mark.parametrize("device,mixed", [
+    pytest.param("cpu", False, id="cpu"),
+    pytest.param("gpu", False, marks=pytest.mark.gpu, id="gpu"),
+    pytest.param("gpu", True, marks=pytest.mark.gpu, id="gpu-amp"),
+])
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="K-646")
+def test_host_reads_do_not_grow_with_parameters(request, lunar, monkeypatch, device, mixed, options):
+    if device == "gpu":
+        request.getfixturevalue("gpu_amp")
+        lunar.set_mixed_precision(mixed)
+    few = _host_reads_per_step(monkeypatch, 2, mixed, options)
+    many = _host_reads_per_step(monkeypatch, 20, mixed, options)
+    # At least the finiteness check and the norm statistics need one read each.
+    assert few >= 2
+    assert many == few

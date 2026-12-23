@@ -396,3 +396,98 @@ def test_frozen_gradient_untouched_until_zero_grad(option):
     assert processor.grad_norm_ema == pytest.approx(np.linalg.norm(model.weight1.grad))
     model.zero_grad()
     assert model.weight0.grad is None
+
+
+# K-646: checks that cover all gradients together must still see each of them.
+_SHAPES = [(2, 3), (), (4,), (1, 2, 2)]
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("position", range(len(_SHAPES)))
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize("policy", ["zero", "skip", "warn"])
+def test_one_nonfinite_gradient_among_many(device, request, lunar, capsys, policy, bad, position):
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+    rng = np.random.default_rng(42)
+    grads = [np.array(rng.normal(size=shape)) for shape in _SHAPES]
+    grads[position].reshape(-1)[-1] = bad
+    model = _model(*grads)
+    processor = GradientProcessor({"nan_inf_policy": policy})
+    assert _process_one(processor, model) is (policy != "skip")
+
+    message = {"zero": "zeroed", "skip": "skipping optimizer step", "warn": "Warning"}[policy]
+    assert message in capsys.readouterr().out
+    if policy == "zero":
+        grads = [np.where(np.isfinite(g), g, 0.0) for g in grads]
+        assert processor.grad_norm_ema == pytest.approx(np.mean([to_torch(g).norm().item() for g in grads]))
+    else:
+        assert processor.grad_norm_ema is None
+    for param, grad in zip(model.parameters(), grads, strict=False):
+        np.testing.assert_array_equal(backend.to_device(param.grad, "cpu"), grad)
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("dtype,master,value", [
+    ("float16", "float32", 300.0),   # 300**2 = 9e4 > 65504
+    ("float32", "float64", 1e25),    # 1e50 > 3.4e38
+])
+def test_norms_use_master_precision(device, request, lunar, dtype, master, value):
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype(master)
+    model = _model([3.0, 4.0], [1.0])
+    grads = [np.array([value, -value], dtype=dtype), np.array([1.0], dtype=dtype)]
+    for param, grad in zip(model.parameters(), grads, strict=False):
+        param.grad = backend.xp.array(grad)  # clipping works in place
+    norms = [to_torch(g.astype("float64")).norm().item() for g in grads]
+
+    # The statistic is the mean of the parameter norms, not the joint norm.
+    statistics = GradientProcessor({})
+    assert _process_one(statistics, model) is True
+    assert statistics.grad_norm_ema == pytest.approx(np.mean(norms), rel=1e-6)
+
+    clipped = GradientProcessor({"clip_norm": 2.0})
+    assert _process_one(clipped, model) is True
+    scale = 2.0 / np.linalg.norm(norms)
+    assert_close_torch(model.weight0.grad.astype("float64"), grads[0].astype("float64") * scale,
+                       rtol=2e-3, atol=0)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+def test_per_parameter_clipping_with_warn(bad):
+    # A NaN norm gives no scale, so its gradient stays. An infinite norm gives the scale 0.
+    model = _model([bad, 3.0], [3.0, 4.0], [0.3, 0.4])
+    processor = GradientProcessor({"nan_inf_policy": "warn", "clip_norm_per_layer": 1})
+    with np.errstate(invalid="ignore"):
+        assert _process_one(processor, model) is True
+    expected = [bad, 3.0] if np.isnan(bad) else [np.nan, 0.0]
+    np.testing.assert_array_equal(model.weight0.grad, expected)
+    np.testing.assert_allclose(model.weight1.grad, [0.6, 0.8], rtol=1e-6)
+    np.testing.assert_array_equal(model.weight2.grad, [0.3, 0.4])
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("bad", [None, "cpu", "gpu"])
+def test_parameters_on_both_devices(lunar, gpu, bad):
+    # The backend stays on the CPU, and one parameter lives on the GPU.
+    model = _model([3.0, 4.0], [0.0], [6.0, 8.0])
+    model.weight1 = Parameter(lunar.Tensor(np.zeros(2)).to("gpu"))
+    model.weight1.grad = gpu.array([5.0, 12.0])
+    if bad is not None:
+        (model.weight0 if bad == "cpu" else model.weight1).grad[0] = np.nan
+    processor = GradientProcessor({})
+    assert _process_one(processor, model) is (bad is None)
+    assert processor.grad_norm_ema == (None if bad else (5 + 13 + 10) / 3)
+    assert isinstance(model.weight0.grad, np.ndarray)
+    assert isinstance(model.weight1.grad, gpu.ndarray)
+
+
+def test_model_without_gradients_is_accepted():
+    model = _model([1.0])
+    model.weight0.grad = None
+    processor = GradientProcessor({"clip_norm": 1.0, "clip_norm_per_layer": 1.0})
+    assert _process_one(processor, model) is True
+    assert processor.grad_norm_ema is None

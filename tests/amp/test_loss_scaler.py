@@ -8,6 +8,7 @@ import pytest
 import torch
 
 from lunarlearn.amp import DynamicLossScaler, StaticLossScaler, amp
+from lunarlearn.core.backend.backend import to_device
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch
 
@@ -502,3 +503,50 @@ def test_amp_frozen_nan_still_unscales_all(lunar, gpu, monkeypatch, freeze_layer
     amp.step_if_ready(SGD(learning_rate=0.5), model)
     amp.update_scale()
     assert_close_torch(model.head.data, ref)
+
+
+# K-646: one check covers all gradients together, before any of them is unscaled.
+@pytest.mark.parametrize("position", range(4))
+@pytest.mark.parametrize("bad", [np.inf, -np.inf, np.nan])
+def test_one_nonfinite_gradient_among_many_skips_the_step(lunar, ops_backend, bad, position):
+    grads = [np.array(g, dtype=float) for g in ([[8.0, -4.0]], 12.0, [1.0, 2.0, 3.0], [[4.0]])]
+    grads[position].reshape(-1)[-1] = bad
+    params = [lunar.Parameter(np.zeros(g.shape)) for g in grads]
+    for p, g in zip(params, grads, strict=True):
+        p.master.grad = ops_backend.xp.array(g)
+    scaler = DynamicLossScaler(init_scale=4)
+    assert scaler.unscale_grads(_Model(*params)) is False
+    # The whole group is rejected, so no gradient may be divided by the scale.
+    for p, g in zip(params, grads, strict=True):
+        np.testing.assert_array_equal(to_device(p.grad, "cpu"), g)
+    scaler.update()
+    assert (scaler.scale, scaler.good_steps) == (2, 0)
+
+
+@pytest.mark.parametrize("scale", [4.0, 2.0**-24])
+def test_finiteness_is_checked_before_unscaling(lunar, ops_backend, scale):
+    # With S < 1, g / S overflows although the gradient of the scaled loss is finite.
+    lunar.set_dtype("float32")
+    value = np.float32(2.0**110)
+    p = lunar.Parameter([0.0])
+    p.master.grad = ops_backend.xp.full(1, value)
+    with np.errstate(over="ignore"):
+        assert StaticLossScaler(scale).unscale_grads(_Model(p)) is True
+    assert p.grad.item() == (value / scale if scale == 4 else np.inf)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("bad", [None, "cpu", "gpu"])
+def test_finiteness_across_devices(lunar, gpu, bad):
+    p, q = lunar.Parameter([0.0, 0.0]), lunar.Parameter(lunar.Tensor([0.0]).to("gpu"))
+    p.master.grad, q.master.grad = np.array([8.0, 4.0]), gpu.array([12.0])
+    if bad is not None:
+        (p if bad == "cpu" else q).master.grad[0] = np.nan
+    assert StaticLossScaler(4).unscale_grads(_Model(p, q)) is (bad is None)
+    if bad is None:
+        assert_close_torch(p.grad, [2, 1])
+        assert_close_torch(q.grad, [3])
+
+
+def test_model_without_gradients_is_safe(lunar):
+    assert StaticLossScaler(4).unscale_grads(_Model(lunar.Parameter(1.0))) is True
