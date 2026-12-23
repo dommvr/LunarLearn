@@ -711,6 +711,102 @@ def test_cropped_windows(ops_backend, monkeypatch, case, batched):
     )
 
 
+# Whole batches are rearranged at once, on the CPU in blocks of 8 samples. The cases have
+# different sizes, strides and dilations on every axis, so swapped axes change the result.
+# name: (spatial, kernel, stride, dilation, groups)
+_SAMPLE_BLOCKS = {
+    "1d-pooling": ((10,), (2,), 2, 1, 1),
+    "1d-overlap": ((7,), (3,), 1, 1, 2),
+    "1d-dilated": ((11,), (3,), 2, 3, 1),
+    "2d-pooling": ((6, 8), (2, 2), (2, 2), (1, 1), 1),
+    "2d-overlap": ((5, 7), (3, 3), (1, 1), (1, 1), 1),
+    "2d-dilated": ((8, 9), (3, 2), (1, 2), (2, 3), 2),
+    "3d-pooling": ((4, 6, 2), (2, 2, 2), (2, 2, 2), (1, 1, 1), 1),
+    "3d-overlap": ((3, 4, 5), (3, 3, 3), (1, 1, 1), (1, 1, 1), 2),
+    "3d-dilated": ((5, 4, 6), (3, 2, 2), (1, 2, 1), (2, 1, 3), 1),
+}
+
+
+def _patch_call(name, case, samples):
+    """Input shape, positional arguments and options of one patch transform."""
+    spatial, kernel, stride, dilation, groups = case
+    image = (samples, 4, *spatial)
+    options = {"dilation": dilation}
+    if name == "im2col":
+        return image, (kernel, stride), options, groups
+    padding = int(kernel[0] > 2) if name.startswith("col2im_transpose") else 0
+    grid = _window_grid(spatial, kernel, stride, dilation, padding)
+    shape = (4 * int(np.prod(kernel)), int(np.prod(grid)) * samples)
+    if name == "col2im":
+        return shape, (image, kernel, stride), options, groups
+    options["padding"] = padding
+    return shape, ((samples, 4, *grid), kernel, stride, image), options, groups
+
+
+def _small_integers(shape, seed, dtype=np.float64):
+    # Sums of a few small integers are exact in every dtype, also in float16.
+    return np.random.default_rng(seed).integers(-9, 10, size=shape).astype(dtype)
+
+
+@pytest.mark.parametrize("samples", [1, 7, 8, 9, 20])
+@pytest.mark.parametrize("case", _SAMPLE_BLOCKS.values(), ids=_SAMPLE_BLOCKS)
+@pytest.mark.parametrize("name", ["im2col", "col2im", "col2im_transpose_gather"])
+def test_windows_of_sample_blocks(ops_backend, name, case, samples):
+    from lunarlearn.core.tensor import ops
+
+    shape, args, options, groups = _patch_call(name, case, samples)
+    values = _small_integers(shape, 5)
+    ref = to_torch(values, requires_grad=True)
+    expected = _patch_reference(_SPECS[name], [ref, *args], options)
+    upstream = _small_integers(expected.shape, 6)
+    expected.backward(to_torch(upstream))
+    for dtype in ("float16", "float32", "float64"):
+        x = _tensor(ops_backend, values.astype(dtype), grad=True)
+        actual = getattr(ops, name)(x, *args, groups=groups, **options)
+        actual.backward(ops_backend.xp.asarray(upstream.astype(dtype)))
+        assert actual.dtype == x.grad.dtype == dtype
+        assert_close_torch(actual, expected, rtol=0, atol=0)
+        assert_close_torch(x.grad, ref.grad, rtol=0, atol=0)
+
+
+def _with_layout(xp, values, layout):
+    """The same values with the axes stored in another order."""
+    if layout == "C":
+        return xp.array(values, order="C")
+    if layout == "F":
+        return xp.array(values, order="F")
+    if layout == "first-axis-last":  # e.g. images stored as (C, *spatial, N)
+        return xp.moveaxis(xp.array(np.moveaxis(values, 0, -1), order="C"), -1, 0)
+    # An unused element between neighbors, so no axis is contiguous.
+    return xp.repeat(xp.asarray(values), 2, axis=-1)[..., ::2]
+
+
+@pytest.mark.parametrize("layout", ["C", "F", "first-axis-last", "gaps"])
+@pytest.mark.parametrize("samples", [1, 9])
+@pytest.mark.parametrize("kernel", [1, 2])
+@pytest.mark.parametrize("groups", [1, 2])
+@pytest.mark.parametrize("dim", [1, 2, 3])
+@pytest.mark.parametrize("name", ["im2col", "col2im", "col2im_transpose"])
+def test_patch_array_layouts(ops_backend, name, dim, groups, kernel, samples, layout):
+    # The operations may copy their result, which would hide its memory layout.
+    from lunarlearn.core.tensor import utils
+
+    xp = ops_backend.xp
+    spec = _SPECS["col2im_transpose_gather" if name == "col2im_transpose" else name]
+    case = ((3, 4, 2)[:dim], (kernel,) * dim, 1, 1, groups)
+    shape, args, options, _ = _patch_call(name, case, samples)
+    values = _small_integers(shape, 7)
+    expected = _patch_reference(spec, [to_torch(values), *args], options)
+    for dtype in ("float16", "float32"):
+        x = _with_layout(xp, values.astype(dtype), layout)
+        out = getattr(utils, name)(x, *args, groups=groups, **options)
+        assert out.dtype == dtype
+        assert out.flags.c_contiguous
+        assert not xp.may_share_memory(out, x)
+        assert_close_torch(out, expected, rtol=0, atol=0)
+        assert_close_torch(x, values, rtol=0, atol=0)
+
+
 @pytest.mark.parametrize("dtype", ["float16", "float32", "float64"])
 @pytest.mark.parametrize("groups", [1, 2])
 @pytest.mark.parametrize("dim", [1, 2, 3])

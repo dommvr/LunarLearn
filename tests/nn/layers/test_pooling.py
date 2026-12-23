@@ -78,6 +78,14 @@ def test_pool_windows(ops_backend, cls, kernel, stride):
     _check(cls(kernel, stride), (2, 3, 6, 8))
 
 
+@pytest.mark.parametrize("cls", [MaxPool2D, AveragePool2D])
+@pytest.mark.parametrize("samples", [1, 7, 8, 9, 20])
+def test_pool_batch_sizes(ops_backend, cls, samples):
+    # Windows that neither overlap nor use padding, as in most CNNs.
+    for dtype in ("float32", "float64"):
+        _check(cls(2, 2), (samples, 3, 8, 6), dtype)
+
+
 @pytest.mark.parametrize("cls", [
     pytest.param(MaxPool2D),
     AveragePool2D,
