@@ -549,6 +549,14 @@ def _vector_norm(magnitude, order, axis, eps=0):
         powers = magnitude ** order
     return xp.sum(powers, axis=axis, keepdims=True) ** (1 / order)
 
+def _count_ties(ties, axis, dtype):
+    """Count the ties in each slice, in a floating dtype that can divide a gradient of `dtype`."""
+    xp = np if isinstance(ties, np.generic) else backend.get_array_module(ties)
+    # Dividing by an int64 count would promote the gradient to float64. GPUs compute float64
+    # many times slower, and the cast back to the gradient dtype drops the extra digits.
+    # float16 cannot store every integer above 2048, so it divides in the master dtype.
+    return xp.sum(ties, axis=axis, keepdims=True).astype(_scatter_sum_dtype(dtype))
+
 def _vector_norm_grad(values, magnitude, norm_value, order, axis):
     """Compute the norm derivative with a zero subgradient at zero entries."""
     xp = backend.get_array_module(values)
@@ -561,7 +569,7 @@ def _vector_norm_grad(values, magnitude, norm_value, order, axis):
     direction = values / xp.where(nonzero, magnitude, 1)
     if math.isinf(order):
         ties = magnitude == norm_value
-        return direction * ties / xp.sum(ties, axis=axis, keepdims=True)
+        return direction * ties / _count_ties(ties, axis, values.dtype)
 
     # d||x||_p/dx_i = sign(x_i) * (|x_i| / ||x||_p) ** (p - 1).
     valid = nonzero & (norm_value != 0)
@@ -1415,7 +1423,7 @@ def _extreme_reduction(a, axis, keepdims, reduce, name):
         # A NaN in the slice makes the result NaN. It is the extremum, although NaN == NaN is False.
         tied = (a.data == extrema) | (xp.isnan(a.data) & xp.isnan(extrema))
         # Each of k equal extrema receives 1/k of the gradient for its slice.
-        count = xp.sum(tied, axis=axis, keepdims=True)
+        count = _count_ties(tied, axis, grad.dtype)
         # Select inactive zeros explicitly: multiplying an infinite gradient by zero gives NaN.
         shared = (grad / count).astype(grad.dtype, copy=False)
         a._accumulate_grad(xp.where(tied, shared, 0))
@@ -3385,7 +3393,7 @@ def _log_softmax_impl(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
             # negative sum of their gradients, split across equal maxima.
             ties = values == peak
             peak_grad = xp.sum(grad_input, axis=axis, keepdims=True)
-            grad_input = grad_input - ties * (peak_grad / xp.sum(ties, axis=axis, keepdims=True))
+            grad_input = grad_input - ties * (peak_grad / _count_ties(ties, axis, peak_grad.dtype))
         a._accumulate_grad(grad_input)
 
     _record_backward(out, _backward, a)
