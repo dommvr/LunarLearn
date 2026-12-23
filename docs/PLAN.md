@@ -419,7 +419,8 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.10c | T+N | Po F4.10b (K-646, D-138): krok `Trainer` bez synchronizacji na każdy parametr (jedna kontrola skończoności i jedna norma na krok w `GradientProcessor` i w skalerze AMP); rzutowania AMP zmierzone na krok, zbędne usunięte bez zmiany polityki `FP16_SAFE`; w docstringach AMP opis, kiedy daje zysk | torch (krok z AMP i bez, `GradScaler`), licznik odczytów na host, `scripts/benchmark.py --profile` | K-646 | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
 | F4.10c2 | T+N | Po F4.10c (Z-166, D-138): rdzeń nie kopiuje tablic bez potrzeby. `astype(..., copy=False)` na wejściach operacji, wyniki operacji opakowane w `Tensor` bez kopii (konstruktor publiczny i operacje zwracające widok nadal kopiują), backward `log_softmax` i `max`/`min` bez float64 | `shares_memory`, wyniki bitowo jak przed zmianą, torch (remisy w `max`), `scripts/benchmark.py` z `--casts` i `m3l` | — | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
 | F4.10d | T+N | Po F4.10c2 (D-138): im2col i col2im 1D–3D, grupowane i transponowane, jako pętla po przesunięciach jądra (wycinki z krokiem) zamiast tablic indeksów liczonych w każdym wywołaniu i `add.at` po każdym elemencie | torch `unfold`/`fold`, `conv1d`–`conv3d` i `conv_transpose1d`–`3d` z backwardem, `check_grad` w float64, `scripts/benchmark.py` | — | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
-| F4.10e | T+N | Po F4.10d (D-138): mniej kerneli w gorących miejscach. Krok `Adam` w miejscu z korekcją obciążenia jako liczbą Pythona, LayerNorm i BatchNorm z jednym węzłem autogradu i analitycznym backwardem. Osobno K-649 (Z-169): `slice`, `where`, `clip` i `repeat` kopiują tablicę indeksu, maski, granic i powtórzeń | torch (`Adam`, `layer_norm`, `BatchNorm1d`–`3d` z running stats), `check_grad` w float64, `scripts/benchmark.py`; K-649: gradient bez zmiany tablicy po forwardzie | — | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
+| F4.10d2 | T+N | Po F4.10d (Z-171, Z-172, D-138): kopia tablicy po `transpose` na CPU po 8 próbek zamiast w kolejności wyniku (gradient w `reshape`, wynik `transpose`), bo przy kroku będącym potęgą dwójki próbki wypierają się nawzajem z cache. Porządki po F4.10d: usunięcie nieużywanego `_scatter_add_flat`, opisy ponawiania im2col i `CastCounter` | wyniki bitowo jak przed zmianą, torch, `scripts/benchmark.py --device cpu` | — | Codex · high · pod RTX 4090 (CPU poda; bez poda CPU lokalny), C: Claude Code · high (opcjonalny) |
+| F4.10e | T+N | Po F4.10d2 (D-138): mniej kerneli w gorących miejscach. Krok `Adam` w miejscu z korekcją obciążenia jako liczbą Pythona, LayerNorm i BatchNorm z jednym węzłem autogradu i analitycznym backwardem. Osobno K-649 (Z-169): `slice`, `where`, `clip` i `repeat` kopiują tablicę indeksu, maski, granic i powtórzeń | torch (`Adam`, `layer_norm`, `BatchNorm1d`–`3d` z running stats), `check_grad` w float64, `scripts/benchmark.py`; K-649: gradient bez zmiany tablicy po forwardzie | — | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
 | F4.11 | R | Punkt kontrolny F4 → rozpisanie F5 | | | Claude Code · xhigh |
 
 **Zależności:** F4.0 przed F4.1 (krótszy STATUS.md dla wszystkich dalszych zadań). F4.1 → F4.1a → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.3a → F4.4 (ModelCheckpoint wznawia przez stan RNG z F4.3), F4.4 → F4.4a → F4.7 (metryki trafiają do EarlyStopping i ModelCheckpoint), F4.4 → F4.8 (protokół callbacków).
@@ -431,7 +432,7 @@ F4.9 → F4.9a → F4.9b → F4.9c, wszystkie przed F4.11. Kolejno, bo zmieniaj�
 także na `ModuleList` po F4.9b. Nie zależą od F4.10, więc mogą iść przed nim, gdy nie ma poda.
 F4.4b zależy tylko od F4.1 i może iść w dowolnym momencie przed F4.11.
 F4.5 → F4.6 (kontrakt `BaseMetric`) → F4.6a → F4.7 (mAP i CorpusBLEU w `Trainer`). F4.9 zależy tylko od F4.1 i może iść wcześniej, gdy inne zadanie utknie. F4.10 można uruchomić w dowolnym
-momencie, gdy jest pod. F4.10 → F4.10a (K-645, D-137) → F4.10b → F4.10c → F4.10c2 (Z-166) → F4.10d → F4.10e (optymalizacje, D-138), wszystkie przed F4.11.
+momencie, gdy jest pod. F4.10 → F4.10a (K-645, D-137) → F4.10b → F4.10c → F4.10c2 (Z-166) → F4.10d → F4.10d2 (Z-171, Z-172) → F4.10e (optymalizacje, D-138), wszystkie przed F4.11.
 Kolejno, bo każde mierzy stan „przed” na kodzie po poprzednim, a F4.10d przepisuje col2im, które zmienia F4.10a. Bez poda zmiany, testy i pomiar idą na GTX 1060 i CPU,
 a brakujące przebiegi RTX 4090 trafiają do STATUS.md.
 
@@ -476,6 +477,8 @@ Wszystkie modele: test L1 (forward na małym wejściu, kształt wyjścia, liczba
 gdzie ma sens). Po jednym na rodzinę do L3: ResNet, GPT-2 (mały), U-Net, DDPM (dane 2D), GAN (mieszanina
 gaussów), LoRA (finetuning). Detekcja: box utils, NMS, YOLOLoss; FasterRCNN, GoogLeNet, Swin (eksportowane w F1.1, D-015) — L1.
 Naprawa skryptów w `examples/` (K-026).
+Gdy model używa jąder od ok. 7×7 (np. GoogLeNet, pierwsza warstwa ResNet), zmierz im2col i col2im na jego kształtach (Z-170). Na GPU każde przesunięcie jądra to osobny kernel,
+więc przy małej partii są wolniejsze niż przed F4.10d. Rozwiązanie opisuje [PLAN] kerneli CUDA w F8.
 K-233: `ResNet` czyta `self.groups` przed ustawieniem i nie daje się utworzyć. Naprawić przed testami treningu ResNetu.
 ResNet (Z-101): przed testem L1 jedno zadanie N dla `train/models/vision/resnet.py` z K-233 i K-490–K-493: `ModuleList` z argumentami
 pozycyjnymi w łodydze i głowie (K-490), `zero_init()` wywołane na fladze i zerowanie `norm2` zamiast `norm3` w Bottleneck (K-491), bias konwolucji
@@ -542,6 +545,10 @@ Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4.
   Pomiar F4.10 na kodzie biblioteki (RTX 4090, D-137): M3 zależy od hosta (kernele 12 z 30 ms kroku), M2 od im2col/col2im (15 z 20 ms kerneli).
   Kandydaci według udziału: col2im/im2col, krok Adama (21 kerneli na parametr), LayerNorm/BatchNorm, rotary. GELU nie występuje w M1–M3.
   Wersje bez własnych kerneli robią F4.10b–F4.10e (D-138). Etap P wybiera operacje według pomiaru po F4.10e, a punktem odniesienia jest ta wersja.
+  Po F4.10d im2col i col2im to 1,3 z 5,5 ms kerneli M2, więc przy jądrze 3 zysk będzie mały. Kernel pomaga przy dużych jądrach (Z-170): F4.10d uruchamia jeden kernel
+  na przesunięcie (ok. 7 µs hosta), np. jądro 11 na 1×3×32×32 to 0,84 ms wobec 0,18 ms przed F4.10d. Jeden kernel na całe im2col i jeden na col2im usuwa ten koszt.
+  Tańsza opcja dla samego im2col to jedna kopia z widoku krokowego (`sliding_window_view`): 0,07 ms w tym przypadku, ale przy kształtach M2 z jądrem 3 jest wolniejsza
+  od wycinków (0,19 wobec 0,13 ms), więc wymaga wyboru według rozmiaru jądra.
 - *Zakres:* ReLU (najprostszy przykład), GELU (forward i backward, jeden węzeł autogradu), krok Adama,
   softmax (przykład, kiedy kernel szkodzi; w bibliotece tylko wersja szybsza od CuPy).
 - *Do ustalenia w etapie P:* miejsce kodu (propozycja: `core/backend/kernels.py`), sposób wyboru wersji
@@ -2153,7 +2160,7 @@ Oprócz punktów szablonu sprawdź:
 
 #### Optymalizacje F4.10b–F4.10e — wspólne zasady (D-138)
 
-Pięć zadań (F4.10b, F4.10c, F4.10c2, F4.10d, F4.10e) wprowadza zmiany z pomiaru F4.10 (D-137 pkt 2, STATUS.md „F4.10 — pomiar AMP”) i F4.10c (Z-166). Każdy prompt zaczyna się od przeczytania tych zasad.
+Sześć zadań (F4.10b, F4.10c, F4.10c2, F4.10d, F4.10d2, F4.10e) wprowadza zmiany z pomiaru F4.10 (D-137 pkt 2, STATUS.md „F4.10 — pomiar AMP”), F4.10c (Z-166) i F4.10d (Z-171, Z-172). Każdy prompt zaczyna się od przeczytania tych zasad.
 - **Cel:** krótszy krok treningu przy tych samych wynikach i tym samym publicznym API. Nowa wersja ma być co najmniej tak czytelna jak stara. Komentarz w kodzie
   wyjaśnia matematykę i to, dlaczego tak jest szybciej, bo to materiał na stronę. Bez własnych kerneli (`ElementwiseKernel`, `RawKernel`, `cupy.fuse`):
   to zadanie [PLAN] w F8 (D-026).
@@ -2394,6 +2401,57 @@ Oprócz punktów szablonu sprawdź:
 4. Pomiar w STATUS.md: urządzenie, wersja kodu, M2 przed i po, z AMP i bez.
 ```
 
+#### F4.10d2 — kopie po `transpose` na CPU i porządki po F4.10d (T+N)
+
+**Agent · effort:** Codex · high · **pod RTX 4090** do pomiaru na CPU poda (bez poda CPU lokalny, a brakujące przebiegi zapisz w STATUS.md)
+
+```text
+Zadanie F4.10d2 (typ T+N, optymalizacja). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj „Optymalizacje F4.10b–F4.10e — wspólne zasady” w §6,
+wstęp „Faza F4”, a w docs/STATUS.md D-138, Z-168, Z-171, Z-172 i sekcję „F4.10d — im2col i col2im bez tablic indeksów”.
+Zakres: lunarlearn/core/tensor/ops.py (tylko `_reshape_impl` i `_transpose_impl`), lunarlearn/core/tensor/utils.py (pomocnik kopii, `_scatter_add_flat`,
+komentarz przy `_im2col_batched`), docstring `CastCounter` w scripts/benchmark.py. Publiczne API bez zmian.
+
+1. Z-171. W Conv2D gradient (N, C, H, W) po `transpose` jest widokiem (C, H, W, N), a `reshape` kopiuje go w kolejności wyniku: najszybciej zmienia się próbka,
+   więc kolejne odczyty są odległe o C·H·W elementów. Gdy ten krok to potęga dwójki, adresy wszystkich próbek trafiają do tych samych zbiorów cache i wypierają się nawzajem.
+   Pomiar na CPU poda, (128, 32, 32, 32) float32, krok 128 KiB: 124,4 ms, a z 33 kanałami 14,7 ms. Kopia po 8 próbek (`out[..., i:i+8] = a[..., i:i+8]`): 2,1 ms.
+   Lokalny CPU: 63,3 → 12,9 ms. Blok 16 na podzie już nie pomaga przy tym kształcie (79,0 ms). `ascontiguousarray`, `copy(order="C")` i przypisanie całej tablicy
+   nic nie dają, bo NumPy wybiera tę samą kolejność.
+   - Prywatny pomocnik w utils.py zwraca ciągłą kopię widoku blokami po ostatniej osi. Działa tylko dla tablic NumPy, które nie są ciągłe i mają na ostatniej osi krok większy
+     niż na pozostałych. W innych przypadkach i na GPU zostaje dotychczasowa ścieżka. Rozmiar bloku to nazwana stała, a komentarz wyjaśnia, skąd się bierze (liczba dróg cache).
+   - Użyj go w backwardzie `reshape`. Kierunek odwrotny, wynik `transpose` (C, H, W, N) → (N, C, H, W) w forwardzie, zapisuje z tym samym krokiem (kopia tam i z powrotem:
+     130,7 ms). Zmierz go osobno i zastosuj ten sam pomysł tylko wtedy, gdy krok M2 na CPU poda jest krótszy o co najmniej 5%.
+   - Zmierz też, czy bloki skracają im2col i col2im na CPU (247 z 613 ms kroku M2). Tego nie wdrażaj, zapisz wynik jako Z.
+   - Kontrakt Z-168 zostaje: wynik `reshape` i `transpose` nie współdzieli pamięci z wejściem. Kopii nie rób dwa razy.
+   Punkt stopu: jeśli krok M2 na CPU poda nie skróci się o co najmniej 5%, wycofaj pkt 1 i opisz pomiar. Czytelność jest ważniejsza niż mały zysk.
+2. Z-172, osobny commit.
+   - Usuń `_scatter_add_flat`: po F4.10d nic go nie woła (`grep` w `lunarlearn/`, `tests/`, `scripts/`). `_scatter_sum_dtype` zostaje, używają go `ops.py` i utils.py.
+   - `_im2col_batched` i `_halve_on_memory_error` zostają jako zabezpieczenie, razem z testami. Popraw komentarz: im2col potrzebuje teraz tylko pamięci swojego wyniku,
+     więc ponowienie partiami pomaga tylko wtedy, gdy między próbami zwolni się pamięć.
+   - Docstring `CastCounter`: usuń zdanie o rzutowaniach arytmetyki indeksów im2col, których już nie ma.
+Testy (commit 1, dopisz brakujące, przechodzą na obecnym kodzie): `reshape` po `transpose` oraz `transpose` po `reshape`, forward i backward wobec torch, dla ostatniej osi krótszej
+niż blok, równej, o jeden dłuższej i niepodzielnej przez blok, osi długości 0 i 1, tablicy 1D i 0-d, układu F, widoku z ujemnym krokiem, float16/32/64 i int64;
+wynik nie współdzieli pamięci z wejściem (wzór: `test_ops_memory.py`). Do tego równość bitowa ze starym kodem na losowych przypadkach (skrypt poza repo).
+Kontrola czułości: ostatni niepełny blok pominięty, blok zaczynający się o jeden za daleko, kopia bez zmiany kolejności osi, pomocnik zwraca widok, pomocnik gubi dtype.
+Pomiar: przed i po `--device cpu --suite ops --ops conv2d_im2col`, `--device cpu --suite models --models m2 m3` i `--device cpu --profile m2` na CPU poda (przebiegi na przemian,
+co najmniej 3 rundy). Na GPU tylko `--suite models --models m2 --amp both`, że nic się nie zmieniło. M3 mierz w osobnym procesie.
+```
+
+##### F4.10d2-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.10d2 na gałęzi rework: kopie po `transpose` na CPU i porządki po F4.10d (Z-171, Z-172, D-138).
+Zmiany napisał inny agent. Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wspólne zasady optymalizacji i prompt F4.10d2. Zakres: commity z `git log --oneline --grep="^F4.10d2:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Pomocnik kopii: ostatni niepełny blok, oś długości 0, układ F i ujemne kroki. Na GPU i dla tablic ciągłych działa dotychczasowa ścieżka.
+2. Wynik `reshape` i `transpose` nie współdzieli pamięci z wejściem (Z-168), a kopia nie powstaje dwa razy.
+3. Po usunięciu `_scatter_add_flat` nic się do niego nie odwołuje.
+4. Pomiar w STATUS.md: urządzenie, wersja kodu, przebiegi na przemian, M2 na CPU przed i po.
+```
+
 #### F4.10e — krok Adama w miejscu, LayerNorm i BatchNorm z jednym węzłem, K-649 (T+N)
 
 **Agent · effort:** Codex · xhigh · **pod RTX 4090** (bez poda GTX 1060, a brakujące przebiegi zapisz w STATUS.md)
@@ -2432,7 +2490,8 @@ ewentualnie jeden prywatny pomocnik obok warstw normalizacji. W lunarlearn/core/
    `Embedding` używa `slice` z tablicą ID w każdym kroku M3, więc koszt tej zmiany podaj osobno.
 Kontrola czułości: korekcja obciążenia z krokiem o jeden za mało, `eps` pod pierwiastkiem w Adamie, brak członu `x̂ · mean(g · x̂)`, średnia po złej osi
 w BatchNorm, running stats aktualizowane w ewaluacji, brak kopii tablicy osobno w `slice`, `where`, `clip` i `repeat`.
-Pomiar: przed i po `--suite ops --ops layernorm adam_step`, `--suite models --amp both`, `--profile m3` i `--profile m2`.
+Pomiar: przed i po `--suite ops --ops layernorm adam_step`, `--suite models --amp both`, `--profile m3` i `--profile m2`. M3 mierz w osobnym procesie (`--models m3`):
+po M2 w tym samym procesie wynik różnił się o 2–2,5% bez zmiany kodu M3 (STATUS.md „F4.10d”).
 ```
 
 ##### F4.10e-C — przegląd krzyżowy (zalecany)
@@ -2464,7 +2523,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F4 (§4): uruchom przykład 02 przez 2 epoki z `ModelCheckpoint`, `EarlyStopping` i metryką z F4.7, przerwij po epoce 1 i wznów z pliku
   w nowym procesie (lokalnie, GTX 1060 albo CPU, bez poda); wynik porównaj z przebiegiem bez przerwy;
-- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608, K-611–K-643, K-645, K-646 i K-649 są zamknięte, a D-123–D-127, D-134, D-136, D-137 pkt 1 i D-138 (z uzupełnieniem Z-166) wdrożone i opisane;
+- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608, K-611–K-643, K-645, K-646 i K-649 są zamknięte, a D-123–D-127, D-134, D-136, D-137 pkt 1 i D-138 (z uzupełnieniami Z-166, Z-171 i Z-172) wdrożone i opisane;
 - rozpisz F5 (klasyczne ML) na podstawie szkicu z §4: tabela i sekcja „Faza F5” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F5. Przed promptami
   wykonaj sondę każdego podpakietu `ml/` wobec scikit-learn (także K-224 i K-426);
 - oceń zadanie [PLAN] F4.3 (podział na sesje, przeglądy po sesjach) i zasadę wspólnego kontraktu przed T (D-129);
@@ -2621,3 +2680,4 @@ Commit: "W{n}: ...".
 | 2026-12-23 | F4.10b: Z-165 w szkicu F7, przy zadaniu zoo NLP (maska przyczynowa `CausalScaledDotProductAttention` z bufora F4.10b). | Właściciel przyjął Z-165. Kernel używany przez GPT-2 i LLaMA nadal buduje maskę w każdej warstwie i każdym forwardzie. M1–M3 go nie używają, więc zmiana nie wpływa na F4.10c–F4.10e i może poczekać na testy zoo. |
 | 2026-12-23 | F4.10c: nowe zadanie F4.10c2 (T+N, Z-166) z zalecanym przeglądem F4.10c2-C po F4.10c, a przed F4.10d w tabeli F4 i §6. Zależność F4.10c → F4.10c2 → F4.10d. D-138 z uzupełnieniem w liście F4.11. | Właściciel przyjął Z-166. Kopie tablic bez zmiany typu to do 17% kroku M3 i do 30% kroku `m3l` (górna granica), także bez AMP. Idzie przed F4.10d, bo zmienia punkt odniesienia pomiarów F4.10d i F4.10e. Operacje zwracające widok zostają przy kopii, bo współdzielenie pamięci z wejściem zmienia zachowanie. |
 | 2026-12-23 | F4.10e: nowy pkt 3 (K-649, Z-169) w tabeli F4, prompcie i przeglądzie F4.10e-C: `slice`, `where`, `clip` i `repeat` kopiują tablicę indeksu, maski, granic i powtórzeń. K-649 na liście F4.11. | Właściciel przyjął Z-169. Zmiana tablicy użytkownika przed `backward` daje dziś zły gradient bez ostrzeżenia. To mała naprawa w rdzeniu, więc ma osobny commit i osobny pomiar. |
+| 2026-12-23 | F4.10d: nowe zadanie F4.10d2 (T+N, Z-171, Z-172) z opcjonalnym przeglądem F4.10d2-C po F4.10d, a przed F4.10e w tabeli F4 i §6. Z-170 w szkicu F8 ([PLAN] kerneli CUDA) i w szkicu F7. F4.10e mierzy M3 w osobnym procesie. D-138 z uzupełnieniami w liście F4.11. | Właściciel przyjął Z-170, Z-171 i Z-172. Kopia gradientu po `transpose` to 122 ze 133 ms backwardu pierwszej warstwy Conv2D na CPU poda. F4.10d2 idzie przed F4.10e, bo zmienia punkt odniesienia M2 na CPU, a F4.10e jest już duże. Duże jądra nie występują w M1–M3, więc Z-170 czeka na zoo i kernele CUDA. |
