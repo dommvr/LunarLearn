@@ -639,6 +639,29 @@ def _window_slice(offset, stride, count):
     return slice(offset, offset + stride * (count - 1) + 1, stride)
 
 
+def _cropped_slices(offset, stride, count, size):
+    """Match grid indices with the output positions they reach at one kernel offset.
+
+    Grid index i writes to offset + i*stride. Only positions inside [0, size) exist in
+    the output, because a transposed convolution discards the padded border.
+
+    Args:
+        offset (int): Position reached from grid index 0, negative inside the left border.
+        stride (int): Distance between the positions of neighboring grid indices.
+        count (int): Number of grid indices.
+        size (int): Output size on this axis.
+
+    Returns:
+        tuple[slice, slice]: Grid indices to read and output positions to update.
+            Both are empty when the border covers every position.
+    """
+    first = max(0, -(offset // stride))                       # ceil(-offset / stride)
+    last = min(count - 1, (size - 1 - offset) // stride)
+    if last < first:
+        return slice(0), slice(0)
+    return slice(first, last + 1), _window_slice(offset + first * stride, stride, last - first + 1)
+
+
 # -------------------------
 # 1D
 # -------------------------
@@ -773,47 +796,14 @@ def _col2im_transpose1d_vectorized(cols, input_shape, kernel_size, s, output_sha
     (pL,) = _to_tuple(padding, 1)
     (dL,) = _to_tuple(dilation, 1)
 
-    # indices
-    # kernel offsets
-    i0 = xp.arange(kL) * dL                                # (kL,)
-    # input positions
-    x1 = xp.arange(L_in) * sL - pL                         # (L_in,)
-    i = i0.reshape(-1, 1) + x1.reshape(1, -1)              # (kL, L_in)
-
-    # replicate for channels
-    i_full = xp.tile(i, (C_out, 1))                        # (C_out*kL, L_in)
-    c = xp.repeat(xp.arange(C_out), kL).reshape(-1, 1)      # (C_out*kL, 1)
-
-    rows = C_out * kL
-    patches = L_in
-
-    cols_r = cols.reshape(rows, patches, m).transpose(2, 0, 1)  # (m, rows, patches)
-    vals = cols_r.ravel()
-
-    # build indices in the same ravel order: batch -> row -> patch
-    row_patch = xp.tile(c, (1, patches)).ravel()            # (rows*patches,)
-    c_idx = xp.tile(row_patch, m)                           # (m*rows*patches,)
-
-    i_idx = xp.tile(i_full.ravel(), m)                      # (m*rows*patches,)
-    b_idx = xp.repeat(xp.arange(m), rows * patches)
-
-    # mask valid
-    valid = (i_idx >= 0) & (i_idx < L_out)
-    if valid.ndim != 0:
-        b_idx = b_idx[valid]
-        c_idx = c_idx[valid]
-        i_idx = i_idx[valid]
-        vals  = vals[valid]
-
-    b_idx = b_idx.astype(xp.int32)
-    c_idx = c_idx.astype(xp.int32)
-    i_idx = i_idx.astype(xp.int32)
-
-    flat_idx = xp.ravel_multi_index((b_idx, c_idx, i_idx), output_shape)
-
-    out_flat = xp.zeros(_prod(output_shape), dtype=cols.dtype)
-    _scatter_add_flat(out_flat, flat_idx, vals)
-    return out_flat.reshape(output_shape)
+    # One addition per kernel offset, as explained in _col2im2d_vectorized.
+    blocks = cols.reshape(C_out, kL, L_in, m)
+    total = xp.zeros(output_shape, dtype=_scatter_sum_dtype(cols.dtype))
+    for ki in range(kL):
+        grid, positions = _cropped_slices(ki * dL - pL, sL, L_in, L_out)
+        region = total[:, :, positions]
+        region += blocks[:, ki, grid].transpose(2, 0, 1)      # (C_out, grid, m) -> (m, C_out, grid)
+    return total.astype(cols.dtype, copy=False)
 
 
 def col2im_transpose1d(cols, input_shape, kernel_size, s, output_shape, padding=0, dilation=1):
@@ -1025,57 +1015,18 @@ def _col2im_transpose2d_vectorized(cols, input_shape, kernel_size, s, output_sha
     pH, pW = _to_tuple(padding, 2)
     dH, dW = _to_tuple(dilation, 2)
 
-    # kernel offsets
-    i0 = xp.repeat(xp.arange(kH) * dH, kW)                  # (kH*kW,)
-    j0 = xp.tile(xp.arange(kW) * dW, kH)                    # (kH*kW,)
-
-    # input positions (flattened)
-    h_in = xp.repeat(xp.arange(H_in), W_in)                 # (H_in*W_in,)
-    w_in = xp.tile(xp.arange(W_in), H_in)                   # (H_in*W_in,)
-
-    i1 = h_in * sH - pH
-    j1 = w_in * sW - pW
-
-    i = i0.reshape(-1, 1) + i1.reshape(1, -1)               # (kH*kW, patches)
-    j = j0.reshape(-1, 1) + j1.reshape(1, -1)               # (kH*kW, patches)
-
-    kK = kH * kW
-    patches = H_in * W_in
-    rows = C_out * kK
-
-    # replicate for channels
-    i_full = xp.tile(i, (C_out, 1))                         # (rows, patches)
-    j_full = xp.tile(j, (C_out, 1))                         # (rows, patches)
-    c = xp.repeat(xp.arange(C_out), kK).reshape(-1, 1)       # (rows, 1)
-
-    cols_r = cols.reshape(rows, patches, m).transpose(2, 0, 1)  # (m, rows, patches)
-    vals = cols_r.ravel()
-
-    row_patch_c = xp.tile(c, (1, patches)).ravel()           # (rows*patches,)
-    c_idx = xp.tile(row_patch_c, m)
-
-    i_idx = xp.tile(i_full.ravel(), m)
-    j_idx = xp.tile(j_full.ravel(), m)
-    b_idx = xp.repeat(xp.arange(m), rows * patches)
-
-    valid = (i_idx >= 0) & (i_idx < H_out) & (j_idx >= 0) & (j_idx < W_out)
-    if valid.ndim != 0:
-        b_idx = b_idx[valid]
-        c_idx = c_idx[valid]
-        i_idx = i_idx[valid]
-        j_idx = j_idx[valid]
-        vals  = vals[valid]
-
-    b_idx = b_idx.astype(xp.int32)
-    c_idx = c_idx.astype(xp.int32)
-    i_idx = i_idx.astype(xp.int32)
-    j_idx = j_idx.astype(xp.int32)
-
-    flat_idx = xp.ravel_multi_index((b_idx, c_idx, i_idx, j_idx), output_shape)
-
-    out_flat = xp.zeros(_prod(output_shape), dtype=cols.dtype)
-    _scatter_add_flat(out_flat, flat_idx, vals)
-    return out_flat.reshape(output_shape)
+    # Grid index (h, w) adds its patch at (h*sH + ki*dH - pH, w*sW + kj*dW - pW).
+    # One addition per kernel offset has no collisions, as explained in _col2im2d_vectorized.
+    blocks = cols.reshape(C_out, kH, kW, H_in, W_in, m)
+    total = xp.zeros(output_shape, dtype=_scatter_sum_dtype(cols.dtype))
+    for ki in range(kH):
+        grid_h, rows = _cropped_slices(ki * dH - pH, sH, H_in, H_out)
+        for kj in range(kW):
+            grid_w, columns = _cropped_slices(kj * dW - pW, sW, W_in, W_out)
+            region = total[:, :, rows, columns]
+            # (C_out, grid_h, grid_w, m) -> (m, C_out, grid_h, grid_w)
+            region += blocks[:, ki, kj, grid_h, grid_w].transpose(3, 0, 1, 2)
+    return total.astype(cols.dtype, copy=False)
 
 
 def col2im_transpose2d(cols, input_shape, kernel_size, s, output_shape, padding=0, dilation=1):
@@ -1251,69 +1202,19 @@ def _col2im_transpose3d_vectorized(cols, input_shape, kernel_size, s, output_sha
     pD, pH, pW = _to_tuple(padding, 3)
     dD, dH, dW = _to_tuple(dilation, 3)
 
-    # kernel offsets
-    d0 = xp.repeat(xp.arange(kD) * dD, kH * kW)                     # (kD*kH*kW,)
-    h0 = xp.tile(xp.repeat(xp.arange(kH) * dH, kW), kD)             # (kD*kH*kW,)
-    w0 = xp.tile(xp.arange(kW) * dW, kD * kH)                       # (kD*kH*kW,)
-
-    # input positions (flattened)
-    # order: d major, then h, then w
-    d_in = xp.repeat(xp.arange(D_in), H_in * W_in)
-    h_in = xp.tile(xp.repeat(xp.arange(H_in), W_in), D_in)
-    w_in = xp.tile(xp.arange(W_in), D_in * H_in)
-
-    d1 = d_in * sD - pD
-    h1 = h_in * sH - pH
-    w1 = w_in * sW - pW
-
-    dd = d0.reshape(-1, 1) + d1.reshape(1, -1)                      # (kK, patches)
-    hh = h0.reshape(-1, 1) + h1.reshape(1, -1)
-    ww = w0.reshape(-1, 1) + w1.reshape(1, -1)
-
-    kK = kD * kH * kW
-    patches = D_in * H_in * W_in
-    rows = C_out * kK
-
-    dd_full = xp.tile(dd, (C_out, 1))
-    hh_full = xp.tile(hh, (C_out, 1))
-    ww_full = xp.tile(ww, (C_out, 1))
-    c = xp.repeat(xp.arange(C_out), kK).reshape(-1, 1)
-
-    cols_r = cols.reshape(rows, patches, m).transpose(2, 0, 1)      # (m, rows, patches)
-    vals = cols_r.ravel()
-
-    row_patch_c = xp.tile(c, (1, patches)).ravel()
-    c_idx = xp.tile(row_patch_c, m)
-
-    d_idx = xp.tile(dd_full.ravel(), m)
-    h_idx = xp.tile(hh_full.ravel(), m)
-    w_idx = xp.tile(ww_full.ravel(), m)
-    b_idx = xp.repeat(xp.arange(m), rows * patches)
-
-    valid = (
-        (d_idx >= 0) & (d_idx < D_out) &
-        (h_idx >= 0) & (h_idx < H_out) &
-        (w_idx >= 0) & (w_idx < W_out)
-    )
-    if valid.ndim != 0:
-        b_idx = b_idx[valid]
-        c_idx = c_idx[valid]
-        d_idx = d_idx[valid]
-        h_idx = h_idx[valid]
-        w_idx = w_idx[valid]
-        vals  = vals[valid]
-
-    b_idx = b_idx.astype(xp.int32)
-    c_idx = c_idx.astype(xp.int32)
-    d_idx = d_idx.astype(xp.int32)
-    h_idx = h_idx.astype(xp.int32)
-    w_idx = w_idx.astype(xp.int32)
-
-    flat_idx = xp.ravel_multi_index((b_idx, c_idx, d_idx, h_idx, w_idx), output_shape)
-
-    out_flat = xp.zeros(_prod(output_shape), dtype=cols.dtype)
-    _scatter_add_flat(out_flat, flat_idx, vals)
-    return out_flat.reshape(output_shape)
+    # One addition per kernel offset, as explained in _col2im2d_vectorized.
+    blocks = cols.reshape(C_out, kD, kH, kW, D_in, H_in, W_in, m)
+    total = xp.zeros(output_shape, dtype=_scatter_sum_dtype(cols.dtype))
+    for kd in range(kD):
+        grid_d, depths = _cropped_slices(kd * dD - pD, sD, D_in, D_out)
+        for ki in range(kH):
+            grid_h, rows = _cropped_slices(ki * dH - pH, sH, H_in, H_out)
+            for kj in range(kW):
+                grid_w, columns = _cropped_slices(kj * dW - pW, sW, W_in, W_out)
+                region = total[:, :, depths, rows, columns]
+                # (C_out, *grid, m) -> (m, C_out, *grid)
+                region += blocks[:, kd, ki, kj, grid_d, grid_h, grid_w].transpose(4, 0, 1, 2, 3)
+    return total.astype(cols.dtype, copy=False)
 
 
 def col2im_transpose3d(cols, input_shape, kernel_size, s, output_shape, padding=0, dilation=1):
