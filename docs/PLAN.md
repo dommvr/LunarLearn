@@ -415,6 +415,10 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.9c | T+N | Po przeglądzie F4.9N-C (Z-159, D-136 pkt 6–7): drugi forward `Noise` w trybie `consistency` nie zbiera kar potomków i powtarza wywołanie z tymi samymi pozostałymi argumentami, a gdy nie da się go powtórzyć, zgłasza czytelny błąd | λ·mean((f(x + σε) − f(x))²) w torch z tym samym ε, σ = 0 daje karę 0 | K-640, K-641 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F4.10 | S | Pomiar AMP (Z-095) i benchmark CPU vs GPU, skrypt `scripts/benchmark.py` | profil CuPy, zdarzenia CUDA | — | Codex · high · pod RTX 4090 |
 | F4.10a | T+N | Po F4.10 (Z-162 pkt 1, D-137 pkt 1): sumy z rozproszeniem (`add.at`) do bufora float16 liczą w typie mastera i rzutują raz na końcu: backward `slice` z tablicą indeksów (`Embedding` pod AMP), `gather`, `pad`, `repeat`, col2im (1D–3D i transpozycje), `_linear_resize`. 4096 razy gradient 1 na jednym wierszu daje 4096, a nie 2048 | suma w float64 (torch `index_add_`), `scripts/benchmark.py --ops embedding` przed i po | K-645 | Codex · high · pod RTX 4090 do pomiaru (bez poda GTX 1060), C: Claude Code · high (opcjonalny) |
+| F4.10b | S+N | Po F4.10 (D-138): drobne przyspieszenia bez zmiany wyników. Wątki BLAS na podzie według limitu cgroup (Z-163), sześcian w GELU bez ogólnego `power` na CPU, kąty rotary i maska przyczynowa z bufora zamiast liczenia w każdym forwardzie | torch (`gelu(approximate="tanh")`, attention z rotary), wynik identyczny z obliczonym bez bufora, `scripts/benchmark.py` przed i po | — | Codex · high · pod RTX 4090 do pomiaru (bez poda GTX 1060 i CPU), C: Claude Code · high (opcjonalny) |
+| F4.10c | T+N | Po F4.10b (K-646, D-138): krok `Trainer` bez synchronizacji na każdy parametr (jedna kontrola skończoności i jedna norma na krok w `GradientProcessor` i w skalerze AMP); rzutowania AMP zmierzone na krok, zbędne usunięte bez zmiany polityki `FP16_SAFE`; w docstringach AMP opis, kiedy daje zysk | torch (krok z AMP i bez, `GradScaler`), licznik odczytów na host, `scripts/benchmark.py --profile` | K-646 | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
+| F4.10d | T+N | Po F4.10c (D-138): im2col i col2im 1D–3D, grupowane i transponowane, jako pętla po przesunięciach jądra (wycinki z krokiem) zamiast tablic indeksów liczonych w każdym wywołaniu i `add.at` po każdym elemencie | torch `unfold`/`fold`, `conv1d`–`conv3d` i `conv_transpose1d`–`3d` z backwardem, `check_grad` w float64, `scripts/benchmark.py` | — | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
+| F4.10e | T+N | Po F4.10d (D-138): mniej kerneli w gorących miejscach. Krok `Adam` w miejscu z korekcją obciążenia jako liczbą Pythona, LayerNorm i BatchNorm z jednym węzłem autogradu i analitycznym backwardem | torch (`Adam`, `layer_norm`, `BatchNorm1d`–`3d` z running stats), `check_grad` w float64, `scripts/benchmark.py` | — | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
 | F4.11 | R | Punkt kontrolny F4 → rozpisanie F5 | | | Claude Code · xhigh |
 
 **Zależności:** F4.0 przed F4.1 (krótszy STATUS.md dla wszystkich dalszych zadań). F4.1 → F4.1a → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.3a → F4.4 (ModelCheckpoint wznawia przez stan RNG z F4.3), F4.4 → F4.4a → F4.7 (metryki trafiają do EarlyStopping i ModelCheckpoint), F4.4 → F4.8 (protokół callbacków).
@@ -426,14 +430,16 @@ F4.9 → F4.9a → F4.9b → F4.9c, wszystkie przed F4.11. Kolejno, bo zmieniaj�
 także na `ModuleList` po F4.9b. Nie zależą od F4.10, więc mogą iść przed nim, gdy nie ma poda.
 F4.4b zależy tylko od F4.1 i może iść w dowolnym momencie przed F4.11.
 F4.5 → F4.6 (kontrakt `BaseMetric`) → F4.6a → F4.7 (mAP i CorpusBLEU w `Trainer`). F4.9 zależy tylko od F4.1 i może iść wcześniej, gdy inne zadanie utknie. F4.10 można uruchomić w dowolnym
-momencie, gdy jest pod. F4.10 → F4.10a (K-645, D-137), przed F4.11.
+momencie, gdy jest pod. F4.10 → F4.10a (K-645, D-137) → F4.10b → F4.10c → F4.10d → F4.10e (optymalizacje, D-138), wszystkie przed F4.11.
+Kolejno, bo każde mierzy stan „przed” na kodzie po poprzednim, a F4.10d przepisuje col2im, które zmienia F4.10a. Bez poda zmiany, testy i pomiar idą na GTX 1060 i CPU,
+a brakujące przebiegi RTX 4090 trafiają do STATUS.md.
 
 **Kryterium ukończenia fazy:** model, optymalizator i trening zapisane do pliku i wczytane w nowym procesie dają ten sam dalszy trening na CPU i GPU.
 Callbacki, metryki i FreezeManager działają w `Trainer`. K z tabeli są zamknięte. Callbacki, metryki, FreezeManager i logi mają w STATUS.md §3 co najmniej L2.
 
 Pomiar AMP (Z-095) w F4.10: w F3.27 obecny i stary kod na tym samym podzie dały ten sam czas (±3%). Wolniejsze wyniki AMP względem F3.6 i F3.13 wynikały z hosta.
 AMP wydłuża krok M3 o ok. 57% (49,95 wobec 31,91 ms) i epokę M2 o ok. 6% (13,3 wobec 12,5 s). Wynik pomiaru wybiera optymalizacje dla F8.
-Wynik F4.10: ok. 80% spowolnienia M3 to sumy atomowe w float16 w backwardzie `Embedding` (K-645, F4.10a), reszta to narzut hosta. Kolejność optymalizacji F8: D-137.
+Wynik F4.10: ok. 80% spowolnienia M3 to sumy atomowe w float16 w backwardzie `Embedding` (K-645, F4.10a), reszta to narzut hosta. Optymalizacje z pomiaru: F4.10b–F4.10e (D-138, kolejność z D-137 pkt 2).
 
 ### F5 — Klasyczne ML  *(szkic)*
 
@@ -513,12 +519,9 @@ Backlog z STATUS.md §7, każda funkcja jako zadanie F (TDD). Na końcu: pochodn
 odmrożenie regularyzatorów, także `Contractive` (reszta K-398, D-127, podpis `activity_loss` z D-136 pkt 7: K-644, Z-161); kwantyzacja (odmrożenie, K-021).
 Razem z D-008: pełna obsługa kar aktywacji wewnątrz segmentu `checkpoint` (D-136 pkt 1, wariant (b) z Z-157). Rekalkulacja dodaje gradient kary
 do gradientu segmentu zamiast odkładać karę na listę, co wymaga zmiany `checkpoint`. Do tego czasu taka kara daje `NotImplementedError` (F4.9a).
-Kolejność optymalizacji (D-137, Z-162, pomiar „F4.10” w STATUS.md; K-645 naprawia wcześniej F4.10a):
-(1) K-646: jedna kontrola skończoności gradientów na urządzeniu, wspólna dla skalera AMP i `GradientProcessor`, a normy tylko wtedy, gdy są potrzebne;
-(2) im2col/col2im: indeksy buforowane dla (kształt, kernel, krok, dylatacja), `col2im` jako suma po kH·kW przesunięciach zamiast `add.at` po indeksach każdego elementu;
-(3) Adam łączony (jeden kernel na parametr albo wiele tensorów naraz); (4) LayerNorm i BatchNorm łączone; (5) attention: rotary, maska przyczynowa i reshape z buforowaniem;
-(6) rzutowania AMP: wagi w float16 raz na krok; (7) GELU na CPU bez `x ** 3`; (8) D-126 (pomijanie gradientu zamrożonych wag) na końcu, bo M1–M3 nie mają zamrożonych parametrów.
-Każdy krok mierzy `scripts/benchmark.py` przed i po: te same kształty, `--profile`, a na podzie `nsys`.
+Optymalizacje z pomiaru F4.10 (D-137 pkt 2, poz. 1–7) wykonują F4.10b–F4.10e jeszcze w F4 (D-138). W F8 zostaje D-126 (pomijanie gradientu zamrożonych wag,
+M1–M3 nie mają zamrożonych parametrów) oraz zadanie [PLAN] kerneli CUDA poniżej, z wyborem operacji według pomiaru po F4.10e. Każdy krok mierzy
+`scripts/benchmark.py` przed i po: te same kształty, `--profile`, a na podzie `nsys`.
 
 **Własne kernele CUDA dla wybranych operacji [PLAN]** (D-026). P: Claude Code · xhigh, E: Codex · xhigh.
 Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4.
@@ -532,6 +535,7 @@ Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4.
   poprawki: zbędne kopie `astype` w `elementwise_op`, aktywacje składane z wielu op-ów w `nn/activations/`.
   Pomiar F4.10 na kodzie biblioteki (RTX 4090, D-137): M3 zależy od hosta (kernele 12 z 30 ms kroku), M2 od im2col/col2im (15 z 20 ms kerneli).
   Kandydaci według udziału: col2im/im2col, krok Adama (21 kerneli na parametr), LayerNorm/BatchNorm, rotary. GELU nie występuje w M1–M3.
+  Wersje bez własnych kerneli robią F4.10b–F4.10e (D-138). Etap P wybiera operacje według pomiaru po F4.10e, a punktem odniesienia jest ta wersja.
 - *Zakres:* ReLU (najprostszy przykład), GELU (forward i backward, jeden węzeł autogradu), krok Adama,
   softmax (przykład, kiedy kernel szkodzi; w bibliotece tylko wersja szybsza od CuPy).
 - *Do ustalenia w etapie P:* miejsce kodu (propozycja: `core/backend/kernels.py`), sposób wyboru wersji
@@ -2141,6 +2145,234 @@ Oprócz punktów szablonu sprawdź:
 4. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
 ```
 
+#### Optymalizacje F4.10b–F4.10e — wspólne zasady (D-138)
+
+Cztery zadania wprowadzają zmiany z pomiaru F4.10 (D-137 pkt 2, STATUS.md „F4.10 — pomiar AMP”). Każdy prompt zaczyna się od przeczytania tych zasad.
+- **Cel:** krótszy krok treningu przy tych samych wynikach i tym samym publicznym API. Nowa wersja ma być co najmniej tak czytelna jak stara. Komentarz w kodzie
+  wyjaśnia matematykę i to, dlaczego tak jest szybciej, bo to materiał na stronę. Bez własnych kerneli (`ElementwiseKernel`, `RawKernel`, `cupy.fuse`):
+  to zadanie [PLAN] w F8 (D-026).
+- **Commit 1, testy ochronne:** testy z wyrocznią (torch, `check_grad` w float64) dla każdej zmienianej ścieżki, także dla przypadków brzegowych kodu,
+  który zmienisz. Przechodzą na obecnym kodzie. Najpierw sprawdź, co już jest w testach, i dopisz tylko brakujące. Kontrola czułości jak w §5.1 pkt 4a,
+  z listą zepsutych wersji podaną w prompcie. Test, który pada na obecnym kodzie, to nowy błąd: zapisz K i oznacz test `xfail(strict=True)` (AGENTS.md §5 pkt 8).
+  Żadnych asercji czasu w testach. Wyjątek to test K-646 w F4.10c, który liczy odczyty na host, a nie czas.
+- **Commity 2+, zmiany:** jeden punkt promptu = jeden commit `<ID>: …`, żeby każdą zmianę dało się zmierzyć i wycofać osobno. Testy bez zmian,
+  poza zdjęciem markera xfail naprawionego K.
+- **Pomiar:** przed pierwszą zmianą i po ostatniej, z tymi samymi argumentami: `python scripts/benchmark.py --device gpu --suite models --amp both`,
+  op-y z zakresu (`--suite ops --ops …`) i `--profile m2|m3` dla kategorii. Na podzie przez `start`, nazwy `<ID>-before` i `<ID>-after`, a gdy prompt tego wymaga,
+  także CPU poda. Bez poda pomiar na GTX 1060 (z zastrzeżeniem o zegarze, STATUS.md „F4.10”) i na CPU lokalnym. W STATUS.md tabela przed/po z urządzeniem
+  i wersją kodu. Liczby oczekiwane w promptach to szacunki z F4.10, a nie kryteria.
+- **Punkt stopu:** jeśli któryś model jest wolniejszy o ponad 3% (mediana, to samo urządzenie), albo zmiana wymaga innego wyniku testu, innego dtype obliczeń
+  pod AMP lub zmiany publicznego API, zatrzymaj się i opisz warianty. Mniejszy zysk niż szacunek to nie błąd, tylko zapis w STATUS.md.
+- **Koniec:** `pytest`, `pytest -m "gpu and not slow"`, na podzie pełne `pytest -m gpu` i `ruff check lunarlearn tests scripts`. Wdrożenie dopisz do D-138.
+
+#### F4.10b — drobne przyspieszenia: wątki BLAS, sześcian w GELU, bufor rotary i maski (S+N)
+
+**Agent · effort:** Codex · high · **pod RTX 4090** do pomiaru (bez poda GTX 1060 i CPU lokalny)
+
+```text
+Zadanie F4.10b (S+N: trzy małe zmiany w jednej sesji, commit na punkt). Przeczytaj „Optymalizacje F4.10b–F4.10e — wspólne zasady” w docs/PLAN.md §6,
+wstęp „Faza F4”, a w docs/STATUS.md D-138, Z-163 i sekcję „F4.10 — pomiar AMP (Z-095) i benchmark CPU vs GPU”. Przebiegi na podzie: AGENTS.md §4.1.
+
+1. Wątki BLAS na podzie (Z-163, typ S). CPU poda ma limit cgroup 13,6 CPU, a OpenBLAS widzi 32 i startuje 32 wątki: krok M3 na CPU trwa 4481 ms,
+   a z `OPENBLAS_NUM_THREADS=12` 665 ms (M2 1721 → 1180 ms). W `scripts/remote_gpu.py` (`env_prelude`) ustaw `OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS`
+   i `MKL_NUM_THREADS` na liczbę CPU z limitu cgroup, zaokrągloną w dół i nie mniejszą niż 1 (v2: `/sys/fs/cgroup/cpu.max`, v1: `cpu.cfs_quota_us`/`cpu.cfs_period_us`).
+   Rób to tylko wtedy, gdy zmienna nie jest już ustawiona, a limit istnieje. Bez zmian w `scripts/remote_gpu_setup.sh`. Test w tests/scripts/test_remote_gpu.py
+   dla obu wersji cgroup, braku limitu i zmiennej ustawionej wcześniej (ścieżki cgroup podstawione w teście). Opis w docs/REMOTE_GPU.md.
+   Pomiar: `--device cpu --suite models` na podzie bez ręcznego ustawiania wątków ma dać wynik bliski `F4.10-cpu12`.
+2. Sześcian w GELU (N). `nn/activations/activations.py:231` liczy `x ** 3` przez ogólne `power`. Na CPU forward GELU 64×128×512 trwa 197 ms wobec 21,7 ms backwardu.
+   Pod AMP `power` jest w FP32_FORCE, więc sześcian liczy się dziś w float32. Zwykłe `x * x * x` poszłoby przez `multiply` z FP16_SAFE i przepełniało się w float16
+   od |x| ≈ 40, a w backwardzie dawało 0 · inf = NaN. Zachowaj dtype obliczeń pod AMP. Proponowany sposób: w `_power_impl` (core/tensor/ops.py) dla skalarnego,
+   nieśledzonego wykładnika 2 albo 3 licz forward mnożeniem tablic, z komentarzem, czemu ogólna potęga NumPy jest wolna. Nazwa op-u i polityka AMP się nie zmieniają.
+   Inny sposób wybierz tylko z uzasadnieniem w commicie. Testy: GELU (`approximate=True`) wobec torch i `check_grad`, `power` z wykładnikami 2, 3 i 2.5,
+   ujemne podstawy, zero, wykładnik jako tensor śledzony (ścieżka bez zmian), pod AMP dtype wyniku i brak przepełnienia dla |x| = 100.
+3. Bufor rotary i maski (N). `_rotate_pairs` (nn/transformer/utils/positional_encoding.py:12–16) w każdym wywołaniu liczy pozycje, częstotliwości, `cos` i `sin`,
+   czyli dwa razy na warstwę attention w każdym kroku. `make_causal_mask` (nn/transformer/utils/masks.py:16) w każdym forwardzie buduje `tril(ones)`.
+   Trzymaj te tablice w małym, ograniczonym buforze. Klucz zawiera wszystko, od czego zależy wynik: `start_pos`, długość, wymiar, dtype, moduł tablic
+   i urządzenie CuPy. Stan backendu czytaj w chwili wywołania (AGENTS.md §6, `tests/test_backend_guard.py`). Tablic z bufora nikt nie może modyfikować w miejscu:
+   sprawdź wywołujących (`merge_masks`, operacje na masce w attention). Testy: wynik identyczny jak bez bufora po zmianie CPU ↔ GPU i float32 ↔ float64,
+   z `start_pos` > 0 (cache KV), dla dwóch długości w jednym procesie, a także rozmiar bufora ograniczony. Pomiar: kategoria attention w `--profile m3`
+   (F4.10: 6,9 ms hosta i 3,0 ms kerneli na krok).
+Kontrola czułości: limit cgroup bez zaokrąglenia w dół, nadpisana zmienna ustawiona wcześniej; wykładnik 3 liczony jako `a * a`; klucz bufora bez dtype,
+bez urządzenia albo bez `start_pos`.
+Pomiar: na podzie `--suite models --amp both` i `--suite ops --ops gelu` przed i po, na CPU poda (punkt 1) i lokalnie na CPU (punkt 2).
+```
+
+##### F4.10b-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.10b na gałęzi rework: wątki BLAS na podzie, sześcian w `power` i bufor rotary oraz maski (D-138, Z-163).
+Zmiany napisał inny agent. Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wspólne zasady optymalizacji i prompt F4.10b. Zakres: commity z `git log --oneline --grep="^F4.10b:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Bufor nie zwraca tablicy z innego urządzenia ani dtype i nikt nie modyfikuje jej w miejscu (także `ScaledDotProductAttention` z maską i z cache KV).
+2. `power` pod AMP liczy w tym samym dtype co przed zmianą, a backward dla wykładnika 2 i 3 jest bez zmian.
+3. Preludium `remote_gpu.py` działa także bez katalogu cgroup i nie nadpisuje zmiennych ustawionych przez użytkownika.
+4. Pomiar przed/po w STATUS.md: urządzenie, wersja kodu.
+```
+
+#### F4.10c — synchronizacje w kroku i rzutowania AMP (T+N)
+
+**Agent · effort:** Codex · xhigh · **pod RTX 4090** (bez poda GTX 1060, a brakujące przebiegi zapisz w STATUS.md)
+
+```text
+Zadanie F4.10c (typ T+N, optymalizacja). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj „Optymalizacje F4.10b–F4.10e — wspólne zasady” w §6,
+wstęp „Faza F4”, a w docs/STATUS.md D-138, D-137, K-646, D-124, D-125 i sekcję „F4.10 — pomiar AMP (Z-095) i benchmark CPU vs GPU”.
+Zakres: lunarlearn/train/gradient_processor/gradient_processor.py, lunarlearn/amp/loss_scaler.py, lunarlearn/amp/amp.py, lunarlearn/core/tensor/parameter.py,
+miejsca rzutowań w warstwach, które wskaże pomiar, docstringi AMP oraz scripts/benchmark.py i tests/scripts/test_benchmark.py (punkt 3).
+
+1. K-646, synchronizacje. Każdy krok `Trainer` robi dwa odczyty na host na parametr w `GradientProcessor.process`: `_detect_invalid` (`isfinite(g).all()`
+   osobno dla każdego gradientu) i `_update_grad_norm_stats` (`float(...)` na parametr). Z AMP `check_if_safe` dokłada jeden odczyt na parametr.
+   W M3 to 104 kopie GPU→host na krok bez AMP i 154 z AMP. Każda zatrzymuje hosta, aż GPU skończy pracę, więc host i GPU nie pracują równolegle,
+   a M3 jest ograniczony przez hosta (12 ms kerneli w ok. 30 ms kroku).
+   - Testy (commit 1): liczba odczytów na host na krok nie zależy od liczby parametrów (model z 2 i z 20 warstwami `Dense`, `Trainer` z domyślnym
+     `GradientProcessor`; na GPU także ze skalerem AMP). Sposób liczenia wybierz sam, np. jeden wewnętrzny pomocnik odczytu, który test podmienia.
+     Test pada na obecnym kodzie, więc dostaje `xfail(strict=True, reason="K-646")`. Zachowanie bez zmian: `nan_inf_policy` `zero`, `skip` i `warn`
+     przy NaN w jednym z wielu gradientów, pominięcie kroku i zmniejszenie skali w skalerze, wartość statystyki normy jak dziś. Dziś to suma norm
+     parametrów, a nie norma globalna. Jeśli uważasz to za błąd, zapisz K, ale nie zmieniaj tej wartości. Parametry na CPU i GPU w jednym modelu,
+     o ile dziś działają.
+   - Naprawa: redukcja na urządzeniu i jeden odczyt na kontrolę, np. `xp.stack([xp.isfinite(g).all() for g in grads]).all()`, i tak samo dla normy.
+     Gradienty grupuj według modułu tablic. Wspólna kontrola dla skalera i `GradientProcessor` jest dozwolona tylko wtedy, gdy obie sprawdzają te same tablice
+     w tym samym stanie. Skaler sprawdza gradienty niezamrożonych parametrów przed uśrednieniem, a `GradientProcessor` po uśrednieniu, więc w razie
+     wątpliwości zostaw dwie kontrole po jednym odczycie. Odczyty na partię (`loss.data.item()`, `accuracy`, kontrola ID w `Embedding`) zostają bez zmian
+     (logi D-124 i D-125). Oczekiwanie: kilka kopii GPU→host na krok M3 zamiast 104/154 (`nsys`, `cuda_api_trace`).
+2. Rzutowania AMP. Z AMP liczba wywołań `astype`/`to_compute` rośnie w M3 z 51 do 980 na krok (+355 uruchomień kerneli), a w M2 z 20 do 520.
+   - Najpierw pomiar: dla M2 i M3 z AMP lista rzutowań na krok (op wywołujący, dtype przed i po, kształt, liczba), np. nowa opcja `--casts` w `scripts/benchmark.py`.
+     Wynik i wnioski w STATUS.md.
+   - Usuń rzutowania, które nie zmieniają dtype obliczeń żadnego op-u: ta sama waga rzutowana więcej niż raz w jednym forwardzie, rzutowanie tensora już
+     rzutowanego, rzutowanie i od razu powrót bez op-u pomiędzy, stałe tworzone w każdym wywołaniu tylko po to, żeby je rzutować. Sprawdź, czy każda waga
+     jest rzutowana raz na krok (D-137 pkt 2 poz. 6). Jeśli tak, zapisz to i nie zmieniaj `to_compute`.
+   - Zmiana dtype, w którym op liczy pod AMP (przeniesienie op-u między `FP16_SAFE`, `FP32_FORCE` i `REDUCE_FP32` albo zamiana `divide` na `multiply` w warstwie),
+     to decyzja właściciela. Zapisz ją tylko jako Z ze zmierzonym zyskiem.
+   - Testy (commit 1): wyniki z AMP wobec torch `autocast` + `GradScaler` dla M1–M3 w małych kształtach (kilka kroków, tolerancje jak w tests/amp) oraz dtype
+     wyjść i gradientów kluczowych op-ów pod `autocast`. Przechodzą przed zmianą i po niej.
+3. Kiedy AMP daje zysk. Docstringi `autocast`, `amp.scale_loss` i argumentu AMP w `Trainer` mówią krótko, że AMP przyspiesza na GPU z Tensor Cores
+   (Volta, sm_70 i nowsze), gdy GEMM są duże i mają wymiary podzielne przez 8. Na Pascalu (np. GTX 1060) jest wolniejszy, a przy małych modelach zysk zjada narzut hosta.
+   W `scripts/benchmark.py` dodaj model `m3l`, tylko na żądanie (`--models m3l`, poza domyślną listą): GPT o wymiarach podzielnych przez 64 i słowniku dopełnionym
+   do 128, np. d_model 512, ff 2048, 4 warstwy, kontekst 256. Ma pokazać, przy jakim rozmiarze AMP wygrywa. Test `--quick` dla `m3l` w tests/scripts/test_benchmark.py.
+Kontrola czułości: kontrola skończoności pomijająca ostatni gradient, norma liczona bez rzutowania na `backend.DTYPE`, odczyt na host przeniesiony z powrotem
+do pętli po parametrach, skaler sprawdzający gradienty po `unscale`.
+Pomiar: przed i po, `--suite models --amp both`, `--profile m3` i `--profile m2`, `nsys` z liczbą kopii GPU→host, a także `--models m3l --amp both` po punkcie 3.
+```
+
+##### F4.10c-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.10c na gałęzi rework: synchronizacje w kroku i rzutowania AMP (K-646, D-138).
+Zmiany napisał inny agent. Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wspólne zasady optymalizacji i prompt F4.10c. Zakres: commity z `git log --oneline --grep="^F4.10c:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Semantyka `nan_inf_policy`, pominięcia kroku i zmiany skali bez zmian, także przy akumulacji gradientów, zamrożonych parametrach (D-126) i parametrach współdzielonych.
+2. Żadne usunięte rzutowanie nie zmienia dtype obliczeń op-u pod AMP (porównaj dtype wejść op-ów przed i po, np. przez `dispatch_amp`).
+3. Licznik odczytów w teście K-646 pada, gdy odczyt wraca do pętli po parametrach.
+4. Pomiar w STATUS.md: urządzenie, wersja kodu, kopie GPU→host przed i po.
+```
+
+#### F4.10d — im2col i col2im bez tablic indeksów (T+N)
+
+**Agent · effort:** Codex · xhigh · **pod RTX 4090** (bez poda GTX 1060, a brakujące przebiegi zapisz w STATUS.md)
+
+```text
+Zadanie F4.10d (typ T+N, optymalizacja). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj „Optymalizacje F4.10b–F4.10e — wspólne zasady” w §6,
+wstęp „Faza F4”, prompt F4.10a, a w docs/STATUS.md D-138, D-137 pkt 1 i sekcję „F4.10 — pomiar AMP (Z-095) i benchmark CPU vs GPU”.
+Zakres: lunarlearn/core/tensor/utils.py (`_im2col*_vectorized`, `_col2im*_vectorized` 1D–3D, wersje grupowane i transponowane) oraz testy
+w tests/core/test_ops_c.py, tests/nn/layers/test_conv.py i tests/nn/layers/test_conv_transpose.py.
+
+Dziś każde wywołanie od nowa buduje tablice indeksów (i, j, k) w int64 i rzutuje je na int32 (core/tensor/utils.py:859–872, 941–972), a col2im sumuje
+wszystkie elementy przez `_scatter_add_flat` po płaskich indeksach. W kroku M2 to ok. 12,5 ms z 20 ms kerneli (RTX 4090), a backward Conv2D jest 2–6× dłuższy
+od forwardu (na CPU 136 wobec 21 ms).
+
+Nowy schemat (2D; 1D i 3D analogicznie, z kL albo kD·kH·kW przesunięciami):
+- im2col: dla każdego przesunięcia jądra (ki, kj) jeden wycinek z krokiem
+  `X[:, :, ki*dH : ki*dH + sH*(out_H - 1) + 1 : sH, kj*dW : kj*dW + sW*(out_W - 1) + 1 : sW]` o kształcie (m, C, out_H, out_W), wpisany w bufor
+  (C, kH, kW, out_H, out_W, m), a potem reshape do (C*kH*kW, out_H*out_W*m). Układ wierszy i kolumn ma zostać jak dziś (próbka ostatnia w kolumnie),
+  bo zależą od niego warstwy i `_im2col_batched`.
+- col2im: bufor zerowy (m, C, H, W) i dla każdego przesunięcia `out[:, :, wycinek_h, wycinek_w] += kolumny tego przesunięcia`. Przy stałym przesunięciu
+  różne pozycje wyjścia trafiają w różne piksele wejścia, więc jedno dodanie wycinka nie ma kolizji. Nakładanie się okien obsługują kolejne przesunięcia
+  (kH·kW dodań), bez operacji atomowych i bez tablic indeksów. To jest główna myśl, która ma się znaleźć w komentarzu.
+- Bufor float16 sumuje w `backend.DTYPE` i rzutuje raz na końcu (D-137 pkt 1, jak po F4.10a).
+- Wersje transponowane (`_im2col_transpose*`, `_col2im_transpose*`) przepisz tym samym schematem, z obecną semantyką `padding` i `output_shape`.
+  Zostają `_im2col_batched`, `_col2im_batched` i `_halve_on_memory_error`. `_scatter_add_flat` zostaje dla `gather`, `slice` i innych.
+Testy (commit 1, dopisz brakujące): `unfold`/`fold` z torch (2D, po przestawieniu układu) oraz forward i backward `Conv1D`–`Conv3D` i transponowanych wobec torch.
+Przypadki: krok większy od jądra, dylatacja, jądro i krok niekwadratowe, jądro równe wejściu, wejście niepokryte w całości (reszta z dzielenia),
+groups 1, 2 i 4, partia 1, ścieżka partiami `_halve_on_memory_error` (wymuszona mała partia), float64 na CPU i float32 na GPU oraz AMP na GPU.
+Kontrola czułości: koniec wycinka przesunięty o jeden, krok wycinka bez dylatacji, pominięte jedno przesunięcie, `=` zamiast `+=` w col2im,
+zamienione ki i kj (widać tylko przy jądrze niekwadratowym).
+Pomiar: przed i po `--suite ops --ops conv2d_im2col`, `--suite models --models m2 --amp both` i `--profile m2`, na podzie i na CPU poda.
+Szacunek: kernele im2col/col2im w M2 spadają z ok. 15 ms, a krok M2 z ok. 30,6 ms do ok. 18–20 ms (RTX 4090).
+```
+
+##### F4.10d-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.10d na gałęzi rework: im2col i col2im bez tablic indeksów (D-138).
+Zmiany napisał inny agent. Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wspólne zasady optymalizacji i prompt F4.10d. Zakres: commity z `git log --oneline --grep="^F4.10d:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Wszystkie wywołania im2col/col2im w `lunarlearn/` (`grep`: warstwy Conv, pooling, ConvLSTM, transponowane, grupowane) dostają ten sam układ kolumn co przed zmianą.
+2. Przypadki brzegowe: dylatacja razem z krokiem większym od jądra, `output_padding` lub `output_shape` w transponowanych, wejście 1×1.
+3. Bufor float16 pod AMP sumuje w typie mastera (D-137 pkt 1) i nie zostawia wyniku w złym dtype.
+4. Pomiar w STATUS.md: urządzenie, wersja kodu, M2 przed i po, z AMP i bez.
+```
+
+#### F4.10e — krok Adama w miejscu, LayerNorm i BatchNorm z jednym węzłem (T+N)
+
+**Agent · effort:** Codex · xhigh · **pod RTX 4090** (bez poda GTX 1060, a brakujące przebiegi zapisz w STATUS.md)
+
+```text
+Zadanie F4.10e (typ T+N, optymalizacja). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj „Optymalizacje F4.10b–F4.10e — wspólne zasady” w §6,
+wstęp „Faza F4”, a w docs/STATUS.md D-138, D-123 (stan optymalizatora w pliku), D-126, D-127 i sekcję „F4.10 — pomiar AMP (Z-095) i benchmark CPU vs GPU”.
+Zakres: lunarlearn/nn/optim/optimizers/adam.py, lunarlearn/nn/layers/layernorm.py, lunarlearn/nn/layers/batchnorm.py (i batchnorm1d–3d, jeśli trzeba),
+ewentualnie jeden prywatny pomocnik obok warstw normalizacji. Bez nowego publicznego op-u w `ops`.
+
+1. Adam (adam.py:77–85). Jeden krok to ok. 21 kerneli i 88 µs na parametr na GPU (M3: 4,4 ms z 30 ms kroku, 1050 kerneli). `xp.power(self.beta1, step)` tworzy
+   na GPU tablice zamiast liczby, a `m_hat` i `v_hat` to pełne tablice tymczasowe. Nowa wersja: korekcje obciążenia jako liczby Pythona (`1 - self.beta1 ** step`),
+   `m` i `v` aktualizowane w miejscu (`*=`, `+=` albo `out=`), a aktualizacja `data -= (lr / bc1) * m / (xp.sqrt(v) / math.sqrt(bc2) + eps)`. To algebraicznie ten sam wzór
+   co dziś i w torch, z `eps` dodanym po pierwiastku z `v_hat`. Kolejność `_apply_weight_decay` i wszystkie warianty obecne w klasie bez zmian. Stan nie może
+   współdzielić pamięci z gradientem ani z innym parametrem. Zmień tylko `Adam` (M2 i M3), a optymalizatory z tym samym wzorcem wypisz w STATUS.md jako Z
+   (jedno zadanie mechaniczne).
+   Testy: ≥ 5 kroków wobec torch (korekcja obciążenia), weight decay, lr zmieniane przez scheduler, zapis i odczyt stanu w połowie treningu (format D-123 bez zmian),
+   parametr współdzielony, parametr zamrożony (D-126), GPU float32, gradient zmieniony w miejscu po kroku nie zmienia stanu.
+2. LayerNorm i BatchNorm. Forward składa się dziś z wielu op-ów (mean, var, sqrt, dzielenie, odejmowanie, mnożenie), więc w grafie jest wiele węzłów,
+   a każdy ma własny backward i kernele: LayerNorm to w M3 5,7 ms hosta na krok, a normalizacja 1,6 ms kerneli w M3 i 1,9 ms w M2. Nowa wersja: jeden węzeł
+   autogradu (`ops._record_backward`, backward na tablicach jak w `ops`). Forward liczy `mean`, `inv_std` i `x̂`. Backward dla n elementów normalizowanych razem, z g = dy·W:
+   dx = inv_std · (g − mean(g) − x̂ · mean(g · x̂)), dW = Σ dy · x̂, db = Σ dy po osiach nienormalizowanych.
+   BatchNorm w treningu: ten sam wzór ze średnią po (N, wymiary przestrzenne) dla każdego kanału. Aktualizacja running stats bez zmian (momentum, konwencja wariancji
+   jak dziś). W ewaluacji afiniczna normalizacja ze statystykami.
+   Zachowaj: obliczenia LayerNorm w float32 pod `autocast` (layernorm.py:87–92), hooki aktywacji, kary wag i aktywacji (D-127), `to_compute`, rekalkulację w `checkpoint`,
+   stan modułu, wszystkie obecne konfiguracje osi i `epsilon` pod pierwiastkiem. Pochodne drugiego rzędu i tak nie działają (K-014), więc nic tu nie tracimy.
+   Testy: torch `layer_norm` i `BatchNorm1d`–`3d` (forward, dx, dW, db, running stats po kilku krokach, train i eval), `check_grad` w float64 dla każdej konfiguracji osi,
+   AMP na GPU, kara aktywacji na wyjściu normalizacji i warstwa w `checkpoint`.
+Kontrola czułości: korekcja obciążenia z krokiem o jeden za mało, `eps` pod pierwiastkiem w Adamie, brak członu `x̂ · mean(g · x̂)`, średnia po złej osi
+w BatchNorm, running stats aktualizowane w ewaluacji.
+Pomiar: przed i po `--suite ops --ops layernorm adam_step`, `--suite models --amp both`, `--profile m3` i `--profile m2`.
+```
+
+##### F4.10e-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.10e na gałęzi rework: krok Adama w miejscu, LayerNorm i BatchNorm z jednym węzłem autogradu (D-138).
+Zmiany napisał inny agent. Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wspólne zasady optymalizacji i prompt F4.10e. Zakres: commity z `git log --oneline --grep="^F4.10e:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Adam: stan po `load_state_dict` nie współdzieli tablic z plikiem ani z innym parametrem, a aktualizacja w miejscu nie zmienia tablic przekazanych przez użytkownika.
+2. Wyprowadź wzór backwardu LayerNorm i BatchNorm sam i porównaj z kodem. Sprawdź konfiguracje osi LayerNorm, BatchNorm z partią 1 (wyjątek lub zachowanie jak dziś)
+   i `momentum`.
+3. Hooki aktywacji, kary D-127 i `checkpoint` działają na wyjściu normalizacji jak przed zmianą.
+4. Pomiar w STATUS.md: urządzenie, wersja kodu, kernele Adama i normalizacji na krok przed i po.
+```
+
 #### F4.11 — punkt kontrolny F4 (R)
 
 **Agent · effort:** Claude Code · xhigh
@@ -2152,11 +2384,12 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F4 (§4): uruchom przykład 02 przez 2 epoki z `ModelCheckpoint`, `EarlyStopping` i metryką z F4.7, przerwij po epoce 1 i wznów z pliku
   w nowym procesie (lokalnie, GTX 1060 albo CPU, bez poda); wynik porównaj z przebiegiem bez przerwy;
-- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608, K-611–K-643 i K-645 są zamknięte, a D-123–D-127, D-134, D-136 i D-137 pkt 1 wdrożone i opisane;
+- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608, K-611–K-643, K-645 i K-646 są zamknięte, a D-123–D-127, D-134, D-136, D-137 pkt 1 i D-138 wdrożone i opisane;
 - rozpisz F5 (klasyczne ML) na podstawie szkicu z §4: tabela i sekcja „Faza F5” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F5. Przed promptami
   wykonaj sondę każdego podpakietu `ml/` wobec scikit-learn (także K-224 i K-426);
 - oceń zadanie [PLAN] F4.3 (podział na sesje, przeglądy po sesjach) i zasadę wspólnego kontraktu przed T (D-129);
-- sprawdź, czy kolejność optymalizacji F8 z D-137 pkt 2 pasuje do pomiaru po F4.10a (`scripts/benchmark.py --device gpu`, jeśli jest pod), i w razie zmian zaproponuj Z;
+- porównaj pomiar po F4.10e z F4.10 (tabele w STATUS.md; `scripts/benchmark.py --device gpu --suite models --amp both`, jeśli jest pod) i zaproponuj Z dla dalszych
+  optymalizacji: [PLAN] kerneli CUDA w F8 (wybór operacji), D-126, wzorzec Adama w innych optymalizatorach;
 - sprawdź czas `pytest` (limit 2 min) i `pytest -m "gpu and not slow"`;
 - zaproponuj merge `rework` → `main` po F4. Sam go nie wykonuj.
 Commit po akceptacji: "plan: checkpoint F4".
@@ -2304,3 +2537,4 @@ Commit: "W{n}: ...".
 | 2026-12-22 | Przegląd F4.8N-C: nowe zadanie F4.8a (T+N, K-634–K-636) z opcjonalnym przeglądem F4.8a-C, po F4.8N-C, a przed F4.9 w tabeli F4 i §6. Zależność F4.8 → F4.8a. K-634–K-636 i D-134 w liście F4.11. | Właściciel przyjął pilną Z-155 z wariantami (a), zapisanymi jako D-134. W modelu z leniwymi warstwami FreezeManager nie działa w epoce 0 (K-634). Przetwarzanie gradientów widzi gradienty zamrożonych parametrów, więc `clip_norm` i wykrywanie NaN odbiegają od torch z `requires_grad=False` (K-635). Kilka argumentów w jednym `add` ma złe pierwszeństwo i brak walidacji (K-636). |
 | 2026-12-22 | Przegląd F4.9N-C: nowe zadania F4.9a (T+N, K-637, K-638), F4.9b (T+N, K-639, K-642, K-643) i F4.9c (T+N, K-640, K-641), każde z opcjonalnym przeglądem C, po F4.9N-C w tabeli F4 i §6. Zależność F4.9 → F4.9a → F4.9b → F4.9c, przed F4.11, niezależnie od F4.10. K-637–K-643 i D-136 w liście F4.11. Szkic F8: pełna obsługa kar aktywacji w `checkpoint` razem z D-008. | Właściciel przyjął Z-157 (wariant (a) dla K-637), Z-158 i Z-159, zapisane jako D-136. Kara aktywacji wewnątrz `checkpoint` ginie po cichu, a `LRFinder` jej nie liczy (K-637, K-638). `ModuleList` omija `BaseLayer.__call__`, `FisherLogit` tworzy jedynkę na aktywnym urządzeniu, a kara aktywacji jako `regularizer` przechodzi bez błędu bez globalnej kary wag (K-639, K-642, K-643). Drugi forward `Noise` dubluje kary potomków i gubi pozostałe argumenty (K-640, K-641). Trzy zadania zamiast jednego, bo tak proponowały Z, a każde dotyczy innej ścieżki kodu. |
 | 2026-12-23 | F4.10: nowe zadanie F4.10a (T+N, K-645, D-137 pkt 1) z opcjonalnym przeglądem F4.10a-C po F4.10, a przed F4.11 w tabeli F4 i §6. Zależność F4.10 → F4.10a. Szkic F8: kolejność optymalizacji z D-137 pkt 2, uwaga z pomiaru w [PLAN] kerneli CUDA. F4.11: K-645 i D-137 w liście, sprawdzenie kolejności zamiast jej wyboru. | Właściciel przyjął Z-162 (D-137). Pomiar F4.10 pokazał, że ok. 80% spowolnienia M3 z AMP to sumy atomowe float16 w backwardzie `Embedding`, a reszta to narzut hosta. K-645 to mała zmiana w `ops`/`utils` i błąd dokładności, więc idzie przed F4.11 jak seria F4.9a–c. |
+| 2026-12-23 | Optymalizacje z pomiaru F4.10: nowe zadania F4.10b (S+N: wątki BLAS na podzie, Z-163, sześcian w `power`, bufor rotary i maski), F4.10c (T+N: K-646 i rzutowania AMP, opis zysku z AMP, model `m3l` w benchmarku), F4.10d (T+N: im2col i col2im bez tablic indeksów) i F4.10e (T+N: Adam w miejscu, LayerNorm i BatchNorm z jednym węzłem), ze wspólnymi zasadami i przeglądami C, po F4.10a, a przed F4.11. Szkic F8: zostają D-126 i [PLAN] kerneli CUDA. F4.11: K-646, D-138 i porównanie pomiaru po F4.10e. | Polecenie właściciela: prompty do zmian przyspieszających AMP i pracę bez AMP, zebrane w kilka zadań (D-138). Małe zmiany są razem w F4.10b, a zmiany w rdzeniu (im2col, normalizacje) mają osobne zadania z testami ochronnymi i przeglądem. |
