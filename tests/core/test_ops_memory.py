@@ -695,3 +695,25 @@ def test_tie_counts_do_not_promote_the_gradient(lunar, ops_device, name, dtype):
     # Call the rule itself, because the graph traversal casts its result to the dtype of x.
     out._backward(out.data * 0 + 1)
     assert x.grad.dtype == np.float32
+
+
+@pytest.mark.parametrize("samples", [0, 1, 7, 8, 9, 20])
+@pytest.mark.parametrize("layout", ["contiguous", "samples_last", "fortran", "reversed", "vector"])
+def test_layouts_do_not_share_memory(lunar, precision, layout, samples):
+    """reshape and transpose copy views in several ways, depending on the strides (Z-168, Z-171)."""
+    for dtype in precision:
+        array = lunar.backend.backend.xp.arange(6 * samples, dtype=dtype).reshape(samples, 3, 2)
+        view = {
+            "contiguous": array,
+            "samples_last": array.transpose(1, 2, 0),
+            "fortran": array.T,
+            "reversed": array[::-1, :, ::-1].transpose(1, 2, 0),
+            "vector": array[:, 1, 1],
+        }[layout]
+        for operation in (
+            lambda x: x.reshape(x.shape), lambda x: x.reshape(-1, 1), lambda x: x.T, lambda x: x.T.reshape(-1)
+        ):
+            # The constructor would copy the view, so wrap it directly.
+            x = lunar.Tensor._from_result(view)
+            x.requires_grad = True
+            _assert_independent(lunar, operation, [x])

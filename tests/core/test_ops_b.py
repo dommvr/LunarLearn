@@ -608,3 +608,103 @@ def test_scatter_repeated_finite_differences(ops_backend, repeated_scatter_args)
     a, dim, index, src = repeated_scatter_args
     indices = _lunar_tensor(ops_backend, index)
     check_grad(lambda base, source: ops.scatter(base, dim, indices, source), (a, src))
+
+
+# ======================================================
+# Memory layouts of reshape and transpose
+# ======================================================
+# On the CPU reshape may copy a transposed gradient in blocks of 8 elements along the last
+# axis: less than one block, exact blocks, one element more and an incomplete last block.
+_SAMPLE_COUNTS = pytest.mark.parametrize("samples", [0, 1, 7, 8, 9, 20])
+
+
+def _distinct(shape, dtype=np.float64, start=1):
+    """Different integers, exact also in float16, so that a misplaced element is visible."""
+    return np.arange(start, start + int(np.prod(shape)), dtype=dtype).reshape(shape)
+
+
+@_SAMPLE_COUNTS
+@pytest.mark.parametrize("dtype", ["float16", "float32", "float64"])
+@pytest.mark.parametrize("samples_last", [True, False], ids=["reshape-transpose", "transpose-reshape"])
+def test_reshape_and_transpose_of_samples(ops_backend, samples_last, samples, dtype):
+    """Conv2D moves its batch axis like this: columns (C, H*W*N) and images (N, C, H, W)."""
+    if samples_last:
+        shape, result = (3, 4 * samples), (samples, 3, 2, 2)
+
+        def move(x, transpose):
+            return transpose(x.reshape(3, 2, 2, samples), (3, 0, 1, 2))
+    else:
+        shape, result = (samples, 3, 2, 2), (3, 4 * samples)
+
+        def move(x, transpose):
+            return transpose(x, (1, 2, 3, 0)).reshape(3, 4 * samples)
+
+    values, upstream = _distinct(shape, dtype), _distinct(result, dtype, start=500)
+    x = _lunar_tensor(ops_backend, values, requires_grad=True)
+    ref = to_torch(values, requires_grad=True)
+    out = move(x, lambda t, axes: t.transpose(*axes))
+    expected = move(ref, torch.permute)
+    assert out.dtype == dtype
+    assert_close_torch(out, expected, rtol=0, atol=0)
+
+    out.backward(ops_backend.xp.asarray(upstream))
+    expected.backward(to_torch(upstream))
+    assert x.grad.dtype == dtype
+    assert_close_torch(x.grad, ref.grad, rtol=0, atol=0)
+
+
+@_SAMPLE_COUNTS
+def test_reshape_and_transpose_integers(ops_backend, samples):
+    values = _distinct((samples, 3, 2), np.int64, start=2**60)
+    out = _lunar_tensor(ops_backend, values).transpose(1, 2, 0).reshape(-1, 2).transpose(1, 0)
+    expected = to_torch(values).permute(1, 2, 0).reshape(3 * samples, 2).permute(1, 0)
+    assert out.dtype == np.int64
+    np.testing.assert_array_equal(out.numpy(), expected.numpy())
+
+
+# Each entry builds, from a function that creates a contiguous array of a given shape,
+# an array of 6*n elements whose memory order differs from its index order.
+_LAYOUTS = {
+    "contiguous": lambda new, n: new((n, 6)),
+    "fortran": lambda new, n: new((n, 6)).T,
+    "samples-last": lambda new, n: new((n, 3, 2)).transpose(1, 2, 0),
+    "samples-last-swapped": lambda new, n: new((n, 3, 2)).transpose(2, 1, 0),
+    "samples-middle": lambda new, n: new((n, 3, 2)).transpose(1, 0, 2),
+    "one-channel": lambda new, n: new((n, 1, 3, 2)).transpose(1, 2, 3, 0),
+    "reversed-samples": lambda new, n: new((n, 3, 2))[::-1].transpose(1, 2, 0),
+    "reversed-pixels": lambda new, n: new((n, 3, 2))[:, ::-1, ::-1].transpose(1, 2, 0),
+    "skipped-samples": lambda new, n: new((2 * n, 3, 2))[::2].transpose(1, 2, 0),
+    "skipped-vector": lambda new, n: new((6 * n, 2))[:, 1],
+    "skipped-row": lambda new, n: new((6 * n, 2))[:, 1][None],
+    "reversed-vector": lambda new, n: new((6 * n,))[::-1],
+    "repeated-samples": lambda new, n: np.broadcast_to(new((3, 2, 1)), (3, 2, n)),
+}
+
+
+@_SAMPLE_COUNTS
+@pytest.mark.parametrize("dtype", ["float16", "float32", "float64"])
+@pytest.mark.parametrize("layout", _LAYOUTS)
+def test_reshape_gradient_layouts(ops_backend, layout, samples, dtype):
+    xp = ops_backend.xp
+    upstream = _LAYOUTS[layout](lambda shape: xp.asarray(_distinct(shape, dtype)), samples)
+    before = ops_backend.to_device(upstream, "cpu").copy()
+
+    x = _lunar_tensor(ops_backend, np.zeros(6 * samples, dtype), requires_grad=True)
+    out = x.reshape(upstream.shape)
+    # Call the rule itself, because the graph traversal casts its result to the dtype of x.
+    out._backward(upstream)
+    assert x.grad.dtype == dtype
+    assert x.grad.shape == x.shape
+    # Reshaping keeps the index order, so element i of x receives element i of the upstream gradient.
+    np.testing.assert_array_equal(ops_backend.to_device(x.grad, "cpu"), before.ravel(order="C"))
+    np.testing.assert_array_equal(ops_backend.to_device(upstream, "cpu"), before)
+
+
+@pytest.mark.parametrize("dtype", ["float16", "float32", "float64"])
+def test_reshape_and_transpose_scalars(ops_backend, dtype):
+    x = _lunar_tensor(ops_backend, np.array(3.0, dtype), requires_grad=True)
+    out = x.transpose().reshape(1).reshape(())
+    assert out.shape == () and out.dtype == dtype
+    out.backward(ops_backend.xp.asarray(5.0, dtype))
+    assert x.grad.shape == () and x.grad.dtype == dtype
+    assert float(out.data) == 3 and float(x.grad) == 5
