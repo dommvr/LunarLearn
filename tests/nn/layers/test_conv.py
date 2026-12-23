@@ -30,7 +30,7 @@ def _axes(value, dim):
 
 
 def _check_conv(cls, kernel_size, *, strides=1, padding=0, dilation=1, groups=1,
-                bias=True, activation="linear", w_init="he", reference_activation=None):
+                bias=True, activation="linear", w_init="he", reference_activation=None, batch=2):
     spatial = _SPATIAL[cls]
     dim = len(spatial)
     channels, filters = 4, 8
@@ -43,7 +43,7 @@ def _check_conv(cls, kernel_size, *, strides=1, padding=0, dilation=1, groups=1,
     xp = backend.xp
     rng = np.random.default_rng(33)
     kernel = _axes(kernel_size, dim)
-    values = rng.normal(size=(2, channels, *spatial)).astype(backend.DTYPE)
+    values = rng.normal(size=(batch, channels, *spatial)).astype(backend.DTYPE)
     weights = rng.normal(scale=0.2, size=(filters, channels // groups, *kernel)).astype(backend.DTYPE)
     layer.W.data[...] = xp.asarray(weights).reshape(layer.W.shape)
     ref_w = to_torch(weights, requires_grad=True)
@@ -103,6 +103,13 @@ def _check_conv(cls, kernel_size, *, strides=1, padding=0, dilation=1, groups=1,
     pytest.param(Conv3D, (2, 1, 3), dict(dilation=(2, 1, 2), groups=2, bias=False), id="3d-groups"),
     pytest.param(Conv3D, 1, dict(padding=(0, 1, 2), groups=4), id="3d-depthwise"),
     pytest.param(Conv3D, (2, 3, 4), dict(strides=(3, 1, 2), padding="same"), id="3d-same"),
+    # The stride skips inputs and leaves an uncovered end on at least one axis.
+    pytest.param(Conv1D, 3, dict(strides=4, dilation=2, groups=4, batch=1), id="1d-gaps"),
+    pytest.param(Conv1D, 11, dict(groups=2), id="1d-full"),
+    pytest.param(Conv2D, (2, 3), dict(strides=(4, 5), dilation=(2, 1), groups=4), id="2d-gaps"),
+    pytest.param(Conv2D, (7, 11), dict(batch=1), id="2d-full"),
+    pytest.param(Conv3D, (2, 3, 2), dict(strides=(4, 4, 5), dilation=(1, 2, 1), groups=4), id="3d-gaps"),
+    pytest.param(Conv3D, (5, 7, 8), dict(groups=2, batch=1), id="3d-full"),
 ])
 def test_conv_matches_torch(ops_backend, cls, kernel, options):
     if ops_backend.get_device() == "gpu":
@@ -340,3 +347,38 @@ def test_conv_autocast(lunar, gpu, monkeypatch):
             assert isinstance(array, gpu.ndarray)
             assert array.dtype == np.float32
             assert gpu.isfinite(array).all()
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("cls,kernel,options", [
+    pytest.param(Conv1D, 3, dict(stride=2, dilation=2), id="1d"),
+    pytest.param(Conv2D, (2, 3), dict(stride=(2, 1), groups=2), id="2d"),
+    pytest.param(Conv3D, (2, 1, 3), dict(stride=(1, 3, 2), groups=4), id="3d"),
+])
+def test_conv_autocast_matches_torch(lunar, gpu, monkeypatch, cls, kernel, options):
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    spatial, groups = _SPATIAL[cls], options.get("groups", 1)
+    layer = cls(8, kernel, strides=options["stride"], dilation=options.get("dilation", 1),
+                groups=groups, bias=False, w_init="he")
+    layer.initialize((4, *spatial))
+    rng = np.random.default_rng(41)
+    values = rng.normal(size=(2, 4, *spatial)).astype(np.float32)
+    weights = rng.normal(scale=0.2, size=(8, 4 // groups, *_axes(kernel, len(spatial)))).astype(np.float32)
+    layer.W.data[...] = gpu.asarray(weights).reshape(layer.W.shape)
+    x = Tensor(values, requires_grad=True)
+    ref_x, ref_w = (to_torch(v, requires_grad=True) for v in (values, weights))
+    expected = _LAYERS[cls](ref_x, ref_w, **options)
+    with amp.autocast():
+        actual = layer(x)
+    assert actual.dtype == np.float16
+    upstream = rng.normal(size=expected.shape).astype(np.float16)
+    actual.backward(gpu.asarray(upstream))
+    expected.backward(to_torch(upstream.astype(np.float32)))
+    # Sums of about 20 products of order one, each rounded to 11 significant bits.
+    assert_close_torch(actual.data.astype(np.float32), expected, rtol=0, atol=0.02)
+    for tensor, ref in ((x, ref_x), (layer.W, ref_w)):
+        assert tensor.grad.dtype == np.float32
+        assert_close_torch(tensor.grad, ref.grad.reshape(tensor.shape), rtol=5e-3, atol=0.02)

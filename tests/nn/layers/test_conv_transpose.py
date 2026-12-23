@@ -7,6 +7,7 @@ import pytest
 import torch
 from torch.nn import functional as F
 
+from lunarlearn.amp import amp
 from lunarlearn.core import Tensor
 from lunarlearn.core.backend import backend
 from lunarlearn.nn.layers.conv_nd import Conv1D, Conv2D, Conv3D
@@ -56,27 +57,27 @@ def _compare(layer, values, ref_x, expected, refs, rng):
 
 
 def _check(cls, kernel_size, *, strides=1, padding=0, groups=1, bias=True,
-           activation="linear", **options):
+           activation="linear", filters=6, batch=2, **options):
     conv, spatial, _ = _LAYERS[cls]
     dim = len(spatial)
     kernel = _axes(kernel_size, dim)
     stride = _axes(strides, dim)
     dilation = _axes(options.get("dilation", 1), dim)
-    layer = cls(6, kernel_size, strides=strides, padding=padding, groups=groups,
+    layer = cls(filters, kernel_size, strides=strides, padding=padding, groups=groups,
                 bias=bias, activation=activation, w_init="he", **options)
     layer.initialize((4, *spatial))
     rng = np.random.default_rng(37)
-    values = rng.normal(size=(2, 4, *spatial)).astype(backend.DTYPE)
+    values = rng.normal(size=(batch, 4, *spatial)).astype(backend.DTYPE)
     ref_x = to_torch(values, requires_grad=True)
     refs = []
     # Torch folds (G, Cin/G, Cout/G, *k) into (Cin, Cout/G, *k).
     # The channel axes stay in order. Reshape the gradient back in _compare.
-    assert layer.W.shape == (groups, 4 // groups, 6 // groups, *kernel)
-    weights = rng.normal(scale=0.2, size=(4, 6 // groups, *kernel)).astype(backend.DTYPE)
+    assert layer.W.shape == (groups, 4 // groups, filters // groups, *kernel)
+    weights = rng.normal(scale=0.2, size=(4, filters // groups, *kernel)).astype(backend.DTYPE)
     w = _parameter(layer.W, weights, refs)
     b = None
     if bias:
-        b = _parameter(layer.b, np.linspace(-0.4, 0.6, 6, dtype=backend.DTYPE), refs)
+        b = _parameter(layer.b, np.linspace(-0.4, 0.6, filters, dtype=backend.DTYPE), refs)
     else:
         assert layer.b is None
 
@@ -118,6 +119,14 @@ def _check(cls, kernel_size, *, strides=1, padding=0, groups=1, bias=True,
                  id="3d-box"),
     pytest.param(Conv3DTranspose, (2, 1, 3), dict(groups=2, dilation=(1, 2, 2)),
                  id="3d-grouped"),
+    # A stride wider than the window leaves gaps, and padding >= stride crops whole windows.
+    pytest.param(Conv1DTranspose, 2, dict(strides=4, groups=4, filters=8, batch=1),
+                 id="1d-gaps"),
+    pytest.param(Conv2DTranspose, (3, 2), dict(strides=(4, 1), padding=(5, 2), groups=4, filters=8),
+                 id="2d-cropped"),
+    pytest.param(Conv3DTranspose, (1, 2, 3), dict(strides=(3, 4, 2), padding=(0, 1, 3), dilation=(1, 1, 2),
+                                                 groups=4, filters=4, batch=1),
+                 id="3d-cropped"),
 ])
 def test_transpose_matches_torch(ops_backend, cls, kernel, options):
     if ops_backend.get_device() == "gpu":
@@ -410,3 +419,39 @@ def test_separable_initialize_shape(lunar, padding, stride):
 def test_separable_constructor(lunar, argument, value):
     with pytest.raises(ValueError):
         DepthwiseSeparableConv2DTranspose(**{"filters": 5, "kernel_size": 3, argument: value})
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("cls,kernel,options", [
+    pytest.param(Conv1DTranspose, 3, dict(stride=2, dilation=2), id="1d"),
+    pytest.param(Conv2DTranspose, (2, 3), dict(stride=(2, 1), padding=(1, 0), groups=2), id="2d"),
+    pytest.param(Conv3DTranspose, (2, 1, 3), dict(stride=(1, 3, 2), groups=4), id="3d"),
+])
+def test_transpose_autocast_matches_torch(lunar, gpu, monkeypatch, cls, kernel, options):
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    conv, spatial, _ = _LAYERS[cls]
+    groups = options.get("groups", 1)
+    layer = cls(8, kernel, strides=options["stride"], padding=options.get("padding", 0),
+                dilation=options.get("dilation", 1), groups=groups, bias=False, w_init="he")
+    layer.initialize((4, *spatial))
+    rng = np.random.default_rng(41)
+    values = rng.normal(size=(2, 4, *spatial)).astype(np.float32)
+    weights = rng.normal(scale=0.2, size=(4, 8 // groups, *_axes(kernel, len(spatial)))).astype(np.float32)
+    layer.W.data[...] = gpu.asarray(weights).reshape(layer.W.shape)
+    x = Tensor(values, requires_grad=True)
+    ref_x, ref_w = (to_torch(v, requires_grad=True) for v in (values, weights))
+    expected = conv(ref_x, ref_w, **options)
+    with amp.autocast():
+        actual = layer(x)
+    assert actual.dtype == np.float16
+    upstream = rng.normal(size=expected.shape).astype(np.float16)
+    actual.backward(gpu.asarray(upstream))
+    expected.backward(to_torch(upstream.astype(np.float32)))
+    # Sums of about 20 products of order one, each rounded to 11 significant bits.
+    assert_close_torch(actual.data.astype(np.float32), expected, rtol=0, atol=0.02)
+    for tensor, ref in ((x, ref_x), (layer.W, ref_w)):
+        assert tensor.grad.dtype == np.float32
+        assert_close_torch(tensor.grad, ref.grad.reshape(tensor.shape), rtol=5e-3, atol=0.02)

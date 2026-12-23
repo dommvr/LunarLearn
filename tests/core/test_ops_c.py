@@ -615,6 +615,118 @@ def test_patch_fits_exactly(ops_backend, name, dim, dilation):
     _assert_output(ops_backend, actual, expected)
 
 
+# Window grids that the registry does not reach: remainders, gaps between windows,
+# four groups and windows as large as the image.
+# name: (spatial, kernel, stride, dilation, groups, samples)
+_WINDOW_EDGES = {
+    "1d-remainder": ((8,), (3,), 2, 1, 1, 1),
+    "1d-gaps": ((13,), (2,), 5, 1, 2, 3),
+    "1d-full": ((5,), (5,), 1, 1, 4, 2),
+    "1d-dilated-full": ((5,), (3,), 4, 2, 1, 1),
+    "2d-remainder": ((8, 9), (3, 2), (2, 4), (1, 1), 1, 3),
+    "2d-dilated-gaps": ((10, 12), (2, 3), (5, 6), (3, 2), 4, 2),
+    "2d-mixed": ((7, 6), (1, 3), (3, 1), (1, 2), 1, 2),
+    "2d-full": ((3, 4), (3, 4), (1, 1), (1, 1), 2, 1),
+    "2d-pixel": ((1, 1), (1, 1), (3, 2), (2, 1), 4, 2),
+    "3d-remainder": ((4, 6, 5), (2, 3, 1), (3, 2, 3), (1, 1, 1), 1, 2),
+    "3d-dilated-gaps": ((5, 8, 8), (2, 2, 3), (3, 4, 4), (2, 2, 3), 4, 1),
+    "3d-full": ((2, 3, 4), (2, 3, 4), (1, 1, 1), (1, 1, 1), 2, 3),
+}
+
+# The output shape is free, so the crop may discard every position of a kernel offset.
+# name: (grid, kernel, stride, dilation, padding, output, groups, samples)
+_CROPPED_WINDOWS = {
+    "1d-offsets-outside": ((4,), (3,), (1,), (5,), (5,), (4,), 1, 3),
+    "1d-right-crop": ((4,), (2,), (3,), (1,), (1,), (5,), 2, 1),
+    "1d-uncovered-end": ((2,), (2,), (5,), (1,), (0,), (12,), 4, 2),
+    "2d-padding-over-stride": ((3, 2), (2, 3), (3, 4), (2, 1), (4, 0), (4, 9), 2, 1),
+    "2d-offsets-outside": ((1, 1), (3, 3), (1, 1), (1, 1), (1, 0), (1, 2), 1, 2),
+    "2d-dilated-width": ((2, 3), (2, 3), (1, 2), (1, 3), (0, 2), (3, 8), 1, 2),
+    "3d-crop": ((2, 1, 3), (2, 3, 2), (3, 1, 2), (2, 2, 3), (1, 2, 1), (4, 1, 6), 4, 2),
+}
+
+
+def _cropped_fold(cols, shape, kernel, stride, output_shape, *, dilation, padding):
+    """Transposed convolution with one unit filter per row, cropped to any output shape."""
+    rows, dim = cols.shape[0], len(kernel)
+    filters = torch.eye(rows, dtype=cols.dtype).reshape(rows, -1, *kernel)
+    # (rows, grid * N) -> (N, rows, *grid)
+    x = cols.reshape(rows, *shape[2:], shape[0]).movedim(-1, 0)
+    full = getattr(F, f"conv_transpose{dim}d")(x, filters, stride=stride, dilation=dilation)
+    widths = []
+    for axis in reversed(range(dim)):  # F.pad starts from the last axis, negative widths crop
+        p = padding[axis]
+        widths += [-p, output_shape[axis + 2] + p - full.shape[axis + 2]]
+    return F.pad(full, widths)
+
+
+def _check_patches(backend, monkeypatch, name, shape, args, options, groups, batched, reference):
+    from lunarlearn.core.tensor import ops
+
+    dtype = np.float64 if backend.get_device() == "cpu" else np.float32
+    values = np.random.default_rng(71).standard_normal(shape).astype(dtype)
+    x = _tensor(backend, values, grad=True)
+    ref = to_torch(values, requires_grad=True)
+    if batched:
+        _limit_patch_batches(monkeypatch, len(args[0]) if name == "im2col" else len(args[0]) - 2, 1)
+    expected = reference(ref)
+    actual = getattr(ops, name)(x, *args, groups=groups, **options)
+    _assert_output(backend, actual, expected)
+    _backward(backend, actual, expected, [x], [ref])
+
+
+@pytest.mark.parametrize("batched", [False, True], ids=["whole", "batched"])
+@pytest.mark.parametrize("case", _WINDOW_EDGES.values(), ids=_WINDOW_EDGES)
+@pytest.mark.parametrize("name", ["im2col", "col2im"])
+def test_window_edges(ops_backend, monkeypatch, name, case, batched):
+    spatial, kernel, stride, dilation, groups, samples = case
+    image = (samples, 4, *spatial)
+    grid = _window_grid(spatial, kernel, stride, dilation)
+    shape, args = image, (kernel, stride)
+    if name == "col2im":
+        shape = (4 * int(np.prod(kernel)), int(np.prod(grid)) * samples)
+        args = (image, *args)
+    options = {"dilation": dilation}
+    _check_patches(
+        ops_backend, monkeypatch, name, shape, args, options, groups, batched,
+        lambda x: _patch_reference(_SPECS[name], [x, *args], options),
+    )
+
+
+@pytest.mark.parametrize("batched", [False, True], ids=["whole", "batched"])
+@pytest.mark.parametrize("case", _CROPPED_WINDOWS.values(), ids=_CROPPED_WINDOWS)
+def test_cropped_windows(ops_backend, monkeypatch, case, batched):
+    grid, kernel, stride, dilation, padding, output, groups, samples = case
+    shape = (4 * int(np.prod(kernel)), int(np.prod(grid)) * samples)
+    args = ((samples, 4, *grid), kernel, stride, (samples, 4, *output))
+    options = {"dilation": dilation, "padding": padding}
+    _check_patches(
+        ops_backend, monkeypatch, "col2im_transpose_gather", shape, args, options, groups, batched,
+        lambda x: _cropped_fold(x, *args, **options),
+    )
+
+
+@pytest.mark.parametrize("dtype", ["float16", "float32", "float64"])
+@pytest.mark.parametrize("groups", [1, 2])
+@pytest.mark.parametrize("dim", [1, 2, 3])
+@pytest.mark.parametrize("name", ["im2col", "col2im", "im2col_transpose", "col2im_transpose"])
+def test_patch_arrays_keep_their_dtype(ops_backend, name, dim, groups, dtype):
+    # The operations cast their result, which would hide a sum left in the master dtype.
+    from lunarlearn.core.tensor import utils
+
+    image = (2, 2) + (3,) * dim
+    shape = (2 * 2**dim, 2 * 2**dim) if name.startswith("col2im") else image
+    grid = (2, 2) + (2,) * dim
+    args = {
+        "im2col": (2, 1),
+        "col2im": (image, 2, 1),
+        "im2col_transpose": (2, 1, grid),
+        "col2im_transpose": (grid, 2, 1, image),
+    }[name]
+    out = getattr(utils, name)(ops_backend.xp.ones(shape, dtype=dtype), *args, groups=groups)
+    assert out.dtype == dtype
+
+
 @pytest.mark.parametrize(
     "name", ["im2col", "col2im", "im2col_transpose_flat", "col2im_transpose_gather"]
 )
