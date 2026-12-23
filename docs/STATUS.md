@@ -22,10 +22,10 @@ Ostatnia aktualizacja: 2026-12-23 — przegląd F4.10c2-C: bez błędów w zmian
 
 **Autorem i recenzentem był Claude Code** (osobne sesje, model recenzenta: Claude Opus 5.6). Właściciel zgodził się na to odstępstwo od §5.4, bo Codex był niedostępny.
 Zakres: `4f67420`–`c2b7bd4`. Wynik: w zmianach F4.10c2 nie znaleziono błędów. Kod biblioteki i istniejące testy bez zmian. Nowe K-649 jest starsze niż F4.10c2.
-1. **Podział wywołań `Tensor(...)`** zrobiony na `70bd16d` przed otwarciem diffu zgadza się z użyciem `_from_result`. Własny skrypt (operacje z rejestru i ok. 170 wywołań brzegowych na 14 kształtach: 0-d, puste, osie długości 1; układ C, F i z krokiem;
+1. **Podział wywołań `Tensor(...)`** zrobiony na `70bd16d` przed otwarciem diffu zgadza się z użyciem `_from_result`. Własny skrypt (operacje z rejestru i 353 wywołania brzegowe na 14 kształtach: 0-d, puste, osie długości 1; układ C, F i z krokiem;
    `axis=()`, `clip(None, None)`, jądro 1, `repeat` i `tile` ×1) sprawdził `shares_memory` wyniku z wejściami, tablicami użytkownika, innymi wynikami i gradientami: CPU 94 878 przypadków, GTX 1060 32 700. Współdzielenia nie ma.
 2. **Stary i nowy kod** (`70bd16d` wobec `5727544`) na tych samych przypadkach: bajty wyników i gradientów, dtype, pola, flagi układu, wyjątki i ostrzeżenia. CPU: bez różnic poza `einsum("ii->i")` na macierzy (0, 3), gdzie NumPy zwraca niezainicjowaną pamięć w obu wersjach.
-   GPU: 9 różnic, wszystkie w operacjach z sumami atomowymi (`pad`, `avg_pool2d`, `col2im_transpose_gather`), oraz jeden błąd zapisu cache kerneli CuPy w starym kodzie, wywołany równoległymi procesami skryptu.
+   GPU: 9 różnic, wszystkie w operacjach z sumami atomowymi (`pad`, `avg_pool2d`, `col2im_transpose_gather`), oraz jeden błąd zapisu cache kerneli CuPy w starym kodzie, wywołany równoległymi procesami skryptu (powtórzony osobno: wynik i gradient zgodne).
 3. **Trening M1–M3** własnym skryptem (CPU, 1 wątek BLAS, 8 / 6 / 6 kroków, mniejsze M2 i M3): strata, wyjścia, wszystkie gradienty i wagi po każdym kroku są bitowo takie same w `70bd16d`, `17c1322` i `5727544`, w float32 i float64.
 4. **Zmiany w miejscu.** Oprócz przeglądu kodu uruchomiono cały zestaw CPU na kopii, w której wyniki operacji, wejścia `op` i wkłady gradientów są tylko do odczytu. Biblioteka nigdzie do nich nie pisze. Padł tylko test, który celowo zmienia klon,
    i test wersji kodu w `benchmark.py` (kopia bez gita). Zapisany gradient liścia jest zawsze nową tablicą (`xp.array` w `_backpropagate`).
