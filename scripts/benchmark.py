@@ -2,9 +2,10 @@
 
 The benchmark answers two questions: how long one training step of the three
 milestone models takes (M1 MLP, M2 CNN, M3 character GPT, with and without
-mixed precision, and on request M3L, a GPT large enough to gain from it), and how long the forward and backward passes of a few
-operations take for several sizes (matmul, conv2d through im2col, softmax,
-LayerNorm, GELU, embedding and an Adam step).
+mixed precision, and on request M3L, a GPT large enough to gain from it), and
+how long the forward and backward passes of a few operations take for several
+sizes (matmul, conv2d through im2col, softmax, LayerNorm, GELU, embedding and
+an Adam step).
 
 Every measurement warms up first, synchronizes the GPU before reading the clock
 and reports the median and mean of the repetitions. On the GPU an operation also
@@ -14,8 +15,9 @@ operations they are close to the wall time. The time spent inside kernels
 comes from Nsight Systems (see below).
 
 The synthetic M3 tokens follow text-like frequencies by default (`--tokens text`).
-This matters: under mixed precision the embedding backward sums repeated IDs in
-float16, which is much slower when a few IDs fill most positions.
+Repeated IDs make the embedding backward add many gradients to the same row. The
+sums run in float32 also under mixed precision, because atomic float16 additions
+to a few rows are much slower; compare with `--tokens uniform`.
 
 Run from the repository root with LunarLearn installed:
     python scripts/benchmark.py --quick                       # tiny shapes on CPU, a few seconds
