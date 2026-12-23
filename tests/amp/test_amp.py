@@ -293,3 +293,30 @@ def test_mask_reductions_preserve_count_and_fraction_types(lunar, gpu_amp):
     assert count.data.item() == 2
     assert fraction.dtype == np.float32
     assert fraction.data.item() == np.float32(2 / 3)
+
+
+@pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-645")
+@pytest.mark.parametrize("scale", [1, 65536])
+def test_embedding_gradient_sums_repeated_ids_in_master_precision(lunar, gpu, gpu_amp, scale):
+    from lunarlearn.nn.layers import Embedding
+
+    lunar.set_scaling_factor(scale)
+    ids = np.array([1] * 4096 + [0, 2, 2]).reshape(-1, 1)
+    # Each scaled contribution is 7, so row 1 sums to 28672, inside the float16 range.
+    # Equal contributions keep the result independent of the order of the atomic additions.
+    weight = 7 / scale
+    layer = Embedding(vocab_size=4, emb_dim=8)
+    with gpu_amp.autocast():
+        out = layer(lunar.Tensor(ids, dtype=np.int64))
+        assert out.dtype == np.float16
+        loss = lunar.ops.sum(out.astype(np.float32) * weight)
+    gpu_amp.scale_loss(loss).backward()
+
+    grad = layer.W.grad
+    assert isinstance(grad, gpu.ndarray)
+    assert grad.dtype == np.float32
+    source = torch.full((ids.size, 8), weight * scale, dtype=torch.float64)
+    expected = torch.zeros(4, 8, dtype=torch.float64).index_add_(0, torch.from_numpy(ids.ravel()), source)
+    # One rounding of the total to float16 leaves a relative error of at most 2**-11.
+    np.testing.assert_allclose(grad.get(), expected.numpy(), rtol=2**-11, atol=0)
