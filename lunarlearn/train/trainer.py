@@ -368,7 +368,11 @@ class Trainer:
             epochs (int): Total target across calls, default 1. No epochs run
                 if this target has already been reached.
             train_amp (bool): Use autocast and loss scaling when available.
-                Defaults to True.
+                Defaults to True. AMP is faster only on GPUs with Tensor Cores
+                (Volta, compute capability 7.0, and newer) and for large matrix
+                products with sizes divisible by 8. It is slower on Pascal
+                (e.g. GTX 1060) and usually in small models, where the time
+                Python needs to launch the extra kernels outweighs the gain.
             eval_amp (bool): Use autocast for validation when available.
                 Defaults to True.
 

@@ -2,7 +2,7 @@
 
 The benchmark answers two questions: how long one training step of the three
 milestone models takes (M1 MLP, M2 CNN, M3 character GPT, with and without
-mixed precision), and how long the forward and backward passes of a few
+mixed precision, and on request M3L, a GPT large enough to gain from it), and how long the forward and backward passes of a few
 operations take for several sizes (matmul, conv2d through im2col, softmax,
 LayerNorm, GELU, embedding and an Adam step).
 
@@ -22,6 +22,7 @@ Run from the repository root with LunarLearn installed:
     python scripts/benchmark.py --device gpu --output gpu.json
     python scripts/benchmark.py --device cpu --suite ops --output cpu.json
     python scripts/benchmark.py --device gpu --profile m3 --amp both --output m3.json
+    python scripts/benchmark.py --device gpu --suite models --models m3l --amp both
 
 `--profile` splits the host time of the M2 or M3 step into categories (matrix
 products, im2col/col2im, normalization, dtype casts, loss scaler checks, ...)
@@ -335,6 +336,17 @@ MODELS = {
                                f"context {s['context']}, batch {s['batch']}"),
     },
 }
+# A larger GPT, only on request. Tensor Cores need large matrix products to outweigh the cost of
+# casts and loss scaling, and M3 is too small for that. All widths are divisible by 64, and the
+# vocabulary of 65 characters is padded to 128 rows, so that GEMMs run at full speed.
+MODELS["m3l"] = {
+    **MODELS["m3"],
+    "full": {"batch": 64, "context": 256, "vocab": 128, "d_model": 512, "heads": 8, "layers": 4, "ff": 2048},
+    "quick": {"batch": 2, "context": 16, "vocab": 128, "d_model": 64, "heads": 2, "layers": 1, "ff": 128},
+    # The padding rows never occur in the data.
+    "data": lambda s, n, tokens: _token_batches(n, s["batch"], s["context"], 65, tokens),
+}
+DEFAULT_MODELS = ("m1", "m2", "m3")
 
 
 def time_training(name, device, use_amp, steps, warmup, quick, tokens="text", on_measure=None, on_step=None):
@@ -345,7 +357,7 @@ def time_training(name, device, use_amp, steps, warmup, quick, tokens="text", on
     That covers forward, loss, backward, loss scaling and the optimizer step.
 
     Args:
-        tokens (str): 'text' for text-like token frequencies in M3, 'uniform' for uniform IDs.
+        tokens (str): 'text' for text-like token frequencies in M3 and M3L, 'uniform' for uniform IDs.
         on_measure (callable, optional): Called with True when the first
             measured step starts and with False after the last one (profiling).
         on_step (callable, optional): Called without arguments at the start of every step.
@@ -380,7 +392,7 @@ def time_training(name, device, use_amp, steps, warmup, quick, tokens="text", on
         "description": spec["describe"](sizes),
         "device": device,
         "amp": use_amp,
-        "tokens": tokens if name == "m3" else None,
+        "tokens": tokens if name in ("m3", "m3l") else None,
         "warmup_steps": warmup,
         "step": _summary(times),
         "overflow_steps": output.getvalue().count("[AMP] Overflow"),
@@ -946,7 +958,8 @@ def parse_args(argv=None):
     parser.add_argument("--device", choices=("cpu", "gpu"), action="append",
                         help="Device to measure; repeat for both. Defaults to CPU, and GPU when available.")
     parser.add_argument("--suite", choices=("all", "models", "ops"), default="all")
-    parser.add_argument("--models", nargs="+", choices=sorted(MODELS), default=sorted(MODELS))
+    parser.add_argument("--models", nargs="+", choices=sorted(MODELS), default=list(DEFAULT_MODELS),
+                        help="Models to measure. m3l is a larger GPT that runs only on request.")
     parser.add_argument("--ops", nargs="+", choices=[*OPS, "adam"], default=None,
                         help="Operations to measure. Defaults to all.")
     parser.add_argument("--amp", choices=("off", "on", "both"), default="both",

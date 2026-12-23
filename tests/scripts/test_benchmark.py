@@ -79,3 +79,16 @@ def test_casts_require_a_gpu(arguments, capsys):
     with pytest.raises(SystemExit):
         benchmark.parse_args(arguments)
     assert "--casts requires --device gpu" in capsys.readouterr().err
+
+
+def test_large_gpt_runs_only_on_request(lunar, tmp_path):
+    assert "m3l" not in benchmark.parse_args(["--quick"]).models
+    output = tmp_path / "m3l.json"
+    benchmark.main(["--quick", "--suite", "models", "--models", "m3l", "--output", str(output)])
+    (entry,) = json.loads(output.read_text(encoding="utf-8"))["models"]
+    assert (entry["model"], entry["tokens"]) == ("m3l", "text")
+    assert entry["step"]["n"] == 3
+    # The full size is the point of the model: every matrix dimension is divisible by 64.
+    full = benchmark.MODELS["m3l"]["full"]
+    assert all(full[key] % 64 == 0 for key in ("batch", "context", "vocab", "d_model", "ff"))
+    assert full["d_model"] // full["heads"] % 64 == 0

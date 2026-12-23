@@ -85,6 +85,13 @@ def autocast(enabled: bool = True, dtype: Any | None = None):
     Yields:
         None. The outermost forward pass controls whether to start scaling.
         Once started, scaling continues until `update_scale()`.
+
+    Notes:
+        AMP pays off on GPUs with Tensor Cores (Volta, compute capability 7.0,
+        and newer) when large matrix products dominate the step. Prefer sizes
+        divisible by 8. On Pascal (e.g. GTX 1060) half precision is slower.
+        In small models the extra casts and loss scaling, launched one by one
+        from Python, cost more than the faster products save.
     """
     previous = STATE.enabled, STATE.active, STATE.compute_dtype
     use_amp = bool(enabled) and STATE.available
@@ -175,6 +182,10 @@ def scale_loss(loss):
     Returns:
         Tensor: The loss multiplied by S if AMP is active or scaling has
         already started since the last update. Otherwise, the original loss.
+
+    Notes:
+        Scaling protects small float16 gradients from rounding to zero. It is
+        a cost of AMP, not a speedup: see `autocast` for when AMP is faster.
     """
     if not STATE.active and not STATE.loss_scaled:
         return loss
