@@ -85,3 +85,36 @@ def test_model_passes_leave_mask_and_rotation_intact(ops_backend, attention, pad
     assert_close_torch(make_causal_mask(5), np.tri(5)[None, None], rtol=0, atol=0)
     # Unchanged weights must repeat the first result.
     assert_close_torch(model(tokens)[0], first, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("table", ["mask", "rotation"])
+def test_cached_arrays_are_shared_bounded_and_read_only(lunar, monkeypatch, table):
+    from lunarlearn.core.backend import backend
+    from lunarlearn.nn.transformer.utils import masks, positional_encoding
+
+    cached = masks._causal_mask if table == "mask" else positional_encoding._rotary_angles
+    limit = cached.cache_info().maxsize
+    assert limit is not None and limit <= 16
+
+    def build(length):
+        if table == "mask":
+            return make_causal_mask(length)
+        seen = []
+        # Record what the rotation reads instead of recomputing the key here.
+        monkeypatch.setattr(positional_encoding, "_rotary_angles", lambda *key: seen.append(cached(*key)) or seen[-1])
+        positional_encoding.apply_rope(*[Tensor(np.ones((1, 1, length, 4)))] * 2)
+        assert seen[0] is seen[1]
+        return seen[0][0]
+
+    first = build(3)
+    assert build(3) is first
+    with pytest.raises(ValueError, match="read-only"):
+        first[...] = 0
+    for length in range(1, 2 * limit + 1):
+        build(length)
+        assert cached.cache_info().currsize <= limit
+
+    # Another CUDA device needs its own array, also with a single GPU in the test machine.
+    kept = build(3)
+    monkeypatch.setattr(backend, "_device_id", lambda module: 1)
+    assert build(3) is not kept

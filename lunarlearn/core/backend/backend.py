@@ -107,6 +107,15 @@ def device_of(array) -> str:
     return "gpu" if _CUPY_AVAILABLE and isinstance(array, _cp.ndarray) else "cpu"
 
 
+def _device_id(module):
+    """Return the current CUDA device number for CuPy, or None for NumPy.
+
+    Together with the module, it tells on which device new arrays are created.
+    Caches of arrays need both in their key.
+    """
+    return None if module is _np else module.cuda.Device().id
+
+
 _MIXED_DEVICE_ERROR = (
     "Expected all tensors on the same device, got cpu and gpu. "
     "Move them with Tensor.to(device)."

@@ -1,5 +1,30 @@
+from functools import lru_cache
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import ops
+
+
+@lru_cache(maxsize=16)
+def _rotary_angles(xp, device_id, start_pos, length, dim, dtype):
+    """Return cos and sin of the angles p * 10000**(-2r/dim), each of shape (length, dim // 2).
+
+    The angles depend only on the arguments, not on the data or on any weight.
+    Every attention layer needs the same arrays in every step, so the cache
+    computes them once. The key therefore holds everything that changes the
+    result, including the array module and its device. The oldest entries are
+    dropped, because decoding with a cache asks for new positions at each token.
+
+    All callers share the returned arrays and must not modify them.
+    """
+    positions = xp.arange(start_pos, start_pos + length)[:, None]
+    frequencies = 10000.0 ** (-xp.arange(0, dim, 2) / dim)
+    angles = positions * frequencies
+    cos = xp.cos(angles).astype(dtype)
+    sin = xp.sin(angles).astype(dtype)
+    if device_id is None:
+        # NumPy can enforce this. CuPy has no read-only arrays.
+        cos.flags.writeable = sin.flags.writeable = False
+    return cos, sin
 
 
 def _rotate_pairs(x, start_pos):
@@ -9,11 +34,7 @@ def _rotate_pairs(x, start_pos):
     if dim % 2:
         raise ValueError(f"RoPE requires an even head dimension, got {dim}")
 
-    positions = xp.arange(start_pos, start_pos + length)[:, None]
-    frequencies = 10000.0 ** (-xp.arange(0, dim, 2) / dim)
-    angles = positions * frequencies
-    cos = xp.cos(angles).astype(x.dtype)
-    sin = xp.sin(angles).astype(x.dtype)
+    cos, sin = _rotary_angles(xp, backend._device_id(xp), start_pos, length, dim, x.dtype)
 
     # Real and imaginary parts of (even + i * odd) * exp(i * angle).
     even, odd = x[..., ::2], x[..., 1::2]
