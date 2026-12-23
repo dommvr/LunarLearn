@@ -521,10 +521,35 @@ def _prod(xs):
     return int(p)
 
 
+def _scatter_sum_dtype(dtype):
+    """Return the dtype in which to accumulate repeated indices for a buffer of `dtype`.
+
+    A float16 buffer (`backend.C_DTYPE`, used under AMP) accumulates in the master
+    dtype `backend.DTYPE`. The caller casts the finished sum back once. Other dtypes
+    accumulate directly.
+
+    Args:
+        dtype (np.dtype): Dtype of the result.
+
+    Returns:
+        np.dtype: Dtype for the buffer passed to `add.at`.
+    """
+    # Accuracy: float16 has 11 significant bits, so 2048 + 1 rounds back to 2048 and
+    # a sum of thousands of ones stops growing. Partial sums can also overflow.
+    # Speed: float16 atomic additions to the same address queue up on the GPU. The
+    # backward pass of an embedding with text-like IDs was about 200 times slower
+    # in float16 than in float32 (K-645).
+    return np.dtype(backend.DTYPE if dtype == backend.C_DTYPE else dtype)
+
+
 def _scatter_add_flat(dst_flat, flat_idx, vals):
+    """Add vals to dst_flat in place at flat_idx, rounding a float16 sum only once."""
     xp = backend.get_array_module(dst_flat, flat_idx, vals)
+    total = dst_flat.astype(_scatter_sum_dtype(dst_flat.dtype), copy=False)
     # Repeated indices represent overlapping windows on both CPU and GPU.
-    xp.add.at(dst_flat, flat_idx, vals)
+    xp.add.at(total, flat_idx, vals)
+    if total is not dst_flat:
+        dst_flat[...] = total
 
 
 def _halve_on_memory_error(run, m):
@@ -1670,9 +1695,10 @@ def _linear_resize(x, axis, size, scale, align_corners, *, backward=False):
     values = xp.moveaxis(x, axis, -1)
     if backward:
         # Every output contributes to its two neighbors with the forward weights.
-        result = xp.zeros((*values.shape[:-1], size), dtype=x.dtype)
+        result = xp.zeros((*values.shape[:-1], size), dtype=_scatter_sum_dtype(x.dtype))
         xp.add.at(result, (..., left), values * (1 - weight))
         xp.add.at(result, (..., right), values * weight)
+        result = result.astype(x.dtype, copy=False)
     else:
         result = values[..., left] * (1 - weight) + values[..., right] * weight
     return xp.moveaxis(result, -1, axis)

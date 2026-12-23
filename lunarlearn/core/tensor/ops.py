@@ -11,7 +11,7 @@ import numpy as np
 import lunarlearn.core.backend.backend as backend
 from .parameter import Parameter
 from .tensor import Tensor, _record_checkpoint_inputs
-from .utils import ensure_tensor, normalize_index, unbroadcast, promote_dtype
+from .utils import _scatter_sum_dtype, ensure_tensor, normalize_index, unbroadcast, promote_dtype
 
 
 def _array_module(*operands):
@@ -1863,10 +1863,11 @@ def _pad_impl(a: Tensor, pad_width, mode='constant', constant_values=0) -> Tenso
             size = a.shape[axis]
             positions = xp.pad(xp.arange(size), (before, after), mode=mode)
             front = xp.moveaxis(grad, axis, 0)
-            accumulated = xp.zeros((size, *front.shape[1:]), dtype=grad.dtype)
+            # A float16 gradient stays in the master dtype until every axis is summed.
+            accumulated = xp.zeros((size, *front.shape[1:]), dtype=_scatter_sum_dtype(grad.dtype))
             xp.add.at(accumulated, positions, front)
             grad = xp.moveaxis(accumulated, 0, axis)
-        a._accumulate_grad(grad)
+        a._accumulate_grad(grad.astype(grad_out.dtype, copy=False))
 
     _record_backward(out, _backward, a)
     return _apply_activation_hooks(out, a)
@@ -2121,14 +2122,16 @@ def _slice_impl(a: Tensor, slices) -> Tensor:
         if grad_out is None or not a.requires_grad:
             return
 
-        grad_a = xp.zeros_like(a.data)
         index = slices if isinstance(slices, tuple) else (slices,)
         if all(i is None or i is Ellipsis or isinstance(i, (int, _index_slice)) for i in index):
             # Slices and integers select each element at most once.
+            grad_a = xp.zeros_like(a.data)
             grad_a[slices] = grad_out
         else:
             # Index arrays may repeat an element, which then receives every contribution.
+            grad_a = xp.zeros_like(a.data, dtype=_scatter_sum_dtype(a.dtype))
             xp.add.at(grad_a, slices, grad_out)
+            grad_a = grad_a.astype(a.dtype, copy=False)
         a._accumulate_grad(grad_a)
 
     _record_backward(out, _backward, a)
@@ -2520,7 +2523,7 @@ def _repeat_impl(a: Tensor, repeats, axis=None) -> Tensor:
 
         # Repeat the input positions so every output maps to its source position.
         # C order makes the flattened gradient a view, so the sums below reach grad.
-        grad = xp.zeros_like(a.data, order="C")
+        grad = xp.zeros_like(a.data, order="C", dtype=_scatter_sum_dtype(a.dtype))
         if axis is None or a.ndim == 0:
             target, upstream = grad.reshape(-1), grad_out
         else:
@@ -2528,7 +2531,7 @@ def _repeat_impl(a: Tensor, repeats, axis=None) -> Tensor:
             upstream = xp.moveaxis(grad_out, axis, 0)
         positions = xp.repeat(xp.arange(target.shape[0]), repeats)
         xp.add.at(target, positions, upstream)
-        a._accumulate_grad(grad)
+        a._accumulate_grad(grad.astype(a.dtype, copy=False))
 
     _record_backward(out, _backward, a)
     return _apply_activation_hooks(out, a)
@@ -3042,7 +3045,7 @@ def _gather_impl(a: Tensor, dim: int, index: Tensor) -> Tensor:
             return
 
         # C order makes the flattened gradient a view, so the sums below reach grad.
-        grad = xp.zeros_like(a.data, order="C")
+        grad = xp.zeros_like(a.data, order="C", dtype=_scatter_sum_dtype(a.dtype))
         if dim is None:
             xp.add.at(grad.reshape(-1), index.data, grad_out)
         else:
@@ -3056,7 +3059,7 @@ def _gather_impl(a: Tensor, dim: int, index: Tensor) -> Tensor:
                     shape = (1,) * i + (size,) + (1,) * (a.ndim - i - 1)
                     coords.append(xp.arange(size).reshape(shape))
             xp.add.at(grad, tuple(coords), grad_out)
-        a._accumulate_grad(grad)
+        a._accumulate_grad(grad.astype(a.dtype, copy=False))
 
     _record_backward(out, _backward, a)
     return _apply_activation_hooks(out, a, index)

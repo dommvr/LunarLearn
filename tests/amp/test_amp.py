@@ -296,7 +296,6 @@ def test_mask_reductions_preserve_count_and_fraction_types(lunar, gpu_amp):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-645")
 @pytest.mark.parametrize("scale", [1, 65536])
 def test_embedding_gradient_sums_repeated_ids_in_master_precision(lunar, gpu, gpu_amp, scale):
     from lunarlearn.nn.layers import Embedding

@@ -144,7 +144,6 @@ def sequential_sums(counts, value, dtype):
     return torch.stack(sums).numpy()[counts]
 
 
-@pytest.mark.xfail(strict=True, reason="K-645")
 @pytest.mark.parametrize("name", OPS)
 def test_half_gradient_rounds_the_scatter_sum_once(lunar, ops_backend, name):
     shape, *_, value = OPS[name]
@@ -153,13 +152,11 @@ def test_half_gradient_rounds_the_scatter_sum_once(lunar, ops_backend, name):
     np.testing.assert_array_equal(grad, exact.astype(np.float16).reshape(shape))
 
 
-@pytest.mark.xfail(strict=True, reason="K-645")
 def test_half_embedding_row_counts_every_repetition(lunar, ops_backend):
     grad, _ = run_op(lunar, ops_backend, "slice", np.float16, 1)
     np.testing.assert_array_equal(grad, np.array([[1], [MANY], [2], [0]]) * np.ones((1, 8)))
 
 
-@pytest.mark.xfail(strict=True, reason="K-645")
 def test_half_pad_rounds_once_after_all_axes(lunar, ops_backend):
     # 5 * 10 copies: rounding between the axes gives 50.03 instead of 50.06.
     widths = ((4, 0), (9, 0))
@@ -170,7 +167,6 @@ def test_half_pad_rounds_once_after_all_axes(lunar, ops_backend):
     assert x.grad.item() == np.float16(5 * 10 * STEP)
 
 
-@pytest.mark.xfail(strict=True, reason="K-645")
 def test_half_partial_sum_may_exceed_the_float16_range(lunar):
     # Partial sums reach 120000 > 65504, but the total 30000 is representable.
     x = lunar.Tensor(np.zeros(2), dtype=np.float16, requires_grad=True)
@@ -179,14 +175,12 @@ def test_half_partial_sum_may_exceed_the_float16_range(lunar):
     np.testing.assert_array_equal(x.grad, np.array([0, 30000], dtype=np.float16))
 
 
-@pytest.mark.xfail(strict=True, reason="K-645")
 @pytest.mark.parametrize("name", FOLDS)
 def test_half_fold_rounds_overlapping_windows_once(lunar, ops_backend, name):
     image = run_fold(lunar, ops_backend, name, np.float16, STEP)
     np.testing.assert_array_equal(image, (fold_counts(name) * STEP).astype(np.float16))
 
 
-@pytest.mark.xfail(strict=True, reason="K-645")
 @pytest.mark.parametrize("align_corners", [False, True])
 def test_half_bilinear_gradient_rounds_the_scatter_sum_once(lunar, ops_backend, align_corners):
     from lunarlearn.core.tensor.utils import _linear_resize
