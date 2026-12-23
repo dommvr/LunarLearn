@@ -421,6 +421,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.10d | T+N | Po F4.10c2 (D-138): im2col i col2im 1D–3D, grupowane i transponowane, jako pętla po przesunięciach jądra (wycinki z krokiem) zamiast tablic indeksów liczonych w każdym wywołaniu i `add.at` po każdym elemencie | torch `unfold`/`fold`, `conv1d`–`conv3d` i `conv_transpose1d`–`3d` z backwardem, `check_grad` w float64, `scripts/benchmark.py` | — | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
 | F4.10d2 | T+N | Po F4.10d (Z-171, Z-172, D-138): kopia tablicy po `transpose` na CPU po 8 próbek zamiast w kolejności wyniku (gradient w `reshape`, wynik `transpose`), bo przy kroku będącym potęgą dwójki próbki wypierają się nawzajem z cache. Porządki po F4.10d: usunięcie nieużywanego `_scatter_add_flat`, opisy ponawiania im2col i `CastCounter` | wyniki bitowo jak przed zmianą, torch, `scripts/benchmark.py --device cpu` | — | Codex · high · pod RTX 4090 (CPU poda; bez poda CPU lokalny), C: Claude Code · high (opcjonalny) |
 | F4.10e | T+N | Po F4.10d2 (D-138): mniej kerneli w gorących miejscach. Krok `Adam` w miejscu z korekcją obciążenia jako liczbą Pythona, LayerNorm i BatchNorm z jednym węzłem autogradu i analitycznym backwardem. Osobno K-649 (Z-169): `slice`, `where`, `clip` i `repeat` kopiują tablicę indeksu, maski, granic i powtórzeń | torch (`Adam`, `layer_norm`, `BatchNorm1d`–`3d` z running stats), `check_grad` w float64, `scripts/benchmark.py`; K-649: gradient bez zmiany tablicy po forwardzie | — | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
+| F4.10f | T+N | Po F4.10e (Z-173, D-138): im2col i col2im 1D–3D przestawiają oś próbek raz na wywołanie, a nie w każdym przesunięciu jądra. im2col wycina okna z ciągłej kopii (C, …, N), col2im sumuje w takim buforze i przestawia osie na końcu. Na CPU usuwa to konflikt cache w pierwszym `MaxPool2D` (ok. 156 z 486 ms kroku M2) | wyniki bitowo jak przed zmianą, torch `unfold`/`fold`, `max_pool2d`, `conv1d`–`conv3d` i `conv_transpose1d`–`3d`, `scripts/benchmark.py` na CPU i GPU | — | Codex · high · pod RTX 4090 (CPU poda i GPU; bez poda CPU lokalny i GTX 1060), C: Claude Code · high (zalecany) |
 | F4.11 | R | Punkt kontrolny F4 → rozpisanie F5 | | | Claude Code · xhigh |
 
 **Zależności:** F4.0 przed F4.1 (krótszy STATUS.md dla wszystkich dalszych zadań). F4.1 → F4.1a → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.3a → F4.4 (ModelCheckpoint wznawia przez stan RNG z F4.3), F4.4 → F4.4a → F4.7 (metryki trafiają do EarlyStopping i ModelCheckpoint), F4.4 → F4.8 (protokół callbacków).
@@ -432,7 +433,7 @@ F4.9 → F4.9a → F4.9b → F4.9c, wszystkie przed F4.11. Kolejno, bo zmieniaj�
 także na `ModuleList` po F4.9b. Nie zależą od F4.10, więc mogą iść przed nim, gdy nie ma poda.
 F4.4b zależy tylko od F4.1 i może iść w dowolnym momencie przed F4.11.
 F4.5 → F4.6 (kontrakt `BaseMetric`) → F4.6a → F4.7 (mAP i CorpusBLEU w `Trainer`). F4.9 zależy tylko od F4.1 i może iść wcześniej, gdy inne zadanie utknie. F4.10 można uruchomić w dowolnym
-momencie, gdy jest pod. F4.10 → F4.10a (K-645, D-137) → F4.10b → F4.10c → F4.10c2 (Z-166) → F4.10d → F4.10d2 (Z-171, Z-172) → F4.10e (optymalizacje, D-138), wszystkie przed F4.11.
+momencie, gdy jest pod. F4.10 → F4.10a (K-645, D-137) → F4.10b → F4.10c → F4.10c2 (Z-166) → F4.10d → F4.10d2 (Z-171, Z-172) → F4.10e → F4.10f (Z-173) (optymalizacje, D-138), wszystkie przed F4.11.
 Kolejno, bo każde mierzy stan „przed” na kodzie po poprzednim, a F4.10d przepisuje col2im, które zmienia F4.10a. Bez poda zmiany, testy i pomiar idą na GTX 1060 i CPU,
 a brakujące przebiegi RTX 4090 trafiają do STATUS.md.
 
@@ -2160,7 +2161,7 @@ Oprócz punktów szablonu sprawdź:
 
 #### Optymalizacje F4.10b–F4.10e — wspólne zasady (D-138)
 
-Sześć zadań (F4.10b, F4.10c, F4.10c2, F4.10d, F4.10d2, F4.10e) wprowadza zmiany z pomiaru F4.10 (D-137 pkt 2, STATUS.md „F4.10 — pomiar AMP”), F4.10c (Z-166) i F4.10d (Z-171, Z-172). Każdy prompt zaczyna się od przeczytania tych zasad.
+Siedem zadań (F4.10b, F4.10c, F4.10c2, F4.10d, F4.10d2, F4.10e, F4.10f) wprowadza zmiany z pomiaru F4.10 (D-137 pkt 2, STATUS.md „F4.10 — pomiar AMP”), F4.10c (Z-166), F4.10d (Z-171, Z-172) i F4.10d2 (Z-173). Każdy prompt zaczyna się od przeczytania tych zasad.
 - **Cel:** krótszy krok treningu przy tych samych wynikach i tym samym publicznym API. Nowa wersja ma być co najmniej tak czytelna jak stara. Komentarz w kodzie
   wyjaśnia matematykę i to, dlaczego tak jest szybciej, bo to materiał na stronę. Bez własnych kerneli (`ElementwiseKernel`, `RawKernel`, `cupy.fuse`):
   to zadanie [PLAN] w F8 (D-026).
@@ -2512,6 +2513,63 @@ Oprócz punktów szablonu sprawdź:
 5. Pomiar w STATUS.md: urządzenie, wersja kodu, kernele Adama i normalizacji na krok przed i po, koszt pkt 3 osobno.
 ```
 
+#### F4.10f — jedna transpozycja w im2col i col2im (T+N)
+
+**Agent · effort:** Codex · high · **pod RTX 4090** do pomiaru na CPU poda i na GPU (bez poda CPU lokalny i GTX 1060, a brakujące przebiegi zapisz w STATUS.md)
+
+```text
+Zadanie F4.10f (typ T+N, optymalizacja). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj „Optymalizacje F4.10b–F4.10e — wspólne zasady” w §6 (obowiązują też tutaj),
+wstęp „Faza F4”, a w docs/STATUS.md D-138, D-137 pkt 1, Z-168, Z-173 oraz sekcje „F4.10d — im2col i col2im bez tablic indeksów” i „F4.10d2”.
+Zakres: lunarlearn/core/tensor/utils.py: `_im2col1d_vectorized`–`_im2col3d_vectorized`, `_col2im1d_vectorized`–`_col2im3d_vectorized`,
+`_col2im_transpose1d_vectorized`–`_col2im_transpose3d_vectorized` i docstring `_im2col_batched`. `_im2col_transpose*` nie mają pętli po przesunięciach i zostają bez zmian.
+Publiczne API, układ kolumn i układ pamięci wyników bez zmian.
+
+Problem: kolumny trzymają próbkę na ostatniej osi, a obrazy na pierwszej, więc każdy z kH·kW wycinków osobno przestawia oś próbek. W kroku M2 na CPU poda im2col i col2im
+to ok. 254 z 497 ms, a ok. 156 ms z tego to jedno wywołanie: im2col w pierwszym `MaxPool2D` (128×32×32×32, okno 2, krok 2). Pooling nie ma paddingu, więc próbki leżą
+co 128 KiB i wypierają się nawzajem z cache, jak w Z-171. Konwolucje z paddingiem (34×34) tego konfliktu nie mają, ale też tracą na wielokrotnym przestawianiu osi.
+
+Prototyp w samym NumPy, CPU poda, float32, ms, dziś / jedna transpozycja (wyniki równe co do bitu):
+- im2col: okno 2, 128×32×32×32: 134,0 / 6,0; okno 2, 128×64×16×16: 46,6 / 1,1; jądro 3, 128×32×34×34: 34,0 / 24,8; jądro 3, 128×48×18×18: 8,6 / 7,8;
+- col2im: jądro 3, 128×32×34×34: 70,0 / 21,2; jądro 3, 128×48×18×18: 23,4 / 7,1; okno 2, 128×32×32×32: 7,6 / 13,6, czyli wolniej, bo okna się nie nakładają
+  i są tylko 4 wycinki.
+Kroku M2 z tą zmianą nie zmierzono. Na lokalnym CPU zysk jest mniejszy, a okno 2 przy 33 kanałach trochę zwalnia (19,3 → 24,6 ms).
+
+1. im2col: przed pętlą `X` w kolejności (C, …, N) przez `_pack_sample_last(X.transpose(...))`, a w pętli zwykłe wycinki tej tablicy. Na GPU pomocnik oddaje widok bez kopii,
+   więc jego ścieżka się nie zmienia i nie potrzebuje osobnej gałęzi. Na CPU dochodzi tablica wielkości wejścia: popraw docstring `_im2col_batched`,
+   który mówi, że im2col potrzebuje tylko pamięci wyniku.
+2. col2im i transpozycje, osobny commit: suma w buforze (C, …, N), a po pętli jedno przestawienie osi razem z rzutowaniem, np. `astype(cols.dtype, order="C")`.
+   Bufor float16 nadal sumuje w `backend.DTYPE` i rzutuje raz (D-137 pkt 1). Kolejność dodawania po (ki, kj) zostaje, więc wynik jest ten sam co do bitu.
+   Na GPU to jeden dodatkowy kernel na wywołanie, a dodawania czytają i piszą ciągłe obszary: zmierz, czy M2 nie zwalnia.
+- Jedna ścieżka dla wszystkich jąder i obu urządzeń. Nie dodawaj wyboru wariantu według rozmiaru okna. Jeśli wolniejszy col2im w poolingu zjada zysk, opisz to jako Z.
+- Komentarz przy pętli wyjaśnia, dlaczego osie przestawia się raz (konflikt adresów i ciągły odczyt), i odsyła do `_pack_sample_last`.
+Punkt stopu, osobno dla pkt 1 i pkt 2: jeśli krok M2 na CPU poda nie skróci się o co najmniej 5% albo któryś model na GPU zwolni o ponad 3%, wycofaj ten punkt i opisz pomiar.
+Testy (commit 1): najpierw sprawdź, co pokrywają `test_window_edges`, `test_cropped_windows`, `test_patch_arrays_keep_their_dtype` i testy poolingu, i dopisz tylko brakujące.
+Potrzebne: 1D–3D, forward i backward wobec torch, liczba próbek 1, 7, 8, 9 i 20 (granice bloku pomocnika), okno 2 z krokiem 2 bez paddingu, jądro 3 z nakładaniem, dylatacja,
+grupy, wejście w układzie F i po `transpose`, float16/32/64, wynik ciągły w układzie C i niewspółdzielący pamięci z wejściem (także jądro 1 z krokiem 1 i partia 1).
+Do tego równość bitowa ze starym kodem na losowych oknach na CPU (skrypt poza repo, jak w F4.10d) i trening małej sieci z `MaxPool2D` przez kilka kroków.
+Kontrola czułości: wycinek na złej osi po przestawieniu, zamienione osie przestrzenne, oś próbek nieprzywrócona w col2im, wynik w układzie innym niż C, suma w float16,
+wynik zostaje w typie mastera, `=` zamiast `+=`, pominięte przesunięcie.
+Pomiar: przebiegi na przemian, co najmniej 3 rundy, zysk po pkt 1 i po pkt 2 osobno. CPU poda: `--suite ops --ops conv2d_im2col`, `--suite models --models m2`, `--profile m2`
+i osobno im2col oraz col2im na kształtach z prototypu. GPU: `--suite models --models m2 --amp both`, `--suite ops --ops conv2d_im2col` i pula pamięci M2.
+M3 nie używa im2col: sprawdź go raz, w osobnym procesie.
+```
+
+##### F4.10f-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F4.10f na gałęzi rework: jedna transpozycja w im2col i col2im (Z-173, D-138).
+Zmiany napisał inny agent. Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj też wspólne zasady optymalizacji i prompt F4.10f. Zakres: commity z `git log --oneline --grep="^F4.10f:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Kolejność osi w 1D, 2D i 3D, także dla nierównych wymiarów, kroków i dylatacji oraz w transpozycjach po obcięciu brzegu.
+2. Wynik jest ciągły w układzie C, ma typ wejścia i nie współdzieli z nim pamięci. float16 sumuje w typie mastera i zaokrągla raz.
+3. Ponawianie po `MemoryError` (CPU i limit puli CuPy) działa, a docstring `_im2col_batched` zgadza się z kodem.
+4. Pomiar w STATUS.md: urządzenie, wersja kodu, przebiegi na przemian, M2 na CPU i GPU, zysk pkt 1 i pkt 2 osobno.
+```
+
 #### F4.11 — punkt kontrolny F4 (R)
 
 **Agent · effort:** Claude Code · xhigh
@@ -2523,11 +2581,11 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F4 (§4): uruchom przykład 02 przez 2 epoki z `ModelCheckpoint`, `EarlyStopping` i metryką z F4.7, przerwij po epoce 1 i wznów z pliku
   w nowym procesie (lokalnie, GTX 1060 albo CPU, bez poda); wynik porównaj z przebiegiem bez przerwy;
-- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608, K-611–K-643, K-645, K-646 i K-649 są zamknięte, a D-123–D-127, D-134, D-136, D-137 pkt 1 i D-138 (z uzupełnieniami Z-166, Z-171 i Z-172) wdrożone i opisane;
+- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608, K-611–K-643, K-645, K-646 i K-649 są zamknięte, a D-123–D-127, D-134, D-136, D-137 pkt 1 i D-138 (z uzupełnieniami Z-166, Z-171, Z-172 i Z-173) wdrożone i opisane;
 - rozpisz F5 (klasyczne ML) na podstawie szkicu z §4: tabela i sekcja „Faza F5” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F5. Przed promptami
   wykonaj sondę każdego podpakietu `ml/` wobec scikit-learn (także K-224 i K-426);
 - oceń zadanie [PLAN] F4.3 (podział na sesje, przeglądy po sesjach) i zasadę wspólnego kontraktu przed T (D-129);
-- porównaj pomiar po F4.10e z F4.10 (tabele w STATUS.md; `scripts/benchmark.py --device gpu --suite models --amp both`, jeśli jest pod) i zaproponuj Z dla dalszych
+- porównaj pomiar po F4.10f z F4.10 (tabele w STATUS.md; `scripts/benchmark.py --device gpu --suite models --amp both`, jeśli jest pod) i zaproponuj Z dla dalszych
   optymalizacji: [PLAN] kerneli CUDA w F8 (wybór operacji), D-126, wzorzec Adama w innych optymalizatorach;
 - sprawdź czas `pytest` (limit 2 min) i `pytest -m "gpu and not slow"`;
 - zaproponuj merge `rework` → `main` po F4. Sam go nie wykonuj.
@@ -2681,3 +2739,4 @@ Commit: "W{n}: ...".
 | 2026-12-23 | F4.10c: nowe zadanie F4.10c2 (T+N, Z-166) z zalecanym przeglądem F4.10c2-C po F4.10c, a przed F4.10d w tabeli F4 i §6. Zależność F4.10c → F4.10c2 → F4.10d. D-138 z uzupełnieniem w liście F4.11. | Właściciel przyjął Z-166. Kopie tablic bez zmiany typu to do 17% kroku M3 i do 30% kroku `m3l` (górna granica), także bez AMP. Idzie przed F4.10d, bo zmienia punkt odniesienia pomiarów F4.10d i F4.10e. Operacje zwracające widok zostają przy kopii, bo współdzielenie pamięci z wejściem zmienia zachowanie. |
 | 2026-12-23 | F4.10e: nowy pkt 3 (K-649, Z-169) w tabeli F4, prompcie i przeglądzie F4.10e-C: `slice`, `where`, `clip` i `repeat` kopiują tablicę indeksu, maski, granic i powtórzeń. K-649 na liście F4.11. | Właściciel przyjął Z-169. Zmiana tablicy użytkownika przed `backward` daje dziś zły gradient bez ostrzeżenia. To mała naprawa w rdzeniu, więc ma osobny commit i osobny pomiar. |
 | 2026-12-23 | F4.10d: nowe zadanie F4.10d2 (T+N, Z-171, Z-172) z opcjonalnym przeglądem F4.10d2-C po F4.10d, a przed F4.10e w tabeli F4 i §6. Z-170 w szkicu F8 ([PLAN] kerneli CUDA) i w szkicu F7. F4.10e mierzy M3 w osobnym procesie. D-138 z uzupełnieniami w liście F4.11. | Właściciel przyjął Z-170, Z-171 i Z-172. Kopia gradientu po `transpose` to 122 ze 133 ms backwardu pierwszej warstwy Conv2D na CPU poda. F4.10d2 idzie przed F4.10e, bo zmienia punkt odniesienia M2 na CPU, a F4.10e jest już duże. Duże jądra nie występują w M1–M3, więc Z-170 czeka na zoo i kernele CUDA. |
+| 2026-12-23 | F4.10d2: nowe zadanie F4.10f (T+N, Z-173) z zalecanym przeglądem F4.10f-C po F4.10e, a przed F4.11 w tabeli F4 i §6. Wspólne zasady optymalizacji obejmują F4.10f. F4.11 porównuje pomiar po F4.10f. Z-174 odrzucona, bez zmian w planie. | Właściciel przyjął Z-173 i odrzucił Z-174. im2col i col2im to połowa kroku M2 na CPU po F4.10d2, a najdroższe wywołanie (im2col w pierwszym `MaxPool2D`) ma ten sam konflikt cache co Z-171. F4.10f idzie po F4.10e, bo nie zmienia tych samych plików ani wyników, a F4.10e skraca krok także na GPU. |
