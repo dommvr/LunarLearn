@@ -396,6 +396,36 @@ def ops_device(request, lunar):
     return request.param
 
 
+@pytest.mark.gpu
+@pytest.mark.parametrize("operation", [lambda w: w * w, lambda w: w.clone(), lambda w: w.sum()], ids=["mul", "clone", "sum"])
+def test_first_gpu_result_applies_the_pending_seed(lunar, gpu, operation):
+    # The backend stays on the CPU, so the seed for CuPy waits for the first use of the GPU.
+    w = lunar.Tensor([1.0, 2.0], device="gpu", requires_grad=True)
+    gpu.random.seed(17)
+    expected = gpu.random.rand(4)
+    lunar.set_seed(17)
+    operation(w)
+    np.testing.assert_array_equal(gpu.random.rand(4).get(), expected.get())
+
+
+@pytest.mark.gpu
+def test_checkpoint_replays_a_draw_after_the_first_gpu_result(lunar, gpu):
+    from lunarlearn.core.tensor.utils import checkpoint
+
+    w = lunar.Tensor([1.0, 2.0], device="gpu", requires_grad=True)
+    draws = []
+
+    def segment(x):
+        y = w * w
+        draws.append(gpu.random.rand(2))
+        return (y * lunar.Tensor(draws[-1], device="gpu")).sum().to("cpu") * x
+
+    lunar.set_seed(17)
+    checkpoint(segment, lunar.Tensor(1.0, requires_grad=True)).backward()
+    assert len(draws) == 2
+    np.testing.assert_array_equal(draws[0].get(), draws[1].get())
+
+
 # The backward rules of these operations read arrays computed in the forward pass,
 # in some cases the array of the result itself.
 _SAVED = {
