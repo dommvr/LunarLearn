@@ -811,8 +811,7 @@ class CastCounter:
     Wrappers around the AMP dispatcher, `Parameter.to_compute`, the layers and the
     backward rules only keep a stack of names that tells who asked for the cast.
 
-    Only conversions between floating dtypes are listed. The integer casts of the
-    im2col index arithmetic do not depend on mixed precision.
+    Only conversions between floating dtypes are listed.
 
     A cast is *repeated* if the same array was already converted to the same dtype
     earlier in the step. Calls that keep the dtype but still copy are counted

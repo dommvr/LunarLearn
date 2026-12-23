@@ -581,16 +581,6 @@ def _scatter_sum_dtype(dtype):
     return np.dtype(backend.DTYPE if dtype == backend.C_DTYPE else dtype)
 
 
-def _scatter_add_flat(dst_flat, flat_idx, vals):
-    """Add vals to dst_flat in place at flat_idx, rounding a float16 sum only once."""
-    xp = backend.get_array_module(dst_flat, flat_idx, vals)
-    total = dst_flat.astype(_scatter_sum_dtype(dst_flat.dtype), copy=False)
-    # Repeated indices represent overlapping windows on both CPU and GPU.
-    xp.add.at(total, flat_idx, vals)
-    if total is not dst_flat:
-        dst_flat[...] = total
-
-
 def _halve_on_memory_error(run, m):
     """Call run(batch_size), halving the batch after each MemoryError."""
     batch, first_error = m, None
@@ -608,7 +598,13 @@ def _halve_on_memory_error(run, m):
 
 
 def _im2col_batched(vectorized, X, kernel_size, s, dilation):
-    """Extract windows in batches, keeping the sample index last in each row."""
+    """Extract windows, in smaller batches of samples if memory runs out.
+
+    This is only a safeguard. im2col needs no memory besides its result, and the retry
+    reserves the whole result as well, plus the columns of one batch. It can therefore
+    succeed only if memory was freed since the failed attempt. The sample index stays
+    last in each row.
+    """
     m = X.shape[0]
 
     def run(batch):
