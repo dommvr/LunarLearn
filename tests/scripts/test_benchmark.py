@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from scripts import benchmark
 
 
@@ -49,3 +51,31 @@ def test_profile_restores_library_functions(lunar, tmp_path):
     assert categories["matmul"]["calls_per_step"] > 0
     assert {"normalization", "optimizer", "backward (other ops)"} <= set(categories)
     assert entry["profile"]["sum_of_categories_ms"] <= entry["step"]["max_ms"] * 1.5
+
+
+@pytest.mark.gpu
+def test_casts_of_each_weight(lunar, gpu, monkeypatch):
+    monkeypatch.setattr(benchmark.amp, "STATE", benchmark.amp._AmpState())
+    originals = (gpu.ndarray.astype, benchmark.amp.dispatch_amp, benchmark.Parameter.to_compute,
+                 benchmark.BaseLayer.__call__, benchmark.Tensor._parent_grads)
+
+    def weight_casts(name):
+        casts = benchmark.count_casts(name, steps=2, warmup=1, quick=True)["casts"]
+        rows = [row for row in casts["casts"] if row["caller"] == "to_compute"]
+        assert {(row["from"], row["to"]) for row in rows} == {("float32", "float16")}
+        assert casts["casts_per_step"] == sum(row["calls_per_step"] for row in casts["casts"])
+        return sum(row["calls_per_step"] for row in rows), sum(row["repeated_per_step"] for row in rows)
+
+    # M1 has two weights and two biases. In M3 the embedding table is also the output projection:
+    # 1 table + 4 attention weights + 2 dense layers with bias + 1 output bias, and the table again.
+    assert weight_casts("m1") == (4, 0)
+    assert weight_casts("m3") == (1 + 4 + 4 + 1 + 1, 1)
+    assert (gpu.ndarray.astype, benchmark.amp.dispatch_amp, benchmark.Parameter.to_compute,
+            benchmark.BaseLayer.__call__, benchmark.Tensor._parent_grads) == originals
+
+
+@pytest.mark.parametrize("arguments", [["--casts", "--quick"], ["--casts", "--device", "cpu"]])
+def test_casts_require_a_gpu(arguments, capsys):
+    with pytest.raises(SystemExit):
+        benchmark.parse_args(arguments)
+    assert "--casts requires --device gpu" in capsys.readouterr().err

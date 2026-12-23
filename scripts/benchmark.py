@@ -30,6 +30,10 @@ are the capture range:
     nsys profile -t cuda,nvtx --capture-range=cudaProfilerApi -o m3 \\
         python scripts/benchmark.py --device gpu --profile m3 --amp on --nvtx
 
+`--casts` lists the array casts of a mixed precision step instead of its time: who
+asked for them, from and to which dtype, and which repeat a conversion of the same array.
+    python scripts/benchmark.py --device gpu --casts --models m2 m3 --steps 3 --output casts.json
+
 The models use synthetic data with the shapes of examples/01-03, already on the
 device, so the times exclude data loading. The result is one JSON document
 with the device, library versions and the code version.
@@ -63,6 +67,7 @@ from lunarlearn.core.backend import backend  # noqa: E402
 from lunarlearn.nn import Module, Sequential  # noqa: E402
 from lunarlearn.nn.activations.activations import gelu  # noqa: E402
 from lunarlearn.nn.layers import (  # noqa: E402
+    BaseLayer,
     BatchNorm2D,
     Conv2D,
     Dense,
@@ -332,7 +337,7 @@ MODELS = {
 }
 
 
-def time_training(name, device, use_amp, steps, warmup, quick, tokens="text", on_measure=None):
+def time_training(name, device, use_amp, steps, warmup, quick, tokens="text", on_measure=None, on_step=None):
     """Median wall time of one `Trainer` step after `warmup` steps.
 
     A hook synchronizes the device and reads the clock at the start of each
@@ -343,6 +348,7 @@ def time_training(name, device, use_amp, steps, warmup, quick, tokens="text", on
         tokens (str): 'text' for text-like token frequencies in M3, 'uniform' for uniform IDs.
         on_measure (callable, optional): Called with True when the first
             measured step starts and with False after the last one (profiling).
+        on_step (callable, optional): Called without arguments at the start of every step.
     """
     spec = MODELS[name]
     sizes = spec["quick" if quick else "full"]
@@ -358,6 +364,8 @@ def time_training(name, device, use_amp, steps, warmup, quick, tokens="text", on
         marks.append(time.perf_counter())
         if on_measure is not None and batch in (warmup, warmup + steps):
             on_measure(batch == warmup)
+        if on_step is not None:
+            on_step()
 
     trainer.register_hook("on_batch_start", on_batch_start)
     output = io.StringIO()
@@ -779,6 +787,124 @@ def profile_model(name, device, use_amp, steps, warmup, quick, nvtx, tokens="tex
 
 
 # =====================================================================
+# Casts: floating-point dtype conversions in one training step
+# =====================================================================
+class CastCounter:
+    """List the `astype` calls on GPU arrays that launch a copy kernel.
+
+    `cupy.ndarray.astype` is wrapped while the counter is installed, so casts of
+    operands, weights and gradients are all seen, wherever the library makes them.
+    Wrappers around the AMP dispatcher, `Parameter.to_compute`, the layers and the
+    backward rules only keep a stack of names that tells who asked for the cast.
+
+    Only conversions between floating dtypes are listed. The integer casts of the
+    im2col index arithmetic do not depend on mixed precision.
+
+    A cast is *repeated* if the same array was already converted to the same dtype
+    earlier in the step. Calls that keep the dtype but still copy are counted
+    separately as plain copies.
+    """
+
+    def __init__(self):
+        self.active = False
+        self.layers = []
+        self.callers = []
+        self.seen = {}
+        self.casts = Counter()
+        self.repeated = Counter()
+        self.copies = Counter()
+        self._restore = []
+
+    def _record(self, array, result):
+        if result is array or array.dtype.kind != "f" or result.dtype.kind != "f":
+            return  # astype(copy=False) with the same dtype does no work
+        caller = self.callers[-1] if self.callers else "outside operations"
+        layer = self.layers[-1] if self.layers else "-"
+        key = (layer, caller, str(array.dtype), str(result.dtype), "x".join(map(str, array.shape)) or "scalar")
+        if array.dtype == result.dtype:
+            self.copies[key] += 1
+            return
+        self.casts[key] += 1
+        # Keep the source alive during the step, so that its id stays unique.
+        source = (id(array), str(result.dtype))
+        if source in self.seen:
+            self.repeated[key] += 1
+        self.seen[source] = array
+
+    def _named(self, fn, stack, name):
+        """Wrap `fn` so that `name(args)` is on `stack` during the call."""
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            stack.append(name(args))
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                stack.pop()
+        return wrapper
+
+    def install(self):
+        import cupy
+
+        astype = cupy.ndarray.astype
+        counter = self
+
+        def counting_astype(array, *args, **kwargs):
+            result = astype(array, *args, **kwargs)
+            if counter.active:
+                counter._record(array, result)
+            return result
+
+        targets = [
+            (cupy.ndarray, "astype", counting_astype),
+            (amp, "dispatch_amp", self._named(amp.dispatch_amp, self.callers, lambda args: args[0])),
+            (Parameter, "to_compute", self._named(Parameter.to_compute, self.callers, lambda args: "to_compute")),
+            (BaseLayer, "__call__", self._named(BaseLayer.__call__, self.layers, lambda args: type(args[0]).__name__)),
+            (Tensor, "_parent_grads", self._named(Tensor._parent_grads, self.callers,
+                                                  lambda args: f"backward of {args[0].grad_fn}")),
+        ]
+        for owner, attr, wrapper in targets:
+            self._restore.append((owner, attr, getattr(owner, attr)))
+            setattr(owner, attr, wrapper)
+
+    def uninstall(self):
+        for owner, attr, original in reversed(self._restore):
+            setattr(owner, attr, original)
+        self._restore.clear()
+        self.seen.clear()
+
+
+def count_casts(name, steps, warmup, quick, tokens="text"):
+    """Run `time_training` with AMP on the GPU and report all casts per step."""
+    counter = CastCounter()
+
+    def on_measure(starting):
+        counter.active = starting
+
+    counter.install()
+    try:
+        # Weights change in place between steps, so a cast repeats only within one step.
+        result = time_training(name, "gpu", True, steps, warmup, quick, tokens, on_measure=on_measure,
+                               on_step=counter.seen.clear)
+    finally:
+        counter.uninstall()
+
+    def rows(counts):
+        fields = ("layer", "caller", "from", "to", "shape")
+        return [{**dict(zip(fields, key, strict=True)), "calls_per_step": round(count / steps, 2),
+                 "repeated_per_step": round(counter.repeated[key] / steps, 2)}
+                for key, count in counts.most_common()]
+
+    result["casts"] = {
+        "casts_per_step": round(counter.casts.total() / steps, 2),
+        "repeated_per_step": round(counter.repeated.total() / steps, 2),
+        "same_dtype_copies_per_step": round(counter.copies.total() / steps, 2),
+        "casts": rows(counter.casts),
+        "same_dtype_copies": rows(counter.copies),
+    }
+    return result
+
+
+# =====================================================================
 # Command line
 # =====================================================================
 def _print_summary(document, stream):
@@ -789,6 +915,13 @@ def _print_summary(document, stream):
         for cat in entry.get("profile", {}).get("categories", []):
             print(f"      {cat['category']:<36} {cat['host_ms_per_step']:8.3f} ms  "
                   f"{cat['calls_per_step']:7.1f} calls", file=stream)
+        if "casts" in entry:
+            casts = entry["casts"]
+            print(f"      {casts['casts_per_step']} casts per step, {casts['repeated_per_step']} of them repeated, "
+                  f"and {casts['same_dtype_copies_per_step']} copies without a dtype change", file=stream)
+            for row in casts["casts"]:
+                print(f"      {row['calls_per_step']:6.1f} ({row['repeated_per_step']:.1f} repeated)  "
+                      f"{row['from']} -> {row['to']}  {row['shape']:<16} {row['layer']} / {row['caller']}", file=stream)
     for entry in document.get("ops", []):
         if "forward" in entry:
             gpu = entry["forward_gpu"]
@@ -825,6 +958,8 @@ def parse_args(argv=None):
                         help="Token frequencies of the synthetic M3 data (default: text-like).")
     parser.add_argument("--quick", action="store_true", help="Tiny shapes on the CPU only, a few seconds in total.")
     parser.add_argument("--profile", choices=("m2", "m3"), help="Split the host time of this model's step by category.")
+    parser.add_argument("--casts", action="store_true",
+                        help="List the dtype casts of one mixed precision step of --models. Requires --device gpu.")
     parser.add_argument("--nvtx", action="store_true",
                         help="With --profile: NVTX ranges and a CUDA profiler capture range for nsys.")
     parser.add_argument("--output", help="Write the JSON document here instead of standard output.")
@@ -839,6 +974,10 @@ def parse_args(argv=None):
     args.device = list(dict.fromkeys(args.device))
     if "gpu" in args.device and not backend.gpu_available():
         parser.error("--device gpu requires CuPy and a CUDA device")
+    if args.casts and args.device != ["gpu"]:
+        parser.error("--casts requires --device gpu, because the CPU never uses mixed precision")
+    if args.casts and args.profile:
+        parser.error("--casts and --profile are separate measurements")
     if args.nvtx and not args.profile:
         parser.error("--nvtx requires --profile")
     if args.profile and args.device != ["gpu"] and args.nvtx:
@@ -865,12 +1004,16 @@ def main(argv=None):
     started = time.perf_counter()
     document = describe_run(args.device)
     document["settings"] = {key: getattr(args, key) for key in (
-        "suite", "models", "ops", "amp", "steps", "warmup", "repeats", "quick", "profile", "tokens")}
+        "suite", "models", "ops", "amp", "steps", "warmup", "repeats", "quick", "profile", "casts", "tokens")}
 
     if args.profile:
         document["models"] = [
             profile_model(args.profile, device, use_amp, args.steps, args.warmup, args.quick, args.nvtx, args.tokens)
             for device in args.device for use_amp in _amp_modes(device, args.amp)
+        ]
+    elif args.casts:
+        document["models"] = [
+            count_casts(name, args.steps, args.warmup, args.quick, args.tokens) for name in args.models
         ]
     else:
         if args.suite in ("all", "models"):
