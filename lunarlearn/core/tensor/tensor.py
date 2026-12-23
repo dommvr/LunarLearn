@@ -150,6 +150,14 @@ class Tensor(Stateful):
             existing complex array only warns that the imaginary part is lost.
         ImportError: If the requested GPU requires a missing CuPy installation.
         RuntimeError: If CUDA cannot access the requested GPU.
+
+    Notes:
+        A tensor never shares memory with `data` or with the operands of the
+        operation that produced it. The backward rule of an operation may still read
+        the array of its result: d(softmax(x)) is computed from softmax(x). Change
+        `data` in place only on leaves such as weights, after `backward()`. Writing
+        to an operation result (`out.data[...] = 0`) before `backward()`, also in an
+        activation hook, gives wrong gradients. Compute a new tensor instead.
     """
 
     # ======================================================
@@ -171,15 +179,48 @@ class Tensor(Stateful):
             # NumPy integer scalars wrap on conversion, Python integers check the range.
             data = int(data)
         if np.isscalar(data):
-            self.data = backend.to_device(np.array(data, dtype=dtype), device)
+            array = backend.to_device(np.array(data, dtype=dtype), device)
         elif isinstance(data, (tuple, list)) and np.dtype(dtype).kind in "iu":
-            self.data = backend.to_device(_integer_list_array(data, dtype), device)
+            array = backend.to_device(_integer_list_array(data, dtype), device)
         else:
             values = backend.to_device(data, device)
             if isinstance(data, (tuple, list)):
                 _check_real_list(values, dtype)
-            self.data = values.astype(dtype)
-        self.dtype = self.data.dtype
+            array = values.astype(dtype)
+        self._init_fields(array, requires_grad)
+
+    @classmethod
+    def _from_result(cls, data, dtype=None):
+        """
+        Wrap an array that an operation has just created, without copying it again.
+
+        The constructor copies its input, because the caller may still change that array.
+        Nobody else holds a new array, so the copy would only cost time and memory. Pass
+        neither an operand nor a view of one (`reshape`, `transpose` and slices return
+        views): the tensors would share memory. Use the constructor in these cases.
+
+        Args:
+            data (array or NumPy scalar): New array. NumPy returns a scalar for 0-d results.
+            dtype (str or dtype, optional): Dtype of the tensor. Defaults to that of data.
+
+        Returns:
+            Tensor: A tensor on the device of data that does not require a gradient.
+        """
+        out = cls.__new__(cls)
+        if isinstance(data, np.generic):
+            data = np.array(data, dtype=dtype)
+        elif dtype is not None:
+            data = data.astype(dtype, copy=False)
+        if backend.device_of(data) == "gpu":
+            # The first tensor on the GPU applies a seed set earlier on the CPU.
+            backend._apply_pending_seed()
+        out._init_fields(data, requires_grad=False)
+        return out
+
+    def _init_fields(self, array, requires_grad):
+        """Set the fields of a new tensor that owns `array`."""
+        self.data = array
+        self.dtype = array.dtype
         self.requires_grad = requires_grad
         self.grad = None
         self.grad_fn = None
@@ -475,13 +516,19 @@ class Tensor(Stateful):
         return self._copy(self.data.astype(dtype=dtype, copy=copy), "astype")
     def _copy(self, data, name):
         """
-        Wrap `data`, a copy of this tensor's values, as the output of operation `name`.
+        Wrap `data`, this tensor's converted values, as the output of operation `name`.
+
+        A conversion that changes nothing, e.g. `astype(copy=False)` with the same dtype,
+        returns the array of this tensor. Only then does the result need its own copy.
 
         Cloning and transfers are identity operations on values. The gradient
         returns to the source device and _parent_grads restores the source dtype.
         """
         differentiable = data.dtype.kind in "fc"
-        out = Tensor(data, dtype=data.dtype, device=backend.device_of(data))
+        if data is self.data:
+            out = Tensor(data, dtype=data.dtype, device=self.device)
+        else:
+            out = Tensor._from_result(data)
         if differentiable:
             out._inherit_grad(self)
         if out.requires_grad:
