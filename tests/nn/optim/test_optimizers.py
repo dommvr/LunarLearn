@@ -1,5 +1,7 @@
 """Optimizer updates against independent PyTorch CPU references."""
 
+from copy import deepcopy
+
 import numpy as np
 import pytest
 import torch
@@ -23,6 +25,7 @@ from lunarlearn.nn.optim.optimizers import (
     AdaNorm, Adan, Lion, QHAdam, QHAdamW, Ranger, Ranger21,
     LAMB, SGD, AdaBound, AdaDelta, AdaGrad, Adam, AdamW, Nadam, RAdam, RAdamW, RMSProp, SGDMomentum,
 )
+from lunarlearn.nn.optim.schedulers import CosineAnnealing
 from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 from tests.helpers import assert_close_torch, to_torch
 from tests.helpers.optimizers import (
@@ -1694,3 +1697,144 @@ def test_adafactor_capped_matrix_schedule(lunar):
         np.testing.assert_allclose(optimizer.state[param]["row_avg"], rows, rtol=1e-12)
         np.testing.assert_allclose(optimizer.state[param]["col_avg"], cols, rtol=1e-12)
         np.testing.assert_allclose(old - param.data, 0.1 * update, rtol=1e-12)
+
+
+# ======================================================
+# Adam: buffers updated in place (F4.10e)
+# ======================================================
+@pytest.fixture(params=["cpu-float64", "cpu-float32", pytest.param("gpu-float32", marks=pytest.mark.gpu)])
+def precision(request, lunar):
+    device, dtype = request.param.split("-")
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    backend.set_dtype(dtype)
+
+
+def _random_gradients(steps, *shapes, seed=5):
+    rng = np.random.default_rng(seed)
+    # Different scales per step separate the two moments from the last gradient.
+    return [tuple(10.0 ** rng.integers(-2, 2) * rng.normal(size=shape) for shape in shapes) for _ in range(steps)]
+
+
+def test_adam_decay_and_schedule_match_torch(lunar, precision):
+    values = np.random.default_rng(1).normal(size=(3, 4))
+    pairs = (_parameter_pair(lunar, values), _parameter_pair(lunar, -0.6))
+    optimizer = Adam(learning_rate=0.1, epsilon=0.02)
+    optimizer.enable_weight_decay = True
+    optimizer.weight_decay = 0.3
+    scheduler = CosineAnnealing(optimizer, "learning_rate", max_epochs=9)
+    reference = torch.optim.AdamW([ref for _, ref in pairs], lr=0.1, eps=0.02, weight_decay=0.3)
+    rates = set()
+    for epoch, gradients in enumerate(_random_gradients(9, (3, 4), ())):
+        scheduler.step(epoch)
+        rate = float(optimizer.learning_rate)
+        rates.add(rate)
+        reference.param_groups[0]["lr"] = rate
+        _step_and_compare(optimizer, reference, pairs, gradients)
+    assert len(rates) > 5
+
+
+def test_adam_state_matches_torch(lunar, precision):
+    pair = _parameter_pair(lunar, np.random.default_rng(1).normal(size=(3, 4)))
+    optimizer = Adam(learning_rate=0.1, beta1=0.8, beta2=0.95)
+    reference = torch.optim.Adam([pair[1]], lr=0.1, betas=(0.8, 0.95))
+    for step, gradients in enumerate(_random_gradients(6, (3, 4)), start=1):
+        _step_and_compare(optimizer, reference, (pair,), gradients)
+        state, expected = optimizer.state[pair[0]], reference.state[pair[1]]
+        # The keys and types are part of the saved format (D-123).
+        assert state.keys() == {"m", "v", "step"}
+        assert type(state["step"]) is int and state["step"] == step
+        for key, name in (("m", "exp_avg"), ("v", "exp_avg_sq")):
+            assert isinstance(state[key], backend.xp.ndarray)
+            assert state[key].dtype == backend.DTYPE
+            assert_close_torch(state[key], expected[name])
+
+
+def test_adam_state_does_not_share_memory(lunar, precision):
+    # Tied losses can hand one gradient array to two parameters.
+    pairs = [_parameter_pair(lunar, _WEIGHTS) for _ in range(2)]
+    optimizer = Adam(learning_rate=0.1)
+    reference = torch.optim.Adam([ref for _, ref in pairs], lr=0.1)
+    for gradient in _GRADIENTS:
+        shared = backend.xp.asarray(gradient, dtype=backend.DTYPE)
+        for param, ref in pairs:
+            param.master.grad = shared
+            ref.grad = to_torch(shared)
+        optimizer.step([param for param, _ in pairs])
+        reference.step()
+        backend.xp.testing.assert_array_equal(shared, backend.xp.asarray(gradient, dtype=backend.DTYPE))
+        states = [optimizer.state[param] for param, _ in pairs]
+        arrays = [shared, *(p.data for p, _ in pairs), *(s[key] for s in states for key in ("m", "v"))]
+        for i, a in enumerate(arrays):
+            for b in arrays[:i]:
+                assert not backend.xp.may_share_memory(a, b)
+        before = [state[key].copy() for state in states for key in ("m", "v")]
+        # zero_grad() drops the array, but user code may overwrite it instead.
+        shared[...] = 100
+        after = [state[key] for state in states for key in ("m", "v")]
+        for old, new in zip(before, after, strict=True):
+            backend.xp.testing.assert_array_equal(old, new)
+        for param, ref in pairs:
+            assert_close_torch(param.data, ref)
+
+
+def test_adam_shared_parameter_matches_torch(lunar, precision):
+    model = Module()
+    model.first = Dense(3)
+    model.second = model.first
+    x = np.random.default_rng(8).normal(size=(5, 3)).astype(backend.DTYPE)
+    model.first(lunar.Tensor(x))
+    params = model.parameters(with_layer=True)
+    assert len(params) == 2
+    weight, bias = (to_torch(p.data, requires_grad=True) for p in (model.first.W, model.first.b))
+    optimizer = Adam(learning_rate=0.05)
+    reference = torch.optim.Adam([weight, bias], lr=0.05)
+    for _ in range(6):
+        optimizer.zero_grad(params)
+        reference.zero_grad()
+        (model.second(model.first(lunar.Tensor(x))) ** 2).mean().backward()
+        hidden = to_torch(x) @ weight.T + bias
+        (hidden @ weight.T + bias).square().mean().backward()
+        optimizer.step(params)
+        reference.step()
+        assert optimizer.state[model.first.W]["step"] == optimizer.t
+        assert_close_torch(model.first.W.data, weight)
+        assert_close_torch(model.first.b.data, bias)
+
+
+def test_adam_snapshot_is_not_changed_by_later_steps(lunar, precision):
+    pairs = (_parameter_pair(lunar, _WEIGHTS), _parameter_pair(lunar, -0.6))
+    optimizer = Adam(learning_rate=0.1)
+    reference = torch.optim.Adam([ref for _, ref in pairs], lr=0.1)
+    model = Module()
+    model.a, model.b = (param for param, _ in pairs)
+    gradients = _random_gradients(6, (2, 2), ())
+    for values in gradients[:3]:
+        _step_and_compare(optimizer, reference, pairs, values)
+    saved = optimizer.state_dict(model)
+    expected = deepcopy(saved["state"])
+    resumed = Adam(learning_rate=0.1)
+    resumed.load_state_dict(saved, model)
+    # The restored buffers and the snapshot must stay separate while the updates write in place.
+    for values in gradients[3:]:
+        _step_and_compare(resumed, reference, pairs, values)
+    for name, entry in saved["state"].items():
+        for key, value in entry.items():
+            backend.xp.testing.assert_array_equal(value, expected[name][key])
+
+
+def test_adam_resumes_from_numpy_scalars(lunar):
+    # Older snapshots hold NumPy scalars for a scalar parameter. They cannot be updated in place.
+    param, ref = _parameter_pair(lunar, -0.6)
+    optimizer = Adam(learning_rate=0.1)
+    reference = torch.optim.Adam([ref], lr=0.1)
+    for values in _SCALAR_GRADIENTS[:2]:
+        _step_and_compare(optimizer, reference, ((param, ref),), (values,))
+    saved = optimizer.state_dict(param)
+    entry = saved["state"]["self"]
+    for key in ("m", "v"):
+        entry[key] = np.float64(entry[key])
+    resumed = Adam(learning_rate=0.1)
+    resumed.load_state_dict(saved, param)
+    for values in _SCALAR_GRADIENTS[2:]:
+        _step_and_compare(resumed, reference, ((param, ref),), (values,))

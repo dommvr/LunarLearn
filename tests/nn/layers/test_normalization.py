@@ -8,10 +8,12 @@ import pytest
 import torch
 
 from lunarlearn.amp import amp
-from lunarlearn.core import Tensor
+from lunarlearn.core import Tensor, ops
 from lunarlearn.core.backend import backend
-from lunarlearn.nn.layers import GroupNorm, InstanceNorm, LayerNorm, RMSNorm
-from tests.helpers import assert_close_torch, to_torch
+from lunarlearn.core.tensor.utils import checkpoint
+from lunarlearn.nn.layers import BatchNorm1D, BatchNorm2D, GroupNorm, InstanceNorm, LayerNorm, RMSNorm
+from lunarlearn.nn.regularizers import Activity
+from tests.helpers import assert_close_torch, check_grad, to_torch
 
 _EPS = 0.013
 _INSTANCE = (torch.nn.InstanceNorm1d, torch.nn.InstanceNorm2d, torch.nn.InstanceNorm3d)
@@ -373,3 +375,244 @@ def _check_input_hook(lunar, monkeypatch, make, training=True):
 @pytest.mark.parametrize("make", _SMALL, ids=_NAMES)
 def test_autocast_input_hook(lunar, gpu, monkeypatch, make):
     _check_input_hook(lunar, monkeypatch, make)
+
+
+# ======================================================
+# LayerNorm over any axes, against torch.nn.functional.layer_norm
+# ======================================================
+_AXES = [-1, 1, None, (1,), (2, 3), (1, 3), (3, 1), (-3, -1), 0, (0, 2), (0, 1, 2, 3)]
+_AXES_SHAPE = (2, 3, 2, 4)
+
+
+def _torch_layer_norm(tx, tw, tb, axis):
+    """Move the normalized axes to the end, where PyTorch expects them, and back."""
+    axes = range(1, tx.ndim) if axis is None else axis if isinstance(axis, tuple) else (axis,)
+    axes = sorted(a % tx.ndim for a in axes)
+    last = list(range(tx.ndim - len(axes), tx.ndim))
+    shape = [tx.shape[a] for a in axes]
+    out = torch.nn.functional.layer_norm(tx.movedim(axes, last), shape, tw.reshape(shape), tb.reshape(shape), _EPS)
+    return out.movedim(last, axes)
+
+
+@pytest.mark.parametrize("axis", _AXES, ids=str)
+@pytest.mark.parametrize("mode", [
+    "cpu-float64", "cpu-float32",
+    *(pytest.param(mode, marks=pytest.mark.gpu) for mode in ("gpu-float32", "gpu-amp")),
+])
+def test_layer_axes_match_torch(lunar, monkeypatch, axis, mode):
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    device, dtype = mode.split("-")
+    mixed = dtype == "amp"
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32" if mixed else dtype)
+    lunar.set_mixed_precision(mixed)
+    layer = LayerNorm(axis=axis, epsilon=_EPS)
+    # An offset and a scale per feature tell the axes apart.
+    values = _values(_AXES_SHAPE) * np.arange(1, 5) + np.arange(3).reshape(3, 1, 1)
+    values = values.astype(np.float16 if mixed else backend.DTYPE)
+    layer(Tensor(values))
+    rng = np.random.default_rng(5)
+    for param in (layer.W, layer.b):
+        param.data[...] = backend.xp.asarray(rng.normal(size=param.shape))
+    x = Tensor(values, dtype=values.dtype, requires_grad=True)
+    tx = to_torch(values.astype(backend.DTYPE), requires_grad=True)
+    tw, tb = (to_torch(p.data, requires_grad=True) for p in (layer.W, layer.b))
+    with amp.autocast(enabled=mixed):
+        out = layer(x)
+    expected = _torch_layer_norm(tx, tw, tb, axis)
+    upstream = rng.normal(size=values.shape).astype(backend.DTYPE)
+    out.backward(backend.xp.asarray(upstream))
+    expected.backward(to_torch(upstream))
+    assert out.dtype == backend.DTYPE
+    assert_close_torch(out, expected)
+    assert x.grad.dtype == values.dtype
+    # The gradient of a float16 input is rounded to float16 once.
+    assert_close_torch(x.grad, tx.grad, **(dict(rtol=1e-3, atol=1e-5) if mixed else {}))
+    for param, target in ((layer.W, tw), (layer.b, tb)):
+        assert param.grad.dtype == backend.DTYPE
+        assert_close_torch(param.grad, target.grad)
+
+
+@pytest.mark.parametrize("axis", _AXES, ids=str)
+def test_layer_axes_check_grad(lunar, axis):
+    layer = LayerNorm(axis=axis, epsilon=_EPS)
+    values = _values(_AXES_SHAPE)
+    layer(Tensor(values))
+
+    def forward(x, W, b):
+        layer.W.master, layer.b.master = W, b
+        return layer(x)
+
+    check_grad(forward, [values, _values(layer.W.shape, 1), _values(layer.b.shape, 2)])
+
+
+@pytest.mark.parametrize("offset", [0.0, 3.0])
+def test_layer_constant_input(lunar, offset):
+    # With zero variance only epsilon keeps the division finite.
+    layer = LayerNorm(epsilon=_EPS)
+    _check(layer, torch.nn.LayerNorm(4, eps=_EPS).double(), np.full((2, 3, 4), offset))
+
+
+# ======================================================
+# LayerNorm and BatchNorm as operations of the autograd graph
+# ======================================================
+_NORMS = {
+    "layer": (LayerNorm, (4, 3), True),
+    "layer-tuple": (partial(LayerNorm, axis=(1, 3)), (2, 3, 2, 4), True),
+    "batch-train": (BatchNorm1D, (4, 3), True),
+    "batch-eval": (BatchNorm1D, (4, 3), False),
+    "batch2d-train": (BatchNorm2D, (3, 2, 2, 3), True),
+    "batch2d-eval": (BatchNorm2D, (3, 2, 2, 3), False),
+}
+
+
+@pytest.fixture(params=_NORMS)
+def norm(request, lunar):
+    """Yield a layer with random weights and statistics, its input and the same layer in torch."""
+    make, shape, training = _NORMS[request.param]
+    layer = make(epsilon=_EPS)
+    values = _values(shape) * 2 + 0.5
+    layer(Tensor(values))
+    for seed, param in enumerate((layer.W, layer.b)):
+        param.data[...] = _values(param.shape, seed)
+    if not training:
+        layer.eval()
+
+    def reference(tx, tw, tb):
+        if isinstance(layer, LayerNorm):
+            return _torch_layer_norm(tx, tw, tb, layer.axis)
+        stats = (None, None) if training else (to_torch(v.reshape(-1)) for v in (layer.running_mean, layer.running_var))
+        return torch.nn.functional.batch_norm(tx, *stats, tw.reshape(-1), tb.reshape(-1), training, eps=_EPS)
+
+    return layer, values, reference
+
+
+def _torch_operands(layer, values):
+    return [to_torch(v, requires_grad=True) for v in (values, layer.W.data, layer.b.data)]
+
+
+@pytest.mark.parametrize("tracked", [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (0, 1, 1), (1, 1, 1)], ids=str)
+def test_norm_partial_tracking(norm, tracked):
+    layer, values, reference = norm
+    targets = _torch_operands(layer, values)
+    x = Tensor(values, requires_grad=bool(tracked[0]))
+    layer.W.requires_grad, layer.b.requires_grad = map(bool, tracked[1:])
+    upstream = _values(values.shape, 9)
+    layer(x).backward(upstream)
+    reference(*targets).backward(to_torch(upstream))
+    for tensor, target, flag in zip((x, layer.W, layer.b), targets, tracked, strict=True):
+        if flag:
+            assert_close_torch(tensor.grad, target.grad)
+        else:
+            assert tensor.grad is None
+
+
+def test_norm_without_gradients_builds_no_graph(norm):
+    layer, values, reference = norm
+    with backend.no_grad():
+        out = layer(Tensor(values, requires_grad=True))
+    assert not out.requires_grad and not out._prev
+    assert_close_torch(out, reference(*_torch_operands(layer, values)))
+
+
+def test_norm_backward_twice(norm):
+    """The backward rule only reads its saved arrays, the upstream gradient and the input."""
+    layer, values, reference = norm
+    targets = _torch_operands(layer, values)
+    x = Tensor(values, requires_grad=True)
+    out = layer(x)
+    upstream = _values(values.shape, 9)
+    result, given = out.data.copy(), upstream.copy()
+    for _ in range(2):
+        out.backward(upstream, retain_graph=True)
+    np.testing.assert_array_equal(x.data, values)
+    np.testing.assert_array_equal(upstream, given)
+    np.testing.assert_array_equal(out.data, result)
+    (2 * reference(*targets)).backward(to_torch(upstream))
+    for tensor, target in zip((x, layer.W, layer.b), targets, strict=True):
+        assert_close_torch(tensor.grad, target.grad)
+
+
+def test_norm_input_hook(norm):
+    layer, values, _ = norm
+    plain = layer(Tensor(values))
+    seen = []
+    x = Tensor(values, requires_grad=True)
+    x.register_activation_hook(seen.append)
+    np.testing.assert_array_equal(layer(x).data, plain.data)
+    assert seen
+
+
+def test_norm_weight_normalization(norm):
+    """to_compute applies the parametrization of W, and its gradient reaches the master weight."""
+    layer, values, reference = norm
+    tx, tw, tb = _torch_operands(layer, values)
+    layer.W.normalization = lambda W: W * W
+    x = Tensor(values, requires_grad=True)
+    upstream = _values(values.shape, 9)
+    out = layer(x)
+    out.backward(upstream)
+    expected = reference(tx, tw * tw, tb)
+    expected.backward(to_torch(upstream))
+    assert_close_torch(out, expected)
+    for tensor, target in zip((x, layer.W, layer.b), (tx, tw, tb), strict=True):
+        assert_close_torch(tensor.grad, target.grad)
+
+
+@pytest.mark.parametrize("mode", ["l1", "l2"])
+def test_norm_activity_penalty(norm, mode):
+    layer, values, reference = norm
+    layer.activity_regularizer = Activity(0.7, mode=mode)
+    targets = _torch_operands(layer, values)
+    x = Tensor(values, requires_grad=True)
+    upstream = _values(values.shape, 9)
+    loss = (layer(x) * Tensor(upstream)).sum()
+    penalties = layer.pop_activity_penalties()
+    assert len(penalties) == layer.training
+    for penalty in penalties:
+        loss = loss + penalty
+    out = reference(*targets)
+    expected = (out * to_torch(upstream)).sum()
+    if layer.training:
+        expected = expected + 0.7 * (out.abs() if mode == "l1" else out.square()).mean()
+    loss.backward()
+    expected.backward()
+    assert_close_torch(loss, expected)
+    for tensor, target in zip((x, layer.W, layer.b), targets, strict=True):
+        assert_close_torch(tensor.grad, target.grad)
+
+
+def test_norm_in_checkpoint(norm):
+    layer, values, reference = norm
+    targets = _torch_operands(layer, values)
+    x = Tensor(values, requires_grad=True)
+    upstream = _values(values.shape, 9)
+    out = checkpoint(lambda t: ops.tanh(layer(t * 2)), x)
+    out.backward(upstream)
+    tx, tw, tb = targets
+    expected = reference(tx * 2, tw, tb).tanh()
+    expected.backward(to_torch(upstream))
+    assert_close_torch(out, expected)
+    for tensor, target in zip((x, layer.W, layer.b), targets, strict=True):
+        assert_close_torch(tensor.grad, target.grad)
+
+
+@pytest.mark.parametrize("input_dtype, dtype", [
+    ("float32", "float64"), ("float64", "float32"), ("int64", "float64"), ("int64", "float32"),
+])
+def test_norm_input_dtype(norm, lunar, input_dtype, dtype):
+    """Without autocast the result has the wider dtype of the input and the weights."""
+    layer, values, reference = norm
+    values = (values * 4).round() if input_dtype == "int64" else values
+    lunar.set_dtype(dtype)
+    moved = type(layer)(epsilon=_EPS, **({"axis": layer.axis} if isinstance(layer, LayerNorm) else {}))
+    # Buffers keep the dtype of the snapshot, so convert them like the weights.
+    moved.load_state_dict({
+        name: value.astype(dtype) if name.startswith("running") else value
+        for name, value in layer.state_dict().items()
+    })
+    out = moved(Tensor(values, dtype=input_dtype))
+    wide = "float64" in (input_dtype, dtype)
+    assert out.dtype == ("float64" if wide else "float32")
+    assert_close_torch(out, reference(*(t.detach() for t in _torch_operands(layer, values))), rtol=1e-4, atol=1e-5)

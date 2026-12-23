@@ -652,6 +652,116 @@ def test_index_array_is_copied(lunar, ops_device, name):
     np.testing.assert_array_equal(grads[1], grads[0])
 
 
+# Arguments that a backward rule reads again: the call, the values and what the caller writes
+# over them before backward. The values repeat an index, so gradients also add up.
+_ARGUMENTS = {
+    "slice-int": (lambda ops, x, i: x[i], [2, 0, 2], [1, 1, 1]),
+    "slice-0d": (lambda ops, x, i: x[i], 2, 0),
+    "slice-bool": (lambda ops, x, i: x[i], [True, False, True], [False, True, True]),
+    "slice-array-range": (lambda ops, x, i: x[i, 1:], [2, 0, 2], [1, 1, 1]),
+    "slice-range-array": (lambda ops, x, i: x[1:, i], [3, 0, 3], [1, 1, 1]),
+    "slice-bool-range": (lambda ops, x, i: x[i, ::2], [True, False, True], [False, True, True]),
+    "slice-two-arrays": (lambda ops, x, i: x[i, i], [2, 0, 2], [1, 1, 1]),
+    "slice-list": (lambda ops, x, i: x[[i, i]], [2, 0, 2], [1, 1, 1]),
+    "where": (lambda ops, x, i: ops.where(i, x, x * 3), [[True], [False], [True]], [[False], [True], [False]]),
+    "where-a": (lambda ops, x, i: ops.where(i, x, 0.0), [True, False, True, True], [False, True, False, False]),
+    "where-b": (lambda ops, x, i: ops.where(i, 0.0, x), [True, False, True, True], [False, True, False, False]),
+    "clip-min": (lambda ops, x, i: ops.clip(x, i, None), [0.0, 0.5, -9.0, 9.0], [9.0, 9.0, 9.0, -9.0]),
+    "clip-max": (lambda ops, x, i: ops.clip(x, None, i), [0.0, 0.5, -9.0, 9.0], [9.0, 9.0, 9.0, -9.0]),
+    "repeat": (lambda ops, x, i: ops.repeat(x, i, axis=0), [2, 0, 1], [1, 1, 1]),
+    "repeat-last": (lambda ops, x, i: ops.repeat(x, i, axis=1), [0, 2, 1, 1], [1, 1, 1, 1]),
+}
+_TENSOR_ARGUMENTS = [name for name in _ARGUMENTS if name.startswith(("slice", "where"))]
+
+
+def _gradient_after_reuse(lunar, call, argument, change):
+    """Return the result and the input gradient if `change` runs between forward and backward."""
+    x = lunar.Tensor(np.random.default_rng(3).normal(size=(3, 4)), requires_grad=True)
+    out = call(lunar.ops, x, argument)
+    change()
+    out.backward(lunar.backend.backend.xp.arange(1, 1 + out.size, dtype=out.dtype).reshape(out.shape))
+    return out.numpy(), lunar.backend.backend.to_device(x.grad, "cpu")
+
+
+@pytest.mark.xfail(strict=True, reason="K-649")
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [(name, "array") for name in _ARGUMENTS] + [(name, "tensor") for name in _TENSOR_ARGUMENTS if name != "slice-0d"],
+)
+def test_changed_argument_keeps_the_gradient(lunar, ops_device, name, kind):
+    """K-649: the caller may reuse an index, mask, bound or repeat array after the forward pass."""
+    call, values, changed = _ARGUMENTS[name]
+    xp = lunar.backend.backend.xp
+
+    def argument():
+        array = xp.asarray(values)
+        return lunar.Tensor(array, dtype=array.dtype) if kind == "tensor" else array
+
+    kept, reused = argument(), argument()
+
+    def overwrite():
+        (reused.data if kind == "tensor" else reused)[...] = xp.asarray(changed)
+
+    expected = _gradient_after_reuse(lunar, call, kept, lambda: None)
+    actual = _gradient_after_reuse(lunar, call, reused, overwrite)
+    assert np.any(expected[1])
+    for result, reference in zip(actual, expected, strict=True):
+        np.testing.assert_array_equal(result, reference)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("name", [name for name in _ARGUMENTS if "repeat" not in name])
+def test_changed_host_argument_keeps_the_gradient(lunar, gpu, name):
+    """An array that the operation converts anyway, here to the GPU, is already independent."""
+    lunar.use_gpu(warmup=False)
+    call, values, changed = _ARGUMENTS[name]
+    reused = np.asarray(values)
+
+    def overwrite():
+        reused[...] = changed
+
+    expected = _gradient_after_reuse(lunar, call, np.asarray(values), lambda: None)
+    actual = _gradient_after_reuse(lunar, call, reused, overwrite)
+    assert np.any(expected[1])
+    for result, reference in zip(actual, expected, strict=True):
+        np.testing.assert_array_equal(result, reference)
+
+
+@pytest.mark.xfail(strict=True, reason="K-649")
+@pytest.mark.parametrize("name", ["clip-min", "clip-max", "repeat", "repeat-last"])
+def test_changed_list_keeps_the_gradient(lunar, name):
+    """K-649 for a list of bounds or repeats, which NumPy accepts like an array."""
+    call, values, changed = _ARGUMENTS[name]
+    reused = list(values)
+
+    def overwrite():
+        reused[:] = changed
+
+    expected = _gradient_after_reuse(lunar, call, values, lambda: None)
+    actual = _gradient_after_reuse(lunar, call, reused, overwrite)
+    assert np.any(expected[1])
+    for result, reference in zip(actual, expected, strict=True):
+        np.testing.assert_array_equal(result, reference)
+
+
+@pytest.mark.xfail(strict=True, reason="K-649")
+def test_embedding_ids_can_change_after_forward(lunar, ops_device):
+    """A data loader may fill the same array of IDs again before backward."""
+    from lunarlearn.nn.layers import Embedding
+
+    grads = []
+    for reuse in (False, True):
+        layer = Embedding(5, 2)
+        ids = lunar.Tensor([[4, 0, 4], [2, 2, 2]], dtype="int64")
+        out = layer(ids)
+        if reuse:
+            ids.data[...] = 1
+        out.sum().backward()
+        grads.append(lunar.backend.backend.to_device(layer.W.grad, "cpu"))
+    np.testing.assert_array_equal(grads[0], np.array([1, 0, 3, 0, 2])[:, None] * [1.0, 1.0])
+    np.testing.assert_array_equal(grads[1], grads[0])
+
+
 @pytest.mark.parametrize("changed", [0, 1, 2], ids=["U", "S", "Vh"])
 def test_svd_outputs_do_not_affect_each_other(lunar, ops_device, changed):
     # The gradient of every factor reads all three of them.
