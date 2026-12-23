@@ -422,7 +422,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.10d2 | T+N | Po F4.10d (Z-171, Z-172, D-138): kopia tablicy po `transpose` na CPU po 8 próbek zamiast w kolejności wyniku (gradient w `reshape`, wynik `transpose`), bo przy kroku będącym potęgą dwójki próbki wypierają się nawzajem z cache. Porządki po F4.10d: usunięcie nieużywanego `_scatter_add_flat`, opisy ponawiania im2col i `CastCounter` | wyniki bitowo jak przed zmianą, torch, `scripts/benchmark.py --device cpu` | — | Codex · high · pod RTX 4090 (CPU poda; bez poda CPU lokalny), C: Claude Code · high (opcjonalny) |
 | F4.10e | T+N | Po F4.10d2 (D-138): mniej kerneli w gorących miejscach. Krok `Adam` w miejscu z korekcją obciążenia jako liczbą Pythona, LayerNorm i BatchNorm z jednym węzłem autogradu i analitycznym backwardem. Osobno K-649 (Z-169): `slice`, `where`, `clip` i `repeat` kopiują tablicę indeksu, maski, granic i powtórzeń | torch (`Adam`, `layer_norm`, `BatchNorm1d`–`3d` z running stats), `check_grad` w float64, `scripts/benchmark.py`; K-649: gradient bez zmiany tablicy po forwardzie | — | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
 | F4.10f | T+N | Po F4.10e (Z-173, D-138): im2col i col2im 1D–3D przestawiają oś próbek raz na wywołanie, a nie w każdym przesunięciu jądra. im2col wycina okna z ciągłej kopii (C, …, N), col2im sumuje w takim buforze i przestawia osie na końcu. Na CPU usuwa to konflikt cache w pierwszym `MaxPool2D` (ok. 156 z 486 ms kroku M2) | wyniki bitowo jak przed zmianą, torch `unfold`/`fold`, `max_pool2d`, `conv1d`–`conv3d` i `conv_transpose1d`–`3d`, `scripts/benchmark.py` na CPU i GPU | — | Codex · high · pod RTX 4090 (CPU poda i GPU; bez poda CPU lokalny i GTX 1060), C: Claude Code · high (zalecany) |
-| F4.10g | T+N | Po F4.10f (Z-175, Z-177, D-138): 13 optymalizatorów z dawnym wzorcem Adama (`AdaBound`, `AdamW`, `Adan`, `AdaNorm`, `LAMB`, `Nadam`, `QHAdam`, `QHAdamW`, `RAdam`, `RAdamW`, `Ranger`, `Ranger21`, `Shampoo`): bufory w miejscu, hiperparametry i korekcje jako liczby Pythona. Osobno K-650: `transpose`, `pad`, `flip`, `roll` i `tile` nie czytają w backwardzie listy użytkownika | torch (`AdamW`, `NAdam`, `RAdam`) i niezależne wzorce z testów optymalizatorów, stan po zapisie i odczycie, pomiar kroku każdej klasy | K-650 | Codex · high · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
+| F4.10g | T+N | Po F4.10f (Z-175, Z-177, Z-178, D-138): 13 optymalizatorów z dawnym wzorcem Adama (`AdaBound`, `AdamW`, `Adan`, `AdaNorm`, `LAMB`, `Nadam`, `QHAdam`, `QHAdamW`, `RAdam`, `RAdamW`, `Ranger`, `Ranger21`, `Shampoo`): bufory w miejscu, hiperparametry i korekcje jako liczby Pythona. Osobno K-650: `transpose`, `pad`, `flip`, `roll` i `tile` nie czytają w backwardzie listy użytkownika. Osobno K-651: `gather`, `scatter`, `nll_loss` i `cross_entropy` nie czytają w backwardzie tensora indeksu ani etykiet użytkownika | torch (`AdamW`, `NAdam`, `RAdam`) i niezależne wzorce z testów optymalizatorów, stan po zapisie i odczycie, pomiar kroku każdej klasy | K-650, K-651 | Codex · high · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
 | F4.11 | R | Punkt kontrolny F4 → rozpisanie F5 | | | Claude Code · xhigh |
 
 **Zależności:** F4.0 przed F4.1 (krótszy STATUS.md dla wszystkich dalszych zadań). F4.1 → F4.1a → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.3a → F4.4 (ModelCheckpoint wznawia przez stan RNG z F4.3), F4.4 → F4.4a → F4.7 (metryki trafiają do EarlyStopping i ModelCheckpoint), F4.4 → F4.8 (protokół callbacków).
@@ -434,7 +434,7 @@ F4.9 → F4.9a → F4.9b → F4.9c, wszystkie przed F4.11. Kolejno, bo zmieniaj�
 także na `ModuleList` po F4.9b. Nie zależą od F4.10, więc mogą iść przed nim, gdy nie ma poda.
 F4.4b zależy tylko od F4.1 i może iść w dowolnym momencie przed F4.11.
 F4.5 → F4.6 (kontrakt `BaseMetric`) → F4.6a → F4.7 (mAP i CorpusBLEU w `Trainer`). F4.9 zależy tylko od F4.1 i może iść wcześniej, gdy inne zadanie utknie. F4.10 można uruchomić w dowolnym
-momencie, gdy jest pod. F4.10 → F4.10a (K-645, D-137) → F4.10b → F4.10c → F4.10c2 (Z-166) → F4.10d → F4.10d2 (Z-171, Z-172) → F4.10e → F4.10f (Z-173) → F4.10g (Z-175, Z-177) (optymalizacje, D-138), wszystkie przed F4.11.
+momencie, gdy jest pod. F4.10 → F4.10a (K-645, D-137) → F4.10b → F4.10c → F4.10c2 (Z-166) → F4.10d → F4.10d2 (Z-171, Z-172) → F4.10e → F4.10f (Z-173) → F4.10g (Z-175, Z-177, Z-178) (optymalizacje, D-138), wszystkie przed F4.11.
 F4.10g nie zmienia tych samych plików co F4.10f, więc może iść przed nim, gdy F4.10f utknie.
 Kolejno, bo każde mierzy stan „przed” na kodzie po poprzednim, a F4.10d przepisuje col2im, które zmienia F4.10a. Bez poda zmiany, testy i pomiar idą na GTX 1060 i CPU,
 a brakujące przebiegi RTX 4090 trafiają do STATUS.md.
@@ -2166,7 +2166,7 @@ Oprócz punktów szablonu sprawdź:
 
 #### Optymalizacje F4.10b–F4.10e — wspólne zasady (D-138)
 
-Osiem zadań (F4.10b, F4.10c, F4.10c2, F4.10d, F4.10d2, F4.10e, F4.10f, F4.10g) wprowadza zmiany z pomiaru F4.10 (D-137 pkt 2, STATUS.md „F4.10 — pomiar AMP”), F4.10c (Z-166), F4.10d (Z-171, Z-172), F4.10d2 (Z-173) i F4.10e (Z-175, Z-177). Każdy prompt zaczyna się od przeczytania tych zasad.
+Osiem zadań (F4.10b, F4.10c, F4.10c2, F4.10d, F4.10d2, F4.10e, F4.10f, F4.10g) wprowadza zmiany z pomiaru F4.10 (D-137 pkt 2, STATUS.md „F4.10 — pomiar AMP”), F4.10c (Z-166), F4.10d (Z-171, Z-172), F4.10d2 (Z-173) i F4.10e (Z-175, Z-177, Z-178). Każdy prompt zaczyna się od przeczytania tych zasad.
 - **Cel:** krótszy krok treningu przy tych samych wynikach i tym samym publicznym API. Nowa wersja ma być co najmniej tak czytelna jak stara. Komentarz w kodzie
   wyjaśnia matematykę i to, dlaczego tak jest szybciej, bo to materiał na stronę. Bez własnych kerneli (`ElementwiseKernel`, `RawKernel`, `cupy.fuse`):
   to zadanie [PLAN] w F8 (D-026).
@@ -2575,15 +2575,15 @@ Oprócz punktów szablonu sprawdź:
 4. Pomiar w STATUS.md: urządzenie, wersja kodu, przebiegi na przemian, M2 na CPU i GPU, zysk pkt 1 i pkt 2 osobno.
 ```
 
-#### F4.10g — pozostałe optymalizatory jak Adam i kopie list w operacjach, K-650 (T+N)
+#### F4.10g — pozostałe optymalizatory jak Adam oraz kopie list i tensorów indeksu w operacjach, K-650, K-651 (T+N)
 
 **Agent · effort:** Codex · high · **pod RTX 4090** (bez poda GTX 1060, a brakujące przebiegi zapisz w STATUS.md)
 
 ```text
 Zadanie F4.10g (typ T+N, optymalizacja). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj „Optymalizacje F4.10b–F4.10e — wspólne zasady” w §6 (obowiązują też tutaj),
-wstęp „Faza F4”, a w docs/STATUS.md D-138, D-123 (stan optymalizatora w pliku), K-649, K-650, Z-175, Z-177 i sekcję „F4.10e”.
+wstęp „Faza F4”, a w docs/STATUS.md D-138, D-123 (stan optymalizatora w pliku), K-649, K-650, K-651, Z-175, Z-177, Z-178 i sekcje „F4.10e” oraz „Przegląd F4.10e-C”.
 Zakres: lunarlearn/nn/optim/optimizers/: adabound.py, adamw.py, adan.py, adanorm.py, lamb.py, nadam.py, qhadam.py, qhadamw.py, radam.py, radamw.py, ranger.py, ranger21.py, shampoo.py.
-W lunarlearn/core/tensor/ops.py tylko pkt 4. Wzór kodu: `Adam` w adam.py po F4.10e. `base_optimizer.py`, pozostałe optymalizatory i format stanu bez zmian.
+W lunarlearn/core/tensor/ops.py tylko pkt 4 i 5. Wzór kodu: `Adam` w adam.py po F4.10e. `base_optimizer.py`, pozostałe optymalizatory i format stanu bez zmian.
 
 Problem: hiperparametry są tablicami 0-d, więc na GPU `xp.power(self.beta1, step)` i `1 - self.beta1` to kernele, a `m`, `v`, `m_hat` i `v_hat` to za każdym razem nowe tablice.
 Warunki na tablicach 0-d (`wd == 0.0` w `_get_weight_decay`, `rho_t > 5`) dodatkowo czytają wynik na host i czekają na GPU.
@@ -2604,16 +2604,23 @@ QHAdamW 70,1, RAdam 65,6, RAdamW 96,6, Ranger 68,4, Ranger21 132,3, Shampoo z `g
 4. K-650 (Z-177, naprawa, osobny commit). Backward `transpose`, `pad`, `flip`, `roll` i `tile` czyta listę albo tablicę użytkownika (osie, szerokości, przesunięcia, powtórzenia).
    Zamień ją na własną krotkę albo kopię na początku operacji, razem z zagnieżdżonymi listami w `pad`. Dopuszczalne typy argumentów i komunikaty błędów bez zmian.
    Sprawdź tak samo pozostałe operacje z argumentem będącym listą (np. `split`, `expand`, `squeeze`, `expand_dims`). Te z tym samym błędem należą do K-650: dopisz je do wpisu i napraw tutaj.
+5. K-651 (Z-178, naprawa, osobny commit). `_index_tensor` kopiuje tablicę indeksu, ale tensor zwraca bez kopii, więc backward `gather`, `scatter` (gradient `src`) i `nll_loss` czyta dane tensora użytkownika.
+   Zmiana `target.data[...]` między forwardem a `backward` daje zły gradient bez ostrzeżenia. `cross_entropy` i warstwa `CrossEntropy` wołają `nll_loss`, więc naprawia je ta sama kopia, bez drugiej w `_cross_entropy_impl`.
+   Gdy indeks jest tensorem, a wynik śledzi gradient (`_tracks_grad`), skopiuj jego tablicę przez `_own_argument` i użyj kopii w forwardzie i backwardzie. Nie podmieniaj samego tensora, bo jego hooki aktywacji
+   nadal mają działać. Tablicy nie kopiuj drugi raz, a bez gradientu nie kopiuj wcale: w `gather` decyduje `a`, w `scatter` `src`, w `nll_loss` `log_probs`. Walidacja, komunikaty błędów i dtype indeksu bez zmian. Popraw też zdanie
+   o odporności tych operacji we wpisie K-649.
 Testy (commit 1): `test_optimizers.py` ma dla każdej z 13 klas wzorzec z torch albo niezależną implementację (`_DEFAULTS`, `_CUSTOM_CASES`, `_STRUCTURED_CASES`), a `test_optimizer_state.py` stan i wznowienie.
 Dopisz tylko brakujące, tabelarycznie po klasach, według testów Adama z F4.10e (`test_adam_state_does_not_share_memory`, `test_adam_snapshot_is_not_changed_by_later_steps`, `test_adam_shared_parameter_matches_torch`):
 bufory nie współdzielą pamięci z gradientem, wagą, innym parametrem ani wcześniejszym `state_dict()`; gradient po kroku jest bez zmian; stan zapisany starym kodem (hiperparametry jako tablice 0-d) daje się wczytać
 i kontynuować; `OneCycleLR` zmieniający `beta1` daje ten sam wynik co wzorzec. RAdam, RAdamW, Ranger i Ranger21 w float32: 12 kroków z domyślną `beta2` wobec wzorca w float64, z tolerancją
 wynikającą z float32. Ten test pada na obecnym kodzie, więc zapisz nowy K i oznacz test `xfail(strict=True)`; naprawia go pkt 2.
 K-650 z `xfail(strict=True, reason="K-650")`: gradient po zmianie listy po forwardzie jak bez zmiany (wzór: `test_changed_list_keeps_the_gradient` w tests/core/test_ops_memory.py).
+K-651 z `xfail(strict=True, reason="K-651")`: to samo dla indeksu i etykiet jako tensor w `gather`, `scatter`, `nll_loss`, `cross_entropy` i warstwie `CrossEntropy`, CPU i GPU (wzór: `test_index_array_is_copied`, który zostaje bez zmian).
+Po naprawie, w osobnym commicie z testami nowego kodu: jedna kopia z gradientem i żadna bez niego, a hook aktywacji na tensorze indeksu nadal działa raz.
 Kontrola czułości: korekcja z krokiem o jeden za mało (osobno `beta1` i `beta2`), `epsilon` pod pierwiastkiem, gradient zmieniony w miejscu, bufor współdzielony ze snapshotem, weight decay po kroku,
-próg `rho_t` 4 zamiast 5, zamienione bety, brak własnej kopii osobno w każdej operacji z pkt 4.
+próg `rho_t` 4 zamiast 5, zamienione bety, brak własnej kopii osobno w każdej operacji z pkt 4 i 5, kopia indeksu także bez gradientu.
 Pomiar: krok każdej z 13 klas przed i po, 200 parametrów po 4k i 1 parametr 1M, float32, na przemian, co najmniej 3 rundy, GPU i CPU (skrypt poza repo według `time_adam` ze `scripts/benchmark.py`).
-Modele M1–M3 używają tylko Adama, więc `--suite models --models m2 m3 --amp both` (M3 w osobnym procesie) sprawdza sam pkt 4. W `benchmark.py` pomiar Adama włącza `--ops adam`, a nie `adam_step`.
+Modele M1–M3 używają tylko Adama, więc `--suite models --models m2 m3 --amp both` (M3 w osobnym procesie) sprawdza same pkt 4 i 5 (pkt 5 to jedna kopia etykiet na krok). W `benchmark.py` pomiar Adama włącza `--ops adam`, a nie `adam_step`.
 ```
 
 ##### F4.10g-C — przegląd krzyżowy (zalecany)
@@ -2621,7 +2628,7 @@ Modele M1–M3 używają tylko Adama, więc `--suite models --models m2 m3 --amp
 **Agent · effort:** Claude Code · high
 
 ```text
-Przegląd krzyżowy zadania F4.10g na gałęzi rework: 13 optymalizatorów w miejscu i K-650 (Z-175, Z-177, D-138).
+Przegląd krzyżowy zadania F4.10g na gałęzi rework: 13 optymalizatorów w miejscu, K-650 i K-651 (Z-175, Z-177, Z-178, D-138).
 Zmiany napisał inny agent. Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
 Przeczytaj też wspólne zasady optymalizacji i prompt F4.10g. Zakres: commity z `git log --oneline --grep="^F4.10g:"`.
 
@@ -2630,7 +2637,8 @@ Oprócz punktów szablonu sprawdź:
 2. Stan: `state_dict()` zrobiony przed krokiem nie zmienia się po kroku, stan zapisany starym kodem się wczytuje, a `swap_weights_with_ema` działa po krokach w miejscu.
 3. RAdam, RAdamW, Ranger i Ranger21 w float32 zgadzają się z torch także w krokach 5–8 (przejście przez próg `rho_t`).
 4. K-650: żadna operacja z argumentem będącym listą nie czyta jej w backwardzie, a krotki, liczby, `None` i tablice NumPy działają jak przed zmianą.
-5. Pomiar w STATUS.md: urządzenie, wersja kodu, każda klasa przed i po, przebiegi na przemian.
+5. K-651: `gather`, `scatter`, `nll_loss`, `cross_entropy` i warstwa `CrossEntropy` nie czytają w backwardzie tensora użytkownika. Kopia jest jedna, tylko z gradientem, a hooki aktywacji tensora indeksu działają jak przed zmianą.
+6. Pomiar w STATUS.md: urządzenie, wersja kodu, każda klasa przed i po, przebiegi na przemian.
 ```
 
 #### F4.11 — punkt kontrolny F4 (R)
@@ -2644,7 +2652,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F4 (§4): uruchom przykład 02 przez 2 epoki z `ModelCheckpoint`, `EarlyStopping` i metryką z F4.7, przerwij po epoce 1 i wznów z pliku
   w nowym procesie (lokalnie, GTX 1060 albo CPU, bez poda); wynik porównaj z przebiegiem bez przerwy;
-- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608, K-611–K-643, K-645, K-646, K-649 i K-650 są zamknięte, a D-123–D-127, D-134, D-136, D-137 pkt 1 i D-138 (z uzupełnieniami Z-166, Z-171, Z-172, Z-173, Z-175 i Z-177) wdrożone i opisane;
+- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608, K-611–K-643, K-645, K-646 i K-649–K-651 są zamknięte, a D-123–D-127, D-134, D-136, D-137 pkt 1 i D-138 (z uzupełnieniami Z-166, Z-171, Z-172, Z-173, Z-175, Z-177 i Z-178) wdrożone i opisane;
 - rozpisz F5 (klasyczne ML) na podstawie szkicu z §4: tabela i sekcja „Faza F5” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F5. Przed promptami
   wykonaj sondę każdego podpakietu `ml/` wobec scikit-learn (także K-224 i K-426);
 - oceń zadanie [PLAN] F4.3 (podział na sesje, przeglądy po sesjach) i zasadę wspólnego kontraktu przed T (D-129);
@@ -2804,3 +2812,4 @@ Commit: "W{n}: ...".
 | 2026-12-23 | F4.10d: nowe zadanie F4.10d2 (T+N, Z-171, Z-172) z opcjonalnym przeglądem F4.10d2-C po F4.10d, a przed F4.10e w tabeli F4 i §6. Z-170 w szkicu F8 ([PLAN] kerneli CUDA) i w szkicu F7. F4.10e mierzy M3 w osobnym procesie. D-138 z uzupełnieniami w liście F4.11. | Właściciel przyjął Z-170, Z-171 i Z-172. Kopia gradientu po `transpose` to 122 ze 133 ms backwardu pierwszej warstwy Conv2D na CPU poda. F4.10d2 idzie przed F4.10e, bo zmienia punkt odniesienia M2 na CPU, a F4.10e jest już duże. Duże jądra nie występują w M1–M3, więc Z-170 czeka na zoo i kernele CUDA. |
 | 2026-12-23 | F4.10d2: nowe zadanie F4.10f (T+N, Z-173) z zalecanym przeglądem F4.10f-C po F4.10e, a przed F4.11 w tabeli F4 i §6. Wspólne zasady optymalizacji obejmują F4.10f. F4.11 porównuje pomiar po F4.10f. Z-174 odrzucona, bez zmian w planie. | Właściciel przyjął Z-173 i odrzucił Z-174. im2col i col2im to połowa kroku M2 na CPU po F4.10d2, a najdroższe wywołanie (im2col w pierwszym `MaxPool2D`) ma ten sam konflikt cache co Z-171. F4.10f idzie po F4.10e, bo nie zmienia tych samych plików ani wyników, a F4.10e skraca krok także na GPU. |
 | 2026-12-23 | F4.10e: nowe zadanie F4.10g (T+N, Z-175, Z-177, K-650) z zalecanym przeglądem F4.10g-C po F4.10f, a przed F4.11 w tabeli F4 i §6. Z-176 w szkicu F7. Wspólne zasady optymalizacji obejmują F4.10g. F4.11 porównuje pomiar po F4.10g i sprawdza K-650. | Właściciel przyjął Z-175, Z-176 i Z-177 zgodnie z rekomendacjami. `AdamW` jest na GPU 2,5× wolniejszy od `Adam` po F4.10e, a `Ranger21` ponad 6×, bo hiperparametry są tablicami na GPU. K-650 to mała naprawa tego samego typu co K-649, więc idzie w tym samym zadaniu, w osobnym commicie. `GroupNorm`, `InstanceNorm` i `RMSNorm` nie występują w M1–M3, więc czekają na mierzony model zoo. |
+| 2026-12-23 | F4.10e-C: nowy pkt 5 (K-651, Z-178) w F4.10g i w przeglądzie F4.10g-C, w tabeli F4 i §6. K-651 i Z-178 na liście F4.11. | Właściciel przyjął Z-178. Zmiana tensora etykiet przed `backward` daje dziś zły gradient bez ostrzeżenia. To ten sam mechanizm co K-649 i K-650, więc naprawa idzie w tym samym zadaniu, w osobnym commicie. |
