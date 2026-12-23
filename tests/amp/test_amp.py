@@ -349,13 +349,14 @@ def test_power_keeps_float32_beyond_half_range(lunar, gpu, gpu_amp, exponent, so
 def test_gelu_saturates_without_overflow(lunar, gpu, gpu_amp, source):
     from lunarlearn.nn.activations import gelu
 
-    values = np.array([-100.0, -41.0, 0.0, 0.5, 41.0, 100.0], dtype=source)
+    # From |x| = 256 even x * x overflows in float16, and a half cube would give 0 * inf = NaN in backward.
+    values = np.array([-300.0, -100.0, -41.0, 0.0, 0.5, 41.0, 100.0, 300.0], dtype=source)
     x = lunar.Tensor(values, dtype=source, requires_grad=True)
     ref = to_torch(values.astype("float32"), requires_grad=True)
     with gpu_amp.autocast():
         out = gelu(x)
     expected = F.gelu(ref, approximate="tanh")
-    out.backward(gpu.ones(6, dtype=out.dtype))
-    expected.backward(torch.ones(6))
+    out.backward(gpu.ones(8, dtype=out.dtype))
+    expected.backward(torch.ones(8))
     assert_close_torch(out, expected, rtol=2e-3, atol=2e-3)
     assert_close_torch(x.grad, ref.grad, rtol=2e-3, atol=2e-3)
