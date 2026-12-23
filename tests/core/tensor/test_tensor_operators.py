@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from tests.core.ops_checks import ops_backend as ops_backend
-from tests.helpers import assert_close_torch, to_torch
+from tests.helpers import assert_close_torch, check_grad, to_torch
 
 
 @pytest.mark.parametrize("name", ["exp", "log", "sqrt", "tanh", "multiply", "abs"])
@@ -181,6 +181,69 @@ def test_finite_gradient_shared_between_tied_extrema(lunar, name):
     actual.backward(upstream)
     assert_close_torch(actual, expected)
     assert_close_torch(x.grad, ref.grad)
+
+
+# F4.10b: exponents 2 and 3 may take a shortcut, other exponents may not.
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("form", ["literal", "scalar_tensor", "one_element"])
+@pytest.mark.parametrize("exponent", [2, 3, 2.0, 3.0, 2.5])
+def test_power_constant_exponent_matches_torch(lunar, ops_backend, exponent, form, dtype):
+    lunar.set_dtype(dtype)
+    # A real power of a negative base is complex, so 2.5 only gets bases >= 0.
+    values = np.array([[-3.0, -0.4, 0.0], [0.7, 1.5, 100.0]], dtype=dtype)
+    if exponent == 2.5:
+        values = np.abs(values)
+    x = lunar.Tensor(values, requires_grad=True)
+    ref = to_torch(values, requires_grad=True)
+    power, ref_power = exponent, exponent
+    if form != "literal":
+        # An exponent of shape (1, 1, 1) also adds an axis to the result.
+        constant = np.full(() if form == "scalar_tensor" else (1, 1, 1), exponent, dtype=dtype)
+        power, ref_power = lunar.Tensor(constant), to_torch(constant)
+    actual, expected = x ** power, ref ** ref_power
+    upstream = np.random.default_rng(3).standard_normal(expected.shape).astype(dtype)
+    actual.backward(ops_backend.xp.asarray(upstream))
+    expected.backward(to_torch(upstream))
+
+    assert actual.grad_fn == "power"
+    assert actual.shape == tuple(expected.shape)
+    assert actual.dtype == x.grad.dtype == np.dtype(dtype)
+    assert_close_torch(actual, expected)
+    assert_close_torch(x.grad, ref.grad)
+
+
+@pytest.mark.parametrize("exponent", [2, 3, 2.5])
+def test_power_constant_exponent_finite_differences(lunar, exponent):
+    values = np.array([[-3.0, -0.4, 0.0], [0.7, 1.5, 2.0]])
+    check_grad(lambda x: x ** exponent, [values if exponent != 2.5 else np.abs(values) + 0.1])
+
+
+@pytest.mark.parametrize("exponent", [2, 3, 2.5])
+def test_power_tracked_scalar_exponent_matches_torch(lunar, ops_backend, exponent):
+    values = np.array([[0.2, 0.7], [1.5, 3.0]])
+    x, power = lunar.Tensor(values, requires_grad=True), lunar.Tensor(float(exponent), requires_grad=True)
+    ref, ref_power = to_torch(values, requires_grad=True), to_torch(float(exponent), requires_grad=True)
+    actual, expected = x ** power, ref ** ref_power
+    actual.sum().backward()
+    expected.sum().backward()
+    assert_close_torch(actual, expected)
+    assert_close_torch(x.grad, ref.grad)
+    assert_close_torch(power.grad, ref_power.grad)
+
+
+@pytest.mark.parametrize("exponent", [2, 3, 2.5])
+@pytest.mark.parametrize("dtype", ["int64", "uint8"])
+def test_power_integer_base_matches_torch(lunar, ops_backend, dtype, exponent):
+    values = np.array([0, 1, 5, 7], dtype=dtype)
+    previous = torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(torch.float64)
+        expected = to_torch(values) ** exponent
+    finally:
+        torch.set_default_dtype(previous)
+    actual = lunar.Tensor(values, dtype=dtype) ** exponent
+    assert actual.dtype == expected.numpy().dtype
+    assert_close_torch(actual, expected)
 
 
 @pytest.mark.parametrize("tracked", [False, True], ids=["fixed", "tracked"])

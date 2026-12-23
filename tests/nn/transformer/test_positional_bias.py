@@ -1,5 +1,7 @@
 """Position-dependent scores and rotations, independently of the projections."""
 
+from itertools import product
+
 import numpy as np
 import pytest
 import torch
@@ -133,6 +135,29 @@ def test_rope_complex(lunar, start):
         y.backward(grad)
         expected.backward(torch.from_numpy(grad))
         assert_close_torch(x.grad, r.grad)
+
+
+# F4.10b: angles kept from an earlier call must never serve another position, shape, dtype or device.
+@pytest.mark.parametrize("devices", [
+    pytest.param(("cpu",), id="cpu"),
+    pytest.param(("cpu", "gpu"), id="cpu-gpu", marks=pytest.mark.gpu),
+])
+def test_rope_does_not_depend_on_earlier_calls(lunar, devices, request):
+    if "gpu" in devices:
+        request.getfixturevalue("gpu")
+    rng = np.random.default_rng(5)
+    cases = list(product((0, 7), (3, 5), (4, 8), ("float32", "float64"), devices))
+    # The second pass repeats every case after all the others.
+    for start, length, dim, dtype, device in cases + cases:
+        values = rng.standard_normal((2, 3, length, dim)).astype(dtype)
+        q, k = apply_rope(*(Tensor(v, dtype=dtype, device=device) for v in (values, -values)), start_pos=start)
+        expected = _rotate(to_torch(values.astype("float64")), start).numpy().astype(dtype)
+        assert q.device == k.device == device
+        assert q.dtype == k.dtype == np.dtype(dtype)
+        # Float32 angles in a float64 rotation would leave an error of about 1e-8.
+        tolerance = dict(rtol=1e-12, atol=1e-12) if dtype == "float64" else {}
+        assert_close_torch(q, expected, **tolerance)
+        assert_close_torch(k, -expected, **tolerance)
 
 
 def test_rope_translation(lunar):
