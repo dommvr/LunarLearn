@@ -561,6 +561,33 @@ def test_norm_is_one_operation(norm):
     assert seen[0]._prev == (x, layer.W.compute, layer.b.compute)
 
 
+@pytest.mark.parametrize("checkpointed", [False, True], ids=["plain", "checkpoint"])
+@pytest.mark.parametrize("position", [0, 1, 2], ids=["Z", "W", "b"])
+def test_norm_operand_hook_matches_torch(norm, position, checkpointed):
+    """A hook on the input, the scale or the shift replaces the layer output once, and gradients pass through it."""
+    layer, values, reference = norm
+    targets = _torch_operands(layer, values)
+    x = Tensor(values, requires_grad=True)
+    seen = []
+
+    def square(out):
+        seen.append(out.shape)
+        return out * out
+
+    (x, layer.W, layer.b)[position].register_activation_hook(square)
+    upstream = _values(values.shape, 9)
+    out = checkpoint(layer, x) if checkpointed else layer(x)
+    assert seen == [values.shape]
+    out.backward(upstream)
+    # Recomputation repeats the forward pass together with its hooks.
+    assert seen == [values.shape] * (1 + checkpointed)
+    expected = reference(*targets).square()
+    expected.backward(to_torch(upstream))
+    assert_close_torch(out, expected)
+    for tensor, target in zip((x, layer.W, layer.b), targets, strict=True):
+        assert_close_torch(tensor.grad, target.grad)
+
+
 def test_norm_weight_normalization(norm):
     """to_compute applies the parametrization of W, and its gradient reaches the master weight."""
     layer, values, reference = norm

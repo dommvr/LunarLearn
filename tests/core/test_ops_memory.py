@@ -770,6 +770,26 @@ def test_arguments_are_copied_only_for_backward(lunar, ops_device, monkeypatch):
                 assert len(kept) == 4
 
 
+def test_repeats_are_copied_only_for_backward(lunar, ops_device):
+    """K-649 for repeat: one copy of the repeats with gradients and none without them."""
+    copies = []
+
+    class Repeats(list):
+        def copy(self):
+            copies.append(1)
+            return super().copy()
+
+    for tracked in (False, True):
+        x = lunar.Tensor(np.ones((3, 4)), requires_grad=tracked)
+        for grad_mode in (lunar.backend.backend.no_grad, lunar.backend.backend.enabled_grad):
+            copies.clear()
+            with grad_mode():
+                out = lunar.ops.repeat(x, Repeats([2, 0, 1]), axis=0)
+            assert out.shape == (3, 4)
+            assert out.requires_grad == (tracked and grad_mode is lunar.backend.backend.enabled_grad)
+            assert len(copies) == out.requires_grad
+
+
 def test_embedding_ids_can_change_after_forward(lunar, ops_device):
     """A data loader may fill the same array of IDs again before backward."""
     from lunarlearn.nn.layers import Embedding
