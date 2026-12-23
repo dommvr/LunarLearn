@@ -1,8 +1,9 @@
 from numbers import Real
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.amp.loss_scaler import _parameters_with_grad
+from lunarlearn.amp.loss_scaler import _all_finite, _parameters_with_grad, _read_scalars
 import math
 
+import numpy as np
 
 
 class GradientProcessor:
@@ -126,8 +127,8 @@ class GradientProcessor:
     # --- Gradient stability checks ---
     # ---------------------------------------------------------------------
     def _detect_invalid(self, gradients):
-        """Detect NaN/Inf gradients."""
-        return any(not backend.get_array_module(g).isfinite(g).all() for g in gradients)
+        """Detect NaN/Inf gradients with one host read for all of them."""
+        return not _all_finite(gradients)
 
     def _handle_invalid(self, gradients):
         """Handle invalid gradients according to policy."""
@@ -145,21 +146,24 @@ class GradientProcessor:
     # ---------------------------------------------------------------------
     # --- Gradient norm tracking (EMA) ---
     # ---------------------------------------------------------------------
+    def _squared_norms(self, active):
+        """Return sum(g**2) of each parameter gradient, read from the device at once.
+
+        The squares are computed in the master dtype, because 300**2 already
+        exceeds the largest float16.
+        """
+        return _read_scalars([(p.grad.astype(backend.DTYPE, copy=False) ** 2).sum() for p in active])
+
     def _update_grad_norm_stats(self, active):
         """Track gradient norm with EMA for diagnostics."""
-        xp = backend.xp
-        total_norm = 0.0
-        count = 0
-
-        for p in active:
-            norm = float(xp.sqrt(xp.sum(p.grad.astype(backend.DTYPE) ** 2)))
-            total_norm += norm
-            count += 1
-
-        if count == 0:
+        if not active:
             return
 
-        avg_norm = total_norm / count
+        # Mean of the parameter norms, not the joint norm of all gradients.
+        total_norm = 0.0
+        for norm in np.sqrt(np.array(self._squared_norms(active), dtype=backend.DTYPE)).tolist():
+            total_norm += norm
+        avg_norm = total_norm / len(active)
         if not math.isfinite(avg_norm):
             return
 
@@ -244,10 +248,7 @@ class GradientProcessor:
         # --- 2. Clip by global norm ---
         clip_norm = self._option("clip_norm")
         if clip_norm is not None:
-            total_norm = xp.sqrt(sum(
-                float(xp.sum(p.grad.astype(backend.DTYPE) ** 2))
-                for p in active
-            ))
+            total_norm = np.sqrt(sum(self._squared_norms(active)))
             clip_coef = clip_norm / (total_norm + 1e-6)
             if clip_coef < 1:
                 for p in active:
@@ -258,9 +259,9 @@ class GradientProcessor:
         if clip_layer is not None:
             for p in active:
                 norm = xp.linalg.norm(p.grad)
-                clip_coef = clip_layer / (norm + 1e-6)
-                if clip_coef < 1:
-                    p.grad *= clip_coef
+                # min(c, 1) on the device replaces `if c < 1`, which would read c on the host.
+                # fmin ignores NaN, so a NaN norm leaves the gradient unscaled.
+                p.grad *= xp.fmin(clip_layer / (norm + 1e-6), 1)
 
         # --- 4. Clip by absolute value ---
         clip_val = self._option("clip_value")

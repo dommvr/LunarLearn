@@ -1,3 +1,5 @@
+import numpy as np
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 
@@ -13,6 +15,43 @@ def _parameters_with_grad(model, *, include_frozen=False):
             continue
         if include_frozen or not (getattr(param, "frozen", False) or getattr(layer, "frozen", False)):
             yield param
+
+
+def _read_scalars(values):
+    """Copy 0-d arrays to the host with one transfer per device.
+
+    CuPy starts kernels without waiting for their results. Reading a value, also
+    through bool(x) or float(x), makes the host wait until the GPU has finished
+    all earlier work, and then the GPU waits for new kernels. One read per
+    parameter therefore stops the training step once per parameter. Stacking
+    the results on the device first leaves a single wait, however many there are.
+
+    Args:
+        values (list): Scalar NumPy or CuPy arrays. Values on one device share a dtype.
+
+    Returns:
+        list: Python numbers in the order of `values`.
+    """
+    result = [None] * len(values)
+    for device in ("cpu", "gpu"):
+        index = [i for i, value in enumerate(values) if backend.device_of(value) == device]
+        if not index:
+            continue
+        # NumPy reductions return scalars rather than arrays, so only CuPy values name their module.
+        xp = np if device == "cpu" else backend.get_array_module(values[index[0]])
+        numbers = backend.to_device(xp.stack([values[i] for i in index]), "cpu").tolist()
+        for i, number in zip(index, numbers, strict=True):
+            result[i] = number
+    return result
+
+
+def _all_finite(gradients):
+    """Return whether all arrays are free of NaN and infinity, with one read per device.
+
+    A sum can overflow even when every individual gradient is finite, so the
+    elements are tested before the reduction.
+    """
+    return all(_read_scalars([backend.get_array_module(g).isfinite(g).all() for g in gradients]))
 
 
 class BaseLossScaler:
@@ -101,12 +140,7 @@ class BaseLossScaler:
         Args:
             model (Module): Model whose parameters hold NumPy or CuPy gradients.
         """
-        for grad in self._iter_grads(model):
-            xp = backend.get_array_module(grad)
-            # A sum can overflow even when every individual gradient is finite.
-            if not xp.isfinite(grad).all():
-                return False
-        return True
+        return _all_finite(self._iter_grads(model))
     
     def unscale_grads(self, model) -> bool:
         """Divide all gradients, including frozen ones, by the scale on a safe step.

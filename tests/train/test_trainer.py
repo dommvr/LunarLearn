@@ -786,7 +786,6 @@ def _host_reads_per_step(monkeypatch, layers, mixed, options):
     pytest.param("gpu", False, marks=pytest.mark.gpu, id="gpu"),
     pytest.param("gpu", True, marks=pytest.mark.gpu, id="gpu-amp"),
 ])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="K-646")
 def test_host_reads_do_not_grow_with_parameters(request, lunar, monkeypatch, device, mixed, options):
     if device == "gpu":
         request.getfixturevalue("gpu_amp")
