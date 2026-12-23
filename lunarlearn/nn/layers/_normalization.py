@@ -1,14 +1,7 @@
 """The normalization shared by LayerNorm and BatchNorm, as one operation of the graph."""
 
 from lunarlearn.core import Tensor, ops
-from lunarlearn.core.tensor.utils import ensure_tensor, promote_dtype
-
-
-def _sum_to(grad, shape):
-    """Sum a gradient over the axes along which a parameter of this shape was broadcast."""
-    lead = grad.ndim - len(shape)
-    axes = tuple(i for i in range(grad.ndim) if i < lead or shape[i - lead] == 1)
-    return grad.sum(axis=axes).reshape(shape)
+from lunarlearn.core.tensor.utils import ensure_tensor, promote_dtype, unbroadcast
 
 
 def _affine_normalize(Z, W, b, epsilon, axis=None, mean=None, var=None, name="normalize"):
@@ -75,9 +68,9 @@ def _affine_normalize(Z, W, b, epsilon, axis=None, mean=None, var=None, name="no
             g *= inv_std
             Z._accumulate_grad(g)
         if W.requires_grad:
-            W._accumulate_grad(_sum_to(grad_out * x_hat, W.shape))
+            W._accumulate_grad(unbroadcast(grad_out * x_hat, W.shape))
         if b.requires_grad:
-            b._accumulate_grad(_sum_to(grad_out, b.shape))
+            b._accumulate_grad(unbroadcast(grad_out, b.shape))
 
     ops._record_backward(out, _backward, Z, W, b)
     return ops._apply_activation_hooks(out, Z, W, b), mean, var
