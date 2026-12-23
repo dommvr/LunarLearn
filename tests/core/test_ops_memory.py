@@ -577,3 +577,121 @@ def test_float16_ties_are_counted_exactly(lunar, ops_device, name, count):
     grad = lunar.backend.backend.to_device(x.grad, "cpu")
     np.testing.assert_array_equal(grad[0], np.float16(3.0 / count))
     np.testing.assert_array_equal(grad[1], [0.5] + [0] * (count - 1))
+
+
+# With a window of one element and stride 1 every patch is one input element, and for a batch
+# of one also the memory order stays the same. A faster kernel could return a reshaped input.
+_WINDOWS = {
+    f"{name}-{dim}d-groups{groups}": (name, dim, groups)
+    for name in ("im2col", "col2im", "im2col_transpose_flat", "col2im_transpose_gather")
+    for dim in (1, 2, 3)
+    for groups in (1, 2)
+}
+
+
+@pytest.mark.parametrize(("name", "dim", "groups"), _WINDOWS.values(), ids=_WINDOWS)
+def test_window_of_one_element_does_not_share_memory(lunar, precision, name, dim, groups):
+    image = (1, 2, *(2, 3, 2)[:dim])
+    columns = (2, int(np.prod(image[2:])))
+    values = np.arange(1.0, 1 + np.prod(image))
+    calls = {
+        "im2col": (image, columns, (1, 1)),
+        "col2im": (columns, image, (image, 1, 1)),
+        "im2col_transpose_flat": (image, columns, (1, 1, image)),
+        "col2im_transpose_gather": (columns, image, (image, 1, 1, image)),
+    }
+    shape, result_shape, arguments = calls[name]
+    for dtype in precision:
+        x = lunar.Tensor(values.reshape(shape), dtype=dtype, requires_grad=True)
+
+        def call(x):
+            return getattr(lunar.ops, name)(x, *arguments, groups=groups)
+
+        _assert_independent(lunar, call, [x])
+        # The operation only changes the shape.
+        np.testing.assert_array_equal(call(x).numpy(), values.reshape(result_shape))
+
+
+def test_operations_do_not_copy_without_need(lunar, precision):
+    """Z-166: an operand of the right dtype reaches the kernel as is, and a new result is only wrapped."""
+    for dtype in precision:
+        a, b = (lunar.Tensor([v, 2.0], dtype=dtype) for v in (1.0, 3.0))
+        seen = []
+
+        def add(*arrays, seen=seen):
+            seen.extend(arrays)
+            return sum(arrays)
+
+        lunar.ops.unary_op(a, add, None, "unary")
+        lunar.ops.elementwise_op(a, b, add, None, "binary")
+        assert [any(x is t.data for t in (a, b)) for x in seen] == [True] * 3
+        array = a.data + 1
+        assert lunar.Tensor._from_result(array, dtype).data is array
+
+
+@pytest.mark.parametrize("name", ["gather", "scatter", "nll_loss", "cross_entropy"])
+def test_index_array_is_copied(lunar, ops_device, name):
+    """A data loader may reuse the array of labels between the forward and the backward pass."""
+    values = [[0.5, -1.0, 2.0], [1.0, 0.0, -0.5]]
+    calls = {
+        "gather": lambda ops, x, index: ops.gather(x, 1, index[:, None]),
+        "scatter": lambda ops, x, index: ops.scatter(x * 0, 1, index[:, None], x[:, :1]),
+        "nll_loss": lambda ops, x, index: ops.nll_loss(x, index),
+        "cross_entropy": lambda ops, x, index: ops.cross_entropy(x, index),
+    }
+    grads = []
+    for reuse in (False, True):
+        x = lunar.Tensor(values, requires_grad=True)
+        index = lunar.backend.backend.xp.asarray([0, 2])
+        out = calls[name](lunar.ops, x, index).sum()
+        if reuse:
+            index[...] = 1
+        out.backward()
+        grads.append(lunar.backend.backend.to_device(x.grad, "cpu"))
+    assert np.any(grads[0])
+    np.testing.assert_array_equal(grads[1], grads[0])
+
+
+@pytest.mark.parametrize("changed", [0, 1, 2], ids=["U", "S", "Vh"])
+def test_svd_outputs_do_not_affect_each_other(lunar, ops_device, changed):
+    # The gradient of every factor reads all three of them.
+    grads = []
+    for change in (False, True):
+        x = lunar.Tensor([[2.0, 1.0], [0.5, 3.0], [1.0, -1.0]], requires_grad=True)
+        outputs = lunar.ops.svd(x)
+        if change:
+            outputs[changed].data[...] = 7
+        for i, out in enumerate(outputs):
+            if i != changed:
+                out.backward(out.data * 0 + 1, retain_graph=True)
+        grads.append(lunar.backend.backend.to_device(x.grad, "cpu"))
+    np.testing.assert_array_equal(grads[1], grads[0])
+
+
+@pytest.mark.parametrize("order", [np.inf, -np.inf], ids=["max", "min"])
+@pytest.mark.parametrize("count", [3, 2049, 4099, 70000])
+def test_float16_norm_ties_are_counted_exactly(lunar, ops_device, order, count):
+    lunar.set_dtype("float32")
+    # |x| = 1 everywhere, so every element of the first row is an extremum.
+    values = np.where(np.arange(count) % 2, -1.0, 1.0)
+    single = np.full(count, 0.5 if order > 0 else 2.0)
+    single[0] = 1.0
+    x = lunar.Tensor(np.stack([values, single]), dtype="float16", requires_grad=True)
+    lunar.ops.norm(x, ord=order, axis=1).backward(lunar.Tensor([4.0, 0.5], dtype="float16"))
+    assert x.grad.dtype == np.float16
+    grad = lunar.backend.backend.to_device(x.grad, "cpu")
+    # d||x||/dx_i = sign(x_i) / k for k tied elements.
+    np.testing.assert_array_equal(grad[0], (values * 4 / count).astype("float16"))
+    np.testing.assert_array_equal(grad[1], [0.5] + [0] * (count - 1))
+
+
+@pytest.mark.parametrize("name", ["norm", "log_softmax"])
+@pytest.mark.parametrize("dtype", ["float16", "float32"])
+def test_tie_counts_do_not_promote_the_gradient(lunar, ops_device, name, dtype):
+    """An int64 count would move the backward pass to float64, which is slow on a GPU."""
+    lunar.set_dtype("float32")
+    x = lunar.Tensor([[2.0, 2.0, 1.0]], dtype=dtype, requires_grad=True)
+    out = lunar.ops.norm(x, ord=np.inf) if name == "norm" else lunar.ops.log_softmax(x)
+    # Call the rule itself, because the graph traversal casts its result to the dtype of x.
+    out._backward(out.data * 0 + 1)
+    assert x.grad.dtype == np.float32
