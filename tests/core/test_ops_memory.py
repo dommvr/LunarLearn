@@ -742,6 +742,34 @@ def test_changed_list_keeps_the_gradient(lunar, name):
         np.testing.assert_array_equal(result, reference)
 
 
+def test_arguments_are_copied_only_for_backward(lunar, ops_device, monkeypatch):
+    """K-649 needs one copy per array argument with gradients and none without them."""
+    from lunarlearn.core.tensor import ops
+
+    xp = lunar.backend.backend.xp
+    index, mask, bound = xp.asarray([2, 0]), xp.asarray([True, False, True, True]), xp.asarray(0.25)
+    kept = []
+    original = ops._own_argument
+
+    def record(value, *args, **kwargs):
+        result = original(value, *args, **kwargs)
+        kept.append(not _overlap(value, result))
+        return result
+
+    monkeypatch.setattr(ops, "_own_argument", record)
+    for tracked in (False, True):
+        x = lunar.Tensor(np.ones((3, 4)), requires_grad=tracked)
+        for grad_mode in (lunar.backend.backend.no_grad, lunar.backend.backend.enabled_grad):
+            with grad_mode():
+                kept.clear()
+                for out in (x[index], x[index, 1:], ops.where(mask, x, 0.0), ops.clip(x, bound, None)):
+                    assert out.requires_grad == (tracked and grad_mode is lunar.backend.backend.enabled_grad)
+                assert kept == [out.requires_grad] * 4
+                # Numbers and plain slices are immutable.
+                x[1], x[1:, ::2], ops.clip(x, 0, 2)
+                assert len(kept) == 4
+
+
 def test_embedding_ids_can_change_after_forward(lunar, ops_device):
     """A data loader may fill the same array of IDs again before backward."""
     from lunarlearn.nn.layers import Embedding

@@ -544,6 +544,23 @@ def test_norm_input_hook(norm):
     assert seen
 
 
+def test_norm_is_one_operation(norm):
+    """The graph has one node between the input and the result, so a hook runs once, on the result."""
+    layer, values, _ = norm
+    plain = layer(Tensor(values))
+    seen = []
+
+    def halve(out):
+        seen.append(out)
+        return out * 0.5
+
+    x = Tensor(values, requires_grad=True)
+    x.register_activation_hook(halve)
+    np.testing.assert_array_equal(layer(x).data, plain.data * 0.5)
+    assert len(seen) == 1
+    assert seen[0]._prev == (x, layer.W.compute, layer.b.compute)
+
+
 def test_norm_weight_normalization(norm):
     """to_compute applies the parametrization of W, and its gradient reaches the master weight."""
     layer, values, reference = norm
