@@ -603,10 +603,11 @@ def _halve_on_memory_error(run, m):
 def _im2col_batched(vectorized, X, kernel_size, s, dilation):
     """Extract windows, in smaller batches of samples if memory runs out.
 
-    This is only a safeguard. im2col needs no memory besides its result, and the retry
-    reserves the whole result as well, plus the columns of one batch. It can therefore
-    succeed only if memory was freed since the failed attempt. The sample index stays
-    last in each row.
+    This is only a safeguard. Besides its result, im2col needs a rearranged copy of its
+    input on the CPU and nothing on the GPU. The retry reserves the whole result as well,
+    plus the columns and the copied input of one batch. On the CPU this can be less than
+    the first attempt needed. On the GPU it is always more, so the retry can succeed there
+    only if memory was freed in the meantime. The sample index stays last in each row.
     """
     m = X.shape[0]
 
@@ -714,10 +715,10 @@ def _im2col1d_vectorized(X, kernel_size, s, dilation=1):
     out_L = (n_L - (dL * (kL - 1) + 1)) // sL + 1
 
     # One strided slice per kernel offset, as explained in _im2col2d_vectorized.
+    X = _pack_sample_last(X.transpose(1, 2, 0))  # (m, C, L) -> (C, L, m)
     cols = xp.empty((n_C, kL, out_L, m), dtype=X.dtype)
     for ki in range(kL):
-        # (m, C, out_L) -> (C, out_L, m)
-        cols[:, ki] = X[:, :, _window_slice(ki * dL, sL, out_L)].transpose(1, 2, 0)
+        cols[:, ki] = X[:, _window_slice(ki * dL, sL, out_L)]
     return cols.reshape(n_C * kL, out_L * m)
 
 
@@ -886,13 +887,18 @@ def _im2col2d_vectorized(X, kernel_size, s, dilation=1):
     # For a fixed offset, all windows together read a regular grid of pixels, which is one
     # strided slice of X. So kH*kW slice copies build the columns, and no arrays with
     # the indices of every element are needed.
+    #
+    # The columns keep the sample on the last axis, the images on the first. Moving that axis
+    # inside the loop would repeat the slow part kH*kW times on the CPU: neighboring samples
+    # lie C*H*W elements apart, and at some distances they evict one another from the cache
+    # (see `_pack_sample_last`). Moving it once lets every slice read whole runs of samples
+    # from contiguous memory. On the GPU this is a view, and each slice copy moves the axis.
+    X = _pack_sample_last(X.transpose(1, 2, 3, 0))  # (m, C, H, W) -> (C, H, W, m)
     cols = xp.empty((n_C, kH, kW, out_H, out_W, m), dtype=X.dtype)
     for ki in range(kH):
         rows = _window_slice(ki * dH, sH, out_H)
         for kj in range(kW):
-            columns = _window_slice(kj * dW, sW, out_W)
-            # (m, C, out_H, out_W) -> (C, out_H, out_W, m)
-            cols[:, ki, kj] = X[:, :, rows, columns].transpose(1, 2, 3, 0)
+            cols[:, ki, kj] = X[:, rows, _window_slice(kj * dW, sW, out_W)]
     return cols.reshape(n_C * kH * kW, out_H * out_W * m)
 
 
@@ -1108,15 +1114,14 @@ def _im2col3d_vectorized(X, kernel_size, s, dilation=1):
     out_W = (n_W - (dW * (kW - 1) + 1)) // sW + 1
 
     # One strided slice per kernel offset, as explained in _im2col2d_vectorized.
+    X = _pack_sample_last(X.transpose(1, 2, 3, 4, 0))  # (m, C, D, H, W) -> (C, D, H, W, m)
     cols = xp.empty((n_C, kD, kH, kW, out_D, out_H, out_W, m), dtype=X.dtype)
     for kd in range(kD):
         depths = _window_slice(kd * dD, sD, out_D)
         for ki in range(kH):
             rows = _window_slice(ki * dH, sH, out_H)
             for kj in range(kW):
-                columns = _window_slice(kj * dW, sW, out_W)
-                # (m, C, out_D, out_H, out_W) -> (C, out_D, out_H, out_W, m)
-                cols[:, kd, ki, kj] = X[:, :, depths, rows, columns].transpose(1, 2, 3, 4, 0)
+                cols[:, kd, ki, kj] = X[:, depths, rows, _window_slice(kj * dW, sW, out_W)]
     return cols.reshape(n_C * kD * kH * kW, out_D * out_H * out_W * m)
 
 
