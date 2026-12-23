@@ -8,9 +8,11 @@ import pytest
 import torch
 
 from lunarlearn.amp import DynamicLossScaler, StaticLossScaler, amp
+from lunarlearn.amp.loss_scaler import _read_scalars
 from lunarlearn.core.backend.backend import to_device
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch
+from tests.train.test_trainer import _HostReads
 
 
 class _Model:
@@ -550,3 +552,29 @@ def test_finiteness_across_devices(lunar, gpu, bad):
 
 def test_model_without_gradients_is_safe(lunar):
     assert StaticLossScaler(4).unscale_grads(_Model(lunar.Parameter(1.0))) is True
+
+
+# =====================================================================
+# Host reads of the scaler alone (review F4.10c-C)
+# =====================================================================
+@pytest.mark.parametrize("scaler", [StaticLossScaler, DynamicLossScaler])
+def test_scaler_reads_the_host_once_for_all_parameters(lunar, monkeypatch, scaler):
+    # The Trainer test sees the scaler only with AMP on a GPU. This one also runs on the CPU.
+    counts = []
+    for size in (2, 20):
+        params = [lunar.Parameter([0.0, 0.0]) for _ in range(size)]
+        for p in params:
+            p.master.grad = np.array([8.0, 4.0]).view(_HostReads)
+        monkeypatch.setattr(_HostReads, "count", 0)
+        assert scaler(4).unscale_grads(_Model(*params)) is True
+        counts.append(_HostReads.count)
+    assert counts == [1, 1]
+
+
+@pytest.mark.parametrize("devices", ["ccc", pytest.param("gcgc", marks=pytest.mark.gpu)])
+def test_scalars_are_read_in_order(lunar, request, devices):
+    values = [3.0, 1.0, 4.0, 2.0][:len(devices)]
+    if "g" in devices:
+        cupy = request.getfixturevalue("gpu")
+    arrays = [cupy.array(v) if d == "g" else np.float64(v) for d, v in zip(devices, values, strict=True)]
+    assert _read_scalars(arrays) == values

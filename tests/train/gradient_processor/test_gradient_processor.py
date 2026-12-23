@@ -491,3 +491,49 @@ def test_model_without_gradients_is_accepted():
     processor = GradientProcessor({"clip_norm": 1.0, "clip_norm_per_layer": 1.0})
     assert _process_one(processor, model) is True
     assert processor.grad_norm_ema is None
+
+
+# =====================================================================
+# Joint norm at the limits of float32 (review F4.10c-C)
+# =====================================================================
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+def test_joint_norm_adds_parameters_in_double_precision(device, request, lunar):
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    # Each square 2.56e38 fits in float32, but their sum 5.1e38 exceeds the maximum 3.4e38.
+    grads = [np.array([1.6e19], dtype="float32"), np.array([-1.6e19], dtype="float32")]
+    model = _model(*grads)
+    assert _process_one(GradientProcessor({"clip_norm": 2.0}), model) is True
+    expected = _clip_reference([to_torch(g.astype("float64")) for g in grads], {"clip_norm": 2.0})
+    for param, grad in zip(model.parameters(), expected, strict=False):
+        assert_close_torch(param.grad.astype("float64"), grad, rtol=1e-6, atol=0)
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("option", [None, "clip_norm", "clip_norm_per_layer"])
+def test_infinite_norm_of_finite_gradients_is_not_a_nonfinite_gradient(device, request, lunar, capsys, option):
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    # 1e25 is finite, but 1e50 is not: the norm is infinite and the clipping scale 1 / inf is 0.
+    large = np.array([1e25, -1e25], dtype="float32")
+    model = _model(large, [3.0, 4.0])
+    processor = GradientProcessor({"nan_inf_policy": "skip", option: 1.0} if option else {})
+    with np.errstate(over="ignore"):
+        assert _process_one(processor, model) is True
+    assert "NaN/Inf" not in capsys.readouterr().out
+    assert processor.optimizer_steps == 1
+    expected = {None: (large, [3.0, 4.0]), "clip_norm": ([0, 0], [0, 0]),
+                "clip_norm_per_layer": ([0, 0], [0.6, 0.8])}[option]
+    for param, grad in zip(model.parameters(), expected, strict=False):
+        np.testing.assert_allclose(backend.to_device(param.grad, "cpu"), grad, rtol=1e-6)
+
+
+def test_nan_joint_norm_leaves_all_gradients_with_warn():
+    model = _model([np.nan, 3.0], [30.0, 40.0])
+    assert _process_one(GradientProcessor({"nan_inf_policy": "warn", "clip_norm": 1.0}), model) is True
+    np.testing.assert_array_equal(model.weight0.grad, [np.nan, 3.0])
+    np.testing.assert_array_equal(model.weight1.grad, [30.0, 40.0])
