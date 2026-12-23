@@ -464,7 +464,12 @@ def test_im2col_retries_under_cupy_memory_limit(gpu, monkeypatch):
 
     def record(batch, *args):
         attempts.append(batch.shape[0])
-        return vectorized(batch, *args)
+        # The kernel itself needs little more than its result, which always fits. Temporary
+        # memory of 1 MiB per sample leaves too little for the result of the larger batches.
+        scratch = gpu.empty(batch.shape[0] * 1024**2, dtype=gpu.uint8)
+        cols = vectorized(batch, *args)
+        del scratch
+        return cols
 
     monkeypatch.setattr(utils, "_im2col2d_vectorized", record)
     pool = gpu.get_default_memory_pool()
