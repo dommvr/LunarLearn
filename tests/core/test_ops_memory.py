@@ -117,7 +117,6 @@ _IDENTITIES = {
     "slice": lambda ops, x: x[...],
     "slice_range": lambda ops, x: x[1:],
     "reshape": lambda ops, x: x.reshape(x.shape),
-    "flatten": lambda ops, x: x[0].flatten(),
     "transpose": lambda ops, x: x.transpose(0, 1),
     "transpose_swap": lambda ops, x: x.T,
     "squeeze": lambda ops, x: ops.squeeze(x),
@@ -128,7 +127,6 @@ _IDENTITIES = {
     "sum": lambda ops, x: x.sum(axis=()),
     "mean": lambda ops, x: x.mean(axis=()),
     "max": lambda ops, x: x.max(axis=()),
-    "min_single": lambda ops, x: x[:, :1].min(axis=1),
     "concatenate": lambda ops, x: ops.concatenate([x]),
     "stack": lambda ops, x: ops.stack([x]),
     "repeat": lambda ops, x: ops.repeat(x, 1, axis=0),
@@ -145,12 +143,6 @@ _IDENTITIES = {
     "einsum_diagonal": lambda ops, x: ops.einsum("ii->i", x),
     "relu": lambda ops, x: ops.relu(x),
     "abs": lambda ops, x: abs(x),
-    "im2col": lambda ops, x: ops.im2col(x.reshape(1, 3, 3), 1, 1),
-    "im2col_transpose_flat": lambda ops, x: ops.im2col_transpose_flat(
-        x.reshape(1, 3, 3), 1, 1, (1, 3, 3)
-    ),
-    "upsample": lambda ops, x: ops.upsample(x.reshape(1, 1, 3, 3), 1, mode="nearest"),
-    "upsample_bilinear": lambda ops, x: ops.upsample(x.reshape(1, 1, 3, 3), 1),
 }
 
 
@@ -158,6 +150,25 @@ _IDENTITIES = {
 def test_identity_does_not_share_memory(lunar, precision, operation):
     for dtype in precision:
         x = lunar.Tensor(np.arange(1, 10).reshape(3, 3), dtype=dtype, requires_grad=True)
+        _assert_independent(lunar, lambda x: operation(lunar.ops, x), [x])
+
+
+# Here the values stay in place only for some shapes. The operand has such a shape from the
+# start: a reshape inside the operation would copy it and hide a view of the operand.
+_SHAPED_IDENTITIES = {
+    "flatten": ((3,), lambda ops, x: x.flatten()),
+    "min_single": ((3, 1), lambda ops, x: x.min(axis=1)),
+    "im2col": ((1, 3, 3), lambda ops, x: ops.im2col(x, 1, 1)),
+    "im2col_transpose_flat": ((1, 3, 3), lambda ops, x: ops.im2col_transpose_flat(x, 1, 1, (1, 3, 3))),
+    "upsample": ((1, 1, 3, 3), lambda ops, x: ops.upsample(x, 1, mode="nearest")),
+    "upsample_bilinear": ((1, 1, 3, 3), lambda ops, x: ops.upsample(x, 1)),
+}
+
+
+@pytest.mark.parametrize(("shape", "operation"), _SHAPED_IDENTITIES.values(), ids=_SHAPED_IDENTITIES)
+def test_identity_of_a_special_shape_does_not_share_memory(lunar, precision, shape, operation):
+    for dtype in precision:
+        x = lunar.Tensor(np.arange(1, 1 + np.prod(shape)).reshape(shape), dtype=dtype, requires_grad=True)
         _assert_independent(lunar, lambda x: operation(lunar.ops, x), [x])
 
 
