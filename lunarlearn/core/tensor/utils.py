@@ -696,35 +696,15 @@ def _col2im1d_vectorized(cols, X_shape, kernel_size, s, dilation=1):
     (sL,) = _to_tuple(s, 1)
     (dL,) = _to_tuple(dilation, 1)
 
-    eff_kL = dL * (kL - 1) + 1
-    outL = (L - eff_kL) // sL + 1
+    outL = (L - (dL * (kL - 1) + 1)) // sL + 1
 
-    # indices like im2col1d
-    i0 = xp.tile(xp.arange(kL) * dL, C)                  # (C*kL,)
-    i1 = sL * xp.arange(outL)                             # (outL,)
-    i = i0.reshape(-1, 1) + i1.reshape(1, -1)            # (C*kL, outL)
-    k = xp.repeat(xp.arange(C), kL).reshape(-1, 1)        # (C*kL, 1)
-
-    # reshape cols to (m, C*kL, outL)
-    cols_r = cols.reshape(C * kL, outL, m).transpose(2, 0, 1)  # (m, C*kL, outL)
-
-    # Flatten scatter indices into X_flat
-    batch_idx = xp.repeat(xp.arange(m), i.size)           # m * (C*kL*outL)
-
-    k_idx = xp.tile(xp.tile(k, (1, outL)).ravel(), m)     # repeated per batch
-    i_idx = xp.tile(i, (m, 1)).ravel()
-
-    batch_idx = batch_idx.astype(xp.int32)
-    k_idx = k_idx.astype(xp.int32)
-    i_idx = i_idx.astype(xp.int32)
-
-    vals = cols_r.ravel()
-    flat_idx = xp.ravel_multi_index((batch_idx, k_idx, i_idx), X_shape)
-
-    X_flat = xp.zeros(m * C * L, dtype=cols.dtype)
-    _scatter_add_flat(X_flat, flat_idx, vals)
-
-    return X_flat.reshape(X_shape)
+    # One addition per kernel offset, as explained in _col2im2d_vectorized.
+    blocks = cols.reshape(C, kL, outL, m)
+    total = xp.zeros(X_shape, dtype=_scatter_sum_dtype(cols.dtype))
+    for ki in range(kL):
+        region = total[:, :, _window_slice(ki * dL, sL, outL)]
+        region += blocks[:, ki].transpose(2, 0, 1)        # (C, outL, m) -> (m, C, outL)
+    return total.astype(cols.dtype, copy=False)
 
 
 def col2im1d(cols, X_shape, kernel_size, s, dilation=1):
@@ -933,8 +913,7 @@ def _col2im2d_vectorized(cols, X_shape, kernel_size, s, dilation=1):
     Consistent with col2im1d/col2im3d:
       - supports tuple/int stride
       - supports tuple/int dilation
-      - uses effective kernel sizes
-      - clean scatter-add indexing
+      - adds one strided slice per kernel offset
     """
     xp = backend.get_array_module(cols)
     m, C, H, W = X_shape
@@ -942,47 +921,25 @@ def _col2im2d_vectorized(cols, X_shape, kernel_size, s, dilation=1):
     sH, sW = _to_tuple(s, 2)
     dH, dW = _to_tuple(dilation, 2)
 
-    eff_kH = dH * (kH - 1) + 1
-    eff_kW = dW * (kW - 1) + 1
+    H_out = (H - (dH * (kH - 1) + 1)) // sH + 1
+    W_out = (W - (dW * (kW - 1) + 1)) // sW + 1
 
-    H_out = (H - eff_kH) // sH + 1
-    W_out = (W - eff_kW) // sW + 1
-    outN = H_out * W_out
-
-    # Same index generation scheme as im2col (generalized for tuple stride)
-    i0 = xp.repeat(xp.arange(kH) * dH, kW)             # (kH*kW,)
-    i0 = xp.tile(i0, C)                                # (C*kH*kW,)
-    i1 = sH * xp.repeat(xp.arange(H_out), W_out)        # (outN,)
-
-    j0 = xp.tile(xp.arange(kW) * dW, kH * C)            # (C*kH*kW,)
-    j1 = sW * xp.tile(xp.arange(W_out), H_out)          # (outN,)
-
-    i = i0.reshape(-1, 1) + i1.reshape(1, -1)           # (C*kH*kW, outN)
-    j = j0.reshape(-1, 1) + j1.reshape(1, -1)           # (C*kH*kW, outN)
-    k = xp.repeat(xp.arange(C), kH * kW).reshape(-1, 1)  # (C*kH*kW, 1)
-
-    # Reshape cols -> (m, rows, outN)
-    rows = C * kH * kW
-    cols_r = cols.reshape(rows, outN, m).transpose(2, 0, 1)  # (m, rows, outN)
-
-    # Build flat scatter indices
-    batch_idx = xp.repeat(xp.arange(m), i.size)               # m * (rows*outN)
-
-    k_idx = xp.tile(xp.tile(k, (1, outN)).ravel(), m)         # (m*rows*outN,)
-    i_idx = xp.tile(i, (m, 1)).ravel()
-    j_idx = xp.tile(j, (m, 1)).ravel()
-
-    batch_idx = batch_idx.astype(xp.int32)
-    k_idx = k_idx.astype(xp.int32)
-    i_idx = i_idx.astype(xp.int32)
-    j_idx = j_idx.astype(xp.int32)
-
-    vals = cols_r.ravel()
-    flat_idx = xp.ravel_multi_index((batch_idx, k_idx, i_idx, j_idx), X_shape)
-
-    X_flat = xp.zeros(m * C * H * W, dtype=cols.dtype)
-    _scatter_add_flat(X_flat, flat_idx, vals)
-    return X_flat.reshape(X_shape)
+    # Windows overlap, so one pixel can collect values from many columns. But for a fixed
+    # kernel offset (ki, kj), different windows write to different pixels, because
+    # h*sH + ki*dH and w*sW + kj*dW never repeat. Adding all columns of one offset is then
+    # an ordinary addition to a strided slice, without collisions. The overlaps are summed
+    # by the kH*kW successive additions, so neither `add.at` with its atomic additions
+    # on the GPU nor index arrays are needed.
+    blocks = cols.reshape(C, kH, kW, H_out, W_out, m)
+    # float16 columns are summed in the master dtype and rounded once at the end (K-645).
+    total = xp.zeros(X_shape, dtype=_scatter_sum_dtype(cols.dtype))
+    for ki in range(kH):
+        rows = _window_slice(ki * dH, sH, H_out)
+        for kj in range(kW):
+            # `total[...] += x` would also copy the slice onto itself. Update a view instead.
+            region = total[:, :, rows, _window_slice(kj * dW, sW, W_out)]
+            region += blocks[:, ki, kj].transpose(3, 0, 1, 2)  # (C, H_out, W_out, m) -> (m, C, H_out, W_out)
+    return total.astype(cols.dtype, copy=False)
 
 
 def col2im2d(cols, X_shape, kernel_size, s, dilation=1):
@@ -1210,53 +1167,22 @@ def _col2im3d_vectorized(cols, X_shape, kernel_size, s, dilation=1):
     sD, sH, sW = _to_tuple(s, 3)
     dD, dH, dW = _to_tuple(dilation, 3)
 
-    eff_kD = dD * (kD - 1) + 1
-    eff_kH = dH * (kH - 1) + 1
-    eff_kW = dW * (kW - 1) + 1
+    outD = (D - (dD * (kD - 1) + 1)) // sD + 1
+    outH = (H - (dH * (kH - 1) + 1)) // sH + 1
+    outW = (W - (dW * (kW - 1) + 1)) // sW + 1
 
-    outD = (D - eff_kD) // sD + 1
-    outH = (H - eff_kH) // sH + 1
-    outW = (W - eff_kW) // sW + 1
-    outN = outD * outH * outW
-
-    # same indices as im2col3d
-    d0 = xp.repeat(xp.arange(kD) * dD, kH * kW)
-    h0 = xp.tile(xp.repeat(xp.arange(kH) * dH, kW), kD)
-    w0 = xp.tile(xp.arange(kW) * dW, kD * kH)
-
-    d0 = xp.tile(d0, C)
-    h0 = xp.tile(h0, C)
-    w0 = xp.tile(w0, C)
-
-    d1 = sD * xp.repeat(xp.arange(outD), outH * outW)
-    h1 = sH * xp.tile(xp.repeat(xp.arange(outH), outW), outD)
-    w1 = sW * xp.tile(xp.arange(outW), outD * outH)
-
-    dd = d0.reshape(-1, 1) + d1.reshape(1, -1)          # (C*kD*kH*kW, outN)
-    hh = h0.reshape(-1, 1) + h1.reshape(1, -1)
-    ww = w0.reshape(-1, 1) + w1.reshape(1, -1)
-    k = xp.repeat(xp.arange(C), kD * kH * kW).reshape(-1, 1)
-
-    cols_r = cols.reshape(C * kD * kH * kW, outN, m).transpose(2, 0, 1)  # (m, rows, outN)
-
-    batch_idx = xp.repeat(xp.arange(m), dd.size)
-    k_idx = xp.tile(xp.tile(k, (1, outN)).ravel(), m)
-    d_idx = xp.tile(dd, (m, 1)).ravel()
-    h_idx = xp.tile(hh, (m, 1)).ravel()
-    w_idx = xp.tile(ww, (m, 1)).ravel()
-
-    batch_idx = batch_idx.astype(xp.int32)
-    k_idx = k_idx.astype(xp.int32)
-    d_idx = d_idx.astype(xp.int32)
-    h_idx = h_idx.astype(xp.int32)
-    w_idx = w_idx.astype(xp.int32)
-
-    vals = cols_r.ravel()
-    flat_idx = xp.ravel_multi_index((batch_idx, k_idx, d_idx, h_idx, w_idx), X_shape)
-
-    X_flat = xp.zeros(m * C * D * H * W, dtype=cols.dtype)
-    _scatter_add_flat(X_flat, flat_idx, vals)
-    return X_flat.reshape(X_shape)
+    # One addition per kernel offset, as explained in _col2im2d_vectorized.
+    blocks = cols.reshape(C, kD, kH, kW, outD, outH, outW, m)
+    total = xp.zeros(X_shape, dtype=_scatter_sum_dtype(cols.dtype))
+    for kd in range(kD):
+        depths = _window_slice(kd * dD, sD, outD)
+        for ki in range(kH):
+            rows = _window_slice(ki * dH, sH, outH)
+            for kj in range(kW):
+                region = total[:, :, depths, rows, _window_slice(kj * dW, sW, outW)]
+                # (C, outD, outH, outW, m) -> (m, C, outD, outH, outW)
+                region += blocks[:, kd, ki, kj].transpose(4, 0, 1, 2, 3)
+    return total.astype(cols.dtype, copy=False)
 
 
 def col2im3d(cols, X_shape, kernel_size, s, dilation=1):
