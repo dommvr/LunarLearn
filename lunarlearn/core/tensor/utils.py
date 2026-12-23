@@ -365,6 +365,9 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     During backward, recomputation stops gradient propagation at those inputs. The outer
     pass combines their contributions before running hooks or visiting their parents.
 
+    Recomputation also reads the arrays that `fn` uses (inputs, masks, indices) again, so do
+    not change them before backward: operations inside `fn` cannot keep their own copies.
+
     Initialize lazy weights before calling checkpoint. It cannot discover layers
     inside an arbitrary callable. Random draws used only to initialize weights
     during forward would shift subsequent draws (such as dropout) during replay.

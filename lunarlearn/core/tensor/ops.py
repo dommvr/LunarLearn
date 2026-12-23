@@ -51,16 +51,31 @@ def _index_tensor(index, source):
     return Tensor(data, dtype=data.dtype, device=source.device)
 
 
-def _slice_index(index, source):
+def _tracks_grad(*parents):
+    """Whether the result of an operation on these tensors will have a backward rule."""
+    return backend.is_grad_enabled() and any(p.requires_grad for p in parents)
+
+
+def _own_argument(value, xp, tracked, dtype=None):
+    """Convert an argument array, and copy it if the backward rule will read it again.
+
+    The caller may fill the same mask or index array with the next batch before backward.
+    The gradient must still follow the values that the forward pass used. xp.array always
+    makes one copy, which includes a change of dtype or device. xp.asarray copies only for
+    such a change, which is enough when nothing reads the argument later.
+    """
+    return xp.array(value, dtype=dtype) if tracked else xp.asarray(value, dtype=dtype)
+
+
+def _slice_index(index, source, tracked=False):
     """Move NumPy mask and index arrays while keeping tensor transfers explicit."""
     if isinstance(index, (tuple, list)):
-        return tuple(_slice_index(item, source) for item in index)
+        return tuple(_slice_index(item, source, tracked) for item in index)
     if isinstance(index, (Tensor, Parameter)):
         _array_module(source, index)
-        return normalize_index(ensure_tensor(index))
+        index = normalize_index(ensure_tensor(index))
     if backend.is_array(index):
-        xp = _array_module(source, index)
-        return xp.asarray(index)
+        return _own_argument(index, _array_module(source, index), tracked)
     return index
 
 
@@ -635,10 +650,11 @@ def l2_normalize(a: Tensor, axis: int = -1, eps: float = 1e-8) -> Tensor:
 def _clip_impl(a: Tensor, a_min, a_max) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a, a_min, a_max)
-    if isinstance(a_min, np.ndarray):
-        a_min = xp.asarray(a_min)
-    if isinstance(a_max, np.ndarray):
-        a_max = xp.asarray(a_max)
+    tracked = _tracks_grad(a)
+    a_min, a_max = (
+        _own_argument(bound, xp, tracked) if isinstance(bound, list) or backend.is_array(bound) else bound
+        for bound in (a_min, a_max)
+    )
     # The bounds never change a floating dtype, like Python scalars in PyTorch. NumPy
     # would promote float32 to float64 for a np.float64 or array bound. Integer and
     # boolean inputs move to the default float when a bound has a fractional dtype.
@@ -1027,7 +1043,7 @@ def _where_impl(condition: Tensor, a: Tensor, b: Tensor) -> Tensor:
     b = ensure_tensor(b, like=a)
     xp = _array_module(a, b, condition)
     mask = condition.data if isinstance(condition, (Tensor, Parameter)) else condition
-    mask = xp.asarray(mask, dtype=bool)
+    mask = _own_argument(mask, xp, _tracks_grad(a, b), dtype=bool)
     dtype = promote_dtype(a.dtype, b.dtype)
     data = xp.where(mask, a.data.astype(dtype, copy=False), b.data.astype(dtype, copy=False))
     out = Tensor._from_result(data, dtype)
@@ -2141,7 +2157,7 @@ def _slice_impl(a: Tensor, slices) -> Tensor:
     indices = slices if isinstance(slices, (tuple, list)) else (slices,)
     a = ensure_tensor(a, device=_operand_device(a, *indices))
     xp = _array_module(a)
-    slices = _slice_index(slices, a)
+    slices = _slice_index(slices, a, _tracks_grad(a))
     data = a.data[slices]  # forward
     out = Tensor(data, dtype=a.dtype, device=a.device)
     out.is_leaf = False
@@ -2545,6 +2561,8 @@ def svd(a: Tensor, full_matrices=False) -> tuple[Tensor, Tensor, Tensor]:
 def _repeat_impl(a: Tensor, repeats, axis=None) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
+    if _tracks_grad(a) and (isinstance(repeats, list) or backend.is_array(repeats)):
+        repeats = repeats.copy()  # backward repeats the positions again, see _own_argument
     data = xp.repeat(a.data, repeats, axis=axis)
     out = Tensor._from_result(data, a.dtype)
     out.is_leaf = False

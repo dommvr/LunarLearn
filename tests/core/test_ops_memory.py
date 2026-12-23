@@ -683,7 +683,6 @@ def _gradient_after_reuse(lunar, call, argument, change):
     return out.numpy(), lunar.backend.backend.to_device(x.grad, "cpu")
 
 
-@pytest.mark.xfail(strict=True, reason="K-649")
 @pytest.mark.parametrize(
     ("name", "kind"),
     [(name, "array") for name in _ARGUMENTS] + [(name, "tensor") for name in _TENSOR_ARGUMENTS if name != "slice-0d"],
@@ -727,7 +726,6 @@ def test_changed_host_argument_keeps_the_gradient(lunar, gpu, name):
         np.testing.assert_array_equal(result, reference)
 
 
-@pytest.mark.xfail(strict=True, reason="K-649")
 @pytest.mark.parametrize("name", ["clip-min", "clip-max", "repeat", "repeat-last"])
 def test_changed_list_keeps_the_gradient(lunar, name):
     """K-649 for a list of bounds or repeats, which NumPy accepts like an array."""
@@ -744,7 +742,6 @@ def test_changed_list_keeps_the_gradient(lunar, name):
         np.testing.assert_array_equal(result, reference)
 
 
-@pytest.mark.xfail(strict=True, reason="K-649")
 def test_embedding_ids_can_change_after_forward(lunar, ops_device):
     """A data loader may fill the same array of IDs again before backward."""
     from lunarlearn.nn.layers import Embedding
