@@ -762,11 +762,11 @@ def _col2im1d_vectorized(cols, X_shape, kernel_size, s, dilation=1):
 
     # One addition per kernel offset, as explained in _col2im2d_vectorized.
     blocks = cols.reshape(C, kL, outL, m)
-    total = xp.zeros(X_shape, dtype=_scatter_sum_dtype(cols.dtype))
+    total = xp.zeros((C, L, m), dtype=_scatter_sum_dtype(cols.dtype))
     for ki in range(kL):
-        region = total[:, :, _window_slice(ki * dL, sL, outL)]
-        region += blocks[:, ki].transpose(2, 0, 1)        # (C, outL, m) -> (m, C, outL)
-    return total.astype(cols.dtype, copy=False)
+        region = total[:, _window_slice(ki * dL, sL, outL)]
+        region += blocks[:, ki]
+    return total.transpose(2, 0, 1).astype(cols.dtype, order="C")  # (C, L, m) -> (m, C, L)
 
 
 def col2im1d(cols, X_shape, kernel_size, s, dilation=1):
@@ -837,12 +837,12 @@ def _col2im_transpose1d_vectorized(cols, input_shape, kernel_size, s, output_sha
 
     # One addition per kernel offset, as explained in _col2im2d_vectorized.
     blocks = cols.reshape(C_out, kL, L_in, m)
-    total = xp.zeros(output_shape, dtype=_scatter_sum_dtype(cols.dtype))
+    total = xp.zeros((C_out, L_out, m), dtype=_scatter_sum_dtype(cols.dtype))
     for ki in range(kL):
         grid, positions = _cropped_slices(ki * dL - pL, sL, L_in, L_out)
-        region = total[:, :, positions]
-        region += blocks[:, ki, grid].transpose(2, 0, 1)      # (C_out, grid, m) -> (m, C_out, grid)
-    return total.astype(cols.dtype, copy=False)
+        region = total[:, positions]
+        region += blocks[:, ki, grid]
+    return total.transpose(2, 0, 1).astype(cols.dtype, order="C")  # (C, L, m) -> (m, C, L)
 
 
 def col2im_transpose1d(cols, input_shape, kernel_size, s, output_shape, padding=0, dilation=1):
@@ -964,16 +964,21 @@ def _col2im2d_vectorized(cols, X_shape, kernel_size, s, dilation=1):
     # an ordinary addition to a strided slice, without collisions. The overlaps are summed
     # by the kH*kW successive additions, so neither `add.at` with its atomic additions
     # on the GPU nor index arrays are needed.
+    #
+    # The sum keeps the sample on the last axis, like the columns, so on the CPU each addition
+    # reads and writes whole runs of samples in contiguous memory. Writing straight to an
+    # image layout would jump C*H*W elements from one sample to the next in every addition
+    # (see `_pack_sample_last` for why this is slow). The axis is moved once, after the loop.
     blocks = cols.reshape(C, kH, kW, H_out, W_out, m)
     # float16 columns are summed in the master dtype and rounded once at the end (K-645).
-    total = xp.zeros(X_shape, dtype=_scatter_sum_dtype(cols.dtype))
+    total = xp.zeros((C, H, W, m), dtype=_scatter_sum_dtype(cols.dtype))
     for ki in range(kH):
         rows = _window_slice(ki * dH, sH, H_out)
         for kj in range(kW):
             # `total[...] += x` would also copy the slice onto itself. Update a view instead.
-            region = total[:, :, rows, _window_slice(kj * dW, sW, W_out)]
-            region += blocks[:, ki, kj].transpose(3, 0, 1, 2)  # (C, H_out, W_out, m) -> (m, C, H_out, W_out)
-    return total.astype(cols.dtype, copy=False)
+            region = total[:, rows, _window_slice(kj * dW, sW, W_out)]
+            region += blocks[:, ki, kj]
+    return total.transpose(3, 0, 1, 2).astype(cols.dtype, order="C")  # (C, H, W, m) -> (m, C, H, W)
 
 
 def col2im2d(cols, X_shape, kernel_size, s, dilation=1):
@@ -1062,15 +1067,14 @@ def _col2im_transpose2d_vectorized(cols, input_shape, kernel_size, s, output_sha
     # Grid index (h, w) adds its patch at (h*sH + ki*dH - pH, w*sW + kj*dW - pW).
     # One addition per kernel offset has no collisions, as explained in _col2im2d_vectorized.
     blocks = cols.reshape(C_out, kH, kW, H_in, W_in, m)
-    total = xp.zeros(output_shape, dtype=_scatter_sum_dtype(cols.dtype))
+    total = xp.zeros((C_out, H_out, W_out, m), dtype=_scatter_sum_dtype(cols.dtype))
     for ki in range(kH):
         grid_h, rows = _cropped_slices(ki * dH - pH, sH, H_in, H_out)
         for kj in range(kW):
             grid_w, columns = _cropped_slices(kj * dW - pW, sW, W_in, W_out)
-            region = total[:, :, rows, columns]
-            # (C_out, grid_h, grid_w, m) -> (m, C_out, grid_h, grid_w)
-            region += blocks[:, ki, kj, grid_h, grid_w].transpose(3, 0, 1, 2)
-    return total.astype(cols.dtype, copy=False)
+            region = total[:, rows, columns]
+            region += blocks[:, ki, kj, grid_h, grid_w]
+    return total.transpose(3, 0, 1, 2).astype(cols.dtype, order="C")  # (C, H, W, m) -> (m, C, H, W)
 
 
 def col2im_transpose2d(cols, input_shape, kernel_size, s, output_shape, padding=0, dilation=1):
@@ -1167,16 +1171,15 @@ def _col2im3d_vectorized(cols, X_shape, kernel_size, s, dilation=1):
 
     # One addition per kernel offset, as explained in _col2im2d_vectorized.
     blocks = cols.reshape(C, kD, kH, kW, outD, outH, outW, m)
-    total = xp.zeros(X_shape, dtype=_scatter_sum_dtype(cols.dtype))
+    total = xp.zeros((C, D, H, W, m), dtype=_scatter_sum_dtype(cols.dtype))
     for kd in range(kD):
         depths = _window_slice(kd * dD, sD, outD)
         for ki in range(kH):
             rows = _window_slice(ki * dH, sH, outH)
             for kj in range(kW):
-                region = total[:, :, depths, rows, _window_slice(kj * dW, sW, outW)]
-                # (C, outD, outH, outW, m) -> (m, C, outD, outH, outW)
-                region += blocks[:, kd, ki, kj].transpose(4, 0, 1, 2, 3)
-    return total.astype(cols.dtype, copy=False)
+                region = total[:, depths, rows, _window_slice(kj * dW, sW, outW)]
+                region += blocks[:, kd, ki, kj]
+    return total.transpose(4, 0, 1, 2, 3).astype(cols.dtype, order="C")  # (C, D, H, W, m) -> (m, C, D, H, W)
 
 
 def col2im3d(cols, X_shape, kernel_size, s, dilation=1):
@@ -1247,17 +1250,16 @@ def _col2im_transpose3d_vectorized(cols, input_shape, kernel_size, s, output_sha
 
     # One addition per kernel offset, as explained in _col2im2d_vectorized.
     blocks = cols.reshape(C_out, kD, kH, kW, D_in, H_in, W_in, m)
-    total = xp.zeros(output_shape, dtype=_scatter_sum_dtype(cols.dtype))
+    total = xp.zeros((C_out, D_out, H_out, W_out, m), dtype=_scatter_sum_dtype(cols.dtype))
     for kd in range(kD):
         grid_d, depths = _cropped_slices(kd * dD - pD, sD, D_in, D_out)
         for ki in range(kH):
             grid_h, rows = _cropped_slices(ki * dH - pH, sH, H_in, H_out)
             for kj in range(kW):
                 grid_w, columns = _cropped_slices(kj * dW - pW, sW, W_in, W_out)
-                region = total[:, :, depths, rows, columns]
-                # (C_out, *grid, m) -> (m, C_out, *grid)
-                region += blocks[:, kd, ki, kj, grid_d, grid_h, grid_w].transpose(4, 0, 1, 2, 3)
-    return total.astype(cols.dtype, copy=False)
+                region = total[:, depths, rows, columns]
+                region += blocks[:, kd, ki, kj, grid_d, grid_h, grid_w]
+    return total.transpose(4, 0, 1, 2, 3).astype(cols.dtype, order="C")  # (C, D, H, W, m) -> (m, C, D, H, W)
 
 
 def col2im_transpose3d(cols, input_shape, kernel_size, s, output_shape, padding=0, dilation=1):
