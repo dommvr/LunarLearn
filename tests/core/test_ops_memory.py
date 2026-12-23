@@ -1,0 +1,538 @@
+"""Memory ownership of tensors and operation results (Z-166, D-138).
+
+A result never shares memory with an operand or with an array owned by the user.
+Changing a weight in place therefore leaves earlier results and `y.data` alone.
+"""
+
+import numpy as np
+import pytest
+import torch
+
+from tests.core.ops_registry import OPS
+from tests.helpers import assert_close_torch, to_torch
+
+_SPECS = {spec.name: spec for spec in OPS}
+
+
+@pytest.fixture(
+    params=[
+        "cpu-float64",
+        "cpu-float32",
+        pytest.param("gpu-float32", marks=pytest.mark.gpu),
+        pytest.param("gpu-amp", marks=pytest.mark.gpu),
+    ]
+)
+def precision(request, lunar, monkeypatch):
+    """Select the device and default dtype. Yield the dtypes of the operands to test."""
+    from lunarlearn.amp import amp
+
+    device, name = request.param.split("-")
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32" if name == "amp" else name)
+    if name != "amp":
+        yield (np.dtype(name),)
+        return
+    lunar.set_mixed_precision(True)
+    with amp.autocast():
+        # AMP casts one of these operands and passes the other one straight to the kernel.
+        yield np.dtype("float32"), np.dtype("float16")
+
+
+def _overlap(a, b):
+    """Whether two arrays use the same memory. Separate allocations never have overlapping bounds."""
+    from lunarlearn.core.backend import backend
+
+    if a is b:
+        return True
+    if backend.device_of(a) != backend.device_of(b):
+        return False
+    # cupy.shares_memory reports every pair of scalars as shared, so compare the bounds.
+    return bool(backend.get_array_module(a).may_share_memory(a, b))
+
+
+def _flat(values):
+    """List the tensors in a possibly nested argument or result."""
+    if isinstance(values, (tuple, list)):
+        return [tensor for value in values for tensor in _flat(value)]
+    return [values] if hasattr(values, "requires_grad") else []
+
+
+def _operands(lunar, args, dtype, grad_args=()):
+    """Copy the arrays of a registry case into tensors of the given floating dtype."""
+
+    def convert(value, grad):
+        if isinstance(value, (tuple, list)):
+            return type(value)(convert(item, grad) for item in value)
+        if not isinstance(value, np.ndarray):
+            return value
+        kept = dtype if value.dtype.kind == "f" else value.dtype
+        return lunar.Tensor(value, dtype=kept, requires_grad=grad)
+
+    return [convert(value, i in grad_args) for i, value in enumerate(args)]
+
+
+def _assert_independent(lunar, call, args, *, may_return_input=False):
+    """Run forward and backward, checking that no array of an operand or result is shared or changed."""
+    operands = _flat(args)
+    before = [t.numpy().copy() for t in operands]
+    results = _flat(call(*args))
+    assert results
+    for i, out in enumerate(results):
+        assert out.dtype == out.data.dtype
+        if may_return_input and any(out is t for t in operands):
+            continue
+        for other in (*operands, *results[:i]):
+            assert not _overlap(out.data, other.data)
+
+    values = [out.numpy().copy() for out in results]
+    for out in results:
+        if out.requires_grad:
+            xp = lunar.backend.backend.get_array_module(out.data)
+            out.backward(xp.ones_like(out.data), retain_graph=True)
+    # Backward rules may keep the result's array. They must only read it.
+    for tensor, value in zip((*operands, *results), (*before, *values), strict=True):
+        np.testing.assert_array_equal(tensor.numpy(), value)
+
+
+@pytest.mark.parametrize("name", _SPECS)
+def test_result_does_not_share_memory(lunar, precision, name):
+    spec = _SPECS[name]
+    for case in spec.inputs():
+        for dtype in precision:
+            args = _operands(lunar, case.args, dtype, spec.grad_args)
+            _assert_independent(
+                lunar,
+                lambda *args, case=case: getattr(lunar.ops, name)(*args, **case.kwargs),
+                args,
+                # Documented: without active dropout the input itself is returned.
+                may_return_input=name == "dropout",
+            )
+
+
+# Arguments for which an operation keeps every value in place, so an array library
+# could return a view of the input or the input itself.
+_IDENTITIES = {
+    "slice": lambda ops, x: x[...],
+    "slice_range": lambda ops, x: x[1:],
+    "reshape": lambda ops, x: x.reshape(x.shape),
+    "flatten": lambda ops, x: x[0].flatten(),
+    "transpose": lambda ops, x: x.transpose(0, 1),
+    "transpose_swap": lambda ops, x: x.T,
+    "squeeze": lambda ops, x: ops.squeeze(x),
+    "expand": lambda ops, x: x.expand(x.shape),
+    "split": lambda ops, x: ops.split(x, 1),
+    "flip": lambda ops, x: ops.flip(x, axis=()),
+    "clip": lambda ops, x: ops.clip(x, -100, 100),
+    "sum": lambda ops, x: x.sum(axis=()),
+    "mean": lambda ops, x: x.mean(axis=()),
+    "max": lambda ops, x: x.max(axis=()),
+    "min_single": lambda ops, x: x[:, :1].min(axis=1),
+    "concatenate": lambda ops, x: ops.concatenate([x]),
+    "stack": lambda ops, x: ops.stack([x]),
+    "repeat": lambda ops, x: ops.repeat(x, 1, axis=0),
+    "tile": lambda ops, x: ops.tile(x, (1, 1)),
+    "tile_empty": lambda ops, x: ops.tile(x, ()),
+    "pad": lambda ops, x: ops.pad(x, 0),
+    "pad_edge": lambda ops, x: ops.pad(x, 0, mode="edge"),
+    "roll": lambda ops, x: ops.roll(x, 0),
+    "roll_axis": lambda ops, x: ops.roll(x, 0, axis=0),
+    "tril": lambda ops, x: ops.tril(x, k=10),
+    "where": lambda ops, x: ops.where(np.array(True), x, x),
+    "einsum": lambda ops, x: ops.einsum("ij->ij", x),
+    "einsum_transpose": lambda ops, x: ops.einsum("ij->ji", x),
+    "einsum_diagonal": lambda ops, x: ops.einsum("ii->i", x),
+    "relu": lambda ops, x: ops.relu(x),
+    "abs": lambda ops, x: abs(x),
+    "im2col": lambda ops, x: ops.im2col(x.reshape(1, 3, 3), 1, 1),
+    "im2col_transpose_flat": lambda ops, x: ops.im2col_transpose_flat(
+        x.reshape(1, 3, 3), 1, 1, (1, 3, 3)
+    ),
+    "upsample": lambda ops, x: ops.upsample(x.reshape(1, 1, 3, 3), 1, mode="nearest"),
+    "upsample_bilinear": lambda ops, x: ops.upsample(x.reshape(1, 1, 3, 3), 1),
+}
+
+
+@pytest.mark.parametrize("operation", _IDENTITIES.values(), ids=_IDENTITIES)
+def test_identity_does_not_share_memory(lunar, precision, operation):
+    for dtype in precision:
+        x = lunar.Tensor(np.arange(1, 10).reshape(3, 3), dtype=dtype, requires_grad=True)
+        _assert_independent(lunar, lambda x: operation(lunar.ops, x), [x])
+
+
+@pytest.mark.parametrize(
+    "name", ["sum", "mean", "max", "min", "cumsum", "exp", "relu", "norm", "softmax", "log_softmax"]
+)
+def test_scalar_result_does_not_share_memory(lunar, precision, name):
+    # softmax needs an axis, so its smallest input is a vector with one element.
+    value = [2.0] if "softmax" in name else 2.0
+    for dtype in precision:
+        x = lunar.Tensor(value, dtype=dtype, requires_grad=True)
+        _assert_independent(lunar, getattr(lunar.ops, name), [x])
+
+
+@pytest.mark.parametrize(
+    "op",
+    [lambda x: x, lambda x: x[...], lambda x: x[::-1]],
+    ids=["input", "view", "reversed"],
+)
+def test_unary_callback_returning_its_input(lunar, precision, op):
+    for dtype in precision:
+        x = lunar.Tensor([1.0, 2.0, 3.0], dtype=dtype, requires_grad=True)
+        _assert_independent(
+            lunar, lambda x: lunar.ops.unary_op(x, op, lambda grad, _: op(grad), "callback"), [x]
+        )
+
+
+@pytest.mark.parametrize("position", [0, 1])
+def test_binary_callback_returning_its_input(lunar, precision, position):
+    for dtype in precision:
+        a, b = (lunar.Tensor([v, 2.0], dtype=dtype, requires_grad=True) for v in (1.0, 3.0))
+
+        def call(a, b):
+            return lunar.ops.elementwise_op(
+                a, b, lambda *data: data[position], lambda grad, *data: (grad, 0 * grad), "callback"
+            )
+
+        _assert_independent(lunar, call, [a, b])
+
+
+def test_callback_returning_a_captured_array(lunar, precision):
+    xp = lunar.backend.backend.xp
+    for dtype in precision:
+        table = xp.asarray([4.0, 5.0], dtype=dtype)
+        x = lunar.Tensor([1.0, 2.0], dtype=dtype)
+        out = lunar.ops.unary_op(x, lambda data, table=table: table, None, "lookup")
+        assert not _overlap(out.data, table)
+
+
+# ======================================================
+# Copies and constructors
+# ======================================================
+_COPIES = {
+    "clone": lambda x: x.clone(),
+    "detach": lambda x: x.detach(),
+    "astype": lambda x: x.astype(x.dtype),
+    "astype_without_copy": lambda x: x.astype(x.dtype, copy=False),
+    "astype_float64": lambda x: x.astype("float64"),
+    "astype_int": lambda x: x.astype("int32"),
+    "to_float16": lambda x: x.to(dtype="float16") if x.dtype != "float16" else x.clone(),
+    "constructor": lambda x: type(x)(x),
+}
+
+
+@pytest.mark.parametrize("copy", _COPIES.values(), ids=_COPIES)
+@pytest.mark.parametrize("shape", [(), (3,), (3, 1), (0, 2)], ids=str)
+def test_copies_do_not_share_memory(lunar, precision, copy, shape):
+    for dtype in precision:
+        x = lunar.Tensor(np.ones(shape), dtype=dtype, requires_grad=True)
+        _assert_independent(lunar, copy, [x])
+
+
+def test_to_same_device_and_dtype_returns_the_tensor(lunar, precision):
+    for dtype in precision:
+        x = lunar.Tensor([1.0, 2.0], dtype=dtype)
+        assert x.to(x.device) is x
+        assert x.to(x.device, dtype) is x
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+def test_transfer_keeps_source_independent(lunar, gpu, device):
+    source = lunar.Tensor([1.0, 2.0], device=device)
+    other = source.to("gpu" if device == "cpu" else "cpu")
+    back = other.to(device)
+    other.data[...] = 7
+    np.testing.assert_array_equal(source.numpy(), [1, 2])
+    np.testing.assert_array_equal(back.numpy(), [1, 2])
+
+
+@pytest.mark.parametrize("name", ["Tensor", "Parameter"])
+def test_constructor_copies_a_user_array(lunar, precision, name):
+    xp = lunar.backend.backend.xp
+    # A Parameter stores master weights, so only this dtype could skip its copy.
+    dtype = precision[0]
+    for array in (xp.ones((2, 3), dtype=dtype), xp.ones((3, 2), dtype=dtype).T, xp.ones((), dtype=dtype)):
+        tensor = lunar.Tensor(array, dtype=dtype) if name == "Tensor" else lunar.Parameter(array)
+        assert not _overlap(tensor.data, array)
+        array[...] = 5
+        np.testing.assert_array_equal(tensor.numpy() if name == "Tensor" else tensor.master.numpy(), 1)
+        tensor.data[...] = 9
+        np.testing.assert_array_equal(lunar.Tensor(array).numpy(), 5)
+
+
+def test_constructor_copies_a_result(lunar, precision):
+    x = lunar.Tensor([1.0, 2.0], dtype=precision[0])
+    y = x * 2
+    for copy in (lunar.Tensor(y), lunar.Tensor(y.data, dtype=y.dtype), lunar.Parameter(y).master):
+        assert not _overlap(copy.data, y.data)
+
+
+# ======================================================
+# Repeated operands and changes in place
+# ======================================================
+_REPEATED = {
+    "multiply": lambda ops, x: x * x,
+    "add": lambda ops, x: x + x,
+    "subtract": lambda ops, x: x - x,
+    "divide": lambda ops, x: x / x,
+    "power": lambda ops, x: x**2,
+    "cube": lambda ops, x: x**3,
+    "maximum": lambda ops, x: ops.maximum(x, x),
+    "where": lambda ops, x: ops.where(x > 2, x, x),
+    "matmul": lambda ops, x: x @ x,
+    "gram": lambda ops, x: x @ x.T,
+    "dot": lambda ops, x: ops.dot(x, x),
+    "einsum": lambda ops, x: ops.einsum("ij,jk->ik", x, x),
+    "concatenate": lambda ops, x: ops.concatenate([x, x]),
+}
+
+
+@pytest.mark.parametrize("name", _REPEATED)
+def test_repeated_operand(lunar, precision, name):
+    operation = _REPEATED[name]
+    values = np.array([[1.0, 2.0], [3.0, 4.0]])
+    ref = to_torch(values, requires_grad=True)
+    expected = {
+        "maximum": lambda: torch.maximum(ref, ref),
+        "where": lambda: torch.where(ref > 2, ref, ref),
+        "dot": lambda: ref @ ref,
+        "einsum": lambda: ref @ ref,
+        "concatenate": lambda: torch.cat([ref, ref]),
+    }.get(name, lambda: operation(None, ref))()
+    expected.sum().backward()
+    for dtype in precision:
+        x = lunar.Tensor(values, dtype=dtype, requires_grad=True)
+        _assert_independent(lunar, lambda x: operation(lunar.ops, x), [x])
+        # float16 represents these small integers exactly, but not every quotient.
+        rtol = 2e-3 if len(precision) == 2 else 1e-6
+        np.testing.assert_allclose(operation(lunar.ops, x).numpy(), expected.detach().numpy(), rtol=rtol)
+        np.testing.assert_allclose(lunar.backend.backend.to_device(x.grad, "cpu"), ref.grad.numpy(), rtol=rtol)
+
+
+_FORWARDS = {
+    "matmul": lambda ops, x, w: x @ w,
+    "add": lambda ops, x, w: x + w,
+    "clone": lambda ops, x, w: w.clone(),
+    "cast": lambda ops, x, w: w.astype("float16"),
+    "reshape": lambda ops, x, w: w.reshape(-1),
+    "transpose": lambda ops, x, w: w.T,
+    "slice": lambda ops, x, w: w[0],
+    "expand": lambda ops, x, w: w.expand((2, 2, 2)),
+    "exp": lambda ops, x, w: ops.exp(w),
+    "relu": lambda ops, x, w: ops.relu(w),
+    "max": lambda ops, x, w: w.max(axis=0),
+    "softmax": lambda ops, x, w: ops.softmax(w),
+}
+
+
+@pytest.mark.parametrize("forward", _FORWARDS.values(), ids=_FORWARDS)
+def test_weight_update_keeps_earlier_results(lunar, precision, forward):
+    """An optimizer changes weights in place, so earlier outputs must hold their own values."""
+    x = lunar.Tensor([[1.0, 2.0], [3.0, 4.0]], dtype=precision[0])
+    weight = lunar.Parameter(np.array([[0.5, -1.0], [2.0, 0.25]]))
+    results, kept, copies, compute = [], [], [], []
+    for _ in range(3):
+        w = weight.to_compute()
+        y = forward(lunar.ops, x, w)
+        y.backward(y.data * 0 + 1)
+        compute.append((w, w.numpy().copy()))
+        results.append(y)
+        kept.append(y.data)
+        copies.append(y.numpy().copy())
+        # Different steps per weight, as softmax ignores a common shift.
+        weight.data -= 0.5 * weight.grad + weight.data**2
+    for y, array, expected in zip(results, kept, copies, strict=True):
+        assert y.data is array
+        np.testing.assert_array_equal(y.numpy(), expected)
+    for w, expected in compute:
+        np.testing.assert_array_equal(w.numpy(), expected)
+    assert not np.array_equal(copies[0], copies[-1])
+
+
+# ======================================================
+# Fields, checkpoint and hooks
+# ======================================================
+def test_results_have_the_fields_of_a_tensor(lunar, precision):
+    x = lunar.Tensor([[1.0, 2.0]], dtype=precision[0])
+    new = vars(lunar.Tensor([1.0]))
+    for y in (x + 1, x.sum(), x @ x.T, x.reshape(-1), x.clone(), lunar.ops.exp(x), x > 1, lunar.ops.zeros((2,))):
+        assert vars(y).keys() == new.keys()
+        assert isinstance(y.data, lunar.backend.backend.xp.ndarray)
+        assert y.data.flags.owndata or y.data.base.size == y.size
+        for name in ("requires_grad", "grad", "_retain_grad", "_graph_released", "_prev"):
+            assert getattr(y, name) == getattr(lunar.Tensor([1.0]), name)
+        assert y._activation_hooks == y._grad_hooks == []
+        assert y._activation_hooks is not x._activation_hooks
+
+
+@pytest.mark.parametrize(
+    ("operation", "kind", "dtype"),
+    [
+        pytest.param(lambda ops, x: x.sum(axis=0), "bool", "int64", id="sum-bool"),
+        pytest.param(lambda ops, x: x.mean(axis=0), "bool", "float32", id="mean-bool"),
+        pytest.param(lambda ops, x: x.mean(), "int32", "float32", id="mean-int"),
+        pytest.param(lambda ops, x: ops.softmax(x), "int32", "float32", id="softmax-int"),
+        pytest.param(lambda ops, x: ops.random_normal((2, 3)), "int32", "float32", id="random"),
+        pytest.param(lambda ops, x: x == x, "float32", "bool", id="eq"),
+        pytest.param(lambda ops, x: ops.argmax(x, axis=0), "float32", "int64", id="argmax"),
+        pytest.param(
+            lambda ops, x: ops.unary_op(x, lambda a: a.astype("float64"), None, "wide"),
+            "float32", "float32", id="callback",
+        ),
+    ],
+)
+def test_result_dtype_differs_from_computed_array(lunar, ops_device, operation, kind, dtype):
+    lunar.set_dtype("float32")
+    out = operation(lunar.ops, lunar.Tensor([[1, 0, 1], [1, 1, 0]], dtype=kind))
+    assert out.dtype == out.data.dtype == dtype
+
+
+@pytest.fixture(params=["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+def ops_device(request, lunar):
+    if request.param == "gpu":
+        lunar.use_gpu(warmup=False)
+    return request.param
+
+
+# The backward rules of these operations read arrays computed in the forward pass,
+# in some cases the array of the result itself.
+_SAVED = {
+    "exp": (lambda ops, x: ops.exp(x), torch.exp),
+    "sigmoid": (lambda ops, x: ops.sigmoid(x), torch.sigmoid),
+    "softmax": (lambda ops, x: ops.softmax(x), lambda x: torch.softmax(x, dim=-1)),
+    "log_softmax": (lambda ops, x: ops.log_softmax(x), lambda x: torch.log_softmax(x, dim=-1)),
+    "max": (lambda ops, x: x.max(axis=1), lambda x: x.amax(dim=1)),
+    "norm": (lambda ops, x: ops.norm(x, axis=1, eps=0), lambda x: x.norm(dim=1)),
+    "normalize": (
+        lambda ops, x: ops.normalize(x, axis=1, epsilon=0),
+        lambda x: x / x.norm(dim=1, keepdim=True),
+    ),
+    "inv": (lambda ops, x: ops.inv(x), torch.linalg.inv),
+    "det": (lambda ops, x: ops.det(x), torch.linalg.det),
+    "matmul": (lambda ops, x: x @ x, lambda x: x @ x),
+}
+
+
+@pytest.mark.parametrize("mode", ["plain", "retain", "hook", "checkpoint", "no_grad"])
+@pytest.mark.parametrize("name", _SAVED)
+def test_autograd_features_on_results(lunar, ops_device, name, mode):
+    from lunarlearn.core.backend.backend import no_grad
+    from lunarlearn.core.tensor import checkpoint
+
+    operation, reference = _SAVED[name]
+    values = np.array([[1.5, 0.5], [-0.25, 2.0]])
+    x = lunar.Tensor(values, requires_grad=True)
+    ref_x = to_torch(values, requires_grad=True)
+    ref = reference(ref_x)
+
+    if mode == "no_grad":
+        with no_grad():
+            y = operation(lunar.ops, x)
+        assert not y.requires_grad and y._prev == ()
+        assert_close_torch(y, ref)
+        return
+
+    seen = []
+
+    def segment(x):
+        y = operation(lunar.ops, x)
+        return y * y.sum()
+
+    if mode == "hook":
+        # The hook keeps the original result and replaces it with a new one.
+        x.register_activation_hook(lambda out: seen.append((out, out.numpy().copy())) or out * 0.7)
+        # Only the first operation uses x, and a repeated operand calls the hook once.
+        ref = ref * 0.7
+    if mode == "checkpoint":
+        loss = checkpoint(segment, x)
+    else:
+        y = operation(lunar.ops, x)
+        if mode == "retain":
+            y.retain_grad()
+            ref.retain_grad()
+        loss = y * y.sum()
+    ref_loss = ref * ref.sum()
+    assert_close_torch(loss, ref_loss)
+    loss.sum().backward()
+    ref_loss.sum().backward()
+    assert_close_torch(x.grad, ref_x.grad)
+    if mode == "retain":
+        assert_close_torch(y.grad, ref.grad)
+        assert not _overlap(y.grad, y.data)
+    for out, before in seen:
+        np.testing.assert_array_equal(out.numpy(), before)
+    if mode == "hook":
+        assert len(seen) == 1
+
+
+# ======================================================
+# Ties in the backward pass of max, min, norm and log_softmax
+# ======================================================
+_TIES = {
+    "one_and_three": [[2.0, 2.0, 2.0, 1.0], [0.0, 3.0, 1.0, 2.0]],
+    "two_and_four": [[2.0, 1.0, 2.0, -1.0], [1.0, 1.0, 1.0, 1.0]],
+}
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("values", _TIES.values(), ids=_TIES)
+@pytest.mark.parametrize("axis", [None, 0, 1, (0, 1)], ids=str)
+@pytest.mark.parametrize("name", ["max", "min", "norm"])
+def test_tied_extrema_share_the_gradient(lunar, ops_device, name, axis, values, dtype):
+    # The number of ties differs between rows and columns, so it must be counted per slice.
+    values = np.array(values, dtype=dtype) * (-1 if name == "min" else 1)
+    x = lunar.Tensor(values, dtype=dtype, requires_grad=True)
+    ref_x = to_torch(values, requires_grad=True)
+    dims = (0, 1) if axis is None else axis
+    if name == "norm":
+        out = lunar.ops.norm(x, ord=np.inf, axis=axis)
+        # The largest magnitudes can tie with opposite signs, as 1 and -1 do in the last column.
+        ref = ref_x.abs().amax(dim=dims)
+    else:
+        out = getattr(x, name)(axis=axis)
+        ref = getattr(torch, f"a{name}")(ref_x, dim=dims)
+    upstream = np.random.default_rng(3).standard_normal(ref.shape).astype(dtype)
+    out.backward(lunar.Tensor(upstream, dtype=dtype))
+    ref.backward(to_torch(upstream))
+    assert out.dtype == x.grad.dtype == dtype
+    assert_close_torch(out, ref)
+    assert_close_torch(x.grad, ref_x.grad, rtol=1e-6 if dtype == "float32" else 1e-14)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("values", _TIES.values(), ids=_TIES)
+@pytest.mark.parametrize("axis", [0, 1])
+@pytest.mark.parametrize("epsilon", [0.125, 1e-15, 0.0])
+def test_tied_log_softmax_peaks_share_the_gradient(lunar, ops_device, values, axis, epsilon, dtype):
+    values = np.array(values, dtype=dtype)
+    x = lunar.Tensor(values, dtype=dtype, requires_grad=True)
+    ref_x = to_torch(values, requires_grad=True)
+    # The definition from the docstring. amax splits the gradient of the shift between ties.
+    shifted = ref_x - ref_x.amax(dim=axis, keepdim=True)
+    ref = shifted - (shifted.exp() + epsilon).sum(dim=axis, keepdim=True).log()
+    out = lunar.ops.log_softmax(x, axis=axis, epsilon=epsilon)
+    upstream = np.random.default_rng(3).standard_normal(ref.shape).astype(dtype)
+    out.backward(lunar.Tensor(upstream, dtype=dtype))
+    ref.backward(to_torch(upstream))
+    assert out.dtype == x.grad.dtype == dtype
+    assert_close_torch(out, ref)
+    tolerance = 1e-6 if dtype == "float32" else 1e-14
+    assert_close_torch(x.grad, ref_x.grad, rtol=tolerance, atol=tolerance)
+
+
+@pytest.mark.parametrize("name", ["max", "min"])
+@pytest.mark.parametrize("count", [3, 2049, 4099, 70000])
+def test_float16_ties_are_counted_exactly(lunar, ops_device, name, count):
+    # float16 rounds 2049 to 2048, 4099 to 4100 and 70000 to infinity.
+    lunar.set_dtype("float32")
+    values = np.zeros((2, count), dtype=np.float16)
+    values[1, 1:] = -1 if name == "max" else 1
+    x = lunar.Tensor(values, dtype="float16", requires_grad=True)
+    upstream = np.array([3.0, 0.5], dtype=np.float16)
+    getattr(x, name)(axis=1).backward(lunar.Tensor(upstream, dtype="float16"))
+    assert x.grad.dtype == np.float16
+    grad = lunar.backend.backend.to_device(x.grad, "cpu")
+    np.testing.assert_array_equal(grad[0], np.float16(3.0 / count))
+    np.testing.assert_array_equal(grad[1], [0.5] + [0] * (count - 1))
