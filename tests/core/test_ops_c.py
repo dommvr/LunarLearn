@@ -434,6 +434,23 @@ def test_folding_fallback_preserves_dtype_and_device(lunar, monkeypatch, device,
     assert_close_torch(actual, _patch_reference(spec, [to_torch(values), *args], options))
 
 
+@pytest.mark.parametrize("name", ["im2col", "col2im", "col2im_transpose"])
+@pytest.mark.parametrize("dim", [1, 2, 3])
+def test_patch_fallback_keeps_float16(ops_backend, monkeypatch, name, dim):
+    # The operations cast their result, which would hide a retry that returns the master dtype.
+    from lunarlearn.core.tensor import utils
+
+    spec = _SPECS["col2im_transpose_gather" if name == "col2im_transpose" else name]
+    case = ((3, 4, 2)[:dim], (2,) * dim, 1, 1, 1)
+    shape, args, options, _ = _patch_call(name, case, 9)
+    values = _small_integers(shape, 8)
+    attempts = _limit_patch_batches(monkeypatch, dim, 4)
+    out = getattr(utils, name)(ops_backend.xp.asarray(values.astype("float16")), *args, **options)
+    assert attempts == [(name, samples) for samples in (9, 5, 3, 3, 3)]
+    assert out.dtype == "float16"
+    assert_close_torch(out, _patch_reference(spec, [to_torch(values), *args], options), rtol=0, atol=0)
+
+
 @pytest.mark.parametrize("error,expected", [(ValueError, [3]), (MemoryError, [3, 2, 1])])
 def test_patch_fallback_propagates_first_error(ops_backend, monkeypatch, error, expected):
     from lunarlearn.core.tensor import utils
@@ -485,6 +502,40 @@ def test_im2col_retries_under_cupy_memory_limit(gpu, monkeypatch):
     windows = np.lib.stride_tricks.sliding_window_view(values, (3, 3), axis=(2, 3))
     expected = windows.transpose(1, 4, 5, 2, 3, 0).reshape(8 * 3 * 3, -1)
     np.testing.assert_array_equal(actual.get(), expected)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("name", ["col2im", "col2im_transpose"])
+def test_folding_retries_under_cupy_memory_limit(gpu, monkeypatch, name):
+    from lunarlearn.core.tensor import utils
+
+    # Windows of 2 with stride 2 tile the image, so folding only moves the pixels back.
+    image, grid = (16, 8, 128, 128), (16, 8, 64, 64)
+    values = np.arange(np.prod(image), dtype=np.float32).reshape(image)
+    windows = values.reshape(16, 8, 64, 2, 64, 2).transpose(1, 3, 5, 2, 4, 0)
+    cols = gpu.asarray(windows.reshape(8 * 2 * 2, -1))
+    args = (image, 2, 2) if name == "col2im" else (grid, 2, 2, image)
+    vectorized = getattr(utils, f"_{name}2d_vectorized")
+    attempts = []
+
+    def record(data, shape, *rest):
+        attempts.append(shape[0])
+        return vectorized(data, shape, *rest)
+
+    monkeypatch.setattr(utils, f"_{name}2d_vectorized", record)
+    pool = gpu.get_default_memory_pool()
+    previous = pool.get_limit()
+    try:
+        pool.free_all_blocks()
+        # The sum and the rearranged result take 8 MiB each. A retry adds its smaller
+        # arrays to one full result, so it fits if every batch frees them.
+        pool.set_limit(size=pool.total_bytes() + 12 * 1024**2)
+        actual = getattr(utils, name)(cols, *args)
+    finally:
+        pool.set_limit(size=previous)
+
+    assert attempts[0] == 16 and attempts[-1] < 16
+    np.testing.assert_array_equal(actual.get(), values)
 
 
 @pytest.mark.parametrize(
