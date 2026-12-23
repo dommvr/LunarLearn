@@ -419,7 +419,7 @@ Ze szkicu F4 są już gotowe: AMP w `Trainer` (F2.7), `SchedulerManager` (F3.24)
 | F4.10c | T+N | Po F4.10b (K-646, D-138): krok `Trainer` bez synchronizacji na każdy parametr (jedna kontrola skończoności i jedna norma na krok w `GradientProcessor` i w skalerze AMP); rzutowania AMP zmierzone na krok, zbędne usunięte bez zmiany polityki `FP16_SAFE`; w docstringach AMP opis, kiedy daje zysk | torch (krok z AMP i bez, `GradScaler`), licznik odczytów na host, `scripts/benchmark.py --profile` | K-646 | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
 | F4.10c2 | T+N | Po F4.10c (Z-166, D-138): rdzeń nie kopiuje tablic bez potrzeby. `astype(..., copy=False)` na wejściach operacji, wyniki operacji opakowane w `Tensor` bez kopii (konstruktor publiczny i operacje zwracające widok nadal kopiują), backward `log_softmax` i `max`/`min` bez float64 | `shares_memory`, wyniki bitowo jak przed zmianą, torch (remisy w `max`), `scripts/benchmark.py` z `--casts` i `m3l` | — | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
 | F4.10d | T+N | Po F4.10c2 (D-138): im2col i col2im 1D–3D, grupowane i transponowane, jako pętla po przesunięciach jądra (wycinki z krokiem) zamiast tablic indeksów liczonych w każdym wywołaniu i `add.at` po każdym elemencie | torch `unfold`/`fold`, `conv1d`–`conv3d` i `conv_transpose1d`–`3d` z backwardem, `check_grad` w float64, `scripts/benchmark.py` | — | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
-| F4.10e | T+N | Po F4.10d (D-138): mniej kerneli w gorących miejscach. Krok `Adam` w miejscu z korekcją obciążenia jako liczbą Pythona, LayerNorm i BatchNorm z jednym węzłem autogradu i analitycznym backwardem | torch (`Adam`, `layer_norm`, `BatchNorm1d`–`3d` z running stats), `check_grad` w float64, `scripts/benchmark.py` | — | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
+| F4.10e | T+N | Po F4.10d (D-138): mniej kerneli w gorących miejscach. Krok `Adam` w miejscu z korekcją obciążenia jako liczbą Pythona, LayerNorm i BatchNorm z jednym węzłem autogradu i analitycznym backwardem. Osobno K-649 (Z-169): `slice`, `where`, `clip` i `repeat` kopiują tablicę indeksu, maski, granic i powtórzeń | torch (`Adam`, `layer_norm`, `BatchNorm1d`–`3d` z running stats), `check_grad` w float64, `scripts/benchmark.py`; K-649: gradient bez zmiany tablicy po forwardzie | — | Codex · xhigh · pod RTX 4090 (bez poda GTX 1060), C: Claude Code · high (zalecany) |
 | F4.11 | R | Punkt kontrolny F4 → rozpisanie F5 | | | Claude Code · xhigh |
 
 **Zależności:** F4.0 przed F4.1 (krótszy STATUS.md dla wszystkich dalszych zadań). F4.1 → F4.1a → F4.2 → F4.3 (stan modułu, historii i kar w pliku). F4.3 → F4.3a → F4.4 (ModelCheckpoint wznawia przez stan RNG z F4.3), F4.4 → F4.4a → F4.7 (metryki trafiają do EarlyStopping i ModelCheckpoint), F4.4 → F4.8 (protokół callbacków).
@@ -2394,15 +2394,15 @@ Oprócz punktów szablonu sprawdź:
 4. Pomiar w STATUS.md: urządzenie, wersja kodu, M2 przed i po, z AMP i bez.
 ```
 
-#### F4.10e — krok Adama w miejscu, LayerNorm i BatchNorm z jednym węzłem (T+N)
+#### F4.10e — krok Adama w miejscu, LayerNorm i BatchNorm z jednym węzłem, K-649 (T+N)
 
 **Agent · effort:** Codex · xhigh · **pod RTX 4090** (bez poda GTX 1060, a brakujące przebiegi zapisz w STATUS.md)
 
 ```text
 Zadanie F4.10e (typ T+N, optymalizacja). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj „Optymalizacje F4.10b–F4.10e — wspólne zasady” w §6,
-wstęp „Faza F4”, a w docs/STATUS.md D-138, D-123 (stan optymalizatora w pliku), D-126, D-127 i sekcję „F4.10 — pomiar AMP (Z-095) i benchmark CPU vs GPU”.
+wstęp „Faza F4”, a w docs/STATUS.md D-138, D-123 (stan optymalizatora w pliku), D-126, D-127, K-649, Z-169 i sekcję „F4.10 — pomiar AMP (Z-095) i benchmark CPU vs GPU”.
 Zakres: lunarlearn/nn/optim/optimizers/adam.py, lunarlearn/nn/layers/layernorm.py, lunarlearn/nn/layers/batchnorm.py (i batchnorm1d–3d, jeśli trzeba),
-ewentualnie jeden prywatny pomocnik obok warstw normalizacji. Bez nowego publicznego op-u w `ops`.
+ewentualnie jeden prywatny pomocnik obok warstw normalizacji. W lunarlearn/core/tensor/ops.py tylko pkt 3. Bez nowego publicznego op-u w `ops`.
 
 1. Adam (adam.py:77–85). Jeden krok to ok. 21 kerneli i 88 µs na parametr na GPU (M3: 4,4 ms z 30 ms kroku, 1050 kerneli). `xp.power(self.beta1, step)` tworzy
    na GPU tablice zamiast liczby, a `m_hat` i `v_hat` to pełne tablice tymczasowe. Nowa wersja: korekcje obciążenia jako liczby Pythona (`1 - self.beta1 ** step`),
@@ -2422,8 +2422,16 @@ ewentualnie jeden prywatny pomocnik obok warstw normalizacji. Bez nowego publicz
    stan modułu, wszystkie obecne konfiguracje osi i `epsilon` pod pierwiastkiem. Pochodne drugiego rzędu i tak nie działają (K-014), więc nic tu nie tracimy.
    Testy: torch `layer_norm` i `BatchNorm1d`–`3d` (forward, dx, dW, db, running stats po kilku krokach, train i eval), `check_grad` w float64 dla każdej konfiguracji osi,
    AMP na GPU, kara aktywacji na wyjściu normalizacji i warstwa w `checkpoint`.
+3. K-649 (Z-169, naprawa, osobny commit). Backward `slice`, `where`, `clip` i `repeat` czyta tablicę indeksu, maski, granic albo powtórzeń użytkownika bez kopii,
+   więc jej zmiana między forwardem a `backward` daje zły gradient bez ostrzeżenia. Skopiuj ją w forwardzie, gdy wynik śledzi gradient, tak jak `_index_tensor`
+   w `gather`. Dotyczy tablic NumPy i CuPy, list tablic w indeksie `slice` oraz tensorów jako indeksu i maski. Nie kopiuj, gdy kopię i tak zrobiła konwersja
+   (inny dtype albo urządzenie), dla liczb i zwykłych wycinków ani bez gradientu. `checkpoint` liczy segment od nowa w backwardzie, więc z założenia czyta tablice
+   ponownie: tego nie zmieniaj, zapisz to jednym zdaniem w docstringu `checkpoint`.
+   Testy (w commicie 1 z `xfail(strict=True, reason="K-649")`): gradient po zmianie tablicy po forwardzie jest taki sam jak bez zmiany, dla każdej z czterech operacji
+   (wzór: `test_index_array_is_copied` w tests/core/test_ops_memory.py); indeks całkowity i logiczny, krotka z tablicą i wycinkiem, tablica i tensor, CPU i GPU.
+   `Embedding` używa `slice` z tablicą ID w każdym kroku M3, więc koszt tej zmiany podaj osobno.
 Kontrola czułości: korekcja obciążenia z krokiem o jeden za mało, `eps` pod pierwiastkiem w Adamie, brak członu `x̂ · mean(g · x̂)`, średnia po złej osi
-w BatchNorm, running stats aktualizowane w ewaluacji.
+w BatchNorm, running stats aktualizowane w ewaluacji, brak kopii tablicy osobno w `slice`, `where`, `clip` i `repeat`.
 Pomiar: przed i po `--suite ops --ops layernorm adam_step`, `--suite models --amp both`, `--profile m3` i `--profile m2`.
 ```
 
@@ -2441,7 +2449,8 @@ Oprócz punktów szablonu sprawdź:
 2. Wyprowadź wzór backwardu LayerNorm i BatchNorm sam i porównaj z kodem. Sprawdź konfiguracje osi LayerNorm, BatchNorm z partią 1 (wyjątek lub zachowanie jak dziś)
    i `momentum`.
 3. Hooki aktywacji, kary D-127 i `checkpoint` działają na wyjściu normalizacji jak przed zmianą.
-4. Pomiar w STATUS.md: urządzenie, wersja kodu, kernele Adama i normalizacji na krok przed i po.
+4. K-649: `slice`, `where`, `clip` i `repeat` nie czytają w backwardzie tablicy użytkownika, a bez gradientu nie robią zbędnej kopii.
+5. Pomiar w STATUS.md: urządzenie, wersja kodu, kernele Adama i normalizacji na krok przed i po, koszt pkt 3 osobno.
 ```
 
 #### F4.11 — punkt kontrolny F4 (R)
@@ -2455,7 +2464,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F4 (§4): uruchom przykład 02 przez 2 epoki z `ModelCheckpoint`, `EarlyStopping` i metryką z F4.7, przerwij po epoce 1 i wznów z pliku
   w nowym procesie (lokalnie, GTX 1060 albo CPU, bez poda); wynik porównaj z przebiegiem bez przerwy;
-- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608, K-611–K-643, K-645 i K-646 są zamknięte, a D-123–D-127, D-134, D-136, D-137 pkt 1 i D-138 (z uzupełnieniem Z-166) wdrożone i opisane;
+- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608, K-611–K-643, K-645, K-646 i K-649 są zamknięte, a D-123–D-127, D-134, D-136, D-137 pkt 1 i D-138 (z uzupełnieniem Z-166) wdrożone i opisane;
 - rozpisz F5 (klasyczne ML) na podstawie szkicu z §4: tabela i sekcja „Faza F5” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F5. Przed promptami
   wykonaj sondę każdego podpakietu `ml/` wobec scikit-learn (także K-224 i K-426);
 - oceń zadanie [PLAN] F4.3 (podział na sesje, przeglądy po sesjach) i zasadę wspólnego kontraktu przed T (D-129);
@@ -2611,3 +2620,4 @@ Commit: "W{n}: ...".
 | 2026-12-23 | Optymalizacje z pomiaru F4.10: nowe zadania F4.10b (S+N: wątki BLAS na podzie, Z-163, sześcian w `power`, bufor rotary i maski), F4.10c (T+N: K-646 i rzutowania AMP, opis zysku z AMP, model `m3l` w benchmarku), F4.10d (T+N: im2col i col2im bez tablic indeksów) i F4.10e (T+N: Adam w miejscu, LayerNorm i BatchNorm z jednym węzłem), ze wspólnymi zasadami i przeglądami C, po F4.10a, a przed F4.11. Szkic F8: zostają D-126 i [PLAN] kerneli CUDA. F4.11: K-646, D-138 i porównanie pomiaru po F4.10e. | Polecenie właściciela: prompty do zmian przyspieszających AMP i pracę bez AMP, zebrane w kilka zadań (D-138). Małe zmiany są razem w F4.10b, a zmiany w rdzeniu (im2col, normalizacje) mają osobne zadania z testami ochronnymi i przeglądem. |
 | 2026-12-23 | F4.10b: Z-165 w szkicu F7, przy zadaniu zoo NLP (maska przyczynowa `CausalScaledDotProductAttention` z bufora F4.10b). | Właściciel przyjął Z-165. Kernel używany przez GPT-2 i LLaMA nadal buduje maskę w każdej warstwie i każdym forwardzie. M1–M3 go nie używają, więc zmiana nie wpływa na F4.10c–F4.10e i może poczekać na testy zoo. |
 | 2026-12-23 | F4.10c: nowe zadanie F4.10c2 (T+N, Z-166) z zalecanym przeglądem F4.10c2-C po F4.10c, a przed F4.10d w tabeli F4 i §6. Zależność F4.10c → F4.10c2 → F4.10d. D-138 z uzupełnieniem w liście F4.11. | Właściciel przyjął Z-166. Kopie tablic bez zmiany typu to do 17% kroku M3 i do 30% kroku `m3l` (górna granica), także bez AMP. Idzie przed F4.10d, bo zmienia punkt odniesienia pomiarów F4.10d i F4.10e. Operacje zwracające widok zostają przy kopii, bo współdzielenie pamięci z wejściem zmienia zachowanie. |
+| 2026-12-23 | F4.10e: nowy pkt 3 (K-649, Z-169) w tabeli F4, prompcie i przeglądzie F4.10e-C: `slice`, `where`, `clip` i `repeat` kopiują tablicę indeksu, maski, granic i powtórzeń. K-649 na liście F4.11. | Właściciel przyjął Z-169. Zmiana tablicy użytkownika przed `backward` daje dziś zły gradient bez ostrzeżenia. To mała naprawa w rdzeniu, więc ma osobny commit i osobny pomiar. |
