@@ -381,7 +381,8 @@ def unary_op(a: Tensor, op, grad_fn, name):
 
     Args:
         a (Tensor): Input tensor.
-        op (callable): Forward operation applied to `a.data`.
+        op (callable): Forward operation applied to `a.data`. It must not change this
+            array in place, because the array may belong to the input tensor.
         grad_fn (callable): Takes the upstream gradient and input data and returns
             the input gradient as an array or a one-element tuple.
         name (str): Name of the operation.
@@ -401,7 +402,8 @@ def _unary_op(a, op, grad_fn, name, *, promote_integral=False, preserve_dtype=Tr
     dtype = a.dtype
     if promote_integral and dtype.kind in "biu":
         dtype = backend.DTYPE
-    data = op(a.data.astype(dtype))
+    # The operation only reads its input, so an array that already has this dtype needs no copy
+    data = op(a.data.astype(dtype, copy=False))
     out = Tensor(data, dtype=dtype if preserve_dtype else data.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = name
@@ -749,7 +751,8 @@ def elementwise_op(a: Tensor, b: Tensor, op, grad_fn, name):
     Args:
         a (Tensor): First tensor.
         b (Tensor): Second tensor.
-        op (callable): Forward operation applied to `a.data` and `b.data`.
+        op (callable): Forward operation applied to `a.data` and `b.data`. It must not change
+            these arrays in place, because they may belong to the input tensors.
         grad_fn (callable): Function computing gradient wrt input.
         name (str): Name of the operation.
 
@@ -761,7 +764,8 @@ def elementwise_op(a: Tensor, b: Tensor, op, grad_fn, name):
     _array_module(a, b)
     dtype = promote_dtype(a.dtype, b.dtype)
 
-    data = op(a.data.astype(dtype), b.data.astype(dtype))
+    # The operation only reads its inputs, so an array that already has this dtype needs no copy
+    data = op(a.data.astype(dtype, copy=False), b.data.astype(dtype, copy=False))
     out = Tensor(data, dtype=dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = name
@@ -1011,7 +1015,7 @@ def _where_impl(condition: Tensor, a: Tensor, b: Tensor) -> Tensor:
     mask = condition.data if isinstance(condition, (Tensor, Parameter)) else condition
     mask = xp.asarray(mask, dtype=bool)
     dtype = promote_dtype(a.dtype, b.dtype)
-    data = xp.where(mask, a.data.astype(dtype), b.data.astype(dtype))
+    data = xp.where(mask, a.data.astype(dtype, copy=False), b.data.astype(dtype, copy=False))
     out = Tensor(data, dtype=dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "where"
@@ -1606,7 +1610,7 @@ def _matmul_impl(a: Tensor, b: Tensor) -> Tensor:
     b = ensure_tensor(b, device=a.device)
     xp = _array_module(a, b)
     dtype = promote_dtype(a.dtype, b.dtype)
-    data = xp.matmul(a.data.astype(dtype), b.data.astype(dtype))
+    data = xp.matmul(a.data.astype(dtype, copy=False), b.data.astype(dtype, copy=False))
     out = Tensor(data, dtype=dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "matmul"
@@ -1663,7 +1667,7 @@ def _dot_impl(a: Tensor, b: Tensor) -> Tensor:
     b = ensure_tensor(b, device=a.device)
     xp = _array_module(a, b)
     dtype = promote_dtype(a.dtype, b.dtype)
-    data = xp.dot(a.data.astype(dtype), b.data.astype(dtype))
+    data = xp.dot(a.data.astype(dtype, copy=False), b.data.astype(dtype, copy=False))
     out = Tensor(data, dtype=dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "dot"
