@@ -1,3 +1,5 @@
+import math
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
@@ -10,6 +12,13 @@ class Adam(BaseOptimizer):
     training deep learning models due to its fast convergence and robustness.
     The update subtracts `lr * m_hat / (sqrt(v_hat) + epsilon)`, where the
     moment estimates are bias-corrected using each parameter's update count.
+
+    With g the gradient and t the update count of the parameter:
+
+        m = beta1 * m + (1 - beta1) * g          m_hat = m / (1 - beta1**t)
+        v = beta2 * v + (1 - beta2) * g**2       v_hat = v / (1 - beta2**t)
+
+    `step` writes m, v and the weights in place, so it allocates only temporaries.
 
     Args:
         learning_rate (float, optional):
@@ -27,11 +36,11 @@ class Adam(BaseOptimizer):
             Number of calls to `step`, retained for callers that track optimizer steps.
     """
     def __init__(self, learning_rate=0.001, beta1=0.9, beta2=0.999, epsilon=1e-8):
-        xp = backend.xp
         super().__init__(learning_rate)
-        self.beta1 = xp.array(beta1, dtype=backend.DTYPE)
-        self.beta2 = xp.array(beta2, dtype=backend.DTYPE)
-        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
+        # Python numbers: beta1**t is then host arithmetic, not a kernel on a 0-d GPU array
+        self.beta1 = float(beta1)
+        self.beta2 = float(beta2)
+        self.epsilon = float(epsilon)
         self.t = 0
         self.state = {}  # store moments per parameter
 
@@ -55,7 +64,6 @@ class Adam(BaseOptimizer):
         Raises:
             KeyError: If an existing parameter state lacks its update count.
         """
-        xp = backend.xp
         self.t += 1
 
         for param, layer, custom_optim in self._iter_params(params):
@@ -74,12 +82,22 @@ class Adam(BaseOptimizer):
             state = self.state[param]
             step = state["step"] + 1
             state["step"] = step
-            state["m"] = self.beta1 * state["m"] + (1 - self.beta1) * grad
-            state["v"] = self.beta2 * state["v"] + (1 - self.beta2) * (grad * grad)
+            # In-place updates keep both buffers and never store the gradient array itself
+            state["m"] *= self.beta1
+            state["m"] += (1 - self.beta1) * grad
+            state["v"] *= self.beta2
+            state["v"] += (1 - self.beta2) * (grad * grad)
 
-            m_hat = state["m"] / (1 - xp.power(self.beta1, step))
-            v_hat = state["v"] / (1 - xp.power(self.beta2, step))
+            # Both corrections are numbers, so they can move from the arrays m_hat and v_hat
+            # to the rate and the square root: sqrt(v / c2) = sqrt(v) / sqrt(c2).
+            correction1 = 1 - self.beta1 ** step
+            correction2 = 1 - self.beta2 ** step
 
             lr = self._get_lr(param, layer)
             self._apply_weight_decay(param, layer, lr)
-            data -= lr * m_hat / (xp.sqrt(v_hat) + self.epsilon)
+
+            xp = backend.get_array_module(data)
+            denom = xp.sqrt(state["v"])
+            denom /= math.sqrt(correction2)
+            denom += self.epsilon  # after the root, as in sqrt(v_hat) + epsilon
+            data -= (lr / correction1) * state["m"] / denom
