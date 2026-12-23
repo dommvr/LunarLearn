@@ -634,6 +634,11 @@ def _slice_col_batch(cols, positions, m, start, end):
     return cols[:, :, start:end].reshape(rows, positions * (end - start))
 
 
+def _window_slice(offset, stride, count):
+    """Select offset, offset + stride, ..., the same kernel offset in `count` windows."""
+    return slice(offset, offset + stride * (count - 1) + 1, stride)
+
+
 # -------------------------
 # 1D
 # -------------------------
@@ -645,21 +650,14 @@ def _im2col1d_vectorized(X, kernel_size, s, dilation=1):
     (sL,) = _to_tuple(s, 1)
     (dL,) = _to_tuple(dilation, 1)
 
-    eff_kL = dL * (kL - 1) + 1
-    out_L = (n_L - eff_kL) // sL + 1
+    out_L = (n_L - (dL * (kL - 1) + 1)) // sL + 1
 
-    i0 = xp.tile(xp.arange(kL) * dL, n_C)                 # (C*kL,)
-    i1 = sL * xp.arange(out_L)                            # (out_L,)
-    i = i0.reshape(-1, 1) + i1.reshape(1, -1)            # (C*kL, out_L)
-
-    k = xp.repeat(xp.arange(n_C), kL).reshape(-1, 1)      # (C*kL, 1)
-
-    k = k.astype(xp.int32)
-    i = i.astype(xp.int32)
-
-    cols = X[:, k, i]                                     # (m, C*kL, out_L)
-    cols = cols.transpose(1, 2, 0).reshape(n_C * kL, -1)  # (C*kL, m*out_L)
-    return cols
+    # One strided slice per kernel offset, as explained in _im2col2d_vectorized.
+    cols = xp.empty((n_C, kL, out_L, m), dtype=X.dtype)
+    for ki in range(kL):
+        # (m, C, out_L) -> (C, out_L, m)
+        cols[:, ki] = X[:, :, _window_slice(ki * dL, sL, out_L)].transpose(1, 2, 0)
+    return cols.reshape(n_C * kL, out_L * m)
 
 
 def im2col1d(X, kernel_size, s, dilation=1):
@@ -873,32 +871,21 @@ def _im2col2d_vectorized(X, kernel_size, s, dilation=1):
     sH, sW = _to_tuple(s, 2)
     dH, dW = _to_tuple(dilation, 2)
 
-    eff_kH = dH * (kH - 1) + 1
-    eff_kW = dW * (kW - 1) + 1
+    out_H = (n_H - (dH * (kH - 1) + 1)) // sH + 1
+    out_W = (n_W - (dW * (kW - 1) + 1)) // sW + 1
 
-    out_H = (n_H - eff_kH) // sH + 1
-    out_W = (n_W - eff_kW) // sW + 1
-    outN = out_H * out_W
-
-    # Same index generation pattern as your original, generalized to tuple stride
-    i0 = xp.repeat(xp.arange(kH) * dH, kW)          # (kH*kW,)
-    i0 = xp.tile(i0, n_C)                            # (C*kH*kW,)
-    i1 = sH * xp.repeat(xp.arange(out_H), out_W)     # (outN,)
-
-    j0 = xp.tile(xp.arange(kW) * dW, kH * n_C)       # (C*kH*kW,)
-    j1 = sW * xp.tile(xp.arange(out_W), out_H)       # (outN,)
-
-    i = i0.reshape(-1, 1) + i1.reshape(1, -1)        # (C*kH*kW, outN)
-    j = j0.reshape(-1, 1) + j1.reshape(1, -1)        # (C*kH*kW, outN)
-    k = xp.repeat(xp.arange(n_C), kH * kW).reshape(-1, 1)  # (C*kH*kW, 1)
-
-    k = k.astype(xp.int32)
-    i = i.astype(xp.int32)
-    j = j.astype(xp.int32)
-
-    cols = X[:, k, i, j]                              # (m, C*kH*kW, outN)
-    cols = cols.transpose(1, 2, 0).reshape(n_C * kH * kW, -1)  # (C*kH*kW, m*outN)
-    return cols
+    # Window (h, w) reads pixel (h*sH + ki*dH, w*sW + kj*dW) at kernel offset (ki, kj).
+    # For a fixed offset, all windows together read a regular grid of pixels, which is one
+    # strided slice of X. So kH*kW slice copies build the columns, and no arrays with
+    # the indices of every element are needed.
+    cols = xp.empty((n_C, kH, kW, out_H, out_W, m), dtype=X.dtype)
+    for ki in range(kH):
+        rows = _window_slice(ki * dH, sH, out_H)
+        for kj in range(kW):
+            columns = _window_slice(kj * dW, sW, out_W)
+            # (m, C, out_H, out_W) -> (C, out_H, out_W, m)
+            cols[:, ki, kj] = X[:, :, rows, columns].transpose(1, 2, 3, 0)
+    return cols.reshape(n_C * kH * kW, out_H * out_W * m)
 
 
 def im2col2d(X, kernel_size, s, dilation=1):
@@ -1170,44 +1157,21 @@ def _im2col3d_vectorized(X, kernel_size, s, dilation=1):
     sD, sH, sW = _to_tuple(s, 3)
     dD, dH, dW = _to_tuple(dilation, 3)
 
-    eff_kD = dD * (kD - 1) + 1
-    eff_kH = dH * (kH - 1) + 1
-    eff_kW = dW * (kW - 1) + 1
+    out_D = (n_D - (dD * (kD - 1) + 1)) // sD + 1
+    out_H = (n_H - (dH * (kH - 1) + 1)) // sH + 1
+    out_W = (n_W - (dW * (kW - 1) + 1)) // sW + 1
 
-    out_D = (n_D - eff_kD) // sD + 1
-    out_H = (n_H - eff_kH) // sH + 1
-    out_W = (n_W - eff_kW) // sW + 1
-
-    # Kernel offsets (per channel)
-    # Build (kD*kH*kW,) offsets, then tile over channels
-    d0 = xp.repeat(xp.arange(kD) * dD, kH * kW)                  # (kD*kH*kW,)
-    h0 = xp.tile(xp.repeat(xp.arange(kH) * dH, kW), kD)          # (kD*kH*kW,)
-    w0 = xp.tile(xp.arange(kW) * dW, kD * kH)                    # (kD*kH*kW,)
-
-    d0 = xp.tile(d0, n_C)                                        # (C*kD*kH*kW,)
-    h0 = xp.tile(h0, n_C)
-    w0 = xp.tile(w0, n_C)
-
-    # Output positions
-    d1 = sD * xp.repeat(xp.arange(out_D), out_H * out_W)         # (out_D*out_H*out_W,)
-    h1 = sH * xp.tile(xp.repeat(xp.arange(out_H), out_W), out_D)
-    w1 = sW * xp.tile(xp.arange(out_W), out_D * out_H)
-
-    dd = d0.reshape(-1, 1) + d1.reshape(1, -1)                   # (C*kD*kH*kW, outN)
-    hh = h0.reshape(-1, 1) + h1.reshape(1, -1)
-    ww = w0.reshape(-1, 1) + w1.reshape(1, -1)
-
-    k = xp.repeat(xp.arange(n_C), kD * kH * kW).reshape(-1, 1)   # (C*kD*kH*kW, 1)
-
-    k = k.astype(xp.int32)
-    dd = dd.astype(xp.int32)
-    hh = hh.astype(xp.int32)
-    ww = ww.astype(xp.int32)
-
-    # Fancy indexing: result (m, C*kD*kH*kW, outN)
-    cols = X[:, k, dd, hh, ww]
-    cols = cols.transpose(1, 2, 0).reshape(n_C * kD * kH * kW, -1)  # (C*kD*kH*kW, m*outN)
-    return cols
+    # One strided slice per kernel offset, as explained in _im2col2d_vectorized.
+    cols = xp.empty((n_C, kD, kH, kW, out_D, out_H, out_W, m), dtype=X.dtype)
+    for kd in range(kD):
+        depths = _window_slice(kd * dD, sD, out_D)
+        for ki in range(kH):
+            rows = _window_slice(ki * dH, sH, out_H)
+            for kj in range(kW):
+                columns = _window_slice(kj * dW, sW, out_W)
+                # (m, C, out_D, out_H, out_W) -> (C, out_D, out_H, out_W, m)
+                cols[:, kd, ki, kj] = X[:, :, depths, rows, columns].transpose(1, 2, 3, 4, 0)
+    return cols.reshape(n_C * kD * kH * kW, out_D * out_H * out_W * m)
 
 
 def im2col3d(X, kernel_size, s, dilation=1):
