@@ -514,6 +514,7 @@ def test_python_integer_uses_fixed_width_tensor_arithmetic(lunar, dtype, scalar)
 _X = np.random.default_rng(7).uniform(0.5, 2.0, size=(2, 3, 4))
 # Every other element ties with _X, so < differs from <= and == from !=.
 _Y = np.where(np.arange(24).reshape(2, 3, 4) % 2 == 0, _X, _X[::-1])
+_SCALAR = np.array(1.25)
 _RIGHT = np.random.default_rng(8).normal(size=(4, 2))
 
 # The operator and its reflected form: the operation, and whether the operands are masks.
@@ -559,6 +560,21 @@ def _method_cases():
             lambda ops, x, arguments=arguments: x.reshape(*arguments),
             lambda ops, x, shape=shape: ops.reshape(x, shape),
         ), None
+    # K-679: np.int64 is not an int, so the method took only the first number as the shape.
+    for test_id, arguments in (
+        ("numpy", (np.int64(4), np.int64(6))), ("numpy-first", (np.int64(4), 6)), ("numpy-last", (4, np.int64(6))),
+        ("numpy-trailing-one", (np.int64(24), 1)), ("numpy-one-number", (np.int64(24),)),
+        ("numpy-in-tuple", ((np.int64(4), 6),)),
+    ):
+        shape = arguments[0] if isinstance(arguments[0], tuple) else arguments
+        yield "reshape", test_id, _X, (
+            lambda ops, x, arguments=arguments: x.reshape(*arguments),
+            lambda ops, x, shape=shape: ops.reshape(x, shape),
+        ), None
+    for test_id, arguments in (("no-arguments", ()), ("empty-tuple", ((),))):
+        yield "reshape", f"scalar-{test_id}", _SCALAR, (
+            lambda ops, x, arguments=arguments: x.reshape(*arguments), lambda ops, x: ops.reshape(x, ()),
+        ), None
     for kwargs in ({}, {"start_dim": 1}, {"end_dim": 1}, {"start_dim": 1, "end_dim": 2}):
         yield "flatten", str(kwargs), _X, (
             lambda ops, x, kwargs=kwargs: x.flatten(**kwargs), lambda ops, x, kwargs=kwargs: ops.flatten(x, **kwargs),
@@ -567,10 +583,30 @@ def _method_cases():
     yield "transpose", "axes", _X, (
         lambda ops, x: x.transpose(1, 2, 0), lambda ops, x: ops.transpose(x, (1, 2, 0)),
     ), None
+    for test_id, arguments, axes in (
+        ("tuple", ((1, 2, 0),), (1, 2, 0)), ("list", ([1, 2, 0],), (1, 2, 0)),
+        ("negative", (-1, 0, 1), (-1, 0, 1)), ("negative-tuple", ((-1, 0, 1),), (-1, 0, 1)),
+        ("numpy", tuple(np.array([1, 2, 0])), (1, 2, 0)), ("numpy-in-list", (list(np.array([1, 2, 0])),), (1, 2, 0)),
+    ):
+        yield "transpose", test_id, _X, (
+            lambda ops, x, arguments=arguments: x.transpose(*arguments),
+            lambda ops, x, axes=axes: ops.transpose(x, axes),
+        ), None
+    yield "transpose", "vector", _X[0, 0], (lambda ops, x: x.transpose(0), lambda ops, x: ops.transpose(x, (0,))), None
+    for test_id, arguments in (("no-arguments", ()), ("empty-tuple", ((),)), ("empty-list", ([],))):
+        yield "transpose", f"scalar-{test_id}", _SCALAR, (
+            lambda ops, x, arguments=arguments: x.transpose(*arguments), lambda ops, x: ops.transpose(x, ()),
+        ), None
     yield "T", "default", _X, (lambda ops, x: x.T, lambda ops, x: ops.transpose(x)), None
     yield "expand", "shape", _X, (
         lambda ops, x: x.expand((5, 2, 3, 4)), lambda ops, x: ops.expand(x, (5, 2, 3, 4)),
     ), None
+    for name in ("all", "any"):
+        # There is no such operation in ops. The method only converts the axes there.
+        yield name, "axis", masks[0], (
+            lambda ops, x, name=name: getattr(x, name)(1),
+            lambda ops, x, name=name: type(x)(getattr(np, name)(masks[0], axis=1), dtype=bool),
+        ), None
     for name, arguments in _REDUCTIONS.items():
         for args, kwargs in arguments:
             yield name, f"{args}-{kwargs}", _X, (
@@ -735,3 +771,102 @@ def test_flatten_method_takes_positional_dims(lunar, grad_mode, shape, dims):
             lambda x, start=start, end=end: x.flatten(start, end),
             lambda x, start=start, end=end: lunar.ops.flatten(x, start_dim=start, end_dim=end),
         ))
+
+
+# ======================================================
+# Axes of transpose, all and any (K-680, D-144, D-146)
+# ======================================================
+_AXES_FORMS = {
+    "numbers": lambda axes: axes, "tuple": lambda axes: (tuple(axes),), "list": lambda axes: (list(axes),),
+}
+
+
+@pytest.mark.parametrize("form", _AXES_FORMS)
+@pytest.mark.parametrize("axes", [(1, 2, 0), (0, 2, 1), (-1, 0, 1), (2, -2, 0)], ids=str)
+def test_transpose_method_matches_torch(lunar, ops_backend, axes, form):
+    """D-146: x.transpose((1, 2, 0)) equals x.transpose(1, 2, 0), as with a shape in reshape."""
+    x, ref_x = lunar.Tensor(_X, requires_grad=True), to_torch(_X, requires_grad=True)
+    out, ref = x.transpose(*_AXES_FORMS[form](axes)), ref_x.permute(axes)
+    upstream = np.random.default_rng(9).normal(size=ref.shape)
+    out.backward(ops_backend.xp.asarray(upstream))
+    ref.backward(to_torch(upstream))
+    assert_close_torch(out, ref)
+    assert_close_torch(x.grad, ref_x.grad)
+
+
+@pytest.mark.parametrize("form", _AXES_FORMS)
+@pytest.mark.parametrize("axes", [(0,), (1, 0), (0, 1, 2, 0), (0, 0, 1), (0, -3, 1), (0, 1, 3)], ids=str)
+def test_transpose_method_rejects_wrong_axes(lunar, ops_backend, axes, form):
+    x = lunar.Tensor(_X, requires_grad=True)
+    with pytest.raises(ValueError):
+        x.transpose(*_AXES_FORMS[form](axes))
+
+
+@pytest.mark.parametrize("arguments", [
+    ((0, 1), (2,)), ((0, 1, 2), (0, 1, 2)), ([0, 1], [2]), ((0, 1), 2), (((0, 1, 2),),),
+], ids=str)
+def test_transpose_method_takes_one_sequence(lunar, ops_backend, arguments):
+    with pytest.raises((TypeError, ValueError)):
+        lunar.Tensor(_X, requires_grad=True).transpose(*arguments)
+
+
+def _axis_forms(axis):
+    """Yield the axis as given and in every other type that reductions accept (D-142)."""
+    from lunarlearn.core.backend import backend
+
+    yield axis
+    if axis is None:
+        return
+    for xp in dict.fromkeys((np, backend.xp)):
+        yield xp.array(axis, dtype="int64")
+    if isinstance(axis, tuple):
+        yield list(axis)
+        yield list(np.array(axis, dtype="int64"))
+    else:
+        yield np.int64(axis)
+
+
+@pytest.mark.parametrize("keepdims", [False, True])
+@pytest.mark.parametrize("axis", [None, 0, -1, (), (1,), (0, 2), (0, -1), (0, 1, 2)], ids=str)
+@pytest.mark.parametrize("name", ["all", "any"])
+def test_all_and_any_match_numpy(lunar, ops_backend, name, axis, keepdims):
+    # One element decides the result of its slice, so a wrong axis changes the result.
+    values = np.full((3, 2, 4), name == "all")
+    values[0, 1, 2] = name == "any"
+    expected = getattr(np, name)(values, axis=axis, keepdims=keepdims)
+    if axis is not None and axis != (0, 1, 2):
+        assert expected.any() and not expected.all()
+    # Numbers count as true unless they are zero.
+    for x in (lunar.Tensor(values, dtype=bool), lunar.Tensor(values * -1.5, requires_grad=True)):
+        for form in _axis_forms(axis):
+            for out in (getattr(x, name)(form, keepdims), getattr(x, name)(keepdims=keepdims, axis=form)):
+                assert out.dtype == bool and not out.requires_grad
+                assert out.device == ops_backend.get_device()
+                assert out.shape == np.shape(expected)
+                np.testing.assert_array_equal(out.numpy(), expected)
+
+
+@pytest.mark.parametrize("name", ["all", "any"])
+def test_all_and_any_of_a_scalar(lunar, ops_backend, name):
+    """A scalar has no axes, but every reduction accepts 0 and -1 for its single element."""
+    for value in (0.0, 2.0):
+        for axis in (None, 0, -1, ()):
+            out = getattr(lunar.Tensor(value), name)(axis)
+            assert out.shape == () and out.item() is bool(value)
+
+
+@pytest.mark.parametrize(("axis", "error"), [
+    (1.5, TypeError), (0.0, TypeError), ("1", TypeError), (True, TypeError), (False, TypeError),
+    ((0, 1.5), TypeError), ([True, False], TypeError), (np.array([True, False]), TypeError),
+    (np.array([0.0, 1.0]), TypeError), (((0, 1),), TypeError),
+    ((1, 1), ValueError), ([0, -3], ValueError), (3, ValueError), ((0, 3), ValueError), (-4, ValueError),
+], ids=str)
+@pytest.mark.parametrize("name", ["all", "any"])
+def test_all_and_any_reject_wrong_axes(lunar, ops_backend, name, axis, error):
+    x = lunar.Tensor(_X > 1, dtype=bool)
+    values = [axis]
+    if isinstance(axis, np.ndarray):
+        values.append(ops_backend.xp.asarray(axis))
+    for value in values:
+        with pytest.raises(error, match=r"\baxis\b" if error is TypeError else None):
+            getattr(x, name)(value)

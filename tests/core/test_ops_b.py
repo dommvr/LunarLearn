@@ -1139,7 +1139,19 @@ def test_wrong_roll_axes_fail_in_forward(ops_backend, kind, value, error):
 # ======================================================
 # Integer types of axes and shifts (F5.1-C)
 # ======================================================
+def _torch_unsqueeze(x, axes):
+    """Insert axes given as positions in the result. torch.unsqueeze takes one at a time."""
+    if isinstance(axes, int):
+        return x.unsqueeze(axes)
+    rank = x.ndim + len(axes)
+    for axis in sorted(axis % rank for axis in axes):
+        x = x.unsqueeze(axis)
+    return x
+
+
 _INTEGER_CALLS = {
+    "expand_dims": (lambda ops, x, v: ops.expand_dims(x, axis=v), _torch_unsqueeze),
+    "unsqueeze": (lambda ops, x, v: ops.unsqueeze(x, axis=v), _torch_unsqueeze),
     "sum": (lambda ops, x, v: ops.sum(x, axis=v), lambda x, v: x.sum(v)),
     "max": (lambda ops, x, v: ops.max(x, axis=v), lambda x, v: x.amax(v)),
     "cumsum": (lambda ops, x, v: ops.cumsum(x, axis=v), lambda x, v: x.cumsum(v)),
@@ -1445,4 +1457,127 @@ def test_one_repeat_count_in_an_array(ops_backend, axis):
     out.backward(ops_backend.xp.asarray(upstream))
     ref.backward(to_torch(upstream))
     assert_close_torch(out, ref)
+    assert_close_torch(x.grad, ref_x.grad)
+
+
+# ======================================================
+# New axes and the sections of split (K-684, K-685, D-148)
+# ======================================================
+_INSERTING = ("expand_dims", "unsqueeze")
+
+
+def _inserted_axes_cases():
+    for device, kind, marks in _device_kinds(("tuple", "list", "numpy", "cupy", "numpy-0d", "cupy-0d")):
+        if kind == "cupy-0d" and device == "cpu":
+            continue
+        for axes in (0, 3, -1, -4) if kind.endswith("0d") else ((1,), (-1,), (0, 2), (-1, 0), (4, -5, 2)):
+            yield pytest.param(device, kind, axes, marks=marks, id=f"{device}-{kind}-{axes}")
+
+
+@pytest.mark.parametrize("name", _INSERTING)
+@pytest.mark.parametrize(
+    ("ops_backend", "kind", "axes"), list(_inserted_axes_cases()), indirect=["ops_backend"]
+)
+def test_inserted_axes_of_any_type(ops_backend, name, kind, axes):
+    """An axis counts in the result, so 3 and -4 are valid for three dimensions."""
+    from lunarlearn.core.tensor import ops
+
+    ref_x = to_torch(_REDUCED, requires_grad=True)
+    ref = _torch_unsqueeze(ref_x, axes)
+    upstream = _upstreams((ref,), np.float64)[0]
+    ref.backward(to_torch(upstream))
+    for argument in (axes, _number(kind, axes) if kind.endswith("0d") else _sequence(kind, axes)):
+        x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
+        out = getattr(ops, name)(x, argument)
+        assert out.shape == tuple(ref.shape)
+        out.backward(ops_backend.xp.asarray(upstream))
+        assert_close_torch(out, ref)
+        assert_close_torch(x.grad, ref_x.grad)
+
+
+_WRONG_NEW_AXES = {
+    "true": True,
+    "false": False,
+    "bools-in-list": [True, False],
+    "bools-in-tuple": (True, False),
+    "fraction": 1.5,
+    "zero-float": 0.0,
+    "fraction-in-tuple": (0, 1.5),
+    "string": "1",
+    "string-in-list": ["1"],
+    "nested": ((0, 1),),
+    "bool-0d": np.array(True),
+    "float-0d": np.array(0.0),
+    "bool-array": np.array([True, False]),
+    "float-array": np.array([0.0, 1.0]),
+}
+
+
+@pytest.mark.parametrize("name", _INSERTING)
+@pytest.mark.parametrize("kind", _WRONG_NEW_AXES)
+def test_wrong_new_axes_name_the_argument(ops_backend, name, kind):
+    from lunarlearn.core.tensor import ops
+
+    value = _WRONG_NEW_AXES[kind]
+    x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
+    for wrong in (value, ops_backend.xp.asarray(value)) if isinstance(value, np.ndarray) else (value,):
+        with pytest.raises(TypeError, match=r"\baxis\b"):
+            getattr(ops, name)(x, wrong)
+
+
+@pytest.mark.parametrize("name", _INSERTING)
+@pytest.mark.parametrize("axes", [4, -5, (0, 5), (1, 1), [0, -5]], ids=str)
+def test_new_axes_out_of_range(ops_backend, name, axes):
+    from lunarlearn.core.tensor import ops
+
+    x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
+    with pytest.raises((IndexError, ValueError)):
+        getattr(ops, name)(x, axes)
+
+
+@pytest.mark.parametrize("requires_grad", [False, True])
+@pytest.mark.parametrize("kind", _WRONG_REPEATS)
+def test_sections_must_be_integers(ops_backend, kind, requires_grad):
+    """K-685: split rounded 2.7 down to two parts."""
+    from lunarlearn.core.tensor import ops
+
+    x = _lunar_tensor(ops_backend, _REDUCED, requires_grad=requires_grad)
+    sections = _WRONG_REPEATS[kind]
+    arrays = isinstance(sections, np.ndarray)
+    for wrong in (sections, ops_backend.xp.asarray(sections)) if arrays else (sections,):
+        with pytest.raises(TypeError, match=r"\bsections\b"):
+            ops.split(x, wrong, axis=1)
+
+
+def _section_cases():
+    for device, marks in (("cpu", []), ("gpu", [pytest.mark.gpu])):
+        for sections in (3, (1, 3), (2, -1)):
+            for kind in ("python", "list", "numpy", "numpy-numbers"):
+                yield pytest.param(device, kind, sections, marks=marks, id=f"{device}-{kind}-{sections}")
+
+
+@pytest.mark.parametrize(
+    ("ops_backend", "kind", "sections"), list(_section_cases()), indirect=["ops_backend"]
+)
+def test_integer_sections(ops_backend, kind, sections):
+    from lunarlearn.core.tensor import ops
+
+    if isinstance(sections, int):
+        # CuPy needs a number for the count of parts, so an array without axes works only on CPU.
+        zero_dim = np.array(3) if ops_backend.get_device() == "cpu" else 3
+        argument = {"numpy": zero_dim, "numpy-numbers": np.int64(3)}.get(kind, sections)
+    elif kind == "numpy-numbers":
+        argument = tuple(np.array(sections))
+    else:
+        argument = sections if kind == "python" else _sequence(kind, sections)
+    x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
+    ref_x = to_torch(_REDUCED, requires_grad=True)
+    outputs = ops.split(x, argument, axis=1)
+    references = ref_x.tensor_split(sections, 1)
+    assert len(outputs) == len(references) == 3
+    upstreams = _upstreams(references, np.float64)
+    _project(ops_backend, outputs, upstreams).backward()
+    sum((ref * to_torch(g)).sum() for ref, g in zip(references, upstreams, strict=True)).backward()
+    for out, ref in zip(outputs, references, strict=True):
+        assert_close_torch(out, ref)
     assert_close_torch(x.grad, ref_x.grad)

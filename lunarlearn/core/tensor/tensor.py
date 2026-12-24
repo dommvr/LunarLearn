@@ -430,11 +430,20 @@ class Tensor(Stateful):
     # ======================================================
     def reshape(self, *shape):
         """
-        Returns a reshaped view of the tensor.
+        Return a tensor with the same elements in another shape.
+
         Args:
-            *shape: target shape (tuple or ints).
+            *shape (int or tuple of int): Lengths of the new axes, as separate numbers or as one
+                sequence. NumPy integers are accepted too. One length may be -1, which is then
+                computed from the others. Without arguments the result is a scalar.
+
+        Returns:
+            Tensor: Result of ops.reshape. The elements keep their order.
+
+        Example:
+            x.reshape(2, -1)  # the same as x.reshape((2, -1))
         """
-        return ops.reshape(self, shape if isinstance(shape[0], int) else shape[0])
+        return ops.reshape(self, shape[0] if len(shape) == 1 else shape)
 
     def flatten(self, start_dim: int = 0, end_dim: int = -1):
         """Flatten tensor into 1D view."""
@@ -443,10 +452,23 @@ class Tensor(Stateful):
     def transpose(self, *shape):
         """
         Permute the axes of the tensor.
+
         Args:
-            *shape (int): the axes of this tensor in their new order. Without arguments
-                the order of all axes is reversed.
+            *shape (int or tuple of int): Axes of this tensor in their new order, as separate
+                numbers or as one tuple or list. Negative axes count from the end. Without
+                arguments the order of all axes is reversed.
+
+        Returns:
+            Tensor: Result of ops.transpose. Axis i of the result is axis shape[i] of this tensor.
+
+        Raises:
+            ValueError: If an axis is missing, repeated or outside the rank of the tensor.
+
+        Example:
+            x.transpose(0, 2, 1)  # the same as x.transpose((0, 2, 1))
         """
+        if len(shape) == 1 and isinstance(shape[0], (tuple, list)):
+            return ops.transpose(self, axes=shape[0])
         return ops.transpose(self, axes=shape or None)
 
     @property
@@ -484,10 +506,40 @@ class Tensor(Stateful):
         return ops.logsumexp(self, axis=axis, keepdims=keepdims)
 
     def all(self, axis=None, keepdims=False):
-        """Returns True if all elements evaluate to True."""
+        """
+        Test whether every element is true, i.e. not zero.
+
+        Args:
+            axis (int, sequence of int or 1-D integer array, optional): Axis or axes to reduce.
+                Defaults to None, which reduces the whole tensor.
+            keepdims (bool): Retain the reduced axes with length one. Defaults to False.
+
+        Returns:
+            Tensor: Boolean tensor on the same device, without gradient history.
+
+        Raises:
+            TypeError: If `axis` contains a value that is not an integer, e.g. 1.5 or True.
+            ValueError: If an axis is repeated or outside the rank of the tensor.
+        """
+        axis = ops._reduction_axis(self, axis)
         return Tensor(self.data.all(axis=axis, keepdims=keepdims), dtype=bool, device=self.device)
     def any(self, axis=None, keepdims=False):
-        """Returns True if any element evaluates to True."""
+        """
+        Test whether at least one element is true, i.e. not zero.
+
+        Args:
+            axis (int, sequence of int or 1-D integer array, optional): Axis or axes to reduce.
+                Defaults to None, which reduces the whole tensor.
+            keepdims (bool): Retain the reduced axes with length one. Defaults to False.
+
+        Returns:
+            Tensor: Boolean tensor on the same device, without gradient history.
+
+        Raises:
+            TypeError: If `axis` contains a value that is not an integer, e.g. 1.5 or True.
+            ValueError: If an axis is repeated or outside the rank of the tensor.
+        """
+        axis = ops._reduction_axis(self, axis)
         return Tensor(self.data.any(axis=axis, keepdims=keepdims), dtype=bool, device=self.device)
 
     # ======================================================

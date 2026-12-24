@@ -2209,6 +2209,7 @@ def _split_impl(a: Tensor, sections, axis=0):
     a = ensure_tensor(a)
     xp = _array_module(a)
     axis = _integer(axis, "axis")
+    _check_integers(sections, "sections")
     data_splits = xp.array_split(a.data, sections, axis=axis)
     axis %= a.ndim
     if np.ndim(sections) == 0:
@@ -2242,15 +2243,16 @@ def split(a: Tensor, sections, axis=0):
 
     Args:
         a (Tensor): Input tensor to split.
-        sections (int or sequence): Number of parts, as even as possible, or
-            explicit split indices.
+        sections (int, sequence of int or 1-D NumPy integer array): Number of parts, as even as
+            possible, or explicit split indices.
         axis (int or integer array without axes, optional): Axis to split along. Defaults to 0.
 
     Returns:
         list[Tensor]: Parts of the input along the specified axis.
 
     Raises:
-        TypeError: If `axis` is not one integer, e.g. a list, a fraction or True.
+        TypeError: If `axis` is not one integer, or `sections` contains a value that is not an
+            integer, e.g. 2.7 or True.
         IndexError: If `axis` is outside the input rank.
     """
     return dispatch_amp("split", _split_impl, a, sections, axis=axis)
@@ -2294,9 +2296,7 @@ def squeeze(a: Tensor, axis=None) -> Tensor:
 def _expand_dims_impl(a: Tensor, axis, *, name="expand_dims") -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
-    if isinstance(axis, list):
-        axis = tuple(axis)
-    data = xp.expand_dims(a.data, axis=axis)
+    data = xp.expand_dims(a.data, axis=_integers(axis, "axis"))
     out = Tensor(data, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = name
@@ -2312,14 +2312,20 @@ def _expand_dims_impl(a: Tensor, axis, *, name="expand_dims") -> Tensor:
 
 def unsqueeze(a: Tensor, axis: int) -> Tensor:
     """
-    Insert a new axis of length one at the specified position.
+    Insert one or more axes of length one into a tensor, like `expand_dims`.
 
     Args:
         a (Tensor): Input tensor.
-        axis (int): Position where a new axis will be inserted.
+        axis (int, sequence of int or 1-D integer array): Positions of the new axes in the
+            output shape. Negative positions count from the end of that shape.
 
     Returns:
-        Tensor: Tensor with an added dimension of size 1.
+        Tensor: Result with one additional dimension for each requested axis.
+
+    Raises:
+        TypeError: If `axis` contains a value that is not an integer, e.g. 1.5 or True.
+        ValueError: If an axis is specified more than once.
+        IndexError: If an axis is outside the output rank.
     """
     return dispatch_amp("unsqueeze", _expand_dims_impl, a, axis, name="unsqueeze")
 
@@ -2329,13 +2335,14 @@ def expand_dims(a: Tensor, axis) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        axis (int, tuple or list of int): Positions in the output shape.
-            Negative positions count from the end of that shape.
+        axis (int, sequence of int or 1-D integer array): Positions of the new axes in the
+            output shape. Negative positions count from the end of that shape.
 
     Returns:
         Tensor: Result with one additional dimension for each requested axis.
 
     Raises:
+        TypeError: If `axis` contains a value that is not an integer, e.g. 1.5 or True.
         ValueError: If an axis is specified more than once.
         IndexError: If an axis is outside the output rank.
     """
