@@ -457,10 +457,12 @@ W `linear` test z markerem `gpu`: `LogisticRegression` z AMP, skala rośnie wed�
 K-426 w `linear`: `LogisticRegression.fit` zmienia kształt cech przed pętlą, więc druga iteracja wpada na zwolniony graf. Odłączyć cechy przed zmianą kształtu.
 Test: co najmniej dwie iteracje dla wektora z `requires_grad=True` i dla macierzy obliczonej z innego tensora, na CPU i GPU (marker `gpu`).
 K-224: `KMeans` i `MiniBatchKMeans` nie działają na GPU, więc w `cluster` potrzebny jest też test z markerem `gpu`.
-Z-181 (rdzeń, T+N): K-653 i K-654 dołączyć do pierwszego zadania F5, które zmienia `core/tensor/ops.py`, w osobnych commitach. Gdy żadne go nie zmienia, małe osobne zadanie na początku F5.
+Z-181 i Z-182 (rdzeń, T+N): K-653, K-654 i K-655 dołączyć do pierwszego zadania F5, które zmienia `core/tensor/ops.py`, w osobnych commitach. Gdy żadne go nie zmienia, małe osobne zadanie na początku F5.
 K-653: `_nll_loss_impl` przekazuje do `_apply_activation_hooks` także `target`. Test już jest (`test_index_tensor_hook_runs_once`, xfail dla `nll_loss`).
 K-654: `sum`, `mean`, `max`, `min`, `var` i `std` z listą osi oraz `roll` z tablicą CuPy na GPU padają dopiero w `backward`. Zamienić argument na krotkę albo odrzucić go w forwardzie z czytelnym błędem,
 tak samo na CPU i GPU. Najpierw testy z `xfail(strict=True)` na CPU i GPU, wyrocznia: ten sam wynik i gradient co dla krotki. Krotki i liczby bez zmian.
+K-655 (naprawiać razem z K-654): `max`, `min` i `norm` z `ord=±inf` przy `keepdims=True` na GPU czytają listę osi w backwardzie (`_count_ties`), więc jej zmiana przed `backward` daje zły gradient bez ostrzeżenia.
+Wspólna poprawka: `_reduction_axis` zamienia listę albo tablicę osi na krotkę (albo odrzuca ją w forwardzie). Test z `xfail(strict=True, reason="K-655")` i markerem `gpu` według `test_changed_sequence_keeps_the_gradient`, dane z remisami.
 
 ### F6 — Dane  *(szkic)*
 
@@ -2662,9 +2664,9 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F4 (§4): uruchom przykład 02 przez 2 epoki z `ModelCheckpoint`, `EarlyStopping` i metryką z F4.7, przerwij po epoce 1 i wznów z pliku
   w nowym procesie (lokalnie, GTX 1060 albo CPU, bez poda); wynik porównaj z przebiegiem bez przerwy;
-- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608, K-611–K-643, K-645, K-646 i K-649–K-652 są zamknięte, a D-123–D-127, D-134, D-136, D-137 pkt 1 i D-138 (z uzupełnieniami Z-166, Z-171, Z-172, Z-173, Z-175, Z-177, Z-178 i Z-179) wdrożone i opisane. K-653 i K-654 mogą zostać otwarte (Z-181, F5);
+- sprawdź, czy K-023, K-234, K-272, K-286, K-302, K-305, K-328, K-398, K-447, K-471, K-574, K-581–K-593, K-608, K-611–K-643, K-645, K-646 i K-649–K-652 są zamknięte, a D-123–D-127, D-134, D-136, D-137 pkt 1 i D-138 (z uzupełnieniami Z-166, Z-171, Z-172, Z-173, Z-175, Z-177, Z-178 i Z-179) wdrożone i opisane. K-653, K-654 i K-655 mogą zostać otwarte (Z-181, Z-182, F5);
 - rozpisz F5 (klasyczne ML) na podstawie szkicu z §4: tabela i sekcja „Faza F5” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F5. Przed promptami
-  wykonaj sondę każdego podpakietu `ml/` wobec scikit-learn (także K-224 i K-426). Umieść też Z-181 (K-653 i K-654) według szkicu F5: w pierwszym zadaniu, które zmienia `core/tensor/ops.py`, albo jako małe zadanie T+N na początku F5;
+  wykonaj sondę każdego podpakietu `ml/` wobec scikit-learn (także K-224 i K-426). Umieść też Z-181 i Z-182 (K-653, K-654 i K-655) według szkicu F5: w pierwszym zadaniu, które zmienia `core/tensor/ops.py`, albo jako małe zadanie T+N na początku F5;
 - oceń zadanie [PLAN] F4.3 (podział na sesje, przeglądy po sesjach) i zasadę wspólnego kontraktu przed T (D-129);
 - porównaj pomiar po F4.10g z F4.10 (tabele w STATUS.md; `scripts/benchmark.py --device gpu --suite models --amp both`, jeśli jest pod) i zaproponuj Z dla dalszych
   optymalizacji: [PLAN] kerneli CUDA w F8 (wybór operacji), D-126;
@@ -2825,3 +2827,4 @@ Commit: "W{n}: ...".
 | 2026-12-23 | F4.10e-C: nowy pkt 5 (K-651, Z-178) w F4.10g i w przeglądzie F4.10g-C, w tabeli F4 i §6. K-651 i Z-178 na liście F4.11. | Właściciel przyjął Z-178. Zmiana tensora etykiet przed `backward` daje dziś zły gradient bez ostrzeżenia. To ten sam mechanizm co K-649 i K-650, więc naprawa idzie w tym samym zadaniu, w osobnym commicie. |
 | 2026-12-23 | F4.10f-C: nowy pkt 6 (docstring `_col2im_batched`, Z-179) w F4.10g i w przeglądzie F4.10g-C, w tabeli F4 i §6. Z-179 na liście F4.11. | Właściciel przyjął Z-179. col2im po F4.10f potrzebuje ok. 2× pamięci obrazu zamiast 1×, a docstring tego nie mówi. To jedno zdanie bez zmiany działania, więc nie wymaga osobnego zadania. |
 | 2026-12-24 | F4.10g: Z-181 (K-653, K-654) w szkicu F5 i w prompcie F4.11, Z-180 (odczyty norm w `LAMB` i `AdaNorm`) w szkicu F8. K-652 w tabeli F4 i na liście F4.11. | Właściciel przyjął Z-180 i Z-181 zgodnie z rekomendacjami. K-653 i K-654 nie psują wyników ani gradientów, więc nie blokują F4.11. Odczyty norm to ok. 27% kroku obu klas na GPU, ale M1–M3 ich nie używają, więc zmiana czeka na optymalizacje GPU w F8. |
+| 2026-12-24 | F4.10g-C: K-655 (Z-182) dołączone do Z-181 w szkicu F5 i w prompcie F4.11. | Właściciel przyjął Z-182. Pozostałość K-650: na GPU `max`, `min` i `norm(±inf)` z listą osi i `keepdims=True` dają zły gradient bez ostrzeżenia, gdy lista zmieni się przed `backward`. Naprawia to ta sama zmiana co K-654. Przypadek jest rzadki, więc nie blokuje F4.11. |
