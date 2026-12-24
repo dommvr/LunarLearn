@@ -13,7 +13,7 @@ from lunarlearn.nn.deepsupervision import AuxiliaryClassifier, DeepSupervision
 from lunarlearn.nn.layers import Dense
 from lunarlearn.nn.loss import CrossEntropy
 from lunarlearn.nn.optim.optimizers import SGD
-from lunarlearn.nn.optim.schedulers import FixedStep
+from lunarlearn.nn.optim.schedulers import FixedStep, LinearWarmup
 from lunarlearn.train.scheduler_manager import SchedulerManager
 from lunarlearn.train.trainer import Trainer
 from tests.core.ops_checks import ops_backend as ops_backend
@@ -252,11 +252,15 @@ def test_overfit_batch(training):
 # Review F3.18N-C (D-076): shared heads, repeated train calls and AMP.
 
 
-def _joint_sgd(weights, heads, batches, accumulation=1, clip=None):
-    """Update torch parameters in place by SGD on main + 0.6 * (0.25 * early + 0.75 * late)."""
+def _joint_sgd(weights, heads, batches, accumulation=1, clip=None, scales=()):
+    """Update torch parameters in place by SGD on main + 0.6 * (0.25 * early + 0.75 * late).
+
+    scales holds pairs of a parameter and the factor of its learning rate.
+    """
     # A head shared with the model appears once, so it gets one summed update.
     params = list({id(p): p for pair in (*weights, *heads) for p in pair}.values())
-    optimizer = torch.optim.SGD(params, lr=0.1)
+    factors = {id(p): factor for p, factor in scales}
+    optimizer = torch.optim.SGD([{"params": [p], "lr": 0.1 * factors.get(id(p), 1)} for p in params])
     for i in range(0, len(batches), accumulation):
         group = batches[i:i + accumulation]
         optimizer.zero_grad()
@@ -398,3 +402,102 @@ def test_auxiliary_checkpoint_keeps_destination_loss(lunar, tmp_path):
         head.scheduler.step()
         other.scheduler.step()
         assert other.weight == head.weight
+
+
+# Schedulers of layers and parameters inside the heads (K-693, D-151).
+
+_K693 = pytest.mark.xfail(strict=True, reason="K-693")
+
+
+@pytest.mark.parametrize("resume", [False, True], ids=["whole", "resumed"])
+@pytest.mark.parametrize("position", [0, 1], ids=["early", "late"])
+@pytest.mark.parametrize("owner", ["layer", "W", "b"])
+@_K693
+def test_schedules_inside_heads(training, tmp_path, owner, position, resume):
+    import lunarlearn
+
+    batch = _batch(6)
+    trainer, layers = training
+    weights = _initialized(trainer, layers, batch[0])
+    initial = trainer.state_dict()
+    path = tmp_path / "heads.npz"
+    rates = []
+
+    def build():
+        trainer, layers = _trainer()
+        _initialized(trainer, layers, batch[0])
+        trainer.load_state_dict(initial)
+        head = layers[3 + position]
+        target = head if owner == "layer" else getattr(head, owner)
+        target.scheduler = LinearWarmup(target, "lr_scale", warmup_epochs=4, total_epochs=8)
+        trainer.register_hook("on_batch_start", lambda trainer, **kwargs: rates.append(float(target.lr_scale)))
+        return trainer, layers
+
+    trainer, layers = build()
+    if resume:
+        trainer.train([batch], epochs=2, train_amp=False)
+        lunarlearn.save(trainer, path)
+        trainer, layers = build()
+        trainer.load_state_dict(lunarlearn.load(path))
+    trainer.train([batch], epochs=4, train_amp=False)
+    assert rates == pytest.approx([0.25, 0.5, 0.75, 1])
+
+    w, b = weights[3 + position]
+    scheduled = {"layer": (w, b), "W": (w,), "b": (b,)}[owner]
+    for epoch in range(4):
+        _joint_sgd(weights[:3], weights[3:], [batch], scales=[(p, (epoch + 1) / 4) for p in scheduled])
+    for layer, expected in zip(layers, weights, strict=True):
+        assert_close_torch(layer.W, expected[0])
+        assert_close_torch(layer.b, expected[1])
+
+
+@pytest.mark.parametrize("shared", [pytest.param("head", marks=_K693), "model"])
+def test_schedules_of_shared_head_step_once(training, shared):
+    first, second, final, late = Dense(4, activation="tanh"), Dense(4, activation="tanh"), Dense(3), Dense(3)
+    trainer = Trainer(Sequential(first, second, final), SGD(0.1), CrossEntropy(eps=0))
+    trainer.deep_supervision = DeepSupervision(global_weight=0.6)
+    head = late if shared == "head" else final
+    trainer.deep_supervision.add([
+        AuxiliaryClassifier(0, head, CrossEntropy(eps=0), weight=0.25),
+        AuxiliaryClassifier(1, late, CrossEntropy(eps=0), weight=0.75),
+    ])
+    batch = _batch(4)
+    weights = _initialized(trainer, (first, second, final, late), batch[0])
+    head.scheduler, head.W.scheduler = _Recorder(), _Recorder()
+    trainer.train([batch], epochs=1, train_amp=False)
+    trainer.train([batch], epochs=3, train_amp=False)
+    assert head.scheduler.epochs == [0, 1, 2] and head.W.scheduler.epochs == [0, 1, 2]
+    _joint_sgd(weights[:3], (weights[3 if shared == "head" else 2], weights[3]), [batch] * 3)
+    for layer, expected in zip((first, second, final, late), weights, strict=True):
+        assert_close_torch(layer.W, expected[0])
+        assert_close_torch(layer.b, expected[1])
+
+
+@_K693
+def test_manager_collects_shared_head_once(lunar):
+    """SchedulerManager also works without a Trainer, which removes repeated schedulers itself."""
+    head = Dense(3)
+    head(_batch(2)[0])
+    ds = DeepSupervision()
+    ds.add([AuxiliaryClassifier(level, head, CrossEntropy(eps=0)) for level in (0, 1)])
+    head.scheduler, head.W.scheduler = _Recorder(), _Recorder()
+    manager = SchedulerManager(deep_supervision=ds)
+    manager.auto_register_all()
+    manager.step(epoch=0)
+    assert head.scheduler.epochs == [0] and head.W.scheduler.epochs == [0]
+
+
+@pytest.mark.parametrize("event", ["on_epoch_start", "on_epoch_end"])
+@_K693
+def test_head_schedule_assigned_during_training(training, event):
+    """A lazy head gets its weights in the first batch, so their scheduler can come only later."""
+    trainer, layers = training
+    head, schedule = layers[3], _Recorder()
+
+    def assign(trainer, epoch, **kwargs):
+        if epoch == 1:
+            head.W.scheduler = schedule
+
+    trainer.register_hook(event, assign)
+    trainer.train([_batch(4)], epochs=4, train_amp=False)
+    assert schedule.epochs == ([1, 2, 3] if event == "on_epoch_start" else [2, 3])

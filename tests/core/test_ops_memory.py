@@ -1509,3 +1509,130 @@ def test_array_as_slice_bound_holds_one_integer(lunar, ops_device, bound):
     for index in (slice(bound, None), slice(None, bound), slice(None, None, bound)):
         with pytest.raises(TypeError):
             x[index]
+
+
+# ======================================================
+# Epsilon with axes and types of slice bounds (K-690, K-691, D-151)
+# ======================================================
+_EPSILON_LABELS = np.array([2, 1, 3])
+_EPSILON_CALLS = {
+    "log_softmax": _COEFFICIENTS["log_softmax"][:2],
+    "cross_entropy": (
+        lambda ops, x, v: ops.cross_entropy(x, ops._array_module(x).asarray(_EPSILON_LABELS), epsilon=v),
+        lambda x, v: -_torch_log_softmax(x, v)[torch.arange(3), torch.tensor(_EPSILON_LABELS)].mean(),
+    ),
+}
+
+
+# With epsilon 0 the probabilities sum to 1, so the additional term of the peak is zero up to
+# rounding. Reading a positive value too late is therefore harmless, but zero loses that term.
+@pytest.mark.parametrize(
+    ("value", "changed"),
+    [pytest.param(0.5, 0.0, marks=pytest.mark.xfail(strict=True, reason="K-691")), (0.0, 0.5)],
+)
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("shape", [(1,), (1, 1)], ids=str)
+@pytest.mark.parametrize("name", _EPSILON_CALLS)
+def test_changed_epsilon_with_axes_keeps_the_gradient(lunar, ops_device, name, shape, dtype, value, changed):
+    """K-691: backward chose its formula by the value that epsilon had after the change."""
+    from lunarlearn.core.backend import backend
+
+    call, reference = _EPSILON_CALLS[name]
+    lunar.set_dtype(dtype)
+    ref_x = to_torch(_COEFFICIENT_INPUT.astype(dtype), requires_grad=True)
+    ref = reference(ref_x, value)
+    upstream = np.asarray(np.random.default_rng(4).normal(size=ref.shape), dtype=dtype)
+    ref.backward(to_torch(upstream))
+    results = []
+    for epsilon in (value, backend.xp.full(shape, value, dtype=dtype)):
+        x = lunar.Tensor(_COEFFICIENT_INPUT, dtype=dtype, requires_grad=True)
+        out = call(lunar.ops, x, epsilon)
+        if backend.is_array(epsilon):
+            epsilon[...] = changed
+        out.backward(backend.xp.asarray(upstream))
+        results.append((out, x.grad))
+    for actual, expected, oracle in zip(results[1], results[0], (ref, ref_x.grad), strict=True):
+        assert_close_torch(expected, oracle)
+        assert_close_torch(actual, oracle)
+
+
+@pytest.mark.xfail(strict=True, reason="K-691")
+@pytest.mark.parametrize("name", _EPSILON_CALLS)
+def test_epsilon_is_copied_only_for_backward(lunar, name):
+    from lunarlearn.core.backend import backend
+
+    copies = []
+
+    class Epsilon(np.ndarray):
+        def copy(self, *args, **kwargs):
+            copies.append(1)
+            return np.array(self, *args, **kwargs)
+
+    for tracked in (False, True):
+        x = lunar.Tensor(_COEFFICIENT_INPUT, requires_grad=tracked)
+        for grad_mode in (backend.no_grad, backend.enabled_grad):
+            copies.clear()
+            with grad_mode():
+                out = _EPSILON_CALLS[name][0](lunar.ops, x, np.array([0.5]).view(Epsilon))
+            assert out.requires_grad == (tracked and grad_mode is backend.enabled_grad)
+            assert len(copies) == out.requires_grad
+
+
+# One wrong bound next to correct ones, so a check that skips one position is found.
+_BOUND_POSITIONS = {
+    "start": lambda v: slice(v, 5, 2), "stop": lambda v: slice(0, v, 1), "step": lambda v: slice(0, 5, v),
+    "only-start": lambda v: slice(v, None), "only-stop": lambda v: slice(None, v), "only-step": lambda v: slice(None, None, v),
+}
+_BOUND_PLACES = {
+    "alone": lambda index: index,
+    "tuple": lambda index: (slice(None), index),
+    "after-ellipsis": lambda index: (Ellipsis, index),
+    "with-array": lambda index: (index, np.array([0, 2, 0])),
+}
+
+
+@pytest.mark.parametrize("ops_device", [
+    "cpu", pytest.param("gpu", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-690")]),
+], indirect=True)
+@pytest.mark.parametrize("bound", [1.7, 1.0, np.float64(1.7), np.True_], ids=["1.7", "1.0", "float64", "numpy-bool"])
+@pytest.mark.parametrize("place", _BOUND_PLACES)
+@pytest.mark.parametrize("position", _BOUND_POSITIONS)
+def test_slice_bounds_must_be_integers(lunar, ops_device, position, place, bound):
+    """K-690: CuPy cut the fraction, so x[1.7:] was x[1:] on the GPU and an error on the CPU."""
+    index = _BOUND_PLACES[place](_BOUND_POSITIONS[position](bound))
+    for requires_grad in (False, True):
+        with pytest.raises(TypeError):
+            lunar.Tensor(_SLICED, requires_grad=requires_grad)[index]
+
+
+# Accepted bounds and the same slice written with Python integers.
+_ACCEPTED_BOUNDS = {
+    "numpy": (slice(np.int64(1), np.int8(6), np.uint8(2)), slice(1, 6, 2)),
+    "numpy-negative": (slice(np.int64(-2), np.int32(-7), np.int8(-2)), slice(-2, -7, -2)),
+    "numpy-0d": (slice(np.array(1), np.array(6), np.array(2)), slice(1, 6, 2)),
+    "mixed": (slice(1, np.array(6), np.int64(2)), slice(1, 6, 2)),
+    "none": (slice(None, None, None), slice(0, 7, 1)),
+    "none-reversed": (slice(None, None, np.int64(-1)), slice(6, -8, -1)),
+    "true-start": (slice(True, None), slice(1, None)),
+    "true-stop": (slice(None, True), slice(None, 1)),
+    "true-step": (slice(None, None, True), slice(None, None, 1)),
+    "false-start": (slice(False, 4), slice(0, 4)),
+    "false-stop": (slice(None, False), slice(None, 0)),
+}
+
+
+@pytest.mark.parametrize("place", _BOUND_PLACES)
+@pytest.mark.parametrize("name", _ACCEPTED_BOUNDS)
+def test_accepted_slice_bounds_equal_python_integers(lunar, ops_device, name, place):
+    from lunarlearn.core.backend import backend
+
+    given, plain = map(_BOUND_PLACES[place], _ACCEPTED_BOUNDS[name])
+    expected = _SLICED[plain]
+    upstream = np.random.default_rng(4).normal(size=expected.shape)
+    gradient = np.zeros_like(_SLICED)
+    np.add.at(gradient, plain, upstream)
+    x = lunar.Tensor(_SLICED, requires_grad=True)
+    out = x[given]
+    out.backward(backend.xp.asarray(upstream))
+    np.testing.assert_array_equal(out.numpy(), expected)
+    np.testing.assert_allclose(backend.to_device(x.grad, "cpu"), gradient, rtol=1e-15)

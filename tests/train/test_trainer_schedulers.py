@@ -1,5 +1,6 @@
 """Compare the timing and effects of Trainer schedules with PyTorch CPU."""
 
+from functools import partial
 from unittest.mock import Mock
 
 import numpy as np
@@ -10,8 +11,12 @@ from torch.optim import lr_scheduler as ref
 
 import lunarlearn
 from lunarlearn.nn.container import Sequential
+from lunarlearn.nn.layers.dense import Dense
 from lunarlearn.nn.layers.droppath import DropPath
+from lunarlearn.nn.loss import CrossEntropy
 from lunarlearn.nn.optim import schedulers as s
+from lunarlearn.nn.optim.optimizers import SGD
+from lunarlearn.train.callbacks import Callback, ModelCheckpoint
 from lunarlearn.train.trainer import Trainer
 from tests.helpers import assert_close_torch, to_torch
 from tests.train.test_trainer import _BIAS, _LR, _WEIGHT, _classifier, _data, _loader
@@ -353,3 +358,228 @@ def test_resume_with_late_scheduler(tmp_path, owner, replaced):
         assert tail == pytest.approx(base * factors[start:])
         np.testing.assert_array_equal(other.W.data, layer.W.data)
         np.testing.assert_array_equal(other.b.data, layer.b.data)
+
+
+# Schedulers assigned or replaced while train() runs (K-692, D-151).
+
+_K692 = pytest.mark.xfail(strict=True, reason="K-692")
+
+
+def _once(trainer, event, action, epoch=0, callback=False):
+    """Run an action once: at train start, or at the first given event of a zero-based epoch."""
+    def run(trainer, **logs):
+        if logs.get("epoch", epoch) == epoch and logs.get("batch", 0) == 0:
+            action()
+
+    if callback:
+        # Callbacks of an event run after its hooks.
+        extra = Callback()
+        setattr(extra, event, run)
+        trainer.callbacks.append(extra)
+    else:
+        trainer.register_hook(event, run)
+
+
+def _save_every_epoch(trainer, path):
+    trainer.callbacks.append(ModelCheckpoint(path, save_best_only=False))
+
+
+def _first_epoch(event):
+    """First epoch of a scheduler assigned at an event of epoch 0: this epoch until its batches start."""
+    return 0 if event in ("on_train_start", "on_epoch_start") else 1
+
+
+@pytest.mark.parametrize("callback", [False, True], ids=["hook", "callback"])
+@pytest.mark.parametrize("event", ["on_train_start", "on_epoch_start", "on_batch_end", "on_epoch_end"])
+@pytest.mark.parametrize("owner", ["optimizer", "layer", "parameter"])
+@_K692
+def test_scheduler_assigned_during_training(tmp_path, owner, event, callback):
+    data = _data(6)
+    x, y = map(to_torch, data)
+    first = _first_epoch(event)
+    w, b, opt = _reference(lambda w, b: [{"params": [w]}, {"params": [b]}])
+    factors = [1 if epoch < first else (epoch + 1) / 4 for epoch in range(4)]
+    for factor in factors:
+        opt.param_groups[0]["lr"] = _LR * factor
+        opt.param_groups[1]["lr"] = _LR * (1 if owner == "parameter" else factor)
+        for batch in zip(x.split(3), y.split(3), strict=True):
+            _update(w, b, opt, [batch])
+
+    results = []
+    for saved in (False, True):
+        trainer, layer, target, attr = _owned(owner)
+        base = getattr(target, attr)
+        schedule = _warmup(target, attr)
+        rates = _recorded_rates(trainer, target, attr)
+        _once(trainer, event, partial(setattr, target, "scheduler", schedule), callback=callback)
+        if saved:
+            _save_every_epoch(trainer, tmp_path / "run.npz")
+        trainer.train(_loader(data), epochs=4, train_amp=False)
+        assert rates == pytest.approx([base * factor for factor in factors])
+        assert _epochs(schedule) == list(range(first, 4))
+        _check(layer, w, b)
+        results.append((layer.W.data.copy(), layer.b.data.copy()))
+    for plain, with_saving in zip(*results, strict=True):
+        np.testing.assert_array_equal(with_saving, plain)
+
+
+@pytest.mark.parametrize("saved", [False, True])
+@_K692
+def test_scheduler_of_lazy_parameter(tmp_path, saved):
+    """The parameter exists only from on_train_start, so nobody can assign its scheduler earlier."""
+    layer = Dense(3)
+    trainer = Trainer(Sequential(layer), SGD(learning_rate=_LR), CrossEntropy(eps=0))
+    rates = []
+
+    def assign(trainer, **kwargs):
+        layer.W.scheduler = _warmup(layer.W, "lr_scale")
+
+    def record(trainer, batch, **kwargs):
+        if batch == 0:
+            rates.append(float(layer.W.lr_scale))
+
+    trainer.register_hook("on_train_start", assign)
+    trainer.register_hook("on_batch_start", record)
+    if saved:
+        _save_every_epoch(trainer, tmp_path / "lazy.npz")
+    assert layer.W is None
+    trainer.train(_loader(_data(6)), epochs=4, train_amp=False)
+    assert rates == pytest.approx([0.25, 0.5, 0.75, 1])
+
+
+# The event and epoch of the change, and the first epoch that no longer steps the old scheduler.
+@pytest.mark.parametrize(("event", "epoch", "start"), [
+    ("on_train_start", 0, 0), ("on_epoch_start", 2, 2), ("on_batch_end", 1, 2), ("on_epoch_end", 1, 2),
+])
+@pytest.mark.parametrize("replacement", ["schedule", None])
+@pytest.mark.parametrize("owner", ["optimizer", "layer", "parameter"])
+@_K692
+def test_scheduler_replaced_during_training(tmp_path, owner, replacement, event, epoch, start):
+    for saved in (False, True):
+        trainer, _, target, attr = _owned(owner)
+        initial = getattr(target, attr)
+        base = float(initial)
+        old = target.scheduler = _warmup(target, attr)
+        created = []
+        rates = _recorded_rates(trainer, target, attr)
+
+        def replace(target=target, attr=attr, initial=initial, created=created):
+            setattr(target, attr, initial)
+            if replacement is not None:
+                created.append(_warmup(target, attr))
+            target.scheduler = created[0] if created else None
+
+        _once(trainer, event, replace, epoch)
+        if saved:
+            _save_every_epoch(trainer, tmp_path / "run.npz")
+        trainer.train(_loader(_data(6)), epochs=4, train_amp=False)
+        assert _epochs(old) == list(range(start))
+        for new in created:
+            assert _epochs(new) == list(range(start, 4))
+        warmup = [base * (i + 1) / 4 for i in range(4)]
+        assert rates == pytest.approx(warmup if created else warmup[:start] + [base] * (4 - start))
+        assert old not in trainer.scheduler_manager.schedulers
+
+
+@pytest.mark.parametrize("event", ["on_train_start", "on_epoch_start", "on_batch_end", "on_epoch_end"])
+@pytest.mark.parametrize("assigned", [None, "before", "after"])
+def test_manual_registration_during_training(event, assigned):
+    """A scheduler that is registered by hand and also has an owner still steps once per epoch."""
+    trainer, layer, target, attr = _owned("layer")
+    manual = _warmup(target, attr)
+
+    def register():
+        if assigned == "before":
+            layer.scheduler = manual
+        trainer.scheduler_manager.register(manual)
+        if assigned == "after":
+            layer.scheduler = manual
+
+    _once(trainer, event, register)
+    rates = _recorded_rates(trainer, target, attr)
+    trainer.train(_loader(_data(6)), epochs=4, train_amp=False)
+    first = _first_epoch(event)
+    assert _epochs(manual) == list(range(first, 4))
+    assert rates == pytest.approx([1.0] * first + [(i + 1) / 4 for i in range(first, 4)])
+
+
+@pytest.mark.parametrize("event", ["on_train_start", "on_epoch_start", "on_batch_end", "on_epoch_end"])
+@_K692
+def test_step_scheduler_assigned_during_training(tmp_path, event):
+    # Noam: 16**-0.5 * min((i + 1) * 4**-1.5, (i + 1)**-0.5) at the global update i. Two updates per epoch.
+    start = 2 * _first_epoch(event)
+    expected = [_LR] * start + [min((i + 1) / 8, (i + 1) ** -0.5) / 4 for i in range(start, 8)]
+    for saved in (False, True):
+        trainer, _ = _classifier()
+        optimizer = trainer.optimizer
+        schedule = s.Noam(optimizer, "learning_rate", model_dim=16, warmup_steps=4)
+        schedule.step = Mock(wraps=schedule.step)
+        rates = []
+        trainer.register_hook("on_batch_end", lambda trainer, rates=rates, **kw: rates.append(float(trainer.optimizer.learning_rate)))
+        _once(trainer, event, partial(setattr, optimizer, "scheduler", schedule))
+        if saved:
+            _save_every_epoch(trainer, tmp_path / "step.npz")
+        trainer.train(_loader(_data(6)), epochs=4, train_amp=False)
+        assert rates == pytest.approx(expected)
+        assert _epochs(schedule) == list(range(start, 8))
+
+
+@pytest.mark.parametrize("event", ["on_train_start", "on_epoch_start", "on_batch_end", "on_epoch_end"])
+@_K692
+def test_metric_scheduler_assigned_during_training(tmp_path, event):
+    # The model learns class 0, so the loss on labels of class 1 grows and each metric lowers the rate.
+    data = np.ones((6, 2)), np.zeros(6, dtype=np.int64)
+    val = np.ones((4, 2)), np.ones(4, dtype=np.int64)
+    first = _first_epoch(event)
+    for saved in (False, True):
+        trainer, _ = _classifier()
+        optimizer = trainer.optimizer
+        schedule = s.ReduceLROnPlateau(optimizer, "learning_rate", patience=0, factor=0.5, threshold=0.)
+        schedule.step = Mock(wraps=schedule.step)
+        rates = _epoch_rates(trainer)
+        _once(trainer, event, partial(setattr, optimizer, "scheduler", schedule))
+        if saved:
+            _save_every_epoch(trainer, tmp_path / "metric.npz")
+        trainer.train(_loader(data), _loader(val), epochs=4, train_amp=False, eval_amp=False)
+        metrics = [record["val_loss"] for record in trainer.history.records]
+        assert metrics == sorted(metrics)
+        assert _epochs(schedule) == metrics[first:]
+        _, _, opt = _reference()
+        oracle = ref.ReduceLROnPlateau(opt, patience=0, factor=0.5, threshold=0.)
+        expected = [_LR] * (first + 1)
+        for metric in metrics[first:3]:
+            oracle.step(metric)
+            expected.append(opt.param_groups[0]["lr"])
+        assert rates == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("event", ["on_train_start", "on_epoch_start", "on_epoch_end"])
+@pytest.mark.parametrize("owner", ["optimizer", "layer", "parameter"])
+@_K692
+def test_resume_after_scheduler_assigned_during_training(tmp_path, owner, event):
+    def start():
+        trainer, layer, target, attr = _owned(owner)
+        schedule = s.CosineAnnealing(target, attr, max_epochs=5)
+        _once(trainer, event, partial(setattr, target, "scheduler", schedule))
+        return trainer, layer, _recorded_rates(trainer, target, attr)
+
+    data = _data(6)
+    trainer, layer, rates = start()
+    trainer.train(_loader(data), epochs=4, train_amp=False)
+    source, _, _ = start()
+    path = tmp_path / "resume.npz"
+    _save_every_epoch(source, path)
+    source.train(_loader(data), epochs=2, train_amp=False)
+
+    resumed, other, target, attr = _owned(owner)
+    base = float(getattr(target, attr))
+    target.scheduler = s.CosineAnnealing(target, attr, max_epochs=5)
+    resumed.load_state_dict(lunarlearn.load(path))
+    tail = _recorded_rates(resumed, target, attr)
+    resumed.train(_loader(data), epochs=4, train_amp=False)
+    # Cosine annealing: base * (1 + cos(pi * epoch / 5)) / 2.
+    expected = base * (1 + np.cos(np.pi * np.arange(4) / 5)) / 2
+    assert rates == pytest.approx(expected)
+    assert tail == rates[2:]
+    np.testing.assert_array_equal(other.W.data, layer.W.data)
+    np.testing.assert_array_equal(other.b.data, layer.b.data)
