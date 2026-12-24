@@ -1,3 +1,5 @@
+import math
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
@@ -25,11 +27,11 @@ class Shampoo(BaseOptimizer):
 
     def __init__(self, learning_rate=0.001, beta=0.9, epsilon=1e-12,
                  update_freq=10, graft="adam", beta2=0.999):
-        xp = backend.xp
         super().__init__(learning_rate)
-        self.beta = xp.array(beta, dtype=backend.DTYPE)
-        self.beta2 = xp.array(beta2, dtype=backend.DTYPE)
-        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
+        # Python numbers: beta**t is then host arithmetic, not a kernel on a 0-d GPU array
+        self.beta = float(beta)
+        self.beta2 = float(beta2)
+        self.epsilon = float(epsilon)
         self.update_freq = update_freq
         self.graft = graft
         self.t = 0
@@ -62,7 +64,6 @@ class Shampoo(BaseOptimizer):
             params (Iterable[Parameter | dict]): Parameters or descriptors
                 from Module.parameters(with_layer=True).
         """
-        xp = backend.xp
         self.t += 1
         for param, layer, custom_optim in self._iter_params(params):
             if custom_optim is not None and custom_optim is not self:
@@ -70,6 +71,7 @@ class Shampoo(BaseOptimizer):
                 continue
             grad = param.grad.astype(backend.DTYPE, copy=False)
             data = param.data
+            xp = backend.get_array_module(data)
             lr = self._get_lr(param, layer)
             shape = data.shape
             axes = [axis for axis, size in enumerate(shape) if size > 1]
@@ -103,13 +105,17 @@ class Shampoo(BaseOptimizer):
 
             # Grafting
             if self.graft == "sgd":
-                graft_step = grad
+                graft_step = grad  # the gradient array itself, so it must not change below
             elif self.graft == "adam":
-                state["m"] = self.beta * state["m"] + (1 - self.beta) * grad
-                state["v"] = self.beta2 * state["v"] + (1 - self.beta2) * (grad * grad)
-                m_hat = state["m"] / (1 - xp.power(self.beta, t))
-                v_hat = state["v"] / (1 - xp.power(self.beta2, t))
-                graft_step = m_hat / (xp.sqrt(v_hat) + self.epsilon)
+                state["m"] *= self.beta
+                state["m"] += (1 - self.beta) * grad
+                state["v"] *= self.beta2
+                state["v"] += (1 - self.beta2) * (grad * grad)
+                denom = xp.sqrt(state["v"])
+                denom /= math.sqrt(1 - self.beta2 ** t)  # sqrt(v / c2) = sqrt(v) / sqrt(c2)
+                denom += self.epsilon
+                graft_step = state["m"] / (1 - self.beta ** t)
+                graft_step /= denom
             else:
                 raise ValueError(f"Unknown graft type: {self.graft}")
 
