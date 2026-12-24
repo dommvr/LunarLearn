@@ -574,6 +574,30 @@ def _preprocessing(name, X=_X, methods=("transform",), **options):
     return Contract(name, f"preprocessing.{name}", TRANSFORMATION, X, methods=methods, **options)
 
 
+def _linear(name, **options):
+    return Contract(name, f"linear.{name}", REGRESSION, _X, _X[:, 0] - 0.02 * _X[:, 1] + 2, **options)
+
+
+_NO_INPUT_CHECKS = dict.fromkeys(
+    (
+        "check_wrong_dimensions",
+        "check_empty_data",
+        "check_feature_count",
+        "check_non_finite_data",
+        "check_not_fitted",
+        "check_wrong_y",
+    ),
+    "K-659",
+)
+# Every fit fails. Next: K-659 for the checks listed above and K-702 for check_model_device.
+_NO_FIT = {
+    check.__name__: "K-661"
+    for check, tasks in (CPU_CHECKS | GPU_CHECKS).items()
+    if REGRESSION in tasks
+} | {"check_not_fitted": "K-659"}
+_NO_DESCENT = _NO_FIT | {"check_wrong_dimensions": "K-659"}
+
+
 _INVERTIBLE = ("transform", "inverse_transform")
 _DEVICE = {"check_model_device": "K-702"}
 # The state of these classes is Python numbers, which are on no device. They work after a
@@ -596,5 +620,28 @@ REGISTRY = (
         methods=_INVERTIBLE,
         n_features=1,
         xfail=_DEVICE,
+    ),
+    _linear("LinearRegression", xfail=_NO_INPUT_CHECKS | _DEVICE),
+    _linear("RidgeRegression", kwargs={"alpha": 0.5}, xfail=_NO_FIT),
+    _linear("LassoRegression", kwargs={"alpha": 0.05}, xfail=_NO_DESCENT),
+    _linear("ElasticNetRegression", kwargs={"alpha": 0.05, "l1_ratio": 0.4}, xfail=_NO_DESCENT),
+    Contract(
+        "LogisticRegression",
+        "linear.LogisticRegression",
+        CLASSIFICATION,
+        # Gradient descent with the default lr=0.1 needs features of similar scale.
+        _X / [2.0, 30.0, 0.5],
+        np.array([1, 0, 2, 1, 0, 2]),
+        kwargs={"max_iter": 20},
+        methods=("predict", "predict_proba"),
+        xfail=_NO_INPUT_CHECKS
+        | {
+            "check_no_graph": "K-426",
+            "check_input_containers": "K-663",
+            "check_labels": "K-663",
+            "check_fractional_labels": "K-663",
+            "check_gpu_input_containers": "K-663",
+            "check_model_device": "K-663",  # Next: K-702.
+        },
     ),
 )
