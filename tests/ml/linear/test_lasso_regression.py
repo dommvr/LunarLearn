@@ -4,7 +4,7 @@ Both minimize, with l1_ratio = 1 for Lasso,
 
     1 / (2n) ||y - Xw - b||^2 + alpha (l1_ratio ||w||_1 + (1 - l1_ratio) / 2 ||w||^2).
 
-K-661 stops every fit. Behind it, K-662 gives a wrong intercept and another scale of alpha.
+The intercept b has no penalty, and alpha has the same scale as in scikit-learn.
 """
 
 import numpy as np
@@ -174,3 +174,12 @@ def test_float32_with_offset(lunar, ratio, device):
     tolerance = 4 * np.finfo(np.float32).eps * 1e3 * np.abs(reference.coef_).sum()
     actual = _as_numpy(model.predict(X))
     np.testing.assert_allclose(actual, reference.predict(exact[0]), rtol=0, atol=tolerance)
+
+
+@pytest.mark.parametrize("ratio", [None, 0.5], ids=["lasso", "mixed"])
+def test_float32_model_stays_in_float32(lunar, ratio):
+    # The descent runs in float64 on the host. Its dtype must not leak into the model.
+    lunar.set_dtype("float32")
+    model = _model(ratio, 0.1, max_iter=5).fit(_X, _Y)
+    for values in (model.coef_, model.intercept_, model.predict(_X)):
+        assert values.dtype == np.float32

@@ -26,7 +26,7 @@ def _data(n_classes):
 
 
 def _tensors(n_classes):
-    """Return the data as tensors. Labels in arrays and lists fail today because of K-663."""
+    """Return the data as tensors, with int64 labels."""
     from lunarlearn.core import Tensor
 
     X, y = _data(n_classes)
@@ -88,6 +88,17 @@ def test_weights_match_sklearn(lunar, n_classes):
     np.testing.assert_allclose(intercept, reference.intercept_, rtol=0, atol=1e-5)
 
 
+@pytest.mark.parametrize("n_classes", [2, 3])
+@pytest.mark.parametrize("C", [0.0, -1.0])
+def test_non_positive_C_turns_the_penalty_off(lunar, C, n_classes):
+    # The classes overlap, so the likelihood alone has a minimum with finite weights.
+    X, y = _data(n_classes)
+    reference = _reference(X, y, C=np.inf)
+    model = _momentum(C=C, tol=0.0, max_iter=1000).fit(X, y)
+    actual = _as_numpy(model.predict_proba(X))
+    np.testing.assert_allclose(actual, reference.predict_proba(X), rtol=0, atol=1e-6)
+
+
 def test_one_class_is_rejected(lunar):
     # Without a second class there is nothing to separate (D-156).
     from lunarlearn.ml.linear import LogisticRegression
@@ -137,6 +148,24 @@ def test_second_fit_starts_from_the_beginning(lunar, optimizer):
     model.fit(X, y)
     np.testing.assert_allclose(model.W.data, expected.W.data, rtol=1e-12)
     np.testing.assert_allclose(model.b.data, expected.b.data, rtol=1e-12)
+
+
+@pytest.mark.parametrize("n_features", [3, 2])
+def test_second_fit_releases_the_optimizer_state(lunar, n_features):
+    # The buffers of the first fit would stay in memory forever, because nothing updates its
+    # parameters again. The results would still be correct, so only the state shows it.
+    from lunarlearn.ml.linear import LogisticRegression
+    from lunarlearn.nn.optim.optimizers import Adam
+
+    X, y = _data(3)
+    model = LogisticRegression(optim=Adam, max_iter=3).fit(X, y)
+    first = model.optimizer
+    model.fit(X[:, :n_features], y)
+    assert model.optimizer is not first
+    assert isinstance(model.optimizer, Adam)
+    assert len(model.optimizer.state) == 2
+    assert set(model.optimizer.state) == {model.W, model.b}
+    assert model.W.shape == (n_features, 3)
 
 
 # ======================================================
@@ -241,4 +270,24 @@ def test_early_stop_finishes_the_scaled_iteration(lunar, amp):
     assert 3 < model.n_iter_ < 300
     # Every step counts, also the last one.
     assert amp.STATE.scaler.good_steps == model.n_iter_
+    _assert_iteration_finished(amp)
+
+
+@pytest.mark.gpu
+def test_skipped_step_is_not_convergence(lunar, amp):
+    # A step with infinite gradients changes no weights, so the next loss is exactly the same.
+    from lunarlearn.ml.linear import LogisticRegression
+
+    # The gradient of a logit is up to scale / n, and float16 ends at 65504, so 2**24 overflows.
+    scaler = amp.STATE.scaler
+    scaler.scale = 2.0**24
+    scaler.step = 1000  # the scale never grows here, so it counts the skipped steps
+    X, y = _data(3)
+    model = LogisticRegression(lr=0.1, max_iter=30, tol=1e-6).fit(X, y)
+
+    skipped = round(np.log2(2**24 / scaler.scale))
+    assert skipped >= 2  # with one skipped step there would be no two equal losses in a row
+    assert model.n_iter_ == 30  # the loss still falls by more than tol per step
+    assert scaler.good_steps == 30 - skipped
+    assert np.abs(_as_numpy(model.W)).max() > 0.1
     _assert_iteration_finished(amp)

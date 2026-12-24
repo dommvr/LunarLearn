@@ -244,6 +244,17 @@ def test_label_encoder_int64_range(lunar, labels, device):
             method(values)
 
 
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.filterwarnings("ignore:invalid value encountered in cast")
+def test_label_encoder_rejects_exactly_2_to_63(lunar, device):
+    # The largest int64 number is 2**63 - 1, so the limit itself is already outside the range.
+    from lunarlearn.ml.preprocessing import LabelEncoder
+
+    _use(lunar, device)
+    with pytest.raises(ValueError, match="int64"):
+        LabelEncoder().fit(np.array([5.0, 2.0**63]))
+
+
 @pytest.mark.parametrize(
     ("name", "attribute"), [("OneHotEncoder", "categories_"), ("LabelEncoder", "classes_")]
 )
