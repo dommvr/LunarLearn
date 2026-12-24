@@ -638,7 +638,15 @@ def _im2col_batched(vectorized, X, kernel_size, s, dilation):
 
 
 def _col2im_batched(vectorized, cols, input_shape, kernel_size, s, dilation, output_shape=None, padding=0):
-    """Fold columns in batches, adjusting both shapes for transposed convolutions."""
+    """Fold columns into images, in smaller batches of samples if memory runs out.
+
+    This is only a safeguard. The sum is built with the sample index last, (C, ..., N), and
+    exists together with its rearranged copy (N, C, ...), so col2im needs about twice the
+    memory of the image. The retry reserves the whole result, plus the columns, the sum and
+    the images of one batch. This can be less than the first attempt needed, so the retry can
+    succeed even if no memory was freed in the meantime, unlike for im2col on the GPU. Both
+    shapes are adjusted to each batch, also for transposed convolutions.
+    """
     m = input_shape[0]
 
     def fold(data, shape, target):
