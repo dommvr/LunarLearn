@@ -8,6 +8,7 @@ import torch
 import torch.nn.functional as F
 from torch.optim import lr_scheduler as ref
 
+import lunarlearn
 from lunarlearn.nn.container import Sequential
 from lunarlearn.nn.layers.droppath import DropPath
 from lunarlearn.nn.optim import schedulers as s
@@ -228,3 +229,130 @@ def test_plateau_skipped_first_batch(patience):
         oracle.step(_update(w, b, opt, [tuple(map(to_torch, data))])[0])
     assert actual == pytest.approx(expected)
     _check(layer, w, b)
+
+
+# Schedulers assigned or replaced after the Trainer was created (K-657).
+
+def _owned(owner):
+    """Return a Trainer without schedules, its layer and the owner of a rate attribute."""
+    trainer, layer = _classifier()
+    target = dict(optimizer=trainer.optimizer, layer=layer, parameter=layer.W)[owner]
+    return trainer, layer, target, "learning_rate" if owner == "optimizer" else "lr_scale"
+
+
+def _recorded_rates(trainer, target, attr):
+    rates = []
+
+    def record(trainer, batch, **kwargs):
+        if batch == 0:
+            rates.append(float(getattr(target, attr)))
+
+    trainer.register_hook("on_batch_start", record)
+    return rates
+
+
+def _warmup(target, attr):
+    schedule = s.LinearWarmup(target, attr, warmup_epochs=4, total_epochs=8)
+    schedule.step = Mock(wraps=schedule.step)
+    return schedule
+
+
+def _epochs(schedule):
+    return [call.args[0] for call in schedule.step.call_args_list]
+
+
+@pytest.mark.parametrize("ends", [(4,), (1, 2, 4)])
+@pytest.mark.parametrize("owner", ["optimizer", "layer", "parameter"])
+@pytest.mark.xfail(strict=True, reason="K-657")
+def test_scheduler_assigned_after_trainer(owner, ends):
+    results = []
+    for late in (False, True):
+        trainer, layer, target, attr = _owned(owner)
+        base = getattr(target, attr)
+        target.scheduler = _warmup(target, attr)
+        if not late:
+            trainer = Trainer(trainer.model, trainer.optimizer, trainer.loss_fn)
+        rates = _recorded_rates(trainer, target, attr)
+        for end in ends:
+            trainer.train(_loader(_data(6)), epochs=end, train_amp=False)
+        assert rates == pytest.approx([base * i / 4 for i in (1, 2, 3, 4)])
+        assert _epochs(target.scheduler) == [0, 1, 2, 3]
+        results.append((layer.W.data.copy(), layer.b.data.copy()))
+    for early, late in zip(*results, strict=True):
+        np.testing.assert_array_equal(late, early)
+
+
+@pytest.mark.parametrize("replacement", ["schedule", None])
+@pytest.mark.parametrize("owner", ["optimizer", "layer", "parameter"])
+@pytest.mark.xfail(strict=True, reason="K-657")
+def test_replaced_scheduler_stops(owner, replacement):
+    trainer, _, target, attr = _owned(owner)
+    initial = getattr(target, attr)
+    base = float(initial)
+    old = target.scheduler = _warmup(target, attr)
+    trainer = Trainer(trainer.model, trainer.optimizer, trainer.loss_fn)
+    rates = _recorded_rates(trainer, target, attr)
+    trainer.train(_loader(_data(6)), epochs=2, train_amp=False)
+    new = None
+    if replacement is not None:
+        setattr(target, attr, initial)
+        new = _warmup(target, attr)
+    target.scheduler = new
+    trainer.train(_loader(_data(6)), epochs=4, train_amp=False)
+    assert _epochs(old) == [0, 1]
+    if new is None:
+        assert rates == pytest.approx([base / 4, base / 2, base / 2, base / 2])
+    else:
+        assert _epochs(new) == [2, 3]
+        assert rates == pytest.approx([base / 4, base / 2, base * 3 / 4, base])
+    assert old not in trainer.scheduler_manager.schedulers
+
+
+@pytest.mark.parametrize("owned", [False, True])
+def test_manual_registration_survives(owned):
+    trainer, layer, target, attr = _owned("layer")
+    manual = _warmup(target, attr)
+    trainer.scheduler_manager.register(manual)
+    if owned:
+        # Registering by hand was the only way to add a late scheduler. It still steps once.
+        layer.scheduler = manual
+    trainer.optimizer.scheduler = _warmup(trainer.optimizer, "learning_rate")
+    trainer.train(_loader(_data(6)), epochs=2, train_amp=False)
+    layer.scheduler = trainer.optimizer.scheduler = None
+    trainer.train(_loader(_data(6)), epochs=4, train_amp=False)
+    assert _epochs(manual) == [0, 1, 2, 3]
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+@pytest.mark.parametrize("owner", ["optimizer", "layer", "parameter"])
+@pytest.mark.xfail(strict=True, reason="K-657")
+def test_resume_with_late_scheduler(tmp_path, owner, replaced):
+    def build():
+        trainer, layer, target, attr = _owned(owner)
+        if replaced:
+            target.scheduler = s.LinearWarmup(target, attr, warmup_epochs=2, total_epochs=3)
+            trainer = Trainer(trainer.model, trainer.optimizer, trainer.loss_fn)
+            trainer.scheduler_manager.step(epoch=0)
+        target.scheduler = s.CosineAnnealing(target, attr, max_epochs=5)
+        return trainer, layer, _recorded_rates(trainer, target, attr)
+
+    # Saving before the first train() call must not see the replaced scheduler either.
+    path = tmp_path / "late.npz"
+    trainer, layer, rates = build()
+    lunarlearn.save(trainer, path)
+    trainer.train(_loader(_data(6)), epochs=4, train_amp=False)
+    # Cosine annealing: base * (1 + cos(pi * epoch / 5)) / 2.
+    factors = (1 + np.cos(np.pi * np.arange(4) / 5)) / 2
+    base = rates[0]
+    assert rates == pytest.approx(base * factors)
+    for start in (0, 2):
+        if start:
+            source, _, _ = build()
+            source.train(_loader(_data(6)), epochs=start, train_amp=False)
+            lunarlearn.save(source, path)
+        resumed, other, tail = build()
+        resumed.load_state_dict(lunarlearn.load(path))
+        resumed.train(_loader(_data(6)), epochs=4, train_amp=False)
+        assert tail == pytest.approx(base * factors[start:])
+        np.testing.assert_array_equal(other.W.data, layer.W.data)
+        np.testing.assert_array_equal(other.b.data, layer.b.data)

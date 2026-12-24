@@ -160,10 +160,11 @@ def test_restore(lunar):
         assert len(clone.parameters()) == 2 * len(restored)
 
 
-def _trainer():
-    first, second, final = Dense(5, activation="tanh"), Dense(4, activation="tanh"), Dense(3)
+def _trainer(widths=(5, 4), lr=0.1):
+    first, second = (Dense(nodes, activation="tanh") for nodes in widths)
+    final = Dense(3)
     first.name = "early"
-    trainer = Trainer(Sequential(first, second, final), SGD(0.1), CrossEntropy(eps=0))
+    trainer = Trainer(Sequential(first, second, final), SGD(lr), CrossEntropy(eps=0))
     ds, heads = _heads()
     trainer.deep_supervision = ds
     return trainer, (first, second, final, *heads)
@@ -237,9 +238,11 @@ def test_trainer_schedules(training):
 
 @pytest.mark.slow
 def test_overfit_batch(training):
-    trainer, layers = training
+    # Wide layers separate six random points from almost any start. With widths (5, 4) and
+    # lr=0.1 the slowest head stayed above the threshold for 6 of 20 seeds after 800 steps.
+    trainer, layers = _trainer(widths=(32, 32), lr=0.5)
     x, y = _batch(6)
-    trainer.train([(x, y)] * 800, train_amp=False)
+    trainer.train([(x, y)] * 400, train_amp=False)
     with backend.no_grad():
         logits, acts = trainer.model(x, return_activations=True)
         for out in (logits, layers[3](acts[0]), layers[4](acts[1])):
@@ -319,6 +322,19 @@ def test_schedules_step_once_across_calls(training):
     trainer.train([_batch(4)], epochs=1, train_amp=False)
     trainer.train([_batch(4)], epochs=3, train_amp=False)
     assert head.epochs == [0, 1, 2] and overall.epochs == [0, 1, 2]
+
+
+@pytest.mark.xfail(strict=True, reason="K-657")
+def test_replaced_schedules_stop(training):
+    trainer, _ = training
+    ds = trainer.deep_supervision
+    old, new = (_Recorder(), _Recorder()), (_Recorder(), _Recorder())
+    for (head, overall), epochs in ((old, 1), (new, 3)):
+        ds.classifiers[0].scheduler = head
+        ds.global_scheduler = overall
+        trainer.train([_batch(4)], epochs=epochs, train_amp=False)
+    assert [schedule.epochs for schedule in old] == [[0]] * 2
+    assert [schedule.epochs for schedule in new] == [[1, 2]] * 2
 
 
 @pytest.mark.gpu

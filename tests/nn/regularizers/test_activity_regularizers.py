@@ -706,6 +706,36 @@ def test_penalty_inside_checkpoint_raises_before_lazy_forward():
     assert layer.pop_activity_penalties() == []
 
 
+@pytest.mark.parametrize("kind", list(_INSIDE))
+def test_penalty_added_after_a_nested_checkpoint_forward(kind):
+    """Recomputation runs the inner checkpoint forward again, where a new penalty is ignored (Z-160)."""
+    from lunarlearn.core.tensor import checkpoint
+
+    def run(x):
+        return checkpoint(lambda t: checkpoint(net.hidden, t) * 2, x)
+
+    net = _Net()
+    data = net.data(1)[0]
+    x = Tensor(data, requires_grad=True)
+    out = run(x)
+    net.hidden.activity_regularizer = _INSIDE[kind]()
+    upstream = np.random.default_rng(5).normal(size=out.shape)
+    out.backward(upstream)
+    assert net.hidden.pop_activity_penalties() == []
+    params, ref = net.torch_params(), to_torch(data, requires_grad=True)
+    expected = 2 * net.layer(params, ref)
+    expected.backward(to_torch(upstream))
+    assert_close_torch(out, expected, **_EXACT)
+    for actual, target in zip((x, net.hidden.W, net.hidden.b), (ref, *params[:2]), strict=True):
+        assert_close_torch(actual.grad, target.grad, **_EXACT)
+
+    # With the penalty in place, the next forward pass raises at once (D-136).
+    with pytest.raises(NotImplementedError) as info:
+        run(x)
+    _assert_unsupported(info)
+    assert net.hidden.pop_activity_penalties() == []
+
+
 @pytest.mark.parametrize("kind", ["l1", "consistency", "hook"])
 @pytest.mark.parametrize("structure", ["block", "nested"])
 def test_penalty_inside_checkpoint_stops_first_trainer_batch(without_gc, structure, kind):
@@ -991,7 +1021,7 @@ def _same_rng_state(left, right):
 @pytest.mark.parametrize("kind", list(_OUTPUT_PENALTIES))
 def test_output_penalty_as_weight_penalty_raises_at_train_start(kind, target):
     model, inner = _misplaced_penalty_model(target, _OUTPUT_PENALTIES[kind]())
-    twin, _ = _misplaced_penalty_model(target, _OUTPUT_PENALTIES[kind]())
+    twin, _ = _misplaced_penalty_model(target, None)
     rng = np.random.default_rng(7)
     x, y = rng.normal(size=(2 * _BATCH, 2)), rng.integers(3, size=2 * _BATCH)
     # Without a global weight regularizer the zero main loss left a silent zero gradient.
@@ -1008,11 +1038,10 @@ def test_output_penalty_as_weight_penalty_raises_at_train_start(kind, target):
     assert _same_rng_state(np.random.get_state(), state)
     assert model.pop_activity_penalties() == []
     if target.startswith("lazy"):
-        # The lazy preview (D-134) creates the weights from the restored RNG state.
+        # The preview draws the weights from a seed derived from this state (D-140). The same
+        # training without the misplaced penalty and with a zero rate keeps those weights.
         np.random.set_state(state)
-        twin.eval()
-        with backend.no_grad():
-            twin(Tensor(x[:_BATCH]))
+        Trainer(twin, SGD(learning_rate=0.0), _zero_loss).train(_loader(x, y))
         before = [p.data for p in twin.parameters()]
         assert inner.W is not None
     after = [p.data for p in model.parameters()]

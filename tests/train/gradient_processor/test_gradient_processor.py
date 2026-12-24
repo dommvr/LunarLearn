@@ -485,6 +485,76 @@ def test_parameters_on_both_devices(lunar, gpu, bad):
     assert isinstance(model.weight1.grad, gpu.ndarray)
 
 
+def _mixed_model(lunar, gpu, device, seed=0):
+    """Model with one layer on the CPU, one on the GPU and the given active backend."""
+    rng = np.random.default_rng(seed)
+    grads = [rng.normal(size=(3, 4)), rng.normal(size=(2, 3))]
+    model = Module()
+    for name, grad in zip(("host", "card"), grads, strict=True):
+        layer = Module()
+        layer.W = Parameter(np.zeros_like(grad))
+        layer.W.grad = grad.copy()
+        setattr(model, name, layer)
+    model.card.W = Parameter(lunar.Tensor(np.zeros_like(grads[1])).to("gpu"))
+    model.card.W.grad = gpu.asarray(grads[1])
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    return model, grads
+
+
+def _check_mixed_devices(model, gpu):
+    assert isinstance(model.host.W.grad, np.ndarray)
+    assert isinstance(model.card.W.grad, gpu.ndarray)
+    assert model.host.W.grad.dtype == model.card.W.grad.dtype == np.float64
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+@pytest.mark.parametrize("options", [
+    {}, {"clip_norm": 0.5}, {"clip_norm_per_layer": 0.5}, {"clip_value": 0.3}, {"centralize": True},
+], ids=["average", "clip_norm", "clip_norm_per_layer", "clip_value", "centralize"])
+@pytest.mark.xfail(strict=True, reason="K-647")
+def test_accumulation_on_both_devices(lunar, gpu, device, options):
+    model, sums = _mixed_model(lunar, gpu, device)
+    processor = GradientProcessor({"accumulation_steps": 2, **options})
+    processor.accumulate()
+    processor.accumulate()
+    assert processor.process(model) is True
+    _check_mixed_devices(model, gpu)
+    expected = _clip_reference([to_torch(total / 2) for total in sums], options)
+    for layer, grad in zip((model.host, model.card), expected, strict=True):
+        assert_close_torch(layer.W.grad, grad)
+    norms = [torch.linalg.vector_norm(grad).item() for grad in expected]
+    assert processor.grad_norm_ema == pytest.approx(sum(norms) / 2)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+@pytest.mark.xfail(strict=True, reason="K-647")
+def test_noise_on_both_devices(lunar, gpu, device):
+    model, grads = _mixed_model(lunar, gpu, device)
+    assert _process_one(GradientProcessor({"grad_noise_std": 0.1}), model) is True
+    _check_mixed_devices(model, gpu)
+    for layer, before in zip((model.host, model.card), grads, strict=True):
+        noise = backend.to_device(layer.W.grad, "cpu") - before
+        assert np.all(noise != 0)
+        # Ten standard deviations: the noise replaces neither the gradient nor its scale.
+        assert np.abs(noise).max() < 1
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.xfail(strict=True, reason="K-647"))])
+def test_zero_policy_on_both_devices(lunar, gpu, device):
+    model, grads = _mixed_model(lunar, gpu, device)
+    for layer, grad in zip((model.host, model.card), grads, strict=True):
+        layer.W.grad[0, 1] = np.nan
+        grad[0, 1] = 0
+    assert _process_one(GradientProcessor({"nan_inf_policy": "zero"}), model) is True
+    _check_mixed_devices(model, gpu)
+    for layer, grad in zip((model.host, model.card), grads, strict=True):
+        np.testing.assert_array_equal(backend.to_device(layer.W.grad, "cpu"), grad)
+
+
 def test_model_without_gradients_is_accepted():
     model = _model([1.0])
     model.weight0.grad = None
