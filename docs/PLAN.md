@@ -189,7 +189,7 @@ Zadania faz szkicowych (F6–F9) dostaną agenta i effort przy rozpisywaniu w pu
 | M4 | Estymatory `ml` zgodne ze scikit-learn | F5 |
 | M5 | Portfolio-ready, `rework` → `main` | F9 |
 
-Merge `rework` → `main` po M1 wykonano w F2.9, po M3 w F3.14, a po F3 po F3.27 (`f2c9647`), wszystkie na polecenie właściciela (D-078). Merge po F4 jest przewidziane po F5.2 i F5.2-C, żeby `main` nie dostał K-656 (D-141). Następne merge proponuje punkt kontrolny
+Merge `rework` → `main` po M1 wykonano w F2.9, po M3 w F3.14, a po F3 po F3.27 (`f2c9647`), wszystkie na polecenie właściciela (D-078). Merge po F4 wykonano po F5.2a-C (`ee7ed12`), żeby `main` nie dostał K-656 (D-141). Następne merge proponuje punkt kontrolny
 każdej fazy, a wykonuje je agent dopiero na polecenie właściciela. Praca dalej toczy się na `rework`.
 
 ---
