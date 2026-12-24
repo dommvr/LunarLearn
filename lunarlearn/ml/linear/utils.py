@@ -39,6 +39,45 @@ def _center(X, y, fit_intercept):
     return X - X_mean, y - y_mean, X_mean, y_mean
 
 
+def _diagonal_penalty(XtX, alpha, eps):
+    """
+    Return the penalties p for the diagonal of X^T X, which make the system solvable.
+
+    With the squared norm (X^T X)_jj = ||x_j||^2 of feature j,
+
+        p_j = max(alpha, delta (X^T X)_jj),   delta = max(eps, 10 * machine epsilon).
+
+    Linearly dependent columns make X^T X singular, and a small penalty removes the zero
+    eigenvalues. Each entry of X^T X is rounded by about machine epsilon * (X^T X)_jj, so a
+    smaller penalty is lost in the rounding errors and the matrix can stay singular. The factor
+    10 puts the penalty above them.
+
+    The penalty is relative to ||x_j||^2, so the unit of a feature does not matter: a feature
+    with values a million times smaller gets a weight a million times larger, and the
+    predictions stay the same. A fixed number would be a strong penalty for tiny values.
+
+    The maximum, not the sum, leaves every alpha above this limit exactly as the user set it.
+
+    Parameters
+    ----------
+    XtX : array of shape (d, d)
+    alpha : float
+        Strength of the L2 penalty chosen by the user, or 0.
+    eps : float
+        Smallest penalty relative to the squared norm of a feature.
+
+    Returns
+    -------
+    array of shape (d,)
+    """
+    xp = backend.xp
+    squared_norms = xp.diag(XtX)
+    # A column of zeros has no scale. Any positive penalty gives it the weight 0.
+    squared_norms = xp.where(squared_norms > 0, squared_norms, xp.ones_like(squared_norms))
+    delta = max(eps, 10 * float(xp.finfo(XtX.dtype).eps))
+    return xp.maximum(delta * squared_norms, alpha)
+
+
 def _coordinate_descent(X, y, l1, l2, max_iter, tol, eps):
     """
     Minimize 1/2 ||y - X w||^2 + l1 ||w||_1 + l2/2 ||w||^2 over one weight at a time.
@@ -46,7 +85,7 @@ def _coordinate_descent(X, y, l1, l2, max_iter, tol, eps):
     Let r_j = y - sum_{k != j} x_k w_k be the residual without feature j and
     rho_j = x_j^T r_j. With the other weights fixed, the minimum over w_j is
 
-        w_j = S(rho_j, l1) / (x_j^T x_j + l2),   S(rho, l1) = sign(rho) max(|rho| - l1, 0).
+        w_j = S(rho_j, l1) / (||x_j||^2 + l2),   S(rho, l1) = sign(rho) max(|rho| - l1, 0).
 
     The soft threshold S gives exact zeros: a feature that explains less than l1 is dropped.
 
@@ -55,6 +94,10 @@ def _coordinate_descent(X, y, l1, l2, max_iter, tol, eps):
     for data on the GPU: every step needs the previous one, and launching a GPU kernel takes
     longer than such a small step. Float64 costs nothing here, but it cannot restore digits
     that G has lost, so center the data first.
+
+    A change of w_j by dw_j changes the predictions X w by the vector dw_j x_j of the length
+    |dw_j| ||x_j||. The loop ends when this is small relative to ||y|| for every feature. The
+    weights alone say nothing, because their size depends on the units of X and y.
 
     Parameters
     ----------
@@ -65,9 +108,9 @@ def _coordinate_descent(X, y, l1, l2, max_iter, tol, eps):
     max_iter : int
         Largest number of passes over all features.
     tol : float
-        Stop when the sum of absolute changes of the weights in one pass is below tol.
+        Stop after a pass with max_j |dw_j| ||x_j|| <= tol ||y||.
     eps : float
-        Added to the denominator, so a column of zeros does not divide by zero.
+        Relative increase of ||x_j||^2 in the denominator.
 
     Returns
     -------
@@ -76,7 +119,11 @@ def _coordinate_descent(X, y, l1, l2, max_iter, tol, eps):
     """
     G = backend.to_device(X.T @ X, "cpu").astype(np.float64)  # (d, d)
     q = backend.to_device(X.T @ y, "cpu").astype(np.float64)  # (d,)
-    denominator = np.diag(G) + l2 + eps
+    squared_norms = np.diag(G)
+    denominator = squared_norms * (1 + eps) + l2
+    denominator[denominator == 0] = 1.0  # a column of zeros has rho = 0, so its weight is 0
+    norms = np.sqrt(squared_norms)
+    limit = tol * float(y @ y) ** 0.5
     w = np.zeros(len(q))
 
     for _ in range(max_iter):
@@ -84,7 +131,8 @@ def _coordinate_descent(X, y, l1, l2, max_iter, tol, eps):
         for j in range(len(w)):
             rho = q[j] - G[j] @ w + G[j, j] * w[j]
             w[j] = np.sign(rho) * max(abs(rho) - l1, 0.0) / denominator[j]
-        if np.abs(w - w_old).sum() < tol:
+        # For a constant y, centered to zeros, both sides are 0, hence <= and not <.
+        if (np.abs(w - w_old) * norms).max() <= limit:
             break
 
     return backend.xp.asarray(w, dtype=backend.DTYPE)

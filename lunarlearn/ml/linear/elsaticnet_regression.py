@@ -30,8 +30,9 @@ class ElasticNetRegression(Estimator, RegressorMixin):
     max_iter : int
         Largest number of passes over all features. Defaults to 1000.
     tol : float
-        Stop when the sum of absolute changes of the weights in one pass is below tol.
-        Defaults to 1e-4.
+        Stop when no weight changed the predictions in one pass by more than the fraction tol
+        of y: max_j |change of w_j| ||x_j|| <= tol ||y||, for X and y after centering. The
+        units of X and y do not matter. Defaults to 1e-5.
 
     Attributes
     ----------
@@ -55,7 +56,7 @@ class ElasticNetRegression(Estimator, RegressorMixin):
                  l1_ratio: float = 0.5,
                  fit_intercept: bool = True,
                  max_iter: int = 1000,
-                 tol: float = 1e-4):
+                 tol: float = 1e-5):
         self.alpha = alpha
         self.l1_ratio = l1_ratio
         self.fit_intercept = fit_intercept
@@ -73,8 +74,10 @@ class ElasticNetRegression(Estimator, RegressorMixin):
         X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
         y : Tensor, array or list of shape (n_samples,) or (n_samples, 1)
         eps : float
-            Added to the squared norm of every feature, so that a column of zeros does not
-            divide by zero. Defaults to 1e-12.
+            Relative increase of the squared norm of every feature: the update of a weight
+            divides by (1 + eps) ||x_j||^2 plus the L2 penalty, so eps works like a tiny L2
+            penalty in the unit of the feature. A column of zeros gets the weight 0.
+            Defaults to 1e-12.
 
         Returns
         -------

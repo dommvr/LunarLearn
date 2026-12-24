@@ -135,7 +135,6 @@ _UNITS = {
     "1e-12": 1e-12,
     "mixed": np.array([1e7, 1e-5, 1e-7, 1e-12]),
 }
-_ABSOLUTE_EPS = pytest.mark.xfail(strict=True, reason="K-715")
 
 
 def _use(lunar, device, dtype):
@@ -155,10 +154,7 @@ def _correlated(seed, n=40, d=4):
 
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("dtype", ["float64", "float32"])
-@pytest.mark.parametrize(
-    "unit",
-    ["1e7", *(pytest.param(unit, marks=_ABSOLUTE_EPS) for unit in _UNITS if unit != "1e7")],
-)
+@pytest.mark.parametrize("unit", _UNITS)
 @pytest.mark.parametrize("name", ["LinearRegression", "RidgeRegression"])
 def test_units_of_the_features_do_not_matter(lunar, name, unit, dtype, device):
     # For the features X u the weights are w / u and the predictions stay the same. The penalty
@@ -194,20 +190,6 @@ def _add_dependent_column(X, kind):
     return np.column_stack([X, column])
 
 
-# Cases in which X^T X is singular today for at least one of the data sets (K-716).
-_SINGULAR = {
-    ("duplicate", "one"): ["float32-cpu", "float32-gpu"],
-    ("duplicate", "thousand"): ["float64-cpu", "float64-gpu", "float32-cpu", "float32-gpu"],
-    ("duplicate", "mixed"): ["float64-cpu", "float64-gpu", "float32-cpu", "float32-gpu"],
-    ("sum", "one"): ["float32-cpu", "float32-gpu"],
-    ("sum", "thousand"): ["float64-cpu", "float64-gpu", "float32-cpu", "float32-gpu"],
-    ("sum", "mixed"): ["float64-cpu"],
-    ("wide", "one"): ["float32-cpu"],
-    ("wide", "thousand"): ["float64-cpu", "float32-cpu"],
-    ("wide", "mixed"): ["float64-cpu"],
-}
-
-
 def _dependent(kind, units, dtype, seed):
     """Return features without a unique solution, y and features of the size 1 for the oracle."""
     base, y = _correlated(seed, *((8, 12) if kind == "wide" else (40, 4)))
@@ -230,13 +212,11 @@ def _dependent(kind, units, dtype, seed):
 @pytest.mark.parametrize("units", ["one", "thousand", "mixed"])
 @pytest.mark.parametrize("kind", ["duplicate", "sum", "zero", "constant", "wide"])
 @pytest.mark.parametrize("name", ["LinearRegression", "RidgeRegression"])
-def test_dependent_columns(request, lunar, name, kind, units, dtype, device):
+def test_dependent_columns(lunar, name, kind, units, dtype, device):
     # Many weights give the same residuals, so only the predictions for the training data are
     # unique. Whether rounding makes X^T X singular depends on the data, hence many data sets.
     from lunarlearn.ml import linear
 
-    if f"{dtype}-{device}" in _SINGULAR.get((kind, units), []):
-        request.applymarker(pytest.mark.xfail(strict=True, reason="K-716"))
     _use(lunar, device, dtype)
     kwargs = {} if name == "LinearRegression" else {"alpha": 0.0}
     tolerance = {"float64": 1e-9, "float32": 1e-4}[dtype]
@@ -253,7 +233,6 @@ def test_dependent_columns(request, lunar, name, kind, units, dtype, device):
         np.testing.assert_allclose(predictions, reference.predict(base), rtol=0, atol=tolerance)
 
 
-@_ABSOLUTE_EPS
 @pytest.mark.parametrize("unit", [1.0, 1e-3])
 def test_eps_is_relative_to_the_squared_norm(lunar, unit):
     # For one feature w = x^T y / (||x||^2 + p) with p = max(alpha, eps ||x||^2).

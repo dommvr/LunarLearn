@@ -189,8 +189,6 @@ def test_float32_model_stays_in_float32(lunar, ratio):
 # Units of X and y
 # ======================================================
 _NAMES = {None: "lasso", 0.5: "mixed"}
-_ABSOLUTE_EPS = pytest.mark.xfail(strict=True, reason="K-715")
-_ABSOLUTE_TOL = pytest.mark.xfail(strict=True, reason="K-717")
 
 
 def _use(lunar, device, dtype):
@@ -221,9 +219,7 @@ def _correlated(seed=1, n=200, d=6):
 
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("dtype", ["float64", "float32"])
-@pytest.mark.parametrize(
-    "unit", [1e7, *(pytest.param(unit, marks=_ABSOLUTE_EPS) for unit in (1e-5, 1e-7, 1e-12))]
-)
+@pytest.mark.parametrize("unit", [1e7, 1e-5, 1e-7, 1e-12])
 @pytest.mark.parametrize("ratio", _NAMES, ids=_NAMES.values())
 def test_units_of_the_features_do_not_matter(lunar, ratio, unit, dtype, device):
     # Only eps can break the scaling here: with tol=0 the loop makes all its passes (K-717).
@@ -243,7 +239,6 @@ def test_units_of_the_features_do_not_matter(lunar, ratio, unit, dtype, device):
         np.testing.assert_allclose(weights, reference.coef_, rtol=0, atol=tolerance)
 
 
-@_ABSOLUTE_EPS
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("dtype", ["float64", "float32"])
 @pytest.mark.parametrize("ratio", _NAMES, ids=_NAMES.values())
@@ -262,7 +257,6 @@ def test_different_units_of_the_features(lunar, ratio, dtype, device):
         np.testing.assert_allclose(weights, reference.coef_, rtol=0, atol=tolerance)
 
 
-@_ABSOLUTE_EPS
 @pytest.mark.parametrize("unit", [1.0, 1e-3])
 @pytest.mark.parametrize("ratio", _NAMES, ids=_NAMES.values())
 def test_eps_is_relative_to_the_squared_norm(lunar, ratio, unit):
@@ -282,14 +276,7 @@ def test_eps_is_relative_to_the_squared_norm(lunar, ratio, unit):
 @pytest.mark.parametrize("dtype", ["float64", "float32"])
 @pytest.mark.parametrize(
     ("x_unit", "y_unit"),
-    [
-        (1e-4, 1.0),
-        (1.0, 1.0),
-        pytest.param(1e4, 1.0, marks=_ABSOLUTE_TOL),
-        pytest.param(1e6, 1.0, marks=_ABSOLUTE_TOL),
-        pytest.param(1.0, 1e-4, marks=_ABSOLUTE_TOL),
-        (1.0, 1e4),
-    ],
+    [(1e-4, 1.0), (1.0, 1.0), (1e4, 1.0), (1e6, 1.0), (1.0, 1e-4), (1.0, 1e4)],
 )
 @pytest.mark.parametrize("ratio", _NAMES, ids=_NAMES.values())
 def test_default_tol_does_not_depend_on_units(lunar, ratio, x_unit, y_unit, dtype, device):

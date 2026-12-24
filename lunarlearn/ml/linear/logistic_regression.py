@@ -38,7 +38,9 @@ class LogisticRegression(Estimator, ClassifierMixin):
     tol : float
         Stop when the objective changes by less than tol between two steps. A small lr makes
         small changes, so it needs a smaller tol. 0 runs all max_iter steps, on the GPU also
-        without waiting for the value of the objective. Defaults to 1e-6.
+        without waiting for the value of the objective. With mixed precision the logits are
+        in float16 and their rounding changes the objective by about 1e-5 to 2e-5 per step, so
+        a very small improvement can look like convergence. Defaults to 1e-6.
 
     Attributes
     ----------
@@ -146,7 +148,16 @@ class LogisticRegression(Estimator, ClassifierMixin):
                 b = self.b.to_compute()
 
                 preds = ops.matmul(X, W) + b
-                loss = ops.cross_entropy(preds, y) + l2 * (W ** 2).sum()
+                entropy = ops.cross_entropy(preds, y)
+                norm = (W ** 2).sum()
+
+                # Both parts are in float32, but autocast adds in float16. It has two effects.
+                # Between 0.25 and 0.5 neighboring float16 values differ by 2.4e-4, so a smaller
+                # improvement of the loss would look like 0 and tol would end the training. And
+                # float16 ends at 65504, so for the loss scale 65536 the gradient of the sum
+                # would be infinite and AMP would skip the step.
+                with amp.autocast(enabled=False):
+                    loss = entropy + l2 * norm
 
                 # On the GPU this waits for the value. Before backward only the forward pass is
                 # in the queue, so the wait is the shortest.

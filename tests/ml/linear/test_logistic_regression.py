@@ -302,7 +302,6 @@ def _slow_data():
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-718")
 def test_mixed_precision_does_not_stop_too_early(lunar, amp):
     # Float16 values between 0.25 and 0.5 differ by 2.4e-4. A loss rounded to them does not change
     # in many steps, although it still falls.
@@ -329,7 +328,6 @@ def test_mixed_precision_does_not_stop_too_early(lunar, amp):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-718")
 def test_largest_loss_scale_skips_no_step(lunar, amp):
     # The gradient of the loss is the scale itself. 65536 is the largest scale of the scaler, but
     # it is infinite in float16, which ends at 65504.

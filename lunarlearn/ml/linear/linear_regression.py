@@ -3,7 +3,7 @@ from lunarlearn.ml.base import (
     Estimator, RegressorMixin, _check_fitted, _check_X, _check_X_y,
 )
 from lunarlearn.core import Tensor
-from lunarlearn.ml.linear.utils import _center
+from lunarlearn.ml.linear.utils import _center, _diagonal_penalty
 
 
 
@@ -53,8 +53,10 @@ class LinearRegression(Estimator, RegressorMixin):
         X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
         y : Tensor, array or list of shape (n_samples,) or (n_samples, 1)
         eps : float
-            Added to the diagonal of X^T X, so that columns of zeros and linearly dependent
-            columns do not give a singular matrix. Defaults to 1e-12.
+            Smallest penalty of a weight, relative to the squared norm ||x_j||^2 of its
+            feature after centering. Linearly dependent columns would otherwise give a singular
+            matrix. It is at least 10 times the machine epsilon of the dtype, because a smaller
+            penalty is lost in rounding: about 1.2e-6 in float32. Defaults to 1e-12.
 
         Returns
         -------
@@ -78,7 +80,7 @@ class LinearRegression(Estimator, RegressorMixin):
             Xty = X_arr.T @ y_arr
 
             # Add tiny regularization to avoid singular matrix issues
-            XtX = XtX + eps * xp.eye(len(XtX), dtype=XtX.dtype)
+            XtX = XtX + xp.diag(_diagonal_penalty(XtX, 0.0, eps))
 
             w = xp.linalg.solve(XtX, Xty)
 

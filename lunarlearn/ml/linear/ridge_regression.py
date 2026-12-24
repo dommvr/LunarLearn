@@ -3,7 +3,7 @@ from lunarlearn.ml.base import (
     Estimator, RegressorMixin, _check_fitted, _check_X, _check_X_y,
 )
 from lunarlearn.core import Tensor
-from lunarlearn.ml.linear.utils import _center
+from lunarlearn.ml.linear.utils import _center, _diagonal_penalty
 
 
 
@@ -57,7 +57,12 @@ class RidgeRegression(Estimator, RegressorMixin):
         X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
         y : Tensor, array or list of shape (n_samples,) or (n_samples, 1)
         eps : float
-            Added to alpha, so that the matrix is not singular for alpha=0. Defaults to 1e-12.
+            Smallest penalty of a weight, relative to the squared norm ||x_j||^2 of its
+            feature after centering. It replaces alpha where alpha is smaller, so that the
+            matrix is not singular, for example for alpha=0 and linearly dependent columns. A
+            larger alpha is used exactly. eps is at least 10 times the machine epsilon of the
+            dtype, because a smaller penalty is lost in rounding: about 1.2e-6 in float32.
+            Defaults to 1e-12.
 
         Returns
         -------
@@ -79,7 +84,7 @@ class RidgeRegression(Estimator, RegressorMixin):
             # Closed form: w = (X^T X + alpha I)^-1 X^T y
             XtX = X_arr.T @ X_arr
             Xty = X_arr.T @ y_arr
-            XtX_reg = XtX + (self.alpha + eps) * xp.eye(len(XtX), dtype=XtX.dtype)
+            XtX_reg = XtX + xp.diag(_diagonal_penalty(XtX, self.alpha, eps))
 
             w = xp.linalg.solve(XtX_reg, Xty)
 
