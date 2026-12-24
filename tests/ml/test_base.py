@@ -200,6 +200,85 @@ def test_fit_transform_passes_arguments(lunar):
     np.testing.assert_array_equal(_as_numpy(result), _X + 3)
 
 
+@pytest.mark.parametrize("args", [(_TRUE,), ([1, 2],)], ids=["array", "list"])
+@pytest.mark.parametrize(
+    "keyword", [pytest.param(False, marks=pytest.mark.xfail(strict=True, reason="K-706")), True]
+)
+def test_fit_transform_passes_targets(lunar, args, keyword):
+    # LDA needs y. scikit-learn has fit_transform(X, y=None) in every class.
+    from lunarlearn.ml.base import Estimator, TransformMixin
+
+    class Supervised(Estimator, TransformMixin):
+        def fit(self, X, y=None, *, offset=0):
+            self.y, self.offset = y, offset
+            return self
+
+        def transform(self, X):
+            return X + self.offset
+
+    y = args[0]
+    model = Supervised()
+    result = model.fit_transform(_X, y=y, offset=2) if keyword else model.fit_transform(_X, y, offset=2)
+    assert model.y is y
+    np.testing.assert_array_equal(_as_numpy(result), _X + 2)
+    np.testing.assert_array_equal(_as_numpy(model.fit_transform(_X)), _X)
+    assert model.y is None
+
+
+@pytest.mark.xfail(strict=True, reason="K-706")
+def test_fit_transform_without_targets(lunar):
+    # y=None is not passed on, so it also works for a class whose fit has no y.
+    from lunarlearn.ml.base import TransformMixin
+
+    model = _fixed(TransformMixin, _TRUE)
+    np.testing.assert_array_equal(_as_numpy(model.fit_transform(_X, None)), _X)
+
+
+def test_fit_transform_rejects_unused_targets(lunar):
+    from lunarlearn.ml.base import TransformMixin
+
+    with pytest.raises(TypeError):
+        _fixed(TransformMixin, _TRUE).fit_transform(_X, _TRUE)
+
+
+@pytest.mark.parametrize(
+    "container",
+    [
+        "tensor",
+        pytest.param("numpy", marks=pytest.mark.xfail(strict=True, reason="K-705")),
+        pytest.param("list", marks=pytest.mark.xfail(strict=True, reason="K-705")),
+    ],
+)
+@pytest.mark.parametrize("mixin", ["ClassifierMixin", "RegressorMixin", "ClusterMixin"])
+def test_mixins_do_not_round_X(lunar, mixin, container):
+    # Recommenders have identifiers in X. In float32, 2**24 + 1 would become 2**24, another user.
+    from lunarlearn.core import Tensor
+    from lunarlearn.ml import base
+
+    lunar.set_dtype("float32")
+    seen = []
+
+    class Recorder(base.Estimator, getattr(base, mixin)):
+        def fit(self, X):
+            seen.append(X)
+            return self
+
+        def predict(self, X):
+            seen.append(X)
+            return Tensor(np.zeros(len(X.data)), dtype=np.int64)
+
+    identifiers = np.array([[2**24 + 1, 0], [2**24, 1], [3, 2**24 + 3]])
+    X = _CONTAINERS[container](identifiers)
+    if mixin == "ClusterMixin":
+        Recorder().fit_predict(X)
+        assert len(seen) == 2
+    else:
+        Recorder().score(X, np.array([0, 1, 2]))
+        assert len(seen) == 1
+    for values in seen:
+        np.testing.assert_array_equal(_as_numpy(values), identifiers)
+
+
 @pytest.mark.gpu
 @pytest.mark.parametrize("mixin", ["ClassifierMixin", "RegressorMixin"])
 @pytest.mark.parametrize("container", [*_CONTAINERS, "cupy"])

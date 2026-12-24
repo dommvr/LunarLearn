@@ -278,6 +278,17 @@ def test_float32_mean_of_millions_of_samples(lunar, device):
     np.testing.assert_allclose(actual.astype(np.float64), mean, rtol=0, atol=_ULP)
 
 
+@pytest.mark.parametrize("device", _device_params(cpu="K-704", gpu="K-704"))
+def test_float32_scale_of_millions_of_samples(lunar, device):
+    # The sum of squares has the same rounding errors as the sum in the mean, also without
+    # an offset. 1e-6 is about 8 eps.
+    _use(lunar, device)
+    values, _, std = _long_data()
+    ours, _ = _pair("StandardScaler")
+    actual = _as_numpy(ours.fit(lunar.Tensor(values)).scale_)
+    np.testing.assert_allclose(actual.astype(np.float64), std, rtol=1e-6)
+
+
 @pytest.mark.parametrize("device", _device_params(cpu="K-701"))
 def test_float32_mean_of_a_long_constant_column(lunar, device):
     _use(lunar, device)
@@ -288,6 +299,65 @@ def test_float32_mean_of_a_long_constant_column(lunar, device):
     np.testing.assert_allclose(
         actual.astype(np.float64), values[0].astype(np.float64), rtol=0, atol=_ULP
     )
+
+
+# ======================================================
+# Float32 with very large and very small units
+# ======================================================
+_RANGE_X = np.random.default_rng(8).normal(size=(40, 2)) * [1.0, 0.5] + [0.0, 1.0]
+
+
+@pytest.mark.parametrize("device", _device_params(cpu="K-707", gpu="K-707"))
+@pytest.mark.parametrize("unit", [1e30, 1e20, 1e-22, 1e-30])
+def test_standard_scaler_float32_range(lunar, unit, device):
+    # Squares of these values overflow to infinity or underflow to 0 in float32, but the
+    # standard deviation itself is an ordinary float32 number.
+    _use(lunar, device)
+    values = (_RANGE_X * unit).astype(np.float32)
+    exact = values.astype(np.float64) / unit
+    ours, reference = _pair("StandardScaler")
+    expected = reference.fit_transform(exact)
+    actual = ours.fit(lunar.Tensor(values)).transform(lunar.Tensor(values))
+
+    for attribute in ("mean_", "scale_"):
+        stored = _as_numpy(getattr(ours, attribute)).astype(np.float64) / unit
+        np.testing.assert_allclose(stored, getattr(reference, attribute), rtol=1e-6, err_msg=attribute)
+    # |x| / scale is at most 5, so the difference x - mean loses a few eps of this value.
+    np.testing.assert_allclose(_as_numpy(actual), expected, rtol=0, atol=2e-6)
+    restored = _as_numpy(ours.inverse_transform(actual)).astype(np.float64) / unit
+    np.testing.assert_allclose(restored, exact, rtol=0, atol=2e-6)
+
+
+# ======================================================
+# RobustScaler with one feature
+# ======================================================
+@pytest.mark.parametrize("device", _device_params(gpu="K-703"))
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_robust_scaler_with_one_feature(lunar, dtype, device):
+    # CuPy reads outside the array for two quantiles of a matrix (n, 1), so the scale is random.
+    # A single case could be right by chance, therefore one test covers all of them.
+    _use(lunar, device)
+    lunar.set_dtype(dtype)
+    rng = np.random.default_rng(9)
+    for quantile_range in ((25.0, 75.0), (10.0, 65.0)):
+        for n in (1, 2, 7, 50, 1000):
+            for column in (rng.normal(size=(n, 1)) * 3 + 2, np.full((n, 1), 0.1)):
+                column = column.astype(dtype)
+                ours, reference = _pair("RobustScaler", {"quantile_range": quantile_range})
+                expected = reference.fit_transform(column.astype(np.float64))
+                # Interpolation between two samples rounds a few times at the size of the data.
+                tolerance = 4 * np.finfo(dtype).eps * np.abs(column).max()
+                for values in (column, column[:, 0]):
+                    actual = _as_numpy(ours.fit(lunar.Tensor(values)).transform(lunar.Tensor(values)))
+                    case = f"n={n}, {quantile_range}, X {values.shape}"
+                    for attribute in ("center_", "scale_"):
+                        np.testing.assert_allclose(
+                            _as_numpy(getattr(ours, attribute)).astype(np.float64),
+                            getattr(reference, attribute),
+                            rtol=0, atol=tolerance, err_msg=f"{attribute}, {case}",
+                        )
+                    scaled = tolerance / reference.scale_[0] * (1 + np.abs(expected).max())
+                    np.testing.assert_allclose(actual, expected, rtol=0, atol=scaled, err_msg=case)
 
 
 # ======================================================
@@ -311,3 +381,48 @@ def test_wrong_arguments(lunar, name, kwargs):
 
     with pytest.raises(ValueError, match="range"):
         getattr(preprocessing, name)(**kwargs).fit(lunar.Tensor(_X))
+
+
+_NOT_CHECKED = pytest.mark.xfail(strict=True, reason="K-711")
+
+
+@pytest.mark.parametrize(
+    "feature_range",
+    [
+        pytest.param((0.0, np.inf), marks=_NOT_CHECKED),
+        pytest.param((-np.inf, 0.0), marks=_NOT_CHECKED),
+        pytest.param((-np.inf, np.inf), marks=_NOT_CHECKED),
+        (np.nan, 1.0),
+        (0.0, np.nan),
+    ],
+    ids=str,
+)
+def test_feature_range_must_be_finite(lunar, feature_range):
+    # An infinite range gives an infinite scale and NaN in the result.
+    from lunarlearn.ml.preprocessing import MinMaxScaler
+
+    with pytest.raises(ValueError, match="feature_range"):
+        MinMaxScaler(feature_range=feature_range).fit(lunar.Tensor(_X))
+
+
+@pytest.mark.parametrize(
+    ("name", "kwargs"),
+    [
+        pytest.param("MinMaxScaler", {"feature_range": (0.25, 0.5, 1.5)}, marks=_NOT_CHECKED),
+        ("MinMaxScaler", {"feature_range": (1.5, 0.25)}),
+        pytest.param("RobustScaler", {"quantile_range": (35.0,)}, marks=_NOT_CHECKED),
+        pytest.param("RobustScaler", {"quantile_range": (65.0, 35.0)}, marks=_NOT_CHECKED),
+        pytest.param("RobustScaler", {"quantile_range": (-1.5, 65.0)}, marks=_NOT_CHECKED),
+        pytest.param("Normalizer", {"norm": "l3"}, marks=_NOT_CHECKED),
+        pytest.param("Imputer", {"strategy": "mode"}, marks=_NOT_CHECKED),
+    ],
+    ids=lambda value: value if isinstance(value, str) else str(*value.values()),
+)
+def test_messages_show_the_wrong_argument(lunar, name, kwargs):
+    from lunarlearn.ml import preprocessing
+
+    ((argument, value),) = kwargs.items()
+    with pytest.raises(ValueError, match=argument) as info:
+        getattr(preprocessing, name)(**kwargs).fit(lunar.Tensor(_X))
+    for part in [value] if isinstance(value, str) else value:
+        assert str(part) in str(info.value)

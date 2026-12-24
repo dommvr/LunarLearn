@@ -216,6 +216,34 @@ def test_label_encoder_rejects_small_fractions(lunar, label):
             method([2.0, label])
 
 
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize(
+    "labels",
+    [
+        pytest.param([2.0**63, 2.0**64], marks=pytest.mark.xfail(strict=True, reason="K-711")),
+        pytest.param([5.0, -1e19], marks=pytest.mark.xfail(strict=True, reason="K-711")),
+        # The largest float64 number below 2**63 is still a label.
+        [5.0, 2.0**63 - 1024],
+    ],
+    ids=["above", "below", "largest"],
+)
+@pytest.mark.filterwarnings("ignore:invalid value encountered in cast")
+def test_label_encoder_int64_range(lunar, labels, device):
+    # Float labels become int64, and all numbers outside its range would become one class.
+    from lunarlearn.ml.preprocessing import LabelEncoder
+
+    _use(lunar, device)
+    values = np.array(labels)
+    if max(abs(values)) < 2.0**63:
+        encoder = LabelEncoder().fit(values)
+        np.testing.assert_array_equal(_as_numpy(encoder.classes_), values.astype(np.int64))
+        return
+    encoder = LabelEncoder().fit(np.array([5.0, 7.0]))
+    for method in (LabelEncoder().fit, encoder.transform):
+        with pytest.raises(ValueError, match="int64|too large|range"):
+            method(values)
+
+
 @pytest.mark.parametrize(
     ("name", "attribute"), [("OneHotEncoder", "categories_"), ("LabelEncoder", "classes_")]
 )
