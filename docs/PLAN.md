@@ -463,16 +463,16 @@ i iris, wine, diabetes z `sklearn.datasets` (tylko w testach).
 | F5.2 | T+N | Zaległości F4 w `Trainer`: losowanie wag leniwych warstw, scheduler przypisany po utworzeniu `Trainer`, `GradientProcessor` z modelem na CPU i GPU, kara w zagnieżdżonym `checkpoint` (Z-160), przykład 02 (Z-183). Osobny commit: `Tensor.reshape`, `Tensor.transpose`, `Tensor.all` i `Tensor.any` (Z-189, D-144, D-146) oraz typy argumentów `expand_dims`, `unsqueeze` i `split` (Z-192, D-148). Osobny commit: liczby i tablice 0-d czytane w backwardzie oraz `True` w `tile`, `pad`, `transpose` i `upsample` (Z-193, D-149) | niezależność losowań, pętla torch, przebieg z jawną inicjalizacją | K-647, K-656, K-657, K-679, K-680, K-684, K-685, K-686, K-687, K-688 | Codex · xhigh, C: Claude Code · high (razem z zaległym F4.8a-C) |
 | F5.2a | T+N | `Trainer`: scheduler przypisany w trakcie `train()` działa od najbliższej epoki, także na warstwach i parametrach głowic DeepSupervision. `core/tensor/ops.py`: `epsilon` jako tablica jednoelementowa w `log_softmax`, ułamkowe granice wycinka na GPU (Z-196, D-151) | wzory schedulerów, pętla torch, ten sam wynik na CPU i GPU | K-690, K-691, K-692, K-693 | Codex · high, C: Claude Code · high |
 | F5.3 | T, N | Kontrakt D-139 w `ml/base.py` i `preprocessing` | `sklearn.preprocessing`, `sklearn.impute`, `sklearn.metrics` | K-658, K-659, K-660, K-697, K-698, K-699, K-700 | Codex · high, C: Claude Code · high |
-| F5.4 | T, N | `linear`: pięć estymatorów, AMP w `LogisticRegression` (Z-051). Osobny commit w `ml/base.py`: średnia kolumn dla milionów próbek i model na innym urządzeniu (Z-199, Z-200, D-154) | `sklearn.linear_model`, NumPy w float64 | K-426, K-661, K-662, K-663, K-701, K-702 | Codex · high, C: Claude Code · high |
+| F5.4 | T, N | `linear`: pięć estymatorów, AMP w `LogisticRegression` (Z-051). Osobny commit w `ml/base.py`: średnia kolumn dla milionów próbek i model na innym urządzeniu (Z-199, Z-200, D-154). Drugi osobny commit: `score` i `fit_transform` w `ml/base.py` oraz skalery (Z-201, D-155) | `sklearn.linear_model`, `sklearn.preprocessing`, NumPy w float64 | K-426, K-661, K-662, K-663, K-701–K-708, K-711, K-712 (LogisticRegression) | Codex · high, C: Claude Code · high |
 | F5.5 | T, N | `tree`: podziały, `sample_weight`, `max_features` na podział, predykcja bez pętli po próbkach | `sklearn.tree` | K-664, K-665 | Codex · high, C: Claude Code · high |
 | F5.6 | T, N | `ensemble`: lasy, AdaBoost, gradient boosting | `sklearn.ensemble`, wzory SAMME i AdaBoost.R2 | K-666, K-667, K-668, K-669 | Codex · high, C: Claude Code · high |
-| F5.7 | T, N | `svm`, `naive_bayes`, `neighbors` | `sklearn.svm`, `sklearn.naive_bayes`, `sklearn.neighbors` | K-670, K-671 (KNN) | Codex · high, C: Claude Code · high (opcjonalny) |
+| F5.7 | T, N | `svm`, `naive_bayes`, `neighbors` | `sklearn.svm`, `sklearn.naive_bayes`, `sklearn.neighbors` | K-670, K-671 (KNN), K-710, K-712 (MultinomialNB) | Codex · high, C: Claude Code · high (opcjonalny) |
 | F5.8 | T, N | `cluster`, `decomp` | `sklearn.cluster`, `sklearn.mixture`, `sklearn.decomposition`, `LinearDiscriminantAnalysis` | K-224, K-671 (`KMeans`), K-672, K-673, K-700 (średnie) | Codex · high, C: Claude Code · high |
-| F5.9 | T+N | `recommender`: SGD na mini-partiach | pętla NumPy w float64 | K-674 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F5.9 | T+N | `recommender`: SGD na mini-partiach | pętla NumPy w float64 | K-674, K-705 (identyfikatory), K-709 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F5.10 | R | Punkt kontrolny F5 i M4 → rozpisanie F6 | | | Claude Code · xhigh |
 
 **Zależności:** F5.0 pierwsze (krótszy STATUS.md i szybszy `pytest`). F5.1 → F5.1a (`_integers`, `_reduction_axis`) → wspólny przegląd F5.1-C. F5.1 i F5.2 nie zależą od siebie ani od `ml/`, ale idą przed nim, bo zamykają F4. F5.1a idzie przed F5.2, żeby `main` nie dostał niedziałającego `Tensor.var`. Po F5.2 i F5.2-C właściciel decyduje o merge
-`rework` → `main` (D-141). F5.2a idzie przed F5.3, ale merge nie musi na nie czekać (D-151). F5.3 → wszystkie dalsze (wspólne kontrole wejścia i `_encode_labels`). F5.5 → F5.6 (`sample_weight` i `max_features` drzew). F5.4, F5.7 i F5.9 zależą tylko od F5.3, a F5.8 także od F5.4N (`_column_mean`, D-154).
+`rework` → `main` (D-141). F5.2a idzie przed F5.3, ale merge nie musi na nie czekać (D-151). F5.3 → wszystkie dalsze (wspólne kontrole wejścia i `_encode_labels`). F5.5 → F5.6 (`sample_weight` i `max_features` drzew). F5.4N → F5.5–F5.9 (poprawki `ml/base.py`: `_column_mean`, `_check_fitted`, `score`, `fit_transform`, D-154, D-155). F5.7, F5.8 i F5.9 nie zależą od F5.5 i F5.6.
 
 **Kryterium ukończenia fazy (M4):** każdy estymator z `ml/` ma testy wobec scikit-learn albo wzoru z publikacji i spełnia D-139 na CPU i GPU. K z tabeli są zamknięte, a `ml/` ma w STATUS.md §3
 co najmniej L2. Domyślny `pytest` mieści się w 2 min.
@@ -876,6 +876,8 @@ Wspólne dla promptów tej fazy:
   Nowe testy zadania T mają dodać do domyślnego `pytest` najwyżej ok. 5 s.
 - Średnie kolumn w `ml/` licz wspólną funkcją z `ml/base.py` (`_column_mean`, F5.3N, K-700, a od F5.4N także dla milionów próbek, K-701, D-154). Na CPU w float32 zwykłe `mean(axis=0)` traci dokładność przy wielu próbkach z dużym przesunięciem.
 - Model użyty na innym urządzeniu niż w `fit` daje RuntimeError (K-702, D-154). W `predict` i `transform` podaj do `_check_fitted` atrybut z `fit`, który jest tablicą, `Tensor` albo `Parameter`, bo liczba cech nie mówi, gdzie jest model.
+- Uzupełnienie kontraktu (D-156). Drugi `fit` daje to samo co nowy obiekt (`check_refit`), a model nie dzieli pamięci z danymi użytkownika (`check_model_owns_data`). `_check_X` może zwrócić tablicę użytkownika, więc dane, które model przechowuje, skopiuj.
+  Jedna klasa w y: ValueError w `linear`, `svm`, boostingu i LDA, a drzewa, lasy, naiwny Bayes i KNN ją przyjmują.
 - Każda klasa ma też test `gpu` w float32: dane i wyniki na GPU, wynik jak na CPU w tolerancji. Na GPU drzewa czytają hosta na węzeł, więc bierz do ok. 60 próbek.
 - Każde T kończy kontrola czułości (§5.1 pkt 4a). Prompt podaje zmiany, które muszą dać porażkę. W raporcie i STATUS.md podaj listę zepsutych wersji i testów, które je wykryły.
 - Na końcu N uruchom `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Wolne testy CPU uruchamiaj według AGENTS.md §7 (D-141).
@@ -1264,8 +1266,8 @@ Znane i zaplanowane w F5.4N (D-154): K-701 (średnia dla milionów próbek w flo
 
 ```text
 Zadanie F5.4 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F5” w §6.
-Zakres: lunarlearn/ml/linear/ → tests/ml/linear/ i wpisy w tests/ml/contract_checks.py. Punkt 0 dotyczy lunarlearn/ml/base.py → tests/ml/.
-Wyrocznia: `sklearn.linear_model` (LinearRegression, Ridge, Lasso, ElasticNet, LogisticRegression). Przeczytaj w docs/STATUS.md D-139, D-154, K-426, K-661, K-662, K-663, K-701, K-702 i Z-051.
+Zakres: lunarlearn/ml/linear/ → tests/ml/linear/ i wpisy w tests/ml/contract_checks.py. Punkty 0 i 0a dotyczą lunarlearn/ml/base.py i ml/preprocessing/ → tests/ml/.
+Wyrocznia: `sklearn.linear_model` (LinearRegression, Ridge, Lasso, ElasticNet, LogisticRegression). Przeczytaj w docs/STATUS.md D-139, D-154, D-155, D-156, K-426, K-661, K-662, K-663, K-701–K-708, K-711, K-712 i Z-051.
 
 0. Osobny, pierwszy commit `F5.4:` dla ml/base.py (D-154), z xfail strict:
    a) K-701: StandardScaler w float32, 2 mln próbek N(1e4, 1) i 200 tys. próbek stałej kolumny 10000,1. `mean_` wobec NumPy w float64 z tolerancją jednej jednostki ostatniego miejsca przy 1e4 (2^-10), na CPU i GPU (`gpu`).
@@ -1273,6 +1275,15 @@ Wyrocznia: `sklearn.linear_model` (LinearRegression, Ridge, Lasso, ElasticNet, L
    b) K-702: nowe sprawdzenie `gpu` w contract_checks.py: model po `fit` na CPU i użyty po `use_gpu()` oraz odwrotnie, z danymi jako lista. RuntimeError z podpowiedzią (`use_cpu()` albo `use_gpu()`, albo ponowny `fit`).
       Normalizer, Binarizer i PolynomialFeatures mają `skip` z powodem w komentarzu: ich stan to liczby Pythona, więc działają na obu urządzeniach. Osobny mały test sprawdza, że dają tam poprawny wynik.
       W tests/ml/test_contract_checks.py uzupełnij klasy wzorcowe i dodaj uszkodzoną klasę dla tego sprawdzenia.
+0a. Drugi osobny commit `F5.4:` dla ml/base.py i ml/preprocessing/ (D-155), z xfail strict:
+   a) K-703 (`gpu`): RobustScaler z X (n, 1) i (n,) wobec scikit-learn, n = 1, 2, 7, 50 i 1000, dwa `quantile_range`, stała kolumna. Dziś skala jest losowa, więc sprawdź, że xfail strict nie przechodzi przypadkiem: kilka przypadków w jednym teście. Na CPU ten sam test przechodzi.
+      Przegląd `xp.percentile` w `lunarlearn/`: dziś używa go tylko RobustScaler.
+   b) K-704: `scale_` StandardScaler w float32 dla 2 mln próbek N(0, 1) i N(1e4, 1) wobec NumPy w float64, błąd względny do 1e-6 (dziś na CPU 7e-4 i 1e-3, na GPU do 3e-6). Użyj tych samych danych co w punkcie 0 a), żeby nie tworzyć ich dwa razy.
+   c) K-705: w float32 `score` i `fit_predict` przekazują do `predict` X z listy i tablicy NumPy bez zaokrąglenia 2^24 + 1 (mała klasa testowa, która zapamiętuje X).
+   d) K-706: `fit_transform(X, y)` przekazuje y do `fit`, który go przyjmuje, a `fit_transform(X)` i `fit_transform(X, y=y)` działają jak dziś.
+   e) K-707: StandardScaler w float32 dla danych rzędu 1e30, 1e20, 1e-22 i 1e-30 wobec scikit-learn w float64 na danych bez skali. K-711: `feature_range` z inf albo NaN oraz etykiety float od 2^63 dają ValueError,
+      a komunikaty o złym `feature_range`, `quantile_range`, `norm` i `strategy` zawierają otrzymaną wartość.
+   K-708 to tylko docstring, bez testu.
 1. LinearRegression i RidgeRegression: `coef_`, `intercept_` i predykcje w float64, z biasem i bez, X (n,), diabetes i dane syntetyczne, kilka `alpha`. K-661: Ridge z domyślnym biasem pada na `I[0, 0] = 0`. Bias bez kary.
    Float32 z cechami przesuniętymi o 1e3: predykcje jak w float64 w tolerancji.
 2. LassoRegression i ElasticNetRegression (K-661, K-662): cel jak w scikit-learn, 1/(2n)·‖y − Xw − b‖² + alpha·‖w‖₁, a dla ElasticNet alpha·(l1_ratio·‖w‖₁ + (1 − l1_ratio)/2·‖w‖²). Cechy nieśrodkowane (bias inny niż średnia y), bez biasu,
@@ -1281,9 +1292,10 @@ Wyrocznia: `sklearn.linear_model` (LinearRegression, Ridge, Lasso, ElasticNet, L
 3. LogisticRegression (K-663): cel jak w scikit-learn, średnia entropia + ‖W‖²/(2nC), bias bez kary. Dla dwóch klas współczynnik kary jest dwa razy większy, ‖W‖²/(nC), bo softmax z dwiema kolumnami i W = [−w/2, w/2] ma ‖W‖² = ‖w‖²/2;
    F4.11 potwierdziło to z `sklearn.linear_model.LogisticRegression` do 2e-8. Porównuj prawdopodobieństwa po zbieżności, dla 2 i 3 klas, kilku C i bez biasu. Cechy standaryzuj, a gdy trzeba, dobierz `optim` i `max_iter`.
    `tol` (nowy argument, D-139): zatrzymanie przed `max_iter` i atrybut `n_iter_`. Etykiety {2, 5} i {−1, 1} z rejestru kontraktu.
+   K-712: `fit` wywołany w `backend.no_grad()` daje te same wagi co poza nim (dziś zostają zera, bez błędu). Jedna klasa w y: ValueError (D-156, dziś przechodzi), oznacz K-712.
 4. K-426: co najmniej dwie iteracje dla wektora z `requires_grad=True` i dla macierzy obliczonej z innego tensora, na CPU i GPU (`gpu`). Gradient danych wejściowych zostaje `None`.
 5. Z-051 (`gpu`): LogisticRegression z AMP. Skala rośnie według reguły skalera, a wynik po treningu jest jak bez AMP w tolerancji. Usunięcie `update_scale()` daje porażkę.
-Kontrola czułości: średnia kolumn w jednym kroku (też na kopii `X.T`), `_check_fitted` bez sprawdzenia urządzenia, kara na biasie, `alpha` bez n, `alpha/2` zamiast `alpha`, brak centrowania X, zamienione człony l1 i l2, brak mnożnika 2 dla dwóch klas, cechy z grafem, brak `update_scale()`, `tol` porównany z wartością straty zamiast ze zmianą.
+Kontrola czułości: średnia kolumn w jednym kroku (też na kopii `X.T`), `_check_fitted` bez sprawdzenia urządzenia, `percentile` z dwoma kwantylami naraz, wariancja sumowana po osi 0, kwantyle zaokrąglone do float32 przed odjęciem, X w `score` w typie backendu, y pominięte w `fit_transform`, `fit` bez włączonych gradientów, kara na biasie, `alpha` bez n, `alpha/2` zamiast `alpha`, brak centrowania X, zamienione człony l1 i l2, brak mnożnika 2 dla dwóch klas, cechy z grafem, brak `update_scale()`, `tol` porównany z wartością straty zamiast ze zmianą.
 ```
 
 #### F5.4N — naprawa `linear`
@@ -1292,17 +1304,27 @@ Kontrola czułości: średnia kolumn w jednym kroku (też na kopii `X.T`), `_che
 
 ```text
 Zadanie F5.4N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F5” w §6.
-Napraw: K-426, K-661, K-662, K-663, K-701, K-702, a K-658 i K-659 w ml/linear/, razem ze wszystkimi xfailami z F5.4. Kontrakt: D-139, D-154 i prompt F5.4. Zakres zmian: lunarlearn/ml/linear/ i dwie funkcje w lunarlearn/ml/base.py.
+Napraw: K-426, K-661, K-662, K-663, K-701–K-708, K-711, K-712 w LogisticRegression, a K-658 i K-659 w ml/linear/, razem ze wszystkimi xfailami z F5.4. Kontrakt: D-139, D-154, D-155, D-156 i prompt F5.4. Zakres zmian: lunarlearn/ml/linear/, lunarlearn/ml/base.py i lunarlearn/ml/preprocessing/, w dwóch ostatnich tylko punkty poniżej.
 - Osobny, pierwszy commit `F5.4N:` w ml/base.py (D-154):
   - K-701, `_column_mean`: oba kroki na kopii `X.T`, C = X.T.copy(), m0 = C.mean(axis=1), C −= m0[:, None], wynik m0 + C.mean(axis=1). Kolumna leży wtedy ciągle w pamięci i NumPy sumuje parami, więc błąd nie rośnie z liczbą próbek.
     Drugi krok zostaje: bez niego stała kolumna myli się o 2 jednostki ostatniego miejsca na CPU (200 tys.) i 84 na GPU (2 mln), a z nim błąd nie przekracza 0,5. Kopia zajmuje tyle pamięci co dziś X − m0. Odejmuj w miejscu tylko od kopii, nigdy od danych użytkownika.
     Zmierzone (obecnie → po): CPU 200 tys. × 20 17 → 32 ms, 2 mln × 4 82 → 31 ms, GTX 1060 4,0 → 1,7 i 9,8 → 2,5 ms. Wolniejszy przypadek na CPU jest przyjęty, bo to naprawa, a nie optymalizacja. Popraw docstring.
   - K-702, `_check_fitted`: jeśli atrybut z `fit` jest tablicą, `Tensor` albo `Parameter`, porównaj jego urządzenie z `backend.get_device()`. Różne: RuntimeError z nazwą klasy, oboma urządzeniami i podpowiedzią. Inne typy stanu nie mają urządzenia. Bez odczytu hosta.
+- Drugi osobny commit `F5.4N:` w ml/base.py i ml/preprocessing/ (D-155). Wzory sprawdzone na kopii poza repo: wszystkie testy `tests/ml` przechodzą na CPU i GTX 1060.
+  - K-703, RobustScaler: jedno `S = xp.sort(X, axis=0)` i własna interpolacja: pozycja p = q/100·(n − 1), wiersze ⌊p⌋ i ⌊p⌋ + 1. Kwantyle licz z różnic wobec mediany, `(S[i] − mediana)`, bo zaokrąglenie samych kwantyli do float32 psuje IQR przy dużym przesunięciu
+    (`test_float32_with_offset[RobustScaler-2000]` wtedy pada). Medianę licz tak samo, względem S[0]. W komentarzu opisz błąd CuPy. Zmierzone `fit` 200 tys. × 20: CPU 202 → 101 ms, GTX 1060 45 → 22 ms.
+  - K-704 i K-707, StandardScaler: wariancja na kopii C = X.T.copy(), jak w `_column_mean`: C −= średnia, C /= największy moduł kolumny (1 dla zera), e = C.mean(axis=1), var = (C²).mean(axis=1) − e², a odchylenie = moduł · sqrt(var).
+    Dzielenie przed kwadratem zapobiega inf i zeru w float32. Największy moduł to max(max − średnia, średnia − min), a min i max są już potrzebne do rozpoznania stałej kolumny. Drugi krok średniej jest tu zbędny, bo wartości są małe.
+    Zmierzone razem z K-701, `fit` 200 tys. × 20: CPU 60 → 79 ms, GTX 1060 13,5 → 9,0 ms, błąd skali dla 2 mln próbek 1e-3 → 6e-8. Wolniejszy przypadek na CPU jest przyjęty, bo to naprawa.
+  - K-705: `_to_tensor(X)` zamiast `ensure_tensor(X)` w obu `score` i w `fit_predict`. Resztę K-705 (identyfikatory w `recommender`) robi F5.9.
+  - K-706: `fit_transform(X, y=None, **fit_params)`, y trafia do `fit` tylko wtedy, gdy nie jest None. Klasy, których `fit` nie zna y, zgłaszają wtedy TypeError Pythona.
+  - K-711: skończony `feature_range`, wartości w komunikatach, a w `_whole_numbers` etykiety o module od 2^63 dają ValueError w tym samym odczycie hosta co ułamki. K-708: docstring OneHotEncoder mówi, że kategorie ułamkowe trzeba podawać w tym samym typie w `fit` i `transform`.
+  - `_check_same_length` dostaje nazwę argumentu (domyślnie „y”), bo F5.5 użyje jej dla `sample_weight`.
 - `Tensor` nie ma przypisania do elementu (celowo, jak w K-648). W Ridge zbuduj diagonalę kary bez przypisania, a pętle współrzędnych w Lasso i ElasticNet prowadź na tablicach i opakuj wynik w `Tensor` na końcu.
 - Lasso i ElasticNet: centruj X i y, bias licz na końcu. Policz raz G = XᵀX i q = Xᵀy na aktywnym backendzie, przenieś je na host i prowadź pętlę współrzędnych w NumPy w float64: X_jᵀr bez cechy j to q_j − G_j·w + G_jj·w_j.
   Jedna współrzędna kosztuje wtedy O(d) zamiast O(n·d), a na GPU pętla nie uruchamia żadnego kernela. Jeden przebieg w próbie: CPU 0,64 → 0,18 ms, GPU 13,2 → 0,7 ms. Aktualizacja residuum na GPU nic nie dawała (13,6 ms),
   bo czas zajmuje uruchamianie kernela na współrzędną. Float64 na hoście służy szybkości małych kroków i nie zastępuje centrowania (D-139 pkt 7). Pamięć (d, d) opisz w docstringu. To część naprawy, bo pętla i tak powstaje od nowa.
-- LogisticRegression: `classes_` i kodowanie etykiet ze wspólnej funkcji, dane odłączone od grafu przed zmianą kształtu, skala C i `tol` według D-139. `W` i `b` zostają parametrami optymalizatora, a `coef_` o kształcie (K, d) i `intercept_` (K,)
+- LogisticRegression: `classes_` i kodowanie etykiet ze wspólnej funkcji, dane odłączone od grafu przed zmianą kształtu, pętla w `backend.enabled_grad()` (K-712), ValueError dla jednej klasy, skala C i `tol` według D-139. `W` i `b` zostają parametrami optymalizatora, a `coef_` o kształcie (K, d) i `intercept_` (K,)
   opisz w docstringu, także dla dwóch klas, gdzie scikit-learn ma jeden wiersz.
 Zmiana skali `alpha` i `C` zmienia wyniki przy tych samych argumentach: opisz ją w docstringach i dopisz wdrożenie do D-139. Znajdź w repo użycia tych klas (examples/, docs/website) i zapisz w STATUS.md te, których dotyczy.
 ```
@@ -1329,14 +1351,14 @@ Oprócz punktów szablonu sprawdź:
 
 ```text
 Zadanie F5.5 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F5” w §6.
-Zakres: lunarlearn/ml/tree/ → tests/ml/tree/ i wpisy w tests/ml/contract_checks.py. Wyrocznia: `sklearn.tree`. Przeczytaj w docs/STATUS.md D-139, K-664 i K-665.
+Zakres: lunarlearn/ml/tree/ → tests/ml/tree/ i wpisy w tests/ml/contract_checks.py. Wyrocznia: `sklearn.tree`. Przeczytaj w docs/STATUS.md D-139, D-156, K-664 i K-665.
 
 1. DecisionTreeClassifier i DecisionTreeRegressor: `max_depth` 1–5 i None, `min_samples_split`, `min_samples_leaf`: predykcje i prawdopodobieństwa jak w scikit-learn na danych bez remisów, iris i diabetes (w remisach porównaj nieczystość liści).
    Próg to środek między sąsiednimi wartościami. Jedna klasa, stałe cechy, jedna próbka.
 2. K-664: podział o zerowym zysku jest przyjmowany, gdy węzeł nie jest czysty (XOR: accuracy 1,0, dziś 0,5), w obu klasach. Węzeł czysty nie jest dzielony.
 3. K-665: regresor w float32 z y przesuniętym o 1e4 daje te same podziały co w float64, a błąd predykcji jest rzędu precyzji float32 (dziś 2,2).
 4. Nowe argumenty z D-139, testy z xfail(strict=True, reason="K-666") dla `max_features` i "K-668" dla `sample_weight`:
-   - `fit(X, y, sample_weight=None)`: całkowite wagi równoważne powtórzeniu próbek, wagi ułamkowe wobec scikit-learn, waga 0 usuwa próbkę z podziałów, ujemne wagi, zły kształt i suma 0 dają ValueError;
+   - `fit(X, y, sample_weight=None)`: całkowite wagi równoważne powtórzeniu próbek, wagi ułamkowe wobec scikit-learn, waga 0 usuwa próbkę z podziałów, ujemne wagi, NaN i inf, zły kształt, zła długość i suma 0 dają ValueError, a komunikat wymienia `sample_weight`;
    - `max_features=None` (None, liczba, ułamek, "sqrt", "log2", jak `_resolve_max_features`): cechy losowane w każdym węźle osobno. Test właściwości: przy `max_features=1` jedno głębokie drzewo używa więcej niż jednej cechy,
      z tym samym ziarnem wynik jest ten sam, a przy None nie zużywa liczb losowych.
 5. Kształty i typy liści, predykcja dla 5000 próbek (`slow`, jeśli trwa ponad 2 s), GPU na małych danych.
@@ -1355,6 +1377,7 @@ Zadanie F5.5N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. 
 Napraw: K-664, K-665, a K-658 i K-659 w ml/tree/, razem ze wszystkimi xfailami z F5.5, także tymi z K-666 i K-668 (nowe argumenty drzew). Kontrakt: D-139 i prompt F5.5.
 Zakres zmian: lunarlearn/ml/tree/ i przeniesienie `_resolve_max_features` z ml/ensemble/utils.py do ml/tree/utils.py (import w `ensemble` bez zmiany zachowania).
 - Dodaj `sample_weight` do `fit` i `max_features=None` do konstruktora obu drzew. Bez wag i z `max_features=None` wyniki zostają takie jak dziś (poza K-664 i K-665). `min_samples_split` i `min_samples_leaf` liczą próbki, a nie wagi, jak w scikit-learn.
+  Wagi sprawdza jedna prywatna funkcja w ml/tree/utils.py dla obu drzew (D-156): `_check_column(sample_weight, "sample_weight")` i `_check_same_length` z nazwą argumentu, potem wartości nieujemne i suma > 0.
 - Nieczystość regresora licz z y odjętym o średnią węzła. Warunek stopu to czysty węzeł, nie brak zysku.
 - `value` liści i `_TreeNode` zostają, bo F5.6 zmienia w nich wartości liści.
 - Optymalizacja predykcji, osobny commit: zamiast pętli po próbkach wszystkie próbki schodzą naraz o jeden poziom. Drzewo zapisz jako płaskie tablice (cecha, próg, lewe i prawe dziecko, liść wskazuje na siebie), a krok to jedno
@@ -1390,7 +1413,7 @@ Oprócz punktów szablonu sprawdź:
 ```text
 Zadanie F5.6 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F5” w §6.
 Zakres: lunarlearn/ml/ensemble/ → tests/ml/ensemble/ i wpisy w tests/ml/contract_checks.py.
-Wyrocznia: `sklearn.ensemble`, SAMME (Zhu i in. 2009), AdaBoost.R2 (Drucker 1997), gradient boosting (Friedman 2001). Przeczytaj w docs/STATUS.md D-139 i K-666–K-669.
+Wyrocznia: `sklearn.ensemble`, SAMME (Zhu i in. 2009), AdaBoost.R2 (Drucker 1997), gradient boosting (Friedman 2001). Przeczytaj w docs/STATUS.md D-139, D-155, D-156 i K-666–K-669.
 
 1. RandomForestClassifier i RandomForestRegressor (K-666): klasa, której brakuje w próbie bootstrap (rzadka klasa, wiele ziaren), nie psuje `predict_proba`, a `classes_` obejmuje wszystkie klasy z y. Cechy losowane na podział.
    `bootstrap=False` z `max_features=None` daje pojedyncze drzewo. Domyślne `max_features`: "sqrt" w klasyfikatorze i 1.0 w regresorze. Jakość na wine i diabetes (podział trening/test, średnia z kilku ziaren) nie gorsza niż w scikit-learn o więcej niż tolerancja.
@@ -1401,6 +1424,9 @@ Wyrocznia: `sklearn.ensemble`, SAMME (Zhu i in. 2009), AdaBoost.R2 (Drucker 1997
 4. AdaBoostRegressor (K-669): ważona mediana predykcji drzew i `learning_rate` w wykładniku wag próbek: beta^((1 − L)·learning_rate). Wzór sprawdź testem na podstawionych drzewach o zadanych predykcjach (mediana ręcznie, także przy jednym dominującym drzewie),
    a jakość na diabetes wobec scikit-learn z tolerancją.
 5. Determinizm przy stałym ziarnie, dwa kolejne `fit` na tym samym obiekcie, `n_estimators=1`.
+6. Kontrakt modeli losowych na GPU (Z-203, D-155). `check_gpu_input_containers` porównuje dziś z wynikiem na CPU, a na GPU losowania są inne. Zmień je tak, żeby tablica CuPy, tablica NumPy i lista dawały ten sam wynik co `Tensor` na GPU. To dozwolona zmiana istniejącego testu.
+   Zgodność CPU z GPU zostaje w `check_gpu_matches_cpu`, które model losowy pomija przez `skip` z powodem w komentarzu. Dodaj uszkodzoną klasę do tests/ml/test_contract_checks.py: źle czyta tylko tablice CuPy.
+7. Jedna klasa w y (D-156): lasy ją przyjmują, AdaBoostClassifier i GradientBoostingClassifier dają ValueError.
 Kontrola czułości: średnia residuów w liściu zamiast kroku Newtona, stop przy 0,5, brak składnika log(K − 1), wagi bez normalizacji, średnia zamiast mediany, `learning_rate` pominięty w wagach próbek, `classes_` z pierwszego drzewa,
 cechy losowane na drzewo, `searchsorted` na etykietach z przerwami.
 ```
@@ -1416,6 +1442,7 @@ Napraw: K-666, K-667, K-668, K-669, a K-658 i K-659 w ml/ensemble/, razem ze wsz
 - Lasy przekazują `max_features` do drzew (F5.5N) zamiast wycinać kolumny. Atrybut `features_` traci sens: usuń go i zapisz to w D-139.
 - GradientBoostingClassifier: po dopasowaniu drzewa do residuów zamień wartości liści na krok Newtona. Zabezpiecz sumę p(1 − p) bliską 0 jak scikit-learn (liść 0). Numer liścia każdej próbki daje prywatna metoda drzewa z F5.5N.
 - AdaBoostClassifier: `sample_weight` zamiast losowania. AdaBoostRegressor: losowanie z wagami zostaje (AdaBoost.R2), predykcja to ważona mediana liczona na tablicach, bez pętli po próbkach.
+- `_check_fitted` rozpoznaje tylko None, a `estimators_` przed `fit` to pusta lista: ustaw w konstruktorze None (D-156). Lista drzew nie mówi, na którym urządzeniu jest model (K-702), więc zgłaszają to drzewa. Jeśli zespół omija publiczne `predict` drzewa, sprawdź urządzenie tablicy pierwszego drzewa.
 - Wzory SAMME, AdaBoost.R2 i kroku Newtona podaj w docstringach i komentarzach. To materiał edukacyjny.
 - Optymalizacja, osobny commit: `Tensor` z danymi treningowymi utwórz raz przed pętlą rund, bo konstruktor kopiuje tablicę w każdej rundzie. W boostingu predykcja na danych treningowych to wartości liści pod numerami z `fit`, więc jedno przejście
   drzewa wystarcza na krok Newtona i aktualizację F. Zmierz `fit` i `predict` (100 drzew na CPU, 10 na GTX 1060).
@@ -1444,14 +1471,16 @@ Oprócz punktów szablonu sprawdź:
 ```text
 Zadanie F5.7 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F5” w §6.
 Zakres: lunarlearn/ml/svm/, ml/naive_bayes/, ml/neighbors/ → tests/ml/svm/, tests/ml/naive_bayes/, tests/ml/neighbors/ i wpisy w tests/ml/contract_checks.py.
-Wyrocznia: `sklearn.naive_bayes`, `sklearn.neighbors`, `sklearn.svm.SVC(kernel="linear")` i `SVR(kernel="linear")`. Przeczytaj w docs/STATUS.md D-139, K-670 i K-671.
+Wyrocznia: `sklearn.naive_bayes`, `sklearn.neighbors`, `sklearn.svm.SVC(kernel="linear")` i `SVR(kernel="linear")`. Przeczytaj w docs/STATUS.md D-139, D-156, K-670, K-671, K-710 i K-712.
 
 1. GaussianNB, BernoulliNB, MultinomialNB: prawdopodobieństwa i atrybuty jak w scikit-learn (iris, wine, dane zliczeń), różne `alpha`, `binarize=None`, rzadka klasa.
    K-670: argument `eps` GaussianNB działa jak `var_smoothing`, czyli dodaje eps·max(wariancja cech) (wine: dziś różnica prawdopodobieństw 4,8e-3). Float32 z cechami przesuniętymi o 1000: prawdopodobieństwa skończone i jak w float64 w tolerancji (dziś NaN).
+   MultinomialNB z ujemnymi cechami w `fit` i `predict`: ValueError jak w scikit-learn (K-712, dziś NaN).
    MultinomialNB z `alpha=0`: wyniki skończone, jak w scikit-learn z `force_alpha=False` (dziś NaN).
 2. KNNClassifier i KNNRegressor: k = 1, 5 i n, sąsiedzi i predykcje jak w scikit-learn bez remisów odległości, remis głosów (najmniejsza klasa). K-671: float32 z danymi przesuniętymi o 1e4 daje tych samych sąsiadów co float64.
    `n_neighbors` większe niż liczba próbek i niedodatnie: ValueError. Różna liczba próbek X i y na GPU: ValueError (dziś przechodzi po cichu).
-3. LinearSVC i LinearSVR: wartość celu po treningu najwyżej 1% powyżej optimum scikit-learn (sonda: 0,4% i 0,03%), predykcje, `decision_function` (znak, kształt dla 2 i 3 klas), bez biasu, wpływ `reg` i `eps`, epoki bez żadnej próbki w marginesie (działa tylko kara). Dla 3 klas każdy wiersz `coef_` równy modelowi dwuklasowemu tej klasy przeciw reszcie. Cel i odpowiednik `C` = 1/(n·reg) wyprowadź w komentarzu z docstringu klasy.
+   K-710: `check_model_owns_data` z rejestru pada, bo model trzyma tablicę użytkownika.
+3. LinearSVC i LinearSVR: wartość celu po treningu najwyżej 1% powyżej optimum scikit-learn (sonda: 0,4% i 0,03%), predykcje, `decision_function` (znak, kształt dla 2 i 3 klas), bez biasu, wpływ `reg` i `eps`, epoki bez żadnej próbki w marginesie (działa tylko kara). Dla 3 klas każdy wiersz `coef_` równy modelowi dwuklasowemu tej klasy przeciw reszcie. Jedna klasa w y: ValueError (D-156). Cel i odpowiednik `C` = 1/(n·reg) wyprowadź w komentarzu z docstringu klasy.
 Kontrola czułości: `eps` bezwzględne, prawdopodobieństwa a priori jednakowe, wariancja z n − 1, brak składnika log(1 − p) w BernoulliNB, odległości bez centrowania, k + 1 sąsiadów, kara na biasie SVM, strata zawiasowa bez marginesu 1.
 ```
 
@@ -1461,11 +1490,12 @@ Kontrola czułości: `eps` bezwzględne, prawdopodobieństwa a priori jednakowe,
 
 ```text
 Zadanie F5.7N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F5” w §6.
-Napraw: K-670, K-671 w ml/neighbors/, a K-658 i K-659 w tych trzech rodzinach, razem ze wszystkimi xfailami z F5.7. Kontrakt: D-139 i prompt F5.7.
+Napraw: K-670, K-671 i K-710 w ml/neighbors/, K-712 w MultinomialNB, a K-658 i K-659 w tych trzech rodzinach, razem ze wszystkimi xfailami z F5.7. Kontrakt: D-139, D-156 i prompt F5.7.
 Zakres zmian: lunarlearn/ml/svm/, ml/naive_bayes/, ml/neighbors/ i wspólna prywatna funkcja kwadratów odległości w ml/ (użyje jej też F5.8N).
 - Odległości: odejmij od obu zbiorów średnią danych uczących przed wzorem ‖x‖² + ‖c‖² − 2x·c. Wzór zostaje, bo nie tworzy tablicy (n, m, d). W komentarzu wyjaśnij utratę cyfr.
+- K-710: KNN kopiuje X i y w `fit`. Jeśli przechowuje dane już wyśrodkowane, to jest ta kopia, więc nie rób drugiej.
 - GaussianNB: wariancje z danych odjętych o średnią klasy, a gęstość z (x − średnia)². Nazwa argumentu `eps` zostaje, docstring opisuje nowe znaczenie (jak `var_smoothing`).
-- MultinomialNB: dolna granica `alpha` 1e-10, jak w scikit-learn z `force_alpha=False`.
+- MultinomialNB: dolna granica `alpha` 1e-10, jak w scikit-learn z `force_alpha=False`. Kontrola ujemnych cech to drugi odczyt hosta: opisz to w komentarzu.
 - Optymalizacja, osobny commit: LinearSVC i LinearSVR mnożą gradient przez maskę marginesu zamiast wycinać wiersze i pytać `xp.any(mask)` w każdej epoce (100 epok LinearSVC: CPU 19,7 → 5,8 ms, GPU 207 → 44 ms).
   LinearSVC uczy wszystkie klasy naraz z W (d, K) i etykietami ±1 (n, K) zamiast pętli po klasach (5 klas, już z maską: CPU 22 → 12 ms, GPU 235 → 53 ms).
   KNN wybiera sąsiadów z kwadratów odległości, bo pierwiastek nie zmienia kolejności.
@@ -1493,16 +1523,18 @@ Oprócz punktów szablonu sprawdź:
 ```text
 Zadanie F5.8 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F5” w §6.
 Zakres: lunarlearn/ml/cluster/ i ml/decomp/ → tests/ml/cluster/, tests/ml/decomp/ i wpisy w tests/ml/contract_checks.py.
-Wyrocznia: `sklearn.cluster`, `sklearn.mixture.GaussianMixture`, `sklearn.decomposition`, `sklearn.discriminant_analysis.LinearDiscriminantAnalysis`. Przeczytaj w docs/STATUS.md D-139, D-153, D-154, K-224, K-671–K-673 i K-700.
+Wyrocznia: `sklearn.cluster`, `sklearn.mixture.GaussianMixture`, `sklearn.decomposition`, `sklearn.discriminant_analysis.LinearDiscriminantAnalysis`. Przeczytaj w docs/STATUS.md D-139, D-153–D-156, K-224, K-671–K-673 i K-700.
 
 1. KMeans i MiniBatchKMeans: inertia nie gorsza niż w scikit-learn o więcej niż tolerancja (iris, kule gaussowskie), `init` "random" i "k-means++", pusty klaster (też dwa naraz, a w MiniBatchKMeans klaster bez próbek w partii zachowuje centrum), `n_clusters` = 1 i n, więcej klastrów niż próbek → ValueError.
    Niezmiennik: `inertia_` równa sumie kwadratów odległości od przypisanych centrów policzonej w teście w float64. K-671: to samo w float32 z danymi przesuniętymi o 1e3 i 1e4 (dziś 57,0 zamiast 81,85, a przy 1e4 wartość ujemna).
 2. K-224 (`gpu`): KMeans, MiniBatchKMeans i GaussianMixture kończą `fit` na GPU, a wynik ma jakość jak na CPU. `init="random"` też.
 3. GaussianMixture: `score_samples` wobec scikit-learn przy tych samych parametrach (podstaw parametry w teście) i średnia log-wiarygodność po `fit` z tolerancją. Wagi sumują się do 1, log-wiarygodność nie maleje między iteracjami, `reg_covar` przy zdegenerowanym klastrze.
 4. PCA i IncrementalPCA: składowe, `explained_variance_`, `explained_variance_ratio_`, `whiten`, `inverse_transform`, `n_components` od 1 do min(n, d), partie różnej długości w `partial_fit`.
+   `partial_fit` (D-156): liczbę cech ustala pierwsza partia, inna w następnej i pusta partia dają ValueError (dziś pusta jest pomijana). Po jednej próbce `transform` daje RuntimeError z informacją o zbyt małej liczbie próbek (dziś „not fitted”).
+   `fit` po `partial_fit` zaczyna od nowa, także z inną liczbą cech.
    K-673: znak składowych jak w scikit-learn (`svd_flip`, największa co do modułu waga każdej składowej jest dodatnia), więc wyniki porównuj ze znakiem.
 5. LDA (K-672): kowariancja dzielona przez n, jak w scikit-learn 1.10 (dziś n − K, skala rzutu sqrt(147/150) na iris). Prawdopodobieństwa, `explained_variance_ratio_`, rzut z dokładnością do znaku wobec `solver="eigen"`.
-   Dla d < K − 1 `n_components_` = min(K − 1, d) i tyle kolumn ma rzut (dziś 2 i 1). `n_components` większe od granicy: ValueError jak w scikit-learn. `reg_cov` ustaw w porównaniach na 0 albo porównaj z tolerancją z tego wynikającą.
+   Dla d < K − 1 `n_components_` = min(K − 1, d) i tyle kolumn ma rzut (dziś 2 i 1). `n_components` większe od granicy: ValueError jak w scikit-learn. Jedna klasa w y: ValueError. `fit_transform(X, y)` równa się `fit(X, y).transform(X)` (K-706, naprawione w F5.4N). `reg_cov` ustaw w porównaniach na 0 albo porównaj z tolerancją z tego wynikającą.
 6. K-700: PCA, IncrementalPCA, LDA, KMeans i MiniBatchKMeans w float32 z danymi przesuniętymi o 1e4 i co najmniej 2000 próbek: średnie, centra i wyniki wobec float64. Wyrocznią dla średniej jest NumPy w float64, a tolerancją zaokrąglenie float32 przy 1e4 (ok. 1e-3).
    W `preprocessing` ten rozmiar wystarcza, żeby zwykłe `mean(axis=0)` nie przeszło (`test_float32_with_offset`). Sprawdź to też tutaj w kontroli czułości, a jeśli błąd się nie ujawnia, zwiększ liczbę próbek.
 Kontrola czułości: zwykłe `mean(axis=0)` w float32, inertia ze wzoru bez centrowania, k-means++ z prawdopodobieństwem ∝ odległości zamiast kwadratu, `n_init` wybierający ostatni wynik, brak `reg_covar`, wariancja PCA z n zamiast n − 1, brak ustalenia znaku, kowariancja LDA z n − K,
@@ -1515,10 +1547,11 @@ Kontrola czułości: zwykłe `mean(axis=0)` w float32, inertia ze wzoru bez cent
 
 ```text
 Zadanie F5.8N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F5” w §6.
-Napraw: K-224, K-671 w ml/cluster/, K-672, K-673, K-700 w obu rodzinach, a K-658 i K-659 w obu rodzinach, razem ze wszystkimi xfailami z F5.8. Kontrakt: D-139 i prompt F5.8. Zakres zmian: lunarlearn/ml/cluster/ i ml/decomp/.
+Napraw: K-224, K-671 w ml/cluster/, K-672, K-673, K-700 w obu rodzinach, a K-658 i K-659 w obu rodzinach, razem ze wszystkimi xfailami z F5.8. Kontrakt: D-139, D-156 i prompt F5.8. Zakres zmian: lunarlearn/ml/cluster/ i ml/decomp/.
 - K-224: `xp.random.choice(n, size=1, p=probs)[0]`, co na CPU daje te same losowania. Dotyczy to każdego miejsca w `cluster`, także inicjalizacji GaussianMixture. Prawdopodobieństwa sumuj w typie, którego wymaga NumPy (tolerancja sumy w float32).
 - KMeans i MiniBatchKMeans: centrowanie danych raz na `fit`, wspólna funkcja odległości z F5.7N (jeśli F5.7N jeszcze nie było, utwórz ją tutaj). Inertię licz z różnic x − centrum przypisanego klastra.
 - PCA i IncrementalPCA: jedna wspólna funkcja ustalania znaku.
+- IncrementalPCA: `partial_fit` woła `_check_X(X, self.n_features_)`, a w pierwszej partii `n_features_` to None. `fit` musi więc zerować także `n_features_` (D-156).
 - K-700: średnie w `pca.py`, `incremental_pca.py`, `lda.py`, `kmeans.py` i `mini_batch_kmeans.py` licz wspólną funkcją `_column_mean` z ml/base.py (F5.3N, F5.4N) albo z danych już wyśrodkowanych. Dotyczy to też sum klastrów i klas z punktów „Optymalizacja” poniżej.
 - LDA: dzielnik n, `n_components_` = min(K − 1, d). Zmień docstring i opisz różnicę wobec nieobciążonej kowariancji n − K.
 - Optymalizacja, osobny commit na rodzinę:
@@ -1551,7 +1584,7 @@ Oprócz punktów szablonu sprawdź:
 **Agent · effort:** Codex · high
 
 ```text
-Zadanie F5.9 (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F5” w §6 oraz w docs/STATUS.md D-139, K-658, K-659 i K-674.
+Zadanie F5.9 (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F5” w §6 oraz w docs/STATUS.md D-139, D-156, K-658, K-659, K-674, K-705 i K-709.
 Zakres testów: tests/ml/recommender/ (istniejący test_recommender_utils.py zostaje) i wpisy w tests/ml/contract_checks.py. Zakres naprawy: lunarlearn/ml/recommender/.
 Wyrocznia: pętla SGD w NumPy w float64 napisana w teście, te same czynniki początkowe i kolejność próbek.
 
@@ -1562,11 +1595,14 @@ COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają, oznacz
    kara na każdą ocenę jak dotąd. Jeśli reguła z kodu jest inna, zapisz ją w teście i zatrzymaj się tylko wtedy, gdy przeczy docstringowi.
 2. `shuffle=True`: wynik zależy od ziarna i jest powtarzalny, każda ocena użyta raz na epokę.
 3. Zbieżność na danych syntetycznych z macierzy niskiego rzędu (5000 ocen, domyślny LR): skończone wartości, RMSE na danych odłożonych wyraźnie niższe niż przewidywanie średniej. Oznacz `slow`, jeśli trwa ponad 2 s.
-4. Kontrakt: X (n, 2) z identyfikatorami całkowitymi, identyfikatory ułamkowe, ujemne i spoza zakresu → ValueError, przycięcie do `min_rating` i `max_rating`, `score` = R². `batch_size` niedodatni albo ułamkowy → ValueError.
+4. Kontrakt: X (n, 2) z identyfikatorami całkowitymi, identyfikatory ułamkowe, ujemne i spoza zakresu → ValueError, X (n,) → ValueError (`check_vector_X` w `skip` z powodem), przycięcie do `min_rating` i `max_rating`, `score` = R². `batch_size` niedodatni albo ułamkowy → ValueError.
+   K-705: w float32 `predict` i `score` małego modelu dla identyfikatora 2^24 + 1 z tablicy NumPy i listy dają ValueError, a komunikat podaje 16777217, nie zaokrąglone 16777216. Model z tyloma użytkownikami zająłby gigabajty, więc go nie twórz.
+   K-709: drugi `fit` daje to samo co nowy obiekt (`check_refit`), także gdy nowe dane mają więcej użytkowników. `n_users=None` i `n_items=None` z konstruktora zostają None, a wywnioskowane liczby trafiają do `n_users_` i `n_items_`.
 5. `gpu`: ten sam przebieg na GPU z `shuffle=False` jak na CPU w tolerancji float32.
 Kontrola czułości: krok raz na epokę, średnia zamiast sumy, nadpisanie zamiast sumowania przy powtórzonych indeksach, czynniki przedmiotu liczone z już zmienionych czynników użytkownika, ostatnia niepełna partia pominięta, `shuffle` bez wpływu.
 
-COMMIT 2 — naprawa według D-139 i pkt 1. Wspólną pętlę partii obu klas trzymaj w ml/recommender/utils.py, jeśli upraszcza to kod. Docstringi: wzór celu i kroku, znaczenie `batch_size` i wpływ na stabilność.
+COMMIT 2 — naprawa według D-139, D-156 i pkt 1, w tym K-705 i K-709.
+Identyfikatory sprawdza jedna funkcja w ml/recommender/utils.py zbudowana z `_to_tensor` i `_whole_numbers`: (n, 2), int64, bez przejścia przez typ backendu. `_check_X` się tu nie nadaje. Granice sprawdź jednym odczytem hosta. Wspólną pętlę partii obu klas trzymaj w ml/recommender/utils.py, jeśli upraszcza to kod. Docstringi: wzór celu i kroku, znaczenie `batch_size` i wpływ na stabilność.
 Pętlę piszesz od nowa, więc od razu w szybkiej postaci (AGENTS.md §6.1a): permutacja i jedno przestawienie danych raz na epokę, partie jako wycinki, bez odczytów hosta w pętli partii.
 Na końcu `pytest`, `pytest -m "slow and not gpu and not network"`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Jeśli po F5.4–F5.9 żadna rodzina nie łamie kontraktu, zamknij K-658 i K-659.
 ```
@@ -1596,7 +1632,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F5 i M4 (§4): uruchom każdy publiczny estymator `lunarlearn.ml` na CPU (float64 i float32) i GPU i porównaj ze scikit-learn własnym skryptem poza repo, bez kopiowania testów fazy.
   Protokół sondy F4.11 opisuje STATUS.md („Punkt kontrolny F4”). Wynik zapisz jako tabelę klasa → różnica;
-- sprawdź, czy K-224, K-426, K-647, K-653–K-693 i K-697–K-702 są zamknięte, a D-139–D-151, D-153 i D-154 wdrożone i opisane. K-694–K-696 czekają na pierwsze zadanie F7 (D-152): jeśli któreś zadanie F6 zmienia `Trainer` albo `SchedulerManager`, przenieś je do niego;
+- sprawdź, czy K-224, K-426, K-647, K-653–K-693 i K-697–K-712 są zamknięte, a D-139–D-151 i D-153–D-156 wdrożone i opisane. K-694–K-696 czekają na pierwsze zadanie F7 (D-152): jeśli któreś zadanie F6 zmienia `Trainer` albo `SchedulerManager`, przenieś je do niego;
 - oceń regułę D-147 (AGENTS.md §6.1a): zysk i koszt optymalizacji w F5 na podstawie tabel w STATUS.md i liczby błędów z przeglądów C. Kandydatów dla F6 i F7 podaje Z-191: zmierz tych z F6 w sondzie i wpisz do promptów, a tych z F7 dopisz do szkicu w §4;
 - sprawdź, czy merge `rework` → `main` po F5.2 został wykonany (D-141). Zaproponuj następny merge po F5. Sam go nie wykonuj;
 - sprawdź czas domyślnego `pytest` (limit 2 min, z xdist i bez), `pytest -m "slow and not gpu and not network"` i `pytest -m "gpu and not slow"`;
@@ -1773,3 +1809,4 @@ Commit: "W{n}: ...".
 | 2026-12-24 | F5.2a-C: Z-197 (K-694–K-696) jako pierwsze zadanie w szkicu F7, T+N. F5.10 pilnuje, czy nie powinno trafić wcześniej do zadania F6. | Właściciel przyjął Z-197 zgodnie z rekomendacją (D-152). Problemy są rzadkie i nie dotyczą `ml/` ani danych, a zadania F7 trenują przez `Trainer`. Prompt powstanie razem z promptami F7. |
 | 2026-12-24 | F5.3: Z-198 i Q-55. K-697–K-700 w tabeli F5 i w promptach F5.3N i F5.3N-C. K-700 także w F5.8 i F5.8N, a wspólna średnia kolumn w zasadach fazy F5. F5.3N zaczyna się od małego commita z testami dwóch zachowań `LabelEncoder`. F5.10 sprawdza też K-697–K-700 i D-153. | Właściciel przyjął Z-198 i rekomendacje Q-55 (D-153). K-700 daje po cichu złe wyniki w float32 na CPU, a to samo `mean(axis=0)` mają `cluster` i `decomp`. Dwa nowe zachowania `LabelEncoder` nie mają testów z F5.3, a osobne zadanie T byłoby dla nich za małe. |
 | 2026-12-24 | F5.3N: Z-199 (K-701) i Z-200 (K-702). Oba w tabeli F5 i jako pierwszy, osobny commit w F5.4 i F5.4N, z zakresem poszerzonym o `ml/base.py`. F5.8 zależy od F5.4N. Zasada urządzenia modelu w zasadach fazy F5. F5.3N-C wymienia oba K jako znane, a F5.10 sprawdza też K-701, K-702 i D-154. | Właściciel przyjął obie propozycje (D-154). `_column_mean` i `_check_fitted` będą używane przez wszystkie rodziny, więc poprawka idzie przed nimi. Osobne zadanie dla dwóch krótkich funkcji byłoby za małe. |
+| 2026-12-24 | F5.3N-C: Z-201, Z-202 i Z-203. K-703–K-708 i K-711 jako drugi osobny commit w F5.4 i F5.4N, K-712 w F5.4 i F5.7, K-710 w F5.7, K-709 i identyfikatory z K-705 w F5.9. Zasady D-156 w zasadach fazy F5 i w promptach F5.4–F5.9. Porównanie kontenerów na GPU dla modeli losowych (Z-203) w F5.6. F5.5–F5.9 zależą od F5.4N. F5.10 sprawdza też K-703–K-712, D-155 i D-156. | Właściciel przyjął wszystkie trzy propozycje (D-155, D-156). K-703 daje po cichu złe wyniki na GPU, a `ml/base.py` używają wszystkie dalsze rodziny. Poprawki skalerów sprawdzono na kopii przed wpisaniem do promptu: prosta wersja z Z-201 psuła dokładność w float32, więc prompt podaje zmienioną. |
