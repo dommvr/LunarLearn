@@ -126,7 +126,9 @@ class StandardScaler(Estimator, TransformMixin):
             if self.with_std:
                 X_out = X_out / self.scale_[None, :]
 
-            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
+            if X_out is X_arr:
+                X_out = X_arr.copy()  # both steps are off, and X_arr may belong to the user
+            return Tensor._from_result(X_out, dtype=backend.DTYPE)
 
     def inverse_transform(self, X: Tensor) -> Tensor:
         """
@@ -158,7 +160,9 @@ class StandardScaler(Estimator, TransformMixin):
             if self.with_mean:
                 X_out = X_out + self.mean_[None, :]
 
-            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
+            if X_out is X_arr:
+                X_out = X_arr.copy()  # both steps are off, and X_arr may belong to the user
+            return Tensor._from_result(X_out, dtype=backend.DTYPE)
 
 
 class MinMaxScaler(Estimator, TransformMixin):
@@ -274,7 +278,7 @@ class MinMaxScaler(Estimator, TransformMixin):
             _check_fitted(self, self.scale_)
             X_arr = _check_X(X, self.n_features_)
             X_out = X_arr * self.scale_[None, :] + self.min_[None, :]
-            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
+            return Tensor._from_result(X_out, dtype=backend.DTYPE)
 
     def inverse_transform(self, X: Tensor) -> Tensor:
         """
@@ -300,7 +304,7 @@ class MinMaxScaler(Estimator, TransformMixin):
             X_arr = _check_X(X, self.n_features_)
             # undo: X_scaled = X * scale + min  =>  X = (X_scaled - min) / scale
             X_out = (X_arr - self.min_[None, :]) / self.scale_[None, :]
-            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
+            return Tensor._from_result(X_out, dtype=backend.DTYPE)
 
 
 class MaxAbsScaler(Estimator, TransformMixin):
@@ -385,7 +389,7 @@ class MaxAbsScaler(Estimator, TransformMixin):
             _check_fitted(self, self.max_abs_)
             X_arr = _check_X(X, self.n_features_)
             X_out = X_arr / self.scale_[None, :]
-            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
+            return Tensor._from_result(X_out, dtype=backend.DTYPE)
 
     def inverse_transform(self, X: Tensor) -> Tensor:
         """
@@ -410,7 +414,7 @@ class MaxAbsScaler(Estimator, TransformMixin):
             _check_fitted(self, self.max_abs_)
             X_arr = _check_X(X, self.n_features_)
             X_out = X_arr * self.scale_[None, :]
-            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
+            return Tensor._from_result(X_out, dtype=backend.DTYPE)
 
 
 class RobustScaler(Estimator, TransformMixin):
@@ -550,7 +554,9 @@ class RobustScaler(Estimator, TransformMixin):
             if self.with_scaling:
                 X_out = X_out / self.scale_[None, :]
 
-            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
+            if X_out is X_arr:
+                X_out = X_arr.copy()  # both steps are off, and X_arr may belong to the user
+            return Tensor._from_result(X_out, dtype=backend.DTYPE)
 
     def inverse_transform(self, X: Tensor) -> Tensor:
         """
@@ -581,4 +587,6 @@ class RobustScaler(Estimator, TransformMixin):
             if self.with_centering:
                 X_out = X_out + self.center_[None, :]
 
-            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
+            if X_out is X_arr:
+                X_out = X_arr.copy()  # both steps are off, and X_arr may belong to the user
+            return Tensor._from_result(X_out, dtype=backend.DTYPE)

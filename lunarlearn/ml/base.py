@@ -303,6 +303,8 @@ def _column_mean(X):
         mean(X) = m0 + mean(X - m0),
 
     and the differences are small, so their sum and its rounding errors are small too.
+    This is enough for hundreds of thousands of rows. For millions of rows in float32 the
+    error of m0 is so large that the second sum loses accuracy as well.
     """
     m0 = X.mean(axis=0)
     return m0 + (X - m0).mean(axis=0)

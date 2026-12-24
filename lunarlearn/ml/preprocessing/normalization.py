@@ -94,7 +94,7 @@ class Normalizer(Estimator, TransformMixin):
                     norms = xp.abs(X_out).sum(axis=1, keepdims=True)
                 X_out = X_out / xp.where(norms == 0, 1, norms)
 
-            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
+            return Tensor._from_result(X_out, dtype=backend.DTYPE)
 
 
 class Binarizer(Estimator, TransformMixin):
@@ -168,4 +168,4 @@ class Binarizer(Estimator, TransformMixin):
             _check_fitted(self, self.n_features_)
             X_arr = _check_X(X, self.n_features_)
             X_out = (X_arr > self.threshold).astype(backend.DTYPE)
-            return Tensor(X_out, dtype=backend.DTYPE)
+            return Tensor._from_result(X_out, dtype=backend.DTYPE)

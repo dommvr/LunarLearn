@@ -61,42 +61,26 @@ class PolynomialFeatures(Estimator, TransformMixin):
         self.n_output_features_: int | None = None
         # list of tuples of exponents per output feature, length n_output_features_
         self.powers_: list[tuple[int, ...]] | None = None
+        # one pair of index lists per degree >= 2, see fit
+        self._products: list[tuple[list[int], list[int]]] | None = None
 
-    def _generate_powers(self, n_features: int):
+    def _generate_combinations(self, n_features: int):
         """
-        Generate exponent tuples for each output feature.
+        List the features multiplied in every output feature, grouped by degree.
 
         Returns
         -------
-        powers : list of tuples (e_1, ..., e_d)
+        combinations : list of lists of tuples
+            For 2 features and degree 2: [[(0,), (1,)], [(0, 0), (0, 1), (1, 1)]], which
+            stands for x1, x2 and x1^2, x1 x2, x2^2. The bias is not included.
         """
-        powers: list[tuple[int, ...]] = []
-
-        # bias term
-        if self.include_bias:
-            powers.append((0,) * n_features)
-
+        # With interaction_only a feature occurs at most once. The full polynomial also
+        # repeats features, which gives powers above 1.
         if self.interaction_only:
-            # combinations of features with exponent 0 or 1
-            # degree is max number of features interacting
-            for deg in range(1, self.degree + 1):
-                for comb in itertools.combinations(range(n_features), deg):
-                    exp = [0] * n_features
-                    for idx in comb:
-                        exp[idx] = 1
-                    powers.append(tuple(exp))
+            combine = itertools.combinations
         else:
-            # full polynomial up to given degree
-            # use combinations with replacement over features to build monomials
-            for deg in range(1, self.degree + 1):
-                # each monomial is represented by a multiset of feature indices
-                for comb in itertools.combinations_with_replacement(range(n_features), deg):
-                    exp = [0] * n_features
-                    for idx in comb:
-                        exp[idx] += 1
-                    powers.append(tuple(exp))
-
-        return powers
+            combine = itertools.combinations_with_replacement
+        return [list(combine(range(n_features), deg)) for deg in range(1, self.degree + 1)]
 
     def fit(self, X: Tensor):
         """
@@ -121,8 +105,28 @@ class PolynomialFeatures(Estimator, TransformMixin):
         with backend.no_grad():
             _, n_features = _check_X(X).shape
 
+            combinations = self._generate_combinations(n_features)
+            powers = [(0,) * n_features] if self.include_bias else []
+            powers += [
+                tuple(comb.count(k) for k in range(n_features))
+                for group in combinations
+                for comb in group
+            ]
+
+            # A monomial of degree k is a monomial of degree k - 1 times one feature, e.g.
+            # x1 x2 x3 = (x1 x2) * x3. Save the column of the shorter monomial, comb[:-1], in
+            # the previous group and the index of the last feature, comb[-1].
+            products = []
+            for shorter, group in itertools.pairwise(combinations):
+                if group:  # empty if interaction_only and degree > n_features
+                    column = {comb: j for j, comb in enumerate(shorter)}
+                    products.append(
+                        ([column[comb[:-1]] for comb in group], [comb[-1] for comb in group])
+                    )
+
             self.n_input_features_ = n_features
-            self.powers_ = self._generate_powers(n_features)
+            self.powers_ = powers
+            self._products = products
             self.n_output_features_ = len(self.powers_)
 
         return self
@@ -150,33 +154,19 @@ class PolynomialFeatures(Estimator, TransformMixin):
         with backend.no_grad():
             _check_fitted(self, self.powers_)
             X_arr = _check_X(X, self.n_input_features_)
-            n_samples, n_features = X_arr.shape
 
-            n_out = self.n_output_features_
-            out = xp.empty((n_samples, n_out), dtype=backend.DTYPE)
+            # Every group needs one multiplication per output value instead of up to `degree`,
+            # and one GPU operation covers all monomials of the same degree.
+            group = X_arr  # (n, d), degree 1
+            groups = [group]
+            for shorter, last in self._products:
+                group = group[:, xp.asarray(shorter)] * X_arr[:, xp.asarray(last)]
+                groups.append(group)
+            if self.include_bias:
+                groups.insert(0, xp.ones((len(X_arr), 1), dtype=X_arr.dtype))
 
-            # For each output feature, compute product over input features
-            for j, exp in enumerate(self.powers_):
-                exp_arr = xp.asarray(exp, dtype=backend.DTYPE)  # (d,)
-                # For speed, handle some special cases:
-                if xp.all(exp_arr == 0):
-                    out[:, j] = 1.0
-                else:
-                    # X_arr ** exp, but exp is per-feature
-                    # X_pow: (n, d)
-                    X_pow = xp.ones_like(X_arr)
-                    # only compute where exponent > 0
-                    for k in range(n_features):
-                        e = exp[k]
-                        if e == 0:
-                            continue
-                        elif e == 1:
-                            X_pow[:, k] = X_arr[:, k]
-                        else:
-                            X_pow[:, k] = X_arr[:, k] ** e
-                    out[:, j] = X_pow.prod(axis=1)
-
-            return Tensor(out, dtype=backend.DTYPE)
+            # concatenate always creates a new array, so the result shares no memory with X
+            return Tensor._from_result(xp.concatenate(groups, axis=1), dtype=backend.DTYPE)
 
 
 class LabelEncoder(Estimator, TransformMixin):
@@ -376,4 +366,4 @@ class OneHotEncoder(Estimator, TransformMixin):
             rows = xp.arange(n_samples, dtype="int64")
             out[rows, idx] = 1
 
-            return Tensor(out, dtype=self.dtype)
+            return Tensor._from_result(out)

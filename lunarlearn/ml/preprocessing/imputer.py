@@ -122,13 +122,7 @@ class Imputer(Estimator, TransformMixin):
             _check_fitted(self, self.statistics_)
             X_arr = _check_X(X, self.n_features_, allow_nan=True)
 
-            X_out = X_arr.copy()
-            # replace NaNs column-wise
-            for j in range(self.n_features_):
-                col = X_out[:, j]
-                mask = xp.isnan(col)
-                if xp.any(mask):
-                    col[mask] = self.statistics_[j]
-                    X_out[:, j] = col
-
-            return Tensor(X_out.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
+            # One operation for the whole matrix: (d,) broadcasts to (n, d). A loop over the
+            # columns with `if xp.any(mask)` would wait for the GPU in every step.
+            X_out = xp.where(xp.isnan(X_arr), self.statistics_, X_arr)
+            return Tensor._from_result(X_out, dtype=backend.DTYPE)
