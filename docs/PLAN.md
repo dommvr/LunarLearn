@@ -460,7 +460,7 @@ i iris, wine, diabetes z `sklearn.datasets` (tylko w testach).
 | F5.1 | T+N | `core/tensor/ops.py`: hook etykiet w `nll_loss`, listy i tablice jako osie redukcji i przesunięcia `roll` (Z-181, Z-182) | ten sam wynik i gradient co dla krotki, torch | K-653, K-654, K-655, K-675 | wykonał Claude Code, C: Codex · high (razem z F5.1a) |
 | F5.1a | T+N | `Tensor.var` i pozostałe metody `Tensor` wobec `ops`. Te same typy osi na CPU i GPU w `softmax`, `log_softmax`, `renorm`, `flip`, `squeeze`, `argmax`, `argmin` (Z-188, D-143) | `ops`, torch | K-676, K-677, K-678 | Claude Code · high, C: Codex · high (wspólny F5.1-C) |
 | F5.1b | T+N | `core/tensor/ops.py`: `True` i `False` jako oś albo przesunięcie dają `TypeError`, oś jako tablica 0-d w `stack`, `sort`, `gather`, `tril`, `concatenate`, `repeat`, `flatten`, `split`, ułamkowe `repeats` (Z-190, D-145) | torch, ten sam wynik i gradient co dla liczby | K-681, K-682, K-683 | Claude Code · high, C: Codex · high |
-| F5.2 | T+N | Zaległości F4 w `Trainer`: losowanie wag leniwych warstw, scheduler przypisany po utworzeniu `Trainer`, `GradientProcessor` z modelem na CPU i GPU, kara w zagnieżdżonym `checkpoint` (Z-160), przykład 02 (Z-183). Osobny commit: `Tensor.reshape`, `Tensor.transpose`, `Tensor.all` i `Tensor.any` (Z-189, D-144, D-146) oraz typy argumentów `expand_dims`, `unsqueeze` i `split` (Z-192, D-148) | niezależność losowań, pętla torch, przebieg z jawną inicjalizacją | K-647, K-656, K-657, K-679, K-680, K-684, K-685 | Codex · xhigh, C: Claude Code · high (razem z zaległym F4.8a-C) |
+| F5.2 | T+N | Zaległości F4 w `Trainer`: losowanie wag leniwych warstw, scheduler przypisany po utworzeniu `Trainer`, `GradientProcessor` z modelem na CPU i GPU, kara w zagnieżdżonym `checkpoint` (Z-160), przykład 02 (Z-183). Osobny commit: `Tensor.reshape`, `Tensor.transpose`, `Tensor.all` i `Tensor.any` (Z-189, D-144, D-146) oraz typy argumentów `expand_dims`, `unsqueeze` i `split` (Z-192, D-148). Osobny commit: liczby i tablice 0-d czytane w backwardzie oraz `True` w `tile`, `pad`, `transpose` i `upsample` (Z-193, D-149) | niezależność losowań, pętla torch, przebieg z jawną inicjalizacją | K-647, K-656, K-657, K-679, K-680, K-684, K-685, K-686, K-687, K-688 | Codex · xhigh, C: Claude Code · high (razem z zaległym F4.8a-C) |
 | F5.3 | T, N | Kontrakt D-139 w `ml/base.py` i `preprocessing` | `sklearn.preprocessing`, `sklearn.impute`, `sklearn.metrics` | K-658, K-659, K-660 | Codex · high, C: Claude Code · high |
 | F5.4 | T, N | `linear`: pięć estymatorów, AMP w `LogisticRegression` (Z-051) | `sklearn.linear_model` | K-426, K-661, K-662, K-663 | Codex · high, C: Claude Code · high |
 | F5.5 | T, N | `tree`: podziały, `sample_weight`, `max_features` na podział, predykcja bez pętli po próbkach | `sklearn.tree` | K-664, K-665 | Codex · high, C: Claude Code · high |
@@ -1035,9 +1035,10 @@ Oprócz punktów szablonu sprawdź:
 **Agent · effort:** Codex · xhigh
 
 ```text
-Zadanie F5.2 (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F5” w §6 oraz w docs/STATUS.md D-134, D-136, D-140, D-144, D-145, D-146, D-148, K-647, K-656, K-657, K-679, K-680, K-684, K-685, Z-160, Z-167, Z-183, Z-189 i Z-192.
-Zakres testów: tests/train/ (test_trainer.py, test_freezemanager.py, gradient_processor), tests/nn/deepsupervision/test_deepsupervision.py, testy `checkpoint` z F4.9a, tests/examples/test_cnn_cifar10.py, a dla commita 3 tests/core/tensor/test_tensor_operators.py i tests/core/test_ops_b.py.
+Zadanie F5.2 (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F5” w §6 oraz w docs/STATUS.md D-134, D-136, D-140, D-144, D-145, D-146, D-148, D-149, sekcję „Przegląd F5.1b-C”, K-647, K-656, K-657, K-679, K-680, K-684, K-685, K-686, K-687, K-688, Z-160, Z-167, Z-183, Z-189, Z-192 i Z-193.
+Zakres testów: tests/train/ (test_trainer.py, test_freezemanager.py, gradient_processor), tests/nn/deepsupervision/test_deepsupervision.py, testy `checkpoint` z F4.9a, tests/examples/test_cnn_cifar10.py, a dla commitów 3 i 4 tests/core/tensor/test_tensor_operators.py, tests/core/test_ops_b.py i tests/core/test_ops_memory.py.
 Zakres naprawy: lunarlearn/train/trainer.py, lunarlearn/train/gradient_processor/gradient_processor.py, examples/02_cnn_cifar10.py, a dla commita 3 lunarlearn/core/tensor/tensor.py i lunarlearn/core/tensor/ops.py (tylko `_expand_dims_impl`, `_split_impl` i docstringi `expand_dims`, `unsqueeze`, `split`).
+Dla commita 4 lunarlearn/core/tensor/ops.py (operacje wymienione w K-686, K-687 i K-688 oraz ich docstringi) i `upsample` w lunarlearn/core/tensor/utils.py.
 
 K-656: `Trainer._initialize_lazy_layers` tworzy wagi leniwych warstw, a potem przywraca stan RNG sprzed ich utworzenia. Następne losowania powtarzają te same liczby: wagi pierwszej głowicy DeepSupervision są przeskalowaną kopią
 wag pierwszej warstwy (korelacja 1,0). Skutek uboczny: wolny test `test_overfit_batch` pada od F4.8a (`39c6053`), bo zmienił się punkt startu.
@@ -1048,6 +1049,9 @@ K-679: `Tensor.reshape` rozpoznaje liczby przez `isinstance(shape[0], int)`, wi�
 K-680: `Tensor.all` i `Tensor.any` przyjmują listę i tablicę osi tylko na GPU.
 K-684: `expand_dims(x, True)` i `unsqueeze(x, True)` działają jak oś 1, a tablica jednowymiarowa i tablica CuPy 0-d dają TypeError, choć lista działa.
 K-685: `split(x, 2.7)` po cichu daje 2 części, a `split(x, True)` jedną.
+K-686: `norm` (`ord`), `renorm` (`p`), `log_softmax` (`epsilon`), `elu` (`alpha`) i `focal` (`gamma`) czytają liczbę jeszcze raz w backwardzie. Tablica 0-d zmieniona przed `backward` daje zły gradient bez błędu.
+K-687: tablice 0-d w liście albo krotce `repeats` i jako granice `x[a:b]` zostają własnością użytkownika. Ich zmiana przed `backward` daje zły gradient bez błędu albo błąd w `backward`.
+K-688: `True` w `tile`, `pad`, `transpose` i `upsample` działa różnie na CPU i GPU, a część błędów pada dopiero w `backward`.
 
 COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają, oznacz xfail(strict=True) z właściwym K.
 1. K-656 (D-140), CPU i `gpu`: model `Sequential` z leniwymi warstwami i dwiema głowicami DeepSupervision. Po `on_train_start` i pierwszym kroku z LR 0 żadna para macierzy wag (po odjęciu średniej i podzieleniu przez odchylenie, wspólny początek
@@ -1083,7 +1087,21 @@ COMMIT 3 — metody `Tensor` (Z-189, D-144, D-146) i typy argumentów `expand_di
 - K-685, CPU i `gpu`: `sections` jako ułamek, `True`, napis, lista z ułamkiem albo `True`, tablica float i bool daje TypeError z nazwą `sections` (wartości jak w `_WRONG_REPEATS`). Liczba, lista, krotka i jednowymiarowa tablica NumPy liczb całkowitych działają jak dotąd (tablica NumPy 0-d tylko na CPU, a CuPy daje TypeError: tego nie zmieniaj),
   wobec `torch.tensor_split`. Naprawa: `_check_integers(sections, "sections")` w `_split_impl`.
 Kontrola czułości: pominięte `_integers` w `_expand_dims_impl`, pominięte `_check_integers` w `_split_impl`, powrót do `isinstance(shape[0], int)`, pominięta zamiana osi osobno w `all` i `any`, `transpose` bez obsługi krotki i bez obsługi listy. Uzupełnij docstringi czterech metod i trzech operacji.
-Na końcu `pytest`, `pytest -m "slow and not gpu and not network"` (0 failed, F4.11: 1 failed), `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests examples`. Wdrożenie dopisz do D-134 i D-140.
+
+COMMIT 4 — liczby i tablice 0-d czytane w backwardzie, `True` w czterech operacjach (Z-193, D-149), testy i naprawa razem, po commicie 3. Najpierw napisz testy i sprawdź, że na kodzie sprzed naprawy padają. Wynik podaj w raporcie.
+- K-686, CPU i `gpu`: pięć argumentów jako liczba Pythona, liczba NumPy i tablica 0-d (NumPy, CuPy): wynik i gradient jak z liczbą Pythona, a ta wobec torch albo gradientu numerycznego. Zmiana tablicy przed `backward` nie zmienia gradientu (dopisz do `_NUMBERS`
+  albo osobnej tabeli: wartości 0 i 1 z tego testu nie pasują do każdego argumentu). `norm` i `renorm` sprawdź dla przejść między 1, 2, 3 i `inf`, a `log_softmax` dla `epsilon` większego od zera zmienionego na 0, bo backward ma dla nich osobne gałęzie.
+  `alpha` w `elu` i `gamma` w `focal` jako tablica z wymiarami (np. jedna wartość na kolumnę) działają dziś i mają działać dalej, także po zmianie tablicy przed `backward`.
+  Naprawa: na początku forwardu tablica 0-d → liczba Pythona (`.item()`), w jednym pomocniku. Tablicę z wymiarami skopiuj tylko wtedy, gdy powstaje gradient. Nie używaj `_integer`: te liczby mogą być ułamkami.
+- K-687 (a), CPU i `gpu`: `repeats` jako lista i krotka z tablicami 0-d. Zamiana dwóch wartości miejscami (ta sama suma) i zmiana sumy przed `backward` nie zmieniają gradientu. Typy przyjmowane w forwardzie zostają takie same z gradientem i bez niego.
+  Reguła K-649 zostaje: `test_repeats_are_copied_only_for_backward` wymaga dokładnie jednego `.copy()` listy z gradientem i żadnego bez, a testów nie zmieniasz.
+- K-687 (b), CPU i `gpu`: granice i krok `slice` jako tablice 0-d (NumPy, CuPy), także wewnątrz krotki indeksów. Przesunięcie obu granic o 1 przed `backward` nie zmienia gradientu. Naprawa w `_slice_index`: tablicę zamień na liczbę Pythona, a pozostałych granic nie ruszaj.
+- K-688, CPU i `gpu`: `True` i `False` jako `reps` w `tile`, `pad_width` w `pad` i `axes` w `transpose`, także jako element listy, krotki, listy zagnieżdżonej w `pad` i jako tablica bool, dają TypeError w forwardzie z nazwą argumentu. `True` jako `scale_factor` w `upsample` daje ValueError, jak już teraz `np.True_` i `2.0`.
+  `tile` z tablicą CuPy 0-d nie może padać dopiero w `backward`. Typy, które dziś działają na danym urządzeniu, zostają: `pad_width` jako liczba, para, lista zagnieżdżona i tablica NumPy, `reps` jako liczba, krotka, lista, `range` i tablica NumPy, `axes` jako krotka, lista, tablica NumPy, osie ujemne i `None`.
+  Uwaga: `_check_integers` nie schodzi w listy zagnieżdżone, więc w `pad` sprawdź każdy poziom. Metody `Tensor.transpose` i `Tensor.reshape` z commita 3 działają bez zmian.
+Kontrola czułości: pominięta zamiana osobno w każdym z pięciu argumentów K-686, brak kopii `alpha` i `gamma` jako tablicy z wymiarami, płytka kopia listy `repeats`, krotka `repeats` bez zamiany, pominięta zamiana początku, końca i kroku wycinka (osobno), pominięta kontrola `True` osobno w czterech operacjach i w liście zagnieżdżonej `pad`.
+Zmierz `x[1:]`, `transpose`, `pad` i `elu` na małym tensorze przed i po (CPU), bo te operacje woła prawie każdy model. Wynik zapisz w STATUS.md. Uzupełnij docstringi zmienionych operacji.
+Na końcu `pytest`, `pytest -m "slow and not gpu and not network"` (0 failed, F4.11: 1 failed), `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests examples`. Wdrożenie dopisz do D-134, D-140 i D-149.
 W raporcie przypomnij właścicielowi, że po F5.2-C może polecić merge `rework` → `main` (D-141).
 ```
 
@@ -1092,7 +1110,7 @@ W raporcie przypomnij właścicielowi, że po F5.2-C może polecić merge `rewor
 **Agent · effort:** Claude Code · high
 
 ```text
-Przegląd krzyżowy zadania F5.2 na gałęzi rework: losowanie wag, schedulery, `GradientProcessor` i przykład 02 (K-647, K-656, K-657, Z-160, Z-183, D-140), metody `Tensor.reshape`, `transpose`, `all` i `any` (K-679, K-680, D-144, D-146), typy argumentów `expand_dims`, `unsqueeze` i `split` (K-684, K-685, D-148), oraz zaległy przegląd F4.8a (K-634–K-636, D-134). Zmiany napisał inny agent.
+Przegląd krzyżowy zadania F5.2 na gałęzi rework: losowanie wag, schedulery, `GradientProcessor` i przykład 02 (K-647, K-656, K-657, Z-160, Z-183, D-140), metody `Tensor.reshape`, `transpose`, `all` i `any` (K-679, K-680, D-144, D-146), typy argumentów `expand_dims`, `unsqueeze` i `split` (K-684, K-685, D-148), liczby i tablice 0-d czytane w backwardzie oraz `True` w `tile`, `pad`, `transpose` i `upsample` (K-686, K-687, K-688, D-149), oraz zaległy przegląd F4.8a (K-634–K-636, D-134). Zmiany napisał inny agent.
 Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F5” w §6, prompt F5.2 i prompt F4.8a (docs/archive/F4.md).
 Zakres: commity z `git log --oneline --grep="^F5.2:"` i `git log --oneline --grep="^F4.8a:"`.
 
@@ -1103,7 +1121,8 @@ Oprócz punktów szablonu sprawdź:
 3. Losowe harmonogramy zamrażania z `clip_norm`, `centralize`, szumem i AMP wobec pętli torch z `requires_grad_(False)`. Losowe zestawy granic polityk wobec odczytu D-134, także kilka polityk na tym samym celu.
 4. Schedulery: optymalizator, warstwa, parametr, głowica DeepSupervision i ręczna rejestracja naraz, dwa kolejne `train()`, zapis i odczyt.
 5. `test_overfit_batch` na własnych 10 ziarnach. Próg 0,15 bez zmian.
-6. Uruchom `pytest -m "slow and not gpu and not network"`. Diff testów w commicie naprawy: tylko zdjęte markery xfail. Wyjątek to commit 3 (metody `Tensor` i trzy operacje z `ops.py`), który ma testy i naprawę razem: sprawdź, że te testy padają na kodzie sprzed niego.
+6. Uruchom `pytest -m "slow and not gpu and not network"`. Diff testów w commicie naprawy: tylko zdjęte markery xfail. Wyjątek to commity 3 i 4 (metody `Tensor` i operacje z `ops.py`), które mają testy i naprawę razem: sprawdź, że te testy padają na kodzie sprzed nich.
+7. Powtórz tabelę operacja → zachowanie z sekcji „Przegląd F5.1b-C” w STATUS.md: liczba NumPy, tablica 0-d zmieniona przed `backward` i `True`, na CPU i GPU. Żaden wiersz nie może dawać złego gradientu bez błędu.
 Na końcu napisz właścicielowi, czy stan `rework` nadaje się do merge do `main` (D-141). Sam nie wykonuj merge.
 ```
 
@@ -1490,7 +1509,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F5 i M4 (§4): uruchom każdy publiczny estymator `lunarlearn.ml` na CPU (float64 i float32) i GPU i porównaj ze scikit-learn własnym skryptem poza repo, bez kopiowania testów fazy.
   Protokół sondy F4.11 opisuje STATUS.md („Punkt kontrolny F4”). Wynik zapisz jako tabelę klasa → różnica;
-- sprawdź, czy K-224, K-426, K-647, K-653–K-685 są zamknięte, a D-139–D-148 wdrożone i opisane;
+- sprawdź, czy K-224, K-426, K-647, K-653–K-688 są zamknięte, a D-139–D-149 wdrożone i opisane;
 - oceń regułę D-147 (AGENTS.md §6.1a): zysk i koszt optymalizacji w F5 na podstawie tabel w STATUS.md i liczby błędów z przeglądów C. Kandydatów dla F6 i F7 podaje Z-191: zmierz tych z F6 w sondzie i wpisz do promptów, a tych z F7 dopisz do szkicu w §4;
 - sprawdź, czy merge `rework` → `main` po F5.2 został wykonany (D-141). Zaproponuj następny merge po F5. Sam go nie wykonuj;
 - sprawdź czas domyślnego `pytest` (limit 2 min, z xdist i bez), `pytest -m "slow and not gpu and not network"` i `pytest -m "gpu and not slow"`;
@@ -1661,3 +1680,4 @@ Commit: "W{n}: ...".
 | 2026-12-24 | F5.1-C: `Tensor.transpose` z krotką albo listą (Q-54, D-146) w commicie 3 zadania F5.2, w tabeli F5 i w promptach F5.2 i F5.2-C. F5.10 sprawdza D-139–D-146. | Właściciel przyjął Q-54 (a) z rekomendacją. Zmiana to kilka linii w tym samym pliku co `reshape`. |
 | 2026-12-24 | Optymalizacja przy okazji zadania (D-147): AGENTS.md §6.1a, odesłania w szablonach §5.2–§5.5 i we wstępie „Faza F5”. Prompty F5.3N, F5.4N, F5.5N, F5.6N, F5.7N, F5.8N i F5.9 wskazują miejsca zmierzone w próbie, a F5.4, F5.5, F5.7 i F5.8 dostały przypadki, które je chronią. F5.4N: Lasso i ElasticNet z macierzą XᵀX na hoście zamiast aktualizacji residuum. F5.10 ocenia regułę. | Polecenie właściciela: każda poprawiana lub dodawana klasa ma być też przyspieszona, gdy nie wymaga to dużych zmian. Pętle w `ml/` uruchamiają na GPU kernele i odczyty hosta dla każdej cechy, próbki lub klastra. F5.1b i F5.2 bez zmian, bo dotyczą rdzenia i `Trainer`, mierzonych w F4.10. |
 | 2026-12-24 | F5.1b: Z-192 (K-684, K-685) w commicie 3 zadania F5.2, w tabeli F5 i w promptach F5.2 i F5.2-C. F5.10 sprawdza K-653–K-685 i D-139–D-148. | Właściciel przyjął Z-192 zgodnie z rekomendacją. To ta sama klasa błędu co K-682 i K-683, naprawa to po jednej linii w `ops.py`, a commit 3 i tak dotyczy typów osi. |
+| 2026-12-24 | F5.1b-C: Z-193 (K-686, K-687, K-688) jako commit 4 zadania F5.2, w tabeli F5 i w promptach F5.2 i F5.2-C. F5.10 sprawdza K-653–K-688 i D-139–D-149. | Właściciel przyjął Z-193 ze wszystkimi trzema K. K-686 i K-687 dają zły gradient bez błędu. Osobny commit, bo dotyczy innych operacji i innej przyczyny niż commit 3. |
