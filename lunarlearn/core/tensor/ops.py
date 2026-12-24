@@ -94,6 +94,33 @@ def _own_sequence(value):
     return value.copy() if backend.is_array(value) else value
 
 
+def _strict_index(value):
+    """Return an integer of any type as a Python number, as operator.index does, but reject bools.
+
+    True equals 1 in Python, so x.max(True) would silently reduce axis 1 in place of keepdims=True.
+    """
+    if isinstance(value, bool):
+        raise TypeError(f"expected an integer, got {value}")
+    return _axis_index(value)
+
+
+def _check_integers(values, name):
+    """Raise TypeError unless a number, a sequence or an array holds only integers.
+
+    NumPy and CuPy cut the fractions of some arguments. The dtype of an array is enough to
+    find them, so a CuPy array is not read, which would wait for the GPU, see _integers.
+    """
+    if backend.is_array(values):
+        if values.dtype.kind not in "iu":
+            raise TypeError(f"{name} must contain only integers, got an array of dtype {values.dtype}")
+        return
+    for value in values if np.iterable(values) else (values,):
+        try:
+            _strict_index(value)
+        except TypeError as exc:
+            raise TypeError(f"{name} must contain only integers, got {value!r}") from exc
+
+
 def _integers(values, name):
     """Return axes or shifts as Python numbers that the caller cannot change later.
 
@@ -110,23 +137,35 @@ def _integers(values, name):
         a list, a tuple or a one-dimensional array.
 
     Raises:
-        TypeError: If a value is not an integer.
+        TypeError: If a value is not an integer. True and False are not accepted as 1 and 0.
     """
     if values is None:
         return None
     given = values
     if backend.is_array(values):
-        if values.dtype.kind not in "iu":
-            raise TypeError(f"{name} must contain integers, got an array of dtype {values.dtype}")
+        _check_integers(values, name)
         # Reading a CuPy array waits until the GPU finishes the work that is queued before it.
         # Python numbers and NumPy arrays are already on the host, so they cost no such wait.
         values = values.tolist()
     try:
         if isinstance(values, (tuple, list)):
-            return tuple(map(_axis_index, values))
-        return _axis_index(values)
+            return tuple(map(_strict_index, values))
+        return _strict_index(values)
     except TypeError as exc:
-        raise TypeError(f"{name} must be an integer or a flat sequence of integers, got {given!r}") from exc
+        raise TypeError(f"{name} must contain only integers, got {given!r}") from exc
+
+
+def _integer(value, name):
+    """Return one axis or offset as a Python number, see _integers. None stays None.
+
+    Raises:
+        TypeError: If the value is not one integer. A sequence is rejected even if it holds
+            a single number, because CuPy alone accepts it in some operations.
+    """
+    number = _integers(value, name)
+    if isinstance(number, tuple):
+        raise TypeError(f"{name} must be one integer, got {value!r}")
+    return number
 
 
 def _slice_index(index, source, tracked=False):
@@ -1367,7 +1406,7 @@ def logical_not(a: Tensor) -> Tensor:
 # Reduction operations
 # ============================================================
 
-def _reduction_axis(a, axis):
+def _reduction_axis(a, axis, name="axis"):
     """Convert the axes of a reduction to an int, a tuple of ints or None, see _integers.
 
     softmax, log_softmax and renorm also reduce along these axes, in their sums and norms.
@@ -1376,7 +1415,7 @@ def _reduction_axis(a, axis):
     element. NumPy and CuPy accept them only in some reductions, so every reduction
     replaces them with None.
     """
-    axis = _integers(axis, "axis")
+    axis = _integers(axis, name)
     return None if a.ndim == 0 and axis in (0, -1) else axis
 
 def _restore_reduced_axes(data, axis, keepdims):
@@ -1461,6 +1500,10 @@ def cumsum(a: Tensor, axis: int = -1) -> Tensor:
 
     Returns:
         Tensor: Cumulative sums. Bool and integer inputs give int64.
+
+    Raises:
+        TypeError: If `axis` is not one integer or None, e.g. a list, a fraction or True.
+        ValueError: If `axis` is outside the input rank.
     """
     return dispatch_amp("cumsum", _cumsum_impl, a, axis=axis)
 
@@ -1581,10 +1624,8 @@ def min(a: Tensor, axis=None, keepdims=False):
 def _argmax_impl(a: Tensor, axis=None) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
-    axis = _reduction_axis(a, axis)
-    if isinstance(axis, tuple):
-        # CuPy alone would search several axes at once.
-        raise TypeError(f"argmax takes one axis or None, got axis={axis}")
+    # CuPy alone would search several axes at once.
+    axis = _reduction_axis(a, _integer(axis, "axis"))
     data = xp.argmax(a.data, axis=axis)
     out = Tensor._from_result(data, xp.int64)
     out.is_leaf = False
@@ -1617,10 +1658,8 @@ def argmax(a: Tensor, axis=None) -> Tensor:
 def _argmin_impl(a: Tensor, axis=None) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
-    axis = _reduction_axis(a, axis)
-    if isinstance(axis, tuple):
-        # CuPy alone would search several axes at once.
-        raise TypeError(f"argmin takes one axis or None, got axis={axis}")
+    # CuPy alone would search several axes at once.
+    axis = _reduction_axis(a, _integer(axis, "axis"))
     data = xp.argmin(a.data, axis=axis)
     out = Tensor._from_result(data, xp.int64)
     out.is_leaf = False
@@ -1873,6 +1912,8 @@ def dot(a: Tensor, b: Tensor) -> Tensor:
 
 def _flatten_impl(a: Tensor, start_dim: int = 0, end_dim: int = -1) -> Tensor:
     a = ensure_tensor(a)
+    # The caller's array must not change below, and += would write into it.
+    start_dim, end_dim = _integer(start_dim, "start_dim"), _integer(end_dim, "end_dim")
     # A scalar has one element and flattens as a one-element vector.
     shape = a.shape or (1,)
 
@@ -1915,12 +1956,16 @@ def flatten(a: Tensor, start_dim: int = 0, end_dim: int = -1) -> Tensor:
     
     Args:
         a (Tensor): Input tensor.
-        start_dim (int): First dim to flatten (default 0).
-        end_dim (int): Last dim to flatten (default -1, last dim).
+        start_dim (int or integer array without axes): First dim to flatten (default 0).
+        end_dim (int or integer array without axes): Last dim to flatten (default -1, last dim).
     
     Returns:
         Tensor: Flattened tensor. A scalar becomes a tensor of shape (1,).
     
+    Raises:
+        TypeError: If `start_dim` or `end_dim` is not one integer, e.g. a list, a fraction or True.
+        ValueError: If a dim is outside the input rank, or `start_dim` comes after `end_dim`.
+
     Example:
         x = arange(24).reshape(2, 3, 4)  # (2,3,4)
         y = flatten(x, start_dim=1)  # (2, 12)
@@ -2062,6 +2107,7 @@ def pad(a: Tensor, pad_width, mode="constant", constant_values=0) -> Tensor:
     return dispatch_amp("pad", _pad_impl, a, pad_width, mode=mode, constant_values=constant_values)
 
 def _concatenate_impl(tensors: list[Tensor], axis=0) -> Tensor:
+    axis = _integer(axis, "axis")
     tensors = _tensor_sequence(tensors)
     xp = _array_module(*tensors)
     dtype = promote_dtype(*tensors)
@@ -2096,11 +2142,15 @@ def concatenate(tensors: list[Tensor], axis=0) -> Tensor:
 
     Args:
         tensors (list[Tensor]): List of tensors to concatenate.
-        axis (int or None): Axis along which to concatenate, default 0. None
+        axis (int or integer array without axes, or None): Axis along which to concatenate, default 0. None
             flattens each input in C order before concatenation.
 
     Returns:
         Tensor: Concatenated tensor.
+
+    Raises:
+        TypeError: If `axis` is not one integer, e.g. a list, a fraction or True.
+        ValueError: If `axis` is outside the input rank, or the other dimensions differ.
 
     Notes:
         - Gradient is propagated by splitting the upstream gradient 
@@ -2111,6 +2161,7 @@ def concatenate(tensors: list[Tensor], axis=0) -> Tensor:
 def _stack_impl(tensors: list[Tensor], axis=0) -> Tensor:
     if not tensors:
         raise ValueError("ops.stack() requires a non-empty list of tensors.")
+    axis = _integer(axis, "axis")
 
     # Ensure all are Tensor
     tensors = _tensor_sequence(tensors)
@@ -2143,16 +2194,21 @@ def stack(tensors: list[Tensor], axis=0) -> Tensor:
 
     Args:
         tensors (List[Tensor]): Sequence of Tensor objects with identical shapes.
-        axis (int): Axis to insert the new dimension along.
+        axis (int or integer array without axes): Axis to insert the new dimension along.
 
     Returns:
         Tensor: Stacked output tensor with autograd support.
+
+    Raises:
+        TypeError: If `axis` is not one integer, e.g. a list, a fraction or True.
+        ValueError: If `axis` is outside the output rank, `tensors` is empty or the shapes differ.
     """
     return dispatch_amp("stack", _stack_impl, tensors, axis=axis)
 
 def _split_impl(a: Tensor, sections, axis=0):
     a = ensure_tensor(a)
     xp = _array_module(a)
+    axis = _integer(axis, "axis")
     data_splits = xp.array_split(a.data, sections, axis=axis)
     axis %= a.ndim
     if np.ndim(sections) == 0:
@@ -2188,10 +2244,14 @@ def split(a: Tensor, sections, axis=0):
         a (Tensor): Input tensor to split.
         sections (int or sequence): Number of parts, as even as possible, or
             explicit split indices.
-        axis (int, optional): Axis to split along. Defaults to 0.
+        axis (int or integer array without axes, optional): Axis to split along. Defaults to 0.
 
     Returns:
         list[Tensor]: Parts of the input along the specified axis.
+
+    Raises:
+        TypeError: If `axis` is not one integer, e.g. a list, a fraction or True.
+        IndexError: If `axis` is outside the input rank.
     """
     return dispatch_amp("split", _split_impl, a, sections, axis=axis)
 
@@ -2702,6 +2762,8 @@ def svd(a: Tensor, full_matrices=False) -> tuple[Tensor, Tensor, Tensor]:
 def _repeat_impl(a: Tensor, repeats, axis=None) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
+    axis = _integer(axis, "axis")
+    _check_integers(repeats, "repeats")
     if _tracks_grad(a) and (isinstance(repeats, list) or backend.is_array(repeats)):
         repeats = repeats.copy()  # backward repeats the positions again, see _own_argument
     data = xp.repeat(a.data, repeats, axis=axis)
@@ -2734,11 +2796,19 @@ def repeat(a: Tensor, repeats, axis=None) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        repeats (int or sequence of int): Repetition counts along the chosen axis.
-        axis (int, optional): Axis along which to repeat values. If None, tensor is flattened.
+        repeats (int, sequence of int or 1-D integer array): Repetition counts along the chosen
+            axis. An array must be on the device of `a`.
+        axis (int or integer array without axes, optional): Axis along which to repeat values.
+            If None, tensor is flattened.
 
     Returns:
         Tensor: Tensor with repeated elements.
+
+    Raises:
+        TypeError: If `axis` is not one integer, or `repeats` contains a value that is not an
+            integer, e.g. 1.5 or True.
+        ValueError: If `axis` is outside the input rank, or `repeats` is negative or does not
+            match the length of the axis.
     """
     return dispatch_amp("repeat", _repeat_impl, a, repeats, axis=axis)
 
@@ -2787,12 +2857,13 @@ def _tril_impl(a: Tensor, k: int = 0) -> Tensor:
 
     Args:
         a (Tensor): Input tensor (2D or batched 2D).
-        k (int): Diagonal offset. 0 is main diagonal, 
+        k (int or integer array without axes): Diagonal offset. 0 is main diagonal, 
                  k > 0 keeps k-th upper diagonals,
                  k < 0 keeps k-th lower diagonals.
     """
     a = ensure_tensor(a)
     xp = _array_module(a)
+    k = _integer(k, "k")
     data = xp.tril(a.data, k=k)
     out = Tensor._from_result(data, a.dtype)
     out.is_leaf = False
@@ -2817,10 +2888,13 @@ def tril(a: Tensor, k: int = 0) -> Tensor:
 
     Args:
         a (Tensor): Input tensor (2D or batched 2D).
-        k (int, optional): Diagonal offset. Defaults to 0.
+        k (int or integer array without axes, optional): Diagonal offset. Defaults to 0.
 
     Returns:
         Tensor: Lower-triangular view of the input.
+
+    Raises:
+        TypeError: If `k` is not one integer, e.g. a list, a fraction or True.
     """
     return dispatch_amp("tril", _tril_impl, a, k=k)
 
@@ -2927,7 +3001,7 @@ def _renorm_impl(a: Tensor, p=2.0, dim=0, maxnorm=1.0) -> Tensor:
     xp = _array_module(a)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     magnitude = xp.abs(values)
-    dim = _reduction_axis(a, dim)
+    dim = _reduction_axis(a, dim, "dim")
     # Keep the clipping decision precise when the norm rounds to maxnorm in float32.
     norms = _vector_norm(magnitude.astype(xp.float64, copy=False), p, dim)
     maxnorm = xp.asarray(maxnorm, dtype=norms.dtype)
@@ -2975,6 +3049,7 @@ def renorm(a: Tensor, p=2.0, dim=0, maxnorm=1.0) -> Tensor:
 def _sort_impl(a: Tensor, dim: int = -1, descending: bool = False) -> tuple[Tensor, Tensor]:
     a = ensure_tensor(a)
     xp = _array_module(a)
+    dim = _integer(dim, "dim")
     data = a.data
     idx = xp.argsort(data, axis=dim)
     if descending:
@@ -3008,11 +3083,16 @@ def sort(a: Tensor, dim: int = -1, descending: bool = False) -> tuple[Tensor, Te
 
     Args:
         a (Tensor): Input tensor.
-        dim (int, optional): Axis to sort along. Default: -1.
+        dim (int or integer array without axes, or None): Axis to sort along. Default: -1.
+            None sorts the flattened tensor.
         descending (bool): Sort in descending order if True.
 
     Returns:
         tuple[Tensor, Tensor]: Sorted values and non-differentiable int64 indices.
+
+    Raises:
+        TypeError: If `dim` is not one integer, e.g. a list, a fraction or True.
+        ValueError: If `dim` is outside the input rank.
     """
     return dispatch_amp("sort", _sort_impl, a, dim=dim, descending=descending)
 
@@ -3238,6 +3318,7 @@ def col2im_transpose_gather(cols: Tensor, X_shape: tuple, kernel_size: tuple, s:
 # ============================================================
 
 def _gather_impl(a: Tensor, dim: int, index: Tensor) -> Tensor:
+    dim = _integer(dim, "dim")
     a = ensure_tensor(a, device=_operand_device(a, index))
     index, positions = _index_tensor(index, a, _tracks_grad(a))
     xp = _array_module(a, index)
@@ -3276,7 +3357,7 @@ def gather(a: Tensor, dim: int, index: Tensor) -> Tensor:
 
     Args:
         a (Tensor): Source tensor.
-        dim (int or None): Axis along which to gather. None flattens the source
+        dim (int or integer array without axes, or None): Axis along which to gather. None flattens the source
             and takes a one-dimensional index.
         index (Tensor): Integer indices with the same rank as the source.
             Dimensions outside `dim` must broadcast with the source.
@@ -3284,10 +3365,16 @@ def gather(a: Tensor, dim: int, index: Tensor) -> Tensor:
     Returns:
         Tensor: Gathered values with the index length along `dim` and broadcast
         sizes elsewhere.
+
+    Raises:
+        TypeError: If `dim` is not one integer, e.g. a list, a fraction or True.
+        ValueError: If `dim` is outside the input rank, or the ranks differ.
+        IndexError: If `index` does not hold integers.
     """
     return dispatch_amp("gather", _gather_impl, a, dim, index)
 
 def _scatter_impl(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
+    dim = _integer(dim, "dim")
     a = ensure_tensor(a, device=_operand_device(a, index, src))
     src = ensure_tensor(src, device=a.device)
     # Only the gradient of src reads the indices again.
@@ -3296,7 +3383,7 @@ def _scatter_impl(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
 
     destination_shape = (a.size,) if dim is None else a.shape
     ndim = len(destination_shape)
-    axis = 0 if dim is None else _axis_index(dim)
+    axis = 0 if dim is None else dim
     if not -ndim <= axis < ndim:
         raise IndexError(f"scatter axis {axis} is out of bounds for a tensor of rank {ndim}.")
     axis %= ndim
@@ -3357,7 +3444,7 @@ def scatter(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
 
     Args:
         a (Tensor): Base tensor to scatter into.
-        dim (int or None): Axis along which to scatter. None indexes the base
+        dim (int or integer array without axes, or None): Axis along which to scatter. None indexes the base
             in flattened C order.
         index (Tensor): Integer coordinates with the same rank as the base,
             or a vector when `dim` is None. Other axes broadcast with the base.
@@ -3366,6 +3453,11 @@ def scatter(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
     Returns:
         Tensor: A tensor with the shape and dtype of `a` and source values at
         the indexed positions.
+
+    Raises:
+        TypeError: If `dim` is not one integer, e.g. a list, a fraction or True.
+        IndexError: If `dim` is outside the rank of `a`, or `index` does not hold integers.
+        ValueError: If the rank of `index` is wrong.
     """
     return dispatch_amp("scatter", _scatter_impl, a, dim, index, src)
 

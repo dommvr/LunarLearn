@@ -1025,11 +1025,6 @@ _WRONG_AXES = {
 }
 
 
-def _xfail(known, reason):
-    """Mark a case that fails because of a known problem."""
-    return [pytest.mark.xfail(strict=True, reason=reason)] if known else []
-
-
 def _raises(error, value, argument):
     """Expect the error of a wrong argument. D-145: the one for True and False names the argument."""
     holds_bool = any(isinstance(v, bool) for v in (value if isinstance(value, tuple) else (value,)))
@@ -1044,9 +1039,8 @@ def _wrong_cases(wrong):
             single = not isinstance(value, tuple)
             if single and kind != "tuple" or kind == "cupy" and "string" in name:
                 continue
-            known = _xfail(name.startswith(("true", "bools")) and kind in ("tuple", "list"), "K-682")
             cases.append(pytest.param(
-                device, kind, value, error, marks=marks + known, id=f"{device}-{kind}-{name}"
+                device, kind, value, error, marks=marks, id=f"{device}-{kind}-{name}"
             ))
     return cases
 
@@ -1066,10 +1060,8 @@ def _other_wrong_cases():
     for case in _wrong_cases(_WRONG_AXES):
         device, kind, value, error = case.values
         for name in _OTHER_AXES_OPS:
-            # renorm rejects a bool array, but its message calls the argument axis instead of dim.
-            known = _xfail("renorm" in name and "bools" in case.id and kind in ("numpy", "cupy"), "K-682")
             yield pytest.param(
-                device, name, kind, value, error, marks=[*case.marks, *known], id=f"{name}-{case.id}"
+                device, name, kind, value, error, marks=case.marks, id=f"{name}-{case.id}"
             )
 
 
@@ -1094,8 +1086,7 @@ def test_wrong_single_axis_fails_in_forward(ops_backend, name, value, error):
 
 
 @pytest.mark.parametrize(("name", "value"), [
-    # argmax and argmin already reject every sequence.
-    pytest.param(name, value, marks=_xfail(name == "cumsum" or isinstance(value, bool), "K-682"), id=f"{name}-{value}")
+    pytest.param(name, value, id=f"{name}-{value}")
     for name in _SINGLE_AXIS
     for value in (True, False, [True, False], (True, False))
 ])
@@ -1247,15 +1238,6 @@ def _number(kind, value):
     return {"numpy": np.int64, "numpy-uint8": np.uint8, "numpy-0d": np.array}[kind](value)
 
 
-def _number_type_fails(device, name, kind, value):
-    if kind == "cupy-0d":
-        return (device, name) != ("cpu", "tril")
-    if kind != "numpy-0d":
-        return False
-    changes_the_array = name.startswith("split") or name.startswith("flatten") and value < 0
-    return changes_the_array or device == "gpu" and name in ("repeat", "tril")
-
-
 def _number_type_cases():
     """Combine the operations with the types of a number. A CuPy number may also come with a CPU tensor."""
     for device in ("cpu", "gpu"):
@@ -1263,9 +1245,8 @@ def _number_type_cases():
             marks = [pytest.mark.gpu] if "cupy" in kind or device == "gpu" else []
             for name in _NUMBER_OPS:
                 for value in (1,) if "uint" in kind else (1, -2):
-                    known = _xfail(_number_type_fails(device, name, kind, value), "K-681")
                     yield pytest.param(
-                        device, name, kind, value, marks=marks + known, id=f"{device}-{name}-{kind}-{value}"
+                        device, name, kind, value, marks=marks, id=f"{device}-{name}-{kind}-{value}"
                     )
 
 
@@ -1338,29 +1319,12 @@ _WRONG_NUMBERS = {
 }
 
 
-def _wrong_number_problem(device, name, kind):
-    if kind in ("true", "false"):
-        # NumPy itself rejects them in two operations.
-        return None if device == "cpu" and name in ("concatenate", "repeat") else "K-682"
-    fails = {
-        ("cpu", "tril"): ("fraction", "whole-float", "zero-float", "numpy-float", "float-array"),
-        ("gpu", "tril"): ("fraction", "whole-float", "zero-float", "numpy-float", "numpy-bool"),
-        ("gpu", "concatenate"): (
-            "fraction", "whole-float", "zero-float", "numpy-float", "float-array", "numpy-bool", "bool-array",
-        ),
-        ("cpu", "flatten-end"): ("numpy-bool", "bool-array"),
-        ("gpu", "flatten-end"): ("numpy-bool", "bool-array"),
-    }
-    return "K-681" if kind in fails.get((device, name), ()) else None
-
-
 def _wrong_number_cases():
     for device, marks in (("cpu", []), ("gpu", [pytest.mark.gpu])):
         for name in _REJECTING_OPS:
             for kind in _WRONG_NUMBERS:
-                problem = _wrong_number_problem(device, name, kind)
                 yield pytest.param(
-                    device, name, kind, marks=marks + _xfail(problem, problem), id=f"{device}-{name}-{kind}"
+                    device, name, kind, marks=marks, id=f"{device}-{name}-{kind}"
                 )
 
 
@@ -1412,9 +1376,7 @@ _WRONG_REPEATS = {
 def _wrong_repeat_cases():
     for device, marks in (("cpu", []), ("gpu", [pytest.mark.gpu])):
         for kind in _WRONG_REPEATS:
-            # NumPy and CuPy already reject floating arrays.
-            known = _xfail(kind not in ("float-array", "whole-float-array", "float-0d"), "K-683")
-            yield pytest.param(device, kind, marks=marks + known, id=f"{device}-{kind}")
+            yield pytest.param(device, kind, marks=marks, id=f"{device}-{kind}")
 
 
 @pytest.mark.parametrize("requires_grad", [False, True])

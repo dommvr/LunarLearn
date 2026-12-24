@@ -638,7 +638,6 @@ def test_var_method_matches_torch(lunar, ops_backend, axis, keepdims):
     assert_close_torch(x.grad, ref_x.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-682")
 @pytest.mark.parametrize("value", [True, False])
 @pytest.mark.parametrize("name", _REDUCTIONS)
 def test_reduction_method_rejects_a_bool_axis(lunar, ops_backend, name, value):

@@ -1042,17 +1042,11 @@ _NUMBERS = {
 }
 
 
-# Operations that read the array again in backward, or change it in forward. CuPy arrays fail in flatten too.
-_RAW_NUMBERS = ("stack", "concatenate", "repeat", "split", "sort", "gather", "tril")
-
-
 def _number_cases():
     for device, marks in (("cpu", []), ("gpu", [pytest.mark.gpu])):
         for name in _NUMBERS:
             for kind in ("numpy",) if device == "cpu" else ("numpy", "cupy"):
-                fails = name in _RAW_NUMBERS or kind == "cupy" and name.startswith("flatten")
-                known = [pytest.mark.xfail(strict=True, reason="K-681")] if fails else []
-                yield pytest.param(device, name, kind, marks=marks + known, id=f"{device}-{name}-{kind}")
+                yield pytest.param(device, name, kind, marks=marks, id=f"{device}-{name}-{kind}")
 
 
 @pytest.mark.parametrize(("ops_device", "name", "kind"), list(_number_cases()), indirect=["ops_device"])
