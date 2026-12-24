@@ -122,3 +122,189 @@ def test_float32_with_offset(lunar, name, device):
     # x @ w + b adds terms of size 1e3 * |w_j|. Each addition rounds by up to eps / 2 of the sum.
     tolerance = 4 * np.finfo(np.float32).eps * 1e3 * np.abs(reference.coef_).sum()
     np.testing.assert_allclose(_as_numpy(predictions), expected, rtol=0, atol=tolerance)
+
+
+# ======================================================
+# Units of the features and dependent columns
+# ======================================================
+# The matrix has one unit per column, so a penalty that ignores the units shows in every row.
+_UNITS = {
+    "1e7": 1e7,
+    "1e-5": 1e-5,
+    "1e-7": 1e-7,
+    "1e-12": 1e-12,
+    "mixed": np.array([1e7, 1e-5, 1e-7, 1e-12]),
+}
+_ABSOLUTE_EPS = pytest.mark.xfail(strict=True, reason="K-715")
+
+
+def _use(lunar, device, dtype):
+    lunar.set_dtype(dtype)
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+
+
+def _correlated(seed, n=40, d=4):
+    """Return features of the size 1 with nonzero means and a target of the size 1."""
+    rng = np.random.default_rng(seed)
+    X = rng.normal(size=(n, d))
+    X[:, 1] += 0.8 * X[:, 0]
+    y = X @ rng.normal(size=d) + 0.3 * rng.normal(size=n)
+    return X + rng.normal(size=d), y / y.std() + rng.normal()
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("dtype", ["float64", "float32"])
+@pytest.mark.parametrize(
+    "unit",
+    ["1e7", *(pytest.param(unit, marks=_ABSOLUTE_EPS) for unit in _UNITS if unit != "1e7")],
+)
+@pytest.mark.parametrize("name", ["LinearRegression", "RidgeRegression"])
+def test_units_of_the_features_do_not_matter(lunar, name, unit, dtype, device):
+    # For the features X u the weights are w / u and the predictions stay the same. The penalty
+    # alpha ||w||^2 keeps its value with alpha u^2, but one alpha cannot follow several units.
+    from lunarlearn.ml import linear
+
+    _use(lunar, device, dtype)
+    units = _UNITS[unit]
+    alpha = 0.0 if name == "LinearRegression" or unit == "mixed" else 2.0
+    tolerance = {"float64": 1e-9, "float32": 2e-5}[dtype]
+    for fit_intercept in (True, False):
+        X, y = _correlated(3)
+        reference = sk.Ridge(alpha=alpha, fit_intercept=fit_intercept, solver="svd").fit(X, y)
+        kwargs = {"alpha": alpha * units**2} if alpha else {}
+        if name == "RidgeRegression" and not alpha:
+            kwargs = {"alpha": 0.0}
+        model = getattr(linear, name)(fit_intercept=fit_intercept, **kwargs)
+        predictions = _as_numpy(model.fit(X * units, y).predict(X * units))
+        assert predictions.dtype == dtype
+        # The weights and the standard deviation of y are about 1, so these errors are relative.
+        np.testing.assert_allclose(predictions, reference.predict(X), rtol=0, atol=tolerance)
+        weights = _as_numpy(model.coef_).astype(np.float64) * units
+        np.testing.assert_allclose(weights, reference.coef_, rtol=0, atol=tolerance)
+
+
+def _add_dependent_column(X, kind):
+    if kind == "duplicate":
+        column = X[:, 0]
+    elif kind == "sum":
+        column = X[:, 0] + X[:, 1]
+    else:
+        column = np.full(len(X), {"zero": 0.0, "constant": 0.7}[kind])
+    return np.column_stack([X, column])
+
+
+# Cases in which X^T X is singular today for at least one of the data sets (K-716).
+_SINGULAR = {
+    ("duplicate", "one"): ["float32-cpu", "float32-gpu"],
+    ("duplicate", "thousand"): ["float64-cpu", "float64-gpu", "float32-cpu", "float32-gpu"],
+    ("duplicate", "mixed"): ["float64-cpu", "float64-gpu", "float32-cpu", "float32-gpu"],
+    ("sum", "one"): ["float32-cpu", "float32-gpu"],
+    ("sum", "thousand"): ["float64-cpu", "float64-gpu", "float32-cpu", "float32-gpu"],
+    ("sum", "mixed"): ["float64-cpu"],
+    ("wide", "one"): ["float32-cpu"],
+    ("wide", "thousand"): ["float64-cpu", "float32-cpu"],
+    ("wide", "mixed"): ["float64-cpu"],
+}
+
+
+def _dependent(kind, units, dtype, seed):
+    """Return features without a unique solution, y and features of the size 1 for the oracle."""
+    base, y = _correlated(seed, *((8, 12) if kind == "wide" else (40, 4)))
+    # Whole numbers: the sum of two columns is exact also in float32.
+    base = np.round(base)
+    # Units below 1 are left out: an absolute eps is too large for them (K-715).
+    exponents = np.random.default_rng(seed).uniform(0, 6, size=base.shape[1])
+    X = base * {"one": 1.0, "thousand": 1e3, "mixed": 10.0**exponents}[units]
+    X = X.astype(dtype)
+    # Units, duplicates and sums do not change the set of possible predictions X w.
+    if kind != "wide":
+        X = _add_dependent_column(X, kind).astype(dtype)
+    if kind == "constant":
+        base = _add_dependent_column(base, kind)
+    return X, y, base
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("dtype", ["float64", "float32"])
+@pytest.mark.parametrize("units", ["one", "thousand", "mixed"])
+@pytest.mark.parametrize("kind", ["duplicate", "sum", "zero", "constant", "wide"])
+@pytest.mark.parametrize("name", ["LinearRegression", "RidgeRegression"])
+def test_dependent_columns(request, lunar, name, kind, units, dtype, device):
+    # Many weights give the same residuals, so only the predictions for the training data are
+    # unique. Whether rounding makes X^T X singular depends on the data, hence many data sets.
+    from lunarlearn.ml import linear
+
+    if f"{dtype}-{device}" in _SINGULAR.get((kind, units), []):
+        request.applymarker(pytest.mark.xfail(strict=True, reason="K-716"))
+    _use(lunar, device, dtype)
+    kwargs = {} if name == "LinearRegression" else {"alpha": 0.0}
+    tolerance = {"float64": 1e-9, "float32": 1e-4}[dtype]
+    for seed in range(16):
+        X, y, base = _dependent(kind, units, dtype, seed)
+        # A constant column adds nothing with an intercept, but it is an intercept without one.
+        fit_intercept = seed % 2 == 0
+        reference = sk.LinearRegression(fit_intercept=fit_intercept).fit(base, y)
+        model = getattr(linear, name)(fit_intercept=fit_intercept, **kwargs).fit(X, y)
+        for values in (model.coef_, model.intercept_):
+            assert np.isfinite(_as_numpy(values)).all()
+        # The standard deviation of y is 1.
+        predictions = _as_numpy(model.predict(X))
+        np.testing.assert_allclose(predictions, reference.predict(base), rtol=0, atol=tolerance)
+
+
+@_ABSOLUTE_EPS
+@pytest.mark.parametrize("unit", [1.0, 1e-3])
+def test_eps_is_relative_to_the_squared_norm(lunar, unit):
+    # For one feature w = x^T y / (||x||^2 + p) with p = max(alpha, eps ||x||^2).
+    from lunarlearn.ml.linear import LinearRegression, RidgeRegression
+
+    x, y = _X[:, 0] * unit, _Y
+    norm = x @ x
+    for alpha_share, share in [(None, 0.1), (0.0, 0.1), (0.03, 0.1), (0.5, 0.5)]:
+        if alpha_share is None:
+            model = LinearRegression(fit_intercept=False)
+        else:
+            model = RidgeRegression(alpha=alpha_share * norm, fit_intercept=False)
+        weight = _as_numpy(model.fit(x, y, eps=0.1).coef_)
+        np.testing.assert_allclose(weight, [x @ y / (norm * (1 + share))], rtol=1e-12)
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("name", ["LinearRegression", "RidgeRegression"])
+def test_float32_strongly_correlated_columns(lunar, name, device):
+    # The penalty against singular matrices must stay invisible for columns that are only similar.
+    from lunarlearn.ml import linear
+
+    _use(lunar, device, "float32")
+    kwargs = {} if name == "LinearRegression" else {"alpha": 0.0}
+    for seed in range(8):
+        rng = np.random.default_rng(seed)
+        X = rng.normal(size=(200, 4))
+        X[:, 1] = 0.99 * X[:, 0] + np.sqrt(1 - 0.99**2) * X[:, 1]
+        X = X.astype(np.float32)
+        # Opposite weights: the target lies in the direction in which the columns differ. X^T X
+        # is 100 times smaller there, so the penalty 1.2e-6 ||x_j||^2 changes w by about 1.2e-4.
+        y = (X @ [5.0, -5.0, 1.0, 0.5] + 0.1 * rng.normal(size=200)).astype(np.float32)
+        expected = sk.LinearRegression().fit(X.astype(np.float64), y.astype(np.float64))
+        model = getattr(linear, name)(**kwargs).fit(X, y)
+        difference = _as_numpy(model.predict(X)) - expected.predict(X.astype(np.float64))
+        assert np.abs(difference).max() < 5e-4 * y.std()
+
+
+@pytest.mark.parametrize("fit_intercept", [True, False])
+def test_small_alpha_with_large_features(lunar, fit_intercept):
+    # With 3 samples and 6 features alpha alone selects the weights in the directions without
+    # data. A penalty eps ||x_j||^2 of about 1e-6 on top of alpha = 1e-3 would change them.
+    from lunarlearn.ml.linear import RidgeRegression
+
+    rng = np.random.default_rng(5)
+    X = rng.normal(size=(3, 6)) * 1e3 * [1.0, 2.0, 0.5, 1.0, 3.0, 1.0]
+    y, new = rng.normal(size=3), rng.normal(size=(5, 6)) * 1e3
+    reference = sk.Ridge(alpha=1e-3, fit_intercept=fit_intercept, solver="svd").fit(X, y)
+    model = RidgeRegression(alpha=1e-3, fit_intercept=fit_intercept).fit(X, y)
+    # The eigenvalues of the matrix are between 1e-3 and 1e7, so rounding costs 10 digits.
+    pairs = [(model.coef_, reference.coef_), (model.predict(new), reference.predict(new))]
+    for actual, expected in pairs:
+        tolerance = 1e-4 * np.abs(expected).max()
+        np.testing.assert_allclose(_as_numpy(actual), expected, rtol=0, atol=tolerance)

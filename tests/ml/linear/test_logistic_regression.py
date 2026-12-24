@@ -291,3 +291,54 @@ def test_skipped_step_is_not_convergence(lunar, amp):
     assert scaler.good_steps == 30 - skipped
     assert np.abs(_as_numpy(model.W)).max() > 0.1
     _assert_iteration_finished(amp)
+
+
+def _slow_data():
+    """Return 3 classes on which 300 small steps are far from the minimum."""
+    rng = np.random.default_rng(3)
+    y = np.arange(200) % 3
+    X = rng.normal(size=(3, 5))[y] + rng.normal(size=(200, 5))
+    return (X - X.mean(axis=0)) / X.std(axis=0), y
+
+
+@pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-718")
+def test_mixed_precision_does_not_stop_too_early(lunar, amp):
+    # Float16 values between 0.25 and 0.5 differ by 2.4e-4. A loss rounded to them does not change
+    # in many steps, although it still falls.
+    from lunarlearn.ml.linear import LogisticRegression
+
+    X, y = _slow_data()
+
+    def fit(max_iter, use_amp):
+        model = LogisticRegression(lr=0.1, max_iter=max_iter).fit(X, y, use_amp=use_amp)
+        W, b = _as_numpy(model.W).astype(np.float64), _as_numpy(model.b).astype(np.float64)
+        return model, _objective(X, y, W, b, 1.0)
+
+    plain, expected = fit(300, use_amp=False)
+    _, before = fit(299, use_amp=False)
+    assert plain.n_iter_ == 300
+    # Logits in float16 leave a noise of 1e-5 to 2e-5 in the loss. The last step is above it.
+    assert before - expected > 4e-5
+
+    model, objective = fit(300, use_amp=True)
+    assert amp.STATE.scaler.good_steps > 0  # the training did use mixed precision
+    assert model.n_iter_ == 300
+    assert objective == pytest.approx(expected, abs=1e-5)
+    _assert_iteration_finished(amp)
+
+
+@pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-718")
+def test_largest_loss_scale_skips_no_step(lunar, amp):
+    # The gradient of the loss is the scale itself. 65536 is the largest scale of the scaler, but
+    # it is infinite in float16, which ends at 65504.
+    from lunarlearn.ml.linear import LogisticRegression
+
+    scaler = amp.STATE.scaler
+    scaler.scale = 65536.0
+    model = LogisticRegression(lr=0.1, max_iter=30).fit(*_slow_data())
+    assert model.n_iter_ == 30
+    assert scaler.good_steps == 30
+    assert scaler.scale == 65536
+    _assert_iteration_finished(amp)

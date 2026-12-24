@@ -183,3 +183,143 @@ def test_float32_model_stays_in_float32(lunar, ratio):
     model = _model(ratio, 0.1, max_iter=5).fit(_X, _Y)
     for values in (model.coef_, model.intercept_, model.predict(_X)):
         assert values.dtype == np.float32
+
+
+# ======================================================
+# Units of X and y
+# ======================================================
+_NAMES = {None: "lasso", 0.5: "mixed"}
+_ABSOLUTE_EPS = pytest.mark.xfail(strict=True, reason="K-715")
+_ABSOLUTE_TOL = pytest.mark.xfail(strict=True, reason="K-717")
+
+
+def _use(lunar, device, dtype):
+    lunar.set_dtype(dtype)
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+
+
+def _in_units(ratio, alpha, x_unit, y_unit=1.0):
+    """Return alpha and l1_ratio which describe the same model for the data X x_unit, y y_unit.
+
+    The weights are then w y_unit / x_unit. All terms of the objective have to grow y_unit**2
+    times, so the strength alpha l1_ratio of |w| needs the factor x_unit y_unit, and the
+    strength alpha (1 - l1_ratio) of w^2 needs x_unit**2.
+    """
+    l1 = alpha * _l1_ratio(ratio) * x_unit * y_unit
+    l2 = alpha * (1 - _l1_ratio(ratio)) * x_unit**2
+    return l1 + l2, None if ratio is None else l1 / (l1 + l2)
+
+
+def _correlated(seed=1, n=200, d=6):
+    """Return standardized features with a common part, and y with the standard deviation 1."""
+    rng = np.random.default_rng(seed)
+    X = rng.normal(size=(n, d)) + 3 * rng.normal(size=(n, 1))
+    y = X @ rng.normal(size=d) + 0.5 * rng.normal(size=n)
+    return (X - X.mean(axis=0)) / X.std(axis=0), (y - y.mean()) / y.std()
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("dtype", ["float64", "float32"])
+@pytest.mark.parametrize(
+    "unit", [1e7, *(pytest.param(unit, marks=_ABSOLUTE_EPS) for unit in (1e-5, 1e-7, 1e-12))]
+)
+@pytest.mark.parametrize("ratio", _NAMES, ids=_NAMES.values())
+def test_units_of_the_features_do_not_matter(lunar, ratio, unit, dtype, device):
+    # Only eps can break the scaling here: with tol=0 the loop makes all its passes (K-717).
+    _use(lunar, device, dtype)
+    tolerance = {"float64": 1e-9, "float32": 2e-5}[dtype]
+    X, y = _BASE + [1.0, -2.0, 0.0, 0.5, 1.0], _Y / _Y.std()
+    for fit_intercept in (True, False):
+        alpha, scaled_ratio = _in_units(ratio, 0.05, unit)
+        model = _model(scaled_ratio, alpha, fit_intercept=fit_intercept, tol=0.0, max_iter=300)
+        predictions = _as_numpy(model.fit(X * unit, y).predict(X * unit))
+        # 1 - l1_ratio loses digits for a tiny l1_ratio or L2 part, so the oracle gets the
+        # strengths which the model really has, converted back to the features of the size 1.
+        exact = _in_units(scaled_ratio, alpha, 1 / unit)
+        reference = _reference(exact[1], exact[0], len(X), fit_intercept).fit(X, y)
+        np.testing.assert_allclose(predictions, reference.predict(X), rtol=0, atol=tolerance)
+        weights = _as_numpy(model.coef_).astype(np.float64) * unit
+        np.testing.assert_allclose(weights, reference.coef_, rtol=0, atol=tolerance)
+
+
+@_ABSOLUTE_EPS
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("dtype", ["float64", "float32"])
+@pytest.mark.parametrize("ratio", _NAMES, ids=_NAMES.values())
+def test_different_units_of_the_features(lunar, ratio, dtype, device):
+    # One alpha cannot follow several units. Without a penalty the model is least squares.
+    _use(lunar, device, dtype)
+    tolerance = {"float64": 1e-9, "float32": 2e-5}[dtype]
+    X, y = _BASE + [1.0, -2.0, 0.0, 0.5, 1.0], _Y / _Y.std()
+    units = np.array([1e7, 1e-5, 1e-7, 1e-12, 1.0])
+    for fit_intercept in (True, False):
+        model = _model(ratio, 0.0, fit_intercept=fit_intercept, tol=0.0, max_iter=300)
+        predictions = _as_numpy(model.fit(X * units, y).predict(X * units))
+        reference = sk.LinearRegression(fit_intercept=fit_intercept).fit(X, y)
+        np.testing.assert_allclose(predictions, reference.predict(X), rtol=0, atol=tolerance)
+        weights = _as_numpy(model.coef_).astype(np.float64) * units
+        np.testing.assert_allclose(weights, reference.coef_, rtol=0, atol=tolerance)
+
+
+@_ABSOLUTE_EPS
+@pytest.mark.parametrize("unit", [1.0, 1e-3])
+@pytest.mark.parametrize("ratio", _NAMES, ids=_NAMES.values())
+def test_eps_is_relative_to_the_squared_norm(lunar, ratio, unit):
+    # For one feature a single pass gives w = S(x^T y, l1) / ((1 + eps) ||x||^2 + l2). The L2
+    # penalty of the user is not multiplied by 1 + eps.
+    x, y = _BASE[:, 0] * unit, _Y
+    rho, norm = x @ y, x @ x
+    alpha = 0.4 * abs(rho) / len(x)
+    l1 = len(x) * alpha * _l1_ratio(ratio)
+    l2 = len(x) * alpha * (1 - _l1_ratio(ratio))
+    model = _model(ratio, alpha, fit_intercept=False).fit(x, y, eps=0.1)
+    expected = np.sign(rho) * (abs(rho) - l1) / (1.1 * norm + l2)
+    np.testing.assert_allclose(_as_numpy(model.coef_), [expected], rtol=1e-12)
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("dtype", ["float64", "float32"])
+@pytest.mark.parametrize(
+    ("x_unit", "y_unit"),
+    [
+        (1e-4, 1.0),
+        (1.0, 1.0),
+        pytest.param(1e4, 1.0, marks=_ABSOLUTE_TOL),
+        pytest.param(1e6, 1.0, marks=_ABSOLUTE_TOL),
+        pytest.param(1.0, 1e-4, marks=_ABSOLUTE_TOL),
+        (1.0, 1e4),
+    ],
+)
+@pytest.mark.parametrize("ratio", _NAMES, ids=_NAMES.values())
+def test_default_tol_does_not_depend_on_units(lunar, ratio, x_unit, y_unit, dtype, device):
+    # Large features or a small y make the weights small, but not the errors of the predictions.
+    # The correlations are 0.9, so the descent is slow: tol = 1e-4 would leave errors of 2e-3.
+    from lunarlearn.ml.linear import ElasticNetRegression, LassoRegression
+
+    _use(lunar, device, dtype)
+    X, y = _correlated()
+    X, y = X * x_unit, y * y_unit
+    alpha, scaled_ratio = _in_units(ratio, 0.003, x_unit, y_unit)
+    if ratio is None:
+        model = LassoRegression(alpha=alpha)
+    else:
+        model = ElasticNetRegression(alpha=alpha, l1_ratio=scaled_ratio)
+    # The oracle has the same data in the same units.
+    options = {"alpha": alpha, "tol": 1e-13, "max_iter": 200_000}
+    reference = sk.Lasso(**options) if ratio is None else sk.ElasticNet(l1_ratio=scaled_ratio, **options)
+    expected = reference.fit(X, y).predict(X)
+    assert expected.std() > 0.8 * y.std()
+    predictions = _as_numpy(model.fit(X, y).predict(X))
+    np.testing.assert_allclose(predictions, expected, rtol=0, atol=1e-3 * y.std())
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("ratio", _NAMES, ids=_NAMES.values())
+def test_constant_target(lunar, ratio, device):
+    # After centering y = 0, so the limit tol ||y|| is 0 and nothing may be divided by it.
+    _use(lunar, device, "float32")
+    model = _model(ratio, 0.1, tol=1e-5).fit(_X, np.full(len(_X), 0.7))
+    coef, intercept = _weights(model)
+    np.testing.assert_array_equal(coef, np.zeros(5))
+    np.testing.assert_allclose(intercept, 0.7, rtol=1e-7)
