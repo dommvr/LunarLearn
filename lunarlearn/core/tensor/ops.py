@@ -67,6 +67,19 @@ def _own_argument(value, xp, tracked, dtype=None):
     return xp.array(value, dtype=dtype) if tracked else xp.asarray(value, dtype=dtype)
 
 
+def _own_sequence(value):
+    """Copy a list or array of axes, widths or counts that the backward rule will read again.
+
+    The caller may change such a list between the forward and the backward pass. A copy keeps
+    its type, so NumPy and CuPy accept or reject the same arguments as before. Lists can be
+    nested, e.g. [[1, 1], [0, 2]] in pad. Numbers, strings and None cannot change.
+    """
+    if isinstance(value, (list, tuple)):
+        items = [_own_sequence(item) for item in value]
+        return items if isinstance(value, list) else tuple(items)
+    return value.copy() if backend.is_array(value) else value
+
+
 def _slice_index(index, source, tracked=False):
     """Move NumPy mask and index arrays while keeping tensor transfers explicit."""
     if isinstance(index, (tuple, list)):
@@ -1809,6 +1822,7 @@ def flatten(a: Tensor, start_dim: int = 0, end_dim: int = -1) -> Tensor:
 def _transpose_impl(a: Tensor, axes=None) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
+    axes = _own_sequence(axes)
     data = xp.transpose(a.data, axes=axes)
     out = Tensor(data, dtype=a.dtype, device=a.device)
     out.is_leaf = False
@@ -1877,6 +1891,7 @@ def reshape(a: Tensor, new_shape) -> Tensor:
 def _pad_impl(a: Tensor, pad_width, mode='constant', constant_values=0) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
+    pad_width = _own_sequence(pad_width)
     kwargs = {"constant_values": constant_values} if mode == "constant" else {}
     data = xp.pad(a.data, pad_width, mode=mode, **kwargs)
     out = Tensor._from_result(data, a.dtype)
@@ -2198,6 +2213,7 @@ def slice(a: Tensor, slices) -> Tensor:
 def _flip_impl(a: Tensor, axis=None) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
+    axis = _own_sequence(axis)
     data = xp.flip(a.data, axis=axis)
     out = Tensor(data, dtype=a.dtype, device=a.device)
     out.is_leaf = False
@@ -2231,6 +2247,7 @@ def flip(a: Tensor, axis=None) -> Tensor:
 def _roll_impl(a: Tensor, shift, axis=None) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
+    shift, axis = _own_sequence(shift), _own_sequence(axis)
     data = xp.roll(a.data, shift, axis=axis)
     out = Tensor._from_result(data, a.dtype)
     out.is_leaf = False
@@ -2604,6 +2621,7 @@ def repeat(a: Tensor, repeats, axis=None) -> Tensor:
 def _tile_impl(a: Tensor, reps: tuple) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
+    reps = _own_sequence(reps)
     data = xp.tile(a.data, reps)
     out = Tensor._from_result(data, a.dtype)
     out.is_leaf = False
@@ -2719,6 +2737,7 @@ def _normalize_impl(a: Tensor, axis=None, epsilon=1e-8, *, name="normalize") -> 
     a = ensure_tensor(a)
     xp = _array_module(a)
     axis = _reduction_axis(a, axis)
+    axis = _own_sequence(axis)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     norm_value = _vector_norm(xp.abs(values), 2, axis)
     divisor = norm_value + epsilon
@@ -2781,6 +2800,7 @@ def _renorm_impl(a: Tensor, p=2.0, dim=0, maxnorm=1.0) -> Tensor:
     xp = _array_module(a)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     magnitude = xp.abs(values)
+    dim = _own_sequence(dim)
     # Keep the clipping decision precise when the norm rounds to maxnorm in float32.
     norms = _vector_norm(magnitude.astype(xp.float64, copy=False), p, dim)
     maxnorm = xp.asarray(maxnorm, dtype=norms.dtype)
@@ -2897,6 +2917,7 @@ def searchsorted(sorted_sequence: Tensor, values: Tensor, side: str = "left") ->
 def _im2col_impl(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, groups: int = 1) -> Tensor:
     from lunarlearn.core.tensor.utils import im2col, col2im
     X = ensure_tensor(X)
+    kernel_size, s, dilation = map(_own_sequence, (kernel_size, s, dilation))
     data = im2col(X.data, kernel_size, s, dilation, groups)
     out = Tensor._from_result(data, X.dtype)
     out.is_leaf = False
@@ -2939,6 +2960,7 @@ def im2col(X: Tensor, kernel_size: tuple, s: int, dilation: int = 1, groups: int
 def _col2im_impl(cols: Tensor, X_shape, kernel_size: tuple, s: int, dilation: int = 1, groups: int = 1) -> Tensor:
     from lunarlearn.core.tensor.utils import im2col, col2im
     cols = ensure_tensor(cols)
+    kernel_size, s, dilation = map(_own_sequence, (kernel_size, s, dilation))
     data = col2im(cols.data, X_shape, kernel_size, s, dilation, groups)
     out = Tensor._from_result(data, cols.dtype)
     out.is_leaf = False
@@ -3035,6 +3057,7 @@ def im2col_transpose_flat(X: Tensor, kernel_size: tuple, s: int, output_shape: t
 def _col2im_transpose_gather_impl(cols: Tensor, X_shape: tuple, kernel_size: tuple, s: int, output_shape: tuple, padding: int = 0, dilation: int = 1, groups: int = 1) -> Tensor:
     from lunarlearn.core.tensor.utils import col2im_transpose, _im2col_transpose_grad
     cols = ensure_tensor(cols)
+    X_shape, kernel_size, s, padding, dilation = map(_own_sequence, (X_shape, kernel_size, s, padding, dilation))
     data = col2im_transpose(cols.data, X_shape, kernel_size, s, output_shape, padding, dilation, groups)
     out = Tensor._from_result(data, cols.dtype)
     out.is_leaf = False
@@ -3348,6 +3371,7 @@ def sigmoid(a: Tensor) -> Tensor:
 def _softmax_impl(a: Tensor, axis=-1) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
+    axis = _own_sequence(axis)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     shifted = values - xp.max(values, axis=axis, keepdims=True)
     exp_x = xp.exp(shifted)
@@ -3390,6 +3414,7 @@ def softmax(a: Tensor, axis=-1) -> Tensor:
 def _log_softmax_impl(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
+    axis = _own_sequence(axis)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     peak = xp.max(values, axis=axis, keepdims=True)
     shifted = values - peak

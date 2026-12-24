@@ -934,7 +934,7 @@ def _sequence_cases():
             # Window functions take a list but no array, except for the shape of the input.
             only_list = name.startswith(_WINDOW_NAMES) and name != "transposed-shape"
             for kind in ("list",) if only_list else ("list", "array"):
-                yield pytest.param(device, name, kind, marks=[*marks, pytest.mark.xfail(strict=True, reason="K-650")])
+                yield pytest.param(device, name, kind, marks=marks)
 
 
 def _overwrite(value, changed):
