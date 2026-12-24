@@ -495,6 +495,14 @@ Może iść równolegle z F3–F5 (zależy tylko od rdzenia).
 
 ### F7 — Zoo modeli i rzeczy zaawansowane  *(szkic)*
 
+Schedulery w `Trainer` (Z-197, D-152): pierwsze zadanie fazy, T+N, przed każdym zadaniem F7, które trenuje przez `Trainer`. Zakres: `train/trainer.py` (`_sync_schedulers`), `train/scheduler_manager/scheduler_manager.py`
+i docstring `AuxiliaryClassifier`. K-694: lista schedulerów po każdej synchronizacji to schedulery właścicieli w stałej kolejności, a po nich ręczne, więc nie zależy od zapisu stanu. K-695: `scheduler_manager.register(s)` zapamiętuje ręczną rejestrację także wtedy,
+gdy `s` ma już właściciela, więc `s` działa dalej po odłączeniu od niego. `auto_register_all()` wołane przez użytkownika na menedżerze `Trainer` nie oznacza schedulerów jako ręczne. K-696: głowica bez `modules()`, np. funkcja, jest pomijana przy zbieraniu schedulerów i trenuje jak przed F5.2a.
+Docstring mówi, że `Trainer` nie widzi warstw wewnątrz takiej funkcji: ani ich parametrów, ani schedulerów.
+Testy: dwa schedulery jednego atrybutu u różnych właścicieli, przypisane w różnych hookach, LR ze wzoru i wagi bitowo takie same z `ModelCheckpoint` i bez niego; `register` przed przypisaniem i po nim, z synchronizacją pomiędzy i bez niej, potem odłączenie od właściciela;
+podmieniony scheduler znika także po `auto_register_all()`; głowica jako funkcja wobec pętli torch, także `state_dict()`. Każdy scheduler dalej robi najwyżej jeden krok na epokę. Poprawkę bez `auto_register_all()` sprawdzono na kopii w F5.2a-C. Przegląd C: zalecany.
+Jeśli wcześniej inne zadanie zmieni `trainer.py` albo `scheduler_manager.py`, K-694–K-696 trafiają do niego.
+
 Wszystkie modele: test L1 (forward na małym wejściu, kształt wyjścia, liczba parametrów vs publikacja,
 gdzie ma sens). Po jednym na rodzinę do L3: ResNet, GPT-2 (mały), U-Net, DDPM (dane 2D), GAN (mieszanina
 gaussów), LoRA (finetuning). Detekcja: box utils, NMS, YOLOLoss; FasterRCNN, GoogLeNet, Swin (eksportowane w F1.1, D-015) — L1.
@@ -1565,7 +1573,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F5 i M4 (§4): uruchom każdy publiczny estymator `lunarlearn.ml` na CPU (float64 i float32) i GPU i porównaj ze scikit-learn własnym skryptem poza repo, bez kopiowania testów fazy.
   Protokół sondy F4.11 opisuje STATUS.md („Punkt kontrolny F4”). Wynik zapisz jako tabelę klasa → różnica;
-- sprawdź, czy K-224, K-426, K-647, K-653–K-693 są zamknięte, a D-139–D-151 wdrożone i opisane;
+- sprawdź, czy K-224, K-426, K-647, K-653–K-693 są zamknięte, a D-139–D-151 wdrożone i opisane. K-694–K-696 czekają na pierwsze zadanie F7 (D-152): jeśli któreś zadanie F6 zmienia `Trainer` albo `SchedulerManager`, przenieś je do niego;
 - oceń regułę D-147 (AGENTS.md §6.1a): zysk i koszt optymalizacji w F5 na podstawie tabel w STATUS.md i liczby błędów z przeglądów C. Kandydatów dla F6 i F7 podaje Z-191: zmierz tych z F6 w sondzie i wpisz do promptów, a tych z F7 dopisz do szkicu w §4;
 - sprawdź, czy merge `rework` → `main` po F5.2 został wykonany (D-141). Zaproponuj następny merge po F5. Sam go nie wykonuj;
 - sprawdź czas domyślnego `pytest` (limit 2 min, z xdist i bez), `pytest -m "slow and not gpu and not network"` i `pytest -m "gpu and not slow"`;
@@ -1739,3 +1747,4 @@ Commit: "W{n}: ...".
 | 2026-12-24 | F5.1b-C: Z-193 (K-686, K-687, K-688) jako commit 4 zadania F5.2, w tabeli F5 i w promptach F5.2 i F5.2-C. F5.10 sprawdza K-653–K-688 i D-139–D-149. | Właściciel przyjął Z-193 ze wszystkimi trzema K. K-686 i K-687 dają zły gradient bez błędu. Osobny commit, bo dotyczy innych operacji i innej przyczyny niż commit 3. |
 | 2026-12-24 | F5.2: Z-194 (K-689) i Z-195 (K-690) przyjęte, D-150. K-690 w szkicu F8 z zasadą, że trafia do pierwszego wcześniejszego zadania zmieniającego `ops.py`, a F5.10 tego pilnuje. Prompt F5.2-C wymienia oba K jako znane. | Właściciel przyjął obie propozycje zgodnie z rekomendacją. K-689 to skutek D-134 i D-140, więc nie ma zadania. K-690 nie jest pilne, bo dotyczy tylko argumentu, który na CPU daje błąd, a żadne zadanie F5 nie zmienia `ops.py`. |
 | 2026-12-24 | F5.2-C: nowe zadanie F5.2a (T+N, Z-196, K-690–K-693) z przeglądem F5.2a-C w tabeli F5 i §6, przed F5.3. K-690 przeniesione ze szkicu F8. F5.10 sprawdza K-653–K-693 i D-139–D-151. | Właściciel przyjął Z-196 zgodnie z rekomendacją. K-692 to skutek uboczny F5.2: LR zależy od `ModelCheckpoint`. F5.2a zmienia `ops.py`, więc według D-150 przejmuje K-690. Merge `rework` → `main` nie musi czekać na to zadanie. |
+| 2026-12-24 | F5.2a-C: Z-197 (K-694–K-696) jako pierwsze zadanie w szkicu F7, T+N. F5.10 pilnuje, czy nie powinno trafić wcześniej do zadania F6. | Właściciel przyjął Z-197 zgodnie z rekomendacją (D-152). Problemy są rzadkie i nie dotyczą `ml/` ani danych, a zadania F7 trenują przez `Trainer`. Prompt powstanie razem z promptami F7. |
