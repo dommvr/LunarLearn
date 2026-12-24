@@ -1581,3 +1581,142 @@ def test_integer_sections(ops_backend, kind, sections):
     for out, ref in zip(outputs, references, strict=True):
         assert_close_torch(out, ref)
     assert_close_torch(x.grad, ref_x.grad)
+
+
+# ======================================================
+# Counts, widths and orders of axes (K-688, D-149)
+# ======================================================
+_FLAT_INPUT = np.random.default_rng(12).normal(size=(3, 4))
+# Each operation with its argument, and wrong values of every shape that the argument can have.
+_BOOL_SEQUENCES = {
+    "true": True, "false": False, "numpy-true": np.True_, "bool-0d": np.array(True),
+    "bools-in-tuple": (True, False), "bools-in-list": [True, False], "bool-in-list": [1, False],
+    "numpy-bools": (np.True_, 0), "bool-array": np.array([True, False]),
+}
+_WRONG_COUNTS = {
+    "tile": ("reps", lambda ops, x, v: ops.tile(x, v), _BOOL_SEQUENCES),
+    "transpose": ("axes", lambda ops, x, v: ops.transpose(x, v), _BOOL_SEQUENCES),
+    **{
+        f"pad-{mode}": ("pad_width", lambda ops, x, v, mode=mode: ops.pad(x, v, mode=mode), _BOOL_SEQUENCES | {
+            "nested-list": [[1, 1], [0, True]], "nested-tuple": ((False, 1), (0, 1)), "list-in-tuple": ([1, True], (0, 1)),
+            "nested-numpy": [[np.True_, 1], [0, 1]], "nested-one": [[True], [1]],
+            "nested-array": np.array([[True, False], [True, True]]),
+        })
+        for mode in ("constant", "reflect")
+    },
+}
+
+
+@pytest.mark.parametrize("requires_grad", [False, True])
+@pytest.mark.parametrize(("name", "kind"), [(name, kind) for name, case in _WRONG_COUNTS.items() for kind in case[2]])
+def test_counts_reject_bools_in_forward(ops_backend, name, kind, requires_grad):
+    """K-688: True acted as 1 on one device, and failed on the other or only in backward."""
+    from lunarlearn.core.tensor import ops
+
+    argument, call, wrong = _WRONG_COUNTS[name]
+    value = wrong[kind]
+    x = _lunar_tensor(ops_backend, _FLAT_INPUT, requires_grad=requires_grad)
+    for bad in (value, ops_backend.xp.asarray(value)) if isinstance(value, np.ndarray) else (value,):
+        with pytest.raises(TypeError, match=rf"\b{argument}\b"):
+            call(ops, x, bad)
+
+
+@pytest.mark.parametrize("mode", ["nearest", "bilinear"])
+@pytest.mark.parametrize("value", [True, False, np.True_, 2.0, 0], ids=repr)
+def test_upsample_rejects_wrong_scales_in_forward(ops_backend, value, mode):
+    from lunarlearn.core.tensor import ops
+
+    x = _lunar_tensor(ops_backend, _FLAT_INPUT[None, None], requires_grad=True)
+    with pytest.raises(ValueError, match="scale_factor"):
+        ops.upsample(x, scale_factor=value, mode=mode)
+
+
+def _padded(x, widths, mode="constant"):
+    return torch.nn.functional.pad(x, [w for pair in reversed(widths) for w in pair], mode=mode)
+
+
+# Types that worked before D-149: the call, its reference and what the caller writes into an array.
+_COUNTS = {
+    "tile-number": (lambda ops, x, v: ops.tile(x, v), lambda x: x.tile(2), 2, ("python", "numpy", "numpy-0d", "cupy-0d")),
+    "tile-sequence": (
+        lambda ops, x, v: ops.tile(x, v), lambda x: x.tile(1, 2), (1, 2), ("tuple", "list", "range", "array", "numpy"),
+    ),
+    "tile-more-axes": (lambda ops, x, v: ops.tile(x, v), lambda x: x.tile(2, 1, 3), (2, 1, 3), ("tuple", "list", "array")),
+    "pad-number": (
+        lambda ops, x, v: ops.pad(x, v), lambda x: _padded(x, [(1, 1), (1, 1)]), 1, ("python", "numpy", "numpy-0d"),
+    ),
+    "pad-pair": (
+        lambda ops, x, v: ops.pad(x, v), lambda x: _padded(x, [(1, 2), (1, 2)]), (1, 2),
+        ("tuple", "list", "range", "array", "numpy"),
+    ),
+    "pad-nested": (
+        lambda ops, x, v: ops.pad(x, v), lambda x: _padded(x, [(0, 2), (1, 0)]), ((0, 2), (1, 0)),
+        ("tuple", "list", "array", "numpy"),
+    ),
+    "pad-nested-reflect": (
+        lambda ops, x, v: ops.pad(x[None], [[0, 0], *v], mode="reflect"),
+        lambda x: _padded(x[None], [(0, 2), (1, 0)], "reflect"), ((0, 2), (1, 0)), ("tuple", "list", "numpy"),
+    ),
+    "transpose": (
+        lambda ops, x, v: ops.transpose(x, v), lambda x: x.permute(1, 0), (1, 0), ("tuple", "list", "array", "numpy"),
+    ),
+    "transpose-range": (lambda ops, x, v: ops.transpose(x, v), lambda x: x, (0, 1), ("range",)),
+    "transpose-negative": (
+        lambda ops, x, v: ops.transpose(x, v), lambda x: x.permute(-1, 0), (-1, 0), ("tuple", "list", "array", "numpy"),
+    ),
+    "transpose-none": (lambda ops, x, v: ops.transpose(x, v), lambda x: x.permute(1, 0), None, ("python",)),
+}
+
+
+def _count_argument(kind, value):
+    """Write counts in another type. "numpy" replaces each number by a NumPy number, also in nested lists."""
+    if kind == "cupy-0d":
+        import cupy
+
+        return cupy.array(value)
+    if kind == "numpy":
+        return [_count_argument(kind, v) for v in value] if isinstance(value, tuple) else np.int64(value)
+    if kind == "list":
+        return [list(v) if isinstance(v, tuple) else v for v in value]
+    if kind == "range":
+        return range(value[0], value[-1] + 1)
+    return np.array(value) if kind in ("array", "numpy-0d") else value
+
+
+def _count_cases():
+    for device, marks in (("cpu", []), ("gpu", [pytest.mark.gpu])):
+        for name, (*_, kinds) in _COUNTS.items():
+            for kind in kinds:
+                if kind != "cupy-0d" or device == "gpu":
+                    yield pytest.param(device, name, kind, marks=marks, id=f"{device}-{name}-{kind}")
+
+
+@pytest.mark.parametrize(("ops_backend", "name", "kind"), list(_count_cases()), indirect=["ops_backend"])
+def test_counts_of_every_accepted_type(ops_backend, name, kind):
+    from lunarlearn.core.tensor import ops
+
+    call, reference, value, _ = _COUNTS[name]
+    argument = _count_argument(kind, value)
+    x, = _lunar_args(ops_backend, (_FLAT_INPUT,), (0,))
+    ref_x = to_torch(_FLAT_INPUT, requires_grad=True)
+    out, ref = call(ops, x, argument), reference(ref_x)
+    if ops_backend.is_array(argument):
+        argument[...] = 0  # Backward must not read the caller's array again.
+    upstream = _upstreams((ref,), np.float64)[0]
+    out.backward(ops_backend.xp.asarray(upstream))
+    ref.backward(to_torch(upstream))
+    assert_close_torch(out, ref)
+    assert_close_torch(x.grad, ref_x.grad)
+
+
+def test_transpose_with_one_axis_number(ops_backend):
+    from lunarlearn.core.tensor import ops
+
+    x, = _lunar_args(ops_backend, (_FLAT_INPUT[0],), (0,))
+    upstream = np.arange(4.0)
+    for axes in (0, -1, (0,)):
+        x.zero_grad()
+        out = ops.transpose(x, axes)
+        out.backward(ops_backend.xp.asarray(upstream))
+        np.testing.assert_array_equal(out.numpy(), _FLAT_INPUT[0])
+        np.testing.assert_array_equal(ops_backend.to_device(x.grad, "cpu"), upstream)

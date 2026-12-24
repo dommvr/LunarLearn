@@ -88,10 +88,30 @@ def _own_sequence(value):
     its type, so NumPy and CuPy accept or reject the same arguments as before. Lists can be
     nested, e.g. [[1, 1], [0, 2]] in pad. Numbers, strings and None cannot change.
     """
-    if isinstance(value, (list, tuple)):
-        items = [_own_sequence(item) for item in value]
-        return items if isinstance(value, list) else tuple(items)
+    if isinstance(value, list):
+        items = value.copy()
+        for i, item in enumerate(items):
+            # A copy of the list still holds the caller's arrays, e.g. the counts [n, 1] with
+            # n = np.array(2), and its nested lists.
+            if isinstance(item, (list, tuple)) or backend.is_array(item):
+                items[i] = _own_sequence(item)
+        return items
+    if isinstance(value, tuple):
+        return tuple(map(_own_sequence, value))
     return value.copy() if backend.is_array(value) else value
+
+
+def _own_coefficient(value, tracked=False):
+    """Return a coefficient that may be a fraction, e.g. the order of a norm, for both passes.
+
+    A NumPy number or an array without axes becomes a Python number. The caller cannot change
+    it before backward, NumPy and CuPy accept it alike, and unlike a float64 array it does not
+    widen a float32 result. A coefficient with axes, e.g. one alpha for each column, is copied
+    if the backward rule will read it again, see _own_argument.
+    """
+    if isinstance(value, np.generic) or backend.is_array(value) and value.ndim == 0:
+        return value.item()
+    return _own_sequence(value) if tracked else value
 
 
 def _strict_index(value):
@@ -168,10 +188,34 @@ def _integer(value, name):
     return number
 
 
+def _integer_tuple(values, name):
+    """Return counts or axes as a tuple of Python numbers, see _integers.
+
+    One number gives a tuple with one element, and None stays None.
+    """
+    numbers = _integers(tuple(values) if isinstance(values, range) else values, name)
+    return (numbers,) if isinstance(numbers, int) else numbers
+
+
+def _check_widths(values, name):
+    """Raise TypeError unless possibly nested lists or tuples hold only integers, see _check_integers."""
+    if isinstance(values, (tuple, list)):
+        for value in values:
+            _check_widths(value, name)
+    elif type(values) is not int:
+        _check_integers(values, name)
+
+
 def _slice_index(index, source, tracked=False):
     """Move NumPy mask and index arrays while keeping tensor transfers explicit."""
     if isinstance(index, (tuple, list)):
         return tuple(_slice_index(item, source, tracked) for item in index)
+    if isinstance(index, _index_slice):
+        bounds = index.start, index.stop, index.step
+        if any(map(backend.is_array, bounds)):
+            # Backward slices again. The caller could move a bound that is an array until then.
+            return _index_slice(*(_integer(b, "slice bound") if backend.is_array(b) else b for b in bounds))
+        return index
     if isinstance(index, (Tensor, Parameter)):
         _array_module(source, index)
         index = normalize_index(ensure_tensor(index))
@@ -696,6 +740,7 @@ def _norm_impl(a: Tensor, ord=2, axis=None, keepdims=False, eps=1e-8) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
     axis = _reduction_axis(a, axis)
+    ord = _own_coefficient(ord)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     magnitude = xp.abs(values)
     norm_value = _vector_norm(magnitude, ord, axis, eps)
@@ -721,7 +766,7 @@ def norm(a: Tensor, ord=2, axis=None, keepdims=False, eps=1e-8) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        ord (int or float, optional): Order of the norm. Default is 2.
+        ord (int, float or array without axes, optional): Order of the norm. Default is 2.
         axis (int, sequence of int or 1-D integer array, optional): Axis or axes along which to compute the norm.
         keepdims (bool, optional): Whether to keep reduced dimensions. Default is False.
         eps (float, optional): Constant inside the L2 square root. Default is 1e-8.
@@ -1975,7 +2020,7 @@ def flatten(a: Tensor, start_dim: int = 0, end_dim: int = -1) -> Tensor:
 def _transpose_impl(a: Tensor, axes=None) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
-    axes = _own_sequence(axes)
+    axes = _integer_tuple(axes, "axes")
     data = xp.transpose(a.data, axes=axes)
     out = Tensor(data, dtype=a.dtype, device=a.device)
     out.is_leaf = False
@@ -2002,10 +2047,15 @@ def transpose(a: Tensor, axes=None) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        axes (tuple, optional): Axis permutation.
+        axes (sequence of int or 1-D integer array, optional): Axes of `a` in their new order.
+            Negative axes count from the end. Defaults to None, which reverses the order.
 
     Returns:
-        Tensor: Transposed tensor.
+        Tensor: Transposed tensor. Axis i of the result is axis axes[i] of `a`.
+
+    Raises:
+        TypeError: If `axes` contains a value that is not an integer, e.g. 1.5 or True.
+        ValueError: If an axis is missing, repeated or outside the input rank.
     """
     return dispatch_amp("transpose", _transpose_impl, a, axes=axes)
 
@@ -2044,6 +2094,7 @@ def reshape(a: Tensor, new_shape) -> Tensor:
 def _pad_impl(a: Tensor, pad_width, mode='constant', constant_values=0) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
+    _check_widths(pad_width, "pad_width")
     pad_width = _own_sequence(pad_width)
     kwargs = {"constant_values": constant_values} if mode == "constant" else {}
     data = xp.pad(a.data, pad_width, mode=mode, **kwargs)
@@ -2091,8 +2142,9 @@ def pad(a: Tensor, pad_width, mode="constant", constant_values=0) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        pad_width (int or sequence): Values to add before and after each axis.
-            A single int pads both sides of every axis equally.
+        pad_width (int, sequence or NumPy integer array): Values to add before and after each
+            axis, as ((before_0, after_0), ...). A pair applies to every axis, and a single int
+            pads both sides of every axis equally.
         mode (str, optional): Backend padding mode. Defaults to 'constant'.
         constant_values (scalar or sequence, optional): Fill values for 'constant'
             padding. Defaults to 0.
@@ -2101,6 +2153,7 @@ def pad(a: Tensor, pad_width, mode="constant", constant_values=0) -> Tensor:
         Tensor: Tensor enlarged by the padding widths along each axis.
 
     Raises:
+        TypeError: If `pad_width` contains a value that is not an integer, e.g. 1.5 or True.
         NotImplementedError: If gradients are requested for a mode other than
             'constant', 'edge', 'reflect', 'symmetric', or 'wrap'.
     """
@@ -2384,6 +2437,8 @@ def slice(a: Tensor, slices) -> Tensor:
     Args:
         a (Tensor or array-like): Input. Host values follow the device of tensor indices.
         slices (slice, int, array, Tensor or tuple): Basic or advanced indexing specification.
+            The bounds of a slice may be integer arrays without axes, whose later changes have
+            no effect on the gradient.
 
     Returns:
         Tensor: Tensor containing the selected elements.
@@ -2771,8 +2826,8 @@ def _repeat_impl(a: Tensor, repeats, axis=None) -> Tensor:
     xp = _array_module(a)
     axis = _integer(axis, "axis")
     _check_integers(repeats, "repeats")
-    if _tracks_grad(a) and (isinstance(repeats, list) or backend.is_array(repeats)):
-        repeats = repeats.copy()  # backward repeats the positions again, see _own_argument
+    if _tracks_grad(a):
+        repeats = _own_sequence(repeats)  # backward repeats the positions again
     data = xp.repeat(a.data, repeats, axis=axis)
     out = Tensor._from_result(data, a.dtype)
     out.is_leaf = False
@@ -2822,7 +2877,7 @@ def repeat(a: Tensor, repeats, axis=None) -> Tensor:
 def _tile_impl(a: Tensor, reps: tuple) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
-    reps = _own_sequence(reps)
+    reps = _integer_tuple(reps, "reps")
     data = xp.tile(a.data, reps)
     out = Tensor._from_result(data, a.dtype)
     out.is_leaf = False
@@ -2832,9 +2887,8 @@ def _tile_impl(a: Tensor, reps: tuple) -> Tensor:
         if grad_out is None or not a.requires_grad:
             return
 
-        counts = (reps,) if np.ndim(reps) == 0 else tuple(reps)
         rank = data.ndim
-        counts = (1,) * (rank - len(counts)) + counts
+        counts = (1,) * (rank - len(reps)) + reps
         shape = (1,) * (rank - a.ndim) + a.shape
         # (r0 * d0, r1 * d1, ...) -> (r0, d0, r1, d1, ...)
         interleaved = tuple(size for pair in zip(counts, shape, strict=True) for size in pair)
@@ -2850,11 +2904,14 @@ def tile(a: Tensor, reps: tuple) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        reps (int or tuple of int): Repetitions per axis. Shorter shapes or
+        reps (int, sequence of int or integer array): Repetitions per axis. Shorter shapes or
             repetition tuples are left-padded with ones.
 
     Returns:
         Tensor: Tensor with repeated elements.
+
+    Raises:
+        TypeError: If `reps` contains a value that is not an integer, e.g. 1.5 or True.
     """
     return dispatch_amp("tile", _tile_impl, a, reps)
 
@@ -3009,6 +3066,7 @@ def _renorm_impl(a: Tensor, p=2.0, dim=0, maxnorm=1.0) -> Tensor:
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     magnitude = xp.abs(values)
     dim = _reduction_axis(a, dim, "dim")
+    p = _own_coefficient(p)
     # Keep the clipping decision precise when the norm rounds to maxnorm in float32.
     norms = _vector_norm(magnitude.astype(xp.float64, copy=False), p, dim)
     maxnorm = xp.asarray(maxnorm, dtype=norms.dtype)
@@ -3039,7 +3097,7 @@ def renorm(a: Tensor, p=2.0, dim=0, maxnorm=1.0) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        p (float, optional): The p-norm type (default: 2.0).
+        p (float or array without axes, optional): The p-norm type (default: 2.0).
         dim (int, sequence of int, 1-D integer array or None, optional): Axis or axes of each
             vector, over which the norm is computed. None takes the whole tensor. Defaults to 0.
         maxnorm (float, optional): Maximum norm. Defaults to 1.0.
@@ -3517,7 +3575,9 @@ def relu(a: Tensor) -> Tensor:
     return dispatch_amp("relu", _relu_impl, a)
 
 def _elu_impl(a: Tensor, alpha: float = 1.0) -> Tensor:
+    a = ensure_tensor(a)
     xp = _array_module(a)
+    alpha = _own_coefficient(alpha, _tracks_grad(a))
     # Limit the exponential to the nonpositive branch even when where evaluates both.
     return _unary_op(
         a,
@@ -3537,7 +3597,8 @@ def elu(a: Tensor, alpha: float = 1.0) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        alpha (float, optional): Scale of the nonpositive branch. Defaults to 1.0.
+        alpha (float or array, optional): Scale of the nonpositive branch, or an array that
+            broadcasts with `a` on its device, e.g. one scale for each column. Defaults to 1.0.
 
     Returns:
         Tensor: Output with the shape of `a`. The derivative at zero is alpha.
@@ -3652,6 +3713,7 @@ def _log_softmax_impl(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
     axis = _reduction_axis(a, axis)
+    epsilon = _own_coefficient(epsilon)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     peak = xp.max(values, axis=axis, keepdims=True)
     shifted = values - peak
@@ -3689,8 +3751,8 @@ def log_softmax(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
         a (Tensor): Input tensor (logits).
         axis (int, sequence of int, 1-D integer array or None): Axis or axes along which to
             apply log-softmax. None normalizes over all elements (default: -1).
-        epsilon (float, optional): Offset added to each shifted exponential.
-            Defaults to 1e-15. Use 0 for exact log-softmax.
+        epsilon (float or array without axes, optional): Offset added to each shifted
+            exponential. Defaults to 1e-15. Use 0 for exact log-softmax.
 
     Returns:
         Tensor: Log scores with the same shape as `a`. Integer and boolean inputs
@@ -4040,6 +4102,7 @@ def _focal_impl(a: Tensor, target: Tensor, alpha: float = 1.0, gamma: float = 2.
     a = ensure_tensor(a, device=_operand_device(a, target))
     target = ensure_tensor(target, device=a.device)
     xp = _array_module(a, target)
+    gamma = _own_coefficient(gamma, _tracks_grad(a, target))
 
     def modulate(data):
         # 1 - exp(-bce) loses precision for confident, correct predictions.
@@ -4073,7 +4136,8 @@ def focal(a: Tensor, target: Tensor, alpha: float = 1.0, gamma: float = 2.0) -> 
         a (Tensor): Raw logits.
         target (Tensor): Labels in [0, 1], broadcastable with the logits.
         alpha (float, optional): Overall loss weight. Defaults to 1.0.
-        gamma (float, optional): Focusing exponent. Defaults to 2.0.
+        gamma (float or array, optional): Focusing exponent, or an array that broadcasts with
+            the elementwise losses on their device. Defaults to 2.0.
 
     Returns:
         Tensor: Scalar mean focal loss.
@@ -4367,7 +4431,7 @@ def upsample(a: Tensor, scale_factor: int = 2, mode: str = "bilinear", align_cor
 
     Args:
         a (Tensor): Input of shape (N, C, H, W).
-        scale_factor (int): Positive integer multiplier, default 2.
+        scale_factor (int): Positive integer multiplier, default 2. True is not accepted as 1.
         mode (str): 'nearest' repeats pixels. 'bilinear' (default) interpolates
             linearly along each spatial axis.
         align_corners (bool): In bilinear mode, map output index i to

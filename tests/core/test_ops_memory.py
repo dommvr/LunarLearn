@@ -1260,3 +1260,225 @@ def test_index_tensor_hook_without_a_graph(lunar, ops_device, name, mode):
         out.sum().backward()
         assert_close_torch(x.grad, to_torch(0.5 * expected_grad))
     assert len(seen) == 1 + recomputations
+
+
+# ======================================================
+# Coefficients, repeats and slice bounds read again in backward (K-686, K-687, D-149)
+# ======================================================
+_COEFFICIENT_INPUT = np.array([[0.5, -2.0, 1.5, -0.25], [-1.0, 3.0, 0.75, 2.0], [0.1, 0.2, -0.3, 0.4]])
+_FOCAL_TARGET = np.array([[1.0, 0.0, 1.0, 0.0], [0.0, 1.0, 1.0, 0.0], [1.0, 1.0, 0.0, 0.0]])
+
+
+def _torch_renorm(x, order):
+    norms = torch.linalg.vector_norm(x, order, dim=1, keepdim=True)
+    return torch.where(norms > 0.5, x * 0.5 / norms, x)
+
+
+def _torch_log_softmax(x, epsilon):
+    shifted = x - x.amax(1, keepdim=True)
+    return shifted - (shifted.exp() + epsilon).sum(1, keepdim=True).log()
+
+
+def _torch_focal(x, gamma):
+    losses = torch.nn.functional.binary_cross_entropy_with_logits(x, to_torch(_FOCAL_TARGET, dtype=x.dtype), reduction="none")
+    return ((1 - torch.exp(-losses)) ** gamma * losses).mean()
+
+
+def _focal_of(ops, x, gamma):
+    return ops.focal(x, type(x)(_FOCAL_TARGET), gamma=gamma)
+
+
+# A coefficient that backward needs: the call, its reference and pairs of a value and its replacement.
+# The orders 1, 2, 3 and inf and a zero epsilon have branches of their own in backward.
+_ORDERS = [(1.0, 2.0), (2.0, 1.0), (2.0, 3.0), (3.0, 2.0), (3.0, np.inf), (np.inf, 3.0), (np.inf, 1.0), (1.0, np.inf)]
+_COEFFICIENTS = {
+    "norm": (
+        lambda ops, x, v: ops.norm(x, ord=v, axis=1, eps=0), lambda x, v: torch.linalg.vector_norm(x, v, dim=1), _ORDERS,
+    ),
+    "renorm": (lambda ops, x, v: ops.renorm(x, p=v, dim=1, maxnorm=0.5), _torch_renorm, _ORDERS),
+    "log_softmax": (
+        lambda ops, x, v: ops.log_softmax(x, axis=1, epsilon=v), _torch_log_softmax, [(0.5, 0.0), (0.0, 0.5)],
+    ),
+    "elu": (lambda ops, x, v: ops.elu(x, alpha=v), torch.nn.functional.elu, [(0.5, 2.0), (2.0, 0.0)]),
+    "focal": (_focal_of, _torch_focal, [(2.0, 0.5), (0.5, 3.0)]),
+}
+
+
+def _coefficient_cases(kinds):
+    for device, marks in (("cpu", []), ("gpu", [pytest.mark.gpu])):
+        for name, (_, _, values) in _COEFFICIENTS.items():
+            for kind in kinds + (("cupy",) if device == "gpu" else ()):
+                for value, changed in values:
+                    yield pytest.param(
+                        device, name, kind, value, changed, marks=marks, id=f"{device}-{name}-{kind}-{value}-{changed}"
+                    )
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize(
+    ("ops_device", "name", "kind", "value", "changed"),
+    list(_coefficient_cases(("number", "numpy"))), indirect=["ops_device"],
+)
+def test_coefficient_of_any_type_is_read_once(lunar, ops_device, name, kind, value, changed, dtype):
+    """K-686: a NumPy number or an array without axes acts like the Python number it holds in forward."""
+    from lunarlearn.core.backend import backend
+
+    call, reference, _ = _COEFFICIENTS[name]
+    lunar.set_dtype(dtype)
+    ref_x = to_torch(_COEFFICIENT_INPUT.astype(dtype), requires_grad=True)
+    ref = reference(ref_x, value)
+    upstream = np.random.default_rng(4).normal(size=ref.shape).astype(dtype)
+    ref.backward(to_torch(upstream))
+    argument = np.float64(value) if kind == "number" else (np if kind == "numpy" else backend.xp).array(value)
+    results = []
+    for coefficient in (value, argument):
+        x = lunar.Tensor(_COEFFICIENT_INPUT, dtype=dtype, requires_grad=True)
+        out = call(lunar.ops, x, coefficient)
+        if backend.is_array(coefficient):
+            coefficient[...] = changed
+        out.backward(backend.xp.asarray(upstream))
+        assert out.dtype == x.grad.dtype == dtype
+        results.append((out.numpy(), backend.to_device(x.grad, "cpu")))
+    for actual, expected, oracle in zip(results[1], results[0], (ref, ref_x.grad), strict=True):
+        assert_close_torch(expected, oracle)
+        np.testing.assert_array_equal(actual, expected)
+
+
+def _torch_elu(x, alpha):
+    return torch.where(x > 0, x, alpha * torch.expm1(x))
+
+
+@pytest.mark.parametrize("shape", [(4,), (3, 1), (3, 4)], ids=str)
+@pytest.mark.parametrize(("name", "reference"), [("elu", _torch_elu), ("focal", _torch_focal)])
+def test_coefficients_with_axes_can_change(lunar, ops_device, name, reference, shape):
+    """One alpha or gamma for each column, row or element."""
+    from lunarlearn.core.backend import backend
+
+    call = _COEFFICIENTS[name][0]
+    values = np.random.default_rng(6).uniform(0.5, 2.5, size=shape)
+    ref_x = to_torch(_COEFFICIENT_INPUT, requires_grad=True)
+    ref = reference(ref_x, to_torch(values))
+    upstream = np.random.default_rng(4).normal(size=ref.shape)
+    ref.backward(to_torch(upstream))
+    x = lunar.Tensor(_COEFFICIENT_INPUT, requires_grad=True)
+    coefficient = backend.xp.array(values)
+    out = call(lunar.ops, x, coefficient)
+    np.testing.assert_array_equal(backend.to_device(coefficient, "cpu"), values)
+    coefficient[...] = 7
+    out.backward(backend.xp.asarray(upstream))
+    assert_close_torch(out, ref)
+    assert_close_torch(x.grad, ref_x.grad)
+
+
+@pytest.mark.parametrize("name", ["elu", "focal"])
+def test_coefficients_are_copied_only_for_backward(lunar, name):
+    """K-649 for alpha and gamma: one copy of an array with gradients and none without them."""
+    from lunarlearn.core.backend import backend
+
+    copies = []
+
+    class Coefficients(np.ndarray):
+        def copy(self, *args, **kwargs):
+            copies.append(1)
+            return np.array(self, *args, **kwargs)
+
+    call = _COEFFICIENTS[name][0]
+    for tracked in (False, True):
+        x = lunar.Tensor(_COEFFICIENT_INPUT, requires_grad=tracked)
+        for grad_mode in (backend.no_grad, backend.enabled_grad):
+            copies.clear()
+            with grad_mode():
+                out = call(lunar.ops, x, np.array([0.5, 1.0, 2.0, 3.0]).view(Coefficients))
+            assert out.requires_grad == (tracked and grad_mode is backend.enabled_grad)
+            assert len(copies) == out.requires_grad
+
+
+@pytest.mark.parametrize("changed", [(3, 1, 2), (1, 1, 1), (4, 4, 0)], ids=str)
+@pytest.mark.parametrize("container", [list, tuple])
+def test_changed_repeats_in_a_sequence_keep_the_gradient(lunar, ops_device, container, changed):
+    """K-687: a copy of the list still holds the arrays of the caller."""
+    counts = (1, 3, 2)
+    arrays = [np.array(count) for count in counts]
+    x = lunar.Tensor(_COEFFICIENT_INPUT, requires_grad=True)
+    ref_x = to_torch(_COEFFICIENT_INPUT, requires_grad=True)
+    out = lunar.ops.repeat(x, container(arrays), axis=0)
+    ref = ref_x.repeat_interleave(torch.tensor(counts), 0)
+    for array, value in zip(arrays, changed, strict=True):
+        array[...] = value
+    upstream = np.random.default_rng(4).normal(size=ref.shape)
+    out.backward(lunar.backend.backend.xp.asarray(upstream))
+    ref.backward(to_torch(upstream))
+    assert_close_torch(out, ref)
+    assert_close_torch(x.grad, ref_x.grad)
+
+
+@pytest.mark.parametrize("container", [list, tuple])
+@pytest.mark.parametrize("kind", ["python", "numpy", "numpy-0d", "numpy-1d", "device-0d", "device-1d"])
+def test_repeats_have_the_same_types_with_and_without_gradient(lunar, ops_device, container, kind):
+    xp = lunar.backend.backend.xp
+    convert = {
+        "python": int, "numpy": np.int64, "numpy-0d": np.array, "numpy-1d": lambda v: np.array([v]),
+        "device-0d": xp.array, "device-1d": lambda v: xp.array([v]),
+    }[kind]
+    results = []
+    for requires_grad in (False, True):
+        x = lunar.Tensor(_COEFFICIENT_INPUT, requires_grad=requires_grad)
+        try:
+            results.append(lunar.ops.repeat(x, container(map(convert, (1, 3, 2))), axis=0).shape)
+        except (TypeError, ValueError) as exc:
+            results.append(type(exc))
+    assert results[0] == results[1]
+    if kind in ("python", "numpy", "numpy-0d"):
+        assert results[0] == (6, 4)
+
+
+# The index built from the bounds, and the bounds. Each case changes one part of the slice.
+_SLICED = np.random.default_rng(8).normal(size=(7, 6))
+_SLICES = {
+    "start": (lambda a: slice(a, None), (2,), (3,)),
+    "stop": (lambda b: slice(None, b), (4,), (3,)),
+    "step": (lambda c: slice(None, None, c), (2,), (3,)),
+    "both": (lambda a, b: slice(a, b), (1, 4), (2, 5)),
+    "negative": (lambda a, b: slice(a, b), (-4, -1), (-5, -2)),
+    "all": (lambda a, b, c: slice(a, b, c), (1, 6, 2), (2, 7, 2)),
+    "reversed": (lambda a, c: slice(a, None, c), (5, -2), (4, -2)),
+    "column": (lambda a, b: (slice(None), slice(a, b)), (1, 4), (2, 5)),
+    "after-ellipsis": (lambda a, b: (Ellipsis, slice(a, b)), (1, 4), (2, 5)),
+    "with-integer": (lambda a, b: (1, slice(a, b)), (1, 4), (2, 5)),
+    "with-array": (lambda a, b: (slice(a, b), np.array([0, 2, 0])), (1, 4), (2, 5)),
+}
+
+
+def _slice_cases():
+    for device, marks in (("cpu", []), ("gpu", [pytest.mark.gpu])):
+        for name in _SLICES:
+            for kind in ("numpy",) if device == "cpu" else ("numpy", "cupy"):
+                yield pytest.param(device, name, kind, marks=marks, id=f"{device}-{name}-{kind}")
+
+
+@pytest.mark.parametrize(("ops_device", "name", "kind"), list(_slice_cases()), indirect=["ops_device"])
+def test_changed_slice_bounds_keep_the_gradient(lunar, ops_device, name, kind):
+    """K-687: moving both bounds keeps the shape, so the gradient went to other elements without an error."""
+    from lunarlearn.core.backend import backend
+
+    build, values, changed = _SLICES[name]
+    expected = _SLICED[build(*values)]
+    upstream = np.random.default_rng(4).normal(size=expected.shape)
+    gradient = np.zeros_like(_SLICED)
+    np.add.at(gradient, build(*values), upstream)
+    bounds = [(np if kind == "numpy" else backend.xp).array(value) for value in values]
+    x = lunar.Tensor(_SLICED, requires_grad=True)
+    out = x[build(*bounds)]
+    for bound, value in zip(bounds, changed, strict=True):
+        bound[...] = value
+    out.backward(backend.xp.asarray(upstream))
+    np.testing.assert_array_equal(out.numpy(), expected)
+    np.testing.assert_allclose(backend.to_device(x.grad, "cpu"), gradient, rtol=1e-15)
+
+
+@pytest.mark.parametrize("bound", [np.array(1.0), np.array(True), np.array([1])], ids=["float", "bool", "with-axis"])
+def test_array_as_slice_bound_holds_one_integer(lunar, ops_device, bound):
+    x = lunar.Tensor(_SLICED, requires_grad=True)
+    for index in (slice(bound, None), slice(None, bound), slice(None, None, bound)):
+        with pytest.raises(TypeError):
+            x[index]

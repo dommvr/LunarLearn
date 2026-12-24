@@ -1564,7 +1564,8 @@ def upsample(x, scale_factor, mode, align_corners):
         ValueError: If the mode or scale factor is invalid.
     """
     xp = backend.get_array_module(x)
-    if not isinstance(scale_factor, (int, np.integer)) or scale_factor < 1:
+    # True is an int in Python, but as a scale it is more likely a misplaced align_corners.
+    if isinstance(scale_factor, bool) or not isinstance(scale_factor, (int, np.integer)) or scale_factor < 1:
         raise ValueError(f"scale_factor must be a positive integer, got {scale_factor!r}")
     if mode == "nearest":
         data = xp.repeat(x, scale_factor, axis=2)
