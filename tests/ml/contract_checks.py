@@ -558,8 +558,6 @@ REGISTRY = (
         X=_CATEGORIES.astype(np.int64),
         methods=_INVERTIBLE,
         n_features=1,
-        # scikit-learn has LabelEncoder.fit_transform, but the class here never did (Q-55).
-        skip=frozenset({"check_fit_transform"}),
-        xfail={"check_feature_count": "K-659"},
+        xfail={"check_feature_count": "K-659", "check_fit_transform": "K-660"},
     ),
 )

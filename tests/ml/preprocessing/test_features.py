@@ -162,6 +162,38 @@ def test_label_encoder_wrong_codes(lunar, codes, device):
         encoder.inverse_transform(lunar.Tensor(codes))
 
 
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("container", ["tensor", "numpy", "list"])
+@_K658
+def test_label_encoder_rejects_fractional_labels(lunar, container, device):
+    # Classes are whole numbers (D-139, D-153). scikit-learn would encode 0.5 like any other value.
+    from lunarlearn.ml.preprocessing import LabelEncoder
+
+    _use(lunar, device)
+    make = {"tensor": lunar.Tensor, "numpy": np.array, "list": list}[container]
+    encoder = LabelEncoder().fit(lunar.Tensor(_LABELS))
+    for method in (LabelEncoder().fit, encoder.transform):
+        with pytest.raises(ValueError, match="(?i)whole|integer|fraction"):
+            method(make([5.0, 0.5, 2.0]))
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("dtype", [np.int32, np.int64, np.float64])
+@_K660
+def test_label_encoder_fit_transform(lunar, dtype, device):
+    from lunarlearn.ml.preprocessing import LabelEncoder
+
+    _use(lunar, device)
+    labels = lunar.Tensor(_LABELS, dtype=dtype)
+    encoder = LabelEncoder()
+    codes = encoder.fit_transform(labels)
+    expected = LabelEncoder().fit(labels).transform(labels)
+    assert codes.dtype == expected.dtype
+    np.testing.assert_array_equal(_as_numpy(codes), _as_numpy(expected))
+    np.testing.assert_array_equal(_as_numpy(codes), sk.LabelEncoder().fit_transform(_LABELS))
+    np.testing.assert_array_equal(_as_numpy(encoder.classes_), np.unique(_LABELS))
+
+
 @pytest.mark.parametrize("name", ["OneHotEncoder", "LabelEncoder"])
 @pytest.mark.parametrize("container", ["tensor", "numpy"])
 def test_large_labels_stay_distinct(lunar, name, container):
