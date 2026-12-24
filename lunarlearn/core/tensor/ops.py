@@ -206,16 +206,32 @@ def _check_widths(values, name):
         _check_integers(values, name)
 
 
+def _slice_bound(bound):
+    """Return the start, stop or step of a slice so that NumPy and CuPy read it alike.
+
+    CuPy cuts fractions, so x[1.7:] would silently mean x[1:] on the GPU. None and Python
+    numbers stay as they are. That includes True, which Python lists also accept as 1.
+
+    Raises:
+        TypeError: If the bound is neither None nor one integer, e.g. 1.0 or np.True_.
+    """
+    if bound is None or isinstance(bound, int):
+        return bound
+    if backend.is_array(bound):
+        # Backward slices again. The caller could move a bound that is an array until then.
+        return _integer(bound, "slice bound")
+    try:
+        return _axis_index(bound)
+    except TypeError as exc:
+        raise TypeError(f"slice bounds must be integers or None, got {bound!r}") from exc
+
+
 def _slice_index(index, source, tracked=False):
-    """Move NumPy mask and index arrays while keeping tensor transfers explicit."""
+    """Check slice bounds and move NumPy mask and index arrays. Tensor transfers stay explicit."""
     if isinstance(index, (tuple, list)):
         return tuple(_slice_index(item, source, tracked) for item in index)
     if isinstance(index, _index_slice):
-        bounds = index.start, index.stop, index.step
-        if any(map(backend.is_array, bounds)):
-            # Backward slices again. The caller could move a bound that is an array until then.
-            return _index_slice(*(_integer(b, "slice bound") if backend.is_array(b) else b for b in bounds))
-        return index
+        return _index_slice(_slice_bound(index.start), _slice_bound(index.stop), _slice_bound(index.step))
     if isinstance(index, (Tensor, Parameter)):
         _array_module(source, index)
         index = normalize_index(ensure_tensor(index))
@@ -2437,11 +2453,15 @@ def slice(a: Tensor, slices) -> Tensor:
     Args:
         a (Tensor or array-like): Input. Host values follow the device of tensor indices.
         slices (slice, int, array, Tensor or tuple): Basic or advanced indexing specification.
-            The bounds of a slice may be integer arrays without axes, whose later changes have
-            no effect on the gradient.
+            The start, stop and step of a slice are integers, None or integer arrays without
+            axes, whose later changes have no effect on the gradient.
 
     Returns:
         Tensor: Tensor containing the selected elements.
+
+    Raises:
+        TypeError: If a bound of a slice is not an integer, e.g. 1.7, 1.0 or np.True_.
+            Python's True and False act as 1 and 0, as in Python lists.
     """
     return dispatch_amp("slice", _slice_impl, a, slices)
 
@@ -3713,7 +3733,7 @@ def _log_softmax_impl(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
     axis = _reduction_axis(a, axis)
-    epsilon = _own_coefficient(epsilon)
+    epsilon = _own_coefficient(epsilon, _tracks_grad(a))
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     peak = xp.max(values, axis=axis, keepdims=True)
     shifted = values - peak
@@ -3751,8 +3771,9 @@ def log_softmax(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
         a (Tensor): Input tensor (logits).
         axis (int, sequence of int, 1-D integer array or None): Axis or axes along which to
             apply log-softmax. None normalizes over all elements (default: -1).
-        epsilon (float or array without axes, optional): Offset added to each shifted
-            exponential. Defaults to 1e-15. Use 0 for exact log-softmax.
+        epsilon (float or array with one element, optional): Offset added to each shifted
+            exponential. Defaults to 1e-15. Use 0 for exact log-softmax. Later changes of
+            the array have no effect on the gradient.
 
     Returns:
         Tensor: Log scores with the same shape as `a`. Integer and boolean inputs
@@ -3940,7 +3961,8 @@ def cross_entropy(a: Tensor, target: Tensor, axis: int = -1, epsilon: float = 1e
         a (Tensor): Raw logits of shape (N, C, ...) after moving `axis` to position 1.
         target (Tensor): Integer class indices in [0, C) with the class axis omitted.
         axis (int, optional): Class axis. Defaults to -1.
-        epsilon (float, optional): Offset passed to `log_softmax`. Defaults to 1e-15.
+        epsilon (float or array with one element, optional): Offset passed to `log_softmax`.
+            Defaults to 1e-15. Later changes of the array have no effect on the gradient.
 
     Returns:
         Tensor: Scalar tensor representing the mean cross-entropy loss.

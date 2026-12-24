@@ -1528,7 +1528,7 @@ _EPSILON_CALLS = {
 # rounding. Reading a positive value too late is therefore harmless, but zero loses that term.
 @pytest.mark.parametrize(
     ("value", "changed"),
-    [pytest.param(0.5, 0.0, marks=pytest.mark.xfail(strict=True, reason="K-691")), (0.0, 0.5)],
+    [(0.5, 0.0), (0.0, 0.5)],
 )
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
 @pytest.mark.parametrize("shape", [(1,), (1, 1)], ids=str)
@@ -1556,7 +1556,6 @@ def test_changed_epsilon_with_axes_keeps_the_gradient(lunar, ops_device, name, s
         assert_close_torch(actual, oracle)
 
 
-@pytest.mark.xfail(strict=True, reason="K-691")
 @pytest.mark.parametrize("name", _EPSILON_CALLS)
 def test_epsilon_is_copied_only_for_backward(lunar, name):
     from lunarlearn.core.backend import backend
@@ -1591,9 +1590,6 @@ _BOUND_PLACES = {
 }
 
 
-@pytest.mark.parametrize("ops_device", [
-    "cpu", pytest.param("gpu", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-690")]),
-], indirect=True)
 @pytest.mark.parametrize("bound", [1.7, 1.0, np.float64(1.7), np.True_], ids=["1.7", "1.0", "float64", "numpy-bool"])
 @pytest.mark.parametrize("place", _BOUND_PLACES)
 @pytest.mark.parametrize("position", _BOUND_POSITIONS)

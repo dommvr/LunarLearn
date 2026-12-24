@@ -406,13 +406,9 @@ def test_auxiliary_checkpoint_keeps_destination_loss(lunar, tmp_path):
 
 # Schedulers of layers and parameters inside the heads (K-693, D-151).
 
-_K693 = pytest.mark.xfail(strict=True, reason="K-693")
-
-
 @pytest.mark.parametrize("resume", [False, True], ids=["whole", "resumed"])
 @pytest.mark.parametrize("position", [0, 1], ids=["early", "late"])
 @pytest.mark.parametrize("owner", ["layer", "W", "b"])
-@_K693
 def test_schedules_inside_heads(training, tmp_path, owner, position, resume):
     import lunarlearn
 
@@ -451,7 +447,7 @@ def test_schedules_inside_heads(training, tmp_path, owner, position, resume):
         assert_close_torch(layer.b, expected[1])
 
 
-@pytest.mark.parametrize("shared", [pytest.param("head", marks=_K693), "model"])
+@pytest.mark.parametrize("shared", ["head", "model"])
 def test_schedules_of_shared_head_step_once(training, shared):
     first, second, final, late = Dense(4, activation="tanh"), Dense(4, activation="tanh"), Dense(3), Dense(3)
     trainer = Trainer(Sequential(first, second, final), SGD(0.1), CrossEntropy(eps=0))
@@ -473,7 +469,6 @@ def test_schedules_of_shared_head_step_once(training, shared):
         assert_close_torch(layer.b, expected[1])
 
 
-@_K693
 def test_manager_collects_shared_head_once(lunar):
     """SchedulerManager also works without a Trainer, which removes repeated schedulers itself."""
     head = Dense(3)
@@ -488,7 +483,6 @@ def test_manager_collects_shared_head_once(lunar):
 
 
 @pytest.mark.parametrize("event", ["on_epoch_start", "on_epoch_end"])
-@_K693
 def test_head_schedule_assigned_during_training(training, event):
     """A lazy head gets its weights in the first batch, so their scheduler can come only later."""
     trainer, layers = training

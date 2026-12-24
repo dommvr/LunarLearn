@@ -362,9 +362,6 @@ def test_resume_with_late_scheduler(tmp_path, owner, replaced):
 
 # Schedulers assigned or replaced while train() runs (K-692, D-151).
 
-_K692 = pytest.mark.xfail(strict=True, reason="K-692")
-
-
 def _once(trainer, event, action, epoch=0, callback=False):
     """Run an action once: at train start, or at the first given event of a zero-based epoch."""
     def run(trainer, **logs):
@@ -392,7 +389,6 @@ def _first_epoch(event):
 @pytest.mark.parametrize("callback", [False, True], ids=["hook", "callback"])
 @pytest.mark.parametrize("event", ["on_train_start", "on_epoch_start", "on_batch_end", "on_epoch_end"])
 @pytest.mark.parametrize("owner", ["optimizer", "layer", "parameter"])
-@_K692
 def test_scheduler_assigned_during_training(tmp_path, owner, event, callback):
     data = _data(6)
     x, y = map(to_torch, data)
@@ -424,7 +420,6 @@ def test_scheduler_assigned_during_training(tmp_path, owner, event, callback):
 
 
 @pytest.mark.parametrize("saved", [False, True])
-@_K692
 def test_scheduler_of_lazy_parameter(tmp_path, saved):
     """The parameter exists only from on_train_start, so nobody can assign its scheduler earlier."""
     layer = Dense(3)
@@ -453,7 +448,6 @@ def test_scheduler_of_lazy_parameter(tmp_path, saved):
 ])
 @pytest.mark.parametrize("replacement", ["schedule", None])
 @pytest.mark.parametrize("owner", ["optimizer", "layer", "parameter"])
-@_K692
 def test_scheduler_replaced_during_training(tmp_path, owner, replacement, event, epoch, start):
     for saved in (False, True):
         trainer, _, target, attr = _owned(owner)
@@ -504,7 +498,6 @@ def test_manual_registration_during_training(event, assigned):
 
 
 @pytest.mark.parametrize("event", ["on_train_start", "on_epoch_start", "on_batch_end", "on_epoch_end"])
-@_K692
 def test_step_scheduler_assigned_during_training(tmp_path, event):
     # Noam: 16**-0.5 * min((i + 1) * 4**-1.5, (i + 1)**-0.5) at the global update i. Two updates per epoch.
     start = 2 * _first_epoch(event)
@@ -525,7 +518,6 @@ def test_step_scheduler_assigned_during_training(tmp_path, event):
 
 
 @pytest.mark.parametrize("event", ["on_train_start", "on_epoch_start", "on_batch_end", "on_epoch_end"])
-@_K692
 def test_metric_scheduler_assigned_during_training(tmp_path, event):
     # The model learns class 0, so the loss on labels of class 1 grows and each metric lowers the rate.
     data = np.ones((6, 2)), np.zeros(6, dtype=np.int64)
@@ -555,7 +547,6 @@ def test_metric_scheduler_assigned_during_training(tmp_path, event):
 
 @pytest.mark.parametrize("event", ["on_train_start", "on_epoch_start", "on_epoch_end"])
 @pytest.mark.parametrize("owner", ["optimizer", "layer", "parameter"])
-@_K692
 def test_resume_after_scheduler_assigned_during_training(tmp_path, owner, event):
     def start():
         trainer, layer, target, attr = _owned(owner)

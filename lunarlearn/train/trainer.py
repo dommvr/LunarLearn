@@ -104,7 +104,8 @@ class Trainer:
         return ModuleList([self.model, self.deep_supervision])
 
     def _owned_schedulers(self):
-        """Return the schedulers currently attached to the optimizer, model and auxiliary heads."""
+        """Return the schedulers currently attached to the optimizer, the model and the auxiliary
+        heads, including the layers and parameters of both."""
         owners = SchedulerManager(self.model, self.optimizer, self.deep_supervision)
         owners.auto_register_all()
         if self.deep_supervision is not None:
@@ -138,8 +139,9 @@ class Trainer:
             optional auxiliary heads and regularizer. Hooks and callbacks
             are excluded. Saving after CuPy use reseeds its generator so a
             restored run follows the same stream as this run after saving.
-            NumPy draws are unaffected. Saving also picks up schedulers
-            assigned or replaced since train() began, as a restored run does.
+            NumPy draws are unaffected. A scheduler assigned or replaced since
+            the epoch began is saved too. It starts with the next epoch whether
+            or not a snapshot is taken, so saving does not change learning rates.
 
         Raises:
             RuntimeError: An epoch is running.
@@ -373,6 +375,9 @@ class Trainer:
         On CPU, training without shuffling, Dropout or lazy heads draws nothing
         and leaves the stream unchanged, so call set_seed() before training
         another lazy model that should start from other weights.
+        On GPU, taking the RNG snapshot gives CuPy a new seed, so a shuffled lazy
+        model sees its batches in another order than a model that was
+        initialized explicitly after the same set_seed().
         An initialized model needs no preview. One-shot iterators are never
         consumed early, so initialize the model explicitly before training
         if callbacks need its parameters before the first forward pass.
@@ -380,10 +385,12 @@ class Trainer:
         Activity) set as a layer or parameter regularizer raises TypeError,
         with or without a global regularizer (D-136).
 
-        Each call starts with the schedulers held by the optimizer, layers,
-        parameters and auxiliary heads at that moment. One assigned after the
-        Trainer was created works, and a replaced one stops. Schedulers added
-        with scheduler_manager.register() stay registered.
+        Each epoch uses the schedulers that the optimizer, layers, parameters
+        and auxiliary heads, with their layers and parameters, hold after
+        on_epoch_start. One assigned in on_train_start or on_epoch_start works
+        from that epoch, and one assigned later, e.g. in on_batch_end or
+        on_epoch_end, from the next. A replaced scheduler stops at the same
+        time. Schedulers added with scheduler_manager.register() stay registered.
 
         Each batch contributes one backward pass. Gradients are averaged over
         the actual number of batches in each group, including a short final
@@ -445,6 +452,9 @@ class Trainer:
             try:
                 # ---------- Training ----------
                 self._run_hooks("on_epoch_start", epoch=epoch)
+                # Hooks may assign or replace schedulers. Without this step a new one would wait for
+                # the next train() call or snapshot, so its rates would depend on saving (K-692).
+                self._sync_schedulers()
                 try:
                     total_batches = len(train_loader)
                 except TypeError:
