@@ -461,6 +461,7 @@ i iris, wine, diabetes z `sklearn.datasets` (tylko w testach).
 | F5.1a | T+N | `Tensor.var` i pozostałe metody `Tensor` wobec `ops`. Te same typy osi na CPU i GPU w `softmax`, `log_softmax`, `renorm`, `flip`, `squeeze`, `argmax`, `argmin` (Z-188, D-143) | `ops`, torch | K-676, K-677, K-678 | Claude Code · high, C: Codex · high (wspólny F5.1-C) |
 | F5.1b | T+N | `core/tensor/ops.py`: `True` i `False` jako oś albo przesunięcie dają `TypeError`, oś jako tablica 0-d w `stack`, `sort`, `gather`, `tril`, `concatenate`, `repeat`, `flatten`, `split`, ułamkowe `repeats` (Z-190, D-145) | torch, ten sam wynik i gradient co dla liczby | K-681, K-682, K-683 | Claude Code · high, C: Codex · high |
 | F5.2 | T+N | Zaległości F4 w `Trainer`: losowanie wag leniwych warstw, scheduler przypisany po utworzeniu `Trainer`, `GradientProcessor` z modelem na CPU i GPU, kara w zagnieżdżonym `checkpoint` (Z-160), przykład 02 (Z-183). Osobny commit: `Tensor.reshape`, `Tensor.transpose`, `Tensor.all` i `Tensor.any` (Z-189, D-144, D-146) oraz typy argumentów `expand_dims`, `unsqueeze` i `split` (Z-192, D-148). Osobny commit: liczby i tablice 0-d czytane w backwardzie oraz `True` w `tile`, `pad`, `transpose` i `upsample` (Z-193, D-149) | niezależność losowań, pętla torch, przebieg z jawną inicjalizacją | K-647, K-656, K-657, K-679, K-680, K-684, K-685, K-686, K-687, K-688 | Codex · xhigh, C: Claude Code · high (razem z zaległym F4.8a-C) |
+| F5.2a | T+N | `Trainer`: scheduler przypisany w trakcie `train()` działa od najbliższej epoki, także na warstwach i parametrach głowic DeepSupervision. `core/tensor/ops.py`: `epsilon` jako tablica jednoelementowa w `log_softmax`, ułamkowe granice wycinka na GPU (Z-196, D-151) | wzory schedulerów, pętla torch, ten sam wynik na CPU i GPU | K-690, K-691, K-692, K-693 | Codex · high, C: Claude Code · high |
 | F5.3 | T, N | Kontrakt D-139 w `ml/base.py` i `preprocessing` | `sklearn.preprocessing`, `sklearn.impute`, `sklearn.metrics` | K-658, K-659, K-660 | Codex · high, C: Claude Code · high |
 | F5.4 | T, N | `linear`: pięć estymatorów, AMP w `LogisticRegression` (Z-051) | `sklearn.linear_model` | K-426, K-661, K-662, K-663 | Codex · high, C: Claude Code · high |
 | F5.5 | T, N | `tree`: podziały, `sample_weight`, `max_features` na podział, predykcja bez pętli po próbkach | `sklearn.tree` | K-664, K-665 | Codex · high, C: Claude Code · high |
@@ -471,7 +472,7 @@ i iris, wine, diabetes z `sklearn.datasets` (tylko w testach).
 | F5.10 | R | Punkt kontrolny F5 i M4 → rozpisanie F6 | | | Claude Code · xhigh |
 
 **Zależności:** F5.0 pierwsze (krótszy STATUS.md i szybszy `pytest`). F5.1 → F5.1a (`_integers`, `_reduction_axis`) → wspólny przegląd F5.1-C. F5.1 i F5.2 nie zależą od siebie ani od `ml/`, ale idą przed nim, bo zamykają F4. F5.1a idzie przed F5.2, żeby `main` nie dostał niedziałającego `Tensor.var`. Po F5.2 i F5.2-C właściciel decyduje o merge
-`rework` → `main` (D-141). F5.3 → wszystkie dalsze (wspólne kontrole wejścia i `_encode_labels`). F5.5 → F5.6 (`sample_weight` i `max_features` drzew). F5.4, F5.7, F5.8 i F5.9 zależą tylko od F5.3.
+`rework` → `main` (D-141). F5.2a idzie przed F5.3, ale merge nie musi na nie czekać (D-151). F5.3 → wszystkie dalsze (wspólne kontrole wejścia i `_encode_labels`). F5.5 → F5.6 (`sample_weight` i `max_features` drzew). F5.4, F5.7, F5.8 i F5.9 zależą tylko od F5.3.
 
 **Kryterium ukończenia fazy (M4):** każdy estymator z `ml/` ma testy wobec scikit-learn albo wzoru z publikacji i spełnia D-139 na CPU i GPU. K z tabeli są zamknięte, a `ml/` ma w STATUS.md §3
 co najmniej L2. Domyślny `pytest` mieści się w 2 min.
@@ -559,8 +560,6 @@ M1–M3 nie mają zamrożonych parametrów, więc decyduje pomiar z F7, Z-184) o
 `scripts/benchmark.py` przed i po: te same kształty, `--profile`, a na podzie `nsys`.
 Do tego Z-180: `LAMB` i `AdaNorm` bez odczytu hosta na parametr. Warunki na normach (`w_norm > 0 and u_norm > 0`, `0 < norm < ema_norm`) to na RTX 4090 ok. 27% kroku przy 200 parametrach po 4k (6,6 z 26 ms i 6,5 z 24 ms, F4.10g).
 Współczynnik liczyć na urządzeniu (`xp.where`), z tym samym wynikiem przy normie zero i na CPU. Zysk będzie mniejszy niż 27%, bo dochodzą małe kernele, a M1–M3 nie używają tych klas, więc o wdrożeniu decyduje pomiar kroku przed i po.
-K-690 (Z-195, D-150 pkt 2): `x[1.7:]` i `x[np.float64(1.7):]` dają na GPU `TypeError`, jak na CPU, zamiast obcięcia do 1. Kontrola typu granic w `_slice_index` (`core/tensor/ops.py`), wspólna dla liczb i tablic. Test tabelaryczny (T+N): `start`, `stop` i `step`,
-liczby Pythona i NumPy, `None` i granice całkowite bez zmian, CPU i GPU. Zmierz `x[1:]` i `x[:, 1:3]` na małym tensorze przed i po (CPU), bo kontrola działa przy każdym wycinku. Jeśli wcześniej inne zadanie zmieni `ops.py`, K-690 trafia do niego.
 
 **Własne kernele CUDA dla wybranych operacji [PLAN]** (D-026). P: Claude Code · xhigh, E: Codex · xhigh.
 Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4.
@@ -1129,6 +1128,60 @@ Znane i rozstrzygnięte w D-150, nie zgłaszaj ponownie: na CPU dwa leniwe model
 Na końcu napisz właścicielowi, czy stan `rework` nadaje się do merge do `main` (D-141). Sam nie wykonuj merge.
 ```
 
+#### F5.2a — schedulery w trakcie `train()`, `epsilon` i granice wycinka (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F5.2a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F5” w §6 oraz w docs/STATUS.md sekcję „Przegląd F5.2-C i F4.8a-C”, D-140, D-149, D-150, D-151, K-690, K-691, K-692, K-693 i Z-196.
+Zakres testów: tests/train/test_trainer_schedulers.py, tests/nn/deepsupervision/test_deepsupervision.py, tests/core/test_ops_memory.py.
+Zakres naprawy: lunarlearn/train/trainer.py, lunarlearn/train/scheduler_manager/scheduler_manager.py, a w lunarlearn/core/tensor/ops.py tylko `_log_softmax_impl`, `_slice_index` i docstringi `log_softmax`, `cross_entropy` i `slice`.
+
+K-692: scheduler przypisany w `on_train_start` albo `on_epoch_start` jest ignorowany do końca `train()`, ale `state_dict()` go rejestruje. LR zależy więc od tego, czy działa `ModelCheckpoint`.
+K-693: scheduler na warstwie albo parametrze wewnątrz głowicy DeepSupervision jest po cichu ignorowany, bo menedżer zbiera z głowic tylko `AuxiliaryClassifier.scheduler`.
+K-691: `epsilon` w `log_softmax` (i w `cross_entropy`) jako tablica jednoelementowa z wymiarem, np. `(1,)`, jest czytany drugi raz w backwardzie. Zmiana na 0 przed `backward` daje zły gradient bez błędu.
+K-690: na GPU ułamkowa granica wycinka jest obcinana: `x[1.7:]` działa jak `x[1:]`, a na CPU daje TypeError.
+
+Kontrakt (D-151):
+- `Trainer` synchronizuje schedulery w każdej epoce po hookach i callbackach `on_epoch_start`, a przed krokiem schedulerów. Scheduler przypisany albo podmieniony w `on_train_start` lub `on_epoch_start` działa od tej epoki, a przypisany później (np. w `on_batch_end` albo `on_epoch_end`) od następnej.
+  Zapis stanu nie zmienia przebiegu treningu. Synchronizacja w konstruktorze, na początku `train()` i w `state_dict()` zostaje. Schedulery dodane przez `scheduler_manager.register` zostają, a każdy scheduler robi najwyżej jeden krok na epokę.
+- Schedulery warstw i parametrów głowic działają tak samo jak w głównym modelu, także zapis i odczyt.
+- `epsilon` jako tablica z wymiarami jest kopiowany tylko wtedy, gdy powstaje gradient. Przyjmowane typy bez zmian.
+- Granice i krok wycinka: ułamek (`1.7`, `1.0`, `np.float64`) i `np.True_` dają TypeError na GPU, jak na CPU. Liczby całkowite Pythona i NumPy, `None`, `True` i `False` Pythona oraz tablice 0-d bez zmian.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają, oznacz xfail(strict=True) z właściwym K.
+1. K-692: optymalizator, warstwa i parametr × przypisanie w `on_train_start`, `on_epoch_start` i `on_epoch_end` × z `ModelCheckpoint` i bez niego: LR każdej epoki wyliczone ze wzoru schedulera i takie same w obu przebiegach. Także parametr leniwej warstwy w `on_train_start`,
+   podmiana schedulera w trakcie `train()` (stary przestaje działać), ręczna rejestracja i scheduler kroku (`mode="step"`). Wznowienie z pliku zapisanego po takiej epoce daje wagi bitowo jak przebieg bez przerwy.
+2. K-693: scheduler na warstwie i na parametrze głowicy: `lr_scale` w każdej epoce ze wzoru, wagi głowicy jak w pętli torch z tym samym LR, zapis i odczyt. Głowica współdzielona z drugą głowicą nie robi dwóch kroków na epokę.
+3. K-691, CPU i `gpu`: `epsilon` kształtu `(1,)` i `(1, 1)` w `log_softmax` i `cross_entropy`, zmieniony z dodatniego na 0 i z 0 na dodatni przed `backward`: gradient jak z liczbą Pythona, a ten wobec torch.
+4. K-690, CPU i `gpu`: `start`, `stop` i `step` jako `1.7`, `1.0`, `np.float64(1.7)` i `np.True_` dają TypeError, także wewnątrz krotki indeksów. Typy z kontraktu, które działają, dają wynik i gradient jak `x[a:b]` z liczbami Pythona.
+Kontrola czułości: brak synchronizacji w epoce, synchronizacja przed hookami `on_epoch_start` zamiast po nich, scheduler zarejestrowany dwa razy, głowice bez warstw, głowice bez parametrów, `epsilon` bez kopii, kontrola granic pominięta osobno w `start`, `stop` i `step`.
+
+COMMIT 2 — naprawa według kontraktu.
+- K-692: `self._sync_schedulers()` po `self._run_hooks("on_epoch_start", ...)`. Sprawdzone na kopii w F5.2-C (1097 szybkich testów CPU `tests/train`, `deepsupervision` i `examples` przeszło).
+- K-693: `auto_register_deep_supervision` zbiera schedulery warstw i parametrów głowic tak jak metody dla modelu, bez kopiowania pętli.
+- K-691: `_own_coefficient(epsilon, _tracks_grad(a))`. Sprawdzone na kopii w F5.2-C.
+- K-690: kontrola typu granic w `_slice_index`, wspólna dla liczb i tablic. Zmierz `x[1:]` i `x[:, 1:3]` na małym tensorze przed i po (CPU), bo kontrola działa przy każdym wycinku. Wynik zapisz w STATUS.md.
+- Docstring `Trainer.train`: od której epoki działa scheduler przypisany w trakcie treningu oraz to, że na GPU podgląd partii (leniwe warstwy) nadaje CuPy nowe ziarno, więc kolejność partii różni się od modelu zainicjalizowanego jawnie po tym samym `set_seed()`.
+  Docstring `state_dict` opisuje zachowanie z K-692: popraw go.
+Na końcu `pytest -n 4 --dist loadfile`, `pytest -m "slow and not gpu and not network"`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Jeśli jest pod, także pełne `pytest -m gpu` (AGENTS.md §4.1), którego nie uruchomiono od F5.1. Wdrożenie dopisz do D-150 i D-151.
+```
+
+##### F5.2a-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F5.2a na gałęzi rework: schedulery przypisane w trakcie `train()` i wewnątrz głowic, `epsilon` w `log_softmax`, granice wycinka (K-690, K-691, K-692, K-693, D-150, D-151). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F5” w §6 i prompt F5.2a. Zakres: commity z `git log --oneline --grep="^F5.2a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Losowe przypisania, podmiany i usunięcia schedulerów (optymalizator, warstwa, parametr, głowica, warstwa i parametr głowicy, ręczna rejestracja) w każdym hooku, w 2–3 kolejnych `train()`: każdy scheduler robi krok w tych epokach, które wynikają z D-151. LR i wagi są bitowo takie same z `ModelCheckpoint` i bez niego.
+2. Zapis i wznowienie w nowym procesie z takimi schedulerami, CPU i GPU.
+3. Każda granica wycinka z kontraktu na CPU i GPU, także z krokiem ujemnym, `None`, elipsą i indeksem tablicowym obok wycinka. Wywołania w `lunarlearn/`: żadne nie podaje typu, który teraz jest odrzucany.
+4. Powtórz pomiar `x[1:]` i `x[:, 1:3]`. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
+```
+
 #### F5.3 — kontrakt `ml` i `preprocessing` (T)
 
 **Agent · effort:** Codex · high
@@ -1512,8 +1565,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F5 i M4 (§4): uruchom każdy publiczny estymator `lunarlearn.ml` na CPU (float64 i float32) i GPU i porównaj ze scikit-learn własnym skryptem poza repo, bez kopiowania testów fazy.
   Protokół sondy F4.11 opisuje STATUS.md („Punkt kontrolny F4”). Wynik zapisz jako tabelę klasa → różnica;
-- sprawdź, czy K-224, K-426, K-647, K-653–K-688 są zamknięte, a D-139–D-149 wdrożone i opisane;
-- K-690 (D-150 pkt 2) czeka na pierwsze zadanie, które zmienia `core/tensor/ops.py`. Jeśli rozpisujesz takie zadanie, dopisz K-690 do jego promptu, a wpis w szkicu F8 usuń;
+- sprawdź, czy K-224, K-426, K-647, K-653–K-693 są zamknięte, a D-139–D-151 wdrożone i opisane;
 - oceń regułę D-147 (AGENTS.md §6.1a): zysk i koszt optymalizacji w F5 na podstawie tabel w STATUS.md i liczby błędów z przeglądów C. Kandydatów dla F6 i F7 podaje Z-191: zmierz tych z F6 w sondzie i wpisz do promptów, a tych z F7 dopisz do szkicu w §4;
 - sprawdź, czy merge `rework` → `main` po F5.2 został wykonany (D-141). Zaproponuj następny merge po F5. Sam go nie wykonuj;
 - sprawdź czas domyślnego `pytest` (limit 2 min, z xdist i bez), `pytest -m "slow and not gpu and not network"` i `pytest -m "gpu and not slow"`;
@@ -1686,3 +1738,4 @@ Commit: "W{n}: ...".
 | 2026-12-24 | F5.1b: Z-192 (K-684, K-685) w commicie 3 zadania F5.2, w tabeli F5 i w promptach F5.2 i F5.2-C. F5.10 sprawdza K-653–K-685 i D-139–D-148. | Właściciel przyjął Z-192 zgodnie z rekomendacją. To ta sama klasa błędu co K-682 i K-683, naprawa to po jednej linii w `ops.py`, a commit 3 i tak dotyczy typów osi. |
 | 2026-12-24 | F5.1b-C: Z-193 (K-686, K-687, K-688) jako commit 4 zadania F5.2, w tabeli F5 i w promptach F5.2 i F5.2-C. F5.10 sprawdza K-653–K-688 i D-139–D-149. | Właściciel przyjął Z-193 ze wszystkimi trzema K. K-686 i K-687 dają zły gradient bez błędu. Osobny commit, bo dotyczy innych operacji i innej przyczyny niż commit 3. |
 | 2026-12-24 | F5.2: Z-194 (K-689) i Z-195 (K-690) przyjęte, D-150. K-690 w szkicu F8 z zasadą, że trafia do pierwszego wcześniejszego zadania zmieniającego `ops.py`, a F5.10 tego pilnuje. Prompt F5.2-C wymienia oba K jako znane. | Właściciel przyjął obie propozycje zgodnie z rekomendacją. K-689 to skutek D-134 i D-140, więc nie ma zadania. K-690 nie jest pilne, bo dotyczy tylko argumentu, który na CPU daje błąd, a żadne zadanie F5 nie zmienia `ops.py`. |
+| 2026-12-24 | F5.2-C: nowe zadanie F5.2a (T+N, Z-196, K-690–K-693) z przeglądem F5.2a-C w tabeli F5 i §6, przed F5.3. K-690 przeniesione ze szkicu F8. F5.10 sprawdza K-653–K-693 i D-139–D-151. | Właściciel przyjął Z-196 zgodnie z rekomendacją. K-692 to skutek uboczny F5.2: LR zależy od `ModelCheckpoint`. F5.2a zmienia `ops.py`, więc według D-150 przejmuje K-690. Merge `rework` → `main` nie musi czekać na to zadanie. |
