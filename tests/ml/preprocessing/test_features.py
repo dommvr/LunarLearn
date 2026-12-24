@@ -220,8 +220,8 @@ def test_label_encoder_rejects_small_fractions(lunar, label):
 @pytest.mark.parametrize(
     "labels",
     [
-        pytest.param([2.0**63, 2.0**64], marks=pytest.mark.xfail(strict=True, reason="K-711")),
-        pytest.param([5.0, -1e19], marks=pytest.mark.xfail(strict=True, reason="K-711")),
+        [2.0**63, 2.0**64],
+        [5.0, -1e19],
         # The largest float64 number below 2**63 is still a label.
         [5.0, 2.0**63 - 1024],
     ],

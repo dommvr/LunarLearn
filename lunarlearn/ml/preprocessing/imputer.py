@@ -30,7 +30,8 @@ class Imputer(Estimator, TransformMixin):
         xp = backend.xp
         if strategy not in ("mean", "median", "most_frequent", "constant"):
             raise ValueError(
-                "strategy must be one of {'mean', 'median', 'most_frequent', 'constant'}."
+                "strategy must be one of 'mean', 'median', 'most_frequent', 'constant', "
+                f"got {strategy!r}."
             )
         self.strategy = strategy
         self.fill_value = fill_value

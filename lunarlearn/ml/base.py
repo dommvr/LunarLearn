@@ -171,11 +171,12 @@ def _check_column(values, name="y"):
     return array
 
 
-def _check_same_length(n_samples, y):
-    """Raise ValueError unless there is one target for every sample of X."""
-    if len(y) != n_samples:
+def _check_same_length(n_samples, values, name="y"):
+    """Raise ValueError unless there is one value, e.g. a target, for every sample of X."""
+    if len(values) != n_samples:
         raise ValueError(
-            f"X and y must have the same number of samples, got {n_samples} and {len(y)}."
+            f"X and {name} must have the same number of samples, "
+            f"got {n_samples} and {len(values)}."
         )
 
 
@@ -248,13 +249,22 @@ def _check_fitted(estimator, state):
 # Labels and categories
 # ======================================================
 def _whole_numbers(values, name="Labels"):
-    """Return integers unchanged and whole floats as int64. Fractions raise ValueError."""
+    """
+    Return integers unchanged and whole floats as int64.
+
+    Fractions and floats outside the range of int64 raise ValueError.
+    """
     if values.dtype.kind != "f":
         return values
     xp = backend.xp
-    fractional = values != xp.rint(values)
-    if fractional.any():
-        raise ValueError(f"{name} must be whole numbers, got {values[fractional][0].item()}.")
+    # The conversion would turn all numbers outside the range of int64 into the same integer.
+    limit = 2.0**63
+    wrong = (values != xp.rint(values)) | (xp.abs(values) >= limit)
+    if wrong.any():
+        value = values[wrong][0].item()
+        if abs(value) >= limit:
+            raise ValueError(f"{name} must fit in int64, so below 2**63 in size, got {value}.")
+        raise ValueError(f"{name} must be whole numbers, got {value}.")
     return values.astype(xp.int64)
 
 
@@ -385,7 +395,7 @@ class RegressorMixin:
             If y is on another device than the active backend.
         """
         y = _check_column(y)
-        y_pred = self.predict(ensure_tensor(X)).data
+        y_pred = self.predict(_to_tensor(X)).data
         _check_same_length(len(y_pred), y)
         return R2Score()(y_pred, y)
 
@@ -416,7 +426,7 @@ class ClassifierMixin:
             If y is on another device than the active backend.
         """
         y = _whole_numbers(_check_column(y))
-        y_pred = self.predict(ensure_tensor(X)).data
+        y_pred = self.predict(_to_tensor(X)).data
         _check_same_length(len(y_pred), y)
         # The Accuracy metric needs class scores or labels 0, ..., C - 1. Here classes are
         # arbitrary integers, and equality is all that accuracy needs.
@@ -432,7 +442,7 @@ class ClusterMixin:
 
         y is ignored. It exists so that all estimators can be called in the same way.
         """
-        X = ensure_tensor(X)
+        X = _to_tensor(X)  # convert only once, without rounding identifiers to float32
         return self.fit(X, **fit_params).predict(X)
 
 
@@ -441,12 +451,34 @@ class TransformMixin:
     Mixin for estimators that implement transform.
 
     Provides:
-    - fit_transform(X, **fit_params)
+    - fit_transform(X, y=None, **fit_params)
     """
 
-    def fit_transform(self, X, **fit_params):
-        """Fit on X and return transform(X). Keyword arguments go to fit."""
+    def fit_transform(self, X, y=None, **fit_params):
+        """
+        Fit on X and return transform(X).
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n, d) or (n,)
+        y : Tensor, array or list of shape (n,), optional
+            Targets for fit, e.g. classes for LDA.
+        **fit_params
+            Other keyword arguments of fit.
+
+        Returns
+        -------
+        Tensor
+            The transformed training data.
+
+        Raises
+        ------
+        TypeError
+            If y is given, but fit does not use targets.
+        """
         # Convert only once. The data keep their dtype, because LabelEncoder needs exact labels.
         X = _to_tensor(X)
+        if y is not None:
+            fit_params["y"] = y  # the fit of most transformers has no such argument
         self.fit(X, **fit_params)
         return self.transform(X)

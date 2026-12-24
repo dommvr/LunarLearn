@@ -27,7 +27,7 @@ class Normalizer(Estimator, TransformMixin):
 
     def __init__(self, norm: str = "l2"):
         if norm not in ("l1", "l2", "max"):
-            raise ValueError("norm must be one of {'l1', 'l2', 'max'}.")
+            raise ValueError(f"norm must be one of 'l1', 'l2', 'max', got {norm!r}.")
         self.norm = norm
 
         self.n_features_: int | None = None

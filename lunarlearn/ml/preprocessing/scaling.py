@@ -1,3 +1,5 @@
+import math
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import (
     Estimator, TransformMixin, _check_fitted, _check_X, _column_mean,
@@ -71,17 +73,29 @@ class StandardScaler(Estimator, TransformMixin):
             mean = _column_mean(X_arr)
 
             if self.with_std:
-                # variance with ddof=0 (population). The stored mean is rounded, so the
-                # centered data have a small mean e: mean((x - e)^2) = mean(x^2) - e^2.
-                centered = X_arr - mean
-                var = (centered ** 2).mean(axis=0) - centered.mean(axis=0) ** 2
-                std = xp.sqrt(xp.maximum(var, 0))
+                X_min, X_max = X_arr.min(axis=0), X_arr.max(axis=0)
+
+                # Dividing by the largest deviation keeps the squares in [0, 1]. Otherwise the
+                # squares of numbers near 1e20 or 1e-30 would be inf or 0 in float32.
+                largest = xp.maximum(X_max - mean, mean - X_min)
+                largest = xp.where(largest == 0, 1, largest)
+
+                # Variance with ddof=0 (population) on a copy of X.T, where every column is
+                # contiguous and is summed accurately, see _column_mean.
+                scaled = X_arr.T.copy()  # (d, n)
+                scaled -= mean[:, None]
+                scaled /= largest[:, None]
+                # The stored mean is rounded, so the centered data have a small mean e:
+                # mean((x - e)^2) = mean(x^2) - e^2.
+                e = scaled.mean(axis=1)
+                var = (scaled ** 2).mean(axis=1) - e ** 2
+                std = largest * xp.sqrt(xp.maximum(var, 0))
 
                 # Equal numbers can have a mean that differs from them by rounding, which
                 # gives a tiny std instead of 0. Comparing the extremes is exact. A std up to
                 # the relative precision of the dtype means that the values themselves differ
                 # only by rounding. Dividing by such a scale would blow up new data.
-                constant = X_arr.max(axis=0) == X_arr.min(axis=0)
+                constant = X_max == X_min
                 constant |= std <= xp.finfo(backend.DTYPE).eps * xp.abs(mean)
                 scale = xp.where(constant, 1, std)
             else:
@@ -195,16 +209,17 @@ class MinMaxScaler(Estimator, TransformMixin):
     Raises
     ------
     ValueError
-        If feature_range does not have two values or min >= max.
+        If feature_range does not have two finite values or min >= max.
     """
 
     def __init__(self, feature_range: tuple[float, float] = (0.0, 1.0)):
         xp = backend.xp
         if len(feature_range) != 2:
-            raise ValueError("feature_range must be a tuple of (min, max).")
+            raise ValueError(f"feature_range must be a tuple (min, max), got {feature_range}.")
         self.feature_range = (float(feature_range[0]), float(feature_range[1]))
-        if not self.feature_range[0] < self.feature_range[1]:
-            raise ValueError(f"feature_range must satisfy min < max, got {feature_range}.")
+        f_min, f_max = self.feature_range
+        if not (math.isfinite(f_min) and math.isfinite(f_max) and f_min < f_max):
+            raise ValueError(f"feature_range must be finite with min < max, got {feature_range}.")
 
         self.data_min_: xp.ndarray | None = None   # (d,)
         self.data_max_: xp.ndarray | None = None   # (d,)
@@ -417,6 +432,22 @@ class MaxAbsScaler(Estimator, TransformMixin):
             return Tensor._from_result(X_out, dtype=backend.DTYPE)
 
 
+def _quantile_difference(X_sorted, q, reference):
+    """
+    Return the q-th percentile of every sorted column (n, d) minus reference (d,).
+
+    The percentile has the position p = q / 100 * (n - 1) and is interpolated linearly
+    between the rows floor(p) and floor(p) + 1. Subtracting the reference first keeps
+    the digits of float32: near 1e4 the percentile itself would be rounded to 1e-3.
+    """
+    last = len(X_sorted) - 1
+    position = q * last / 100  # multiply first, so that whole positions are exact
+    row = int(position)
+    low = X_sorted[row] - reference
+    high = X_sorted[min(row + 1, last)] - reference
+    return low + (position - row) * (high - low)
+
+
 class RobustScaler(Estimator, TransformMixin):
     """
     Scale features using statistics robust to outliers.
@@ -461,10 +492,14 @@ class RobustScaler(Estimator, TransformMixin):
         self.with_scaling = bool(with_scaling)
 
         if len(quantile_range) != 2:
-            raise ValueError("quantile_range must be a tuple (q_min, q_max).")
+            raise ValueError(
+                f"quantile_range must be a tuple (q_min, q_max), got {quantile_range}."
+            )
         q_min, q_max = quantile_range
         if not (0.0 <= q_min < q_max <= 100.0):
-            raise ValueError("quantile_range values must satisfy 0 <= q_min < q_max <= 100.")
+            raise ValueError(
+                f"quantile_range must satisfy 0 <= q_min < q_max <= 100, got {quantile_range}."
+            )
         self.quantile_range = (float(q_min), float(q_max))
 
         self.center_: xp.ndarray | None = None   # (d,)
@@ -498,12 +533,14 @@ class RobustScaler(Estimator, TransformMixin):
 
             q_min, q_max = self.quantile_range
 
-            # percentiles along axis=0
-            q = xp.percentile(X_arr, [q_min, q_max], axis=0)
-            q_low = q[0]
-            q_high = q[1]
-
-            median = xp.median(X_arr, axis=0)
+            # One sort gives the median and both quantiles. Do not use xp.percentile here:
+            # for a matrix (n, 1) and two quantiles CuPy reads outside the array. Its kernel
+            # expects the indices (feature, quantile), but CuPy joins them into one index if
+            # there is only one feature. The scale was then random.
+            X_sorted = xp.sort(X_arr, axis=0)
+            median = X_sorted[0] + _quantile_difference(X_sorted, 50, X_sorted[0])
+            q_low = _quantile_difference(X_sorted, q_min, median)
+            q_high = _quantile_difference(X_sorted, q_max, median)
 
             iqr = q_high - q_low
             # avoid zero IQR

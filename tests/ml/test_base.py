@@ -202,7 +202,7 @@ def test_fit_transform_passes_arguments(lunar):
 
 @pytest.mark.parametrize("args", [(_TRUE,), ([1, 2],)], ids=["array", "list"])
 @pytest.mark.parametrize(
-    "keyword", [pytest.param(False, marks=pytest.mark.xfail(strict=True, reason="K-706")), True]
+    "keyword", [False, True]
 )
 def test_fit_transform_passes_targets(lunar, args, keyword):
     # LDA needs y. scikit-learn has fit_transform(X, y=None) in every class.
@@ -225,7 +225,6 @@ def test_fit_transform_passes_targets(lunar, args, keyword):
     assert model.y is None
 
 
-@pytest.mark.xfail(strict=True, reason="K-706")
 def test_fit_transform_without_targets(lunar):
     # y=None is not passed on, so it also works for a class whose fit has no y.
     from lunarlearn.ml.base import TransformMixin
@@ -245,8 +244,8 @@ def test_fit_transform_rejects_unused_targets(lunar):
     "container",
     [
         "tensor",
-        pytest.param("numpy", marks=pytest.mark.xfail(strict=True, reason="K-705")),
-        pytest.param("list", marks=pytest.mark.xfail(strict=True, reason="K-705")),
+        "numpy",
+        "list",
     ],
 )
 @pytest.mark.parametrize("mixin", ["ClassifierMixin", "RegressorMixin", "ClusterMixin"])

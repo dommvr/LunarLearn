@@ -278,7 +278,7 @@ def test_float32_mean_of_millions_of_samples(lunar, device):
     np.testing.assert_allclose(actual.astype(np.float64), mean, rtol=0, atol=_ULP)
 
 
-@pytest.mark.parametrize("device", _device_params(cpu="K-704", gpu="K-704"))
+@pytest.mark.parametrize("device", _device_params())
 def test_float32_scale_of_millions_of_samples(lunar, device):
     # The sum of squares has the same rounding errors as the sum in the mean, also without
     # an offset. 1e-6 is about 8 eps.
@@ -307,7 +307,7 @@ def test_float32_mean_of_a_long_constant_column(lunar, device):
 _RANGE_X = np.random.default_rng(8).normal(size=(40, 2)) * [1.0, 0.5] + [0.0, 1.0]
 
 
-@pytest.mark.parametrize("device", _device_params(cpu="K-707", gpu="K-707"))
+@pytest.mark.parametrize("device", _device_params())
 @pytest.mark.parametrize("unit", [1e30, 1e20, 1e-22, 1e-30])
 def test_standard_scaler_float32_range(lunar, unit, device):
     # Squares of these values overflow to infinity or underflow to 0 in float32, but the
@@ -331,7 +331,7 @@ def test_standard_scaler_float32_range(lunar, unit, device):
 # ======================================================
 # RobustScaler with one feature
 # ======================================================
-@pytest.mark.parametrize("device", _device_params(gpu="K-703"))
+@pytest.mark.parametrize("device", _device_params())
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
 def test_robust_scaler_with_one_feature(lunar, dtype, device):
     # CuPy reads outside the array for two quantiles of a matrix (n, 1), so the scale is random.
@@ -383,15 +383,12 @@ def test_wrong_arguments(lunar, name, kwargs):
         getattr(preprocessing, name)(**kwargs).fit(lunar.Tensor(_X))
 
 
-_NOT_CHECKED = pytest.mark.xfail(strict=True, reason="K-711")
-
-
 @pytest.mark.parametrize(
     "feature_range",
     [
-        pytest.param((0.0, np.inf), marks=_NOT_CHECKED),
-        pytest.param((-np.inf, 0.0), marks=_NOT_CHECKED),
-        pytest.param((-np.inf, np.inf), marks=_NOT_CHECKED),
+        (0.0, np.inf),
+        (-np.inf, 0.0),
+        (-np.inf, np.inf),
         (np.nan, 1.0),
         (0.0, np.nan),
     ],
@@ -408,13 +405,13 @@ def test_feature_range_must_be_finite(lunar, feature_range):
 @pytest.mark.parametrize(
     ("name", "kwargs"),
     [
-        pytest.param("MinMaxScaler", {"feature_range": (0.25, 0.5, 1.5)}, marks=_NOT_CHECKED),
+        ("MinMaxScaler", {"feature_range": (0.25, 0.5, 1.5)}),
         ("MinMaxScaler", {"feature_range": (1.5, 0.25)}),
-        pytest.param("RobustScaler", {"quantile_range": (35.0,)}, marks=_NOT_CHECKED),
-        pytest.param("RobustScaler", {"quantile_range": (65.0, 35.0)}, marks=_NOT_CHECKED),
-        pytest.param("RobustScaler", {"quantile_range": (-1.5, 65.0)}, marks=_NOT_CHECKED),
-        pytest.param("Normalizer", {"norm": "l3"}, marks=_NOT_CHECKED),
-        pytest.param("Imputer", {"strategy": "mode"}, marks=_NOT_CHECKED),
+        ("RobustScaler", {"quantile_range": (35.0,)}),
+        ("RobustScaler", {"quantile_range": (65.0, 35.0)}),
+        ("RobustScaler", {"quantile_range": (-1.5, 65.0)}),
+        ("Normalizer", {"norm": "l3"}),
+        ("Imputer", {"strategy": "mode"}),
     ],
     ids=lambda value: value if isinstance(value, str) else str(*value.values()),
 )

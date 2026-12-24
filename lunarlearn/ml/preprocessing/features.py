@@ -300,6 +300,12 @@ class OneHotEncoder(Estimator, TransformMixin):
         categories_[j].
     n_categories_ : int
         Number of categories.
+
+    Notes
+    -----
+    Categories are compared exactly. Pass fractional categories in the same dtype to fit and
+    transform: 0.1 in float32 is 0.10000000149, which is not the float64 number 0.1. Lists
+    have float64, but a Tensor made from a list has the backend dtype.
     """
 
     def __init__(self, dtype=None):
