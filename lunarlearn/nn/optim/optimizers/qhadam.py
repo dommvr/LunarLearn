@@ -76,8 +76,14 @@ class QHAdam(BaseOptimizer):
             correction1 = 1 - self.beta1 ** step
             correction2 = 1 - self.beta2 ** step
             # The corrections divide the weights nu1 and nu2 instead of the arrays m and v.
-            m_qh = (1 - self.nu1) * grad + (self.nu1 / correction1) * state["m"]
-            v_qh = (1 - self.nu2) * square + (self.nu2 / correction2) * state["v"]
+            m_qh = (self.nu1 / correction1) * state["m"]
+            m_qh += (1 - self.nu1) * grad
+            v_qh = (self.nu2 / correction2) * state["v"]
+            v_qh += (1 - self.nu2) * square
+            denom = xp.sqrt(v_qh)
+            denom += self.epsilon
             lr = self._get_lr(param, layer)
             self._apply_weight_decay(param, layer, lr)
-            data -= lr * m_qh / (xp.sqrt(v_qh) + self.epsilon)
+            m_qh *= lr
+            m_qh /= denom
+            data -= m_qh
