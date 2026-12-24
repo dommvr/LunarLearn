@@ -35,7 +35,6 @@ def test_cnn_cifar10_gpu_one_epoch():
     assert float(last_line.removeprefix("Test accuracy: ")) >= 0.35
 
 
-@pytest.mark.xfail(strict=True, reason="Z-183")
 def test_checkpoint_and_learning_rate(lunar, monkeypatch, tmp_path):
     def images(subset, as_dataset):
         rng = np.random.default_rng(len(subset))

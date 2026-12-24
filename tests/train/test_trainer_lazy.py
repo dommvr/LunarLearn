@@ -61,7 +61,6 @@ def _standardized(weights):
     return (weights - weights.mean()) / weights.std()
 
 
-@pytest.mark.xfail(strict=True, reason="K-656")
 def test_no_two_layers_share_their_random_numbers():
     trainer = _trainer()
     created = []
@@ -142,7 +141,6 @@ class _Streams:
 
 
 @pytest.mark.parametrize("consumer", ["heads", "dropout", "shuffle"])
-@pytest.mark.xfail(strict=True, reason="K-656")
 def test_numbers_of_the_weights_are_used_once(monkeypatch, consumer):
     trainer = _trainer(dropout=consumer == "dropout", heads=consumer == "heads")
     backend.set_seed(11)

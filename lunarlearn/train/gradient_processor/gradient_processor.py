@@ -132,10 +132,10 @@ class GradientProcessor:
 
     def _handle_invalid(self, gradients):
         """Handle invalid gradients according to policy."""
-        xp = backend.xp
         policy = self.nan_inf_policy
         if policy == "zero":
             for grad in gradients:
+                xp = backend.get_array_module(grad)
                 grad[~xp.isfinite(grad)] = 0.0
             print("Invalid gradients zeroed.")
         elif policy == "skip":
@@ -188,7 +188,6 @@ class GradientProcessor:
         Inject Gaussian noise into gradients for better exploration.
         Noise std decays over time: std_t = base_std * (decay ^ step)
         """
-        xp = backend.xp
         if self.noise_std <= 0:
             return
 
@@ -196,6 +195,7 @@ class GradientProcessor:
         noise_level = self.noise_std * step_factor
 
         for p in active:
+            xp = backend.get_array_module(p.grad)
             noise = xp.random.normal(0, noise_level, size=p.grad.shape).astype(p.grad.dtype)
             p.grad += noise
 
@@ -208,7 +208,9 @@ class GradientProcessor:
         Average over actual backward calls, handle NaN/Inf, centralize, clip
         globally, per parameter and by value, add noise, then update statistics.
         Frozen parameters and layers are excluded from all transformations
-        and diagnostics. The group counter resets on acceptance and rejection.
+        and diagnostics. Each gradient is processed on its own device, so a
+        model may keep parameters on both CPU and GPU. The group counter
+        resets on acceptance and rejection.
 
         Args:
             model (Module): Model with accumulated gradients of any shape.
@@ -221,7 +223,6 @@ class GradientProcessor:
             RuntimeError: If no backward call was recorded with accumulate().
             ValueError: If nan_inf_policy is unknown.
         """
-        xp = backend.xp
         self._validate_policy()
         count = self.accum_step
         if not count:
@@ -230,7 +231,8 @@ class GradientProcessor:
 
         active = list(_parameters_with_grad(model))
         # Keep the original sums intact until the skip decision is known.
-        averages = [xp.asarray(p.grad / count) if count > 1 else p.grad for p in active]
+        # Dividing a NumPy scalar array gives a NumPy number, which asarray turns back into an array.
+        averages = [backend.get_array_module(p.grad).asarray(p.grad / count) if count > 1 else p.grad for p in active]
         if self._detect_invalid(averages):
             self._handle_invalid(averages)
             if self.nan_inf_policy == "skip":
@@ -243,7 +245,7 @@ class GradientProcessor:
             for p in active:
                 if p.grad.ndim > 1:
                     axes = tuple(range(1, p.grad.ndim))
-                    p.grad -= xp.mean(p.grad, axis=axes, keepdims=True)
+                    p.grad -= p.grad.mean(axis=axes, keepdims=True)
 
         # --- 2. Clip by global norm ---
         clip_norm = self._option("clip_norm")
@@ -258,6 +260,7 @@ class GradientProcessor:
         clip_layer = self._option("clip_norm_per_layer")
         if clip_layer is not None:
             for p in active:
+                xp = backend.get_array_module(p.grad)
                 norm = xp.linalg.norm(p.grad)
                 # min(c, 1) on the device replaces `if c < 1`, which would read c on the host.
                 # fmin ignores NaN, so a NaN norm leaves the gradient unscaled.
@@ -267,7 +270,7 @@ class GradientProcessor:
         clip_val = self._option("clip_value")
         if clip_val is not None:
             for p in active:
-                xp.clip(p.grad, -clip_val, clip_val, out=p.grad)
+                p.grad.clip(-clip_val, clip_val, out=p.grad)
 
         # --- 5. Add gradient noise (optional) ---
         self._add_gradient_noise(active)

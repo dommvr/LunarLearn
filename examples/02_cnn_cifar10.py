@@ -63,8 +63,9 @@ def main():
             layers.append(MaxPool2D(2, 2))
     model = Sequential(*layers, GlobalAveragePool2D(), Dense(10))
     optimizer = Adam(2e-3)
+    # The optimizer owns its schedule, so a Trainer checkpoint can save both.
+    optimizer.scheduler = CosineAnnealing(optimizer, "learning_rate", args.epochs)
     trainer = Trainer(model, optimizer, CrossEntropy())
-    trainer.scheduler_manager.register(CosineAnnealing(optimizer, "learning_rate", args.epochs))
     trainer.train(train_loader, epochs=args.epochs, train_amp=args.amp, eval_amp=args.amp)
 
     records = trainer.history.records

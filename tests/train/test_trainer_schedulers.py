@@ -263,7 +263,6 @@ def _epochs(schedule):
 
 @pytest.mark.parametrize("ends", [(4,), (1, 2, 4)])
 @pytest.mark.parametrize("owner", ["optimizer", "layer", "parameter"])
-@pytest.mark.xfail(strict=True, reason="K-657")
 def test_scheduler_assigned_after_trainer(owner, ends):
     results = []
     for late in (False, True):
@@ -284,7 +283,6 @@ def test_scheduler_assigned_after_trainer(owner, ends):
 
 @pytest.mark.parametrize("replacement", ["schedule", None])
 @pytest.mark.parametrize("owner", ["optimizer", "layer", "parameter"])
-@pytest.mark.xfail(strict=True, reason="K-657")
 def test_replaced_scheduler_stops(owner, replacement):
     trainer, _, target, attr = _owned(owner)
     initial = getattr(target, attr)
@@ -325,7 +323,6 @@ def test_manual_registration_survives(owned):
 
 @pytest.mark.parametrize("replaced", [False, True])
 @pytest.mark.parametrize("owner", ["optimizer", "layer", "parameter"])
-@pytest.mark.xfail(strict=True, reason="K-657")
 def test_resume_with_late_scheduler(tmp_path, owner, replaced):
     def build():
         trainer, layer, target, attr = _owned(owner)

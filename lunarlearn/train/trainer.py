@@ -68,7 +68,8 @@ class Trainer:
         self.grads_logger = None
 
         self.scheduler_manager = SchedulerManager(model, optimizer)
-        self.scheduler_manager.auto_register_all()
+        self._synced_schedulers = []
+        self._sync_schedulers()
 
         # Initialize hooks dictionary
         self.hooks = {
@@ -102,6 +103,28 @@ class Trainer:
             return self.model
         return ModuleList([self.model, self.deep_supervision])
 
+    def _owned_schedulers(self):
+        """Return the schedulers currently attached to the optimizer, model and auxiliary heads."""
+        owners = SchedulerManager(self.model, self.optimizer, self.deep_supervision)
+        owners.auto_register_all()
+        if self.deep_supervision is not None:
+            owners.register(self.deep_supervision.global_scheduler)
+        return owners.schedulers
+
+    def _sync_schedulers(self):
+        """Step the schedulers that the owners hold now and drop those they no longer hold.
+
+        A scheduler registered by hand has no owner that could replace it, so it stays.
+        """
+        manager = self.scheduler_manager
+        owned = self._owned_schedulers()
+        kept, synced = {id(s) for s in owned}, {id(s) for s in self._synced_schedulers}
+        manual = {id(s) for s in manager.schedulers} - synced
+        manager.schedulers = [s for s in manager.schedulers if id(s) in kept | manual]
+        for scheduler in owned:
+            manager.register(scheduler)
+        self._synced_schedulers = [s for s in owned if id(s) not in manual]
+
     def _check_epoch_boundary(self):
         if self._epoch_running:
             raise RuntimeError("Save or load Trainer state only between epochs, e.g. in on_epoch_end")
@@ -115,7 +138,8 @@ class Trainer:
             optional auxiliary heads and regularizer. Hooks and callbacks
             are excluded. Saving after CuPy use reseeds its generator so a
             restored run follows the same stream as this run after saving.
-            NumPy draws are unaffected.
+            NumPy draws are unaffected. Saving also picks up schedulers
+            assigned or replaced since train() began, as a restored run does.
 
         Raises:
             RuntimeError: An epoch is running.
@@ -125,11 +149,8 @@ class Trainer:
             lunarlearn.save(trainer, path)
         """
         self._check_epoch_boundary()
-        owners = SchedulerManager(self.model, self.optimizer, self.deep_supervision)
-        owners.auto_register_all()
-        if self.deep_supervision is not None:
-            owners.register(self.deep_supervision.global_scheduler)
-        owned = {id(scheduler) for scheduler in owners.schedulers}
+        self._sync_schedulers()
+        owned = {id(scheduler) for scheduler in self._owned_schedulers()}
         if any(id(scheduler) not in owned for scheduler in self.scheduler_manager.schedulers):
             raise ValueError("A scheduler registered without an owner cannot be saved. "
                              "Assign it to optimizer.scheduler, a layer or a parameter.")
@@ -310,7 +331,14 @@ class Trainer:
         self._clear_group(modules)
 
     def _initialize_lazy_layers(self, train_loader):
-        """Create lazy parameters before callbacks inspect the model."""
+        """Create lazy parameters before callbacks inspect the model.
+
+        The random state is restored, so the batch order is the same as with
+        ready weights. Drawing the weights from the restored stream would use
+        its numbers twice: the first auxiliary head would get a scaled copy of
+        the first layer's weights. A seed drawn from that stream gives the
+        weights a stream of their own that still follows set_seed() (D-140).
+        """
         modules = self.model.modules()
         if not any(isinstance(m, BaseLayer) and m._awaiting_initialization() for m in modules):
             return
@@ -324,6 +352,7 @@ class Trainer:
             batch = next(iterator, None)
             if batch is None:
                 return  # The epoch loop reports an empty loader.
+            backend.set_seed(int(backend.xp.random.randint(2**31 - 1)))
             self.model.eval()
             with backend.no_grad():
                 self.model(batch[0])
@@ -338,12 +367,23 @@ class Trainer:
         Before on_train_start, lazy layers initialize on the first batch of
         a separate iterator in evaluation mode without gradient tracking.
         Module modes and the backend RNG snapshot are restored afterwards.
+        The weights come from a seed drawn from the current random stream, so
+        the same set_seed() gives the same weights, and their random numbers do
+        not return in auxiliary heads, Dropout masks or shuffles (D-140).
+        On CPU, training without shuffling, Dropout or lazy heads draws nothing
+        and leaves the stream unchanged, so call set_seed() before training
+        another lazy model that should start from other weights.
         An initialized model needs no preview. One-shot iterators are never
         consumed early, so initialize the model explicitly before training
         if callbacks need its parameters before the first forward pass.
         Then, still before on_train_start, an output penalty (for example
         Activity) set as a layer or parameter regularizer raises TypeError,
         with or without a global regularizer (D-136).
+
+        Each call starts with the schedulers held by the optimizer, layers,
+        parameters and auxiliary heads at that moment. One assigned after the
+        Trainer was created works, and a replaced one stops. Schedulers added
+        with scheduler_manager.register() stay registered.
 
         Each batch contributes one backward pass. Gradients are averaged over
         the actual number of batches in each group, including a short final
@@ -389,10 +429,7 @@ class Trainer:
         """
         self.stop_training = False
         modules = self._training_scope()
-        if self.deep_supervision is not None:
-            for classifier in self.deep_supervision.classifiers:
-                self.scheduler_manager.register(classifier.scheduler)
-            self.scheduler_manager.register(self.deep_supervision.global_scheduler)
+        self._sync_schedulers()
         modules.train()
         if not hasattr(self, "history") or self.history is None:
             self.history = History()

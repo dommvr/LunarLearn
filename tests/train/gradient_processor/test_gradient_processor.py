@@ -513,7 +513,6 @@ def _check_mixed_devices(model, gpu):
 @pytest.mark.parametrize("options", [
     {}, {"clip_norm": 0.5}, {"clip_norm_per_layer": 0.5}, {"clip_value": 0.3}, {"centralize": True},
 ], ids=["average", "clip_norm", "clip_norm_per_layer", "clip_value", "centralize"])
-@pytest.mark.xfail(strict=True, reason="K-647")
 def test_accumulation_on_both_devices(lunar, gpu, device, options):
     model, sums = _mixed_model(lunar, gpu, device)
     processor = GradientProcessor({"accumulation_steps": 2, **options})
@@ -530,7 +529,6 @@ def test_accumulation_on_both_devices(lunar, gpu, device, options):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("device", ["cpu", "gpu"])
-@pytest.mark.xfail(strict=True, reason="K-647")
 def test_noise_on_both_devices(lunar, gpu, device):
     model, grads = _mixed_model(lunar, gpu, device)
     assert _process_one(GradientProcessor({"grad_noise_std": 0.1}), model) is True
@@ -543,7 +541,7 @@ def test_noise_on_both_devices(lunar, gpu, device):
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.xfail(strict=True, reason="K-647"))])
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
 def test_zero_policy_on_both_devices(lunar, gpu, device):
     model, grads = _mixed_model(lunar, gpu, device)
     for layer, grad in zip((model.host, model.card), grads, strict=True):

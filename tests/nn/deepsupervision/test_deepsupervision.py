@@ -324,7 +324,6 @@ def test_schedules_step_once_across_calls(training):
     assert head.epochs == [0, 1, 2] and overall.epochs == [0, 1, 2]
 
 
-@pytest.mark.xfail(strict=True, reason="K-657")
 def test_replaced_schedules_stop(training):
     trainer, _ = training
     ds = trainer.deep_supervision
