@@ -642,3 +642,85 @@ def test_var_method_has_the_arguments_of_the_operation(lunar):
 
     assert arguments(lunar.ops.var) == [("axis", None), ("keepdims", False)]
     assert arguments(lunar.Tensor.std) == arguments(lunar.ops.std)
+
+
+# ======================================================
+# Axis 0, no axes, scalars and grad modes in methods (F5.1-C)
+# ======================================================
+@pytest.fixture(params=[
+    "cpu-grad", "cpu-no_grad",
+    *(pytest.param(f"gpu-{mode}", marks=pytest.mark.gpu) for mode in ("grad", "no_grad", "autocast")),
+])
+def grad_mode(request, lunar, monkeypatch):
+    """Select the device. Return the input dtype and a context for the forward pass."""
+    from lunarlearn.amp import amp
+    from lunarlearn.core.backend import backend
+
+    device, mode = request.param.split("-")
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    if mode != "autocast":
+        return "float64", backend.no_grad if mode == "no_grad" else backend.enabled_grad
+    lunar.set_dtype("float32")
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    lunar.set_mixed_precision(True)
+    # Reductions widen a half input, so a method that skips the AMP policy returns float16.
+    return "float16", amp.autocast
+
+
+def _assert_same_calls(lunar, grad_mode, values, calls):
+    """Compare a method with its operation: shape, dtype, values and gradient."""
+    from lunarlearn.core.backend import backend
+
+    dtype, context = grad_mode
+    results = []
+    for call in calls:
+        x = lunar.Tensor(values, dtype=dtype, requires_grad=True)
+        with context():
+            out = call(x)
+        if out.requires_grad:
+            upstream = np.random.default_rng(9).normal(size=out.shape)
+            out.backward(backend.xp.asarray(upstream, dtype=out.dtype))
+        results.append((out, None if x.grad is None else backend.to_device(x.grad, "cpu")))
+    (actual, grad), (expected, expected_grad) = results
+    # assert_array_equal broadcasts a scalar, so it accepts shape () in place of (1, 1, 1).
+    assert actual.shape == expected.shape
+    assert actual.dtype == expected.dtype
+    assert actual.requires_grad is expected.requires_grad
+    assert actual.requires_grad is (context is not backend.no_grad)
+    np.testing.assert_array_equal(actual.numpy(), expected.numpy())
+    assert (grad is None) == (expected_grad is None)
+    if grad is not None:
+        assert grad.shape == expected_grad.shape
+        np.testing.assert_array_equal(grad, expected_grad)
+
+
+@pytest.mark.parametrize("keepdims", [False, True])
+@pytest.mark.parametrize("shape", [(), (2, 3, 4)], ids=str)
+@pytest.mark.parametrize("name", _REDUCTIONS)
+def test_reduction_method_passes_every_axis(lunar, grad_mode, name, shape, keepdims):
+    """Axis 0 and an empty tuple are false in Python, but they do not mean None."""
+    values = np.random.default_rng(7).normal(size=shape)
+    method, function = getattr(lunar.Tensor, name), getattr(lunar.ops, name)
+    # A scalar has no axes, but 0 and -1 select its single element.
+    for axis in (None, 0, -1, ()) + (([0], np.array(0), (0, 1)) if shape else ()):
+        def expected(x, axis=axis):
+            return function(x, axis=axis, keepdims=keepdims)
+
+        _assert_same_calls(lunar, grad_mode, values, (lambda x, axis=axis: method(x, axis, keepdims), expected))
+        _assert_same_calls(
+            lunar, grad_mode, values, (lambda x, axis=axis: method(x, keepdims=keepdims, axis=axis), expected),
+        )
+
+
+@pytest.mark.parametrize(("shape", "dims"), [
+    ((), [(0, 0), (-1, -1), (0, -1)]),
+    ((2, 3, 4), [(0, 1), (1, 2), (0, 0), (-2, -1), (0, -1)]),
+], ids=["scalar", "3d"])
+def test_flatten_method_takes_positional_dims(lunar, grad_mode, shape, dims):
+    values = np.random.default_rng(7).normal(size=shape)
+    for start, end in dims:
+        _assert_same_calls(lunar, grad_mode, values, (
+            lambda x, start=start, end=end: x.flatten(start, end),
+            lambda x, start=start, end=end: lunar.ops.flatten(x, start_dim=start, end_dim=end),
+        ))

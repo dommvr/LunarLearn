@@ -1208,3 +1208,43 @@ def test_index_array_must_have_an_integer_dtype(lunar, ops_device, name, dtype):
     index = lunar.backend.backend.xp.asarray(np.reshape([0, 1.5, 1], shape), dtype=dtype)
     with pytest.raises((IndexError, TypeError), match="integer"):
         call(lunar.ops, x, index)
+
+
+@pytest.mark.parametrize("mode", ["no_grad", "checkpoint", "nested-checkpoint"])
+@pytest.mark.parametrize("name", _INDEXED)
+def test_index_tensor_hook_without_a_graph(lunar, ops_device, name, mode):
+    """The hook runs once per forward pass, so once more in each recomputation of a checkpoint."""
+    from lunarlearn.core.tensor.utils import checkpoint
+
+    call, shape = _INDEXED[name]
+    values = np.random.default_rng(3).normal(size=(3, 4))
+    index = lunar.Tensor(np.reshape([0, 2, 3], shape), dtype="int64")
+    x = lunar.Tensor(values, requires_grad=True)
+    expected = call(lunar.ops, x, index)
+    expected.sum().backward()
+    expected_grad, x.grad = x.grad, None
+
+    seen = []
+    index.register_activation_hook(lambda out: seen.append(out) or out * 0.5)
+
+    def segment(x):
+        return call(lunar.ops, x, index)
+
+    if mode == "no_grad":
+        with lunar.backend.backend.no_grad():
+            out = segment(x)
+        recomputations = 0
+    elif mode == "checkpoint":
+        out = checkpoint(segment, x)
+        recomputations = 1
+    else:
+        # The inner segment runs without a graph and once more to build it.
+        out = checkpoint(lambda x: checkpoint(segment, x), x)
+        recomputations = 2
+    assert len(seen) == 1
+    np.testing.assert_array_equal(out.numpy(), 0.5 * expected.numpy())
+    assert out.requires_grad is (mode != "no_grad")
+    if out.requires_grad:
+        out.sum().backward()
+        assert_close_torch(x.grad, to_torch(0.5 * expected_grad))
+    assert len(seen) == 1 + recomputations

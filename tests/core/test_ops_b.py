@@ -1108,3 +1108,53 @@ def test_wrong_roll_axes_fail_in_forward(ops_backend, kind, value, error):
     x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
     with pytest.raises(error):
         ops.roll(x, 1, axis=_sequence(kind, value))
+
+
+# ======================================================
+# Integer types of axes and shifts (F5.1-C)
+# ======================================================
+_INTEGER_CALLS = {
+    "sum": (lambda ops, x, v: ops.sum(x, axis=v), lambda x, v: x.sum(v)),
+    "max": (lambda ops, x, v: ops.max(x, axis=v), lambda x, v: x.amax(v)),
+    "cumsum": (lambda ops, x, v: ops.cumsum(x, axis=v), lambda x, v: x.cumsum(v)),
+    "argmax": (lambda ops, x, v: ops.argmax(x, axis=v), lambda x, v: x.argmax(v)),
+    "softmax": (lambda ops, x, v: ops.softmax(x, axis=v), lambda x, v: x.exp() / x.exp().sum(v, keepdim=True)),
+    "flip": (lambda ops, x, v: ops.flip(x, axis=v), lambda x, v: x.flip(v)),
+    # Negating an unsigned shift in backward would wrap around: -uint8(2) is 254.
+    "roll-shift": (lambda ops, x, v: ops.roll(x, v, 1 if np.ndim(v) == 0 else (1, 2)),
+                   lambda x, v: x.roll(v, 1 if isinstance(v, int) else (1, 2))),
+    "roll-axis": (lambda ops, x, v: ops.roll(x, 1 if np.ndim(v) == 0 else (1, 1), v),
+                  lambda x, v: x.roll(1 if isinstance(v, int) else (1, 1), v)),
+}
+
+
+@pytest.mark.parametrize("dtype", ["int8", "int32", "int64", "uint8", "uint64"])
+@pytest.mark.parametrize("value", [0, 2, (0, 2)], ids=str)
+@pytest.mark.parametrize("name", _INTEGER_CALLS)
+def test_every_integer_type_is_an_axis_or_a_shift(ops_backend, name, value, dtype):
+    """D-142 accepts integers of any width, as NumPy numbers and as elements of a list or an array."""
+    from lunarlearn.core.tensor import ops
+
+    call, reference = _INTEGER_CALLS[name]
+    if name in _SINGLE_AXIS and isinstance(value, tuple):
+        value = 1
+    if isinstance(value, tuple):
+        arguments = [np.array(value, dtype), list(np.array(value, dtype)), tuple(np.array(value, dtype))]
+    else:
+        # np.argmin(sizes) returns such a number, and an array without axes also holds one.
+        arguments = [np.dtype(dtype).type(value), np.array(value, dtype)]
+    if ops_backend.get_device() == "gpu":
+        arguments.append(ops_backend.xp.array(value, dtype))
+    ref_x = to_torch(_REDUCED, requires_grad=True)
+    ref = reference(ref_x, value)
+    upstream = _upstreams((ref,), np.float64)[0]
+    if ref.requires_grad:
+        ref.backward(to_torch(upstream))
+    for argument in arguments:
+        x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
+        out = call(ops, x, argument)
+        assert_close_torch(out, ref)
+        assert out.requires_grad is ref.requires_grad
+        if out.requires_grad:
+            out.backward(ops_backend.xp.asarray(upstream))
+            assert_close_torch(x.grad, ref_x.grad)
