@@ -75,6 +75,12 @@ class WeightNorm(Stateful):
         """Restore the scale and its gradient from a state dict on either device."""
         self.g.load_state_dict({key[2:]: value for key, value in state.items() if key.startswith("g_")})
 
+    def _plan_load(self, plan, state, prefix):
+        """Validate the scale before the parent module writes the direction."""
+        plan.unexpected.extend(prefix + key for key in state if not key.startswith("g_"))
+        scale = {key[2:]: value for key, value in state.items() if key.startswith("g_")}
+        plan.tensor(self.g, scale, prefix + "g")
+
     def __call__(self, v: Tensor) -> Tensor:
         """Return the scaled direction with the same shape as the input tensor v."""
         g = self.g.to_compute()

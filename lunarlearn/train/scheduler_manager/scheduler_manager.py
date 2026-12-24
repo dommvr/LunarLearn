@@ -27,9 +27,14 @@ class SchedulerManager:
         self.register(getattr(self.optimizer, "scheduler", None))
 
     def auto_register_deep_supervision(self):
-        """Register schedulers attached to auxiliary classifiers."""
+        """Register schedulers of auxiliary classifiers and of the layers and parameters in their heads."""
         for classifier in self.deep_supervision.classifiers:
             self.register(getattr(classifier, "scheduler", None))
+            # A head is a small model of its own, so collect its schedulers like those of the main model.
+            head = SchedulerManager(getattr(classifier, "head", None))
+            head.auto_register_all()
+            for scheduler in head.schedulers:
+                self.register(scheduler)
 
     def auto_register_params(self):
         """Register schedulers attached to individual parameters."""

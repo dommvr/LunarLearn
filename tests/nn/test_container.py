@@ -220,3 +220,123 @@ def test_shared_block_accepts_sequential_and_preserves_parameter_paths(lunar):
 
     assert model.block is block
     assert list(model.named_parameters()) == [(name, layer.W) for name, _ in reference.named_parameters()]
+
+
+# =====================================================================
+# Own penalties of ModuleList (K-639, D-136 point 3)
+# =====================================================================
+
+def test_module_list_activity_penalty_on_own_output(lunar):
+    from lunarlearn.nn.regularizers import Activity
+
+    layer = Dense(2, bias=False)
+    layer.initialize((2,))
+    layer.W.data[...] = np.eye(2)
+    model = ModuleList([layer])
+    model.activity_regularizer = Activity(0.5, mode="l2")
+    x = [[2.0, 2.0]]
+    w = to_torch(np.eye(2), requires_grad=True)
+    # 0.5 * mean([[2, 2]]^2) = 2
+    expected = 0.5 * nn.functional.linear(to_torch(x), w).square().mean()
+
+    model(lunar.Tensor(x))
+    penalty, = model.pop_activity_penalties()
+    assert_close_torch(penalty, expected, rtol=1e-12, atol=0)
+    assert penalty.item() == 2.0
+    penalty.backward()
+    expected.backward()
+    assert_close_torch(layer.W.grad, w.grad, rtol=1e-12, atol=0)
+
+
+def test_module_list_penalty_keeps_extra_arguments_for_every_child(lunar):
+    from lunarlearn.nn.regularizers import Activity
+
+    class Scale(BaseLayer):
+        def forward(self, x, *, gain):
+            return x * gain
+
+    class Shift(Module):
+        def forward(self, x, *, gain):
+            return x + gain
+
+    scale = Scale()
+    scale.activity_regularizer = Activity(0.25, mode="l1")
+    model = ModuleList([SharedBlock(scale), Shift(), SharedBlock(scale)])
+    model.activity_regularizer = Activity(0.5, mode="l2")
+    x = [[0.5, -2.0]]
+    gain = 3.0
+    first = to_torch(x) * gain
+    out = (first + gain) * gain
+
+    output = model(lunar.Tensor(x), gain=gain)
+    assert_close_torch(output, out)
+    # Two calls of the shared child and one call of the list, each penalized once.
+    penalties = model.pop_activity_penalties()
+    expected = [0.25 * first.abs().mean(), 0.25 * ((first + gain) * gain).abs().mean(), 0.5 * out.square().mean()]
+    assert sorted(p.item() for p in penalties) == pytest.approx(sorted(e.item() for e in expected), rel=1e-12)
+
+
+def _penalized_list(lam, mode, weight, nested):
+    from lunarlearn.nn.regularizers import L2, Activity
+
+    layer = Dense(2, bias=False)
+    layer.initialize((2,))
+    container = ModuleList([layer])
+    container.activity_regularizer = Activity(lam, mode=mode)
+    container.regularizer = L2(weight)
+    return container, (Sequential(container) if nested else container)
+
+
+@pytest.mark.parametrize("via", ["dict", "file"])
+@pytest.mark.parametrize("nested", [False, True], ids=["list", "nested"])
+def test_module_list_state_restores_own_penalties(lunar, tmp_path, via, nested):
+    from lunarlearn.utils.state_file import load, save
+
+    _, source = _penalized_list(0.5, "l2", 0.07, nested)
+    target_list, target = _penalized_list(0.125, "l1", 0.01, nested)
+    activity, weight = target_list.activity_regularizer, target_list.regularizer
+    state = source.state_dict()
+    own = state["0"] if nested else state
+    assert own["activity_regularizer"]["lam"] == 0.5
+    assert own["activity_regularizer"]["mode"] == "l2"
+    assert own["regularizer"]["lam"] == 0.07
+    assert "_activity_penalties" not in own
+    if via == "file":
+        path = tmp_path / "list.npz"
+        save(state, path)
+        state = load(path)
+
+    assert target.load_state_dict(state) == ([], [])
+    assert target_list.activity_regularizer is activity and target_list.regularizer is weight
+    assert (activity.lam, activity.mode, weight.lam) == (0.5, "l2", 0.07)
+
+
+@pytest.mark.parametrize("missing", [
+    "activity_regularizer",
+    "regularizer",
+    "both",
+])
+def test_module_list_state_without_own_penalty_loads_as_before(lunar, missing):
+    # Snapshots saved before D-136 have no penalties of the list itself (D-123).
+    from lunarlearn.nn.regularizers import L2, Activity
+
+    layer = Dense(2, bias=False)
+    layer.initialize((2,))
+    source = ModuleList([layer])
+    if missing != "activity_regularizer":
+        source.activity_regularizer = Activity(0.5, mode="l2")
+    if missing != "regularizer":
+        source.regularizer = L2(0.07)
+    if missing == "both":
+        source.activity_regularizer = source.regularizer = None
+    target, _ = _penalized_list(0.125, "l1", 0.01, nested=False)
+    state = source.state_dict()
+    assert missing == "both" or missing not in state
+
+    assert target.load_state_dict(state, strict=True) == ([], [])
+    activity, weight = target.activity_regularizer, target.regularizer
+    expected_activity = (0.125, "l1") if missing in ("activity_regularizer", "both") else (0.5, "l2")
+    expected_weight = 0.01 if missing in ("regularizer", "both") else 0.07
+    assert (activity.lam, activity.mode) == expected_activity
+    assert weight.lam == expected_weight
+    np.testing.assert_array_equal(target[0].W.data, layer.W.data)

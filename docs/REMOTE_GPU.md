@@ -214,6 +214,12 @@ potem `cupy-cuda12x[ctk]` z `cuda-toolkit[nvjitlink]==12.6.2` (biblioteki CUDA z
 na końcu `pip install -e ".[dev]"`. CuPy domyślnie nie używa TF32. Plik środowiska ustawia to jawnie, żeby wyniki float32
 mieściły się w tych samych tolerancjach co na GTX 1060.
 
+**Wątki BLAS na CPU poda (Z-163).** Kontener widzi wszystkie CPU hosta (np. 32), a limit cgroup daje mu czas mniejszej liczby (np. 13,6).
+Bez ograniczenia OpenBLAS uruchamia 32 wątki, które czekają na siebie nawzajem. Przed każdą komendą `check`, `run` i `start` skrypt ustawia więc
+`OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS` i `MKL_NUM_THREADS` na limit z cgroup zaokrąglony w dół, co najmniej 1
+(v2: `/sys/fs/cgroup/cpu.max`, v1: `cpu/cpu.cfs_quota_us` i `cpu/cpu.cfs_period_us`). Bez limitu nic nie zmienia, a zmiennej już ustawionej
+(np. w `lunarlearn-env.sh`) nie nadpisuje. Inną liczbę dla jednej komendy ustawia `run -- env OPENBLAS_NUM_THREADS=4 python ...`.
+
 Zmienne środowiskowe skryptu: `LUNAR_GPU_HOST` (alias SSH, domyślnie `lunarlearn-gpu`), `LUNAR_GPU_ROOT`
 (domyślnie `/workspace`) i `LUNAR_GPU_SSH` (klient SSH, służy też do testowania skryptu bez poda).
 

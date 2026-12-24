@@ -327,7 +327,7 @@ def test_loading_state_copies_plain_arrays(array_state):
     getattr(model, name).fill(0)
     state = {name: values.copy()}
 
-    model.load_state_dict(state)
+    model.load_state_dict(state, strict=not isinstance(model, BatchNorm))
     state[name].fill(1)
 
     np.testing.assert_array_equal(getattr(model, name), values)

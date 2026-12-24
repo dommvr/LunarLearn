@@ -1,6 +1,6 @@
 import numpy as np
 
-from .tensor import Tensor
+from .tensor import Tensor, _check_state_shape
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 
@@ -11,6 +11,18 @@ def _check_real(data):
         raise ValueError("Parameter weights and gradients must be real. Got complex data.")
 
 
+def _restore_setting(current, value, path):
+    """Match scalar settings to the destination without moving unrelated buffers."""
+    if backend.is_array(value) and value.ndim == 0:
+        if value.dtype.kind not in "biuf":
+            raise ValueError(f"Expected a real or boolean scalar at '{path}', got {value.dtype}")
+        if backend.is_array(current):
+            _check_state_shape(value, current.shape, path)
+            return backend.to_device(value, backend.device_of(current)).astype(current.dtype, copy=True)
+        return value.item()
+    return value
+
+
 class Parameter(Stateful):
     """
     Trainable parameter with automatic AMP support:
@@ -18,6 +30,9 @@ class Parameter(Stateful):
     - Casts the compute copy only inside active autocast. Enabling mixed
       precision alone leaves the copy in the master dtype.
     - Casts grads back to the master dtype during backward
+
+    Gradient tracking belongs to the master tensor. Set `frozen` to skip
+    optimizer updates without changing how autograd tracks the weights.
 
     Args:
         data (array-like or Tensor): Initial weights of any shape.
@@ -30,13 +45,12 @@ class Parameter(Stateful):
         _check_real(data)
         self.master = Tensor(data, requires_grad=requires_grad, dtype=backend.DTYPE)
         # A parameter's tracking flag is independent of no_grad and the input tensor.
-        self.master.requires_grad_(requires_grad)
+        self.requires_grad = requires_grad
         if getattr(self.master, "_checkpoint_scope", None) is not None:
             # A lazily initialized master survives the checkpoint's no-grad forward.
             self.master._checkpoint_scope = None
         self.compute = self._compute_copy()
         self._share_activation_hooks()
-        self.requires_grad = requires_grad
 
         self.unit_axes = None
         self.normalization = None
@@ -79,7 +93,7 @@ class Parameter(Stateful):
         if self.regularizer is not None:
             out["regularizer"] = deepcopy(self.regularizer.state_dict())
         if self.optimizer is not None:
-            out["optimizer"] = self.optimizer.state_dict()
+            out["optimizer"] = self.optimizer._owned_state_dict(self)
         if self.scheduler is not None:
             out["scheduler"] = self.scheduler.state_dict()
 
@@ -90,10 +104,66 @@ class Parameter(Stateful):
         
         return out
     
+    def _validate_state_dict(self, state, path):
+        for field in ("master_data", "master_grad"):
+            if field in state and not (field == "master_grad" and state[field] is None):
+                _check_state_shape(state[field], self.shape, f"{path}.{field}")
+                _check_real(state[field])
+
     def load_state_dict(self, state):
-        """Restore weights and settings. Complex weights or gradients raise ValueError."""
-        _check_real(state.get("master_data"))
-        _check_real(state.get("master_grad"))
+        """Restore master weights, gradients and settings from a dict on either device.
+
+        Weights and non-None gradients must be real and match the master shape
+        exactly. Invalid values raise ValueError before either array is changed.
+
+        Args:
+            state (dict): Any subset of state_dict(), with complete snapshots
+                for the included normalizer, regularizer, optimizer or scheduler.
+
+        Raises:
+            KeyError: Missing or unexpected fields in an attached snapshot.
+            ValueError: Incompatible arrays or attached state.
+
+        Example:
+            param.load_state_dict({"master_grad": None})
+        """
+        self._validate_state_dict(state, "Parameter")
+        state = self._plan_settings(state, "Parameter")
+        attachments = ("normalization", "regularizer", "optimizer", "scheduler")
+        if any(name in state for name in attachments):
+            # Module imports Parameter, so create the standalone plan lazily.
+            from lunarlearn.nn.module import _StateLoad
+
+            plan = _StateLoad(strict=True)
+            for name in attachments:
+                if name in state and getattr(self, name) is None:
+                    plan.unexpected.append(f"Parameter.{name}")
+            state = self._plan_attachments(plan, state, "Parameter")
+            plan.finish()
+        self._apply_state_dict(state)
+
+    def _plan_settings(self, state, path):
+        """Convert scalar settings before any weights or attached objects change."""
+        state = state.copy()
+        for name in self._state_fields:
+            if name in state:
+                state[name] = _restore_setting(getattr(self, name), state[name], f"{path}.{name}")
+        return state
+
+    def _plan_attachments(self, plan, state, path):
+        """Join the owner's load plan without consuming the caller's snapshot."""
+        state = state.copy()
+        for name in ("normalization", "regularizer"):
+            child = getattr(self, name)
+            if name in state and hasattr(child, "_plan_load"):
+                child._plan_load(plan, state.pop(name), f"{path}.{name}.")
+        if "optimizer" in state and self.optimizer is not None:
+            self.optimizer._plan_owned_load(plan, state.pop("optimizer"), f"{path}.optimizer.", self)
+        if "scheduler" in state and self.scheduler is not None:
+            self.scheduler._plan_load(plan, state.pop("scheduler"), f"{path}.scheduler.")
+        return state
+
+    def _apply_state_dict(self, state):
         # restore tensor data safely
         if "master_data" in state:
             self.master.data[...] = backend.to_device(state["master_data"], self.master.device)
@@ -109,18 +179,20 @@ class Parameter(Stateful):
         if "regularizer" in state and self.regularizer is not None:
             self.regularizer.load_state_dict(state["regularizer"])
 
-        if "optimizer" in state and self.optimizer is not None:
-            self.optimizer.load_state_dict(state["optimizer"])
-        if "scheduler" in state and self.scheduler is not None:
-            self.scheduler.load_state_dict(state["scheduler"])
-
         # restore scalars
         for name in self._state_fields:
             if name in state:
                 setattr(self, name, state[name])
-        if "requires_grad" in state:
-            self.master.requires_grad_(self.requires_grad)
-        
+
+    @property
+    def requires_grad(self):
+        """Get or set whether autograd tracks the master weights (bool)."""
+        return self.master.requires_grad
+
+    @requires_grad.setter
+    def requires_grad(self, value):
+        self.master.requires_grad_(value)
+
     @property
     def data(self):
         """Get or set the master weight array in its current dtype and device."""

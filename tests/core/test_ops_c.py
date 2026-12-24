@@ -434,6 +434,23 @@ def test_folding_fallback_preserves_dtype_and_device(lunar, monkeypatch, device,
     assert_close_torch(actual, _patch_reference(spec, [to_torch(values), *args], options))
 
 
+@pytest.mark.parametrize("name", ["im2col", "col2im", "col2im_transpose"])
+@pytest.mark.parametrize("dim", [1, 2, 3])
+def test_patch_fallback_keeps_float16(ops_backend, monkeypatch, name, dim):
+    # The operations cast their result, which would hide a retry that returns the master dtype.
+    from lunarlearn.core.tensor import utils
+
+    spec = _SPECS["col2im_transpose_gather" if name == "col2im_transpose" else name]
+    case = ((3, 4, 2)[:dim], (2,) * dim, 1, 1, 1)
+    shape, args, options, _ = _patch_call(name, case, 9)
+    values = _small_integers(shape, 8)
+    attempts = _limit_patch_batches(monkeypatch, dim, 4)
+    out = getattr(utils, name)(ops_backend.xp.asarray(values.astype("float16")), *args, **options)
+    assert attempts == [(name, samples) for samples in (9, 5, 3, 3, 3)]
+    assert out.dtype == "float16"
+    assert_close_torch(out, _patch_reference(spec, [to_torch(values), *args], options), rtol=0, atol=0)
+
+
 @pytest.mark.parametrize("error,expected", [(ValueError, [3]), (MemoryError, [3, 2, 1])])
 def test_patch_fallback_propagates_first_error(ops_backend, monkeypatch, error, expected):
     from lunarlearn.core.tensor import utils
@@ -464,7 +481,12 @@ def test_im2col_retries_under_cupy_memory_limit(gpu, monkeypatch):
 
     def record(batch, *args):
         attempts.append(batch.shape[0])
-        return vectorized(batch, *args)
+        # The kernel itself needs little more than its result, which always fits. Temporary
+        # memory of 1 MiB per sample leaves too little for the result of the larger batches.
+        scratch = gpu.empty(batch.shape[0] * 1024**2, dtype=gpu.uint8)
+        cols = vectorized(batch, *args)
+        del scratch
+        return cols
 
     monkeypatch.setattr(utils, "_im2col2d_vectorized", record)
     pool = gpu.get_default_memory_pool()
@@ -480,6 +502,40 @@ def test_im2col_retries_under_cupy_memory_limit(gpu, monkeypatch):
     windows = np.lib.stride_tricks.sliding_window_view(values, (3, 3), axis=(2, 3))
     expected = windows.transpose(1, 4, 5, 2, 3, 0).reshape(8 * 3 * 3, -1)
     np.testing.assert_array_equal(actual.get(), expected)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("name", ["col2im", "col2im_transpose"])
+def test_folding_retries_under_cupy_memory_limit(gpu, monkeypatch, name):
+    from lunarlearn.core.tensor import utils
+
+    # Windows of 2 with stride 2 tile the image, so folding only moves the pixels back.
+    image, grid = (16, 8, 128, 128), (16, 8, 64, 64)
+    values = np.arange(np.prod(image), dtype=np.float32).reshape(image)
+    windows = values.reshape(16, 8, 64, 2, 64, 2).transpose(1, 3, 5, 2, 4, 0)
+    cols = gpu.asarray(windows.reshape(8 * 2 * 2, -1))
+    args = (image, 2, 2) if name == "col2im" else (grid, 2, 2, image)
+    vectorized = getattr(utils, f"_{name}2d_vectorized")
+    attempts = []
+
+    def record(data, shape, *rest):
+        attempts.append(shape[0])
+        return vectorized(data, shape, *rest)
+
+    monkeypatch.setattr(utils, f"_{name}2d_vectorized", record)
+    pool = gpu.get_default_memory_pool()
+    previous = pool.get_limit()
+    try:
+        pool.free_all_blocks()
+        # The sum and the rearranged result take 8 MiB each. A retry adds its smaller
+        # arrays to one full result, so it fits if every batch frees them.
+        pool.set_limit(size=pool.total_bytes() + 12 * 1024**2)
+        actual = getattr(utils, name)(cols, *args)
+    finally:
+        pool.set_limit(size=previous)
+
+    assert attempts[0] == 16 and attempts[-1] < 16
+    np.testing.assert_array_equal(actual.get(), values)
 
 
 @pytest.mark.parametrize(
@@ -613,6 +669,214 @@ def test_patch_fits_exactly(ops_backend, name, dim, dilation):
     )
     actual = getattr(ops, name)(_tensor(ops_backend, x), *params, dilation=dilation)
     _assert_output(ops_backend, actual, expected)
+
+
+# Window grids that the registry does not reach: remainders, gaps between windows,
+# four groups and windows as large as the image.
+# name: (spatial, kernel, stride, dilation, groups, samples)
+_WINDOW_EDGES = {
+    "1d-remainder": ((8,), (3,), 2, 1, 1, 1),
+    "1d-gaps": ((13,), (2,), 5, 1, 2, 3),
+    "1d-full": ((5,), (5,), 1, 1, 4, 2),
+    "1d-dilated-full": ((5,), (3,), 4, 2, 1, 1),
+    "2d-remainder": ((8, 9), (3, 2), (2, 4), (1, 1), 1, 3),
+    "2d-dilated-gaps": ((10, 12), (2, 3), (5, 6), (3, 2), 4, 2),
+    "2d-mixed": ((7, 6), (1, 3), (3, 1), (1, 2), 1, 2),
+    "2d-full": ((3, 4), (3, 4), (1, 1), (1, 1), 2, 1),
+    "2d-pixel": ((1, 1), (1, 1), (3, 2), (2, 1), 4, 2),
+    "3d-remainder": ((4, 6, 5), (2, 3, 1), (3, 2, 3), (1, 1, 1), 1, 2),
+    "3d-dilated-gaps": ((5, 8, 8), (2, 2, 3), (3, 4, 4), (2, 2, 3), 4, 1),
+    "3d-full": ((2, 3, 4), (2, 3, 4), (1, 1, 1), (1, 1, 1), 2, 3),
+}
+
+# The output shape is free, so the crop may discard every position of a kernel offset.
+# name: (grid, kernel, stride, dilation, padding, output, groups, samples)
+_CROPPED_WINDOWS = {
+    "1d-offsets-outside": ((4,), (3,), (1,), (5,), (5,), (4,), 1, 3),
+    "1d-right-crop": ((4,), (2,), (3,), (1,), (1,), (5,), 2, 1),
+    "1d-uncovered-end": ((2,), (2,), (5,), (1,), (0,), (12,), 4, 2),
+    "2d-padding-over-stride": ((3, 2), (2, 3), (3, 4), (2, 1), (4, 0), (4, 9), 2, 1),
+    "2d-offsets-outside": ((1, 1), (3, 3), (1, 1), (1, 1), (1, 0), (1, 2), 1, 2),
+    "2d-dilated-width": ((2, 3), (2, 3), (1, 2), (1, 3), (0, 2), (3, 8), 1, 2),
+    "3d-crop": ((2, 1, 3), (2, 3, 2), (3, 1, 2), (2, 2, 3), (1, 2, 1), (4, 1, 6), 4, 2),
+}
+
+
+def _cropped_fold(cols, shape, kernel, stride, output_shape, *, dilation, padding):
+    """Transposed convolution with one unit filter per row, cropped to any output shape."""
+    rows, dim = cols.shape[0], len(kernel)
+    filters = torch.eye(rows, dtype=cols.dtype).reshape(rows, -1, *kernel)
+    # (rows, grid * N) -> (N, rows, *grid)
+    x = cols.reshape(rows, *shape[2:], shape[0]).movedim(-1, 0)
+    full = getattr(F, f"conv_transpose{dim}d")(x, filters, stride=stride, dilation=dilation)
+    widths = []
+    for axis in reversed(range(dim)):  # F.pad starts from the last axis, negative widths crop
+        p = padding[axis]
+        widths += [-p, output_shape[axis + 2] + p - full.shape[axis + 2]]
+    return F.pad(full, widths)
+
+
+def _check_patches(backend, monkeypatch, name, shape, args, options, groups, batched, reference):
+    from lunarlearn.core.tensor import ops
+
+    dtype = np.float64 if backend.get_device() == "cpu" else np.float32
+    values = np.random.default_rng(71).standard_normal(shape).astype(dtype)
+    x = _tensor(backend, values, grad=True)
+    ref = to_torch(values, requires_grad=True)
+    if batched:
+        _limit_patch_batches(monkeypatch, len(args[0]) if name == "im2col" else len(args[0]) - 2, 1)
+    expected = reference(ref)
+    actual = getattr(ops, name)(x, *args, groups=groups, **options)
+    _assert_output(backend, actual, expected)
+    _backward(backend, actual, expected, [x], [ref])
+
+
+@pytest.mark.parametrize("batched", [False, True], ids=["whole", "batched"])
+@pytest.mark.parametrize("case", _WINDOW_EDGES.values(), ids=_WINDOW_EDGES)
+@pytest.mark.parametrize("name", ["im2col", "col2im"])
+def test_window_edges(ops_backend, monkeypatch, name, case, batched):
+    spatial, kernel, stride, dilation, groups, samples = case
+    image = (samples, 4, *spatial)
+    grid = _window_grid(spatial, kernel, stride, dilation)
+    shape, args = image, (kernel, stride)
+    if name == "col2im":
+        shape = (4 * int(np.prod(kernel)), int(np.prod(grid)) * samples)
+        args = (image, *args)
+    options = {"dilation": dilation}
+    _check_patches(
+        ops_backend, monkeypatch, name, shape, args, options, groups, batched,
+        lambda x: _patch_reference(_SPECS[name], [x, *args], options),
+    )
+
+
+@pytest.mark.parametrize("batched", [False, True], ids=["whole", "batched"])
+@pytest.mark.parametrize("case", _CROPPED_WINDOWS.values(), ids=_CROPPED_WINDOWS)
+def test_cropped_windows(ops_backend, monkeypatch, case, batched):
+    grid, kernel, stride, dilation, padding, output, groups, samples = case
+    shape = (4 * int(np.prod(kernel)), int(np.prod(grid)) * samples)
+    args = ((samples, 4, *grid), kernel, stride, (samples, 4, *output))
+    options = {"dilation": dilation, "padding": padding}
+    _check_patches(
+        ops_backend, monkeypatch, "col2im_transpose_gather", shape, args, options, groups, batched,
+        lambda x: _cropped_fold(x, *args, **options),
+    )
+
+
+# Whole batches are rearranged at once, on the CPU in blocks of 8 samples. The cases have
+# different sizes, strides and dilations on every axis, so swapped axes change the result.
+# name: (spatial, kernel, stride, dilation, groups)
+_SAMPLE_BLOCKS = {
+    "1d-pooling": ((10,), (2,), 2, 1, 1),
+    "1d-overlap": ((7,), (3,), 1, 1, 2),
+    "1d-dilated": ((11,), (3,), 2, 3, 1),
+    "2d-pooling": ((6, 8), (2, 2), (2, 2), (1, 1), 1),
+    "2d-overlap": ((5, 7), (3, 3), (1, 1), (1, 1), 1),
+    "2d-dilated": ((8, 9), (3, 2), (1, 2), (2, 3), 2),
+    "3d-pooling": ((4, 6, 2), (2, 2, 2), (2, 2, 2), (1, 1, 1), 1),
+    "3d-overlap": ((3, 4, 5), (3, 3, 3), (1, 1, 1), (1, 1, 1), 2),
+    "3d-dilated": ((5, 4, 6), (3, 2, 2), (1, 2, 1), (2, 1, 3), 1),
+}
+
+
+def _patch_call(name, case, samples):
+    """Input shape, positional arguments and options of one patch transform."""
+    spatial, kernel, stride, dilation, groups = case
+    image = (samples, 4, *spatial)
+    options = {"dilation": dilation}
+    if name == "im2col":
+        return image, (kernel, stride), options, groups
+    padding = int(kernel[0] > 2) if name.startswith("col2im_transpose") else 0
+    grid = _window_grid(spatial, kernel, stride, dilation, padding)
+    shape = (4 * int(np.prod(kernel)), int(np.prod(grid)) * samples)
+    if name == "col2im":
+        return shape, (image, kernel, stride), options, groups
+    options["padding"] = padding
+    return shape, ((samples, 4, *grid), kernel, stride, image), options, groups
+
+
+def _small_integers(shape, seed, dtype=np.float64):
+    # Sums of a few small integers are exact in every dtype, also in float16.
+    return np.random.default_rng(seed).integers(-9, 10, size=shape).astype(dtype)
+
+
+@pytest.mark.parametrize("samples", [1, 7, 8, 9, 20])
+@pytest.mark.parametrize("case", _SAMPLE_BLOCKS.values(), ids=_SAMPLE_BLOCKS)
+@pytest.mark.parametrize("name", ["im2col", "col2im", "col2im_transpose_gather"])
+def test_windows_of_sample_blocks(ops_backend, name, case, samples):
+    from lunarlearn.core.tensor import ops
+
+    shape, args, options, groups = _patch_call(name, case, samples)
+    values = _small_integers(shape, 5)
+    ref = to_torch(values, requires_grad=True)
+    expected = _patch_reference(_SPECS[name], [ref, *args], options)
+    upstream = _small_integers(expected.shape, 6)
+    expected.backward(to_torch(upstream))
+    for dtype in ("float16", "float32", "float64"):
+        x = _tensor(ops_backend, values.astype(dtype), grad=True)
+        actual = getattr(ops, name)(x, *args, groups=groups, **options)
+        actual.backward(ops_backend.xp.asarray(upstream.astype(dtype)))
+        assert actual.dtype == x.grad.dtype == dtype
+        assert_close_torch(actual, expected, rtol=0, atol=0)
+        assert_close_torch(x.grad, ref.grad, rtol=0, atol=0)
+
+
+def _with_layout(xp, values, layout):
+    """The same values with the axes stored in another order."""
+    if layout == "C":
+        return xp.array(values, order="C")
+    if layout == "F":
+        return xp.array(values, order="F")
+    if layout == "first-axis-last":  # e.g. images stored as (C, *spatial, N)
+        return xp.moveaxis(xp.array(np.moveaxis(values, 0, -1), order="C"), -1, 0)
+    # An unused element between neighbors, so no axis is contiguous.
+    return xp.repeat(xp.asarray(values), 2, axis=-1)[..., ::2]
+
+
+@pytest.mark.parametrize("layout", ["C", "F", "first-axis-last", "gaps"])
+@pytest.mark.parametrize("samples", [1, 9])
+@pytest.mark.parametrize("kernel", [1, 2])
+@pytest.mark.parametrize("groups", [1, 2])
+@pytest.mark.parametrize("dim", [1, 2, 3])
+@pytest.mark.parametrize("name", ["im2col", "col2im", "col2im_transpose"])
+def test_patch_array_layouts(ops_backend, name, dim, groups, kernel, samples, layout):
+    # The operations may copy their result, which would hide its memory layout.
+    from lunarlearn.core.tensor import utils
+
+    xp = ops_backend.xp
+    spec = _SPECS["col2im_transpose_gather" if name == "col2im_transpose" else name]
+    case = ((3, 4, 2)[:dim], (kernel,) * dim, 1, 1, groups)
+    shape, args, options, _ = _patch_call(name, case, samples)
+    values = _small_integers(shape, 7)
+    expected = _patch_reference(spec, [to_torch(values), *args], options)
+    for dtype in ("float16", "float32"):
+        x = _with_layout(xp, values.astype(dtype), layout)
+        out = getattr(utils, name)(x, *args, groups=groups, **options)
+        assert out.dtype == dtype
+        assert out.flags.c_contiguous
+        assert not xp.may_share_memory(out, x)
+        assert_close_torch(out, expected, rtol=0, atol=0)
+        assert_close_torch(x, values, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("dtype", ["float16", "float32", "float64"])
+@pytest.mark.parametrize("groups", [1, 2])
+@pytest.mark.parametrize("dim", [1, 2, 3])
+@pytest.mark.parametrize("name", ["im2col", "col2im", "im2col_transpose", "col2im_transpose"])
+def test_patch_arrays_keep_their_dtype(ops_backend, name, dim, groups, dtype):
+    # The operations cast their result, which would hide a sum left in the master dtype.
+    from lunarlearn.core.tensor import utils
+
+    image = (2, 2) + (3,) * dim
+    shape = (2 * 2**dim, 2 * 2**dim) if name.startswith("col2im") else image
+    grid = (2, 2) + (2,) * dim
+    args = {
+        "im2col": (2, 1),
+        "col2im": (image, 2, 1),
+        "im2col_transpose": (2, 1, grid),
+        "col2im_transpose": (grid, 2, 1, image),
+    }[name]
+    out = getattr(utils, name)(ops_backend.xp.ones(shape, dtype=dtype), *args, groups=groups)
+    assert out.dtype == dtype
 
 
 @pytest.mark.parametrize(

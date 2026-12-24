@@ -1,3 +1,6 @@
+from functools import partial
+from numbers import Integral, Real
+
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
@@ -24,29 +27,107 @@ class BaseScheduler(Stateful):
         self.initial_value = getattr(target, attr_name)
 
     def state_dict(self):
-        """Return a dictionary of scalar and array state without the target."""
-        out = {
-            "epoch": self.epoch,
-            "last_step": self.last_step,
-            "initial_value": self.initial_value
-        }
+        """Return a snapshot without the target object.
 
-        for k, v in self.__dict__.items():
-            if k in ("target", "attr_name", "mode"):
+        Returns:
+            dict: Class name under _type, counters, settings and copies of
+            arrays. Metric schedules also save the current target value
+            because their next update is relative to it.
+
+        Example:
+            state = scheduler.state_dict()
+        """
+        out = {"_type": type(self).__name__}
+        for name, value in vars(self).items():
+            if name in ("target", "attr_name", "mode"):
                 continue
-            if isinstance(v, np.generic):
-                out[k] = v.item()
-            elif isinstance(v, (int, float, str, bool)) or backend.is_array(v):
-                out[k] = v
-
+            if backend.is_array(value):
+                out[name] = value.copy()
+            elif isinstance(value, np.generic):
+                out[name] = value.item()
+            elif isinstance(value, (int, float, str, bool)):
+                out[name] = value
+        if getattr(self, "requires_metric", False) is True:
+            value = self.get_value()
+            out["current_value"] = value.copy() if backend.is_array(value) else value
         return out
-    
+
     def load_state_dict(self, state):
-        """Restore known scheduler fields from a state dictionary in place."""
-        for name, value in state.items():
-            if hasattr(self, name):
+        """Restore a complete snapshot while keeping the configured target.
+
+        Args:
+            state (dict): Output of state_dict() for the same scheduler class.
+
+        Raises:
+            KeyError: Missing or unexpected fields.
+            ValueError: Incompatible class, field type or array shape.
+
+        Example:
+            resumed.load_state_dict(scheduler.state_dict())
+        """
+        # Import lazily to avoid a cycle through the layer and optimizer packages.
+        from lunarlearn.nn.module import _StateLoad
+
+        plan = _StateLoad(strict=True)
+        self._plan_load(plan, state, "")
+        plan.finish()
+
+    def _plan_load(self, plan, state, prefix):
+        """Validate all fields before modifying either scheduler or target."""
+        if not isinstance(state, dict):
+            raise ValueError(f"Expected a scheduler dictionary at '{prefix.rstrip('.')}', got {state!r}")
+        plan.check_copy(id(self), prefix.rstrip("."), state)
+        expected = self.state_dict()
+        plan.unexpected.extend(f"{prefix}{k}" for k in state if k not in expected)
+        fields = {}
+        for name, current in expected.items():
+            path = prefix + name
+            if name not in state:
+                plan.missing.append(path)
+                continue
+            value = state[name]
+            if name == "_type":
+                if not isinstance(value, str) or value != current:
+                    raise ValueError(f"Expected {current} at '{path}', got {value!r}")
+            elif isinstance(current, dict):
+                getattr(self, name)._plan_load(plan, value, path + ".")
+            else:
+                fields[name] = self._checked_value(current, value, path)
+        plan.writes.append(partial(self._apply_state_dict, fields))
+
+    @staticmethod
+    def _checked_value(current, value, path):
+        """Accept both scalar and zero-dimensional representations of a rate."""
+        if isinstance(current, (str, bool)):
+            if not isinstance(value, type(current)):
+                raise ValueError(f"Expected {type(current).__name__} at '{path}', got {value!r}")
+            return value
+        if isinstance(current, Integral):
+            if not isinstance(value, Integral) or isinstance(value, bool):
+                raise ValueError(f"Expected an integer at '{path}', got {value!r}")
+            return value
+        if backend.is_array(value):
+            if value.dtype.kind not in "iuf":
+                raise ValueError(f"Expected real values at '{path}', got {value!r}")
+            shape = value.shape
+        elif isinstance(value, Real) and not isinstance(value, bool):
+            shape = ()
+        else:
+            raise ValueError(f"Expected a number at '{path}', got {value!r}")
+        expected = current.shape if backend.is_array(current) else ()
+        if shape != expected:
+            raise ValueError(f"Expected shape {expected} at '{path}', got {shape}")
+        if backend.is_array(current):
+            return backend.to_device(value, backend.device_of(current)).astype(current.dtype, copy=True)
+        return value.item() if backend.is_array(value) else value
+
+    def _apply_state_dict(self, fields):
+        for name, value in fields.items():
+            if name == "current_value":
+                setattr(self.target, self.attr_name, value)
+            else:
                 setattr(self, name, value)
-    
+
     def get_value(self):
         """Return the current value of the scheduled attribute."""
         return getattr(self.target, self.attr_name)
@@ -73,6 +154,10 @@ class BaseScheduler(Stateful):
         return min((index - start) / (end - start), 1.0)
 
     def set_new_value(self, new_value):
-        """Store the new scalar on the target using the active backend dtype."""
-        xp = backend.xp
-        setattr(self.target, self.attr_name, xp.array(new_value, dtype=backend.DTYPE))
+        """Store a scalar as a Python float or an array of the active dtype."""
+        if backend.is_array(self.get_value()):
+            xp = backend.xp
+            value = xp.array(new_value, dtype=backend.DTYPE)
+        else:
+            value = float(new_value)
+        setattr(self.target, self.attr_name, value)

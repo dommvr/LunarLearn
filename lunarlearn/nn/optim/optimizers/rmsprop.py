@@ -22,6 +22,12 @@ class RMSProp(BaseOptimizer):
         self.enable_weight_decay = True
         self.state = {}
 
+    def _init_state(self, param, grad):
+        """Track the moving average of squared gradients for each weight."""
+        data = param.data
+        xp = backend.get_array_module(data)
+        return {"v": xp.zeros_like(data, dtype=backend.DTYPE)}
+
     def step(self, params):
         """Update parameters, applying enabled decay first.
 
@@ -38,7 +44,7 @@ class RMSProp(BaseOptimizer):
             grad = param.grad
             data = param.data
             if param not in self.state:
-                self.state[param] = {"v": xp.zeros_like(data, dtype=backend.DTYPE)}
+                self.state[param] = self._init_state(param, grad)
             state = self.state[param]
             state["v"] = self.beta * state["v"] + (1 - self.beta) * (grad * grad)
             lr = self._get_lr(param, layer)

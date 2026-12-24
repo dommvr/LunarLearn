@@ -30,11 +30,12 @@ class ReduceLROnPlateau(BaseScheduler):
         self.num_bad_epochs = 0
         self.cooldown_counter = 0
 
-    def load_state_dict(self, state):
-        """Restore counters and accept legacy states with a missing or unset best."""
-        super().load_state_dict(state)
-        if state.get("best") is None:
-            self.best = float('inf') if self.metric_mode == 'min' else float('-inf')
+    def _plan_load(self, plan, state, prefix):
+        # Older snapshots omitted best until the first finite observation.
+        if isinstance(state, dict) and state.get("best") is None:
+            mode = state.get("metric_mode", self.metric_mode)
+            state = dict(state, best=float("inf") if mode == "min" else float("-inf"))
+        super()._plan_load(plan, state, prefix)
 
     def step(self, current_metric):
         """Update from a scalar metric. NaN counts as a miss even on the first call."""

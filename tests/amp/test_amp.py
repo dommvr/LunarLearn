@@ -293,3 +293,70 @@ def test_mask_reductions_preserve_count_and_fraction_types(lunar, gpu_amp):
     assert count.data.item() == 2
     assert fraction.dtype == np.float32
     assert fraction.data.item() == np.float32(2 / 3)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("scale", [1, 65536])
+def test_embedding_gradient_sums_repeated_ids_in_master_precision(lunar, gpu, gpu_amp, scale):
+    from lunarlearn.nn.layers import Embedding
+
+    lunar.set_scaling_factor(scale)
+    ids = np.array([1] * 4096 + [0, 2, 2]).reshape(-1, 1)
+    # Each scaled contribution is 7, so row 1 sums to 28672, inside the float16 range.
+    # Equal contributions keep the result independent of the order of the atomic additions.
+    weight = 7 / scale
+    layer = Embedding(vocab_size=4, emb_dim=8)
+    with gpu_amp.autocast():
+        out = layer(lunar.Tensor(ids, dtype=np.int64))
+        assert out.dtype == np.float16
+    # The loss stays in float32: a float16 multiply would receive the scale 65536 as inf.
+    loss = lunar.ops.sum(out.astype(np.float32) * weight)
+    gpu_amp.scale_loss(loss).backward()
+
+    grad = layer.W.grad
+    assert isinstance(grad, gpu.ndarray)
+    assert grad.dtype == np.float32
+    source = torch.full((ids.size, 8), weight * scale, dtype=torch.float64)
+    expected = torch.zeros(4, 8, dtype=torch.float64).index_add_(0, torch.from_numpy(ids.ravel()), source)
+    # One rounding of the total to float16 leaves a relative error of at most 2**-11.
+    np.testing.assert_allclose(grad.get(), expected.numpy(), rtol=2**-11, atol=0)
+
+
+# F4.10b: |x| = 100 gives x ** 3 = 1e6, beyond the float16 maximum of 65504.
+@pytest.mark.gpu
+@pytest.mark.parametrize("source", ["float16", "float32"])
+@pytest.mark.parametrize("exponent", [2, 3, 2.5])
+def test_power_keeps_float32_beyond_half_range(lunar, gpu, gpu_amp, exponent, source):
+    values = np.array([-100.0, -40.5, 0.0, 41.0, 100.0], dtype=source)
+    if exponent == 2.5:
+        values = np.abs(values)
+    x = lunar.Tensor(values, dtype=source, requires_grad=True)
+    ref = to_torch(values.astype("float32"), requires_grad=True)
+    with gpu_amp.autocast():
+        out = x ** exponent
+    expected = ref ** exponent
+    assert out.dtype == np.float32
+    assert_close_torch(out, expected)
+    # A small upstream gradient keeps x.grad inside the range of a float16 input.
+    out.backward(gpu.full(5, 0.125, dtype="float32"))
+    expected.backward(torch.full((5,), 0.125))
+    assert x.grad.dtype == np.dtype(source)
+    assert_close_torch(x.grad, ref.grad, rtol=1e-3)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("source", ["float16", "float32"])
+def test_gelu_saturates_without_overflow(lunar, gpu, gpu_amp, source):
+    from lunarlearn.nn.activations import gelu
+
+    # From |x| = 256 even x * x overflows in float16, and a half cube would give 0 * inf = NaN in backward.
+    values = np.array([-300.0, -100.0, -41.0, 0.0, 0.5, 41.0, 100.0, 300.0], dtype=source)
+    x = lunar.Tensor(values, dtype=source, requires_grad=True)
+    ref = to_torch(values.astype("float32"), requires_grad=True)
+    with gpu_amp.autocast():
+        out = gelu(x)
+    expected = F.gelu(ref, approximate="tanh")
+    out.backward(gpu.ones(8, dtype=out.dtype))
+    expected.backward(torch.ones(8))
+    assert_close_torch(out, expected, rtol=2e-3, atol=2e-3)
+    assert_close_torch(x.grad, ref.grad, rtol=2e-3, atol=2e-3)

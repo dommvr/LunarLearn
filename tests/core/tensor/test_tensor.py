@@ -995,3 +995,17 @@ def test_tensor_state_roundtrip_over_existing_tensor(lunar, with_grad):
         assert_close_torch(target.grad, reference.grad)
     else:
         assert target.grad is None
+
+
+@pytest.mark.parametrize("field", ["data", "grad"])
+@pytest.mark.parametrize("saved", [(1,), (2, 3)])
+def test_tensor_load_shape_mismatch(lunar, field, saved):
+    target = lunar.Tensor(np.arange(3.), requires_grad=True)
+    target.grad = np.full(3, 2.)
+    state = {"data": np.full(3, 7.), field: np.ones(saved)}
+    with pytest.raises(ValueError) as error:
+        target.load_state_dict(state)
+    message = str(error.value)
+    assert field in message and str(saved) in message and "(3,)" in message
+    np.testing.assert_array_equal(target.data, np.arange(3.))
+    np.testing.assert_array_equal(target.grad, np.full(3, 2.))

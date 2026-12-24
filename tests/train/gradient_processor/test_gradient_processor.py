@@ -354,3 +354,254 @@ def test_warn_preserves_norm_stats(bad):
         assert processor.optimizer_steps == step
         assert processor.grad_norm_ema == 5
         assert processor.grad_norm_var == 0
+
+
+@pytest.mark.parametrize("policy", ["skip", "zero"])
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+def test_frozen_nonfinite_does_not_affect_step(policy, bad):
+    from lunarlearn.nn.layers import Dense
+    from lunarlearn.nn.optim.optimizers import SGD
+
+    model = Module()
+    model.body = Dense(1)
+    model.body.initialize((2,))
+    model.body.frozen = True
+    model.body.W.grad = np.array([[bad, 2.]])
+    model.head = Parameter([1., 2.])
+    model.head.grad = np.array([3., 4.])
+    frozen = to_torch(model.body.W.data, requires_grad=False)
+    ref = to_torch(model.head.data, requires_grad=True)
+    ref.grad = to_torch(model.head.grad)
+    torch.optim.SGD([frozen, ref], lr=0.5).step()
+    processor = GradientProcessor({"nan_inf_policy": policy})
+    assert _process_one(processor, model)
+    SGD(learning_rate=0.5).step(model.parameters(with_layer=True))
+    assert_close_torch(model.head.data, ref)
+    assert_close_torch(model.body.W.data, frozen)
+    np.testing.assert_array_equal(model.body.W.grad, [[bad, 2.]])
+    assert processor.grad_norm_ema == pytest.approx(5.0)
+
+
+@pytest.mark.parametrize("option", [
+    {"centralize": True}, {"clip_norm_per_layer": 0.1}, {"clip_value": 0.1}, {"grad_noise_std": 0.2},
+])
+def test_frozen_gradient_untouched_until_zero_grad(option):
+    grad = np.array([[1., 3.], [2., 4.]])
+    model = _model(grad, grad)
+    model.weight0.frozen = True
+    processor = GradientProcessor(option)
+    assert _process_one(processor, model)
+    np.testing.assert_array_equal(model.weight0.grad, grad)
+    assert not np.array_equal(model.weight1.grad, grad)
+    assert processor.grad_norm_ema == pytest.approx(np.linalg.norm(model.weight1.grad))
+    model.zero_grad()
+    assert model.weight0.grad is None
+
+
+# K-646: checks that cover all gradients together must still see each of them.
+_SHAPES = [(2, 3), (), (4,), (1, 2, 2)]
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("position", range(len(_SHAPES)))
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize("policy", ["zero", "skip", "warn"])
+def test_one_nonfinite_gradient_among_many(device, request, lunar, capsys, policy, bad, position):
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+    rng = np.random.default_rng(42)
+    grads = [np.array(rng.normal(size=shape)) for shape in _SHAPES]
+    grads[position].reshape(-1)[-1] = bad
+    model = _model(*grads)
+    processor = GradientProcessor({"nan_inf_policy": policy})
+    assert _process_one(processor, model) is (policy != "skip")
+
+    message = {"zero": "zeroed", "skip": "skipping optimizer step", "warn": "Warning"}[policy]
+    assert message in capsys.readouterr().out
+    if policy == "zero":
+        grads = [np.where(np.isfinite(g), g, 0.0) for g in grads]
+        assert processor.grad_norm_ema == pytest.approx(np.mean([to_torch(g).norm().item() for g in grads]))
+    else:
+        assert processor.grad_norm_ema is None
+    for param, grad in zip(model.parameters(), grads, strict=False):
+        np.testing.assert_array_equal(backend.to_device(param.grad, "cpu"), grad)
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("dtype,master,value", [
+    ("float16", "float32", 300.0),   # 300**2 = 9e4 > 65504
+    ("float32", "float64", 1e25),    # 1e50 > 3.4e38
+])
+def test_norms_use_master_precision(device, request, lunar, dtype, master, value):
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype(master)
+    model = _model([3.0, 4.0], [1.0])
+    grads = [np.array([value, -value], dtype=dtype), np.array([1.0], dtype=dtype)]
+    for param, grad in zip(model.parameters(), grads, strict=False):
+        param.grad = backend.xp.array(grad)  # clipping works in place
+    norms = [to_torch(g.astype("float64")).norm().item() for g in grads]
+
+    # The statistic is the mean of the parameter norms, not the joint norm.
+    statistics = GradientProcessor({})
+    assert _process_one(statistics, model) is True
+    assert statistics.grad_norm_ema == pytest.approx(np.mean(norms), rel=1e-6)
+
+    clipped = GradientProcessor({"clip_norm": 2.0})
+    assert _process_one(clipped, model) is True
+    scale = 2.0 / np.linalg.norm(norms)
+    assert_close_torch(model.weight0.grad.astype("float64"), grads[0].astype("float64") * scale,
+                       rtol=2e-3, atol=0)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+def test_per_parameter_clipping_with_warn(bad):
+    # A NaN norm gives no scale, so its gradient stays. An infinite norm gives the scale 0.
+    model = _model([bad, 3.0], [3.0, 4.0], [0.3, 0.4])
+    processor = GradientProcessor({"nan_inf_policy": "warn", "clip_norm_per_layer": 1})
+    with np.errstate(invalid="ignore"):
+        assert _process_one(processor, model) is True
+    expected = [bad, 3.0] if np.isnan(bad) else [np.nan, 0.0]
+    np.testing.assert_array_equal(model.weight0.grad, expected)
+    np.testing.assert_allclose(model.weight1.grad, [0.6, 0.8], rtol=1e-6)
+    np.testing.assert_array_equal(model.weight2.grad, [0.3, 0.4])
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("bad", [None, "cpu", "gpu"])
+def test_parameters_on_both_devices(lunar, gpu, bad):
+    # The backend stays on the CPU, and one parameter lives on the GPU.
+    model = _model([3.0, 4.0], [0.0], [6.0, 8.0])
+    model.weight1 = Parameter(lunar.Tensor(np.zeros(2)).to("gpu"))
+    model.weight1.grad = gpu.array([5.0, 12.0])
+    if bad is not None:
+        (model.weight0 if bad == "cpu" else model.weight1).grad[0] = np.nan
+    processor = GradientProcessor({})
+    assert _process_one(processor, model) is (bad is None)
+    assert processor.grad_norm_ema == (None if bad else (5 + 13 + 10) / 3)
+    assert isinstance(model.weight0.grad, np.ndarray)
+    assert isinstance(model.weight1.grad, gpu.ndarray)
+
+
+def _mixed_model(lunar, gpu, device, seed=0):
+    """Model with one layer on the CPU, one on the GPU and the given active backend."""
+    rng = np.random.default_rng(seed)
+    grads = [rng.normal(size=(3, 4)), rng.normal(size=(2, 3))]
+    model = Module()
+    for name, grad in zip(("host", "card"), grads, strict=True):
+        layer = Module()
+        layer.W = Parameter(np.zeros_like(grad))
+        layer.W.grad = grad.copy()
+        setattr(model, name, layer)
+    model.card.W = Parameter(lunar.Tensor(np.zeros_like(grads[1])).to("gpu"))
+    model.card.W.grad = gpu.asarray(grads[1])
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    return model, grads
+
+
+def _check_mixed_devices(model, gpu):
+    assert isinstance(model.host.W.grad, np.ndarray)
+    assert isinstance(model.card.W.grad, gpu.ndarray)
+    assert model.host.W.grad.dtype == model.card.W.grad.dtype == np.float64
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+@pytest.mark.parametrize("options", [
+    {}, {"clip_norm": 0.5}, {"clip_norm_per_layer": 0.5}, {"clip_value": 0.3}, {"centralize": True},
+], ids=["average", "clip_norm", "clip_norm_per_layer", "clip_value", "centralize"])
+def test_accumulation_on_both_devices(lunar, gpu, device, options):
+    model, sums = _mixed_model(lunar, gpu, device)
+    processor = GradientProcessor({"accumulation_steps": 2, **options})
+    processor.accumulate()
+    processor.accumulate()
+    assert processor.process(model) is True
+    _check_mixed_devices(model, gpu)
+    expected = _clip_reference([to_torch(total / 2) for total in sums], options)
+    for layer, grad in zip((model.host, model.card), expected, strict=True):
+        assert_close_torch(layer.W.grad, grad)
+    norms = [torch.linalg.vector_norm(grad).item() for grad in expected]
+    assert processor.grad_norm_ema == pytest.approx(sum(norms) / 2)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+def test_noise_on_both_devices(lunar, gpu, device):
+    model, grads = _mixed_model(lunar, gpu, device)
+    assert _process_one(GradientProcessor({"grad_noise_std": 0.1}), model) is True
+    _check_mixed_devices(model, gpu)
+    for layer, before in zip((model.host, model.card), grads, strict=True):
+        noise = backend.to_device(layer.W.grad, "cpu") - before
+        assert np.all(noise != 0)
+        # Ten standard deviations: the noise replaces neither the gradient nor its scale.
+        assert np.abs(noise).max() < 1
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+def test_zero_policy_on_both_devices(lunar, gpu, device):
+    model, grads = _mixed_model(lunar, gpu, device)
+    for layer, grad in zip((model.host, model.card), grads, strict=True):
+        layer.W.grad[0, 1] = np.nan
+        grad[0, 1] = 0
+    assert _process_one(GradientProcessor({"nan_inf_policy": "zero"}), model) is True
+    _check_mixed_devices(model, gpu)
+    for layer, grad in zip((model.host, model.card), grads, strict=True):
+        np.testing.assert_array_equal(backend.to_device(layer.W.grad, "cpu"), grad)
+
+
+def test_model_without_gradients_is_accepted():
+    model = _model([1.0])
+    model.weight0.grad = None
+    processor = GradientProcessor({"clip_norm": 1.0, "clip_norm_per_layer": 1.0})
+    assert _process_one(processor, model) is True
+    assert processor.grad_norm_ema is None
+
+
+# =====================================================================
+# Joint norm at the limits of float32 (review F4.10c-C)
+# =====================================================================
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+def test_joint_norm_adds_parameters_in_double_precision(device, request, lunar):
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    # Each square 2.56e38 fits in float32, but their sum 5.1e38 exceeds the maximum 3.4e38.
+    grads = [np.array([1.6e19], dtype="float32"), np.array([-1.6e19], dtype="float32")]
+    model = _model(*grads)
+    assert _process_one(GradientProcessor({"clip_norm": 2.0}), model) is True
+    expected = _clip_reference([to_torch(g.astype("float64")) for g in grads], {"clip_norm": 2.0})
+    for param, grad in zip(model.parameters(), expected, strict=False):
+        assert_close_torch(param.grad.astype("float64"), grad, rtol=1e-6, atol=0)
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("option", [None, "clip_norm", "clip_norm_per_layer"])
+def test_infinite_norm_of_finite_gradients_is_not_a_nonfinite_gradient(device, request, lunar, capsys, option):
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    # 1e25 is finite, but 1e50 is not: the norm is infinite and the clipping scale 1 / inf is 0.
+    large = np.array([1e25, -1e25], dtype="float32")
+    model = _model(large, [3.0, 4.0])
+    processor = GradientProcessor({"nan_inf_policy": "skip", option: 1.0} if option else {})
+    with np.errstate(over="ignore"):
+        assert _process_one(processor, model) is True
+    assert "NaN/Inf" not in capsys.readouterr().out
+    assert processor.optimizer_steps == 1
+    expected = {None: (large, [3.0, 4.0]), "clip_norm": ([0, 0], [0, 0]),
+                "clip_norm_per_layer": ([0, 0], [0.6, 0.8])}[option]
+    for param, grad in zip(model.parameters(), expected, strict=False):
+        np.testing.assert_allclose(backend.to_device(param.grad, "cpu"), grad, rtol=1e-6)
+
+
+def test_nan_joint_norm_leaves_all_gradients_with_warn():
+    model = _model([np.nan, 3.0], [30.0, 40.0])
+    assert _process_one(GradientProcessor({"nan_inf_policy": "warn", "clip_norm": 1.0}), model) is True
+    np.testing.assert_array_equal(model.weight0.grad, [np.nan, 3.0])
+    np.testing.assert_array_equal(model.weight1.grad, [30.0, 40.0])

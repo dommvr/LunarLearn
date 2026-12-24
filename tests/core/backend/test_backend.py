@@ -250,6 +250,56 @@ def test_cpu_seed_applies_once_on_first_gpu_use(lunar, gpu, first_use):
     np.testing.assert_array_equal(gpu.random.random_sample(4).get(), expected.random_sample(4).get())
 
 
+def test_cpu_rng_restore_defers_cupy(lunar, monkeypatch, tmp_path):
+    import lunarlearn
+    from lunarlearn.core.backend import backend
+
+    lunar.set_seed(123)
+    np.random.normal(size=3)
+    path = tmp_path / "rng.npz"
+    lunarlearn.save({"rng": backend._rng_state()}, path)
+    lunar.set_seed(5)
+    state = lunarlearn.load(path)["rng"]
+
+    def unexpected_cuda():
+        pytest.fail("Restoring a pending seed on CPU must not access CUDA")
+
+    monkeypatch.setattr(backend, "gpu_available", unexpected_cuda)
+    monkeypatch.setattr(backend, "_apply_pending_seed", unexpected_cuda)
+    backend._set_rng_state(state)
+    assert backend._CUPY_SEED_PENDING is True
+    np.testing.assert_equal(backend._rng_state(), state)
+
+
+@pytest.mark.gpu
+def test_cpu_rng_restore_on_gpu(lunar, gpu):
+    from lunarlearn.core.backend import backend
+    from lunarlearn.data.dataloader.dataloader import DataLoader
+
+    backend.use_cpu()
+    backend.set_dtype("float32")
+    backend.set_seed(123)
+    state = backend._rng_state()
+    assert state["cupy_seed_pending"] is True
+    assert state["cupy_seed"] is None
+
+    backend.use_gpu(warmup=False)
+    loader = DataLoader(range(12), batch_size=3, shuffle=True)
+    gpu.random.seed(123)
+    expected_indices = gpu.random.permutation(12).get()
+    expected_noise = gpu.random.normal(size=8, dtype=np.float32).get()
+    for seed in (5, 6):
+        backend.set_seed(seed)
+        gpu.random.random_sample(4)
+        backend._set_rng_state(state)
+        pending = backend._CUPY_SEED_PENDING
+        indices = loader._get_indices()
+        noise = backend.xp.random.normal(size=8, dtype=np.float32).get()
+        np.testing.assert_array_equal(indices, expected_indices)
+        np.testing.assert_array_equal(noise, expected_noise)
+        assert pending is False
+
+
 @pytest.mark.gpu
 def test_set_seed_on_gpu_resets_both_generators_immediately(lunar, gpu):
     lunar.use_gpu(warmup=False)

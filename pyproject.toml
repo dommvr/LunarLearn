@@ -11,7 +11,7 @@ dependencies = ["numpy", "pyyaml"]
 [project.optional-dependencies]
 gpu = ["cupy-cuda12x"]
 regex = ["regex"]
-dev = ["pytest", "ruff", "scikit-learn", "torch", "regex"]
+dev = ["pytest", "pytest-xdist", "ruff", "scikit-learn", "torch", "regex"]
 
 [tool.setuptools.packages.find]
 include = ["lunarlearn", "lunarlearn.*"]

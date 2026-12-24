@@ -1,12 +1,32 @@
-class EarlyStopping:
+import math
+import warnings
+
+from .callback import Callback
+
+
+class EarlyStopping(Callback):
+    """Stop after consecutive epochs without a significant improvement.
+
+    NaN counts as a miss, including in the first epoch. Infinities compare
+    normally. If every score is NaN, the final weights stay in place.
+    With restoration enabled, best_weights holds a copy of the best model
+    state. An exception interrupts training without restoring that snapshot,
+    which remains available until the next train() call.
+
+    Args:
+        monitor (str): Metric name, default 'val_loss'.
+        mode (str): 'min' (default) or 'max'.
+        patience (int): Misses before stopping, default 5. Zero stops on
+            the first miss.
+        min_delta (float): Improvement must exceed this margin, default 0.
+        restore_best_weights (bool): Restore the best model snapshot at
+            train end, even without an early stop (default True).
+
+    Raises:
+        ValueError: If mode is unknown.
+    """
+
     def __init__(self, monitor='val_loss', mode='min', patience=5, min_delta=0.0, restore_best_weights=True):
-        """
-        monitor: str, metric to monitor (e.g., 'val_loss')
-        mode: 'min' or 'max' (lower is better for loss, higher is better for accuracy)
-        patience: int, number of epochs with no improvement after which training stops
-        min_delta: float, minimum change to qualify as improvement
-        restore_best_weights: bool, whether to restore the best model at the end
-        """
         self.monitor = monitor
         self.mode = mode
         self.patience = patience
@@ -16,35 +36,39 @@ class EarlyStopping:
         self.best = None
         self.wait = 0
         self.stopped_epoch = 0
-        self.stop_training = False
-        self.best_weights_path = None
+        self.best_weights = None
 
         if mode not in ['min', 'max']:
-            raise ValueError("mode must be 'min' or 'max'")
+            raise ValueError(f"mode must be 'min' or 'max', got {mode!r}")
         self.monitor_op = (lambda a, b: a < b - self.min_delta) if mode == 'min' else (lambda a, b: a > b + self.min_delta)
 
-    def on_epoch_end(self, epoch, logs, model):
+    def on_train_start(self, trainer, **logs):
+        """Start a fresh patience window for this train() call."""
+        self.best = None
+        self.wait = 0
+        self.stopped_epoch = 0
+        self.best_weights = None
+
+    def on_epoch_end(self, trainer, **logs):
+        """Track improvements and request a stop when patience runs out."""
         current = logs.get(self.monitor)
         if current is None:
-            return  # nothing to monitor
+            warnings.warn(f"EarlyStopping skipped missing metric {self.monitor!r}", stacklevel=2)
+            return
 
-        if self.best is None or self.monitor_op(current, self.best):
+        if not math.isnan(current) and (self.best is None or self.monitor_op(current, self.best)):
             self.best = current
             self.wait = 0
             if self.restore_best_weights:
-                # Save current model as best
-                self.best_weights_path = model.save("_early_stopping_best.pkl")  # temporary save
+                # Model snapshots already copy the arrays and leave the RNG alone.
+                self.best_weights = trainer.model.state_dict()
         else:
             self.wait += 1
             if self.wait >= self.patience:
-                self.stopped_epoch = epoch
-                self.stop_training = True
-                print(f"EarlyStopping: stopping at epoch {epoch} (no improvement in {self.patience} epochs)")
-                if self.restore_best_weights and self.best_weights_path:
-                    model.load(self.best_weights_path)
-                    print("EarlyStopping: restored best model weights")
+                self.stopped_epoch = logs["epoch"]
+                trainer.stop_training = True
 
-    def on_train_end(self, epoch, logs, model):
-        if self.stop_training:
-            return True  # signal to stop training
-        return False
+    def on_train_end(self, trainer, **logs):
+        """Restore the best model if a monitored value was available."""
+        if self.restore_best_weights and self.best_weights is not None:
+            trainer.model.load_state_dict(self.best_weights)

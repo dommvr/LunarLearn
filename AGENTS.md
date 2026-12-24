@@ -22,7 +22,7 @@ To nie jest zamiennik PyTorcha. Nie dodawaj funkcji „na zapas”.
 - **`docs/PLAN.md`** — fazy, zadania i prompty. Wykonuj tylko zadanie, które dostałeś.
 - **`docs/plans/<ID>.md`** — zaakceptowane plany zadań [PLAN], przekazywane między agentami (sekcja 8).
   Format i cykl życia: `docs/plans/README.md`.
-- **`docs/archive/F0-F1.md`** i **`docs/archive/F2.md`** — zamknięte wpisy z F0–F2: weryfikacje, naprawione K, rozpatrzone Z i stare prompty.
+- **`docs/archive/F0-F1.md`**, **`docs/archive/F2.md`**, **`docs/archive/F3.md`** i **`docs/archive/F4.md`** — zamknięte wpisy z F0–F4: weryfikacje, naprawione K, rozpatrzone Z i stare prompty.
   Nie czytaj ich na starcie. Wyszukaj w nich konkretny numer, gdy prompt albo wpis do niego odsyła.
 - **`docs/REMOTE_GPU.md`** — zdalne GPU (RTX 4090 na RunPod): kroki właściciela i działanie `scripts/remote_gpu.py`.
   Zasady dla agenta są w §4.1.
@@ -61,6 +61,7 @@ conda activate lunarlearn
 python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -e ".[dev]"                                   # instalacja w trybie edytowalnym
 pytest                                                     # szybkie testy (domyślnie bez slow/gpu/network)
+pytest -n 4 --dist loadfile                                # to samo w 4 procesach (pytest-xdist), ok. 1 min zamiast 2
 pytest -m "gpu and not slow"                               # testy GPU lokalnie (CuPy + karta NVIDIA); pełne -m gpu na podzie (§4.1)
 pytest -m slow                                             # testy zbieżności / treningu
 pytest tests/core/test_ops_c.py -k matmul -x               # wąsko, podczas pracy
@@ -70,6 +71,9 @@ ruff check lunarlearn tests                                # lint
 W środowisku z bibliotekami CUDA 12 pakiet CuPy można doinstalować
 poleceniem `pip install -e ".[gpu]"`. Polecenie użyte na stanowisku oraz wynik weryfikacji GPU są w
 `docs/STATUS.md`.
+
+Pełny szybki przebieg na CPU uruchamiaj przez `pytest -n 4 --dist loadfile` (F5.0). Zwykły `pytest` daje ten sam wynik i wystarcza, gdy brakuje pakietu
+`pytest-xdist` (np. na podzie do następnego `setup`). Testów `gpu` nie zrównoleglaj przez `-n` bez pomiaru: procesy dzielą jedną kartę z 6 GB pamięci.
 
 Jeśli `pytest` zgłasza `PermissionError` dla katalogu `pytest-of-<użytkownik>` (np. w sandboksie Claude Code),
 uruchom go z `--basetemp=<katalog tymczasowy sesji>`; nie zmieniaj z tego powodu testów ani konfiguracji.
@@ -221,6 +225,22 @@ Projekt ma gotowy szkielet. **Rozbudowuj go i naprawiaj w miejscu — nie wymyś
 - Nowa funkcja (typ F) też powstaje na istniejącym szkielecie: najpierw sprawdź, czy w repo nie ma już
   częściowej implementacji, klasy bazowej albo pomocnika, który można wykorzystać.
 
+### 6.1a. Optymalizacja przy okazji zadania (D-147)
+
+W zadaniach N, T+N, F i E przyspiesz też kod, którego dotyczy zadanie, jeśli nie wymaga to dużych zmian. Najpierw poprawność, potem szybkość.
+
+- **Czego szukać:** pętli Pythona po cechach, próbkach, klasach lub klastrach, odczytów hosta w pętli (`float(...)`, `int(...)`, `if` na tablicy GPU),
+  wycinania maską tam, gdzie wystarczy mnożenie przez maskę, wartości liczonych od nowa w każdym obrocie i zbędnych kopii (`Tensor(arr)` kopiuje).
+- **Osobny commit** po naprawie i zielonych testach: `<ID>: speed up …`. Wyjątek: fragment, który naprawa i tak pisze od nowa, od razu napisz w szybszej postaci.
+- **Granice.** Zmiana jest lokalna, nie rusza publicznego API ani testów, a kod zostaje co najmniej tak samo czytelny. Komentarz wyjaśnia matematykę
+  i to, dlaczego tak jest szybciej. Zachowaj wybór przy remisach, kolejność losowań i przypadki brzegowe. Różnice zaokrągleń są dozwolone
+  w tolerancji testów. Sprawdź też pamięć: jedna duża operacja nie może tworzyć tablicy, która nie zmieści się przy realnych danych.
+- **Pomiar** przed i po, na CPU i GPU, skryptem poza repo (mediana z kilku powtórzeń, na GPU z synchronizacją). Zmiana zostaje, gdy na CPU albo GPU
+  skraca czas o co najmniej ok. 20%, a na drugim urządzeniu nie wydłuża go o ponad 3%. Tabelę przed/po z urządzeniem i wersją kodu zapisz w STATUS.md. Bez zysku cofnij zmianę i zapisz to jednym zdaniem.
+- **Zapisz jako `Z-xxx`, zamiast robić:** zmianę wielu plików lub struktury klas, własne kernele (F8), zmianę wyników przy tym samym ziarnie
+  oraz optymalizacje w `core/`, `amp/` i `Trainer`, których prompt nie wymienia (od nich zależy cała biblioteka, a zmierzyło je F4.10).
+- Prompt może wskazać konkretne miejsca. Nie jest to lista zamknięta, ale nie szukaj optymalizacji w kodzie poza zakresem zadania.
+
 ### 6.2. Komentarze, docstringi i komunikaty — po angielsku (D-017)
 
 Wszystko, co trafia do kodu, jest **po angielsku**: docstringi, komentarze, komunikaty błędów i ostrzeżeń,
@@ -245,7 +265,9 @@ Wszystko, co trafia do kodu, jest **po angielsku**: docstringi, komentarze, komu
 ## 7. Koniec zadania — obowiązkowy raport
 
 Zanim skończysz:
-1. Uruchom szybkie testy (`pytest`) i `ruff check`. Podaj wynik (liczby passed/failed/xfailed).
+1. Uruchom szybkie testy (`pytest -n 4 --dist loadfile` albo `pytest`, §4) i `ruff check`. Podaj wynik (liczby passed/failed/xfailed).
+   Zadanie N albo T+N, które zmienia rdzeń (`core/`, `amp/`) albo `Trainer`, oraz każdy przegląd C uruchamia też wszystkie wolne testy CPU:
+   `pytest -m "slow and not gpu and not network"` (ok. 2 min, D-141). Domyślny zestaw ich nie obejmuje, a K-656 wykryły tylko one.
 2. Zaktualizuj `docs/STATUS.md`: §1 (następne zadanie), poziomy modułów, zamknięte/nowe `K-xxx`,
    dziennik decyzji, pytania do właściciela (§4.2, `Q-xxx`) oraz **sugestie zmian planu (§8, `Z-xxx`)**,
    np. „zadanie F3.2 jest za duże — podzielić na…”, „wzorzec błędu X powtarza się w 20 plikach — warto zrobić

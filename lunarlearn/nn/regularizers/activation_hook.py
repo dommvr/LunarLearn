@@ -1,33 +1,26 @@
-from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer
-from lunarlearn.core import Tensor
+from lunarlearn.nn.regularizers.base_regularizer import ActivityRegularizer
 
-class ActivationHook(BaseRegularizer):
+
+class ActivationHook(ActivityRegularizer):
     """
-    Flexible user-defined regularizer on layer activations, weights, or attributes.
+    User-defined penalty on the output of a layer.
+
+    Set it as ``layer.activity_regularizer``. In each training forward pass
+    with gradients enabled the layer calls ``func(A)`` with its output A
+    (after activation) and adds the returned scalar to the training loss
+    (D-127). Use ops on A so that the penalty keeps its gradient.
+
+    Args:
+        func (callable): ``func(A) -> Tensor`` returning a scalar penalty.
 
     Example:
-        reg = ActivationHookRegularizer(lambda A: 1e-4 * ops.mean(A ** 2))
-        dense_layer.regularizer = reg
+        >>> layer = Dense(16, activation="relu")
+        >>> layer.activity_regularizer = ActivationHook(lambda A: 1e-4 * ops.mean(A ** 2))
     """
     def __init__(self, func):
-        """
-        Args:
-            func (callable): penalty function, either:
-                func(layer) -> Tensor
-                or func(A) -> Tensor
-        """
         super().__init__()
         self.func = func
 
-    def loss(self, param):
-        return Tensor(0.0)
-
-    def __call__(self, layer):
-        # Try full-layer callable first
-        try:
-            return self.func(layer)
-        except TypeError:
-            # Fallback: assume callable expects activations only
-            if hasattr(layer, "A") and layer.A is not None:
-                return self.func(layer.A)
-            return Tensor(0.0)
+    def activity_loss(self, output, inputs, layer, *args, **kwargs):
+        """Return func(output), ignoring the remaining arguments of the layer call (D-136)."""
+        return self.func(output)

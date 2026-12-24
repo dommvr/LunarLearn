@@ -1,66 +1,43 @@
-from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer
-from lunarlearn.core import Tensor, ops
+from lunarlearn.core import ops
+from lunarlearn.nn.regularizers.base_regularizer import ActivityRegularizer
 
 
-class FisherLogit(BaseRegularizer):
+class FisherLogit(ActivityRegularizer):
     """
-    Fisher (logit) trace proxy regularizer.
+    Fisher (logit) trace proxy penalty on output probabilities.
 
-    Penalizes sum_k p_k(1 - p_k) per sample (trace of Fisher w.r.t. logits).
-    Requires only forward probabilities (e.g., after softmax or sigmoid).
-    Does NOT require higher-order gradients.
+    Set it as ``activity_regularizer`` of the layer that outputs probabilities,
+    for example ``Dense(C, activation="softmax")`` or ``Dense(1, activation="sigmoid")``.
+    For probabilities p of shape (N, C) the trace of the Fisher information
+    with respect to the logits is, per sample,
+
+        t_n = sum_k p_nk (1 - p_nk)
+
+    and the penalty is lam * mean_n(t_n) ('mean') or lam * sum_n(t_n) ('sum').
+    Only the forward probabilities are needed, no higher-order gradients.
 
     Args:
-        lam (float): Strength of the regularization.
-        attr (str): Name of the activation attribute on the last layer to read
-                    probabilities from. Default 'A' (common in your layers).
-        reduce (str): 'mean' or 'sum' over batch.
+        lam (float): Strength of the regularization (default: 1e-4).
+        reduce (str): 'mean' (default) or 'sum' over the batch.
+
+    Raises:
+        ValueError: If reduce is not 'mean' or 'sum'.
     """
-    def __init__(self, lam: float = 1e-4, attr: str = "A", reduce: str = "mean"):
+    def __init__(self, lam: float = 1e-4, reduce: str = "mean"):
         super().__init__()
         self.lam = lam
-        self.attr = attr
         if reduce not in ("mean", "sum"):
-            raise ValueError("reduce must be 'mean' or 'sum'")
+            raise ValueError(f"reduce must be 'mean' or 'sum', got {reduce!r}")
         self.reduce = reduce
 
-    def __call__(self, model):
+    def activity_loss(self, output, inputs, layer, *args, **kwargs):
+        """Return lam * reduce_n(sum_k p_nk (1 - p_nk)) for probabilities p = output.
+
+        The penalty has the device and dtype of ``output``, whichever backend
+        is active (D-136). Remaining arguments of the layer call are ignored.
         """
-        Compute model-level Fisher proxy by inspecting the last layer outputs.
-
-        Returns:
-            Tensor: scalar regularization term (autograd-compatible).
-        """
-        # Try to find the last leaf-like module that has an activation tensor
-        last_layer = None
-        for name, attr in model.__dict__.items():
-            # heuristic: pick the last thing with attribute 'A'
-            if hasattr(attr, self.attr):
-                last_layer = attr
-
-        if last_layer is None:
-            # Fallback: try model-level 'A' (if you stash it on the model)
-            if hasattr(model, self.attr):
-                probs = getattr(model, self.attr)
-            else:
-                # Nothing to regularize against
-                return Tensor(0.0)
-        else:
-            probs = getattr(last_layer, self.attr, None)
-            if probs is None:
-                return Tensor(0.0)
-
-        # probs expected shape (N, C) or (N, 1) after sigmoid/softmax
-        # fisher trace per sample: sum p(1-p)
-        one = Tensor(1.0, requires_grad=False, dtype=probs.dtype)
-        per_sample = ops.sum(probs * (one - probs), axis=-1)  # (N,)
-
-        if self.reduce == "mean":
-            reg = ops.mean(per_sample)
-        else:
-            reg = ops.sum(per_sample)
-
+        # A Python scalar takes the device and dtype of output, unlike Tensor(1.0),
+        # which would be created on the active device.
+        per_sample = ops.sum(output * (1.0 - output), axis=-1)  # (N, C) -> (N,)
+        reg = ops.mean(per_sample) if self.reduce == "mean" else ops.sum(per_sample)
         return reg * self.lam
-
-    # NOTE: we do not override .loss(param) here intentionally — this
-    # regularizer is about *outputs*, not per-parameter penalties.

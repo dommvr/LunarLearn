@@ -1,3 +1,4 @@
+from functools import partial
 from math import prod
 
 import lunarlearn.core.backend.backend as backend
@@ -60,19 +61,85 @@ class BaseRegularizer(Stateful):
             raise ValueError("combine_mode must be 'override' or 'additive'")
         self.combine_mode = combine_mode
 
+    def _state_items(self):
+        for name, value in vars(self).items():
+            if isinstance(value, (BaseRegularizer, int, float, str, bool)) or backend.is_array(value):
+                yield name, value
+            elif isinstance(value, list) and all(isinstance(r, BaseRegularizer) for r in value):
+                yield name, value
+
     def state_dict(self):
-        """Return a dictionary of scalar and array settings."""
-        out = {"combine_mode": self.combine_mode}
-        for k, v in self.__dict__.items():
-            if isinstance(v, (int, float, str, bool)) or backend.is_array(v):
-                out[k] = v
+        """Return flat settings and nested, typed states for component penalties.
+
+        Only children carry type tags so simple penalties retain their original
+        format. List order distinguishes repeated terms of the same type.
+        """
+        out = {}
+        for name, value in self._state_items():
+            if isinstance(value, BaseRegularizer):
+                out[name] = value._component_state()
+            elif isinstance(value, list):
+                out[name] = [r._component_state() for r in value]
+            else:
+                out[name] = value
         return out
-    
+
+    def _component_state(self):
+        return {"_type": type(self).__name__, **self.state_dict()}
+
     def load_state_dict(self, state):
-        """Restore recognized settings from a state dictionary."""
-        for name, value in state.items():
-            if hasattr(self, name):
-                setattr(self, name, value)
+        """Restore settings from a dict, retaining children for legacy mode-only states.
+
+        Raises:
+            ValueError: A component has a different type, position or structure.
+                Validation precedes all changes.
+        """
+        from lunarlearn.nn.module import _StateLoad
+
+        plan = _StateLoad(strict=True)
+        self._plan_load(plan, state, "")
+        plan.finish()
+
+    def _plan_load(self, plan, state, prefix):
+        """Check child identities before scheduling any setting changes."""
+        path = prefix.rstrip(".") or type(self).__name__
+        if not isinstance(state, dict):
+            raise ValueError(f"Expected a penalty state dict at '{path}'")
+        if "_type" in state and state["_type"] != type(self).__name__:
+            raise ValueError(f"Expected {type(self).__name__} at '{path}', got {state['_type']}")
+        state = {k: v for k, v in state.items() if k != "_type"}
+        plan.check_copy(id(self), path, state)
+        fields = dict(self._state_items())
+        for name in state.keys() - fields.keys():
+            raise ValueError(f"Unexpected penalty field at '{prefix}{name}'")
+        legacy = state.keys() == {"combine_mode"}
+        for name, current in fields.items():
+            key = prefix + name
+            if name not in state:
+                if isinstance(current, (list, BaseRegularizer)) and not legacy:
+                    raise ValueError(f"Missing component at '{key}'")
+                continue
+            value = state[name]
+            if isinstance(current, list):
+                if not isinstance(value, list) or len(value) != len(current):
+                    raise ValueError(f"Expected {len(current)} components at '{key}'")
+                for i, (child, saved) in enumerate(zip(current, value, strict=True)):
+                    child._plan_component(plan, saved, f"{key}.{i}")
+            elif isinstance(current, BaseRegularizer):
+                current._plan_component(plan, value, key)
+            else:
+                if isinstance(current, (int, float)) and not isinstance(value, (int, float)):
+                    raise ValueError(f"Expected a numeric setting at '{key}', got {value!r}")
+                if isinstance(value, (dict, list)) or (
+                    name == "combine_mode" and value not in ("override", "additive")
+                ):
+                    raise ValueError(f"Invalid penalty setting at '{key}': {value!r}")
+                plan.writes.append(partial(setattr, self, name, value))
+
+    def _plan_component(self, plan, state, path):
+        if not isinstance(state, dict) or "_type" not in state:
+            raise ValueError(f"Missing component type at '{path}'")
+        self._plan_load(plan, state, path + ".")
 
     def _regularizers(self, model):
         """Yield active (parameter, regularizer) pairs in model order."""
@@ -150,9 +217,100 @@ class BaseRegularizer(Stateful):
         """
         return Tensor(0.0)
 
+    def activity_loss(self, output, inputs, layer, *args, **kwargs):
+        """Return the penalty for one training forward of a layer (D-127).
+
+        BaseLayer.__call__ calls this method on ``layer.activity_regularizer``
+        right after the forward pass, in training mode with gradients enabled.
+
+        Args:
+            output (Tensor): Output of the layer, after its activation.
+            inputs: First positional input of the layer call.
+            layer (BaseLayer): The layer that produced ``output``.
+            *args, **kwargs: Remaining arguments of the layer call, passed
+                only when the call has any (D-136).
+
+        Returns:
+            Tensor: Scalar penalty connected to the graph of ``output``.
+
+        Raises:
+            TypeError: Always for weight penalties, which belong in
+                ``layer.regularizer`` or ``Trainer.regularization``.
+        """
+        raise TypeError(
+            f"{type(self).__name__} penalizes weights, not layer outputs. "
+            "Set it as layer.regularizer or pass it to Trainer.regularization()."
+        )
+
     def __add__(self, other):
         from lunarlearn.nn.regularizers.composite import CompositeRegularizer
         return CompositeRegularizer([self, other])
 
     def __or__(self, other):
         return self.__add__(other)
+
+
+class ActivityRegularizer(BaseRegularizer):
+    """
+    Base for penalties on layer outputs, set as ``layer.activity_regularizer`` (D-127).
+
+    The layer computes the penalty once per training forward pass with
+    gradients enabled, from its own output, and keeps it until
+    ``Module.pop_activity_penalties()`` collects it. Trainer adds the sum of
+    these penalties to the loss before backward, together with the global
+    weight regularizer. No penalty arises in evaluation mode or in no_grad().
+
+    Subclasses implement ``activity_loss(output, inputs, layer, *args, **kwargs)``.
+    ``inputs`` is the first positional input of the layer call, and the
+    remaining call arguments (for example ``initial_state`` of a recurrent
+    layer) follow only when the call has any (D-136). A subclass with the
+    older signature ``activity_loss(output, inputs, layer)`` keeps working on
+    layers called with the input alone. Penalties that may run on layers
+    with extra arguments should accept and ignore them, like Activity, or
+    use them, like Noise in 'consistency' mode, which repeats the call.
+
+    During the second forward pass of ``Noise(mode="consistency")`` no layer
+    collects a penalty, so penalties of child layers count once per call.
+
+    They are not weight penalties: ``loss`` and ``__call__`` raise TypeError
+    instead of returning a silent zero.
+    """
+    def loss(self, param):
+        """Raise TypeError: output penalties do not apply to single weights."""
+        raise TypeError(self._misuse_message())
+
+    def __call__(self, model):
+        """Raise TypeError: output penalties are not global model penalties."""
+        raise TypeError(self._misuse_message())
+
+    def _misuse_message(self):
+        return (
+            f"{type(self).__name__} penalizes layer outputs. Set it as "
+            "layer.activity_regularizer instead of layer.regularizer or Trainer.regularization()."
+        )
+
+    def activity_loss(self, output, inputs, layer, *args, **kwargs):
+        """Return a scalar penalty for the layer output. See BaseRegularizer.activity_loss."""
+        raise NotImplementedError
+
+
+def _check_penalty_roles(model):
+    """Raise TypeError if an output penalty is set as a weight penalty (D-136).
+
+    Weight penalties of a layer (``layer.regularizer``) or of a parameter
+    (``param.regularizer``) are evaluated only through a global regularizer,
+    so an ActivityRegularizer placed there would otherwise be ignored without
+    an error. Trainer.train calls this check once lazy layers have created
+    their parameters, before on_train_start, with or without a global penalty.
+
+    Args:
+        model (Module): Model whose parameters and their layers are checked.
+
+    Raises:
+        TypeError: With the hint of ActivityRegularizer, naming the parameter.
+    """
+    for name, desc in model.named_parameters(with_layer=True):
+        for owner, attribute in ((desc["param"], "parameter"), (desc.get("layer"), "layer")):
+            penalty = getattr(owner, "regularizer", None)
+            if isinstance(penalty, ActivityRegularizer):
+                raise TypeError(f"{penalty._misuse_message()} Found as the {attribute} regularizer of '{name}'.")

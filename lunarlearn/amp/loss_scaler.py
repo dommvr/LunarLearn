@@ -1,5 +1,57 @@
+import numpy as np
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
+
+
+def _parameters_with_grad(model, *, include_frozen=False):
+    """Match the optimizer's freeze rules unless unscaling all gradients."""
+    for entry in model.parameters(with_layer=True):
+        if isinstance(entry, dict):
+            param, layer = entry["param"], entry.get("layer")
+        else:
+            param, layer = entry, None
+        if getattr(param, "grad", None) is None:
+            continue
+        if include_frozen or not (getattr(param, "frozen", False) or getattr(layer, "frozen", False)):
+            yield param
+
+
+def _read_scalars(values):
+    """Copy 0-d arrays to the host with one transfer per device.
+
+    CuPy starts kernels without waiting for their results. Reading a value, also
+    through bool(x) or float(x), makes the host wait until the GPU has finished
+    all earlier work, and then the GPU waits for new kernels. One read per
+    parameter therefore stops the training step once per parameter. Stacking
+    the results on the device first leaves a single wait, however many there are.
+
+    Args:
+        values (list): Scalar NumPy or CuPy arrays. Values on one device share a dtype.
+
+    Returns:
+        list: Python numbers in the order of `values`.
+    """
+    result = [None] * len(values)
+    for device in ("cpu", "gpu"):
+        index = [i for i, value in enumerate(values) if backend.device_of(value) == device]
+        if not index:
+            continue
+        # NumPy reductions return scalars rather than arrays, so only CuPy values name their module.
+        xp = np if device == "cpu" else backend.get_array_module(values[index[0]])
+        numbers = backend.to_device(xp.stack([values[i] for i in index]), "cpu").tolist()
+        for i, number in zip(index, numbers, strict=True):
+            result[i] = number
+    return result
+
+
+def _all_finite(gradients):
+    """Return whether all arrays are free of NaN and infinity, with one read per device.
+
+    A sum can overflow even when every individual gradient is finite, so the
+    elements are tested before the reduction.
+    """
+    return all(_read_scalars([backend.get_array_module(g).isfinite(g).all() for g in gradients]))
 
 
 class BaseLossScaler:
@@ -73,42 +125,36 @@ class BaseLossScaler:
                 loss = _cast_arg_to(loss, backend.DTYPE, {})
             return loss * self.scale
 
-    def _iter_grads(self, model):
+    def _iter_grads(self, model, *, include_frozen=False):
         """Yield each gradient array once, even for shared parameters."""
         seen = set()
-        for param_desc in model.parameters(with_layer=True):
-            p = param_desc["param"] if isinstance(param_desc, dict) else param_desc
-            grad = getattr(p, "grad", None)
-            if grad is not None and id(grad) not in seen:
+        for p in _parameters_with_grad(model, include_frozen=include_frozen):
+            grad = p.grad
+            if id(grad) not in seen:
                 seen.add(id(grad))
                 yield grad
 
     def check_if_safe(self, model) -> bool:
-        """Return True if every element of the model's gradients is finite.
+        """Return True if all gradients of unfrozen parameters are finite.
 
         Args:
             model (Module): Model whose parameters hold NumPy or CuPy gradients.
         """
-        for grad in self._iter_grads(model):
-            xp = backend.get_array_module(grad)
-            # A sum can overflow even when every individual gradient is finite.
-            if not xp.isfinite(grad).all():
-                return False
-        return True
+        return _all_finite(self._iter_grads(model))
     
     def unscale_grads(self, model) -> bool:
-        """Divide finite gradients by the loss scale in place.
+        """Divide all gradients, including frozen ones, by the scale on a safe step.
 
         Args:
             model (Module): Model with gradients of the scaled loss.
 
         Returns:
-            bool: True if safe to step. Non-finite gradients leave all arrays
-            unchanged and return False.
+            bool: True if safe to step. Non-finite gradients on unfrozen parameters
+            leave all arrays unchanged and return False.
         """
         if not self.check_if_safe(model):
             return False
-        for grad in self._iter_grads(model):
+        for grad in self._iter_grads(model, include_frozen=True):
             grad /= self.scale
         return True
 
@@ -199,8 +245,8 @@ class DynamicLossScaler(BaseLossScaler):
             model (Module): Model with gradients of the scaled loss.
 
         Returns:
-            bool: True if gradients are finite (safe to proceed with optimizer step),
-                  False if overflow was detected (optimizer step should be skipped).
+            bool: True if all unfrozen gradients are finite. Otherwise skip
+                the optimizer step and leave all gradients unchanged.
         """
         ready = super().unscale_grads(model)
         self._found_inf = self._found_inf or not ready

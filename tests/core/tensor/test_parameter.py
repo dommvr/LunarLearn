@@ -7,6 +7,31 @@ from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 
 
+def test_requires_grad_reads_master(lunar):
+    p = lunar.Parameter([1.5], requires_grad=False)
+    p.master.requires_grad_(True)
+    assert p.requires_grad is True
+    assert p.state_dict()["requires_grad"] is True
+
+
+def test_requires_grad_controls_backward(lunar):
+    p = lunar.Parameter([[0.5, -2.0]])
+    weight = to_torch(p.data)
+    for enabled in (False, True):
+        p.requires_grad = enabled
+        weight.requires_grad_(enabled)
+        x = lunar.Tensor([[1.0], [3.0]], requires_grad=True)
+        ref = to_torch(x, requires_grad=True)
+        (x * p.to_compute()).sum().backward()
+        (ref * weight).sum().backward()
+        assert_close_torch(x.grad, ref.grad)
+        if enabled:
+            assert_close_torch(p.grad, weight.grad)
+        else:
+            assert p.grad is weight.grad is None
+        assert p.master.requires_grad is enabled
+
+
 @pytest.mark.parametrize("source", ["array", "tensor", "list"])
 def test_parameter_rejects_complex_data(lunar, source):
     data = np.array([0.3 + 0.7j], dtype=np.complex64)
@@ -280,3 +305,17 @@ def test_loading_parameter_state_updates_master_and_future_compute(lunar, requir
         (compute * compute).sum().backward()
         (reference * reference).sum().backward()
         assert_close_torch(target.grad, reference.grad)
+
+
+@pytest.mark.parametrize("field", ["master_data", "master_grad"])
+@pytest.mark.parametrize("saved", [(1,), (2, 3)])
+def test_parameter_load_shape_mismatch(lunar, field, saved):
+    target = lunar.Parameter(np.arange(3.), requires_grad=True)
+    target.grad = np.full(3, 2.)
+    state = {"master_data": np.full(3, 7.), field: np.ones(saved)}
+    with pytest.raises(ValueError) as error:
+        target.load_state_dict(state)
+    message = str(error.value)
+    assert field in message and str(saved) in message and "(3,)" in message
+    np.testing.assert_array_equal(target.data, np.arange(3.))
+    np.testing.assert_array_equal(target.grad, np.full(3, 2.))

@@ -242,6 +242,10 @@ def test_evaluate_has_no_graph_or_updates():
 
 def test_dropout_after_validation():
     dropout = Dropout(keep_prob=0.5)
+    dense = Dense(3)
+    # Observe only the training and validation passes, excluding lazy initialization.
+    dropout.initialize((8,))
+    dense.initialize((8,))
     forward = dropout.forward
     outputs = []
 
@@ -251,7 +255,7 @@ def test_dropout_after_validation():
         return result
 
     dropout.forward = observe
-    trainer = Trainer(Sequential(dropout, Dense(3)), SGD(), CrossEntropy())
+    trainer = Trainer(Sequential(dropout, dense), SGD(), CrossEntropy())
     loader = _loader((np.ones((8, 8)), np.arange(8) % 3), 8)
     trainer.train(loader, val_loader=loader, epochs=2)
     assert len(outputs) == 4
@@ -607,3 +611,187 @@ def test_empty_epoch():
     with pytest.raises(ValueError):
         trainer.train([])
     _check_history(trainer, [])
+
+
+@pytest.mark.parametrize("validation", [False, True])
+@pytest.mark.parametrize("accumulation", [1, 2])
+def test_callback_events(validation, accumulation):
+    trainer, layer = _classifier()
+    trainer.gradient_options["accumulation_steps"] = accumulation
+    loader = _loader(_data(7))
+    val = _loader(_data(4)) if validation else None
+    events, metrics = [], []
+    callback = Mock()
+
+    def recorder(source, event):
+        def record(sender, /, **logs):
+            assert sender is trainer
+            events.append((source, event, logs))
+            if source == "hook" and event == "on_batch_start":
+                x, y = logs["X"], logs["y"]
+                logits = F.linear(to_torch(x.data), to_torch(layer.W.data), to_torch(layer.b.data))
+                metrics.append(_metrics(logits, to_torch(y.data)))
+            if event == "on_epoch_end":
+                # Hooks use zero-based indices, History counts completed epochs.
+                row = trainer.history.records[-1]
+                assert row["epoch"] == logs["epoch"] + 1
+                assert logs == dict(row, epoch=logs["epoch"])
+                assert (logs["val_loss"] is not None) == validation
+                assert (logs["val_acc"] is not None) == validation
+
+        return record
+
+    for name in ("on_train_start", "on_epoch_start", "on_batch_start",
+                 "on_batch_end", "on_epoch_end", "on_train_end"):
+        trainer.register_hook(name, recorder("hook", name))
+        setattr(callback, name, recorder("callback", name))
+    trainer.register_callbacks(callback)
+    expected = []
+    for first, target in [(0, 2), (2, 3)]:
+        trainer.train(loader, val, epochs=target)
+        expected.append(("on_train_start", {}))
+        for epoch in range(first, target):
+            expected.append(("on_epoch_start", dict(epoch=epoch)))
+            for batch in range(3):
+                indices = dict(epoch=epoch, batch=batch)
+                expected.append(("on_batch_start", indices))
+                loss, acc = metrics[3 * epoch + batch]
+                expected.append(("on_batch_end", dict(**indices, loss=pytest.approx(loss), acc=pytest.approx(acc))))
+            expected.append(("on_epoch_end", dict(epoch=epoch)))
+        expected.append(("on_train_end", {}))
+
+    assert len(events) == 2 * len(expected)
+    for i, (name, fields) in enumerate(expected):
+        hook, callback_event = events[2 * i:2 * i + 2]
+        assert hook[:2] == ("hook", name)
+        assert callback_event == ("callback", name, hook[2])
+        for key, value in fields.items():
+            assert hook[2][key] == value
+
+
+@pytest.mark.parametrize("stop_at", ["on_batch_end", "on_epoch_end"])
+def test_callback_stop_training(stop_at):
+    trainer, _ = _classifier()
+    loader = _loader(_data(6))
+    events = []
+
+    class Stop:
+        def on_train_start(self, sender, **logs):
+            assert sender.stop_training is False
+
+        def on_epoch_start(self, sender, **logs):
+            pass
+
+        def on_batch_start(self, sender, **logs):
+            pass
+
+        def on_batch_end(self, sender, **logs):
+            events.append((logs["epoch"], logs["batch"]))
+            if stop_at == "on_batch_end" and events[-1] == (2, 0):
+                sender.stop_training = True
+
+        def on_epoch_end(self, sender, **logs):
+            events.append((logs["epoch"], "end"))
+            if stop_at == "on_epoch_end" and logs["epoch"] == 2:
+                sender.stop_training = True
+
+        def on_train_end(self, sender, **logs):
+            events.append("done")
+
+    trainer.register_callbacks([Stop()])
+    for target in (3, 5):
+        events.clear()
+        start = trainer.trained_epochs
+        trainer.train(loader, epochs=5)
+        assert trainer.trained_epochs == len(trainer.history.records) == target
+        assert events == [(i, j) for i in range(start, target) for j in (0, 1, "end")] + ["done"]
+
+
+# K-646: host reads per step. A read of a GPU array makes the host wait for the GPU.
+
+
+class _HostReads(np.ndarray):
+    """NumPy array that counts how often its values are turned into Python objects."""
+
+    count = 0
+
+    def __array_wrap__(self, array, context=None, return_scalar=False):
+        # Keep 0-d results as arrays, like CuPy does, so that reading them is counted too.
+        return np.asarray(array).view(_HostReads)
+
+    def __array_function__(self, func, types, args, kwargs):
+        result = super().__array_function__(func, types, args, kwargs)
+        return result.view(_HostReads) if isinstance(result, np.ndarray) else result
+
+    def _read(self):
+        _HostReads.count += 1
+        return self.view(np.ndarray)
+
+    def __bool__(self):
+        return bool(self._read())
+
+    def __float__(self):
+        return float(self._read())
+
+    def item(self, *args):
+        return self._read().item(*args)
+
+    def tolist(self):
+        return self._read().tolist()
+
+
+def _host_reads_per_step(monkeypatch, layers, mixed, options):
+    """Count the host reads of the second of three steps of an MLP with `layers` Dense layers."""
+    model = Sequential(*[Dense(4) for _ in range(layers - 1)], Dense(3))
+    trainer = Trainer(model, SGD(learning_rate=0.01), CrossEntropy())
+    trainer.gradient_options.update(options)
+    counts = []
+
+    if backend.is_gpu():
+        import cupy
+
+        # bool(), float(), item() and tolist() of a CuPy array all go through get().
+        get, reads = cupy.ndarray.get, []
+
+        def counting_get(array, *args, **kwargs):
+            reads.append(array.shape)
+            return get(array, *args, **kwargs)
+
+        monkeypatch.setattr(cupy.ndarray, "get", counting_get)
+        trainer.register_hook("on_batch_start", lambda trainer, **logs: counts.append(len(reads)))
+    else:
+        process = trainer.grad_processor.process
+
+        def process_counted(modules):
+            for p in modules.parameters():
+                p.grad = p.grad.view(_HostReads)
+            return process(modules)
+
+        monkeypatch.setattr(trainer.grad_processor, "process", process_counted)
+        monkeypatch.setattr(_HostReads, "count", 0)
+        trainer.register_hook("on_batch_start", lambda trainer, **logs: counts.append(_HostReads.count))
+
+    x, y = _data(9)
+    trainer.train(_loader((x.astype(backend.DTYPE), y)), train_amp=mixed)
+    assert trainer.trained_steps == 3
+    if mixed:
+        assert all(p.compute.dtype == np.float16 for p in model.parameters())
+    return counts[2] - counts[1]
+
+
+@pytest.mark.parametrize("options", [{}, {"clip_norm": 1e-3}, {"clip_norm_per_layer": 1e-3}],
+                         ids=["default", "clip-norm", "clip-per-parameter"])
+@pytest.mark.parametrize("device,mixed", [
+    pytest.param("cpu", False, id="cpu"),
+    pytest.param("gpu", False, marks=pytest.mark.gpu, id="gpu"),
+    pytest.param("gpu", True, marks=pytest.mark.gpu, id="gpu-amp"),
+])
+def test_host_reads_do_not_grow_with_parameters(request, lunar, monkeypatch, device, mixed, options):
+    if device == "gpu":
+        request.getfixturevalue("gpu_amp")
+        lunar.set_mixed_precision(mixed)
+    few = _host_reads_per_step(monkeypatch, 2, mixed, options)
+    many = _host_reads_per_step(monkeypatch, 20, mixed, options)
+    # At least the finiteness check and the norm statistics need one read each.
+    assert few >= 2
+    assert many == few

@@ -1,10 +1,17 @@
-from lunarlearn.train.metrics.basemetric import BaseMetric
-from lunarlearn.core import Tensor, ops
+from lunarlearn.train.metrics.basemetric import _RegressionMetric
 
 
-class MSE(BaseMetric):
+class MSE(_RegressionMetric):
+    """Mean squared error, uniformly averaged over outputs.
+
+    Predictions and targets are matching (N,) or (N, D) tensors or arrays.
+    """
+
     def __init__(self):
         super().__init__(expect_vector=False)
 
-    def compute(self, preds: Tensor, targets: Tensor, **kwargs):
-        return ops.mean_squared_error(preds, targets)
+    def _sums(self, xp, error, targets):
+        return xp.sum(error**2, axis=0)
+
+    def _result(self, size, sums):
+        return float((sums / size).mean())

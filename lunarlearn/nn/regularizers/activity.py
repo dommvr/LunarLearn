@@ -1,28 +1,44 @@
-from lunarlearn.nn.regularizers.base_regularizer import BaseRegularizer
-from lunarlearn.core import Tensor, ops
+from lunarlearn.core import ops
+from lunarlearn.nn.regularizers.base_regularizer import ActivityRegularizer
 
-class Activity(BaseRegularizer):
+
+class Activity(ActivityRegularizer):
     """
-    Penalizes large activations.
-    Loss = lam * mean(|A|) or lam * mean(A^2)
-    Similar to Keras' `activity_regularizer`.
+    Penalize large layer outputs, like Keras' ``activity_regularizer``.
+
+    Set it as ``layer.activity_regularizer``. In each training forward pass
+    the layer output A (after its activation) gives
+
+        l1: penalty = lam * mean(|A|)
+        l2: penalty = lam * mean(A²)
+
+    with the mean over all elements, batch included (D-127).
+
+    Args:
+        lam (float): Regularization strength (default: 1e-4).
+        mode (str): 'l1' (default) or 'l2', case-insensitive.
+        combine_mode (str): Kept for a common interface with weight
+            penalties: 'override' (default) or 'additive'.
+
+    Raises:
+        ValueError: If mode is unknown.
+
+    Example:
+        >>> layer = Dense(64, activation="relu")
+        >>> layer.activity_regularizer = Activity(1e-3, mode="l1")
     """
     def __init__(self, lam=1e-4, mode="l1", combine_mode="override"):
         super().__init__(combine_mode=combine_mode)
         self.lam = lam
         self.mode = mode.lower()
+        if self.mode not in ("l1", "l2"):
+            raise ValueError(f"Activity mode must be 'l1' or 'l2', got {mode!r}")
 
-    def loss(self, param):
-        # not applied on weights directly
-        return Tensor(0.0)
+    def activity_loss(self, output, inputs, layer, *args, **kwargs):
+        """Return lam * mean(|A|) or lam * mean(A²) for the layer output A.
 
-    def __call__(self, layer):
-        if not hasattr(layer, "A") or layer.A is None:
-            return Tensor(0.0)
-
+        Remaining arguments of the layer call (D-136) are ignored.
+        """
         if self.mode == "l1":
-            return self.lam * ops.mean(ops.abs(layer.A))
-        elif self.mode == "l2":
-            return self.lam * ops.mean(layer.A ** 2)
-        else:
-            raise ValueError(f"Unknown activity regularizer mode: {self.mode}")
+            return self.lam * ops.mean(ops.abs(output))
+        return self.lam * ops.mean(output ** 2)

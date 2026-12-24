@@ -1,10 +1,89 @@
+from copy import deepcopy
+from functools import partial
+from numbers import Integral, Real
+
+import numpy as np
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 from lunarlearn.core.tensor.parameter import Parameter
-import copy
+from lunarlearn.core.tensor.tensor import _check_state_shape
+
+
+def _scope(owner):
+    """Use the model's canonical paths even for temporarily frozen layers."""
+    if owner is None:
+        return []
+    if isinstance(owner, Parameter):
+        return [("self", owner)]
+    return [(name, p) for name, p, _ in owner._named_parameter_members(include_non_trainable=True)]
+
+
+def _counter(value, path):
+    if not isinstance(value, Integral) or isinstance(value, bool):
+        raise ValueError(f"Expected an integer at '{path}', got {value!r}")
+    return int(value)
+
+
+def _copy_like(value, template):
+    """Restore a private buffer on the destination device in its working precision."""
+    return backend.to_device(value, backend.device_of(template)).astype(template.dtype, copy=True)
+
+
+def _setting(name, value, current, path):
+    if name == "enable_weight_decay":
+        if not isinstance(value, bool):
+            raise ValueError(f"Expected a bool at '{path}', got {value!r}")
+        return value
+    if name in ("t", "step_counter"):
+        return _counter(value, path)
+    if backend.is_array(value):
+        if value.shape != () or value.dtype.kind not in "iuf":
+            raise ValueError(f"Expected a real scalar at '{path}', got {value!r}")
+    elif not isinstance(value, Real) or isinstance(value, bool):
+        raise ValueError(f"Expected a real scalar at '{path}', got {value!r}")
+    if backend.is_array(current):
+        return _copy_like(value, current)
+    return value.item() if backend.is_array(value) else value
+
+
+def _load_entry(value, template, path):
+    """Validate a parameter's entire state against its first-step layout."""
+    if isinstance(template, dict):
+        if not isinstance(value, dict):
+            raise ValueError(f"Expected a state dict at '{path}', got {type(value).__name__}")
+        for key in template.keys() - value.keys():
+            raise ValueError(f"Missing optimizer buffer at '{path}.{key}'")
+        for key in value.keys() - template.keys():
+            raise ValueError(f"Unexpected optimizer buffer at '{path}.{key}'")
+        return {k: _load_entry(value[k], item, f"{path}.{k}") for k, item in template.items()}
+    if isinstance(template, list):
+        # Shampoo keeps one matrix per non-singleton axis.
+        if not isinstance(value, list) or len(value) != len(template):
+            raise ValueError(f"Expected a list of {len(template)} items at '{path}'")
+        return [_load_entry(value[i], item, f"{path}.{i}") for i, item in enumerate(template)]
+    if template is None:
+        if value is not None:
+            raise ValueError(f"Expected None at '{path}', got {value!r}")
+        return None
+    if isinstance(template, int):
+        return _counter(value, path)
+    # NumPy arithmetic can turn a zero-dimensional buffer into a NumPy scalar.
+    if not (backend.is_array(value) or isinstance(value, np.generic)) or value.dtype.kind not in "iuf":
+        raise ValueError(f"Expected a real array at '{path}', got {value!r}")
+    _check_state_shape(value, template.shape, path)
+    return _copy_like(value, template)
 
 
 class BaseOptimizer(Stateful):
+    """Manage a learning rate, optional decay and parameter-specific update state.
+
+    Args:
+        learning_rate (float): Base step size before parameter and layer overrides.
+    """
+
+    _saved_fields = ("learning_rate", "enable_weight_decay", "weight_decay", "t")
+
     def __init__(self, learning_rate):
         xp = backend.xp
         self.learning_rate = xp.array(learning_rate, dtype=backend.DTYPE)
@@ -12,42 +91,131 @@ class BaseOptimizer(Stateful):
         self.scheduler = None
         self.enable_weight_decay = False
 
-    def state_dict(self):
-        out = {
-            "learning_rate": self.learning_rate,
-            "enable_weight_decay": self.enable_weight_decay
-        }
+    def state_dict(self, model=None):
+        """Copy optimizer state using model parameter paths as keys.
 
+        Args:
+            model (Module or Parameter, optional): Owner of all updated parameters.
+                May be omitted when there are no parameter buffers.
+
+        Returns:
+            dict: Optimizer type, learning rate, decay settings, applicable counters,
+            optional scheduler and, for stateful optimizers, a mapping from names
+            to buffers under `state`. Constructor options such as betas are excluded.
+
+        Raises:
+            ValueError: A parameter with state has no name in the supplied model.
+
+        Example:
+            saved = optimizer.state_dict(model)
+        """
+        if model is None and getattr(self, "state", None):
+            raise ValueError("Parameter state requires a model. Use optimizer.state_dict(model).")
+        return self._snapshot_state(model, strict=True)
+
+    def _owned_state_dict(self, owner):
+        """Only include buffers belonging to the attaching layer or parameter."""
+        return self._snapshot_state(owner, strict=False)
+
+    def _snapshot_state(self, owner, *, strict):
+        out = {"_type": type(self).__name__}
+        for name in self._saved_fields:
+            if hasattr(self, name):
+                out[name] = getattr(self, name)
+        if hasattr(self, "state"):
+            scope = _scope(owner)
+            if strict:
+                outside = self.state.keys() - {p for _, p in scope}
+                if outside:
+                    shapes = [p.shape for p in outside]
+                    raise ValueError(f"{len(outside)} parameter(s) outside the model have state, shapes: {shapes}")
+            out["state"] = {name: self.state[p] for name, p in scope if p in self.state}
         if self.scheduler is not None:
             out["scheduler"] = self.scheduler.state_dict()
+        # Copy only after replacing live Parameter keys with paths.
+        return deepcopy(out)
 
-        if getattr(self, "weight_decay", None) is not None:
-            out["weight_decay"] = self.weight_decay
-        if getattr(self, "t", None) is not None:
-            out["t"] = self.t
-        if getattr(self, "state", None) is not None:
-            out["state"] = copy.deepcopy(self.state)
+    def load_state_dict(self, state, model=None):
+        """Restore named buffers and settings from an optimizer snapshot.
 
-        return out
+        Args:
+            state (dict): Output of `state_dict` for the same optimizer class.
+            model (Module or Parameter, optional): Destination for named buffers.
+                Run a forward pass first to create lazy parameters. Parameters in
+                this model without saved buffers lose their previous state.
 
-    def load_state_dict(self, state):
-        xp = backend.xp
-        if "learning_rate" in state:
-            self.learning_rate = xp.array(state["learning_rate"], dtype=self.learning_rate.dtype)
-        if "weight_decay" in state:
-            if hasattr(self, "weight_decay"):
-                self.weight_decay = state["weight_decay"]
-        if "enable_weight_decay" in state:
-            self.enable_weight_decay = state["enable_weight_decay"]
-        if "t" in state:
-            if hasattr(self, "t"):
-                self.t = state["t"]
-        if "state" in state:
-            if hasattr(self, "state"):
-                self.state = copy.deepcopy(state["state"])
-        if "scheduler" in state and self.scheduler is not None:
-            self.scheduler.load_state_dict(state["scheduler"])
-    
+        Raises:
+            KeyError: Required state is missing or a key or parameter path is unknown.
+            ValueError: The model is missing for nonempty buffers, the optimizer
+                type differs, or a setting, buffer shape or entry is invalid.
+
+        Example:
+            new_optimizer.load_state_dict(saved, new_model)
+        """
+        from lunarlearn.nn.module import _StateLoad
+
+        plan = _StateLoad(strict=True)
+        self._plan_owned_load(plan, state, "", model)
+        plan.finish()
+
+    def _plan_owned_load(self, plan, state, prefix, owner):
+        """Check settings and bind validated copies to the destination parameters."""
+        kind = type(self).__name__
+        path = prefix.rstrip(".") or kind
+        if not isinstance(state, dict):
+            raise ValueError(f"Expected an optimizer state dict at '{path}', got {type(state).__name__}")
+        if state.get("_type", kind) != kind:
+            raise ValueError(f"Expected {kind} at '{prefix}_type', got {state['_type']!r}")
+
+        fields = [name for name in self._saved_fields if hasattr(self, name)]
+        required = []
+        if hasattr(self, "state"):
+            required.append("state")
+        if self.scheduler is not None:
+            required.append("scheduler")
+        allowed = {"_type", *fields, *required}
+        plan.missing.extend(prefix + k for k in required if k not in state)
+        plan.unexpected.extend(f"{prefix}{k}" for k in state if k not in allowed)
+        settings = {
+            k: _setting(k, state[k], getattr(self, k), prefix + k)
+            for k in fields if k in state
+        }
+        plan.check_copy((id(self), "settings"), path, settings)
+
+        params = {}
+        entries = {}
+        if "state" in required and "state" in state:
+            saved = state["state"]
+            if not isinstance(saved, dict):
+                raise ValueError(f"Expected a dict at '{prefix}state', got {type(saved).__name__}")
+            if saved and owner is None:
+                raise ValueError("Parameter state requires a model. Use optimizer.load_state_dict(state, model).")
+            params = dict(_scope(owner))
+            for name, entry in saved.items():
+                entry_path = f"{prefix}state.{name}"
+                if name not in params:
+                    plan.unexpected.append(entry_path)
+                    plan.hint = " Run a forward pass on models with lazy layers before loading optimizer state."
+                    continue
+                param = params[name]
+                xp = backend.get_array_module(param.data)
+                template = self._init_state(param, xp.zeros_like(param.data))
+                entries[param] = _load_entry(entry, template, entry_path)
+
+        plan.writes.append(partial(self._apply_loaded_state, settings, params.values(), entries))
+        if self.scheduler is not None and "scheduler" in state:
+            self.scheduler._plan_load(plan, state["scheduler"], prefix + "scheduler.")
+
+    def _apply_loaded_state(self, settings, params, entries):
+        for name, value in settings.items():
+            setattr(self, name, value)
+        # Shared optimizers may also hold buffers from other owners.
+        for param in params:
+            if param in entries:
+                self.state[param] = entries[param]
+            else:
+                self.state.pop(param, None)
+
     @staticmethod
     def _unit_reduce_axes(param):
         """Return axes within one output unit, or None for a scalar or vector.
@@ -158,18 +326,23 @@ class BaseOptimizer(Stateful):
         # Decoupled weight decay update
         param.data -= lr * wd * param.data
 
+    def _init_state(self, param, grad):
+        """Return fresh buffers and counters for one parameter and its first gradient."""
+        raise NotImplementedError
+
     def step(self, params):
         """Update parameters based on their gradients."""
         raise NotImplementedError
 
     def zero_grad(self, params):
-        """Clear gradients by setting them to None.
+        """Set every supplied gradient to None, even after tracking stops.
+
+        Frozen parameters can still accumulate gradients during backward.
+        Clear them too so the first update after thawing uses fresh gradients.
 
         Args:
             params (Iterable[Parameter | dict]): Parameters or descriptors
                 from `Module.parameters(with_layer=True)`.
         """
-        for desc in params:
-            param = desc["param"] if isinstance(desc, dict) else desc
-            if isinstance(param, Parameter) and param.requires_grad:
-                param.grad = None
+        for param, _ in self._parameter_entries(params):
+            param.zero_grad()

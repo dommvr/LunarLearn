@@ -1,217 +1,257 @@
+import numpy as np
+
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.core import Tensor
+from lunarlearn.core.tensor.tensor import Tensor
+from lunarlearn.core.tensor import ops
+from lunarlearn.train.metrics.basemetric import _BatchMetric, _arrays
 from typing import Tuple, List
 
 
-def true_positive(preds: Tensor, targets: Tensor, threshold: float = 0.5):
-    xp = backend.xp
-    preds = preds.data
-    targets = targets.data
+def _validate_targets(xp, targets, width=None):
+    """Check labels before comparison so invalid rows cannot silently disappear."""
+    valid = targets >= 0
+    if width is not None:
+        valid &= targets < width
+    if targets.dtype.kind == "f":
+        valid &= xp.isfinite(targets) & (targets == xp.floor(targets))
+    if not valid.all():
+        expected = "nonnegative integers" if width is None else f"integers in [0, {width})"
+        bad = targets[~valid][0]
+        raise ValueError(f"Expected targets to be {expected}, got {bad}. Use dtype=int for class labels.")
 
-    # MULTI-LABEL or BINARY (N, C)
-    if preds.ndim == 2:
-        # infer classes from width
-        C = targets.shape[1]
-        # threshold predictions if not already binary
-        if preds.dtype not in [xp.int32, xp.int64, xp.uint8]:
-            preds_bin = (preds > threshold).astype(int)
-        else:
-            preds_bin = preds
 
-        # per-class TP
-        per_class_tp = xp.sum((preds_bin == 1) & (targets == 1), axis=0)
-        # total TP
-        total_tp = int(xp.sum(per_class_tp))
-
-    # MULTI-CLASS or BINARY with shape (N,)
-    elif preds.ndim == 1:
-        # get number of classes
-        C = int(xp.max(preds.max(), targets.max()) + 1)
-        per_class_tp = xp.zeros(C, dtype=int)
-        # TP per class: prediction must match and equal the class
-        matches = (preds == targets)
-        for c in range(C):
-            per_class_tp[c] = xp.sum(matches & (targets == c))
-        
-        total_tp = int(xp.sum(per_class_tp))
-    
+def _counts(preds, targets, threshold):
+    xp, preds, targets = _arrays(preds, targets)
+    multilabel = targets.ndim == 2 and targets.shape[1] > 1
+    if multilabel:
+        if preds.shape != targets.shape:
+            raise ValueError(f"Expected multilabel scores of shape {targets.shape}, got {preds.shape}")
+        _validate_targets(xp, targets, 2)
+        predicted = preds > threshold if preds.dtype.kind == "f" else preds == 1
+        actual = targets == 1
     else:
-        raise ValueError("Unsupported shape for preds or targets.")
-    
-    return total_tp, per_class_tp
-
-
-def true_negative(preds: Tensor, targets: Tensor, threshold: float = 0.5):
-    xp = backend.xp
-    preds = preds.data
-    targets = targets.data
-
-    # MULTI-LABEL or BINARY (N, C)
-    if preds.ndim == 2:
-        # infer classes from width
-        C = targets.shape[1]
-        # threshold predictions if not already binary
-        if preds.dtype not in [xp.int32, xp.int64, xp.uint8]:
-            preds_bin = (preds > threshold).astype(int)
+        targets = targets.ravel()
+        width = None
+        if preds.ndim == 2 and preds.shape[1] > 1:
+            width = preds.shape[1]
+            labels = preds.argmax(axis=1)
+        elif preds.dtype.kind == "f":
+            width = 2
+            labels = preds.ravel() > threshold
         else:
-            preds_bin = preds
+            labels = preds.ravel()
+        _validate_targets(xp, targets, width)
+        if width is None:
+            width = max(int(labels.max()), int(targets.max())) + 1
+        classes = xp.arange(width)
+        predicted = labels[:, None] == classes
+        actual = targets[:, None] == classes
 
-        # per-class TN
-        per_class_tn = xp.sum((preds_bin == 0) & (targets == 0), axis=0)
-        # total TN
-        total_tn = int(xp.sum(per_class_tn))
-
-    # MULTI-CLASS or BINARY with shape (N,)
-    elif preds.ndim == 1:
-        # get number of classes
-        C = int(xp.max(preds.max(), targets.max()) + 1)
-        per_class_tn = xp.zeros(C, dtype=int)
-        # TN per class: model did NOT predict class c AND true label is NOT class c
-        for c in range(C):
-            per_class_tn[c] = xp.sum((preds != c) & (targets != c))
-        
-        total_tn = int(xp.sum(per_class_tn))
-    
-    else:
-        raise ValueError("Unsupported shape for preds or targets.")
-    
-    return total_tn, per_class_tn
+    tp = (predicted & actual).sum(axis=0)
+    fp = predicted.sum(axis=0) - tp
+    fn = actual.sum(axis=0) - tp
+    counts = backend.to_device(xp.stack((tp, fp, fn)), "cpu")
+    return counts, len(targets), multilabel
 
 
-def false_positive(preds: Tensor, targets: Tensor, threshold: float = 0.5):
-    xp = backend.xp
-    preds = preds.data
-    targets = targets.data
+def _averages(micro, per_class, support):
+    total = support.sum()
+    weighted = float(per_class @ support / total) if total else 0.0
+    return float(micro), float(per_class.mean()), weighted, per_class
 
-    # MULTI-LABEL or BINARY (N, C)
-    if preds.ndim == 2:
-        # infer classes from width
-        C = targets.shape[1]
-        # threshold predictions if not already binary
-        if preds.dtype not in [xp.int32, xp.int64, xp.uint8]:
-            preds_bin = (preds > threshold).astype(int)
+
+class _DecisionMetric(_BatchMetric):
+    def __init__(self, threshold: float = 0.5, eps: float = 1e-12):
+        super().__init__(expect_vector=True)
+        self.threshold = threshold
+        self.eps = eps
+
+    def _statistics(self, preds, targets, **kwargs):
+        return _counts(preds, targets, self.threshold)
+
+    def _merge(self, state, batch):
+        counts, size, multilabel = state
+        extra, n, multi = batch
+        if multilabel != multi:
+            raise ValueError("Cannot combine single-label and multilabel batches.")
+        # A class absent from an earlier batch contributed no TP, FP or FN.
+        width = max(counts.shape[1], extra.shape[1])
+        merged = np.zeros((3, width), dtype=counts.dtype)
+        merged[:, :counts.shape[1]] = counts
+        merged[:, :extra.shape[1]] += extra
+        return merged, size + n, multilabel
+
+    def _result(self, counts, size, multilabel):
+        tp, fp, fn = counts
+        numerator, denominator = self._ratio(tp, fp, fn, size, multilabel)
+        per_class = np.divide(numerator, denominator, out=np.zeros_like(tp, dtype=float), where=denominator != 0)
+        total = denominator.sum()
+        micro = numerator.sum() / total if total else 0.0
+        return _averages(micro, per_class, tp + fn)
+
+
+class _MaskMetric(_DecisionMetric):
+    """Accumulate per-channel TP, FP and FN across images and batches."""
+
+    def _statistics(self, preds, targets, **kwargs):
+        p = preds.data if isinstance(preds, Tensor) else preds
+        t = targets.data if isinstance(targets, Tensor) else targets
+        xp = backend.get_array_module(p, t)
+
+        logits = p.ndim == 4 and t.shape == (p.shape[0], *p.shape[2:])
+        if logits:
+            # Broadcast class IDs over pixels, including channels never predicted.
+            classes = xp.arange(p.shape[1])[None, :, None, None]
+            predicted = p.argmax(axis=1, keepdims=True) == classes
+            actual = t[:, None] == classes
         else:
-            preds_bin = preds
+            if p.shape != t.shape or p.ndim not in (3, 4):
+                raise ValueError(f"Expected matching masks or (N,C,H,W) logits and (N,H,W) labels, "
+                                 f"got {p.shape} and {t.shape}")
+            if p.ndim == 3:
+                # Binary masks score only the foreground.
+                p, t = p[:, None], t[:, None]
+            predicted = p > self.threshold if p.dtype.kind == "f" else p == 1
+            actual = t > 0.5 if t.dtype.kind == "f" else t != 0
+        axes = (0, 2, 3)
+        tp = (predicted & actual).sum(axis=axes)
+        fp = predicted.sum(axis=axes) - tp
+        fn = actual.sum(axis=axes) - tp
+        counts = backend.to_device(xp.stack((tp, fp, fn)), "cpu")
+        return counts, actual.size // actual.shape[1], not logits
 
-        # per-class FP
-        per_class_fp = xp.sum((preds_bin == 1) & (targets == 0), axis=0)
-        # total FP
-        total_fp = int(xp.sum(per_class_fp))
 
-    # MULTI-CLASS or BINARY with shape (N,)
-    elif preds.ndim == 1:
-        # get number of classes
-        C = int(xp.max(preds.max(), targets.max()) + 1)
-        per_class_fp = xp.zeros(C, dtype=int)
-        # FP per class: model did predict class c AND true label is NOT class c
-        for c in range(C):
-            per_class_fp[c] = xp.sum((preds == c) & (targets != c))
-        
-        total_fp = int(xp.sum(per_class_fp))
-    
+def true_positive(preds, targets, threshold: float = 0.5):
+    """Return total and NumPy per-class true positive counts.
+
+    Tensor or array inputs may be labels (N,), scores (N, C) with labels,
+    binary scores (N,) or (N, 1), or matching multilabel matrices (N, C).
+    Binary and multilabel scores must exceed threshold (default 0.5).
+    """
+    counts, _, _ = _counts(preds, targets, threshold)
+    values = counts[0]
+    return int(values.sum()), values
+
+
+def true_negative(preds, targets, threshold: float = 0.5):
+    """Return total and NumPy per-class true negative counts.
+
+    Tensor or array inputs may be labels (N,), scores (N, C) with labels,
+    binary scores (N,) or (N, 1), or matching multilabel matrices (N, C).
+    Binary and multilabel scores must exceed threshold (default 0.5).
+    """
+    counts, size, _ = _counts(preds, targets, threshold)
+    values = size - counts.sum(axis=0)
+    return int(values.sum()), values
+
+
+def false_positive(preds, targets, threshold: float = 0.5):
+    """Return total and NumPy per-class false positive counts.
+
+    Tensor or array inputs may be labels (N,), scores (N, C) with labels,
+    binary scores (N,) or (N, 1), or matching multilabel matrices (N, C).
+    Binary and multilabel scores must exceed threshold (default 0.5).
+    """
+    counts, _, _ = _counts(preds, targets, threshold)
+    values = counts[1]
+    return int(values.sum()), values
+
+
+def false_negative(preds, targets, threshold: float = 0.5):
+    """Return total and NumPy per-class false negative counts.
+
+    Tensor or array inputs may be labels (N,), scores (N, C) with labels,
+    binary scores (N,) or (N, 1), or matching multilabel matrices (N, C).
+    Binary and multilabel scores must exceed threshold (default 0.5).
+    """
+    counts, _, _ = _counts(preds, targets, threshold)
+    values = counts[2]
+    return int(values.sum()), values
+
+
+def _ranking_arrays(preds, targets):
+    xp, preds, targets = _arrays(preds, targets)
+    if xp.isnan(preds).any():
+        raise ValueError("Ranking scores contain NaN. Provide scores without missing values.")
+    if preds.ndim == 1:
+        preds = preds[:, None]
+    if targets.ndim == 1 or targets.shape[1] == 1:
+        _validate_targets(xp, targets, max(2, preds.shape[1]))
+        targets = targets.reshape(-1, 1)
+        if preds.shape[1] > 1:
+            targets = targets == xp.arange(preds.shape[1])
     else:
-        raise ValueError("Unsupported shape for preds or targets.")
-    
-    return total_fp, per_class_fp
+        _validate_targets(xp, targets, 2)
+    if preds.shape != targets.shape:
+        raise ValueError(f"Expected targets matching scores {preds.shape}, got {targets.shape}")
+    return preds, targets
 
 
-def false_negative(preds: Tensor, targets: Tensor, threshold: float = 0.5):
-    xp = backend.xp
-    preds = preds.data
-    targets = targets.data
+class _RankingMetric(_BatchMetric):
+    def __init__(self, eps: float = 1e-12):
+        super().__init__(expect_vector=True)
+        self.eps = eps
 
-    # MULTI-LABEL or BINARY (N, C)
-    if preds.ndim == 2:
-        # infer classes from width
-        C = targets.shape[1]
-        # threshold predictions if not already binary
-        if preds.dtype not in [xp.int32, xp.int64, xp.uint8]:
-            preds_bin = (preds > threshold).astype(int)
-        else:
-            preds_bin = preds
+    def _statistics(self, preds, targets, **kwargs):
+        scores, labels = _ranking_arrays(preds, targets)
+        # Snapshot batches without retaining the graph, device storage or mutable views.
+        return [backend.to_device(scores, "cpu").copy()], [backend.to_device(labels, "cpu").copy()]
 
-        # per-class FN
-        per_class_fn = xp.sum((preds_bin == 0) & (targets == 1), axis=0)
-        # total FN
-        total_fn = int(xp.sum(per_class_fn))
+    def _result(self, score_batches, label_batches):
+        scores = np.concatenate(score_batches)
+        labels = np.concatenate(label_batches)
+        per_class = np.array([self._binary(scores[:, c], labels[:, c], self.eps)
+                              for c in range(scores.shape[1])])
+        micro = self._binary(scores.ravel(), labels.ravel(), self.eps)
+        return _averages(micro, per_class, labels.sum(axis=0))
 
-    # MULTI-CLASS or BINARY with shape (N,)
-    elif preds.ndim == 1:
-        # get number of classes
-        C = int(xp.max(preds.max(), targets.max()) + 1)
-        per_class_fn = xp.zeros(C, dtype=int)
-        # FN per class: model did NOT predict class c AND true label is class c
-        for c in range(C):
-            per_class_fn[c] = xp.sum((preds != c) & (targets == c))
-        
-        total_fn = int(xp.sum(per_class_fn))
-    
-    else:
-        raise ValueError("Unsupported shape for preds or targets.")
-    
-    return total_fn, per_class_fn
+
+def _curve_counts(scores, labels):
+    """Count positives and negatives at each distinct descending threshold."""
+    xp = backend.get_array_module(scores, labels)
+    order = xp.argsort(scores)[::-1]
+    scores = scores[order]
+    # Include the origin and advance only after a complete group of ties.
+    ends = xp.nonzero(scores[:-1] != scores[1:])[0] + 1
+    sizes = xp.concatenate((xp.array([0]), ends, xp.array([scores.size])))
+    positives = xp.concatenate((xp.zeros(1), xp.cumsum(labels[order] == 1)))
+    tp = positives[sizes]
+    return xp, tp, sizes - tp
 
 
 def _binary_auroc(scores, labels, eps=1e-12):
-    xp = backend.xp
-    # Sort by predicted score
-    order = xp.argsort(scores)
-    scores = scores[order]
-    labels = labels[order]
-
-    # Count positives and negatives
-    P = xp.sum(labels == 1)
-    N = xp.sum(labels == 0)
-
-    if P == 0 or N == 0:
-        return 0.5  # undefined, neutral score
-
-    # Compute rank-sum AUROC (Mann–Whitney)
-    # AUROC = (sum of ranks of positive - P*(P+1)/2) / (P*N)
-    ranks = xp.arange(1, len(scores) + 1)
-    pos_ranks = xp.sum(ranks[labels == 1])
-
-    auc = (pos_ranks - P * (P + 1) / 2) / (P * N + eps)
-    return float(auc)
+    """Return ROC area for (N,) scores and binary labels, with half credit for ties."""
+    xp, tp, fp = _curve_counts(scores, labels)
+    if tp[-1] == 0 or fp[-1] == 0:
+        return 0.0
+    # Each new negative ranks below earlier positives and ties the new ones.
+    area = xp.sum(xp.diff(fp) * (tp[:-1] + tp[1:]) / 2)
+    return float(area / (tp[-1] * fp[-1]))
 
 
 def _binary_auprc(scores, labels, eps=1e-12):
-    """
-    Compute AUPRC (average precision) for a binary problem.
-    scores: (N,) predicted probabilities or logits
-    labels: (N,) ground truth 0/1
-    """
-
-    xp = backend.xp
-    # sort by descending score
-    order = xp.argsort(-scores)
-    scores = scores[order]
-    labels = labels[order]
-
-    # cumulative true positives and false positives
-    tp = xp.cumsum(labels == 1)
-    fp = xp.cumsum(labels == 0)
-
-    P = xp.sum(labels == 1)
-    if P == 0:
+    """Return average precision for (N,) scores and binary labels."""
+    xp, tp, fp = _curve_counts(scores, labels)
+    if tp[-1] == 0:
         return 0.0
-
-    precision = tp / (tp + fp + eps)
-    recall = tp / (P + eps)
-
-    # trapezoidal integration under PR curve
-    return float(xp.trapz(precision, recall))
+    precision = tp[1:] / (tp[1:] + fp[1:])
+    # Weight precision by the recall gained at this threshold, including the first.
+    return float(xp.sum(precision * xp.diff(tp)) / tp[-1])
 
 
-def _count_ngrams(tokens: Tensor, n: int):
+def _count_ngrams(tokens, n: int):
+    if isinstance(tokens, Tensor):
+        tokens = tokens.data
+    if hasattr(tokens, "tolist"):
+        tokens = tokens.tolist()
     counts = {}
     for i in range(len(tokens) - n + 1):
-        ngram = tuple(int(x) for x in tokens[i:i+n])
+        ngram = tuple(tokens[i:i+n])
         counts[ngram] = counts.get(ngram, 0) + 1
     return counts
 
 
-def _modified_precision(preds: Tensor, targets: Tensor, n: int):
+def _modified_precision(preds, targets, n: int):
     preds_ngrams = _count_ngrams(preds, n)
     tgt_ngrams = _count_ngrams(targets, n)
 
@@ -256,41 +296,45 @@ def _activation_stats(acts: Tensor, eps: float = 1e-6):
         mu: xp.ndarray, shape (D,)
         cov: xp.ndarray, shape (D, D)
     """
-    xp = backend.xp
-    x = acts.data.astype(xp.float64)
+    return _mean_covariance(_activation_moments(acts), eps)
+
+
+def _activation_moments(acts):
+    """Return sample count, mean and centered scatter, including singletons."""
+    x = acts.data if isinstance(acts, Tensor) else acts
+    xp = backend.get_array_module(x)
+    x = x.astype(xp.float64)
     if x.ndim != 2:
         raise ValueError("FID expects activations of shape (N, D).")
-    N, D = x.shape
-    if N < 2:
-        raise ValueError("Need at least 2 samples to compute covariance.")
-
+    if len(x) == 0:
+        raise ValueError("FID expects a nonempty feature batch.")
     mu = xp.mean(x, axis=0)
-
     xc = x - mu
-    # unbiased covariance: (X^T X) / (N - 1)
-    cov = (xc.T @ xc) / (N - 1 + eps)
-    return mu, cov
+    return len(x), mu, xc.T @ xc
 
 
-def _matrix_sqrt(mat: backend.xp.ndarray, eps: float = 1e-6) -> backend.xp.ndarray:
+def _mean_covariance(moments, eps):
+    n, mean, m2 = moments
+    if n < 2:
+        raise ValueError("Need at least 2 samples to compute covariance.")
+    return mean, m2 / (n - 1 + eps)
+
+
+def _matrix_sqrt(mat):
+    """Return the symmetric square root of a positive semidefinite matrix."""
+    xp = backend.get_array_module(mat)
+    w, v = xp.linalg.eigh((mat + mat.T) / 2)
+    # Roundoff may put zero eigenvalues just below zero.
+    return (v * xp.sqrt(xp.maximum(w, 0))) @ v.T
+
+
+def _gaussian_kernel(size: int, sigma: float, xp=None):
+    """Return normalized 1-D Gaussian weights of shape (size,) for standard deviation sigma.
+
+    The optional array module xp defaults to the active backend for standalone calls.
     """
-    Symmetric PSD matrix square root using eigen-decomposition.
-    mat: (D, D), assumed symmetric.
-    """
-    xp = backend.xp
-    # ensure symmetry (numerical)
-    mat = 0.5 * (mat + mat.T)
-
-    # eigen decomposition
-    w, v = xp.linalg.eigh(mat)  # for symmetric
-    w = xp.clip(w, a_min=0.0, a_max=None)
-    sqrt_w = xp.sqrt(w + eps)
-
-    return (v * sqrt_w[None, :]) @ v.T
-
-
-def _gaussian_kernel(size: int, sigma: float):
-    xp = backend.xp
+    if xp is None:
+        xp = backend.xp
     ax = xp.arange(size) - size // 2
     kernel = xp.exp(-(ax**2) / (2 * sigma**2))
     kernel = kernel / xp.sum(kernel)
@@ -298,9 +342,10 @@ def _gaussian_kernel(size: int, sigma: float):
 
 
 def _gaussian_filter(img, size: int, sigma: float):
-    xp = backend.xp
-    # separable filter: conv along H then W
-    kernel = _gaussian_kernel(size, sigma)
+    """Blur an (N, C, H, W) array with a separable Gaussian of width size and standard deviation sigma."""
+    # Keep both the kernel and the horizontal and vertical convolutions on the image device.
+    xp = backend.get_array_module(img)
+    kernel = _gaussian_kernel(size, sigma, xp=xp)
     kernel = kernel.reshape(1, 1, 1, size)  # horizontal
     img = xp.apply_along_axis(lambda m: xp.convolve(m, kernel[0,0,0], mode="same"), 3, img)
     kernel = kernel.transpose(0, 1, 3, 2)      # vertical
@@ -312,7 +357,7 @@ def _inception_score_split(
     logits: Tensor,
     num_splits: int = 10,
     eps: float = 1e-12
-) -> Tuple[float, float, backend.xp.ndarray]:
+) -> Tuple[float, float, np.ndarray]:
     """
     Split Inception Score.
 
@@ -324,10 +369,10 @@ def _inception_score_split(
     Returns:
         mean_IS: float
         std_IS: float
-        split_IS: xp.ndarray of shape (num_splits,)
+        split_IS: float32 NumPy array of shape (num_splits,)
     """
-    xp = backend.xp
     x = logits.data
+    xp = backend.get_array_module(x)
     N = x.shape[0]
 
     if N < num_splits:
@@ -355,21 +400,23 @@ def _inception_score_split(
 
         split_scores.append(float(xp.exp(kl_mean)))
 
-    split_scores = xp.array(split_scores, dtype=xp.float32)
+    split_scores = np.array(split_scores, dtype=np.float32)
 
-    mean_IS = float(xp.mean(split_scores))
-    std_IS = float(xp.std(split_scores))
+    mean_IS = float(np.mean(split_scores))
+    std_IS = float(np.std(split_scores))
 
     return mean_IS, std_IS, split_scores
 
 
 def _box_iou(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-12):
-    xp = backend.xp
-    # unwrap Tensors
-    if hasattr(boxes1, "data"):
-        boxes1 = boxes1.data
-    if hasattr(boxes2, "data"):
-        boxes2 = boxes2.data
+    """Return pairwise xyxy IoU for (N, 4) and (M, 4) tensors or arrays.
+
+    The (N, M) result is zero for zero union. The eps argument (float,
+    default 1e-12) is retained for compatibility and has no effect.
+    """
+    boxes1 = boxes1.data if isinstance(boxes1, Tensor) else boxes1
+    boxes2 = boxes2.data if isinstance(boxes2, Tensor) else boxes2
+    xp = backend.get_array_module(boxes1, boxes2)
 
     if boxes1.size == 0 or boxes2.size == 0:
         return xp.zeros((boxes1.shape[0], boxes2.shape[0]), dtype=xp.float32)
@@ -391,7 +438,9 @@ def _box_iou(boxes1: Tensor, boxes2: Tensor, eps: float = 1e-12):
     area2 = (x22 - x21) * (y22 - y21)
 
     union = area1[:, None] + area2[None, :] - inter
-    return inter / (union + eps)
+    # Keep exact threshold matches and avoid dividing by zero on either backend.
+    nonempty = union != 0
+    return xp.where(nonempty, inter / xp.where(nonempty, union, 1), 0)
 
 
 def _mean_average_precision(
@@ -403,30 +452,37 @@ def _mean_average_precision(
     num_classes: int,
     iou_threshold: float = 0.5,
     eps: float = 1e-12,
-) -> Tuple[float, backend.xp.ndarray]:
+) -> Tuple[float, np.ndarray]:
     """
     VOC-style mAP@IoU threshold.
 
     Args:
-        pred_boxes:  list of (Pi, 4) Tensors - predicted boxes per image
-        pred_scores: list of (Pi,) Tensors - scores per predicted box
-        pred_labels: list of (Pi,) Tensors - predicted class ids
-        gt_boxes:    list of (Gi, 4) Tensors - ground truth boxes per image
-        gt_labels:   list of (Gi,) Tensors - GT class ids
+        pred_boxes:  list of (Pi, 4) tensors or arrays - predicted boxes per image
+        pred_scores: list of (Pi,) tensors or arrays - scores per predicted box
+        pred_labels: list of (Pi,) tensors or arrays - predicted class ids
+        gt_boxes:    list of (Gi, 4) tensors or arrays - ground truth boxes per image
+        gt_labels:   list of (Gi,) tensors or arrays - GT class ids
         num_classes: number of classes (int)
         iou_threshold: IoU threshold to consider a prediction TP
         eps: small constant
 
     Returns:
         mAP: float - mean of per-class AP over classes with at least one GT
-        per_class_ap: xp.ndarray of shape (num_classes,)
+        per_class_ap: numpy.ndarray of shape (num_classes,)
     """
 
-    xp = backend.xp
+    def arrays(items):
+        return [item.data if isinstance(item, Tensor) else item for item in items]
+
+    pred_boxes = arrays(pred_boxes)
+    pred_scores = arrays(pred_scores)
+    pred_labels = arrays(pred_labels)
+    gt_boxes = arrays(gt_boxes)
+    gt_labels = arrays(gt_labels)
+    xp = backend.get_array_module(*pred_boxes, *pred_scores, *pred_labels, *gt_boxes, *gt_labels)
     # Count GT boxes per class
     gt_per_class = xp.zeros(num_classes, dtype=xp.int64)
-    for g_lbl in gt_labels:
-        g = g_lbl.data
+    for g in gt_labels:
         for c in range(num_classes):
             gt_per_class[c] += xp.sum(g == c)
 
@@ -443,13 +499,12 @@ def _mean_average_precision(
         # Collect predictions of class c across all images
         class_preds = []  # list of (score, image_idx, box_tensor)
         for img_idx, (p_boxes, p_scores, p_labels) in enumerate(
-            zip(pred_boxes, pred_scores, pred_labels)
+            zip(pred_boxes, pred_scores, pred_labels, strict=False)
         ):
-            lb = p_labels.data
-            mask = (lb == c)
+            mask = (p_labels == c)
             if xp.any(mask):
-                b = p_boxes.data[mask]
-                s = p_scores.data[mask]
+                b = p_boxes[mask]
+                s = p_scores[mask]
                 for j in range(b.shape[0]):
                     class_preds.append((float(s[j]), img_idx, b[j]))
 
@@ -464,11 +519,10 @@ def _mean_average_precision(
         gt_boxes_c = {}
         gt_used_c = {}
 
-        for img_idx, (g_boxes, g_labels) in enumerate(zip(gt_boxes, gt_labels)):
-            g_lbl = g_labels.data
-            mask = (g_lbl == c)
+        for img_idx, (g_boxes, g_labels) in enumerate(zip(gt_boxes, gt_labels, strict=False)):
+            mask = (g_labels == c)
             if xp.any(mask):
-                boxes_c = g_boxes.data[mask]
+                boxes_c = g_boxes[mask]
                 gt_boxes_c[img_idx] = boxes_c
                 gt_used_c[img_idx] = xp.zeros(boxes_c.shape[0], dtype=bool)
 
@@ -486,7 +540,7 @@ def _mean_average_precision(
             used = gt_used_c[img_idx]
 
             # IoU between this pred and all GT boxes of class c in this image
-            ious = box_iou(box_pred[None, :], g_boxes)[0]  # shape (G,)
+            ious = _box_iou(box_pred[None, :], g_boxes)[0]  # shape (G,)
 
             best_iou_idx = int(xp.argmax(ious))
             best_iou = float(ious[best_iou_idx])
@@ -525,4 +579,4 @@ def _mean_average_precision(
     else:
         mAP = 0.0
 
-    return mAP, per_class_ap
+    return mAP, backend.to_device(per_class_ap, "cpu")

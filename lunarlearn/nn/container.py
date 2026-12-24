@@ -3,7 +3,21 @@ from lunarlearn.core.tensor.tensor import Tensor
 from lunarlearn.nn.module import Module
 
 class ModuleList(BaseLayer):
-    """Store an ordered collection of modules and apply them in sequence."""
+    """Apply modules from an optional iterable in order (default empty).
+
+    Calling the list runs BaseLayer.__call__, so its own
+    ``activity_regularizer`` penalizes the output of the last module once per
+    training call, in addition to the penalties of the children (D-136).
+    Extra positional and keyword arguments reach every child.
+
+    Checkpoints store children by index and include the list's own training
+    mode, layer settings and penalties (``regularizer``,
+    ``activity_regularizer``). Missing settings and penalties, as in
+    snapshots saved before D-136, keep their current values.
+    """
+
+    # Penalties of the list itself, saved like the layer settings above.
+    _penalty_names = ("regularizer", "activity_regularizer")
 
     _child_sequence_name = "_modules"
 
@@ -12,17 +26,32 @@ class ModuleList(BaseLayer):
         # store list of submodules (EncoderBlock, DecoderBlock, etc.)
         self._modules = list(modules) if modules is not None else []
 
-    def state_dict(self):
-        out = {"_type": self.__class__.__name__, "num_modules": len(self._modules)}
-        for i, module in enumerate(self._modules):
-            out[str(i)] = module.state_dict()
-        return out
-    
-    def load_state_dict(self, state):
-        for i, module in enumerate(self._modules):
-            key = str(i)
-            if key in state:
-                module.load_state_dict(state[key])
+    def _state_metadata(self):
+        return {"num_modules": len(self._modules)}
+
+    def _named_state_items(self):
+        for i, child in enumerate(self._modules):
+            yield str(i), child
+        # Pending penalties of one forward pass (_activity_penalties) are not state.
+        for name in self._penalty_names:
+            value = getattr(self, name)
+            if value is not None:
+                yield name, value
+        for name in self._state_fields:
+            value = getattr(self, name)
+            if value is not None:
+                yield name, value
+
+    def _plan_load(self, plan, state, prefix):
+        # A fresh list can receive settings omitted from its own snapshot (e.g. base_lr=None).
+        current = dict(self._named_state_items())
+        for name in self._state_fields:
+            current.setdefault(name, getattr(self, name))
+        # Snapshots saved before D-136 have no penalties of the list: keep the current ones.
+        for name in self._penalty_names:
+            if name not in state:
+                current.pop(name, None)
+        plan.fields(self, current, state, prefix)
 
     def append(self, module):
         """Add a new submodule to the list."""
@@ -31,9 +60,6 @@ class ModuleList(BaseLayer):
     def extend(self, modules):
         """Add multiple submodules."""
         self._modules.extend(modules)
-
-    def __call__(self, x: Tensor, *args, **kwargs) -> Tensor:
-        return self.forward(x, *args, **kwargs)
 
     def __getitem__(self, idx):
         return self._modules[idx]
@@ -70,7 +96,9 @@ class Sequential(Module):
     """
     Sequential container for stacking layers.
 
-    Layers are applied in the order they are added.
+    Layers are applied in the order they are added. Checkpoints store
+    layers by index and include the sequence's own training mode.
+    Older checkpoints without this field leave the current mode unchanged.
 
     Example:
         model = Sequential(
@@ -85,17 +113,16 @@ class Sequential(Module):
         super().__init__()
         self._layers = list(layers)
 
-    def state_dict(self):
-        out = {"_type": self.__class__.__name__, "num_layers": len(self._layers)}
-        for i, layer in enumerate(self._layers):
-            out[str(i)] = layer.state_dict()
-        return out
-    
-    def load_state_dict(self, state):
-        for i, layer in enumerate(self._layers):
-            key = str(i)
-            if key in state:
-                layer.load_state_dict(state[key])
+    def _state_metadata(self):
+        return {"num_layers": len(self._layers)}
+
+    def _named_state_items(self):
+        for i, child in enumerate(self._layers):
+            yield str(i), child
+        for name in self._state_fields:
+            value = getattr(self, name)
+            if value is not None:
+                yield name, value
 
     def add(self, layer: BaseLayer):
         """Append a new layer to the container."""

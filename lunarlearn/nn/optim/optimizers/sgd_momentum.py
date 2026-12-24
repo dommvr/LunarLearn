@@ -19,6 +19,12 @@ class SGDMomentum(BaseOptimizer):
         self.beta = xp.array(beta, dtype=backend.DTYPE)
         self.state = {}
 
+    def _init_state(self, param, grad):
+        """Start the gradient moving average at zero for each weight."""
+        data = param.data
+        xp = backend.get_array_module(data)
+        return {"v": xp.zeros_like(data, dtype=backend.DTYPE)}
+
     def step(self, params):
         """Update parameters, applying enabled decay first.
 
@@ -26,7 +32,6 @@ class SGDMomentum(BaseOptimizer):
             params (Iterable[Parameter | dict]): Parameters or descriptors
                 from `Module.parameters(with_layer=True)`.
         """
-        xp = backend.xp
         for param, layer, custom_optim in self._iter_params(params):
             # Keep layer settings when delegating the update.
             if custom_optim is not None and custom_optim is not self:
@@ -36,7 +41,7 @@ class SGDMomentum(BaseOptimizer):
             grad = param.grad
             data = param.data
             if param not in self.state:
-                self.state[param] = {"v": xp.zeros_like(data, dtype=backend.DTYPE)}
+                self.state[param] = self._init_state(param, grad)
             state = self.state[param]
             state["v"] = self.beta * state["v"] + (1 - self.beta) * grad
             lr = self._get_lr(param, layer)

@@ -49,3 +49,52 @@ def test_ssh_command(client, executable, directory, tmp_path, monkeypatch):
     # survive only if the parser kept the path as a single file name.
     expected = (root / ".remote_gpu" / "known_hosts").as_posix()
     assert f"userknownhostsfile {expected}" in lines
+
+
+def _bash():
+    if os.name != "nt":
+        return shutil.which("bash")
+    # System32/bash.exe starts WSL, so use the one that ships with Git.
+    git = shutil.which("git")
+    candidates = [parent / "bin/bash.exe" for parent in Path(git).parents] if git else []
+    return next((str(path) for path in candidates if path.is_file()), None)
+
+
+@pytest.mark.parametrize("files, preset, expected", [
+    pytest.param({"cpu.max": "1360000 100000\n"}, {}, ("13", "13", "13"), id="v2"),
+    pytest.param({"cpu.max": "max 100000\n"}, {}, (None, None, None), id="v2-unlimited"),
+    pytest.param({"cpu.max": "50000 100000\n"}, {}, ("1", "1", "1"), id="v2-below-one"),
+    pytest.param({"cpu/cpu.cfs_quota_us": "1360000\n", "cpu/cpu.cfs_period_us": "100000\n"}, {},
+                 ("13", "13", "13"), id="v1"),
+    pytest.param({"cpu/cpu.cfs_quota_us": "-1\n", "cpu/cpu.cfs_period_us": "100000\n"}, {},
+                 (None, None, None), id="v1-unlimited"),
+    pytest.param({"cpu/cpu.cfs_quota_us": "190000\n", "cpu/cpu.cfs_period_us": "50000\n"}, {},
+                 ("3", "3", "3"), id="v1-period"),
+    pytest.param({}, {}, (None, None, None), id="no-cgroup"),
+    pytest.param({"cpu.max": "1360000 100000\n"}, {"OMP_NUM_THREADS": "4"}, ("13", "4", "13"), id="v2-preset"),
+    pytest.param({"cpu/cpu.cfs_quota_us": "1360000\n", "cpu/cpu.cfs_period_us": "100000\n"},
+                 {"OPENBLAS_NUM_THREADS": "32", "MKL_NUM_THREADS": "2"}, ("32", "13", "2"), id="v1-preset"),
+])
+def test_blas_threads_follow_cgroup_limit(files, preset, expected, tmp_path, monkeypatch):
+    bash = _bash()
+    if bash is None:
+        pytest.skip("bash is not installed")
+    cgroup = tmp_path / "cgroup dir"
+    for name, content in files.items():
+        path = cgroup / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content.encode())
+    env_file = tmp_path / "env.sh"
+    env_file.write_bytes(b"export FROM_ENV_FILE=yes\n")
+    monkeypatch.setattr(remote_gpu, "CGROUP", cgroup.as_posix())
+    monkeypatch.setattr(remote_gpu, "ENV_FILE", env_file.as_posix())
+
+    names = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")
+    env = {name: value for name, value in os.environ.items() if name not in names} | preset
+    result = subprocess.run([bash, "-c", remote_gpu.env_prelude() + "env\n"],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+    assert result.returncode == 0, result.stderr
+    # A child process must see the variables, so read them from `env`.
+    exported = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    assert exported["FROM_ENV_FILE"] == "yes"
+    assert tuple(exported.get(name) for name in names) == expected

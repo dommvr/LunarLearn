@@ -53,6 +53,7 @@ SSH = shlex.split(os.environ.get("LUNAR_GPU_SSH", "ssh"))
 MIRROR = f"{ROOT}/LunarLearn"    # copy of the local working tree, replaced on every sync
 RUNS = f"{ROOT}/runs"            # one directory per background run, kept across syncs
 ENV_FILE = f"{ROOT}/lunarlearn-env.sh"  # written by scripts/remote_gpu_setup.sh
+CGROUP = "/sys/fs/cgroup"        # CPU limit of the pod's container
 
 # Never sent to the pod: owner's scratch file (AGENTS.md section 6) and OS litter.
 EXCLUDED = {"lunarlearn/tekst.txt"}
@@ -220,8 +221,40 @@ printf '%s\\n' {shlex.quote(source)} > {MIRROR}/.remote_source
     return code
 
 
+def blas_threads():
+    """Bash lines that limit BLAS threads to the CPU time the container may use.
+
+    A pod sees every CPU of its host, but its cgroup grants the time of fewer
+    (e.g. 13.6 of 32). BLAS starts one thread per visible CPU, and threads that
+    wait for CPU time hold up all the others. The limit is quota / period,
+    rounded down so the threads never exceed it. Variables that are already set
+    are kept, and without a limit nothing changes.
+    """
+    return f"""
+cgroup={shlex.quote(CGROUP)}
+cpu_quota=max
+cpu_period=100000
+if [ -r "$cgroup/cpu.max" ]; then  # cgroup v2: "<quota> <period>" or "max <period>"
+  read -r cpu_quota cpu_period < "$cgroup/cpu.max" || true
+elif [ -r "$cgroup/cpu/cpu.cfs_quota_us" ] && [ -r "$cgroup/cpu/cpu.cfs_period_us" ]; then  # v1, -1 = no limit
+  cpu_quota=$(cat "$cgroup/cpu/cpu.cfs_quota_us")
+  cpu_period=$(cat "$cgroup/cpu/cpu.cfs_period_us")
+fi
+if [ "$cpu_quota" != max ] && [ "$cpu_quota" -gt 0 ]; then
+  cpu_threads=$((cpu_quota / cpu_period))  # integer division rounds down
+  if [ "$cpu_threads" -lt 1 ]; then cpu_threads=1; fi
+  export OPENBLAS_NUM_THREADS="${{OPENBLAS_NUM_THREADS-$cpu_threads}}"
+  export OMP_NUM_THREADS="${{OMP_NUM_THREADS-$cpu_threads}}"
+  export MKL_NUM_THREADS="${{MKL_NUM_THREADS-$cpu_threads}}"
+fi
+"""
+
+
 def env_prelude():
-    """Bash lines that load the pod environment, or fail with a clear message."""
+    """Bash lines that load the pod environment, or fail with a clear message.
+
+    They also limit the BLAS threads, see `blas_threads`.
+    """
     return f"""
 set -euo pipefail
 if [ ! -f {ENV_FILE} ]; then
@@ -229,7 +262,7 @@ if [ ! -f {ENV_FILE} ]; then
   exit 3
 fi
 source {ENV_FILE}
-"""
+""" + blas_threads()
 
 
 def cmd_pod(pod_id=None, address=None):

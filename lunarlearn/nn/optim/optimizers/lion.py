@@ -20,6 +20,12 @@ class Lion(BaseOptimizer):
         self.beta2 = xp.array(beta2, dtype=backend.DTYPE)
         self.state = {}
 
+    def _init_state(self, param, grad):
+        """Start a momentum buffer with the shape of the parameter."""
+        data = param.data
+        xp = backend.get_array_module(data)
+        return {"m": xp.zeros_like(data, dtype=backend.DTYPE)}
+
     def step(self, params):
         """Update parameters, applying enabled decay first.
 
@@ -35,7 +41,7 @@ class Lion(BaseOptimizer):
             grad = param.grad
             data = param.data
             if param not in self.state:
-                self.state[param] = {"m": xp.zeros_like(data, dtype=backend.DTYPE)}
+                self.state[param] = self._init_state(param, grad)
             state = self.state[param]
             direction = self.beta1 * state["m"] + (1 - self.beta1) * grad
             lr = self._get_lr(param, layer)

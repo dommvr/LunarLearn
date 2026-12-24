@@ -1,3 +1,5 @@
+from functools import lru_cache
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 
@@ -10,10 +12,27 @@ def make_pad_mask(seq: Tensor, pad_idx=0):
     mask = (seq != pad_idx).astype(backend.DTYPE)
     return mask[:, xp.newaxis, xp.newaxis, :]  # (B,1,1,L)
 
+@lru_cache(maxsize=4)
+def _causal_mask(xp, device_id, L, dtype):
+    """Build the mask for one length, dtype and device, and keep the last few.
+
+    Training uses the same length in every step. The cache is small because a
+    mask holds L**2 values and decoding asks for a longer one at each token.
+    """
+    mask = xp.tril(xp.ones((L, L), dtype=dtype))[xp.newaxis, xp.newaxis, :, :]
+    if device_id is None:
+        # NumPy can enforce that callers only read it. CuPy has no read-only arrays.
+        mask.flags.writeable = False
+    return mask
+
 def make_causal_mask(L):
-    """Keep keys j <= i for L queries, returning shape (1, 1, L, L)."""
+    """Keep keys j <= i for L queries, returning shape (1, 1, L, L).
+
+    Calls with the same length, dtype and device share one array. Copy the mask
+    before modifying it.
+    """
     xp = backend.xp
-    return xp.tril(xp.ones((L, L), dtype=backend.DTYPE))[xp.newaxis, xp.newaxis, :, :]
+    return _causal_mask(xp, backend._device_id(xp), L, backend.DTYPE)
 
 def merge_masks(pad_mask=None, causal_mask=None):
     """Intersect broadcastable keep masks, treating None as unrestricted."""

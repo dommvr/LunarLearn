@@ -8,6 +8,13 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 
 
+def _check_state_shape(value, expected, path):
+    """Reject broadcasting when restoring a weight, gradient or buffer."""
+    shape = value.shape if hasattr(value, "shape") else np.shape(value)
+    if shape != expected:
+        raise ValueError(f"Cannot load '{path}': expected shape {expected}, got {shape}")
+
+
 def _check_real_list(values, dtype):
     """Reject the array of a complex list if a cast to dtype would drop its imaginary parts."""
     # A cast to bool uses both parts, as bool(1j) is True
@@ -143,6 +150,14 @@ class Tensor(Stateful):
             existing complex array only warns that the imaginary part is lost.
         ImportError: If the requested GPU requires a missing CuPy installation.
         RuntimeError: If CUDA cannot access the requested GPU.
+
+    Notes:
+        A tensor never shares memory with `data` or with the operands of the
+        operation that produced it. The backward rule of an operation may still read
+        the array of its result: d(softmax(x)) is computed from softmax(x). Change
+        `data` in place only on leaves such as weights, after `backward()`. Writing
+        to an operation result (`out.data[...] = 0`) before `backward()`, also in an
+        activation hook, gives wrong gradients. Compute a new tensor instead.
     """
 
     # ======================================================
@@ -164,22 +179,54 @@ class Tensor(Stateful):
             # NumPy integer scalars wrap on conversion, Python integers check the range.
             data = int(data)
         if np.isscalar(data):
-            self.data = backend.to_device(np.array(data, dtype=dtype), device)
+            array = backend.to_device(np.array(data, dtype=dtype), device)
         elif isinstance(data, (tuple, list)) and np.dtype(dtype).kind in "iu":
-            self.data = backend.to_device(_integer_list_array(data, dtype), device)
+            array = backend.to_device(_integer_list_array(data, dtype), device)
         else:
             values = backend.to_device(data, device)
             if isinstance(data, (tuple, list)):
                 _check_real_list(values, dtype)
-            self.data = values.astype(dtype)
-        self.dtype = self.data.dtype
+            array = values.astype(dtype)
+        self._init_fields(array, requires_grad)
+
+    @classmethod
+    def _from_result(cls, data, dtype=None):
+        """
+        Wrap an array that an operation has just created, without copying it again.
+
+        The constructor copies its input, because the caller may still change that array.
+        Nobody else holds a new array, so the copy would only cost time and memory. Pass
+        neither an operand nor a view of one (`reshape`, `transpose` and slices return
+        views): the tensors would share memory. Use the constructor in these cases.
+
+        Args:
+            data (array or NumPy scalar): New array. NumPy returns a scalar for 0-d results.
+            dtype (str or dtype, optional): Dtype of the tensor. Defaults to that of data.
+
+        Returns:
+            Tensor: A tensor on the device of data that does not require a gradient.
+        """
+        out = cls.__new__(cls)
+        if isinstance(data, np.generic):
+            data = np.array(data, dtype=dtype)
+        elif dtype is not None:
+            data = data.astype(dtype, copy=False)
+        if backend.device_of(data) == "gpu":
+            # The first tensor on the GPU applies a seed set earlier on the CPU.
+            backend._apply_pending_seed()
+        out._init_fields(data, requires_grad=False)
+        return out
+
+    def _init_fields(self, array, requires_grad):
+        """Set the fields of a new tensor that owns `array`."""
+        self.data = array
+        self.dtype = array.dtype
         self.requires_grad = requires_grad
         self.grad = None
         self.grad_fn = None
         self._activation_hooks = []
         self._grad_hooks = []
         self._retain_grad = False
-        self.skip_grad = False
         self.is_leaf = True
         self._backward = lambda grad_out: None
         self._prev = ()
@@ -189,18 +236,32 @@ class Tensor(Stateful):
             scope.add(self)
 
     def state_dict(self):
+        """Return the data, gradient and tracking flag, without the autograd graph."""
         return {
             "data": self.data,
             "grad": self.grad,
             "requires_grad": self.requires_grad
         }
     
-    def load_state_dict(self, state):
-        """Restore data, gradient and tracking flag. Complex autograd state raises ValueError."""
+    def _validate_state_dict(self, state, path):
+        for field in ("data", "grad"):
+            if field in state and not (field == "grad" and state[field] is None):
+                _check_state_shape(state[field], self.shape, f"{path}.{field}")
         if state.get("requires_grad", self.requires_grad) and (
             np.iscomplexobj(state.get("data")) or np.iscomplexobj(state.get("grad"))
         ):
             raise ValueError("Cannot load complex data or gradients into a tensor that tracks gradients.")
+
+    def load_state_dict(self, state):
+        """Restore data, gradient and tracking flag from a dict on either device.
+
+        Data and non-None gradients must match the tensor shape exactly.
+        A shape mismatch or complex autograd state raises ValueError before any write.
+        """
+        self._validate_state_dict(state, "Tensor")
+        self._apply_state_dict(state)
+
+    def _apply_state_dict(self, state):
         if "data" in state:
             self.data[...] = backend.to_device(state["data"], self.device)
         if "grad" in state:
@@ -369,22 +430,50 @@ class Tensor(Stateful):
     # ======================================================
     def reshape(self, *shape):
         """
-        Returns a reshaped view of the tensor.
+        Return a tensor with the same elements in another shape.
+
         Args:
-            *shape: target shape (tuple or ints).
+            *shape (int or tuple of int): Lengths of the new axes, as separate numbers or as one
+                sequence. NumPy integers are accepted too. One length may be -1, which is then
+                computed from the others. Without arguments the result is a scalar.
+
+        Returns:
+            Tensor: Result of ops.reshape. The elements keep their order.
+
+        Example:
+            x.reshape(2, -1)  # the same as x.reshape((2, -1))
         """
-        return ops.reshape(self, shape if isinstance(shape[0], int) else shape[0])
+        return ops.reshape(self, shape[0] if len(shape) == 1 else shape)
 
     def flatten(self, start_dim: int = 0, end_dim: int = -1):
         """Flatten tensor into 1D view."""
         return ops.flatten(self, start_dim=start_dim, end_dim=end_dim)
     
     def transpose(self, *shape):
-        return ops.transpose(self, axes=shape)
+        """
+        Permute the axes of the tensor.
+
+        Args:
+            *shape (int or tuple of int): Axes of this tensor in their new order, as separate
+                numbers or as one tuple or list. Negative axes count from the end. Without
+                arguments the order of all axes is reversed.
+
+        Returns:
+            Tensor: Result of ops.transpose. Axis i of the result is axis shape[i] of this tensor.
+
+        Raises:
+            ValueError: If an axis is missing, repeated or outside the rank of the tensor.
+
+        Example:
+            x.transpose(0, 2, 1)  # the same as x.transpose((0, 2, 1))
+        """
+        if len(shape) == 1 and isinstance(shape[0], (tuple, list)):
+            return ops.transpose(self, axes=shape[0])
+        return ops.transpose(self, axes=shape or None)
 
     @property
     def T(self):
-        """Shorthand for transpose (last two dims swapped)."""
+        """Shorthand for transpose() (the order of all axes reversed)."""
         return ops.transpose(self)
 
     def expand(self, shape):
@@ -409,18 +498,48 @@ class Tensor(Stateful):
     def std(self, axis=None, keepdims=False, eps=1e-8):
         """Standard deviation over axis."""
         return ops.std(self, axis=axis, keepdims=keepdims, eps=eps)
-    def var(self, axis=None, keepdims=False, eps=1e-8):
-        """Variance over axis."""
-        return ops.var(self, axis=axis, keepdims=keepdims, eps=eps)
+    def var(self, axis=None, keepdims=False):
+        """Population variance over axis."""
+        return ops.var(self, axis=axis, keepdims=keepdims)
     def logsumexp(self, axis=None, keepdims=False):
         """Log-sum-exp trick for numerical stability."""
         return ops.logsumexp(self, axis=axis, keepdims=keepdims)
 
     def all(self, axis=None, keepdims=False):
-        """Returns True if all elements evaluate to True."""
+        """
+        Test whether every element is true, i.e. not zero.
+
+        Args:
+            axis (int, sequence of int or 1-D integer array, optional): Axis or axes to reduce.
+                Defaults to None, which reduces the whole tensor.
+            keepdims (bool): Retain the reduced axes with length one. Defaults to False.
+
+        Returns:
+            Tensor: Boolean tensor on the same device, without gradient history.
+
+        Raises:
+            TypeError: If `axis` contains a value that is not an integer, e.g. 1.5 or True.
+            ValueError: If an axis is repeated or outside the rank of the tensor.
+        """
+        axis = ops._reduction_axis(self, axis)
         return Tensor(self.data.all(axis=axis, keepdims=keepdims), dtype=bool, device=self.device)
     def any(self, axis=None, keepdims=False):
-        """Returns True if any element evaluates to True."""
+        """
+        Test whether at least one element is true, i.e. not zero.
+
+        Args:
+            axis (int, sequence of int or 1-D integer array, optional): Axis or axes to reduce.
+                Defaults to None, which reduces the whole tensor.
+            keepdims (bool): Retain the reduced axes with length one. Defaults to False.
+
+        Returns:
+            Tensor: Boolean tensor on the same device, without gradient history.
+
+        Raises:
+            TypeError: If `axis` contains a value that is not an integer, e.g. 1.5 or True.
+            ValueError: If an axis is repeated or outside the rank of the tensor.
+        """
+        axis = ops._reduction_axis(self, axis)
         return Tensor(self.data.any(axis=axis, keepdims=keepdims), dtype=bool, device=self.device)
 
     # ======================================================
@@ -455,13 +574,19 @@ class Tensor(Stateful):
         return self._copy(self.data.astype(dtype=dtype, copy=copy), "astype")
     def _copy(self, data, name):
         """
-        Wrap `data`, a copy of this tensor's values, as the output of operation `name`.
+        Wrap `data`, this tensor's converted values, as the output of operation `name`.
+
+        A conversion that changes nothing, e.g. `astype(copy=False)` with the same dtype,
+        returns the array of this tensor. Only then does the result need its own copy.
 
         Cloning and transfers are identity operations on values. The gradient
         returns to the source device and _parent_grads restores the source dtype.
         """
         differentiable = data.dtype.kind in "fc"
-        out = Tensor(data, dtype=data.dtype, device=backend.device_of(data))
+        if data is self.data:
+            out = Tensor(data, dtype=data.dtype, device=self.device)
+        else:
+            out = Tensor._from_result(data)
         if differentiable:
             out._inherit_grad(self)
         if out.requires_grad:

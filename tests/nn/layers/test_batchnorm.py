@@ -11,7 +11,7 @@ from lunarlearn.nn.container import Sequential
 from lunarlearn.nn.layers import BatchNorm, BatchNorm1D, BatchNorm2D, BatchNorm3D, Conv2D, Dense, Flatten, ReLU
 from lunarlearn.nn.loss import CrossEntropy
 from lunarlearn.nn.optim.optimizers import SGD
-from tests.helpers import assert_close_torch, to_torch
+from tests.helpers import assert_close_torch, check_grad, to_torch
 
 _SPATIAL = {
     BatchNorm1D: (5,),
@@ -481,3 +481,56 @@ def test_batchnorm_autocast_input_hook(lunar, gpu, monkeypatch, training):
     from tests.nn.layers.test_normalization import _check_input_hook
 
     _check_input_hook(lunar, monkeypatch, BatchNorm2D, training)
+
+
+@pytest.mark.parametrize("training", [True, False])
+@pytest.mark.parametrize("cls, spatial", _CASES)
+def test_check_grad(lunar, cls, spatial, training):
+    layer = cls(momentum=_MOMENTUM, epsilon=_EPS)
+    spatial = tuple(min(n, 3) for n in spatial)
+    layer(Tensor(_batch(spatial)))
+    if not training:
+        layer.eval()
+
+    def forward(x, W, b):
+        layer.W.master, layer.b.master = W, b
+        return layer(x)
+
+    shape = layer.W.shape
+    W = np.reshape([-1.5, 0.4, 2.0], shape)
+    b = np.reshape([0.2, -0.5, 1.1], shape)
+    check_grad(forward, [_batch(spatial, step=1), W, b])
+
+
+@pytest.mark.parametrize("cls, spatial", _CASES)
+def test_statistics_can_change_before_backward(lunar, cls, spatial):
+    """The running statistics are updated in place, also between an evaluation pass and its backward."""
+    layer, ref = _pair(cls, spatial)
+    values, upstream = _batch(spatial), _batch(spatial, step=4)
+    x, tx = Tensor(values, requires_grad=True), to_torch(values, requires_grad=True)
+    layer.eval()
+    ref.eval()
+    out, expected = layer(x), ref(tx)
+    layer.train()
+    layer(Tensor(_batch(spatial, step=2)))
+    out.backward(upstream)
+    expected.backward(to_torch(upstream))
+    assert_close_torch(x.grad, tx.grad)
+    assert_close_torch(layer.W.grad.reshape(-1), ref.weight.grad)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("cls, spatial", _CASES)
+def test_gpu_running_statistics(lunar, gpu, cls, spatial):
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    layer, ref = _pair(cls, spatial)
+    for step in range(5):
+        values = _batch(spatial, step, size=step + 2)
+        layer(Tensor(values))
+        ref(to_torch(values))
+    for name in _STATS:
+        assert_close_torch(getattr(layer, name).reshape(-1), getattr(ref, name))
+    layer.eval()
+    ref.eval()
+    _check_gradients(layer, ref, _batch(spatial, step=6))

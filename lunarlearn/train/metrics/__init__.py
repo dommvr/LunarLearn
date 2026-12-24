@@ -1,4 +1,5 @@
 from lunarlearn.train.metrics.basemetric import BaseMetric
+from lunarlearn.train.metrics.metric import Metric
 from lunarlearn.train.metrics.accuracy import Accuracy
 from lunarlearn.train.metrics.auprc import Auprc
 from lunarlearn.train.metrics.auroc import Auroc
@@ -43,6 +44,7 @@ from lunarlearn.train.metrics.utils import _mean_average_precision
 
 __all__ = [
     "BaseMetric",
+    "Metric",
     "Accuracy",
     "Auprc",
     "Auroc",

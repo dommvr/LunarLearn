@@ -16,6 +16,12 @@ class AdaGrad(BaseOptimizer):
         self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
         self.state = {}
 
+    def _init_state(self, param, grad):
+        """Accumulate the sum of squared gradients for each weight."""
+        data = param.data
+        xp = backend.get_array_module(data)
+        return {"G": xp.zeros_like(data, dtype=backend.DTYPE)}
+
     def step(self, params):
         """Update parameters, applying enabled decay first.
 
@@ -32,7 +38,7 @@ class AdaGrad(BaseOptimizer):
             grad = param.grad
             data = param.data
             if param not in self.state:
-                self.state[param] = {"G": xp.zeros_like(data, dtype=backend.DTYPE)}
+                self.state[param] = self._init_state(param, grad)
             state = self.state[param]
             state["G"] += grad * grad
             lr = self._get_lr(param, layer)

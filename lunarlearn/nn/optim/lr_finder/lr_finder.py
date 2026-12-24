@@ -5,6 +5,7 @@ from itertools import chain, islice
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
+from lunarlearn.amp.loss_scaler import _parameters_with_grad
 from lunarlearn.amp import amp
 from lunarlearn.nn.layers.base_layer import BaseLayer
 
@@ -23,7 +24,7 @@ class LRFinder:
         with_amp (bool): Enable mixed precision when available (True).
         beta (float): EMA decay in [0, 1), default 0.98.
         increase_threshold (float): Stop above this multiple of the best loss (5).
-        check_grad (bool): Check gradient growth before each update (True).
+        check_grad (bool): Check unfrozen gradient growth before each update (True).
         grad_increase_threshold (float): Maximum multiple of the first
             nonzero gradient norm (10).
     """
@@ -69,7 +70,7 @@ class LRFinder:
     def _check_grad(self, model):
         xp = backend.xp
         norm = math.sqrt(sum(float(xp.sum(p.grad ** 2))
-                             for p in model.parameters() if p.grad is not None))
+                             for p in _parameters_with_grad(model)))
         if self.grad_norm == 0:
             self.grad_norm = norm
         return math.isfinite(norm) and norm <= self.grad_norm * self.grad_increase_threshold
@@ -95,6 +96,13 @@ class LRFinder:
         BatchNorm statistics. The same batch starts the sweep. The original
         model and optimizer are copied together for the trial, so even an
         interrupted search leaves their weights, moments and modes intact.
+
+        Activity penalties (``activity_regularizer``) count as in Trainer:
+        each step first discards penalties pending on the trial copy, such
+        as one copied from a training forward of the original, then adds the
+        penalties of its own forward to the loss before the divergence check
+        and loss scaling. The history therefore includes them. Penalties
+        left by a stopped or failed step are discarded on exit.
         """
         self.reset_state()
         batches = iter(self.loader)
@@ -111,28 +119,39 @@ class LRFinder:
 
     def _sweep(self, model, optimizer, batches):
         decay = math.log(self.lr_max / self.lr_min) / self.num_iters
-        for i, (X, y) in enumerate(islice(batches, self.num_iters)):
-            lr = self.lr_min * math.exp(i * decay)
-            optimizer.learning_rate = backend.xp.array(lr, dtype=backend.DTYPE)
-            with amp.autocast(enabled=self.with_amp):
-                loss = self.loss_fn(model(X), y)
+        try:
+            for i, (X, y) in enumerate(islice(batches, self.num_iters)):
+                lr = self.lr_min * math.exp(i * decay)
+                optimizer.learning_rate = backend.xp.array(lr, dtype=backend.DTYPE)
+                # Penalties of forwards without backward, e.g. copied with a
+                # pending penalty of the original, must not reach this loss (D-135).
+                model.pop_activity_penalties()
+                with amp.autocast(enabled=self.with_amp):
+                    loss = self.loss_fn(model(X), y)
+                # Output penalties of this forward, checked and scaled with the loss (D-136).
+                for penalty in model.pop_activity_penalties():
+                    loss = loss + penalty
 
-            if not self._check_loss(loss.data.item(), i):
-                break
-
-            try:
-                amp.scale_loss(loss).backward()
-                if not amp.unscale_grads(model):
+                if not self._check_loss(loss.data.item(), i):
                     break
-                if self.check_grad and not self._check_grad(model):
-                    break
-                amp.step_if_ready(optimizer, model)
-            finally:
-                amp.update_scale()
-                optimizer.zero_grad(model.parameters())
 
-            self.history["lr"].append(lr)
-            self.history["loss"].append(self.smooth_loss)
+                try:
+                    amp.scale_loss(loss).backward()
+                    if not amp.unscale_grads(model):
+                        break
+                    if self.check_grad and not self._check_grad(model):
+                        break
+                    amp.step_if_ready(optimizer, model)
+                finally:
+                    amp.update_scale()
+                    optimizer.zero_grad(model.parameters())
+
+                self.history["lr"].append(lr)
+                self.history["loss"].append(self.smooth_loss)
+        finally:
+            # A step stopped after its forward, e.g. by an exception in loss_fn,
+            # must not keep a penalty and its graph on the trial copy.
+            model.pop_activity_penalties()
 
     def suggested(self, multiplier=0.1):
         """Return the rate at minimum smoothed loss times multiplier (float, 0.1)."""

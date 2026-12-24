@@ -65,7 +65,15 @@ class SpectralNorm(Stateful):
     def load_state_dict(self, state):
         """Copy the saved vector from a state dict to the buffer's device."""
         if "u_data" in state:
-            self.u.data[...] = backend.to_device(state["u_data"], self.u.device)
+            self.u.load_state_dict({"data": state["u_data"]})
+
+    def _plan_load(self, plan, state, prefix):
+        """Validate the singular vector before the parent module writes its weight."""
+        plan.unexpected.extend(prefix + key for key in state if key != "u_data")
+        if "u_data" in state:
+            plan.tensor(self.u, {"data": state["u_data"]}, prefix + "u")
+        else:
+            plan.missing.append(prefix + "u_data")
 
     def __call__(self, W: Tensor) -> Tensor:
         """Return W / sigma with the same shape as the input weight tensor W."""

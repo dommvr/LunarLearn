@@ -8,8 +8,11 @@ import pytest
 import torch
 
 from lunarlearn.amp import DynamicLossScaler, StaticLossScaler, amp
+from lunarlearn.amp.loss_scaler import _read_scalars
+from lunarlearn.core.backend.backend import to_device
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch
+from tests.train.test_trainer import _HostReads
 
 
 class _Model:
@@ -468,3 +471,110 @@ def test_scaled_model_requires_update_before_reuse(lunar, active_scaler, action,
         amp.scale_loss(p.master * 5).backward()
     with pytest.raises(RuntimeError):
         run()
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("freeze_layer", [False, True])
+def test_amp_frozen_nan_still_unscales_all(lunar, gpu, monkeypatch, freeze_layer):
+    from lunarlearn.core.backend import backend
+    from lunarlearn.nn import Module
+    from lunarlearn.nn.layers import Dense
+    from lunarlearn.nn.optim.optimizers import SGD
+
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    lunar.set_mixed_precision(True)
+    lunar.set_scaling_factor(16)
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    model = Module()
+    model.body = Dense(1)
+    model.body.initialize((2,))
+    model.body.frozen = freeze_layer
+    model.body.W.frozen = not freeze_layer
+    model.head = lunar.Parameter([1., 2.])
+    ref = torch.tensor([1., 2.], requires_grad=True)
+    (ref * 3).sum().backward()
+    torch.optim.SGD([ref], lr=0.5).step()
+    with amp.autocast():
+        loss = (model.head.master * 3).sum() + model.body.W.master.sum()
+    amp.scale_loss(loss).backward()
+    model.body.W.grad[0, 0] = np.nan
+    assert amp.unscale_grads(model)
+    assert backend.xp.isnan(model.body.W.grad[0, 0])
+    assert model.body.W.grad[0, 1].item() == 1
+    amp.step_if_ready(SGD(learning_rate=0.5), model)
+    amp.update_scale()
+    assert_close_torch(model.head.data, ref)
+
+
+# K-646: one check covers all gradients together, before any of them is unscaled.
+@pytest.mark.parametrize("position", range(4))
+@pytest.mark.parametrize("bad", [np.inf, -np.inf, np.nan])
+def test_one_nonfinite_gradient_among_many_skips_the_step(lunar, ops_backend, bad, position):
+    grads = [np.array(g, dtype=float) for g in ([[8.0, -4.0]], 12.0, [1.0, 2.0, 3.0], [[4.0]])]
+    grads[position].reshape(-1)[-1] = bad
+    params = [lunar.Parameter(np.zeros(g.shape)) for g in grads]
+    for p, g in zip(params, grads, strict=True):
+        p.master.grad = ops_backend.xp.array(g)
+    scaler = DynamicLossScaler(init_scale=4)
+    assert scaler.unscale_grads(_Model(*params)) is False
+    # The whole group is rejected, so no gradient may be divided by the scale.
+    for p, g in zip(params, grads, strict=True):
+        np.testing.assert_array_equal(to_device(p.grad, "cpu"), g)
+    scaler.update()
+    assert (scaler.scale, scaler.good_steps) == (2, 0)
+
+
+@pytest.mark.parametrize("scale", [4.0, 2.0**-24])
+def test_finiteness_is_checked_before_unscaling(lunar, ops_backend, scale):
+    # With S < 1, g / S overflows although the gradient of the scaled loss is finite.
+    lunar.set_dtype("float32")
+    value = np.float32(2.0**110)
+    p = lunar.Parameter([0.0])
+    p.master.grad = ops_backend.xp.full(1, value)
+    with np.errstate(over="ignore"):
+        assert StaticLossScaler(scale).unscale_grads(_Model(p)) is True
+    assert p.grad.item() == (value / scale if scale == 4 else np.inf)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("bad", [None, "cpu", "gpu"])
+def test_finiteness_across_devices(lunar, gpu, bad):
+    p, q = lunar.Parameter([0.0, 0.0]), lunar.Parameter(lunar.Tensor([0.0]).to("gpu"))
+    p.master.grad, q.master.grad = np.array([8.0, 4.0]), gpu.array([12.0])
+    if bad is not None:
+        (p if bad == "cpu" else q).master.grad[0] = np.nan
+    assert StaticLossScaler(4).unscale_grads(_Model(p, q)) is (bad is None)
+    if bad is None:
+        assert_close_torch(p.grad, [2, 1])
+        assert_close_torch(q.grad, [3])
+
+
+def test_model_without_gradients_is_safe(lunar):
+    assert StaticLossScaler(4).unscale_grads(_Model(lunar.Parameter(1.0))) is True
+
+
+# =====================================================================
+# Host reads of the scaler alone (review F4.10c-C)
+# =====================================================================
+@pytest.mark.parametrize("scaler", [StaticLossScaler, DynamicLossScaler])
+def test_scaler_reads_the_host_once_for_all_parameters(lunar, monkeypatch, scaler):
+    # The Trainer test sees the scaler only with AMP on a GPU. This one also runs on the CPU.
+    counts = []
+    for size in (2, 20):
+        params = [lunar.Parameter([0.0, 0.0]) for _ in range(size)]
+        for p in params:
+            p.master.grad = np.array([8.0, 4.0]).view(_HostReads)
+        monkeypatch.setattr(_HostReads, "count", 0)
+        assert scaler(4).unscale_grads(_Model(*params)) is True
+        counts.append(_HostReads.count)
+    assert counts == [1, 1]
+
+
+@pytest.mark.parametrize("devices", ["ccc", pytest.param("gcgc", marks=pytest.mark.gpu)])
+def test_scalars_are_read_in_order(lunar, request, devices):
+    values = [3.0, 1.0, 4.0, 2.0][:len(devices)]
+    if "g" in devices:
+        cupy = request.getfixturevalue("gpu")
+    arrays = [cupy.array(v) if d == "g" else np.float64(v) for d, v in zip(devices, values, strict=True)]
+    assert _read_scalars(arrays) == values

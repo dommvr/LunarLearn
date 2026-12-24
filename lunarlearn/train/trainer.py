@@ -1,10 +1,18 @@
+from copy import deepcopy
+from functools import partial
+from numbers import Real
+
+from lunarlearn.nn.module import _StateLoad
+from lunarlearn.nn.layers.base_layer import BaseLayer
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.container import ModuleList
+from lunarlearn.nn.regularizers.base_regularizer import _check_penalty_roles
 from lunarlearn.train.scheduler_manager import SchedulerManager 
 from lunarlearn.train.gradient_processor import GradientProcessor
 from lunarlearn.utils.loggers import History
 from lunarlearn.utils.bar import bar
 from lunarlearn.train.utils import accuracy
+from lunarlearn.train.metrics.metric import _configure_metrics, _EpochMetrics
 from lunarlearn.amp import amp
 
 class Trainer:
@@ -16,6 +24,14 @@ class Trainer:
         optimizer (BaseOptimizer): Updates the model's parameters.
         loss_fn (callable): Takes predictions and targets and returns a scalar
             Tensor containing the mean batch loss.
+        metrics (dict or None): Optional names mapped to scalar BaseMetric
+            instances or Metric specifications. Use Metric for class averages
+            and input transforms. Names must avoid history and callback fields
+            and the val_ prefix. Recreate this configuration when resuming.
+
+    Raises:
+        ValueError: If a name is reserved or a class average is missing.
+        TypeError: If metrics is not a dictionary of metric instances.
 
     Attributes:
         deep_supervision (DeepSupervision or None): Optional auxiliary heads.
@@ -26,18 +42,22 @@ class Trainer:
             holds a reference to it and cannot see a replacement dictionary.
         trained_steps (int): Completed optimizer updates across all train calls.
         trained_epochs (int): Number of completed epochs, initially zero.
+        stop_training (bool): Set to True to finish after the current epoch.
+            Reset at the start of each train() call.
         history (History or None): Epoch records, initialized on the first
             call to train().
 
     Example:
-        >>> trainer = Trainer(model, optimizer, loss_fn)
+        >>> from lunarlearn.train.metrics import Metric, F1_score
+        >>> trainer = Trainer(model, optimizer, loss_fn, metrics={"f1": Metric(F1_score(), average="macro")})
         >>> trainer.gradient_options.update(accumulation_steps=2, clip_norm=2.0)
         >>> trainer.train(train_loader, val_loader, epochs=1)
         >>> trainer.train(train_loader, val_loader, epochs=2)  # One more epoch.
         >>> loss, acc = trainer.evaluate(test_loader)
     """
 
-    def __init__(self, model, optimizer, loss_fn):
+    def __init__(self, model, optimizer, loss_fn, metrics=None):
+        self.metrics = _configure_metrics(metrics)
         self.model = model
         self.optimizer = optimizer
         self.loss_fn = loss_fn
@@ -48,10 +68,13 @@ class Trainer:
         self.grads_logger = None
 
         self.scheduler_manager = SchedulerManager(model, optimizer)
-        self.scheduler_manager.auto_register_all()
+        self._synced_schedulers = []
+        self._sync_schedulers()
 
         # Initialize hooks dictionary
         self.hooks = {
+            "on_train_start": [],
+            "on_train_end": [],
             "on_epoch_start": [],
             "on_epoch_end": [],
             "on_batch_start": [],
@@ -69,16 +92,205 @@ class Trainer:
                                  "grad_ema_decay": 0.9}
         self.grad_processor = GradientProcessor(self.gradient_options)
         self.callbacks = []
+        self.stop_training = False
 
         self.trained_epochs = 0
         self.trained_steps = 0
+        self._epoch_running = False
         
-    def register_hook(self, event, func):
+    def _training_scope(self):
+        if self.deep_supervision is None:
+            return self.model
+        return ModuleList([self.model, self.deep_supervision])
+
+    def _owned_schedulers(self):
+        """Return the schedulers currently attached to the optimizer, the model and the auxiliary
+        heads, including the layers and parameters of both."""
+        owners = SchedulerManager(self.model, self.optimizer, self.deep_supervision)
+        owners.auto_register_all()
+        if self.deep_supervision is not None:
+            owners.register(self.deep_supervision.global_scheduler)
+        return owners.schedulers
+
+    def _sync_schedulers(self):
+        """Step the schedulers that the owners hold now and drop those they no longer hold.
+
+        A scheduler registered by hand has no owner that could replace it, so it stays.
         """
-        Register a hook function to a specific event.
+        manager = self.scheduler_manager
+        owned = self._owned_schedulers()
+        kept, synced = {id(s) for s in owned}, {id(s) for s in self._synced_schedulers}
+        manual = {id(s) for s in manager.schedulers} - synced
+        manager.schedulers = [s for s in manager.schedulers if id(s) in kept | manual]
+        for scheduler in owned:
+            manager.register(scheduler)
+        self._synced_schedulers = [s for s in owned if id(s) not in manual]
+
+    def _check_epoch_boundary(self):
+        if self._epoch_running:
+            raise RuntimeError("Save or load Trainer state only between epochs, e.g. in on_epoch_end")
+
+    def state_dict(self):
+        """Snapshot training between epochs, including the global scaler and RNG.
+
+        Returns:
+            dict: Model, named optimizer buffers, owned schedulers, counters,
+            history, gradient options and statistics, AMP scaler, RNG and
+            optional auxiliary heads and regularizer. Hooks and callbacks
+            are excluded. Saving after CuPy use reseeds its generator so a
+            restored run follows the same stream as this run after saving.
+            NumPy draws are unaffected. A scheduler assigned or replaced since
+            the epoch began is saved too. It starts with the next epoch whether
+            or not a snapshot is taken, so saving does not change learning rates.
+
+        Raises:
+            RuntimeError: An epoch is running.
+            ValueError: A scheduler or optimizer buffer has no saved owner.
+
+        Example:
+            lunarlearn.save(trainer, path)
+        """
+        self._check_epoch_boundary()
+        self._sync_schedulers()
+        owned = {id(scheduler) for scheduler in self._owned_schedulers()}
+        if any(id(scheduler) not in owned for scheduler in self.scheduler_manager.schedulers):
+            raise ValueError("A scheduler registered without an owner cannot be saved. "
+                             "Assign it to optimizer.scheduler, a layer or a parameter.")
+
+        state = {
+            "_type": "Trainer",
+            "model": self.model.state_dict(),
+            "optimizer": self.optimizer.state_dict(self._training_scope()),
+            "trained_epochs": self.trained_epochs,
+            "trained_steps": self.trained_steps,
+            "history": self.history.get_config() if self.history is not None else None,
+            "gradient_options": dict(self.gradient_options),
+            "gradient_processor": self.grad_processor.state_dict(),
+            "amp_scaler": amp.STATE.scaler.state_dict(),
+        }
+        if self.deep_supervision is not None:
+            state["deep_supervision"] = self.deep_supervision.state_dict()
+        if self.regularizer is not None:
+            state["regularizer"] = self.regularizer.state_dict()
+        state["rng"] = backend._rng_state()
+        return state
+
+    @staticmethod
+    def _checked_history(config):
+        if config is None:
+            return None
+        # History.from_config imports the named class. Only accept our own type.
+        if (not isinstance(config, dict) or config.get("module") != History.__module__
+                or config.get("class") != History.__name__):
+            raise ValueError("Expected the History module and class at 'history'")
+        extra = config.get("extra")
+        if (config.get("params") != {} or not isinstance(extra, dict) or set(extra) != {"records"}
+                or not isinstance(extra["records"], list)
+                or not all(isinstance(record, dict) for record in extra["records"])):
+            raise ValueError("Invalid history configuration or records")
+        return History.from_config(deepcopy(config))
+
+    def _plan_training_state(self, plan, state):
+        """Check non-module fields before committing any part of the snapshot."""
+        for name in ("trained_epochs", "trained_steps"):
+            value = state[name]
+            if type(value) is not int or value < 0:
+                raise ValueError(f"Expected a nonnegative integer at '{name}', got {value!r}")
+            plan.writes.append(partial(setattr, self, name, value))
+        history = self._checked_history(state["history"])
+        plan.writes.append(partial(setattr, self, "history", history))
+
+        options = state["gradient_options"]
+        if not isinstance(options, dict):
+            raise ValueError("Expected a dictionary at 'gradient_options'")
+        for key, value in options.items():
+            if key not in self.gradient_options:
+                plan.unexpected.append(f"gradient_options.{key}")
+            elif value is not None and key != "nan_inf_policy":
+                if key == "centralize":
+                    valid = isinstance(value, bool)
+                elif key == "accumulation_steps":
+                    valid = type(value) is int and value > 0
+                else:
+                    valid = isinstance(value, Real) and not isinstance(value, bool)
+                if not valid:
+                    raise ValueError(f"Invalid gradient_options.{key}: {value!r}")
+        processor = GradientProcessor(options)
+        processor.load_state_dict(state["gradient_processor"])
+        # The live processor holds a reference to this exact dictionary.
+        plan.writes.append(partial(self.gradient_options.update, options))
+        plan.writes.append(partial(self.grad_processor.load_state_dict, processor.state_dict()))
+
+        scaler = state["amp_scaler"]
+        if not isinstance(scaler, dict) or scaler.keys() != amp.STATE.scaler.state_dict().keys():
+            raise ValueError("Invalid amp_scaler fields")
+        for key, value in scaler.items():
+            if key in ("step", "good_steps"):
+                valid = type(value) is int and value >= (0 if key == "good_steps" else 1)
+            else:
+                valid = isinstance(value, Real) and not isinstance(value, bool) and value > 0
+            if not valid:
+                raise ValueError(f"Invalid amp_scaler.{key}: {value!r}")
+        plan.writes.append(partial(amp.STATE.scaler.load_state_dict, scaler))
+        backend._checked_rng_state(state["rng"])
+        plan.writes.append(partial(backend._set_rng_state, state["rng"]))
+
+    def load_state_dict(self, state):
+        """Restore a complete training snapshot between epochs.
+
+        Build the same architecture, losses and schedulers first. Run one
+        forward pass through all lazy layers, including auxiliary heads,
+        to create the parameters used by the optimizer. Loading also resets
+        the global NumPy and available CuPy generators and AMP scaler.
+        A pending CuPy seed takes effect immediately on GPU or on the
+        first GPU use if you load the snapshot on CPU.
+
         Args:
-            event (str): one of 'on_epoch_start', 'on_epoch_end', 'on_batch_start', 'on_batch_end'
-            func (callable): function to call. Signature: func(model, **kwargs)
+            state (dict): Output of Trainer.state_dict() or lunarlearn.load().
+
+        Raises:
+            RuntimeError: An epoch is running.
+            KeyError: Required state is missing or a key is unexpected.
+            ValueError: The snapshot is incompatible with the configured trainer.
+
+        Example:
+            trainer.load_state_dict(lunarlearn.load(path))
+            trainer.train(loader, epochs=n)  # Total epochs, including saved ones.
+        """
+        self._check_epoch_boundary()
+        if not isinstance(state, dict) or state.get("_type", "Trainer") != "Trainer":
+            raise ValueError("Expected a Trainer state dictionary")
+        plan = _StateLoad(strict=True)
+        expected = {"_type", "model", "optimizer", "trained_epochs", "trained_steps", "history",
+                    "gradient_options", "gradient_processor", "amp_scaler", "rng"}
+        if self.deep_supervision is not None:
+            expected.add("deep_supervision")
+        if self.regularizer is not None:
+            expected.add("regularizer")
+        plan.missing.extend(sorted(expected - state.keys()))
+        plan.unexpected.extend(key for key in state if key not in expected)
+        if not plan.missing:
+            plan.module(self.model, state["model"], "model")
+            self.optimizer._plan_owned_load(plan, state["optimizer"], "optimizer.", self._training_scope())
+            if self.deep_supervision is not None:
+                plan.module(self.deep_supervision, state["deep_supervision"], "deep_supervision")
+            if self.regularizer is not None:
+                self.regularizer._plan_load(plan, state["regularizer"], "regularizer.")
+            self._plan_training_state(plan, state)
+        plan.finish()
+
+    def register_hook(self, event, func):
+        """Register a function to run before callbacks for the same event.
+
+        Args:
+            event (str): on_train_start, on_epoch_start, on_batch_start,
+                on_batch_end, on_epoch_end or on_train_end.
+            func (callable): Called as func(trainer, **logs). Epoch and batch
+                indices start at zero. Epoch end includes all history fields
+                with the zero-based epoch index.
+
+        Raises:
+            ValueError: If the event name is unknown.
         """
         if event not in self.hooks:
             raise ValueError(f"Unknown hook event '{event}'")
@@ -87,8 +299,11 @@ class Trainer:
     def _run_hooks(self, event, **kwargs):
         for func in self.hooks.get(event, []):
             func(self, **kwargs)
+        for callback in self.callbacks:
+            getattr(callback, event)(self, **kwargs)
 
     def register_callbacks(self, callbacks):
+        """Replace the registered callbacks with one Callback or an ordered list."""
         if not isinstance(callbacks, list):
             callbacks = [callbacks]
         self.callbacks = callbacks
@@ -117,17 +332,79 @@ class Trainer:
             self.trained_steps += 1
         self._clear_group(modules)
 
+    def _initialize_lazy_layers(self, train_loader):
+        """Create lazy parameters before callbacks inspect the model.
+
+        The random state is restored, so the batch order is the same as with
+        ready weights. Drawing the weights from the restored stream would use
+        its numbers twice: the first auxiliary head would get a scaled copy of
+        the first layer's weights. A seed drawn from that stream gives the
+        weights a stream of their own that still follows set_seed() (D-140).
+        """
+        modules = self.model.modules()
+        if not any(isinstance(m, BaseLayer) and m._awaiting_initialization() for m in modules):
+            return
+
+        modes = [m.training for m in modules]
+        state = backend._rng_state()
+        try:
+            iterator = iter(train_loader)
+            if iterator is train_loader:
+                return
+            batch = next(iterator, None)
+            if batch is None:
+                return  # The epoch loop reports an empty loader.
+            backend.set_seed(int(backend.xp.random.randint(2**31 - 1)))
+            self.model.eval()
+            with backend.no_grad():
+                self.model(batch[0])
+        finally:
+            for module, training in zip(modules, modes, strict=True):
+                module.training = training
+            backend._set_rng_state(state)
+
     def train(self, train_loader, val_loader=None, epochs=1, train_amp=True, eval_amp=True):
         """Train until the total number of completed epochs reaches `epochs`.
+
+        Before on_train_start, lazy layers initialize on the first batch of
+        a separate iterator in evaluation mode without gradient tracking.
+        Module modes and the backend RNG snapshot are restored afterwards.
+        The weights come from a seed drawn from the current random stream, so
+        the same set_seed() gives the same weights, and their random numbers do
+        not return in auxiliary heads, Dropout masks or shuffles (D-140).
+        On CPU, training without shuffling, Dropout or lazy heads draws nothing
+        and leaves the stream unchanged, so call set_seed() before training
+        another lazy model that should start from other weights.
+        On GPU, taking the RNG snapshot gives CuPy a new seed, so a shuffled lazy
+        model sees its batches in another order than a model that was
+        initialized explicitly after the same set_seed().
+        An initialized model needs no preview. One-shot iterators are never
+        consumed early, so initialize the model explicitly before training
+        if callbacks need its parameters before the first forward pass.
+        Then, still before on_train_start, an output penalty (for example
+        Activity) set as a layer or parameter regularizer raises TypeError,
+        with or without a global regularizer (D-136).
+
+        Each epoch uses the schedulers that the optimizer, layers, parameters
+        and auxiliary heads, with their layers and parameters, hold after
+        on_epoch_start. One assigned in on_train_start or on_epoch_start works
+        from that epoch, and one assigned later, e.g. in on_batch_end or
+        on_epoch_end, from the next. A replaced scheduler stops at the same
+        time. Schedulers added with scheduler_manager.register() stay registered.
 
         Each batch contributes one backward pass. Gradients are averaged over
         the actual number of batches in each group, including a short final
         group. AMP uses one loss scale per group and unscales before clipping.
-        With AMP, NaN or infinite gradients discard the entire group and update
-        the scale regardless of nan_inf_policy. If training is interrupted,
+        With AMP, nonfinite gradients of unfrozen parameters discard the
+        group and update the scale regardless of nan_inf_policy. If training is interrupted,
         pending gradients are discarded and completed steps stand. Training loss
         and accuracy in history are arithmetic means of batch values, so a
-        smaller last batch has the same weight as a full batch.
+        smaller last batch has the same weight as a full batch. The global
+        regularizer and the pending activity penalties of this batch's forward
+        (D-127) join the loss before scaling and backward, but not the history.
+
+        An exception interrupting an epoch skips on_epoch_end for that
+        epoch and on_train_end for the run. A requested early stop runs both.
 
         Args:
             train_loader (iterable): Batches (X, y) with inputs (B, ...) and
@@ -138,134 +415,163 @@ class Trainer:
             epochs (int): Total target across calls, default 1. No epochs run
                 if this target has already been reached.
             train_amp (bool): Use autocast and loss scaling when available.
-                Defaults to True.
+                Defaults to True. AMP is faster only on GPUs with Tensor Cores
+                (Volta, compute capability 7.0, and newer) and for large matrix
+                products with sizes divisible by 8. It is slower on Pascal
+                (e.g. GTX 1060) and usually in small models, where the time
+                Python needs to launch the extra kernels outweighs the gain.
             eval_amp (bool): Use autocast for validation when available.
                 Defaults to True.
 
         Returns:
             None. Each completed epoch appends a record to `history`.
+            Named scores use metric.value() after all batches of each pass.
+            Validation keys have a val_ prefix and are None without validation.
 
         Raises:
+            TypeError: If an output penalty is a layer or parameter regularizer,
+                before on_train_start. Set it as layer.activity_regularizer.
             ValueError: If an epoch yields no batches, the gradient policy is
                 unknown, or target shapes are incompatible with the predicted classes.
         """
-        modules = self.model
-        if self.deep_supervision is not None:
-            # Keep one parameter tree for unscaling, clipping, stepping and clearing.
-            modules = ModuleList([self.model, self.deep_supervision])
-            for classifier in self.deep_supervision.classifiers:
-                self.scheduler_manager.register(classifier.scheduler)
-            self.scheduler_manager.register(self.deep_supervision.global_scheduler)
+        self.stop_training = False
+        modules = self._training_scope()
+        self._sync_schedulers()
         modules.train()
         if not hasattr(self, "history") or self.history is None:
             self.history = History()
 
+        self._initialize_lazy_layers(train_loader)
+        # Parameter penalties of lazy layers exist only after initialization.
+        _check_penalty_roles(modules)
+        self._run_hooks("on_train_start")
         start_epoch = self.trained_epochs
 
         for epoch in range(start_epoch, epochs):
-            # ---------- Training ----------
-            self._run_hooks("on_epoch_start", epoch=epoch)
-            epoch_loss = 0.0
+            self._epoch_running = True
             try:
-                total_batches = len(train_loader)
-            except TypeError:
-                total_batches = None  # Streaming loaders may have no length.
-            progress_bar = bar(total_batches, epoch, epochs)
+                # ---------- Training ----------
+                self._run_hooks("on_epoch_start", epoch=epoch)
+                # Hooks may assign or replace schedulers. Without this step a new one would wait for
+                # the next train() call or snapshot, so its rates would depend on saving (K-692).
+                self._sync_schedulers()
+                try:
+                    total_batches = len(train_loader)
+                except TypeError:
+                    total_batches = None  # Streaming loaders may have no length.
+                progress_bar = bar(total_batches, epoch, epochs)
+                epoch_metrics = _EpochMetrics(self.metrics)
 
-            # Epoch-level scheduler step
-            self.scheduler_manager.step(epoch=epoch)
+                # Epoch-level scheduler step
+                self.scheduler_manager.step(epoch=epoch)
 
-            i = None
-            try:
-                for i, (X, y) in enumerate(train_loader):
-                    self._run_hooks("on_batch_start", epoch=epoch, batch=i, X=X, y=y)
+                i = None
+                try:
+                    for i, (X, y) in enumerate(train_loader):
+                        self._run_hooks("on_batch_start", epoch=epoch, batch=i, X=X, y=y)
 
-                    # A rejected group retries the same schedule index.
-                    if self.grad_processor.accum_step == 0:
-                        self.scheduler_manager.step(batch=self.trained_steps)
+                        # A rejected group retries the same schedule index.
+                        if self.grad_processor.accum_step == 0:
+                            self.scheduler_manager.step(batch=self.trained_steps)
 
-                    # Forward
-                    with amp.autocast(enabled=train_amp):
-                        if self.deep_supervision is None:
-                            preds = self.model(X)
+                        # Penalties of forwards without backward, e.g. an explicit
+                        # initialization, must not reach this loss (D-135).
+                        modules.pop_activity_penalties()
+
+                        # Forward
+                        with amp.autocast(enabled=train_amp):
+                            if self.deep_supervision is None:
+                                preds = self.model(X)
+                            else:
+                                preds, activations = self.model(X, return_activations=True, activations_mode='dict')
+                            main_loss = self.loss_fn(preds, y)
+
+                        if self.deep_supervision is not None:
+                            # Compute deep supervision loss (already weighted inside)
+                            ds_loss, ds_details = self.deep_supervision(activations, y, return_each_loss=True)
+                            loss = main_loss + ds_loss
                         else:
-                            preds, activations = self.model(X, return_activations=True, activations_mode='dict')
-                        main_loss = self.loss_fn(preds, y)
+                            loss = main_loss
 
-                    if self.deep_supervision is not None:
-                        # Compute deep supervision loss (already weighted inside)
-                        ds_loss, ds_details = self.deep_supervision(activations, y, return_each_loss=True)
-                        loss = main_loss + ds_loss
-                    else:
-                        loss = main_loss
+                        acc = accuracy(preds, y)
+                        epoch_metrics.update(preds, y)
 
-                    acc = accuracy(preds, y)
+                        batch_loss = loss.data.item()
 
-                    batch_loss = loss.data.item()
+                        # Regularization
+                        if self.regularizer is not None:
+                            loss += self.regularizer(self.model)
+                        # Output penalties of this forward, scaled with the loss (D-127).
+                        for penalty in modules.pop_activity_penalties():
+                            loss = loss + penalty
 
-                    # Regularization
-                    if self.regularizer is not None:
-                        loss += self.regularizer(self.model)
+                        loss = amp.scale_loss(loss)
 
-                    loss = amp.scale_loss(loss)
+                        loss.backward()
 
-                    loss.backward()
+                        self.grad_processor.accumulate()
+                        if self.grad_processor.step_ready():
+                            self._optimizer_step(modules)
 
-                    self.grad_processor.accumulate()
-                    if self.grad_processor.step_ready():
+                        progress_bar.update(i, acc, batch_loss)
+
+                        self._run_hooks("on_batch_end", epoch=epoch, batch=i, loss=batch_loss, acc=acc)
+
+                    if self.grad_processor.accum_step:
                         self._optimizer_step(modules)
+                except BaseException:
+                    # A retry must start clean even after Ctrl+C during backward.
+                    self._clear_group(modules)
+                    modules.pop_activity_penalties()
+                    raise
 
-                    epoch_loss += batch_loss
+                if i is None:
+                    raise ValueError(
+                        f"train_loader yielded no batches in epoch {epoch + 1}. "
+                        "Provide a nonempty loader that can be iterated again each epoch."
+                    )
 
-                    progress_bar.update(i, acc, batch_loss)
+                # ---------- Validation ----------
+                scores = epoch_metrics.values()
+                val_loss, val_acc = (None, None)
+                if val_loader is not None:
+                    if self.metrics:
+                        validation = self.evaluate(val_loader, enable_amp=eval_amp, return_dict=True)
+                        val_loss, val_acc = validation["loss"], validation["acc"]
+                        scores.update({f"val_{name}": validation[name] for name in self.metrics})
+                    else:
+                        val_loss, val_acc = self.evaluate(val_loader, enable_amp=eval_amp)
+                else:
+                    scores.update({f"val_{name}": None for name in self.metrics})
 
-                    for cb in self.callbacks:
-                        cb.on_batch_end(epoch, i, modules.parameters(), batch_loss, acc)
+                self.trained_epochs += 1
+                progress_bar.finish(val_acc, val_loss, scores)
+                metric = val_loss if val_loss is not None else progress_bar.epoch_avg_loss
+                self.scheduler_manager.step(metric=metric)
 
-                    self._run_hooks("on_batch_end", epoch=epoch, batch=i, loss=batch_loss, acc=acc)
-
-                if self.grad_processor.accum_step:
-                    self._optimizer_step(modules)
-            except BaseException:
-                # A retry must start clean even after Ctrl+C during backward.
-                self._clear_group(modules)
-                raise
-
-            if i is None:
-                raise ValueError(
-                    f"train_loader yielded no batches in epoch {epoch + 1}. "
-                    "Provide a nonempty loader that can be iterated again each epoch."
+                # History logging
+                self.history.add(
+                    epoch=epoch + 1,
+                    loss=progress_bar.epoch_avg_loss,
+                    acc=progress_bar.epoch_avg_acc,
+                    val_loss=val_loss,
+                    val_acc=val_acc,
+                    lr=self.optimizer.learning_rate,
+                    time=progress_bar.epoch_time,
+                    scale=amp.STATE.scaler.scale,
+                    **scores,
                 )
+            finally:
+                self._epoch_running = False
 
-            # ---------- Validation ----------
-            val_loss, val_acc = (None, None)
-            if val_loader is not None:
-                val_loss, val_acc = self.evaluate(val_loader, enable_amp=eval_amp)
+            # History counts completed epochs, events use zero-based indices.
+            self._run_hooks("on_epoch_end", **dict(self.history.records[-1], epoch=epoch))
+            if self.stop_training:
+                break
 
-            self.trained_epochs += 1
-            progress_bar.finish(val_acc, val_loss)
-            metric = val_loss if val_loss is not None else progress_bar.epoch_avg_loss
-            self.scheduler_manager.step(metric=metric)
+        self._run_hooks("on_train_end")
 
-            # History logging
-            self.history.add(
-                epoch=epoch + 1,
-                loss=progress_bar.epoch_avg_loss,
-                acc=progress_bar.epoch_avg_acc,
-                val_loss=val_loss,
-                val_acc=val_acc,
-                lr=self.optimizer.learning_rate,
-                time=progress_bar.epoch_time,
-                scale=amp.STATE.scaler.scale
-            )
-
-            self._run_hooks("on_epoch_end", epoch=epoch, val_loss=val_loss, val_acc=val_acc)
-
-            # ---------- Callbacks ----------
-            for cb in self.callbacks:
-                    cb.on_epoch_end(epoch, i, modules.parameters(), epoch_loss, acc)
-
-    def evaluate(self, data_loader, enable_amp=True):
+    def evaluate(self, data_loader, enable_amp=True, *, return_dict=False):
         """Measure loss and accuracy without tracking gradients or updating weights.
 
         Both means weight each batch by its sample count. Evaluation restores
@@ -276,9 +582,12 @@ class Trainer:
                 inputs (B, ...) and targets (B, ...). Batch sizes may differ.
             enable_amp (bool): Use autocast when available. Defaults to True.
                 Evaluation does not scale the loss.
+            return_dict (bool): Include configured metric scores by name
+                alongside loss and acc in a dictionary. Defaults to False.
 
         Returns:
-            tuple[float, float]: Mean loss and accuracy over all samples.
+            tuple[float, float] or dict[str, float]: Mean loss and accuracy
+            over all samples, plus unprefixed scores in dictionary mode.
 
         Raises:
             ValueError: If target shapes are incompatible with predicted classes.
@@ -287,6 +596,7 @@ class Trainer:
         total_loss = 0.0
         total_correct = 0
         total_samples = 0
+        metrics = _EpochMetrics(self.metrics if return_dict else {})
 
         modes = [(module, module.training) for module in self.model.modules()]
         try:
@@ -299,6 +609,7 @@ class Trainer:
                     batch_size = len(y)
                     total_loss += loss.data.item() * batch_size
                     total_correct += accuracy(preds, y) * batch_size
+                    metrics.update(preds, y)
                     total_samples += batch_size
         finally:
             for module, training in modes:
@@ -306,4 +617,6 @@ class Trainer:
 
         mean_loss = total_loss / total_samples
         mean_acc = total_correct / total_samples
+        if return_dict:
+            return {"loss": mean_loss, "acc": mean_acc, **metrics.values()}
         return mean_loss, mean_acc

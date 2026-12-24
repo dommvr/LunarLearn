@@ -3,8 +3,9 @@ from numbers import Real
 
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.amp import amp
+from lunarlearn.nn.layers._normalization import _affine_normalize
 from lunarlearn.nn.layers.base_layer import BaseLayer
-from lunarlearn.core import Tensor, Parameter, ops
+from lunarlearn.core import Tensor, Parameter
 
 
 class BatchNorm(BaseLayer):
@@ -22,6 +23,9 @@ class BatchNorm(BaseLayer):
 
     Under autocast, normalization and the affine transform use backend.DTYPE
     (normally float32). The input gradient retains the input dtype.
+
+    The layer is one operation in the autograd graph, so an activation hook on
+    its input runs once, on the layer output.
 
     Parameters
     ----------
@@ -169,27 +173,18 @@ class BatchNorm(BaseLayer):
             if n == 1:
                 raise ValueError(f"Training requires more than one value per channel, got shape {Z.shape}")
 
-            mean = ops.mean(Z, axis=axis, keepdims=True)
-            var = ops.var(Z, axis=axis, keepdims=True)
+            A, mean, var = _affine_normalize(Z, W, b, self.epsilon, axis=axis, name="batch_norm")
 
             # Only the population estimate needs Bessel's correction.
             running_mean *= self.momentum
-            running_mean += (1 - self.momentum) * mean.data
+            running_mean += (1 - self.momentum) * mean
             running_var *= self.momentum
-            running_var += (1 - self.momentum) * var.data * (n / (n - 1))
-
-            Z_centered = Z - mean
-            std_inv = 1.0 / ops.sqrt(var + self.epsilon)
-
-            Z_norm = Z_centered * std_inv
-
-            A = W * Z_norm + b
+            running_var += (1 - self.momentum) * var * (n / (n - 1))
 
         else:
-            
-            denom = ops.sqrt(running_var + self.epsilon)
-            inv_denom = 1.0 / denom
-            Z_norm = (Z - running_mean) * inv_denom
-            A = W * Z_norm + b
+            # The running estimates are constants here, so the layer is affine in Z.
+            A, _, _ = _affine_normalize(
+                Z, W, b, self.epsilon, mean=running_mean, var=running_var, name="batch_norm"
+            )
 
         return A

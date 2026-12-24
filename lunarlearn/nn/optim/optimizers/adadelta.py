@@ -32,6 +32,15 @@ class AdaDelta(BaseOptimizer):
         self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
         self.state = {} # store moments per parameter
 
+    def _init_state(self, param, grad):
+        """Track squared gradients and squared updates for each weight."""
+        data = param.data
+        xp = backend.get_array_module(data)
+        return {
+            "Eg2": xp.zeros_like(data, dtype=backend.DTYPE),
+            "Edx2": xp.zeros_like(data, dtype=backend.DTYPE),
+        }
+
     def step(self, params):
         """Update parameters, applying enabled decay first.
 
@@ -48,10 +57,7 @@ class AdaDelta(BaseOptimizer):
             grad = param.grad
             data = param.data
             if param not in self.state:
-                self.state[param] = {
-                    "Eg2": xp.zeros_like(data, dtype=backend.DTYPE),
-                    "Edx2": xp.zeros_like(data, dtype=backend.DTYPE),
-                }
+                self.state[param] = self._init_state(param, grad)
             state = self.state[param]
             state["Eg2"] = self.rho * state["Eg2"] + (1 - self.rho) * (grad * grad)
             rms_g = xp.sqrt(state["Eg2"] + self.epsilon)

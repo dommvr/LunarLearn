@@ -1,3 +1,5 @@
+import numpy as np
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.train.metrics.basemetric import BaseMetric
 from lunarlearn.core import Tensor, ops
@@ -6,49 +8,42 @@ from typing import Optional
 
 
 class Perplexity(BaseMetric):
+    """Exponentiated mean token loss with log-softmax offset eps (float, 1e-12).
+
+    For logits (N, V) or (N, T, V), accumulate weighted negative log
+    likelihood and token weight across batches. Return exp(sum(w * nll)
+    / sum(w)), with unit weights by default and 1.0 for zero total weight.
+    """
     def __init__(self, eps: float = 1e-12):
         super().__init__(expect_vector=False)
         self.eps = eps
 
     def compute(self, logits: Tensor, targets: Tensor, mask: Optional[Tensor] = None, **kwargs):
-        xp = backend.xp
-        if logits.ndim == 2:
-            # (N, V), treat as (N, 1, V)
-            N, V = logits.shape
-            T = 1
-            logits_flat = logits.reshape(N * T, V)
-            targets_flat = targets.reshape(N * T)
-        elif logits.ndim == 3:
-            # (N, T, V)
-            N, T, V = logits.shape
-            logits_flat = logits.reshape(N * T, V)
-            targets_flat = targets.reshape(N * T)
-        else:
-            raise ValueError("logits must have shape (N, V) or (N, T, V).")
+        """Return float perplexity for logits (N, V) or (N, T, V).
 
-        # compute log probabilities over vocab
-        log_probs = ops.log_softmax(logits_flat, axis=-1, epsilon=self.eps)
+        Targets are integer token IDs with the vocabulary axis removed.
+        Optional mask weights have the target shape. Invalid logit ranks
+        raise ValueError.
+        """
+        return self._result(*self._statistics(logits, targets, mask))
 
-        # gather log p(y_i)
-        idx = ops.arange(logits_flat.shape[0])
-        # targets_flat must be int dtype
-        target_log_probs = log_probs[idx.data, targets_flat.astype(xp.int64).data]
+    def _statistics(self, logits, targets, mask=None, **kwargs):
+        if logits.ndim not in (2, 3):
+            raise ValueError(f"Expected logits (N, V) or (N, T, V), got {logits.shape}")
+        if not isinstance(logits, Tensor):
+            logits = Tensor(logits, dtype=logits.dtype, device=backend.device_of(logits))
+        logits_flat = logits.reshape(-1, logits.shape[-1])
+        log_probs = ops.log_softmax(logits_flat, axis=-1, epsilon=self.eps).data
+        labels = targets.data if isinstance(targets, Tensor) else targets
+        xp = backend.get_array_module(log_probs, labels)
+        rows = xp.arange(len(log_probs))
+        nll = -log_probs[rows, labels.reshape(-1).astype(xp.int64)]
 
-        # negative log-likelihood per token
-        nll = -target_log_probs  # shape (N*T,)
+        if mask is None:
+            return float(nll.sum(dtype=xp.float64)), nll.size
+        weights = mask.data if isinstance(mask, Tensor) else mask
+        weights = weights.reshape(-1).astype(xp.float64, copy=False)
+        return float((nll * weights).sum()), float(weights.sum())
 
-        if mask is not None:
-            if mask.ndim == 1:
-                mask_flat = mask
-            else:
-                mask_flat = mask.reshape(-1)
-
-            mask_flat = mask_flat.astype(logits_flat.dtype)
-
-            total_weight = ops.sum(mask_flat) + self.eps
-            mean_nll = ops.sum(nll * mask_flat) / total_weight
-        else:
-            mean_nll = ops.mean(nll)
-
-        ppl = ops.exp(mean_nll)
-        return float(ppl.data)
+    def _result(self, loss, weight):
+        return float(np.exp(loss / weight)) if weight else 1.0
