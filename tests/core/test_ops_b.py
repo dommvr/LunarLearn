@@ -1415,3 +1415,34 @@ def test_integer_repeats(ops_backend, kind):
     ref.backward(to_torch(upstream))
     assert_close_torch(out, ref)
     assert_close_torch(x.grad, ref_x.grad)
+
+
+@pytest.mark.parametrize("kind", _WRONG_REPEATS)
+def test_wrong_repeats_name_the_argument(ops_backend, kind):
+    """The call also takes an axis, so the message must say which argument is wrong."""
+    from lunarlearn.core.tensor import ops
+
+    x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
+    repeats = _WRONG_REPEATS[kind]
+    if isinstance(repeats, np.ndarray):
+        repeats = ops_backend.xp.asarray(repeats)
+    with pytest.raises(TypeError, match=r"\brepeats\b"):
+        ops.repeat(x, repeats, axis=0)
+
+
+@pytest.mark.parametrize("axis", [None, 1])
+def test_one_repeat_count_in_an_array(ops_backend, axis):
+    """An array without axes holds one count, which the caller may change before backward."""
+    from lunarlearn.core.tensor import ops
+
+    repeats = ops_backend.xp.array(2)
+    x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
+    ref_x = to_torch(_REDUCED, requires_grad=True)
+    out = ops.repeat(x, repeats, axis=axis)
+    ref = ref_x.repeat_interleave(2, axis)
+    repeats[...] = 3
+    upstream = _upstreams((ref,), np.float64)[0]
+    out.backward(ops_backend.xp.asarray(upstream))
+    ref.backward(to_torch(upstream))
+    assert_close_torch(out, ref)
+    assert_close_torch(x.grad, ref_x.grad)
