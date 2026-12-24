@@ -14,7 +14,6 @@ _Y = _X @ [1.5, -0.7, 4.0, 0.05] + 3 + 0.5 * _RNG.normal(size=60)
 _NEW = _RNG.normal(size=(9, 4)) * [2.0, 3.0, 1.0, 20.0]
 
 _DEVICES = ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)]
-_ITEM_ASSIGNMENT = pytest.mark.xfail(strict=True, reason="K-661")
 
 
 def _data(name):
@@ -71,7 +70,7 @@ def test_linear_regression_without_a_unique_solution(lunar, name):
 
 
 @pytest.mark.parametrize(
-    "fit_intercept", [pytest.param(True, marks=_ITEM_ASSIGNMENT), False], ids=["bias", "no-bias"]
+    "fit_intercept", [True, False], ids=["bias", "no-bias"]
 )
 @pytest.mark.parametrize("alpha", [1e-3, 1.0, 100.0])
 @pytest.mark.parametrize("name", ["synthetic", "vector", "wide", "diabetes"])
@@ -82,7 +81,6 @@ def test_ridge_matches_sklearn(lunar, name, alpha, fit_intercept):
     _check(ours, sk.Ridge(alpha=alpha, fit_intercept=fit_intercept), *_data(name), rtol=1e-8)
 
 
-@_ITEM_ASSIGNMENT
 def test_ridge_intercept_has_no_penalty(lunar):
     # Shifting y moves only the intercept. A huge penalty leaves the mean of y, not zero.
     from lunarlearn.ml.linear import RidgeRegression
@@ -100,9 +98,8 @@ def test_ridge_intercept_has_no_penalty(lunar):
 @pytest.mark.parametrize(
     "name",
     [
-        pytest.param("LinearRegression", marks=pytest.mark.xfail(strict=True, reason="K-713")),
-        # Next: K-713.
-        pytest.param("RidgeRegression", marks=_ITEM_ASSIGNMENT),
+        "LinearRegression",
+        "RidgeRegression",
     ],
 )
 def test_float32_with_offset(lunar, name, device):

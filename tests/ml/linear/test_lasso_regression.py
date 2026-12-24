@@ -25,8 +25,6 @@ _DEVICES = ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)]
 _RATIOS = [None, 0.0, 0.5, 1.0]
 _IDS = ["lasso", "ridge", "mixed", "elastic-lasso"]
 
-pytestmark = pytest.mark.xfail(strict=True, reason="K-661")  # Next: K-662.
-
 
 def _model(ratio, alpha, **kwargs):
     from lunarlearn.ml.linear import ElasticNetRegression, LassoRegression

@@ -578,26 +578,6 @@ def _linear(name, **options):
     return Contract(name, f"linear.{name}", REGRESSION, _X, _X[:, 0] - 0.02 * _X[:, 1] + 2, **options)
 
 
-_NO_INPUT_CHECKS = dict.fromkeys(
-    (
-        "check_wrong_dimensions",
-        "check_empty_data",
-        "check_feature_count",
-        "check_non_finite_data",
-        "check_not_fitted",
-        "check_wrong_y",
-    ),
-    "K-659",
-)
-# Every fit fails. Next: K-659 for the checks listed above and K-702 for check_model_device.
-_NO_FIT = {
-    check.__name__: "K-661"
-    for check, tasks in (CPU_CHECKS | GPU_CHECKS).items()
-    if REGRESSION in tasks
-} | {"check_not_fitted": "K-659"}
-_NO_DESCENT = _NO_FIT | {"check_wrong_dimensions": "K-659"}
-
-
 _INVERTIBLE = ("transform", "inverse_transform")
 # The state of these classes is Python numbers, which are on no device. They work after a
 # switch, see test_models_without_arrays_work_on_both_devices.
@@ -619,10 +599,10 @@ REGISTRY = (
         methods=_INVERTIBLE,
         n_features=1,
     ),
-    _linear("LinearRegression", xfail=_NO_INPUT_CHECKS | {"check_model_device": "K-702"}),
-    _linear("RidgeRegression", kwargs={"alpha": 0.5}, xfail=_NO_FIT),
-    _linear("LassoRegression", kwargs={"alpha": 0.05}, xfail=_NO_DESCENT),
-    _linear("ElasticNetRegression", kwargs={"alpha": 0.05, "l1_ratio": 0.4}, xfail=_NO_DESCENT),
+    _linear("LinearRegression"),
+    _linear("RidgeRegression", kwargs={"alpha": 0.5}),
+    _linear("LassoRegression", kwargs={"alpha": 0.05}),
+    _linear("ElasticNetRegression", kwargs={"alpha": 0.05, "l1_ratio": 0.4}),
     Contract(
         "LogisticRegression",
         "linear.LogisticRegression",
@@ -632,14 +612,5 @@ REGISTRY = (
         np.array([1, 0, 2, 1, 0, 2]),
         kwargs={"max_iter": 20},
         methods=("predict", "predict_proba"),
-        xfail=_NO_INPUT_CHECKS
-        | {
-            "check_no_graph": "K-426",
-            "check_input_containers": "K-663",
-            "check_labels": "K-663",
-            "check_fractional_labels": "K-663",
-            "check_gpu_input_containers": "K-663",
-            "check_model_device": "K-663",  # Next: K-702.
-        },
     ),
 )

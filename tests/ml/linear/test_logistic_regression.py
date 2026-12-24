@@ -13,7 +13,6 @@ from tests.helpers import _as_numpy
 from tests.ml.contract_checks import assert_rejects
 
 _DEVICES = ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)]
-_OBJECTIVE = pytest.mark.xfail(strict=True, reason="K-663")
 # scikit-learn 1.10 prefers alpha = 1 / C, which older versions do not have.
 pytestmark = pytest.mark.filterwarnings("ignore:'C' was deprecated:FutureWarning")
 
@@ -58,7 +57,6 @@ def _objective(X, y, W, b, C):
 # ======================================================
 # Objective
 # ======================================================
-@_OBJECTIVE
 @pytest.mark.parametrize(
     ("C", "fit_intercept"), [(0.05, True), (1.0, True), (20.0, True), (1.0, False)]
 )
@@ -75,7 +73,6 @@ def test_matches_sklearn(lunar, n_classes, C, fit_intercept):
     assert model.score(X, y) == pytest.approx(reference.score(X, y))
 
 
-@_OBJECTIVE
 @pytest.mark.parametrize("n_classes", [2, 3])
 def test_weights_match_sklearn(lunar, n_classes):
     X, y = _data(n_classes)
@@ -91,7 +88,6 @@ def test_weights_match_sklearn(lunar, n_classes):
     np.testing.assert_allclose(intercept, reference.intercept_, rtol=0, atol=1e-5)
 
 
-@pytest.mark.xfail(strict=True, reason="K-712")
 def test_one_class_is_rejected(lunar):
     # Without a second class there is nothing to separate (D-156).
     from lunarlearn.ml.linear import LogisticRegression
@@ -105,7 +101,6 @@ def test_one_class_is_rejected(lunar):
 # ======================================================
 # Stopping
 # ======================================================
-@_OBJECTIVE
 def test_tol_stops_the_training(lunar):
     from lunarlearn.ml.linear import LogisticRegression
 
@@ -124,7 +119,6 @@ def test_tol_stops_the_training(lunar):
     assert gaps[2] < 1e-3
 
 
-@_OBJECTIVE
 def test_max_iter_limits_the_steps(lunar):
     model = _momentum(max_iter=7, tol=0.0).fit(*_data(2))
     assert model.n_iter_ == 7
@@ -148,7 +142,6 @@ def test_second_fit_starts_from_the_beginning(lunar, optimizer):
 # ======================================================
 # Autograd
 # ======================================================
-@pytest.mark.xfail(strict=True, reason="K-426")
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("source", ["vector", "matrix"])
 def test_features_with_a_graph(lunar, source, device):
@@ -176,7 +169,6 @@ def test_features_with_a_graph(lunar, source, device):
     assert not result.requires_grad and not result._prev
 
 
-@pytest.mark.xfail(strict=True, reason="K-712")
 def test_fit_inside_no_grad(lunar):
     # Training needs a graph of its own, whatever mode the user has set.
     from lunarlearn.core.backend import backend
@@ -240,7 +232,6 @@ def test_mixed_precision(lunar, amp, n_classes):
 
 
 @pytest.mark.gpu
-@_OBJECTIVE
 def test_early_stop_finishes_the_scaled_iteration(lunar, amp):
     # Otherwise the next training would start with a scaled loss.
     from lunarlearn.ml.linear import LogisticRegression
