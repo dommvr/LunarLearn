@@ -460,7 +460,7 @@ i iris, wine, diabetes z `sklearn.datasets` (tylko w testach).
 | F5.1 | T+N | `core/tensor/ops.py`: hook etykiet w `nll_loss`, listy i tablice jako osie redukcji i przesunięcia `roll` (Z-181, Z-182) | ten sam wynik i gradient co dla krotki, torch | K-653, K-654, K-655, K-675 | wykonał Claude Code, C: Codex · high (razem z F5.1a) |
 | F5.1a | T+N | `Tensor.var` i pozostałe metody `Tensor` wobec `ops`. Te same typy osi na CPU i GPU w `softmax`, `log_softmax`, `renorm`, `flip`, `squeeze`, `argmax`, `argmin` (Z-188, D-143) | `ops`, torch | K-676, K-677, K-678 | Claude Code · high, C: Codex · high (wspólny F5.1-C) |
 | F5.1b | T+N | `core/tensor/ops.py`: `True` i `False` jako oś albo przesunięcie dają `TypeError`, oś jako tablica 0-d w `stack`, `sort`, `gather`, `tril`, `concatenate`, `repeat`, `flatten`, `split`, ułamkowe `repeats` (Z-190, D-145) | torch, ten sam wynik i gradient co dla liczby | K-681, K-682, K-683 | Claude Code · high, C: Codex · high |
-| F5.2 | T+N | Zaległości F4 w `Trainer`: losowanie wag leniwych warstw, scheduler przypisany po utworzeniu `Trainer`, `GradientProcessor` z modelem na CPU i GPU, kara w zagnieżdżonym `checkpoint` (Z-160), przykład 02 (Z-183). Osobny commit: `Tensor.reshape`, `Tensor.all` i `Tensor.any` (Z-189, D-144) | niezależność losowań, pętla torch, przebieg z jawną inicjalizacją | K-647, K-656, K-657, K-679, K-680 | Codex · xhigh, C: Claude Code · high (razem z zaległym F4.8a-C) |
+| F5.2 | T+N | Zaległości F4 w `Trainer`: losowanie wag leniwych warstw, scheduler przypisany po utworzeniu `Trainer`, `GradientProcessor` z modelem na CPU i GPU, kara w zagnieżdżonym `checkpoint` (Z-160), przykład 02 (Z-183). Osobny commit: `Tensor.reshape`, `Tensor.transpose`, `Tensor.all` i `Tensor.any` (Z-189, D-144, D-146) | niezależność losowań, pętla torch, przebieg z jawną inicjalizacją | K-647, K-656, K-657, K-679, K-680 | Codex · xhigh, C: Claude Code · high (razem z zaległym F4.8a-C) |
 | F5.3 | T, N | Kontrakt D-139 w `ml/base.py` i `preprocessing` | `sklearn.preprocessing`, `sklearn.impute`, `sklearn.metrics` | K-658, K-659, K-660 | Codex · high, C: Claude Code · high |
 | F5.4 | T, N | `linear`: pięć estymatorów, AMP w `LogisticRegression` (Z-051) | `sklearn.linear_model` | K-426, K-661, K-662, K-663 | Codex · high, C: Claude Code · high |
 | F5.5 | T, N | `tree`: podziały, `sample_weight`, `max_features` na podział, predykcja bez pętli po próbkach | `sklearn.tree` | K-664, K-665 | Codex · high, C: Claude Code · high |
@@ -994,7 +994,7 @@ Kontrakt (D-145):
   Zamiana na liczbę Pythona następuje na początku forwardu. Krotka, lista, tablica jednowymiarowa, ułamek (także 0.0) i napis dają TypeError w forwardzie. `None` działa tam, gdzie działało (`concatenate`, `repeat`, `gather`).
 - Zamianę robi `_integers`. Sprawdzenie, że oś jest jedna, ma być w jednym miejscu, wspólnym z `argmax` i `argmin`.
 - `repeats` w `repeat`: element, który nie jest liczbą całkowitą, daje TypeError na CPU i GPU. Reguła kopiowania z K-649 zostaje: jedna kopia listy albo tablicy z gradientem i żadnej bez (`test_repeats_are_copied_only_for_backward`).
-- Nazwy, sygnatury i wyniki dla liczb Pythona bez zmian. `x.transpose((1, 0))` nie należy do zadania (Q-54), chyba że właściciel odpowie na Q-54 przed startem.
+- Nazwy, sygnatury i wyniki dla liczb Pythona bez zmian. `x.transpose((1, 0))` nie należy do zadania, naprawia je F5.2 (D-146).
 
 COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają, oznacz xfail(strict=True) z właściwym K.
 1. K-682: `True`, `[True, False]` i `(True, False)` w `_WRONG_AXES` i `_WRONG_SHIFTS`, dla każdej operacji z tych tabel i dla `argmax`, `argmin`, `cumsum`. Dodaj też metody `Tensor`: `x.sum(True)` i `x.max(True)`.
@@ -1028,7 +1028,7 @@ Oprócz punktów szablonu sprawdź:
 **Agent · effort:** Codex · xhigh
 
 ```text
-Zadanie F5.2 (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F5” w §6 oraz w docs/STATUS.md D-134, D-136, D-140, D-144, K-647, K-656, K-657, K-679, K-680, Z-160, Z-167, Z-183 i Z-189.
+Zadanie F5.2 (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F5” w §6 oraz w docs/STATUS.md D-134, D-136, D-140, D-144, D-146, K-647, K-656, K-657, K-679, K-680, Z-160, Z-167, Z-183 i Z-189.
 Zakres testów: tests/train/ (test_trainer.py, test_freezemanager.py, gradient_processor), tests/nn/deepsupervision/test_deepsupervision.py, testy `checkpoint` z F4.9a, tests/examples/test_cnn_cifar10.py, a dla commita 3 tests/core/tensor/test_tensor_operators.py.
 Zakres naprawy: lunarlearn/train/trainer.py, lunarlearn/train/gradient_processor/gradient_processor.py, examples/02_cnn_cifar10.py, a dla commita 3 lunarlearn/core/tensor/tensor.py.
 
@@ -1062,11 +1062,13 @@ COMMIT 2 — naprawa.
 - K-647: moduł tablic z gradientu każdego parametru (`backend.get_array_module(p.grad)`) w średniej, szumie i statystykach normy.
 - Przykład 02: `optimizer.scheduler = CosineAnnealing(...)` przed utworzeniem `Trainer`. Sprawdź tak samo przykłady 01 i 03.
 
-COMMIT 3 — metody `Tensor` (Z-189, D-144), testy i naprawa razem. Najpierw napisz testy i sprawdź, że na kodzie sprzed naprawy padają. Wynik podaj w raporcie.
+COMMIT 3 — metody `Tensor` (Z-189, D-144, D-146), testy i naprawa razem. Najpierw napisz testy i sprawdź, że na kodzie sprzed naprawy padają. Wynik podaj w raporcie.
 - K-679: dopisz do tabeli `_method_cases` wywołania `reshape` z liczbami NumPy, także na pierwszym albo tylko na dalszym miejscu, i `reshape()` tensora 0-d. Wynik i gradient jak `ops.reshape` z krotką.
   Naprawa: jeden argument przekaż do `ops.reshape` bez zmian, a kilka argumentów jako krotkę.
 - K-680, CPU i `gpu`: `all` i `any` z liczbą, listą, krotką, tablicą NumPy i CuPy, z `keepdims` i bez, wobec `np.all` i `np.any` z krotką. Błędne osie dają TypeError albo ValueError jak w D-142. Naprawa: `ops._reduction_axis`, bez drugiego pomocnika.
-Kontrola czułości: powrót do `isinstance(shape[0], int)`, pominięta zamiana osi osobno w `all` i `any`. Uzupełnij docstringi trzech metod.
+- D-146: `x.transpose((1, 2, 0))` i `x.transpose([1, 2, 0])` działają jak `x.transpose(1, 2, 0)`. Dopisz do `_method_cases` krotkę, listę, osie ujemne i `transpose(())` tensora 0-d. Wynik i gradient jak `ops.transpose` z krotką, a ona wobec `torch.permute`.
+  `x.transpose()` dalej odwraca kolejność osi, a `x.transpose(0)` tensora 1-D działa jak dotąd. Zła liczba osi, powtórzona oś i dwie krotki dają błąd w forwardzie. Naprawa: jeden argument, który jest krotką albo listą, przekaż do `ops.transpose` bez rozpakowania.
+Kontrola czułości: powrót do `isinstance(shape[0], int)`, pominięta zamiana osi osobno w `all` i `any`, `transpose` bez obsługi krotki i bez obsługi listy. Uzupełnij docstringi czterech metod.
 Na końcu `pytest`, `pytest -m "slow and not gpu and not network"` (0 failed, F4.11: 1 failed), `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests examples`. Wdrożenie dopisz do D-134 i D-140.
 W raporcie przypomnij właścicielowi, że po F5.2-C może polecić merge `rework` → `main` (D-141).
 ```
@@ -1076,7 +1078,7 @@ W raporcie przypomnij właścicielowi, że po F5.2-C może polecić merge `rewor
 **Agent · effort:** Claude Code · high
 
 ```text
-Przegląd krzyżowy zadania F5.2 na gałęzi rework: losowanie wag, schedulery, `GradientProcessor` i przykład 02 (K-647, K-656, K-657, Z-160, Z-183, D-140), metody `Tensor.reshape`, `all` i `any` (K-679, K-680, D-144), oraz zaległy przegląd F4.8a (K-634–K-636, D-134). Zmiany napisał inny agent.
+Przegląd krzyżowy zadania F5.2 na gałęzi rework: losowanie wag, schedulery, `GradientProcessor` i przykład 02 (K-647, K-656, K-657, Z-160, Z-183, D-140), metody `Tensor.reshape`, `transpose`, `all` i `any` (K-679, K-680, D-144, D-146), oraz zaległy przegląd F4.8a (K-634–K-636, D-134). Zmiany napisał inny agent.
 Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F5” w §6, prompt F5.2 i prompt F4.8a (docs/archive/F4.md).
 Zakres: commity z `git log --oneline --grep="^F5.2:"` i `git log --oneline --grep="^F4.8a:"`.
 
@@ -1448,7 +1450,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F5 i M4 (§4): uruchom każdy publiczny estymator `lunarlearn.ml` na CPU (float64 i float32) i GPU i porównaj ze scikit-learn własnym skryptem poza repo, bez kopiowania testów fazy.
   Protokół sondy F4.11 opisuje STATUS.md („Punkt kontrolny F4”). Wynik zapisz jako tabelę klasa → różnica;
-- sprawdź, czy K-224, K-426, K-647, K-653–K-683 są zamknięte, a D-139–D-145 wdrożone i opisane;
+- sprawdź, czy K-224, K-426, K-647, K-653–K-683 są zamknięte, a D-139–D-146 wdrożone i opisane;
 - sprawdź, czy merge `rework` → `main` po F5.2 został wykonany (D-141). Zaproponuj następny merge po F5. Sam go nie wykonuj;
 - sprawdź czas domyślnego `pytest` (limit 2 min, z xdist i bez), `pytest -m "slow and not gpu and not network"` i `pytest -m "gpu and not slow"`;
 - rozpisz F6 (dane) na podstawie szkicu z §4: tabela i sekcja „Faza F6” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F6. Najpierw zaproponuj wspólne kontrakty według D-129 z listą przypadków z §2 (D-141),
@@ -1615,3 +1617,4 @@ Commit: "W{n}: ...".
 | 2026-12-24 | F5.1: nowe zadanie F5.1a (T+N, Z-188, K-676, K-677) w tabeli F5 i §6, przed F5.2. F5.1-C obejmuje F5.1 i F5.1a, a wykonuje go Codex. F5.10 sprawdza K-653–K-677 i D-139–D-143. | Właściciel przyjął Z-188 zgodnie z rekomendacją. `Tensor.var` to publiczna metoda, która zawsze zgłasza błąd, więc naprawa idzie przed merge po F5.2. K-677 naprawia ta sama zamiana osi co w F5.1. F5.1 wykonał Claude Code zamiast Codexa, więc przegląd przechodzi do drugiego agenta. |
 | 2026-12-24 | F5.1a: Z-189 (K-679, K-680) w F5.2 jako osobny commit 3, w tabeli F5 i w promptach F5.2 i F5.2-C. K-678 w tabeli F5 i w prompcie F5.1-C. F5.10 sprawdza K-653–K-680 i D-139–D-144. | Właściciel przyjął Z-189 zgodnie z rekomendacją. `x.reshape(np.int64(6), 1)` daje zły kształt bez błędu, więc naprawa idzie przed merge po F5.2. Zmiana jest za mała na osobne zadanie. |
 | 2026-12-24 | F5.1-C: nowe zadanie F5.1b (T+N, Z-190, K-681–K-683) z przeglądem F5.1b-C w tabeli F5 i §6, przed F5.2. F5.10 sprawdza K-653–K-683 i D-139–D-145. | Właściciel przyjął Z-190 jako osobne zadanie. `x.sum(True)` daje na CPU zły wynik zamiast błędu od F5.1, więc naprawa idzie przed merge po F5.2, a F5.2 ma już pięć K i trzy commity. |
+| 2026-12-24 | F5.1-C: `Tensor.transpose` z krotką albo listą (Q-54, D-146) w commicie 3 zadania F5.2, w tabeli F5 i w promptach F5.2 i F5.2-C. F5.10 sprawdza D-139–D-146. | Właściciel przyjął Q-54 (a) z rekomendacją. Zmiana to kilka linii w tym samym pliku co `reshape`. |
