@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-24 — F5.0 (archiwum F4, D-141).
+Ostatnia aktualizacja: 2026-12-24 — F5.0 (archiwum F4 i `pytest-xdist`, D-141).
 
 ---
 
@@ -14,14 +14,27 @@ Ostatnia aktualizacja: 2026-12-24 — F5.0 (archiwum F4, D-141).
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). |
 | Bieżąca faza | **F5 — klasyczne ML** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11) |
-| Następne zadanie | **F5.0** (archiwum F4 i `pytest-xdist`), potem **F5.1** i **F5.2** z zalecanymi przeglądami. Po F5.2-C właściciel decyduje o merge `rework` → `main` (D-141). Przeglądy F4.10d-C, F4.10d2-C, F4.10b-C, F4.10a-C, F4.9c-C, F4.9b-C, F4.9a-C, F4.7c-C i F4.7b-C pominięte (D-141), a F4.8a-C połączony z F5.2-C. |
+| Następne zadanie | **F5.1**, potem **F5.2**, oba z zalecanymi przeglądami. Po F5.2-C właściciel decyduje o merge `rework` → `main` (D-141). Przeglądy F4.10d-C, F4.10d2-C, F4.10b-C, F4.10a-C, F4.9c-C, F4.9b-C, F4.9a-C, F4.7c-C i F4.7b-C pominięte (D-141), a F4.8a-C połączony z F5.2-C. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | F4.11, `5ed66e7 (clean)`. CPU `pytest` 11 346 passed, 2 xfailed (K-653), 113,69 s. CPU `slow and not gpu and not network` 83 passed, **1 failed** (`test_overfit_batch`, K-656). GTX 1060 `gpu and not slow` w dwóch częściach równolegle 5776 + 1156 = 6932 passed, 2 xfailed, ok. 2 min. Pełne `pytest -m gpu` na RTX 4090 niepowtórzone (pod `EXITED`). Ruff `lunarlearn` 42. |
+| Testy | F5.0, `fab322d + uncommitted changes` (bez zmian w kodzie i testach). CPU `pytest` i `pytest -n 4 --dist loadfile` po 11 346 passed, 2 xfailed (K-653), 110 i 61 s. Ruff `lunarlearn tests` 42. Poprzednio: F4.11, `5ed66e7 (clean)`. CPU `pytest` 11 346 passed, 2 xfailed (K-653), 113,69 s. CPU `slow and not gpu and not network` 83 passed, **1 failed** (`test_overfit_batch`, K-656). GTX 1060 `gpu and not slow` w dwóch częściach równolegle 5776 + 1156 = 6932 passed, 2 xfailed, ok. 2 min. Pełne `pytest -m gpu` na RTX 4090 niepowtórzone (pod `EXITED`). Ruff `lunarlearn` 42. |
 
 ### F5.0 — archiwum F4 i pytest-xdist
 
 Do `docs/archive/F4.md` przeniesiono bez zmian weryfikacje i przeglądy F4, 80 zamkniętych problemów, 46 rozpatrzonych propozycji, prompty F4 i historię z tabeli wyżej (D-141).
-STATUS.md skrócono z 3019 do 859 linii, a PLAN.md z 3370 do 1527. Zostały Z, które wskazują na niewykonane zadania, także Z-157 (wariant (b)) i Z-162 (kolejność optymalizacji), bo ich reszta należy do F8.
+STATUS.md skrócono z 3019 do 859 linii (stan po pierwszym commicie), a PLAN.md z 3370 do 1527. Zostały Z, które wskazują na niewykonane zadania, także Z-157 (wariant (b)) i Z-162 (kolejność optymalizacji), bo ich reszta należy do F8.
+
+`pytest-xdist` 3.9.0 jest w extra `dev` (Z-186). Czas całego polecenia w sekundach, przebieg 1 / 2, `fab322d + uncommitted changes` (tylko `pyproject.toml`), CPU i5-4460 (4 rdzenie, 8 GB RAM):
+
+| Polecenie | bez `OPENBLAS_NUM_THREADS` | `OPENBLAS_NUM_THREADS=1` |
+|---|---|---|
+| `pytest` | 112,9 / 109,7 | 109,5 / 109,1 |
+| `pytest -n 4` (`--dist load`) | 68,4 / 64,7 | 65,6 / 66,1 |
+| `pytest -n 4 --dist loadfile` | 62,4 / 60,6 | 60,1 / 61,1 |
+
+- Każdy z 12 przebiegów: 11 346 passed, 2 xfailed, 0 failed. Żaden test nie pada tylko z xdist, więc nie ma nowych K.
+- Wybrane polecenie: `pytest -n 4 --dist loadfile`, o 45% krótsze od `pytest` (średnio 61,5 wobec 111,3 s). `OPENBLAS_NUM_THREADS=1` zmienia czas o najwyżej ok. 2%, w granicach rozrzutu, więc nie jest potrzebne.
+- W czasie pomiaru na komputerze były otwarte przeglądarka i VS Code. Przebiegi wariantów szły na przemian.
+- `-n` nie ma w `addopts`, bo bez pakietu `pytest` przestałby działać. Pod dostanie pakiet przy następnym `setup`. Testów `gpu` z `-n` nie mierzono.
 
 ### Punkt kontrolny F4 (F4.11)
 
@@ -855,5 +868,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-183 | 2026-12-24 | F4.11, Claude Code | Przykład 02 rejestruje CosineAnnealing przez `scheduler_manager.register` bez właściciela, więc `ModelCheckpoint` i `Trainer.state_dict` zgłaszają ValueError. Ustawiać `optimizer.scheduler` przed utworzeniem `Trainer`. | przyjęta (właściciel, 2026-12-24, F4.11) → F5.2 |
 | Z-184 | 2026-12-24 | F4.11, Claude Code | Dalsze optymalizacje GPU po pomiarze F4.11. [PLAN] kerneli CUDA zaczyna od kroku Adama jako jednego kernela (optymalizator to ok. 14% kroku M2 i 16% M3), potem LayerNorm i BatchNorm, a im2col i col2im tylko dla dużych jąder. ReLU i softmax jako przykłady dydaktyczne. D-126 najpierw zmierzyć w F7 przy finetuningu, bo M1–M3 nie mają zamrożonych wag. | przyjęta (właściciel, 2026-12-24, F4.11) → szkice F7 i F8 |
 | Z-185 | 2026-12-24 | F4.11, Claude Code | Wolne testy CPU uruchamiać przy zmianach rdzenia i `Trainer` oraz w każdym C. K-656 był niewykryty od F4.8a (2026-12-22), bo zadania uruchamiały tylko domyślny zestaw i wolne testy ze swojego zakresu. | przyjęta (właściciel, 2026-12-24, F4.11) → AGENTS.md §7, PLAN.md §5.4 i §5.5 (D-141) |
-| Z-186 | 2026-12-24 | F4.11, Claude Code | Domyślny `pytest` trwa 113,7 s przy limicie 120 s, a F5 doda testy. Dodać `pytest-xdist` do extra `dev` i zostawić limit. Zysk do zmierzenia. | przyjęta (właściciel, 2026-12-24, F4.11) → F5.0 (D-141) |
+| Z-186 | 2026-12-24 | F4.11, Claude Code | Domyślny `pytest` trwa 113,7 s przy limicie 120 s, a F5 doda testy. Dodać `pytest-xdist` do extra `dev` i zostawić limit. Zysk do zmierzenia. | przyjęta (właściciel, 2026-12-24, F4.11) → F5.0 (D-141); zrealizowana: `pytest -n 4 --dist loadfile` 111 → 61 s (−45%), te same wyniki, polecenie w AGENTS.md §4 i §7 |
 | Z-187 | 2026-12-24 | F4.11, Claude Code | Kontrakt przed T (D-129) ma rozstrzygać także przypadki brzegowe: urządzenie danych, `NaN`, leniwe warstwy, zapis stanu i agregację partii. | przyjęta (właściciel, 2026-12-24, F4.11) → PLAN.md §2 (D-141) |

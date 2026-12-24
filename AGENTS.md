@@ -61,6 +61,7 @@ conda activate lunarlearn
 python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -e ".[dev]"                                   # instalacja w trybie edytowalnym
 pytest                                                     # szybkie testy (domyślnie bez slow/gpu/network)
+pytest -n 4 --dist loadfile                                # to samo w 4 procesach (pytest-xdist), ok. 1 min zamiast 2
 pytest -m "gpu and not slow"                               # testy GPU lokalnie (CuPy + karta NVIDIA); pełne -m gpu na podzie (§4.1)
 pytest -m slow                                             # testy zbieżności / treningu
 pytest tests/core/test_ops_c.py -k matmul -x               # wąsko, podczas pracy
@@ -70,6 +71,9 @@ ruff check lunarlearn tests                                # lint
 W środowisku z bibliotekami CUDA 12 pakiet CuPy można doinstalować
 poleceniem `pip install -e ".[gpu]"`. Polecenie użyte na stanowisku oraz wynik weryfikacji GPU są w
 `docs/STATUS.md`.
+
+Pełny szybki przebieg na CPU uruchamiaj przez `pytest -n 4 --dist loadfile` (F5.0). Zwykły `pytest` daje ten sam wynik i wystarcza, gdy brakuje pakietu
+`pytest-xdist` (np. na podzie do następnego `setup`). Testów `gpu` nie zrównoleglaj przez `-n` bez pomiaru: procesy dzielą jedną kartę z 6 GB pamięci.
 
 Jeśli `pytest` zgłasza `PermissionError` dla katalogu `pytest-of-<użytkownik>` (np. w sandboksie Claude Code),
 uruchom go z `--basetemp=<katalog tymczasowy sesji>`; nie zmieniaj z tego powodu testów ani konfiguracji.
@@ -245,7 +249,7 @@ Wszystko, co trafia do kodu, jest **po angielsku**: docstringi, komentarze, komu
 ## 7. Koniec zadania — obowiązkowy raport
 
 Zanim skończysz:
-1. Uruchom szybkie testy (`pytest`) i `ruff check`. Podaj wynik (liczby passed/failed/xfailed).
+1. Uruchom szybkie testy (`pytest -n 4 --dist loadfile` albo `pytest`, §4) i `ruff check`. Podaj wynik (liczby passed/failed/xfailed).
    Zadanie N albo T+N, które zmienia rdzeń (`core/`, `amp/`) albo `Trainer`, oraz każdy przegląd C uruchamia też wszystkie wolne testy CPU:
    `pytest -m "slow and not gpu and not network"` (ok. 2 min, D-141). Domyślny zestaw ich nie obejmuje, a K-656 wykryły tylko one.
 2. Zaktualizuj `docs/STATUS.md`: §1 (następne zadanie), poziomy modułów, zamknięte/nowe `K-xxx`,
