@@ -466,7 +466,7 @@ i iris, wine, diabetes z `sklearn.datasets` (tylko w testach).
 | F5.4 | T, N | `linear`: pięć estymatorów, AMP w `LogisticRegression` (Z-051). Osobny commit w `ml/base.py`: średnia kolumn dla milionów próbek i model na innym urządzeniu (Z-199, Z-200, D-154). Drugi osobny commit: `score` i `fit_transform` w `ml/base.py` oraz skalery (Z-201, D-155) | `sklearn.linear_model`, `sklearn.preprocessing`, NumPy w float64 | K-426, K-661, K-662, K-663, K-701–K-708, K-711, K-712 (LogisticRegression), K-713, K-714 | Codex · high, C: Claude Code · high |
 | F5.4a | T+N | `linear`: `eps` względne wobec skali cechy i precyzji typu, także dla kolumn liniowo zależnych (Z-205, D-158), `tol` niezależne od jednostek w Lasso i ElasticNet, strata LogisticRegression pod AMP w pełnej precyzji (Z-206, D-159) | `sklearn.linear_model` na danych bez skali, przebieg bez AMP | K-715, K-716, K-717, K-718 | Codex · high, bez osobnego C |
 | F5.5 | T, N | `tree`: podziały, `sample_weight`, `max_features` na podział, predykcja bez pętli po próbkach | `sklearn.tree` | K-664, K-665, K-720, K-721 | Codex · high, C: Claude Code · high |
-| F5.6 | T, N | `ensemble`: lasy, AdaBoost, gradient boosting | `sklearn.ensemble`, wzory SAMME i AdaBoost.R2 | K-666, K-667, K-668, K-669 | Codex · high, C: Claude Code · high |
+| F5.6 | T, N | `ensemble`: lasy, AdaBoost, gradient boosting | `sklearn.ensemble`, wzory SAMME i AdaBoost.R2 | K-666, K-667, K-668, K-669, K-722 | Codex · high, C: Claude Code · high |
 | F5.7 | T, N | `svm`, `naive_bayes`, `neighbors` | `sklearn.svm`, `sklearn.naive_bayes`, `sklearn.neighbors` | K-670, K-671 (KNN), K-710, K-712 (MultinomialNB) | Codex · high, C: Claude Code · high (opcjonalny) |
 | F5.8 | T, N | `cluster`, `decomp` | `sklearn.cluster`, `sklearn.mixture`, `sklearn.decomposition`, `LinearDiscriminantAnalysis` | K-224, K-671 (`KMeans`), K-672, K-673, K-700 (średnie) | Codex · high, C: Claude Code · high |
 | F5.9 | T+N | `recommender`: SGD na mini-partiach | pętla NumPy w float64 | K-674, K-705 (identyfikatory), K-709 | Codex · high, C: Claude Code · high (opcjonalny) |
@@ -1471,8 +1471,8 @@ Oprócz punktów szablonu sprawdź:
 
 ```text
 Zadanie F5.6 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F5” w §6.
-Zakres: lunarlearn/ml/ensemble/ → tests/ml/ensemble/ i wpisy w tests/ml/contract_checks.py.
-Wyrocznia: `sklearn.ensemble`, SAMME (Zhu i in. 2009), AdaBoost.R2 (Drucker 1997), gradient boosting (Friedman 2001). Przeczytaj w docs/STATUS.md D-139, D-155, D-156 i K-666–K-669.
+Zakres: lunarlearn/ml/ensemble/ → tests/ml/ensemble/ i wpisy w tests/ml/contract_checks.py, a dla K-722 (pkt 8) jeden test w tests/ml/tree/test_decision_trees.py.
+Wyrocznia: `sklearn.ensemble`, SAMME (Zhu i in. 2009), AdaBoost.R2 (Drucker 1997), gradient boosting (Friedman 2001). Przeczytaj w docs/STATUS.md D-139, D-155, D-156, D-161, K-666–K-669 i K-722.
 
 1. RandomForestClassifier i RandomForestRegressor (K-666): klasa, której brakuje w próbie bootstrap (rzadka klasa, wiele ziaren), nie psuje `predict_proba`, a `classes_` obejmuje wszystkie klasy z y. Cechy losowane na podział.
    `bootstrap=False` z `max_features=None` daje pojedyncze drzewo. Domyślne `max_features`: "sqrt" w klasyfikatorze i 1.0 w regresorze. Jakość na wine i diabetes (podział trening/test, średnia z kilku ziaren) nie gorsza niż w scikit-learn o więcej niż tolerancja.
@@ -1486,7 +1486,9 @@ Wyrocznia: `sklearn.ensemble`, SAMME (Zhu i in. 2009), AdaBoost.R2 (Drucker 1997
 6. Kontrakt modeli losowych na GPU (Z-203, D-155). `check_gpu_input_containers` porównuje dziś z wynikiem na CPU, a na GPU losowania są inne. Zmień je tak, żeby tablica CuPy, tablica NumPy i lista dawały ten sam wynik co `Tensor` na GPU. To dozwolona zmiana istniejącego testu.
    Zgodność CPU z GPU zostaje w `check_gpu_matches_cpu`, które model losowy pomija przez `skip` z powodem w komentarzu. Dodaj uszkodzoną klasę do tests/ml/test_contract_checks.py: źle czyta tylko tablice CuPy.
 7. Jedna klasa w y (D-156): lasy ją przyjmują, AdaBoostClassifier i GradientBoostingClassifier dają ValueError.
-Kontrola czułości: średnia residuów w liściu zamiast kroku Newtona, stop przy 0,5, brak składnika log(K − 1), wagi bez normalizacji, średnia zamiast mediany, `learning_rate` pominięty w wagach próbek, `classes_` z pierwszego drzewa,
+8. Jednostka y w DecisionTreeRegressor (K-722, D-161), float32, CPU i GPU, bez wag i z wagami: y pomnożone przez 2^-83 i 2^83 (ok. 1e-25 i 1e25) daje te same cechy i progi pełnego drzewa co y, a wartości węzłów różnią się tylko tym czynnikiem.
+   Potęga dwójki nie zmienia cyfr y, więc podziały mają być identyczne także przy remisach. Dziś xfail K-722.
+Kontrola czułości: cele węzła bez skalowania, średnia residuów w liściu zamiast kroku Newtona, stop przy 0,5, brak składnika log(K − 1), wagi bez normalizacji, średnia zamiast mediany, `learning_rate` pominięty w wagach próbek, `classes_` z pierwszego drzewa,
 cechy losowane na drzewo, `searchsorted` na etykietach z przerwami.
 ```
 
@@ -1496,7 +1498,9 @@ cechy losowane na drzewo, `searchsorted` na etykietach z przerwami.
 
 ```text
 Zadanie F5.6N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F5” w §6.
-Napraw: K-666, K-667, K-668, K-669, a K-658 i K-659 w ml/ensemble/, razem ze wszystkimi xfailami z F5.6. Kontrakt: D-139 i prompt F5.6. Zakres zmian: lunarlearn/ml/ensemble/ i, tylko dla wartości liści, ml/tree/.
+Napraw: K-666, K-667, K-668, K-669, K-722, a K-658, K-659 i K-702 w ml/ensemble/, razem ze wszystkimi xfailami z F5.6. Kontrakt: D-139, D-156, D-161 i prompt F5.6. Zakres zmian: lunarlearn/ml/ensemble/ i, tylko dla wartości liści i K-722, ml/tree/.
+- K-722 (D-161), osobny commit: w `DecisionTreeRegressor._summarize` podziel wycentrowane cele węzła przez potęgę dwójki, `_, exponent = xp.frexp(xp.abs(centered).max())` i `centered = xp.ldexp(centered, -exponent)`, dopiero po policzeniu wartości węzła i przed mnożeniem przez wagi.
+  Wspólny czynnik nie zmienia kolejności ocen podziałów, a potęga dwójki nie zaokrągla, więc remisy zostają. Dzielenie przez samo maksimum zaokrąglałoby cele. Zmierz `fit` regresora na CPU i GTX 1060.
 - Etykiety koduj raz w zespole. Drzewa uczą się na kodach, a prawdopodobieństwa drzewa rozkładaj na kolumny zespołu według `classes_` drzewa.
 - Lasy przekazują `max_features` do drzew (F5.5N) zamiast wycinać kolumny. Atrybut `features_` traci sens: usuń go i zapisz to w D-139.
 - GradientBoostingClassifier: po dopasowaniu drzewa do residuów zamień wartości liści na krok Newtona. Zabezpiecz sumę p(1 − p) bliską 0 jak scikit-learn (liść 0). Numer liścia każdej próbki daje prywatna metoda drzewa z F5.5N.
@@ -1691,7 +1695,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F5 i M4 (§4): uruchom każdy publiczny estymator `lunarlearn.ml` na CPU (float64 i float32) i GPU i porównaj ze scikit-learn własnym skryptem poza repo, bez kopiowania testów fazy.
   Protokół sondy F4.11 opisuje STATUS.md („Punkt kontrolny F4”). Wynik zapisz jako tabelę klasa → różnica;
-- sprawdź, czy K-224, K-426, K-647, K-653–K-693, K-697–K-718, K-720 i K-721 są zamknięte, a D-139–D-151 i D-153–D-160 wdrożone i opisane. K-694–K-696 czekają na pierwsze zadanie F7 (D-152): jeśli któreś zadanie F6 zmienia `Trainer` albo `SchedulerManager`, przenieś je do niego;
+- sprawdź, czy K-224, K-426, K-647, K-653–K-693, K-697–K-718 i K-720–K-722 są zamknięte, a D-139–D-151 i D-153–D-161 wdrożone i opisane. K-694–K-696 czekają na pierwsze zadanie F7 (D-152): jeśli któreś zadanie F6 zmienia `Trainer` albo `SchedulerManager`, przenieś je do niego;
 - K-719 (D-159): sprawdź w sondzie, które klasy `ml/` kończą `fit` nieskończonymi wagami albo NaN bez wyjątku (cechy rzędu 1e20 w float32, rozbieżny trening), i zaproponuj jedną wspólną regułę (ValueError albo ostrzeżenie) oraz zadanie, które ją wdroży;
 - oceń regułę D-147 (AGENTS.md §6.1a): zysk i koszt optymalizacji w F5 na podstawie tabel w STATUS.md i liczby błędów z przeglądów C. Kandydatów dla F6 i F7 podaje Z-191: zmierz tych z F6 w sondzie i wpisz do promptów, a tych z F7 dopisz do szkicu w §4;
 - sprawdź, czy merge `rework` → `main` po F5.2 został wykonany (D-141). Zaproponuj następny merge po F5. Sam go nie wykonuj;
@@ -1874,3 +1878,4 @@ Commit: "W{n}: ...".
 | 2026-12-24 | F5.4N: nowe zadanie F5.4a (T+N, Z-205, K-715, K-716) w tabeli F5 i §6, po F5.4N-C i przed F5.5, bez osobnego C. F5.4N-C dostaje dwa brakujące testy (K-714, `tol` po kroku odrzuconym przez AMP) i poprawkę dwóch docstringów w testach. F5.10 sprawdza też K-715, K-716 i D-158. | Właściciel przyjął Z-205 i polecił dopisać brakujące testy (D-158). Wzór z Z-205 sprawdzono na kopii przed wpisaniem do promptu: psuł Ridge z małym `alpha`, a `eps` okazało się też za małe dla kolumn liniowo zależnych (K-716), więc prompt podaje zmienioną wersję. |
 | 2026-12-24 | F5.4N-C: Z-206. K-717 i K-718 w tabeli F5 i w prompcie F5.4a (kontrakt, testy, kontrola czułości), effort high zamiast medium. K-719 i sprawdzenie K-717, K-718 i D-159 w F5.10. | Właściciel przyjął Z-206 (D-159). Oba błędy przerywają trening za wcześnie bez ostrzeżenia i leżą w plikach, które F5.4a i tak zmienia. Domyślne `tol=1e-5` zmierzono przed wpisaniem do promptu. |
 | 2026-12-24 | F5.5: Z-207. K-720, K-721, rozpoznawanie czystego węzła i dalsze szukanie cechy przy `max_features` w tabeli F5 i w prompcie F5.5N, test tej ostatniej reguły w F5.5N-C. F5.10 sprawdza też K-720, K-721 i D-160. | Właściciel przyjął Z-207 (D-160). Oba nowe błędy leżą w kodzie, który F5.5N i tak zmienia, a reguła dla `max_features` nie była rozstrzygnięta. |
+| 2026-12-24 | F5.5N: Z-208. K-722 w tabeli F5, test w prompcie F5.6 (pkt 8), naprawa jako osobny commit w F5.6N, sprawdzenie K-722 i D-161 w F5.10. Do naprawy w F5.6N dopisane też K-702 w `ml/ensemble/`, które prompt dotąd tylko opisywał. | Właściciel przyjął Z-208 (D-161). F5.6N i tak zmienia `ml/tree`. Wzór sprawdzono na kopii przed wpisaniem do promptu. |
