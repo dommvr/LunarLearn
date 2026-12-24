@@ -122,7 +122,10 @@ class DecisionTreeClassifier(BaseDecisionTree, ClassifierMixin):
             If called before fit, or if X or the model is on another device than the active
             backend.
         """
-        return Tensor._from_result(backend.xp.stack([leaf.value for leaf in self._find_leaves(X)]))
+        leaves = self._leaf_numbers(X)
+        # Read the nodes now, because boosting can change the values of the leaves after fit.
+        values = backend.xp.stack([node.value for node in self._nodes])  # (n_nodes, n_classes)
+        return Tensor._from_result(values[leaves])
 
     def predict(self, X: Tensor) -> Tensor:
         """

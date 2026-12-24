@@ -46,7 +46,14 @@ class BaseDecisionTree(Estimator):
 
         self.root: _TreeNode | None = None
         self.n_features_: int | None = None
-        self._threshold = None  # thresholds of all nodes, xp.ndarray
+
+        # The same tree as arrays with one entry per node, see _flatten.
+        self._nodes: list[_TreeNode] | None = None
+        self._feature = None
+        self._threshold = None
+        self._left = None
+        self._right = None
+        self._depth: int | None = None
 
     @abstractmethod
     def _summarize(self, y, weights):
@@ -141,7 +148,6 @@ class BaseDecisionTree(Estimator):
         Purity is not tested with the variance, because the rounded mean of equal numbers can
         differ from them, and because the variance depends on the unit of y.
         """
-        xp = backend.xp
         max_features = _resolve_max_features(X.shape[1], self.max_features)
         weights = _check_sample_weight(sample_weight, len(X))
         if weights is not None:
@@ -150,11 +156,12 @@ class BaseDecisionTree(Estimator):
             X, y, weights = X[used], y[used], weights[used]
 
         root = _TreeNode()
-        nodes = []
+        nodes, deepest = [], 0
         stack = [(root, X, y, weights, 0)]
         while stack:
             node, X_node, y_node, w_node, depth = stack.pop()
             nodes.append(node)
+            deepest = max(deepest, depth)
             n_samples = len(y_node)
             node.value, targets = self._summarize(y_node, w_node)
 
@@ -181,18 +188,53 @@ class BaseDecisionTree(Estimator):
 
         self.root = root
         self.n_features_ = X.shape[1]
-        self._threshold = xp.asarray([node.threshold or 0.0 for node in nodes], backend.DTYPE)
+        self._flatten(nodes, deepest)
+
+    def _flatten(self, nodes, depth):
+        """
+        Store the tree as arrays, so that all samples can move down at once.
+
+        A node is its position in nodes. A leaf is its own left and right child, so a sample
+        that has reached a leaf stays there. Its feature and threshold do not matter.
+        """
+        xp = backend.xp
+        number = {id(node): i for i, node in enumerate(nodes)}
+
+        def children(side):
+            return xp.asarray(
+                [i if node.is_leaf else number[id(getattr(node, side))]
+                 for i, node in enumerate(nodes)]
+            )
+
+        self._nodes, self._depth = nodes, depth
+        self._feature = xp.asarray([0 if node.is_leaf else node.feature for node in nodes])
+        self._threshold = xp.asarray(
+            [0.0 if node.is_leaf else node.threshold for node in nodes], dtype=backend.DTYPE
+        )
+        self._left, self._right = children("left"), children("right")
 
     # ======================================================
     # Prediction
     # ======================================================
-    def _find_leaves(self, X):
-        """Check X of shape (n, d) and return the leaf of every sample as a list of nodes."""
+    def _leaf_numbers(self, X):
+        """
+        Check X of shape (n, d) and return the leaf of every sample.
+
+        All samples move down one level per step, so the number of array operations is the
+        depth of the tree and not the number of samples or nodes. This matters on the GPU,
+        where every operation has a fixed cost and an `if` on an array waits for the GPU.
+
+        Returns
+        -------
+        array of shape (n,)
+            Positions in the list _nodes.
+        """
         _check_fitted(self, self._threshold)
-        leaves = []
-        for x in _check_X(X, self.n_features_):
-            node = self.root
-            while not node.is_leaf:
-                node = node.left if x[node.feature] <= node.threshold else node.right
-            leaves.append(node)
-        return leaves
+        X = _check_X(X, self.n_features_)
+        xp = backend.xp
+        rows = xp.arange(len(X))
+        index = xp.zeros(len(X), dtype=self._left.dtype)  # everything starts in the root
+        for _ in range(self._depth):
+            goes_left = X[rows, self._feature[index]] <= self._threshold[index]
+            index = xp.where(goes_left, self._left[index], self._right[index])
+        return index

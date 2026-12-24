@@ -113,5 +113,7 @@ class DecisionTreeRegressor(BaseDecisionTree, RegressorMixin):
             If called before fit, or if X or the model is on another device than the active
             backend.
         """
-        values = [leaf.value for leaf in self._find_leaves(X)]
-        return Tensor(values, dtype=backend.DTYPE)
+        leaves = self._leaf_numbers(X)
+        # Read the nodes now, because boosting can change the values of the leaves after fit.
+        values = backend.xp.asarray([node.value for node in self._nodes], dtype=backend.DTYPE)
+        return Tensor._from_result(values[leaves])
