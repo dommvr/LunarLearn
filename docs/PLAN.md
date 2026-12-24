@@ -465,7 +465,7 @@ i iris, wine, diabetes z `sklearn.datasets` (tylko w testach).
 | F5.3 | T, N | Kontrakt D-139 w `ml/base.py` i `preprocessing` | `sklearn.preprocessing`, `sklearn.impute`, `sklearn.metrics` | K-658, K-659, K-660, K-697, K-698, K-699, K-700 | Codex · high, C: Claude Code · high |
 | F5.4 | T, N | `linear`: pięć estymatorów, AMP w `LogisticRegression` (Z-051). Osobny commit w `ml/base.py`: średnia kolumn dla milionów próbek i model na innym urządzeniu (Z-199, Z-200, D-154). Drugi osobny commit: `score` i `fit_transform` w `ml/base.py` oraz skalery (Z-201, D-155) | `sklearn.linear_model`, `sklearn.preprocessing`, NumPy w float64 | K-426, K-661, K-662, K-663, K-701–K-708, K-711, K-712 (LogisticRegression), K-713, K-714 | Codex · high, C: Claude Code · high |
 | F5.4a | T+N | `linear`: `eps` względne wobec skali cechy i precyzji typu, także dla kolumn liniowo zależnych (Z-205, D-158), `tol` niezależne od jednostek w Lasso i ElasticNet, strata LogisticRegression pod AMP w pełnej precyzji (Z-206, D-159) | `sklearn.linear_model` na danych bez skali, przebieg bez AMP | K-715, K-716, K-717, K-718 | Codex · high, bez osobnego C |
-| F5.5 | T, N | `tree`: podziały, `sample_weight`, `max_features` na podział, predykcja bez pętli po próbkach | `sklearn.tree` | K-664, K-665 | Codex · high, C: Claude Code · high |
+| F5.5 | T, N | `tree`: podziały, `sample_weight`, `max_features` na podział, predykcja bez pętli po próbkach | `sklearn.tree` | K-664, K-665, K-720, K-721 | Codex · high, C: Claude Code · high |
 | F5.6 | T, N | `ensemble`: lasy, AdaBoost, gradient boosting | `sklearn.ensemble`, wzory SAMME i AdaBoost.R2 | K-666, K-667, K-668, K-669 | Codex · high, C: Claude Code · high |
 | F5.7 | T, N | `svm`, `naive_bayes`, `neighbors` | `sklearn.svm`, `sklearn.naive_bayes`, `sklearn.neighbors` | K-670, K-671 (KNN), K-710, K-712 (MultinomialNB) | Codex · high, C: Claude Code · high (opcjonalny) |
 | F5.8 | T, N | `cluster`, `decomp` | `sklearn.cluster`, `sklearn.mixture`, `sklearn.decomposition`, `LinearDiscriminantAnalysis` | K-224, K-671 (`KMeans`), K-672, K-673, K-700 (średnie) | Codex · high, C: Claude Code · high |
@@ -1428,11 +1428,16 @@ przy remisie wybrana ostatnia cecha.
 
 ```text
 Zadanie F5.5N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F5” w §6.
-Napraw: K-664, K-665, a K-658 i K-659 w ml/tree/, razem ze wszystkimi xfailami z F5.5, także tymi z K-666 i K-668 (nowe argumenty drzew). Kontrakt: D-139 i prompt F5.5.
+Napraw: K-664, K-665, K-720, K-721, a K-658, K-659 i K-702 w ml/tree/, razem ze wszystkimi xfailami z F5.5, także tymi z K-666 i K-668 (nowe argumenty drzew). Kontrakt: D-139, D-156, D-160 i prompt F5.5. Przeczytaj też „Uwagi dla F5.5N” we wpisie F5.5 w docs/STATUS.md §1.
 Zakres zmian: lunarlearn/ml/tree/ i przeniesienie `_resolve_max_features` z ml/ensemble/utils.py do ml/tree/utils.py (import w `ensemble` bez zmiany zachowania).
 - Dodaj `sample_weight` do `fit` i `max_features=None` do konstruktora obu drzew. Bez wag i z `max_features=None` wyniki zostają takie jak dziś (poza K-664 i K-665). `min_samples_split` i `min_samples_leaf` liczą próbki, a nie wagi, jak w scikit-learn.
   Wagi sprawdza jedna prywatna funkcja w ml/tree/utils.py dla obu drzew (D-156): `_check_column(sample_weight, "sample_weight")` i `_check_same_length` z nazwą argumentu, potem wartości nieujemne i suma > 0.
-- Nieczystość regresora licz z y odjętym o średnią węzła. Warunek stopu to czysty węzeł, nie brak zysku.
+- Nieczystość regresora licz z y odjętym o średnią węzła (z wagami: o średnią ważoną). Warunek stopu to czysty węzeł, nie brak zysku. Czysty węzeł ma wszystkie wartości y równe (D-160): wariancja się do tego nie nadaje,
+  bo średnia stałego y jest zaokrąglona, a próg taki jak 2,2e-16 w scikit-learn zatrzymałby y o małej jednostce.
+- K-720: gdy środek zaokrąglony do typu X jest równy większej z sąsiednich wartości, progiem jest mniejsza z nich. Kontrolę pustego dziecka zostaw.
+- K-721: buduj drzewo z własnym stosem węzłów zamiast rekurencji. Bez rekurencji puste dziecko oznaczałoby nieskończoną pętlę, więc taki węzeł zostaje liściem.
+- `max_features` (D-160): wylosuj w węźle kolejność cech (jedna permutacja) i oceń pierwsze m. Jeśli żadna nie daje dozwolonego podziału, np. wszystkie są stałe w węźle, sprawdzaj następne w tej kolejności aż do pierwszej, która go daje.
+  Węzeł zostaje liściem dopiero, gdy nie daje go żadna cecha. Przy m równym liczbie cech niczego nie losuj i zachowaj kolejność kolumn. Test tej reguły dopisze F5.5N-C, sprawdź ją skryptem poza repo.
 - `value` liści i `_TreeNode` zostają, bo F5.6 zmienia w nich wartości liści.
 - Optymalizacja predykcji, osobny commit: zamiast pętli po próbkach wszystkie próbki schodzą naraz o jeden poziom. Drzewo zapisz jako płaskie tablice (cecha, próg, lewe i prawe dziecko, liść wskazuje na siebie), a krok to jedno
   `idx = where(X[rows, feature[idx]] <= threshold[idx], left[idx], right[idx])`. Maska na węzeł uruchamiałaby kernele dla każdego węzła. W próbie (głębokość 6): CPU 3,4 → 0,3 ms, GPU 5569 → 3,5 ms, wynik identyczny.
@@ -1456,7 +1461,7 @@ Zakres: commity z `git log --oneline --grep="^F5.5:"` i `git log --oneline --gre
 Oprócz punktów szablonu sprawdź:
 1. Losowe dane z powtórzonymi wartościami cech i losowymi wagami wobec scikit-learn: nieczystość każdego poziomu i predykcje poza remisami.
 2. Wartości sąsiednie w float32, dla których środek zaokrągla się do jednej z nich: podział nie może dać pustego dziecka ani nieskończonej rekurencji. Głębokie drzewo na posortowanych danych wobec limitu rekurencji Pythona.
-3. `max_features` a cechy stałe w węźle: scikit-learn szuka dalej, gdy żadna wylosowana cecha nie daje podziału.
+3. `max_features` a cechy stałe w węźle (D-160): gdy żadna wylosowana cecha nie daje podziału, drzewo szuka dalej wśród pozostałych. Dopisz test, np. jedna użyteczna cecha i siedem stałych przy `max_features=1`: każde ziarno daje pełne drzewo.
 4. Czas `fit` i `predict` na CPU i GTX 1060 wobec pomiaru w commicie.
 ```
 
@@ -1868,3 +1873,4 @@ Commit: "W{n}: ...".
 | 2026-12-24 | F5.4: Z-204 (K-713 i K-714) w tabeli F5 i w prompcie F5.4N: centrowanie w LinearRegression i Ridge, wspólna funkcja centrowania dla czterech klas, nowy optymalizator w każdym `fit`. F5.4N-C dopisuje test K-714, a F5.10 sprawdza też K-713, K-714 i D-157. | Właściciel przyjął Z-204 zgodnie z rekomendacją (D-157). K-713 daje po cichu złe predykcje w float32, a Lasso i ElasticNet i tak dostają centrowanie w tym samym zadaniu. |
 | 2026-12-24 | F5.4N: nowe zadanie F5.4a (T+N, Z-205, K-715, K-716) w tabeli F5 i §6, po F5.4N-C i przed F5.5, bez osobnego C. F5.4N-C dostaje dwa brakujące testy (K-714, `tol` po kroku odrzuconym przez AMP) i poprawkę dwóch docstringów w testach. F5.10 sprawdza też K-715, K-716 i D-158. | Właściciel przyjął Z-205 i polecił dopisać brakujące testy (D-158). Wzór z Z-205 sprawdzono na kopii przed wpisaniem do promptu: psuł Ridge z małym `alpha`, a `eps` okazało się też za małe dla kolumn liniowo zależnych (K-716), więc prompt podaje zmienioną wersję. |
 | 2026-12-24 | F5.4N-C: Z-206. K-717 i K-718 w tabeli F5 i w prompcie F5.4a (kontrakt, testy, kontrola czułości), effort high zamiast medium. K-719 i sprawdzenie K-717, K-718 i D-159 w F5.10. | Właściciel przyjął Z-206 (D-159). Oba błędy przerywają trening za wcześnie bez ostrzeżenia i leżą w plikach, które F5.4a i tak zmienia. Domyślne `tol=1e-5` zmierzono przed wpisaniem do promptu. |
+| 2026-12-24 | F5.5: Z-207. K-720, K-721, rozpoznawanie czystego węzła i dalsze szukanie cechy przy `max_features` w tabeli F5 i w prompcie F5.5N, test tej ostatniej reguły w F5.5N-C. F5.10 sprawdza też K-720, K-721 i D-160. | Właściciel przyjął Z-207 (D-160). Oba nowe błędy leżą w kodzie, który F5.5N i tak zmienia, a reguła dla `max_features` nie była rozstrzygnięta. |
