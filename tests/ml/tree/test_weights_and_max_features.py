@@ -164,6 +164,42 @@ def test_fit_keeps_the_weights(lunar, name):
     np.testing.assert_array_equal(_as_numpy(model.predict(tensor(X))), expected)
 
 
+@pytest.mark.parametrize("scale", [1e-300, 1e-50, 1e50, 1e300])
+@pytest.mark.parametrize("name", NAMES)
+def test_float32_weights_in_extreme_units(lunar, name, scale):
+    # Only the ratios of the weights matter, but float32 ends near 1e-45 and 3e38. Weights that
+    # are not scaled first would become 0 or infinity.
+    lunar.set_dtype("float32")
+    X, y = data(name)
+    weights = _fractional(len(X))
+    kwargs = {"max_depth": 3}
+    expected = reference(name, X, y, weights, **kwargs)
+    model = fit(name, X, y, scale * weights, **kwargs)
+    assert_same_tree(model, expected, rtol=1e-5, atol=1e-5)
+
+
+def test_whole_weights_keep_exact_ties(lunar):
+    # Counts are exact, so equal splits have equal scores and the first one wins, with weights
+    # as with repeated samples. Dividing the weights by 3 would round them and break the ties.
+    rng = np.random.default_rng(0)
+    for _ in range(20):
+        X = rng.integers(0, 4, (30, 3)).astype(np.float64)
+        y, weights = rng.integers(0, 3, 30), rng.integers(1, 4, 30)
+        repeated = fit(CLASSIFIER, np.repeat(X, weights, axis=0), np.repeat(y, weights))
+        assert structure(fit(CLASSIFIER, X, y, weights)) == structure(repeated)
+
+
+def test_tiny_weights_on_the_right(lunar):
+    # The mean is about 5e-21, so only the last target matters: sum w (y - mean)^2 is 0 if it is
+    # alone and 5e-21 if it shares a leaf with sample 2. A right sum computed as total - left
+    # would be 2 - 2 = 0 after sample 1.
+    X, y = np.arange(4.0)[:, None], np.array([0, 0, 0, 1])
+    weights = np.array([1, 1, 1e-20, 1e-20])
+    model = fit(REGRESSOR, X, y, weights, max_depth=1)
+    assert structure(model) == [(0, 2.5), None, None]
+    np.testing.assert_array_equal(_as_numpy(model.predict(tensor(X))), y)
+
+
 @pytest.mark.gpu
 @pytest.mark.parametrize("name", NAMES)
 def test_weights_gpu(lunar, gpu, name):
@@ -302,3 +338,80 @@ def test_max_features_with_weights(lunar, name):
     lunar.set_seed(0)
     model = fit(name, X, y, weights, max_depth=3, max_features=1)
     assert len(nodes(model)) > 7
+
+
+def _one_useful_feature():
+    """Return 16 samples with one varying feature, the sixth of eight."""
+    X = np.full((16, 8), 3.0)
+    X[:, 5] = np.arange(16)
+    return X, np.arange(16), {}, 16
+
+
+def _constant_in_the_node():
+    """Return all vectors of 4 bits. A feature that has split a node is constant below it."""
+    X = np.array(list(np.ndindex(2, 2, 2, 2)), dtype=np.float64)
+    return X, np.arange(16), {}, 16
+
+
+def _too_small_leaf():
+    """Return seven features that can only cut off one sample, and one that halves the data."""
+    X = np.zeros((8, 8))
+    X[0] = 1
+    X[:, 5] = np.arange(8)
+    return X, np.repeat([0, 1], 4), {"min_samples_leaf": 4}, 2
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("make", [_one_useful_feature, _constant_in_the_node, _too_small_leaf])
+@pytest.mark.parametrize("name", NAMES)
+def test_draws_until_a_feature_splits(lunar, request, name, make, device):
+    # If the drawn feature has no allowed split, the next ones are tried in random order (D-160).
+    # So a node is a leaf only if no feature can split it, and every seed gives a full tree.
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+        lunar.set_dtype("float32")
+    X, y, kwargs, n_leaves = make()
+    for seed in range(20 if device == "cpu" else 3):
+        lunar.set_seed(seed)
+        model = fit(name, X, y, max_features=1, **kwargs)
+        assert len(nodes(model)) == 2 * n_leaves - 1, seed
+        np.testing.assert_allclose(_as_numpy(model.predict(tensor(X))), y, atol=1e-6)
+
+
+@pytest.mark.parametrize("max_features", [None, 4])
+@pytest.mark.parametrize("name", NAMES)
+def test_blocks_of_features_do_not_change_the_tree(lunar, monkeypatch, name, max_features):
+    # Large nodes search a few features at a time to save memory. Ties between blocks still go
+    # to the first feature: columns 3, 4 and 5 repeat columns 0, 1 and 2.
+    from lunarlearn.ml.tree import base_decision_tree
+
+    X, y = data(name)
+    X = np.concatenate([X, X], axis=1)
+    kwargs = {"min_samples_leaf": 5, "max_features": max_features}
+
+    def tree():
+        lunar.set_seed(1)
+        return structure(fit(name, X, y, **kwargs))
+
+    expected = tree()
+    assert len(expected) > 20
+    rows = 3 if name == CLASSIFIER else 1  # one row of targets per class
+    for size in (1, 2, 4):  # features per block in the root
+        monkeypatch.setattr(base_decision_tree, "_BLOCK_SIZE", size * rows * len(X))
+        assert tree() == expected
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("name", NAMES)
+def test_seed_gives_the_same_tree_on_both_devices(lunar, gpu, name):
+    # The features are drawn by the generator of the host.
+    lunar.set_dtype("float32")
+    X, y = data(name, n=60)
+    kwargs = {"max_features": 1, "min_samples_leaf": 5}
+    lunar.set_seed(3)
+    expected = structure(fit(name, X, y, **kwargs))
+    assert len(expected) > 5
+    lunar.use_gpu(warmup=False)
+    lunar.set_seed(3)
+    assert structure(fit(name, X, y, **kwargs)) == expected

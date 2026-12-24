@@ -155,6 +155,15 @@ def test_neighboring_numbers_are_separated(lunar, request, name, steps, dtype, d
     np.testing.assert_array_equal(_as_numpy(model.predict(tensor(X))), [0, 1])
 
 
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("name", NAMES)
+def test_midpoint_of_huge_numbers(lunar, name, sign):
+    # The sum of two neighbors is beyond float64, so their midpoint would be infinite.
+    X = sign * np.array([[1.2e308], [1.4e308], [1.7e308]])
+    model = fit(name, X, np.array([0, 1, 2]))
+    np.testing.assert_array_equal(_as_numpy(model.predict(tensor(X))), [0, 1, 2])
+
+
 @pytest.mark.parametrize("name", NAMES)
 def test_min_samples_split_is_inclusive(lunar, name):
     X, y = np.arange(6.0)[:, None], np.array([0, 0, 0, 1, 1, 1])
@@ -333,6 +342,16 @@ def test_leaves_and_shapes_of_the_regressor(lunar, dtype):
     assert predictions.dtype == dtype
 
 
+@pytest.mark.parametrize("name", NAMES)
+def test_predict_reads_the_current_leaf_values(lunar, name):
+    # Gradient boosting replaces the values of the leaves after fit.
+    X, y = np.arange(4.0)[:, None], np.array([0, 0, 1, 1])
+    model = fit(name, X, y)
+    assert _as_numpy(model.predict(tensor(X))).tolist() == [0, 0, 1, 1]
+    model.root.left.value, model.root.right.value = model.root.right.value, model.root.left.value
+    assert _as_numpy(model.predict(tensor(X))).tolist() == [1, 1, 0, 0]
+
+
 # ======================================================
 # Accuracy of the regressor
 # ======================================================
@@ -355,6 +374,17 @@ def test_float32_targets_with_offset(lunar, request, device):
     np.testing.assert_allclose(thresholds, expected_thresholds, rtol=1e-6)
     predictions = _as_numpy(model.predict(tensor(X))).astype(np.float64)
     np.testing.assert_allclose(predictions - 1e4, expected.predict(X), rtol=0, atol=4 * 2.0**-10)
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_mean_of_equal_targets_is_exact(lunar, weighted):
+    # The rounded sum of n equal numbers divided by n can differ from them.
+    lunar.set_dtype("float32")
+    y = np.float32(10_000.1)
+    for n in range(1, 50):
+        weights = np.random.default_rng(n).uniform(0.1, 3, n) if weighted else None
+        model = fit(REGRESSOR, np.arange(float(n)), np.full(n, y), weights)
+        assert model.root.value == y, n
 
 
 @pytest.mark.parametrize("scale", [2.0**-30, 2.0**20])
