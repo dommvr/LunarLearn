@@ -225,6 +225,22 @@ Projekt ma gotowy szkielet. **Rozbudowuj go i naprawiaj w miejscu — nie wymyś
 - Nowa funkcja (typ F) też powstaje na istniejącym szkielecie: najpierw sprawdź, czy w repo nie ma już
   częściowej implementacji, klasy bazowej albo pomocnika, który można wykorzystać.
 
+### 6.1a. Optymalizacja przy okazji zadania (D-147)
+
+W zadaniach N, T+N, F i E przyspiesz też kod, którego dotyczy zadanie, jeśli nie wymaga to dużych zmian. Najpierw poprawność, potem szybkość.
+
+- **Czego szukać:** pętli Pythona po cechach, próbkach, klasach lub klastrach, odczytów hosta w pętli (`float(...)`, `int(...)`, `if` na tablicy GPU),
+  wycinania maską tam, gdzie wystarczy mnożenie przez maskę, wartości liczonych od nowa w każdym obrocie i zbędnych kopii (`Tensor(arr)` kopiuje).
+- **Osobny commit** po naprawie i zielonych testach: `<ID>: speed up …`. Wyjątek: fragment, który naprawa i tak pisze od nowa, od razu napisz w szybszej postaci.
+- **Granice.** Zmiana jest lokalna, nie rusza publicznego API ani testów, a kod zostaje co najmniej tak samo czytelny. Komentarz wyjaśnia matematykę
+  i to, dlaczego tak jest szybciej. Zachowaj wybór przy remisach, kolejność losowań i przypadki brzegowe. Różnice zaokrągleń są dozwolone
+  w tolerancji testów. Sprawdź też pamięć: jedna duża operacja nie może tworzyć tablicy, która nie zmieści się przy realnych danych.
+- **Pomiar** przed i po, na CPU i GPU, skryptem poza repo (mediana z kilku powtórzeń, na GPU z synchronizacją). Zmiana zostaje, gdy na CPU albo GPU
+  skraca czas o co najmniej ok. 20%, a na drugim urządzeniu nie wydłuża go o ponad 3%. Tabelę przed/po z urządzeniem i wersją kodu zapisz w STATUS.md. Bez zysku cofnij zmianę i zapisz to jednym zdaniem.
+- **Zapisz jako `Z-xxx`, zamiast robić:** zmianę wielu plików lub struktury klas, własne kernele (F8), zmianę wyników przy tym samym ziarnie
+  oraz optymalizacje w `core/`, `amp/` i `Trainer`, których prompt nie wymienia (od nich zależy cała biblioteka, a zmierzyło je F4.10).
+- Prompt może wskazać konkretne miejsca. Nie jest to lista zamknięta, ale nie szukaj optymalizacji w kodzie poza zakresem zadania.
+
 ### 6.2. Komentarze, docstringi i komunikaty — po angielsku (D-017)
 
 Wszystko, co trafia do kodu, jest **po angielsku**: docstringi, komentarze, komunikaty błędów i ostrzeżeń,
