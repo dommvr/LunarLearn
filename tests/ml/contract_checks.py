@@ -466,6 +466,41 @@ def check_device_mismatch(contract, lunar):
     rejects_everywhere(tensor_on("cpu"), tensor_on("gpu"))
 
 
+def check_model_device(contract, lunar):
+    """A model fitted on one device is not used or moved after a switch to the other one (D-154)."""
+    from lunarlearn.core.backend import backend
+
+    lunar.set_dtype("float32")
+    switches = {
+        "cpu": lambda: lunar.use_gpu(warmup=False),
+        "gpu": lunar.use_cpu,
+    }
+    back = {"cpu": lunar.use_cpu, "gpu": lambda: lunar.use_gpu(warmup=False)}
+    for device, switch in switches.items():
+        back[device]()
+        # Lists follow the active backend, so only the model can be on the wrong device.
+        model = contract.fit(contract.X.tolist(), contract.targets(np.ndarray.tolist))
+        inputs, expected = {}, {}
+        for method in contract.methods:
+            values = _method_input(contract, model, method, contract.X.tolist())
+            inputs[method] = _as_numpy(values).tolist()
+            expected[method] = _output(getattr(model, method)(inputs[method]))
+
+        switch()
+        assert backend.get_device() != device
+        for method in contract.methods:
+            with pytest.raises(RuntimeError, match=r"use_[cg]pu|\bfit\b") as info:
+                getattr(model, method)(inputs[method])
+            # "Not fitted" has a hint too, but it does not name the devices.
+            message = str(info.value).lower()
+            assert "cpu" in message and "gpu" in message, message
+
+        # The hint works: the model is unchanged on its own device.
+        back[device]()
+        actual = {method: _output(getattr(model, method)(inputs[method])) for method in inputs}
+        _assert_same(actual, expected)
+
+
 # Check -> tasks to which it applies.
 CPU_CHECKS: dict[Callable, tuple[str, ...]] = {
     check_input_containers: TASKS,
@@ -492,6 +527,7 @@ GPU_CHECKS: dict[Callable, tuple[str, ...]] = {
     check_gpu_matches_cpu: TASKS,
     check_gpu_input_containers: TASKS,
     check_device_mismatch: TASKS,
+    check_model_device: TASKS,
 }
 
 
@@ -539,18 +575,26 @@ def _preprocessing(name, X=_X, methods=("transform",), **options):
 
 
 _INVERTIBLE = ("transform", "inverse_transform")
+_DEVICE = {"check_model_device": "K-702"}
+# The state of these classes is Python numbers, which are on no device. They work after a
+# switch, see test_models_without_arrays_work_on_both_devices.
+_WITHOUT_ARRAYS = frozenset({"check_model_device"})
 
 REGISTRY = (
-    _preprocessing("StandardScaler", methods=_INVERTIBLE),
-    _preprocessing("MinMaxScaler", methods=_INVERTIBLE),
-    _preprocessing("MaxAbsScaler", methods=_INVERTIBLE),
-    _preprocessing("RobustScaler", methods=_INVERTIBLE),
-    _preprocessing("PolynomialFeatures"),
-    _preprocessing("Normalizer"),
-    _preprocessing("Binarizer"),
-    _preprocessing("Imputer", X=_X_MISSING, allows_nan=True),
-    _preprocessing("OneHotEncoder", X=_CATEGORIES, n_features=1),
+    _preprocessing("StandardScaler", methods=_INVERTIBLE, xfail=_DEVICE),
+    _preprocessing("MinMaxScaler", methods=_INVERTIBLE, xfail=_DEVICE),
+    _preprocessing("MaxAbsScaler", methods=_INVERTIBLE, xfail=_DEVICE),
+    _preprocessing("RobustScaler", methods=_INVERTIBLE, xfail=_DEVICE),
+    _preprocessing("PolynomialFeatures", skip=_WITHOUT_ARRAYS),
+    _preprocessing("Normalizer", skip=_WITHOUT_ARRAYS),
+    _preprocessing("Binarizer", skip=_WITHOUT_ARRAYS),
+    _preprocessing("Imputer", X=_X_MISSING, allows_nan=True, xfail=_DEVICE),
+    _preprocessing("OneHotEncoder", X=_CATEGORIES, n_features=1, xfail=_DEVICE),
     _preprocessing(
-        "LabelEncoder", X=_CATEGORIES.astype(np.int64), methods=_INVERTIBLE, n_features=1
+        "LabelEncoder",
+        X=_CATEGORIES.astype(np.int64),
+        methods=_INVERTIBLE,
+        n_features=1,
+        xfail=_DEVICE,
     ),
 )

@@ -1,5 +1,7 @@
 """Scalers against scikit-learn: arguments, attributes, constant columns and float32."""
 
+from functools import lru_cache
+
 import numpy as np
 import pytest
 from sklearn import preprocessing as sk
@@ -233,6 +235,59 @@ def test_float32_constant_column_with_offset(lunar, name):
     actual = ours.transform(lunar.Tensor(new)).numpy()[:, 1]
     expected = reference.transform(new.astype(np.float64))[:, 1]
     np.testing.assert_allclose(actual, expected, rtol=0, atol=2 * _ULP)
+
+
+# ======================================================
+# Float32 with millions of samples
+# ======================================================
+def _device_params(**problems):
+    """Return one parameter per device, with the number of a known problem on it."""
+    params = []
+    for device in ("cpu", "gpu"):
+        marks = [pytest.mark.gpu] if device == "gpu" else []
+        if device in problems:
+            marks.append(pytest.mark.xfail(strict=True, reason=problems[device]))
+        params.append(pytest.param(device, marks=marks))
+    return params
+
+
+def _use(lunar, device):
+    lunar.set_dtype("float32")
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+
+
+@lru_cache(maxsize=1)
+def _long_data():
+    """Return N(0, 1) and N(1e4, 1) in float32 with their float64 means and deviations."""
+    values = np.random.default_rng(11).standard_normal((2_000_000, 2), dtype=np.float32)
+    values[:, 1] += np.float32(_OFFSET)
+    exact = values.astype(np.float64)
+    return values, exact.mean(axis=0), exact.std(axis=0)
+
+
+@pytest.mark.parametrize("device", _device_params(cpu="K-701"))
+def test_float32_mean_of_millions_of_samples(lunar, device):
+    # Adding rows one after another loses digits: the partial sum reaches 2e10, where
+    # neighboring float32 values differ by 2048. The error must not grow with the rows.
+    _use(lunar, device)
+    values, mean, _ = _long_data()
+    ours, _ = _pair("StandardScaler")
+    actual = _as_numpy(ours.fit(lunar.Tensor(values)).mean_)
+    # One unit in the last place of the offset: half from rounding the result, half to spare.
+    np.testing.assert_allclose(actual.astype(np.float64), mean, rtol=0, atol=_ULP)
+
+
+@pytest.mark.parametrize("device", _device_params(cpu="K-701"))
+def test_float32_mean_of_a_long_constant_column(lunar, device):
+    _use(lunar, device)
+    # A single column would lie next to each other in memory, where NumPy sums accurately.
+    values = np.full((200_000, 2), 10000.1, dtype=np.float32)
+    ours, _ = _pair("StandardScaler")
+    actual = _as_numpy(ours.fit(lunar.Tensor(values)).mean_)
+    np.testing.assert_allclose(
+        actual.astype(np.float64), values[0].astype(np.float64), rtol=0, atol=_ULP
+    )
 
 
 # ======================================================

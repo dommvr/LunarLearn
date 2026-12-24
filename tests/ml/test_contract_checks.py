@@ -36,14 +36,17 @@ class _Reference:
     def _matrix(self, X, fitting=False):
         from lunarlearn.core.backend import backend
 
+        device = backend.get_device()
         if not fitting and not hasattr(self, "d"):
             raise RuntimeError("Call fit first.")
+        if not fitting and self.device != device:
+            raise RuntimeError(f"Fitted on {self.device}, not {device}. Call use_{self.device}().")
         X = self._array(X, backend.DTYPE)
         X = X.reshape(-1, 1) if X.ndim == 1 else X
         if X.ndim != 2 or X.size == 0:
             raise ValueError(f"X must be a nonempty (n, d) matrix, got {X.shape}.")
         if fitting:
-            self.d = X.shape[1]
+            self.d, self.device = X.shape[1], device
         elif X.shape[1] != self.d:
             raise ValueError(f"Expected {self.d} features, got {X.shape[1]}.")
         return X
@@ -212,6 +215,31 @@ def _continued_fit(self, X):
     return self
 
 
+def _on_any_device(self, X, fitting=False):
+    from lunarlearn.core.backend import backend
+
+    if not fitting:
+        self.device = backend.get_device()
+    return _Reference._matrix(self, X, fitting)
+
+
+def _moved_model(self, X, fitting=False):
+    from lunarlearn.core.backend import backend
+
+    X = _on_any_device(self, X, fitting)
+    if not fitting:
+        self.center = backend.to_device(self.center, self.device)
+    return X
+
+
+def _error_without_hint(self, X, fitting=False):
+    from lunarlearn.core.backend import backend
+
+    if not fitting and self.device != backend.get_device():
+        raise RuntimeError("Unsupported array type.")
+    return _Reference._matrix(self, X, fitting)
+
+
 _DAMAGED = [
     (
         _Transformer,
@@ -244,6 +272,15 @@ def test_checks_detect_damage(lunar, base, damage, check):
     # AssertionError from a check, pytest.raises without an exception, or a crash of the estimator.
     with pytest.raises((AssertionError, pytest.fail.Exception, TypeError, AttributeError)):
         check(contract, lunar)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("damage", [_on_any_device, _moved_model, _error_without_hint])
+def test_gpu_checks_detect_damage(lunar, gpu, damage):
+    contract = _contract(type("Damaged", (_Transformer,), {"_matrix": damage}))
+    # A TypeError comes from CuPy, which cannot subtract a NumPy array.
+    with pytest.raises((AssertionError, pytest.fail.Exception, TypeError)):
+        checks.check_model_device(contract, lunar)
 
 
 def test_wrong_check_name_in_the_registry():

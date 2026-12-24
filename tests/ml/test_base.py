@@ -30,6 +30,30 @@ def test_contract_gpu(lunar, gpu, contract, check):
     check(contract, lunar)
 
 
+@pytest.mark.gpu
+@pytest.mark.parametrize("name", ["PolynomialFeatures", "Normalizer", "Binarizer"])
+def test_models_without_arrays_work_on_both_devices(lunar, gpu, name):
+    # Their state is Python numbers, so fit on one device is enough for the other one.
+    from sklearn import preprocessing as sk
+
+    from lunarlearn.ml import preprocessing
+
+    lunar.set_dtype("float32")
+    X = _X - 4.5  # both signs for Binarizer
+    expected = getattr(sk, name)().fit_transform(X)
+    for fitted_on, used_on in (("cpu", "gpu"), ("gpu", "cpu")):
+        for device in (fitted_on, used_on):
+            if device == "gpu":
+                lunar.use_gpu(warmup=False)
+            else:
+                lunar.use_cpu()
+            if device == fitted_on:
+                model = getattr(preprocessing, name)().fit(X.tolist())
+        result = model.transform(X.tolist())
+        assert result.device == used_on
+        np.testing.assert_allclose(_as_numpy(result), expected, rtol=1e-6)
+
+
 def test_registry_names_are_unique():
     names = [contract.name for contract in REGISTRY]
     assert len(set(names)) == len(names)
