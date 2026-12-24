@@ -1,7 +1,7 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import Estimator, RegressorMixin
 from lunarlearn.ml.tree import DecisionTreeRegressor
-from lunarlearn.ml.ensemble.utils import _resolve_max_features
+from lunarlearn.ml.tree.utils import _resolve_max_features
 from lunarlearn.core import Tensor
 from lunarlearn.core.tensor import ensure_tensor
 
@@ -116,7 +116,7 @@ class RandomForestRegressor(Estimator, RegressorMixin):
 
             preds_sum = xp.zeros((n_samples,), dtype=backend.DTYPE)
 
-            for tree, feat_idx in zip(self.estimators_, self.features_):
+            for tree, feat_idx in zip(self.estimators_, self.features_, strict=True):
                 X_sub = X_arr[:, feat_idx]
                 X_tensor = Tensor(X_sub, dtype=backend.DTYPE)
                 tree_preds = tree.predict(X_tensor)          # Tensor (N,)

@@ -26,8 +26,6 @@ from tests.ml.tree.tree_checks import (
 )
 
 _DEVICES = ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)]
-_weights = pytest.mark.xfail(strict=True, reason="K-668")
-_max_features = pytest.mark.xfail(strict=True, reason="K-666")
 
 
 def _fractional(n):
@@ -37,7 +35,6 @@ def _fractional(n):
 # ======================================================
 # sample_weight
 # ======================================================
-@_weights
 @pytest.mark.parametrize(
     "kwargs",
     [{"max_depth": 3}, {"min_samples_leaf": 7}, {"max_depth": 4, "min_samples_split": 40}],
@@ -59,7 +56,6 @@ def test_fractional_weights_match_sklearn(lunar, name, kwargs):
     )
 
 
-@_weights
 @pytest.mark.parametrize("name", NAMES)
 def test_whole_weights_repeat_samples(lunar, name):
     X, y = data(name)
@@ -70,7 +66,6 @@ def test_whole_weights_repeat_samples(lunar, name):
         assert_same_tree(fit(name, X, y, values, max_depth=3), expected, rtol=1e-10, atol=1e-10)
 
 
-@_weights
 @pytest.mark.parametrize("name", NAMES)
 def test_equal_weights_change_nothing(lunar, name):
     X, y = data(name)
@@ -79,7 +74,6 @@ def test_equal_weights_change_nothing(lunar, name):
         assert structure(fit(name, X, y, weights, max_depth=4)) == expected
 
 
-@_weights
 @pytest.mark.parametrize("name", NAMES)
 def test_zero_weight_removes_the_sample(lunar, name):
     # The samples with weight 0 have extreme features and wrong targets. They must not move a
@@ -95,7 +89,6 @@ def test_zero_weight_removes_the_sample(lunar, name):
         assert structure(fit(name, X_all, y_all, weights, **kwargs)) == [None]
 
 
-@_weights
 def test_class_with_zero_weight_keeps_its_column(lunar):
     # A bootstrap sample can miss a class. The columns of all trees must still agree.
     X, y = np.arange(6.0)[:, None], np.array([2, 2, 5, 5, 9, 9])
@@ -107,7 +100,6 @@ def test_class_with_zero_weight_keeps_its_column(lunar):
     np.testing.assert_array_equal(probabilities, expected.predict_proba(X))
 
 
-@_weights
 @pytest.mark.parametrize("name", NAMES)
 def test_limits_count_samples_and_not_weights(lunar, name):
     X, y = np.arange(4.0)[:, None], np.array([0, 1, 1, 1])
@@ -118,7 +110,6 @@ def test_limits_count_samples_and_not_weights(lunar, name):
     assert structure(model) == [(0, 1.5), None, None]
 
 
-@_weights
 @pytest.mark.parametrize("device", _DEVICES)
 def test_float32_weights_and_targets_with_offset(lunar, request, device):
     # Targets must be centered with weights too, see test_float32_targets_with_offset (K-665).
@@ -151,7 +142,6 @@ _WRONG_WEIGHTS = {
 }
 
 
-@_weights
 @pytest.mark.parametrize("weights", _WRONG_WEIGHTS.values(), ids=_WRONG_WEIGHTS)
 @pytest.mark.parametrize("name", NAMES)
 def test_wrong_weights(lunar, name, weights):
@@ -161,7 +151,6 @@ def test_wrong_weights(lunar, name, weights):
             build(name).fit(X, y, sample_weight=make(weights))
 
 
-@_weights
 @pytest.mark.parametrize("name", NAMES)
 def test_fit_keeps_the_weights(lunar, name):
     X, y = data(name)
@@ -175,7 +164,6 @@ def test_fit_keeps_the_weights(lunar, name):
     np.testing.assert_array_equal(_as_numpy(model.predict(tensor(X))), expected)
 
 
-@_weights
 @pytest.mark.gpu
 @pytest.mark.parametrize("name", NAMES)
 def test_weights_gpu(lunar, gpu, name):
@@ -219,7 +207,6 @@ def test_ranked_features(lunar, name):
             assert [order[f] for f in features(model)] == [k]
 
 
-@_max_features
 @pytest.mark.parametrize(
     ("max_features", "count"),
     [
@@ -243,7 +230,6 @@ def test_number_of_candidates(lunar, max_features, count):
     assert used.count(0) / trees == pytest.approx(share, abs=error + 1e-12)
 
 
-@_max_features
 @pytest.mark.parametrize("name", NAMES)
 def test_every_node_draws_its_features(lunar, name):
     X, y = data(name)
@@ -255,7 +241,6 @@ def test_every_node_draws_its_features(lunar, name):
         np.testing.assert_allclose(_as_numpy(model.predict(tensor(X))), y, rtol=1e-12)
 
 
-@_max_features
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("name", NAMES)
 def test_seed_decides_the_tree(lunar, request, name, device):
@@ -274,7 +259,6 @@ def test_seed_decides_the_tree(lunar, request, name, device):
     assert any(tree(seed) != first for seed in range(4, 8))
 
 
-@_max_features
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("name", NAMES)
 def test_all_features_use_no_random_numbers(lunar, request, name, device):
@@ -298,7 +282,6 @@ def test_all_features_use_no_random_numbers(lunar, request, name, device):
     assert not np.array_equal(next_numbers(max_features=1), expected)
 
 
-@_max_features
 @pytest.mark.parametrize("name", NAMES)
 @pytest.mark.parametrize("max_features", [0.0, 1.5, -0.5, "half"])
 def test_wrong_max_features(lunar, name, max_features):
@@ -307,7 +290,6 @@ def test_wrong_max_features(lunar, name, max_features):
         fit(name, X, y, max_features=max_features)
 
 
-@_max_features
 @pytest.mark.parametrize("name", NAMES)
 def test_max_features_with_weights(lunar, name):
     # Both arguments together: candidates are compared by weighted impurity.

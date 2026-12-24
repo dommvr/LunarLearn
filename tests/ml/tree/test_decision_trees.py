@@ -33,10 +33,6 @@ from tests.ml.tree.tree_checks import (
 _DEVICES = ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)]
 
 
-def _xfail(problem):
-    return pytest.mark.xfail(strict=True, reason=problem)
-
-
 def _use(lunar, device):
     if device == "gpu":
         lunar.use_gpu(warmup=False)
@@ -142,9 +138,7 @@ def test_threshold_is_the_midpoint(lunar, name):
 
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
-@pytest.mark.parametrize(
-    "steps", [0, pytest.param(1, marks=_xfail("K-720"))], ids=["rounds-down", "rounds-up"]
-)
+@pytest.mark.parametrize("steps", [0, 1], ids=["rounds-down", "rounds-up"])
 @pytest.mark.parametrize("name", NAMES)
 def test_neighboring_numbers_are_separated(lunar, request, name, steps, dtype, device):
     # No number lies between a and b, so the midpoint rounds to one of them (to the even one).
@@ -199,7 +193,6 @@ def test_equal_values_are_not_separated(lunar, name):
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
 @pytest.mark.parametrize(("n_bits", "copies"), [(2, 1), (3, 1), (3, 3)])
 @pytest.mark.parametrize("name", NAMES)
-@_xfail("K-664")
 def test_split_without_gain(lunar, request, name, n_bits, copies, dtype, device):
     # Every first split of XOR leaves half of each class in both children, but the next ones
     # separate the classes. Three bits need two such levels.
@@ -219,9 +212,6 @@ def test_split_without_gain(lunar, request, name, n_bits, copies, dtype, device)
 @pytest.mark.parametrize("value", [2.0, 0.1, 10_000.1])
 @pytest.mark.parametrize("name", NAMES)
 def test_pure_node_is_a_leaf(lunar, request, name, value, dtype):
-    if name == REGRESSOR and value != 2:
-        # E[y^2] - E[y]^2 is rounding noise here, and noise looks like a gain.
-        request.applymarker(_xfail("K-665"))
     lunar.set_dtype(dtype)
     for n in range(2, 30):
         y = np.full(n, 7) if name == CLASSIFIER else np.full(n, value)
@@ -294,7 +284,6 @@ def test_branches_of_different_depth(lunar, name):
     np.testing.assert_array_equal(_as_numpy(model.predict(tensor(X[::-1].copy()))), y[::-1])
 
 
-@_xfail("K-721")
 @pytest.mark.parametrize("name", NAMES)
 def test_depth_above_the_recursion_limit(lunar, name):
     # Alternating targets: every split cuts off one sample at an end, so depth = n - 1.
@@ -348,7 +337,6 @@ def test_leaves_and_shapes_of_the_regressor(lunar, dtype):
 # Accuracy of the regressor
 # ======================================================
 @pytest.mark.parametrize("device", _DEVICES)
-@_xfail("K-665")
 def test_float32_targets_with_offset(lunar, request, device):
     # E[y^2] - E[y]^2 subtracts numbers near 1e8, where neighboring float32 values differ by 8.
     # The variance of y is about 1. Centered targets keep all digits.

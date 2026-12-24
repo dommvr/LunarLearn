@@ -582,17 +582,6 @@ _INVERTIBLE = ("transform", "inverse_transform")
 # The state of these classes is Python numbers, which are on no device. They work after a
 # switch, see test_models_without_arrays_work_on_both_devices.
 _WITHOUT_ARRAYS = frozenset({"check_model_device"})
-_TREE_XFAIL = dict.fromkeys(
-    (
-        "check_wrong_dimensions",
-        "check_empty_data",
-        "check_feature_count",
-        "check_non_finite_data",
-        "check_wrong_y",
-        "check_device_mismatch",
-    ),
-    "K-659",
-) | {"check_model_device": "K-702"}
 
 REGISTRY = (
     _preprocessing("StandardScaler", methods=_INVERTIBLE),
@@ -631,11 +620,6 @@ REGISTRY = (
         _X,
         np.array([1, 0, 2, 1, 0, 2]),
         methods=("predict", "predict_proba"),
-        xfail=_TREE_XFAIL
-        | {
-            "check_labels": "K-658",
-            "check_fractional_labels": "K-659",
-        },
     ),
     Contract(
         "DecisionTreeRegressor",
@@ -645,6 +629,5 @@ REGISTRY = (
         _X[:, 0] - 0.02 * _X[:, 1] + 2,
         # Leaves of two samples: their means show errors that single samples would hide.
         kwargs={"min_samples_leaf": 2},
-        xfail=_TREE_XFAIL,
     ),
 )
