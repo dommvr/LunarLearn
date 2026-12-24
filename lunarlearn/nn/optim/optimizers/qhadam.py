@@ -8,6 +8,8 @@ class QHAdam(BaseOptimizer):
     Interpolate g with m_hat and g^2 with v_hat using nu1 and nu2,
     then subtract lr * m_qh / (sqrt(v_qh) + epsilon).
 
+    `step` writes the buffers and the weights in place, so it allocates only temporaries.
+
     Args:
         learning_rate (float): Base learning rate. Defaults to 0.001.
         beta1 (float): First moment retention. Defaults to 0.9.
@@ -22,13 +24,13 @@ class QHAdam(BaseOptimizer):
 
     def __init__(self, learning_rate=1e-3, beta1=0.9, beta2=0.999,
                  nu1=0.7, nu2=1.0, epsilon=1e-8):
-        xp = backend.xp
         super().__init__(learning_rate)
-        self.beta1 = xp.array(beta1, dtype=backend.DTYPE)
-        self.beta2 = xp.array(beta2, dtype=backend.DTYPE)
-        self.nu1 = xp.array(nu1, dtype=backend.DTYPE)
-        self.nu2 = xp.array(nu2, dtype=backend.DTYPE)
-        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
+        # Python numbers: beta1**t is then host arithmetic, not a kernel on a 0-d GPU array
+        self.beta1 = float(beta1)
+        self.beta2 = float(beta2)
+        self.nu1 = float(nu1)
+        self.nu2 = float(nu2)
+        self.epsilon = float(epsilon)
         self.t = 0
         self.state = {}
 
@@ -52,7 +54,6 @@ class QHAdam(BaseOptimizer):
         Raises:
             KeyError: If an existing parameter state lacks its update count.
         """
-        xp = backend.xp
         self.t += 1
         for param, layer, custom_optim in self._iter_params(params):
             if custom_optim is not None and custom_optim is not self:
@@ -60,17 +61,23 @@ class QHAdam(BaseOptimizer):
                 continue
             grad = param.grad
             data = param.data
+            xp = backend.get_array_module(data)
             if param not in self.state:
                 self.state[param] = self._init_state(param, grad)
             state = self.state[param]
             state["step"] += 1
             step = state["step"]
-            state["m"] = self.beta1 * state["m"] + (1 - self.beta1) * grad
-            state["v"] = self.beta2 * state["v"] + (1 - self.beta2) * (grad * grad)
-            m_hat = state["m"] / (1 - xp.power(self.beta1, step))
-            v_hat = state["v"] / (1 - xp.power(self.beta2, step))
-            m_qh = (1 - self.nu1) * grad + self.nu1 * m_hat
-            v_qh = (1 - self.nu2) * (grad * grad) + self.nu2 * v_hat
+            # In-place updates keep both buffers and never store the gradient array itself
+            state["m"] *= self.beta1
+            state["m"] += (1 - self.beta1) * grad
+            square = grad * grad
+            state["v"] *= self.beta2
+            state["v"] += (1 - self.beta2) * square
+            correction1 = 1 - self.beta1 ** step
+            correction2 = 1 - self.beta2 ** step
+            # The corrections divide the weights nu1 and nu2 instead of the arrays m and v.
+            m_qh = (1 - self.nu1) * grad + (self.nu1 / correction1) * state["m"]
+            v_qh = (1 - self.nu2) * square + (self.nu2 / correction2) * state["v"]
             lr = self._get_lr(param, layer)
             self._apply_weight_decay(param, layer, lr)
             data -= lr * m_qh / (xp.sqrt(v_qh) + self.epsilon)

@@ -1,3 +1,5 @@
+import math
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
@@ -8,6 +10,8 @@ class LAMB(BaseOptimizer):
     Form u = m_hat / (sqrt(v_hat) + epsilon) + wd * w, then subtract
     lr * (||w|| / ||u||) * u. Use a unit ratio if either norm is zero.
     Bias correction uses each parameter's update count.
+
+    `step` writes the buffers and the weights in place, so it allocates only temporaries.
 
     Args:
         learning_rate (float): Base learning rate. Defaults to 0.001.
@@ -20,11 +24,11 @@ class LAMB(BaseOptimizer):
     """
 
     def __init__(self, learning_rate=1e-3, beta1=0.9, beta2=0.999, epsilon=1e-6):
-        xp = backend.xp
         super().__init__(learning_rate)
-        self.beta1 = xp.array(beta1, dtype=backend.DTYPE)
-        self.beta2 = xp.array(beta2, dtype=backend.DTYPE)
-        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
+        # Python numbers: beta1**t is then host arithmetic, not a kernel on a 0-d GPU array
+        self.beta1 = float(beta1)
+        self.beta2 = float(beta2)
+        self.epsilon = float(epsilon)
         self.t = 0
         self.state = {}
 
@@ -48,7 +52,6 @@ class LAMB(BaseOptimizer):
         Raises:
             KeyError: If an existing parameter state lacks its update count.
         """
-        xp = backend.xp
         self.t += 1
         for param, layer, custom_optim in self._iter_params(params):
             # Keep layer settings when delegating the update.
@@ -57,17 +60,27 @@ class LAMB(BaseOptimizer):
                 continue
             grad = param.grad
             data = param.data
+            xp = backend.get_array_module(data)
             if param not in self.state:
                 self.state[param] = self._init_state(param, grad)
             state = self.state[param]
             state["step"] += 1
             step = state["step"]
-            state["m"] = self.beta1 * state["m"] + (1 - self.beta1) * grad
-            state["v"] = self.beta2 * state["v"] + (1 - self.beta2) * (grad * grad)
-            m_hat = state["m"] / (1 - xp.power(self.beta1, step))
-            v_hat = state["v"] / (1 - xp.power(self.beta2, step))
-            update = m_hat / (xp.sqrt(v_hat) + self.epsilon)
-            update += self._get_weight_decay(param, layer) * data
+            # In-place updates keep both buffers and never store the gradient array itself
+            state["m"] *= self.beta1
+            state["m"] += (1 - self.beta1) * grad
+            state["v"] *= self.beta2
+            state["v"] += (1 - self.beta2) * (grad * grad)
+            correction1 = 1 - self.beta1 ** step
+            correction2 = 1 - self.beta2 ** step
+            denom = xp.sqrt(state["v"])
+            denom /= math.sqrt(correction2)  # sqrt(v / c2) = sqrt(v) / sqrt(c2)
+            denom += self.epsilon
+            update = state["m"] / correction1
+            update /= denom
+            weight_decay = self._get_weight_decay(param, layer)
+            if weight_decay != 0.0:
+                update += weight_decay * data
             w_norm = xp.linalg.norm(data)
             u_norm = xp.linalg.norm(update)
             trust_ratio = w_norm / u_norm if w_norm > 0 and u_norm > 0 else 1.0

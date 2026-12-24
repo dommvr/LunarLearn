@@ -1,3 +1,5 @@
+import math
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
@@ -8,6 +10,8 @@ class Adan(BaseOptimizer):
     Betas retain history (one minus the paper's betas). Average g, its
     difference d (zero on the first update), and (g + beta2*d)^2.
     Subtract lr * (m_hat + beta2*d_hat) / (sqrt(s_hat) + epsilon).
+
+    `step` writes the buffers and the weights in place, so it allocates only temporaries.
 
     This matches the authors' no_prox=True decay, multiplying the old
     weights by 1 - lr*weight_decay before the update. Their default
@@ -28,14 +32,14 @@ class Adan(BaseOptimizer):
 
     def __init__(self, learning_rate=1e-3, beta1=0.98, beta2=0.92,
                  beta3=0.99, epsilon=1e-8, weight_decay=0.0):
-        xp = backend.xp
         super().__init__(learning_rate)
-        self.beta1 = xp.array(beta1, dtype=backend.DTYPE)
-        self.beta2 = xp.array(beta2, dtype=backend.DTYPE)
-        self.beta3 = xp.array(beta3, dtype=backend.DTYPE)
-        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
+        # Python numbers: beta1**t is then host arithmetic, not a kernel on a 0-d GPU array
+        self.beta1 = float(beta1)
+        self.beta2 = float(beta2)
+        self.beta3 = float(beta3)
+        self.epsilon = float(epsilon)
         self.enable_weight_decay = True
-        self.weight_decay = xp.array(weight_decay, dtype=backend.DTYPE)
+        self.weight_decay = float(weight_decay)
         self.t = 0
         self.state = {}
 
@@ -61,7 +65,6 @@ class Adan(BaseOptimizer):
         Raises:
             KeyError: If an existing parameter state lacks its update count.
         """
-        xp = backend.xp
         self.t += 1
         for param, layer, custom_optim in self._iter_params(params):
             if custom_optim is not None and custom_optim is not self:
@@ -69,20 +72,31 @@ class Adan(BaseOptimizer):
                 continue
             grad = param.grad
             data = param.data
+            xp = backend.get_array_module(data)
             if param not in self.state:
                 self.state[param] = self._init_state(param, grad)
             state = self.state[param]
             state["step"] += 1
             step = state["step"]
             delta_g = grad - state["prev_grad"]
-            state["m"] = self.beta1 * state["m"] + (1 - self.beta1) * grad
-            state["d"] = self.beta2 * state["d"] + (1 - self.beta2) * delta_g
+            # In-place updates keep all buffers and never store the gradient array itself
+            state["m"] *= self.beta1
+            state["m"] += (1 - self.beta1) * grad
+            state["d"] *= self.beta2
+            state["d"] += (1 - self.beta2) * delta_g
             extrapolated = grad + self.beta2 * delta_g
-            state["s"] = self.beta3 * state["s"] + (1 - self.beta3) * extrapolated ** 2
-            m_hat = state["m"] / (1 - xp.power(self.beta1, step))
-            d_hat = state["d"] / (1 - xp.power(self.beta2, step))
-            s_hat = state["s"] / (1 - xp.power(self.beta3, step))
-            update = (m_hat + self.beta2 * d_hat) / (xp.sqrt(s_hat) + self.epsilon)
+            state["s"] *= self.beta3
+            state["s"] += (1 - self.beta3) * (extrapolated * extrapolated)
+            correction1 = 1 - self.beta1 ** step
+            correction2 = 1 - self.beta2 ** step
+            correction3 = 1 - self.beta3 ** step
+            # The corrections divide numbers instead of arrays: beta2 * d_hat = (beta2 / c2) * d
+            update = state["m"] / correction1
+            update += (self.beta2 / correction2) * state["d"]
+            denom = xp.sqrt(state["s"])
+            denom /= math.sqrt(correction3)  # sqrt(s / c3) = sqrt(s) / sqrt(c3)
+            denom += self.epsilon
+            update /= denom
             state["prev_grad"][...] = grad
             lr = self._get_lr(param, layer)
             self._apply_weight_decay(param, layer, lr)

@@ -1,3 +1,5 @@
+import math
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
@@ -16,6 +18,8 @@ class AdaNorm(BaseOptimizer):
     giving a floor near epsilon / (1 - beta2). Here rms_beta controls
     gamma, decay is decoupled and only the denominator uses epsilon.
 
+    `step` writes the buffers and the weights in place, so it allocates only temporaries.
+
     Args:
         learning_rate (float): Base learning rate. Defaults to 0.001.
         beta1 (float): First moment retention. Defaults to 0.9.
@@ -32,13 +36,13 @@ class AdaNorm(BaseOptimizer):
 
     def __init__(self, learning_rate=1e-3, beta1=0.9, beta2=0.999, epsilon=1e-8,
                  use_plus=False, rms_beta=0.95, bias_correction=True):
-        xp = backend.xp
         super().__init__(learning_rate)
-        self.beta1 = xp.array(beta1, dtype=backend.DTYPE)
-        self.beta2 = xp.array(beta2, dtype=backend.DTYPE)
-        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
+        # Python numbers: beta1**t is then host arithmetic, not a kernel on a 0-d GPU array
+        self.beta1 = float(beta1)
+        self.beta2 = float(beta2)
+        self.epsilon = float(epsilon)
         self.use_plus = use_plus
-        self.rms_beta = xp.array(rms_beta, dtype=backend.DTYPE)
+        self.rms_beta = float(rms_beta)
         self.bias_correction = bias_correction
         self.t = 0
         self.state = {}
@@ -64,7 +68,6 @@ class AdaNorm(BaseOptimizer):
         Raises:
             KeyError: If an existing parameter state lacks its update count.
         """
-        xp = backend.xp
         self.t += 1
         for param, layer, custom_optim in self._iter_params(params):
             if custom_optim is not None and custom_optim is not self:
@@ -72,28 +75,32 @@ class AdaNorm(BaseOptimizer):
                 continue
             grad = param.grad
             data = param.data
+            xp = backend.get_array_module(data)
             if param not in self.state:
                 self.state[param] = self._init_state(param, grad)
             state = self.state[param]
             state["step"] += 1
             step = state["step"]
             norm = xp.linalg.norm(grad)
-            state["ema_norm"] = self.rms_beta * state["ema_norm"] + (1 - self.rms_beta) * norm
-            # Only the first moment uses the raised norm.
+            state["ema_norm"] *= self.rms_beta
+            state["ema_norm"] += (1 - self.rms_beta) * norm
+            # Only the first moment uses the raised norm. The sample can be the gradient array
+            # itself, which must not change.
             sample = grad
             if 0 < norm < state["ema_norm"]:
                 sample = grad * (state["ema_norm"] / norm)
-            state["m"] = self.beta1 * state["m"] + (1 - self.beta1) * sample
-            state["v"] = self.beta2 * state["v"] + (1 - self.beta2) * (grad * grad)
+            # In-place updates keep both buffers and never store the gradient array itself
+            state["m"] *= self.beta1
+            state["m"] += (1 - self.beta1) * sample
+            state["v"] *= self.beta2
+            state["v"] += (1 - self.beta2) * (grad * grad)
             # Bias correction
-            if self.bias_correction:
-                m_hat = state["m"] / (1 - xp.power(self.beta1, step))
-                v_hat = state["v"] / (1 - xp.power(self.beta2, step))
-            else:
-                m_hat = state["m"]
-                v_hat = state["v"]
+            correction1 = 1 - self.beta1 ** step if self.bias_correction else 1.0
+            correction2 = 1 - self.beta2 ** step if self.bias_correction else 1.0
             # Apply update
             lr = self._get_lr(param, layer)
-            update = m_hat / (xp.sqrt(v_hat) + self.epsilon)
             self._apply_weight_decay(param, layer, lr)
-            data -= lr * update
+            denom = xp.sqrt(state["v"])
+            denom /= math.sqrt(correction2)  # sqrt(v / c2) = sqrt(v) / sqrt(c2)
+            denom += self.epsilon
+            data -= (lr / correction1) * state["m"] / denom
