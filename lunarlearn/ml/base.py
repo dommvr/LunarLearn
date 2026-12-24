@@ -213,10 +213,35 @@ def _check_X_y(X, y, labels=False):
 
 
 def _check_fitted(estimator, state):
-    """Raise RuntimeError if state, an attribute that fit sets, is still None."""
+    """
+    Check that the estimator is fitted and that its state is on the active device.
+
+    Parameters
+    ----------
+    estimator : Estimator
+        Its class name goes to the error messages.
+    state : array, Tensor, Parameter or other value
+        An attribute that fit sets and that is None before. Prefer an array: plain numbers
+        and lists are on no device, so they cannot show where the model is.
+
+    Raises
+    ------
+    RuntimeError
+        If state is None, or if it is on another device than the active backend.
+    """
+    name = type(estimator).__name__
     if state is None:
-        name = type(estimator).__name__
         raise RuntimeError(f"{name} is not fitted. Call {name}.fit before this method.")
+
+    if isinstance(state, (Tensor, Parameter)):
+        state = state.data
+    device = backend.get_device()
+    if backend.is_array(state) and backend.device_of(state) != device:
+        fitted_on = backend.device_of(state)
+        raise RuntimeError(
+            f"{name} was fitted on {fitted_on}, but the active backend uses {device}. "
+            f"Call use_{fitted_on}() before this method or fit the model again on {device}."
+        )
 
 
 # ======================================================
@@ -293,21 +318,22 @@ def _column_mean(X):
     Return the mean of every column of X (n, d) as an array (d,), also for large offsets.
 
     NumPy uses accurate pairwise summation only along the fast axis of memory. Along axis 0
-    of a row-major matrix it adds the rows one after another. The partial sum of numbers near
-    1e4 soon exceeds 1e9, where neighboring float32 values differ by 64 or more, so every new
-    row is rounded to a multiple of this step and the errors add up. For 200 000 samples of
-    N(1e4, 1) the mean is off by 11.7.
+    of a row-major matrix it adds the rows one after another. The partial sum of 2 million
+    numbers near 1e4 reaches 2e10, where neighboring float32 values differ by 2048, so every
+    new row is rounded to a multiple of this step and the errors add up. In a copy of X.T
+    every column is contiguous, and the error no longer grows with the number of samples.
 
-    The second pass repairs this. With m0 = mean(X), exactly
+    The second pass removes the rounding error of the first one. With m0 = mean(X), exactly
 
         mean(X) = m0 + mean(X - m0),
 
     and the differences are small, so their sum and its rounding errors are small too.
-    This is enough for hundreds of thousands of rows. For millions of rows in float32 the
-    error of m0 is so large that the second sum loses accuracy as well.
+    Without it, the mean of a long constant column would differ from the constant.
     """
-    m0 = X.mean(axis=0)
-    return m0 + (X - m0).mean(axis=0)
+    columns = X.T.copy()  # (d, n), a copy because the next step changes it in place
+    m0 = columns.mean(axis=1)
+    columns -= m0[:, None]
+    return m0 + columns.mean(axis=1)
 
 
 # ======================================================

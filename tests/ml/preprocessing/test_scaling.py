@@ -266,7 +266,7 @@ def _long_data():
     return values, exact.mean(axis=0), exact.std(axis=0)
 
 
-@pytest.mark.parametrize("device", _device_params(cpu="K-701"))
+@pytest.mark.parametrize("device", _device_params())
 def test_float32_mean_of_millions_of_samples(lunar, device):
     # Adding rows one after another loses digits: the partial sum reaches 2e10, where
     # neighboring float32 values differ by 2048. The error must not grow with the rows.
@@ -289,7 +289,7 @@ def test_float32_scale_of_millions_of_samples(lunar, device):
     np.testing.assert_allclose(actual.astype(np.float64), std, rtol=1e-6)
 
 
-@pytest.mark.parametrize("device", _device_params(cpu="K-701"))
+@pytest.mark.parametrize("device", _device_params())
 def test_float32_mean_of_a_long_constant_column(lunar, device):
     _use(lunar, device)
     # A single column would lie next to each other in memory, where NumPy sums accurately.

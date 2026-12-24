@@ -86,11 +86,10 @@ class _Clusterer(Estimator, ClusterMixin):
 _X = checks._X
 _Y = _X[:, 0] - 0.02 * _X[:, 1]
 _LABELS = np.array([1, 0, 2, 1, 0, 2])
-_DEVICE = {"check_model_device": "K-702"}
 _CONTRACTS = [
-    Contract("Regressor", _Regressor, checks.REGRESSION, _X, _Y, xfail=_DEVICE),
-    Contract("Classifier", _Classifier, checks.CLASSIFICATION, _X, _LABELS, xfail=_DEVICE),
-    Contract("Clusterer", _Clusterer, checks.CLUSTERING, _X, xfail=_DEVICE),
+    Contract("Regressor", _Regressor, checks.REGRESSION, _X, _Y),
+    Contract("Classifier", _Classifier, checks.CLASSIFICATION, _X, _LABELS),
+    Contract("Clusterer", _Clusterer, checks.CLUSTERING, _X),
 ]
 
 

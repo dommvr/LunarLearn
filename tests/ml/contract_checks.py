@@ -599,29 +599,27 @@ _NO_DESCENT = _NO_FIT | {"check_wrong_dimensions": "K-659"}
 
 
 _INVERTIBLE = ("transform", "inverse_transform")
-_DEVICE = {"check_model_device": "K-702"}
 # The state of these classes is Python numbers, which are on no device. They work after a
 # switch, see test_models_without_arrays_work_on_both_devices.
 _WITHOUT_ARRAYS = frozenset({"check_model_device"})
 
 REGISTRY = (
-    _preprocessing("StandardScaler", methods=_INVERTIBLE, xfail=_DEVICE),
-    _preprocessing("MinMaxScaler", methods=_INVERTIBLE, xfail=_DEVICE),
-    _preprocessing("MaxAbsScaler", methods=_INVERTIBLE, xfail=_DEVICE),
-    _preprocessing("RobustScaler", methods=_INVERTIBLE, xfail=_DEVICE),
+    _preprocessing("StandardScaler", methods=_INVERTIBLE),
+    _preprocessing("MinMaxScaler", methods=_INVERTIBLE),
+    _preprocessing("MaxAbsScaler", methods=_INVERTIBLE),
+    _preprocessing("RobustScaler", methods=_INVERTIBLE),
     _preprocessing("PolynomialFeatures", skip=_WITHOUT_ARRAYS),
     _preprocessing("Normalizer", skip=_WITHOUT_ARRAYS),
     _preprocessing("Binarizer", skip=_WITHOUT_ARRAYS),
-    _preprocessing("Imputer", X=_X_MISSING, allows_nan=True, xfail=_DEVICE),
-    _preprocessing("OneHotEncoder", X=_CATEGORIES, n_features=1, xfail=_DEVICE),
+    _preprocessing("Imputer", X=_X_MISSING, allows_nan=True),
+    _preprocessing("OneHotEncoder", X=_CATEGORIES, n_features=1),
     _preprocessing(
         "LabelEncoder",
         X=_CATEGORIES.astype(np.int64),
         methods=_INVERTIBLE,
         n_features=1,
-        xfail=_DEVICE,
     ),
-    _linear("LinearRegression", xfail=_NO_INPUT_CHECKS | _DEVICE),
+    _linear("LinearRegression", xfail=_NO_INPUT_CHECKS | {"check_model_device": "K-702"}),
     _linear("RidgeRegression", kwargs={"alpha": 0.5}, xfail=_NO_FIT),
     _linear("LassoRegression", kwargs={"alpha": 0.05}, xfail=_NO_DESCENT),
     _linear("ElasticNetRegression", kwargs={"alpha": 0.05, "l1_ratio": 0.4}, xfail=_NO_DESCENT),
