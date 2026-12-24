@@ -457,7 +457,8 @@ i iris, wine, diabetes z `sklearn.datasets` (tylko w testach).
 | ID | Typ | Zakres | Wyrocznia | K | Agent · effort |
 |---|---|---|---|---|---|
 | F5.0 | S | Archiwum F4: zamknięte wpisy F4 z STATUS.md i prompty F4 z PLAN.md §6 bez zmian do `docs/archive/F4.md`. Osobny commit: `pytest-xdist` w zależnościach `dev` (Z-186) | wiersze przeniesione 1:1 (skrypt porównujący), te same liczby testów z xdist i bez | — | Codex · medium |
-| F5.1 | T+N | `core/tensor/ops.py`: hook etykiet w `nll_loss`, listy i tablice jako osie redukcji i przesunięcia `roll` (Z-181, Z-182) | ten sam wynik i gradient co dla krotki, torch | K-653, K-654, K-655 | Codex · xhigh, C: Claude Code · high |
+| F5.1 | T+N | `core/tensor/ops.py`: hook etykiet w `nll_loss`, listy i tablice jako osie redukcji i przesunięcia `roll` (Z-181, Z-182) | ten sam wynik i gradient co dla krotki, torch | K-653, K-654, K-655, K-675 | wykonał Claude Code, C: Codex · high (razem z F5.1a) |
+| F5.1a | T+N | `Tensor.var` i pozostałe metody `Tensor` wobec `ops`. Te same typy osi na CPU i GPU w `softmax`, `log_softmax`, `renorm`, `flip`, `squeeze`, `argmax`, `argmin` (Z-188, D-143) | `ops`, torch | K-676, K-677 | Claude Code · high, C: Codex · high (wspólny F5.1-C) |
 | F5.2 | T+N | Zaległości F4 w `Trainer`: losowanie wag leniwych warstw, scheduler przypisany po utworzeniu `Trainer`, `GradientProcessor` z modelem na CPU i GPU, kara w zagnieżdżonym `checkpoint` (Z-160), przykład 02 (Z-183) | niezależność losowań, pętla torch, przebieg z jawną inicjalizacją | K-647, K-656, K-657 | Codex · xhigh, C: Claude Code · high (razem z zaległym F4.8a-C) |
 | F5.3 | T, N | Kontrakt D-139 w `ml/base.py` i `preprocessing` | `sklearn.preprocessing`, `sklearn.impute`, `sklearn.metrics` | K-658, K-659, K-660 | Codex · high, C: Claude Code · high |
 | F5.4 | T, N | `linear`: pięć estymatorów, AMP w `LogisticRegression` (Z-051) | `sklearn.linear_model` | K-426, K-661, K-662, K-663 | Codex · high, C: Claude Code · high |
@@ -468,7 +469,7 @@ i iris, wine, diabetes z `sklearn.datasets` (tylko w testach).
 | F5.9 | T+N | `recommender`: SGD na mini-partiach | pętla NumPy w float64 | K-674 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F5.10 | R | Punkt kontrolny F5 i M4 → rozpisanie F6 | | | Claude Code · xhigh |
 
-**Zależności:** F5.0 pierwsze (krótszy STATUS.md i szybszy `pytest`). F5.1 i F5.2 nie zależą od siebie ani od `ml/`, ale idą przed nim, bo zamykają F4. Po F5.2 i F5.2-C właściciel decyduje o merge
+**Zależności:** F5.0 pierwsze (krótszy STATUS.md i szybszy `pytest`). F5.1 → F5.1a (`_integers`, `_reduction_axis`) → wspólny przegląd F5.1-C. F5.1 i F5.2 nie zależą od siebie ani od `ml/`, ale idą przed nim, bo zamykają F4. F5.1a idzie przed F5.2, żeby `main` nie dostał niedziałającego `Tensor.var`. Po F5.2 i F5.2-C właściciel decyduje o merge
 `rework` → `main` (D-141). F5.3 → wszystkie dalsze (wspólne kontrole wejścia i `_encode_labels`). F5.5 → F5.6 (`sample_weight` i `max_features` drzew). F5.4, F5.7, F5.8 i F5.9 zależą tylko od F5.3.
 
 **Kryterium ukończenia fazy (M4):** każdy estymator z `ml/` ma testy wobec scikit-learn albo wzoru z publikacji i spełnia D-139 na CPU i GPU. K z tabeli są zamknięte, a `ml/` ma w STATUS.md §3
@@ -929,19 +930,48 @@ COMMIT 2 — naprawa według kontraktu. Koszt na krotkę 4 liczb ma zostać rzę
 Na końcu `pytest`, `pytest -m "slow and not gpu and not network"`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Jeśli jest pod, także pełne `pytest -m gpu` (AGENTS.md §4.1).
 ```
 
-##### F5.1-C — przegląd krzyżowy (zalecany)
+#### F5.1a — `Tensor.var` i typy osi w pozostałych operacjach (T+N)
 
 **Agent · effort:** Claude Code · high
 
 ```text
-Przegląd krzyżowy zadania F5.1 na gałęzi rework: osie jako listy i tablice, `roll` i hook etykiet w `nll_loss` (K-653, K-654, K-655). Zmiany napisał inny agent.
-Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F5” w §6 i prompt F5.1. Zakres: commity z `git log --oneline --grep="^F5.1:"`.
+Zadanie F5.1a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F5” w §6 oraz w docs/STATUS.md sekcję „F5.1”, D-142, D-143, K-676, K-677 i Z-188.
+Zakres testów: tests/core/ (tests/core/test_ops_b.py, tests/core/test_ops_memory.py i testy klasy Tensor). Zakres naprawy: lunarlearn/core/tensor/ops.py i lunarlearn/core/tensor/tensor.py.
+
+K-676: `Tensor.var` przekazuje `eps=eps`, a `ops.var` nie ma takiego argumentu, więc każde `x.var()` zgłasza TypeError.
+K-677: urządzenia przyjmują inne typy osi. `softmax`, `log_softmax` i `renorm` z listą działają tylko na GPU, `flip` z listą tylko na CPU, `squeeze` odrzuca listę na obu, a `argmax` i `argmin` z krotką działają tylko na GPU.
+
+Kontrakt (D-143):
+- `Tensor.var(axis=None, keepdims=False)`, bez `eps`. Wynik i gradient jak `ops.var`. `Tensor.std` zachowuje `eps`.
+- `softmax`, `log_softmax`, `renorm` (`dim`), `flip` i `squeeze` przyjmują liczbę, listę, krotkę i jednowymiarową tablicę liczb całkowitych (NumPy, CuPy) tak samo na CPU i GPU, przez `_reduction_axis` albo `_integers` z F5.1. Nie dodawaj drugiego pomocnika.
+- `argmax` i `argmin` przyjmują jedną oś albo None. Krotka, lista i tablica jednowymiarowa dają czytelny TypeError w forwardzie na CPU i GPU, jak `cumsum`.
+- Element, który nie jest liczbą całkowitą, daje TypeError, a powtórzona oś i oś poza zakresem ValueError, w forwardzie. Liczby, None i krotki, które działały na obu urządzeniach, bez zmian, także dla tensora 0-d.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają, oznacz xfail(strict=True) z właściwym K.
+1. Tabela metod `Tensor`, które wołają `ops` (ustal listę z tensor.py): wynik i gradient równe funkcji z `ops`, z wartościami domyślnymi i z każdym argumentem opcjonalnym. `var` także wobec `torch.var(correction=0)`.
+2. Typy osi z kontraktu × CPU i `gpu`: wynik i gradient równe przypadkowi z krotką, a krotka zgodna z torch albo ze wzorem. Rozszerz tabele z F5.1 (`_device_kinds`, `_wrong_cases`) zamiast pisać nowe.
+3. Zmiana listy albo tablicy 0-d między forwardem a `backward` nie zmienia gradientu. Usuń ograniczenia urządzeń z `_sequence_cases` (`_CUPY_ONLY`, `flip`) i popraw komentarz.
+4. Błędne argumenty i kilka osi w `argmax` i `argmin`: ten sam typ błędu na CPU i GPU.
+Kontrola czułości: `var` bez `axis` albo bez `keepdims`, zamiana osi pominięta osobno w każdej z siedmiu operacji, surowa oś w backwardzie `log_softmax` (`_count_ties`), `renorm` i `flip`, `argmax` przyjmujący krotkę jednoelementową.
+
+COMMIT 2 — naprawa według kontraktu. Uzupełnij docstringi: typy osi i wyjątki jak w redukcjach po F5.1, a w `flip` opisany argument to `axis`, nie `axes`. Usunięcie `eps` z `Tensor.var` opisz w D-143.
+Na końcu `pytest`, `pytest -m "slow and not gpu and not network"` (znany błąd: K-656), `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Jeśli jest pod, także pełne `pytest -m gpu` (AGENTS.md §4.1), którego F5.1 nie uruchomiło.
+```
+
+##### F5.1-C — przegląd krzyżowy F5.1 i F5.1a (zalecany)
+
+**Agent · effort:** Codex · high
+
+```text
+Przegląd krzyżowy zadań F5.1 i F5.1a na gałęzi rework: osie jako listy i tablice, `roll`, hook etykiet w `nll_loss` i metody `Tensor` (K-653, K-654, K-655, K-675, K-676, K-677, D-142, D-143). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F5” w §6 i prompty F5.1 i F5.1a. Zakres: commity z `git log --oneline --grep="^F5.1:"` i `git log --oneline --grep="^F5.1a:"`.
 
 Oprócz punktów szablonu sprawdź:
 1. Pozostałe operacje rdzenia, które przyjmują oś, kształt albo przesunięcie i czytają argument w backwardzie: czy lista i tablica działają albo dają błąd w forwardzie, na CPU i GPU.
 2. Losowe osie i kształty (także `keepdims`, osie ujemne, tensor 0-d) wobec torch, wynik i gradient.
 3. Hooki aktywacji `target` w `nll_loss` i `cross_entropy`: liczba wywołań, także z `checkpoint` i pod `no_grad()`.
-4. Diff testów w commicie naprawy: tylko zdjęte markery xfail.
+4. Diff testów w commitach naprawy: tylko zdjęte markery xfail.
+5. Metody `Tensor` z argumentami pozycyjnymi i nazwanymi wobec `ops`, także na tensorze 0-d, pod `no_grad()` i w `autocast`.
 ```
 
 #### F5.2 — zaległości F4 w `Trainer` (T+N)
@@ -1361,7 +1391,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F5 i M4 (§4): uruchom każdy publiczny estymator `lunarlearn.ml` na CPU (float64 i float32) i GPU i porównaj ze scikit-learn własnym skryptem poza repo, bez kopiowania testów fazy.
   Protokół sondy F4.11 opisuje STATUS.md („Punkt kontrolny F4”). Wynik zapisz jako tabelę klasa → różnica;
-- sprawdź, czy K-224, K-426, K-647, K-653–K-674 są zamknięte, a D-139, D-140 i D-141 wdrożone i opisane;
+- sprawdź, czy K-224, K-426, K-647, K-653–K-677 są zamknięte, a D-139–D-143 wdrożone i opisane;
 - sprawdź, czy merge `rework` → `main` po F5.2 został wykonany (D-141). Zaproponuj następny merge po F5. Sam go nie wykonuj;
 - sprawdź czas domyślnego `pytest` (limit 2 min, z xdist i bez), `pytest -m "slow and not gpu and not network"` i `pytest -m "gpu and not slow"`;
 - rozpisz F6 (dane) na podstawie szkicu z §4: tabela i sekcja „Faza F6” w §6 z promptami T, N i `<ID>-C`, na końcu punkt kontrolny F6. Najpierw zaproponuj wspólne kontrakty według D-129 z listą przypadków z §2 (D-141),
@@ -1525,3 +1555,4 @@ Commit: "W{n}: ...".
 | 2026-12-24 | F4.10g: Z-181 (K-653, K-654) w szkicu F5 i w prompcie F4.11, Z-180 (odczyty norm w `LAMB` i `AdaNorm`) w szkicu F8. K-652 w tabeli F4 i na liście F4.11. | Właściciel przyjął Z-180 i Z-181 zgodnie z rekomendacjami. K-653 i K-654 nie psują wyników ani gradientów, więc nie blokują F4.11. Odczyty norm to ok. 27% kroku obu klas na GPU, ale M1–M3 ich nie używają, więc zmiana czeka na optymalizacje GPU w F8. |
 | 2026-12-24 | F4.10g-C: K-655 (Z-182) dołączone do Z-181 w szkicu F5 i w prompcie F4.11. | Właściciel przyjął Z-182. Pozostałość K-650: na GPU `max`, `min` i `norm(±inf)` z listą osi i `keepdims=True` dają zły gradient bez ostrzeżenia, gdy lista zmieni się przed `backward`. Naprawia to ta sama zmiana co K-654. Przypadek jest rzadki, więc nie blokuje F4.11. |
 | 2026-12-24 | Punkt kontrolny F4 (F4.11): szkic F5 zastąpiony tabelą F5.0–F5.10 (§4) i sekcją „Faza F5” w §6 z promptami S, T, N, T+N, przeglądami C i punktem kontrolnym F5.10. Z-181 i Z-182 w F5.1, Z-160, Z-167 i Z-183 z K-656 i K-657 w F5.2, Z-186 w F5.0. §2: szerszy kontrakt przed T i zalecany C po T+N w rdzeniu i `Trainer`. §5.4 i §5.5: wolne testy CPU. Szkic F7: pomiar D-126. Szkic F8: kolejność kerneli CUDA (Z-184). Merge po F4 po F5.2. | Właściciel przyjął propozycję punktu kontrolnego ze wszystkimi rekomendacjami (D-139–D-141). Kryterium F4 spełnione. Sonda `ml/` dała K-658–K-674, a wolne testy CPU, nieuruchamiane w całości od F3.27, wykryły K-656 z F4.8a. |
+| 2026-12-24 | F5.1: nowe zadanie F5.1a (T+N, Z-188, K-676, K-677) w tabeli F5 i §6, przed F5.2. F5.1-C obejmuje F5.1 i F5.1a, a wykonuje go Codex. F5.10 sprawdza K-653–K-677 i D-139–D-143. | Właściciel przyjął Z-188 zgodnie z rekomendacją. `Tensor.var` to publiczna metoda, która zawsze zgłasza błąd, więc naprawa idzie przed merge po F5.2. K-677 naprawia ta sama zamiana osi co w F5.1. F5.1 wykonał Claude Code zamiast Codexa, więc przegląd przechodzi do drugiego agenta. |
