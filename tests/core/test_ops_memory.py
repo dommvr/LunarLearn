@@ -916,12 +916,14 @@ _SEQUENCES = {
     ),
     "normalize": (lambda ops, x, v: ops.normalize(x, axis=v), (3, 3), [0], [1]),
     "l2_normalize": (lambda ops, x, v: ops.l2_normalize(x, axis=v), (3, 3), [0], [1]),
-    # CuPy accepts a list of axes here, NumPy rejects it.
+    # A large epsilon and an infinite order make the count of ties change the gradient.
     "softmax": (lambda ops, x, v: ops.softmax(x, axis=v), (3, 3), [0], [1]),
-    "log_softmax": (lambda ops, x, v: ops.log_softmax(x, axis=v), (3, 3), [0], [1]),
+    "log_softmax": (lambda ops, x, v: ops.log_softmax(x, axis=v, epsilon=0.125), (3, 3), [0], [1]),
     "renorm": (lambda ops, x, v: ops.renorm(x, dim=v, maxnorm=0.5), (3, 3), [0], [1]),
+    "renorm-inf": (lambda ops, x, v: ops.renorm(x, p=np.inf, dim=v, maxnorm=0.1), (3, 3), [0], [1]),
+    "squeeze": (lambda ops, x, v: ops.squeeze(x, axis=v), (1, 3, 1), [0], [2]),
 }
-_CUPY_ONLY = ("softmax", "log_softmax", "renorm")
+_NUMPY_REJECTS = ("softmax", "log_softmax", "renorm", "renorm-inf", "squeeze")
 _WINDOW_NAMES = ("im2col", "col2im", "transposed")
 
 
@@ -929,12 +931,12 @@ def _sequence_cases():
     """Combine the operations with the devices and argument types that their forward pass accepts."""
     for device, marks in (("cpu", []), ("gpu", [pytest.mark.gpu])):
         for name in _SEQUENCES:
-            if name in _CUPY_ONLY and device == "cpu" or name == "flip" and device == "gpu":
-                continue
+            fails = name in _NUMPY_REJECTS if device == "cpu" else name in ("flip", "squeeze")
+            xfail = [pytest.mark.xfail(strict=True, reason="K-677")] if fails else []
             # Window functions take a list but no array, except for the shape of the input.
             only_list = name.startswith(_WINDOW_NAMES) and name != "transposed-shape"
             for kind in ("list",) if only_list else ("list", "array"):
-                yield pytest.param(device, name, kind, marks=marks)
+                yield pytest.param(device, name, kind, marks=marks + xfail)
 
 
 def _overwrite(value, changed):
@@ -1026,10 +1028,23 @@ _NUMBERS = {
     "cumsum": lambda ops, x, v: ops.cumsum(x, axis=v),
     "roll-shift": lambda ops, x, v: ops.roll(x, v, 1),
     "roll-axis": lambda ops, x, v: ops.roll(x, 1, v),
+    "softmax": lambda ops, x, v: ops.softmax(x, axis=v),
+    "log_softmax": lambda ops, x, v: ops.log_softmax(x, axis=v, epsilon=0.125),
+    "renorm": lambda ops, x, v: ops.renorm(x, dim=v, maxnorm=0.5),
+    "renorm-inf": lambda ops, x, v: ops.renorm(x, p=np.inf, dim=v, maxnorm=0.1),
+    "flip": lambda ops, x, v: ops.flip(x, axis=v),
 }
 
 
-@pytest.mark.parametrize("name", _NUMBERS)
+def _number_cases():
+    for device, marks in (("cpu", []), ("gpu", [pytest.mark.gpu])):
+        for name in _NUMBERS:
+            fails = device == "gpu" and name.startswith(("softmax", "log_softmax", "renorm"))
+            xfail = [pytest.mark.xfail(strict=True, reason="K-677")] if fails else []
+            yield pytest.param(device, name, marks=marks + xfail, id=f"{device}-{name}")
+
+
+@pytest.mark.parametrize(("ops_device", "name"), list(_number_cases()), indirect=["ops_device"])
 def test_changed_number_keeps_the_gradient(lunar, ops_device, name):
     axis = np.array(0)
     grads = []

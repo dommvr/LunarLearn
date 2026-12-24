@@ -1,3 +1,5 @@
+import ast
+import inspect
 from operator import eq, ge, gt, le, lt, ne, pow, sub, truediv
 
 import numpy as np
@@ -504,3 +506,145 @@ def test_python_integer_uses_fixed_width_tensor_arithmetic(lunar, dtype, scalar)
 
     assert actual.dtype == expected.numpy().dtype
     assert_close_torch(actual, expected)
+
+
+# ======================================================
+# Methods that delegate to ops (K-676, K-678)
+# ======================================================
+_X = np.random.default_rng(7).uniform(0.5, 2.0, size=(2, 3, 4))
+# Every other element ties with _X, so < differs from <= and == from !=.
+_Y = np.where(np.arange(24).reshape(2, 3, 4) % 2 == 0, _X, _X[::-1])
+_RIGHT = np.random.default_rng(8).normal(size=(4, 2))
+
+# The operator and its reflected form: the operation, and whether the operands are masks.
+_OPERATORS = {
+    "add": "add", "sub": "subtract", "mul": "multiply", "truediv": "divide", "pow": "power",
+    "eq": "eq", "ne": "ne", "lt": "lt", "le": "le", "gt": "gt", "ge": "ge",
+    "and": "logical_and", "or": "logical_or", "xor": "logical_xor",
+}
+_REFLECTED = ("add", "sub", "mul", "truediv", "pow", "and", "or", "xor")
+_REDUCTION_ARGUMENTS = [
+    ((), {}), ((), {"axis": 1}), ((), {"axis": (0, -1)}), ((), {"keepdims": True}),
+    ((), {"axis": (0, -1), "keepdims": True}), ((1, True), {}),
+]
+_REDUCTIONS = {name: list(_REDUCTION_ARGUMENTS) for name in ("sum", "mean", "max", "min", "std", "var", "logsumexp")}
+_REDUCTIONS["std"] += [((), {"eps": 0.5}), ((1, True, 0.5), {})]
+
+
+def _method_cases():
+    """List each method, its call and the same call of the function from ops."""
+    masks = _X > 1.0, _X > 1.5
+    for name, function in _OPERATORS.items():
+        left, right = masks if "logical" in function else (_X, _Y)
+        yield f"__{name}__", "tensor", left, (
+            lambda ops, x, y, name=name: getattr(x, f"__{name}__")(y),
+            lambda ops, x, y, function=function: getattr(ops, function)(x, y),
+        ), right
+        if name in _REFLECTED:
+            yield f"__r{name}__", "tensor", left, (
+                lambda ops, x, y, name=name: getattr(x, f"__r{name}__")(y),
+                lambda ops, x, y, function=function: getattr(ops, function)(y, x),
+            ), right
+    yield "__matmul__", "tensor", _X, (lambda ops, x, y: x @ y, lambda ops, x, y: ops.matmul(x, y)), _RIGHT
+    yield "__abs__", "default", -_X, (lambda ops, x: abs(x), lambda ops, x: ops.abs(x)), None
+    yield "__neg__", "default", _X, (lambda ops, x: -x, lambda ops, x: ops.neg(x)), None
+    yield "__invert__", "default", masks[0], (lambda ops, x: ~x, lambda ops, x: ops.logical_not(x)), None
+    for test_id, index in (("int", 1), ("range", (slice(None), slice(1, 3))), ("list", ([0, 1, 0],))):
+        yield "__getitem__", test_id, _X, (
+            lambda ops, x, index=index: x[index], lambda ops, x, index=index: ops.slice(x, index),
+        ), None
+    for test_id, arguments in (("numbers", (4, 6)), ("tuple", ((4, 6),)), ("list", ([4, 6],)), ("minus-one", (-1,))):
+        shape = (-1,) if test_id == "minus-one" else (4, 6)
+        yield "reshape", test_id, _X, (
+            lambda ops, x, arguments=arguments: x.reshape(*arguments),
+            lambda ops, x, shape=shape: ops.reshape(x, shape),
+        ), None
+    for kwargs in ({}, {"start_dim": 1}, {"end_dim": 1}, {"start_dim": 1, "end_dim": 2}):
+        yield "flatten", str(kwargs), _X, (
+            lambda ops, x, kwargs=kwargs: x.flatten(**kwargs), lambda ops, x, kwargs=kwargs: ops.flatten(x, **kwargs),
+        ), None
+    yield "transpose", "default", _X, (lambda ops, x: x.transpose(), lambda ops, x: ops.transpose(x)), None
+    yield "transpose", "axes", _X, (
+        lambda ops, x: x.transpose(1, 2, 0), lambda ops, x: ops.transpose(x, (1, 2, 0)),
+    ), None
+    yield "T", "default", _X, (lambda ops, x: x.T, lambda ops, x: ops.transpose(x)), None
+    yield "expand", "shape", _X, (
+        lambda ops, x: x.expand((5, 2, 3, 4)), lambda ops, x: ops.expand(x, (5, 2, 3, 4)),
+    ), None
+    for name, arguments in _REDUCTIONS.items():
+        for args, kwargs in arguments:
+            yield name, f"{args}-{kwargs}", _X, (
+                lambda ops, x, name=name, args=args, kwargs=kwargs: getattr(x, name)(*args, **kwargs),
+                lambda ops, x, name=name, args=args, kwargs=kwargs: getattr(ops, name)(x, *args, **kwargs),
+            ), None
+
+
+def _method_params():
+    for name, test_id, left, calls, right in _method_cases():
+        marks = []
+        if name == "var":
+            marks = [pytest.mark.xfail(strict=True, raises=TypeError, reason="K-676")]
+        elif (name, test_id) == ("transpose", "default"):
+            marks = [pytest.mark.xfail(strict=True, raises=ValueError, reason="K-678")]
+        yield pytest.param(left, right, calls, marks=marks, id=f"{name}-{test_id}")
+
+
+def test_every_delegating_method_is_in_the_table(lunar):
+    """A method that starts to call ops must get a row in the table."""
+    tree = ast.parse(inspect.getsource(lunar.Tensor))
+    delegating = {
+        method.name
+        for method in tree.body[0].body
+        if isinstance(method, ast.FunctionDef)
+        and any(isinstance(node, ast.Name) and node.id == "ops" for node in ast.walk(method))
+    }
+    assert delegating == {name for name, *_ in _method_cases()}
+
+
+@pytest.mark.parametrize(("left", "right", "calls"), list(_method_params()))
+def test_method_matches_the_operation(lunar, ops_backend, left, right, calls):
+    results = []
+    for call in calls:
+        operands = [
+            lunar.Tensor(values, dtype=values.dtype, requires_grad=values.dtype.kind == "f")
+            for values in (left, right) if values is not None
+        ]
+        out = call(lunar.ops, *operands)
+        if out.requires_grad:
+            upstream = np.random.default_rng(9).normal(size=out.shape)
+            out.backward(ops_backend.xp.asarray(upstream))
+        results.append((out, operands))
+    (actual, inputs), (expected, references) = results
+    assert actual.dtype == expected.dtype
+    assert actual.requires_grad is expected.requires_grad
+    np.testing.assert_array_equal(actual.numpy(), expected.numpy())
+    for x, reference in zip(inputs, references, strict=True):
+        assert (x.grad is None) == (reference.grad is None)
+        if reference.grad is not None:
+            np.testing.assert_array_equal(
+                ops_backend.to_device(x.grad, "cpu"), ops_backend.to_device(reference.grad, "cpu")
+            )
+
+
+@pytest.mark.xfail(strict=True, raises=TypeError, reason="K-676")
+@pytest.mark.parametrize("keepdims", [False, True])
+@pytest.mark.parametrize("axis", [None, 1, (0, -1)])
+def test_var_method_matches_torch(lunar, ops_backend, axis, keepdims):
+    x = lunar.Tensor(_X, requires_grad=True)
+    ref_x = to_torch(_X, requires_grad=True)
+    out = x.var(axis=axis, keepdims=keepdims)
+    ref = torch.var(ref_x, dim=axis, correction=0, keepdim=keepdims)
+    upstream = np.random.default_rng(9).normal(size=ref.shape)
+    out.backward(ops_backend.xp.asarray(upstream))
+    ref.backward(to_torch(upstream))
+    assert_close_torch(out, ref)
+    assert_close_torch(x.grad, ref_x.grad)
+
+
+def test_var_method_has_the_arguments_of_the_operation(lunar):
+    """D-143: the population variance has no epsilon, unlike the square root in std."""
+    def arguments(function):
+        return [(p.name, p.default) for p in inspect.signature(function).parameters.values()][1:]
+
+    assert arguments(lunar.ops.var) == [("axis", None), ("keepdims", False)]
+    assert arguments(lunar.Tensor.std) == arguments(lunar.ops.std)
