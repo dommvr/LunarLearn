@@ -1370,6 +1370,8 @@ def logical_not(a: Tensor) -> Tensor:
 def _reduction_axis(a, axis):
     """Convert the axes of a reduction to an int, a tuple of ints or None, see _integers.
 
+    softmax, log_softmax and renorm also reduce along these axes, in their sums and norms.
+
     A scalar has no axes, but PyTorch accepts 0 and -1 as a reduction over its single
     element. NumPy and CuPy accept them only in some reductions, so every reduction
     replaces them with None.
@@ -1580,6 +1582,9 @@ def _argmax_impl(a: Tensor, axis=None) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
     axis = _reduction_axis(a, axis)
+    if isinstance(axis, tuple):
+        # CuPy alone would search several axes at once.
+        raise TypeError(f"argmax takes one axis or None, got axis={axis}")
     data = xp.argmax(a.data, axis=axis)
     out = Tensor._from_result(data, xp.int64)
     out.is_leaf = False
@@ -1593,7 +1598,7 @@ def argmax(a: Tensor, axis=None) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        axis (int, optional): Axis along which to find the maximum. 
+        axis (int, optional): Axis along which to find the maximum.
                               If None, returns the index of the global maximum.
 
     Returns:
@@ -1602,6 +1607,10 @@ def argmax(a: Tensor, axis=None) -> Tensor:
     Notes:
         - This operation does not support gradients.
         - `requires_grad=False` is always enforced.
+
+    Raises:
+        TypeError: If `axis` is not an integer or None, e.g. a list or a tuple of axes.
+        ValueError: If `axis` is outside the input rank.
     """
     return dispatch_amp("argmax", _argmax_impl, a, axis=axis)
 
@@ -1609,6 +1618,9 @@ def _argmin_impl(a: Tensor, axis=None) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
     axis = _reduction_axis(a, axis)
+    if isinstance(axis, tuple):
+        # CuPy alone would search several axes at once.
+        raise TypeError(f"argmin takes one axis or None, got axis={axis}")
     data = xp.argmin(a.data, axis=axis)
     out = Tensor._from_result(data, xp.int64)
     out.is_leaf = False
@@ -1626,6 +1638,10 @@ def argmin(a: Tensor, axis=None) -> Tensor:
 
     Returns:
         Tensor: Non-differentiable int64 indices.
+
+    Raises:
+        TypeError: If `axis` is not an integer or None, e.g. a list or a tuple of axes.
+        ValueError: If `axis` is outside the input rank.
     """
     return dispatch_amp("argmin", _argmin_impl, a, axis=axis)
 
@@ -2182,7 +2198,7 @@ def split(a: Tensor, sections, axis=0):
 def _squeeze_impl(a: Tensor, axis=None) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
-    data = xp.squeeze(a.data, axis=axis)
+    data = xp.squeeze(a.data, axis=_integers(axis, "axis"))
     out = Tensor(data, dtype=a.dtype, device=a.device)
     out.is_leaf = False
     out.grad_fn = "squeeze"
@@ -2201,12 +2217,17 @@ def squeeze(a: Tensor, axis=None) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        axis (int or tuple of ints, optional): 
-            Selects a subset of dimensions to squeeze. 
+        axis (int, sequence of int or 1-D integer array, optional):
+            Selects a subset of dimensions to squeeze.
             If None, all dimensions of size 1 will be removed.
 
     Returns:
         Tensor: Squeezed tensor.
+
+    Raises:
+        TypeError: If `axis` contains a value that is not an integer.
+        ValueError: If an axis is repeated or outside the input rank,
+            or its length is not one.
     """
     return dispatch_amp("squeeze", _squeeze_impl, a, axis=axis)
 
@@ -2305,7 +2326,7 @@ def slice(a: Tensor, slices) -> Tensor:
 def _flip_impl(a: Tensor, axis=None) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
-    axis = _own_sequence(axis)
+    axis = _integers(axis, "axis")
     data = xp.flip(a.data, axis=axis)
     out = Tensor(data, dtype=a.dtype, device=a.device)
     out.is_leaf = False
@@ -2329,10 +2350,15 @@ def flip(a: Tensor, axis=None) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        axes (Union[int, Tuple[int, ...]]): Axis or axes to flip. Default is all axes.
+        axis (int, sequence of int or 1-D integer array, optional): Axis or axes to flip.
+            Default is all axes.
 
     Returns:
         Tensor: Tensor with elements reversed along the specified axes.
+
+    Raises:
+        TypeError: If `axis` contains a value that is not an integer.
+        ValueError: If an axis is repeated or outside the input rank.
     """
     return dispatch_amp("flip", _flip_impl, a, axis=axis)
 
@@ -2901,7 +2927,7 @@ def _renorm_impl(a: Tensor, p=2.0, dim=0, maxnorm=1.0) -> Tensor:
     xp = _array_module(a)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     magnitude = xp.abs(values)
-    dim = _own_sequence(dim)
+    dim = _reduction_axis(a, dim)
     # Keep the clipping decision precise when the norm rounds to maxnorm in float32.
     norms = _vector_norm(magnitude.astype(xp.float64, copy=False), p, dim)
     maxnorm = xp.asarray(maxnorm, dtype=norms.dtype)
@@ -2933,11 +2959,16 @@ def renorm(a: Tensor, p=2.0, dim=0, maxnorm=1.0) -> Tensor:
     Args:
         a (Tensor): Input tensor.
         p (float, optional): The p-norm type (default: 2.0).
-        dim (int, optional): Reduction axis for the norm. Defaults to 0.
+        dim (int, sequence of int, 1-D integer array or None, optional): Axis or axes of each
+            vector, over which the norm is computed. None takes the whole tensor. Defaults to 0.
         maxnorm (float, optional): Maximum norm. Defaults to 1.0.
 
     Returns:
         Tensor: Renormalized tensor with the same shape as input.
+
+    Raises:
+        TypeError: If `dim` contains a value that is not an integer.
+        ValueError: If an axis is repeated or outside the input rank.
     """
     return dispatch_amp("renorm", _renorm_impl, a, p=p, dim=dim, maxnorm=maxnorm)
 
@@ -3473,7 +3504,7 @@ def sigmoid(a: Tensor) -> Tensor:
 def _softmax_impl(a: Tensor, axis=-1) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
-    axis = _own_sequence(axis)
+    axis = _reduction_axis(a, axis)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     shifted = values - xp.max(values, axis=axis, keepdims=True)
     exp_x = xp.exp(shifted)
@@ -3505,18 +3536,23 @@ def softmax(a: Tensor, axis=-1) -> Tensor:
 
     Args:
         a (Tensor): Input tensor (logits).
-        axis (int): Axis along which to apply softmax (default: -1).
+        axis (int, sequence of int, 1-D integer array or None): Axis or axes along which to
+            apply softmax. None normalizes over all elements (default: -1).
 
     Returns:
         Tensor: Probability tensor of the same shape as `a`, where values along `axis` sum to 1.
         Integer and boolean inputs are promoted to the default float dtype.
+
+    Raises:
+        TypeError: If `axis` contains a value that is not an integer.
+        ValueError: If an axis is repeated or outside the input rank.
     """
     return dispatch_amp("softmax", _softmax_impl, a, axis=axis)
 
 def _log_softmax_impl(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
-    axis = _own_sequence(axis)
+    axis = _reduction_axis(a, axis)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     peak = xp.max(values, axis=axis, keepdims=True)
     shifted = values - peak
@@ -3552,13 +3588,18 @@ def log_softmax(a: Tensor, axis=-1, epsilon=1e-15) -> Tensor:
 
     Args:
         a (Tensor): Input tensor (logits).
-        axis (int): Axis along which to apply log-softmax (default: -1).
+        axis (int, sequence of int, 1-D integer array or None): Axis or axes along which to
+            apply log-softmax. None normalizes over all elements (default: -1).
         epsilon (float, optional): Offset added to each shifted exponential.
             Defaults to 1e-15. Use 0 for exact log-softmax.
 
     Returns:
         Tensor: Log scores with the same shape as `a`. Integer and boolean inputs
         are promoted to the default float dtype.
+
+    Raises:
+        TypeError: If `axis` contains a value that is not an integer.
+        ValueError: If an axis is repeated or outside the input rank.
     """
     return dispatch_amp("log_softmax", _log_softmax_impl, a, axis=axis, epsilon=epsilon)
 

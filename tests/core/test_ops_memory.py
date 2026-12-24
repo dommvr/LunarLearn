@@ -923,7 +923,6 @@ _SEQUENCES = {
     "renorm-inf": (lambda ops, x, v: ops.renorm(x, p=np.inf, dim=v, maxnorm=0.1), (3, 3), [0], [1]),
     "squeeze": (lambda ops, x, v: ops.squeeze(x, axis=v), (1, 3, 1), [0], [2]),
 }
-_NUMPY_REJECTS = ("softmax", "log_softmax", "renorm", "renorm-inf", "squeeze")
 _WINDOW_NAMES = ("im2col", "col2im", "transposed")
 
 
@@ -931,12 +930,10 @@ def _sequence_cases():
     """Combine the operations with the devices and argument types that their forward pass accepts."""
     for device, marks in (("cpu", []), ("gpu", [pytest.mark.gpu])):
         for name in _SEQUENCES:
-            fails = name in _NUMPY_REJECTS if device == "cpu" else name in ("flip", "squeeze")
-            xfail = [pytest.mark.xfail(strict=True, reason="K-677")] if fails else []
             # Window functions take a list but no array, except for the shape of the input.
             only_list = name.startswith(_WINDOW_NAMES) and name != "transposed-shape"
             for kind in ("list",) if only_list else ("list", "array"):
-                yield pytest.param(device, name, kind, marks=marks + xfail)
+                yield pytest.param(device, name, kind, marks=marks)
 
 
 def _overwrite(value, changed):
@@ -1039,9 +1036,7 @@ _NUMBERS = {
 def _number_cases():
     for device, marks in (("cpu", []), ("gpu", [pytest.mark.gpu])):
         for name in _NUMBERS:
-            fails = device == "gpu" and name.startswith(("softmax", "log_softmax", "renorm"))
-            xfail = [pytest.mark.xfail(strict=True, reason="K-677")] if fails else []
-            yield pytest.param(device, name, marks=marks + xfail, id=f"{device}-{name}")
+            yield pytest.param(device, name, marks=marks, id=f"{device}-{name}")
 
 
 @pytest.mark.parametrize(("ops_device", "name"), list(_number_cases()), indirect=["ops_device"])

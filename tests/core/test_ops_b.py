@@ -770,17 +770,6 @@ def _device_kinds(kinds=("tuple", "list", "numpy", "cupy")):
                 yield device, kind, marks
 
 
-def _k677(device, name, kind):
-    """Mark the types of axes that an operation accepts on one device only, or on neither."""
-    if name == "flip":
-        fails = device == "gpu" and kind in ("list", "numpy") or kind.startswith("cupy")
-    elif name == "squeeze":
-        fails = kind in ("list", "numpy") or kind.startswith("cupy")
-    else:
-        fails = kind in ("list", "numpy") if device == "cpu" else kind in ("numpy-0d", "cupy", "cupy-0d")
-    return [pytest.mark.xfail(strict=True, reason="K-677")] if fails else []
-
-
 def _axis_type_cases():
     for device, kind, marks in _device_kinds():
         for name in (*_AXES_OPS, *_NORMALIZED):
@@ -826,13 +815,10 @@ def _run_other(backend, name, values, axis):
     return out.numpy(), upstream, backend.to_device(x.grad, "cpu")
 
 
-def _other_axis_type_cases(empty=False):
+def _other_axis_type_cases():
     for device, kind, marks in _device_kinds():
         for name in _OTHER_AXES_OPS:
-            # CuPy reads no axis from an empty array, so only flip and squeeze reject it.
-            accepted = empty and kind == "cupy" and name not in ("flip", "squeeze")
-            xfail = [] if accepted else _k677(device, name, kind)
-            yield pytest.param(device, name, kind, marks=marks + xfail, id=f"{device}-{name}-{kind}")
+            yield pytest.param(device, name, kind, marks=marks, id=f"{device}-{name}-{kind}")
 
 
 @pytest.mark.parametrize("axes", [(0, 2), (-1, 0), (1,), (-2,)], ids=str)
@@ -857,7 +843,7 @@ def test_other_axis_types(ops_backend, name, kind, axes):
 
 
 @pytest.mark.parametrize(
-    ("ops_backend", "name", "kind"), list(_other_axis_type_cases(empty=True)), indirect=["ops_backend"]
+    ("ops_backend", "name", "kind"), list(_other_axis_type_cases()), indirect=["ops_backend"]
 )
 def test_other_empty_sequence_selects_no_axes(ops_backend, name, kind):
     axis = np.array([], dtype=np.int64) if kind == "numpy" else _sequence(kind, ())
@@ -874,9 +860,7 @@ def test_other_empty_sequence_selects_no_axes(ops_backend, name, kind):
 def _other_scalar_cases():
     for device, kind, marks in _device_kinds(("numpy", "cupy")):
         for name in _OTHER_AXES_OPS:
-            yield pytest.param(
-                device, name, kind, marks=marks + _k677(device, name, f"{kind}-0d"), id=f"{device}-{name}-{kind}"
-            )
+            yield pytest.param(device, name, kind, marks=marks, id=f"{device}-{name}-{kind}")
 
 
 @pytest.mark.parametrize(
@@ -895,10 +879,7 @@ def _scalar_input_cases():
         for name in _OTHER_AXES_OPS:
             # NumPy and CuPy reject an axis of a scalar in flip.
             for axis in (None, ()) if name == "flip" else (None, (), 0, -1):
-                # CuPy rejects these axes, NumPy reads them as a reduction over the single element.
-                fails = device == "gpu" and isinstance(axis, int) and name != "squeeze"
-                xfail = [pytest.mark.xfail(strict=True, reason="K-677")] if fails else []
-                yield pytest.param(device, name, axis, marks=marks + xfail, id=f"{device}-{name}-{axis}")
+                yield pytest.param(device, name, axis, marks=marks, id=f"{device}-{name}-{axis}")
 
 
 @pytest.mark.parametrize(("ops_backend", "name", "axis"), list(_scalar_input_cases()), indirect=["ops_backend"])
@@ -955,9 +936,7 @@ def test_array_without_axes_is_a_number(ops_backend, name, kind):
 def _single_axis_cases():
     for device, kind, marks in _device_kinds():
         for name in _SINGLE_AXIS:
-            # NumPy raises a TypeError that does not name the argument, CuPy reduces several axes.
-            xfail = [pytest.mark.xfail(strict=True, reason="K-677")] if name != "cumsum" else []
-            yield pytest.param(device, name, kind, marks=marks + xfail, id=f"{device}-{name}-{kind}")
+            yield pytest.param(device, name, kind, marks=marks, id=f"{device}-{name}-{kind}")
 
 
 @pytest.mark.parametrize("axes", [(1,), (0, 2), (0, 5), (1, 1)], ids=str)
@@ -1070,11 +1049,7 @@ def _other_wrong_cases():
     for case in _wrong_cases(_WRONG_AXES):
         device, kind, value, error = case.values
         for name in _OTHER_AXES_OPS:
-            # A rejected type of sequence raises TypeError before its axes are checked.
-            xfail = _k677(device, name, kind) if error is ValueError else []
-            yield pytest.param(
-                device, name, kind, value, error, marks=[*case.marks, *xfail], id=f"{name}-{case.id}"
-            )
+            yield pytest.param(device, name, kind, value, error, marks=case.marks, id=f"{name}-{case.id}")
 
 
 @pytest.mark.parametrize(

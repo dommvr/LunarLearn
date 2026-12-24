@@ -441,11 +441,17 @@ class Tensor(Stateful):
         return ops.flatten(self, start_dim=start_dim, end_dim=end_dim)
     
     def transpose(self, *shape):
-        return ops.transpose(self, axes=shape)
+        """
+        Permute the axes of the tensor.
+        Args:
+            *shape (int): the axes of this tensor in their new order. Without arguments
+                the order of all axes is reversed.
+        """
+        return ops.transpose(self, axes=shape or None)
 
     @property
     def T(self):
-        """Shorthand for transpose (last two dims swapped)."""
+        """Shorthand for transpose() (the order of all axes reversed)."""
         return ops.transpose(self)
 
     def expand(self, shape):
@@ -470,9 +476,9 @@ class Tensor(Stateful):
     def std(self, axis=None, keepdims=False, eps=1e-8):
         """Standard deviation over axis."""
         return ops.std(self, axis=axis, keepdims=keepdims, eps=eps)
-    def var(self, axis=None, keepdims=False, eps=1e-8):
-        """Variance over axis."""
-        return ops.var(self, axis=axis, keepdims=keepdims, eps=eps)
+    def var(self, axis=None, keepdims=False):
+        """Population variance over axis."""
+        return ops.var(self, axis=axis, keepdims=keepdims)
     def logsumexp(self, axis=None, keepdims=False):
         """Log-sum-exp trick for numerical stability."""
         return ops.logsumexp(self, axis=axis, keepdims=keepdims)

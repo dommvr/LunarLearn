@@ -581,12 +581,7 @@ def _method_cases():
 
 def _method_params():
     for name, test_id, left, calls, right in _method_cases():
-        marks = []
-        if name == "var":
-            marks = [pytest.mark.xfail(strict=True, raises=TypeError, reason="K-676")]
-        elif (name, test_id) == ("transpose", "default"):
-            marks = [pytest.mark.xfail(strict=True, raises=ValueError, reason="K-678")]
-        yield pytest.param(left, right, calls, marks=marks, id=f"{name}-{test_id}")
+        yield pytest.param(left, right, calls, id=f"{name}-{test_id}")
 
 
 def test_every_delegating_method_is_in_the_table(lunar):
@@ -626,7 +621,6 @@ def test_method_matches_the_operation(lunar, ops_backend, left, right, calls):
             )
 
 
-@pytest.mark.xfail(strict=True, raises=TypeError, reason="K-676")
 @pytest.mark.parametrize("keepdims", [False, True])
 @pytest.mark.parametrize("axis", [None, 1, (0, -1)])
 def test_var_method_matches_torch(lunar, ops_backend, axis, keepdims):
