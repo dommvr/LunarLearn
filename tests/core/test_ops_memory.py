@@ -985,9 +985,7 @@ _INDEXED = {
 
 
 @pytest.mark.parametrize("dtype", ["int64", "int32"])
-@pytest.mark.parametrize("name", [
-    pytest.param(name, marks=pytest.mark.xfail(strict=True, reason="K-651")) for name in _INDEXED
-])
+@pytest.mark.parametrize("name", _INDEXED)
 def test_changed_index_tensor_keeps_the_gradient(lunar, ops_device, name, dtype):
     """K-651: the caller may fill the tensor of labels with the next batch before backward."""
     call, shape = _INDEXED[name]

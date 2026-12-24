@@ -42,15 +42,6 @@ def _tensor_sequence(operands):
     return [ensure_tensor(t, device=device) for t in operands]
 
 
-def _index_tensor(index, source):
-    """Preserve integer index dtypes when copying host indices to the source device."""
-    if isinstance(index, (Tensor, Parameter)):
-        return ensure_tensor(index)
-    xp = _array_module(source, index)
-    data = xp.asarray(index)
-    return Tensor(data, dtype=data.dtype, device=source.device)
-
-
 def _tracks_grad(*parents):
     """Whether the result of an operation on these tensors will have a backward rule."""
     return backend.is_grad_enabled() and any(p.requires_grad for p in parents)
@@ -65,6 +56,29 @@ def _own_argument(value, xp, tracked, dtype=None):
     such a change, which is enough when nothing reads the argument later.
     """
     return xp.array(value, dtype=dtype) if tracked else xp.asarray(value, dtype=dtype)
+
+
+def _index_tensor(index, source, tracked=False):
+    """Return an index as a tensor, and the array of its values that the operation reads.
+
+    A tensor is returned as it is, because its activation hooks must still run. Only its
+    values are copied if the backward rule will read them, see _own_argument. Other indices
+    keep their integer dtype in a new tensor on the device of the source.
+
+    Args:
+        index (Tensor or array-like): Integer indices of any shape.
+        source (Tensor): Tensor that the indices select from.
+        tracked (bool): Whether the backward rule reads the indices again.
+
+    Returns:
+        tuple: The index tensor and its values as a NumPy or CuPy array.
+    """
+    xp = _array_module(source, index)
+    if isinstance(index, (Tensor, Parameter)):
+        index = ensure_tensor(index)
+        return index, _own_argument(index.data, xp, tracked)
+    values = _own_argument(index, xp, tracked)
+    return Tensor._from_result(values), values
 
 
 def _own_sequence(value):
@@ -3107,9 +3121,9 @@ def col2im_transpose_gather(cols: Tensor, X_shape: tuple, kernel_size: tuple, s:
 
 def _gather_impl(a: Tensor, dim: int, index: Tensor) -> Tensor:
     a = ensure_tensor(a, device=_operand_device(a, index))
-    index = _index_tensor(index, a)
+    index, positions = _index_tensor(index, a, _tracks_grad(a))
     xp = _array_module(a, index)
-    data = xp.take_along_axis(a.data, index.data, axis=dim)
+    data = xp.take_along_axis(a.data, positions, axis=dim)
     out = Tensor._from_result(data, a.dtype)
     out.is_leaf = False
     out.grad_fn = "gather"
@@ -3121,13 +3135,13 @@ def _gather_impl(a: Tensor, dim: int, index: Tensor) -> Tensor:
         # C order makes the flattened gradient a view, so the sums below reach grad.
         grad = xp.zeros_like(a.data, order="C", dtype=_scatter_sum_dtype(a.dtype))
         if dim is None:
-            xp.add.at(grad.reshape(-1), index.data, grad_out)
+            xp.add.at(grad.reshape(-1), positions, grad_out)
         else:
             axis = dim % a.ndim
             coords = []
             for i, size in enumerate(a.shape):
                 if i == axis:
-                    coords.append(index.data)
+                    coords.append(positions)
                 else:
                     # Singleton source axes use coordinate 0 for every broadcast copy.
                     shape = (1,) * i + (size,) + (1,) * (a.ndim - i - 1)
@@ -3157,8 +3171,9 @@ def gather(a: Tensor, dim: int, index: Tensor) -> Tensor:
 
 def _scatter_impl(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
     a = ensure_tensor(a, device=_operand_device(a, index, src))
-    index = _index_tensor(index, a)
     src = ensure_tensor(src, device=a.device)
+    # Only the gradient of src reads the indices again.
+    index, positions = _index_tensor(index, a, _tracks_grad(src))
     xp = _array_module(a, index, src)
 
     destination_shape = (a.size,) if dim is None else a.shape
@@ -3175,7 +3190,7 @@ def _scatter_impl(a: Tensor, dim: int, index: Tensor, src: Tensor) -> Tensor:
     coords = []
     for i, size in enumerate(destination_shape):
         if i == axis:
-            coords.append(index.data)
+            coords.append(positions)
         else:
             shape = (1,) * i + (size,) + (1,) * (ndim - i - 1)
             coords.append(xp.arange(size).reshape(shape))
@@ -3543,7 +3558,7 @@ def mean_squared_error(a: Tensor, target: Tensor) -> Tensor:
 
 def _nll_loss_impl(log_probs: Tensor, target: Tensor) -> Tensor:
     log_probs = ensure_tensor(log_probs, device=_operand_device(log_probs, target))
-    target = _index_tensor(target, log_probs)
+    target, classes = _index_tensor(target, log_probs, _tracks_grad(log_probs))
     xp = _array_module(log_probs, target)
     if log_probs.ndim < 2:
         raise ValueError(
@@ -3559,7 +3574,7 @@ def _nll_loss_impl(log_probs: Tensor, target: Tensor) -> Tensor:
         )
     class_count = log_probs.shape[1]
     if target.size:
-        labels = target.data.ravel()
+        labels = classes.ravel()
         invalid = (labels < 0) | (labels >= class_count)
         # argmax selects the first invalid label, or a valid label if all are valid.
         # Gather it before the single device-to-host scalar read.
@@ -3570,7 +3585,7 @@ def _nll_loss_impl(log_probs: Tensor, target: Tensor) -> Tensor:
     if log_probs.dtype.kind in "biu":
         values = values.astype(backend.DTYPE)
     # (N, ...) -> (N, 1, ...) so each batch/spatial position selects one class.
-    indices = xp.expand_dims(target.data, axis=1)
+    indices = xp.expand_dims(classes, axis=1)
     data = -xp.take_along_axis(values, indices, axis=1)
     out = Tensor._from_result(data.mean(), values.dtype)
     out.is_leaf = False
@@ -3584,7 +3599,7 @@ def _nll_loss_impl(log_probs: Tensor, target: Tensor) -> Tensor:
         
         grad = xp.zeros_like(log_probs.data)
         xp.put_along_axis(grad, indices, -grad_out, axis=1)
-        grad = grad / target.size
+        grad = grad / classes.size
         log_probs._accumulate_grad(grad)
 
     _record_backward(out, _backward, log_probs)
@@ -3612,8 +3627,7 @@ def nll_loss(log_probs: Tensor, target: Tensor) -> Tensor:
  
 def _cross_entropy_impl(a: Tensor, target: Tensor, axis: int = -1, epsilon: float = 1e-15) -> Tensor:
     a = ensure_tensor(a, device=_operand_device(a, target))
-    target = _index_tensor(target, a)
-    _array_module(a, target)
+    _array_module(a, target)  # reject operands on different devices
     with _suppress_activation_hooks():
         log_probs = log_softmax(a, axis=axis, epsilon=epsilon)
         if log_probs.ndim > 1 and axis % log_probs.ndim != 1:
@@ -3621,6 +3635,7 @@ def _cross_entropy_impl(a: Tensor, target: Tensor, axis: int = -1, epsilon: floa
             axes = list(range(log_probs.ndim))
             axes.insert(1, axes.pop(axis))
             log_probs = transpose(log_probs, axes=tuple(axes))
+        # nll_loss converts the target and keeps the only copy of the labels for backward.
         out = nll_loss(log_probs, target)
     out.grad_fn = "cross_entropy"
     return _apply_activation_hooks(out, a, target)
