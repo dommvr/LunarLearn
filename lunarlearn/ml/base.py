@@ -258,7 +258,7 @@ def _whole_numbers(values, name="Labels"):
         return values
     xp = backend.xp
     # The conversion would turn all numbers outside the range of int64 into the same integer.
-    limit = 2.0**63
+    limit = xp.float64(2.0**63)  # as float64, because float16 ends at 65504
     wrong = (values != xp.rint(values)) | (xp.abs(values) >= limit)
     if wrong.any():
         value = values[wrong][0].item()
