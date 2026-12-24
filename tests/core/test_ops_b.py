@@ -708,3 +708,298 @@ def test_reshape_and_transpose_scalars(ops_backend, dtype):
     out.backward(ops_backend.xp.asarray(5.0, dtype))
     assert x.grad.shape == () and x.grad.dtype == dtype
     assert float(out.data) == 3 and float(x.grad) == 5
+
+
+# ======================================================
+# Axes and shifts as lists and arrays (K-654, K-675)
+# ======================================================
+_REDUCED = np.random.default_rng(5).normal(size=(3, 4, 2))
+# Infinite orders read the axes again in backward, to count ties.
+_NORMS = {f"norm-{order}": {"ord": order} for order in (2, np.inf, -np.inf)}
+_AXES_OPS = {name: {} for name in ("sum", "mean", "max", "min", "var", "std", "logsumexp")} | _NORMS
+_NORMALIZED = ("normalize", "l2_normalize")
+_SINGLE_AXIS = ("argmax", "argmin", "cumsum")
+_K654 = pytest.mark.xfail(strict=True, reason="K-654")
+_K675 = pytest.mark.xfail(strict=True, reason="K-675")
+
+
+def _sequence(kind, values):
+    """Write a tuple of axes or shifts as the given type. Numbers and None stay as they are."""
+    if not isinstance(values, tuple):
+        return values
+    if kind == "cupy":
+        import cupy
+
+        return cupy.asarray(values)
+    return {"tuple": tuple, "list": list, "numpy": np.array}[kind](values)
+
+
+def _device_kinds(kinds=("tuple", "list", "numpy", "cupy")):
+    """Combine the devices with the argument types. CuPy arrays need a GPU."""
+    for device, marks in (("cpu", []), ("gpu", [pytest.mark.gpu])):
+        for kind in kinds:
+            if kind != "cupy" or device == "gpu":
+                yield device, kind, marks
+
+
+def _axis_type_cases():
+    for device, kind, marks in _device_kinds():
+        for name in (*_AXES_OPS, *_NORMALIZED):
+            for keepdims in (None,) if name in _NORMALIZED else (False, True):
+                # CuPy reads lists and NumPy arrays itself. Those calls fail only where a rule
+                # needs a tuple: in squeeze, in expand_dims and in the element count of mean.
+                accepted = kind in ("list", "numpy") and device == "gpu" and (
+                    name in _NORMALIZED or keepdims and name not in ("mean", "var", "std")
+                )
+                known = [] if kind == "tuple" or accepted else [_K654]
+                yield pytest.param(
+                    device, name, kind, keepdims, marks=marks + known, id=f"{device}-{name}-{kind}-{keepdims}"
+                )
+
+
+@pytest.mark.parametrize("axes", [(0, 2), (-1, 0), (1,), (-2,)], ids=str)
+@pytest.mark.parametrize(
+    ("ops_backend", "name", "kind", "keepdims"), list(_axis_type_cases()), indirect=["ops_backend"]
+)
+def test_axis_types(ops_backend, name, kind, keepdims, axes):
+    spec = _SPECS[name.split("-")[0]]
+    kwargs = _AXES_OPS.get(name, {}) | ({} if keepdims is None else {"keepdims": keepdims})
+    results = []
+    for axis in (axes, _sequence(kind, axes)):
+        case = InputCase("axes", (_REDUCED,), {"axis": axis} | kwargs)
+        x, = _lunar_args(ops_backend, case.args, (0,))
+        out = _lunar_call(spec, case, (x,))
+        upstream = _upstreams((out,), np.float64)[0]
+        out.backward(ops_backend.xp.asarray(upstream))
+        results.append((out.numpy(), ops_backend.to_device(x.grad, "cpu")))
+    ref_x = to_torch(_REDUCED, requires_grad=True)
+    expected = _reference(spec, InputCase("axes", (_REDUCED,), {"axis": axes} | kwargs), (ref_x,))
+    expected.backward(to_torch(upstream))
+    for actual, reference in zip(results[0], (expected, ref_x.grad), strict=True):
+        assert_close_torch(actual, reference)
+    # Every type of the argument takes the same path as the tuple.
+    for actual, reference in zip(results[1], results[0], strict=True):
+        np.testing.assert_array_equal(actual, reference)
+
+
+@pytest.mark.parametrize("name", [*_AXES_OPS, *_NORMALIZED])
+def test_empty_list_reduces_no_axes(ops_backend, request, name):
+    if ops_backend.get_device() == "cpu" or name not in _NORMALIZED:
+        request.applymarker(_K654)
+    spec = _SPECS[name.split("-")[0]]
+    results = []
+    for axis in ((), []):
+        x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
+        out = _lunar_call(spec, InputCase("empty", (), {"axis": axis} | _AXES_OPS.get(name, {})), (x,))
+        assert out.shape == _REDUCED.shape
+        out.sum().backward()
+        results.append((out.numpy(), ops_backend.to_device(x.grad, "cpu")))
+    for actual, reference in zip(results[1], results[0], strict=True):
+        np.testing.assert_array_equal(actual, reference)
+
+
+def _array_scalar_cases():
+    for device, kind, marks in _device_kinds(("numpy", "cupy")):
+        for name in (*_AXES_OPS, *_NORMALIZED, *_SINGLE_AXIS):
+            known = [] if kind == "numpy" and (device == "cpu" or name == "cumsum") else [_K654]
+            yield pytest.param(device, name, kind, marks=marks + known, id=f"{device}-{name}-{kind}")
+
+
+@pytest.mark.parametrize(("ops_backend", "name", "kind"), list(_array_scalar_cases()), indirect=["ops_backend"])
+def test_array_without_axes_is_a_number(ops_backend, name, kind):
+    """np.argmin(sizes) returns a number, but xp.array(1) and CuPy reductions return 0-d arrays."""
+    spec = _SPECS[name.split("-")[0]]
+    results = []
+    for axis in (1, _sequence(kind, (1,))[0]):
+        x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
+        # NumPy indexing returns a scalar, so make it an array again.
+        axis = np.array(axis) if kind == "numpy" and not isinstance(axis, int) else axis
+        out = _lunar_call(spec, InputCase("scalar", (), {"axis": axis} | _AXES_OPS.get(name, {})), (x,))
+        grad = None
+        if out.requires_grad:
+            out.backward(ops_backend.xp.asarray(_upstreams((out,), np.float64)[0]))
+            grad = ops_backend.to_device(x.grad, "cpu")
+        results.append((out.numpy(), grad))
+    for actual, reference in zip(results[1], results[0], strict=True):
+        np.testing.assert_array_equal(actual, reference)
+
+
+def _single_axis_cases():
+    for device, kind, marks in _device_kinds(("list", "numpy", "cupy")):
+        for name in _SINGLE_AXIS:
+            known = [_K654] if kind == "cupy" and name != "cumsum" else []
+            yield pytest.param(device, name, kind, marks=marks + known, id=f"{device}-{name}-{kind}")
+
+
+@pytest.mark.parametrize("axes", [(1,), (0, 2)], ids=str)
+@pytest.mark.parametrize(("ops_backend", "name", "kind"), list(_single_axis_cases()), indirect=["ops_backend"])
+def test_operations_along_one_axis_treat_every_sequence_as_a_tuple(ops_backend, name, kind, axes):
+    """These operations take one axis. NumPy rejects a tuple, CuPy accepts it in argmax and argmin."""
+    outcomes = []
+    for axis in (axes, _sequence(kind, axes)):
+        args = _lunar_args(ops_backend, (_REDUCED,), (0,))
+        try:
+            out = _lunar_call(_SPECS[name], InputCase("axes", (), {"axis": axis}), args)
+            outcomes.append(out.numpy().tolist())
+        except TypeError:
+            outcomes.append("TypeError")
+    assert outcomes[1] == outcomes[0]
+
+
+# The last two repeat an axis, whose shifts then add up, and give one shift for two axes.
+_ROLLS = [((1, -2), (0, -1)), ((5,), (1,)), ((1, 1), (0, -3)), (1, (0, 2))]
+
+
+def _roll_type_cases():
+    for device, kind, marks in _device_kinds():
+        # Both arguments of the same type, and each one next to a tuple.
+        for shift_kind, axis_kind in dict.fromkeys([(kind, kind), (kind, "tuple"), ("tuple", kind)]):
+            for shift, axis in _ROLLS:
+                shift_is_array = shift_kind == "cupy" and isinstance(shift, tuple)
+                known = [_K654] if shift_is_array or axis_kind == "cupy" else []
+                yield pytest.param(
+                    device, shift_kind, axis_kind, shift, axis, marks=marks + known,
+                    id=f"{device}-{shift_kind}-{axis_kind}-{shift}-{axis}",
+                )
+
+
+@pytest.mark.parametrize(
+    ("ops_backend", "shift_kind", "axis_kind", "shift", "axis"), list(_roll_type_cases()), indirect=["ops_backend"]
+)
+def test_roll_argument_types(ops_backend, shift_kind, axis_kind, shift, axis):
+    from lunarlearn.core.tensor import ops
+
+    x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
+    ref_x = to_torch(_REDUCED, requires_grad=True)
+    out = ops.roll(x, _sequence(shift_kind, shift), axis=_sequence(axis_kind, axis))
+    ref = torch.roll(ref_x, shift if isinstance(shift, tuple) else (shift,) * len(axis), axis)
+    upstream = _upstreams((ref,), np.float64)[0]
+    out.backward(ops_backend.xp.asarray(upstream))
+    ref.backward(to_torch(upstream))
+    assert_close_torch(out, ref)
+    assert_close_torch(x.grad, ref_x.grad)
+
+
+@pytest.mark.parametrize(
+    ("ops_backend", "kind"),
+    [
+        pytest.param(device, kind, marks=marks + [_K654] * (kind == "cupy"), id=f"{device}-{kind}")
+        for device, kind, marks in _device_kinds()
+    ],
+    indirect=["ops_backend"],
+)
+def test_roll_without_axes_adds_the_shifts(ops_backend, kind):
+    from lunarlearn.core.tensor import ops
+
+    x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
+    ref_x = to_torch(_REDUCED, requires_grad=True)
+    out = ops.roll(x, _sequence(kind, (3, 2)))
+    # torch.roll takes one shift for the flattened input.
+    ref = torch.roll(ref_x, 5)
+    upstream = _upstreams((ref,), np.float64)[0]
+    out.backward(ops_backend.xp.asarray(upstream))
+    ref.backward(to_torch(upstream))
+    assert_close_torch(out, ref)
+    assert_close_torch(x.grad, ref_x.grad)
+
+
+# Each wrong argument with the error it must raise. AxisError is a ValueError.
+_WRONG_AXES = {
+    "fraction": (1.5, TypeError),
+    "string": ("1", TypeError),
+    "fraction-in-axes": ((0, 1.5), TypeError),
+    "whole-float-in-axes": ((0.0, 1.0), TypeError),
+    "string-in-axes": (("0", "1"), TypeError),
+    "nested": (((0, 1),), TypeError),
+    "mask": (np.array([True, False]), TypeError),
+    "repeated": ((1, 1), ValueError),
+    "repeated-negative": ((0, -3), ValueError),
+    "out-of-range": (3, ValueError),
+    "out-of-range-in-axes": ((0, 3), ValueError),
+    "out-of-range-negative": ((-4,), ValueError),
+}
+
+
+def _wrong_cases(wrong, known):
+    cases = []
+    for device, kind, marks in _device_kinds():
+        for name, (value, error) in wrong.items():
+            # Numbers do not depend on the type of the sequence, and CuPy has no string arrays.
+            single = not isinstance(value, tuple)
+            if single and kind != "tuple" or kind == "cupy" and "string" in name:
+                continue
+            cases.append(pytest.param(
+                device, kind, value, error, marks=marks + known(device, kind, name, error), id=f"{device}-{kind}-{name}"
+            ))
+    return cases
+
+
+def _known_axis_error(device, kind, name, error):
+    # NumPy rejects the list itself, before it looks at the axes.
+    rejected = kind == "cupy" or device == "cpu" and kind in ("list", "numpy")
+    return [_K654] if rejected and error is ValueError else []
+
+
+@pytest.mark.parametrize("name", [*_AXES_OPS, *_NORMALIZED])
+@pytest.mark.parametrize(
+    ("ops_backend", "kind", "value", "error"), _wrong_cases(_WRONG_AXES, _known_axis_error), indirect=["ops_backend"]
+)
+def test_wrong_axes_fail_in_forward(ops_backend, name, kind, value, error):
+    args = _lunar_args(ops_backend, (_REDUCED,), (0,))
+    case = InputCase("wrong", (), {"axis": _sequence(kind, value)} | _AXES_OPS.get(name, {}))
+    with pytest.raises(error):
+        _lunar_call(_SPECS[name.split("-")[0]], case, args)
+
+
+@pytest.mark.parametrize("name", _SINGLE_AXIS)
+@pytest.mark.parametrize(("value", "error"), [(1.5, TypeError), ("1", TypeError), (3, ValueError), (-4, ValueError)])
+def test_wrong_single_axis_fails_in_forward(ops_backend, name, value, error):
+    args = _lunar_args(ops_backend, (_REDUCED,), (0,))
+    with pytest.raises(error):
+        _lunar_call(_SPECS[name], InputCase("wrong", (), {"axis": value}), args)
+
+
+_WRONG_SHIFTS = {
+    "fraction": (1.5, TypeError),
+    "string": ("1", TypeError),
+    "fraction-in-shifts": ((1, 0.5), TypeError),
+    "string-in-shifts": (("1", "2"), TypeError),
+    "nested": (((1, 2),), (TypeError, ValueError)),
+    "mask": (np.array([True, False]), TypeError),
+    "too-many": ((1, 2, 3), ValueError),
+}
+
+
+def _known_shift_error(device, kind, name, error):
+    # int(1.5) and int("1") inside roll hide the wrong type.
+    if kind == "cupy":  # CuPy flattens a nested array of shifts.
+        return [_K654] if name == "nested" else []
+    return [_K675] if name not in ("nested", "too-many") else []
+
+
+@pytest.mark.parametrize(
+    ("ops_backend", "kind", "value", "error"),
+    _wrong_cases(_WRONG_SHIFTS, _known_shift_error),
+    indirect=["ops_backend"],
+)
+def test_wrong_shifts_fail_in_forward(ops_backend, kind, value, error):
+    from lunarlearn.core.tensor import ops
+
+    x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
+    with pytest.raises(error):
+        ops.roll(x, _sequence(kind, value), axis=(0, 1))
+
+
+@pytest.mark.parametrize(
+    ("ops_backend", "kind", "value", "error"),
+    # roll allows a repeated axis, as PyTorch does.
+    _wrong_cases({name: case for name, case in _WRONG_AXES.items() if "repeated" not in name},
+                 lambda device, kind, name, error: [_K654] if kind == "cupy" and error is ValueError else []),
+    indirect=["ops_backend"],
+)
+def test_wrong_roll_axes_fail_in_forward(ops_backend, kind, value, error):
+    from lunarlearn.core.tensor import ops
+
+    x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
+    with pytest.raises(error):
+        ops.roll(x, 1, axis=_sequence(kind, value))

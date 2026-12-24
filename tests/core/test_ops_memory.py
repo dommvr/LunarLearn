@@ -914,14 +914,14 @@ _SEQUENCES = {
         lambda ops, x, v: ops.col2im_transpose_gather(x, (2, 3, 2, 3), 2, 1, (2, 2, 3, 5), dilation=v),
         (8, 12), [1, 2], [2, 1],
     ),
+    "normalize": (lambda ops, x, v: ops.normalize(x, axis=v), (3, 3), [0], [1]),
+    "l2_normalize": (lambda ops, x, v: ops.l2_normalize(x, axis=v), (3, 3), [0], [1]),
     # CuPy accepts a list of axes here, NumPy rejects it.
     "softmax": (lambda ops, x, v: ops.softmax(x, axis=v), (3, 3), [0], [1]),
     "log_softmax": (lambda ops, x, v: ops.log_softmax(x, axis=v), (3, 3), [0], [1]),
-    "normalize": (lambda ops, x, v: ops.normalize(x, axis=v), (3, 3), [0], [1]),
-    "l2_normalize": (lambda ops, x, v: ops.l2_normalize(x, axis=v), (3, 3), [0], [1]),
     "renorm": (lambda ops, x, v: ops.renorm(x, dim=v, maxnorm=0.5), (3, 3), [0], [1]),
 }
-_CUPY_ONLY = ("softmax", "log_softmax", "normalize", "l2_normalize", "renorm")
+_CUPY_ONLY = ("softmax", "log_softmax", "renorm")
 _WINDOW_NAMES = ("im2col", "col2im", "transposed")
 
 
@@ -933,8 +933,9 @@ def _sequence_cases():
                 continue
             # Window functions take a list but no array, except for the shape of the input.
             only_list = name.startswith(_WINDOW_NAMES) and name != "transposed-shape"
+            known = [pytest.mark.xfail(strict=True, reason="K-654")] * (device == "cpu" and "normalize" in name)
             for kind in ("list",) if only_list else ("list", "array"):
-                yield pytest.param(device, name, kind, marks=marks)
+                yield pytest.param(device, name, kind, marks=marks + known)
 
 
 def _overwrite(value, changed):
@@ -962,6 +963,90 @@ def test_changed_sequence_keeps_the_gradient(lunar, device, name, kind):
         out.backward(lunar.backend.backend.xp.arange(1, 1 + out.size, dtype=out.dtype).reshape(out.shape))
         grads.append(lunar.backend.backend.to_device(x.grad, "cpu"))
     assert np.any(grads[0])
+    np.testing.assert_array_equal(grads[1], grads[0])
+
+
+# Extrema with ties: the call and its PyTorch counterpart. The rule counts ties along the axes.
+_EXTREMA = {
+    "max": (lambda ops, x, **kwargs: ops.max(x, **kwargs), lambda x, **kwargs: x.amax(**kwargs)),
+    "min": (lambda ops, x, **kwargs: ops.min(x, **kwargs), lambda x, **kwargs: x.amin(**kwargs)),
+    "norm-inf": (
+        lambda ops, x, **kwargs: ops.norm(x, ord=np.inf, **kwargs), lambda x, **kwargs: x.abs().amax(**kwargs),
+    ),
+    "norm--inf": (
+        lambda ops, x, **kwargs: ops.norm(x, ord=-np.inf, **kwargs), lambda x, **kwargs: x.abs().amin(**kwargs),
+    ),
+}
+
+
+def _extremum_axis_cases():
+    """The axes as a list, as an array and as an array without axes, which holds one number."""
+    for device, marks in (("cpu", []), ("gpu", [pytest.mark.gpu])):
+        for name in _EXTREMA:
+            for kind in ("list", "numpy", "numpy-0d") + (("cupy", "cupy-0d") if device == "gpu" else ()):
+                for keepdims in (False, True):
+                    read_later = kind == "numpy-0d" if device == "cpu" else kind in ("list", "numpy") and keepdims
+                    known = pytest.mark.xfail(strict=True, reason="K-655" if read_later else "K-654")
+                    yield pytest.param(
+                        device, name, kind, keepdims, marks=[*marks, known], id=f"{device}-{name}-{kind}-{keepdims}"
+                    )
+
+
+@pytest.mark.parametrize(("device", "name", "kind", "keepdims"), list(_extremum_axis_cases()))
+def test_changed_axes_keep_the_gradient_of_ties(lunar, device, name, kind, keepdims):
+    """K-655: the number of ties must follow the axes of the forward pass."""
+    call, reference = _EXTREMA[name]
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    # Few distinct magnitudes, so most slices have ties, and their number depends on the axes.
+    values = np.random.default_rng(3).choice([-2.0, -1.0, 1.0, 2.0], size=(3, 3, 3))
+    single = kind.endswith("0d")
+    axes, changed = (0, 1) if single else ([0, 1], [1, 2])
+    if kind == "list":
+        axis = list(axes)
+    else:
+        axis = (lunar.backend.backend.xp if "cupy" in kind else np).array(axes)
+    x = lunar.Tensor(values, requires_grad=True)
+    ref_x = to_torch(values, requires_grad=True)
+    out = call(lunar.ops, x, axis=axis, keepdims=keepdims)
+    ref = reference(ref_x, dim=axes if single else tuple(axes), keepdim=keepdims)
+    if kind == "list":
+        axis[:] = changed
+    else:
+        axis[...] = lunar.backend.backend.xp.asarray(changed) if "cupy" in kind else changed
+    upstream = np.random.default_rng(4).normal(size=ref.shape)
+    out.backward(lunar.backend.backend.xp.asarray(upstream))
+    # amax and amin split the gradient equally between ties.
+    ref.backward(to_torch(upstream))
+    assert_close_torch(out, ref)
+    assert_close_torch(x.grad, ref_x.grad)
+
+
+# A 0-d array holds one axis or shift, which the caller can still change.
+_NUMBERS = {
+    "sum": lambda ops, x, v: ops.sum(x, axis=v),
+    "mean": lambda ops, x, v: ops.mean(x, axis=v),
+    "cumsum": lambda ops, x, v: ops.cumsum(x, axis=v),
+    "roll-shift": lambda ops, x, v: ops.roll(x, v, 1),
+    "roll-axis": lambda ops, x, v: ops.roll(x, 1, v),
+}
+
+
+@pytest.mark.parametrize("name", _NUMBERS)
+def test_changed_number_keeps_the_gradient(lunar, request, ops_device, name):
+    if ops_device == "gpu" and name in ("sum", "mean", "roll-axis"):
+        request.applymarker(pytest.mark.xfail(strict=True, reason="K-654"))
+    elif not name.startswith("roll"):
+        request.applymarker(pytest.mark.xfail(strict=True, reason="K-655"))
+    axis = np.array(0)
+    grads = []
+    for value in (0, axis):
+        x = lunar.Tensor(np.random.default_rng(3).normal(size=(3, 3)), requires_grad=True)
+        out = _NUMBERS[name](lunar.ops, x, value)
+        axis[...] = 1
+        out.backward(lunar.backend.backend.xp.arange(1, 1 + out.size, dtype=out.dtype).reshape(out.shape))
+        grads.append(lunar.backend.backend.to_device(x.grad, "cpu"))
+        axis[...] = 0
     np.testing.assert_array_equal(grads[1], grads[0])
 
 
