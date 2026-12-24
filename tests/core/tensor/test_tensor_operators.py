@@ -612,10 +612,13 @@ def test_method_matches_the_operation(lunar, ops_backend, left, right, calls):
     (actual, inputs), (expected, references) = results
     assert actual.dtype == expected.dtype
     assert actual.requires_grad is expected.requires_grad
+    # assert_array_equal broadcasts a scalar, so it accepts shape () in place of (1, 1, 1).
+    assert actual.shape == expected.shape
     np.testing.assert_array_equal(actual.numpy(), expected.numpy())
     for x, reference in zip(inputs, references, strict=True):
         assert (x.grad is None) == (reference.grad is None)
         if reference.grad is not None:
+            assert x.grad.shape == reference.grad.shape
             np.testing.assert_array_equal(
                 ops_backend.to_device(x.grad, "cpu"), ops_backend.to_device(reference.grad, "cpu")
             )
@@ -633,6 +636,15 @@ def test_var_method_matches_torch(lunar, ops_backend, axis, keepdims):
     ref.backward(to_torch(upstream))
     assert_close_torch(out, ref)
     assert_close_torch(x.grad, ref_x.grad)
+
+
+@pytest.mark.xfail(strict=True, reason="K-682")
+@pytest.mark.parametrize("value", [True, False])
+@pytest.mark.parametrize("name", _REDUCTIONS)
+def test_reduction_method_rejects_a_bool_axis(lunar, ops_backend, name, value):
+    """K-682: x.max(True) looks like keepdims=True, but the first argument is the axis."""
+    with pytest.raises(TypeError, match=r"\baxis\b"):
+        getattr(lunar.Tensor(_X), name)(value)
 
 
 def test_var_method_has_the_arguments_of_the_operation(lunar):

@@ -1,5 +1,7 @@
 """Reductions, shape changes, and indexing on CPU and GPU."""
 
+from functools import partial
+
 import numpy as np
 import pytest
 import torch
@@ -1012,12 +1014,26 @@ _WRONG_AXES = {
     "string-in-axes": (("0", "1"), TypeError),
     "nested": (((0, 1),), TypeError),
     "mask": (np.array([True, False]), TypeError),
+    # x.sum(True) is a likely slip for x.sum(keepdims=True), and True equals 1 in Python.
+    "true": (True, TypeError),
+    "bools-in-axes": ((True, False), TypeError),
     "repeated": ((1, 1), ValueError),
     "repeated-negative": ((0, -3), ValueError),
     "out-of-range": (3, ValueError),
     "out-of-range-in-axes": ((0, 3), ValueError),
     "out-of-range-negative": ((-4,), ValueError),
 }
+
+
+def _xfail(known, reason):
+    """Mark a case that fails because of a known problem."""
+    return [pytest.mark.xfail(strict=True, reason=reason)] if known else []
+
+
+def _raises(error, value, argument):
+    """Expect the error of a wrong argument. D-145: the one for True and False names the argument."""
+    holds_bool = any(isinstance(v, bool) for v in (value if isinstance(value, tuple) else (value,)))
+    return pytest.raises(error, match=rf"\b{argument}\b" if holds_bool else None)
 
 
 def _wrong_cases(wrong):
@@ -1028,8 +1044,9 @@ def _wrong_cases(wrong):
             single = not isinstance(value, tuple)
             if single and kind != "tuple" or kind == "cupy" and "string" in name:
                 continue
+            known = _xfail(name.startswith(("true", "bools")) and kind in ("tuple", "list"), "K-682")
             cases.append(pytest.param(
-                device, kind, value, error, marks=marks, id=f"{device}-{kind}-{name}"
+                device, kind, value, error, marks=marks + known, id=f"{device}-{kind}-{name}"
             ))
     return cases
 
@@ -1041,7 +1058,7 @@ def _wrong_cases(wrong):
 def test_wrong_axes_fail_in_forward(ops_backend, name, kind, value, error):
     args = _lunar_args(ops_backend, (_REDUCED,), (0,))
     case = InputCase("wrong", (), {"axis": _sequence(kind, value)} | _AXES_OPS.get(name, {}))
-    with pytest.raises(error):
+    with _raises(error, value, "axis"):
         _lunar_call(_SPECS[name.split("-")[0]], case, args)
 
 
@@ -1049,7 +1066,11 @@ def _other_wrong_cases():
     for case in _wrong_cases(_WRONG_AXES):
         device, kind, value, error = case.values
         for name in _OTHER_AXES_OPS:
-            yield pytest.param(device, name, kind, value, error, marks=case.marks, id=f"{name}-{case.id}")
+            # renorm rejects a bool array, but its message calls the argument axis instead of dim.
+            known = _xfail("renorm" in name and "bools" in case.id and kind in ("numpy", "cupy"), "K-682")
+            yield pytest.param(
+                device, name, kind, value, error, marks=[*case.marks, *known], id=f"{name}-{case.id}"
+            )
 
 
 @pytest.mark.parametrize(
@@ -1060,7 +1081,7 @@ def test_other_wrong_axes_fail_in_forward(ops_backend, name, kind, value, error)
 
     # Axes of length one, so that squeeze can fail only because of the argument.
     x, = _lunar_args(ops_backend, (np.ones((1, 1, 1)),), (0,))
-    with pytest.raises(error):
+    with _raises(error, value, "dim" if name.startswith("renorm") else "axis"):
         _OTHER_AXES_OPS[name][0](ops, x, _sequence(kind, value))
 
 
@@ -1072,6 +1093,18 @@ def test_wrong_single_axis_fails_in_forward(ops_backend, name, value, error):
         _lunar_call(_SPECS[name], InputCase("wrong", (), {"axis": value}), args)
 
 
+@pytest.mark.parametrize(("name", "value"), [
+    # argmax and argmin already reject every sequence.
+    pytest.param(name, value, marks=_xfail(name == "cumsum" or isinstance(value, bool), "K-682"), id=f"{name}-{value}")
+    for name in _SINGLE_AXIS
+    for value in (True, False, [True, False], (True, False))
+])
+def test_single_axis_rejects_bools(ops_backend, name, value):
+    args = _lunar_args(ops_backend, (_REDUCED,), (0,))
+    with pytest.raises(TypeError, match=r"\baxis\b"):
+        _lunar_call(_SPECS[name], InputCase("wrong", (), {"axis": value}), args)
+
+
 _WRONG_SHIFTS = {
     "fraction": (1.5, TypeError),
     "string": ("1", TypeError),
@@ -1079,6 +1112,8 @@ _WRONG_SHIFTS = {
     "string-in-shifts": (("1", "2"), TypeError),
     "nested": (((1, 2),), (TypeError, ValueError)),
     "mask": (np.array([True, False]), TypeError),
+    "true": (True, TypeError),
+    "bools-in-shifts": ((True, False), TypeError),
     "too-many": ((1, 2, 3), ValueError),
 }
 
@@ -1092,7 +1127,7 @@ def test_wrong_shifts_fail_in_forward(ops_backend, kind, value, error):
     from lunarlearn.core.tensor import ops
 
     x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
-    with pytest.raises(error):
+    with _raises(error, value, "shift"):
         ops.roll(x, _sequence(kind, value), axis=(0, 1))
 
 
@@ -1106,7 +1141,7 @@ def test_wrong_roll_axes_fail_in_forward(ops_backend, kind, value, error):
     from lunarlearn.core.tensor import ops
 
     x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
-    with pytest.raises(error):
+    with _raises(error, value, "axis"):
         ops.roll(x, 1, axis=_sequence(kind, value))
 
 
@@ -1158,3 +1193,263 @@ def test_every_integer_type_is_an_axis_or_a_shift(ops_backend, name, value, dtyp
         if out.requires_grad:
             out.backward(ops_backend.xp.asarray(upstream))
             assert_close_torch(x.grad, ref_x.grad)
+
+
+# ======================================================
+# One axis or offset, and repeat counts (K-681, K-683)
+# ======================================================
+# Any axis of _REDUCED has at least two elements. The repeated indices add up their gradients.
+_GATHERED = np.random.default_rng(6).integers(0, 2, size=_REDUCED.shape)
+
+
+def _gather(ops, x, v, index=_GATHERED):
+    return ops.gather(x, v, type(x)(index, dtype="int64"))
+
+
+# The name of the argument that holds the number, the call and its reference in PyTorch.
+_NUMBER_OPS = {
+    "stack": ("axis", lambda ops, x, v: ops.stack([x, x * 2], axis=v), lambda x, v: torch.stack([x, x * 2], v)),
+    "concatenate": (
+        "axis", lambda ops, x, v: ops.concatenate([x, x * 2], axis=v), lambda x, v: torch.cat([x, x * 2], v),
+    ),
+    "repeat": ("axis", lambda ops, x, v: ops.repeat(x, 2, axis=v), lambda x, v: x.repeat_interleave(2, v)),
+    "split": ("axis", lambda ops, x, v: ops.split(x, 2, axis=v)[1], lambda x, v: x.tensor_split(2, v)[1]),
+    "split-at": ("axis", lambda ops, x, v: ops.split(x, [1], axis=v)[1], lambda x, v: x.tensor_split([1], v)[1]),
+    "sort": ("dim", lambda ops, x, v: ops.sort(x, dim=v)[0], lambda x, v: x.sort(v)[0]),
+    "sort-descending": (
+        "dim", lambda ops, x, v: ops.sort(x, dim=v, descending=True)[0], lambda x, v: x.sort(v, descending=True)[0],
+    ),
+    "gather": ("dim", _gather, lambda x, v: x.gather(v, torch.tensor(_GATHERED))),
+    "tril": ("k", lambda ops, x, v: ops.tril(x, k=v), lambda x, v: x.tril(v)),
+    "flatten-start": (
+        "start_dim", lambda ops, x, v: ops.flatten(x, start_dim=v), lambda x, v: x.flatten(start_dim=v),
+    ),
+    "flatten-end": ("end_dim", lambda ops, x, v: ops.flatten(x, end_dim=v), lambda x, v: x.flatten(end_dim=v)),
+}
+
+
+def _run_number(backend, name, value, upstream):
+    """Return the result of an operation and the gradient of its input."""
+    from lunarlearn.core.tensor import ops
+
+    x, = _lunar_args(backend, (_REDUCED,), (0,))
+    out = _NUMBER_OPS[name][1](ops, x, value)
+    out.backward(backend.xp.asarray(upstream))
+    return out.numpy(), backend.to_device(x.grad, "cpu")
+
+
+def _number(kind, value):
+    """Write a Python number as a NumPy number or as an array without axes."""
+    if kind == "cupy-0d":
+        import cupy
+
+        return cupy.array(value)
+    return {"numpy": np.int64, "numpy-uint8": np.uint8, "numpy-0d": np.array}[kind](value)
+
+
+def _number_type_fails(device, name, kind, value):
+    if kind == "cupy-0d":
+        return (device, name) != ("cpu", "tril")
+    if kind != "numpy-0d":
+        return False
+    changes_the_array = name.startswith("split") or name.startswith("flatten") and value < 0
+    return changes_the_array or device == "gpu" and name in ("repeat", "tril")
+
+
+def _number_type_cases():
+    """Combine the operations with the types of a number. A CuPy number may also come with a CPU tensor."""
+    for device in ("cpu", "gpu"):
+        for kind in ("numpy", "numpy-uint8", "numpy-0d", "cupy-0d"):
+            marks = [pytest.mark.gpu] if "cupy" in kind or device == "gpu" else []
+            for name in _NUMBER_OPS:
+                for value in (1,) if "uint" in kind else (1, -2):
+                    known = _xfail(_number_type_fails(device, name, kind, value), "K-681")
+                    yield pytest.param(
+                        device, name, kind, value, marks=marks + known, id=f"{device}-{name}-{kind}-{value}"
+                    )
+
+
+@pytest.mark.parametrize(
+    ("ops_backend", "name", "kind", "value"), list(_number_type_cases()), indirect=["ops_backend"]
+)
+def test_one_number_of_any_integer_type(ops_backend, name, kind, value):
+    """D-145: a NumPy number and an array without axes act like the Python number, and stay as they are."""
+    ref_x = to_torch(_REDUCED, requires_grad=True)
+    ref = _NUMBER_OPS[name][2](ref_x, value)
+    upstream = _upstreams((ref,), np.float64)[0]
+    ref.backward(to_torch(upstream))
+    expected = _run_number(ops_backend, name, value, upstream)
+    for result, reference in zip(expected, (ref, ref_x.grad), strict=True):
+        assert_close_torch(result, reference)
+    argument = _number(kind, value)
+    actual = _run_number(ops_backend, name, argument, upstream)
+    assert int(argument) == value
+    for result, reference in zip(actual, expected, strict=True):
+        assert result.shape == reference.shape
+        np.testing.assert_array_equal(result, reference)
+
+
+# The same operations without an axis, which then work on the flattened tensor.
+_FLATTENED = {
+    "concatenate": lambda x: torch.cat([x.flatten(), x.flatten() * 2]),
+    "repeat": lambda x: x.flatten().repeat_interleave(2),
+    "sort": lambda x: x.flatten().sort()[0],
+    "gather": lambda x: x.flatten()[_GATHERED.ravel()],
+}
+
+
+@pytest.mark.parametrize("name", _FLATTENED)
+def test_none_still_flattens(ops_backend, monkeypatch, name):
+    if name == "gather":
+        # Without an axis the index has one dimension.
+        call = partial(_gather, index=_GATHERED.ravel())
+        monkeypatch.setitem(_NUMBER_OPS, name, ("dim", call, None))
+    ref_x = to_torch(_REDUCED, requires_grad=True)
+    ref = _FLATTENED[name](ref_x)
+    upstream = _upstreams((ref,), np.float64)[0]
+    ref.backward(to_torch(upstream))
+    actual = _run_number(ops_backend, name, None, upstream)
+    for result, reference in zip(actual, (ref, ref_x.grad), strict=True):
+        assert_close_torch(result, reference)
+
+
+# scatter reads its axis only in forward, and accepted the right types before D-145.
+_REJECTING_OPS = {name: (argument, call) for name, (argument, call, _) in _NUMBER_OPS.items()} | {
+    "scatter": ("dim", lambda ops, x, v: ops.scatter(x, v, type(x)(_GATHERED, dtype="int64"), x * 2)),
+}
+_WRONG_NUMBERS = {
+    "true": True,
+    "false": False,
+    "bools-in-list": [True, False],
+    "bools-in-tuple": (True, False),
+    "numpy-bool": np.True_,
+    "bool-array": np.array(True),
+    "one-element-tuple": (1,),
+    "one-element-list": [1],
+    "one-element-array": np.array([1]),
+    "tuple": (0, 1),
+    "empty": (),
+    "fraction": 1.5,
+    "whole-float": 1.0,
+    "zero-float": 0.0,
+    "numpy-float": np.float64(1),
+    "float-array": np.array(1.0),
+    "string": "1",
+}
+
+
+def _wrong_number_problem(device, name, kind):
+    if kind in ("true", "false"):
+        # NumPy itself rejects them in two operations.
+        return None if device == "cpu" and name in ("concatenate", "repeat") else "K-682"
+    fails = {
+        ("cpu", "tril"): ("fraction", "whole-float", "zero-float", "numpy-float", "float-array"),
+        ("gpu", "tril"): ("fraction", "whole-float", "zero-float", "numpy-float", "numpy-bool"),
+        ("gpu", "concatenate"): (
+            "fraction", "whole-float", "zero-float", "numpy-float", "float-array", "numpy-bool", "bool-array",
+        ),
+        ("cpu", "flatten-end"): ("numpy-bool", "bool-array"),
+        ("gpu", "flatten-end"): ("numpy-bool", "bool-array"),
+    }
+    return "K-681" if kind in fails.get((device, name), ()) else None
+
+
+def _wrong_number_cases():
+    for device, marks in (("cpu", []), ("gpu", [pytest.mark.gpu])):
+        for name in _REJECTING_OPS:
+            for kind in _WRONG_NUMBERS:
+                problem = _wrong_number_problem(device, name, kind)
+                yield pytest.param(
+                    device, name, kind, marks=marks + _xfail(problem, problem), id=f"{device}-{name}-{kind}"
+                )
+
+
+@pytest.mark.parametrize(("ops_backend", "name", "kind"), list(_wrong_number_cases()), indirect=["ops_backend"])
+def test_wrong_numbers_fail_in_forward(ops_backend, name, kind):
+    from lunarlearn.core.tensor import ops
+
+    argument, call = _REJECTING_OPS[name]
+    value = _WRONG_NUMBERS[kind]
+    x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
+    values = [value]
+    if ops_backend.get_device() == "gpu" and isinstance(value, np.ndarray):
+        values.append(ops_backend.xp.asarray(value))
+    for wrong in values:
+        with pytest.raises(TypeError, match=rf"\b{argument}\b" if kind in ("true", "false") else None):
+            call(ops, x, wrong)
+
+
+@pytest.mark.parametrize("kind", ["python", "numpy-0d"])
+@pytest.mark.parametrize("name", [name for name in _REJECTING_OPS if name != "tril"])
+def test_number_out_of_range_fails_in_forward(ops_backend, name, kind):
+    """Any k is a valid diagonal of tril, so only the axes have a range."""
+    from lunarlearn.core.tensor import ops
+
+    x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
+    # stack counts the axes of its result.
+    rank = x.ndim + (name == "stack")
+    for value in (rank, -rank - 1):
+        with pytest.raises((IndexError, ValueError)):
+            _REJECTING_OPS[name][1](ops, x, value if kind == "python" else np.array(value))
+
+
+_WRONG_REPEATS = {
+    "fraction": 1.5,
+    "whole-float": 2.0,
+    "true": True,
+    "string": "2",
+    "fractions-in-list": [1.5, 2.7, 1],
+    "fraction-in-tuple": (1, 2.7, 1),
+    "bools-in-list": [True, False, True],
+    "float-array": np.array([1.5, 2.7, 1]),
+    "whole-float-array": np.array([1.0, 2.0, 1.0]),
+    "bool-array": np.array([True, False, True]),
+    "float-0d": np.array(1.5),
+    "bool-0d": np.array(True),
+}
+
+
+def _wrong_repeat_cases():
+    for device, marks in (("cpu", []), ("gpu", [pytest.mark.gpu])):
+        for kind in _WRONG_REPEATS:
+            # NumPy and CuPy already reject floating arrays.
+            known = _xfail(kind not in ("float-array", "whole-float-array", "float-0d"), "K-683")
+            yield pytest.param(device, kind, marks=marks + known, id=f"{device}-{kind}")
+
+
+@pytest.mark.parametrize("requires_grad", [False, True])
+@pytest.mark.parametrize(("ops_backend", "kind"), list(_wrong_repeat_cases()), indirect=["ops_backend"])
+def test_repeats_must_be_integers(ops_backend, kind, requires_grad):
+    """K-683: the backends round 2.7 down to 2 repetitions."""
+    from lunarlearn.core.tensor import ops
+
+    x = _lunar_tensor(ops_backend, _REDUCED, requires_grad=requires_grad)
+    repeats = _WRONG_REPEATS[kind]
+    if isinstance(repeats, np.ndarray):
+        repeats = ops_backend.xp.asarray(repeats)
+    with pytest.raises(TypeError):
+        ops.repeat(x, repeats, axis=0)
+
+
+@pytest.mark.parametrize("kind", ["tuple", "list", "numpy-numbers", "range", "array", "int8-array"])
+def test_integer_repeats(ops_backend, kind):
+    from lunarlearn.core.tensor import ops
+
+    counts = [0, 1, 2]
+    repeats = {
+        "tuple": tuple(counts),
+        "list": counts,
+        "numpy-numbers": list(np.array(counts)),
+        "range": range(3),
+        "array": ops_backend.xp.array(counts),
+        "int8-array": ops_backend.xp.array(counts, dtype="int8"),
+    }[kind]
+    x, = _lunar_args(ops_backend, (_REDUCED,), (0,))
+    ref_x = to_torch(_REDUCED, requires_grad=True)
+    out = ops.repeat(x, repeats, axis=0)
+    ref = ref_x.repeat_interleave(torch.tensor(counts), 0)
+    upstream = _upstreams((ref,), np.float64)[0]
+    out.backward(ops_backend.xp.asarray(upstream))
+    ref.backward(to_torch(upstream))
+    assert_close_torch(out, ref)
+    assert_close_torch(x.grad, ref_x.grad)

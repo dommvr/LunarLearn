@@ -1030,18 +1030,35 @@ _NUMBERS = {
     "renorm": lambda ops, x, v: ops.renorm(x, dim=v, maxnorm=0.5),
     "renorm-inf": lambda ops, x, v: ops.renorm(x, p=np.inf, dim=v, maxnorm=0.1),
     "flip": lambda ops, x, v: ops.flip(x, axis=v),
+    "stack": lambda ops, x, v: ops.stack([x, x * 2, x * 3], axis=v),
+    "concatenate": lambda ops, x, v: ops.concatenate([x, x * 2], axis=v),
+    "repeat": lambda ops, x, v: ops.repeat(x, 2, axis=v),
+    "split": lambda ops, x, v: ops.split(x, 2, axis=v)[0],
+    "sort": lambda ops, x, v: ops.sort(x, dim=v)[0],
+    "gather": lambda ops, x, v: ops.gather(x, v, type(x)([[0, 2, 1], [2, 2, 0], [1, 0, 0]], dtype="int64")),
+    "tril": lambda ops, x, v: ops.tril(x, k=v),
+    "flatten-start": lambda ops, x, v: ops.flatten(x, start_dim=v),
+    "flatten-end": lambda ops, x, v: ops.flatten(x, end_dim=v),
 }
+
+
+# Operations that read the array again in backward, or change it in forward. CuPy arrays fail in flatten too.
+_RAW_NUMBERS = ("stack", "concatenate", "repeat", "split", "sort", "gather", "tril")
 
 
 def _number_cases():
     for device, marks in (("cpu", []), ("gpu", [pytest.mark.gpu])):
         for name in _NUMBERS:
-            yield pytest.param(device, name, marks=marks, id=f"{device}-{name}")
+            for kind in ("numpy",) if device == "cpu" else ("numpy", "cupy"):
+                fails = name in _RAW_NUMBERS or kind == "cupy" and name.startswith("flatten")
+                known = [pytest.mark.xfail(strict=True, reason="K-681")] if fails else []
+                yield pytest.param(device, name, kind, marks=marks + known, id=f"{device}-{name}-{kind}")
 
 
-@pytest.mark.parametrize(("ops_device", "name"), list(_number_cases()), indirect=["ops_device"])
-def test_changed_number_keeps_the_gradient(lunar, ops_device, name):
-    axis = np.array(0)
+@pytest.mark.parametrize(("ops_device", "name", "kind"), list(_number_cases()), indirect=["ops_device"])
+def test_changed_number_keeps_the_gradient(lunar, ops_device, name, kind):
+    """K-655, K-681: the caller may write another axis into the array after the forward pass."""
+    axis = (np if kind == "numpy" else lunar.backend.backend.xp).array(0)
     grads = []
     for value in (0, axis):
         x = lunar.Tensor(np.random.default_rng(3).normal(size=(3, 3)), requires_grad=True)
@@ -1050,6 +1067,7 @@ def test_changed_number_keeps_the_gradient(lunar, ops_device, name):
         out.backward(lunar.backend.backend.xp.arange(1, 1 + out.size, dtype=out.dtype).reshape(out.shape))
         grads.append(lunar.backend.backend.to_device(x.grad, "cpu"))
         axis[...] = 0
+    assert np.any(grads[0])
     np.testing.assert_array_equal(grads[1], grads[0])
 
 
