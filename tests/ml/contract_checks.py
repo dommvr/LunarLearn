@@ -506,58 +506,23 @@ _X_MISSING[[0, 3, 4], [1, 0, 1]] = np.nan
 _CATEGORIES = np.array([[5.0], [-3.0], [2.0], [5.0], [9.0], [-3.0]])
 
 
-# K-659: no common input checks. Every class fails these checks.
-_NO_INPUT_CHECKS = {
-    name: "K-659"
-    for name in (
-        "check_input_containers",
-        "check_wrong_dimensions",
-        "check_empty_data",
-        "check_non_finite_data",
-        "check_gpu_input_containers",
-        "check_device_mismatch",
-    )
-}
-
-
-def _preprocessing(name, X=_X, methods=("transform",), xfail=(), **options):
-    return Contract(
-        name,
-        f"preprocessing.{name}",
-        TRANSFORMATION,
-        X,
-        methods=methods,
-        xfail=_NO_INPUT_CHECKS | dict(xfail),
-        **options,
-    )
+def _preprocessing(name, X=_X, methods=("transform",), **options):
+    return Contract(name, f"preprocessing.{name}", TRANSFORMATION, X, methods=methods, **options)
 
 
 _INVERTIBLE = ("transform", "inverse_transform")
-# K-659: one column is broadcast to all features, and a vector is reshaped to rows.
-_SCALER = {"check_vector_X": "K-659", "check_feature_count": "K-659"}
-# K-659: fit reads nothing, so transform accepts any data, also before fit.
-_STATELESS = _SCALER | {"check_not_fitted": "K-659"}
 
 REGISTRY = (
-    _preprocessing("StandardScaler", methods=_INVERTIBLE, xfail=_SCALER),
-    _preprocessing("MinMaxScaler", methods=_INVERTIBLE, xfail=_SCALER),
-    _preprocessing("MaxAbsScaler", methods=_INVERTIBLE, xfail=_SCALER),
-    _preprocessing("RobustScaler", methods=_INVERTIBLE, xfail=_SCALER),
-    _preprocessing("PolynomialFeatures", xfail={"check_feature_count": "K-659"}),
-    _preprocessing("Normalizer", xfail=_STATELESS),
-    _preprocessing("Binarizer", xfail=_STATELESS),
-    _preprocessing(
-        "Imputer",
-        X=_X_MISSING,
-        allows_nan=True,
-        xfail={"check_feature_count": "K-659", "check_fit_transform": "K-660"},
-    ),
+    _preprocessing("StandardScaler", methods=_INVERTIBLE),
+    _preprocessing("MinMaxScaler", methods=_INVERTIBLE),
+    _preprocessing("MaxAbsScaler", methods=_INVERTIBLE),
+    _preprocessing("RobustScaler", methods=_INVERTIBLE),
+    _preprocessing("PolynomialFeatures"),
+    _preprocessing("Normalizer"),
+    _preprocessing("Binarizer"),
+    _preprocessing("Imputer", X=_X_MISSING, allows_nan=True),
     _preprocessing("OneHotEncoder", X=_CATEGORIES, n_features=1),
     _preprocessing(
-        "LabelEncoder",
-        X=_CATEGORIES.astype(np.int64),
-        methods=_INVERTIBLE,
-        n_features=1,
-        xfail={"check_feature_count": "K-659", "check_fit_transform": "K-660"},
+        "LabelEncoder", X=_CATEGORIES.astype(np.int64), methods=_INVERTIBLE, n_features=1
     ),
 )

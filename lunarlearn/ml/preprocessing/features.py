@@ -1,5 +1,8 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, TransformMixin
+from lunarlearn.ml.base import (
+    Estimator, TransformMixin, _check_column, _check_fitted, _check_X, _encode_labels,
+    _find_categories, _whole_numbers,
+)
 from lunarlearn.core import Tensor
 import itertools
 
@@ -18,12 +21,26 @@ class PolynomialFeatures(Estimator, TransformMixin):
     Parameters
     ----------
     degree : int
-        Maximum degree of polynomial features.
+        Maximum degree of polynomial features, at least 1. Defaults to 2.
     include_bias : bool
-        If True, include a bias (all-ones) column as first feature.
+        If True (default), include a bias (all-ones) column as first feature.
     interaction_only : bool
         If True, only interaction features (no powers > 1 of a single feature).
-        That is, exponents are 0 or 1, and sum(exponents) <= degree.
+        That is, exponents are 0 or 1, and sum(exponents) <= degree. Defaults to False.
+
+    Attributes
+    ----------
+    n_input_features_ : int
+        Number of features d seen in fit.
+    n_output_features_ : int
+        Number of generated features.
+    powers_ : list of tuples (e_1, ..., e_d)
+        Exponents of every output feature, which is x_1^e_1 * ... * x_d^e_d.
+
+    Raises
+    ------
+    ValueError
+        If degree is below 1 or fractional.
     """
 
     def __init__(
@@ -32,8 +49,9 @@ class PolynomialFeatures(Estimator, TransformMixin):
         include_bias: bool = True,
         interaction_only: bool = False,
     ):
-        if degree < 1:
-            raise ValueError("degree must be >= 1.")
+        # int() alone would silently turn 2.7 into 2.
+        if degree < 1 or degree % 1 != 0:
+            raise ValueError(f"degree must be a whole number >= 1, got {degree}.")
 
         self.degree = int(degree)
         self.include_bias = bool(include_bias)
@@ -81,12 +99,27 @@ class PolynomialFeatures(Estimator, TransformMixin):
         return powers
 
     def fit(self, X: Tensor):
-        with backend.no_grad():
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
+        """
+        Generate the exponents for the number of features in X.
 
-            X_arr = X.data
-            _, n_features = X_arr.shape
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+
+        Returns
+        -------
+        PolynomialFeatures
+            The fitted transformer.
+
+        Raises
+        ------
+        ValueError
+            If X is empty, has a wrong shape, or has NaN or infinity.
+        RuntimeError
+            If X is on another device than the active backend.
+        """
+        with backend.no_grad():
+            _, n_features = _check_X(X).shape
 
             self.n_input_features_ = n_features
             self.powers_ = self._generate_powers(n_features)
@@ -95,20 +128,29 @@ class PolynomialFeatures(Estimator, TransformMixin):
         return self
 
     def transform(self, X: Tensor) -> Tensor:
+        """
+        Compute the polynomial features.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features)
+
+        Returns
+        -------
+        Tensor of shape (n_samples, n_output_features_)
+
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X is on another device than the active backend.
+        """
         xp = backend.xp
         with backend.no_grad():
-            if self.powers_ is None or self.n_input_features_ is None:
-                raise RuntimeError("PolynomialFeatures not fitted.")
-
-            if X.ndim == 1:
-                X = X.reshape(-1, self.n_input_features_)
-
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
+            _check_fitted(self, self.powers_)
+            X_arr = _check_X(X, self.n_input_features_)
             n_samples, n_features = X_arr.shape
-            if n_features != self.n_input_features_:
-                raise ValueError(
-                    f"Expected {self.n_input_features_} features, got {n_features}."
-                )
 
             n_out = self.n_output_features_
             out = xp.empty((n_samples, n_out), dtype=backend.DTYPE)
@@ -137,13 +179,25 @@ class PolynomialFeatures(Estimator, TransformMixin):
             return Tensor(out, dtype=backend.DTYPE)
 
 
-class LabelEncoder(Estimator):
+class LabelEncoder(Estimator, TransformMixin):
     """
     Encode target labels (or a single categorical feature) as integers 0..n_classes-1.
 
-    Parameters
+    Labels are whole numbers, also negative or with gaps. The code of a label is its
+    position among the sorted classes.
+
+    Attributes
     ----------
-    None
+    classes_ : array of shape (n_classes,)
+        Sorted distinct labels in the dtype of the labels. Whole floats become int64.
+
+    Examples
+    --------
+    >>> encoder = LabelEncoder()
+    >>> encoder.fit_transform([5, -3, 5, 9]).numpy()
+    array([1, 0, 1, 2])
+    >>> encoder.inverse_transform([2, 0]).numpy()
+    array([ 9, -3])
     """
 
     def __init__(self):
@@ -151,45 +205,89 @@ class LabelEncoder(Estimator):
         self.classes_: xp.ndarray | None = None
 
     def fit(self, y: Tensor):
-        xp = backend.xp
-        with backend.no_grad():
-            if y.ndim > 1:
-                y = y.reshape(-1)
+        """
+        Find the classes.
 
-            y_arr = y.data
-            classes = xp.unique(y_arr)
-            self.classes_ = classes
+        Parameters
+        ----------
+        y : Tensor, array or list of shape (n_samples,) or (n_samples, 1)
+
+        Returns
+        -------
+        LabelEncoder
+            The fitted encoder.
+
+        Raises
+        ------
+        ValueError
+            If y is empty, has several columns, fractional labels, or NaN or infinity.
+        RuntimeError
+            If y is on another device than the active backend.
+        """
+        with backend.no_grad():
+            self.classes_, _ = _encode_labels(_check_column(y))
 
         return self
 
     def transform(self, y: Tensor) -> Tensor:
-        xp = backend.xp
+        """
+        Encode labels.
+
+        Parameters
+        ----------
+        y : Tensor, array or list of shape (n_samples,) or (n_samples, 1)
+
+        Returns
+        -------
+        Tensor of shape (n_samples,), int64
+            Codes in 0..n_classes-1.
+
+        Raises
+        ------
+        ValueError
+            If y has a label that fit has not seen, or for the same reasons as in fit.
+        RuntimeError
+            If called before fit, or if y is on another device than the active backend.
+        """
         with backend.no_grad():
-            if self.classes_ is None:
-                raise RuntimeError("LabelEncoder not fitted.")
-
-            if y.ndim > 1:
-                y = y.reshape(-1)
-
-            y_arr = y.data
-            # map labels -> indices in classes_ via searchsorted
-            enc = xp.searchsorted(self.classes_, y_arr)
-            return Tensor(enc.astype(backend.DTYPE), dtype=backend.DTYPE)
+            _check_fitted(self, self.classes_)
+            _, codes = _encode_labels(_check_column(y), self.classes_)
+            return Tensor(codes, dtype=codes.dtype)
 
     def inverse_transform(self, y_enc: Tensor) -> Tensor:
+        """
+        Restore labels from their codes.
+
+        Parameters
+        ----------
+        y_enc : Tensor, array or list of shape (n_samples,) or (n_samples, 1)
+            Whole numbers in 0..n_classes-1.
+
+        Returns
+        -------
+        Tensor of shape (n_samples,)
+            Labels in the dtype of classes_.
+
+        Raises
+        ------
+        ValueError
+            If a code is fractional or out of range, or if y_enc is empty.
+        RuntimeError
+            If called before fit, or if y_enc is on another device than the active backend.
+        """
         with backend.no_grad():
-            if self.classes_ is None:
-                raise RuntimeError("LabelEncoder not fitted.")
+            _check_fitted(self, self.classes_)
+            codes = _whole_numbers(_check_column(y_enc, "y_enc"), "Encoded labels")
+            codes = codes.astype("int64", copy=False)
+            n_classes = len(self.classes_)
+            outside = (codes < 0) | (codes >= n_classes)
+            if outside.any():
+                raise ValueError(
+                    f"Encoded labels must be in the range [0, {n_classes - 1}], "
+                    f"got {codes[outside][0].item()}."
+                )
 
-            if y_enc.ndim > 1:
-                y_enc = y_enc.reshape(-1)
-
-            y_enc_arr = y_enc.data.astype("int64")
-            if y_enc_arr.min() < 0 or y_enc_arr.max() >= self.classes_.shape[0]:
-                raise ValueError("Encoded labels out of range for LabelEncoder.")
-
-            decoded = self.classes_[y_enc_arr]
-            return Tensor(decoded, dtype=backend.DTYPE)
+            return Tensor(self.classes_[codes], dtype=self.classes_.dtype)
 
 
 class OneHotEncoder(Estimator, TransformMixin):
@@ -203,7 +301,15 @@ class OneHotEncoder(Estimator, TransformMixin):
     Parameters
     ----------
     dtype : DTYPE-like
-        Output dtype.
+        Output dtype. Defaults to the backend dtype at the time the encoder is created.
+
+    Attributes
+    ----------
+    categories_ : array of shape (n_categories_,)
+        Sorted distinct values in the dtype of the data. Output column j stands for
+        categories_[j].
+    n_categories_ : int
+        Number of categories.
     """
 
     def __init__(self, dtype=None):
@@ -213,51 +319,61 @@ class OneHotEncoder(Estimator, TransformMixin):
         self.n_categories_: int | None = None
 
     def fit(self, X: Tensor):
+        """
+        Find the categories.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples,) or (n_samples, 1)
+
+        Returns
+        -------
+        OneHotEncoder
+            The fitted encoder.
+
+        Raises
+        ------
+        ValueError
+            If X is empty, has several columns, or has NaN or infinity.
+        RuntimeError
+            If X is on another device than the active backend.
+        """
         xp = backend.xp
         with backend.no_grad():
-            if X.ndim > 1:
-                if X.shape[1] != 1:
-                    raise ValueError(
-                        "OneHotEncoder currently supports only a single column."
-                    )
-                X = X.reshape(-1)
-
-            X_arr = X.data
-            cats = xp.unique(X_arr)
+            cats = xp.unique(_check_column(X, "X"))
             self.categories_ = cats
             self.n_categories_ = int(cats.shape[0])
 
         return self
 
     def transform(self, X: Tensor) -> Tensor:
+        """
+        Encode every value as a row with a single 1.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples,) or (n_samples, 1)
+
+        Returns
+        -------
+        Tensor of shape (n_samples, n_categories_)
+
+        Raises
+        ------
+        ValueError
+            If X has a value that fit has not seen, or for the same reasons as in fit.
+        RuntimeError
+            If called before fit, or if X is on another device than the active backend.
+        """
         xp = backend.xp
         with backend.no_grad():
-            if self.categories_ is None or self.n_categories_ is None:
-                raise RuntimeError("OneHotEncoder not fitted.")
-
-            if X.ndim > 1:
-                if X.shape[1] != 1:
-                    raise ValueError(
-                        "OneHotEncoder currently supports only a single column."
-                    )
-                X = X.reshape(-1)
-
-            X_arr = X.data
-            n_samples = X_arr.shape[0]
-
-            # map input values to category indices
-            idx = xp.searchsorted(self.categories_, X_arr)
-            # verify all values are known
-            if (idx < 0).any() or (idx >= self.n_categories_).any():
-                # searchsorted won't produce negatives but values not in cats
-                # may still map to positions where categories_ != X_arr.
-                mask_unknown = self.categories_[idx] != X_arr
-                if xp.any(mask_unknown):
-                    raise ValueError("Found unknown category in OneHotEncoder.transform.")
+            _check_fitted(self, self.categories_)
+            idx = _find_categories(_check_column(X, "X"), self.categories_)
+            n_samples = idx.shape[0]
 
             # build one-hot matrix
             out = xp.zeros((n_samples, self.n_categories_), dtype=self.dtype)
             rows = xp.arange(n_samples, dtype="int64")
-            out[rows, idx.astype("int64")] = 1
+            out[rows, idx] = 1
 
             return Tensor(out, dtype=self.dtype)

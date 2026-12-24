@@ -14,7 +14,6 @@ from tests.ml.contract_checks import (
 )
 
 _X = np.arange(12.0).reshape(6, 2)
-_K658 = pytest.mark.xfail(strict=True, reason="K-658")
 
 
 # ======================================================
@@ -99,7 +98,6 @@ _TRUE, _PREDICTED = np.array([0, 0, 0, 1, 1, 2]), np.array([0, 0, 0, 1, 0, 1])
 @pytest.mark.parametrize("container", _CONTAINERS)
 @pytest.mark.parametrize("dtype", [np.int32, np.int64, np.float64])
 @pytest.mark.parametrize("labels", [(0, 1, 2), (2, 5, 9), (-1, 1, 1), (0, 1, 1)], ids=str)
-@_K658
 def test_classifier_score_is_accuracy(lunar, labels, dtype, container):
     from lunarlearn.ml.base import ClassifierMixin
 
@@ -150,10 +148,7 @@ def _wrong_targets():
     }
     for mixin in ("ClassifierMixin", "RegressorMixin"):
         for name, y in cases.items():
-            # R2Score returns NaN for these targets.
-            fails = mixin == "RegressorMixin" and name in ("nan", "inf")
-            marks = pytest.mark.xfail(strict=True, reason="K-659") if fails else ()
-            yield pytest.param(mixin, y, marks=marks, id=f"{mixin}-{name}")
+            yield pytest.param(mixin, y, id=f"{mixin}-{name}")
 
 
 @pytest.mark.parametrize(("mixin", "y"), _wrong_targets())
@@ -164,11 +159,7 @@ def test_score_rejects_wrong_targets(lunar, mixin, y):
     assert_rejects(model.score, _tensor(_X), _tensor(y))
 
 
-@pytest.mark.parametrize(
-    "y",
-    [None, pytest.param(_TRUE, marks=_K658), pytest.param([1, 2], marks=_K658)],
-    ids=["none", "labels", "short"],
-)
+@pytest.mark.parametrize("y", [None, _TRUE, [1, 2]], ids=["none", "labels", "short"])
 def test_fit_predict_ignores_y(lunar, y):
     from lunarlearn.ml.base import ClusterMixin
 
@@ -186,7 +177,7 @@ def test_fit_transform_passes_arguments(lunar):
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("mixin", [pytest.param("ClassifierMixin", marks=_K658), "RegressorMixin"])
+@pytest.mark.parametrize("mixin", ["ClassifierMixin", "RegressorMixin"])
 @pytest.mark.parametrize("container", [*_CONTAINERS, "cupy"])
 def test_score_gpu(lunar, gpu, mixin, container):
     from lunarlearn.ml import base

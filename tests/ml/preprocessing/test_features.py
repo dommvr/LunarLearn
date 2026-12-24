@@ -6,9 +6,6 @@ from sklearn import preprocessing as sk
 
 from tests.helpers import _as_numpy
 
-_K658 = pytest.mark.xfail(strict=True, reason="K-658")
-_K660 = pytest.mark.xfail(strict=True, reason="K-660")
-_K699 = pytest.mark.xfail(strict=True, reason="K-699")
 _DEVICES = ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)]
 
 
@@ -47,7 +44,7 @@ def test_polynomial_features_match_sklearn(lunar, degree, include_bias, interact
     assert ours.n_output_features_ == reference.n_output_features_
 
 
-@pytest.mark.parametrize("degree", [0, -1, pytest.param(2.7, marks=_K699)])
+@pytest.mark.parametrize("degree", [0, -1, 2.7])
 def test_polynomial_features_wrong_degree(lunar, degree):
     from lunarlearn.ml.preprocessing import PolynomialFeatures
 
@@ -111,7 +108,6 @@ def test_label_encoder_values(lunar, dtype, device):
 
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("dtype", [np.int32, np.int64])
-@_K658
 def test_label_encoder_dtypes(lunar, dtype, device):
     # Codes index arrays, and restored labels keep the dtype of the labels.
     from lunarlearn.ml.preprocessing import LabelEncoder
@@ -125,14 +121,11 @@ def test_label_encoder_dtypes(lunar, dtype, device):
 
 
 def _unknown_cases():
-    """Return (encoder, label, device), with the cases that fail because of K-660 marked."""
+    """Return (encoder, label, device)."""
     for name in ("OneHotEncoder", "LabelEncoder"):
         for device in ("cpu", "gpu"):
             for label in _UNKNOWN:
                 marks = [pytest.mark.gpu] if device == "gpu" else []
-                # CuPy clips an index outside the array, so this one case is detected by luck.
-                if (name, device, label) != ("OneHotEncoder", "gpu", 99):
-                    marks.append(_K660)
                 yield pytest.param(name, label, device, marks=marks)
 
 
@@ -148,9 +141,7 @@ def test_unknown_category(lunar, name, label, device):
 
 
 @pytest.mark.parametrize("device", _DEVICES)
-@pytest.mark.parametrize(
-    "codes", [[-1], [0, 5], pytest.param([0.0, 1.7], marks=_K660)], ids=["low", "high", "fraction"]
-)
+@pytest.mark.parametrize("codes", [[-1], [0, 5], [0.0, 1.7]], ids=["low", "high", "fraction"])
 def test_label_encoder_wrong_codes(lunar, codes, device):
     from lunarlearn.ml.preprocessing import LabelEncoder
 
@@ -164,7 +155,6 @@ def test_label_encoder_wrong_codes(lunar, codes, device):
 
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("container", ["tensor", "numpy", "list"])
-@_K658
 def test_label_encoder_rejects_fractional_labels(lunar, container, device):
     # Classes are whole numbers (D-139, D-153). scikit-learn would encode 0.5 like any other value.
     from lunarlearn.ml.preprocessing import LabelEncoder
@@ -179,7 +169,6 @@ def test_label_encoder_rejects_fractional_labels(lunar, container, device):
 
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("dtype", [np.int32, np.int64, np.float64])
-@_K660
 def test_label_encoder_fit_transform(lunar, dtype, device):
     from lunarlearn.ml.preprocessing import LabelEncoder
 

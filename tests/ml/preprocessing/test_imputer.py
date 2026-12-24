@@ -7,7 +7,6 @@ from sklearn.impute import SimpleImputer
 from tests.helpers import _as_numpy
 
 _NAN = np.nan
-_K660 = pytest.mark.xfail(strict=True, reason="K-660")
 # Columns: skewed values, no missing values, a tie of two modes, an even number of values.
 _X = np.array(
     [
@@ -63,9 +62,7 @@ def test_column_without_values(lunar, strategy, fill_value):
     np.testing.assert_allclose(_as_numpy(ours.statistics_), _statistics(reference), rtol=1e-12)
 
 
-@pytest.mark.parametrize(
-    ("strategy", "fill_value"), [pytest.param(*case, marks=_K660) for case in _STRATEGIES]
-)
+@pytest.mark.parametrize(("strategy", "fill_value"), _STRATEGIES)
 def test_fit_transform(lunar, strategy, fill_value):
     ours, reference = _pair(strategy, fill_value)
     actual = ours.fit_transform(lunar.Tensor(_X))

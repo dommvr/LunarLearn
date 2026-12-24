@@ -65,13 +65,7 @@ def test_scaler_matches_sklearn(lunar, name, kwargs, attributes):
 # ======================================================
 # Constant and nearly constant columns
 # ======================================================
-_K660 = pytest.mark.xfail(strict=True, reason="K-660")
-_K700 = pytest.mark.xfail(strict=True, reason="K-700")
-_K699 = pytest.mark.xfail(strict=True, reason="K-699")
-_K697 = pytest.mark.xfail(strict=True, reason="K-697")
-
-
-@pytest.mark.parametrize("name", [pytest.param("StandardScaler", marks=_K660), *_SCALERS[1:]])
+@pytest.mark.parametrize("name", _SCALERS)
 # The mean of equal numbers may differ from them by rounding, e.g. for 0.1.
 @pytest.mark.parametrize("constant", [0.0, 5.0, 0.1, -12345.6])
 def test_constant_column_has_scale_one(lunar, name, constant):
@@ -92,10 +86,10 @@ def test_constant_column_has_scale_one(lunar, name, constant):
 @pytest.mark.parametrize(
     ("name", "attribute"),
     [
-        pytest.param("MinMaxScaler", "data_range_", marks=_K697),
+        ("MinMaxScaler", "data_range_"),
         ("MinMaxScaler", "data_min_"),
         ("MinMaxScaler", "data_max_"),
-        pytest.param("MaxAbsScaler", "max_abs_", marks=_K697),
+        ("MaxAbsScaler", "max_abs_"),
     ],
 )
 def test_attributes_describe_a_zero_column(lunar, name, attribute):
@@ -110,7 +104,7 @@ def test_attributes_describe_a_zero_column(lunar, name, attribute):
     )
 
 
-@pytest.mark.parametrize("name", [pytest.param("StandardScaler", marks=_K660), *_SCALERS[1:]])
+@pytest.mark.parametrize("name", _SCALERS)
 def test_small_units_are_not_constant(lunar, name):
     # A column in small units has a standard deviation of 1e-8, which is not a rounding error.
     ours, reference = _pair(name)
@@ -119,7 +113,7 @@ def test_small_units_are_not_constant(lunar, name):
     np.testing.assert_allclose(actual.numpy(), reference.fit_transform(values), rtol=1e-8, atol=1e-10)
 
 
-@pytest.mark.parametrize("name", [pytest.param("StandardScaler", marks=_K660), *_SCALERS[1:]])
+@pytest.mark.parametrize("name", _SCALERS)
 def test_single_sample(lunar, name):
     ours, reference = _pair(name)
     ours.fit(lunar.Tensor(_X[:1]))
@@ -147,7 +141,7 @@ def _shifted(samples):
         *((name, samples) for name in _SCALERS[1:] for samples in (50, 2000)),
         ("StandardScaler", 50),
         # Rounding errors of the float32 sum grow with the number of samples.
-        pytest.param("StandardScaler", 2000, marks=_K700),
+        ("StandardScaler", 2000),
     ],
 )
 def test_float32_with_offset(lunar, name, samples):
@@ -179,7 +173,7 @@ def test_float32_with_offset(lunar, name, samples):
     assert np.abs(restored.astype(np.float64) - values).max() <= 3 * _ULP
 
 
-@pytest.mark.parametrize("name", [pytest.param("StandardScaler", marks=_K660), *_SCALERS[1:]])
+@pytest.mark.parametrize("name", _SCALERS)
 def test_float32_constant_column_with_offset(lunar, name):
     # The rounded mean differs from the constant, so the computed variance is not exactly zero.
     lunar.set_dtype("float32")
@@ -201,8 +195,8 @@ def test_float32_constant_column_with_offset(lunar, name):
     ("name", "kwargs"),
     [
         ("MinMaxScaler", {"feature_range": (0.0, 0.5, 1.0)}),
-        pytest.param("MinMaxScaler", {"feature_range": (1.0, 0.0)}, marks=_K699),
-        pytest.param("MinMaxScaler", {"feature_range": (1.0, 1.0)}, marks=_K699),
+        ("MinMaxScaler", {"feature_range": (1.0, 0.0)}),
+        ("MinMaxScaler", {"feature_range": (1.0, 1.0)}),
         ("RobustScaler", {"quantile_range": (25.0,)}),
         ("RobustScaler", {"quantile_range": (75.0, 25.0)}),
         ("RobustScaler", {"quantile_range": (-1.0, 75.0)}),

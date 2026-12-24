@@ -1,16 +1,331 @@
+import operator
 from abc import ABC, abstractmethod
-from lunarlearn.train.metrics import R2Score, Accuracy
+from functools import reduce
+
+import numpy as np
+
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.core import Parameter, Tensor
 from lunarlearn.core.tensor import ensure_tensor
+from lunarlearn.train.metrics import R2Score
 
 
+# ======================================================
+# Input checks shared by all estimators
+# ======================================================
+def _to_tensor(values, name="X", dtype=None):
+    """
+    Convert user data to a tensor on the active device.
+
+    Parameters
+    ----------
+    values : Tensor, NumPy or CuPy array, or nested list
+        NumPy arrays and lists are host data and go to the active device. Tensors and CuPy
+        arrays are never moved between devices.
+    name : str
+        Name of the argument in error messages.
+    dtype : dtype, optional
+        Dtype of a new tensor. By default the data keep their own dtype, because float32
+        would merge the labels 2**24 and 2**24 + 1. A Tensor is returned unchanged.
+
+    Returns
+    -------
+    Tensor
+        The data. It may be the tensor of the user, so never write to it.
+
+    Raises
+    ------
+    ValueError
+        If the data are not real numbers, e.g. text.
+    RuntimeError
+        If the data are on another device than the active backend.
+    """
+    if isinstance(values, (Tensor, Parameter)):
+        values = ensure_tensor(values)
+    elif not backend.is_array(values):
+        values = np.asarray(values)
+    if values.dtype.kind not in "biuf":
+        raise ValueError(f"{name} must contain real numbers, got dtype {values.dtype}.")
+
+    tensor = ensure_tensor(values, dtype=values.dtype if dtype is None else dtype)
+    device = backend.get_device()
+    if tensor.device != device:
+        raise RuntimeError(
+            f"{name} is on {tensor.device}, but the active backend uses {device}. "
+            f"Move the data with Tensor.to('{device}') or call use_{tensor.device}() before fit."
+        )
+    return tensor
+
+
+def _to_column(values, name, dtype=None):
+    """Convert one value per sample, (n,) or (n, 1), to an array (n,). See _check_column."""
+    array = _to_tensor(values, name, dtype).data
+    if array.ndim not in (1, 2) or (array.ndim == 2 and array.shape[1] != 1):
+        # Flattening (n, k) would silently give k * n targets.
+        raise ValueError(f"{name} must have shape (n,) or (n, 1), got {array.shape}.")
+    if array.size == 0:
+        raise ValueError(f"{name} must have at least one sample, got shape {array.shape}.")
+    array = array.reshape(-1)
+    return array if dtype is None else array.astype(dtype, copy=False)
+
+
+def _to_matrix(X, n_features=None):
+    """Convert features to a matrix (n, d) of the backend dtype. See _check_X."""
+    X = _to_tensor(X, "X", backend.DTYPE).data
+    shape = X.shape
+    if X.ndim == 1:
+        X = X.reshape(-1, 1)  # (n,) -> (n, 1), one feature
+    if X.ndim != 2:
+        raise ValueError(f"X must have shape (n, d) or (n,), got {shape}.")
+    if X.size == 0:
+        raise ValueError(f"X must have at least one sample and one feature, got shape {shape}.")
+    if n_features is not None and X.shape[1] != n_features:
+        raise ValueError(
+            f"X must have {n_features} features, as in fit, got {X.shape[1]} (shape {shape}). "
+            "A vector (n,) holds n samples of one feature. Pass a single sample as (1, d)."
+        )
+    return X.astype(backend.DTYPE, copy=False)
+
+
+def _check_finite(allow_nan=False, **arrays):
+    """Raise ValueError if an array has NaN (unless allowed) or infinity. Keywords name the arrays."""
+    xp = backend.xp
+
+    def is_valid(array):
+        return (~xp.isinf(array) if allow_nan else xp.isfinite(array)).all()
+
+    # Integers are always finite.
+    arrays = {name: array for name, array in arrays.items() if array.dtype.kind == "f"}
+    if not arrays:
+        return
+    # An `if` on a GPU array waits for the GPU and copies the value to the host. Joining the
+    # results on the device first needs one such read for X and y together. Only an error
+    # needs more reads, to find the array to blame.
+    if reduce(operator.and_, map(is_valid, arrays.values())):
+        return
+    for name, array in arrays.items():
+        if not is_valid(array):
+            found = "infinity" if allow_nan else "NaN, infinity"
+            raise ValueError(
+                f"{name} contains {found} or a value too large for {array.dtype}. "
+                "Remove or replace these values before calling the estimator."
+            )
+
+
+def _check_X(X, n_features=None, allow_nan=False):
+    """
+    Check features and convert them to a matrix of the backend dtype.
+
+    One call reads one value from the GPU, see _check_finite.
+
+    Parameters
+    ----------
+    X : Tensor, array or list of shape (n, d) or (n,)
+        A vector is one feature, like (n, 1).
+    n_features : int, optional
+        Number of features seen in fit. Leave it out in fit.
+    allow_nan : bool
+        Whether NaN marks a missing value. Infinity is never allowed.
+
+    Returns
+    -------
+    array of shape (n, d)
+        Constant data without a graph. It may share memory with X, so never write to it.
+
+    Raises
+    ------
+    ValueError
+        If X has a wrong shape, no data, another number of features, or NaN or infinity.
+    RuntimeError
+        If X is on another device than the active backend.
+    """
+    X = _to_matrix(X, n_features)
+    _check_finite(allow_nan, X=X)
+    return X
+
+
+def _check_column(values, name="y"):
+    """
+    Check one value per sample, e.g. labels, and convert the values to a vector.
+
+    Parameters
+    ----------
+    values : Tensor, array or list of shape (n,) or (n, 1)
+    name : str
+        Name of the argument in error messages.
+
+    Returns
+    -------
+    array of shape (n,)
+        The values in their own dtype. It may share memory with the input, so never write to it.
+
+    Raises
+    ------
+    ValueError
+        If the values have a wrong shape, no data, or NaN or infinity.
+    RuntimeError
+        If the values are on another device than the active backend.
+    """
+    array = _to_column(values, name)
+    _check_finite(**{name: array})
+    return array
+
+
+def _check_same_length(n_samples, y):
+    """Raise ValueError unless there is one target for every sample of X."""
+    if len(y) != n_samples:
+        raise ValueError(
+            f"X and y must have the same number of samples, got {n_samples} and {len(y)}."
+        )
+
+
+def _check_X_y(X, y, labels=False):
+    """
+    Check the training data of a supervised estimator.
+
+    Both arrays need only one read from the GPU, see _check_finite.
+
+    Parameters
+    ----------
+    X : Tensor, array or list of shape (n, d) or (n,)
+    y : Tensor, array or list of shape (n,) or (n, 1)
+    labels : bool
+        If True, y keeps its dtype for _encode_labels. If False, y has the backend dtype.
+
+    Returns
+    -------
+    X : array of shape (n, d)
+    y : array of shape (n,)
+        Constant data without a graph. They may share memory with the input.
+
+    Raises
+    ------
+    ValueError
+        If X or y has a wrong shape, no data, or NaN or infinity, or their lengths differ.
+    RuntimeError
+        If X or y is on another device than the active backend.
+    """
+    X = _to_matrix(X)
+    y = _to_column(y, "y", None if labels else backend.DTYPE)
+    _check_same_length(len(X), y)
+    _check_finite(X=X, y=y)
+    return X, y
+
+
+def _check_fitted(estimator, state):
+    """Raise RuntimeError if state, an attribute that fit sets, is still None."""
+    if state is None:
+        name = type(estimator).__name__
+        raise RuntimeError(f"{name} is not fitted. Call {name}.fit before this method.")
+
+
+# ======================================================
+# Labels and categories
+# ======================================================
+def _whole_numbers(values, name="Labels"):
+    """Return integers unchanged and whole floats as int64. Fractions raise ValueError."""
+    if values.dtype.kind != "f":
+        return values
+    xp = backend.xp
+    fractional = values != xp.rint(values)
+    if fractional.any():
+        raise ValueError(f"{name} must be whole numbers, got {values[fractional][0].item()}.")
+    return values.astype(xp.int64)
+
+
+def _find_categories(values, categories):
+    """
+    Return the index of every value (n,) in the sorted categories (C,) as int64.
+
+    Raises ValueError for a value that is not a category.
+    """
+    xp = backend.xp
+    # searchsorted gives the place where the value would keep the order. This is the index of
+    # a known value, but a number between two categories gets the index of the next one, and a
+    # number above all of them gets C. Clip C before indexing (NumPy raises IndexError and CuPy
+    # wraps around), then compare: only a known value is equal to its category.
+    index = xp.minimum(xp.searchsorted(categories, values), len(categories) - 1)
+    unknown = categories[index] != values
+    if unknown.any():
+        raise ValueError(
+            f"Found unknown category {values[unknown][0].item()}. "
+            f"fit has seen {len(categories)} categories from {categories[0].item()} "
+            f"to {categories[-1].item()}."
+        )
+    return index.astype(xp.int64)
+
+
+def _encode_labels(y, classes=None):
+    """
+    Encode whole-number labels as 0, ..., C - 1 in the order of the sorted classes.
+
+    Parameters
+    ----------
+    y : array of shape (n,)
+        Labels from _check_X_y(..., labels=True) or _check_column. Whole floats become int64.
+    classes : array of shape (C,), optional
+        Classes from an earlier call. By default they are the distinct labels in y.
+
+    Returns
+    -------
+    classes : array of shape (C,)
+        Sorted classes in the dtype of the labels, so classes[codes] restores y.
+    codes : array of shape (n,), int64
+
+    Raises
+    ------
+    ValueError
+        If a label is fractional or is not in the given classes.
+    """
+    xp = backend.xp
+    y = _whole_numbers(y)
+    if classes is None:
+        classes = xp.unique(y)
+        return classes, xp.searchsorted(classes, y).astype(xp.int64)
+    return classes, _find_categories(y, classes)
+
+
+# ======================================================
+# Statistics
+# ======================================================
+def _column_mean(X):
+    """
+    Return the mean of every column of X (n, d) as an array (d,), also for large offsets.
+
+    NumPy uses accurate pairwise summation only along the fast axis of memory. Along axis 0
+    of a row-major matrix it adds the rows one after another. The partial sum of numbers near
+    1e4 soon exceeds 1e9, where neighboring float32 values differ by 64 or more, so every new
+    row is rounded to a multiple of this step and the errors add up. For 200 000 samples of
+    N(1e4, 1) the mean is off by 11.7.
+
+    The second pass repairs this. With m0 = mean(X), exactly
+
+        mean(X) = m0 + mean(X - m0),
+
+    and the differences are small, so their sum and its rounding errors are small too.
+    """
+    m0 = X.mean(axis=0)
+    return m0 + (X - m0).mean(axis=0)
+
+
+# ======================================================
+# Base class and mixins
+# ======================================================
 class Estimator(ABC):
-    """Base estimator with sklearn-like interface."""
+    """
+    Base estimator with sklearn-like interface.
+
+    Subclasses implement fit, which returns the estimator, and predict or transform. Data may
+    be tensors, NumPy or CuPy arrays, or lists. They are constants: no graph is recorded.
+    """
 
     @abstractmethod
     def fit(self, X, y=None):
+        """Learn from X of shape (n, d) and optional targets y of shape (n,). Return self."""
         raise NotImplementedError
 
     def predict(self, X):
+        """Return one prediction for every row of X of shape (n, d)."""
         raise NotImplementedError
 
 
@@ -19,13 +334,32 @@ class RegressorMixin:
 
     def score(self, X, y):
         """
-        Default R^2 score. Replace with your metrics if needed.
+        Return the coefficient of determination of the predictions,
+
+            R^2 = 1 - sum((y - y_pred)^2) / sum((y - mean(y))^2).
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n, d) or (n,)
+        y : Tensor, array or list of shape (n,) or (n, 1)
+
+        Returns
+        -------
+        float
+            1 for exact predictions, 0 for a constant prediction equal to mean(y). For
+            constant y it is 1 if the predictions are exact and 0 otherwise.
+
+        Raises
+        ------
+        ValueError
+            If y has a wrong shape or length, or NaN or infinity.
+        RuntimeError
+            If y is on another device than the active backend.
         """
-        X = ensure_tensor(X)
-        y = ensure_tensor(y)
-        metric = R2Score()
-        y_pred = self.predict(X)
-        return metric(y_pred, y)
+        y = _check_column(y)
+        y_pred = self.predict(ensure_tensor(X)).data
+        _check_same_length(len(y_pred), y)
+        return R2Score()(y_pred, y)
 
 
 class ClassifierMixin:
@@ -33,24 +367,46 @@ class ClassifierMixin:
 
     def score(self, X, y):
         """
-        Default accuracy.
+        Return the accuracy, the fraction of samples with the correct class.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n, d) or (n,)
+        y : Tensor, array or list of shape (n,) or (n, 1)
+            Whole-number labels, also negative or with gaps.
+
+        Returns
+        -------
+        float
+            Accuracy in [0, 1].
+
+        Raises
+        ------
+        ValueError
+            If y has a wrong shape or length, fractional labels, or NaN or infinity.
+        RuntimeError
+            If y is on another device than the active backend.
         """
-        X = ensure_tensor(X)
-        y = ensure_tensor(y)
-        metric = Accuracy()
-        y_pred = self.predict(X)
-        return metric(y_pred, y)
+        y = _whole_numbers(_check_column(y))
+        y_pred = self.predict(ensure_tensor(X)).data
+        _check_same_length(len(y_pred), y)
+        # The Accuracy metric needs class scores or labels 0, ..., C - 1. Here classes are
+        # arbitrary integers, and equality is all that accuracy needs.
+        return float((y_pred.reshape(-1) == y).mean())
 
 
 class ClusterMixin:
+    """Mixin adding fit_predict for clustering."""
+
     def fit_predict(self, X, y=None, **fit_params):
+        """
+        Fit on X of shape (n, d) and return the cluster of every sample as a Tensor (n,).
+
+        y is ignored. It exists so that all estimators can be called in the same way.
+        """
         X = ensure_tensor(X)
-        if y is None:
-            return self.fit(X, **fit_params).predict(X)
-        else:
-            y = ensure_tensor(y)
-            return self.fit(X, y, **fit_params).predict(X)
-        
+        return self.fit(X, **fit_params).predict(X)
+
 
 class TransformMixin:
     """
@@ -59,7 +415,10 @@ class TransformMixin:
     Provides:
     - fit_transform(X, **fit_params)
     """
+
     def fit_transform(self, X, **fit_params):
-        X = ensure_tensor(X)
+        """Fit on X and return transform(X). Keyword arguments go to fit."""
+        # Convert only once. The data keep their dtype, because LabelEncoder needs exact labels.
+        X = _to_tensor(X)
         self.fit(X, **fit_params)
         return self.transform(X)

@@ -20,7 +20,6 @@ def test_normalizer_matches_sklearn(lunar, norm):
 
 
 @pytest.mark.parametrize("norm", ["l1", "l2", "max"])
-@pytest.mark.xfail(strict=True, reason="K-698")
 def test_normalizer_small_rows(lunar, norm):
     # The norm of a row in small units is not zero, so the row still gets unit norm.
     from lunarlearn.ml.preprocessing.normalization import Normalizer
