@@ -1,0 +1,217 @@
+"""Scalers against scikit-learn: arguments, attributes, constant columns and float32."""
+
+import numpy as np
+import pytest
+from sklearn import preprocessing as sk
+
+from tests.helpers import _as_numpy
+
+# Columns with different scales and offsets, without constant columns.
+_RNG = np.random.default_rng(3)
+_X = _RNG.normal(size=(40, 4)) * [1.0, 250.0, 0.02, 3.0] + [0.0, -1e3, 5.0, 40.0]
+_NEW = _RNG.normal(size=(7, 4)) * [2.0, 400.0, 0.1, 5.0] + [1.0, -8e2, 5.0, 30.0]
+
+_CASES = [
+    ("StandardScaler", {}, ("mean_", "scale_")),
+    ("StandardScaler", {"with_mean": False}, ("scale_",)),
+    ("StandardScaler", {"with_std": False}, ("mean_",)),
+    ("StandardScaler", {"with_mean": False, "with_std": False}, ()),
+    ("MinMaxScaler", {}, ("data_min_", "data_max_", "data_range_", "scale_", "min_")),
+    ("MinMaxScaler", {"feature_range": (-2, 3)}, ("data_range_", "scale_", "min_")),
+    ("MinMaxScaler", {"feature_range": (5.0, 5.5)}, ("data_range_", "scale_", "min_")),
+    ("MaxAbsScaler", {}, ("max_abs_",)),
+    ("RobustScaler", {}, ("center_", "scale_")),
+    ("RobustScaler", {"with_centering": False}, ("scale_",)),
+    ("RobustScaler", {"with_scaling": False}, ("center_",)),
+    ("RobustScaler", {"with_centering": False, "with_scaling": False}, ()),
+    ("RobustScaler", {"quantile_range": (10.0, 65.0)}, ("center_", "scale_")),
+    ("RobustScaler", {"quantile_range": (0, 100)}, ("center_", "scale_")),
+]
+_IDS = [f"{name}-{'-'.join(map(str, kwargs.values())) or 'default'}" for name, kwargs, _ in _CASES]
+_SCALERS = ("StandardScaler", "MinMaxScaler", "MaxAbsScaler", "RobustScaler")
+
+
+def _pair(name, kwargs=None):
+    from lunarlearn.ml import preprocessing
+
+    kwargs = kwargs or {}
+    return getattr(preprocessing, name)(**kwargs), getattr(sk, name)(**kwargs)
+
+
+@pytest.mark.parametrize(("name", "kwargs", "attributes"), _CASES, ids=_IDS)
+def test_scaler_matches_sklearn(lunar, name, kwargs, attributes):
+    ours, reference = _pair(name, kwargs)
+    ours.fit(lunar.Tensor(_X))
+    reference.fit(_X)
+
+    # A disabled step has None in scikit-learn and a neutral array here, so only used
+    # attributes are compared.
+    for attribute in attributes:
+        actual = _as_numpy(getattr(ours, attribute))
+        np.testing.assert_allclose(
+            actual, getattr(reference, attribute), rtol=1e-12, err_msg=attribute
+        )
+    assert ours.n_features_ == reference.n_features_in_
+
+    for values in (_X, _NEW):
+        scaled = ours.transform(lunar.Tensor(values))
+        np.testing.assert_allclose(scaled.numpy(), reference.transform(values), rtol=1e-10, atol=1e-10)
+        # Scaled values of another origin, not only the output of transform.
+        restored = ours.inverse_transform(lunar.Tensor(values))
+        np.testing.assert_allclose(restored.numpy(), reference.inverse_transform(values), rtol=1e-10)
+        np.testing.assert_allclose(ours.inverse_transform(scaled).numpy(), values, rtol=1e-10)
+
+
+# ======================================================
+# Constant and nearly constant columns
+# ======================================================
+_K660 = pytest.mark.xfail(strict=True, reason="K-660")
+_K700 = pytest.mark.xfail(strict=True, reason="K-700")
+_K699 = pytest.mark.xfail(strict=True, reason="K-699")
+_K697 = pytest.mark.xfail(strict=True, reason="K-697")
+
+
+@pytest.mark.parametrize("name", [pytest.param("StandardScaler", marks=_K660), *_SCALERS[1:]])
+# The mean of equal numbers may differ from them by rounding, e.g. for 0.1.
+@pytest.mark.parametrize("constant", [0.0, 5.0, 0.1, -12345.6])
+def test_constant_column_has_scale_one(lunar, name, constant):
+    ours, reference = _pair(name)
+    values = _X[:, :2].copy()
+    values[:, 1] = constant
+    ours.fit(lunar.Tensor(values))
+    reference.fit(values)
+
+    if name != "MaxAbsScaler":  # Here a constant column has a scale unless it is zero.
+        assert _as_numpy(ours.scale_)[1] == 1
+    for data in (values, values + 1):
+        actual = ours.transform(lunar.Tensor(data))
+        np.testing.assert_allclose(actual.numpy(), reference.transform(data), rtol=1e-10, atol=1e-10)
+        np.testing.assert_allclose(ours.inverse_transform(actual).numpy(), data, rtol=1e-10, atol=1e-10)
+
+
+@pytest.mark.parametrize(
+    ("name", "attribute"),
+    [
+        pytest.param("MinMaxScaler", "data_range_", marks=_K697),
+        ("MinMaxScaler", "data_min_"),
+        ("MinMaxScaler", "data_max_"),
+        pytest.param("MaxAbsScaler", "max_abs_", marks=_K697),
+    ],
+)
+def test_attributes_describe_a_zero_column(lunar, name, attribute):
+    # The range and the maximum of the data are 0. Only the divisor is replaced by 1.
+    ours, reference = _pair(name)
+    values = _X[:, :2].copy()
+    values[:, 1] = 0
+    ours.fit(lunar.Tensor(values))
+    reference.fit(values)
+    np.testing.assert_allclose(
+        _as_numpy(getattr(ours, attribute)), getattr(reference, attribute), rtol=1e-12
+    )
+
+
+@pytest.mark.parametrize("name", [pytest.param("StandardScaler", marks=_K660), *_SCALERS[1:]])
+def test_small_units_are_not_constant(lunar, name):
+    # A column in small units has a standard deviation of 1e-8, which is not a rounding error.
+    ours, reference = _pair(name)
+    values = _X[:, :1] * 1e-8
+    actual = ours.fit(lunar.Tensor(values)).transform(lunar.Tensor(values))
+    np.testing.assert_allclose(actual.numpy(), reference.fit_transform(values), rtol=1e-8, atol=1e-10)
+
+
+@pytest.mark.parametrize("name", [pytest.param("StandardScaler", marks=_K660), *_SCALERS[1:]])
+def test_single_sample(lunar, name):
+    ours, reference = _pair(name)
+    ours.fit(lunar.Tensor(_X[:1]))
+    reference.fit(_X[:1])
+    np.testing.assert_allclose(
+        ours.transform(lunar.Tensor(_NEW)).numpy(), reference.transform(_NEW), rtol=1e-10, atol=1e-10
+    )
+
+
+# ======================================================
+# Float32 with a large offset
+# ======================================================
+_OFFSET = 1e4
+_ULP = float(np.spacing(np.float32(_OFFSET)))  # 2**-10
+
+
+def _shifted(samples):
+    values = np.random.default_rng(5).normal(size=(samples, 2)) * [1.0, 4.0] + _OFFSET
+    return values.astype(np.float32)
+
+
+@pytest.mark.parametrize(
+    ("name", "samples"),
+    [
+        *((name, samples) for name in _SCALERS[1:] for samples in (50, 2000)),
+        ("StandardScaler", 50),
+        # Rounding errors of the float32 sum grow with the number of samples.
+        pytest.param("StandardScaler", 2000, marks=_K700),
+    ],
+)
+def test_float32_with_offset(lunar, name, samples):
+    lunar.set_dtype("float32")
+    values = _shifted(samples)
+    ours, reference = _pair(name)
+    reference.fit(values.astype(np.float64))
+    expected = reference.transform(values.astype(np.float64))
+
+    ours.fit(lunar.Tensor(values))
+    actual = ours.transform(lunar.Tensor(values))
+    assert actual.dtype == np.float32
+
+    # The stored center is rounded to float32, which moves x - center by half a unit in the last
+    # place (ulp) of the offset. One ulp leaves the same margin for the other operations.
+    # MinMaxScaler computes x * scale + min, like scikit-learn, and both terms are about
+    # offset * scale. MaxAbsScaler gives values near 1.
+    scale = np.ones(2) if name == "MaxAbsScaler" else reference.scale_
+    if name == "MaxAbsScaler":
+        tolerance = 4 * np.finfo(np.float32).eps
+    elif name == "MinMaxScaler":
+        tolerance = 2 * _ULP * scale
+    else:
+        tolerance = _ULP / scale
+    error = np.abs(actual.numpy().astype(np.float64) - expected).max(axis=0)
+    assert (error <= tolerance).all(), f"error {error}, tolerance {tolerance}"
+
+    restored = ours.inverse_transform(actual).numpy()
+    assert np.abs(restored.astype(np.float64) - values).max() <= 3 * _ULP
+
+
+@pytest.mark.parametrize("name", [pytest.param("StandardScaler", marks=_K660), *_SCALERS[1:]])
+def test_float32_constant_column_with_offset(lunar, name):
+    # The rounded mean differs from the constant, so the computed variance is not exactly zero.
+    lunar.set_dtype("float32")
+    values = _shifted(50)
+    values[:, 1] = np.float32(10000.1)
+    ours, reference = _pair(name)
+    ours.fit(lunar.Tensor(values))
+    reference.fit(values.astype(np.float64))
+    new = values + np.float32(1)
+    actual = ours.transform(lunar.Tensor(new)).numpy()[:, 1]
+    expected = reference.transform(new.astype(np.float64))[:, 1]
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=2 * _ULP)
+
+
+# ======================================================
+# Arguments
+# ======================================================
+@pytest.mark.parametrize(
+    ("name", "kwargs"),
+    [
+        ("MinMaxScaler", {"feature_range": (0.0, 0.5, 1.0)}),
+        pytest.param("MinMaxScaler", {"feature_range": (1.0, 0.0)}, marks=_K699),
+        pytest.param("MinMaxScaler", {"feature_range": (1.0, 1.0)}, marks=_K699),
+        ("RobustScaler", {"quantile_range": (25.0,)}),
+        ("RobustScaler", {"quantile_range": (75.0, 25.0)}),
+        ("RobustScaler", {"quantile_range": (-1.0, 75.0)}),
+        ("RobustScaler", {"quantile_range": (25.0, 101.0)}),
+    ],
+)
+def test_wrong_arguments(lunar, name, kwargs):
+    # scikit-learn checks the arguments in fit, so both places are accepted.
+    from lunarlearn.ml import preprocessing
+
+    with pytest.raises(ValueError, match="range"):
+        getattr(preprocessing, name)(**kwargs).fit(lunar.Tensor(_X))
