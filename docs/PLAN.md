@@ -464,6 +464,7 @@ i iris, wine, diabetes z `sklearn.datasets` (tylko w testach).
 | F5.2a | T+N | `Trainer`: scheduler przypisany w trakcie `train()` działa od najbliższej epoki, także na warstwach i parametrach głowic DeepSupervision. `core/tensor/ops.py`: `epsilon` jako tablica jednoelementowa w `log_softmax`, ułamkowe granice wycinka na GPU (Z-196, D-151) | wzory schedulerów, pętla torch, ten sam wynik na CPU i GPU | K-690, K-691, K-692, K-693 | Codex · high, C: Claude Code · high |
 | F5.3 | T, N | Kontrakt D-139 w `ml/base.py` i `preprocessing` | `sklearn.preprocessing`, `sklearn.impute`, `sklearn.metrics` | K-658, K-659, K-660, K-697, K-698, K-699, K-700 | Codex · high, C: Claude Code · high |
 | F5.4 | T, N | `linear`: pięć estymatorów, AMP w `LogisticRegression` (Z-051). Osobny commit w `ml/base.py`: średnia kolumn dla milionów próbek i model na innym urządzeniu (Z-199, Z-200, D-154). Drugi osobny commit: `score` i `fit_transform` w `ml/base.py` oraz skalery (Z-201, D-155) | `sklearn.linear_model`, `sklearn.preprocessing`, NumPy w float64 | K-426, K-661, K-662, K-663, K-701–K-708, K-711, K-712 (LogisticRegression), K-713, K-714 | Codex · high, C: Claude Code · high |
+| F5.4a | T+N | `linear`: `eps` względne wobec skali cechy i precyzji typu, także dla kolumn liniowo zależnych (Z-205, D-158) | `sklearn.linear_model` na danych bez skali | K-715, K-716 | Codex · medium, bez osobnego C |
 | F5.5 | T, N | `tree`: podziały, `sample_weight`, `max_features` na podział, predykcja bez pętli po próbkach | `sklearn.tree` | K-664, K-665 | Codex · high, C: Claude Code · high |
 | F5.6 | T, N | `ensemble`: lasy, AdaBoost, gradient boosting | `sklearn.ensemble`, wzory SAMME i AdaBoost.R2 | K-666, K-667, K-668, K-669 | Codex · high, C: Claude Code · high |
 | F5.7 | T, N | `svm`, `naive_bayes`, `neighbors` | `sklearn.svm`, `sklearn.naive_bayes`, `sklearn.neighbors` | K-670, K-671 (KNN), K-710, K-712 (MultinomialNB) | Codex · high, C: Claude Code · high (opcjonalny) |
@@ -472,7 +473,7 @@ i iris, wine, diabetes z `sklearn.datasets` (tylko w testach).
 | F5.10 | R | Punkt kontrolny F5 i M4 → rozpisanie F6 | | | Claude Code · xhigh |
 
 **Zależności:** F5.0 pierwsze (krótszy STATUS.md i szybszy `pytest`). F5.1 → F5.1a (`_integers`, `_reduction_axis`) → wspólny przegląd F5.1-C. F5.1 i F5.2 nie zależą od siebie ani od `ml/`, ale idą przed nim, bo zamykają F4. F5.1a idzie przed F5.2, żeby `main` nie dostał niedziałającego `Tensor.var`. Po F5.2 i F5.2-C właściciel decyduje o merge
-`rework` → `main` (D-141). F5.2a idzie przed F5.3, ale merge nie musi na nie czekać (D-151). F5.3 → wszystkie dalsze (wspólne kontrole wejścia i `_encode_labels`). F5.5 → F5.6 (`sample_weight` i `max_features` drzew). F5.4N → F5.5–F5.9 (poprawki `ml/base.py`: `_column_mean`, `_check_fitted`, `score`, `fit_transform`, D-154, D-155). F5.7, F5.8 i F5.9 nie zależą od F5.5 i F5.6.
+`rework` → `main` (D-141). F5.2a idzie przed F5.3, ale merge nie musi na nie czekać (D-151). F5.3 → wszystkie dalsze (wspólne kontrole wejścia i `_encode_labels`). F5.5 → F5.6 (`sample_weight` i `max_features` drzew). F5.4N → F5.5–F5.9 (poprawki `ml/base.py`: `_column_mean`, `_check_fitted`, `score`, `fit_transform`, D-154, D-155). F5.4a idzie po F5.4N-C (te same pliki) i przed F5.5, ale żadne zadanie od niej nie zależy (D-158). F5.7, F5.8 i F5.9 nie zależą od F5.5 i F5.6.
 
 **Kryterium ukończenia fazy (M4):** każdy estymator z `ml/` ma testy wobec scikit-learn albo wzoru z publikacji i spełnia D-139 na CPU i GPU. K z tabeli są zamknięte, a `ml/` ma w STATUS.md §3
 co najmniej L2. Domyślny `pytest` mieści się w 2 min.
@@ -1345,9 +1346,46 @@ Zakres: commity z `git log --oneline --grep="^F5.4:"` i `git log --oneline --gre
 
 Oprócz punktów szablonu sprawdź:
 1. Losowe problemy (n < d, kolumny skorelowane, różne skale, float32) wobec scikit-learn: predykcje i wartość funkcji celu.
-2. LogisticRegression z różnymi optymalizatorami, `use_amp=False` przy włączonym AMP i ponowne `fit` na tym samym obiekcie (stan optymalizatora z poprzedniego dopasowania). K-714 nie ma testu: dopisz go (po dwóch `fit` stan ma tylko bieżące `W` i `b`).
+2. LogisticRegression z różnymi optymalizatorami, `use_amp=False` przy włączonym AMP i ponowne `fit` na tym samym obiekcie (stan optymalizatora z poprzedniego dopasowania). Brakujące testy opisuje punkt 5.
 3. Pamięć: `fit` nie trzyma grafu ani danych po zakończeniu.
 4. Test AMP pada po usunięciu `update_scale()` na kopii (Z-051).
+5. Dopisz dwa brakujące testy do tests/ml/linear/test_logistic_regression.py. F5.4N sprawdziło te zachowania tylko skryptem. Każdy test uruchom też na kopii z podanym uszkodzeniem: musi tam padać.
+   a) K-714: po dwóch `fit` z Adam `model.optimizer.state` ma dokładnie dwa klucze, bieżące `model.W` i `model.b`, a `model.optimizer` to inny obiekt niż po pierwszym `fit`. Drugi `fit` także z inną liczbą cech. Uszkodzenie: `fit` bez `self.optimizer = self.optim(self.lr)`.
+   b) `tol` po kroku odrzuconym przez AMP (`gpu`, fixture `amp`): skala początkowa tak duża, że pierwsze kroki dają nieskończone gradienty (w próbie 2^24), i dodatnie `tol`. Odrzucony krok nie zmienia wag, więc następna strata jest taka sama, ale trening ma trwać dalej:
+      kilka pierwszych kroków jest odrzuconych (skala spadła), `n_iter_` jest większe od ich liczby, a wagi nie są zerami. Uszkodzenie: `previous = value` niezależnie od `stepped`.
+6. Popraw dwa nieaktualne docstringi w testach, tylko tekst, bez zmian w asercjach i danych (wyjątek od AGENTS.md §5 pkt 11 przyjęty w D-158): `_tensors` w test_logistic_regression.py („Labels in arrays and lists fail today because of K-663”)
+   i nagłówek test_lasso_regression.py („K-661 stops every fit. Behind it, K-662 …”).
+Znane i zaplanowane w F5.4a (D-158): K-715 (`eps` bezwzględne dla cech o małej jednostce) i K-716 (NaN albo `LinAlgError` dla kolumn liniowo zależnych).
+```
+
+#### F5.4a — `eps` w `linear` względne wobec skali cechy (T+N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F5.4a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F5” w §6 oraz w docs/STATUS.md „F5.4N” w §1, D-139, D-157, D-158, K-715 i K-716.
+Zakres: tests/ml/linear/test_linear_regression.py, tests/ml/linear/test_lasso_regression.py, potem lunarlearn/ml/linear/ (`linear_regression.py`, `ridge_regression.py`, `utils.py` i docstringi `eps` w Lasso i ElasticNet).
+
+K-715: `eps=1e-12` jest bezwzględne, więc dla cech o małej jednostce działa jak dodatkowa kara L2. Cechy rzędu 1e-7 dają wagi za małe o 51%, bez ostrzeżenia.
+K-716: dla kolumn liniowo zależnych `eps` ginie w zaokrągleniu XᵀX i układ zostaje osobliwy: NaN na GPU bez ostrzeżenia, `LinAlgError` na CPU, a czasem skończone, ale złe predykcje. Dotyczy LinearRegression i Ridge z `alpha=0`.
+
+Kontrakt (D-158):
+- LinearRegression i Ridge: do przekątnej XᵀX dochodzi kara p_j = max(alpha, δ·(XᵀX)_jj), δ = max(eps, 10·eps_typu), gdzie eps_typu to `xp.finfo(dtype).eps`, a alpha = 0 w LinearRegression. Dla zerowej kolumny zamiast (XᵀX)_jj weź 1.
+  Maksimum zamiast sumy: `alpha` większe od δ·(XᵀX)_jj zostaje dokładnie takie, jakie podał użytkownik. Z sumą pada `test_ridge_matches_sklearn[wide-0.001-no-bias]`.
+- Lasso i ElasticNet: mianownik (XᵀX)_jj·(1 + eps) + l2, a dla zerowego mianownika 1 (waga wychodzi wtedy 0).
+- Argument `eps` w `fit` i jego wartość domyślna zostają, zmienia się znaczenie: względne wobec ‖x_j‖². Opisz to w docstringach.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki, xfail(strict=True) z właściwym K. Wyrocznia: scikit-learn w float64 na danych bez jednostki. Bez biasu i z biasem model jest niezmienniczy: dla X·u wagi to w/u, w Ridge z alpha·u², a w Lasso z alpha·u.
+1. K-715: cztery klasy, jednostki 1e7, 1e-5, 1e-7 i 1e-12, także inna jednostka w każdej kolumnie, float64 i float32, CPU i `gpu`: predykcje i wagi razy jednostka.
+2. K-716: LinearRegression i Ridge(alpha=0): zduplikowana kolumna, suma dwóch kolumn, kolumna zerowa i stała, więcej cech niż próbek, float32 i float64, CPU i `gpu`, różne jednostki kolumn. Wagi nie są jednoznaczne, więc porównuj predykcje na danych treningowych i sprawdź, że są skończone.
+   Błąd jest losowy (dziś pada 30–42 z 60 zbiorów w float32 i 5–19 w float64), więc w jednym teście sprawdź kilkanaście zbiorów, żeby xfail strict nie przeszedł przypadkiem.
+3. Ochrona: silnie skorelowane kolumny (0,99) w float32 dalej zgodne z wyrocznią, a Ridge z `alpha=1e-3` i cechami rzędu 1e3 bez zmian.
+Kontrola czułości: `eps` bezwzględne, suma zamiast maksimum, δ bez `eps_typu`, δ = 1000·eps_typu, zerowa kolumna bez zastępczej 1, l2 pomnożone przez (1 + eps) razem z alpha.
+
+COMMIT 2 — naprawa według kontraktu. Karę przekątnej wydziel do jednej prywatnej funkcji w `utils.py` dla LinearRegression i Ridge. W komentarzu wyjaśnij: zaokrąglenia XᵀX mają rozmiar eps_typu·(XᵀX)_jj, więc mniejsza kara w nich ginie.
+Sprawdzone na kopii w F5.4N (CPU i GTX 1060, po 60 zbiorów każdego rodzaju): bez NaN i `LinAlgError`, błąd predykcji do 3e-5 w float32 i 2e-11 w float64, a 493 testy `linear` i kontraktu przechodzą. Mnożnik 1 zostawia błąd 3,0 na GPU, a 100 daje w float32 dla kolumn skorelowanych 2e-4 zamiast 3e-5.
+Bez osobnego commita z optymalizacją: zmiana to kilka operacji na przekątnej.
+Na końcu `pytest`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Wdrożenie dopisz do D-139 i D-158.
 ```
 
 #### F5.5 — `tree` (T)
@@ -1637,7 +1675,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F5 i M4 (§4): uruchom każdy publiczny estymator `lunarlearn.ml` na CPU (float64 i float32) i GPU i porównaj ze scikit-learn własnym skryptem poza repo, bez kopiowania testów fazy.
   Protokół sondy F4.11 opisuje STATUS.md („Punkt kontrolny F4”). Wynik zapisz jako tabelę klasa → różnica;
-- sprawdź, czy K-224, K-426, K-647, K-653–K-693 i K-697–K-714 są zamknięte, a D-139–D-151 i D-153–D-157 wdrożone i opisane. K-694–K-696 czekają na pierwsze zadanie F7 (D-152): jeśli któreś zadanie F6 zmienia `Trainer` albo `SchedulerManager`, przenieś je do niego;
+- sprawdź, czy K-224, K-426, K-647, K-653–K-693 i K-697–K-716 są zamknięte, a D-139–D-151 i D-153–D-158 wdrożone i opisane. K-694–K-696 czekają na pierwsze zadanie F7 (D-152): jeśli któreś zadanie F6 zmienia `Trainer` albo `SchedulerManager`, przenieś je do niego;
 - oceń regułę D-147 (AGENTS.md §6.1a): zysk i koszt optymalizacji w F5 na podstawie tabel w STATUS.md i liczby błędów z przeglądów C. Kandydatów dla F6 i F7 podaje Z-191: zmierz tych z F6 w sondzie i wpisz do promptów, a tych z F7 dopisz do szkicu w §4;
 - sprawdź, czy merge `rework` → `main` po F5.2 został wykonany (D-141). Zaproponuj następny merge po F5. Sam go nie wykonuj;
 - sprawdź czas domyślnego `pytest` (limit 2 min, z xdist i bez), `pytest -m "slow and not gpu and not network"` i `pytest -m "gpu and not slow"`;
@@ -1816,3 +1854,4 @@ Commit: "W{n}: ...".
 | 2026-12-24 | F5.3N: Z-199 (K-701) i Z-200 (K-702). Oba w tabeli F5 i jako pierwszy, osobny commit w F5.4 i F5.4N, z zakresem poszerzonym o `ml/base.py`. F5.8 zależy od F5.4N. Zasada urządzenia modelu w zasadach fazy F5. F5.3N-C wymienia oba K jako znane, a F5.10 sprawdza też K-701, K-702 i D-154. | Właściciel przyjął obie propozycje (D-154). `_column_mean` i `_check_fitted` będą używane przez wszystkie rodziny, więc poprawka idzie przed nimi. Osobne zadanie dla dwóch krótkich funkcji byłoby za małe. |
 | 2026-12-24 | F5.3N-C: Z-201, Z-202 i Z-203. K-703–K-708 i K-711 jako drugi osobny commit w F5.4 i F5.4N, K-712 w F5.4 i F5.7, K-710 w F5.7, K-709 i identyfikatory z K-705 w F5.9. Zasady D-156 w zasadach fazy F5 i w promptach F5.4–F5.9. Porównanie kontenerów na GPU dla modeli losowych (Z-203) w F5.6. F5.5–F5.9 zależą od F5.4N. F5.10 sprawdza też K-703–K-712, D-155 i D-156. | Właściciel przyjął wszystkie trzy propozycje (D-155, D-156). K-703 daje po cichu złe wyniki na GPU, a `ml/base.py` używają wszystkie dalsze rodziny. Poprawki skalerów sprawdzono na kopii przed wpisaniem do promptu: prosta wersja z Z-201 psuła dokładność w float32, więc prompt podaje zmienioną. |
 | 2026-12-24 | F5.4: Z-204 (K-713 i K-714) w tabeli F5 i w prompcie F5.4N: centrowanie w LinearRegression i Ridge, wspólna funkcja centrowania dla czterech klas, nowy optymalizator w każdym `fit`. F5.4N-C dopisuje test K-714, a F5.10 sprawdza też K-713, K-714 i D-157. | Właściciel przyjął Z-204 zgodnie z rekomendacją (D-157). K-713 daje po cichu złe predykcje w float32, a Lasso i ElasticNet i tak dostają centrowanie w tym samym zadaniu. |
+| 2026-12-24 | F5.4N: nowe zadanie F5.4a (T+N, Z-205, K-715, K-716) w tabeli F5 i §6, po F5.4N-C i przed F5.5, bez osobnego C. F5.4N-C dostaje dwa brakujące testy (K-714, `tol` po kroku odrzuconym przez AMP) i poprawkę dwóch docstringów w testach. F5.10 sprawdza też K-715, K-716 i D-158. | Właściciel przyjął Z-205 i polecił dopisać brakujące testy (D-158). Wzór z Z-205 sprawdzono na kopii przed wpisaniem do promptu: psuł Ridge z małym `alpha`, a `eps` okazało się też za małe dla kolumn liniowo zależnych (K-716), więc prompt podaje zmienioną wersję. |
