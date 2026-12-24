@@ -495,3 +495,70 @@ def test_head_schedule_assigned_during_training(training, event):
     trainer.register_hook(event, assign)
     trainer.train([_batch(4)], epochs=4, train_amp=False)
     assert schedule.epochs == ([1, 2, 3] if event == "on_epoch_start" else [2, 3])
+
+
+# Review F5.2a-C (D-076): schedules that no test followed through train().
+
+
+@pytest.mark.parametrize("position", [2, 3, 4], ids=["model", "early", "late"])
+@pytest.mark.parametrize("owner", ["layer", "W"])
+def test_schedules_of_own_optimizers(training, owner, position):
+    """A layer or parameter can have its own optimizer, whose schedule must also step in a head."""
+    trainer, layers = training
+    batch = _batch(6)
+    weights = _initialized(trainer, layers, batch[0])
+    layer = layers[position]
+    own = SGD(0.2)
+    own.scheduler = LinearWarmup(own, "learning_rate", warmup_epochs=4, total_epochs=8)
+    (layer if owner == "layer" else layer.W).optimizer = own
+    rates = []
+    trainer.register_hook("on_batch_start", lambda trainer, **kwargs: rates.append(float(own.learning_rate)))
+    trainer.train([batch], epochs=4, train_amp=False)
+    assert rates == pytest.approx([0.05, 0.1, 0.15, 0.2])
+
+    scheduled = weights[position] if owner == "layer" else weights[position][:1]
+    for rate in (0.05, 0.1, 0.15, 0.2):
+        # Scales are relative to the rate 0.1 of the main optimizer.
+        _joint_sgd(weights[:3], weights[3:], [batch], scales=[(p, rate / 0.1) for p in scheduled])
+    for layer, expected in zip(layers, weights, strict=True):
+        assert_close_torch(layer.W, expected[0])
+        assert_close_torch(layer.b, expected[1])
+
+
+@pytest.mark.parametrize("event", ["on_train_start", "on_epoch_start", "on_epoch_end"])
+@pytest.mark.parametrize("owner", ["head", "global"])
+def test_loss_weight_schedule_assigned_during_training(training, tmp_path, owner, event):
+    """Saving registers schedules too, so the weights must not depend on it (K-692)."""
+    from lunarlearn.train.callbacks import ModelCheckpoint
+
+    first = 1 if event == "on_epoch_end" else 0
+    batch = _batch(4)
+    results = []
+    for saved in (False, True):
+        np.random.seed(0)
+        trainer, layers = _trainer()
+        ds = trainer.deep_supervision
+        target, attr, slot = {
+            "head": (ds.classifiers[0], "weight", "scheduler"),
+            "global": (ds, "global_weight", "global_scheduler"),
+        }[owner]
+        base = getattr(target, attr)
+
+        def assign(trainer, epoch=0, target=target, attr=attr, slot=slot, **kwargs):
+            if epoch == 0:
+                setattr(target, slot, LinearWarmup(target, attr, warmup_epochs=4, total_epochs=8))
+
+        values = []
+
+        def record(trainer, target=target, attr=attr, values=values, **kwargs):
+            values.append(float(getattr(target, attr)))
+
+        trainer.register_hook(event, assign)
+        trainer.register_hook("on_batch_start", record)
+        if saved:
+            trainer.callbacks.append(ModelCheckpoint(tmp_path / "run.npz", save_best_only=False))
+        trainer.train([batch], epochs=4, train_amp=False)
+        assert values == pytest.approx([base] * first + [base * (i + 1) / 4 for i in range(first, 4)])
+        results.append([p.data.copy() for layer in layers for p in (layer.W, layer.b)])
+    for plain, with_saving in zip(*results, strict=True):
+        np.testing.assert_array_equal(with_saving, plain)
