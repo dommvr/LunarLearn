@@ -25,7 +25,7 @@ from lunarlearn.nn.optim.optimizers import (
     AdaNorm, Adan, Lion, QHAdam, QHAdamW, Ranger, Ranger21,
     LAMB, SGD, AdaBound, AdaDelta, AdaGrad, Adam, AdamW, Nadam, RAdam, RAdamW, RMSProp, SGDMomentum,
 )
-from lunarlearn.nn.optim.schedulers import CosineAnnealing
+from lunarlearn.nn.optim.schedulers import CosineAnnealing, OneCycleLR
 from lunarlearn.nn.optim.schedulers.base_scheduler import BaseScheduler
 from tests.helpers import assert_close_torch, to_torch
 from tests.helpers.optimizers import (
@@ -1838,3 +1838,260 @@ def test_adam_resumes_from_numpy_scalars(lunar):
     resumed.load_state_dict(saved, param)
     for values in _SCALAR_GRADIENTS[2:]:
         _step_and_compare(resumed, reference, ((param, ref),), (values,))
+
+
+# ======================================================
+# Optimizers with the moment update of Adam (F4.10g)
+# ======================================================
+# Extra options next to _CUSTOM and _TORCH_CUSTOM. With beta2=0.9 rho_t passes 5 at step six.
+_ADAM_LIKE = {
+    AdamW: (dict(weight_decay=0.2), torch.optim.AdamW, dict(weight_decay=0.2)),
+    AdaBound: ({}, AdaBoundReference, {}),
+    Adan: (dict(beta3=0.8, weight_decay=0.2), AdanReference, dict(betas=(*_BETAS, 0.8), weight_decay=0.2)),
+    AdaNorm: (dict(rms_beta=0.4), AdaNormReference, dict(gamma=0.4)),
+    LAMB: ({}, LAMBReference, {}),
+    Nadam: ({}, torch.optim.NAdam, dict(momentum_decay=0.004)),
+    QHAdam: (dict(nu1=0.4, nu2=0.6), QHAdamReference, dict(nus=(0.4, 0.6))),
+    QHAdamW: (dict(nu1=0.4, nu2=0.6, weight_decay=0.2), QHAdamReference, dict(nus=(0.4, 0.6), weight_decay=0.2)),
+    RAdam: ({}, torch.optim.RAdam, {}),
+    RAdamW: (dict(weight_decay=0.2), torch.optim.RAdam, dict(decoupled_weight_decay=True, weight_decay=0.2)),
+    Ranger: (dict(k=2, alpha=0.25), RangerReference, dict(k=2, alpha=0.25)),
+    Ranger21: (dict(k=2, alpha=0.25, weight_decay=0.2, ema_decay=0.8), RangerReference,
+               dict(_RANGER21, k=2, alpha=0.25, weight_decay=0.2, ema_decay=0.8)),
+    Shampoo: (dict(update_freq=2), ShampooReference, dict(freq=2, graft="adam")),
+}
+
+
+def _adam_like(factory, refs):
+    """Build an optimizer from the table together with its independent reference."""
+    options, torch_factory, torch_options = _ADAM_LIKE[factory]
+    options = {**_CUSTOM, **options}
+    if factory is Shampoo:
+        options["beta"] = options.pop("beta1")
+    return factory(**options), torch_factory(refs, **{**_TORCH_CUSTOM, **torch_options})
+
+
+def _state_arrays(state):
+    """List every array buffer of one parameter, including Shampoo's matrix lists."""
+    values = [item for value in state.values() for item in (value if isinstance(value, list) else [value])]
+    return [value for value in values if backend.is_array(value)]
+
+
+def _tiny_model(pairs):
+    model = Module()
+    model.a, model.b = (param for param, _ in pairs)
+    return model
+
+
+@pytest.mark.parametrize("factory", list(_ADAM_LIKE))
+def test_adam_like_state_does_not_share_memory(lunar, precision, factory):
+    # Tied losses can hand one gradient array to two parameters.
+    pairs = [_parameter_pair(lunar, _WEIGHTS) for _ in range(2)]
+    optimizer, reference = _adam_like(factory, [ref for _, ref in pairs])
+    for gradient in _random_gradients(8, (2, 2)):
+        shared = backend.xp.asarray(gradient[0], dtype=backend.DTYPE)
+        original = shared.copy()
+        for param, ref in pairs:
+            param.master.grad = shared
+            ref.grad = to_torch(shared)
+        optimizer.step([param for param, _ in pairs])
+        reference.step()
+        backend.xp.testing.assert_array_equal(shared, original)
+        buffers = [array for param, _ in pairs for array in _state_arrays(optimizer.state[param])]
+        assert len(buffers) >= 4
+        arrays = [shared, *(param.data for param, _ in pairs), *buffers]
+        for i, a in enumerate(arrays):
+            for b in arrays[:i]:
+                assert not backend.xp.may_share_memory(a, b)
+        before = [array.copy() for array in buffers]
+        # zero_grad() drops the array, but user code may overwrite it instead.
+        shared[...] = 100
+        for old, new in zip(before, buffers, strict=True):
+            backend.xp.testing.assert_array_equal(old, new)
+        for param, ref in pairs:
+            assert_close_torch(param.data, ref)
+
+
+@pytest.mark.parametrize("factory", list(_ADAM_LIKE))
+def test_adam_like_snapshot_is_not_changed_by_later_steps(lunar, precision, factory):
+    pairs = (_parameter_pair(lunar, _WEIGHTS), _parameter_pair(lunar, -0.6))
+    optimizer, reference = _adam_like(factory, [ref for _, ref in pairs])
+    model = _tiny_model(pairs)
+    gradients = _random_gradients(8, (2, 2), ())
+    for values in gradients[:3]:
+        _step_and_compare(optimizer, reference, pairs, values)
+    saved = optimizer.state_dict(model)
+    expected = deepcopy(saved["state"])
+
+    def check_snapshot():
+        for name, entry in saved["state"].items():
+            assert entry.keys() == expected[name].keys()
+            for old, new in zip(_state_arrays(expected[name]), _state_arrays(entry), strict=True):
+                backend.xp.testing.assert_array_equal(old, new)
+
+    # First the optimizer that made the snapshot continues, then one that was loaded from it.
+    _step_and_compare(optimizer, reference, pairs, gradients[3])
+    check_snapshot()
+    saved = optimizer.state_dict(model)
+    expected = deepcopy(saved["state"])
+    resumed, _ = _adam_like(factory, [ref for _, ref in pairs])
+    resumed.load_state_dict(saved, model)
+    for values in gradients[4:]:
+        _step_and_compare(resumed, reference, pairs, values)
+    check_snapshot()
+
+
+@pytest.mark.parametrize("factory", list(_ADAM_LIKE))
+def test_adam_like_resumes_from_an_older_snapshot(lunar, precision, factory):
+    # Before F4.10g weight_decay was a 0-d array and NumPy arithmetic turned the buffers
+    # of a scalar parameter and the running norm into NumPy scalars.
+    pairs = (_parameter_pair(lunar, _WEIGHTS), _parameter_pair(lunar, -0.6))
+    optimizer, reference = _adam_like(factory, [ref for _, ref in pairs])
+    model = _tiny_model(pairs)
+    gradients = _random_gradients(8, (2, 2), ())
+    for values in gradients[:3]:
+        _step_and_compare(optimizer, reference, pairs, values)
+    saved = optimizer.state_dict(model)
+    if "weight_decay" in saved:
+        saved["weight_decay"] = backend.xp.array(saved["weight_decay"], dtype=backend.DTYPE)
+    for entry in saved["state"].values():
+        for key, value in entry.items():
+            if backend.device_of(value) == "cpu" and getattr(value, "shape", None) == ():
+                entry[key] = np.asarray(value)[()]
+    resumed, _ = _adam_like(factory, [ref for _, ref in pairs])
+    resumed.load_state_dict(saved, model)
+    for values in gradients[3:]:
+        _step_and_compare(resumed, reference, pairs, values)
+
+
+@pytest.mark.parametrize("factory", list(_ADAM_LIKE))
+def test_adam_like_shared_parameter_matches_reference(lunar, precision, factory):
+    model = Module()
+    model.first = Dense(3)
+    model.second = model.first
+    x = np.random.default_rng(8).normal(size=(5, 3)).astype(backend.DTYPE)
+    model.first(lunar.Tensor(x))
+    params = model.parameters(with_layer=True)
+    assert len(params) == 2
+    # A bias of shape (1, 3) is one vector for Ranger21 and Shampoo, so the reference is flat.
+    weight, bias = (
+        to_torch(data, requires_grad=True) for data in (model.first.W.data, model.first.b.data.reshape(-1))
+    )
+    optimizer, reference = _adam_like(factory, [weight, bias])
+    for _ in range(7):
+        optimizer.zero_grad(params)
+        weight.grad = bias.grad = None
+        (model.second(model.first(lunar.Tensor(x))) ** 2).mean().backward()
+        hidden = to_torch(x) @ weight.T + bias
+        (hidden @ weight.T + bias).square().mean().backward()
+        optimizer.step(params)
+        reference.step()
+        assert optimizer.state[model.first.W]["step"] == optimizer.t
+        assert_close_torch(model.first.W.data, weight)
+        assert_close_torch(model.first.b.data.reshape(-1), bias)
+
+
+def _set_schedule(reference, lr, beta1):
+    """Give the reference the rate and the momentum that a scheduler chose for this step."""
+    if isinstance(reference, ShampooReference):
+        reference.lr = lr
+        groups = reference.adam.param_groups
+    elif isinstance(reference, RangerReference):
+        groups = reference.core.param_groups
+        reference.decay *= lr / groups[0]["lr"]
+        groups[0]["lr"] = lr
+    elif isinstance(reference, torch.optim.Optimizer):
+        groups = reference.param_groups
+        groups[0]["lr"] = lr
+    else:
+        reference.lr = lr
+        reference.betas = (beta1, *reference.betas[1:])
+        return
+    groups[0]["betas"] = (beta1, groups[0]["betas"][1])
+
+
+@pytest.mark.parametrize("factory", list(_ADAM_LIKE))
+def test_adam_like_one_cycle_matches_reference(lunar, precision, factory):
+    pairs = (_parameter_pair(lunar, _WEIGHTS), _parameter_pair(lunar, [0.125, -0.5]))
+    optimizer, reference = _adam_like(factory, [ref for _, ref in pairs])
+    scheduler = OneCycleLR(optimizer, "learning_rate", max_value=0.05, total_steps=8)
+    name = "beta" if factory is Shampoo else "beta1"
+    seen = set()
+    for step, gradients in enumerate(_random_gradients(8, (2, 2), (2,))):
+        scheduler.step(step)
+        beta1 = float(getattr(optimizer, name))
+        seen.add(beta1)
+        _set_schedule(reference, float(optimizer.learning_rate), beta1)
+        _step_and_compare(optimizer, reference, pairs, gradients)
+    assert len(seen) > 5
+
+
+def test_adabound_without_convergence_is_adam(lunar, precision):
+    # gamma=0 keeps the bounds at 0 and infinity, so clipping never changes the rate.
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    optimizer = AdaBound(learning_rate=0.07, beta1=0.65, beta2=0.9, gamma=0.0, epsilon=0.0)
+    reference = torch.optim.Adam([pair[1]], lr=0.07, betas=_BETAS, eps=0.0)
+    with np.errstate(divide="ignore"):
+        for gradients in _random_gradients(6, (2, 2)):
+            _step_and_compare(optimizer, reference, (pair,), gradients)
+
+
+@pytest.mark.parametrize("nus", [(0.0, 1.0), (1.0, 0.0), (0.0, 0.0)], ids=str)
+def test_qhadam_zero_nus_match_reference(lunar, precision, nus):
+    # A weight of zero must remove a term instead of leaving its bias correction behind.
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    optimizer = QHAdam(**_CUSTOM, nu1=nus[0], nu2=nus[1])
+    reference = QHAdamReference([pair[1]], **_TORCH_CUSTOM, nus=nus)
+    for gradients in _random_gradients(6, (2, 2)):
+        _step_and_compare(optimizer, reference, (pair,), gradients)
+
+
+def test_ranger21_steps_after_an_ema_swap(lunar, precision):
+    # The swap exchanges the arrays themselves, so the next step writes into the former average.
+    pair = _parameter_pair(lunar, _WEIGHTS)
+    param, ref = pair
+    optimizer, reference = _adam_like(Ranger21, [ref])
+    for step, (gradient,) in enumerate(_random_gradients(9, (2, 2))):
+        if step in (2, 5, 6):
+            optimizer.swap_weights_with_ema([param])
+            with torch.no_grad():
+                weights = ref.clone()
+                ref.copy_(reference.ema[ref])
+                reference.ema[ref].copy_(weights)
+        _step_and_compare(optimizer, reference, (pair,), (gradient,))
+        average = optimizer.state[param]["ema"]
+        assert not backend.xp.may_share_memory(average, param.data)
+        assert_close_torch(average, reference.ema[ref])
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("factory", [
+    pytest.param(factory, marks=pytest.mark.xfail(strict=True, reason="K-652"))
+    for factory in (RAdam, RAdamW, Ranger, Ranger21)
+])
+def test_rectified_step_is_accurate_in_float32(lunar, device, factory):
+    # rho_t = rho_inf - 2t * beta2**t / (1 - beta2**t) subtracts two numbers near 2000 and
+    # leaves about 6 at step six. In float32 this alone costs three decimal digits.
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    backend.set_dtype("float32")
+    torch_factory, torch_kwargs = _DEFAULTS[factory]
+    options = {}
+    if factory in (Ranger, Ranger21):
+        # A synchronization at step six would average the first rectified update away.
+        options = dict(k=5)
+    values = 0.01 * np.array(_WEIGHTS)
+    param, ref = lunar.Parameter(values), torch.tensor(np.float32(values).astype("float64"), requires_grad=True)
+    optimizer = factory(learning_rate=0.1, **options)
+    reference = torch_factory([ref], **dict(torch_kwargs, lr=0.1, **options))
+    largest = 0.0
+    for step, (gradient,) in enumerate(_random_gradients(12, (2, 2)), start=1):
+        param.master.grad = backend.xp.asarray(gradient, dtype="float32")
+        ref.grad = torch.tensor(np.float32(gradient).astype("float64"))
+        optimizer.step([param])
+        reference.step()
+        expected = ref.detach().numpy()
+        largest = max(largest, np.abs(expected).max())
+        # Decay and the update each round the weights by at most half of eps * |w|.
+        error = np.abs(backend.to_device(param.data, "cpu") - expected).max()
+        assert error <= step * np.finfo("float32").eps * largest, f"step {step}"

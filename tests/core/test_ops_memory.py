@@ -4,6 +4,8 @@ A result never shares memory with an operand or with an array owned by the user.
 Changing a weight in place therefore leaves earlier results and `y.data` alone.
 """
 
+from copy import deepcopy
+
 import numpy as np
 import pytest
 import torch
@@ -872,3 +874,137 @@ def test_layouts_do_not_share_memory(lunar, precision, layout, samples):
             x = lunar.Tensor._from_result(view)
             x.requires_grad = True
             _assert_independent(lunar, operation, [x])
+
+
+# ======================================================
+# Lists of axes and widths, index tensors (K-650, K-651)
+# ======================================================
+# Lists that a backward rule reads again: the call, the input shape, the values and what the
+# caller writes over them before backward. A new value of the same length changes the gradient.
+_SEQUENCES = {
+    "transpose": (lambda ops, x, v: ops.transpose(x, v), (2, 3, 4), [1, 2, 0], [0, 1, 2]),
+    "pad": (lambda ops, x, v: ops.pad(x, v), (2, 3), [1, 2], [2, 1]),
+    "pad-nested": (lambda ops, x, v: ops.pad(x, v), (2, 3), [[1, 2], [0, 3]], [[2, 1], [3, 0]]),
+    "pad-reflect": (lambda ops, x, v: ops.pad(x, v, mode="reflect"), (3, 4), [[1, 2], [0, 3]], [[2, 1], [3, 0]]),
+    "pad-list-in-tuple": (lambda ops, x, v: ops.pad(x, (v, (0, 1))), (2, 3), [1, 2], [2, 1]),
+    "flip": (lambda ops, x, v: ops.flip(x, v), (3, 3), [0], [1]),
+    "roll-shift": (lambda ops, x, v: ops.roll(x, v, (0, 1)), (3, 4), [1, 2], [2, 1]),
+    "roll-axis": (lambda ops, x, v: ops.roll(x, (1, 2), v), (3, 4), [0, 1], [1, 0]),
+    "tile": (lambda ops, x, v: ops.tile(x, v), (2, 3), [2, 3], [3, 2]),
+    "im2col-kernel": (lambda ops, x, v: ops.im2col(x, v, 1), (2, 2, 4, 5), [2, 3], [3, 2]),
+    "im2col-stride": (lambda ops, x, v: ops.im2col(x, 2, v), (2, 2, 4, 5), [1, 2], [2, 1]),
+    "im2col-dilation": (lambda ops, x, v: ops.im2col(x, 2, 1, dilation=v), (2, 2, 4, 5), [1, 2], [2, 1]),
+    "col2im-kernel": (lambda ops, x, v: ops.col2im(x, (2, 2, 4, 5), v, 1), (12, 18), [2, 3], [3, 2]),
+    "col2im-stride": (lambda ops, x, v: ops.col2im(x, (2, 2, 4, 4), 2, v), (8, 12), [1, 2], [2, 1]),
+    "col2im-dilation": (lambda ops, x, v: ops.col2im(x, (2, 2, 4, 4), 2, 1, dilation=v), (8, 12), [1, 2], [2, 1]),
+    "transposed-shape": (
+        lambda ops, x, v: ops.col2im_transpose_gather(x, v, 2, 1, (2, 2, 3, 4)), (8, 12), [2, 3, 2, 3], [2, 3, 3, 2],
+    ),
+    "transposed-kernel": (
+        lambda ops, x, v: ops.col2im_transpose_gather(x, (2, 3, 2, 3), v, 1, (2, 2, 3, 5)), (12, 12), [2, 3], [3, 2],
+    ),
+    "transposed-stride": (
+        lambda ops, x, v: ops.col2im_transpose_gather(x, (2, 3, 2, 3), 2, v, (2, 2, 4, 4)), (8, 12), [2, 1], [1, 2],
+    ),
+    "transposed-padding": (
+        lambda ops, x, v: ops.col2im_transpose_gather(x, (2, 3, 2, 3), 2, 1, (2, 2, 3, 2), padding=v),
+        (8, 12), [0, 1], [1, 0],
+    ),
+    "transposed-dilation": (
+        lambda ops, x, v: ops.col2im_transpose_gather(x, (2, 3, 2, 3), 2, 1, (2, 2, 3, 5), dilation=v),
+        (8, 12), [1, 2], [2, 1],
+    ),
+    # CuPy accepts a list of axes here, NumPy rejects it.
+    "softmax": (lambda ops, x, v: ops.softmax(x, axis=v), (3, 3), [0], [1]),
+    "log_softmax": (lambda ops, x, v: ops.log_softmax(x, axis=v), (3, 3), [0], [1]),
+    "normalize": (lambda ops, x, v: ops.normalize(x, axis=v), (3, 3), [0], [1]),
+    "l2_normalize": (lambda ops, x, v: ops.l2_normalize(x, axis=v), (3, 3), [0], [1]),
+    "renorm": (lambda ops, x, v: ops.renorm(x, dim=v, maxnorm=0.5), (3, 3), [0], [1]),
+}
+_CUPY_ONLY = ("softmax", "log_softmax", "normalize", "l2_normalize", "renorm")
+_WINDOW_NAMES = ("im2col", "col2im", "transposed")
+
+
+def _sequence_cases():
+    """Combine the operations with the devices and argument types that their forward pass accepts."""
+    for device, marks in (("cpu", []), ("gpu", [pytest.mark.gpu])):
+        for name in _SEQUENCES:
+            if name in _CUPY_ONLY and device == "cpu" or name == "flip" and device == "gpu":
+                continue
+            # Window functions take a list but no array, except for the shape of the input.
+            only_list = name.startswith(_WINDOW_NAMES) and name != "transposed-shape"
+            for kind in ("list",) if only_list else ("list", "array"):
+                yield pytest.param(device, name, kind, marks=[*marks, pytest.mark.xfail(strict=True, reason="K-650")])
+
+
+def _overwrite(value, changed):
+    """Write new values into a list, a nested list or an array that an operation has read."""
+    if isinstance(value, list) and isinstance(value[0], list):
+        for inner, new in zip(value, changed, strict=True):
+            inner[:] = new
+    else:
+        value[:] = changed
+
+
+@pytest.mark.parametrize(("device", "name", "kind"), _sequence_cases())
+def test_changed_sequence_keeps_the_gradient(lunar, device, name, kind):
+    """K-650: the caller may reuse a list of axes, widths, shifts or repeats after the forward pass."""
+    call, shape, values, changed = _SEQUENCES[name]
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    grads = []
+    for reuse in (False, True):
+        x = lunar.Tensor(np.random.default_rng(3).normal(size=shape), requires_grad=True)
+        value = deepcopy(values) if kind == "list" else np.array(values)
+        out = call(lunar.ops, x, value)
+        if reuse:
+            _overwrite(value, changed)
+        out.backward(lunar.backend.backend.xp.arange(1, 1 + out.size, dtype=out.dtype).reshape(out.shape))
+        grads.append(lunar.backend.backend.to_device(x.grad, "cpu"))
+    assert np.any(grads[0])
+    np.testing.assert_array_equal(grads[1], grads[0])
+
+
+def _cross_entropy_layer(ops, x, index):
+    from lunarlearn.nn.loss import CrossEntropy
+
+    return CrossEntropy()(x, index)
+
+
+# Operations that read integer indices in backward: the call and the shape of the index.
+_INDEXED = {
+    "gather": (lambda ops, x, index: ops.gather(x, 1, index), (3, 1)),
+    "gather-flat": (lambda ops, x, index: ops.gather(x, None, index), (3,)),
+    "scatter": (lambda ops, x, index: ops.scatter(ops.zeros((3, 4)), 1, index, x[:, :1]), (3, 1)),
+    "scatter-flat": (lambda ops, x, index: ops.scatter(ops.zeros((3, 4)), None, index, x[0, :3]), (3,)),
+    "nll_loss": (lambda ops, x, index: ops.nll_loss(x, index), (3,)),
+    "cross_entropy": (lambda ops, x, index: ops.cross_entropy(x, index), (3,)),
+    "cross_entropy-axis": (lambda ops, x, index: ops.cross_entropy(x.transpose(1, 0), index, axis=0), (3,)),
+    "CrossEntropy": (_cross_entropy_layer, (3,)),
+}
+
+
+@pytest.mark.parametrize("dtype", ["int64", "int32"])
+@pytest.mark.parametrize("name", [
+    pytest.param(name, marks=pytest.mark.xfail(strict=True, reason="K-651")) for name in _INDEXED
+])
+def test_changed_index_tensor_keeps_the_gradient(lunar, ops_device, name, dtype):
+    """K-651: the caller may fill the tensor of labels with the next batch before backward."""
+    call, shape = _INDEXED[name]
+
+    def index():
+        return lunar.Tensor(np.reshape([0, 2, 3], shape), dtype=dtype)
+
+    kept, reused = index(), index()
+
+    def overwrite():
+        reused.data[...] = 1
+
+    expected = _gradient_after_reuse(lunar, call, kept, lambda: None)
+    actual = _gradient_after_reuse(lunar, call, reused, overwrite)
+    assert np.any(expected[1])
+    for result, reference in zip(actual, expected, strict=True):
+        np.testing.assert_array_equal(result, reference)
+    # The operation neither replaces nor changes the caller's tensor.
+    assert reused.dtype == np.dtype(dtype)
+    np.testing.assert_array_equal(lunar.backend.backend.to_device(kept.data, "cpu").ravel(), [0, 2, 3])
