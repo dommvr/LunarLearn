@@ -2092,3 +2092,19 @@ def test_rectified_step_is_accurate_in_float32(lunar, device, factory):
         # Decay and the update each round the weights by at most half of eps * |w|.
         error = np.abs(backend.to_device(param.data, "cpu") - expected).max()
         assert error <= step * np.finfo("float32").eps * largest, f"step {step}"
+
+
+@pytest.mark.parametrize(("factory", "options", "torch_factory", "torch_options"), [
+    pytest.param(Ranger21, dict(use_gc=False, use_clip=False, use_norm_loss=False), RangerReference,
+                 dict(weight_decay=0.01, ema_decay=0.999), id="Ranger21"),
+    pytest.param(Shampoo, dict(update_freq=1, graft="sgd"), ShampooReference, dict(eps=1e-12), id="Shampoo"),
+])
+def test_step_only_reads_an_unprocessed_gradient(lunar, precision, factory, options, torch_factory, torch_options):
+    # Without centralization and clipping Ranger21 works on the gradient array itself, and
+    # with graft="sgd" the whole step of a scalar in Shampoo is that array.
+    pairs = (_parameter_pair(lunar, _WEIGHTS), _parameter_pair(lunar, -0.6))
+    optimizer = factory(learning_rate=0.07, **options)
+    reference = torch_factory([ref for _, ref in pairs], lr=0.07, **torch_options)
+    for gradients in _random_gradients(7, (2, 2), ()):
+        # Also checks that param.grad still holds the values set before the step.
+        _step_and_compare(optimizer, reference, pairs, gradients)

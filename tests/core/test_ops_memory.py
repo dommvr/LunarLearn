@@ -1112,3 +1112,14 @@ def test_sequence_arguments_are_not_changed(lunar, ops_device, name):
     assert value == values
     for actual, expected in zip(*results, strict=True):
         np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("dtype", ["float64", "bool"])
+@pytest.mark.parametrize("name", ["gather", "scatter", "nll_loss", "cross_entropy", "CrossEntropy"])
+def test_index_array_must_have_an_integer_dtype(lunar, ops_device, name, dtype):
+    """Converting an index array for backward must not turn 1.5 or True into the index 1."""
+    call, shape = _INDEXED[name]
+    x = lunar.Tensor(np.ones((3, 4)), requires_grad=True)
+    index = lunar.backend.backend.xp.asarray(np.reshape([0, 1.5, 1], shape), dtype=dtype)
+    with pytest.raises((IndexError, TypeError), match="integer"):
+        call(lunar.ops, x, index)
