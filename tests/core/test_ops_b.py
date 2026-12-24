@@ -719,8 +719,6 @@ _NORMS = {f"norm-{order}": {"ord": order} for order in (2, np.inf, -np.inf)}
 _AXES_OPS = {name: {} for name in ("sum", "mean", "max", "min", "var", "std", "logsumexp")} | _NORMS
 _NORMALIZED = ("normalize", "l2_normalize")
 _SINGLE_AXIS = ("argmax", "argmin", "cumsum")
-_K654 = pytest.mark.xfail(strict=True, reason="K-654")
-_K675 = pytest.mark.xfail(strict=True, reason="K-675")
 
 
 def _sequence(kind, values):
@@ -746,14 +744,8 @@ def _axis_type_cases():
     for device, kind, marks in _device_kinds():
         for name in (*_AXES_OPS, *_NORMALIZED):
             for keepdims in (None,) if name in _NORMALIZED else (False, True):
-                # CuPy reads lists and NumPy arrays itself. Those calls fail only where a rule
-                # needs a tuple: in squeeze, in expand_dims and in the element count of mean.
-                accepted = kind in ("list", "numpy") and device == "gpu" and (
-                    name in _NORMALIZED or keepdims and name not in ("mean", "var", "std")
-                )
-                known = [] if kind == "tuple" or accepted else [_K654]
                 yield pytest.param(
-                    device, name, kind, keepdims, marks=marks + known, id=f"{device}-{name}-{kind}-{keepdims}"
+                    device, name, kind, keepdims, marks=marks, id=f"{device}-{name}-{kind}-{keepdims}"
                 )
 
 
@@ -783,9 +775,7 @@ def test_axis_types(ops_backend, name, kind, keepdims, axes):
 
 
 @pytest.mark.parametrize("name", [*_AXES_OPS, *_NORMALIZED])
-def test_empty_list_reduces_no_axes(ops_backend, request, name):
-    if ops_backend.get_device() == "cpu" or name not in _NORMALIZED:
-        request.applymarker(_K654)
+def test_empty_list_reduces_no_axes(ops_backend, name):
     spec = _SPECS[name.split("-")[0]]
     results = []
     for axis in ((), []):
@@ -801,8 +791,7 @@ def test_empty_list_reduces_no_axes(ops_backend, request, name):
 def _array_scalar_cases():
     for device, kind, marks in _device_kinds(("numpy", "cupy")):
         for name in (*_AXES_OPS, *_NORMALIZED, *_SINGLE_AXIS):
-            known = [] if kind == "numpy" and (device == "cpu" or name == "cumsum") else [_K654]
-            yield pytest.param(device, name, kind, marks=marks + known, id=f"{device}-{name}-{kind}")
+            yield pytest.param(device, name, kind, marks=marks, id=f"{device}-{name}-{kind}")
 
 
 @pytest.mark.parametrize(("ops_backend", "name", "kind"), list(_array_scalar_cases()), indirect=["ops_backend"])
@@ -827,8 +816,7 @@ def test_array_without_axes_is_a_number(ops_backend, name, kind):
 def _single_axis_cases():
     for device, kind, marks in _device_kinds(("list", "numpy", "cupy")):
         for name in _SINGLE_AXIS:
-            known = [_K654] if kind == "cupy" and name != "cumsum" else []
-            yield pytest.param(device, name, kind, marks=marks + known, id=f"{device}-{name}-{kind}")
+            yield pytest.param(device, name, kind, marks=marks, id=f"{device}-{name}-{kind}")
 
 
 @pytest.mark.parametrize("axes", [(1,), (0, 2)], ids=str)
@@ -855,10 +843,8 @@ def _roll_type_cases():
         # Both arguments of the same type, and each one next to a tuple.
         for shift_kind, axis_kind in dict.fromkeys([(kind, kind), (kind, "tuple"), ("tuple", kind)]):
             for shift, axis in _ROLLS:
-                shift_is_array = shift_kind == "cupy" and isinstance(shift, tuple)
-                known = [_K654] if shift_is_array or axis_kind == "cupy" else []
                 yield pytest.param(
-                    device, shift_kind, axis_kind, shift, axis, marks=marks + known,
+                    device, shift_kind, axis_kind, shift, axis, marks=marks,
                     id=f"{device}-{shift_kind}-{axis_kind}-{shift}-{axis}",
                 )
 
@@ -883,7 +869,7 @@ def test_roll_argument_types(ops_backend, shift_kind, axis_kind, shift, axis):
 @pytest.mark.parametrize(
     ("ops_backend", "kind"),
     [
-        pytest.param(device, kind, marks=marks + [_K654] * (kind == "cupy"), id=f"{device}-{kind}")
+        pytest.param(device, kind, marks=marks, id=f"{device}-{kind}")
         for device, kind, marks in _device_kinds()
     ],
     indirect=["ops_backend"],
@@ -920,7 +906,7 @@ _WRONG_AXES = {
 }
 
 
-def _wrong_cases(wrong, known):
+def _wrong_cases(wrong):
     cases = []
     for device, kind, marks in _device_kinds():
         for name, (value, error) in wrong.items():
@@ -929,20 +915,14 @@ def _wrong_cases(wrong, known):
             if single and kind != "tuple" or kind == "cupy" and "string" in name:
                 continue
             cases.append(pytest.param(
-                device, kind, value, error, marks=marks + known(device, kind, name, error), id=f"{device}-{kind}-{name}"
+                device, kind, value, error, marks=marks, id=f"{device}-{kind}-{name}"
             ))
     return cases
 
 
-def _known_axis_error(device, kind, name, error):
-    # NumPy rejects the list itself, before it looks at the axes.
-    rejected = kind == "cupy" or device == "cpu" and kind in ("list", "numpy")
-    return [_K654] if rejected and error is ValueError else []
-
-
 @pytest.mark.parametrize("name", [*_AXES_OPS, *_NORMALIZED])
 @pytest.mark.parametrize(
-    ("ops_backend", "kind", "value", "error"), _wrong_cases(_WRONG_AXES, _known_axis_error), indirect=["ops_backend"]
+    ("ops_backend", "kind", "value", "error"), _wrong_cases(_WRONG_AXES), indirect=["ops_backend"]
 )
 def test_wrong_axes_fail_in_forward(ops_backend, name, kind, value, error):
     args = _lunar_args(ops_backend, (_REDUCED,), (0,))
@@ -970,16 +950,9 @@ _WRONG_SHIFTS = {
 }
 
 
-def _known_shift_error(device, kind, name, error):
-    # int(1.5) and int("1") inside roll hide the wrong type.
-    if kind == "cupy":  # CuPy flattens a nested array of shifts.
-        return [_K654] if name == "nested" else []
-    return [_K675] if name not in ("nested", "too-many") else []
-
-
 @pytest.mark.parametrize(
     ("ops_backend", "kind", "value", "error"),
-    _wrong_cases(_WRONG_SHIFTS, _known_shift_error),
+    _wrong_cases(_WRONG_SHIFTS),
     indirect=["ops_backend"],
 )
 def test_wrong_shifts_fail_in_forward(ops_backend, kind, value, error):
@@ -993,8 +966,7 @@ def test_wrong_shifts_fail_in_forward(ops_backend, kind, value, error):
 @pytest.mark.parametrize(
     ("ops_backend", "kind", "value", "error"),
     # roll allows a repeated axis, as PyTorch does.
-    _wrong_cases({name: case for name, case in _WRONG_AXES.items() if "repeated" not in name},
-                 lambda device, kind, name, error: [_K654] if kind == "cupy" and error is ValueError else []),
+    _wrong_cases({name: case for name, case in _WRONG_AXES.items() if "repeated" not in name}),
     indirect=["ops_backend"],
 )
 def test_wrong_roll_axes_fail_in_forward(ops_backend, kind, value, error):

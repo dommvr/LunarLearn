@@ -94,6 +94,41 @@ def _own_sequence(value):
     return value.copy() if backend.is_array(value) else value
 
 
+def _integers(values, name):
+    """Return axes or shifts as Python numbers that the caller cannot change later.
+
+    The forward and the backward pass then read the same values, and NumPy and CuPy accept the
+    same arguments. NumPy, unlike CuPy, takes a tuple of axes but no list or array.
+
+    Args:
+        values (int, sequence of int, array or None): Axes or shifts. Arrays hold integers and
+            have at most one dimension.
+        name (str): Name of the argument for the error message.
+
+    Returns:
+        int, tuple of int or None: A number for a number or an array without axes, a tuple for
+        a list, a tuple or a one-dimensional array.
+
+    Raises:
+        TypeError: If a value is not an integer.
+    """
+    if values is None:
+        return None
+    given = values
+    if backend.is_array(values):
+        if values.dtype.kind not in "iu":
+            raise TypeError(f"{name} must contain integers, got an array of dtype {values.dtype}")
+        # Reading a CuPy array waits until the GPU finishes the work that is queued before it.
+        # Python numbers and NumPy arrays are already on the host, so they cost no such wait.
+        values = values.tolist()
+    try:
+        if isinstance(values, (tuple, list)):
+            return tuple(map(_axis_index, values))
+        return _axis_index(values)
+    except TypeError as exc:
+        raise TypeError(f"{name} must be an integer or a flat sequence of integers, got {given!r}") from exc
+
+
 def _slice_index(index, source, tracked=False):
     """Move NumPy mask and index arrays while keeping tensor transfers explicit."""
     if isinstance(index, (tuple, list)):
@@ -648,12 +683,16 @@ def norm(a: Tensor, ord=2, axis=None, keepdims=False, eps=1e-8) -> Tensor:
     Args:
         a (Tensor): Input tensor.
         ord (int or float, optional): Order of the norm. Default is 2.
-        axis (int or tuple, optional): Axis or axes along which to compute the norm.
+        axis (int, sequence of int or 1-D integer array, optional): Axis or axes along which to compute the norm.
         keepdims (bool, optional): Whether to keep reduced dimensions. Default is False.
         eps (float, optional): Constant inside the L2 square root. Default is 1e-8.
 
     Returns:
         Tensor: Norms with the reduced axes removed or retained at size one.
+
+    Raises:
+        TypeError: If `axis` contains a value that is not an integer.
+        ValueError: If an axis is repeated or outside the input rank.
     """
     return dispatch_amp("norm", _norm_impl, a, ord=ord, axis=axis, keepdims=keepdims, eps=eps)
 
@@ -664,13 +703,18 @@ def l2_normalize(a: Tensor, axis: int = -1, eps: float = 1e-8) -> Tensor:
     """
     L2-normalize tensor along specified axis.
     Equivalent to: a / (||a||_2 + eps)
+
     Args:
         a (Tensor): Input tensor.
-        axis (int or tuple, optional): Axis or axes along which to compute the norm.
+        axis (int, sequence of int or 1-D integer array, optional): Axis or axes along which to compute the norm.
         eps (float, optional): Small value to avoid division by zero. Default is 1e-8.
 
     Returns:
         Tensor: Normalized tensor with the same shape as `a`.
+
+    Raises:
+        TypeError: If `axis` contains a value that is not an integer.
+        ValueError: If an axis is repeated or outside the input rank.
     """
     return dispatch_amp("l2_normalize", _l2_normalize_impl, a, axis=axis, eps=eps)
 
@@ -1324,11 +1368,13 @@ def logical_not(a: Tensor) -> Tensor:
 # ============================================================
 
 def _reduction_axis(a, axis):
-    """Treat axis 0 or -1 of a scalar as a reduction over its single element.
+    """Convert the axes of a reduction to an int, a tuple of ints or None, see _integers.
 
-    A scalar has no axes, but PyTorch accepts these two. NumPy and CuPy accept them
-    only in some reductions, so every reduction replaces them with None.
+    A scalar has no axes, but PyTorch accepts 0 and -1 as a reduction over its single
+    element. NumPy and CuPy accept them only in some reductions, so every reduction
+    replaces them with None.
     """
+    axis = _integers(axis, "axis")
     return None if a.ndim == 0 and axis in (0, -1) else axis
 
 def _restore_reduced_axes(data, axis, keepdims):
@@ -1364,20 +1410,26 @@ def sum(a: Tensor, axis=None, keepdims=False) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        axis (int or tuple, optional): Axis/axes to reduce.
+        axis (int, sequence of int or 1-D integer array, optional): Axis/axes to reduce.
         keepdims (bool): Whether to retain reduced dims.
 
     Returns:
         Tensor: Summed tensor. Bool and integer inputs give int64.
+
+    Raises:
+        TypeError: If `axis` contains a value that is not an integer.
+        ValueError: If an axis is repeated or outside the input rank.
     """
     return dispatch_amp("sum", _sum_impl, a, axis=axis, keepdims=keepdims)
 
 def _cumsum_impl(a: Tensor, axis: int = -1) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
+    flattened = axis is None
+    axis = _reduction_axis(a, axis)
     dtype = xp.int64 if a.dtype.kind in "biu" else a.dtype
-    data = xp.cumsum(a.data, axis=_reduction_axis(a, axis), dtype=dtype)
-    if axis is not None:
+    data = xp.cumsum(a.data, axis=axis, dtype=dtype)
+    if not flattened:
         # The backend returns a one-element vector for a scalar.
         data = data.reshape(a.shape)
     out = Tensor._from_result(data, dtype)
@@ -1441,11 +1493,15 @@ def mean(a: Tensor, axis=None, keepdims=False) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        axis (int or tuple, optional): Axis/axes to reduce.
+        axis (int, sequence of int or 1-D integer array, optional): Axis/axes to reduce.
         keepdims (bool): Whether to retain reduced dims.
 
     Returns:
         Tensor: Mean tensor. Bool and integer inputs give the backend dtype.
+
+    Raises:
+        TypeError: If `axis` contains a value that is not an integer.
+        ValueError: If an axis is repeated or outside the input rank.
     """
     return dispatch_amp("mean", _mean_impl, a, axis=axis, keepdims=keepdims)
 
@@ -1484,12 +1540,16 @@ def max(a: Tensor, axis=None, keepdims=False):
 
     Args:
         a (Tensor): Input tensor.
-        axis (int or tuple, optional): Axis/axes to reduce.
+        axis (int, sequence of int or 1-D integer array, optional): Axis/axes to reduce.
         keepdims (bool): Whether to retain reduced dims.
 
     Returns:
         Tensor: Maximum values, NaN for slices that contain NaN. Tied extrema, or all NaN
             values of such a slice, share the gradient equally.
+
+    Raises:
+        TypeError: If `axis` contains a value that is not an integer.
+        ValueError: If an axis is repeated or outside the input rank.
     """
     return dispatch_amp("max", _max_impl, a, axis=axis, keepdims=keepdims)
 
@@ -1503,12 +1563,16 @@ def min(a: Tensor, axis=None, keepdims=False):
 
     Args:
         a (Tensor): Input tensor.
-        axis (int or tuple, optional): Axis/axes to reduce.
+        axis (int, sequence of int or 1-D integer array, optional): Axis/axes to reduce.
         keepdims (bool): Whether to retain reduced dims.
 
     Returns:
         Tensor: Minimum values, NaN for slices that contain NaN. Tied extrema, or all NaN
             values of such a slice, share the gradient equally.
+
+    Raises:
+        TypeError: If `axis` contains a value that is not an integer.
+        ValueError: If an axis is repeated or outside the input rank.
     """
     return dispatch_amp("min", _min_impl, a, axis=axis, keepdims=keepdims)
 
@@ -1567,6 +1631,7 @@ def argmin(a: Tensor, axis=None) -> Tensor:
 
 def _var_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
     a = ensure_tensor(a)
+    axis = _reduction_axis(a, axis)
     with _suppress_activation_hooks():
         mean_a = mean(a, axis=axis, keepdims=True)   # use autograd mean
         diff = a - mean_a
@@ -1583,16 +1648,21 @@ def var(a: Tensor, axis=None, keepdims=False) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        axis (int or tuple, optional): Axes to reduce.
+        axis (int, sequence of int or 1-D integer array, optional): Axes to reduce.
         keepdims (bool): Whether to retain reduced dimensions.
 
     Returns:
         Tensor: Variance along given axes.
+
+    Raises:
+        TypeError: If `axis` contains a value that is not an integer.
+        ValueError: If an axis is repeated or outside the input rank.
     """
     return dispatch_amp("var", _var_impl, a, axis=axis, keepdims=keepdims)
 
 def _std_impl(a: Tensor, axis=None, keepdims=False, eps=1e-8) -> Tensor:
     a = ensure_tensor(a)
+    axis = _reduction_axis(a, axis)
     with _suppress_activation_hooks():
         v = var(a, axis=axis, keepdims=keepdims)
         out = (v + eps) ** 0.5
@@ -1607,12 +1677,16 @@ def std(a: Tensor, axis=None, keepdims=False, eps=1e-8) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        axis (int or tuple, optional): Axes to reduce.
+        axis (int, sequence of int or 1-D integer array, optional): Axes to reduce.
         keepdims (bool): Whether to retain reduced dimensions.
         eps (float): Numerical stability.
 
     Returns:
         Tensor: Standard deviation along given axes.
+
+    Raises:
+        TypeError: If `axis` contains a value that is not an integer.
+        ValueError: If an axis is repeated or outside the input rank.
     """
     return dispatch_amp("std", _std_impl, a, axis=axis, keepdims=keepdims, eps=eps)
 
@@ -1650,11 +1724,15 @@ def logsumexp(a: Tensor, axis=None, keepdims=False) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        axis (int, tuple of int, or None): Axes to reduce. None reduces all axes.
+        axis (int, sequence of int or 1-D integer array, optional): Axes to reduce. None reduces all axes.
         keepdims (bool): Keep reduced axes with size one. Defaults to False.
 
     Returns:
         Tensor: log-sum-exp values.
+
+    Raises:
+        TypeError: If `axis` contains a value that is not an integer.
+        ValueError: If an axis is repeated or outside the input rank.
     """
     return dispatch_amp("logsumexp", _logsumexp_impl, a, axis=axis, keepdims=keepdims)
 
@@ -2261,7 +2339,7 @@ def flip(a: Tensor, axis=None) -> Tensor:
 def _roll_impl(a: Tensor, shift, axis=None) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
-    shift, axis = _own_sequence(shift), _own_sequence(axis)
+    shift, axis = _integers(shift, "shift"), _integers(axis, "axis")
     data = xp.roll(a.data, shift, axis=axis)
     out = Tensor._from_result(data, a.dtype)
     out.is_leaf = False
@@ -2270,7 +2348,7 @@ def _roll_impl(a: Tensor, shift, axis=None) -> Tensor:
     def _backward(grad_out):
         if grad_out is None or not a.requires_grad:
             return
-        inverse_shift = -shift if np.ndim(shift) == 0 else tuple(-value for value in shift)
+        inverse_shift = tuple(-value for value in shift) if isinstance(shift, tuple) else -shift
         a._accumulate_grad(xp.roll(grad_out, inverse_shift, axis=axis))
 
     _record_backward(out, _backward, a)
@@ -2282,11 +2360,17 @@ def roll(a: Tensor, shift, axis=None) -> Tensor:
 
     Args:
         a (Tensor): Input tensor.
-        shift (int or tuple of ints): Number of positions to shift. Positive values shift right.
-        axis (int or tuple of ints): Axis or axes along which to roll. Default: flattened tensor.
+        shift (int, sequence of int or 1-D integer array): Number of positions to shift.
+            Positive values shift right.
+        axis (int, sequence of int or 1-D integer array, optional): Axis or axes along which
+            to roll. The shifts of a repeated axis add up. Default: flattened tensor.
 
     Returns:
         Tensor: Tensor with the same shape as `a`, with elements rolled along the specified axes.
+
+    Raises:
+        TypeError: If a shift or an axis is not an integer.
+        ValueError: If an axis is outside the input rank, or the shifts cannot be broadcast to the axes.
     """
     return dispatch_amp("roll", _roll_impl, a, shift, axis=axis)
 
@@ -2751,7 +2835,6 @@ def _normalize_impl(a: Tensor, axis=None, epsilon=1e-8, *, name="normalize") -> 
     a = ensure_tensor(a)
     xp = _array_module(a)
     axis = _reduction_axis(a, axis)
-    axis = _own_sequence(axis)
     values = a.data.astype(backend.DTYPE) if a.dtype.kind in "biu" else a.data
     norm_value = _vector_norm(xp.abs(values), 2, axis)
     divisor = norm_value + epsilon
@@ -2780,11 +2863,15 @@ def normalize(a: Tensor, axis=None, epsilon=1e-8):
 
     Args:
         a (Tensor): Input tensor.
-        axis (int or tuple, optional): Axis or axes to normalize across.
+        axis (int, sequence of int or 1-D integer array, optional): Axis or axes to normalize across.
         epsilon (float, optional): Constant added to the norm. Defaults to 1e-8.
 
     Returns:
         Tensor: Normalized tensor with the same shape as `a`.
+
+    Raises:
+        TypeError: If `axis` contains a value that is not an integer.
+        ValueError: If an axis is repeated or outside the input rank.
     """
     return dispatch_amp("normalize", _normalize_impl, a, axis=axis, epsilon=epsilon)
 
@@ -3603,7 +3690,7 @@ def _nll_loss_impl(log_probs: Tensor, target: Tensor) -> Tensor:
         log_probs._accumulate_grad(grad)
 
     _record_backward(out, _backward, log_probs)
-    return _apply_activation_hooks(out, log_probs)
+    return _apply_activation_hooks(out, log_probs, target)
 
 def nll_loss(log_probs: Tensor, target: Tensor) -> Tensor:
     """

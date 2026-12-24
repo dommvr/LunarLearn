@@ -933,9 +933,8 @@ def _sequence_cases():
                 continue
             # Window functions take a list but no array, except for the shape of the input.
             only_list = name.startswith(_WINDOW_NAMES) and name != "transposed-shape"
-            known = [pytest.mark.xfail(strict=True, reason="K-654")] * (device == "cpu" and "normalize" in name)
             for kind in ("list",) if only_list else ("list", "array"):
-                yield pytest.param(device, name, kind, marks=marks + known)
+                yield pytest.param(device, name, kind, marks=marks)
 
 
 def _overwrite(value, changed):
@@ -985,10 +984,8 @@ def _extremum_axis_cases():
         for name in _EXTREMA:
             for kind in ("list", "numpy", "numpy-0d") + (("cupy", "cupy-0d") if device == "gpu" else ()):
                 for keepdims in (False, True):
-                    read_later = kind == "numpy-0d" if device == "cpu" else kind in ("list", "numpy") and keepdims
-                    known = pytest.mark.xfail(strict=True, reason="K-655" if read_later else "K-654")
                     yield pytest.param(
-                        device, name, kind, keepdims, marks=[*marks, known], id=f"{device}-{name}-{kind}-{keepdims}"
+                        device, name, kind, keepdims, marks=marks, id=f"{device}-{name}-{kind}-{keepdims}"
                     )
 
 
@@ -1033,11 +1030,7 @@ _NUMBERS = {
 
 
 @pytest.mark.parametrize("name", _NUMBERS)
-def test_changed_number_keeps_the_gradient(lunar, request, ops_device, name):
-    if ops_device == "gpu" and name in ("sum", "mean", "roll-axis"):
-        request.applymarker(pytest.mark.xfail(strict=True, reason="K-654"))
-    elif not name.startswith("roll"):
-        request.applymarker(pytest.mark.xfail(strict=True, reason="K-655"))
+def test_changed_number_keeps_the_gradient(lunar, ops_device, name):
     axis = np.array(0)
     grads = []
     for value in (0, axis):
@@ -1159,10 +1152,7 @@ def test_scatter_copies_the_index_only_for_the_source(lunar, ops_device, monkeyp
 
 
 @pytest.mark.parametrize("tracked", [False, True])
-@pytest.mark.parametrize("name", [
-    pytest.param(name, marks=[pytest.mark.xfail(strict=True, reason="K-653")] if name == "nll_loss" else [])
-    for name in _INDEXED
-])
+@pytest.mark.parametrize("name", _INDEXED)
 def test_index_tensor_hook_runs_once(lunar, ops_device, name, tracked):
     """The copy for backward must not replace the tensor that holds the activation hooks."""
     call, shape = _INDEXED[name]
