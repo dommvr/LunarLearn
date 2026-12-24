@@ -1370,6 +1370,33 @@ def test_coefficients_with_axes_can_change(lunar, ops_device, name, reference, s
     assert_close_torch(x.grad, ref_x.grad)
 
 
+@pytest.mark.parametrize("shape", [(4,), (3, 4)], ids=str)
+def test_changed_gamma_keeps_the_gradient_of_the_target(lunar, ops_device, shape):
+    """Backward reads gamma again also when only the target of focal needs a gradient."""
+    from lunarlearn.core.backend import backend
+
+    values = np.random.default_rng(6).uniform(0.5, 2.5, size=shape)
+    ref_target = to_torch(_FOCAL_TARGET, requires_grad=True)
+    losses = torch.nn.functional.binary_cross_entropy_with_logits(
+        to_torch(_COEFFICIENT_INPUT), ref_target, reduction="none"
+    )
+    ((1 - torch.exp(-losses)) ** to_torch(values) * losses).mean().backward()
+    target = lunar.Tensor(_FOCAL_TARGET, requires_grad=True)
+    gamma = backend.xp.array(values)
+    out = lunar.ops.focal(lunar.Tensor(_COEFFICIENT_INPUT), target, gamma=gamma)
+    gamma[...] = 7
+    out.backward()
+    assert_close_torch(target.grad, ref_target.grad)
+
+
+@pytest.mark.parametrize("convert", [np.ndarray.tolist, np.array], ids=["list", "array"])
+def test_elu_accepts_input_that_is_not_a_tensor(lunar, ops_device, convert):
+    """The check whether alpha must be copied runs before the elementwise operation creates a tensor."""
+    alpha = np.array([0.5, 1.0, 2.0, 3.0])
+    out = lunar.ops.elu(convert(_COEFFICIENT_INPUT), lunar.backend.backend.xp.asarray(alpha))
+    assert_close_torch(out, _torch_elu(to_torch(_COEFFICIENT_INPUT), to_torch(alpha)))
+
+
 @pytest.mark.parametrize("name", ["elu", "focal"])
 def test_coefficients_are_copied_only_for_backward(lunar, name):
     """K-649 for alpha and gamma: one copy of an array with gradients and none without them."""
