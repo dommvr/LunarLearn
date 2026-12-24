@@ -1006,3 +1006,109 @@ def test_changed_index_tensor_keeps_the_gradient(lunar, ops_device, name, dtype)
     # The operation neither replaces nor changes the caller's tensor.
     assert reused.dtype == np.dtype(dtype)
     np.testing.assert_array_equal(lunar.backend.backend.to_device(kept.data, "cpu").ravel(), [0, 2, 3])
+
+
+@pytest.mark.parametrize("kind", ["tensor", "array", "host"])
+@pytest.mark.parametrize("name", _INDEXED)
+def test_index_is_copied_once_only_for_backward(lunar, ops_device, monkeypatch, name, kind):
+    """K-651 needs one copy of the indices with gradients and none without them."""
+    from lunarlearn.core.tensor import ops
+
+    call, shape = _INDEXED[name]
+    values = np.reshape([0, 2, 3], shape)
+    index = values if kind == "host" else lunar.backend.backend.xp.asarray(values)
+    if kind == "tensor":
+        index = lunar.Tensor(index, dtype=index.dtype)
+    source = index.data if kind == "tensor" else index
+    copied, wrapped = [], []
+    own_argument, constructor = ops._own_argument, lunar.Tensor.__init__
+
+    def record(value, *args, **kwargs):
+        result = own_argument(value, *args, **kwargs)
+        copied.append(not _overlap(source, result))
+        return result
+
+    def construct(tensor, data, *args, **kwargs):
+        constructor(tensor, data, *args, **kwargs)
+        wrapped.append(tensor.dtype.kind)
+
+    monkeypatch.setattr(ops, "_own_argument", record)
+    monkeypatch.setattr(lunar.Tensor, "__init__", construct)
+    # A NumPy index always moves to the GPU, which is the only copy that it needs.
+    moved = kind == "host" and ops_device == "gpu"
+    for tracked in (False, True):
+        x = lunar.Tensor(np.ones((3, 4)), requires_grad=tracked)
+        for grad_mode in (lunar.backend.backend.no_grad, lunar.backend.backend.enabled_grad):
+            copied.clear()
+            wrapped.clear()
+            with grad_mode():
+                out = call(lunar.ops, x, index)
+            assert out.requires_grad == (tracked and grad_mode is lunar.backend.backend.enabled_grad)
+            assert copied == [out.requires_grad or moved]
+            # The constructor would copy the indices once more.
+            assert "i" not in wrapped
+
+
+def test_scatter_copies_the_index_only_for_the_source(lunar, ops_device, monkeypatch):
+    """The gradient of the base tensor needs only the mask of overwritten elements."""
+    from lunarlearn.core.tensor import ops
+
+    copied = []
+    original = ops._own_argument
+
+    def record(value, *args, **kwargs):
+        result = original(value, *args, **kwargs)
+        copied.append(not _overlap(value, result))
+        return result
+
+    monkeypatch.setattr(ops, "_own_argument", record)
+    base = lunar.Tensor(np.ones((3, 4)), requires_grad=True)
+    index = lunar.Tensor([[0], [2], [3]], dtype="int64")
+    out = lunar.ops.scatter(base, 1, index, lunar.Tensor(np.zeros((3, 1))))
+    assert copied == [False]
+    index.data[...] = 1
+    out.sum().backward()
+    np.testing.assert_array_equal(
+        lunar.backend.backend.to_device(base.grad, "cpu"), [[0, 1, 1, 1], [1, 1, 0, 1], [1, 1, 1, 0]],
+    )
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+@pytest.mark.parametrize("name", [
+    pytest.param(name, marks=[pytest.mark.xfail(strict=True, reason="K-653")] if name == "nll_loss" else [])
+    for name in _INDEXED
+])
+def test_index_tensor_hook_runs_once(lunar, ops_device, name, tracked):
+    """The copy for backward must not replace the tensor that holds the activation hooks."""
+    call, shape = _INDEXED[name]
+    x = lunar.Tensor(np.random.default_rng(3).normal(size=(3, 4)), requires_grad=tracked)
+    index = lunar.Tensor(np.reshape([0, 2, 3], shape), dtype="int64")
+    expected = call(lunar.ops, x, index)
+    if tracked:
+        expected.sum().backward()
+        expected_grad, x.grad = x.grad, None
+    seen = []
+    index.register_activation_hook(lambda out: seen.append(out) or out * 0.5)
+    out = call(lunar.ops, x, index)
+    assert len(seen) == 1
+    np.testing.assert_array_equal(out.numpy(), 0.5 * expected.numpy())
+    if tracked:
+        out.sum().backward()
+        assert_close_torch(x.grad, to_torch(0.5 * expected_grad))
+
+
+@pytest.mark.parametrize("name", ["transpose", "pad-nested", "pad-list-in-tuple", "roll-shift", "tile"])
+def test_sequence_arguments_are_not_changed(lunar, ops_device, name):
+    """K-650: the operation works on a copy, and a tuple gives the same result as a list."""
+    call, shape, values, _ = _SEQUENCES[name]
+    x = lunar.Tensor(np.random.default_rng(3).normal(size=shape), requires_grad=True)
+    value = deepcopy(values)
+    results = []
+    for argument in (value, tuple(tuple(v) if isinstance(v, list) else v for v in values)):
+        x.zero_grad()
+        out = call(lunar.ops, x, argument)
+        out.backward(lunar.backend.backend.xp.arange(1, 1 + out.size, dtype=out.dtype).reshape(out.shape))
+        results.append((out.numpy(), lunar.backend.backend.to_device(x.grad, "cpu")))
+    assert value == values
+    for actual, expected in zip(*results, strict=True):
+        np.testing.assert_array_equal(actual, expected)
