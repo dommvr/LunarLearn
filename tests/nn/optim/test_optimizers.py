@@ -2065,10 +2065,7 @@ def test_ranger21_steps_after_an_ema_swap(lunar, precision):
 
 
 @pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
-@pytest.mark.parametrize("factory", [
-    pytest.param(factory, marks=pytest.mark.xfail(strict=True, reason="K-652"))
-    for factory in (RAdam, RAdamW, Ranger, Ranger21)
-])
+@pytest.mark.parametrize("factory", [RAdam, RAdamW, Ranger, Ranger21])
 def test_rectified_step_is_accurate_in_float32(lunar, device, factory):
     # rho_t = rho_inf - 2t * beta2**t / (1 - beta2**t) subtracts two numbers near 2000 and
     # leaves about 6 at step six. In float32 this alone costs three decimal digits.

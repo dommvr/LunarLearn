@@ -1,3 +1,5 @@
+import math
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
@@ -7,6 +9,8 @@ class RAdam(BaseOptimizer):
 
     Subtract lr * m_hat until rho_t > 5. Then scale the update by
     r_t * sqrt(1 - beta2**t) / (sqrt(v) + epsilon).
+
+    `step` writes the buffers and the weights in place, so it allocates only temporaries.
 
     Args:
         learning_rate (float): Base learning rate. Defaults to 0.001.
@@ -19,11 +23,11 @@ class RAdam(BaseOptimizer):
     """
 
     def __init__(self, learning_rate=0.001, beta1=0.9, beta2=0.999, epsilon=1e-8):
-        xp = backend.xp
         super().__init__(learning_rate)
-        self.beta1 = xp.array(beta1, dtype=backend.DTYPE)
-        self.beta2 = xp.array(beta2, dtype=backend.DTYPE)
-        self.epsilon = xp.array(epsilon, dtype=backend.DTYPE)
+        # Python numbers: beta1**t and rho_t are then host arithmetic in float64, not kernels
+        self.beta1 = float(beta1)
+        self.beta2 = float(beta2)
+        self.epsilon = float(epsilon)
         self.t = 0
         self.rho_inf = 2.0 / (1.0 - self.beta2) - 1.0
         self.state = {}
@@ -48,7 +52,6 @@ class RAdam(BaseOptimizer):
         Raises:
             KeyError: If an existing parameter state lacks its update count.
         """
-        xp = backend.xp
         self.t += 1
         for param, layer, custom_optim in self._iter_params(params):
             # Keep layer settings when delegating the update.
@@ -57,22 +60,27 @@ class RAdam(BaseOptimizer):
                 continue
             grad = param.grad
             data = param.data
+            xp = backend.get_array_module(data)
             if param not in self.state:
                 self.state[param] = self._init_state(param, grad)
             state = self.state[param]
             state["step"] += 1
             step = state["step"]
-            state["m"] = self.beta1 * state["m"] + (1 - self.beta1) * grad
-            m_hat = state["m"] / (1 - xp.power(self.beta1, step))
-            state["v"] = self.beta2 * state["v"] + (1 - self.beta2) * (grad * grad)
-            beta2_t = xp.power(self.beta2, step)
+            # In-place updates keep both buffers and never store the gradient array itself
+            state["m"] *= self.beta1
+            state["m"] += (1 - self.beta1) * grad
+            state["v"] *= self.beta2
+            state["v"] += (1 - self.beta2) * (grad * grad)
+            correction1 = 1 - self.beta1 ** step
+            beta2_t = self.beta2 ** step
+            # Both terms are close to rho_inf in the first steps, so float32 would lose the difference.
             rho_t = self.rho_inf - 2.0 * step * beta2_t / (1.0 - beta2_t)
             lr = self._get_lr(param, layer)
             self._apply_weight_decay(param, layer, lr)
             if rho_t > 5:
-                r_t = xp.sqrt(((rho_t - 4.0) * (rho_t - 2.0) * self.rho_inf) /
-                              ((self.rho_inf - 4.0) * (self.rho_inf - 2.0) * rho_t))
-                adaptive_lr = xp.sqrt(1 - beta2_t) / (xp.sqrt(state["v"]) + self.epsilon)
-                data -= lr * r_t * m_hat * adaptive_lr
+                r_t = math.sqrt(((rho_t - 4.0) * (rho_t - 2.0) * self.rho_inf) /
+                                ((self.rho_inf - 4.0) * (self.rho_inf - 2.0) * rho_t))
+                scale = r_t * math.sqrt(1 - beta2_t) / correction1
+                data -= (lr * scale) * state["m"] / (xp.sqrt(state["v"]) + self.epsilon)
             else:
-                data -= lr * m_hat
+                data -= (lr / correction1) * state["m"]
