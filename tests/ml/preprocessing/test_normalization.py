@@ -30,6 +30,20 @@ def test_normalizer_small_rows(lunar, norm):
     np.testing.assert_allclose(actual.numpy(), expected, rtol=1e-12)
 
 
+@pytest.mark.parametrize("norm", ["l1", "l2", "max"])
+@pytest.mark.parametrize("scale", [1e-30, 1e-10, 1e10, 1e30])
+def test_normalizer_float32_range(lunar, norm, scale):
+    # Squares of these values underflow to 0 or overflow to infinity in float32.
+    from lunarlearn.ml.preprocessing import Normalizer
+
+    lunar.set_dtype("float32")
+    values = (np.array([[3.0, -4.0, 1.0], [1.0, 1.0, -2.0]]) * scale).astype(np.float32)
+    # scikit-learn leaves float64 rows with a norm below 2e-15 unchanged, so scale the oracle back.
+    expected = SklearnNormalizer(norm=norm).fit_transform(values.astype(np.float64) / scale)
+    actual = Normalizer(norm=norm).fit_transform(lunar.Tensor(values))
+    np.testing.assert_allclose(actual.numpy(), expected, rtol=1e-6)
+
+
 def test_normalizer_wrong_norm():
     from lunarlearn.ml.preprocessing import Normalizer
 

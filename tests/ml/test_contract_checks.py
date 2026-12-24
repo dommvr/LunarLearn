@@ -201,7 +201,24 @@ def _with_graph(self, X):
     return X * 1 if isinstance(X, Tensor) else _Transformer.transform(self, X)
 
 
+def _stored_data(self, X):
+    self._matrix(X, fitting=True)
+    self.rows = X.data  # shared with the user
+    return self
+
+
+def _continued_fit(self, X):
+    self.center = (getattr(self, "center", 0) + self._matrix(X, fitting=True).mean(axis=0)) / 2
+    return self
+
+
 _DAMAGED = [
+    (
+        _Transformer,
+        {"fit": _stored_data, "center": property(lambda self: self.rows.mean(axis=0))},
+        checks.check_model_owns_data,
+    ),
+    (_Transformer, {"fit": _continued_fit}, checks.check_refit),
     (_Regressor, {"_vector": _flattened_y}, checks.check_wrong_y),
     (_Classifier, {"_vector": _flattened_y}, checks.check_wrong_y),
     (_Regressor, {"fit": _writing_fit(_Regressor)}, checks.check_fit_keeps_data),

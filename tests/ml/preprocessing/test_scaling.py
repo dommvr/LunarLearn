@@ -62,6 +62,24 @@ def test_scaler_matches_sklearn(lunar, name, kwargs, attributes):
         np.testing.assert_allclose(ours.inverse_transform(scaled).numpy(), values, rtol=1e-10)
 
 
+@pytest.mark.parametrize(
+    ("name", "kwargs"),
+    [
+        ("StandardScaler", {"with_mean": False, "with_std": False}),
+        ("RobustScaler", {"with_centering": False, "with_scaling": False}),
+    ],
+)
+def test_disabled_scaler_copies_data(lunar, name, kwargs):
+    # Without any step the result has the values of X, but it must not be the array of the user.
+    ours, _ = _pair(name, kwargs)
+    X = lunar.Tensor(_X)
+    ours.fit(X)
+    for method in (ours.transform, ours.inverse_transform):
+        result = method(X)
+        np.testing.assert_array_equal(result.numpy(), _X)
+        assert not np.shares_memory(result.data, X.data)
+
+
 # ======================================================
 # Constant and nearly constant columns
 # ======================================================
@@ -121,6 +139,35 @@ def test_single_sample(lunar, name):
     np.testing.assert_allclose(
         ours.transform(lunar.Tensor(_NEW)).numpy(), reference.transform(_NEW), rtol=1e-10, atol=1e-10
     )
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        # The values differ only in the last digit, which is a rounding error: scale 1.
+        [0, 1, 0, 1],
+        # The mean 1 + 2.5 eps is not a float64 number, so the centered data have a mean of 0.5 eps.
+        [0, 5],
+        # About 70 eps. The limit must stay close to the precision of the dtype.
+        [0, 100, 200, 50],
+    ],
+    ids=["rounding", "rounded-mean", "small-spread"],
+)
+def test_standard_scaler_nearly_constant_column(lunar, steps):
+    values = 1 + np.finfo(np.float64).eps * np.array(steps, dtype=np.float64)[:, None]
+    ours, reference = _pair("StandardScaler")
+    ours.fit(lunar.Tensor(values))
+    np.testing.assert_allclose(_as_numpy(ours.scale_), reference.fit(values).scale_, rtol=1e-6)
+
+
+def test_float32_long_constant_column(lunar):
+    # Rounding errors grow with the number of rows. Here the computed deviation exceeds
+    # eps * |mean|, so only the comparison of the extremes shows that the column is constant.
+    lunar.set_dtype("float32")
+    values = np.full((200_000, 2), 0.1, dtype=np.float32)
+    values[:, 1] = np.random.default_rng(0).normal(size=len(values))
+    ours, _ = _pair("StandardScaler")
+    assert _as_numpy(ours.fit(lunar.Tensor(values)).scale_)[0] == 1
 
 
 # ======================================================

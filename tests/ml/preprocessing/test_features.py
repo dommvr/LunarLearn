@@ -44,6 +44,29 @@ def test_polynomial_features_match_sklearn(lunar, degree, include_bias, interact
     assert ours.n_output_features_ == reference.n_output_features_
 
 
+@pytest.mark.parametrize("interaction_only", [False, True])
+@pytest.mark.parametrize(("degree", "n_features"), [(4, 3), (5, 2)])
+def test_polynomial_features_higher_degree(lunar, degree, n_features, interaction_only):
+    # Every degree is built from the previous one. With interaction_only the groups above
+    # n_features are empty.
+    from lunarlearn.ml.preprocessing import PolynomialFeatures
+
+    X = _X[:, :n_features]
+    options = {"degree": degree, "interaction_only": interaction_only}
+    actual = PolynomialFeatures(**options).fit_transform(lunar.Tensor(X))
+    expected = sk.PolynomialFeatures(**options).fit_transform(X)
+    np.testing.assert_allclose(actual.numpy(), expected, rtol=1e-12)
+
+
+def test_polynomial_features_degree_one_copies_data(lunar):
+    from lunarlearn.ml.preprocessing import PolynomialFeatures
+
+    X = lunar.Tensor(_X)
+    result = PolynomialFeatures(degree=1, include_bias=False).fit_transform(X)
+    np.testing.assert_array_equal(result.numpy(), _X)
+    assert not np.shares_memory(result.data, X.data)
+
+
 @pytest.mark.parametrize("degree", [0, -1, 2.7])
 def test_polynomial_features_wrong_degree(lunar, degree):
     from lunarlearn.ml.preprocessing import PolynomialFeatures
@@ -181,6 +204,41 @@ def test_label_encoder_fit_transform(lunar, dtype, device):
     np.testing.assert_array_equal(_as_numpy(codes), _as_numpy(expected))
     np.testing.assert_array_equal(_as_numpy(codes), sk.LabelEncoder().fit_transform(_LABELS))
     np.testing.assert_array_equal(_as_numpy(encoder.classes_), np.unique(_LABELS))
+
+
+@pytest.mark.parametrize("label", [2.001, 1.75, -0.25])
+def test_label_encoder_rejects_small_fractions(lunar, label):
+    from lunarlearn.ml.preprocessing import LabelEncoder
+
+    encoder = LabelEncoder().fit(lunar.Tensor(_LABELS))
+    for method in (LabelEncoder().fit, encoder.transform, encoder.inverse_transform):
+        with pytest.raises(ValueError, match="(?i)whole|integer|fraction"):
+            method([2.0, label])
+
+
+@pytest.mark.parametrize(
+    ("name", "attribute"), [("OneHotEncoder", "categories_"), ("LabelEncoder", "classes_")]
+)
+def test_encoder_owns_its_categories(lunar, name, attribute):
+    # Sorted distinct labels equal the categories, but the encoder must not keep their array.
+    from lunarlearn.ml import preprocessing
+
+    labels = lunar.Tensor(np.array([-3, 0, 5]), dtype=np.int64)
+    encoder = getattr(preprocessing, name)().fit(labels)
+    assert not np.shares_memory(getattr(encoder, attribute), labels.data)
+
+
+@pytest.mark.parametrize("container", ["numpy", "list"])
+def test_fit_transform_keeps_large_labels(lunar, container):
+    # fit_transform converts the data once for both steps, and this must not round them.
+    from lunarlearn.ml.preprocessing import LabelEncoder
+
+    lunar.set_dtype("float32")
+    labels = np.array([2**24 + 1, 2**24, 2**24 + 2, 2**24 + 1])
+    encoder = LabelEncoder()
+    codes = encoder.fit_transform(labels if container == "numpy" else labels.tolist())
+    np.testing.assert_array_equal(codes.numpy(), [1, 0, 2, 1])
+    np.testing.assert_array_equal(encoder.inverse_transform(codes).numpy(), labels)
 
 
 @pytest.mark.parametrize("name", ["OneHotEncoder", "LabelEncoder"])

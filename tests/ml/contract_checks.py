@@ -299,6 +299,32 @@ def check_not_fitted(contract, lunar):
             getattr(contract.build(), method)(X)
 
 
+def check_model_owns_data(contract, lunar):
+    """Changing the training arrays after fit does not change the model, e.g. stored neighbors."""
+    X, y = _tensor(contract.X), contract.targets(_tensor)
+    model = contract.fit(X, y)
+    expected = _outputs(contract, model, _tensor(contract.X))
+    for tensor in (X, y):
+        if tensor is not None:
+            tensor.data[:] = tensor.data[::-1].copy() + 1
+    _assert_same(_outputs(contract, model, _tensor(contract.X)), expected)
+
+
+def check_refit(contract, lunar):
+    """A second fit starts from the beginning, also with another number of features."""
+    import lunarlearn.core as core
+
+    X, y = _tensor(contract.X), contract.targets(_tensor)
+    expected = _outputs(contract, contract.fitted(), X)
+    count = contract.X.shape[1]
+    for columns in (count, count + 1) if contract.n_features is None else (count,):
+        other = _tensor(_columns(contract.X, columns)[::-1] + 1)
+        model = contract.fit(other, contract.targets(lambda values: _tensor(values + 1)))
+        core.set_seed(0)
+        model.fit(*((X, y) if contract.task in SUPERVISED else (X,)))
+        _assert_same(_outputs(contract, model, X), expected)
+
+
 # ======================================================
 # Checks for one task
 # ======================================================
@@ -452,6 +478,8 @@ CPU_CHECKS: dict[Callable, tuple[str, ...]] = {
     check_feature_count: TASKS,
     check_non_finite_data: TASKS,
     check_not_fitted: TASKS,
+    check_model_owns_data: TASKS,
+    check_refit: TASKS,
     check_column_y: SUPERVISED,
     check_wrong_y: SUPERVISED,
     check_score: SUPERVISED,
