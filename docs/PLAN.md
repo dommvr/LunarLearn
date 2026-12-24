@@ -559,6 +559,8 @@ M1–M3 nie mają zamrożonych parametrów, więc decyduje pomiar z F7, Z-184) o
 `scripts/benchmark.py` przed i po: te same kształty, `--profile`, a na podzie `nsys`.
 Do tego Z-180: `LAMB` i `AdaNorm` bez odczytu hosta na parametr. Warunki na normach (`w_norm > 0 and u_norm > 0`, `0 < norm < ema_norm`) to na RTX 4090 ok. 27% kroku przy 200 parametrach po 4k (6,6 z 26 ms i 6,5 z 24 ms, F4.10g).
 Współczynnik liczyć na urządzeniu (`xp.where`), z tym samym wynikiem przy normie zero i na CPU. Zysk będzie mniejszy niż 27%, bo dochodzą małe kernele, a M1–M3 nie używają tych klas, więc o wdrożeniu decyduje pomiar kroku przed i po.
+K-690 (Z-195, D-150 pkt 2): `x[1.7:]` i `x[np.float64(1.7):]` dają na GPU `TypeError`, jak na CPU, zamiast obcięcia do 1. Kontrola typu granic w `_slice_index` (`core/tensor/ops.py`), wspólna dla liczb i tablic. Test tabelaryczny (T+N): `start`, `stop` i `step`,
+liczby Pythona i NumPy, `None` i granice całkowite bez zmian, CPU i GPU. Zmierz `x[1:]` i `x[:, 1:3]` na małym tensorze przed i po (CPU), bo kontrola działa przy każdym wycinku. Jeśli wcześniej inne zadanie zmieni `ops.py`, K-690 trafia do niego.
 
 **Własne kernele CUDA dla wybranych operacji [PLAN]** (D-026). P: Claude Code · xhigh, E: Codex · xhigh.
 Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4.
@@ -1123,6 +1125,7 @@ Oprócz punktów szablonu sprawdź:
 5. `test_overfit_batch` na własnych 10 ziarnach. Próg 0,15 bez zmian.
 6. Uruchom `pytest -m "slow and not gpu and not network"`. Diff testów w commicie naprawy: tylko zdjęte markery xfail. Wyjątek to commity 3 i 4 (metody `Tensor` i operacje z `ops.py`), które mają testy i naprawę razem: sprawdź, że te testy padają na kodzie sprzed nich.
 7. Powtórz tabelę operacja → zachowanie z sekcji „Przegląd F5.1b-C” w STATUS.md: liczba NumPy, tablica 0-d zmieniona przed `backward` i `True`, na CPU i GPU. Żaden wiersz nie może dawać złego gradientu bez błędu.
+Znane i rozstrzygnięte w D-150, nie zgłaszaj ponownie: na CPU dwa leniwe modele trenowane po kolei bez żadnego losowania mają te same wagi (K-689, zachowanie zamierzone), a na GPU ułamkowa granica wycinka jest obcinana (K-690, szkic F8 w §4).
 Na końcu napisz właścicielowi, czy stan `rework` nadaje się do merge do `main` (D-141). Sam nie wykonuj merge.
 ```
 
@@ -1510,6 +1513,7 @@ Dodatkowo:
 - sprawdź kryterium fazy F5 i M4 (§4): uruchom każdy publiczny estymator `lunarlearn.ml` na CPU (float64 i float32) i GPU i porównaj ze scikit-learn własnym skryptem poza repo, bez kopiowania testów fazy.
   Protokół sondy F4.11 opisuje STATUS.md („Punkt kontrolny F4”). Wynik zapisz jako tabelę klasa → różnica;
 - sprawdź, czy K-224, K-426, K-647, K-653–K-688 są zamknięte, a D-139–D-149 wdrożone i opisane;
+- K-690 (D-150 pkt 2) czeka na pierwsze zadanie, które zmienia `core/tensor/ops.py`. Jeśli rozpisujesz takie zadanie, dopisz K-690 do jego promptu, a wpis w szkicu F8 usuń;
 - oceń regułę D-147 (AGENTS.md §6.1a): zysk i koszt optymalizacji w F5 na podstawie tabel w STATUS.md i liczby błędów z przeglądów C. Kandydatów dla F6 i F7 podaje Z-191: zmierz tych z F6 w sondzie i wpisz do promptów, a tych z F7 dopisz do szkicu w §4;
 - sprawdź, czy merge `rework` → `main` po F5.2 został wykonany (D-141). Zaproponuj następny merge po F5. Sam go nie wykonuj;
 - sprawdź czas domyślnego `pytest` (limit 2 min, z xdist i bez), `pytest -m "slow and not gpu and not network"` i `pytest -m "gpu and not slow"`;
@@ -1681,3 +1685,4 @@ Commit: "W{n}: ...".
 | 2026-12-24 | Optymalizacja przy okazji zadania (D-147): AGENTS.md §6.1a, odesłania w szablonach §5.2–§5.5 i we wstępie „Faza F5”. Prompty F5.3N, F5.4N, F5.5N, F5.6N, F5.7N, F5.8N i F5.9 wskazują miejsca zmierzone w próbie, a F5.4, F5.5, F5.7 i F5.8 dostały przypadki, które je chronią. F5.4N: Lasso i ElasticNet z macierzą XᵀX na hoście zamiast aktualizacji residuum. F5.10 ocenia regułę. | Polecenie właściciela: każda poprawiana lub dodawana klasa ma być też przyspieszona, gdy nie wymaga to dużych zmian. Pętle w `ml/` uruchamiają na GPU kernele i odczyty hosta dla każdej cechy, próbki lub klastra. F5.1b i F5.2 bez zmian, bo dotyczą rdzenia i `Trainer`, mierzonych w F4.10. |
 | 2026-12-24 | F5.1b: Z-192 (K-684, K-685) w commicie 3 zadania F5.2, w tabeli F5 i w promptach F5.2 i F5.2-C. F5.10 sprawdza K-653–K-685 i D-139–D-148. | Właściciel przyjął Z-192 zgodnie z rekomendacją. To ta sama klasa błędu co K-682 i K-683, naprawa to po jednej linii w `ops.py`, a commit 3 i tak dotyczy typów osi. |
 | 2026-12-24 | F5.1b-C: Z-193 (K-686, K-687, K-688) jako commit 4 zadania F5.2, w tabeli F5 i w promptach F5.2 i F5.2-C. F5.10 sprawdza K-653–K-688 i D-139–D-149. | Właściciel przyjął Z-193 ze wszystkimi trzema K. K-686 i K-687 dają zły gradient bez błędu. Osobny commit, bo dotyczy innych operacji i innej przyczyny niż commit 3. |
+| 2026-12-24 | F5.2: Z-194 (K-689) i Z-195 (K-690) przyjęte, D-150. K-690 w szkicu F8 z zasadą, że trafia do pierwszego wcześniejszego zadania zmieniającego `ops.py`, a F5.10 tego pilnuje. Prompt F5.2-C wymienia oba K jako znane. | Właściciel przyjął obie propozycje zgodnie z rekomendacją. K-689 to skutek D-134 i D-140, więc nie ma zadania. K-690 nie jest pilne, bo dotyczy tylko argumentu, który na CPU daje błąd, a żadne zadanie F5 nie zmienia `ops.py`. |
