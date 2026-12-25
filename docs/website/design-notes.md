@@ -58,11 +58,11 @@ Na makietach jest więcej miejsc tego samego rodzaju. Te punkty są już wpisane
 | 02, 04 | „Graf obliczeń” to nazwa sekcji S1 w spisie i zarazem nazwa widoku S3–S5 | S1 nazywa się w spisie „Co pamięta wynik” / „What a result keeps” |
 | 11 | „Plan przewiduje to na koniec projektu” | Usunięte, bo to plan prac, a nie działanie biblioteki |
 
-## 4. Propozycje do decyzji właściciela
+## 4. Przyjęte propozycje
 
-Nie były zaznaczone, więc makieta może je zostawić, dopóki właściciel nie zdecyduje.
+Nie były zaznaczone na obrazkach. Właściciel przyjął je 2026-12-25, więc są tak samo wiążące jak §2.
 
-| Nr | Obrazek | Propozycja | Powód |
+| Nr | Obrazek | Zmiana | Powód |
 |---|---|---|---|
 | P1 | 01–11 | Spis sekcji bez numerów 00–10, lista ograniczeń bez kółek 01–03 | Po usunięciu „AUTOGRAD / 01” te numery do niczego nie odsyłają. Numer zostaje tam, gdzie liczy się kolejność, np. „Krok 3 / 9”. |
 | P2 | 01 | Zamiast powierzchni 3D graf wyrażenia z pierwszego przykładu (`z`, `s`, `L`) | Powierzchnia i zejście w dolinę pokazują optymalizator, a nie autograd. Graf od razu mówi, o czym jest podstrona. |
@@ -131,7 +131,7 @@ za mało na nim samego mechanizmu.
 
 ## 7. Lista kontrolna makiety
 
-- [ ] Nic z §2 nie wróciło, także na podstronach, których właściciel jeszcze nie widział.
+- [ ] Nic z §2–§4 nie wróciło, także na podstronach, których właściciel jeszcze nie widział.
 - [ ] Żadna informacja nie stoi na ekranie dwa razy.
 - [ ] Nie ma commitów, identyfikatorów `S…`, `C…`, `AG-…`, statusów ani historii prac.
 - [ ] Nad nagłówkami nie ma etykiet, ścieżek ani numerów.

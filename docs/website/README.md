@@ -202,7 +202,8 @@ do pliku w repo, który to robi.
 
 **Nagłówek strony** zawiera logo LunarLearn, sześć grup z §2, logo GitHuba jako odnośnik do repo i przełącznik języka. Logo
 GitHuba nie ma napisu ani strzałki, a jego nazwa dostępna to „GitHub repository” / „Repozytorium na GitHubie”.
-Nad tytułem podstrony i nad nagłówkami sekcji nie ma ścieżki nawigacji, plakietek ani numerów.
+Nad tytułem podstrony i nad nagłówkami sekcji nie ma ścieżki nawigacji, plakietek ani numerów. Spis sekcji też jest bez numerów.
+Podstrona kończy się zdaniem z odnośnikami do następnych podstron, bez kafli.
 
 **Wizualizacja** ma stałe części: tytuł z pytaniem, na które odpowiada, obszar rysunku, kontrolki, opis bieżącego kroku
 i jeden odnośnik do kodu. Identyfikator (np. `AG-1`) zostaje w specyfikacji. Opis kroku znika z ekranu tam, gdzie powtarzałby to,

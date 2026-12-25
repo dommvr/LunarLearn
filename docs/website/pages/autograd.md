@@ -41,7 +41,15 @@ i broadcasting tłumaczy `tensor`, do którego odsyła S6.
 
 Identyfikatory `S…`, `C…`, `W…` i `AG-…` służą tylko specyfikacji. Nie pojawiają się w tekstach, nagłówkach ani kodzie na stronie.
 
-Pierwszy ekran zawiera tytuł, wstęp S0 i `C1`. `C1` i `C2` są od razu widoczne, bez zwijanych pasków. Tabela reguł w S2 jest
+Spis sekcji pokazuje same nazwy, bez numerów. Pierwszy ekran zawiera tytuł, wstęp S0, rysunek otwierający i `C1`.
+
+**Rysunek otwierający** to nieruchomy graf wyrażenia z `C1`: liście `a` i `b`, potem `z`, `s` i `L`, z nazwami operacji i strzałkami od
+wejść do wyniku. Od `a` biegną dwie krawędzie (do `z` i `s`), a od `z` jedna do `s`. Od `s` do `L` biegną dwie, bo `L = s * s`. Rysunek nie ma podpisu
+ani liczb. Wartości i gradienty czytelnik odkrywa w `AG-1`, która ma ten sam układ węzłów. Wskazanie wiersza `z = …`, `s = …` albo `L = …`
+w `C1` zaznacza węzeł. Na telefonie graf stoi między wstępem a `C1`. Opis alternatywny: „Computation graph: a and b are multiplied into z, a is added
+to give s, and s times s gives L.” / „Graf obliczeń: a i b po pomnożeniu dają z, po dodaniu a powstaje s, a s razy s daje L.”
+
+`C1` i `C2` są od razu widoczne, bez zwijanych pasków. Tabela reguł w S2 jest
 rozwinięta. Porównanie z PyTorchem w S7 można zwinąć.
 
 `AG-1` występuje raz i zostaje widoczna podczas czytania S3–S5. Na szerokim ekranie stoi obok tekstu, a początek S5 zmienia
@@ -73,7 +81,7 @@ w środku tego wywołania w LunarLearn, i śledzi liczby krok po kroku.
 
 ### S1. A result remembers where it came from / Wynik pamięta, skąd się wziął
 
-`C2` stoi pod listą trzech pól i pokazuje je na przykładzie `z = a * b`.
+Trzy pola to zwykła lista, bez kart. `C2` stoi pod nią i pokazuje je na przykładzie `z = a * b`.
 
 **EN**
 
@@ -121,21 +129,22 @@ jak strata reaguje na `z`, to wiemy też, jak reaguje na `a`: trzeba pomnożyć 
 Mnożenie nie musi wiedzieć nic więcej. Dostaje gradient swojego wyniku i zwraca gradienty swoich wejść. Reszty sieci
 nigdy nie widzi. Każda operacja w LunarLearn ma regułę tego rodzaju:
 
-**Tabela reguł z podglądem kodu.** Nagłówki: Operation / Operacja · Forward / Forward · Gradient passed to the inputs / Gradient
-przekazany wejściom. Podpis pod tabelą: „G - gradient of the output” / „G - gradient wyniku”.
+**Tabela reguł z podglądem kodu.** Nagłówki: Operation / Operacja · Forward / Forward · Gradient for `a` / Gradient dla `a` ·
+Gradient for `b` / Gradient dla `b`. Operacja z jednym wejściem ma pustą ostatnią komórkę, a w `matmul` wejścia to `A` i `B`.
+Podpis pod tabelą: „G - gradient of the output” / „G - gradient wyniku”.
 
-| Operation | Forward | Gradient passed to the inputs |
-|---|---|---|
-| `add` | `a + b` | `G` · `G` |
-| `subtract` | `a - b` | `G` · `-G` |
-| `multiply` | `a * b` | `G * b` · `G * a` |
-| `divide` | `a / b` | `G / b` · `-G * a / b**2` |
-| `exp` | `exp(a)` | `G * exp(a)` |
-| `log` | `log(a)` | `G / a` |
-| `tanh` | `tanh(a)` | `G * (1 - tanh(a)**2)` |
-| `relu` | `max(0, a)` | EN: `G` where `a > 0`, otherwise `0` · PL: `G` gdy `a > 0`, w przeciwnym razie `0` |
-| `sum` | `sum(a)` | EN: `G` copied to every element · PL: `G` dla każdego elementu |
-| `matmul` | `A @ B` | `G @ B.T` · `A.T @ G` |
+| Operation | Forward | Gradient for `a` | Gradient for `b` |
+|---|---|---|---|
+| `add` | `a + b` | `G` | `G` |
+| `subtract` | `a - b` | `G` | `-G` |
+| `multiply` | `a * b` | `G * b` | `G * a` |
+| `divide` | `a / b` | `G / b` | `-G * a / b**2` |
+| `exp` | `exp(a)` | `G * exp(a)` | |
+| `log` | `log(a)` | `G / a` | |
+| `tanh` | `tanh(a)` | `G * (1 - tanh(a)**2)` | |
+| `relu` | `max(0, a)` | EN: `G` where `a > 0`, otherwise `0` · PL: `G` gdy `a > 0`, w przeciwnym razie `0` | |
+| `sum` | `sum(a)` | EN: `G` copied to every element · PL: `G` dla każdego elementu | |
+| `matmul` | `A @ B` | `G @ B.T` | `A.T @ G` |
 
 Pod tabelą stoi podgląd kodu wybranej operacji. Wyciągi dla wszystkich dziesięciu wierszy są w `C3`.
 
@@ -318,6 +327,8 @@ tu osiągnąć, jest mniej więcej milion razy większy.
 Drugie sprawdzenie to PyTorch. To samo wyrażenie liczą obie biblioteki, a potem porównujemy wartości i gradienty.
 
 ### S9. What this autograd cannot do / Czego ten autograd nie potrafi
+
+Ograniczenia to zwykła lista bez numerów. Zdanie „Next” / „Dalej” to akapit z dwoma odnośnikami, bez kafli i osobnego nagłówka.
 
 **EN**
 
