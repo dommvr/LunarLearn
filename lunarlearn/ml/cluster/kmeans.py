@@ -17,7 +17,8 @@ class KMeans(Estimator, ClusterMixin):
 
     Every iteration assigns the samples to the nearest centers and then moves every center to the
     mean of its samples. Neither step can increase the inertia, but the result is only a local
-    minimum that depends on the first centers.
+    minimum that depends on the first centers. A center that has no samples moves to a random
+    sample.
 
     Parameters
     ----------

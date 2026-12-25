@@ -270,14 +270,7 @@ def _assert_matches_svd_solver(lunar, data, device, dtype, points, atol, **optio
 )
 @pytest.mark.parametrize("dtype", ["float64", "float32"])
 @pytest.mark.parametrize("device", _DEVICES)
-def test_matches_the_svd_solver(lunar, request, device, dtype, data):
-    works = data in ("iris", "iris * 1e5") or (
-        (data == "wine" and (device, dtype) != ("gpu", "float32"))
-        or (data == "breast_cancer" and (device, dtype) == ("cpu", "float32"))
-    )
-    if not works:
-        reason = "K-733" if data == "iris * 1e-7" else "K-734"
-        request.node.add_marker(pytest.mark.xfail(strict=True, reason=reason))
+def test_matches_the_svd_solver(lunar, device, dtype, data):
     # The features of wine and breast_cancer have very different scales. Directions with a small
     # variance must stay, and only those with no variance are ignored.
     # The error is near eps * cond(R) * |z|, where R is the correlation within the classes and
@@ -290,10 +283,7 @@ def test_matches_the_svd_solver(lunar, request, device, dtype, data):
 
 
 @pytest.mark.parametrize("data", ["iris + dependent", "wine + dependent"])
-@pytest.mark.parametrize(
-    "dtype",
-    ["float64", pytest.param("float32", marks=pytest.mark.xfail(strict=True, reason="K-734"))],
-)
+@pytest.mark.parametrize("dtype", ["float64", "float32"])
 @pytest.mark.parametrize("device", _DEVICES)
 def test_default_reg_cov_with_dependent_features(lunar, device, dtype, data):
     # 1e-6 is far below the variances, so for the training data it changes almost nothing.
@@ -301,7 +291,6 @@ def test_default_reg_cov_with_dependent_features(lunar, device, dtype, data):
     _assert_matches_svd_solver(lunar, data, device, dtype, lambda X: (X,), 3e-4, reg_cov=1e-6)
 
 
-@pytest.mark.xfail(strict=True, reason="K-734")
 @pytest.mark.parametrize("device", _DEVICES)
 def test_only_priors_without_variance_within_classes(lunar, device):
     # One sample per class: every direction is ignored, and nothing divides by zero.

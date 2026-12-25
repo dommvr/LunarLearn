@@ -174,10 +174,7 @@ def test_transform_matches_sklearn(lunar, data, k, whiten):
         np.testing.assert_allclose(covariance, np.eye(k), rtol=0, atol=1e-9)
 
 
-@pytest.mark.parametrize(
-    "scale",
-    [pytest.param(1e-7, marks=pytest.mark.xfail(strict=True, reason="K-733")), 1.0, 1e5],
-)
+@pytest.mark.parametrize("scale", [1e-7, 1.0, 1e5])
 @pytest.mark.parametrize("dtype", ["float64", "float32"])
 @pytest.mark.parametrize("device", _DEVICES)
 def test_whitening_does_not_depend_on_the_unit(lunar, device, dtype, scale):
@@ -311,7 +308,6 @@ def test_one_sample_is_not_enough(lunar, start, method):
     _assert_attributes(model.partial_fit(tensor(X[1:])), X, 5)
 
 
-@pytest.mark.xfail(strict=True, reason="K-736")
 @pytest.mark.parametrize("dtype", ["float64", "float32"])
 @pytest.mark.parametrize("device", _DEVICES)
 def test_variances_are_never_negative(lunar, device, dtype):
@@ -398,7 +394,6 @@ def test_float32_mean_of_many_batches(lunar, device):
     np.testing.assert_allclose(mean, X.mean(axis=0), rtol=0, atol=_ULP)
 
 
-@pytest.mark.xfail(strict=True, reason="K-735")
 @pytest.mark.parametrize(
     ("device", "samples"), [("cpu", 12_000), pytest.param("gpu", 1200, marks=pytest.mark.gpu)]
 )

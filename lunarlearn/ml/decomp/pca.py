@@ -24,7 +24,8 @@ class PCA(Estimator, TransformMixin):
         Number of components to keep, at most min(n_samples, n_features).
         If None, keep all min(n_samples, n_features) components.
     whiten : bool
-        If True, scale components by 1 / sqrt(explained_variance_). Defaults to False.
+        If True, divide the projections by their standard deviations sqrt(explained_variance_), so
+        that they have the variance 1. Defaults to False.
 
     Attributes
     ----------
@@ -118,12 +119,26 @@ class PCA(Estimator, TransformMixin):
 
         return self
 
+    def _whitening_std(self) -> backend.xp.ndarray:
+        """
+        Return the standard deviations (k,) by which whitening divides, all above 0.
+
+        A direction without variance gets a value near eps * std_max from the rounding errors of
+        the SVD, where eps is the relative precision of the dtype. Anything smaller carries no
+        information, so this is the lower limit. It scales with the data, unlike a fixed number,
+        and the result does not depend on their unit.
+        """
+        xp = backend.xp
+        std = xp.sqrt(self.explained_variance_)
+        std = xp.maximum(std, xp.finfo(std.dtype).eps * std[0])  # std[0] is the largest
+        return xp.where(std > 0, std, 1)  # constant data: 0 / 1 instead of 0 / 0
+
     def transform(self, X: Tensor) -> Tensor:
         """
         Project data onto the components: Z = (X - mean_) components_^T.
 
         With whiten=True every column is also divided by sqrt(explained_variance_), so the
-        projected training data have the variance 1.
+        projected training data have the variance 1. Constant training data stay 0.
 
         Parameters
         ----------
@@ -141,7 +156,6 @@ class PCA(Estimator, TransformMixin):
             If called before fit, or if X or the model is on another device than the active
             backend.
         """
-        xp = backend.xp
         _check_fitted(self, self.components_)
         X_centered = _check_X(X, self.n_features_) - self.mean_[None, :]     # (n, d)
 
@@ -149,10 +163,7 @@ class PCA(Estimator, TransformMixin):
         Z = X_centered @ self.components_.T          # (n, k)
 
         if self.whiten:
-            # scale by 1 / sqrt(explained_variance_)
-            ev = self.explained_variance_
-            inv_std = 1.0 / xp.sqrt(xp.maximum(ev, 1e-12))
-            Z = Z * inv_std[None, :]
+            Z = Z / self._whitening_std()[None, :]
 
         return Tensor._from_result(Z)
 
@@ -179,15 +190,12 @@ class PCA(Estimator, TransformMixin):
             If called before fit, or if Z or the model is on another device than the active
             backend.
         """
-        xp = backend.xp
         _check_fitted(self, self.components_)
         Z_arr = _check_X(Z, self.n_components_)
 
         # Undo whitening if needed
         if self.whiten:
-            ev = self.explained_variance_
-            std = xp.sqrt(xp.maximum(ev, 1e-12))
-            Z_arr = Z_arr * std[None, :]
+            Z_arr = Z_arr * self._whitening_std()[None, :]
 
         # Reconstruct: Z @ components + mean
         return Tensor._from_result(Z_arr @ self.components_ + self.mean_[None, :])

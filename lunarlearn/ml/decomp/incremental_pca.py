@@ -23,6 +23,10 @@ class IncrementalPCA(Estimator, TransformMixin):
     This is exact, so the result does not depend on the division into batches and equals PCA of all
     samples. The memory for C, n_features^2 numbers, does not grow with the number of samples.
 
+    The means are computed relative to the mean of the first batch, which stays fixed. For data far
+    from zero, many small batches move the mean by less than half of the distance between
+    neighboring float32 numbers. Added to mu itself, such steps would be lost one after another.
+
     Parameters
     ----------
     n_components : int | None
@@ -40,6 +44,7 @@ class IncrementalPCA(Estimator, TransformMixin):
         Directions of unit length, sorted by decreasing variance. The weight with the largest
         absolute value in every row is positive. None until two samples have come.
     explained_variance_ : array of shape (n_components_,)
+        Variances along the components, never below 0.
     explained_variance_ratio_ : array of shape (n_components_,)
     singular_values_ : array of shape (n_components_,)
     n_components_ : int
@@ -64,6 +69,8 @@ class IncrementalPCA(Estimator, TransformMixin):
         self.mean_: xp.ndarray | None = None               # (d,)
         self.cov_: xp.ndarray | None = None                # (d, d), unnormalized sum of outer products
         self.n_samples_seen_: int = 0
+        self._origin: xp.ndarray | None = None             # (d,), mean of the first batch
+        self._shift: xp.ndarray | None = None              # (d,), mean_ - _origin
 
         self.components_: xp.ndarray | None = None          # (k, d)
         self.explained_variance_: xp.ndarray | None = None  # (k,)
@@ -102,14 +109,18 @@ class IncrementalPCA(Estimator, TransformMixin):
         n_batch, n_features = X.shape
         k = _check_n_components(self.n_components, n_features, "n_features")
 
+        is_first = self.n_samples_seen_ == 0
+        if not is_first:
+            # The means are relative to the origin, so they are small and keep small changes.
+            X = X - self._origin[None, :]
         mean_batch = _column_mean(X)
         Xc = X - mean_batch[None, :]
         cov_batch = Xc.T @ Xc          # unnormalized covariance sum
 
-        if self.n_samples_seen_ == 0:
-            # first batch
+        if is_first:
             self.n_features_ = n_features
-            self.mean_ = mean_batch
+            self.mean_ = self._origin = mean_batch
+            self._shift = xp.zeros_like(mean_batch)
             self.cov_ = cov_batch
             self.n_samples_seen_ = n_batch
         else:
@@ -119,8 +130,9 @@ class IncrementalPCA(Estimator, TransformMixin):
 
             # The mean moves by a part of the difference. The sum n_old * mean_old would be much
             # larger than the mean itself and lose its last digits in float32.
-            delta = (mean_batch - self.mean_)[None, :]    # (1, d)
-            self.mean_ = self.mean_ + share * delta[0]
+            delta = (mean_batch - self._shift)[None, :]    # (1, d)
+            self._shift = self._shift + share * delta[0]
+            self.mean_ = self._origin + self._shift
 
             # The samples were centered with two different means. Around the common mean the old
             # ones are shifted by share * delta and the new ones by (1 - share) * delta:
@@ -137,7 +149,7 @@ class IncrementalPCA(Estimator, TransformMixin):
         eigvals, eigvecs = xp.linalg.eigh(self.cov_ / (n_samples - 1))  # ascending
         # sort descending
         order = eigvals.argsort()[::-1]
-        eigvals = eigvals[order]
+        eigvals = xp.maximum(eigvals[order], 0)  # a zero variance can be rounded below 0
         eigvecs = eigvecs[:, order]  # columns
 
         k = min(k, n_samples)
@@ -152,9 +164,7 @@ class IncrementalPCA(Estimator, TransformMixin):
             self.explained_variance_ratio_ = xp.zeros_like(eigvals[:k])
 
         # singular values from eigenvalues: S = sqrt(ev * (n_samples - 1))
-        self.singular_values_ = xp.sqrt(
-            xp.maximum(self.explained_variance_ * (n_samples - 1), 0.0)
-        )
+        self.singular_values_ = xp.sqrt(self.explained_variance_ * (n_samples - 1))
 
         return self
 

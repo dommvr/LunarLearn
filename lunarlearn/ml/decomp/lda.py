@@ -32,7 +32,9 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
         Number of components to keep, at most min(n_classes - 1, n_features).
         If None, keep all of them.
     reg_cov : float
-        Regularization added to covariance diagonal. Defaults to 1e-6.
+        Number added to the diagonal of the covariance. Defaults to 1e-6. It has the unit of the
+        squared features, so it is not small for data in small units: if the variances are near
+        1e-6 or below, scale the data, e.g. with StandardScaler, or use a smaller reg_cov.
 
     Attributes
     ----------
@@ -56,6 +58,12 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
 
     Notes
     -----
+    Without variance within the classes, S has no inverse. This happens for a constant feature, for
+    a feature that is a linear combination of others, and for fewer than n_features + n_classes
+    samples. LDA ignores such directions, like solver="svd" in scikit-learn. A difference between
+    the classes that lies only in these directions is then lost. With reg_cov > 0 it is kept,
+    unless reg_cov is lost in the rounding errors of the variances.
+
     The covariance is divided by n_samples, as in scikit-learn. This is the maximum likelihood
     estimate. The unbiased estimate divides by n_samples - n_classes, because the class means come
     from the same data. It is n / (n - K) times larger, which would scale the projection by
@@ -146,26 +154,18 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
         cov = cov / n_samples + self.reg_cov * xp.eye(n_features, dtype=backend.DTYPE)
 
         # classifier parameters (Gaussian with shared covariance) for the centered data
-        # w_c = Σ^{-1} μ_c,  b_c = -0.5 μ_c^T Σ^{-1} μ_c + log π_c
-        W = means @ xp.linalg.inv(cov)          # (C, d), Σ is symmetric
-        b = -0.5 * (means * W).sum(axis=1) + xp.log(priors)
+        # w_c = Σ^{-1} μ_c,  b_c = -0.5 μ_c^T Σ^{-1} μ_c + log π_c,  and Σ^{-1} = F F^T
+        F = self._whitening(cov)                # (d, d)
+        whitened_means = means @ F              # (C, d)
+        W = whitened_means @ F.T                # (C, d)
+        b = -0.5 * (whitened_means ** 2).sum(axis=1) + xp.log(priors)
 
         # now compute LDA projection directions via generalized eigenproblem
         # between-class scatter: Sb = sum_c n_c (μ_c - μ)(μ_c - μ)^T
         # The mean of the centered data is 0 only up to rounding.
-        mean_diff = means - priors @ means                      # (C, d)
-        Sb = (class_counts[:, None] * mean_diff).T @ mean_diff
-
-        # whitened between-class scatter: Σ^{-1/2} Sb Σ^{-1/2}
-        eigvals_cov, eigvecs_cov = xp.linalg.eigh(cov)  # cov is SPD-ish
-
-        # avoid negative / tiny eigenvalues
-        eigvals_cov = xp.maximum(eigvals_cov, 1e-12)
-        inv_sqrt = 1.0 / xp.sqrt(eigvals_cov)
-        # Σ^{-1/2} = Q diag(1/sqrt(λ)) Q^T
-        cov_inv_sqrt = eigvecs_cov @ (inv_sqrt[:, None] * eigvecs_cov.T)
-
-        Sb_tilde = cov_inv_sqrt @ Sb @ cov_inv_sqrt
+        # In the whitened data x^T F the covariance within the classes is I, and Sb becomes F^T Sb F.
+        mean_diff = whitened_means - priors @ whitened_means    # (C, d)
+        Sb_tilde = (class_counts[:, None] * mean_diff).T @ mean_diff
 
         # symmetric, use eigh
         eigvals, eigvecs = xp.linalg.eigh(Sb_tilde)  # ascending
@@ -173,8 +173,8 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
         eigvals = eigvals[order]
         eigvecs = eigvecs[:, order]
 
-        # projection in original space: scalings = Σ^{-1/2} * eigenvectors
-        scalings = cov_inv_sqrt @ eigvecs[:, :m]   # (d, m)
+        # projection in original space: scalings = F * eigenvectors
+        scalings = F @ eigvecs[:, :m]   # (d, m)
 
         # variance explained by each discriminant direction ~ eigenvalues
         # normalized to sum to 1 over the first C - 1, the others are 0 up to rounding
@@ -199,6 +199,32 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
         self.n_components_ = m
 
         return self
+
+    @staticmethod
+    def _whitening(cov: backend.xp.ndarray) -> backend.xp.ndarray:
+        """
+        Return F of shape (d, d) with F F^T = cov^-1, which ignores directions without variance.
+
+        With the standard deviations D of the features, cov = D R D, where R has ones on the
+        diagonal. The eigenvalues of R = Q diag(λ) Q^T give
+
+            F = D^-1 Q diag(1 / sqrt(λ)),    F^T cov F = I.
+
+        A zero eigenvalue is computed as a number up to about d * eps * λ_max, where eps is the
+        relative precision of the dtype. Its inverse would be huge and random, so all eigenvalues
+        up to this limit get 0 instead of 1 / sqrt(λ).
+
+        The eigenvalues of cov itself would not do. If one feature varies 1e4 times more than
+        another, their variances differ 1e8 times, and in float32 the limit would also remove the
+        second feature. In R all features have the variance 1.
+        """
+        xp = backend.xp
+        std = xp.sqrt(xp.diagonal(cov))
+        std = xp.where(std > 0, std, 1)  # (d,), a constant feature has a zero row in R
+        eigvals, Q = xp.linalg.eigh(cov / std[:, None] / std)  # ascending
+        kept = eigvals > len(cov) * xp.finfo(cov.dtype).eps * eigvals[-1]
+        inv_sqrt = xp.where(kept, 1 / xp.sqrt(xp.where(kept, eigvals, 1)), 0)
+        return Q * inv_sqrt / std[:, None]
 
     def _center(self, X: Tensor) -> backend.xp.ndarray:
         """Check X and return X - mean_."""

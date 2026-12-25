@@ -26,7 +26,8 @@ class MiniBatchKMeans(Estimator, ClusterMixin):
     n_clusters : int
         Number of clusters, at most the number of samples. Defaults to 8.
     batch_size : int
-        Size of the mini-batches, drawn with replacement. Defaults to 100.
+        Size of the mini-batches, drawn with replacement. A value above the number of samples is
+        reduced to this number. Defaults to 100.
     max_iter : int
         Maximum number of mini-batch updates. Defaults to 100.
     tol : float
