@@ -586,7 +586,8 @@ _INVERTIBLE = ("transform", "inverse_transform")
 # The state of these classes is Python numbers, which are on no device. They work after a
 # switch, see test_models_without_arrays_work_on_both_devices.
 _WITHOUT_ARRAYS = frozenset({"check_model_device"})
-# Bootstrap samples come from the generator of the device, so the same seed gives other trees.
+# Bootstrap samples and first centers come from the generator of the device, so the same seed
+# gives other trees and clusters.
 _RANDOM = frozenset({"check_gpu_matches_cpu"})
 
 
@@ -598,12 +599,39 @@ def _ensemble(name, y, **options):
     return Contract(name, f"ensemble.{name}", task, _X, y, kwargs, methods, **options)
 
 
+def _clusterer(name, methods=("predict",), **options):
+    # Features of similar scale, so that the distance depends on all of them.
+    X = _X / [2.0, 30.0, 0.5]
+    path = f"cluster.{name}"
+    # K-224 also stops check_device_mismatch and check_model_device on the GPU.
+    xfail = {**_UNCHECKED, "check_fit_predict": "K-658", "check_gpu_input_containers": "K-224"}
+    return Contract(name, path, CLUSTERING, X, methods=methods, skip=_RANDOM, xfail=xfail, **options)
+
+
+def _decomposition(name, **more_xfail):
+    X = _X / [2.0, 30.0, 0.5]
+    # A vector (n,) is one feature in transform, but not in inverse_transform.
+    xfail = {**_UNCHECKED, "check_vector_X": "K-659", **more_xfail}
+    path = f"decomp.{name}"
+    return Contract(name, path, TRANSFORMATION, X, methods=_INVERTIBLE, xfail=xfail)
+
+
 def _classifier(path, X=_X, **options):
     name = path.rpartition(".")[2]
     y = np.array([1, 0, 2, 1, 0, 2])
     methods = ("predict", "predict_proba")
     return Contract(name, path, CLASSIFICATION, X, y, methods=methods, **options)
 
+
+# F5.8N moves cluster and decomp to the shared input checks.
+_UNCHECKED = {
+    "check_wrong_dimensions": "K-659",
+    "check_empty_data": "K-659",
+    "check_feature_count": "K-659",
+    "check_non_finite_data": "K-659",
+    "check_device_mismatch": "K-659",
+    "check_model_device": "K-702",
+}
 
 REGISTRY = (
     _preprocessing("StandardScaler", methods=_INVERTIBLE),
@@ -688,5 +716,33 @@ REGISTRY = (
         _X / [2.0, 30.0, 0.5],
         _X[:, 0] - 0.02 * _X[:, 1] + 2,
         kwargs={"lr": 0.1, "n_epochs": 20},
+    ),
+    _clusterer("KMeans", kwargs={"n_clusters": 2, "n_init": 2}),
+    _clusterer("MiniBatchKMeans", kwargs={"n_clusters": 2, "batch_size": 4, "max_iter": 5}),
+    _clusterer(
+        "GaussianMixture",
+        # Three samples per component in three dimensions have singular covariances.
+        kwargs={"n_components": 2, "reg_covar": 0.1, "max_iter": 5},
+        methods=("predict", "predict_proba", "score_samples"),
+    ),
+    _decomposition("PCA"),
+    _decomposition("IncrementalPCA", check_gpu_matches_cpu="K-673"),
+    Contract(
+        "LDA",
+        "decomp.LDA",
+        CLASSIFICATION,
+        _X / [2.0, 30.0, 0.5],
+        np.array([1, 0, 2, 1, 0, 2]),
+        # Six samples in three classes and three dimensions give a nearly singular covariance.
+        kwargs={"reg_cov": 0.1},
+        methods=("predict", "predict_proba", "transform"),
+        # Nothing fixes the sign of the projection. test_lda.py compares the devices without it.
+        skip=frozenset({"check_gpu_matches_cpu"}),
+        xfail={
+            **_UNCHECKED,
+            "check_wrong_y": "K-659",
+            "check_fractional_labels": "K-659",
+            "check_labels": "K-658",
+        },
     ),
 )
