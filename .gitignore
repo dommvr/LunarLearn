@@ -17,5 +17,5 @@ dist/
 # Local state of scripts/remote_gpu.py: pod id, address, SSH host key.
 /.remote_gpu/
 
-# Project documents. Files that are already tracked stay tracked, new ones need git add -f.
-/docs/
+# Website files. Files that are already tracked stay tracked, new ones need git add -f.
+/docs/website/
