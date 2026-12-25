@@ -31,7 +31,7 @@ from lunarlearn.data.dataloader import (
 )
 from lunarlearn.data.dataloader.collate import _collate
 from lunarlearn.data.dataloader.utils import _to_tensor_tree, to_backend
-from tests.data.dataloader.checks import assert_tree, host, int64, known
+from tests.data.dataloader.checks import assert_tree, host, int64
 
 Pair = namedtuple("Pair", "image label")
 
@@ -121,7 +121,6 @@ def test_default_collate(device, name):
     ],
     ids=["integer", "float", "array_without_axes", "tuple", "missing_key"],
 )
-@known("K-789")
 def test_none_in_a_later_sample_gives_a_list(lunar, batch, expected):
     """None marks an optional field. The type of the first sample must not decide alone."""
     assert_tree(_collate(batch), expected)
@@ -136,7 +135,6 @@ def test_none_in_a_later_sample_gives_a_list(lunar, batch, expected):
     ],
     ids=["shorter", "longer", "lists_in_dict"],
 )
-@known("K-790")
 def test_samples_with_different_numbers_of_fields(lunar, batch):
     """zip() silently dropped the extra fields. torch.utils.data also raises an error."""
     with pytest.raises(ValueError):
@@ -158,7 +156,6 @@ KEYS = [f"key_{i}" for i in (7, 2, 11, 5, 0, 9, 3, 10, 1, 8, 6, 4)]
     ],
     ids=["default", "pad_fields", "seq2seq", "video", "tracking"],
 )
-@known("K-788")
 def test_key_order_of_the_first_sample(lunar, function, options, required):
     """New keys of later samples follow in the order in which they appear."""
     first = {**dict.fromkeys(KEYS[:8], 0), **required}
@@ -169,7 +166,6 @@ def test_key_order_of_the_first_sample(lunar, function, options, required):
 
 
 @pytest.mark.parametrize("function", [_collate, to_backend, _to_tensor_tree])
-@known("K-748")
 def test_named_tuples_keep_their_type(device, function):
     images, labels = IMAGES[:2], int64([4, 7])
     samples = [Pair(images[i], labels[i]) for i in range(2)]
@@ -179,7 +175,6 @@ def test_named_tuples_keep_their_type(device, function):
 
 
 @pytest.mark.parametrize("to_tensor", [False, True])
-@known("K-748")
 def test_loader_keeps_named_tuples(device, to_tensor):
     samples = [Pair(IMAGES[i], i) for i in range(3)]
     loader = DataLoader(samples, 3, shuffle=False, to_tensor=to_tensor)
@@ -495,7 +490,6 @@ def test_tensors_stay_in_a_list(device, name):
         assert all(a is b for a, b in zip(out[field], column, strict=True))
 
 
-@known("K-809")
 def test_detection_with_tensor_targets(lunar):
     """DictDataset(to_tensor=True) also converts the boxes and the labels."""
     rows = _detection("image", IMAGES)
@@ -506,14 +500,12 @@ def test_detection_with_tensor_targets(lunar):
         np.testing.assert_allclose(host(target["boxes"]), boxes, rtol=1e-6)
 
 
-@known("K-806")
 def test_pad_tokens_keeps_float_labels(lunar):
     """int() turned the regression targets 0.7 and 1.9 into 0 and 1."""
     batch = [{"input_ids": [1], "label": np.float32(0.7)}, {"input_ids": [2], "label": np.float32(1.9)}]
     assert_tree(collate_pad_tokens(batch)["labels"], np.array([0.7, 1.9], dtype=np.float32))
 
 
-@known("K-807")
 def test_pad_tokens_label_missing_in_the_first_sample(lunar):
     """The other order of samples gives [1, None], so shuffling changed the keys of a batch."""
     out = collate_pad_tokens([{"input_ids": [1]}, {"input_ids": [2], "label": 1}])
@@ -521,7 +513,6 @@ def test_pad_tokens_label_missing_in_the_first_sample(lunar):
 
 
 @pytest.mark.parametrize("missing", [0, 1])
-@known("K-807")
 def test_tracking_visibility_missing_in_one_sample(lunar, missing):
     batch = [
         {"video": CLIPS[i], "boxes": TRACKS[i], "visible": VISIBLE[i], "track_ids": [0, 1, 2, 3]}

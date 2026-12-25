@@ -17,7 +17,7 @@ from lunarlearn.data.dataloader.datasets import (
 )
 from lunarlearn.data.dataloader.utils import compute_channel_mean_std
 from lunarlearn.nn.loss import CrossEntropy
-from tests.data.dataloader.checks import assert_tree, host, known
+from tests.data.dataloader.checks import assert_tree, host
 
 
 def _pairs(n=11):
@@ -396,7 +396,6 @@ def test_array_batches(device, dtype, labels, subset, shape):
 @pytest.mark.parametrize("dtype", TYPES)
 @pytest.mark.parametrize("labels", ["scalar", "one_hot"])
 @pytest.mark.parametrize("subset", [False, True], ids=["array", "subset"])
-@known("K-787")
 def test_tensor_sample_batches(device, dtype, labels, subset):
     x, y = _images(dtype), _labels(labels, dtype)
     dataset, order = ArrayDataset(x, y, to_tensor=True), np.arange(N)
@@ -535,13 +534,6 @@ def _structure(name, images, labels):
     return [kind(row) for row in zip(images, labels, strict=True)], lambda x, y: kind((x, y))
 
 
-def _tensor_issue(name, tensor, sizes, normalize):
-    """K-787: tensors are not stacked and a list of images is not normalized."""
-    if tensor:
-        return sizes == "equal" or normalize or name != "image"
-    return sizes == "different" and normalize
-
-
 @pytest.mark.parametrize("channel_dim", [1, -1])
 @pytest.mark.parametrize("stream", [False, True], ids=["map", "stream"])
 @pytest.mark.parametrize(
@@ -554,7 +546,6 @@ def _tensor_issue(name, tensor, sizes, normalize):
             normalize,
             id=f"{name}-{'tensor' if tensor else 'numpy'}-{sizes}"
             f"-{'normalized' if normalize else 'raw'}",
-            marks=[known("K-787")] if _tensor_issue(name, tensor, sizes, normalize) else [],
         )
         for name in ("pair", "list", "dict", "image")
         for tensor in (False, True)
@@ -594,10 +585,8 @@ def test_sample_structures(device, name, tensor, sizes, normalize, channel_dim, 
 @pytest.mark.parametrize("sizes", SIZES)
 @pytest.mark.parametrize("tensor", [False, True], ids=["numpy", "tensor"])
 @pytest.mark.parametrize("fields", [tuple, list])
-def test_normalization_after_custom_collate(device, sizes, tensor, fields, request):
+def test_normalization_after_custom_collate(device, sizes, tensor, fields):
     """The first field is the input, also if the function returns the fields in a list."""
-    if tensor or sizes == "different":
-        request.applymarker(known("K-787"))
     images = _varied_images(SIZES[sizes], 1)
     labels = np.eye(4, 2, dtype=np.float32)
     rows = [
@@ -625,7 +614,6 @@ def test_normalization_after_custom_collate(device, sizes, tensor, fields, reque
 
 @pytest.mark.parametrize("structure", ["image", "pair"])
 @pytest.mark.parametrize("tensor", [False, True], ids=["numpy", "tensor"])
-@known("K-787")
 def test_statistics_of_images_with_different_sizes(device, structure, tensor):
     """Without mean and std the normalized pixels of an epoch have mean 0 and deviation 1."""
     images = _varied_images([(3, 5), (6, 2), (4, 4), (7, 3)], 1)
@@ -643,7 +631,6 @@ def test_statistics_of_images_with_different_sizes(device, structure, tensor):
 
 
 @pytest.mark.parametrize("length", [None, 3])
-@known("K-748")
 def test_stream_without_statistics(lunar, length):
     """A stream can be read once and cannot be indexed, so the statistics must be given."""
     dataset = GeneratorDataset(lambda: iter(_images()), length=length)
@@ -665,7 +652,6 @@ def test_stream_with_statistics_of_another_dataset(device):
 
 
 @pytest.mark.parametrize("key", [None, "pixels"], ids=["no_key", "wrong_key"])
-@known("K-804")
 def test_dict_batch_without_the_normalized_field(lunar, key):
     """normalize=True left such a batch unchanged without any message."""
     dataset = DictDataset({"label": np.arange(4), "image": _images()[:4]})
@@ -673,7 +659,6 @@ def test_dict_batch_without_the_normalized_field(lunar, key):
         list(DataLoader(dataset, normalize=True, normalize_key=key, mean=MEAN, std=STD))
 
 
-@known("K-804")
 def test_dict_statistics_come_from_the_normalized_field(lunar):
     """The first field was used instead."""
     x = _images(np.float64)
@@ -683,7 +668,7 @@ def test_dict_statistics_come_from_the_normalized_field(lunar):
     np.testing.assert_allclose(host(batch["image"]).std(axis=(0, 2, 3)), 1, atol=1e-9)
 
 
-@pytest.mark.parametrize("given", [False, pytest.param(True, marks=known("K-805"))])
+@pytest.mark.parametrize("given", [False, True])
 def test_batch_axis_is_not_a_channel_axis(lunar, given):
     """Two samples and two channels: the batch axis would be normalized without an error."""
     options = {"mean": MEAN, "std": STD} if given else {}

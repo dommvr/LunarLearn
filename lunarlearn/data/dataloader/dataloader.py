@@ -1,6 +1,11 @@
 import lunarlearn.core.backend.backend as backend
+from lunarlearn.core import Tensor
 from lunarlearn.data.dataloader.datasets import IterableDataset
-from lunarlearn.data.dataloader.utils import _to_tensor_tree, compute_channel_mean_std, to_backend
+from lunarlearn.data.dataloader.utils import (_is_xp_array,
+                                              _rebuild_sequence,
+                                              _to_tensor_tree,
+                                              compute_channel_mean_std,
+                                              to_backend)
 from lunarlearn.data.dataloader.collate import _collate
 
 
@@ -21,21 +26,35 @@ class DataLoader:
     to_tensor : bool, default True
         Wrap collated arrays in tensors preserving their dtypes.
     collate_fn : callable, optional
-        Combine a list of samples into a batch with leading batch axis.
+        Combine a list of samples into a batch with leading batch axis. By default every field
+        is stacked, also Tensors, and samples of different shapes stay in a list. Lists,
+        tuples, namedtuples and dicts keep their structure.
     normalize : bool, default False
-        Apply (x - mean) / (std + eps) to input features and return them in the backend dtype.
+        Apply (x - mean) / (std + eps) to the input and return it in the backend dtype. The
+        input is the first field of a tuple or list, normalize_key of a dict, or the whole
+        sample if it is one array. Images of different sizes are normalized one by one.
+        Normalized Tensors carry no gradient.
     stats_from : Dataset, optional
         Map-style source for missing statistics, defaulting to dataset.
     mean, std : array-like, optional
-        Per-channel statistics of shape (C,). If either is missing, estimate both.
+        Per-channel statistics of shape (C,). If either is missing, estimate both. They are
+        required for a stream without stats_from, because it cannot be indexed.
     channel_dim : int, default 1
-        Channel axis in the batch, e.g. 1 for (N, D) or (N, C, H, W), -1 for NHWC.
+        Channel axis in the batch, e.g. 1 for (N, D) or (N, C, H, W), -1 for NHWC. Axis 0 of
+        the batch holds the samples and raises ValueError.
     eps : float, default 1e-8
         Stabilizer added to the denominator.
     normalize_key : str, optional
-        Input field to normalize in dictionary batches.
+        Input field to normalize in dictionary samples and batches. Required for them with
+        normalize=True, and used also for the missing statistics.
     drop_last : bool, default False
         Omit the final incomplete batch from iteration and length.
+
+    Raises
+    ------
+    ValueError
+        For a nonpositive batch_size, channel_dim=0, a stream without statistics, or a
+        dictionary without normalize_key.
     """
     def __init__(self,
                  dataset,
@@ -66,13 +85,21 @@ class DataLoader:
         self.eps = eps
         self.normalize_key = normalize_key
 
+        if normalize and channel_dim == 0:
+            raise ValueError("channel_dim=0 selects the batch axis, choose a feature axis")
+
         if normalize and (mean is None or std is None):
             source = dataset if stats_from is None else stats_from
+            if isinstance(source, IterableDataset):
+                raise ValueError(
+                    "normalize=True cannot compute statistics from a stream, because it has no "
+                    "indices. Pass mean and std, or a map-style dataset as stats_from."
+                )
             # Removing the leading batch axis leaves negative indices unchanged.
-            if channel_dim == 0:
-                raise ValueError("channel_dim=0 selects the batch axis, choose a feature axis")
             sample_dim = channel_dim - 1 if channel_dim > 0 else channel_dim
-            self.mean, self.std = compute_channel_mean_std(source, channel_dim=sample_dim)
+            self.mean, self.std = compute_channel_mean_std(
+                source, channel_dim=sample_dim, get_x=self._get_input
+            )
 
         self.is_iterable = isinstance(dataset, IterableDataset)
 
@@ -94,65 +121,98 @@ class DataLoader:
         # Keep the backend RNG sequence but transfer all indices in one operation.
         return backend.to_device(backend.xp.random.permutation(self.m), "cpu")
 
-    def _normalize_array(self, x):
-        """Return (x - mean) / (std + eps) on the active device in the backend dtype."""
-        xp = backend.xp
-        # Only normalize if requested
-        if self.mean is None or self.std is None:
-            return x
+    def _get_input(self, fields):
+        """Return the field to normalize from one sample or from a collated batch."""
+        if isinstance(fields, dict):
+            if self.normalize_key not in fields:
+                raise ValueError(
+                    "normalize=True needs normalize_key to name the input field of a dictionary. "
+                    f"Got normalize_key={self.normalize_key!r} and the fields {list(fields)}."
+                )
+            return fields[self.normalize_key]
+        if isinstance(fields, (tuple, list)):
+            return fields[0]
+        return fields
+
+    def _normalize_array(self, x, batched=True):
+        """
+        Return (x - mean) / (std + eps) on the device of x in the backend dtype.
+
+        x is a batch (N, ...), or one sample without the batch axis if batched=False.
+        """
+        if isinstance(x, Tensor):
+            return Tensor._from_result(self._normalize_array(x.data, batched))
 
         # Ignore non-array-ish stuff
-        if not hasattr(x, "shape"):
+        if not _is_xp_array(x):
             return x
+
+        # channel_dim counts the batch axis, which a single sample does not have
+        nd = x.ndim + (0 if batched else 1)
+        cd = self.channel_dim if self.channel_dim >= 0 else nd + self.channel_dim
+        if not 0 < cd < nd:
+            raise ValueError(
+                f"channel_dim={self.channel_dim} is not a feature axis of a batch with {nd} axes"
+            )
 
         # Cast to float for sane normalization
         x = x.astype(backend.DTYPE, copy=False)
 
-        mean = xp.asarray(self.mean, dtype=backend.DTYPE)
-        std = xp.asarray(self.std, dtype=backend.DTYPE)
-
         # Broadcast mean/std along all dims except channel_dim
-        nd = x.ndim
-        cd = self.channel_dim if self.channel_dim >= 0 else (nd + self.channel_dim)
-        shape = [1] * nd
-        shape[cd] = mean.size
-
-        mean = mean.reshape(shape)
-        std = std.reshape(shape)
+        shape = [1] * x.ndim
+        shape[cd if batched else cd - 1] = -1
+        device = backend.device_of(x)
+        mean, std = (
+            backend.to_device(values, device).astype(backend.DTYPE, copy=False).reshape(shape)
+            for values in (self.mean, self.std)
+        )
 
         return (x - mean) / (std + self.eps)
 
-    def _normalize_batch(self, out):
+    def _normalize_input(self, x, samples):
+        """Normalize the input field x: one batch array, or a list with one array per sample."""
+        if not isinstance(x, (tuple, list)):
+            return self._normalize_array(x)
+        # The default collate also returns a sequence if the input itself has fields. Each of
+        # them is then a batch and not a sample, and the statistics cannot fit all of them.
+        if self.collate_fn is _collate and isinstance(self._get_input(samples[0]), (tuple, list)):
+            raise ValueError(
+                "normalize=True needs one array per sample as the input, got a tuple or list. "
+                "Convert a list of numbers to an array, or normalize several inputs in the dataset."
+            )
+        return _rebuild_sequence(x, [self._normalize_array(v, batched=False) for v in x])
+
+    def _normalize_batch(self, out, samples):
         """
         Apply normalization to the "input" part of the batch.
         Common cases:
           - out is just x
           - out is (x, y)
           - out is dict with a known key (normalize_key)
+        samples are the uncollated samples of the batch.
         """
-        if not self.normalize:
-            return out
-        
-        if self.mean is None or self.std is None:
+        if not self.normalize or self.mean is None or self.std is None:
             return out
 
-        # dict-like
-        if self.normalize_key is not None and isinstance(out, dict) and self.normalize_key in out:
-            out = dict(out)
-            out[self.normalize_key] = self._normalize_array(out[self.normalize_key])
-            return out
+        if isinstance(out, dict):
+            return {**out, self.normalize_key: self._normalize_input(self._get_input(out), samples)}
+
+        # A list holds either the fields of the batch or images of different sizes. Only the
+        # samples can tell: an array has no fields.
+        images = isinstance(out, list) and any(isinstance(s, Tensor) or _is_xp_array(s) for s in samples)
 
         # tuple/list (assume first item is input)
-        if isinstance(out, (tuple, list)) and len(out) >= 1:
-            x0 = self._normalize_array(out[0])
-            if isinstance(out, tuple):
-                return (x0, *out[1:])
-            out = list(out)
-            out[0] = x0
-            return out
+        if isinstance(out, (tuple, list)) and len(out) >= 1 and not images:
+            return _rebuild_sequence(out, [self._normalize_input(out[0], samples), *out[1:]])
 
-        # single tensor/array
-        return self._normalize_array(out)
+        # single tensor/array, or a list of them
+        return self._normalize_input(out, samples)
+
+    def _make_batch(self, samples):
+        """Collate samples, move them to the active device, then normalize and wrap them."""
+        out = to_backend(self.collate_fn(samples))
+        out = self._normalize_batch(out, samples)
+        return _to_tensor_tree(out) if self.to_tensor else out
 
     def __iter__(self):
         if self.is_iterable:
@@ -160,32 +220,13 @@ class DataLoader:
             for sample in self.dataset:
                 batch.append(sample)
                 if len(batch) == self.batch_size:
-                    out = self.collate_fn(batch)
-                    out = to_backend(out)
-                    out = self._normalize_batch(out)
-                    if self.to_tensor:
-                        out = _to_tensor_tree(out)
-                    yield out
+                    yield self._make_batch(batch)
                     batch = []
             if batch and not self.drop_last:
-                out = self.collate_fn(batch)
-                out = to_backend(out)
-                out = self._normalize_batch(out)
-                if self.to_tensor:
-                    out = _to_tensor_tree(out)
-                yield out
+                yield self._make_batch(batch)
 
         else:
             indices = self._get_indices()
             for start in range(0, self.n_batches * self.batch_size, self.batch_size):
                 end = min(start + self.batch_size, self.m)
-                batch_idx = indices[start:end]
-
-                batch = [self.dataset[int(i)] for i in batch_idx]
-
-                out = self.collate_fn(batch)
-                out = to_backend(out)
-                out = self._normalize_batch(out)
-                if self.to_tensor:
-                    out = _to_tensor_tree(out)
-                yield out
+                yield self._make_batch([self.dataset[int(i)] for i in indices[start:end]])

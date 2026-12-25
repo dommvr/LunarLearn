@@ -20,45 +20,27 @@ def _is_np_scalar(x):
     return isinstance(x, (np.generic,))
 
 
-def _try_stack_np(batch):
-    """
-    Try to np.stack a list of arrays. If ragged or incompatible, return list(batch).
-    """
-    try:
-        return np.stack(batch, axis=0)
-    except Exception:
-        return list(batch)
-
-
 def _is_xp_array(x):
     return isinstance(x, np.ndarray) or (cp is not None and isinstance(x, cp.ndarray))
 
 
-def _try_stack(arrs):
-    xp = backend.xp
-    # arrs: list of xp arrays
-    try:
-        return xp.stack(arrs, axis=0)
-    except Exception:
-        return arrs  # variable shapes -> keep list
+def _try_stack(arrays):
+    """
+    Stack arrays or numbers of one shape along a new batch axis, on their device.
+
+    Different shapes, e.g. images of different sizes, are returned as a list. The shapes are
+    compared first, so any other error of stack reaches the user.
+    """
+    if len({np.shape(a) for a in arrays}) > 1:
+        return list(arrays)
+    return backend.get_array_module(*arrays).stack(arrays, axis=0)
 
 
-def _try_stack_any(batch):
-    """
-    Stacks xp arrays or Tensors if possible; otherwise returns list.
-    """
-    xp = backend.xp
-    first = batch[0]
-    if isinstance(first, Tensor):
-        try:
-            data = [b.data if isinstance(b, Tensor) else b for b in batch]
-            stacked = xp.stack(data, axis=0)
-            return Tensor(stacked, dtype=stacked.dtype, requires_grad=False)
-        except Exception:
-            return list(batch)
-    if _is_xp_array(first):
-        return _try_stack(batch)
-    return list(batch)
+def _rebuild_sequence(original, items):
+    """Return items in a list or tuple of the same type as original, also in a namedtuple."""
+    cls = type(original)
+    # A namedtuple takes its fields as separate arguments, other sequences take one iterable.
+    return cls(*items) if hasattr(cls, "_fields") else cls(items)
 
 
 def _to_tensor_tree(obj):
@@ -73,7 +55,7 @@ def _to_tensor_tree(obj):
     if isinstance(obj, dict):
         return {k: _to_tensor_tree(v) for k, v in obj.items()}
     if isinstance(obj, (tuple, list)):
-        return type(obj)(_to_tensor_tree(v) for v in obj)
+        return _rebuild_sequence(obj, [_to_tensor_tree(v) for v in obj])
     if isinstance(obj, str):
         return obj
     # Indexing a 1D array gives a NumPy scalar, e.g. the label of one sample.
@@ -402,10 +384,11 @@ def to_backend(batch, *, dtype=None, wrap_tensors=False):
     Rules:
       - NumPy or CuPy array -> current device, preserving dtype unless overridden
       - python scalars / np scalars -> xp.asarray (vector/scalar)
-      - dict/list/tuple -> recurse
+      - dict/list/tuple -> recurse, a namedtuple keeps its type
       - str -> keep as-is
       - None -> keep as-is
       - Tensor -> leave as-is by default
+
     Args:
       dtype: if not None, casts numeric arrays to this dtype on backend.
              (Use carefully: token ids should stay int64.)
@@ -439,7 +422,7 @@ def to_backend(batch, *, dtype=None, wrap_tensors=False):
     # list/tuple
     if isinstance(batch, (list, tuple)):
         converted = [to_backend(v, dtype=dtype, wrap_tensors=wrap_tensors) for v in batch]
-        return type(batch)(converted)
+        return _rebuild_sequence(batch, converted)
 
     # numpy scalar / python scalar
     if isinstance(batch, (int, float, bool)) or _is_np_scalar(batch):
