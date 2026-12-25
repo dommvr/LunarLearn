@@ -1,6 +1,7 @@
 from .base_layer import BaseLayer
 
 from .activation import Activation
+from .averagepool1d import AveragePool1D
 from .averagepool2d import AveragePool2D
 from .batchnorm import BatchNorm
 from .batchnorm1d import BatchNorm1D
@@ -33,6 +34,7 @@ from .layernorm import LayerNorm
 from .leaky_relu import LeakyReLU
 from .lstm import LSTM
 from .lstmcell import LSTMCell
+from .maxpool1d import MaxPool1D
 from .maxpool2d import MaxPool2D
 from .patch_embedding import PatchEmbedding
 from .patch_merging import PatchMerging
@@ -49,6 +51,7 @@ from .convlstm import ConvLSTM
 __all__ = [
     "BaseLayer",
     "Activation",
+    "AveragePool1D",
     "AveragePool2D",
     "BatchNorm",
     "BatchNorm1D",
@@ -81,6 +84,7 @@ __all__ = [
     "LeakyReLU",
     "LSTM",
     "LSTMCell",
+    "MaxPool1D",
     "MaxPool2D",
     "PatchEmbedding",
     "PatchMerging",
