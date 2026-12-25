@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, RegressorMixin, _check_fitted
+from lunarlearn.ml.base import Estimator, RegressorMixin, _check_finite_state, _check_fitted
 from .utils import (
     _check_batch_size, _check_pairs, _check_ratings, _clip_ratings, _init_factors, _mini_batches,
     row_scatter_add,
@@ -86,8 +86,8 @@ class BiasedMF(Estimator, RegressorMixin):
     batch_size. The price is stability. If a user has m ratings in a batch, the steps of b_u and
     p_u are up to m times longer, and training is stable only for about lr * m < 2 and
     lr * m * ||q_i||^2 < 2. Large batches are faster per epoch, but with many ratings per user or
-    item they need a smaller lr. If the parameters become infinite or NaN, use a smaller
-    batch_size or lr.
+    item they need a smaller lr. If the parameters become infinite or NaN, fit raises
+    ValueError. Use a smaller batch_size or lr then.
 
     Examples
     --------
@@ -154,8 +154,9 @@ class BiasedMF(Estimator, RegressorMixin):
         Raises
         ------
         ValueError
-            If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ, or
-            if an identifier is negative, fractional or not below n_users or n_items.
+            If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ, if
+            an identifier is negative, fractional or not below n_users or n_items, or if the
+            training diverges, so that the parameters become NaN or infinity.
         RuntimeError
             If the data are on another device than the active backend.
         """
@@ -188,6 +189,9 @@ class BiasedMF(Estimator, RegressorMixin):
             row_scatter_add(P, u, lr * (err[:, None] * Qi - reg_f * Pu))
             row_scatter_add(Q, i, lr * (err[:, None] * Pu - reg_f * Qi))
 
+        _check_finite_state(
+            self, user_factors=P, item_factors=Q, user_bias=bu, item_bias=bi, global_mean=mu
+        )
         self.user_factors = P
         self.item_factors = Q
         self.user_bias = bu

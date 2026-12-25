@@ -1,9 +1,9 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import (
-    ClassifierMixin, Estimator, TransformMixin, _check_fitted, _check_X, _check_X_y, _column_mean,
-    _encode_labels,
+    ClassifierMixin, Estimator, TransformMixin, _check_finite_state, _check_fitted, _check_X,
+    _check_X_y, _column_mean, _encode_labels,
 )
-from lunarlearn.ml.decomp.utils import _check_n_components
+from lunarlearn.ml.decomp.utils import _check_n_components, _eigh
 from lunarlearn.ml.naive_bayes.utils import _class_members, _posterior
 from lunarlearn.core import Tensor
 
@@ -114,8 +114,9 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
         ------
         ValueError
             If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ, if
-            labels are fractional or y has only one class, or if n_components is below 1 or above
-            min(n_classes - 1, n_features).
+            labels are fractional or y has only one class, if n_components is below 1 or above
+            min(n_classes - 1, n_features), or if the statistics or the weights come out as NaN or
+            infinity.
         RuntimeError
             If the data are on another device than the active backend.
         """
@@ -153,6 +154,9 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
         # maximum likelihood estimate, regularized
         cov = cov / n_samples + self.reg_cov * xp.eye(n_features, dtype=backend.DTYPE)
 
+        # eigh of an infinite matrix raises LinAlgError on the CPU and gives NaN on the GPU.
+        _check_finite_state(self, cov_=cov)
+
         # classifier parameters (Gaussian with shared covariance) for the centered data
         # w_c = Σ^{-1} μ_c,  b_c = -0.5 μ_c^T Σ^{-1} μ_c + log π_c,  and Σ^{-1} = F F^T
         F = self._whitening(cov)                # (d, d)
@@ -168,7 +172,7 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
         Sb_tilde = (class_counts[:, None] * mean_diff).T @ mean_diff
 
         # symmetric, use eigh
-        eigvals, eigvecs = xp.linalg.eigh(Sb_tilde)  # ascending
+        eigvals, eigvecs = _eigh(Sb_tilde)  # ascending
         order = eigvals.argsort()[::-1]
         eigvals = eigvals[order]
         eigvecs = eigvecs[:, order]
@@ -180,10 +184,13 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
         # normalized to sum to 1 over the first C - 1, the others are 0 up to rounding
         ev_pos = xp.maximum(eigvals[:n_classes - 1], 0.0)
         total_ev = ev_pos.sum()
-        if total_ev > 0:
-            ratio = ev_pos[:m] / total_ev
-        else:
-            ratio = xp.zeros((m,), dtype=backend.DTYPE)
+        ratio = ev_pos[:m] / xp.where(total_ev > 0, total_ev, 1)
+
+        # (x - μ) @ w_c + b_c = x @ w_c + (b_c - μ @ w_c)
+        intercept = b - W @ mean
+        _check_finite_state(
+            self, coef_=W, intercept_=intercept, scalings_=scalings, explained_variance_ratio_=ratio
+        )
 
         self.classes_ = classes
         self.priors_ = priors
@@ -191,8 +198,7 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
         self.means_ = mean + means
         self.cov_ = cov
         self.coef_ = W
-        # (x - μ) @ w_c + b_c = x @ w_c + (b_c - μ @ w_c)
-        self.intercept_ = b - W @ mean
+        self.intercept_ = intercept
         self._centered_intercept = b
         self.scalings_ = scalings
         self.explained_variance_ratio_ = ratio
@@ -221,7 +227,7 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
         xp = backend.xp
         std = xp.sqrt(xp.diagonal(cov))
         std = xp.where(std > 0, std, 1)  # (d,), a constant feature has a zero row in R
-        eigvals, Q = xp.linalg.eigh(cov / std[:, None] / std)  # ascending
+        eigvals, Q = _eigh(cov / std[:, None] / std)  # ascending
         kept = eigvals > len(cov) * xp.finfo(cov.dtype).eps * eigvals[-1]
         inv_sqrt = xp.where(kept, 1 / xp.sqrt(xp.where(kept, eigvals, 1)), 0)
         return Q * inv_sqrt / std[:, None]

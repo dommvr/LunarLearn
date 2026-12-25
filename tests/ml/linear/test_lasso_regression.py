@@ -314,7 +314,6 @@ def test_constant_target(lunar, ratio, device):
 
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("ratio", [None, 1.0], ids=["lasso", "elastic-lasso"])
-@pytest.mark.xfail(strict=True, reason="K-765")
 def test_square_of_the_target_outside_float32(lunar, ratio, device):
     # ||y||^2 is near 1e42. An infinite limit would end the descent after the first pass.
     _use(lunar, device, "float32")

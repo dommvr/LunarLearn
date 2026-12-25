@@ -1,3 +1,4 @@
+import math
 import operator
 from abc import ABC, abstractmethod
 from functools import reduce
@@ -110,6 +111,44 @@ def _check_finite(allow_nan=False, **arrays):
                 f"{name} contains {found} or a value too large for {array.dtype}. "
                 "Remove or replace these values before calling the estimator."
             )
+
+
+def _check_finite_state(estimator, **arrays):
+    """
+    Raise ValueError if a part of a new model has NaN or infinity.
+
+    The input can be finite and the model still infinite: the squares of features near 1e20 are
+    near 1e40, while float32 ends at 3.4e38, and gradient descent with a step that is too long
+    moves farther from the minimum in every step. Such a model would give NaN or always the same
+    class without any error.
+
+    fit calls this function before it sets any attribute, so after the error a new estimator is
+    still not fitted and an estimator fitted before keeps its model. One call reads one value
+    from the GPU.
+
+    Parameters
+    ----------
+    estimator : Estimator
+        Its class name goes to the error message.
+    **arrays : array or float
+        Parts of the model. Keywords are the names of the attributes for the error message, which
+        names the first wrong one.
+    """
+    xp = backend.xp
+
+    def is_finite(value):
+        # A Python number is already on the host.
+        return math.isfinite(value) if isinstance(value, float) else xp.isfinite(value).all()
+
+    finite = [is_finite(array) for array in arrays.values()]
+    if reduce(operator.and_, finite):  # one read for all arrays, see _check_finite
+        return
+    wrong = next(name for name, ok in zip(arrays, finite, strict=True) if not ok)
+    raise ValueError(
+        f"Fitting {type(estimator).__name__} gave NaN or infinity in {wrong}, so the new model was "
+        "rejected. Scale the data, e.g. with StandardScaler, use a smaller lr if the training "
+        "has one, or use float64."
+    )
 
 
 def _check_X(X, n_features=None, allow_nan=False):

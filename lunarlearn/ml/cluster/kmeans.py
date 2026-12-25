@@ -1,6 +1,10 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, ClusterMixin, _check_fitted, _check_X, _column_mean
-from lunarlearn.ml.cluster.utils import _check_n_clusters, _nearest_centers, _shift_threshold
+from lunarlearn.ml.base import (
+    Estimator, ClusterMixin, _check_finite_state, _check_fitted, _check_X, _column_mean,
+)
+from lunarlearn.ml.cluster.utils import (
+    _check_n_clusters, _check_spread, _nearest_centers, _shift_threshold,
+)
 from lunarlearn.ml.naive_bayes.utils import _class_members
 from lunarlearn.core import Tensor
 
@@ -117,12 +121,12 @@ class KMeans(Estimator, ClusterMixin):
 
         return centers
 
-    def _run_kmeans_single(self, X_arr: backend.xp.ndarray, X_sq: backend.xp.ndarray, threshold):
+    def _run_kmeans_single(self, X_arr: backend.xp.ndarray, X_sq: backend.xp.ndarray, mean, threshold):
         """
         Run a single k-means init on centered X and return (centers, labels, inertia).
 
         X_sq (n, 1) are the squared lengths of the samples, the same in all runs.
-        The returned centers belong to the original data, so they include mean_.
+        The returned centers belong to the original data, so they include the mean (d,).
         """
         xp = backend.xp
         n_samples = X_arr.shape[0]
@@ -156,8 +160,8 @@ class KMeans(Estimator, ClusterMixin):
 
         # Adding the mean rounds the centers. The labels and the inertia must belong to the rounded
         # centers, because the user and predict see only these.
-        stored = centers + self.mean_
-        centers = stored - self.mean_
+        stored = centers + mean
+        centers = stored - mean
         labels = _nearest_centers(X_arr, centers, X_sq)
         # |x|^2 + |c|^2 - 2 x c is accurate enough to compare centers. The difference x - c gives
         # all digits also for samples close to their center.
@@ -181,7 +185,8 @@ class KMeans(Estimator, ClusterMixin):
         ------
         ValueError
             If X is empty, has a wrong shape, or has NaN or infinity, if n_clusters is below 1 or
-            above the number of samples, or if init is unknown.
+            above the number of samples, if init is unknown, or if the squared distances are too
+            large for the dtype.
         RuntimeError
             If X is on another device than the active backend.
         """
@@ -190,22 +195,26 @@ class KMeans(Estimator, ClusterMixin):
         if self.init not in ("k-means++", "random"):
             raise ValueError(f"init must be 'k-means++' or 'random', got {self.init!r}.")
 
-        self.mean_ = _column_mean(X)
-        X = X - self.mean_
+        mean = _column_mean(X)
+        X = X - mean
         threshold = _shift_threshold(X, self.tol)
         X_sq = (X ** 2).sum(axis=1)[:, None]
+        _check_spread(self, X_sq)
 
         best_inertia = None
         best_centers = None
         best_labels = None
 
         for _ in range(max(self.n_init, 1)):
-            centers, labels, inertia = self._run_kmeans_single(X, X_sq, threshold)
+            centers, labels, inertia = self._run_kmeans_single(X, X_sq, mean, threshold)
             if best_inertia is None or inertia < best_inertia:
                 best_inertia = inertia
                 best_centers = centers
                 best_labels = labels
 
+        # The centers are means of samples, so only the sum in the inertia can still be infinite.
+        _check_finite_state(self, inertia_=best_inertia)
+        self.mean_ = mean
         self.cluster_centers_ = best_centers
         self.labels_ = best_labels
         self.inertia_ = best_inertia

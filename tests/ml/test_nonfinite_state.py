@@ -17,7 +17,6 @@ from tests.helpers import _as_numpy
 from tests.ml.contract_checks import REGISTRY
 
 _DEVICES = ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)]
-_K719 = pytest.mark.xfail(strict=True, reason="K-719")
 
 
 # ======================================================
@@ -232,19 +231,12 @@ def _assert_message(message, model, attributes):
     assert re.search(r"(?i)scale", message) and {"lr", "float64"} <= words, message
 
 
-def _params(known, cases=_CASES):
-    """One parameter for every case, with the marker for the names in known."""
-    return [
-        pytest.param(name, marks=_K719 if name in known else (), id=name) for name in cases
-    ]
-
-
 # ======================================================
 # The error
 # ======================================================
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", _DEVICES)
-@pytest.mark.parametrize("name", _params(_CASES))
+@pytest.mark.parametrize("name", _CASES)
 def test_error_names_class_attribute_and_solution(lunar, request, name, device):
     _use(lunar, request, device)
     case = _CASES[name]
@@ -255,13 +247,9 @@ def test_error_names_class_attribute_and_solution(lunar, request, name, device):
     _assert_message(case.fail(model), model, public)
 
 
-# KMeans and its users raise an unclear ValueError before the fix, but they stay not fitted.
-_CLUSTERS = {"KMeans-scale", "MiniBatchKMeans-scale", "GaussianMixture-scale"}
-
-
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", _DEVICES)
-@pytest.mark.parametrize("name", _params(_CASES.keys() - _CLUSTERS))
+@pytest.mark.parametrize("name", _CASES)
 def test_new_estimator_stays_not_fitted(lunar, request, name, device):
     _use(lunar, request, device)
     case = _CASES[name]
@@ -274,9 +262,7 @@ def test_new_estimator_stays_not_fitted(lunar, request, name, device):
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", _DEVICES)
-@pytest.mark.parametrize(
-    "name", _params(_CASES.keys() - {"MiniBatchKMeans-scale", "GaussianMixture-scale"})
-)
+@pytest.mark.parametrize("name", _CASES)
 def test_failed_second_fit_keeps_the_model(lunar, request, name, device):
     _use(lunar, request, device)
     case = _CASES[name]
@@ -305,7 +291,7 @@ def test_failed_second_fit_keeps_the_model(lunar, request, name, device):
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("value", [np.nan, np.inf])
-@pytest.mark.parametrize("name", _params({"IncrementalPCA-scale"}, [*_CASES][: len(_SCALED)]))
+@pytest.mark.parametrize("name", [*_CASES][: len(_SCALED)])
 def test_wrong_data_have_their_own_message(lunar, name, value):
     case = _CASES[name]
     model = case.fit(case.build())
@@ -351,7 +337,6 @@ _ZEROS, _UNEQUAL = np.zeros((30, 2)), (np.arange(30) < 4).astype(np.int64)
     ],
     ids=lambda value: value.rpartition(".")[2] if isinstance(value, str) else "",
 )
-@_K719
 def test_only_the_intercept_is_infinite(lunar, request, path, X, y, kwargs, attribute, device):
     _use(lunar, request, device)
     model = _build(path, **kwargs)
@@ -366,7 +351,6 @@ def test_only_the_intercept_is_infinite(lunar, request, path, X, y, kwargs, attr
     "name",
     ["LinearRegression", "RidgeRegression", "LassoRegression", "ElasticNetRegression"],
 )
-@_K719
 def test_infinite_square_of_a_single_feature(lunar, request, name, device):
     # x^T x is infinite, so x^T y / x^T x gives the weight 0. It is finite, but wrong: the correct
     # weight is near 1e-20.
@@ -377,7 +361,6 @@ def test_infinite_square_of_a_single_feature(lunar, request, name, device):
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", _DEVICES)
-@_K719
 def test_infinite_mean_of_gaussian_nb(lunar, request, device):
     # The exception for a variance of 0 (D-167) does not cover the means.
     _use(lunar, request, device)
@@ -390,7 +373,6 @@ def test_infinite_mean_of_gaussian_nb(lunar, request, device):
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("name", ["PCA", "LDA", "IncrementalPCA"])
-@_K719
 def test_infinite_mean_before_a_decomposition(lunar, request, name, device):
     # LAPACK raises LinAlgError for infinite matrices, and the GPU returns NaN.
     _use(lunar, request, device)
@@ -405,7 +387,6 @@ def test_infinite_mean_before_a_decomposition(lunar, request, name, device):
 # For 3e18 the squares are finite, but not their sum over the samples.
 @pytest.mark.parametrize("scale", [3e18, 1e20])
 @pytest.mark.parametrize("name", ["KMeans", "MiniBatchKMeans"])
-@_K719
 def test_clusters_from_random_samples(lunar, request, name, scale, device):
     _use(lunar, request, device)
     model = _build(f"cluster.{name}", n_clusters=3, init="random")
@@ -420,7 +401,6 @@ def test_clusters_from_random_samples(lunar, request, name, scale, device):
 # ======================================================
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", _DEVICES)
-@_K719
 def test_failed_first_batch_is_forgotten(lunar, request, device):
     _use(lunar, request, device)
     model = _build("decomp.IncrementalPCA")
@@ -436,7 +416,6 @@ def test_failed_first_batch_is_forgotten(lunar, request, device):
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", _DEVICES)
-@_K719
 def test_failed_later_batch_is_forgotten(lunar, request, device):
     _use(lunar, request, device)
     expected = _build("decomp.IncrementalPCA")
@@ -455,7 +434,6 @@ def test_failed_later_batch_is_forgotten(lunar, request, device):
 
 
 @pytest.mark.gpu
-@_K719
 def test_tiny_features_of_incremental_pca_gpu(lunar, request):
     # The covariance is near 1e-40, below the smallest normal number of float32. eigh of cuSOLVER
     # then returns NaN, and eigh of LAPACK does not. A finite model is fine too.

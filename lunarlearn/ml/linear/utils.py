@@ -123,7 +123,12 @@ def _coordinate_descent(X, y, l1, l2, max_iter, tol, eps):
     denominator = squared_norms * (1 + eps) + l2
     denominator[denominator == 0] = 1.0  # a column of zeros has rho = 0, so its weight is 0
     norms = np.sqrt(squared_norms)
-    limit = tol * float(y @ y) ** 0.5
+    # Dividing by the largest |y_i| first keeps the squares in the range of float32. For y near
+    # 1e20 they would be infinite, and the loop would end after the first pass.
+    xp = backend.xp
+    largest = xp.abs(y).max()
+    scaled = y / xp.where(largest > 0, largest, 1)
+    limit = tol * float(largest * xp.sqrt(scaled @ scaled))
     w = np.zeros(len(q))
 
     for _ in range(max_iter):

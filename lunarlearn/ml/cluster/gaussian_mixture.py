@@ -3,9 +3,11 @@ import math
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, ClusterMixin, _check_fitted, _check_X, _column_mean
+from lunarlearn.ml.base import (
+    Estimator, ClusterMixin, _check_finite_state, _check_fitted, _check_X, _column_mean,
+)
 from lunarlearn.ml.cluster.kmeans import KMeans
-from lunarlearn.ml.cluster.utils import _check_n_clusters
+from lunarlearn.ml.cluster.utils import _check_n_clusters, _check_spread
 from lunarlearn.core import Tensor
 
 # Largest number of elements in a temporary array (components, samples, features).
@@ -258,8 +260,9 @@ class GaussianMixture(Estimator, ClusterMixin):
         Raises
         ------
         ValueError
-            If X is empty, has a wrong shape, or has NaN or infinity, or if n_components is below 1
-            or above the number of samples.
+            If X is empty, has a wrong shape, or has NaN or infinity, if n_components is below 1 or
+            above the number of samples, or if the squares of the data are too large for the dtype,
+            so that a parameter would be NaN or infinity.
         RuntimeError
             If X is on another device than the active backend.
         """
@@ -270,11 +273,12 @@ class GaussianMixture(Estimator, ClusterMixin):
         # does not change the weights, covariances and densities.
         mean = _column_mean(X)
         X = X - mean
+        _check_spread(self, X ** 2, "covariances_")
         weights, means, covariances = self._init_params(X)
 
         lower_bound_old = -math.inf
-        self.converged_ = False
-        self.n_iter_ = self.max_iter
+        converged = False
+        n_iter_done = self.max_iter
 
         for n_iter in range(1, self.max_iter + 1):
             log_density, log_resp = self._e_step(X, weights, means, covariances)
@@ -285,12 +289,19 @@ class GaussianMixture(Estimator, ClusterMixin):
             lower_bound_old = lower_bound
 
             if abs(change) < self.tol:
-                self.converged_ = True
-                self.n_iter_ = n_iter
+                converged = True
+                n_iter_done = n_iter
                 break
 
+        means = means + mean
+        _check_finite_state(
+            self, weights_=weights, means_=means, covariances_=covariances,
+            lower_bound_=lower_bound_old,
+        )
+        self.converged_ = converged
+        self.n_iter_ = n_iter_done
         self.weights_ = weights
-        self.means_ = means + mean
+        self.means_ = means
         self.covariances_ = covariances
         self.lower_bound_ = lower_bound_old
 

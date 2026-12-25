@@ -1,5 +1,7 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, TransformMixin, _check_fitted, _check_X, _column_mean
+from lunarlearn.ml.base import (
+    Estimator, TransformMixin, _check_finite_state, _check_fitted, _check_X, _column_mean,
+)
 from lunarlearn.ml.decomp.utils import _check_n_components, _fix_signs
 from lunarlearn.core import Tensor
 
@@ -81,8 +83,9 @@ class PCA(Estimator, TransformMixin):
         Raises
         ------
         ValueError
-            If X is empty, has a wrong shape, or has NaN or infinity, or if n_components is below 1
-            or above min(n_samples, n_features).
+            If X is empty, has a wrong shape, or has NaN or infinity, if n_components is below 1 or
+            above min(n_samples, n_features), or if the mean or the variances come out as NaN or
+            infinity.
         RuntimeError
             If X is on another device than the active backend.
         """
@@ -95,6 +98,8 @@ class PCA(Estimator, TransformMixin):
 
         # center data
         mean = _column_mean(X)
+        # The SVD of an infinite matrix raises LinAlgError on the CPU and gives NaN on the GPU.
+        _check_finite_state(self, mean_=mean)
         X_centered = X - mean[None, :]
 
         # SVD: X_centered = U S V^T
@@ -103,19 +108,22 @@ class PCA(Estimator, TransformMixin):
         # variance of each PC: S^2 / (n_samples - 1)
         var = (S ** 2) / max(n_samples - 1, 1)
 
+        # Without any variance all shares are 0.
         total_var = var.sum()
+        ratio = var[:k] / xp.where(total_var > 0, total_var, 1)
+        components = _fix_signs(Vt[:k])                # (k, d)
 
+        # No variance is above their sum, so a finite sum means finite variances, singular values
+        # and shares.
+        _check_finite_state(self, explained_variance_=total_var, components_=components)
         self.n_features_ = n_features
         self.n_samples_ = n_samples
         self.n_components_ = k
         self.mean_ = mean
-        self.components_ = _fix_signs(Vt[:k])          # (k, d)
+        self.components_ = components
         self.singular_values_ = S[:k]
         self.explained_variance_ = var[:k]
-        if total_var > 0:
-            self.explained_variance_ratio_ = var[:k] / total_var
-        else:
-            self.explained_variance_ratio_ = xp.zeros_like(var[:k])
+        self.explained_variance_ratio_ = ratio
 
         return self
 

@@ -1,5 +1,5 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import _squared_distances
+from lunarlearn.ml.base import _check_finite_state, _squared_distances
 
 
 def _check_n_clusters(n_clusters, n_samples, name="n_clusters"):
@@ -8,6 +8,28 @@ def _check_n_clusters(n_clusters, n_samples, name="n_clusters"):
         raise ValueError(
             f"{name} must be between 1 and the number of samples, {n_samples}, got {n_clusters}."
         )
+
+
+def _check_spread(estimator, squares, name="inertia_"):
+    """
+    Raise ValueError if squared distances between the centered samples can be infinite.
+
+    squares holds x_ij^2 of all entries or |x_i|^2 of all samples, and name is the attribute for
+    the error message.
+
+    This must happen before the first centers are drawn: k-means++ uses probabilities
+    proportional to the squared distances, and inf / inf is NaN. Later the labels would be wrong
+    without any error, because infinite distances cannot be compared.
+
+    The means of samples are never farther from 0 than the farthest sample, so for a sample x and
+    a center c
+
+        |x - c|^2 <= 2 |x|^2 + 2 |c|^2 <= 4 max_i |x_i|^2 <= 4 sum_i |x_i|^2.
+
+    One number therefore limits all distances and also the threshold of _shift_threshold. The sum
+    itself is the inertia of a single cluster and n_samples - 1 times the trace of the covariance.
+    """
+    _check_finite_state(estimator, **{name: 4 * squares.sum()})
 
 
 def _shift_threshold(X, tol):

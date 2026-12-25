@@ -1,6 +1,8 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, TransformMixin, _check_fitted, _check_X, _column_mean
-from lunarlearn.ml.decomp.utils import _check_n_components, _fix_signs
+from lunarlearn.ml.base import (
+    Estimator, TransformMixin, _check_finite_state, _check_fitted, _check_X, _column_mean,
+)
+from lunarlearn.ml.decomp.utils import _check_n_components, _eigh, _fix_signs
 from lunarlearn.core import Tensor
 
 
@@ -97,8 +99,9 @@ class IncrementalPCA(Estimator, TransformMixin):
         ------
         ValueError
             If X is empty, has a wrong shape, another number of features than the first batch, or
-            NaN or infinity, or if n_components is below 1 or above n_features. The model does not
-            change.
+            NaN or infinity, if n_components is below 1 or above n_features, or if the updated
+            covariance or components come out as NaN or infinity. The model does not change, so
+            the next batch can follow.
         RuntimeError
             If X or the model is on another device than the active backend.
         """
@@ -118,35 +121,46 @@ class IncrementalPCA(Estimator, TransformMixin):
         cov_batch = Xc.T @ Xc          # unnormalized covariance sum
 
         if is_first:
-            self.n_features_ = n_features
-            self.mean_ = self._origin = mean_batch
-            self._shift = xp.zeros_like(mean_batch)
-            self.cov_ = cov_batch
-            self.n_samples_seen_ = n_batch
+            mean = origin = mean_batch
+            shift = xp.zeros_like(mean_batch)
+            cov = cov_batch
+            n_samples = n_batch
         else:
             n_old = self.n_samples_seen_
-            n_new = n_old + n_batch
-            share = n_batch / n_new
+            n_samples = n_old + n_batch
+            share = n_batch / n_samples
 
             # The mean moves by a part of the difference. The sum n_old * mean_old would be much
             # larger than the mean itself and lose its last digits in float32.
             delta = (mean_batch - self._shift)[None, :]    # (1, d)
-            self._shift = self._shift + share * delta[0]
-            self.mean_ = self._origin + self._shift
+            origin = self._origin
+            shift = self._shift + share * delta[0]
+            mean = origin + shift
 
             # The samples were centered with two different means. Around the common mean the old
             # ones are shifted by share * delta and the new ones by (1 - share) * delta:
             # n_old * share^2 + n_batch * (1 - share)^2 = n_old * share
-            self.cov_ = self.cov_ + cov_batch + (n_old * share) * (delta.T @ delta)
-            self.n_samples_seen_ = n_new
+            cov = self.cov_ + cov_batch + (n_old * share) * (delta.T @ delta)
 
-        # Recompute eigen-decomposition after each update
-        n_samples = self.n_samples_seen_
+        # eigh of an infinite matrix raises LinAlgError on the CPU and gives NaN on the GPU.
+        # An infinite mean gives an infinite cov too.
+        _check_finite_state(self, cov_=cov)
+
+        statistics = {
+            "n_features_": n_features,
+            "mean_": mean,
+            "_origin": origin,
+            "_shift": shift,
+            "cov_": cov,
+            "n_samples_seen_": n_samples,
+        }
         if n_samples <= 1:
+            vars(self).update(statistics)
             return self
 
+        # Recompute eigen-decomposition after each update
         # normalized covariance is symmetric, use eigh
-        eigvals, eigvecs = xp.linalg.eigh(self.cov_ / (n_samples - 1))  # ascending
+        eigvals, eigvecs = _eigh(cov / (n_samples - 1))  # ascending
         # sort descending
         order = eigvals.argsort()[::-1]
         eigvals = xp.maximum(eigvals[order], 0)  # a zero variance can be rounded below 0
@@ -154,17 +168,23 @@ class IncrementalPCA(Estimator, TransformMixin):
 
         k = min(k, n_samples)
 
-        self.n_components_ = k
-        self.components_ = _fix_signs(eigvecs[:, :k].T)       # (k, d)
-        self.explained_variance_ = eigvals[:k]
+        components = _fix_signs(eigvecs[:, :k].T)       # (k, d)
+        variance = eigvals[:k]
+        # Without any variance all shares are 0.
         total_var = eigvals.sum()
-        if total_var > 0:
-            self.explained_variance_ratio_ = eigvals[:k] / total_var
-        else:
-            self.explained_variance_ratio_ = xp.zeros_like(eigvals[:k])
-
+        ratio = variance / xp.where(total_var > 0, total_var, 1)
         # singular values from eigenvalues: S = sqrt(ev * (n_samples - 1))
-        self.singular_values_ = xp.sqrt(self.explained_variance_ * (n_samples - 1))
+        singular_values = xp.sqrt(variance * (n_samples - 1))
+
+        # No variance is above their sum, so a finite sum means finite variances, singular values
+        # and shares.
+        _check_finite_state(self, explained_variance_=total_var, components_=components)
+        vars(self).update(statistics)
+        self.n_components_ = k
+        self.components_ = components
+        self.explained_variance_ = variance
+        self.explained_variance_ratio_ = ratio
+        self.singular_values_ = singular_values
 
         return self
 
@@ -185,13 +205,19 @@ class IncrementalPCA(Estimator, TransformMixin):
         Raises
         ------
         ValueError
-            If X is empty, has a wrong shape, or has NaN or infinity, or if n_components is below 1
-            or above n_features.
+            If X is empty, has a wrong shape, or has NaN or infinity, if n_components is below 1 or
+            above n_features, or if the covariance or components come out as NaN or infinity. An
+            estimator fitted before keeps its model.
         RuntimeError
             If X is on another device than the active backend.
         """
+        last_model = vars(self).copy()  # partial_fit replaces arrays and never changes them
         self._reset()
-        return self.partial_fit(X)
+        try:
+            return self.partial_fit(X)
+        except Exception:
+            vars(self).update(last_model)
+            raise
 
     def _check_components(self):
         """Raise RuntimeError before fit, after a single sample, or on another device."""

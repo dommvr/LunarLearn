@@ -1,6 +1,7 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import (
-    ClassifierMixin, Estimator, _check_fitted, _check_X, _check_X_y, _encode_labels,
+    ClassifierMixin, Estimator, _check_finite_state, _check_fitted, _check_X, _check_X_y,
+    _encode_labels,
 )
 from lunarlearn.core import Tensor
 
@@ -132,7 +133,8 @@ class LinearSVC(Estimator, ClassifierMixin):
         ------
         ValueError
             If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ,
-            if labels are fractional, or if there is only one class.
+            if labels are fractional, if there is only one class, or if the training diverges, so
+            that the weights become NaN or infinity.
         RuntimeError
             If the data are on another device than the active backend.
         """
@@ -147,6 +149,7 @@ class LinearSVC(Estimator, ClassifierMixin):
         positives = xp.arange(1, 2) if n_classes == 2 else xp.arange(n_classes)
         S = xp.where(codes[:, None] == positives, 1, -1).astype(backend.DTYPE)  # (n, C) or (n, 1)
         W, b = self._gradient_descent(X_arr, S)
+        _check_finite_state(self, coef_=W, intercept_=b)
 
         self.coef_ = W.T.copy()  # (C, d) or (1, d)
         self.intercept_ = b      # (C,) or (1,)

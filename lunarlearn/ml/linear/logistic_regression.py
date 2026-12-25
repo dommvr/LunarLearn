@@ -1,6 +1,7 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import (
-    ClassifierMixin, Estimator, _check_fitted, _check_X, _check_X_y, _encode_labels,
+    ClassifierMixin, Estimator, _check_finite_state, _check_fitted, _check_X, _check_X_y,
+    _encode_labels,
 )
 from lunarlearn.core import Tensor, Parameter, ops
 from lunarlearn.amp import amp
@@ -112,7 +113,8 @@ class LogisticRegression(Estimator, ClassifierMixin):
         ------
         ValueError
             If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ,
-            or if y has fractional labels or only one class.
+            if y has fractional labels or only one class, or if the training diverges, so that W
+            or b become NaN or infinity.
         RuntimeError
             If X or y is on another device than the active backend.
         """
@@ -126,6 +128,10 @@ class LogisticRegression(Estimator, ClassifierMixin):
         if n_classes < 2:
             raise ValueError(f"y must have at least two classes, got only {classes[0].item()}.")
         X, y = Tensor(X_arr), Tensor(codes, dtype=codes.dtype)
+
+        # The training changes the attributes in place. If it fails, the last model comes back.
+        names = ("classes_", "W", "b", "optimizer", "n_iter_")
+        last_model = {name: getattr(self, name) for name in names}
 
         self.classes_ = classes
         self.W = Parameter(xp.zeros((n_features, n_classes), dtype=backend.DTYPE))
@@ -176,6 +182,11 @@ class LogisticRegression(Estimator, ClassifierMixin):
                     # which does not mean that the training has converged.
                     previous = value if stepped else float("inf")
 
+        try:
+            _check_finite_state(self, W=self.W.data, b=self.b.data)
+        except ValueError:
+            vars(self).update(last_model)
+            raise
         self.coef_ = Tensor(self.W.data.T)
         self.intercept_ = Tensor(self.b.data)
         return self

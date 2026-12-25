@@ -1,6 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import (
-    Estimator, RegressorMixin, _check_fitted, _check_X, _check_X_y,
+    Estimator, RegressorMixin, _check_finite_state, _check_fitted, _check_X, _check_X_y,
 )
 from lunarlearn.core import Tensor
 from lunarlearn.ml.linear.utils import _center, _diagonal_penalty
@@ -66,7 +66,8 @@ class LinearRegression(Estimator, RegressorMixin):
         Raises
         ------
         ValueError
-            If X or y has a wrong shape, no data, or NaN or infinity, or their lengths differ.
+            If X or y has a wrong shape, no data, or NaN or infinity, or their lengths differ, or
+            if the weights or the intercept come out as NaN or infinity.
         RuntimeError
             If X or y is on another device than the active backend.
         """
@@ -86,6 +87,8 @@ class LinearRegression(Estimator, RegressorMixin):
 
             # The best intercept for these weights, see _center.
             intercept = y_mean - X_mean @ w
+            # Infinite squares can also give finite, but wrong weights: x^T y / inf = 0.
+            _check_finite_state(self, coef_=w, intercept_=intercept, XtX=XtX)
             self.coef_ = Tensor._from_result(w)
             self.intercept_ = Tensor._from_result(intercept)
 
