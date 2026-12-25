@@ -2,6 +2,7 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 from lunarlearn.ml.base import ClassifierMixin, _check_X_y, _encode_labels
 from lunarlearn.ml.tree.base_decision_tree import BaseDecisionTree
+from lunarlearn.ml.tree.utils import _check_sample_weight, _resolve_max_features
 
 
 class DecisionTreeClassifier(BaseDecisionTree, ClassifierMixin):
@@ -96,9 +97,12 @@ class DecisionTreeClassifier(BaseDecisionTree, ClassifierMixin):
             If the data are on another device than the active backend.
         """
         X, y = _check_X_y(X, y, labels=True)
+        weights = _check_sample_weight(sample_weight, len(X))
+        max_features = _resolve_max_features(X.shape[1], self.max_features)
+        # All arguments are checked now, so an error cannot leave the old tree with new classes.
         self.classes_, codes = _encode_labels(y)
         self.n_classes_ = len(self.classes_)
-        self._build_tree(X, codes, sample_weight)
+        self._build_tree(X, codes, weights, max_features)
         return self
 
     def predict_proba(self, X: Tensor) -> Tensor:

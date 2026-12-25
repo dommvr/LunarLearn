@@ -5,10 +5,7 @@ import numpy as np
 
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import Estimator, _check_fitted, _check_X
-from lunarlearn.ml.tree.utils import (
-    _check_sample_weight, _left_and_right_sums, _resolve_max_features, _threshold_between,
-    _TreeNode,
-)
+from lunarlearn.ml.tree.utils import _left_and_right_sums, _threshold_between, _TreeNode
 
 # Largest number of elements in the array of targets (K, b, n) sorted in one step.
 _BLOCK_SIZE = 2**22
@@ -31,7 +28,8 @@ class BaseDecisionTree(Estimator):
 
         score = ||S_left||^2 / W_left + ||S_right||^2 / W_right.
 
-    Ties go to the first feature and then to the lowest threshold.
+    Ties go to the first feature and then to the lowest threshold. A tie means equal scores after
+    rounding, so trees in float32 and float64 can choose different splits in a tie.
 
     Subclasses implement _summarize. The parameters are described there too.
     """
@@ -178,9 +176,13 @@ class BaseDecisionTree(Estimator):
     # ======================================================
     # Building
     # ======================================================
-    def _build_tree(self, X, y, sample_weight):
+    def _build_tree(self, X, y, weights, max_features):
         """
-        Build the tree from checked data and set root.
+        Build the tree and set root.
+
+        The arguments are ready to use: X and y from _check_X_y, weights from
+        _check_sample_weight and max_features from _resolve_max_features. fit calls these
+        functions before it changes the first attribute, so a fit that fails keeps the old model.
 
         The nodes wait on a stack instead of in recursive calls, so the depth of the tree has
         no limit. A split without gain is allowed: no single split of XOR lowers the impurity,
@@ -193,8 +195,6 @@ class BaseDecisionTree(Estimator):
         Purity is not tested with the variance, because the rounded mean of equal numbers can
         differ from them, and because the variance depends on the unit of y.
         """
-        max_features = _resolve_max_features(X.shape[1], self.max_features)
-        weights = _check_sample_weight(sample_weight, len(X))
         if weights is not None:
             # A sample with weight 0 must not move a threshold or count in min_samples_leaf.
             used = weights > 0

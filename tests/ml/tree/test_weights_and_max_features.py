@@ -316,7 +316,6 @@ def test_wrong_max_features(lunar, name, max_features):
         fit(name, X, y, max_features=max_features)
 
 
-@pytest.mark.xfail(strict=True, reason="K-724")
 @pytest.mark.parametrize("name", NAMES)
 @pytest.mark.parametrize("max_features", [np.int64(2), np.int32(1), np.float32(0.5)])
 def test_numpy_max_features(lunar, name, max_features):
@@ -329,7 +328,6 @@ def test_numpy_max_features(lunar, name, max_features):
     assert tree(max_features) == tree(max_features.item())
 
 
-@pytest.mark.xfail(strict=True, reason="K-724")
 @pytest.mark.parametrize("name", NAMES)
 @pytest.mark.parametrize("max_features", [0, -3, np.int64(0)])
 def test_max_features_below_one(lunar, name, max_features):
@@ -340,10 +338,7 @@ def test_max_features_below_one(lunar, name, max_features):
 
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("wrong", ["sample_weight", "max_features"])
-@pytest.mark.parametrize(
-    "name",
-    [pytest.param(CLASSIFIER, marks=pytest.mark.xfail(strict=True, reason="K-723")), REGRESSOR],
-)
+@pytest.mark.parametrize("name", NAMES)
 def test_failed_fit_keeps_the_model(lunar, request, name, wrong, device):
     # Arguments are checked before the first attribute changes (D-162). Otherwise the old tree
     # would answer with the new classes.

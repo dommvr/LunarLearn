@@ -2,6 +2,7 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 from lunarlearn.ml.base import RegressorMixin, _check_X_y
 from lunarlearn.ml.tree.base_decision_tree import BaseDecisionTree
+from lunarlearn.ml.tree.utils import _check_sample_weight, _resolve_max_features
 
 
 class DecisionTreeRegressor(BaseDecisionTree, RegressorMixin):
@@ -102,7 +103,9 @@ class DecisionTreeRegressor(BaseDecisionTree, RegressorMixin):
             If the data are on another device than the active backend.
         """
         X, y = _check_X_y(X, y)
-        self._build_tree(X, y, sample_weight)
+        weights = _check_sample_weight(sample_weight, len(X))
+        max_features = _resolve_max_features(X.shape[1], self.max_features)
+        self._build_tree(X, y, weights, max_features)
         return self
 
     def predict(self, X: Tensor) -> Tensor:

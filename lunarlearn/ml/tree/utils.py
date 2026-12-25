@@ -10,21 +10,29 @@ def _resolve_max_features(n_features: int, max_features):
     """
     Resolve max_features spec into an integer m in [1, n_features].
 
-    max_features can be:
+    max_features can be (numbers of NumPy work like numbers of Python):
       - None: use all features
-      - int: that many features
+      - int >= 1: that many features, or all of them if there are fewer
       - float in (0, 1]: fraction of features
       - "sqrt": sqrt(n_features)
       - "log2": log2(n_features)
+
+    Raises ValueError for a number out of range or an unknown string, and TypeError for
+    another type.
     """
     if max_features is None:
         m = n_features
-    elif isinstance(max_features, int):
-        m = max_features
-    elif isinstance(max_features, float):
-        if not (0.0 < max_features <= 1.0):
-            raise ValueError("max_features float must be in (0, 1].")
-        m = int(max_features * n_features)
+    elif isinstance(max_features, (int, np.integer)):
+        m = int(max_features)
+        if m < 1:
+            raise ValueError(f"max_features must be at least 1 if it is an integer, got {m}.")
+    elif isinstance(max_features, (float, np.floating)):
+        fraction = float(max_features)
+        if not (0.0 < fraction <= 1.0):
+            raise ValueError(
+                f"max_features must be in (0, 1] if it is a fraction, got {fraction}."
+            )
+        m = int(fraction * n_features)
     elif isinstance(max_features, str):
         key = max_features.lower()
         if key == "sqrt":
