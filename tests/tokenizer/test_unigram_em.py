@@ -292,3 +292,83 @@ def test_line_ends_separate_sentences(line_end):
     expected.train(["ab", "cd"], max_iters=0)
 
     assert set(tokenizer.id2sym) == set(expected.id2sym)
+
+
+# =============================================================================
+# Segmentation of new text and the choice of the pieces
+# =============================================================================
+@pytest.mark.parametrize("seed", range(20))
+def test_encode_takes_the_most_probable_segmentation(seed):
+    rng = random.Random(seed)
+    pieces = {"▁", "a", "b", "c"}
+    pieces |= {"".join(rng.choices("▁abc", k=rng.randint(2, 4))) for _ in range(12)}
+    # Probabilities from 1e-6 to 1, so the longest pieces are not always the best.
+    weights = {piece: 10 ** rng.uniform(-6, 0) for piece in sorted(pieces)}
+    probs = {piece: Fraction(w / sum(weights.values())) for piece, w in weights.items()}
+    tokenizer = _tokenizer(probs)
+    tokenizer.id2sym = list(probs)
+    tokenizer.sym2id = {piece: i for i, piece in enumerate(probs)}
+
+    text = "a" + "".join(rng.choices("abc ", k=9)) + "b"
+    text = " ".join(text.split())
+    sentence = "▁" + text.replace(" ", "▁")
+
+    def probability(segmentation):
+        return math.prod(probs[piece] for piece in segmentation)
+
+    best = max(map(probability, _segmentations(sentence, probs)))
+
+    chosen = [tokenizer.id2sym[i] for i in tokenizer.encode(text)]
+    # "bb" + "b" and "b" + "bb" are equally probable, so compare the exact products.
+    assert "".join(chosen) == sentence
+    assert probability(chosen) == best
+
+
+def test_prune_removes_the_least_probable_pieces():
+    tokenizer = UnigramTokenizer(
+        vocab_size=5, prune_ratio=0.3, add_special_tokens=False
+    )
+    # "b" is the least probable, but single characters always stay.
+    tokenizer.probs = {"cd": 0.03, "a": 0.2, "ab": 0.3, "b": 0.01, "bc": 0.02, "d": 0.4, "c": 0.04}
+
+    tokenizer.prune()
+
+    # int(0.3 * 7) = 2 pieces leave, and the rest is divided by 0.95.
+    expected = {"a": 0.2, "ab": 0.3, "b": 0.01, "d": 0.4, "c": 0.04}
+    assert tokenizer.probs == pytest.approx({w: p / 0.95 for w, p in expected.items()})
+    assert set(tokenizer.id2sym) == set(expected)
+
+
+@pytest.mark.parametrize("specials", [True, False])
+def test_training_ends_with_the_requested_vocabulary_size(specials):
+    # prune_ratio alone would leave far more pieces after one step.
+    tokenizer = UnigramTokenizer(
+        vocab_size=40, prune_ratio=0.01, add_special_tokens=specials
+    )
+    tokenizer.train(_long_sentences(), max_iters=1)
+
+    assert len(tokenizer.id2sym) == 40
+    assert set(tokenizer.id2sym) == set(tokenizer.probs)
+
+
+def test_training_starts_from_the_most_frequent_substrings():
+    tokenizer = UnigramTokenizer(vocab_size=5, max_vocab_mul=1, add_special_tokens=False)
+    tokenizer.train(["ab"] * 3 + ["cd"], max_iters=0)
+
+    # The 5 substrings of "▁ab" other than "▁" occur 3 times and "▁" 4 times. Only 5 of
+    # these 6 fit. The characters "c" and "d" are added so that every sentence splits.
+    pieces = set(tokenizer.id2sym)
+    assert {"▁", "c", "d"} <= pieces
+    assert len(pieces & {"▁a", "▁ab", "a", "ab", "b"}) >= 4
+    assert not pieces & {"▁c", "▁cd", "cd"}
+
+
+def test_verbose_reports_the_log_likelihood_of_the_whole_corpus(capsys):
+    sentences = ["ab", "ba", "b"]
+    tokenizer = UnigramTokenizer(max_len=2, add_special_tokens=False)
+    tokenizer.train(sentences, max_iters=1, verbose=True)
+
+    # Uniform start on the pieces ▁, a, b, ▁a, ▁b, ab and ba.
+    uniform = dict.fromkeys(("▁", "a", "b", "▁a", "▁b", "ab", "ba"), Fraction(1, 7))
+    expected = sum(_log(_enumerate("▁" + s, uniform)[0]) for s in sentences)
+    assert f"log-likelihood: {expected:.4f}," in capsys.readouterr().out

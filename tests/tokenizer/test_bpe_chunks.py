@@ -218,3 +218,35 @@ def test_unseen_word_of_known_characters_round_trips(specials, pattern, mode):
 
     assert not set(ids) & set(tokenizer.special_tokens.values())
     assert tokenizer.decode(ids) == "the dog sat"
+
+
+# =============================================================================
+# Order of equally frequent pairs and of the first symbols
+# =============================================================================
+@pytest.mark.parametrize("kind", TYPES)
+@pytest.mark.parametrize("pattern", PATTERNS)
+@pytest.mark.parametrize(
+    "mode, expected",
+    [
+        # Each pair occurs twice. "naive" takes the one that appears first in the text.
+        ("naive", ["dc", "ba", "fe"]),
+        # "heap" takes the smallest IDs. They follow the byte values and, for equally
+        # frequent characters, the alphabet, so "b" comes before "d" and "f".
+        ("heap", ["ba", "dc", "fe"]),
+    ],
+)
+def test_tied_pairs_follow_the_documented_order(kind, pattern, mode, expected):
+    # Single spaces make pairs such as "c " that occur only once.
+    tokenizer = _train(kind, pattern, mode, "dc ba fe\ndc\tba\nfe", merges=3)
+
+    assert tokenizer.decode_batch([[i] for i in tokenizer.merges.values()]) == expected
+
+
+@pytest.mark.parametrize("pattern", PATTERNS)
+def test_first_character_ids_follow_the_frequency_in_the_text(pattern):
+    # "b" is in more distinct words, but "a" occurs more often in the text.
+    text = "a a a a a a a b bc bd"
+    tokenizer = _train("characters", pattern, "naive", text, merges=0)
+
+    # Counts: 9 spaces, 7 a, 3 b, 1 c and 1 d. A tie follows the alphabet.
+    assert [tokenizer.id2sym[i] for i in range(5)] == [" ", "a", "b", "c", "d"]
