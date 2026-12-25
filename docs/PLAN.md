@@ -488,6 +488,7 @@ Wyniki sondy i pomiary opisuje STATUS.md („Punkt kontrolny F5”, K-737–K-76
 | F6.0 | S | Archiwum F5: zamknięte wpisy F5 z STATUS.md i prompty F5 z PLAN.md §6 bez zmian do `docs/archive/F5.md` (Z-223) | wiersze przeniesione 1:1 (skrypt porównujący) | — | Codex · medium |
 | F6.0a | F | Uzupełnienie zamkniętych faz (D-176): `ignore_index` i `label_smoothing` w `CrossEntropy`, `feature_importances_` w `ml/tree` i `ml/ensemble`, metryka `ConfusionMatrix`, `ops.sin` i `ops.cos`, `DBSCAN`, `MaxPool1D` i `AveragePool1D`. Osobny commit na każdą część | torch, scikit-learn, gradient numeryczny | — | Codex · high, C: Claude Code · high |
 | F6.1 | T+N | `ml`: `fit` z nieskończonym stanem modelu daje ValueError (Z-220, D-174). Osobna para commitów: ważności cech drzewa regresji przy dużej średniej y w float32 (Z-225, D-177) | stan po `fit` sprawdzony w teście, scikit-learn dla przypadków poprawnych, niezmienność ważności przy przesunięciu y | K-719, K-763 | Codex · high, C: Claude Code · high |
+| F6.1a | T+N | `ml`: złe wyniki mimo skończonego stanu i poprawki po F6.1 (Z-229, D-179): GaussianMixture z `max_iter=0`, LDA, KNN, LinearSVC, LinearRegression i Ridge dla skrajnych cech, LogisticRegression pod AMP i po wyjątku, MultinomialNB z `alpha=0` | scikit-learn w float64, przebieg w float64 | K-770–K-777 | Codex · high, bez osobnego C |
 | F6.2 | T+N | `tokenizer`: EM w Unigram bez zaniku małych prawdopodobieństw, scalanie BPE wewnątrz kawałków wzorca, stan przed treningiem | suma po wszystkich segmentacjach, obliczenia ręczne, własna prosta pętla BPE | K-737–K-740, K-762 | Codex · high, C: Claude Code · high |
 | F6.3 | T+N | `data/dataloader`: podziały i `compute_channel_mean_std` | `sklearn.model_selection`, NumPy w float64 | K-741–K-744, K-761 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.4 | T, N | `data/dataloader`: zbiory, collate, `DataLoader`, pobieranie całej partii naraz (Z-191). Osobny commit: extra `data` w `pyproject.toml` (D-059) | obliczenia ręczne, własne składanie partii w NumPy, własności | K-745–K-748 | Codex · high, C: Claude Code · high |
@@ -497,7 +498,7 @@ Wyniki sondy i pomiary opisuje STATUS.md („Punkt kontrolny F5”, K-737–K-76
 | F6.8 | T, N | `data/datasets`: loadery na lokalnych plikach, MD5, cache, adresy, formaty, `WordNetSynonyms` | małe pliki utworzone w teście, `sklearn.datasets` dla zbiorów z pakietu | K-059, K-442, K-760, Z-059, Z-077 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.9 | R | Punkt kontrolny F6 → rozpisanie F7 | | | Claude Code · xhigh |
 
-**Zależności:** F6.0 pierwsze (krótszy STATUS.md). F6.0a → F6.1 (te same estymatory `ml`, a test kompletności w F6.1 obejmuje `DBSCAN`). F6.1 i F6.2 nie zależą od siebie ani od dalszych zadań. F6.3 → F6.4 (te same pliki `utils.py`, statystyki w `DataLoader`). F6.4 → F6.5 (`ApplyToXY`, extra `data` z Pillow). F6.5 → F6.6 (losowanie na hoście w `data/augmentation/utils.py`).
+**Zależności:** F6.0 pierwsze (krótszy STATUS.md). F6.0a → F6.1 (te same estymatory `ml`, a test kompletności w F6.1 obejmuje `DBSCAN`). F6.1 → F6.1a (te same pliki, K-770 i K-771 dotyczą F6.1). F6.1a idzie przed F6.2 (D-179), ale F6.2 i dalsze zadania od niej nie zależą. F6.3 → F6.4 (te same pliki `utils.py`, statystyki w `DataLoader`). F6.4 → F6.5 (`ApplyToXY`, extra `data` z Pillow). F6.5 → F6.6 (losowanie na hoście w `data/augmentation/utils.py`).
 F6.7 i F6.8 nie zależą od F6.3–F6.6.
 
 **Kryterium ukończenia fazy:** każda publiczna klasa i funkcja z `data/` i `tokenizer/` ma test wobec wyroczni albo własności i spełnia D-173 na CPU i GPU. K z tabeli są zamknięte, a `data/` i `tokenizer/` mają w STATUS.md §3 co najmniej L2.
@@ -1060,6 +1061,39 @@ Oprócz punktów szablonu sprawdź:
 Znane, zaplanowane w F8 (D-178), nie zgłaszaj ponownie: K-766, K-767 i K-769.
 ```
 
+#### F6.1a — złe wyniki `ml` przy skończonym stanie, poprawki po F6.1 (T+N)
+
+**Agent · effort:** Codex · high, bez osobnego C
+
+```text
+Zadanie F6.1a (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-139, D-158, D-174, D-179, wpisy K-770–K-777 i „Przegląd F6.1-C”.
+Zakres testów: tests/ml/ (przypadki K-770, K-771, K-773 i K-777 w tests/ml/test_nonfinite_state.py, reszta w plikach swoich klas). Zakres naprawy: lunarlearn/ml/. Bez K-766, K-767 i K-769 (F8, D-178).
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Każdy przypadek na CPU i `gpu`. Testy, które padają, oznacz xfail(strict=True) z numerem K. K-771 pada tylko na CPU, a K-776 w podanej skali tylko na GPU, więc xfail daj tylko tam.
+1. K-770: `GaussianMixture(max_iter=0).fit` kończy się bez błędu, `lower_bound_` = −inf i `n_iter_` = 0, jak w scikit-learn, a `predict` działa.
+2. K-771: LDA w float32, 3 cechy, cztery klasy o stałych cechach ±2^60 i różnych średnich: ValueError z nazwą klasy i atrybutu, a nie `LinAlgError` (to podklasa ValueError, więc sprawdź dokładny typ).
+3. K-772: KNNClassifier i KNNRegressor w float32 dla cech × 1e19, 1e20 i 1e30 oraz × 1e-25: wynik jak w scikit-learn w float64.
+4. K-773: LinearSVC w float32 dla cech × 1e20 i 1e30: ValueError. Dla 1e18 wagi jak w float64.
+5. K-774: LinearRegression i Ridge (`alpha=0`) w float32 dla cech × 1e-21, 1e-22 i 1e-23: predykcje jak w scikit-learn w float64. Także jedna mała kolumna obok zwykłych. Ridge z `alpha=0.1` i małymi cechami: wynik jak dotąd.
+6. K-775: LogisticRegression z mixed precision i cechami × 1e5: ValueError, który radzi przeskalować dane albo wyłączyć `use_amp`. Poprzedni model zostaje. Bez błędu: zwykłe dane z kilkoma pominiętymi pierwszymi krokami oraz `max_iter=0`.
+7. K-776: MultinomialNB w float32, `alpha=0`, cecha nieobecna w jednej klasie, cechy × 1e28 i 1e30: `feature_log_prob_` jak w scikit-learn w float64.
+8. K-777: LogisticRegression po udanym `fit`, potem `optim`, którego konstruktor zgłasza wyjątek: ten sam wyjątek, a `predict_proba`, `coef_` i `n_iter_` bez zmian. Nowy obiekt po takim błędzie daje RuntimeError w `predict`.
+
+COMMIT 2 — naprawa. Poprawki K-770, K-771, K-773 i K-776 przegląd sprawdził na kopii.
+- K-770: w kontroli końcowej pomiń `lower_bound_`, gdy nie było żadnego kroku EM.
+- K-771: kontrolę końcową w lda.py przenieś przed `_eigh(Sb_tilde)` i dodaj do niej `Sb_tilde`. Liczba odczytów hosta bez zmian.
+- K-772: w obliczaniu odległości podziel dane i zapytania przez wspólną potęgę dwójki bliską największej wartości (jak `_summarize` w drzewie regresji). Kolejność sąsiadów się nie zmienia, a w zwykłym zakresie zaokrąglenia zostają te same. Zapytanie może być większe niż dane uczące.
+- K-773: do kontroli w linear_svc.py dodaj `X @ W + b`.
+- K-774: kolumny, których ‖x_j‖² wychodzi poniżej zakresu liczb normalnych, pomnóż przed XᵀX przez potęgę dwójki, a wagę przeskaluj z powrotem. W Ridge tylko dla `alpha=0`, bo przeskalowana kara mogłaby wyjść poza zakres.
+  Nie skaluj dużych kolumn i nie zgłaszaj błędu dla małych: dotychczasowe testy wymagają ValueError dla cech × 1e20 i skończonego wyniku dla 1e-20.
+- K-775: policz wykonane kroki (`stepped`). Jeśli `max_iter` > 0, a nie wykonano żadnego, ValueError i poprzedni model.
+- K-776: log(a) − log(b) zamiast log(a / b).
+- K-777: przywracaj poprzedni model po każdym wyjątku w treningu, jak `IncrementalPCA.fit`.
+Wyniki na zwykłych danych bitowo bez zmian, poza MultinomialNB (różnica zaokrągleń w tolerancji testów). Zmierz `fit` LinearRegression i LDA oraz `predict` KNN przed i po (1000 × 20, CPU i GTX 1060). Nie dodawaj odczytów hosta w pętlach treningu.
+Kontrola czułości: cofnięcie każdej z ośmiu poprawek, skala KNN tylko z danych uczących, waga bez przeskalowania z powrotem (K-774), błąd także dla `max_iter=0` (K-775).
+Zadanie zmienia LogisticRegression pod AMP, więc uruchom też wolne testy CPU. Po zadaniu „Następne zadanie” → F6.2.
+```
+
 #### F6.2 — `tokenizer`: Unigram i BPE (T+N)
 
 **Agent · effort:** Codex · high
@@ -1439,7 +1473,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 
 Dodatkowo:
 - sprawdź kryterium fazy F6 (§4): każda publiczna klasa i funkcja z `lunarlearn.data` i `lunarlearn.tokenizer` uruchomiona na CPU i GPU własnym skryptem poza repo, wynik wobec wyroczni albo własności jako tabela. Protokół sondy opisuje „Punkt kontrolny F5” w STATUS.md;
-- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762 i K-763 są zamknięte, a D-173–D-175, D-177 pkt 1 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
+- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762, K-763 i K-770–K-777 są zamknięte, a D-173–D-175, D-177 pkt 1, D-179 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
 - jeden przebieg od danych do modelu na CPU i GPU: zbiór ze zdjęciami z dysku, augmentacja, `DataLoader`, mixup, krótki trening małej CNN, oraz tekst, BPE, `PackedSequenceDataset` i mały GPT. Porównaj czas epoki z pomiarami z „Punkt kontrolny F5” (Z-191);
 - sprawdź wynik zmian ziarna: czy przykłady M1–M3 w `examples/` dalej osiągają progi (M1 lokalnie, M2 i M3 tylko, jeśli jest pod);
 - oceń, czy kontrakt D-173 ograniczył liczbę zadań „a”, i czy opcjonalne przeglądy C były potrzebne;
@@ -1639,3 +1673,4 @@ Commit: "W{n}: ...".
 | 2026-12-25 | Nowe F6.0a (F) i F6.0a-C w tabeli F6 i w §6, między F6.0 a F6.1: `ignore_index` i `label_smoothing`, `feature_importances_`, `ConfusionMatrix`, `sin` i `cos`, `DBSCAN`, pooling 1D. W szkicu F7 EMA wag jako callback, padding w `Trainer` i `ceil_mode` w poolingu 1D. W szkicu F8 dwukierunkowe RNN na początku. | Polecenie właściciela po przeglądzie braków w zakończonych segmentach (D-176). Zaległości zamkniętych faz idą przed F6.1, a reszta do faz, które jej potrzebują. |
 | 2026-12-25 | F6.0a-C: Z-225–Z-227. K-763 w tabeli F6 i w prompcie F6.1 jako osobna para commitów, punkt w F6.1-C i na liście F6.9. W szkicu F8: K-764 jako małe T+N przed optymalizacjami `core/` i szybszy `DBSCAN` obok Z-218. | Właściciel przyjął wszystkie trzy propozycje (D-177). F6.1 i tak zmienia `ml/`, a K-764 i `DBSCAN` nie są pilne: float16 poza `autocast` nie jest używany w bibliotece, a zysk jest tylko na CPU. |
 | 2026-12-25 | F6.1: Z-228. W szkicu F8 małe zadanie T+N dla K-766, K-767 i K-769, a w F6.1-C te trzy numery jako znane. | Właściciel przyjął Z-228 (D-178). Błędy dotyczą tylko skrajnych danych, więc nie blokują F6. |
+| 2026-12-25 | F6.1-C: Z-229. Nowe F6.1a (T+N) w tabeli F6 i w §6, przed F6.2: K-770–K-777. | Właściciel przyjął Z-229 w pełnym zakresie (D-179). K-770 to regresja z F6.1, a pozostałe błędy są w tych samych plikach `ml/`. |
