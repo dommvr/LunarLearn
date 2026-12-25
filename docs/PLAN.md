@@ -1582,14 +1582,16 @@ Zakres zmian: lunarlearn/ml/svm/, ml/naive_bayes/, ml/neighbors/, dla K-727 i K-
   `eps` zmienia tylko wariancje: usuń je z logarytmu P(k) w `_joint_log_likelihood` (D-166). Pilnują tego przypadki z `eps=1e-2`.
 - K-729, BernoulliNB (D-166): licz log(1 − p) z liczby zer, log((n_c − liczba jedynek + alpha) / (n_c + 2·alpha)), bez różnicy 1 − p. Dolna granica `alpha` to 1e-10, jak w MultinomialNB,
   a obcinanie p do [eps, 1 − eps] jest wtedy zbędne. Argument `eps` zostaje. W komentarzu wyjaśnij, że w float32 1 − 1e-9 = 1, więc log(1 − p) = −∞. Sprawdzone na kopii na CPU i GTX 1060.
-  Wzór zakłada cechy w [0, 1]. Przy `binarize=None` opisz to w docstringu, bo bez obcinania p większe wartości mogą dać log liczby ujemnej.
+  Wzór zakłada cechy w [0, 1]. Przy `binarize=None` wartość spoza tego zakresu w `fit`, `predict` i `predict_proba` ma dać ValueError z nazwą argumentu `binarize`, bo bez obcinania p wychodzi log liczby ujemnej, czyli NaN.
+  Kontrola tylko dla `binarize=None`, bo to drugi odczyt hosta. Opisz ją w docstringu. Dopisz do test_naive_bayes.py test tego ValueError na CPU i GPU, także że ułamki w [0, 1] są przyjmowane.
+  To jedyny nowy test w tym zadaniu, dozwolony wyjątek od AGENTS.md §5 pkt 2 (D-166).
 - MultinomialNB: dolna granica `alpha` 1e-10, jak w scikit-learn z `force_alpha=False`. Kontrola ujemnych cech to drugi odczyt hosta: opisz to w komentarzu.
 - Optymalizacja, osobny commit: LinearSVC i LinearSVR mnożą gradient przez maskę marginesu zamiast wycinać wiersze i pytać `xp.any(mask)` w każdej epoce (100 epok LinearSVC: CPU 19,7 → 5,8 ms, GPU 207 → 44 ms).
   LinearSVC uczy wszystkie klasy naraz z W (d, K) i etykietami ±1 (n, K) zamiast pętli po klasach (5 klas, już z maską: CPU 22 → 12 ms, GPU 235 → 53 ms).
   KNN wybiera sąsiadów z kwadratów odległości, bo pierwiastek nie zmienia kolejności.
 ```
 
-##### F5.7N-C — przegląd krzyżowy (opcjonalny)
+##### F5.7N-C — przegląd krzyżowy (opcjonalny, właściciel go nie planuje, D-166)
 
 **Agent · effort:** Claude Code · high
 
@@ -1911,3 +1913,4 @@ Commit: "W{n}: ...".
 | 2026-12-25 | F5.6N: Z-211 w szkicu F8: szybsze drzewa z `sample_weight` na GPU. | Właściciel przyjął Z-211 (D-164). Wyniki są poprawne, a koszt dotyczy tylko czasu `fit` na GPU, więc nie blokuje F5. |
 | 2026-12-25 | F5.6N-C: Z-212. K-727 i K-728 w tabeli F5, testy w prompcie F5.7 (pkt 4), naprawa jako osobny commit w F5.7N, sprawdzenie w F5.7N-C i F5.10. | Właściciel przyjął Z-212 (D-165). Obie poprawki to kilka linii, sprawdzone na kopii na CPU i GTX 1060. Test K-727 to zamiana klas, bo porównanie z pętlą w float64, podane w Z-212, na zwykłych danych testowych nie wykrywa błędu. |
 | 2026-12-25 | F5.7: Z-213. K-729 w tabeli F5 i w prompcie F5.7N, tam też `eps` GaussianNB tylko w wariancjach. Sprawdzenie w F5.7N-C (pkt 5) i F5.10. | Właściciel przyjął Z-213 (D-166). BernoulliNB w float32 z `alpha=0` może dać NaN. Testy są już w F5.7, a obie poprawki sprawdzono na kopii na CPU i GTX 1060. |
+| 2026-12-25 | F5.7N: ValueError w BernoulliNB dla cech spoza [0, 1] przy `binarize=None`, razem z testem. F5.7N-C oznaczone jako nieplanowane. | Właściciel nie planuje F5.7N-C i zostawił agentowi ocenę, czy błąd jest potrzebny. Bez obcinania p takie dane dawałyby po cichu NaN (D-166). |
