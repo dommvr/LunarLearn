@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, RegressorMixin
-from .utils import row_scatter_add
+from lunarlearn.ml.base import Estimator, RegressorMixin, _check_fitted
+from .utils import (
+    _check_batch_size, _check_pairs, _check_ratings, _clip_ratings, _init_factors, _mini_batches,
+    row_scatter_add,
+)
 from lunarlearn.core import Tensor
-from lunarlearn.core.tensor import ensure_tensor
 
 
 
@@ -20,6 +22,78 @@ class BiasedMF(Estimator, RegressorMixin):
         - b_u is user bias
         - b_i is item bias
         - p_u, q_i are latent factors as in MatrixFactorization
+
+    μ is the mean of the training ratings and stays fixed. Training minimizes the sum over the
+    observed ratings (u, i, r)
+
+        L = Σ [ 0.5 * e^2 + 0.5 * reg_bias * (b_u^2 + b_i^2)
+                + 0.5 * reg_factors * (||p_u||^2 + ||q_i||^2) ],
+        e = r - μ - b_u - b_i - <p_u, q_i>
+
+    by mini-batch SGD. One step adds the gradients of all ratings in a batch B:
+
+        b_u <- b_u + lr * Σ_{(u, i, r) in B} (e - reg_bias * b_u)
+        b_i <- b_i + lr * Σ_{(u, i, r) in B} (e - reg_bias * b_i)
+        p_u <- p_u + lr * Σ_{(u, i, r) in B} (e * q_i - reg_factors * p_u)
+        q_i <- q_i + lr * Σ_{(u, i, r) in B} (e * p_u - reg_factors * q_i)
+
+    The right sides use the parameters from before the step. The penalty belongs to every rating,
+    so a user or item with many ratings is penalized more often.
+
+    Parameters
+    ----------
+    n_users, n_items : int, optional
+        Numbers of users and items. By default fit takes the largest identifier plus 1.
+    n_factors : int
+        Length k of the latent vectors. Defaults to 32.
+    lr : float
+        Learning rate. Defaults to 0.01.
+    reg_factors : float
+        L2 penalty of the factors. Defaults to 0.0.
+    reg_bias : float
+        L2 penalty of the biases. Defaults to 0.0.
+    n_epochs : int
+        Number of passes over all ratings. Defaults to 10.
+    shuffle : bool
+        Whether to draw a new order of the ratings in every epoch. If False, every epoch uses the
+        order of the data. Defaults to True.
+    init_std : float
+        Standard deviation of the normal distribution of the first factors, with mean 0. With 0
+        the factors never change, and the model has only the biases. Defaults to 0.01.
+    min_rating, max_rating : float, optional
+        Limits of the predictions. Training does not use them.
+    batch_size : int
+        Number of ratings in one step. The last batch of an epoch can be smaller. Defaults to 64.
+
+    Attributes
+    ----------
+    user_factors : array of shape (n_users_, n_factors)
+        Vectors p_u.
+    item_factors : array of shape (n_items_, n_factors)
+        Vectors q_i.
+    user_bias : array of shape (n_users_,)
+    item_bias : array of shape (n_items_,)
+        Biases b_u and b_i. They start from 0.
+    global_mean : float
+        Mean μ of the training ratings.
+    n_users_, n_items_ : int
+        Numbers of users and items in the fitted model.
+
+    Notes
+    -----
+    A step is a sum and not a mean, so with the same lr the speed of training hardly depends on
+    batch_size. The price is stability. If a user has m ratings in a batch, the steps of b_u and
+    p_u are up to m times longer, and training is stable only for about lr * m < 2 and
+    lr * m * ||q_i||^2 < 2. Large batches are faster per epoch, but with many ratings per user or
+    item they need a smaller lr. If the parameters become infinite or NaN, use a smaller
+    batch_size or lr.
+
+    Examples
+    --------
+    >>> X = [[0, 0], [0, 1], [1, 0], [2, 1]]  # [user, item]
+    >>> y = [5.0, 3.0, 4.0, 1.0]
+    >>> model = BiasedMF(n_factors=2, lr=0.05, n_epochs=100, min_rating=1, max_rating=5).fit(X, y)
+    >>> model.predict([[1, 1]])
     """
 
     def __init__(
@@ -35,6 +109,7 @@ class BiasedMF(Estimator, RegressorMixin):
         init_std: float = 0.01,
         min_rating: float | None = None,
         max_rating: float | None = None,
+        batch_size: int = 64,
     ):
         xp = backend.xp
         self.n_users = n_users
@@ -48,162 +123,78 @@ class BiasedMF(Estimator, RegressorMixin):
         self.init_std = float(init_std)
         self.min_rating = min_rating
         self.max_rating = max_rating
+        self.batch_size = _check_batch_size(batch_size)
 
         self.user_factors: xp.ndarray | None = None  # (n_users, k)
         self.item_factors: xp.ndarray | None = None  # (n_items, k)
         self.user_bias: xp.ndarray | None = None     # (n_users,)
         self.item_bias: xp.ndarray | None = None     # (n_items,)
         self.global_mean: float | None = None
-
-    def _init_params(self, n_users: int, n_items: int, global_mean: float):
-        xp = backend.xp
-        rng = xp.random
-        self.user_factors = (
-            rng.normal(0.0, self.init_std, size=(n_users, self.n_factors))
-            .astype(backend.DTYPE)
-        )
-        self.item_factors = (
-            rng.normal(0.0, self.init_std, size=(n_items, self.n_factors))
-            .astype(backend.DTYPE)
-        )
-        self.user_bias = xp.zeros((n_users,), dtype=backend.DTYPE)
-        self.item_bias = xp.zeros((n_items,), dtype=backend.DTYPE)
-        self.global_mean = float(global_mean)
+        self.n_users_: int | None = None
+        self.n_items_: int | None = None
 
     def fit(self, X: Tensor, y: Tensor):
         """
-        Fit the biased MF model.
+        Fit the biased MF model from new random factors and zero biases.
 
         Parameters
         ----------
-        X : Tensor of shape (n_samples, 2)
-            Each row: [user_index, item_index].
-        y : Tensor of shape (n_samples,)
+        X : Tensor, array or list of shape (n_samples, 2)
+            Each row: [user_index, item_index], integers from 0. Pass large identifiers as
+            integers: a float32 tensor has already rounded those above 2**24.
+        y : Tensor, array or list of shape (n_samples,) or (n_samples, 1)
             Ratings.
+
+        Returns
+        -------
+        BiasedMF
+            The fitted estimator.
+
+        Raises
+        ------
+        ValueError
+            If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ, or
+            if an identifier is negative, fractional or not below n_users or n_items.
+        RuntimeError
+            If the data are on another device than the active backend.
         """
         xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            y = ensure_tensor(y)
-            if X.ndim == 1:
-                X = X.reshape(-1, 2)
-            if y.ndim > 1:
-                y = y.reshape(-1)
+        users, items, ratings, n_users, n_items = _check_ratings(X, y, self.n_users, self.n_items)
+        P = _init_factors(n_users, self.n_factors, self.init_std)  # (n_users, k)
+        Q = _init_factors(n_items, self.n_factors, self.init_std)  # (n_items, k)
+        bu = xp.zeros((n_users,), dtype=backend.DTYPE)
+        bi = xp.zeros((n_items,), dtype=backend.DTYPE)
+        mu = float(ratings.mean())
+        lr, reg_f, reg_b = self.lr, self.reg_factors, self.reg_bias
 
-            X_arr = X.data
-            y_arr = y.data.astype(backend.DTYPE, copy=False)
+        # The mean is fixed, so subtract it once and not in every step.
+        for u, i, r in _mini_batches(
+            users, items, ratings - mu, self.batch_size, self.n_epochs, self.shuffle
+        ):
+            # Indexing with an array copies the rows, so all updates use the old parameters.
+            Pu = P[u]    # (b, k)
+            Qi = Q[i]    # (b, k)
+            bui = bu[u]  # (b,)
+            bii = bi[i]  # (b,)
+            err = r - bui - bii - (Pu * Qi).sum(axis=1)  # (b,)
 
-            if X_arr.shape[1] != 2:
-                raise ValueError("X must have shape (n_samples, 2): [user_idx, item_idx].")
+            # dL/db_u = -err + reg_b * b_u         => update += lr * (err - reg_b * b_u)
+            # dL/dP[u] = -err * q_i + reg_f * p_u  => update += lr * (err * q_i - reg_f * p_u)
+            # and the same for items. A user or item can repeat in the batch, and P[u] += ...
+            # would keep only one update.
+            row_scatter_add(bu, u, lr * (err - reg_b * bui))
+            row_scatter_add(bi, i, lr * (err - reg_b * bii))
+            row_scatter_add(P, u, lr * (err[:, None] * Qi - reg_f * Pu))
+            row_scatter_add(Q, i, lr * (err[:, None] * Pu - reg_f * Qi))
 
-            user_ids = X_arr[:, 0].astype("int64")
-            item_ids = X_arr[:, 1].astype("int64")
-
-            n_samples = X_arr.shape[0]
-            if n_samples == 0:
-                raise ValueError("Cannot fit BiasedMF on empty data.")
-
-            # infer n_users / n_items if not given
-            n_users = self.n_users if self.n_users is not None else int(user_ids.max()) + 1
-            n_items = self.n_items if self.n_items is not None else int(item_ids.max()) + 1
-
-            if n_users <= 0 or n_items <= 0:
-                raise ValueError("n_users and n_items must be positive.")
-
-            self.n_users = n_users
-            self.n_items = n_items
-
-            # global mean
-            global_mean = float(y_arr.mean())
-
-            # init params if needed
-            if any(x is None for x in (self.user_factors, self.item_factors,
-                                       self.user_bias, self.item_bias,
-                                       self.global_mean)):
-                self._init_params(n_users, n_items, global_mean)
-            else:
-                if self.user_factors.shape != (n_users, self.n_factors):
-                    raise ValueError("Existing user_factors shape mismatch.")
-                if self.item_factors.shape != (n_items, self.n_factors):
-                    raise ValueError("Existing item_factors shape mismatch.")
-                if self.user_bias.shape != (n_users,):
-                    raise ValueError("Existing user_bias shape mismatch.")
-                if self.item_bias.shape != (n_items,):
-                    raise ValueError("Existing item_bias shape mismatch.")
-
-            P = self.user_factors   # (n_users, k)
-            Q = self.item_factors   # (n_items, k)
-            bu = self.user_bias     # (n_users,)
-            bi = self.item_bias     # (n_items,)
-            mu = self.global_mean   # scalar
-
-            lr = self.lr
-            reg_f = self.reg_factors
-            reg_b = self.reg_bias
-
-            for _ in range(self.n_epochs):
-                if self.shuffle:
-                    perm = xp.random.permutation(n_samples)
-                    u_idx = user_ids[perm]
-                    i_idx = item_ids[perm]
-                    r = y_arr[perm]
-                else:
-                    u_idx = user_ids
-                    i_idx = item_ids
-                    r = y_arr
-
-                # gather params for batch
-                Pu = P[u_idx]          # (n_samples, k)
-                Qi = Q[i_idx]          # (n_samples, k)
-                bui = bu[u_idx]        # (n_samples,)
-                bii = bi[i_idx]        # (n_samples,)
-
-                # predictions & error
-                preds = mu + bui + bii + (Pu * Qi).sum(axis=1)   # (n_samples,)
-                err = r - preds
-
-                # gradients
-                # bias grads:
-                # dL/db_u = -err + reg_b * b_u   => update += lr * (err - reg_b * b_u)
-                # dL/db_i = -err + reg_b * b_i   => same
-                grad_bu = err - reg_b * bui         # (n_samples,)
-                grad_bi = err - reg_b * bii         # (n_samples,)
-
-                # factor grads:
-                # dL/dP[u] = -err * qi + reg_f * pu => update += lr * (err * qi - reg_f * pu)
-                # dL/dQ[i] = -err * pu + reg_f * qi => update += lr * (err * pu - reg_f * qi)
-                grad_P = err[:, None] * Qi - reg_f * Pu    # (n_samples, k)
-                grad_Q = err[:, None] * Pu - reg_f * Qi    # (n_samples, k)
-
-                # scatter-add updates
-                row_scatter_add(bu, u_idx, lr * grad_bu)
-                row_scatter_add(bi, i_idx, lr * grad_bi)
-                row_scatter_add(P,  u_idx, lr * grad_P)
-                row_scatter_add(Q,  i_idx, lr * grad_Q)
-
-            self.user_factors = P
-            self.item_factors = Q
-            self.user_bias = bu
-            self.item_bias = bi
-            self.global_mean = mu
-
+        self.user_factors = P
+        self.item_factors = Q
+        self.user_bias = bu
+        self.item_bias = bi
+        self.global_mean = mu
+        self.n_users_ = n_users
+        self.n_items_ = n_items
         return self
-
-    def _predict_raw(self, user_ids: backend.xp.ndarray, item_ids: backend.xp.ndarray) -> backend.xp.ndarray:
-        if any(x is None for x in (self.user_factors, self.item_factors, self.user_bias, self.item_bias, self.global_mean)):
-            raise RuntimeError("BiasedMF not fitted.")
-
-        if user_ids.max() >= self.n_users or item_ids.max() >= self.n_items:
-            raise ValueError("User or item index out of bounds for fitted model.")
-
-        pu = self.user_factors[user_ids]    # (n, k)
-        qi = self.item_factors[item_ids]    # (n, k)
-        bu = self.user_bias[user_ids]       # (n,)
-        bi = self.item_bias[item_ids]       # (n,)
-        mu = self.global_mean
-
-        preds = mu + bu + bi + (pu * qi).sum(axis=1)
-        return preds
 
     def predict(self, X: Tensor) -> Tensor:
         """
@@ -211,30 +202,27 @@ class BiasedMF(Estimator, RegressorMixin):
 
         Parameters
         ----------
-        X : Tensor of shape (n_samples, 2)
+        X : Tensor, array or list of shape (n_samples, 2)
+            Each row: [user_index, item_index].
 
         Returns
         -------
         Tensor of shape (n_samples,)
+            Predictions, limited to min_rating and max_rating if they are given.
+
+        Raises
+        ------
+        ValueError
+            If X has a wrong shape or no rows, or if an identifier is negative, fractional or not
+            below the number of users or items in the model.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
         """
-        xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            if X.ndim == 1:
-                X = X.reshape(-1, 2)
-
-            X_arr = X.data
-            if X_arr.shape[1] != 2:
-                raise ValueError("X must have shape (n_samples, 2): [user_idx, item_idx].")
-
-            user_ids = X_arr[:, 0].astype("int64")
-            item_ids = X_arr[:, 1].astype("int64")
-
-            preds = self._predict_raw(user_ids, item_ids)
-
-            if self.min_rating is not None:
-                preds = xp.maximum(preds, self.min_rating)
-            if self.max_rating is not None:
-                preds = xp.minimum(preds, self.max_rating)
-
-            return Tensor(preds.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
+        _check_fitted(self, self.user_factors)
+        users, items, _, _ = _check_pairs(X, self.n_users_, self.n_items_)
+        preds = self.global_mean + self.user_bias[users] + self.item_bias[items]  # (n,)
+        preds = preds + (self.user_factors[users] * self.item_factors[items]).sum(axis=1)
+        return Tensor._from_result(
+            _clip_ratings(preds, self.min_rating, self.max_rating), dtype=backend.DTYPE
+        )

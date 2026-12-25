@@ -18,10 +18,6 @@ DEVICES = ("cpu", pytest.param("gpu", marks=pytest.mark.gpu))
 _CONTAINERS = {"tensor": tensor, "numpy": np.array, "list": np.ndarray.tolist}
 
 
-def _xfail(problem):
-    return pytest.mark.xfail(strict=True, reason=problem)
-
-
 # ======================================================
 # Models
 # ======================================================
@@ -128,7 +124,6 @@ _PENALTIES = [
 ]
 
 
-@_xfail("K-674")
 @pytest.mark.parametrize("penalty", _PENALTIES)
 @pytest.mark.parametrize("epochs", [1, 3])
 @pytest.mark.parametrize("batch_size", [1, 7, 23, 50])  # 7 leaves 2 ratings, 50 is more than all
@@ -138,14 +133,12 @@ def test_steps_match_the_loop(lunar, name, batch_size, epochs, penalty):
     _check_steps(name, 23, epochs, penalty, batch_size, options, rtol=1e-11, atol=1e-13)
 
 
-@_xfail("K-674")
 @pytest.mark.parametrize("name", NAMES)
 def test_default_batch_has_64_ratings(lunar, name):
     _check_steps(name, 150, 2, {}, 64, {}, rtol=1e-11, atol=1e-13)
 
 
 @pytest.mark.gpu
-@_xfail("K-674")
 @pytest.mark.parametrize("penalty", _PENALTIES)
 @pytest.mark.parametrize("batch_size", [1, 7, 23])
 @pytest.mark.parametrize("name", NAMES)
@@ -176,7 +169,6 @@ def test_start_is_random_with_zero_biases(lunar, name):
 # ======================================================
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("name", NAMES)
-@_xfail("K-674")
 def test_every_epoch_draws_a_new_order(lunar, name, device):
     if device == "gpu":
         _use(lunar, device)
@@ -208,7 +200,6 @@ def test_every_epoch_draws_a_new_order(lunar, name, device):
     assert any(first != second for first, second in drawn)
 
 
-@_xfail("K-674")
 @pytest.mark.parametrize("name", NAMES)
 def test_shuffled_epoch_uses_every_rating_once(lunar, name):
     # Every rating has its own user and item, so the order and the batches do not matter.
@@ -223,7 +214,6 @@ def test_shuffled_epoch_uses_every_rating_once(lunar, name):
 # ======================================================
 # Convergence
 # ======================================================
-@_xfail("K-674")
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("name", NAMES)
 def test_low_rank_ratings_are_predicted(lunar, name, device):
@@ -249,7 +239,6 @@ def test_low_rank_ratings_are_predicted(lunar, name, device):
 # ======================================================
 # Arguments and attributes
 # ======================================================
-@_xfail("K-674")
 @pytest.mark.parametrize("batch_size", [0, -1, 2.5, np.nan])
 @pytest.mark.parametrize("name", NAMES)
 def test_wrong_batch_size(lunar, name, batch_size):
@@ -258,7 +247,6 @@ def test_wrong_batch_size(lunar, name, batch_size):
         _build(name, batch_size=batch_size).fit(X, y)
 
 
-@_xfail("K-709")
 @pytest.mark.parametrize("name", NAMES)
 def test_inferred_counts_do_not_replace_arguments(lunar, name):
     X, y = _ratings()
@@ -270,7 +258,6 @@ def test_inferred_counts_do_not_replace_arguments(lunar, name):
     assert model.user_factors.shape == (5, 3) and model.item_factors.shape == (4, 3)
 
 
-@_xfail("K-709")
 @pytest.mark.parametrize("name", NAMES)
 def test_users_and_items_without_ratings_keep_their_start(lunar, name):
     X, y = _ratings()
@@ -284,7 +271,6 @@ def test_users_and_items_without_ratings_keep_their_start(lunar, name):
     assert np.isfinite(_as_numpy(model.predict([[7, 5]]))).all()
 
 
-@_xfail("K-709")
 @pytest.mark.parametrize(
     "sizes",
     [((5, 4), (9, 7)), ((9, 7), (5, 4)), ((5, 4), (5, 4))],
@@ -339,7 +325,6 @@ def test_predict_is_the_formula_of_the_model(lunar, name, device):
 @pytest.mark.parametrize("column", [0, 1], ids=["user", "item"])
 @pytest.mark.parametrize("wrong", [-1, 1.5, -0.25, 1e19], ids=str)
 @pytest.mark.parametrize("name", NAMES)
-@_xfail("K-709")
 def test_identifiers_are_not_negative_whole_numbers(lunar, name, wrong, column, device):
     _use(lunar, device)
     X, y = _ratings()
@@ -360,7 +345,6 @@ def test_identifiers_are_not_negative_whole_numbers(lunar, name, wrong, column, 
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize(("column", "count"), [(0, 5), (1, 4)], ids=["user", "item"])
 @pytest.mark.parametrize("name", NAMES)
-@_xfail("K-659")  # fit raises IndexError on the CPU, and CuPy wraps the index around
 def test_identifiers_are_below_the_counts(lunar, name, column, count, device):
     _use(lunar, device)
     X, y = _ratings()
@@ -376,7 +360,6 @@ def test_identifiers_are_below_the_counts(lunar, name, column, count, device):
 @pytest.mark.parametrize("column", [0, 1], ids=["user", "item"])
 @pytest.mark.parametrize("container", _CONTAINERS)
 @pytest.mark.parametrize("name", NAMES)
-@_xfail("K-705")
 def test_large_identifiers_are_not_rounded(lunar, name, container, column, identifier):
     # float32 has no 2**24 + 1 and reads it as 2**24, another user. The message shows which number
     # was compared. A model with so many users would take gigabytes. float64 has no 2**53 + 1.
@@ -393,7 +376,6 @@ def test_large_identifiers_are_not_rounded(lunar, name, container, column, ident
         model.fit(pair, [1.0])
 
 
-@_xfail("K-659")
 @pytest.mark.parametrize("name", NAMES)
 def test_vector_of_pairs_is_rejected(lunar, name):
     # The contract has no check for it: in other estimators a vector (n,) is one feature.

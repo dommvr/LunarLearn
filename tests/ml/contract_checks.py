@@ -630,22 +630,7 @@ def _recommender(name):
     # A vector (n,) is not a list of pairs, see test_vector_of_pairs_is_rejected.
     skip = _RANDOM | {"check_vector_X"}
     path = f"recommender.{name}"
-    return Contract(
-        name, path, REGRESSION, _PAIRS, y, kwargs, n_features=2, skip=skip, xfail=_UNCHECKED
-    )
-
-
-# The second half of F5.9 moves recommender to the shared input checks.
-_UNCHECKED = {
-    "check_wrong_dimensions": "K-659",
-    "check_empty_data": "K-659",
-    "check_feature_count": "K-659",
-    "check_non_finite_data": "K-659",
-    "check_wrong_y": "K-659",
-    "check_refit": "K-709",
-    "check_device_mismatch": "K-659",
-    "check_model_device": "K-702",
-}
+    return Contract(name, path, REGRESSION, _PAIRS, y, kwargs, n_features=2, skip=skip)
 
 
 REGISTRY = (
