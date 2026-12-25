@@ -244,6 +244,25 @@ def test_low_rank_ratings_are_predicted(lunar, name, device):
     assert rmse < 0.15 * baseline
 
 
+@pytest.mark.parametrize("name", NAMES)
+def test_default_arguments_are_enough_for_1000_ratings(lunar, name):
+    # The first factors are close to 0 and so are their gradients, so training starts slowly.
+    # For 20 seeds the error relative to the mean is 0.94-1.14 after 10 epochs, no better than the
+    # mean itself, and 0.10-0.38 after the default 30.
+    _use(lunar, "cpu")
+    rng = np.random.default_rng(2)
+    ratings = 3 + rng.normal(size=(20, 3)) @ rng.normal(size=(60, 3)).T
+    ratings += 0.1 * rng.normal(size=ratings.shape)
+    X = np.stack(np.divmod(rng.permutation(1200), 60), axis=1)
+    y = ratings[X[:, 0], X[:, 1]]
+
+    model = _fit(name, X[:1000], y[:1000])
+    predictions = _as_numpy(model.predict(tensor(X[1000:])))
+    rmse = np.sqrt(np.mean((predictions - y[1000:]) ** 2))
+    baseline = np.sqrt(np.mean((y[:1000].mean() - y[1000:]) ** 2))
+    assert rmse < 0.6 * baseline
+
+
 # ======================================================
 # Arguments and attributes
 # ======================================================

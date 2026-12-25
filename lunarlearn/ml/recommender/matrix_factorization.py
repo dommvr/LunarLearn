@@ -44,7 +44,8 @@ class MatrixFactorization(Estimator, RegressorMixin):
     reg : float
         L2 penalty of the factors. Defaults to 0.0.
     n_epochs : int
-        Number of passes over all ratings. Defaults to 10.
+        Number of passes over all ratings. Defaults to 30. The first factors are close to 0, and so
+        are their gradients, so the first epochs change little and a few epochs are not enough.
     shuffle : bool
         Whether to draw a new order of the ratings in every epoch. If False, every epoch uses the
         order of the data. Defaults to True.
@@ -88,7 +89,7 @@ class MatrixFactorization(Estimator, RegressorMixin):
         n_factors: int = 32,
         lr: float = 0.01,
         reg: float = 0.0,
-        n_epochs: int = 10,
+        n_epochs: int = 30,
         shuffle: bool = True,
         init_std: float = 0.01,
         min_rating: float | None = None,
