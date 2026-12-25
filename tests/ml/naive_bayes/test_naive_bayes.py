@@ -229,6 +229,32 @@ def test_multinomial_without_smoothing(lunar, dtype):
     np.testing.assert_allclose(_output(model, X), expected.predict_proba(X), rtol=0, atol=1e-6)
 
 
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param(
+            "gpu", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-776")]
+        ),
+    ],
+)
+@pytest.mark.parametrize("scale", [1e28, 1e30])
+def test_multinomial_probability_below_float32(lunar, scale, device):
+    # Feature 0 is absent in class 0, so p = 1e-10 / 1e30 = 1e-40. This is not a normal number in
+    # float32, and on the GPU it is 0, but log(p) = -92.
+    X = scale * np.array([[0, 2, 1], [0, 1, 1], [3, 1, 0], [1, 1, 2]], dtype=np.float64)
+    y = np.array([0, 0, 1, 1])
+    with pytest.warns(UserWarning, match="alpha too small"):
+        expected = sk.MultinomialNB(alpha=0.0, force_alpha=False).fit(X, y)
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    model = _fit("MultinomialNB", X, y, alpha=0.0)
+    np.testing.assert_allclose(
+        _as_numpy(model.feature_log_prob_), expected.feature_log_prob_, rtol=1e-5
+    )
+
+
 @pytest.mark.parametrize("method", ["fit", "predict", "predict_proba"])
 @pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
 def test_multinomial_rejects_negative_features(lunar, device, method):

@@ -680,6 +680,133 @@ def test_nothing_to_explain_gives_no_warning(lunar, dtype):
 
 
 # ======================================================
+# Wrong results with a finite state (F6.1a)
+# ======================================================
+def _known(problem, cpu=True, gpu=True):
+    """Return the devices with a strict xfail on those that have the problem."""
+    xfail = pytest.mark.xfail(strict=True, reason=problem)
+    return [
+        pytest.param("cpu", marks=[xfail] if cpu else []),
+        pytest.param("gpu", marks=[pytest.mark.gpu, *([xfail] if gpu else [])]),
+    ]
+
+
+@pytest.mark.parametrize("device", _known("K-770"))
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_gaussian_mixture_without_steps(lunar, request, dtype, device):
+    # The model is the start from KMeans. No step has computed the bound, so it stays -inf.
+    from sklearn.metrics import adjusted_rand_score
+    from sklearn.mixture import GaussianMixture
+
+    _use(lunar, request, device, dtype)
+    X = _X + 20 * _CODES[:, None]  # every start of KMeans finds groups this far apart
+    expected = GaussianMixture(3, max_iter=0, random_state=0).fit(X)
+    assert (expected.lower_bound_, expected.n_iter_) == (-np.inf, 0)
+    model = _fit(_build("cluster.GaussianMixture", n_components=3, max_iter=0), X)
+    assert model.lower_bound_ == -np.inf
+    assert model.n_iter_ == 0
+    assert not model.converged_
+    # The numbers of the components are arbitrary.
+    order = np.argsort(_as_numpy(model.means_)[:, 0])
+    expected_order = np.argsort(expected.means_[:, 0])
+    # The first covariances differ: here they are the covariance of all data, and scikit-learn uses
+    # one per group.
+    assert np.isfinite(_as_numpy(model.covariances_)).all()
+    for name in ("weights_", "means_"):
+        actual = _as_numpy(getattr(model, name))[order]
+        np.testing.assert_allclose(
+            actual, getattr(expected, name)[expected_order], rtol=1e-4, atol=1e-5, err_msg=name
+        )
+    assert adjusted_rand_score(expected.predict(X), _as_numpy(model.predict(X.tolist()))) == 1
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+# LAPACK rejects an infinite matrix, while the GPU returns NaN.
+@pytest.mark.parametrize("device", _known("K-771", gpu=False))
+def test_infinite_scatter_between_classes_of_lda(lunar, request, device):
+    # Constant classes leave only reg_cov = 1e-6 in the covariance. The squares of the whitened
+    # means are near 2^120 / 1e-6 = 1e42, outside of float32.
+    _use(lunar, request, device)
+    model = _build("decomp.LDA")
+    before = _state(_fit(model, _X, _CODES))
+    corners = 2.0**60 * np.array([[1.0, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]])
+    with pytest.raises(ValueError) as info:
+        _fit(model, np.repeat(corners, 3, axis=0), np.repeat(np.arange(4), 3))
+    # LinAlgError is a subclass of ValueError, but it says nothing about the data.
+    assert info.type is ValueError
+    _assert_message(str(info.value), model, ["coef_", "intercept_", "Sb_tilde"])
+    for key, values in _state(model).items():
+        np.testing.assert_array_equal(values, before[key], err_msg=key)
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("device", _known("K-773"))
+@pytest.mark.parametrize("scale", [1e20, 1e30])
+def test_infinite_scores_of_linear_svc(lunar, request, scale, device):
+    # The weights are finite, about lr * scale, but X @ W is infinite or NaN. The comparison
+    # NaN < 1 is False, so these samples would leave the gradient without any error.
+    _use(lunar, request, device)
+    model = _fit(_build("svm.LinearSVC", n_epochs=200), _X, _CODES)
+    before = _state(model)
+    with pytest.raises(ValueError) as info:
+        _fit(model, scale * _X, _CODES)
+    assert type(model).__name__ in str(info.value)
+    assert re.search(r"(?i)scale", str(info.value))
+    for key, values in _state(model).items():
+        np.testing.assert_array_equal(values, before[key], err_msg=key)
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+def test_large_finite_scores_of_linear_svc(lunar, request, device):
+    X = 1e18 * _X
+    expected = _fit(_build("svm.LinearSVC", n_epochs=200), X, _CODES)
+    _use(lunar, request, device)
+    model = _fit(_build("svm.LinearSVC", n_epochs=200), X, _CODES)
+    coef = _as_numpy(expected.coef_)
+    np.testing.assert_allclose(
+        _as_numpy(model.coef_), coef, rtol=0, atol=1e-4 * np.abs(coef).max()
+    )
+
+
+@pytest.mark.parametrize("device", _known("K-777"))
+@pytest.mark.parametrize("fails_in", ["__init__", "step"])
+def test_failing_optimizer_keeps_the_last_model(lunar, request, fails_in, device):
+    from lunarlearn.nn.optim.optimizers import SGD
+
+    class Broken(SGD):
+        def __init__(self, lr):
+            if fails_in == "__init__":
+                raise TypeError("broken optimizer")
+            super().__init__(lr)
+            self.steps = 0
+
+        def step(self, params):
+            self.steps += 1
+            if self.steps == 3:
+                raise TypeError("broken optimizer")
+            super().step(params)
+
+    _use(lunar, request, device)
+    model = _fit(_build("linear.LogisticRegression", max_iter=5, tol=0), _X, _CODES)
+    before, probabilities = dict(vars(model)), _as_numpy(model.predict_proba(_X.tolist()))
+    model.optim = Broken
+    with pytest.raises(TypeError, match="broken optimizer"):
+        _fit(model, 2 * _X[:, :2], _CODES % 2)
+    for key in before.keys() - {"optim"}:
+        assert vars(model)[key] is before[key], key
+    np.testing.assert_array_equal(_as_numpy(model.predict_proba(_X.tolist())), probabilities)
+
+    # An estimator without a model has nothing to come back to.
+    model = _build("linear.LogisticRegression")
+    model.optim = Broken
+    with pytest.raises(TypeError, match="broken optimizer"):
+        _fit(model, _X, _CODES)
+    for method in _PROBABILITIES:
+        with pytest.raises(RuntimeError, match="not fitted"):
+            getattr(model, method)(_X.tolist())
+
+
+# ======================================================
 # All estimators
 # ======================================================
 def _public_estimators():
