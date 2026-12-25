@@ -569,6 +569,9 @@ M1–M3 nie mają zamrożonych parametrów, więc decyduje pomiar z F7, Z-184) o
 `scripts/benchmark.py` przed i po: te same kształty, `--profile`, a na podzie `nsys`.
 Do tego Z-180: `LAMB` i `AdaNorm` bez odczytu hosta na parametr. Warunki na normach (`w_norm > 0 and u_norm > 0`, `0 < norm < ema_norm`) to na RTX 4090 ok. 27% kroku przy 200 parametrach po 4k (6,6 z 26 ms i 6,5 z 24 ms, F4.10g).
 Współczynnik liczyć na urządzeniu (`xp.where`), z tym samym wynikiem przy normie zero i na CPU. Zysk będzie mniejszy niż 27%, bo dochodzą małe kernele, a M1–M3 nie używają tych klas, więc o wdrożeniu decyduje pomiar kroku przed i po.
+Do tego Z-211 (D-164): szybsze drzewa z `sample_weight` na GPU, `_find_best_split_block` w `ml/tree/base_decision_tree.py`. Dotyczy lasów z bootstrapem i AdaBoostClassifier. W RandomForestRegressor (GTX 1060, 300×10, `max_depth=6`)
+węzeł kosztuje 2,67 ms z wagami wobec 1,93 ms przed F5.6N, gdy drzewa dostawały powielone próbki bez wag. Pomysł do sprawdzenia: wagi jako dodatkowy wiersz celów, żeby jedno wybranie według `order` i jedna suma skumulowana dały S i W razem.
+Wyniki, remisy i kolejność losowań bez zmian. Blok `_BLOCK_SIZE` ma liczyć też ten wiersz. Zmierz `fit` na CPU i GPU, także dla większych danych. Zmiana zostaje według progów z AGENTS.md §6.1a, a bez zysku wystarczy zapis pomiaru.
 
 **Własne kernele CUDA dla wybranych operacji [PLAN]** (D-026). P: Claude Code · xhigh, E: Codex · xhigh.
 Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4.
@@ -1892,3 +1895,4 @@ Commit: "W{n}: ...".
 | 2026-12-24 | F5.5N: Z-208. K-722 w tabeli F5, test w prompcie F5.6 (pkt 8), naprawa jako osobny commit w F5.6N, sprawdzenie K-722 i D-161 w F5.10. Do naprawy w F5.6N dopisane też K-702 w `ml/ensemble/`, które prompt dotąd tylko opisywał. | Właściciel przyjął Z-208 (D-161). F5.6N i tak zmienia `ml/tree`. Wzór sprawdzono na kopii przed wpisaniem do promptu. |
 | 2026-12-25 | F5.5N-C: Z-209. K-723 i K-724 w tabeli F5, testy w prompcie F5.6 (pkt 9), naprawa jako osobny commit w F5.6N, razem ze zdaniem o remisach w docstringu. F5.10 sprawdza też K-723, K-724 i D-162. K-725 akceptowane, bez zadania. | Właściciel przyjął Z-209 (D-162). F5.6N i tak zmienia `ml/tree`, a lasy przekazują drzewom `max_features`. Naprawę sprawdzono na kopii przed wpisaniem do promptu. |
 | 2026-12-25 | F5.6: Z-210. K-726 w tabeli F5 i w prompcie F5.6N, tam też bootstrap lasów przez `sample_weight` i opis wzoru `predict_proba` w AdaBoostClassifier. Test liczenia różnych próbek w F5.6N-C, sprawdzenie K-726 i D-163 w F5.10. | Właściciel przyjął Z-210 (D-163). K-726 daje absurdalne predykcje i leży w kodzie, który F5.6N i tak zmienia. Bootstrap przez wagi zmierzono na kopii: R² na diabetes jak w scikit-learn. |
+| 2026-12-25 | F5.6N: Z-211 w szkicu F8: szybsze drzewa z `sample_weight` na GPU. | Właściciel przyjął Z-211 (D-164). Wyniki są poprawne, a koszt dotyczy tylko czasu `fit` na GPU, więc nie blokuje F5. |
