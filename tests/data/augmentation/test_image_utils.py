@@ -15,14 +15,14 @@ from lunarlearn.data.augmentation.utils import (
     resize_chw,
 )
 from tests.data.augmentation.checks import assert_image, image, torch_sample, torch_warp
-from tests.data.dataloader.checks import host, known
+from tests.data.dataloader.checks import host
 
 SAMPLING = [
     pytest.param("nearest", "zeros", id="nearest-zeros"),
     pytest.param("nearest", "border", id="nearest-border"),
     pytest.param("bilinear", "border", id="bilinear-border"),
-    # A neighbour outside the image must count as 0. The code uses the edge pixel instead.
-    pytest.param("bilinear", "zeros", id="bilinear-zeros", marks=known("K-817")),
+    # A neighbour outside the image must count as 0.
+    pytest.param("bilinear", "zeros", id="bilinear-zeros"),
 ]
 
 # Asymmetric in x and y, so a swapped axis, a transposed or an inverted matrix changes the result.
@@ -74,11 +74,7 @@ def test_affine(device, mode, padding, size, matrix):
     assert_image(actual, torch_warp(img, matrix, size, mode=mode, padding=padding), device=device)
 
 
-@pytest.mark.parametrize("matrix", [
-    pytest.param("general", marks=known("K-817")),
-    pytest.param("shrink", marks=known("K-817")),
-    "far_outside",
-])
+@pytest.mark.parametrize("matrix", MATRICES)
 def test_affine_bilinear_with_zeros(device, matrix):
     img, matrix = image(3, 7, 10), np.array(MATRICES[matrix])
     actual = affine_chw(_to_active(img), _to_active(matrix))
@@ -132,10 +128,8 @@ def test_center_crop(device):
 
 
 @pytest.mark.parametrize("size", [8, pytest.param(224, id="imagenet_size")])
-def test_homography_maps_the_four_points(request, device, size):
+def test_homography_maps_the_four_points(device, size):
     """H (x, y, 1) must be proportional to (u, v, 1) for each of the four pairs of points."""
-    if device == "gpu":
-        request.applymarker(known("K-751"))
     w, h = size * 1.5 - 1, size - 1
     dst = np.array([(0, 0), (w, 0), (w, h), (0, h)])
     src = dst + np.random.default_rng(3).uniform(-0.2, 0.2, (4, 2)) * size
@@ -145,10 +139,8 @@ def test_homography_maps_the_four_points(request, device, size):
 
 
 @pytest.mark.parametrize("dtype", [np.uint8, np.float16, np.float32, np.float64])
-def test_as_float_img(request, device, dtype):
+def test_as_float_img(device, dtype):
     """uint8 becomes [0, 1], and every image gets the backend dtype."""
-    if dtype != backend.DTYPE:
-        request.applymarker(known("K-750"))
     img = image(dtype=dtype)
     expected = img / 255 if dtype == np.uint8 else img
     assert_image(_as_float_img(backend.xp.asarray(img)), expected, device=device)

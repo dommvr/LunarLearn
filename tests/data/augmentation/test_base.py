@@ -18,7 +18,6 @@ from lunarlearn.data.augmentation import (
 )
 from lunarlearn.data.dataloader import CSVImageDataset, ImageDataset
 from tests.data.augmentation.checks import assert_image, image
-from tests.data.dataloader.checks import known
 
 
 def _add(value):
@@ -32,7 +31,6 @@ def test_compose_applies_the_transforms_in_order(device):
     assert Compose([])(sample) is sample
 
 
-@pytest.mark.xfail(strict=True, reason="K-750")
 def test_compose_scales_uint8_once(device):
     img = image(dtype=np.uint8)
     actual = Compose([Invert(p=1), Invert(p=1)])(backend.xp.asarray(img))
@@ -78,7 +76,6 @@ def test_random_containers_follow_set_seed(lunar, make):
     lambda: RandomApply(_add(1), p=0.5),
     lambda: RandomChoice([_add(0), _add(1), _add(2)]),
 ], ids=["RandomApply", "RandomChoice"])
-@pytest.mark.xfail(strict=True, reason="K-816")
 def test_random_containers_make_the_same_choices_on_gpu(lunar, gpu, make):
     transform, results = make(), []
     for activate in (backend.use_cpu, backend.use_gpu):
@@ -114,10 +111,8 @@ def test_apply_to_key(lunar):
 
 
 @pytest.mark.parametrize("kind", ["folder", "csv"])
-def test_image_datasets_with_random_transforms(request, device, tmp_path, kind):
+def test_image_datasets_with_random_transforms(device, tmp_path, kind):
     """The sample is the transform of the stored pixels, in NumPy also when the GPU is active."""
-    if device == "gpu":
-        request.applymarker(known("K-757"))
     pillow = pytest.importorskip("PIL.Image")
     pixels = np.random.default_rng(0).integers(0, 256, (2, 6, 8, 3)).astype(np.uint8)
     for name, picture in zip("ab", pixels, strict=True):

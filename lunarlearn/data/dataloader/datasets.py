@@ -357,7 +357,8 @@ class ImageDataset(Dataset):
     one_hot : bool, default False
         Return one-hot labels.
     transform : callable, optional
-        Function applied to the float32 image (3, H, W) on the host.
+        Function applied to the float32 image (3, H, W) on the host, e.g. an image transform
+        from lunarlearn.data.augmentation.
     target_transform : callable, optional
         Function applied to the label, an integer or a one-hot vector.
     return_path : bool, default False
@@ -455,7 +456,8 @@ class ImageDataset(Dataset):
                 y = self.target_transform(y)
             y = np.asarray(y, dtype=self.label_dtype)
 
-        x = np.asarray(x, dtype=self.x_dtype)
+        # Samples stay on the host, also if a transform moved the image to the GPU.
+        x = np.asarray(backend.to_device(x, "cpu"), dtype=self.x_dtype)
 
         if self.to_tensor:
             x = Tensor(x, dtype=getattr(x, "dtype", None), requires_grad=False)
@@ -493,7 +495,8 @@ class CSVImageDataset(Dataset):
     num_classes : int, optional
         Length of one-hot labels, by default the largest label + 1.
     transform : callable, optional
-        Function applied to the float32 image (3, H, W) on the host.
+        Function applied to the float32 image (3, H, W) on the host, e.g. an image transform
+        from lunarlearn.data.augmentation.
     target_transform : callable, optional
         Function applied to the label, an integer or a one-hot vector.
     return_path : bool, default False
@@ -587,7 +590,8 @@ class CSVImageDataset(Dataset):
                 y = self.target_transform(y)
             y = np.asarray(y, dtype=self.label_dtype)
 
-        x = np.asarray(x, dtype=self.x_dtype)
+        # Samples stay on the host, also if a transform moved the image to the GPU.
+        x = np.asarray(backend.to_device(x, "cpu"), dtype=self.x_dtype)
 
         if self.to_tensor:
             x = Tensor(x, dtype=getattr(x, "dtype", None), requires_grad=False)

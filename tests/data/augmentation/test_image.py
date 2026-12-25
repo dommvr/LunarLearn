@@ -55,7 +55,7 @@ from tests.data.augmentation.checks import (
     torch_blur,
     torch_warp,
 )
-from tests.data.dataloader.checks import host, int64, known
+from tests.data.dataloader.checks import host, int64
 
 SIZE = (12, 16)
 FLOATS = (np.float32, np.float64)
@@ -147,23 +147,14 @@ def test_table_has_every_public_image_transform():
     assert public == set(CASES)
 
 
-def _mark_perspective_on_gpu(request, device, name):
-    if device == "gpu" and name == "RandomPerspective":
-        request.applymarker(known("K-751"))
-
-
 @pytest.mark.parametrize("dtype", [np.uint8, *FLOATS])
 @pytest.mark.parametrize("name", CASES)
-def test_result_and_input(request, device, name, dtype):
+def test_result_and_input(device, name, dtype):
     """
     An image of any accepted dtype gives the result of the same image in the backend dtype.
 
     For uint8 this is the image divided by 255. The input keeps its values and dtype.
     """
-    # The dtype alone is right for the floating-point input of Normalize.
-    if dtype != backend.DTYPE and (name != "Normalize" or dtype == np.uint8):
-        request.applymarker(known("K-750"))
-    _mark_perspective_on_gpu(request, device, name)
     for channels in (1, 3):
         original = image(channels, *SIZE, dtype=dtype)
         img = backend.xp.asarray(original)
@@ -178,9 +169,7 @@ def test_result_and_input(request, device, name, dtype):
 
 @pytest.mark.parametrize("dtype", [np.uint8, *FLOATS])
 @pytest.mark.parametrize("name", SWITCHED_OFF)
-def test_switched_off_transform_only_converts(request, device, name, dtype):
-    if dtype != backend.DTYPE:
-        request.applymarker(known("K-750"))
+def test_switched_off_transform_only_converts(device, name, dtype):
     for channels in (1, 3):
         img = image(channels, *SIZE, dtype=dtype)
         (out,) = _run(name, backend.xp.asarray(img), on=False)
@@ -188,7 +177,6 @@ def test_switched_off_transform_only_converts(request, device, name, dtype):
 
 
 @pytest.mark.parametrize("name", CASES)
-@pytest.mark.xfail(strict=True, reason="K-750")
 def test_other_integer_images_are_rejected(lunar, name):
     for dtype in (bool, np.int8, np.int32, np.int64):
         img = image(dtype=np.uint8).astype(dtype)
@@ -198,8 +186,7 @@ def test_other_integer_images_are_rejected(lunar, name):
 
 
 @pytest.mark.parametrize("name", CASES)
-def test_set_seed_repeats_the_result(request, device, name):
-    _mark_perspective_on_gpu(request, device, name)
+def test_set_seed_repeats_the_result(device, name):
     img = backend.xp.asarray(image(), dtype=backend.DTYPE)
     first, second = _run(name, img), _run(name, img)
     for a, b in zip(first, second, strict=True):
@@ -221,10 +208,8 @@ def test_p_is_the_probability_of_the_change(lunar, draws, name):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("name", CASES)
-def test_same_values_on_both_devices(request, lunar, gpu, name):
+def test_same_values_on_both_devices(lunar, gpu, name):
     """The parameters are drawn on the host, so a seed gives one image on CPU and GPU."""
-    if name not in FIXED:
-        request.applymarker(known("K-816"))
     backend.set_dtype("float32")
     for seed, channels in enumerate((1, 3, 1, 3)):
         img = image(channels, dtype=np.float32)
@@ -237,10 +222,7 @@ def test_same_values_on_both_devices(request, lunar, gpu, name):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize(("name", "active"), [
-    pytest.param(
-        name, active, id=f"{name}-{active}_active",
-        marks=() if name in FLIPS else known("K-757"),
-    )
+    pytest.param(name, active, id=f"{name}-{active}_active")
     for name in CASES for active in ("cpu", "gpu")
 ])
 def test_result_stays_on_the_device_of_the_input(lunar, gpu, name, active):
@@ -261,13 +243,9 @@ def test_result_stays_on_the_device_of_the_input(lunar, gpu, name, active):
         assert_image(a, b, device=place, atol=1e-4)
 
 
-@pytest.mark.parametrize("name", [
-    pytest.param(name, marks=known("K-821")) if name == "HistogramEqualize" else name
-    for name in CASES
-])
-def test_nan_passes_through(request, device, name):
+@pytest.mark.parametrize("name", CASES)
+def test_nan_passes_through(device, name):
     """HistogramEqualize turns values into indices, where NaN has no meaning."""
-    _mark_perspective_on_gpu(request, device, name)
     img = image()
     img[1, 6, 8] = np.nan
     img = backend.xp.asarray(img, dtype=backend.DTYPE)
@@ -299,8 +277,7 @@ def test_values_stay_between_0_and_1(lunar, name):
 
 
 @pytest.mark.parametrize("name", [
-    pytest.param(name, marks=known("K-826")) if name == "RandomPerspective" else name
-    for name, case in CASES.items() if case.size == SIZE and name != "RandomCropPadResize"
+    name for name, case in CASES.items() if case.size == SIZE and name != "RandomCropPadResize"
 ])
 def test_images_with_one_row_or_pixel(lunar, name):
     for size in ((1, 1), (1, 9), (9, 1)):
@@ -313,7 +290,6 @@ def test_images_with_one_row_or_pixel(lunar, name):
     (lambda: Posterize(bits=0), "bits"),
     (lambda: GaussianBlur(sigma=(0, 1)), "sigma"),
 ], ids=["Posterize", "GaussianBlur"])
-@pytest.mark.xfail(strict=True, reason="K-828")
 def test_arguments_that_divide_by_zero(lunar, make, name):
     """No level above 0 and a kernel of width 0 both give an image of NaN."""
     with pytest.raises(ValueError, match=name):
@@ -368,7 +344,7 @@ def test_rotation_by_90_degrees(lunar, draws, make, mode):
     assert_both_ends(_ends(draws, make(mode), img), expected)
 
 
-@pytest.mark.parametrize("padding", ["border", pytest.param("zeros", marks=known("K-817"))])
+@pytest.mark.parametrize("padding", ["border", "zeros"])
 @pytest.mark.parametrize("make", [
     lambda **options: RandomRotation(30, **options),
     lambda **options: RandomAffine(30, translate=0, scale=(1, 1), shear_deg=0, **options),
@@ -411,7 +387,6 @@ SCALING = {
 @pytest.mark.parametrize("padding", ["border", "zeros"])
 @pytest.mark.parametrize("scale", [2, 0.5])
 @pytest.mark.parametrize("name", SCALING)
-@pytest.mark.xfail(strict=True, reason="K-818")
 def test_scale(lunar, name, scale, padding):
     """scale = 2 makes objects twice as large, so the output reads half the distance."""
     img = image(3, 7, 10)
@@ -450,9 +425,7 @@ def test_perspective_with_equal_shifts_of_the_corners(lunar, draws):
     assert_both_ends(_ends(draws, RandomPerspective(0.25, p=1), img), expected)
 
 
-def test_perspective_moves_the_corners_within_the_range(request, device):
-    if device == "gpu":
-        request.applymarker(known("K-751"))
+def test_perspective_moves_the_corners_within_the_range(device):
     img = backend.xp.asarray(coordinates(*SIZE), dtype=backend.DTYPE)
     transform = RandomPerspective(0.1, p=1, padding="border")
     limit = np.array([1.6, 1.2])[:, None, None]  # 0.1 of the width and of the height
@@ -489,7 +462,6 @@ def test_random_crop_takes_every_window(lunar, pad):
 @pytest.mark.parametrize(("size", "out_size"), [
     ((24, 32), (40, 40)), ((5, 20), (16, 8)), ((20, 5), (8, 16)), ((3, 3), (10, 21)),
 ], ids=str)
-@pytest.mark.xfail(strict=True, reason="K-753")
 def test_crop_enlarges_a_small_image(lunar, size, out_size, pad, mode):
     transform = RandomCropPadResize(out_size, pad=pad, mode=mode)
     for seed in range(5):
@@ -542,7 +514,6 @@ def test_crop_with_one_number_is_a_square(lunar):
 
 @pytest.mark.parametrize("size", [(9, 4), (4, 12), (9, 12)], ids=str)
 @pytest.mark.parametrize("cls", [CenterCrop, FiveCrop, TenCrop])
-@pytest.mark.xfail(strict=True, reason="K-819")
 def test_crop_larger_than_the_image(lunar, cls, size):
     with pytest.raises(ValueError, match="(?i)crop|size|small|large"):
         cls(size)(image(3, 8, 11))
@@ -566,8 +537,7 @@ BLUR_SIZES = [(13, 17), (3, 4), (1, 9), (2, 1), (1, 1)]
 
 @pytest.mark.parametrize("size", BLUR_SIZES, ids=str)
 @pytest.mark.parametrize("sigma", [0.3, 0.8, 2.0])
-def test_gaussian_blur(request, device, sigma, size):
-    request.applymarker(known("K-752"))
+def test_gaussian_blur(device, sigma, size):
     img = image(3, *size)
     out = GaussianBlur((sigma, sigma), p=1)(backend.xp.asarray(img, dtype=backend.DTYPE))
     assert_image(out, torch_blur(img, gaussian_kernel(sigma)), device=device)
@@ -575,9 +545,8 @@ def test_gaussian_blur(request, device, sigma, size):
 
 @pytest.mark.parametrize("size", BLUR_SIZES, ids=str)
 @pytest.mark.parametrize("ksize", [3, 7])
-def test_motion_blur(request, device, ksize, size):
+def test_motion_blur(device, ksize, size):
     """The mean of ksize pixels in a row or in a column, chosen at random."""
-    request.applymarker(known("K-752"))
     img = image(3, *size)
     expected = [torch_blur(img, np.full(ksize, 1 / ksize), axes=(axis,)) for axis in (1, 2)]
     transform = MotionBlur(ksize, p=1)
@@ -608,7 +577,6 @@ def test_blur_inside_the_image(device):
     lambda: GaussianBlur((2, 2), p=1), lambda: MotionBlur(9, p=1),
 ], ids=["GaussianBlur", "MotionBlur"])
 @pytest.mark.parametrize("size", BLUR_SIZES, ids=str)
-@pytest.mark.xfail(strict=True, reason="K-752")
 def test_blur_keeps_a_constant_image(lunar, make, size):
     img = np.full((3, *size), 0.7)
     for out in _blurs(make(), img):
@@ -616,7 +584,6 @@ def test_blur_keeps_a_constant_image(lunar, make, size):
 
 
 @pytest.mark.parametrize("ksize", [4, 2, 0, -3])
-@pytest.mark.xfail(strict=True, reason="K-752")
 def test_motion_blur_needs_an_odd_size(lunar, ksize):
     with pytest.raises(ValueError, match="ksize"):
         MotionBlur(ksize)
@@ -712,7 +679,6 @@ def test_posterize(lunar, bits):
 
 
 @pytest.mark.parametrize("bins", [2, 10, 256])
-@pytest.mark.xfail(strict=True, reason="K-820")
 def test_histogram_equalize(lunar, bins):
     """Each pixel becomes the share of pixels of its channel in its bin or in a lower one."""
     img = image() ** 2
@@ -721,7 +687,6 @@ def test_histogram_equalize(lunar, bins):
     assert_image(HistogramEqualize(bins, p=1)(img), np.array(expected), atol=1e-6)
 
 
-@pytest.mark.xfail(strict=True, reason="K-820")
 def test_histogram_equalize_of_a_constant_image(lunar):
     """All pixels are in one bin, so its share is 1. A gray image must not become black."""
     assert_image(HistogramEqualize(p=1)(np.full((1, 4, 4), 0.5)), np.ones((1, 4, 4)), atol=1e-6)
@@ -734,7 +699,6 @@ def test_jpeg_artifacts_round_the_values(lunar):
     assert 0.08 < change.max() <= 0.1 + 1e-12
 
 
-@pytest.mark.xfail(strict=True, reason="K-823")
 def test_jpeg_artifacts_depend_on_the_block(lunar):
     img = image()
     results = [FakeJPEGArtifacts(block, q=(5, 5), p=1)(img) for block in (4, 8)]
@@ -832,7 +796,6 @@ def test_grid_mask_removes_rows_and_columns(lunar):
 
 
 @pytest.mark.parametrize("ratio", [0.25, 0.5])
-@pytest.mark.xfail(strict=True, reason="K-822")
 def test_grid_mask_share(lunar, ratio):
     """A side with whole periods has the share ratio of its lines removed for every offset."""
     img = 0.1 + image(3, 24, 36) / 2
@@ -906,7 +869,6 @@ def test_normalize(device):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-757")
 def test_normalize_after_a_change_of_the_device(lunar, gpu):
     backend.set_dtype("float32")
     img = image(dtype=np.float32)
@@ -918,14 +880,12 @@ def test_normalize_after_a_change_of_the_device(lunar, gpu):
     assert_image(on_gpu(img), _normalized(img), device="cpu")
 
 
-@pytest.mark.xfail(strict=True, reason="K-750")
 def test_normalize_after_a_change_of_the_dtype(lunar):
     transform, img = Normalize(MEAN, STD), image(dtype=np.float32)
     backend.set_dtype("float32")
     assert_image(transform(img), _normalized(img), device="cpu")
 
 
-@pytest.mark.xfail(strict=True, reason="K-824")
 def test_normalize_with_statistics_of_other_channels(lunar):
     """Three means must not turn a gray image into three channels."""
     with pytest.raises(ValueError, match="(?i)channel"):
@@ -1033,7 +993,6 @@ def test_cutmix_box_area(lunar, monkeypatch):
 
 @pytest.mark.parametrize("dtype", [np.int64, np.int32, np.uint8])
 @pytest.mark.parametrize("name", MIXES)
-@pytest.mark.xfail(strict=True, reason="K-755")
 def test_mix_with_class_numbers(device, name, dtype):
     x = backend.xp.asarray(_marked(), dtype=backend.DTYPE)
     y = backend.xp.asarray(CLASSES, dtype=dtype)
@@ -1047,7 +1006,6 @@ def test_mix_with_class_numbers(device, name, dtype):
 
 @pytest.mark.parametrize("label", [-1, K])
 @pytest.mark.parametrize("name", MIXES)
-@pytest.mark.xfail(strict=True, reason="K-755")
 def test_mix_rejects_a_class_out_of_range(lunar, name, label):
     y = CLASSES.copy()
     y[2] = label
@@ -1064,7 +1022,7 @@ def test_mix_with_alpha_0_changes_nothing(lunar, name):
         assert_image(y2, SOFT)
 
 
-@pytest.mark.parametrize("name", [pytest.param("mixup", marks=known("K-827")), "cutmix"])
+@pytest.mark.parametrize("name", MIXES)
 def test_mix_with_alpha_0_does_not_spread_nan(lunar, name):
     """In the formula 0 * NaN is NaN, although the second image has no part in the result."""
     x = _marked()
@@ -1074,7 +1032,6 @@ def test_mix_with_alpha_0_does_not_spread_nan(lunar, name):
 
 
 @pytest.mark.parametrize("name", MIXES)
-@pytest.mark.xfail(strict=True, reason="K-825")
 def test_mix_with_negative_alpha(lunar, name):
     with pytest.raises(ValueError, match="alpha"):
         MIXES[name](_marked(), SOFT, alpha=-0.5)
@@ -1101,9 +1058,7 @@ def test_mix_keeps_tensors_and_arrays(device, name):
     (np.uint8, False), (np.float32, False), (np.float64, False), (np.uint8, True),
 ])
 @pytest.mark.parametrize("name", MIXES)
-def test_mix_gives_the_backend_dtype(request, device, name, dtype, tensor):
-    if dtype != backend.DTYPE:
-        request.applymarker(known("K-750"))
+def test_mix_gives_the_backend_dtype(device, name, dtype, tensor):
     x = np.stack([image(3, 8, 10, seed=i, dtype=dtype) for i in range(N)])
     y = np.eye(K, dtype=np.int64)[CLASSES]
     active, labels = backend.xp.asarray(x), backend.xp.asarray(y, dtype=backend.DTYPE)
@@ -1118,7 +1073,6 @@ def test_mix_gives_the_backend_dtype(request, device, name, dtype, tensor):
 
 
 @pytest.mark.parametrize("name", MIXES)
-@pytest.mark.xfail(strict=True, reason="K-750")
 def test_mix_rejects_other_integer_images(lunar, name):
     with pytest.raises(ValueError, match="int32"):
         MIXES[name](_marked().astype(np.int32), SOFT)
@@ -1126,7 +1080,6 @@ def test_mix_rejects_other_integer_images(lunar, name):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("name", MIXES)
-@pytest.mark.xfail(strict=True, reason="K-816")
 def test_mix_has_the_same_values_on_both_devices(lunar, gpu, name):
     backend.set_dtype("float32")
     x, y = _marked().astype(np.float32), SOFT.astype(np.float32)
