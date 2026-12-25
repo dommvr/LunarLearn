@@ -42,8 +42,9 @@ class AdaBoostClassifier(Estimator, ClassifierMixin):
     max_depth : int
         Maximum depth of each tree. Defaults to 1, trees with a single split (stumps).
     eps : float
-        Smallest error used in the formula of alpha, so that its logarithm is limited. Defaults
-        to 1e-12.
+        Smallest error used in the formula of alpha, so that its logarithm is limited. Training
+        also ends before a tree whose error is less than eps below 1 - 1/K. This margin is at
+        least the rounding error of the backend dtype. Defaults to 1e-12.
 
     Attributes
     ----------
@@ -117,6 +118,9 @@ class AdaBoostClassifier(Estimator, ClassifierMixin):
         xp = backend.xp
         # Only the ratios of the weights matter. Ones are exact, while 1/n would be rounded.
         w = xp.ones(len(X), dtype=backend.DTYPE)
+        # The weights are rounded, so a tree that is exactly as good as a guess can get an error
+        # slightly below 1 - 1/K. In float32 this noise is near 1e-7, far above the default eps.
+        margin = max(self.eps, 4 * float(xp.finfo(backend.DTYPE).eps))
         estimators, tree_weights, errors = [], [], []
         for _ in range(self.n_estimators):
             tree = DecisionTreeClassifier(max_depth=self.max_depth)
@@ -126,8 +130,7 @@ class AdaBoostClassifier(Estimator, ClassifierMixin):
             wrong, total = sums.tolist()  # one read from the GPU
             error = wrong / total
 
-            # eps covers the rounding of a tree that is exactly as good as a guess.
-            if error >= 1 - 1 / n_classes - self.eps:
+            if error >= 1 - 1 / n_classes - margin:
                 break
             estimators.append(tree)
             errors.append(error)

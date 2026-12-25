@@ -31,8 +31,6 @@ CLASSIFIER, REGRESSOR = "AdaBoostClassifier", "AdaBoostRegressor"
 
 _SHARES = {2: (0.35, 0.65), 3: (0.2, 0.5, 0.3), 5: (0.14, 0.23, 0.26, 0.16, 0.21)}
 
-_K728 = pytest.mark.xfail(strict=True, reason="K-728")
-
 
 def _reference(X, y, max_depth=1, **kwargs):
     stump = DecisionTreeClassifier(max_depth=max_depth)
@@ -230,8 +228,8 @@ def test_bad_tree_is_not_added(lunar, monkeypatch, start):
     ("device", "dtype"),
     [
         ("cpu", "float64"),
-        pytest.param("cpu", "float32", marks=_K728),
-        pytest.param("gpu", "float32", marks=[pytest.mark.gpu, _K728]),
+        ("cpu", "float32"),
+        pytest.param("gpu", "float32", marks=pytest.mark.gpu),
     ],
 )
 def test_repeated_tree_is_a_guess(lunar, monkeypatch, device, dtype):

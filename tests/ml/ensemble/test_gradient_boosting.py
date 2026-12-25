@@ -94,15 +94,12 @@ def test_certain_probabilities_stay_finite(lunar, dtype):
     np.testing.assert_array_equal(output(model, X), y)
 
 
-_K727 = pytest.mark.xfail(strict=True, reason="K-727")
-
-
 @pytest.mark.parametrize(
     ("device", "dtype"),
     [
         ("cpu", "float64"),
-        pytest.param("cpu", "float32", marks=_K727),
-        pytest.param("gpu", "float32", marks=[pytest.mark.gpu, _K727]),
+        ("cpu", "float32"),
+        pytest.param("gpu", "float32", marks=pytest.mark.gpu),
     ],
 )
 def test_swapped_classes_swap_the_probabilities(lunar, device, dtype):

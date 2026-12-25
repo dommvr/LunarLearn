@@ -31,6 +31,9 @@ class GradientBoostingClassifier(Estimator, ClassifierMixin):
     of Newton's method from g = 0, which is -L'/L'' = sum_R r_i / sum_R p_i (1 - p_i). The mean
     residual would be a much shorter step, because p (1 - p) is at most 1/4. Nothing is random.
 
+    The code never subtracts p from 1. It uses 1 - sigmoid(F) = sigmoid(-F), which is accurate for
+    every F, so both classes are treated alike.
+
     Parameters
     ----------
     n_estimators : int
@@ -84,9 +87,18 @@ class GradientBoostingClassifier(Estimator, ClassifierMixin):
         self.classes_ = None  # xp.ndarray shape (2,)
         self.n_classes_ = None
 
-    def _set_newton_steps(self, tree, X, residual, p):
+    def _set_newton_steps(self, tree, X, residual, curvature):
         """
         Replace the leaf values of a fitted tree by Newton steps.
+
+        Parameters
+        ----------
+        tree : DecisionTreeRegressor
+        X : array of shape (n, d)
+        residual : array of shape (n,)
+            Negative first derivatives of the loss, y - p.
+        curvature : array of shape (n,)
+            Second derivatives of the loss, p (1 - p).
 
         Returns
         -------
@@ -98,7 +110,7 @@ class GradientBoostingClassifier(Estimator, ClassifierMixin):
         leaves = tree._leaf_numbers(X)  # (n,)
         # bincount with weights adds the values of all samples with the same leaf number.
         gradient = xp.bincount(leaves, weights=residual, minlength=n_nodes)
-        curvature = xp.bincount(leaves, weights=p * (1 - p), minlength=n_nodes)
+        curvature = xp.bincount(leaves, weights=curvature, minlength=n_nodes)
         # If every p in a leaf has been rounded to 0 or 1, both sums can be 0. The loss is then
         # flat, so the step is 0 as in scikit-learn. The sums are in float64.
         is_flat = curvature < 1e-150
@@ -143,22 +155,26 @@ class GradientBoostingClassifier(Estimator, ClassifierMixin):
                 f"got {len(classes)} classes."
             )
 
+        xp = backend.xp
         y = codes.astype(backend.DTYPE)  # 0 or 1
         share = float(y.mean())  # both classes occur, so 0 < share < 1
         init = math.log(share / (1 - share))
-        F = backend.xp.full_like(y, init)  # logits of the training samples
+        F = xp.full_like(y, init)  # logits of the training samples
 
         estimators = []
         for _ in range(self.n_estimators):
-            p = ops.sigmoid(F).data
-            residual = y - p
+            # Near p = 1 neighboring float32 numbers differ by 6e-8, so for F = 10 the difference
+            # 1 - p = 4.5e-5 keeps only about three digits, and from F = 17 on it is 0. Small
+            # numbers have no such problem, so compute q = 1 - p as sigmoid(-F).
+            p, q = ops.sigmoid(F).data, ops.sigmoid(-F).data
+            residual = xp.where(codes == 1, q, -p)  # y - p
             tree = DecisionTreeRegressor(
                 max_depth=self.max_depth,
                 min_samples_split=self.min_samples_split,
                 min_samples_leaf=self.min_samples_leaf,
             )
             tree.fit(X, residual)
-            F += self.learning_rate * self._set_newton_steps(tree, X, residual, p)
+            F += self.learning_rate * self._set_newton_steps(tree, X, residual, p * q)
             estimators.append(tree)
 
         self.init_ = init
@@ -177,7 +193,7 @@ class GradientBoostingClassifier(Estimator, ClassifierMixin):
 
     def predict_proba(self, X: Tensor) -> Tensor:
         """
-        Return the class probabilities 1 - p(x) and p(x) = sigmoid(F(x)).
+        Return the class probabilities 1 - p(x) = sigmoid(-F(x)) and p(x) = sigmoid(F(x)).
 
         Parameters
         ----------
@@ -197,9 +213,10 @@ class GradientBoostingClassifier(Estimator, ClassifierMixin):
             backend.
         """
         xp = backend.xp
-        p = ops.sigmoid(self._decision_function(X)).data
-        p = xp.clip(p, self.eps, 1 - self.eps)
-        return Tensor._from_result(xp.stack([1 - p, p], axis=1))
+        F = self._decision_function(X)
+        # sigmoid(-F) keeps the digits that 1 - p would lose, see fit.
+        probabilities = xp.stack([ops.sigmoid(-F).data, ops.sigmoid(F).data], axis=1)
+        return Tensor._from_result(xp.clip(probabilities, self.eps, 1 - self.eps))
 
     def predict(self, X: Tensor) -> Tensor:
         """
