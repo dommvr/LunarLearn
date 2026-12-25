@@ -1,6 +1,7 @@
 from .base import (Compose,
                    RandomApply,
                    RandomChoice,
+                   ApplyToXY,
                    ApplyToKey)
 from .image import (RandomCropPadResize,
                     RandomHorizontalFlip,
@@ -77,6 +78,7 @@ __all__ = [
     "Compose",
     "RandomApply",
     "RandomChoice",
+    "ApplyToXY",
     "ApplyToKey",
     "RandomCropPadResize",
     "RandomHorizontalFlip",

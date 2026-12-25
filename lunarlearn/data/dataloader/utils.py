@@ -1,3 +1,5 @@
+import operator
+
 import numpy as np
 
 try:
@@ -61,9 +63,10 @@ def _try_stack_any(batch):
 
 def _to_tensor_tree(obj):
     """
-    Recursively convert arrays to tensors without changing their dtypes.
-    Leaves strings alone.
-    Keeps lists for variable-length stuff.
+    Recursively convert arrays and NumPy numbers to tensors without changing their dtypes.
+
+    Strings, Python numbers and other objects stay as they are. Lists, e.g. of arrays with
+    different shapes, stay lists.
     """
     if isinstance(obj, Tensor):
         return obj
@@ -73,9 +76,78 @@ def _to_tensor_tree(obj):
         return type(obj)(_to_tensor_tree(v) for v in obj)
     if isinstance(obj, str):
         return obj
-    if _is_xp_array(obj):
+    # Indexing a 1D array gives a NumPy scalar, e.g. the label of one sample.
+    if _is_xp_array(obj) or isinstance(obj, (np.number, np.bool_)):
         return Tensor(obj, dtype=obj.dtype, requires_grad=False)
     return obj
+
+
+def _check_equal_lengths(lengths):
+    """
+    Raise ValueError unless all inputs of a dataset have the same number of samples.
+
+    lengths maps the name of every input to its length, and the message lists all of them.
+    """
+    if len(set(lengths.values())) > 1:
+        sizes = ", ".join(f"{name} has {length}" for name, length in lengths.items())
+        raise ValueError(f"All inputs must have the same length, but {sizes}.")
+
+
+def _sample_index(idx, length):
+    """
+    Return idx as an integer in [0, length), counting a negative one from the end.
+
+    The IndexError for other values also ends `for sample in dataset`, because Python calls
+    __getitem__ with 0, 1, 2, ... until it raises this error.
+    """
+    i = operator.index(idx)
+    if not -length <= i < length:
+        raise IndexError(f"Index {i} is out of range for a dataset with {length} samples.")
+    return i + length if i < 0 else i
+
+
+def _one_hot(label, num_classes, dtype):
+    """
+    Return a vector of shape (num_classes,) with 1 at position label and 0 elsewhere.
+
+    Raises:
+        ValueError: if label is outside [0, num_classes). NumPy would accept -1 and select
+            the last class.
+    """
+    label, num_classes = int(label), int(num_classes)
+    if not 0 <= label < num_classes:
+        raise ValueError(
+            f"A one-hot label must be in the range [0, {num_classes}), got {label}. "
+            "Correct the label or set num_classes."
+        )
+    out = np.zeros((num_classes,), dtype=dtype)
+    out[label] = 1
+    return out
+
+
+def _window_starts(length, block_size, stride, next_token):
+    """
+    Return the starts of all full windows in a stream of tokens and the tokens a window needs.
+
+    With next_token=True a window needs block_size + 1 tokens, because the labels are the
+    inputs shifted by one position.
+
+    Raises:
+        ValueError: if block_size or stride is not positive.
+    """
+    for name, value in (("block_size", block_size), ("stride", stride)):
+        if value <= 0:
+            raise ValueError(f"{name} must be positive, got {value}")
+    need = block_size + (1 if next_token else 0)
+    return list(range(0, length - need + 1, stride)), need
+
+
+def _check_columns(path, present, required):
+    """Raise ValueError unless a CSV file has all required columns. present can be None."""
+    present = list(present or [])
+    missing = [name for name in required if name not in present]
+    if missing:
+        raise ValueError(f"Missing columns {missing} in {str(path)!r}. The file has the columns {present}.")
 
 
 def _read_text_file(path, encoding="utf-8"):
@@ -96,15 +168,26 @@ def _tokenize_text(text, tokenizer):
 
 def _pad_1d(ids, max_len, pad_id=0, truncate=True):
     """
-    ids: xp int64 1D
-    returns (padded_ids, attn_mask, length)
+    Pad token ids of shape (L,) to max_len, or cut them if truncate=True.
+
+    Returns:
+        (padded_ids, attention_mask, length): int64 arrays of shapes (max_len,), (max_len,)
+        and (). The mask is 1 for tokens and 0 for padding.
+
+    Raises:
+        ValueError: if the sequence is longer than max_len and truncate=False.
     """
     if not _is_xp_array(ids):
         ids = np.asarray(ids, dtype=np.int64)
     ids = ids.astype(np.int64)
 
     L = int(ids.shape[0])
-    if truncate and L > max_len:
+    if L > max_len:
+        if not truncate:
+            raise ValueError(
+                f"A sequence of {L} tokens is longer than max_len={max_len}. "
+                "Increase max_len or set truncate=True."
+            )
         ids = ids[:max_len]
         L = max_len
 

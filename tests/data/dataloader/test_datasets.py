@@ -43,7 +43,7 @@ from lunarlearn.data.dataloader import (
     TextFolderDataset,
     TextLabelDataset,
 )
-from tests.data.dataloader.checks import assert_tree, int64, known
+from tests.data.dataloader.checks import assert_tree, int64
 
 TEXTS = ["zażółć", "ab", "x y"]
 SEQUENCES = [[5, 6, 7, 8], [9], [3, 4]]
@@ -441,18 +441,6 @@ CASES = {
     "cache": _cache,
 }
 
-# (case, to_tensor) -> open problem
-SAMPLE_ISSUES = {
-    # A NumPy scalar, here the label, does not become a Tensor.
-    ("generator", True): "K-794",
-    ("augmented", True): "K-794",
-    ("augmented_iterable", True): "K-794",
-    ("subset", True): "K-794",
-    ("cache", True): "K-794",
-    # The option is ignored.
-    ("text_labels", True): "K-795",
-}
-
 
 def _read(dataset, n):
     """Read an iterable dataset completely, a map-style one at the indices 0..n-1."""
@@ -468,9 +456,6 @@ def _read(dataset, n):
             name,
             to_tensor,
             id=f"{name}-{'tensor' if to_tensor else 'numpy'}",
-            marks=[known(SAMPLE_ISSUES[name, to_tensor])]
-            if (name, to_tensor) in SAMPLE_ISSUES
-            else [],
         )
         for name in CASES
         for to_tensor in (False, True)
@@ -511,11 +496,7 @@ ITERABLE = {"generator", "augmented_iterable"}
 
 @pytest.mark.parametrize(
     "name",
-    [
-        pytest.param(name, marks=[known("K-792")] if name in ("lazy", "mixed") else [])
-        for name in CASES
-        if name not in ITERABLE
-    ],
+    [name for name in CASES if name not in ITERABLE],
 )
 def test_iteration_ends(lunar, tmp_path, name):
     """`for sample in dataset` stops at the first IndexError, so the length must raise it."""
@@ -565,7 +546,6 @@ LENGTHS = {
 
 @pytest.mark.parametrize("name", LENGTHS)
 @pytest.mark.parametrize("sizes", [(17, 23), (23, 17)], ids=str)
-@known("K-745")
 def test_different_lengths(lunar, name, sizes):
     with pytest.raises(ValueError) as error:
         LENGTHS[name](*sizes)
@@ -592,7 +572,6 @@ def test_dict_dataset_numpy_scalars(lunar, to_tensor):
     assert not isinstance(sample["score"], np.generic)
 
 
-@known("K-793")
 def test_dict_dataset_keeps_the_rows_of_the_user(lunar):
     rows = [{"score": np.float32(0.5)}]
     DictDataset(rows)[0]
@@ -629,7 +608,6 @@ def _token_sources(path):
 
 
 @pytest.mark.parametrize("name", ["sequence", "text_folder", "csv_text", "jsonl", "text_lines"])
-@known("K-748")
 def test_too_long_sequence_without_truncation(lunar, tmp_path, name):
     _write(tmp_path / "root" / "a" / "a.txt", "abcdefghijk")
     build = _token_sources(tmp_path)[name]
@@ -689,12 +667,9 @@ def _windows(name, path, tokens, block, **options):
             drop_last,
             id=f"{name}-{case[0]}-{case[1]}-{'next' if case[2] else 'same'}"
             f"-{'drop' if drop_last else 'keep'}",
-            marks=[known("K-747")]
-            if name == "text" and not drop_last and full and tail is not None
-            else [],
         )
         for name in ("text", "packed")
-        for case, (full, tail) in WINDOWS.items()
+        for case in WINDOWS
         for drop_last in (True, False)
     ],
 )
@@ -725,7 +700,7 @@ def test_windows(lunar, tmp_path, name, case, drop_last):
 
 
 @pytest.mark.parametrize("next_token", [False, True])
-@pytest.mark.parametrize("name", [pytest.param("text", marks=known("K-747")), "packed"])
+@pytest.mark.parametrize("name", ["text", "packed"])
 def test_windows_cover_the_whole_stream(lunar, tmp_path, name, next_token):
     """drop_last=False: every token is read, and every token but the first is a target."""
     for n in (2, 3, 7, 12, 13):
@@ -756,10 +731,10 @@ def test_windows_cover_the_whole_stream(lunar, tmp_path, name, next_token):
     [
         ("text", 0, False),
         ("text", 0, True),
-        pytest.param("text", 1, True, marks=known("K-803")),
-        pytest.param("packed", 0, False, marks=known("K-803")),
-        pytest.param("packed", 0, True, marks=known("K-803")),
-        pytest.param("packed", 1, True, marks=known("K-803")),
+        ("text", 1, True),
+        ("packed", 0, False),
+        ("packed", 0, True),
+        ("packed", 1, True),
     ],
 )
 def test_no_window_without_tokens(lunar, tmp_path, name, n, next_token):
@@ -775,7 +750,6 @@ def test_no_window_without_tokens(lunar, tmp_path, name, n, next_token):
      {"block": 5, "stride": 0}],
     ids=["block0", "block-2", "stride-1", "stride0"],
 )
-@known("K-803")
 def test_invalid_window_sizes(lunar, tmp_path, name, options):
     options = dict(options)
     wrong = "stride" if options["stride"] <= 0 else "block_size"
@@ -825,7 +799,6 @@ def test_encoding(lunar, tmp_path):
     assert [dataset[0]["text"] for dataset in datasets] == [text] * 5
 
 
-@known("K-800")
 def test_text_folder_order_does_not_depend_on_the_file_system(lunar, tmp_path, monkeypatch):
     """os.listdir returns the names in any order."""
     listdir = dataloader.datasets.os.listdir
@@ -847,7 +820,6 @@ def test_text_folder_options(lunar, tmp_path):
 
 
 @pytest.mark.parametrize("text", [".", "news"])
-@known("K-797")
 def test_csv_text_equal_to_a_directory_name(lunar, tmp_path, monkeypatch, text):
     """Without text_root the column holds texts, also when a file has the same name."""
     (tmp_path / "news").mkdir()
@@ -856,7 +828,6 @@ def test_csv_text_equal_to_a_directory_name(lunar, tmp_path, monkeypatch, text):
     assert dataset[0]["text"] == text
 
 
-@known("K-797")
 def test_csv_text_missing_file(lunar, tmp_path):
     """The name of a missing file must not become the text of the sample."""
     csv_file = _write(tmp_path / "a.csv", "path,label\nmissing.txt,1\n")
@@ -865,7 +836,6 @@ def test_csv_text_missing_file(lunar, tmp_path):
 
 
 @pytest.mark.parametrize("tokenizer", [None, CharTokenizer()], ids=["text", "tokens"])
-@known("K-801")
 def test_jsonl_one_hot_dtype(lunar, tmp_path, tokenizer):
     # With tokens the dtype is ignored, without them also one_hot.
     file = _write_jsonl(tmp_path / "a.jsonl", [{"text": "a", "label": 1}])
@@ -903,7 +873,7 @@ ONE_HOT = {
 }
 
 
-@pytest.mark.parametrize("label", [pytest.param(-1, marks=known("K-802")), 5])
+@pytest.mark.parametrize("label", [-1, 5])
 @pytest.mark.parametrize("name", ONE_HOT)
 def test_one_hot_label_out_of_range(lunar, tmp_path, name, label):
     """Index -1 selects the last row of the identity matrix, so -1 became the last class."""
@@ -935,7 +905,6 @@ def test_missing_path(lunar, tmp_path, name):
 
 @pytest.mark.parametrize("content", ["nothing", "empty_class", "other_files"])
 @pytest.mark.parametrize("name", ["image_folder", "text_folder"])
-@known("K-799")
 def test_folder_without_samples(lunar, tmp_path, name, content):
     root = tmp_path / "my_data"
     root.mkdir()
@@ -965,7 +934,6 @@ def test_folder_without_samples(lunar, tmp_path, name, content):
         pytest.param(CSVImageDataset, "path", "title", id="csv_images"),
     ],
 )
-@known("K-798")
 def test_missing_column(lunar, tmp_path, build, missing, present):
     """The error names the missing column and the columns of the file."""
     csv_file = _write(tmp_path / "a.csv", "title,kind\na,1\n")
@@ -974,7 +942,6 @@ def test_missing_column(lunar, tmp_path, build, missing, present):
     assert missing in str(error.value) and present in str(error.value)
 
 
-@known("K-798")
 def test_missing_jsonl_text(lunar, tmp_path):
     """With a tokenizer a row without the text would silently stay without tokens."""
     file = _write_jsonl(tmp_path / "a.jsonl", [{"body": "a", "label": 1}])
@@ -1046,7 +1013,6 @@ def test_image_resize_and_grayscale(lunar, tmp_path, kind):
 
 
 @pytest.mark.parametrize("kind", ["folder", "csv"])
-@known("K-808")
 def test_image_size_is_height_and_width(lunar, tmp_path, kind):
     """Like out_size and size in lunarlearn.data.augmentation. Pillow expects (W, H)."""
     pytest.importorskip("PIL")
@@ -1094,7 +1060,6 @@ def test_wrapper_follows_the_base_dataset(lunar, wrapper, to_tensor, base, expec
 
 
 @pytest.mark.parametrize("iterable", [False, True])
-@known("K-796")
 def test_augmented_tensors_from_a_numpy_transform(lunar, iterable):
     """The base gives tensors, but the transform returns arrays."""
     x, y = _pairs()
@@ -1110,7 +1075,6 @@ def test_augmented_tensors_from_a_numpy_transform(lunar, iterable):
     assert_tree(sample, (x[0] * 2, np.asarray(y[0])), tensor=True)
 
 
-@known("K-748")
 def test_apply_to_xy_is_public(lunar):
     assert augmentation.ApplyToXY is ApplyToXY
     assert "ApplyToXY" in augmentation.__all__
@@ -1156,7 +1120,6 @@ SAMPLES = {
 
 @pytest.mark.parametrize("structure", SAMPLES)
 @pytest.mark.parametrize("wrapper", ["lazy", "concat", "mixed"])
-@known("K-791")
 def test_wrappers_keep_any_sample(lunar, wrapper, structure):
     """A dict with two keys was unpacked into the names of its keys."""
     samples = SAMPLES[structure]
@@ -1177,7 +1140,6 @@ def test_concat_dataset_boundaries(lunar):
         dataset[6]
 
 
-@known("K-792")
 def test_concat_dataset_negative_index(lunar):
     dataset = ConcatDataset([[(0, 0), (1, 1)], [(2, 2), (3, 3), (4, 4)]])
     assert [dataset[-i][0] for i in range(1, 6)] == [4, 3, 2, 1, 0]
@@ -1185,7 +1147,6 @@ def test_concat_dataset_negative_index(lunar):
         dataset[-6]
 
 
-@known("K-792")
 def test_concat_dataset_without_datasets(lunar):
     with pytest.raises(ValueError, match="datasets"):
         ConcatDataset([])
@@ -1208,7 +1169,6 @@ def _mixed_parts(sizes=(2, 4, 3, 5)):
     return [[(d, i) for i in range(n)] for d, n in enumerate(sizes)]
 
 
-@known("K-746")
 def test_mixed_dataset_follows_set_seed(device):
     dataset = MixedDataset(_mixed_parts())
 
@@ -1251,7 +1211,6 @@ def test_mixed_dataset_frequencies(lunar, probs, expected):
 @pytest.mark.parametrize(
     "probs", [[1], [1, 1, 1], [2, -1], [0, 0], [np.nan, 1], []], ids=str
 )
-@known("K-746")
 def test_mixed_dataset_rejects_probabilities(lunar, probs):
     with pytest.raises(ValueError, match="sampling_probs"):
         MixedDataset(_mixed_parts((2, 3)), probs)
@@ -1328,7 +1287,6 @@ CACHED = {
 
 
 @pytest.mark.parametrize("structure", CACHED)
-@known("K-748")
 def test_cache_copy_protects_the_arrays(lunar, structure):
     data = X.copy()
     dataset = CacheDataset([CACHED[structure](data)], copy=True)
@@ -1346,7 +1304,6 @@ def test_cache_without_copy_returns_the_same_object(lunar):
     assert dataset[0] is dataset[0]
 
 
-@known("K-748")
 def test_cache_documents_shared_samples(lunar):
     """copy=False returns the cached arrays, so changing them changes later reads."""
     assert "copy=False" in CacheDataset.__doc__
