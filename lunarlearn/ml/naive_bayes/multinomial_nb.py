@@ -102,7 +102,9 @@ class MultinomialNB(Estimator, ClassifierMixin):
         Y, counts = _class_members(codes, len(classes))
 
         smoothed = Y.T @ X + alpha  # (C, F), all entries > 0
-        log_prob = xp.log(smoothed / smoothed.sum(axis=1, keepdims=True))
+        # log(a / b) = log(a) - log(b), but a / b can be too small for the dtype: without smoothing
+        # an absent feature gives 1e-10 / 1e30, which is 0 in float32, although its log is -92.
+        log_prob = xp.log(smoothed) - xp.log(smoothed.sum(axis=1, keepdims=True))
         _check_finite_state(self, feature_log_prob_=log_prob)
 
         self.feature_log_prob_ = log_prob

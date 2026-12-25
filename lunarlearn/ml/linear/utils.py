@@ -1,7 +1,7 @@
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import _column_mean
+from lunarlearn.ml.base import _column_mean, _power_of_two
 
 
 def _center(X, y, fit_intercept):
@@ -37,6 +37,42 @@ def _center(X, y, fit_intercept):
         return X, y, xp.zeros(X.shape[1], dtype=X.dtype), xp.zeros((), dtype=y.dtype)
     X_mean, y_mean = _column_mean(X), _column_mean(y[:, None])[0]
     return X - X_mean, y - y_mean, X_mean, y_mean
+
+
+def _scale_tiny_columns(X):
+    """
+    Multiply columns whose squares are too small for the dtype by a power of two.
+
+    The smallest normal number of float32 is 1.2e-38. The squares of a feature near 1e-20 are below
+    it, so ||x_j||^2 loses digits or becomes 0, and the feature gets a wrong weight. With
+    x'_j = c_j x_j the predictions stay the same for w_j = c_j w'_j:
+
+        x'_j w'_j = x_j c_j w'_j = x_j w_j.
+
+    A power of two changes only the exponents of the numbers, so there is no new rounding. Other
+    columns have c_j = 1 and do not change. Large columns are not scaled, so their infinite
+    squares still give an error.
+
+    Parameters
+    ----------
+    X : array of shape (n, d)
+
+    Returns
+    -------
+    X : array of shape (n, d)
+    factors : array of shape (d,)
+        The factors c_j. The weights for the original columns are w' * factors.
+    """
+    xp = backend.xp
+    info = xp.finfo(X.dtype)
+    # Column j has max |x_ij| = m * 2^e_j with 1/2 <= m < 1. Its square should be above the smallest
+    # normal number 2^minexp by the factor 2^nmant, the precision of the dtype. The lost squares of
+    # the smaller values are then only rounding errors of ||x_j||^2. The limit is 2^-52 in float32.
+    _, exponents = xp.frexp(xp.abs(X).max(axis=0))
+    limit = (info.minexp + info.nmant) // 2
+    # A column of zeros has the exponent 0, so it keeps the factor 1.
+    factors = _power_of_two(xp.where(exponents < limit, -exponents, 0))
+    return X * factors, factors
 
 
 def _diagonal_penalty(XtX, alpha, eps):

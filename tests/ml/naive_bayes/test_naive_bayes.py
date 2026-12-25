@@ -229,15 +229,7 @@ def test_multinomial_without_smoothing(lunar, dtype):
     np.testing.assert_allclose(_output(model, X), expected.predict_proba(X), rtol=0, atol=1e-6)
 
 
-@pytest.mark.parametrize(
-    "device",
-    [
-        "cpu",
-        pytest.param(
-            "gpu", marks=[pytest.mark.gpu, pytest.mark.xfail(strict=True, reason="K-776")]
-        ),
-    ],
-)
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
 @pytest.mark.parametrize("scale", [1e28, 1e30])
 def test_multinomial_probability_below_float32(lunar, scale, device):
     # Feature 0 is absent in class 0, so p = 1e-10 / 1e30 = 1e-40. This is not a normal number in

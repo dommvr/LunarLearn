@@ -347,7 +347,6 @@ def test_largest_loss_scale_skips_no_step(lunar, amp):
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", ["cpu", "gpu"])
 @pytest.mark.parametrize("tol", [0.0, 1e-6])
-@pytest.mark.xfail(strict=True, reason="K-775")
 def test_training_without_any_step_is_an_error(lunar, amp, tol, device):
     # Features above 65504 are infinite in float16, so every gradient is infinite too. AMP skips
     # all steps, and W = 0 always predicts the first class.

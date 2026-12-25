@@ -3,7 +3,7 @@ from lunarlearn.ml.base import (
     Estimator, RegressorMixin, _check_finite_state, _check_fitted, _check_X, _check_X_y,
 )
 from lunarlearn.core import Tensor
-from lunarlearn.ml.linear.utils import _center, _diagonal_penalty
+from lunarlearn.ml.linear.utils import _center, _diagonal_penalty, _scale_tiny_columns
 
 
 
@@ -82,12 +82,18 @@ class RidgeRegression(Estimator, RegressorMixin):
             X_arr, y_arr = _check_X_y(X, y)
             X_arr, y_arr, X_mean, y_mean = _center(X_arr, y_arr, self.fit_intercept)
 
+            # A penalty alpha ||w||^2 would become c_j^2 alpha for a column scaled by c_j, which
+            # can be infinite. It also needs no scaling: tiny squares are lost next to alpha anyway.
+            factors = 1
+            if self.alpha == 0:
+                X_arr, factors = _scale_tiny_columns(X_arr)
+
             # Closed form: w = (X^T X + alpha I)^-1 X^T y
             XtX = X_arr.T @ X_arr
             Xty = X_arr.T @ y_arr
             XtX_reg = XtX + xp.diag(_diagonal_penalty(XtX, self.alpha, eps))
 
-            w = xp.linalg.solve(XtX_reg, Xty)
+            w = xp.linalg.solve(XtX_reg, Xty) * factors
 
             # The best intercept for these weights, see _center.
             intercept = y_mean - X_mean @ w

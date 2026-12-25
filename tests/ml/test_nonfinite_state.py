@@ -682,16 +682,7 @@ def test_nothing_to_explain_gives_no_warning(lunar, dtype):
 # ======================================================
 # Wrong results with a finite state (F6.1a)
 # ======================================================
-def _known(problem, cpu=True, gpu=True):
-    """Return the devices with a strict xfail on those that have the problem."""
-    xfail = pytest.mark.xfail(strict=True, reason=problem)
-    return [
-        pytest.param("cpu", marks=[xfail] if cpu else []),
-        pytest.param("gpu", marks=[pytest.mark.gpu, *([xfail] if gpu else [])]),
-    ]
-
-
-@pytest.mark.parametrize("device", _known("K-770"))
+@pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
 def test_gaussian_mixture_without_steps(lunar, request, dtype, device):
     # The model is the start from KMeans. No step has computed the bound, so it stays -inf.
@@ -727,7 +718,7 @@ def test_gaussian_mixture_without_steps(lunar, request, dtype, device):
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 # LAPACK rejects an infinite matrix, while the GPU returns NaN.
-@pytest.mark.parametrize("device", _known("K-771", gpu=False))
+@pytest.mark.parametrize("device", _DEVICES)
 def test_infinite_scatter_between_classes_of_lda(lunar, request, device):
     # Constant classes leave only reg_cov = 1e-6 in the covariance. The squares of the whitened
     # means are near 2^120 / 1e-6 = 1e42, outside of float32.
@@ -745,7 +736,7 @@ def test_infinite_scatter_between_classes_of_lda(lunar, request, device):
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
-@pytest.mark.parametrize("device", _known("K-773"))
+@pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("scale", [1e20, 1e30])
 def test_infinite_scores_of_linear_svc(lunar, request, scale, device):
     # The weights are finite, about lr * scale, but X @ W is infinite or NaN. The comparison
@@ -773,7 +764,7 @@ def test_large_finite_scores_of_linear_svc(lunar, request, device):
     )
 
 
-@pytest.mark.parametrize("device", _known("K-777"))
+@pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("fails_in", ["__init__", "step"])
 def test_failing_optimizer_keeps_the_last_model(lunar, request, fails_in, device):
     from lunarlearn.nn.optim.optimizers import SGD

@@ -294,9 +294,10 @@ class GaussianMixture(Estimator, ClusterMixin):
                 break
 
         means = means + mean
+        # Without any step lower_bound_ is still -inf. The model is then the start from KMeans.
+        bound = {"lower_bound_": lower_bound_old} if self.max_iter > 0 else {}
         _check_finite_state(
-            self, weights_=weights, means_=means, covariances_=covariances,
-            lower_bound_=lower_bound_old,
+            self, weights_=weights, means_=means, covariances_=covariances, **bound
         )
         self.converged_ = converged
         self.n_iter_ = n_iter_done

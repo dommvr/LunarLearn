@@ -134,7 +134,7 @@ class LinearSVC(Estimator, ClassifierMixin):
         ValueError
             If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ,
             if labels are fractional, if there is only one class, or if the training diverges, so
-            that the weights become NaN or infinity.
+            that the weights or the scores of the training data become NaN or infinity.
         RuntimeError
             If the data are on another device than the active backend.
         """
@@ -149,7 +149,9 @@ class LinearSVC(Estimator, ClassifierMixin):
         positives = xp.arange(1, 2) if n_classes == 2 else xp.arange(n_classes)
         S = xp.where(codes[:, None] == positives, 1, -1).astype(backend.DTYPE)  # (n, C) or (n, 1)
         W, b = self._gradient_descent(X_arr, S)
-        _check_finite_state(self, coef_=W, intercept_=b)
+        # Weights near 1e20 are finite, but for features near 1e20 the scores are not. A margin NaN
+        # fails the test margins < 1, so its sample gave no gradient, and the weights are wrong.
+        _check_finite_state(self, coef_=W, intercept_=b, decision_function=X_arr @ W + b)
 
         self.coef_ = W.T.copy()  # (C, d) or (1, d)
         self.intercept_ = b      # (C,) or (1,)

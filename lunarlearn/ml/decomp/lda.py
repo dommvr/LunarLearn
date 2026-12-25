@@ -171,6 +171,12 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
         mean_diff = whitened_means - priors @ whitened_means    # (C, d)
         Sb_tilde = (class_counts[:, None] * mean_diff).T @ mean_diff
 
+        # (x - μ) @ w_c + b_c = x @ w_c + (b_c - μ @ w_c)
+        intercept = b - W @ mean
+        # The covariance can be finite and the squares of the whitened means not. As above, this
+        # check has to come before eigh. For finite input the results below are finite too.
+        _check_finite_state(self, coef_=W, intercept_=intercept, Sb_tilde=Sb_tilde)
+
         # symmetric, use eigh
         eigvals, eigvecs = _eigh(Sb_tilde)  # ascending
         order = eigvals.argsort()[::-1]
@@ -185,12 +191,6 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
         ev_pos = xp.maximum(eigvals[:n_classes - 1], 0.0)
         total_ev = ev_pos.sum()
         ratio = ev_pos[:m] / xp.where(total_ev > 0, total_ev, 1)
-
-        # (x - μ) @ w_c + b_c = x @ w_c + (b_c - μ @ w_c)
-        intercept = b - W @ mean
-        _check_finite_state(
-            self, coef_=W, intercept_=intercept, scalings_=scalings, explained_variance_ratio_=ratio
-        )
 
         self.classes_ = classes
         self.priors_ = priors

@@ -113,25 +113,37 @@ class LogisticRegression(Estimator, ClassifierMixin):
         ------
         ValueError
             If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ,
-            if y has fractional labels or only one class, or if the training diverges, so that W
-            or b become NaN or infinity.
+            if y has fractional labels or only one class, if the training diverges, so that W
+            or b become NaN or infinity, or if mixed precision skipped every step, because the
+            gradients were infinite in float16. This happens for features above 65504.
         RuntimeError
             If X or y is on another device than the active backend.
+
+        After any exception an estimator fitted before keeps its model.
         """
-        xp = backend.xp
         # The checked arrays have no graph. A graph of the features would be freed by the first
         # backward, and the second step would fail.
         X_arr, y_arr = _check_X_y(X, y, labels=True)
         classes, codes = _encode_labels(y_arr)
-        n_samples, n_features = X_arr.shape
-        n_classes = len(classes)
-        if n_classes < 2:
+        if len(classes) < 2:
             raise ValueError(f"y must have at least two classes, got only {classes[0].item()}.")
         X, y = Tensor(X_arr), Tensor(codes, dtype=codes.dtype)
 
         # The training changes the attributes in place. If it fails, the last model comes back.
-        names = ("classes_", "W", "b", "optimizer", "n_iter_")
-        last_model = {name: getattr(self, name) for name in names}
+        # Every fit creates new parameters and never writes to the old ones.
+        last_model = vars(self).copy()
+        try:
+            self._train(X, y, classes, use_amp)
+        except Exception:
+            vars(self).update(last_model)
+            raise
+        return self
+
+    def _train(self, X: Tensor, y: Tensor, classes, use_amp: bool):
+        """Train new parameters on checked data X (n, d) and class codes y (n,). See fit."""
+        xp = backend.xp
+        n_samples, n_features = X.shape
+        n_classes = len(classes)
 
         self.classes_ = classes
         self.W = Parameter(xp.zeros((n_features, n_classes), dtype=backend.DTYPE))
@@ -145,6 +157,7 @@ class LogisticRegression(Estimator, ClassifierMixin):
         factor = 2 if n_classes == 2 else 1  # see the class docstring
         l2 = factor / (2 * n_samples * self.C) if self.C > 0 else 0.0
         previous = float("inf")
+        any_step = False
 
         # Training needs a graph of its own, also inside no_grad() of the user.
         with backend.enabled_grad(), amp.autocast(enabled=use_amp):
@@ -171,6 +184,7 @@ class LogisticRegression(Estimator, ClassifierMixin):
 
                 amp.scale_loss(loss).backward()
                 stepped = amp.unscale_grads(self)
+                any_step = any_step or stepped
                 amp.step_if_ready(self.optimizer, self)
                 amp.update_scale()  # before a possible break, or the next training starts scaled
                 self.n_iter_ += 1
@@ -182,14 +196,17 @@ class LogisticRegression(Estimator, ClassifierMixin):
                     # which does not mean that the training has converged.
                     previous = value if stepped else float("inf")
 
-        try:
-            _check_finite_state(self, W=self.W.data, b=self.b.data)
-        except ValueError:
-            vars(self).update(last_model)
-            raise
+        # W = 0 is finite, but such a model would always predict the first class.
+        if self.max_iter > 0 and not any_step:
+            raise ValueError(
+                f"Fitting {type(self).__name__} made no step: with mixed precision the gradients "
+                f"were infinite in all {self.n_iter_} iterations, so the new model was rejected. "
+                "float16 ends at 65504. Scale the data, e.g. with StandardScaler, or use "
+                "fit(..., use_amp=False)."
+            )
+        _check_finite_state(self, W=self.W.data, b=self.b.data)
         self.coef_ = Tensor(self.W.data.T)
         self.intercept_ = Tensor(self.b.data)
-        return self
 
     def predict_proba(self, X: Tensor, use_amp: bool = True) -> Tensor:
         """

@@ -388,6 +388,29 @@ def _column_mean(X):
 # ======================================================
 # Distances
 # ======================================================
+def _power_of_two(exponents):
+    """
+    Return 2^exponents in the backend dtype, limited to its normal numbers.
+
+    Multiplication by a power of two changes only the exponent of a number, so it adds no rounding.
+    It is also much faster than ldexp for every element of a matrix. In float32 the limits are
+    2^-126 and 2^127. Subnormal numbers go down to 2^-149, and after scaling by 2^127 they are at
+    least 2^-22, so their squares are normal numbers.
+
+    Parameters
+    ----------
+    exponents : integer array
+
+    Returns
+    -------
+    array of the same shape
+    """
+    xp = backend.xp
+    info = xp.finfo(backend.DTYPE)
+    exponents = xp.clip(exponents, info.minexp, info.maxexp - 1)
+    return xp.ldexp(xp.ones(exponents.shape, dtype=backend.DTYPE), exponents)
+
+
 def _squared_distances(X, C):
     """
     Return the squared Euclidean distances of all pairs of rows, for centered data.

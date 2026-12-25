@@ -296,13 +296,7 @@ def _tiny_cases():
         for kind in ("all", "one"):
             for unit in (1e-17, 1e-19, 1e-20, 1e-21, 1e-22, 1e-23, 1e-30):
                 for fit_intercept in (True, False):
-                    # Without centering the squares are a bit larger.
-                    limit = {"all": 1e-21, "one": 1e-22 if fit_intercept else 1e-23}[kind]
-                    marks = []
-                    if device == "gpu":
-                        limit, marks = 1e-20, [pytest.mark.gpu]
-                    if unit <= limit:
-                        marks.append(pytest.mark.xfail(strict=True, reason="K-774"))
+                    marks = [pytest.mark.gpu] if device == "gpu" else []
                     yield pytest.param(kind, unit, device, fit_intercept, marks=marks)
 
 

@@ -119,16 +119,7 @@ def test_float32_finds_the_same_neighbors(lunar, device, name, offset):
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("name", [CLASSIFIER, REGRESSOR])
 @pytest.mark.parametrize("device", _DEVICES)
-@pytest.mark.parametrize(
-    "scale",
-    [
-        1.0,
-        *(
-            pytest.param(scale, marks=pytest.mark.xfail(strict=True, reason="K-772"))
-            for scale in (1e-25, 1e19, 1e20, 1e30)
-        ),
-    ],
-)
+@pytest.mark.parametrize("scale", [1.0, 1e-25, 1e19, 1e20, 1e30])
 def test_float32_in_other_units(lunar, scale, device, name):
     # A unit does not change the order of the distances, but their squares leave the range of
     # float32 for features above 1e19 or below 1e-22.
@@ -169,14 +160,7 @@ def test_far_query_does_not_change_the_others(lunar, far, device):
 
 
 @pytest.mark.filterwarnings("error::RuntimeWarning")
-@pytest.mark.parametrize(
-    ("train", "query"),
-    [
-        pytest.param(1.0, 1e25, marks=pytest.mark.xfail(strict=True, reason="K-772")),
-        pytest.param(1e-20, 1e30, marks=pytest.mark.xfail(strict=True, reason="K-772")),
-        (0.0, 1e10),
-    ],
-)
+@pytest.mark.parametrize(("train", "query"), [(1.0, 1e25), (1e-20, 1e30), (0.0, 1e10)])
 def test_query_much_larger_than_the_training_data(lunar, train, query):
     # All samples are then equally far, so any of them can be chosen. NumPy reports infinity in
     # the distances as a warning.
