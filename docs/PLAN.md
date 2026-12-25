@@ -470,7 +470,7 @@ i iris, wine, diabetes z `sklearn.datasets` (tylko w testach).
 | F5.7 | T, N | `svm`, `naive_bayes`, `neighbors`. Osobny commit w `ml/ensemble`: dokładność klasy 1 w GradientBoostingClassifier i stop SAMME w float32 (Z-212, D-165) | `sklearn.svm`, `sklearn.naive_bayes`, `sklearn.neighbors`, zamiana klas (K-727) | K-670, K-671 (KNN), K-710, K-712 (MultinomialNB), K-727, K-728, K-729 (Z-213, D-166) | Codex · high, C: Claude Code · high (opcjonalny) |
 | F5.8 | T, N | `cluster`, `decomp` | `sklearn.cluster`, `sklearn.mixture`, `sklearn.decomposition`, `LinearDiscriminantAnalysis` | K-224, K-671 (`KMeans`), K-672, K-673, K-700 (średnie), K-730–K-732 | Codex · high, C: Claude Code · high |
 | F5.9 | T+N | `recommender`: SGD na mini-partiach | pętla NumPy w float64 | K-674, K-705 (identyfikatory), K-709 | Codex · high, C: Claude Code · high (opcjonalny) |
-| F5.10 | R | Punkt kontrolny F5 i M4 → rozpisanie F6 | | | Claude Code · xhigh |
+| F5.10 | R (na początku T+N dla K-733) | Punkt kontrolny F5 i M4 → rozpisanie F6 | | K-733 (Z-216, D-169) | Claude Code · xhigh |
 
 **Zależności:** F5.0 pierwsze (krótszy STATUS.md i szybszy `pytest`). F5.1 → F5.1a (`_integers`, `_reduction_axis`) → wspólny przegląd F5.1-C. F5.1 i F5.2 nie zależą od siebie ani od `ml/`, ale idą przed nim, bo zamykają F4. F5.1a idzie przed F5.2, żeby `main` nie dostał niedziałającego `Tensor.var`. Po F5.2 i F5.2-C właściciel decyduje o merge
 `rework` → `main` (D-141). F5.2a idzie przed F5.3, ale merge nie musi na nie czekać (D-151). F5.3 → wszystkie dalsze (wspólne kontrole wejścia i `_encode_labels`). F5.5 → F5.6 (`sample_weight` i `max_features` drzew). F5.4N → F5.5–F5.9 (poprawki `ml/base.py`: `_column_mean`, `_check_fitted`, `score`, `fit_transform`, D-154, D-155). F5.4a idzie po F5.4N-C (te same pliki) i przed F5.5, ale żadne zadanie od niej nie zależy (D-158). F5.7, F5.8 i F5.9 nie zależą od F5.5 i F5.6.
@@ -1674,6 +1674,7 @@ Oprócz punktów szablonu sprawdź:
 3. IncrementalPCA na losowych podziałach na partie wobec PCA na całości, z `n_components` mniejszym od liczby cech.
 4. LDA z cechami współliniowymi i z klasą o jednej próbce.
 5. K-730–K-732 (D-168): KMeans i MiniBatchKMeans na danych × 1e-5 i × 1e5 (ta sama jakość, liczba kroków), gęstość GaussianMixture wobec scikit-learn dla `reg_covar` od 0 do 0,1, prawdopodobieństwa LDA w float32 z przesunięciem do 1e5.
+6. Znane, nie zgłaszaj ponownie: K-733 (granica 1e-12 w `whiten` i LDA), naprawa w F5.10 (D-169). Ścieżki GaussianMixture z większą regularyzacją nie obejmuje żaden test: dopisz go (D-076).
 ```
 
 #### F5.9 — `recommender`: SGD na mini-partiach (T+N)
@@ -1724,12 +1725,20 @@ Oprócz punktów szablonu sprawdź:
 
 ```text
 Punkt kontrolny po fazie F5 (zadanie F5.10). Szablon: docs/PLAN.md §5.5 — obowiązuje w całości.
-Typ R: nie edytuj kodu biblioteki ani testów.
+Typ R: nie edytuj kodu biblioteki ani testów. Jedyny wyjątek to K-733 poniżej.
+
+Najpierw, przed sondą, K-733 (Z-216, D-169) jako T+N w dwóch commitach: testy z xfail, potem naprawa. Zakres: `ml/decomp/pca.py`, `ml/decomp/lda.py`, `tests/ml/decomp/`, a dla testu GaussianMixture `tests/ml/cluster/`.
+- Dolna granica wariancji 1e-12 w `whiten` (`transform` i `inverse_transform`) i w `eigvals_cov` LDA ma być względna wobec największej wariancji. Punkt wyjścia, niesprawdzony: ε²·λ_max w PCA (SVD) i ε·λ_max w LDA (`eigh` kowariancji), ε z typu backendu. Sprawdź oba na kopii.
+  Dane stałe (λ_max = 0) dają po `whiten` dalej 0, a nie NaN.
+- Testy wobec scikit-learn: iris × 1e-7, × 1 i × 1e5, PCA z `whiten=True` (też `inverse_transform`) i rzut LDA z `reg_cov=0`, float64 i float32, CPU i GPU, oraz dane stałe.
+- `reg_cov` w LDA zostaje bezwzględne. Opisz w docstringu, że dla danych w małych jednostkach trzeba je zmniejszyć albo przeskalować dane.
+- Test ścieżki GaussianMixture z większą regularyzacją, jeśli nie dopisał go F5.8N-C: podstawione kowariancje z jedną składową osobliwą, zerową i nieokreśloną, CPU i GPU. Kod już działa, więc test ma przejść od razu.
+- Po naprawie `pytest`, `pytest -m "gpu and not slow"` i `ruff check`. Dopiero na tym stanie wykonaj sondę.
 
 Dodatkowo:
 - sprawdź kryterium fazy F5 i M4 (§4): uruchom każdy publiczny estymator `lunarlearn.ml` na CPU (float64 i float32) i GPU i porównaj ze scikit-learn własnym skryptem poza repo, bez kopiowania testów fazy.
   Protokół sondy F4.11 opisuje STATUS.md („Punkt kontrolny F4”). Wynik zapisz jako tabelę klasa → różnica;
-- sprawdź, czy K-224, K-426, K-647, K-653–K-693, K-697–K-718, K-720–K-724 i K-726–K-732 są zamknięte (K-725 jest akceptowane, D-162), a D-139–D-151, D-153–D-163 i D-165–D-168 wdrożone i opisane. K-694–K-696 czekają na pierwsze zadanie F7 (D-152): jeśli któreś zadanie F6 zmienia `Trainer` albo `SchedulerManager`, przenieś je do niego;
+- sprawdź, czy K-224, K-426, K-647, K-653–K-693, K-697–K-718, K-720–K-724 i K-726–K-733 są zamknięte (K-725 jest akceptowane, D-162), a D-139–D-151, D-153–D-163 i D-165–D-169 wdrożone i opisane. K-694–K-696 czekają na pierwsze zadanie F7 (D-152): jeśli któreś zadanie F6 zmienia `Trainer` albo `SchedulerManager`, przenieś je do niego;
 - K-719 (D-159): sprawdź w sondzie, które klasy `ml/` kończą `fit` nieskończonymi wagami albo NaN bez wyjątku (cechy rzędu 1e20 w float32, rozbieżny trening), i zaproponuj jedną wspólną regułę (ValueError albo ostrzeżenie) oraz zadanie, które ją wdroży.
   Wyjątek: GaussianNB z wariancją 0 daje NaN jak scikit-learn i tak zostaje (D-167). Nie zgłaszaj tego jako błędu;
 - oceń regułę D-147 (AGENTS.md §6.1a): zysk i koszt optymalizacji w F5 na podstawie tabel w STATUS.md i liczby błędów z przeglądów C. Kandydatów dla F6 i F7 podaje Z-191: zmierz tych z F6 w sondzie i wpisz do promptów, a tych z F7 dopisz do szkicu w §4;
@@ -1739,7 +1748,7 @@ Dodatkowo:
   a przed promptami wykonaj sondę `data/` i `tokenizer/`;
 - oceń, czy kontrakt D-139 ograniczył liczbę zadań „a” wobec F4, i czy opcjonalne przeglądy C były potrzebne;
 - przypomnij właścicielowi o W5 (dane `ml` dla strony) i o niewykonanym W4, jeśli dalej czeka.
-Commit po akceptacji: "plan: checkpoint F5".
+Commit po akceptacji: "plan: checkpoint F5". Commity K-733 z początku zadania mają format "F5.10: …" i powstają wcześniej.
 ```
 
 ### Dalej
@@ -1922,3 +1931,4 @@ Commit: "W{n}: ...".
 | 2026-12-25 | F5.7N: ValueError w BernoulliNB dla cech spoza [0, 1] przy `binarize=None`, razem z testem. F5.7N-C oznaczone jako nieplanowane. | Właściciel nie planuje F5.7N-C i zostawił agentowi ocenę, czy błąd jest potrzebny. Bez obcinania p takie dane dawałyby po cichu NaN (D-166). |
 | 2026-12-25 | F5.7N: Z-214. W prompcie F5.10 wyjątek przy K-719: NaN w GaussianNB z wariancją 0 jest akceptowany. Bez nowego zadania. | Właściciel przyjął Z-214 (D-167). scikit-learn działa tak samo, a opisuje to docstring. Bez wpisu sonda F5.10 zgłosiłaby to jako nowy błąd. |
 | 2026-12-25 | F5.8: Z-215. K-730–K-732 w tabeli F5 i w prompcie F5.8N, tam też K-700 w GaussianMixture, średnia w IncrementalPCA i czytanie parametrów w `score_samples`. Sprawdzenie w F5.8N-C (pkt 5) i F5.10. | Właściciel przyjął Z-215 (D-168). Testy są już w F5.8, a poprawki sprawdzono na kopii na CPU i GTX 1060. |
+| 2026-12-25 | F5.8N: Z-216. K-733 w tabeli F5 i na początku promptu F5.10 jako T+N, czyli wyjątek od typu R. W F5.8N-C K-733 jako znane i test zapasowej ścieżki GaussianMixture. | Właściciel przyjął Z-216 i wskazał F5.10 (D-169). Naprawa jest mała, a idzie przed sondą, żeby punkt kontrolny zmierzył stan po niej. |
