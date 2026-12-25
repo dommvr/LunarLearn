@@ -493,7 +493,7 @@ Wyniki sondy i pomiary opisuje STATUS.md („Punkt kontrolny F5”, K-737–K-76
 | F6.3 | T+N | `data/dataloader`: podziały i `compute_channel_mean_std` | `sklearn.model_selection`, NumPy w float64 | K-741–K-744, K-761 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.4 | T, N | `data/dataloader`: zbiory, collate, `DataLoader`, pobieranie całej partii naraz (Z-191). Osobny commit: extra `data` w `pyproject.toml` (D-059) | obliczenia ręczne, własne składanie partii w NumPy, własności | K-745–K-748, K-787–K-809 | Codex · high, C: Claude Code · high |
 | F6.5 | T, N | `data/augmentation`: `base.py`, obrazy, `mixup_batch` i `cutmix_batch`, zdjęcia z dysku na GPU | torch (`grid_sample`, `conv2d`), wzory, własności | K-750–K-753, K-755 (obrazy), K-757 | Codex · high, C: Claude Code · high |
-| F6.6 | T+N | `data/augmentation`: szeregi czasowe, tabele, tekst. Osobne commity w `tokenizer`: tokeny specjalne w Unigram (Z-231, D-181), błędy z F6.2-C i szybsze kodowanie BPE (Z-232, Z-233, D-182) | wzory, NumPy, własności, pętla BPE | K-749, K-754, K-755 (szeregi i tabele), K-756, K-780–K-784 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F6.6 | T+N | `data/augmentation`: szeregi czasowe, tabele, tekst. Osobne commity w `tokenizer`: tokeny specjalne w Unigram (Z-231, D-181), błędy z F6.2-C i szybsze kodowanie BPE (Z-232, Z-233, D-182). Osobna para commitów: napisy NumPy w `DictDataset` (Z-237, D-185) | wzory, NumPy, własności, pętla BPE | K-749, K-754, K-755 (szeregi i tabele), K-756, K-780–K-784, K-810 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.7 | T, N | `data/synthetic`: 34 generatory i podział interakcji | definicja generatora, `sklearn.datasets.make_*` tam, gdzie jest odpowiednik, zgodność etykiet z danymi | K-030, K-225, K-227–K-229, K-758, K-759 | Codex · high, C: Claude Code · high |
 | F6.8 | T, N | `data/datasets`: loadery na lokalnych plikach, MD5, cache, adresy, formaty, `WordNetSynonyms` | małe pliki utworzone w teście, `sklearn.datasets` dla zbiorów z pakietu | K-059, K-442, K-760, Z-059, Z-077 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.9 | R | Punkt kontrolny F6 → rozpisanie F7 | | | Claude Code · xhigh |
@@ -1262,7 +1262,7 @@ Zmierz też epokę MNIST z examples i partię 32, żeby mała partia nie straci�
 ```text
 Przegląd krzyżowy zadań F6.4 (testy) i F6.4N (naprawa) na gałęzi rework: zbiory, collate i `DataLoader`. Zmiany napisał inny agent.
 Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F6” w §6 i prompty tego zadania.
-Zakres: commity z `git log --oneline --grep="^F6.4:"` i `git log --oneline --grep="^F6.4N:"`.
+Zakres: commity z `git log --oneline --grep="^F6.4:"` i `git log --oneline --grep="^F6.4N:"`. K-810 (kolumna napisów NumPy w `DictDataset`) jest znane i zaplanowane w F6.6 (D-185).
 
 Oprócz punktów szablonu sprawdź:
 1. Partie przed i po F6.4N bitowo takie same dla losowych zbiorów, typów i rozmiarów partii, na CPU i GTX 1060. Krótki trening MLP z tym samym ziarnem daje te same wagi.
@@ -1339,9 +1339,9 @@ Oprócz punktów szablonu sprawdź:
 **Agent · effort:** Codex · high
 
 ```text
-Zadanie F6.6 (typ T+N: najpierw commit z testami, potem commit z naprawą, a na końcu osobne commity w `tokenizer`: para dla K-780, para dla K-781–K-784 i „speed up”). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-173 (pkt 1–4 i 9), D-181, D-182, K-749, K-754, K-755, K-756 i K-780–K-784.
-Zakres testów: tests/data/augmentation/test_time.py, test_tabular.py i test_text.py. Zakres naprawy: lunarlearn/data/augmentation/time.py, tabular.py, text.py i ich pomocniki w utils.py. Losowanie na hoście i kontrola etykiet mixup są już w utils.py po F6.5N. Tylko dla K-780–K-784 i przyspieszenia BPE: tests/tokenizer/ i lunarlearn/tokenizer/.
-Jeśli testy samych tabel znajdą więcej niż ok. 6 nowych K, zrób tylko COMMIT 1 i zgłoś propozycję podziału naprawy. Commitów w `tokenizer` to nie dotyczy.
+Zadanie F6.6 (typ T+N: najpierw commit z testami, potem commit z naprawą, a na końcu osobne commity w `tokenizer`: para dla K-780, para dla K-781–K-784 i „speed up”, oraz para dla K-810 w `data/dataloader`). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-173 (pkt 1–4 i 9), D-181, D-182, D-185, K-749, K-754, K-755, K-756, K-780–K-784 i K-810.
+Zakres testów: tests/data/augmentation/test_time.py, test_tabular.py i test_text.py. Zakres naprawy: lunarlearn/data/augmentation/time.py, tabular.py, text.py i ich pomocniki w utils.py. Losowanie na hoście i kontrola etykiet mixup są już w utils.py po F6.5N. Tylko dla K-780–K-784 i przyspieszenia BPE: tests/tokenizer/ i lunarlearn/tokenizer/. Tylko dla K-810: tests/data/dataloader/test_datasets.py i lunarlearn/data/dataloader/datasets.py.
+Jeśli testy samych tabel znajdą więcej niż ok. 6 nowych K, zrób tylko COMMIT 1 i zgłoś propozycję podziału naprawy. Commitów w `tokenizer` i pary dla K-810 to nie dotyczy.
 
 COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają, oznacz xfail(strict=True) z właściwym K.
 1. Wspólna tabela transformacji (szereg (T,) i (C, T), wiersz (F,), tekst, numery tokenów): kształt, typ, urządzenie wejścia, wejście bez zmian, `p=0`, powtarzalność po `set_seed`, zgodność CPU i GPU, NaN przechodzi.
@@ -1381,6 +1381,11 @@ Przyspieszenie BPE, osobny commit "F6.6: speed up …" po K-781–K-784 (Z-232, 
 - Algorytm: kopiec par (numer scalenia, pozycja) i lista sąsiadów (`prev`, `next`). Zdejmij najmniejszy numer, a przy równych pozycję najbardziej z lewej. Pomiń wpis nieaktualny (symbol usunięty albo para się zmieniła), scal i dodaj dwie nowe pary z sąsiadami. Nowa para ma zawsze wyższy numer niż scalenie, które ją utworzyło, więc kolejność jest taka jak dotąd.
 - Numery tokenów muszą być identyczne z obecnymi: oba typy, z wzorcem i bez, powtórzenia („aaaa”), jeden znak, pusty tekst, `<unk>`. Porównaj z wersją sprzed zmiany na losowych konfiguracjach poza repo.
 - Pomiar (§6.1a) bez wzorca i z `gpt2`, 100 tys. i 1 mln znaków Tiny Shakespeare. Prototyp z F6.2-C (i5-4460, słownik 500): bez wzorca 100 tys. znaków 4,70 → 0,23 s, 1 mln 2,8 s, z `gpt2` 1 mln 0,49 → 0,37 s.
+
+K-810, osobna para commitów (testy, potem naprawa), niezależna od pozostałych (D-185).
+- `DictDataset.__getitem__` zamienia skalary NumPy na tablice bez osi, a `np.str_` też jest skalarem NumPy. Pomiń napisy przy tej zamianie. Liczby zostają bez zmian: tablica bez osi albo `Tensor`.
+- Testy z kolumną `np.array(["a", "b"])` i z wierszem, w którym jest `np.str_`, z `to_tensor` i bez: próbka zawiera napis, a partia z `DataLoader` listę napisów, tak jak dla kolumny podanej jako lista. Fixture `device`, bo na GPU błąd to dziś `ValueError: Unsupported dtype <U1`.
+- Kontrola czułości: naprawa cofnięta oraz warunek, który pomija także liczby.
 ```
 
 ##### F6.6-C — przegląd krzyżowy (opcjonalny)
@@ -1399,6 +1404,7 @@ Oprócz punktów szablonu sprawdź:
 5. K-780: cykl encode/decode w Unigram na losowych tekstach z napisami `<pad>`, `<unk>`, `<bos>` i `<eos>`, także sklejonymi i na początku zdania, dla kilku wzorców. Na tekście bez tych napisów model i numery jak przed zmianą.
 6. K-781–K-784: cykl encode/decode na kodzie z wcięciami i literami spoza ASCII, własne wzorce z grupami, `save` niewytrenowanego modelu na istniejący plik.
 7. Szybsze `encode` w BPE wobec wersji sprzed zmiany na losowych tekstach, wzorcach i słownikach, także z długimi powtórzeniami jednego znaku. Czas i pamięć dla 1 mln znaków.
+8. K-810: `DictDataset` z kolumnami napisów, liczb i None, jako tablice NumPy i jako listy, daje te same partie na CPU i GTX 1060.
 ```
 
 #### F6.7 — generatory danych syntetycznych (T)
@@ -1519,7 +1525,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 
 Dodatkowo:
 - sprawdź kryterium fazy F6 (§4): każda publiczna klasa i funkcja z `lunarlearn.data` i `lunarlearn.tokenizer` uruchomiona na CPU i GPU własnym skryptem poza repo, wynik wobec wyroczni albo własności jako tabela. Protokół sondy opisuje „Punkt kontrolny F5” w STATUS.md;
-- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762, K-763, K-770–K-777, K-779–K-784 i K-787–K-809 są zamknięte, a D-173–D-175, D-177 pkt 1, D-179, D-181–D-184 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
+- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762, K-763, K-770–K-777, K-779–K-784 i K-787–K-810 są zamknięte, a D-173–D-175, D-177 pkt 1, D-179, D-181–D-185 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
 - jeden przebieg od danych do modelu na CPU i GPU: zbiór ze zdjęciami z dysku, augmentacja, `DataLoader`, mixup, krótki trening małej CNN, oraz tekst, BPE, `PackedSequenceDataset` i mały GPT. Porównaj czas epoki z pomiarami z „Punkt kontrolny F5” (Z-191);
 - sprawdź wynik zmian ziarna: czy przykłady M1–M3 w `examples/` dalej osiągają progi (M1 lokalnie, M2 i M3 tylko, jeśli jest pod);
 - oceń, czy kontrakt D-173 ograniczył liczbę zadań „a”, i czy opcjonalne przeglądy C były potrzebne;
@@ -1725,3 +1731,4 @@ Commit: "W{n}: ...".
 | 2026-12-25 | F6.2-C: Z-232 i Z-233. K-781–K-784 (para commitów) i szybsze kodowanie BPE (osobny commit) w tabeli F6 i w prompcie F6.6, punkty w F6.6-C i na liście F6.9. | Właściciel przyjął obie propozycje i wskazał F6.6 (D-182). Błędy są drobne i dotyczą tych samych plików co K-780. |
 | 2026-12-25 | F6.3: Z-234 i Z-235. K-787 w tabeli F6 i w promptach F6.4, F6.4N i F6.4N-C oraz na liście F6.9. W F6.4N zapis, że `compute_channel_mean_std` dla próbek CuPy zostaje bez zmian. | Właściciel przyjął obie propozycje zgodnie z rekomendacją (D-183). K-787 dotyczy plików, które i tak obejmuje F6.4, a `normalize=True` po cichu nic wtedy nie robi. |
 | 2026-12-25 | F6.4: Z-236. K-788–K-809 w tabeli F6, w promptach F6.4N i F6.4N-C oraz na liście F6.9. Naprawa F6.4N podzielona na dwa commity: zbiory oraz collate z `DataLoader`. | Właściciel przyjął wszystkie sześć zachowań zgodnie z rekomendacją (D-184). Testy F6.4 znalazły 22 nowe przyczyny w tych samych plikach. |
+| 2026-12-25 | F6.4N: Z-237. K-810 w tabeli F6 i w prompcie F6.6 jako osobna para commitów, punkt w F6.6-C, znane w F6.4N-C i na liście F6.9. | Właściciel przyjął Z-237 (D-185). Naprawa to jeden warunek i nie blokuje F6.5. |
