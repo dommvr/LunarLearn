@@ -598,6 +598,25 @@ def _ensemble(name, y, **options):
     return Contract(name, f"ensemble.{name}", task, _X, y, kwargs, methods, **options)
 
 
+def _classifier(path, X=_X, **options):
+    name = path.rpartition(".")[2]
+    y = np.array([1, 0, 2, 1, 0, 2])
+    methods = ("predict", "predict_proba")
+    return Contract(name, path, CLASSIFICATION, X, y, methods=methods, **options)
+
+
+# Families that do not use the shared input checks yet.
+_UNCHECKED = {
+    "check_wrong_dimensions": "K-659",
+    "check_empty_data": "K-659",
+    "check_feature_count": "K-659",
+    "check_non_finite_data": "K-659",
+    "check_wrong_y": "K-659",
+    "check_device_mismatch": "K-659",
+    "check_model_device": "K-702",
+}
+_UNCHECKED_LABELS = {**_UNCHECKED, "check_labels": "K-658", "check_fractional_labels": "K-659"}
+
 REGISTRY = (
     _preprocessing("StandardScaler", methods=_INVERTIBLE),
     _preprocessing("MinMaxScaler", methods=_INVERTIBLE),
@@ -651,4 +670,49 @@ REGISTRY = (
     _ensemble("GradientBoostingRegressor", _X[:, 0] - 0.02 * _X[:, 1] + 2),
     _ensemble("AdaBoostClassifier", np.array([1, 0, 2, 1, 0, 2])),
     _ensemble("AdaBoostRegressor", _X[:, 0] - 0.02 * _X[:, 1] + 2, skip=_RANDOM),
+    _classifier("naive_bayes.GaussianNB", xfail=_UNCHECKED_LABELS),
+    _classifier(
+        "naive_bayes.BernoulliNB",
+        xfail={
+            **_UNCHECKED_LABELS,
+            "check_input_containers": "K-659",
+            "check_gpu_input_containers": "K-659",
+        },
+    ),
+    # Counts of words must not be negative.
+    _classifier("naive_bayes.MultinomialNB", X=np.abs(_X), xfail=_UNCHECKED_LABELS),
+    _classifier(
+        "neighbors.KNNClassifier",
+        kwargs={"n_neighbors": 3},
+        xfail={**_UNCHECKED_LABELS, "check_model_owns_data": "K-710"},
+    ),
+    Contract(
+        "KNNRegressor",
+        "neighbors.KNNRegressor",
+        REGRESSION,
+        _X,
+        _X[:, 0] - 0.02 * _X[:, 1] + 2,
+        kwargs={"n_neighbors": 3},
+        xfail={**_UNCHECKED, "check_model_owns_data": "K-710"},
+    ),
+    Contract(
+        "LinearSVC",
+        "svm.LinearSVC",
+        CLASSIFICATION,
+        # Gradient descent needs features of similar scale.
+        _X / [2.0, 30.0, 0.5],
+        np.array([1, 0, 2, 1, 0, 2]),
+        kwargs={"lr": 0.1, "n_epochs": 20},
+        methods=("predict", "decision_function"),
+        xfail=_UNCHECKED_LABELS,
+    ),
+    Contract(
+        "LinearSVR",
+        "svm.LinearSVR",
+        REGRESSION,
+        _X / [2.0, 30.0, 0.5],
+        _X[:, 0] - 0.02 * _X[:, 1] + 2,
+        kwargs={"lr": 0.1, "n_epochs": 20},
+        xfail=_UNCHECKED,
+    ),
 )
