@@ -466,7 +466,7 @@ i iris, wine, diabetes z `sklearn.datasets` (tylko w testach).
 | F5.4 | T, N | `linear`: pięć estymatorów, AMP w `LogisticRegression` (Z-051). Osobny commit w `ml/base.py`: średnia kolumn dla milionów próbek i model na innym urządzeniu (Z-199, Z-200, D-154). Drugi osobny commit: `score` i `fit_transform` w `ml/base.py` oraz skalery (Z-201, D-155) | `sklearn.linear_model`, `sklearn.preprocessing`, NumPy w float64 | K-426, K-661, K-662, K-663, K-701–K-708, K-711, K-712 (LogisticRegression), K-713, K-714 | Codex · high, C: Claude Code · high |
 | F5.4a | T+N | `linear`: `eps` względne wobec skali cechy i precyzji typu, także dla kolumn liniowo zależnych (Z-205, D-158), `tol` niezależne od jednostek w Lasso i ElasticNet, strata LogisticRegression pod AMP w pełnej precyzji (Z-206, D-159) | `sklearn.linear_model` na danych bez skali, przebieg bez AMP | K-715, K-716, K-717, K-718 | Codex · high, bez osobnego C |
 | F5.5 | T, N | `tree`: podziały, `sample_weight`, `max_features` na podział, predykcja bez pętli po próbkach | `sklearn.tree` | K-664, K-665, K-720, K-721 | Codex · high, C: Claude Code · high |
-| F5.6 | T, N | `ensemble`: lasy, AdaBoost, gradient boosting | `sklearn.ensemble`, wzory SAMME i AdaBoost.R2 | K-666, K-667, K-668, K-669, K-722, K-723, K-724 | Codex · high, C: Claude Code · high |
+| F5.6 | T, N | `ensemble`: lasy, AdaBoost, gradient boosting | `sklearn.ensemble`, wzory SAMME i AdaBoost.R2 | K-666, K-667, K-668, K-669, K-722, K-723, K-724, K-726 | Codex · high, C: Claude Code · high |
 | F5.7 | T, N | `svm`, `naive_bayes`, `neighbors` | `sklearn.svm`, `sklearn.naive_bayes`, `sklearn.neighbors` | K-670, K-671 (KNN), K-710, K-712 (MultinomialNB) | Codex · high, C: Claude Code · high (opcjonalny) |
 | F5.8 | T, N | `cluster`, `decomp` | `sklearn.cluster`, `sklearn.mixture`, `sklearn.decomposition`, `LinearDiscriminantAnalysis` | K-224, K-671 (`KMeans`), K-672, K-673, K-700 (średnie) | Codex · high, C: Claude Code · high |
 | F5.9 | T+N | `recommender`: SGD na mini-partiach | pętla NumPy w float64 | K-674, K-705 (identyfikatory), K-709 | Codex · high, C: Claude Code · high (opcjonalny) |
@@ -1501,16 +1501,20 @@ cechy losowane na drzewo, `searchsorted` na etykietach z przerwami.
 
 ```text
 Zadanie F5.6N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F5” w §6.
-Napraw: K-666, K-667, K-668, K-669, K-722, K-723, K-724, a K-658, K-659 i K-702 w ml/ensemble/, razem ze wszystkimi xfailami z F5.6. Kontrakt: D-139, D-156, D-161, D-162 i prompt F5.6. Zakres zmian: lunarlearn/ml/ensemble/ i, tylko dla wartości liści i K-722–K-724, ml/tree/.
+Napraw: K-666, K-667, K-668, K-669, K-722, K-723, K-724, K-726, a K-658, K-659 i K-702 w ml/ensemble/, razem ze wszystkimi xfailami z F5.6. Kontrakt: D-139, D-156, D-161, D-162, D-163 i prompt F5.6. Przeczytaj w docs/STATUS.md „Uwagi dla F5.6N” (sekcja F5.6). Zakres zmian: lunarlearn/ml/ensemble/ i, tylko dla wartości liści i K-722–K-724, ml/tree/.
 - K-722 (D-161), osobny commit: w `DecisionTreeRegressor._summarize` podziel wycentrowane cele węzła przez potęgę dwójki, `_, exponent = xp.frexp(xp.abs(centered).max())` i `centered = xp.ldexp(centered, -exponent)`, dopiero po policzeniu wartości węzła i przed mnożeniem przez wagi.
   Wspólny czynnik nie zmienia kolejności ocen podziałów, a potęga dwójki nie zaokrągla, więc remisy zostają. Dzielenie przez samo maksimum zaokrąglałoby cele. Zmierz `fit` regresora na CPU i GTX 1060.
 - K-723 i K-724 (D-162), osobny commit przed zmianami w `ensemble`. K-723: oba drzewa sprawdzają `sample_weight` i `max_features` przed przypisaniem pierwszego atrybutu, a `_build_tree` dostaje gotowe wartości, więc nic nie jest sprawdzane dwa razy.
   K-724: `_resolve_max_features` przyjmuje też `np.integer` i `np.floating`, a liczba całkowita poniżej 1 daje ValueError z nazwą argumentu i wartością. Lasy używają tej samej funkcji, więc zmiana obejmuje też je. Wzór sprawdzony na kopii w F5.5N-C.
   W tym samym commicie jedno zdanie w docstringu `BaseDecisionTree`: remis to równe wyniki po zaokrągleniu, więc drzewa w float32 i float64 mogą się w remisie różnić.
-- Etykiety koduj raz w zespole. Drzewa uczą się na kodach, a prawdopodobieństwa drzewa rozkładaj na kolumny zespołu według `classes_` drzewa.
+- Etykiety koduj raz w zespole. Drzewa uczą się na kodach.
+- Bootstrap w lasach (D-163): wylosuj n numerów próbek ze zwracaniem, policz powtórzenia (`xp.bincount(rows, minlength=n)`) i podaj je drzewu jako `sample_weight` razem z całym X i y, bez kopiowania wierszy. `min_samples_split` i `min_samples_leaf` liczą wtedy różne próbki, jak w scikit-learn.
+  Każde drzewo zna wszystkie klasy, więc kolumny `predict_proba` drzew są zgodne bez rozkładania według `classes_` (K-666). Przy `bootstrap=False` wag nie podawaj. Opisz to w docstringach lasów i zmierz `fit` na CPU i GTX 1060.
 - Lasy przekazują `max_features` do drzew (F5.5N) zamiast wycinać kolumny. Atrybut `features_` traci sens: usuń go i zapisz to w D-139.
 - GradientBoostingClassifier: po dopasowaniu drzewa do residuów zamień wartości liści na krok Newtona. Zabezpiecz sumę p(1 − p) bliską 0 jak scikit-learn (liść 0). Numer liścia każdej próbki daje prywatna metoda drzewa z F5.5N.
 - AdaBoostClassifier: `sample_weight` zamiast losowania. AdaBoostRegressor: losowanie z wagami zostaje (AdaBoost.R2), predykcja to ważona mediana liczona na tablicach, bez pętli po próbkach.
+  K-726 (D-163): drzewa ze średnią stratą ≥ 0,5 nie dodawaj i zakończ pętlę. Jeśli to pierwsze drzewo, zostaw je z wagą 1, żeby model mógł przewidywać.
+- `AdaBoostClassifier.predict_proba` (D-163): wzór zostaje, softmax sum wag drzew głosujących na klasę. Opisz go w docstringu: wynika z Zhu i in. (2009), a scikit-learn dzieli sumy przez łączną wagę drzew, więc jego prawdopodobieństwa są bliższe równym, przy tych samych predykcjach.
 - `_check_fitted` rozpoznaje tylko None, a `estimators_` przed `fit` to pusta lista: ustaw w konstruktorze None (D-156). Lista drzew nie mówi, na którym urządzeniu jest model (K-702), więc zgłaszają to drzewa. Jeśli zespół omija publiczne `predict` drzewa, sprawdź urządzenie tablicy pierwszego drzewa.
 - Wzory SAMME, AdaBoost.R2 i kroku Newtona podaj w docstringach i komentarzach. To materiał edukacyjny.
 - Optymalizacja, osobny commit: `Tensor` z danymi treningowymi utwórz raz przed pętlą rund, bo konstruktor kopiuje tablicę w każdej rundzie. W boostingu predykcja na danych treningowych to wartości liści pod numerami z `fit`, więc jedno przejście
@@ -1531,6 +1535,7 @@ Oprócz punktów szablonu sprawdź:
 2. Losowe problemy z niezrównoważonymi klasami, etykietami z przerwami i różnym `learning_rate`. Idealne pierwsze drzewo i bardzo słabe drzewa.
 3. Czy testy jakości mają zapas na inne ziarna: uruchom je na kopii dla 10 ziaren.
 4. Czas `fit` 100 drzew na CPU i 10 drzew na GTX 1060 przed i po.
+5. D-163: dopisz test, że `min_samples_leaf` i `min_samples_split` w lasach liczą różne próbki, a nie powtórzenia z próby bootstrap. Testy z F5.6 przechodzą w obu wersjach, więc tego nie sprawdzają.
 ```
 
 #### F5.7 — `svm`, `naive_bayes` i `neighbors` (T)
@@ -1701,7 +1706,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F5 i M4 (§4): uruchom każdy publiczny estymator `lunarlearn.ml` na CPU (float64 i float32) i GPU i porównaj ze scikit-learn własnym skryptem poza repo, bez kopiowania testów fazy.
   Protokół sondy F4.11 opisuje STATUS.md („Punkt kontrolny F4”). Wynik zapisz jako tabelę klasa → różnica;
-- sprawdź, czy K-224, K-426, K-647, K-653–K-693, K-697–K-718 i K-720–K-724 są zamknięte (K-725 jest akceptowane, D-162), a D-139–D-151 i D-153–D-162 wdrożone i opisane. K-694–K-696 czekają na pierwsze zadanie F7 (D-152): jeśli któreś zadanie F6 zmienia `Trainer` albo `SchedulerManager`, przenieś je do niego;
+- sprawdź, czy K-224, K-426, K-647, K-653–K-693, K-697–K-718, K-720–K-724 i K-726 są zamknięte (K-725 jest akceptowane, D-162), a D-139–D-151 i D-153–D-163 wdrożone i opisane. K-694–K-696 czekają na pierwsze zadanie F7 (D-152): jeśli któreś zadanie F6 zmienia `Trainer` albo `SchedulerManager`, przenieś je do niego;
 - K-719 (D-159): sprawdź w sondzie, które klasy `ml/` kończą `fit` nieskończonymi wagami albo NaN bez wyjątku (cechy rzędu 1e20 w float32, rozbieżny trening), i zaproponuj jedną wspólną regułę (ValueError albo ostrzeżenie) oraz zadanie, które ją wdroży;
 - oceń regułę D-147 (AGENTS.md §6.1a): zysk i koszt optymalizacji w F5 na podstawie tabel w STATUS.md i liczby błędów z przeglądów C. Kandydatów dla F6 i F7 podaje Z-191: zmierz tych z F6 w sondzie i wpisz do promptów, a tych z F7 dopisz do szkicu w §4;
 - sprawdź, czy merge `rework` → `main` po F5.2 został wykonany (D-141). Zaproponuj następny merge po F5. Sam go nie wykonuj;
@@ -1886,3 +1891,4 @@ Commit: "W{n}: ...".
 | 2026-12-24 | F5.5: Z-207. K-720, K-721, rozpoznawanie czystego węzła i dalsze szukanie cechy przy `max_features` w tabeli F5 i w prompcie F5.5N, test tej ostatniej reguły w F5.5N-C. F5.10 sprawdza też K-720, K-721 i D-160. | Właściciel przyjął Z-207 (D-160). Oba nowe błędy leżą w kodzie, który F5.5N i tak zmienia, a reguła dla `max_features` nie była rozstrzygnięta. |
 | 2026-12-24 | F5.5N: Z-208. K-722 w tabeli F5, test w prompcie F5.6 (pkt 8), naprawa jako osobny commit w F5.6N, sprawdzenie K-722 i D-161 w F5.10. Do naprawy w F5.6N dopisane też K-702 w `ml/ensemble/`, które prompt dotąd tylko opisywał. | Właściciel przyjął Z-208 (D-161). F5.6N i tak zmienia `ml/tree`. Wzór sprawdzono na kopii przed wpisaniem do promptu. |
 | 2026-12-25 | F5.5N-C: Z-209. K-723 i K-724 w tabeli F5, testy w prompcie F5.6 (pkt 9), naprawa jako osobny commit w F5.6N, razem ze zdaniem o remisach w docstringu. F5.10 sprawdza też K-723, K-724 i D-162. K-725 akceptowane, bez zadania. | Właściciel przyjął Z-209 (D-162). F5.6N i tak zmienia `ml/tree`, a lasy przekazują drzewom `max_features`. Naprawę sprawdzono na kopii przed wpisaniem do promptu. |
+| 2026-12-25 | F5.6: Z-210. K-726 w tabeli F5 i w prompcie F5.6N, tam też bootstrap lasów przez `sample_weight` i opis wzoru `predict_proba` w AdaBoostClassifier. Test liczenia różnych próbek w F5.6N-C, sprawdzenie K-726 i D-163 w F5.10. | Właściciel przyjął Z-210 (D-163). K-726 daje absurdalne predykcje i leży w kodzie, który F5.6N i tak zmienia. Bootstrap przez wagi zmierzono na kopii: R² na diabetes jak w scikit-learn. |
