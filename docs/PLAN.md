@@ -467,7 +467,7 @@ i iris, wine, diabetes z `sklearn.datasets` (tylko w testach).
 | F5.4a | T+N | `linear`: `eps` względne wobec skali cechy i precyzji typu, także dla kolumn liniowo zależnych (Z-205, D-158), `tol` niezależne od jednostek w Lasso i ElasticNet, strata LogisticRegression pod AMP w pełnej precyzji (Z-206, D-159) | `sklearn.linear_model` na danych bez skali, przebieg bez AMP | K-715, K-716, K-717, K-718 | Codex · high, bez osobnego C |
 | F5.5 | T, N | `tree`: podziały, `sample_weight`, `max_features` na podział, predykcja bez pętli po próbkach | `sklearn.tree` | K-664, K-665, K-720, K-721 | Codex · high, C: Claude Code · high |
 | F5.6 | T, N | `ensemble`: lasy, AdaBoost, gradient boosting | `sklearn.ensemble`, wzory SAMME i AdaBoost.R2 | K-666, K-667, K-668, K-669, K-722, K-723, K-724, K-726 | Codex · high, C: Claude Code · high |
-| F5.7 | T, N | `svm`, `naive_bayes`, `neighbors` | `sklearn.svm`, `sklearn.naive_bayes`, `sklearn.neighbors` | K-670, K-671 (KNN), K-710, K-712 (MultinomialNB) | Codex · high, C: Claude Code · high (opcjonalny) |
+| F5.7 | T, N | `svm`, `naive_bayes`, `neighbors`. Osobny commit w `ml/ensemble`: dokładność klasy 1 w GradientBoostingClassifier i stop SAMME w float32 (Z-212, D-165) | `sklearn.svm`, `sklearn.naive_bayes`, `sklearn.neighbors`, zamiana klas (K-727) | K-670, K-671 (KNN), K-710, K-712 (MultinomialNB), K-727, K-728 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F5.8 | T, N | `cluster`, `decomp` | `sklearn.cluster`, `sklearn.mixture`, `sklearn.decomposition`, `LinearDiscriminantAnalysis` | K-224, K-671 (`KMeans`), K-672, K-673, K-700 (średnie) | Codex · high, C: Claude Code · high |
 | F5.9 | T+N | `recommender`: SGD na mini-partiach | pętla NumPy w float64 | K-674, K-705 (identyfikatory), K-709 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F5.10 | R | Punkt kontrolny F5 i M4 → rozpisanie F6 | | | Claude Code · xhigh |
@@ -1547,8 +1547,8 @@ Oprócz punktów szablonu sprawdź:
 
 ```text
 Zadanie F5.7 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F5” w §6.
-Zakres: lunarlearn/ml/svm/, ml/naive_bayes/, ml/neighbors/ → tests/ml/svm/, tests/ml/naive_bayes/, tests/ml/neighbors/ i wpisy w tests/ml/contract_checks.py.
-Wyrocznia: `sklearn.naive_bayes`, `sklearn.neighbors`, `sklearn.svm.SVC(kernel="linear")` i `SVR(kernel="linear")`. Przeczytaj w docs/STATUS.md D-139, D-156, K-670, K-671, K-710 i K-712.
+Zakres: lunarlearn/ml/svm/, ml/naive_bayes/, ml/neighbors/ → tests/ml/svm/, tests/ml/naive_bayes/, tests/ml/neighbors/ i wpisy w tests/ml/contract_checks.py, a dla K-727 i K-728 (pkt 4) testy w tests/ml/ensemble/.
+Wyrocznia: `sklearn.naive_bayes`, `sklearn.neighbors`, `sklearn.svm.SVC(kernel="linear")` i `SVR(kernel="linear")`. Przeczytaj w docs/STATUS.md D-139, D-156, D-165, K-670, K-671, K-710, K-712, K-727 i K-728.
 
 1. GaussianNB, BernoulliNB, MultinomialNB: prawdopodobieństwa i atrybuty jak w scikit-learn (iris, wine, dane zliczeń), różne `alpha`, `binarize=None`, rzadka klasa.
    K-670: argument `eps` GaussianNB działa jak `var_smoothing`, czyli dodaje eps·max(wariancja cech) (wine: dziś różnica prawdopodobieństw 4,8e-3). Float32 z cechami przesuniętymi o 1000: prawdopodobieństwa skończone i jak w float64 w tolerancji (dziś NaN).
@@ -1558,6 +1558,10 @@ Wyrocznia: `sklearn.naive_bayes`, `sklearn.neighbors`, `sklearn.svm.SVC(kernel="
    `n_neighbors` większe niż liczba próbek i niedodatnie: ValueError. Różna liczba próbek X i y na GPU: ValueError (dziś przechodzi po cichu).
    K-710: `check_model_owns_data` z rejestru pada, bo model trzyma tablicę użytkownika.
 3. LinearSVC i LinearSVR: wartość celu po treningu najwyżej 1% powyżej optimum scikit-learn (sonda: 0,4% i 0,03%), predykcje, `decision_function` (znak, kształt dla 2 i 3 klas), bez biasu, wpływ `reg` i `eps`, epoki bez żadnej próbki w marginesie (działa tylko kara). Dla 3 klas każdy wiersz `coef_` równy modelowi dwuklasowemu tej klasy przeciw reszcie. Jedna klasa w y: ValueError (D-156). Cel i odpowiednik `C` = 1/(n·reg) wyprowadź w komentarzu z docstringu klasy.
+4. Dwa testy w tests/ml/ensemble/ (D-165), osobny commit, CPU i GPU. Oba przepisy sprawdzono na kopii: w float32 dziś padają, z naprawą przechodzą, a w float64 przechodzą już dziś (xfail tylko dla float32).
+   - K-727, test_gradient_boosting.py: zamiana klas (y → 1 − y) zamienia kolumny `predict_proba`. Dane `data((0.3, 0.7), seed=3)`, 20 rund, `learning_rate=1`, `max_depth=2`, `min_samples_leaf=5`, punkty uczące i `new_points()`.
+     Największa różnica w float32: dziś 1,0, z naprawą 8e-8, więc `atol=1e-6`. Użyj tych danych: na większości innych zbiorów z `data` różnica jest mała także bez naprawy, bo potrzebny jest liść z p bliskim 1. Dlatego też nie wystarcza porównanie z pętlą w float64.
+   - K-728, test_adaboost.py: `test_repeated_tree_is_a_guess` także w float32 (dodanie parametru to dozwolona zmiana istniejącego testu). Dziś dwa drzewa zamiast jednego dla n = 12, 13, 14, 16, 20, 21 i 22 na CPU oraz 10, 16 i 18 na GTX 1060.
 Kontrola czułości: `eps` bezwzględne, prawdopodobieństwa a priori jednakowe, wariancja z n − 1, brak składnika log(1 − p) w BernoulliNB, odległości bez centrowania, k + 1 sąsiadów, kara na biasie SVM, strata zawiasowa bez marginesu 1.
 ```
 
@@ -1567,8 +1571,11 @@ Kontrola czułości: `eps` bezwzględne, prawdopodobieństwa a priori jednakowe,
 
 ```text
 Zadanie F5.7N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F5” w §6.
-Napraw: K-670, K-671 i K-710 w ml/neighbors/, K-712 w MultinomialNB, a K-658 i K-659 w tych trzech rodzinach, razem ze wszystkimi xfailami z F5.7. Kontrakt: D-139, D-156 i prompt F5.7.
-Zakres zmian: lunarlearn/ml/svm/, ml/naive_bayes/, ml/neighbors/ i wspólna prywatna funkcja kwadratów odległości w ml/ (użyje jej też F5.8N).
+Napraw: K-670, K-671 i K-710 w ml/neighbors/, K-712 w MultinomialNB, K-727 i K-728 w ml/ensemble/, a K-658 i K-659 w tych trzech rodzinach, razem ze wszystkimi xfailami z F5.7. Kontrakt: D-139, D-156, D-165 i prompt F5.7.
+Zakres zmian: lunarlearn/ml/svm/, ml/naive_bayes/, ml/neighbors/, dla K-727 i K-728 gradient_boosting_classifier.py i adaboost_classifier.py w ml/ensemble/, oraz wspólna prywatna funkcja kwadratów odległości w ml/ (użyje jej też F5.8N).
+- K-727 i K-728 (D-165), osobny commit przed pozostałymi zmianami. Obie poprawki sprawdzono na kopii: testy `ensemble` przechodzą na CPU i GTX 1060.
+  K-727: licz p = sigmoid(F) i q = sigmoid(−F) zamiast 1 − p. Residuum to q dla klasy 1 i −p dla klasy 0, a krzywizna p·q. W komentarzu wyjaśnij, że 1 − p traci cyfry, gdy p jest bliskie 1. Zmierz `fit` na CPU i GTX 1060, bo dochodzi drugi sigmoid.
+  K-728: zapas w warunku stopu to max(`eps`, 4·eps typu backendu), bo `eps` = 1e-12 jest mniejsze niż zaokrąglenie w float32. Znaczenie i wartość domyślna argumentu `eps` zostają.
 - Odległości: odejmij od obu zbiorów średnią danych uczących przed wzorem ‖x‖² + ‖c‖² − 2x·c. Wzór zostaje, bo nie tworzy tablicy (n, m, d). W komentarzu wyjaśnij utratę cyfr.
 - K-710: KNN kopiuje X i y w `fit`. Jeśli przechowuje dane już wyśrodkowane, to jest ta kopia, więc nie rób drugiej.
 - GaussianNB: wariancje z danych odjętych o średnią klasy, a gęstość z (x − średnia)². Nazwa argumentu `eps` zostaje, docstring opisuje nowe znaczenie (jak `var_smoothing`).
@@ -1591,6 +1598,7 @@ Oprócz punktów szablonu sprawdź:
 1. Float32 z przesunięciami 1e2–1e5 i skalami 1e-3–1e3 wobec float64: sąsiedzi, prawdopodobieństwa, najmniejsza bezpieczna separacja. Granicę opisuje docstring.
 2. LinearSVC i LinearSVR na danych o różnych skalach: czy domyślne `lr` i `n_epochs` zbiegają i co mówi o tym docstring.
 3. Pamięć tablicy odległości na GPU dla 10 000 × 10 000.
+4. K-727 i K-728 (D-165): zamiana klas w GradientBoostingClassifier w float32 na innych danych i liczba drzew AdaBoostClassifier w float32 wobec float64.
 ```
 
 #### F5.8 — `cluster` i `decomp` (T)
@@ -1709,7 +1717,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F5 i M4 (§4): uruchom każdy publiczny estymator `lunarlearn.ml` na CPU (float64 i float32) i GPU i porównaj ze scikit-learn własnym skryptem poza repo, bez kopiowania testów fazy.
   Protokół sondy F4.11 opisuje STATUS.md („Punkt kontrolny F4”). Wynik zapisz jako tabelę klasa → różnica;
-- sprawdź, czy K-224, K-426, K-647, K-653–K-693, K-697–K-718, K-720–K-724 i K-726 są zamknięte (K-725 jest akceptowane, D-162), a D-139–D-151 i D-153–D-163 wdrożone i opisane. K-694–K-696 czekają na pierwsze zadanie F7 (D-152): jeśli któreś zadanie F6 zmienia `Trainer` albo `SchedulerManager`, przenieś je do niego;
+- sprawdź, czy K-224, K-426, K-647, K-653–K-693, K-697–K-718, K-720–K-724 i K-726–K-728 są zamknięte (K-725 jest akceptowane, D-162), a D-139–D-151, D-153–D-163 i D-165 wdrożone i opisane. K-694–K-696 czekają na pierwsze zadanie F7 (D-152): jeśli któreś zadanie F6 zmienia `Trainer` albo `SchedulerManager`, przenieś je do niego;
 - K-719 (D-159): sprawdź w sondzie, które klasy `ml/` kończą `fit` nieskończonymi wagami albo NaN bez wyjątku (cechy rzędu 1e20 w float32, rozbieżny trening), i zaproponuj jedną wspólną regułę (ValueError albo ostrzeżenie) oraz zadanie, które ją wdroży;
 - oceń regułę D-147 (AGENTS.md §6.1a): zysk i koszt optymalizacji w F5 na podstawie tabel w STATUS.md i liczby błędów z przeglądów C. Kandydatów dla F6 i F7 podaje Z-191: zmierz tych z F6 w sondzie i wpisz do promptów, a tych z F7 dopisz do szkicu w §4;
 - sprawdź, czy merge `rework` → `main` po F5.2 został wykonany (D-141). Zaproponuj następny merge po F5. Sam go nie wykonuj;
@@ -1896,3 +1904,4 @@ Commit: "W{n}: ...".
 | 2026-12-25 | F5.5N-C: Z-209. K-723 i K-724 w tabeli F5, testy w prompcie F5.6 (pkt 9), naprawa jako osobny commit w F5.6N, razem ze zdaniem o remisach w docstringu. F5.10 sprawdza też K-723, K-724 i D-162. K-725 akceptowane, bez zadania. | Właściciel przyjął Z-209 (D-162). F5.6N i tak zmienia `ml/tree`, a lasy przekazują drzewom `max_features`. Naprawę sprawdzono na kopii przed wpisaniem do promptu. |
 | 2026-12-25 | F5.6: Z-210. K-726 w tabeli F5 i w prompcie F5.6N, tam też bootstrap lasów przez `sample_weight` i opis wzoru `predict_proba` w AdaBoostClassifier. Test liczenia różnych próbek w F5.6N-C, sprawdzenie K-726 i D-163 w F5.10. | Właściciel przyjął Z-210 (D-163). K-726 daje absurdalne predykcje i leży w kodzie, który F5.6N i tak zmienia. Bootstrap przez wagi zmierzono na kopii: R² na diabetes jak w scikit-learn. |
 | 2026-12-25 | F5.6N: Z-211 w szkicu F8: szybsze drzewa z `sample_weight` na GPU. | Właściciel przyjął Z-211 (D-164). Wyniki są poprawne, a koszt dotyczy tylko czasu `fit` na GPU, więc nie blokuje F5. |
+| 2026-12-25 | F5.6N-C: Z-212. K-727 i K-728 w tabeli F5, testy w prompcie F5.7 (pkt 4), naprawa jako osobny commit w F5.7N, sprawdzenie w F5.7N-C i F5.10. | Właściciel przyjął Z-212 (D-165). Obie poprawki to kilka linii, sprawdzone na kopii na CPU i GTX 1060. Test K-727 to zamiana klas, bo porównanie z pętlą w float64, podane w Z-212, na zwykłych danych testowych nie wykrywa błędu. |
