@@ -131,10 +131,26 @@ class CrossEntropy(BaseLoss):
     loss at one position is ``log(sum_j(exp(z_j - m) + eps)) - (z_y - m)``.
     The result averages this value over all target positions.
 
+    ``label_smoothing`` = a replaces the loss at a position by (1 - a) times
+    this value plus a times its mean over all C classes taken as the target.
+    Positions with the label ``ignore_index`` are left out: they do not enter
+    the mean, also not its denominator, and their logits get no gradient. Use
+    it for the padding of sequences, so that the model does not learn to
+    predict it. If every position is ignored, the loss is NaN and the gradient
+    is 0, as in PyTorch.
+
     Args:
         axis (int, optional): Class axis in the logits. Defaults to -1.
         eps (float, optional): Offset added to each shifted exponential in
             log-softmax. Defaults to 1e-8. Use 0 for standard cross-entropy.
+        ignore_index (int, optional): Label of the positions to leave out. Any
+            integer, e.g. -100 or the index of the padding token. Defaults to
+            None, which uses all positions.
+        label_smoothing (float, optional): Share in [0, 1] of the target
+            probability that is divided evenly among all classes. Defaults to 0.
+
+    Raises:
+        ValueError: If ``label_smoothing`` is outside [0, 1].
 
     Example:
         >>> from lunarlearn.core import Tensor
@@ -143,11 +159,25 @@ class CrossEntropy(BaseLoss):
         >>> targets = Tensor([0], dtype="int64")
         >>> round(CrossEntropy()(logits, targets).item(), 6)
         0.126928
+        >>> logits = Tensor([[2.0, 0.0], [5.0, 5.0]])
+        >>> targets = Tensor([0, -100], dtype="int64")  # the second position is padding
+        >>> round(CrossEntropy(ignore_index=-100)(logits, targets).item(), 6)
+        0.126928
     """
 
-    def __init__(self, axis: int = -1, eps: float = 1e-8):
+    def __init__(
+        self,
+        axis: int = -1,
+        eps: float = 1e-8,
+        ignore_index: int | None = None,
+        label_smoothing: float = 0.0,
+    ):
+        if not 0 <= label_smoothing <= 1:
+            raise ValueError(f"Expected 0 <= label_smoothing <= 1, got {label_smoothing}")
         self.axis = axis
         self.eps = eps
+        self.ignore_index = ignore_index
+        self.label_smoothing = label_smoothing
 
     def forward(self, predictions: Tensor, targets: Tensor) -> Tensor:
         """Compute the scalar loss.
@@ -156,17 +186,27 @@ class CrossEntropy(BaseLoss):
             predictions (Tensor): Logits with at least two axes, for example
                 shape (N, C) or shape (N, C, H, W) with axis=1.
             targets (Tensor or array): Integer indices in [0, C), where C is
-                the class count. The shape is that of the logits with the
-                class axis removed, for example (N,) or (N, H, W).
+                the class count, or equal to ``ignore_index``. The shape is
+                that of the logits with the class axis removed, for example
+                (N,) or (N, H, W).
 
         Returns:
             Tensor: Scalar mean cross-entropy.
 
         Raises:
+            TypeError: If ``ignore_index`` is not an integer.
             ValueError: If the logits have fewer than two axes, the target
-                shape is incorrect, or a class index is outside [0, C).
+                shape is incorrect, or a class index other than
+                ``ignore_index`` is outside [0, C).
         """
-        return ops.cross_entropy(predictions, targets, axis=self.axis, epsilon=self.eps)
+        return ops.cross_entropy(
+            predictions,
+            targets,
+            axis=self.axis,
+            epsilon=self.eps,
+            ignore_index=self.ignore_index,
+            label_smoothing=self.label_smoothing,
+        )
 
 
 class Dice(BaseLoss):
