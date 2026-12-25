@@ -1,4 +1,7 @@
-"""LDA against LinearDiscriminantAnalysis(solver="eigen") from scikit-learn.
+"""LDA against LinearDiscriminantAnalysis from scikit-learn.
+
+The solver "eigen" is the reference for ordinary data, and "svd" for data with directions that have
+no variance within the classes. It ignores them, and "eigen" fails.
 
 Both divide the covariance within the classes by n (D-139). reg_cov is 0 in the comparisons, because
 scikit-learn has no such argument. The discriminant directions are unique up to the sign.
@@ -211,6 +214,103 @@ def test_fit_transform_uses_y(lunar):
         _build().fit_transform(tensor(X), y=tensor(y)),
     ):
         np.testing.assert_allclose(_as_numpy(result), expected, rtol=0, atol=1e-12)
+
+
+# ======================================================
+# Units, scales and directions without variance
+# ======================================================
+def _special(name):
+    """Return X and y. A suffix adds features, or gives the unit after a star."""
+    base, _, scale = name.partition(" * ")
+    base, _, extra = base.partition(" + ")
+    X, y = getattr(datasets, f"load_{base}")(return_X_y=True)
+    added = {
+        "": [],
+        "repeated": [X[:, 0]],
+        "constant": [np.full(len(X), 0.1)],
+        "dependent": [X[:, 0] + X[:, 1], X[:, 2] - 2 * X[:, 3], X[:, :4].sum(axis=1)],
+    }[extra]
+    return np.column_stack([X, *added]) * float(scale or 1), y
+
+
+def _assert_matches_svd_solver(lunar, data, device, dtype, points, atol, **options):
+    """Compare probabilities, classes and the projection. points maps X to the tested data."""
+    X, y = _special(data)
+    if dtype == "float32":
+        X = single_precision(X)
+    expected = LinearDiscriminantAnalysis(solver="svd").fit(X, y)
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype(dtype)
+    model = _fit(X, y, **options)
+    for values in points(X):
+        np.testing.assert_allclose(
+            _output(model, values, "predict_proba"),
+            expected.predict_proba(values),
+            rtol=0,
+            atol=atol,
+        )
+        np.testing.assert_array_equal(_output(model, values, "predict"), expected.predict(values))
+        _assert_same_up_to_sign(_output(model, values), expected.transform(values), atol=atol)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        "iris",
+        "iris * 1e-7",
+        "iris * 1e5",
+        "iris + repeated",
+        "iris + constant",
+        "iris + dependent",
+        "wine",
+        "wine + dependent",
+        "breast_cancer",
+    ],
+)
+@pytest.mark.parametrize("dtype", ["float64", "float32"])
+@pytest.mark.parametrize("device", _DEVICES)
+def test_matches_the_svd_solver(lunar, request, device, dtype, data):
+    works = data in ("iris", "iris * 1e5") or (
+        (data == "wine" and (device, dtype) != ("gpu", "float32"))
+        or (data == "breast_cancer" and (device, dtype) == ("cpu", "float32"))
+    )
+    if not works:
+        reason = "K-733" if data == "iris * 1e-7" else "K-734"
+        request.node.add_marker(pytest.mark.xfail(strict=True, reason=reason))
+    # The features of wine and breast_cancer have very different scales. Directions with a small
+    # variance must stay, and only those with no variance are ignored.
+    # The error is near eps * cond(R) * |z|, where R is the correlation within the classes and
+    # |z| < 15. In float32 this is 1e-5 for iris and wine. The 30 features of breast_cancer are
+    # strongly correlated, cond(R) is near 3e4, and it is 3e-2.
+    atol = 1e-9 if dtype == "float64" else 3e-2 if data == "breast_cancer" else 1e-4
+    _assert_matches_svd_solver(
+        lunar, data, device, dtype, lambda X: (X, _new_points(X)), atol, reg_cov=0.0
+    )
+
+
+@pytest.mark.parametrize("data", ["iris + dependent", "wine + dependent"])
+@pytest.mark.parametrize(
+    "dtype",
+    ["float64", pytest.param("float32", marks=pytest.mark.xfail(strict=True, reason="K-734"))],
+)
+@pytest.mark.parametrize("device", _DEVICES)
+def test_default_reg_cov_with_dependent_features(lunar, device, dtype, data):
+    # 1e-6 is far below the variances, so for the training data it changes almost nothing.
+    # New points off the plane of the features would differ, because reg_cov keeps that direction.
+    _assert_matches_svd_solver(lunar, data, device, dtype, lambda X: (X,), 3e-4, reg_cov=1e-6)
+
+
+@pytest.mark.xfail(strict=True, reason="K-734")
+@pytest.mark.parametrize("device", _DEVICES)
+def test_only_priors_without_variance_within_classes(lunar, device):
+    # One sample per class: every direction is ignored, and nothing divides by zero.
+    X = np.random.default_rng(0).normal(size=(3, 2))
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    model = _fit(X, np.arange(3))
+    np.testing.assert_allclose(_output(model, X, "predict_proba"), 1 / 3, rtol=1e-12)
+    np.testing.assert_array_equal(_output(model, X), np.zeros((3, 2)))
 
 
 # ======================================================

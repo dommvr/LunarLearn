@@ -174,6 +174,42 @@ def test_transform_matches_sklearn(lunar, data, k, whiten):
         np.testing.assert_allclose(covariance, np.eye(k), rtol=0, atol=1e-9)
 
 
+@pytest.mark.parametrize(
+    "scale",
+    [pytest.param(1e-7, marks=pytest.mark.xfail(strict=True, reason="K-733")), 1.0, 1e5],
+)
+@pytest.mark.parametrize("dtype", ["float64", "float32"])
+@pytest.mark.parametrize("device", _DEVICES)
+def test_whitening_does_not_depend_on_the_unit(lunar, device, dtype, scale):
+    # Whitened data have no unit, so iris in meters and in nanometers must give the same numbers.
+    X = single_precision(_data("iris") * scale)
+    expected = _reference(X, whiten=True)
+    codes = expected.transform(X)
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype(dtype)
+    model = _fit("PCA", X, whiten=True)
+    signs = _signs(_as_numpy(model.components_), expected.components_)
+    atol = {"float64": 1e-10, "float32": 3e-5}[dtype]
+    np.testing.assert_allclose(_output(model, X) * signs, codes, rtol=0, atol=atol)
+    restored = _output(model, codes * signs, "inverse_transform")
+    np.testing.assert_allclose(restored / scale, X / scale, rtol=0, atol=atol)
+
+
+@pytest.mark.parametrize("dtype", ["float64", "float32"])
+@pytest.mark.parametrize("device", _DEVICES)
+def test_whitening_of_constant_data(lunar, device, dtype):
+    # All variances are 0, and 0 / 0 would be NaN.
+    X = single_precision(np.tile([0.1, 1e4, -3.0], (9, 1)))
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype(dtype)
+    model = _fit("PCA", X, whiten=True)
+    codes = _output(model, X)
+    np.testing.assert_array_equal(codes, np.zeros((9, 3)))
+    np.testing.assert_array_equal(_output(model, codes, "inverse_transform"), X)
+
+
 @pytest.mark.parametrize("k", [1, 3, 5])
 def test_incremental_transform_matches_sklearn(lunar, k):
     X = _data("tall")
@@ -275,6 +311,28 @@ def test_one_sample_is_not_enough(lunar, start, method):
     _assert_attributes(model.partial_fit(tensor(X[1:])), X, 5)
 
 
+@pytest.mark.xfail(strict=True, reason="K-736")
+@pytest.mark.parametrize("dtype", ["float64", "float32"])
+@pytest.mark.parametrize("device", _DEVICES)
+def test_variances_are_never_negative(lunar, device, dtype):
+    # Seven features, but only four independent ones. The three zero eigenvalues of the
+    # covariance are computed as small numbers of any sign.
+    iris = _data("iris")
+    X = np.column_stack(
+        [iris, iris[:, 0] + iris[:, 1], iris[:, 2] - 2 * iris[:, 3], iris.sum(axis=1)]
+    )
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype(dtype)
+    model = _partial_fit(np.split(X, [40, 90]))
+    expected = _reference(X)
+    atol = 1e-5 if dtype == "float32" else 1e-12
+    for name in ("explained_variance_", "explained_variance_ratio_"):
+        actual = _as_numpy(getattr(model, name))
+        assert (actual >= 0).all(), name
+        np.testing.assert_allclose(actual, getattr(expected, name), rtol=0, atol=atol)
+
+
 # ======================================================
 # Float32 with a large offset
 # ======================================================
@@ -338,3 +396,24 @@ def test_float32_mean_of_many_batches(lunar, device):
     model = _partial_fit(np.split(X, 120), 2)
     mean = np.asarray(_as_numpy(model.mean_), dtype=np.float64)
     np.testing.assert_allclose(mean, X.mean(axis=0), rtol=0, atol=_ULP)
+
+
+@pytest.mark.xfail(strict=True, reason="K-735")
+@pytest.mark.parametrize(
+    ("device", "samples"), [("cpu", 12_000), pytest.param("gpu", 1200, marks=pytest.mark.gpu)]
+)
+def test_float32_small_batches_with_a_moving_mean(lunar, device, samples):
+    # The data move by 3 during training. A late batch of 4 samples moves the mean by less than
+    # half an ulp of 1e4, and such a step disappears when it is added to the mean itself.
+    noise = np.random.default_rng(3).normal(size=(samples, 3))
+    X = single_precision(noise + _OFFSET + np.linspace(0, 3, samples)[:, None])
+    expected = _reference(X)
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    model = _partial_fit(np.split(X, samples // 4))
+    mean = np.asarray(_as_numpy(model.mean_), dtype=np.float64)
+    np.testing.assert_allclose(mean, X.mean(axis=0), rtol=0, atol=_ULP)
+    np.testing.assert_allclose(
+        _as_numpy(model.explained_variance_), expected.explained_variance_, rtol=1e-5
+    )
