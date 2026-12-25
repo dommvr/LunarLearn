@@ -1,28 +1,67 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, ClassifierMixin
-from lunarlearn.ml.tree import DecisionTreeClassifier
-from lunarlearn.ml.ensemble.utils import _encode_labels
-from lunarlearn.core import Tensor, ops
-from lunarlearn.core.tensor import ensure_tensor
 import math
 
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.core import Tensor
+from lunarlearn.ml.base import ClassifierMixin, Estimator, _check_X_y, _encode_labels
+from lunarlearn.ml.ensemble.utils import _check_model_and_X
+from lunarlearn.ml.tree import DecisionTreeClassifier
 
 
 class AdaBoostClassifier(Estimator, ClassifierMixin):
     """
-    AdaBoost classifier (SAMME-style, discrete boosting).
+    AdaBoost for K classes, the algorithm SAMME (Zhu et al., 2009).
 
-    Uses DecisionTreeClassifier as base estimator, trained on
-    weighted-resampled data (since trees don't support sample weights).
+    Every tree is fitted to weighted samples. Samples that a tree gets wrong become more
+    important for the next one:
+
+        w_i = 1/n
+        for m = 1, ..., M:
+            fit the tree h_m to (X, y) with the sample weights w
+            e_m = sum_i w_i [h_m(x_i) != y_i] / sum_i w_i
+            alpha_m = learning_rate * (log((1 - e_m) / e_m) + log(K - 1))
+            w_i = w_i * exp(alpha_m [h_m(x_i) != y_i]), then divide w by its sum
+
+    The prediction is the class with the largest vote: argmax_k sum_m alpha_m [h_m(x) = k].
+
+    A random guess has the error 1 - 1/K, and exactly there log((1 - e) / e) + log(K - 1) = 0. So
+    a tree has to be better than a guess, but its error may be above 1/2 if K > 2. Without the
+    term log(K - 1) such a tree would get a negative weight. Training ends early
+
+    - before a tree with e_m >= 1 - 1/K, which is not added, and
+    - after a tree with e_m = 0. Its weight would be infinite, so it is set to 1.
+
+    The trees use the weights directly, so nothing is random.
 
     Parameters
     ----------
     n_estimators : int
-        Number of boosting rounds.
+        Maximum number of trees M. Defaults to 50.
     learning_rate : float
-        Shrinkage applied to each estimator weight.
+        Factor of the tree weights alpha. Smaller values change the sample weights less, so more
+        trees are needed. Defaults to 1.0.
     max_depth : int
-        Max depth of each base tree (depth=1 -> decision stumps).
+        Maximum depth of each tree. Defaults to 1, trees with a single split (stumps).
+    eps : float
+        Smallest error used in the formula of alpha, so that its logarithm is limited. Defaults
+        to 1e-12.
+
+    Attributes
+    ----------
+    estimators_ : list of DecisionTreeClassifier
+        The trees, at most n_estimators. Their classes are the codes 0, ..., n_classes - 1, i.e.
+        positions in classes_.
+    estimator_weights_ : array of shape (len(estimators_),)
+        The weights alpha.
+    estimator_errors_ : array of shape (len(estimators_),)
+        The weighted errors e.
+    classes_ : array of shape (n_classes,)
+        Sorted distinct labels.
+    n_classes_ : int
+
+    Examples
+    --------
+    >>> model = AdaBoostClassifier(n_estimators=100).fit(X_train, y_train)
+    >>> model.score(X_test, y_test)
     """
 
     def __init__(
@@ -32,159 +71,153 @@ class AdaBoostClassifier(Estimator, ClassifierMixin):
         max_depth: int = 1,
         eps: float = 1e-12,
     ):
-        xp = backend.xp
         self.n_estimators = int(n_estimators)
         self.learning_rate = float(learning_rate)
         self.max_depth = int(max_depth)
         self.eps = eps
 
-        self.classes_ = None                 # xp.ndarray, (C,)
+        self.classes_ = None  # xp.ndarray shape (C,)
         self.n_classes_ = None
-        self.estimators_: list[DecisionTreeClassifier] = []
-        self.estimator_weights_: xp.ndarray | None = None
-        self.estimator_errors_: xp.ndarray | None = None
+        self.estimators_: list[DecisionTreeClassifier] | None = None
+        self.estimator_weights_ = None  # xp.ndarray shape (M,)
+        self.estimator_errors_ = None  # xp.ndarray shape (M,)
 
     def fit(self, X: Tensor, y: Tensor):
+        """
+        Build the trees one after another. A second call starts from the beginning.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+        y : Tensor, array or list of shape (n_samples,) or (n_samples, 1)
+            Whole-number labels of at least two classes, also negative or with gaps.
+
+        Returns
+        -------
+        AdaBoostClassifier
+            The fitted estimator.
+
+        Raises
+        ------
+        ValueError
+            If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ,
+            if labels are fractional, if there is only one class, if n_estimators <= 0, or if
+            already the first tree is not better than a random guess.
+        RuntimeError
+            If the data are on another device than the active backend.
+        """
+        if self.n_estimators <= 0:
+            raise ValueError(f"n_estimators must be > 0, got {self.n_estimators}.")
+        X, y = _check_X_y(X, y, labels=True)
+        classes, codes = _encode_labels(y)
+        n_classes = len(classes)
+        if n_classes < 2:
+            raise ValueError(f"AdaBoostClassifier requires at least two classes, got {n_classes}.")
+
         xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            y = ensure_tensor(y)
-            if self.n_estimators <= 0:
-                raise ValueError("n_estimators must be > 0.")
+        # Only the ratios of the weights matter. Ones are exact, while 1/n would be rounded.
+        w = xp.ones(len(X), dtype=backend.DTYPE)
+        estimators, tree_weights, errors = [], [], []
+        for _ in range(self.n_estimators):
+            tree = DecisionTreeClassifier(max_depth=self.max_depth)
+            tree.fit(X, codes, sample_weight=w)
+            is_wrong = tree.predict(X).data != codes  # (n,)
+            sums = xp.stack([(w * is_wrong).sum(dtype=xp.float64), w.sum(dtype=xp.float64)])
+            wrong, total = sums.tolist()  # one read from the GPU
+            error = wrong / total
 
-            # Normalize shapes
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
-            if y.ndim > 1:
-                y = y.reshape(-1)
+            # eps covers the rounding of a tree that is exactly as good as a guess.
+            if error >= 1 - 1 / n_classes - self.eps:
+                break
+            estimators.append(tree)
+            errors.append(error)
+            if error == 0:
+                tree_weights.append(1.0)
+                break
+            odds = (1 - error) / max(error, self.eps)
+            alpha = self.learning_rate * (math.log(odds) + math.log(n_classes - 1))
+            tree_weights.append(alpha)
 
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
-            y_arr = y.data
+            # Dividing the weights of the correct samples by exp(alpha) gives the same ratios as
+            # multiplying the wrong ones, but it cannot overflow.
+            w = xp.where(is_wrong, w, w * math.exp(-alpha))
+            w /= w.sum()
 
-            n_samples, n_features = X_arr.shape
-            if n_samples == 0:
-                raise ValueError("Cannot fit AdaBoostClassifier on empty data.")
+        if not estimators:
+            raise ValueError(
+                f"The first tree has the weighted error {error:.3g}, which is not better than a "
+                f"random guess, 1 - 1/{n_classes}, so there is nothing to boost. Use a larger "
+                "max_depth or features that separate the classes."
+            )
 
-            classes, y_enc = _encode_labels(y)
-            self.classes_ = classes
-            self.n_classes_ = classes.shape[0]
-
-            C = self.n_classes_
-            if C < 2:
-                raise ValueError("AdaBoostClassifier requires at least two classes.")
-
-            # initial uniform sample weights
-            sample_weight = xp.full((n_samples,), 1.0 / n_samples, dtype=backend.DTYPE)
-
-            self.estimators_ = []
-            est_weights = []
-            est_errors = []
-
-            for m in range(self.n_estimators):
-                # normalize weights
-                sw_sum = float(sample_weight.sum())
-                if sw_sum <= 0:
-                    break
-                sample_weight = sample_weight / sw_sum
-
-                # weighted resampling of data
-                indices = xp.random.choice(
-                    n_samples,
-                    size=n_samples,
-                    replace=True,
-                    p=sample_weight,
-                )
-
-                X_boot = X_arr[indices]
-                y_boot = y_arr[indices]
-
-                X_tensor = Tensor(X_boot, dtype=backend.DTYPE)
-                y_tensor = Tensor(y_boot, dtype=backend.DTYPE)
-
-                stump = DecisionTreeClassifier(
-                    max_depth=self.max_depth,
-                    min_samples_split=2,
-                    min_samples_leaf=1,
-                )
-                stump.fit(X_tensor, y_tensor)
-                self.estimators_.append(stump)
-
-                # predictions on original data
-                X_full_tensor = Tensor(X_arr, dtype=backend.DTYPE)
-                y_pred = stump.predict(X_full_tensor).data
-
-                # misclassification mask
-                incorrect = (y_pred != y_arr).astype(backend.DTYPE)
-
-                # weighted error
-                err_m = float((sample_weight * incorrect).sum())
-                err_m = max(self.eps, min(err_m, 1.0 - self.eps))  # clamp
-
-                # estimator weight (SAMME)
-                # alpha_m = lr * ( log((1 - err)/err) + log(C - 1) )
-                alpha_m = self.learning_rate * (
-                    math.log((1.0 - err_m) / err_m) + math.log(C - 1.0)
-                )
-
-                est_weights.append(alpha_m)
-                est_errors.append(err_m)
-
-                # update sample weights: D_{m+1}(i) ∝ D_m(i) * exp(alpha_m * I[incorrect])
-                sample_weight = sample_weight * xp.exp(alpha_m * incorrect)
-
-                # if error is too high or too low, bail early
-                if err_m >= 0.5:
-                    # weak learner condition violated; stop adding more
-                    break
-
-            if not self.estimators_:
-                raise RuntimeError("AdaBoostClassifier fitting produced no estimators.")
-
-            self.estimator_weights_ = xp.array(est_weights, dtype=backend.DTYPE)
-            self.estimator_errors_ = xp.array(est_errors, dtype=backend.DTYPE)
-
+        self.classes_ = classes
+        self.n_classes_ = n_classes
+        self.estimators_ = estimators
+        self.estimator_weights_ = xp.asarray(tree_weights, dtype=backend.DTYPE)
+        self.estimator_errors_ = xp.asarray(errors, dtype=backend.DTYPE)
         return self
 
     def predict_proba(self, X: Tensor) -> Tensor:
+        """
+        Return class probabilities, the softmax of the votes.
+
+        With the vote v_k(x) = sum_m alpha_m [h_m(x) = k], the sum of the weights of the trees
+        that choose class k,
+
+            P(k | x) = exp(v_k(x)) / sum_j exp(v_j(x)).
+
+        This follows from Zhu et al. (2009): SAMME minimizes the exponential loss of the scores
+        f_k = (K - 1) v_k (up to a constant), and at the minimum P(k | x) is proportional to
+        exp(f_k / (K - 1)). scikit-learn first divides the votes by the sum of all alpha_m, so
+        its probabilities are closer to equal. The predicted classes are the same.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+
+        Returns
+        -------
+        Tensor of shape (n_samples, n_classes)
+            Column k belongs to classes_[k].
+
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
+        """
+        X = _check_model_and_X(self, X)
         xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            if self.classes_ is None or not self.estimators_:
-                raise RuntimeError("AdaBoostClassifier not fitted.")
-
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
-
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
-            n_samples = X_arr.shape[0]
-            n_classes = self.n_classes_
-            M = len(self.estimators_)
-
-            scores = xp.zeros((n_samples, n_classes), dtype=backend.DTYPE)
-
-            for m, stump in enumerate(self.estimators_):
-                alpha_m = float(self.estimator_weights_[m])
-                X_tensor = Tensor(X_arr, dtype=backend.DTYPE)
-                y_pred = stump.predict(X_tensor).data  # original labels
-
-                # encode predicted labels into 0..C-1
-                enc_pred = xp.searchsorted(self.classes_, y_pred).astype("int64")
-
-                # add alpha_m to the predicted class scores
-                scores[xp.arange(n_samples), enc_pred] += alpha_m
-
-            # turn scores into probabilities via softmax
-            max_score = scores.max(axis=1, keepdims=True)
-            exp_shifted = xp.exp(scores - max_score)
-            probs = exp_shifted / xp.maximum(exp_shifted.sum(axis=1, keepdims=True), self.eps)
-
-            return Tensor(probs.astype(backend.DTYPE), dtype=backend.DTYPE)
+        rows = xp.arange(len(X))
+        votes = xp.zeros((len(X), self.n_classes_), dtype=backend.DTYPE)
+        for alpha, tree in zip(self.estimator_weights_.tolist(), self.estimators_, strict=True):
+            votes[rows, tree.predict(X).data] += alpha
+        # Subtracting the maximum does not change the softmax and keeps exp finite.
+        exp_votes = xp.exp(votes - votes.max(axis=1, keepdims=True))
+        return Tensor._from_result(exp_votes / exp_votes.sum(axis=1, keepdims=True))
 
     def predict(self, X: Tensor) -> Tensor:
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            probs = self.predict_proba(X)
-            enc_idx = ops.argmax(probs, axis=1)            # Tensor of encoded indices
-            enc_idx_arr = enc_idx.data.astype("int64")     # xp array
-            labels = self.classes_[enc_idx_arr]
-            return Tensor(labels, dtype=backend.DTYPE)
+        """
+        Return the class with the largest vote, the lowest one in a tie.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+
+        Returns
+        -------
+        Tensor of shape (n_samples,)
+            Labels in the dtype of classes_.
+
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
+        """
+        codes = self.predict_proba(X).data.argmax(axis=1)
+        return Tensor._from_result(self.classes_[codes])

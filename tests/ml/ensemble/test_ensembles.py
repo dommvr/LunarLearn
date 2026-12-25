@@ -47,14 +47,7 @@ def test_seed_decides_the_model(lunar, request, name, device):
         assert any(not np.array_equal(other, first) for other in others)
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        pytest.param(name, marks=pytest.mark.xfail(strict=True, reason="K-666"))
-        if name.startswith("RandomForest") else name
-        for name in REGRESSORS if name in RANDOM
-    ],
-)
+@pytest.mark.parametrize("name", [name for name in REGRESSORS if name in RANDOM])
 def test_one_random_tree(lunar, name):
     # The average and the median of one tree are the tree. It gets all columns of X.
     X, y = data()

@@ -27,7 +27,6 @@ _TREES = {
     "RandomForestClassifier": "DecisionTreeClassifier",
     "RandomForestRegressor": "DecisionTreeRegressor",
 }
-_K_666 = pytest.mark.xfail(strict=True, reason="K-666")
 
 
 # ======================================================
@@ -39,7 +38,6 @@ def _rare_class(labels):
     return X, np.repeat(labels, [20, 1, 20])
 
 
-@_K_666
 @pytest.mark.parametrize("labels", [(2, 5, 9), (5, 2, 9), (2, 9, 5), (-4, 0, 7)])
 def test_class_missing_in_a_bootstrap_sample(lunar, labels):
     # A sample is missing in (1 - 1/n)^n = 36% of the bootstrap samples, and here the rare class
@@ -60,9 +58,7 @@ def test_class_missing_in_a_bootstrap_sample(lunar, labels):
         np.testing.assert_array_equal(output(model, X)[large], y[large])
 
 
-@pytest.mark.parametrize(
-    "name", [pytest.param(FORESTS[0], marks=_K_666), FORESTS[1]]
-)
+@pytest.mark.parametrize("name", FORESTS)
 def test_share_of_trees_with_one_sample(lunar, name):
     # A tree predicts 1 for the middle sample only if its bootstrap sample has it. The average of
     # the trees is therefore the share 1 - (1 - 1/n)^n of draws of n from n with replacement.
@@ -113,13 +109,12 @@ def test_limits_reach_the_trees(lunar, name, limit):
 # ======================================================
 @pytest.mark.parametrize(
     ("name", "expected"),
-    [(FORESTS[0], "sqrt"), pytest.param(FORESTS[1], 1.0, marks=_K_666)],
+    [(FORESTS[0], "sqrt"), (FORESTS[1], 1.0)],
 )
 def test_default_max_features(lunar, name, expected):
     assert build(name).max_features == expected
 
 
-@_K_666
 @pytest.mark.parametrize("name", FORESTS)
 def test_every_split_draws_its_features(lunar, name):
     # The parity of 3 bits needs all three features in one tree. With one feature per tree no
@@ -133,7 +128,6 @@ def test_every_split_draws_its_features(lunar, name):
             assert set(features(tree)) == {0, 1, 2}
 
 
-@_K_666
 @pytest.mark.parametrize("name", FORESTS)
 @pytest.mark.parametrize(("max_features", "count"), [(1, 1), (0.5, 4), ("sqrt", 2)])
 def test_number_of_candidates(lunar, name, max_features, count):

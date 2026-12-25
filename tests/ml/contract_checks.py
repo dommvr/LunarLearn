@@ -590,24 +590,13 @@ _WITHOUT_ARRAYS = frozenset({"check_model_device"})
 _RANDOM = frozenset({"check_gpu_matches_cpu"})
 
 
-def _ensemble(name, y, xfail, **options):
+def _ensemble(name, y, **options):
     task = CLASSIFICATION if name.endswith("Classifier") else REGRESSION
     methods = ("predict", "predict_proba") if task == CLASSIFICATION else ("predict",)
     # A few trees are enough to check inputs, and every node reads values from the GPU.
     kwargs = {"n_estimators": 3}
-    return Contract(
-        name, f"ensemble.{name}", task, _X, y, kwargs, methods, xfail=xfail, **options
-    )
+    return Contract(name, f"ensemble.{name}", task, _X, y, kwargs, methods, **options)
 
-
-_FOREST_XFAIL = {
-    "check_wrong_dimensions": "K-659",
-    "check_feature_count": "K-659",
-    "check_non_finite_data": "K-659",
-    "check_wrong_y": "K-659",
-    "check_device_mismatch": "K-659",
-    "check_model_device": "K-702",
-}
 
 REGISTRY = (
     _preprocessing("StandardScaler", methods=_INVERTIBLE),
@@ -656,55 +645,10 @@ REGISTRY = (
         # Leaves of two samples: their means show errors that single samples would hide.
         kwargs={"min_samples_leaf": 2},
     ),
-    _ensemble(
-        "RandomForestClassifier",
-        np.array([1, 0, 2, 1, 0, 2]),
-        {**_FOREST_XFAIL, "check_labels": "K-658"},
-        skip=_RANDOM,
-    ),
-    _ensemble(
-        "RandomForestRegressor", _X[:, 0] - 0.02 * _X[:, 1] + 2, _FOREST_XFAIL, skip=_RANDOM
-    ),
-    _ensemble(
-        "GradientBoostingClassifier",
-        np.array([1, 0, 0, 1, 0, 1]),
-        {
-            "check_wrong_y": "K-659",
-            "check_labels": "K-658",
-            "check_fractional_labels": "K-659",
-            "check_device_mismatch": "K-659",
-        },
-    ),
-    _ensemble(
-        "GradientBoostingRegressor",
-        _X[:, 0] - 0.02 * _X[:, 1] + 2,
-        {
-            "check_wrong_dimensions": "K-659",
-            "check_wrong_y": "K-659",
-            "check_device_mismatch": "K-659",
-        },
-    ),
-    _ensemble(
-        "AdaBoostClassifier",
-        np.array([1, 0, 2, 1, 0, 2]),
-        {
-            "check_wrong_dimensions": "K-659",
-            "check_non_finite_data": "K-659",
-            "check_wrong_y": "K-659",
-            "check_labels": "K-658",
-            # It draws samples today, but SAMME with weights is not random.
-            "check_gpu_matches_cpu": "K-668",
-            "check_device_mismatch": "K-659",
-        },
-    ),
-    _ensemble(
-        "AdaBoostRegressor",
-        _X[:, 0] - 0.02 * _X[:, 1] + 2,
-        {
-            "check_wrong_dimensions": "K-659",
-            "check_wrong_y": "K-659",
-            "check_device_mismatch": "K-659",
-        },
-        skip=_RANDOM,
-    ),
+    _ensemble("RandomForestClassifier", np.array([1, 0, 2, 1, 0, 2]), skip=_RANDOM),
+    _ensemble("RandomForestRegressor", _X[:, 0] - 0.02 * _X[:, 1] + 2, skip=_RANDOM),
+    _ensemble("GradientBoostingClassifier", np.array([1, 0, 0, 1, 0, 1])),
+    _ensemble("GradientBoostingRegressor", _X[:, 0] - 0.02 * _X[:, 1] + 2),
+    _ensemble("AdaBoostClassifier", np.array([1, 0, 2, 1, 0, 2])),
+    _ensemble("AdaBoostRegressor", _X[:, 0] - 0.02 * _X[:, 1] + 2, skip=_RANDOM),
 )

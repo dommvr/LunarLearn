@@ -28,9 +28,6 @@ from tests.ml.tree.tree_checks import new_points, single_precision, tensor
 from tests.ml.tree.tree_checks import fit as fit_tree
 
 CLASSIFIER, REGRESSOR = "AdaBoostClassifier", "AdaBoostRegressor"
-_K_668 = pytest.mark.xfail(strict=True, reason="K-668")
-_K_669 = pytest.mark.xfail(strict=True, reason="K-669")
-_K_726 = pytest.mark.xfail(strict=True, reason="K-726")
 
 _SHARES = {2: (0.35, 0.65), 3: (0.2, 0.5, 0.3), 5: (0.14, 0.23, 0.26, 0.16, 0.21)}
 
@@ -59,7 +56,6 @@ def _assert_same_boosting(model, expected, rounds=None, *, rtol=1e-9):
 # ======================================================
 # Classifier: scikit-learn
 # ======================================================
-@_K_668
 @pytest.mark.parametrize("learning_rate", [1.0, 0.5])
 @pytest.mark.parametrize("n_estimators", [1, 20])
 @pytest.mark.parametrize("n_classes", _SHARES)
@@ -80,7 +76,6 @@ def test_classifier_matches_sklearn(lunar, n_classes, n_estimators, learning_rat
         np.testing.assert_array_equal(output(model, points), labels[codes])
 
 
-@_K_668
 def test_deeper_trees_match_sklearn(lunar):
     X, y = data(_SHARES[3], n=300)
     expected = _reference(X, y, max_depth=2, n_estimators=10)
@@ -90,7 +85,6 @@ def test_deeper_trees_match_sklearn(lunar):
     np.testing.assert_array_equal(output(model, points), expected.predict(points))
 
 
-@_K_668
 def test_classifier_uses_no_random_numbers(lunar):
     X, y = data(_SHARES[3])
     results = []
@@ -142,7 +136,6 @@ def _plan_classifier(monkeypatch, y, plan):
     return X[:, None]
 
 
-@_K_668
 def test_classifier_formulas_by_hand(lunar, monkeypatch):
     # K = 3. Tree 1 is wrong on samples 0, 1 and 2 of 6. For two classes e1 = 1/2 would be a
     # guess, but here alpha1 = log(1) + log(2) = log(2). The weights of the wrong samples
@@ -161,7 +154,6 @@ def test_classifier_formulas_by_hand(lunar, monkeypatch):
     np.testing.assert_array_equal(output(model, X), [0, 0, 1, 0, 1, 2])
 
 
-@_K_668
 @pytest.mark.parametrize("start", [0, 1])
 def test_bad_tree_is_not_added(lunar, monkeypatch, start):
     # The second tree is wrong on sample 0 (w = 1/2 after the first round) and on sample 1
@@ -182,7 +174,6 @@ def test_bad_tree_is_not_added(lunar, monkeypatch, start):
     np.testing.assert_array_equal(output(model, X), plan[0])
 
 
-@_K_668
 def test_perfect_tree_is_the_last_one(lunar, monkeypatch):
     # log((1 - e) / e) is infinite for e = 0. scikit-learn gives this tree the weight 1.
     X, y = np.arange(6.0)[:, None], np.array([0, 0, 0, 1, 1, 1])
@@ -201,7 +192,6 @@ def test_perfect_tree_is_the_last_one(lunar, monkeypatch):
     np.testing.assert_array_equal(output(model, X), y)
 
 
-@_K_668
 def test_constant_features_cannot_be_boosted(lunar):
     # The tree is only a root and is wrong on half of the samples.
     with pytest.raises(ValueError):
@@ -211,7 +201,6 @@ def test_constant_features_cannot_be_boosted(lunar):
 # ======================================================
 # Regressor: weighted median
 # ======================================================
-@_K_669
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
 @pytest.mark.parametrize(
     ("weights", "expected"),
@@ -269,10 +258,7 @@ def _boost_r2(y, plan, learning_rate):
 _PLAN = np.array([[1.0, 0, 0, 4], [3, 0, 1, 0], [0, 2, 0, 1]])
 
 
-@pytest.mark.parametrize(
-    "learning_rate",
-    [1.0, pytest.param(0.4, marks=_K_669), pytest.param(2.0, marks=_K_669)],
-)
+@pytest.mark.parametrize("learning_rate", [1.0, 0.4, 2.0])
 def test_regressor_formulas(lunar, monkeypatch, learning_rate):
     X, y = np.arange(4.0), np.zeros(4)
     expected, _ = _boost_r2(y, _PLAN, learning_rate)
@@ -284,7 +270,7 @@ def test_regressor_formulas(lunar, monkeypatch, learning_rate):
     assert expected[0] == pytest.approx(learning_rate * np.log(11 / 5))
 
 
-@pytest.mark.parametrize("learning_rate", [1.0, pytest.param(0.4, marks=_K_669)])
+@pytest.mark.parametrize("learning_rate", [1.0, 0.4])
 def test_samples_are_drawn_with_their_weights(lunar, monkeypatch, learning_rate):
     X, y = np.arange(4.0), np.zeros(4)
     _, sample_weights = _boost_r2(y, _PLAN, learning_rate)
@@ -302,7 +288,6 @@ def test_samples_are_drawn_with_their_weights(lunar, monkeypatch, learning_rate)
         assert (np.abs(actual - w) <= 4.5 * np.sqrt(w * (1 - w) / n)).all(), (actual, w)
 
 
-@_K_726
 def test_bad_regression_tree_is_not_added(lunar, monkeypatch):
     # The first tree has the losses (0, 0, 0, 1), so e = 1/4, beta = 1/3 and w = (1, 1, 1, 3) / 6.
     # The mean loss of the second tree is 2/3 >= 1/2. Drucker (1997) stops before such a tree. Its
@@ -316,7 +301,6 @@ def test_bad_regression_tree_is_not_added(lunar, monkeypatch):
     np.testing.assert_allclose(output(model, X), plan[0], atol=1e-12)
 
 
-@_K_726
 @pytest.mark.parametrize("plan", [[5.0, 5, 0, 0], [5.0, 5, 5, 0]], ids=["half", "more"])
 def test_only_regression_tree_is_kept(lunar, monkeypatch, plan):
     # The mean losses are 1/2 and 3/4. Without this tree there would be no model, so it stays, as
@@ -361,7 +345,6 @@ _QUALITY_TOLERANCE = 0.07
 # ======================================================
 # GPU
 # ======================================================
-@_K_668
 @pytest.mark.gpu
 def test_classifier_gpu_matches_sklearn(lunar, gpu):
     X, y = data(_SHARES[3], n=60)
@@ -376,7 +359,6 @@ def test_classifier_gpu_matches_sklearn(lunar, gpu):
     np.testing.assert_array_equal(output(model, points), expected.predict(points))
 
 
-@_K_669
 @pytest.mark.gpu
 def test_regressor_gpu(lunar, gpu, monkeypatch):
     # The draws differ from the CPU, but planned trees do not depend on them.

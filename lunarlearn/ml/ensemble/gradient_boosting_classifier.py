@@ -1,30 +1,66 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, ClassifierMixin
-from lunarlearn.ml.tree import DecisionTreeRegressor
-from lunarlearn.ml.ensemble.utils import _encode_labels
-from lunarlearn.core import Tensor, ops
-from lunarlearn.core.tensor import ensure_tensor
 import math
 
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.core import Tensor, ops
+from lunarlearn.ml.base import ClassifierMixin, Estimator, _check_X_y, _encode_labels
+from lunarlearn.ml.ensemble.utils import _check_model_and_X
+from lunarlearn.ml.tree import DecisionTreeRegressor
 
 
 class GradientBoostingClassifier(Estimator, ClassifierMixin):
     """
-    Gradient Boosting Classifier (binary, logistic loss), using DecisionTreeRegressor.
+    Gradient boosting for two classes with logistic loss (Friedman, 2001).
 
-    Assumes binary classification with labels mapped to {0, 1}.
+    The labels are encoded as y in {0, 1}. The model F(x) is the logit of class 1, a sum of small
+    regression trees, and p(x) = sigmoid(F(x)) is its probability. The loss of a sample is
 
-    Model:
-        y in {0,1}, F(x) is logit.
-        p(x) = sigmoid(F(x))
-        Loss = - [ y log p + (1 - y) log (1 - p) ]
+        L = -[y log(p) + (1 - y) log(1 - p)],    dL/dF = p - y,    d2L/dF2 = p (1 - p).
 
-        F_0(x) = log(p / (1-p)), where p = mean(y)
-        For m = 1..M:
+    Training, with the share s of class 1 in y:
+
+        F_0(x) = log(s / (1 - s))
+        for m = 1, ..., M:
             p_i = sigmoid(F_{m-1}(x_i))
-            r_i = y_i - p_i              (negative gradient)
-            fit tree h_m on (X, r)
-            F_m(x) = F_{m-1}(x) + lr * h_m(x)
+            r_i = y_i - p_i                             (the negative gradient)
+            fit a regression tree h_m to (X, r)
+            in every leaf R: h_m = sum_R r_i / sum_R p_i (1 - p_i)
+            F_m(x) = F_{m-1}(x) + learning_rate * h_m(x)
+
+    The tree only groups samples with similar residuals. The best constant step g in a leaf R
+    minimizes sum_R L(y_i, F_i + g). There is no closed formula for it, so the leaf gets one step
+    of Newton's method from g = 0, which is -L'/L'' = sum_R r_i / sum_R p_i (1 - p_i). The mean
+    residual would be a much shorter step, because p (1 - p) is at most 1/4. Nothing is random.
+
+    Parameters
+    ----------
+    n_estimators : int
+        Number of trees M. Defaults to 100.
+    learning_rate : float
+        Factor of every tree. Smaller values need more trees, but often generalize better.
+        Defaults to 0.1.
+    max_depth : int | None
+        Maximum depth of each tree. None means unlimited. Defaults to 3.
+    min_samples_split : int
+        Minimum number of samples required to split an internal node. Defaults to 2.
+    min_samples_leaf : int
+        Minimum number of samples required to be at a leaf node. Defaults to 1.
+    eps : float
+        predict_proba keeps probabilities in [eps, 1 - eps]. Defaults to 1e-12.
+
+    Attributes
+    ----------
+    init_ : float
+        First logit F_0.
+    estimators_ : list of DecisionTreeRegressor
+        The trees. Their leaves hold the Newton steps.
+    classes_ : array of shape (2,)
+        Sorted distinct labels. classes_[1] is the class y = 1 in the formulas.
+    n_classes_ : int
+
+    Examples
+    --------
+    >>> model = GradientBoostingClassifier(n_estimators=200).fit(X_train, y_train)
+    >>> model.score(X_test, y_test)
     """
 
     def __init__(
@@ -43,118 +79,148 @@ class GradientBoostingClassifier(Estimator, ClassifierMixin):
         self.min_samples_leaf = min_samples_leaf
         self.eps = eps
 
-        self.init_: float | None = None             # scalar bias (logit)
-        self.estimators_: list[DecisionTreeRegressor] = []
-        self.classes_ = None                        # xp.ndarray, shape (2,)
+        self.init_: float | None = None
+        self.estimators_: list[DecisionTreeRegressor] | None = None
+        self.classes_ = None  # xp.ndarray shape (2,)
         self.n_classes_ = None
 
-    def fit(self, X: Tensor, y: Tensor):
+    def _set_newton_steps(self, tree, X, residual, p):
+        """
+        Replace the leaf values of a fitted tree by Newton steps.
+
+        Returns
+        -------
+        array of shape (n,)
+            The new prediction of the tree for every row of X.
+        """
         xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            y = ensure_tensor(y)
-            if self.n_estimators <= 0:
-                raise ValueError("n_estimators must be > 0.")
+        n_nodes = len(tree._nodes)
+        leaves = tree._leaf_numbers(X)  # (n,)
+        # bincount with weights adds the values of all samples with the same leaf number.
+        gradient = xp.bincount(leaves, weights=residual, minlength=n_nodes)
+        curvature = xp.bincount(leaves, weights=p * (1 - p), minlength=n_nodes)
+        # If every p in a leaf has been rounded to 0 or 1, both sums can be 0. The loss is then
+        # flat, so the step is 0 as in scikit-learn. The sums are in float64.
+        is_flat = curvature < 1e-150
+        steps = xp.where(is_flat, 0, gradient) / xp.where(is_flat, 1, curvature)
+        steps = steps.astype(backend.DTYPE)
+        for node, step in zip(tree._nodes, steps.tolist(), strict=True):
+            if node.is_leaf:
+                node.value = step
+        return steps[leaves]
 
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
-            if y.ndim > 1:
-                y = y.reshape(-1)
+    def fit(self, X: Tensor, y: Tensor):
+        """
+        Build the trees one after another. A second call starts from the beginning.
 
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
-            classes, y_enc = _encode_labels(y)
-            self.classes_ = classes
-            n_classes = classes.shape[0]
-            if n_classes != 2:
-                raise ValueError(
-                    f"GradientBoostingClassifier currently supports only binary classification, "
-                    f"got {n_classes} classes."
-                )
-            self.n_classes_ = n_classes
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+        y : Tensor, array or list of shape (n_samples,) or (n_samples, 1)
+            Whole-number labels of exactly two classes, also negative or with gaps.
 
-            y_bin = y_enc.astype(backend.DTYPE)  # 0 or 1
-            n_samples = X_arr.shape[0]
-            if n_samples == 0:
-                raise ValueError("Cannot fit GradientBoostingClassifier on empty data.")
+        Returns
+        -------
+        GradientBoostingClassifier
+            The fitted estimator.
 
-            # Initial bias: log odds of positive class
-            p = float(y_bin.mean())
-            p = max(min(p, 1.0 - self.eps), self.eps)
-            init_logit = math.log(p / (1.0 - p))
-            self.init_ = init_logit
+        Raises
+        ------
+        ValueError
+            If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ,
+            if labels are fractional, if there are not exactly two classes, or if
+            n_estimators <= 0.
+        RuntimeError
+            If the data are on another device than the active backend.
+        """
+        if self.n_estimators <= 0:
+            raise ValueError(f"n_estimators must be > 0, got {self.n_estimators}.")
+        X, y = _check_X_y(X, y, labels=True)
+        classes, codes = _encode_labels(y)
+        if len(classes) != 2:
+            raise ValueError(
+                "GradientBoostingClassifier supports only binary classification, "
+                f"got {len(classes)} classes."
+            )
 
-            F_current = xp.full_like(y_bin, init_logit, dtype=backend.DTYPE)
+        y = codes.astype(backend.DTYPE)  # 0 or 1
+        share = float(y.mean())  # both classes occur, so 0 < share < 1
+        init = math.log(share / (1 - share))
+        F = backend.xp.full_like(y, init)  # logits of the training samples
 
-            self.estimators_ = []
+        estimators = []
+        for _ in range(self.n_estimators):
+            p = ops.sigmoid(F).data
+            residual = y - p
+            tree = DecisionTreeRegressor(
+                max_depth=self.max_depth,
+                min_samples_split=self.min_samples_split,
+                min_samples_leaf=self.min_samples_leaf,
+            )
+            tree.fit(X, residual)
+            F += self.learning_rate * self._set_newton_steps(tree, X, residual, p)
+            estimators.append(tree)
 
-            for _ in range(self.n_estimators):
-                # p_i = sigmoid(F_current)
-                p_hat = ops.sigmoid(F_current).data
-
-                # negative gradient of logloss wrt F: r = y - p_hat
-                residual = y_bin - p_hat
-
-                X_tensor = Tensor(X_arr, dtype=backend.DTYPE)
-                r_tensor = Tensor(residual, dtype=backend.DTYPE)
-
-                tree = DecisionTreeRegressor(
-                    max_depth=self.max_depth,
-                    min_samples_split=self.min_samples_split,
-                    min_samples_leaf=self.min_samples_leaf,
-                )
-                tree.fit(X_tensor, r_tensor)
-                self.estimators_.append(tree)
-
-                step_pred = tree.predict(X_tensor).data.astype(backend.DTYPE, copy=False).reshape(-1)
-                F_current = F_current + self.learning_rate * step_pred
-
+        self.init_ = init
+        self.estimators_ = estimators
+        self.classes_ = classes
+        self.n_classes_ = len(classes)
         return self
 
-    def _decision_function(self, X: Tensor) -> backend.xp.ndarray:
-        """
-        Compute F(x) = initial logit + sum_m lr * h_m(x), returned as xp array.
-        """
-        xp = backend.xp
-        if self.init_ is None:
-            raise RuntimeError("GradientBoostingClassifier not fitted.")
-
-        if X.ndim == 1:
-            X = X.reshape(-1, 1)
-
-        X_arr = X.data.astype(backend.DTYPE, copy=False)
-        n_samples = X_arr.shape[0]
-
-        F = xp.full((n_samples,), self.init_, dtype=backend.DTYPE)
-
-        if self.estimators_:
-            X_tensor = Tensor(X_arr, dtype=backend.DTYPE)
-            for tree in self.estimators_:
-                step_pred = tree.predict(X_tensor).data.astype(backend.DTYPE, copy=False).reshape(-1)
-                F = F + self.learning_rate * step_pred
-
+    def _decision_function(self, X):
+        """Return the logits F(x) = init_ + learning_rate * sum_m h_m(x) as an array (n,)."""
+        X = _check_model_and_X(self, X)
+        F = backend.xp.full(len(X), self.init_, dtype=backend.DTYPE)
+        for tree in self.estimators_:
+            F += self.learning_rate * tree.predict(X).data
         return F
 
     def predict_proba(self, X: Tensor) -> Tensor:
+        """
+        Return the class probabilities 1 - p(x) and p(x) = sigmoid(F(x)).
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+
+        Returns
+        -------
+        Tensor of shape (n_samples, 2)
+            Column k belongs to classes_[k].
+
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
+        """
         xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            if self.classes_ is None:
-                raise RuntimeError("GradientBoostingClassifier not fitted.")
-
-            F = self._decision_function(X)               # (N,)
-            p_pos = ops.sigmoid(F).data                  # P(class 1)
-            p_pos = xp.clip(p_pos, self.eps, 1.0 - self.eps)
-            p_neg = 1.0 - p_pos
-
-            # Order: encoded class 0, encoded class 1 -> self.classes_[0], self.classes_[1]
-            probs = xp.stack([p_neg, p_pos], axis=1)     # (N, 2)
-            return Tensor(probs.astype(backend.DTYPE), dtype=backend.DTYPE)
+        p = ops.sigmoid(self._decision_function(X)).data
+        p = xp.clip(p, self.eps, 1 - self.eps)
+        return Tensor._from_result(xp.stack([1 - p, p], axis=1))
 
     def predict(self, X: Tensor) -> Tensor:
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            probs = self.predict_proba(X)                # Tensor (N, 2)
-            enc_idx = ops.argmax(probs, axis=1)          # encoded 0/1
-            enc_idx_arr = enc_idx.data.astype("int64")
-            labels = self.classes_[enc_idx_arr]
-            return Tensor(labels, dtype=backend.DTYPE)
+        """
+        Return the class with the higher probability, the lower one in a tie.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+
+        Returns
+        -------
+        Tensor of shape (n_samples,)
+            Labels in the dtype of classes_.
+
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
+        """
+        codes = self.predict_proba(X).data.argmax(axis=1)
+        return Tensor._from_result(self.classes_[codes])

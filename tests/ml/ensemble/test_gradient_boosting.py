@@ -17,7 +17,6 @@ from tests.ml.ensemble.ensemble_checks import build, data, fit, output, referenc
 from tests.ml.tree.tree_checks import new_points, tensor
 
 CLASSIFIER, REGRESSOR = "GradientBoostingClassifier", "GradientBoostingRegressor"
-_K_667 = pytest.mark.xfail(strict=True, reason="K-667")
 
 # Small nodes have ties, so deeper trees also have a limit on the size of the leaves.
 _CONFIGS = [
@@ -56,7 +55,6 @@ def test_regressor_matches_sklearn(lunar, config, n_estimators):
         np.testing.assert_allclose(output(model, points), expected[n_estimators - 1], rtol=1e-12)
 
 
-@_K_667
 @pytest.mark.parametrize("n_estimators", [1, 10, 50])
 @pytest.mark.parametrize("config", range(len(_CONFIGS)), ids=[_id(c) for c in _CONFIGS])
 def test_classifier_matches_sklearn(lunar, config, n_estimators):
@@ -72,7 +70,6 @@ def test_classifier_matches_sklearn(lunar, config, n_estimators):
         np.testing.assert_array_equal(output(model, points), labels[expected.argmax(axis=1)])
 
 
-@_K_667
 def test_newton_step_by_hand(lunar):
     # 3 of 4 samples have class 1, so p = 3/4 and p (1 - p) = 3/16 for all. The split x <= 0.5
     # gives residuals -3/4 and 1/4, 1/4, 1/4. The steps are -(3/4) / (3/16) = -4 and
@@ -84,7 +81,6 @@ def test_newton_step_by_hand(lunar):
     np.testing.assert_allclose(output(model, X, "predict_proba")[:, 1], expected, rtol=1e-12)
 
 
-@_K_667
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
 def test_certain_probabilities_stay_finite(lunar, dtype):
     # After many rounds p rounds to 0 or 1. Then sum(p (1 - p)) = 0, and the leaf must be 0 as in
@@ -108,7 +104,7 @@ def test_only_two_classes(lunar, n_classes):
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("name", [pytest.param(CLASSIFIER, marks=_K_667), REGRESSOR])
+@pytest.mark.parametrize("name", [CLASSIFIER, REGRESSOR])
 def test_gpu_matches_sklearn(lunar, gpu, name):
     X, y = data((0.3, 0.7) if name == CLASSIFIER else None, seed=3, n=60)
     kwargs = {"n_estimators": 5, "max_depth": 2, "min_samples_leaf": 8, "learning_rate": 0.5}
