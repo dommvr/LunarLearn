@@ -74,6 +74,28 @@ def test_forest_without_randomness_matches_sklearn(lunar, request, name, device)
     _check(lunar, fit(name, X, y, **kwargs), expected, atol)
 
 
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize(
+    "offset", [1e5, pytest.param(1e6, marks=pytest.mark.xfail(strict=True, reason="K-763"))]
+)
+def test_offset_of_the_targets_of_a_forest(lunar, request, offset, device):
+    # The trees get the numbers of repeated samples as weights. A constant added to y changes no
+    # variance, so with the same bootstrap samples the importances stay the same.
+    _use(lunar, request, device)
+    lunar.set_dtype("float32")
+    X, y = _data("RandomForestRegressor")
+    # float32 numbers near 1e6 are multiples of 1/16, so y and y + offset are both exact.
+    y = np.round(16 * y) / 16
+
+    def importances(targets):
+        lunar.backend.backend.set_seed(1)
+        np.random.seed(1)
+        model = fit("RandomForestRegressor", X, targets, n_estimators=8, min_samples_leaf=20)
+        return _as_numpy(model.feature_importances_)
+
+    np.testing.assert_allclose(importances(y + offset), importances(y), rtol=0, atol=2e-6)
+
+
 @pytest.mark.parametrize("name", FORESTS)
 def test_forest_averages_trees_with_a_split(lunar, name):
     # With 3 samples some bootstrap samples hold one target only. Such a tree has no split.

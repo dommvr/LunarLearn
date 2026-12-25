@@ -67,6 +67,31 @@ def test_large_offset_and_float32(lunar, name):
 
 
 @pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("offset", [1e5, 1e6])
+@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.xfail(strict=True, reason="K-763")
+def test_offset_of_float32_targets(lunar, request, weighted, offset, device):
+    # A constant added to y changes no variance, so it must not change the importances.
+    _use(lunar, request, device)
+    lunar.set_dtype("float32")
+    X, y = importance_data(REGRESSOR)
+    # float32 numbers near 1e6 are multiples of 1/16, so y and y + offset are both exact.
+    y = np.round(16 * y) / 16
+    np.testing.assert_array_equal((y + offset).astype(np.float32), y + offset)
+    weights = np.random.default_rng(3).uniform(0.1, 3, len(X)) if weighted else None
+    expected = reference(REGRESSOR, X, y, weights, **_KWARGS).feature_importances_
+
+    def importances(targets):
+        model = build(REGRESSOR, **_KWARGS)
+        model.fit(tensor(X), tensor(targets), sample_weight=weights)
+        return _as_numpy(model.feature_importances_)
+
+    centered = importances(y)
+    np.testing.assert_allclose(centered, expected, rtol=0, atol=2e-6)
+    np.testing.assert_allclose(importances(y + offset), centered, rtol=0, atol=2e-6)
+
+
+@pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("scale", [1e-20, 1e15])
 def test_unit_of_float32_targets(lunar, request, scale, device):
     _use(lunar, request, device)
