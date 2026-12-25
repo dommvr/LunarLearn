@@ -1,11 +1,11 @@
+from itertools import chain
+
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.amp.amp import _suspend_casting
 from lunarlearn.core import Tensor, ops
-from lunarlearn.data.dataloader.utils import (_is_np_array,
-                                              _is_np_scalar,
-                                              _is_xp_array,
+from lunarlearn.data.dataloader.utils import (_is_xp_array,
                                               _rebuild_sequence,
                                               _try_stack)
 
@@ -14,7 +14,7 @@ from lunarlearn.data.dataloader.utils import (_is_np_array,
 def _union_keys(batch):
     """Return the keys of all dicts: those of the first sample, then new ones as they appear."""
     # A dict keeps the order of insertion. The order of a set changes between Python runs.
-    return list(dict.fromkeys(key for b in batch for key in b))
+    return list(dict.fromkeys(chain.from_iterable(batch)))
 
 
 def _collate(batch):
@@ -35,16 +35,22 @@ def _collate(batch):
     Raises:
       ValueError: if tuples or lists of one field have different numbers of elements.
     """
-    if len(batch) == 0 or any(b is None for b in batch):
+    # A batch has only a few types, so checking them is faster than checking every sample.
+    types = set(map(type, batch))
+
+    def every(*classes):
+        return all(issubclass(t, classes) for t in types)
+
+    if len(batch) == 0 or type(None) in types:
         return list(batch)
 
     # Dict samples
-    if all(isinstance(b, dict) for b in batch):
+    if every(dict):
         return {k: _collate([b.get(k, None) for b in batch]) for k in _union_keys(batch)}
 
     # Tuple/list samples (zip fields)
-    if all(isinstance(b, (tuple, list)) for b in batch):
-        sizes = [len(b) for b in batch]
+    if every(tuple, list):
+        sizes = list(map(len, batch))
         if len(set(sizes)) > 1:
             raise ValueError(
                 f"Samples of one batch must have the same number of fields, got {sizes}. "
@@ -53,7 +59,7 @@ def _collate(batch):
         return _rebuild_sequence(batch[0], [_collate(list(f)) for f in zip(*batch, strict=True)])
 
     # Tensors -> one Tensor, or a list if the shapes differ
-    if all(isinstance(b, Tensor) for b in batch):
+    if every(Tensor):
         if len({b.shape for b in batch}) > 1:
             return list(batch)
         # A batch keeps the dtype of the samples also inside autocast
@@ -61,18 +67,15 @@ def _collate(batch):
             return ops.stack(batch)
 
     # Strings, also NumPy ones, which are NumPy scalars as well
-    if any(isinstance(b, str) for b in batch):
+    if any(issubclass(t, str) for t in types):
         return list(batch)
 
     # Numeric scalars (python or numpy scalar) -> CPU vector
-    arrays = [b for b in batch if not (isinstance(b, (int, float, bool)) or _is_np_scalar(b))]
-    if not arrays:
+    if every(int, float, np.generic):
         return np.asarray(batch)
 
     # NumPy arrays, also together with scalars, or CuPy arrays -> stack if possible
-    on_host = all(_is_np_array(b) for b in arrays)
-    on_gpu = len(arrays) == len(batch) and not any(_is_np_array(b) for b in batch)
-    if on_host or (on_gpu and all(_is_xp_array(b) for b in batch)):
+    if every(int, float, np.generic, np.ndarray) or every(type(batch[0])) and _is_xp_array(batch[0]):
         return _try_stack(batch)
 
     # Fallback: keep list

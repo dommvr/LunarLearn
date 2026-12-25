@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 from lunarlearn.data.dataloader.utils import (_to_tensor_tree,
+                                              _is_np_array,
                                               _is_np_scalar,
                                               _check_columns,
                                               _check_equal_lengths,
@@ -43,6 +44,15 @@ class Dataset:
 
     def __getitem__(self, idx):
         raise NotImplementedError
+
+    def _get_batch(self, indices):
+        """
+        Return the samples at indices, a list of integers, already stacked by field.
+
+        The batch must equal the default collate of the single samples and own its memory.
+        None means that the samples have to be read one by one.
+        """
+        return None
 
 
 class IterableDataset:
@@ -82,7 +92,18 @@ class ArrayDataset(Dataset):
             x = Tensor(x, dtype=getattr(x, "dtype", None), requires_grad=False)
             y = Tensor(y, dtype=getattr(y, "dtype", None), requires_grad=False)
         return x, y
-   
+
+    def _get_batch(self, indices):
+        # A subclass that changes __getitem__ must get a call for every sample.
+        if type(self).__getitem__ is not ArrayDataset.__getitem__:
+            return None
+        # Numbers only: the default collate keeps strings in a list and uses the native byte order.
+        if not all(_is_np_array(a) and a.dtype.kind in "biufc" and a.dtype.isnative for a in (self.X, self.Y)):
+            return None
+        # One indexing copies all rows (N, ...) in C instead of one Python call per sample.
+        batch = self.X[indices], self.Y[indices]
+        return _to_tensor_tree(batch) if self.to_tensor else batch
+
 
 class GeneratorDataset(IterableDataset):
     """
@@ -1241,6 +1262,16 @@ class SubsetDataset(Dataset):
         if self.to_tensor and not getattr(self.dataset, "to_tensor", False):
             sample = _to_tensor_tree(sample)
         return sample
+
+    def _get_batch(self, indices):
+        if type(self).__getitem__ is not SubsetDataset.__getitem__ or not isinstance(self.dataset, Dataset):
+            return None
+        indices = [self.indices[i] for i in indices]
+        # A list of booleans would select rows by a mask, and other types cannot be an index.
+        if not all(type(i) is int or isinstance(i, np.integer) for i in indices):
+            return None
+        batch = self.dataset._get_batch(indices)
+        return _to_tensor_tree(batch) if self.to_tensor and batch is not None else batch
     
 
 class CacheDataset(Dataset):

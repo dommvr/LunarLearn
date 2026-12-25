@@ -1,3 +1,5 @@
+import numpy as np
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 from lunarlearn.data.dataloader.datasets import IterableDataset
@@ -84,6 +86,7 @@ class DataLoader:
         self.channel_dim = channel_dim
         self.eps = eps
         self.normalize_key = normalize_key
+        self._gpu_statistics = {}  # name -> (dtype and GPU number, host values, GPU array)
 
         if normalize and channel_dim == 0:
             raise ValueError("channel_dim=0 selects the batch axis, choose a feature axis")
@@ -161,13 +164,27 @@ class DataLoader:
         # Broadcast mean/std along all dims except channel_dim
         shape = [1] * x.ndim
         shape[cd if batched else cd - 1] = -1
-        device = backend.device_of(x)
-        mean, std = (
-            backend.to_device(values, device).astype(backend.DTYPE, copy=False).reshape(shape)
-            for values in (self.mean, self.std)
-        )
+        mean = self._statistic("mean", x).reshape(shape)
+        std = self._statistic("std", x).reshape(shape)
 
         return (x - mean) / (std + self.eps)
+
+    def _statistic(self, name, x):
+        """Return self.mean or self.std on the device of x in the backend dtype."""
+        values = getattr(self, name)
+        device = backend.device_of(x)
+        if device == "cpu" or backend.device_of(values) == "gpu":
+            return backend.to_device(values, device).astype(backend.DTYPE, copy=False)
+
+        # A transfer to the GPU for every batch is slow, so keep the last array. The values are
+        # compared on the host, because the user can also change them in place.
+        values = np.array(values, dtype=backend.DTYPE)
+        key = backend.DTYPE, backend._device_id(backend.get_array_module(x))
+        old_key, old_values, array = self._gpu_statistics.get(name, (None, None, None))
+        if old_key != key or not np.array_equal(old_values, values):
+            array = backend.to_device(values, device)
+            self._gpu_statistics[name] = key, values, array
+        return array
 
     def _normalize_input(self, x, samples):
         """Normalize the input field x: one batch array, or a list with one array per sample."""
@@ -214,6 +231,21 @@ class DataLoader:
         out = self._normalize_batch(out, samples)
         return _to_tensor_tree(out) if self.to_tensor else out
 
+    def _read_batch(self, indices):
+        """Return the batch of the samples at indices, a list of integers."""
+        # Some datasets can take the whole batch at once, stacked like by the default collate.
+        get_batch = getattr(self.dataset, "_get_batch", None) if self.collate_fn is _collate else None
+        out = None if get_batch is None else get_batch(indices)
+        if out is None:
+            return self._make_batch([self.dataset[i] for i in indices])
+
+        # Always a tuple (x, y) of arrays with a batch axis, so the samples are not needed.
+        out = self._normalize_batch(to_backend(out), samples=())
+        if not self.to_tensor:
+            return out
+        # The arrays are new, so the tensors take them without another copy.
+        return tuple(v if isinstance(v, Tensor) else Tensor._from_result(v) for v in out)
+
     def __iter__(self):
         if self.is_iterable:
             batch = []
@@ -229,4 +261,4 @@ class DataLoader:
             indices = self._get_indices()
             for start in range(0, self.n_batches * self.batch_size, self.batch_size):
                 end = min(start + self.batch_size, self.m)
-                yield self._make_batch([self.dataset[int(i)] for i in indices[start:end]])
+                yield self._read_batch([int(i) for i in indices[start:end]])
