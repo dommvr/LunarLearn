@@ -107,11 +107,11 @@ _SMALL = {"n_factors": 3, "init_std": 0.5, "lr": 0.05}
 # ======================================================
 # Steps of SGD
 # ======================================================
-def _check_steps(name, n, epochs, penalty, batch_size, options, **tolerance):
+def _check_steps(name, n, epochs, penalty, batch_size, options, n_factors=3, **tolerance):
     X, y = _ratings(n)
-    kwargs = {**_SMALL, **penalty, "shuffle": False}
+    kwargs = {**_SMALL, **penalty, "n_factors": n_factors, "shuffle": False, **options}
     start = _state(_fit(name, X, y, n_epochs=0, **kwargs))
-    model = _fit(name, X, y, n_epochs=epochs, **options, **kwargs)
+    model = _fit(name, X, y, n_epochs=epochs, **kwargs)
     expected = _sgd(start, X, y, [range(n)] * epochs, batch_size, kwargs["lr"], **penalty)
     _assert_state(model, expected, **tolerance)
     if name == "BiasedMF":
@@ -136,6 +136,14 @@ def test_steps_match_the_loop(lunar, name, batch_size, epochs, penalty):
 @pytest.mark.parametrize("name", NAMES)
 def test_default_batch_has_64_ratings(lunar, name):
     _check_steps(name, 150, 2, {}, 64, {}, rtol=1e-11, atol=1e-13)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_steps_with_many_factors_match_the_loop(lunar, name):
+    # 2560 numbers per batch, because a sum over repeated rows may use another method for large
+    # batches. More factors make larger predictions, so the learning rate must be smaller.
+    options = {"batch_size": 64, "lr": 0.01}
+    _check_steps(name, 150, 2, {}, 64, options, n_factors=40, rtol=1e-10, atol=1e-12)
 
 
 @pytest.mark.gpu
