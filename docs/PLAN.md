@@ -468,7 +468,7 @@ i iris, wine, diabetes z `sklearn.datasets` (tylko w testach).
 | F5.5 | T, N | `tree`: podziały, `sample_weight`, `max_features` na podział, predykcja bez pętli po próbkach | `sklearn.tree` | K-664, K-665, K-720, K-721 | Codex · high, C: Claude Code · high |
 | F5.6 | T, N | `ensemble`: lasy, AdaBoost, gradient boosting | `sklearn.ensemble`, wzory SAMME i AdaBoost.R2 | K-666, K-667, K-668, K-669, K-722, K-723, K-724, K-726 | Codex · high, C: Claude Code · high |
 | F5.7 | T, N | `svm`, `naive_bayes`, `neighbors`. Osobny commit w `ml/ensemble`: dokładność klasy 1 w GradientBoostingClassifier i stop SAMME w float32 (Z-212, D-165) | `sklearn.svm`, `sklearn.naive_bayes`, `sklearn.neighbors`, zamiana klas (K-727) | K-670, K-671 (KNN), K-710, K-712 (MultinomialNB), K-727, K-728, K-729 (Z-213, D-166) | Codex · high, C: Claude Code · high (opcjonalny) |
-| F5.8 | T, N | `cluster`, `decomp` | `sklearn.cluster`, `sklearn.mixture`, `sklearn.decomposition`, `LinearDiscriminantAnalysis` | K-224, K-671 (`KMeans`), K-672, K-673, K-700 (średnie) | Codex · high, C: Claude Code · high |
+| F5.8 | T, N | `cluster`, `decomp` | `sklearn.cluster`, `sklearn.mixture`, `sklearn.decomposition`, `LinearDiscriminantAnalysis` | K-224, K-671 (`KMeans`), K-672, K-673, K-700 (średnie), K-730–K-732 | Codex · high, C: Claude Code · high |
 | F5.9 | T+N | `recommender`: SGD na mini-partiach | pętla NumPy w float64 | K-674, K-705 (identyfikatory), K-709 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F5.10 | R | Punkt kontrolny F5 i M4 → rozpisanie F6 | | | Claude Code · xhigh |
 
@@ -1639,12 +1639,16 @@ Kontrola czułości: zwykłe `mean(axis=0)` w float32, inertia ze wzoru bez cent
 
 ```text
 Zadanie F5.8N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F5” w §6.
-Napraw: K-224, K-671 w ml/cluster/, K-672, K-673, K-700 w obu rodzinach, a K-658 i K-659 w obu rodzinach, razem ze wszystkimi xfailami z F5.8. Kontrakt: D-139, D-156 i prompt F5.8. Zakres zmian: lunarlearn/ml/cluster/ i ml/decomp/.
+Napraw: K-224, K-671 w ml/cluster/, K-672, K-673, K-730–K-732, a K-700, K-658, K-659 i K-702 w obu rodzinach, razem ze wszystkimi xfailami z F5.8. Kontrakt: D-139, D-154, D-156, D-168 i prompt F5.8. Przeczytaj też „Uwagi dla F5.8N” w STATUS.md §1 (F5.8). Zakres zmian: lunarlearn/ml/cluster/ i ml/decomp/.
 - K-224: `xp.random.choice(n, size=1, p=probs)[0]`, co na CPU daje te same losowania. Dotyczy to każdego miejsca w `cluster`, także inicjalizacji GaussianMixture. Prawdopodobieństwa sumuj w typie, którego wymaga NumPy (tolerancja sumy w float32).
 - KMeans i MiniBatchKMeans: centrowanie danych raz na `fit`, wspólna funkcja odległości z F5.7N (jeśli F5.7N jeszcze nie było, utwórz ją tutaj). Inertię licz z różnic x − centrum przypisanego klastra.
 - PCA i IncrementalPCA: jedna wspólna funkcja ustalania znaku.
 - IncrementalPCA: `partial_fit` woła `_check_X(X, self.n_features_)`, a w pierwszej partii `n_features_` to None. `fit` musi więc zerować także `n_features_` (D-156).
-- K-700: średnie w `pca.py`, `incremental_pca.py`, `lda.py`, `kmeans.py` i `mini_batch_kmeans.py` licz wspólną funkcją `_column_mean` z ml/base.py (F5.3N, F5.4N) albo z danych już wyśrodkowanych. Dotyczy to też sum klastrów i klas z punktów „Optymalizacja” poniżej.
+- K-700: średnie w `pca.py`, `incremental_pca.py`, `lda.py`, `kmeans.py`, `mini_batch_kmeans.py` i `gaussian_mixture.py` licz wspólną funkcją `_column_mean` z ml/base.py (F5.3N, F5.4N) albo z danych już wyśrodkowanych. Dotyczy to też sum klastrów i klas z punktów „Optymalizacja” poniżej.
+  GaussianMixture: wyśrodkuj X raz w `fit`, a na końcu dodaj średnią do `means_`. IncrementalPCA: μ + (μ_partii − μ)·m/(n + m), bo sumy n·μ rzędu 1e8 tracą cyfry także na GPU.
+- K-730 (D-168): KMeans i MiniBatchKMeans kończą, gdy przesunięcie centrów ≤ `tol`·√(średnia wariancja cech). Policz ten próg raz na `fit` i opisz go w obu docstringach.
+- K-731 (D-168): `reg_covar` dodawaj do kowariancji tylko w kroku M, a nie przy liczeniu gęstości. `score_samples` i `predict_proba` czytają `weights_`, `means_` i `covariances_` przy każdym wywołaniu, bo test je podstawia. Nie zapamiętuj więc rozkładu Cholesky'ego w `fit`.
+- K-732 (D-168): LDA liczy wyniki klas z X i średnich klas wyśrodkowanych tą samą średnią, w `fit` i w predykcji. `coef_` i `intercept_` nadal mają pasować do niewyśrodkowanego X (z dokładnością do stałej wspólnej dla klas).
 - LDA: dzielnik n, `n_components_` = min(K − 1, d). Zmień docstring i opisz różnicę wobec nieobciążonej kowariancji n − K.
 - Optymalizacja, osobny commit na rodzinę:
   - KMeans i MiniBatchKMeans: sumy klastrów jednym mnożeniem macierzy przypisań (k, n) przez X zamiast maski na klaster (50 klastrów: CPU 1,9 → 0,33 ms, GPU 81 → 1,7 ms). Liczności odczytaj na host raz na iterację,
@@ -1669,6 +1673,7 @@ Oprócz punktów szablonu sprawdź:
 2. Float32 z przesunięciami 1e2–1e5: inertia, przypisania, log-wiarygodność, składowe PCA.
 3. IncrementalPCA na losowych podziałach na partie wobec PCA na całości, z `n_components` mniejszym od liczby cech.
 4. LDA z cechami współliniowymi i z klasą o jednej próbce.
+5. K-730–K-732 (D-168): KMeans i MiniBatchKMeans na danych × 1e-5 i × 1e5 (ta sama jakość, liczba kroków), gęstość GaussianMixture wobec scikit-learn dla `reg_covar` od 0 do 0,1, prawdopodobieństwa LDA w float32 z przesunięciem do 1e5.
 ```
 
 #### F5.9 — `recommender`: SGD na mini-partiach (T+N)
@@ -1724,7 +1729,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 Dodatkowo:
 - sprawdź kryterium fazy F5 i M4 (§4): uruchom każdy publiczny estymator `lunarlearn.ml` na CPU (float64 i float32) i GPU i porównaj ze scikit-learn własnym skryptem poza repo, bez kopiowania testów fazy.
   Protokół sondy F4.11 opisuje STATUS.md („Punkt kontrolny F4”). Wynik zapisz jako tabelę klasa → różnica;
-- sprawdź, czy K-224, K-426, K-647, K-653–K-693, K-697–K-718, K-720–K-724 i K-726–K-729 są zamknięte (K-725 jest akceptowane, D-162), a D-139–D-151, D-153–D-163 i D-165–D-167 wdrożone i opisane. K-694–K-696 czekają na pierwsze zadanie F7 (D-152): jeśli któreś zadanie F6 zmienia `Trainer` albo `SchedulerManager`, przenieś je do niego;
+- sprawdź, czy K-224, K-426, K-647, K-653–K-693, K-697–K-718, K-720–K-724 i K-726–K-732 są zamknięte (K-725 jest akceptowane, D-162), a D-139–D-151, D-153–D-163 i D-165–D-168 wdrożone i opisane. K-694–K-696 czekają na pierwsze zadanie F7 (D-152): jeśli któreś zadanie F6 zmienia `Trainer` albo `SchedulerManager`, przenieś je do niego;
 - K-719 (D-159): sprawdź w sondzie, które klasy `ml/` kończą `fit` nieskończonymi wagami albo NaN bez wyjątku (cechy rzędu 1e20 w float32, rozbieżny trening), i zaproponuj jedną wspólną regułę (ValueError albo ostrzeżenie) oraz zadanie, które ją wdroży.
   Wyjątek: GaussianNB z wariancją 0 daje NaN jak scikit-learn i tak zostaje (D-167). Nie zgłaszaj tego jako błędu;
 - oceń regułę D-147 (AGENTS.md §6.1a): zysk i koszt optymalizacji w F5 na podstawie tabel w STATUS.md i liczby błędów z przeglądów C. Kandydatów dla F6 i F7 podaje Z-191: zmierz tych z F6 w sondzie i wpisz do promptów, a tych z F7 dopisz do szkicu w §4;
@@ -1916,3 +1921,4 @@ Commit: "W{n}: ...".
 | 2026-12-25 | F5.7: Z-213. K-729 w tabeli F5 i w prompcie F5.7N, tam też `eps` GaussianNB tylko w wariancjach. Sprawdzenie w F5.7N-C (pkt 5) i F5.10. | Właściciel przyjął Z-213 (D-166). BernoulliNB w float32 z `alpha=0` może dać NaN. Testy są już w F5.7, a obie poprawki sprawdzono na kopii na CPU i GTX 1060. |
 | 2026-12-25 | F5.7N: ValueError w BernoulliNB dla cech spoza [0, 1] przy `binarize=None`, razem z testem. F5.7N-C oznaczone jako nieplanowane. | Właściciel nie planuje F5.7N-C i zostawił agentowi ocenę, czy błąd jest potrzebny. Bez obcinania p takie dane dawałyby po cichu NaN (D-166). |
 | 2026-12-25 | F5.7N: Z-214. W prompcie F5.10 wyjątek przy K-719: NaN w GaussianNB z wariancją 0 jest akceptowany. Bez nowego zadania. | Właściciel przyjął Z-214 (D-167). scikit-learn działa tak samo, a opisuje to docstring. Bez wpisu sonda F5.10 zgłosiłaby to jako nowy błąd. |
+| 2026-12-25 | F5.8: Z-215. K-730–K-732 w tabeli F5 i w prompcie F5.8N, tam też K-700 w GaussianMixture, średnia w IncrementalPCA i czytanie parametrów w `score_samples`. Sprawdzenie w F5.8N-C (pkt 5) i F5.10. | Właściciel przyjął Z-215 (D-168). Testy są już w F5.8, a poprawki sprawdzono na kopii na CPU i GTX 1060. |
