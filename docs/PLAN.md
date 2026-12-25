@@ -486,6 +486,7 @@ Wyniki sondy i pomiary opisuje STATUS.md („Punkt kontrolny F5”, K-737–K-76
 | ID | Typ | Zakres | Wyrocznia | K | Agent · effort |
 |---|---|---|---|---|---|
 | F6.0 | S | Archiwum F5: zamknięte wpisy F5 z STATUS.md i prompty F5 z PLAN.md §6 bez zmian do `docs/archive/F5.md` (Z-223) | wiersze przeniesione 1:1 (skrypt porównujący) | — | Codex · medium |
+| F6.0a | F | Uzupełnienie zamkniętych faz (D-176): `ignore_index` i `label_smoothing` w `CrossEntropy`, `feature_importances_` w `ml/tree` i `ml/ensemble`, metryka `ConfusionMatrix`, `ops.sin` i `ops.cos`, `DBSCAN`, `MaxPool1D` i `AveragePool1D`. Osobny commit na każdą część | torch, scikit-learn, gradient numeryczny | — | Codex · high, C: Claude Code · high |
 | F6.1 | T+N | `ml`: `fit` z nieskończonym stanem modelu daje ValueError (Z-220, D-174) | stan po `fit` sprawdzony w teście, scikit-learn dla przypadków poprawnych | K-719 | Codex · high, C: Claude Code · high |
 | F6.2 | T+N | `tokenizer`: EM w Unigram bez zaniku małych prawdopodobieństw, scalanie BPE wewnątrz kawałków wzorca, stan przed treningiem | suma po wszystkich segmentacjach, obliczenia ręczne, własna prosta pętla BPE | K-737–K-740, K-762 | Codex · high, C: Claude Code · high |
 | F6.3 | T+N | `data/dataloader`: podziały i `compute_channel_mean_std` | `sklearn.model_selection`, NumPy w float64 | K-741–K-744, K-761 | Codex · high, C: Claude Code · high (opcjonalny) |
@@ -496,7 +497,7 @@ Wyniki sondy i pomiary opisuje STATUS.md („Punkt kontrolny F5”, K-737–K-76
 | F6.8 | T, N | `data/datasets`: loadery na lokalnych plikach, MD5, cache, adresy, formaty, `WordNetSynonyms` | małe pliki utworzone w teście, `sklearn.datasets` dla zbiorów z pakietu | K-059, K-442, K-760, Z-059, Z-077 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.9 | R | Punkt kontrolny F6 → rozpisanie F7 | | | Claude Code · xhigh |
 
-**Zależności:** F6.0 pierwsze (krótszy STATUS.md). F6.1 i F6.2 nie zależą od siebie ani od dalszych zadań. F6.3 → F6.4 (te same pliki `utils.py`, statystyki w `DataLoader`). F6.4 → F6.5 (`ApplyToXY`, extra `data` z Pillow). F6.5 → F6.6 (losowanie na hoście w `data/augmentation/utils.py`).
+**Zależności:** F6.0 pierwsze (krótszy STATUS.md). F6.0a → F6.1 (te same estymatory `ml`, a test kompletności w F6.1 obejmuje `DBSCAN`). F6.1 i F6.2 nie zależą od siebie ani od dalszych zadań. F6.3 → F6.4 (te same pliki `utils.py`, statystyki w `DataLoader`). F6.4 → F6.5 (`ApplyToXY`, extra `data` z Pillow). F6.5 → F6.6 (losowanie na hoście w `data/augmentation/utils.py`).
 F6.7 i F6.8 nie zależą od F6.3–F6.6.
 
 **Kryterium ukończenia fazy:** każda publiczna klasa i funkcja z `data/` i `tokenizer/` ma test wobec wyroczni albo własności i spełnia D-173 na CPU i GPU. K z tabeli są zamknięte, a `data/` i `tokenizer/` mają w STATUS.md §3 co najmniej L2.
@@ -516,6 +517,10 @@ Wszystkie modele: test L1 (forward na małym wejściu, kształt wyjścia, liczba
 gdzie ma sens). Po jednym na rodzinę do L3: ResNet, GPT-2 (mały), U-Net, DDPM (dane 2D), GAN (mieszanina
 gaussów), LoRA (finetuning). Detekcja: box utils, NMS, YOLOLoss; FasterRCNN, GoogLeNet, Swin (eksportowane w F1.1, D-015) — L1.
 Naprawa skryptów w `examples/` (K-026).
+EMA wag modelu jako callback (D-176): zadanie F w `train/callbacks/`, przed treningiem DDPM, bo jakość próbek mocno od niej zależy. Dziś średnią wag ma tylko `Ranger21`. Po każdym kroku optymalizatora (nie po każdej partii przy `accumulation_steps` > 1, licznik to `trained_steps`)
+w_ema = d·w_ema + (1 − d)·w. Średnie zastępują wagi na czas walidacji i próbkowania, a potem wracają wagi treningowe. Do ustalenia przy rozpisaniu: bufory BatchNorm, zapis stanu razem z `ModelCheckpoint` i współpraca z `Ranger21`. Wyrocznia: `torch.optim.swa_utils.AveragedModel` z `get_ema_multi_avg_fn`.
+Padding w `Trainer` (D-176, po F6.0a): zoo NLP i segmentacja trenują z `CrossEntropy(ignore_index=…)`. `Trainer` waży stratę partii liczbą próbek, a `accuracy` liczy pominięte pozycje jako błędy, więc dokładność jest zaniżona, a przy nierównym paddingu strata epoki nie jest średnią po liczonych pozycjach.
+Przy rozpisaniu F7 wybrać rozwiązanie (np. średnia ważona liczbą liczonych pozycji i maska w `accuracy`), przed treningiem T5, BERT i segmentacji z pikselami bez etykiety.
 Gdy model używa jąder od ok. 7×7 (np. GoogLeNet, pierwsza warstwa ResNet), zmierz im2col i col2im na jego kształtach (Z-170). Na GPU każde przesunięcie jądra to osobny kernel,
 więc przy małej partii są wolniejsze niż przed F4.10d. Rozwiązanie opisuje [PLAN] kerneli CUDA w F8.
 K-233: `ResNet` czyta `self.groups` przed ustawieniem i nie daje się utworzyć. Naprawić przed testami treningu ResNetu.
@@ -527,7 +532,7 @@ W tym samym zadaniu K-494: walidacja ResBlocków (`nn/resblocks/base_resblock.py
 GoogLeNet (Z-104, D-103): przed testem L1 jedno zadanie N dla `train/models/vision/googlenet.py` z K-502 i K-503. Model według torchvision
 (`googlenet(aux_logits=False)`, 0.20.1): łodyga bez biasu przy normie (K-502, `ConvBlock` z `bias=None` jak `InceptionV1Block`), gałąź „5×5” z jądrem 3×3,
 BatchNorm2D z `epsilon=1e-3`, max pool 3×3/2 i przed etapem 5 2×2/2, oba z `ceil_mode=True` bez paddingu, `keep_prob=0.8`, bez głowic pomocniczych.
-Zmiany API z D-103: `InceptionV1Block(kernel_5x5=5)` (zoo podaje 3) oraz `ceil_mode=False` w `MaxPool2D` i `AveragePool2D` jak w PyTorch.
+Zmiany API z D-103: `InceptionV1Block(kernel_5x5=5)` (zoo podaje 3) oraz `ceil_mode=False` w `MaxPool2D` i `AveragePool2D` jak w PyTorch, a dla spójności także w `MaxPool1D` i `AveragePool1D` z F6.0a (D-176).
 W tym samym zadaniu K-504: docstring `InceptionV2Block` podaje max pool jako odstępstwo od average pooling z Inception-v3 i torchvision.
 Test: `ceil_mode` wobec torch (wynik i gradient, różne n, k, s i padding, `AveragePool2D` z paddingiem), `kernel_5x5=3` wobec torch, konstrukcja
 i forward GoogLeNet, liczba parametrów 6 624 904 (1000 klas), kształty map po każdym poolingu jak w torchvision dla wejścia 224×224.
@@ -570,7 +575,7 @@ Jeśli wcześniej inne zadanie zmieni `convnext.py`, K-546 trafia do niego.
 
 ### F8 — Nowe funkcje  *(szkic)*
 
-Backlog z STATUS.md §7, każda funkcja jako zadanie F (TDD). Na końcu: pochodne 2. rzędu (K-014) →
+Backlog z STATUS.md §7, każda funkcja jako zadanie F (TDD). Na początku dwukierunkowe RNN, LSTM i GRU (D-176), bo to największa luka w warstwach rekurencyjnych: wyrocznia `torch.nn.RNN`, `LSTM` i `GRU` z `bidirectional=True`, na szkielecie `RecurrentBase`. Na końcu: pochodne 2. rzędu (K-014) →
 odmrożenie regularyzatorów, także `Contractive` (reszta K-398, D-127, podpis `activity_loss` z D-136 pkt 7: K-644, Z-161); kwantyzacja (odmrożenie, K-021).
 Razem z D-008: pełna obsługa kar aktywacji wewnątrz segmentu `checkpoint` (D-136 pkt 1, wariant (b) z Z-157). Rekalkulacja dodaje gradient kary
 do gradientu segmentu zamiast odkładać karę na listę, co wymaga zmiany `checkpoint`. Do tego czasu taka kara daje `NotImplementedError` (F4.9a).
@@ -1812,9 +1817,79 @@ Agent czyta STATUS.md na starcie każdego zadania, a ma on ponad 2100 linii, z c
 4. Odesłania: „Prompty zamkniętych faz” w PLAN.md §6 i „Zamknięte wpisy” w STATUS.md §6 i §8 (dopisz „F5 w `docs/archive/F5.md`”), AGENTS.md §2 (archiwa F0–F5). W pozostałej części STATUS.md i PLAN.md dopisz „(docs/archive/F5.md)” tylko tam, gdzie odesłanie przestało działać.
 5. Weryfikacja przed commitem (skrypt w katalogu tymczasowym, poza repo): każda usunięta linia (`git diff`) występuje w docs/archive/F5.md tyle samo razy, poza zmienionymi odesłaniami i skróconymi wierszami z pkt 3; liczba linii otwierających i zamykających bloki kodu w PLAN.md i docs/archive/F5.md jest parzysta;
    nagłówki „### Faza F6”, „### Dalej” i §7 są na miejscu; `git diff --stat` pokazuje tylko AGENTS.md, docs/STATUS.md, docs/PLAN.md i docs/archive/F5.md. W raporcie podaj liczby linii STATUS.md i PLAN.md przed i po.
-STATUS.md: krótka sekcja „### F6.0 — archiwum F5” nad „Punkt kontrolny F5 (F5.10)”, „Następne zadanie” → F6.1, Z-223 → wdrożona. Uruchom `pytest -n 4 --dist loadfile` i `ruff check lunarlearn tests`.
+STATUS.md: krótka sekcja „### F6.0 — archiwum F5” nad „Punkt kontrolny F5 (F5.10)”, „Następne zadanie” → F6.0a, Z-223 → wdrożona. Uruchom `pytest -n 4 --dist loadfile` i `ruff check lunarlearn tests`.
 Wynik ma być taki jak w F5.10 (16 143 passed, ruff 33), bo kod się nie zmienia.
 Commit: "F6.0: archive closed F5 entries".
+```
+
+#### F6.0a — uzupełnienie zamkniętych faz (F)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F6.0a (typ F — nowe funkcje, D-176). Szablon: docs/PLAN.md §5.3. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-072, D-139 i D-176.
+API poniżej jest rozstrzygnięte przez właściciela, więc nie czekaj na akceptację projektu. Zatrzymaj się tylko wtedy, gdy kod wymaga odstępstwa.
+
+Sześć niezależnych części, w tej kolejności, każda w osobnym commicie „F6.0a: …”. W każdej najpierw napisz testy i sprawdź, że padają, potem kod. Jeśli nie zdążysz ze wszystkim, skończ bieżącą część, zacommituj i wpisz w STATUS.md, które zostały.
+Każda nowa nazwa: eksport w `__init__.py`, angielski docstring (wzór, kształty, wyjątki, przykład), test CPU w float64 i test `gpu` w float32. Istniejących testów nie zmieniaj, poza dopisaniem pozycji do rejestrów i tabel przypadków.
+
+CZĘŚĆ 1 — `ignore_index` i `label_smoothing` (`core/tensor/ops.py`, `nn/loss/loss.py`). Dziś strata uśrednia wszystkie pozycje, więc model uczy się też przewidywać padding.
+- `ops.nll_loss(log_probs, target, ignore_index=None)`, `ops.cross_entropy(a, target, axis=-1, epsilon=1e-15, ignore_index=None, label_smoothing=0.0)`, `CrossEntropy(axis=-1, eps=1e-8, ignore_index=None, label_smoothing=0.0)`.
+- Wzór, m to zbiór pozycji z etykietą różną od `ignore_index`, a α to `label_smoothing`: L = 1/|m| · Σ_{i∈m} [ −(1 − α)·log p_i[y_i] − α/C · Σ_c log p_i[c] ].
+- `ignore_index` to dowolna liczba całkowita, także ujemna (−100) i z zakresu [0, C). Domyślne None (inaczej niż −100 w torch) zostawia dzisiejszy błąd dla każdej etykiety spoza zakresu. Pozostałe etykiety dalej muszą być w [0, C).
+- Wszystkie pozycje pominięte: strata NaN i gradient 0, jak w torch. Opisz to w docstringu. `label_smoothing` poza [0, 1] → ValueError.
+- Ścieżka domyślna daje bitowo ten sam wynik i gradient co dziś i nie jest wolniejsza (zmierz na CPU i GPU), bo zależą od niej M1–M3 i LogisticRegression. Kontrola etykiet to dalej jeden odczyt hosta.
+- Testy: `torch.nn.functional.cross_entropy` i `nll_loss` (wartość i gradient) dla (N, C), (N, C, H, W) i osi klas na końcu, z paddingiem, ze smoothingiem i z obiema opcjami naraz, `epsilon=0`. `check_grad`. Zmiana logitów na pominiętej pozycji nie zmienia straty.
+  Pominięte etykiety w różnej liczbie na próbkę. `autocast` i hooki (`gpu`), tak jak w dotychczasowych testach straty.
+
+CZĘŚĆ 2 — `feature_importances_` (`ml/tree`, `ml/ensemble`, osiem klas). Tablica (d,) w typie i na urządzeniu backendu, ustawiana w `fit`.
+- Ważność cechy w drzewie to suma po węzłach dzielonych tą cechą: (W_węzła·I_węzła − W_lewy·I_lewy − W_prawy·I_prawy) / W_korzenia, potem podzielona przez sumę po cechach. I to Gini albo wariancja y. W węźle to `score − ‖S‖²/W` z docstringu `BaseDecisionTree`.
+- Dwie pułapki. (a) DecisionTreeRegressor dzieli cele w każdym węźle przez inną potęgę dwójki (D-161), więc zysk trzeba pomnożyć przez kwadrat tej potęgi. (b) `score` jest już czytany jednym wspólnym odczytem hosta na węzeł: dołącz potrzebne wartości do niego, bez nowego odczytu.
+  Zaokrąglenie może dać zysk minimalnie ujemny: ogranicz go do 0.
+- Zespoły jak w scikit-learn 1.10.0. Lasy: średnia ważności znormalizowanych, tylko z drzew z podziałem, potem normalizacja. GradientBoosting: średnia ważności **przed** normalizacją (wzór wyżej bez ostatniego dzielenia), potem normalizacja, więc drzewo musi zachować obie wersje.
+  AdaBoost: średnia ważona wagami `estimator_weights_`. Gdy żadne drzewo nie ma podziału, same zera.
+- Testy: scikit-learn na danych bez remisów (dane losowe ciągłe i `min_samples_leaf=20`, bo w małych węzłach różne cechy dają ten sam podział także na takich danych, a scikit-learn wybiera wtedy losowo; sprawdzone na 300×5: błąd wzorów ok. 1e-16, a bez tego limitu 1e-3; pomocniki w tests/ml/tree/tree_checks.py i tests/ml/ensemble/ensemble_checks.py). Suma równa 1, y × 1e-20 i × 1e15 w float32 bez zmian ważności, `sample_weight`, sam korzeń, cecha stała ma 0.
+  Losowanie w lasach różni się od scikit-learn, więc sprawdź je własnym uśrednieniem drzew z `estimators_` oraz wariantem `bootstrap=False, max_features=None`. Zmierz `fit` drzewa przed i po.
+
+CZĘŚĆ 3 — `ConfusionMatrix(n_classes=None, normalize=None, threshold=0.5)` (`train/metrics/confusion_matrix.py`).
+- Wiersze to klasy prawdziwe, kolumny przewidziane, jak w `sklearn.metrics.confusion_matrix`. `compute` i `value` zwracają tablicę NumPy (C, C): int64 bez normalizacji, float64 dla `normalize` równego "true", "pred" albo "all" (pusty wiersz lub kolumna daje 0).
+- Wejście i walidacja jak w `F1_score` (etykiety, wyniki klas (N, C), wyniki binarne z progiem): użyj pomocników z `train/metrics/utils.py`. Macierze wieloetykietowe → ValueError. Partie sumują się także wtedy, gdy późniejsza ma więcej klas. Etykieta ≥ `n_classes` → ValueError.
+- Zliczanie przez `bincount(C·y + y_pred)`, bez pętli po klasach. `Trainer` loguje tylko liczby, więc `Metric(ConfusionMatrix())` od razu daje ValueError z tym wyjaśnieniem, a nie dopiero po epoce.
+
+CZĘŚĆ 4 — `ops.sin` i `ops.cos` (`core/tensor/ops.py`), obok `exp` i `log`, przez `_unary_op`. d sin(x) = cos(x), d cos(x) = −sin(x). Wejście całkowite i logiczne przechodzi na typ zmiennoprzecinkowy backendu.
+W AMP lista `FP32_FORCE` (`amp/amp.py`), bo dla dużych argumentów float16 gubi fazę. Testy przez rejestr `tests/core/ops_registry.py` (wyrocznia `torch.sin`, `torch.cos`). Popraw liczbę operacji w STATUS.md §3.
+
+CZĘŚĆ 5 — `DBSCAN(eps=0.5, min_samples=5)` (`ml/cluster/dbscan.py`), kontrakt D-139. `eps` to promień, jak w scikit-learn.
+- Punkt rdzeniowy ma w odległości ≤ `eps` co najmniej `min_samples` punktów, licząc siebie. Klastry to spójne składowe punktów rdzeniowych. Punkt brzegowy należy do klastra o najniższym numerze spośród sąsiednich punktów rdzeniowych, a szum ma −1.
+  Klastry są numerowane według najniższego indeksu punktu rdzeniowego. To daje te same etykiety co scikit-learn.
+- Atrybuty: `labels_` (n,) int64, `core_sample_indices_`, `components_`. Nie ma `predict` (nowy punkt mógłby połączyć klastry), więc `fit_predict` zwraca `labels_`, a `predict` daje błąd z wyjaśnieniem.
+- Odległości licz blokami przez `_squared_distances` na danych przesuniętych o średnią, tak żeby nigdy nie powstała cała macierz (n, n). Bez pętli Pythona po próbkach i z małą liczbą odczytów hosta. Opisz w docstringu dokładność w float32 na granicy `eps`.
+- Testy: scikit-learn na `make_moons`, `make_circles` i `make_blobs` z szumem (z `sklearn.datasets`, bo `data/synthetic` nie jest jeszcze zweryfikowane), punkt brzegowy między dwoma klastrami, sam szum, jeden klaster, duplikaty, punkty dokładnie w odległości `eps`, dane + 1e4 w float32, wynik niezależny od rozmiaru bloku,
+  `eps` ≤ 0 i `min_samples` < 1 → ValueError. Dopisz klasę do wspólnych tabel estymatorów w tests/ml, jeśli ich dotyczy.
+
+CZĘŚĆ 6 — `MaxPool1D` i `AveragePool1D` (`nn/layers/maxpool1d.py`, `averagepool1d.py`), wejście (N, C, L) jak w `Conv1D`. Argumenty, `padding='same'`, walidacja i `output_shape` jak w `MaxPool2D` i `AveragePool2D`. Remisy w `MaxPool1D` dzielą gradient po równo, a w `AveragePool1D` zera z paddingu wchodzą do średniej, jak w 2D.
+Okna składaj tą samą drogą, której używa `Conv1D` w `conv_nd.py`. Testy: `torch.nn.MaxPool1d` i `AvgPool1d` (wartość i gradient, bez remisów), remis ręcznie, `Sequential` z `Conv1D`, `state_dict`. Bez wersji 3D.
+
+Kontrola czułości: mianownik liczony ze wszystkich pozycji, smoothing z α/(C − 1), smoothing liczony też na pominiętych pozycjach, zysk bez cofnięcia skali w węźle, GradientBoosting ze średnią ważności znormalizowanych, macierz pomyłek transponowana, zły znak w `cos`, `<` zamiast `≤` przy `eps`,
+punkt brzegowy rozszerzający klaster, `min_samples` bez samego punktu, średnia 1D bez zer z paddingu.
+Na końcu: `pytest -n 4 --dist loadfile`, `pytest -m "gpu and not slow"`, wolne testy CPU (AGENTS.md §7, bo zmienia się `core/` i `amp/`) i `ruff check lunarlearn tests`. Nowe testy razem dodają najwyżej ok. 8 s do szybkiego zestawu.
+STATUS.md: sekcja „F6.0a” z tabelą części i commitów, „Następne zadanie” → F6.0a-C.
+```
+
+##### F6.0a-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F6.0a na gałęzi rework: nowe funkcje w zamkniętych segmentach (D-176). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F6” w §6 i prompt F6.0a. Zakres: commity z `git log --oneline --grep="^F6.0a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. `CrossEntropy`: ścieżka domyślna bitowo jak przed zadaniem i nie wolniejsza, losowe kombinacje `ignore_index`, `label_smoothing` i osi wobec torch, sekwencje różnej długości z paddingiem dają ten sam gradient co te same sekwencje bez paddingu przy tym samym mianowniku.
+2. `feature_importances_`: losowe dane, wagi i jednostki y wobec scikit-learn, float32 i float64, liczba odczytów hosta na węzeł bez zmian.
+3. `DBSCAN`: losowe dane i parametry wobec scikit-learn, także na GTX 1060, szczyt pamięci dla 20 tys. punktów.
+4. `ConfusionMatrix`: suma, wiersze i kolumny zgodne z `Precision`, `Recall` i `Accuracy` na tych samych partiach.
+Po przeglądzie „Następne zadanie” → F6.1.
 ```
 
 #### F6.1 — nieskończony stan modelu po `fit` w `ml` (T+N)
@@ -1835,7 +1910,7 @@ COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają, oznacz
 2. Rozbieżny trening na zwykłych danych: LogisticRegression (`lr=1e3`, cechy rzędu 100), LinearSVC i LinearSVR (`lr` > 2/`reg`), MatrixFactorization (`lr=0.1`, jedna partia 2000 ocen, oceny rzędu 300), BiasedMF (`lr=0.5`, oceny rzędu 300).
 3. Drugi `fit`, który się nie udaje, po udanym pierwszym: predykcje takie same jak przed nim. Pierwszy nieudany: RuntimeError w `predict`.
 4. Brak fałszywych błędów: GaussianNB z jedną próbką i z cechą stałą w klasie (D-167), cechy × 1e15 w float64 i cechy × 1e-20 w float32 dla klas, które dziś dają tam skończony stan. Listę ustal uruchomieniem.
-5. Test pilnujący kompletności: każdy publiczny estymator z `lunarlearn.ml` jest w tabeli albo na jawnej liście wyjątków z powodem (np. drzewa, KNN i skalery, których stan to wartości z danych).
+5. Test pilnujący kompletności: każdy publiczny estymator z `lunarlearn.ml` jest w tabeli albo na jawnej liście wyjątków z powodem (np. drzewa, KNN, `DBSCAN` z F6.0a i skalery, których stan to wartości z danych).
 Kontrola czułości: kontrola tylko pierwszego atrybutu, kontrola tylko NaN bez inf, kontrola po nadpisaniu poprzedniego modelu, pominięta w `partial_fit`, pominięty bias, wyjątek dla GaussianNB rozszerzony na średnie.
 
 COMMIT 2 — naprawa. Jedna funkcja w ml/base.py, np. `_check_finite_state(estimator, **arrays)`, wzorowana na `_check_finite`. Zbiera warunek ze wszystkich tablic w jedną wartość i robi jeden odczyt hosta na `fit`. Wołają ją klasy z tabeli na końcu `fit`, przed przypisaniem stanu.
@@ -2237,7 +2312,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 
 Dodatkowo:
 - sprawdź kryterium fazy F6 (§4): każda publiczna klasa i funkcja z `lunarlearn.data` i `lunarlearn.tokenizer` uruchomiona na CPU i GPU własnym skryptem poza repo, wynik wobec wyroczni albo własności jako tabela. Protokół sondy opisuje „Punkt kontrolny F5” w STATUS.md;
-- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719 i K-737–K-762 są zamknięte, a D-173–D-175 wdrożone i opisane;
+- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719 i K-737–K-762 są zamknięte, a D-173–D-175 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
 - jeden przebieg od danych do modelu na CPU i GPU: zbiór ze zdjęciami z dysku, augmentacja, `DataLoader`, mixup, krótki trening małej CNN, oraz tekst, BPE, `PackedSequenceDataset` i mały GPT. Porównaj czas epoki z pomiarami z „Punkt kontrolny F5” (Z-191);
 - sprawdź wynik zmian ziarna: czy przykłady M1–M3 w `examples/` dalej osiągają progi (M1 lokalnie, M2 i M3 tylko, jeśli jest pod);
 - oceń, czy kontrakt D-173 ograniczył liczbę zadań „a”, i czy opcjonalne przeglądy C były potrzebne;
@@ -2434,3 +2509,4 @@ Commit: "W{n}: ...".
 | 2026-12-25 | F5.8N-C: Z-217 i Z-218. K-734–K-736 w tabeli F5 i na początku promptu F5.10 razem z K-733, z nową postacią LDA (skalowanie cech i pomijanie kierunków) i testami. Test zapasowej ścieżki GaussianMixture usunięty z promptu, bo już jest. Z-218 w szkicu F8. | Właściciel przyjął obie propozycje (D-170, D-171). K-733 i K-734 naprawia ta sama zmiana w LDA. Przy wpisywaniu sprawdzono próg na wine i breast_cancer: bez skalowania cech psułby float32. |
 | 2026-12-25 | F5.9: Z-219. Domyślne `n_epochs=30` w `recommender` w tabeli F5 i na początku promptu F5.10 jako osobny commit z testem, czyli kolejny wyjątek od typu R. W F5.9-C jako znane. F5.10 sprawdza też D-172. | Właściciel przyjął Z-219 i wskazał F5.10 (D-172). Zmiana jest mała, a idzie przed sondą, żeby punkt kontrolny zmierzył stan po niej. |
 | 2026-12-25 | Punkt kontrolny F5 (F5.10): szkic F6 zastąpiony tabelą F6.0–F6.9 (§4) i sekcją „Faza F6” w §6 z promptami S, T, N, T+N, przeglądami C i punktem kontrolnym F6.9. K-719 w F6.1, K-737–K-762 i starsze K danych w F6.2–F6.8. Część F6 z Z-191 w F6.4N, F6.5N i F6.7N, część F7 w szkicu F7. Extra `data` w F6.4, bo testy zdjęć potrzebują Pillow wcześniej niż loadery. §5.5: limit czasu dla `pytest -n 4 --dist loadfile`. | Właściciel przyjął propozycję punktu kontrolnego ze wszystkimi rekomendacjami (D-173–D-175). M4 osiągnięte. Sonda `data/` i `tokenizer/` znalazła 26 nowych K, w tym K-761 i K-762 przy pisaniu promptów. Zadania `core`, `amp` i `Trainer` nie są w F6 potrzebne, więc K-694–K-696 zostają w F7. |
+| 2026-12-25 | Nowe F6.0a (F) i F6.0a-C w tabeli F6 i w §6, między F6.0 a F6.1: `ignore_index` i `label_smoothing`, `feature_importances_`, `ConfusionMatrix`, `sin` i `cos`, `DBSCAN`, pooling 1D. W szkicu F7 EMA wag jako callback, padding w `Trainer` i `ceil_mode` w poolingu 1D. W szkicu F8 dwukierunkowe RNN na początku. | Polecenie właściciela po przeglądzie braków w zakończonych segmentach (D-176). Zaległości zamkniętych faz idą przed F6.1, a reszta do faz, które jej potrzebują. |
