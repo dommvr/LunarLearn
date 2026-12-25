@@ -418,26 +418,30 @@ def check_fit_transform(contract, lunar):
 # ======================================================
 # GPU checks
 # ======================================================
-def _check_gpu(contract, lunar, containers):
+def check_gpu_matches_cpu(contract, lunar):
+    """Tensors on the GPU give GPU results that match float32 results on the CPU."""
     lunar.set_dtype("float32")
     expected = _outputs(contract, contract.fitted(), _tensor(contract.X))
     lunar.use_gpu(warmup=False)
-    for make in containers:
-        estimator = contract.fit(make(contract.X), contract.targets(make))
-        actual = _outputs(contract, estimator, make(contract.X))
-        _assert_same(actual, expected, rtol=contract.rtol, atol=contract.atol)
-
-
-def check_gpu_matches_cpu(contract, lunar):
-    """Tensors on the GPU give GPU results that match float32 results on the CPU."""
-    _check_gpu(contract, lunar, [_tensor])
+    actual = _outputs(contract, contract.fitted(), _tensor(contract.X))
+    _assert_same(actual, expected, rtol=contract.rtol, atol=contract.atol)
 
 
 def check_gpu_input_containers(contract, lunar):
-    """CuPy arrays and host data, i.e. NumPy arrays and lists, work on the GPU like tensors."""
+    """CuPy arrays and host data, i.e. NumPy arrays and lists, work on the GPU like tensors.
+
+    The reference is computed on the GPU too, because the same seed gives random models other
+    draws on the CPU (D-155).
+    """
     import cupy
 
-    _check_gpu(contract, lunar, [cupy.asarray, np.array, np.ndarray.tolist])
+    lunar.set_dtype("float32")
+    lunar.use_gpu(warmup=False)
+    expected = _outputs(contract, contract.fitted(), _tensor(contract.X))
+    for make in (cupy.asarray, np.array, np.ndarray.tolist):
+        estimator = contract.fit(make(contract.X), contract.targets(make))
+        actual = _outputs(contract, estimator, make(contract.X))
+        _assert_same(actual, expected, rtol=contract.rtol, atol=contract.atol)
 
 
 def check_device_mismatch(contract, lunar):
@@ -582,6 +586,28 @@ _INVERTIBLE = ("transform", "inverse_transform")
 # The state of these classes is Python numbers, which are on no device. They work after a
 # switch, see test_models_without_arrays_work_on_both_devices.
 _WITHOUT_ARRAYS = frozenset({"check_model_device"})
+# Bootstrap samples come from the generator of the device, so the same seed gives other trees.
+_RANDOM = frozenset({"check_gpu_matches_cpu"})
+
+
+def _ensemble(name, y, xfail, **options):
+    task = CLASSIFICATION if name.endswith("Classifier") else REGRESSION
+    methods = ("predict", "predict_proba") if task == CLASSIFICATION else ("predict",)
+    # A few trees are enough to check inputs, and every node reads values from the GPU.
+    kwargs = {"n_estimators": 3}
+    return Contract(
+        name, f"ensemble.{name}", task, _X, y, kwargs, methods, xfail=xfail, **options
+    )
+
+
+_FOREST_XFAIL = {
+    "check_wrong_dimensions": "K-659",
+    "check_feature_count": "K-659",
+    "check_non_finite_data": "K-659",
+    "check_wrong_y": "K-659",
+    "check_device_mismatch": "K-659",
+    "check_model_device": "K-702",
+}
 
 REGISTRY = (
     _preprocessing("StandardScaler", methods=_INVERTIBLE),
@@ -629,5 +655,56 @@ REGISTRY = (
         _X[:, 0] - 0.02 * _X[:, 1] + 2,
         # Leaves of two samples: their means show errors that single samples would hide.
         kwargs={"min_samples_leaf": 2},
+    ),
+    _ensemble(
+        "RandomForestClassifier",
+        np.array([1, 0, 2, 1, 0, 2]),
+        {**_FOREST_XFAIL, "check_labels": "K-658"},
+        skip=_RANDOM,
+    ),
+    _ensemble(
+        "RandomForestRegressor", _X[:, 0] - 0.02 * _X[:, 1] + 2, _FOREST_XFAIL, skip=_RANDOM
+    ),
+    _ensemble(
+        "GradientBoostingClassifier",
+        np.array([1, 0, 0, 1, 0, 1]),
+        {
+            "check_wrong_y": "K-659",
+            "check_labels": "K-658",
+            "check_fractional_labels": "K-659",
+            "check_device_mismatch": "K-659",
+        },
+    ),
+    _ensemble(
+        "GradientBoostingRegressor",
+        _X[:, 0] - 0.02 * _X[:, 1] + 2,
+        {
+            "check_wrong_dimensions": "K-659",
+            "check_wrong_y": "K-659",
+            "check_device_mismatch": "K-659",
+        },
+    ),
+    _ensemble(
+        "AdaBoostClassifier",
+        np.array([1, 0, 2, 1, 0, 2]),
+        {
+            "check_wrong_dimensions": "K-659",
+            "check_non_finite_data": "K-659",
+            "check_wrong_y": "K-659",
+            "check_labels": "K-658",
+            # It draws samples today, but SAMME with weights is not random.
+            "check_gpu_matches_cpu": "K-668",
+            "check_device_mismatch": "K-659",
+        },
+    ),
+    _ensemble(
+        "AdaBoostRegressor",
+        _X[:, 0] - 0.02 * _X[:, 1] + 2,
+        {
+            "check_wrong_dimensions": "K-659",
+            "check_wrong_y": "K-659",
+            "check_device_mismatch": "K-659",
+        },
+        skip=_RANDOM,
     ),
 )

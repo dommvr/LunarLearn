@@ -59,6 +59,17 @@ def parity(n_bits, copies=1):
     return X, (X.sum(axis=1) % 2).astype(np.int64)
 
 
+def ranked_features():
+    """Return data in which every feature gives a worse best split than the one before it."""
+    # Feature k has the classes in order, except that k samples of class 1 come first.
+    n = 40
+    y = np.repeat([0, 1], n // 2)
+    X = np.stack([np.arange(float(n))] * 8, axis=1)
+    for k in range(8):
+        X[n - k :, k] -= 2 * n
+    return X, y
+
+
 # ======================================================
 # References
 # ======================================================

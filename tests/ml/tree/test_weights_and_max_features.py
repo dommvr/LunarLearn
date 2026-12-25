@@ -20,6 +20,7 @@ from tests.ml.tree.tree_checks import (
     fit,
     new_points,
     nodes,
+    ranked_features,
     reference,
     structure,
     tensor,
@@ -221,21 +222,10 @@ def test_weights_gpu(lunar, gpu, name):
 # ======================================================
 # max_features
 # ======================================================
-def _ranked():
-    """Return data in which every feature gives a worse best split than the one before it."""
-    # Feature k has the classes in order, except that k samples of class 1 come first.
-    n = 40
-    y = np.repeat([0, 1], n // 2)
-    X = np.stack([np.arange(float(n))] * 8, axis=1)
-    for k in range(8):
-        X[n - k :, k] -= 2 * n
-    return X, y
-
-
 @pytest.mark.parametrize("name", NAMES)
 def test_ranked_features(lunar, name):
     # test_number_of_candidates needs this order: among features k, ..., 7 the best one is k.
-    X, y = _ranked()
+    X, y = ranked_features()
     for k in range(7):
         reference(name, X[:, k:], y, max_depth=1)  # no ties
         for order in (range(k, 8), range(7, k - 1, -1)):
@@ -254,7 +244,7 @@ def test_number_of_candidates(lunar, max_features, count):
     # The best of `count` different candidates is never one of the last count - 1 features, and
     # all the others can be the best one. The rarest result has a probability of at least 1/70,
     # so 500 trees miss it with a probability below 1e-3.
-    X, y = map(tensor, _ranked())
+    X, y = map(tensor, ranked_features())
     model = build(REGRESSOR, max_depth=1, max_features=max_features)
     lunar.set_seed(0)
     trees = 500 if count < 8 else 20
@@ -324,6 +314,61 @@ def test_wrong_max_features(lunar, name, max_features):
     X, y = data(name, n=20)
     with pytest.raises(ValueError, match="max_features"):
         fit(name, X, y, max_features=max_features)
+
+
+@pytest.mark.xfail(strict=True, reason="K-724")
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("max_features", [np.int64(2), np.int32(1), np.float32(0.5)])
+def test_numpy_max_features(lunar, name, max_features):
+    X, y = data(name)
+
+    def tree(value):
+        lunar.set_seed(5)
+        return structure(fit(name, X, y, max_features=value, max_depth=4))
+
+    assert tree(max_features) == tree(max_features.item())
+
+
+@pytest.mark.xfail(strict=True, reason="K-724")
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("max_features", [0, -3, np.int64(0)])
+def test_max_features_below_one(lunar, name, max_features):
+    X, y = data(name, n=20)
+    with pytest.raises(ValueError, match="max_features"):
+        fit(name, X, y, max_features=max_features)
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("wrong", ["sample_weight", "max_features"])
+@pytest.mark.parametrize(
+    "name",
+    [pytest.param(CLASSIFIER, marks=pytest.mark.xfail(strict=True, reason="K-723")), REGRESSOR],
+)
+def test_failed_fit_keeps_the_model(lunar, request, name, wrong, device):
+    # Arguments are checked before the first attribute changes (D-162). Otherwise the old tree
+    # would answer with the new classes.
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+        lunar.set_dtype("float32")
+    X, y = np.arange(9.0)[:, None], np.repeat([0, 1, 2], 3)
+    model = fit(name, X, y)
+    methods = ("predict", "predict_proba") if name == CLASSIFIER else ("predict",)
+
+    def state():
+        result = [np.array(_as_numpy(getattr(model, method)(tensor(X)))) for method in methods]
+        return [*result, np.array(_as_numpy(model.classes_))] if name == CLASSIFIER else result
+
+    expected = state()
+    weights = None
+    if wrong == "sample_weight":
+        weights = tensor([1.0, 1, 1, -1, 1, 1])
+    else:
+        model.max_features = "half"
+    with pytest.raises(ValueError, match=wrong):
+        model.fit(tensor(np.ones((6, 2))), tensor([7, 9, 7, 9, 7, 9]), sample_weight=weights)
+    for actual, values in zip(state(), expected, strict=True):
+        np.testing.assert_array_equal(actual, values)
 
 
 @pytest.mark.parametrize("name", NAMES)

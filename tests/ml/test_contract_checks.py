@@ -283,6 +283,28 @@ def test_gpu_checks_detect_damage(lunar, gpu, damage):
         checks.check_model_device(contract, lunar)
 
 
+def _wrong_cupy_arrays(self, values, dtype=None):
+    from lunarlearn.core import Tensor
+    from lunarlearn.core.backend import backend
+
+    array = _Reference._array(self, values, dtype)
+    source_is_cupy = not isinstance(values, Tensor) and backend.is_array(values)
+    # Reversed features, as if the memory of the array had another order.
+    if source_is_cupy and backend.device_of(values) == "gpu" and array.ndim == 2:
+        return array[:, ::-1]
+    return array
+
+
+@pytest.mark.gpu
+def test_gpu_checks_detect_misread_cupy_arrays(lunar, gpu):
+    # Tensors, NumPy arrays and lists are read correctly, so only the containers show the damage.
+    contract = _contract(type("Damaged", (_Transformer,), {"_array": _wrong_cupy_arrays}))
+    checks.check_gpu_matches_cpu(contract, lunar)
+    lunar.use_cpu()
+    with pytest.raises(AssertionError):
+        checks.check_gpu_input_containers(contract, lunar)
+
+
 def test_wrong_check_name_in_the_registry():
     contract = Contract("typo", _Clusterer, checks.CLUSTERING, _X, xfail={"check_typo": "K-000"})
     with pytest.raises(ValueError, match="check_typo"):

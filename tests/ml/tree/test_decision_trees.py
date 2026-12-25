@@ -402,6 +402,30 @@ def test_units_of_the_targets_do_not_matter(lunar, scale):
     )
 
 
+@pytest.mark.xfail(strict=True, reason="K-722")
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("scale", [2.0**-83, 2.0**83], ids=["2^-83", "2^83"])
+@pytest.mark.parametrize("weighted", [False, True])
+def test_extreme_units_of_float32_targets(lunar, request, weighted, scale, device):
+    # The squares of sums near 1e-25 and 1e25 are outside float32. A power of two changes no
+    # digit of y, so even the ties of a full tree must be resolved in the same way (D-161).
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+    _use(lunar, device)
+    lunar.set_dtype("float32")
+    X, y = data(REGRESSOR, n=60)
+    weights = np.random.default_rng(104).uniform(0.1, 3, 60) if weighted else None
+    expected = fit(REGRESSOR, X, y, weights)
+    model = fit(REGRESSOR, X, scale * y, weights)
+    assert len(nodes(expected)) == 119  # a full tree
+    assert structure(model) == structure(expected)
+    np.testing.assert_allclose(
+        [node.value / scale for node in nodes(model)],
+        [node.value for node in nodes(expected)],
+        rtol=1e-6, atol=1e-7,
+    )
+
+
 # ======================================================
 # Ties
 # ======================================================
@@ -426,6 +450,23 @@ def test_ties_between_features_take_the_first(lunar, request, name, device):
     X, y = np.stack([ascending, ascending[::-1]], axis=1), np.array([0, 0, 0, 1])
     assert structure(fit(name, X, y)) == [(0, 2.5), None, None]
     assert structure(fit(name, X[::-1].copy(), y)) == [(0, 0.5), None, None]
+
+
+def test_whole_targets_keep_exact_ties(lunar):
+    # Both features separate the negative targets from the positive ones, but add them in another
+    # order. Sums of whole numbers are exact, so the scores are equal and the first feature wins.
+    # Scaled targets must stay exact too: y / 7 would be rounded, and the order would matter.
+    lunar.set_dtype("float32")
+    rng = np.random.default_rng(0)
+    for _ in range(20):
+        half = rng.integers(5, 8, 10)
+        half[0] = 7
+        y = np.concatenate([-half, half])  # the mean is exactly 0
+        X = np.stack(
+            [np.append(rng.permutation(10), 10 + rng.permutation(10)) for _ in range(2)], axis=1
+        )
+        model = fit(REGRESSOR, X.astype(np.float64), y, max_depth=1)
+        assert structure(model) == [(0, 9.5), None, None]
 
 
 @pytest.mark.parametrize("device", _DEVICES)
