@@ -47,12 +47,19 @@ class DecisionTreeRegressor(BaseDecisionTree, RegressorMixin):
 
     def _summarize(self, y, weights):
         """
-        Return the mean of y and the weighted centered targets (1, n).
+        Return the mean of y and the weighted, centered and scaled targets (1, n).
 
         The variance E[y^2] - E[y]^2 subtracts two large numbers if y has an offset. For y near
         1e4 they are near 1e8, where neighboring float32 values differ by 8. Centered targets
         have the same variance and no offset, so all digits describe the differences.
+
+        The targets are also divided by a power of two near the largest one. The score of a
+        split has their squares, and in float32 the square of 1e25 is infinite and the square
+        of 1e-25 is 0. All scores would then be equal. A common factor does not change which
+        split is the best, so the unit of y does not matter.
         """
+        xp = backend.xp
+
         def mean(values):
             return values.mean() if weights is None else (weights * values).sum() / weights.sum()
 
@@ -60,6 +67,11 @@ class DecisionTreeRegressor(BaseDecisionTree, RegressorMixin):
         centered = y - rough
         # mean(y) = m + mean(y - m) for every m. The second term is the rounding error of m.
         value = float(rough + mean(centered))
+        # |centered| <= max = m * 2^exponent with 1/2 <= m < 1. Division by a power of two only
+        # changes the exponents. Division by max itself would round the targets, and exact ties
+        # between splits would be lost.
+        _, exponent = xp.frexp(xp.abs(centered).max())
+        centered = xp.ldexp(centered, -exponent)
         targets = centered if weights is None else weights * centered
         return value, targets[None, :]
 

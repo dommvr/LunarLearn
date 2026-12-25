@@ -402,7 +402,6 @@ def test_units_of_the_targets_do_not_matter(lunar, scale):
     )
 
 
-@pytest.mark.xfail(strict=True, reason="K-722")
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("scale", [2.0**-83, 2.0**83], ids=["2^-83", "2^83"])
 @pytest.mark.parametrize("weighted", [False, True])
