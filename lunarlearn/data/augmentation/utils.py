@@ -99,32 +99,39 @@ def _grid_sample_chw(img, grid_y, grid_x, mode="bilinear", padding="zeros"):
     xp = backend.get_array_module(img, grid_y, grid_x)
     C, H, W = img.shape
 
-    def sample(yy, xx):
-        pixels = img[:, xp.clip(yy, 0, H - 1), xp.clip(xx, 0, W - 1)]  # (C, Hout, Wout)
-        if padding == "border":
-            return pixels
-        # Each neighbour outside the image is 0 on its own. where() also drops a NaN of the
-        # edge pixel read there, while NaN * 0 would stay NaN.
-        inside = (yy >= 0) & (yy < H) & (xx >= 0) & (xx < W)
-        return xp.where(inside, pixels, xp.zeros((), dtype=img.dtype))
+    # With "zeros", a border of one zero pixel stands for everything outside the image. Every
+    # index is then limited to the bordered image, so each neighbour outside reads 0 on its
+    # own, without a mask for each of the four neighbours.
+    edge = 0 if padding == "border" else 1
+    pixels = (pad_chw(img, edge) if edge else img).reshape(C, -1)  # (C, H*W)
+    row = W + 2*edge
+
+    def rows(yy):
+        """Return the position of the first pixel of each row in the flat image."""
+        return (xp.clip(yy, -edge, H - 1 + edge) + edge) * row
+
+    def columns(xx):
+        return xp.clip(xx, -edge, W - 1 + edge) + edge
 
     if mode == "nearest":
-        return sample(xp.rint(grid_y).astype(xp.int64), xp.rint(grid_x).astype(xp.int64))
+        index = rows(xp.rint(grid_y).astype(xp.int64)) + columns(xp.rint(grid_x).astype(xp.int64))
+        return xp.take(pixels, index, axis=1)  # (C, Hout, Wout)
 
     # bilinear
     y0 = xp.floor(grid_y).astype(xp.int64)
     x0 = xp.floor(grid_x).astype(xp.int64)
-    y1 = y0 + 1
-    x1 = x0 + 1
 
     wy = grid_y - y0.astype(grid_y.dtype)
     wx = grid_x - x0.astype(grid_x.dtype)
 
+    top, bottom = rows(y0), rows(y0 + 1)
+    left, right = columns(x0), columns(x0 + 1)
+
     return (
-        sample(y0, x0) * ((1 - wy) * (1 - wx))
-        + sample(y0, x1) * ((1 - wy) * wx)
-        + sample(y1, x0) * (wy * (1 - wx))
-        + sample(y1, x1) * (wy * wx)
+        xp.take(pixels, top + left, axis=1) * ((1 - wy) * (1 - wx))
+        + xp.take(pixels, top + right, axis=1) * ((1 - wy) * wx)
+        + xp.take(pixels, bottom + left, axis=1) * (wy * (1 - wx))
+        + xp.take(pixels, bottom + right, axis=1) * (wy * wx)
     )
 
 
@@ -306,30 +313,28 @@ def _reflect_pad(img, r, axis):
 
 
 def _conv1d_h(img, k):
-    """Convolve the rows of (C, H, W) with an odd NumPy kernel. Borders are reflected."""
-    xp = backend.get_array_module(img)
-    C, H, W = img.shape
-    r = len(k) // 2
-    k = xp.asarray(k, dtype=img.dtype)
-    pad = _reflect_pad(img, r, axis=2)
-    out = xp.zeros_like(img)
-    for i in range(W):
-        window = pad[:, :, i:i+2*r+1]  # (C,H,K)
-        out[:, :, i] = xp.sum(window * k[None, None, :], axis=2)
+    """
+    Convolve the rows of (C, H, W) with an odd NumPy kernel. Borders are reflected.
+
+    Position i of the kernel multiplies the whole image shifted by i pixels:
+        out = sum_i k[i] * pad[:, :, i:i+W]
+    This takes 2r + 1 array operations, instead of one for each of the W columns.
+    """
+    W = img.shape[2]
+    pad = _reflect_pad(img, len(k) // 2, axis=2)
+    out = float(k[0]) * pad[:, :, :W]
+    for i in range(1, len(k)):
+        out += float(k[i]) * pad[:, :, i:i+W]
     return out
 
 
 def _conv1d_v(img, k):
-    """Convolve the columns of (C, H, W) with an odd NumPy kernel. Borders are reflected."""
-    xp = backend.get_array_module(img)
-    C, H, W = img.shape
-    r = len(k) // 2
-    k = xp.asarray(k, dtype=img.dtype)
-    pad = _reflect_pad(img, r, axis=1)
-    out = xp.zeros_like(img)
-    for i in range(H):
-        window = pad[:, i:i+2*r+1, :]  # (C,K,W)
-        out[:, i, :] = xp.sum(window * k[None, :, None], axis=1)
+    """Convolve the columns of (C, H, W) in the same way as _conv1d_h the rows."""
+    H = img.shape[1]
+    pad = _reflect_pad(img, len(k) // 2, axis=1)
+    out = float(k[0]) * pad[:, :H, :]
+    for i in range(1, len(k)):
+        out += float(k[i]) * pad[:, i:i+H, :]
     return out
 
 

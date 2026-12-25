@@ -669,16 +669,15 @@ class HistogramEqualize:
             )
 
         C, H, W = img.shape
-        out = xp.empty_like(img)
-        for c in range(C):
-            x = _clamp01(img[c]).ravel()
-            # Bin b holds [b / bins, (b + 1) / bins), and the last one also the value 1. The
-            # same index counts the pixels and reads the result, so both always agree.
-            idx = xp.minimum((x * self.bins).astype(xp.int64), self.bins - 1)
-            hist = xp.bincount(idx, minlength=self.bins)
-            cdf = xp.cumsum(hist).astype(img.dtype) / (H * W)
-            out[c] = cdf[idx].reshape(H, W)
-        return out
+        # Bin b holds [b / bins, (b + 1) / bins), and the last one also the value 1. The same
+        # index counts the pixels and reads the result, so both always agree.
+        idx = (_clamp01(img) * self.bins).astype(xp.int64)
+        xp.minimum(idx, self.bins - 1, out=idx)
+        # Channel c uses the bins c * bins, .., (c + 1) * bins - 1, so one pass counts them all.
+        idx += self.bins * xp.arange(C)[:, None, None]
+        hist = xp.bincount(idx.ravel(), minlength=C * self.bins).reshape(C, self.bins)
+        cdf = xp.cumsum(hist, axis=1).astype(img.dtype) / (H * W)
+        return cdf.ravel()[idx]
 
 
 # --------------------------------------------
@@ -1122,19 +1121,13 @@ class ElasticTransform:
             return img
         C, H, W = img.shape
 
-        # random displacement fields
-        dx = xp.asarray(np.random.normal(0.0, 1.0, size=(H, W)), dtype=img.dtype)
-        dy = xp.asarray(np.random.normal(0.0, 1.0, size=(H, W)), dtype=img.dtype)
+        # random displacement fields in x and y, blurred together as two channels: (2, H, W)
+        shift = xp.asarray(np.random.normal(0.0, 1.0, size=(2, H, W)), dtype=img.dtype)
 
         # smooth via gaussian blur (reuse our kernels)
         radius = max(1, int(3 * self.sigma))
         k = _gaussian_kernel1d(self.sigma, radius)
-
-        dx = _conv1d_v(_conv1d_h(dx[None, :, :], k), k)[0]
-        dy = _conv1d_v(_conv1d_h(dy[None, :, :], k), k)[0]
-
-        dx = dx * self.alpha
-        dy = dy * self.alpha
+        dx, dy = _conv1d_v(_conv1d_h(shift, k), k) * self.alpha
 
         ys = xp.arange(H, dtype=img.dtype)
         xs = xp.arange(W, dtype=img.dtype)
