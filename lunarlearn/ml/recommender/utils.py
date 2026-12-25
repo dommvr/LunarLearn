@@ -1,9 +1,15 @@
 from numbers import Integral
 
+import numpy as np
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import (
     _check_finite, _check_same_length, _to_column, _to_tensor, _whole_numbers,
 )
+
+# Number of updates from which row_scatter_add uses a flat index on NumPy. The measured break-even
+# is between 512 and 1024.
+_MIN_FLAT_SIZE = 1024
 
 
 def row_scatter_add(arr, idx, updates):
@@ -15,6 +21,14 @@ def row_scatter_add(arr, idx, updates):
         updates (ndarray): Values of shape (M,) or (M, K) on the same device.
     """
     xp = backend.get_array_module(arr)
+    # NumPy has a fast loop of add.at only for one-dimensional arrays. Number the entries of arr
+    # row by row, so that entry (i, j) is i * K + j, and add single numbers instead of rows.
+    # Building this index costs more than it saves for small batches, and always on CuPy.
+    if xp is np and arr.ndim == 2 and updates.size >= _MIN_FLAT_SIZE and arr.flags.c_contiguous:
+        width = arr.shape[1]
+        idx = (idx[:, None] * width + np.arange(width)).reshape(-1)  # (M, K) -> (M * K,)
+        arr = arr.reshape(-1)  # a view, so the sums go to the array of the caller
+        updates = updates.reshape(-1)
     xp.add.at(arr, idx, updates)
 
 
