@@ -31,6 +31,8 @@ CLASSIFIER, REGRESSOR = "AdaBoostClassifier", "AdaBoostRegressor"
 
 _SHARES = {2: (0.35, 0.65), 3: (0.2, 0.5, 0.3), 5: (0.14, 0.23, 0.26, 0.16, 0.21)}
 
+_K728 = pytest.mark.xfail(strict=True, reason="K-728")
+
 
 def _reference(X, y, max_depth=1, **kwargs):
     stump = DecisionTreeClassifier(max_depth=max_depth)
@@ -224,11 +226,22 @@ def test_bad_tree_is_not_added(lunar, monkeypatch, start):
     np.testing.assert_array_equal(output(model, X), plan[0])
 
 
-def test_repeated_tree_is_a_guess(lunar, monkeypatch):
+@pytest.mark.parametrize(
+    ("device", "dtype"),
+    [
+        ("cpu", "float64"),
+        pytest.param("cpu", "float32", marks=_K728),
+        pytest.param("gpu", "float32", marks=[pytest.mark.gpu, _K728]),
+    ],
+)
+def test_repeated_tree_is_a_guess(lunar, monkeypatch, device, dtype):
     # With learning_rate = 1 the new weights give the last tree exactly the error of a guess: its
     # wrong samples get the factor (1 - e) (K - 1) / e, so their share becomes 1 - 1/K. The same
     # tree again must therefore end the training, although rounding puts its error slightly below
-    # 1/2 for n = 13, 20 and 23.
+    # 1/2 for n = 13, 20 and 23 in float64 and for other n in float32.
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype(dtype)
     for n in range(7, 25):
         y = np.arange(n) % 2
         plan = np.append(1 - y[:3], y[3:])  # wrong on three samples

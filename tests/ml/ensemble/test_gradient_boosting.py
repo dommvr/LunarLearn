@@ -94,6 +94,36 @@ def test_certain_probabilities_stay_finite(lunar, dtype):
     np.testing.assert_array_equal(output(model, X), y)
 
 
+_K727 = pytest.mark.xfail(strict=True, reason="K-727")
+
+
+@pytest.mark.parametrize(
+    ("device", "dtype"),
+    [
+        ("cpu", "float64"),
+        pytest.param("cpu", "float32", marks=_K727),
+        pytest.param("gpu", "float32", marks=[pytest.mark.gpu, _K727]),
+    ],
+)
+def test_swapped_classes_swap_the_probabilities(lunar, device, dtype):
+    # The log-loss treats both classes alike: y -> 1 - y gives -F, so the probabilities swap.
+    # Near p = 1 the difference 1 - p loses digits, but p near 0 does not. Only data with such a
+    # leaf show it, and these have one: without the digits a probability changes by 1.
+    X, y = data((0.3, 0.7), seed=3)
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype(dtype)
+    kwargs = {"n_estimators": 20, "learning_rate": 1.0, "max_depth": 2, "min_samples_leaf": 5}
+    model, swapped = (fit(CLASSIFIER, X, labels, **kwargs) for labels in (y, 1 - y))
+    for points in (X, new_points()):
+        np.testing.assert_allclose(
+            output(swapped, points, "predict_proba")[:, ::-1],
+            output(model, points, "predict_proba"),
+            rtol=0,
+            atol=1e-6,
+        )
+
+
 def test_eps_limits_the_probabilities(lunar):
     X, y = np.arange(6.0)[:, None], np.array([0, 0, 0, 1, 1, 1])
     model = fit(CLASSIFIER, X, y, n_estimators=20, learning_rate=1.0, eps=0.01)
