@@ -487,7 +487,7 @@ Wyniki sondy i pomiary opisuje STATUS.md („Punkt kontrolny F5”, K-737–K-76
 |---|---|---|---|---|---|
 | F6.0 | S | Archiwum F5: zamknięte wpisy F5 z STATUS.md i prompty F5 z PLAN.md §6 bez zmian do `docs/archive/F5.md` (Z-223) | wiersze przeniesione 1:1 (skrypt porównujący) | — | Codex · medium |
 | F6.0a | F | Uzupełnienie zamkniętych faz (D-176): `ignore_index` i `label_smoothing` w `CrossEntropy`, `feature_importances_` w `ml/tree` i `ml/ensemble`, metryka `ConfusionMatrix`, `ops.sin` i `ops.cos`, `DBSCAN`, `MaxPool1D` i `AveragePool1D`. Osobny commit na każdą część | torch, scikit-learn, gradient numeryczny | — | Codex · high, C: Claude Code · high |
-| F6.1 | T+N | `ml`: `fit` z nieskończonym stanem modelu daje ValueError (Z-220, D-174) | stan po `fit` sprawdzony w teście, scikit-learn dla przypadków poprawnych | K-719 | Codex · high, C: Claude Code · high |
+| F6.1 | T+N | `ml`: `fit` z nieskończonym stanem modelu daje ValueError (Z-220, D-174). Osobna para commitów: ważności cech drzewa regresji przy dużej średniej y w float32 (Z-225, D-177) | stan po `fit` sprawdzony w teście, scikit-learn dla przypadków poprawnych, niezmienność ważności przy przesunięciu y | K-719, K-763 | Codex · high, C: Claude Code · high |
 | F6.2 | T+N | `tokenizer`: EM w Unigram bez zaniku małych prawdopodobieństw, scalanie BPE wewnątrz kawałków wzorca, stan przed treningiem | suma po wszystkich segmentacjach, obliczenia ręczne, własna prosta pętla BPE | K-737–K-740, K-762 | Codex · high, C: Claude Code · high |
 | F6.3 | T+N | `data/dataloader`: podziały i `compute_channel_mean_std` | `sklearn.model_selection`, NumPy w float64 | K-741–K-744, K-761 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.4 | T, N | `data/dataloader`: zbiory, collate, `DataLoader`, pobieranie całej partii naraz (Z-191). Osobny commit: extra `data` w `pyproject.toml` (D-059) | obliczenia ręczne, własne składanie partii w NumPy, własności | K-745–K-748 | Codex · high, C: Claude Code · high |
@@ -589,6 +589,10 @@ węzeł kosztuje 2,67 ms z wagami wobec 1,93 ms przed F5.6N, gdy drzewa dostawa�
 Wyniki, remisy i kolejność losowań bez zmian. Blok `_BLOCK_SIZE` ma liczyć też ten wiersz. Zmierz `fit` na CPU i GPU, także dla większych danych. Zmiana zostaje według progów z AGENTS.md §6.1a, a bez zysku wystarczy zapis pomiaru.
 Do tego Z-218 (D-171): losowanie k-means++ bez odczytu hosta, `_init_centers_kmeanspp` w `ml/cluster/kmeans.py`. Dziś każde centrum czyta hosta dwa razy (suma i `random.choice`). Zamiast tego suma skumulowana kwadratów odległości w float64 i `searchsorted(cdf, u·cdf[-1], side="right")`,
 a przy sumie 0 równe prawdopodobieństwa przez `xp.where`. Próba na kopii: `fit` dla k = 50, 20 kroków, 2000×20, GTX 1060 115 → 82 ms, CPU bez zmian. Na CPU losowania zostają te same, na GPU przy tym samym ziarnie są inne (właściciel się zgodził, D-171).
+Do tego Z-227 (D-177): `DBSCAN` na CPU, `_neighbor_blocks` w `ml/cluster/dbscan.py`. Każdy blok liczy (C²).sum od nowa, choć C się nie zmienia. Policzyć raz i podać do `_squared_distances` w `ml/base.py` jako argument opcjonalny.
+Próba na kopii (i5-4460, float32): `fit` 8000×2 873 → 787 ms, 8000×20 629 → 537 ms, 4000×100 437 → 289 ms, GTX 1060 bez zmian, te same etykiety. Próg 20% z AGENTS.md §6.1a jest przekroczony tylko przy wielu cechach, a właściciel przyjął zmianę mimo to.
+Przed optymalizacjami `core/` małe zadanie T+N dla K-764 (Z-226, D-177): gradient `mean` i `nll_loss` dla wejścia float16 z ponad 65 504 elementami poza `autocast` jest dziś zerem, bo liczba elementów staje się inf w float16. Dzielić w float32 (`_scatter_sum_dtype`), a wynik zostawić w typie wejścia.
+Testy: 66 000 elementów, `mean`, `mean_squared_error`, `binary_cross_entropy`, `cross_entropy` i `nll_loss` wobec wzoru, CPU i `gpu`. Dla float32 i float64 wynik bitowo bez zmian i nie wolniej, bo z `mean` korzysta cała biblioteka.
 
 **Własne kernele CUDA dla wybranych operacji [PLAN]** (D-026). P: Claude Code · xhigh, E: Codex · xhigh.
 Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4.
@@ -1001,14 +1005,15 @@ Po przeglądzie „Następne zadanie” → F6.1.
 **Agent · effort:** Codex · high
 
 ```text
-Zadanie F6.1 (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-139, D-156, D-159, D-167, D-174, K-719 i punkt „K-719” w „Punkt kontrolny F5”.
-Zakres testów: tests/ml/ (wspólna tabela przypadków w nowym pliku tests/ml/test_nonfinite_state.py). Zakres naprawy: lunarlearn/ml/.
+Zadanie F6.1 (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-139, D-156, D-159, D-167, D-174, D-177, K-719, K-763 i punkt „K-719” w „Punkt kontrolny F5”.
+Dwa niezależne tematy, cztery commity: K-719 (commity 1 i 2) i K-763 (commity 3 i 4).
+Zakres testów: tests/ml/ (wspólna tabela przypadków K-719 w nowym pliku tests/ml/test_nonfinite_state.py, testy K-763 w tests/ml/tree/test_tree_importances.py i tests/ml/ensemble/test_ensemble_importances.py). Zakres naprawy: lunarlearn/ml/.
 
 Kontrakt (D-174): `fit` (i `partial_fit`), które kończy się nieskończonym stanem modelu (NaN albo inf w wagach, średnich, składowych, czynnikach), zgłasza `ValueError`. Komunikat podaje klasę, atrybut i radę: przeskaluj dane, zmniejsz `lr`, użyj float64.
 Po błędzie świeży obiekt daje przy `predict` i `transform` RuntimeError jak przed `fit`. Obiekt dopasowany wcześniej zachowuje poprzedni model.
 Wyjątek: GaussianNB z wariancją 0 daje NaN dopiero w prawdopodobieństwach, jak scikit-learn (D-167), i `fit` tego nie zgłasza. Średnia albo wariancja, która sama jest nieskończona, jest błędem także tam.
 
-COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają, oznacz xfail(strict=True, reason="K-719").
+COMMIT 1 — testy K-719, bez zmian w kodzie biblioteki. Testy, które padają, oznacz xfail(strict=True, reason="K-719").
 1. Cechy × 1e20 w float32, CPU i `gpu`: LinearRegression, Ridge, Lasso, ElasticNet, LogisticRegression, GaussianNB, PCA, IncrementalPCA, LDA, KMeans, MiniBatchKMeans, GaussianMixture. Dziś pierwsze siedem (na GPU także IncrementalPCA i LDA) kończy bez wyjątku, a trzy klastrowania dają
    niejasny `ValueError: probabilities contain NaN`. Każda ma dać ten sam rodzaj błędu z nazwą klasy. LDA na CPU daje dziś `LinAlgError`: też ValueError. NaN i inf w samych danych dalej zgłasza wspólna kontrola wejścia, z dotychczasowym komunikatem.
 2. Rozbieżny trening na zwykłych danych: LogisticRegression (`lr=1e3`, cechy rzędu 100), LinearSVC i LinearSVR (`lr` > 2/`reg`), MatrixFactorization (`lr=0.1`, jedna partia 2000 ocen, oceny rzędu 300), BiasedMF (`lr=0.5`, oceny rzędu 300).
@@ -1017,9 +1022,19 @@ COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają, oznacz
 5. Test pilnujący kompletności: każdy publiczny estymator z `lunarlearn.ml` jest w tabeli albo na jawnej liście wyjątków z powodem (np. drzewa, KNN, `DBSCAN` z F6.0a i skalery, których stan to wartości z danych).
 Kontrola czułości: kontrola tylko pierwszego atrybutu, kontrola tylko NaN bez inf, kontrola po nadpisaniu poprzedniego modelu, pominięta w `partial_fit`, pominięty bias, wyjątek dla GaussianNB rozszerzony na średnie.
 
-COMMIT 2 — naprawa. Jedna funkcja w ml/base.py, np. `_check_finite_state(estimator, **arrays)`, wzorowana na `_check_finite`. Zbiera warunek ze wszystkich tablic w jedną wartość i robi jeden odczyt hosta na `fit`. Wołają ją klasy z tabeli na końcu `fit`, przed przypisaniem stanu.
+COMMIT 2 — naprawa K-719. Jedna funkcja w ml/base.py, np. `_check_finite_state(estimator, **arrays)`, wzorowana na `_check_finite`. Zbiera warunek ze wszystkich tablic w jedną wartość i robi jeden odczyt hosta na `fit`. Wołają ją klasy z tabeli na końcu `fit`, przed przypisaniem stanu.
 Tam, gdzie trening zmienia wagi w miejscu, sprawdź wynik i przy błędzie przywróć poprzednie referencje. Nie sprawdzaj w pętli treningu. KMeans, MiniBatchKMeans i GaussianMixture muszą zgłosić błąd przed losowaniem centrów z nieskończonych odległości.
 Zmierz `fit` LinearRegression i GaussianNB przed i po (1000 × 20, CPU i GTX 1060). Wpis w STATUS.md: tabela klasa → komunikat.
+
+COMMIT 3 — testy K-763 (Z-225), bez zmian w kodzie biblioteki, xfail(strict=True, reason="K-763") tam, gdzie padają. W float32 `feature_importances_` drzewa regresji są niedokładne, gdy średnia y jest dużo większa od rozrzutu: 1e-2 przy średniej 1e6 i rozrzucie ok. 1.
+Od y odejmowana jest średnia zaokrąglona do float32, więc zostaje reszta r. `_impurity_decrease` przyjmuje S = 0, a wynik podziału zawiera wspólny dla wszystkich podziałów składnik ‖S‖²/W = W·r². Podziały są więc poprawne, a ważności nie.
+Wyrocznia to niezmienność: przesunięcie y o stałą nie zmienia ważności. Zaokrąglij y do wielokrotności 1/16, wtedy y i y + 1e6 są dokładne w float32. Dane bez remisów, `min_samples_leaf=20`.
+Przypadki: DecisionTreeRegressor bez wag i z `sample_weight`, RandomForestRegressor z tym samym ziarnem (`backend.set_seed` i `np.random.seed`), średnia 1e5 i 1e6, CPU i `gpu`. Tolerancja 2e-6 jak w dotychczasowych testach float32. Dodatkowo ważności dla y bez przesunięcia wobec scikit-learn.
+Bez AdaBoostRegressor i GradientBoosting: mają różnice do 2e-2, których ta poprawka nie usuwa. Prawdopodobnie przesunięcie zmienia w float32 same predykcje, a z nimi wagi próbek, reszty i kolejne drzewa (niesprawdzone).
+
+COMMIT 4 — naprawa K-763 w `_summarize` (`ml/tree/decision_tree_regressor.py`). Policz `rest = mean(centered)` raz, użyj go w `value` i odejmij od `centered` przed skalowaniem. Bez nowego odczytu hosta. Popraw zdanie „S = 0 up to rounding” w docstringu `_impurity_decrease`, tak żeby mówiło, skąd to wynika.
+Na kopii przegląd F6.0a-C zmierzył po poprawce najwyżej 6e-8, także z wagami i w lesie, na CPU i GTX 1060. Zmierz `fit` drzewa regresji przed i po (300 i 2000 próbek, CPU i GTX 1060).
+Kontrola czułości: reszta odjęta tylko od `value`, reszta liczona bez wag.
 ```
 
 ##### F6.1-C — przegląd krzyżowy (zalecany)
@@ -1027,7 +1042,7 @@ Zmierz `fit` LinearRegression i GaussianNB przed i po (1000 × 20, CPU i GTX 106
 **Agent · effort:** Claude Code · high
 
 ```text
-Przegląd krzyżowy zadania F6.1 na gałęzi rework: nieskończony stan po `fit` w `ml` (K-719, D-174). Zmiany napisał inny agent.
+Przegląd krzyżowy zadania F6.1 na gałęzi rework: nieskończony stan po `fit` w `ml` (K-719, D-174) i ważności cech drzewa regresji (K-763, D-177). Zmiany napisał inny agent.
 Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F6” w §6 i prompt F6.1. Zakres: commity z `git log --oneline --grep="^F6.1:"`.
 
 Oprócz punktów szablonu sprawdź:
@@ -1035,6 +1050,7 @@ Oprócz punktów szablonu sprawdź:
 2. Fałszywe błędy: poprawne modele ze skrajnymi, ale skończonymi wagami.
 3. Stan po nieudanym `fit` i `partial_fit`: poprzedni model, `score`, ponowny udany `fit`.
 4. Koszt kontroli na GPU i liczbę odczytów hosta w `fit`.
+5. K-763: `feature_importances_` drzewa i lasu regresji w float32 dla losowych przesunięć y do 3e6, wag i jednostek, wobec ważności zliczonych z gotowego drzewa w float64. Podziały i predykcje wobec stanu sprzed naprawy: różnice tylko z zaokrągleń i remisów.
 ```
 
 #### F6.2 — `tokenizer`: Unigram i BPE (T+N)
@@ -1416,7 +1432,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 
 Dodatkowo:
 - sprawdź kryterium fazy F6 (§4): każda publiczna klasa i funkcja z `lunarlearn.data` i `lunarlearn.tokenizer` uruchomiona na CPU i GPU własnym skryptem poza repo, wynik wobec wyroczni albo własności jako tabela. Protokół sondy opisuje „Punkt kontrolny F5” w STATUS.md;
-- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719 i K-737–K-762 są zamknięte, a D-173–D-175 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
+- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762 i K-763 są zamknięte, a D-173–D-175, D-177 pkt 1 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
 - jeden przebieg od danych do modelu na CPU i GPU: zbiór ze zdjęciami z dysku, augmentacja, `DataLoader`, mixup, krótki trening małej CNN, oraz tekst, BPE, `PackedSequenceDataset` i mały GPT. Porównaj czas epoki z pomiarami z „Punkt kontrolny F5” (Z-191);
 - sprawdź wynik zmian ziarna: czy przykłady M1–M3 w `examples/` dalej osiągają progi (M1 lokalnie, M2 i M3 tylko, jeśli jest pod);
 - oceń, czy kontrakt D-173 ograniczył liczbę zadań „a”, i czy opcjonalne przeglądy C były potrzebne;
@@ -1614,3 +1630,4 @@ Commit: "W{n}: ...".
 | 2026-12-25 | F5.9: Z-219. Domyślne `n_epochs=30` w `recommender` w tabeli F5 i na początku promptu F5.10 jako osobny commit z testem, czyli kolejny wyjątek od typu R. W F5.9-C jako znane. F5.10 sprawdza też D-172. | Właściciel przyjął Z-219 i wskazał F5.10 (D-172). Zmiana jest mała, a idzie przed sondą, żeby punkt kontrolny zmierzył stan po niej. |
 | 2026-12-25 | Punkt kontrolny F5 (F5.10): szkic F6 zastąpiony tabelą F6.0–F6.9 (§4) i sekcją „Faza F6” w §6 z promptami S, T, N, T+N, przeglądami C i punktem kontrolnym F6.9. K-719 w F6.1, K-737–K-762 i starsze K danych w F6.2–F6.8. Część F6 z Z-191 w F6.4N, F6.5N i F6.7N, część F7 w szkicu F7. Extra `data` w F6.4, bo testy zdjęć potrzebują Pillow wcześniej niż loadery. §5.5: limit czasu dla `pytest -n 4 --dist loadfile`. | Właściciel przyjął propozycję punktu kontrolnego ze wszystkimi rekomendacjami (D-173–D-175). M4 osiągnięte. Sonda `data/` i `tokenizer/` znalazła 26 nowych K, w tym K-761 i K-762 przy pisaniu promptów. Zadania `core`, `amp` i `Trainer` nie są w F6 potrzebne, więc K-694–K-696 zostają w F7. |
 | 2026-12-25 | Nowe F6.0a (F) i F6.0a-C w tabeli F6 i w §6, między F6.0 a F6.1: `ignore_index` i `label_smoothing`, `feature_importances_`, `ConfusionMatrix`, `sin` i `cos`, `DBSCAN`, pooling 1D. W szkicu F7 EMA wag jako callback, padding w `Trainer` i `ceil_mode` w poolingu 1D. W szkicu F8 dwukierunkowe RNN na początku. | Polecenie właściciela po przeglądzie braków w zakończonych segmentach (D-176). Zaległości zamkniętych faz idą przed F6.1, a reszta do faz, które jej potrzebują. |
+| 2026-12-25 | F6.0a-C: Z-225–Z-227. K-763 w tabeli F6 i w prompcie F6.1 jako osobna para commitów, punkt w F6.1-C i na liście F6.9. W szkicu F8: K-764 jako małe T+N przed optymalizacjami `core/` i szybszy `DBSCAN` obok Z-218. | Właściciel przyjął wszystkie trzy propozycje (D-177). F6.1 i tak zmienia `ml/`, a K-764 i `DBSCAN` nie są pilne: float16 poza `autocast` nie jest używany w bibliotece, a zysk jest tylko na CPU. |
