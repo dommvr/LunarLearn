@@ -493,7 +493,7 @@ Wyniki sondy i pomiary opisuje STATUS.md („Punkt kontrolny F5”, K-737–K-76
 | F6.3 | T+N | `data/dataloader`: podziały i `compute_channel_mean_std` | `sklearn.model_selection`, NumPy w float64 | K-741–K-744, K-761 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.4 | T, N | `data/dataloader`: zbiory, collate, `DataLoader`, pobieranie całej partii naraz (Z-191). Osobny commit: extra `data` w `pyproject.toml` (D-059) | obliczenia ręczne, własne składanie partii w NumPy, własności | K-745–K-748 | Codex · high, C: Claude Code · high |
 | F6.5 | T, N | `data/augmentation`: `base.py`, obrazy, `mixup_batch` i `cutmix_batch`, zdjęcia z dysku na GPU | torch (`grid_sample`, `conv2d`), wzory, własności | K-750–K-753, K-755 (obrazy), K-757 | Codex · high, C: Claude Code · high |
-| F6.6 | T+N | `data/augmentation`: szeregi czasowe, tabele, tekst. Osobna para commitów: tokeny specjalne w Unigram (Z-231, D-181) | wzory, NumPy, własności | K-749, K-754, K-755 (szeregi i tabele), K-756, K-780 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F6.6 | T+N | `data/augmentation`: szeregi czasowe, tabele, tekst. Osobne commity w `tokenizer`: tokeny specjalne w Unigram (Z-231, D-181), błędy z F6.2-C i szybsze kodowanie BPE (Z-232, Z-233, D-182) | wzory, NumPy, własności, pętla BPE | K-749, K-754, K-755 (szeregi i tabele), K-756, K-780–K-784 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.7 | T, N | `data/synthetic`: 34 generatory i podział interakcji | definicja generatora, `sklearn.datasets.make_*` tam, gdzie jest odpowiednik, zgodność etykiet z danymi | K-030, K-225, K-227–K-229, K-758, K-759 | Codex · high, C: Claude Code · high |
 | F6.8 | T, N | `data/datasets`: loadery na lokalnych plikach, MD5, cache, adresy, formaty, `WordNetSynonyms` | małe pliki utworzone w teście, `sklearn.datasets` dla zbiorów z pakietu | K-059, K-442, K-760, Z-059, Z-077 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.9 | R | Punkt kontrolny F6 → rozpisanie F7 | | | Claude Code · xhigh |
@@ -1313,14 +1313,14 @@ Oprócz punktów szablonu sprawdź:
 5. Mixup i cutmix ze stratą CrossEntropy z miękkimi etykietami w krótkim treningu.
 ```
 
-#### F6.6 — augmentacja szeregów, tabel i tekstu, tokeny specjalne w Unigram (T+N)
+#### F6.6 — augmentacja szeregów, tabel i tekstu, poprawki `tokenizer` (T+N)
 
 **Agent · effort:** Codex · high
 
 ```text
-Zadanie F6.6 (typ T+N: najpierw commit z testami, potem commit z naprawą, a na końcu osobna para commitów dla K-780). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-173 (pkt 1–4 i 9), D-181, K-749, K-754, K-755, K-756 i K-780.
-Zakres testów: tests/data/augmentation/test_time.py, test_tabular.py i test_text.py. Zakres naprawy: lunarlearn/data/augmentation/time.py, tabular.py, text.py i ich pomocniki w utils.py. Losowanie na hoście i kontrola etykiet mixup są już w utils.py po F6.5N. Tylko dla K-780: tests/tokenizer/ i lunarlearn/tokenizer/unigram.py.
-Jeśli testy samych tabel znajdą więcej niż ok. 6 nowych K, zrób tylko COMMIT 1 i zgłoś propozycję podziału naprawy. Pary commitów K-780 to nie dotyczy.
+Zadanie F6.6 (typ T+N: najpierw commit z testami, potem commit z naprawą, a na końcu osobne commity w `tokenizer`: para dla K-780, para dla K-781–K-784 i „speed up”). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-173 (pkt 1–4 i 9), D-181, D-182, K-749, K-754, K-755, K-756 i K-780–K-784.
+Zakres testów: tests/data/augmentation/test_time.py, test_tabular.py i test_text.py. Zakres naprawy: lunarlearn/data/augmentation/time.py, tabular.py, text.py i ich pomocniki w utils.py. Losowanie na hoście i kontrola etykiet mixup są już w utils.py po F6.5N. Tylko dla K-780–K-784 i przyspieszenia BPE: tests/tokenizer/ i lunarlearn/tokenizer/.
+Jeśli testy samych tabel znajdą więcej niż ok. 6 nowych K, zrób tylko COMMIT 1 i zgłoś propozycję podziału naprawy. Commitów w `tokenizer` to nie dotyczy.
 
 COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają, oznacz xfail(strict=True) z właściwym K.
 1. Wspólna tabela transformacji (szereg (T,) i (C, T), wiersz (F,), tekst, numery tokenów): kształt, typ, urządzenie wejścia, wejście bez zmian, `p=0`, powtarzalność po `set_seed`, zgodność CPU i GPU, NaN przechodzi.
@@ -1346,6 +1346,20 @@ K-780, osobna para commitów (testy, potem naprawa) po augmentacji. Tekst `<pad>
 - Testy: `decode(encode(x)) == x` i brak numerów specjalnych w `encode(x)` dla „ab<eos>cd” po treningu (`vocab_size=200`, `max_iters=8`) na pięciu zdaniach „abcd xyz qrst” i jednym „<poems>” (dziś „abcd”), dla czterech napisów w korpusie i w tekście oraz po zapisie i odczycie.
   `forward_backward` wobec wyliczenia segmentacji, gdy zdanie zawiera `<eos>`: token specjalny nie dostaje liczności. Oba ustawienia `add_special_tokens`, z `add_bos` i `add_eos` i bez nich.
 - Kontrola czułości: pominięcie warunku osobno w `_init_vocab`, `_forward` i `encode`, warunek działający także przy `add_special_tokens=False`, `add_eos` bez sprawdzenia tego ustawienia.
+
+K-781–K-784, druga osobna para commitów (testy, potem naprawa) po K-780 (D-182).
+- K-781, `PRESETS["code"]`: identyfikator to `[^\W\d]\w*` zamiast `[A-Za-z_]\w*`, więc litery spoza ASCII nie giną. Tekst ASCII dzieli się tak jak dotąd. Test: połączone kawałki odtwarzają „x = "żółw 你好"”, a podział kodu w ASCII jest taki jak przy starym wyrażeniu wpisanym w teście.
+- K-782, `_prepare_corpus`: zdania z napisu obcinaj przez `strip(" ")` zamiast `strip()`, a zdania z samych białych znaków dalej pomijaj. Tabulator z wcięcia trafia wtedy do słownika. Nie usuwaj obcinania całkiem: spacja po kropce dałaby kawałki z podwójnym znacznikiem („▁▁d”).
+  Test: trening na „if a:\n\tb = 1. \tc. d” z `wordpunct` i `gpt2`, cykl dla „\tb = 1” i brak kawałków zaczynających się od „▁▁”. Popraw docstring `train`.
+- K-783, `_normalize_text` w obu klasach: całe dopasowania z `finditer` (`m.group()`) zamiast `findall`. Test: wzorce `(\w)+|\s+` i `(\w+)|(\s+)`, silniki `re` i `regex`, trzy tokenizery, „ab cd” wraca bez zmian. Popraw też docstring `build_regex`, który odsyła do `findall()`.
+- K-784, `save` niewytrenowanego modelu → RuntimeError z radą, w obu klasach. Sprawdzaj to przed otwarciem pliku, żeby błąd nie skasował starego modelu. Test obejmuje istniejący plik, który zostaje bez zmian. BPE wytrenowany na pustym tekście dalej się zapisuje i wczytuje.
+- Modele BPE ze wzorcem `code` i Unigram trenowane na napisie ze wzorcem mogą po ponownym treningu dać inny wynik. Zapisz to w STATUS.md. Stare pliki dalej się wczytują, a wzorzec bierze się z pliku.
+- Kontrola czułości: każda z czterech poprawek cofnięta osobno (K-783 i K-784 w każdej klasie osobno), brak obcinania spacji, sprawdzenie w `save` po otwarciu pliku.
+
+Przyspieszenie BPE, osobny commit "F6.6: speed up …" po K-781–K-784 (Z-232, D-182). `_encode_chunk` przegląda cały kawałek po każdym scaleniu, więc bez wzorca czas rośnie z długością tekstu razy liczba scaleń.
+- Algorytm: kopiec par (numer scalenia, pozycja) i lista sąsiadów (`prev`, `next`). Zdejmij najmniejszy numer, a przy równych pozycję najbardziej z lewej. Pomiń wpis nieaktualny (symbol usunięty albo para się zmieniła), scal i dodaj dwie nowe pary z sąsiadami. Nowa para ma zawsze wyższy numer niż scalenie, które ją utworzyło, więc kolejność jest taka jak dotąd.
+- Numery tokenów muszą być identyczne z obecnymi: oba typy, z wzorcem i bez, powtórzenia („aaaa”), jeden znak, pusty tekst, `<unk>`. Porównaj z wersją sprzed zmiany na losowych konfiguracjach poza repo.
+- Pomiar (§6.1a) bez wzorca i z `gpt2`, 100 tys. i 1 mln znaków Tiny Shakespeare. Prototyp z F6.2-C (i5-4460, słownik 500): bez wzorca 100 tys. znaków 4,70 → 0,23 s, 1 mln 2,8 s, z `gpt2` 1 mln 0,49 → 0,37 s.
 ```
 
 ##### F6.6-C — przegląd krzyżowy (opcjonalny)
@@ -1353,7 +1367,7 @@ K-780, osobna para commitów (testy, potem naprawa) po augmentacji. Tekst `<pad>
 **Agent · effort:** Claude Code · high
 
 ```text
-Przegląd krzyżowy zadania F6.6 na gałęzi rework: augmentacja szeregów, tabel i tekstu (K-749, K-754–K-756, D-173) oraz tokeny specjalne w Unigram (K-780, D-181). Zmiany napisał inny agent.
+Przegląd krzyżowy zadania F6.6 na gałęzi rework: augmentacja szeregów, tabel i tekstu (K-749, K-754–K-756, D-173) oraz `tokenizer` (K-780–K-784, przyspieszenie BPE, D-181, D-182). Zmiany napisał inny agent.
 Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F6” w §6 i prompt F6.6. Zakres: commity z `git log --oneline --grep="^F6.6:"`.
 
 Oprócz punktów szablonu sprawdź:
@@ -1362,6 +1376,8 @@ Oprócz punktów szablonu sprawdź:
 3. Podział i składanie tekstu na kilku akapitach prawdziwego tekstu, także z wierszami i wieloma odstępami.
 4. Ta sama wartość na CPU i GTX 1060 przy tym samym ziarnie.
 5. K-780: cykl encode/decode w Unigram na losowych tekstach z napisami `<pad>`, `<unk>`, `<bos>` i `<eos>`, także sklejonymi i na początku zdania, dla kilku wzorców. Na tekście bez tych napisów model i numery jak przed zmianą.
+6. K-781–K-784: cykl encode/decode na kodzie z wcięciami i literami spoza ASCII, własne wzorce z grupami, `save` niewytrenowanego modelu na istniejący plik.
+7. Szybsze `encode` w BPE wobec wersji sprzed zmiany na losowych tekstach, wzorcach i słownikach, także z długimi powtórzeniami jednego znaku. Czas i pamięć dla 1 mln znaków.
 ```
 
 #### F6.7 — generatory danych syntetycznych (T)
@@ -1482,7 +1498,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 
 Dodatkowo:
 - sprawdź kryterium fazy F6 (§4): każda publiczna klasa i funkcja z `lunarlearn.data` i `lunarlearn.tokenizer` uruchomiona na CPU i GPU własnym skryptem poza repo, wynik wobec wyroczni albo własności jako tabela. Protokół sondy opisuje „Punkt kontrolny F5” w STATUS.md;
-- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762, K-763, K-770–K-777, K-779 i K-780 są zamknięte, a D-173–D-175, D-177 pkt 1, D-179, D-181 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
+- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762, K-763, K-770–K-777 i K-779–K-784 są zamknięte, a D-173–D-175, D-177 pkt 1, D-179, D-181, D-182 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
 - jeden przebieg od danych do modelu na CPU i GPU: zbiór ze zdjęciami z dysku, augmentacja, `DataLoader`, mixup, krótki trening małej CNN, oraz tekst, BPE, `PackedSequenceDataset` i mały GPT. Porównaj czas epoki z pomiarami z „Punkt kontrolny F5” (Z-191);
 - sprawdź wynik zmian ziarna: czy przykłady M1–M3 w `examples/` dalej osiągają progi (M1 lokalnie, M2 i M3 tylko, jeśli jest pod);
 - oceń, czy kontrakt D-173 ograniczył liczbę zadań „a”, i czy opcjonalne przeglądy C były potrzebne;
@@ -1685,3 +1701,4 @@ Commit: "W{n}: ...".
 | 2026-12-25 | F6.1-C: Z-229. Nowe F6.1a (T+N) w tabeli F6 i w §6, przed F6.2: K-770–K-777. | Właściciel przyjął Z-229 w pełnym zakresie (D-179). K-770 to regresja z F6.1, a pozostałe błędy są w tych samych plikach `ml/`. |
 | 2026-12-25 | F6.1a: Z-230. K-778 w szkicu F8, w małym zadaniu T+N z K-766, K-767 i K-769. | Właściciel przyjął Z-230 (D-180). Błąd wymaga wyjątku w środku kroku pod AMP, a nowy obiekt trenuje poprawnie, więc nie blokuje F6. |
 | 2026-12-25 | F6.2: Z-231. K-780 w tabeli F6 i w prompcie F6.6 jako osobna para commitów, punkt w F6.6-C, znane w F6.2-C i na liście F6.9. | Właściciel przyjął Z-231 i wskazał F6.6 (D-181). Błąd dotyczy tylko tekstu z napisami tokenów specjalnych, więc nie blokuje F6.3–F6.5. |
+| 2026-12-25 | F6.2-C: Z-232 i Z-233. K-781–K-784 (para commitów) i szybsze kodowanie BPE (osobny commit) w tabeli F6 i w prompcie F6.6, punkty w F6.6-C i na liście F6.9. | Właściciel przyjął obie propozycje i wskazał F6.6 (D-182). Błędy są drobne i dotyczą tych samych plików co K-780. |
