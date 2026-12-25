@@ -154,6 +154,56 @@ def test_classifier_formulas_by_hand(lunar, monkeypatch):
     np.testing.assert_array_equal(output(model, X), [0, 0, 1, 0, 1, 2])
 
 
+def test_probabilities_are_the_softmax_of_the_votes(lunar, monkeypatch):
+    # The trees of the test above have the weights log(2), log(4) and log(5.2). The softmax of the
+    # votes is then a ratio of products (D-163). Sample 0 has the votes 0: log(5.2), 1: log(2) and
+    # 2: log(4), so P = (5.2, 2, 4) / 11.2. Sample 3 has log(2) + log(5.2) for class 0 and log(4)
+    # for class 1. A class without votes has exp(0) = 1. scikit-learn divides the votes by the sum
+    # of all weights first, so its probabilities are closer to equal.
+    y = np.array([0, 1, 2, 0, 1, 2])
+    plan = [[1, 2, 0, 0, 1, 2], [2, 1, 2, 1, 1, 2], [0, 0, 1, 0, 1, 1]]
+    X = _plan_classifier(monkeypatch, y, plan)
+    probabilities = output(fit(CLASSIFIER, X, y, n_estimators=3), X, "predict_proba")
+    products = np.array(
+        [[5.2, 2, 4], [5.2, 4, 2], [2, 5.2, 4], [10.4, 4, 1], [1, 41.6, 1], [1, 5.2, 8]]
+    )
+    expected = products / products.sum(axis=1, keepdims=True)
+    np.testing.assert_allclose(probabilities, expected, rtol=1e-12)
+
+
+def test_large_votes_stay_finite_in_float32(lunar, monkeypatch):
+    # The first tree is wrong only on sample 0, so alpha = 100 log(3) = 110. exp(110) = 6e47 is
+    # above the largest float32, both as the factor of a sample weight and in the softmax.
+    lunar.set_dtype("float32")
+    y = np.array([0, 1, 0, 1])
+    X = _plan_classifier(monkeypatch, y, [[1, 1, 0, 1], [0, 0, 0, 1]])
+    model = fit(CLASSIFIER, X, y, n_estimators=2, learning_rate=100.0)
+    # Only sample 0 keeps a weight above 0, and the second tree is right there.
+    np.testing.assert_allclose(_as_numpy(model.estimator_errors_), [1 / 4, 0], atol=1e-7)
+    np.testing.assert_allclose(_as_numpy(model.estimator_weights_), [100 * np.log(3), 1], rtol=1e-6)
+    # The first tree has nearly all votes.
+    np.testing.assert_allclose(output(model, X, "predict_proba")[:, 1], [1, 1, 0, 1], atol=1e-6)
+
+
+@pytest.mark.parametrize("name", [CLASSIFIER, REGRESSOR])
+def test_eps_limits_the_tree_weight(lunar, monkeypatch, name):
+    # One of 10 samples is wrong, so both errors are 0.1 and the weight would be log(9). With
+    # eps = 0.2 instead of 0.1 it is log(0.9 / 0.2) or log(0.8 / 0.2), depending on whether 1 - e
+    # is limited too.
+    y = np.repeat([0, 1], 5)
+    plan = [np.append(y[:9], 0)]
+    X = np.arange(10.0)
+    for eps, low, high in ((1e-12, np.log(9), np.log(9)), (0.2, np.log(4), np.log(4.5))):
+        with monkeypatch.context() as patch:
+            if name == CLASSIFIER:
+                _plan_classifier(patch, y, plan)
+            else:
+                _plan_regressor(patch, X, plan)
+            model = fit(name, X, y, n_estimators=1, eps=eps)
+        (weight,) = _as_numpy(model.estimator_weights_)
+        assert low - 1e-9 <= weight <= high + 1e-9
+
+
 @pytest.mark.parametrize("start", [0, 1])
 def test_bad_tree_is_not_added(lunar, monkeypatch, start):
     # The second tree is wrong on sample 0 (w = 1/2 after the first round) and on sample 1
@@ -172,6 +222,20 @@ def test_bad_tree_is_not_added(lunar, monkeypatch, start):
     np.testing.assert_allclose(_as_numpy(model.estimator_errors_), [1 / 4])
     np.testing.assert_allclose(_as_numpy(model.estimator_weights_), [np.log(3)])
     np.testing.assert_array_equal(output(model, X), plan[0])
+
+
+def test_repeated_tree_is_a_guess(lunar, monkeypatch):
+    # With learning_rate = 1 the new weights give the last tree exactly the error of a guess: its
+    # wrong samples get the factor (1 - e) (K - 1) / e, so their share becomes 1 - 1/K. The same
+    # tree again must therefore end the training, although rounding puts its error slightly below
+    # 1/2 for n = 13, 20 and 23.
+    for n in range(7, 25):
+        y = np.arange(n) % 2
+        plan = np.append(1 - y[:3], y[3:])  # wrong on three samples
+        with monkeypatch.context() as patch:
+            X = _plan_classifier(patch, y, [plan, plan])
+            model = fit(CLASSIFIER, X, y, n_estimators=2)
+        assert len(model.estimators_) == 1, n
 
 
 def test_perfect_tree_is_the_last_one(lunar, monkeypatch):
@@ -310,6 +374,22 @@ def test_only_regression_tree_is_kept(lunar, monkeypatch, plan):
     model = fit(REGRESSOR, X, y, n_estimators=2)
     assert len(model.estimators_) == 1
     np.testing.assert_allclose(output(model, X), plan, rtol=1e-12)
+
+
+def test_samples_without_weight_do_not_scale_the_loss(lunar, monkeypatch):
+    # The first tree is wrong on 3 of 12 samples: e = 1/4 and beta = 1/3. The other weights get the
+    # factor 3^(-2000) = 0, so w = 1/3 for the first three. The second tree has its largest error
+    # on sample 5, which has no weight any more. The largest error that counts is 4, so the losses
+    # are 1, 0 and 1/4, e = 5/12 and beta = 5/7.
+    X, y = np.arange(12.0), np.zeros(12)
+    plan = np.zeros((2, 12))
+    plan[0, :3] = 1
+    plan[1, [0, 2, 5]] = 4, 1, 100
+    received = _plan_regressor(monkeypatch, X, plan)
+    model = fit(REGRESSOR, X, y, n_estimators=2, learning_rate=2000.0)
+    assert set(received[1][:, 0]) <= {0, 1, 2}
+    expected = 2000 * np.log([3, 7 / 5])
+    np.testing.assert_allclose(_as_numpy(model.estimator_weights_), expected, rtol=1e-9)
 
 
 @pytest.mark.parametrize("round_", [0, 1])

@@ -94,6 +94,13 @@ def test_certain_probabilities_stay_finite(lunar, dtype):
     np.testing.assert_array_equal(output(model, X), y)
 
 
+def test_eps_limits_the_probabilities(lunar):
+    X, y = np.arange(6.0)[:, None], np.array([0, 0, 0, 1, 1, 1])
+    model = fit(CLASSIFIER, X, y, n_estimators=20, learning_rate=1.0, eps=0.01)
+    expected = np.where(y[:, None] == [0, 1], 0.99, 0.01)
+    np.testing.assert_allclose(output(model, X, "predict_proba"), expected, rtol=1e-12)
+
+
 @pytest.mark.parametrize("n_classes", [3, 4])
 def test_only_two_classes(lunar, n_classes):
     X = np.arange(12.0)[:, None]

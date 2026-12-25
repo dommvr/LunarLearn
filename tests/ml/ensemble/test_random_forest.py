@@ -15,6 +15,7 @@ from tests.ml.ensemble.ensemble_checks import FORESTS, build, data, data_for, fi
 from tests.ml.tree.tree_checks import (
     features,
     new_points,
+    nodes,
     parity,
     ranked_features,
     single_precision,
@@ -71,6 +72,63 @@ def test_share_of_trees_with_one_sample(lunar, name):
     error = np.sqrt(share * (1 - share) / trees)
     # Allow 5 standard errors.
     assert prediction[1 if name == FORESTS[0] else 0] == pytest.approx(share, abs=5 * error)
+
+
+@pytest.mark.parametrize("name", FORESTS)
+def test_root_shows_the_number_of_draws(lunar, name):
+    # The value of the root tells how often each of the 8 samples was drawn. With one class per
+    # sample it is counts / 8. With the targets 9^i it is sum(counts_i 9^i) / 8, and counts_i <= 8
+    # is digit i of this sum in base 9.
+    X, trees = np.arange(8.0)[:, None], 200
+    y = np.arange(8) if name == FORESTS[0] else 9.0 ** np.arange(8)
+    model = fit(name, X, y, n_estimators=trees)
+    values = 8 * np.array([_as_numpy(tree.root.value) for tree in model.estimators_])
+    counts = np.rint(values).astype(np.int64)
+    np.testing.assert_allclose(values, counts, rtol=1e-12, atol=1e-12)
+    if name == FORESTS[1]:
+        counts = counts[:, None] // 9 ** np.arange(8) % 9
+    np.testing.assert_array_equal(counts.sum(axis=1), 8)
+    # Every sample has the probability 1/8 in each of the 1600 draws. Allow 5 standard errors.
+    share = counts.sum(axis=0) / (8 * trees)
+    np.testing.assert_allclose(share, 1 / 8, atol=5 * np.sqrt(1 / 8 * 7 / 8 / (8 * trees)))
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("limit", [{"min_samples_leaf": 3}, {"min_samples_split": 6}], ids=str)
+@pytest.mark.parametrize("name", FORESTS)
+def test_limits_count_different_samples(lunar, request, name, limit, device):
+    # A sample drawn three times is still one sample for both limits (D-163), as in scikit-learn.
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+        lunar.set_dtype("float32")
+    X, y = np.arange(24.0)[:, None], np.random.default_rng(0).permutation(24)
+
+    def trees(**kwargs):
+        # One feature leaves nothing to draw but the samples, so the seed gives the same samples
+        # for every limit.
+        lunar.set_seed(3)
+        return fit(name, X, y, n_estimators=6, **kwargs).estimators_
+
+    for full, limited in zip(trees(), trees(**limit), strict=True):
+        # All targets differ, so a leaf of a full tree holds one sample and predicts its target.
+        values = [_as_numpy(node.value) for node in nodes(full) if node.is_leaf]
+        targets = [value.argmax() if value.ndim else value for value in values]
+        drawn = np.flatnonzero(np.isin(y, np.rint(targets)))
+        assert len(drawn) == len(values) < 24  # so some samples were drawn several times
+        leaves, inner = [], []
+        stack = [(limited.root, X[drawn, 0])]
+        while stack:
+            node, x = stack.pop()
+            (leaves if node.is_leaf else inner).append(len(x))
+            if not node.is_leaf:
+                goes_left = x <= node.threshold
+                stack += [(node.left, x[goes_left]), (node.right, x[~goes_left])]
+        # No node is pure and all x differ, so every node is split as long as the limit allows it.
+        if "min_samples_leaf" in limit:
+            assert min(leaves) >= 3 and max(leaves) < 6, leaves
+        else:
+            assert min(inner) >= 6 and max(leaves) < 6, (inner, leaves)
 
 
 @pytest.mark.parametrize("name", FORESTS)
