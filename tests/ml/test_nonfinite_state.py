@@ -695,7 +695,7 @@ def _known(problem, cpu=True, gpu=True):
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
 def test_gaussian_mixture_without_steps(lunar, request, dtype, device):
     # The model is the start from KMeans. No step has computed the bound, so it stays -inf.
-    from sklearn.metrics import adjusted_rand_score
+    from scipy.stats import multivariate_normal
     from sklearn.mixture import GaussianMixture
 
     _use(lunar, request, device, dtype)
@@ -717,7 +717,12 @@ def test_gaussian_mixture_without_steps(lunar, request, dtype, device):
         np.testing.assert_allclose(
             actual, getattr(expected, name)[expected_order], rtol=1e-4, atol=1e-5, err_msg=name
         )
-    assert adjusted_rand_score(expected.predict(X), _as_numpy(model.predict(X.tolist()))) == 1
+    # Other covariances give other predictions, so the reference is argmax_k w_k N(x | mu_k, S_k).
+    # The weights are equal.
+    parameters = [_as_numpy(v).astype(np.float64) for v in (model.means_, model.covariances_)]
+    densities = [multivariate_normal(*pair).logpdf(X) for pair in zip(*parameters, strict=True)]
+    labels = _as_numpy(model.predict(X.tolist()))
+    np.testing.assert_array_equal(labels, np.argmax(densities, axis=0))
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
