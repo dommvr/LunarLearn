@@ -4,7 +4,7 @@ from lunarlearn.ml.base import (
     _encode_labels,
 )
 from lunarlearn.ml.decomp.utils import _check_n_components
-from lunarlearn.ml.naive_bayes.utils import _posterior
+from lunarlearn.ml.naive_bayes.utils import _class_members, _posterior
 from lunarlearn.core import Tensor
 
 
@@ -127,23 +127,20 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
         )
 
         # class counts and priors
-        class_counts = xp.bincount(y_enc, minlength=n_classes).astype(backend.DTYPE)
+        members, class_counts = _class_members(y_enc, n_classes)
         priors = class_counts / n_samples
 
         # All sums below use centered data. For numbers far from zero they would lose digits.
         mean = _column_mean(X)
         X = X - mean
 
-        # class means of the centered data
-        means = xp.zeros((n_classes, n_features), dtype=backend.DTYPE)
-        for c in range(n_classes):
-            means[c] = X[y_enc == c].mean(axis=0)
+        # class means of the centered data, all sums in one matrix product
+        means = members.T @ X / class_counts[:, None]   # (C, n) @ (n, d) -> (C, d)
 
         # pooled within-class covariance (unnormalized)
-        cov = xp.zeros((n_features, n_features), dtype=backend.DTYPE)
-        for c in range(n_classes):
-            diff = X[y_enc == c] - means[c][None, :]
-            cov += diff.T @ diff
+        # Every sample minus the mean of its own class. One product then adds all classes.
+        diff = X - means[y_enc]          # (n, d)
+        cov = diff.T @ diff
 
         # maximum likelihood estimate, regularized
         cov = cov / n_samples + self.reg_cov * xp.eye(n_features, dtype=backend.DTYPE)
@@ -151,18 +148,13 @@ class LDA(Estimator, ClassifierMixin, TransformMixin):
         # classifier parameters (Gaussian with shared covariance) for the centered data
         # w_c = Σ^{-1} μ_c,  b_c = -0.5 μ_c^T Σ^{-1} μ_c + log π_c
         W = means @ xp.linalg.inv(cov)          # (C, d), Σ is symmetric
-        b = xp.empty((n_classes,), dtype=backend.DTYPE)
-        for c in range(n_classes):
-            b[c] = -0.5 * (means[c] @ W[c]) + xp.log(priors[c])
+        b = -0.5 * (means * W).sum(axis=1) + xp.log(priors)
 
         # now compute LDA projection directions via generalized eigenproblem
         # between-class scatter: Sb = sum_c n_c (μ_c - μ)(μ_c - μ)^T
         # The mean of the centered data is 0 only up to rounding.
-        mean_overall = priors @ means
-        Sb = xp.zeros((n_features, n_features), dtype=backend.DTYPE)
-        for c in range(n_classes):
-            mean_diff = (means[c] - mean_overall)[None, :]   # (1, d)
-            Sb += class_counts[c] * (mean_diff.T @ mean_diff)
+        mean_diff = means - priors @ means                      # (C, d)
+        Sb = (class_counts[:, None] * mean_diff).T @ mean_diff
 
         # whitened between-class scatter: Σ^{-1/2} Sb Σ^{-1/2}
         eigvals_cov, eigvecs_cov = xp.linalg.eigh(cov)  # cov is SPD-ish
