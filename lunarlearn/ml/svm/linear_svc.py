@@ -75,62 +75,43 @@ class LinearSVC(Estimator, ClassifierMixin):
         self.intercept_: xp.ndarray | None = None      # (C,)
         self.n_features_: int | None = None
 
-    def _fit_binary_ovr(
-        self,
-        X_arr: backend.xp.ndarray,
-        y_bin: backend.xp.ndarray,
-    ) -> tuple[backend.xp.ndarray, float]:
+    def _gradient_descent(self, X, S):
         """
-        Fit a binary linear SVM for y_bin ∈ {+1, -1} using batch gradient descent.
+        Train K independent binary classifiers at the same time.
+
+        The gradient of the objective of classifier k is
+
+            dL/dw_k = reg w_k - 1/n sum_i a_ik x_i,   dL/db_k = -1/n sum_i a_ik,
+
+        where a_ik = s_ik if the margin s_ik (w_k^T x_i + b_k) is below 1, and 0 otherwise.
+
+        Parameters
+        ----------
+        X : array of shape (n, d)
+        S : array of shape (n, K)
+            Column k holds the labels +1 and -1 of classifier k, in the backend dtype.
 
         Returns
         -------
-        w : xp.ndarray, shape (d,)
-        b : float
+        W : array of shape (d, K)
+        b : array of shape (K,)
         """
         xp = backend.xp
-        n_samples, n_features = X_arr.shape
-        reg = self.reg
-        lr = self.lr
-
-        # initialize
-        w = xp.zeros((n_features,), dtype=backend.DTYPE)
-        b = 0.0
-
-        # ensure y_bin is float +-1
-        yb = y_bin.astype(backend.DTYPE, copy=False)
+        n_samples, n_features = X.shape
+        W = xp.zeros((n_features, S.shape[1]), dtype=backend.DTYPE)
+        b = xp.zeros((S.shape[1],), dtype=backend.DTYPE)
 
         for _ in range(self.n_epochs):
-            # scores: (n,)
-            scores = X_arr @ w
+            margins = S * (X @ W + b)  # (n, K)
+            # Multiplying by the mask gives the same sums as selecting the rows with a margin
+            # below 1. It copies no rows, and the GPU never waits for the number of such rows.
+            active = S * (margins < 1)  # (n, K)
+
+            W -= self.lr * (self.reg * W - X.T @ active / n_samples)
             if self.fit_intercept:
-                scores = scores + b
+                b += self.lr * active.sum(axis=0) / n_samples
 
-            # margins: y_i * f(x_i)
-            margins = yb * scores  # (n,)
-
-            # hinge loss active where margin < 1
-            mask = margins < 1.0
-            if not xp.any(mask):
-                # only regularization gradient
-                grad_w = reg * w
-                grad_b = 0.0
-            else:
-                X_m = X_arr[mask]        # (m, d)
-                y_m = yb[mask]           # (m,)
-                # gradient of mean hinge term: -1/n * sum_{margin<1} y_i x_i
-                grad_hinge_w = -(X_m.T @ y_m) / float(n_samples)
-                grad_hinge_b = -y_m.sum() / float(n_samples)
-
-                grad_w = reg * w + grad_hinge_w
-                grad_b = grad_hinge_b if self.fit_intercept else 0.0
-
-            # gradient descent update
-            w = w - lr * grad_w
-            if self.fit_intercept:
-                b = b - lr * grad_b
-
-        return w, float(b)
+        return W, b
 
     def fit(self, X: Tensor, y: Tensor):
         """
@@ -163,15 +144,12 @@ class LinearSVC(Estimator, ClassifierMixin):
             raise ValueError(f"LinearSVC requires at least two classes, got {n_classes}.")
 
         # For two classes one classifier is enough, +1 for classes_[1] and -1 for classes_[0].
-        positives = [1] if n_classes == 2 else range(n_classes)
-        coef, intercept = [], []
-        for c in positives:
-            w, b = self._fit_binary_ovr(X_arr, xp.where(codes == c, 1.0, -1.0))
-            coef.append(w)
-            intercept.append(b)
+        positives = xp.arange(1, 2) if n_classes == 2 else xp.arange(n_classes)
+        S = xp.where(codes[:, None] == positives, 1, -1).astype(backend.DTYPE)  # (n, C) or (n, 1)
+        W, b = self._gradient_descent(X_arr, S)
 
-        self.coef_ = xp.stack(coef)                                   # (C, d) or (1, d)
-        self.intercept_ = xp.asarray(intercept, dtype=backend.DTYPE)  # (C,) or (1,)
+        self.coef_ = W.T.copy()  # (C, d) or (1, d)
+        self.intercept_ = b      # (C,) or (1,)
         self.classes_ = classes
         self.n_features_ = X_arr.shape[1]
         return self

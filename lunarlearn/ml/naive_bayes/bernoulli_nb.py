@@ -85,15 +85,11 @@ class BernoulliNB(Estimator, ClassifierMixin):
         _check_fitted(self, self.feature_log_prob_)
         X_arr = self._binarize_X(_check_X(X, self.feature_log_prob_.shape[1]))
 
-        # X: (N, F)
-        # p: (C, F)
         # jll_n,c = sum_j [ x_nj * log(p_cj) + (1 - x_nj) * log(1-p_cj) ] + log P(y=c)
-        X_exp = X_arr[:, None, :]                          # (N, 1, F)
-        flp = self.feature_log_prob_[None, :, :]           # (1, C, F)
-        flnp = self.feature_log_neg_prob_[None, :, :]      # (1, C, F)
-
-        jll = (X_exp * flp + (1.0 - X_exp) * flnp).sum(axis=2)  # (N, C)
-        return jll + self.class_log_prior_                      # (N, C)
+        # Both sums over j are matrix products (N, F) @ (F, C). Broadcasting would need an array
+        # (N, C, F).
+        jll = X_arr @ self.feature_log_prob_.T + (1 - X_arr) @ self.feature_log_neg_prob_.T
+        return jll + self.class_log_prior_  # (N, C)
 
     def fit(self, X: Tensor, y: Tensor):
         """

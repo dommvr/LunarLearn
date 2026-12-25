@@ -111,8 +111,9 @@ class BaseKNeighbors(Estimator):
         self._check_n_neighbors(len(X_train))  # the attribute can change after fit
 
         X = _check_X(X, X_train.shape[1]) - self.mean_
-        dists = xp.sqrt(_squared_distances(X, X_train))  # (n_queries, n_samples)
+        dist_sq = _squared_distances(X, X_train)  # (n_queries, n_samples)
 
-        # argpartition puts the k smallest distances first, without sorting all of them.
-        idx = xp.argpartition(dists, kth=k - 1, axis=1)[:, :k]
+        # The square root does not change the order, so it is not needed. argpartition puts the k
+        # smallest numbers first, without sorting all of them.
+        idx = xp.argpartition(dist_sq, kth=k - 1, axis=1)[:, :k]
         return idx, k

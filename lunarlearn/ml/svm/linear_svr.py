@@ -101,47 +101,21 @@ class LinearSVR(Estimator, RegressorMixin):
         n_samples, n_features = X_arr.shape
         reg, eps, lr = self.reg, self.eps, self.lr
 
-        # init params
         w = xp.zeros((n_features,), dtype=backend.DTYPE)
-        b = 0.0
+        b = xp.zeros((), dtype=backend.DTYPE)
 
         for _ in range(self.n_epochs):
-            # predictions
-            f = X_arr @ w
+            e = X_arr @ w + b - y_arr  # (n,), errors
+
+            # The derivative of max(0, |e| - eps) with respect to f is sign(e) for |e| > eps and 0
+            # otherwise. Multiplying by the mask gives the same sums as selecting the rows with
+            # |e| > eps, but it copies no rows, and the GPU never waits for their number.
+            grad_f = xp.sign(e) * (xp.abs(e) > eps)  # (n,)
+
+            # dL/dw = reg * w + X^T grad_f / n,  dL/db = sum(grad_f) / n
+            w -= lr * (reg * w + X_arr.T @ grad_f / n_samples)
             if self.fit_intercept:
-                f = f + b
-
-            # errors
-            e = f - y_arr   # (n,)
-            abs_e = xp.abs(e)
-
-            # mask where |e| > eps
-            mask = abs_e > eps
-            if not xp.any(mask):
-                # only regularization gradient
-                grad_w = reg * w
-                grad_b = 0.0
-            else:
-                X_m = X_arr[mask]      # (m, d)
-                e_m = e[mask]          # (m,)
-
-                # derivative of max(0, |e| - eps) wrt f:
-                # sign(e) for |e| > eps, 0 otherwise
-                grad_loss_f = xp.sign(e_m)    # (m,)
-
-                # gradient wrt w, b:
-                # dL/dw = reg * w + (X_m^T @ grad_loss_f) / n
-                # dL/db = grad_loss_f.sum() / n
-                grad_w_loss = (X_m.T @ grad_loss_f) / float(n_samples)
-                grad_b_loss = grad_loss_f.sum() / float(n_samples)
-
-                grad_w = reg * w + grad_w_loss
-                grad_b = grad_b_loss if self.fit_intercept else 0.0
-
-            # gradient descent step
-            w = w - lr * grad_w
-            if self.fit_intercept:
-                b = b - lr * grad_b
+                b -= lr * grad_f.sum() / n_samples
 
         self.coef_ = w
         self.intercept_ = float(b)
