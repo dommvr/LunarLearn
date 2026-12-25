@@ -115,7 +115,24 @@ def _pad_1d(ids, max_len, pad_id=0, truncate=True):
     return out, mask, np.asarray(L, dtype=np.int64)
 
 
+def _random_generator(random_state):
+    """
+    Return the NumPy generator that draws a split, also when the active backend is GPU.
+
+    An integer seeds a new local generator, so splitting the data does not change later draws
+    of weights, dropout or batch order. None selects the global generator, which
+    backend.set_seed controls. The same seed gives the same split on CPU and GPU.
+    """
+    return np.random if random_state is None else np.random.RandomState(int(random_state))
+
+
 def split_dataset_by_indices(dataset, train_idx, test_idx):
+    """
+    Return the training and the test part of a map-style dataset as SubsetDatasets.
+
+    The indices are 1D NumPy arrays or sequences of integers, e.g. one split from
+    train_test_split_indices or KFold.
+    """
     # Import here because the datasets module imports these utilities.
     from lunarlearn.data.dataloader.datasets import SubsetDataset
 
@@ -124,33 +141,58 @@ def split_dataset_by_indices(dataset, train_idx, test_idx):
 
 def random_split(dataset, lengths, random_state=None):
     """
-    Split a dataset into multiple SubsetDatasets with given lengths.
+    Split a dataset at random into multiple SubsetDatasets with given lengths.
     Example: train,val = random_split(ds, [5000, 1000], random_state=123)
 
-    Note: uses xp RNG if available; otherwise deterministic python fallback.
+    Args:
+      dataset: map-style dataset with __len__ and __getitem__.
+      lengths: nonnegative integers that sum to len(dataset).
+      random_state: optional seed of a local generator, which leaves the global one unchanged.
+                    If None, draws from the global NumPy generator.
+
+    Returns:
+      list of SubsetDataset, one per length. Every sample belongs to exactly one of them.
+
+    Raises:
+      ValueError: if a length is negative or not an integer, or the sum differs from len(dataset).
     """
-    xp = backend.xp
     # Import here because the datasets module imports these utilities.
     from lunarlearn.data.dataloader.datasets import SubsetDataset
 
     n = len(dataset)
-    if sum(lengths) != n:
-        raise ValueError("sum(lengths) must equal len(dataset)")
+    lengths = list(lengths)
+    if sum(lengths) != n or any(L < 0 or int(L) != L for L in lengths):
+        raise ValueError(
+            f"lengths must be nonnegative integers that sum to len(dataset)={n}, got {lengths}"
+        )
 
-    # permutation
-    if random_state is None:
-        perm = xp.random.permutation(n)
-    else:
-        rs = xp.random.RandomState(int(random_state))
-        perm = rs.permutation(n)
-
-    perm = [int(i) for i in perm.tolist()]
+    perm = _random_generator(random_state).permutation(n).tolist()
     out = []
     start = 0
     for L in lengths:
         out.append(SubsetDataset(dataset, perm[start:start + int(L)]))
         start += int(L)
     return out
+
+
+@np.errstate(invalid="ignore", over="ignore")
+def _channel_moments(x, channel_axis):
+    """
+    Return the mean and the sum of squared deviations of every channel of one sample.
+
+    Both are computed in float64 on the device of x and returned as NumPy arrays of shape (C,).
+    NaN or infinity in x makes the second one NaN.
+    """
+    xp = backend.get_array_module(x)
+    C = x.shape[channel_axis]
+    # astype copies, so the subtraction below does not change the data of the user.
+    x = x.astype(xp.float64)
+    # Channel axis first, then one row per channel. The order of the pixels does not matter.
+    x = x.swapaxes(0, channel_axis).reshape(C, -1)  # (C, pixels)
+    mean = x.sum(axis=1, keepdims=True) / x.shape[1]
+    x -= mean
+    squares = (x * x).sum(axis=1)
+    return backend.to_device(mean[:, 0], "cpu"), backend.to_device(squares, "cpu")
 
 
 def compute_channel_mean_std(
@@ -163,6 +205,17 @@ def compute_channel_mean_std(
     """
     Compute per-channel mean/std over a map-style dataset by iterating dataset[i].
 
+    Every pixel has the same weight, also when the samples have different sizes. For the n
+    pixels of a channel, mean = sum(x) / n and std = sqrt(sum((x - mean)^2) / n + eps).
+
+    The statistics of the samples are merged one by one in float64. For two groups with sizes
+    n1 and n2, means m1 and m2 and sums of squared deviations M1 and M2, and d = m2 - m1:
+
+        n = n1 + n2,   m = m1 + d * n2 / n,   M = M1 + M2 + d^2 * n1 * n2 / n
+
+    The shorter formula E[x^2] - E[x]^2 subtracts two almost equal numbers when the mean is
+    large compared with the deviation, and loses the variance to rounding.
+
     Assumptions:
       - Each sample is a feature vector (D,) or an array such as (C,H,W) or (H,W,C).
       - You choose channel_dim relative to the SAMPLE (not batched) array.
@@ -171,25 +224,31 @@ def compute_channel_mean_std(
           channel-last  sample: (H,W,C) -> channel_dim=-1
 
     Args:
-      dataset: supports __len__ and __getitem__.
+      dataset: supports __len__ and __getitem__. Samples can be NumPy or CuPy arrays or Tensors
+               of any numeric dtype. Statistics of a CuPy sample are computed on GPU.
       channel_dim: channel axis in the sample x.
-      eps: numerical stability for std.
+      eps: added to the variance for numerical stability. Lower it if the variance of the data
+           is not much larger than 1e-8.
       max_samples: optional cap for faster estimation (uses first N samples).
       get_x: optional function(sample)->x to extract x from arbitrary structures.
              If None, tries: dict["x"], tuple/list[0], else sample itself.
 
     Returns:
-      mean: xp.ndarray shape (C,)
-      std:  xp.ndarray shape (C,)
+      mean: array of shape (C,)
+      std:  array of shape (C,)
+      Both are on the active device in the backend dtype.
+
+    Raises:
+      ValueError: if there are no samples or no pixels, a sample contains NaN or infinity,
+                  channel_dim is out of range, or the number of channels changes.
     """
-    xp = backend.xp
     m = len(dataset)
     if max_samples is not None:
         m = min(m, int(max_samples))
 
-    sum_c = None
-    sumsq_c = None
-    n_total = 0  # total number of pixels per channel accumulated
+    mean = None      # running mean of every channel, float64 on the CPU
+    squares = None   # running sum of squared deviations from the mean
+    n_total = 0      # total number of pixels per channel accumulated
 
     def _default_get_x(sample):
         if isinstance(sample, dict):
@@ -204,14 +263,11 @@ def compute_channel_mean_std(
     extractor = get_x if get_x is not None else _default_get_x
 
     for i in range(m):
-        sample = dataset[i]
-        x = extractor(sample)
-
-        # Move to backend array
-        x = xp.asarray(x)
-
-        # Cast to float for meaningful statistics (uint8 will betray you)
-        x = x.astype(xp.float32, copy=False)
+        x = extractor(dataset[i])
+        if isinstance(x, Tensor):
+            x = x.data
+        if not _is_xp_array(x):
+            x = np.asarray(x)
 
         if x.ndim < 1:
             raise ValueError(f"Expected at least one feature axis, got shape {x.shape} at index {i}")
@@ -221,37 +277,39 @@ def compute_channel_mean_std(
             raise ValueError(f"channel_dim={channel_dim} invalid for sample shape {x.shape} at index {i}")
 
         C = x.shape[cd]
-
-        # A feature vector has no reduction axes and contributes one value per channel.
-        axes = tuple(ax for ax in range(x.ndim) if ax != cd)
-
-        s = x.sum(axis=axes)          # (C,)
-        ss = (x * x).sum(axis=axes)   # (C,)
-        count = 1
-        for ax in axes:
-            count *= x.shape[ax]      # pixels per channel for this sample
-
-        if sum_c is None:
-            sum_c = xp.zeros((C,), dtype=xp.float32)
-            sumsq_c = xp.zeros((C,), dtype=xp.float32)
+        if mean is None:
+            mean, squares = np.zeros(C), np.zeros(C)
 
         # Safety: ensure consistent channel count across samples
-        if s.shape[0] != sum_c.shape[0]:
+        if C != mean.shape[0]:
             raise ValueError(
-                f"Inconsistent channel count: expected {sum_c.shape[0]}, got {s.shape[0]} "
+                f"Inconsistent channel count: expected {mean.shape[0]}, got {C} "
                 f"for sample shape {x.shape} at index {i}"
             )
+        if x.size == 0:
+            continue
 
-        sum_c += s
-        sumsq_c += ss
-        n_total += count
+        # Pixels per channel in this sample. A feature vector has one value per channel.
+        count = x.size // C
+        x_mean, x_squares = _channel_moments(x, cd)
+        if not np.isfinite(x_squares).all():
+            raise ValueError(
+                f"Sample {i} contains NaN, infinity or values whose squares overflow float64. "
+                "Clean or rescale the data before computing its statistics."
+            )
 
-    mean = sum_c / max(n_total, 1)
-    var = sumsq_c / max(n_total, 1) - mean * mean
-    var = xp.maximum(var, 0.0)
-    std = xp.sqrt(var + eps)
+        delta = x_mean - mean
+        n_new = n_total + count
+        mean += delta * (count / n_new)
+        squares += x_squares + delta * delta * (n_total * count / n_new)
+        n_total = n_new
 
-    return mean, std
+    if n_total == 0:
+        raise ValueError(f"Cannot compute statistics from {m} samples without any values.")
+
+    std = np.sqrt(squares / n_total + eps)
+    xp = backend.xp
+    return xp.asarray(mean, dtype=backend.DTYPE), xp.asarray(std, dtype=backend.DTYPE)
 
 
 def to_backend(batch, *, dtype=None, wrap_tensors=False):

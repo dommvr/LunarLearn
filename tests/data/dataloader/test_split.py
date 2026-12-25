@@ -25,12 +25,6 @@ from lunarlearn.data.dataloader import (
 )
 
 
-def _known(values, issue, failing):
-    """Mark the parameters that fail because of a known problem."""
-    marks = pytest.mark.xfail(strict=True, reason=issue)
-    return [pytest.param(v, marks=marks) if failing(v) else v for v in values]
-
-
 def _labels(counts, seed=0):
     """Labels 0, 1, ... with the given number of samples per class, in random order."""
     y = np.repeat(np.arange(len(counts)), counts)
@@ -95,7 +89,7 @@ def _assert_same_state(before, after):
     np.testing.assert_array_equal(before[1], after[1])
 
 
-@pytest.mark.parametrize("name", _known(RANDOM, "K-741", lambda name: name != "random_split"))
+@pytest.mark.parametrize("name", RANDOM)
 def test_random_state_keeps_the_global_generator(lunar, name):
     before = np.random.get_state()
     RANDOM[name](Y, 5)
@@ -103,7 +97,7 @@ def test_random_state_keeps_the_global_generator(lunar, name):
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("name", _known(RANDOM, "K-741", lambda name: name != "random_split"))
+@pytest.mark.parametrize("name", RANDOM)
 def test_gpu_random_state_keeps_the_global_generators(lunar, gpu, name):
     backend.use_gpu()
     gpu.random.seed(3)
@@ -143,7 +137,7 @@ def test_repeated_splits_differ(lunar, name, seed):
 # ----------------------------------------------------------------------
 # Index arrays and devices
 # ----------------------------------------------------------------------
-@pytest.mark.parametrize("name", _known(INDEX_SPLITS, "K-742", lambda name: name == "shuffle_split"))
+@pytest.mark.parametrize("name", INDEX_SPLITS)
 def test_indices_are_numpy_int64(lunar, name):
     for split in RANDOM[name](Y, 5):
         for indices in split:
@@ -154,7 +148,6 @@ def test_indices_are_numpy_int64(lunar, name):
 @pytest.mark.gpu
 @pytest.mark.parametrize("seed", [None, 5])
 @pytest.mark.parametrize("name", RANDOM)
-@pytest.mark.xfail(strict=True, reason="K-742")
 def test_gpu_splits_match_cpu(lunar, gpu, name, seed):
     backend.set_seed(31)
     expected = RANDOM[name](Y, seed)
@@ -191,7 +184,6 @@ def test_split_datasets(lunar):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-742")
 def test_gpu_split_datasets(lunar, gpu):
     backend.use_gpu()
     _check_dataset_splits()
@@ -199,7 +191,6 @@ def test_gpu_split_datasets(lunar, gpu):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("name", INDEX_SPLITS)
-@pytest.mark.xfail(strict=True, reason="K-742")
 def test_gpu_indices_select_from_arrays_and_tensors(lunar, gpu, name):
     backend.use_gpu()
     values = np.arange(80, dtype=np.float32).reshape(40, 2)
@@ -234,12 +225,7 @@ TEST_SIZES = [
 ]
 
 
-def _rounded_or_bool(size):
-    """The old code rounds fractions, rejects np.float32 and takes True as one sample."""
-    return size is None or isinstance(size, bool) or 0 < size < 1
-
-
-@pytest.mark.parametrize("test_size", _known(TEST_SIZES, "K-743", _rounded_or_bool), ids=repr)
+@pytest.mark.parametrize("test_size", TEST_SIZES, ids=repr)
 def test_train_test_sizes(lunar, test_size):
     # The size rules of train_test_split, which itself does not accept np.float32.
     splitter = reference.ShuffleSplit(1, test_size=0.25 if test_size is None else test_size)
@@ -250,26 +236,15 @@ def test_train_test_sizes(lunar, test_size):
             assert ours == theirs, f"n_samples={n}, shuffle={shuffle}"
 
 
-def _wrong_shuffle_split(sizes):
-    test_size, train_size = sizes
-    if train_size in (0, 100, 1.0, -0.5, 1.5) and train_size is not True:
-        return False
-    return _rounded_or_bool(test_size)
-
-
 @pytest.mark.parametrize(
     "sizes",
-    _known(
-        [(size, None) for size in TEST_SIZES]
-        + [
-            (None, 0.5), (None, 0.1), (None, 2), (None, np.int64(5)), (None, np.float32(0.7)),
-            (0.2, 0.5), (0.2, 0.8), (0.3, 0.05), (5, 0.5), (0.2, 10), (1, 1), (0.1, np.float32(0.2)),
-            (0.6, 0.6), (50, 60), (None, 0), (None, 100), (None, 1.0), (None, -0.5), (0.2, 1.5),
-            (0.2, True),
-        ],
-        "K-743",
-        _wrong_shuffle_split,
-    ),
+    [(size, None) for size in TEST_SIZES]
+    + [
+        (None, 0.5), (None, 0.1), (None, 2), (None, np.int64(5)), (None, np.float32(0.7)),
+        (0.2, 0.5), (0.2, 0.8), (0.3, 0.05), (5, 0.5), (0.2, 10), (1, 1), (0.1, np.float32(0.2)),
+        (0.6, 0.6), (50, 60), (None, 0), (None, 100), (None, 1.0), (None, -0.5), (0.2, 1.5),
+        (0.2, True),
+    ],
     ids=repr,
 )
 def test_shuffle_split_sizes(lunar, sizes):
@@ -283,14 +258,12 @@ def test_shuffle_split_sizes(lunar, sizes):
 
 
 @pytest.mark.parametrize("n, test_size", [(10, 0.3), (10, 4), (61, 0.1), (7, None)])
-@pytest.mark.xfail(strict=True, reason="K-761")
 def test_unshuffled_test_set_is_the_end(lunar, n, test_size):
     ours = train_test_split_indices(n, test_size, shuffle=False)
     theirs = reference.train_test_split(np.arange(n), test_size=test_size, shuffle=False)
     _assert_same_splits([ours], [theirs])
 
 
-@pytest.mark.xfail(strict=True, reason="K-761")
 def test_unshuffled_stratified_split_is_rejected(lunar):
     with pytest.raises(ValueError, match="shuffle"):
         train_test_split_indices(len(Y), 0.3, shuffle=False, stratify=Y)
@@ -331,12 +304,8 @@ CLASS_COUNTS = {
     "one-class": ([12], 0.3),
 }
 
-WRONG_COUNTS = {
-    "balanced-tied", "size-71", "rare-class", "rare-class-without-test-sample", "many-small", "many-tied",
-}
 
-
-@pytest.mark.parametrize("case", _known(CLASS_COUNTS, "K-761", WRONG_COUNTS.__contains__))
+@pytest.mark.parametrize("case", CLASS_COUNTS)
 @pytest.mark.parametrize("name", STRATIFIED)
 def test_stratified_class_counts(lunar, name, case):
     counts, test_size = CLASS_COUNTS[case]
@@ -354,7 +323,6 @@ def test_stratified_class_counts(lunar, name, case):
 
 
 @pytest.mark.parametrize("name", STRATIFIED)
-@pytest.mark.xfail(strict=True, reason="K-743")
 def test_stratified_split_mixes_the_classes(lunar, name):
     """Both sets come in random order, so unshuffled batches still contain all classes."""
     y = np.repeat([0, 1], 50)
@@ -376,7 +344,6 @@ BAD_LABELS = {
 
 @pytest.mark.parametrize("case", BAD_LABELS)
 @pytest.mark.parametrize("name", STRATIFIED)
-@pytest.mark.xfail(strict=True, reason="K-743")
 def test_stratified_split_rejects_labels(lunar, name, case):
     y, test_size = BAD_LABELS[case]
     with pytest.raises(ValueError):
@@ -395,11 +362,7 @@ STRATIFIED_BY_LABELS = {
 @pytest.mark.parametrize("name", STRATIFIED_BY_LABELS)
 @pytest.mark.parametrize(
     "y",
-    _known(
-        [Y[:-1], Y[:, None], np.where(Y == 0, np.nan, Y), np.where(Y == 0, np.inf, Y)],
-        "K-743",
-        lambda y: len(y) == len(Y),
-    ),
+    [Y[:-1], Y[:, None], np.where(Y == 0, np.nan, Y), np.where(Y == 0, np.inf, Y)],
     ids=["length", "two-axes", "nan", "inf"],
 )
 def test_invalid_label_arrays(lunar, name, y):
@@ -427,7 +390,6 @@ def test_label_types(lunar, name, kind):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("name", STRATIFIED_BY_LABELS)
-@pytest.mark.xfail(strict=True, reason="K-742")
 def test_gpu_labels(lunar, gpu, name):
     split = STRATIFIED_BY_LABELS[name]
     expected = split(len(Y), Y)
@@ -463,7 +425,6 @@ FOLD_LABELS = {
 
 
 @pytest.mark.parametrize("case", FOLD_LABELS)
-@pytest.mark.xfail(strict=True, reason="K-743")
 def test_stratified_kfold(lunar, case):
     y, n_splits = FOLD_LABELS[case]
     expected = list(reference.StratifiedKFold(n_splits).split(y, y))
@@ -473,7 +434,6 @@ def test_stratified_kfold(lunar, case):
 
 
 @pytest.mark.parametrize("case", FOLD_LABELS)
-@pytest.mark.xfail(strict=True, reason="K-743")
 def test_shuffled_stratified_kfold_counts(lunar, case):
     y, n_splits = FOLD_LABELS[case]
     options = {"shuffle": True, "random_state": 4}
@@ -488,7 +448,6 @@ def test_shuffled_stratified_kfold_counts(lunar, case):
     assert ours == theirs
 
 
-@pytest.mark.xfail(strict=True, reason="K-743")
 def test_stratified_kfold_balances_fold_sizes(lunar):
     y = np.repeat(np.arange(5), 6)
     for shuffle in (False, True):
@@ -496,7 +455,6 @@ def test_stratified_kfold_balances_fold_sizes(lunar):
         assert [len(test) for _, test in folds] == [8, 8, 7, 7]
 
 
-@pytest.mark.xfail(strict=True, reason="K-743")
 def test_stratified_kfold_with_too_few_samples(lunar):
     y = np.repeat([0, 1], [3, 4])
     for splitter in (StratifiedKFold(5), reference.StratifiedKFold(5)):
@@ -504,7 +462,6 @@ def test_stratified_kfold_with_too_few_samples(lunar):
             list(splitter.split(len(y) if isinstance(splitter, StratifiedKFold) else y, y))
 
 
-@pytest.mark.xfail(strict=True, reason="K-743")
 def test_stratified_kfold_warns_about_a_small_class(lunar):
     y = np.repeat([0, 1], [10, 3])
     with pytest.warns(UserWarning):
@@ -514,9 +471,7 @@ def test_stratified_kfold_warns_about_a_small_class(lunar):
     _assert_same_splits(ours, expected)
 
 
-@pytest.mark.parametrize(
-    "splitter", _known([KFold, StratifiedKFold], "K-743", lambda cls: cls is StratifiedKFold)
-)
+@pytest.mark.parametrize("splitter", [KFold, StratifiedKFold])
 def test_number_of_folds(lunar, splitter):
     for n_splits in (1, 0, -3):
         with pytest.raises(ValueError, match="n_splits"):
@@ -549,9 +504,9 @@ def test_training_and_test_sets(lunar, name):
     "name, shuffle",
     [
         ("kfold", False),
-        pytest.param("kfold", True, marks=pytest.mark.xfail(strict=True, reason="K-743")),
-        pytest.param("stratified_kfold", False, marks=pytest.mark.xfail(strict=True, reason="K-743")),
-        pytest.param("stratified_kfold", True, marks=pytest.mark.xfail(strict=True, reason="K-743")),
+        ("kfold", True),
+        ("stratified_kfold", False),
+        ("stratified_kfold", True),
     ],
 )
 def test_folds_are_ascending(lunar, name, shuffle):

@@ -44,7 +44,6 @@ def _images(n=20, shape=(3, 5, 4), dtype=np.float32):
 # Channel statistics
 # ----------------------------------------------------------------------
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
-@pytest.mark.xfail(strict=True, reason="K-744")
 def test_statistics_of_shifted_data(lunar, dtype):
     x = _shifted()
     backend.set_dtype(dtype)
@@ -54,7 +53,6 @@ def test_statistics_of_shifted_data(lunar, dtype):
 
 @pytest.mark.parametrize("dtype", [np.uint8, np.int64, np.float16, np.float32, np.float64])
 @pytest.mark.parametrize("channel_dim", [0, 1, -1])
-@pytest.mark.xfail(strict=True, reason="K-744")
 def test_statistics_dtypes_and_axes(lunar, dtype, channel_dim):
     x = _images(dtype=dtype)
     before = x.copy()
@@ -63,7 +61,6 @@ def test_statistics_dtypes_and_axes(lunar, dtype, channel_dim):
     np.testing.assert_array_equal(x, before, strict=True)
 
 
-@pytest.mark.xfail(strict=True, reason="K-744")
 def test_statistics_of_feature_vectors(lunar):
     x = _shifted(50, (4,), np.float64)
     _assert_statistics(compute_channel_mean_std(x), _reference(x))
@@ -71,7 +68,6 @@ def test_statistics_of_feature_vectors(lunar):
     _assert_statistics(compute_channel_mean_std(x[:1]), (x[0], np.full(4, np.sqrt(EPS))))
 
 
-@pytest.mark.xfail(strict=True, reason="K-744")
 def test_statistics_max_samples(lunar):
     x = _images()
     _assert_statistics(compute_channel_mean_std(x, max_samples=7), _reference(x[:7]))
@@ -79,7 +75,6 @@ def test_statistics_max_samples(lunar):
 
 
 @pytest.mark.parametrize("structure", ["array", "pair", "dict", "get_x", "list"])
-@pytest.mark.xfail(strict=True, reason="K-744")
 def test_statistics_sample_structures(lunar, structure):
     x = _images()
     rows = {
@@ -93,7 +88,6 @@ def test_statistics_sample_structures(lunar, structure):
     _assert_statistics(compute_channel_mean_std(rows, **options), _reference(x))
 
 
-@pytest.mark.xfail(strict=True, reason="K-786")
 def test_statistics_of_tensor_samples(lunar):
     x = _images()
     dataset = ArrayDataset(x, np.arange(len(x)), to_tensor=True)
@@ -101,7 +95,6 @@ def test_statistics_of_tensor_samples(lunar):
 
 
 @pytest.mark.parametrize("channel_dim", [0, -1])
-@pytest.mark.xfail(strict=True, reason="K-744")
 def test_statistics_weight_every_pixel(lunar, channel_dim):
     """Images of different sizes: a large image counts more than a small one."""
     rng = np.random.RandomState(2)
@@ -113,7 +106,6 @@ def test_statistics_weight_every_pixel(lunar, channel_dim):
     _assert_statistics(actual, _reference(samples, channel_dim))
 
 
-@pytest.mark.xfail(strict=True, reason="K-744")
 def test_statistics_skip_images_without_pixels(lunar):
     x = _images(4)
     samples = [np.empty((3, 0, 4)), *x]
@@ -122,7 +114,6 @@ def test_statistics_skip_images_without_pixels(lunar):
 
 @pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
 @pytest.mark.parametrize("shape", [(3, 4, 4), (3,)], ids=["image", "vector"])
-@pytest.mark.xfail(strict=True, reason="K-744")
 def test_statistics_reject_nonfinite_values(lunar, value, shape):
     x = _images(5, shape)
     x[3].reshape(-1)[1] = value
@@ -130,7 +121,6 @@ def test_statistics_reject_nonfinite_values(lunar, value, shape):
         compute_channel_mean_std(x)
 
 
-@pytest.mark.xfail(strict=True, reason="K-744")
 def test_statistics_reject_empty_data(lunar):
     x = _images(3)
     for data, options in ((x[:0], {}), (x, {"max_samples": 0}), ([np.empty((3, 0, 4))], {})):
@@ -153,9 +143,9 @@ def test_statistics_reject_wrong_shapes(lunar):
 @pytest.mark.parametrize(
     "source",
     [
-        pytest.param("numpy", marks=pytest.mark.xfail(strict=True, reason="K-744")),
-        pytest.param("cupy", marks=pytest.mark.xfail(strict=True, reason="K-744")),
-        pytest.param("tensor", marks=pytest.mark.xfail(strict=True, reason="K-786")),
+        "numpy",
+        "cupy",
+        "tensor",
     ],
 )
 @pytest.mark.parametrize("channel_dim", [0, -1])
@@ -178,10 +168,10 @@ def test_gpu_statistics(lunar, gpu, source, channel_dim):
 @pytest.mark.parametrize(
     "dtype, provided",
     [
-        pytest.param("float32", False, marks=pytest.mark.xfail(strict=True, reason="K-744")),
+        ("float32", False),
         ("float32", True),
-        pytest.param("float64", False, marks=pytest.mark.xfail(strict=True, reason="K-744")),
-        pytest.param("float64", True, marks=pytest.mark.xfail(strict=True, reason="K-744")),
+        ("float64", False),
+        ("float64", True),
     ],
 )
 def test_loader_normalization_dtype(lunar, dtype, provided):
@@ -223,8 +213,8 @@ def test_random_split_lengths(lunar, lengths):
         [7, 2],
         [12],
         [],
-        pytest.param([12, -2], marks=pytest.mark.xfail(strict=True, reason="K-785")),
-        pytest.param([5.5, 4.5], marks=pytest.mark.xfail(strict=True, reason="K-785")),
+        [12, -2],
+        [5.5, 4.5],
     ],
     ids=str,
 )
@@ -233,7 +223,6 @@ def test_random_split_rejects_lengths(lunar, lengths):
         random_split(range(10), lengths, random_state=1)
 
 
-@pytest.mark.xfail(strict=True, reason="K-785")
 def test_random_split_accepts_an_iterator(lunar):
     parts = random_split(range(10), iter([6, 4]), random_state=1)
     assert [len(part) for part in parts] == [6, 4]

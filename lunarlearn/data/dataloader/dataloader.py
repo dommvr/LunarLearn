@@ -23,7 +23,7 @@ class DataLoader:
     collate_fn : callable, optional
         Combine a list of samples into a batch with leading batch axis.
     normalize : bool, default False
-        Apply (x - mean) / (std + eps) to input features.
+        Apply (x - mean) / (std + eps) to input features and return them in the backend dtype.
     stats_from : Dataset, optional
         Map-style source for missing statistics, defaulting to dataset.
     mean, std : array-like, optional
@@ -95,6 +95,7 @@ class DataLoader:
         return backend.to_device(backend.xp.random.permutation(self.m), "cpu")
 
     def _normalize_array(self, x):
+        """Return (x - mean) / (std + eps) on the active device in the backend dtype."""
         xp = backend.xp
         # Only normalize if requested
         if self.mean is None or self.std is None:
@@ -105,10 +106,10 @@ class DataLoader:
             return x
 
         # Cast to float for sane normalization
-        x = x.astype(xp.float32, copy=False)
+        x = x.astype(backend.DTYPE, copy=False)
 
-        mean = xp.asarray(self.mean, dtype=xp.float32)
-        std = xp.asarray(self.std, dtype=xp.float32)
+        mean = xp.asarray(self.mean, dtype=backend.DTYPE)
+        std = xp.asarray(self.std, dtype=backend.DTYPE)
 
         # Broadcast mean/std along all dims except channel_dim
         nd = x.ndim
