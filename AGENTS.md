@@ -22,7 +22,7 @@ To nie jest zamiennik PyTorcha. Nie dodawaj funkcji „na zapas”.
 - **`docs/PLAN.md`** — fazy, zadania i prompty. Wykonuj tylko zadanie, które dostałeś.
 - **`docs/plans/<ID>.md`** — zaakceptowane plany zadań [PLAN], przekazywane między agentami (sekcja 8).
   Format i cykl życia: `docs/plans/README.md`.
-- **`docs/archive/F0-F1.md`**, **`docs/archive/F2.md`**, **`docs/archive/F3.md`** i **`docs/archive/F4.md`** — zamknięte wpisy z F0–F4: weryfikacje, naprawione K, rozpatrzone Z i stare prompty.
+- **`docs/archive/F0-F1.md`**, **`docs/archive/F2.md`**, **`docs/archive/F3.md`**, **`docs/archive/F4.md`** i **`docs/archive/F5.md`** — zamknięte wpisy z F0–F5: weryfikacje, naprawione K, rozpatrzone Z i stare prompty.
   Nie czytaj ich na starcie. Wyszukaj w nich konkretny numer, gdy prompt albo wpis do niego odsyła.
 - **`docs/REMOTE_GPU.md`** — zdalne GPU (RTX 4090 na RunPod): kroki właściciela i działanie `scripts/remote_gpu.py`.
   Zasady dla agenta są w §4.1.
