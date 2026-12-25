@@ -95,9 +95,7 @@ def test_equal_votes_give_the_smallest_class(lunar, device):
         np.testing.assert_array_equal(_output(model, point), [expected])
 
 
-@pytest.mark.parametrize(
-    "offset", [0.0, pytest.param(1e4, marks=pytest.mark.xfail(strict=True, reason="K-671"))]
-)
+@pytest.mark.parametrize("offset", [0.0, 1e4])
 @pytest.mark.parametrize("name", [CLASSIFIER, REGRESSOR])
 @pytest.mark.parametrize("device", _DEVICES)
 def test_float32_finds_the_same_neighbors(lunar, device, name, offset):
@@ -119,10 +117,7 @@ def test_float32_finds_the_same_neighbors(lunar, device, name, offset):
 
 
 @pytest.mark.parametrize("name", [CLASSIFIER, REGRESSOR])
-@pytest.mark.parametrize(
-    "n_neighbors",
-    [0, -2, pytest.param(_N + 1, marks=pytest.mark.xfail(strict=True, reason="K-659"))],
-)
+@pytest.mark.parametrize("n_neighbors", [0, -2, _N + 1])
 def test_wrong_n_neighbors(lunar, name, n_neighbors):
     # The contract does not say which call checks the number, only that no prediction appears.
     X, points, y = _data()
@@ -135,7 +130,6 @@ def test_wrong_n_neighbors(lunar, name, n_neighbors):
         use()
 
 
-@pytest.mark.xfail(strict=True, reason="K-659")
 @pytest.mark.parametrize("name", [CLASSIFIER, REGRESSOR])
 @pytest.mark.parametrize("change", [-3, 3])
 @pytest.mark.parametrize("device", _DEVICES)

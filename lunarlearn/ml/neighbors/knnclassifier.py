@@ -1,8 +1,7 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import ClassifierMixin
+from lunarlearn.ml.base import ClassifierMixin, _check_X_y, _encode_labels
 from lunarlearn.ml.neighbors.base_kneightbors import BaseKNeighbors
-from lunarlearn.core import Tensor, ops
-from lunarlearn.core.tensor import ensure_tensor
+from lunarlearn.core import Tensor
 
 
 
@@ -10,10 +9,32 @@ class KNNClassifier(BaseKNeighbors, ClassifierMixin):
     """
     k-Nearest Neighbors classifier.
 
+    The k training samples nearest to x vote with equal weights:
+
+        P(c | x) = (number of neighbors with class c) / k.
+
+    See BaseKNeighbors for the distances, their accuracy and the memory they need.
+
     Parameters
     ----------
     n_neighbors : int
-        Number of neighbors to use.
+        Number of neighbors k, at most the number of training samples. Defaults to 5.
+
+    Attributes
+    ----------
+    classes_ : array of shape (n_classes,)
+        Sorted distinct labels.
+    mean_ : array of shape (n_features,)
+        Mean of the training data.
+    X_train : Tensor of shape (n_samples, n_features)
+        Training data minus mean_.
+    y_train : Tensor of shape (n_samples,), int64
+        Classes of the training samples as positions in classes_.
+
+    Examples
+    --------
+    >>> model = KNNClassifier(n_neighbors=3).fit(X_train, y_train)
+    >>> model.score(X_test, y_test)
     """
 
     def __init__(self, n_neighbors: int = 5):
@@ -22,89 +43,86 @@ class KNNClassifier(BaseKNeighbors, ClassifierMixin):
 
     def fit(self, X: Tensor, y: Tensor):
         """
-        Store training data and build label encoding.
+        Store the training data and encode the labels.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+        y : Tensor, array or list of shape (n_samples,) or (n_samples, 1)
+            Whole-number labels, also negative or with gaps. One class is enough.
+
+        Returns
+        -------
+        KNNClassifier
+            The fitted estimator.
+
+        Raises
+        ------
+        ValueError
+            If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ,
+            if labels are fractional, or if n_neighbors is below 1 or above the number of samples.
+        RuntimeError
+            If the data are on another device than the active backend.
         """
-        xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            y = ensure_tensor(y)
-            # Normalize shapes
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
-            if y.ndim > 1:
-                y = y.reshape(-1)
-
-            # raw labels as xp array
-            y_arr = y.data
-
-            # sorted unique classes
-            self.classes_ = xp.unique(y_arr)
-
-            # map labels -> indices 0..C-1 using searchsorted
-            # works because classes_ is sorted
-            y_encoded = xp.searchsorted(self.classes_, y_arr)
-
-            # store tensors
-            self.X_train = X
-            self.y_train = Tensor(y_encoded, dtype=backend.DTYPE)
-
+        X, y = _check_X_y(X, y, labels=True)
+        classes, codes = _encode_labels(y)
+        self._store(X, Tensor._from_result(codes))
+        self.classes_ = classes
         return self
 
     def predict_proba(self, X: Tensor) -> Tensor:
         """
-        Predict class probabilities for each sample.
+        Return the shares of the classes among the neighbors.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
 
         Returns
         -------
         Tensor of shape (n_samples, n_classes)
+            Column c belongs to classes_[c].
+
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
         """
         xp = backend.xp
-        X = ensure_tensor(X)
-        self._check_is_fitted()
-        if self.classes_ is None:
-            raise RuntimeError("KNNClassifier not fitted properly: classes_ is None.")
-
         idx, k = self._kneighbors_indices(X)
+        n_query, n_classes = len(idx), len(self.classes_)
 
-        y_enc_arr = self.y_train.data.astype("int64")   # encoded labels
-        n_query = idx.shape[0]
-        n_classes = self.classes_.shape[0]
-
-        if n_query == 0:
-            # empty input, empty output; cheap early exit
-            return Tensor(xp.zeros((0, n_classes), dtype=backend.DTYPE), dtype=backend.DTYPE)
-
-        # neighbors_enc: (n_query, k)
-        neighbors_enc = y_enc_arr[idx]
-
-        # Build flat indices into a virtual (n_query, n_classes) matrix
-        # row indices: 0,0,...,0, 1,1,...,1, ..., n_query-1 repeated k times each
-        rows = xp.repeat(xp.arange(n_query, dtype="int64"), k)       # (n_query * k,)
-
-        # class indices for each neighbor
-        cols = neighbors_enc.ravel().astype("int64")                 # (n_query * k,)
-
-        # flat index = row * n_classes + col
-        flat_idx = rows * n_classes + cols                           # (n_query * k,)
-
-        # bincount over flattened space, then reshape back to (n_query, n_classes)
-        counts_flat = xp.bincount(flat_idx,
-                                minlength=n_query * n_classes).astype(backend.DTYPE)
-        probs_arr = counts_flat.reshape(n_query, n_classes) / float(k)
-
-        return Tensor(probs_arr, dtype=backend.DTYPE)
+        # Number the cells of the matrix (n_query, n_classes) row by row. Every vote is then one
+        # number, row * n_classes + class, and bincount counts the votes of all cells at once.
+        rows = xp.arange(n_query)[:, None]
+        cells = rows * n_classes + self.y_train.data[idx]  # (n_query, k)
+        votes = xp.bincount(cells.ravel(), minlength=n_query * n_classes)
+        votes = votes.reshape(n_query, n_classes).astype(backend.DTYPE)
+        return Tensor._from_result(votes / k)
 
     def predict(self, X: Tensor) -> Tensor:
         """
-        Predict class labels for each sample (original label space).
+        Return the most frequent class among the neighbors, the smallest one in a tie.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+
+        Returns
+        -------
+        Tensor of shape (n_samples,)
+            Labels in the dtype of classes_.
+
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
         """
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            probs = self.predict_proba(X)
-            enc_idx = ops.argmax(probs, axis=1)          # Tensor of encoded indices
-            enc_idx_arr = enc_idx.data.astype("int64")  # xp array
-
-            # map encoded indices -> original labels
-            labels = self.classes_[enc_idx_arr]         # xp array of original labels
-
-            return Tensor(labels, dtype=backend.DTYPE)
+        codes = self.predict_proba(X).data.argmax(axis=1)
+        return Tensor._from_result(self.classes_[codes])

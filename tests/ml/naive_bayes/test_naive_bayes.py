@@ -18,10 +18,6 @@ NAMES = ("GaussianNB", "BernoulliNB", "MultinomialNB")
 _ATOL = 2e-7
 
 
-def _k670(*values):
-    return pytest.param(*values, marks=pytest.mark.xfail(strict=True, reason="K-670"))
-
-
 def _fit(name, X, y, **kwargs):
     from lunarlearn.ml import naive_bayes
 
@@ -78,14 +74,14 @@ def _counts():
         ("iris", 0.0),
         ("wine", 0.0),
         ("rare", 0.0),
-        _k670("iris", 1e-9),
-        _k670("wine", 1e-9),
-        _k670("rare", 1e-9),
+        ("iris", 1e-9),
+        ("wine", 1e-9),
+        ("rare", 1e-9),
         # The variance of one sample is 0, so only the smoothing is left.
-        _k670("single", 1e-9),
+        ("single", 1e-9),
         # A large value shows that eps changes only the variances and not the shares P(k).
-        _k670("iris", 1e-2),
-        _k670("wine", 1e-2),
+        ("iris", 1e-2),
+        ("wine", 1e-2),
     ],
 )
 def test_gaussian_matches_sklearn(lunar, data, eps):
@@ -105,7 +101,7 @@ def test_gaussian_default_eps(lunar):
     assert GaussianNB().eps == sk.GaussianNB().var_smoothing == 1e-9
 
 
-@pytest.mark.parametrize("offset", [0.0, _k670(1e3)])
+@pytest.mark.parametrize("offset", [0.0, 1e3])
 @pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
 def test_gaussian_in_float32(lunar, device, offset):
     # mean(x^2) - mean(x)^2 of numbers near 1000 subtracts two numbers near 1e6, where the step of
@@ -146,11 +142,7 @@ def test_bernoulli_matches_sklearn(lunar, binarize, alpha):
     _assert_same(model, expected, np.unique(X, axis=0))
 
 
-_K729 = pytest.mark.xfail(strict=True, reason="K-729")
-_DTYPES = [pytest.param("float32", marks=_K729), "float64"]
-
-
-@pytest.mark.parametrize("dtype", _DTYPES)
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
 def test_bernoulli_without_smoothing_is_finite(lunar, dtype):
     # Feature 0 is always 1 in class 1 and never in class 0, so without a limit log(0) appears.
     # The limits differ (eps here, alpha >= 1e-10 in scikit-learn), but both decide in the same way.
@@ -161,7 +153,7 @@ def test_bernoulli_without_smoothing_is_finite(lunar, dtype):
     np.testing.assert_allclose(probabilities, y[:, None] == [0, 1], rtol=0, atol=1e-6)
 
 
-@pytest.mark.parametrize("dtype", _DTYPES)
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
 def test_bernoulli_rare_zeros(lunar, dtype):
     # All 50 samples of class 1 have the feature, so 1 - p = alpha / (50 + 2 alpha) = 2e-5. The
     # difference 1 - p keeps only two or three digits of it in float32.
@@ -172,6 +164,35 @@ def test_bernoulli_rare_zeros(lunar, dtype):
     np.testing.assert_allclose(
         _as_numpy(model.feature_log_neg_prob_), expected, rtol=1e-6, atol=1e-7
     )
+
+
+@pytest.mark.parametrize("wrong", [-0.5, 1.5])
+@pytest.mark.parametrize("method", ["fit", "predict", "predict_proba"])
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+def test_bernoulli_without_threshold_needs_unit_range(lunar, device, method, wrong):
+    # n_k - sum(x) counts the zeros of a class only for features in [0, 1]. Outside it can be
+    # negative, and its logarithm is NaN.
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+        lunar.set_dtype("float32")
+    # Fractions are allowed, and the ends 0 and 1 too. scikit-learn has the same formulas.
+    rng = np.random.default_rng(0)
+    X, y = single_precision(rng.uniform(size=(30, 3))), np.repeat([-1, 4], [12, 18])
+    X[0], X[1] = 0, 1
+    expected = sk.BernoulliNB(binarize=None).fit(X, y)
+    model = _fit("BernoulliNB", X, y, binarize=None)
+    atol = 1e-5 if device == "gpu" else _ATOL
+    np.testing.assert_allclose(_output(model, X), expected.predict_proba(X), rtol=0, atol=atol)
+
+    X[3, 2] = wrong
+    if method == "fit":
+        call, args = _fit, ("BernoulliNB", X, y)
+        kwargs = {"binarize": None}
+    else:
+        call, args, kwargs = getattr(model, method), (tensor(X),), {}
+    with pytest.raises(ValueError, match="binarize"):
+        call(*args, **kwargs)
+    _fit("BernoulliNB", X, y).predict(tensor(X))  # with a threshold every number is allowed
 
 
 # ======================================================
@@ -192,7 +213,6 @@ def test_multinomial_matches_sklearn(lunar, alpha):
     _assert_same(model, expected, np.concatenate([np.unique(X, axis=0), X[::3] / 3]))
 
 
-@pytest.mark.xfail(strict=True, reason="K-670")
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
 def test_multinomial_without_smoothing(lunar, dtype):
     # Feature 0 never occurs in class 0, so its probability is 0 and 0 * log(0) = NaN. Like
@@ -209,7 +229,6 @@ def test_multinomial_without_smoothing(lunar, dtype):
     np.testing.assert_allclose(_output(model, X), expected.predict_proba(X), rtol=0, atol=1e-6)
 
 
-@pytest.mark.xfail(strict=True, reason="K-712")
 @pytest.mark.parametrize("method", ["fit", "predict", "predict_proba"])
 @pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
 def test_multinomial_rejects_negative_features(lunar, device, method):

@@ -1,8 +1,8 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, ClassifierMixin
-from lunarlearn.ml.svm.utils import _encode_labels
+from lunarlearn.ml.base import (
+    ClassifierMixin, Estimator, _check_fitted, _check_X, _check_X_y, _encode_labels,
+)
 from lunarlearn.core import Tensor
-from lunarlearn.core.tensor import ensure_tensor
 
 
 
@@ -14,20 +14,47 @@ class LinearSVC(Estimator, ClassifierMixin):
         Minimize over w, b (per class):
             L = 0.5 * reg * ||w||^2 + mean_i max(0, 1 - y_i * (w^T x_i + b))
 
-    where y_i ∈ {+1, -1} for each one-vs-rest problem.
+    where y_i ∈ {+1, -1} for each one-vs-rest problem. The intercept b has no penalty. This is the
+    objective of sklearn.svm.SVC(kernel="linear") with C = 1 / (n_samples * reg), divided by C and
+    n_samples.
 
-    Training is done by batch gradient descent.
+    Training is done by batch gradient descent from w = 0, b = 0 with a constant step and a fixed
+    number of epochs, so the result is only close to the minimum.
 
     Parameters
     ----------
     reg : float
-        L2 regularization coefficient (lambda). Larger -> stronger regularization.
+        L2 regularization coefficient (lambda). Larger -> stronger regularization. Defaults to
+        1e-4.
     lr : float
-        Learning rate for gradient updates.
+        Learning rate for gradient updates. It must be below 2 / reg. Defaults to 1e-2.
     n_epochs : int
-        Number of passes over the full dataset.
+        Number of passes over the full dataset. Defaults to 1000.
     fit_intercept : bool
-        Whether to learn an intercept term.
+        Whether to learn an intercept term. If False, b stays 0. Defaults to True.
+
+    Attributes
+    ----------
+    classes_ : array of shape (n_classes,)
+        Sorted distinct labels.
+    coef_ : array of shape (1, n_features) or (n_classes, n_features)
+        Weights w. Two classes need only one row, with y_i = 1 for classes_[1]. For more classes
+        row k separates classes_[k] from the rest.
+    intercept_ : array of shape (1,) or (n_classes,)
+        Intercepts b.
+    n_features_ : int
+
+    Notes
+    -----
+    Gradient descent needs features of similar scale, so standardize them first. The step has a
+    length of at most about lr times the size of the features. With a small reg the best w is long,
+    and the default lr and n_epochs can end far from it. Then use a larger lr, e.g. 0.1, or more
+    epochs.
+
+    Examples
+    --------
+    >>> model = LinearSVC(reg=0.01, lr=0.1).fit(X_train, y_train)
+    >>> model.score(X_test, y_test)
     """
 
     def __init__(
@@ -91,7 +118,6 @@ class LinearSVC(Estimator, ClassifierMixin):
             else:
                 X_m = X_arr[mask]        # (m, d)
                 y_m = yb[mask]           # (m,)
-                m = X_m.shape[0]
                 # gradient of mean hinge term: -1/n * sum_{margin<1} y_i x_i
                 grad_hinge_w = -(X_m.T @ y_m) / float(n_samples)
                 grad_hinge_b = -y_m.sum() / float(n_samples)
@@ -107,98 +133,99 @@ class LinearSVC(Estimator, ClassifierMixin):
         return w, float(b)
 
     def fit(self, X: Tensor, y: Tensor):
+        """
+        Train the weights from zeros.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+        y : Tensor, array or list of shape (n_samples,) or (n_samples, 1)
+            Whole-number labels of at least two classes, also negative or with gaps.
+
+        Returns
+        -------
+        LinearSVC
+            The fitted estimator.
+
+        Raises
+        ------
+        ValueError
+            If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ,
+            if labels are fractional, or if there is only one class.
+        RuntimeError
+            If the data are on another device than the active backend.
+        """
         xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            y = ensure_tensor(y)
-            # normalize shapes
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
-            if y.ndim > 1:
-                y = y.reshape(-1)
+        X_arr, y_arr = _check_X_y(X, y, labels=True)
+        classes, codes = _encode_labels(y_arr)
+        n_classes = len(classes)
+        if n_classes < 2:
+            raise ValueError(f"LinearSVC requires at least two classes, got {n_classes}.")
 
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
-            n_samples, n_features = X_arr.shape
-            if n_samples == 0:
-                raise ValueError("Cannot fit LinearSVC on empty data.")
+        # For two classes one classifier is enough, +1 for classes_[1] and -1 for classes_[0].
+        positives = [1] if n_classes == 2 else range(n_classes)
+        coef, intercept = [], []
+        for c in positives:
+            w, b = self._fit_binary_ovr(X_arr, xp.where(codes == c, 1.0, -1.0))
+            coef.append(w)
+            intercept.append(b)
 
-            self.n_features_ = n_features
-
-            classes, y_enc = _encode_labels(y)
-            self.classes_ = classes
-            y_enc = y_enc.astype("int64")
-            n_classes = classes.shape[0]
-
-            if n_classes == 1:
-                raise ValueError("LinearSVC requires at least two classes.")
-
-            # For binary case, we can just train one classifier
-            if n_classes == 2:
-                # map to +1/-1
-                y_bin = xp.where(y_enc == 1, 1.0, -1.0)
-                w, b = self._fit_binary_ovr(X_arr, y_bin)
-                self.coef_ = w[None, :]                        # (1, d)
-                self.intercept_ = xp.array([b], dtype=backend.DTYPE)   # (1,)
-            else:
-                # one-vs-rest: train C binary classifiers
-                coef = xp.zeros((n_classes, n_features), dtype=backend.DTYPE)
-                intercept = xp.zeros((n_classes,), dtype=backend.DTYPE)
-
-                for c in range(n_classes):
-                    # y_bin = +1 for class c, -1 for rest
-                    y_bin = xp.where(y_enc == c, 1.0, -1.0)
-                    w, b = self._fit_binary_ovr(X_arr, y_bin)
-                    coef[c] = w
-                    intercept[c] = b
-
-                self.coef_ = coef
-                self.intercept_ = intercept
-
+        self.coef_ = xp.stack(coef)                                   # (C, d) or (1, d)
+        self.intercept_ = xp.asarray(intercept, dtype=backend.DTYPE)  # (C,) or (1,)
+        self.classes_ = classes
+        self.n_features_ = X_arr.shape[1]
         return self
 
     def decision_function(self, X: Tensor) -> Tensor:
         """
-        Compute decision scores for each class.
+        Compute the decision scores w^T x + b.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
 
         Returns
         -------
-        Tensor of shape (n_samples,) for binary or (n_samples, n_classes) for multi-class.
+        Tensor of shape (n_samples,) for two classes or (n_samples, n_classes) for more
+            For two classes a score above 0 means classes_[1]. Otherwise column k belongs to
+            classes_[k].
+
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
         """
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            if self.coef_ is None or self.intercept_ is None or self.classes_ is None:
-                raise RuntimeError("LinearSVC not fitted.")
-
-            if X.ndim == 1:
-                X = X.reshape(-1, self.n_features_ or 1)
-
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
-            W = self.coef_              # (C, d)
-            b = self.intercept_         # (C,)
-
-            # scores: (n, C)
-            scores = X_arr @ W.T
-            if self.fit_intercept:
-                scores = scores + b[None, :]
-
-            # for binary case, we can return 1D array
-            if scores.shape[1] == 1:
-                scores = scores.reshape(-1)
-
-            return Tensor(scores.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
+        _check_fitted(self, self.coef_)
+        X_arr = _check_X(X, self.n_features_)
+        scores = X_arr @ self.coef_.T + self.intercept_  # (n, C) or (n, 1)
+        if scores.shape[1] == 1:
+            scores = scores.reshape(-1)
+        return Tensor._from_result(scores)
 
     def predict(self, X: Tensor) -> Tensor:
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            scores = self.decision_function(X)
-            if scores.ndim == 1:
-                # binary: scores shape (n,)
-                # class index: 0 if score <= 0, 1 if score > 0
-                scores_arr = scores.data
-                idx = (scores_arr > 0).astype("int64")
-            else:
-                scores_arr = scores.data
-                idx = scores_arr.argmax(axis=1).astype("int64")
+        """
+        Return the class with the largest score, the lowest one in a tie.
 
-            labels = self.classes_[idx]
-            return Tensor(labels, dtype=backend.DTYPE)
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+
+        Returns
+        -------
+        Tensor of shape (n_samples,)
+            Labels in the dtype of classes_.
+
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
+        """
+        scores = self.decision_function(X).data
+        codes = (scores > 0).astype("int64") if scores.ndim == 1 else scores.argmax(axis=1)
+        return Tensor._from_result(self.classes_[codes])

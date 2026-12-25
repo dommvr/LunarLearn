@@ -347,6 +347,44 @@ def _column_mean(X):
 
 
 # ======================================================
+# Distances
+# ======================================================
+def _squared_distances(X, C):
+    """
+    Return the squared Euclidean distances of all pairs of rows, for centered data.
+
+    The formula |x - c|^2 = |x|^2 + |c|^2 - 2 x c needs one matrix product and the result
+    (n, m). Subtracting the rows directly would need an array (n, m, d).
+
+    The formula subtracts numbers of the size |x|^2, so its error is about u (|x|^2 + |c|^2),
+    where u is the relative precision, 6e-8 in float32. Far from zero this is more than the
+    distance itself: for points near 1e4 with 3 features the squares are near 3e8, where
+    neighboring float32 numbers differ by 32. A distance does not change if the same vector is
+    subtracted from both points, so the caller first subtracts the mean of the training data
+    from X and C. The error is then small compared with the squared spread of the data. Only
+    points closer to each other than about 1e-3 of this spread cannot be ordered in float32.
+
+    Parameters
+    ----------
+    X : array of shape (n, d)
+    C : array of shape (m, d)
+        Both have the same dtype and were shifted by the same vector.
+
+    Returns
+    -------
+    array of shape (n, m)
+        Entry (i, j) is the squared distance of X[i] and C[j], never below 0.
+    """
+    xp = backend.xp
+    # Operations in place, because the result can take most of the memory of a GPU.
+    distances = X @ C.T  # (n, m)
+    distances *= -2
+    distances += (X**2).sum(axis=1)[:, None]
+    distances += (C**2).sum(axis=1)
+    return xp.maximum(distances, 0, out=distances)  # rounding can give a value below 0
+
+
+# ======================================================
 # Base class and mixins
 # ======================================================
 class Estimator(ABC):
