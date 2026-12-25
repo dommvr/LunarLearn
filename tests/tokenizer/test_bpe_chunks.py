@@ -12,10 +12,6 @@ TYPES = ("bytes", "characters")
 MODES = ("naive", "heap")
 PATTERNS = (None, "wordpunct", "gpt2")
 
-# With type="characters" the whole chunks used as first symbols (K-762) stop a test first.
-K739 = pytest.mark.xfail(strict=True, reason="K-739")
-K762 = pytest.mark.xfail(strict=True, reason="K-762")
-XFAIL_PATTERNS = [None, *(pytest.param(p, marks=K739) for p in PATTERNS[1:])]
 
 WORDS = "low lower lowest new newer wide wider banana bandana aaaa aaa żółw don't".split()
 
@@ -120,7 +116,7 @@ TIE_FREE = "".join(random.Random(3257).choices("abcde .", (9, 7, 5, 3, 2, 4, 1),
 
 
 @pytest.mark.parametrize("kind", TYPES)
-@pytest.mark.parametrize("pattern", XFAIL_PATTERNS)
+@pytest.mark.parametrize("pattern", PATTERNS)
 @pytest.mark.parametrize("mode", MODES)
 def test_merges_match_reference_without_ties(kind, pattern, mode):
     expected = _reference_merges(_chunks(TIE_FREE, pattern, kind), limit=30)
@@ -132,7 +128,7 @@ def test_merges_match_reference_without_ties(kind, pattern, mode):
 
 
 @pytest.mark.parametrize("kind", TYPES)
-@pytest.mark.parametrize("pattern", XFAIL_PATTERNS)
+@pytest.mark.parametrize("pattern", PATTERNS)
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("threshold", [None, 6])
 def test_every_merge_takes_a_most_frequent_pair(kind, pattern, mode, threshold):
@@ -152,7 +148,6 @@ def test_every_merge_takes_a_most_frequent_pair(kind, pattern, mode, threshold):
         assert max(_count_pairs(chunks).values(), default=0) < (threshold or 1)
 
 
-@K739
 @pytest.mark.parametrize("kind", TYPES)
 @pytest.mark.parametrize("mode", MODES)
 def test_training_ends_when_every_chunk_is_one_symbol(kind, mode):
@@ -161,7 +156,6 @@ def test_training_ends_when_every_chunk_is_one_symbol(kind, mode):
     assert [tokenizer.decode([i]) for i in tokenizer.merges.values()] == ["ab", "abc"]
 
 
-@K739
 @pytest.mark.parametrize("kind", TYPES)
 @pytest.mark.parametrize("pattern", ["wordpunct", "gpt2"])
 @pytest.mark.parametrize("mode", MODES)
@@ -182,7 +176,7 @@ def test_no_symbol_crosses_a_chunk_boundary(kind, pattern, mode):
 # Encoding
 # =============================================================================
 @pytest.mark.parametrize("kind", TYPES)
-@pytest.mark.parametrize("pattern", XFAIL_PATTERNS)
+@pytest.mark.parametrize("pattern", PATTERNS)
 @pytest.mark.parametrize("mode", MODES)
 def test_encode_matches_reference(kind, pattern, mode):
     tokenizer = _train(kind, pattern, mode, _text(seed=5), merges=60)
@@ -195,7 +189,6 @@ def test_encode_matches_reference(kind, pattern, mode):
         assert tokenizer.decode(ids) == text
 
 
-@K739
 @pytest.mark.parametrize("kind", TYPES)
 def test_encode_does_not_merge_across_chunks(kind):
     # The model without a pattern learns "b a". The pattern then separates the letters.
@@ -208,7 +201,6 @@ def test_encode_does_not_merge_across_chunks(kind):
     assert [tokenizer.decode([i]) for i in ids] == ["b", " ", "a"]
 
 
-@K762
 @pytest.mark.parametrize("specials", [True, False])
 @pytest.mark.parametrize("pattern", ["wordpunct", "gpt2"])
 @pytest.mark.parametrize("mode", MODES)

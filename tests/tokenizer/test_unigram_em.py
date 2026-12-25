@@ -14,11 +14,6 @@ import lunarlearn.tokenizer
 from lunarlearn.tokenizer import UnigramTokenizer, get_regex
 
 
-K737 = pytest.mark.xfail(strict=True, reason="K-737")
-K738 = pytest.mark.xfail(strict=True, reason="K-738")
-K779 = pytest.mark.xfail(strict=True, reason="K-779")
-
-
 def _tokenizer(probs):
     tokenizer = UnigramTokenizer(
         max_len=max(map(len, probs)), add_special_tokens=False
@@ -99,7 +94,6 @@ VOCABULARIES = {
 SENTENCES = ("ab", "abcab", "abcabcab", "abababcab", "abcababcabab")
 
 
-@K737
 @pytest.mark.parametrize("name", VOCABULARIES)
 @pytest.mark.parametrize("sentence", SENTENCES)
 def test_expected_counts_match_enumeration(name, sentence):
@@ -117,7 +111,6 @@ def test_expected_counts_match_enumeration(name, sentence):
     )
 
 
-@K737
 @pytest.mark.parametrize("sentence", ["b", "abx", "xab", "abxab"])
 def test_sentence_without_segmentation_gives_no_counts(sentence):
     counts, logprob = _tokenizer(VOCABULARIES["sparse"]).forward_backward(sentence)
@@ -126,7 +119,6 @@ def test_sentence_without_segmentation_gives_no_counts(sentence):
     assert logprob == -math.inf
 
 
-@K737
 @pytest.mark.parametrize("length", [200, 2000])
 def test_long_sentence_counts_every_character_once(length):
     probs = VOCABULARIES["skewed"]
@@ -158,7 +150,6 @@ def _log_likelihood(tokenizer, sentences):
     return sum(tokenizer.forward_logprob("▁" + s.replace(" ", "▁")) for s in sentences)
 
 
-@K737
 def test_em_never_lowers_the_likelihood_of_long_sentences():
     sentences = _long_sentences()
     # The vocabulary size is far above the number of substrings, so nothing is pruned.
@@ -205,7 +196,6 @@ def test_one_training_step_normalizes_the_expected_counts():
     assert tokenizer.probs == pytest.approx(expected, rel=1e-9)
 
 
-@K737
 def test_training_on_long_sentences_beats_uniform_probabilities():
     rng = random.Random(1)
     words = "the cat sat on a mat and then that rat ran to the hat".split()
@@ -222,7 +212,6 @@ def test_training_on_long_sentences_beats_uniform_probabilities():
     assert trained / characters > uniform / characters + 0.1
 
 
-@K779
 def test_piece_ids_do_not_depend_on_string_hashing():
     # Python randomizes the order of a set of strings in every process. The script loads
     # only the tokenizer package, because importing all of lunarlearn takes seconds.
@@ -263,7 +252,6 @@ TEXT_SENTENCES = [
 PATTERNS = {"none": None, "wordpunct": get_regex("wordpunct"), "gpt2": get_regex("gpt2")}
 
 
-@K738
 @pytest.mark.parametrize("pattern", PATTERNS)
 def test_string_corpus_keeps_sentence_punctuation(pattern):
     tokenizer = UnigramTokenizer(regex_pattern=PATTERNS[pattern])
@@ -272,7 +260,6 @@ def test_string_corpus_keeps_sentence_punctuation(pattern):
     assert {".", "!", "?"} <= tokenizer.sym2id.keys()
 
 
-@K738
 @pytest.mark.parametrize("pattern", PATTERNS)
 @pytest.mark.parametrize("vocab_size", [60, 32000])
 def test_string_corpus_round_trip_with_many_sentences(pattern, vocab_size):
@@ -285,7 +272,6 @@ def test_string_corpus_round_trip_with_many_sentences(pattern, vocab_size):
     assert tokenizer.decode(tokenizer.encode(text)) == text
 
 
-@K738
 @pytest.mark.parametrize("pattern", PATTERNS)
 def test_string_and_list_of_sentences_give_the_same_model(pattern):
     from_string = UnigramTokenizer(max_len=5, regex_pattern=PATTERNS[pattern])
@@ -298,7 +284,7 @@ def test_string_and_list_of_sentences_give_the_same_model(pattern):
     assert from_string.probs == pytest.approx(from_list.probs)
 
 
-@pytest.mark.parametrize("line_end", ["\n", "\r\n", "\n\n", pytest.param("\r", marks=K738)])
+@pytest.mark.parametrize("line_end", ["\n", "\r\n", "\n\n", "\r"])
 def test_line_ends_separate_sentences(line_end):
     tokenizer = UnigramTokenizer(max_len=20)
     tokenizer.train(f"ab{line_end}cd", max_iters=0)

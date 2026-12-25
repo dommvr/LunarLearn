@@ -7,10 +7,6 @@ import pytest
 from lunarlearn.tokenizer import BPETokenizer, UnigramTokenizer, get_regex
 
 
-K739 = pytest.mark.xfail(strict=True, reason="K-739")
-K740 = pytest.mark.xfail(strict=True, reason="K-740")
-K762 = pytest.mark.xfail(strict=True, reason="K-762")
-
 KINDS = ("bytes", "characters", "unigram")
 PATTERNS = {"none": None, "re": get_regex("wordpunct"), "regex": get_regex("gpt2")}
 CORPUS = ["the cat sat on the mat", "the old rat ran, and the cat sat"]
@@ -36,7 +32,6 @@ def _write(path, content):
 # =============================================================================
 # Errors
 # =============================================================================
-@K740
 @pytest.mark.parametrize("kind", ["chars", "", None])
 def test_unknown_bpe_type_is_rejected(kind):
     with pytest.raises(ValueError, match="'bytes' or 'characters'") as error:
@@ -44,7 +39,6 @@ def test_unknown_bpe_type_is_rejected(kind):
     assert repr(kind) in str(error.value)
 
 
-@K740
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("specials", [True, False])
 @pytest.mark.parametrize("text", ["cat", ""])
@@ -75,7 +69,6 @@ def test_training_on_empty_text_counts_as_training(specials):
     assert tokenizer.encode("") == []
 
 
-@K740
 @pytest.mark.parametrize("kind", ["characters", "unigram"])
 @pytest.mark.parametrize("pattern", PATTERNS)
 @pytest.mark.parametrize("text", ["x", "the xat", "the cat x"])
@@ -100,7 +93,6 @@ def test_bpe_training_prints_nothing(kind, mode, capsys):
     assert (captured.out, captured.err) == ("", "")
 
 
-@K740
 def test_unigram_training_prints_nothing_by_default(capsys):
     _make("unigram").train(CORPUS)
 
@@ -108,7 +100,6 @@ def test_unigram_training_prints_nothing_by_default(capsys):
     assert (captured.out, captured.err) == ("", "")
 
 
-@K740
 def test_unigram_verbose_training_prints_each_iteration(capsys):
     _make("unigram").train(CORPUS, max_iters=2, verbose=True)
 
@@ -145,7 +136,6 @@ def test_save_and_load_keep_encode_and_decode(kind, pattern, specials, lowercase
         assert restored.decode(ids) == trained.decode(ids)
 
 
-@K762
 @pytest.mark.parametrize("pattern", ["re", "regex"])
 def test_loaded_characters_model_encodes_unseen_words(pattern, tmp_path):
     options = {"regex_pattern": PATTERNS[pattern], "add_special_tokens": False}
@@ -160,7 +150,6 @@ def test_loaded_characters_model_encodes_unseen_words(pattern, tmp_path):
     assert restored.decode(ids) == "the matron, drat"
 
 
-@K739
 def test_old_bpe_bytes_file_loads_and_merges_inside_chunks(tmp_path):
     # Before F6.2 a merge could cross chunks: "ab" + " " and "ab " + "ab".
     symbols = {i: bytes([i]).decode("latin1") for i in range(256)}
