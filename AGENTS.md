@@ -61,7 +61,7 @@ conda activate lunarlearn
 python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -e ".[dev]"                                   # instalacja w trybie edytowalnym
 pytest                                                     # szybkie testy (domyślnie bez slow/gpu/network)
-pytest -n 4 --dist loadfile                                # to samo w 4 procesach (pytest-xdist), ok. 1 min zamiast 2
+pytest -n 4 --dist loadfile                                # to samo w 4 procesach (pytest-xdist), ok. 1,5 min zamiast 3
 pytest -m "gpu and not slow"                               # testy GPU lokalnie (CuPy + karta NVIDIA); pełne -m gpu na podzie (§4.1)
 pytest -m slow                                             # testy zbieżności / treningu
 pytest tests/core/test_ops_c.py -k matmul -x               # wąsko, podczas pracy
@@ -158,7 +158,7 @@ python scripts/remote_gpu.py stop F3.13-amp
 5. Małe kształty, stały seed, CPU i float64 domyślnie (fixtures w `tests/conftest.py`). Mixed precision
    testujemy tylko w testach `amp`.
 6. Markery pytest: `slow` (> ~2 s, trening/zbieżność), `gpu` (wymaga CuPy), `network` (pobiera dane).
-   Domyślny `pytest` ma działać w < 2 min.
+   Limit 2 min dotyczy `pytest -n 4 --dist loadfile` (D-175). Zwykły `pytest` trwa ok. 3 min i nie ma limitu.
 7. Struktura `tests/` odzwierciedla pakiet: `lunarlearn/nn/layers/dense.py` → `tests/nn/layers/test_dense.py`.
    Dla dużych rodzin (110 operacji, optymalizatory, schedulery) używaj testów tabelarycznych
    (`pytest.mark.parametrize` po rejestrze specyfikacji).

@@ -1,24 +1,68 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, RegressorMixin
-from lunarlearn.ml.tree import DecisionTreeRegressor
-from lunarlearn.core import Tensor
-from lunarlearn.core.tensor import ensure_tensor
 import math
 
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.core import Tensor
+from lunarlearn.ml.base import Estimator, RegressorMixin, _check_X_y
+from lunarlearn.ml.ensemble.utils import _check_model_and_X, _tree_predictions
+from lunarlearn.ml.tree import DecisionTreeRegressor
 
 
 class AdaBoostRegressor(Estimator, RegressorMixin):
     """
-    AdaBoost regressor (AdaBoost.R2-style) using DecisionTreeRegressor.
+    AdaBoost for regression, the algorithm AdaBoost.R2 (Drucker, 1997) with the linear loss.
+
+    Every tree is fitted to samples drawn with replacement. Samples with large errors are drawn
+    more often for the next tree:
+
+        w_i = 1/n
+        for m = 1, ..., M:
+            draw n samples with the probabilities w and fit the tree h_m to them
+            L_i = |y_i - h_m(x_i)| / max_j |y_j - h_m(x_j)|         (loss in [0, 1])
+            e_m = sum_i w_i L_i                                     (mean loss)
+            beta_m = e_m / (1 - e_m)
+            alpha_m = learning_rate * log(1 / beta_m)               (weight of the tree)
+            w_i = w_i * beta_m^((1 - L_i) * learning_rate), then divide w by its sum
+
+    A good tree has a small beta < 1, so a sample with a small loss becomes much less likely,
+    while the sample with the largest loss (L = 1) keeps its weight.
+
+    The prediction is the weighted median of the trees: the smallest h_m(x) such that the trees
+    with this or a lower prediction have at least half of the sum of all alpha. Unlike the mean,
+    it ignores how far away the predictions of a few bad trees are. Training ends early
+
+    - before a tree with e_m >= 1/2, which is not added, because its weight would not be
+      positive. If it is the first tree, it stays with the weight 1, since a model needs a tree.
+    - after a tree without any error. Its weight would be infinite, so it is set to 1.
 
     Parameters
     ----------
     n_estimators : int
-        Number of boosting rounds.
+        Maximum number of trees M. Defaults to 50.
     learning_rate : float
-        Shrinkage factor applied to estimator weights.
+        Factor of the tree weights and of the exponent of beta. Smaller values change the sample
+        weights less. Defaults to 1.0.
     max_depth : int
-        Max depth of each base tree.
+        Maximum depth of each tree. Defaults to 3.
+    eps : float
+        Smallest mean loss used in the formula of beta, so that log(1 / beta) is limited.
+        Defaults to 1e-12.
+
+    Attributes
+    ----------
+    estimators_ : list of DecisionTreeRegressor
+        The trees, at most n_estimators.
+    estimator_weights_ : array of shape (len(estimators_),)
+        The weights alpha.
+
+    Notes
+    -----
+    set_seed makes the model reproducible. The samples are drawn by the generator of the active
+    device, so the same seed gives other trees on the CPU than on the GPU.
+
+    Examples
+    --------
+    >>> model = AdaBoostRegressor(n_estimators=100).fit(X_train, y_train)
+    >>> model.score(X_test, y_test)
     """
 
     def __init__(
@@ -28,135 +72,104 @@ class AdaBoostRegressor(Estimator, RegressorMixin):
         max_depth: int = 3,
         eps: float = 1e-12,
     ):
-        xp = backend.xp
         self.n_estimators = int(n_estimators)
         self.learning_rate = float(learning_rate)
         self.max_depth = int(max_depth)
         self.eps = eps
 
-        self.estimators_: list[DecisionTreeRegressor] = []
-        self.estimator_weights_: xp.ndarray | None = None
+        self.estimators_: list[DecisionTreeRegressor] | None = None
+        self.estimator_weights_ = None  # xp.ndarray shape (M,)
 
     def fit(self, X: Tensor, y: Tensor):
+        """
+        Build the trees one after another. A second call starts from the beginning.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+        y : Tensor, array or list of shape (n_samples,) or (n_samples, 1)
+
+        Returns
+        -------
+        AdaBoostRegressor
+            The fitted estimator.
+
+        Raises
+        ------
+        ValueError
+            If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ,
+            or if n_estimators <= 0.
+        RuntimeError
+            If the data are on another device than the active backend.
+        """
+        if self.n_estimators <= 0:
+            raise ValueError(f"n_estimators must be > 0, got {self.n_estimators}.")
+        X, y = _check_X_y(X, y)
+
         xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            y = ensure_tensor(y)
-            if self.n_estimators <= 0:
-                raise ValueError("n_estimators must be > 0.")
+        n_samples = len(X)
+        w = xp.full(n_samples, 1 / n_samples, dtype=backend.DTYPE)
+        estimators, tree_weights = [], []
+        for _ in range(self.n_estimators):
+            rows = xp.random.choice(n_samples, size=n_samples, replace=True, p=w)
+            tree = DecisionTreeRegressor(max_depth=self.max_depth)
+            tree.fit(X[rows], y[rows])
 
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
-            if y.ndim > 1:
-                y = y.reshape(-1)
+            # A weight can round to 0 after many rounds. Such a sample is never drawn again, so
+            # it must not decide about the largest error either.
+            errors = xp.where(w > 0, xp.abs(y - tree.predict(X).data), 0)  # (n,)
+            sums = [errors.max(), (w * errors).sum(dtype=xp.float64), w.sum(dtype=xp.float64)]
+            # One read from the GPU instead of three.
+            largest, weighted, total = xp.stack([s.astype(xp.float64) for s in sums]).tolist()
+            if largest == 0:
+                estimators.append(tree)
+                tree_weights.append(1.0)
+                break
+            mean_loss = weighted / total / largest
+            if mean_loss >= 0.5:
+                if not estimators:
+                    estimators.append(tree)
+                    tree_weights.append(1.0)
+                break
+            mean_loss = max(mean_loss, self.eps)
+            beta = mean_loss / (1 - mean_loss)
+            estimators.append(tree)
+            tree_weights.append(self.learning_rate * math.log(1 / beta))
 
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
-            y_arr = y.data.astype(backend.DTYPE, copy=False)
+            w = w * beta ** ((1 - errors / largest) * self.learning_rate)
+            w /= w.sum()
 
-            n_samples, n_features = X_arr.shape
-            if n_samples == 0:
-                raise ValueError("Cannot fit AdaBoostRegressor on empty data.")
-
-            # initial uniform weights
-            sample_weight = xp.full((n_samples,), 1.0 / n_samples, dtype=backend.DTYPE)
-
-            self.estimators_ = []
-            est_weights = []
-
-            for m in range(self.n_estimators):
-                sw_sum = float(sample_weight.sum())
-                if sw_sum <= 0:
-                    break
-                sample_weight = sample_weight / sw_sum
-
-                # weighted resampling
-                indices = xp.random.choice(
-                    n_samples,
-                    size=n_samples,
-                    replace=True,
-                    p=sample_weight,
-                )
-
-                X_boot = X_arr[indices]
-                y_boot = y_arr[indices]
-
-                X_tensor_boot = Tensor(X_boot, dtype=backend.DTYPE)
-                y_tensor_boot = Tensor(y_boot, dtype=backend.DTYPE)
-
-                tree = DecisionTreeRegressor(
-                    max_depth=self.max_depth,
-                    min_samples_split=2,
-                    min_samples_leaf=1,
-                )
-                tree.fit(X_tensor_boot, y_tensor_boot)
-                self.estimators_.append(tree)
-
-                # predictions on full data
-                X_full_tensor = Tensor(X_arr, dtype=backend.DTYPE)
-                y_pred = tree.predict(X_full_tensor).data.astype(backend.DTYPE, copy=False).reshape(-1)
-
-                # absolute errors
-                err = xp.abs(y_arr - y_pred)       # (n,)
-                max_err = float(err.max())
-
-                if max_err <= 0:
-                    # perfect predictions; stop early
-                    alpha_m = 1.0
-                    est_weights.append(alpha_m)
-                    break
-
-                # normalized errors in [0, 1]
-                err_norm = err / max_err
-
-                # weighted error
-                err_m = float((sample_weight * err_norm).sum())
-                err_m = max(self.eps, min(err_m, 1.0 - self.eps))
-
-                # beta and estimator weight (AdaBoost.R2)
-                beta_m = err_m / (1.0 - err_m)
-                alpha_m = self.learning_rate * math.log(1.0 / beta_m)
-                est_weights.append(alpha_m)
-
-                # update sample weights: w_i ∝ w_i * beta_m^{1 - err_norm_i}
-                sample_weight = sample_weight * xp.power(beta_m, (1.0 - err_norm))
-
-                # if error too bad, stop
-                if err_m >= 0.5:
-                    break
-
-            if not self.estimators_:
-                raise RuntimeError("AdaBoostRegressor fitting produced no estimators.")
-
-            self.estimator_weights_ = xp.array(est_weights, dtype=backend.DTYPE)
-
+        self.estimators_ = estimators
+        self.estimator_weights_ = xp.asarray(tree_weights, dtype=backend.DTYPE)
         return self
 
     def predict(self, X: Tensor) -> Tensor:
+        """
+        Return the weighted median of the predictions of the trees.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+
+        Returns
+        -------
+        Tensor of shape (n_samples,)
+
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
+        """
+        X = _check_model_and_X(self, X)
         xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            if not self.estimators_ or self.estimator_weights_ is None:
-                raise RuntimeError("AdaBoostRegressor not fitted.")
-
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
-
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
-            n_samples = X_arr.shape[0]
-            M = len(self.estimators_)
-
-            X_tensor = Tensor(X_arr, dtype=backend.DTYPE)
-
-            # collect predictions from all estimators
-            preds_all = xp.zeros((M, n_samples), dtype=backend.DTYPE)
-            for m, tree in enumerate(self.estimators_):
-                y_pred = tree.predict(X_tensor).data.astype(backend.DTYPE, copy=False).reshape(-1)
-                preds_all[m] = y_pred
-
-            # weighted average over estimators: sum_m alpha_m * f_m(x) / sum_m alpha_m
-            weights = self.estimator_weights_.reshape(-1, 1)   # (M, 1)
-            weighted_sum = (weights * preds_all).sum(axis=0)   # (n,)
-            total_weight = max(float(weights.sum()), self.eps)
-
-            preds = weighted_sum / total_weight
-            return Tensor(preds, dtype=backend.DTYPE)
+        predictions = xp.stack(list(_tree_predictions(self.estimators_, X)), axis=1)
+        order = predictions.argsort(axis=1)  # (n, M)
+        # Sum of the weights of the trees up to each position in the sorted row.
+        reached = xp.cumsum(self.estimator_weights_[order], axis=1)
+        # argmax returns the first True, the lowest prediction that reaches half of the sum.
+        middle = (reached >= 0.5 * reached[:, -1:]).argmax(axis=1)  # (n,)
+        rows = xp.arange(len(X))
+        return Tensor._from_result(predictions[rows, order[rows, middle]])

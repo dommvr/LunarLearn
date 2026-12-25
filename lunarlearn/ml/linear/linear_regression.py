@@ -1,63 +1,117 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, RegressorMixin
-from lunarlearn.core import Tensor, ops
-from lunarlearn.core.tensor import ensure_tensor
+from lunarlearn.ml.base import (
+    Estimator, RegressorMixin, _check_fitted, _check_X, _check_X_y,
+)
+from lunarlearn.core import Tensor
+from lunarlearn.ml.linear.utils import _center, _diagonal_penalty
 
 
 
 class LinearRegression(Estimator, RegressorMixin):
     """
-    Ordinary Least Squares Linear Regression.
+    Ordinary least squares linear regression.
+
+    Minimizes ||y - X w - b||^2 over the weights w and the intercept b. The weights solve the
+    normal equations
+
+        X^T X w = X^T y
+
+    for centered X and y, and then b = mean(y) - mean(X) w.
 
     Parameters
     ----------
     fit_intercept : bool
-        Whether to include an intercept term.
+        Whether to include an intercept term. Defaults to True.
+
+    Attributes
+    ----------
+    coef_ : Tensor of shape (n_features,)
+        Weights w.
+    intercept_ : Tensor of shape ()
+        Intercept b, or 0 if fit_intercept=False.
+
+    Notes
+    -----
+    X^T X contains squares, so the normal equations are more sensitive to rounding than the
+    data. With an intercept, X and y are centered first, and large means of the features do no
+    harm. With fit_intercept=False centering would change the model. In float32 the weights are
+    then inaccurate if the means of the features are much larger than their standard deviations.
+    In this case fit an intercept, center the data yourself or use set_dtype("float64").
     """
 
     def __init__(self, fit_intercept: bool = True):
         self.fit_intercept = fit_intercept
-        self.coef_ = None
-        self.intercept_ = None
+        self.coef_: Tensor | None = None
+        self.intercept_: Tensor | None = None
 
     def fit(self, X: Tensor, y: Tensor, eps: float = 1e-12):
+        """
+        Compute the weights and the intercept.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+        y : Tensor, array or list of shape (n_samples,) or (n_samples, 1)
+        eps : float
+            Smallest penalty of a weight, relative to the squared norm ||x_j||^2 of its
+            feature after centering. Linearly dependent columns would otherwise give a singular
+            matrix. It is at least 10 times the machine epsilon of the dtype, because a smaller
+            penalty is lost in rounding: about 1.2e-6 in float32. Defaults to 1e-12.
+
+        Returns
+        -------
+        LinearRegression
+            The fitted estimator.
+
+        Raises
+        ------
+        ValueError
+            If X or y has a wrong shape, no data, or NaN or infinity, or their lengths differ.
+        RuntimeError
+            If X or y is on another device than the active backend.
+        """
+        xp = backend.xp
         with backend.no_grad():
-            X = ensure_tensor(X)
-            y = ensure_tensor(y)
-            # Ensure 2D X and 1D y
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
-            if y.ndim > 1:
-                y = y.reshape(-1)
-            n_samples = X.shape[0]
-            if self.fit_intercept:
-                ones = ops.ones((n_samples, 1), dtype=backend.DTYPE)
-                X_ext = ops.concatenate([ones, X], axis=1)
-            else:
-                X_ext = X
+            X_arr, y_arr = _check_X_y(X, y)
+            X_arr, y_arr, X_mean, y_mean = _center(X_arr, y_arr, self.fit_intercept)
 
             # Closed form: w = (X^T X)^-1 X^T y
-            Xt = X_ext.T
-            XtX = ops.matmul(Xt, X_ext)
-            Xty = ops.matmul(Xt, y)
+            XtX = X_arr.T @ X_arr
+            Xty = X_arr.T @ y_arr
 
             # Add tiny regularization to avoid singular matrix issues
-            XtX = XtX + eps * ops.eye(XtX.shape[0], dtype=X.dtype)
+            XtX = XtX + xp.diag(_diagonal_penalty(XtX, 0.0, eps))
 
-            w = ops.solve(XtX, Xty)
+            w = xp.linalg.solve(XtX, Xty)
 
-            if self.fit_intercept:
-                self.intercept_ = w[0]
-                self.coef_ = w[1:]
-            else:
-                self.intercept_ = ops.zeros((), dtype=X.dtype)
-                self.coef_ = w
+            # The best intercept for these weights, see _center.
+            intercept = y_mean - X_mean @ w
+            self.coef_ = Tensor._from_result(w)
+            self.intercept_ = Tensor._from_result(intercept)
 
-            return self
+        return self
 
     def predict(self, X: Tensor) -> Tensor:
+        """
+        Return X @ coef_ + intercept_.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+
+        Returns
+        -------
+        Tensor of shape (n_samples,)
+
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
+        """
         with backend.no_grad():
-            X = ensure_tensor(X)
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
-            return ops.matmul(X, self.coef_) + self.intercept_
+            _check_fitted(self, self.coef_)
+            X_arr = _check_X(X, self.coef_.shape[0])
+            return Tensor._from_result(X_arr @ self.coef_.data + self.intercept_.data)

@@ -1,23 +1,51 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, ClassifierMixin
-from lunarlearn.core import Tensor, ops
-from lunarlearn.core.tensor import ensure_tensor
-from lunarlearn.ml.tree.utils import _TreeNode, _encode_labels
+from lunarlearn.core import Tensor
+from lunarlearn.ml.base import ClassifierMixin, _check_X_y, _encode_labels
+from lunarlearn.ml.tree.base_decision_tree import BaseDecisionTree
+from lunarlearn.ml.tree.utils import _check_sample_weight, _resolve_max_features
 
 
-
-class DecisionTreeClassifier(Estimator, ClassifierMixin):
+class DecisionTreeClassifier(BaseDecisionTree, ClassifierMixin):
     """
-    Simple CART-style decision tree classifier (Gini impurity, binary splits).
+    CART decision tree classifier with binary splits x[feature] <= threshold.
+
+    With the share p_k of class k in a node, every split minimizes the Gini impurity
+
+        G = 1 - sum_k p_k^2
+
+    of the two children, averaged with their numbers of samples (or sums of weights). The
+    threshold lies halfway between two neighboring values of the feature. Ties go to the first
+    feature and then to the lowest threshold. A node is split also without any gain, as long as
+    it has more than one class.
 
     Parameters
     ----------
     max_depth : int | None
         Maximum tree depth. None means unlimited.
     min_samples_split : int
-        Minimum number of samples required to split an internal node.
+        Minimum number of samples required to split an internal node. Defaults to 2.
     min_samples_leaf : int
-        Minimum number of samples required to be at a leaf node.
+        Minimum number of samples required to be at a leaf node. Defaults to 1.
+    max_features : int | float | str | None
+        Number of random features that compete in every node: an integer, a fraction in (0, 1]
+        of all features, "sqrt" or "log2". If none of them can split the node, more features
+        are tried. None, the default, uses all features and no random numbers. set_seed makes
+        the draws reproducible.
+
+    Attributes
+    ----------
+    classes_ : array of shape (n_classes,)
+        Sorted distinct labels, also those whose samples all have weight 0.
+    n_classes_ : int
+    n_features_ : int
+        Number of features seen in fit.
+    root : _TreeNode
+        First node of the tree. The value of a node holds the class shares (n_classes,).
+
+    Examples
+    --------
+    >>> tree = DecisionTreeClassifier(max_depth=3).fit(X_train, y_train)
+    >>> tree.score(X_test, y_test)
     """
 
     def __init__(
@@ -25,277 +53,104 @@ class DecisionTreeClassifier(Estimator, ClassifierMixin):
         max_depth: int | None = None,
         min_samples_split: int = 2,
         min_samples_leaf: int = 1,
+        max_features: int | float | str | None = None,
     ):
-        self.max_depth = max_depth
-        self.min_samples_split = min_samples_split
-        self.min_samples_leaf = min_samples_leaf
-
-        self.root: _TreeNode | None = None
+        super().__init__(max_depth, min_samples_split, min_samples_leaf, max_features)
         self.classes_ = None  # xp.ndarray shape (C,)
         self.n_classes_ = None
 
-    # --- impurity & split helpers ---
+    def _summarize(self, y, weights):
+        """Return the class shares (K,) and the weighted one-hot labels (K, n)."""
+        one_hot = backend.xp.arange(self.n_classes_)[:, None] == y  # (K, 1) == (n,) -> (K, n)
+        targets = one_hot.astype(backend.DTYPE)
+        if weights is None:
+            return targets.sum(axis=1) / len(y), targets
+        targets *= weights
+        return targets.sum(axis=1) / weights.sum(), targets
 
-    def _gini_from_counts(self, counts: backend.xp.ndarray) -> float:
-        total = counts.sum()
-        if total <= 0:
-            return 0.0
-        p = counts / total
-        return float(1.0 - (p * p).sum())
-
-    def _find_best_split_feature_cls(
-        self,
-        X_col: backend.xp.ndarray,   # shape (n,)
-        y_enc: backend.xp.ndarray,   # shape (n,), int64
-        n_classes: int,
-    ):
+    def fit(self, X: Tensor, y: Tensor, sample_weight: Tensor | None = None):
         """
-        Best split on a single feature column for classification (Gini), vectorized.
+        Build the tree. A second call starts from the beginning.
 
-        Returns:
-            best_impurity, best_threshold
-            If no valid split, returns (None, None).
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+        y : Tensor, array or list of shape (n_samples,) or (n_samples, 1)
+            Whole-number labels, also negative or with gaps. One class is allowed.
+        sample_weight : Tensor, array or list of shape (n_samples,) or (n_samples, 1), optional
+            Non-negative weights. A weight of 2 changes impurities and class shares like a
+            repeated sample, but min_samples_split and min_samples_leaf count it once. A sample
+            with weight 0 is left out. By default all weights are equal.
+
+        Returns
+        -------
+        DecisionTreeClassifier
+            The fitted estimator.
+
+        Raises
+        ------
+        ValueError
+            If X, y or sample_weight has a wrong shape, no data, or NaN or infinity, if their
+            lengths differ, if labels are fractional, if weights are negative or all 0, or if
+            max_features is wrong.
+        RuntimeError
+            If the data are on another device than the active backend.
         """
-        xp = backend.xp
-        n_samples = X_col.shape[0]
-        if n_samples <= 1:
-            return None, None
-
-        # sort by feature value
-        order = xp.argsort(X_col)
-        X_sorted = X_col[order]
-        y_sorted = y_enc[order]
-
-        # One-hot labels: (n, C)
-        Y = xp.zeros((n_samples, n_classes), dtype=backend.DTYPE)
-        Y[xp.arange(n_samples), y_sorted] = 1.0
-
-        # prefix class counts: prefix_counts[i] = sum_{t<=i} 1_{y_t == c}
-        prefix_counts = xp.cumsum(Y, axis=0)  # (n, C)
-
-        # For a split after index i (0..n-2):
-        # - left:  indices [0..i]
-        # - right: indices [i+1..n-1]
-        # So we use all i = 0..n-2:
-        left_counts_all = prefix_counts[:-1]             # (n-1, C)
-        total_counts = prefix_counts[-1]                 # (C,)
-
-        # n_left[i] = i+1, n_right[i] = n - (i+1)
-        n_left = xp.arange(1, n_samples, dtype=backend.DTYPE)    # (n-1,)
-        n_right = n_samples - n_left                     # (n-1,)
-
-        # min_samples_leaf constraint
-        valid = (n_left >= self.min_samples_leaf) & (n_right >= self.min_samples_leaf)
-
-        # ignore splits where feature value doesn't change
-        diff = X_sorted[1:] != X_sorted[:-1]            # (n-1,)
-        valid = valid & diff
-
-        if not xp.any(valid):
-            return None, None
-
-        # compute right counts
-        right_counts_all = total_counts[None, :] - left_counts_all  # (n-1, C)
-
-        # Gini(left) = 1 - sum_c (p_c^2), where p_c = count_c / n_left
-        # shape gymnastics: (n-1, C) / (n-1, 1)
-        n_left_col = n_left[:, None]   # (n-1, 1)
-        n_right_col = n_right[:, None]
-
-        p_left = left_counts_all / xp.maximum(n_left_col, 1.0)
-        p_right = right_counts_all / xp.maximum(n_right_col, 1.0)
-
-        gini_left = 1.0 - (p_left * p_left).sum(axis=1)      # (n-1,)
-        gini_right = 1.0 - (p_right * p_right).sum(axis=1)   # (n-1,)
-
-        # weighted impurity for each split
-        impurity_all = (n_left * gini_left + n_right * gini_right) / float(n_samples)
-
-        # invalidate bad splits by setting impurity to +inf
-        bad = ~valid
-        if xp.any(bad):
-            impurity_all = impurity_all.copy()
-            impurity_all[bad] = xp.inf
-
-        # best split index
-        best_idx = int(xp.argmin(impurity_all))
-        if not valid[best_idx]:
-            return None, None
-
-        # threshold between X_sorted[best_idx] and X_sorted[best_idx+1]
-        thr = 0.5 * (float(X_sorted[best_idx]) + float(X_sorted[best_idx + 1]))
-        best_impurity = float(impurity_all[best_idx])
-
-        return best_impurity, thr
-
-    def _find_best_split_cls(
-        self,
-        X_arr: backend.xp.ndarray,  # (n, d)
-        y_enc: backend.xp.ndarray,  # (n,)
-        n_classes: int,
-    ):
-        """
-        Search over all features for the best split.
-
-        Returns:
-            best_feature, best_threshold, best_impurity
-            If no valid split found: (None, None, None).
-        """
-        xp = backend.xp
-        n_samples, n_features = X_arr.shape
-        if n_samples < self.min_samples_split:
-            return None, None, None
-
-        # current node impurity
-        counts = xp.bincount(y_enc, minlength=n_classes).astype(backend.DTYPE)
-        parent_impurity = self._gini_from_counts(counts)
-
-        best_feature = None
-        best_threshold = None
-        best_impurity = None
-
-        for feature_idx in range(n_features):
-            col = X_arr[:, feature_idx]
-            impurity, thr = self._find_best_split_feature_cls(col, y_enc, n_classes)
-            if thr is None:
-                continue
-
-            if (best_impurity is None) or (impurity < best_impurity):
-                best_impurity = impurity
-                best_threshold = thr
-                best_feature = feature_idx
-
-        # if no split or no improvement, return None
-        if best_feature is None:
-            return None, None, None
-        if best_impurity is not None and best_impurity >= parent_impurity:
-            # no gain
-            return None, None, None
-
-        return best_feature, best_threshold, best_impurity
-
-    # --- tree building ---
-
-    def _build_tree_cls(
-        self,
-        X_arr: backend.xp.ndarray,
-        y_enc: backend.xp.ndarray,
-        depth: int,
-        n_classes: int,
-    ) -> _TreeNode:
-        xp = backend.xp
-        n_samples, n_features = X_arr.shape
-
-        # class counts & leaf value
-        counts = xp.bincount(y_enc, minlength=n_classes).astype(backend.DTYPE)
-        total = counts.sum()
-        if total <= 0:
-            # degenerate, return leaf with uniform probs
-            value = xp.ones((n_classes,), dtype=backend.DTYPE) / float(n_classes)
-            return _TreeNode(is_leaf=True, value=value)
-
-        probs = counts / total
-        prediction = probs  # store full distribution
-
-        # stopping conditions
-        depth_limit = (self.max_depth is not None) and (depth >= self.max_depth)
-        pure = (counts.max() == total)
-        too_small = n_samples < self.min_samples_split
-
-        if depth_limit or pure or too_small:
-            return _TreeNode(is_leaf=True, value=prediction)
-
-        # try to split
-        feat, thr, best_impurity = self._find_best_split_cls(X_arr, y_enc, n_classes)
-        if feat is None:
-            # no useful split
-            return _TreeNode(is_leaf=True, value=prediction)
-
-        # partition data
-        mask_left = X_arr[:, feat] <= thr
-        mask_right = ~mask_left
-
-        X_left, y_left = X_arr[mask_left], y_enc[mask_left]
-        X_right, y_right = X_arr[mask_right], y_enc[mask_right]
-
-        # guard against empty child (shouldn't happen if split logic is correct, but be safe)
-        if X_left.shape[0] == 0 or X_right.shape[0] == 0:
-            return _TreeNode(is_leaf=True, value=prediction)
-
-        left_node = self._build_tree_cls(X_left, y_left, depth + 1, n_classes)
-        right_node = self._build_tree_cls(X_right, y_right, depth + 1, n_classes)
-
-        return _TreeNode(
-            is_leaf=False,
-            feature=int(feat),
-            threshold=float(thr),
-            left=left_node,
-            right=right_node,
-            value=prediction,  # parent distribution, not strictly needed for prediction
-        )
-
-    # --- public API ---
-
-    def fit(self, X: Tensor, y: Tensor):
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            y = ensure_tensor(y)
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
-            if y.ndim > 1:
-                y = y.reshape(-1)
-
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
-            classes, y_enc = _encode_labels(y)
-            self.classes_ = classes
-            self.n_classes_ = classes.shape[0]
-
-            self.root = self._build_tree_cls(X_arr, y_enc, depth=0, n_classes=self.n_classes_)
-
+        X, y = _check_X_y(X, y, labels=True)
+        weights = _check_sample_weight(sample_weight, len(X))
+        max_features = _resolve_max_features(X.shape[1], self.max_features)
+        # All arguments are checked now, so an error cannot leave the old tree with new classes.
+        self.classes_, codes = _encode_labels(y)
+        self.n_classes_ = len(self.classes_)
+        self._build_tree(X, codes, weights, max_features)
         return self
 
-    def _predict_proba_sample(self, x: backend.xp.ndarray) -> backend.xp.ndarray:
-        """
-        Traverse the tree for a single sample x (1D xp array).
-        Returns xp.ndarray of shape (C,) with class probabilities.
-        """
-        xp = backend.xp
-        node = self.root
-        while node is not None and not node.is_leaf:
-            if x[node.feature] <= node.threshold:
-                node = node.left
-            else:
-                node = node.right
-        # fallback: if somehow node is None, use uniform
-        if node is None or node.value is None:
-            return xp.ones((self.n_classes_,), dtype=backend.DTYPE) / float(self.n_classes_)
-        return node.value
-
     def predict_proba(self, X: Tensor) -> Tensor:
-        xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            if self.root is None or self.classes_ is None:
-                raise RuntimeError("DecisionTreeClassifier not fitted.")
+        """
+        Return the class shares in the leaf of every sample.
 
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
 
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
-            n_samples = X_arr.shape[0]
-            n_classes = self.n_classes_
+        Returns
+        -------
+        Tensor of shape (n_samples, n_classes)
+            Column k belongs to classes_[k].
 
-            probs = xp.zeros((n_samples, n_classes), dtype=backend.DTYPE)
-            for i in range(n_samples):
-                probs[i] = self._predict_proba_sample(X_arr[i])
-
-            return Tensor(probs, dtype=backend.DTYPE)
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
+        """
+        leaves = self._leaf_numbers(X)
+        # Read the nodes now, because boosting can change the values of the leaves after fit.
+        values = backend.xp.stack([node.value for node in self._nodes])  # (n_nodes, n_classes)
+        return Tensor._from_result(values[leaves])
 
     def predict(self, X: Tensor) -> Tensor:
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            probs = self.predict_proba(X)
-            enc_idx = ops.argmax(probs, axis=1)              # encoded indices (Tensor)
-            enc_idx_arr = enc_idx.data.astype("int64")       # xp array
-            labels = self.classes_[enc_idx_arr]              # original labels
-            return Tensor(labels, dtype=backend.DTYPE)
+        """
+        Return the most frequent class in the leaf of every sample, the lowest one in a tie.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+
+        Returns
+        -------
+        Tensor of shape (n_samples,)
+            Labels in the dtype of classes_.
+
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
+        """
+        codes = self.predict_proba(X).data.argmax(axis=1)
+        return Tensor._from_result(self.classes_[codes])

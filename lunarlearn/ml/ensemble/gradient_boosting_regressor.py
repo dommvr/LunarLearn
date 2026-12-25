@@ -1,21 +1,52 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, RegressorMixin
-from lunarlearn.ml.tree import DecisionTreeRegressor
 from lunarlearn.core import Tensor
-from lunarlearn.core.tensor import ensure_tensor
-
+from lunarlearn.ml.base import Estimator, RegressorMixin, _check_X_y
+from lunarlearn.ml.ensemble.utils import _check_model_and_X, _tree_predictions
+from lunarlearn.ml.tree import DecisionTreeRegressor
 
 
 class GradientBoostingRegressor(Estimator, RegressorMixin):
     """
-    Gradient Boosting Regressor (squared loss), using DecisionTreeRegressor as base learner.
+    Gradient boosting for regression with squared loss (Friedman, 2001).
 
-    Model:
+    The model is a sum of small regression trees h_m. Every tree corrects the errors of the sum
+    before it:
+
         F_0(x) = mean(y)
-        For m = 1..M:
-            r_m = y - F_{m-1}(x)         (negative gradient for MSE)
-            fit tree h_m on (X, r_m)
-            F_m(x) = F_{m-1}(x) + lr * h_m(x)
+        for m = 1, ..., M:
+            r_i = y_i - F_{m-1}(x_i)
+            fit the tree h_m to (X, r)
+            F_m(x) = F_{m-1}(x) + learning_rate * h_m(x)
+
+    The residual r_i is the negative gradient of the loss (y_i - F)^2 / 2 with respect to F, so
+    boosting is gradient descent on the predictions, and a tree extends every step to new points.
+    The mean residual in a leaf is also the best constant step there, so the leaves of the tree
+    need no change. Nothing is random.
+
+    Parameters
+    ----------
+    n_estimators : int
+        Number of trees M. Defaults to 100.
+    learning_rate : float
+        Factor of every tree. Smaller values need more trees, but often generalize better.
+        Defaults to 0.1.
+    max_depth : int | None
+        Maximum depth of each tree. None means unlimited. Defaults to 3.
+    min_samples_split : int
+        Minimum number of samples required to split an internal node. Defaults to 2.
+    min_samples_leaf : int
+        Minimum number of samples required to be at a leaf node. Defaults to 1.
+
+    Attributes
+    ----------
+    init_ : float
+        First prediction F_0, the mean of y.
+    estimators_ : list of DecisionTreeRegressor
+
+    Examples
+    --------
+    >>> model = GradientBoostingRegressor(n_estimators=200).fit(X_train, y_train)
+    >>> model.score(X_test, y_test)
     """
 
     def __init__(
@@ -32,78 +63,75 @@ class GradientBoostingRegressor(Estimator, RegressorMixin):
         self.min_samples_split = min_samples_split
         self.min_samples_leaf = min_samples_leaf
 
-        self.init_: float | None = None          # scalar bias
-        self.estimators_: list[DecisionTreeRegressor] = []
+        self.init_: float | None = None
+        self.estimators_: list[DecisionTreeRegressor] | None = None
 
     def fit(self, X: Tensor, y: Tensor):
-        xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            y = ensure_tensor(y)
-            if self.n_estimators <= 0:
-                raise ValueError("n_estimators must be > 0.")
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
-            if y.ndim > 1:
-                y = y.reshape(-1)
+        """
+        Build the trees one after another. A second call starts from the beginning.
 
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
-            y_arr = y.data.astype(backend.DTYPE, copy=False)
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+        y : Tensor, array or list of shape (n_samples,) or (n_samples, 1)
 
-            n_samples, n_features = X_arr.shape
-            if n_samples == 0:
-                raise ValueError("Cannot fit GradientBoostingRegressor on empty data.")
+        Returns
+        -------
+        GradientBoostingRegressor
+            The fitted estimator.
 
-            # Initial prediction: mean of y
-            init = float(y_arr.mean())
-            self.init_ = init
+        Raises
+        ------
+        ValueError
+            If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ,
+            or if n_estimators <= 0.
+        RuntimeError
+            If the data are on another device than the active backend.
+        """
+        if self.n_estimators <= 0:
+            raise ValueError(f"n_estimators must be > 0, got {self.n_estimators}.")
+        X, y = _check_X_y(X, y)
 
-            # Current predictions F(x)
-            F_current = xp.full_like(y_arr, init, dtype=backend.DTYPE)
+        init = float(y.mean())
+        F = backend.xp.full_like(y, init)  # predictions of the training samples
 
-            self.estimators_ = []
+        estimators = []
+        for _ in range(self.n_estimators):
+            tree = DecisionTreeRegressor(
+                max_depth=self.max_depth,
+                min_samples_split=self.min_samples_split,
+                min_samples_leaf=self.min_samples_leaf,
+            )
+            tree.fit(X, y - F)
+            F += self.learning_rate * tree.predict(X).data
+            estimators.append(tree)
 
-            for _ in range(self.n_estimators):
-                # negative gradient for MSE: r = y - F
-                residual = y_arr - F_current
-
-                X_tensor = Tensor(X_arr, dtype=backend.DTYPE)
-                r_tensor = Tensor(residual, dtype=backend.DTYPE)
-
-                tree = DecisionTreeRegressor(
-                    max_depth=self.max_depth,
-                    min_samples_split=self.min_samples_split,
-                    min_samples_leaf=self.min_samples_leaf,
-                )
-                tree.fit(X_tensor, r_tensor)
-                self.estimators_.append(tree)
-
-                # update F(x) with new tree
-                pred = tree.predict(X_tensor).data.astype(backend.DTYPE, copy=False).reshape(-1)
-                F_current = F_current + self.learning_rate * pred
-
+        self.init_ = init
+        self.estimators_ = estimators
         return self
 
     def predict(self, X: Tensor) -> Tensor:
-        xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            if self.init_ is None:
-                raise RuntimeError("GradientBoostingRegressor not fitted.")
+        """
+        Return F(x) = init_ + learning_rate * sum_m h_m(x).
 
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
 
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
-            n_samples = X_arr.shape[0]
+        Returns
+        -------
+        Tensor of shape (n_samples,)
 
-            # start from initial bias
-            preds = xp.full((n_samples,), self.init_, dtype=backend.DTYPE)
-
-            if self.estimators_:
-                X_tensor = Tensor(X_arr, dtype=backend.DTYPE)
-                for tree in self.estimators_:
-                    step_pred = tree.predict(X_tensor).data.astype(backend.DTYPE, copy=False).reshape(-1)
-                    preds = preds + self.learning_rate * step_pred
-
-            return Tensor(preds, dtype=backend.DTYPE)
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
+        """
+        X = _check_model_and_X(self, X)
+        F = backend.xp.full(len(X), self.init_, dtype=backend.DTYPE)
+        for step in _tree_predictions(self.estimators_, X):
+            F += self.learning_rate * step
+        return Tensor._from_result(F)

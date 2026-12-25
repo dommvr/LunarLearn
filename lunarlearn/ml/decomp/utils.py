@@ -1,23 +1,38 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.core import Tensor
 
 
-
-def _encode_labels(y: Tensor):
+def _check_n_components(n_components, largest, limit):
     """
-    Encode arbitrary labels into 0..n_classes-1 and return (classes, encoded).
+    Return the number of components, by default the largest possible one.
 
     Parameters
     ----------
-    y : Tensor of shape (n_samples,)
+    n_components : int or None
+    largest : int
+    limit : str
+        What the largest number comes from, for the error message.
 
-    Returns
-    -------
-    classes : xp.ndarray shape (n_classes,)
-    y_encoded : xp.ndarray shape (n_samples,), int64
+    Raises
+    ------
+    ValueError
+        If n_components is below 1 or above largest.
+    """
+    if n_components is None:
+        return largest
+    k = int(n_components)
+    if not 1 <= k <= largest:
+        raise ValueError(f"n_components must be between 1 and {limit} = {largest}, got {k}.")
+    return k
+
+
+def _fix_signs(components):
+    """
+    Return components (k, d) with signs that do not depend on the SVD or eigenvalue routine.
+
+    If v is an eigenvector, so is -v, and every library and device may choose another one. As in
+    scikit-learn, the weight with the largest absolute value in every row becomes positive.
     """
     xp = backend.xp
-    y_arr = y.data
-    classes = xp.unique(y_arr)
-    y_encoded = xp.searchsorted(classes, y_arr)
-    return classes, y_encoded.astype("int64")
+    largest = xp.abs(components).argmax(axis=1)  # (k,)
+    signs = xp.sign(components[xp.arange(len(components)), largest])
+    return components * signs[:, None]

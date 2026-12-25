@@ -1,26 +1,58 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, ClusterMixin
+from lunarlearn.ml.base import Estimator, ClusterMixin, _check_fitted, _check_X, _column_mean
+from lunarlearn.ml.cluster.utils import _check_n_clusters, _nearest_centers, _shift_threshold
+from lunarlearn.ml.naive_bayes.utils import _class_members
 from lunarlearn.core import Tensor
-from lunarlearn.core.tensor import ensure_tensor
 
 
 
 class KMeans(Estimator, ClusterMixin):
     """
-    K-Means clustering.
+    K-Means clustering with Lloyd's algorithm.
+
+    It looks for centers c_1, ..., c_k with a small inertia, the sum of the squared distances of
+    all samples to their nearest centers:
+
+        inertia = sum_i min_j |x_i - c_j|^2.
+
+    Every iteration assigns the samples to the nearest centers and then moves every center to the
+    mean of its samples. Neither step can increase the inertia, but the result is only a local
+    minimum that depends on the first centers. A center that has no samples moves to a random
+    sample.
 
     Parameters
     ----------
     n_clusters : int
-        Number of clusters.
+        Number of clusters, at most the number of samples. Defaults to 8.
     max_iter : int
-        Maximum number of iterations for a single run.
+        Maximum number of iterations for a single run. Defaults to 300.
     tol : float
-        Relative tolerance on center movement to declare convergence.
+        Relative tolerance. A run ends when no center moves farther than
+        tol * sqrt(mean variance of the features), so the unit of the data does not matter.
+        Defaults to 1e-4.
     n_init : int
-        Number of different initializations and keep the best (by inertia).
+        Number of runs with different first centers. The run with the lowest inertia is kept.
+        Defaults to 10.
     init : str
-        'k-means++' or 'random'.
+        'k-means++' picks the first centers one after another, with a probability proportional to
+        the squared distance to the nearest center picked before. 'random' picks distinct samples
+        with equal probabilities. Defaults to 'k-means++'.
+
+    Attributes
+    ----------
+    cluster_centers_ : array of shape (n_clusters, n_features)
+    labels_ : array of shape (n_samples,), int64
+        Index of the nearest center for every training sample.
+    inertia_ : float
+        Sum of the squared distances of the training samples to these centers.
+    mean_ : array of shape (n_features,)
+        Mean of the training data. Distances are computed after subtracting it, because the squares
+        of numbers far from zero lose the digits of small distances.
+
+    Examples
+    --------
+    >>> model = KMeans(n_clusters=3).fit(X)
+    >>> model.predict(X_new)
     """
 
     def __init__(
@@ -41,20 +73,18 @@ class KMeans(Estimator, ClusterMixin):
         self.cluster_centers_: xp.ndarray | None = None  # (k, d)
         self.labels_: xp.ndarray | None = None           # (n,)
         self.inertia_: float | None = None               # sum of squared distances
+        self.mean_: xp.ndarray | None = None             # (d,)
 
     def _init_centers_random(self, X_arr: backend.xp.ndarray) -> backend.xp.ndarray:
+        """Return n_clusters distinct samples."""
         xp = backend.xp
-        n_samples = X_arr.shape[0]
-        if n_samples < self.n_clusters:
-            raise ValueError("n_samples < n_clusters in KMeans.")
-        idx = xp.random.choice(n_samples, size=self.n_clusters, replace=False)
+        idx = xp.random.choice(X_arr.shape[0], size=self.n_clusters, replace=False)
         return X_arr[idx].copy()
 
     def _init_centers_kmeanspp(self, X_arr: backend.xp.ndarray) -> backend.xp.ndarray:
+        """Return n_clusters samples that are likely to be far from each other."""
         xp = backend.xp
         n_samples, n_features = X_arr.shape
-        if n_samples < self.n_clusters:
-            raise ValueError("n_samples < n_clusters in KMeans.")
 
         centers = xp.empty((self.n_clusters, n_features), dtype=backend.DTYPE)
 
@@ -68,13 +98,16 @@ class KMeans(Estimator, ClusterMixin):
         dist_sq = (diff * diff).sum(axis=1)  # (n,)
 
         for c in range(1, self.n_clusters):
-            # probabilities proportional to D^2
-            dist_sum = float(dist_sq.sum())
-            if dist_sum <= 0.0:
-                probs = xp.full(n_samples, 1.0 / n_samples, dtype=backend.DTYPE)
+            # Probabilities proportional to D^2. NumPy converts them to float64 and requires the
+            # sum 1, so they are also normalized in float64.
+            probs = dist_sq.astype(xp.float64)
+            dist_sum = float(probs.sum())
+            if dist_sum > 0.0:
+                probs /= dist_sum
             else:
-                probs = dist_sq / xp.maximum(dist_sq.sum(), 1e-12)
-            next_idx = int(xp.random.choice(n_samples, p=probs))
+                probs[:] = 1.0 / n_samples  # every sample is equal to some center
+            # CuPy needs size to use probabilities. NumPy draws the same index with and without it.
+            next_idx = int(xp.random.choice(n_samples, size=1, p=probs)[0])
             centers[c] = X_arr[next_idx]
 
             # update distances to nearest center
@@ -84,110 +117,122 @@ class KMeans(Estimator, ClusterMixin):
 
         return centers
 
-    def _compute_dist_sq(self, X_arr: backend.xp.ndarray, centers: backend.xp.ndarray) -> backend.xp.ndarray:
+    def _run_kmeans_single(self, X_arr: backend.xp.ndarray, X_sq: backend.xp.ndarray, threshold):
         """
-        Compute squared Euclidean distances between all samples and centers.
+        Run a single k-means init on centered X and return (centers, labels, inertia).
 
-        X_arr: (n, d)
-        centers: (k, d)
-        Returns:
-            dist_sq: (n, k)
-        """
-        # ||x||^2
-        x_norm = (X_arr ** 2).sum(axis=1, keepdims=True)          # (n, 1)
-        # ||c||^2
-        c_norm = (centers ** 2).sum(axis=1, keepdims=True).T      # (1, k)
-        # X C^T
-        cross = X_arr @ centers.T                                 # (n, k)
-        dist_sq = x_norm + c_norm - 2.0 * cross
-        return dist_sq
-
-    def _run_kmeans_single(self, X_arr: backend.xp.ndarray):
-        """
-        Run a single k-means init and return (centers, labels, inertia).
+        X_sq (n, 1) are the squared lengths of the samples, the same in all runs.
+        The returned centers belong to the original data, so they include mean_.
         """
         xp = backend.xp
-        n_samples, n_features = X_arr.shape
+        n_samples = X_arr.shape[0]
 
         if self.init == "k-means++":
             centers = self._init_centers_kmeanspp(X_arr)
-        elif self.init == "random":
-            centers = self._init_centers_random(X_arr)
         else:
-            raise ValueError(f"Unsupported init: {self.init}")
+            centers = self._init_centers_random(X_arr)
 
-        for it in range(self.max_iter):
-            dist_sq = self._compute_dist_sq(X_arr, centers)  # (n, k)
-            labels = dist_sq.argmin(axis=1).astype("int64")
+        for _ in range(self.max_iter):
+            labels = _nearest_centers(X_arr, centers, X_sq)
 
             # compute new centers
-            new_centers = xp.zeros_like(centers)
-            counts = xp.zeros((self.n_clusters,), dtype=backend.DTYPE)
+            # One matrix product adds the samples of all clusters: (k, n) @ (n, d) -> (k, d). A
+            # mask for every cluster would read all labels k times.
+            members, counts = _class_members(labels, self.n_clusters)
+            new_centers = members.T @ X_arr / xp.maximum(counts, 1)[:, None]
 
-            for k in range(self.n_clusters):
-                mask = labels == k
-                if not xp.any(mask):
+            for k, count in enumerate(counts.tolist()):  # one read from the GPU
+                if count == 0:
                     # empty cluster: reinitialize to random point
                     rand_idx = int(xp.random.randint(0, n_samples))
                     new_centers[k] = X_arr[rand_idx]
-                    counts[k] = 1.0
-                else:
-                    Xk = X_arr[mask]
-                    new_centers[k] = Xk.mean(axis=0)
-                    counts[k] = Xk.shape[0]
 
             # check center shift
             shift = xp.sqrt(((centers - new_centers) ** 2).sum(axis=1)).max()
             centers = new_centers
 
-            if shift <= self.tol:
+            if shift <= threshold:
                 break
 
-        # final inertia
-        dist_sq = self._compute_dist_sq(X_arr, centers)
-        labels = dist_sq.argmin(axis=1).astype("int64")
-        inertia = float(dist_sq[xp.arange(n_samples), labels].sum())
-        return centers, labels, inertia
+        # Adding the mean rounds the centers. The labels and the inertia must belong to the rounded
+        # centers, because the user and predict see only these.
+        stored = centers + self.mean_
+        centers = stored - self.mean_
+        labels = _nearest_centers(X_arr, centers, X_sq)
+        # |x|^2 + |c|^2 - 2 x c is accurate enough to compare centers. The difference x - c gives
+        # all digits also for samples close to their center.
+        inertia = float(((X_arr - centers[labels]) ** 2).sum())
+        return stored, labels, inertia
 
     def fit(self, X: Tensor):
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
+        """
+        Find the centers.
 
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
-            n_samples = X_arr.shape[0]
-            if n_samples == 0:
-                raise ValueError("Cannot fit KMeans on empty data.")
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
 
-            best_inertia = None
-            best_centers = None
-            best_labels = None
+        Returns
+        -------
+        KMeans
+            The fitted estimator.
 
-            n_init = max(self.n_init, 1)
+        Raises
+        ------
+        ValueError
+            If X is empty, has a wrong shape, or has NaN or infinity, if n_clusters is below 1 or
+            above the number of samples, or if init is unknown.
+        RuntimeError
+            If X is on another device than the active backend.
+        """
+        X = _check_X(X)
+        _check_n_clusters(self.n_clusters, len(X))
+        if self.init not in ("k-means++", "random"):
+            raise ValueError(f"init must be 'k-means++' or 'random', got {self.init!r}.")
 
-            for _ in range(n_init):
-                centers, labels, inertia = self._run_kmeans_single(X_arr)
-                if best_inertia is None or inertia < best_inertia:
-                    best_inertia = inertia
-                    best_centers = centers
-                    best_labels = labels
+        self.mean_ = _column_mean(X)
+        X = X - self.mean_
+        threshold = _shift_threshold(X, self.tol)
+        X_sq = (X ** 2).sum(axis=1)[:, None]
 
-            self.cluster_centers_ = best_centers
-            self.labels_ = best_labels
-            self.inertia_ = best_inertia
+        best_inertia = None
+        best_centers = None
+        best_labels = None
+
+        for _ in range(max(self.n_init, 1)):
+            centers, labels, inertia = self._run_kmeans_single(X, X_sq, threshold)
+            if best_inertia is None or inertia < best_inertia:
+                best_inertia = inertia
+                best_centers = centers
+                best_labels = labels
+
+        self.cluster_centers_ = best_centers
+        self.labels_ = best_labels
+        self.inertia_ = best_inertia
 
         return self
 
     def predict(self, X: Tensor) -> Tensor:
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            if self.cluster_centers_ is None:
-                raise RuntimeError("KMeans not fitted.")
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
+        """
+        Return the index of the nearest center for every sample.
 
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
-            dist_sq = self._compute_dist_sq(X_arr, self.cluster_centers_)
-            labels = dist_sq.argmin(axis=1).astype("int64")
-            return Tensor(labels, dtype=backend.DTYPE)
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+
+        Returns
+        -------
+        Tensor of shape (n_samples,), int64
+
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
+        """
+        _check_fitted(self, self.cluster_centers_)
+        X = _check_X(X, self.cluster_centers_.shape[1])
+        centers = self.cluster_centers_ - self.mean_
+        return Tensor._from_result(_nearest_centers(X - self.mean_, centers))

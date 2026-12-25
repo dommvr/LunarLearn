@@ -1,35 +1,71 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, ClassifierMixin
+from lunarlearn.core import Tensor
+from lunarlearn.ml.base import ClassifierMixin, Estimator, _check_X_y, _encode_labels
+from lunarlearn.ml.ensemble.utils import (
+    _bootstrap_counts, _check_model_and_X, _tree_predictions,
+)
 from lunarlearn.ml.tree import DecisionTreeClassifier
-from lunarlearn.ml.ensemble.utils import _resolve_max_features
-from lunarlearn.core import Tensor, ops
-from lunarlearn.core.tensor import ensure_tensor
-
 
 
 class RandomForestClassifier(Estimator, ClassifierMixin):
     """
-    Random Forest classifier using DecisionTreeClassifier as base estimator.
+    Random forest: the average of decision trees that differ by chance.
+
+    A deep tree has a small bias, but it changes a lot with the training data. The average of M
+    trees with the variance s^2 and the correlation rho has the variance
+
+        rho s^2 + (1 - rho) s^2 / M,
+
+    so many different trees give a more stable model than one tree. Two random choices make the
+    trees different:
+
+    - Bootstrap: every tree gets n samples drawn with replacement from the n training samples.
+      On average 1 - (1 - 1/n)^n, about 63%, of the samples appear in such a draw.
+    - Every split compares only max_features random features.
+
+    The probability of class k is the mean over the trees, and the prediction is the class with
+    the highest probability:
+
+        P(k | x) = 1/M sum_m p_m(k | x),    y(x) = argmax_k P(k | x).
+
+    The numbers of draws are passed to a tree as sample_weight, together with all rows of X. So
+    min_samples_split and min_samples_leaf count different samples, not their repetitions, and
+    every tree knows all classes, also one that is missing in its draw.
 
     Parameters
     ----------
     n_estimators : int
-        Number of trees in the forest.
+        Number of trees M. Defaults to 100.
     max_depth : int | None
-        Maximum depth of each tree.
+        Maximum depth of each tree. None, the default, means unlimited.
     min_samples_split : int
-        Minimum number of samples required to split an internal node.
+        Minimum number of different samples required to split an internal node. Defaults to 2.
     min_samples_leaf : int
-        Minimum number of samples required to be at a leaf node.
+        Minimum number of different samples required to be at a leaf node. Defaults to 1.
     max_features : int | float | str | None
-        Number of features to consider when looking for the best split.
-        - None: all features
-        - int: that many features
-        - float in (0, 1]: fraction of features
-        - "sqrt": sqrt(n_features)
-        - "log2": log2(n_features)
+        Number of random features that compete in every split: an integer, a fraction in (0, 1]
+        of all features, "sqrt" (the default) or "log2". None uses all features.
     bootstrap : bool
-        Whether to use bootstrap samples.
+        Whether every tree gets a bootstrap sample. If False, every tree gets all samples once.
+        Defaults to True.
+
+    Attributes
+    ----------
+    estimators_ : list of DecisionTreeClassifier
+        The trees. Their classes are the codes 0, ..., n_classes - 1, i.e. positions in classes_.
+    classes_ : array of shape (n_classes,)
+        Sorted distinct labels.
+    n_classes_ : int
+
+    Notes
+    -----
+    set_seed makes the model reproducible. The bootstrap samples come from the generator of the
+    active device, so the same seed gives other trees on the CPU than on the GPU.
+
+    Examples
+    --------
+    >>> forest = RandomForestClassifier(n_estimators=50).fit(X_train, y_train)
+    >>> forest.score(X_test, y_test)
     """
 
     def __init__(
@@ -38,10 +74,9 @@ class RandomForestClassifier(Estimator, ClassifierMixin):
         max_depth: int | None = None,
         min_samples_split: int = 2,
         min_samples_leaf: int = 1,
-        max_features="sqrt",
+        max_features: int | float | str | None = "sqrt",
         bootstrap: bool = True,
     ):
-        xp = backend.xp
         self.n_estimators = int(n_estimators)
         self.max_depth = max_depth
         self.min_samples_split = min_samples_split
@@ -49,103 +84,101 @@ class RandomForestClassifier(Estimator, ClassifierMixin):
         self.max_features = max_features
         self.bootstrap = bootstrap
 
-        self.estimators_: list[DecisionTreeClassifier] = []
-        self.features_: list[xp.ndarray] = []  # feature indices per tree
-        self.classes_ = None
+        self.estimators_: list[DecisionTreeClassifier] | None = None
+        self.classes_ = None  # xp.ndarray shape (C,)
         self.n_classes_ = None
 
     def fit(self, X: Tensor, y: Tensor):
-        xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            y = ensure_tensor(y)
-            if self.n_estimators <= 0:
-                raise ValueError("n_estimators must be > 0.")
+        """
+        Build the trees. A second call starts from the beginning.
 
-            # Normalize shapes
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
-            if y.ndim > 1:
-                y = y.reshape(-1)
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+        y : Tensor, array or list of shape (n_samples,) or (n_samples, 1)
+            Whole-number labels, also negative or with gaps. One class is allowed.
 
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
-            y_arr = y.data
+        Returns
+        -------
+        RandomForestClassifier
+            The fitted estimator.
 
-            n_samples, n_features = X_arr.shape
-            m_features = _resolve_max_features(n_features, self.max_features)
+        Raises
+        ------
+        ValueError
+            If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ,
+            if labels are fractional, or if n_estimators or max_features is wrong.
+        RuntimeError
+            If the data are on another device than the active backend.
+        """
+        if self.n_estimators <= 0:
+            raise ValueError(f"n_estimators must be > 0, got {self.n_estimators}.")
+        X, y = _check_X_y(X, y, labels=True)
+        classes, codes = _encode_labels(y)
 
-            self.estimators_ = []
-            self.features_ = []
+        estimators = []
+        for _ in range(self.n_estimators):
+            tree = DecisionTreeClassifier(
+                max_depth=self.max_depth,
+                min_samples_split=self.min_samples_split,
+                min_samples_leaf=self.min_samples_leaf,
+                max_features=self.max_features,
+            )
+            counts = _bootstrap_counts(len(X)) if self.bootstrap else None
+            estimators.append(tree.fit(X, codes, sample_weight=counts))
 
-            for _ in range(self.n_estimators):
-                # Bootstrap sample indices
-                if self.bootstrap:
-                    indices = xp.random.randint(0, n_samples, size=(n_samples,))
-                else:
-                    indices = xp.arange(n_samples, dtype="int64")
-
-                # Feature subsampling without replacement
-                feat_idx = xp.random.choice(
-                    n_features, size=(m_features,), replace=False
-                )
-
-                X_boot = X_arr[indices][:, feat_idx]
-                y_boot = y_arr[indices]
-
-                # Wrap into Tensors
-                X_tensor = Tensor(X_boot, dtype=backend.DTYPE)
-                y_tensor = Tensor(y_boot, dtype=backend.DTYPE)
-
-                tree = DecisionTreeClassifier(
-                    max_depth=self.max_depth,
-                    min_samples_split=self.min_samples_split,
-                    min_samples_leaf=self.min_samples_leaf,
-                )
-                tree.fit(X_tensor, y_tensor)
-
-                self.estimators_.append(tree)
-                self.features_.append(feat_idx)
-
-            # Expose classes_ based on first estimator
-            if not self.estimators_:
-                raise RuntimeError("RandomForestClassifier fitting produced no estimators.")
-
-            self.classes_ = self.estimators_[0].classes_
-            self.n_classes_ = self.classes_.shape[0]
-
+        self.estimators_ = estimators
+        self.classes_ = classes
+        self.n_classes_ = len(classes)
         return self
 
     def predict_proba(self, X: Tensor) -> Tensor:
-        xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            if not self.estimators_ or self.classes_ is None:
-                raise RuntimeError("RandomForestClassifier not fitted.")
+        """
+        Return the class probabilities, averaged over the trees.
 
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
 
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
-            n_samples = X_arr.shape[0]
-            n_classes = self.n_classes_
+        Returns
+        -------
+        Tensor of shape (n_samples, n_classes)
+            Column k belongs to classes_[k].
 
-            # Accumulate probabilities
-            probs_sum = xp.zeros((n_samples, n_classes), dtype=backend.DTYPE)
-
-            for tree, feat_idx in zip(self.estimators_, self.features_):
-                X_sub = X_arr[:, feat_idx]
-                X_tensor = Tensor(X_sub, dtype=backend.DTYPE)
-                tree_probs = tree.predict_proba(X_tensor)   # Tensor (N, C)
-                probs_sum += tree_probs.data.astype(backend.DTYPE, copy=False)
-
-            probs_avg = probs_sum / float(len(self.estimators_))
-            return Tensor(probs_avg, dtype=backend.DTYPE)
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
+        """
+        X = _check_model_and_X(self, X)
+        total = backend.xp.zeros((len(X), self.n_classes_), dtype=backend.DTYPE)
+        for shares in _tree_predictions(self.estimators_, X):
+            total += shares
+        return Tensor._from_result(total / len(self.estimators_))
 
     def predict(self, X: Tensor) -> Tensor:
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            probs = self.predict_proba(X)
-            enc_idx = ops.argmax(probs, axis=1)                 # Tensor
-            enc_idx_arr = enc_idx.data.astype("int64")          # xp array
-            labels = self.classes_[enc_idx_arr]
-            return Tensor(labels, dtype=backend.DTYPE)
+        """
+        Return the class with the highest probability, the lowest one in a tie.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+
+        Returns
+        -------
+        Tensor of shape (n_samples,)
+            Labels in the dtype of classes_.
+
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
+        """
+        codes = self.predict_proba(X).data.argmax(axis=1)
+        return Tensor._from_result(self.classes_[codes])
