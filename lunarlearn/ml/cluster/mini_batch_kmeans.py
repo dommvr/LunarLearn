@@ -2,6 +2,7 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import Estimator, ClusterMixin, _check_fitted, _check_X, _column_mean
 from lunarlearn.ml.cluster.kmeans import KMeans
 from lunarlearn.ml.cluster.utils import _check_n_clusters, _nearest_centers, _shift_threshold
+from lunarlearn.ml.naive_bayes.utils import _class_members
 from lunarlearn.core import Tensor
 
 
@@ -139,17 +140,14 @@ class MiniBatchKMeans(Estimator, ClusterMixin):
             labels_batch = _nearest_centers(X_batch, centers)
 
             # accumulate stats per cluster
-            # for each cluster j, sum of x in batch and count
-            for j in range(self.n_clusters):
-                mask = labels_batch == j
-                if not xp.any(mask):
-                    continue
-                Xj = X_batch[mask]
+            # One matrix product adds the samples of all clusters: (k, b) @ (b, d) -> (k, d)
+            members, batch_counts = _class_members(labels_batch, self.n_clusters)
+            counts += batch_counts
 
-                # weighted mean: (old_sum + batch_sum) / new_count
-                counts_j_new = counts[j] + len(Xj)
-                centers[j] = (centers[j] * counts[j] + Xj.sum(axis=0)) / counts_j_new
-                counts[j] = counts_j_new
+            # c' = (n c + s) / (n + m) = c + (s - m c) / (n + m)
+            # Without samples s = 0 and m = 0, so the center stays exactly the same.
+            step = members.T @ X_batch - batch_counts[:, None] * centers
+            centers += step / xp.maximum(counts, 1)[:, None]
 
             # check center movement (optional early stopping)
             shift = xp.sqrt(((centers - prev_centers) ** 2).sum(axis=1)).max()

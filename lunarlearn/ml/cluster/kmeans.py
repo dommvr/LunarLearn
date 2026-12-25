@@ -1,6 +1,7 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import Estimator, ClusterMixin, _check_fitted, _check_X, _column_mean
 from lunarlearn.ml.cluster.utils import _check_n_clusters, _nearest_centers, _shift_threshold
+from lunarlearn.ml.naive_bayes.utils import _class_members
 from lunarlearn.core import Tensor
 
 
@@ -115,10 +116,11 @@ class KMeans(Estimator, ClusterMixin):
 
         return centers
 
-    def _run_kmeans_single(self, X_arr: backend.xp.ndarray, threshold):
+    def _run_kmeans_single(self, X_arr: backend.xp.ndarray, X_sq: backend.xp.ndarray, threshold):
         """
         Run a single k-means init on centered X and return (centers, labels, inertia).
 
+        X_sq (n, 1) are the squared lengths of the samples, the same in all runs.
         The returned centers belong to the original data, so they include mean_.
         """
         xp = backend.xp
@@ -130,19 +132,19 @@ class KMeans(Estimator, ClusterMixin):
             centers = self._init_centers_random(X_arr)
 
         for _ in range(self.max_iter):
-            labels = _nearest_centers(X_arr, centers)
+            labels = _nearest_centers(X_arr, centers, X_sq)
 
             # compute new centers
-            new_centers = xp.zeros_like(centers)
+            # One matrix product adds the samples of all clusters: (k, n) @ (n, d) -> (k, d). A
+            # mask for every cluster would read all labels k times.
+            members, counts = _class_members(labels, self.n_clusters)
+            new_centers = members.T @ X_arr / xp.maximum(counts, 1)[:, None]
 
-            for k in range(self.n_clusters):
-                mask = labels == k
-                if not xp.any(mask):
+            for k, count in enumerate(counts.tolist()):  # one read from the GPU
+                if count == 0:
                     # empty cluster: reinitialize to random point
                     rand_idx = int(xp.random.randint(0, n_samples))
                     new_centers[k] = X_arr[rand_idx]
-                else:
-                    new_centers[k] = X_arr[mask].mean(axis=0)
 
             # check center shift
             shift = xp.sqrt(((centers - new_centers) ** 2).sum(axis=1)).max()
@@ -155,7 +157,7 @@ class KMeans(Estimator, ClusterMixin):
         # centers, because the user and predict see only these.
         stored = centers + self.mean_
         centers = stored - self.mean_
-        labels = _nearest_centers(X_arr, centers)
+        labels = _nearest_centers(X_arr, centers, X_sq)
         # |x|^2 + |c|^2 - 2 x c is accurate enough to compare centers. The difference x - c gives
         # all digits also for samples close to their center.
         inertia = float(((X_arr - centers[labels]) ** 2).sum())
@@ -190,13 +192,14 @@ class KMeans(Estimator, ClusterMixin):
         self.mean_ = _column_mean(X)
         X = X - self.mean_
         threshold = _shift_threshold(X, self.tol)
+        X_sq = (X ** 2).sum(axis=1)[:, None]
 
         best_inertia = None
         best_centers = None
         best_labels = None
 
         for _ in range(max(self.n_init, 1)):
-            centers, labels, inertia = self._run_kmeans_single(X, threshold)
+            centers, labels, inertia = self._run_kmeans_single(X, X_sq, threshold)
             if best_inertia is None or inertia < best_inertia:
                 best_inertia = inertia
                 best_centers = centers

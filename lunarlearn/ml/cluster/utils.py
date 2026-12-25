@@ -21,11 +21,27 @@ def _shift_threshold(X, tol):
     return tol * backend.xp.sqrt((X ** 2).mean())
 
 
-def _nearest_centers(X, centers):
+def _nearest_centers(X, centers, X_sq=None):
     """
     Return the index of the nearest center for every sample as int64 (n,), the lowest in a tie.
 
-    X (n, d) and centers (k, d) must be shifted by the mean of the training data, see
-    _squared_distances.
+    Parameters
+    ----------
+    X : array of shape (n, d)
+    centers : array of shape (k, d)
+        Both must be shifted by the mean of the training data, see _squared_distances.
+    X_sq : array of shape (n, 1), optional
+        |x|^2 of every sample. It does not change between the iterations of KMeans, so computing
+        it once saves a pass over X in every step.
     """
-    return _squared_distances(X, centers).argmin(axis=1).astype("int64")
+    if X_sq is None:
+        distances = _squared_distances(X, centers)
+    else:
+        # The same formula, |x - c|^2 = |x|^2 + |c|^2 - 2 x c. Rounding can give a value below 0
+        # for samples equal to a center. With 0 instead, equal centers stay a tie.
+        distances = X @ centers.T  # (n, k)
+        distances *= -2
+        distances += X_sq
+        distances += (centers ** 2).sum(axis=1)
+        distances = backend.xp.maximum(distances, 0, out=distances)
+    return distances.argmin(axis=1).astype("int64")

@@ -1,11 +1,53 @@
 import math
 
+import numpy as np
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import Estimator, ClusterMixin, _check_fitted, _check_X, _column_mean
 from lunarlearn.ml.cluster.kmeans import KMeans
 from lunarlearn.ml.cluster.utils import _check_n_clusters
 from lunarlearn.core import Tensor
 
+# Largest number of elements in a temporary array (components, samples, features).
+_BLOCK_SIZE = 2**22
+
+
+def _blocks(X, k):
+    """
+    Yield slices of the rows of X (n, d) for computations that need arrays (k, rows, d).
+
+    All components are computed at once, which is fast, but for all samples such an array would be
+    k times larger than X. The blocks limit it to _BLOCK_SIZE elements, 16 MB in float32.
+    """
+    n_samples, n_features = X.shape
+    rows = max(_BLOCK_SIZE // (k * n_features), 1)
+    for start in range(0, n_samples, rows):
+        yield slice(start, start + rows)
+
+
+def _cholesky(matrices):
+    """
+    Return lower triangular L with L @ L.T = matrix for a stack of matrices (k, d, d).
+
+    Matrices that are not positive definite give a result that _is_positive_definite recognizes,
+    and do not affect the others.
+    """
+    xp = backend.xp
+    try:
+        return xp.linalg.cholesky(matrices)
+    except np.linalg.LinAlgError:
+        # CuPy marks only the wrong matrices. NumPy rejects the whole stack, so find them one by
+        # one.
+        if len(matrices) == 1:
+            return xp.full_like(matrices, xp.nan)
+        return xp.concatenate([_cholesky(matrix[None]) for matrix in matrices])
+
+
+def _is_positive_definite(L):
+    """Check the results of _cholesky (k, d, d) and return booleans (k,)."""
+    # The diagonal of a valid factor is positive. A failure leaves NaN or, in CuPy, sometimes 0,
+    # and both comparisons are False.
+    return (backend.xp.diagonal(L, axis1=1, axis2=2) > 0).all(axis=1)
 
 
 class GaussianMixture(Estimator, ClusterMixin):
@@ -121,35 +163,29 @@ class GaussianMixture(Estimator, ClusterMixin):
         n_samples, n_features = X_arr.shape
         k = means.shape[0]
 
+        L = _cholesky(covariances)
+        failed = ~_is_positive_definite(L)
+        if failed.any():
+            # fallback: add larger reg only to these components
+            larger = covariances[failed] + self.reg_covar * xp.eye(n_features, dtype=backend.DTYPE)
+            L[failed] = _cholesky(larger)
+            failed = ~_is_positive_definite(L)
+            L[failed] = xp.eye(n_features, dtype=backend.DTYPE)  # any valid matrix, see below
+
+        # cov = L L^T, so det(cov) = det(L)^2 = prod_i L_ii^2 and
+        # diff^T cov^{-1} diff = |L^{-1} diff|^2
+        half_logdet = xp.log(xp.diagonal(L, axis1=1, axis2=2)).sum(axis=1)  # (k,)
+        L_inv_T = xp.linalg.inv(L).transpose(0, 2, 1)
+
         log_prob = xp.empty((n_samples, k), dtype=backend.DTYPE)
+        for block in _blocks(X_arr, k):
+            diff = X_arr[block] - means[:, None, :]    # (k, b, d)
+            mahal = ((diff @ L_inv_T) ** 2).sum(axis=2)  # (k, b)
+            log_prob[block] = -0.5 * mahal.T
 
-        for j in range(k):
-            mean = means[j]                      # (d,)
-            cov = covariances[j]                # (d, d), already with reg_covar
-
-            # log det & inverse
-            sign, logdet = xp.linalg.slogdet(cov)
-            if sign <= 0:
-                # fallback: add larger reg and recompute
-                cov = cov + self.reg_covar * xp.eye(n_features, dtype=backend.DTYPE)
-                sign, logdet = xp.linalg.slogdet(cov)
-                if sign <= 0:
-                    # give up, set very low prob
-                    log_prob[:, j] = -1e12
-                    continue
-
-            diff = X_arr - mean[None, :]        # (n, d)
-            # solve cov * y = diff^T  => y^T = diff^T * cov^{-1}
-            # but easier: solve for each sample in batch
-            # use solve on transpose:
-            sol = xp.linalg.solve(cov, diff.T).T    # (n, d)
-
-            mahal = (diff * sol).sum(axis=1)        # (n,)
-
-            log_norm = -0.5 * (n_features * math.log(2.0 * math.pi) + logdet)
-            log_prob[:, j] = log_norm - 0.5 * mahal
-
-        return log_prob
+        log_prob -= 0.5 * n_features * math.log(2.0 * math.pi) + half_logdet
+        # give up on the remaining components, set very low prob
+        return xp.where(failed, xp.asarray(-1e12, dtype=backend.DTYPE), log_prob)
 
     def _e_step(
         self,
@@ -193,17 +229,16 @@ class GaussianMixture(Estimator, ClusterMixin):
         means = (resp.T @ X_arr) / Nk[:, None]   # (k, d)
 
         # covariances
-        covariances = xp.empty((k, n_features, n_features), dtype=backend.DTYPE)
-        for j in range(k):
-            diff = X_arr - means[j][None, :]
-            # weight each sample by resp[i, j]
-            # cov = (sum_i r_ij * diff_i^T diff_i) / Nk[j]
-            rj = resp[:, j][:, None]  # (n, 1)
-            weighted = diff * xp.sqrt(rj)  # (n, d)
-            cov = (weighted.T @ weighted) / Nk[j]
-            # regularize
-            cov = cov + self.reg_covar * xp.eye(n_features, dtype=backend.DTYPE)
-            covariances[j] = cov
+        # cov_j = (sum_i r_ij * diff_i^T diff_i) / Nk[j]
+        covariances = xp.zeros((k, n_features, n_features), dtype=backend.DTYPE)
+        sqrt_resp = xp.sqrt(resp).T  # (k, n)
+        for block in _blocks(X_arr, k):
+            weighted = X_arr[block] - means[:, None, :]    # (k, b, d)
+            weighted *= sqrt_resp[:, block, None]
+            covariances += weighted.transpose(0, 2, 1) @ weighted
+        covariances /= Nk[:, None, None]
+        # regularize
+        covariances += self.reg_covar * xp.eye(n_features, dtype=backend.DTYPE)
 
         return weights, means, covariances
 
