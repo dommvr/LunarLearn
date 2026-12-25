@@ -75,9 +75,7 @@ def test_forest_without_randomness_matches_sklearn(lunar, request, name, device)
 
 
 @pytest.mark.parametrize("device", _DEVICES)
-@pytest.mark.parametrize(
-    "offset", [1e5, pytest.param(1e6, marks=pytest.mark.xfail(strict=True, reason="K-763"))]
-)
+@pytest.mark.parametrize("offset", [1e5, 1e6])
 def test_offset_of_the_targets_of_a_forest(lunar, request, offset, device):
     # The trees get the numbers of repeated samples as weights. A constant added to y changes no
     # variance, so with the same bootstrap samples the importances stay the same.

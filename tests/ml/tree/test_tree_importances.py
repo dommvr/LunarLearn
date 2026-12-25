@@ -69,7 +69,6 @@ def test_large_offset_and_float32(lunar, name):
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("offset", [1e5, 1e6])
 @pytest.mark.parametrize("weighted", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-763")
 def test_offset_of_float32_targets(lunar, request, weighted, offset, device):
     # A constant added to y changes no variance, so it must not change the importances.
     _use(lunar, request, device)

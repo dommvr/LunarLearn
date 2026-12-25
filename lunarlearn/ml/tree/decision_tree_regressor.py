@@ -72,8 +72,12 @@ class DecisionTreeRegressor(BaseDecisionTree, RegressorMixin):
 
         rough = mean(y)
         centered = y - rough
-        # mean(y) = m + mean(y - m) for every m. The second term is the rounding error of m.
-        value = float(rough + mean(centered))
+        # mean(y) = m + mean(y - m) for every m. The second term is the rounding error of m: near
+        # 1e6 neighboring float32 numbers differ by 1/16, so m can be wrong by 1/32.
+        rest = mean(centered)
+        value = float(rough + rest)
+        # Without this the targets would have the mean rest and not 0, see _impurity_decrease.
+        centered = centered - rest
         # |centered| <= max = m * 2^exponent with 1/2 <= m < 1. Division by a power of two only
         # changes the exponents. Division by max itself would round the targets, and exact ties
         # between splits would be lost.
@@ -86,8 +90,15 @@ class DecisionTreeRegressor(BaseDecisionTree, RegressorMixin):
         """
         Return the score and the exponent of the targets.
 
-        The targets are centered, so S = sum_i w_i (y_i - mean(y)) = 0 up to rounding. They
-        were divided by 2^exponent, so the score is in the unit (2^exponent)^2 = 4^exponent.
+        The decrease is score - S^2 / W with the sums S = sum_i w_i t_i of the targets t and W of
+        the weights. _summarize subtracts the mean of y in two steps, first the rounded mean and
+        then the rest r, the mean of the differences. After the first step alone S = W r, and
+        every score would contain the same W r^2. The best split would not change, but the
+        importances would. After the second step S is only the rounding error of small numbers,
+        so S^2 / W is negligible.
+
+        The targets were divided by 2^exponent, so the score is in the unit
+        (2^exponent)^2 = 4^exponent.
         """
         return score, int(statistic)
 
