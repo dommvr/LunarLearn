@@ -174,6 +174,34 @@ def test_probabilities_of_the_first_centers(lunar, init, expected):
     assert abs(count / fits - expected) < margin
 
 
+def test_every_sample_can_be_the_first_center(lunar):
+    # Only the samples 1 and 2 as first centers give 0 and 1 + 4 in one cluster (P = 0.053, see
+    # above). If the sample 0 were always the first center, this pair would never occur.
+    X = np.array([[4.0], [0.0], [1.0]])
+    lunar.set_seed(0)
+    models = (_build("KMeans", 2, n_init=1, max_iter=1).fit(tensor(X)) for _ in range(300))
+    assert any(np.allclose(np.sort(_centers(model).ravel()), [0, 2.5]) for model in models)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_training_stops_at_the_first_small_shift(lunar, name):
+    # tol = 0 and max_iter = 1, 2, ... show the centers after every step, because the same seed
+    # gives the same random numbers. Training must end after the first step that moves no center
+    # farther than tol * sqrt(mean variance of the features).
+    X = 0.01 * np.random.default_rng(0).uniform(size=(300, 2))  # no clusters, so many steps
+    options = {"init": "random", **({"n_init": 1} if name == "KMeans" else {"batch_size": 50})}
+    centers = np.stack(
+        [_centers(_fit(name, X, 6, tol=0.0, max_iter=steps, **options)) for steps in range(1, 31)]
+    )
+    shifts = np.sqrt((np.diff(centers, axis=0) ** 2).sum(axis=2)).max(axis=1)
+    tol = 0.05
+    is_small = shifts <= tol * np.sqrt(X.var(axis=0).mean())
+    last = int(is_small.argmax()) + 1  # shifts[i] belongs to the step from centers[i]
+    assert 3 < last < len(centers) - 1 and shifts[last] > 0, "The data must stop in between"
+    model = _fit(name, X, 6, tol=tol, max_iter=100, **options)
+    np.testing.assert_allclose(_centers(model), centers[last], rtol=0, atol=1e-12)
+
+
 def test_tol_does_not_depend_on_units(lunar):
     # tol is relative, so meters and kilometers give the same clusters. A power of 2 changes no
     # digits. An absolute tol of 1e-4 stops after the first step for centers of the size 1e-5.
@@ -255,6 +283,23 @@ def test_two_empty_clusters(lunar, device, name, offset, init):
             assert model.inertia_ == pytest.approx(0, abs=1e-9)
 
 
+@pytest.mark.parametrize("name", NAMES)
+def test_centers_of_empty_clusters_are_samples(lunar, name):
+    # The mean of X is 0 and all numbers are small integers, so equal centers are an exact tie. The
+    # lowest one gets the samples, and the others stay empty.
+    points = np.array([[-2.0, 4.0], [2.0, -4.0]])
+    X = np.repeat(points, 5, axis=0)
+    empty = []
+    for seed in range(10):
+        model = _fit(name, X, 4, seed=seed, max_iter=3)
+        is_equal = _squared_distances(X, _centers(model)) == 0
+        np.testing.assert_array_equal(_as_numpy(model.labels_), is_equal.argmax(axis=1))
+        assert _squared_distances(_centers(model), points).min(axis=1).max() == 0
+        empty.append(np.delete(_centers(model), _as_numpy(model.labels_), axis=0))
+    # An empty cluster moves to a random sample, not always to the same one.
+    assert len(np.unique(np.concatenate(empty), axis=0)) == 2
+
+
 # ======================================================
 # Steps of MiniBatchKMeans
 # ======================================================
@@ -310,6 +355,21 @@ def test_float32_inertia_with_offset(lunar, device, name, offset, init):
     # a squared distance near 0.5 by less than 2 * sqrt(0.5) * 5e-4 * sqrt(4 features) = 1.4e-3.
     _assert_consistent(model, X, rtol=2e-3)
     assert model.inertia_ <= _QUALITY[name, init] * _best_inertia(X, n_clusters)
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("name", NAMES)
+def test_float32_labels_belong_to_the_stored_centers(lunar, name, device):
+    # Adding the mean rounds the centers to multiples of 2**-7 at 1e5. Without clusters many samples
+    # lie between two centers, and this rounding changes the nearest one.
+    X = single_precision(4 * np.random.default_rng(0).uniform(size=(5000, 2)) + 1e5)
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    model = _fit(name, X, 8, max_iter=5)
+    np.testing.assert_array_equal(_as_numpy(model.predict(tensor(X))), _as_numpy(model.labels_))
+    assigned = _squared_distances(X, _centers(model))[np.arange(len(X)), _as_numpy(model.labels_)]
+    assert model.inertia_ == pytest.approx(assigned.sum(), rel=1e-5)
 
 
 _OFFSET = 1e4

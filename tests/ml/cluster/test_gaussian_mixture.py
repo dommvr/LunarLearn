@@ -92,6 +92,65 @@ def test_density_uses_the_fitted_parameters(lunar):
     np.testing.assert_allclose(_output(model, X), expected, rtol=0, atol=1e-8)
 
 
+_BAD_COVARIANCES = {
+    "singular": [[1.0, 1.0], [1.0, 1.0]],
+    "zero": [[0.0, 0.0], [0.0, 0.0]],
+    "indefinite": [[1.0, 1.125], [1.125, 1.0]],  # eigenvalues 2.125 and -0.125
+    "hopeless": [[1.0, 5.0], [5.0, 1.0]],  # eigenvalue -4, so reg_covar is not enough
+}
+
+
+@pytest.mark.parametrize("component", [0, 2])
+@pytest.mark.parametrize("bad", _BAD_COVARIANCES)
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+def test_only_a_bad_covariance_gets_more_regularization(lunar, device, bad, component):
+    # NumPy raises LinAlgError for the whole stack. CuPy gives NaN or, for a singular matrix, a
+    # finite factor with 0 on the diagonal.
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+        lunar.set_dtype("float32")
+    reg_covar = 0.25
+    model = _fit(_blobs(), 3, reg_covar=reg_covar)
+    covariances = _COVARIANCES.copy()
+    covariances[component] = _BAD_COVARIANCES[bad]
+    parameters = (_WEIGHTS, _MEANS, covariances)
+    model.weights_, model.means_, model.covariances_ = (tensor(p).data for p in parameters)
+
+    X = single_precision(3 * np.random.default_rng(1).normal(size=(50, 2)))
+    if bad == "hopeless":
+        # The density of this component counts as 0. The other weights stay as they are, so
+        # they have the sum 1 - w. scikit-learn does not need the sum 1.
+        kept = np.delete(np.arange(3), component)
+    else:
+        kept = np.arange(3)
+        covariances[component] += reg_covar * np.eye(2)
+    expected = _reference(_WEIGHTS[kept], _MEANS[kept], covariances[kept])
+    probabilities = np.zeros((len(X), 3))
+    probabilities[:, kept] = expected.predict_proba(X)
+    rtol, atol = (1e-9, 1e-10) if device == "cpu" else (1e-5, 1e-5)
+    np.testing.assert_allclose(_output(model, X), expected.score_samples(X), rtol=rtol)
+    np.testing.assert_allclose(
+        _output(model, X, "predict_proba"), probabilities, rtol=0, atol=atol
+    )
+
+
+@pytest.mark.parametrize("rows", [1, 7, 50, 199])
+def test_blocks_do_not_change_the_result(lunar, monkeypatch, rows):
+    # Real blocks have millions of elements, so no other test needs a second one. The last block
+    # of the 200 samples is full only for 1 and 50 rows.
+    from lunarlearn.ml.cluster import gaussian_mixture
+
+    X, k = _blobs(), 3
+    expected = _fit(X, k)
+    monkeypatch.setattr(gaussian_mixture, "_BLOCK_SIZE", rows * k * X.shape[1])
+    model = _fit(X, k)
+    assert model.n_iter_ == expected.n_iter_
+    for name in ("weights_", "means_", "covariances_"):
+        actual = _as_numpy(getattr(model, name))
+        np.testing.assert_allclose(actual, _as_numpy(getattr(expected, name)), rtol=0, atol=1e-9)
+    np.testing.assert_allclose(_output(model, X), _output(expected, X), rtol=0, atol=1e-9)
+
+
 # ======================================================
 # EM
 # ======================================================

@@ -249,6 +249,18 @@ def test_empty_batch_is_rejected(lunar, is_first):
     _assert_attributes(model.partial_fit(tensor(X[30:])), X[30:] if is_first else X, 5)
 
 
+@pytest.mark.gpu
+def test_batch_on_another_device_is_rejected(lunar):
+    X = _data("tall")
+    model = _partial_fit([X[:30]])
+    lunar.use_gpu(warmup=False)
+    with pytest.raises(RuntimeError, match="use_cpu"):
+        # A NumPy array goes to the active device, so only the model is on the wrong one.
+        model.partial_fit(X[30:])
+    lunar.use_cpu()
+    _assert_attributes(model.partial_fit(tensor(X[30:])), X, 5)  # nothing changed
+
+
 @pytest.mark.parametrize("method", ["transform", "inverse_transform"])
 @pytest.mark.parametrize("start", ["partial_fit", "fit", "fit_again"])
 def test_one_sample_is_not_enough(lunar, start, method):
@@ -313,3 +325,16 @@ def test_float32_with_offset(lunar, device, samples, fit):
     # sqrt(3) ulp. Components are accurate to 1e-5, and the samples are up to 20 from the mean.
     error = np.abs(_output(model, X) * signs - expected.transform(X)).max()
     assert error < 2 * _ULP
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+def test_float32_mean_of_many_batches(lunar, device):
+    # Every batch updates the mean, so a small error in one update adds up. An update from the sum
+    # n * mean, which is near 1e8 here, is several times less accurate.
+    X = single_precision(np.random.default_rng(3).normal(size=(12_000, 3)) + _OFFSET)
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    model = _partial_fit(np.split(X, 120), 2)
+    mean = np.asarray(_as_numpy(model.mean_), dtype=np.float64)
+    np.testing.assert_allclose(mean, X.mean(axis=0), rtol=0, atol=_ULP)

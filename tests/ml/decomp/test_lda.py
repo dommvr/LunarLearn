@@ -103,6 +103,25 @@ def test_classifier_matches_sklearn(lunar, data):
         np.testing.assert_allclose(actual[1:] - actual[0], reference, rtol=1e-6, err_msg=name)
 
 
+@pytest.mark.filterwarnings("ignore:Only one sample available")  # from scikit-learn
+@pytest.mark.parametrize("sizes", [(1, 30, 30), (1, 1, 40)], ids=str)
+def test_class_with_one_sample(lunar, sizes):
+    # The sample is the mean of its class, so it adds nothing to the covariance, but it still
+    # counts in n and in P(k).
+    X, y = _load("iris")
+    chosen = np.concatenate([np.flatnonzero(y == c)[:size] for c, size in enumerate(sizes)])
+    X, y = X[chosen], y[chosen]
+    model, expected = _fit(X, y), _reference(X, y)
+    np.testing.assert_allclose(_as_numpy(model.cov_), expected.covariance_, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(
+        _output(model, _new_points(X), "predict_proba"),
+        expected.predict_proba(_new_points(X)),
+        rtol=0,
+        atol=1e-8,
+    )
+    _assert_same_up_to_sign(_output(model, X), _projection(expected, X, X), atol=1e-7)
+
+
 def test_one_class_is_rejected(lunar):
     X, y = _load("iris")
     assert_rejects(lambda: _fit(X, np.zeros_like(y)))
