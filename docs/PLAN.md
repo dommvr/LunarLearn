@@ -492,7 +492,7 @@ Wyniki sondy i pomiary opisuje STATUS.md („Punkt kontrolny F5”, K-737–K-76
 | F6.2 | T+N | `tokenizer`: EM w Unigram bez zaniku małych prawdopodobieństw, scalanie BPE wewnątrz kawałków wzorca, stan przed treningiem | suma po wszystkich segmentacjach, obliczenia ręczne, własna prosta pętla BPE | K-737–K-740, K-762 | Codex · high, C: Claude Code · high |
 | F6.3 | T+N | `data/dataloader`: podziały i `compute_channel_mean_std` | `sklearn.model_selection`, NumPy w float64 | K-741–K-744, K-761 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.4 | T, N | `data/dataloader`: zbiory, collate, `DataLoader`, pobieranie całej partii naraz (Z-191). Osobny commit: extra `data` w `pyproject.toml` (D-059) | obliczenia ręczne, własne składanie partii w NumPy, własności | K-745–K-748, K-787–K-809 | Codex · high, C: Claude Code · high |
-| F6.5 | T, N | `data/augmentation`: `base.py`, obrazy, `mixup_batch` i `cutmix_batch`, zdjęcia z dysku na GPU | torch (`grid_sample`, `conv2d`), wzory, własności | K-750–K-753, K-755 (obrazy), K-757 | Codex · high, C: Claude Code · high |
+| F6.5 | T, N | `data/augmentation`: `base.py`, obrazy, `mixup_batch` i `cutmix_batch`, zdjęcia z dysku na GPU | torch (`grid_sample`, `conv2d`), wzory, własności | K-750–K-753, K-755 (obrazy), K-757, K-816–K-828 (Z-240, D-188) | Codex · high, C: Claude Code · high |
 | F6.6 | T+N | `data/augmentation`: szeregi czasowe, tabele, tekst. Osobne commity w `tokenizer`: tokeny specjalne w Unigram (Z-231, D-181), błędy z F6.2-C i szybsze kodowanie BPE (Z-232, Z-233, D-182). Osobne commity w `data/dataloader`: napisy NumPy w `DictDataset` i błędy z F6.4N-C (Z-237, Z-238, D-185, D-187), szybsza zwykła ścieżka `DataLoader` (Z-239, D-187) | wzory, NumPy, własności, pętla BPE | K-749, K-754, K-755 (szeregi i tabele), K-756, K-780–K-784, K-810–K-815 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.7 | T, N | `data/synthetic`: 34 generatory i podział interakcji | definicja generatora, `sklearn.datasets.make_*` tam, gdzie jest odpowiednik, zgodność etykiet z danymi | K-030, K-225, K-227–K-229, K-758, K-759 | Codex · high, C: Claude Code · high |
 | F6.8 | T, N | `data/datasets`: loadery na lokalnych plikach, MD5, cache, adresy, formaty, `WordNetSynonyms` | małe pliki utworzone w teście, `sklearn.datasets` dla zbiorów z pakietu | K-059, K-442, K-760, Z-059, Z-077 | Codex · high, C: Claude Code · high (opcjonalny) |
@@ -1305,13 +1305,25 @@ Kontrola czułości: brak dzielenia przez 255, typ wejścia zamiast typu backend
 
 ```text
 Zadanie F6.5N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F6” w §6.
-Napraw: K-750–K-753, K-755 w image.py, K-757 i pozostałe K z xfaili F6.5. Kontrakt: D-173 i prompt F6.5. Zakres zmian: lunarlearn/data/augmentation/base.py, image.py, utils.py oraz `ImageDataset` i `CSVImageDataset` w data/dataloader/datasets.py.
+Napraw: K-750–K-753, K-755 w image.py, K-757 i K-816–K-828 (razem wszystkie K z xfaili F6.5). Kontrakt: D-173, D-188 i prompt F6.5. Przeczytaj też sekcję „F6.5” w docs/STATUS.md §1 i konwencję „Testy transformacji obrazu” w §5. Zakres zmian: lunarlearn/data/augmentation/base.py, image.py, utils.py oraz `ImageDataset` i `CSVImageDataset` w data/dataloader/datasets.py.
 - Losowanie: `_rand`, `_randint`, `_choice` i `_permutation` z utils.py przestaw na `np.random` i używaj ich w całym `base.py` i `image.py` (z dodaną `_uniform`). Szum i pola przesunięć losuj w NumPy i przenoś na urządzenie obrazu. Te pomocniki są też w `tabular.py`, `time.py` i `text.py`, więc uruchom całe `tests/data/`.
 - Urządzenie: moduł tablic bierz z wejścia (`backend.get_array_module(img)`), a nie z `backend.xp`. Wspólne przygotowanie obrazu (typ, skala, urządzenie) zostaje w `_as_float_img`. Pomocniki geometrii dostają już przygotowany obraz.
 - Macierze 2×3 i homografię licz na hoście w zwykłych liczbach. `_homography_from_4pts` rozwiązuje układ 8×8 w NumPy w float64 (K-751).
 - Normalize trzyma `mean` i `std` w NumPy, a przenosi je przy wywołaniu.
 - Mixup i cutmix: wspólna kontrola etykiet w utils.py, bo F6.6 użyje jej w `timeseries_mixup_batch` i `tabular_mixup_batch`. `_one_hot_if_needed` już istnieje: wykorzystaj ją, ale liczby klas nie zgaduj z danych.
-- Docstringi: zakres [0, 1], miejsce Normalize (po transformacjach koloru, które przycinają do [0, 1]), a w RandomApply i RandomChoice uwaga, że obraz uint8, którego nie obejmie wylosowana transformacja, zostaje nieprzeskalowany.
+- K-816 to losowanie na hoście z punktu wyżej. Generator wołaj jako `np.random.uniform(...)` itd., bez importu nazw z `numpy.random`, bo testy podmieniają te funkcje w module.
+- K-817: w `_grid_sample_chw` z dopełnieniem zerami każdy sąsiad spoza obrazu liczy się jako 0, jak w `grid_sample` z torch.
+- K-818 (D-188): `scale` większe od 1 powiększa w RandomZoom i RandomAffine, czyli współrzędne wyjścia dzieli się przez `scale`.
+- K-819: wycinek większy od obrazu → ValueError w `center_crop_chw`, CenterCrop, FiveCrop i TenCrop.
+- K-820 i K-821: HistogramEqualize liczy przedział tak samo w histogramie i przy odczycie (`x·bins`, najwyżej `bins − 1`), a NaN → ValueError.
+- K-822 (D-188): siatka GridMask jest okresowa na całym obrazie, razem z pasami uciętymi przez górny i lewy brzeg.
+- K-823 (D-188): FakeJPEGArtifacts zaokrągla różnicę od średniej bloku, osobno w każdym kanale, więc granice bloków są widoczne.
+- K-824 (D-188): Normalize z liczbą `mean` albo `std` inną niż 1 i niż liczba kanałów → ValueError.
+- K-825 i K-827: `alpha < 0` → ValueError, a `alpha=0` w mixup zwraca X i Y bez mieszania, żeby NaN nie przechodził między próbkami.
+- K-826: RandomPerspective dla obrazu o boku 1 działa bez błędu (na kopii wystarczyły rogi w odległości co najmniej 1).
+- K-828 (D-188): `Posterize(bits < 1)` i `GaussianBlur` z dolnym końcem `sigma` ≤ 0 → ValueError w konstruktorze.
+- Dopełnienie rozmycia (K-752) przy jądrze większym od obrazu: wielokrotne odbicie jak `np.pad(mode="reflect")`, a oś z jednym pikselem powtarza ten piksel.
+- Docstringi: kierunek `scale`, znaczenie `ratio` i `block`, zakres [0, 1], miejsce Normalize (po transformacjach koloru, które przycinają do [0, 1]), a w RandomApply i RandomChoice uwaga, że obraz uint8, którego nie obejmie wylosowana transformacja, zostaje nieprzeskalowany.
 Optymalizacja (Z-191). Losowanie na hoście jest częścią naprawy: jeden `float(xp.random.uniform())` kosztuje na GTX 1060 207 µs, a w NumPy 3 µs. Osobny commit "F6.5N: speed up …":
   - `_conv1d_h` i `_conv1d_v` mają pętlę po wszystkich kolumnach i wierszach. Sumuj po pozycjach jądra: Σ_k jądro[k]·obraz przesunięty o k, czyli 2r + 1 kroków zamiast W. Używa ich też ElasticTransform.
   - Zmierz na obrazie 3×32×32 i 3×224×224. Punkt odniesienia z sondy (CPU / GTX 1060, ms na obraz 3×32×32): RandomAffine 0,5 / 7,0, ColorJitter 0,15 / 2,7, GaussianBlur 0,9 / 11, ElasticTransform 2,0 / 24.
@@ -1332,6 +1344,7 @@ Oprócz punktów szablonu sprawdź:
 3. Rozkłady: czy `p` i zakresy są zgodne z argumentami (10 tys. losowań), a kolejne transformacje w Compose losują niezależnie.
 4. Wszystkie transformacje na float32 i float64, uint8, CPU i GTX 1060, przy aktywnym drugim urządzeniu.
 5. Mixup i cutmix ze stratą CrossEntropy z miękkimi etykietami w krótkim treningu.
+6. D-188: `scale=2` powiększa, siatka GridMask jest pełna przy brzegach, a bloki FakeJPEGArtifacts widać na obrazie. Udział usuniętych pikseli w GridMask i RandomErasing dla domyślnych argumentów, także na obrazach wydłużonych.
 ```
 
 #### F6.6 — augmentacja szeregów, tabel i tekstu, poprawki `tokenizer` (T+N)
@@ -1546,7 +1559,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 
 Dodatkowo:
 - sprawdź kryterium fazy F6 (§4): każda publiczna klasa i funkcja z `lunarlearn.data` i `lunarlearn.tokenizer` uruchomiona na CPU i GPU własnym skryptem poza repo, wynik wobec wyroczni albo własności jako tabela. Protokół sondy opisuje „Punkt kontrolny F5” w STATUS.md;
-- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762, K-763, K-770–K-777, K-779–K-784 i K-787–K-815 są zamknięte, a D-173–D-175, D-177 pkt 1, D-179, D-181–D-185, D-187 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
+- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762, K-763, K-770–K-777, K-779–K-784 i K-787–K-828 są zamknięte, a D-173–D-175, D-177 pkt 1, D-179, D-181–D-185, D-187, D-188 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
 - jeden przebieg od danych do modelu na CPU i GPU: zbiór ze zdjęciami z dysku, augmentacja, `DataLoader`, mixup, krótki trening małej CNN, oraz tekst, BPE, `PackedSequenceDataset` i mały GPT. Porównaj czas epoki z pomiarami z „Punkt kontrolny F5” (Z-191);
 - sprawdź wynik zmian ziarna: czy przykłady M1–M3 w `examples/` dalej osiągają progi (M1 lokalnie, M2 i M3 tylko, jeśli jest pod);
 - oceń, czy kontrakt D-173 ograniczył liczbę zadań „a”, i czy opcjonalne przeglądy C były potrzebne;
@@ -1754,3 +1767,4 @@ Commit: "W{n}: ...".
 | 2026-12-25 | F6.4: Z-236. K-788–K-809 w tabeli F6, w promptach F6.4N i F6.4N-C oraz na liście F6.9. Naprawa F6.4N podzielona na dwa commity: zbiory oraz collate z `DataLoader`. | Właściciel przyjął wszystkie sześć zachowań zgodnie z rekomendacją (D-184). Testy F6.4 znalazły 22 nowe przyczyny w tych samych plikach. |
 | 2026-12-25 | F6.4N: Z-237. K-810 w tabeli F6 i w prompcie F6.6 jako osobna para commitów, punkt w F6.6-C, znane w F6.4N-C i na liście F6.9. | Właściciel przyjął Z-237 (D-185). Naprawa to jeden warunek i nie blokuje F6.5. |
 | 2026-12-25 | F6.4N-C: Z-238 i Z-239. K-811–K-815 dołączone do pary commitów dla K-810 i szybsza zwykła ścieżka `DataLoader` (osobny commit) w tabeli F6 i w prompcie F6.6, punkty w F6.6-C i na liście F6.9. | Właściciel przyjął obie propozycje i wskazał F6.6 (D-187). K-811 to regresja z F6.4N z prostym obejściem (krotka zamiast listy), więc nie blokuje F6.5. |
+| 2026-12-25 | F6.5: Z-240. K-816–K-828 w tabeli F6 i w prompcie F6.5N z opisem oczekiwanych napraw, punkt w F6.5N-C i na liście F6.9. | Właściciel przyjął Z-240 (D-188). Te K mają markery xfail z F6.5, więc były już w zakresie F6.5N. Prompt podaje teraz decyzje, których kontrakt D-173 nie rozstrzygał. |
