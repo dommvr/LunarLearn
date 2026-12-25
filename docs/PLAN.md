@@ -491,7 +491,7 @@ Wyniki sondy i pomiary opisuje STATUS.md („Punkt kontrolny F5”, K-737–K-76
 | F6.1a | T+N | `ml`: złe wyniki mimo skończonego stanu i poprawki po F6.1 (Z-229, D-179): GaussianMixture z `max_iter=0`, LDA, KNN, LinearSVC, LinearRegression i Ridge dla skrajnych cech, LogisticRegression pod AMP i po wyjątku, MultinomialNB z `alpha=0` | scikit-learn w float64, przebieg w float64 | K-770–K-777 | Codex · high, bez osobnego C |
 | F6.2 | T+N | `tokenizer`: EM w Unigram bez zaniku małych prawdopodobieństw, scalanie BPE wewnątrz kawałków wzorca, stan przed treningiem | suma po wszystkich segmentacjach, obliczenia ręczne, własna prosta pętla BPE | K-737–K-740, K-762 | Codex · high, C: Claude Code · high |
 | F6.3 | T+N | `data/dataloader`: podziały i `compute_channel_mean_std` | `sklearn.model_selection`, NumPy w float64 | K-741–K-744, K-761 | Codex · high, C: Claude Code · high (opcjonalny) |
-| F6.4 | T, N | `data/dataloader`: zbiory, collate, `DataLoader`, pobieranie całej partii naraz (Z-191). Osobny commit: extra `data` w `pyproject.toml` (D-059) | obliczenia ręczne, własne składanie partii w NumPy, własności | K-745–K-748, K-787 | Codex · high, C: Claude Code · high |
+| F6.4 | T, N | `data/dataloader`: zbiory, collate, `DataLoader`, pobieranie całej partii naraz (Z-191). Osobny commit: extra `data` w `pyproject.toml` (D-059) | obliczenia ręczne, własne składanie partii w NumPy, własności | K-745–K-748, K-787–K-809 | Codex · high, C: Claude Code · high |
 | F6.5 | T, N | `data/augmentation`: `base.py`, obrazy, `mixup_batch` i `cutmix_batch`, zdjęcia z dysku na GPU | torch (`grid_sample`, `conv2d`), wzory, własności | K-750–K-753, K-755 (obrazy), K-757 | Codex · high, C: Claude Code · high |
 | F6.6 | T+N | `data/augmentation`: szeregi czasowe, tabele, tekst. Osobne commity w `tokenizer`: tokeny specjalne w Unigram (Z-231, D-181), błędy z F6.2-C i szybsze kodowanie BPE (Z-232, Z-233, D-182) | wzory, NumPy, własności, pętla BPE | K-749, K-754, K-755 (szeregi i tabele), K-756, K-780–K-784 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.7 | T, N | `data/synthetic`: 34 generatory i podział interakcji | definicja generatora, `sklearn.datasets.make_*` tam, gdzie jest odpowiednik, zgodność etykiet z danymi | K-030, K-225, K-227–K-229, K-758, K-759 | Codex · high, C: Claude Code · high |
@@ -1224,8 +1224,22 @@ Kontrola czułości: sprawdzanie długości pominięte dla jednej kolumny, `rand
 
 ```text
 Zadanie F6.4N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F6” w §6.
-Napraw: K-745–K-748, K-787 i pozostałe K z xfaili F6.4. Kontrakt: D-173, D-183 i prompt F6.4. Zakres zmian: lunarlearn/data/dataloader/ i lunarlearn/data/augmentation/__init__.py (eksport `ApplyToXY`).
-- Kontrole długości rób w konstruktorze jedną wspólną funkcją z `utils.py`. PairedDataset już to sprawdza, więc przenieś go na nią.
+Napraw: K-745–K-748 i K-787–K-809. Kontrakt: D-173, D-183, D-184 i prompt F6.4. Zakres zmian: lunarlearn/data/dataloader/ i lunarlearn/data/augmentation/__init__.py (eksport `ApplyToXY`).
+Dwa commity naprawy, po każdym zielone testy i usunięte tylko markery naprawionych K:
+  1. zbiory (`datasets.py`, `_pad_1d` i `_to_tensor_tree` w `utils.py`, eksport `ApplyToXY`): K-745–K-747, K-791–K-803, K-808 i część K-748 (za długi ciąg, `CacheDataset`, `ApplyToXY`);
+  2. collate i `DataLoader`: K-787–K-790, K-804–K-807, K-809 i reszta K-748 (namedtuple we wszystkich trzech funkcjach, strumień bez statystyk). Testy namedtuple mają jeden wspólny marker, dlatego napraw je razem.
+Wszystkie oczekiwane wyniki są osiągalne razem: w F6.4 na kopii poza repo z tymczasowymi poprawkami przeszły wszystkie testy z `tests/data` i `tests/train` (CPU i GTX 1060).
+- Kontrole długości rób w konstruktorze jedną wspólną funkcją z `utils.py`, z obiema długościami w komunikacie. Przenieś na nią też PairedDataset (dziś `AssertionError`) i SequenceDataset.
+- Decyzje D-184:
+  - K-808: `size` w ImageDataset i CSVImageDataset to (H, W), a Pillow dostaje (W, H). Obie klasy nie mają docstringów, więc je napisz;
+  - K-797: CSVTextDataset czyta pliki tylko z `text_root`, a brakujący plik daje FileNotFoundError. Bez `text_root` kolumna to zwykły tekst. Opisz to w docstringu;
+  - K-790: próbki o różnej liczbie pól, także listy różnej długości w polu słownika, dają ValueError z liczbami pól;
+  - K-798: brak kolumny daje ValueError z nazwą kolumny i listą kolumn pliku. JSONLTextDataset z tokenizerem i wierszem bez `text_key` też daje ValueError, a pełne wiersze zwraca `text_key=None`;
+  - K-747: TextFileDataset kończy się krótszym oknem, a PackedSequenceDataset dalej cofa ostatni blok, żeby miał pełny rozmiar. Opisz różnicę w obu docstringach;
+  - K-799: ImageDataset i TextFolderDataset bez żadnej próbki dają błąd z nazwą folderu. Pusty folder jednej klasy obok niepustych nie jest błędem.
+- LazyDataset, ConcatDataset i MixedDataset oddają próbkę bazową bez rozpakowywania (K-791). Indeks spoza zakresu daje IndexError, a ujemny liczy się od końca (K-792).
+- Etykietę one-hot twórz jedną wspólną funkcją, która odrzuca wartości spoza [0, liczba klas) (K-802).
+- Statystyki dla słowników licz z pola `normalize_key` przez `get_x`, a słownik bez tego pola daje błąd (K-804).
 - Namedtuple: `type(x)(*pola)`, gdy typ ma `_fields`, w jednej funkcji pomocniczej używanej przez `_collate`, `to_backend` i `_to_tensor_tree`.
 - `_collate` dla słowników: kolejność kluczy pierwszej próbki, potem nowe klucze w kolejności pojawienia się.
 - `_try_stack_np` i `_try_stack` łapią każdy wyjątek. Zawęź je do niezgodnych kształtów, żeby inne błędy były widoczne.
@@ -1256,6 +1270,7 @@ Oprócz punktów szablonu sprawdź:
 3. Wszystkie `collate_*` na partiach z pustym ciągiem, jedną próbką i różnymi zestawami kluczy.
 4. Pamięć: `DataLoader` nie trzyma poprzednich partii ani kopii całego zbioru na GPU.
 5. K-787 (D-183): ten sam zbiór raz jako NumPy, raz jako `Tensor` daje takie same partie, z `normalize` i bez, także z własnym `collate_fn`, który zwraca listę.
+6. D-184 i K-788–K-809: sześć decyzji wdrożonych i opisanych w docstringach. Sprawdź losowe próbki z None, brakującymi kluczami i zagnieżdżeniami w różnej kolejności: kolejność próbek nie zmienia zestawu kluczy ani typów pól.
 ```
 
 #### F6.5 — augmentacja obrazów (T)
@@ -1504,7 +1519,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 
 Dodatkowo:
 - sprawdź kryterium fazy F6 (§4): każda publiczna klasa i funkcja z `lunarlearn.data` i `lunarlearn.tokenizer` uruchomiona na CPU i GPU własnym skryptem poza repo, wynik wobec wyroczni albo własności jako tabela. Protokół sondy opisuje „Punkt kontrolny F5” w STATUS.md;
-- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762, K-763, K-770–K-777, K-779–K-784 i K-787 są zamknięte, a D-173–D-175, D-177 pkt 1, D-179, D-181–D-183 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
+- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762, K-763, K-770–K-777, K-779–K-784 i K-787–K-809 są zamknięte, a D-173–D-175, D-177 pkt 1, D-179, D-181–D-184 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
 - jeden przebieg od danych do modelu na CPU i GPU: zbiór ze zdjęciami z dysku, augmentacja, `DataLoader`, mixup, krótki trening małej CNN, oraz tekst, BPE, `PackedSequenceDataset` i mały GPT. Porównaj czas epoki z pomiarami z „Punkt kontrolny F5” (Z-191);
 - sprawdź wynik zmian ziarna: czy przykłady M1–M3 w `examples/` dalej osiągają progi (M1 lokalnie, M2 i M3 tylko, jeśli jest pod);
 - oceń, czy kontrakt D-173 ograniczył liczbę zadań „a”, i czy opcjonalne przeglądy C były potrzebne;
@@ -1709,3 +1724,4 @@ Commit: "W{n}: ...".
 | 2026-12-25 | F6.2: Z-231. K-780 w tabeli F6 i w prompcie F6.6 jako osobna para commitów, punkt w F6.6-C, znane w F6.2-C i na liście F6.9. | Właściciel przyjął Z-231 i wskazał F6.6 (D-181). Błąd dotyczy tylko tekstu z napisami tokenów specjalnych, więc nie blokuje F6.3–F6.5. |
 | 2026-12-25 | F6.2-C: Z-232 i Z-233. K-781–K-784 (para commitów) i szybsze kodowanie BPE (osobny commit) w tabeli F6 i w prompcie F6.6, punkty w F6.6-C i na liście F6.9. | Właściciel przyjął obie propozycje i wskazał F6.6 (D-182). Błędy są drobne i dotyczą tych samych plików co K-780. |
 | 2026-12-25 | F6.3: Z-234 i Z-235. K-787 w tabeli F6 i w promptach F6.4, F6.4N i F6.4N-C oraz na liście F6.9. W F6.4N zapis, że `compute_channel_mean_std` dla próbek CuPy zostaje bez zmian. | Właściciel przyjął obie propozycje zgodnie z rekomendacją (D-183). K-787 dotyczy plików, które i tak obejmuje F6.4, a `normalize=True` po cichu nic wtedy nie robi. |
+| 2026-12-25 | F6.4: Z-236. K-788–K-809 w tabeli F6, w promptach F6.4N i F6.4N-C oraz na liście F6.9. Naprawa F6.4N podzielona na dwa commity: zbiory oraz collate z `DataLoader`. | Właściciel przyjął wszystkie sześć zachowań zgodnie z rekomendacją (D-184). Testy F6.4 znalazły 22 nowe przyczyny w tych samych plikach. |
