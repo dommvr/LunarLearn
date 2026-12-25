@@ -4,9 +4,9 @@
 |---|---|
 | Slug · prefiks | `/` (plik `home.md`; PL: `/pl/`) · `HO` |
 | Stan specyfikacji | treść gotowa |
-| Plakietka biblioteki | brak plakietki strony. Każda karta w `HO-3` ma plakietkę swojej podstrony. Moduły użyte w `HO-1` i `C1` są Verified. |
+| Stan biblioteki (tylko dla nas) | moduły użyte w `HO-1` i `C1` są zweryfikowane |
 | Moduły i poziom | `nn/layers/dense.py` — L5 (`Dense`) · `nn/loss/` — L2 (`BinaryCrossEntropyWithLogits`) · `nn/optim/optimizers/` — L4 (`SGD`) · `nn/container.py` — L2 (`Sequential`) · `core/tensor/` — L4 |
-| Commit bazowy | `2e16201`. Na nim uruchomiono `C1` i policzono wartości kontrolne `HO-1` (kopia biblioteki poza repo, CPU, Python 3.12, NumPy 2.5.5). |
+| Sprawdzone | 2026-12-25: `C1`. 2026-12-17: wartości kontrolne `HO-1` (CPU, Python 3.12, NumPy 2.5.5) |
 | Przed · po | — · `autograd` (główna ścieżka), `testing` (szybka ocena) |
 
 ## 1. Cel
@@ -17,7 +17,7 @@
 - odczytać z `HO-1`, która faza zmienia wagi, a która tylko je czyta,
 - wskazać w `C1` wiersz, który odpowiada każdej fazie,
 - wybrać pierwszą podstronę: `autograd` na głównej ścieżce albo `testing` przy szybkiej ocenie projektu,
-- odróżnić na stronie wynik sprawdzony od planowanego (plakietki, puste sloty).
+- powiedzieć, jakie modele biblioteka już wytrenowała i czym sprawdza się jej wyniki.
 
 **Wymagana wiedza:** Python. Pojęcia deep learningu tłumaczą kolejne podstrony.
 
@@ -30,7 +30,7 @@
 | S0 | Nagłówek: czym jest LunarLearn | `HO-1` (start automatyczny) | |
 | S1 | Jeden krok uczenia, cztery fazy | `HO-1` (ten sam rysunek) | `C1` |
 | S2 | Dokąd dalej | `HO-3` | |
-| S3 | Co biblioteka potrafi dziś | `HO-2` | |
+| S3 | Wyniki na prawdziwych danych | `HO-2` | |
 | S4 | Skąd wiadomo, że działa | | |
 | S5 | Czym LunarLearn nie jest | | |
 | S6 | Stopka | | |
@@ -40,7 +40,7 @@ stoi obok tekstu S0 i S1 i pozostaje widoczna przy przewijaniu S1. Na telefonie 
 
 Przyciski w S0: główny „Start with autograd” / „Zacznij od autogradu” prowadzi do `autograd`. Drugi rząd to szybka ocena
 projektu (odbiorca drugi z README §1): „How it is tested” / „Jak jest testowana” → `testing`, „Benchmarks” / „Pomiary” →
-`benchmarks`, „GitHub”.
+`benchmarks`. Do repo prowadzi logo GitHuba w nagłówku strony, więc S0 go nie powtarza.
 
 `C1` jest domyślnie zwinięty pod S1 z podpisem „The same loop in LunarLearn” / „Ta sama pętla w LunarLearn”.
 `HO-3` pokazuje domyślnie główną ścieżkę, a resztę podstron po rozwinięciu.
@@ -117,32 +117,25 @@ layers. **Optimizers** replaces the plain update with momentum and Adam. Then pi
 attention, or transformer. **Training** puts the loop into a reusable trainer, and **Testing** shows how every piece is
 checked.
 
-Each card has a badge. *Verified* means the code is compared with a reference in tests. *Not verified yet* means the code
-exists but nobody has checked its results. *Planned* means the code is not written yet. The page says the same at the top.
-
 **PL**
 
-Główna ścieżka idzie za pętlą z góry strony. **Autograd** wyjaśnia fazę backward. **Neural network** składa model z warstw.
-**Optimizers** zastępuje prostą aktualizację momentum i Adamem. Potem wybierz architekturę: CNN, tokenizer i attention albo
-transformer. **Training** zamyka pętlę w trenerze wielokrotnego użytku, a **Testing** pokazuje, jak sprawdzany jest każdy element.
+Główna ścieżka idzie za pętlą z góry strony. **Autograd** wyjaśnia fazę backward. **Sieć neuronowa** składa model z warstw.
+**Optymalizatory** zastępują prostą aktualizację momentum i Adamem. Potem wybierz architekturę: CNN, tokenizer i attention albo
+transformer. **Trening** zamyka pętlę w trenerze wielokrotnego użytku, a **Testy** pokazują, jak sprawdzany jest każdy element.
 
-Każda karta ma plakietkę. *Zweryfikowane* oznacza, że testy porównują kod z wyrocznią. *Jeszcze niezweryfikowane* oznacza,
-że kod istnieje, ale nikt nie sprawdził jego wyników. *Planowane* oznacza, że kodu jeszcze nie ma. Podstrona mówi to samo
-na początku.
-
-### S3. What the library can do today / Co biblioteka potrafi dziś
+### S3. Results on real data / Wyniki na prawdziwych danych
 
 **EN**
 
-The project measures progress with milestones: a model has to reach a stated result on real data. Each card shows the
-goal. Once the result is exported from LunarLearn, the card shows it together with the device, the precision and the
-commit. A card without data says what it is waiting for.
+Three of these cards are models trained with LunarLearn, from loading the data to the last step: digits, small photos and
+text written one character at a time. The fourth compares classical machine learning with scikit-learn. Expand a card to see
+the command that repeats the run.
 
 **PL**
 
-Projekt mierzy postęp kamieniami milowymi: model musi osiągnąć ustalony wynik na prawdziwych danych. Każda karta pokazuje cel.
-Gdy wynik zostanie wyeksportowany z LunarLearn, karta pokazuje go razem z urządzeniem, precyzją i commitem. Karta bez danych
-mówi, na co czeka.
+Trzy z tych kart to modele wytrenowane w LunarLearn, od wczytania danych do ostatniego kroku: cyfry, małe zdjęcia i tekst
+pisany znak po znaku. Czwarta porównuje klasyczne uczenie maszynowe ze scikit-learn. Po rozwinięciu karty widać komendę,
+która powtarza przebieg.
 
 ### S4. How do we know it works? / Skąd wiadomo, że działa?
 
@@ -156,8 +149,7 @@ is compared with something that does not share its code:
 - scikit-learn for classical machine learning,
 - hand calculations and formulas from papers where there is no reference library.
 
-Code that has not been checked carries the badge *Not verified yet*, here and in the project status. The bugs found this
-way are content too. **Testing** shows them with the values before and after the fix.
+On the **Testing** page you can break a gradient rule yourself and see which of these checks catches it.
 
 **PL**
 
@@ -169,37 +161,33 @@ biblioteki porównujemy z czymś, co nie korzysta z tego samego kodu:
 - scikit-learn dla klasycznego uczenia maszynowego,
 - obliczeniami ręcznymi i wzorami z publikacji, gdy nie ma biblioteki odniesienia.
 
-Kod, którego nikt nie sprawdził, ma plakietkę *Jeszcze niezweryfikowane*, tutaj i w opisie stanu projektu. Znalezione w ten
-sposób błędy też są treścią. **Testing** pokazuje je z wartościami przed naprawą i po niej.
+Na podstronie **Testy** możesz samodzielnie zepsuć regułę gradientu i zobaczyć, które z tych sprawdzeń to wykryje.
 
-**Liczba testów (wspólna dla EN i PL).** Pod listą wiersz ze slotu `testing.counts`: „{n} tests, {passed} passed on
-`{commit}`” / „{n} testów, {passed} zaliczonych na `{commit}`”. Gdy slot jest pusty: widok pustego slotu „Waiting for data:
-test counts from the release run” / „Czeka na dane: liczba testów z przebiegu przy wydaniu” (README §4.2).
+**Liczba testów (wspólna dla EN i PL).** Pod listą jeden wiersz ze slotu `testing.counts`: „{n} tests” / „{n} testów”.
+Gdy slot jest pusty, wiersza nie ma.
 
 ### S5. What LunarLearn is not / Czym LunarLearn nie jest
 
 **EN**
 
 - **Not a replacement for PyTorch.** Correct results and readable code come first. Speed comes after them.
-- **Not finished.** Pages marked *Planned* describe features that are not in the code yet, such as custom CUDA kernels.
-  They say so at the top and show no results.
-- **No gradients of gradients yet.** The backward rules work on plain arrays. **Second-order** describes the plan.
+- **Not complete.** A page about something the library does not have, such as custom CUDA kernels, says so in its first
+  paragraph and shows no results.
+- **No gradients of gradients.** The backward rules work on plain arrays. **Second-order** shows what is missing.
 
 **PL**
 
 - **Nie zastępuje PyTorcha.** Najpierw poprawne wyniki i czytelny kod, dopiero potem szybkość.
-- **Nie jest skończona.** Podstrony z plakietką *Planowane* opisują funkcje, których jeszcze nie ma w kodzie, np. własne
-  kernele CUDA. Mówią to na początku i nie pokazują wyników.
-- **Nie ma jeszcze gradientów gradientów.** Reguły backward działają na zwykłych tablicach. Plan opisuje **Second-order**.
+- **Nie ma wszystkiego.** Podstrona o czymś, czego w bibliotece nie ma, np. o własnych kernelach CUDA, mówi to w pierwszym
+  akapicie i nie pokazuje wyników.
+- **Nie ma gradientów gradientów.** Reguły backward działają na zwykłych tablicach. Czego brakuje, pokazują **Pochodne drugiego rzędu**.
 
 ### S6. Footer / Stopka
 
 **EN / PL** (elementy wspólne)
 
-- Odnośniki: About / O projekcie · Glossary / Słownik · Architecture / Architektura · GitHub.
+- Odnośniki: About / O projekcie · Glossary / Słownik · Architecture / Architektura · logo GitHuba.
 - Przełącznik języka EN / PL (README §3.1).
-- Wiersz „Library state on this site: LunarLearn `{commit}`” / „Stan biblioteki na tej stronie: LunarLearn `{commit}`”.
-  `{commit}` to commit, z którego budowa strony wzięła plakietki i sloty.
 
 ## 4. Wzory
 
@@ -231,8 +219,8 @@ drugiego neuronu ma gradient `-0.0774`. Przy `η = 0.5` zmienia się z `0` na `0
 
 ### C1. Ta sama pętla w LunarLearn
 
-Stan: uruchomiony na `2e16201` (CPU, domyślny config float32, Python 3.12), dwa razy z tym samym wynikiem. Komentarze
-`forward`, `backward` i `update` są na stronie podświetlane razem z fazą w `HO-1`.
+Stan: uruchomiony (CPU, domyślny config float32, Python 3.12). Komentarze `forward`, `backward` i `update` są na stronie
+podświetlane razem z fazą w `HO-1`. Blok kodu wygląda tak jak w `autograd` §5: tytuł, kod, wynik i ikona kopiowania przy kodzie.
 
 ```python
 import numpy as np
@@ -282,14 +270,13 @@ animation, same four phases.” / „Inne wagi startowe niż w animacji, te same
 
 ## 6. Wizualizacje
 
-Wspólne sterowanie, stany, mobile i dostępność: README §4. Liczby pokazujemy z maksymalnie 4 cyframi po kropce, bez
+Wspólne sterowanie, stany, mobile i dostępność: README §4. Uwagi do wyglądu: `design-notes.md`. Liczby pokazujemy z maksymalnie 4 cyframi po kropce, bez
 końcowych zer. `-0` zapisujemy jako `0`.
 
 ### HO-1. Sieć, która uczy się na żywo
 
 - **Pytanie:** What happens inside one training step? / Co dzieje się w jednym kroku uczenia?
-- **Źródło danych:** liczone w przeglądarce w float64. Etykieta: „Computed in your browser. Checked against LunarLearn
-  `2e16201`.” / „Liczone w przeglądarce. Sprawdzone z LunarLearn `2e16201`.” Algorytm: pełny batch 16 punktów, sieć z W1,
+- **Źródło danych:** liczone w przeglądarce w float64, bez podpisu na stronie. Algorytm: pełny batch 16 punktów, sieć z W1,
   strata W2, gradienty z reguły łańcuchowej (W3), aktualizacja `SGD` bez momentum. Ta sama sieć w LunarLearn to
   `Sequential(Dense(H, activation="tanh"), Dense(1))`, `BinaryCrossEntropyWithLogits` i `SGD(learning_rate=η)` w float64.
 
@@ -385,7 +372,7 @@ widoczna, i staje, gdy znika z ekranu albo karta przeglądarki jest ukryta. Pier
 start automatyczny do przeładowania strony. Przy `prefers-reduced-motion` sieć nie rusza sama i pokazuje krok 0 z opisem
 „Press Play to train the network.” / „Naciśnij odtwarzanie, żeby uczyć sieć.”
 
-**Wartości kontrolne.** Policzone LunarLearn na `2e16201` w float64 (CPU) i niezależnie w JavaScript według algorytmu
+**Wartości kontrolne.** Policzone LunarLearn w float64 (CPU) i niezależnie w JavaScript według algorytmu
 powyżej. Największa różnica strat w 6 ustawieniach i 300 krokach wyniosła `3.3e-16`, a dokładności były identyczne.
 Tolerancja testu strony: `1e-9` dla strat, wag i gradientów, równość dla dokładności.
 
@@ -447,54 +434,53 @@ Start automatyczny działa tak samo.
 po właściwej stronie, oraz drugą tabelę wag i gradientów bieżącego kroku. Opis alternatywny płaszczyzny powstaje z bieżących
 wartości, np. „Step 300. 16 of 16 points on the correct side. Loss 0.1188.”
 
-### HO-2. Kamienie milowe
+### HO-2. Wyniki na prawdziwych danych
 
-- **Pytanie:** What can the library train today? / Co biblioteka umie dziś wytrenować?
-- **Źródło danych:** wygenerowane z LunarLearn, slot `home.milestones`. Kryteria (cel kamienia) są treścią strony
-  i pochodzą z `docs/STATUS.md` („Kamienie milowe”). Wyniki są wyłącznie w slocie.
+- **Pytanie:** What has it been trained on? / Na czym ją sprawdzono?
+- **Źródło danych:** wygenerowane z LunarLearn, slot `home.milestones`. Wyniki są wyłącznie w slocie. Oznaczenia M1–M4 pochodzą
+  z `docs/STATUS.md` i służą tylko do połączenia karty ze slotem. Strona ich nie pokazuje.
 
-**Co widać.** Cztery karty w rzędzie (M1–M4):
+**Co widać.** Cztery karty:
 
-| ID | Cel EN | Cel PL | Podstrona |
-|---|---|---|---|
-| M1 | A multilayer perceptron reaches at least 97% test accuracy on MNIST, on CPU and GPU, through `Trainer`. | Perceptron wielowarstwowy osiąga co najmniej 97% dokładności testowej na MNIST, na CPU i GPU, przez `Trainer`. | `neural-network` |
-| M2 | A small CNN reaches at least 70% test accuracy on CIFAR-10 on the GPU. | Mała CNN osiąga co najmniej 70% dokładności testowej na CIFAR-10 na GPU. | `cnn` |
-| M3 | A small character-level GPT generates sensible text, for example in the style of Tiny Shakespeare. | Mały GPT na poziomie znaków generuje sensowny tekst, np. w stylu Tiny Shakespeare. | `transformer` |
-| M4 | Every classical ML estimator matches scikit-learn. | Każdy estymator klasycznego ML zgadza się ze scikit-learn. | `ml-linear` |
+| ID (wewnętrzne) | Tytuł | Opis EN | Opis PL | Podstrona |
+|---|---|---|---|---|
+| M1 | MNIST | A multilayer perceptron reads handwritten digits. | Perceptron wielowarstwowy czyta ręcznie pisane cyfry. | `neural-network` |
+| M2 | CIFAR-10 | A small CNN sorts photos into 10 classes. | Mała CNN rozdziela zdjęcia na 10 klas. | `cnn` |
+| M3 | Tiny Shakespeare | A small GPT writes text one character at a time. | Mały GPT pisze tekst znak po znaku. | `transformer` |
+| M4 | scikit-learn | Classical models are compared with a reference library. | Klasyczne modele są porównane z biblioteką odniesienia. | `ml-linear` |
 
-Karta z danymi pokazuje: cel, znacznik „Reached” / „Osiągnięty” albo „Not reached yet” / „Jeszcze nieosiągnięty” (tekst
-i ikona), wynik każdego wariantu (urządzenie, precyzja, wartość), datę, commit i komendę, którą odtworzy go czytelnik.
-Karta bez danych pokazuje cel i widok pustego slotu: „Waiting for data: {waiting_for}” / „Czeka na dane: {waiting_for}”.
-Pod kartami: „Results come from scripts in the repository, run on the given commit.” / „Wyniki pochodzą ze skryptów
-w repozytorium, uruchomionych na podanym commicie.”
+Karta z danymi pokazuje tytuł, opis i jeden wynik: dokładność testową z nazwą urządzenia (M1, M2), próbkę tekstu (M3) albo
+liczbę zgodnych estymatorów (M4). Po rozwinięciu widać pozostałe warianty (urządzenie, precyzja) i komendę. Karty nie muszą
+wyglądać tak samo: próbka tekstu potrzebuje więcej miejsca niż liczba. Karta nie pokazuje commita, daty, progu ani znacznika
+„osiągnięty”. Karta bez danych pokazuje tytuł, opis i widok pustego slotu: „Waiting for data: {waiting_for}” /
+„Czeka na dane: {waiting_for}”.
 
 **Kroki animacji.** Brak. Statyczne karty.
 
-**Kontrolki.** Brak. Karta jest odnośnikiem do podstrony z tabeli.
+**Kontrolki.** Rozwinięcie karty. Tytuł karty jest odnośnikiem do podstrony z tabeli.
 
-**Reakcja na zmiany.** Brak kontrolek. Podmiana pliku slotu zmienia karty przy następnej budowie strony.
+**Reakcja na zmiany.** Podmiana pliku slotu zmienia karty przy następnej budowie strony.
 
 **Wartości kontrolne.** Brak, bo wartości pochodzą ze slotu. Test strony sprawdza, że karta z `status: "reached"` ma wypełnione
-wszystkie pola wariantu, a wartość spełnia kryterium (np. `test_accuracy ≥ 0.97` dla M1). Karta, której wynik nie spełnia
-kryterium, nie może mieć statusu „reached”.
+wszystkie pola wariantu, a wartość spełnia kryterium ze slotu (np. `test_accuracy ≥ 0.97` dla M1).
 
-**Stany skrajne.** Slot `missing`: cztery karty pustego slotu. Slot `ready` z częścią kamieni (np. tylko M1 po W2): brakujące
-karty pokazują pusty slot z własnym `waiting_for`. Kamień z wariantem, którego brak (np. M1 bez GPU), pokazuje tylko warianty
-ze slotu i nie ma statusu „reached”.
+**Stany skrajne.** Slot `missing`: cztery karty pustego slotu. Slot `ready` z częścią wyników (np. tylko M1 po W2): brakujące
+karty pokazują pusty slot z własnym `waiting_for`. Wynik ze `status: "not_reached"` nie trafia na stronę, a karta zostaje pusta.
 
 **Wersja mobilna.** Karty jedna pod drugą.
 
-**Dostępność.** Każda karta to nagłówek z ID i celem oraz lista wyników. Status jest tekstem, nie samym kolorem.
+**Dostępność.** Każda karta to nagłówek z tytułem oraz lista wyników. Wynik jest tekstem, nie samym kolorem.
 
 ### HO-3. Mapa strony
 
 - **Pytanie:** Where should I start? / Od czego zacząć?
-- **Źródło danych:** schemat. Lista podstron, opisy i plakietki pochodzą z README §2 i pól „Plakietka biblioteki”
-  w specyfikacjach podstron. Budowa strony czyta je z jednego pliku konfiguracji (sesja B1).
+- **Źródło danych:** schemat. Lista podstron i opisy pochodzą z README §2. Budowa strony czyta je z jednego pliku
+  konfiguracji (sesja B1).
 
-**Co widać.** Główna ścieżka jako ponumerowany ciąg kart: 1 Autograd → 2 Neural network → 3 Optimizers → 4 wybór architektury
-(CNN, Tokenizer, Attention, Transformer) → 5 Training → 6 Testing. Karta ma tytuł, jedno zdanie z kolumny „Główna wizualizacja”
-README §2, plakietkę i, gdy specyfikacja ma stan niższy niż „zbudowana”, napis „Coming soon” / „Wkrótce” bez odnośnika.
+**Co widać.** Główna ścieżka jako ponumerowany ciąg kart: 1 Autograd → 2 Neural network / Sieć neuronowa → 3 Optimizers /
+Optymalizatory → 4 wybór architektury (CNN, Tokenizer, Attention, Transformer) → 5 Training / Trening → 6 Testing / Testy. Karta ma tytuł, jedno zdanie z kolumny „Główna wizualizacja”
+README §2 i, gdy podstrona nie jest jeszcze zbudowana, napis „Coming soon” / „Wkrótce” bez odnośnika. Karty nie mają plakietek
+stanu biblioteki. Numery 1–6 zostają, bo mówią, w jakiej kolejności czytać.
 Po rozwinięciu „All pages” / „Wszystkie podstrony” widać pozostałe podstrony pogrupowane jak w README §2: Foundations / Podstawy,
 Neural networks / Sieci neuronowe, Architectures / Architektury, Classical ML / Klasyczne ML, Performance / Wydajność,
 Project / O projekcie.
@@ -509,18 +495,17 @@ Project / O projekcie.
 
 **Reakcja na zmiany.** Rozwinięcie nie przewija strony.
 
-**Wartości kontrolne.** Test strony porównuje plakietki na mapie z polem „Plakietka biblioteki” w specyfikacjach.
+**Wartości kontrolne.** Test strony sprawdza, że każda karta z odnośnikiem prowadzi do zbudowanej podstrony.
 
-**Stany skrajne.** Podstrona z plakietką mieszaną (np. `losses`: „operacje verified, klasy not verified”) pokazuje plakietkę
-niższą, czyli Not verified yet, a pełny opis w podpowiedzi i w tabeli dostępności.
+**Stany skrajne.** Brak.
 
 **Wersja mobilna.** Ciąg głównej ścieżki pionowo, numery po lewej.
 
-**Dostępność.** Główna ścieżka to lista numerowana `<ol>`, reszta to listy w sekcjach z nagłówkami. Plakietka jest tekstem.
+**Dostępność.** Główna ścieżka to lista numerowana `<ol>`, reszta to listy w sekcjach z nagłówkami.
 
 ## 7. Kod w repo
 
-Ścieżki na commicie `2e16201`.
+Ścieżki sprawdzone 2026-12-25. Kolumna z testem jest dla nas.
 
 | Co tłumaczy podstrona | Plik | Symbol | Test |
 |---|---|---|---|
@@ -530,16 +515,16 @@ niższą, czyli Not verified yet, a pełny opis w podpowiedzi i w tabeli dostęp
 | Faza backward | `lunarlearn/core/tensor/tensor.py` | `Tensor.backward` | zob. `autograd` §7 |
 | Faza aktualizacji | `lunarlearn/nn/optim/optimizers/sgd.py`, `base_optimizer.py` | `SGD.step`, `BaseOptimizer.zero_grad` | `tests/nn/optim/test_optimizers.py` · `test_optimizer_five_steps_match_torch` |
 | Powtarzalność `C1` | `lunarlearn/core/backend/backend.py` | `set_seed` | — |
-| Kamienie milowe `HO-2` | `examples/01_mlp_mnist.py`, `examples/02_cnn_cifar10.py` | `main` | `tests/examples/test_mlp_mnist.py`, `tests/examples/test_cnn_cifar10.py` |
+| Wyniki `HO-2` | `examples/01_mlp_mnist.py`, `examples/02_cnn_cifar10.py`, `examples/03_char_gpt.py` | `main` | `tests/examples/` |
 
-## 8. Ograniczenia i błędy
+## 8. Ograniczenia
 
 | Wpis | Znaczenie dla podstrony |
 |---|---|
-| M1, M2 (osiągnięte wg STATUS.md), M3, M4 (nieosiągnięte) | `HO-2` pokazuje wyniki dopiero ze slotu. Strona nie przepisuje liczb ze STATUS.md. |
+| M1–M4 (osiągnięte wg STATUS.md) | `HO-2` pokazuje wyniki dopiero ze slotu. Strona nie przepisuje liczb ze STATUS.md. |
 | K-014 (zamrożone), D-008 | S5, brak gradientów gradientów |
 | D-026 | S5, kernele CUDA są planowane |
-| `C1` bez `Trainer` | Pętla jest napisana ręcznie, żeby było widać cztery fazy. `Trainer` (L3) pokazuje podstrona `training`. |
+| `C1` bez `Trainer` | Pętla jest napisana ręcznie, żeby było widać cztery fazy. `Trainer` pokazuje podstrona `training`. |
 
 Sieć w `HO-1` jest nieparzysta przy zerowych biasach (stan skrajny opisany w §6). To cecha wybranej inicjalizacji, nie błąd.
 
@@ -566,20 +551,21 @@ Sieć w `HO-1` jest nieparzysta przy zerowych biasach (stan skrajny opisany w §
 }
 ```
 
+- `commit`, `date`, `plan_task` i `criterion` służą do kontroli danych. Strona ich nie wyświetla.
 - `status`: `reached` albo `not_reached`. Kamień, którego jeszcze nie eksportowano, nie występuje w liście.
 - `value` jest ułamkiem (0–1) dla `test_accuracy`. Strona pokazuje go w procentach z dwiema cyframi po przecinku.
 - M3 nie ma progu liczbowego: `criterion` to `{"metric": "samples", "threshold": null}`, a `runs[].value` to krótka
-  próbka tekstu. Kartę M3 pokazuje się z próbką i odnośnikiem do `transformer`. Ocena „sensowny” należy do właściciela,
+  próbka tekstu. Ocena „sensowny” należy do właściciela,
   dlatego status ustawia skrypt tylko na podstawie decyzji zapisanej w STATUS.md.
 - M4: `criterion` to `{"metric": "estimators_matching", "threshold": null}`, `value` to ułamek estymatorów zgodnych ze scikit-learn.
 - Na wzór: STATUS.md podaje dla M1 97,79% (CPU), 97,90% (GPU), 97,89% (GPU + AMP), a dla M2 82,39% i 81,91% (AMP).
   Te liczby nie trafiają na stronę ręcznie. Eksport W2 i W3 ma je odtworzyć albo zastąpić nowym przebiegiem.
 
-**`testing.counts`** — slot podstrony `testing` (W9). Home czyta z niego tylko liczbę testów i liczbę zaliczonych.
+**`testing.counts`** — slot podstrony `testing` (W9). Home czyta z niego tylko liczbę testów.
 
 Braki:
 
-- [BRAK: adres repozytorium na GitHubie dla przycisku i stopki | publiczna gałąź `main` po scaleniu z `rework` | F9]
+- [BRAK: adres repozytorium na GitHubie dla logo w nagłówku i stopce | potwierdzenie właściciela przy publikacji | F9]
 - [BRAK: wyniki M1 w `home.milestones` | eksport z `examples/01_mlp_mnist.py` | W2]
 - [BRAK: wyniki M2 i M3 w `home.milestones` | eksport z `examples/02_cnn_cifar10.py` i `examples/03_char_gpt.py` | W3]
 - [BRAK: wynik M4 w `home.milestones` | testy `ml/` wobec scikit-learn | W5]
@@ -590,10 +576,11 @@ Braki:
 
 ## 10. Lista odbioru
 
-- [x] Każdy przykład kodu ma stan, a uruchomione przykłady dają podany wynik na commicie bazowym.
+- [x] Każdy przykład kodu ma stan, a uruchomione przykłady dają podany wynik.
 - [x] Wartości kontrolne policzono biblioteką i potwierdzono wzorem lub drugą metodą.
 - [x] Bloki EN i PL podają te same fakty.
+- [x] Teksty na stronę nie zawierają commitów, historii prac ani identyfikatorów specyfikacji.
 - [x] Każda wizualizacja ma wszystkie pola z szablonu.
-- [x] Pliki i symbole z §7 istnieją na commicie bazowym.
+- [x] Pliki i symbole z §7 istnieją w repo.
 - [x] Stan modułów zgadza się ze STATUS.md, a braki mają trzy części.
 - [x] README: mapa, rejestr slotów i status sesji są aktualne.

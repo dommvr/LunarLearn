@@ -4,9 +4,9 @@
 |---|---|
 | Slug · prefiks | `autograd` · `AG` |
 | Stan specyfikacji | treść gotowa |
-| Plakietka biblioteki | Verified / Zweryfikowane |
+| Stan biblioteki (tylko dla nas) | zweryfikowane |
 | Moduły i poziom | `core/tensor/tensor.py`, `core/tensor/utils.py` — L4 (CPU i GPU) · `core/tensor/ops.py` — L4 (CPU i GPU) |
-| Commit bazowy | `7dc109a`. Na nim uruchomiono przykłady i policzono wartości kontrolne. Stare błędy odtworzono na `1d7c1b9`. Po F1.8 przykłady sprawdzono ponownie na `e8eaf85`. |
+| Sprawdzone | 2026-12-25: przykłady, wyciągi z kodu i wartości kontrolne |
 | Przed · po | `tensor` · `neural-network`, `optimizers`, `checkpointing` |
 
 ## 1. Cel
@@ -19,30 +19,36 @@
 - przewidzieć kształt gradientu po broadcastingu,
 - sprawdzić gradient różnicami skończonymi i dobrać do tego krok `h`.
 
-**Wymagana wiedza:** pochodna funkcji jednej zmiennej i podstawy NumPy. Kształty i broadcasting tłumaczy `tensor`.
+**Wymagana wiedza** (pole wewnętrzne, bez ramki na stronie): pochodna funkcji jednej zmiennej i podstawy NumPy. Kształty
+i broadcasting tłumaczy `tensor`, do którego odsyła S6.
 
 **Najważniejsza myśl:** każda operacja zna tylko pochodną własnego kroku, a `backward()` składa te kroki od wyniku do wejść.
 
 ## 2. Układ podstrony
 
-| Kolejność | Sekcja | Wizualizacja | Kod |
-|---|---|---|---|
-| S0 | Pytanie, na które odpowiada gradient | | `C1` |
-| S1 | Wynik pamięta, skąd się wziął | | `C2` |
-| S2 | Każdy krok zna tylko swoją pochodną | | `C3` |
-| S3 | Backward: od wyniku do wejść | `AG-1` (ustawienie „Shared input”) | |
-| S4 | Użyte dwa razy, dodane dwa razy | `AG-1` (ten sam rysunek) | |
-| S5 | Dlaczego kolejność ma znaczenie | `AG-1` (ustawienie „Two paths”) | `C4` |
-| S6 | Broadcasting w przód, suma wstecz | `AG-3` | `C5` |
-| S7 | Gdzie zostają gradienty | `AG-4` | `C6`, `C7` |
-| S8 | Skąd wiemy, że wynik jest poprawny | `AG-2` | `C8` |
-| S9 | Trzy błędy, które naprawdę tu były | | |
-| S10 | Czego ten autograd nie potrafi | | |
+| Kolejność | Sekcja | Nazwa w spisie EN / PL | Wizualizacja | Kod |
+|---|---|---|---|---|
+| S0 | Pytanie, na które odpowiada gradient | Introduction / Wprowadzenie | | `C1` |
+| S1 | Wynik pamięta, skąd się wziął | What a result keeps / Co pamięta wynik | | `C2` |
+| S2 | Każdy krok zna tylko swoją pochodną | Local rules / Reguły lokalne | tabela reguł z podglądem kodu | `C3` |
+| S3 | Backward: od wyniku do wejść | Backward pass / Przejście wstecz | `AG-1` (ustawienie „Shared input”) | |
+| S4 | Użyte dwa razy, dodane dwa razy | Adding gradients / Suma gradientów | `AG-1` (ten sam rysunek) | |
+| S5 | Dlaczego kolejność ma znaczenie | Visit order / Kolejność przejścia | `AG-1` (ustawienie „Two paths”) | `C4` |
+| S6 | Broadcasting w przód, suma wstecz | Broadcasting / Broadcasting | `AG-3` | `C5` |
+| S7 | Gdzie zostają gradienty | Stored gradients / Zapis gradientów | `AG-4` | `C6`, `C7` |
+| S8 | Skąd wiemy, że wynik jest poprawny | Checking the result / Sprawdzanie wyniku | `AG-2` | `C8` |
+| S9 | Czego ten autograd nie potrafi | Limits / Ograniczenia | | |
 
-Pierwszy ekran zawiera tytuł, wstęp S0 i `C1`. `AG-1` występuje raz i zostaje widoczna podczas czytania S3–S5.
-Na szerokim ekranie stoi obok tekstu, a początek S5 zmienia w niej ustawienie na „Two paths”, o ile czytelnik sam
-nie zmieniał ustawień. Na telefonie stoi nad S3, a S5 ma przycisk „Show in the graph” / „Pokaż na grafie”.
-Tabela reguł lokalnych w S2 i karty S9 są domyślnie rozwinięte. Porównanie z PyTorchem w S7 można zwinąć.
+Identyfikatory `S…`, `C…`, `W…` i `AG-…` służą tylko specyfikacji. Nie pojawiają się w tekstach, nagłówkach ani kodzie na stronie.
+
+Pierwszy ekran zawiera tytuł, wstęp S0 i `C1`. `C1` i `C2` są od razu widoczne, bez zwijanych pasków. Tabela reguł w S2 jest
+rozwinięta. Porównanie z PyTorchem w S7 można zwinąć.
+
+`AG-1` występuje raz i zostaje widoczna podczas czytania S3–S5. Na szerokim ekranie stoi obok tekstu, a początek S5 zmienia
+w niej ustawienie na „Two paths”, o ile czytelnik sam nie zmieniał ustawień. Spis sekcji z boku ustępuje wtedy miejsca
+rysunkowi. Nad tekstem zostaje sama nazwa „Computation graph” / „Graf obliczeń” i trzy paski bez numerów. Pasek jest odnośnikiem
+do sekcji, a jego nazwa dostępna to tytuł tej sekcji. Spis wraca od S6. Na telefonie `AG-1` stoi nad S3, a S5 ma przycisk
+„Show in the graph” / „Pokaż na grafie”.
 
 ## 3. Treść
 
@@ -66,6 +72,8 @@ strata? Ta liczba to gradient. Model ma tysiące albo miliony wag, więc sprawdz
 w środku tego wywołania w LunarLearn, i śledzi liczby krok po kroku.
 
 ### S1. A result remembers where it came from / Wynik pamięta, skąd się wziął
+
+`C2` stoi pod listą trzech pól i pokazuje je na przykładzie `z = a * b`.
 
 **EN**
 
@@ -113,8 +121,8 @@ jak strata reaguje na `z`, to wiemy też, jak reaguje na `a`: trzeba pomnożyć 
 Mnożenie nie musi wiedzieć nic więcej. Dostaje gradient swojego wyniku i zwraca gradienty swoich wejść. Reszty sieci
 nigdy nie widzi. Każda operacja w LunarLearn ma regułę tego rodzaju:
 
-**Tabela (wspólna dla EN i PL).** Nagłówki: Operation / Operacja · Forward · Gradient passed to the inputs / Gradient
-przekazany wejściom. `G` to gradient wyniku.
+**Tabela reguł z podglądem kodu.** Nagłówki: Operation / Operacja · Forward / Forward · Gradient passed to the inputs / Gradient
+przekazany wejściom. Podpis pod tabelą: „G - gradient of the output” / „G - gradient wyniku”.
 
 | Operation | Forward | Gradient passed to the inputs |
 |---|---|---|
@@ -125,9 +133,19 @@ przekazany wejściom. `G` to gradient wyniku.
 | `exp` | `exp(a)` | `G * exp(a)` |
 | `log` | `log(a)` | `G / a` |
 | `tanh` | `tanh(a)` | `G * (1 - tanh(a)**2)` |
-| `relu` | `max(0, a)` | `G` where `a > 0`, otherwise `0` |
-| `sum` | `sum(a)` | `G` copied to every element |
+| `relu` | `max(0, a)` | EN: `G` where `a > 0`, otherwise `0` · PL: `G` gdy `a > 0`, w przeciwnym razie `0` |
+| `sum` | `sum(a)` | EN: `G` copied to every element · PL: `G` dla każdego elementu |
 | `matmul` | `A @ B` | `G @ B.T` · `A.T @ G` |
+
+Pod tabelą stoi podgląd kodu wybranej operacji. Wyciągi dla wszystkich dziesięciu wierszy są w `C3`.
+
+- Domyślnie wybrany jest wiersz `multiply`, bo o nim mówi tekst nad tabelą.
+- Kliknięcie wiersza zaznacza go i od razu podmienia podgląd: symbol w nagłówku, kod i zawartość schowka po kopiowaniu.
+- Nagłówek podglądu to plik i symbol, np. `lunarlearn/core/tensor/ops.py` · `_multiply_impl`, bez słów „Wyciąg z”. Obok jest ikona kopiowania.
+- Podgląd ma stałą wysokość najdłuższego wyciągu (`matmul`), żeby tekst pod nim nie skakał.
+- Tabela działa z klawiatury: strzałki góra i dół zmieniają wiersz. Wybrany wiersz ma `aria-selected`, a czytnik dostaje nazwę operacji.
+- Na telefonie podgląd otwiera się bezpośrednio pod wybranym wierszem.
+- Bez JavaScript pod tabelą stoją wszystkie wyciągi.
 
 ### S3. Backward: from the result to the inputs / Backward: od wyniku do wejść
 
@@ -162,7 +180,8 @@ their sum, 16.
 
 The same happens in `s * s`. The tensor `s` is used twice by one operation, gets -4 for each use and ends up with -8.
 
-This is why gradients are always **added** to what is already there and never overwritten.
+This is why gradients are always **added** to what is already there and never overwritten. The sum is a new array every time.
+Addition hands the same array to both of its inputs, so changing it in place would change two gradients at once.
 
 **PL**
 
@@ -171,7 +190,8 @@ więc liczą się oba skutki. Mnożenie przysyła 24, dodawanie −8, a gradient
 
 To samo dzieje się w `s * s`. Jedna operacja używa tensora `s` dwa razy, za każde użycie przekazuje −4 i razem daje −8.
 
-Dlatego gradienty zawsze się **dodaje** do tego, co już jest, a nigdy nie nadpisuje.
+Dlatego gradienty zawsze się **dodaje** do tego, co już jest, a nigdy nie nadpisuje. Suma jest za każdym razem nową tablicą.
+Dodawanie przekazuje obu wejściom tę samą tablicę, więc zmiana w miejscu zmieniłaby dwa gradienty naraz.
 
 ### S5. Why the order matters / Dlaczego kolejność ma znaczenie
 
@@ -192,7 +212,7 @@ Every node is reached only after everything that uses it.
 Węzeł może przekazać gradient dalej dopiero wtedy, gdy suma jest pełna. Jeśli zrobi to za wcześnie, wkłady, które
 przyjdą później, nigdy nie dotrą do jego rodziców.
 
-Przełącz graf na **Two paths** (dwie drogi): `s = a * b`, `t = s * s`, `L = s + t`. Tutaj `s` dostaje 1 wprost od `L`
+Przełącz graf na **Dwie drogi**: `s = a * b`, `t = s * s`, `L = s + t`. Tutaj `s` dostaje 1 wprost od `L`
 i −12 przez `t`. Gdy odwiedzamy węzły w kolejności, w jakiej je spotykamy, `s` rusza dalej z samą jedynką. Gradient `a`
 wychodzi wtedy −3 zamiast 33 i nie pojawia się żaden błąd.
 
@@ -200,6 +220,8 @@ LunarLearn układa graf w **porządku topologicznym**, czyli rodzice przed dzie�
 Do każdego węzła dochodzi dopiero po wszystkim, co z niego korzysta.
 
 ### S6. Broadcasting forward, summing backward / Broadcasting w przód, suma wstecz
+
+Słowo „broadcasting” przy pierwszym użyciu w tekście jest odnośnikiem do `tensor`.
 
 **EN**
 
@@ -230,10 +252,12 @@ jest brakująca suma.
 After `backward()`, only leaves keep their gradient in `.grad`. Intermediate results pass theirs on and forget it.
 Call `retain_grad()` on one of them if you want to look inside.
 
-A second `backward()` adds to `.grad`. That is useful when you split a large batch into parts, because the gradient of
-a sum is the sum of the gradients. In a training loop it is also a classic mistake: without `zero_grad()`, old
-gradients keep pushing the weight. Compare the two runs below. One settles at the minimum, the other keeps swinging
-past it.
+`backward()` also releases the graph, because its notes are no longer needed. To walk the same graph again, pass
+`retain_graph=True` to the first call.
+
+Every pass adds to `.grad`. That is useful when you split a large batch into parts, because the gradient of a sum is the sum
+of the gradients. In a training loop it is also a classic mistake: without `zero_grad()`, old gradients keep pushing the
+weight. Compare the two runs below. One settles at the minimum, the other keeps swinging past it.
 
 When you only need values, wrap the code in `no_grad()`. No graph is stored.
 
@@ -242,9 +266,12 @@ When you only need values, wrap the code in `no_grad()`. No graph is stored.
 Po `backward()` gradient zostaje w `.grad` tylko w liściach. Wyniki pośrednie przekazują swój dalej i go zapominają.
 Jeśli chcesz zajrzeć do środka, wywołaj na takim wyniku `retain_grad()`.
 
-Drugie `backward()` dodaje do `.grad`. Przydaje się to, gdy duży batch dzielimy na części, bo gradient sumy jest sumą
-gradientów. W pętli uczenia to także klasyczna pomyłka: bez `zero_grad()` stare gradienty dalej popychają wagę.
-Porównaj dwa przebiegi poniżej. Jeden osiada w minimum, drugi wciąż przez nie przelatuje.
+`backward()` zwalnia też graf, bo jego notatki nie są już potrzebne. Jeśli chcesz przejść ten sam graf jeszcze raz, podaj
+`retain_graph=True` w pierwszym wywołaniu.
+
+Każde przejście dodaje do `.grad`. Przydaje się to, gdy duży batch dzielimy na części, bo gradient sumy jest sumą gradientów.
+W pętli uczenia to także klasyczna pomyłka: bez `zero_grad()` stare gradienty dalej popychają wagę. Porównaj dwa przebiegi
+poniżej. Jeden osiada w minimum, drugi wciąż przez nie przelatuje.
 
 Gdy potrzebujesz samych wartości, otocz kod blokiem `no_grad()`. Graf nie jest wtedy zapisywany.
 
@@ -252,9 +279,9 @@ Gdy potrzebujesz samych wartości, otocz kod blokiem `no_grad()`. Graf nie jest 
 
 | Situation / Sytuacja | LunarLearn | PyTorch |
 |---|---|---|
-| Second `backward()` on the same graph / drugie `backward()` na tym samym grafie | adds the gradients again / ponownie dodaje gradienty | `RuntimeError` for `s * s`, unless `retain_graph=True` / błąd dla `s * s` bez `retain_graph=True` |
 | Type of `.grad` / typ `.grad` | NumPy or CuPy array / tablica NumPy lub CuPy | `torch.Tensor` |
 | `backward()` when no input needs a gradient / gdy żadne wejście nie potrzebuje gradientu | does nothing / nic nie robi | `RuntimeError` |
+| Complex tensor with `requires_grad=True` / tensor zespolony z `requires_grad=True` | `ValueError` | supported / obsługiwany |
 | Import of `no_grad` / import `no_grad` | `lunarlearn.core.backend.backend` | `torch` |
 
 ### S8. How do we know it is right? / Skąd wiemy, że wynik jest poprawny?
@@ -267,10 +294,10 @@ against something that does not share its code.
 The first check needs no calculus. Nudge the input by `h` both ways, run the forward pass twice and divide the change
 by `2h`. That is slow, with two runs per number, but it only relies on the forward pass.
 
-Smaller `h` is not always better. Move the slider: at first the error drops, then it climbs again. With a tiny `h` the
-two results share almost all their digits, and subtracting them leaves mostly rounding error. This is why LunarLearn's
-tests use `h = 1e-6` and float64. In float32 the best error you can reach for this function is roughly a million times
-larger.
+Smaller `h` is not always better. Move the slider. Each step makes `h` 10 times smaller, and at first the error falls about
+100 times. Then it climbs again: with a tiny `h` the two results share almost all their digits, and subtracting them leaves
+mostly rounding error. The best `h` lies in between, and the chart marks the one LunarLearn's tests use. In float32 the best
+error you can reach for this function is roughly a million times larger.
 
 The second check is PyTorch. The same expression is computed in both libraries, and values and gradients are compared.
 
@@ -283,78 +310,29 @@ Pierwsze sprawdzenie nie wymaga liczenia pochodnych. Przesuwamy wejście o `h` w
 i dzielimy różnicę przez `2h`. To wolne, bo każda liczba wymaga dwóch przebiegów, ale opiera się wyłącznie na przejściu
 w przód.
 
-Mniejsze `h` nie zawsze jest lepsze. Przesuń suwak: błąd najpierw spada, a potem znowu rośnie. Przy maleńkim `h` oba
-wyniki mają prawie same wspólne cyfry i po odjęciu zostaje głównie błąd zaokrągleń. Dlatego testy LunarLearn używają
-`h = 1e-6` i float64. W float32 najmniejszy błąd, jaki da się tu osiągnąć, jest mniej więcej milion razy większy.
+Mniejsze `h` nie zawsze jest lepsze. Przesuń suwak. Każdy krok zmniejsza `h` 10 razy, a błąd z początku spada około 100 razy.
+Potem znowu rośnie: przy maleńkim `h` oba wyniki mają prawie same wspólne cyfry i po odjęciu zostaje głównie błąd zaokrągleń.
+Najlepsze `h` leży pośrodku, a wykres zaznacza to, którego używają testy LunarLearn. W float32 najmniejszy błąd, jaki da się
+tu osiągnąć, jest mniej więcej milion razy większy.
 
 Drugie sprawdzenie to PyTorch. To samo wyrażenie liczą obie biblioteki, a potem porównujemy wartości i gradienty.
 
-### S9. Three bugs that were really here / Trzy błędy, które naprawdę tu były
+### S9. What this autograd cannot do / Czego ten autograd nie potrafi
 
 **EN**
 
-Tests in this project reproduced all three, and commit `b3d7872` fixed them.
-
-**`x + x + x` had gradient 4.** Addition passes the same gradient to both inputs. The old code handed over the same
-array, not a copy. When one tensor added its next contribution in place, it changed the other tensor's gradient too.
-*Fix:* a sum is always a new array.
-
-**`x.sum() + x.sum()` crashed.** The gradient of a sum is one number repeated for every element. NumPy stores that as
-a read-only view, so adding the second contribution in place raised `ValueError: output array is read-only`.
-*Fix:* the same one. Adding creates a new array.
-
-**The same seed gave different results.** Parents were kept in a `set`. Its order depended on memory addresses, which
-change between runs. Floating-point addition depends on order: `(1e16 + 0.1) - 1e16` gives `0.0`, while
-`(1e16 - 1e16) + 0.1` gives `0.1`. *Fix:* parents are stored in a tuple, in the order of the operands.
-
-**PL**
-
-Wszystkie trzy odtworzyły testy w tym projekcie, a naprawił je commit `b3d7872`.
-
-**`x + x + x` miało gradient 4.** Dodawanie przekazuje obu wejściom ten sam gradient. Stary kod oddawał tę samą tablicę
-zamiast kopii. Gdy jeden tensor dodawał w miejscu kolejny wkład, zmieniał też gradient drugiego.
-*Naprawa:* suma jest zawsze nową tablicą.
-
-**`x.sum() + x.sum()` kończyło się błędem.** Gradient sumy to jedna liczba powtórzona dla każdego elementu. NumPy zapisuje
-to jako widok tylko do odczytu, więc dodanie drugiego wkładu w miejscu rzucało `ValueError: output array is read-only`.
-*Naprawa:* ta sama. Dodawanie tworzy nową tablicę.
-
-**Ten sam seed dawał różne wyniki.** Rodzice byli trzymani w zbiorze `set`. Jego kolejność zależała od adresów w pamięci,
-które zmieniają się między uruchomieniami. Dodawanie liczb zmiennoprzecinkowych zależy od kolejności:
-`(1e16 + 0.1) - 1e16` daje `0.0`, a `(1e16 - 1e16) + 0.1` daje `0.1`. *Naprawa:* rodzice są w krotce, w kolejności argumentów.
-
-Tabela pod kartami, kolumny: Expression / Wyrażenie · Before / Przed · After / Po. Wszystkie tensory mają wartości
-`[1, 2]`, a `g` to tablica `[1, 10]`.
-
-| Expression | Before (`1d7c1b9`) | After (`7dc109a`) |
-|---|---|---|
-| `(x + x + x).backward(g)` | `x.grad = [4, 40]` | `x.grad = [3, 30]` |
-| `((a + b) + a).backward(g)` | `b.grad = [2, 20]` | `b.grad = [1, 10]` |
-| `(x.sum() + x.sum()).backward()` | `ValueError` | `x.grad = [2, 2]` |
-
-### S10. What this autograd cannot do / Czego ten autograd nie potrafi
-
-**EN**
-
-- **No gradients of gradients yet.** The backward rules work on plain arrays, so they leave no graph to differentiate
-  again. Planned for the end of the project.
-- **Complex numbers follow a different convention than PyTorch.** For functions such as `exp` the gradient is not
-  conjugated. Use real numbers.
-- **Random operations inside `checkpoint` are not reproduced.** The segment is computed again during backward with new
-  random numbers, so dropout inside it gives a wrong gradient.
+- **No gradients of gradients.** The backward rules work on plain arrays, so they leave no graph to differentiate again.
+- **Real numbers only.** Complex tensors work in the forward pass, but asking for their gradient raises an error.
 
 Next: see how these gradients train a model in **Neural network**, or how they turn into a step in **Optimizers**.
 
 **PL**
 
-- **Nie ma jeszcze gradientów gradientów.** Reguły backward działają na zwykłych tablicach, więc nie zostawiają grafu,
-  który można by zróżniczkować ponownie. Plan przewiduje to na koniec projektu.
-- **Liczby zespolone mają inną konwencję niż w PyTorchu.** Dla funkcji takich jak `exp` gradient nie jest sprzężony.
-  Używaj liczb rzeczywistych.
-- **Operacje losowe w `checkpoint` nie są odtwarzane.** Podczas backward segment liczy się ponownie z nowymi liczbami
-  losowymi, więc dropout w jego środku daje zły gradient.
+- **Nie ma gradientów gradientów.** Reguły backward działają na zwykłych tablicach, więc nie zostawiają grafu, który można by
+  zróżniczkować ponownie.
+- **Tylko liczby rzeczywiste.** Tensory zespolone działają w przejściu w przód, ale żądanie ich gradientu kończy się błędem.
 
-Dalej: zobacz, jak te gradienty uczą model, w **Neural network**, albo jak zamieniają się w krok, w **Optimizers**.
+Dalej: zobacz, jak te gradienty uczą model, w **Sieci neuronowej**, albo jak zamieniają się w krok, w **Optymalizatorach**.
 
 ## 4. Wzory
 
@@ -398,12 +376,15 @@ i `η = 0.1`: po pierwszym kroku oba dają `2.4`, po drugim `1.92` i `1.32`.
 
 ## 5. Przykłady kodu
 
-Wszystkie są uruchomione na `7dc109a`, CPU, domyślny config (float32), Python 3.12. Wynik stoi pod kodem.
-Każdy przykład działa samodzielnie. Na stronie kod ma przycisk kopiowania, a wynik jest osobnym blokiem.
+Wszystkie sprawdzono 2026-12-25 na CPU, z domyślnym configiem (float32) i Pythonem 3.12. Każdy przykład działa samodzielnie.
+
+Na stronie blok kodu ma tylko krótki tytuł, kod, wynik i ikonę kopiowania. Ikona stoi w prawym górnym rogu części z kodem,
+nie nad wynikiem, bo kopiuje kod. Wynik jest osobnym blokiem i pojawia się raz, dokładnie tak, jak wypisał go program.
+Strona nie pokazuje stanu przykładu, daty, commita ani oznaczenia `C…`.
 
 ### C1. Pierwszy gradient
 
-Stan: uruchomiony na `7dc109a`.
+Stan: uruchomiony.
 
 ```python
 from lunarlearn.core import Tensor
@@ -425,44 +406,100 @@ print(L.item(), a.grad, b.grad)
 
 ### C2. Co zapisuje wynik
 
-Stan: uruchomiony na `7dc109a`.
+Stan: uruchomiony.
 
 ```python
 from lunarlearn.core import Tensor
-from lunarlearn.core.tensor import debug_topo
 
 a = Tensor(2.0, requires_grad=True)
 b = Tensor(-3.0, requires_grad=True)
 z = a * b
-L = (z + a) * (z + a)
 
-print(z.grad_fn, z.is_leaf, z._prev == (a, b))
-print(a.grad_fn, a.is_leaf, a._prev)
-debug_topo(z)
+print(z.grad_fn)
+print(z._prev == (a, b))
+print(a.grad_fn, a._prev)  # a leaf has no parents
 ```
 
 ```text
-multiply False True
-None True ()
-None -> ()
-None -> ()
-multiply -> ()
+multiply
+True
+None ()
 ```
 
-`debug_topo` wypisuje nazwę operacji i kształt każdego tensora, od liści do wyniku. Liście nie mają operacji, a pusty
-nawias to kształt skalara.
+### C3. Reguły gradientu dla tabeli z S2
 
-### C3. Reguła mnożenia
+Stan: wyciągi z `lunarlearn/core/tensor/ops.py`, zmienione tylko wcięcia i łamanie wierszy. Test strony porównuje je z plikiem
+w repo po usunięciu białych znaków. `grad_out` i `grad` to `G` z tabeli.
 
-Stan: wyciąg z `lunarlearn/core/tensor/ops.py`, `_multiply_impl` na `7dc109a` (zmienione tylko łamanie wierszy).
+`add` · `_add_impl`
+
+```text
+grad_fn=lambda grad_out, a_data, b_data: (grad_out, grad_out)
+```
+
+`subtract` · `_subtract_impl`
+
+```text
+grad_fn=lambda grad_out, a_data, b_data: (grad_out, -grad_out)
+```
+
+`multiply` · `_multiply_impl`
 
 ```text
 grad_fn=lambda grad_out, a_data, b_data: (grad_out * b_data, grad_out * a_data)
 ```
 
+`divide` · `_divide_impl`
+
+```text
+grad_fn=lambda grad_out, a_data, b_data: (grad_out / b_data, -grad_out * a_data / (b_data**2))
+```
+
+`exp` · `_exp_impl`
+
+```text
+grad_fn=lambda grad_out, a_data: grad_out * xp.exp(a_data)
+```
+
+`log` · `_log_impl`
+
+```text
+grad_fn=lambda grad_out, a_data: grad_out / a_data
+```
+
+`tanh` · `_tanh_impl`
+
+```text
+grad_fn=lambda grad_out, a_data: grad_out * (1 - xp.tanh(a_data) ** 2)
+```
+
+`relu` · `_relu_impl`
+
+```text
+grad_fn=lambda grad_out, data: xp.where(data > 0, grad_out, 0)
+```
+
+`sum` · `_sum_impl`
+
+```text
+grad = _restore_reduced_axes(grad_out, axis, keepdims)
+a._accumulate_grad(xp.broadcast_to(grad, a.shape))
+```
+
+`matmul` · `_matmul_impl`
+
+```text
+if a.requires_grad:
+    grad_a = grad @ right.swapaxes(-1, -2)
+    a._accumulate_grad(unbroadcast(grad_a, left.shape).reshape(a.shape))
+if b.requires_grad:
+    grad_b = left.swapaxes(-1, -2) @ grad
+    b._accumulate_grad(unbroadcast(grad_b, right.shape).reshape(b.shape))
+```
+
 ### C4. Cały silnik w kilku wierszach
 
-Stan: uruchomiony na `7dc109a`. Uproszczenie `Tensor._backpropagate`. Pomija hooki, `retain_grad`, `checkpoint`
+Stan: uruchomiony. Uproszczenie `Tensor._backpropagate`. Pomija hooki, `retain_grad`, `checkpoint`, zwalnianie grafu
 i dopasowanie typów. Na stronie podpis: „Simplified from `Tensor._backpropagate`” / „Uproszczone z …”.
 
 ```python
@@ -502,7 +539,7 @@ print(a.grad, b.grad)
 
 ### C5. Gradient po broadcastingu
 
-Stan: uruchomiony na `7dc109a`.
+Stan: uruchomiony.
 
 ```python
 from lunarlearn.core import Tensor
@@ -523,7 +560,7 @@ print(c.grad)
 
 ### C6. Liście, wyniki pośrednie i kolejne wywołania
 
-Stan: uruchomiony na `7dc109a`.
+Stan: uruchomiony.
 
 ```python
 from lunarlearn.core import Tensor
@@ -535,7 +572,7 @@ z = a * b
 s = (z + a).retain_grad()
 L = s * s
 
-L.backward()
+L.backward(retain_graph=True)
 print(a.grad, s.grad, z.grad)  # z was not retained
 
 L.backward()
@@ -558,7 +595,7 @@ False ()
 
 ### C7. Uczenie jednej wagi
 
-Stan: uruchomiony na `7dc109a`.
+Stan: uruchomiony.
 
 ```python
 from lunarlearn.core import Tensor
@@ -567,7 +604,7 @@ w = Tensor(3.0, requires_grad=True, dtype="float64")
 lr = 0.1
 
 for step in range(30):
-    w.zero_grad()  # remove this line to see the second curve of AG-4
+    w.zero_grad()  # without this line, w never settles
     loss = w * w
     loss.backward()
     w.data -= lr * w.grad
@@ -581,7 +618,7 @@ print(round(w.item(), 6))
 
 ### C8. Sprawdzenie gradientu różnicami skończonymi
 
-Stan: uruchomiony na `7dc109a` z głównego katalogu repo, bo `check_grad` leży w testach, a nie w pakiecie.
+Stan: uruchomiony z głównego katalogu repo, bo `check_grad` leży w testach, a nie w pakiecie.
 Brak wyjątku oznacza zgodność.
 
 ```python
@@ -598,9 +635,8 @@ gradients match
 
 ## 6. Wizualizacje
 
-Wspólne sterowanie, stany, mobile i dostępność: README §4. Wszystkie cztery wizualizacje są **liczone w przeglądarce**
-w float64, jeśli nie napisano inaczej. Etykieta źródła: „Computed in your browser. Checked against LunarLearn `7dc109a`.”
-/ „Liczone w przeglądarce. Sprawdzone z LunarLearn `7dc109a`.”
+Wspólne sterowanie, stany, mobile i dostępność: README §4. Uwagi do wyglądu: `design-notes.md`. Wszystkie cztery wizualizacje są
+**liczone w przeglądarce** w float64, jeśli nie napisano inaczej. Strona tego nie podpisuje, a w nagłówku wizualizacji stoi samo pytanie.
 
 Liczby pokazujemy z maksymalnie 4 cyframi po kropce, bez końcowych zer. `-0` zapisujemy jako `0`.
 
@@ -617,12 +653,12 @@ Liczby pokazujemy z maksymalnie 4 cyframi po kropce, bez końcowych zer. `-0` za
 - gradient zebrany w bieżącym przejściu. Dopóki suma jest niepełna, towarzyszy mu licznik wkładów, np. „1 of 2” / „1 z 2”,
 - w liściu osobne pole `.grad`, wypełniane dopiero po odwiedzeniu węzła.
 
-Krawędź ma strzałkę zgodną z bieżącym kierunkiem. W przejściu wstecz pokazuje wkład, np. `-8 × -3 = 24`.
+Kierunek przejścia („forward” / „w przód”, „backward” / „wstecz”) jest napisany raz, przy opisie kroku. Krawędź ma strzałkę zgodną z tym kierunkiem. W przejściu wstecz pokazuje wkład, np. `-8 × -3 = 24`.
 Operacja z dwoma takimi samymi argumentami (`s * s`) ma dwie równoległe krawędzie. Pod grafem stoi wyrażenie w kodzie
 z podświetlonym wierszem oraz lista „Visit order” / „Kolejność odwiedzania” z zaznaczonym bieżącym węzłem.
 
 Gradienty węzłów pośrednich są wartościami przejścia. Podpis mówi, że w bibliotece `.grad` tych węzłów pozostaje `None`,
-jeśli nie wywołano `retain_grad()`.
+jeśli nie wywołano `retain_grad()`. Odnośnik do `Tensor.backward` jest jeden, pod rysunkiem.
 
 **Ustawienia grafu**
 
@@ -714,16 +750,18 @@ czyta np. „s, result of add, value -4, gradient -8, complete”. Kierunek prze
 - **Lewy, funkcja:** krzywa `f` na przedziale od -4 do 4, punkt `x`, styczna o nachyleniu z reguły analitycznej oraz sieczna
   przez punkty użyte do różnicy. Pod nim trzy liczby: pochodna z reguły, oszacowanie, błąd bezwzględny.
 - **Prawy, błąd:** oś pozioma `h` od `1` do `1e-15`, oś pionowa błąd bezwzględny, obie logarytmiczne. Punkty dla wszystkich
-  16 wartości `h`, wyróżniony punkt bieżący oraz znacznik „LunarLearn tests: h = 1e-6, float64”. Dwa podpisane obszary:
+  16 wartości `h`, wyróżniony punkt bieżący oraz znacznik „LunarLearn tests: h = 1e-6, float64” / „Testy LunarLearn: h = 1e-6,
+  float64”. To jedyne miejsce na stronie, które podaje tę wartość domyślną. Dwa podpisane obszary:
   „truncation” / „obcięcie” przy dużym `h` i „rounding” / „zaokrąglenia” przy małym.
 
-**Kroki animacji.** Animacja przesuwa `h` od `1` do `1e-15`, krok k ma `h = 10^-k`.
+**Kroki animacji.** Animacja przesuwa `h` od `1` do `1e-15`, krok k ma `h = 10^-k`. `AG-2` nie ma widocznego paska z opisem kroku:
+to samo mówią tekst S8, trzy liczby pod wykresem i podpisy obszarów. Opisy z tabeli dostaje tylko czytnik ekranu.
 
 | Krok | Co się zmienia | Opis kroku EN | Opis kroku PL |
 |---|---|---|---|
 | 0 | Sieczna wyraźnie odbiega od stycznej | h = 1. The two points are far apart, so the line misses the curve's slope. | h = 1. Punkty są daleko od siebie, więc prosta nie oddaje nachylenia krzywej. |
 | 1–5 | Sieczna zbliża się do stycznej, błąd spada | Each step makes h 10 times smaller and the error about 100 times smaller. | Każdy krok zmniejsza h 10 razy, a błąd około 100 razy. |
-| 6 | Punkt przy znaczniku testów | h = 1e-6. This is the value used in LunarLearn's tests. | h = 1e-6. Tej wartości używają testy LunarLearn. |
+| 6 | Punkt przy znaczniku testów | h = 1e-6. The error is the smallest of all 16 steps. | h = 1e-6. Błąd jest najmniejszy ze wszystkich 16 kroków. |
 | 7–15 | Błąd nieregularnie rośnie | Both results now share almost all digits. The difference is mostly rounding error. | Oba wyniki mają teraz prawie same wspólne cyfry. Różnica to głównie błąd zaokrągleń. |
 
 Opisy kroków 1–15 dotyczą ustawień domyślnych. Dla innych ustawień opis podaje `h`, oszacowanie i błąd oraz mówi,
@@ -749,7 +787,7 @@ Powód stałych osi: zmiany mają wyglądać tak samo duże w każdym ustawieniu
 Pochodne w `x = 0.5`, zgodne z `backward()` w LunarLearn w float64 (tolerancja `1e-12`): `tanh` 0.7864477329659274,
 `sigmoid` 0.2350037122015945, `exp` 1.6487212707001282, `x * x * x` 0.75, `relu` 1.
 
-Błąd dla `tanh`, `x = 0.5` (policzony w NumPy na stanowisku deweloperskim):
+Błąd dla `tanh`, `x = 0.5` (policzony w NumPy):
 
 | `h` | float64, centralny | float64, w przód | float32, centralny |
 |---|---|---|---|
@@ -916,7 +954,7 @@ falls from 3 to 0.0037 in 30 steps. Without it, the weight keeps oscillating.”
 
 ## 7. Kod w repo
 
-Ścieżki na commicie `7dc109a`.
+Ścieżki sprawdzone 2026-12-25. Na stronie odnośnik prowadzi do pliku i podaje symbol. Kolumna z testem jest dla nas.
 
 | Co tłumaczy podstrona | Plik | Symbol | Test |
 |---|---|---|---|
@@ -929,43 +967,33 @@ falls from 3 to 0.0037 in 30 steps. Without it, the weight keeps oscillating.”
 | Suma po broadcastingu | `lunarlearn/core/tensor/utils.py` | `unbroadcast` | `tests/core/tensor/test_utils.py` · `test_unbroadcast_matches_adjoint_of_torch_broadcast` |
 | Zachowane gradienty i czyszczenie | `lunarlearn/core/tensor/tensor.py` | `Tensor.retain_grad`, `Tensor.zero_grad` | `tests/core/tensor/test_tensor.py` · `test_retain_grad_preserves_only_requested_intermediate_gradients`, `test_zero_grad_clears_accumulated_gradient` |
 | Wyłączenie zapisu grafu | `lunarlearn/core/backend/backend.py` | `no_grad` | `tests/core/tensor/test_tensor.py` · `test_tensor_creation_obeys_no_grad` |
-| Podgląd grafu | `lunarlearn/core/tensor/utils.py` | `debug_topo` | `tests/core/tensor/test_utils.py` · `test_debug_topo_orders_shared_dependencies_before_consumers` |
 | Różnice skończone | `tests/helpers/__init__.py` | `numeric_grad`, `check_grad` | `tests/helpers/test_helpers.py` |
-| Błędy z S9 | commit `b3d7872` | opis commita wyjaśnia matematykę | `tests/core/tensor/test_tensor.py` · `test_backward_does_not_share_gradients_between_tensors`, `test_accumulation_order_is_deterministic_across_processes` |
 
-## 8. Ograniczenia i błędy
+## 8. Ograniczenia
 
 | Wpis w STATUS.md | Znaczenie dla podstrony |
 |---|---|
-| K-008, K-073, K-071 (naprawione) | Karty S9. Dwa pierwsze odtworzono na `1d7c1b9`. Różną kolejność K-071 opisuje STATUS.md, a przykład z `1e16` sprawdzono w Pythonie. |
-| K-014 (zamrożone), D-008 | S10, brak pochodnych drugiego rzędu |
-| K-109 (otwarte), Q-8 | S10, liczby zespolone |
-| K-106 (otwarte) | S10, losowość w `checkpoint` |
-| K-099 (otwarte) | `Tensor.visualize()` może rzucić `UnicodeEncodeError` w konsoli Windows. Przykłady używają `debug_topo`. |
-| K-004 (naprawione w F1.8) | `use_gpu()` działa po imporcie. Podstrona nie pokazuje przełączania na GPU, bo to temat `cpu-gpu`. |
-| K-113 (otwarte częściowo) | Pochodna 0 w zerze dotyczy `ops.relu`. Warstwa `ReLU` daje dziś 0,5, więc tekst i `AG-2` mówią tylko o `ops.relu`. |
+| K-014 (zamrożone), D-008 | S9, brak pochodnych drugiego rzędu |
+| D-060 | S9, autograd tylko dla liczb rzeczywistych. `requires_grad=True` dla tensora zespolonego daje `ValueError`, a `backward` przez wynik zespolony `RuntimeError`. |
+| `Tensor.backward(retain_graph=False)` | S7 i `C6`. Drugie `backward()` na zwolnionym grafie daje `RuntimeError`, tak jak dla `s * s` w PyTorchu. |
 
-Według STATUS.md (weryfikacja F1.3N) próba na 1500 losowych grafach w float64 na CPU dała te same gradienty co PyTorch.
-Skrypt tej próby nie jest w repo, dlatego tekst na stronę jej nie cytuje.
+Podstrona nie pokazuje przełączania na GPU, bo to temat `cpu-gpu`. Naprawione błędy biblioteki nie są treścią strony.
 
 ## 9. Sloty i braki
 
 Podstrona nie używa slotów. Jest kompletna bez danych z LunarLearn.
 
-- [BRAK: publiczne linki do plików i testów z §7 | gałąź `main` po scaleniu z `rework`, dziś ma starą nazwę pakietu | F9]
-- [BRAK: opis gradientu gradientu i przykład `ops.grad` w S10 | nowa funkcja autogradu, potem podstrona `second-order` | F8]
-- [BRAK: zmiana zdania o `checkpoint` w S10 | naprawa K-106 | F1.11 (przydzielenie zadania)]
-- [BRAK: zmiana zdania o liczbach zespolonych w S10 | odpowiedź na Q-8 i naprawa K-109 | F1.11 (przydzielenie zadania)]
-- [BRAK: test strony porównujący `AG-1`–`AG-4` z wartościami kontrolnymi | sesja B1 | brak zadania]
-
-Po F1.8 (`e8eaf85`) `C1`, `C2` i `C4`–`C8` dają te same wyniki, reguła z `C3` się nie zmieniła, a `no_grad` importuje się z tej samej ścieżki.
+- [BRAK: publiczne linki do plików z §7 | decyzja, czy linki prowadzą do gałęzi `main`, czy do tagu wydania | F9]
+- [BRAK: opis gradientu gradientu i przykład `ops.grad` w S9 | nowa funkcja autogradu, potem podstrona `second-order` | F8]
+- [BRAK: test strony porównujący `AG-1`–`AG-4` i wyciągi `C3` z biblioteką | sesja B1 | brak zadania]
 
 ## 10. Lista odbioru
 
-- [x] Każdy przykład kodu ma stan, a uruchomione przykłady dają podany wynik na commicie bazowym.
+- [x] Każdy przykład kodu ma stan, a uruchomione przykłady dają podany wynik.
 - [x] Wartości kontrolne policzono biblioteką i potwierdzono wzorem lub drugą metodą.
 - [x] Bloki EN i PL podają te same fakty.
+- [x] Teksty na stronę nie zawierają commitów, historii prac ani identyfikatorów specyfikacji.
 - [x] Każda wizualizacja ma wszystkie pola z szablonu.
-- [x] Pliki i symbole z §7 istnieją na commicie bazowym.
+- [x] Pliki i symbole z §7 istnieją w repo.
 - [x] Stan modułów zgadza się ze STATUS.md, a braki mają trzy części.
 - [x] README: mapa, rejestr slotów i status sesji są aktualne.

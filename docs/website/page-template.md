@@ -1,8 +1,8 @@
 # Szablon specyfikacji podstrony
 
 Jak używać: skopiuj blok poniżej do `docs/website/pages/<slug>.md` i wypełnij. Wzorzec wypełnienia:
-`pages/autograd.md`. Zasady wspólne (języki, sterowanie, mobile, dostępność, sloty) są w `README.md` §3–§5.
-W specyfikacji opisuj tylko to, co jest szczególne dla podstrony, oraz odstępstwa od zasad wspólnych.
+`pages/autograd.md`. Zasady wspólne (języki, sterowanie, mobile, dostępność, sloty) są w `README.md` §3–§5,
+a uwagi do wyglądu w `design-notes.md`. W specyfikacji opisuj tylko to, co jest szczególne dla podstrony, oraz odstępstwa od zasad wspólnych.
 
 Wskazówki w `<nawiasach>` usuń. Sekcji nie pomijaj. Jeśli nie ma treści, wpisz „Brak” i powód.
 
@@ -13,31 +13,34 @@ Wskazówki w `<nawiasach>` usuń. Sekcji nie pomijaj. Jeśli nie ma treści, wpi
 |---|---|
 | Slug · prefiks | `<slug>` · `<XX>` |
 | Stan specyfikacji | <szkic / treść gotowa / design gotowy / zbudowana / dane kompletne> |
-| Plakietka biblioteki | <Verified / Not verified yet / Planned> |
+| Stan biblioteki (tylko dla nas) | <zweryfikowane / niezweryfikowane / planowane> |
 | Moduły i poziom | <`ścieżka` — L0–L5 ze STATUS.md §3> |
-| Commit bazowy | `<sha>` <na nim uruchomiono przykłady i policzono wartości kontrolne> |
+| Sprawdzone | <data, przykłady i wartości kontrolne z tego dnia. Bez ID commitów> |
 | Przed · po | <podstrony, które warto przeczytać wcześniej i później> |
 
 ## 1. Cel
 
 **Po lekturze czytelnik umie:** <3–5 umiejętności, które da się sprawdzić>
 
-**Wymagana wiedza:** <co musi znać, z linkiem do podstrony, która to tłumaczy>
+**Wymagana wiedza** (pole wewnętrzne, bez ramki na stronie): <co musi znać i która sekcja odsyła do podstrony, która to tłumaczy>
 
 **Najważniejsza myśl:** <jedno zdanie>
 
 ## 2. Układ podstrony
 
-| Kolejność | Sekcja | Wizualizacja | Kod |
-|---|---|---|---|
-| S0 | <nagłówek i wstęp> | | |
-| S1 | | `<XX-1>` | `C1` |
+| Kolejność | Sekcja | Nazwa w spisie EN / PL | Wizualizacja | Kod |
+|---|---|---|---|---|
+| S0 | <nagłówek i wstęp> | | | |
+| S1 | | | `<XX-1>` | `C1` |
+
+Identyfikatory `S…`, `C…`, `W…` i `<XX>-…` służą tylko specyfikacji. Nie pojawiają się na stronie.
 
 <Co jest widoczne na pierwszym ekranie. Co można zwinąć.>
 
 ## 3. Treść
 
-<Każda sekcja z §2 ma blok EN i blok PL z tymi samymi faktami. Zacznij od pytania lub problemu.>
+<Każda sekcja z §2 ma blok EN i blok PL z tymi samymi faktami. Zacznij od pytania lub problemu.
+Pisz o tym, jak mechanizm działa. Bez historii prac, naprawionych błędów, planów i ID commitów.>
 
 ### S0. <Nagłówek EN> / <Nagłówek PL>
 
@@ -57,8 +60,8 @@ Wskazówki w `<nawiasach>` usuń. Sekcji nie pomijaj. Jeśli nie ma treści, wpi
 
 ## 5. Przykłady kodu
 
-<Kod po angielsku, samodzielny, do skopiowania. Przy każdym stan: „uruchomiony na `<sha>`” z wynikiem
-albo „niezweryfikowany” bez wyniku. Wyciąg z repo oznacz jako wyciąg i podaj plik i symbol.>
+<Kod po angielsku, samodzielny, do skopiowania. Przy każdym stan (tylko dla nas): „uruchomiony” z wynikiem albo „niezweryfikowany”
+bez wyniku. Przy wyciągu z repo podaj plik i symbol.>
 
 ### C1. <nazwa>
 
@@ -101,9 +104,9 @@ Stan: <…>
 | Co tłumaczy podstrona | Plik | Symbol | Test |
 |---|---|---|---|
 
-## 8. Ograniczenia i błędy
+## 8. Ograniczenia
 
-<Otwarte K, decyzje D i naprawione błędy warte pokazania. Bez sugerowania, że coś działa, jeśli nie jest sprawdzone.>
+<Otwarte K i decyzje D, które wpływają na treść. Naprawione błędy nie są treścią strony. Bez sugerowania, że coś działa, jeśli nie jest sprawdzone.>
 
 ## 9. Sloty i braki
 
@@ -111,11 +114,13 @@ Stan: <…>
 
 ## 10. Lista odbioru
 
-- [ ] Każdy przykład kodu ma stan, a uruchomione przykłady dają podany wynik na commicie bazowym.
+- [ ] Każdy przykład kodu ma stan, a uruchomione przykłady dają podany wynik.
 - [ ] Wartości kontrolne policzono biblioteką i potwierdzono wzorem lub drugą metodą.
 - [ ] Bloki EN i PL podają te same fakty.
+- [ ] Teksty na stronę nie zawierają commitów, historii prac ani identyfikatorów specyfikacji.
+- [ ] Żadna informacja nie pojawia się na ekranie dwa razy (`design-notes.md` §3).
 - [ ] Każda wizualizacja ma wszystkie pola z §6.
-- [ ] Pliki i symbole z §7 istnieją na commicie bazowym.
+- [ ] Pliki i symbole z §7 istnieją w repo.
 - [ ] Stan modułów zgadza się ze STATUS.md, a braki mają trzy części.
 - [ ] README: mapa, rejestr slotów i status sesji są aktualne.
 ````
