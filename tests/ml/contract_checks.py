@@ -586,8 +586,8 @@ _INVERTIBLE = ("transform", "inverse_transform")
 # The state of these classes is Python numbers, which are on no device. They work after a
 # switch, see test_models_without_arrays_work_on_both_devices.
 _WITHOUT_ARRAYS = frozenset({"check_model_device"})
-# Bootstrap samples and first centers come from the generator of the device, so the same seed
-# gives other trees and clusters.
+# Bootstrap samples, first centers and first factors come from the generator of the device, so the
+# same seed gives other models.
 _RANDOM = frozenset({"check_gpu_matches_cpu"})
 
 
@@ -617,6 +617,35 @@ def _classifier(path, X=_X, **options):
     y = np.array([1, 0, 2, 1, 0, 2])
     methods = ("predict", "predict_proba")
     return Contract(name, path, CLASSIFICATION, X, y, methods=methods, **options)
+
+
+# Identifiers of 4 users and 3 items, with one pair repeated.
+_PAIRS = np.array([[0, 2], [3, 0], [1, 1], [2, 0], [3, 2], [0, 1], [1, 1], [2, 2]])
+
+
+def _recommender(name):
+    y = np.array([4.5, 1.0, 3.0, 2.0, 5.0, 3.5, 2.5, 1.5])
+    # Large first factors and steps, so that the predictions depend on every rating.
+    kwargs = {"n_factors": 3, "init_std": 0.5, "lr": 0.05, "n_epochs": 5}
+    # A vector (n,) is not a list of pairs, see test_vector_of_pairs_is_rejected.
+    skip = _RANDOM | {"check_vector_X"}
+    path = f"recommender.{name}"
+    return Contract(
+        name, path, REGRESSION, _PAIRS, y, kwargs, n_features=2, skip=skip, xfail=_UNCHECKED
+    )
+
+
+# The second half of F5.9 moves recommender to the shared input checks.
+_UNCHECKED = {
+    "check_wrong_dimensions": "K-659",
+    "check_empty_data": "K-659",
+    "check_feature_count": "K-659",
+    "check_non_finite_data": "K-659",
+    "check_wrong_y": "K-659",
+    "check_refit": "K-709",
+    "check_device_mismatch": "K-659",
+    "check_model_device": "K-702",
+}
 
 
 REGISTRY = (
@@ -725,4 +754,6 @@ REGISTRY = (
         # Nothing fixes the sign of the projection. test_lda.py compares the devices without it.
         skip=frozenset({"check_gpu_matches_cpu"}),
     ),
+    _recommender("MatrixFactorization"),
+    _recommender("BiasedMF"),
 )
