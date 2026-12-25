@@ -11,6 +11,7 @@ import pytest
 
 from tests.helpers import _as_numpy
 from tests.ml.tree.tree_checks import (
+    CLASSIFIER,
     NAMES,
     REGRESSOR,
     build,
@@ -144,3 +145,14 @@ def test_second_fit_starts_again(lunar, name):
     with pytest.raises(ValueError):
         model.fit(tensor(X), tensor(y[:-1]))
     np.testing.assert_array_equal(model.feature_importances_, first)
+
+
+def test_rounding_gives_no_negative_importance(lunar):
+    # y = (a + b) mod 7 has the same class shares, 1/7, on both sides of every split by one
+    # feature, so the root has no gain. In float32 the computed one is -1.9e-6, because 1/7 is
+    # not exact.
+    lunar.set_dtype("float32")
+    X = np.tile(np.array(list(np.ndindex(7, 7)), dtype=np.float64), (3, 1))
+    y = X.sum(axis=1).astype(np.int64) % 7
+    importances = fit(CLASSIFIER, X, y, max_depth=2).feature_importances_
+    np.testing.assert_array_equal(importances, [0, 1])
