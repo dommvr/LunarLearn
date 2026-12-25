@@ -39,6 +39,11 @@ class DecisionTreeClassifier(BaseDecisionTree, ClassifierMixin):
     n_classes_ : int
     n_features_ : int
         Number of features seen in fit.
+    feature_importances_ : array of shape (n_features_,)
+        Share of every feature in the decrease of the Gini impurity by all splits, weighted by
+        the samples (or weights) in the node. The sum is 1, or 0 for a tree without a useful
+        split. See BaseDecisionTree for the formula. The numbers describe the training data, so a
+        feature with many distinct values gets some importance even if it is only noise.
     root : _TreeNode
         First node of the tree. The value of a node holds the class shares (n_classes,).
 
@@ -60,13 +65,21 @@ class DecisionTreeClassifier(BaseDecisionTree, ClassifierMixin):
         self.n_classes_ = None
 
     def _summarize(self, y, weights):
-        """Return the class shares (K,) and the weighted one-hot labels (K, n)."""
+        """Return the class shares S / W (K,), the weighted one-hot labels (K, n) and ||S||^2 / W."""
         one_hot = backend.xp.arange(self.n_classes_)[:, None] == y  # (K, 1) == (n,) -> (K, n)
         targets = one_hot.astype(backend.DTYPE)
         if weights is None:
-            return targets.sum(axis=1) / len(y), targets
-        targets *= weights
-        return targets.sum(axis=1) / weights.sum(), targets
+            W = len(y)
+        else:
+            targets *= weights
+            W = weights.sum()
+        S = targets.sum(axis=1)
+        shares = S / W
+        return shares, targets, S @ shares
+
+    def _impurity_decrease(self, score, statistic):
+        """Subtract ||S||^2 / W. One-hot labels have no unit, so the exponent is 0."""
+        return score - statistic, 0
 
     def fit(self, X: Tensor, y: Tensor, sample_weight: Tensor | None = None):
         """

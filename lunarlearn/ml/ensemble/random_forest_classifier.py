@@ -2,7 +2,10 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 from lunarlearn.ml.base import ClassifierMixin, Estimator, _check_X_y, _encode_labels
 from lunarlearn.ml.ensemble.utils import (
-    _bootstrap_counts, _check_model_and_X, _tree_predictions,
+    _bootstrap_counts,
+    _check_model_and_X,
+    _forest_importances,
+    _tree_predictions,
 )
 from lunarlearn.ml.tree import DecisionTreeClassifier
 
@@ -53,6 +56,9 @@ class RandomForestClassifier(Estimator, ClassifierMixin):
     ----------
     estimators_ : list of DecisionTreeClassifier
         The trees. Their classes are the codes 0, ..., n_classes - 1, i.e. positions in classes_.
+    feature_importances_ : array of shape (n_features,)
+        Mean of the importances of the trees that have a split, divided by its sum, so the
+        sum is 1. All values are 0 if no tree has a useful split.
     classes_ : array of shape (n_classes,)
         Sorted distinct labels.
     n_classes_ : int
@@ -85,6 +91,7 @@ class RandomForestClassifier(Estimator, ClassifierMixin):
         self.bootstrap = bootstrap
 
         self.estimators_: list[DecisionTreeClassifier] | None = None
+        self.feature_importances_ = None  # xp.ndarray shape (d,)
         self.classes_ = None  # xp.ndarray shape (C,)
         self.n_classes_ = None
 
@@ -128,6 +135,7 @@ class RandomForestClassifier(Estimator, ClassifierMixin):
             estimators.append(tree.fit(X, codes, sample_weight=counts))
 
         self.estimators_ = estimators
+        self.feature_importances_ = _forest_importances(estimators)
         self.classes_ = classes
         self.n_classes_ = len(classes)
         return self

@@ -5,7 +5,12 @@ import numpy as np
 
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import Estimator, _check_fitted, _check_X
-from lunarlearn.ml.tree.utils import _left_and_right_sums, _threshold_between, _TreeNode
+from lunarlearn.ml.tree.utils import (
+    _left_and_right_sums,
+    _normalize_importances,
+    _threshold_between,
+    _TreeNode,
+)
 
 # Largest number of elements in the array of targets (K, b, n) sorted in one step.
 _BLOCK_SIZE = 2**22
@@ -31,7 +36,16 @@ class BaseDecisionTree(Estimator):
     Ties go to the first feature and then to the lowest threshold. A tie means equal scores after
     rounding, so trees in float32 and float64 can choose different splits in a tie.
 
-    Subclasses implement _summarize. The parameters are described there too.
+    The score also gives the importance of the features. In W I - W_left I_left - W_right I_right,
+    the decrease of the impurity I in a split, the terms with ||t_i||^2 cancel, and
+
+        decrease = score - ||S||^2 / W
+
+    is left. The importance of feature j is the sum of the decreases of all splits by j, divided
+    by W of the root and then by the sum over all features. The last division cancels W of the
+    root, so the code leaves it out.
+
+    Subclasses implement _summarize and _impurity_decrease. The parameters are described there too.
     """
 
     def __init__(
@@ -48,6 +62,10 @@ class BaseDecisionTree(Estimator):
 
         self.root: _TreeNode | None = None
         self.n_features_: int | None = None
+        self.feature_importances_ = None  # xp.ndarray shape (d,)
+        # Sums of the decreases in the unit 4^_importance_exponent, before the divisions.
+        self._raw_importances: np.ndarray | None = None
+        self._importance_exponent = 0
 
         # The same tree as arrays with one entry per node, see _flatten.
         self._nodes: list[_TreeNode] | None = None
@@ -73,13 +91,25 @@ class BaseDecisionTree(Estimator):
             Prediction of the node: class shares (K,) or the mean of y as float.
         targets : array of shape (K, n)
             Weighted targets w_i t_i.
+        statistic : array of shape ()
+            The number that _impurity_decrease needs. It is not read here, because reading a
+            value waits for the GPU, see _find_best_split_block.
+        """
+        raise NotImplementedError
+
+    @abstractmethod
+    def _impurity_decrease(self, score: float, statistic: float) -> tuple[float, int]:
+        """
+        Return score - ||S||^2 / W of a split node and the exponent e of its unit 4^e.
+
+        Rounding can make the difference slightly negative. The caller replaces it by 0.
         """
         raise NotImplementedError
 
     # ======================================================
     # Best split
     # ======================================================
-    def _find_best_split_block(self, X, targets, weights):
+    def _find_best_split_block(self, X, targets, weights, statistic):
         """
         Return the best split of several features at once, or None without any split.
 
@@ -89,6 +119,8 @@ class BaseDecisionTree(Estimator):
             One row per feature.
         targets : array of shape (K, n)
         weights : array of shape (n,) or None
+        statistic : array of shape ()
+            From _summarize. It is only read here, together with the other values.
 
         Returns
         -------
@@ -98,6 +130,7 @@ class BaseDecisionTree(Estimator):
         threshold : float
         left, right : arrays of shape (n_left,) and (n_right,)
             Positions of the samples on both sides of the threshold.
+        statistic : float
         """
         xp = backend.xp
         n_samples = X.shape[1]
@@ -125,15 +158,17 @@ class BaseDecisionTree(Estimator):
         # score has one column less than X_sorted, so the flat index grows by 1 in every row.
         lower = best + best // (n_samples - 1)
         # Reading a value waits for the GPU, so all of them are joined and read once.
-        found = (best, score.ravel()[best], X_sorted.ravel()[lower], X_sorted.ravel()[lower + 1])
-        best, score, lower, upper = xp.stack([v.astype(xp.float64) for v in found]).tolist()
+        found = (
+            best, score.ravel()[best], X_sorted.ravel()[lower], X_sorted.ravel()[lower + 1], statistic
+        )
+        best, score, lower, upper, statistic = xp.stack([v.astype(xp.float64) for v in found]).tolist()
         if score == -math.inf:
             return None
         row, cut = divmod(int(best), n_samples - 1)
         left, right = order[row, : cut + 1], order[row, cut + 1 :]
-        return score, row, _threshold_between(lower, upper), left, right
+        return score, row, _threshold_between(lower, upper), left, right, statistic
 
-    def _find_best_split(self, X, targets, weights, max_features):
+    def _find_best_split(self, X, targets, weights, statistic, max_features):
         """
         Return the best split of a node, or None without any split.
 
@@ -147,6 +182,8 @@ class BaseDecisionTree(Estimator):
         threshold : float
         left, right : arrays of shape (n_left,) and (n_right,)
             Positions of the samples of both children.
+        statistic, score : float
+            The arguments of _impurity_decrease.
         """
         n_features = len(X)
         if max_features < n_features:
@@ -161,17 +198,19 @@ class BaseDecisionTree(Estimator):
         best = None
         for block in blocks:
             split = self._find_best_split_block(
-                X if len(block) == n_features else X[block], targets, weights
+                X if len(block) == n_features else X[block], targets, weights, statistic
             )
             if split is not None and (best is None or split[0] > best[0]):
                 best = (split[0], block[split[1]], *split[2:])
         for feature in features[max_features:]:
             if best is not None:
                 break
-            split = self._find_best_split_block(X[feature : feature + 1], targets, weights)
+            split = self._find_best_split_block(
+                X[feature : feature + 1], targets, weights, statistic
+            )
             if split is not None:
                 best = (split[0], feature, *split[2:])
-        return None if best is None else (int(best[1]), *best[2:])
+        return None if best is None else (int(best[1]), *best[2:], best[0])
 
     # ======================================================
     # Building
@@ -207,28 +246,35 @@ class BaseDecisionTree(Estimator):
 
         root = _TreeNode()
         nodes, deepest = [], 0
+        importances, root_exponent = np.zeros(n_features), None
         stack = [(root, X, y, weights, 0)]
         while stack:
             node, X_node, y_node, w_node, depth = stack.pop()
             nodes.append(node)
             deepest = max(deepest, depth)
             n_samples = len(y_node)
-            node.value, targets = self._summarize(y_node, w_node)
+            node.value, targets, statistic = self._summarize(y_node, w_node)
 
             if self.max_depth is not None and depth >= self.max_depth:
                 continue
             if n_samples < max(2, self.min_samples_split) or (y_node == y_node[0]).all():
                 continue
-            split = self._find_best_split(X_node, targets, w_node, max_features)
+            split = self._find_best_split(X_node, targets, w_node, statistic, max_features)
             if split is None:
                 continue
 
-            feature, threshold, left, right = split
+            feature, threshold, left, right, statistic, score = split
             if len(left) == 0 or len(right) == 0:
                 # A cut always separates two samples. If it did not, one child would equal this
                 # node and the loop would never end.
                 continue
             node.is_leaf, node.feature, node.threshold = False, feature, threshold
+            decrease, exponent = self._impurity_decrease(score, statistic)
+            if root_exponent is None:
+                root_exponent = exponent  # the first node is the root
+            # Every node divides its targets by another 2^exponent, and the decrease has their
+            # squares. In the unit of the root no square can overflow, whatever the unit of y.
+            importances[feature] += math.ldexp(max(0.0, decrease), 2 * (exponent - root_exponent))
             node.left, node.right = _TreeNode(), _TreeNode()
             # The left child is on the top of the stack, so it is built first (preorder).
             for child, rows in ((node.right, right), (node.left, left)):
@@ -237,6 +283,11 @@ class BaseDecisionTree(Estimator):
 
         self.root = root
         self.n_features_ = n_features
+        self._raw_importances = importances
+        self._importance_exponent = root_exponent or 0
+        self.feature_importances_ = backend.xp.asarray(
+            _normalize_importances(self._raw_importances), dtype=backend.DTYPE
+        )
         self._flatten(nodes, deepest)
 
     def _flatten(self, nodes, depth):

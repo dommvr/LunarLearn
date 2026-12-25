@@ -1,5 +1,8 @@
+import numpy as np
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import _check_fitted, _check_X
+from lunarlearn.ml.tree.utils import _normalize_importances
 
 # Largest number of pairs (tree, sample) that move down the trees at the same time. On the CPU a
 # small block stays in the cache. On the GPU every operation has a fixed cost, so a large block is
@@ -101,3 +104,50 @@ def _tree_predictions(trees, X):
         else:
             values = xp.concatenate(values).reshape(n_nodes, -1).astype(backend.DTYPE)
         yield from values[index]  # (m, n) or (m, n, K)
+
+
+# ======================================================
+# Feature importances
+# ======================================================
+def _forest_importances(trees):
+    """
+    Return the importances of a random forest, an array (d,) of the backend dtype.
+
+    This is the mean of the normalized importances of the trees that have a split, divided by
+    its sum. The sum of the trees is enough: the number of trees cancels in the division, and a
+    tree without a split adds only zeros.
+    """
+    # NumPy on both devices: the trees keep these numbers on the host.
+    rows = [_normalize_importances(tree._raw_importances) for tree in trees]
+    return backend.xp.asarray(_normalize_importances(sum(rows)), dtype=backend.DTYPE)
+
+
+def _gradient_boosting_importances(trees):
+    """
+    Return the importances of gradient boosting, an array (d,) of the backend dtype.
+
+    Here the importances are averaged before they are normalized. Later trees are fitted to
+    smaller residuals, so they decrease the variance less and count less. All trees have the same
+    W of the root, the number of samples, so it cancels too.
+    """
+    # Every tree has its own unit 4^exponent. The largest one is common, so nothing overflows.
+    largest = max(tree._importance_exponent for tree in trees)
+    rows = [
+        np.ldexp(tree._raw_importances, 2 * (tree._importance_exponent - largest))
+        for tree in trees
+    ]
+    return backend.xp.asarray(_normalize_importances(sum(rows)), dtype=backend.DTYPE)
+
+
+def _weighted_importances(trees, weights):
+    """
+    Return the importances of AdaBoost, an array (d,) of the backend dtype.
+
+    This is the mean of the normalized importances, weighted by the votes of the trees:
+    sum_m alpha_m importances_m / sum_m alpha_m.
+    """
+    rows = [
+        weight * _normalize_importances(tree._raw_importances)
+        for tree, weight in zip(trees, weights, strict=True)
+    ]
+    return backend.xp.asarray(sum(rows) / sum(weights), dtype=backend.DTYPE)

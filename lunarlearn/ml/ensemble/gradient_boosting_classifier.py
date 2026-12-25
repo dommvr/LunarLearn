@@ -3,7 +3,11 @@ import math
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor, ops
 from lunarlearn.ml.base import ClassifierMixin, Estimator, _check_X_y, _encode_labels
-from lunarlearn.ml.ensemble.utils import _check_model_and_X, _tree_predictions
+from lunarlearn.ml.ensemble.utils import (
+    _check_model_and_X,
+    _gradient_boosting_importances,
+    _tree_predictions,
+)
 from lunarlearn.ml.tree import DecisionTreeRegressor
 
 
@@ -56,6 +60,10 @@ class GradientBoostingClassifier(Estimator, ClassifierMixin):
         First logit F_0.
     estimators_ : list of DecisionTreeRegressor
         The trees. Their leaves hold the Newton steps.
+    feature_importances_ : array of shape (n_features,)
+        Decrease of the variance of the residuals by the splits of every feature, averaged
+        over the trees and divided by its sum. Later trees explain smaller residuals and count
+        less. The sum is 1, or 0 if no tree has a useful split.
     classes_ : array of shape (2,)
         Sorted distinct labels. classes_[1] is the class y = 1 in the formulas.
     n_classes_ : int
@@ -84,6 +92,7 @@ class GradientBoostingClassifier(Estimator, ClassifierMixin):
 
         self.init_: float | None = None
         self.estimators_: list[DecisionTreeRegressor] | None = None
+        self.feature_importances_ = None  # xp.ndarray shape (d,)
         self.classes_ = None  # xp.ndarray shape (2,)
         self.n_classes_ = None
 
@@ -179,6 +188,7 @@ class GradientBoostingClassifier(Estimator, ClassifierMixin):
 
         self.init_ = init
         self.estimators_ = estimators
+        self.feature_importances_ = _gradient_boosting_importances(estimators)
         self.classes_ = classes
         self.n_classes_ = len(classes)
         return self

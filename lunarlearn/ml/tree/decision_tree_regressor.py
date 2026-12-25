@@ -37,6 +37,11 @@ class DecisionTreeRegressor(BaseDecisionTree, RegressorMixin):
     ----------
     n_features_ : int
         Number of features seen in fit.
+    feature_importances_ : array of shape (n_features_,)
+        Share of every feature in the decrease of the variance by all splits, weighted by
+        the samples (or weights) in the node. The sum is 1, or 0 for a tree without a useful
+        split. See BaseDecisionTree for the formula. The numbers describe the training data, so a
+        feature with many distinct values gets some importance even if it is only noise.
     root : _TreeNode
         First node of the tree. The value of a node is the mean of its targets, a float.
 
@@ -48,7 +53,7 @@ class DecisionTreeRegressor(BaseDecisionTree, RegressorMixin):
 
     def _summarize(self, y, weights):
         """
-        Return the mean of y and the weighted, centered and scaled targets (1, n).
+        Return the mean of y, the weighted, centered and scaled targets (1, n), and the exponent.
 
         The variance E[y^2] - E[y]^2 subtracts two large numbers if y has an offset. For y near
         1e4 they are near 1e8, where neighboring float32 values differ by 8. Centered targets
@@ -57,7 +62,8 @@ class DecisionTreeRegressor(BaseDecisionTree, RegressorMixin):
         The targets are also divided by a power of two near the largest one. The score of a
         split has their squares, and in float32 the square of 1e25 is infinite and the square
         of 1e-25 is 0. All scores would then be equal. A common factor does not change which
-        split is the best, so the unit of y does not matter.
+        split is the best, so the unit of y does not matter. Importances add up the scores of
+        different nodes, so they need the exponent of this factor.
         """
         xp = backend.xp
 
@@ -74,7 +80,16 @@ class DecisionTreeRegressor(BaseDecisionTree, RegressorMixin):
         _, exponent = xp.frexp(xp.abs(centered).max())
         centered = xp.ldexp(centered, -exponent)
         targets = centered if weights is None else weights * centered
-        return value, targets[None, :]
+        return value, targets[None, :], exponent
+
+    def _impurity_decrease(self, score, statistic):
+        """
+        Return the score and the exponent of the targets.
+
+        The targets are centered, so S = sum_i w_i (y_i - mean(y)) = 0 up to rounding. They
+        were divided by 2^exponent, so the score is in the unit (2^exponent)^2 = 4^exponent.
+        """
+        return score, int(statistic)
 
     def fit(self, X: Tensor, y: Tensor, sample_weight: Tensor | None = None):
         """
