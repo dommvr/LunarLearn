@@ -16,6 +16,9 @@ class BaseMetric(ABC):
     to combine states (elementwise addition by default), and _result
     to reduce the accumulated statistics to a score.
     """
+    # Whether value() is a number or class scores that Metric can log for Trainer.
+    _is_loggable = True
+
     def __init__(self, expect_vector=False):
         self.expect_vector = expect_vector
         self.reset()

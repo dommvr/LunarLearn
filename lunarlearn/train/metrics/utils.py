@@ -20,6 +20,24 @@ def _validate_targets(xp, targets, width=None):
         raise ValueError(f"Expected targets to be {expected}, got {bad}. Use dtype=int for class labels.")
 
 
+def _decide_labels(xp, preds, targets, threshold):
+    """Return true and predicted labels (N,) and the number of classes for targets (N,) or (N, 1)."""
+    targets = targets.ravel()
+    width = None
+    if preds.ndim == 2 and preds.shape[1] > 1:
+        width = preds.shape[1]
+        labels = preds.argmax(axis=1)
+    elif preds.dtype.kind == "f":
+        width = 2
+        labels = preds.ravel() > threshold
+    else:
+        labels = preds.ravel()
+    _validate_targets(xp, targets, width)
+    if width is None:
+        width = max(int(labels.max()), int(targets.max())) + 1
+    return targets, labels, width
+
+
 def _counts(preds, targets, threshold):
     xp, preds, targets = _arrays(preds, targets)
     multilabel = targets.ndim == 2 and targets.shape[1] > 1
@@ -30,19 +48,7 @@ def _counts(preds, targets, threshold):
         predicted = preds > threshold if preds.dtype.kind == "f" else preds == 1
         actual = targets == 1
     else:
-        targets = targets.ravel()
-        width = None
-        if preds.ndim == 2 and preds.shape[1] > 1:
-            width = preds.shape[1]
-            labels = preds.argmax(axis=1)
-        elif preds.dtype.kind == "f":
-            width = 2
-            labels = preds.ravel() > threshold
-        else:
-            labels = preds.ravel()
-        _validate_targets(xp, targets, width)
-        if width is None:
-            width = max(int(labels.max()), int(targets.max())) + 1
+        targets, labels, width = _decide_labels(xp, preds, targets, threshold)
         classes = xp.arange(width)
         predicted = labels[:, None] == classes
         actual = targets[:, None] == classes

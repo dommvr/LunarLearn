@@ -5,6 +5,7 @@ from lunarlearn.train.metrics.auprc import Auprc
 from lunarlearn.train.metrics.auroc import Auroc
 from lunarlearn.train.metrics.bleu import BLEU
 from lunarlearn.train.metrics.box_iou import BoxIoU
+from lunarlearn.train.metrics.confusion_matrix import ConfusionMatrix
 from lunarlearn.train.metrics.corpus_bleu import CorpusBLEU
 from lunarlearn.train.metrics.corpus_rouge_l_multi_ref import CorpusRougeLMultiRef
 from lunarlearn.train.metrics.corpus_rouge_l import CorpusRougeL
@@ -50,6 +51,7 @@ __all__ = [
     "Auroc",
     "BLEU",
     "BoxIoU",
+    "ConfusionMatrix",
     "CorpusBLEU",
     "CorpusRougeLMultiRef",
     "CorpusRougeL",
