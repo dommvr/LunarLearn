@@ -470,7 +470,7 @@ i iris, wine, diabetes z `sklearn.datasets` (tylko w testach).
 | F5.7 | T, N | `svm`, `naive_bayes`, `neighbors`. Osobny commit w `ml/ensemble`: dokładność klasy 1 w GradientBoostingClassifier i stop SAMME w float32 (Z-212, D-165) | `sklearn.svm`, `sklearn.naive_bayes`, `sklearn.neighbors`, zamiana klas (K-727) | K-670, K-671 (KNN), K-710, K-712 (MultinomialNB), K-727, K-728, K-729 (Z-213, D-166) | Codex · high, C: Claude Code · high (opcjonalny) |
 | F5.8 | T, N | `cluster`, `decomp` | `sklearn.cluster`, `sklearn.mixture`, `sklearn.decomposition`, `LinearDiscriminantAnalysis` | K-224, K-671 (`KMeans`), K-672, K-673, K-700 (średnie), K-730–K-732 | Codex · high, C: Claude Code · high |
 | F5.9 | T+N | `recommender`: SGD na mini-partiach | pętla NumPy w float64 | K-674, K-705 (identyfikatory), K-709 | Codex · high, C: Claude Code · high (opcjonalny) |
-| F5.10 | R (na początku T+N dla K-733) | Punkt kontrolny F5 i M4 → rozpisanie F6 | | K-733 (Z-216, D-169) | Claude Code · xhigh |
+| F5.10 | R (na początku T+N dla K-733–K-736) | Punkt kontrolny F5 i M4 → rozpisanie F6 | | K-733 (Z-216, D-169), K-734–K-736 (Z-217, D-170) | Claude Code · xhigh |
 
 **Zależności:** F5.0 pierwsze (krótszy STATUS.md i szybszy `pytest`). F5.1 → F5.1a (`_integers`, `_reduction_axis`) → wspólny przegląd F5.1-C. F5.1 i F5.2 nie zależą od siebie ani od `ml/`, ale idą przed nim, bo zamykają F4. F5.1a idzie przed F5.2, żeby `main` nie dostał niedziałającego `Tensor.var`. Po F5.2 i F5.2-C właściciel decyduje o merge
 `rework` → `main` (D-141). F5.2a idzie przed F5.3, ale merge nie musi na nie czekać (D-151). F5.3 → wszystkie dalsze (wspólne kontrole wejścia i `_encode_labels`). F5.5 → F5.6 (`sample_weight` i `max_features` drzew). F5.4N → F5.5–F5.9 (poprawki `ml/base.py`: `_column_mean`, `_check_fitted`, `score`, `fit_transform`, D-154, D-155). F5.4a idzie po F5.4N-C (te same pliki) i przed F5.5, ale żadne zadanie od niej nie zależy (D-158). F5.7, F5.8 i F5.9 nie zależą od F5.5 i F5.6.
@@ -572,6 +572,8 @@ Współczynnik liczyć na urządzeniu (`xp.where`), z tym samym wynikiem przy no
 Do tego Z-211 (D-164): szybsze drzewa z `sample_weight` na GPU, `_find_best_split_block` w `ml/tree/base_decision_tree.py`. Dotyczy lasów z bootstrapem i AdaBoostClassifier. W RandomForestRegressor (GTX 1060, 300×10, `max_depth=6`)
 węzeł kosztuje 2,67 ms z wagami wobec 1,93 ms przed F5.6N, gdy drzewa dostawały powielone próbki bez wag. Pomysł do sprawdzenia: wagi jako dodatkowy wiersz celów, żeby jedno wybranie według `order` i jedna suma skumulowana dały S i W razem.
 Wyniki, remisy i kolejność losowań bez zmian. Blok `_BLOCK_SIZE` ma liczyć też ten wiersz. Zmierz `fit` na CPU i GPU, także dla większych danych. Zmiana zostaje według progów z AGENTS.md §6.1a, a bez zysku wystarczy zapis pomiaru.
+Do tego Z-218 (D-171): losowanie k-means++ bez odczytu hosta, `_init_centers_kmeanspp` w `ml/cluster/kmeans.py`. Dziś każde centrum czyta hosta dwa razy (suma i `random.choice`). Zamiast tego suma skumulowana kwadratów odległości w float64 i `searchsorted(cdf, u·cdf[-1], side="right")`,
+a przy sumie 0 równe prawdopodobieństwa przez `xp.where`. Próba na kopii: `fit` dla k = 50, 20 kroków, 2000×20, GTX 1060 115 → 82 ms, CPU bez zmian. Na CPU losowania zostają te same, na GPU przy tym samym ziarnie są inne (właściciel się zgodził, D-171).
 
 **Własne kernele CUDA dla wybranych operacji [PLAN]** (D-026). P: Claude Code · xhigh, E: Codex · xhigh.
 Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4.
@@ -1725,20 +1727,27 @@ Oprócz punktów szablonu sprawdź:
 
 ```text
 Punkt kontrolny po fazie F5 (zadanie F5.10). Szablon: docs/PLAN.md §5.5 — obowiązuje w całości.
-Typ R: nie edytuj kodu biblioteki ani testów. Jedyny wyjątek to K-733 poniżej.
+Typ R: nie edytuj kodu biblioteki ani testów. Jedyny wyjątek to K-733–K-736 poniżej.
 
-Najpierw, przed sondą, K-733 (Z-216, D-169) jako T+N w dwóch commitach: testy z xfail, potem naprawa. Zakres: `ml/decomp/pca.py`, `ml/decomp/lda.py`, `tests/ml/decomp/`, a dla testu GaussianMixture `tests/ml/cluster/`.
-- Dolna granica wariancji 1e-12 w `whiten` (`transform` i `inverse_transform`) i w `eigvals_cov` LDA ma być względna wobec największej wariancji. Punkt wyjścia, niesprawdzony: ε²·λ_max w PCA (SVD) i ε·λ_max w LDA (`eigh` kowariancji), ε z typu backendu. Sprawdź oba na kopii.
+Najpierw, przed sondą, K-733 (Z-216, D-169) i K-734–K-736 (Z-217, D-170) jako T+N w dwóch commitach: testy z xfail, potem naprawa. Zakres: `ml/decomp/`, `tests/ml/decomp/` i dwa docstringi w `ml/cluster/`. Test zapasowej ścieżki GaussianMixture jest już z F5.8N-C.
+- PCA, K-733: dolna granica wariancji 1e-12 w `whiten` (`transform` i `inverse_transform`) ma być względna wobec największej wariancji. Punkt wyjścia, niesprawdzony: ε²·λ_max (SVD), ε z typu backendu. Sprawdź na kopii.
   Dane stałe (λ_max = 0) dają po `whiten` dalej 0, a nie NaN.
-- Testy wobec scikit-learn: iris × 1e-7, × 1 i × 1e5, PCA z `whiten=True` (też `inverse_transform`) i rzut LDA z `reg_cov=0`, float64 i float32, CPU i GPU, oraz dane stałe.
-- `reg_cov` w LDA zostaje bezwzględne. Opisz w docstringu, że dla danych w małych jednostkach trzeba je zmniejszyć albo przeskalować dane.
-- Test ścieżki GaussianMixture z większą regularyzacją, jeśli nie dopisał go F5.8N-C: podstawione kowariancje z jedną składową osobliwą, zerową i nieokreśloną, CPU i GPU. Kod już działa, więc test ma przejść od razu.
+- LDA, K-734 i K-733: zamiast `inv` i granicy 1e-12 jeden rozkład własny przeskalowanej kowariancji. Kowariancja (już z `reg_cov`) to D·R·D, D = odchylenia cech (1 dla zera), a R ma jedynki na przekątnej. R = Q·diag(λ)·Qᵀ, F = D⁻¹·Q·diag(1/√λ),
+  a kierunki z λ ≤ d·ε·λ_max pomijasz (0 zamiast 1/√λ), jak `solver="svd"` w scikit-learn. Wtedy W = (M·F)·Fᵀ, b = −½·‖M·F‖² + log P(k), a rzut to F razy wektory własne Fᵀ·S_b·F. Sprawdzone na kopii (CPU i GTX 1060).
+  **Nie pomijaj skalowania:** próg na samej kowariancji wycina w float32 prawdziwe cechy o małej wariancji (wine: accuracy 0,966 zamiast 1,0).
+- IncrementalPCA, K-735: średnią licz dla danych minus średnia pierwszej partii (prywatny atrybut, zerowany w `_reset`), a `mean_` to suma obu. Sprawdzone na kopii. K-736: wartości własne obetnij do 0 przed `explained_variance_` i udziałami (niesprawdzone).
+- Testy PCA wobec scikit-learn: iris × 1e-7, × 1 i × 1e5 z `whiten=True` (też `inverse_transform`), float64 i float32, CPU i GPU, oraz dane stałe.
+- Testy LDA wobec `solver="svd"`, prawdopodobieństwa i rzut, float64 i float32, CPU i GPU: iris × 1e-7, × 1 i × 1e5, iris z cechą powtórzoną, stałą i zależną liniowo, wine i breast_cancer (cechy o bardzo różnych skalach), wszystko z `reg_cov=0`.
+  Z domyślnym `reg_cov` iris i wine z cechami zależnymi liniowo.
+- Testy IncrementalPCA: float32, 12 tys. próbek przy 1e4, średnia przesuwa się w trakcie o 3, partie po 4: błąd średniej do 1 ulp, wariancje wobec float64 (CPU i GPU, na GPU w razie potrzeby mniej próbek). Dane o rzędzie mniejszym od d: `explained_variance_` ≥ 0.
+- `reg_cov` w LDA zostaje bezwzględne. Opisz w docstringu, że dla danych w małych jednostkach trzeba je zmniejszyć albo przeskalować dane, oraz że kierunki bez wariancji wewnątrz klas są pomijane.
+- Docstringi w `ml/cluster/` (bez zmian w kodzie): pusty klaster w KMeans przechodzi do losowej próbki, a `batch_size` w MiniBatchKMeans jest przycinane do liczby próbek.
 - Po naprawie `pytest`, `pytest -m "gpu and not slow"` i `ruff check`. Dopiero na tym stanie wykonaj sondę.
 
 Dodatkowo:
 - sprawdź kryterium fazy F5 i M4 (§4): uruchom każdy publiczny estymator `lunarlearn.ml` na CPU (float64 i float32) i GPU i porównaj ze scikit-learn własnym skryptem poza repo, bez kopiowania testów fazy.
   Protokół sondy F4.11 opisuje STATUS.md („Punkt kontrolny F4”). Wynik zapisz jako tabelę klasa → różnica;
-- sprawdź, czy K-224, K-426, K-647, K-653–K-693, K-697–K-718, K-720–K-724 i K-726–K-733 są zamknięte (K-725 jest akceptowane, D-162), a D-139–D-151, D-153–D-163 i D-165–D-169 wdrożone i opisane. K-694–K-696 czekają na pierwsze zadanie F7 (D-152): jeśli któreś zadanie F6 zmienia `Trainer` albo `SchedulerManager`, przenieś je do niego;
+- sprawdź, czy K-224, K-426, K-647, K-653–K-693, K-697–K-718, K-720–K-724 i K-726–K-736 są zamknięte (K-725 jest akceptowane, D-162), a D-139–D-151, D-153–D-163 i D-165–D-170 wdrożone i opisane. K-694–K-696 czekają na pierwsze zadanie F7 (D-152): jeśli któreś zadanie F6 zmienia `Trainer` albo `SchedulerManager`, przenieś je do niego;
 - K-719 (D-159): sprawdź w sondzie, które klasy `ml/` kończą `fit` nieskończonymi wagami albo NaN bez wyjątku (cechy rzędu 1e20 w float32, rozbieżny trening), i zaproponuj jedną wspólną regułę (ValueError albo ostrzeżenie) oraz zadanie, które ją wdroży.
   Wyjątek: GaussianNB z wariancją 0 daje NaN jak scikit-learn i tak zostaje (D-167). Nie zgłaszaj tego jako błędu;
 - oceń regułę D-147 (AGENTS.md §6.1a): zysk i koszt optymalizacji w F5 na podstawie tabel w STATUS.md i liczby błędów z przeglądów C. Kandydatów dla F6 i F7 podaje Z-191: zmierz tych z F6 w sondzie i wpisz do promptów, a tych z F7 dopisz do szkicu w §4;
@@ -1748,7 +1757,7 @@ Dodatkowo:
   a przed promptami wykonaj sondę `data/` i `tokenizer/`;
 - oceń, czy kontrakt D-139 ograniczył liczbę zadań „a” wobec F4, i czy opcjonalne przeglądy C były potrzebne;
 - przypomnij właścicielowi o W5 (dane `ml` dla strony) i o niewykonanym W4, jeśli dalej czeka.
-Commit po akceptacji: "plan: checkpoint F5". Commity K-733 z początku zadania mają format "F5.10: …" i powstają wcześniej.
+Commit po akceptacji: "plan: checkpoint F5". Commity K-733–K-736 z początku zadania mają format "F5.10: …" i powstają wcześniej.
 ```
 
 ### Dalej
@@ -1932,3 +1941,4 @@ Commit: "W{n}: ...".
 | 2026-12-25 | F5.7N: Z-214. W prompcie F5.10 wyjątek przy K-719: NaN w GaussianNB z wariancją 0 jest akceptowany. Bez nowego zadania. | Właściciel przyjął Z-214 (D-167). scikit-learn działa tak samo, a opisuje to docstring. Bez wpisu sonda F5.10 zgłosiłaby to jako nowy błąd. |
 | 2026-12-25 | F5.8: Z-215. K-730–K-732 w tabeli F5 i w prompcie F5.8N, tam też K-700 w GaussianMixture, średnia w IncrementalPCA i czytanie parametrów w `score_samples`. Sprawdzenie w F5.8N-C (pkt 5) i F5.10. | Właściciel przyjął Z-215 (D-168). Testy są już w F5.8, a poprawki sprawdzono na kopii na CPU i GTX 1060. |
 | 2026-12-25 | F5.8N: Z-216. K-733 w tabeli F5 i na początku promptu F5.10 jako T+N, czyli wyjątek od typu R. W F5.8N-C K-733 jako znane i test zapasowej ścieżki GaussianMixture. | Właściciel przyjął Z-216 i wskazał F5.10 (D-169). Naprawa jest mała, a idzie przed sondą, żeby punkt kontrolny zmierzył stan po niej. |
+| 2026-12-25 | F5.8N-C: Z-217 i Z-218. K-734–K-736 w tabeli F5 i na początku promptu F5.10 razem z K-733, z nową postacią LDA (skalowanie cech i pomijanie kierunków) i testami. Test zapasowej ścieżki GaussianMixture usunięty z promptu, bo już jest. Z-218 w szkicu F8. | Właściciel przyjął obie propozycje (D-170, D-171). K-733 i K-734 naprawia ta sama zmiana w LDA. Przy wpisywaniu sprawdzono próg na wine i breast_cancer: bez skalowania cech psułby float32. |
