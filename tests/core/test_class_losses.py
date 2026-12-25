@@ -5,6 +5,8 @@ The oracle is torch.nn.functional. With m the set of positions whose label is no
     L = 1/|m| * sum_{i in m} [-(1 - alpha) log p_i[y_i] - alpha/C * sum_c log p_i[c]].
 """
 
+import warnings
+
 import numpy as np
 import pytest
 import torch
@@ -278,3 +280,43 @@ def test_autocast_computes_the_loss_in_float32(lunar, gpu, smoothing):
     assert out.dtype == np.float32
     assert_close_torch(out, expected)
     assert_close_torch(x.grad, ref.grad, rtol=np.finfo(np.float16).eps, atol=1e-6)
+
+
+@pytest.mark.parametrize("name", ["nll_loss", "cross_entropy"])
+def test_wrong_label_after_an_ignored_one(ops_backend, name):
+    # One label is read from the device for the check. An ignored label earlier in the batch must
+    # not be read instead of the wrong one, which would then select no class or another one.
+    from lunarlearn.core import ops
+
+    for wrong in (-1, _CLASSES):
+        x, target = _tensors(ops_backend, np.zeros((4, _CLASSES)), np.array([-100, 1, wrong, -100]))
+        with pytest.raises(ValueError, match=rf"got {wrong}$"):
+            getattr(ops, name)(x, target, ignore_index=-100)
+
+
+def test_float16_with_more_positions_than_its_largest_number(ops_backend):
+    # 66000 positions count, half with the loss 0.5 and half with 2, so the mean is 1.25. Neither
+    # the count nor the sum fits in float16, whose largest number is 65504.
+    from lunarlearn.core import ops
+
+    labels = np.repeat([0, 1, -100], [33000, 33000, 4000])
+    x, target = _tensors(ops_backend, np.tile([-0.5, -2.0], (70000, 1)), labels, np.float16)
+    out = ops.nll_loss(x, target, ignore_index=-100)
+    out.backward()
+    assert out.dtype == np.float16
+    assert out.item() == 1.25
+    expected = (labels[:, None] == [0, 1]) / -66000
+    # Numbers this small are multiples of 2^-24 in float16.
+    np.testing.assert_allclose(_as_numpy(x.grad), expected, rtol=0, atol=2.0**-24)
+
+
+def test_everything_ignored_gives_no_warning(ops_backend):
+    # The NaN is documented, so 0 / 0 must not warn, e.g. for a batch with only padding.
+    from lunarlearn.core import ops
+
+    x, target = _tensors(ops_backend, np.zeros((3, _CLASSES)), np.full(3, -100))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = ops.cross_entropy(x, target, ignore_index=-100, label_smoothing=0.1)
+        out.backward()
+    assert np.isnan(out.item())

@@ -189,6 +189,26 @@ def test_unit_of_float32_data(lunar, scale):
     np.testing.assert_array_equal(_fit(scale * X, eps=scale * 0.15).labels_, expected)
 
 
+@pytest.mark.parametrize("step", [1, -1])
+def test_neighbors_seen_from_one_side_only(lunar, monkeypatch, step):
+    # The distances (i, j) and (j, i) can come from different blocks and round to different sides
+    # of eps. The two points are still connected, and the search for components must end.
+    from lunarlearn.ml.cluster import dbscan
+
+    calls = []
+
+    def one_sided(A, B):
+        calls.append(1)
+        assert len(calls) < 20, "the search for components does not end"
+        difference = B[:, 0] - A[:, 0][:, None]
+        same_chain = (A[:, 0][:, None] < 4) == (B[:, 0] < 4)
+        return np.where((difference == 0) | (difference == step) & same_chain, 0.0, 2.0)
+
+    monkeypatch.setattr(dbscan, "_squared_distances", one_sided)
+    components = dbscan._connected_components(np.arange(7.0)[:, None], 1.0)
+    np.testing.assert_array_equal(components, [0, 0, 0, 0, 1, 1, 1])
+
+
 # ======================================================
 # Blocks
 # ======================================================

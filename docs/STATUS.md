@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-25 — F6.0a (uzupełnienie zamkniętych faz, D-176).
+Ostatnia aktualizacja: 2026-12-25 — F6.0a-C (przegląd nowych funkcji z F6.0a).
 
 ---
 
@@ -14,9 +14,39 @@ Ostatnia aktualizacja: 2026-12-25 — F6.0a (uzupełnienie zamkniętych faz, D-1
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów, lokalnie, niewypchnięte. |
 | Bieżąca faza | **F6 — dane** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4) |
-| Następne zadanie | **F6.0a-C** (przegląd krzyżowy F6.0a, zalecany; wybór agenta: Z-224), potem F6.1 i F6.2. Prompty: PLAN.md §6 „Faza F6”, kontrakt D-173. Dla strony czekają W4 (sesje T5 i T7) i W5 (sesje T1 i T6), poza kolejką. |
+| Następne zadanie | **F6.1** (T+N; przed startem rozstrzygnij Z-225, pilna), potem F6.2. Przegląd F6.0a-C wykonany, bez poważnych uwag. Prompty: PLAN.md §6 „Faza F6”, kontrakt D-173. Dla strony czekają W4 (sesje T5 i T7) i W5 (sesje T1 i T6), poza kolejką. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | F6.0a, `c145797 (clean)`. CPU `pytest -n 4 --dist loadfile` **16 512 passed**, 0 xfailed, 101,94 s (F6.0: 16 143, 94,44 s). CPU `slow and not gpu and not network` **84 passed**. GTX 1060 `gpu and not slow` **10 852 passed**. Ruff `lunarlearn tests` 33. Pełne `pytest -m gpu` nieuruchomione od F5.1 (zadania bez poda). |
+| Testy | F6.0a-C, `2d34e36` + nowe testy: CPU `pytest -n 4 --dist loadfile` **16 518 passed**, 84,70 s. Kod biblioteki bez zmian od F6.0a. F6.0a, `c145797 (clean)`. CPU `pytest -n 4 --dist loadfile` **16 512 passed**, 0 xfailed, 101,94 s (F6.0: 16 143, 94,44 s). CPU `slow and not gpu and not network` **84 passed**. GTX 1060 `gpu and not slow` **10 852 passed**. Ruff `lunarlearn tests` 33. Pełne `pytest -m gpu` nieuruchomione od F5.1 (zadania bez poda). |
+
+### Przegląd F6.0a-C — nowe funkcje w zamkniętych segmentach
+
+Zakres: `648fb56`–`2d34e36`. Poważnych uwag nie ma. Trzy drobne sprawy: K-763 (ważności w drzewie regresji w float32), K-764 (starszy błąd float16, spoza zakresu) i Z-227 (szybszy `DBSCAN` na CPU).
+Autorem F6.0a i przeglądu jest Claude Code, w osobnych sesjach, więc przegląd nie był wykonany innym agentem (Z-224).
+
+- **`CrossEntropy`.** Bez nowych opcji 960 tablic (strata i gradient, float16, float32 i float64, różne osie i `epsilon`) jest bitowo takich jak w `9afbb78`, na CPU i GTX 1060.
+  1500 losowych kombinacji na CPU i 400 na GTX 1060 (`ignore_index`, `label_smoothing`, oś, osiem typów etykiet) zgadza się z torch: 5e-16 w float64, 2,4e-7 w float32. Sekwencje z paddingiem dają te same gradienty co każda sekwencja osobno przy wspólnym mianowniku (9e-16 i 3e-7), a padding dokładnie 0.
+  Czas (mediana z trzech uruchomień, przed → po): CPU (32, 128, 65) 8,17 → 8,11 ms, GTX 1060 3,02 → 3,04 ms.
+- **`feature_importances_`.** Wyrocznią było zliczenie ważności z gotowego drzewa w float64, bez zależności od remisów. 60 zbiorów na CPU i 8 na GTX 1060 w każdym typie (wagi z zerami, y × 1e-15 do 1e14, powtórzone wartości): najwyżej 1,2e-15 w float64 i 5,4e-7 w float32.
+  Tam, gdzie scikit-learn buduje to samo drzewo, różnica jest tego samego rzędu. Samo scikit-learn nie dzieli węzłów o wariancji poniżej ok. 2e-16 i traci cyfry przy dużej średniej y (różnica 1e-3 w float64 przy średniej 1e6), a tutaj nie ma tych ograniczeń.
+  Jawnych odczytów hosta (`tolist`) jest tyle samo co przed zadaniem: 42, 63 i 64 na `fit` dla drzew o 85, 127 i 127 węzłach. `fit` jest wolniejszy o 3–8% na CPU, a mały klasyfikator (300 próbek) na GTX 1060 o ok. 11%.
+- **`DBSCAN`.** W float64 2109 losowych zbiorów bez różnicy wobec scikit-learn. W float32 różni się 5 z 2013 zbiorów na CPU i 7 z 2496 na GTX 1060. W każdym jest para punktów bliżej `eps` niż błąd zaokrągleń opisany w docstringu.
+  20 000 punktów: CPU 6,8 s i 5,1 MB szczytu, GTX 1060 0,84 s i 31 MB (pula CuPy 43 MB), te same etykiety.
+- **`ConfusionMatrix`.** 400 przebiegów na CPU i 40 na GTX 1060 (cztery rodzaje wejścia, 1–4 partie, próg, `n_classes`): macierz jak w scikit-learn, suma równa liczbie próbek, a przekątne macierzy znormalizowanych równe `Recall` i `Precision` dla klas. Zgadzają się też `Accuracy` i `F1_score`.
+- **Pozostałe:** przykłady z docstringów `CrossEntropy`, `cross_entropy`, `sin`, `cos`, `ConfusionMatrix`, `MaxPool1D` i `AveragePool1D` dają podane wyniki (19 z 19). Opisy commitów są poprawne, poza zdaniem „S = 0 there” w `55c24bc` (K-763). Publiczne API zmienia się tylko tak, jak zapisano w D-176.
+
+**Kontrola czułości:** 47 uszkodzeń na kopii (11 z promptu i własne), dotychczasowe testy CPU wykryły 42. Cztery dalsze wykrywają nowe testy:
+
+| Dopisany test | Uszkodzenie, które wykrywa |
+|---|---|
+| `test_wrong_label_after_an_ignored_one` | kontrola etykiet zatrzymuje się na pominiętej, więc błędna etykieta za nią przechodzi |
+| `test_float16_with_more_positions_than_its_largest_number` | suma i liczba pozycji liczone w float16 |
+| `test_everything_ignored_gives_no_warning` | ostrzeżenie NumPy przy samym paddingu |
+| `test_neighbors_seen_from_one_side_only` | usunięte `xp.minimum.at(parents, highest, lowest)` w `DBSCAN` |
+
+Ostatnie uszkodzenie nie jest obojętne, jak podaje wpis F6.0a: gdy odległości (i, j) i (j, i) zaokrąglą się na różne strony `eps`, szukanie składowych bez tej linii nigdy się nie kończy. W float32 ok. 18% par ma różne wartości w obu kierunkach (CPU i GTX 1060).
+Piąte uszkodzenie, usunięte `xp.minimum.at(parents, own, lowest)`, nie zmienia wyniku, bo te same połączenia tworzy linia obok w następnych rundach.
+
+Testy: CPU jak w tabeli wyżej, `slow and not gpu and not network` 84 passed, GTX 1060 `gpu and not slow` 10 852 passed (przed dopisaniem testów; dwa zmienione pliki razem z nowymi testami, CPU i GPU: 285 passed), ruff 33.
 
 ### F6.0a — uzupełnienie zamkniętych faz
 
@@ -956,6 +986,8 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-760 | otwarte → F6.8 | `data/datasets/datasets.py:202,430,499,1096`, `utils.py` (`_download`) | F5.10, sonda. Sprawdzone 2026-12-25. Titanic: 404. Olivetti: 403. California: pierwszy adres zwraca 202 z pustą treścią, `_download` zapisuje plik 0 bajtów, a następne wywołania już nie pobierają. Diabetes: plik ma teraz odstępy zamiast przecinków (`ValueError`). Działają: `ndownloader.figshare.com/files/5976036` (California) i `/5976027` (Olivetti, `.mat`), a Titanic jest pod `api.openml.org/data/download/16826755/phpMYEkMl`, ale w formacie ARFF. |
 | K-761 | otwarte → F6.3 | `data/dataloader/split.py:87,112–113` (`train_test_split_indices`) | F5.10, przy pisaniu promptów. `shuffle=False` bierze do testu **pierwsze** próbki (10 próbek, 0,3: test 0, 1, 2), a scikit-learn ostatnie, więc przy danych w czasie model uczy się na przyszłości. Podział warstwowy nie trzyma żądanego rozmiaru: 3 próbki z 10 klas dają 10, a 0,2 z 71 próbek 14 zamiast 15. `stratify` z `shuffle=False` przechodzi, a scikit-learn zgłasza błąd. |
 | K-762 | otwarte → F6.2 | `tokenizer/bpe.py:32,53` (`_normalize_text`, `_init_alphabet`) | F5.10, przy pisaniu promptów. `BPETokenizer("characters")` z `regex_pattern` bierze za symbole początkowe całe słowa zamiast znaków. Nieznane słowo staje się `<unk>` i ginie w `decode`: „the dog sat” → „the  sat”. Scalenia łączą słowa w całe zdania. |
+| K-763 | otwarte, drobne → F6.1 (propozycja Z-225) | `ml/tree/decision_tree_regressor.py:76,92` (`_summarize`, `_impurity_decrease`) | F6.0a-C, CPU i GTX 1060. Tylko float32: gdy średnia y jest dużo większa od rozrzutu, `feature_importances_` są niedokładne. Rozrzut ok. 1, 2000 próbek, `min_samples_leaf=20`: błąd 6e-7 dla średniej 1e4, 6e-5 dla 1e5, 8e-3 dla 1e6 i 5e-2 dla 3e6 (float64: 1e-16). Przyczyna: od y odejmowana jest średnia zaokrąglona do float32, więc zostaje reszta r. Kod przyjmuje S = 0, a wynik podziału zawiera ‖S‖²/W = W·r². Podziały są poprawne, bo ten składnik jest wspólny dla wszystkich. Dotyczy też (z kodu, bez pomiaru) RandomForestRegressor i AdaBoostRegressor, które podają drzewom y bez centrowania. |
+| K-764 | otwarte, drobne (propozycja Z-226) | `core/tensor/ops.py:1649` (`mean`), `ops.py:3996` (`nll_loss`) | F6.0a-C, CPU i GTX 1060, błąd sprzed F6.0a. Wejście float16 z ponad 65 504 elementami poza `autocast`: gradient jest po cichu równy 0, bo dzielnik (liczba elementów) staje się inf w float16. To samo dają `mean_squared_error`, `binary_cross_entropy` i `cross_entropy`. Wartość straty jest poprawna. W `autocast` te operacje liczą w float32 i gradient jest poprawny, podobnie z `ignore_index`. |
 
 Dodatkowo ruff zgłasza 13× F841 (nieużywane zmienne, stan F3.27) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -977,7 +1009,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`, F3 w `docs/archive/F3.md`, F4 w `docs/archive/F4.md`, F5 w `docs/archive/F5.md`.
-Ostatni numer: Z-224.
+Ostatni numer: Z-227.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -1012,4 +1044,7 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-221 | 2026-12-25 | F5.10, Claude Code | Kontrakt `data/` i `tokenizer/` oraz podział F6 na zadania według sondy F5.10 (K-737–K-760). Treść w propozycji punktu kontrolnego F5. | przyjęta → D-173, tabela i prompty F6.0–F6.9 |
 | Z-222 | 2026-12-25 | F5.10, Claude Code | Limit 2 min dotyczy zwykłego `pytest`, a ten trwa 182 s. Z xdist jest 96 s. Rekomendacja: limit odnieść do `pytest -n 4 --dist loadfile` (AGENTS.md §4, §5 pkt 6 i §7), bo wolniejsze są nie pojedyncze testy, tylko ich liczba (16 143). | przyjęta → D-175, AGENTS.md §4 i §5, PLAN.md §5.5 |
 | Z-223 | 2026-12-25 | F5.10, Claude Code | Archiwum F5 (zadanie S jak F5.0): zamknięte wpisy z STATUS.md i prompty F5 z PLAN.md do `docs/archive/F5.md`. STATUS.md ma ponad 2000 linii, a agenci czytają go na starcie. | przyjęta → F6.0, wdrożona |
-| Z-224 | 2026-12-25 | F6.0a, Claude Code | F6.0a wykonał Claude Code zamiast Codexa, a PLAN.md przypisuje F6.0a-C także Claude Code („Zmiany napisał inny agent”). Żeby przegląd był krzyżowy, F6.0a-C powinien zrobić Codex · high, z tym samym promptem. | pilna |
+| Z-224 | 2026-12-25 | F6.0a, Claude Code | F6.0a wykonał Claude Code zamiast Codexa, a PLAN.md przypisuje F6.0a-C także Claude Code („Zmiany napisał inny agent”). Żeby przegląd był krzyżowy, F6.0a-C powinien zrobić Codex · high, z tym samym promptem. | nieaktualna: właściciel uruchomił F6.0a-C w Claude Code (2026-12-25) |
+| Z-225 | 2026-12-25 | F6.0a-C, Claude Code | **Dotyczy F6.1.** Dopisać K-763 do F6.1 jako osobną parę commitów (test, naprawa), bo zadanie i tak zmienia `lunarlearn/ml/`. Poprawka sprawdzona na kopii: w `_summarize` drzewa regresji policzyć `rest = mean(centered)` raz, użyć go w `value` i odjąć od `centered`. Błąd dla średniej y od 0 do 3e6 spada do najwyżej 4e-7, bez nowego odczytu hosta, a 422 testy CPU z `tests/ml/tree` i `tests/ml/ensemble` przechodzą. Test: y + 1e6 w float32 wobec ważności zliczonych z gotowego drzewa w float64. Rekomendacja: przyjąć. | pilna |
+| Z-226 | 2026-12-25 | F6.0a-C, Claude Code | K-764: dzielić gradient przez liczbę elementów w float32, gdy wejście jest w float16 (`mean` i `nll_loss`). To zmiana w `core/`, a biblioteka używa float16 tylko w `autocast`, gdzie wynik jest poprawny. Rekomendacja: małe N w F8, przed optymalizacjami `core/`. Niepilna. | nowa |
+| Z-227 | 2026-12-25 | F6.0a-C, Claude Code | `DBSCAN` liczy (C²).sum od nowa w każdym bloku, choć C się nie zmienia. Policzone raz i podane do `_squared_distances` (nowy argument opcjonalny w `ml/base.py`) skraca `fit` na CPU: 8000×2 873 → 787 ms, 8000×20 629 → 537 ms, 4000×100 437 → 289 ms. GTX 1060 bez zmian, etykiety w tych trzech próbach te same. Próg 20% z D-147 przekracza tylko przy wielu cechach. Rekomendacja: szkic F8, obok Z-211 i Z-218. Niepilna. | nowa |
