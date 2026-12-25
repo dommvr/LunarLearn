@@ -1745,14 +1745,14 @@ Najpierw, przed sondą, K-733 (Z-216, D-169) i K-734–K-736 (Z-217, D-170) jako
 - Docstringi w `ml/cluster/` (bez zmian w kodzie): pusty klaster w KMeans przechodzi do losowej próbki, a `batch_size` w MiniBatchKMeans jest przycinane do liczby próbek.
 - Osobny, trzeci commit, Z-219 (D-172): domyślne `n_epochs=30` zamiast 10 w MatrixFactorization i BiasedMF (`ml/recommender/`), razem z docstringiem. To zmiana wartości domyślnej, a nie błąd, więc bez K i bez xfail: test i zmiana idą w jednym commicie.
   Test w `tests/ml/recommender/test_matrix_factorization.py`, CPU, float32, obie klasy: wszystkie argumenty domyślne, 1000 ocen z macierzy rzędu 3 (20 × 60, średnia 3, szum 0,1), RMSE na odłożonych ocenach najwyżej 0,6 błędu przewidywania średniej.
-  Pomiar z F5.9: 10 epok 1,0, 20 epok 0,64, 30 epok 0,30–0,33 (mediana z 3 ziaren, a próg sprawdź na kilku innych). Test ma padać przy 10 epokach. Istniejących testów nie zmieniaj: podają `n_epochs` jawnie albo od niego nie zależą.
+  Pomiar na 20 ziarnach (obie klasy, 200 odłożonych ocen): 10 epok 0,95–1,19, 20 epok 0,41–0,79, 30 epok 0,11–0,40, więc próg 0,6 odróżnia 30 epok od 10, ale nie od 20. Test ma padać przy 10 epokach. Istniejących testów nie zmieniaj: na kopii z 30 epokami przechodzą wszystkie testy `recommender` i kontraktu obu klas (CPU i GTX 1060).
 - Po naprawie `pytest`, `pytest -m "gpu and not slow"` i `ruff check`. Dopiero na tym stanie wykonaj sondę.
 
 Dodatkowo:
 - sprawdź kryterium fazy F5 i M4 (§4): uruchom każdy publiczny estymator `lunarlearn.ml` na CPU (float64 i float32) i GPU i porównaj ze scikit-learn własnym skryptem poza repo, bez kopiowania testów fazy.
-  Protokół sondy F4.11 opisuje STATUS.md („Punkt kontrolny F4”). Wynik zapisz jako tabelę klasa → różnica;
+  `recommender` nie ma odpowiednika w scikit-learn, więc porównaj go z własną pętlą SGD w NumPy. Protokół sondy F4.11 opisuje STATUS.md („Punkt kontrolny F4”). Wynik zapisz jako tabelę klasa → różnica;
 - sprawdź, czy K-224, K-426, K-647, K-653–K-693, K-697–K-718, K-720–K-724 i K-726–K-736 są zamknięte (K-725 jest akceptowane, D-162), a D-139–D-151, D-153–D-163, D-165–D-170 i D-172 wdrożone i opisane. K-694–K-696 czekają na pierwsze zadanie F7 (D-152): jeśli któreś zadanie F6 zmienia `Trainer` albo `SchedulerManager`, przenieś je do niego;
-- K-719 (D-159): sprawdź w sondzie, które klasy `ml/` kończą `fit` nieskończonymi wagami albo NaN bez wyjątku (cechy rzędu 1e20 w float32, rozbieżny trening), i zaproponuj jedną wspólną regułę (ValueError albo ostrzeżenie) oraz zadanie, które ją wdroży.
+- K-719 (D-159): sprawdź w sondzie, które klasy `ml/` kończą `fit` nieskończonymi wagami albo NaN bez wyjątku (cechy rzędu 1e20 w float32, rozbieżny trening, także `recommender` przy zbyt dużym `lr` albo `batch_size`), i zaproponuj jedną wspólną regułę (ValueError albo ostrzeżenie) oraz zadanie, które ją wdroży.
   Wyjątek: GaussianNB z wariancją 0 daje NaN jak scikit-learn i tak zostaje (D-167). Nie zgłaszaj tego jako błędu;
 - oceń regułę D-147 (AGENTS.md §6.1a): zysk i koszt optymalizacji w F5 na podstawie tabel w STATUS.md i liczby błędów z przeglądów C. Kandydatów dla F6 i F7 podaje Z-191: zmierz tych z F6 w sondzie i wpisz do promptów, a tych z F7 dopisz do szkicu w §4;
 - sprawdź, czy merge `rework` → `main` po F5.2 został wykonany (D-141). Zaproponuj następny merge po F5. Sam go nie wykonuj;
