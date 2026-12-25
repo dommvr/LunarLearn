@@ -558,6 +558,128 @@ def test_zero_variance_of_gaussian_nb(lunar, request, dtype, device):
 
 
 # ======================================================
+# Checks and guards that only special data reach
+# ======================================================
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("device", _DEVICES)
+def test_infinite_weights_of_lda_with_a_finite_covariance(lunar, request, device):
+    # Equal samples in every class leave only reg_cov = 1e-6 in the covariance. The intercept
+    # -0.5 * mean^2 / cov of the outer classes is near -1e34 / 1e-6, outside of float32.
+    _use(lunar, request, device)
+    model = _build("decomp.LDA")
+    with pytest.raises(ValueError) as info:
+        _fit(model, 1e17 * np.array([[-1.0], [-1], [0], [0], [1], [1]]), np.repeat([0, 1, 2], 2))
+    _assert_message(str(info.value), model, ["intercept_"])
+    assert model.coef_ is None
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("device", _DEVICES)
+def test_infinite_variance_of_a_finite_covariance(lunar, request, device):
+    # Every entry of cov_ is 2e38. The only variance is their sum over the 8 equal features
+    # divided by n_samples - 1 = 3, so 5.3e38.
+    _use(lunar, request, device)
+    model = _build("decomp.IncrementalPCA")
+    model.partial_fit(np.eye(2, 8).tolist())
+    before = _state(model)
+    with pytest.raises(ValueError) as info:
+        model.partial_fit([[1e19] * 8, [-1e19] * 8])
+    _assert_message(str(info.value), model, ["explained_variance_"])
+    after = _state(model)
+    assert after.keys() == before.keys()
+    for key, values in before.items():
+        np.testing.assert_array_equal(after[key], values, err_msg=key)
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize(
+    ("pairs", "ratings", "kwargs", "attribute"),
+    [
+        # Factors of 0 have no gradient. Every user has one error of +-1, so the step is 1e38. An
+        # item has ten equal errors, so its step is 1e39.
+        (
+            np.stack([np.arange(20), np.arange(20) // 10], axis=1),
+            np.repeat([1.0, -1.0], 10),
+            {"lr": 1e38, "init_std": 0.0, "n_epochs": 1},
+            "item_bias",
+        ),
+        # Without training only the mean of the ratings is computed.
+        (_PAIRS, np.full(200, 3e38), {"n_epochs": 0}, "global_mean"),
+    ],
+    ids=["item_bias", "global_mean"],
+)
+def test_other_infinite_parts_of_biased_mf(
+    lunar, request, pairs, ratings, kwargs, attribute, device
+):
+    _use(lunar, request, device)
+    model = _build("recommender.BiasedMF", batch_size=200, **kwargs)
+    with pytest.raises(ValueError) as info:
+        _fit(model, pairs, ratings)
+    _assert_message(str(info.value), model, [attribute])
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_only_the_user_factors_are_infinite(lunar):
+    # A single user has 40 ratings, and every item has one. The step of the user is the sum of 40
+    # terms of the size 5 lr |q_i|, but the step of an item is one term 5 lr |p|.
+    lunar.set_dtype("float32")
+    pairs = np.stack([np.zeros(40, dtype=np.int64), np.arange(40)], axis=1)
+    errors = 0
+    for seed in range(20):
+        lunar.set_seed(seed)
+        model = _build(
+            "recommender.MatrixFactorization",
+            n_factors=1, lr=3e37, reg=0.0, init_std=0.5, n_epochs=1, batch_size=40,
+        )
+        try:
+            _fit(model, pairs, np.full(40, 5.0))
+        except ValueError as error:
+            _assert_message(str(error), model, ["user_factors"])
+            errors += 1
+        else:
+            _assert_finite(model)
+    assert errors > 0
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("device", _DEVICES)
+def test_failed_fit_keeps_the_number_of_steps(lunar, request, device):
+    # The other tests run both fits with the same number of steps, so they cannot see this.
+    _use(lunar, request, device)
+    model = _fit(_build("linear.LogisticRegression", max_iter=3, tol=0), _X, _CODES)
+    model.max_iter = 8
+    with pytest.raises(ValueError, match="LogisticRegression"):
+        _fit(model, 1e20 * _X, _CODES)
+    assert model.n_iter_ == 3
+
+    mixture = _fit(_build("cluster.GaussianMixture", n_components=3, tol=1.0), _X)
+    assert mixture.converged_
+    steps = mixture.n_iter_
+    # The check before the first step cannot find an infinite reg_covar.
+    mixture.reg_covar, mixture.max_iter = 1e39, steps + 1
+    with pytest.raises(ValueError, match="GaussianMixture"):
+        _fit(mixture, _X)
+    assert mixture.converged_ and mixture.n_iter_ == steps
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_nothing_to_explain_gives_no_warning(lunar, dtype):
+    # Data without variance divide 0 by 0 unless the code avoids it.
+    lunar.set_dtype(dtype)
+    for name in ("PCA", "IncrementalPCA"):
+        model = _fit(_build(f"decomp.{name}"), np.full((60, 3), 7.0))
+        _assert_finite(model)
+        np.testing.assert_array_equal(model.explained_variance_ratio_, 0)
+        np.testing.assert_array_equal(model.explained_variance_, 0)
+    for name in ("LassoRegression", "ElasticNetRegression"):
+        model = _fit(_build(f"linear.{name}", alpha=0.01), _X, np.full(60, 7.0))
+        np.testing.assert_array_equal(_as_numpy(model.coef_), 0)
+        assert _as_numpy(model.intercept_) == 7
+
+
+# ======================================================
 # All estimators
 # ======================================================
 def _public_estimators():
