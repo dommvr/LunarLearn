@@ -1,9 +1,10 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, ClusterMixin
-from lunarlearn.ml.cluster.kmeans import KMeans
-from lunarlearn.core import Tensor
-from lunarlearn.core.tensor import ensure_tensor
 import math
+
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.ml.base import Estimator, ClusterMixin, _check_fitted, _check_X, _column_mean
+from lunarlearn.ml.cluster.kmeans import KMeans
+from lunarlearn.ml.cluster.utils import _check_n_clusters
+from lunarlearn.core import Tensor
 
 
 
@@ -11,16 +12,53 @@ class GaussianMixture(Estimator, ClusterMixin):
     """
     Gaussian Mixture Model with full covariance, fit by EM.
 
+    The density is a weighted sum of k normal distributions with d features:
+
+        p(x) = sum_j w_j N(x | mu_j, S_j)
+        log N(x | mu, S) = -1/2 [d log(2 pi) + log det S + (x - mu)^T S^-1 (x - mu)].
+
+    Every iteration of EM (expectation-maximization) has two steps. The E-step computes the
+    responsibilities r_ij = w_j N(x_i | mu_j, S_j) / p(x_i), the probabilities that sample i comes
+    from component j. The M-step computes w_j, mu_j and S_j as the share, the mean and the
+    covariance of the samples with the weights r_ij. The likelihood of the data does not decrease.
+
     Parameters
     ----------
     n_components : int
-        Number of mixture components.
+        Number of mixture components, at most the number of samples. Defaults to 1.
     max_iter : int
-        Maximum number of EM iterations.
+        Maximum number of EM iterations. Defaults to 100.
     tol : float
-        Convergence tolerance on log-likelihood improvement.
+        EM stops when the mean log-likelihood of a sample changes by less than tol. Defaults to
+        1e-3.
     reg_covar : float
-        Added to diagonal of covariance matrices for stability.
+        Added to the diagonal of every covariance in the M-step. Without it the covariance of equal
+        samples would be 0 and their density infinite. covariances_ contain it, and the density
+        uses covariances_ as they are. Defaults to 1e-6.
+
+    Attributes
+    ----------
+    weights_ : array of shape (n_components,)
+        Shares w_j of the components with the sum 1.
+    means_ : array of shape (n_components, n_features)
+    covariances_ : array of shape (n_components, n_features, n_features)
+    converged_ : bool
+        Whether EM stopped because of tol.
+    n_iter_ : int
+        Number of EM iterations.
+    lower_bound_ : float
+        Mean log-likelihood of a training sample in the last E-step.
+
+    Notes
+    -----
+    A covariance that is not positive definite gets reg_covar on the diagonal once more when the
+    density is computed. If this does not help, the component gets the log-density -1e12, so it is
+    never chosen unless all components are like this.
+
+    Examples
+    --------
+    >>> model = GaussianMixture(n_components=3).fit(X)
+    >>> model.predict_proba(X_new)
     """
 
     def __init__(
@@ -45,28 +83,24 @@ class GaussianMixture(Estimator, ClusterMixin):
         self.lower_bound_: float | None = None       # final log-likelihood per sample
 
     def _init_params(self, X_arr: backend.xp.ndarray):
+        """Return the first weights, means and covariances for centered X."""
         xp = backend.xp
         n_samples, n_features = X_arr.shape
         k = self.n_components
 
         # init means with KMeans
         km = KMeans(n_clusters=k, max_iter=20, n_init=1, init="k-means++")
-        km.fit(Tensor(X_arr, dtype=backend.DTYPE))
-        means = km.cluster_centers_.copy()
+        means = km.fit(X_arr).cluster_centers_.copy()
 
         # equal weights
         weights = xp.full((k,), 1.0 / k, dtype=backend.DTYPE)
 
         # covariances: global empirical + reg_covar
-        cov_global = xp.cov(X_arr.T).astype(backend.DTYPE, copy=False)  # (d, d)
-        if cov_global.ndim == 0:
-            cov_global = cov_global.reshape(1, 1)
-        covariances = xp.stack([cov_global + self.reg_covar * xp.eye(cov_global.shape[0], dtype=backend.DTYPE)
-                                for _ in range(k)], axis=0)
+        cov_global = X_arr.T @ X_arr / max(n_samples - 1, 1)  # (d, d)
+        cov_global += self.reg_covar * xp.eye(n_features, dtype=backend.DTYPE)
+        covariances = xp.stack([cov_global] * k)
 
-        self.weights_ = weights
-        self.means_ = means
-        self.covariances_ = covariances
+        return weights, means, covariances
 
     def _estimate_log_gaussian_prob(
         self,
@@ -91,10 +125,7 @@ class GaussianMixture(Estimator, ClusterMixin):
 
         for j in range(k):
             mean = means[j]                      # (d,)
-            cov = covariances[j]                # (d, d)
-
-            # regularize & ensure symmetric
-            cov = 0.5 * (cov + cov.T) + self.reg_covar * xp.eye(n_features, dtype=backend.DTYPE)
+            cov = covariances[j]                # (d, d), already with reg_covar
 
             # log det & inverse
             sign, logdet = xp.linalg.slogdet(cov)
@@ -120,44 +151,35 @@ class GaussianMixture(Estimator, ClusterMixin):
 
         return log_prob
 
-    def _estimate_log_resp(self, X_arr: backend.xp.ndarray):
+    def _e_step(
+        self,
+        X_arr: backend.xp.ndarray,
+        weights: backend.xp.ndarray,
+        means: backend.xp.ndarray,
+        covariances: backend.xp.ndarray,
+    ):
         """
-        Compute log responsibilities log r_{ik} ∝ log pi_k + log N(x_i | mean_k, cov_k).
+        E-step: compute the log density and the log responsibilities.
 
         Returns:
-            log_resp: (n, k), log_prob_norm: scalar per-sample log-likelihood mean.
+            log_density: (n,), log p(x_i) = log sum_k pi_k N(x_i | mean_k, cov_k)
+            log_resp: (n, k), log r_ik = log pi_k + log N(x_i | mean_k, cov_k) - log p(x_i)
         """
         xp = backend.xp
-        weights = self.weights_
-        means = self.means_
-        covariances = self.covariances_
-
         log_gauss = self._estimate_log_gaussian_prob(X_arr, means, covariances)  # (n, k)
+        log_prob = log_gauss + xp.log(weights + 1e-12)   # (n, k), log joint
 
-        # log pi_k
-        log_weights = xp.log(weights + 1e-12)[None, :]    # (1, k)
-
-        # log joint = log pi_k + log N
-        log_prob = log_gauss + log_weights               # (n, k)
-
-        # logsumexp over components
+        # logsumexp over components. The largest term becomes exp(0) = 1, so the sum is never 0.
         max_log = log_prob.max(axis=1, keepdims=True)    # (n, 1)
-        log_sum = max_log + xp.log(
-            xp.maximum(xp.exp(log_prob - max_log).sum(axis=1, keepdims=True), 1e-12)
-        )                                                # (n, 1)
-
-        log_resp = log_prob - log_sum                    # (n, k)
-
-        # average log-likelihood per sample
-        lower_bound = float(log_sum.mean())
-        return log_resp, lower_bound
+        log_sum = max_log + xp.log(xp.exp(log_prob - max_log).sum(axis=1, keepdims=True))
+        return log_sum[:, 0], log_prob - log_sum
 
     def _m_step(self, X_arr: backend.xp.ndarray, log_resp: backend.xp.ndarray):
         """
-        M-step: update weights, means, covariances using responsibilities.
+        M-step: return new weights, means, covariances computed from the responsibilities.
         """
         xp = backend.xp
-        n_samples, n_features = X_arr.shape
+        n_features = X_arr.shape[1]
         k = self.n_components
 
         resp = xp.exp(log_resp)  # (n, k)
@@ -183,94 +205,130 @@ class GaussianMixture(Estimator, ClusterMixin):
             cov = cov + self.reg_covar * xp.eye(n_features, dtype=backend.DTYPE)
             covariances[j] = cov
 
-        self.weights_ = weights.astype(backend.DTYPE)
-        self.means_ = means.astype(backend.DTYPE)
-        self.covariances_ = covariances
+        return weights, means, covariances
 
     def fit(self, X: Tensor):
-        xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
+        """
+        Fit the mixture with EM, starting from the centers of KMeans.
 
-            n_samples, n_features = X_arr.shape
-            if n_samples == 0:
-                raise ValueError("Cannot fit GaussianMixture on empty data.")
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
 
-            if self.n_components <= 0:
-                raise ValueError("n_components must be positive.")
+        Returns
+        -------
+        GaussianMixture
+            The fitted estimator.
 
-            self._init_params(X_arr)
+        Raises
+        ------
+        ValueError
+            If X is empty, has a wrong shape, or has NaN or infinity, or if n_components is below 1
+            or above the number of samples.
+        RuntimeError
+            If X is on another device than the active backend.
+        """
+        X = _check_X(X)
+        _check_n_clusters(self.n_components, len(X), "n_components")
 
-            lower_bound_old = -xp.inf
-            self.converged_ = False
+        # Sums of numbers far from zero lose digits. A shift of the data shifts only the means and
+        # does not change the weights, covariances and densities.
+        mean = _column_mean(X)
+        X = X - mean
+        weights, means, covariances = self._init_params(X)
 
-            for n_iter in range(1, self.max_iter + 1):
-                log_resp, lower_bound = self._estimate_log_resp(X_arr)
-                self._m_step(X_arr, log_resp)
+        lower_bound_old = -math.inf
+        self.converged_ = False
+        self.n_iter_ = self.max_iter
 
-                change = lower_bound - lower_bound_old
-                lower_bound_old = lower_bound
+        for n_iter in range(1, self.max_iter + 1):
+            log_density, log_resp = self._e_step(X, weights, means, covariances)
+            weights, means, covariances = self._m_step(X, log_resp)
 
-                if abs(change) < self.tol:
-                    self.converged_ = True
-                    self.n_iter_ = n_iter
-                    break
-            else:
-                self.n_iter_ = self.max_iter
+            lower_bound = float(log_density.mean())
+            change = lower_bound - lower_bound_old
+            lower_bound_old = lower_bound
 
-            self.lower_bound_ = lower_bound_old
+            if abs(change) < self.tol:
+                self.converged_ = True
+                self.n_iter_ = n_iter
+                break
+
+        self.weights_ = weights
+        self.means_ = means + mean
+        self.covariances_ = covariances
+        self.lower_bound_ = lower_bound_old
 
         return self
 
+    def _evaluate(self, X: Tensor):
+        """Check X and return the result of the E-step for the stored parameters."""
+        _check_fitted(self, self.weights_)
+        X = _check_X(X, self.means_.shape[1])
+        return self._e_step(X, self.weights_, self.means_, self.covariances_)
+
     def predict_proba(self, X: Tensor) -> Tensor:
-        xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            if self.weights_ is None:
-                raise RuntimeError("GaussianMixture not fitted.")
+        """
+        Return the responsibilities w_j N(x | mu_j, S_j) / p(x).
 
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
 
-            log_resp, _ = self._estimate_log_resp(X_arr)
-            resp = xp.exp(log_resp)
-            return Tensor(resp.astype(backend.DTYPE), dtype=backend.DTYPE)
+        Returns
+        -------
+        Tensor of shape (n_samples, n_components)
+
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
+        """
+        return Tensor._from_result(backend.xp.exp(self._evaluate(X)[1]))
 
     def predict(self, X: Tensor) -> Tensor:
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            resp = self.predict_proba(X)
-            labels = resp.data.argmax(axis=1).astype("int64")
-            return Tensor(labels, dtype=backend.DTYPE)
+        """
+        Return the most probable component of every sample, the lowest one in a tie.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+
+        Returns
+        -------
+        Tensor of shape (n_samples,), int64
+
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
+        """
+        return Tensor._from_result(self._evaluate(X)[1].argmax(axis=1).astype("int64"))
 
     def score_samples(self, X: Tensor) -> Tensor:
         """
-        Return log probability density for each sample under the model.
+        Return the log probability density log p(x) of every sample.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+
+        Returns
+        -------
+        Tensor of shape (n_samples,)
+
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit, or if X or the model is on another device than the active
+            backend.
         """
-        xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            if self.weights_ is None:
-                raise RuntimeError("GaussianMixture not fitted.")
-
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
-
-            weights = self.weights_
-            means = self.means_
-            covariances = self.covariances_
-
-            log_gauss = self._estimate_log_gaussian_prob(X_arr, means, covariances)  # (n, k)
-            log_weights = xp.log(weights + 1e-12)[None, :]
-            log_prob = log_gauss + log_weights
-
-            max_log = log_prob.max(axis=1, keepdims=True)
-            log_sum = max_log + xp.log(
-                xp.maximum(xp.exp(log_prob - max_log).sum(axis=1, keepdims=True), 1e-12)
-            )
-            return Tensor(log_sum.reshape(-1).astype(backend.DTYPE), dtype=backend.DTYPE)
+        return Tensor._from_result(self._evaluate(X)[0])

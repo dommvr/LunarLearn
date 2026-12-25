@@ -17,10 +17,6 @@ NAMES = ("PCA", "IncrementalPCA")
 _DEVICES = ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)]
 
 
-def _xfail(problem):
-    return pytest.mark.xfail(strict=True, reason=problem)
-
-
 def _build(name, n_components=None, **kwargs):
     from lunarlearn.ml import decomp
 
@@ -123,7 +119,6 @@ def test_default_keeps_all_components(lunar, name, data):
 @pytest.mark.parametrize("name", NAMES)
 @pytest.mark.parametrize("data", ["iris", "tall", "wide"])
 @pytest.mark.parametrize("device", _DEVICES)
-@_xfail("K-673")
 def test_signs_match_sklearn(lunar, device, data, name):
     # -v is an eigenvector like v, so the result depends on the SVD routine. The rule from
     # scikit-learn removes this choice: the largest weight of a component is positive.
@@ -139,7 +134,7 @@ def test_signs_match_sklearn(lunar, device, data, name):
     np.testing.assert_allclose(_output(model, X), expected.transform(X), rtol=0, atol=1e-8)
 
 
-@pytest.mark.parametrize("n_components", [0, -1, pytest.param(6, marks=_xfail("K-659"))])
+@pytest.mark.parametrize("n_components", [0, -1, 6])
 @pytest.mark.parametrize("name", NAMES)
 def test_wrong_n_components(lunar, name, n_components):
     # The data have five features.
@@ -149,7 +144,6 @@ def test_wrong_n_components(lunar, name, n_components):
         _fit(name, X, n_components)
 
 
-@_xfail("K-659")
 def test_more_components_than_samples(lunar):
     # Only PCA, because IncrementalPCA can get more samples later.
     with pytest.raises(ValueError, match="n_components"):
@@ -248,7 +242,6 @@ def test_first_batch_sets_the_number_of_features(lunar, columns):
 
 
 @pytest.mark.parametrize("is_first", [True, False])
-@_xfail("K-659")
 def test_empty_batch_is_rejected(lunar, is_first):
     X = _data("tall")
     model = _build("IncrementalPCA") if is_first else _partial_fit([X[:30]])
@@ -258,7 +251,6 @@ def test_empty_batch_is_rejected(lunar, is_first):
 
 @pytest.mark.parametrize("method", ["transform", "inverse_transform"])
 @pytest.mark.parametrize("start", ["partial_fit", "fit", "fit_again"])
-@_xfail("K-659")
 def test_one_sample_is_not_enough(lunar, start, method):
     # The variance divides by n - 1 = 0. "Not fitted" would be a wrong hint.
     X = _data("tall")
@@ -282,7 +274,7 @@ _ULP = float(np.spacing(np.float32(_OFFSET)))  # 2**-10
     ("device", "samples", "fit"),
     [
         *(
-            pytest.param("cpu", samples, fit, marks=_xfail("K-700"))
+            ("cpu", samples, fit)
             for samples in (2000, 40_000)
             for fit in ("PCA", "IncrementalPCA", "batches")
         ),
@@ -290,7 +282,7 @@ _ULP = float(np.spacing(np.float32(_OFFSET)))  # 2**-10
         pytest.param("gpu", 40_000, "PCA", marks=pytest.mark.gpu),
         pytest.param("gpu", 2000, "batches", marks=pytest.mark.gpu),
         # n * mean is near 1e8, so updating the mean from it loses digits also on the GPU.
-        pytest.param("gpu", 40_000, "batches", marks=[pytest.mark.gpu, _xfail("K-700")]),
+        pytest.param("gpu", 40_000, "batches", marks=pytest.mark.gpu),
     ],
 )
 def test_float32_with_offset(lunar, device, samples, fit):

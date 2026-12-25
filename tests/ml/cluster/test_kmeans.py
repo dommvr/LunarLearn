@@ -17,10 +17,6 @@ NAMES = ("KMeans", "MiniBatchKMeans")
 INITS = ("k-means++", "random")
 
 
-def _xfail(problem):
-    return pytest.mark.xfail(strict=True, reason=problem)
-
-
 def _build(name, n_clusters, **kwargs):
     from lunarlearn.ml import cluster
 
@@ -178,7 +174,6 @@ def test_probabilities_of_the_first_centers(lunar, init, expected):
     assert abs(count / fits - expected) < margin
 
 
-@_xfail("K-730")
 def test_tol_does_not_depend_on_units(lunar):
     # tol is relative, so meters and kilometers give the same clusters. A power of 2 changes no
     # digits. An absolute tol of 1e-4 stops after the first step for centers of the size 1e-5.
@@ -215,7 +210,7 @@ def test_every_sample_is_a_cluster(lunar, name, init):
 @pytest.mark.parametrize("init", INITS)
 @pytest.mark.parametrize("name", NAMES)
 @pytest.mark.parametrize(
-    "n_clusters", [13, *(pytest.param(k, marks=_xfail("K-659")) for k in (0, -1))]
+    "n_clusters", [13, 0, -1]
 )
 def test_wrong_n_clusters(lunar, n_clusters, name, init):
     X = _blobs(12)[0]
@@ -231,17 +226,13 @@ def test_unknown_init(lunar, name):
 
 
 def _cases(offsets):
-    """Return device, offset and init, with the problem that stops the test first."""
+    """Return device, offset and init."""
     cases = []
     for device in ("cpu", "gpu"):
         marks = [pytest.mark.gpu] if device == "gpu" else []
         for offset in offsets:
             for init in INITS:
-                if device == "gpu" and init == "k-means++":
-                    problem = [_xfail("K-224")]  # then K-671 with an offset
-                else:
-                    problem = [_xfail("K-671")] if offset else []
-                cases.append(pytest.param(device, offset, init, marks=marks + problem))
+                cases.append(pytest.param(device, offset, init, marks=marks))
     return cases
 
 
@@ -328,10 +319,7 @@ _MANY = 80_000
 
 @pytest.mark.parametrize(
     "device",
-    [
-        pytest.param("cpu", marks=_xfail("K-671")),  # then K-700
-        pytest.param("gpu", marks=[pytest.mark.gpu, _xfail("K-224")]),  # then K-671
-    ],
+    ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)],
 )
 def test_float32_centers_of_many_samples(lunar, device):
     # The error of a float32 sum along axis 0 grows with the number of samples, see _column_mean.
@@ -350,7 +338,6 @@ def test_float32_centers_of_many_samples(lunar, device):
     _assert_consistent(model, X, rtol=1e-3)
 
 
-@_xfail("K-671")  # then K-700
 def test_float32_mini_batches_match_float64(lunar):
     # The same seed gives the same batches, so only rounding differs.
     X = single_precision(_blobs(4000)[0] + _OFFSET)

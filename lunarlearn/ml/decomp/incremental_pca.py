@@ -1,7 +1,7 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, TransformMixin
+from lunarlearn.ml.base import Estimator, TransformMixin, _check_fitted, _check_X, _column_mean
+from lunarlearn.ml.decomp.utils import _check_n_components, _fix_signs
 from lunarlearn.core import Tensor
-from lunarlearn.core.tensor import ensure_tensor
 
 
 
@@ -14,17 +14,53 @@ class IncrementalPCA(Estimator, TransformMixin):
     - running (unnormalized) covariance matrix
     and recomputes eigen-decomposition after each batch.
 
+    A batch of m samples with the mean mu_b and the scatter C_b = (B - mu_b)^T (B - mu_b) changes
+    the mean mu and the scatter C of the n samples before it to
+
+        mu' = mu + (mu_b - mu) m / (n + m)
+        C'  = C + C_b + (mu_b - mu)(mu_b - mu)^T n m / (n + m).
+
+    This is exact, so the result does not depend on the division into batches and equals PCA of all
+    samples. The memory for C, n_features^2 numbers, does not grow with the number of samples.
+
     Parameters
     ----------
     n_components : int | None
-        Number of components to keep.
-        If None, keep all up to min(n_features, n_samples_seen).
+        Number of components to keep, at most n_features.
+        If None, keep all up to min(n_features, n_samples_seen). A larger number is also reduced to
+        n_samples_seen until enough samples come.
+
+    Attributes
+    ----------
+    mean_ : array of shape (n_features,)
+    cov_ : array of shape (n_features, n_features)
+        The scatter C, i.e. the covariance times n_samples_seen_ - 1.
+    n_samples_seen_ : int
+    components_ : array of shape (n_components_, n_features)
+        Directions of unit length, sorted by decreasing variance. The weight with the largest
+        absolute value in every row is positive. None until two samples have come.
+    explained_variance_ : array of shape (n_components_,)
+    explained_variance_ratio_ : array of shape (n_components_,)
+    singular_values_ : array of shape (n_components_,)
+    n_components_ : int
+    n_features_ : int
+        Number of features, set by the first batch.
+
+    Examples
+    --------
+    >>> pca = IncrementalPCA(n_components=2)
+    >>> for batch in batches:
+    ...     pca.partial_fit(batch)
+    >>> Z = pca.transform(X)
     """
 
     def __init__(self, n_components: int | None = None):
-        xp = backend.xp
         self.n_components = n_components
+        self._reset()
 
+    def _reset(self):
+        """Forget all samples."""
+        xp = backend.xp
         self.mean_: xp.ndarray | None = None               # (d,)
         self.cov_: xp.ndarray | None = None                # (d, d), unnormalized sum of outer products
         self.n_samples_seen_: int = 0
@@ -42,129 +78,164 @@ class IncrementalPCA(Estimator, TransformMixin):
 
         Parameters
         ----------
-        X : Tensor of shape (n_samples_batch, n_features)
+        X : Tensor, array or list of shape (n_samples_batch, n_features) or (n_samples_batch,)
+            The first batch sets the number of features.
+
+        Returns
+        -------
+        IncrementalPCA
+            The updated estimator.
+
+        Raises
+        ------
+        ValueError
+            If X is empty, has a wrong shape, another number of features than the first batch, or
+            NaN or infinity, or if n_components is below 1 or above n_features. The model does not
+            change.
+        RuntimeError
+            If X or the model is on another device than the active backend.
         """
         xp = backend.xp
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
+        if self.mean_ is not None:
+            _check_fitted(self, self.mean_)  # the first batches can be on another device
+        X = _check_X(X, self.n_features_)
+        n_batch, n_features = X.shape
+        k = _check_n_components(self.n_components, n_features, "n_features")
 
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
-            n_batch, n_features = X_arr.shape
+        mean_batch = _column_mean(X)
+        Xc = X - mean_batch[None, :]
+        cov_batch = Xc.T @ Xc          # unnormalized covariance sum
 
-            if n_batch == 0:
-                return self
+        if self.n_samples_seen_ == 0:
+            # first batch
+            self.n_features_ = n_features
+            self.mean_ = mean_batch
+            self.cov_ = cov_batch
+            self.n_samples_seen_ = n_batch
+        else:
+            n_old = self.n_samples_seen_
+            n_new = n_old + n_batch
+            share = n_batch / n_new
 
-            if self.n_samples_seen_ == 0:
-                # first batch
-                self.n_features_ = n_features
-                mean_batch = X_arr.mean(axis=0)
-                Xc = X_arr - mean_batch[None, :]
-                cov = Xc.T @ Xc          # unnormalized covariance sum
+            # The mean moves by a part of the difference. The sum n_old * mean_old would be much
+            # larger than the mean itself and lose its last digits in float32.
+            delta = (mean_batch - self.mean_)[None, :]    # (1, d)
+            self.mean_ = self.mean_ + share * delta[0]
 
-                self.mean_ = mean_batch.astype(backend.DTYPE, copy=False)
-                self.cov_ = cov.astype(backend.DTYPE, copy=False)
-                self.n_samples_seen_ = n_batch
-            else:
-                if n_features != self.n_features_:
-                    raise ValueError("Number of features has changed between calls to partial_fit.")
+            # The samples were centered with two different means. Around the common mean the old
+            # ones are shifted by share * delta and the new ones by (1 - share) * delta:
+            # n_old * share^2 + n_batch * (1 - share)^2 = n_old * share
+            self.cov_ = self.cov_ + cov_batch + (n_old * share) * (delta.T @ delta)
+            self.n_samples_seen_ = n_new
 
-                n_old = self.n_samples_seen_
-                n_new = n_old + n_batch
+        # Recompute eigen-decomposition after each update
+        n_samples = self.n_samples_seen_
+        if n_samples <= 1:
+            return self
 
-                mean_old = self.mean_
-                cov_old = self.cov_
+        # normalized covariance is symmetric, use eigh
+        eigvals, eigvecs = xp.linalg.eigh(self.cov_ / (n_samples - 1))  # ascending
+        # sort descending
+        order = eigvals.argsort()[::-1]
+        eigvals = eigvals[order]
+        eigvecs = eigvecs[:, order]  # columns
 
-                mean_batch = X_arr.mean(axis=0)
-                Xc_batch = X_arr - mean_batch[None, :]
-                cov_batch = Xc_batch.T @ Xc_batch
+        k = min(k, n_samples)
 
-                # new mean
-                mean_new = (n_old * mean_old + n_batch * mean_batch) / float(n_new)
+        self.n_components_ = k
+        self.components_ = _fix_signs(eigvecs[:, :k].T)       # (k, d)
+        self.explained_variance_ = eigvals[:k]
+        total_var = eigvals.sum()
+        if total_var > 0:
+            self.explained_variance_ratio_ = eigvals[:k] / total_var
+        else:
+            self.explained_variance_ratio_ = xp.zeros_like(eigvals[:k])
 
-                # mean shift corrections for covariance
-                # cov_new = cov_old + cov_batch
-                #          + n_old * (mean_old - mean_new)(.)^T
-                #          + n_batch * (mean_batch - mean_new)(.)^T
-                delta_old = (mean_old - mean_new)[None, :]    # (1, d)
-                delta_batch = (mean_batch - mean_new)[None, :]
-
-                cov_new = cov_old + cov_batch
-                cov_new += n_old * (delta_old.T @ delta_old)
-                cov_new += n_batch * (delta_batch.T @ delta_batch)
-
-                self.mean_ = mean_new.astype(backend.DTYPE, copy=False)
-                self.cov_ = cov_new.astype(backend.DTYPE, copy=False)
-                self.n_samples_seen_ = n_new
-
-            # Recompute eigen-decomposition after each update
-            n_samples_eff = self.n_samples_seen_
-            if n_samples_eff <= 1:
-                return self
-
-            # normalized covariance
-            cov_norm = self.cov_ / max(n_samples_eff - 1, 1)
-
-            # symmetric, use eigh
-            eigvals, eigvecs = xp.linalg.eigh(cov_norm)  # ascending
-            # sort descending
-            order = eigvals.argsort()[::-1]
-            eigvals = eigvals[order]
-            eigvecs = eigvecs[:, order]  # columns
-
-            if self.n_components is None:
-                k = min(n_features, n_samples_eff)
-            else:
-                k = int(self.n_components)
-                if k <= 0:
-                    raise ValueError("n_components must be positive.")
-                k = min(k, n_features, n_samples_eff)
-
-            self.n_components_ = k
-            self.components_ = eigvecs[:, :k].T.astype(backend.DTYPE, copy=False)       # (k, d)
-            self.explained_variance_ = eigvals[:k].astype(backend.DTYPE, copy=False)
-            total_var = eigvals.sum()
-            if total_var > 0:
-                self.explained_variance_ratio_ = (eigvals[:k] / total_var).astype(backend.DTYPE, copy=False)
-            else:
-                self.explained_variance_ratio_ = xp.zeros_like(eigvals[:k], dtype=backend.DTYPE)
-
-            # singular values from eigenvalues: S = sqrt(ev * (n_samples_eff - 1))
-            self.singular_values_ = xp.sqrt(
-                xp.maximum(self.explained_variance_ * max(n_samples_eff - 1, 1), 0.0)
-            ).astype(backend.DTYPE, copy=False)
+        # singular values from eigenvalues: S = sqrt(ev * (n_samples - 1))
+        self.singular_values_ = xp.sqrt(
+            xp.maximum(self.explained_variance_ * (n_samples - 1), 0.0)
+        )
 
         return self
 
     def fit(self, X: Tensor):
-        # Just a convenience wrapper: one-shot fit using partial_fit
-        X = ensure_tensor(X)
-        self.n_samples_seen_ = 0
-        self.mean_ = None
-        self.cov_ = None
+        """
+        Forget all previous batches and learn from X as the first one.
+
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
+            One sample is accepted, but transform needs at least two, see partial_fit.
+
+        Returns
+        -------
+        IncrementalPCA
+            The fitted estimator.
+
+        Raises
+        ------
+        ValueError
+            If X is empty, has a wrong shape, or has NaN or infinity, or if n_components is below 1
+            or above n_features.
+        RuntimeError
+            If X is on another device than the active backend.
+        """
+        self._reset()
         return self.partial_fit(X)
 
+    def _check_components(self):
+        """Raise RuntimeError before fit, after a single sample, or on another device."""
+        _check_fitted(self, self.mean_)
+        if self.components_ is None:
+            raise RuntimeError(
+                "IncrementalPCA needs at least 2 samples to compute the components, but it has "
+                "seen only 1. Call partial_fit with more samples."
+            )
+
     def transform(self, X: Tensor) -> Tensor:
-        with backend.no_grad():
-            X = ensure_tensor(X)
-            if self.components_ is None or self.mean_ is None:
-                raise RuntimeError("IncrementalPCA not fitted.")
+        """
+        Project data onto the components: Z = (X - mean_) components_^T.
 
-            if X.ndim == 1:
-                X = X.reshape(-1, 1)
+        Parameters
+        ----------
+        X : Tensor, array or list of shape (n_samples, n_features) or (n_samples,)
 
-            X_arr = X.data.astype(backend.DTYPE, copy=False)
-            X_centered = X_arr - self.mean_[None, :]
-            Z = X_centered @ self.components_.T          # (n, k)
-            return Tensor(Z.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
+        Returns
+        -------
+        Tensor of shape (n_samples, n_components_)
+
+        Raises
+        ------
+        ValueError
+            If X has another number of features than in fit, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit or after only one sample, or if X or the model is on another
+            device than the active backend.
+        """
+        self._check_components()
+        X_centered = _check_X(X, self.n_features_) - self.mean_[None, :]
+        return Tensor._from_result(X_centered @ self.components_.T)          # (n, k)
 
     def inverse_transform(self, Z: Tensor) -> Tensor:
-        with backend.no_grad():
-            Z = ensure_tensor(Z)
-            if self.components_ is None or self.mean_ is None:
-                raise RuntimeError("IncrementalPCA not fitted.")
+        """
+        Return Z components_ + mean_, the data restored from their projection.
 
-            Z_arr = Z.data.astype(backend.DTYPE, copy=False)
-            X_rec = Z_arr @ self.components_ + self.mean_[None, :]
-            return Tensor(X_rec.astype(backend.DTYPE, copy=False), dtype=backend.DTYPE)
+        Parameters
+        ----------
+        Z : Tensor, array or list of shape (n_samples, n_components_)
+
+        Returns
+        -------
+        Tensor of shape (n_samples, n_features)
+
+        Raises
+        ------
+        ValueError
+            If Z has another number of columns than n_components_, no samples, or NaN or infinity.
+        RuntimeError
+            If called before fit or after only one sample, or if Z or the model is on another
+            device than the active backend.
+        """
+        self._check_components()
+        Z_arr = _check_X(Z, self.n_components_)
+        return Tensor._from_result(Z_arr @ self.components_ + self.mean_[None, :])

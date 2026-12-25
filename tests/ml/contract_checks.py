@@ -603,17 +603,13 @@ def _clusterer(name, methods=("predict",), **options):
     # Features of similar scale, so that the distance depends on all of them.
     X = _X / [2.0, 30.0, 0.5]
     path = f"cluster.{name}"
-    # K-224 also stops check_device_mismatch and check_model_device on the GPU.
-    xfail = {**_UNCHECKED, "check_fit_predict": "K-658", "check_gpu_input_containers": "K-224"}
-    return Contract(name, path, CLUSTERING, X, methods=methods, skip=_RANDOM, xfail=xfail, **options)
+    return Contract(name, path, CLUSTERING, X, methods=methods, skip=_RANDOM, **options)
 
 
-def _decomposition(name, **more_xfail):
+def _decomposition(name):
     X = _X / [2.0, 30.0, 0.5]
-    # A vector (n,) is one feature in transform, but not in inverse_transform.
-    xfail = {**_UNCHECKED, "check_vector_X": "K-659", **more_xfail}
     path = f"decomp.{name}"
-    return Contract(name, path, TRANSFORMATION, X, methods=_INVERTIBLE, xfail=xfail)
+    return Contract(name, path, TRANSFORMATION, X, methods=_INVERTIBLE)
 
 
 def _classifier(path, X=_X, **options):
@@ -622,16 +618,6 @@ def _classifier(path, X=_X, **options):
     methods = ("predict", "predict_proba")
     return Contract(name, path, CLASSIFICATION, X, y, methods=methods, **options)
 
-
-# F5.8N moves cluster and decomp to the shared input checks.
-_UNCHECKED = {
-    "check_wrong_dimensions": "K-659",
-    "check_empty_data": "K-659",
-    "check_feature_count": "K-659",
-    "check_non_finite_data": "K-659",
-    "check_device_mismatch": "K-659",
-    "check_model_device": "K-702",
-}
 
 REGISTRY = (
     _preprocessing("StandardScaler", methods=_INVERTIBLE),
@@ -726,7 +712,7 @@ REGISTRY = (
         methods=("predict", "predict_proba", "score_samples"),
     ),
     _decomposition("PCA"),
-    _decomposition("IncrementalPCA", check_gpu_matches_cpu="K-673"),
+    _decomposition("IncrementalPCA"),
     Contract(
         "LDA",
         "decomp.LDA",
@@ -738,11 +724,5 @@ REGISTRY = (
         methods=("predict", "predict_proba", "transform"),
         # Nothing fixes the sign of the projection. test_lda.py compares the devices without it.
         skip=frozenset({"check_gpu_matches_cpu"}),
-        xfail={
-            **_UNCHECKED,
-            "check_wrong_y": "K-659",
-            "check_fractional_labels": "K-659",
-            "check_labels": "K-658",
-        },
     ),
 )

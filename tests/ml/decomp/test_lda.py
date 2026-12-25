@@ -16,10 +16,6 @@ from tests.ml.tree.tree_checks import single_precision, tensor
 _DEVICES = ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)]
 
 
-def _xfail(problem):
-    return pytest.mark.xfail(strict=True, reason=problem)
-
-
 def _build(**kwargs):
     from lunarlearn.ml.decomp import LDA
 
@@ -86,7 +82,6 @@ def test_class_statistics(lunar, data):
 
 
 @pytest.mark.parametrize("data", _ALL)
-@_xfail("K-672")
 def test_classifier_matches_sklearn(lunar, data):
     X, y = _load(data)
     model, expected = _fit(X, y), _reference(X, y)
@@ -116,7 +111,6 @@ def test_one_class_is_rejected(lunar):
 
 
 @pytest.mark.parametrize("options", [{}, {"reg_cov": 0.1}], ids=str)
-@_xfail("K-672")
 def test_reg_cov_is_added_to_the_diagonal(lunar, options):
     from lunarlearn.ml.decomp import LDA
 
@@ -148,7 +142,6 @@ _CASES = list(_projection_cases())
 
 
 @pytest.mark.parametrize(("data", "n_components", "k"), _CASES)
-@_xfail("K-672")
 def test_projection_matches_sklearn(lunar, data, n_components, k):
     X, y = _load(data)
     model, expected = _fit(X, y, n_components=n_components), _reference(X, y, n_components)
@@ -160,12 +153,7 @@ def test_projection_matches_sklearn(lunar, data, n_components, k):
 
 @pytest.mark.parametrize(
     ("data", "n_components", "k"),
-    [
-        # With d < K - 1 the default is K - 1 instead of d.
-        pytest.param(*case, marks=_xfail("K-672")) if case[0] in ("K4_d1", "K5_d2") and not case[1]
-        else case
-        for case in _CASES
-    ],
+    _CASES,
 )
 def test_number_and_share_of_components(lunar, data, n_components, k):
     # The covariance between the classes has the rank min(K - 1, d).
@@ -183,10 +171,10 @@ def test_number_and_share_of_components(lunar, data, n_components, k):
     [
         ("iris", 0),
         ("iris", -1),
-        *(
-            pytest.param(data, k, marks=_xfail("K-659"))
-            for data, k in (("iris", 3), ("K2_d3", 2), ("K4_d1", 2), ("K5_d2", 3))
-        ),
+        ("iris", 3),
+        ("K2_d3", 2),
+        ("K4_d1", 2),
+        ("K5_d2", 3),
     ],
 )
 def test_wrong_n_components(lunar, data, n_components):
@@ -230,7 +218,7 @@ def _use_float32(lunar, device):
 @pytest.mark.parametrize("samples", [2000, 60_000])
 @pytest.mark.parametrize(
     "device",
-    [pytest.param("cpu", marks=_xfail("K-700")), pytest.param("gpu", marks=pytest.mark.gpu)],
+    _DEVICES,
 )
 def test_float32_means_with_offset(lunar, device, samples):
     # The error of a float32 sum along axis 0 grows with the number of samples, see _column_mean.
@@ -245,7 +233,6 @@ def test_float32_means_with_offset(lunar, device, samples):
 
 @pytest.mark.parametrize("samples", [2000, 60_000])
 @pytest.mark.parametrize("device", _DEVICES)
-@_xfail("K-672")  # and K-700 on the CPU
 def test_float32_projection_with_offset(lunar, device, samples):
     X, y = _shifted(samples)
     expected = _reference(X, y)
@@ -258,12 +245,7 @@ def test_float32_projection_with_offset(lunar, device, samples):
 
 @pytest.mark.parametrize(
     "offset",
-    [
-        pytest.param(0.0, marks=_xfail("K-672")),
-        # These errors are up to 1 and stay after the repair of K-672 and K-700.
-        pytest.param(1e3, marks=_xfail("K-732")),
-        pytest.param(1e4, marks=_xfail("K-732")),
-    ],
+    [0.0, 1e3, 1e4],
 )
 @pytest.mark.parametrize("device", _DEVICES)
 def test_float32_probabilities_with_offset(lunar, device, offset):

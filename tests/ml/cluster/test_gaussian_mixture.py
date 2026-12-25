@@ -14,10 +14,6 @@ from tests.ml.contract_checks import assert_rejects
 from tests.ml.tree.tree_checks import single_precision, tensor
 
 
-def _xfail(problem):
-    return pytest.mark.xfail(strict=True, reason=problem)
-
-
 def _fit(X, n_components, seed=0, **kwargs):
     import lunarlearn.core as core
     from lunarlearn.ml.cluster import GaussianMixture
@@ -72,7 +68,7 @@ _COVARIANCES = np.array(
 
 
 # The covariances already contain reg_covar, so it must not change the density again.
-@pytest.mark.parametrize("reg_covar", [0.0, pytest.param(1e-2, marks=_xfail("K-731"))])
+@pytest.mark.parametrize("reg_covar", [0.0, 1e-2])
 def test_given_parameters_match_sklearn(lunar, reg_covar):
     model = _fit(_blobs(), 3, reg_covar=reg_covar)
     model.weights_, model.means_ = _WEIGHTS.copy(), _MEANS.copy()
@@ -89,7 +85,6 @@ def test_given_parameters_match_sklearn(lunar, reg_covar):
     np.testing.assert_array_equal(_output(model, X, "predict"), expected.predict(X))
 
 
-@_xfail("K-731")
 def test_density_uses_the_fitted_parameters(lunar):
     X = _load("iris")
     model = _fit(X, 2)
@@ -199,7 +194,6 @@ def test_equal_points_get_the_covariance_reg_covar(lunar, reg_covar):
     np.testing.assert_array_equal(_output(model, X, "predict") == j, np.arange(90) >= 60)
 
 
-@_xfail("K-731")
 def test_density_of_equal_points(lunar):
     # log N(mean | mean, reg I) = -d/2 log(2 pi reg). Adding reg_covar once more would subtract
     # d/2 log 2 = 0.69.
@@ -221,12 +215,11 @@ def test_wrong_n_components(lunar, n_components):
     [
         ("cpu", 0.0, "iris", 2),
         ("cpu", 0.0, "blobs", 3),
-        # KMeans gives bad first centers.
-        pytest.param("cpu", 1e4, "iris", 2, marks=_xfail("K-671")),
+        ("cpu", 1e4, "iris", 2),
         ("cpu", 1e4, "blobs", 3),
         *(
-            pytest.param("gpu", offset, *case, marks=[pytest.mark.gpu, _xfail("K-224")])
-            for offset in (0.0, 1e4)  # with 1e4 then K-671
+            pytest.param("gpu", offset, *case, marks=pytest.mark.gpu)
+            for offset in (0.0, 1e4)
             for case in (("iris", 2), ("blobs", 3))
         ),
     ],
@@ -252,7 +245,7 @@ def test_float32_likelihood(lunar, device, offset, data, n_components):
 
 @pytest.mark.parametrize(
     "device",
-    [pytest.param("cpu", marks=_xfail("K-700")), pytest.param("gpu", marks=pytest.mark.gpu)],
+    ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)],
 )
 def test_float32_mean_of_many_samples(lunar, device):
     # The means are sums of the samples weighted by the responsibilities. Such a sum of numbers
