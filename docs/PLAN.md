@@ -174,7 +174,7 @@ Kiedy odejść od domyślnego effortu:
 - Agent nie jest sztywny: gdy skończy się limit jednego narzędzia, zadanie może wziąć drugi agent —
   zasady w AGENTS.md są wspólne. Wyjątek: etap P zostaw Claude Code (tryb planowania).
 
-Zadania faz szkicowych (F6–F9) dostaną agenta i effort przy rozpisywaniu w punkcie kontrolnym (R).
+Zadania faz szkicowych (F7–F9) dostaną agenta i effort przy rozpisywaniu w punkcie kontrolnym (R).
 
 ---
 
@@ -478,21 +478,29 @@ i iris, wine, diabetes z `sklearn.datasets` (tylko w testach).
 **Kryterium ukończenia fazy (M4):** każdy estymator z `ml/` ma testy wobec scikit-learn albo wzoru z publikacji i spełnia D-139 na CPU i GPU. K z tabeli są zamknięte, a `ml/` ma w STATUS.md §3
 co najmniej L2. Domyślny `pytest` mieści się w 2 min.
 
-### F6 — Dane  *(szkic)*
+### F6 — Dane
 
-`data/dataloader` (collate, splity vs `sklearn.model_selection`), `data/datasets` (testy `network`,
-checksumy, cache), `data/augmentation` (właściwości: kształty, zakresy, determinizm z seedem, odwracalność
-gdzie ma sens), `data/synthetic` (kształty, seedy, porównanie z `sklearn.datasets.make_*` gdzie analogiczne).
-W `data/datasets` dodać wspólne testy tabelaryczne pozostałych loaderów korzystających z `ArrayDataset` i `_maybe_shuffle` (Z-059, K-276).
-Na lokalnych danych sprawdzić `as_dataset=True`, powtarzalność tasowania przy stałym `random_state` i zachowanie par X/y na CPU i GPU.
-K-442: `load_cifar10` i `load_cifar100` przy niezgodnym MD5 wołają `_download` bez `expected_md5`, więc uszkodzony plik w cache zostaje.
-Przekazać oczekiwane MD5. Testy lokalne (bez sieci, `urlopen` podmienione): uszkodzony cache wymusza pobranie, a niepoprawna suma pobranego
-pliku daje `RuntimeError` przed rozpakowaniem i nie nadpisuje cache (Z-077).
-W `data/synthetic` naprawić K-225 (generatory kształtów na GPU, test z markerem `gpu`) oraz K-227–K-229 (wyjątki na CPU).
-K-030: zdecydować, czy wyeksportować `data/synthetic/train_test_split_interactions.py`. Reszta K-030 jest naprawiona w F1.1.
-K-059 (D-059): extra `data` (Pillow, SciPy, NLTK) w `pyproject.toml`, importy dalej leniwe, a brak pakietu daje błąd z poleceniem
-instalacji. Testy dla Olivetti, SVHN (`.mat`), `WordNetSynonyms`, `ImageDataset` i `CSVImageDataset`.
-Może iść równolegle z F3–F5 (zależy tylko od rdzenia).
+Zadania w kolejności wykonania. „T, N” to dwie sesje i dwa osobne commity, „T+N” jedna sesja i dwa commity. Kontrakt fazy to D-173 (`data/` i `tokenizer/`), a kontrolę wag w `ml/` opisuje D-174.
+Wyniki sondy i pomiary opisuje STATUS.md („Punkt kontrolny F5”, K-737–K-762 w §6).
+
+| ID | Typ | Zakres | Wyrocznia | K | Agent · effort |
+|---|---|---|---|---|---|
+| F6.0 | S | Archiwum F5: zamknięte wpisy F5 z STATUS.md i prompty F5 z PLAN.md §6 bez zmian do `docs/archive/F5.md` (Z-223) | wiersze przeniesione 1:1 (skrypt porównujący) | — | Codex · medium |
+| F6.1 | T+N | `ml`: `fit` z nieskończonym stanem modelu daje ValueError (Z-220, D-174) | stan po `fit` sprawdzony w teście, scikit-learn dla przypadków poprawnych | K-719 | Codex · high, C: Claude Code · high |
+| F6.2 | T+N | `tokenizer`: EM w Unigram bez zaniku małych prawdopodobieństw, scalanie BPE wewnątrz kawałków wzorca, stan przed treningiem | suma po wszystkich segmentacjach, obliczenia ręczne, własna prosta pętla BPE | K-737–K-740, K-762 | Codex · high, C: Claude Code · high |
+| F6.3 | T+N | `data/dataloader`: podziały i `compute_channel_mean_std` | `sklearn.model_selection`, NumPy w float64 | K-741–K-744, K-761 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F6.4 | T, N | `data/dataloader`: zbiory, collate, `DataLoader`, pobieranie całej partii naraz (Z-191). Osobny commit: extra `data` w `pyproject.toml` (D-059) | obliczenia ręczne, własne składanie partii w NumPy, własności | K-745–K-748 | Codex · high, C: Claude Code · high |
+| F6.5 | T, N | `data/augmentation`: `base.py`, obrazy, `mixup_batch` i `cutmix_batch`, zdjęcia z dysku na GPU | torch (`grid_sample`, `conv2d`), wzory, własności | K-750–K-753, K-755 (obrazy), K-757 | Codex · high, C: Claude Code · high |
+| F6.6 | T+N | `data/augmentation`: szeregi czasowe, tabele, tekst | wzory, NumPy, własności | K-749, K-754, K-755 (szeregi i tabele), K-756 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F6.7 | T, N | `data/synthetic`: 34 generatory i podział interakcji | definicja generatora, `sklearn.datasets.make_*` tam, gdzie jest odpowiednik, zgodność etykiet z danymi | K-030, K-225, K-227–K-229, K-758, K-759 | Codex · high, C: Claude Code · high |
+| F6.8 | T, N | `data/datasets`: loadery na lokalnych plikach, MD5, cache, adresy, formaty, `WordNetSynonyms` | małe pliki utworzone w teście, `sklearn.datasets` dla zbiorów z pakietu | K-059, K-442, K-760, Z-059, Z-077 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F6.9 | R | Punkt kontrolny F6 → rozpisanie F7 | | | Claude Code · xhigh |
+
+**Zależności:** F6.0 pierwsze (krótszy STATUS.md). F6.1 i F6.2 nie zależą od siebie ani od dalszych zadań. F6.3 → F6.4 (te same pliki `utils.py`, statystyki w `DataLoader`). F6.4 → F6.5 (`ApplyToXY`, extra `data` z Pillow). F6.5 → F6.6 (losowanie na hoście w `data/augmentation/utils.py`).
+F6.7 i F6.8 nie zależą od F6.3–F6.6.
+
+**Kryterium ukończenia fazy:** każda publiczna klasa i funkcja z `data/` i `tokenizer/` ma test wobec wyroczni albo własności i spełnia D-173 na CPU i GPU. K z tabeli są zamknięte, a `data/` i `tokenizer/` mają w STATUS.md §3 co najmniej L2.
+`pytest -n 4 --dist loadfile` mieści się w 2 min (D-175).
 
 ### F7 — Zoo modeli i rzeczy zaawansowane  *(szkic)*
 
@@ -529,6 +537,8 @@ Maska przyczynowa w kernelu GPT-2 i LLaMA (Z-165): przy zadaniu zoo NLP `CausalS
 w każdej warstwie i każdym forwardzie. Dla dowolnych T, S i `start_pos` jest to wycinek `make_causal_mask(max(S, start_pos + T))[..., start_pos:start_pos + T, :S]`.
 Maska jest wspólna, więc kernel jej nie modyfikuje. Test: wynik i gradient bez zmian dla T = S, T ≠ S i `start_pos` > 0 (cache KV), na CPU i GPU.
 Pomiar kroku małego GPT-2 przed i po, bo M1–M3 tego kernela nie używają.
+Odczyty hosta w detekcji (Z-191): `nms_xyxy` i `build_targets_per_scale` (`train/models/detection/utils.py`) czytają host kilka razy na ramkę, a wystarczy jedno przeniesienie na początku. Zrobić w zadaniu detekcji (D-147), z pomiarem przed i po na CPU i GPU.
+Bez pomiaru F5.10, tylko z lektury kodu. Wynik ma zostać ten sam, także przy równych wynikach ramek.
 Normalizacje jako jeden węzeł (Z-176): gdy mierzony model zoo używa `GroupNorm`, `InstanceNorm` albo `RMSNorm` (dziś `RMSNorm` w `train/models/nlp/llama.py`),
 zmierz ich udział w kroku (`scripts/benchmark.py --profile`). Przy udziale od ok. 10% zrób zadanie T+N: `GroupNorm` i `InstanceNorm` przez prywatne `_affine_normalize`
 (`nn/layers/_normalization.py`, F4.10e), a `RMSNorm` z własnym wzorem, bo nie odejmuje średniej. Testy ochronne jak dla LayerNorm w F4.10e (hooki, `autocast`, `checkpoint`, kary).
@@ -750,7 +760,7 @@ Punkt kontrolny po {fazie Fx | zadaniu ID}. Typ R: nie edytuj kodu biblioteki an
 
 1. Przeczytaj docs/STATUS.md, docs/PLAN.md i `git log` od ostatniego punktu kontrolnego.
    Uruchom `pytest`, `pytest -m "slow and not gpu and not network"` (oraz `pytest -m gpu`, jeśli CuPy jest dostępne) i zbierz statystyki:
-   passed / failed / xfailed per obszar, czas domyślnego `pytest` (budżet < 2 min) oraz
+   passed / failed / xfailed per obszar, czas `pytest -n 4 --dist loadfile` (budżet < 2 min, D-175) oraz
    `ruff check lunarlearn --statistics` (trend vs poprzedni punkt kontrolny).
 2. Oceń:
    - co osiągnięto vs kryteria fazy i kamienia milowego;
@@ -1764,10 +1774,486 @@ Dodatkowo:
 Commit po akceptacji: "plan: checkpoint F5". Commity K-733–K-736 i Z-219 z początku zadania mają format "F5.10: …" i powstają wcześniej.
 ```
 
+### Faza F6
+
+Wspólne dla promptów tej fazy:
+- Kontrakt `data/` i `tokenizer/` to D-173 (STATUS.md §4), decyzja właściciela. Nie projektuj go od nowa. Jeśli kod lub test wymaga odstępstwa, zatrzymaj się i opisz warianty.
+- K wymienione w promptach są potwierdzone uruchomieniem w sondzie F5.10 („Punkt kontrolny F5” w STATUS.md). Nie uruchamiają punktu 5 szablonu §5.1. Zatrzymaj się dopiero przy nowej przyczynie, której prompt nie wymienia.
+- Moduły `data/` nie mają prawie testów, więc pojawią się dalsze błędy. W zadaniu T zapisz je jako K i oznacz xfail. W T+N drobny błąd tej samej klasy napraw od razu, a w STATUS.md dopisz K.
+- Błędy często zasłaniają się kolejno. Zasłonięte przypadki sprawdź na kopii pakietu poza repo z tymczasową poprawką. W xfail podaj K, które zatrzymuje test jako pierwsze, a w komentarzu następne.
+- Losowość na hoście (D-173 pkt 2). W `lunarlearn/data/` parametry losuje globalny generator NumPy (`np.random`), który ustawia `backend.set_seed` także na GPU, a `random_state` tworzy lokalny `np.random.RandomState`. Bez `xp.random`.
+  Wyjątek: kolejność próbek w `DataLoader` zostaje z generatora backendu, bo od niej zależą zapisane wyniki M1–M3.
+- Test losowej transformacji nie porównuje z wartością zwróconą przez kod. Sprawdza ją przez wymuszony parametr (np. `p=1` i zakres zwinięty do punktu), własność (kształt, zakres, odwracalność, niezmiennik) albo wyrocznię z tymi samymi parametrami.
+  Statystyki wielu losowań porównuj z tolerancją z rozkładu i opisz ją w komentarzu.
+- Każda publiczna klasa i funkcja ma też test `gpu` w float32: wynik jak na CPU, urządzenie wyniku według D-173, dane wejściowe niezmienione. Jedną tabelę przypadków uruchamiaj na obu urządzeniach zamiast pisać osobne testy.
+- Testy nie łączą się z siecią i nie zapisują poza `tmp_path`. Test, który pobiera dane, ma marker `network`.
+- `sklearn`, `torch` i `scipy.stats` tylko w testach. Małe dane. Nowe testy jednego zadania dodają do `pytest -n 4 --dist loadfile` najwyżej ok. 4 s, a przypadek dłuższy niż ok. 2 s oznacz `slow`.
+- Każde T i T+N kończy kontrola czułości (§5.1 pkt 4a). Prompt podaje zmiany, które muszą dać porażkę. W raporcie i STATUS.md podaj listę zepsutych wersji i testów, które je wykryły.
+- Zadanie T+N to jedna sesja i dwa commity z tym samym numerem: najpierw testy bez zmian w kodzie biblioteki, potem naprawa.
+- Na końcu N i T+N uruchom `pytest -n 4 --dist loadfile`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Wolne testy CPU według AGENTS.md §7. Uzupełnij angielskie docstringi zmienianych klas: cel, wzór, kształty, zakres wartości, typ i urządzenie wyniku, wyjątki.
+- Optymalizacje (AGENTS.md §6.1a, D-147): osobny commit `<ID>: speed up …`. Czasy w promptach to pomiary z sondy (i5-4460, GTX 1060), a nie kryteria. Punkty bez czasu nie były mierzone, więc rozstrzyga je Twój pomiar.
+
+#### F6.0 — archiwum F5 (S)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F6.0 (typ S — porządki, Z-223, D-175). Nie zmieniaj kodu biblioteki ani testów. Jeden commit.
+Przenieś zamknięte wpisy F5 bez zmian do nowego pliku docs/archive/F5.md, tak jak zrobiło to F5.0 dla F4 (`git show fab322d --stat` i docs/archive/F4.md).
+Agent czyta STATUS.md na starcie każdego zadania, a ma on ponad 2100 linii, z czego ponad połowa to zamknięta historia F5.
+
+1. Układ docs/archive/F5.md jak w docs/archive/F4.md: tytuł „# Archiwum fazy F5”, wstęp (wpisy przeniesione bez zmian po punkcie kontrolnym F5.10; nie trzeba go czytać na starcie; zajrzyj, gdy prompt albo wpis odsyła do zamkniętego K, Z lub zadania z F5), potem cztery sekcje:
+   - „## STATUS.md §1 — weryfikacje i przeglądy”: sekcje `###` z §1 od „F5.9 — `recommender`: SGD na mini-partiach” do „F5.0 — archiwum F4 i pytest-xdist”, w obecnej kolejności. W STATUS.md §1 zostają: tabela na górze, „Punkt kontrolny F5 (F5.10)”, „Punkt kontrolny F4 (F4.11)” i wszystko pod nim;
+   - „## STATUS.md §6 — naprawione problemy”: nagłówek tabeli i wszystkie wiersze ze statusem `naprawione (…)`, `zamknięte` albo akceptowane na stałe (K-725). Wiersze `otwarte`, `częściowo naprawione` i `zamrożone` zostają;
+   - „## STATUS.md §8 — rozpatrzone propozycje”: nagłówek tabeli i wiersze Z, których zadanie jest wykonane albo które odrzucono. Zostają Z, których status wskazuje zadanie jeszcze niewykonane (F6.x, szkice F7–F9, W), np. Z-165, Z-170, Z-176, Z-184, Z-191, Z-197, Z-218 i Z-220–Z-222. W razie wątpliwości wiersz zostaje;
+   - „## PLAN.md §6 — prompty”: cała sekcja „### Faza F5” z PLAN.md §6, od nagłówka do linii przed „### Faza F6”.
+2. Wpisy przenoś bajt w bajt. Dziennik decyzji (§4), tabele §3 i §4 w PLAN.md oraz §7 PLAN.md zostają.
+3. Skróć wiersze „Następne zadanie” i „Testy” w tabeli STATUS.md §1 oraz linię „Ostatnia aktualizacja” do stanu bieżącego. Usuwaną z nich historię F5 przenieś dosłownie na początek pierwszej sekcji archiwum.
+4. Odesłania: „Prompty zamkniętych faz” w PLAN.md §6 i „Zamknięte wpisy” w STATUS.md §6 i §8 (dopisz „F5 w `docs/archive/F5.md`”), AGENTS.md §2 (archiwa F0–F5). W pozostałej części STATUS.md i PLAN.md dopisz „(docs/archive/F5.md)” tylko tam, gdzie odesłanie przestało działać.
+5. Weryfikacja przed commitem (skrypt w katalogu tymczasowym, poza repo): każda usunięta linia (`git diff`) występuje w docs/archive/F5.md tyle samo razy, poza zmienionymi odesłaniami i skróconymi wierszami z pkt 3; liczba linii otwierających i zamykających bloki kodu w PLAN.md i docs/archive/F5.md jest parzysta;
+   nagłówki „### Faza F6”, „### Dalej” i §7 są na miejscu; `git diff --stat` pokazuje tylko AGENTS.md, docs/STATUS.md, docs/PLAN.md i docs/archive/F5.md. W raporcie podaj liczby linii STATUS.md i PLAN.md przed i po.
+STATUS.md: krótka sekcja „### F6.0 — archiwum F5” nad „Punkt kontrolny F5 (F5.10)”, „Następne zadanie” → F6.1, Z-223 → wdrożona. Uruchom `pytest -n 4 --dist loadfile` i `ruff check lunarlearn tests`.
+Wynik ma być taki jak w F5.10 (16 143 passed, ruff 33), bo kod się nie zmienia.
+Commit: "F6.0: archive closed F5 entries".
+```
+
+#### F6.1 — nieskończony stan modelu po `fit` w `ml` (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F6.1 (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-139, D-156, D-159, D-167, D-174, K-719 i punkt „K-719” w „Punkt kontrolny F5”.
+Zakres testów: tests/ml/ (wspólna tabela przypadków w nowym pliku tests/ml/test_nonfinite_state.py). Zakres naprawy: lunarlearn/ml/.
+
+Kontrakt (D-174): `fit` (i `partial_fit`), które kończy się nieskończonym stanem modelu (NaN albo inf w wagach, średnich, składowych, czynnikach), zgłasza `ValueError`. Komunikat podaje klasę, atrybut i radę: przeskaluj dane, zmniejsz `lr`, użyj float64.
+Po błędzie świeży obiekt daje przy `predict` i `transform` RuntimeError jak przed `fit`. Obiekt dopasowany wcześniej zachowuje poprzedni model.
+Wyjątek: GaussianNB z wariancją 0 daje NaN dopiero w prawdopodobieństwach, jak scikit-learn (D-167), i `fit` tego nie zgłasza. Średnia albo wariancja, która sama jest nieskończona, jest błędem także tam.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają, oznacz xfail(strict=True, reason="K-719").
+1. Cechy × 1e20 w float32, CPU i `gpu`: LinearRegression, Ridge, Lasso, ElasticNet, LogisticRegression, GaussianNB, PCA, IncrementalPCA, LDA, KMeans, MiniBatchKMeans, GaussianMixture. Dziś pierwsze siedem (na GPU także IncrementalPCA i LDA) kończy bez wyjątku, a trzy klastrowania dają
+   niejasny `ValueError: probabilities contain NaN`. Każda ma dać ten sam rodzaj błędu z nazwą klasy. LDA na CPU daje dziś `LinAlgError`: też ValueError. NaN i inf w samych danych dalej zgłasza wspólna kontrola wejścia, z dotychczasowym komunikatem.
+2. Rozbieżny trening na zwykłych danych: LogisticRegression (`lr=1e3`, cechy rzędu 100), LinearSVC i LinearSVR (`lr` > 2/`reg`), MatrixFactorization (`lr=0.1`, jedna partia 2000 ocen, oceny rzędu 300), BiasedMF (`lr=0.5`, oceny rzędu 300).
+3. Drugi `fit`, który się nie udaje, po udanym pierwszym: predykcje takie same jak przed nim. Pierwszy nieudany: RuntimeError w `predict`.
+4. Brak fałszywych błędów: GaussianNB z jedną próbką i z cechą stałą w klasie (D-167), cechy × 1e15 w float64 i cechy × 1e-20 w float32 dla klas, które dziś dają tam skończony stan. Listę ustal uruchomieniem.
+5. Test pilnujący kompletności: każdy publiczny estymator z `lunarlearn.ml` jest w tabeli albo na jawnej liście wyjątków z powodem (np. drzewa, KNN i skalery, których stan to wartości z danych).
+Kontrola czułości: kontrola tylko pierwszego atrybutu, kontrola tylko NaN bez inf, kontrola po nadpisaniu poprzedniego modelu, pominięta w `partial_fit`, pominięty bias, wyjątek dla GaussianNB rozszerzony na średnie.
+
+COMMIT 2 — naprawa. Jedna funkcja w ml/base.py, np. `_check_finite_state(estimator, **arrays)`, wzorowana na `_check_finite`. Zbiera warunek ze wszystkich tablic w jedną wartość i robi jeden odczyt hosta na `fit`. Wołają ją klasy z tabeli na końcu `fit`, przed przypisaniem stanu.
+Tam, gdzie trening zmienia wagi w miejscu, sprawdź wynik i przy błędzie przywróć poprzednie referencje. Nie sprawdzaj w pętli treningu. KMeans, MiniBatchKMeans i GaussianMixture muszą zgłosić błąd przed losowaniem centrów z nieskończonych odległości.
+Zmierz `fit` LinearRegression i GaussianNB przed i po (1000 × 20, CPU i GTX 1060). Wpis w STATUS.md: tabela klasa → komunikat.
+```
+
+##### F6.1-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F6.1 na gałęzi rework: nieskończony stan po `fit` w `ml` (K-719, D-174). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F6” w §6 i prompt F6.1. Zakres: commity z `git log --oneline --grep="^F6.1:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Każdy estymator z `lunarlearn.ml` na cechach × 1e10, 1e15, 1e20 i 1e30 w float32 i float64, CPU i GTX 1060: `fit` daje skończony stan zgodny ze scikit-learn w float64 albo ValueError, nigdy po cichu złe wagi.
+2. Fałszywe błędy: poprawne modele ze skrajnymi, ale skończonymi wagami.
+3. Stan po nieudanym `fit` i `partial_fit`: poprzedni model, `score`, ponowny udany `fit`.
+4. Koszt kontroli na GPU i liczbę odczytów hosta w `fit`.
+```
+
+#### F6.2 — `tokenizer`: Unigram i BPE (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F6.2 (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-173 (pkt 8 i 10), K-737–K-740 i K-762.
+Zakres testów: tests/tokenizer/. Zakres naprawy: lunarlearn/tokenizer/.
+
+Kontrakt:
+- Unigram. Krok E liczy oczekiwane liczności dokładnie dla każdej długości zdania: P(s) = Σ po segmentacjach Π p(kawałek), a E[c(w)] = Σ α_i·p(w)·β_j / P(s). Log-wiarygodność to log P(s), bez dodawania stałej. Zdanie bez żadnej segmentacji nie daje liczności.
+- Trening Unigram na napisie dzieli go na zdania po `.`, `!`, `?` i na końcach linii, ale zachowuje znaki przestankowe przy zdaniu. `decode(encode(x))` odtwarza tekst z tymi znakami.
+- BPE z `regex_pattern` liczy pary i scala tylko wewnątrz kawałków, w treningu i w `encode`, jak GPT-2 i `tiktoken`. Bez wzorca cały tekst to jeden kawałek, więc wynik się nie zmienia.
+- BPE `characters` ze wzorcem startuje od znaków, a nie od całych słów (K-762), więc nieznane słowo złożone ze znanych znaków koduje się i dekoduje bez `<unk>`.
+- `encode` przed treningiem albo `load` daje RuntimeError z radą. Dotyczy to Unigram i BPE `characters`. BPE `bytes` też wymaga `train` albo `load`, bo bez nich `decode` nie zna symboli.
+- `type` spoza listy → ValueError. Nieznany znak bez tokenów specjalnych → ValueError ze znakiem i radą (`add_special_tokens=True`), a nie `KeyError`. Dotyczy obu klas: Unigram zwraca dziś po cichu numer 0.
+- `train` nic nie drukuje. Nowy argument `UnigramTokenizer.train(..., verbose=False)` włącza dzisiejsze komunikaty.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają, oznacz xfail(strict=True) z właściwym K. Istniejących testów nie zmieniaj. Jeśli któryś przeczy kontraktowi, zatrzymaj się i opisz go.
+1. K-737: `forward_backward` wobec wyliczenia wszystkich segmentacji w teście (`fractions` albo float64) dla zdań do ok. 12 znaków i kilku słowników. Zdanie 200 znaków: suma E[c(w)]·długość(w) = liczba znaków, a log-wiarygodność równa `forward_logprob`. Także zdanie, którego P(s) jest mniejsze od najmniejszej liczby float64.
+2. EM: log-wiarygodność na stałym słowniku (bez przycinania) nie maleje między krokami, także dla długich zdań. Mały korpus długich zdań: po treningu jest wyższa niż przy jednakowych prawdopodobieństwach.
+3. K-738: znaki `.`, `!` i `?` w słowniku, cykl encode/decode na tekście z wieloma zdaniami, lista zdań i napis dają ten sam zbiór znaków.
+4. K-739: `merges` i `encode` wobec prostej pętli BPE napisanej w teście (lista kawałków, `Counter` par wewnątrz kawałków), oba typy, oba tryby (`naive`, `heap`), wzorce `wordpunct` i `gpt2`. Na danych bez remisów porównuj całe `merges`, a przy remisach liczności scalonych par.
+   Żaden symbol po treningu nie przechodzi przez granicę kawałka. Bez wzorca wynik jest taki jak dotąd (porównanie z tą samą pętlą na jednym kawałku).
+5. K-762: `characters` ze wzorcem, „the dog sat” po treningu na tekście bez „dog”, ale ze wszystkimi jego znakami, wraca z `decode` bez zmian.
+6. K-740: błędy według kontraktu, brak wydruku (`capsys`), `verbose=True` drukuje.
+7. Zapis i odczyt: te same `encode` i `decode` dla obu klas i obu silników wzorca, z tokenami specjalnymi i bez. Plik zapisany przed tym zadaniem wczytuje się bez błędu (plik o starym formacie zbuduj w teście).
+Kontrola czułości: 1e-12 w mianowniku, 1e-12 w logarytmie, β liczone bez ostatniego znaku, liczenie par przez granicę tylko w treningu i tylko w `encode`, scalanie od najczęstszej pary zamiast najniższej rangi w `encode`, znaki przestankowe usuwane, `freq_threshold` pominięty w trybie `heap`.
+
+COMMIT 2 — naprawa według kontraktu.
+- Unigram: algorytm forward–backward w logarytmach albo ze skalowaniem. Obie wersje są poprawne, więc rozstrzyga czytelność i czas. Kopia w logarytmach dała w sondzie na Tiny Shakespeare (30 tys. znaków, słownik 500) log-wiarygodność −2,04 na znak zamiast −6,87. Powtórz ten pomiar i podaj czas przed i po.
+- BPE: korpus jako lista kawałków. Kawałki się powtarzają, więc trzymaj licznik różnych kawałków i ich liczności. Upraszcza to też tryb `heap`, w którym liczności przelicza się dziś po każdym scaleniu na całym korpusie. Zmierz trening na ok. 100 tys. znaków przed i po. Wybór przy remisach ma zostać deterministyczny.
+- Tokenizery z `regex_pattern` wytrenowane wcześniej trzeba wytrenować od nowa: opisz to w docstringu `load` i w STATUS.md.
+```
+
+##### F6.2-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F6.2 na gałęzi rework: `tokenizer` (K-737–K-740, K-762, D-173). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F6” w §6 i prompt F6.2. Zakres: commity z `git log --oneline --grep="^F6.2:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Unigram na losowych słownikach i zdaniach wobec własnego wyliczenia segmentacji, zdania 1–5000 znaków. Trening na kilku korpusach: log-wiarygodność na znak i liczba tokenów wobec wersji sprzed F6.2.
+2. BPE wobec własnej pętli na losowych tekstach, wszystkie wzorce z `PRESETS`, znaki spoza ASCII, puste i jednoznakowe kawałki, tekst bez dopasowania wzorca.
+3. Cykl encode/decode na dłuższym tekście z cudzysłowami, emoji i wieloma odstępami, dla wszystkich typów i wzorców zachowujących odstępy.
+4. Czas treningu i kodowania dla 1 mln znaków.
+5. `examples/` i `data/dataloader` korzystające z tokenizerów: czy dalej działają.
+```
+
+#### F6.3 — podziały danych i statystyki kanałów (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F6.3 (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-173 (pkt 1–5), K-741–K-744 i K-761.
+Zakres testów: tests/data/dataloader/test_split.py i test_utils.py (nowe). Zakres naprawy: lunarlearn/data/dataloader/split.py, utils.py i `_normalize_array` w dataloader.py.
+Wyrocznia: `sklearn.model_selection` (`train_test_split`, KFold, StratifiedKFold, ShuffleSplit, StratifiedShuffleSplit), dla statystyk NumPy w float64.
+
+Kontrakt (D-173): podziały zwracają indeksy NumPy int64, na CPU i GPU. `random_state` tworzy lokalny generator i nie zmienia globalnego. `None` losuje z globalnego generatora NumPy. Rozmiary i liczności klas są jak w scikit-learn, a same wylosowane indeksy nie muszą.
+Zmienia to wyniki przy tym samym `random_state`. Jest to zaakceptowane.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają, oznacz xfail(strict=True) z właściwym K.
+1. K-741: globalny stan `np.random` (i CuPy, `gpu`) po podziale z `random_state` taki sam jak przed. Ten sam `random_state` daje ten sam podział, a kolejne podziały ShuffleSplit są różne. `random_state=None` po `set_seed` jest powtarzalne. Obejmij wszystkie pięć klas i funkcji oraz `random_split`.
+2. K-742 (`gpu`): indeksy są NumPy, `split_dataset_by_indices(ds, *train_test_split_indices(...))` i `random_split` działają na GPU, a tablicę CuPy i `Tensor` da się nimi indeksować.
+3. Rozmiary wobec scikit-learn: `test_size` ułamek (test = sufit, trening = podłoga), liczba, `None`, `np.float32(0.2)`, `np.int64(5)`; `train_size` w ShuffleSplit także bez `test_size`; n = 2, 3, 61, 100. Ułamek poza (0, 1), za duża liczba i pusty zbiór → ValueError.
+4. K-761: `shuffle=False` bierze do testu ostatnie próbki, jak scikit-learn (dziś pierwsze, co przy danych w czasie oznacza trening na przyszłości). `shuffle=False` razem ze `stratify` → ValueError. Podział warstwowy ma dokładnie żądany rozmiar: dziś 3 próbki z 10 klas dają 10, a `test_size=0.2` z 71 próbek 14 zamiast 15.
+5. Podział warstwowy: liczności klas wobec scikit-learn na kilku rozkładach (przy remisie zaokrąglenia dowolna klasa, ale suma i różnica najwyżej 1). Klasa z jedną próbką, mniej próbek testowych albo treningowych niż klas, NaN w `stratify` → ValueError. Etykiety int, ujemne, `Tensor` i CuPy.
+6. K-743: StratifiedKFold bez `shuffle` daje te same zbiory co scikit-learn, a z `shuffle` te same liczności na fold i klasę. 5 klas po 6 próbek w 4 foldach: rozmiary 8, 8, 7, 7. `n_splits` większe od liczności każdej klasy → ValueError. Większe od najmniejszej, ale nie od każdej → `UserWarning`.
+7. Własności dla każdej klasy: trening i test rozłączne, w KFold i StratifiedKFold każda próbka w teście dokładnie raz, foldy walidacyjne rosnąco.
+8. K-744: `compute_channel_mean_std` wobec NumPy w float64: N(1000, 1), 3000 próbek 3×8×8, float32 i uint8, `channel_dim` 0 i −1, `max_samples`, `get_x`, próbki różnych rozmiarów. Dziś odchylenie to 1,03; 1,71; 1,46 zamiast 1,00. NaN i inf → ValueError. Pusty zbiór → ValueError.
+   `DataLoader(normalize=True)` w backendzie float64 zwraca float64 (dziś float32).
+Kontrola czułości: ziarno globalnego generatora, `round` zamiast sufitu, test z początku, reszta klas zawsze w pierwszych foldach, wariancja z sum w float32, wariancja z n − 1, dzielenie przez liczbę próbek zamiast pikseli, ten sam podział w każdym kroku ShuffleSplit.
+
+COMMIT 2 — naprawa. Jedna funkcja generatora dla `split.py` i `random_split`, jedna funkcja przydziału liczności klas (największe reszty). StratifiedKFold: przydziel klasę do foldów tak jak scikit-learn (posortowane etykiety, `y_order[i::n_splits]`). Wykonuj to w NumPy, bez pętli po próbkach.
+Statystyki: średnia i wariancja łączone próbka po próbce w float64 na hoście, n = n₁ + n₂, δ = μ₂ − μ₁, M₂ = M₂₁ + M₂₂ + δ²·n₁n₂/n. Wynik jak dotąd na aktywnym urządzeniu, w typie backendu. Próbkę na GPU sprowadź do sum na jej urządzeniu, zamiast kopiować ją na host. Zmierz epokę liczenia statystyk dla 20 tys. × 3×32×32 przed i po.
+Sygnatury i typy zwracane w docstringach i adnotacjach popraw na NumPy (dziś `backend.xp.ndarray` czytane przy imporcie). Na końcu uruchom też wolne testy CPU.
+```
+
+##### F6.3-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F6.3 na gałęzi rework: podziały i statystyki w `data/dataloader` (K-741–K-744, K-761, D-173). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F6” w §6 i prompt F6.3. Zakres: commity z `git log --oneline --grep="^F6.3:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Losowe n, rozkłady klas, `test_size` i `n_splits` (ok. 1000 konfiguracji) wobec scikit-learn: rozmiary, liczności, te same przypadki błędów.
+2. Równomierność: czy każda próbka trafia do testu z tą samą częstością.
+3. Statystyki na danych o skrajnych skalach (1e-6, 1e6), z dużym przesunięciem i na 100 tys. próbek.
+4. Użycie indeksów z `DataLoader`, `SubsetDataset`, `ml` i `Tensor` na CPU i GTX 1060.
+```
+
+#### F6.4 — zbiory, collate i `DataLoader` (T)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F6.4 (typ T — tylko testy, z jednym osobnym commitem w pyproject.toml). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-059, D-173 (pkt 1, 3, 6, 7 i 10), K-745–K-748 i Z-191.
+Zakres: lunarlearn/data/dataloader/datasets.py, collate.py, dataloader.py i utils.py → tests/data/dataloader/ (nowe test_datasets.py i test_collate.py, dopisane przypadki w test_dataloader.py). `ImageDataset` i `CSVImageDataset` z transformacjami na GPU obejmuje F6.5.
+
+COMMIT 1 — "F6.4: add the data extra": w pyproject.toml extra `data` = pillow, scipy, nltk (D-059, K-059), a w extra `dev` dodatkowo pillow. Zainstaluj pillow w lokalnym środowisku `lunarlearn`. Testy zdjęć zaczynaj od `pytest.importorskip("PIL")`, bo na podzie pillow pojawi się dopiero po następnym `setup`.
+
+COMMIT 2 — testy:
+1. Każda publiczna klasa zbioru z `lunarlearn.data.dataloader`: długość, pierwsza i ostatnia próbka, kształty, typy (tokeny int64, liczby zmiennoprzecinkowe w typie z danych), `to_tensor`, dane użytkownika bez zmian. Pliki (txt, csv, jsonl, foldery, zdjęcia) twórz w `tmp_path`.
+   Brak pliku albo kolumny, pusty folder → czytelny błąd.
+2. K-745: różne długości X i Y w ArrayDataset, kolumn w DictDataset, etykiet i tekstów w TextLabelDataset → ValueError w konstruktorze, z obiema długościami w komunikacie. Dziś błąd pojawia się dopiero przy odczycie próbki.
+3. K-746: MixedDataset po `set_seed` daje tę samą sekwencję, `sampling_probs` zgodne z częstością (tolerancja z rozkładu dwumianowego), zerowe prawdopodobieństwo nigdy nie jest losowane, zła liczba, ujemne albo zerowa suma → ValueError.
+4. K-747: TextFileDataset z `drop_last=False` obejmuje koniec tekstu: 23 tokeny przy `block_size=5` dają pięć okien, ostatnie z 3 tokenami. Ustal też wynik dla `next_token=True` i `stride` mniejszego od bloku: każdy token poza pierwszym jest celem co najmniej raz.
+   `drop_last=True` bez zmian. PackedSequenceDataset sprawdź tą samą tabelą.
+5. K-748: namedtuple przechodzi przez collate, `to_backend` i zamianę na `Tensor` jako ten sam typ. `SequenceDataset(truncate=False)` z za długim ciągiem → ValueError z długością i `max_len`. `normalize=True` ze strumieniem bez `mean` i `std` → ValueError, który mówi o statystykach.
+   `CacheDataset(copy=True)` chroni cache przed zmianą tablicy w próbce, a docstring `copy=False` ostrzega. `ApplyToXY` importuje się z `lunarlearn.data.augmentation` i działa w AugmentedDataset na próbkach (x, y).
+6. Collate: dict zachowuje kolejność kluczy pierwszej próbki (dziś `set`, więc kolejność zależy od przebiegu Pythona). Brakujący klucz, None w części próbek, napisy, skalary, tablice różnej długości, zagnieżdżenia. Każda funkcja `collate_*`: dopełnienie, maski, długości i przesunięcie etykiet wobec wyliczenia w teście.
+7. DataLoader: partie wobec własnego składania w NumPy dla rozmiarów 1, 7, n i większych od n, `drop_last`, `shuffle` (każda próbka raz na epokę, ta sama kolejność po `set_seed`), strumień, własny `collate_fn`, `normalize` dla próbek, krotek i słowników, `channel_dim` 1 i −1.
+   `gpu`: wynik na GPU, dane uint8 bez `normalize` zostają uint8.
+8. Testy ochronne przed optymalizacją w F6.4N: ArrayDataset, SubsetDataset nad nim, `to_tensor=True`, tablice o typach uint8, int64, float16, float32 i float64, X bez cech (n,), Y skalarne i one-hot. Klasa użytkownika, która dziedziczy po ArrayDataset i zmienia `__getitem__`, dostaje wywołanie swojej metody dla każdej próbki.
+   Zmiana `loader.mean` między epokami i przełączenie CPU/GPU między epokami działają.
+Kontrola czułości: sprawdzanie długości pominięte dla jednej kolumny, `random` zamiast generatora NumPy, koniec tekstu gubiony, klucze w odwrotnej kolejności, maska dopełnienia odwrócona, etykiety LM bez przesunięcia, `drop_last` ignorowane w strumieniu, partia pobrana bez `__getitem__` podklasy, `mean` zapamiętane na stałe.
+```
+
+#### F6.4N — naprawa zbiorów, collate i `DataLoader`
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F6.4N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F6” w §6.
+Napraw: K-745–K-748 i pozostałe K z xfaili F6.4. Kontrakt: D-173 i prompt F6.4. Zakres zmian: lunarlearn/data/dataloader/ i lunarlearn/data/augmentation/__init__.py (eksport `ApplyToXY`).
+- Kontrole długości rób w konstruktorze jedną wspólną funkcją z `utils.py`. PairedDataset już to sprawdza, więc przenieś go na nią.
+- Namedtuple: `type(x)(*pola)`, gdy typ ma `_fields`, w jednej funkcji pomocniczej używanej przez `_collate`, `to_backend` i `_to_tensor_tree`.
+- `_collate` dla słowników: kolejność kluczy pierwszej próbki, potem nowe klucze w kolejności pojawienia się.
+- `_try_stack_np` i `_try_stack` łapią każdy wyjątek. Zawęź je do niezgodnych kształtów, żeby inne błędy były widoczne.
+- Wspólny krok partii w `DataLoader.__iter__` (collate, przeniesienie, normalizacja, `Tensor`) jest w kodzie trzy razy. Zostaw jedną metodę.
+- Kolejność próbek (`backend.xp.random.permutation`) zostaje bez zmian.
+Optymalizacja (Z-191), osobny commit "F6.4N: speed up …":
+  - cała partia jednym indeksowaniem, gdy zbiór to potrafi, a `collate_fn` jest domyślne: prywatna metoda zbioru (np. `_get_batch(indices)`) w ArrayDataset i SubsetDataset nad takim zbiorem. Metodę omijaj, gdy podklasa zmienia `__getitem__`. Wynik identyczny z obecnym co do wartości i typów.
+    Pomiar z sondy, epoka 20 tys. × 3×32×32, partia 128: CPU 251 → 102 ms, GTX 1060 255 → 194 ms, z `normalize` 489 → 333 i 327 → 248 ms;
+  - `mean` i `std` na urządzeniu zamieniaj raz, a ponownie tylko po zmianie wartości, urządzenia albo typu.
+Zmierz też epokę MNIST z examples i partię 32, żeby mała partia nie straciła.
+```
+
+##### F6.4N-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F6.4 (testy) i F6.4N (naprawa) na gałęzi rework: zbiory, collate i `DataLoader`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F6” w §6 i prompty tego zadania.
+Zakres: commity z `git log --oneline --grep="^F6.4:"` i `git log --oneline --grep="^F6.4N:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Partie przed i po F6.4N bitowo takie same dla losowych zbiorów, typów i rozmiarów partii, na CPU i GTX 1060. Krótki trening MLP z tym samym ziarnem daje te same wagi.
+2. Szybka ścieżka: podklasy ArrayDataset, SubsetDataset nad SubsetDataset, AugmentedDataset i CacheDataset nad ArrayDataset, indeksy ujemne i NumPy.
+3. Wszystkie `collate_*` na partiach z pustym ciągiem, jedną próbką i różnymi zestawami kluczy.
+4. Pamięć: `DataLoader` nie trzyma poprzednich partii ani kopii całego zbioru na GPU.
+```
+
+#### F6.5 — augmentacja obrazów (T)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F6.5 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-173 (pkt 1–4 i 9), K-750–K-753, K-755, K-757 i Z-191.
+Zakres: lunarlearn/data/augmentation/base.py, image.py i pomocniki obrazów z utils.py, `ImageDataset` i `CSVImageDataset` z transformacjami → tests/data/augmentation/test_base.py, test_image.py i test_image_utils.py.
+
+Kontrakt obrazów (D-173): wejście (C, H, W) z NumPy albo CuPy. uint8 jest zamieniane na [0, 1] przez dzielenie przez 255, inne typy całkowite i bool → ValueError. Wynik ma zawsze typ backendu, także gdy transformacja nie została wylosowana, żeby partia miała jeden typ i skalę.
+Wynik jest na urządzeniu wejścia, niezależnie od aktywnego backendu. Wejście nie jest zmieniane.
+
+1. Wspólna tabela wszystkich publicznych transformacji obrazu: kształt, typ, urządzenie, wejście bez zmian, `p=0` daje sam obraz po zamianie typu, powtarzalność po `set_seed`, te same wartości na CPU i GPU przy tym samym ziarnie (`gpu`), C = 1 i 3, obraz niekwadratowy.
+   K-750: wynik dla uint8 równy wynikowi dla tego samego obrazu podzielonego przez 255. K-757 (`gpu`): próbka NumPy przy aktywnym GPU wraca jako NumPy, a tablica CuPy jako CuPy.
+2. Geometria: `_grid_sample_chw`, `resize_chw` i `affine_chw` wobec torch (`grid_sample`, `interpolate(align_corners=True)`), `bilinear` i `nearest`, dopełnienie zerami i brzegiem. Transformacje z zakresem zwiniętym do punktu: obrót o 0 i 90°, przesunięcie o całe piksele, skala 1 i 2, ścinanie wobec macierzy z definicji.
+   Dwa odbicia dają obraz wyjściowy. K-751 (`gpu`): RandomPerspective i `_homography_from_4pts`, która ma przenosić cztery punkty dokładnie na zadane miejsca.
+3. RandomCropPadResize (K-753): wynik zawsze `out_size`. Obraz po dopełnieniu mniejszy od `out_size` jest najpierw skalowany tak, żeby wycinek się zmieścił (24×32 przy (40, 40) daje 40×40, dziś 32×40). Bez skalowania zostaje zwykły losowy wycinek z dopełnieniem. CenterCrop, FiveCrop i TenCrop: wycinki z definicji, a obraz za mały → ValueError.
+4. Rozmycie (K-752): GaussianBlur i MotionBlur wobec `conv2d` z torch i dopełnienia `reflect`. Stały obraz pozostaje stały (dziś 0,49 w rogu). Jądro większe od obrazu nie daje błędu ani zmiany stałego obrazu: ustal dopełnienie w takim przypadku i opisz je. `MotionBlur(ksize)` parzyste albo < 1 → ValueError w konstruktorze.
+5. Kolor i szum: jasność, kontrast, nasycenie, gamma, odwrócenie, solaryzacja, posteryzacja i wyrównanie histogramu wobec wzorów w NumPy. Zakres wyniku [0, 1]. Średnia i odchylenie szumu z tolerancją. RandomErasing, Cutout, GridMask, SaltPepperNoise i RandomChannelDropout: zmienione są tylko wylosowane piksele, a ich udział zgadza się z argumentem.
+   Normalize wobec wzoru, także po przełączeniu urządzenia po utworzeniu obiektu.
+6. NaN w obrazie float przechodzi przez transformację bez wyjątku. Transformacja, która zamienia wartości na indeksy (HistogramEqualize), zgłasza ValueError.
+7. Mixup i cutmix (K-755): etykiety one-hot i ułamkowe wobec wzoru λ·y + (1 − λ)·y[perm], z λ z faktycznego pola w cutmix. Etykiety całkowite bez `num_classes` → ValueError, a z nowym argumentem `num_classes` wynik (N, K) z sumą 1. `alpha=0` nie zmienia danych, `alpha<0` → ValueError.
+   Wejście `Tensor` daje `Tensor`, tablica tablicę. Wynik X w typie backendu, dla uint8 podzielony przez 255.
+8. Compose, RandomApply, RandomChoice, ApplyToXY, ApplyToKey: kolejność, prawdopodobieństwo, krotki dłuższe niż 2 i słowniki. ImageDataset i CSVImageDataset z RandomAffine i ColorJitter na małych plikach PNG, CPU i `gpu` (K-757, dziś `TypeError`).
+Kontrola czułości: brak dzielenia przez 255, typ wejścia zamiast typu backendu przy `p=0`, zamienione osie x i y w `affine_chw`, macierz odwrotna zamiast prostej, dopełnienie zerami w rozmyciu, λ sprzed przycięcia ramki w cutmix, inna permutacja dla X i Y, `xp.random` zamiast generatora hosta, zapis do wejścia w RandomErasing.
+```
+
+#### F6.5N — naprawa augmentacji obrazów
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F6.5N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F6” w §6.
+Napraw: K-750–K-753, K-755 w image.py, K-757 i pozostałe K z xfaili F6.5. Kontrakt: D-173 i prompt F6.5. Zakres zmian: lunarlearn/data/augmentation/base.py, image.py, utils.py oraz `ImageDataset` i `CSVImageDataset` w data/dataloader/datasets.py.
+- Losowanie: `_rand`, `_randint`, `_choice` i `_permutation` z utils.py przestaw na `np.random` i używaj ich w całym `base.py` i `image.py` (z dodaną `_uniform`). Szum i pola przesunięć losuj w NumPy i przenoś na urządzenie obrazu. Te pomocniki są też w `tabular.py`, `time.py` i `text.py`, więc uruchom całe `tests/data/`.
+- Urządzenie: moduł tablic bierz z wejścia (`backend.get_array_module(img)`), a nie z `backend.xp`. Wspólne przygotowanie obrazu (typ, skala, urządzenie) zostaje w `_as_float_img`. Pomocniki geometrii dostają już przygotowany obraz.
+- Macierze 2×3 i homografię licz na hoście w zwykłych liczbach. `_homography_from_4pts` rozwiązuje układ 8×8 w NumPy w float64 (K-751).
+- Normalize trzyma `mean` i `std` w NumPy, a przenosi je przy wywołaniu.
+- Mixup i cutmix: wspólna kontrola etykiet w utils.py, bo F6.6 użyje jej w `timeseries_mixup_batch` i `tabular_mixup_batch`. `_one_hot_if_needed` już istnieje: wykorzystaj ją, ale liczby klas nie zgaduj z danych.
+- Docstringi: zakres [0, 1], miejsce Normalize (po transformacjach koloru, które przycinają do [0, 1]), a w RandomApply i RandomChoice uwaga, że obraz uint8, którego nie obejmie wylosowana transformacja, zostaje nieprzeskalowany.
+Optymalizacja (Z-191). Losowanie na hoście jest częścią naprawy: jeden `float(xp.random.uniform())` kosztuje na GTX 1060 207 µs, a w NumPy 3 µs. Osobny commit "F6.5N: speed up …":
+  - `_conv1d_h` i `_conv1d_v` mają pętlę po wszystkich kolumnach i wierszach. Sumuj po pozycjach jądra: Σ_k jądro[k]·obraz przesunięty o k, czyli 2r + 1 kroków zamiast W. Używa ich też ElasticTransform.
+  - Zmierz na obrazie 3×32×32 i 3×224×224. Punkt odniesienia z sondy (CPU / GTX 1060, ms na obraz 3×32×32): RandomAffine 0,5 / 7,0, ColorJitter 0,15 / 2,7, GaussianBlur 0,9 / 11, ElasticTransform 2,0 / 24.
+```
+
+##### F6.5N-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F6.5 (testy) i F6.5N (naprawa) na gałęzi rework: augmentacja obrazów. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F6” w §6 i prompty tego zadania.
+Zakres: commity z `git log --oneline --grep="^F6.5:"` i `git log --oneline --grep="^F6.5N:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Obejrzyj wyniki: siatka jednego zdjęcia po każdej transformacji (zapis PNG poza repo). Kierunek obrotu i przesunięcia, brzegi, kolory.
+2. Losowe parametry geometrii wobec torch, obrazy 1×1, 1×N i bardzo wydłużone.
+3. Rozkłady: czy `p` i zakresy są zgodne z argumentami (10 tys. losowań), a kolejne transformacje w Compose losują niezależnie.
+4. Wszystkie transformacje na float32 i float64, uint8, CPU i GTX 1060, przy aktywnym drugim urządzeniu.
+5. Mixup i cutmix ze stratą CrossEntropy z miękkimi etykietami w krótkim treningu.
+```
+
+#### F6.6 — augmentacja szeregów, tabel i tekstu (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F6.6 (typ T+N: najpierw commit z testami, potem commit z naprawą). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-173 (pkt 1–4 i 9), K-749, K-754, K-755 i K-756.
+Zakres testów: tests/data/augmentation/test_time.py, test_tabular.py i test_text.py. Zakres naprawy: lunarlearn/data/augmentation/time.py, tabular.py, text.py i ich pomocniki w utils.py. Losowanie na hoście i kontrola etykiet mixup są już w utils.py po F6.5N.
+Jeśli testy samych tabel znajdą więcej niż ok. 6 nowych K, zrób tylko COMMIT 1 i zgłoś propozycję podziału naprawy.
+
+COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają, oznacz xfail(strict=True) z właściwym K.
+1. Wspólna tabela transformacji (szereg (T,) i (C, T), wiersz (F,), tekst, numery tokenów): kształt, typ, urządzenie wejścia, wejście bez zmian, `p=0`, powtarzalność po `set_seed`, zgodność CPU i GPU, NaN przechodzi.
+2. Szeregi. K-749: `_smooth1d` wobec średniej ruchomej z odbiciem policzonej w teście, długość T dla parzystego i nieparzystego `k`, także `k` > T. MagnitudeWarp i TimeWarp zachowują 64 punkty (dziś ValueError i 63). `sigma=0` nie zmienia danych.
+   TimeShift, Permutation, TimeMask, WindowSlicing i FrequencyDropout: własności (te same wartości w innej kolejności, udział wyzerowanych punktów, usunięte pasmo w FFT).
+3. Tabele. K-754: GaussianJitter i QuantizationNoise bez `feature_std` (i bez `step`) dla jednego wiersza → ValueError z radą, w konstruktorze. Z `feature_std`: odchylenie szumu σ·std każdej cechy, siatka kwantyzacji q·std.
+   FeatureDropout, RandomImputationNoise, `bootstrap_resample`, `rare_category_*` i CategorySwapWithinClass wobec definicji.
+4. SMOTE, Borderline-SMOTE i ADASYN: nowe próbki leżą na odcinkach między próbką klasy mniejszościowej a jednym z jej k sąsiadów (sprawdź geometrycznie), pierwsze n wierszy bez zmian, liczności i etykiety według `n_samples`, klasa z jedną próbką i `k` większe od liczności. NaN i inf w X → ValueError. Liczba próbek zagrożonych w Borderline i wagi w ADASYN wobec wzorów z publikacji.
+5. K-755: `timeseries_mixup_batch` i `tabular_mixup_batch` jak w F6.5 pkt 7. W tabelach etykiety całkowite bez `num_classes` też dają ValueError, a regresję oznacza y w typie zmiennoprzecinkowym.
+6. Tekst. K-756: `simple_word_detokenize(simple_word_tokenize(x))` odtwarza zwykłe zdania z apostrofami, nawiasami, cudzysłowami, łącznikami i liczbami („isn't”, „fast (really)”, „state-of-the-art”, „3.14”). Transformacja z `p=0` albo bez wylosowanej zmiany zwraca tekst bez zmian.
+   Usuwanie, zamiana i wstawianie słów: liczby słów i zbiory słów. TokenDropoutIds i SpanMaskingIds: tokeny specjalne nietknięte, udział zamaskowanych. SynonymReplacement z własnym słownikiem.
+Kontrola czułości: suma skumulowana bez zera na początku, odbicie z powtórzonym brzegiem, odchylenie jednego wiersza zamiast `feature_std`, SMOTE do losowej próbki zamiast sąsiada, λ poza [0, 1], sąsiedzi z klasy większościowej, synonimy zmieniające wielkość pierwszej litery, spacja przed nawiasem zamykającym.
+
+COMMIT 2 — naprawa według D-173 i listy wyżej.
+- `_smooth1d`: suma skumulowana z zerem na początku, c[i + k] − c[i], a dopełnienie k // 2 z lewej i k − 1 − k // 2 z prawej, więc wynik ma T wartości także dla parzystego `k`.
+- Tekst: zamiast zgadywać odstępy, zachowuj je przy podziale na słowa. Nazwy publicznych funkcji zostają.
+- Moduł tablic bierz z wejścia, a statystyki z konstruktora trzymaj w NumPy, jak Normalize po F6.5N.
+Optymalizacja, osobny commit "F6.6: speed up …": SMOTE, Borderline-SMOTE i ADASYN mają pętlę po nowych próbkach z odczytem hosta. Wylosuj indeksy i λ naraz i policz wszystkie próbki jednym wyrażeniem. Liczności klas (`xp.sum(y == c)` w pętli) to `unique` z `return_counts`. Zmierz dla 2000 próbek i 20 cech.
+```
+
+##### F6.6-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F6.6 na gałęzi rework: augmentacja szeregów, tabel i tekstu (K-749, K-754–K-756, D-173). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F6” w §6 i prompt F6.6. Zakres: commity z `git log --oneline --grep="^F6.6:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. SMOTE, Borderline-SMOTE i ADASYN na losowych danych: geometria nowych próbek, rozkład po sąsiadach i klasach, kilka klas mniejszościowych, etykiety ujemne.
+2. Szeregi o długości 1, 2 i 1000, jeden i wiele kanałów, wszystkie parametry na granicach zakresu.
+3. Podział i składanie tekstu na kilku akapitach prawdziwego tekstu, także z wierszami i wieloma odstępami.
+4. Ta sama wartość na CPU i GTX 1060 przy tym samym ziarnie.
+```
+
+#### F6.7 — generatory danych syntetycznych (T)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F6.7 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-173 (pkt 2 i 10), K-030, K-225, K-227–K-229, K-758 i K-759.
+Zakres: lunarlearn/data/synthetic/ → tests/data/synthetic/ (test_contract.py, test_tabular.py, test_sequences.py, test_images.py).
+
+1. Kontrakt, jedna tabela wszystkich 34 generatorów z małymi argumentami: kształty, typy (liczby zmiennoprzecinkowe w typie backendu albo podanym `dtype`, etykiety i tokeny int64), liczba próbek, ten sam wynik dla tego samego `random_state`, inny dla innego, globalny generator bez zmian. `random_state=None` oznacza ziarno `backend.SEED`, jak dotąd.
+   `gpu`: tablice na GPU i **te same wartości co na CPU** przy tym samym ziarnie (dziś inne). Test pilnuje, że każdy generator z `__all__` jest w tabeli. Złe argumenty (n ≤ 0, wagi o złej długości, ujemne odchylenie) → ValueError.
+   Pięć generatorów pada dziś na CPU, a osiem na GPU (K-225, K-227–K-229).
+2. Tabele: `make_regression` i `make_sparse_regression`: y = X·w + b + szum przy zwróconych współczynnikach, właściwa liczba niezerowych. `make_classification`, `make_imbalanced_classification`, `make_gaussian_quantiles`, `make_sparse_classification`: liczności klas, udział zmienionych etykiet, separowalność (LogisticRegression ze scikit-learn).
+   `make_xor`, `make_checkerboard`, `make_spirals`, `make_low_rank_subspace`, `make_outliers`, `make_varying_density_blobs`, `make_synthetic_ratings`: definicja (etykieta z położenia punktu, rząd macierzy, odchylenia na klaster). Gdzie `sklearn.datasets` ma odpowiednik, porównaj rozkłady (średnie, wariancje, liczności), a nie wartości.
+3. Sekwencje: dodawanie, kopiowanie, odwracanie, sortowanie i nawiasy Dycka. Cel wyliczony w teście z wejścia, maski, przesunięcie etykiet, długości.
+   K-759: w `make_synthetic_qa` odpowiedź wynika z kontekstu i jest jednoznaczna: „who” bez remisu na pierwszym albo ostatnim miejscu, „How many more” z odpowiedzią ≥ 0. Teraz 166 z 1200 pytań „Who has more” ma remis, a 263 z 3000 odpowiedzi „How many more” są ujemne. Test czyta kontekst wyrażeniem regularnym i sam liczy odpowiedź.
+4. Obrazy: maska, ramka i etykieta zgodne z pikselami. Ramka detekcji obejmuje widoczne piksele obiektu z tolerancją 1 piksela, maska ma tyle klas, ile narysowano, a kształt na obrazie odpowiada etykiecie (pole i symetria).
+   K-758: późniejszy kształt zasłania wcześniejszy, więc piksele każdej klasy maski mają jeden kolor. Teraz 57 z 60 obrazów z dużymi kształtami ma kolory zmieszane. K-228: kształt `triangle` we wszystkich generatorach, które go przyjmują. Ruch: pozycja klatki t wobec równania ruchu z odbiciem od ścian, te same numery obiektów w kolejnych klatkach.
+   `make_moving_mnist` na małych cyfrach utworzonych w teście, bez pobierania.
+5. K-030: `train_test_split_interactions` eksportowane z `lunarlearn.data.synthetic`. Trójki rozłączne i kompletne, podział w czasie bierze do testu najnowsze, rozmiar testu z zaokrągleniem w górę jak w F6.3, różne długości → ValueError.
+Kontrola czułości: szum z wariancją zamiast odchylenia, etykieta przesunięta o 1, ramka z zamienionym x i y, maska rysowana w odwrotnej kolejności, cel sekwencji z wejścia przed odwróceniem, ziarno globalne, współczynniki zwrócone przed skalowaniem, test interakcji z najstarszych.
+```
+
+#### F6.7N — naprawa generatorów danych syntetycznych
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F6.7N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F6” w §6.
+Napraw: K-030, K-225, K-227–K-229, K-758, K-759 i pozostałe K z xfaili F6.7. Kontrakt: D-173 i prompt F6.7. Zakres zmian: lunarlearn/data/synthetic/.
+- Generatory liczą w NumPy: `_get_rng` zwraca `np.random.RandomState`, pomocniki używają `np`, a gotowe tablice przenosi na aktywne urządzenie jedna funkcja (`backend.to_device`). Wyniki na GPU przy tym samym ziarnie się zmienią, a na CPU mają zostać takie same, poza naprawianymi błędami. Sprawdź to porównaniem z wersją przed zmianą.
+  Samo to usuwa K-225 i większość odczytów hosta. Pomiar z sondy (CPU / GTX 1060): `make_shapes_shortcut` (100 próbek) 37 / 1355 ms, `make_copy_task` (500) 11 / 666 ms, `make_bars_stripes` (200) 31 / 715 ms.
+- K-227: `_get_rng(random_state)`. K-228: jeden sposób wywołania `_triangle_mask(yy, xx, cy, cx, size, theta, dtype)`, które zwraca (maska, wierzchołki). K-229: odrzuć `pos == n_informative` przed odczytem `inf_sorted[pos]`. Próbne poprawki tych trzech i K-225 działały w sondzie na CPU i GPU, a `make_regression` odtwarzało współczynniki do 1e-6.
+- K-758: `_apply_color` nadpisuje piksele wewnątrz maski. Sprawdź wszystkie wywołania, także te, w których rozjaśnianie jest zamierzone (`_add_watermark` zostaje).
+- K-759: przy „who” losuj liczebności, aż skrajna wartość będzie jedna (przy `max_count=0` ValueError). Przy „How many more” pytaj o osobę, która ma więcej, a różnica 0 jest dozwolona.
+- K-030: eksport `train_test_split_interactions` w `__init__.py` i `__all__` oraz docstring. `_upsample_repeat` jest w utils.py zdefiniowane dwa razy: zostaw jedno.
+Optymalizacja (AGENTS.md §6.1a), osobny commit: pętle po próbkach w generatorach tabel i sekwencji, jeśli da się je zastąpić bez zmiany kolejności losowań. Generatory obrazów zostają przy pętli po obiektach.
+```
+
+##### F6.7N-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F6.7 (testy) i F6.7N (naprawa) na gałęzi rework: `data/synthetic`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F6” w §6 i prompty tego zadania.
+Zakres: commity z `git log --oneline --grep="^F6.7:"` i `git log --oneline --grep="^F6.7N:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Obejrzyj po kilka próbek każdego generatora obrazów z narysowaną maską, ramką i etykietą (zapis PNG poza repo).
+2. Każdy generator z domyślnymi argumentami na CPU i GTX 1060: czas, te same wartości.
+3. Własne sprawdzenie etykiet z danych (bez testów fazy) na 20 ziarnach i skrajnych argumentach: jeden kształt, kształt wielkości obrazu, bardzo mały obraz, jedna klasa.
+4. Czy proste modele uczą się tych danych: MLP na XOR i spiralach, mała CNN na `make_shapes`.
+```
+
+#### F6.8 — loadery zbiorów danych (T)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F6.8 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-059, D-173 (pkt 2, 9 i 10), K-059, K-442, K-760, Z-059 i Z-077.
+Zakres: lunarlearn/data/datasets/ i `WordNetSynonyms` z data/augmentation/utils.py → tests/data/datasets/ (test_download.py, test_loaders.py, test_network.py) i tests/data/augmentation/test_synonyms.py. Istniejący test_mnist.py zostaje i jest wzorem.
+
+1. Tabela wszystkich loaderów z `_DATASETS` na małych plikach w prawdziwym formacie, utworzonych w `tmp_path` (csv, ARFF, gz, IDX, pickle CIFAR, MAT, tar, zip, jpg/png i XML dla Pets i VOC), z podmienionym `urlopen`. Test pada, gdy kod próbuje połączyć się z siecią.
+   Sprawdź: `return_X_y`, `as_dataset=True`, opis i nazwy klas, typy, kształty, układ kanałów, wartości wobec danych zapisanych w teście, braki danych (`?`, puste pola), podziały `subset`. Test pilnuje, że każdy wpis z `_DATASETS` jest w tabeli.
+2. Tasowanie (Z-059): ten sam `random_state` daje tę samą kolejność na CPU i GPU, pary X/y zostają razem, globalny generator się nie zmienia, także z `as_dataset=True`.
+3. Pobieranie: pusty plik i odpowiedź 202 z pustą treścią → błąd, a w cache nic nie zostaje (K-760: dziś California zapisuje 0 bajtów i już nie pobiera ponownie). Błąd w połowie pobierania i zła suma nie zmieniają istniejącego pliku.
+   Kolejny adres jest próbowany po błędzie poprzedniego, a ostatni błąd wymienia wszystkie. Przerwane rozpakowanie nie zostawia katalogu, który następne wywołanie uzna za gotowy.
+4. K-442 (Z-077): uszkodzony cache CIFAR-10 i CIFAR-100 wymusza pobranie, a zła suma pobranego pliku daje RuntimeError przed rozpakowaniem.
+5. K-760: Titanic czyta ARFF (nagłówek `@attribute`, dane po `@data`, wartości w apostrofach z przecinkiem w środku, `?`), Diabetes pliki rozdzielone odstępami, a Olivetti `.mat` z kluczem `faces` bez etykiet (wtedy klasy to numer // 10, po 10 zdjęć, jak w scikit-learn).
+   Olivetti i Diabetes: układ i wartości wobec `sklearn.datasets` (Diabetes jest w pakiecie scikit-learn).
+6. K-059: brak SciPy, Pillow albo NLTK (podmieniony import) → ImportError z poleceniem `pip install "lunarlearn[data]"`. Import `lunarlearn.data` działa bez nich. `WordNetSynonyms` z podstawionym modułem `nltk`, bez pobierania korpusu: synonimy, brak wyniku, brak korpusu → błąd z poleceniem pobrania.
+7. `network` (nie wchodzą do domyślnych zestawów): mały test prawdziwego adresu dla Iris, Wine, Breast Cancer, Digits, Titanic, California, Diabetes, Olivetti i SMS Spam: kształt, liczba klas, kilka wartości wobec scikit-learn tam, gdzie zbiór jest w pakiecie. Uruchom je raz i zapisz wynik z datą w STATUS.md.
+   Duże zbiory (CIFAR, SVHN, STL-10, IMDB, VOC, Pets, Goodbooks) sprawdź tylko nagłówkiem odpowiedzi (`HEAD` albo pierwszy kilobajt), bez pobierania.
+Kontrola czułości: MD5 pominięte, plik zapisany przed sprawdzeniem, pusty plik uznany za cache, tasowanie X i y osobno, obraz (H, W, C) zamiast (C, H, W), kanały CIFAR w złej kolejności, transpozycja twarzy Olivetti pominięta, `?` jako 0.
+```
+
+#### F6.8N — naprawa loaderów
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F6.8N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F6” w §6.
+Napraw: K-059, K-442, K-760 i pozostałe K z xfaili F6.8. Kontrakt: D-173 i prompt F6.8. Zakres zmian: lunarlearn/data/datasets/ i `WordNetSynonyms` w data/augmentation/utils.py.
+- `_download` odrzuca pusty plik przed `os.replace`. MD5 podawaj wszędzie tam, gdzie jest znane. Kontrolę cache robi tylko `_download`, więc usuń z loaderów własne `os.path.exists`. California i MNIST mają osobne pętle po adresach: użyj jednej.
+- Adresy sprawdzone 2026-12-25: California `https://ndownloader.figshare.com/files/5976036`, Olivetti `https://ndownloader.figshare.com/files/5976027` (`.mat`), Titanic `https://api.openml.org/data/download/16826755/phpMYEkMl` (ARFF, 118 039 bajtów). Pobierz każdy raz, policz MD5, wpisz je do kodu i zanotuj w STATUS.md.
+- Titanic: mały czytnik ARFF w utils.py z biblioteką `csv` (`quotechar="'"`). Diabetes: podział po odstępach.
+- Rozpakowanie do katalogu tymczasowego obok celu, a potem `os.replace`, tak jak w `_download`. `tarfile.extractall(..., filter="data")` i kontrola ścieżek w zip, bo archiwum pochodzi z sieci.
+- Nie wyłączaj sprawdzania certyfikatów. MovieLens na komputerze właściciela odrzuca certyfikat serwera: jeśli dalej tak jest, zostaw loader, daj czytelny błąd i opisz to w STATUS.md.
+- Zmienna `MYML_DATA` i katalog cache zostają, bo używa ich pod (docs/REMOTE_GPU.md).
+Na końcu uruchom też `pytest -m network` z zakresu zadania i podaj wynik. Zbiór, którego adres nie działa mimo prób, zapisz jako K z datą.
+```
+
+##### F6.8N-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F6.8 (testy) i F6.8N (naprawa) na gałęzi rework: `data/datasets`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F6” w §6 i prompty tego zadania.
+Zakres: commity z `git log --oneline --grep="^F6.8:"` i `git log --oneline --grep="^F6.8N:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Małe zbiory pobrane od zera do pustego katalogu: wartości wobec scikit-learn, drugie wywołanie bez sieci.
+2. Przerwania: wyjątek w trakcie pobierania, rozpakowania i zapisu, dwa procesy naraz.
+3. Archiwum ze ścieżką `../` i z dowiązaniem.
+4. Zgodność formatów z plikami, których testy nie pobierają (CIFAR, SVHN, STL-10): porównaj z opisem na stronie zbioru.
+```
+
+#### F6.9 — punkt kontrolny F6 (R)
+
+**Agent · effort:** Claude Code · xhigh
+
+```text
+Punkt kontrolny po fazie F6 (zadanie F6.9). Szablon: docs/PLAN.md §5.5 — obowiązuje w całości.
+Typ R: nie edytuj kodu biblioteki ani testów.
+
+Dodatkowo:
+- sprawdź kryterium fazy F6 (§4): każda publiczna klasa i funkcja z `lunarlearn.data` i `lunarlearn.tokenizer` uruchomiona na CPU i GPU własnym skryptem poza repo, wynik wobec wyroczni albo własności jako tabela. Protokół sondy opisuje „Punkt kontrolny F5” w STATUS.md;
+- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719 i K-737–K-762 są zamknięte, a D-173–D-175 wdrożone i opisane;
+- jeden przebieg od danych do modelu na CPU i GPU: zbiór ze zdjęciami z dysku, augmentacja, `DataLoader`, mixup, krótki trening małej CNN, oraz tekst, BPE, `PackedSequenceDataset` i mały GPT. Porównaj czas epoki z pomiarami z „Punkt kontrolny F5” (Z-191);
+- sprawdź wynik zmian ziarna: czy przykłady M1–M3 w `examples/` dalej osiągają progi (M1 lokalnie, M2 i M3 tylko, jeśli jest pod);
+- oceń, czy kontrakt D-173 ograniczył liczbę zadań „a”, i czy opcjonalne przeglądy C były potrzebne;
+- sprawdź czas `pytest -n 4 --dist loadfile` (limit 2 min, D-175), zwykłego `pytest`, wolnych testów CPU i `pytest -m "gpu and not slow"`;
+- rozpisz F7 (zoo modeli) na podstawie szkicu z §4: tabela i sekcja „Faza F7” w §6 z promptami T, N i `<ID>-C`, zadania [PLAN] jako P + E, na końcu punkt kontrolny F7. Pierwsze zadanie to schedulery w `Trainer` (K-694–K-696, D-152). F7 jest duża, więc zaproponuj też dodatkowy krótki punkt kontrolny w środku fazy.
+  Najpierw zaproponuj wspólny kontrakt zoo według D-129 z listą przypadków z §2 (D-141), a przed promptami wykonaj sondę: utwórz każdy model, zrób forward, backward i jeden krok na CPU i GPU, policz parametry wobec torchvision albo publikacji. Zmierz `nms_xyxy` i `build_targets_per_scale` (Z-191);
+- ustal z właścicielem, które przebiegi F7 wymagają poda z RTX 4090 (AGENTS.md §4.1), i dopisz to do linii „Agent · effort”;
+- zaproponuj następny merge `rework` → `main` po F6. Sam go nie wykonuj;
+- przypomnij właścicielowi o W6 (`data.samples`) oraz o niewykonanych W4 i W5, jeśli dalej czekają.
+Commit po akceptacji: "plan: checkpoint F6".
+```
+
 ### Dalej
 
-Prompty dla fazy F6 dopisze punkt kontrolny F5.10 (wpis wyżej). Jeśli doszedłeś tutaj, a sekcji „Faza F6”
-nie ma — F5.10 nie został wykonany albo nie dokończył zadania.
+Prompty dla fazy F7 dopisze punkt kontrolny F6.9 (wpis wyżej). Jeśli doszedłeś tutaj, a sekcji „Faza F7”
+nie ma — F6.9 nie został wykonany albo nie dokończył zadania.
 
 ### Dane dla strony (tor równoległy, poza kolejką)
 
@@ -1947,3 +2433,4 @@ Commit: "W{n}: ...".
 | 2026-12-25 | F5.8N: Z-216. K-733 w tabeli F5 i na początku promptu F5.10 jako T+N, czyli wyjątek od typu R. W F5.8N-C K-733 jako znane i test zapasowej ścieżki GaussianMixture. | Właściciel przyjął Z-216 i wskazał F5.10 (D-169). Naprawa jest mała, a idzie przed sondą, żeby punkt kontrolny zmierzył stan po niej. |
 | 2026-12-25 | F5.8N-C: Z-217 i Z-218. K-734–K-736 w tabeli F5 i na początku promptu F5.10 razem z K-733, z nową postacią LDA (skalowanie cech i pomijanie kierunków) i testami. Test zapasowej ścieżki GaussianMixture usunięty z promptu, bo już jest. Z-218 w szkicu F8. | Właściciel przyjął obie propozycje (D-170, D-171). K-733 i K-734 naprawia ta sama zmiana w LDA. Przy wpisywaniu sprawdzono próg na wine i breast_cancer: bez skalowania cech psułby float32. |
 | 2026-12-25 | F5.9: Z-219. Domyślne `n_epochs=30` w `recommender` w tabeli F5 i na początku promptu F5.10 jako osobny commit z testem, czyli kolejny wyjątek od typu R. W F5.9-C jako znane. F5.10 sprawdza też D-172. | Właściciel przyjął Z-219 i wskazał F5.10 (D-172). Zmiana jest mała, a idzie przed sondą, żeby punkt kontrolny zmierzył stan po niej. |
+| 2026-12-25 | Punkt kontrolny F5 (F5.10): szkic F6 zastąpiony tabelą F6.0–F6.9 (§4) i sekcją „Faza F6” w §6 z promptami S, T, N, T+N, przeglądami C i punktem kontrolnym F6.9. K-719 w F6.1, K-737–K-762 i starsze K danych w F6.2–F6.8. Część F6 z Z-191 w F6.4N, F6.5N i F6.7N, część F7 w szkicu F7. Extra `data` w F6.4, bo testy zdjęć potrzebują Pillow wcześniej niż loadery. §5.5: limit czasu dla `pytest -n 4 --dist loadfile`. | Właściciel przyjął propozycję punktu kontrolnego ze wszystkimi rekomendacjami (D-173–D-175). M4 osiągnięte. Sonda `data/` i `tokenizer/` znalazła 26 nowych K, w tym K-761 i K-762 przy pisaniu promptów. Zadania `core`, `amp` i `Trainer` nie są w F6 potrzebne, więc K-694–K-696 zostają w F7. |
