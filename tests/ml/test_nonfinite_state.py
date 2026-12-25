@@ -396,6 +396,74 @@ def test_clusters_from_random_samples(lunar, request, name, scale, device):
     assert model.cluster_centers_ is None and model.mean_ is None
 
 
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("device", _DEVICES)
+def test_only_the_intercept_of_logistic_regression(lunar, request, device):
+    # Lion moves every weight by lr times the sign of its momentum. Features equal to 0 have no
+    # gradient, so W stays 0 and b reaches 2 * 2e38 in the second step. With a single sample of
+    # class 1 the momentum keeps its sign.
+    from lunarlearn.nn.optim.optimizers import Lion
+
+    _use(lunar, request, device)
+    model = _build("linear.LogisticRegression", lr=2e38, optim=Lion, max_iter=2, tol=0)
+    with pytest.raises(ValueError) as info:
+        _fit(model, _ZEROS, (np.arange(30) < 1).astype(np.int64))
+    _assert_message(str(info.value), model, ["b"])
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("name", ["KMeans", "MiniBatchKMeans"])
+def test_infinite_distance_of_finite_squares(lunar, request, name, device):
+    # |x|^2 = 1.44e38 and even the sum 2.9e38 fit in float32, but |x - y|^2 = 5.8e38 does not.
+    _use(lunar, request, device)
+    model = _build(f"cluster.{name}", n_clusters=2)
+    with pytest.raises(ValueError) as info:
+        _fit(model, np.array([[-1.2e19], [1.2e19]]))
+    _assert_message(str(info.value), model, ["inertia_"])
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("name", ["KMeans", "MiniBatchKMeans"])
+def test_infinite_inertia_of_finite_distances(lunar, name):
+    # Without iterations the only center is a random sample. For the far one of the ten samples
+    # the inertia is 9 * 8.8e37, more than float32 has. For the other ones it is 8.8e37.
+    lunar.set_dtype("float32")
+    X = np.zeros((10, 1))
+    X[0] = 9.4e18
+    errors = 0
+    for seed in range(60):
+        lunar.set_seed(seed)
+        model = _build(f"cluster.{name}", n_clusters=1, init="random", max_iter=0)
+        if name == "KMeans":
+            model.n_init = 1
+        try:
+            model.fit(X.tolist())
+        except ValueError as error:
+            _assert_message(str(error), model, ["inertia_"])
+            assert model.cluster_centers_ is None
+            errors += 1
+        else:
+            _assert_finite(model)
+    assert 0 < errors < 60
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("device", _DEVICES)
+def test_infinite_parameters_of_gaussian_mixture(lunar, request, device):
+    # The data are fine, but reg_covar is infinite in float32.
+    _use(lunar, request, device)
+    model = _fit(_build("cluster.GaussianMixture", n_components=3, max_iter=3), _X)
+    before = _state(model)
+    model.reg_covar = 1e39
+    with pytest.raises(ValueError) as info:
+        _fit(model, _X)
+    _assert_message(str(info.value), model, ["weights_", "means_", "covariances_"])
+    after = _state(model)
+    for key in before.keys() - {"reg_covar"}:
+        np.testing.assert_array_equal(after[key], before[key], err_msg=key)
+
+
 # ======================================================
 # IncrementalPCA.partial_fit
 # ======================================================
@@ -433,30 +501,31 @@ def test_failed_later_batch_is_forgotten(lunar, request, device):
             np.testing.assert_array_equal(after[key], values, err_msg=key)
 
 
-@pytest.mark.gpu
-def test_tiny_features_of_incremental_pca_gpu(lunar, request):
-    # The covariance is near 1e-40, below the smallest normal number of float32. eigh of cuSOLVER
-    # then returns NaN, and eigh of LAPACK does not. A finite model is fine too.
-    _use(lunar, request, "gpu")
-    model = _build("decomp.IncrementalPCA")
-    try:
-        _fit(model, 1e-20 * _X)
-    except ValueError as error:
-        _assert_message(str(error), model, ["components_", "explained_variance_"])
-        assert model.mean_ is None
-    else:
-        _assert_finite(model)
-
-
 # ======================================================
 # No false errors
 # ======================================================
+@pytest.mark.gpu
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("name", ["PCA", "IncrementalPCA", "LDA"])
+def test_constant_data_after_a_failed_computation(lunar, gpu, name, dtype):
+    # eigh of cuSOLVER reads memory that was never set if the matrix has only zeros. Here an
+    # infinite matrix leaves NaN in this memory first. Covariances near 1e-40 become 0 too.
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype(dtype)
+    y = _CODES if name == "LDA" else None
+    kwargs = {"reg_cov": 0.0} if name == "LDA" else {}
+    for X in (np.full((60, 3), 7.0), 1e-20 * _X):
+        gpu.linalg.eigh(gpu.full((3, 3), gpu.inf, dtype))
+        model = _fit(_build(f"decomp.{name}", **kwargs), X, y)
+        _assert_finite(model)
+        if X[0, 0] == 7:
+            np.testing.assert_array_equal(_as_numpy(model.explained_variance_ratio_), 0)
+
+
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize(("dtype", "scale"), [("float64", 1e15), ("float32", 1e-20)])
 @pytest.mark.parametrize("path", [*(c.path for c in _SCALED), "svm.LinearSVC", "svm.LinearSVR"])
 def test_finite_state_in_other_units(lunar, request, path, dtype, scale, device):
-    if (path, device, dtype) == ("decomp.IncrementalPCA", "gpu", "float32"):
-        return  # see test_tiny_features_of_incremental_pca_gpu
     _use(lunar, request, device, dtype)
     case = next(c for c in (*_SCALED, *_DIVERGING) if c.path == path)
     _assert_finite(_fit(case.build(), scale * case.X, case.y))
