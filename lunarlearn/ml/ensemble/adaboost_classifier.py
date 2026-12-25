@@ -3,7 +3,7 @@ import math
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 from lunarlearn.ml.base import ClassifierMixin, Estimator, _check_X_y, _encode_labels
-from lunarlearn.ml.ensemble.utils import _check_model_and_X
+from lunarlearn.ml.ensemble.utils import _check_model_and_X, _tree_predictions
 from lunarlearn.ml.tree import DecisionTreeClassifier
 
 
@@ -192,8 +192,9 @@ class AdaBoostClassifier(Estimator, ClassifierMixin):
         xp = backend.xp
         rows = xp.arange(len(X))
         votes = xp.zeros((len(X), self.n_classes_), dtype=backend.DTYPE)
-        for alpha, tree in zip(self.estimator_weights_.tolist(), self.estimators_, strict=True):
-            votes[rows, tree.predict(X).data] += alpha
+        all_shares = _tree_predictions(self.estimators_, X)
+        for alpha, shares in zip(self.estimator_weights_.tolist(), all_shares, strict=True):
+            votes[rows, shares.argmax(axis=1)] += alpha
         # Subtracting the maximum does not change the softmax and keeps exp finite.
         exp_votes = xp.exp(votes - votes.max(axis=1, keepdims=True))
         return Tensor._from_result(exp_votes / exp_votes.sum(axis=1, keepdims=True))

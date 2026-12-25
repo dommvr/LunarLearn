@@ -3,7 +3,7 @@ import math
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 from lunarlearn.ml.base import Estimator, RegressorMixin, _check_X_y
-from lunarlearn.ml.ensemble.utils import _check_model_and_X
+from lunarlearn.ml.ensemble.utils import _check_model_and_X, _tree_predictions
 from lunarlearn.ml.tree import DecisionTreeRegressor
 
 
@@ -165,7 +165,7 @@ class AdaBoostRegressor(Estimator, RegressorMixin):
         """
         X = _check_model_and_X(self, X)
         xp = backend.xp
-        predictions = xp.stack([tree.predict(X).data for tree in self.estimators_], axis=1)
+        predictions = xp.stack(list(_tree_predictions(self.estimators_, X)), axis=1)
         order = predictions.argsort(axis=1)  # (n, M)
         # Sum of the weights of the trees up to each position in the sorted row.
         reached = xp.cumsum(self.estimator_weights_[order], axis=1)

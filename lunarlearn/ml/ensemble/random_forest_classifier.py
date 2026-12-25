@@ -1,7 +1,9 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 from lunarlearn.ml.base import ClassifierMixin, Estimator, _check_X_y, _encode_labels
-from lunarlearn.ml.ensemble.utils import _bootstrap_counts, _check_model_and_X
+from lunarlearn.ml.ensemble.utils import (
+    _bootstrap_counts, _check_model_and_X, _tree_predictions,
+)
 from lunarlearn.ml.tree import DecisionTreeClassifier
 
 
@@ -153,8 +155,8 @@ class RandomForestClassifier(Estimator, ClassifierMixin):
         """
         X = _check_model_and_X(self, X)
         total = backend.xp.zeros((len(X), self.n_classes_), dtype=backend.DTYPE)
-        for tree in self.estimators_:
-            total += tree.predict_proba(X).data
+        for shares in _tree_predictions(self.estimators_, X):
+            total += shares
         return Tensor._from_result(total / len(self.estimators_))
 
     def predict(self, X: Tensor) -> Tensor:

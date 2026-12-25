@@ -1,7 +1,7 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 from lunarlearn.ml.base import Estimator, RegressorMixin, _check_X_y
-from lunarlearn.ml.ensemble.utils import _check_model_and_X
+from lunarlearn.ml.ensemble.utils import _check_model_and_X, _tree_predictions
 from lunarlearn.ml.tree import DecisionTreeRegressor
 
 
@@ -132,6 +132,6 @@ class GradientBoostingRegressor(Estimator, RegressorMixin):
         """
         X = _check_model_and_X(self, X)
         F = backend.xp.full(len(X), self.init_, dtype=backend.DTYPE)
-        for tree in self.estimators_:
-            F += self.learning_rate * tree.predict(X).data
+        for step in _tree_predictions(self.estimators_, X):
+            F += self.learning_rate * step
         return Tensor._from_result(F)

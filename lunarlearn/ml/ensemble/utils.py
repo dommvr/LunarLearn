@@ -1,6 +1,12 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import _check_fitted, _check_X
 
+# Largest number of pairs (tree, sample) that move down the trees at the same time. On the CPU a
+# small block stays in the cache. On the GPU every operation has a fixed cost, so a large block is
+# better, and the limit only keeps the memory small.
+_CPU_BLOCK_SIZE = 2**14
+_GPU_BLOCK_SIZE = 2**20
+
 
 def _check_model_and_X(model, X):
     """
@@ -42,3 +48,56 @@ def _bootstrap_counts(n_samples):
     xp = backend.xp
     rows = xp.random.randint(0, n_samples, size=n_samples)
     return xp.bincount(rows, minlength=n_samples)
+
+
+def _tree_predictions(trees, X):
+    """
+    Yield the predictions of the trees one after another, computed for many trees at once.
+
+    The result is the same as tree.predict(X) for a regressor and tree.predict_proba(X) for a
+    classifier. The arrays of m trees are joined, so together they are one table of nodes, in
+    which the children of tree t are shifted by the number of nodes before it. All m * n pairs
+    (tree, sample) then move down one level per step, and the number of array operations is the
+    largest depth and not the sum of all depths. X is also checked only once.
+
+    Parameters
+    ----------
+    trees : list of fitted decision trees of the same kind
+    X : array of shape (n, d)
+        Checked data from _check_model_and_X.
+
+    Yields
+    ------
+    array of shape (n,) or (n, K)
+        One array for every tree. K is the number of classes.
+    """
+    xp = backend.xp
+    n_samples = len(X)
+    block_size = _GPU_BLOCK_SIZE if backend.get_device() == "gpu" else _CPU_BLOCK_SIZE
+    n_trees = max(1, block_size // n_samples)
+    rows = xp.arange(n_samples)
+    for start in range(0, len(trees), n_trees):
+        block = trees[start : start + n_trees]
+        roots, n_nodes = [], 0  # number of the root of every tree in the joined table
+        for tree in block:
+            roots.append(n_nodes)
+            n_nodes += len(tree._nodes)
+        feature = xp.concatenate([tree._feature for tree in block])
+        threshold = xp.concatenate([tree._threshold for tree in block])
+        left = xp.concatenate([tree._left + root for tree, root in zip(block, roots, strict=True)])
+        right = xp.concatenate(
+            [tree._right + root for tree, root in zip(block, roots, strict=True)]
+        )
+
+        index = xp.repeat(xp.asarray(roots)[:, None], n_samples, axis=1)  # (m, n)
+        for _ in range(max(tree._depth for tree in block)):
+            goes_left = X[rows, feature[index]] <= threshold[index]
+            index = xp.where(goes_left, left[index], right[index])
+
+        # Boosting changes the values of the leaves after fit, so read them from the nodes.
+        values = [node.value for tree in block for node in tree._nodes]
+        if isinstance(values[0], float):
+            values = xp.asarray(values, dtype=backend.DTYPE)
+        else:
+            values = xp.concatenate(values).reshape(n_nodes, -1).astype(backend.DTYPE)
+        yield from values[index]  # (m, n) or (m, n, K)

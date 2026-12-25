@@ -1,7 +1,9 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 from lunarlearn.ml.base import Estimator, RegressorMixin, _check_X_y
-from lunarlearn.ml.ensemble.utils import _bootstrap_counts, _check_model_and_X
+from lunarlearn.ml.ensemble.utils import (
+    _bootstrap_counts, _check_model_and_X, _tree_predictions,
+)
 from lunarlearn.ml.tree import DecisionTreeRegressor
 
 
@@ -132,6 +134,6 @@ class RandomForestRegressor(Estimator, RegressorMixin):
         """
         X = _check_model_and_X(self, X)
         total = backend.xp.zeros(len(X), dtype=backend.DTYPE)
-        for tree in self.estimators_:
-            total += tree.predict(X).data
+        for prediction in _tree_predictions(self.estimators_, X):
+            total += prediction
         return Tensor._from_result(total / len(self.estimators_))
