@@ -644,6 +644,64 @@ def log(a: Tensor) -> Tensor:
     """
     return dispatch_amp("log", _log_impl, a)
 
+def _sin_impl(a: Tensor) -> Tensor:
+    xp = _array_module(a)
+    return _unary_op(
+        a,
+        op=xp.sin,
+        # d sin(x)/dx = cos(x)
+        grad_fn=lambda grad_out, a_data: grad_out * xp.cos(a_data),
+        name="sin",
+        promote_integral=True,
+    )
+
+def sin(a: Tensor) -> Tensor:
+    """
+    Elementwise sine, with the derivative d sin(x)/dx = cos(x).
+
+    Args:
+        a (Tensor): Angles in radians, of any shape.
+
+    Returns:
+        Tensor: sin(a) with the shape of `a`. Integer and boolean inputs are promoted to the
+        default float dtype. Under autocast the result is computed in float32, because
+        neighboring float16 numbers above 1024 differ by 1 rad or more.
+
+    Example:
+        >>> sin(Tensor([0, 1])).numpy().round(4)
+        array([0.    , 0.8415], dtype=float32)
+    """
+    return dispatch_amp("sin", _sin_impl, a)
+
+def _cos_impl(a: Tensor) -> Tensor:
+    xp = _array_module(a)
+    return _unary_op(
+        a,
+        op=xp.cos,
+        # d cos(x)/dx = -sin(x)
+        grad_fn=lambda grad_out, a_data: -grad_out * xp.sin(a_data),
+        name="cos",
+        promote_integral=True,
+    )
+
+def cos(a: Tensor) -> Tensor:
+    """
+    Elementwise cosine, with the derivative d cos(x)/dx = -sin(x).
+
+    Args:
+        a (Tensor): Angles in radians, of any shape.
+
+    Returns:
+        Tensor: cos(a) with the shape of `a`. Integer and boolean inputs are promoted to the
+        default float dtype. Under autocast the result is computed in float32, because
+        neighboring float16 numbers above 1024 differ by 1 rad or more.
+
+    Example:
+        >>> cos(Tensor([0, 1])).numpy().round(4)
+        array([1.    , 0.5403], dtype=float32)
+    """
+    return dispatch_amp("cos", _cos_impl, a)
+
 def _sqrt_impl(a: Tensor) -> Tensor:
     xp = _array_module(a)
     return _unary_op(

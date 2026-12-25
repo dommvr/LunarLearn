@@ -443,6 +443,8 @@ def test_checkpoint_replays_a_draw_after_the_first_gpu_result(lunar, gpu):
 # in some cases the array of the result itself.
 _SAVED = {
     "exp": (lambda ops, x: ops.exp(x), torch.exp),
+    "sin": (lambda ops, x: ops.sin(x), torch.sin),
+    "cos": (lambda ops, x: ops.cos(x), torch.cos),
     "sigmoid": (lambda ops, x: ops.sigmoid(x), torch.sigmoid),
     "softmax": (lambda ops, x: ops.softmax(x), lambda x: torch.softmax(x, dim=-1)),
     "log_softmax": (lambda ops, x: ops.log_softmax(x), lambda x: torch.log_softmax(x, dim=-1)),

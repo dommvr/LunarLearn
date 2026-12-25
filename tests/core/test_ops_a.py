@@ -10,7 +10,7 @@ from tests.helpers import assert_close_torch, check_grad, to_torch
 
 _SPECS = {spec.name: spec for spec in OPS if spec.group == "A"}
 _CASES = [(spec, case) for spec in _SPECS.values() for case in spec.inputs()]
-_TRANSCENDENTALS = ("exp", "log", "sqrt", "tanh", "erf", "erfc")
+_TRANSCENDENTALS = ("exp", "log", "sin", "cos", "sqrt", "tanh", "erf", "erfc")
 
 
 def _param(spec, case):

@@ -57,6 +57,14 @@ def _unary():
     )
 
 
+def _angles():
+    # Zero, a zero of the derivative and arguments of many periods, where only the phase counts.
+    return (
+        *_unary(),
+        _case("large", np.array([0.0, np.pi / 2, -100.3, 2000.7]), smooth=False),
+    )
+
+
 def _positive_unary():
     return tuple(
         _case(case.name, np.asarray(np.abs(case.args[0]))) for case in _unary()
@@ -189,6 +197,8 @@ _A = (
     OpSpec("elementwise_op", "A", None, _binary_callback, (0, 1)),
     OpSpec("exp", "A", torch.exp, _unary, (0,)),
     OpSpec("log", "A", torch.log, _positive_unary, (0,)),
+    OpSpec("sin", "A", torch.sin, _angles, (0,)),
+    OpSpec("cos", "A", torch.cos, _angles, (0,)),
     OpSpec("sqrt", "A", torch.sqrt, _positive_unary, (0,)),
     OpSpec("tanh", "A", torch.tanh, _unary, (0,)),
     OpSpec("abs", "A", torch.abs, _unary, (0,)),
