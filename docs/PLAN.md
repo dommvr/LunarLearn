@@ -499,7 +499,7 @@ Wyniki sondy i pomiary opisuje STATUS.md („Punkt kontrolny F5”, K-737–K-76
 | F6.7 | T, N | `data/synthetic`: 34 generatory i podział interakcji | definicja generatora, `sklearn.datasets.make_*` tam, gdzie jest odpowiednik, zgodność etykiet z danymi | K-030, K-225, K-227–K-229, K-758, K-759, K-853–K-865 | Codex · high, C: Claude Code · high |
 | F6.7S | S | `scripts/devtools.py` — zatrzymanie procesów na Windows | test odmowy taskkill i rzeczywisty timeout w piaskownicy | K-872, Z-249 | Codex · high |
 | F6.7a | T+N | `data/synthetic` — przypadki brzegowe i pamięć | rozkład warunkowy QA, geometria, piksele, wzory i walidacja | K-866–K-871, Z-247, Z-248 | Codex · high, C: Claude Code · high |
-| F6.8 | T, N | `data/datasets`: loadery na lokalnych plikach, MD5, cache, adresy, formaty, `WordNetSynonyms` | małe pliki utworzone w teście, `sklearn.datasets` dla zbiorów z pakietu | K-059, K-442, K-760, Z-059, Z-077 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F6.8 | T, N | `data/datasets`: loadery na lokalnych plikach, MD5, cache, adresy, formaty, `WordNetSynonyms` | małe pliki utworzone w teście, `sklearn.datasets` dla zbiorów z pakietu | K-059, K-442, K-760, Z-059, Z-077, w F6.8N także K-873–K-875 (Z-250) | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.9 | R | Punkt kontrolny F6 → rozpisanie F7 | | | Claude Code · xhigh |
 
 **Zależności:** F6.0 pierwsze (krótszy STATUS.md). F6.0a → F6.1 (te same estymatory `ml`, a test kompletności w F6.1 obejmuje `DBSCAN`). F6.1 → F6.1a (te same pliki, K-770 i K-771 dotyczą F6.1). F6.1a idzie przed F6.2 (D-179), ale F6.2 i dalsze zadania od niej nie zależą. F6.3 → F6.4 (te same pliki `utils.py`, statystyki w `DataLoader`). F6.4 → F6.5 (`ApplyToXY`, extra `data` z Pillow). F6.5 → F6.6 (losowanie na hoście w `data/augmentation/utils.py`). F6.6 → F6.6a (docstringi wszystkich funkcji mixup). F6.6b nie zależy od F6.6 ani F6.6a (D-190) i może iść wcześniej, np. gdy przeszkadza regresja K-811.
@@ -1656,7 +1656,7 @@ Zakres: lunarlearn/data/datasets/ i `WordNetSynonyms` z data/augmentation/utils.
 Kontrola czułości: MD5 pominięte, plik zapisany przed sprawdzeniem, pusty plik uznany za cache, tasowanie X i y osobno, obraz (H, W, C) zamiast (C, H, W), kanały CIFAR w złej kolejności, transpozycja twarzy Olivetti pominięta, `?` jako 0.
 ```
 
-#### F6.8N — naprawa loaderów
+#### F6.8N — naprawa loaderów i poprawki generatorów (K-873–K-875)
 
 **Agent · effort:** Codex · high
 
@@ -1670,6 +1670,16 @@ Napraw: K-059, K-442, K-760 i pozostałe K z xfaili F6.8. Kontrakt: D-173 i prom
 - Nie wyłączaj sprawdzania certyfikatów. MovieLens na komputerze właściciela odrzuca certyfikat serwera: jeśli dalej tak jest, zostaw loader, daj czytelny błąd i opisz to w STATUS.md.
 - Zmienna `MYML_DATA` i katalog cache zostają, bo używa ich pod (docs/REMOTE_GPU.md).
 Na końcu uruchom też `pytest -m network` z zakresu zadania i podaj wynik. Zbiór, którego adres nie działa mimo prób, zapisz jako K z datą.
+
+Osobno, po loaderach: K-873–K-875 (Z-250, D-199). To wyjątek od szablonu §5.2: najpierw commit z testami (xfail strict), potem commit z naprawą, oba z numerem F6.8N. Zakres: lunarlearn/data/synthetic/ i tests/data/synthetic/. Przeczytaj w STATUS.md D-196, D-199, K-867, K-868, K-873–K-875 i „Przegląd F6.7a-C”.
+- K-873, przed losowaniem: w `make_bouncing_shapes` i `make_bouncing_shapes_tracking` sprawdź oba końce `radius_range` (dodatnie, skończone). Górny koniec może wynosić najwyżej (frame_size−1)/2 dla jednego obiektu, a gdy największa dozwolona liczba obiektów to co najmniej 2, najwyżej (frame_size−1)/(2+√2), bo tyle mieści się po przekątnej. ValueError podaje frame_size, radius_range i największy dozwolony promień. Wynik nie może zależeć od ziarna ani liczby sekwencji.
+  Skutek: `frame_size=32` z domyślnym `radius_range=(5, 10)` zawsze daje błąd (granica ok. 9,08). Opisz to w docstringach.
+- K-873, scalenie: jeśli powiększony obiekt nie mieści się sam albo w parze z którymś z pozostałych, pomiń scalenie. Zostaje zwykłe zderzenie (oba obiekty, zdarzenie 1), symulacja trwa dalej. Losowanie dla `merge_prob` wykonaj jak dotąd, żeby nie przesunąć następnych. Opisz to w docstringu.
+- K-874: trójkąt, którego wierzchołki po zaokrągleniu są równe, ma pustą maskę, więc generatory ponowią próbę albo zgłoszą dotychczasowy ValueError. Sprawdź pięć generatorów z K-867 w float32 (skala 1e-8) i float64 (1e-17), wiele ziaren.
+- K-875: `make_shapes_caption` ponawia pustą maskę przed zasłonięciem, najwyżej 100 prób, potem ValueError z rozmiarem i skalą, jak w K-867. Pełne zasłonięcie pierwszego kształtu zostaje (D-196).
+- Poza tymi przypadkami wyniki przy tym samym ziarnie bez zmian: porównaj ziarna 0–19 sprzed naprawy i po niej, także ze scaleniami, które się mieszczą.
+- Kontrola czułości: sprawdzanie promieni dopiero po losowaniu, granica pary pominięta, błąd zamiast pominięcia scalenia, scalenie bez sprawdzenia pary, brak warunku na równe wierzchołki, przyjęcie pustej maski w podpisach.
+Pełna kontrola raz, po obu częściach.
 ```
 
 ##### F6.8N-C — przegląd krzyżowy (opcjonalny)
@@ -1677,7 +1687,7 @@ Na końcu uruchom też `pytest -m network` z zakresu zadania i podaj wynik. Zbi�
 **Agent · effort:** Claude Code · high
 
 ```text
-Przegląd krzyżowy zadań F6.8 (testy) i F6.8N (naprawa) na gałęzi rework: `data/datasets`. Zmiany napisał inny agent.
+Przegląd krzyżowy zadań F6.8 (testy) i F6.8N (naprawa) na gałęzi rework: `data/datasets` i poprawki K-873–K-875 w `data/synthetic`. Zmiany napisał inny agent.
 Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F6” w §6 i prompty tego zadania.
 Zakres: commity z `git log --oneline --grep="^F6.8:"` i `git log --oneline --grep="^F6.8N:"`.
 
@@ -1686,6 +1696,7 @@ Oprócz punktów szablonu sprawdź:
 2. Przerwania: wyjątek w trakcie pobierania, rozpakowania i zapisu, dwa procesy naraz.
 3. Archiwum ze ścieżką `../` i z dowiązaniem.
 4. Zgodność formatów z plikami, których testy nie pobierają (CIFAR, SVHN, STL-10): porównaj z opisem na stronie zbioru.
+5. K-873–K-875 (D-199): błąd promienia niezależny od ziarna, pominięte scalenia, małe trójkąty i puste kształty w podpisach, a poza tym te same wyniki przy tym samym ziarnie.
 ```
 
 #### F6.9 — punkt kontrolny F6 (R)
@@ -1698,7 +1709,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 
 Dodatkowo:
 - sprawdź kryterium fazy F6 (§4): każda publiczna klasa i funkcja z `lunarlearn.data` i `lunarlearn.tokenizer` uruchomiona na CPU i GPU własnym skryptem poza repo, wynik wobec wyroczni albo własności jako tabela. Protokół sondy opisuje „Punkt kontrolny F5” w STATUS.md;
-- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762, K-763, K-770–K-777, K-779–K-784, K-787–K-851 i K-853–K-872 są zamknięte, a D-173–D-175, D-177 pkt 1, D-179, D-181–D-185, D-187–D-190, D-193, D-196, D-198 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
+- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762, K-763, K-770–K-777, K-779–K-784, K-787–K-851 i K-853–K-875 są zamknięte, a D-173–D-175, D-177 pkt 1, D-179, D-181–D-185, D-187–D-190, D-193, D-196, D-198, D-199 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
 - jeden przebieg od danych do modelu na CPU i GPU: zbiór ze zdjęciami z dysku, augmentacja, `DataLoader`, mixup, krótki trening małej CNN, oraz tekst, BPE, `PackedSequenceDataset` i mały GPT. Porównaj czas epoki z pomiarami z „Punkt kontrolny F5” (Z-191);
 - sprawdź wynik zmian ziarna: czy przykłady M1–M3 w `examples/` dalej osiągają progi (M1 lokalnie, M2 i M3 tylko, jeśli jest pod);
 - oceń, czy kontrakt D-173 ograniczył liczbę zadań „a”, i czy opcjonalne przeglądy C były potrzebne;
@@ -1916,3 +1927,4 @@ Commit: "W{n}: ...".
 | 2026-12-26 | F6.7: Z-246. K-853–K-865 w tabeli F6, w F6.7N-C, na liście F6.9 i w prompcie F6.7N, razem z listą napraw, które zmieniają wyniki CPU przy tym samym ziarnie. `d` i `ad` w `make_bars_stripes` zamienione. Trzy drobne cechy obrazów tylko opisane w docstringach. | Właściciel przyjął Z-246 zgodnie z rekomendacją (D-196). |
 | 2026-12-26 | Szablon §5.1: przy każdym uszkodzeniu wskazany plik testów, a cały katalog tylko dla niewykrytych. | Właściciel przyjął wnioski z F6.7 (D-197): kontrola czułości 166 uszkodzeń trwała 20,5 min. |
 | 2026-12-26 | F6.7N-C — F6.7S (Z-249) przed F6.7a (Z-247, Z-248), przegląd F6.7a-C i uzupełnienie F6.9. | Właściciel przyjął rekomendacje (D-198). Skrypty są potrzebne już w F6.7a, a oba pomiary dotyczą generatorów. |
+| 2026-12-26 | F6.7a-C: Z-250. K-873–K-875 w F6.8N jako osobna para commitów (testy, naprawa), punkt w F6.8N-C i uzupełnienie F6.9. | Właściciel przyjął rekomendowany wariant (D-199). |
