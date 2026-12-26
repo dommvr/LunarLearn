@@ -114,6 +114,15 @@ def test_target_from_the_input(task, tokens):
     assert set((lengths - 2).tolist()) == set(range(2, 10))
 
 
+@pytest.mark.parametrize("make", [make_copy_task, make_reverse_task, make_sort_task])
+def test_empty_sequences(make):
+    source, target, lengths = make(3, min_len=0, max_len=0, random_state=4, **OTHER)
+    np.testing.assert_array_equal(lengths, [2] * 3)
+    expected = [[OTHER["bos_token"], OTHER["eos_token"]]] * 3
+    np.testing.assert_array_equal(source, expected)
+    np.testing.assert_array_equal(target, expected)
+
+
 # ===========================
 # Dyck language
 # ===========================

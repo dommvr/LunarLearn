@@ -386,6 +386,28 @@ def test_gaussian_blobs(size, sigma):
         np.testing.assert_array_equal(mask[clear], nearest[clear])
 
 
+def test_gaussian_blob_colors():
+    """The winning blob sets the RGB proportions, its Gaussian sets the brightness."""
+    sample = make_gaussian_blobs_segmentation(
+        1, image_size=16, n_blobs=3, channels=3, noise_std=0, random_state=4
+    )[0]
+    rng = np.random.RandomState(4)
+    centers = rng.uniform(0, 15, (2, 3))
+    sigma = rng.uniform(6, 20, 3)
+    colors = rng.uniform(0.2, 1, (3, 3))
+    y, x = np.indices((16, 16))
+    scores = np.stack([
+        np.exp(-0.5 * ((y - cy)**2 + (x - cx)**2) / width**2)
+        for (cy, cx), width in zip(centers.T, sigma, strict=True)
+    ])
+    winners = scores.argmax(axis=0)
+    intensity = scores.max(axis=0) / scores.max()
+    expected = 0.15 + 0.85 * intensity[..., None] * colors[winners]
+    np.testing.assert_array_equal(sample["mask"], winners)
+    # The generator adds 1e-12 to the denominators for numerical stability.
+    np.testing.assert_allclose(sample["image"].transpose(1, 2, 0), expected, atol=2e-12, rtol=0)
+
+
 # ===========================
 # Images with a text
 # ===========================
