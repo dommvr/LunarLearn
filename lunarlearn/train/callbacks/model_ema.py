@@ -122,8 +122,13 @@ class ModelEMA(Callback):
             _match(self._buffers, buffers)
             rest = 1 - self.decay
             for name, value in weights.items():
-                blend = _gpu_blend() if backend.device_of(value) == "gpu" else _blend
-                self._weights[name] = blend(self._weights[name], value, self.decay, rest)
+                average = self._weights[name]
+                if backend.device_of(value) == "gpu":
+                    self._weights[name] = _gpu_blend()(average, value, self.decay, rest)
+                else:
+                    # Reuse the private average for the first product and sum.
+                    average *= self.decay
+                    average += rest * value
         self._buffers = _copy(buffers)
 
     def _targets(self, model):
