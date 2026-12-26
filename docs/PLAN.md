@@ -520,6 +520,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.0a | T+N | `data/datasets`: 20 Newsgroups nie pobiera się przez zły MD5, sprawdzenie sum pozostałych dużych plików | suma pełnego pobrania, suma ze scikit-learn | K-887 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.1 | T+N | `Trainer`: kolejność schedulerów, ręczna rejestracja, głowica bez `modules()` (D-152) | wzory LR, przebieg bez zapisu stanu, pętla torch | K-694–K-696, Z-197 | Codex · xhigh, C: Claude Code · high |
 | F7.2 | T+N | `Trainer`, `accuracy` i metryki: pominięte pozycje, oś klas na końcu, średnia ważona liczbą liczonych pozycji (D-176). Osobne commity: głowica-funkcja poza zapisywanym stanem (D-206), scheduler usunięty z listy traci ręczną rejestrację (D-207) | `torch` CrossEntropy na całej epoce naraz, scikit-learn, przebieg bez przerwy | K-909, K-914, K-915, Z-254, Z-255 | Codex · high, C: Claude Code · high |
+| F7.2a | T+N | `IoU` i `DiceCoefficient` w `Trainer(metrics=…)` po spłaszczeniu pikseli (regresja z F7.2) i `ignore_index` straty jako zwykła liczba (D-209) | scikit-learn, `torch` CrossEntropy | K-916, K-917, Z-256, Z-257 | Codex · medium |
 | F7.3 | F | EMA wag modelu jako callback w `train/callbacks/` (D-176) | `torch.optim.swa_utils.AveragedModel` | — | Codex · high, C: Claude Code · high |
 | F7.4 | T+N | Wspólne części Transformera: `bias`, `RMSNorm`, SwiGLU, głowa bez dodatkowej warstwy, bias projekcji łatek, maska przyczynowa z bufora | torch, liczby parametrów, M3 bitowo bez zmian | K-888, K-908 (attention, łatki), K-525 (argument), Z-165 | Codex · xhigh, C: Claude Code · high |
 | F7.5 | T+N | ResNet, ResNeXt, RegNet | liczby parametrów i kształty z torchvision, bloki wobec torch | K-233, K-304, K-490–K-494, K-907, Z-101 | Codex · high, C: Claude Code · high (opcjonalny) |
@@ -537,8 +538,8 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.17 | T+N | CLIP, DINO, `ConvLSTMClassifier`, skrypty `examples/train_*.py` | torch, wzory z publikacji | K-026, K-904, K-905 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.18 | R | Punkt kontrolny F7 → rozpisanie F8 | | | Claude Code · xhigh, pod RTX 4090 |
 
-**Zależności:** F7.0 pierwsze (krótszy STATUS.md i zapas czasu w zestawie CPU). F7.0a niezależne, po nim propozycja merge. F7.1 → F7.2 → F7.3 (ten sam `Trainer`), wszystkie przed zadaniami, które trenują przez `Trainer`.
-F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.3 → F7.12 i F7.13 (EMA). F7.11 → F7.12 (DDPM używa U-Net). F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
+**Zależności:** F7.0 pierwsze (krótszy STATUS.md i zapas czasu w zestawie CPU). F7.0a niezależne, po nim propozycja merge. F7.1 → F7.2 → F7.2a → F7.3 (ten sam `Trainer`), wszystkie przed zadaniami, które trenują przez `Trainer`.
+F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.3 → F7.12 i F7.13 (EMA). F7.11 → F7.12 (DDPM używa U-Net). F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
 
 **Kryterium ukończenia fazy:** każda publiczna klasa i funkcja z `lunarlearn.train.models`, `lunarlearn.train.finetuning` i `lunarlearn.nn.gans` tworzy się z domyślnymi argumentami albo z argumentami z docstringu, spełnia D-203 na CPU i GPU i ma test wobec wyroczni albo własności (co najmniej L1).
 Liczba parametrów zgadza się z torchvision albo publikacją, a odstępstwo opisuje docstring. Do L3 dochodzą ResNet, mały GPT-2, U-Net, DDPM (dane 2D), GAN (mieszanina gaussów) i LoRA. K z tabeli są zamknięte.
@@ -1055,6 +1056,32 @@ Oprócz punktów szablonu sprawdź:
 6. K-915: losowe zdarzenia jak w F7.1-C, także z usuwaniem z listy i ponownym dodaniem przed synchronizacją. LR z zapisem stanu i bez niego takie same.
 ```
 
+#### F7.2a — metryki masek w `Trainer` i `ignore_index` straty (T+N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F7.2a (typ T+N, małe). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-208, D-209, K-916, K-917 i „Przegląd F7.2-C”.
+Zakres testów: tests/train/test_trainer_metrics.py, tests/train/metrics/test_segmentation.py, tests/nn/loss/. Zakres naprawy: lunarlearn/train/metrics/ (`_MaskMetric` w utils.py, docstringi `IoU` i `DiceCoefficient`) i lunarlearn/nn/loss/loss.py (`CrossEntropy.__init__`). `core/`, `amp/` i `Trainer` bez zmian.
+
+Problem. Od F7.2 `Trainer` podaje metrykom klasyfikacji piksele spłaszczone do (M, C) i (M,). `IoU` i `DiceCoefficient` przyjmują tylko mapy, więc dają `ValueError`, także bez `ignore_index` (K-916).
+`CrossEntropy(ignore_index=np.array(1))` pomija etykietę 1 w stracie, ale `Trainer` nie uznaje tablicy za liczbę całkowitą i liczy w historii wszystkie pozycje (K-917 b).
+
+Rozstrzygnięte (D-209):
+- `_MaskMetric._statistics` przyjmuje też wiersze (M, C) z etykietami (M,) i traktuje je jak piksele: (M, C) → (M, C, 1, 1), (M,) → (M, 1, 1). Reszta liczenia bez zmian, a mapy i maski binarne działają jak dotąd. `Trainer` dalej spłaszcza piksele, także dla `transform` użytkownika.
+- `CrossEntropy.__init__` zapisuje `ops._integer(ignore_index, "ignore_index")`, tego samego pomocnika używa już strata w rdzeniu. Nie `operator.index`, bo przyjmuje `True` jako 1. Zły typ daje więc `TypeError` już przy tworzeniu straty, a nie dopiero przy forwardzie.
+- K-917 (a) zostaje: całkowite `axis` i `ignore_index` własnej straty są ustawieniami (D-208).
+Obie zmiany sprawdzone na kopii: tests/train, tests/nn/loss, tests/core/test_class_losses.py i test_soft_labels.py przechodzą.
+
+COMMIT 1 — testy.
+1. `IoU` i `DiceCoefficient` przez `Trainer.train` z walidacją i przez `evaluate(return_dict=True)`: logity (N, K, H, W), etykiety (N, H, W), average micro, macro i weighted, wobec `jaccard_score` i `f1_score` ze sklearn na liczonych pikselach. Bez `ignore_index` i z 255, partia w całości pominięta, ostatnia partia krótsza, klasa nieobecna w partii. Jeden przypadek `gpu` w float32.
+2. Bezpośrednie `update` z (M, C) i (M,) daje to samo co te same dane jako mapa. Niezgodna długość wierszy i etykiet → `ValueError`.
+3. `CrossEntropy(ignore_index=np.array(1))` i `np.int64(1)`: atrybut jest liczbą `int`, a strata i dokładność w historii są takie jak dla 1. `1.5`, `True` i `np.array([1])` → `TypeError` przy tworzeniu.
+Kontrola czułości: klasy z etykiet zamiast z kolumn, oś 0 zamiast 1 przy rozszerzaniu, piksele 255 liczone jako błąd, wiersze liczone jako maska binarna, `ignore_index` zapisany bez zamiany, `operator.index` zamiast `ops._integer`.
+
+COMMIT 2 — naprawa K-916 i K-917 (b). Uzupełnij docstringi `IoU` i `DiceCoefficient` o kształt (M, C) i (M,), a `CrossEntropy` o `TypeError`. Pełna kontrola raz, na końcu.
+```
+
 #### F7.3 — EMA wag modelu jako callback (F)
 
 **Agent · effort:** Codex · high
@@ -1360,7 +1387,7 @@ Commit po akceptacji: "plan: checkpoint F7 mid-phase".
 **Agent · effort:** Codex · high
 
 ```text
-Zadanie F7.11 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-203 (pkt 1–3) i K-901. Wymaga F7.2.
+Zadanie F7.11 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-203 (pkt 1–3) i K-901. Wymaga F7.2 i F7.2a.
 Zakres testów: tests/train/models/test_segmentation.py. Zakres naprawy: lunarlearn/train/models/segmentation/.
 
 Rozstrzygnięte (D-203): wynik to surowe logity (N, K, H, W) w rozmiarze wejścia, bez końcowej aktywacji. Argument `final_activation` zostaje, domyślnie None. `num_classes=1` daje jeden kanał do `BinaryCrossEntropy` z logitami.
@@ -1371,7 +1398,7 @@ COMMIT 1 — testy.
 2. U-Net (Ronneberger i in. 2015, z normą i paddingiem): szerokości enkodera f, 2f, 4f, …, środek f·2^depth, dekoder malejąco f·2^(depth−1), …, f. Kształty map na każdym poziomie, liczba parametrów małej konfiguracji ze wzoru, cały mały model wobec torch z tymi samymi wagami (wynik i gradienty).
    Wejście niepodzielne przez 2^depth → ValueError z najbliższymi poprawnymi rozmiarami.
 3. DeepLabV3+ (Chen i in. 2018): ASPP z rozstępami, gałąź obrazu, cechy niskiego poziomu w rozdzielczości 1/4 i zmniejszone do 48 kanałów (skalowane w dół w małych konfiguracjach), powiększanie do rozmiaru cech i wejścia także dla rozmiarów niepodzielnych. Bloki wobec torch.
-4. Trening L3 U-Net (`slow`): `make_shapes_segmentation`, `CrossEntropy`, kilkaset kroków. Średnie IoU klas na nowych danych ≥ 0,80. Osobno krótki trening z pikselami 255 i `ignore_index=255` przez `Trainer`.
+4. Trening L3 U-Net (`slow`): `make_shapes_segmentation`, `CrossEntropy`, kilkaset kroków. Średnie IoU klas na nowych danych ≥ 0,80. Osobno krótki trening z pikselami 255 i `ignore_index=255` przez `Trainer`, z metryką `IoU` (F7.2a).
 
 COMMIT 2 — naprawa K-901: `kernel_size=3, padding=1` w `DoubleConv`, stride w poolingu, jedna lista w `ModuleList`, nieistniejące `self.concat`, kolejność szerokości dekodera, wartości domyślne argumentów, konwolucje bez biasu przed normą, brak automatycznej aktywacji na końcu, `ops.upsample` z dokładnym rozmiarem zamiast dzielenia całkowitego.
 Po tych poprawkach oba modele trenowały w sondzie na CPU i GPU. Literówkę w prywatnym atrybucie `bootleneck` popraw, bo żaden zapisany stan jeszcze nie istnieje (model się nie tworzył).
@@ -1894,3 +1921,4 @@ Commit: "W{n}: ...".
 | 2026-12-26 | F6.8N i przegląd F6.8N-C obejmują dwa komunikaty o braku Pillow (K-059). | Właściciel przyjął Z-251 (D-200). Oba polecenia instalacji pozostają dostępne. |
 | 2026-12-26 | F6.9 — F7 rozpisana na F7.0–F7.18 zamiast szkicu: tabela, zależności, kryterium i prompty z przeglądami C. Krótki punkt kontrolny F7.10 w środku fazy. Do szkicu F8 dopisane trening Faster R-CNN i kary WGAN-GP i R1. Merge po F6 proponowany po F7.0a. | Punkt kontrolny F6. Sonda zoo znalazła K-888–K-910, a kontrakt D-203 rozstrzyga wyjścia modeli, liczby parametrów, `generate`, zamrażanie i straty przed testami (D-129, D-141). Właściciel przyjął wszystkie rekomendacje (D-204). |
 | 2026-12-26 | F7.0a: Z-253. W szkicu F8 małe T+N dla loaderów tekstu: 20 Newsgroups czytane z archiwum, pomiar IMDB i K-913. | Właściciel przyjął Z-253 (D-205). Loader działa poprawnie, a wolne jest tylko pierwsze wywołanie, więc nie blokuje F7. |
+| 2026-12-26 | F7.2-C: Z-256 i Z-257. Nowe F7.2a (T+N) między F7.2 a F7.3: `IoU` i `DiceCoefficient` w `Trainer`, `ignore_index` straty jako `int`. Zależność i metryka `IoU` w prompcie F7.11. | Właściciel przyjął obie propozycje (D-209). K-916 to regresja z F7.2, a F7.11 trenuje segmentację przez `Trainer`. |
