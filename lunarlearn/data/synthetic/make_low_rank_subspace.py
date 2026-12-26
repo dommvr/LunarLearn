@@ -1,6 +1,11 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.data.synthetic.utils import _get_rng
+import numpy as np
 
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.data.synthetic.utils import (
+    _get_rng,
+    _to_active_device,
+    _check_deviations,
+)
 
 
 def make_low_rank_subspace(
@@ -24,10 +29,18 @@ def make_low_rank_subspace(
         X: (n_samples, n_features)
         (optional) W: (n_features, rank) projection basis (components)
         (optional) Z: (n_samples, rank) latent coordinates
+
+    The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
+    returned on the active device: floats in `dtype` (backend.DTYPE by default), integers in int64.
+    random_state=None uses backend.SEED, and the global generator is not changed.
+
+    Raises:
+        ValueError: For a wrong number of samples, a negative deviation, or a rank outside [1,
+            n_features].
     """
-    xp = backend.xp
     if dtype is None:
         dtype = backend.DTYPE
+    _check_deviations(noise=noise)
     if rank < 1 or rank > n_features:
         raise ValueError("rank must be in [1, n_features]")
     if n_samples < 1:
@@ -43,8 +56,8 @@ def make_low_rank_subspace(
 
     if orthonormal:
         # Orthonormalize columns of W via QR
-        # xp.linalg.qr returns Q shape (d, k) for reduced mode (depends on backend)
-        Q, _ = xp.linalg.qr(W)
+        # np.linalg.qr returns Q shape (d, k) for reduced mode (depends on backend)
+        Q, _ = np.linalg.qr(W)
         W = Q[:, :rank].astype(dtype)
 
     X = Z @ W.T  # (n_samples, d)
@@ -53,7 +66,7 @@ def make_low_rank_subspace(
         X = X + rng.normal(0.0, noise, size=X.shape).astype(dtype)
 
     if center:
-        X = X - xp.mean(X, axis=0, keepdims=True)
+        X = X - np.mean(X, axis=0, keepdims=True)
 
     if shuffle:
         perm = rng.permutation(n_samples)
@@ -61,5 +74,5 @@ def make_low_rank_subspace(
         Z = Z[perm]
 
     if return_components:
-        return X.astype(dtype), W.astype(dtype), Z.astype(dtype)
-    return X.astype(dtype)
+        return _to_active_device((X.astype(dtype), W.astype(dtype), Z.astype(dtype)))
+    return _to_active_device(X.astype(dtype))

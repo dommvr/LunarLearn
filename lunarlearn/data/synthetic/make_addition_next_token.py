@@ -1,8 +1,12 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.data.synthetic.utils import (_get_rng,
-                                             _shift_for_next_token,
-                                             _pad_1d)
+import numpy as np
 
+from lunarlearn.data.synthetic.utils import (
+    _get_rng,
+    _shift_for_next_token,
+    _pad_1d,
+    _to_active_device,
+    _check_counts,
+)
 
 
 def make_addition_next_token(
@@ -25,8 +29,15 @@ def make_addition_next_token(
       X: (N, T-1)
       Y: (N, T-1)
       lengths: (N,) length incl BOS/EOS
+
+    The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
+    returned on the active device in int64.
+    random_state=None uses backend.SEED, and the global generator is not changed.
+
+    Raises:
+        ValueError: If n_samples or max_digits is smaller than 1.
     """
-    xp = backend.xp
+    _check_counts(n_samples=n_samples)
     rng = _get_rng(random_state)
     D = int(max_digits)
     if D < 1:
@@ -36,8 +47,8 @@ def make_addition_next_token(
     # BOS + D + 1 + D + 1 + (D+1) + EOS = 3D + 5
     T = 3 * D + 5
 
-    seqs = xp.full((n_samples, T), pad_token, dtype=xp.int64)
-    lengths = xp.empty((n_samples,), dtype=xp.int64)
+    seqs = np.full((n_samples, T), pad_token, dtype=np.int64)
+    lengths = np.empty((n_samples,), dtype=np.int64)
 
     def enc_num(n):
         s = str(int(n))
@@ -53,8 +64,9 @@ def make_addition_next_token(
         seq = [bos_token] + enc_num(a) + [plus_token] + enc_num(b) + [eq_token] + enc_num(c) + [eos_token]
         padded, n = _pad_1d(seq, T, pad_token)
 
-        seqs[i] = xp.asarray(padded, dtype=xp.int64)
+        seqs[i] = np.asarray(padded, dtype=np.int64)
         lengths[i] = n
 
+    seqs, lengths = _to_active_device((seqs, lengths))
     X, Y = _shift_for_next_token(seqs, pad_token)
     return seqs, X, Y, lengths

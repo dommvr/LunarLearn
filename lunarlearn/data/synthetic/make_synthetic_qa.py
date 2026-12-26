@@ -1,4 +1,5 @@
-from lunarlearn.data.synthetic.utils import _get_rng
+from lunarlearn.data.synthetic.utils import _check_counts, _check_options, _get_rng
+
 
 
 def make_synthetic_qa(
@@ -21,7 +22,24 @@ def make_synthetic_qa(
       - difference: "How many more apples does Alice have than Bob?"
       - total: "How many apples do they have in total?"
       - compare_yesno: "Does Alice have more apples than Bob?"
+
+    Every question has one correct answer. In who_more and who_less only one person has the extreme
+    number, and difference asks about the person who has more, so the answer is never negative. With
+    one person, difference and compare_yesno compare this person with themselves: "0" and "no".
+    random_state=None uses backend.SEED, and the global generator is not changed.
+
+    Raises:
+        ValueError: If n_samples < 1, n_people_range is not within 1 to len(names), max_count < 0, a
+            task is unknown, or max_count=0 makes everybody equal in a "who" question.
     """
+    _check_counts(n_samples=n_samples)
+    _check_counts(max_count=max_count, minimum=0)
+    _check_options("tasks", tasks, ("who_more", "who_less", "difference", "total", "compare_yesno"))
+    if not 1 <= n_people_range[0] <= n_people_range[1] <= len(names):
+        raise ValueError(f"n_people_range must be within 1 to {len(names)}, the number of names, got {n_people_range}")
+    if max_count == 0 and n_people_range[1] > 1 and {"who_more", "who_less"} & set(tasks):
+        raise ValueError("max_count must be >= 1 for who_more and who_less, got 0: everybody would have 0")
+
     rng = _get_rng(random_state)
 
     def pick_unique(k):
@@ -37,27 +55,24 @@ def make_synthetic_qa(
         item = entities[int(rng.randint(0, len(entities)))]
         counts = {p: int(rng.randint(0, max_count + 1)) for p in people}
 
+        task = tasks[int(rng.randint(0, len(tasks)))]
+
+        # "Who has more" has one answer only if one person has the extreme number: draw until it is so
+        if task in ("who_more", "who_less"):
+            extreme = max if task == "who_more" else min
+            while list(counts.values()).count(extreme(counts.values())) > 1:
+                counts = {p: int(rng.randint(0, max_count + 1)) for p in people}
+
         # Build context
         # Example: "Alice has 3 apples. Bob has 2 apples."
         facts = [f"{p} has {counts[p]} {item}." for p in people]
         context = " ".join(facts)
 
-        task = tasks[int(rng.randint(0, len(tasks)))]
-
-        # Ensure we can answer unambiguously (ties are annoying for "who more/less")
-        if task in ("who_more", "who_less"):
-            # if tie, tweak one random person
-            vals = [counts[p] for p in people]
-            if len(set(vals)) == 1:
-                # all equal; nudge one
-                p0 = people[int(rng.randint(0, n_people))]
-                counts[p0] = min(max_count, counts[p0] + 1)
-                facts = [f"{p} has {counts[p]} {item}." for p in people]
-                context = " ".join(facts)
+        # The two people to compare. A single person is compared with themselves.
+        a, b = (people[0], people[1]) if n_people > 1 else (people[0], people[0])
 
         if task == "who_more":
             question = f"Who has more {item}?"
-            # pick max; if tie, pick first by order in people (rare after tweak)
             winner = max(people, key=lambda p: counts[p])
             answer = winner
 
@@ -67,9 +82,9 @@ def make_synthetic_qa(
             answer = loser
 
         elif task == "difference":
-            # pick two distinct people
-            a, b = people[0], people[1] if n_people > 1 else (people[0], people[0])
-            # if somehow only 1 person, make it trivial
+            # "How many more" makes sense only for the person who has more
+            if counts[a] < counts[b]:
+                a, b = b, a
             question = f"How many more {item} does {a} have than {b}?"
             diff = counts[a] - counts[b]
             answer = str(diff)
@@ -79,13 +94,9 @@ def make_synthetic_qa(
             total = sum(counts[p] for p in people)
             answer = str(total)
 
-        elif task == "compare_yesno":
-            a, b = people[0], people[1] if n_people > 1 else (people[0], people[0])
+        else:  # compare_yesno
             question = f"Does {a} have more {item} than {b}?"
             answer = "yes" if counts[a] > counts[b] else "no"
-
-        else:
-            raise ValueError(f"Unknown task: {task}")
 
         samples.append({"context": context, "question": question, "answer": answer})
 

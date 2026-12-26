@@ -1,7 +1,11 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.data.synthetic.utils import (_get_rng,
-                                             _pad_1d)
+import numpy as np
 
+from lunarlearn.data.synthetic.utils import (
+    _get_rng,
+    _pad_1d,
+    _to_active_device,
+    _check_counts,
+)
 
 
 def make_addition_seq2seq(
@@ -27,8 +31,15 @@ def make_addition_seq2seq(
       src: (N, Ts) int64
       tgt: (N, Tt) int64
       src_len, tgt_len: (N,) int64
+
+    The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
+    returned on the active device in int64.
+    random_state=None uses backend.SEED, and the global generator is not changed.
+
+    Raises:
+        ValueError: If n_samples or max_digits is smaller than 1.
     """
-    xp = backend.xp
+    _check_counts(n_samples=n_samples)
     rng = _get_rng(random_state)
 
     if max_digits < 1:
@@ -41,10 +52,10 @@ def make_addition_seq2seq(
     Ts = 2 * D + 4
     Tt = D + 3
 
-    src = xp.full((n_samples, Ts), pad_token, dtype=xp.int64)
-    tgt = xp.full((n_samples, Tt), pad_token, dtype=xp.int64)
-    src_len = xp.empty((n_samples,), dtype=xp.int64)
-    tgt_len = xp.empty((n_samples,), dtype=xp.int64)
+    src = np.full((n_samples, Ts), pad_token, dtype=np.int64)
+    tgt = np.full((n_samples, Tt), pad_token, dtype=np.int64)
+    src_len = np.empty((n_samples,), dtype=np.int64)
+    tgt_len = np.empty((n_samples,), dtype=np.int64)
 
     def enc_num(n):
         # no leading zeros (unless n == 0)
@@ -64,9 +75,9 @@ def make_addition_seq2seq(
         psrc, ns = _pad_1d(src_seq, Ts, pad_token)
         ptgt, nt = _pad_1d(tgt_seq, Tt, pad_token)
 
-        src[i] = xp.asarray(psrc, dtype=xp.int64)
-        tgt[i] = xp.asarray(ptgt, dtype=xp.int64)
+        src[i] = np.asarray(psrc, dtype=np.int64)
+        tgt[i] = np.asarray(ptgt, dtype=np.int64)
         src_len[i] = ns
         tgt_len[i] = nt
 
-    return src, tgt, src_len, tgt_len
+    return _to_active_device((src, tgt, src_len, tgt_len))

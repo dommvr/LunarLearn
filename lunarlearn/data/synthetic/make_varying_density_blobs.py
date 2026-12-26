@@ -1,6 +1,14 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.data.synthetic.utils import _get_rng, _allocate_counts
+import numpy as np
 
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.data.synthetic.utils import (
+    _get_rng,
+    _allocate_counts,
+    _to_active_device,
+    _check_counts,
+    _check_deviations,
+    _normalize_weights,
+)
 
 
 def make_varying_density_blobs(
@@ -19,34 +27,39 @@ def make_varying_density_blobs(
     Returns:
         X: (n_samples + n_noise, n_features)
         y: (n_samples + n_noise,) where noise points have label -1
+
+    The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
+    returned on the active device: floats in `dtype` (backend.DTYPE by default), integers in int64.
+    random_state=None uses backend.SEED, and the global generator is not changed.
+
+    Raises:
+        ValueError: For a wrong number of samples, a negative noise_ratio, or cluster_stds or
+            weights of a wrong length or with a negative value.
     """
-    xp = backend.xp
     if dtype is None:
         dtype = backend.DTYPE
+    _check_counts(n_samples=n_samples)
 
     rng = _get_rng(random_state)
 
     # Default: 3 clusters in 2D with similar spacing
     if centers is None:
-        centers = xp.asarray([[-2.0, 0.0], [2.0, 0.0], [0.0, 2.5]], dtype=dtype)
+        centers = np.asarray([[-2.0, 0.0], [2.0, 0.0], [0.0, 2.5]], dtype=dtype)
     else:
-        centers = xp.asarray(centers, dtype=dtype)
+        centers = np.asarray(backend.to_device(centers, "cpu"), dtype=dtype)
 
     n_clusters = int(centers.shape[0])
     n_features = int(centers.shape[1])
 
     if len(cluster_stds) != n_clusters:
         raise ValueError(f"cluster_stds must have length {n_clusters}, got {len(cluster_stds)}")
+    for std in cluster_stds:
+        _check_deviations(cluster_stds=std)
 
     if weights is None:
         weights = [1.0 / n_clusters] * n_clusters
     else:
-        if len(weights) != n_clusters:
-            raise ValueError(f"weights must have length {n_clusters}, got {len(weights)}")
-        s = float(sum(weights))
-        if s <= 0:
-            raise ValueError("weights must sum to a positive number")
-        weights = [w / s for w in weights]
+        weights = _normalize_weights(weights, n_clusters, name="weights")
 
     # Noise points count (additive)
     if noise_ratio < 0:
@@ -65,38 +78,38 @@ def make_varying_density_blobs(
             continue
         std = float(cluster_stds[k])
         Xk = rng.normal(0.0, 1.0, size=(nk, n_features)).astype(dtype)
-        Xk = Xk * xp.asarray(std, dtype=dtype) + centers[k]  # broadcast center
+        Xk = Xk * np.asarray(std, dtype=dtype) + centers[k]  # broadcast center
         X_parts.append(Xk)
-        y_parts.append(xp.full((nk,), k, dtype=xp.int64))
+        y_parts.append(np.full((nk,), k, dtype=np.int64))
 
-    X = xp.concatenate(X_parts, axis=0) if X_parts else xp.empty((0, n_features), dtype=dtype)
-    y = xp.concatenate(y_parts, axis=0) if y_parts else xp.empty((0,), dtype=xp.int64)
+    X = np.concatenate(X_parts, axis=0) if X_parts else np.empty((0, n_features), dtype=dtype)
+    y = np.concatenate(y_parts, axis=0) if y_parts else np.empty((0,), dtype=np.int64)
 
     # Uniform noise points (label -1)
     if n_noise > 0:
         if noise_box is None:
             # Default noise box based on centers extent
-            lo = xp.min(centers, axis=0) - xp.asarray(3.0, dtype=dtype)
-            hi = xp.max(centers, axis=0) + xp.asarray(3.0, dtype=dtype)
+            lo = np.min(centers, axis=0) - np.asarray(3.0, dtype=dtype)
+            hi = np.max(centers, axis=0) + np.asarray(3.0, dtype=dtype)
         else:
             lo, hi = noise_box
-            lo = xp.asarray(lo, dtype=dtype)
-            hi = xp.asarray(hi, dtype=dtype)
+            lo = np.asarray(backend.to_device(lo, "cpu"), dtype=dtype)
+            hi = np.asarray(backend.to_device(hi, "cpu"), dtype=dtype)
             if lo.shape == ():
-                lo = xp.full((n_features,), lo, dtype=dtype)
+                lo = np.full((n_features,), lo, dtype=dtype)
             if hi.shape == ():
-                hi = xp.full((n_features,), hi, dtype=dtype)
+                hi = np.full((n_features,), hi, dtype=dtype)
 
         Xn = rng.uniform(0.0, 1.0, size=(n_noise, n_features)).astype(dtype)
         Xn = lo + (hi - lo) * Xn
-        yn = xp.full((n_noise,), -1, dtype=xp.int64)
+        yn = np.full((n_noise,), -1, dtype=np.int64)
 
-        X = xp.concatenate([X, Xn], axis=0)
-        y = xp.concatenate([y, yn], axis=0)
+        X = np.concatenate([X, Xn], axis=0)
+        y = np.concatenate([y, yn], axis=0)
 
     if shuffle:
         perm = rng.permutation(X.shape[0])
         X = X[perm]
         y = y[perm]
 
-    return X.astype(dtype), y
+    return _to_active_device((X.astype(dtype), y))

@@ -1,8 +1,12 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.data.synthetic.utils import (_get_rng,
-                                             _shift_for_next_token,
-                                             _pad_1d)
+import numpy as np
 
+from lunarlearn.data.synthetic.utils import (
+    _get_rng,
+    _shift_for_next_token,
+    _pad_1d,
+    _to_active_device,
+    _check_counts,
+)
 
 
 def make_dyck_next_token(
@@ -25,13 +29,22 @@ def make_dyck_next_token(
         X = seq[:, :-1]
         Y = seq[:, 1:]
       lengths: (N,) true length including BOS/EOS
+
+    The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
+    returned on the active device in int64.
+    random_state=None uses backend.SEED, and the global generator is not changed.
+
+    Raises:
+        ValueError: If n_samples < 1, max_len < 2 or max_depth < 1.
     """
-    xp = backend.xp
+    _check_counts(n_samples=n_samples)
+    _check_counts(max_len=max_len, minimum=2)  # BOS and EOS
+    _check_counts(max_depth=max_depth)
     rng = _get_rng(random_state)
     T = int(max_len)
 
-    seqs = xp.full((n_samples, T), pad_token, dtype=xp.int64)
-    lengths = xp.empty((n_samples,), dtype=xp.int64)
+    seqs = np.full((n_samples, T), pad_token, dtype=np.int64)
+    lengths = np.empty((n_samples,), dtype=np.int64)
 
     for i in range(n_samples):
         # Build a balanced sequence by random stack actions with constraints
@@ -41,9 +54,11 @@ def make_dyck_next_token(
         # We generate until we decide to stop, then close all opens, then add EOS.
         # Keep it under T.
         while True:
-            # Remaining room must fit: closes for current stack + EOS
+            # One more "(" needs room for itself, for a ")" to every open bracket and to itself,
+            # and for EOS: stack + 3 tokens. With less room, close everything. In an even T the
+            # room is never exactly stack + 2, in an odd T one place is left for PAD.
             remaining = T - len(tokens)
-            if remaining <= (stack + 1):
+            if remaining <= (stack + 2):
                 break
 
             # Stop with some probability once we have something
@@ -75,8 +90,9 @@ def make_dyck_next_token(
             tokens.append(eos_token)
 
         padded, n = _pad_1d(tokens, T, pad_token)
-        seqs[i] = xp.asarray(padded, dtype=xp.int64)
+        seqs[i] = np.asarray(padded, dtype=np.int64)
         lengths[i] = n
 
+    seqs, lengths = _to_active_device((seqs, lengths))
     X, Y = _shift_for_next_token(seqs, pad_token)
     return seqs, X, Y, lengths

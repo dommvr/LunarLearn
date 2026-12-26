@@ -1,12 +1,20 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.data.synthetic.utils import (_get_rng,
-                                             _render_perlin_like_blobs,
-                                             _render_checkerboard,
-                                             _render_stripes,
-                                             _render_gradient,
-                                             _normalize01,
-                                             _to_nchw)
+import numpy as np
 
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.data.synthetic.utils import (
+    _get_rng,
+    _render_perlin_like_blobs,
+    _render_checkerboard,
+    _render_stripes,
+    _render_gradient,
+    _normalize01,
+    _to_nchw,
+    _to_active_device,
+    _check_counts,
+    _check_deviations,
+    _check_options,
+    _normalize_weights,
+)
 
 
 def make_procedural_textures(
@@ -29,10 +37,24 @@ def make_procedural_textures(
     Returns:
         X: (N,C,H,W) in [0,1]
         (optional) y: (N,) int64, index into modes
+
+    The "blobs" texture consists of whole blocks. If the largest block does not divide image_size, a
+    dark strip remains at the bottom and at the right.
+
+    The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
+    returned on the active device: floats in `dtype` (backend.DTYPE by default), integers in int64.
+    random_state=None uses backend.SEED, and the global generator is not changed.
+
+    Raises:
+        ValueError: For a wrong number of samples, a negative deviation, channels other than 1 or 3,
+            no modes or an unknown mode, or mode_weights of a wrong length or with a negative
+            weight.
     """
-    xp = backend.xp
     if dtype is None:
         dtype = backend.DTYPE
+    _check_counts(n_samples=n_samples)
+    _check_deviations(noise_std=noise_std)
+    _check_options("modes", modes, ("blobs", "checkerboard", "stripes", "gradient"))
     H = W = int(image_size)
     if channels not in (1, 3):
         raise ValueError("channels must be 1 or 3")
@@ -43,17 +65,12 @@ def make_procedural_textures(
 
     # weights
     if mode_weights is None:
-        probs = xp.ones((len(modes),), dtype=dtype) / float(len(modes))
+        probs = np.ones((len(modes),), dtype=dtype) / float(len(modes))
     else:
-        if len(mode_weights) != len(modes):
-            raise ValueError("mode_weights must match modes length")
-        s = float(sum(mode_weights))
-        if s <= 0:
-            raise ValueError("mode_weights must sum to > 0")
-        probs = xp.asarray([w / s for w in mode_weights], dtype=dtype)
+        probs = np.asarray(_normalize_weights(mode_weights, len(modes), name="mode_weights"), dtype=dtype)
 
-    X = xp.zeros((n_samples, channels, H, W), dtype=dtype)
-    y = xp.zeros((n_samples,), dtype=xp.int64)
+    X = np.zeros((n_samples, channels, H, W), dtype=dtype)
+    y = np.zeros((n_samples,), dtype=np.int64)
 
     # helper to draw one texture
     def render_one(mode):
@@ -68,13 +85,11 @@ def make_procedural_textures(
             return _render_checkerboard(rng, H, W, dtype, n_squares=int(rng.randint(2, 12)))
         if mode == "stripes":
             return _render_stripes(rng, H, W, dtype)
-        if mode == "gradient":
-            return _render_gradient(rng, H, W, dtype)
-        raise ValueError(f"Unknown mode '{mode}'")
+        return _render_gradient(rng, H, W, dtype)
 
     for i in range(n_samples):
         # sample mode index
-        # (xp.random.choice with p sometimes differs across backends; do it manually)
+        # (np.random.choice with p sometimes differs across backends; do it manually)
         r = float(rng.uniform(0.0, 1.0))
         acc = 0.0
         mi = 0
@@ -92,13 +107,13 @@ def make_procedural_textures(
             j = int(rng.randint(0, len(modes)))
             tex2 = render_one(modes[j])
             alpha = float(rng.uniform(0.25, 0.75))
-            tex = xp.asarray(alpha, dtype=dtype) * tex + xp.asarray(1.0 - alpha, dtype=dtype) * tex2
+            tex = np.asarray(alpha, dtype=dtype) * tex + np.asarray(1.0 - alpha, dtype=dtype) * tex2
             tex = _normalize01(tex, dtype)
 
         # photometric jitter
         c = float(rng.uniform(float(contrast_jitter[0]), float(contrast_jitter[1])))
         b = float(rng.uniform(float(brightness_jitter[0]), float(brightness_jitter[1])))
-        tex = xp.clip(xp.asarray(c, dtype=dtype) * tex + xp.asarray(b, dtype=dtype), 0.0, 1.0)
+        tex = np.clip(np.asarray(c, dtype=dtype) * tex + np.asarray(b, dtype=dtype), 0.0, 1.0)
 
         img = _to_nchw(tex, channels, rng, dtype, colorize=True)
 
@@ -106,11 +121,12 @@ def make_procedural_textures(
         if noise_std and noise_std > 0:
             img = img + rng.normal(0.0, float(noise_std), size=img.shape).astype(dtype)
 
-        X[i] = xp.clip(img, 0.0, 1.0)
+        X[i] = np.clip(img, 0.0, 1.0)
 
     if shuffle:
         perm = rng.permutation(n_samples)
         X = X[perm]
         y = y[perm]
 
-    return (X.astype(dtype), y) if return_labels else X.astype(dtype)
+    X = X.astype(dtype)
+    return _to_active_device((X, y) if return_labels else X)

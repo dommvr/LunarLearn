@@ -1,16 +1,24 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.data.synthetic.utils import (_get_rng,
-                                             _make_grid,
-                                             _lowfreq_texture,
-                                             _apply_color,
-                                             _circle_mask,
-                                             _rotated_rect_mask,
-                                             _bbox_from_circle,
-                                             _bbox_from_rotated_square,
-                                             _triangle_mask_and_bbox,
-                                             _iou_xyxy)
 import math
 
+import numpy as np
+
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.data.synthetic.utils import (
+    _get_rng,
+    _make_grid,
+    _lowfreq_texture,
+    _apply_color,
+    _circle_mask,
+    _rotated_rect_mask,
+    _bbox_from_circle,
+    _bbox_from_rotated_square,
+    _triangle_mask_and_bbox,
+    _iou_xyxy,
+    _to_active_device,
+    _check_counts,
+    _check_deviations,
+    _check_options,
+)
 
 
 def make_shapes_segmentation(
@@ -41,10 +49,27 @@ def make_shapes_segmentation(
     Output per sample:
       {"image": (C,H,W), "mask": (H,W) int64}
     Returns: list of dicts (variable content per sample is easy this way)
+
+    A later shape covers an earlier one in the image and in the mask.
+
+    The "lowfreq" texture consists of whole blocks. If the block size does not divide image_size, a
+    strip at the bottom and at the right has no texture and stays black.
+
+    The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
+    returned on the active device: floats in `dtype` (backend.DTYPE by default), integers in int64.
+    random_state=None uses backend.SEED, and the global generator is not changed.
+
+    Raises:
+        ValueError: For a wrong number of samples, a negative deviation, channels other than 1 or 3,
+            a wrong min_objects or max_objects, or an unknown background.
     """
-    xp = backend.xp
     if dtype is None:
         dtype = backend.DTYPE
+    _check_counts(n_samples=n_samples)
+    _check_deviations(noise_std=noise_std)
+    _check_options("background", [background], ("none", "uniform", "lowfreq"))
+    if min_objects < 0 or max_objects < min_objects:
+        raise ValueError(f"min_objects must be in [0, max_objects], got {min_objects} and {max_objects}")
     H = W = int(image_size)
     if channels not in (1, 3):
         raise ValueError("channels must be 1 or 3")
@@ -58,21 +83,17 @@ def make_shapes_segmentation(
     samples = []
 
     for _ in range(n_samples):
-        img = xp.zeros((channels, H, W), dtype=dtype)
-        mask_out = xp.zeros((H, W), dtype=xp.int64)
+        img = np.zeros((channels, H, W), dtype=dtype)
+        mask_out = np.zeros((H, W), dtype=np.int64)
 
         # background
         if background == "uniform":
             bg = float(rng.uniform(bg_strength[0], bg_strength[1]))
-            img += xp.asarray(bg, dtype=dtype)
+            img += np.asarray(bg, dtype=dtype)
         elif background == "lowfreq":
             tex = _lowfreq_texture(rng, H, W, dtype=dtype, block=max(2, H // 10))
             bg0 = float(rng.uniform(bg_strength[0], bg_strength[1]))
-            img += (xp.asarray(bg0, dtype=dtype) * tex)[None, :, :]
-        elif background == "none":
-            pass
-        else:
-            raise ValueError('background must be "none", "uniform", or "lowfreq"')
+            img += (np.asarray(bg0, dtype=dtype) * tex)[None, :, :]
 
         n_obj = int(rng.randint(int(min_objects), int(max_objects) + 1))
 
@@ -110,7 +131,7 @@ def make_shapes_segmentation(
 
                 # draw color
                 if channels == 1:
-                    color = xp.asarray([float(rng.uniform(0.55, 1.0))], dtype=dtype)
+                    color = np.asarray([float(rng.uniform(0.55, 1.0))], dtype=dtype)
                 else:
                     color = rng.uniform(0.35, 1.0, size=(3,)).astype(dtype)
 
@@ -118,18 +139,18 @@ def make_shapes_segmentation(
 
                 # semantic mask: 1..3
                 cls_id = int(label + 1)
-                mask_out = xp.where(shape_mask, xp.asarray(cls_id, dtype=xp.int64), mask_out)
+                mask_out = np.where(shape_mask, np.asarray(cls_id, dtype=np.int64), mask_out)
 
                 break  # placed this object
 
         if noise_std and noise_std > 0:
             img = img + rng.normal(0.0, float(noise_std), size=img.shape).astype(dtype)
 
-        img = xp.clip(img, 0.0, 1.0)
+        img = np.clip(img, 0.0, 1.0)
         samples.append({"image": img.astype(dtype), "mask": mask_out})
 
     if shuffle:
         perm = _get_rng(random_state).permutation(len(samples))
         samples = [samples[i] for i in perm.tolist()]
 
-    return samples
+    return _to_active_device(samples)

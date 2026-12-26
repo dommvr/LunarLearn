@@ -27,7 +27,7 @@ from lunarlearn.data.synthetic import (
     make_xor,
 )
 from lunarlearn.data.synthetic.train_test_split_interactions import train_test_split_interactions
-from tests.data.dataloader.checks import host, int64, known
+from tests.data.dataloader.checks import host, int64
 
 pytestmark = pytest.mark.usefixtures("lunar")
 
@@ -39,7 +39,6 @@ def _accuracy(X, y):
 # ===========================
 # Regression
 # ===========================
-@known("K-227")
 @pytest.mark.parametrize("shuffle", [True, False])
 @pytest.mark.parametrize("n_targets", [1, 3])
 def test_regression_follows_the_coefficients(n_targets, shuffle):
@@ -53,7 +52,6 @@ def test_regression_follows_the_coefficients(n_targets, shuffle):
     assert (np.count_nonzero(w[:5]) == 5 * n_targets) is not shuffle
 
 
-@known("K-227")
 def test_regression_noise():
     X, y, w = make_regression(20_000, 3, 3, noise=3.0, bias=-2.0, coef=True, random_state=2)
     error = y - (X @ w)[:, 0]
@@ -61,7 +59,6 @@ def test_regression_noise():
     assert error.std() == pytest.approx(3, rel=5 / 40_000**0.5)
 
 
-@known("K-227")
 def test_regression_noise_grows_with_the_signal():
     """The deviation of the noise is noise * (1 + heteroscedastic * |signal|)."""
     X, y, w = make_regression(
@@ -73,7 +70,6 @@ def test_regression_noise_grows_with_the_signal():
     assert abs(np.corrcoef(z**2, np.abs(signal))[0, 1]) < 5 / 20_000**0.5 * 2
 
 
-@known("K-227")
 def test_regression_features_against_sklearn():
     ours, _ = make_regression(20_000, 4, 2, random_state=0)
     theirs, _ = reference.make_regression(20_000, 4, n_informative=2, random_state=0)
@@ -82,7 +78,6 @@ def test_regression_features_against_sklearn():
         np.testing.assert_allclose(np.cov(X.T), np.eye(4), atol=0.05)
 
 
-@known("K-227")
 def test_regression_correlation():
     """The covariance of the features i and j is correlation^|i - j|."""
     X, _ = make_regression(20_000, 4, 2, correlation=0.6, shuffle=False, random_state=0)
@@ -228,7 +223,6 @@ def _sorted_labels(n, n_classes):
             lambda **options: make_sparse_classification(
                 300, 50, n_informative=5, n_classes=3, density=0.1, **options
             )[:2],
-            marks=known("K-229"),
         ),
     ],
     ids=["classification", "sparse_classification"],
@@ -276,7 +270,6 @@ def test_gaussian_quantiles_options(options):
         assert values[1] / values[0] > 1.5
 
 
-@known("K-229")
 def test_sparse_classification():
     X, y, informative = make_sparse_classification(
         600, 100, n_informative=30, n_classes=3, density=0.3, class_weights=[0.5, 0.3, 0.2],
@@ -537,7 +530,6 @@ def _triplets(part):
     return list(zip(*(np.asarray(host(column)).tolist() for column in part), strict=True))
 
 
-@known("K-030")
 def test_split_interactions_is_exported():
     assert "train_test_split_interactions" in synthetic.__all__
     assert synthetic.train_test_split_interactions is train_test_split_interactions
@@ -585,9 +577,9 @@ def test_split_interactions_random_state():
     ("n", "size", "expected"),
     [
         (20, 0.25, 5),
-        pytest.param(21, 0.1, 3, marks=known("K-865")),
+        (21, 0.1, 3),
         pytest.param(23, 0.3, 7),  # 6.9, also rounded to the nearest
-        pytest.param(23, 6, 6, marks=known("K-865")),
+        (23, 6, 6),
     ],
 )
 def test_split_interactions_size(n, size, expected):
@@ -610,16 +602,13 @@ def test_split_interactions_size(n, size, expected):
         ),
     ],
 )
-@known("K-865")
 def test_split_interactions_wrong_arguments(change):
     arguments = {"user_idx": int64([1, 2, 3]), "item_idx": int64([1, 2, 3]), "values": np.ones(3)}
     with pytest.raises(ValueError):
         train_test_split_interactions(**{**arguments, **change})
 
 
-@pytest.mark.parametrize(
-    "by_time", [True, pytest.param(False, marks=known("K-853"))], ids=["time", "random"]
-)
+@pytest.mark.parametrize("by_time", [True, False], ids=["time", "random"])
 @pytest.mark.gpu
 def test_split_interactions_on_gpu(gpu, by_time):
     """The parts stay on the device of the input and are the same as on the CPU."""

@@ -8,7 +8,7 @@ import pytest
 
 from lunarlearn.core.backend import backend
 from lunarlearn.data import synthetic
-from tests.data.dataloader.checks import host, known
+from tests.data.dataloader.checks import host
 
 
 # ===========================
@@ -144,29 +144,6 @@ FIRST = {}
 for _name, _args, _ in TABLE:
     FIRST.setdefault(_name, _args)
 
-# Generators that fail before the contract can be checked.
-BROKEN = {"make_regression": "K-227", "make_shapes": "K-228"}
-BROKEN_ROWS = {
-    ("make_attribute_binding", 1): "K-228",
-    ("make_bouncing_shapes", 0): "K-228",
-    ("make_shapes_caption", 0): "K-228",
-}
-BROKEN_CPU = {"make_sparse_classification": "K-229"}
-BROKEN_GPU = {
-    "make_shapes_detection": "K-225",
-    "make_shapes_detection_occluded": "K-225",
-    "make_shapes_segmentation": "K-225",
-    "make_bouncing_shapes_tracking": "K-225",
-}
-NO_BOXES = ("make_shapes_detection", 1)  # nothing to draw, so K-225 does not show
-
-
-def _issue(name, row, device):
-    issue = BROKEN.get(name) or BROKEN_ROWS.get((name, row))
-    if (name, row) != NO_BOXES:
-        issue = issue or (BROKEN_CPU if device == "cpu" else BROKEN_GPU).get(name)
-    return issue
-
 
 def _rows():
     seen = {}
@@ -175,18 +152,12 @@ def _rows():
         yield name, row, args, expected
 
 
-def _cases(devices=("cpu", "gpu"), values=False):
-    """
-    Return the rows of the table for each device. With values=True the test compares
-    the drawn numbers, which K-853 changes on GPU.
-    """
+def _cases(devices=("cpu", "gpu")):
+    """Return the rows of the table for each device."""
     cases = []
     for device in devices:
         for name, row, args, expected in _rows():
-            issue = _issue(name, row, device) or ("K-853" if values else None)
-            marks = [known(issue)] if issue else []
-            if device == "gpu":
-                marks.append(pytest.mark.gpu)
+            marks = [pytest.mark.gpu] if device == "gpu" else []
             cases.append(
                 pytest.param(device, name, args, expected, marks=marks, id=f"{name}-{row}-{device}")
             )
@@ -304,9 +275,7 @@ def test_random_state(on, device, name, args, expected):
     assert after[2] == state[2] and np.array_equal(after[1], state[1])
 
 
-@pytest.mark.parametrize(
-    ("device", "name", "args", "expected"), _cases(devices=["gpu"], values=True)
-)
+@pytest.mark.parametrize(("device", "name", "args", "expected"), _cases(devices=["gpu"]))
 def test_same_values_on_both_devices(on, device, name, args, expected):
     """The numbers are drawn on the CPU, so a seed gives the same data on CPU and GPU."""
     on("cpu", "float32")
@@ -327,7 +296,7 @@ def test_same_values_on_both_devices(on, device, name, args, expected):
 # ===========================
 COUNTS = ("n_samples", "n_sequences", "n_users", "n_items")
 DEVIATIONS = ("noise", "noise_std", "feature_noise", "inlier_std", "outlier_std")
-CHECKED = [
+WRONG = [
     ("make_classification", {"class_weights": [1.0]}),
     ("make_classification", {"class_weights": [0.5, 0.5]}),
     ("make_classification", {"class_weights": [1.0, 0.5, -0.5]}),
@@ -352,8 +321,6 @@ CHECKED = [
     ("make_low_rank_subspace", {"n_samples": 0}),
     ("make_synthetic_ratings", {"sparsity": 1.0}),
     ("make_checkerboard", {"high": 0.0}),
-]
-NOT_CHECKED = [
     ("make_varying_density_blobs", {"weights": [1.5, -0.5, 1.0]}),
     ("make_varying_density_blobs", {"cluster_stds": (0.2, 0.8, -1.6)}),
     # The deviation of the outliers is used only with far_gaussian.
@@ -368,32 +335,21 @@ NOT_CHECKED = [
     ("make_dyck_next_token", {"max_depth": 0}),
     ("make_sort_task", {"key_mod": 0}),
 ]
-# These use a negative count only in range() or in a multiplication. In the others NumPy raises
-# ValueError for a negative dimension.
-NEGATIVE_COUNT_ACCEPTED = {
-    "make_attribute_binding", "make_classification", "make_gaussian_blobs_segmentation",
-    "make_regression", "make_shapes_caption", "make_shapes_detection",
-    "make_shapes_detection_occluded", "make_shapes_segmentation", "make_synthetic_qa",
-    "make_varying_density_blobs", "make_voronoi_segmentation",
-}
 
 
 def _wrong():
-    cases = [(name, wrong, False) for name, wrong in CHECKED]
-    cases += [(name, wrong, True) for name, wrong in NOT_CHECKED]
+    cases = list(WRONG)
     for name in FIRST:
         for key in inspect.signature(getattr(synthetic, name)).parameters:
             if key in COUNTS:
                 if name != "make_low_rank_subspace":
-                    cases.append((name, {key: 0}, True))
-                cases.append((name, {key: -2}, name in NEGATIVE_COUNT_ACCEPTED))
+                    cases.append((name, {key: 0}))
+                cases.append((name, {key: -2}))
             if key in DEVIATIONS and key != "outlier_std":
-                cases.append((name, {key: -0.5}, True))
-    for name, wrong, accepted in cases:
-        # K-227 stops make_regression first. Drawing a triangle (K-228) may stop the images.
-        marks = [known("K-227" if name == "make_regression" else "K-854")] if accepted else []
+                cases.append((name, {key: -0.5}))
+    for name, wrong in cases:
         label = "-".join(f"{key}={value}" for key, value in wrong.items())
-        yield pytest.param(name, wrong, marks=marks, id=f"{name}-{label}")
+        yield pytest.param(name, wrong, id=f"{name}-{label}")
 
 
 @pytest.mark.parametrize(("name", "wrong"), _wrong())

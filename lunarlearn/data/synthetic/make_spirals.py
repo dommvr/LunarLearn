@@ -1,7 +1,14 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.data.synthetic.utils import _get_rng
 import math
 
+import numpy as np
+
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.data.synthetic.utils import (
+    _get_rng,
+    _to_active_device,
+    _check_counts,
+    _check_deviations,
+)
 
 
 def make_spirals(
@@ -18,10 +25,19 @@ def make_spirals(
     Spiral dataset (2D), for 2 or 3 classes.
     Returns:
         X: (n_samples, 2), y: (n_samples,)
+
+    The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
+    returned on the active device: floats in `dtype` (backend.DTYPE by default), integers in int64.
+    random_state=None uses backend.SEED, and the global generator is not changed.
+
+    Raises:
+        ValueError: For a wrong number of samples, a negative deviation, n_classes < 2, or turns <=
+            0.
     """
-    xp = backend.xp
     if dtype is None:
         dtype = backend.DTYPE
+    _check_counts(n_samples=n_samples)
+    _check_deviations(noise=noise)
     if n_classes < 2:
         raise ValueError("n_classes must be >= 2")
     if turns <= 0:
@@ -52,22 +68,22 @@ def make_spirals(
         # Angle with class offset
         theta = t + (2.0 * math.pi * c / n_classes)
 
-        x0 = r * xp.cos(theta)
-        x1 = r * xp.sin(theta)
-        Xc = xp.stack([x0, x1], axis=1).astype(dtype)
+        x0 = r * np.cos(theta)
+        x1 = r * np.sin(theta)
+        Xc = np.stack([x0, x1], axis=1).astype(dtype)
 
         if noise and noise > 0:
             Xc = Xc + rng.normal(0.0, noise, size=Xc.shape).astype(dtype)
 
         X_list.append(Xc)
-        y_list.append(xp.full((n_c,), c, dtype=xp.int64))
+        y_list.append(np.full((n_c,), c, dtype=np.int64))
 
-    X = xp.concatenate(X_list, axis=0) if X_list else xp.empty((0, 2), dtype=dtype)
-    y = xp.concatenate(y_list, axis=0) if y_list else xp.empty((0,), dtype=xp.int64)
+    X = np.concatenate(X_list, axis=0) if X_list else np.empty((0, 2), dtype=dtype)
+    y = np.concatenate(y_list, axis=0) if y_list else np.empty((0,), dtype=np.int64)
 
     if shuffle:
         perm = rng.permutation(X.shape[0])
         X = X[perm]
         y = y[perm]
 
-    return X.astype(dtype), y
+    return _to_active_device((X.astype(dtype), y))

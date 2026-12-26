@@ -14,7 +14,6 @@ from lunarlearn.data.synthetic import (
     make_sort_task,
     make_synthetic_qa,
 )
-from tests.data.dataloader.checks import known
 
 pytestmark = pytest.mark.usefixtures("lunar")
 
@@ -125,8 +124,8 @@ def test_target_from_the_input(task, tokens):
         (64, 8),
         (12, 1),
         (4, 8),
-        pytest.param(9, 8, marks=known("K-856")),
-        pytest.param(3, 8, marks=known("K-856")),
+        (9, 8),
+        (3, 8),
     ],
 )
 def test_dyck(max_len, max_depth):
@@ -204,13 +203,11 @@ def test_qa_answers_follow_from_the_context():
 
 @pytest.mark.parametrize("max_count", [1, 9])
 @pytest.mark.parametrize("task", ["who_more", "who_less"])
-@known("K-759")
 def test_qa_who_has_one_answer(task, max_count):
     for sample in make_synthetic_qa(300, tasks=(task,), max_count=max_count, random_state=0):
         assert _answers(*_read(sample)) == [sample["answer"]]
 
 
-@known("K-759")
 def test_qa_how_many_more_is_not_negative():
     for sample in make_synthetic_qa(300, tasks=("difference",), random_state=0):
         assert [sample["answer"]] == _answers(*_read(sample))
@@ -218,7 +215,6 @@ def test_qa_how_many_more_is_not_negative():
 
 
 @pytest.mark.parametrize("task", ["who_more", "who_less"])
-@known("K-759")
 def test_qa_who_without_a_possible_winner(task):
     """With max_count=0 everybody has 0, so the question has no answer."""
     with pytest.raises(ValueError):
@@ -230,8 +226,8 @@ def test_qa_who_without_a_possible_winner(task):
     [
         "who_more",
         "total",
-        pytest.param("difference", marks=known("K-857")),
-        pytest.param("compare_yesno", marks=known("K-857")),
+        "difference",
+        "compare_yesno",
     ],
 )
 def test_qa_with_one_person(task):

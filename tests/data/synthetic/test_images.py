@@ -26,7 +26,7 @@ from lunarlearn.data.synthetic import (
     make_shapes_shortcut,
     make_voronoi_segmentation,
 )
-from tests.data.dataloader.checks import host, known
+from tests.data.dataloader.checks import host
 from tests.data.synthetic.checks import (
     bounce_path,
     box_iou,
@@ -54,7 +54,7 @@ AREAS = {"circle": np.pi / 4, "square": 1.0, "triangle": 3 * 3**0.5 / 4 * 0.6**2
 @pytest.mark.parametrize(
     "make",
     [
-        pytest.param(make_shapes, marks=known("K-228")),
+        make_shapes,
         lambda *args, **options: make_shapes_shortcut(
             *args, watermark_intensity=(0.0, 0.0), **options
         ),
@@ -83,8 +83,8 @@ def test_shape_matches_the_label(make, rotation):
 @pytest.mark.parametrize(
     "make",
     [
-        pytest.param(make_shapes, marks=known("K-228")),  # then K-855
-        pytest.param(make_shapes_shortcut, marks=known("K-855")),
+        make_shapes,
+        make_shapes_shortcut,
     ],
     ids=["shapes", "shortcut"],
 )
@@ -101,9 +101,7 @@ def test_label_noise(make):
     assert wrong == 15
 
 
-@pytest.mark.parametrize(
-    "make", [pytest.param(make_shapes, marks=known("K-228")), make_shapes_shortcut]
-)
+@pytest.mark.parametrize("make", [make_shapes, make_shapes_shortcut])
 def test_clutter_background_and_noise(make):
     def draw(**options):
         if make is make_shapes_shortcut:
@@ -194,7 +192,6 @@ def _assert_visible_parts(sample, order):
         covered |= masks[k]
 
 
-@known("K-758")
 def test_later_shapes_cover_earlier_ones_in_detection():
     samples = make_shapes_detection(
         20, rotation=False, shape_scale=(0.3, 0.45),
@@ -246,7 +243,6 @@ def test_occluded_shapes_overlap():
             assert 0.2 - 1e-9 <= max(box_iou(boxes[k], b) for b in boxes[:k]) <= 0.6 + 1e-9
 
 
-@known("K-758")
 def test_occluded_shapes_have_one_color():
     """The drawing order is unknown: every color must fit in the shape of one of the boxes."""
     samples = make_shapes_detection_occluded(
@@ -282,7 +278,6 @@ def test_segmentation_of_one_shape():
 
 
 @pytest.mark.parametrize("scale", [(0.12, 0.32), (0.4, 0.6)], ids=["default", "large"])
-@known("K-758")
 def test_segmentation_colors_match_the_mask(scale):
     """Each color belongs to one class, and there are no more colors than shapes."""
     samples = make_shapes_segmentation(
@@ -333,7 +328,6 @@ def test_voronoi_regions():
     assert sorted(regions) == [[k] for k in np.unique(sample["mask"])]
 
 
-@known("K-862")
 def test_voronoi_background():
     """The low-frequency texture can be seen inside a region."""
     options = {"n_samples": 1, "image_size": 40, "n_regions": 2, "noise_std": 0, "random_state": 3}
@@ -371,7 +365,7 @@ def _recover_blobs(image, mask):
 
 @pytest.mark.parametrize(
     ("size", "sigma"),
-    [(48, (6.0, 12.0)), pytest.param(96, (1.0, 1.2), marks=known("K-863"))],
+    [(48, (6.0, 12.0)), (96, (1.0, 1.2))],
     ids=["wide", "narrow"],
 )
 def test_gaussian_blobs(size, sigma):
@@ -403,7 +397,6 @@ def _describe(image):
     }
 
 
-@known("K-228")
 def test_caption_of_one_shape():
     samples = make_shapes_caption(
         40, n_objects_range=(1, 1), shape_scale=(0.35, 0.45), **PLAIN
@@ -416,7 +409,6 @@ def test_caption_of_one_shape():
     assert seen == {"red", "green", "blue", "yellow", *SHAPES}
 
 
-@known("K-228")
 def test_caption_of_two_shapes():
     """The place of the first shape relative to the second, along the larger difference."""
     pattern = r"a (\w+) (\w+) (left of|right of|above|below) a (\w+) (\w+)"
@@ -457,7 +449,7 @@ def test_caption_of_two_shapes():
 @pytest.mark.parametrize("positions", [True, False])
 @pytest.mark.parametrize(
     "shapes",
-    [("square", "circle"), pytest.param(("circle", "triangle", "square"), marks=known("K-228"))],
+    [("square", "circle"), ("circle", "triangle", "square")],
     ids=len,
 )
 def test_attribute_binding(shapes, positions):
@@ -479,7 +471,6 @@ def test_attribute_binding(shapes, positions):
     assert seen == {*colors, *shapes}
 
 
-@known("K-861")
 def test_attribute_binding_unknown_color():
     """A text must not name a color that the image does not have."""
     with pytest.raises(ValueError, match="purple"):
@@ -508,9 +499,7 @@ def _constant_along(image, step):
     return np.array_equal(a, b)
 
 
-@pytest.mark.parametrize(
-    "orientations", [("h", "v"), pytest.param(("v", "d", "ad"), marks=known("K-864"))], ids=len
-)
+@pytest.mark.parametrize("orientations", [("h", "v"), ("v", "d", "ad")], ids=len)
 def test_stripes_direction(orientations):
     X, y = make_bars_stripes(40, orientations=orientations, **STRIPES)
     assert set(np.unique(X)) == {0.1, 0.8}
@@ -626,8 +615,8 @@ def test_tracking_equation_of_motion():
     "shape",
     [
         "circle",
-        pytest.param("square", marks=known("K-859")),
-        pytest.param("triangle", marks=known("K-860")),
+        "square",
+        "triangle",
     ],
 )
 def test_tracking_shape_and_box(shape):
@@ -645,7 +634,6 @@ def test_tracking_shape_and_box(shape):
             assert gap.max() <= (1.9 if shape == "triangle" else 1.05)
 
 
-@known("K-860")
 def test_tracking_unknown_shape():
     with pytest.raises(ValueError, match="star"):
         make_bouncing_shapes_tracking(2, seq_len=2, shapes=("star",), frame_size=32)
@@ -680,7 +668,6 @@ def test_tracking_keeps_the_numbers():
     assert checked > 500
 
 
-@known("K-858")
 def test_tracking_elastic_collision():
     """Two equal masses exchange the velocities along the line of the centers."""
     _, boxes, _, _ = make_bouncing_shapes_tracking(
@@ -715,9 +702,7 @@ def test_tracking_elastic_collision():
 BOUNCING = {"frame_size": 48, "radius_range": (6, 6), "random_state": 0}
 
 
-@pytest.mark.parametrize(
-    "shape", ["circle", "square", pytest.param("triangle", marks=known("K-228"))]
-)
+@pytest.mark.parametrize("shape", ["circle", "square", "triangle"])
 def test_bouncing_shape(shape):
     """One object: its shape, constant speed between the walls and no events."""
     video, events = make_bouncing_shapes(

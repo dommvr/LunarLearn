@@ -1,27 +1,79 @@
-import lunarlearn.core.backend.backend as backend
 import math
 
+import numpy as np
+
+import lunarlearn.core.backend.backend as backend
 
 
+# =============================================================================
+# Random numbers and devices. The generators compute in NumPy, so a seed gives
+# the same data on CPU and GPU, and only the finished arrays go to the device.
+# =============================================================================
 def _get_rng(random_state):
-    """
-    Return a RandomState-like object for both numpy and cupy.
-    """
-    xp = backend.xp
+    """Return a new NumPy generator with the seed random_state, or backend.SEED for None."""
     if random_state is None:
         random_state = backend.SEED
-    # numpy.random.RandomState, cupy.random.RandomState both exist
-    return xp.random.RandomState(int(random_state))
+    return np.random.RandomState(int(random_state))
 
 
-def _normalize_weights(weights, n_classes):
+def _to_active_device(result):
+    """
+    Move every array in nested tuples, lists and dicts to the active device.
+
+    Strings and None stay as they are. On the CPU the arrays are not copied.
+    """
+    if isinstance(result, np.ndarray):
+        return backend.to_device(result, backend.get_device())
+    if isinstance(result, dict):
+        return {key: _to_active_device(value) for key, value in result.items()}
+    if isinstance(result, (tuple, list)):
+        return type(result)(_to_active_device(value) for value in result)
+    return result
+
+
+# =============================================================================
+# Checks of arguments. Each one names the argument and shows its value.
+# "not value >= limit" is also true for NaN.
+# =============================================================================
+def _check_counts(minimum=1, **counts):
+    """Raise ValueError if a named number of objects is smaller than minimum."""
+    for name, value in counts.items():
+        if not value >= minimum:
+            raise ValueError(f"{name} must be >= {minimum}, got {value}")
+
+
+def _check_deviations(**deviations):
+    """Raise ValueError if a named standard deviation is negative. None means no noise."""
+    for name, value in deviations.items():
+        if value is not None and not value >= 0:
+            raise ValueError(f"{name} must be >= 0, got {value}")
+
+
+def _check_fraction(**fractions):
+    """Raise ValueError if a named share of the samples is outside [0, 1]. None means 0."""
+    for name, value in fractions.items():
+        if value is not None and not 0 <= value <= 1:
+            raise ValueError(f"{name} must be in the range [0, 1], got {value}")
+
+
+def _check_options(name, values, allowed):
+    """Raise ValueError if one of the values is not among the allowed names."""
+    for value in values:
+        if value not in allowed:
+            raise ValueError(f"{name} must be chosen from {', '.join(allowed)}, got {value!r}")
+
+
+def _normalize_weights(weights, n_classes, name="class_weights"):
+    """Divide the weights by their sum. None stays None."""
     if weights is None:
         return None
     if len(weights) != n_classes:
-        raise ValueError(f"class_weights must have length {n_classes}, got {len(weights)}")
+        raise ValueError(f"{name} must have length {n_classes}, got {len(weights)}")
+    if not all(w >= 0 for w in weights):
+        raise ValueError(f"{name} must not be negative, got {weights}")
     s = float(sum(weights))
     if s <= 0:
-        raise ValueError("class_weights must sum to a positive number")
+        raise ValueError(f"{name} must sum to a positive number, got {weights}")
     return [w / s for w in weights]
 
 
@@ -44,7 +96,6 @@ def _allocate_counts(n_samples, weights):
 
 def _flip_labels(y, n_classes, flip_y, rng):
     """Flip a fraction of labels to a random *different* class."""
-    xp = backend.xp
     if flip_y is None or flip_y <= 0:
         return y
     n = int(round(float(flip_y) * y.shape[0]))
@@ -52,10 +103,10 @@ def _flip_labels(y, n_classes, flip_y, rng):
         return y
 
     idx = rng.choice(y.shape[0], size=(n,), replace=False)
-    new_y = rng.randint(0, n_classes, size=(n,), dtype=xp.int64)
+    new_y = rng.randint(0, n_classes, size=(n,), dtype=np.int64)
 
     same = new_y == y[idx]
-    if xp.any(same):
+    if np.any(same):
         new_y[same] = (new_y[same] + 1) % n_classes
 
     y[idx] = new_y
@@ -66,7 +117,6 @@ def _sample_values(rng, k, distribution, dtype, nonnegative=True):
     """
     Generate positive-ish values to mimic counts/TF-IDF.
     """
-    xp = backend.xp
     if distribution == "poisson":
         # integer-ish counts (>=0)
         v = rng.poisson(lam=1.0, size=(k,)).astype(dtype)
@@ -80,23 +130,23 @@ def _sample_values(rng, k, distribution, dtype, nonnegative=True):
         raise ValueError("distribution must be one of: poisson, exponential, lognormal, normal")
 
     if nonnegative:
-        v = xp.maximum(v, xp.asarray(0, dtype=dtype))
+        v = np.maximum(v, np.asarray(0, dtype=dtype))
     return v
 
 
 def _make_grid(H, W, dtype):
-    xp = backend.xp
-    ys = xp.arange(H, dtype=dtype)
-    xs = xp.arange(W, dtype=dtype)
-    yy, xx = xp.meshgrid(ys, xs, indexing="ij")  # (H,W), (H,W)
+    ys = np.arange(H, dtype=dtype)
+    xs = np.arange(W, dtype=dtype)
+    yy, xx = np.meshgrid(ys, xs, indexing="ij")  # (H,W), (H,W)
     return yy, xx
 
 
 def _lowfreq_texture(rng, H, W, dtype, block=8):
     """
     Blocky low-frequency noise texture in [0,1].
+
+    Only whole blocks are drawn: if block does not divide H or W, the last rows or columns stay 0.
     """
-    xp = backend.xp
     block = int(block)
     block = max(1, block)
 
@@ -105,23 +155,20 @@ def _lowfreq_texture(rng, H, W, dtype, block=8):
     small = rng.uniform(0.0, 1.0, size=(h0, w0)).astype(dtype)
 
     # Upsample by repeat (nearest)
-    tex = xp.repeat(xp.repeat(small, block, axis=0), block, axis=1)
+    tex = np.repeat(np.repeat(small, block, axis=0), block, axis=1)
     # Crop/pad to exact size
     tex = tex[:H, :W]
     if tex.shape[0] < H or tex.shape[1] < W:
-        out = xp.zeros((H, W), dtype=dtype)
+        out = np.zeros((H, W), dtype=dtype)
         out[: tex.shape[0], : tex.shape[1]] = tex
         tex = out
     return tex
 
 
 def _apply_color(img, mask, color):
-    xp = backend.xp
+    """Paint the pixels of a shape in place. A later shape covers the earlier ones."""
     # img: (C,H,W), mask: (H,W) bool, color: (C,)
-    for c in range(img.shape[0]):
-        ch = img[c]
-        ch[mask] = xp.maximum(ch[mask], color[c])
-        img[c] = ch
+    img[:, mask] = color[:, None]  # (C, number of pixels)
     return img
 
 
@@ -135,9 +182,8 @@ def _rotated_rect_mask(yy, xx, cy, cx, half_h, half_w, theta):
     half_h, half_w: half sizes in pixels.
     theta: radians.
     """
-    xp = backend.xp
-    s = xp.sin(theta)
-    c = xp.cos(theta)
+    s = np.sin(theta)
+    c = np.cos(theta)
 
     y = yy - cy
     x = xx - cx
@@ -146,7 +192,7 @@ def _rotated_rect_mask(yy, xx, cy, cx, half_h, half_w, theta):
     xr = c * x + s * y
     yr = -s * x + c * y
 
-    return (xp.abs(xr) <= half_w) & (xp.abs(yr) <= half_h)
+    return (np.abs(xr) <= half_w) & (np.abs(yr) <= half_h)
 
 
 def _point_in_triangle_mask(yy, xx, v0, v1, v2):
@@ -176,84 +222,65 @@ def _point_in_triangle_mask(yy, xx, v0, v1, v2):
 
 
 def _triangle_vertices(cy, cx, size, theta, dtype):
-    xp = backend.xp
     # Equilateral triangle around center. Returns (3,2) as (y,x).
-    angles = xp.asarray([math.pi / 2, 7 * math.pi / 6, 11 * math.pi / 6], dtype=dtype) + theta
-    vy = cy + size * xp.sin(angles)
-    vx = cx + size * xp.cos(angles)
-    return xp.stack([vy, vx], axis=1)  # (3,2)
+    angles = np.asarray([math.pi / 2, 7 * math.pi / 6, 11 * math.pi / 6], dtype=dtype) + theta
+    vy = cy + size * np.sin(angles)
+    vx = cx + size * np.cos(angles)
+    return np.stack([vy, vx], axis=1)  # (3,2)
 
 
 def _triangle_mask(yy, xx, cy, cx, size, theta, dtype):
+    """
+    Equilateral triangle with the corners at the distance size from (cy, cx), turned by theta.
+
+    Returns the mask (H, W) and the corners (3, 2) as (y, x).
+    """
     V = _triangle_vertices(cy, cx, size, theta, dtype)
     return _point_in_triangle_mask(yy, xx, V[0], V[1], V[2]), V
 
 
+def _clipped_box(x1, y1, x2, y2, W, H, dtype):
+    """Return the box (x1, y1, x2, y2) cut to the image, shape (4,)."""
+    box = np.asarray([x1, y1, x2, y2], dtype=dtype)
+    return np.clip(box, 0, np.asarray([W - 1, H - 1, W - 1, H - 1], dtype=dtype))
+
+
 def _triangle_mask_and_bbox(yy, xx, cy, cx, size, theta, W, H, dtype):
-    xp = backend.xp
-    V = _triangle_vertices(cy, cx, size, theta, dtype)
-    mask = _point_in_triangle_mask(yy, xx, V[0], V[1], V[2])
-    ys = V[:, 0]
-    xs = V[:, 1]
-    x1 = xp.clip(xp.min(xs), 0.0, W - 1.0)
-    y1 = xp.clip(xp.min(ys), 0.0, H - 1.0)
-    x2 = xp.clip(xp.max(xs), 0.0, W - 1.0)
-    y2 = xp.clip(xp.max(ys), 0.0, H - 1.0)
-    box = xp.asarray([x1, y1, x2, y2], dtype=dtype)
-    return mask, box
+    mask, V = _triangle_mask(yy, xx, cy, cx, size, theta, dtype)
+    return mask, _bbox_from_vertices(V, W, H, dtype)
 
 
 def _bbox_from_circle(cx, cy, r, W, H, dtype):
-    xp = backend.xp
-    x1 = xp.clip(cx - r, 0.0, W - 1.0)
-    y1 = xp.clip(cy - r, 0.0, H - 1.0)
-    x2 = xp.clip(cx + r, 0.0, W - 1.0)
-    y2 = xp.clip(cy + r, 0.0, H - 1.0)
-    return xp.asarray([x1, y1, x2, y2], dtype=dtype)
+    return _bbox_from_center(cx, cy, r, W, H, dtype)
 
 
 def _bbox_from_rotated_square(cx, cy, half, theta, W, H, dtype):
-    xp = backend.xp
     # corners around origin then rotate
-    pts = xp.asarray(
+    pts = np.asarray(
         [[-half, -half], [-half, half], [half, half], [half, -half]],
         dtype=dtype
     )  # (4,2) in (x,y)
-    s = xp.sin(theta); c = xp.cos(theta)
-    x = pts[:, 0]; y = pts[:, 1]
-    xr = c * x - s * y
-    yr = s * x + c * y
-    xs = xr + cx
-    ys = yr + cy
-    x1 = xp.clip(xp.min(xs), 0.0, W - 1.0)
-    y1 = xp.clip(xp.min(ys), 0.0, H - 1.0)
-    x2 = xp.clip(xp.max(xs), 0.0, W - 1.0)
-    y2 = xp.clip(xp.max(ys), 0.0, H - 1.0)
-    return xp.asarray([x1, y1, x2, y2], dtype=dtype)
+    s = np.sin(theta)
+    c = np.cos(theta)
+    x = pts[:, 0]
+    y = pts[:, 1]
+    xs = c * x - s * y + cx
+    ys = s * x + c * y + cy
+    return _clipped_box(xs.min(), ys.min(), xs.max(), ys.max(), W, H, dtype)
 
 
 def _bbox_from_vertices(V_yx, W, H, dtype):
-    xp = backend.xp
     ys = V_yx[:, 0]
     xs = V_yx[:, 1]
-    x1 = xp.clip(xp.min(xs), 0.0, W - 1.0)
-    y1 = xp.clip(xp.min(ys), 0.0, H - 1.0)
-    x2 = xp.clip(xp.max(xs), 0.0, W - 1.0)
-    y2 = xp.clip(xp.max(ys), 0.0, H - 1.0)
-    return xp.asarray([x1, y1, x2, y2], dtype=dtype)
+    return _clipped_box(xs.min(), ys.min(), xs.max(), ys.max(), W, H, dtype)
 
 
 def _bbox_from_center(cx, cy, r, W, H, dtype):
-    xp = backend.xp
-    x1 = xp.clip(cx - r, 0.0, W - 1.0)
-    y1 = xp.clip(cy - r, 0.0, H - 1.0)
-    x2 = xp.clip(cx + r, 0.0, W - 1.0)
-    y2 = xp.clip(cy + r, 0.0, H - 1.0)
-    return xp.asarray([x1, y1, x2, y2], dtype=dtype)
+    """Box of a shape that reaches r pixels from its center to every side."""
+    return _clipped_box(cx - r, cy - r, cx + r, cy + r, W, H, dtype)
 
 
 def _add_watermark(img, corner, size, intensity, channels):
-    xp = backend.xp
     # img: (C,H,W)
     C, H, W = img.shape
     s = int(size)
@@ -271,74 +298,58 @@ def _add_watermark(img, corner, size, intensity, channels):
         raise ValueError("corner must be one of: tl,tr,bl,br")
 
     if channels == 1:
-        val = xp.asarray([intensity], dtype=img.dtype)
+        val = np.asarray([intensity], dtype=img.dtype)
     else:
         # subtle RGB-ish watermark
-        val = xp.asarray([intensity, intensity * 0.7, intensity * 0.4], dtype=img.dtype)
+        val = np.asarray([intensity, intensity * 0.7, intensity * 0.4], dtype=img.dtype)
 
     for c in range(C):
         patch = img[c, y0:y0+s, x0:x0+s]
-        patch[:] = xp.maximum(patch, val[c])
+        patch[:] = np.maximum(patch, val[c])
         img[c, y0:y0+s, x0:x0+s] = patch
 
     return img
 
 
 def _iou_xyxy(a, b, dtype):
-    xp = backend.xp
     ax1, ay1, ax2, ay2 = a
     bx1, by1, bx2, by2 = b
-    ix1 = xp.maximum(ax1, bx1)
-    iy1 = xp.maximum(ay1, by1)
-    ix2 = xp.minimum(ax2, bx2)
-    iy2 = xp.minimum(ay2, by2)
-    iw = xp.maximum(ix2 - ix1, 0.0)
-    ih = xp.maximum(iy2 - iy1, 0.0)
+    ix1 = np.maximum(ax1, bx1)
+    iy1 = np.maximum(ay1, by1)
+    ix2 = np.minimum(ax2, bx2)
+    iy2 = np.minimum(ay2, by2)
+    iw = np.maximum(ix2 - ix1, 0.0)
+    ih = np.maximum(iy2 - iy1, 0.0)
     inter = iw * ih
-    area_a = xp.maximum(ax2 - ax1, 0.0) * xp.maximum(ay2 - ay1, 0.0)
-    area_b = xp.maximum(bx2 - bx1, 0.0) * xp.maximum(by2 - by1, 0.0)
-    return inter / (area_a + area_b - inter + xp.asarray(1e-12, dtype=dtype))
+    area_a = np.maximum(ax2 - ax1, 0.0) * np.maximum(ay2 - ay1, 0.0)
+    area_b = np.maximum(bx2 - bx1, 0.0) * np.maximum(by2 - by1, 0.0)
+    return inter / (area_a + area_b - inter + np.asarray(1e-12, dtype=dtype))
 
 
 def _upsample_repeat(x, block, H, W):
-    xp = backend.xp
     # x: (h0, w0) -> nearest upsample by repeat -> crop/pad to (H,W)
-    tex = xp.repeat(xp.repeat(x, block, axis=0), block, axis=1)
+    tex = np.repeat(np.repeat(x, block, axis=0), block, axis=1)
     tex = tex[:H, :W]
     if tex.shape[0] < H or tex.shape[1] < W:
-        out = xp.zeros((H, W), dtype=tex.dtype)
-        out[: tex.shape[0], : tex.shape[1]] = tex
-        tex = out
-    return tex
-
-
-def _upsample_repeat(x, block, H, W):
-    xp = backend.xp
-    # x: (h0, w0) -> nearest upsample by repeat -> crop/pad to (H,W)
-    tex = xp.repeat(xp.repeat(x, block, axis=0), block, axis=1)
-    tex = tex[:H, :W]
-    if tex.shape[0] < H or tex.shape[1] < W:
-        out = xp.zeros((H, W), dtype=tex.dtype)
+        out = np.zeros((H, W), dtype=tex.dtype)
         out[: tex.shape[0], : tex.shape[1]] = tex
         tex = out
     return tex
 
 
 def _normalize01(x, dtype):
-    xp = backend.xp
-    eps = xp.asarray(1e-12, dtype=dtype)
-    mn = xp.min(x)
-    mx = xp.max(x)
+    eps = np.asarray(1e-12, dtype=dtype)
+    mn = np.min(x)
+    mx = np.max(x)
     return (x - mn) / (mx - mn + eps)
 
 
 def _box_blur2d(img2d, iters=1):
-    xp = backend.xp
     # Simple 3x3 box blur repeated iters times.
     out = img2d
     for _ in range(int(iters)):
         H, W = out.shape
-        tmp = xp.pad(out, ((1, 1), (1, 1)), mode="edge")
+        tmp = np.pad(out, ((1, 1), (1, 1)), mode="edge")
         out = (
             tmp[0:H,   0:W]   + tmp[0:H,   1:W+1]   + tmp[0:H,   2:W+2] +
             tmp[1:H+1, 0:W]   + tmp[1:H+1, 1:W+1]   + tmp[1:H+1, 2:W+2] +
@@ -348,30 +359,28 @@ def _box_blur2d(img2d, iters=1):
 
 
 def _render_checkerboard(rng, H, W, dtype, n_squares=None):
-    xp = backend.xp
     if n_squares is None:
         n_squares = int(rng.randint(2, 10))
     yy, xx = _make_grid(H, W, dtype)
     # Normalize to [0,1)
-    yn = yy / xp.asarray(max(H - 1, 1), dtype=dtype)
-    xn = xx / xp.asarray(max(W - 1, 1), dtype=dtype)
-    yn = xp.clip(yn, 0.0, 1.0 - xp.finfo(dtype).eps)
-    xn = xp.clip(xn, 0.0, 1.0 - xp.finfo(dtype).eps)
-    i = xp.floor(xn * n_squares).astype(xp.int64)
-    j = xp.floor(yn * n_squares).astype(xp.int64)
+    yn = yy / np.asarray(max(H - 1, 1), dtype=dtype)
+    xn = xx / np.asarray(max(W - 1, 1), dtype=dtype)
+    yn = np.clip(yn, 0.0, 1.0 - np.finfo(dtype).eps)
+    xn = np.clip(xn, 0.0, 1.0 - np.finfo(dtype).eps)
+    i = np.floor(xn * n_squares).astype(np.int64)
+    j = np.floor(yn * n_squares).astype(np.int64)
     pat = ((i + j) % 2).astype(dtype)
     return pat
 
 
 def _render_stripes(rng, H, W, dtype):
-    xp = backend.xp
     yy, xx = _make_grid(H, W, dtype)
-    yn = yy / xp.asarray(max(H - 1, 1), dtype=dtype)
-    xn = xx / xp.asarray(max(W - 1, 1), dtype=dtype)
-    yn = xp.clip(yn, 0.0, 1.0 - xp.finfo(dtype).eps)
-    xn = xp.clip(xn, 0.0, 1.0 - xp.finfo(dtype).eps)
+    yn = yy / np.asarray(max(H - 1, 1), dtype=dtype)
+    xn = xx / np.asarray(max(W - 1, 1), dtype=dtype)
+    yn = np.clip(yn, 0.0, 1.0 - np.finfo(dtype).eps)
+    xn = np.clip(xn, 0.0, 1.0 - np.finfo(dtype).eps)
 
-    ori = int(rng.randint(0, 4))  # 0=h,1=v,2=diag,3=anti
+    ori = int(rng.randint(0, 4))  # 0=h, 1=v, 2=anti-diagonal, 3=main diagonal
     if ori == 0:
         t = yn
     elif ori == 1:
@@ -385,27 +394,26 @@ def _render_stripes(rng, H, W, dtype):
     duty = float(rng.uniform(0.15, 0.85))           # thickness as duty cycle
     phase = float(rng.uniform(0.0, 1.0))            # phase jitter
 
-    frac = (xp.asarray(freq, dtype=dtype) * t + xp.asarray(phase, dtype=dtype)) % xp.asarray(1.0, dtype=dtype)
-    pat = (frac < xp.asarray(duty, dtype=dtype)).astype(dtype)
+    frac = (np.asarray(freq, dtype=dtype) * t + np.asarray(phase, dtype=dtype)) % np.asarray(1.0, dtype=dtype)
+    pat = (frac < np.asarray(duty, dtype=dtype)).astype(dtype)
     return pat
 
 
 def _render_gradient(rng, H, W, dtype):
-    xp = backend.xp
     yy, xx = _make_grid(H, W, dtype)
-    yn = yy / xp.asarray(max(H - 1, 1), dtype=dtype)
-    xn = xx / xp.asarray(max(W - 1, 1), dtype=dtype)
+    yn = yy / np.asarray(max(H - 1, 1), dtype=dtype)
+    xn = xx / np.asarray(max(W - 1, 1), dtype=dtype)
 
     angle = float(rng.uniform(0.0, 2.0 * math.pi))
     dx = math.cos(angle)
     dy = math.sin(angle)
 
-    g = xp.asarray(dx, dtype=dtype) * xn + xp.asarray(dy, dtype=dtype) * yn
+    g = np.asarray(dx, dtype=dtype) * xn + np.asarray(dy, dtype=dtype) * yn
     g = _normalize01(g, dtype)
 
     # Optional nonlinearity so it’s not always boring
     p = float(rng.uniform(0.6, 2.0))
-    g = xp.power(g, xp.asarray(p, dtype=dtype))
+    g = np.power(g, np.asarray(p, dtype=dtype))
     return g
 
 
@@ -414,11 +422,10 @@ def _render_perlin_like_blobs(rng, H, W, dtype, octaves=4, base_block=None, blur
     Perlin-ish blobs: sum of multi-scale random grids, upsampled with nearest, then blurred.
     Not true Perlin, but it looks like natural-ish texture and is cheap.
     """
-    xp = backend.xp
     if base_block is None:
         base_block = max(2, H // 16)
 
-    tex = xp.zeros((H, W), dtype=dtype)
+    tex = np.zeros((H, W), dtype=dtype)
     amp = 1.0
     total_amp = 0.0
 
@@ -428,12 +435,12 @@ def _render_perlin_like_blobs(rng, H, W, dtype, octaves=4, base_block=None, blur
         w0 = max(1, W // block)
         small = rng.uniform(0.0, 1.0, size=(h0, w0)).astype(dtype)
         up = _upsample_repeat(small, block, H, W)
-        tex = tex + xp.asarray(amp, dtype=dtype) * up
+        tex = tex + np.asarray(amp, dtype=dtype) * up
         total_amp += amp
         amp *= 0.5
         block = max(1, block // 2)
 
-    tex = tex / xp.asarray(total_amp, dtype=dtype)
+    tex = tex / np.asarray(total_amp, dtype=dtype)
     if blur_iters and blur_iters > 0:
         tex = _box_blur2d(tex, iters=int(blur_iters))
     tex = _normalize01(tex, dtype)
@@ -445,19 +452,18 @@ def _to_nchw(tex2d, channels, rng, dtype, colorize=True):
     tex2d: (H,W) in [0,1]
     returns img: (C,H,W) in [0,1]
     """
-    xp = backend.xp
     H, W = tex2d.shape
     if channels == 1:
         return tex2d[None, :, :].astype(dtype)
 
-    img = xp.zeros((3, H, W), dtype=dtype)
+    img = np.zeros((3, H, W), dtype=dtype)
 
     if colorize:
         # random linear mix into RGB (keeps it “texture-ish”)
         a = rng.uniform(0.2, 1.0, size=(3,)).astype(dtype)
         b = rng.uniform(0.0, 0.4, size=(3,)).astype(dtype)
         for c in range(3):
-            img[c] = xp.clip(a[c] * tex2d + b[c], 0.0, 1.0)
+            img[c] = np.clip(a[c] * tex2d + b[c], 0.0, 1.0)
     else:
         for c in range(3):
             img[c] = tex2d
@@ -472,10 +478,9 @@ def _pad_1d(seq, length, pad_token):
 
 
 def _make_lengths(rng, n_samples, min_len, max_len):
-    xp = backend.xp
-    if min_len > max_len:
-        raise ValueError("min_len must be <= max_len")
-    return rng.randint(int(min_len), int(max_len) + 1, size=(n_samples,), dtype=xp.int64)
+    if not 0 <= min_len <= max_len:
+        raise ValueError(f"min_len must be in [0, max_len], got min_len={min_len}, max_len={max_len}")
+    return rng.randint(int(min_len), int(max_len) + 1, size=(n_samples,), dtype=np.int64)
 
 
 def _shift_for_next_token(seqs, pad_token):
@@ -495,8 +500,7 @@ def _ensure_nchw_digits(digits, dtype):
     Returns:
       digits: (N, 1, H, W) float in [0,1]
     """
-    xp = backend.xp
-    d = xp.asarray(digits)
+    d = backend.to_device(digits, "cpu")
     if d.ndim == 3:
         d = d[:, None, :, :]
     elif d.ndim == 4:
@@ -510,10 +514,10 @@ def _ensure_nchw_digits(digits, dtype):
 
     d = d.astype(dtype)
     # normalize if looks like 0..255
-    mx = float(xp.max(d))
+    mx = float(np.max(d))
     if mx > 1.5:
-        d = d / xp.asarray(255.0, dtype=dtype)
-    d = xp.clip(d, 0.0, 1.0)
+        d = d / np.asarray(255.0, dtype=dtype)
+    d = np.clip(d, 0.0, 1.0)
     return d
 
 
@@ -560,24 +564,15 @@ def _resolve_pair_collision(pi, pj):
     rvy = pi["vy"] - pj["vy"]
     vn = rvx * nx + rvy * ny
 
-    # if moving apart, skip (prevents jitter)
+    # vn > 0: i moves towards j. Equal masses exchange the components of the velocity along the
+    # normal. Objects that already move apart keep their velocities, or they would turn back.
     if vn > 0:
-        # still push them apart a bit to avoid sticking
-        overlap = rr - dist
-        push = overlap * 0.5
-        pi["x"] -= nx * push
-        pi["y"] -= ny * push
-        pj["x"] += nx * push
-        pj["y"] += ny * push
-        return True
+        pi["vx"] -= vn * nx
+        pi["vy"] -= vn * ny
+        pj["vx"] += vn * nx
+        pj["vy"] += vn * ny
 
-    # impulse for equal masses: swap normal components
-    pi["vx"] -= vn * nx
-    pi["vy"] -= vn * ny
-    pj["vx"] += vn * nx
-    pj["vy"] += vn * ny
-
-    # positional correction to un-overlap
+    # push both apart by the same distance until they just touch
     overlap = rr - dist
     push = overlap * 0.5
     pi["x"] -= nx * push
@@ -589,7 +584,6 @@ def _resolve_pair_collision(pi, pj):
 
 
 def _square_mask(yy, xx, cy, cx, r):
-    xp = backend.xp
     # axis-aligned square inscribed in a circle of radius r (so half-side ~ r / sqrt(2))
     half = r / math.sqrt(2.0)
-    return (xp.abs(yy - cy) <= half) & (xp.abs(xx - cx) <= half)
+    return (np.abs(yy - cy) <= half) & (np.abs(xx - cx) <= half)

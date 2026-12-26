@@ -32,6 +32,7 @@ from .make_synthetic_ratings import make_synthetic_ratings
 from .make_varying_density_blobs import make_varying_density_blobs
 from .make_voronoi_segmentation import make_voronoi_segmentation
 from .make_xor import make_xor
+from .train_test_split_interactions import train_test_split_interactions
 
 __all__ = [
     "make_addition_next_token",
@@ -67,5 +68,6 @@ __all__ = [
     "make_synthetic_ratings",
     "make_varying_density_blobs",
     "make_voronoi_segmentation",
-    "make_xor"
+    "make_xor",
+    "train_test_split_interactions"
 ]
