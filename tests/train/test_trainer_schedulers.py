@@ -878,6 +878,128 @@ def test_shared_scheduler_steps_once(tmp_path, kind, registered):
     np.testing.assert_array_equal(other.b.data, layer.b.data)
 
 
+@pytest.mark.parametrize("synced", [False, True])
+def test_order_with_attached_optimizers(synced):
+    """Layers, their optimizers, parameters, their optimizers, the main optimizer, then each head after its classifier."""
+    trainer, layer = _classifier()
+    optimizer = trainer.optimizer
+    layer.optimizer, layer.W.optimizer = SGD(learning_rate=_LR), SGD(learning_rate=_LR)
+    trainer.deep_supervision = DeepSupervision()
+    owners = [layer, layer.optimizer, layer.W, layer.b, layer.W.optimizer, optimizer]
+    for _ in range(2):
+        head = Dense(3)
+        head.initialize((3,))
+        head.optimizer = SGD(learning_rate=_LR)
+        aux = AuxiliaryClassifier(0, head, CrossEntropy(eps=0))
+        trainer.deep_supervision.add(aux)
+        owners += [aux, head, head.optimizer, head.W]
+    # Equal settings, so schedulers have to be told apart by identity.
+    schedules = [s.CosineAnnealing(optimizer, "learning_rate", max_epochs=5) for _ in owners]
+    for owner, schedule in reversed(list(zip(owners, schedules, strict=True))):
+        owner.scheduler = schedule
+        if synced:
+            trainer.train([], epochs=0)  # Only synchronizes.
+    trainer.train([], epochs=0)
+    actual = [id(schedule) for schedule in trainer.scheduler_manager.schedulers]
+    assert actual == [id(schedule) for schedule in schedules]
+
+
+@pytest.mark.parametrize("owner", ["layer", "parameter"])
+def test_auto_register_all_is_not_manual_for_attached_optimizers(owner):
+    trainer, layer = _classifier()
+    holder = layer if owner == "layer" else layer.W
+    optimizer = holder.optimizer = SGD(learning_rate=_LR)
+    old = optimizer.scheduler = _warmup(optimizer, "learning_rate")
+    trainer.scheduler_manager.auto_register_all()
+    optimizer.scheduler = None
+    trainer.train(_loader(_data(6)), epochs=2, train_amp=False)
+    assert _epochs(old) == []
+    assert trainer.scheduler_manager.schedulers == []
+
+
+def test_repeated_registration_keeps_its_place():
+    """register() adds a scheduler once, so calling it again does not make its rate win."""
+    trainer, layer = _classifier()
+    first, last = _cosine(trainer.optimizer, "learning_rate"), _warmup(trainer.optimizer, "learning_rate")
+    for schedule in (first, last, first):
+        trainer.scheduler_manager.register(schedule)
+    rates = _epoch_rates(trainer)
+    trainer.train(_loader(_data(6)), epochs=4, train_amp=False)
+    assert rates == pytest.approx(_LR * _WARMUP)
+    assert _epochs(first) == _epochs(last) == [0, 1, 2, 3]
+
+
+@pytest.mark.parametrize("shared", [False, True], ids=["three-attributes", "one-attribute"])
+def test_step_plateau_and_adas_together(tmp_path, shared):
+    """Compare the weights with torch. The validation loss grows, so each metric after the first is a miss."""
+    data = np.ones((6, 2)), np.zeros(6, dtype=np.int64)
+    val = np.ones((4, 2)), np.ones(4, dtype=np.int64)
+    # Noam: 16**-0.5 * min((i + 1) * 4**-1.5, (i + 1)**-0.5) at the global update i. Two updates per epoch.
+    noam = np.array([min((i + 1) / 8, (i + 1) ** -0.5) / 4 for i in range(8)]).reshape(4, 2)
+    halves, cuts = 0.5 ** np.array([0, 0, 1, 2]), 0.7 ** np.array([0, 0, 1, 2])
+
+    def build():
+        trainer, layer = _classifier()
+        optimizer = trainer.optimizer
+        targets = [(optimizer, "learning_rate")] * 2 if shared else [(layer, "lr_scale"), (layer.W, "lr_scale")]
+        layer.scheduler = s.ReduceLROnPlateau(*targets[0], patience=0, factor=0.5, threshold=0.)
+        layer.W.scheduler = s.AdaS(*targets[1], patience=1, factor_up=1., factor_down=0.7, max_value=1.)
+        optimizer.scheduler = s.Noam(optimizer, "learning_rate", model_dim=16, warmup_steps=4)
+        for owner in (layer, layer.W, optimizer):
+            owner.scheduler.step = Mock(wraps=owner.scheduler.step)
+        rates = []
+        trainer.register_hook("on_batch_end", lambda trainer, **kw: rates.append(float(trainer.optimizer.learning_rate)))
+        return trainer, layer, rates
+
+    def run(trainer, epochs):
+        trainer.train(_loader(data), _loader(val), epochs=epochs, train_amp=False, eval_amp=False)
+
+    x, y = map(to_torch, data)
+    w, b, opt = _reference(lambda w, b: [{"params": [w]}, {"params": [b]}])
+    for epoch in range(4):
+        for i, batch in enumerate(zip(x.split(3), y.split(3), strict=True)):
+            # With one attribute, Noam replaces the rates left by the metric schedulers before each update.
+            opt.param_groups[0]["lr"] = noam[epoch, i] * (1 if shared else cuts[epoch])
+            opt.param_groups[1]["lr"] = noam[epoch, i] * (1 if shared else halves[epoch])
+            _update(w, b, opt, [batch])
+
+    path = tmp_path / "three.npz"
+    trainer, layer, rates = build()
+    run(trainer, 4)
+    metrics = [record["val_loss"] for record in trainer.history.records]
+    assert metrics == sorted(metrics)
+    assert rates == pytest.approx(noam.ravel())
+    assert _epochs(layer.scheduler) == _epochs(layer.W.scheduler) == metrics
+    assert _epochs(trainer.optimizer.scheduler) == list(range(8))
+    # History records the rate after both metric schedulers, each of which multiplies it on a miss.
+    after = noam[:, 1] * (np.array([1, 0.35, 0.35, 0.35]) if shared else 1)
+    assert [float(record["lr"]) for record in trainer.history.records] == pytest.approx(after)
+    _check(layer, w, b)
+
+    source, saved, _ = build()
+    _save_every_epoch(source, path)
+    run(source, 2)
+    resumed, other, tail = build()
+    resumed.load_state_dict(lunarlearn.load(path))
+    run(resumed, 4)
+    run(source, 4)
+    assert tail == rates[4:]
+    for actual in (saved, other):
+        np.testing.assert_array_equal(actual.W.data, layer.W.data)
+        np.testing.assert_array_equal(actual.b.data, layer.b.data)
+
+
+def test_manual_registration_adds_nothing_to_state():
+    """Files saved before registrations were remembered must still load, so the state has the documented fields only."""
+    trainer, layer = _classifier()
+    layer.scheduler = _warmup(layer, "lr_scale")
+    trainer.scheduler_manager.register(layer.scheduler)
+    trainer.train(_loader(_data(6)), epochs=1, train_amp=False)
+    assert trainer.state_dict().keys() == {
+        "_type", "model", "optimizer", "trained_epochs", "trained_steps", "history",
+        "gradient_options", "gradient_processor", "amp_scaler", "rng"}
+
+
 # Auxiliary heads that are plain functions (K-696).
 
 def _with_function_head(kind):
