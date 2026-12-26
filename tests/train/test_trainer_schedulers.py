@@ -1063,7 +1063,7 @@ def test_function_head(kind):
     source, _, _ = _with_function_head(kind)
     source.train(_loader(data), epochs=2, train_amp=False)
     resumed, others, _ = _with_function_head(kind)
-    resumed.load_state_dict(source.state_dict())  # lunarlearn.save() rejects the function (K-914).
+    resumed.load_state_dict(source.state_dict())  # The destination supplies its own callable.
     resumed.train(_loader(data), epochs=3, train_amp=False)
     for actual, expected in zip(others, layers, strict=True):
         np.testing.assert_array_equal(actual.W.data, expected.W.data)
@@ -1072,7 +1072,6 @@ def test_function_head(kind):
 
 @pytest.mark.parametrize("kind", ["function", "method"])
 @pytest.mark.parametrize("storage", ["memory", "save", "checkpoint"])
-@pytest.mark.xfail(strict=True, reason="K-914")
 def test_resume_callable_head(tmp_path, kind, storage):
     loader = _loader(_data(6))
     whole, expected, _ = _with_function_head(kind)
