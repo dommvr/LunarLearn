@@ -658,10 +658,6 @@ def _typo_char(c):
 # Tabular Helpers
 # ----------------------------
 
-def _is_xp_array(x):
-    return hasattr(x, "shape") and hasattr(x, "dtype")
-
-
 def _as_xp(x, dtype=None):
     """Return x as an array on its own device, by default in the backend dtype."""
     xp = backend.get_array_module(x)
@@ -770,11 +766,6 @@ def _restore_shape(x_ct, original_ndim):
     if original_ndim == 1:
         return x_ct[0]
     return x_ct
-
-
-def _linspace(dtype, start, stop, num):
-    xp = backend.xp
-    return xp.linspace(dtype(type(start))(start), dtype(type(stop))(stop), int(num), dtype=dtype)
 
 
 def _interp1d_ct(x_ct, t_src, mode="linear"):
