@@ -1,25 +1,9 @@
 """Fixtures of the augmentation tests: the active device and predictable random numbers."""
 
-from pathlib import Path
-
 import numpy as np
 import pytest
 
 from tests.data.dataloader.conftest import device  # noqa: F401
-
-
-def pytest_collection_modifyitems(items):
-    """Mark the tests from known_failures.txt with the number of their problem (docs/STATUS.md)."""
-    lines = Path(__file__).with_name("known_failures.txt").read_text(encoding="ascii").splitlines()
-    problems = {test: number for number, test in (line.split(" ", 1) for line in lines)}
-    folder = "tests/data/augmentation/"
-    for item in items:
-        if item.nodeid.startswith(folder):
-            test = item.nodeid.removeprefix(folder)
-            # An entry without parameters stands for all of them.
-            number = problems.get(test) or problems.get(test.partition("[")[0])
-            if number:
-                item.add_marker(pytest.mark.xfail(strict=True, reason=number))
 
 
 @pytest.fixture

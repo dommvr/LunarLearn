@@ -1,4 +1,5 @@
 import lunarlearn.core.backend.backend as backend
+from lunarlearn.core import Tensor
 import numpy as np
 import re
 
@@ -35,6 +36,17 @@ def _choice(seq):
 def _permutation(n):
     """Return the numbers 0..n-1 in random order, as a list of integers."""
     return np.random.permutation(int(n)).tolist()
+
+
+# ----------------------------
+# Argument Helpers
+# ----------------------------
+
+def _check_choice(name, value, allowed):
+    """Return the value of an argument that must be one of the allowed names."""
+    if value not in allowed:
+        raise ValueError(f"{name} must be one of {', '.join(map(repr, allowed))}, got {value!r}")
+    return value
 
 
 # ----------------------------
@@ -394,10 +406,54 @@ def _one_hot_if_needed(y, num_classes=None):
 
 
 # ----------------------------
+# Mixup Helpers
+# ----------------------------
+
+def _prepare_mix(X, Y, alpha, num_classes, to_float):
+    """Check the arguments of a mix and return the samples, after to_float, and the labels."""
+    if alpha < 0:
+        raise ValueError(f"alpha must be at least 0, got {alpha}")
+    Xd = X.data if isinstance(X, Tensor) else X
+    Yd = Y.data if isinstance(Y, Tensor) else Y
+    xp = backend.get_array_module(Xd, Yd)
+    return to_float(xp.asarray(Xd)), _one_hot_if_needed(xp.asarray(Yd), num_classes)
+
+
+def _like_input(out, original):
+    """Return a mixed array in the container of the input, and a Tensor on its device."""
+    if isinstance(original, Tensor):
+        return Tensor(out, requires_grad=False, device=original.device)
+    return out
+
+
+def _mixup(X, Y, alpha, num_classes, to_float):
+    """
+    Blend a batch with a random permutation of itself: lambda A + (1 - lambda) A[perm].
+
+    A stands for the samples X (N, ...) and for the labels Y, with the same lambda and perm.
+    to_float converts the samples to the backend dtype. See mixup_batch.
+    """
+    Xd, Yd = _prepare_mix(X, Y, alpha, num_classes, to_float)
+    if alpha > 0:
+        xp = backend.get_array_module(Xd)
+        lam = float(np.random.beta(alpha, alpha))
+        perm = xp.asarray(_permutation(Xd.shape[0]), dtype=xp.int64)
+        Xd = lam * Xd + (1 - lam) * Xd[perm]
+        Yd = lam * Yd + (1 - lam) * Yd[perm]
+    # alpha = 0 means lambda = 1. The formula would add 0 * X[perm], which is NaN where the
+    # other sample is NaN, so the batch is returned as it is.
+    return _like_input(Xd, X), _like_input(Yd, Y)
+
+
+# ----------------------------
 # Text Helpers
 # ----------------------------
 
-_WORD_RE = re.compile(r"\w+|[^\w\s]", re.UNICODE)  # words + punctuation tokens
+# A word is a run of letters and digits. An apostrophe or a hyphen between letters, and a dot or
+# a comma between digits, belong to it: "isn't", "state-of-the-art" and "3.14" are single words.
+_WORD = r"\w+(?:(?:['’-]|(?<=\d)[.,](?=\d))\w+)*"
+_WORD_RE = re.compile(_WORD)
+_TOKEN_RE = re.compile(rf"{_WORD}|\s+|[^\w\s]")  # every character is in exactly one token
 
 _KEY_NEIGHBORS = {
     "a": "qwsz", "s": "awedxz", "d": "serfcx", "f": "drtgvc", "g": "ftyhbv",
@@ -506,32 +562,75 @@ def _resolve_synonyms(synonyms):
 
 
 def simple_word_tokenize(text):
-    return _WORD_RE.findall(text)
+    """
+    Split a text into words, runs of white space and single punctuation marks.
+
+    The tokens contain every character of the text, so simple_word_detokenize gives the same
+    text again. An apostrophe or a hyphen inside a word belongs to it, like the point in a
+    number: "isn't 3.14!" gives ["isn't", " ", "3.14", "!"].
+
+    Args:
+        text (str): Any text.
+
+    Returns:
+        list of str: Tokens in the order of the text.
+    """
+    return _TOKEN_RE.findall(text)
 
 
 def simple_word_detokenize(tokens):
-    # minimal detok: no space before punctuation
+    """
+    Join the tokens of simple_word_tokenize.
+
+    The spacing comes from the tokens. A space is added only between two tokens in a row that
+    both contain letters or digits: the tokenizer never returns such a pair, so one of them was
+    inserted.
+
+    Args:
+        tokens (list of str): Tokens, including those with white space.
+
+    Returns:
+        str: Text.
+    """
     out = []
-    for t in tokens:
-        if not out:
-            out.append(t)
-            continue
-        if re.match(r"[^\w\s]", t):  # punctuation token
-            out[-1] = out[-1] + t
-        else:
-            out.append(" " + t)
+    for i, token in enumerate(tokens):
+        # Not _is_word, because a synonym may have several words, e.g. "very quick".
+        if i > 0 and re.search(r"\w", token) and re.search(r"\w", tokens[i - 1]):
+            out.append(" ")
+        out.append(token)
     return "".join(out)
 
 
 def _is_word(tok):
-    return bool(re.match(r"^\w+$", tok))
+    return _WORD_RE.fullmatch(tok) is not None
 
 
-def _normalize_whitespace(s):
-    s = re.sub(r"[ \t]+", " ", s)
-    s = re.sub(r"\s+\n", "\n", s)
-    s = re.sub(r"\n\s+", "\n", s)
-    return s.strip()
+def _word_positions(tokens):
+    """Return the positions of the words in a list of tokens."""
+    return [i for i, token in enumerate(tokens) if _is_word(token)]
+
+
+def _delete_tokens(tokens, dropped):
+    """
+    Remove the words at the given positions, each with the white space on one side.
+
+    This is the space before the word, so that a comma or a bracket after it stays in place.
+    The space after it goes instead if there is none before it, e.g. at the start of the text,
+    or if the space before it is a line break.
+    """
+    out, skip_space = [], False
+    for i, token in enumerate(tokens):
+        if i in dropped:
+            space_after = i + 1 < len(tokens) and tokens[i + 1].isspace()
+            if out and out[-1].isspace() and not (space_after and "\n" in out[-1]):
+                out.pop()
+            else:
+                skip_space = True
+            continue
+        if not (skip_space and token.isspace()):
+            out.append(token)
+        skip_space = False
+    return out
 
 
 def _typo_char(c):
@@ -552,30 +651,46 @@ def _is_xp_array(x):
 
 
 def _as_xp(x, dtype=None):
-    xp = backend.xp
-    if dtype is None:
-        dtype = backend.DTYPE
-    return xp.asarray(x, dtype=dtype)
+    """Return x as an array on its own device, by default in the backend dtype."""
+    xp = backend.get_array_module(x)
+    return xp.asarray(x, dtype=backend.DTYPE if dtype is None else dtype)
 
 
 def _ensure_2d(X):
-    xp = backend.xp
-    X = xp.asarray(X)
-    if X.ndim == 1:
-        X = X[None, :]
+    """Return the table X (N, F) as an array on its own device."""
+    X = backend.get_array_module(X).asarray(X)
     if X.ndim != 2:
-        raise ValueError("Expected X to have shape (N,F)")
+        raise ValueError(
+            f"Expected a table X with shape (N, F), got {X.shape}. "
+            "Use X[:, None] for N rows with one feature."
+        )
     return X
 
 
-def _safe_std(X, axis=0, eps=1e-8):
-    xp = backend.xp
-    s = xp.std(X, axis=axis)
-    return xp.maximum(s, xp.asarray(eps, dtype=X.dtype))
+def _ensure_row(x, dtype, owner):
+    """Return one row (F,) as an array on its own device."""
+    x = _as_xp(x, dtype)
+    if x.ndim != 1:
+        raise ValueError(f"{owner} expects one row x with shape (F,), got {x.shape}")
+    return x
+
+
+def _per_feature(values, name, x):
+    """
+    Return numbers kept on the host, one for all features or one per feature, for a row x (F,).
+
+    Without the check, three numbers would turn a row with one feature into three features.
+    """
+    if values.ndim > 1 or values.size not in (1, x.size):
+        raise ValueError(
+            f"{name} has the shape {values.shape} for a row with {x.size} features. "
+            "Pass one number, or one per feature."
+        )
+    return backend.get_array_module(x).asarray(values, dtype=x.dtype)
 
 
 def _unique_counts_1d(a):
-    xp = backend.xp
+    xp = backend.get_array_module(a)
     # works for ints/strings not supported; for categorical use encoded ints
     a = xp.asarray(a)
     u = xp.unique(a)
@@ -586,37 +701,40 @@ def _unique_counts_1d(a):
 
 
 def _sample_indices_weighted(weights, n):
-    xp = backend.xp
-    # weights: (N,) nonnegative
-    w = xp.asarray(weights, dtype=backend.DTYPE)
-    w = xp.maximum(w, 0)
-    s = float(w.sum())
+    """
+    Draw n row numbers with replacement, with probabilities proportional to the weights (N,).
+
+    Negative weights count as 0. If all are 0, every row has the same chance. The numbers are
+    drawn on the host and returned as a NumPy array.
+    """
+    w = np.maximum(backend.to_device(weights, "cpu").astype(np.float64), 0)
+    s = w.sum()
     if s <= 0:
         # fallback uniform
-        return xp.random.randint(0, int(w.shape[0]), size=(int(n),))
-    p = w / s
-    # xp.random.choice supports p for numpy; cupy supports too in most builds
-    return xp.random.choice(int(w.shape[0]), size=(int(n),), replace=True, p=p)
+        return np.random.randint(0, len(w), size=int(n))
+    return np.random.choice(len(w), size=int(n), replace=True, p=w / s)
 
 
-def _knn_indices(A, k=5):
+def _neighbor_indices(A, B, k, own):
     """
-    KNN within A itself (A: (M,F)) using brute-force L2.
-    Returns neighbor indices (M,k) excluding self.
-    Playground-friendly, not speed-champion.
+    Return the k nearest rows of B (N, F) for every row of A (M, F), from the closest one.
+
+    Args:
+        A, B (array): Rows with finite numbers, on the same device.
+        k (int): Number of neighbours. There are at most N - 1.
+        own (array): Row numbers (M,) of A in B. A row is not its own neighbour. It is skipped
+            by its number, because another row at the same place has the distance 0 too.
+
+    Returns:
+        array: Row numbers in B with the shape (M, min(k, N - 1)). Of rows at the same distance
+        the one with the lower number comes first.
     """
-    xp = backend.xp
-    A = _ensure_2d(A)
-    M = int(A.shape[0])
-    # distances squared: (M,M)
-    # d(i,j) = ||Ai - Aj||^2
-    dif = A[:, None, :] - A[None, :, :]
-    d2 = xp.sum(dif * dif, axis=2)
-    # exclude self by setting diag to +inf
-    inf = xp.asarray(1e30, dtype=d2.dtype)
-    d2 = d2 + xp.eye(M, dtype=d2.dtype) * inf
-    nn = xp.argsort(d2, axis=1)[:, :int(k)]
-    return nn
+    xp = backend.get_array_module(A)
+    # distances squared: d(i,j) = ||Ai - Bj||^2
+    dif = A[:, None, :] - B[None, :, :]
+    d2 = xp.sum(dif * dif, axis=2)  # (M, N)
+    d2[xp.arange(len(A)), own] = xp.inf
+    return xp.argsort(d2, axis=1, kind="stable")[:, :min(int(k), len(B) - 1)]
 
 
 # ----------------------------
@@ -627,13 +745,12 @@ def _ensure_ct(x):
     """
     Accepts (T,), (C,T). Returns (C,T).
     """
-    xp = backend.xp
-    x = xp.asarray(x)
+    x = backend.get_array_module(x).asarray(x)
     if x.ndim == 1:
         return x[None, :]
     if x.ndim == 2:
         return x
-    raise ValueError("Expected time series x to have shape (T,) or (C,T)")
+    raise ValueError(f"Expected a time series x with shape (T,) or (C, T), got {x.shape}")
 
 
 def _restore_shape(x_ct, original_ndim):
@@ -649,13 +766,18 @@ def _linspace(dtype, start, stop, num):
 
 def _interp1d_ct(x_ct, t_src, mode="linear"):
     """
-    x_ct: (C,T)
-    t_src: (Tout,) float indices in [0, T-1]
-    Returns: (C,Tout) sampled from x_ct
+    Read a series at the given times.
+
+    Args:
+        x_ct (array): Series (C, T).
+        t_src (array): Times (Tout,) in [0, T - 1], where point i of the series has the time i.
+        mode (str): "linear" or "nearest".
+
+    Returns:
+        array: Values (C, Tout).
     """
-    xp = backend.xp
-    C, T = x_ct.shape
-    Tout = int(t_src.shape[0])
+    xp = backend.get_array_module(x_ct)
+    T = x_ct.shape[1]
 
     if mode == "nearest":
         idx = xp.rint(t_src).astype(xp.int64)
@@ -676,20 +798,27 @@ def _interp1d_ct(x_ct, t_src, mode="linear"):
 
 def _smooth1d(v, k=9):
     """
-    Simple box smoothing. v: (T,) float
+    Return the moving average of a series: the mean of k points around each one.
+
+    The window of point i starts k // 2 points before it. The ends are extended by a mirror
+    image without the edge point, see _reflect_pad, so k may be larger than the series.
+
+    Args:
+        v (array): Series (T,), floating point.
+        k (int): Number of averaged points. k <= 1 changes nothing.
+
+    Returns:
+        array: Averages (T,) in the dtype of v and on its device.
     """
-    xp = backend.xp
+    xp = backend.get_array_module(v)
     T = int(v.shape[0])
     k = int(k)
     if k <= 1 or T < 2:
         return v
-    r = k // 2
-    # pad by reflection
-    left = v[1:r+1][::-1] if r > 0 else v[:0]
-    right = v[-r-1:-1][::-1] if r > 0 else v[:0]
-    p = xp.concatenate([left, v, right], axis=0)
-    # box filter
-    c = xp.cumsum(p, axis=0)
-    out = (c[k:] - c[:-k]) / float(k)
-    # out length: len(p)-k = T + 2r - k + 1 = T
-    return out.astype(v.dtype)
+    # k // 2 points before the series and k - 1 - k // 2 after it give T windows of k points,
+    # also for an even k, which needs one point less on the right.
+    p = _reflect_pad(v, k // 2, axis=0)[:T + k - 1]
+    # With c[i] = p[0] + .. + p[i-1], and so c[0] = 0, the sum of k points from i is
+    # c[i+k] - c[i]. Without the zero the first window would be missing.
+    c = xp.concatenate([xp.zeros(1, dtype=v.dtype), xp.cumsum(p)])  # (T + k,)
+    return (c[k:] - c[:-k]) / k

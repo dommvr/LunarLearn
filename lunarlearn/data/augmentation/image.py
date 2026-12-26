@@ -12,12 +12,13 @@ from lunarlearn.data.augmentation.utils import (_as_float_img,
                                                 _conv1d_v,
                                                 _gaussian_kernel1d,
                                                 _grid_sample_chw,
-                                                _one_hot_if_needed,
+                                                _like_input,
+                                                _mixup,
                                                 _permutation,
+                                                _prepare_mix,
                                                 _rand,
                                                 _randint,
                                                 _uniform)
-from lunarlearn.core import Tensor
 import math
 import numpy as np
 
@@ -965,23 +966,6 @@ class GridMask:
 # MixUp / CutMix are batch-level transforms (they need two samples)
 # They should be applied AFTER collation, in training step or a batch-transform hook.
 
-def _prepare_mix(X, Y, alpha, num_classes):
-    """Check the arguments of a mix and return the images and the labels as arrays."""
-    if alpha < 0:
-        raise ValueError(f"alpha must be at least 0, got {alpha}")
-    Xd = X.data if isinstance(X, Tensor) else X
-    Yd = Y.data if isinstance(Y, Tensor) else Y
-    xp = backend.get_array_module(Xd, Yd)
-    return _as_float_img(xp.asarray(Xd)), _one_hot_if_needed(xp.asarray(Yd), num_classes)
-
-
-def _like_input(out, original):
-    """Return a mixed array in the container of the input, and a Tensor on its device."""
-    if isinstance(original, Tensor):
-        return Tensor(out, requires_grad=False, device=original.device)
-    return out
-
-
 def mixup_batch(X, Y, alpha=0.2, num_classes=None):
     """
     Blend each sample of a batch with another one, and their labels in the same proportion.
@@ -1007,16 +991,7 @@ def mixup_batch(X, Y, alpha=0.2, num_classes=None):
         ValueError: If alpha < 0, if X has an integer dtype other than uint8, if integer labels
             come without num_classes, or if a class number is out of range.
     """
-    Xd, Yd = _prepare_mix(X, Y, alpha, num_classes)
-    if alpha > 0:
-        xp = backend.get_array_module(Xd)
-        lam = float(np.random.beta(alpha, alpha))
-        perm = xp.asarray(_permutation(Xd.shape[0]), dtype=xp.int64)
-        Xd = lam * Xd + (1 - lam) * Xd[perm]
-        Yd = lam * Yd + (1 - lam) * Yd[perm]
-    # alpha = 0 means lambda = 1. The formula would add 0 * X[perm], which is NaN where the
-    # other sample is NaN, so the batch is returned as it is.
-    return _like_input(Xd, X), _like_input(Yd, Y)
+    return _mixup(X, Y, alpha, num_classes, _as_float_img)
 
 
 def cutmix_batch(X, Y, alpha=1.0, num_classes=None):
@@ -1045,7 +1020,7 @@ def cutmix_batch(X, Y, alpha=1.0, num_classes=None):
         ValueError: If alpha < 0, if X has an integer dtype other than uint8, if integer labels
             come without num_classes, or if a class number is out of range.
     """
-    Xd, Yd = _prepare_mix(X, Y, alpha, num_classes)
+    Xd, Yd = _prepare_mix(X, Y, alpha, num_classes, _as_float_img)
     if alpha > 0:
         xp = backend.get_array_module(Xd)
         N, C, H, W = Xd.shape
