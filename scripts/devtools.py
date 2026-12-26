@@ -92,8 +92,11 @@ def _try_lock(file):
 def running(tool, conflicts):
     """Register a running script. ToolError if a script from `conflicts` runs now.
 
-    Timings are wrong when tests or another measurement use the machine. The
-    operating system releases a lock when its process ends, also after a kill.
+    A name may contain a mode: "check" in `conflicts` means every run of
+    check.py, "check full" only the full check. Timings are wrong when tests or
+    another measurement use the machine, and two long checks at the same time
+    slow each other down. The operating system releases a lock when its process
+    ends, also after a kill.
     """
     folder = lock_dir()
     folder.mkdir(parents=True, exist_ok=True)
@@ -104,7 +107,8 @@ def running(tool, conflicts):
         try:
             for other in folder.glob("*.lock"):
                 name = other.name.partition("-")[0]
-                if other == own or name not in conflicts:
+                script, _, mode = name.partition(" ")
+                if other == own or not {name, script} & set(conflicts):
                     continue
                 try:
                     with open(other, "a+b") as handle:
@@ -112,8 +116,8 @@ def running(tool, conflicts):
                 except OSError:
                     continue
                 if not free:
-                    raise ToolError(f"{name}.py is running now. Wait for it to end: tests and timings "
-                                    "at the same time give wrong timings.")
+                    raise ToolError(f"{script}.py {mode}".rstrip() + " is running now. Wait for it to end: at the "
+                                    "same time both would be slower and timings would be wrong.")
                 other.unlink(missing_ok=True)
             yield
         finally:

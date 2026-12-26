@@ -7,17 +7,22 @@
 
 The list of faults is a TOML file outside the repository:
 
-    tests = ["tests/data/augmentation/test_image.py"]   # default tests of every fault
+    tests = ["tests/data/augmentation"]   # default tests of every fault
 
     [[fault]]
     name = "scale multiplied instead of divided"
     file = "lunarlearn/data/augmentation/image.py"
     old = "x / scale"
     new = "x * scale"
-    # optional: tests = [...] for this fault, count = 2 when `old` occurs twice
+    tests = ["tests/data/augmentation/test_image.py"]   # optional: tried before the default tests
+    count = 1                                           # optional: how often `old` occurs
 
 Use '''...''' for code with quotes or several lines. `old` must occur exactly
 `count` times (default 1), so a fault that would change nothing is an error.
+
+With a long list, give each fault the test file that should notice it. The
+default tests, for example the whole directory, then run only for the faults
+that this file misses, so the check is as strict as with the default tests alone.
 
 Every fault gets its own copy of the working tree outside the repository, and
 several copies run at the same time. Before any fault the tests must pass on
@@ -80,8 +85,14 @@ class Fault:
     file: str
     old: str
     new: str
-    tests: tuple
+    tests: tuple          # test paths of the first run
     count: int = 1
+    default: tuple = ()   # test paths of the second run, for a fault that the first one missed
+
+    @property
+    def runs(self):
+        """Test paths of the possible runs, in order."""
+        return [tests for tests in (self.tests, self.default) if tests]
 
     @property
     def module(self):
@@ -108,9 +119,9 @@ def read_faults(path, only=()):
     if unknown or not document.get("fault"):
         raise devtools.ToolError(f"{path}: expected `tests` and [[fault]] tables, "
                                  f"unknown keys: {sorted(unknown) or 'none'}")
-    faults = []
+    faults, default = [], document.get("tests", [])
     for number, table in enumerate(document["fault"], 1):
-        entry = {"tests": document.get("tests", []), **table}
+        entry = {"tests": default, **table}
         label = entry.get("name", f"number {number}")
         if set(entry) - {"name", "file", "old", "new", "tests", "count"} or \
                 not {"name", "file", "old", "new"} <= set(entry):
@@ -122,11 +133,12 @@ def read_faults(path, only=()):
             raise devtools.ToolError(f"fault '{label}': no such library file: {entry['file']}")
         if not entry["old"] or entry["old"] == entry["new"]:
             raise devtools.ToolError(f"fault '{label}': `old` is empty or equal to `new`")
-        if isinstance(entry["tests"], str) or not entry["tests"]:
+        if isinstance(default, str) or isinstance(entry["tests"], str) or not entry["tests"]:
             raise devtools.ToolError(f"fault '{label}': `tests` must be a list of test paths")
-        for test in entry["tests"]:
+        for test in [*entry["tests"], *default]:
             if not (devtools.REPO / test.split("::")[0]).exists():
                 raise devtools.ToolError(f"fault '{label}': no such test path: {test}")
+        entry["default"] = tuple(default) if default != entry["tests"] else ()
         faults.append(Fault(**{**entry, "tests": tuple(entry["tests"])}))
     names = [fault.name for fault in faults]
     if len(set(names)) != len(names):
@@ -245,7 +257,10 @@ class Runner:
         return root
 
     def judge(self, fault, markers):
-        """Run one fault. Return (status, detail)."""
+        """Run one fault until some tests notice it. Return (status, detail).
+
+        `markers` maps test paths to the markers that select any of their tests.
+        """
         root = self.copy()
         path = root / fault.file
         source = fault.change(path.read_text(encoding="utf-8"))
@@ -258,12 +273,13 @@ class Runner:
         if problem:
             return IMPORT, problem.splitlines()[-1]
         status, detail = MISSED, "no tests selected"
-        for marker in markers:
+        # The GPU tests come last, because only one process at a time may run them.
+        for marker, tests in [(m, t) for m in (FAST, GPU) for t in fault.runs if m in markers[t]]:
             if marker == GPU:
                 with self.gpu_lock:
-                    status, detail = self.outcome(*self.pytest(root, fault.tests, marker))
+                    status, detail = self.outcome(*self.pytest(root, tests, marker))
             else:
-                status, detail = self.outcome(*self.pytest(root, fault.tests, marker))
+                status, detail = self.outcome(*self.pytest(root, tests, marker))
             if status != MISSED:
                 break
         if status in (DETECTED, MISSED):
@@ -307,7 +323,7 @@ def main(argv=None):
     parser.add_argument("--slack", type=float, default=6, help="timeout as a multiple of the unchanged run (min. 60 s)")
     args = parser.parse_args(argv)
     try:
-        with devtools.running("mutate", ("compare",)):
+        with devtools.running("mutate", ("compare", "check full")):
             return run(args, extra)
     except devtools.ToolError as exc:
         print(f"mutate: {exc}", file=sys.stderr)
@@ -330,7 +346,8 @@ def run(args, extra):
         with ThreadPoolExecutor(max(1, args.jobs)) as pool:
             groups = {}
             for fault in faults:
-                groups.setdefault(fault.tests, set()).add(fault.module)
+                for tests in fault.runs:
+                    groups.setdefault(tests, set()).add(fault.module)
             markers = {tests: [] for tests in groups}
             for marker in [FAST, GPU] if args.gpu else [FAST]:
                 # Several GPU baselines would share the card, so they run one by one.
@@ -342,7 +359,7 @@ def run(args, extra):
             empty = [" ".join(tests) for tests in groups if not markers[tests]]
             if empty:
                 raise devtools.ToolError(f"no tests selected in {'; '.join(empty)}")
-            jobs = {pool.submit(runner.judge, fault, markers[fault.tests]): fault for fault in faults}
+            jobs = {pool.submit(runner.judge, fault, markers): fault for fault in faults}
             outcomes = {}
             for job in as_completed(jobs):
                 name, (status, detail) = jobs[job].name, job.result()

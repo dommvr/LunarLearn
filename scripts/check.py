@@ -6,8 +6,10 @@
     python scripts/check.py full                                    # at the end of a task
     python scripts/check.py full --sequential                       # one suite at a time, for timings
 
+`quick` runs the given tests, without the slow ones, and ruff compared with HEAD.
 `full` runs the default CPU tests, then the slow CPU tests, then `gpu and not
-slow`, and ruff compared with HEAD. The GPU tests always use one process. By
+slow`, and the same ruff check. It does not start next to mutate.py. The GPU
+tests always use one process. By
 default they run next to the CPU tests, which gives the same results in less
 time. The times of such a run say nothing about the 2-minute limit of the CPU
 tests: measure that with --sequential.
@@ -157,7 +159,7 @@ def main(argv=None):
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    quick = commands.add_parser("quick", help="CPU tests of the given files or directories")
+    quick = commands.add_parser("quick", help="CPU tests of the given files or directories, and ruff")
     quick.add_argument("paths", nargs="+")
     quick.add_argument("--gpu", action="store_true", help="also run the GPU tests of these paths")
     quick.add_argument("-n", type=int, default=1, help="CPU test processes (default 1)")
@@ -178,7 +180,8 @@ def main(argv=None):
         return BROKEN
 
     try:
-        with devtools.running("check", ("compare",)):
+        full = args.command == "full"
+        with devtools.running("check full" if full else "check quick", ("compare", "mutate") if full else ("compare",)):
             return run(args, extra, python, version, out)
     except devtools.ToolError as exc:
         print(f"check: {exc}", file=sys.stderr)
@@ -189,6 +192,7 @@ def run(args, extra, python, version, out):
     """Run the chosen suites and print the result. Return the exit code."""
     check, before, start = Check(python, out), devtools.code_state(), time.perf_counter()
     print(f"check {args.command}, code {version}", flush=True)
+    check.ruff()
     if args.command == "quick":
         cpu = [lambda: check.suite("CPU", FAST, args.paths, args.n, extra)]
         gpu = [lambda: check.suite("GPU", GPU, args.paths, 1, extra)] if args.gpu else []
@@ -197,7 +201,6 @@ def run(args, extra, python, version, out):
         sequential = args.sequential
         # Next to the GPU tests one core stays free for their process.
         workers = max(1, min(4, os.cpu_count() or 1) - (not sequential))
-        check.ruff()
         cpu = [lambda: check.suite("CPU", FAST, workers=workers),
                lambda: check.suite("CPU slow", SLOW, workers=workers)]
         gpu = [lambda: check.suite("GPU", GPU)]

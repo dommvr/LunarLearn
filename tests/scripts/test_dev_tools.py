@@ -140,6 +140,14 @@ def test_check_ruff_counts_only_new_problems(repo, tmp_path, capsys):
     assert "lunarlearn/half.py:2 F821" in runner.reports[0]
 
 
+def test_quick_check_includes_ruff(repo, capsys):
+    pytest.importorskip("ruff")
+    write(repo, {"tests/test_unused.py": "import os\n\n\ndef test_fine():\n    assert True\n"})
+    assert check.main(["quick", "tests/test_unused.py"]) == check.FAILED
+    out = capsys.readouterr().out
+    assert "1 passed, 0 failed" in out and "tests/test_unused.py:1 F401" in out
+
+
 def test_check_rejects_wrong_arguments(repo):
     assert check.main(["quick", "tests/missing.py"]) == check.BROKEN
     with pytest.raises(SystemExit):
@@ -173,6 +181,33 @@ def test_mutate_tells_the_results_apart(repo, tmp_path, capsys):
     assert status == {"wrong result": mutate.DETECTED, "unnoticed": mutate.MISSED, "syntax": mutate.IMPORT,
                       "import": mutate.IMPORT, "fixture only": mutate.ERROR}
     assert (repo / "lunarlearn/half.py").read_bytes() == before
+
+
+@pytest.mark.slow
+def test_mutate_runs_the_default_tests_for_what_the_first_tests_miss(repo, tmp_path, capsys, monkeypatch):
+    write(repo, {"tests/test_label.py": """
+        from lunarlearn.half import label
+
+
+        def test_label():
+            assert label().endswith("of x")
+        """})
+    path = tmp_path / "faults.toml"
+    faults_file(tmp_path, ("first", "x / 2", "x * 2"), ("second", "half of x", "half x"), ("nobody", "half of x", "all of x"))
+    path.write_text(path.read_text(encoding="utf-8").replace("file =", "tests = ['tests/test_half.py']\nfile ="),
+                    encoding="utf-8")
+    ran, original = [], mutate.Runner.pytest
+
+    def recorded(self, root, tests, marker, stop=True):
+        ran.append((tests, stop))
+        return original(self, root, tests, marker, stop)
+
+    monkeypatch.setattr(mutate.Runner, "pytest", recorded)
+    assert mutate.main([str(path)]) == 1
+    out = capsys.readouterr().out
+    assert "detected: 2" in out and "NOT DETECTED: 1 (nobody)" in out and "test_label::test_label" in out
+    # Three faults start with their own file. Only the two that it misses need the whole directory.
+    assert ran.count((("tests/test_half.py",), True)) == 3 and ran.count((("tests",), True)) == 2
 
 
 @pytest.mark.slow
@@ -317,6 +352,22 @@ def test_only_one_measurement_at_a_time(tmp_path, monkeypatch, capsys):
             with devtools.running("check", ("compare",)):
                 pass
     assert not list(tmp_path.iterdir())
+
+
+def test_full_check_and_mutate_do_not_run_together(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(devtools, "lock_dir", lambda: tmp_path)
+    with devtools.running("mutate", ()):
+        assert check.main(["full"]) == check.BROKEN
+        assert "mutate.py is running now" in capsys.readouterr().err
+    with devtools.running("check full", ()):
+        assert mutate.main(["faults.toml"]) == 2
+        assert "check.py full is running now" in capsys.readouterr().err
+        with pytest.raises(devtools.ToolError, match="check.py full is running now"):
+            with devtools.running("compare", ("check", "mutate", "compare")):
+                pass
+    # A quick check may run next to mutate.py, also while the agent repairs a test.
+    with devtools.running("check quick", ("compare",)), devtools.running("mutate", ("compare", "check full")):
+        pass
 
 
 class SlowVersion:
