@@ -64,6 +64,24 @@ def test_grid_sample_at_pixels(device, mode, padding):
     assert_image(actual, expected, device=device)
 
 
+@pytest.mark.xfail(strict=True, reason="K-830")
+@pytest.mark.parametrize("option", ["mode", "padding"])
+def test_unknown_sampling(lunar, option):
+    """The helpers can be used without a transform, so they check the names on their own."""
+    img, eye = image(2, 4, 5), np.eye(3)
+    calls = [
+        lambda **options: _grid_sample_chw(img, *np.mgrid[:4.0, :5.0], **options),
+        lambda **options: affine_chw(img, eye[:2], **options),
+        lambda **options: perspective_chw(img, eye, **options),
+    ]
+    if option == "mode":
+        calls.append(lambda **options: resize_chw(img, 3, 3, **options))
+    allowed = {"mode": "bilinear.*nearest", "padding": "zeros.*border"}[option]
+    for call in calls:
+        with pytest.raises(ValueError, match=f"^{option} must.*{allowed}.*'reflect'"):
+            call(**{option: "reflect"})
+
+
 @pytest.mark.parametrize("matrix", MATRICES)
 @pytest.mark.parametrize("size", [None, (5, 13)], ids=["same_size", "other_size"])
 @pytest.mark.parametrize(("mode", "padding"), SAMPLING[:3])

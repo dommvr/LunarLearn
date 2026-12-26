@@ -308,6 +308,32 @@ def test_other_arguments_that_divide_by_zero(lunar, make, name):
         make()
 
 
+SAMPLING = [
+    (name, option) for name in CASES for option in ("mode", "padding")
+    if option in inspect.signature(getattr(augmentation, name)).parameters
+]
+
+
+@pytest.mark.xfail(strict=True, reason="K-830")
+@pytest.mark.parametrize(("name", "option"), SAMPLING)
+def test_unknown_sampling(lunar, name, option):
+    """A misspelled name must not become another method without a word."""
+    allowed = {"mode": "bilinear.*nearest", "padding": "zeros.*border"}[option]
+    for value in ("bicubic", "reflection", None):
+        with pytest.raises(ValueError, match=f"^{option} must.*{allowed}.*{value}"):
+            _make(name, {**CASES[name].on, option: value})
+    for value in ("nearest", "bilinear") if option == "mode" else ("zeros", "border"):
+        assert _make(name, {**CASES[name].on, option: value})(image()).shape == (3, *SIZE)
+
+
+def test_table_of_sampling_arguments():
+    assert {name for name, _ in SAMPLING} == {
+        "RandomCropPadResize", "RandomRotation", "RandomTranslate", "RandomShear", "RandomAffine",
+        "RandomZoom", "RandomPerspective", "ElasticTransform",
+    }
+    assert len(SAMPLING) == 15  # RandomCropPadResize has no padding argument
+
+
 # ===========================
 # Geometry
 # ===========================
@@ -688,6 +714,22 @@ def test_color_jitter(lunar, draws, fraction, channels):
     assert_image(ColorJitter(saturation=0.6)(img), expected)
 
 
+@pytest.mark.parametrize("strength", [
+    1.0, *(pytest.param(s, marks=pytest.mark.xfail(strict=True, reason="K-833")) for s in (1.5, 4.0)),
+])
+def test_strong_color_jitter_never_inverts(lunar, draws, strength):
+    """The factor ends at 0, which is the mean of the channel or the gray image."""
+    img = image()
+    mean = np.broadcast_to(img.mean(axis=(1, 2), keepdims=True), img.shape)
+    gray = np.broadcast_to(np.tensordot(GRAY, img, axes=1), img.shape)
+    draws(0)
+    assert_image(ColorJitter(contrast=strength)(img), mean)
+    assert_image(ColorJitter(saturation=strength)(img), gray)
+    draws(1)
+    assert_image(ColorJitter(contrast=strength)(img), _clip(mean + (1 + strength) * (img - mean)))
+    assert_image(ColorJitter(saturation=strength)(img), _clip(gray + (1 + strength) * (img - gray)))
+
+
 def test_hue_rotates_the_color_plane(lunar, draws):
     """hue = 0.25 turns the (U, V) plane of YUV by 45 degrees and keeps the brightness Y."""
     img = 0.35 + 0.3 * image()  # far enough from 0 and 1 to avoid clipping
@@ -866,6 +908,66 @@ def test_erasing_with_a_value_and_ranges(lunar):
     assert 0.09 < min(areas) < 0.14 and 0.26 < max(areas) < 0.32
 
 
+def _erased_sides(transform, size, n):
+    """Return the heights and the widths of n erased rectangles."""
+    img, sides = np.zeros((1, *size)), []
+    for _ in range(n):
+        out = transform(img)
+        sides.append(out[0][_changed_box(out, img)].shape)
+    return np.array(sides).T
+
+
+@pytest.mark.xfail(strict=True, reason="K-832")
+@pytest.mark.parametrize("cls", [RandomErasing, Cutout])
+def test_erasing_has_no_preferred_direction(lunar, cls):
+    """With the ends 1/a and a, tall and wide rectangles are equally likely."""
+    n = 1500
+    heights, widths = _erased_sides(cls(p=1, value=1), (100, 100), n)
+    tall = np.mean(heights > widths) + np.mean(heights == widths) / 2
+    # The default range (0.3, 3.3) has the logarithm 0 almost in the middle: 49.8% are tall.
+    assert abs(tall - 0.5) <= 5 * 0.5 / np.sqrt(n)
+    # The logarithm of the proportions is uniform, with the deviation (log 3.3 - log 0.3) / sqrt(12).
+    expected = np.log(3.3 / 0.3) / np.sqrt(12)
+    np.testing.assert_allclose(np.std(np.log(heights / widths)), expected, rtol=0.05)
+
+
+@pytest.mark.parametrize(("size", "area"), [
+    ((100, 100), (0.02, 0.2)), ((32, 32), (0.02, 0.2)),
+    pytest.param((24, 120), (0.1, 0.1), marks=pytest.mark.xfail(strict=True, reason="K-832")),
+    pytest.param((120, 24), (0.1, 0.1), marks=pytest.mark.xfail(strict=True, reason="K-832")),
+], ids=str)
+def test_erasing_keeps_the_area_and_the_proportions(lunar, size, area):
+    """
+    A rectangle that does not fit is drawn again, so its sides follow the arguments.
+
+    On the image 24x120 every fifth draw is too tall: 288 pixels fit only below the ratio 2.
+    """
+    pixels = size[0] * size[1]
+    heights, widths = _erased_sides(RandomErasing(p=1, area=area, value=1), size, 400)
+    # Rounding moves each side by up to half a pixel.
+    low, high = (heights - 0.5) * (widths - 0.5), (heights + 0.5) * (widths + 0.5)
+    assert np.all(high >= area[0] * pixels) and np.all(low <= area[1] * pixels)
+    assert np.all((heights + 0.5) / (widths - 0.5) >= 0.3)
+    assert np.all((heights - 0.5) / (widths + 0.5) <= 3.3)
+
+
+def test_erasing_where_nothing_fits(lunar):
+    """After ten draws the last rectangle is cut, because p is the probability of a change."""
+    heights, widths = _erased_sides(RandomErasing(p=1, value=1), (1, 100), 200)
+    assert np.all(heights == 1) and np.all(widths >= 1) and np.all(widths <= 9)
+    heights, widths = _erased_sides(RandomErasing(p=1, area=(0.5, 0.5), aspect=(9, 9), value=1),
+                                    (20, 20), 10)
+    assert np.all(heights == 20) and np.all(widths == 5)  # sqrt(200 / 9) = 4.7
+
+
+@pytest.mark.xfail(strict=True, reason="K-832")
+@pytest.mark.parametrize("cls", [RandomErasing, Cutout])
+def test_erasing_with_a_wrong_aspect(lunar, cls):
+    for aspect in ((0, 1), (-0.5, 2), (1, 0)):
+        with pytest.raises(ValueError, match="^aspect must"):
+            cls(aspect=aspect)
+
+
 def _grid_lines(out, img):
     """Return the zeroed rows and columns. All other pixels must be unchanged."""
     zero = (out == 0).all(axis=0)
@@ -911,6 +1013,36 @@ def test_grid_mask_offsets_and_period(lunar):
     assert periods == {4, 5, 6}
     # About 100 draws of 16 pairs: a pair is missed with the probability (15 / 16)^100 = 0.2%.
     assert len(offsets) >= 12
+
+
+@pytest.mark.xfail(strict=True, reason="K-831")
+@pytest.mark.parametrize("size", [(8, 128), (128, 8), (16, 16), (2, 2), (3, 40)], ids=str)
+def test_grid_mask_never_removes_the_whole_image(lunar, size):
+    """The period is at most the shorter side, so every side has a row or column that stays."""
+    img, transform = np.ones((1, *size)), GridMask(p=1)
+    shares = [transform(img).mean() for _ in range(500)]
+    assert min(shares) > 0 and max(shares) < 1
+
+
+@pytest.mark.xfail(strict=True, reason="K-831")
+def test_grid_mask_on_an_image_with_one_row(lunar):
+    """The stripe of the period 1 has the width int(ratio) = 0, so nothing is removed."""
+    for size in ((1, 100), (100, 1), (1, 1)):
+        img = image(3, *size)
+        assert_image(GridMask(p=1)(img), img)
+
+
+@pytest.mark.xfail(strict=True, reason="K-831")
+def test_grid_mask_limits_the_period_only_for_small_images(lunar):
+    """A side equal to the period is not limited: the stripes are 16 of 32 pixels wide."""
+    img = np.ones((1, 32, 50))
+    for _ in range(20):
+        rows, columns = _grid_lines(GridMask(p=1, d=(32, 32))(img), img)
+        assert rows.sum() == 16
+        assert len(np.flatnonzero(np.diff(columns.astype(int)))) in (2, 3, 4)
+    img = np.ones((1, 50, 10))
+    rows, columns = _grid_lines(GridMask(p=1, d=(32, 32))(img), img)
+    assert columns.sum() == 5 and rows.sum() == 25
 
 
 def test_channel_dropout(device):
