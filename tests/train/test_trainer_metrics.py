@@ -361,19 +361,16 @@ def _check_positions(spatial, axis, ignored, heads=False):
 
 @pytest.mark.parametrize("spatial,axis", [((), 1), ((2, 2), 1), ((4,), -1)])
 @pytest.mark.parametrize("ignored", [-100, 1])
-@pytest.mark.xfail(strict=True, reason="K-909")
 def test_position_means(spatial, axis, ignored):
     _check_positions(spatial, axis, ignored)
 
 
-@pytest.mark.xfail(strict=True, reason="K-909")
 def test_auxiliary_position_means():
     _check_positions((), 1, -100, heads=True)
 
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("mixed", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-909")
 def test_gpu_position_means(gpu, mixed):
     backend.use_gpu(warmup=False)
     backend.set_dtype("float32")
@@ -381,7 +378,6 @@ def test_gpu_position_means(gpu, mixed):
     _check_positions((4,), -1, 1)
 
 
-@pytest.mark.xfail(strict=True, reason="K-909")
 def test_only_padding(capsys):
     trainer = Trainer(_Scale(), SGD(0.1), CrossEntropy(ignore_index=-100))
     batches = [(Tensor([[1., 2.]]), Tensor([-100], dtype=int))]
@@ -393,7 +389,6 @@ def test_only_padding(capsys):
         assert np.isnan(trainer.history.records[0][key])
 
 
-@pytest.mark.xfail(strict=True, reason="K-909")
 def test_class_last_without_padding():
     scores = Tensor(np.eye(3)[[[0, 1], [1, 2]]])
     labels = Tensor([[1, 1], [1, 2]], dtype=int)
