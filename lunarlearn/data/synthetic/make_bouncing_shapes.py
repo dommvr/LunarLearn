@@ -11,6 +11,7 @@ from lunarlearn.data.synthetic.utils import (
     _triangle_mask,
     _square_mask,
     _check_frame_geometry,
+    _merge_fits,
     _resolve_wall_bounce,
     _resolve_pair_collision,
     _to_active_device,
@@ -59,14 +60,20 @@ def make_bouncing_shapes(
     centers the relative velocity sets the direction, falling back to the x axis at rest.
     A wall transfers the blocked part of the displacement to the other object.
 
+    Both radius_range endpoints must be positive, finite and ordered. The maximum is
+    (frame_size - 1) / 2 for one object or (frame_size - 1) / (2 + sqrt(2)) when
+    two or more are possible. With multiple objects, frame_size=32 always rejects
+    the default (5, 10) before sampling because the limit is about 9.08.
+    A merge that would exceed the single or pair limit remains an ordinary collision
+    (event 1 unless another pair merges on the same step). Both objects keep moving.
+
     The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
     returned on the active device: floats in `dtype` (backend.DTYPE by default), integers in int64.
     random_state=None uses backend.SEED, and the global generator is not changed.
 
     Raises:
         ValueError: For a wrong number of sequences, frames or objects, a negative noise_std,
-            channels other than 1 or 3, an unknown shape, or sampled radii that are not
-            positive or do not fit in the frame individually or in pairs.
+            channels other than 1 or 3, an unknown shape, or an invalid radius_range.
     """
     if dtype is None:
         dtype = backend.DTYPE
@@ -82,6 +89,7 @@ def make_bouncing_shapes(
     if n_objects_range[0] < 1 or n_objects_range[1] < n_objects_range[0]:
         raise ValueError("invalid n_objects_range")
 
+    _check_frame_geometry(radius_range, W, n_objects_range[1])
     rng = _get_rng(random_state)
     yy, xx = _make_grid(H, W, dtype=dtype)
 
@@ -135,7 +143,6 @@ def make_bouncing_shapes(
             objs.append({"id": k, "x": x, "y": y, "vx": vx, "vy": vy, "r": r, "shape": shape, "color": color})
 
         # simulate frames
-        _check_frame_geometry(objs, W)
         for t in range(T):
             img = np.zeros((channels, H, W), dtype=dtype)
             if background and background != 0.0:
@@ -174,15 +181,18 @@ def make_bouncing_shapes(
                     if hit:
                         any_collision = True
                         # optional merge event
-                        if merge_prob and float(rng.uniform(0.0, 1.0)) < float(merge_prob) and len(objs) > 1:
-                            # merge j into i (keep i's ID)
-                            objs[i]["r"] = float(objs[i]["r"]) * float(merge_growth)
+                        if merge_prob and float(rng.uniform(0.0, 1.0)) < float(merge_prob):
+                            # Draw first, then keep the resolved collision if growth cannot fit.
+                            radius = objs[i]["r"] * float(merge_growth)
+                            if not _merge_fits(objs, i, j, radius, W):
+                                j += 1
+                                continue
+                            objs[i]["r"] = radius
                             # average velocities (very fake physics, but stable)
                             objs[i]["vx"] = 0.5 * (objs[i]["vx"] + objs[j]["vx"])
                             objs[i]["vy"] = 0.5 * (objs[i]["vy"] + objs[j]["vy"])
                             # remove j
                             objs.pop(j)
-                            _check_frame_geometry(objs, W)
                             any_merge = True
                             continue  # don't increment j, list shifted
                     j += 1

@@ -255,7 +255,7 @@ def test_coincident_centers_direction(start, speed, expected, monkeypatch):
 
     monkeypatch.setitem(make_bouncing_shapes_tracking.__globals__, "_get_rng", lambda seed: MotionRNG(0))
     _, boxes, _, _ = make_bouncing_shapes_tracking(
-        1, seq_len=3, frame_size=17, n_objects=2, shapes=("circle",), shuffle=False,
+        1, seq_len=3, frame_size=17, n_objects=2, shapes=("circle",), radius_range=(2, 2), shuffle=False,
     )
     np.testing.assert_allclose(boxes[0, 1:, :, :2] + 2, expected, atol=1e-12)
 

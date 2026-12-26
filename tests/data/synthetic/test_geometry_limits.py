@@ -9,6 +9,8 @@ from lunarlearn.data.synthetic import (
     make_bouncing_shapes,
     make_bouncing_shapes_tracking,
     make_shapes_caption,
+    make_shapes_detection_occluded,
+    utils,
 )
 from tests.data.synthetic.test_image_edges import GENERATORS
 
@@ -21,7 +23,6 @@ MOTION = [
 
 
 @pytest.mark.parametrize("make, options", MOTION)
-@pytest.mark.xfail(strict=True, reason="K-873")
 def test_radius_before_draw(make, options, monkeypatch):
     class NoDraw(np.random.RandomState):
         def uniform(self, *args, **kwargs):
@@ -53,14 +54,12 @@ def test_maximum_radius(make, options):
     (make_bouncing_shapes, {"n_objects_range": (1, 1)}),
     (make_bouncing_shapes_tracking, {"n_objects": 1}),
 ])
-@pytest.mark.xfail(strict=True, reason="K-873")
 def test_single_radius_limit(make, options):
     with pytest.raises(ValueError, match="15.5"):
         make(1, seq_len=2, frame_size=32, radius_range=(1, 16), random_state=0, **options)
 
 
 @pytest.mark.parametrize("count, growth", [(2, 2.5), (3, 1.6)])
-@pytest.mark.xfail(strict=True, reason="K-873")
 def test_skipped_merge(count, growth, monkeypatch):
     # Side 16: radius 10 exceeds half the side. Radius 6.4 fits alone,
     # but 6.4 + 4 exceeds the pair limit 32 / (2 + sqrt(2)).
@@ -84,15 +83,35 @@ def test_skipped_merge(count, growth, monkeypatch):
 
 @pytest.mark.parametrize("make, options", GENERATORS)
 @pytest.mark.parametrize("dtype, scale", [(np.float32, 1e-8), (np.float64, 1e-17)])
-@pytest.mark.xfail(strict=True, reason="K-874")
-def test_rounded_triangle(make, options, dtype, scale):
+def test_rounded_triangle(make, options, dtype, scale, monkeypatch):
+    # A retry may otherwise draw a circle centered exactly on a pixel.
+    class Triangles(np.random.RandomState):
+        def randint(self, low, high=None, size=None, dtype=int):
+            if (low, high) == (0, 3):
+                return 2 if size is None else np.full(size, 2, dtype=dtype)
+            return super().randint(low, high, size, dtype)
+
+    monkeypatch.setitem(make.__globals__, "_get_rng", Triangles)
+    if make is make_shapes_detection_occluded:
+        # Keep centers away from clamped pixel coordinates where a tiny triangle can be valid.
+        options = dict(options, crowd_radius=0)
     for seed in range(10):
         with pytest.raises(ValueError, match="shape_scale"):
             make(1, image_size=8, shape_scale=(scale, scale), dtype=dtype,
                  random_state=seed, background="none", noise_std=0, **options)
 
 
-@pytest.mark.xfail(strict=True, reason="K-875")
+def test_two_rounded_vertices():
+    y, x = np.indices((8, 8), dtype=np.float32)
+    point = np.array([1, 6], dtype=np.float32)
+    neighbor = np.array([np.nextafter(np.float32(1), np.float32(0)), 6], dtype=np.float32)
+    assert not utils._point_in_triangle_mask(y, x, point, point, neighbor).any()
+    # A nonzero area, however small, can still include the pixel at the vertex.
+    other = np.array([1, np.nextafter(np.float32(6), np.float32(0))], dtype=np.float32)
+    np.testing.assert_array_equal(utils._point_in_triangle_mask(y, x, point, other, neighbor),
+                                  (y == 1) & (x == 6))
+
+
 def test_caption_resamples_before_occlusion():
     for seed in range(10):
         samples = make_shapes_caption(
@@ -102,7 +121,6 @@ def test_caption_resamples_before_occlusion():
         assert all(sample["image"].any() for sample in samples)
 
 
-@pytest.mark.xfail(strict=True, reason="K-875")
 def test_caption_attempt_limit(monkeypatch):
     calls = []
 

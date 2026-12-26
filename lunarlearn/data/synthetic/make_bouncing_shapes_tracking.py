@@ -53,14 +53,18 @@ def make_bouncing_shapes_tracking(
     With r drawn from radius_range, a circle has the radius r, and the corners of a square or a
     triangle lie at the distance r from the center. The box is the smallest one around the shape.
 
+    Both radius_range endpoints must be positive, finite and ordered. The maximum is
+    (frame_size - 1) / 2 for one object or (frame_size - 1) / (2 + sqrt(2)) when
+    two or more are possible. With multiple objects, frame_size=32 always rejects
+    the default (5, 10) before sampling because the limit is about 9.08.
+
     The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
     returned on the active device: floats in `dtype` (backend.DTYPE by default), integers in int64.
     random_state=None uses backend.SEED, and the global generator is not changed.
 
     Raises:
         ValueError: For a wrong number of sequences, frames or objects, a negative noise_std,
-            channels other than 1 or 3, an unknown shape, or sampled radii that are not
-            positive or do not fit in the frame individually or in pairs.
+            channels other than 1 or 3, an unknown shape, or an invalid radius_range.
     """
     if dtype is None:
         dtype = backend.DTYPE
@@ -76,6 +80,7 @@ def make_bouncing_shapes_tracking(
     if channels not in (1, 3):
         raise ValueError("channels must be 1 or 3")
 
+    _check_frame_geometry(radius_range, W, K)
     rng = _get_rng(random_state)
     yy, xx = _make_grid(H, W, dtype=dtype)
 
@@ -124,7 +129,6 @@ def make_bouncing_shapes_tracking(
             color = palette[int(rng.randint(0, len(palette)))]
             objs.append({"id": k, "x": x, "y": y, "vx": vx, "vy": vy, "r": r, "shape": shape, "color": color})
 
-        _check_frame_geometry(objs, W)
         for t in range(T):
             img = np.zeros((channels, H, W), dtype=dtype)
             if background and background != 0.0:

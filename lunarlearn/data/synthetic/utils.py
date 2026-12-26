@@ -211,6 +211,10 @@ def _point_in_triangle_mask(yy, xx, v0, v1, v2):
     def edge_fn(ya, xa, yb, xb, yp, xp_):
         return (xp_ - xa) * (yb - ya) - (yp - ya) * (xb - xa)
 
+    # Zero signed area after rounding makes the edge tests accept a line or the entire grid.
+    if edge_fn(y0, x0, y1, x1, y2, x2) == 0:
+        return np.zeros_like(yy, dtype=bool)
+
     e0 = edge_fn(y0, x0, y1, x1, y, x)
     e1 = edge_fn(y1, x1, y2, x2, y, x)
     e2 = edge_fn(y2, x2, y0, x0, y, x)
@@ -612,18 +616,24 @@ def _resolve_wall_bounce(x, y, vx, vy, r, W, H):
     return x, y, vx, vy
 
 
-def _check_frame_geometry(objects, frame_size):
-    """Check that each disk and every pair of disks can fit in the square."""
-    radii = sorted((obj["r"] for obj in objects), reverse=True)
+def _check_frame_geometry(radius_range, frame_size, max_objects):
+    """Check all allowed radii before the first random draw."""
+    # For radii with sum s, opposite corners allow sqrt(2) * (side - s) >= s.
+    # The worst pair has s = 2 * high.
+    limit = (frame_size - 1) / (2 + math.sqrt(2) if max_objects >= 2 else 2)
+    low, high = map(float, radius_range)
+    if not (math.isfinite(low) and math.isfinite(high) and 0 < low <= high <= limit):
+        raise ValueError(f"Invalid radius_range={radius_range} for frame_size={frame_size}. "
+                         f"Use finite radii with 0 < min <= max <= {limit}.")
+
+
+def _merge_fits(objects, i, j, radius, frame_size):
+    """Check the proposed disk alone and against each surviving partner."""
     side = frame_size - 1
-    if not all(0 < r <= side / 2 for r in radii):
-        raise ValueError(f"Radii must be positive and fit frame_size={frame_size}, got {radii}")
-    if len(radii) > 1:
-        # Opposite corners give the greatest possible center distance. The
-        # two largest radii impose the tightest bound on that diagonal.
-        total = radii[0] + radii[1]
-        if math.sqrt(2) * (side - total) < total:
-            raise ValueError(f"Two objects with radii {radii[:2]} cannot fit frame_size={frame_size}")
+    if not 0 < radius <= side / 2:
+        return False
+    max_sum = 2 * side / (2 + math.sqrt(2))
+    return all(radius + obj["r"] <= max_sum for k, obj in enumerate(objects) if k != i and k != j)
 
 
 def _resolve_pair_collision(pi, pj, frame_size):

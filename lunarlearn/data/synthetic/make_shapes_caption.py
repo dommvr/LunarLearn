@@ -41,6 +41,7 @@ def make_shapes_caption(
       - "a red circle left of a blue square"
       - "two triangles" (only if same shape and 2 objects)
 
+    Each shape must cover a pixel before occlusion, with up to 100 placement attempts.
     The second shape covers the first one, sometimes completely. The caption still names both.
 
     The "lowfreq" texture consists of whole blocks. If the block size does not divide image_size, a
@@ -52,7 +53,7 @@ def make_shapes_caption(
 
     Raises:
         ValueError: For a wrong number of samples, a negative deviation, channels other than 1 or 3,
-            n_objects_range outside 1 to 2, or an unknown background.
+            n_objects_range outside 1 to 2, an unknown background, or a shape still empty after 100 attempts.
     """
     if dtype is None:
         dtype = backend.DTYPE
@@ -83,7 +84,7 @@ def make_shapes_caption(
     s_lo = float(shape_scale[0]) * min_dim
     s_hi = float(shape_scale[1]) * min_dim
 
-    def draw_shape(img, shape_id, cy, cx, size, theta, color_vec):
+    def shape_mask(shape_id, cy, cx, size, theta):
         if shape_id == 0:
             mask = _circle_mask(yy, xx, cy, cx, r=size * 0.5)
         elif shape_id == 1:
@@ -91,7 +92,7 @@ def make_shapes_caption(
             mask = _rotated_rect_mask(yy, xx, cy, cx, half_h=half, half_w=half, theta=theta)
         else:
             mask, _ = _triangle_mask(yy, xx, cy, cx, size=size * 0.6, theta=theta, dtype=dtype)
-        return _apply_color(img, mask, color_vec), mask
+        return mask
 
     for _ in range(n_samples):
         img = np.zeros((channels, H, W), dtype=dtype)
@@ -112,20 +113,26 @@ def make_shapes_caption(
             shape_id = int(rng.randint(0, 3))
             cname, cvec = palette[int(rng.randint(0, len(palette)))]
 
-            size = float(rng.uniform(s_lo, s_hi))
-            theta = float(rng.uniform(0.0, 2.0 * math.pi)) if rotation else 0.0
+            for _attempt in range(100):
+                size = float(rng.uniform(s_lo, s_hi))
+                theta = float(rng.uniform(0.0, 2.0 * math.pi)) if rotation else 0.0
 
-            pad = size * 0.8 + 1.0
-            cx = float(rng.uniform(pad, W - 1.0 - pad))
-            cy = float(rng.uniform(pad, H - 1.0 - pad))
+                pad = size * 0.8 + 1.0
+                cx = float(rng.uniform(pad, W - 1.0 - pad))
+                cy = float(rng.uniform(pad, H - 1.0 - pad))
 
-            if channels == 1:
-                # grayscale fallback: use intensity; caption still uses color name
-                cvec_use = np.asarray([float(rng.uniform(0.5, 1.0))], dtype=dtype)
+                if channels == 1:
+                    # grayscale fallback: use intensity; caption still uses color name
+                    cvec_use = np.asarray([float(rng.uniform(0.5, 1.0))], dtype=dtype)
+                else:
+                    cvec_use = cvec
+
+                mask = shape_mask(shape_id, cy, cx, size, theta)
+                if size > 0 and mask.any():
+                    img = _apply_color(img, mask, cvec_use)
+                    break
             else:
-                cvec_use = cvec
-
-            img, _ = draw_shape(img, shape_id, cy, cx, size, theta, cvec_use)
+                raise ValueError(f"No pixels after 100 attempts at image_size={H}, shape_scale={shape_scale}")
             objs.append({"shape": shapes[shape_id], "color": cname, "cx": cx, "cy": cy})
 
         # Caption
