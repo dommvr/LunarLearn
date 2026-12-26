@@ -8,7 +8,6 @@ from lunarlearn.tokenizer import UnigramTokenizer
 from tests.tokenizer.test_unigram_em import _enumerate, _log
 
 
-K780 = pytest.mark.xfail(strict=True, reason="K-780")
 SPECIALS = ("<pad>", "<unk>", "<bos>", "<eos>")
 
 
@@ -32,7 +31,6 @@ def _special_ids(tokenizer):
 # =============================================================================
 # Round trip
 # =============================================================================
-@K780
 @pytest.mark.parametrize("loaded", [False, True], ids=["trained", "loaded"])
 def test_rare_characters_of_a_special_token(loaded, tmp_path):
     """The characters "<" and ">" are so rare that the token <eos> was more probable."""
@@ -47,15 +45,8 @@ def test_rare_characters_of_a_special_token(loaded, tmp_path):
 
 
 @pytest.mark.parametrize("loaded", [False, True], ids=["trained", "loaded"])
-@pytest.mark.parametrize(
-    "token, specials",
-    [
-        # Without special tokens only add_bos and add_eos are wrong: they add an ordinary piece.
-        pytest.param(token, specials, marks=K780 if specials or token in ("<bos>", "<eos>") else ())
-        for token in SPECIALS
-        for specials in (True, False)
-    ],
-)
+@pytest.mark.parametrize("specials", [True, False])
+@pytest.mark.parametrize("token", SPECIALS)
 def test_special_tokens_in_the_corpus_and_in_the_text(token, specials, loaded, tmp_path):
     corpus = [f"ab{token}cd", f"{token}{token} ab", token] * 4
     tokenizer = _train(corpus, add_special_tokens=specials)
@@ -74,7 +65,6 @@ def test_special_tokens_in_the_corpus_and_in_the_text(token, specials, loaded, t
             assert wrapped == ids
 
 
-@K780
 def test_old_file_with_a_frequent_special_token(tmp_path):
     """Older training could give <eos> a high probability, but the file format is the same."""
     tokenizer = UnigramTokenizer(max_len=5)
@@ -90,10 +80,11 @@ def test_old_file_with_a_frequent_special_token(tmp_path):
 # =============================================================================
 # The three places that look up pieces
 # =============================================================================
-@pytest.mark.parametrize("specials", [pytest.param(True, marks=K780), False])
+@pytest.mark.parametrize("specials", [True, False])
 def test_initial_vocabulary_counts_special_tokens_only_as_text(specials):
     tokenizer = _train(["a<eos>"] * 3, max_iters=0, add_special_tokens=specials)
     probs = tokenizer.probs
+    assert sorted(tokenizer.id2sym) == sorted(probs)  # every piece has one ID
 
     # The start is uniform over the substrings of the corpus.
     assert probs["<eos"] == probs["eos>"] == probs["a"]
@@ -128,7 +119,7 @@ def _with_probabilities(specials):
     return tokenizer
 
 
-@pytest.mark.parametrize("specials", [pytest.param(True, marks=K780), False])
+@pytest.mark.parametrize("specials", [True, False])
 @pytest.mark.parametrize("sentence", ["<eos>", "a<eos>a", "<eos><eos>"])
 def test_expected_counts_of_a_sentence_with_a_special_token(sentence, specials):
     pieces = {piece: p for piece, p in PROBS.items() if not (specials and piece == "<eos>")}
@@ -142,7 +133,7 @@ def test_expected_counts_of_a_sentence_with_a_special_token(sentence, specials):
     assert dict(counts) == pytest.approx({w: float(c) for w, c in expected.items()}, rel=1e-12)
 
 
-@pytest.mark.parametrize("specials", [pytest.param(True, marks=K780), False])
+@pytest.mark.parametrize("specials", [True, False])
 def test_encode_uses_a_special_token_only_as_ordinary_text(specials):
     tokenizer = _with_probabilities(specials)
     # The pattern-free normalization puts "▁" first. It is one more certain piece.

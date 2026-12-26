@@ -5,6 +5,8 @@ import re
 from collections import defaultdict
 from .utils import _restore_pattern, compile_pattern
 
+SPECIAL_TOKENS = ("<pad>", "<unk>", "<bos>", "<eos>")
+
 
 class UnigramTokenizer:
     """Learn subword probabilities and encode text with Viterbi segmentation.
@@ -30,7 +32,9 @@ class UnigramTokenizer:
     lowercase : bool, default=True
         Lowercase the text before training and encoding.
     add_special_tokens : bool, default=True
-        Add ``<pad>``, ``<unk>``, ``<bos>`` and ``<eos>`` to the vocabulary.
+        Add ``<pad>``, ``<unk>``, ``<bos>`` and ``<eos>`` to the vocabulary. The same
+        strings inside a text stay ordinary text and are split into other pieces. Without
+        this option they can be ordinary pieces.
     freq_threshold : int, optional
         Ignore substrings of two or more characters that occur fewer times than this.
     prune_ratio : float, default=0.1
@@ -85,6 +89,15 @@ class UnigramTokenizer:
             sentences = corpus
         return [self._normalize_text(s) for s in sentences]
     
+    def _reserved_pieces(self):
+        """Return the strings that are never pieces of a text.
+
+        The special tokens have IDs and probabilities too, but only ``add_bos``, ``add_eos``
+        and unknown characters give them. Otherwise the text "<eos>" would become the end
+        token, and ``decode`` would drop it.
+        """
+        return frozenset(SPECIAL_TOKENS) if self.add_special_tokens else frozenset()
+
     def _init_vocab(self, corpus):
         counts = defaultdict(int)
         for sentence in corpus:
@@ -92,6 +105,9 @@ class UnigramTokenizer:
                 for j in range(i + 1, min(i + self.max_len, len(sentence)) + 1):
                     sub = sentence[i:j]
                     counts[sub] += 1
+
+        for tok in self._reserved_pieces():
+            counts.pop(tok, None)
 
         if self.freq_threshold is not None:
             counts = {k: v for k, v in counts.items() if v >= self.freq_threshold}
@@ -112,11 +128,10 @@ class UnigramTokenizer:
         self.probs = {sym: (1.0 / len(self.id2sym)) for sym in self.id2sym}
 
         if self.add_special_tokens:
-            for tok in ["<pad>", "<unk>", "<bos>", "<eos>"]:
-                if tok not in self.sym2id:
-                    self.sym2id[tok] = len(self.id2sym)
-                    self.id2sym.append(tok)
-                    self.probs[tok] = 1e-8  # tiny mass so they survive until pruning
+            for tok in SPECIAL_TOKENS:
+                self.sym2id[tok] = len(self.id2sym)
+                self.id2sym.append(tok)
+                self.probs[tok] = 1e-8  # tiny mass so they survive until pruning
             # renormalize
             Z = sum(self.probs.values())
             self.probs = {w: p / Z for w, p in self.probs.items()}
@@ -136,6 +151,7 @@ class UnigramTokenizer:
         that a segmentation of the first j characters ends with this piece.
         """
         N = len(sentence)
+        reserved = self._reserved_pieces()
         forward = [-float("inf")] * (N + 1)
         forward[0] = 0.0
         last = [[] for _ in range(N + 1)]
@@ -144,7 +160,7 @@ class UnigramTokenizer:
             logps = []
             for i in range(max(0, j - self.max_len), j):
                 sub = sentence[i:j]
-                if sub in self.probs and forward[i] > -float("inf"):
+                if sub in self.probs and sub not in reserved and forward[i] > -float("inf"):
                     pieces.append((i, sub))
                     logps.append(forward[i] + math.log(self.probs[sub]))
             forward[j] = self._logsumexp_list(logps)
@@ -207,7 +223,7 @@ class UnigramTokenizer:
 
         # Keep special tokens sticky with tiny mass
         if self.add_special_tokens:
-            for tok in ("<pad>", "<unk>", "<bos>", "<eos>"):
+            for tok in SPECIAL_TOKENS:
                 if tok not in new_probs:
                     new_probs[tok] = eps  # tiny floor
 
@@ -227,7 +243,7 @@ class UnigramTokenizer:
         
         must_keep = set()
         if self.add_special_tokens:
-            must_keep |= {"<pad>", "<unk>", "<bos>", "<eos>"}
+            must_keep |= set(SPECIAL_TOKENS)
         # keep all length-1 symbols to guarantee segmentability
         must_keep |= {s for s in self.probs if len(s) == 1}
 
@@ -305,7 +321,8 @@ class UnigramTokenizer:
             add_eos (bool): Put the ``<eos>`` ID last, if special tokens are enabled.
 
         Returns:
-            list[int]: Token IDs. Each unknown character gives one ``<unk>`` ID.
+            list[int]: Token IDs. Each unknown character gives one ``<unk>`` ID. The text
+            of a special token, e.g. "<eos>", gives the IDs of other pieces.
 
         Raises:
             RuntimeError: If the tokenizer has not been trained or loaded.
@@ -317,6 +334,7 @@ class UnigramTokenizer:
             )
         sentence = self._normalize_text(sentence)
         N = len(sentence)
+        reserved = self._reserved_pieces()
         best_logprob = [-float("inf")] * (N + 1)
         best_logprob[0] = 0.0
         best_seg = [-1] * (N + 1)
@@ -326,7 +344,7 @@ class UnigramTokenizer:
         for i in range(1, N + 1):
             for j in range(max(0, i - self.max_len), i):
                 sub = sentence[j:i]
-                if sub in self.probs:
+                if sub in self.probs and sub not in reserved:
                     logp = best_logprob[j] + math.log(self.probs[sub])
                     if logp > best_logprob[i]:
                         best_logprob[i] = logp
@@ -352,10 +370,11 @@ class UnigramTokenizer:
 
         # Convert to ids
         ids = [self.sym2id[tok] if tok in self.sym2id else self.sym2id["<unk>"] for tok in tokens]
-        if add_bos and "<bos>" in self.sym2id:
-            ids = [self.sym2id["<bos>"]] + ids
-        if add_eos and "<eos>" in self.sym2id:
-            ids = ids + [self.sym2id["<eos>"]]
+        if self.add_special_tokens:
+            if add_bos and "<bos>" in self.sym2id:
+                ids = [self.sym2id["<bos>"]] + ids
+            if add_eos and "<eos>" in self.sym2id:
+                ids = ids + [self.sym2id["<eos>"]]
         return ids
     
     def encode_batch(self, texts, add_bos=False, add_eos=False):
@@ -369,8 +388,7 @@ class UnigramTokenizer:
         """
         tokens = [self.id2sym[i] if i < len(self.id2sym) else "<unk>" for i in ids]
         if strip_specials and self.add_special_tokens:
-            specials = {"<pad>", "<unk>", "<bos>", "<eos>"}
-            tokens = [t for t in tokens if t not in specials]
+            tokens = [t for t in tokens if t not in SPECIAL_TOKENS]
         # Only the first marker is synthetic. Each subsequent marker encodes a space.
         return "".join(tokens).removeprefix("▁").replace("▁", " ")
     
