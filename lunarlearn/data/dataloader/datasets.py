@@ -138,8 +138,9 @@ class DictDataset(Dataset):
       - list[dict] (most common)
       - dict of arrays/lists (columnar): {"image": X, "boxes": B, ...}
 
-    A sample is a new dict, so the rows of the user stay unchanged. NumPy scalars become
-    arrays without axes, or Tensors with to_tensor=True.
+    A sample is a new dict, so the rows of the user stay unchanged. NumPy numbers become
+    arrays without axes, or Tensors with to_tensor=True. Strings stay strings, also those from
+    a NumPy column, and DataLoader returns them in a list.
 
     Raises:
         ValueError: if the columns have different lengths.
@@ -170,8 +171,12 @@ class DictDataset(Dataset):
         else:
             sample = self.data[idx]
 
-        # Only wrap NumPy scalars. Strings and missing fields are metadata.
-        sample = {k: np.asarray(v) if _is_np_scalar(v) else v for k, v in sample.items()}
+        # Only wrap NumPy scalars. Strings and missing fields are metadata, and np.str_ is a
+        # NumPy scalar as well.
+        sample = {
+            k: np.asarray(v) if _is_np_scalar(v) and not isinstance(v, str) else v
+            for k, v in sample.items()
+        }
         return _to_tensor_tree(sample) if self.to_tensor else sample
 
 
@@ -1210,7 +1215,8 @@ class MixedDataset(Dataset):
 
     Raises:
         ValueError: If datasets is empty, the number of weights differs from the number of
-            datasets, a weight is negative or not finite, or all are zero.
+            datasets, a weight is negative or not finite, all are zero, or a dataset without
+            samples has a positive weight.
         IndexError: For an index outside [-len, len).
     """
     def __init__(self, datasets, sampling_probs=None, to_tensor=False):
@@ -1230,6 +1236,12 @@ class MixedDataset(Dataset):
             raise ValueError(
                 f"sampling_probs must be nonnegative and finite with a positive sum, got {sampling_probs}"
             )
+        for i, (dataset, weight) in enumerate(zip(datasets, weights, strict=True)):
+            if weight > 0 and len(dataset) == 0:
+                raise ValueError(
+                    f"MixedDataset cannot sample from dataset {i}, because it is empty. "
+                    "Remove it or give it a weight of 0 in sampling_probs."
+                )
         self.sampling_probs = (weights / total).tolist()
 
     def __len__(self):

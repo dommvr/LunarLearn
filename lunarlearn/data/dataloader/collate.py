@@ -124,7 +124,8 @@ def collate_detection(batch):
     CPU-first detection collate.
 
     Expects samples dict with "image" (or "images"), "boxes": (K,4) and "labels": (K,).
-    K can differ between samples. Boxes and labels can be lists, arrays or Tensors.
+    K can differ between samples. Boxes and labels can be lists, arrays or Tensors. An image
+    without objects can have boxes=[], which gives boxes of shape (0,4).
 
     Returns:
       {
@@ -147,6 +148,9 @@ def collate_detection(batch):
             "boxes": _host_array(b["boxes"], np.float32),
             "labels": _host_array(b["labels"], np.int64),
         }
+        # An empty list has no second axis, but code that reads boxes[:, 0] needs it
+        if t["boxes"].shape == (0,):
+            t["boxes"] = t["boxes"].reshape(0, 4)
         # keep optional extra fields per target if present
         for k, v in b.items():
             if k not in (key_img, "boxes", "labels"):
@@ -244,6 +248,9 @@ def collate_clip(batch, image_key="image"):
     CPU-first CLIP-style collate.
     Returns:
       {"images": (B,C,H,W) np or list, "text": list[str]}  OR pos/neg lists.
+
+    Each of "text", "text_pos" and "text_neg" is returned if any sample has it, with None for
+    the samples without it. Raises KeyError if no sample has any of them.
     """
     if len(batch) == 0:
         return {"images": [], "text": []}
@@ -252,11 +259,12 @@ def collate_clip(batch, image_key="image"):
 
     out = {"images": images}
 
-    if "text_pos" in batch[0]:
-        out["text_pos"] = [b["text_pos"] for b in batch]
-        out["text_neg"] = [b["text_neg"] for b in batch]
-    else:
-        out["text"] = [b["text"] for b in batch]
+    for key in ("text", "text_pos", "text_neg"):
+        if any(key in b for b in batch):
+            out[key] = [b.get(key, None) for b in batch]
+
+    if len(out) == 1:
+        raise KeyError(f"No sample has 'text', 'text_pos' or 'text_neg', got the fields {_union_keys(batch)}")
 
     return out
 
@@ -268,8 +276,11 @@ def collate_pad_fields(batch, pad_id=0, keys=("input_ids",), return_mask=True):
 
     Notes:
       - If a particular key is missing or None in any sample, that field is returned as a list.
-      - If the first sample's field is a Tensor, that field is returned as a list (safe).
+      - If a particular key is a Tensor in any sample, that field is returned as a list (safe).
       - All padded fields are np.int64.
+      - All other fields are returned as lists. "lengths" and "attention_mask" of the samples
+        are replaced only if this function creates them: both need a padded field, and the
+        mask also return_mask=True.
     """
     out = {}
     lengths_ref = None
@@ -321,7 +332,7 @@ def collate_pad_fields(batch, pad_id=0, keys=("input_ids",), return_mask=True):
     # keep other non-token fields as lists (strings, metadata, etc.)
     # use union of keys to be robust
     for k in _union_keys(batch):
-        if k in keys or k in ("attention_mask", "lengths"):
+        if k in out:
             continue
         out[k] = [b.get(k, None) for b in batch]
 

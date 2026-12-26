@@ -24,6 +24,20 @@ def _is_xp_array(x):
     return isinstance(x, np.ndarray) or (cp is not None and isinstance(x, cp.ndarray))
 
 
+def _count_axes(value):
+    """
+    Return the number of axes of an array, a Tensor or a nested list of numbers, else None.
+
+    A list of arrays gives the axes of its first array, because it holds several inputs.
+    """
+    depth = 0
+    while isinstance(value, (tuple, list)) and value:
+        value, depth = value[0], depth + 1
+    if isinstance(value, Tensor) or _is_xp_array(value):
+        return value.ndim
+    return depth if isinstance(value, (int, float, np.number, np.bool_)) else None
+
+
 def _try_stack(arrays):
     """
     Stack arrays or numbers of one shape along a new batch axis, on their device.

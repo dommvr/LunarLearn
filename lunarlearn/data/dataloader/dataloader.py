@@ -3,7 +3,8 @@ import numpy as np
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 from lunarlearn.data.dataloader.datasets import IterableDataset
-from lunarlearn.data.dataloader.utils import (_is_xp_array,
+from lunarlearn.data.dataloader.utils import (_count_axes,
+                                              _is_xp_array,
                                               _rebuild_sequence,
                                               _to_tensor_tree,
                                               compute_channel_mean_std,
@@ -30,12 +31,19 @@ class DataLoader:
     collate_fn : callable, optional
         Combine a list of samples into a batch with leading batch axis. By default every field
         is stacked, also Tensors, and samples of different shapes stay in a list. Lists,
-        tuples, namedtuples and dicts keep their structure.
+        tuples, namedtuples and dicts keep their structure, and all samples of a batch need the
+        same number of fields. If your own function returns several fields, return a tuple or
+        a dict. With normalize=True a list holds separate images if the samples are arrays or
+        Tensors, there is one element per sample and each has as many axes as its sample.
+        Otherwise it holds fields. This rule can be wrong, e.g. for two 1D fields computed from
+        two 1D samples, while a tuple always holds fields.
     normalize : bool, default False
         Apply (x - mean) / (std + eps) to the input and return it in the backend dtype. The
         input is the first field of a tuple or list, normalize_key of a dict, or the whole
-        sample if it is one array. Images of different sizes are normalized one by one.
-        Normalized Tensors carry no gradient.
+        sample if it is one array. Images of different sizes are normalized one by one, so
+        after your own collate_fn the input is one batch array or a list with one array per
+        sample. Several batches, e.g. ((X1, X2), y), raise ValueError. Normalized Tensors carry
+        no gradient.
     stats_from : Dataset, optional
         Map-style source for missing statistics, defaulting to dataset.
     mean, std : array-like, optional
@@ -56,7 +64,9 @@ class DataLoader:
     ------
     ValueError
         For a nonpositive batch_size, channel_dim=0, a stream without statistics, or a
-        dictionary without normalize_key.
+        dictionary without normalize_key. During iteration also for samples with different
+        numbers of fields, unless collate_fn is given, and for an input that normalize=True
+        cannot handle.
     """
     def __init__(self,
                  dataset,
@@ -186,18 +196,63 @@ class DataLoader:
             self._gpu_statistics[name] = key, values, array
         return array
 
+    def _input_axes(self, sample):
+        """
+        Return the possible numbers of axes of the input in one sample, or an empty set.
+
+        The input should be the first field or normalize_key. Your own collate_fn can take it
+        from another place, so if that field is not an array, any field may be the input.
+        """
+        if isinstance(sample, dict):
+            first, fields = sample.get(self.normalize_key), list(sample.values())
+        elif isinstance(sample, (tuple, list)) and sample:
+            first, fields = sample[0], sample
+        else:
+            first, fields = sample, []
+        axes = _count_axes(first)
+        # Neither None nor 0 describes an input, because it needs a channel axis.
+        return {axes} if axes else {_count_axes(field) for field in fields} - {None, 0}
+
+    def _is_one_per_sample(self, x, samples):
+        """Tell separate inputs, one per sample, from several batches with a sample axis."""
+        if len(x) != len(samples):
+            return False
+        for value, sample in zip(x, samples, strict=True):
+            axes = self._input_axes(sample)
+            if axes and (isinstance(value, Tensor) or _is_xp_array(value)) and value.ndim not in axes:
+                return False
+        return True
+
     def _normalize_input(self, x, samples):
         """Normalize the input field x: one batch array, or a list with one array per sample."""
         if not isinstance(x, (tuple, list)):
             return self._normalize_array(x)
-        # The default collate also returns a sequence if the input itself has fields. Each of
-        # them is then a batch and not a sample, and the statistics cannot fit all of them.
-        if self.collate_fn is _collate and isinstance(self._get_input(samples[0]), (tuple, list)):
+        # The input can also be a sequence because it has several fields. Each of them is then
+        # a batch and not a sample, and the statistics cannot fit all of them.
+        if self.collate_fn is _collate:
+            several = isinstance(self._get_input(samples[0]), (tuple, list))
+        else:
+            has_arrays = any(isinstance(v, Tensor) or _is_xp_array(v) for v in x)
+            several = has_arrays and not self._is_one_per_sample(x, samples)
+        if several:
             raise ValueError(
-                "normalize=True needs one array per sample as the input, got a tuple or list. "
-                "Convert a list of numbers to an array, or normalize several inputs in the dataset."
+                "normalize=True needs one array per sample as the input, or one array with the "
+                f"whole batch, got a {type(x).__name__} of {len(x)} elements for {len(samples)} "
+                "samples. Convert a list of numbers to an array, or normalize several inputs in "
+                "the dataset."
             )
         return _rebuild_sequence(x, [self._normalize_array(v, batched=False) for v in x])
+
+    def _is_list_of_samples(self, out, samples):
+        """Tell a list of separate samples, e.g. images of different sizes, from a list of fields."""
+        if not isinstance(out, list) or not any(isinstance(s, Tensor) or _is_xp_array(s) for s in samples):
+            return False
+        # An array has no fields, so the default collate can only return a list of samples. Any
+        # other function may compute fields, e.g. [X, lengths]. They have a sample axis and
+        # usually another number of elements.
+        return self.collate_fn is _collate or (
+            [getattr(v, "ndim", None) for v in out] == [getattr(s, "ndim", None) for s in samples]
+        )
 
     def _normalize_batch(self, out, samples):
         """
@@ -214,12 +269,8 @@ class DataLoader:
         if isinstance(out, dict):
             return {**out, self.normalize_key: self._normalize_input(self._get_input(out), samples)}
 
-        # A list holds either the fields of the batch or images of different sizes. Only the
-        # samples can tell: an array has no fields.
-        images = isinstance(out, list) and any(isinstance(s, Tensor) or _is_xp_array(s) for s in samples)
-
         # tuple/list (assume first item is input)
-        if isinstance(out, (tuple, list)) and len(out) >= 1 and not images:
+        if isinstance(out, (tuple, list)) and len(out) >= 1 and not self._is_list_of_samples(out, samples):
             return _rebuild_sequence(out, [self._normalize_input(out[0], samples), *out[1:]])
 
         # single tensor/array, or a list of them

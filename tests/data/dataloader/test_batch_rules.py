@@ -279,7 +279,6 @@ def test_custom_collate_gets_the_samples_of_a_column_dataset(lunar, cls):
 
 @pytest.mark.parametrize("to_tensor", [False, True])
 @pytest.mark.parametrize("rows", [False, True], ids=["column", "rows"])
-@known("K-810")
 def test_numpy_strings_in_a_dict_dataset(device, rows, to_tensor):
     """np.str_ is a NumPy scalar and a string. A sample holds the string, a batch a list."""
     names = np.array(["cat", "dog", "owl"])
@@ -393,7 +392,6 @@ def test_custom_collate_of_single_arrays(device, tensor):
 
 @pytest.mark.parametrize("tensor", [False, True], ids=["numpy", "tensor"])
 @pytest.mark.parametrize("n, channels", [(4, 2), (2, 2), (3, 1)])
-@known("K-811")
 def test_fields_in_a_list_after_custom_collate(device, tensor, n, channels):
     """[X, lengths] gives the same batch as (X, lengths): only X is normalized."""
     x = np.arange(1.0, 1 + n * channels, dtype=np.float32).reshape(n, channels)
@@ -414,7 +412,6 @@ def test_fields_in_a_list_after_custom_collate(device, tensor, n, channels):
     assert_tree(batch[1], lengths, device=device, tensor=True)
 
 
-@known("K-811")
 def test_number_of_elements_separates_fields_from_images(lunar):
     """The two fields (3, 2) have as many axes as one image (2, 3), but there are 3 images."""
     images = IMAGES[:3, :, :, 0]
@@ -436,7 +433,6 @@ def _stack_fields(rows, fields):
 @pytest.mark.parametrize("fields", [tuple, list])
 @pytest.mark.parametrize("structure", ["nested", "flat", "dict"])
 @pytest.mark.parametrize("n", [4, 2])
-@known("K-811")
 def test_several_batches_as_the_input_are_an_error(device, n, structure, fields):
     """With n = 2 the sample axis fits the two channels, so the shapes give no error."""
     x = IMAGES[:n, :, 0, 0]
@@ -459,7 +455,6 @@ def test_several_batches_as_the_input_are_an_error(device, n, structure, fields)
         next(iter(loader))
 
 
-@known("K-811")
 def test_input_list_with_a_wrong_number_of_elements(lunar):
     """Three images (2, 3) and two batches (3, 2): only the number of elements differs."""
     samples = [(image[:, :, 0], 0) for image in IMAGES[:3]]
@@ -668,7 +663,6 @@ def test_pad_tokens_label_dtypes(lunar, labels, expected):
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-@known("K-812")
 def test_clip_text_fields_do_not_depend_on_the_order(lunar, reverse):
     step = -1 if reverse else 1
     samples = [
@@ -693,10 +687,8 @@ def test_clip_without_any_text(lunar):
 @pytest.mark.parametrize(
     "options, tokens, created",
     [
-        pytest.param(
-            {"return_mask": False}, [1, 2], {"lengths": int64([2, 2])}, marks=known("K-813")
-        ),
-        pytest.param({}, _tensor([1, 2]), {}, marks=known("K-813")),
+        ({"return_mask": False}, [1, 2], {"lengths": int64([2, 2])}),
+        ({}, _tensor([1, 2]), {}),
         ({}, [1, 2], {"attention_mask": int64([[1, 1], [1, 1]]), "lengths": int64([2, 2])}),
     ],
     ids=["without_mask", "nothing_padded", "all_created"],
@@ -713,9 +705,9 @@ def test_pad_fields_drops_only_the_fields_it_creates(lunar, options, tokens, cre
 @pytest.mark.parametrize(
     "empty",
     [
-        pytest.param([], id="list", marks=known("K-814")),
+        pytest.param([], id="list"),
         pytest.param(np.zeros((0, 4)), id="array"),
-        pytest.param(_tensor([]), id="tensor", marks=known("K-814")),
+        pytest.param(_tensor([]), id="tensor"),
     ],
 )
 def test_detection_without_objects(lunar, empty):
@@ -737,7 +729,6 @@ def test_detection_without_objects(lunar, empty):
 # Datasets
 # ----------------------------------------------------------------------
 @pytest.mark.parametrize("weights", [None, [1, 2, 0.5]], ids=["default", "given"])
-@known("K-815")
 def test_mixed_dataset_rejects_an_empty_dataset(lunar, weights):
     """Otherwise the error comes from a random read and does not name the dataset."""
     with pytest.raises(ValueError, match="dataset 1"):
