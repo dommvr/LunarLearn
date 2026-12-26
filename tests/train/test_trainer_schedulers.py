@@ -1095,6 +1095,39 @@ def test_resume_callable_head(tmp_path, kind, storage):
         np.testing.assert_array_equal(actual.b.data, reference.b.data)
 
 
+def test_resume_mixed_heads(tmp_path):
+    """A module head between two functions: the file keeps its weights and position, each function stays the caller's."""
+    def build(seed):
+        rng = np.random.default_rng(seed)
+        layers = [Dense(4, activation="tanh"), Dense(3), Dense(3), Dense(3), Dense(3)]
+        for layer, inputs in zip(layers, (2, 4, 4, 4, 4), strict=True):
+            layer.initialize((inputs,))
+            layer.W.data[...] = rng.normal(size=layer.W.shape)
+        first, last, inner, module, listed = layers
+        inner.W.data[...] = 0.5  # The caller supplies the same function, so also its weights.
+        trainer = Trainer(Sequential(first, last), SGD(learning_rate=_LR), CrossEntropy(eps=0))
+        trainer.deep_supervision = DeepSupervision()
+        for head in (inner.forward, module, lambda x: inner(x), [listed]):
+            trainer.deep_supervision.add(AuxiliaryClassifier(0, head, CrossEntropy(eps=0)))
+        return trainer, layers
+
+    loader, path = _loader(_data(6)), tmp_path / "mixed.npz"
+    source, expected = build(7)
+    source.train(loader, epochs=2, train_amp=False)
+    lunarlearn.save(source, path)
+    source.train(loader, epochs=4, train_amp=False)
+    resumed, layers = build(8)
+    heads = [aux.head for aux in resumed.deep_supervision.classifiers]
+    state = lunarlearn.load(path)
+    assert ["head" in aux for aux in state["deep_supervision"]["classifiers"]] == [False, True, False, True]
+    resumed.load_state_dict(state)
+    assert all(aux.head is head for aux, head in zip(resumed.deep_supervision.classifiers, heads, strict=True))
+    resumed.train(loader, epochs=4, train_amp=False)
+    for actual, reference in zip(layers, expected, strict=True):
+        np.testing.assert_array_equal(actual.W.data, reference.W.data)
+        np.testing.assert_array_equal(actual.b.data, reference.b.data)
+
+
 @pytest.mark.parametrize("action,snapshot", [
     ("register", False),
     ("auto", False),

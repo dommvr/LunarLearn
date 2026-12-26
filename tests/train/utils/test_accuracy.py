@@ -78,3 +78,13 @@ def test_soft_class_last(lunar):
     labels = np.eye(3)[[[2, 1], [1, 0]]]
     scores = lunar.Tensor(np.eye(3)[[[2, 0], [1, 0]]])
     assert accuracy(scores, 0.7 * labels + 0.3 * labels[::-1], axis=-1) == 0.75
+
+
+@pytest.mark.parametrize("axis", [1, -1])
+@pytest.mark.parametrize("column", [False, True])
+def test_masked_binary_accuracy(lunar, axis, column):
+    scores = lunar.Tensor([[0.9], [0.2], [0.7], [0.1], [0.8]])
+    labels = np.array([1, 1, 0, 255, 255], dtype=np.uint8)  # One hit in the three labeled rows.
+    if column:
+        labels = labels[:, None]
+    assert accuracy(scores, labels, axis=axis, ignore_index=255) == pytest.approx(1 / 3)
