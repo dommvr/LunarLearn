@@ -10,6 +10,7 @@ import torch.nn.functional as F
 from lunarlearn.amp import amp
 from lunarlearn.core import Tensor
 from lunarlearn.core.backend import backend
+from lunarlearn.data.augmentation import cutmix_batch, mixup_batch
 from lunarlearn.data.dataloader.dataloader import DataLoader
 from lunarlearn.data.dataloader.datasets import ArrayDataset, GeneratorDataset
 from lunarlearn.nn.container import Sequential
@@ -795,3 +796,46 @@ def test_host_reads_do_not_grow_with_parameters(request, lunar, monkeypatch, dev
     # At least the finiteness check and the norm statistics need one read each.
     assert few >= 2
     assert many == few
+
+
+@pytest.mark.parametrize("mix", [mixup_batch, cutmix_batch])
+@pytest.mark.parametrize("device,mixed", [
+    pytest.param("cpu", False, id="cpu"),
+    pytest.param("gpu", False, marks=pytest.mark.gpu, id="gpu"),
+    pytest.param("gpu", True, marks=pytest.mark.gpu, id="gpu-amp"),
+])
+def test_step_on_a_mixed_batch(request, lunar, device, mixed, mix):
+    """The soft labels of mixup and cutmix train through CrossEntropy, as in PyTorch."""
+    if device == "gpu":
+        request.getfixturevalue("gpu_amp")
+        lunar.set_mixed_precision(mixed)
+    rng = np.random.default_rng(8)
+    images = backend.xp.asarray(rng.random((8, 1, 4, 4)), dtype=backend.DTYPE)
+    classes = backend.xp.asarray([0, 1, 2, 0, 1, 2, 0, 1])
+    x, y = mix(images, classes, alpha=1.0, num_classes=3)
+    x = x.reshape(8, -1)
+    mixed_labels = backend.to_device(y, "cpu")
+    assert np.any((mixed_labels > 0) & (mixed_labels < 1))
+
+    weight, bias = rng.normal(size=(3, 16)), rng.normal(size=(1, 3))
+    layer = Dense(3)
+    layer.initialize((16,))
+    for param, values in ((layer.W, weight), (layer.b, bias)):
+        param.data[...] = backend.xp.asarray(values)
+    trainer = Trainer(Sequential(layer), SGD(learning_rate=_LR), CrossEntropy(eps=0))
+    trainer.train([(Tensor(x), Tensor(y))], epochs=1, train_amp=mixed)
+
+    w, b = (to_torch(a.astype(backend.DTYPE), requires_grad=True) for a in (weight, bias))
+    labels = to_torch(mixed_labels)
+    logits = F.linear(to_torch(x), w, b)
+    loss = F.cross_entropy(logits, labels)
+    loss.backward()
+    tolerance = dict(rtol=5e-3, atol=2e-3) if mixed else {}
+    for param, ref, start in ((layer.W, w, weight), (layer.b, b, bias)):
+        expected = (ref - _LR * ref.grad).detach()
+        assert_close_torch(param.data, expected, **tolerance)
+        assert np.abs(expected.numpy() - start).max() > 1e-2
+    # The accuracy counts a prediction as correct if it is the class with the largest share.
+    record = trainer.history.records[0]
+    assert record["loss"] == pytest.approx(loss.item(), rel=5e-3 if mixed else 1e-5)
+    assert record["acc"] == pytest.approx((logits.argmax(1) == labels.argmax(1)).double().mean().item())
