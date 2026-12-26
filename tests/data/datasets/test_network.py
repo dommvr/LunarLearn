@@ -130,7 +130,6 @@ def test_large_file_header(tmp_path, monkeypatch, name, index):
         assert response.read(1024)
 
 
-@pytest.mark.xfail(strict=True, reason="K-887")
 def test_20newsgroups(tmp_path, monkeypatch):
     train = datasets.load_20newsgroups(data_home=tmp_path)
     path = tmp_path / "20newsgroups" / "20news-bydate.tar.gz"

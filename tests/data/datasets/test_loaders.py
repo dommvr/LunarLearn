@@ -557,13 +557,7 @@ LARGE = [
 ]
 
 
-def _digest_case(name):
-    issue = {"20newsgroups": "K-887", "goodbooks_10k": "K-912"}.get(name)
-    marks = pytest.mark.xfail(strict=True, reason=issue) if issue else ()
-    return pytest.param(name, marks=marks)
-
-
-@pytest.mark.parametrize("name", [_digest_case(name) for name in CASES])
+@pytest.mark.parametrize("name", list(CASES))
 def test_digests(tmp_path, monkeypatch, name):
     seen = {}
 
@@ -589,7 +583,6 @@ def test_digests(tmp_path, monkeypatch, name):
     assert seen == DIGESTS[name]
 
 
-@pytest.mark.xfail(strict=True, reason="K-911")
 @pytest.mark.parametrize("name,file", LARGE)
 def test_large_file_note(name, file):
     # AGENTS.md section 6: the code says whether a full download confirmed the digest,

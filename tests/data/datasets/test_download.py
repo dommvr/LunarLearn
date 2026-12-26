@@ -130,7 +130,6 @@ def test_cifar_md5(tmp_path, monkeypatch, calls, number, digest, cached):
         assert not path.exists()
 
 
-@pytest.mark.xfail(strict=True, reason="K-887")
 def test_20newsgroups_source(tmp_path, monkeypatch):
     # Both digests belong to one file, 20news-bydate.tar.gz with 14,464,277 bytes,
     # downloaded in full on 2026-12-26. scikit-learn publishes the SHA-256 (ARCHIVE in

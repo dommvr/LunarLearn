@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-26 — zamknięte wpisy F6 w `docs/archive/F6.md` (F7.0), wcześniej punkt kontrolny F6 (F6.9: K-887–K-910, kontrakt zoo D-203, F7 rozpisana).
+Ostatnia aktualizacja: 2026-12-26 — 20 Newsgroups pobiera się, sumy zbiorów sprawdzone (F7.0a: K-887, K-911, K-912), wcześniej archiwum F6 (F7.0) i punkt kontrolny F6 (F6.9: K-887–K-910, kontrakt zoo D-203, F7 rozpisana).
 
 ---
 
@@ -14,9 +14,59 @@ Ostatnia aktualizacja: 2026-12-26 — zamknięte wpisy F6 w `docs/archive/F6.md`
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów, lokalnie, niewypchnięte. |
 | Bieżąca faza | **F7 — zoo modeli** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9) |
-| Następne zadanie | **F7.0a** — 20 Newsgroups i sumy dużych plików (K-887), potem F7.1. Po F7.0a propozycja merge `rework` → `main` na polecenie właściciela. Kontrakt fazy D-203. Pod RTX 4090 potrzebny dopiero w F7.10. Dla strony czekają W4 (sesje T5 i T7), W5 (T1 i T6) i W6 (T8), poza kolejką. |
+| Następne zadanie | **F7.1**. Wcześniej propozycja merge `rework` → `main` (D-204 pkt 9), tylko na polecenie właściciela. F7.0a-C jest opcjonalny. Kontrakt fazy D-203. Pod RTX 4090 potrzebny dopiero w F7.10. Dla strony czekają W4 (sesje T5 i T7), W5 (T1 i T6) i W6 (T8), poza kolejką. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | F7.0, i5-4460, `4928d9d + uncommitted changes` (tylko markery `slow`). `pytest -n 4 --dist loadfile` 20 174 passed (114,49 s). `check.py quick tests/scripts --slow`: CPU 55, wolne 10 passed. Wszędzie 0 failed/skipped/xfailed. Ruff 27 w lunarlearn i tests, 0 w scripts. Pozostałych wolnych testów i testów GPU nie uruchamiano, bo kod biblioteki się nie zmienił: ostatni pełny wynik to F6.9. Pełne `pytest -m gpu` nieuruchomione od F5.1 (F7.10). Starsze wyniki: „Wcześniejsze wyniki testów” na końcu §1. |
+| Testy | F7.0a, i5-4460 i GTX 1060, `da5109d + uncommitted changes`. `check.py full` raz, 359 s. CPU 20 212 passed (153 s, obok GPU, więc nie dotyczy limitu 120 s), wolne CPU 94 passed (125 s), GPU bez slow 12 673 passed (353 s). Wszędzie 0 failed/skipped/xfailed. Ruff 27 w lunarlearn i tests, 0 w scripts. Sieć 23 passed: `test_20newsgroups` 253 s (tysiące małych plików), pozostałe 22 w 38 s. Pełne `pytest -m gpu` nieuruchomione od F5.1 (F7.10). Starsze wyniki: „Wcześniejsze wyniki testów” na końcu §1. |
+
+### F7.0a — 20 Newsgroups i sumy zbiorów (2026-12-26)
+
+Claude Code, i5-4460 i GTX 1060, bez poda. Testy: `da5109d`, naprawa w następnym commicie `F7.0a:`.
+
+**20 Newsgroups (K-887).** MD5 w kodzie nie należał do oficjalnego archiwum. Nowa suma pochodzi z pełnego pobrania pliku, którego SHA-256 zgadza się z `ARCHIVE.checksum` w scikit-learn 1.10.0. Loader próbuje najpierw figshare, potem `https://qwone.com`, który nadal przekracza limit czasu (http odpowiada).
+Pełne pobranie do pustego katalogu: 11 314 i 7532 teksty, 20 klas alfabetycznie, treść i etykiety zgodne z archiwum, kolejne wywołania bez sieci.
+
+**Sumy MD5.** Każda suma w kodzie dużego pliku (ponad 50 MB) ma komentarz, czy sprawdzono ją pełnym pobraniem (K-911, pilnuje `test_large_file_note`). Goodbooks dostał sumę (K-912). Nie znaleziono innej złej sumy.
+
+| Plik | Bajty | Sprawdzenie | Wynik |
+|---|---:|---|---|
+| 20news-bydate.tar.gz | 14 464 277 | pełne pobranie, SHA-256 jak w scikit-learn | poprawiona (K-887) |
+| CIFAR-100 | 169 001 437 | pełne pobranie | zgodna |
+| SVHN train | 182 040 794 | pełne pobranie | zgodna |
+| VOC trainval | 460 032 000 | pełne pobranie | zgodna |
+| VOC test | 451 020 800 | pełne pobranie | zgodna |
+| Goodbooks ratings.csv | 72 126 826 | pełne pobranie | dopisana (K-912) |
+| CIFAR-10 | — | plik z cache, zgodny z torchvision 0.20.1 | zgodna |
+| Pets, zdjęcia | 791 918 971 | **bez pobrania**, `oxford_iiit_pet.py` w torchvision 0.20.1 | zgodna ze źródłem |
+| SVHN extra | 1 329 278 602 | **bez pobrania**, `svhn.py` w torchvision 0.20.1 | zgodna ze źródłem |
+| STL-10 | 2 640 397 119 | **bez pobrania**, `stl10.py` w torchvision 0.20.1 | zgodna ze źródłem |
+| MovieLens 100k | — | **bez pobrania** (K-886), loader MovieLens w bibliotece Catalyst | zgodna ze źródłem |
+| MovieLens 1M | — | **bez pobrania** (K-886), nie znaleziono niezależnego źródła | niesprawdzona |
+
+Pozostałe 26 sum mniejszych plików policzono z pełnego pobrania w tej sesji, wszystkie zgodne. Titanic sprawdzono w F6.8N, a IMDB i SVHN test w F6.9.
+
+**Pierwszy odczyt 20 Newsgroups.** Tak, czas zajmują małe pliki, a nie dekompresja. i5-4460, dysk E:, Windows Defender włączony, kod z naprawą (`656f854 + uncommitted changes`), archiwum już pobrane, jeden przebieg bez innych testów i pobrań w tle:
+
+| Etap | Czas | CPU |
+|---|---:|---:|
+| Dekompresja całego archiwum w pamięci | 1,3 s | 1,3 s |
+| Rozpakowanie 18 846 plików na dysk | 50,5 s | 49,3 s |
+| Pierwszy odczyt 11 314 plików treningowych | 76,3 s | 5,5 s |
+| Drugi odczyt tych samych plików | 3,3 s | 3,3 s |
+| Kolejne wywołanie loadera (część treningowa) | 5,5 s | 5,1 s |
+| Pierwsze wywołanie dla części testowej | 56,7 s | 5,5 s |
+
+Pierwsze wywołanie trwało więc ok. 130 s bez pobierania, dłużej niż 43 s z F6.9 (warunki tamtego pomiaru nie są zapisane). W profilu 1500 plików najwięcej czasu rozpakowania zajmuje `realpath` z filtra `data`, czyli kontrola ścieżek, i tworzenie plików.
+Pierwszy odczyt głównie czeka (5,5 s CPU z 76 s). Prawdopodobnie to skanowanie nowych plików przez Defendera, czego nie sprawdzono. Format cache bez zmian, propozycja w Z-253.
+
+**Kontrola czułości.** `mutate.py`, 9/9 detected (89 s), `da5109d + uncommitted changes`.
+
+| Uszkodzenie | Test |
+|---|---|
+| Stara suma 20 Newsgroups; qwone przed figshare | `test_20newsgroups_source` |
+| Zamienione sumy SVHN train i extra; VOC trainval z sumą VOC test; suma STL-10 bez jednego znaku; Goodbooks bez sumy | `test_digests` |
+| Usunięty komentarz przy SVHN extra | `test_large_file_note` |
+| Etykiety w kolejności katalogów systemu | `test_newsgroups_label_order` |
+| Część testowa pominięta (zawsze `train`) | `test_text_options` |
 
 ### F7.0 — archiwum F6
 
@@ -59,7 +109,7 @@ Wszędzie 0 failed, skipped i xfailed. Szybkie testy CPU na obszar: core 8442, n
 | `tokenizer` | 5 nazw | OK |
 | `data/datasets` | 25 loaderów | 17 na pełnych danych OK (Iris różni się w dwóch znanych wierszach wersji UCI), 6 dużych tylko na miniaturach, K-886 i K-887 |
 
-Sumy MD5 potwierdzone pełnym pobraniem: zbiory z tabeli na pełnych danych oraz IMDB, SVHN test i adnotacje Pets. **Niepotwierdzone:** CIFAR-100, SVHN train i extra, STL-10, zdjęcia Pets, VOC (F7.0a).
+Sumy MD5 potwierdzone pełnym pobraniem: zbiory z tabeli na pełnych danych oraz IMDB, SVHN test i adnotacje Pets. **Niepotwierdzone w F6.9:** CIFAR-100, SVHN train i extra, STL-10, zdjęcia Pets, VOC (wynik w sekcji F7.0a).
 
 **Czas wobec F5.10** (ms, CPU / GTX 1060, te same skrypty; Z-191):
 
@@ -502,6 +552,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- F7.0, i5-4460, `4928d9d + uncommitted changes` (tylko markery `slow`). `pytest -n 4 --dist loadfile` 20 174 passed (114,49 s). `check.py quick tests/scripts --slow`: CPU 55, wolne 10 passed. Wszędzie 0 failed/skipped/xfailed. Ruff 27 w lunarlearn i tests, 0 w scripts. Pozostałych wolnych testów i testów GPU nie uruchamiano, bo kod biblioteki się nie zmienił: ostatni pełny wynik to F6.9. Pełne `pytest -m gpu` nieuruchomione od F5.1 (F7.10).
 - F6.9, i5-4460 i GTX 1060, `50ae617 (clean)`. `check.py full --sequential`: CPU 20 180 passed (122 s, 3 procesy), wolne CPU 88 passed (102 s), GPU bez slow 12 673 passed (252 s). Zwykły `pytest` 20 180 passed (226 s). Wszędzie 0 failed/skipped/xfailed. Ruff 27 w lunarlearn, 0 w scripts. Pełne `pytest -m gpu` nieuruchomione od F5.1 (zadania bez poda, zaplanowane w F7.10).
 - F6.8N, i5-4460 i GTX 1060, `f7e377b + uncommitted changes`. `check.py full` raz, 302 s. CPU 20 179 passed (140 s, 3 procesy), wolne CPU 88 passed (120 s), GPU bez slow 12 673 passed (298 s). Wszędzie 0 failed/skipped/xfailed. Ruff 27 w lunarlearn i tests (było 28), 0 w scripts. Sieć 22 passed. Pełne `pytest -m gpu` nieuruchomione od F5.1 (zadania bez poda).
 
@@ -553,7 +604,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Zoo: diffusion, hybrid | `train/models/diffusion/`, `hybrid/` | Zostaje | L1 (DDPM toy: L3) | L0 | Sonda F6.9: `ConvLSTMClassifier` trenuje. Otwarte K-902 i K-903 (DDPM, F7.12), K-904 (CLIP, F7.17). |
 | Skrypty treningowe | `examples/train_yolo.py`, `examples/train_clip.py`, `examples/train_dino.py` | Zostaje | — | — | Przeniesione zgodnie z D-011. K-026 otwarte. |
 | DataLoader, splity, collate | `data/dataloader/` | Rdzeń | L3 | L2 częściowo | Podziały i `compute_channel_mean_std` L2, także na GTX 1060: zgodne ze scikit-learn i NumPy w float64 (F6.3). F2.6N potwierdziło partie, typy, shuffle, normalizację, drop_last i domyślny collate. F6.4: wszystkie zbiory i `collate_*` mają testy na CPU i GTX 1060. F6.4N: wszystkie te testy przechodzą na CPU i GTX 1060, partie z tablic bitowo zgodne z poprzednimi, co potwierdził przegląd F6.4N-C. F6.6b: K-810–K-815 naprawione, cała partia naraz także z `PairedDataset` i z kolumn `DictDataset`, bitowo jak przedtem. Otwarte: drobne K-852. |
-| Pobieranie zbiorów | `data/datasets/` | Zostaje | L2 | L4 | F6.8N, 25 loaderów na lokalnych plikach na CPU i GTX 1060. Sieć 22 passed, w tym 12 krótkich odczytów dużych plików. Ograniczenia źródeł w K-885 i K-886. 20 Newsgroups nie pobiera się przez zły MD5 (K-887, F7.0a). Lista sum niepotwierdzonych: „Punkt kontrolny F6”. |
+| Pobieranie zbiorów | `data/datasets/` | Zostaje | L2 | L4 | F6.8N, 25 loaderów na lokalnych plikach na CPU i GTX 1060. Sieć 22 passed, w tym 12 krótkich odczytów dużych plików. Ograniczenia źródeł w K-885 i K-886. F7.0a: 20 Newsgroups pobiera się i zgadza z archiwum, sumy wszystkich plików mają test i źródło (tabela w sekcji F7.0a). |
 | Augmentacje | `data/augmentation/` | Zostaje | L2 | L4 | Całość zgodna z PyTorchem, NumPy, scikit-learn i wzorami, te same wartości na CPU i GTX 1060 przy tym samym ziarnie: obrazy, mixup i cutmix (F6.5, F6.5N), szeregi, tabele i tekst (F6.6). Etykiety z mixup i cutmix przyjmuje `CrossEntropy` (F6.6a). F6.8 sprawdza WordNet z atrapą NLTK, F6.8N naprawia komunikaty K-059. |
 | Generatory syntetyczne | `data/synthetic/` | Zostaje | L2 | L4 | Etykiety, maski, ramki, cele sekwencji i odpowiedzi zgodne z definicjami, rozkłady ze scikit-learn, te same wartości na CPU i GTX 1060 przy tym samym ziarnie (F6.7, F6.7N). F6.7a zamknęło K-866–K-871 z przeglądu F6.7N-C. Z-248 przyspieszyło generowanie plam bez zmiany wyników. F6.8N zamknęło K-873–K-875. |
 | Klasyczne ML | `ml/` (10 podpakietów) | Zostaje | L2 | L2, wyniki także na GTX 1060 | F5.10: wszystkie klasy zgodne ze scikit-learn, otwarte tylko K-719 (naprawione w F6.1).  `Normalizer` zgodny ze scikit-learn dla `l1`, `l2` i `max`. Akumulacja wierszy z powtórzonymi indeksami sprawdzona na CPU i GPU. F5.3: `preprocessing` zgodny ze scikit-learn w zwykłych przypadkach (L2, wartości także na GTX 1060), kontrakt D-139 w rejestrze testów. F5.3N: `ml/base.py` i `preprocessing` spełniają kontrakt na CPU i GTX 1060, bez xfaili. Pozostałe rodziny: tylko sonda F4.11 („Punkt kontrolny F4” w §1). F5.4N: `linear` zgodne ze scikit-learn (L2, kontrakt i wyniki także na GTX 1060), `ml/base.py` i `preprocessing` bez otwartych K. F5.5N: `tree` zgodne ze scikit-learn (L2, kontrakt i wyniki także na GTX 1060), z `sample_weight` i `max_features`. F5.6: `ensemble` ma testy wobec scikit-learn, predykcje GradientBoostingRegressor są z nim zgodne, a naprawy wszystkich sześciu klas (w tym kontrakt) robi F5.6N. F5.6N: `ensemble` zgodne ze scikit-learn (L2, kontrakt i wyniki także na GTX 1060). Otwarte w F5: K-658, K-659 i K-702 (`recommender`), K-674, K-705 (identyfikatory), K-709, K-719. F5.4a: `eps` i `tol` w `linear` nie zależą od jednostek danych, a kolumny liniowo zależne nie dają NaN. F5.5: `tree` bez wag i `max_features` zgodne ze scikit-learn na danych bez remisów (CPU i GTX 1060); otwarte K-664, K-665, K-720, K-721 i kontrakt. F5.7: `svm` zgodne ze scikit-learn w zwykłych przypadkach, `naive_bayes` i `neighbors` w float64 poza K-670 i K-712, kontrakt w rejestrze z xfailami do F5.7N. F5.7N: `svm`, `naive_bayes` i `neighbors` zgodne ze scikit-learn (L2, kontrakt i wyniki także na GTX 1060), bez xfaili w `tests/ml`. F5.8: `cluster` i `decomp` mają testy wobec scikit-learn (CPU i GTX 1060) z xfailami do F5.8N, nowe K-730–K-732. F5.8N: `cluster` i `decomp` zgodne ze scikit-learn (L2, kontrakt i wyniki także na GTX 1060), bez xfaili. F5.8N-C: przegląd bez poważnych uwag. Otwarte: K-733–K-736. F5.9: `recommender` zgodny z pętlą SGD w NumPy (L2, kontrakt i kroki także na GTX 1060). Wszystkie rodziny spełniają kontrakt D-139. F6.0a: `feature_importances_` i `DBSCAN` zgodne ze scikit-learn na CPU i GTX 1060. F6.1: `fit` z NaN albo inf w modelu zgłasza `ValueError` i zachowuje poprzedni model. F6.1a: poprawne wyniki KNN, LinearRegression, Ridge (`alpha=0`) i MultinomialNB dla skrajnych cech w float32, `ValueError` zamiast cichych złych wag w LinearSVC i w LogisticRegression pod AMP. Otwarte, drobne: K-766, K-767, K-778. |
@@ -1002,7 +1053,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-852 | otwarte, drobne → F8 (D-194) | `core/tensor/tensor.py:189` (`Tensor.__init__`) | F6.6b, starsze niż F6.6b. Na GPU próbka zbioru z `to_tensor=True` z danych w obcej kolejności bajtów (np. `>f4` z pliku) daje `ValueError: Unsupported dtype >f4 with big-endian byte-order`. Na CPU i z `to_tensor=False` ten sam zbiór działa, bo domyślny collate zmienia kolejność bajtów przed kopią na GPU. Przyczyna: zbiory wołają `Tensor(x, dtype=x.dtype)`, a `values.astype(">f4")` nie działa w CuPy. `to_device` i `Tensor(x)` bez `dtype` działają. Na CPU taki `Tensor` zostaje w `>f4`. Obejście: `x.astype(x.dtype.newbyteorder("="))`. |
 | K-885 | otwarte, źródło zewnętrzne | `data/datasets/datasets.py:202` | 2026-12-26. Titanic, api.openml.org/data/download/16826755/phpMYEkMl i alternatywne adresy OpenML zwracały HTTP 502 w kolejnych próbach. Loader działa przez kopię scikit-learn o zgodnym MD5. |
 | K-886 | otwarte, źródło zewnętrzne | `data/datasets/datasets.py:1114,1134` | 2026-12-26. MovieLens 100k i 1m na files.grouplens.org nie przechodzą weryfikacji TLS (unable to get local issuer certificate). Powtórzone dla 100k także poza środowiskiem conda. Loader podaje URL i błąd TLS, działa z poprawnym archiwum w cache. Nie wyłączać weryfikacji certyfikatów. |
-| K-887 | otwarte → F7.0a | `data/datasets/datasets.py:705` | F6.9, regresja z `03d02e9` (F6.8N). `load_20newsgroups` oczekuje MD5 `29714461dfff5039a5d7f0b295e7d2c2`, a oficjalny plik (14 464 277 bajtów) ma `d6e9e45cb8cb77ec5276dfa6dfc14318`. Jego SHA-256 `8f1b2514ca22a5ade8fbb9cfa5727df95fa587f4c87b786e15c759fa66d95610` jest taki jak w scikit-learn, więc zła jest suma w kodzie. Skutek: loader zawsze zgłasza błąd sumy. Adres `https://qwone.com` przekraczał limit czasu, http odpowiadał. Po obejściu sumy 11 314 tekstów i 20 klas, pierwszy odczyt 43 s. |
+| K-887 | naprawione (F7.0a) | `data/datasets/datasets.py:705` | F6.9, regresja z `03d02e9` (F6.8N). `load_20newsgroups` oczekuje MD5 `29714461dfff5039a5d7f0b295e7d2c2`, a oficjalny plik (14 464 277 bajtów) ma `d6e9e45cb8cb77ec5276dfa6dfc14318`. Jego SHA-256 `8f1b2514ca22a5ade8fbb9cfa5727df95fa587f4c87b786e15c759fa66d95610` jest taki jak w scikit-learn, więc zła jest suma w kodzie. Skutek: loader zawsze zgłasza błąd sumy. Adres `https://qwone.com` przekraczał limit czasu, http odpowiadał. Po obejściu sumy 11 314 tekstów i 20 klas, pierwszy odczyt 43 s. |
 | K-888 | otwarte → F7.4, LLaMA w F7.9N | `nn/transformer/decoder_block.py:60–62`, `encoder_block.py:50–51`, `transformer.py:122`, `train/models/nlp/llama.py:26` | F6.9. Norma powstaje przez `norm(axis=-1)` albo `norm()`, a `RMSNorm` wymaga `normalize_shape`, więc `LLaMA` kończy się `TypeError`. Po obejściu trenuje i nie widzi przyszłości, ale ma zwykłą sieć swish z biasami zamiast SwiGLU i dodatkową warstwę Dense w głowie, więc nie odpowiada publikacji. |
 | K-889 | otwarte → F7.9N | `train/models/nlp/bert.py:59–68` | F6.9. `Transformer` zawsze rzutuje na słownik, więc `return_hidden=True` zwraca logity (N, T, V), a głowy MLM i NSP dostają logity zamiast stanów ukrytych. Wiązanie wag przed pierwszym użyciem pada na kształcie (K-269). Po obejściu BERT trenuje, a padding działa. |
 | K-890 | otwarte → F7.9N | `train/models/nlp/t5.py:42,53–63,102–121` | F6.9. `transformer(src=…)` po nazwie daje `TypeError`, bo `BaseLayer.__call__` wymaga pozycyjnego `x`. Zasłonięte w `generate`: zmiennoprzecinkowe numery tokenów dekodera, rozpakowanie dwóch z trzech wartości, brak projekcji (K-470), `concatenate(dim=)`. `T53B` i `T511B` mają 16 głów zamiast 32 i 128 po 128 wymiarów. |
@@ -1026,8 +1077,8 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-908 | otwarte → F7.4, F7.7 i F7.8 | `train/models/vision/convnext.py:21,110`, `vit_b16.py:18`, `deit.py:23`, `nn/transformer/multihead_attention.py:79–82`, `vit.py:111–112` | F6.9. Brak biasów łodygi i konwolucji depthwise w ConvNeXt (T 28 582 408 zamiast 28 589 128, po poprawce T i S dokładne). ViT i DeiT: brak biasu w attention i projekcji łatek, dodatkowa norma po łatkach, norma za gałęzią zamiast przed nią (DeiT-Ti 5 708 392 zamiast 5 717 416). Z tokenem destylacji dwie normy końcowe zamiast jednej, a wynik modelu to zawsze krotka. |
 | K-909 | otwarte → F7.2 i F7.9N | `train/utils/utils.py:4`, `train/trainer.py:609–613`, `train/models/nlp/*.py` | F6.9. Modele NLP zwracają krotkę, więc nie działają z `Trainer`. `accuracy` wymaga osi klas 1, więc logity (N, T, V) z etykietami (N, T) dają błąd. Pominięte pozycje liczą się jako pomyłki, a strata epoki jest ważona liczbą próbek zamiast liczonych pozycji (D-176). |
 | K-910 | otwarte, drobne → F7.7, F7.8 i F7.9N | `train/models/vision/convnext.py:107`, `mobilenet.py:16`, `nn/layers/embedding.py:58` | F6.9. Modele wizyjne sprawdzają argumenty przez `assert`, mają listy jako wartości domyślne i nie mają docstringów. `Embedding` z tablicą NumPy albo CuPy daje niejasny `TypeError`. |
-| K-911 | otwarte → F7.0a | `data/datasets/datasets.py` (11 sum plików powyżej 50 MB) | F7.0a. Przy żadnej sumie dużego pliku kod nie mówi, czy sprawdzono ją pełnym pobraniem (AGENTS.md §6, D-204). Ten brak ukrył K-887. |
-| K-912 | otwarte → F7.0a | `data/datasets/datasets.py:1191` (`load_goodbooks_10k`) | F7.0a. `ratings.csv` (72 126 826 bajtów) pobiera się bez sumy, wbrew D-173 pkt 9, więc ucięty albo podmieniony plik zostaje w cache. MD5 z pełnego pobrania: `3000836fc622c9c6d3ba021ce5a28835`. |
+| K-911 | naprawione (F7.0a) | `data/datasets/datasets.py` (11 sum plików powyżej 50 MB) | F7.0a. Przy żadnej sumie dużego pliku kod nie mówi, czy sprawdzono ją pełnym pobraniem (AGENTS.md §6, D-204). Ten brak ukrył K-887. |
+| K-912 | naprawione (F7.0a) | `data/datasets/datasets.py:1191` (`load_goodbooks_10k`) | F7.0a. `ratings.csv` (72 126 826 bajtów) pobiera się bez sumy, wbrew D-173 pkt 9, więc ucięty albo podmieniony plik zostaje w cache. MD5 z pełnego pobrania: `3000836fc622c9c6d3ba021ce5a28835`. |
 | K-913 | otwarte, drobne | `data/datasets/datasets.py:660` (`TwentyNewsgroupsDataset`), `:839` (`load_imdb_reviews`) | F7.0a, z lektury kodu. Pliki w klasie idą w kolejności `os.listdir`: na NTFS według nazwy, na ext4 dowolnie. Etykiety są poprawne, ale kolejność próbek i wynik `shuffle` z tym samym ziarnem mogą się różnić między Windows a podem z Linuksem. Naprawa: `sorted(os.listdir(…))` w obu miejscach. Poza zakresem F7.0a. |
 
 Dodatkowo ruff zgłasza 13× F841 (nieużywane zmienne, stan F3.27) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
@@ -1050,7 +1101,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`, F3 w `docs/archive/F3.md`, F4 w `docs/archive/F4.md`, F5 w `docs/archive/F5.md`, F6 w `docs/archive/F6.md`.
-Ostatni numer: Z-252.
+Ostatni numer: Z-253.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -1086,3 +1137,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-230 | 2026-12-25 | F6.1a, Claude Code | **K-778:** w `except` w `LogisticRegression.fit` zakończyć przerwany krok przez `amp.update_scale()`, jak zaleca docstring tej funkcji, i dodać test z optymalizatorem, który zgłasza wyjątek w `step` pod AMP. Trzeba sprawdzić, czy nie zamyka to kroku AMP użytkownika, w którym wywołano `fit`. Rekomendacja: dołączyć do małego zadania `ml` z D-178 w F8. Niepilna. | przyjęta (właściciel, 2026-12-25, D-180) → szkic F8 |
 | Z-245 | 2026-12-26 | F6.6b, Claude Code | Niepilna. **K-852:** w `Tensor` zamieniać obcą kolejność bajtów w `dtype` na natywną. Dotyczy rdzenia, więc poza zakresem F6.6b. Rekomendacja: dołączyć do najbliższego zadania N, które i tak zmienia rdzeń, albo zostawić, bo komunikat jest jasny, a obejście to jedna linia. | przyjęta (właściciel, 2026-12-26, D-194) → szkic F8, razem z K-764 |
 | Z-252 | 2026-12-26 | F6.9, Claude Code | `tests/scripts` zajmują ok. 29 z ok. 280 s czasu procesora szybkiego zestawu, a chronią tylko skrypty. Zestaw CPU trwa 122 s przy limicie 120 s (D-175). Oznaczyć `slow` testy, które uruchamiają podprocesy, z zachowaniem jednego szybkiego na skrypt. | przyjęta (D-204) → F7.0, wdrożona |
+| Z-253 | 2026-12-26 | F7.0a, Claude Code | Niepilna. `load_20newsgroups` mógłby czytać teksty prosto z archiwum zamiast rozpakowywać 18 846 plików: dekompresja trwa 1,3 s, a pierwsze wywołanie z rozpakowaniem ok. 130 s. To samo może dotyczyć IMDB (50 000 plików), czego nie zmierzono. Zmienia format cache i `TwentyNewsgroupsDataset`, które czyta pliki z katalogu, więc wymaga decyzji. Przy okazji K-913 (stała kolejność plików). Rekomendacja: małe T+N w F8. | otwarta |

@@ -690,19 +690,32 @@ def load_20newsgroups(
     tokenizer=None,
 ):
     """
-    20 Newsgroups (bydate): text multiclass.
+    20 Newsgroups (bydate): text multiclass, 20 classes in alphabetical order.
+
+    The "train" subset has 11,314 texts and "test" has 7,532. The first call downloads
+    14 MB and unpacks 18,846 small files, which can take a few minutes. Later calls
+    use the cache and need no network.
 
     If as_dataset=True:
         returns TwentyNewsgroupsDataset yielding dict samples.
     If return_X_y=True:
         returns (texts, y) as a list and int64 array. Both modes support shuffle.
+
+    Raises:
+        ValueError: if subset is not "train" or "test".
+        RuntimeError: if no address provides a file with the expected MD5.
     """
     home = get_data_home(data_home)
     ddir = os.path.join(home, "20newsgroups")
 
-    url = "https://qwone.com/~jason/20Newsgroups/20news-bydate.tar.gz"
+    # The copy that scikit-learn uses, then the author's site, which often times out.
+    urls = [
+        "https://ndownloader.figshare.com/files/5975967",
+        "https://qwone.com/~jason/20Newsgroups/20news-bydate.tar.gz",
+    ]
     tgz_path = os.path.join(ddir, "20news-bydate.tar.gz")
-    _download(url, tgz_path, expected_md5="29714461dfff5039a5d7f0b295e7d2c2")
+    # MD5 checked on a full download (F7.0a). The SHA-256 of that file is the one in scikit-learn.
+    _download_from_mirrors(urls, "", tgz_path, expected_md5="d6e9e45cb8cb77ec5276dfa6dfc14318")
 
     raw_dir = os.path.join(ddir, "raw")
     _extract_tgz(tgz_path, raw_dir)
@@ -825,6 +838,7 @@ def load_imdb_reviews(
 
     url = "https://ai.stanford.edu/~amaas/data/sentiment/aclImdb_v1.tar.gz"
     tgz = os.path.join(ddir, "aclImdb_v1.tar.gz")
+    # MD5 checked on a full download (F6.9).
     _download(url, tgz, expected_md5="7c2ac02c03563afcf9b574c7e56c153a")
 
     extracted = os.path.join(ddir, "aclImdb")
@@ -1113,6 +1127,7 @@ def load_movielens(
     if version == "100k":
         url = "https://files.grouplens.org/datasets/movielens/ml-100k.zip"
         zpath = os.path.join(ddir, "ml-100k.zip")
+        # MD5 not checked on a full download (K-886), same value as in the Catalyst library.
         _download(url, zpath, expected_md5="0e33842e24a9c977be4e0107933c0723")
         extracted = os.path.join(ddir, "ml-100k")
         _extract_zip(zpath, extracted, "ml-100k")
@@ -1133,6 +1148,7 @@ def load_movielens(
     else:
         url = "https://files.grouplens.org/datasets/movielens/ml-1m.zip"
         zpath = os.path.join(ddir, "ml-1m.zip")
+        # MD5 not checked on a full download (K-886) and not confirmed by another source.
         _download(url, zpath, expected_md5="c4d9eecfca2ab87c1945afe126590906")
         extracted = os.path.join(ddir, "ml-1m")
         _extract_zip(zpath, extracted, "ml-1m")
@@ -1188,7 +1204,8 @@ def load_goodbooks_10k(
     # GitHub raw files (books.csv exists; ratings.csv is large).
     ratings_url = "https://raw.githubusercontent.com/zygmuntz/goodbooks-10k/master/ratings.csv"
     ratings_path = os.path.join(ddir, "ratings.csv")
-    _download(ratings_url, ratings_path)
+    # MD5 checked on a full download (F7.0a).
+    _download(ratings_url, ratings_path, expected_md5="3000836fc622c9c6d3ba021ce5a28835")
 
     rows_u = []
     rows_i = []
@@ -1245,7 +1262,7 @@ def load_cifar10(
 
     url = "https://www.cs.toronto.edu/~kriz/cifar-10-python.tar.gz"
     tgz = os.path.join(ddir, "cifar-10-python.tar.gz")
-    expected_md5 = "c58f30108f718f92721af3b95e74349a"  # official
+    expected_md5 = "c58f30108f718f92721af3b95e74349a"  # MD5 checked on a full download (F7.0a).
     _download(url, tgz, expected_md5=expected_md5)
 
     extracted_root = os.path.join(ddir, "cifar-10-batches-py")
@@ -1322,7 +1339,7 @@ def load_cifar100(
 
     url = "https://www.cs.toronto.edu/~kriz/cifar-100-python.tar.gz"
     tgz = os.path.join(ddir, "cifar-100-python.tar.gz")
-    expected_md5 = "eb9058c3a382ffc7106e4002c42a8d85"  # official
+    expected_md5 = "eb9058c3a382ffc7106e4002c42a8d85"  # MD5 checked on a full download (F7.0a).
     _download(url, tgz, expected_md5=expected_md5)
 
     extracted_root = os.path.join(ddir, "cifar-100-python")
@@ -1401,8 +1418,11 @@ def load_svhn(
 
     base = "http://ufldl.stanford.edu/housenumbers"
     files = {
+        # MD5 checked on a full download (F7.0a).
         "train": ("train_32x32.mat", "e26dedcc434d2e4c54c9b2d4a06d8373"),
+        # MD5 checked on a full download (F6.9).
         "test": ("test_32x32.mat", "eb5a983be6a315427106f1b164d9cef3"),
+        # MD5 not checked on a full download (1.3 GB), same value as in torchvision 0.20.1.
         "extra": ("extra_32x32.mat", "a93ce644f1a588dc4d68dda5feec44a7"),
     }
 
@@ -1480,6 +1500,7 @@ def load_stl10(
 
     url = "https://ai.stanford.edu/~acoates/stl10/stl10_binary.tar.gz"
     tgz = os.path.join(ddir, "stl10_binary.tar.gz")
+    # MD5 not checked on a full download (2.6 GB), same value as in torchvision 0.20.1.
     _download(url, tgz, expected_md5="91f7769df0f17e558f3565bffb0c7dfb")
 
     extracted_root = os.path.join(ddir, "stl10_binary")
@@ -1848,6 +1869,7 @@ def load_oxford_iiit_pet(
     ann_dir = os.path.join(ddir, "annotations")
 
     if download:
+        # MD5 not checked on a full download (0.8 GB), same value as in torchvision 0.20.1.
         _download(url_images, images_tgz, expected_md5="5c4f3ee8e5d25df40f4fd59a7f44e54c")
         _download(url_anns, anns_tgz, expected_md5="95a8c909bbe2e81eed6a22bccdf3f68f")
         _extract_tgz(images_tgz, img_dir, "images")
@@ -1995,11 +2017,13 @@ def load_voc2007_detection(
     root = ddir
     split_file = os.path.join(ddir, "VOCdevkit", "VOC2007", "ImageSets", "Main", f"{subset}.txt")
     if download:
+        # MD5 checked on a full download (F7.0a).
         _download(url_trainval, trainval_tgz, expected_md5="c52e279531787c972589f7e41ab4ae64")
         _extract_tgz(trainval_tgz, os.path.join(ddir, "VOCdevkit"), "VOCdevkit")
     if subset == "test" and not os.path.isfile(split_file):
         root = os.path.join(ddir, "test")
         if download:
+            # MD5 checked on a full download (F7.0a).
             _download(url_test, test_tgz, expected_md5="b6e924de25625d8de591ea690078ad9f")
             _extract_tgz(test_tgz, root)
 
