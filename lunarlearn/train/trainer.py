@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 from copy import deepcopy
 from functools import partial
 from numbers import Integral, Real
@@ -79,6 +80,8 @@ class Trainer:
             "on_train_end": [],
             "on_epoch_start": [],
             "on_epoch_end": [],
+            "on_validation_start": [],
+            "on_validation_end": [],
             "on_batch_start": [],
             "on_batch_end": []
         }
@@ -281,7 +284,8 @@ class Trainer:
 
         Args:
             event (str): on_train_start, on_epoch_start, on_batch_start,
-                on_batch_end, on_epoch_end or on_train_end.
+                on_batch_end, on_validation_start, on_validation_end,
+                on_epoch_end or on_train_end. Validation events receive epoch.
             func (callable): Called as func(trainer, **logs). Epoch and batch
                 indices start at zero. Epoch end includes all history fields
                 with the zero-based epoch index.
@@ -293,11 +297,17 @@ class Trainer:
             raise ValueError(f"Unknown hook event '{event}'")
         self.hooks[event].append(func)
 
-    def _run_hooks(self, event, **kwargs):
-        for func in self.hooks.get(event, []):
-            func(self, **kwargs)
+    def _handlers(self, event):
+        yield from self.hooks[event]
         for callback in self.callbacks:
-            getattr(callback, event)(self, **kwargs)
+            # Callbacks written before validation events may omit both methods.
+            method = getattr(callback, event, None)
+            if method is not None:
+                yield method
+
+    def _run_hooks(self, event, **kwargs):
+        for func in self._handlers(event):
+            func(self, **kwargs)
 
     def register_callbacks(self, callbacks):
         """Replace the registered callbacks with one Callback or an ordered list."""
@@ -432,6 +442,8 @@ class Trainer:
         regularizer and the pending activity penalties of this batch's forward
         (D-127) join the loss before scaling and backward, but not the history.
 
+        Validation events surround evaluate() only inside train(). All
+        on_validation_end handlers run even if a handler or evaluation fails.
         An exception interrupting an epoch skips on_epoch_end for that
         epoch and on_train_end for the run. A requested early stop runs both.
 
@@ -561,12 +573,18 @@ class Trainer:
                 scores = epoch_metrics.values()
                 val_loss, val_acc = (None, None)
                 if val_loader is not None:
-                    if self.metrics:
-                        validation = self.evaluate(val_loader, enable_amp=eval_amp, return_dict=True)
-                        val_loss, val_acc = validation["loss"], validation["acc"]
-                        scores.update({f"val_{name}": validation[name] for name in self.metrics})
-                    else:
-                        val_loss, val_acc = self.evaluate(val_loader, enable_amp=eval_amp)
+                    with ExitStack() as cleanup:
+                        # ExitStack unwinds in reverse. Preserve hook order even
+                        # when an earlier handler raises before weights are restored.
+                        for end in reversed(list(self._handlers("on_validation_end"))):
+                            cleanup.callback(end, self, epoch=epoch)
+                        self._run_hooks("on_validation_start", epoch=epoch)
+                        if self.metrics:
+                            validation = self.evaluate(val_loader, enable_amp=eval_amp, return_dict=True)
+                            val_loss, val_acc = validation["loss"], validation["acc"]
+                            scores.update({f"val_{name}": validation[name] for name in self.metrics})
+                        else:
+                            val_loss, val_acc = self.evaluate(val_loader, enable_amp=eval_amp)
                 else:
                     scores.update({f"val_{name}": None for name in self.metrics})
 
