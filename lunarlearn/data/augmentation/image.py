@@ -7,6 +7,7 @@ from lunarlearn.data.augmentation.utils import (_as_float_img,
                                                 _homography_from_4pts,
                                                 perspective_chw,
                                                 center_crop_chw,
+                                                _check_sampling,
                                                 _clamp01,
                                                 _conv1d_h,
                                                 _conv1d_v,
@@ -68,7 +69,7 @@ class RandomCropPadResize:
         self.out_h, self.out_w = (out_size, out_size) if isinstance(out_size, int) else out_size
         self.pad = int(pad)
         self.p = float(p)
-        self.mode = mode
+        self.mode, _ = _check_sampling(mode)
 
     def __call__(self, img):
         img = _as_float_img(img)
@@ -142,8 +143,7 @@ class RandomRotation:
     """
     def __init__(self, degrees=10.0, mode="bilinear", padding="zeros"):
         self.deg = float(degrees)
-        self.mode = mode
-        self.padding = padding
+        self.mode, self.padding = _check_sampling(mode, padding)
 
     def __call__(self, img):
         img = _as_float_img(img)
@@ -171,8 +171,7 @@ class RandomTranslate:
     """
     def __init__(self, max_shift=4, mode="bilinear", padding="zeros"):
         self.max_shift = float(max_shift)
-        self.mode = mode
-        self.padding = padding
+        self.mode, self.padding = _check_sampling(mode, padding)
 
     def __call__(self, img):
         img = _as_float_img(img)
@@ -201,8 +200,7 @@ class RandomShear:
     """
     def __init__(self, shear_deg=10.0, mode="bilinear", padding="zeros"):
         self.shear = float(shear_deg) * math.pi / 180.0
-        self.mode = mode
-        self.padding = padding
+        self.mode, self.padding = _check_sampling(mode, padding)
 
     def __call__(self, img):
         img = _as_float_img(img)
@@ -247,8 +245,7 @@ class RandomAffine:
         self.translate = float(translate)
         self.scale = _check_scale(scale)
         self.shear = float(shear_deg)
-        self.mode = mode
-        self.padding = padding
+        self.mode, self.padding = _check_sampling(mode, padding)
 
     def __call__(self, img):
         img = _as_float_img(img)
@@ -299,8 +296,7 @@ class RandomZoom:
     """
     def __init__(self, scale=(0.8, 1.2), mode="bilinear", padding="zeros"):
         self.scale = _check_scale(scale)
-        self.mode = mode
-        self.padding = padding
+        self.mode, self.padding = _check_sampling(mode, padding)
 
     def __call__(self, img):
         img = _as_float_img(img)
@@ -332,8 +328,7 @@ class RandomPerspective:
     def __init__(self, distortion=0.2, p=0.5, mode="bilinear", padding="zeros"):
         self.d = float(distortion)
         self.p = float(p)
-        self.mode = mode
-        self.padding = padding
+        self.mode, self.padding = _check_sampling(mode, padding)
 
     def __call__(self, img):
         img = _as_float_img(img)
@@ -454,9 +449,10 @@ class ColorJitter:
     brightness : float, default 0.0
         b is uniform in [-brightness, brightness].
     contrast : float, default 0.0
-        c is uniform in [1 - contrast, 1 + contrast].
+        c is uniform in [max(0, 1 - contrast), 1 + contrast]. 0 gives the mean of the channel,
+        and a factor below 0 would invert the image.
     saturation : float, default 0.0
-        s is uniform in [1 - saturation, 1 + saturation].
+        s is uniform in [max(0, 1 - saturation), 1 + saturation]. 0 gives a gray image.
     hue : float, default 0.0
         h is uniform in [-hue, hue]. 1 is half a turn.
     p : float, default 1.0
@@ -484,7 +480,7 @@ class ColorJitter:
 
         # contrast
         if self.c > 0:
-            factor = _uniform(1 - self.c, 1 + self.c)
+            factor = _uniform(max(0.0, 1 - self.c), 1 + self.c)
             mean = xp.mean(x, axis=(1,2), keepdims=True)
             x = (x - mean) * factor + mean
 
@@ -492,7 +488,7 @@ class ColorJitter:
         if x.shape[0] == 3:
             # grayscale for saturation
             if self.s > 0:
-                sf = _uniform(1 - self.s, 1 + self.s)
+                sf = _uniform(max(0.0, 1 - self.s), 1 + self.s)
                 gray = (0.2989*x[0] + 0.5870*x[1] + 0.1140*x[2])[None, :, :]
                 x = gray + sf * (x - gray)
 
@@ -670,15 +666,18 @@ class HistogramEqualize:
             )
 
         C, H, W = img.shape
-        # Bin b holds [b / bins, (b + 1) / bins), and the last one also the value 1. The same
-        # index counts the pixels and reads the result, so both always agree.
-        idx = (_clamp01(img) * self.bins).astype(xp.int64)
-        xp.minimum(idx, self.bins - 1, out=idx)
-        # Channel c uses the bins c * bins, .., (c + 1) * bins - 1, so one pass counts them all.
-        idx += self.bins * xp.arange(C)[:, None, None]
-        hist = xp.bincount(idx.ravel(), minlength=C * self.bins).reshape(C, self.bins)
-        cdf = xp.cumsum(hist, axis=1).astype(img.dtype) / (H * W)
-        return cdf.ravel()[idx]
+        out = xp.empty_like(img)
+        # One channel at a time. A single pass over all channels is faster on the GPU, but up to
+        # twice as slow on the CPU, where images from a dataset are.
+        for c in range(C):
+            x = _clamp01(img[c]).ravel()
+            # Bin b holds [b / bins, (b + 1) / bins), and the last one also the value 1. The
+            # same index counts the pixels and reads the result, so both always agree.
+            idx = xp.minimum((x * self.bins).astype(xp.int64), self.bins - 1)
+            hist = xp.bincount(idx, minlength=self.bins)
+            cdf = xp.cumsum(hist).astype(img.dtype) / (H * W)
+            out[c] = cdf[idx].reshape(H, W)
+        return out
 
 
 # --------------------------------------------
@@ -872,7 +871,9 @@ class RandomErasing:
     """
     Replace a random rectangle of the image, in all channels.
 
-    The network then cannot rely on a single part of an object.
+    The network then cannot rely on a single part of an object. A rectangle that does not fit
+    in the image is drawn again, up to 10 times in total. If none fits, the sides of the last
+    one are cut to the image, so the change always happens with the probability p.
 
     Parameters
     ----------
@@ -881,14 +882,22 @@ class RandomErasing:
     area : tuple of float, default (0.02, 0.2)
         Range of the share of the image that the rectangle covers.
     aspect : tuple of float, default (0.3, 3.3)
-        Range of height / width of the rectangle. Sides longer than the image are cut.
+        Range of height / width of the rectangle. The logarithm is uniform, so the ratios r and
+        1 / r are equally likely.
     value : float or "random", default "random"
         New value of the pixels, or "random" for uniform noise from [0, 1).
+
+    Raises
+    ------
+    ValueError
+        If aspect contains a value of 0 or less.
     """
     def __init__(self, p=0.25, area=(0.02, 0.2), aspect=(0.3, 3.3), value="random"):
         self.p = float(p)
         self.a0, self.a1 = float(area[0]), float(area[1])
         self.r0, self.r1 = float(aspect[0]), float(aspect[1])
+        if min(self.r0, self.r1) <= 0:
+            raise ValueError(f"aspect must contain only values above 0, got {aspect}")
         self.value = value
 
     def __call__(self, img):
@@ -898,10 +907,14 @@ class RandomErasing:
             return img
         C, H, W = img.shape
         A = H * W
-        target = _uniform(self.a0, self.a1) * A
-        ar = _uniform(self.r0, self.r1)
-        h = int(round(math.sqrt(target * ar)))
-        w = int(round(math.sqrt(target / ar)))
+        for _ in range(10):
+            target = _uniform(self.a0, self.a1) * A
+            ar = math.exp(_uniform(math.log(self.r0), math.log(self.r1)))
+            # h * w = target and h / w = ar
+            h = int(round(math.sqrt(target * ar)))
+            w = int(round(math.sqrt(target / ar)))
+            if h <= H and w <= W:
+                break
         h = max(1, min(h, H))
         w = max(1, min(w, W))
         y0 = _randint(0, H - h + 1)
@@ -935,10 +948,12 @@ class GridMask:
     p : float, default 0.2
         Probability of the change.
     d : tuple of int, default (16, 32)
-        Range of the period in pixels, both ends included.
+        Range of the period in pixels, both ends included. On a smaller image the period is
+        the shorter side, because a wider stripe could remove the whole image.
     ratio : float, default 0.5
         Width of a stripe as a share of d, i.e. the share of removed rows and of removed
-        columns, not of removed pixels. The width is rounded down to whole pixels.
+        columns, not of removed pixels. The width is rounded down to whole pixels. On an image
+        with one row or column it is therefore 0, and nothing is removed.
     """
     def __init__(self, p=0.2, d=(16, 32), ratio=0.5):
         self.p = float(p)
@@ -951,7 +966,7 @@ class GridMask:
         if _rand() >= self.p:
             return img
         C, H, W = img.shape
-        d = _randint(self.d0, self.d1 + 1)
+        d = min(_randint(self.d0, self.d1 + 1), H, W)
         l = int(d * self.ratio)
         y0 = _randint(0, d)
         x0 = _randint(0, d)
@@ -973,7 +988,8 @@ def mixup_batch(X, Y, alpha=0.2, num_classes=None):
     With one lambda ~ Beta(alpha, alpha) and one random permutation of the batch:
         X' = lambda X + (1 - lambda) X[perm]
         Y' = lambda Y + (1 - lambda) Y[perm]
-    Train with a loss that accepts soft labels.
+    CrossEntropy takes only class numbers. Train with KLDivergence()(softmax(logits), Y'), which
+    has the same gradient as the cross-entropy with the soft labels Y'.
 
     Args:
         X (array or Tensor): Batch (N, ...). uint8 is divided by 255.
@@ -1003,6 +1019,8 @@ def cutmix_batch(X, Y, alpha=1.0, num_classes=None):
     it. The labels therefore use the share of pixels that really stay:
         lambda = 1 - pasted pixels / (H W)
         Y' = lambda Y + (1 - lambda) Y[perm]
+    CrossEntropy takes only class numbers. Train with KLDivergence()(softmax(logits), Y'), which
+    has the same gradient as the cross-entropy with the soft labels Y'.
 
     Args:
         X (array or Tensor): Batch of images (N, C, H, W). uint8 is divided by 255.
@@ -1086,8 +1104,7 @@ class ElasticTransform:
         if self.sigma <= 0:
             raise ValueError(f"sigma must be above 0, got {sigma}")
         self.p = float(p)
-        self.mode = mode
-        self.padding = padding
+        self.mode, self.padding = _check_sampling(mode, padding)
 
     def __call__(self, img):
         img = _as_float_img(img)

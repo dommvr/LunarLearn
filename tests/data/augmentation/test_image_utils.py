@@ -64,7 +64,6 @@ def test_grid_sample_at_pixels(device, mode, padding):
     assert_image(actual, expected, device=device)
 
 
-@pytest.mark.xfail(strict=True, reason="K-830")
 @pytest.mark.parametrize("option", ["mode", "padding"])
 def test_unknown_sampling(lunar, option):
     """The helpers can be used without a transform, so they check the names on their own."""

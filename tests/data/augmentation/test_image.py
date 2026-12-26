@@ -314,7 +314,6 @@ SAMPLING = [
 ]
 
 
-@pytest.mark.xfail(strict=True, reason="K-830")
 @pytest.mark.parametrize(("name", "option"), SAMPLING)
 def test_unknown_sampling(lunar, name, option):
     """A misspelled name must not become another method without a word."""
@@ -714,9 +713,7 @@ def test_color_jitter(lunar, draws, fraction, channels):
     assert_image(ColorJitter(saturation=0.6)(img), expected)
 
 
-@pytest.mark.parametrize("strength", [
-    1.0, *(pytest.param(s, marks=pytest.mark.xfail(strict=True, reason="K-833")) for s in (1.5, 4.0)),
-])
+@pytest.mark.parametrize("strength", [1.0, 1.5, 4.0])
 def test_strong_color_jitter_never_inverts(lunar, draws, strength):
     """The factor ends at 0, which is the mean of the channel or the gray image."""
     img = image()
@@ -917,7 +914,6 @@ def _erased_sides(transform, size, n):
     return np.array(sides).T
 
 
-@pytest.mark.xfail(strict=True, reason="K-832")
 @pytest.mark.parametrize("cls", [RandomErasing, Cutout])
 def test_erasing_has_no_preferred_direction(lunar, cls):
     """With the ends 1/a and a, tall and wide rectangles are equally likely."""
@@ -932,9 +928,8 @@ def test_erasing_has_no_preferred_direction(lunar, cls):
 
 
 @pytest.mark.parametrize(("size", "area"), [
-    ((100, 100), (0.02, 0.2)), ((32, 32), (0.02, 0.2)),
-    pytest.param((24, 120), (0.1, 0.1), marks=pytest.mark.xfail(strict=True, reason="K-832")),
-    pytest.param((120, 24), (0.1, 0.1), marks=pytest.mark.xfail(strict=True, reason="K-832")),
+    ((100, 100), (0.02, 0.2)), ((32, 32), (0.02, 0.2)), ((24, 120), (0.1, 0.1)),
+    ((120, 24), (0.1, 0.1)),
 ], ids=str)
 def test_erasing_keeps_the_area_and_the_proportions(lunar, size, area):
     """
@@ -960,7 +955,6 @@ def test_erasing_where_nothing_fits(lunar):
     assert np.all(heights == 20) and np.all(widths == 5)  # sqrt(200 / 9) = 4.7
 
 
-@pytest.mark.xfail(strict=True, reason="K-832")
 @pytest.mark.parametrize("cls", [RandomErasing, Cutout])
 def test_erasing_with_a_wrong_aspect(lunar, cls):
     for aspect in ((0, 1), (-0.5, 2), (1, 0)):
@@ -1015,7 +1009,6 @@ def test_grid_mask_offsets_and_period(lunar):
     assert len(offsets) >= 12
 
 
-@pytest.mark.xfail(strict=True, reason="K-831")
 @pytest.mark.parametrize("size", [(8, 128), (128, 8), (16, 16), (2, 2), (3, 40)], ids=str)
 def test_grid_mask_never_removes_the_whole_image(lunar, size):
     """The period is at most the shorter side, so every side has a row or column that stays."""
@@ -1024,7 +1017,6 @@ def test_grid_mask_never_removes_the_whole_image(lunar, size):
     assert min(shares) > 0 and max(shares) < 1
 
 
-@pytest.mark.xfail(strict=True, reason="K-831")
 def test_grid_mask_on_an_image_with_one_row(lunar):
     """The stripe of the period 1 has the width int(ratio) = 0, so nothing is removed."""
     for size in ((1, 100), (100, 1), (1, 1)):
@@ -1032,7 +1024,6 @@ def test_grid_mask_on_an_image_with_one_row(lunar):
         assert_image(GridMask(p=1)(img), img)
 
 
-@pytest.mark.xfail(strict=True, reason="K-831")
 def test_grid_mask_limits_the_period_only_for_small_images(lunar):
     """A side equal to the period is not limited: the stripes are 16 of 32 pixels wide."""
     img = np.ones((1, 32, 50))

@@ -49,6 +49,14 @@ def _check_choice(name, value, allowed):
     return value
 
 
+def _check_sampling(mode, padding="zeros"):
+    """Return the arguments mode and padding of _grid_sample_chw after checking their names."""
+    return (
+        _check_choice("mode", mode, ("bilinear", "nearest")),
+        _check_choice("padding", padding, ("zeros", "border")),
+    )
+
+
 # ----------------------------
 # Image Helpers
 # ----------------------------
@@ -107,7 +115,11 @@ def _grid_sample_chw(img, grid_y, grid_x, mode="bilinear", padding="zeros"):
 
     Returns:
         array: Image (C, Hout, Wout).
+
+    Raises:
+        ValueError: If mode or padding has another value.
     """
+    _check_sampling(mode, padding)
     xp = backend.get_array_module(img, grid_y, grid_x)
     C, H, W = img.shape
 
