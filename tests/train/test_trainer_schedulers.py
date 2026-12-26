@@ -580,10 +580,6 @@ def test_resume_after_scheduler_assigned_during_training(tmp_path, owner, event)
 
 # Order of schedulers and registration by hand (K-694, K-695, D-152).
 
-_K694 = pytest.mark.xfail(strict=True, reason="K-694")
-_K695 = pytest.mark.xfail(strict=True, reason="K-695")
-_K696 = pytest.mark.xfail(strict=True, reason="K-696")
-
 _WARMUP = np.arange(1, 5) / 4  # LinearWarmup with 4 epochs: (epoch + 1) / 4.
 _COSINE = (1 + np.cos(np.pi * np.arange(4) / 5)) / 2  # CosineAnnealing: (1 + cos(pi * epoch / 5)) / 2.
 
@@ -611,9 +607,9 @@ def _holders(trainer, layer):
 
 # Trainer steps the schedulers of layers, then of parameters, then of the optimizer. The last one sets the rate.
 _PAIRS = [
-    pytest.param("optimizer", "layer", "optimizer", marks=_K694),
-    pytest.param("optimizer", "parameter", "optimizer", marks=_K694),
-    pytest.param("parameter", "layer", "parameter", marks=_K694),
+    ("optimizer", "layer", "optimizer"),
+    ("optimizer", "parameter", "optimizer"),
+    ("parameter", "layer", "parameter"),
     ("layer", "optimizer", "optimizer"),
     ("parameter", "optimizer", "optimizer"),
     ("layer", "parameter", "parameter"),
@@ -674,7 +670,6 @@ def test_resume_with_two_schedulers_of_one_attribute(tmp_path, first, second, la
     np.testing.assert_array_equal(other.b.data, layer.b.data)
 
 
-@_K694
 @pytest.mark.parametrize("synced", [False, True])
 def test_scheduler_order_is_fixed(synced):
     """The order follows the owners, then the registrations, for any order of assignments."""
@@ -700,7 +695,6 @@ def test_scheduler_order_is_fixed(synced):
         assert actual == [id(schedule) for schedule in schedules + manual]
 
 
-@_K694
 @pytest.mark.parametrize("synced", [False, True])
 def test_manual_scheduler_follows_owners(synced):
     trainer, layer = _classifier()
@@ -715,7 +709,7 @@ def test_manual_scheduler_follows_owners(synced):
     _check_rates(layer, data, _LR * _WARMUP)
 
 
-@pytest.mark.parametrize("synced", [False, pytest.param(True, marks=_K695)])
+@pytest.mark.parametrize("synced", [False, True])
 def test_manual_schedulers_keep_registration_order(synced):
     """The last registered scheduler sets the rate, also if an owner held it for some time."""
     trainer, layer = _classifier()
@@ -735,12 +729,11 @@ def test_manual_schedulers_keep_registration_order(synced):
     assert _epochs(first) == _epochs(last) == [0, 1, 2, 3]
 
 
-# With a new schedule at the owner, K-694 also puts the one registered by hand before it.
 @pytest.mark.parametrize(("order", "synced", "replacement"), [
     ("before", False, None), ("before", True, None), ("after", False, None),
-    pytest.param("after", True, None, marks=_K695),
-    pytest.param("before", False, "schedule", marks=_K694), pytest.param("before", True, "schedule", marks=_K694),
-    pytest.param("after", False, "schedule", marks=_K694), pytest.param("after", True, "schedule", marks=_K695),
+    ("after", True, None),
+    ("before", False, "schedule"), ("before", True, "schedule"),
+    ("after", False, "schedule"), ("after", True, "schedule"),
 ])
 @pytest.mark.parametrize("owner", ["optimizer", "layer", "parameter"])
 def test_manual_scheduler_outlives_owner(owner, order, synced, replacement):
@@ -762,7 +755,6 @@ def test_manual_scheduler_outlives_owner(owner, order, synced, replacement):
         assert _epochs(new) == [2, 3]
 
 
-@_K695
 def test_detached_manual_scheduler_is_not_dropped_by_saving():
     """It still runs but has no owner that would save it, so state_dict() must report it."""
     trainer, layer = _classifier()
@@ -776,7 +768,7 @@ def test_detached_manual_scheduler_is_not_dropped_by_saving():
     assert _epochs(manual) == [0, 1]
 
 
-@pytest.mark.parametrize("synced", [pytest.param(False, marks=_K695), True])
+@pytest.mark.parametrize("synced", [False, True])
 @pytest.mark.parametrize("owner", ["optimizer", "layer", "parameter"])
 def test_auto_register_all_is_not_manual(owner, synced):
     """Only register() keeps a scheduler after its owner drops it."""
@@ -798,7 +790,6 @@ def test_auto_register_all_is_not_manual(owner, synced):
     assert old not in trainer.scheduler_manager.schedulers
 
 
-@_K695
 @pytest.mark.parametrize("order", ["before", "after"])
 def test_manual_scheduler_outlives_owner_after_auto_register_all(order):
     trainer, layer = _classifier()
@@ -905,7 +896,6 @@ def _with_function_head(kind):
     return trainer, (first, last, inner), aux
 
 
-@_K696
 @pytest.mark.parametrize("kind", ["function", "method"])
 def test_function_head(kind):
     data = _data(6)

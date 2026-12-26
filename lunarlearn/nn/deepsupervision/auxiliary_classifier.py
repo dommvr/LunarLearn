@@ -6,7 +6,11 @@ class AuxiliaryClassifier(Module):
     """Compute weight * loss_fn(head(activations[level]), y).
 
     level is a layer name or integer position. head is a module or list
-    of layers mapping a batch of features to predictions. loss_fn takes
+    of layers mapping a batch of features to predictions. It may also be a
+    plain function, e.g. lambda x: layer(x), but Trainer does not see the
+    parameters or schedulers of layers used inside it: it does not update,
+    schedule or save them, and lunarlearn.save() rejects the function. Pass
+    the layer itself to train and save it. loss_fn takes
     predictions and targets and returns a scalar Tensor. The float weight
     defaults to 1.0 and may be updated by scheduler (default None).
     Supply the same loss_fn when resuming. It is omitted from state_dict().

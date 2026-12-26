@@ -68,7 +68,6 @@ class Trainer:
         self.grads_logger = None
 
         self.scheduler_manager = SchedulerManager(model, optimizer)
-        self._synced_schedulers = []
         self._sync_schedulers()
 
         # Initialize hooks dictionary
@@ -104,8 +103,8 @@ class Trainer:
         return ModuleList([self.model, self.deep_supervision])
 
     def _owned_schedulers(self):
-        """Return the schedulers currently attached to the optimizer, the model and the auxiliary
-        heads, including the layers and parameters of both."""
+        """Return the schedulers currently attached to the model, the optimizer and the auxiliary
+        heads, including the layers and parameters of both, in this fixed order."""
         owners = SchedulerManager(self.model, self.optimizer, self.deep_supervision)
         owners.auto_register_all()
         if self.deep_supervision is not None:
@@ -115,16 +114,11 @@ class Trainer:
     def _sync_schedulers(self):
         """Step the schedulers that the owners hold now and drop those they no longer hold.
 
-        A scheduler registered by hand has no owner that could replace it, so it stays.
+        Schedulers registered by hand stay and follow those of the owners. When several set
+        the same attribute, the last one wins, so the order must not depend on how often this
+        method runs. Otherwise saving a snapshot would change the learning rate (K-694).
         """
-        manager = self.scheduler_manager
-        owned = self._owned_schedulers()
-        kept, synced = {id(s) for s in owned}, {id(s) for s in self._synced_schedulers}
-        manual = {id(s) for s in manager.schedulers} - synced
-        manager.schedulers = [s for s in manager.schedulers if id(s) in kept | manual]
-        for scheduler in owned:
-            manager.register(scheduler)
-        self._synced_schedulers = [s for s in owned if id(s) not in manual]
+        self.scheduler_manager._set_owned(self._owned_schedulers())
 
     def _check_epoch_boundary(self):
         if self._epoch_running:
@@ -390,7 +384,13 @@ class Trainer:
         on_epoch_start. One assigned in on_train_start or on_epoch_start works
         from that epoch, and one assigned later, e.g. in on_batch_end or
         on_epoch_end, from the next. A replaced scheduler stops at the same
-        time. Schedulers added with scheduler_manager.register() stay registered.
+        time. Schedulers added with scheduler_manager.register() stay registered,
+        also after an owner that holds the same scheduler drops it.
+        If several schedulers set the same attribute, the last one wins. The order
+        is: layers, parameters, optimizer, auxiliary heads, then the schedulers
+        registered by hand in the order of registration.
+        Layers inside an auxiliary head that is a plain function are invisible
+        here: their parameters are not updated and their schedulers do not run.
 
         Each batch contributes one backward pass. Gradients are averaged over
         the actual number of batches in each group, including a short final

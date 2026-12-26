@@ -104,7 +104,6 @@ def test_register_and_discovery_keep_one_entry(order):
     second.step.assert_called_once_with(3)
 
 
-@pytest.mark.xfail(strict=True, reason="K-696")
 def test_head_without_modules_is_skipped(lunar):
     """Its classifier and the heads after it still have their schedulers collected."""
     layer = Dense(2)
