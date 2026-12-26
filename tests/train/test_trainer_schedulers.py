@@ -1,6 +1,7 @@
 """Compare the timing and effects of Trainer schedules with PyTorch CPU."""
 
 from functools import partial
+from itertools import permutations
 from unittest.mock import Mock
 
 import numpy as np
@@ -11,6 +12,7 @@ from torch.optim import lr_scheduler as ref
 
 import lunarlearn
 from lunarlearn.nn.container import Sequential
+from lunarlearn.nn.deepsupervision import AuxiliaryClassifier, DeepSupervision
 from lunarlearn.nn.layers.dense import Dense
 from lunarlearn.nn.layers.droppath import DropPath
 from lunarlearn.nn.loss import CrossEntropy
@@ -574,3 +576,383 @@ def test_resume_after_scheduler_assigned_during_training(tmp_path, owner, event)
     assert tail == rates[2:]
     np.testing.assert_array_equal(other.W.data, layer.W.data)
     np.testing.assert_array_equal(other.b.data, layer.b.data)
+
+
+# Order of schedulers and registration by hand (K-694, K-695, D-152).
+
+_K694 = pytest.mark.xfail(strict=True, reason="K-694")
+_K695 = pytest.mark.xfail(strict=True, reason="K-695")
+_K696 = pytest.mark.xfail(strict=True, reason="K-696")
+
+_WARMUP = np.arange(1, 5) / 4  # LinearWarmup with 4 epochs: (epoch + 1) / 4.
+_COSINE = (1 + np.cos(np.pi * np.arange(4) / 5)) / 2  # CosineAnnealing: (1 + cos(pi * epoch / 5)) / 2.
+
+
+def _cosine(target, attr):
+    schedule = s.CosineAnnealing(target, attr, max_epochs=5)
+    schedule.step = Mock(wraps=schedule.step)
+    return schedule
+
+
+def _check_rates(layer, data, rates):
+    """Compare the weights with torch SGD that uses the given learning rate in each epoch."""
+    x, y = map(to_torch, data)
+    w, b, opt = _reference()
+    for rate in rates:
+        opt.param_groups[0]["lr"] = rate
+        for batch in zip(x.split(3), y.split(3), strict=True):
+            _update(w, b, opt, [batch])
+    _check(layer, w, b)
+
+
+def _holders(trainer, layer):
+    return dict(optimizer=trainer.optimizer, layer=layer, parameter=layer.W)
+
+
+# Trainer steps the schedulers of layers, then of parameters, then of the optimizer. The last one sets the rate.
+_PAIRS = [
+    pytest.param("optimizer", "layer", "optimizer", marks=_K694),
+    pytest.param("optimizer", "parameter", "optimizer", marks=_K694),
+    pytest.param("parameter", "layer", "parameter", marks=_K694),
+    ("layer", "optimizer", "optimizer"),
+    ("parameter", "optimizer", "optimizer"),
+    ("layer", "parameter", "parameter"),
+]
+
+
+def _assign_two(trainer, layer, first, second):
+    """Give two owners a schedule of the learning rate: at the end of epoch 0 and the start of epoch 1."""
+    holders, optimizer = _holders(trainer, layer), trainer.optimizer
+    schedules = _warmup(optimizer, "learning_rate"), _cosine(optimizer, "learning_rate")
+    _once(trainer, "on_epoch_end", partial(setattr, holders[first], "scheduler", schedules[0]), 0)
+    _once(trainer, "on_epoch_start", partial(setattr, holders[second], "scheduler", schedules[1]), 1)
+    return schedules
+
+
+@pytest.mark.parametrize(("first", "second", "last"), _PAIRS)
+def test_two_schedulers_of_one_attribute(tmp_path, first, second, last):
+    data = _data(6)
+    expected = _LR * np.where(np.arange(4) == 0, 1, _WARMUP if last == first else _COSINE)
+    results = []
+    for saved in (False, True):
+        trainer, layer = _classifier()
+        schedules = _assign_two(trainer, layer, first, second)
+        rates = _epoch_rates(trainer)
+        if saved:
+            _save_every_epoch(trainer, tmp_path / "run.npz")
+        trainer.train(_loader(data), epochs=4, train_amp=False)
+        assert rates == pytest.approx(expected)
+        assert [_epochs(schedule) for schedule in schedules] == [[1, 2, 3]] * 2
+        _check_rates(layer, data, expected)
+        results.append((layer.W.data.copy(), layer.b.data.copy()))
+    for plain, with_saving in zip(*results, strict=True):
+        np.testing.assert_array_equal(with_saving, plain)
+
+
+@pytest.mark.parametrize(("first", "second", "last"), _PAIRS)
+def test_resume_with_two_schedulers_of_one_attribute(tmp_path, first, second, last):
+    data = _data(6)
+    trainer, layer = _classifier()
+    _assign_two(trainer, layer, first, second)
+    trainer.train(_loader(data), epochs=4, train_amp=False)
+
+    source, other = _classifier()
+    _assign_two(source, other, first, second)
+    path = tmp_path / "resume.npz"
+    _save_every_epoch(source, path)
+    source.train(_loader(data), epochs=2, train_amp=False)
+
+    resumed, other = _classifier()
+    holders, optimizer = _holders(resumed, other), resumed.optimizer
+    holders[first].scheduler = _warmup(optimizer, "learning_rate")
+    holders[second].scheduler = _cosine(optimizer, "learning_rate")
+    resumed.load_state_dict(lunarlearn.load(path))
+    rates = _epoch_rates(resumed)
+    resumed.train(_loader(data), epochs=4, train_amp=False)
+    assert rates == pytest.approx(_LR * (_WARMUP if last == first else _COSINE)[2:])
+    np.testing.assert_array_equal(other.W.data, layer.W.data)
+    np.testing.assert_array_equal(other.b.data, layer.b.data)
+
+
+@_K694
+@pytest.mark.parametrize("synced", [False, True])
+def test_scheduler_order_is_fixed(synced):
+    """The order follows the owners, then the registrations, for any order of assignments."""
+    for order in list(permutations(range(6)))[::97]:
+        trainer, layer = _classifier()
+        head = Dense(3)
+        head.initialize((3,))
+        aux = AuxiliaryClassifier(0, head, CrossEntropy(eps=0))
+        trainer.deep_supervision = DeepSupervision()
+        trainer.deep_supervision.add(aux)
+        manual = [_warmup(trainer.optimizer, "learning_rate") for _ in range(2)]
+        owners = [(layer, "scheduler"), (layer.W, "scheduler"), (trainer.optimizer, "scheduler"),
+                  (aux, "scheduler"), (head.W, "scheduler"), (trainer.deep_supervision, "global_scheduler")]
+        schedules = [_warmup(trainer.optimizer, "learning_rate") for _ in owners]
+        trainer.scheduler_manager.register(manual[0])
+        for i in order:
+            setattr(*owners[i], schedules[i])
+            if synced:
+                trainer.train([], epochs=0)  # Only synchronizes.
+        trainer.scheduler_manager.register(manual[1])
+        trainer.train([], epochs=0)
+        actual = [id(schedule) for schedule in trainer.scheduler_manager.schedulers]
+        assert actual == [id(schedule) for schedule in schedules + manual]
+
+
+@_K694
+@pytest.mark.parametrize("synced", [False, True])
+def test_manual_scheduler_follows_owners(synced):
+    trainer, layer = _classifier()
+    trainer.scheduler_manager.register(_warmup(trainer.optimizer, "learning_rate"))
+    if synced:
+        trainer.train([], epochs=0)
+    trainer.optimizer.scheduler = _cosine(trainer.optimizer, "learning_rate")
+    rates = _epoch_rates(trainer)
+    data = _data(6)
+    trainer.train(_loader(data), epochs=4, train_amp=False)
+    assert rates == pytest.approx(_LR * _WARMUP)
+    _check_rates(layer, data, _LR * _WARMUP)
+
+
+@pytest.mark.parametrize("synced", [False, pytest.param(True, marks=_K695)])
+def test_manual_schedulers_keep_registration_order(synced):
+    """The last registered scheduler sets the rate, also if an owner held it for some time."""
+    trainer, layer = _classifier()
+    manager, optimizer = trainer.scheduler_manager, trainer.optimizer
+    first, last = _cosine(optimizer, "learning_rate"), _warmup(optimizer, "learning_rate")
+    layer.scheduler = last
+    if synced:
+        trainer.train([], epochs=0)
+    manager.register(first)
+    manager.register(last)
+    if synced:
+        trainer.train([], epochs=0)
+    layer.scheduler = None
+    rates = _epoch_rates(trainer)
+    trainer.train(_loader(_data(6)), epochs=4, train_amp=False)
+    assert rates == pytest.approx(_LR * _WARMUP)
+    assert _epochs(first) == _epochs(last) == [0, 1, 2, 3]
+
+
+# With a new schedule at the owner, K-694 also puts the one registered by hand before it.
+@pytest.mark.parametrize(("order", "synced", "replacement"), [
+    ("before", False, None), ("before", True, None), ("after", False, None),
+    pytest.param("after", True, None, marks=_K695),
+    pytest.param("before", False, "schedule", marks=_K694), pytest.param("before", True, "schedule", marks=_K694),
+    pytest.param("after", False, "schedule", marks=_K694), pytest.param("after", True, "schedule", marks=_K695),
+])
+@pytest.mark.parametrize("owner", ["optimizer", "layer", "parameter"])
+def test_manual_scheduler_outlives_owner(owner, order, synced, replacement):
+    trainer, _, target, attr = _owned(owner)
+    base = float(getattr(target, attr))
+    manual = _warmup(target, attr)
+    actions = [partial(trainer.scheduler_manager.register, manual), partial(setattr, target, "scheduler", manual)]
+    for action in actions if order == "before" else actions[::-1]:
+        action()
+        if synced:
+            trainer.train([], epochs=0)
+    rates = _recorded_rates(trainer, target, attr)
+    trainer.train(_loader(_data(6)), epochs=2, train_amp=False)
+    new = target.scheduler = _cosine(target, attr) if replacement else None
+    trainer.train(_loader(_data(6)), epochs=4, train_amp=False)
+    assert _epochs(manual) == [0, 1, 2, 3]
+    assert rates == pytest.approx(base * _WARMUP)
+    if new is not None:
+        assert _epochs(new) == [2, 3]
+
+
+@_K695
+def test_detached_manual_scheduler_is_not_dropped_by_saving():
+    """It still runs but has no owner that would save it, so state_dict() must report it."""
+    trainer, layer = _classifier()
+    manual = layer.scheduler = _warmup(layer, "lr_scale")
+    trainer.state_dict()
+    trainer.scheduler_manager.register(manual)
+    layer.scheduler = None
+    with pytest.raises(ValueError, match="without an owner"):
+        trainer.state_dict()
+    trainer.train(_loader(_data(6)), epochs=2, train_amp=False)
+    assert _epochs(manual) == [0, 1]
+
+
+@pytest.mark.parametrize("synced", [pytest.param(False, marks=_K695), True])
+@pytest.mark.parametrize("owner", ["optimizer", "layer", "parameter"])
+def test_auto_register_all_is_not_manual(owner, synced):
+    """Only register() keeps a scheduler after its owner drops it."""
+    trainer, _, target, attr = _owned(owner)
+    initial = getattr(target, attr)
+    base = float(initial)
+    old = target.scheduler = _warmup(target, attr)
+    if synced:
+        trainer.train([], epochs=0)
+    trainer.scheduler_manager.auto_register_all()
+    rates = _recorded_rates(trainer, target, attr)
+    trainer.train(_loader(_data(6)), epochs=2, train_amp=False)
+    setattr(target, attr, initial)
+    new = target.scheduler = _cosine(target, attr)
+    trainer.train(_loader(_data(6)), epochs=4, train_amp=False)
+    assert _epochs(old) == [0, 1]
+    assert _epochs(new) == [2, 3]
+    assert rates == pytest.approx(base * np.array([*_WARMUP[:2], *_COSINE[2:]]))
+    assert old not in trainer.scheduler_manager.schedulers
+
+
+@_K695
+@pytest.mark.parametrize("order", ["before", "after"])
+def test_manual_scheduler_outlives_owner_after_auto_register_all(order):
+    trainer, layer = _classifier()
+    manager = trainer.scheduler_manager
+    manual = layer.scheduler = _warmup(layer, "lr_scale")
+    trainer.train([], epochs=0)
+    for register in (lambda: manager.register(manual), manager.auto_register_all)[::1 if order == "before" else -1]:
+        register()
+    layer.scheduler = None
+    trainer.train(_loader(_data(6)), epochs=2, train_amp=False)
+    assert _epochs(manual) == [0, 1]
+
+
+def test_manual_scheduler_removed_from_list():
+    """There is no unregister(), so removing a scheduler from the list has to stop it for good."""
+    trainer, layer = _classifier()
+    manual = _warmup(layer, "lr_scale")
+    trainer.scheduler_manager.register(manual)
+    trainer.train(_loader(_data(6)), epochs=1, train_amp=False)
+    trainer.scheduler_manager.schedulers.remove(manual)
+    trainer.train(_loader(_data(6)), epochs=3, train_amp=False)
+    assert _epochs(manual) == [0]
+
+
+# One scheduler with several owners and a registration by hand.
+
+@pytest.mark.parametrize("registered", [None, "before", "after"])
+@pytest.mark.parametrize("kind", ["epoch", "step", "metric"])
+def test_shared_scheduler_steps_once(tmp_path, kind, registered):
+    # The model learns class 0, so the loss on labels of class 1 grows and each metric lowers the rate.
+    data = np.ones((9, 2)), np.zeros(9, dtype=np.int64)
+    val = np.ones((4, 2)), np.ones(4, dtype=np.int64)
+
+    def build():
+        trainer, layer = _classifier()
+        trainer.gradient_options["accumulation_steps"] = 2  # Three batches make two updates per epoch.
+        optimizer, manager = trainer.optimizer, trainer.scheduler_manager
+        if kind == "epoch":
+            schedule = _cosine(optimizer, "learning_rate")
+        elif kind == "step":
+            schedule = s.Noam(optimizer, "learning_rate", model_dim=16, warmup_steps=4)
+        else:
+            schedule = s.ReduceLROnPlateau(optimizer, "learning_rate", patience=0, factor=0.5, threshold=0.)
+        schedule.step = Mock(wraps=schedule.step)
+        if registered == "before":
+            manager.register(schedule)
+        for owner in _holders(trainer, layer).values():
+            owner.scheduler = schedule
+        if registered == "after":
+            trainer.train([], epochs=0)
+            manager.register(schedule)
+        manager.auto_register_all()
+        rates = []
+        trainer.register_hook("on_batch_end", lambda trainer, **kw: rates.append(float(trainer.optimizer.learning_rate)))
+        return trainer, layer, schedule, rates
+
+    def run(trainer, epochs):
+        trainer.train(_loader(data), _loader(val), epochs=epochs, train_amp=False, eval_amp=False)
+
+    trainer, layer, schedule, rates = build()
+    run(trainer, 4)
+    metrics = [record["val_loss"] for record in trainer.history.records]
+    assert metrics == sorted(metrics)
+    steps = dict(epoch=[0, 1, 2, 3], step=list(range(8)), metric=metrics)[kind]
+    assert _epochs(schedule) == steps
+    if kind == "epoch":
+        expected = np.repeat(_LR * _COSINE, 3)
+    elif kind == "step":
+        # Noam: 16**-0.5 * min((i + 1) * 4**-1.5, (i + 1)**-0.5) at the update i of batches (0, 1) and (2,).
+        noam = [min((i + 1) / 8, (i + 1) ** -0.5) / 4 for i in range(8)]
+        expected = np.repeat(noam, [2, 1] * 4)
+    else:
+        expected = np.repeat(_LR * np.array([1, 1, 0.5, 0.25]), 3)
+    assert rates == pytest.approx(expected)
+
+    path = tmp_path / "shared.npz"
+    source, _, _, _ = build()
+    _save_every_epoch(source, path)
+    run(source, 2)
+    resumed, other, schedule, tail = build()
+    resumed.load_state_dict(lunarlearn.load(path))
+    run(resumed, 4)
+    assert _epochs(schedule) == steps[len(steps) // 2:]
+    assert tail == rates[6:]
+    np.testing.assert_array_equal(other.W.data, layer.W.data)
+    np.testing.assert_array_equal(other.b.data, layer.b.data)
+
+
+# Auxiliary heads that are plain functions (K-696).
+
+def _with_function_head(kind):
+    first, last, inner = Dense(4, activation="tanh"), Dense(3), Dense(3)
+    rng = np.random.default_rng(7)
+    for layer, inputs in ((first, 2), (last, 4), (inner, 4)):
+        layer.initialize((inputs,))
+        layer.W.data[...] = rng.normal(size=layer.W.shape)
+        layer.b.data[...] = rng.normal(size=layer.b.shape)
+    trainer = Trainer(Sequential(first, last), SGD(learning_rate=_LR), CrossEntropy(eps=0))
+    head = dict(function=lambda x: inner(x), method=inner.forward)[kind]
+    aux = AuxiliaryClassifier(0, head, CrossEntropy(eps=0), weight=0.8)
+    aux.scheduler = _warmup(aux, "weight")
+    trainer.deep_supervision = DeepSupervision(global_weight=0.5)
+    trainer.deep_supervision.add(aux)
+    return trainer, (first, last, inner), aux
+
+
+@_K696
+@pytest.mark.parametrize("kind", ["function", "method"])
+def test_function_head(kind):
+    data = _data(6)
+    x, y = map(to_torch, data)
+    trainer, layers, aux = _with_function_head(kind)
+    first, last, inner = layers
+    # Trainer cannot see the layer inside the function, so it neither schedules nor updates it.
+    inner.scheduler = _warmup(inner, "lr_scale")
+    w1, b1, w2, b2 = params = [to_torch(p, requires_grad=True) for layer in (first, last) for p in (layer.W, layer.b)]
+    fixed = [to_torch(p) for p in (inner.W, inner.b)]
+    opt = torch.optim.SGD(params, lr=_LR)
+    grads, step = [], trainer.optimizer.step
+
+    def record(parameters):
+        grads.append([p.grad.copy() for layer in (first, last) for p in (layer.W, layer.b)])
+        step(parameters)
+
+    trainer.optimizer.step = record
+    trainer.train(_loader(data), epochs=3, train_amp=False)
+    expected_losses, i = [], 0
+    for factor in _WARMUP[:3]:
+        losses = []
+        for inputs, labels in zip(x.split(3), y.split(3), strict=True):
+            opt.zero_grad()
+            hidden = torch.tanh(F.linear(inputs, w1, b1.flatten()))
+            loss = F.cross_entropy(F.linear(hidden, w2, b2.flatten()), labels)
+            loss = loss + 0.5 * 0.8 * factor * F.cross_entropy(F.linear(hidden, fixed[0], fixed[1].flatten()), labels)
+            loss.backward()
+            for actual, param in zip(grads[i], params, strict=True):
+                assert_close_torch(actual, param.grad)
+            opt.step()
+            losses.append(loss.item())
+            i += 1
+        expected_losses.append(np.mean(losses))
+    assert len(grads) == i
+    assert [record["loss"] for record in trainer.history.records] == pytest.approx(expected_losses)
+    for actual, param in zip([p for layer in (first, last) for p in (layer.W, layer.b)], params, strict=True):
+        assert_close_torch(actual.data, param)
+    for actual, param in zip((inner.W, inner.b), fixed, strict=True):
+        assert_close_torch(actual.data, param)
+    assert _epochs(aux.scheduler) == [0, 1, 2] and _epochs(inner.scheduler) == []
+
+    source, _, _ = _with_function_head(kind)
+    source.train(_loader(data), epochs=2, train_amp=False)
+    resumed, others, _ = _with_function_head(kind)
+    resumed.load_state_dict(source.state_dict())  # lunarlearn.save() rejects the function (K-914).
+    resumed.train(_loader(data), epochs=3, train_amp=False)
+    for actual, expected in zip(others, layers, strict=True):
+        np.testing.assert_array_equal(actual.W.data, expected.W.data)
+        np.testing.assert_array_equal(actual.b.data, expected.b.data)

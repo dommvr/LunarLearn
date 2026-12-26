@@ -86,3 +86,31 @@ def test_optimizer_step_dispatch(mode):
     manager.step(batch=0)
     manager.step(batch=4)
     assert [call.args for call in scheduler.step.call_args_list] == [(0,), (4,)]
+
+
+@pytest.mark.parametrize("order", ["before", "after"])
+def test_register_and_discovery_keep_one_entry(order):
+    first, second = Mock(mode="epoch"), Mock(mode="epoch")
+    manager = SchedulerManager(optimizer=SimpleNamespace(scheduler=first))
+    actions = [lambda: manager.register(first), manager.auto_register_all]
+    for action in actions if order == "before" else actions[::-1]:
+        action()
+    manager.register(second)
+    manager.register(second)
+    manager.register(None)
+    assert manager.schedulers == [first, second]
+    manager.step(epoch=3)
+    first.step.assert_called_once_with(3)
+    second.step.assert_called_once_with(3)
+
+
+@pytest.mark.xfail(strict=True, reason="K-696")
+def test_head_without_modules_is_skipped(lunar):
+    """Its classifier and the heads after it still have their schedulers collected."""
+    layer = Dense(2)
+    layer.initialize((3,))
+    layer.scheduler, own = Mock(mode="epoch"), Mock(mode="epoch")
+    classifiers = [SimpleNamespace(scheduler=own, head=lambda x: x), SimpleNamespace(scheduler=None, head=layer)]
+    manager = SchedulerManager(deep_supervision=SimpleNamespace(classifiers=classifiers))
+    manager.auto_register_all()
+    assert manager.schedulers == [own, layer.scheduler]
