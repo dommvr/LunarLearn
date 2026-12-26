@@ -1868,11 +1868,9 @@ def load_oxford_iiit_pet(
     # Build X, y in the most useful shapes
     X = []
     if task == "classification":
-        y = np.zeros((len(ds),), dtype=np.int64)
-        for i in range(len(ds)):
-            s = ds[i]
-            X.append(s["image_path"])
-            y[i] = int(s["label"])
+        # Labels already follow the shuffled IDs. Avoid a sample dict and scalar array per image.
+        X = [os.path.join(ds.img_dir, image_id + ".jpg") for image_id in ds.ids]
+        y = ds.labels
         if return_X_y:
             return X, y
         return DatasetBundle(X=X, y=y, description=f"Oxford-IIIT Pet ({subset}, classification)")
