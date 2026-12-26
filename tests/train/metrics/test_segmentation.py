@@ -55,7 +55,6 @@ def test_masks(lunar, device, name, score, case):
 
 
 @pytest.mark.parametrize("name", ["IoU", "DiceCoefficient"])
-@pytest.mark.xfail(strict=True, reason="K-916")
 def test_pixel_rows(name):
     from lunarlearn.train import metrics
 

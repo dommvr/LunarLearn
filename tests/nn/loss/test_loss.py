@@ -37,7 +37,6 @@ def _assert_loss_and_backward(actual, expected, *inputs):
 
 
 @pytest.mark.parametrize("ignored", [np.array(1), np.int64(1)])
-@pytest.mark.xfail(strict=True, reason="K-917")
 def test_cross_entropy_integer_ignore_index(ignored):
     loss = CrossEntropy(ignore_index=ignored)
     assert type(loss.ignore_index) is int
@@ -45,7 +44,6 @@ def test_cross_entropy_integer_ignore_index(ignored):
 
 
 @pytest.mark.parametrize("ignored", [1.5, True, np.array([1])])
-@pytest.mark.xfail(strict=True, reason="K-917")
 def test_cross_entropy_invalid_ignore_index(ignored):
     with pytest.raises(TypeError):
         CrossEntropy(ignore_index=ignored)

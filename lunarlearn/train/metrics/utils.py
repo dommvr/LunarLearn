@@ -104,6 +104,10 @@ class _MaskMetric(_DecisionMetric):
         t = targets.data if isinstance(targets, Tensor) else targets
         xp = backend.get_array_module(p, t)
 
+        # Trainer passes one row per counted pixel. Treat each as a 1x1 image.
+        if p.ndim == 2 and t.shape == p.shape[:1]:
+            p, t = p[:, :, None, None], t[:, None, None]
+
         logits = p.ndim == 4 and t.shape == (p.shape[0], *p.shape[2:])
         if logits:
             # Broadcast class IDs over pixels, including channels never predicted.
@@ -112,7 +116,8 @@ class _MaskMetric(_DecisionMetric):
             actual = t[:, None] == classes
         else:
             if p.shape != t.shape or p.ndim not in (3, 4):
-                raise ValueError(f"Expected matching masks or (N,C,H,W) logits and (N,H,W) labels, "
+                raise ValueError(f"Expected matching masks, (N,C,H,W) logits and (N,H,W) labels, "
+                                 f"or (M,C) pixel logits and (M,) labels, "
                                  f"got {p.shape} and {t.shape}")
             if p.ndim == 3:
                 # Binary masks score only the foreground.

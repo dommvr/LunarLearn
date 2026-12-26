@@ -470,7 +470,6 @@ def test_unrelated_loss_attributes(attributes):
     assert result == pytest.approx({"loss": expected_loss, "acc": expected_acc, "micro": expected_acc})
 
 
-@pytest.mark.xfail(strict=True, reason="K-916")
 @pytest.mark.parametrize("ignored", [None, 255, pytest.param(255, marks=pytest.mark.gpu, id="gpu")])
 def test_pixel_metrics(ignored, request):
     if request.node.get_closest_marker("gpu"):
@@ -503,7 +502,7 @@ def test_pixel_metrics(ignored, request):
     assert {k: result[k] for k in expected} == pytest.approx(expected, abs=1e-12)
 
 
-@pytest.mark.parametrize("ignored", [1, np.int64(1), pytest.param(np.array(1), marks=pytest.mark.xfail(strict=True, reason="K-917"))])
+@pytest.mark.parametrize("ignored", [1, np.int64(1), np.array(1)])
 def test_ignore_index_history(ignored):
     scores = np.array([[3., 0.], [2., 0.], [0., 1.], [2., 0.]])
     labels = np.array([0, 1, 0, 0], dtype=np.int64)

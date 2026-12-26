@@ -158,6 +158,8 @@ class CrossEntropy(BaseLoss):
             probability that is divided evenly among all classes. Defaults to 0.
 
     Raises:
+        TypeError: If a non-None ``ignore_index`` is not a single integer
+            or is a boolean. The constructor stores valid integers as Python ints.
         ValueError: If ``label_smoothing`` is outside [0, 1].
 
     Example:
@@ -187,7 +189,7 @@ class CrossEntropy(BaseLoss):
             raise ValueError(f"Expected 0 <= label_smoothing <= 1, got {label_smoothing}")
         self.axis = axis
         self.eps = eps
-        self.ignore_index = ignore_index
+        self.ignore_index = ops._integer(ignore_index, "ignore_index")
         self.label_smoothing = label_smoothing
 
     def forward(self, predictions: Tensor, targets: Tensor) -> Tensor:
