@@ -249,7 +249,7 @@ W zadaniach N, T+N, F i E przyspiesz też kod, którego dotyczy zadanie, jeśli 
 - **Granice.** Zmiana jest lokalna, nie rusza publicznego API ani testów, a kod zostaje co najmniej tak samo czytelny. Komentarz wyjaśnia matematykę
   i to, dlaczego tak jest szybciej. Zachowaj wybór przy remisach, kolejność losowań i przypadki brzegowe. Różnice zaokrągleń są dozwolone
   w tolerancji testów. Sprawdź też pamięć: jedna duża operacja nie może tworzyć tablicy, która nie zmieści się przy realnych danych.
-- **Pomiar** przed i po, na CPU i GPU, skryptem poza repo (mediana z kilku powtórzeń, na GPU z synchronizacją). Zmiana zostaje, gdy na CPU albo GPU
+- **Pomiar** przed i po, na CPU i GPU, przez `scripts/compare.py` (wiele procesów na wersję, bo jeden myli, D-192). Liczy się tylko różnica oznaczona `clear`. Zmiana zostaje, gdy na CPU albo GPU
   skraca czas o co najmniej ok. 20%, a na drugim urządzeniu nie wydłuża go o ponad 3%. Tabelę przed/po z urządzeniem i wersją kodu zapisz w STATUS.md. Bez zysku cofnij zmianę i zapisz to jednym zdaniem.
 - **Zapisz jako `Z-xxx`, zamiast robić:** zmianę wielu plików lub struktury klas, własne kernele (F8), zmianę wyników przy tym samym ziarnie
   oraz optymalizacje w `core/`, `amp/` i `Trainer`, których prompt nie wymienia (od nich zależy cała biblioteka, a zmierzyło je F4.10).

@@ -674,7 +674,7 @@ Tej linii nie wklejasz do agenta — mówi Tobie, gdzie i z jakim effortem uruch
 **Agent · effort:** Codex · high
 
 ```text
-Zadanie {ID} (typ T — tylko testy). Przeczytaj docs/STATUS.md i opis zadania {ID} w docs/PLAN.md.
+Zadanie {ID} (typ T — tylko testy). Kontekst: `python scripts/context.py status:1/intro plan:{ID} "plan:Faza F{n}/intro" plan:5.1 --refs`.
 Zakres: {moduły/pliki}. Wyrocznia: {torch / sklearn / gradient numeryczny / wzór}.
 
 1. Przeczytaj kod z zakresu i ustal publiczne API do przetestowania.
@@ -687,11 +687,12 @@ Zakres: {moduły/pliki}. Wyrocznia: {torch / sklearn / gradient numeryczny / wz�
    (plik:linia, objaw, przyczyna) — jeden K na jedną przyczynę, nie na test — i oznacz testy
    @pytest.mark.xfail(strict=True, reason="K-xxx"). Zanim oznaczysz xfail, upewnij się niezależnie,
    że to kod, a nie test, jest błędny.
-   4a. Kontrola czułości: na kopii pakietu poza repo zepsuj po kolei kilka kluczowych linii (znak, oś, stała, pominięty krok)
-   i sprawdź, że testy padają. Zmiana, której żaden test nie wykrywa, oznacza brakujący test. Listę zmian podaj w raporcie.
+   4a. Kontrola czułości przez `python scripts/mutate.py uszkodzenia.toml` (plik poza repo, format w `--help`): kilka kluczowych linii (znak, oś, stała,
+   pominięty krok). Gdy błędy mają jeszcze xfail, podaj tymczasowe poprawki przez `--patch`, a dla testów GPU dodaj `--gpu`.
+   Wykryciem jest tylko `detected`. `NOT DETECTED` oznacza brakujący test. Listę zmian podaj w raporcie.
 5. Jeśli > ~30% testów pada z jednej nowej przyczyny — zatrzymaj się i zgłoś to, zamiast pisać dalej. Nie dotyczy to K
    wymienionych w prompcie: przypadki, które zasłaniają, sprawdź na kopii z tymczasową poprawką.
-6. Zaktualizuj STATUS.md, zacommituj, raport wg AGENTS.md §7 + tabela: grupa testów → wynik → K-xxx.
+6. `python scripts/check.py full`, STATUS.md, commit, raport wg AGENTS.md §7 + tabela: grupa testów → wynik → K-xxx.
 ```
 
 ### 5.2. N — naprawa
@@ -699,7 +700,7 @@ Zakres: {moduły/pliki}. Wyrocznia: {torch / sklearn / gradient numeryczny / wz�
 **Agent · effort:** Codex · high
 
 ```text
-Zadanie {ID}N (typ N — naprawa). Przeczytaj docs/STATUS.md i opis zadania {ID} w docs/PLAN.md.
+Zadanie {ID}N (typ N — naprawa). Kontekst: `python scripts/context.py status:1/intro plan:{ID}N "plan:Faza F{n}/intro" plan:5.2 --refs`.
 Napraw: {lista K-xxx | wszystkie xfaile w tests/...}. Zakres zmian: {pliki/katalogi}.
 
 Zasady:
@@ -714,8 +715,9 @@ Zasady:
   Docstringi i komentarze po angielsku (AGENTS.md §6.2): uzupełnij je w kodzie, który naprawiasz.
 - W opisie commita wyjaśnij dla każdego K: na czym polegał błąd, dlaczego dawał zły wynik
   (z matematyką, jeśli dotyczy), co zmieniłeś.
-- Po naprawie, w osobnym commicie: drobne optymalizacje kodu z zakresu według AGENTS.md §6.1a (D-147), z pomiarem przed i po.
-Na koniec: pełny szybki zestaw `pytest`, `ruff check`, STATUS.md (K → naprawione + sha, poziomy modułów),
+- Po naprawie, w osobnym commicie: drobne optymalizacje kodu z zakresu według AGENTS.md §6.1a (D-147), z pomiarem przed i po
+  przez `scripts/compare.py`. Liczy się tylko różnica oznaczona `clear`.
+Na koniec: `python scripts/check.py full`, STATUS.md (K → naprawione + sha, poziomy modułów),
 commit, raport wg AGENTS.md §7.
 ```
 
@@ -725,7 +727,7 @@ commit, raport wg AGENTS.md §7.
 zmiana wielu rodzin klas) — oznacz ją [PLAN] i zrób jako P + E (§5.7, §5.8).
 
 ```text
-Zadanie {ID} (typ F — nowa funkcja). Przeczytaj docs/STATUS.md i opis zadania w docs/PLAN.md.
+Zadanie {ID} (typ F — nowa funkcja). Kontekst: `python scripts/context.py status:1/intro plan:{ID} "plan:Faza F{n}/intro" plan:5.3 --refs`.
 Funkcja: {opis, oczekiwane API w stylu PyTorcha, gdzie ma mieszkać}.
 
 1. Sprawdź, co już istnieje w repo (częściowa implementacja, klasa bazowa, pomocnik, podobna klasa
@@ -734,8 +736,8 @@ Funkcja: {opis, oczekiwane API w stylu PyTorcha, gdzie ma mieszkać}.
 2. Po akceptacji: napisz testy z wyrocznią ({torch/wzór/...}) → commit „{ID}: tests”.
 3. Zaimplementuj czytelnie, w stylu sąsiednich plików, z angielskim docstringiem (wzór, kształty, przykład)
    i komentarzami (AGENTS.md §6.2) → testy zielone → commit „{ID}: implement”.
-   Potem drobne optymalizacje według AGENTS.md §6.1a (D-147), z pomiarem, w osobnym commicie.
-4. Eksport w __init__.py, STATUS.md, raport wg AGENTS.md §7.
+   Potem drobne optymalizacje według AGENTS.md §6.1a (D-147), z pomiarem przez `scripts/compare.py`, w osobnym commicie.
+4. Eksport w __init__.py, `python scripts/check.py full` przed commitem z kodem, STATUS.md, raport wg AGENTS.md §7.
 ```
 
 ### 5.4. C — przegląd krzyżowy (uruchom w drugim agencie)
@@ -745,25 +747,25 @@ Funkcja: {opis, oczekiwane API w stylu PyTorcha, gdzie ma mieszkać}.
 ```text
 Zrób przegląd zmian {ostatniego commita | zakresu <sha>..HEAD} na gałęzi rework. Zmiany napisał inny agent.
 Nie zmieniaj kodu biblioteki ani istniejących testów. Możesz uruchamiać testy i tymczasowe skrypty poza repo.
-Kontekst: AGENTS.md, docs/STATUS.md, zadanie {ID} w docs/PLAN.md.
+Kontekst: AGENTS.md i `python scripts/context.py status:1/intro plan:{ID} "plan:Faza F{n}/intro" plan:5.4 --refs`, a sekcja {ID} w STATUS.md przez `status:{ID}`.
 Sprawdź:
 1. Testy. Czy porównują z niezależną wyrocznią, a nie z wynikiem testowanego kodu? Czy tolerancje są uzasadnione? Czy czegoś ważnego
-   nie pominięto (backward, broadcasting, argumenty opcjonalne)? Na kopii poza repo wprowadź zmiany z kontroli czułości w prompcie T
-   i kilka własnych. Każda musi dać porażkę. Czy diff testów w zadaniu N to wyłącznie usunięte markery xfail?
+   nie pominięto (backward, broadcasting, argumenty opcjonalne)? Przez `scripts/mutate.py` wprowadź zmiany z kontroli czułości w prompcie T
+   i kilka własnych. Każda musi mieć wynik `detected`. Czy diff testów w zadaniu N to wyłącznie usunięte markery xfail?
 2. Naprawy. Czy są poprawne matematycznie i usuwają przyczynę (a nie maskują: try/except, przypadki specjalne pod test, poluzowane
    tolerancje)?
 3. Zakres. Czy zmiany wychodzą poza zadanie albo zmieniają publiczne API bez wpisu w STATUS.md? Czy K naprawione częściowo mówią,
    co zostaje i w którym zadaniu?
 4. Opis commita. Czy poprawnie wyjaśnia błąd i matematykę?
 5. Optymalizacje (AGENTS.md §6.1a, D-147). Czy wynik jest ten sam co przed zmianą, także przy remisach, pustych grupach i stałym ziarnie? Czy kod jest dalej czytelny,
-   pamięć nie rośnie ponad miarę, a pomiar z STATUS.md da się powtórzyć? Czy w zakresie został łatwy zysk, którego autor nie wymienił? Zgłoś go jako Z.
+   pamięć nie rośnie ponad miarę, a pomiar z STATUS.md da się powtórzyć przez `scripts/compare.py` z wynikiem `clear`? Czy w zakresie został łatwy zysk, którego autor nie wymienił? Zgłoś go jako Z.
 
 Dopisywanie testów (D-076). Jeśli zepsuta wersja przechodzi testy albo brakuje ważnego przypadku, dopisz brakujący test. Warunki:
 - test przechodzi na obecnym kodzie i pada na uszkodzeniu, które ma wykrywać;
 - istniejących testów nie zmieniasz i nie usuwasz;
 - test, który pada na obecnym kodzie, oznacza nowy błąd. Nie commituj go, tylko zapisz K (plik:linia, objaw, przyczyna) i propozycję Z,
   do którego zadania trafi.
-Po `pytest`, `pytest -m "slow and not gpu and not network"` (i `pytest -m gpu`, jeśli dotyczy) zrób commit z testami i krótkim wpisem „Przegląd {ID}” w STATUS.md: "{ID}-C: ...".
+Po `python scripts/check.py full` (i pełnym `pytest -m gpu` na podzie, jeśli dotyczy) zrób commit z testami i krótkim wpisem „Przegląd {ID}” w STATUS.md: "{ID}-C: ...".
 Bez nowych testów commit obejmuje tylko STATUS.md.
 
 Wynik: lista uwag, najpierw poważne, potem drobne; każda z plik:linia, uzasadnieniem i proponowaną poprawką. Osobno dopisane testy i uszkodzenia,
@@ -778,8 +780,8 @@ które wykrywają. Jeśli nie ma uwag — napisz to wprost.
 Punkt kontrolny po {fazie Fx | zadaniu ID}. Typ R: nie edytuj kodu biblioteki ani testów.
 
 1. Przeczytaj docs/STATUS.md, docs/PLAN.md i `git log` od ostatniego punktu kontrolnego.
-   Uruchom `pytest`, `pytest -m "slow and not gpu and not network"` (oraz `pytest -m gpu`, jeśli CuPy jest dostępne) i zbierz statystyki:
-   passed / failed / xfailed per obszar, czas `pytest -n 4 --dist loadfile` (budżet < 2 min, D-175) oraz
+   Uruchom `python scripts/check.py full --sequential` (oraz pełne `pytest -m gpu` na podzie, jeśli jest) i zbierz statystyki:
+   passed / failed / xfailed per obszar, czas zestawu „CPU” z tego trybu (budżet < 2 min, D-175; dwa tory naraz go zawyżają) oraz
    `ruff check lunarlearn --statistics` (trend vs poprzedni punkt kontrolny).
 2. Oceń:
    - co osiągnięto vs kryteria fazy i kamienia milowego;
@@ -813,7 +815,7 @@ Punkt kontrolny po {fazie Fx | zadaniu ID}. Typ R: nie edytuj kodu biblioteki an
 **Agent · effort:** Claude Code · xhigh
 
 ```text
-Typ D — diagnoza, bez naprawiania. Przeczytaj docs/STATUS.md.
+Typ D — diagnoza, bez naprawiania. Kontekst: `python scripts/context.py status:1/intro K-xxx`.
 Problem: {objaw, test, komunikat błędu, K-xxx}.
 Ustal przyczynę główną (możesz uruchamiać kod i pisać tymczasowe skrypty poza repo). Przedstaw:
 przyczynę z plik:linia, zasięg (gdzie jeszcze występuje ten wzorzec), 1–3 warianty naprawy z wadami
@@ -826,7 +828,8 @@ i zaletami, rekomendację. Zapisz/uzupełnij wpis K-xxx w STATUS.md i zacommituj
 
 ```text
 Zadanie {ID} — etap P (planowanie, [PLAN]). Pracujesz w trybie planowania: nie zmieniaj kodu ani testów.
-Przeczytaj docs/STATUS.md ({K-xxx, D-xxx}), opis {ID} w docs/PLAN.md, AGENTS.md §8 i docs/plans/README.md.
+Kontekst: `python scripts/context.py status:1/intro plan:{ID} "plan:Faza F{n}/intro" plan:5.7 --refs K-xxx D-xxx`,
+AGENTS.md §8 i docs/plans/README.md.
 Cel: {…}.
 Plan ma zawierać: {lista oczekiwań z opisu zadania}.
 
@@ -857,7 +860,7 @@ status „zaakceptowany”. Commit tylko pliku planu: "plan: {ID} revision". Nie
 
 ```text
 Zadanie {ID} — etap E: realizacja zaakceptowanego planu, sesja {N} (kroki {od–do}).
-Przeczytaj docs/STATUS.md, opis {ID} w docs/PLAN.md, AGENTS.md §8, docs/plans/README.md
+Kontekst: `python scripts/context.py status:1/intro plan:{ID} "plan:Faza F{n}/intro" plan:5.8 --refs`, AGENTS.md §8, docs/plans/README.md
 i CAŁY plan docs/plans/{ID}.md. Wykonujesz tylko sesję {N}.
 
 Zasady:
@@ -873,7 +876,7 @@ Zasady:
   podejściach → zatrzymaj się: w §7 planu opisz, co się stało i jakie widzisz warianty; status „wstrzymany”;
   commit tylko planu i STATUS.md; zgłoś. Nie obchodź problemu.
 - Obowiązują wszystkie zasady AGENTS.md (zakres, testy §5, styl §6.1, angielskie komentarze i docstringi §6.2).
-Na końcu sesji: pełny szybki `pytest`, `ruff check`, STATUS.md. Jeśli to ostatnia sesja planu — status
+Na końcu sesji: `python scripts/check.py full`, STATUS.md. Jeśli to ostatnia sesja planu — status
 „zrealizowany” i uzupełniony §8 Wynik. Raport wg AGENTS.md §7 + które kroki zrobione i co jest następną sesją.
 ```
 
@@ -913,7 +916,7 @@ Wspólne dla promptów tej fazy:
 - `sklearn`, `torch` i `scipy.stats` tylko w testach. Małe dane. Nowe testy jednego zadania dodają do `pytest -n 4 --dist loadfile` najwyżej ok. 4 s, a przypadek dłuższy niż ok. 2 s oznacz `slow`.
 - Każde T i T+N kończy kontrola czułości (§5.1 pkt 4a). Prompt podaje zmiany, które muszą dać porażkę. W raporcie i STATUS.md podaj listę zepsutych wersji i testów, które je wykryły.
 - Zadanie T+N to jedna sesja i dwa commity z tym samym numerem: najpierw testy bez zmian w kodzie biblioteki, potem naprawa.
-- Na końcu N i T+N uruchom `pytest -n 4 --dist loadfile`, `pytest -m "gpu and not slow"` i `ruff check lunarlearn tests`. Wolne testy CPU według AGENTS.md §7. Uzupełnij angielskie docstringi zmienianych klas: cel, wzór, kształty, zakres wartości, typ i urządzenie wyniku, wyjątki.
+- Na końcu N i T+N uruchom `python scripts/check.py full` (CPU, wolne CPU, GPU i ruff, AGENTS.md §4.2). Uzupełnij angielskie docstringi zmienianych klas: cel, wzór, kształty, zakres wartości, typ i urządzenie wyniku, wyjątki.
 - Optymalizacje (AGENTS.md §6.1a, D-147): osobny commit `<ID>: speed up …`. Czasy w promptach to pomiary z sondy (i5-4460, GTX 1060), a nie kryteria. Punkty bez czasu nie były mierzone, więc rozstrzyga je Twój pomiar.
 
 #### F6.0 — archiwum F5 (S)
@@ -1377,8 +1380,10 @@ COMMIT 2 — naprawa według D-173 i listy wyżej.
 Optymalizacja, osobny commit "F6.6: speed up …": SMOTE, Borderline-SMOTE i ADASYN mają pętlę po nowych próbkach z odczytem hosta. Wylosuj indeksy i λ naraz i policz wszystkie próbki jednym wyrażeniem. Liczności klas (`xp.sum(y == c)` w pętli) to `unique` z `return_counts`. Zmierz dla 2000 próbek i 20 cech.
 
 K-829–K-833, osobna para commitów (testy, potem naprawa) w augmentacji obrazów, niezależna od pozostałych (Z-241, D-189). K-831–K-833 zmieniają wyniki przy tym samym ziarnie. Zapisz to w STATUS.md.
-- K-829, `HistogramEqualize`: wróć do pętli po kanałach z `72164d4` (`git show 72164d4:lunarlearn/data/augmentation/image.py`), bo próbki z `ImageDataset` są w NumPy i liczy się czas CPU. Wynik bitowo bez zmian. Bez testu i xfail: pomiar naprzemienny przed i po na CPU i GTX 1060, zdjęcie i szum, 3×32×32, 3×224×224 i 3×400×400.
-  Na CPU zdjęcie 3×224×224 ma wrócić do ok. 1,2 ms (dziś 2,3). Strata na GTX 1060 (ok. 1,2 → 3 ms) jest przyjęta w D-189. Szybszy wariant na obu urządzeniach też jest dobry, jeśli spełnia §6.1a wobec `72164d4`.
+- K-829, `HistogramEqualize`: najpierw zmierz, dopiero potem decyduj (Z-243, D-192). Spowolnienie zmierzono w jednym procesie na wersję, a w 10 procesach się nie potwierdziło. Porównaj `72164d4` i `44b22f9` przez `scripts/compare.py --processes 10 --device cpu --device gpu`,
+  zdjęcie (np. `china.jpg` z sklearn) i szum, 3×32×32, 3×224×224 i 3×400×400, dwa razy.
+  Jeśli na CPU zdjęcie jest w obu przebiegach wolniejsze o ponad 3% z wynikiem `clear`, wróć do pętli po kanałach (`git show 72164d4:lunarlearn/data/augmentation/image.py`), z wynikiem bitowo bez zmian. Strata na GTX 1060 jest wtedy przyjęta (D-189).
+  W przeciwnym razie nie zmieniaj kodu, a K-829 zamknij jako niepotwierdzone, z tabelą pomiaru w STATUS.md. Bez testu i xfail.
 - K-830: `mode` spoza „bilinear” i „nearest” oraz `padding` spoza „zeros” i „border” → ValueError z nazwą, wartością i listą dozwolonych. Transformacje sprawdzają to w konstruktorze wspólnym pomocnikiem, a `_grid_sample_chw` przy wywołaniu, bo pomocników geometrii można użyć bez transformacji. Dotyczy wszystkich klas z tymi argumentami, także RandomCropPadResize i ElasticTransform.
 - K-831, `GridMask`: wylosowany okres to najwyżej krótszy bok obrazu, d = min(d, H, W), więc na obrazie o bokach co najmniej 2 px i z `ratio` < 1 zawsze coś zostaje. Na obrazie o boku 1 pas ma szerokość int(1 · ratio) = 0, więc nic nie znika: opisz to w docstringu.
   Test: 8×128 i 16×16 z argumentami domyślnymi, 500 losowań, żaden obraz nie jest cały czarny. Dla obrazów, których krótszy bok jest nie mniejszy niż górny koniec `d`, wynik przy tym samym ziarnie bez zmian.
@@ -1402,7 +1407,7 @@ Oprócz punktów szablonu sprawdź:
 2. Szeregi o długości 1, 2 i 1000, jeden i wiele kanałów, wszystkie parametry na granicach zakresu.
 3. Podział i składanie tekstu na kilku akapitach prawdziwego tekstu, także z wierszami i wieloma odstępami.
 4. Ta sama wartość na CPU i GTX 1060 przy tym samym ziarnie.
-5. K-829–K-833: udział usuniętych pikseli w GridMask i RandomErasing oraz proporcje prostokątów na obrazach od 1×100 do 224×224 wobec tabeli z „Przegląd F6.5N-C”, czas HistogramEqualize na zdjęciach wobec `72164d4`, wyniki pozostałych transformacji przy tym samym ziarnie bitowo bez zmian.
+5. K-829–K-833: udział usuniętych pikseli w GridMask i RandomErasing oraz proporcje prostokątów na obrazach od 1×100 do 224×224 wobec tabeli z „Przegląd F6.5N-C”, pomiar K-829 przez `scripts/compare.py` i zgodność decyzji z regułą z promptu F6.6 (D-192), wyniki pozostałych transformacji przy tym samym ziarnie bitowo bez zmian.
 ```
 
 #### F6.6a — miękkie etykiety w `CrossEntropy` (F)
@@ -1636,7 +1641,7 @@ Dodatkowo:
 - jeden przebieg od danych do modelu na CPU i GPU: zbiór ze zdjęciami z dysku, augmentacja, `DataLoader`, mixup, krótki trening małej CNN, oraz tekst, BPE, `PackedSequenceDataset` i mały GPT. Porównaj czas epoki z pomiarami z „Punkt kontrolny F5” (Z-191);
 - sprawdź wynik zmian ziarna: czy przykłady M1–M3 w `examples/` dalej osiągają progi (M1 lokalnie, M2 i M3 tylko, jeśli jest pod);
 - oceń, czy kontrakt D-173 ograniczył liczbę zadań „a”, i czy opcjonalne przeglądy C były potrzebne;
-- sprawdź czas `pytest -n 4 --dist loadfile` (limit 2 min, D-175), zwykłego `pytest`, wolnych testów CPU i `pytest -m "gpu and not slow"`;
+- sprawdź czasy z `python scripts/check.py full --sequential` (zestaw „CPU”: limit 2 min, D-175) i zwykłego `pytest`;
 - rozpisz F7 (zoo modeli) na podstawie szkicu z §4: tabela i sekcja „Faza F7” w §6 z promptami T, N i `<ID>-C`, zadania [PLAN] jako P + E, na końcu punkt kontrolny F7. Pierwsze zadanie to schedulery w `Trainer` (K-694–K-696, D-152). F7 jest duża, więc zaproponuj też dodatkowy krótki punkt kontrolny w środku fazy.
   Najpierw zaproponuj wspólny kontrakt zoo według D-129 z listą przypadków z §2 (D-141), a przed promptami wykonaj sondę: utwórz każdy model, zrób forward, backward i jeden krok na CPU i GPU, policz parametry wobec torchvision albo publikacji. Zmierz `nms_xyxy` i `build_targets_per_scale` (Z-191);
 - ustal z właścicielem, które przebiegi F7 wymagają poda z RTX 4090 (AGENTS.md §4.1), i dopisz to do linii „Agent · effort”;
@@ -1843,3 +1848,4 @@ Commit: "W{n}: ...".
 | 2026-12-25 | F6.5: Z-240. K-816–K-828 w tabeli F6 i w prompcie F6.5N z opisem oczekiwanych napraw, punkt w F6.5N-C i na liście F6.9. | Właściciel przyjął Z-240 (D-188). Te K mają markery xfail z F6.5, więc były już w zakresie F6.5N. Prompt podaje teraz decyzje, których kontrakt D-173 nie rozstrzygał. |
 | 2026-12-26 | F6.5N-C: Z-241 i Z-242. K-829–K-833 jako osobna para commitów w prompcie F6.6, punkt w F6.6-C. Nowe F6.6a (F, miękkie etykiety w `CrossEntropy`, K-834) z F6.6a-C w tabeli F6 i w §6, między F6.6 a F6.7. Lista F6.9. | Właściciel przyjął obie propozycje (D-189). K-834 zmienia rdzeń, więc jest osobnym zadaniem, a do tego czasu działa obejście z `KLDivergence`. |
 | 2026-12-26 | F6.6 podzielone na F6.6 (augmentacja szeregów, tabel i tekstu, K-829–K-833) i F6.6b (`tokenizer` i `DataLoader`: K-780–K-784, K-810–K-815, oba przyspieszenia) z F6.6b-C. Kolejność: F6.6, F6.6a, F6.6b, F6.7. Treść napraw bez zmian. | Polecenie właściciela (D-190). F6.6 urosło po przeglądach do pięciu niezależnych grup commitów, za dużo na jedną sesję. |
+| 2026-12-26 | Szablony §5 korzystają ze skryptów `context.py`, `check.py`, `mutate.py` i `compare.py`, tak samo wstęp fazy F6 i prompt F6.9. Prompt F6.6 i F6.6-C: K-829 najpierw zmierzyć w wielu procesach, kod cofnąć tylko przy potwierdzonym spowolnieniu. Zakres kontroli bez zmian, a wolne testy CPU uruchamia teraz każde zadanie, bo obok testów GPU nie wydłużają kontroli. | Właściciel przyjął propozycje i Z-243 (D-192). |
