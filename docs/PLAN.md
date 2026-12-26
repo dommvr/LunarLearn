@@ -519,7 +519,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.0 | S | Archiwum F6: zamknięte wpisy F6 z STATUS.md i prompty F6 z PLAN.md §6 bez zmian do `docs/archive/F6.md`. Osobny commit: najdłuższe testy z `tests/scripts` dostają marker `slow` (Z-252) | wiersze przeniesione 1:1 (skrypt porównujący), czas zestawu CPU | Z-252 | Codex · medium |
 | F7.0a | T+N | `data/datasets`: 20 Newsgroups nie pobiera się przez zły MD5, sprawdzenie sum pozostałych dużych plików | suma pełnego pobrania, suma ze scikit-learn | K-887 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.1 | T+N | `Trainer`: kolejność schedulerów, ręczna rejestracja, głowica bez `modules()` (D-152) | wzory LR, przebieg bez zapisu stanu, pętla torch | K-694–K-696, Z-197 | Codex · xhigh, C: Claude Code · high |
-| F7.2 | T+N | `Trainer`, `accuracy` i metryki: pominięte pozycje, oś klas na końcu, średnia ważona liczbą liczonych pozycji (D-176) | `torch` CrossEntropy na całej epoce naraz, scikit-learn | K-909 | Codex · high, C: Claude Code · high |
+| F7.2 | T+N | `Trainer`, `accuracy` i metryki: pominięte pozycje, oś klas na końcu, średnia ważona liczbą liczonych pozycji (D-176). Osobny commit: głowica-funkcja poza zapisywanym stanem (D-206) | `torch` CrossEntropy na całej epoce naraz, scikit-learn, przebieg bez przerwy | K-909, K-914, Z-254 | Codex · high, C: Claude Code · high |
 | F7.3 | F | EMA wag modelu jako callback w `train/callbacks/` (D-176) | `torch.optim.swa_utils.AveragedModel` | — | Codex · high, C: Claude Code · high |
 | F7.4 | T+N | Wspólne części Transformera: `bias`, `RMSNorm`, SwiGLU, głowa bez dodatkowej warstwy, bias projekcji łatek, maska przyczynowa z bufora | torch, liczby parametrów, M3 bitowo bez zmian | K-888, K-908 (attention, łatki), K-525 (argument), Z-165 | Codex · xhigh, C: Claude Code · high |
 | F7.5 | T+N | ResNet, ResNeXt, RegNet | liczby parametrów i kształty z torchvision, bloki wobec torch | K-233, K-304, K-490–K-494, K-907, Z-101 | Codex · high, C: Claude Code · high (opcjonalny) |
@@ -1008,8 +1008,8 @@ Oprócz punktów szablonu sprawdź:
 **Agent · effort:** Codex · high
 
 ```text
-Zadanie F7.2 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-176, D-203 (pkt 1 i 7) i K-909.
-Zakres testów: tests/train/utils/, tests/train/test_trainer.py, test_trainer_metrics.py, tests/train/metrics/. Zakres naprawy: lunarlearn/train/utils/utils.py (`accuracy`), lunarlearn/train/trainer.py, lunarlearn/train/metrics/ (tylko obsługa pominiętych etykiet i osi klas).
+Zadanie F7.2 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-176, D-203 (pkt 1 i 7), D-206, K-909 i K-914.
+Zakres testów: tests/train/utils/, tests/train/test_trainer.py, test_trainer_metrics.py, tests/train/metrics/, a dla K-914 tests/nn/deepsupervision/ i tests/train/test_trainer_schedulers.py. Zakres naprawy: lunarlearn/train/utils/utils.py (`accuracy`), lunarlearn/train/trainer.py, lunarlearn/train/metrics/ (tylko obsługa pominiętych etykiet i osi klas), a dla K-914 lunarlearn/nn/deepsupervision/auxiliary_classifier.py.
 
 Problem. `CrossEntropy(ignore_index=…)` uśrednia po liczonych pozycjach, ale `Trainer` waży stratę partii liczbą próbek (`evaluate`, pasek postępu), a `accuracy` liczy pominięte pozycje jako błędy. `accuracy` wymaga też osi klas 1, więc logity (N, T, V) z etykietami (N, T) kończą się błędem.
 
@@ -1019,13 +1019,17 @@ Rozstrzygnięte:
 - Epoka bez żadnej liczonej pozycji daje stratę i dokładność NaN.
 - Metryki klasyfikacji dostają tylko liczone pozycje, spłaszczone do (M, C) i (M,). `ConfusionMatrix`, `F1_score` i pozostałe klasy nie zmieniają podpisów.
 - Liczba liczonych pozycji to jeden odczyt hosta na partię, razem ze stratą. Bez `ignore_index` nie ma nowego odczytu.
+- K-914 (D-206): `AuxiliaryClassifier._named_state_items` pomija głowicę bez `modules()`, tak jak `loss_fn`. Użytkownik podaje tę samą funkcję przy wznowieniu, a wag warstw wewnątrz niej stan nie zawiera. Stan głowic będących modułami lub listą warstw zostaje bez zmian.
 
 COMMIT 1 — testy. Strata i dokładność epoki wobec jednego `torch.nn.CrossEntropy(ignore_index=…)` policzonego na całej epoce naraz, z różnym paddingiem w partiach i ostatnią partią krótszą. Kształty (N, C), (N, C, H, W), (N, T, V) z `axis=-1`. `ignore_index` −100 i z zakresu klas.
 Akumulacja gradientu, `evaluate` z metrykami i bez, partia w całości pominięta, `DeepSupervision` z głowicami, etykiety miękkie z mixup bez zmian. Marker `gpu` w float32 i z AMP. Porównanie krótkiego treningu bez `ignore_index` z wersją sprzed zmiany (bitowo).
 Akumulacja: dziś gradient grupy to średnia średnich z partii. Udokumentuj to w docstringu i sprawdź testem, nie zmieniaj reguły.
-Kontrola czułości: waga równa liczbie próbek, pominięte liczone jako błąd, pominięte liczone jako trafienie, oś 1 na sztywno, NaN dodany do średniej, metryka na wszystkich pozycjach.
+K-914, głowica jako funkcja i jako metoda (`layer.forward`): `lunarlearn.save()`, `ModelCheckpoint` i odczyt z pliku do nowego `Trainer` dają wagi modelu bitowo takie jak przebieg bez przerwy. Po wczytaniu, z pliku i z pamięci, nowy obiekt ma dalej własną funkcję. Klucze stanu głowicy-modułu są takie jak dotąd.
+Kontrola czułości: waga równa liczbie próbek, pominięte liczone jako błąd, pominięte liczone jako trafienie, oś 1 na sztywno, NaN dodany do średniej, metryka na wszystkich pozycjach, głowica-funkcja w stanie, głowica-moduł pominięta w stanie.
 
-COMMIT 2 — naprawa. Pełna kontrola przed commitem (`Trainer`). Zmierz krok M1 i M3 przed i po przez `scripts/compare.py`: bez `ignore_index` nie może być wolniejszy.
+COMMIT 2 — naprawa K-914. Popraw docstring `AuxiliaryClassifier` (dziś mówi, że `lunarlearn.save()` odrzuca funkcję) i komentarz z K-914 w `test_function_head`. Wystarczy `check.py quick` na testach z zakresu.
+
+COMMIT 3 — naprawa K-909. Pełna kontrola przed commitem (`Trainer`). Zmierz krok M1 i M3 przed i po przez `scripts/compare.py`: bez `ignore_index` nie może być wolniejszy.
 ```
 
 ##### F7.2-C — przegląd krzyżowy (zalecany)
@@ -1042,6 +1046,7 @@ Oprócz punktów szablonu sprawdź:
 2. Segmentacja z pikselami bez etykiety (255) i partia, w której wszystkie piksele są pominięte.
 3. Własna funkcja straty bez `ignore_index` i `axis`, oraz strata z atrybutem o tej samej nazwie i innym znaczeniu.
 4. Historia M1 (kilka partii) bitowo taka jak przed F7.2.
+5. K-914: zapis i odczyt z pliku przy głowicach mieszanych (funkcja i moduł). Zapis z głowicą-modułem sprzed F7.2 wczytuje się bez zmian.
 ```
 
 #### F7.3 — EMA wag modelu jako callback (F)
