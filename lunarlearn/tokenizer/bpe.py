@@ -74,7 +74,8 @@ class BPETokenizer:
         if self.lowercase:
             text = text.lower()
         if self.regex is not None:
-            return self.regex.findall(text)
+            # finditer, because findall returns the groups of a pattern instead of its matches.
+            return [match.group() for match in self.regex.finditer(text)]
         return [text]
 
     def _init_alphabet(self, chunk_counts):
@@ -337,7 +338,17 @@ class BPETokenizer:
         return [self.decode(ids) for ids in batch_ids]
 
     def save(self, path):
-        """Save the vocabulary, learned merges and encoding settings to a JSON file."""
+        """Save the vocabulary, learned merges and encoding settings to a JSON file.
+
+        Raises:
+            RuntimeError: If the tokenizer has not been trained or loaded. An existing file
+                stays unchanged.
+        """
+        # Check before opening the file, because opening it erases an earlier model.
+        if not self._trained:
+            raise RuntimeError(
+                "BPETokenizer has no vocabulary yet. Call train() or load() before save()."
+            )
         obj = {
             "type": self.type,
             "vocab_size": self.vocab_size,

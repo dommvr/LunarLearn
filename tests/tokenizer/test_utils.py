@@ -118,7 +118,6 @@ def test_presets_group_tokens_by_type(preset, text, expected):
 ASCII_CODE = r"[A-Za-z_]\w*|\d+|==|!=|<=|>=|->|[-+*/%=&|^~<>]+|[^\w\s]|\s+"
 
 
-@pytest.mark.xfail(strict=True, reason="K-781")
 def test_code_preset_keeps_every_character():
     pattern = compile_pattern(get_regex("code"))
 

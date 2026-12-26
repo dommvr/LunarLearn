@@ -81,7 +81,6 @@ def test_unknown_character_without_special_tokens_is_an_error(kind, pattern, tex
         tokenizer.encode(text)
 
 
-@pytest.mark.xfail(strict=True, reason="K-783")
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("engine", ["re", "regex"])
 @pytest.mark.parametrize("pattern", [r"(\w)+|\s+", r"(\w+)|(\s+)"])
@@ -150,7 +149,6 @@ def test_save_and_load_keep_encode_and_decode(kind, pattern, specials, lowercase
         assert restored.decode(ids) == trained.decode(ids)
 
 
-@pytest.mark.xfail(strict=True, reason="K-784")
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("specials", [True, False])
 def test_save_before_training_is_an_error(kind, specials, tmp_path):

@@ -58,7 +58,6 @@ def test_words_without_whitespace(kind, text):
     assert _round_trip(kind, pattern, text) == "".join(text.split())
 
 
-@pytest.mark.xfail(strict=True, reason="K-782")
 @pytest.mark.parametrize("preset", ["wordpunct", "gpt2"])
 def test_string_corpus_keeps_the_tabs_of_an_indentation(preset):
     tokenizer = UnigramTokenizer(regex_pattern=get_regex(preset))

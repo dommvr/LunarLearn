@@ -70,8 +70,8 @@ class UnigramTokenizer:
 
         # 2. Apply regex pattern if provided (token-level segmentation)
         if self.regex is not None:
-            tokens = self.regex.findall(text)
-            text = "".join(tokens)
+            # finditer, because findall returns the groups of a pattern instead of its matches.
+            text = "".join(match.group() for match in self.regex.finditer(text))
         else:
             # Default: keep spaces for visible marker encoding
             text = re.sub(r"\s+", " ", text.strip())
@@ -84,7 +84,9 @@ class UnigramTokenizer:
             # Split after a run of ".", "!" or "?", which stays with its sentence, and
             # at line ends, which are dropped.
             sentences = re.split(r"(?<=[.!?])(?![.!?])|[\r\n]+", corpus)
-            sentences = [s.strip() for s in sentences if s.strip()]
+            # Only spaces are cut off. A tab at the start of a line is an indentation, which a
+            # regex pattern can keep.
+            sentences = [s.strip(" ") for s in sentences if s.strip()]
         else:
             sentences = corpus
         return [self._normalize_text(s) for s in sentences]
@@ -272,7 +274,9 @@ class UnigramTokenizer:
         Args:
             corpus (str | Iterable[str]): Sentences. A string is split after ".", "!"
                 and "?", which stay with their sentence, and at line ends, which are
-                not learned. Pass a list to keep line breaks inside sentences.
+                not learned. Spaces around a sentence and sentences of whitespace only are
+                dropped, and tabs stay if the regex pattern keeps them. Pass a list to keep
+                line breaks inside sentences.
             max_iters (int): Largest number of EM steps, each followed by pruning.
             verbose (bool): Print the log-likelihood and vocabulary size of each step.
 
@@ -396,7 +400,17 @@ class UnigramTokenizer:
         return [self.decode(ids, strip_specials=strip_specials) for ids in batch_ids]
     
     def save(self, path):
-        """Save the vocabulary, piece probabilities and encoding settings to JSON."""
+        """Save the vocabulary, piece probabilities and encoding settings to JSON.
+
+        Raises:
+            RuntimeError: If the tokenizer has not been trained or loaded. An existing file
+                stays unchanged.
+        """
+        # Check before opening the file, because opening it erases an earlier model.
+        if not self.probs:
+            raise RuntimeError(
+                "UnigramTokenizer has no vocabulary yet. Call train() or load() before save()."
+            )
         with open(path, "w", encoding="utf-8") as f:
             json.dump({
                 "vocab_size": self.vocab_size,
