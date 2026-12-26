@@ -689,15 +689,10 @@ def _per_feature(values, name, x):
     return backend.get_array_module(x).asarray(values, dtype=x.dtype)
 
 
-def _unique_counts_1d(a):
-    xp = backend.get_array_module(a)
-    # works for ints/strings not supported; for categorical use encoded ints
-    a = xp.asarray(a)
-    u = xp.unique(a)
-    counts = xp.zeros((u.shape[0],), dtype=xp.int64)
-    for i in range(int(u.shape[0])):
-        counts[i] = xp.sum(a == u[i])
-    return u, counts
+# Largest number of elements in a temporary array of _neighbor_indices. Small blocks fit into the
+# cache of the CPU, and large ones keep the number of kernels low on the GPU.
+_CPU_BLOCK_SIZE = 2**18
+_GPU_BLOCK_SIZE = 2**22
 
 
 def _sample_indices_weighted(weights, n):
@@ -730,9 +725,15 @@ def _neighbor_indices(A, B, k, own):
         the one with the lower number comes first.
     """
     xp = backend.get_array_module(A)
-    # distances squared: d(i,j) = ||Ai - Bj||^2
-    dif = A[:, None, :] - B[None, :, :]
-    d2 = xp.sum(dif * dif, axis=2)  # (M, N)
+    # distances squared: d(i,j) = ||Ai - Bj||^2. The differences would need an array (M, N, F),
+    # which can be larger than the memory, so they are computed for a block of rows at a time.
+    size = _GPU_BLOCK_SIZE if backend.device_of(A) == "gpu" else _CPU_BLOCK_SIZE
+    rows = max(1, size // max(1, B.size))
+    d2 = xp.empty((len(A), len(B)), dtype=A.dtype)
+    for i in range(0, len(A), rows):
+        dif = A[i:i+rows, None, :] - B[None, :, :]
+        dif *= dif
+        d2[i:i+rows] = dif.sum(axis=2)
     d2[xp.arange(len(A)), own] = xp.inf
     return xp.argsort(d2, axis=1, kind="stable")[:, :min(int(k), len(B) - 1)]
 

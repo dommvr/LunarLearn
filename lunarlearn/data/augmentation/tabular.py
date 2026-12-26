@@ -7,7 +7,6 @@ from lunarlearn.data.augmentation.utils import (_rand,
                                                 _mixup,
                                                 _neighbor_indices,
                                                 _per_feature,
-                                                _unique_counts_1d,
                                                 _sample_indices_weighted)
 import math
 import numpy as np
@@ -306,9 +305,7 @@ def _prepare_oversampling(X, y, minority_class, n_samples, **neighbors):
             "Fill in or remove these values first."
         )
 
-    classes = xp.unique(y)
-    counts = xp.asarray([xp.sum(y == c) for c in classes], dtype=xp.int64)
-
+    classes, counts = xp.unique(y, return_counts=True)
     if minority_class is None:
         minority_class = int(classes[int(xp.argmin(counts))])
     minority_class = int(minority_class)
@@ -329,7 +326,7 @@ def _prepare_oversampling(X, y, minority_class, n_samples, **neighbors):
 
 def _append_synthetic(X, y, own, starts, k):
     """
-    Add one new row for each entry of starts, on a segment between two rows of the class.
+    Add one new row for each entry of starts (NumPy), on a segment between two rows of the class.
 
     A new row is a + lambda (b - a), where a is the row own[start], b is one of its k nearest
     rows of the same class, each with the same probability, and lambda is uniform in [0, 1).
@@ -338,10 +335,13 @@ def _append_synthetic(X, y, own, starts, k):
     A = X[own]
     nn = _neighbor_indices(A, A, k, xp.arange(len(A)))  # (M,k)
 
-    gen = xp.empty((len(starts), X.shape[1]), dtype=X.dtype)
-    for i, a in enumerate(starts):
-        b = int(nn[a, _randint(0, int(nn.shape[1]))])
-        gen[i] = A[a] + _rand() * (A[b] - A[a])
+    # All draws at once, so the GPU gets one expression instead of one per new row.
+    n = len(starts)
+    starts = xp.asarray(starts)
+    chosen = xp.asarray(np.random.randint(0, nn.shape[1], size=n))
+    lam = xp.asarray(np.random.rand(n, 1), dtype=X.dtype)
+    a, b = A[starts], A[nn[starts, chosen]]  # (n,F)
+    gen = a + lam * (b - a)
 
     return xp.concatenate([X, gen]), xp.concatenate([y, xp.repeat(y[own[:1]], len(gen))])
 
@@ -384,7 +384,7 @@ def smote_resample(X, y, minority_class=None, k=5, n_samples=None):
     X, y, minority_class, own, n = _prepare_oversampling(X, y, minority_class, n_samples, k=k)
     if n == 0:
         return X, y
-    starts = [_randint(0, len(own)) for _ in range(n)]
+    starts = np.random.randint(0, len(own), size=n)
     return _append_synthetic(X, y, own, starts, k)
 
 
@@ -419,7 +419,7 @@ def borderline_smote_resample(X, y, minority_class=None, k=5, m=10, n_samples=No
     danger = np.flatnonzero((2 * opponents >= m) & (opponents < m))
     if len(danger) == 0:
         danger = np.arange(len(own))  # no border: start from every row, as SMOTE
-    starts = [int(danger[_randint(0, len(danger))]) for _ in range(n)]
+    starts = danger[np.random.randint(0, len(danger), size=n)]
     return _append_synthetic(X, y, own, starts, k)
 
 
@@ -460,7 +460,7 @@ def adasyn_resample(X, y, minority_class=None, m=10, n_samples=None):
     # Rounding down loses less than one row for each r_i > 0, so no row gets two extra ones.
     hardest = np.argsort(-opponents, kind="stable")
     alloc[hardest[:n - int(alloc.sum())]] += 1
-    starts = np.repeat(np.arange(len(own)), alloc).tolist()
+    starts = np.repeat(np.arange(len(own)), alloc)
     return _append_synthetic(X, y, own, starts, k=5)
 
 
@@ -534,6 +534,11 @@ class CategorySwapWithinClass:
     def __init__(self, X_ref, y_ref, cat_idx, p_row=0.3, p_cat=0.5):
         self.Xr = _ensure_2d(backend.to_device(X_ref, "cpu"))
         self.yr = _check_labels(self.Xr, backend.to_device(y_ref, "cpu")).astype(np.int64)
+        # Row numbers of each class, so that a call does not have to search all labels. The
+        # sorted order is cut where the next class starts.
+        order = np.argsort(self.yr, kind="stable")
+        classes, first = np.unique(self.yr[order], return_index=True)
+        self._pools = dict(zip(classes.tolist(), np.split(order, first[1:]), strict=True))
         self.cat_idx = [int(i) for i in cat_idx]
         self.p_row = float(p_row)
         self.p_cat = float(p_cat)
@@ -555,7 +560,7 @@ class CategorySwapWithinClass:
         """Return the row x (F,) of the class y with categories of a donor."""
         if _rand() >= self.p_row:
             return x
-        pool_idx = np.flatnonzero(self.yr == int(y))
+        pool_idx = self._pools.get(int(y), ())
         if len(pool_idx) <= 1:
             return x
 
@@ -594,13 +599,9 @@ def rare_category_sample_weights(X, cat_idx, power=1.0, eps=1e-6):
 
     for ci in cat_idx:
         col = X[:, ci].astype(xp.int64)
-        u, c = _unique_counts_1d(col)
-        # map category -> freq
-        # compute freq per row by matching u
-        freq = xp.zeros((N,), dtype=backend.DTYPE)
-        for ui in range(int(u.shape[0])):
-            mask = (col == u[ui])
-            freq[mask] = float(c[ui])
+        # inverse[i] is the position of the category of row i in the list of categories.
+        _, inverse, counts = xp.unique(col, return_inverse=True, return_counts=True)
+        freq = counts[inverse].astype(backend.DTYPE)  # (N,)
         w += 1.0 / xp.power(freq + eps, power)
 
     w = w / float(len(cat_idx)) if cat_idx else xp.ones((N,), dtype=backend.DTYPE)
