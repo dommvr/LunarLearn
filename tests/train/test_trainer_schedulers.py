@@ -1096,8 +1096,8 @@ def test_resume_callable_head(tmp_path, kind, storage):
 
 
 @pytest.mark.parametrize("action,snapshot", [
-    pytest.param("register", False, marks=pytest.mark.xfail(strict=True, reason="K-915")),
-    pytest.param("auto", False, marks=pytest.mark.xfail(strict=True, reason="K-915")),
+    ("register", False),
+    ("auto", False),
     ("sync", False), ("register", True), ("auto", True), ("sync", True),
 ])
 def test_scheduler_readded_before_sync(action, snapshot):

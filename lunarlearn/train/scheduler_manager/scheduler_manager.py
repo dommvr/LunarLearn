@@ -4,7 +4,9 @@ class SchedulerManager:
     Attributes:
         schedulers (list): Schedulers in the order in which step() calls them. If
             several set the same attribute, the last one wins. Add a scheduler with
-            register(). Remove it from this list to stop it.
+            register(). Removing it from the list cancels manual registration.
+            Trainer restores owned schedulers at synchronization. To stop one,
+            detach it from all owners as well.
     """
 
     def __init__(self, model=None, optimizer=None, deep_supervision=None):
@@ -17,6 +19,8 @@ class SchedulerManager:
     def _add(self, scheduler):
         """List a scheduler once by identity, ignoring absent schedulers."""
         if scheduler is not None and all(existing is not scheduler for existing in self.schedulers):
+            # A removed scheduler starts a new registration even before the next sync.
+            self._manual = [item for item in self._manual if item is not scheduler]
             self.schedulers.append(scheduler)
 
     def register(self, scheduler):
@@ -26,10 +30,10 @@ class SchedulerManager:
         drops it later. Schedulers found by the auto_register methods stay in Trainer
         only as long as their owners hold them.
         """
+        self._add(scheduler)
         # Remember it also if discovery has already listed it, else it would vanish with its owner.
         if scheduler is not None and all(existing is not scheduler for existing in self._manual):
             self._manual.append(scheduler)
-        self._add(scheduler)
 
     def _set_owned(self, owned):
         """List the owners' current schedulers in the given order, then those registered by hand.
@@ -38,9 +42,9 @@ class SchedulerManager:
         """
         listed = {id(scheduler) for scheduler in self.schedulers}
         self._manual = [scheduler for scheduler in self._manual if id(scheduler) in listed]
-        self.schedulers = []
-        for scheduler in (*owned, *self._manual):
-            self._add(scheduler)
+        # Rebuilding is not a new registration. Keep manual entries even when owned.
+        unique = {id(item): item for item in (*owned, *self._manual) if item is not None}
+        self.schedulers = list(unique.values())
 
     def auto_register_layers(self):
         """Register schedulers attached to the model and its descendants."""
