@@ -66,6 +66,8 @@ def make_shapes_detection_occluded(
     Raises:
         ValueError: For a wrong number of samples, a negative deviation, channels other than 1 or 3,
             a wrong min_objects or max_objects, or an unknown background.
+            Also raised if no pixel is covered in max_tries attempts before occlusion.
+            Objects rejected by the overlap constraint may still be skipped.
     """
     if dtype is None:
         dtype = backend.DTYPE
@@ -112,7 +114,7 @@ def make_shapes_detection_occluded(
 
         # place objects with overlap constraints
         for _k in range(n_obj):
-            placed = False
+            rejected_by_iou = False
             for _t in range(int(max_tries)):
                 label = int(rng.randint(0, 3))
                 size = float(rng.uniform(s_lo, s_hi))
@@ -139,22 +141,27 @@ def make_shapes_detection_occluded(
                 else:
                     mask, box = _triangle_mask_and_bbox(yy, xx, cy, cx, size=size * 0.6, theta=theta, W=W, H=H, dtype=dtype)
 
+                if size <= 0 or not mask.any():
+                    continue
+
                 # enforce overlap band with at least one existing object (except the first)
                 if boxes:
                     ious = [float(_iou_xyxy(box, b, dtype)) for b in boxes]
                     mx = max(ious)
                     if not (mx >= float(min_iou) and mx <= float(max_iou)):
+                        rejected_by_iou = True
                         continue
 
-                placed = True
                 boxes.append(box)
                 labels.append(label)
                 masks.append(mask)
                 break
-
-            if not placed:
-                # couldn't satisfy overlap constraints, just skip this object
-                pass
+            else:
+                # A nonempty placement may still be optional under the IoU policy.
+                if not rejected_by_iou:
+                    raise ValueError(
+                        f"No pixels after {max_tries} attempts at image_size={H}, shape_scale={shape_scale}"
+                    )
 
         # draw in random order to create occlusion
         order = rng.permutation(len(boxes)) if len(boxes) > 0 else []

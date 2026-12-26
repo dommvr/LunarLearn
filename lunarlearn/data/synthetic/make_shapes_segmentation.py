@@ -62,6 +62,8 @@ def make_shapes_segmentation(
     Raises:
         ValueError: For a wrong number of samples, a negative deviation, channels other than 1 or 3,
             a wrong min_objects or max_objects, or an unknown background.
+            Also raised if no pixel is covered in max_tries attempts before occlusion.
+            Objects rejected by the overlap constraint may still be skipped.
     """
     if dtype is None:
         dtype = backend.DTYPE
@@ -101,6 +103,7 @@ def make_shapes_segmentation(
 
         # draw objects in random order; last drawn wins in both image + mask (occlusion)
         for _k in range(n_obj):
+            rejected_by_iou = False
             for _t in range(int(max_tries)):
                 label = int(rng.randint(0, 3))
                 size = float(rng.uniform(s_lo, s_hi))
@@ -121,10 +124,14 @@ def make_shapes_segmentation(
                 else:
                     shape_mask, box = _triangle_mask_and_bbox(yy, xx, cy, cx, size=size * 0.6, theta=theta, W=W, H=H, dtype=dtype)
 
+                if size <= 0 or not shape_mask.any():
+                    continue
+
                 if not overlap and placed_boxes:
                     # crude "avoid overlap": reject if IoU too high
                     ious = [float(_iou_xyxy(box, b, dtype)) for b in placed_boxes]
                     if max(ious) > 0.05:
+                        rejected_by_iou = True
                         continue
 
                 placed_boxes.append(box)
@@ -142,6 +149,12 @@ def make_shapes_segmentation(
                 mask_out = np.where(shape_mask, np.asarray(cls_id, dtype=np.int64), mask_out)
 
                 break  # placed this object
+            else:
+                # A nonempty placement may still be optional under the IoU policy.
+                if not rejected_by_iou:
+                    raise ValueError(
+                        f"No pixels after {max_tries} attempts at image_size={H}, shape_scale={shape_scale}"
+                    )
 
         if noise_std and noise_std > 0:
             img = img + rng.normal(0.0, float(noise_std), size=img.shape).astype(dtype)

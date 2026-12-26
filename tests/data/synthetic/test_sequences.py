@@ -273,7 +273,6 @@ class _LimitedRNG(np.random.RandomState):
 
 
 @pytest.mark.parametrize("task", ["who_more", "who_less"])
-@pytest.mark.xfail(strict=True, reason="K-866")
 def test_qa_rare_winner(task, monkeypatch):
     rng = _LimitedRNG(0)
     monkeypatch.setitem(make_synthetic_qa.__globals__, "_get_rng", lambda seed: rng)
@@ -309,7 +308,6 @@ def test_qa_one_person_zero_count(task):
     assert _answers(*_read(sample)) == [sample["answer"]]
 
 
-@pytest.mark.xfail(strict=True, reason="K-866")
 def test_qa_fractional_limit(monkeypatch):
     rng = _LimitedRNG(0)
     monkeypatch.setitem(make_synthetic_qa.__globals__, "_get_rng", lambda seed: rng)
@@ -317,7 +315,6 @@ def test_qa_fractional_limit(monkeypatch):
         make_synthetic_qa(1, max_count=0.5, tasks=("who_more",))
 
 
-@pytest.mark.xfail(strict=True, reason="K-869")
 def test_qa_duplicate_names():
     with pytest.raises(ValueError, match="names"):
         make_synthetic_qa(1, names=("A", "A"), n_people_range=(2, 2), tasks=("total",))

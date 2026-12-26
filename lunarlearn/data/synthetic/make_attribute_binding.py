@@ -39,13 +39,17 @@ def make_attribute_binding(
         "text_neg": swapped-attribute caption
       }
 
+    Shapes and colors must each have distinct names. With channels=1, brightness encodes
+    position (0.9 on the left, 0.6 on the right). The color name cannot be recovered
+    from the pixels. Use channels=3 to distinguish the two captions by color.
+
     The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
     returned on the active device: floats in `dtype` (backend.DTYPE by default), integers in int64.
     random_state=None uses backend.SEED, and the global generator is not changed.
 
     Raises:
         ValueError: For a wrong number of samples, a negative deviation, channels other than 1 or 3,
-            fewer than 2 shapes or colors, or an unknown shape or color.
+            fewer than 2 shapes or colors, or an unknown or duplicate shape or color.
     """
     if dtype is None:
         dtype = backend.DTYPE
@@ -59,6 +63,10 @@ def make_attribute_binding(
         raise ValueError("need at least 2 shapes")
     if len(colors) < 2:
         raise ValueError("need at least 2 colors")
+    if len(set(shapes)) != len(shapes):
+        raise ValueError(f"shapes must be unique, got {shapes}")
+    if len(set(colors)) != len(colors):
+        raise ValueError(f"colors must be unique, got {colors}")
 
     rng = _get_rng(random_state)
     yy, xx = _make_grid(H, W, dtype=dtype)

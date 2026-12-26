@@ -10,6 +10,7 @@ from lunarlearn.data.synthetic.utils import (
     _apply_color,
     _triangle_mask,
     _square_mask,
+    _check_frame_geometry,
     _resolve_wall_bounce,
     _resolve_pair_collision,
     _to_active_device,
@@ -54,7 +55,9 @@ def make_bouncing_shapes(
 
     An object moves by its velocity in every step. At a wall it stops and turns back. Two objects that
     overlap are pushed apart, and if they approach each other, they exchange the components of the
-    velocity along the line of their centers (elastic collision of equal masses).
+    velocity along the line of their centers (elastic collision of equal masses). At coincident
+    centers the relative velocity sets the direction, falling back to the x axis at rest.
+    A wall transfers the blocked part of the displacement to the other object.
 
     The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
     returned on the active device: floats in `dtype` (backend.DTYPE by default), integers in int64.
@@ -62,7 +65,8 @@ def make_bouncing_shapes(
 
     Raises:
         ValueError: For a wrong number of sequences, frames or objects, a negative noise_std,
-            channels other than 1 or 3, or an unknown shape.
+            channels other than 1 or 3, an unknown shape, or sampled radii that are not
+            positive or do not fit in the frame individually or in pairs.
     """
     if dtype is None:
         dtype = backend.DTYPE
@@ -131,6 +135,7 @@ def make_bouncing_shapes(
             objs.append({"id": k, "x": x, "y": y, "vx": vx, "vy": vy, "r": r, "shape": shape, "color": color})
 
         # simulate frames
+        _check_frame_geometry(objs, W)
         for t in range(T):
             img = np.zeros((channels, H, W), dtype=dtype)
             if background and background != 0.0:
@@ -165,7 +170,7 @@ def make_bouncing_shapes(
             while i < len(objs):
                 j = i + 1
                 while j < len(objs):
-                    hit = _resolve_pair_collision(objs[i], objs[j])
+                    hit = _resolve_pair_collision(objs[i], objs[j], W)
                     if hit:
                         any_collision = True
                         # optional merge event
@@ -177,6 +182,7 @@ def make_bouncing_shapes(
                             objs[i]["vy"] = 0.5 * (objs[i]["vy"] + objs[j]["vy"])
                             # remove j
                             objs.pop(j)
+                            _check_frame_geometry(objs, W)
                             any_merge = True
                             continue  # don't increment j, list shifted
                     j += 1

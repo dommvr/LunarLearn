@@ -31,7 +31,7 @@ GENERATORS = [
 
 
 @pytest.mark.parametrize("make, options", GENERATORS)
-@pytest.mark.parametrize("scale", [pytest.param(0.12, marks=pytest.mark.xfail(strict=True, reason="K-867")), 1.0])
+@pytest.mark.parametrize("scale", [0.12, 1.0])
 def test_shape_has_pixels(make, options, scale):
     result = make(
         32, image_size=8, shape_scale=(scale, scale), background="none", noise_std=0,
@@ -56,7 +56,6 @@ def test_shape_has_pixels(make, options, scale):
 
 
 @pytest.mark.parametrize("make, options", GENERATORS)
-@pytest.mark.xfail(strict=True, reason="K-867")
 def test_shape_below_resolution(make, options):
     with pytest.raises(ValueError) as error:
         make(1, image_size=8, shape_scale=(0.0001, 0.0001), random_state=3, **options)
@@ -64,7 +63,6 @@ def test_shape_below_resolution(make, options):
 
 
 @pytest.mark.parametrize("make", [make_shapes, make_shapes_shortcut])
-@pytest.mark.xfail(strict=True, reason="K-867")
 def test_impossible_clutter(make):
     with pytest.raises(ValueError, match="clutter_scale"):
         make(1, image_size=8, clutter=1, clutter_scale=(0.0001, 0.0001), random_state=0)
@@ -87,7 +85,6 @@ def test_iou_can_still_skip_an_object(make, options):
 
 
 @pytest.mark.parametrize("key, value", [("colors", "red"), ("shapes", "square")])
-@pytest.mark.xfail(strict=True, reason="K-869")
 def test_duplicate_attributes(key, value):
     with pytest.raises(ValueError, match=key):
         make_attribute_binding(1, **{key: (value, value)})
@@ -114,14 +111,12 @@ MOTION = [
 
 @pytest.mark.parametrize("make, options", MOTION)
 @pytest.mark.parametrize("side", [9, 14])
-@pytest.mark.xfail(strict=True, reason="K-868")
 def test_impossible_collision(make, options, side):
     # Even opposite corners leave less than a diameter between centers.
     with pytest.raises(ValueError, match="frame_size"):
         make(1, seq_len=2, frame_size=side, radius_range=(4, 4), shapes=("circle",), **options)
 
 
-@pytest.mark.xfail(strict=True, reason="K-868")
 def test_collisions_keep_full_boxes():
     kw = dict(seq_len=10, shapes=("circle",), radius_range=(8, 8), random_state=2)
     video, boxes, _, _ = make_bouncing_shapes_tracking(1, n_objects=5, **kw)
@@ -134,7 +129,6 @@ def test_collisions_keep_full_boxes():
 
 @pytest.mark.parametrize("make, options", MOTION)
 @pytest.mark.parametrize("coincident", [True, False])
-@pytest.mark.xfail(strict=True, reason="K-868")
 def test_collision_positions_and_velocities(make, options, coincident, monkeypatch):
     # On a head-on hit at x=5 the objects exchange velocities. With one already
     # at the left wall the other must take the entire displacement instead.
@@ -169,7 +163,6 @@ def test_collision_positions_and_velocities(make, options, coincident, monkeypat
 
 
 @pytest.mark.parametrize("sigma", [(0, 1), (1, np.nan), (1, np.inf)])
-@pytest.mark.xfail(strict=True, reason="K-871")
 def test_invalid_sigma(sigma):
     with pytest.raises(ValueError, match="sigma_range"):
         make_gaussian_blobs_segmentation(1, sigma_range=sigma)
@@ -182,7 +175,6 @@ def test_negative_sigma():
 
 @pytest.mark.parametrize("return_image", [True, False])
 @pytest.mark.parametrize("sigma", [(1e-8, 1e-6), (1e-31, 1e-30)])
-@pytest.mark.xfail(strict=True, reason="K-871")
 def test_tiny_blobs(device, return_image, sigma):
     rng = np.random.RandomState(0)
     centers = rng.uniform(0, 15, (2, 3))
@@ -205,7 +197,6 @@ def test_tiny_blobs(device, return_image, sigma):
         np.testing.assert_array_equal(host(sample["image"])[0], expected.astype(np.float32))
 
 
-@pytest.mark.xfail(strict=True, reason="K-871")
 def test_tiny_blobs_float64():
     sample, = make_gaussian_blobs_segmentation(
         1, image_size=16, n_blobs=3, sigma_range=(1e-8, 1e-6), noise_std=0, random_state=0,

@@ -1,3 +1,5 @@
+from numbers import Integral
+
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
@@ -28,6 +30,9 @@ def make_classification(
 ):
     """
     Cluster-based synthetic classification data, inspired by sklearn.make_classification.
+    n_features must be a positive integer. The informative, redundant and repeated counts
+    must be nonnegative integers whose sum is at most n_features. Any remaining features
+    are noise. Repetition requires at least one informative or redundant feature.
 
     Returns:
         X: (n_samples, n_features) float array
@@ -46,7 +51,15 @@ def make_classification(
     _check_counts(n_samples=n_samples)
     _check_fraction(flip_y=flip_y)
 
-    if n_informative + n_redundant + n_repeated > n_features:
+    for name, count, minimum in (
+        ("n_features", n_features, 1),
+        ("n_informative", n_informative, 0),
+        ("n_redundant", n_redundant, 0),
+        ("n_repeated", n_repeated, 0),
+    ):
+        if not isinstance(count, Integral) or isinstance(count, bool) or count < minimum:
+            raise ValueError(f"{name} must be an integer >= {minimum}, got {count}")
+    if int(n_informative) + int(n_redundant) + int(n_repeated) > n_features:
         raise ValueError("n_informative + n_redundant + n_repeated must be <= n_features")
     if n_classes < 2:
         raise ValueError("n_classes must be >= 2")

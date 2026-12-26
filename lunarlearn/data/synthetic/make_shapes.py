@@ -1,5 +1,3 @@
-import math
-
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
@@ -7,10 +5,7 @@ from lunarlearn.data.synthetic.utils import (
     _get_rng,
     _make_grid,
     _lowfreq_texture,
-    _apply_color,
-    _circle_mask,
-    _rotated_rect_mask,
-    _triangle_mask,
+    _draw_classification_shapes,
     _to_active_device,
     _check_counts,
     _check_deviations,
@@ -61,6 +56,8 @@ def make_shapes(
     Raises:
         ValueError: For a wrong number of samples, a negative deviation, channels other than 1 or 3,
             image_size < 8, n_classes other than 3, an unknown background, or flip_y outside [0, 1].
+            Also raised if the main shape or a distractor covers no pixel in 100 attempts
+            before occlusion. Increase image_size or the corresponding scale.
     """
     if dtype is None:
         dtype = backend.DTYPE
@@ -86,16 +83,6 @@ def make_shapes(
     drawn = y
     y = _flip_labels(y.copy(), n_classes=3, flip_y=flip_y, rng=rng)
 
-    min_dim = float(min(H, W))
-    s_lo = float(shape_scale[0]) * min_dim
-    s_hi = float(shape_scale[1]) * min_dim
-    c_lo = float(clutter_scale[0]) * min_dim
-    c_hi = float(clutter_scale[1]) * min_dim
-
-    base_cy = (H - 1) / 2.0
-    base_cx = (W - 1) / 2.0
-    max_shift = float(translate) * min_dim
-
     for i in range(n_samples):
         img = np.zeros((channels, H, W), dtype=dtype)
 
@@ -108,51 +95,10 @@ def make_shapes(
             bg0 = float(rng.uniform(bg_strength[0], bg_strength[1]))
             img += (np.asarray(bg0, dtype=dtype) * tex)[None, :, :]  # (1,H,W) broadcast to C
 
-        # Main shape parameters
-        cy = base_cy + float(rng.uniform(-max_shift, max_shift))
-        cx = base_cx + float(rng.uniform(-max_shift, max_shift))
-        size = float(rng.uniform(s_lo, s_hi))
-        theta = float(rng.uniform(0.0, 2.0 * math.pi)) if rotation else 0.0
-
-        # Shape color (C,)
-        if channels == 1:
-            color = np.asarray([float(rng.uniform(0.6, 1.0))], dtype=dtype)
-        else:
-            color = rng.uniform(0.4, 1.0, size=(3,)).astype(dtype)
-
         label = int(drawn[i])
-        if label == 0:
-            mask = _circle_mask(yy, xx, cy, cx, r=size * 0.5)
-        elif label == 1:
-            half = size * 0.5
-            mask = _rotated_rect_mask(yy, xx, cy, cx, half_h=half, half_w=half, theta=theta)
-        else:
-            mask, _ = _triangle_mask(yy, xx, cy, cx, size=size * 0.6, theta=theta, dtype=dtype)
-
-        img = _apply_color(img, mask, color)
-
-        # Clutter
-        for _ in range(int(clutter)):
-            ccy = float(rng.uniform(0.0, H - 1.0))
-            ccx = float(rng.uniform(0.0, W - 1.0))
-            csize = float(rng.uniform(c_lo, c_hi))
-            ctheta = float(rng.uniform(0.0, 2.0 * math.pi))
-
-            if channels == 1:
-                ccolor = np.asarray([float(rng.uniform(0.2, 0.8))], dtype=dtype)
-            else:
-                ccolor = rng.uniform(0.1, 0.9, size=(3,)).astype(dtype)
-
-            kind = int(rng.randint(0, 3))
-            if kind == 0:
-                cm = _circle_mask(yy, xx, ccy, ccx, r=csize * 0.5)
-            elif kind == 1:
-                half = csize * 0.5
-                cm = _rotated_rect_mask(yy, xx, ccy, ccx, half_h=half, half_w=half, theta=ctheta)
-            else:
-                cm, _ = _triangle_mask(yy, xx, ccy, ccx, size=csize * 0.6, theta=ctheta, dtype=dtype)
-
-            img = _apply_color(img, cm, ccolor)
+        _draw_classification_shapes(
+            img, yy, xx, rng, label, shape_scale, translate, rotation, clutter, clutter_scale
+        )
 
         # Pixel noise
         if noise_std and noise_std > 0:

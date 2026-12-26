@@ -35,7 +35,6 @@ pytestmark = pytest.mark.usefixtures("lunar")
 @pytest.mark.parametrize("shuffle", [True, False])
 @pytest.mark.parametrize("name", ["n_features", "n_informative", "n_redundant", "n_repeated"])
 @pytest.mark.parametrize("value", [-1, 0.5])
-@pytest.mark.xfail(strict=True, reason="K-870")
 def test_invalid_feature_count(name, value, shuffle):
     options = dict(n_features=3, n_informative=2, n_redundant=0, n_repeated=0)
     options[name] = value
@@ -50,13 +49,11 @@ def test_zero_feature_counts():
         assert np.isfinite(X).all() and X.std() > 0
 
 
-@pytest.mark.xfail(strict=True, reason="K-870")
 def test_no_features():
     with pytest.raises(ValueError, match="n_features"):
         make_classification(6, 0, n_informative=0, n_redundant=0)
 
 
-@pytest.mark.xfail(strict=True, reason="K-870")
 def test_imbalanced_negative_redundant():
     with pytest.raises(ValueError, match="n_redundant"):
         make_imbalanced_classification(6, 1, n_redundant=-1, shuffle=False)

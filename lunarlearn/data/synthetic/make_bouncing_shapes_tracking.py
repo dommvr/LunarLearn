@@ -10,6 +10,7 @@ from lunarlearn.data.synthetic.utils import (
     _apply_color,
     _bbox_from_center,
     _square_mask,
+    _check_frame_geometry,
     _resolve_wall_bounce,
     _resolve_pair_collision,
     _to_active_device,
@@ -45,7 +46,9 @@ def make_bouncing_shapes_tracking(
 
     An object moves by its velocity in every step. At a wall it stops and turns back. Two objects that
     overlap are pushed apart, and if they approach each other, they exchange the components of the
-    velocity along the line of their centers (elastic collision of equal masses).
+    velocity along the line of their centers (elastic collision of equal masses). At coincident
+    centers the relative velocity sets the direction, falling back to the x axis at rest.
+    A wall transfers the blocked part of the displacement to the other object.
 
     With r drawn from radius_range, a circle has the radius r, and the corners of a square or a
     triangle lie at the distance r from the center. The box is the smallest one around the shape.
@@ -56,7 +59,8 @@ def make_bouncing_shapes_tracking(
 
     Raises:
         ValueError: For a wrong number of sequences, frames or objects, a negative noise_std,
-            channels other than 1 or 3, or an unknown shape.
+            channels other than 1 or 3, an unknown shape, or sampled radii that are not
+            positive or do not fit in the frame individually or in pairs.
     """
     if dtype is None:
         dtype = backend.DTYPE
@@ -120,6 +124,7 @@ def make_bouncing_shapes_tracking(
             color = palette[int(rng.randint(0, len(palette)))]
             objs.append({"id": k, "x": x, "y": y, "vx": vx, "vy": vy, "r": r, "shape": shape, "color": color})
 
+        _check_frame_geometry(objs, W)
         for t in range(T):
             img = np.zeros((channels, H, W), dtype=dtype)
             if background and background != 0.0:
@@ -146,7 +151,7 @@ def make_bouncing_shapes_tracking(
             # collisions
             for i in range(K):
                 for j in range(i + 1, K):
-                    _resolve_pair_collision(objs[i], objs[j])
+                    _resolve_pair_collision(objs[i], objs[j], W)
 
     if shuffle:
         perm = rng.permutation(n_sequences)

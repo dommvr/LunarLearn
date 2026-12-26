@@ -24,10 +24,14 @@ def make_gaussian_blobs_segmentation(
 ):
     """
     Gaussian blobs segmentation:
-      pick n_blobs centers, compute Gaussian score maps, assign each pixel to argmax blob.
+      Each pixel belongs to the first blob minimizing d / sigma, where d is the
+      Euclidean distance to its center and sigma is drawn from sigma_range in pixels.
+      Image intensity uses the maximum exp(-0.5 * (d / sigma)**2), normalized by
+      its peak over the image, with a background of 0.15 before adding noise.
 
     Output per sample:
-      {"image": (C,H,W), "mask": (H,W)}  mask in [0..n_blobs-1]
+      {"image": (C,H,W), "mask": (H,W)}  mask in [0..n_blobs-1], image in [0,1].
+      With return_image=False only the mask is returned.
 
     The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
     returned on the active device: floats in `dtype` (backend.DTYPE by default), integers in int64.
@@ -35,13 +39,14 @@ def make_gaussian_blobs_segmentation(
 
     Raises:
         ValueError: For a wrong number of samples, a negative deviation, channels other than 1 or 3,
-            or n_blobs < 2.
+            n_blobs < 2, or a nonpositive or nonfinite endpoint in sigma_range.
     """
     if dtype is None:
         dtype = backend.DTYPE
     _check_counts(n_samples=n_samples)
     _check_deviations(noise_std=noise_std)
-    _check_deviations(sigma_range=min(sigma_range))
+    if not all(np.isfinite(s) and s > 0 for s in sigma_range):
+        raise ValueError(f"sigma_range must contain positive finite widths, got {sigma_range}")
     H = W = int(image_size)
     if channels not in (1, 3):
         raise ValueError("channels must be 1 or 3")
@@ -49,26 +54,48 @@ def make_gaussian_blobs_segmentation(
         raise ValueError("n_blobs must be >= 2")
 
     rng = _get_rng(random_state)
-    yy, xx = _make_grid(H, W, dtype=dtype)
+    # Subpixel widths can round to zero even before squaring in float32.
+    subpixel = min(sigma_range) < 1
+    work_dtype = np.float64 if subpixel or max(sigma_range) > np.sqrt(np.finfo(dtype).max / 2) else dtype
+    yy, xx = _make_grid(H, W, dtype=work_dtype)
 
     samples = []
 
     for _ in range(n_samples):
-        cy = rng.uniform(0.0, H - 1.0, size=(n_blobs,)).astype(dtype)
-        cx = rng.uniform(0.0, W - 1.0, size=(n_blobs,)).astype(dtype)
-        sig = rng.uniform(float(sigma_range[0]), float(sigma_range[1]), size=(n_blobs,)).astype(dtype)
+        cy = rng.uniform(0.0, H - 1.0, size=(n_blobs,)).astype(work_dtype)
+        cx = rng.uniform(0.0, W - 1.0, size=(n_blobs,)).astype(work_dtype)
+        sig = rng.uniform(float(sigma_range[0]), float(sigma_range[1]), size=(n_blobs,)).astype(work_dtype)
+        sig = sig[:, None, None]
 
         dy = yy[None, :, :] - cy[:, None, None]
         dx = xx[None, :, :] - cx[:, None, None]
         dist2 = dy * dy + dx * dx
 
-        # scores: exp(-dist2/(2*sigma^2))
-        denom = 2.0 * (sig[:, None, None] ** 2) + np.asarray(1e-12, dtype=dtype)
-        scores = np.exp(-dist2 / denom)
-
-        # exp() decreases, so the largest score has the smallest exponent. Far from narrow blobs all
-        # scores underflow to 0, and only the exponents still tell which blob is the nearest.
-        mask = np.argmin(dist2 / denom, axis=0).astype(np.int64)
+        # Rank before exp: underflow would tie distant pixels. No additive
+        # constant belongs in the variance, since it changes class boundaries.
+        limits = np.finfo(work_dtype)
+        if sig.min() < H * np.sqrt(limits.tiny) or sig.max() > np.sqrt(limits.max / 2):
+            # Even float64 can overflow d² / sigma². Compare its logarithm
+            # instead. At a center log(0) = -inf is the correct minimum.
+            with np.errstate(divide="ignore", over="ignore"):
+                log_cost = np.log(dist2) - 2 * np.log(sig) - np.log(2.0)
+                mask = np.argmin(log_cost, axis=0).astype(np.int64)
+                cost = np.exp(log_cost)
+            if np.isinf(cost.min()):
+                # All costs exceed the floating-point range. Only the
+                # global minima have nonzero relative brightness.
+                cost = np.where(log_cost == log_cost.min(), 0.0, np.inf)
+        else:
+            denom = 2.0 * sig**2
+            cost = dist2 / denom
+            mask = np.argmin(cost, axis=0).astype(np.int64)
+            if not subpixel and np.dtype(work_dtype) == np.float64:
+                # Retain the original rounding of ordinary images only.
+                cost = dist2 / (denom + 1e-12)
+        if subpixel:
+            # Divide by the peak in log space, so at least one score is 1.
+            cost -= cost.min()
+        scores = np.exp(-cost)
 
         out = {"mask": mask}
 
@@ -76,7 +103,8 @@ def make_gaussian_blobs_segmentation(
             img = np.zeros((channels, H, W), dtype=dtype)
             # Render using normalized max score to create smooth-ish intensity
             smax = np.max(scores, axis=0)
-            smax = smax / (np.max(smax) + np.asarray(1e-12, dtype=dtype))
+            if not subpixel:
+                smax = smax / (np.max(smax) + np.asarray(1e-12, dtype=dtype))
 
             if channels == 1:
                 img[0] = np.clip(0.15 + 0.85 * smax, 0.0, 1.0)

@@ -280,6 +280,52 @@ def _bbox_from_center(cx, cy, r, W, H, dtype):
     return _clipped_box(cx - r, cy - r, cx + r, cy + r, W, H, dtype)
 
 
+def _draw_classification_shapes(img, yy, xx, rng, label, shape_scale, translate, rotation,
+                                clutter, clutter_scale):
+    """Paint the labeled shape and then the distractors, each covering at least one pixel."""
+    channels, height, width = img.shape
+    dim = min(height, width)
+    shift = float(translate) * dim
+    for index in range(1 + max(0, int(clutter))):
+        main = index == 0
+        scale = shape_scale if main else clutter_scale
+        for _ in range(100):
+            if main:
+                cy = (height - 1) / 2 + float(rng.uniform(-shift, shift))
+                cx = (width - 1) / 2 + float(rng.uniform(-shift, shift))
+            else:
+                cy = float(rng.uniform(0, height - 1))
+                cx = float(rng.uniform(0, width - 1))
+            size = float(rng.uniform(float(scale[0]) * dim, float(scale[1]) * dim))
+            theta = float(rng.uniform(0, 2 * math.pi)) if rotation or not main else 0.0
+
+            # Keep the original draw order: color precedes the distractor's class.
+            if channels == 1:
+                bounds = (0.6, 1.0) if main else (0.2, 0.8)
+                color = np.asarray([rng.uniform(*bounds)], dtype=img.dtype)
+            else:
+                bounds = (0.4, 1.0) if main else (0.1, 0.9)
+                color = rng.uniform(*bounds, size=(3,)).astype(img.dtype)
+
+            kind = label if main else int(rng.randint(0, 3))
+            if kind == 0:
+                mask = _circle_mask(yy, xx, cy, cx, r=size * 0.5)
+            elif kind == 1:
+                half = size * 0.5
+                mask = _rotated_rect_mask(yy, xx, cy, cx, half, half, theta)
+            else:
+                mask, _ = _triangle_mask(yy, xx, cy, cx, size * 0.6, theta, img.dtype)
+
+            # A small figure can fall between all pixel centers. Keep its true
+            # class when retrying, even if the returned label has been flipped.
+            if size > 0 and mask.any():
+                _apply_color(img, mask, color)
+                break
+        else:
+            name = "shape_scale" if main else "clutter_scale"
+            raise ValueError(f"No pixels after 100 attempts at image_size={dim}, {name}={scale}")
+
+
 def _add_watermark(img, corner, size, intensity, channels):
     # img: (C,H,W)
     C, H, W = img.shape
@@ -566,7 +612,21 @@ def _resolve_wall_bounce(x, y, vx, vy, r, W, H):
     return x, y, vx, vy
 
 
-def _resolve_pair_collision(pi, pj):
+def _check_frame_geometry(objects, frame_size):
+    """Check that each disk and every pair of disks can fit in the square."""
+    radii = sorted((obj["r"] for obj in objects), reverse=True)
+    side = frame_size - 1
+    if not all(0 < r <= side / 2 for r in radii):
+        raise ValueError(f"Radii must be positive and fit frame_size={frame_size}, got {radii}")
+    if len(radii) > 1:
+        # Opposite corners give the greatest possible center distance. The
+        # two largest radii impose the tightest bound on that diagonal.
+        total = radii[0] + radii[1]
+        if math.sqrt(2) * (side - total) < total:
+            raise ValueError(f"Two objects with radii {radii[:2]} cannot fit frame_size={frame_size}")
+
+
+def _resolve_pair_collision(pi, pj, frame_size):
     """
     Elastic collision for equal masses in 2D.
     pi/pj are dicts with x,y,vx,vy,r.
@@ -576,18 +636,20 @@ def _resolve_pair_collision(pi, pj):
     dy = pj["y"] - pi["y"]
     rr = pi["r"] + pj["r"]
     dist2 = dx * dx + dy * dy
-    if dist2 <= 1e-12:
-        return False
     if dist2 >= rr * rr:
         return False
 
     dist = math.sqrt(dist2)
-    nx = dx / dist
-    ny = dy / dist
-
-    # relative velocity along normal
     rvx = pi["vx"] - pj["vx"]
     rvy = pi["vy"] - pj["vy"]
+    if dist == 0:
+        # At coincident centers recover the incoming direction from the
+        # relative velocity. With no relative motion choose the x axis.
+        speed = math.hypot(rvx, rvy)
+        nx, ny = (rvx / speed, rvy / speed) if speed else (1.0, 0.0)
+    else:
+        nx, ny = dx / dist, dy / dist
+
     vn = rvx * nx + rvy * ny
 
     # vn > 0: i moves towards j. Equal masses exchange the components of the velocity along the
@@ -598,13 +660,29 @@ def _resolve_pair_collision(pi, pj):
         pj["vx"] += vn * nx
         pj["vy"] += vn * ny
 
-    # push both apart by the same distance until they just touch
-    overlap = rr - dist
-    push = overlap * 0.5
-    pi["x"] -= nx * push
-    pi["y"] -= ny * push
-    pj["x"] += nx * push
-    pj["y"] += ny * push
+    # In a narrow frame only a diagonal contact may fit. Limit the larger
+    # component and recover the other from dx**2 + dy**2 = rr**2.
+    side = frame_size - 1
+    span = side - rr
+    if abs(nx) * rr > span or abs(ny) * rr > span:
+        shorter = math.sqrt(rr * rr - span * span)
+        sx, sy = (span, shorter) if abs(nx) > abs(ny) else (shorter, span)
+        push_x = (math.copysign(sx, nx) - dx) / 2
+        push_y = (math.copysign(sy, ny) - dy) / 2
+    else:
+        push = (rr - dist) * 0.5
+        push_x, push_y = nx * push, ny * push
+
+    # Translate the touching pair together if a wall blocks one object's
+    # half of the push. Clamping each center independently loses separation.
+    for axis, push in (("x", push_x), ("y", push_y)):
+        a = pi[axis] - push
+        b = pj[axis] + push
+        lower = max(pi["r"] - a, pj["r"] - b)
+        upper = min(side - pi["r"] - a, side - pj["r"] - b)
+        shift = min(max(0.0, lower), upper)
+        pi[axis] = a + shift
+        pj[axis] = b + shift
 
     return True
 

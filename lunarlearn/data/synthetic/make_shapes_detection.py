@@ -64,6 +64,8 @@ def make_shapes_detection(
     Raises:
         ValueError: For a wrong number of samples, a negative deviation, channels other than 1 or 3,
             a wrong min_objects or max_objects, or an unknown background.
+            Also raised if no pixel is covered in max_tries attempts before occlusion.
+            Objects rejected by the overlap constraint may still be skipped.
     """
     if dtype is None:
         dtype = backend.DTYPE
@@ -117,7 +119,7 @@ def make_shapes_detection(
         labels = []
 
         for _k in range(n_obj):
-            placed = False
+            rejected_by_iou = False
             for _try in range(int(max_tries)):
                 label = int(rng.randint(0, 3))
                 size = float(rng.uniform(s_lo, s_hi))
@@ -141,6 +143,9 @@ def make_shapes_detection(
                     mask, V = _triangle_mask(yy, xx, cy, cx, size=size * 0.6, theta=theta, dtype=dtype)
                     box = _bbox_from_vertices(V, W, H, dtype)
 
+                if size <= 0 or not mask.any():
+                    continue
+
                 # overlap avoidance
                 if min_iou_avoid and min_iou_avoid > 0 and boxes:
                     ok = True
@@ -149,6 +154,7 @@ def make_shapes_detection(
                             ok = False
                             break
                     if not ok:
+                        rejected_by_iou = True
                         continue
 
                 # draw it
@@ -161,12 +167,13 @@ def make_shapes_detection(
 
                 boxes.append(box)
                 labels.append(label)
-                placed = True
                 break
-
-            if not placed:
-                # give up on this object; dataset still valid
-                pass
+            else:
+                # A nonempty placement may still be optional under the IoU policy.
+                if not rejected_by_iou:
+                    raise ValueError(
+                        f"No pixels after {max_tries} attempts at image_size={H}, shape_scale={shape_scale}"
+                    )
 
         if noise_std and noise_std > 0:
             img = img + rng.normal(0.0, float(noise_std), size=img.shape).astype(dtype)
