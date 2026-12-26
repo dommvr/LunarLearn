@@ -174,7 +174,7 @@ Kiedy odejść od domyślnego effortu:
 - Agent nie jest sztywny: gdy skończy się limit jednego narzędzia, zadanie może wziąć drugi agent —
   zasady w AGENTS.md są wspólne. Wyjątek: etap P zostaw Claude Code (tryb planowania).
 
-Zadania faz szkicowych (F7–F9) dostaną agenta i effort przy rozpisywaniu w punkcie kontrolnym (R).
+Zadania faz szkicowych (F8 i F9) dostaną agenta i effort przy rozpisywaniu w punkcie kontrolnym (R).
 
 ---
 
@@ -189,7 +189,7 @@ Zadania faz szkicowych (F7–F9) dostaną agenta i effort przy rozpisywaniu w pu
 | M4 | Estymatory `ml` zgodne ze scikit-learn | F5 |
 | M5 | Portfolio-ready, `rework` → `main` | F9 |
 
-Merge `rework` → `main` po M1 wykonano w F2.9, po M3 w F3.14, a po F3 po F3.27 (`f2c9647`), wszystkie na polecenie właściciela (D-078). Merge po F4 wykonano po F5.2a-C (`ee7ed12`), żeby `main` nie dostał K-656 (D-141), a po F5 po F5.10 (`a1a0fe3`, D-175). Następne merge proponuje punkt kontrolny
+Merge `rework` → `main` po M1 wykonano w F2.9, po M3 w F3.14, a po F3 po F3.27 (`f2c9647`), wszystkie na polecenie właściciela (D-078). Merge po F4 wykonano po F5.2a-C (`ee7ed12`), żeby `main` nie dostał K-656 (D-141), a po F5 po F5.10 (`a1a0fe3`, D-175). Merge po F6 proponowany jest po F7.0a, bo naprawia ono K-887 (D-204). Następne merge proponuje punkt kontrolny
 każdej fazy, a wykonuje je agent dopiero na polecenie właściciela. Praca dalej toczy się na `rework`.
 
 ---
@@ -509,75 +509,40 @@ Po F6.7N-C kolejność to F6.7S → F6.7a → F6.8. F6.7S zabezpiecza kontrolę 
 **Kryterium ukończenia fazy:** każda publiczna klasa i funkcja z `data/` i `tokenizer/` ma test wobec wyroczni albo własności i spełnia D-173 na CPU i GPU. K z tabeli są zamknięte, a `data/` i `tokenizer/` mają w STATUS.md §3 co najmniej L2.
 `pytest -n 4 --dist loadfile` mieści się w 2 min (D-175).
 
-### F7 — Zoo modeli i rzeczy zaawansowane  *(szkic)*
+### F7 — Zoo modeli i rzeczy zaawansowane
 
-Schedulery w `Trainer` (Z-197, D-152): pierwsze zadanie fazy, T+N, przed każdym zadaniem F7, które trenuje przez `Trainer`. Zakres: `train/trainer.py` (`_sync_schedulers`), `train/scheduler_manager/scheduler_manager.py`
-i docstring `AuxiliaryClassifier`. K-694: lista schedulerów po każdej synchronizacji to schedulery właścicieli w stałej kolejności, a po nich ręczne, więc nie zależy od zapisu stanu. K-695: `scheduler_manager.register(s)` zapamiętuje ręczną rejestrację także wtedy,
-gdy `s` ma już właściciela, więc `s` działa dalej po odłączeniu od niego. `auto_register_all()` wołane przez użytkownika na menedżerze `Trainer` nie oznacza schedulerów jako ręczne. K-696: głowica bez `modules()`, np. funkcja, jest pomijana przy zbieraniu schedulerów i trenuje jak przed F5.2a.
-Docstring mówi, że `Trainer` nie widzi warstw wewnątrz takiej funkcji: ani ich parametrów, ani schedulerów.
-Testy: dwa schedulery jednego atrybutu u różnych właścicieli, przypisane w różnych hookach, LR ze wzoru i wagi bitowo takie same z `ModelCheckpoint` i bez niego; `register` przed przypisaniem i po nim, z synchronizacją pomiędzy i bez niej, potem odłączenie od właściciela;
-podmieniony scheduler znika także po `auto_register_all()`; głowica jako funkcja wobec pętli torch, także `state_dict()`. Każdy scheduler dalej robi najwyżej jeden krok na epokę. Poprawkę bez `auto_register_all()` sprawdzono na kopii w F5.2a-C. Przegląd C: zalecany.
-Jeśli wcześniej inne zadanie zmieni `trainer.py` albo `scheduler_manager.py`, K-694–K-696 trafiają do niego.
+Zadania w kolejności wykonania. „T, N” to dwie sesje i dwa osobne commity, „T+N” jedna sesja i dwa commity. Kontrakt fazy to D-203 (modele zoo, `generate`, zamrażanie, straty), a odpowiedzi właściciela i zasady procesu opisuje D-204.
+Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny F6”, K-887–K-910 w §6). Wzorcowe liczby parametrów podają prompty w §6.
 
-Wszystkie modele: test L1 (forward na małym wejściu, kształt wyjścia, liczba parametrów vs publikacja,
-gdzie ma sens). Po jednym na rodzinę do L3: ResNet, GPT-2 (mały), U-Net, DDPM (dane 2D), GAN (mieszanina
-gaussów), LoRA (finetuning). Detekcja: box utils, NMS, YOLOLoss; FasterRCNN, GoogLeNet, Swin (eksportowane w F1.1, D-015) — L1.
-Naprawa skryptów w `examples/` (K-026).
-EMA wag modelu jako callback (D-176): zadanie F w `train/callbacks/`, przed treningiem DDPM, bo jakość próbek mocno od niej zależy. Dziś średnią wag ma tylko `Ranger21`. Po każdym kroku optymalizatora (nie po każdej partii przy `accumulation_steps` > 1, licznik to `trained_steps`)
-w_ema = d·w_ema + (1 − d)·w. Średnie zastępują wagi na czas walidacji i próbkowania, a potem wracają wagi treningowe. Do ustalenia przy rozpisaniu: bufory BatchNorm, zapis stanu razem z `ModelCheckpoint` i współpraca z `Ranger21`. Wyrocznia: `torch.optim.swa_utils.AveragedModel` z `get_ema_multi_avg_fn`.
-Padding w `Trainer` (D-176, po F6.0a): zoo NLP i segmentacja trenują z `CrossEntropy(ignore_index=…)`. `Trainer` waży stratę partii liczbą próbek, a `accuracy` liczy pominięte pozycje jako błędy, więc dokładność jest zaniżona, a przy nierównym paddingu strata epoki nie jest średnią po liczonych pozycjach.
-Przy rozpisaniu F7 wybrać rozwiązanie (np. średnia ważona liczbą liczonych pozycji i maska w `accuracy`), przed treningiem T5, BERT i segmentacji z pikselami bez etykiety.
-Gdy model używa jąder od ok. 7×7 (np. GoogLeNet, pierwsza warstwa ResNet), zmierz im2col i col2im na jego kształtach (Z-170). Na GPU każde przesunięcie jądra to osobny kernel,
-więc przy małej partii są wolniejsze niż przed F4.10d. Rozwiązanie opisuje [PLAN] kerneli CUDA w F8.
-K-233: `ResNet` czyta `self.groups` przed ustawieniem i nie daje się utworzyć. Naprawić przed testami treningu ResNetu.
-ResNet (Z-101): przed testem L1 jedno zadanie N dla `train/models/vision/resnet.py` z K-233 i K-490–K-493: `ModuleList` z argumentami
-pozycyjnymi w łodydze i głowie (K-490), `zero_init()` wywołane na fladze i zerowanie `norm2` zamiast `norm3` w Bottleneck (K-491), bias konwolucji
-łodygi przed BN (K-492), etapy `ResNeXt50` z `filters` 64·2^i zamiast 256·2^i przy `bottleneck_ratio=2` (K-493). Test: konstrukcja i forward
-`ResNet18`, `ResNet50`, `ResNeXt50`, liczba parametrów 11 689 512, 25 557 032 i 25 028 904 (torchvision) oraz szerokości etapów ResNeXt.
-W tym samym zadaniu K-494: walidacja ResBlocków (`nn/resblocks/base_resblock.py`) przyjmuje `numbers.Integral`, jak `Conv2D` i `Dense`.
-GoogLeNet (Z-104, D-103): przed testem L1 jedno zadanie N dla `train/models/vision/googlenet.py` z K-502 i K-503. Model według torchvision
-(`googlenet(aux_logits=False)`, 0.20.1): łodyga bez biasu przy normie (K-502, `ConvBlock` z `bias=None` jak `InceptionV1Block`), gałąź „5×5” z jądrem 3×3,
-BatchNorm2D z `epsilon=1e-3`, max pool 3×3/2 i przed etapem 5 2×2/2, oba z `ceil_mode=True` bez paddingu, `keep_prob=0.8`, bez głowic pomocniczych.
-Zmiany API z D-103: `InceptionV1Block(kernel_5x5=5)` (zoo podaje 3) oraz `ceil_mode=False` w `MaxPool2D` i `AveragePool2D` jak w PyTorch, a dla spójności także w `MaxPool1D` i `AveragePool1D` z F6.0a (D-176).
-W tym samym zadaniu K-504: docstring `InceptionV2Block` podaje max pool jako odstępstwo od average pooling z Inception-v3 i torchvision.
-Test: `ceil_mode` wobec torch (wynik i gradient, różne n, k, s i padding, `AveragePool2D` z paddingiem), `kernel_5x5=3` wobec torch, konstrukcja
-i forward GoogLeNet, liczba parametrów 6 624 904 (1000 klas), kształty map po każdym poolingu jak w torchvision dla wejścia 224×224.
-K-304: `RegNetBlock` gubi stan `shortcut` wczytany przed pierwszym forwardem.
-Maska przyczynowa w kernelu GPT-2 i LLaMA (Z-165): przy zadaniu zoo NLP `CausalScaledDotProductAttention`
-(`nn/transformer/attention/causal_scaled_dot_product_attention.py:16`) bierze maskę z bufora F4.10b zamiast budować `ops.tril(ops.ones((T, S)), k=start_pos)`
-w każdej warstwie i każdym forwardzie. Dla dowolnych T, S i `start_pos` jest to wycinek `make_causal_mask(max(S, start_pos + T))[..., start_pos:start_pos + T, :S]`.
-Maska jest wspólna, więc kernel jej nie modyfikuje. Test: wynik i gradient bez zmian dla T = S, T ≠ S i `start_pos` > 0 (cache KV), na CPU i GPU.
-Pomiar kroku małego GPT-2 przed i po, bo M1–M3 tego kernela nie używają.
-Odczyty hosta w detekcji (Z-191): `nms_xyxy` i `build_targets_per_scale` (`train/models/detection/utils.py`) czytają host kilka razy na ramkę, a wystarczy jedno przeniesienie na początku. Zrobić w zadaniu detekcji (D-147), z pomiarem przed i po na CPU i GPU.
-Bez pomiaru F5.10, tylko z lektury kodu. Wynik ma zostać ten sam, także przy równych wynikach ramek.
-Normalizacje jako jeden węzeł (Z-176): gdy mierzony model zoo używa `GroupNorm`, `InstanceNorm` albo `RMSNorm` (dziś `RMSNorm` w `train/models/nlp/llama.py`),
-zmierz ich udział w kroku (`scripts/benchmark.py --profile`). Przy udziale od ok. 10% zrób zadanie T+N: `GroupNorm` i `InstanceNorm` przez prywatne `_affine_normalize`
-(`nn/layers/_normalization.py`, F4.10e), a `RMSNorm` z własnym wzorem, bo nie odejmuje średniej. Testy ochronne jak dla LayerNorm w F4.10e (hooki, `autocast`, `checkpoint`, kary).
-Pomijanie gradientu zamrożonych wag (D-126, Z-184): przy finetuningu i LoRA zmierz krok z zamrożonym trzonem (`scripts/benchmark.py --profile`) i udział backwardu przypadający na zamrożone wagi.
-Dopiero ten wynik decyduje, czy D-126 wchodzi do F8, bo M1–M3 nie mają zamrożonych parametrów.
-GAN z AMP (marker `gpu`): K-255 (kary gradientowe mają nie zależeć od S, porównanie z AMP i bez), K-256 (`GAN.step` zwraca
-straty pomnożone przez S), aktualizacja skali po kroku D i po kroku G (Z-050, Z-051). Wymaga naprawy `GANLoss` z F3.16 (K-231).
-K-421: `GAN.step` liczy próbki dla dyskryminatora w `no_grad()` zamiast `detach()`. Po F3.14b graf generatora z kroku D zwalnia się sam, ale `no_grad()`
-go nie buduje. To samo w karze gradientowej (`nn/gans/utils.py:76`, `interp.detach()`). Test `gpu`: stałe użycie puli CuPy po kolejnych krokach przy wyłączonym `gc`.
-K-417: `GPT2` podaje `pad_idx` pozycyjnie jako `tgt`, a `generate` zawsze zwraca generator i używa `concatenate(dim=)`.
-K-470 (Z-087): `generate` w GPT2, LLaMA i T5 przy cache podaje całą sekwencję zamiast nowych tokenów, a T5 potrzebuje projekcji. Wzorem jest
-generowanie z cache w `examples/03_char_gpt.py`. K-269: BERT ma używać wspólnej wagi
-tak jak `Transformer` po F3.11.
-Swin (Z-107, D-106): po F3.19a, przed testem L1, jedno zadanie N dla `train/models/vision/swin.py`. Zoo owija `nn.transformer.SwinTransformer`,
-więc poprawki F3.19N i F3.19a już ma. Zostają: krotki zamiast list w domyślnych `depths` i `num_heads` (K-035, dziś bez skutków, bo `SwinTransformer` kopiuje),
-`patch_size=4` domyślnie w `SwinTiny`, `SwinSmall`, `SwinBase` i docstringi (K-527), bias projekcji łatek (K-525). Przy rozpisaniu F7 (F3.27) rozstrzygnąć,
-czy `ConvPatchEmbedding` i `PatchEmbedding` dostają argument `bias` przekazywany przez `SwinTransformer` i `VisionTransformer`, czy bias na stałe.
-Test: konstrukcja i forward `SwinTiny()` na 224×224 (ok. 2,5 s na CPU w float32), liczba parametrów 28 288 354, 49 606 258 i 87 768 224
-(Swin-T, Swin-S, Swin-B według torchvision, 1000 klas).
-W tym samym zadaniu K-528 (Z-108, D-107), z zakresem rozszerzonym o `nn/transformer/swin_transformer.py`: `SwinTransformer.forward` sprawdza rozmiar
-obrazu przed łatkami. Każdy bok musi być wielokrotnością `patch_size·window_size·2^(etapy−1)`, bo każdy etap potrzebuje całych okien. `ValueError` podaje
-rozmiar obrazu, pierwszy etap z niepasującą siatką, siatkę, okno, wymaganą wielokrotność i najbliższe poprawne rozmiary. Błąd w `SwinBlock.forward`
-zostaje dla bezpośredniego użycia bloku. Test: `SwinTransformer(patch_size=2, embed_dim=8, depths=(2, 2), num_heads=(2, 4), window_size=4)` na 8×8
-i 12×12 (wielokrotność 16) oraz `SwinTiny()` na 192×192 (wielokrotność 224) dają `ValueError` z rozmiarem obrazu i wielokrotnością.
-ConvNeXt (Z-118): przed testem L1 jedno zadanie T+N dla `train/models/vision/convnext.py` z K-546. LayerScale `gamma` (1, C, 1, 1) dostaje
-`unit_axes = ()` (D-111), bo u autorów ConvNeXt ma kształt (C,). Test: `gamma` ma `unit_axes == ()` także po `state_dict` wczytanym do nowego bloku,
-Ranger21 z `use_gc=True` zmienia ją przy stałym gradiencie, a Muon daje krok `torch.optim.SGD` z Nesterovem na wektorze (C,), jak `test_muon_vectors`.
-Jeśli wcześniej inne zadanie zmieni `convnext.py`, K-546 trafia do niego.
+| ID | Typ | Zakres | Wyrocznia | K i Z | Agent · effort |
+|---|---|---|---|---|---|
+| F7.0 | S | Archiwum F6: zamknięte wpisy F6 z STATUS.md i prompty F6 z PLAN.md §6 bez zmian do `docs/archive/F6.md`. Osobny commit: najdłuższe testy z `tests/scripts` dostają marker `slow` (Z-252) | wiersze przeniesione 1:1 (skrypt porównujący), czas zestawu CPU | Z-252 | Codex · medium |
+| F7.0a | T+N | `data/datasets`: 20 Newsgroups nie pobiera się przez zły MD5, sprawdzenie sum pozostałych dużych plików | suma pełnego pobrania, suma ze scikit-learn | K-887 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F7.1 | T+N | `Trainer`: kolejność schedulerów, ręczna rejestracja, głowica bez `modules()` (D-152) | wzory LR, przebieg bez zapisu stanu, pętla torch | K-694–K-696, Z-197 | Codex · xhigh, C: Claude Code · high |
+| F7.2 | T+N | `Trainer`, `accuracy` i metryki: pominięte pozycje, oś klas na końcu, średnia ważona liczbą liczonych pozycji (D-176) | `torch` CrossEntropy na całej epoce naraz, scikit-learn | K-909 | Codex · high, C: Claude Code · high |
+| F7.3 | F | EMA wag modelu jako callback w `train/callbacks/` (D-176) | `torch.optim.swa_utils.AveragedModel` | — | Codex · high, C: Claude Code · high |
+| F7.4 | T+N | Wspólne części Transformera: `bias`, `RMSNorm`, SwiGLU, głowa bez dodatkowej warstwy, bias projekcji łatek, maska przyczynowa z bufora | torch, liczby parametrów, M3 bitowo bez zmian | K-888, K-908 (attention, łatki), K-525 (argument), Z-165 | Codex · xhigh, C: Claude Code · high |
+| F7.5 | T+N | ResNet, ResNeXt, RegNet | liczby parametrów i kształty z torchvision, bloki wobec torch | K-233, K-304, K-490–K-494, K-907, Z-101 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F7.6 | F | `ceil_mode` w poolingu, `kernel_5x5` w Inception V1, GoogLeNet według torchvision (D-103) | torch, 6 624 904 parametrów | K-502–K-504, Z-104 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F7.7 | T+N | EfficientNet, ConvNeXt, MobileNetV2, VGG, AlexNet | liczby parametrów z torchvision, bloki wobec torch | K-546, K-906, K-908 (ConvNeXt), Z-118 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F7.8 | T+N | ViT-B/16, DeiT, Swin | liczby parametrów z torchvision i timm, blok wobec torch | K-035, K-525, K-527, K-528, K-908 (ViT, DeiT), K-910 (vision), Z-107, Z-108 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F7.9 | T, N | GPT-2, LLaMA, BERT, T5 i jedno wspólne `generate` | torch, liczby parametrów, generowanie bez cache | K-269, K-417, K-470, K-648, K-888–K-890, K-909 (wyjście), K-910 (`Embedding`), Z-087 | Codex · high, C: Claude Code · high |
+| F7.10 | R | Krótki punkt kontrolny w środku fazy: ResNet-18 na CIFAR-10 i mały GPT-2 do L3, zaległe M2, M3 i pełne `pytest -m gpu`, pomiary Z-170 i Z-176 | progi L3 z promptu | Z-170, Z-176 | Claude Code · xhigh, pod RTX 4090 |
+| F7.11 | T+N | U-Net i DeepLabV3+ | kształty, torch dla bloków, IoU na danych syntetycznych | K-901 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F7.12 | T+N | DDPM: harmonogram, średnia rozkładu a posteriori, próbkowanie, trening 2D z EMA | wzory z publikacji, rozkład próbek | K-902, K-903 | Codex · high, C: Claude Code · high |
+| F7.13 | T, N | GAN: modele, `GAN.step`, EMA, AMP, kary drugiego rzędu jako `NotImplementedError` | pętla torch, mieszanina gaussów | K-255, K-256, K-894–K-897, Z-066 | Codex · high, C: Claude Code · high |
+| F7.14 | T+N | Detekcja: ramki, NMS i cele na hoście, `YOLOLoss`, YOLOv3 | wzory, prosta pętla NMS, torch BCE z logitami | K-891, Z-191 | Codex · high, C: Claude Code · high |
+| F7.15 | T, N | Faster R-CNN: kotwice, RPN, `RoIAlign` z gradientem, inferencja (trening w F8) | wzór RoIAlign, ręczne ramki, gradient numeryczny | K-892, K-893 | Codex · high, C: Claude Code · high |
+| F7.16 | T, N | Finetuning: LoRA, BitFit, adaptery, prompty. Pomiar kroku z zamrożonym trzonem (D-126) | wzór LoRA, torch, niezmienność zamrożonych wag | K-898–K-900, Z-184 | Codex · high, C: Claude Code · high |
+| F7.17 | T+N | CLIP, DINO, `ConvLSTMClassifier`, skrypty `examples/train_*.py` | torch, wzory z publikacji | K-026, K-904, K-905 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F7.18 | R | Punkt kontrolny F7 → rozpisanie F8 | | | Claude Code · xhigh, pod RTX 4090 |
+
+**Zależności:** F7.0 pierwsze (krótszy STATUS.md i zapas czasu w zestawie CPU). F7.0a niezależne, po nim propozycja merge. F7.1 → F7.2 → F7.3 (ten sam `Trainer`), wszystkie przed zadaniami, które trenują przez `Trainer`.
+F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.3 → F7.12 i F7.13 (EMA). F7.11 → F7.12 (DDPM używa U-Net). F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
+
+**Kryterium ukończenia fazy:** każda publiczna klasa i funkcja z `lunarlearn.train.models`, `lunarlearn.train.finetuning` i `lunarlearn.nn.gans` tworzy się z domyślnymi argumentami albo z argumentami z docstringu, spełnia D-203 na CPU i GPU i ma test wobec wyroczni albo własności (co najmniej L1).
+Liczba parametrów zgadza się z torchvision albo publikacją, a odstępstwo opisuje docstring. Do L3 dochodzą ResNet, mały GPT-2, U-Net, DDPM (dane 2D), GAN (mieszanina gaussów) i LoRA. K z tabeli są zamknięte.
+`pytest -n 4 --dist loadfile` mieści się w 2 min (D-175).
 
 ### F8 — Nowe funkcje  *(szkic)*
 
@@ -636,6 +601,8 @@ Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4.
   (`cupy.ElementwiseKernel`, w razie potrzeby `cupy.RawKernel`). Bez nowych zależności, a import bez CuPy ma działać.
 - *Gotowe, gdy:* testy `gpu` porównują forward i backward każdego kernela z wersją podstawową i PyTorchem
   (float32 i float64), a `examples/` ma skrypt porównujący czasy CuPy → `cupy.fuse` → własny kernel.
+Z fazy F7 (D-204): trening Faster R-CNN (dobór próbek RPN i głowicy, straty, `targets=`), który F7.15 zostawia jako `NotImplementedError`. Kary WGAN-GP i R1 w `nn/gans/utils.py` (K-894) po pochodnych 2. rzędu, razem z częścią K-255, której nie domknie F7.13.
+O tym, czy D-126 (pomijanie gradientu zamrożonych wag) wchodzi do F8, decyduje pomiar z F7.16, a o kernelach im2col i normalizacjach pomiary z F7.10 (Z-170, Z-176).
 
 ### F9 — Portfolio  *(szkic)*
 
@@ -1724,10 +1691,806 @@ Dodatkowo:
 Commit po akceptacji: "plan: checkpoint F6".
 ```
 
+### Faza F7
+
+Wspólne dla promptów tej fazy:
+- Kontrakt zoo, `generate`, zamrażania i strat to D-203, a odpowiedzi właściciela D-204 (STATUS.md §4). Nie projektuj go od nowa. Jeśli kod lub test wymaga odstępstwa, zatrzymaj się i opisz warianty.
+- K wymienione w promptach są potwierdzone uruchomieniem w sondzie F6.9 („Punkt kontrolny F6” w STATUS.md). Nie uruchamiają punktu 5 szablonu §5.1. Zatrzymaj się dopiero przy nowej przyczynie, której prompt nie wymienia.
+- Błędy w zoo zasłaniają się kolejno: model najpierw się nie tworzy, potem nie przechodzi forwardu, a dopiero potem widać złe wartości. Zasłonięte przypadki sprawdź na kopii pakietu poza repo z tymczasową poprawką. W xfail podaj K, które zatrzymuje test jako pierwsze, a w komentarzu następne.
+- Moduły F7 nie mają prawie testów, więc pojawią się dalsze błędy. W zadaniu T zapisz je jako K i oznacz xfail. W T+N drobny błąd tej samej klasy napraw od razu, a w STATUS.md dopisz K.
+- Każdy model ma wspólny zestaw testów: konstrukcja z domyślnymi argumentami i z argumentami małymi, forward na CPU (float64) i `gpu` (float32) z tym samym wynikiem po wczytaniu tych samych wag, backward z niezerowym gradientem każdego parametru, jeden krok optymalizatora,
+  zapis po dwóch krokach i odczyt do nowego modelu przed pierwszym forwardem (bitowo ten sam wynik w `eval()`), `ValueError` dla złych argumentów. Pomocnik do tego zestawu pisze pierwsze zadanie, które go potrzebuje (F7.5), w `tests/train/models/`, a następne go używają.
+- Wzorcowe liczby parametrów podają prompty i pochodzą z torchvision, timm albo publikacji. Nie ma ich w środowisku (torchvision i timm nie są zależnościami i ich nie dodawaj). Nie wpisuj liczby policzonej przez testowany kod.
+- Komputer właściciela ma 8 GB RAM i GTX 1060 6 GB. Modeli od ok. 100 mln parametrów nie twórz w testach: ich liczbę parametrów licz wzorem z konfiguracji klasy, a wzór sprawdź na małym wariancie. Obraz 224×224 tylko w testach `slow`, w pozostałych najmniejszy rozmiar, który model przyjmuje.
+- Nowe testy jednego zadania dodają do `pytest -n 4 --dist loadfile` najwyżej ok. 3 s, a przypadek dłuższy niż ok. 2 s oznacz `slow`. Zestaw jest przy limicie 2 min (F6.9: 122 s).
+- Trening L3 ma stałe ziarno, próg z promptu i marker `slow`. Najwyżej ok. 60 s na CPU albo GTX 1060. Próg z kilku ziaren podaj w komentarzu.
+- `sklearn` i `torch` tylko w testach. Testy nie łączą się z siecią.
+- Każde T i T+N kończy kontrola czułości (§5.1 pkt 4a). Prompt podaje zmiany, które muszą dać porażkę. W raporcie i STATUS.md podaj listę zepsutych wersji i testów, które je wykryły.
+- Zadanie T+N to jedna sesja i dwa commity z tym samym numerem: najpierw testy bez zmian w kodzie biblioteki, potem naprawa.
+- Na końcu N i T+N uruchom raz `python scripts/check.py full` (AGENTS.md §4.2). Zmiana w `Trainer` wymaga pełnej kontroli przed każdym commitem z kodem biblioteki. Uzupełnij angielskie docstringi zmienianych klas: wzór, kształty, wyjątki, publikacja i odstępstwa od niej.
+- Optymalizacje (AGENTS.md §6.1a, D-147): osobny commit `<ID>: speed up …`. Czasy w promptach to pomiary z sondy (i5-4460, GTX 1060), a nie kryteria.
+- Pod RTX 4090 mają tylko F7.10 i F7.18 (D-204). Pozostałe zadania liczą na GTX 1060.
+
+#### F7.0 — archiwum F6 i wolne testy skryptów (S)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F7.0 (typ S — porządki, Z-252, D-204). Nie zmieniaj kodu biblioteki. Dwa commity.
+
+COMMIT 1 — archiwum. Przenieś zamknięte wpisy F6 bez zmian do nowego pliku docs/archive/F6.md, tak jak zrobiło to F6.0 dla F5 (`git log --oneline --grep="^F6.0:"` i docs/archive/F5.md).
+Agent czyta STATUS.md na starcie każdego zadania, a ma on ponad 2200 linii, z czego ponad połowa to zamknięta historia F6.
+1. Układ docs/archive/F6.md jak w docs/archive/F5.md: tytuł „# Archiwum fazy F6”, wstęp (wpisy przeniesione bez zmian po punkcie kontrolnym F6.9; nie trzeba go czytać na starcie; zajrzyj, gdy prompt albo wpis odsyła do zamkniętego K, Z lub zadania z F6), potem cztery sekcje:
+   - „## STATUS.md §1 — weryfikacje i przeglądy”: sekcje `###` z §1 od „F6.8N — pobieranie zbiorów i geometria kształtów” do „F6.0 — archiwum F5”, w obecnej kolejności. W STATUS.md §1 zostają: tabela na górze, „Punkt kontrolny F6 (F6.9)”, „Punkt kontrolny F5 (F5.10)” i wszystko pod nim, poza sekcjami zadań F6. Wpisy F6 z „Wcześniejsze wyniki testów” też przenieś, zostaw wynik F6.8N;
+   - „## STATUS.md §6 — naprawione problemy”: nagłówek tabeli i wszystkie wiersze ze statusem `naprawione (…)`, `naprawione w …` albo `zamknięte`. Wiersze `otwarte`, `częściowo naprawione` i `zamrożone` zostają (także K-885 i K-886);
+   - „## STATUS.md §8 — rozpatrzone propozycje”: nagłówek tabeli i wiersze Z, których zadanie jest wykonane albo które odrzucono. Zostają Z, których status wskazuje zadanie jeszcze niewykonane (F7.x, szkice F8 i F9, W). W razie wątpliwości wiersz zostaje;
+   - „## PLAN.md §6 — prompty”: cała sekcja „### Faza F6” z PLAN.md §6, od nagłówka do linii przed „### Faza F7”.
+2. Wpisy przenoś bajt w bajt. Dziennik decyzji (§4), tabele §3 i §4 w PLAN.md oraz §7 PLAN.md zostają.
+3. Skróć wiersze „Następne zadanie” i „Testy” w tabeli STATUS.md §1 oraz linię „Ostatnia aktualizacja” do stanu bieżącego. Usuwaną z nich historię F6 przenieś dosłownie na początek pierwszej sekcji archiwum.
+4. Odesłania: „Prompty zamkniętych faz” w PLAN.md §6 i „Zamknięte wpisy” w STATUS.md §6 i §8 (dopisz „F6 w `docs/archive/F6.md`”), AGENTS.md §2 (archiwa F0–F6). W pozostałej części STATUS.md i PLAN.md dopisz „(docs/archive/F6.md)” tylko tam, gdzie odesłanie przestało działać.
+5. Weryfikacja przed commitem (skrypt w katalogu tymczasowym, poza repo): każda usunięta linia (`git diff`) występuje w docs/archive/F6.md tyle samo razy, poza zmienionymi odesłaniami i skróconymi wierszami z pkt 3; liczba linii otwierających i zamykających bloki kodu w PLAN.md i docs/archive/F6.md jest parzysta;
+   nagłówki „### Faza F7”, „### Dalej” i §7 są na miejscu; `python scripts/context.py plan:F7.1 --refs` działa; `git diff --stat` pokazuje tylko AGENTS.md, docs/STATUS.md, docs/PLAN.md i docs/archive/F6.md. W raporcie podaj liczby linii STATUS.md i PLAN.md przed i po.
+Commit: "F7.0: archive closed F6 entries".
+
+COMMIT 2 — zestaw CPU. Testy z tests/scripts zajmują ok. 29 s z ok. 280 s czasu procesora szybkiego zestawu, w tym tests/scripts/test_dev_tools.py ok. 24 s, a zestaw trwa 122 s przy limicie 120 s (D-175).
+1. Zmierz `pytest tests/scripts --durations=0` i oznacz `slow` testy dłuższe niż ok. 1 s, które uruchamiają podprocesy. Nie zmieniaj ich treści. W szybkim zestawie zostaje co najmniej jeden test każdego skryptu.
+2. Sprawdź, że `python scripts/check.py quick tests/scripts --slow` uruchamia je wszystkie (AGENTS.md §4.2, D-202) i że wolne testy CPU w `check.py full` też je obejmują.
+3. Podaj czas `pytest -n 4 --dist loadfile` przed i po, bez innych programów w tle.
+STATUS.md: krótka sekcja „### F7.0 — archiwum F6” nad „Punkt kontrolny F6 (F6.9)”, „Następne zadanie” → F7.0a, Z-252 → wdrożona. Uruchom `python scripts/check.py quick tests/scripts --slow` i `pytest -n 4 --dist loadfile`.
+Suma testów szybkich i wolnych ma być taka jak w F6.9 (20 180 szybkich i 88 wolnych), bo żaden test nie znika.
+Commit: "F7.0: mark slow script tests".
+```
+
+#### F7.0a — 20 Newsgroups i sumy dużych plików (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.0a (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-173 (pkt 9), D-201, K-885–K-887 i „Punkt kontrolny F6”.
+Zakres testów: tests/data/datasets/. Zakres naprawy: lunarlearn/data/datasets/datasets.py (i utils.py, jeśli trzeba).
+
+COMMIT 1 — testy.
+1. K-887. `load_20newsgroups` oczekuje MD5 `29714461dfff5039a5d7f0b295e7d2c2`, a oficjalny plik 20news-bydate.tar.gz (14 464 277 bajtów) ma MD5 `d6e9e45cb8cb77ec5276dfa6dfc14318` i SHA-256 `8f1b2514ca22a5ade8fbb9cfa5727df95fa587f4c87b786e15c759fa66d95610`.
+   Ta druga suma jest zapisana w scikit-learn (`sklearn/datasets/_twenty_newsgroups.py`, `ARCHIVE.checksum`), więc to ona jest wyrocznią. Test bez sieci: suma podana `_download` przez loader zgadza się z plikiem, którego SHA-256 podaje scikit-learn (zapisz oba skróty w teście z komentarzem o źródle).
+2. Test `network`: pełne pobranie do pustego katalogu, 11 314 tekstów i 20 klas w części treningowej, 7532 w testowej, etykiety w kolejności alfabetycznej klas, drugie wywołanie bez sieci.
+3. Test bez sieci dla wszystkich loaderów: każda suma w kodzie to 32 znaki szesnastkowe, a każdy duży plik ma w STATUS.md albo w komentarzu informację, czy sprawdzono ją pełnym pobraniem (AGENTS.md §6).
+
+COMMIT 2 — naprawa.
+- Suma z pkt 1. Adresy przez `_download_from_mirrors`: najpierw kopia scikit-learn `https://ndownloader.figshare.com/files/5975967`, potem `https://qwone.com/~jason/20Newsgroups/20news-bydate.tar.gz` (w F6.9 przekraczał limit czasu, a http odpowiadał).
+- Sumy niesprawdzone pełnym pobraniem: CIFAR-100, SVHN train i extra, STL-10, zdjęcia Pets, VOC (trainval i test). Pobierz po kolei te, które mają najwyżej ok. 500 MB, do katalogu tymczasowego poza repo, policz MD5 i usuń plik. Dla większych porównaj sumę ze źródłem niezależnym (torchvision, strona zbioru) i zapisz to źródło.
+  Zgodność albo jej brak zanotuj w tabeli w STATUS.md. Złą sumę popraw od razu i dopisz K.
+- Pierwszy odczyt 20 Newsgroups trwa ok. 43 s. Sprawdź, czy to rozpakowanie 18 846 plików, i zapisz pomiar. Nie zmieniaj formatu cache.
+Kontrola czułości: stara suma, zamienione sumy dwóch plików, etykiety w kolejności katalogów systemu zamiast alfabetycznej, pominięta część testowa.
+Po zadaniu przypomnij właścicielowi o merge `rework` → `main` (D-204). Sam go nie wykonuj.
+```
+
+##### F7.0a-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F7.0a na gałęzi rework: sumy i adresy zbiorów. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F7” w §6 i prompt F7.0a.
+Zakres: commity z `git log --oneline --grep="^F7.0a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Pobranie 20 Newsgroups od zera i drugie wywołanie bez sieci.
+2. Tabelę sum w STATUS.md: przy każdej jest źródło, a co najmniej jedną dużą sumę policz sam z pełnego pobrania.
+```
+
+#### F7.1 — schedulery w `Trainer` (T+N)
+
+**Agent · effort:** Codex · xhigh
+
+```text
+Zadanie F7.1 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-152, K-694–K-696 i Z-197.
+Zakres testów: tests/train/test_trainer_schedulers.py i tests/train/scheduler_manager/. Zakres naprawy: lunarlearn/train/trainer.py (`_sync_schedulers`, `_owned_schedulers`), lunarlearn/train/scheduler_manager/scheduler_manager.py i docstring `AuxiliaryClassifier`.
+
+COMMIT 1 — testy.
+1. K-694. Dwa schedulery jednego atrybutu u różnych właścicieli, przypisane w różnych hookach (`optimizer.scheduler` w `on_epoch_end`, `layer.scheduler` w następnym `on_epoch_start`). LR ze wzoru w każdej epoce i wagi bitowo takie same z `ModelCheckpoint` i bez niego.
+2. K-695. `scheduler_manager.register(s)` przed przypisaniem `s` do właściciela i po nim, z synchronizacją pomiędzy i bez niej, potem odłączenie od właściciela: `s` działa dalej. Scheduler podmieniony u właściciela znika, także po `auto_register_all()` wywołanym przez użytkownika.
+3. K-696. Głowica jako funkcja, np. `AuxiliaryClassifier(0, lambda x: layer(x), loss)`: `train()` i `state_dict()` działają, a strata i gradienty modelu są jak w pętli torch.
+4. Każdy scheduler robi najwyżej jeden krok na epokę albo na partię, także wtedy, gdy ma dwóch właścicieli i ręczną rejestrację. Wznowienie ze stanu daje te same LR.
+
+COMMIT 2 — naprawa.
+- K-694: lista po każdej synchronizacji to schedulery właścicieli w stałej kolejności, a po nich ręczne w kolejności rejestracji. Nie zależy od zapisu stanu.
+- K-695: ręczna rejestracja jest zapamiętana osobno, także gdy `s` ma już właściciela. `auto_register_all()` na menedżerze `Trainer` nie oznacza schedulerów jako ręczne.
+- K-696: głowica bez `modules()` jest pomijana przy zbieraniu schedulerów. Docstring mówi, że `Trainer` nie widzi parametrów ani schedulerów warstw wewnątrz takiej funkcji.
+Poprawkę bez `auto_register_all()` sprawdzono na kopii w F5.2a-C. Nazwy, sygnatury i format zapisanego stanu się nie zmieniają. Przebiegi M1–M3 mają jednego właściciela, więc ich LR zostaje bitowo ten sam: dodaj porównanie krótkiego przebiegu z wersją sprzed zmiany.
+Kontrola czułości: lista w kolejności rejestracji, ręczne przed właścicielami, `register` bez zapamiętania, `auto_register_all()` oznaczające ręczne, brak usunięcia podmienionego schedulera, dwa kroki na epokę, wyjątek dla głowicy bez `modules()`.
+Pełna kontrola przed każdym commitem z kodem biblioteki.
+```
+
+##### F7.1-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F7.1 na gałęzi rework: schedulery w `Trainer`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F7” w §6 i prompt F7.1.
+Zakres: commity z `git log --oneline --grep="^F7.1:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Losowe sekwencje zdarzeń (przypisanie, podmiana, odłączenie, `register`, `auto_register_all`, zapis i odczyt stanu, przerwanie wyjątkiem) na 200 ziarnach: LR z zapisem stanu i bez niego takie same.
+2. `ReduceLROnPlateau`, AdaS i scheduler krokowy razem w jednym przebiegu.
+3. Stary zapis stanu sprzed F7.1 wczytuje się bez zmian.
+```
+
+#### F7.2 — pominięte pozycje w `Trainer`, `accuracy` i metrykach (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.2 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-176, D-203 (pkt 1 i 7) i K-909.
+Zakres testów: tests/train/utils/, tests/train/test_trainer.py, test_trainer_metrics.py, tests/train/metrics/. Zakres naprawy: lunarlearn/train/utils/utils.py (`accuracy`), lunarlearn/train/trainer.py, lunarlearn/train/metrics/ (tylko obsługa pominiętych etykiet i osi klas).
+
+Problem. `CrossEntropy(ignore_index=…)` uśrednia po liczonych pozycjach, ale `Trainer` waży stratę partii liczbą próbek (`evaluate`, pasek postępu), a `accuracy` liczy pominięte pozycje jako błędy. `accuracy` wymaga też osi klas 1, więc logity (N, T, V) z etykietami (N, T) kończą się błędem.
+
+Rozstrzygnięte:
+- Źródłem ustawień jest strata: `Trainer` czyta `ignore_index` i `axis` z `loss_fn`, gdy je ma (`CrossEntropy`), i podaje je do `accuracy` i do metryk. Nowe argumenty `accuracy(..., axis=1, ignore_index=None)` mają wartości domyślne z dzisiejszym zachowaniem.
+- Waga partii to liczba liczonych pozycji. Bez `ignore_index` waga zostaje liczbą próbek, więc historia M1–M3 jest bitowo bez zmian. Partia bez liczonych pozycji (strata NaN według D-176) ma wagę 0 i nie psuje średniej epoki, a krok optymalizatora dalej działa według reguł z `Trainer` dla gradientu 0.
+- Epoka bez żadnej liczonej pozycji daje stratę i dokładność NaN.
+- Metryki klasyfikacji dostają tylko liczone pozycje, spłaszczone do (M, C) i (M,). `ConfusionMatrix`, `F1_score` i pozostałe klasy nie zmieniają podpisów.
+- Liczba liczonych pozycji to jeden odczyt hosta na partię, razem ze stratą. Bez `ignore_index` nie ma nowego odczytu.
+
+COMMIT 1 — testy. Strata i dokładność epoki wobec jednego `torch.nn.CrossEntropy(ignore_index=…)` policzonego na całej epoce naraz, z różnym paddingiem w partiach i ostatnią partią krótszą. Kształty (N, C), (N, C, H, W), (N, T, V) z `axis=-1`. `ignore_index` −100 i z zakresu klas.
+Akumulacja gradientu, `evaluate` z metrykami i bez, partia w całości pominięta, `DeepSupervision` z głowicami, etykiety miękkie z mixup bez zmian. Marker `gpu` w float32 i z AMP. Porównanie krótkiego treningu bez `ignore_index` z wersją sprzed zmiany (bitowo).
+Akumulacja: dziś gradient grupy to średnia średnich z partii. Udokumentuj to w docstringu i sprawdź testem, nie zmieniaj reguły.
+Kontrola czułości: waga równa liczbie próbek, pominięte liczone jako błąd, pominięte liczone jako trafienie, oś 1 na sztywno, NaN dodany do średniej, metryka na wszystkich pozycjach.
+
+COMMIT 2 — naprawa. Pełna kontrola przed commitem (`Trainer`). Zmierz krok M1 i M3 przed i po przez `scripts/compare.py`: bez `ignore_index` nie może być wolniejszy.
+```
+
+##### F7.2-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F7.2 na gałęzi rework: `Trainer`, `accuracy` i metryki z pominiętymi pozycjami. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F7” w §6 i prompt F7.2.
+Zakres: commity z `git log --oneline --grep="^F7.2:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Trening małego `Transformer` na tekstach różnej długości z paddingiem z `collate_*`: historia wobec ręcznej pętli i torch.
+2. Segmentacja z pikselami bez etykiety (255) i partia, w której wszystkie piksele są pominięte.
+3. Własna funkcja straty bez `ignore_index` i `axis`, oraz strata z atrybutem o tej samej nazwie i innym znaczeniu.
+4. Historia M1 (kilka partii) bitowo taka jak przed F7.2.
+```
+
+#### F7.3 — EMA wag modelu jako callback (F)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.3 (typ F — nowa funkcja). Szablon: docs/PLAN.md §5.3. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-124, D-176 i D-203 (pkt 4).
+API poniżej jest rozstrzygnięte przez właściciela (D-204), więc nie czekaj na akceptację projektu. Zatrzymaj się tylko wtedy, gdy kod wymaga odstępstwa.
+
+`ModelEMA(decay=0.999, use_for_eval=True)` w `lunarlearn/train/callbacks/model_ema.py`, dziedziczy po `Callback`, eksport w `train/callbacks/__init__.py`.
+- Po każdym kroku optymalizatora: w_ema = d·w_ema + (1 − d)·w. Licznik to `trainer.trained_steps`, a nie liczba partii: przy `accumulation_steps` > 1 i przy kroku odrzuconym przez AMP średnia się nie zmienia. Pierwszy krok kopiuje wagi, jak `AveragedModel`.
+- Średnie obejmują unikatowe parametry (wspólna waga raz), także zamrożone. Bufory (statystyki BatchNorm) są kopiowane z modelu, a nie uśredniane, jak w `AveragedModel(use_buffers=False)` z buforami modelu używanego do walidacji.
+- `use_for_eval=True`: na czas walidacji w `Trainer.train` wagi modelu zastępuje średnia, a potem wracają wagi treningowe, bitowo, także po wyjątku i Ctrl+C. `ReduceLROnPlateau`, `EarlyStopping` i `ModelCheckpoint` widzą więc wynik średnich wag.
+- Poza `Trainer`: `ema.update(model)`, menedżer kontekstu `ema.average_weights(model)` do próbkowania i `ema.copy_to(model)`. Z tych metod korzystają F7.12 i F7.13.
+- Model leniwy przed pierwszym forwardem: `update` i `average_weights` dają `RuntimeError` z radą, żeby wykonać jeden forward (D-203 pkt 4). W `Trainer` problem nie występuje, bo warstwy inicjalizuje `_initialize_lazy_layers`.
+- Stan: `state_dict` i `load_state_dict` w formacie używanym przez `lunarlearn.save` i `load`. Sprawdź, czy `Trainer.state_dict` pomija callbacki (dziś tak): wtedy zapis EMA jest osobnym plikiem i docstring pokazuje, jak wznowić trening. Formatu stanu `Trainer` nie zmieniaj.
+- Zapis z `ModelCheckpoint` w `on_epoch_end` zawiera wagi treningowe, nie średnie. `Ranger21(use_ema=True)` ma własną średnią: razem działają niezależnie, docstring odradza używanie obu.
+- `decay` poza [0, 1) → ValueError.
+Jeśli `Callback` nie ma zdarzenia przed walidacją i po niej, dodaj je do bazy i do `Trainer` (`on_validation_start`, `on_validation_end`). Istniejące callbacki użytkownika bez tych metod muszą dalej działać.
+
+Testy: `torch.optim.swa_utils.AveragedModel` z `get_ema_multi_avg_fn(d)` po 30 krokach SGD i Adama, model z BatchNorm, wspólna waga, `accumulation_steps=3`, krok odrzucony przez AMP (`gpu`), walidacja na średnich i powrót wag, wyjątek w walidacji, zapis i wznowienie wobec ciągłego przebiegu, zmiana urządzenia, float32 na GPU.
+Kontrola czułości: aktualizacja co partię, zamienione d i 1 − d, brak kopii przy pierwszym kroku, wagi nieprzywrócone po wyjątku, wspólna waga uśredniona dwa razy, średnia zapisana jako referencja do wag modelu, bufory pominięte.
+Koszt: jedna operacja na parametr bez odczytu hosta. Zmierz krok M1 z callbackiem i bez niego. Pełna kontrola przed commitem, który zmienia `Trainer`.
+```
+
+##### F7.3-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F7.3 na gałęzi rework: `ModelEMA`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F7” w §6 i prompt F7.3.
+Zakres: commity z `git log --oneline --grep="^F7.3:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. 100 kroków z losowymi odrzuceniami AMP i akumulacją wobec `AveragedModel` na CPU i GTX 1060.
+2. Razem z `ModelCheckpoint(save_best_only=True)`, `EarlyStopping` i `ReduceLROnPlateau`: co jest zapisane i co było mierzone.
+3. Pamięć GPU po wielu epokach (podmiana wag nie zostawia kopii) i powrót wag po Ctrl+C w walidacji.
+4. Optymalizatory, które trzymają referencję do `master.data`: po podmianie i powrocie krok jest taki jak bez EMA.
+```
+
+#### F7.4 — wspólne części Transformera (T+N)
+
+**Agent · effort:** Codex · xhigh
+
+```text
+Zadanie F7.4 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-106, D-203, D-204, K-525, K-888, K-908 i Z-165.
+Zakres testów: tests/nn/transformer/ i tests/nn/layers/ (łatki). Zakres naprawy: lunarlearn/nn/transformer/ (MultiHeadAttention, FeedForward, bloki, Transformer, ViT, Swin, kernel przyczynowy) oraz lunarlearn/nn/layers/patch_embedding.py i conv_patch_embedding.py.
+Wszystkie nowe argumenty są słownikowe, na końcu podpisu, z domyślną wartością dającą bitowo dzisiejszy wynik, stan i losowania wag. M3 (`examples/03_char_gpt.py`) nie może się zmienić.
+
+1. `bias=False` w `MultiHeadAttention`, `EncoderBlock`, `DecoderBlock`, `Transformer` i `VisionTransformer`: przy True biasy Q, K, V i wyjścia, jak `torch.nn.MultiheadAttention(bias=True)` (K-908). Także z GQA, cache i uwagą krzyżową.
+2. K-888. Bloki i `Transformer` tworzą normę przez `norm(axis=-1)` albo `norm()`, a `RMSNorm` wymaga `normalize_shape`. Jeden prywatny pomocnik tworzy normę dla `d_model`; `norm` zostaje klasą, `LayerNorm` jak dziś.
+3. `ff_activation="swiglu"` w `FeedForward`: (swish(x·W1) ⊙ x·W3)·W2 bez biasów (Shazeer 2020, LLaMA). `ff_dim` to szerokość W1 i W3. Istniejące aktywacje bez zmian.
+4. Wyjście `Transformer`: `use_output_head=True` zostaje (norma i dodatkowa warstwa Dense). Nowe `final_norm=False` (sama norma przed projekcją, jak w GPT-2 i LLaMA), `output_bias=True` i `tie_weights=True`. `final_norm` razem z `use_output_head` → ValueError. `tie_weights=False` daje osobną macierz projekcji, także przy zapisie i odczycie przed pierwszym forwardem.
+5. Łatki (K-525): `bias` w `PatchEmbedding` i `ConvPatchEmbedding` (domyślnie jak dziś, False). `norm=True` już mają. `VisionTransformer` dostaje `patch_bias=False` i `patch_norm=True`, a `SwinTransformer` `patch_bias=False`. Wartości domyślne modeli zoo zmieniają dopiero F7.8 i F7.9.
+6. Z-165: `CausalScaledDotProductAttention` bierze maskę z bufora `make_causal_mask` zamiast budować `ops.tril(ops.ones((T, S)), k=start_pos)` w każdej warstwie. Dla dowolnych T, S i `start_pos` to wycinek `make_causal_mask(max(S, start_pos + T))[..., start_pos:start_pos + T, :S]`. Maska jest wspólna, więc kernel jej nie modyfikuje.
+
+COMMIT 1 — testy. Wyrocznia torch: `MultiheadAttention(bias=True)`, `TransformerEncoderLayer` (pre i post norm), własny blok torch z `RMSNorm` i SwiGLU: forward, gradienty każdego parametru, 5 kroków SGD. Liczby parametrów małych konfiguracji ze wzoru.
+Maska: wynik i gradient dla T = S, T ≠ S i `start_pos` > 0 (cache) na CPU i GPU, dwa kolejne forwardy różnej długości, `autocast`. Krok po kroku z cache wobec pełnego forwardu dla każdego nowego argumentu. Zapis i odczyt do nowego modelu przed pierwszym forwardem.
+Domyślne argumenty: wagi, wynik i stan bitowo jak przed zmianą, przy tym samym ziarnie (porównaj z kopią HEAD).
+Kontrola czułości: bias tylko w Q, bias dodany przed podziałem na głowy w złej osi, SwiGLU z zamienionymi W1 i W3 przy asymetrycznej aktywacji, brak ostatniej normy, wycinek maski bez `start_pos`, maska zmieniona w miejscu, projekcja związana mimo `tie_weights=False`, dodatkowe losowanie przy domyślnych argumentach.
+
+COMMIT 2 — naprawa. Zmierz krok małego dekodera z kernelem przyczynowym przed i po (Z-165) przez `scripts/compare.py` na CPU i GTX 1060 i wpisz tabelę do STATUS.md.
+```
+
+##### F7.4-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F7.4 na gałęzi rework: wspólne części Transformera. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F7” w §6 i prompt F7.4.
+Zakres: commity z `git log --oneline --grep="^F7.4:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. 300 losowych konfiguracji (bias, norma, pozycja normy, GQA, tryb pozycji, cache, uwaga krzyżowa, SwiGLU) wobec własnej referencji torch na CPU i GTX 1060, także w `autocast`.
+2. Brak przecieku przyszłości z kernelem przyczynowym i cache.
+3. M3: kilka partii `examples/03_char_gpt.py` bitowo jak przed F7.4 na CPU.
+4. Czy bufor maski nie rośnie bez ograniczeń i czy działa po zmianie urządzenia i typu.
+```
+
+#### F7.5 — ResNet, ResNeXt i RegNet (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.5 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-101, D-203, K-233, K-304, K-490–K-494 i K-907.
+Zakres testów: tests/train/models/ (wspólny pomocnik i test_resnet.py, test_regnet.py), tests/nn/resblocks/ (K-494). Zakres naprawy: lunarlearn/train/models/vision/resnet.py, regnet.py i lunarlearn/nn/resblocks/base_resblock.py (tylko K-494).
+
+COMMIT 1 — testy.
+1. Pomocnik wspólnego zestawu z wstępu fazy (konstrukcja, CPU i GPU, gradienty, krok, zapis i odczyt).
+2. ResNet: liczba parametrów dla 1000 klas ResNet-18 11 689 512, ResNet-34 21 797 672, ResNet-50 25 557 032, ResNeXt-50 32×4d 25 028 904. Szerokości etapów ResNeXt (128, 256, 512, 1024 w 32 grupach, wyjścia 256–2048) i kształty map po każdym etapie dla wejścia 224×224 (`slow`) i 64×64.
+   `stem=False` dla małych obrazów. `zero_init_residual`: zerowa jest skala ostatniej normy gałęzi (`norm2` w Basic, `norm3` w Bottleneck i ResNeXt), domyślnie wyłączone jak w torchvision.
+3. Cały mały ResNet (Basic i Bottleneck, po jednym bloku na etap, szerokość 8) wobec tego samego modelu złożonego w torch z tymi samymi wagami: wynik, gradienty, statystyki BatchNorm po 3 krokach SGD.
+4. RegNetY-16GF według torchvision (`regnet_y_16gf`): głębokości 2, 4, 11, 1, szerokości 224, 448, 1232, 3024, szerokość grupy 112, łodyga 32, blok 1×1 → 3×3 w grupach → SE → 1×1 bez zwężenia, SE po drugiej konwolucji z redukcją liczoną od szerokości wejścia bloku (0,25), konwolucje bez biasu przy normie.
+   83 590 140 parametrów (wzorem albo `slow`), a mały wariant wobec torch. K-304: stan skrótu wczytany przed pierwszym forwardem.
+5. K-494: `BasicResBlock(np.int64(8))` działa, `True` i 8.0 dają ValueError.
+
+COMMIT 2 — naprawa.
+- K-490: `Sequential` albo lista w `ModuleList`. K-233: `groups` przed `_make_layer`. K-491: zerowanie `norm3`, gdy istnieje, inaczej `norm2`, przez ustawienie skali, a nie flagi `zero_init`. K-492: łodyga bez biasu. K-493: etapy ResNeXt z `filters` 256·2^i przy `bottleneck_ratio=2`.
+- K-907: `strides = strides[i]` nadpisuje listę, `self.filters` i `self.strides` nie istnieją, brak grup. Pozostałe odstępstwa z pkt 4. Skrót buduj w `initialize`, jak ResBlocki po F3.17N (K-304).
+- Sonda F6.9 na kopii: po obejściu K-233, K-490 i K-491 ResNet-18, 34 i 50 mają dokładnie 64 parametry za dużo (K-492), a reszta się zgadza.
+Kontrola czułości: bias łodygi, zerowanie `norm2` w Bottleneck, stride w złej konwolucji Bottleneck, skrót bez normy, ratio 4 w ResNeXt, SE przed drugą konwolucją, redukcja SE od wyjścia, pominięty stan skrótu.
+```
+
+##### F7.5-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F7.5 na gałęzi rework: ResNet, ResNeXt, RegNet. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F7” w §6 i prompt F7.5.
+Zakres: commity z `git log --oneline --grep="^F7.5:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Własny ResNet i RegNet w torch według kodu torchvision (z publikacji i pamięci, bez instalowania): nazwy i kształty wszystkich parametrów w kolejności, nie tylko suma.
+2. 10 kroków SGD na GTX 1060 z `autocast` i bez.
+3. Czy wspólny pomocnik testów naprawdę pada, gdy jeden parametr nie dostaje gradientu albo stan nie zostaje wczytany.
+```
+
+#### F7.6 — `ceil_mode` i GoogLeNet (F)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.6 (typ F). Szablon: docs/PLAN.md §5.3. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-102, D-103, D-176, K-502–K-504 i Z-104.
+API jest rozstrzygnięte w D-103, więc nie czekaj na akceptację projektu. Zakres: lunarlearn/nn/layers/ (cztery warstwy poolingu 1D i 2D i ich pomocniki), lunarlearn/nn/inception/, lunarlearn/train/models/vision/googlenet.py.
+
+Trzy części, każda jako para commitów (testy, kod):
+1. `ceil_mode=False` w `MaxPool1D`, `MaxPool2D`, `AveragePool1D` i `AveragePool2D`. Liczba wyjść to ceil((n + 2p − k)/s) + 1, a ostatnie okno musi zaczynać się w wejściu albo w lewym paddingu. Wyrocznia torch: wynik i gradient dla różnych n, k, s i paddingu.
+   `AveragePool*` z paddingiem i niepełnym ostatnim oknem dzieli jak torch przy `count_include_pad=True` (pozycje poza paddingiem się nie liczą). `padding="same"` razem z `ceil_mode=True` → ValueError. Domyślna ścieżka bitowo bez zmian i nie wolniejsza (M2).
+2. `InceptionV1Block(kernel_5x5=5)`: rozmiar jądra drugiej konwolucji gałęzi 5×5, padding "same". Docstring opisuje wartość 3 jako odstępstwo torchvision. K-504: docstring `InceptionV2Block` mówi, że max pool w gałęzi pool to odstępstwo od average pooling z Inception-v3 i torchvision.
+3. GoogLeNet według `torchvision.models.googlenet` 0.20.1 z `aux_logits=False`: łodyga bez biasu przy normie (K-502, `ConvBlock` z `bias=None` jak `InceptionV1Block`), gałąź „5×5” z jądrem 3×3, BatchNorm2D z `epsilon=1e-3`, max pool 3×3/2 i przed etapem 5 2×2/2, oba z `ceil_mode=True` bez paddingu, `keep_prob=0.8`, bez głowic pomocniczych.
+   Test: 6 624 904 parametrów (1000 klas), kształty map po każdym poolingu dla 224×224 (`slow`): 56, 28, 14, 7. Wspólny zestaw z F7.5 na małym obrazie. Mały wariant albo sama łodyga i jeden etap wobec torch z tymi samymi wagami.
+Kontrola czułości: floor zamiast ceil, okno zaczynające się w prawym paddingu, dzielenie przez pełne k² w niepełnym oknie, gradient bez obciętego okna, jądro 5 w GoogLeNet, `epsilon` domyślny, bias w łodydze.
+```
+
+##### F7.6-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F7.6 na gałęzi rework: `ceil_mode`, Inception V1 i GoogLeNet. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F7” w §6 i prompt F7.6.
+Zakres: commity z `git log --oneline --grep="^F7.6:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. 500 losowych konfiguracji poolingu (n, k, s, p, `ceil_mode`, wymiar) wobec torch na CPU i GTX 1060, wynik i gradient, także remisy w max pool.
+2. Krok M2 przed i po (`scripts/compare.py`).
+3. `output_shape` warstw zgodny z rzeczywistym wynikiem przy `ceil_mode=True`.
+```
+
+#### F7.7 — EfficientNet, ConvNeXt, MobileNetV2, VGG i AlexNet (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.7 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-111, D-203, K-546, K-906, K-908, K-910 i Z-118.
+Zakres testów: tests/train/models/. Zakres naprawy: lunarlearn/train/models/vision/efficientnet.py, convnext.py, mobilenet.py, vgg.py, alexnet.py.
+
+COMMIT 1 — testy. Wspólny zestaw z F7.5 dla każdego modelu i liczba parametrów dla 1000 klas (torchvision):
+- EfficientNet B0 5 288 548, B1 7 794 184, B2 9 109 994, B3 12 233 232, B4 19 341 616, B5 30 389 784, B6 43 040 704, B7 66 347 960.
+- ConvNeXt T 28 589 128, S 50 223 688, B 88 591 464, L 197 767 336.
+- MobileNetV2 1,0 3 504 872, 0,5 1 968 680 (sonda: już zgodne).
+- VGG-11 132 863 336, 13 133 047 848, 16 138 357 544, 19 143 667 240 przy wejściu 224×224. Głowa Dense zależy od rozmiaru obrazu, więc na małym obrazie licz wzorem.
+- AlexNet 60 965 224. To oryginał z dwiema grupami (Krizhevsky 2012), a nie wariant torchvision (61 100 840). Sonda: zgodne. Docstring ma to opisywać.
+Małe warianty EfficientNet w jednym teście, większe wzorem albo `slow`. Bloki `MBConv`, `SEBlock` i `ConvNeXtBlock` wobec tych samych bloków w torch z tymi samymi wagami: wynik, gradienty.
+K-546: `gamma` ma `unit_axes == ()`, także po wczytaniu `state_dict` do nowego bloku. Ranger21 z `use_gc=True` zmienia ją przy stałym gradiencie, a Muon daje krok `torch.optim.SGD` z Nesterovem na wektorze (C,), jak `test_muon_vectors`.
+
+COMMIT 2 — naprawa.
+- K-906: redukcja SE liczona od kanałów wejścia bloku, a nie od kanałów po rozszerzeniu, konwolucje łodygi i głowy bez biasu przed BN. Próbna poprawka na kopii dała dokładne liczby dla B0–B3. `MobileNetV2`: domyślne `dropout_keep=0.2` oznacza zachowanie 20%, ma być 0,8 (dropout 0,2 z publikacji).
+- K-908: bias w łodydze i konwolucji depthwise ConvNeXt (sprawdzone na kopii: T i S dokładne).
+- K-546: `unit_axes = ()` (D-111). K-910: `assert` → ValueError, domyślne listy → krotki, docstringi z publikacją.
+Kontrola czułości: redukcja SE od rozszerzonych kanałów, bias przed BN, brak skrótu przy stride 1, stochastic depth w `eval()`, `gamma` bez `unit_axes`, zamienione `dropout_keep`, kolejność etapów ConvNeXt 3, 3, 9, 3.
+```
+
+##### F7.7-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F7.7 na gałęzi rework: EfficientNet, ConvNeXt, MobileNetV2, VGG, AlexNet. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F7” w §6 i prompt F7.7.
+Zakres: commity z `git log --oneline --grep="^F7.7:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Kształty wszystkich parametrów EfficientNet-B0 i ConvNeXt-T w kolejności, z własnej definicji w torch, a nie tylko suma.
+2. Prawdopodobieństwa stochastic depth i dropout w kolejnych blokach wobec publikacji.
+3. Kilka kroków każdego modelu na małych obrazach na GTX 1060 z `autocast`: strata spada, brak NaN.
+```
+
+#### F7.8 — ViT, DeiT i Swin (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.8 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-106, D-107, D-203, D-204, K-035, K-525, K-527, K-528, K-908, K-910, Z-107 i Z-108. Wymaga F7.4.
+Zakres testów: tests/train/models/, tests/nn/transformer/ (Swin). Zakres naprawy: lunarlearn/train/models/vision/vit_b16.py, deit.py, swin.py i lunarlearn/nn/transformer/swin_transformer.py (tylko K-528).
+
+COMMIT 1 — testy. Wspólny zestaw z F7.5 oraz:
+1. Liczba parametrów dla 224×224 i 1000 klas: ViT-B/16 i DeiT-B 86 567 656, DeiT-B z tokenem destylacji 87 338 192, DeiT-Ti 5 717 416, DeiT-S 22 050 664 (timm), Swin-T 28 288 354, Swin-S 49 606 258, Swin-B 87 768 224 (torchvision). DeiT-Ti i Swin-T przez utworzenie, większe wzorem albo `slow`.
+2. Mały ViT wobec torch z tymi samymi wagami: norma przed gałęziami i jedna na końcu, biasy w attention i projekcji łatek, bez normy po łatkach, GELU, token klasy. Wynik i gradienty.
+   Wynik modeli zoo: dziś `VIT_B16` i `DeiT` zwracają krotkę (logity, None). Bez destylacji mają zwracać same logity (D-203 pkt 1). Z tokenem destylacji w treningu para (logity klasy, logity destylacji), a w `eval()` ich średnia (Touvron i in. 2021). `VisionTransformer` dalej zwraca parę.
+3. Swin: K-528. `SwinTransformer(patch_size=2, embed_dim=8, depths=(2, 2), num_heads=(2, 4), window_size=4)` na 8×8 i 12×12 (wymagana wielokrotność 16) oraz `SwinTiny()` na 192×192 (wielokrotność 224) dają ValueError z rozmiarem obrazu, etapem, siatką, oknem, wielokrotnością i najbliższymi poprawnymi rozmiarami.
+   `SwinTiny()` działa bez argumentów (K-527), forward na 224×224 (`slow`, ok. 2,5 s na CPU w float32).
+
+COMMIT 2 — naprawa.
+- K-908: w ViT i DeiT `bias=True`, `patch_bias=True`, bez normy po łatkach i `norm_position="pre"`. Swin z `patch_bias=True`.
+- Z destylacją `VisionTransformer` ma dwie końcowe normy (`cls_head` i `dist_head`), a DeiT jedną wspólną, stąd 2·d_model parametrów za dużo. Jeśli wspólna norma zmieniłaby format stanu bez destylacji, zatrzymaj się i opisz warianty.
+- K-527: `patch_size=4` domyślnie. K-035: krotki. K-910: ValueError zamiast `assert`, docstringi z publikacją. Dalsze argumenty `**kwargs` przechodzą do `VisionTransformer`.
+- K-528: kontrola na początku `SwinTransformer.forward`. Każdy bok musi być wielokrotnością `patch_size·window_size·2^(etapy−1)`. Błąd w `SwinBlock.forward` zostaje dla bezpośredniego użycia bloku.
+Kontrola czułości: norma po gałęzi, brak ostatniej normy, brak biasu łatek, dodatkowa norma łatek, token klasy na końcu, wielokrotność bez 2^(etapy−1), kontrola tylko wysokości obrazu.
+```
+
+##### F7.8-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F7.8 na gałęzi rework: ViT, DeiT, Swin. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F7” w §6 i prompt F7.8.
+Zakres: commity z `git log --oneline --grep="^F7.8:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Kształty parametrów DeiT-Ti i Swin-T w kolejności wobec własnej definicji w torch.
+2. Obrazy prostokątne i skrajne rozmiary w Swin: komunikat podaje rozmiary, które rzeczywiście działają.
+3. Trening DeiT-Ti na `make_shapes` (kilkadziesiąt kroków, GTX 1060): strata spada, także z `autocast` i tokenem destylacji.
+```
+
+#### F7.9 — GPT-2, LLaMA, BERT, T5 i `generate` (T)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.9 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-203 (pkt 1, 2, 6), D-204, K-269, K-417, K-470, K-648, K-888–K-890, K-909, K-910 i Z-087. Wymaga F7.2 i F7.4.
+Zakres: lunarlearn/train/models/nlp/ i błąd typu w lunarlearn/nn/layers/embedding.py (K-910) → tests/train/models/test_nlp.py, test_generate.py, tests/nn/layers/.
+
+1. Wspólny zestaw z F7.5 dla GPT2, LLaMA, BERT i T5 w małych konfiguracjach. Domyślny wynik GPT2, LLaMA i T5 to same logity (N, T, V), a krotka `(logits, attn, cache)` tylko przy `use_cache=True` albo `return_attn=True`.
+   BERT: obie głowy → słownik `mlm_logits` i `nsp_logits`, jedna głowa → same jej logity, bez głów albo `return_hidden=True` → stany ukryte (N, T, d_model).
+2. Liczba parametrów: GPT-2 124 439 808, Medium 354 823 168, Large 774 030 080, XL 1 557 611 200, LLaMA-7B 6 738 415 616, BERT-base 109 482 240 z segmentami i poolerem. Wzorem z konfiguracji klasy, a wzór sprawdź na małym modelu. Bez embeddingu segmentów BERT ma mniej o 2·d_model: odstępstwo opisuje docstring.
+3. Mały GPT-2 (norma przed gałęziami i końcowa, wspólna waga bez biasu wyjścia, biasy w attention), LLaMA (RMSNorm, SwiGLU, RoPE, GQA, osobna projekcja bez biasu) i BERT (MLM ze wspólną wagą embeddingu, K-269) wobec tych samych modeli w torch: wynik, gradienty, 5 kroków Adama.
+4. Własności: brak przecieku przyszłości w GPT2, LLaMA i dekoderze T5, padding nie zmienia pozostałych pozycji, trening przez `Trainer` z `CrossEntropy(axis=-1, ignore_index=pad)` (F7.2).
+5. `generate(input_ids, max_new_tokens=50, temperature=1.0, top_k=None, top_p=1.0, do_sample=False, eos_id=None, pad_idx=None, use_cache=True, stream=False)`, w T5 dodatkowo `decoder_start_id=0`, wspólne dla modeli:
+   - wynik int64 `Tensor` (N, T + nowe), w T5 (N, 1 + nowe). `stream=True` zwraca generator kolejnych tokenów (N, 1), a zwykłe wywołanie nie jest generatorem.
+   - z cache i bez cache te same tokeny, a do modelu z cache trafiają tylko nowe tokeny (policz długości wejść). Zgodność z naiwną pętlą pełnych forwardów, zachłannie i z próbkowaniem przy tym samym ziarnie.
+   - losowanie na hoście z generatora NumPy: te same tokeny na CPU i GPU dla tych samych logitów. Rozkład top-k i top-p wobec wyliczenia ręcznego (najmniejszy zbiór o sumie ≥ p, zawsze co najmniej jeden token), częstości 20 tys. losowań w granicach błędu.
+   - `eos_id`: wiersz zakończony dostaje dalej `pad_idx` (albo `eos_id`), a pętla kończy się, gdy skończą wszystkie. Prompty różnej długości z paddingiem z lewej strony.
+   - tryb `train`/`eval` wraca także po wyjątku i przerwanym generatorze, bez grafu gradientu. Przekroczenie `max_len` → ValueError przed pętlą. `temperature` ≤ 0, `top_p` poza (0, 1], `top_k` < 1 → ValueError.
+6. Trening L3 (`slow`): mały GPT-2 na sekwencjach z `make_copy_task`, dokładność ≥ 0,95 na nowych danych, potem `generate` odtwarza cel.
+7. K-910: `Embedding` z tablicą NumPy albo CuPy daje czytelny błąd z radą `Tensor(ids, dtype=int64)` albo ją przyjmuje, jak inne warstwy: ustal z sąsiednich plików.
+Kontrola czułości: cała sekwencja przy cache, pozycje od 0 przy cache, suma top-p ostro większa, sortowanie rosnące, tokeny po `eos`, brak powrotu trybu, projekcja BERT z kopią wagi, dodatkowa warstwa Dense w głowie LLaMA, biasy w LLaMA, norma po gałęzi w GPT-2.
+```
+
+#### F7.9N — naprawa modeli NLP i `generate` (N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.9N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F7” w §6.
+Napraw: K-269, K-417, K-470, K-648, K-888 (część LLaMA), K-889, K-890, K-909 (wyjście modeli), K-910 (`Embedding`) i pozostałe K z xfaili F7.9. Kontrakt: D-203 i prompt F7.9. Zakres zmian: lunarlearn/train/models/nlp/ i komunikat w lunarlearn/nn/layers/embedding.py:58.
+- Jedna implementacja `generate` w prywatnym module `train/models/nlp/_generation.py`, której używają GPT2, LLaMA i T5. Wzorem jest generowanie z cache w `examples/03_char_gpt.py`. Próbkowanie na tablicy hosta w NumPy: jeden odczyt logitów ostatniej pozycji na krok, bez `Tensor.__setitem__` (K-648).
+- `pad_idx`, `cache` i `use_cache` podawane po nazwie (K-417). GPT-2: `norm_position="pre"`, `final_norm=True`, `output_bias=False`, `bias=True`. LLaMA: `norm=RMSNorm`, `ff_activation="swiglu"`, `final_norm=True`, `tie_weights=False`, `output_bias=False`, bez dodatkowej warstwy głowy (argumenty z F7.4).
+- BERT (K-269, K-889): stany ukryte bierz z `Transformer.encoder`, bez projekcji na słownik. Projekcja MLM liczy h @ W.T z tym samym parametrem embeddingu, z własnym biasem, także po zapisie i odczycie przed pierwszym forwardem.
+- T5 (K-890): `BaseLayer.__call__` wymaga pozycyjnego wejścia. `generate`: `int64` na wejściu dekodera, trzy wartości z `Transformer.decoder`, projekcja jak w `Transformer.forward`, enkoder liczony raz. `T53B` i `T511B` mają w publikacji 32 i 128 głów po 128 wymiarów, czego `MultiHeadAttention` nie obsługuje: docstring opisuje to odstępstwo.
+- Zmiana domyślnego wyniku z krotki na logity to zmiana publicznego API (D-203): opisz ją w docstringach i sprawdź użycia w `examples/`.
+Optymalizacja (AGENTS.md §6.1a), osobny commit: zmierz `generate` 200 tokenów małego GPT-2 z cache na CPU i GTX 1060 i liczbę odczytów hosta na krok (ma być jeden).
+```
+
+##### F7.9N-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F7.9 (testy) i F7.9N (naprawa) na gałęzi rework: modele NLP i `generate`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F7” w §6 i prompty tego zadania.
+Zakres: commity z `git log --oneline --grep="^F7.9:"` i `git log --oneline --grep="^F7.9N:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. 200 losowych konfiguracji `generate` (długość promptu, partia z paddingiem, eos, top-k, top-p, temperatura) z cache i bez cache wobec własnej naiwnej pętli, na CPU i GTX 1060.
+2. Kształty parametrów GPT-2 i LLaMA w kolejności wobec własnej definicji w torch.
+3. Trening GPT-2 na tekście z BPE przez `Trainer` z paddingiem: strata walidacji wobec ręcznego obliczenia.
+4. Pamięć przy długim generowaniu (cache nie trzyma grafu).
+```
+
+#### F7.10 — krótki punkt kontrolny w środku F7 (R)
+
+**Agent · effort:** Claude Code · xhigh, pod RTX 4090
+
+```text
+Krótki punkt kontrolny w środku fazy F7 (zadanie F7.10). Szablon: docs/PLAN.md §5.5, tylko punkty 1, 2 i 4, bez rozpisywania nowej fazy.
+Typ R: nie edytuj kodu biblioteki ani testów. Skrypty treningowe trzymaj poza repo. Pod RTX 4090 tworzy i zatrzymuje właściciel (AGENTS.md §4.1, D-090). Bez poda zrób część lokalną i zgłoś brakujące przebiegi.
+
+1. Na podzie: pełne `pytest -m gpu` (ostatni raz F5.1), przykłady M2 (≥ 70%) i M3 z AMP i bez, przez `start`. Porównaj z wynikami z tabeli kamieni milowych w STATUS.md.
+2. ResNet-18 (`stem=False`) na CIFAR-10: odbicie i przesunięcie do 4 pikseli, SGD z momentum, cosine, AMP, najwyżej 15 epok. Próg L3: ≥ 88% test accuracy. Mała CNN z M2 osiąga 82%.
+3. Mały GPT-2 z `train/models/nlp` na Tiny Shakespeare na poziomie znaków, rozmiar jak w M3, przez `Trainer`, z `ModelEMA` i bez niego. Próg L3: strata walidacji ≤ 1,60 (M3 ma 1,52). Potem `generate` z top-p i próbka tekstu do oceny właściciela.
+4. Pomiary. Z-170: im2col i col2im dla jąder 7×7 (łodyga ResNet i GoogLeNet na 224×224, konwolucje depthwise ConvNeXt), udział w kroku. Z-176: udział `RMSNorm` w kroku LLaMA (`scripts/benchmark.py --profile`). Przy udziale od ok. 10% zaproponuj zadanie, a `GroupNorm` i `InstanceNorm` przez `_affine_normalize`.
+5. Oceń F7.0–F7.9: czy D-203 ograniczył zadania „a”, które K doszły, czas zestawu CPU, czy przydział agentów i effortu się sprawdził. Popraw prompty F7.11–F7.18, jeśli wynik tego wymaga, i zaproponuj to właścicielowi przed commitem.
+STATUS.md: poziomy ResNet i GPT-2, tabela wyników z urządzeniem i wersją kodu, czasy na podzie (od–do, UTC).
+Commit po akceptacji: "plan: checkpoint F7 mid-phase".
+```
+
+#### F7.11 — U-Net i DeepLabV3+ (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.11 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-203 (pkt 1–3) i K-901. Wymaga F7.2.
+Zakres testów: tests/train/models/test_segmentation.py. Zakres naprawy: lunarlearn/train/models/segmentation/.
+
+Rozstrzygnięte (D-203): wynik to surowe logity (N, K, H, W) w rozmiarze wejścia, bez końcowej aktywacji. Argument `final_activation` zostaje, domyślnie None. `num_classes=1` daje jeden kanał do `BinaryCrossEntropy` z logitami.
+Softmax po klasach to oś 1. Dziś `get_activation("softmax")` liczy po ostatniej osi, czyli po szerokości obrazu.
+
+COMMIT 1 — testy.
+1. Wspólny zestaw z F7.5 dla `UNet` (bilinear i transposed) i `DeepLabV3Plus`, z domyślnymi argumentami i małymi.
+2. U-Net (Ronneberger i in. 2015, z normą i paddingiem): szerokości enkodera f, 2f, 4f, …, środek f·2^depth, dekoder malejąco f·2^(depth−1), …, f. Kształty map na każdym poziomie, liczba parametrów małej konfiguracji ze wzoru, cały mały model wobec torch z tymi samymi wagami (wynik i gradienty).
+   Wejście niepodzielne przez 2^depth → ValueError z najbliższymi poprawnymi rozmiarami.
+3. DeepLabV3+ (Chen i in. 2018): ASPP z rozstępami, gałąź obrazu, cechy niskiego poziomu w rozdzielczości 1/4 i zmniejszone do 48 kanałów (skalowane w dół w małych konfiguracjach), powiększanie do rozmiaru cech i wejścia także dla rozmiarów niepodzielnych. Bloki wobec torch.
+4. Trening L3 U-Net (`slow`): `make_shapes_segmentation`, `CrossEntropy`, kilkaset kroków. Średnie IoU klas na nowych danych ≥ 0,80. Osobno krótki trening z pikselami 255 i `ignore_index=255` przez `Trainer`.
+
+COMMIT 2 — naprawa K-901: `kernel_size=3, padding=1` w `DoubleConv`, stride w poolingu, jedna lista w `ModuleList`, nieistniejące `self.concat`, kolejność szerokości dekodera, wartości domyślne argumentów, konwolucje bez biasu przed normą, brak automatycznej aktywacji na końcu, `ops.upsample` z dokładnym rozmiarem zamiast dzielenia całkowitego.
+Po tych poprawkach oba modele trenowały w sondzie na CPU i GPU. Literówkę w prywatnym atrybucie `bootleneck` popraw, bo żaden zapisany stan jeszcze nie istnieje (model się nie tworzył).
+Kontrola czułości: dekoder rosnąco, skrót z sąsiedniego poziomu, sklejenie po złej osi, brak normy, softmax po szerokości, powiększanie 2× zamiast do rozmiaru cech, ASPP z jednym rozstępem.
+Jeśli U-Net jest wolny na GPU, zmierz `ops.upsample` i sklejanie i zapisz wynik. Zmiany w `core/` tylko jako Z.
+```
+
+##### F7.11-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F7.11 na gałęzi rework: U-Net i DeepLabV3+. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F7” w §6 i prompt F7.11.
+Zakres: commity z `git log --oneline --grep="^F7.11:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Obrazy prostokątne i nieparzyste, `depth` 1–4, jeden kanał i trzy.
+2. Zgodność przesunięć: maska z U-Net wytrenowanego na `make_shapes_segmentation` pokrywa kształt bez przesunięcia o piksel (obejrzyj kilka PNG poza repo).
+3. Trening z `autocast` na GTX 1060 i z `num_classes=1`.
+```
+
+#### F7.12 — DDPM (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.12 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-203, K-902 i K-903. Wymaga F7.3 i F7.11.
+Zakres testów: tests/train/models/test_ddpm.py. Zakres naprawy: lunarlearn/train/models/diffusion/ddpm.py.
+
+COMMIT 1 — testy.
+1. `DiffusionSchedule`: β, ᾱ i wariancja a posteriori β̃_t = β_t(1 − ᾱ_{t−1})/(1 − ᾱ_t) policzone w teście w float64, dla T = 1, 50 i 1000, także w float32 na GPU. `q_sample` dla (N, 2), (N, C, H, W) i różnych t w partii, t jako `Tensor` i tablica.
+2. `p_mean_variance`: średnia 1/√α_t · (x_t − β_t/√(1 − ᾱ_t)·ε) (Ho i in. 2020, równ. 11). Druga, niezależna wyrocznia: średnia a posteriori q(x_{t−1} | x_t, x_0) z równ. 7 dla x_0 odtworzonego z ε. Obie muszą dać to samo.
+   Przy t = 0 wynik bez szumu dla tych wierszy partii, które mają t = 0, także gdy partia ma różne t.
+3. Próbkowanie bez grafu gradientu, w `eval()`, z powrotem trybu. To samo ziarno daje te same próbki. Dokładny model ε dla rozkładu normalnego (wzór zamknięty) daje próbki o właściwej średniej i wariancji (tolerancja z liczby próbek).
+4. `UNetEpsPredictor` i `TimeChannel`: wspólny zestaw z F7.5, wynik w kształcie wejścia, kanał czasu bez wpływu wartości z innych wierszy partii. Strata DDPM: skalar, wzór MSE na szumie, losowanie t z całego zakresu 0..T−1.
+5. Trening L3 (`slow`): dane 2D (osiem gaussów albo dwa księżyce) i mały MLP z embeddingiem czasu zbudowany w teście z publicznych warstw, z `ModelEMA`. Odległość energetyczna próbek od nowych danych ≤ 2× odległość między dwoma zbiorami prawdziwych danych albo próg z kilku ziaren, podany w komentarzu. Średnie wagi nie gorsze niż bieżące.
+
+COMMIT 2 — naprawa.
+- K-902: `_gather` indeksuje tablicą całkowitą, a współczynniki dostają kształt (N, 1, …, 1) przez jeden pomocnik zamiast `locals()`.
+- K-903: współczynniki średniej. Dziś przy T = 50 i t = 7 czynnik przy x_t to 0,76035 zamiast 1,00147, a przy ε 0,24336 zamiast 0,02678. Wariancja jest poprawna.
+- `sample` w `no_grad()`, w `eval()`, na urządzeniu modelu. Model podany przez użytkownika może być dowolnym modułem f(x, t), więc działa też z danymi 2D.
+Kontrola czułości: ᾱ_t zamiast ᾱ_{t−1}, brak pierwiastka, szum dodany przy t = 0, warunek `(t == 0).all()` dla mieszanej partii, stary wzór średniej, t przesunięte o 1, wariancja zamiast odchylenia, EMA niewłączone w próbkowaniu.
+```
+
+##### F7.12-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F7.12 na gałęzi rework: DDPM. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F7” w §6 i prompt F7.12.
+Zakres: commity z `git log --oneline --grep="^F7.12:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Własna implementacja próbkowania w NumPy z tym samym szumem: ta sama trajektoria przez wszystkie kroki, float64.
+2. Trening 2D na trzech innych ziarnach i drugim rozkładzie: obejrzyj wykres próbek poza repo.
+3. Krótki trening `UNetEpsPredictor` na `make_shapes` 16×16 na GTX 1060: strata spada, próbki bez NaN, pamięć nie rośnie w próbkowaniu.
+```
+
+#### F7.13 — GAN (T)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.13 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-008, D-127, D-203 (pkt 4 i 7), D-204, K-255, K-256, K-894–K-897 i Z-050, Z-051, Z-066 (ostatnie trzy w docs/archive).
+Zakres: lunarlearn/nn/gans/ (`GAN`, `Generator`, `Discriminator`, `sample_noise`, kary) → tests/nn/gans/. Istniejące testy `GANLoss` zostają.
+
+1. `Generator()` i `Discriminator()` z domyślnymi argumentami (K-896): kształty jak w DCGAN (Radford i in. 2016), szerokości dyskryminatora rosną (base, 2·base, 4·base, 8·base), konwolucje bez biasu przed normą, wartości generatora w (−1, 1). Wspólny zestaw z F7.5.
+2. `GAN.step` wobec pętli torch z tymi samymi wagami, szumem i optymalizatorem, dla vanilla, hinge, lsgan i wasserstein, `d_steps` 1 i 3: wagi D i G po 5 krokach. Krok D nie zostawia gradientu w G, a krok G nie zmienia D.
+3. K-256: zwracane `d_loss` i `g_loss` to straty bez skali AMP. Marker `gpu`: te same wartości z AMP i bez (w tolerancji), skala aktualizowana po kroku D i po kroku G, krok odrzucony przy inf nie zmienia wag ani EMA.
+4. Próbki do kroku D powstają w `no_grad()` (Z-066): po kroku nie ma grafu G, a użycie puli CuPy po kolejnych krokach jest stałe przy wyłączonym `gc`. Statystyki BatchNorm w G aktualizują się jak przed zmianą.
+5. EMA (K-897): przez `ModelEMA` z F7.3. Po n krokach średnia jak w `AveragedModel`. Generator leniwy: średnia powstaje po pierwszym forwardzie, a nie jako pusta kopia. `generate(use_ema=True)` używa średniej, przywraca tryb i nie tworzy grafu. `to_img=True` daje wartości i typ z docstringu.
+6. Kary drugiego rzędu (D-204, K-894): `GAN(gamma_gp > 0)` oraz `standard_penalty`, `r1_penalty` i `gradient_penalty` przy włączonych gradientach dają `NotImplementedError` z radą użycia `SpectralNorm` i odesłaniem do F8. Domyślne `gamma_gp` to 0,0.
+   W `no_grad()` funkcje zwracają samą wartość kary do pomiaru: wzór dla liniowego D w 2D i dla obrazów (K-895), niezależna od skali AMP (K-255), dane wejściowe i ich `requires_grad` bez zmian.
+7. Trening L3 (`slow`): mieszanina 8 gaussów na okręgu, małe MLP, D z `SpectralNorm`. Próg: co najmniej 7 z 8 modów ma ≥ 2% próbek, a ≥ 70% próbek leży w odległości 4σ od najbliższego środka. Sprawdź trzy ziarna.
+Kontrola czułości: brak `no_grad`/`detach` w kroku D, zamienione etykiety, jedna aktualizacja skali, strata pomnożona przez S, EMA na wagach D, EMA z pustej kopii, stałe filtry w D, norma kary po całej partii zamiast po próbkach.
+```
+
+#### F7.13N — naprawa GAN (N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.13N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F7” w §6.
+Napraw: K-255, K-256, K-894–K-897 i pozostałe K z xfaili F7.13. Kontrakt: D-203, D-204 i prompt F7.13. Zakres zmian: lunarlearn/nn/gans/.
+- K-256: zapamiętaj stratę przed `scale_loss` i odczytaj obie jednym odczytem hosta na końcu kroku. Kroki bez `item()` w środku pętli `d_steps`.
+- K-894: kary potrzebują gradientu gradientu (K-014, D-008), a dziś ich `requires_grad` jest False, więc D ich nie widzi. `NotImplementedError` jak w `Contractive` (D-127). Kod wzoru zostaje dla wartości w `no_grad()` i dla F8.
+  Jeśli liczenie gradientu wejścia wewnątrz `no_grad()` wymagałoby zmiany w `core/`, zatrzymaj się: wtedy funkcje zawsze dają `NotImplementedError`, a K-255 i K-895 przechodzą do F8.
+- K-895: ε o kształcie (N, 1, …, 1) dla dowolnej liczby wymiarów.
+- K-896: `BatchNorm2D()` po konwolucjach i `BatchNorm1D()` po Dense, `bias=False` przed normą.
+- K-897: `ModelEMA` zamiast `copy.deepcopy` i pętli po `p.master.data`. Nazwy `use_ema`, `ema_decay` i `G_ema` zostają, `G_ema` jest None do pierwszego kroku.
+- Zmiana domyślnego `gamma_gp` z 10,0 na 0,0 to zmiana API. Dziś przy stratach innych niż wasserstein ten argument był po cichu pomijany. Opisz ją w docstringu i w „Dzienniku decyzji” jako wykonanie D-204.
+```
+
+##### F7.13N-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F7.13 (testy) i F7.13N (naprawa) na gałęzi rework: GAN. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F7” w §6 i prompty tego zadania.
+Zakres: commity z `git log --oneline --grep="^F7.13:"` i `git log --oneline --grep="^F7.13N:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. 20 kroków DCGAN na `make_shapes` 32×32 na GTX 1060 z AMP i bez: straty, skala, pamięć.
+2. Modele z BatchNorm, SpectralNorm i Dropout w G i D: tryby `train` i `eval` w kroku i w `generate`.
+3. Żadna droga nie daje cichej kary bez gradientu (własna pętla użytkownika z `gradient_penalty`).
+4. Zapis i odczyt G, D, optymalizatorów i EMA: wznowiony przebieg jak ciągły.
+```
+
+#### F7.14 — detekcja: ramki, NMS, `YOLOLoss` i YOLOv3 (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.14 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-147, D-203 (pkt 7), K-891 i Z-191.
+Zakres testów: tests/train/models/test_detection_utils.py, test_yolo.py, tests/nn/loss/test_yolo_loss.py. Zakres naprawy: lunarlearn/train/models/detection/utils.py (`yolo_decode`, `wh_iou`, `build_targets_per_scale`, `box_iou_xyxy`, `nms_xyxy`), yolo.py i `YOLOLoss` w lunarlearn/nn/loss/loss.py:468. Pomocniki Faster R-CNN zostają dla F7.15.
+
+COMMIT 1 — testy.
+1. `box_iou_xyxy` i `wh_iou`: obliczenia na ułamkach dla ramek całkowitych, ramki rozłączne, zawarte, stykające się i zdegenerowane. NaN → ValueError.
+2. `nms_xyxy` wobec prostej pętli w Pythonie z definicji, 200 losowych zestawów z powtórzonymi wynikami. Przy remisie pierwsza zostaje ramka o większym indeksie, jak dziś. Próg dokładnie równy IoU nie usuwa ramki. Pusty zbiór, jedna ramka. Wynik na urządzeniu wejścia, te same indeksy na CPU i GPU.
+3. `build_targets_per_scale` i `yolo_decode`: ręcznie policzone przypadki, `yolo_decode` odwraca cele, ramka na granicy komórki i obrazu, dwa obiekty w tej samej komórce i kotwicy, obraz bez obiektów. Te same wartości na CPU i GPU.
+4. `YOLOLoss` (K-891): skalar, także bez obiektów. Składniki: IoU uśrednione po dodatnich kotwicach, obiektowość i klasy jako `torch.nn.functional.binary_cross_entropy_with_logits`. Gradient przy logitach ±200 skończony i niezerowy tam, gdzie predykcja jest zła. `check_grad`. Wagi `lambda_*`. Kilka skal naraz.
+5. YOLOv3: wspólny zestaw z F7.5, liczba parametrów dla COCO (80 klas) 61 949 149 (wzorem albo `slow`), kształty trzech skal dla wejścia 416×416 ze wzoru i małego obrazu.
+6. Trening (`slow`): mała sieć z tych bloków przeucza 16 obrazów z `make_shapes_detection`: średnie IoU trafionych ramek ≥ 0,7 po NMS.
+
+COMMIT 2 — naprawa K-891: strata z logitów, średnia IoU, wynik skalarny i bez ręcznego `grad_fn`. Decyzje o kształcie wejścia i nazwy argumentów zostają.
+
+COMMIT 3 — optymalizacja (Z-191, D-203 pkt 7). `nms_xyxy` i `build_targets_per_scale` czytają host kilka razy na ramkę. Jedno przeniesienie na początku, obliczenia w NumPy wektorowo po pozostałych ramkach, wynik z powrotem na urządzenie. Wynik bez zmian, także przy remisach.
+Pomiar z sondy (float32, mediana, CPU / GTX 1060): NMS 200 ramek 7,6 / 219 ms → 4,5 / 5,0 ms, 2000 ramek 93 / 1706 → 56 / 55 ms, cele 8×12 ramek 7,1 / 188 → 5,8 / 17 ms.
+Kontrola czułości: IoU bez części wspólnej ograniczonej do zera, `<` zamiast `≤` w NMS, odwrócona kolejność remisów, cele przesunięte o komórkę, BCE na prawdopodobieństwach, brak średniej IoU, brak wagi pustych komórek, klasy liczone na wszystkich kotwicach.
+```
+
+##### F7.14-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F7.14 na gałęzi rework: ramki, NMS, `YOLOLoss`, YOLOv3. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F7” w §6 i prompt F7.14.
+Zakres: commity z `git log --oneline --grep="^F7.14:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. NMS i cele wobec wersji sprzed optymalizacji na 500 losowych zestawach, z remisami, w float32 i float64, na CPU i GTX 1060.
+2. `YOLOLoss` wobec własnej implementacji w torch na losowych danych i z `autocast`.
+3. Trening na innym ziarnie: obejrzyj kilka obrazów z ramkami (PNG poza repo).
+4. Czy `YOLOLoss` działa z `Trainer` i `DataLoader` z listami ramek różnej długości, a jeśli nie, czy docstring to mówi.
+```
+
+#### F7.15 — Faster R-CNN (T)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.15 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-015, D-203 (pkt 7), D-204, K-892 i K-893. Wymaga F7.14.
+Zakres: lunarlearn/train/models/detection/faster_rcnn.py i jego pomocniki w utils.py (`_generate_anchors`, `_encode_boxes`, `_decode_boxes`, `_clip_boxes_to_image`, `_filter_small_boxes`, `_rcnn_inference`) → tests/train/models/test_faster_rcnn.py.
+Zakres modelu (D-204): działająca inferencja i `RoIAlign` z gradientem. Trening całego modelu jest w F8: `targets=` daje `NotImplementedError` z tym wyjaśnieniem. `_match_proposals_targets` i `_rcnn_loss` nie są testowane.
+
+1. Kotwice: wartości ręcznie dla małej siatki, liczba H·W·A, kolejność (H, W, A), środki i proporcje boków przy stałym polu.
+2. `_encode_boxes` i `_decode_boxes` odwracają się, wzory z Ren i in. 2015. `_clip_boxes_to_image` i `_filter_small_boxes` ręcznie. Skrajne delty nie dają inf.
+3. RPN (K-893): predykcja komórki (h, w) i kotwicy a trafia do właściwej kotwicy. Test: mapa zer z jedną wyróżnioną komórką i kanałem daje propozycję dokładnie w miejscu tej kotwicy, dla każdej pary (a, komórka) na małej siatce H ≠ W. Potem limit przed NMS i po NMS, mniej kotwic niż limit.
+4. `RoIAlign` (He i in. 2017): interpolacja dwuliniowa z punktami próbkowania i średnią w kubełku. Wyrocznia: własna prosta implementacja z definicji w teście i `torch.nn.functional.grid_sample` dla jednego punktu w kubełku. Funkcja liniowa na mapie cech daje dokładne wartości.
+   Gradient do cech przez `check_grad`, ramki ułamkowe, na brzegu i częściowo poza mapą, zero ramek w jednym obrazie partii.
+5. `FasterRCNN` w `eval()`: konstrukcja z małym trzonem, wynik w formacie z docstringu (ramki, klasy, wyniki), z klasą tła pominiętą, progiem wyniku, NMS osobno dla klas i `max_detections`. Partia z obrazem bez detekcji. CPU i GPU te same wykrycia.
+6. Wspólny zestaw z F7.5 dla głowic i `RegionProposalNetwork`.
+Kontrola czułości: zamienione osie kotwic i siatki, proporcja odwrócona, delta szerokości bez logarytmu, przesunięcie o pół piksela w `RoIAlign`, najbliższy sąsiad, brak gradientu, tło uznane za klasę, NMS wspólny dla klas.
+```
+
+#### F7.15N — naprawa Faster R-CNN (N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.15N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F7” w §6.
+Napraw: K-892, K-893 i pozostałe K z xfaili F7.15. Kontrakt: D-203, D-204 i prompt F7.15. Zakres zmian: lunarlearn/train/models/detection/faster_rcnn.py i pomocniki Faster R-CNN w utils.py.
+- K-892: pomocniki to funkcje modułu, więc bez pozostawionego `self`, a `FasterRCNN` i RPN je importują i podają wszystkie argumenty `_generate_anchors`.
+- K-893: (N, 4A, H, W) → (N, A, 4, H, W) → (N, H, W, A, 4) → (N, H·W·A, 4), a obiektowość (N, A, H, W) → (N, H, W, A) → (N, H·W·A), zgodnie z kolejnością kotwic. Komentarze z kształtami.
+- `RoIAlign` z operacji `Tensor` (indeksowanie i wagi dwuliniowe), wektorowo po wszystkich ramkach partii, bez pętli po ramkach i kubełkach. Uważaj na pamięć: 1000 ramek × 7×7 × 256 kanałów w float32 to 50 MB na punkt próbkowania. Licz blokami, jeśli trzeba.
+- `targets=` → `NotImplementedError` (F8). Placeholder straty RPN usuń, a kod `_match_proposals_targets` i `_rcnn_loss` zostaw dla F8 (bez `self`), z komentarzem, że nie jest zweryfikowany.
+- NMS i wybór najlepszych ramek na hoście, jak w F7.14.
+Zmierz inferencję z 300 propozycjami na CPU i GTX 1060 przed i po optymalizacji `RoIAlign`.
+```
+
+##### F7.15N-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F7.15 (testy) i F7.15N (naprawa) na gałęzi rework: Faster R-CNN. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F7” w §6 i prompty tego zadania.
+Zakres: commity z `git log --oneline --grep="^F7.15:"` i `git log --oneline --grep="^F7.15N:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. `RoIAlign` na 200 losowych mapach i ramkach wobec własnej pętli, wynik i gradient, float32 na GTX 1060.
+2. Ustaw wagi RPN i głowicy ręcznie tak, żeby model wskazał znany prostokąt na obrazie, i sprawdź ramkę wyjściową w pikselach.
+3. Pamięć i czas dla obrazu 512×512 i 1000 propozycji.
+4. Czy docstringi jasno mówią, czego model jeszcze nie robi (trening, F8).
+```
+
+#### F7.16 — finetuning: LoRA, BitFit, adaptery, prompty (T)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.16 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-081, D-126, D-203 (pkt 4 i 5), D-204, K-898–K-900 i Z-184.
+Zakres: lunarlearn/train/finetuning/ → tests/train/finetuning/. `Head` i `add_head` (puste) usuwa F7.16N, więc ich nie testuj.
+
+1. Wspólne dla `apply_lora`, `apply_bitfit`, `add_adapter` i `add_prompt`:
+   - model leniwy przed pierwszym forwardem → `RuntimeError` z radą, żeby wykonać jeden forward (K-899). Dziś nic nie jest zamrożone i wszystkie parametry się uczą;
+   - zamrażanie przez `frozen` (D-126), a nie `requires_grad=False`. Po 5 krokach Adama z `weight_decay` przez `Trainer` zamrożone wagi są bitowo te same, a uczą się tylko te z listy metody. Zmień zapisane kopie wag, a nie widoki tej samej pamięci;
+   - wynik modelu w `eval()` tuż po zastosowaniu metody bitowo jak przed nią (LoRA, BitFit, adapter);
+   - `named_parameters`, `parameters(with_layer=True)`, `state_dict` i odczyt do nowego modelu po tej samej metodzie: ten sam wynik. Drugie zastosowanie metody na tym samym modelu → ValueError;
+   - `target_modules` bez trafień → ValueError z listą nazw. Modele: MLP, mały GPT-2, BERT i ViT.
+2. LoRA (Hu i in. 2021): W + (α/r)·B·A, B = 0 i A losowe na starcie, wobec tego samego w torch: wynik, gradienty A i B, 5 kroków SGD. Oba układy wag `Dense` i wspólna waga embeddingu.
+   K-900: dropout LoRA działa na wejście gałęzi, tylko w treningu. Dziś działa też w `eval()` (błąd po odczycie 0,44 zamiast 0). Rank ≤ 0 albo większy niż mniejszy wymiar → ValueError. Scalenie wag, jeśli API je ma.
+3. BitFit: uczą się tylko biasy, także w normach, jeśli nazywają się `b`. Model bez biasów → ValueError.
+4. Adapter (Houlsby i in. 2019, K-898): wokół attention zwracającej krotkę i `FeedForward`, projekcja w górę zerowa na starcie, argumenty (maska, cache) przechodzą do warstwy.
+5. Prompt (K-898): m uczonych wektorów przed embeddingami każdego wiersza partii, wynik (N, m + T, V) albo z odciętym prefiksem według docstringu, maska paddingu i maska przyczynowa z prefiksem, pozycje. Ustal zachowanie z docstringu i publikacji (Lester i in. 2021) i zapisz je w STATUS.md.
+6. Trening L3 (`slow`): mały model wytrenowany na zadaniu A, potem LoRA na zadaniu B: dokładność na B ≥ 0,95 poziomu pełnego finetuningu przy ≤ 15% uczonych parametrów, a wagi bazowe bez zmian.
+Kontrola czułości: B losowe na starcie, brak α/r, dropout w `eval()`, zamrożenie przez `requires_grad`, pominięte zamrożenie norm, LoRA na leniwym modelu po cichu, prefiks w jednym wierszu partii, adapter bez skrótu.
+```
+
+#### F7.16N — naprawa finetuningu i pomiar D-126 (N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.16N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F7” w §6.
+Napraw: K-898–K-900 i pozostałe K z xfaili F7.16. Kontrakt: D-203, D-204 i prompt F7.16. Zakres zmian: lunarlearn/train/finetuning/.
+- Jeden pomocnik sprawdza, że model ma już wagi, i zamraża przez `Module.freeze()`. Wymiana warstw przez istniejące `get_submodule` i `setattr`.
+- K-900: warstwa zna tryb (`training`), a `ops.dropout` dostaje go jawnie. `named_parameters` i `parameters` mają podpis jak w `Module`. Układ mnożenia według układu wagi warstwy (`transpose_weight`).
+- K-898: adapter rozpakowuje krotkę attention i zwraca ją w tym samym kształcie, `up` ma wagi i bias równe zero. `add_prompt` iteruje po `named_parameters()` jako parach, a prefiks jest powielany na partię.
+- Usuń `Head` i `add_head` razem z `head.py` i eksportem (D-204). To puste klasy bez działania, więc nikt nie mógł ich używać.
+- Parametry nie mogą losować inaczej na CPU i GPU niż reszta biblioteki: użyj inicjalizatorów z `nn/initializations`.
+Pomiar D-126 (Z-184), bez zmiany kodu: krok treningu z zamrożonym trzonem i LoRA dla małego GPT-2 i ResNet-18 (głowica uczona) przez `scripts/benchmark.py --profile` na CPU i GTX 1060. Podaj udział backwardu przypadający na zamrożone wagi: czas kroku dziś wobec kroku na kopii,
+w której zamrożone wagi mają `requires_grad=False`. Tabelę i rekomendację dla F8 zapisz w STATUS.md.
+```
+
+##### F7.16N-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F7.16 (testy) i F7.16N (naprawa) na gałęzi rework: finetuning. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F7” w §6 i prompty tego zadania.
+Zakres: commity z `git log --oneline --grep="^F7.16:"` i `git log --oneline --grep="^F7.16N:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Każda metoda na GPT-2, LLaMA (GQA, osobna projekcja), BERT, ViT i ResNet: lista uczonych parametrów wypisana i zgodna z publikacją.
+2. AMP, `checkpoint`, akumulacja, `ModelEMA` i `ModelCheckpoint` z modelem po LoRA.
+3. `FreezeManager` razem z metodami finetuningu: odmrożenie nie uszkadza stanu optymalizatora.
+4. Powtórz pomiar D-126 na jednym modelu i oceń rekomendację.
+```
+
+#### F7.17 — CLIP, DINO, ConvLSTM i skrypty `examples/` (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.17 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-011, D-203, K-026, K-904 i K-905. Wymaga F7.8.
+Zakres testów: tests/train/models/test_hybrid.py, test_dino.py, tests/examples (jeśli jest). Zakres naprawy: lunarlearn/train/models/hybrid/, lunarlearn/train/models/vision/dino.py, examples/train_clip.py, train_dino.py, train_yolo.py.
+
+COMMIT 1 — testy.
+1. CLIP (Radford i in. 2021): wspólny zestaw z F7.5, embeddingi o normie 1, logity obu kierunków transponowane względem siebie, uczona skala w postaci logarytmu z ograniczeniem do 100. `CLIPLoss` (K-904) wobec torch: średnia dwóch `cross_entropy`, wartość i gradient. Partia 1 i trening na 8 parach: dopasowanie 100%.
+2. DINO (Caron i in. 2021, K-905): `img_size` i `patch_size` w konstruktorze, wynik backbone jako tensor, nauczyciel na starcie równy uczniowi i zamrożony (`frozen`), także głowica. Model leniwy: nauczyciel powstaje po pierwszym forwardzie, a `update_teacher` przed nim daje `RuntimeError` (D-203 pkt 4).
+   `update_teacher`: m·θ_t + (1 − m)·θ_s dla trzonu i głowicy, wobec `ModelEMA`. Osobne temperatury ucznia (0,1) i nauczyciela (0,04), centrowanie z własnym momentem, gradient tylko do ucznia. Strata na dwóch widokach i multi-crop wobec własnego wzoru w torch.
+   Głowica: MLP, normalizacja l2, potem ostatnia warstwa z `weight_norm`, jak w publikacji. Dziś jest `LayerNorm` i normalizacja po ostatniej warstwie.
+3. `ConvLSTMClassifier`: wspólny zestaw, `return_sequences=True` zwraca logity każdego kroku (N, T, K) (dziś mimo tego argumentu tylko ostatni krok), lista jąder o złej długości → ValueError. Krótki trening na `make_bouncing_shapes` albo prostszych sekwencjach (`slow`).
+4. K-026: każdy skrypt `examples/train_*.py` działa z `--epochs 1` na małych danych syntetycznych bez sieci, w teście `slow` przez podproces.
+
+COMMIT 2 — naprawa. `CLIPLoss`: konstruktor `BaseLoss` nie ma `trainable`, jak K-231. Skrypty przepisz na publiczne API (`Trainer` albo krótka pętla), styl `examples/01_mlp_mnist.py`, z argumentami `--device`, `--epochs` i danymi z `data/synthetic`.
+Kontrola czułości: jeden kierunek w `CLIPLoss`, brak normalizacji, nauczyciel z innymi wagami, gradient do nauczyciela, zamienione temperatury, brak centrowania, widok porównany sam ze sobą, ostatni krok zamiast sekwencji.
+```
+
+##### F7.17-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F7.17 na gałęzi rework: CLIP, DINO, ConvLSTM i skrypty. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F7” w §6 i prompt F7.17.
+Zakres: commity z `git log --oneline --grep="^F7.17:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. DINO przez 200 kroków na `make_shapes`: entropia wyjść nauczyciela nie spada do zera i nie rośnie do log K (brak zapadnięcia).
+2. Uruchom trzy skrypty na CPU i GTX 1060.
+3. Zapis i odczyt modelu DINO w połowie treningu: nauczyciel i środek wracają.
+```
+
+#### F7.18 — punkt kontrolny F7 (R)
+
+**Agent · effort:** Claude Code · xhigh, pod RTX 4090
+
+```text
+Punkt kontrolny po fazie F7 (zadanie F7.18). Szablon: docs/PLAN.md §5.5 — obowiązuje w całości.
+Typ R: nie edytuj kodu biblioteki ani testów. Pod RTX 4090 tworzy i zatrzymuje właściciel (AGENTS.md §4.1, D-090).
+
+Dodatkowo:
+- sprawdź kryterium fazy F7 (§4) i D-203: każda publiczna klasa i funkcja z `lunarlearn.train.models`, `lunarlearn.train.finetuning` i `lunarlearn.nn.gans` uruchomiona na CPU i GPU własnym skryptem poza repo, wynik jako tabela (konstrukcja, forward, gradienty, krok, zapis i odczyt, liczba parametrów). Protokół sondy opisuje „Punkt kontrolny F6” w STATUS.md;
+- sprawdź, czy K-026, K-035, K-233, K-255, K-256, K-269, K-304, K-417, K-470, K-490–K-494, K-502–K-504, K-525, K-527, K-528, K-546, K-648, K-694–K-696, K-887–K-910 i nowe K z F7 są zamknięte albo mają zadanie w F8, a D-103, D-106, D-107, D-152, część F7 z D-176, D-203 i D-204 wdrożone i opisane;
+- na podzie: pełne `pytest -m gpu`, M2 i M3 oraz modele L3 (ResNet-18, mały GPT-2, U-Net, DDPM 2D, GAN, LoRA) na innym ziarnie niż w testach;
+- oceń, czy kontrakt D-203 i krótki punkt kontrolny F7.10 ograniczyły liczbę zadań „a”, i które opcjonalne przeglądy C pominięto;
+- sprawdź czasy z `python scripts/check.py full --sequential` (zestaw „CPU”: limit 2 min, D-175) i zwykłego `pytest`;
+- rozstrzygnij na podstawie pomiarów z F7.10 i F7.16N: D-126, Z-170, Z-176, zakres [PLAN] kerneli CUDA (Z-184);
+- rozpisz F8 (nowe funkcje) na podstawie szkicu z §4 i backlogu z STATUS.md §7: tabela i sekcja „Faza F8” w §6 z promptami T, N, F i `<ID>-C`, zadania [PLAN] jako P + E, na końcu punkt kontrolny F8. Zaproponuj podział, jeśli faza wychodzi większa niż ok. 20 zadań.
+  Pierwsze małe zadania to T+N dla rdzenia (K-764, K-852) i dwukierunkowe RNN. Pochodne 2. rzędu ([PLAN]) idą przed odmrożeniem regularyzatorów, karami GAN (K-894) i treningiem Faster R-CNN tylko wtedy, gdy one ich potrzebują (Faster R-CNN nie potrzebuje);
+- ustal z właścicielem, które przebiegi F8 wymagają poda z RTX 4090, i dopisz to do linii „Agent · effort”;
+- zaproponuj następny merge `rework` → `main` po F7. Sam go nie wykonuj;
+- przypomnij właścicielowi o zadaniach W, które dalej czekają (W1–W7), i o sesjach strony, od których zależą.
+Commit po akceptacji: "plan: checkpoint F7".
+```
+
 ### Dalej
 
-Prompty dla fazy F7 dopisze punkt kontrolny F6.9 (wpis wyżej). Jeśli doszedłeś tutaj, a sekcji „Faza F7”
-nie ma — F6.9 nie został wykonany albo nie dokończył zadania.
+Prompty dla fazy F8 dopisze punkt kontrolny F7.18 (wpis wyżej). Jeśli doszedłeś tutaj, a sekcji „Faza F8”
+nie ma — F7.18 nie został wykonany albo nie dokończył zadania.
 
 ### Dane dla strony (tor równoległy, poza kolejką)
 
@@ -1931,3 +2694,4 @@ Commit: "W{n}: ...".
 | 2026-12-26 | F6.7N-C — F6.7S (Z-249) przed F6.7a (Z-247, Z-248), przegląd F6.7a-C i uzupełnienie F6.9. | Właściciel przyjął rekomendacje (D-198). Skrypty są potrzebne już w F6.7a, a oba pomiary dotyczą generatorów. |
 | 2026-12-26 | F6.7a-C: Z-250. K-873–K-875 w F6.8N jako osobna para commitów (testy, naprawa), punkt w F6.8N-C i uzupełnienie F6.9. | Właściciel przyjął rekomendowany wariant (D-199). |
 | 2026-12-26 | F6.8N i przegląd F6.8N-C obejmują dwa komunikaty o braku Pillow (K-059). | Właściciel przyjął Z-251 (D-200). Oba polecenia instalacji pozostają dostępne. |
+| 2026-12-26 | F6.9 — F7 rozpisana na F7.0–F7.18 zamiast szkicu: tabela, zależności, kryterium i prompty z przeglądami C. Krótki punkt kontrolny F7.10 w środku fazy. Do szkicu F8 dopisane trening Faster R-CNN i kary WGAN-GP i R1. Merge po F6 proponowany po F7.0a. | Punkt kontrolny F6. Sonda zoo znalazła K-888–K-910, a kontrakt D-203 rozstrzyga wyjścia modeli, liczby parametrów, `generate`, zamrażanie i straty przed testami (D-129, D-141). Właściciel przyjął wszystkie rekomendacje (D-204). |

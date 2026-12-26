@@ -219,6 +219,8 @@ Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarl
   a dla zbiorów danych `pillow`, `scipy`, `nltk` (extra `data`, D-059).
   Nie dodawaj innych bez zgody właściciela. Zależności opcjonalne importuj leniwie (wewnątrz funkcji
   albo `try/except ImportError` z czytelnym błędem przy użyciu) — biblioteka musi się importować bez nich.
+- **Sumy kontrolne i adresy plików** (D-204). Sumę albo adres wpisywane do kodu sprawdź pełnym pobraniem i policz sumę z pobranego pliku. Nie przepisuj ich z pamięci ani z innego projektu
+  bez sprawdzenia. Jeśli plik jest za duży, zapisz w STATUS.md, że suma jest niesprawdzona, i podaj jej źródło (K-887: zła suma zablokowała działający loader).
 - **Ruff.** Nie zwiększaj liczby problemów `ruff check` w plikach, które zmieniasz; nowe pliki mają być
   czyste. Istniejących problemów poza zakresem nie poprawiaj masowo (np. `--fix`) — część (F841, F821)
   może wskazywać błędy, które mają ujawnić testy; podejrzane miejsca zapisz jako K.
