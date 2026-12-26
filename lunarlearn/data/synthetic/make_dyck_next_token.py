@@ -1,9 +1,8 @@
-import numpy as np
 
 from lunarlearn.data.synthetic.utils import (
     _get_rng,
     _shift_for_next_token,
-    _pad_1d,
+    _pad_rows,
     _to_active_device,
     _check_counts,
 )
@@ -43,10 +42,9 @@ def make_dyck_next_token(
     rng = _get_rng(random_state)
     T = int(max_len)
 
-    seqs = np.full((n_samples, T), pad_token, dtype=np.int64)
-    lengths = np.empty((n_samples,), dtype=np.int64)
-
-    for i in range(n_samples):
+    # random_sample() draws from [0, 1) like uniform(0, 1), but a single call is much cheaper.
+    rows = []
+    for _ in range(n_samples):
         # Build a balanced sequence by random stack actions with constraints
         stack = 0
         tokens = [bos_token]
@@ -62,7 +60,7 @@ def make_dyck_next_token(
                 break
 
             # Stop with some probability once we have something
-            if len(tokens) > 2 and float(rng.uniform(0.0, 1.0)) < 0.05:
+            if len(tokens) > 2 and rng.random_sample() < 0.05:
                 break
 
             # Choose open vs close
@@ -71,7 +69,7 @@ def make_dyck_next_token(
             elif stack >= int(max_depth):
                 action = "close"
             else:
-                action = "open" if float(rng.uniform(0.0, 1.0)) < 0.5 else "close"
+                action = "open" if rng.random_sample() < 0.5 else "close"
 
             if action == "open":
                 tokens.append(open_token)
@@ -89,10 +87,8 @@ def make_dyck_next_token(
         if len(tokens) < T:
             tokens.append(eos_token)
 
-        padded, n = _pad_1d(tokens, T, pad_token)
-        seqs[i] = np.asarray(padded, dtype=np.int64)
-        lengths[i] = n
+        rows.append(tokens)
 
-    seqs, lengths = _to_active_device((seqs, lengths))
+    seqs, lengths = _to_active_device(_pad_rows(rows, T, pad_token))
     X, Y = _shift_for_next_token(seqs, pad_token)
     return seqs, X, Y, lengths

@@ -3,7 +3,8 @@ import numpy as np
 from lunarlearn.data.synthetic.utils import (
     _get_rng,
     _make_lengths,
-    _pad_1d,
+    _draw_tokens,
+    _frame_rows,
     _to_active_device,
     _check_counts,
 )
@@ -43,20 +44,10 @@ def make_reverse_task(
     Ls = _make_lengths(rng, n_samples, min_len, max_len)
     T = int(max_len) + 2
 
-    src = np.full((n_samples, T), pad_token, dtype=np.int64)
-    tgt = np.full((n_samples, T), pad_token, dtype=np.int64)
-    lengths = np.empty((n_samples,), dtype=np.int64)
+    tokens, rows = _draw_tokens(rng, Ls, vocab_size)
+    src = _frame_rows(tokens, Ls, T, pad_token, bos_token, eos_token)
+    # Sort by row, and inside a row from the last token to the first.
+    order = np.lexsort((-np.arange(len(tokens)), rows))
+    tgt = _frame_rows(tokens[order], Ls, T, pad_token, bos_token, eos_token)
 
-    for i in range(n_samples):
-        L = int(Ls[i])
-        tokens = rng.randint(3, vocab_size, size=(L,), dtype=np.int64).tolist()
-        src_seq = [bos_token] + tokens + [eos_token]
-        tgt_seq = [bos_token] + list(reversed(tokens)) + [eos_token]
-
-        psrc, n = _pad_1d(src_seq, T, pad_token)
-        ptgt, _ = _pad_1d(tgt_seq, T, pad_token)
-        src[i] = np.asarray(psrc, dtype=np.int64)
-        tgt[i] = np.asarray(ptgt, dtype=np.int64)
-        lengths[i] = n
-
-    return _to_active_device((src, tgt, lengths))
+    return _to_active_device((src, tgt, Ls + 2))

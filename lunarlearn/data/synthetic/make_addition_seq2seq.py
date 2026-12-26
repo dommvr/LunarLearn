@@ -1,8 +1,7 @@
-import numpy as np
 
 from lunarlearn.data.synthetic.utils import (
     _get_rng,
-    _pad_1d,
+    _pad_rows,
     _to_active_device,
     _check_counts,
 )
@@ -52,11 +51,6 @@ def make_addition_seq2seq(
     Ts = 2 * D + 4
     Tt = D + 3
 
-    src = np.full((n_samples, Ts), pad_token, dtype=np.int64)
-    tgt = np.full((n_samples, Tt), pad_token, dtype=np.int64)
-    src_len = np.empty((n_samples,), dtype=np.int64)
-    tgt_len = np.empty((n_samples,), dtype=np.int64)
-
     def enc_num(n):
         # no leading zeros (unless n == 0)
         s = str(int(n))
@@ -64,20 +58,15 @@ def make_addition_seq2seq(
 
     max_n = 10 ** D - 1
 
-    for i in range(n_samples):
-        a = int(rng.randint(0, max_n + 1))
-        b = int(rng.randint(0, max_n + 1))
-        c = a + b
+    # One call draws the same numbers as two calls per sample.
+    pairs = rng.randint(0, max_n + 1, size=(n_samples, 2)).tolist()
 
-        src_seq = [bos_token] + enc_num(a) + [plus_token] + enc_num(b) + [eq_token] + [eos_token]
-        tgt_seq = [bos_token] + enc_num(c) + [eos_token]
+    src_rows = []
+    tgt_rows = []
+    for a, b in pairs:
+        src_rows.append([bos_token] + enc_num(a) + [plus_token] + enc_num(b) + [eq_token] + [eos_token])
+        tgt_rows.append([bos_token] + enc_num(a + b) + [eos_token])
 
-        psrc, ns = _pad_1d(src_seq, Ts, pad_token)
-        ptgt, nt = _pad_1d(tgt_seq, Tt, pad_token)
-
-        src[i] = np.asarray(psrc, dtype=np.int64)
-        tgt[i] = np.asarray(ptgt, dtype=np.int64)
-        src_len[i] = ns
-        tgt_len[i] = nt
-
+    src, src_len = _pad_rows(src_rows, Ts, pad_token)
+    tgt, tgt_len = _pad_rows(tgt_rows, Tt, pad_token)
     return _to_active_device((src, tgt, src_len, tgt_len))

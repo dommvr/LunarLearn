@@ -168,7 +168,7 @@ def _lowfreq_texture(rng, H, W, dtype, block=8):
 def _apply_color(img, mask, color):
     """Paint the pixels of a shape in place. A later shape covers the earlier ones."""
     # img: (C,H,W), mask: (H,W) bool, color: (C,)
-    img[:, mask] = color[:, None]  # (C, number of pixels)
+    np.copyto(img, color[:, None, None], where=mask)
     return img
 
 
@@ -470,17 +470,43 @@ def _to_nchw(tex2d, channels, rng, dtype, colorize=True):
     return img.astype(dtype)
 
 
-def _pad_1d(seq, length, pad_token):
-    out = [pad_token] * length
-    n = min(len(seq), length)
-    out[:n] = seq[:n]
-    return out, n
+def _pad_rows(rows, length, pad_token):
+    """
+    Put lists of tokens into one int64 array (N, length), filled up with pad_token.
+
+    Returns the array and the lengths of the lists, shape (N,). One conversion at the end is much
+    faster than one for every row.
+    """
+    padded = [row + [pad_token] * (length - len(row)) for row in rows]
+    return np.asarray(padded, dtype=np.int64), np.asarray([len(row) for row in rows], dtype=np.int64)
 
 
 def _make_lengths(rng, n_samples, min_len, max_len):
     if not 0 <= min_len <= max_len:
         raise ValueError(f"min_len must be in [0, max_len], got min_len={min_len}, max_len={max_len}")
     return rng.randint(int(min_len), int(max_len) + 1, size=(n_samples,), dtype=np.int64)
+
+
+def _draw_tokens(rng, lengths, vocab_size):
+    """
+    Draw lengths[i] tokens from [3, vocab_size) for every row i, all in one call.
+
+    RandomState gives the same numbers as with one call per row. Returns the tokens row after row
+    and the row of each token, both of shape (sum of lengths,).
+    """
+    tokens = rng.randint(3, vocab_size, size=(int(lengths.sum()),), dtype=np.int64)
+    return tokens, np.repeat(np.arange(len(lengths)), lengths)
+
+
+def _frame_rows(tokens, lengths, T, pad_token, bos_token, eos_token):
+    """Return the rows [BOS, lengths[i] tokens, EOS, PAD...] as an int64 array (N, T)."""
+    out = np.full((len(lengths), T), pad_token, dtype=np.int64)
+    position = np.arange(T)
+    # A boolean mask is filled row after row, in the order of the tokens.
+    out[(position >= 1) & (position <= lengths[:, None])] = tokens
+    out[:, 0] = bos_token
+    out[np.arange(len(lengths)), lengths + 1] = eos_token
+    return out
 
 
 def _shift_for_next_token(seqs, pad_token):

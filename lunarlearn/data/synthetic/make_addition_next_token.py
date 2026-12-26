@@ -1,9 +1,8 @@
-import numpy as np
 
 from lunarlearn.data.synthetic.utils import (
     _get_rng,
     _shift_for_next_token,
-    _pad_1d,
+    _pad_rows,
     _to_active_device,
     _check_counts,
 )
@@ -47,26 +46,19 @@ def make_addition_next_token(
     # BOS + D + 1 + D + 1 + (D+1) + EOS = 3D + 5
     T = 3 * D + 5
 
-    seqs = np.full((n_samples, T), pad_token, dtype=np.int64)
-    lengths = np.empty((n_samples,), dtype=np.int64)
-
     def enc_num(n):
         s = str(int(n))
         return [3 + int(ch) for ch in s]
 
     max_n = 10 ** D - 1
 
-    for i in range(n_samples):
-        a = int(rng.randint(0, max_n + 1))
-        b = int(rng.randint(0, max_n + 1))
-        c = a + b
+    # One call draws the same numbers as two calls per sample.
+    pairs = rng.randint(0, max_n + 1, size=(n_samples, 2)).tolist()
 
-        seq = [bos_token] + enc_num(a) + [plus_token] + enc_num(b) + [eq_token] + enc_num(c) + [eos_token]
-        padded, n = _pad_1d(seq, T, pad_token)
+    rows = []
+    for a, b in pairs:
+        rows.append([bos_token] + enc_num(a) + [plus_token] + enc_num(b) + [eq_token] + enc_num(a + b) + [eos_token])
 
-        seqs[i] = np.asarray(padded, dtype=np.int64)
-        lengths[i] = n
-
-    seqs, lengths = _to_active_device((seqs, lengths))
+    seqs, lengths = _to_active_device(_pad_rows(rows, T, pad_token))
     X, Y = _shift_for_next_token(seqs, pad_token)
     return seqs, X, Y, lengths

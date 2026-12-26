@@ -78,8 +78,10 @@ def make_sparse_classification(
     # Informative feature indices
     informative_idx = rng.choice(n_features, size=(n_informative,), replace=False).astype(np.int64)
 
-    # Each informative feature is "owned" by one class (simple, effective)
-    preferred_class = np.arange(n_informative, dtype=np.int64) % n_classes
+    # Each informative feature is "owned" by one class, in turns by its column number.
+    # The other columns have the owner -1, so a lookup replaces a search in every row.
+    owner = np.full((n_features,), -1, dtype=np.int64)
+    owner[np.sort(informative_idx)] = np.arange(n_informative) % n_classes
 
     X = np.zeros((n_samples, n_features), dtype=dtype)
 
@@ -97,31 +99,8 @@ def make_sparse_classification(
         cols = rng.choice(n_features, size=(k,), replace=False).astype(np.int64)
         vals = _sample_values(rng, k, distribution, dtype, nonnegative=nonnegative)
 
-        # Boost informative features that match the sample's class
-        # Find which selected cols are informative
-        # (cheap way: use membership check via sort + searchsorted)
-        inf_sorted = np.sort(informative_idx)
-        pos = np.searchsorted(inf_sorted, cols)
-        # A column after the last informative one has pos == n_informative, outside inf_sorted.
-        mask = pos < n_informative
-        mask[mask] = inf_sorted[pos[mask]] == cols[mask]
-
-        if np.any(mask):
-            # map selected informative cols back to their rank in informative_idx
-            # build inverse map once (small: n_informative), use search per match
-            # We can do rank lookup via searchsorted on informative_idx sorted
-            # then recover rank by searching in original informative_idx.
-            inf_cols = cols[mask]
-            # rank in sorted informative list:
-            rank_sorted = np.searchsorted(inf_sorted, inf_cols)
-            # determine which class prefers that informative feature:
-            pref = preferred_class[rank_sorted]
-            c = int(y[i])
-            boost_mask = (pref == c)
-            # apply stronger boost for matching class; mild boost for other classes
-            vals_inf = vals[mask]
-            vals_inf = vals_inf * np.where(boost_mask, np.asarray(boost, dtype=dtype), np.asarray(1.0, dtype=dtype))
-            vals[mask] = vals_inf
+        # Boost the informative features of the sample's class
+        vals[owner[cols] == y[i]] *= np.asarray(boost, dtype=dtype)
 
         X[i, cols] = vals
 
