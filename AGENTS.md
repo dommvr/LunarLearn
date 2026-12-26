@@ -140,6 +140,20 @@ python scripts/remote_gpu.py stop F3.13-amp
 - Na podzie wyrocznia PyTorch też jest w wersji CPU, a TF32 jest wyłączone (`CUPY_TF32=0`). Wyniki float32 mieszczą się więc
   w tych samych tolerancjach. `--basetemp` nie jest tam potrzebne.
 
+### 4.2. Skrypty i tempo pracy (D-191)
+
+Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarlearn`. Opcje i format plików: `--help`.
+
+- `python scripts/check.py quick tests/data [--gpu]` w trakcie pracy. `python scripts/check.py full` (CPU, wolne CPU, GPU, ruff; ok. 5 min, uruchom w tle)
+  przed każdym commitem, który zmienia kod, testy lub skrypty. Kod 3 oznacza, że testy GPU się nie wykonały: to nie jest sukces.
+- `python scripts/mutate.py uszkodzenia.toml` do kontroli czułości (§5 pkt 10). Wykryciem jest tylko wynik `detected`.
+- `python scripts/context.py status:1/intro plan:F6.6 plan:5.1 --refs` albo `K-829..K-834` wypisuje całe sekcje i wpisy zamiast szukania numerów linii.
+- `python scripts/compare.py HEAD przypadki.py [--device gpu]` mierzy czas i zgodność bitową (§6.1a). Nic innego nie może wtedy działać.
+- Z dużych dokumentów czytaj wskazane fragmenty, ale zmienianą funkcję i jej wywołania w całości.
+- Niezależne odczyty i wyszukiwania wysyłaj równolegle. Na przebieg w tle czekaj na powiadomienie, nie w pętli `sleep`.
+- Nie powtarzaj testów, jeśli od ostatniego przebiegu nie zmienił się kod, testy ani skrypty. Commit samych dokumentów korzysta z ostatniego przebiegu.
+- Gdy skrypt zawiedzie albo wynik budzi wątpliwości, użyj zwykłego polecenia (np. `pytest`) i zgłoś problem w raporcie.
+
 ## 5. Zasady testowania (najważniejsza sekcja)
 
 1. **Nie zmieniaj testów po to, żeby przeszły.** Nie luzuj tolerancji, nie dodawaj `skip`/`xfail`,
@@ -265,7 +279,7 @@ Wszystko, co trafia do kodu, jest **po angielsku**: docstringi, komentarze, komu
 ## 7. Koniec zadania — obowiązkowy raport
 
 Zanim skończysz:
-1. Uruchom szybkie testy (`pytest -n 4 --dist loadfile` albo `pytest`, §4) i `ruff check`. Podaj wynik (liczby passed/failed/xfailed).
+1. Uruchom `python scripts/check.py full` (§4.2) albo osobno szybkie testy (`pytest -n 4 --dist loadfile`, §4), testy GPU i `ruff check`. Podaj wynik (liczby passed/failed/xfailed).
    Zadanie N albo T+N, które zmienia rdzeń (`core/`, `amp/`) albo `Trainer`, oraz każdy przegląd C uruchamia też wszystkie wolne testy CPU:
    `pytest -m "slow and not gpu and not network"` (ok. 2 min, D-141). Domyślny zestaw ich nie obejmuje, a K-656 wykryły tylko one.
 2. Zaktualizuj `docs/STATUS.md`: §1 (następne zadanie), poziomy modułów, zamknięte/nowe `K-xxx`,
