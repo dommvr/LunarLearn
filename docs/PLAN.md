@@ -493,12 +493,13 @@ Wyniki sondy i pomiary opisuje STATUS.md („Punkt kontrolny F5”, K-737–K-76
 | F6.3 | T+N | `data/dataloader`: podziały i `compute_channel_mean_std` | `sklearn.model_selection`, NumPy w float64 | K-741–K-744, K-761 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.4 | T, N | `data/dataloader`: zbiory, collate, `DataLoader`, pobieranie całej partii naraz (Z-191). Osobny commit: extra `data` w `pyproject.toml` (D-059) | obliczenia ręczne, własne składanie partii w NumPy, własności | K-745–K-748, K-787–K-809 | Codex · high, C: Claude Code · high |
 | F6.5 | T, N | `data/augmentation`: `base.py`, obrazy, `mixup_batch` i `cutmix_batch`, zdjęcia z dysku na GPU | torch (`grid_sample`, `conv2d`), wzory, własności | K-750–K-753, K-755 (obrazy), K-757, K-816–K-828 (Z-240, D-188) | Codex · high, C: Claude Code · high |
-| F6.6 | T+N | `data/augmentation`: szeregi czasowe, tabele, tekst. Osobne commity w `tokenizer`: tokeny specjalne w Unigram (Z-231, D-181), błędy z F6.2-C i szybsze kodowanie BPE (Z-232, Z-233, D-182). Osobne commity w `data/dataloader`: napisy NumPy w `DictDataset` i błędy z F6.4N-C (Z-237, Z-238, D-185, D-187), szybsza zwykła ścieżka `DataLoader` (Z-239, D-187) | wzory, NumPy, własności, pętla BPE | K-749, K-754, K-755 (szeregi i tabele), K-756, K-780–K-784, K-810–K-815 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F6.6 | T+N | `data/augmentation`: szeregi czasowe, tabele, tekst. Osobne commity w `tokenizer`: tokeny specjalne w Unigram (Z-231, D-181), błędy z F6.2-C i szybsze kodowanie BPE (Z-232, Z-233, D-182). Osobne commity w `data/dataloader`: napisy NumPy w `DictDataset` i błędy z F6.4N-C (Z-237, Z-238, D-185, D-187), szybsza zwykła ścieżka `DataLoader` (Z-239, D-187). Osobne commity w `image.py`: błędy z F6.5N-C (Z-241, D-189) | wzory, NumPy, własności, pętla BPE | K-749, K-754, K-755 (szeregi i tabele), K-756, K-780–K-784, K-810–K-815, K-829–K-833 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F6.6a | F | Miękkie etykiety w kształcie logitów w `ops.cross_entropy` i `CrossEntropy`, żeby działały z mixup i cutmix (Z-242, D-189) | `torch.nn.functional.cross_entropy` | K-834 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.7 | T, N | `data/synthetic`: 34 generatory i podział interakcji | definicja generatora, `sklearn.datasets.make_*` tam, gdzie jest odpowiednik, zgodność etykiet z danymi | K-030, K-225, K-227–K-229, K-758, K-759 | Codex · high, C: Claude Code · high |
 | F6.8 | T, N | `data/datasets`: loadery na lokalnych plikach, MD5, cache, adresy, formaty, `WordNetSynonyms` | małe pliki utworzone w teście, `sklearn.datasets` dla zbiorów z pakietu | K-059, K-442, K-760, Z-059, Z-077 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.9 | R | Punkt kontrolny F6 → rozpisanie F7 | | | Claude Code · xhigh |
 
-**Zależności:** F6.0 pierwsze (krótszy STATUS.md). F6.0a → F6.1 (te same estymatory `ml`, a test kompletności w F6.1 obejmuje `DBSCAN`). F6.1 → F6.1a (te same pliki, K-770 i K-771 dotyczą F6.1). F6.1a idzie przed F6.2 (D-179), ale F6.2 i dalsze zadania od niej nie zależą. F6.3 → F6.4 (te same pliki `utils.py`, statystyki w `DataLoader`). F6.4 → F6.5 (`ApplyToXY`, extra `data` z Pillow). F6.5 → F6.6 (losowanie na hoście w `data/augmentation/utils.py`).
+**Zależności:** F6.0 pierwsze (krótszy STATUS.md). F6.0a → F6.1 (te same estymatory `ml`, a test kompletności w F6.1 obejmuje `DBSCAN`). F6.1 → F6.1a (te same pliki, K-770 i K-771 dotyczą F6.1). F6.1a idzie przed F6.2 (D-179), ale F6.2 i dalsze zadania od niej nie zależą. F6.3 → F6.4 (te same pliki `utils.py`, statystyki w `DataLoader`). F6.4 → F6.5 (`ApplyToXY`, extra `data` z Pillow). F6.5 → F6.6 (losowanie na hoście w `data/augmentation/utils.py`). F6.6 → F6.6a (docstringi wszystkich funkcji mixup).
 F6.7 i F6.8 nie zależą od F6.3–F6.6.
 
 **Kryterium ukończenia fazy:** każda publiczna klasa i funkcja z `data/` i `tokenizer/` ma test wobec wyroczni albo własności i spełnia D-173 na CPU i GPU. K z tabeli są zamknięte, a `data/` i `tokenizer/` mają w STATUS.md §3 co najmniej L2.
@@ -1352,9 +1353,9 @@ Oprócz punktów szablonu sprawdź:
 **Agent · effort:** Codex · high
 
 ```text
-Zadanie F6.6 (typ T+N: najpierw commit z testami, potem commit z naprawą, a na końcu osobne commity w `tokenizer`: para dla K-780, para dla K-781–K-784 i „speed up”, oraz para dla K-810–K-815 i „speed up” w `data/dataloader`). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-173 (pkt 1–4 i 9), D-181, D-182, D-183, D-185, D-187, K-749, K-754, K-755, K-756, K-780–K-784 i K-810–K-815, a także sekcję „Przegląd F6.4N-C”.
-Zakres testów: tests/data/augmentation/test_time.py, test_tabular.py i test_text.py. Zakres naprawy: lunarlearn/data/augmentation/time.py, tabular.py, text.py i ich pomocniki w utils.py. Losowanie na hoście i kontrola etykiet mixup są już w utils.py po F6.5N. Tylko dla K-780–K-784 i przyspieszenia BPE: tests/tokenizer/ i lunarlearn/tokenizer/. Tylko dla K-810–K-815 i przyspieszenia `DataLoader`: tests/data/dataloader/ i lunarlearn/data/dataloader/.
-Jeśli testy samych tabel znajdą więcej niż ok. 6 nowych K, zrób tylko COMMIT 1 i zgłoś propozycję podziału naprawy. Commitów w `tokenizer` i w `data/dataloader` to nie dotyczy.
+Zadanie F6.6 (typ T+N: najpierw commit z testami, potem commit z naprawą, a na końcu osobne commity w `tokenizer`: para dla K-780, para dla K-781–K-784 i „speed up”, para dla K-810–K-815 i „speed up” w `data/dataloader` oraz para dla K-829–K-833 w augmentacji obrazów). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-173 (pkt 1–4 i 9), D-181, D-182, D-183, D-185, D-187, D-189, K-749, K-754, K-755, K-756, K-780–K-784, K-810–K-815 i K-829–K-834, a także sekcje „Przegląd F6.4N-C” i „Przegląd F6.5N-C”.
+Zakres testów: tests/data/augmentation/test_time.py, test_tabular.py i test_text.py. Zakres naprawy: lunarlearn/data/augmentation/time.py, tabular.py, text.py i ich pomocniki w utils.py. Losowanie na hoście i kontrola etykiet mixup są już w utils.py po F6.5N. Tylko dla K-780–K-784 i przyspieszenia BPE: tests/tokenizer/ i lunarlearn/tokenizer/. Tylko dla K-810–K-815 i przyspieszenia `DataLoader`: tests/data/dataloader/ i lunarlearn/data/dataloader/. Tylko dla K-829–K-833: test_image.py, test_image_utils.py, image.py i utils.py w augmentacji.
+Jeśli testy samych tabel znajdą więcej niż ok. 6 nowych K, zrób tylko COMMIT 1 i zgłoś propozycję podziału naprawy. Commitów w `tokenizer`, w `data/dataloader` i dla K-829–K-833 to nie dotyczy.
 
 COMMIT 1 — testy, bez zmian w kodzie biblioteki. Testy, które padają, oznacz xfail(strict=True) z właściwym K.
 1. Wspólna tabela transformacji (szereg (T,) i (C, T), wiersz (F,), tekst, numery tokenów): kształt, typ, urządzenie wejścia, wejście bez zmian, `p=0`, powtarzalność po `set_seed`, zgodność CPU i GPU, NaN przechodzi.
@@ -1418,6 +1419,18 @@ Przyspieszenie `DataLoader`, osobny commit "F6.6: speed up …" po K-810–K-815
 - W strumieniu nie trzymaj listy próbek przez `yield`.
 - Partie bitowo takie same jak przed zmianą (porównanie losowe poza repo, CPU i GTX 1060), a testy ochronne dla nowych `_get_batch` dopisz w commicie z testami do K-810–K-815.
 - Pomiar (§6.1a) naprzemiennie w osobnych procesach, 20 tys. próbek. Czasy z F6.4N-C (i5-4460, przed F6.4N / teraz): `PairedDataset` z obrazami 3×32×32, partia 128: 243 / 273 ms, `DictDataset` z kolumn 299 / 329 ms, `PairedDataset` z wektorami 16: partia 128 36 / 56 ms, partia 8 114 / 196 ms.
+
+K-829–K-833, osobna para commitów (testy, potem naprawa) w augmentacji obrazów, niezależna od pozostałych (Z-241, D-189). K-831–K-833 zmieniają wyniki przy tym samym ziarnie. Zapisz to w STATUS.md.
+- K-829, `HistogramEqualize`: wróć do pętli po kanałach z `72164d4` (`git show 72164d4:lunarlearn/data/augmentation/image.py`), bo próbki z `ImageDataset` są w NumPy i liczy się czas CPU. Wynik bitowo bez zmian. Bez testu i xfail: pomiar naprzemienny przed i po na CPU i GTX 1060, zdjęcie i szum, 3×32×32, 3×224×224 i 3×400×400.
+  Na CPU zdjęcie 3×224×224 ma wrócić do ok. 1,2 ms (dziś 2,3). Strata na GTX 1060 (ok. 1,2 → 3 ms) jest przyjęta w D-189. Szybszy wariant na obu urządzeniach też jest dobry, jeśli spełnia §6.1a wobec `72164d4`.
+- K-830: `mode` spoza „bilinear” i „nearest” oraz `padding` spoza „zeros” i „border” → ValueError z nazwą, wartością i listą dozwolonych. Transformacje sprawdzają to w konstruktorze wspólnym pomocnikiem, a `_grid_sample_chw` przy wywołaniu, bo pomocników geometrii można użyć bez transformacji. Dotyczy wszystkich klas z tymi argumentami, także RandomCropPadResize i ElasticTransform.
+- K-831, `GridMask`: wylosowany okres to najwyżej krótszy bok obrazu, d = min(d, H, W), więc na obrazie o bokach co najmniej 2 px i z `ratio` < 1 zawsze coś zostaje. Na obrazie o boku 1 pas ma szerokość int(1 · ratio) = 0, więc nic nie znika: opisz to w docstringu.
+  Test: 8×128 i 16×16 z argumentami domyślnymi, 500 losowań, żaden obraz nie jest cały czarny. Dla obrazów, których krótszy bok jest nie mniejszy niż górny koniec `d`, wynik przy tym samym ziarnie bez zmian.
+- K-832, `RandomErasing` i `Cutout`: logarytm `aspect` jednostajny, czyli exp(U(log r0, log r1)), jak w torchvision. Do 10 prób losowania pola i proporcji, aż prostokąt zmieści się w obrazie. Gdy żadna się nie zmieści, użyj ostatniej z uciętymi bokami, jak dziś (torchvision zwraca wtedy obraz bez zmian, a `p` ma u nas oznaczać prawdopodobieństwo zmiany).
+  Końce `aspect` ≤ 0 → ValueError w konstruktorze. Testy: udział wysokich i szerokich prostokątów na obrazie kwadratowym po ok. 50% dla domyślnego `aspect` (0,3; 3,3), a boki każdego prostokąta zgodne z zakresem pola i proporcji do zaokrąglenia, gdy się mieści. Obraz 1×100 dalej działa.
+- K-833, `ColorJitter`: mnożnik kontrastu i nasycenia z [max(0, 1 − c), 1 + c]. Dla c ≤ 1 wynik przy tym samym ziarnie bez zmian. Test: `contrast=1.5` i `saturation=1.5` na dolnym końcu dają średnią kanału i obraz szary. Popraw zakres w docstringu.
+- K-834 (naprawia ją F6.6a): w docstringach `mixup_batch`, `cutmix_batch`, `timeseries_mixup_batch` i `tabular_mixup_batch` zamiast „straty, która przyjmuje miękkie etykiety” wskaż `KLDivergence` na prawdopodobieństwach z softmax: gradient jest ten sam co entropii krzyżowej.
+- Kontrola czułości: każda z napraw K-830–K-833 cofnięta osobno, kontrola `mode` i `padding` osobno, `d` ograniczone tylko przez H, jedna próba zamiast 10, jednostajny `aspect` zamiast logarytmu, ograniczenie do 0 tylko w kontraście.
 ```
 
 ##### F6.6-C — przegląd krzyżowy (opcjonalny)
@@ -1425,7 +1438,7 @@ Przyspieszenie `DataLoader`, osobny commit "F6.6: speed up …" po K-810–K-815
 **Agent · effort:** Claude Code · high
 
 ```text
-Przegląd krzyżowy zadania F6.6 na gałęzi rework: augmentacja szeregów, tabel i tekstu (K-749, K-754–K-756, D-173) oraz `tokenizer` (K-780–K-784, przyspieszenie BPE, D-181, D-182) oraz `data/dataloader` (K-810–K-815, przyspieszenie `DataLoader`, D-185, D-187). Zmiany napisał inny agent.
+Przegląd krzyżowy zadania F6.6 na gałęzi rework: augmentacja szeregów, tabel i tekstu (K-749, K-754–K-756, D-173) oraz `tokenizer` (K-780–K-784, przyspieszenie BPE, D-181, D-182) oraz `data/dataloader` (K-810–K-815, przyspieszenie `DataLoader`, D-185, D-187) i poprawki augmentacji obrazów (K-829–K-833, D-189). Zmiany napisał inny agent.
 Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F6” w §6 i prompt F6.6. Zakres: commity z `git log --oneline --grep="^F6.6:"`.
 
 Oprócz punktów szablonu sprawdź:
@@ -1439,6 +1452,44 @@ Oprócz punktów szablonu sprawdź:
 8. K-810: `DictDataset` z kolumnami napisów, liczb i None, jako tablice NumPy i jako listy, daje te same partie na CPU i GTX 1060.
 9. K-811–K-815: własny `collate_fn` zwracający listy i krotki o różnych układach, z `normalize` i bez, dla N równego i różnego od liczby kanałów. `collate_clip` i `collate_pad_fields` w każdej kolejności próbek.
 10. Szybsza zwykła ścieżka `DataLoader`: partie bitowo jak przed zmianą, czas nie gorszy niż przed F6.4N (`28b2234`), podklasy `DictDataset` i `PairedDataset` z własnym `__getitem__`.
+11. K-829–K-833: udział usuniętych pikseli w GridMask i RandomErasing oraz proporcje prostokątów na obrazach od 1×100 do 224×224 wobec tabeli z „Przegląd F6.5N-C”, czas HistogramEqualize na zdjęciach wobec `72164d4`, wyniki pozostałych transformacji przy tym samym ziarnie bitowo bez zmian.
+```
+
+#### F6.6a — miękkie etykiety w `CrossEntropy` (F)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F6.6a (typ F — nowa funkcja, D-189). Szablon: docs/PLAN.md §5.3. Przeczytaj też wstęp „Faza F6” w §6 oraz w docs/STATUS.md D-176, D-189, K-834 i sekcję „F6.0a” (część 1).
+API poniżej jest rozstrzygnięte przez właściciela, więc nie czekaj na akceptację projektu. Zatrzymaj się tylko wtedy, gdy kod wymaga odstępstwa.
+Zakres: `ops.cross_entropy` (core/tensor/ops.py), `CrossEntropy` (nn/loss/loss.py), ich testy i docstringi funkcji mixup. `nll_loss` i metryki zostają bez zmian.
+
+Dziś `CrossEntropy` przyjmuje tylko numery klas, więc wynik `mixup_batch` i `cutmix_batch` daje `ValueError: target must have shape (8,)`.
+- Zmiennoprzecinkowy `target` w kształcie logitów (ta sama oś klas) to prawdopodobieństwa klas, jak w torch. Podpisy funkcji się nie zmieniają. Wzór, n to liczba pozycji, czyli rozmiar logitów bez osi klas: L = −1/n · Σ_i Σ_c y_ic · log p_ic. Z `label_smoothing` = α najpierw y' = (1 − α)·y + α/C.
+- Wiersze y nie są sprawdzane ani normalizowane do sumy 1, jak w torch. Opisz to w docstringu. Nie dodawaj odczytu hosta.
+- Całkowity `target` w kształcie logitów (one-hot int) → ValueError z radą, żeby zamienić go na typ zmiennoprzecinkowy. Zmiennoprzecinkowy `target` w innym kształcie → ValueError. `ignore_index` razem z prawdopodobieństwami → ValueError, bo nie ma numeru klasy do porównania.
+- Gradient po logitach to (p − y')/n dla `epsilon=0`. Gradient po `target`, gdy ma `requires_grad=True`, jak w torch.
+- Ścieżka z numerami klas daje bitowo ten sam wynik i gradient co dziś i nie jest wolniejsza (zmierz na CPU i GTX 1060), bo zależą od niej M1–M3.
+- `accuracy` w `Trainer` już dziś bierze argmax z etykiet (N, C), więc jej nie zmieniaj. Dla mieszanych etykiet to zgodność z klasą o większym udziale: dopisz to do docstringa. Klasa `Accuracy` i pokrewne metryki dalej odrzucają ułamkowe etykiety.
+- Testy: `torch.nn.functional.cross_entropy` (wartość i oba gradienty) dla (N, C), (N, C, H, W) z axis=1 i (N, T, C) z osią klas na końcu, z `label_smoothing` i bez, `epsilon=0`. One-hot float daje ten sam wynik co numery klas. `check_grad`. Wyjątki z listy wyżej. `autocast` i hooki (`gpu`), tak jak w dotychczasowych testach straty.
+  Wynik `mixup_batch` i `cutmix_batch` przechodzi przez `CrossEntropy` i `Trainer` na CPU i GPU (jeden krok, wagi się zmieniają).
+- W docstringach czterech funkcji mixup wskaż `CrossEntropy` zamiast obejścia z `KLDivergence` wpisanego w F6.6.
+Kontrola czułości: dzielenie przez n·C, suma po złej osi, smoothing bez (1 − α), `ignore_index` przyjęty po cichu, całkowity one-hot przyjęty, brak gradientu po `target`.
+Zadanie zmienia rdzeń, więc uruchom też wolne testy CPU (AGENTS.md §7).
+```
+
+##### F6.6a-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F6.6a na gałęzi rework: miękkie etykiety w `CrossEntropy` (K-834, D-189). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F6” w §6 i prompt F6.6a. Zakres: commity z `git log --oneline --grep="^F6.6a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Losowe kształty, osie, typy, `label_smoothing` i `epsilon` wobec torch, wartość i gradienty, CPU i GTX 1060.
+2. Ścieżka z numerami klas bitowo jak przed zadaniem i nie wolniejsza.
+3. Krótki trening z mixup i cutmix przez `Trainer`, na GTX 1060 także z AMP.
 ```
 
 #### F6.7 — generatory danych syntetycznych (T)
@@ -1559,7 +1610,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 
 Dodatkowo:
 - sprawdź kryterium fazy F6 (§4): każda publiczna klasa i funkcja z `lunarlearn.data` i `lunarlearn.tokenizer` uruchomiona na CPU i GPU własnym skryptem poza repo, wynik wobec wyroczni albo własności jako tabela. Protokół sondy opisuje „Punkt kontrolny F5” w STATUS.md;
-- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762, K-763, K-770–K-777, K-779–K-784 i K-787–K-828 są zamknięte, a D-173–D-175, D-177 pkt 1, D-179, D-181–D-185, D-187, D-188 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
+- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762, K-763, K-770–K-777, K-779–K-784 i K-787–K-834 są zamknięte, a D-173–D-175, D-177 pkt 1, D-179, D-181–D-185, D-187–D-189 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
 - jeden przebieg od danych do modelu na CPU i GPU: zbiór ze zdjęciami z dysku, augmentacja, `DataLoader`, mixup, krótki trening małej CNN, oraz tekst, BPE, `PackedSequenceDataset` i mały GPT. Porównaj czas epoki z pomiarami z „Punkt kontrolny F5” (Z-191);
 - sprawdź wynik zmian ziarna: czy przykłady M1–M3 w `examples/` dalej osiągają progi (M1 lokalnie, M2 i M3 tylko, jeśli jest pod);
 - oceń, czy kontrakt D-173 ograniczył liczbę zadań „a”, i czy opcjonalne przeglądy C były potrzebne;
@@ -1768,3 +1819,4 @@ Commit: "W{n}: ...".
 | 2026-12-25 | F6.4N: Z-237. K-810 w tabeli F6 i w prompcie F6.6 jako osobna para commitów, punkt w F6.6-C, znane w F6.4N-C i na liście F6.9. | Właściciel przyjął Z-237 (D-185). Naprawa to jeden warunek i nie blokuje F6.5. |
 | 2026-12-25 | F6.4N-C: Z-238 i Z-239. K-811–K-815 dołączone do pary commitów dla K-810 i szybsza zwykła ścieżka `DataLoader` (osobny commit) w tabeli F6 i w prompcie F6.6, punkty w F6.6-C i na liście F6.9. | Właściciel przyjął obie propozycje i wskazał F6.6 (D-187). K-811 to regresja z F6.4N z prostym obejściem (krotka zamiast listy), więc nie blokuje F6.5. |
 | 2026-12-25 | F6.5: Z-240. K-816–K-828 w tabeli F6 i w prompcie F6.5N z opisem oczekiwanych napraw, punkt w F6.5N-C i na liście F6.9. | Właściciel przyjął Z-240 (D-188). Te K mają markery xfail z F6.5, więc były już w zakresie F6.5N. Prompt podaje teraz decyzje, których kontrakt D-173 nie rozstrzygał. |
+| 2026-12-26 | F6.5N-C: Z-241 i Z-242. K-829–K-833 jako osobna para commitów w prompcie F6.6, punkt w F6.6-C. Nowe F6.6a (F, miękkie etykiety w `CrossEntropy`, K-834) z F6.6a-C w tabeli F6 i w §6, między F6.6 a F6.7. Lista F6.9. | Właściciel przyjął obie propozycje (D-189). K-834 zmienia rdzeń, więc jest osobnym zadaniem, a do tego czasu działa obejście z `KLDivergence`. |
