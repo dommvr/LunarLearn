@@ -203,6 +203,16 @@ def test_insertion(lunar, n):
         assert 0 in seen and len(_words(TEXT)) in seen
 
 
+def test_synonyms_with_several_words(lunar):
+    """A phrase from the dict, or from WordNet, is separated from the words next to it."""
+    synonyms = {"fast": ["very quick"], "dog": ["C++"]}
+    assert SynonymReplacement(2, synonyms)("Fast dog.") == "Very quick C++."
+    results = {RandomInsertion(1, synonyms)("fast dog") for _ in range(80)}
+    assert results == {text for phrase in ("very quick", "C++") for text in (
+        f"{phrase} fast dog", f"fast {phrase} dog", f"fast dog {phrase}",
+    )}
+
+
 def test_insertion_without_synonyms(lunar):
     for text in ("no words from the map", "", "?!", " "):
         assert RandomInsertion(3, SYNONYMS)(text) == text
