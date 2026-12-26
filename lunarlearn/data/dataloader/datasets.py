@@ -9,13 +9,13 @@ from dataclasses import dataclass
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 from lunarlearn.data.dataloader.utils import (_to_tensor_tree,
-                                              _is_np_array,
                                               _is_np_scalar,
                                               _check_columns,
                                               _check_equal_lengths,
                                               _one_hot,
                                               _pad_1d,
                                               _sample_index,
+                                              _take_rows,
                                               _window_starts,
                                               _read_text_file,
                                               _tokenize_text)
@@ -97,12 +97,10 @@ class ArrayDataset(Dataset):
         # A subclass that changes __getitem__ must get a call for every sample.
         if type(self).__getitem__ is not ArrayDataset.__getitem__:
             return None
-        # Numbers only: the default collate keeps strings in a list and uses the native byte order.
-        if not all(_is_np_array(a) and a.dtype.kind in "biufc" and a.dtype.isnative for a in (self.X, self.Y)):
+        batch = _take_rows((self.X, self.Y), indices)
+        if batch is None:
             return None
-        # One indexing copies all rows (N, ...) in C instead of one Python call per sample.
-        batch = self.X[indices], self.Y[indices]
-        return _to_tensor_tree(batch) if self.to_tensor else batch
+        return _to_tensor_tree(tuple(batch)) if self.to_tensor else tuple(batch)
 
 
 class GeneratorDataset(IterableDataset):
@@ -178,6 +176,16 @@ class DictDataset(Dataset):
             for k, v in sample.items()
         }
         return _to_tensor_tree(sample) if self.to_tensor else sample
+
+    def _get_batch(self, indices):
+        # A subclass that changes __getitem__ must get a call for every sample.
+        if type(self).__getitem__ is not DictDataset.__getitem__ or not self._columnar:
+            return None
+        rows = _take_rows(self.data.values(), indices)
+        if rows is None:
+            return None
+        batch = dict(zip(self.data, rows, strict=True))
+        return _to_tensor_tree(batch) if self.to_tensor else batch
 
 
 class SequenceDataset(Dataset):
@@ -1195,6 +1203,15 @@ class PairedDataset(Dataset):
             y = Tensor(y, dtype=getattr(y, "dtype", None), requires_grad=False)
 
         return x, y
+
+    def _get_batch(self, indices):
+        # A subclass that changes __getitem__ must get a call for every sample.
+        if type(self).__getitem__ is not PairedDataset.__getitem__:
+            return None
+        batch = _take_rows((self.X, self.Y), indices)
+        if batch is None:
+            return None
+        return _to_tensor_tree(tuple(batch)) if self.to_tensor else tuple(batch)
     
 
 class MixedDataset(Dataset):

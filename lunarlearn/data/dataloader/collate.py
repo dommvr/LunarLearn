@@ -37,9 +37,16 @@ def _collate(batch):
     """
     # A batch has only a few types, so checking them is faster than checking every sample.
     types = set(map(type, batch))
+    # The most common field. The checks below would reach the same line only at the end.
+    if types == {np.ndarray}:
+        return _try_stack(batch)
 
     def every(*classes):
-        return all(issubclass(t, classes) for t in types)
+        # A plain loop, because a generator costs more than the check of one or two types.
+        for t in types:
+            if not issubclass(t, classes):
+                return False
+        return True
 
     if len(batch) == 0 or type(None) in types:
         return list(batch)

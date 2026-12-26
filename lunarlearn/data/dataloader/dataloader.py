@@ -1,3 +1,5 @@
+from itertools import islice
+
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
@@ -290,23 +292,27 @@ class DataLoader:
         if out is None:
             return self._make_batch([self.dataset[i] for i in indices])
 
-        # Always a tuple (x, y) of arrays with a batch axis, so the samples are not needed.
+        # Always a tuple or a dict of arrays with a batch axis, so the samples are not needed.
         out = self._normalize_batch(to_backend(out), samples=())
         if not self.to_tensor:
             return out
         # The arrays are new, so the tensors take them without another copy.
-        return tuple(v if isinstance(v, Tensor) else Tensor._from_result(v) for v in out)
+        fields = out.values() if isinstance(out, dict) else out
+        fields = [v if isinstance(v, Tensor) else Tensor._from_result(v) for v in fields]
+        return dict(zip(out, fields, strict=True)) if isinstance(out, dict) else tuple(fields)
 
     def __iter__(self):
         if self.is_iterable:
-            batch = []
-            for sample in self.dataset:
-                batch.append(sample)
-                if len(batch) == self.batch_size:
-                    yield self._make_batch(batch)
-                    batch = []
-            if batch and not self.drop_last:
-                yield self._make_batch(batch)
+            stream = iter(self.dataset)
+            while samples := list(islice(stream, self.batch_size)):
+                if self.drop_last and len(samples) < self.batch_size:
+                    break
+                # The generator stops at yield and would keep its variables alive while the
+                # batch is in use. The batch is a copy, so drop the samples and hand over the
+                # only reference to the batch.
+                batch = [self._make_batch(samples)]
+                del samples
+                yield batch.pop()
 
         else:
             indices = self._get_indices()

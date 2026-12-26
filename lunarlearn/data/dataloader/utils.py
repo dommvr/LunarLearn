@@ -45,9 +45,29 @@ def _try_stack(arrays):
     Different shapes, e.g. images of different sizes, are returned as a list. The shapes are
     compared first, so any other error of stack reaches the user.
     """
-    if len({np.shape(a) for a in arrays}) > 1:
+    # Python numbers have no shape. np.shape would convert every value, which is slow.
+    if len({getattr(a, "shape", ()) for a in arrays}) > 1:
         return list(arrays)
-    return backend.get_array_module(*arrays).stack(arrays, axis=0)
+    # CuPy arrays come only with other CuPy arrays, so the first element tells the module.
+    xp = backend.get_array_module(arrays[0]) if _is_xp_array(arrays[0]) else np
+    return xp.stack(arrays, axis=0)
+
+
+def _take_rows(columns, indices):
+    """
+    Return the rows at indices of every column as new arrays (N, ...).
+
+    None means that a column is not a NumPy array of numbers in the native byte order. Only
+    for such arrays the rows equal the default collate of the single samples: it keeps strings
+    in a list, changes the byte order and can treat other array types differently.
+    """
+    for column in columns:
+        if type(column) not in (np.ndarray, np.memmap):
+            return None
+        if column.dtype.kind not in "biufc" or not column.dtype.isnative:
+            return None
+    # One indexing copies all rows in C instead of one Python call per sample.
+    return [column[indices] for column in columns]
 
 
 def _rebuild_sequence(original, items):

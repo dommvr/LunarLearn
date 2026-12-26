@@ -19,6 +19,7 @@ from lunarlearn.data.dataloader import (
     DataLoader,
     DictDataset,
     GeneratorDataset,
+    IterableDataset,
     JSONLTextDataset,
     LazyDataset,
     MixedDataset,
@@ -34,7 +35,7 @@ from lunarlearn.data.dataloader import (
     collate_xy_stack,
 )
 from lunarlearn.data.dataloader.collate import _collate
-from tests.data.dataloader.checks import assert_tree, host, int64, known
+from tests.data.dataloader.checks import assert_tree, host, int64
 
 IMAGES = np.random.RandomState(0).uniform(0, 100, size=(6, 2, 3, 2)).astype(np.float32)
 LABELS = int64([3, 0, 2, 1, 1, 0])
@@ -298,20 +299,22 @@ def test_numpy_strings_in_a_dict_dataset(device, rows, to_tensor):
         assert_tree(batch["y"], LABELS[:3], device=device, tensor=to_tensor)
 
 
-@known("Z-239")
 @pytest.mark.parametrize("n", [2, 3], ids=["full", "incomplete"])
 def test_stream_samples_are_released_with_the_batch(lunar, n):
     """The stacked batch is a copy, so keeping the samples as well would double the memory."""
     samples = []
 
-    def stream():
-        for _ in range(n):
-            sample = np.zeros(3)
-            samples.append(weakref.ref(sample))
-            yield sample
-            del sample
+    def new_sample():
+        sample = np.zeros(3)
+        samples.append(weakref.ref(sample))
+        return sample
 
-    for _ in DataLoader(GeneratorDataset(stream), 2):
+    # GeneratorDataset waits at yield with the last sample in a variable. This stream has none.
+    class Stream(IterableDataset):
+        def __iter__(self):
+            return (new_sample() for _ in range(n))
+
+    for _ in DataLoader(Stream(), 2):
         assert all(sample() is None for sample in samples)
     assert len(samples) == n
 
