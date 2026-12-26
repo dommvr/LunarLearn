@@ -22,7 +22,7 @@ To nie jest zamiennik PyTorcha. Nie dodawaj funkcji „na zapas”.
 - **`docs/PLAN.md`** — fazy, zadania i prompty. Wykonuj tylko zadanie, które dostałeś.
 - **`docs/plans/<ID>.md`** — zaakceptowane plany zadań [PLAN], przekazywane między agentami (sekcja 8).
   Format i cykl życia: `docs/plans/README.md`.
-- **`docs/archive/F0-F1.md`**, **`docs/archive/F2.md`**, **`docs/archive/F3.md`**, **`docs/archive/F4.md`** i **`docs/archive/F5.md`** — zamknięte wpisy z F0–F5: weryfikacje, naprawione K, rozpatrzone Z i stare prompty.
+- **`docs/archive/F0-F1.md`**, **`docs/archive/F2.md`**, **`docs/archive/F3.md`**, **`docs/archive/F4.md`**, **`docs/archive/F5.md`** i **`docs/archive/F6.md`** — zamknięte wpisy z F0–F6: weryfikacje, naprawione K, rozpatrzone Z i stare prompty.
   Nie czytaj ich na starcie. Wyszukaj w nich konkretny numer, gdy prompt albo wpis do niego odsyła.
 - **`docs/REMOTE_GPU.md`** — zdalne GPU (RTX 4090 na RunPod): kroki właściciela i działanie `scripts/remote_gpu.py`.
   Zasady dla agenta są w §4.1.
@@ -156,7 +156,7 @@ Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarl
   Przy każdym uszkodzeniu wpisz w `tests` plik testów, który powinien je wykryć, a na górze listy cały katalog. Katalog uruchomi się wtedy tylko dla uszkodzeń, których ten plik nie wykrył (D-197).
   Uruchom w tle i w tym czasie pracuj dalej, np. nad wpisem do STATUS.md albo sondami poza repo. To samo dotyczy pełnej kontroli.
   `mutate.py` i `check.py full` nie działają jednocześnie: drugi kończy się kodem 2. Najpierw dokończ kontrolę czułości i poprawki testów, potem uruchom pełną kontrolę.
-- `python scripts/context.py status:1/intro plan:F6.6 plan:5.1 --refs` albo `K-829..K-834` wypisuje całe sekcje i wpisy zamiast szukania numerów linii.
+- `python scripts/context.py status:1/intro plan:F7.1 plan:5.1 --refs` albo `K-829..K-834` wypisuje całe sekcje i wpisy zamiast szukania numerów linii.
 - `python scripts/compare.py HEAD przypadki.py [--device gpu]` mierzy czas i zgodność bitową (§6.1a), najwyżej 5 min. Uruchom w tle, z przypadkami po 1–50 ms. Nic innego nie może wtedy działać.
 - Z dużych dokumentów czytaj wskazane fragmenty, ale zmienianą funkcję i jej wywołania w całości.
 - Niezależne odczyty i wyszukiwania wysyłaj równolegle. Na przebieg w tle czekaj na powiadomienie, nie w pętli `sleep`.
