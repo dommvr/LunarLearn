@@ -6,6 +6,9 @@ check.py, mutate.py and compare.py run on a tiny repository with a fake
 
 import subprocess
 import sys
+from threading import Timer
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -67,6 +70,93 @@ def write(root, files):
         lines = text.strip("\n").splitlines()
         indent = min((len(line) - len(line.lstrip()) for line in lines if line.strip()), default=0)
         path.write_text("\n".join(line[indent:] for line in lines) + "\n", encoding="utf-8")
+
+
+# =============================================================================
+# devtools.py
+# =============================================================================
+
+@pytest.fixture
+def windows_child(monkeypatch):
+    """Simulate Windows locally. No real process or blocking wait is allowed."""
+    child = Mock(pid=12345)
+    child.poll.return_value = None
+    child.wait.side_effect = [subprocess.TimeoutExpired("pytest", 1), 1]
+    taskkill = Mock(return_value=subprocess.CompletedProcess([], 0))
+    monkeypatch.setattr(devtools, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(devtools, "subprocess", SimpleNamespace(
+        Popen=Mock(return_value=child), run=taskkill, TimeoutExpired=subprocess.TimeoutExpired,
+        DEVNULL=subprocess.DEVNULL, STDOUT=subprocess.STDOUT))
+    return child, taskkill
+
+
+@pytest.mark.parametrize("error, reason", [
+    (PermissionError("access denied"), "access denied"),
+    (FileNotFoundError("missing program"), "missing program"),
+    (subprocess.TimeoutExpired("taskkill", 5), "timed out"),
+    (None, "128"),
+])
+def test_windows_taskkill_failure(windows_child, tmp_path, capsys, error, reason):
+    child, taskkill = windows_child
+    taskkill.side_effect = error
+    taskkill.return_value = subprocess.CompletedProcess([], 128)
+    assert devtools.run_logged(["pytest"], tmp_path / "log", timeout=1) is None
+    taskkill.assert_called_once()
+    assert taskkill.call_args.args[0] == ["taskkill", "/F", "/T", "/PID", "12345"]
+    assert 0 < taskkill.call_args.kwargs["timeout"] <= 10
+    child.kill.assert_called_once_with()
+    assert child.wait.call_count == 2
+    assert 0 < child.wait.call_args.kwargs["timeout"] <= 10
+    warning = capsys.readouterr().err
+    assert "12345" in warning and "taskkill" in warning and reason in warning
+
+
+def test_windows_taskkill_success(windows_child, capsys):
+    child, taskkill = windows_child
+    child.wait.side_effect = [1]
+    devtools.kill_tree(child)
+    taskkill.assert_called_once()
+    assert 0 < child.wait.call_args.kwargs["timeout"] <= 10
+    child.kill.assert_not_called()
+    assert not capsys.readouterr().err
+
+
+def test_windows_wait_stays_bounded_after_taskkill(windows_child, capsys):
+    child, _ = windows_child
+    # Even a successful taskkill may leave a running child. Fail on any extra wait.
+    child.wait.side_effect = [subprocess.TimeoutExpired("pytest", 5)] * 2
+    devtools.kill_tree(child)
+    child.kill.assert_called_once_with()
+    assert 1 <= child.wait.call_count <= 2
+    assert all(0 < call.kwargs["timeout"] <= 10 for call in child.wait.call_args_list)
+    warning = capsys.readouterr().err
+    assert "12345" in warning and "timed out" in warning
+
+
+@pytest.mark.parametrize("exit_during", ["taskkill", "kill", "still running"])
+def test_windows_exit_race_on_ctrl_c(windows_child, tmp_path, capsys, exit_during):
+    child, taskkill = windows_child
+    child.wait.side_effect = [KeyboardInterrupt(), 0]
+    taskkill.side_effect = PermissionError("tree denied")
+    child.kill.side_effect = PermissionError("handle denied")
+    child.poll.side_effect = [None, 0 if exit_during == "taskkill" else None,
+                              0 if exit_during == "kill" else None]
+    with pytest.raises(KeyboardInterrupt):
+        devtools.run_logged(["pytest"], tmp_path / "log")
+    assert child.kill.call_count == int(exit_during != "taskkill")
+    warning = capsys.readouterr().err
+    assert "12345" in warning and "tree denied" in warning
+    assert ("handle denied" in warning) == (exit_during == "still running")
+
+
+def test_posix_kills_the_process_group(monkeypatch):
+    child = Mock(pid=12345)
+    killpg = Mock()
+    monkeypatch.setattr(devtools, "os", SimpleNamespace(name="posix", killpg=killpg))
+    monkeypatch.setattr(devtools, "signal", SimpleNamespace(SIGKILL=9))
+    devtools.kill_tree(child)
+    killpg.assert_called_once_with(child.pid, 9)
+    child.wait.assert_called_once_with()
 
 
 # =============================================================================
@@ -212,11 +302,37 @@ def test_mutate_runs_the_default_tests_for_what_the_first_tests_miss(repo, tmp_p
 
 @pytest.mark.slow
 def test_mutate_stops_a_test_that_hangs(repo, tmp_path, capsys, monkeypatch):
+    stopped = []
+    kill_tree = devtools.kill_tree
+
+    def checked_cleanup(process):
+        # Rescue the test suite if cleanup regresses, but fail the test in that case.
+        def rescue_child():
+            stopped.append("rescue needed")
+            process.kill()
+
+        rescue = Timer(25, rescue_child)
+        rescue.start()
+        try:
+            kill_tree(process)
+            stopped.append((process.pid, process.poll()))
+        finally:
+            rescue.cancel()
+            rescue.join(2)
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+
+    monkeypatch.setattr(devtools, "kill_tree", checked_cleanup)
     monkeypatch.setattr(mutate, "max", lambda low, seconds: 3, raising=False)
     path = faults_file(tmp_path, ("endless", "return x / 2", "while True: pass"))
     monkeypatch.setattr(mutate.Runner, "import_error", lambda *args: None)
     assert mutate.main([path, "--jobs", "1"]) == 1
     assert "TIMEOUT: 1 (endless)" in capsys.readouterr().out
+    assert len(stopped) == 1
+    pid, code = stopped[0]
+    assert code is not None, stopped
+    print(f"Child PID {pid} exited with code {code} before rescue")
 
 
 @pytest.mark.parametrize("fault, message", [

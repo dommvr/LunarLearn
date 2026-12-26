@@ -182,18 +182,42 @@ def run_logged(command, log, cwd=None, env=None, timeout=None):
         except subprocess.TimeoutExpired:
             return None
         finally:
-            # Also after Ctrl+C: no test process may outlive the script.
+            # Clean up on Ctrl+C as well as on timeout.
             if process.poll() is None:
                 kill_tree(process)
 
 
 def kill_tree(process):
-    """Stop a process started by this script together with its children."""
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
-    else:
+    """Stop a process tree. Warn on stderr if Windows cannot confirm cleanup."""
+    if os.name != "nt":
         os.killpg(process.pid, signal.SIGKILL)
-    process.wait()
+        process.wait()
+        return
+
+    timeout = 5
+    stage = "taskkill"
+    try:
+        result = subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout)
+        if result.returncode == 0:
+            stage = "waiting for child after taskkill"
+            process.wait(timeout=timeout)
+            return
+        reason = f"taskkill exited with code {result.returncode}"
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        reason = f"{stage} failed: {exc}"
+
+    # The Popen handle still identifies our child even if taskkill was denied.
+    # It cannot tell us whether any grandchildren survived.
+    if process.poll() is None:
+        try:
+            process.kill()
+            process.wait(timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            if process.poll() is None:  # The child may have exited during kill().
+                reason += f", child termination failed: {exc}"
+    print(f"Warning: cannot confirm termination of process tree for PID {process.pid}: {reason}",
+          file=sys.stderr)
 
 
 @dataclass
