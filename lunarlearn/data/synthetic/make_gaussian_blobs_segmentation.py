@@ -3,7 +3,6 @@ import numpy as np
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.synthetic.utils import (
     _get_rng,
-    _make_grid,
     _to_active_device,
     _check_counts,
     _check_deviations,
@@ -57,7 +56,10 @@ def make_gaussian_blobs_segmentation(
     # Subpixel widths can round to zero even before squaring in float32.
     subpixel = min(sigma_range) < 1
     work_dtype = np.float64 if subpixel or max(sigma_range) > np.sqrt(np.finfo(dtype).max / 2) else dtype
-    yy, xx = _make_grid(H, W, dtype=work_dtype)
+    # Each coordinate varies on just one axis. Broadcast only when adding
+    # the squared distances, avoiding two full (n_blobs, H, W) temporaries.
+    yy = np.arange(H, dtype=work_dtype)[:, None]
+    xx = np.arange(W, dtype=work_dtype)[None, :]
 
     samples = []
 
@@ -67,42 +69,43 @@ def make_gaussian_blobs_segmentation(
         sig = rng.uniform(float(sigma_range[0]), float(sigma_range[1]), size=(n_blobs,)).astype(work_dtype)
         sig = sig[:, None, None]
 
-        dy = yy[None, :, :] - cy[:, None, None]
-        dx = xx[None, :, :] - cx[:, None, None]
+        dy = yy - cy[:, None, None]  # (n_blobs, H, 1)
+        dx = xx - cx[:, None, None]  # (n_blobs, 1, W)
         dist2 = dy * dy + dx * dx
 
         # Rank before exp: underflow would tie distant pixels. No additive
         # constant belongs in the variance, since it changes class boundaries.
         limits = np.finfo(work_dtype)
-        if sig.min() < H * np.sqrt(limits.tiny) or sig.max() > np.sqrt(limits.max / 2):
-            # Even float64 can overflow d² / sigma². Compare its logarithm
+        logarithmic = sig.min() < H * np.sqrt(limits.tiny) or sig.max() > np.sqrt(limits.max / 2)
+        if logarithmic:
+            # Even float64 can overflow d**2 / sigma**2. Compare its logarithm
             # instead. At a center log(0) = -inf is the correct minimum.
-            with np.errstate(divide="ignore", over="ignore"):
-                log_cost = np.log(dist2) - 2 * np.log(sig) - np.log(2.0)
-                mask = np.argmin(log_cost, axis=0).astype(np.int64)
-                cost = np.exp(log_cost)
-            if np.isinf(cost.min()):
-                # All costs exceed the floating-point range. Only the
-                # global minima have nonzero relative brightness.
-                cost = np.where(log_cost == log_cost.min(), 0.0, np.inf)
+            with np.errstate(divide="ignore"):
+                cost = np.log(dist2) - 2 * np.log(sig) - np.log(2.0)
         else:
             denom = 2.0 * sig**2
             cost = dist2 / denom
-            mask = np.argmin(cost, axis=0).astype(np.int64)
-            if not subpixel and np.dtype(work_dtype) == np.float64:
-                # Retain the original rounding of ordinary images only.
-                cost = dist2 / (denom + 1e-12)
-        if subpixel:
-            # Divide by the peak in log space, so at least one score is 1.
-            cost -= cost.min()
-        scores = np.exp(-cost)
-
+        mask = np.argmin(cost, axis=0).astype(np.int64)
         out = {"mask": mask}
 
         if return_image:
+            # max(exp(-cost)) = exp(-min(cost)). Exponentiate only the
+            # winning plane (H,W), and skip rendering for masks alone.
+            if not logarithmic and not subpixel and np.dtype(work_dtype) == np.float64:
+                # Retain the original rounding of ordinary images only.
+                cost = dist2 / (denom + 1e-12)
+            best = cost.min(axis=0)
+            if logarithmic:
+                with np.errstate(over="ignore"):
+                    raw = np.exp(best)
+                # If even the minimum overflows, only the global minima
+                # have nonzero relative brightness.
+                best = np.where(best == best.min(), 0.0, np.inf) if np.isinf(raw.min()) else raw
+            if subpixel:
+                # Divide by the peak in log space, so at least one score is 1.
+                best -= best.min()
             img = np.zeros((channels, H, W), dtype=dtype)
-            # Render using normalized max score to create smooth-ish intensity
-            smax = np.max(scores, axis=0)
+            smax = np.exp(-best)
             if not subpixel:
                 smax = smax / (np.max(smax) + np.asarray(1e-12, dtype=dtype))
 
