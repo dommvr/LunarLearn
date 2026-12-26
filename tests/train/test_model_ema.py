@@ -7,9 +7,11 @@ from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
 import lunarlearn
 from lunarlearn.amp import amp
-from lunarlearn.core import Tensor
+from lunarlearn.core import Parameter, Tensor
 from lunarlearn.nn.container import Sequential
 from lunarlearn.nn.layers import BatchNorm, Dense
+from lunarlearn.nn.module import Module
+from lunarlearn.nn.normalization import SpectralNorm
 from lunarlearn.nn.optim.optimizers import SGD, Adam
 from lunarlearn.train.callbacks import Callback, ModelCheckpoint, ModelEMA
 from lunarlearn.train.metrics import F1_score, Metric
@@ -61,6 +63,111 @@ def test_thirty_steps(optimizer, reference):
     ema.copy_to(trainer.model)
     assert_close_torch(layer.W.data, avg.module.weight, atol=1e-12, rtol=1e-10)
     assert_close_torch(layer.b.data[0], avg.module.bias, atol=1e-12, rtol=1e-10)
+
+
+@pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-918")
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("decay", [0.99, 0.999, 0.9999])
+def test_constant_weight(lunar, gpu, dtype, decay):
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype(dtype)
+    trainer, weight, _ = _linear([1])
+    ema = ModelEMA(decay)
+    for _ in range(50):
+        ema.update(trainer.model)
+    ema.copy_to(trainer.model)
+    assert weight.data.dtype == gpu.dtype(dtype)
+    assert weight.data.item() == 1
+
+
+@pytest.mark.parametrize("device", [
+    "cpu",
+    pytest.param("gpu", marks=[
+        pytest.mark.gpu,
+        pytest.mark.xfail(strict=True, reason="K-918"),
+    ]),
+])
+def test_default_decay(lunar, request, device):
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    trainer, weight, _ = _linear([1])
+    net = torch.nn.Linear(1, 1, bias=False).float()
+    avg = AveragedModel(net, multi_avg_fn=get_ema_multi_avg_fn(0.999))
+    ema = ModelEMA()
+    for step in range(30):
+        weight.data.fill(10 * step)
+        net.weight.data.fill_(10 * step)
+        avg.update_parameters(net)
+        ema.update(trainer.model)
+    ema.copy_to(trainer.model)
+    assert_close_torch(weight.data, avg.module.weight, rtol=2e-6, atol=1e-6)
+
+
+@pytest.mark.xfail(strict=True, reason="K-920")
+def test_unused_lazy_layer():
+    model = Sequential(Dense(2))
+    model.branch = Module()
+    model.branch.unused = Dense(3)
+    model(Tensor(np.eye(2)))
+    with pytest.raises(RuntimeError, match=r"branch\.unused"):
+        ModelEMA().update(model)
+
+
+def test_scalar_resume(tmp_path):
+    model = Module()
+    model.logit_scale = Parameter(np.array(2.0))
+    ema = ModelEMA(0.8)
+    expected = 2.0
+    for step, value in enumerate([2., -4., 7., 1., 9., -2.]):
+        if step == 3:
+            lunarlearn.save(ema, tmp_path / "scalar")
+            ema = ModelEMA()
+            ema.load_state_dict(lunarlearn.load(tmp_path / "scalar"))
+        model.logit_scale.data.fill(value)
+        ema.update(model)
+        expected = 0.8 * expected + 0.2 * value
+    ema.copy_to(model)
+    assert model.logit_scale.data.shape == ()
+    assert model.logit_scale.data.item() == pytest.approx(expected, abs=1e-14)
+
+
+@pytest.mark.xfail(strict=True, reason="K-919")
+def test_spectral_buffer(tmp_path):
+    x = Tensor(np.eye(2))
+    source, target = [Dense(2, bias=False).set_param("W", normalization=SpectralNorm) for _ in range(2)]
+    for layer in (source, target):
+        layer(x)
+        layer.eval()
+        layer.W.data[...] = np.diag([3., 1.])
+        layer.W.normalization.u.data[...] = [[0.], [1.]]
+    ema = ModelEMA()
+    ema.update(source)
+    u = source.W.normalization.u.data
+    u[...] = [[0.6], [0.8]]
+    latest = u.copy()
+    ema.update(source)
+    u[...] = [[1.], [0.]]
+    original = u.copy()
+    with ema.average_weights(source):
+        np.testing.assert_array_equal(u, latest)
+        expected = source(x).data.copy()
+    np.testing.assert_array_equal(u, original)
+    source.train()
+    with ema.average_weights(source):
+        source(x)
+        assert not np.array_equal(u, latest)
+    np.testing.assert_array_equal(u, original)
+    lunarlearn.save(ema, tmp_path / "spectral")
+    restored = ModelEMA()
+    restored.load_state_dict(lunarlearn.load(tmp_path / "spectral"))
+    for callback in (ema, restored):
+        target.W.normalization.u.data[...] = [[0.], [1.]]
+        callback.copy_to(target)
+        np.testing.assert_array_equal(target.W.normalization.u.data, latest)
+        np.testing.assert_array_equal(target(x).data, expected)
 
 
 def test_batchnorm_buffers():
