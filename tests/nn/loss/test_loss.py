@@ -36,6 +36,21 @@ def _assert_loss_and_backward(actual, expected, *inputs):
         assert_close_torch(ours.grad, reference.grad, rtol=1e-12, atol=1e-12)
 
 
+@pytest.mark.parametrize("ignored", [np.array(1), np.int64(1)])
+@pytest.mark.xfail(strict=True, reason="K-917")
+def test_cross_entropy_integer_ignore_index(ignored):
+    loss = CrossEntropy(ignore_index=ignored)
+    assert type(loss.ignore_index) is int
+    assert loss.ignore_index == 1
+
+
+@pytest.mark.parametrize("ignored", [1.5, True, np.array([1])])
+@pytest.mark.xfail(strict=True, reason="K-917")
+def test_cross_entropy_invalid_ignore_index(ignored):
+    with pytest.raises(TypeError):
+        CrossEntropy(ignore_index=ignored)
+
+
 @pytest.mark.parametrize("tensor_labels", [False, True], ids=["array", "tensor"])
 def test_cross_entropy_defaults_match_last_axis_reference(lunar, tensor_labels):
     values = np.array([[[[0.0, -0.5, 2.0], [1.0, -1.0, 0.5]]]])

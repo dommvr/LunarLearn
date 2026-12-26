@@ -55,6 +55,30 @@ def test_masks(lunar, device, name, score, case):
 
 
 @pytest.mark.parametrize("name", ["IoU", "DiceCoefficient"])
+@pytest.mark.xfail(strict=True, reason="K-916")
+def test_pixel_rows(name):
+    from lunarlearn.train import metrics
+
+    # The last column still counts towards macro even when class 3 is absent.
+    rows = np.eye(4)[[0, 2, 1, 0, 1, 2]]
+    labels = np.array([0, 1, 1, 0, 0, 2])
+    flat = getattr(metrics, name)()
+    maps = getattr(metrics, name)()
+    flat.update(rows, labels)
+    maps.update(rows.T.reshape(1, 4, 2, 3), labels.reshape(1, 2, 3))
+    for actual, expected in zip(flat.value(), maps.value(), strict=True):
+        np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("name", ["IoU", "DiceCoefficient"])
+def test_pixel_row_length(name):
+    from lunarlearn.train import metrics
+
+    with pytest.raises(ValueError):
+        getattr(metrics, name)().update(np.eye(3), np.array([0]))
+
+
+@pytest.mark.parametrize("name", ["IoU", "DiceCoefficient"])
 def test_mask_arrays(device, name):
     # K-622 also hides the CuPy result vector on GPU (K-623).
     from lunarlearn.train import metrics

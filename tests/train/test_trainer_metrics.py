@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 import torch
-from sklearn.metrics import accuracy_score, f1_score, precision_score, top_k_accuracy_score
+from sklearn.metrics import accuracy_score, f1_score, jaccard_score, precision_score, top_k_accuracy_score
 
 import lunarlearn
 from lunarlearn.amp import amp
@@ -22,7 +22,7 @@ from lunarlearn.nn.transformer.transformer import Transformer
 from lunarlearn.train import Trainer
 from lunarlearn.train.callbacks import Callback, EarlyStopping, ModelCheckpoint
 from lunarlearn.train.metrics import (
-    CorpusBLEU, F1_score, MeanAveragePrecision, Metric, Precision, TopKAccuracy,
+    CorpusBLEU, DiceCoefficient, F1_score, IoU, MeanAveragePrecision, Metric, Precision, TopKAccuracy,
 )
 
 
@@ -468,6 +468,52 @@ def test_unrelated_loss_attributes(attributes):
     expected_acc = (scores.argmax(1) == labels).mean()
     result = trainer.evaluate(batches, return_dict=True)
     assert result == pytest.approx({"loss": expected_loss, "acc": expected_acc, "micro": expected_acc})
+
+
+@pytest.mark.xfail(strict=True, reason="K-916")
+@pytest.mark.parametrize("ignored", [None, 255, pytest.param(255, marks=pytest.mark.gpu, id="gpu")])
+def test_pixel_metrics(ignored, request):
+    if request.node.get_closest_marker("gpu"):
+        request.getfixturevalue("gpu")
+        backend.use_gpu(warmup=False)
+        backend.set_dtype("float32")
+
+    labels = np.array([[[0, 0], [1, 0]], [[0, 1], [1, 1]], [[2, 1], [2, 2]],
+                       [[1, 2], [0, 1]], [[2, 2], [0, 1]]], dtype=np.uint8)
+    pred = np.array([[[0, 1], [1, 0]], [[0, 0], [1, 1]], [[0, 1], [2, 1]],
+                     [[1, 0], [0, 0]], [[2, 1], [2, 2]]])
+    if ignored is not None:
+        labels[0, 0, 0] = labels[2:4] = ignored
+    logits = np.eye(3)[pred].transpose(0, 3, 1, 2)
+    batches = [(Tensor(logits[i:i+2]), Tensor(labels[i:i+2], dtype=np.uint8)) for i in range(0, 5, 2)]
+    valid = labels != 255
+    metrics, expected = {}, {}
+    for metric, score in ((IoU, jaccard_score), (DiceCoefficient, f1_score)):
+        for average in ("micro", "macro", "weighted"):
+            key = f"{metric.__name__}_{average}"
+            metrics[key] = Metric(metric(), average=average)
+            expected[key] = score(labels[valid], pred[valid], labels=range(3), average=average, zero_division=0)
+
+    trainer = Trainer(_Scale(), SGD(0.0), CrossEntropy(axis=1, ignore_index=ignored), metrics=metrics)
+    trainer.train(batches, batches)
+    record = trainer.history.records[0]
+    for prefix in ("", "val_"):
+        assert {k: record[prefix + k] for k in expected} == pytest.approx(expected, abs=1e-12)
+    result = trainer.evaluate(batches, return_dict=True)
+    assert {k: result[k] for k in expected} == pytest.approx(expected, abs=1e-12)
+
+
+@pytest.mark.parametrize("ignored", [1, np.int64(1), pytest.param(np.array(1), marks=pytest.mark.xfail(strict=True, reason="K-917"))])
+def test_ignore_index_history(ignored):
+    scores = np.array([[3., 0.], [2., 0.], [0., 1.], [2., 0.]])
+    labels = np.array([0, 1, 0, 0], dtype=np.int64)
+    batches = [(Tensor(scores[i:i+2]), Tensor(labels[i:i+2], dtype=int)) for i in (0, 2)]
+    trainer = Trainer(_Scale(), SGD(0.0), CrossEntropy(ignore_index=ignored, eps=0))
+    trainer.train(batches)
+    record = trainer.history.records[0]
+    expected = torch.nn.functional.cross_entropy(torch.tensor(scores), torch.tensor(labels), ignore_index=1)
+    assert record["loss"] == pytest.approx(expected.item(), abs=1e-12)
+    assert record["acc"] == pytest.approx(2 / 3)
 
 
 def test_unlabeled_pixels(capsys):
