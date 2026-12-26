@@ -497,11 +497,14 @@ Wyniki sondy i pomiary opisuje STATUS.md („Punkt kontrolny F5”, K-737–K-76
 | F6.6a | F | Miękkie etykiety w kształcie logitów w `ops.cross_entropy` i `CrossEntropy`, żeby działały z mixup i cutmix (Z-242, D-189). Osobny commit: dwa nieużywane pomocniki w `data/augmentation/utils.py` (Z-244, D-193) | `torch.nn.functional.cross_entropy` | K-834 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.6b | T+N | `tokenizer`: tokeny specjalne w Unigram (Z-231, D-181), błędy z F6.2-C i szybsze kodowanie BPE (Z-232, Z-233, D-182). `data/dataloader`: napisy NumPy w `DictDataset` i błędy z F6.4N-C (Z-237, Z-238, D-185, D-187), szybsza zwykła ścieżka `DataLoader` (Z-239, D-187) | wyliczenie segmentacji, pętla BPE, partie sprzed zmiany, własności | K-780–K-784, K-810–K-815 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.7 | T, N | `data/synthetic`: 34 generatory i podział interakcji | definicja generatora, `sklearn.datasets.make_*` tam, gdzie jest odpowiednik, zgodność etykiet z danymi | K-030, K-225, K-227–K-229, K-758, K-759, K-853–K-865 | Codex · high, C: Claude Code · high |
+| F6.7S | S | `scripts/devtools.py` — zatrzymanie procesów na Windows | test odmowy taskkill i rzeczywisty timeout w piaskownicy | K-872, Z-249 | Codex · high |
+| F6.7a | T+N | `data/synthetic` — przypadki brzegowe i pamięć | rozkład warunkowy QA, geometria, piksele, wzory i walidacja | K-866–K-871, Z-247, Z-248 | Codex · high, C: Claude Code · high |
 | F6.8 | T, N | `data/datasets`: loadery na lokalnych plikach, MD5, cache, adresy, formaty, `WordNetSynonyms` | małe pliki utworzone w teście, `sklearn.datasets` dla zbiorów z pakietu | K-059, K-442, K-760, Z-059, Z-077 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.9 | R | Punkt kontrolny F6 → rozpisanie F7 | | | Claude Code · xhigh |
 
 **Zależności:** F6.0 pierwsze (krótszy STATUS.md). F6.0a → F6.1 (te same estymatory `ml`, a test kompletności w F6.1 obejmuje `DBSCAN`). F6.1 → F6.1a (te same pliki, K-770 i K-771 dotyczą F6.1). F6.1a idzie przed F6.2 (D-179), ale F6.2 i dalsze zadania od niej nie zależą. F6.3 → F6.4 (te same pliki `utils.py`, statystyki w `DataLoader`). F6.4 → F6.5 (`ApplyToXY`, extra `data` z Pillow). F6.5 → F6.6 (losowanie na hoście w `data/augmentation/utils.py`). F6.6 → F6.6a (docstringi wszystkich funkcji mixup). F6.6b nie zależy od F6.6 ani F6.6a (D-190) i może iść wcześniej, np. gdy przeszkadza regresja K-811.
 F6.7 i F6.8 nie zależą od F6.3–F6.6b.
+Po F6.7N-C kolejność to F6.7S → F6.7a → F6.8. F6.7S zabezpiecza kontrolę czułości i pełne testy przed zawieszeniem (K-872).
 
 **Kryterium ukończenia fazy:** każda publiczna klasa i funkcja z `data/` i `tokenizer/` ma test wobec wyroczni albo własności i spełnia D-173 na CPU i GPU. K z tabeli są zamknięte, a `data/` i `tokenizer/` mają w STATUS.md §3 co najmniej L2.
 `pytest -n 4 --dist loadfile` mieści się w 2 min (D-175).
@@ -1588,6 +1591,49 @@ Oprócz punktów szablonu sprawdź:
 4. Czy proste modele uczą się tych danych: MLP na XOR i spiralach, mała CNN na `make_shapes`.
 ```
 
+#### F6.7S — zatrzymywanie procesów po przekroczeniu czasu (S)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F6.7S (typ S, Z-249, D-198). Przeczytaj w STATUS.md K-872 i „Przegląd F6.7N-C”.
+Zakres: scripts/devtools.py, tests/scripts/test_dev_tools.py. Sprawdź wywołania run_logged i kill_tree w skryptach. Bez zmian biblioteki.
+
+Na Windows ogranicz czas samego taskkill i oczekiwania na zakończenie procesu. Obsłuż odmowę dostępu, brak programu, przekroczenie czasu i niezerowy kod wyjścia.
+Jeśli własne dziecko nadal działa, zatrzymaj je przez uchwyt Popen. Uwzględnij samoczynne zakończenie w trakcie sprzątania. Gdy nie można potwierdzić zatrzymania całego drzewa, podaj PID i przyczynę. Zachowaj rozróżnienie TIMEOUT i detected, obsługę Ctrl+C oraz działanie na POSIX.
+Najpierw dodaj testy z atrapami odmowy i zawieszenia taskkill, niekończącego się oczekiwania i wyścigu z końcem procesu. Testy muszą mieć własny limit i nie mogą zostawiać potomków. Zweryfikuj też istniejący test_mutate_stops_a_test_that_hangs w piaskownicy Windows i sprawdź, że jego dziecko zniknęło bez ręcznej interwencji.
+Uruchom check.py quick tests/scripts i check.py full zgodnie z AGENTS.md §4.2. Zapisz wyniki w STATUS.md, zamknij K-872 po potwierdzeniu naprawy. Następne zadanie F6.7a.
+```
+
+#### F6.7a — przypadki brzegowe generatorów i pomiar pamięci (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F6.7a (T+N, Z-247 i Z-248). Szablony docs/PLAN.md §5.1 i §5.2 oraz wstęp „Faza F6” w §6. Przeczytaj w STATUS.md D-173, D-196, D-198, K-866–K-871 i „Przegląd F6.7N-C”.
+Zakres: lunarlearn/data/synthetic/ i tests/data/synthetic/. Najpierw commit testów z xfailami, potem naprawa, na końcu ewentualny osobny commit optymalizacji.
+
+1. K-866. Odrzuć niecałkowite max_count. W pytaniach „who” ogranicz ponowienia, potem losuj z rozkładu warunkowego z jednym zwycięzcą. Przy n osobach i maksimum m > 0 jest n·m^(n−1) układów z unikalnym maksimum. Minimum otrzymasz przez odbicie liczebności. Zachowaj przypadek jednej osoby. Sprawdź 40 osób i max_count=1 oraz małe przypadki przez wyliczenie układów. Test starej pętli ma przerywać po ograniczonej liczbie losowań także przed naprawą.
+2. K-867. W obu detekcjach, segmentacji, make_shapes i make_shapes_shortcut przyjmuj tylko obiekty o niepustej masce przed zasłonięciem. Ogranicz próby. Jeśli nie da się narysować wymaganego obiektu, zgłoś ValueError z rozmiarem i skalą. Zachowaj zasady pomijania obiektów przy ograniczeniach IoU. Sprawdź piksele na 8×8 i przy skali 1, także bez tła, szumu, rozpraszaczy i znaku wodnego.
+3. K-868. W obu generatorach ruchu uwzględnij ściany przy rozsuwaniu. Obsłuż zbieżne środki deterministycznie i odrzuć niemożliwą geometrię z wpisu K. Sprawdź ramki, zdarzenia i prędkości, w tym ziarno 2 z K-868. Zachowaj znak prędkości względnej z K-858 i zatrzymanie na ścianie.
+4. K-869. Odrzuć duplikaty imion w QA oraz kolorów i kształtów w make_attribute_binding. Sprawdź znaczenie obu podpisów na RGB. Zachowaj channels=1 i opisz, że jasność oznacza stronę, więc nie da się odtworzyć nazwy koloru.
+5. K-870. W make_classification sprawdź n_features i każdą liczność cech przed sumowaniem. Testuj ujemne składniki z shuffle=True i False, poprawne zera oraz wywołanie przez make_imbalanced_classification.
+6. K-871. Wymagaj dodatnich skończonych σ. Dla małych dodatnich σ porównuj d/σ lub równoważne wielkości bez dodanej stałej zmieniającej zwycięzcę. Przy normalizacji obrazu unikaj zaniku wszystkich wartości, np. odejmując największy logarytm wyniku przed exp. Sprawdź maskę względem niezależnego wzoru w float64, obraz, remisy, return_image=False i zgodność CPU/GPU w float32.
+
+Zachowaj D-196 i API. Dla tego samego ziarna porównaj wyniki sprzed naprawy i po niej, opisz różnice wynikające z K-866–K-871. Poza przypadkami wymagającymi naprawy zachowaj kolejność losowań i wyniki.
+Kontrola czułości: brak limitu losowań (z bezpiecznikiem w teście), przyjęcie pustej maski, wypchnięcie za ścianę, pominięcie zbieżnych środków, przyjęcie duplikatów i ujemnego składnika, powrót stałej 1e-12 w wyborze klasy.
+Z-248, po naprawie, AGENTS.md §6.1a. Zmierz pominięcie exp bez obrazu oraz exp dopiero po redukcji po plamach. W make_sparse_classification i make_sparse_regression sprawdź operacje w miejscu na własnej macierzy i astype(copy=False). Porównaj pamięć szczytową, zgodność bitową i czas na CPU i GTX 1060 (compare.py, dwa zgodne przebiegi). Zostaw tylko zmiany spełniające kryteria, odnotuj też odrzucone próby.
+```
+
+##### F6.7a-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy F6.7a na rework. Zmiany napisał inny agent. Szablon docs/PLAN.md §5.4 w całości z D-076, wstęp „Faza F6”, prompt F6.7a i D-198. Zakres: git log --oneline --grep="^F6\.7a:".
+Sprawdź rozkład warunkowy QA i ograniczenie prób, na 20 ziarnach piksele małych obiektów, ramki po zderzeniach i klasy dla bardzo małych σ. Porównaj zużycie pamięci i wyniki optymalizacji z wersją po naprawach. Zachowania D-196 zostają.
+```
+
 #### F6.8 — loadery zbiorów danych (T)
 
 **Agent · effort:** Codex · high
@@ -1652,7 +1698,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 
 Dodatkowo:
 - sprawdź kryterium fazy F6 (§4): każda publiczna klasa i funkcja z `lunarlearn.data` i `lunarlearn.tokenizer` uruchomiona na CPU i GPU własnym skryptem poza repo, wynik wobec wyroczni albo własności jako tabela. Protokół sondy opisuje „Punkt kontrolny F5” w STATUS.md;
-- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762, K-763, K-770–K-777, K-779–K-784, K-787–K-851 i K-853–K-865 są zamknięte, a D-173–D-175, D-177 pkt 1, D-179, D-181–D-185, D-187–D-190, D-193, D-196 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
+- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762, K-763, K-770–K-777, K-779–K-784, K-787–K-851 i K-853–K-872 są zamknięte, a D-173–D-175, D-177 pkt 1, D-179, D-181–D-185, D-187–D-190, D-193, D-196, D-198 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
 - jeden przebieg od danych do modelu na CPU i GPU: zbiór ze zdjęciami z dysku, augmentacja, `DataLoader`, mixup, krótki trening małej CNN, oraz tekst, BPE, `PackedSequenceDataset` i mały GPT. Porównaj czas epoki z pomiarami z „Punkt kontrolny F5” (Z-191);
 - sprawdź wynik zmian ziarna: czy przykłady M1–M3 w `examples/` dalej osiągają progi (M1 lokalnie, M2 i M3 tylko, jeśli jest pod);
 - oceń, czy kontrakt D-173 ograniczył liczbę zadań „a”, i czy opcjonalne przeglądy C były potrzebne;
@@ -1869,3 +1915,4 @@ Commit: "W{n}: ...".
 | 2026-12-26 | Pełna kontrola raz na zadanie, na końcu, zamiast przed każdym commitem z kodem (szablony §5.1–§5.3, wstęp fazy F6). Pomiar szybkości wymaga dwóch zgodnych przebiegów. | Właściciel przyjął wnioski z F6.6–F6.6b (D-195): osiem pełnych kontroli w F6.6b dało ok. 34 min bezczynnego czekania. |
 | 2026-12-26 | F6.7: Z-246. K-853–K-865 w tabeli F6, w F6.7N-C, na liście F6.9 i w prompcie F6.7N, razem z listą napraw, które zmieniają wyniki CPU przy tym samym ziarnie. `d` i `ad` w `make_bars_stripes` zamienione. Trzy drobne cechy obrazów tylko opisane w docstringach. | Właściciel przyjął Z-246 zgodnie z rekomendacją (D-196). |
 | 2026-12-26 | Szablon §5.1: przy każdym uszkodzeniu wskazany plik testów, a cały katalog tylko dla niewykrytych. | Właściciel przyjął wnioski z F6.7 (D-197): kontrola czułości 166 uszkodzeń trwała 20,5 min. |
+| 2026-12-26 | F6.7N-C — F6.7S (Z-249) przed F6.7a (Z-247, Z-248), przegląd F6.7a-C i uzupełnienie F6.9. | Właściciel przyjął rekomendacje (D-198). Skrypty są potrzebne już w F6.7a, a oba pomiary dotyczą generatorów. |
