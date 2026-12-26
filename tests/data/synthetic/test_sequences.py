@@ -303,6 +303,21 @@ def test_qa_conditional_distribution(task, monkeypatch):
 
 
 @pytest.mark.parametrize("task", ["who_more", "who_less"])
+def test_qa_distribution_of_the_extreme(task, monkeypatch):
+    """With 5 people and the limit 2, 5 * 1**4 tuples have the maximum 1 and 5 * 2**4 the maximum 2."""
+    monkeypatch.setitem(make_synthetic_qa.__globals__, "_WHO_RETRIES", 0)
+    samples = make_synthetic_qa(
+        12000, n_people_range=(5, 5), max_count=2, tasks=(task,), random_state=17,
+    )
+    # who_less is the mirror image: the minimum 1 is as rare as the maximum 1.
+    extreme = max if task == "who_more" else min
+    ones = sum(extreme(_read(sample)[0].values()) == 1 for sample in samples)
+    p = 5 / (5 + 80)
+    # Five binomial standard deviations. The weights m**5 instead of m**4 would lie about 8 away.
+    assert abs(ones - len(samples) * p) < 5 * np.sqrt(len(samples) * p * (1 - p))
+
+
+@pytest.mark.parametrize("task", ["who_more", "who_less"])
 def test_qa_one_person_zero_count(task):
     sample, = make_synthetic_qa(1, n_people_range=(1, 1), max_count=0, tasks=(task,))
     assert _answers(*_read(sample)) == [sample["answer"]]

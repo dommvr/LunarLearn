@@ -216,3 +216,64 @@ def test_blob_tie_goes_to_first():
     )
     assert sample["mask"].item() == 0
     assert sample["image"].item() == pytest.approx(1)
+
+
+@pytest.mark.parametrize("make, options", GENERATORS)
+def test_zero_scale(make, options):
+    # The corners of a triangle of size 0 coincide, and every pixel passes its edge tests.
+    for seed in range(6):
+        with pytest.raises(ValueError, match="shape_scale"):
+            make(1, image_size=8, shape_scale=(0, 0), random_state=seed, **options)
+
+
+def test_diagonal_contact_in_narrow_frame():
+    # Centers lie in a square of the side 17 - 2 * 4.9 = 7.2, so two circles 9.8 apart fit
+    # only close to its diagonal. The other pairs of positions break a wall or overlap.
+    _, boxes, _, _ = make_bouncing_shapes_tracking(
+        5, seq_len=20, frame_size=18, n_objects=2, shapes=("circle",), radius_range=(4.9, 4.9), random_state=0,
+    )
+    assert boxes.min() >= 0 and boxes.max() <= 17
+    np.testing.assert_allclose(boxes[..., 2:] - boxes[..., :2], 9.8, atol=1e-12)
+    centers = (boxes[..., :2] + boxes[..., 2:]) / 2
+    distance = np.linalg.norm(centers[:, 1:, 0] - centers[:, 1:, 1], axis=-1)
+    assert distance.min() >= 9.8 - 1e-12
+
+
+@pytest.mark.parametrize("start, speed, expected", [
+    # Head-on along y, both at y=5 after one step: they part along y and exchange velocities.
+    ((4, 6), 1, [[(8, 3), (8, 7)], [(8, 2), (8, 8)]]),
+    # The same center and no motion: they part along x.
+    ((8, 8), 0, [[(6, 8), (10, 8)], [(6, 8), (10, 8)]]),
+])
+def test_coincident_centers_direction(start, speed, expected, monkeypatch):
+    class MotionRNG(np.random.RandomState):
+        # radius, x, y, angle and speed of each object
+        values = iter([2, 8, start[0], math.pi / 2, speed, 2, 8, start[1], -math.pi / 2, speed])
+
+        def uniform(self, *args, **kwargs):
+            return next(self.values)
+
+    monkeypatch.setitem(make_bouncing_shapes_tracking.__globals__, "_get_rng", lambda seed: MotionRNG(0))
+    _, boxes, _, _ = make_bouncing_shapes_tracking(
+        1, seq_len=3, frame_size=17, n_objects=2, shapes=("circle",), shuffle=False,
+    )
+    np.testing.assert_allclose(boxes[0, 1:, :, :2] + 2, expected, atol=1e-12)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("sigma", [(1e-300, 1e-298), (1e-155, 1e-153), (1e18, 1e20), (1e39, 1e40)])
+def test_extreme_sigma(sigma, dtype):
+    """sigma**2 or (d / sigma)**2 leaves the range of float32 or even float64."""
+    sample, = make_gaussian_blobs_segmentation(
+        1, image_size=16, n_blobs=3, sigma_range=sigma, noise_std=0, random_state=0, dtype=dtype,
+    )
+    rng = np.random.RandomState(0)
+    cy, cx = rng.uniform(0, 15, (2, 3))
+    width = rng.uniform(*sigma, 3)
+    y, x = np.indices((16, 16))
+    distance = np.hypot(y[..., None] - cy, x[..., None] - cx) / width
+    np.testing.assert_array_equal(sample["mask"], distance.argmin(axis=-1))
+    # Narrow blobs light up only the pixel with the smallest d / sigma, wide ones the whole image.
+    nearest = distance.min(axis=-1)
+    bright = nearest == nearest.min() if sigma[1] < 1 else np.ones((16, 16))
+    np.testing.assert_allclose(sample["image"][0], np.where(bright, 1, 0.15), rtol=1e-6)
