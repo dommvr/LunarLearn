@@ -523,21 +523,26 @@ class WordNetSynonyms(SynonymProvider):
         self._cache = {}
         try:
             from nltk.corpus import wordnet as wn  # optional dependency
-        except Exception as e:
+        except ImportError as e:
             raise ImportError(
                 "WordNetSynonyms requires nltk and the WordNet corpus.\n"
-                "Install nltk and ensure wordnet data is available, or use synonyms='small'."
+                'Run pip install "lunarlearn[data]" or use the small synonym dictionary.'
             ) from e
         self.wn = wn
 
     def get(self, word_lower):
+        """Return unique lowercase synonyms, raising LookupError for a missing corpus."""
         if word_lower in self._cache:
             return self._cache[word_lower]
 
         out = []
         seen = set([word_lower])
 
-        for syn in self.wn.synsets(word_lower):
+        try:
+            synsets = self.wn.synsets(word_lower)
+        except LookupError as exc:
+            raise LookupError('Missing WordNet corpus. Run nltk.download("wordnet").') from exc
+        for syn in synsets:
             for lemma in syn.lemmas():
                 w = lemma.name().replace("_", " ").lower()
                 if self.keep_single_word and (" " in w):

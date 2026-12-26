@@ -44,7 +44,6 @@ def test_cache(tmp_path, calls, monkeypatch):
 
 
 @pytest.mark.parametrize("status", [200, 202])
-@pytest.mark.xfail(strict=True, reason="K-760")
 def test_empty_response(tmp_path, monkeypatch, status):
     response = io.BytesIO()
     response.status = status
@@ -77,8 +76,8 @@ def test_atomic_replace(tmp_path, monkeypatch, interrupted):
     [
         "offline",
         "checksum",
-        pytest.param("empty", marks=pytest.mark.xfail(strict=True, reason="K-760")),
-        pytest.param("all", marks=pytest.mark.xfail(strict=True, reason="K-876")),
+        pytest.param("empty"),
+        pytest.param("all"),
     ],
 )
 def test_mirrors(tmp_path, monkeypatch, calls, failure):
@@ -112,7 +111,6 @@ def test_mirrors(tmp_path, monkeypatch, calls, failure):
     ],
 )
 @pytest.mark.parametrize("cached", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-442")
 def test_cifar_md5(tmp_path, monkeypatch, calls, number, digest, cached):
     name = f"cifar{number}"
     path = tmp_path / name / f"cifar-{number}-python.tar.gz"
@@ -132,7 +130,6 @@ def test_cifar_md5(tmp_path, monkeypatch, calls, number, digest, cached):
 
 
 @pytest.mark.parametrize("kind", ["tar", "zip"])
-@pytest.mark.xfail(strict=True, reason="K-877")
 def test_interrupted_extraction(tmp_path, monkeypatch, kind):
     archive = tmp_path / "archive"
     destination = tmp_path / "raw"
@@ -160,7 +157,6 @@ def test_interrupted_extraction(tmp_path, monkeypatch, kind):
     assert (destination / "last").exists()
 
 
-@pytest.mark.xfail(strict=True, reason="K-760")
 def test_california_empty_cache(tmp_path, calls):
     path = tmp_path / "california_housing" / "cal_housing.tgz"
     path.parent.mkdir()

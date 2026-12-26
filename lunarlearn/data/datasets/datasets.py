@@ -3,7 +3,6 @@ import xml.etree.ElementTree as ET
 import math
 import csv
 import numpy as np
-import gzip
 
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.data.dataloader import Dataset, DatasetBundle, ArrayDataset, TextLabelDataset
@@ -13,14 +12,14 @@ from lunarlearn.data.datasets.utils import (get_data_home,
                                             _maybe_shuffle,
                                             _to_float,
                                             _extract_tgz,
-                                            _loadtxt_flexible,
+                                            _read_arff_rows,
                                             _get_rng,
                                             _extract_zip,
                                             _parse_idx_gz_images,
                                             _parse_idx_gz_labels,
                                             _download_from_mirrors,
                                             _unpickle,
-                                            _md5)
+                                            _md5 as _md5)
 
 
 
@@ -34,7 +33,7 @@ def load_iris(*, return_X_y=True, as_dataset=False, dtype=None, shuffle=False, r
     ddir = os.path.join(home, "iris")
     url = "https://archive.ics.uci.edu/ml/machine-learning-databases/iris/iris.data"
     fpath = os.path.join(ddir, "iris.data")
-    _download(url, fpath)
+    _download(url, fpath, expected_md5="42615765a885ddf54427f12c34a0a070")
 
     X_list, y_list = [], []
     label_map = {}
@@ -74,7 +73,7 @@ def load_wine(*, return_X_y=True, as_dataset=False, dtype=None, shuffle=False, r
     ddir = os.path.join(home, "wine")
     url = "https://archive.ics.uci.edu/ml/machine-learning-databases/wine/wine.data"
     fpath = os.path.join(ddir, "wine.data")
-    _download(url, fpath)
+    _download(url, fpath, expected_md5="3e584720e6718d28509f86f05b7885a1")
 
     X_list, y_list = [], []
     for row in _read_csv_rows(fpath, delimiter=","):
@@ -108,7 +107,7 @@ def load_breast_cancer_wisconsin(*, return_X_y=True, as_dataset=False, dtype=Non
     ddir = os.path.join(home, "wdbc")
     url = "https://archive.ics.uci.edu/ml/machine-learning-databases/breast-cancer-wisconsin/wdbc.data"
     fpath = os.path.join(ddir, "wdbc.data")
-    _download(url, fpath)
+    _download(url, fpath, expected_md5="c6dd5a2909808f3a901cf00cfd8dfff0")
 
     X_list, y_list = [], []
     for row in _read_csv_rows(fpath, delimiter=","):
@@ -147,8 +146,8 @@ def load_digits(*, return_X_y=True, as_dataset=False, dtype=None, shuffle=False,
     test_url = base + "optdigits.tes"
     train_path = os.path.join(ddir, "optdigits.tra")
     test_path = os.path.join(ddir, "optdigits.tes")
-    _download(train_url, train_path)
-    _download(test_url, test_path)
+    _download(train_url, train_path, expected_md5="268ce7771f3f15afbc54402478b1d454")
+    _download(test_url, test_path, expected_md5="a0339c30a8a5312a1b6f9e5c719dcce5")
 
     def read_file(p):
         Xl, yl = [], []
@@ -187,7 +186,7 @@ def load_digits(*, return_X_y=True, as_dataset=False, dtype=None, shuffle=False,
 def load_titanic(*, return_X_y=True, as_dataset=False, dtype=None, shuffle=False,
                  random_state=None, data_home=None, encode="onehot"):
     """
-    Titanic (OpenML CSV export): mixed types.
+    Titanic (OpenML ARFF): mixed types.
     Default: use a common 'starter' feature set and produce numeric X.
 
     encode:
@@ -199,17 +198,15 @@ def load_titanic(*, return_X_y=True, as_dataset=False, dtype=None, shuffle=False
         dtype = np.dtype(backend.DTYPE)
     home = get_data_home(data_home)
     ddir = os.path.join(home, "titanic")
-    url = "https://www.openml.org/data/get_csv/16826755/phpMYEkMl"
+    urls = [
+        "https://api.openml.org/data/download/16826755/phpMYEkMl",
+        "https://raw.githubusercontent.com/scikit-learn/scikit-learn/main/sklearn/datasets/"
+        "tests/data/openml/id_40945/data-v1-dl-16826755.arff.gz",
+    ]
     fpath = os.path.join(ddir, "titanic.csv")
-    _download(url, fpath)
-
-    # Common, sane subset (because 'name' and 'ticket' are not features, they’re chaos):
-    keep = ["pclass", "sex", "age", "sibsp", "parch", "fare", "embarked"]
+    _download_from_mirrors(urls, "", fpath, expected_md5="60ac7205eee0ba5045c90b3bba95b1c4")
+    rows = list(_read_arff_rows(fpath))
     target = "survived"
-
-    with open(fpath, "r", newline="") as f:
-        reader = csv.DictReader(f)
-        rows = list(reader)
 
     # Collect columns
     sex_vals = sorted({(r.get("sex", "") or "").strip() for r in rows if (r.get("sex", "") or "").strip() not in ("", "?")})
@@ -265,7 +262,10 @@ def load_titanic(*, return_X_y=True, as_dataset=False, dtype=None, shuffle=False
         X = np.asarray(X_list, dtype=dtype)
     y = np.asarray(y_list, dtype=np.int64)
 
-    if encode != "none":
+    if encode == "none" and shuffle:
+        order = _get_rng(random_state).permutation(len(X))
+        X, y = [X[i] for i in order], y[order]
+    elif encode != "none":
         X, y = _maybe_shuffle(X, y, shuffle, random_state)
 
     if as_dataset:
@@ -274,7 +274,7 @@ def load_titanic(*, return_X_y=True, as_dataset=False, dtype=None, shuffle=False
         return ArrayDataset(X, y, to_tensor=False)
     if return_X_y:
         return X, y
-    return DatasetBundle(X=X, y=y, target_names=["died", "survived"], description="Titanic (OpenML CSV export)")
+    return DatasetBundle(X=X, y=y, target_names=["died", "survived"], description="Titanic (OpenML ARFF)")
 
 
 def load_adult(
@@ -311,9 +311,9 @@ def load_adult(
     test_path  = os.path.join(ddir, "adult.test")
 
     if split in ("train", "all"):
-        _download(train_url, train_path)
+        _download(train_url, train_path, expected_md5="5d7c39d7b8804f071cdd1f2a7c460872")
     if split in ("test", "all"):
-        _download(test_url, test_path)
+        _download(test_url, test_path, expected_md5="35238206dfdf7f1fe215bbb874adecdc")
     if split not in ("train", "test", "all"):
         raise ValueError("split must be 'train', 'test', or 'all'")
 
@@ -417,7 +417,8 @@ def load_california_housing(
 ):
     """
     California Housing (regression).
-    Downloads a tgz archive and returns X:(N,8), y:(N,).
+    Return X (N, 8) with rooms, bedrooms and occupancy per household,
+    and median house values y (N,) in units of $100,000.
     """
     if dtype is None:
         dtype = np.dtype(backend.DTYPE)
@@ -426,35 +427,16 @@ def load_california_housing(
     ddir = os.path.join(home, "california_housing")
     tgz_path = os.path.join(ddir, "cal_housing.tgz")
 
-    urls = [
-        "https://figshare.com/ndownloader/files/5976036",
-        "https://ndownloader.figshare.com/files/5976036",
-    ]
-    # try mirrors; _download is single-url so do a simple fallback
-    if not os.path.exists(tgz_path):
-        last = None
-        for u in urls:
-            try:
-                _download(u, tgz_path)
-                last = None
-                break
-            except Exception as e:
-                last = e
-        if last is not None:
-            raise last
-
-    raw_dir = os.path.join(ddir, "raw")
-    if not os.path.exists(raw_dir) or not os.listdir(raw_dir):
-        _extract_tgz(tgz_path, raw_dir)
-
+    mirrors = ["https://ndownloader.figshare.com/files", "https://figshare.com/ndownloader/files"]
+    _download_from_mirrors(mirrors, "5976036", tgz_path, expected_md5="130d0eececf165046ec4dc621d121d80")
+    raw_dir = _extract_tgz(tgz_path, os.path.join(ddir, "raw"))
     data_path = os.path.join(raw_dir, "CaliforniaHousing", "cal_housing.data")
-    target_path = os.path.join(raw_dir, "CaliforniaHousing", "cal_housing.target")
-
-    X_np = _loadtxt_flexible(data_path)
-    y_np = _loadtxt_flexible(target_path)
-
-    X = np.asarray(X_np, dtype=dtype)
-    y = np.asarray(y_np, dtype=dtype)
+    raw = np.loadtxt(data_path, delimiter=",")
+    # Convert totals to rooms, bedrooms and occupants per household in sklearn order.
+    features = raw[:, [7, 2, 3, 4, 5, 5, 1, 0]]
+    features[:, [2, 3, 5]] /= raw[:, 6:7]
+    X = features.astype(dtype, copy=False)
+    y = (raw[:, 8] / 100_000).astype(dtype, copy=False)
 
     X, y = _maybe_shuffle(X, y, shuffle, random_state)
 
@@ -477,7 +459,7 @@ def load_diabetes(
 ):
     """
     Diabetes (regression), small classic dataset (442x10).
-    Downloads the raw CSV files.
+    Read whitespace-separated files and optionally center features to unit L2 norm.
     """
     if dtype is None:
         dtype = np.dtype(backend.DTYPE)
@@ -491,19 +473,16 @@ def load_diabetes(
     data_url = "https://raw.githubusercontent.com/scikit-learn/scikit-learn/main/sklearn/datasets/data/diabetes_data_raw.csv.gz"
     targ_url = "https://raw.githubusercontent.com/scikit-learn/scikit-learn/main/sklearn/datasets/data/diabetes_target.csv.gz"
 
-    _download(data_url, data_path)
-    _download(targ_url, targ_path)
+    _download(data_url, data_path, expected_md5="a8e967d45d7162dc51982bde4b33d507")
+    _download(targ_url, targ_path, expected_md5="1a035fe70b2f8622146613365e30700c")
 
-    with gzip.open(data_path, "rt", encoding="utf-8") as f:
-        X_np = np.loadtxt(f, delimiter=",", dtype=np.float32)
-    with gzip.open(targ_path, "rt", encoding="utf-8") as f:
-        y_np = np.loadtxt(f, delimiter=",", dtype=np.float32)
-
+    X_np = np.loadtxt(data_path)
+    y_np = np.loadtxt(targ_path)
     if scaled:
-        mu = X_np.mean(axis=0, keepdims=True)
-        sig = X_np.std(axis=0, keepdims=True)
-        sig[sig == 0] = 1.0
-        X_np = (X_np - mu) / sig
+        # Unit L2 norm is equivalent to dividing by population std times sqrt(n).
+        X_np -= X_np.mean(axis=0)
+        norms = np.linalg.norm(X_np, axis=0)
+        np.divide(X_np, norms, out=X_np, where=norms != 0)
 
     X = np.asarray(X_np, dtype=dtype)
     y = np.asarray(y_np, dtype=dtype)
@@ -544,17 +523,9 @@ def load_ames_housing(
         "https://raw.githubusercontent.com/bencmbit/datasets/master/AmesHousing.csv",
         "https://raw.githubusercontent.com/maibennett/sta235/main/exampleSite/content/Classes/Week3/2_OLS_Issues/data/AmesHousing.csv",
     ]
-    if not os.path.exists(csv_path):
-        last = None
-        for u in urls:
-            try:
-                _download(u, csv_path)
-                last = None
-                break
-            except Exception as e:
-                last = e
-        if last is not None:
-            raise last
+    # The two CSV exports have different column orders and quoting.
+    digests = ("21967d0075f7252944169a69461dbda6", "070c9abbcd7c023e758de93545492765")
+    _download_from_mirrors(urls, "", csv_path, expected_md5=digests)
 
     with open(csv_path, "r", encoding="utf-8", errors="ignore") as f:
         reader = csv.DictReader(f)
@@ -712,8 +683,8 @@ def load_20newsgroups(
     return_X_y=True,
     as_dataset=False,
     dtype=None,                  # unused, kept for convention consistency
-    shuffle=False,               # for X,y mode only
-    random_state=None,           # for X,y mode only
+    shuffle=False,
+    random_state=None,
     data_home=None,
     subset="train",              # "train" | "test"
     tokenizer=None,
@@ -724,24 +695,22 @@ def load_20newsgroups(
     If as_dataset=True:
         returns TwentyNewsgroupsDataset yielding dict samples.
     If return_X_y=True:
-        returns (texts, y) as Python lists (shuffled if requested).
+        returns (texts, y) as a list and int64 array. Both modes support shuffle.
     """
     home = get_data_home(data_home)
     ddir = os.path.join(home, "20newsgroups")
 
     url = "https://qwone.com/~jason/20Newsgroups/20news-bydate.tar.gz"
     tgz_path = os.path.join(ddir, "20news-bydate.tar.gz")
-    _download(url, tgz_path)
+    _download(url, tgz_path, expected_md5="29714461dfff5039a5d7f0b295e7d2c2")
 
     raw_dir = os.path.join(ddir, "raw")
-    if not os.path.exists(raw_dir) or not os.listdir(raw_dir):
-        _extract_tgz(tgz_path, raw_dir)
-
+    _extract_tgz(tgz_path, raw_dir)
+    ds = TwentyNewsgroupsDataset(raw_dir, subset=subset, tokenizer=tokenizer if as_dataset else None)
+    if shuffle:
+        _get_rng(random_state).shuffle(ds.samples)
     if as_dataset:
-        return TwentyNewsgroupsDataset(raw_dir, subset=subset, tokenizer=tokenizer, to_tensor=False)
-
-    # return_X_y mode: materialize lists
-    ds = TwentyNewsgroupsDataset(raw_dir, subset=subset, tokenizer=None, to_tensor=False)
+        return ds
     texts = []
     labels = []
     for i in range(len(ds)):
@@ -750,12 +719,6 @@ def load_20newsgroups(
         labels.append(int(s["label"]))
 
     y = np.asarray(labels, dtype=np.int64)
-    if shuffle:
-        # shuffle texts + labels together
-        perm = _get_rng(random_state).permutation(len(texts))
-        perm = [int(p) for p in perm.tolist()]
-        texts = [texts[i] for i in perm]
-        y = y[perm]
 
     if return_X_y:
         return texts, y
@@ -787,23 +750,22 @@ def load_sms_spam(
     # UCI "static" download endpoint (zip)
     url = "https://archive.ics.uci.edu/static/public/228/sms+spam+collection.zip"
     zpath = os.path.join(ddir, "sms_spam_collection.zip")
-    _download(url, zpath)
+    _download(url, zpath, expected_md5="ab53f9571d479ee677e7b283a06a661a")
 
     extracted = os.path.join(ddir, "extracted")
     marker = os.path.join(extracted, "SMSSpamCollection")
-    if not os.path.exists(marker):
-        _extract_zip(zpath, extracted)
+    _extract_zip(zpath, extracted)
 
     # File is typically: extracted/SMSSpamCollection (tab-separated)
     # Some zips include a folder; handle both.
     fpath = marker
-    if not os.path.exists(fpath):
+    if not os.path.isfile(fpath):
         # try find it
         for root, _, files in os.walk(extracted):
             if "SMSSpamCollection" in files:
                 fpath = os.path.join(root, "SMSSpamCollection")
                 break
-    if not os.path.exists(fpath):
+    if not os.path.isfile(fpath):
         raise FileNotFoundError("SMSSpamCollection not found after extraction")
 
     texts = []
@@ -861,13 +823,12 @@ def load_imdb_reviews(
     ddir = os.path.join(home, "imdb_reviews")
     os.makedirs(ddir, exist_ok=True)
 
-    url = "http://ai.stanford.edu/~amaas/data/sentiment/aclImdb_v1.tar.gz"
+    url = "https://ai.stanford.edu/~amaas/data/sentiment/aclImdb_v1.tar.gz"
     tgz = os.path.join(ddir, "aclImdb_v1.tar.gz")
-    _download(url, tgz)
+    _download(url, tgz, expected_md5="7c2ac02c03563afcf9b574c7e56c153a")
 
     extracted = os.path.join(ddir, "aclImdb")
-    if not os.path.exists(os.path.join(extracted, "train")):
-        _extract_tgz(tgz, ddir)  # tar contains folder "aclImdb"
+    _extract_tgz(tgz, extracted, "aclImdb")
 
     def _load_split(split_dir):
         Xs, ys = [], []
@@ -965,8 +926,7 @@ def load_mnist(
     def _get(name):
         fn, md5 = files[name]
         fpath = os.path.join(ddir, fn)
-        if not os.path.exists(fpath) or (_md5(fpath) != md5):
-            _download_from_mirrors(mirrors, fn, fpath, expected_md5=md5)
+        _download_from_mirrors(mirrors, fn, fpath, expected_md5=md5)
         return fpath
 
     Xs, ys = [], []
@@ -1026,17 +986,16 @@ def load_fashion_mnist(
     base = "http://fashion-mnist.s3-website.eu-central-1.amazonaws.com"
 
     files = {
-        "train_images": ("train-images-idx3-ubyte.gz", None),
-        "train_labels": ("train-labels-idx1-ubyte.gz", None),
-        "test_images":  ("t10k-images-idx3-ubyte.gz", None),
-        "test_labels":  ("t10k-labels-idx1-ubyte.gz", None),
+        "train_images": ("train-images-idx3-ubyte.gz", "8d4fb7e6c68d591d4c3dfef9ec88bf0d"),
+        "train_labels": ("train-labels-idx1-ubyte.gz", "25c81989df183df01b3e8a0aad5dffbe"),
+        "test_images":  ("t10k-images-idx3-ubyte.gz", "bef4ecab320f06d8554ea6380940ec79"),
+        "test_labels":  ("t10k-labels-idx1-ubyte.gz", "bb300cfdad3c16e7a12a480ee83cd310"),
     }
 
     def _get(name):
-        fn, _ = files[name]
+        fn, md5 = files[name]
         fpath = os.path.join(ddir, fn)
-        if not os.path.exists(fpath) or os.path.getsize(fpath) == 0:
-            _download(base + "/" + fn, fpath)
+        _download(base + "/" + fn, fpath, expected_md5=md5)
         return fpath
 
     Xs, ys = [], []
@@ -1080,7 +1039,9 @@ def load_olivetti_faces(
 ):
     """
     Olivetti faces is historically distributed as a .mat file.
-    We download olivettifaces.mat and require scipy.io.loadmat to parse it.
+    SciPy is required to read the MAT file (ImportError if unavailable).
+    With normalize=True, scale by the global pixel range before flattening.
+    Without explicit IDs each block of ten consecutive faces is one person.
     Returns:
       X: (N,1,64,64) or (N,4096)
       y: (N,) int64 labels (0..39)
@@ -1092,37 +1053,26 @@ def load_olivetti_faces(
     ddir = os.path.join(home, "olivetti_faces")
     os.makedirs(ddir, exist_ok=True)
 
-    # Default URL used by sklearn historically.
-    url = "http://cs.nyu.edu/~roweis/data/olivettifaces.mat"
-    fpath = os.path.join(ddir, "olivettifaces.mat")
-    _download(url, fpath)
-
     try:
         from scipy.io import loadmat
-    except Exception as e:
-        raise RuntimeError(
-            "Olivetti faces loader needs scipy (scipy.io.loadmat) to parse .mat.\n"
-            "Install scipy or choose a different source format."
-        ) from e
+    except ImportError as exc:
+        raise ImportError('Olivetti requires SciPy. Run pip install "lunarlearn[data]".') from exc
 
+    url = "https://ndownloader.figshare.com/files/5976027"
+    fpath = os.path.join(ddir, "olivettifaces.mat")
+    _download(url, fpath, expected_md5="aa1ffbd84a31962b418e672437ea28d3")
     mat = loadmat(fpath)
-    # Common keys: 'faces' (4096, 400) float, 'id' (1,400)
-    if "faces" not in mat or "id" not in mat:
-        raise KeyError(f"Unexpected .mat keys: {list(mat.keys())}")
-
-    faces = mat["faces"]          # shape (4096, 400)
-    ids = mat["id"].reshape(-1)   # shape (400,)
-
-    X = faces.T.astype(np.float32)      # (400,4096)
-    y = ids.astype(np.int64)
-
+    faces = mat["faces"]
+    # MATLAB stores each image column-first. Orient it before optional flattening.
+    X = faces.T.reshape(-1, 1, 64, 64).swapaxes(-2, -1).astype(np.float32)
+    y = mat["id"].reshape(-1) if "id" in mat else np.arange(len(X)) // 10
     if normalize:
-        # many versions are already in [0,1], but clamp just in case
-        X = np.clip(X, 0.0, 1.0)
-
-    if not flatten:
-        # reshape to (N,1,64,64) NCHW
-        X = X.reshape(-1, 1, 64, 64)
+        X -= X.min()
+        span = X.max()
+        if span:
+            X /= span
+    if flatten:
+        X = X.reshape(len(X), -1)
 
     X = np.asarray(X, dtype=dtype)
     y = np.asarray(y, dtype=np.int64)
@@ -1163,10 +1113,9 @@ def load_movielens(
     if version == "100k":
         url = "https://files.grouplens.org/datasets/movielens/ml-100k.zip"
         zpath = os.path.join(ddir, "ml-100k.zip")
-        _download(url, zpath)
+        _download(url, zpath, expected_md5="0e33842e24a9c977be4e0107933c0723")
         extracted = os.path.join(ddir, "ml-100k")
-        if not os.path.exists(os.path.join(extracted, "u.data")):
-            _extract_zip(zpath, ddir)
+        _extract_zip(zpath, extracted, "ml-100k")
 
         ratings_path = os.path.join(extracted, "u.data")
         # u.data: user_id item_id rating timestamp  (tab-separated), user_id starts at 1, item_id starts at 1
@@ -1184,10 +1133,9 @@ def load_movielens(
     else:
         url = "https://files.grouplens.org/datasets/movielens/ml-1m.zip"
         zpath = os.path.join(ddir, "ml-1m.zip")
-        _download(url, zpath)
+        _download(url, zpath, expected_md5="c4d9eecfca2ab87c1945afe126590906")
         extracted = os.path.join(ddir, "ml-1m")
-        if not os.path.exists(os.path.join(extracted, "ratings.dat")):
-            _extract_zip(zpath, ddir)
+        _extract_zip(zpath, extracted, "ml-1m")
 
         ratings_path = os.path.join(extracted, "ratings.dat")
         # ratings.dat: UserID::MovieID::Rating::Timestamp  (UserID starts at 1)
@@ -1298,12 +1246,10 @@ def load_cifar10(
     url = "https://www.cs.toronto.edu/~kriz/cifar-10-python.tar.gz"
     tgz = os.path.join(ddir, "cifar-10-python.tar.gz")
     expected_md5 = "c58f30108f718f92721af3b95e74349a"  # official
-    if (not os.path.exists(tgz)) or (_md5(tgz) != expected_md5):
-        _download(url, tgz)
+    _download(url, tgz, expected_md5=expected_md5)
 
     extracted_root = os.path.join(ddir, "cifar-10-batches-py")
-    if not os.path.isdir(extracted_root):
-        _extract_tgz(tgz, ddir)
+    _extract_tgz(tgz, extracted_root, os.path.basename(extracted_root))
 
     # class names
     meta = _unpickle(os.path.join(extracted_root, "batches.meta"))
@@ -1377,12 +1323,10 @@ def load_cifar100(
     url = "https://www.cs.toronto.edu/~kriz/cifar-100-python.tar.gz"
     tgz = os.path.join(ddir, "cifar-100-python.tar.gz")
     expected_md5 = "eb9058c3a382ffc7106e4002c42a8d85"  # official
-    if (not os.path.exists(tgz)) or (_md5(tgz) != expected_md5):
-        _download(url, tgz)
+    _download(url, tgz, expected_md5=expected_md5)
 
     extracted_root = os.path.join(ddir, "cifar-100-python")
-    if not os.path.isdir(extracted_root):
-        _extract_tgz(tgz, ddir)
+    _extract_tgz(tgz, extracted_root, os.path.basename(extracted_root))
 
     meta = _unpickle(os.path.join(extracted_root, "meta"))
     fine_names = [n.decode("utf-8") for n in meta[b"fine_label_names"]]
@@ -1447,10 +1391,9 @@ def load_svhn(
         raise ValueError("subset must be 'train', 'test', or 'all'")
 
     try:
-        import scipy.io  # noqa: F401
         from scipy.io import loadmat
-    except Exception as e:
-        raise ImportError("SVHN loader requires scipy (pip install scipy).") from e
+    except ImportError as exc:
+        raise ImportError('SVHN requires SciPy. Run pip install "lunarlearn[data]".') from exc
 
     home = get_data_home(data_home)
     ddir = os.path.join(home, "svhn")
@@ -1458,15 +1401,15 @@ def load_svhn(
 
     base = "http://ufldl.stanford.edu/housenumbers"
     files = {
-        "train": ("train_32x32.mat", os.path.join(ddir, "train_32x32.mat")),
-        "test":  ("test_32x32.mat",  os.path.join(ddir, "test_32x32.mat")),
-        "extra": ("extra_32x32.mat", os.path.join(ddir, "extra_32x32.mat")),
+        "train": ("train_32x32.mat", "e26dedcc434d2e4c54c9b2d4a06d8373"),
+        "test": ("test_32x32.mat", "eb5a983be6a315427106f1b164d9cef3"),
+        "extra": ("extra_32x32.mat", "a93ce644f1a588dc4d68dda5feec44a7"),
     }
 
     def _get(split):
-        fn, fpath = files[split]
-        if not os.path.exists(fpath):
-            _download(f"{base}/{fn}", fpath)
+        fn, digest = files[split]
+        fpath = os.path.join(ddir, fn)
+        _download(f"{base}/{fn}", fpath, expected_md5=digest)
         return fpath
 
     def _load_split(split):
@@ -1535,14 +1478,12 @@ def load_stl10(
     ddir = os.path.join(home, "stl10")
     os.makedirs(ddir, exist_ok=True)
 
-    url = "http://ai.stanford.edu/~acoates/stl10/stl10_binary.tar.gz"
+    url = "https://ai.stanford.edu/~acoates/stl10/stl10_binary.tar.gz"
     tgz = os.path.join(ddir, "stl10_binary.tar.gz")
-    if not os.path.exists(tgz):
-        _download(url, tgz)
+    _download(url, tgz, expected_md5="91f7769df0f17e558f3565bffb0c7dfb")
 
     extracted_root = os.path.join(ddir, "stl10_binary")
-    if not os.path.isdir(extracted_root):
-        _extract_tgz(tgz, ddir)
+    _extract_tgz(tgz, extracted_root, os.path.basename(extracted_root))
 
     def _read_images_bin(path, n_expected=None):
         raw = np.fromfile(path, dtype=np.uint8)
@@ -1651,9 +1592,10 @@ def load_ag_news(
 
     def _load_split(split):
         fpath = os.path.join(ddir, f"{split}.csv")
-        if download and not os.path.exists(fpath):
-            _download(urls[split], fpath)
-        if not os.path.exists(fpath):
+        if download:
+            md5 = {"train": "b1a00f826fdfbd249f79597b59e1dc12", "test": "d52ea96a97a2d943681189a97654912d"}
+            _download(urls[split], fpath, expected_md5=md5[split])
+        elif not os.path.isfile(fpath):
             raise FileNotFoundError(f"AG News split not found: {fpath} (set download=True or place it manually).")
 
         texts = []
@@ -1726,9 +1668,9 @@ def load_tiny_shakespeare(
     url = "https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt"
     fpath = os.path.join(ddir, "input.txt")
 
-    if download and not os.path.exists(fpath):
-        _download(url, fpath)
-    if not os.path.exists(fpath):
+    if download:
+        _download(url, fpath, expected_md5="6fb458f1232090904fb40fe944165e91")
+    elif not os.path.isfile(fpath):
         raise FileNotFoundError("Tiny Shakespeare not found in cache. Set download=True or place input.txt manually.")
 
     with open(fpath, "r", encoding="utf-8", errors="replace") as f:
@@ -1818,7 +1760,7 @@ class OxfordIIITPetDataset(Dataset):
         img_dir = os.path.join(root, "images")
         ann_dir = os.path.join(root, "annotations")
         split_path = os.path.join(ann_dir, f"{subset}.txt")
-        if not os.path.exists(split_path):
+        if not os.path.isfile(split_path):
             raise FileNotFoundError(f"Missing Pet split file: {split_path}")
         self.img_dir = img_dir
         self.trimap_dir = os.path.join(ann_dir, "trimaps")
@@ -1905,21 +1847,23 @@ def load_oxford_iiit_pet(
     img_dir = os.path.join(ddir, "images")
     ann_dir = os.path.join(ddir, "annotations")
 
-    if download and not (os.path.isdir(img_dir) and os.path.isdir(ann_dir)):
-        if not os.path.exists(images_tgz):
-            _download(url_images, images_tgz)
-        if not os.path.exists(anns_tgz):
-            _download(url_anns, anns_tgz)
-        _extract_tgz(images_tgz, ddir)
-        _extract_tgz(anns_tgz, ddir)
+    if download:
+        _download(url_images, images_tgz, expected_md5="5c4f3ee8e5d25df40f4fd59a7f44e54c")
+        _download(url_anns, anns_tgz, expected_md5="95a8c909bbe2e81eed6a22bccdf3f68f")
+        _extract_tgz(images_tgz, img_dir, "images")
+        _extract_tgz(anns_tgz, ann_dir, "annotations")
 
     if not (os.path.isdir(img_dir) and os.path.isdir(ann_dir)):
         raise FileNotFoundError("Oxford-IIIT Pet not found in cache. Set download=True or extract into <data_home>/oxford-iiit-pet/.")
 
-    if as_dataset:
-        return OxfordIIITPetDataset(ddir, subset=subset, task=task, include_binary=include_binary, to_tensor=False)
-
     ds = OxfordIIITPetDataset(ddir, subset=subset, task=task, include_binary=include_binary, to_tensor=False)
+    if shuffle:
+        order = _get_rng(random_state).permutation(len(ds))
+        ds.ids = [ds.ids[i] for i in order]
+        ds.labels = ds.labels[order]
+        ds.bin_labels = ds.bin_labels[order]
+    if as_dataset:
+        return ds
 
     # Build X, y in the most useful shapes
     X = []
@@ -1929,11 +1873,6 @@ def load_oxford_iiit_pet(
             s = ds[i]
             X.append(s["image_path"])
             y[i] = int(s["label"])
-        if shuffle:
-            rng = _get_rng(random_state)
-            perm = rng.permutation(len(X))
-            X = [X[i] for i in perm]
-            y = y[perm]
         if return_X_y:
             return X, y
         return DatasetBundle(X=X, y=y, description=f"Oxford-IIIT Pet ({subset}, classification)")
@@ -1944,11 +1883,6 @@ def load_oxford_iiit_pet(
             s = ds[i]
             X.append(s["image_path"])
             y.append(s["mask_path"])
-        if shuffle:
-            rng = _get_rng(random_state)
-            perm = rng.permutation(len(X))
-            X = [X[i] for i in perm]
-            y = [y[i] for i in perm]
         if return_X_y:
             return X, y
         return DatasetBundle(X=X, y=y, description=f"Oxford-IIIT Pet ({subset}, segmentation)")
@@ -1962,11 +1896,6 @@ def load_oxford_iiit_pet(
             if include_binary and "bin_label" in s:
                 tgt["bin_label"] = int(s["bin_label"])
             y.append(tgt)
-        if shuffle:
-            rng = _get_rng(random_state)
-            perm = rng.permutation(len(X))
-            X = [X[i] for i in perm]
-            y = [y[i] for i in perm]
         if return_X_y:
             return X, y
         return DatasetBundle(X=X, y=y, description=f"Oxford-IIIT Pet ({subset}, both)")
@@ -2016,7 +1945,7 @@ class VOC2007DetectionDataset(Dataset):
         self.img_dir = os.path.join(base, "JPEGImages")
         self.ann_dir = os.path.join(base, "Annotations")
         split_file = os.path.join(base, "ImageSets", "Main", f"{subset}.txt")
-        if not os.path.exists(split_file):
+        if not os.path.isfile(split_file):
             raise FileNotFoundError(f"Missing VOC split file: {split_file}")
 
         with open(split_file, "r", encoding="utf-8", errors="replace") as f:
@@ -2063,28 +1992,25 @@ def load_voc2007_detection(
     trainval_tgz = os.path.join(ddir, "VOCtrainval_06-Nov-2007.tar")
     test_tgz     = os.path.join(ddir, "VOCtest_06-Nov-2007.tar")
 
-    expected_root = os.path.join(ddir, "VOCdevkit", "VOC2007")
+    # The archives share a tree layout. Publish test separately so its installation
+    # never replaces trainval. Also accept an existing combined manual extraction.
+    root = ddir
+    split_file = os.path.join(ddir, "VOCdevkit", "VOC2007", "ImageSets", "Main", f"{subset}.txt")
+    if download:
+        _download(url_trainval, trainval_tgz, expected_md5="c52e279531787c972589f7e41ab4ae64")
+        _extract_tgz(trainval_tgz, os.path.join(ddir, "VOCdevkit"), "VOCdevkit")
+    if subset == "test" and not os.path.isfile(split_file):
+        root = os.path.join(ddir, "test")
+        if download:
+            _download(url_test, test_tgz, expected_md5="b6e924de25625d8de591ea690078ad9f")
+            _extract_tgz(test_tgz, root)
 
-    if download and not os.path.isdir(expected_root):
-        # train/val/trainval live in trainval tar
-        if not os.path.exists(trainval_tgz):
-            _download(url_trainval, trainval_tgz)
-        _extract_tgz(trainval_tgz, ddir)
-
-        # test split is separate tar
-        if subset == "test" and not os.path.exists(os.path.join(ddir, "VOCdevkit", "VOC2007", "ImageSets", "Main", "test.txt")):
-            if not os.path.exists(test_tgz):
-                _download(url_test, test_tgz)
-            _extract_tgz(test_tgz, ddir)
-
-    if not os.path.isdir(expected_root):
-        raise FileNotFoundError("VOC2007 not found in cache. Set download=True or extract into <data_home>/voc2007/.")
-
+    ds = VOC2007DetectionDataset(root, subset=subset, to_tensor=False)
+    if shuffle:
+        _get_rng(random_state).shuffle(ds.ids)
     if as_dataset:
-        return VOC2007DetectionDataset(ddir, subset=subset, to_tensor=False)
+        return ds
 
-    # Build X, y lists
-    ds = VOC2007DetectionDataset(ddir, subset=subset, to_tensor=False)
     X = []
     y = []
     for i in range(len(ds)):
@@ -2092,11 +2018,6 @@ def load_voc2007_detection(
         X.append(s["image_path"])
         y.append({"boxes": s["boxes"], "labels": s["labels"], "image_id": s["image_id"]})
 
-    if shuffle:
-        rng = _get_rng(random_state)
-        perm = rng.permutation(len(X))
-        X = [X[i] for i in perm]
-        y = [y[i] for i in perm]
 
     if return_X_y:
         return X, y

@@ -20,28 +20,25 @@ pytestmark = pytest.mark.network
         ("breast_cancer_wisconsin", 569, 30, 2),
         ("digits", 1797, 64, 10),
         pytest.param(
-            "titanic", 1309, 10, 2, marks=pytest.mark.xfail(strict=True, reason="K-760")
+            "titanic", 1309, 10, 2
         ),
         pytest.param(
             "california_housing",
             20640,
             8,
             None,
-            marks=pytest.mark.xfail(strict=True, reason="K-760"),
         ),
         pytest.param(
             "diabetes",
             442,
             10,
             None,
-            marks=pytest.mark.xfail(strict=True, reason="K-760"),
         ),
         pytest.param(
             "olivetti_faces",
             400,
             4096,
             40,
-            marks=pytest.mark.xfail(strict=True, reason="K-760"),
         ),
         ("sms_spam", 5574, None, 2),
     ],

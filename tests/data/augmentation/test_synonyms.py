@@ -62,7 +62,6 @@ def test_synonyms(lunar, wordnet, device, options, expected):
     assert calls == ["quick", "unknown"]
 
 
-@pytest.mark.xfail(strict=True, reason="K-059")
 def test_missing_nltk(monkeypatch):
     monkeypatch.setitem(sys.modules, "nltk.corpus", None)
     monkeypatch.setitem(sys.modules, "nltk", None)
@@ -70,7 +69,6 @@ def test_missing_nltk(monkeypatch):
         WordNetSynonyms()
 
 
-@pytest.mark.xfail(strict=True, reason="K-059")
 def test_missing_corpus(wordnet):
     def missing(word):
         raise LookupError("missing corpus")

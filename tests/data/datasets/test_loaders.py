@@ -47,6 +47,16 @@ def offline(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", forbidden)
     monkeypatch.setattr(socket, "create_connection", forbidden)
 
+    # Miniatures cannot have the published digests. Download integrity is
+    # tested with real checksums in test_download and test_mnist.
+    def local(url, path, **kwargs):
+        assert Path(path).stat().st_size
+
+    monkeypatch.setattr(datasets, "_download", local)
+    monkeypatch.setattr(
+        datasets, "_download_from_mirrors", lambda urls, fn, path, **kw: local(fn, path)
+    )
+
 
 @pytest.fixture(params=DEVICES)
 def dtype(lunar, request):
@@ -465,15 +475,6 @@ def _prepare(name, root, monkeypatch, dtype):
     factory, description, options = CASES[name]
     x, y, names = factory(root)
 
-    # Miniatures cannot have the published digests. Download integrity is
-    # tested with real checksums in test_download and test_mnist.
-    def local(url, path, **kwargs):
-        assert Path(path).stat().st_size
-
-    monkeypatch.setattr(datasets, "_download", local)
-    monkeypatch.setattr(
-        datasets, "_download_from_mirrors", lambda urls, fn, path, **kw: local(fn, path)
-    )
     if name == "voc2007_detection":
         # Exercise path/XML parsing independently of uncompressed tar support.
         for path in (root / "voc2007").glob("*.tar"):
@@ -548,19 +549,8 @@ def _take(data, order):
 # After K-760, California needs the ninth column (K-878), Diabetes
 # needs unit-norm scaling (K-879) and faces need image orientation (K-880).
 def _case(name, as_dataset=None):
-    marks = []
-    if name in ("titanic", "diabetes", "olivetti_faces"):
-        marks.append(pytest.mark.xfail(strict=True, reason="K-760"))
-    elif name == "california_housing":
-        marks.append(pytest.mark.xfail(strict=True, reason="K-878"))
-    elif as_dataset and name in (
-        "20newsgroups",
-        "oxford_iiit_pet",
-        "voc2007_detection",
-    ):
-        marks.append(pytest.mark.xfail(strict=True, reason="K-881"))
     args = (name,) if as_dataset is None else (name, as_dataset)
-    return pytest.param(*args, marks=marks)
+    return pytest.param(*args)
 
 
 @pytest.mark.parametrize("name", [_case(name) for name in CASES])
@@ -640,7 +630,6 @@ def test_column_options(tmp_path, dtype):
     _equal(b, np.array([5, 7], dtype))
 
 
-@pytest.mark.xfail(strict=True, reason="K-760")
 def test_titanic_options(tmp_path, monkeypatch, dtype):
     _prepare("titanic", tmp_path, monkeypatch, dtype)
     load = datasets.load_titanic
@@ -669,7 +658,6 @@ def test_titanic_options(tmp_path, monkeypatch, dtype):
     _equal(y, np.array([1, 1, 0], np.int64))
 
 
-@pytest.mark.xfail(strict=True, reason="K-760")
 def test_diabetes_raw(tmp_path, dtype):
     _diabetes(tmp_path)
     x, y = datasets.load_diabetes(data_home=tmp_path, scaled=False)
@@ -678,7 +666,6 @@ def test_diabetes_raw(tmp_path, dtype):
     _equal(y, raw.target.astype(dtype))
 
 
-@pytest.mark.xfail(strict=True, reason="K-760")
 def test_faces_sklearn(tmp_path, monkeypatch, dtype):
     from sklearn.datasets import _olivetti_faces
 
@@ -782,7 +769,6 @@ def test_pets_tasks(tmp_path, dtype):
             assert targets == [mask] and "label" not in sample
 
 
-@pytest.mark.xfail(strict=True, reason="K-882")
 def test_voc_tar(tmp_path, dtype):
     _voc(tmp_path)
     paths, targets = datasets.load_voc2007_detection(data_home=tmp_path, subset="train")
@@ -800,7 +786,6 @@ def test_voc_splits(tmp_path, dtype, monkeypatch):
         assert len(ds) == 1 and ds[0]["image_id"] == f"{i:06d}"
 
 
-@pytest.mark.xfail(strict=True, reason="K-883")
 def test_voc_second_archive(tmp_path):
     _voc(tmp_path)
     folder = tmp_path / "voc2007"
@@ -827,7 +812,6 @@ import lunarlearn.data
 
 
 @pytest.mark.parametrize("name", ["svhn", "olivetti_faces", "folder", "csv"])
-@pytest.mark.xfail(strict=True, reason="K-059")
 def test_missing_dependency(name, tmp_path, monkeypatch):
     if name in ("svhn", "olivetti_faces"):
         _faces(tmp_path)

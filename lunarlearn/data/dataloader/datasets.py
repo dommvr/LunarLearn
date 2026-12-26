@@ -443,7 +443,7 @@ class ImageDataset(Dataset):
             from PIL import Image
         except ImportError as exc:
             raise ImportError(
-                "ImageDataset.__getitem__() requires Pillow. Install it with: pip install pillow"
+                "ImageDataset.__getitem__() requires Pillow. Install it with: pip install pillow or pip install \"lunarlearn[data]\""
             ) from exc
 
         img = Image.open(img_path).convert("RGB")
@@ -579,7 +579,7 @@ class CSVImageDataset(Dataset):
             from PIL import Image
         except ImportError as exc:
             raise ImportError(
-                "CSVImageDataset.__getitem__() requires Pillow. Install it with: pip install pillow"
+                "CSVImageDataset.__getitem__() requires Pillow. Install it with: pip install pillow or pip install \"lunarlearn[data]\""
             ) from exc
 
         img = Image.open(img_path).convert("RGB")
