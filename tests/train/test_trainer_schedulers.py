@@ -1068,3 +1068,72 @@ def test_function_head(kind):
     for actual, expected in zip(others, layers, strict=True):
         np.testing.assert_array_equal(actual.W.data, expected.W.data)
         np.testing.assert_array_equal(actual.b.data, expected.b.data)
+
+
+@pytest.mark.parametrize("kind", ["function", "method"])
+@pytest.mark.parametrize("storage", ["memory", "save", "checkpoint"])
+@pytest.mark.xfail(strict=True, reason="K-914")
+def test_resume_callable_head(tmp_path, kind, storage):
+    loader = _loader(_data(6))
+    whole, expected, _ = _with_function_head(kind)
+    whole.train(loader, epochs=3, train_amp=False)
+    source, _, _ = _with_function_head(kind)
+    path = tmp_path / "callable.npz"
+    if storage == "checkpoint":
+        source.register_callbacks(ModelCheckpoint(path, monitor="loss", save_best_only=False))
+    source.train(loader, epochs=2, train_amp=False)
+    if storage == "save":
+        lunarlearn.save(source, path)
+    state = source.state_dict() if storage == "memory" else lunarlearn.load(path)
+    resumed, layers, aux = _with_function_head(kind)
+    head = aux.head
+    resumed.load_state_dict(state)
+    assert aux.head is head
+    assert "head" not in state["deep_supervision"]["classifiers"][0]
+    resumed.train(loader, epochs=3, train_amp=False)
+    for actual, reference in zip(layers, expected, strict=True):
+        np.testing.assert_array_equal(actual.W.data, reference.W.data)
+        np.testing.assert_array_equal(actual.b.data, reference.b.data)
+
+
+@pytest.mark.parametrize("action,snapshot", [
+    pytest.param("register", False, marks=pytest.mark.xfail(strict=True, reason="K-915")),
+    pytest.param("auto", False, marks=pytest.mark.xfail(strict=True, reason="K-915")),
+    ("sync", False), ("register", True), ("auto", True), ("sync", True),
+])
+def test_scheduler_readded_before_sync(action, snapshot):
+    trainer, layer = _classifier()
+    manager, optimizer = trainer.scheduler_manager, trainer.optimizer
+    a = layer.scheduler = _cosine(optimizer, "learning_rate")
+    b = optimizer.scheduler = _warmup(optimizer, "learning_rate")
+    manager.register(a)
+    manager.register(b)
+
+    def remove():
+        manager.schedulers.remove(a)
+        if snapshot:
+            trainer.state_dict()
+
+    def readd():
+        if action == "register":
+            manager.register(a)
+        elif action == "auto":
+            manager.auto_register_all()
+        else:
+            return  # Still owned during the next synchronization.
+        detach()
+
+    def detach():
+        layer.scheduler = optimizer.scheduler = None
+
+    _once(trainer, "on_epoch_end", remove)
+    _once(trainer, "on_epoch_start", readd, 1)
+    _once(trainer, "on_epoch_end", detach, 1)
+    rates = _epoch_rates(trainer)
+    trainer.train(_loader(_data(6)), epochs=4, train_amp=False)
+    expected = _WARMUP.copy()
+    if action == "register":
+        expected[1:] = _COSINE[1:]
+    assert rates == pytest.approx(_LR * expected)
+    assert _epochs(a) == {"register": [0, 1, 2, 3], "auto": [0], "sync": [0, 1]}[action]
+    assert _epochs(b) == [0, 1, 2, 3]

@@ -562,3 +562,13 @@ def test_loss_weight_schedule_assigned_during_training(training, tmp_path, owner
         results.append([p.data.copy() for layer in layers for p in (layer.W, layer.b)])
     for plain, with_saving in zip(*results, strict=True):
         np.testing.assert_array_equal(with_saving, plain)
+
+
+@pytest.mark.parametrize("as_list", [False, True])
+def test_module_head_state(lunar, as_list):
+    layer = Dense(3)
+    layer.initialize((4,))
+    aux = AuxiliaryClassifier(0, [layer] if as_list else layer, CrossEntropy())
+    state = aux.state_dict()
+    assert "head" in state
+    np.testing.assert_equal(state["head"], aux.head.state_dict())

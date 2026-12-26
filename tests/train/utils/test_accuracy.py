@@ -64,3 +64,19 @@ def test_accuracy_rejects_column_indices(lunar, spatial):
         accuracy(scores, labels)
     assert str(labels.shape) in str(error.value)
     assert str((4, *spatial)) in str(error.value)
+
+
+@pytest.mark.parametrize("ignored", [-100, 1])
+@pytest.mark.xfail(strict=True, reason="K-909")
+def test_masked_accuracy(lunar, ignored):
+    scores = lunar.Tensor(np.eye(3)[[[0, 1, 0, 2], [2, 0, 1, 1]]])
+    labels = np.array([[0, ignored, ignored, 0], [2, 2, ignored, 0]])
+    assert accuracy(scores, labels, axis=-1, ignore_index=ignored) == pytest.approx(2 / 5)
+    assert np.isnan(accuracy(scores, np.full_like(labels, ignored), axis=-1, ignore_index=ignored))
+
+
+@pytest.mark.xfail(strict=True, reason="K-909")
+def test_soft_class_last(lunar):
+    labels = np.eye(3)[[[2, 1], [1, 0]]]
+    scores = lunar.Tensor(np.eye(3)[[[2, 0], [1, 0]]])
+    assert accuracy(scores, 0.7 * labels + 0.3 * labels[::-1], axis=-1) == 0.75
