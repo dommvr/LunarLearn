@@ -165,6 +165,7 @@ def test_posix_kills_the_process_group(monkeypatch):
 # check.py
 # =============================================================================
 
+@pytest.mark.slow
 def test_check_prints_every_failure_in_full(repo, capsys):
     write(repo, {"tests/test_bad.py": """
         def test_first():
@@ -181,6 +182,7 @@ def test_check_prints_every_failure_in_full(repo, capsys):
     assert "FAILED" in out.splitlines()[-1] and "logs:" in out.splitlines()[-1]
 
 
+@pytest.mark.slow
 def test_check_does_not_take_skipped_gpu_tests_for_a_pass(repo, capsys):
     write(repo, {"tests/test_card.py": """
         import pytest
@@ -213,6 +215,7 @@ def test_check_verdict(code, junit, verdict, tmp_path):
     assert check.Check.judge(code, results, log, check.FAST)[0] == verdict
 
 
+@pytest.mark.slow
 def test_check_notices_edits_during_the_run(repo, capsys):
     # The test itself edits the library, as an agent could while the tests run.
     write(repo, {"tests/test_edit.py": f"""
@@ -232,6 +235,7 @@ def test_check_ruff_counts_only_new_problems(repo, tmp_path, capsys):
     assert "lunarlearn/half.py:2 F821" in runner.reports[0]
 
 
+@pytest.mark.slow
 def test_quick_check_includes_ruff(repo, capsys):
     pytest.importorskip("ruff")
     write(repo, {"tests/test_unused.py": "import os\n\n\ndef test_fine():\n    assert True\n"})
@@ -240,6 +244,7 @@ def test_quick_check_includes_ruff(repo, capsys):
     assert "1 passed, 0 failed" in out and "tests/test_unused.py:1 F401" in out
 
 
+@pytest.mark.slow
 def test_quick_check_runs_slow_tests_on_request(repo, capsys):
     write(repo, {"tests/test_long.py": """
         import pytest
@@ -368,6 +373,7 @@ def test_mutate_rejects_a_fault_that_does_not_fit(fault, message, repo, tmp_path
     assert message in capsys.readouterr().err
 
 
+@pytest.mark.slow
 def test_mutate_needs_passing_tests_first(repo, tmp_path, capsys):
     write(repo, {"tests/test_bad.py": "def test_bad():\n    assert False\n"})
     assert mutate.main([faults_file(tmp_path, ("any", "x / 2", "x"))]) == 2
