@@ -1,5 +1,7 @@
 """Exercise the pretokenizer regex builder and the two supported engines."""
 
+import random
+import re
 from itertools import product
 
 import pytest
@@ -110,3 +112,28 @@ def test_presets_group_tokens_by_type(preset, text, expected):
     pattern = compile_pattern(get_regex(preset))
 
     assert pattern.findall(text) == expected
+
+
+# Before F6.6b the identifiers of the preset "code" had to start with an ASCII letter.
+ASCII_CODE = r"[A-Za-z_]\w*|\d+|==|!=|<=|>=|->|[-+*/%=&|^~<>]+|[^\w\s]|\s+"
+
+
+@pytest.mark.xfail(strict=True, reason="K-781")
+def test_code_preset_keeps_every_character():
+    pattern = compile_pattern(get_regex("code"))
+
+    assert pattern.findall('x = "żółw 你好"') == ["x", " ", "=", " ", '"', "żółw", " ", "你好", '"']
+    # Letters, digits, marks and symbols of many alphabets, joined so that runs appear too.
+    text = "".join(map(chr, range(0x3100)))
+    assert "".join(pattern.findall(text)) == text
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_code_preset_splits_ascii_like_before(seed):
+    rng = random.Random(seed)
+    code = "def f_1(x2, _y): return x2 != 3.5e1 and _y->z <= 0x1F  # 9a\n\tif a==b: a **= ~b"
+    noise = "".join(rng.choices([chr(i) for i in range(128)], k=500))
+
+    pattern = compile_pattern(get_regex("code"))
+    for text in (code, noise):
+        assert pattern.findall(text) == re.findall(ASCII_CODE, text)

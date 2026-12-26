@@ -190,6 +190,30 @@ def test_encode_matches_reference(kind, pattern, mode):
 
 
 @pytest.mark.parametrize("kind", TYPES)
+@pytest.mark.parametrize("pattern", PATTERNS)
+@pytest.mark.parametrize("seed", range(6))
+def test_encode_of_repeated_symbols_matches_reference(kind, pattern, seed):
+    """Few symbols give overlapping pairs, where the first occurrence from the left wins."""
+    rng = random.Random(seed)
+    letters = "ab" if seed % 2 else "aab "
+    tokenizer = _train(kind, pattern, "heap", "".join(rng.choices(letters, k=300)), merges=25)
+    symbols, merges = _symbols(tokenizer), _merged_pairs(tokenizer)
+
+    for text in ["a", "aa", "a" * 37, *("".join(rng.choices(letters, k=k)) for k in (2, 5, 60, 150))]:
+        expected = _reference_encode(_chunks(text, pattern, kind), merges)
+        assert [symbols[i] for i in tokenizer.encode(text)] == expected
+
+
+def test_unknown_characters_are_not_merged():
+    tokenizer = _train("characters", None, "heap", "abab abab", merges=3)
+    tokenizer.add_special_tokens = True
+    tokenizer.special_tokens["<unk>"] = 99
+
+    known = tokenizer.encode("abab")
+    assert tokenizer.encode("xababxxabab") == [99, *known, 99, 99, *known]
+
+
+@pytest.mark.parametrize("kind", TYPES)
 def test_encode_does_not_merge_across_chunks(kind):
     # The model without a pattern learns "b a". The pattern then separates the letters.
     tokenizer = _train(kind, None, "naive", "b a" * 20, merges=2)

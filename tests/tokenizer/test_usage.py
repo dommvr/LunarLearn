@@ -81,6 +81,20 @@ def test_unknown_character_without_special_tokens_is_an_error(kind, pattern, tex
         tokenizer.encode(text)
 
 
+@pytest.mark.xfail(strict=True, reason="K-783")
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("engine", ["re", "regex"])
+@pytest.mark.parametrize("pattern", [r"(\w)+|\s+", r"(\w+)|(\s+)"])
+def test_pattern_with_capturing_groups_keeps_whole_matches(kind, engine, pattern):
+    """findall() would return the groups: only the last letter, or tuples."""
+    tokenizer = _make(kind, regex_pattern=(engine, pattern))
+    tokenizer.train(["ab cd"] if kind == "unigram" else "ab cd")
+
+    # The second text needs the single letters, not whole words from the training text.
+    for text in ("ab cd", "ba dc"):
+        assert tokenizer.decode(tokenizer.encode(text)) == text
+
+
 # =============================================================================
 # Printed output
 # =============================================================================
@@ -134,6 +148,34 @@ def test_save_and_load_keep_encode_and_decode(kind, pattern, specials, lowercase
         ids = trained.encode(text, add_bos=True, add_eos=True)
         assert restored.encode(text, add_bos=True, add_eos=True) == ids
         assert restored.decode(ids) == trained.decode(ids)
+
+
+@pytest.mark.xfail(strict=True, reason="K-784")
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("specials", [True, False])
+def test_save_before_training_is_an_error(kind, specials, tmp_path):
+    path = tmp_path / "model.json"
+    _train(_make(kind)).save(path)
+    before = path.read_bytes()
+
+    for target in (path, tmp_path / "new.json"):
+        with pytest.raises(RuntimeError, match=r"train.*load"):
+            _make(kind, add_special_tokens=specials).save(target)
+
+    # The error comes before the file is opened, so the earlier model survives.
+    assert path.read_bytes() == before
+    assert not (tmp_path / "new.json").exists()
+
+
+@pytest.mark.parametrize("kind", ["bytes", "characters"])
+def test_bpe_trained_on_empty_text_can_be_saved(kind, tmp_path):
+    trained = _make(kind)
+    trained.train("")
+    trained.save(tmp_path / "model.json")
+    restored = _make(kind)
+    restored.load(tmp_path / "model.json")
+
+    assert restored.encode("ab", add_eos=True) == trained.encode("ab", add_eos=True)
 
 
 @pytest.mark.parametrize("pattern", ["re", "regex"])
