@@ -1,6 +1,8 @@
 """Token tasks and text questions: the target is computed again from the input."""
 
 import re
+from collections import Counter
+from itertools import product
 
 import numpy as np
 import pytest
@@ -257,3 +259,65 @@ def test_qa_own_words():
 def test_qa_unknown_task():
     with pytest.raises(ValueError, match="riddle"):
         make_synthetic_qa(5, tasks=("riddle",))
+
+
+class _LimitedRNG(np.random.RandomState):
+    """Fail even on the old rejection loop, independently of machine speed."""
+
+    calls = 0
+
+    def randint(self, *args, **kwargs):
+        self.calls += 1
+        assert self.calls <= 5000, "Too many draws for one question"
+        return super().randint(*args, **kwargs)
+
+
+@pytest.mark.parametrize("task", ["who_more", "who_less"])
+@pytest.mark.xfail(strict=True, reason="K-866")
+def test_qa_rare_winner(task, monkeypatch):
+    rng = _LimitedRNG(0)
+    monkeypatch.setitem(make_synthetic_qa.__globals__, "_get_rng", lambda seed: rng)
+    sample, = make_synthetic_qa(
+        1, n_people_range=(40, 40), names=tuple(f"P{i}" for i in range(40)),
+        max_count=1, tasks=(task,), random_state=0,
+    )
+    counts, _, _ = _read(sample)
+    assert len(counts) == 40 and set(counts.values()) == {0, 1}
+    assert _answers(*_read(sample)) == [sample["answer"]]
+
+
+@pytest.mark.parametrize("task", ["who_more", "who_less"])
+def test_qa_conditional_distribution(task, monkeypatch):
+    """Force the fallback on every initial tie and enumerate the conditional sample space."""
+    monkeypatch.setitem(make_synthetic_qa.__globals__, "_WHO_RETRIES", 0)
+    extreme = max if task == "who_more" else min
+    valid = {v for v in product(range(3), repeat=3) if v.count(extreme(v)) == 1}
+    samples = make_synthetic_qa(
+        6000, n_people_range=(3, 3), max_count=2, tasks=(task,), random_state=31,
+    )
+    observed = Counter(tuple(_read(sample)[0].values()) for sample in samples)
+    assert observed.keys() == valid
+    # All admissible tuples are equiprobable. Allow five binomial standard deviations.
+    p = 1 / len(valid)
+    for count in observed.values():
+        assert abs(count - len(samples) * p) < 5 * np.sqrt(len(samples) * p * (1 - p))
+
+
+@pytest.mark.parametrize("task", ["who_more", "who_less"])
+def test_qa_one_person_zero_count(task):
+    sample, = make_synthetic_qa(1, n_people_range=(1, 1), max_count=0, tasks=(task,))
+    assert _answers(*_read(sample)) == [sample["answer"]]
+
+
+@pytest.mark.xfail(strict=True, reason="K-866")
+def test_qa_fractional_limit(monkeypatch):
+    rng = _LimitedRNG(0)
+    monkeypatch.setitem(make_synthetic_qa.__globals__, "_get_rng", lambda seed: rng)
+    with pytest.raises(ValueError, match="max_count"):
+        make_synthetic_qa(1, max_count=0.5, tasks=("who_more",))
+
+
+@pytest.mark.xfail(strict=True, reason="K-869")
+def test_qa_duplicate_names():
+    with pytest.raises(ValueError, match="names"):
+        make_synthetic_qa(1, names=("A", "A"), n_people_range=(2, 2), tasks=("total",))
