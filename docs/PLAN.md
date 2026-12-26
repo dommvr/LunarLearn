@@ -693,6 +693,7 @@ Zakres: {moduły/pliki}. Wyrocznia: {torch / sklearn / gradient numeryczny / wz�
    4a. Kontrola czułości przez `python scripts/mutate.py uszkodzenia.toml` (plik poza repo, format w `--help`): kilka kluczowych linii (znak, oś, stała,
    pominięty krok). Gdy błędy mają jeszcze xfail, podaj tymczasowe poprawki przez `--patch`, a dla testów GPU dodaj `--gpu`.
    Wykryciem jest tylko `detected`. `NOT DETECTED` oznacza brakujący test. Listę zmian podaj w raporcie.
+   Przy każdym uszkodzeniu wskaż w `tests` plik, który powinien je wykryć, a na górze listy cały katalog (AGENTS.md §4.2).
 5. Jeśli > ~30% testów pada z jednej nowej przyczyny — zatrzymaj się i zgłoś to, zamiast pisać dalej. Nie dotyczy to K
    wymienionych w prompcie: przypadki, które zasłaniają, sprawdź na kopii z tymczasową poprawką.
 6. `python scripts/check.py full` (raz, przed ostatnim commitem, AGENTS.md §4.2), STATUS.md, commit, raport wg AGENTS.md §7 + tabela: grupa testów → wynik → K-xxx.
@@ -1867,3 +1868,4 @@ Commit: "W{n}: ...".
 | 2026-12-26 | F6.6b: Z-245. K-852 w szkicu F8 jako osobna para commitów w małym T+N dla K-764. | Właściciel przyjął Z-245 (D-194). To najbliższe zaplanowane T+N, które zmienia rdzeń, a błąd jest drobny i ma obejście. |
 | 2026-12-26 | Pełna kontrola raz na zadanie, na końcu, zamiast przed każdym commitem z kodem (szablony §5.1–§5.3, wstęp fazy F6). Pomiar szybkości wymaga dwóch zgodnych przebiegów. | Właściciel przyjął wnioski z F6.6–F6.6b (D-195): osiem pełnych kontroli w F6.6b dało ok. 34 min bezczynnego czekania. |
 | 2026-12-26 | F6.7: Z-246. K-853–K-865 w tabeli F6, w F6.7N-C, na liście F6.9 i w prompcie F6.7N, razem z listą napraw, które zmieniają wyniki CPU przy tym samym ziarnie. `d` i `ad` w `make_bars_stripes` zamienione. Trzy drobne cechy obrazów tylko opisane w docstringach. | Właściciel przyjął Z-246 zgodnie z rekomendacją (D-196). |
+| 2026-12-26 | Szablon §5.1: przy każdym uszkodzeniu wskazany plik testów, a cały katalog tylko dla niewykrytych. | Właściciel przyjął wnioski z F6.7 (D-197): kontrola czułości 166 uszkodzeń trwała 20,5 min. |
