@@ -1,0 +1,181 @@
+"""Shared helpers of check.py, mutate.py and compare.py: environment, processes, results.
+
+Only the Python standard library is used, so any Python 3.11+ can start the
+scripts. The tests themselves run in the conda environment `lunarlearn`.
+"""
+
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+CODE = ("lunarlearn", "tests", "scripts", "examples")
+SKIPPED_NAMES = {"__pycache__", ".DS_Store", "tekst.txt"}
+
+
+class ToolError(Exception):
+    """The script cannot give a result: a wrong argument or a broken environment."""
+
+
+def use_utf8_output():
+    """Print Polish text and test output on Windows consoles and pipes."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+# =============================================================================
+# Environment
+# =============================================================================
+
+def find_python():
+    """Return the interpreter that runs the tests.
+
+    LUNAR_PYTHON comes first, then the active environment if it can run the
+    tests, then the conda environment `lunarlearn`.
+    """
+    chosen = os.environ.get("LUNAR_PYTHON")
+    if chosen:
+        if not Path(chosen).is_file():
+            raise ToolError(f"LUNAR_PYTHON points to a missing file: {chosen}")
+        return chosen
+    site = Path(sys.prefix) / ("Lib" if os.name == "nt" else f"lib/python3.{sys.version_info[1]}") / "site-packages"
+    if all((site / name).is_dir() for name in ("pytest", "torch", "numpy")):
+        return sys.executable
+    listing = Path.home() / ".conda" / "environments.txt"
+    if listing.is_file():
+        for line in listing.read_text(encoding="utf-8").splitlines():
+            env = Path(line.strip())
+            python = env / ("python.exe" if os.name == "nt" else "bin/python")
+            if env.name == "lunarlearn" and python.is_file():
+                return str(python)
+    raise ToolError("No Python with pytest and torch found. Activate the conda environment "
+                    "`lunarlearn` or set LUNAR_PYTHON to its python executable.")
+
+
+def output_dir(tool):
+    """Create a new directory outside the repository for logs and temporary files."""
+    root = Path(tempfile.gettempdir()) / "lunarlearn-tools"
+    root.mkdir(exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=f"{tool}-", dir=root))
+
+
+def one_blas_thread(env=None):
+    """Return an environment with one BLAS thread, for processes that share the CPU."""
+    names = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")
+    return {**(os.environ if env is None else env), **dict.fromkeys(names, "1")}
+
+
+# =============================================================================
+# Code versions
+# =============================================================================
+
+def git(*args):
+    """Run a read-only git command in the repository and return its output."""
+    out = subprocess.run(["git", *args], cwd=REPO, capture_output=True, stdin=subprocess.DEVNULL)
+    if out.returncode != 0:
+        raise ToolError(f"git {' '.join(args)}: {out.stderr.decode('utf-8', 'replace').strip()}")
+    return out.stdout
+
+
+def code_version():
+    """Describe the tested code as `<sha> (clean)` or `<sha> + uncommitted changes`."""
+    head = git("rev-parse", "--short", "HEAD").decode().strip()
+    return f"{head} + uncommitted changes" if git("status", "--porcelain").strip() else f"{head} (clean)"
+
+
+def code_state():
+    """Map every Python file to its size and time, to notice edits during a run."""
+    files = [REPO / "pyproject.toml"]
+    for name in CODE:
+        files += (REPO / name).rglob("*.py")
+    return {str(f): (f.stat().st_size, f.stat().st_mtime_ns) for f in files if f.is_file()}
+
+
+def copy_tree(target, names=CODE):
+    """Copy the working tree, with uncommitted changes and without bytecode."""
+    def ignored(_, entries):
+        return [name for name in entries if name in SKIPPED_NAMES]
+    for name in names:
+        if (REPO / name).is_dir():
+            shutil.copytree(REPO / name, target / name, ignore=ignored)
+    shutil.copy2(REPO / "pyproject.toml", target)
+
+
+# =============================================================================
+# Processes and pytest results
+# =============================================================================
+
+def run_logged(command, log, cwd=None, env=None, timeout=None):
+    """Run a command with its output in a file. Return the exit code, or None on timeout."""
+    with open(log, "wb") as stream:
+        process = subprocess.Popen(command, cwd=cwd or REPO, env=env, stdin=subprocess.DEVNULL,
+                                   stdout=stream, stderr=subprocess.STDOUT,
+                                   start_new_session=os.name != "nt")
+        try:
+            return process.wait(timeout)
+        except subprocess.TimeoutExpired:
+            return None
+        finally:
+            # Also after Ctrl+C: no test process may outlive the script.
+            if process.poll() is None:
+                kill_tree(process)
+
+
+def kill_tree(process):
+    """Stop a process started by this script together with its children."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
+    else:
+        os.killpg(process.pid, signal.SIGKILL)
+    process.wait()
+
+
+@dataclass
+class Results:
+    """Outcomes of one pytest run, read from its JUnit file."""
+
+    passed: int = 0
+    xfailed: int = 0
+    skipped: list = field(default_factory=list)   # (test, reason)
+    failed: list = field(default_factory=list)    # (test, message), the test body failed
+    errors: list = field(default_factory=list)    # (test, message), setup, teardown or collection
+
+    @property
+    def ran(self):
+        """Number of tests that were executed."""
+        return self.passed + self.xfailed + len(self.failed) + len(self.errors)
+
+    def __str__(self):
+        parts = [f"{self.passed} passed", f"{len(self.failed)} failed"]
+        parts += [f"{len(self.errors)} errors"] if self.errors else []
+        return ", ".join([*parts, f"{len(self.skipped)} skipped", f"{self.xfailed} xfailed"])
+
+
+def read_junit(path):
+    """Read a JUnit file written by pytest. A missing or cut file raises ToolError."""
+    try:
+        cases = ET.parse(path).getroot().iter("testcase")
+    except (OSError, ET.ParseError) as exc:
+        raise ToolError(f"pytest wrote no results: {exc}") from exc
+    results = Results()
+    for case in cases:
+        name = "::".join(filter(None, (case.get("classname"), case.get("name"))))
+        outcome = {child.tag: child for child in case}
+        # A test can fail and also have an error in its teardown.
+        for tag, found in (("failure", results.failed), ("error", results.errors)):
+            if tag in outcome:
+                found.append((name, outcome[tag].get("message") or ""))
+        if "skipped" in outcome and outcome["skipped"].get("type") == "pytest.xfail":
+            results.xfailed += 1
+        elif "skipped" in outcome:
+            results.skipped.append((name, outcome["skipped"].get("message") or ""))
+        elif "failure" not in outcome and "error" not in outcome:
+            results.passed += 1
+    return results

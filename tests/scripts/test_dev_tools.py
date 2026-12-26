@@ -1,0 +1,301 @@
+"""Check the developer scripts, mostly on cases where they must not report success.
+
+check.py, mutate.py and compare.py run on a tiny repository with a fake
+`lunarlearn` package, so no test imports the real library in a new process.
+"""
+
+import subprocess
+import sys
+
+import pytest
+
+from scripts import check, compare, context, devtools, mutate
+
+FAKE_PACKAGE = {
+    "pyproject.toml": """
+        [tool.pytest.ini_options]
+        addopts = '-m "not slow and not gpu and not network"'
+        markers = ["slow: s", "gpu: g", "network: n"]
+        """,
+    "lunarlearn/__init__.py": "",
+    "lunarlearn/half.py": "def half(x):\n    return x / 2\n\n\ndef label():\n    return 'half of x'\n",
+    "tests/test_half.py": """
+        import pytest
+
+        from lunarlearn.half import half
+
+
+        @pytest.fixture
+        def four():
+            return half(8)
+
+
+        def test_half():
+            assert half(3) == 1.5
+
+
+        def test_fixture(four):
+            assert four
+        """,
+}
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    """A git repository with the fake package, used by the scripts instead of LunarLearn."""
+    root = tmp_path / "repo"
+    write(root, FAKE_PACKAGE)
+    for command in (["init", "-q"], ["add", "."],
+                    ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "start"]):
+        subprocess.run(["git", *command], cwd=root, check=True, capture_output=True)
+    monkeypatch.setattr(devtools, "REPO", root)
+    monkeypatch.setattr(devtools, "find_python", lambda: sys.executable)
+    monkeypatch.setattr(devtools, "output_dir", lambda tool: make_dir(tmp_path / tool))
+    return root
+
+
+def make_dir(path):
+    path.mkdir()
+    return path
+
+
+def write(root, files):
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lines = text.strip("\n").splitlines()
+        indent = min((len(line) - len(line.lstrip()) for line in lines if line.strip()), default=0)
+        path.write_text("\n".join(line[indent:] for line in lines) + "\n", encoding="utf-8")
+
+
+# =============================================================================
+# check.py
+# =============================================================================
+
+def test_check_prints_every_failure_in_full(repo, capsys):
+    write(repo, {"tests/test_bad.py": """
+        def test_first():
+            assert [1, 2] == [1, 3], "first message"
+
+
+        def test_second():
+            raise RuntimeError("second message")
+        """})
+    assert check.main(["quick", "tests"]) == check.FAILED
+    out = capsys.readouterr().out
+    assert "2 passed, 2 failed" in out
+    assert "first message" in out and "assert [1, 2] == [1, 3]" in out and "second message" in out
+    assert "FAILED" in out.splitlines()[-1] and "logs:" in out.splitlines()[-1]
+
+
+def test_check_does_not_take_skipped_gpu_tests_for_a_pass(repo, capsys):
+    write(repo, {"tests/test_card.py": """
+        import pytest
+
+
+        @pytest.mark.gpu
+        def test_card():
+            pytest.skip("CuPy found no CUDA devices")
+        """})
+    assert check.main(["quick", "tests", "--gpu"]) == check.INCOMPLETE
+    out = capsys.readouterr().out
+    assert "GPU TESTS DID NOT RUN" in out and "CuPy found no CUDA devices" in out
+    assert "PASSED" not in out
+
+
+@pytest.mark.parametrize("code, junit, verdict", [
+    (0, '<testsuite><testcase classname="a" name="b"/></testsuite>', check.OK),
+    (1, '<testsuite><testcase classname="a" name="b"/></testsuite>', check.FAILED),
+    (0, "<testsuite/>", check.FAILED),
+    (0, "<testsuite><testcase", check.FAILED),
+    (0, None, check.FAILED),
+    (3, None, check.FAILED),
+    (5, "<testsuite/>", check.FAILED),
+], ids=["passed", "exit code only", "no tests", "cut file", "no file", "crash", "none selected"])
+def test_check_verdict(code, junit, verdict, tmp_path):
+    log, results = tmp_path / "x.log", tmp_path / "x.xml"
+    log.write_text("log", encoding="utf-8")
+    if junit is not None:
+        results.write_text(junit, encoding="utf-8")
+    assert check.Check.judge(code, results, log, check.FAST)[0] == verdict
+
+
+def test_check_notices_edits_during_the_run(repo, capsys):
+    # The test itself edits the library, as an agent could while the tests run.
+    write(repo, {"tests/test_edit.py": f"""
+        def test_edit():
+            open(r"{repo / 'lunarlearn' / 'half.py'}", "a").write("# edited")
+        """})
+    assert check.main(["quick", "tests/test_edit.py"]) == check.FAILED
+    assert "files changed during the run" in capsys.readouterr().out
+
+
+def test_check_ruff_counts_only_new_problems(repo, tmp_path, capsys):
+    pytest.importorskip("ruff")
+    runner = check.Check(sys.executable, make_dir(tmp_path / "out"))
+    write(repo, {"lunarlearn/half.py": "def half(x):\n    return x / two\n"})
+    runner.ruff()
+    assert runner.codes == [check.FAILED]
+    assert "lunarlearn/half.py:2 F821" in runner.reports[0]
+
+
+def test_check_rejects_wrong_arguments(repo):
+    assert check.main(["quick", "tests/missing.py"]) == check.BROKEN
+    with pytest.raises(SystemExit):
+        check.main(["full", "--", "-k", "half"])
+
+
+# =============================================================================
+# mutate.py
+# =============================================================================
+
+def faults_file(tmp_path, *faults, tests="tests"):
+    text = f"tests = ['{tests}']\n"
+    for name, old, new in faults:
+        text += f"[[fault]]\nname = '{name}'\nfile = 'lunarlearn/half.py'\nold = '''{old}'''\nnew = '''{new}'''\n"
+    path = tmp_path / "faults.toml"
+    path.write_text(text, encoding="utf-8")
+    return str(path)
+
+
+@pytest.mark.slow
+def test_mutate_tells_the_results_apart(repo, tmp_path, capsys):
+    write(repo, {"tests/test_half.py": FAKE_PACKAGE["tests/test_half.py"].replace(
+        "assert half(3) == 1.5", "assert half(3) == 1.5 or half(3) == 0")})
+    path = faults_file(tmp_path, ("wrong result", "x / 2", "x * 2"), ("unnoticed", "half of x", "half x"),
+                       ("syntax", "x / 2", "x / (2"), ("import", "def half", "import missing\ndef half"),
+                       ("fixture only", "return x / 2", "return 0 if x == 3 else 1 / 0"))
+    before = (repo / "lunarlearn/half.py").read_bytes()
+    assert mutate.main([path]) == 1
+    status = {line[15:].strip(): line[:15].strip() for line in capsys.readouterr().out.splitlines()
+              if line[:1].strip() and line[15:].strip() in ("wrong result", "unnoticed", "syntax", "import", "fixture only")}
+    assert status == {"wrong result": mutate.DETECTED, "unnoticed": mutate.MISSED, "syntax": mutate.IMPORT,
+                      "import": mutate.IMPORT, "fixture only": mutate.ERROR}
+    assert (repo / "lunarlearn/half.py").read_bytes() == before
+
+
+@pytest.mark.slow
+def test_mutate_stops_a_test_that_hangs(repo, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(mutate, "max", lambda low, seconds: 3, raising=False)
+    path = faults_file(tmp_path, ("endless", "return x / 2", "while True: pass"))
+    monkeypatch.setattr(mutate.Runner, "import_error", lambda *args: None)
+    assert mutate.main([path, "--jobs", "1"]) == 1
+    assert "TIMEOUT: 1 (endless)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("fault, message", [
+    (("absent", "x / 3", "x"), "occurs 0 times"),
+    (("ambiguous", "half", "third"), "occurs 2 times"),
+    (("no change", "x / 2", "x / 2"), "equal to `new`"),
+])
+def test_mutate_rejects_a_fault_that_does_not_fit(fault, message, repo, tmp_path, capsys):
+    assert mutate.main([faults_file(tmp_path, fault)]) == 2
+    assert message in capsys.readouterr().err
+
+
+def test_mutate_needs_passing_tests_first(repo, tmp_path, capsys):
+    write(repo, {"tests/test_bad.py": "def test_bad():\n    assert False\n"})
+    assert mutate.main([faults_file(tmp_path, ("any", "x / 2", "x"))]) == 2
+    assert "do not pass before any fault" in capsys.readouterr().err
+
+
+@pytest.mark.slow
+def test_mutate_patch_with_xfail(repo, tmp_path, capsys):
+    # The library has a bug that a strict xfail records. The fault breaks the fixed code.
+    write(repo, {"lunarlearn/half.py": "def half(x):\n    return x / 3\n", "tests/test_half.py": """
+        import pytest
+
+        from lunarlearn.half import half
+
+
+        @pytest.mark.xfail(strict=True, reason="K-000")
+        def test_half():
+            assert half(3) == 1.5
+        """})
+    patch = tmp_path / "fix.diff"
+    patch.write_bytes(b"--- a/lunarlearn/half.py\r\n+++ b/lunarlearn/half.py\r\n@@ -1,2 +1,2 @@\r\n"
+                      b" def half(x):\r\n-    return x / 3\r\n+    return x / 2\r\n")
+    path = faults_file(tmp_path, ("back", "x / 2", "x / 4"))
+    assert mutate.main([path, "--patch", str(patch)]) == 0
+    assert "detected: 1" in capsys.readouterr().out
+
+
+def test_mutate_checks_the_origin_of_the_package(tmp_path):
+    with pytest.raises(devtools.ToolError, match="instead of the copy"):
+        mutate.Runner.check_origin(tmp_path / "copy", str(tmp_path / "repo/lunarlearn/__init__.py"))
+
+
+# =============================================================================
+# context.py
+# =============================================================================
+
+@pytest.fixture
+def docs(tmp_path, monkeypatch):
+    write(tmp_path / "docs", {
+        "PLAN.md": """
+            # Plan
+            ## 5. Templates
+            intro of 5
+            ### 5.1. T
+            ```bash
+            # not a heading
+            ```
+            end of 5.1
+            ## 6. Queue
+            #### F6.6 — first, K-002–K-004 and D-001
+            text
+            #### F6.6a — second
+            """,
+        "STATUS.md": "## 4. Decisions\n| D-001 | whole | row |\n| K-002 | a |\n| K-003 | mentions K-004 |\n",
+        "archive/F1.md": "| K-004 | archived |\n",
+    })
+    monkeypatch.setattr(context, "DOCS", tmp_path / "docs")
+
+
+def test_context_prints_whole_entries_and_sections(docs, capsys):
+    assert context.main(["plan:5.1", "plan:5/intro", "K-002..K-004", "D-001"]) == 0
+    out = capsys.readouterr().out
+    assert "# not a heading\n```\nend of 5.1" in out and out.count("5.1. T") == 1
+    assert "| D-001 | whole | row |" in out and "docs/archive/F1.md:1" in out
+    assert context.main(["plan:F6.6", "--refs"]) == 0
+    out = capsys.readouterr().out
+    assert "F6.6a" not in out and all(f"| {name} |" in out for name in ("K-002", "K-003", "K-004", "D-001"))
+
+
+@pytest.mark.parametrize("item", ["K-005", "K-003..K-005", "plan:F6", "plan:", "status:9", "D001"])
+def test_context_reports_what_is_missing(docs, item, capsys):
+    assert context.main(["D-001", item]) == 1
+    captured = capsys.readouterr()
+    assert "| D-001 |" in captured.out and "context:" in captured.err
+
+
+# =============================================================================
+# compare.py
+# =============================================================================
+
+def test_compare_is_exact(lunar):
+    import numpy as np
+
+    def same(a, b):
+        return compare.difference(list(compare.flatten(a)), list(compare.flatten(b))) is None
+
+    x = np.array([1.0, np.nan, 0.0])
+    assert same([x, {"a": 1}], [x.copy(), {"a": 1}])
+    assert same(lunar.Tensor(x), lunar.Tensor(x))
+    assert not same(x, np.array([1.0, np.nan, -0.0]))
+    assert not same(x, np.nextafter(x, 2))
+    assert not same(x, x.astype("float32"))
+    assert not same(x, x[None])
+    assert not same(x, lunar.Tensor(x))
+    assert not same(x, list(x))
+    assert not same(1, 1.0)
+    with pytest.raises(TypeError, match="cannot compare"):
+        same(object(), object())
+
+
+def test_compare_does_not_call_noise_a_change():
+    # Times of one version in new processes: some start in a slow mode of the allocator.
+    noise = [1.36, 2.06, 1.36, 2.01, 2.24, 1.38, 2.07, 2.16]
+    assert "NOT CLEAR" in compare.judge_times(noise, noise[1:] + [1.37])
+    assert "+100.0%, clear" in compare.judge_times(noise, [2 * t for t in noise])
+    assert "-50.0%, clear" in compare.judge_times(noise, [t / 2 for t in noise])
