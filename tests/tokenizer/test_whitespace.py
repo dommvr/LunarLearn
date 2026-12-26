@@ -2,7 +2,7 @@
 
 import pytest
 
-from lunarlearn.tokenizer import BPETokenizer, UnigramTokenizer, build_regex
+from lunarlearn.tokenizer import BPETokenizer, UnigramTokenizer, build_regex, get_regex
 from lunarlearn.tokenizer.utils import PRESETS
 
 
@@ -56,3 +56,25 @@ def test_default_unigram_collapses_whitespace(text):
 def test_words_without_whitespace(kind, text):
     pattern = build_regex(keep_whitespace=False, leading_space=False)
     assert _round_trip(kind, pattern, text) == "".join(text.split())
+
+
+@pytest.mark.parametrize("preset", ["wordpunct", "gpt2"])
+def test_string_corpus_keeps_the_tabs_of_an_indentation(preset):
+    tokenizer = UnigramTokenizer(regex_pattern=get_regex(preset))
+    tokenizer.train("if a:\n\tb = 1. \tc. d")
+
+    assert tokenizer.decode(tokenizer.encode("\tb = 1")) == "\tb = 1"
+    # The space between two sentences belongs to neither. With the marker added before each
+    # sentence it would give pieces such as "▁▁d".
+    assert not [piece for piece in tokenizer.id2sym if piece.startswith("▁▁")]
+
+
+@pytest.mark.parametrize("preset", [None, "wordpunct", "gpt2"])
+def test_string_corpus_skips_blank_lines(preset):
+    pattern = None if preset is None else get_regex(preset)
+    tokenizer = UnigramTokenizer(regex_pattern=pattern)
+    tokenizer.train("ab\n \t \n\t\n   \ncd", max_iters=0)
+    expected = UnigramTokenizer(regex_pattern=pattern)
+    expected.train(["ab", "cd"], max_iters=0)
+
+    assert tokenizer.probs == expected.probs

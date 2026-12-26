@@ -340,3 +340,56 @@ def test_largest_loss_scale_skips_no_step(lunar, amp):
     assert scaler.good_steps == 30
     assert scaler.scale == 65536
     _assert_iteration_finished(amp)
+
+
+# Mixed precision needs CUDA also for data on the CPU.
+@pytest.mark.gpu
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+@pytest.mark.parametrize("tol", [0.0, 1e-6])
+def test_training_without_any_step_is_an_error(lunar, amp, tol, device):
+    # Features above 65504 are infinite in float16, so every gradient is infinite too. AMP skips
+    # all steps, and W = 0 always predicts the first class.
+    from lunarlearn.ml.linear import LogisticRegression
+
+    lunar.use_gpu(warmup=False) if device == "gpu" else lunar.use_cpu()
+    X, y = _data(3)
+    model = LogisticRegression(max_iter=10, tol=tol).fit(X, y)
+    before, probabilities = dict(vars(model)), _as_numpy(model.predict_proba(X))
+    with pytest.raises(ValueError, match="LogisticRegression") as info:
+        model.fit(1e5 * X, y)
+    message = str(info.value)
+    assert "use_amp" in message and "scale" in message.lower()
+    _assert_iteration_finished(amp)
+    assert vars(model).keys() == before.keys()
+    for key, value in before.items():
+        assert vars(model)[key] is value, key
+    np.testing.assert_array_equal(_as_numpy(model.predict_proba(X)), probabilities)
+
+    new = LogisticRegression(max_iter=10, tol=tol)
+    with pytest.raises(ValueError, match="use_amp"):
+        new.fit(1e5 * X, y)
+    with pytest.raises(RuntimeError, match="not fitted"):
+        new.predict(X)
+    # The advice works.
+    model = LogisticRegression(lr=1e-10, max_iter=10, tol=tol).fit(1e5 * X, y, use_amp=False)
+    assert np.abs(_as_numpy(model.W)).max() > 0
+
+
+@pytest.mark.gpu
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+def test_some_or_no_steps_are_not_an_error(lunar, amp, device):
+    from lunarlearn.ml.linear import LogisticRegression
+
+    lunar.use_gpu(warmup=False) if device == "gpu" else lunar.use_cpu()
+    X, y = _data(3)
+    amp.STATE.scaler.scale = 2.0**24  # the first gradients are infinite in float16
+    model = LogisticRegression(max_iter=30).fit(X, y)
+    assert amp.STATE.scaler.scale <= 2.0**22
+    assert np.abs(_as_numpy(model.W)).max() > 0.1
+
+    model = LogisticRegression(max_iter=0).fit(1e5 * X, y)
+    assert model.n_iter_ == 0
+    np.testing.assert_array_equal(_as_numpy(model.W), 0)
+    np.testing.assert_allclose(_as_numpy(model.predict_proba(X)), 1 / 3, rtol=1e-3)

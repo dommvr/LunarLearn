@@ -1,6 +1,12 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.data.synthetic.utils import _get_rng
+import numpy as np
 
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.data.synthetic.utils import (
+    _get_rng,
+    _to_active_device,
+    _check_counts,
+    _check_deviations,
+)
 
 
 def make_synthetic_ratings(
@@ -27,10 +33,20 @@ def make_synthetic_ratings(
     """
     Synthetic recommender ratings generator with optional popularity/activity-biased missingness.
     Returns triplets (user_idx, item_idx, rating_or_label [, timestamps]).
+
+    The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
+    returned on the active device: floats in `dtype` (backend.DTYPE by default), integers in int64.
+    random_state=None uses backend.SEED, and the global generator is not changed.
+
+    Raises:
+        ValueError: For a wrong number of users or items, a negative noise_std, a rank < 1, sparsity
+            outside [0, 1), an empty rating_scale, an unknown missingness, or propensity_clip
+            outside (0, 1].
     """
-    xp = backend.xp
     if dtype is None:
         dtype = backend.DTYPE
+    _check_counts(n_users=n_users, n_items=n_items)
+    _check_deviations(noise_std=noise_std)
     if not (0.0 <= sparsity < 1.0):
         raise ValueError("sparsity must be in [0, 1)")
     if rank < 1:
@@ -51,12 +67,12 @@ def make_synthetic_ratings(
     # Base scores
     S = U @ V.T  # (n_users, n_items)
 
-    mu = xp.asarray(0.0, dtype=dtype)
-    bu = xp.zeros((n_users,), dtype=dtype)
-    bi = xp.zeros((n_items,), dtype=dtype)
+    mu = np.asarray(0.0, dtype=dtype)
+    bu = np.zeros((n_users,), dtype=dtype)
+    bi = np.zeros((n_items,), dtype=dtype)
 
     if biased:
-        mu = xp.asarray(rng.normal(0.0, 0.5), dtype=dtype)
+        mu = np.asarray(rng.normal(0.0, 0.5), dtype=dtype)
         bu = rng.normal(0.0, 0.5, size=(n_users,)).astype(dtype)
         bi = rng.normal(0.0, 0.5, size=(n_items,)).astype(dtype)
         S = S + mu + bu[:, None] + bi[None, :]
@@ -66,9 +82,9 @@ def make_synthetic_ratings(
 
     # Map/clip to rating scale
     rmin, rmax = float(rating_scale[0]), float(rating_scale[1])
-    S = xp.tanh(S)  # [-1, 1]
+    S = np.tanh(S)  # [-1, 1]
     R = ((S + 1.0) * 0.5) * (rmax - rmin) + rmin
-    R = xp.clip(R, rmin, rmax).astype(dtype)
+    R = np.clip(R, rmin, rmax).astype(dtype)
 
     # --- NEW: missingness (uniform vs popularity/activity-biased) ---
     p_obs = 1.0 - float(sparsity)
@@ -79,42 +95,42 @@ def make_synthetic_ratings(
     else:
         # Item popularity propensities (head-heavy via Zipf-like shape)
         # Using ranks avoids giant exponentials and works in both numpy/cupy
-        item_rank = xp.arange(1, n_items + 1, dtype=dtype)  # 1..n_items
-        item_pop = (1.0 / item_rank) ** xp.asarray(pop_alpha, dtype=dtype)
-        item_pop = item_pop / (xp.mean(item_pop) + xp.asarray(1e-12, dtype=dtype))  # mean ~ 1
+        item_rank = np.arange(1, n_items + 1, dtype=dtype)  # 1..n_items
+        item_pop = (1.0 / item_rank) ** np.asarray(pop_alpha, dtype=dtype)
+        item_pop = item_pop / (np.mean(item_pop) + np.asarray(1e-12, dtype=dtype))  # mean ~ 1
 
         # User activity propensities (some users rate more)
-        user_rank = xp.arange(1, n_users + 1, dtype=dtype)
-        user_act = (1.0 / user_rank) ** xp.asarray(act_alpha, dtype=dtype)
-        user_act = user_act / (xp.mean(user_act) + xp.asarray(1e-12, dtype=dtype))  # mean ~ 1
+        user_rank = np.arange(1, n_users + 1, dtype=dtype)
+        user_act = (1.0 / user_rank) ** np.asarray(act_alpha, dtype=dtype)
+        user_act = user_act / (np.mean(user_act) + np.asarray(1e-12, dtype=dtype))  # mean ~ 1
 
         # Outer product gives relative propensities per (u, i)
         base = user_act[:, None] * item_pop[None, :]  # mean ~ 1
 
         # Scale so mean(prob) == p_obs, then clip
-        probs = xp.asarray(p_obs, dtype=dtype) * base
-        probs = xp.clip(probs, 0.0, float(propensity_clip)).astype(dtype)
+        probs = np.asarray(p_obs, dtype=dtype) * base
+        probs = np.clip(probs, 0.0, float(propensity_clip)).astype(dtype)
 
         mask = rng.uniform(0.0, 1.0, size=(n_users, n_items)) < probs
 
-    user_idx, item_idx = xp.where(mask)
+    user_idx, item_idx = np.where(mask)
     ratings = R[user_idx, item_idx]
 
     # Optional timestamps
     timestamps = None
     if seed_timestamp:
         n_obs = int(user_idx.shape[0])
-        t = rng.permutation(n_obs).astype(xp.int64)
-        jitter = rng.randint(0, 10, size=(n_obs,), dtype=xp.int64)
-        timestamps = (t * 10 + jitter).astype(xp.int64)
+        t = rng.permutation(n_obs).astype(np.int64)
+        jitter = rng.randint(0, 10, size=(n_obs,), dtype=np.int64)
+        timestamps = (t * 10 + jitter).astype(np.int64)
 
     if implicit:
         thresh = (rmin + rmax) * 0.5
-        y = (ratings >= xp.asarray(thresh, dtype=dtype)).astype(xp.int64)
-        if return_factors:
-            return (user_idx, item_idx, y, timestamps, U, V, mu, bu, bi) if seed_timestamp else (user_idx, item_idx, y, U, V, mu, bu, bi)
-        return (user_idx, item_idx, y, timestamps) if seed_timestamp else (user_idx, item_idx, y)
+        ratings = (ratings >= np.asarray(thresh, dtype=dtype)).astype(np.int64)
 
+    result = (user_idx, item_idx, ratings)
+    if seed_timestamp:
+        result += (timestamps,)
     if return_factors:
-        return (user_idx, item_idx, ratings, timestamps, U, V, mu, bu, bi) if seed_timestamp else (user_idx, item_idx, ratings, U, V, mu, bu, bi)
-    return (user_idx, item_idx, ratings, timestamps) if seed_timestamp else (user_idx, item_idx, ratings)
+        result += (U, V, mu, bu, bi)
+    return _to_active_device(result)

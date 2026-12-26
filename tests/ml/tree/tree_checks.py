@@ -48,6 +48,19 @@ def data(name, n=200):
     return X, np.array([-1, 3, 4])[np.digitize(signal, [-0.6, 0.5])]
 
 
+def importance_data(name, n=300):
+    """Return X (n, 5) without ties, and targets that depend less and less on the features.
+
+    In small nodes different features often give the same split, so use min_samples_leaf=20.
+    """
+    rng = np.random.default_rng(12)
+    X = single_precision(rng.normal(size=(n, 5)))
+    signal = X @ [2.0, -1.0, 0.5, 0.2, 0.0] + X[:, 0] * X[:, 1] + 0.3 * rng.normal(size=n)
+    if name == CLASSIFIER:
+        return X, np.array([-1, 3, 4])[np.digitize(signal, [-0.6, 0.9])]
+    return X, signal
+
+
 def new_points(d=3, n=500):
     return single_precision(np.random.default_rng(1).normal(size=(n, d)))
 

@@ -11,7 +11,7 @@ PRESETS = {
   "unicode_wordpunct": ("regex", r"\p{L}+|\p{N}+|[^\s\p{L}\p{N}]+|\s+"),
   "numbers_decimal": ("re", r"\d+(?:[.,]\d+)*|[A-Za-z]+|[^A-Za-z0-9\s]+|\s+"),
   "webish": ("re",r"https?://\S+|www\.\S+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|\w+|[^\w\s]+|\s+"),
-  "code": ("re",r"[A-Za-z_]\w*|\d+|==|!=|<=|>=|->|[-+*/%=&|^~<>]+|[^\w\s]|\s+"),
+  "code": ("re",r"[^\W\d]\w*|\d+|==|!=|<=|>=|->|[-+*/%=&|^~<>]+|[^\w\s]|\s+"),
   "markdown": ("re", r"```[\s\S]*?```|`[^`]*`|#+|\*\*|__|[*_~]+|\w+|[^\w\s]+|\s+"),
   "gpt2": ("regex", r"""'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""),
   "unicode_modern_simple": ("regex", r"""(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\s\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+|\s+"""),
@@ -46,7 +46,10 @@ def build_regex(
     case_insensitive_contractions: bool = False,  # mimic (?i:'s|...)
 ) -> Optional[PatternPack]:
     r"""
-    Build a pretokenizer regex pattern for use with findall().
+    Build a pretokenizer regex pattern for the regex_pattern argument of the tokenizers.
+
+    The tokenizers keep every whole match and drop the text between the matches. A pattern of
+    your own can also contain capturing groups.
 
     Notes:
       - If unicode=True, pattern uses \p{L} and \p{N}, which requires the `regex` module.

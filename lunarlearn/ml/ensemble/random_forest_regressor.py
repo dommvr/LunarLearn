@@ -2,7 +2,10 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 from lunarlearn.ml.base import Estimator, RegressorMixin, _check_X_y
 from lunarlearn.ml.ensemble.utils import (
-    _bootstrap_counts, _check_model_and_X, _tree_predictions,
+    _bootstrap_counts,
+    _check_model_and_X,
+    _forest_importances,
+    _tree_predictions,
 )
 from lunarlearn.ml.tree import DecisionTreeRegressor
 
@@ -42,6 +45,9 @@ class RandomForestRegressor(Estimator, RegressorMixin):
     Attributes
     ----------
     estimators_ : list of DecisionTreeRegressor
+    feature_importances_ : array of shape (n_features,)
+        Mean of the importances of the trees that have a split, divided by its sum, so the
+        sum is 1. All values are 0 if no tree has a useful split.
 
     Notes
     -----
@@ -71,6 +77,7 @@ class RandomForestRegressor(Estimator, RegressorMixin):
         self.bootstrap = bootstrap
 
         self.estimators_: list[DecisionTreeRegressor] | None = None
+        self.feature_importances_ = None  # xp.ndarray shape (d,)
 
     def fit(self, X: Tensor, y: Tensor):
         """
@@ -110,6 +117,7 @@ class RandomForestRegressor(Estimator, RegressorMixin):
             estimators.append(tree.fit(X, y, sample_weight=counts))
 
         self.estimators_ = estimators
+        self.feature_importances_ = _forest_importances(estimators)
         return self
 
     def predict(self, X: Tensor) -> Tensor:

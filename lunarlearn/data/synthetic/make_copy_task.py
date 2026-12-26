@@ -1,8 +1,12 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.data.synthetic.utils import (_get_rng,
-                                             _make_lengths,
-                                             _pad_1d)
 
+from lunarlearn.data.synthetic.utils import (
+    _get_rng,
+    _make_lengths,
+    _draw_tokens,
+    _frame_rows,
+    _to_active_device,
+    _check_counts,
+)
 
 
 def make_copy_task(
@@ -25,8 +29,15 @@ def make_copy_task(
       src: (N, T) int64
       tgt: (N, T) int64
       lengths: (N,) int64 (true length incl BOS/EOS)
+
+    The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
+    returned on the active device in int64.
+    random_state=None uses backend.SEED, and the global generator is not changed.
+
+    Raises:
+        ValueError: If n_samples < 1, vocab_size <= 3, min_len < 0 or min_len > max_len.
     """
-    xp = backend.xp
+    _check_counts(n_samples=n_samples)
     if vocab_size <= 3:
         raise ValueError("vocab_size must be > 3")
     rng = _get_rng(random_state)
@@ -34,17 +45,7 @@ def make_copy_task(
     Ls = _make_lengths(rng, n_samples, min_len, max_len)
     T = int(max_len) + 2  # BOS + ... + EOS
 
-    src = xp.full((n_samples, T), pad_token, dtype=xp.int64)
-    tgt = xp.full((n_samples, T), pad_token, dtype=xp.int64)
-    lengths = xp.empty((n_samples,), dtype=xp.int64)
+    tokens, _ = _draw_tokens(rng, Ls, vocab_size)
+    src = _frame_rows(tokens, Ls, T, pad_token, bos_token, eos_token)
 
-    for i in range(n_samples):
-        L = int(Ls[i])
-        tokens = rng.randint(3, vocab_size, size=(L,), dtype=xp.int64).tolist()
-        seq = [bos_token] + tokens + [eos_token]
-        padded, n = _pad_1d(seq, T, pad_token)
-        src[i] = xp.asarray(padded, dtype=xp.int64)
-        tgt[i] = xp.asarray(padded, dtype=xp.int64)
-        lengths[i] = n
-
-    return src, tgt, lengths
+    return _to_active_device((src, src.copy(), Ls + 2))

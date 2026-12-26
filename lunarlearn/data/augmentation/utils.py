@@ -1,95 +1,172 @@
 import lunarlearn.core.backend.backend as backend
+from lunarlearn.core import Tensor
+import numpy as np
 import re
+
+
+# ----------------------------
+# Random Helpers
+# ----------------------------
+# All parameters are drawn on the host with the global NumPy generator, which
+# backend.set_seed seeds on every device. A seed then gives the same augmentation on CPU
+# and GPU, and no draw has to wait for the GPU.
+
+def _rand():
+    """Return a float drawn uniformly from [0, 1)."""
+    return float(np.random.rand())
+
+
+def _uniform(low, high):
+    """Return a float drawn uniformly from [low, high)."""
+    return float(np.random.uniform(low, high))
+
+
+def _randint(low, high=None):
+    """Return an integer drawn uniformly from [low, high), or from [0, low) without high."""
+    return int(np.random.randint(int(low), int(high) if high is not None else None))
+
+
+def _choice(seq):
+    """Return an element of a non-empty sequence, each with the same probability."""
+    if len(seq) == 0:
+        raise ValueError("cannot choose from empty sequence")
+    return seq[_randint(0, len(seq))]
+
+
+def _permutation(n):
+    """Return the numbers 0..n-1 in random order, as a list of integers."""
+    return np.random.permutation(int(n)).tolist()
+
+
+# ----------------------------
+# Argument Helpers
+# ----------------------------
+
+def _check_choice(name, value, allowed):
+    """Return the value of an argument that must be one of the allowed names."""
+    if value not in allowed:
+        raise ValueError(f"{name} must be one of {', '.join(map(repr, allowed))}, got {value!r}")
+    return value
+
+
+def _check_sampling(mode, padding="zeros"):
+    """Return the arguments mode and padding of _grid_sample_chw after checking their names."""
+    return (
+        _check_choice("mode", mode, ("bilinear", "nearest")),
+        _check_choice("padding", padding, ("zeros", "border")),
+    )
 
 
 # ----------------------------
 # Image Helpers
 # ----------------------------
 
-def _as_float_img(x, dtype=None):
-    xp = backend.xp
-    if dtype is None:
-        dtype = x.dtype if hasattr(x, "dtype") else backend.DTYPE
-    x = xp.asarray(x, dtype=dtype)
-    return x
+def _as_float_img(x):
+    """
+    Prepare an image, or a batch of images, for a transform.
+
+    The result always has the backend dtype, so that images changed by a random transform
+    and images left alone can be stacked into one batch.
+
+    Args:
+        x (array): Image of any shape. uint8 is divided by 255, which maps 0..255 to [0, 1].
+            Floating-point values are only cast.
+
+    Returns:
+        array: Image in the backend dtype, on the device of x. If x already has this dtype,
+        it is returned without a copy, so a transform must not write to the result.
+
+    Raises:
+        ValueError: If x has another dtype. The range of its values is then unknown.
+    """
+    xp = backend.get_array_module(x)
+    x = xp.asarray(x)
+    if x.dtype == np.uint8:
+        return x.astype(backend.DTYPE) / 255
+    if x.dtype.kind != "f":
+        raise ValueError(
+            f"Images must be uint8 (0..255) or floating point ([0, 1]), got {x.dtype}. "
+            "Convert the image first, e.g. with img.astype('uint8')."
+        )
+    return x.astype(backend.DTYPE, copy=False)
 
 
 def _clamp01(x):
-    xp = backend.xp
+    xp = backend.get_array_module(x)
     return xp.clip(x, 0.0, 1.0)
 
 
+# The geometry helpers below take an image that _as_float_img has already prepared.
+
 def _grid_sample_chw(img, grid_y, grid_x, mode="bilinear", padding="zeros"):
     """
-    img: (C,H,W)
-    grid_y, grid_x: (Hout, Wout) float coords in source pixel space
+    Read an image at the given coordinates, like grid_sample in PyTorch.
+
+    "nearest" takes the closest pixel. "bilinear" takes the four pixels around the point,
+    with weights (1 - |dy|) * (1 - |dx|), where dy and dx are the distances to the pixel.
+
+    Args:
+        img (array): Floating-point image (C, H, W).
+        grid_y, grid_x (array): Coordinates (Hout, Wout) in pixels of img.
+        mode (str): "bilinear" or "nearest".
+        padding (str): Value of pixels outside the image: "border" repeats the closest edge
+            pixel, "zeros" uses 0. Between an edge pixel and the outside, "zeros" gives
+            a smooth transition to 0.
+
+    Returns:
+        array: Image (C, Hout, Wout).
+
+    Raises:
+        ValueError: If mode or padding has another value.
     """
-    xp = backend.xp
+    _check_sampling(mode, padding)
+    xp = backend.get_array_module(img, grid_y, grid_x)
     C, H, W = img.shape
-    Hout, Wout = grid_y.shape
+
+    # With "zeros", a border of one zero pixel stands for everything outside the image. Every
+    # index is then limited to the bordered image, so each neighbour outside reads 0 on its
+    # own, without a mask for each of the four neighbours.
+    edge = 0 if padding == "border" else 1
+    pixels = (pad_chw(img, edge) if edge else img).reshape(C, -1)  # (C, H*W)
+    row = W + 2*edge
+
+    def rows(yy):
+        """Return the position of the first pixel of each row in the flat image."""
+        return (xp.clip(yy, -edge, H - 1 + edge) + edge) * row
+
+    def columns(xx):
+        return xp.clip(xx, -edge, W - 1 + edge) + edge
 
     if mode == "nearest":
-        yi = xp.rint(grid_y).astype(xp.int64)
-        xi = xp.rint(grid_x).astype(xp.int64)
-        if padding == "border":
-            yi = xp.clip(yi, 0, H - 1)
-            xi = xp.clip(xi, 0, W - 1)
-            out = img[:, yi, xi]
-            return out
-        else:
-            valid = (yi >= 0) & (yi < H) & (xi >= 0) & (xi < W)
-            yi2 = xp.clip(yi, 0, H - 1)
-            xi2 = xp.clip(xi, 0, W - 1)
-            out = img[:, yi2, xi2]
-            out = out * valid[None, :, :]
-            return out
+        index = rows(xp.rint(grid_y).astype(xp.int64)) + columns(xp.rint(grid_x).astype(xp.int64))
+        return xp.take(pixels, index, axis=1)  # (C, Hout, Wout)
 
     # bilinear
     y0 = xp.floor(grid_y).astype(xp.int64)
     x0 = xp.floor(grid_x).astype(xp.int64)
-    y1 = y0 + 1
-    x1 = x0 + 1
 
     wy = grid_y - y0.astype(grid_y.dtype)
     wx = grid_x - x0.astype(grid_x.dtype)
 
-    def sample(yy, xx):
-        if padding == "border":
-            yy = xp.clip(yy, 0, H - 1)
-            xx = xp.clip(xx, 0, W - 1)
-            return img[:, yy, xx], None
-        else:
-            valid = (yy >= 0) & (yy < H) & (xx >= 0) & (xx < W)
-            yy2 = xp.clip(yy, 0, H - 1)
-            xx2 = xp.clip(xx, 0, W - 1)
-            v = img[:, yy2, xx2]
-            return v, valid
+    top, bottom = rows(y0), rows(y0 + 1)
+    left, right = columns(x0), columns(x0 + 1)
 
-    Ia, va = sample(y0, x0)
-    Ib, vb = sample(y0, x1)
-    Ic, vc = sample(y1, x0)
-    Id, vd = sample(y1, x1)
-
-    wa = (1 - wy) * (1 - wx)
-    wb = (1 - wy) * wx
-    wc = wy * (1 - wx)
-    wd = wy * wx
-
-    out = Ia * wa[None, :, :] + Ib * wb[None, :, :] + Ic * wc[None, :, :] + Id * wd[None, :, :]
-
-    if padding != "border":
-        va = va.astype(out.dtype)
-        vb = vb.astype(out.dtype)
-        vc = vc.astype(out.dtype)
-        vd = vd.astype(out.dtype)
-        out = out * (va[None]*wa[None] + vb[None]*wb[None] + vc[None]*wc[None] + vd[None]*wd[None] > 0).astype(out.dtype)
-
-    return out
+    return (
+        xp.take(pixels, top + left, axis=1) * ((1 - wy) * (1 - wx))
+        + xp.take(pixels, top + right, axis=1) * ((1 - wy) * wx)
+        + xp.take(pixels, bottom + left, axis=1) * (wy * (1 - wx))
+        + xp.take(pixels, bottom + right, axis=1) * (wy * wx)
+    )
 
 
 def resize_chw(img, out_h, out_w, mode="bilinear"):
-    xp = backend.xp
-    img = _as_float_img(img)
+    """
+    Resize a floating-point image (C, H, W) to (C, out_h, out_w).
+
+    The corner pixels of the input and of the output are at the same places, as in
+    interpolate(align_corners=True) in PyTorch.
+    """
+    xp = backend.get_array_module(img)
     C, H, W = img.shape
     yy = xp.linspace(0, H - 1, int(out_h), dtype=img.dtype)
     xx = xp.linspace(0, W - 1, int(out_w), dtype=img.dtype)
@@ -98,17 +175,31 @@ def resize_chw(img, out_h, out_w, mode="bilinear"):
 
 
 def center_crop_chw(img, crop_h, crop_w):
-    img = _as_float_img(img)
+    """
+    Return the middle (C, crop_h, crop_w) of an image (C, H, W), as a view.
+
+    Raises:
+        ValueError: If the crop is larger than the image.
+    """
     C, H, W = img.shape
     ch, cw = int(crop_h), int(crop_w)
-    y0 = max(0, (H - ch) // 2)
-    x0 = max(0, (W - cw) // 2)
+    if ch > H or cw > W:
+        raise ValueError(
+            f"The crop size ({ch}, {cw}) is larger than the image ({H}, {W}). "
+            "Use a smaller crop or resize the image first."
+        )
+    y0 = (H - ch) // 2
+    x0 = (W - cw) // 2
     return img[:, y0:y0+ch, x0:x0+cw]
 
 
 def pad_chw(img, pad, value=0.0):
-    xp = backend.xp
-    img = _as_float_img(img)
+    """
+    Surround an image (C, H, W) with a constant value.
+
+    pad is the width on every side, or a tuple (top, bottom, left, right).
+    """
+    xp = backend.get_array_module(img)
     C, H, W = img.shape
     if isinstance(pad, int):
         pt = pb = pl = pr = pad
@@ -119,12 +210,38 @@ def pad_chw(img, pad, value=0.0):
     return out
 
 
+def _matrix_around_center(a, b, c, d, height, width, dx=0.0, dy=0.0):
+    """
+    Return the 2x3 matrix that applies [[a, b], [c, d]] around the center of an image.
+
+    It maps an output pixel p = (x, y) to the input point center + A (p - center) + (dx, dy).
+    The matrix is a list of floats: it has only six numbers, so the host computes it.
+    """
+    cx = (width - 1) / 2.0
+    cy = (height - 1) / 2.0
+    return [
+        [a, b, cx + dx - a*cx - b*cy],
+        [c, d, cy + dy - c*cx - d*cy],
+    ]
+
+
 def affine_chw(img, M, out_h=None, out_w=None, mode="bilinear", padding="zeros"):
     """
-    M: 2x3 mapping output -> input (pixel space)
+    Warp a floating-point image (C, H, W) with an affine map.
+
+    Args:
+        img (array): Image (C, H, W).
+        M (list or array): 2x3 matrix that maps an output pixel (x, y, 1) to the point (x, y)
+            of the input it is read from. An object therefore moves by the inverse map.
+        out_h, out_w (int, optional): Size of the output, by default that of the input.
+        mode, padding (str): See _grid_sample_chw.
+
+    Returns:
+        array: Image (C, out_h, out_w).
     """
-    xp = backend.xp
-    img = _as_float_img(img)
+    xp = backend.get_array_module(img)
+    # Plain floats keep the dtype of the coordinates and work with arrays on both devices.
+    M = backend.to_device(M, "cpu").tolist()
     C, H, W = img.shape
     if out_h is None:
         out_h = H
@@ -135,17 +252,20 @@ def affine_chw(img, M, out_h=None, out_w=None, mode="bilinear", padding="zeros")
     xs = xp.arange(int(out_w), dtype=img.dtype)
     yy, xx = xp.meshgrid(ys, xs, indexing="ij")
 
-    x_in = M[0,0]*xx + M[0,1]*yy + M[0,2]
-    y_in = M[1,0]*xx + M[1,1]*yy + M[1,2]
+    x_in = M[0][0]*xx + M[0][1]*yy + M[0][2]
+    y_in = M[1][0]*xx + M[1][1]*yy + M[1][2]
     return _grid_sample_chw(img, y_in, x_in, mode=mode, padding=padding)
 
 
 def perspective_chw(img, Hm, out_h=None, out_w=None, mode="bilinear", padding="zeros"):
     """
-    Hm: 3x3 homography mapping output -> input (pixel space)
+    Warp a floating-point image (C, H, W) with a homography.
+
+    Hm is a 3x3 matrix (list or array). With (u, v, s) = Hm (x, y, 1), the output pixel (x, y)
+    is read from the input point (u / s, v / s). The other arguments are those of affine_chw.
     """
-    xp = backend.xp
-    img = _as_float_img(img)
+    xp = backend.get_array_module(img)
+    Hm = backend.to_device(Hm, "cpu").tolist()
     C, H, W = img.shape
     if out_h is None:
         out_h = H
@@ -156,72 +276,196 @@ def perspective_chw(img, Hm, out_h=None, out_w=None, mode="bilinear", padding="z
     xs = xp.arange(int(out_w), dtype=img.dtype)
     yy, xx = xp.meshgrid(ys, xs, indexing="ij")
 
-    denom = Hm[2,0]*xx + Hm[2,1]*yy + Hm[2,2]
-    x_in = (Hm[0,0]*xx + Hm[0,1]*yy + Hm[0,2]) / denom
-    y_in = (Hm[1,0]*xx + Hm[1,1]*yy + Hm[1,2]) / denom
+    denom = Hm[2][0]*xx + Hm[2][1]*yy + Hm[2][2]
+    x_in = (Hm[0][0]*xx + Hm[0][1]*yy + Hm[0][2]) / denom
+    y_in = (Hm[1][0]*xx + Hm[1][1]*yy + Hm[1][2]) / denom
     return _grid_sample_chw(img, y_in, x_in, mode=mode, padding=padding)
 
 
 # homography helper (DLT)
-def _homography_from_4pts(dst_pts, src_pts, dtype):
-    xp = backend.xp
-    # dst_pts: (x,y) output, src_pts: (x,y) input
+def _homography_from_4pts(dst_pts, src_pts, dtype=np.float64):
+    """
+    Return the 3x3 homography that maps four output points to four input points.
+
+    Each pair (x, y) -> (u, v) gives two linear equations for the entries h of the matrix:
+        u = (h0 x + h1 y + h2) / (h6 x + h7 y + 1)
+        v = (h3 x + h4 y + h5) / (h6 x + h7 y + 1)
+    The system is only 8x8, so NumPy solves it on the host. It uses float64, because the
+    products x*u reach the square of the image size.
+
+    Args:
+        dst_pts, src_pts (list): Four pairs (x, y) of the output and (u, v) of the input.
+            No three points may lie on one line.
+        dtype (dtype): Dtype of the result.
+
+    Returns:
+        numpy.ndarray: Matrix (3, 3) with 1 in the last entry.
+    """
     A = []
     b = []
-    for (x, y), (u, v) in zip(dst_pts, src_pts):
+    for (x, y), (u, v) in zip(dst_pts, src_pts, strict=True):
         A.append([x, y, 1, 0, 0, 0, -x*u, -y*u])
         A.append([0, 0, 0, x, y, 1, -x*v, -y*v])
         b.append(u)
         b.append(v)
-    A = xp.asarray(A, dtype=dtype)
-    b = xp.asarray(b, dtype=dtype).reshape(-1, 1)
-
-    # solve A h = b
-    # h: (8,1), last element is 1
-    h = xp.linalg.solve(A, b).reshape(-1)
-    Hm = xp.asarray([[h[0], h[1], h[2]],
-                     [h[3], h[4], h[5]],
-                     [h[6], h[7], 1.0]], dtype=dtype)
-    return Hm
+    h = np.linalg.solve(np.array(A, dtype=np.float64), np.array(b, dtype=np.float64))
+    return np.append(h, 1.0).reshape(3, 3).astype(dtype)
 
 
-def _gaussian_kernel1d(sigma, radius, dtype):
-    xp = backend.xp
-    xs = xp.arange(-radius, radius + 1, dtype=dtype)
-    k = xp.exp(-(xs**2) / (2.0 * sigma * sigma))
-    k = k / xp.sum(k)
-    return k
+def _gaussian_kernel1d(sigma, radius):
+    """Return the weights exp(-x^2 / (2 sigma^2)) for |x| <= radius, with the sum 1 (NumPy)."""
+    xs = np.arange(-radius, radius + 1, dtype=np.float64)
+    k = np.exp(-(xs**2) / (2.0 * sigma * sigma))
+    return k / k.sum()
+
+
+def _reflect_pad(img, r, axis):
+    """
+    Extend an axis by r pixels on both sides with a mirror image that omits the edge pixel.
+
+    For [a, b, c] and r = 2 the result is [c, b, a, b, c, b, a]. If r reaches beyond the
+    image, the reflection goes on back and forth with the period 2(n - 1), as in np.pad.
+    An axis with one pixel repeats it. Every added value is a pixel of the image, so a blur
+    keeps a constant image constant.
+    """
+    xp = backend.get_array_module(img)
+    n = img.shape[axis]
+    period = max(1, 2 * (n - 1))
+    index = np.arange(-r, n + r) % period
+    index = np.minimum(index, period - index) if n > 1 else index  # 0, 1, .., n-1, .., 1
+    return xp.take(img, xp.asarray(index), axis=axis)
 
 
 def _conv1d_h(img, k):
-    xp = backend.xp
-    C, H, W = img.shape
-    r = int((k.shape[0] - 1) // 2)
-    pad = pad_chw(img, (0, 0, r, r), value=0.0)
-    out = xp.zeros_like(img)
-    for i in range(W):
-        window = pad[:, :, i:i+2*r+1]  # (C,H,K)
-        out[:, :, i] = xp.sum(window * k[None, None, :], axis=2)
+    """
+    Convolve the rows of (C, H, W) with an odd NumPy kernel. Borders are reflected.
+
+    Position i of the kernel multiplies the whole image shifted by i pixels:
+        out = sum_i k[i] * pad[:, :, i:i+W]
+    This takes 2r + 1 array operations, instead of one for each of the W columns.
+    """
+    W = img.shape[2]
+    pad = _reflect_pad(img, len(k) // 2, axis=2)
+    out = float(k[0]) * pad[:, :, :W]
+    for i in range(1, len(k)):
+        out += float(k[i]) * pad[:, :, i:i+W]
     return out
 
 
 def _conv1d_v(img, k):
-    xp = backend.xp
-    C, H, W = img.shape
-    r = int((k.shape[0] - 1) // 2)
-    pad = pad_chw(img, (r, r, 0, 0), value=0.0)
-    out = xp.zeros_like(img)
-    for i in range(H):
-        window = pad[:, i:i+2*r+1, :]  # (C,K,W)
-        out[:, i, :] = xp.sum(window * k[None, :, None], axis=1)
+    """Convolve the columns of (C, H, W) in the same way as _conv1d_h the rows."""
+    H = img.shape[1]
+    pad = _reflect_pad(img, len(k) // 2, axis=1)
+    out = float(k[0]) * pad[:, :H, :]
+    for i in range(1, len(k)):
+        out += float(k[i]) * pad[:, i:i+H, :]
     return out
+
+
+# ----------------------------
+# Label Helpers
+# ----------------------------
+
+def _one_hot_if_needed(y, num_classes=None):
+    """
+    Return labels that can be averaged, as mixup and cutmix do.
+
+    The mean of the class numbers 0 and 3 is close to class 1 or 2, which has nothing to do
+    with either image. The mean of their one-hot vectors is a probability of both classes.
+    The number of classes is never guessed: a batch does not have to contain the last class,
+    and batches would get vectors of different lengths.
+
+    Args:
+        y (array): Class numbers (N,), one-hot or soft labels (N, K). Without num_classes also
+            any other floating-point targets, e.g. of a regression.
+        num_classes (int, optional): Number of classes K. Required for integer labels.
+
+    Returns:
+        array: Labels in the backend dtype on the device of y: (N, K) with num_classes,
+        otherwise in the shape of y.
+
+    Raises:
+        ValueError: If y is an integer array and num_classes is None, if a class number is
+            outside [0, num_classes), or if y has another shape than described.
+    """
+    xp = backend.get_array_module(y)
+    y = xp.asarray(y)
+    is_float = y.dtype.kind == "f"
+    if num_classes is None:
+        if not is_float:
+            raise ValueError(
+                f"Labels of the dtype {y.dtype} cannot be mixed, because a mean of class "
+                "numbers is not a class. Pass num_classes, or floating-point one-hot labels."
+            )
+        return y.astype(backend.DTYPE, copy=False)
+
+    num_classes = int(num_classes)
+    if y.ndim == 2 and y.shape[1] == num_classes:
+        return y.astype(backend.DTYPE, copy=False)
+    if y.ndim != 1 or is_float:
+        raise ValueError(
+            f"With num_classes={num_classes}, labels must be integers of shape (N,) or "
+            f"vectors of shape (N, {num_classes}), got {y.dtype} of shape {y.shape}."
+        )
+    # Indexing would accept -1 as the last class, and CuPy any number.
+    for label in (int(y.min()), int(y.max())) if y.size else ():
+        if not 0 <= label < num_classes:
+            raise ValueError(
+                f"Class numbers must be in the range [0, {num_classes}), got {label}. "
+                "Correct the labels or num_classes."
+            )
+    return xp.eye(num_classes, dtype=backend.DTYPE)[y.astype(xp.int64)]
+
+
+# ----------------------------
+# Mixup Helpers
+# ----------------------------
+
+def _prepare_mix(X, Y, alpha, num_classes, to_float):
+    """Check the arguments of a mix and return the samples, after to_float, and the labels."""
+    if alpha < 0:
+        raise ValueError(f"alpha must be at least 0, got {alpha}")
+    Xd = X.data if isinstance(X, Tensor) else X
+    Yd = Y.data if isinstance(Y, Tensor) else Y
+    xp = backend.get_array_module(Xd, Yd)
+    return to_float(xp.asarray(Xd)), _one_hot_if_needed(xp.asarray(Yd), num_classes)
+
+
+def _like_input(out, original):
+    """Return a mixed array in the container of the input, and a Tensor on its device."""
+    if isinstance(original, Tensor):
+        return Tensor(out, requires_grad=False, device=original.device)
+    return out
+
+
+def _mixup(X, Y, alpha, num_classes, to_float):
+    """
+    Blend a batch with a random permutation of itself: lambda A + (1 - lambda) A[perm].
+
+    A stands for the samples X (N, ...) and for the labels Y, with the same lambda and perm.
+    to_float converts the samples to the backend dtype. See mixup_batch.
+    """
+    Xd, Yd = _prepare_mix(X, Y, alpha, num_classes, to_float)
+    if alpha > 0:
+        xp = backend.get_array_module(Xd)
+        lam = float(np.random.beta(alpha, alpha))
+        perm = xp.asarray(_permutation(Xd.shape[0]), dtype=xp.int64)
+        Xd = lam * Xd + (1 - lam) * Xd[perm]
+        Yd = lam * Yd + (1 - lam) * Yd[perm]
+    # alpha = 0 means lambda = 1. The formula would add 0 * X[perm], which is NaN where the
+    # other sample is NaN, so the batch is returned as it is.
+    return _like_input(Xd, X), _like_input(Yd, Y)
 
 
 # ----------------------------
 # Text Helpers
 # ----------------------------
 
-_WORD_RE = re.compile(r"\w+|[^\w\s]", re.UNICODE)  # words + punctuation tokens
+# A word is a run of letters and digits. An apostrophe or a hyphen between letters, and a dot or
+# a comma between digits, belong to it: "isn't", "state-of-the-art" and "3.14" are single words.
+_WORD = r"\w+(?:(?:['’-]|(?<=\d)[.,](?=\d))\w+)*"
+_WORD_RE = re.compile(_WORD)
+_TOKEN_RE = re.compile(rf"{_WORD}|\s+|[^\w\s]")  # every character is in exactly one token
 
 _KEY_NEIGHBORS = {
     "a": "qwsz", "s": "awedxz", "d": "serfcx", "f": "drtgvc", "g": "ftyhbv",
@@ -279,21 +523,26 @@ class WordNetSynonyms(SynonymProvider):
         self._cache = {}
         try:
             from nltk.corpus import wordnet as wn  # optional dependency
-        except Exception as e:
+        except ImportError as e:
             raise ImportError(
                 "WordNetSynonyms requires nltk and the WordNet corpus.\n"
-                "Install nltk and ensure wordnet data is available, or use synonyms='small'."
+                'Run pip install "lunarlearn[data]" or use the small synonym dictionary.'
             ) from e
         self.wn = wn
 
     def get(self, word_lower):
+        """Return unique lowercase synonyms, raising LookupError for a missing corpus."""
         if word_lower in self._cache:
             return self._cache[word_lower]
 
         out = []
         seen = set([word_lower])
 
-        for syn in self.wn.synsets(word_lower):
+        try:
+            synsets = self.wn.synsets(word_lower)
+        except LookupError as exc:
+            raise LookupError('Missing WordNet corpus. Run nltk.download("wordnet").') from exc
+        for syn in synsets:
             for lemma in syn.lemmas():
                 w = lemma.name().replace("_", " ").lower()
                 if self.keep_single_word and (" " in w):
@@ -329,61 +578,76 @@ def _resolve_synonyms(synonyms):
     raise TypeError("synonyms must be 'small', 'wordnet', a dict, or a SynonymProvider")
 
 
-def _rand():
-    xp = backend.xp
-    return float(xp.random.rand())
-
-
-def _randint(low, high=None):
-    xp = backend.xp
-    # xp.random.randint matches numpy/cupy
-    return int(xp.random.randint(int(low), int(high) if high is not None else None))
-
-
-def _choice(seq):
-    if len(seq) == 0:
-        raise ValueError("cannot choose from empty sequence")
-    return seq[_randint(0, len(seq))]
-
-
-def _permutation(n):
-    xp = backend.xp
-    # returns list of python ints; may transfer from GPU, but that's fine for token ops
-    p = xp.random.permutation(int(n))
-    try:
-        return [int(i) for i in p.tolist()]
-    except Exception:
-        # fallback: iterate
-        return [int(p[i]) for i in range(int(n))]
-
-
 def simple_word_tokenize(text):
-    return _WORD_RE.findall(text)
+    """
+    Split a text into words, runs of white space and single punctuation marks.
+
+    The tokens contain every character of the text, so simple_word_detokenize gives the same
+    text again. An apostrophe or a hyphen inside a word belongs to it, like the point in a
+    number: "isn't 3.14!" gives ["isn't", " ", "3.14", "!"].
+
+    Args:
+        text (str): Any text.
+
+    Returns:
+        list of str: Tokens in the order of the text.
+    """
+    return _TOKEN_RE.findall(text)
 
 
 def simple_word_detokenize(tokens):
-    # minimal detok: no space before punctuation
+    """
+    Join the tokens of simple_word_tokenize.
+
+    The spacing comes from the tokens. A space is added only between two tokens in a row that
+    both contain letters or digits: the tokenizer never returns such a pair, so one of them was
+    inserted.
+
+    Args:
+        tokens (list of str): Tokens, including those with white space.
+
+    Returns:
+        str: Text.
+    """
     out = []
-    for t in tokens:
-        if not out:
-            out.append(t)
-            continue
-        if re.match(r"[^\w\s]", t):  # punctuation token
-            out[-1] = out[-1] + t
-        else:
-            out.append(" " + t)
+    for i, token in enumerate(tokens):
+        # Not _is_word, because a synonym may have several words, e.g. "very quick".
+        if i > 0 and re.search(r"\w", token) and re.search(r"\w", tokens[i - 1]):
+            out.append(" ")
+        out.append(token)
     return "".join(out)
 
 
 def _is_word(tok):
-    return bool(re.match(r"^\w+$", tok))
+    return _WORD_RE.fullmatch(tok) is not None
 
 
-def _normalize_whitespace(s):
-    s = re.sub(r"[ \t]+", " ", s)
-    s = re.sub(r"\s+\n", "\n", s)
-    s = re.sub(r"\n\s+", "\n", s)
-    return s.strip()
+def _word_positions(tokens):
+    """Return the positions of the words in a list of tokens."""
+    return [i for i, token in enumerate(tokens) if _is_word(token)]
+
+
+def _delete_tokens(tokens, dropped):
+    """
+    Remove the words at the given positions, each with the white space on one side.
+
+    This is the space before the word, so that a comma or a bracket after it stays in place.
+    The space after it goes instead if there is none before it, e.g. at the start of the text,
+    or if the space before it is a line break.
+    """
+    out, skip_space = [], False
+    for i, token in enumerate(tokens):
+        if i in dropped:
+            space_after = i + 1 < len(tokens) and tokens[i + 1].isspace()
+            if out and out[-1].isspace() and not (space_after and "\n" in out[-1]):
+                out.pop()
+            else:
+                skip_space = True
+            continue
+        if not (skip_space and token.isspace()):
+            out.append(token)
+        skip_space = False
+    return out
 
 
 def _typo_char(c):
@@ -399,89 +663,92 @@ def _typo_char(c):
 # Tabular Helpers
 # ----------------------------
 
-def _is_xp_array(x):
-    return hasattr(x, "shape") and hasattr(x, "dtype")
-
-
 def _as_xp(x, dtype=None):
-    xp = backend.xp
-    if dtype is None:
-        dtype = backend.DTYPE
-    return xp.asarray(x, dtype=dtype)
+    """Return x as an array on its own device, by default in the backend dtype."""
+    xp = backend.get_array_module(x)
+    return xp.asarray(x, dtype=backend.DTYPE if dtype is None else dtype)
 
 
 def _ensure_2d(X):
-    xp = backend.xp
-    X = xp.asarray(X)
-    if X.ndim == 1:
-        X = X[None, :]
+    """Return the table X (N, F) as an array on its own device."""
+    X = backend.get_array_module(X).asarray(X)
     if X.ndim != 2:
-        raise ValueError("Expected X to have shape (N,F)")
+        raise ValueError(
+            f"Expected a table X with shape (N, F), got {X.shape}. "
+            "Use X[:, None] for N rows with one feature."
+        )
     return X
 
 
-def _one_hot_if_needed(y, num_classes=None, dtype=None):
-    xp = backend.xp
-    if dtype is None:
-        dtype = backend.DTYPE
-    y = xp.asarray(y)
-    if y.ndim == 1:
-        if num_classes is None:
-            num_classes = int(y.max()) + 1
-        oh = xp.eye(int(num_classes), dtype=dtype)[y.astype(xp.int64)]
-        return oh
-    return y.astype(dtype)
+def _ensure_row(x, dtype, owner):
+    """Return one row (F,) as an array on its own device."""
+    x = _as_xp(x, dtype)
+    if x.ndim != 1:
+        raise ValueError(f"{owner} expects one row x with shape (F,), got {x.shape}")
+    return x
 
 
-def _safe_std(X, axis=0, eps=1e-8):
-    xp = backend.xp
-    s = xp.std(X, axis=axis)
-    return xp.maximum(s, xp.asarray(eps, dtype=X.dtype))
+def _per_feature(values, name, x):
+    """
+    Return numbers kept on the host, one for all features or one per feature, for a row x (F,).
+
+    Without the check, three numbers would turn a row with one feature into three features.
+    """
+    if values.ndim > 1 or values.size not in (1, x.size):
+        raise ValueError(
+            f"{name} has the shape {values.shape} for a row with {x.size} features. "
+            "Pass one number, or one per feature."
+        )
+    return backend.get_array_module(x).asarray(values, dtype=x.dtype)
 
 
-def _unique_counts_1d(a):
-    xp = backend.xp
-    # works for ints/strings not supported; for categorical use encoded ints
-    a = xp.asarray(a)
-    u = xp.unique(a)
-    counts = xp.zeros((u.shape[0],), dtype=xp.int64)
-    for i in range(int(u.shape[0])):
-        counts[i] = xp.sum(a == u[i])
-    return u, counts
+# Largest number of elements in a temporary array of _neighbor_indices. Small blocks fit into the
+# cache of the CPU, and large ones keep the number of kernels low on the GPU.
+_CPU_BLOCK_SIZE = 2**18
+_GPU_BLOCK_SIZE = 2**22
 
 
 def _sample_indices_weighted(weights, n):
-    xp = backend.xp
-    # weights: (N,) nonnegative
-    w = xp.asarray(weights, dtype=backend.DTYPE)
-    w = xp.maximum(w, 0)
-    s = float(w.sum())
+    """
+    Draw n row numbers with replacement, with probabilities proportional to the weights (N,).
+
+    Negative weights count as 0. If all are 0, every row has the same chance. The numbers are
+    drawn on the host and returned as a NumPy array.
+    """
+    w = np.maximum(backend.to_device(weights, "cpu").astype(np.float64), 0)
+    s = w.sum()
     if s <= 0:
         # fallback uniform
-        return xp.random.randint(0, int(w.shape[0]), size=(int(n),))
-    p = w / s
-    # xp.random.choice supports p for numpy; cupy supports too in most builds
-    return xp.random.choice(int(w.shape[0]), size=(int(n),), replace=True, p=p)
+        return np.random.randint(0, len(w), size=int(n))
+    return np.random.choice(len(w), size=int(n), replace=True, p=w / s)
 
 
-def _knn_indices(A, k=5):
+def _neighbor_indices(A, B, k, own):
     """
-    KNN within A itself (A: (M,F)) using brute-force L2.
-    Returns neighbor indices (M,k) excluding self.
-    Playground-friendly, not speed-champion.
+    Return the k nearest rows of B (N, F) for every row of A (M, F), from the closest one.
+
+    Args:
+        A, B (array): Rows with finite numbers, on the same device.
+        k (int): Number of neighbours. There are at most N - 1.
+        own (array): Row numbers (M,) of A in B. A row is not its own neighbour. It is skipped
+            by its number, because another row at the same place has the distance 0 too.
+
+    Returns:
+        array: Row numbers in B with the shape (M, min(k, N - 1)). Of rows at the same distance
+        the one with the lower number comes first.
     """
-    xp = backend.xp
-    A = _ensure_2d(A)
-    M = int(A.shape[0])
-    # distances squared: (M,M)
-    # d(i,j) = ||Ai - Aj||^2
-    dif = A[:, None, :] - A[None, :, :]
-    d2 = xp.sum(dif * dif, axis=2)
-    # exclude self by setting diag to +inf
-    inf = xp.asarray(1e30, dtype=d2.dtype)
-    d2 = d2 + xp.eye(M, dtype=d2.dtype) * inf
-    nn = xp.argsort(d2, axis=1)[:, :int(k)]
-    return nn
+    xp = backend.get_array_module(A)
+    # distances squared: d(i,j) = ||Ai - Bj||^2. The differences would need an array (M, N, F),
+    # which can be larger than the memory, so they are computed for a block of rows at a time.
+    size = _GPU_BLOCK_SIZE if backend.device_of(A) == "gpu" else _CPU_BLOCK_SIZE
+    rows = max(1, size // max(1, B.size))
+    d2 = xp.empty((len(A), len(B)), dtype=A.dtype)
+    for i in range(0, len(A), rows):
+        dif = A[i:i+rows, None, :] - B[None, :, :]
+        dif *= dif
+        d2[i:i+rows] = dif.sum(axis=2)
+    d2[xp.arange(len(A)), own] = xp.inf
+    return xp.argsort(d2, axis=1, kind="stable")[:, :min(int(k), len(B) - 1)]
 
 
 # ----------------------------
@@ -492,13 +759,12 @@ def _ensure_ct(x):
     """
     Accepts (T,), (C,T). Returns (C,T).
     """
-    xp = backend.xp
-    x = xp.asarray(x)
+    x = backend.get_array_module(x).asarray(x)
     if x.ndim == 1:
         return x[None, :]
     if x.ndim == 2:
         return x
-    raise ValueError("Expected time series x to have shape (T,) or (C,T)")
+    raise ValueError(f"Expected a time series x with shape (T,) or (C, T), got {x.shape}")
 
 
 def _restore_shape(x_ct, original_ndim):
@@ -507,20 +773,20 @@ def _restore_shape(x_ct, original_ndim):
     return x_ct
 
 
-def _linspace(dtype, start, stop, num):
-    xp = backend.xp
-    return xp.linspace(dtype(type(start))(start), dtype(type(stop))(stop), int(num), dtype=dtype)
-
-
 def _interp1d_ct(x_ct, t_src, mode="linear"):
     """
-    x_ct: (C,T)
-    t_src: (Tout,) float indices in [0, T-1]
-    Returns: (C,Tout) sampled from x_ct
+    Read a series at the given times.
+
+    Args:
+        x_ct (array): Series (C, T).
+        t_src (array): Times (Tout,) in [0, T - 1], where point i of the series has the time i.
+        mode (str): "linear" or "nearest".
+
+    Returns:
+        array: Values (C, Tout).
     """
-    xp = backend.xp
-    C, T = x_ct.shape
-    Tout = int(t_src.shape[0])
+    xp = backend.get_array_module(x_ct)
+    T = x_ct.shape[1]
 
     if mode == "nearest":
         idx = xp.rint(t_src).astype(xp.int64)
@@ -541,20 +807,27 @@ def _interp1d_ct(x_ct, t_src, mode="linear"):
 
 def _smooth1d(v, k=9):
     """
-    Simple box smoothing. v: (T,) float
+    Return the moving average of a series: the mean of k points around each one.
+
+    The window of point i starts k // 2 points before it. The ends are extended by a mirror
+    image without the edge point, see _reflect_pad, so k may be larger than the series.
+
+    Args:
+        v (array): Series (T,), floating point.
+        k (int): Number of averaged points. k <= 1 changes nothing.
+
+    Returns:
+        array: Averages (T,) in the dtype of v and on its device.
     """
-    xp = backend.xp
+    xp = backend.get_array_module(v)
     T = int(v.shape[0])
     k = int(k)
     if k <= 1 or T < 2:
         return v
-    r = k // 2
-    # pad by reflection
-    left = v[1:r+1][::-1] if r > 0 else v[:0]
-    right = v[-r-1:-1][::-1] if r > 0 else v[:0]
-    p = xp.concatenate([left, v, right], axis=0)
-    # box filter
-    c = xp.cumsum(p, axis=0)
-    out = (c[k:] - c[:-k]) / float(k)
-    # out length: len(p)-k = T + 2r - k + 1 = T
-    return out.astype(v.dtype)
+    # k // 2 points before the series and k - 1 - k // 2 after it give T windows of k points,
+    # also for an even k, which needs one point less on the right.
+    p = _reflect_pad(v, k // 2, axis=0)[:T + k - 1]
+    # With c[i] = p[0] + .. + p[i-1], and so c[0] = 0, the sum of k points from i is
+    # c[i+k] - c[i]. Without the zero the first window would be missing.
+    c = xp.concatenate([xp.zeros(1, dtype=v.dtype), xp.cumsum(p)])  # (T + k,)
+    return (c[k:] - c[:-k]) / k

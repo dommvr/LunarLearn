@@ -1,7 +1,10 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.data.synthetic.utils import (_get_rng,
-                                             _pad_1d)
 
+from lunarlearn.data.synthetic.utils import (
+    _get_rng,
+    _pad_rows,
+    _to_active_device,
+    _check_counts,
+)
 
 
 def make_addition_seq2seq(
@@ -27,8 +30,15 @@ def make_addition_seq2seq(
       src: (N, Ts) int64
       tgt: (N, Tt) int64
       src_len, tgt_len: (N,) int64
+
+    The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
+    returned on the active device in int64.
+    random_state=None uses backend.SEED, and the global generator is not changed.
+
+    Raises:
+        ValueError: If n_samples or max_digits is smaller than 1.
     """
-    xp = backend.xp
+    _check_counts(n_samples=n_samples)
     rng = _get_rng(random_state)
 
     if max_digits < 1:
@@ -41,11 +51,6 @@ def make_addition_seq2seq(
     Ts = 2 * D + 4
     Tt = D + 3
 
-    src = xp.full((n_samples, Ts), pad_token, dtype=xp.int64)
-    tgt = xp.full((n_samples, Tt), pad_token, dtype=xp.int64)
-    src_len = xp.empty((n_samples,), dtype=xp.int64)
-    tgt_len = xp.empty((n_samples,), dtype=xp.int64)
-
     def enc_num(n):
         # no leading zeros (unless n == 0)
         s = str(int(n))
@@ -53,20 +58,15 @@ def make_addition_seq2seq(
 
     max_n = 10 ** D - 1
 
-    for i in range(n_samples):
-        a = int(rng.randint(0, max_n + 1))
-        b = int(rng.randint(0, max_n + 1))
-        c = a + b
+    # One call draws the same numbers as two calls per sample.
+    pairs = rng.randint(0, max_n + 1, size=(n_samples, 2)).tolist()
 
-        src_seq = [bos_token] + enc_num(a) + [plus_token] + enc_num(b) + [eq_token] + [eos_token]
-        tgt_seq = [bos_token] + enc_num(c) + [eos_token]
+    src_rows = []
+    tgt_rows = []
+    for a, b in pairs:
+        src_rows.append([bos_token] + enc_num(a) + [plus_token] + enc_num(b) + [eq_token] + [eos_token])
+        tgt_rows.append([bos_token] + enc_num(a + b) + [eos_token])
 
-        psrc, ns = _pad_1d(src_seq, Ts, pad_token)
-        ptgt, nt = _pad_1d(tgt_seq, Tt, pad_token)
-
-        src[i] = xp.asarray(psrc, dtype=xp.int64)
-        tgt[i] = xp.asarray(ptgt, dtype=xp.int64)
-        src_len[i] = ns
-        tgt_len[i] = nt
-
-    return src, tgt, src_len, tgt_len
+    src, src_len = _pad_rows(src_rows, Ts, pad_token)
+    tgt, tgt_len = _pad_rows(tgt_rows, Tt, pad_token)
+    return _to_active_device((src, tgt, src_len, tgt_len))

@@ -725,6 +725,20 @@ REGISTRY = (
         kwargs={"n_components": 2, "reg_covar": 0.1, "max_iter": 5},
         methods=("predict", "predict_proba", "score_samples"),
     ),
+    Contract(
+        "DBSCAN",
+        "cluster.DBSCAN",
+        CLUSTERING,
+        _X / [2.0, 30.0, 0.5],
+        # Two clusters and a point of noise.
+        kwargs={"eps": 1.6, "min_samples": 2},
+        methods=("fit_predict",),
+        # There is no predict (test_dbscan.py), and fit_predict replaces the fitted model, so it
+        # needs no fit before and accepts another number of features or device.
+        skip=frozenset(
+            {"check_not_fitted", "check_feature_count", "check_fit_predict", "check_model_device"}
+        ),
+    ),
     _decomposition("PCA"),
     _decomposition("IncrementalPCA"),
     Contract(

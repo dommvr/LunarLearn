@@ -62,6 +62,8 @@ def gpu_amp(lunar, gpu, amp):
     ("matmul", "float32", "float16", "float16"),
     ("multiply", "float32", "float16", "float16"),
     ("exp", "float16", "float32", "float32"),
+    ("sin", "float16", "float32", "float32"),
+    ("cos", "float16", "float32", "float32"),
     ("divide", "float16", "float32", "float32"),
     pytest.param("sum", "float16", "float32", "float32"),
     pytest.param("softmax", "float16", "float32", "float32"),
@@ -83,6 +85,23 @@ def test_dispatch_compute_and_return_types(lunar, gpu_amp, name, source, compute
     out.backward()
     assert x.grad.dtype == np.dtype(source)
     assert x.grad.item() == 1
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("name", ["sin", "cos"])
+def test_trigonometric_functions_keep_the_phase(lunar, gpu_amp, name):
+    # Near 1000 neighboring float16 numbers differ by 0.5 rad, so the result must stay float32
+    # and the policy must never cast the angle down.
+    values = np.array([1000.3, -513.7], dtype=np.float32)
+    x, ref = lunar.Tensor(values, requires_grad=True), to_torch(values, requires_grad=True)
+    with gpu_amp.autocast():
+        out = getattr(lunar.ops, name)(x)
+    expected = getattr(torch, name)(ref)
+    out.backward(lunar.ops.ones_like(out).data)
+    expected.sum().backward()
+    assert out.dtype == np.float32
+    assert_close_torch(out, expected)
+    assert_close_torch(x.grad, ref.grad)
 
 
 @pytest.mark.gpu

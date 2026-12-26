@@ -1,6 +1,7 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import (
-    ClassifierMixin, Estimator, _check_fitted, _check_X, _check_X_y, _encode_labels,
+    ClassifierMixin, Estimator, _check_finite_state, _check_fitted, _check_X, _check_X_y,
+    _encode_labels,
 )
 from lunarlearn.ml.naive_bayes.utils import _class_members, _posterior, _smoothing
 from lunarlearn.core import Tensor
@@ -88,7 +89,8 @@ class MultinomialNB(Estimator, ClassifierMixin):
         ------
         ValueError
             If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ,
-            if labels are fractional, if a feature is negative, or if alpha < 0.
+            if labels are fractional, if a feature is negative, if alpha < 0, or if the sums of
+            the features are too large, so that a log probability is NaN or infinity.
         RuntimeError
             If the data are on another device than the active backend.
         """
@@ -100,7 +102,12 @@ class MultinomialNB(Estimator, ClassifierMixin):
         Y, counts = _class_members(codes, len(classes))
 
         smoothed = Y.T @ X + alpha  # (C, F), all entries > 0
-        self.feature_log_prob_ = xp.log(smoothed / smoothed.sum(axis=1, keepdims=True))
+        # log(a / b) = log(a) - log(b), but a / b can be too small for the dtype: without smoothing
+        # an absent feature gives 1e-10 / 1e30, which is 0 in float32, although its log is -92.
+        log_prob = xp.log(smoothed) - xp.log(smoothed.sum(axis=1, keepdims=True))
+        _check_finite_state(self, feature_log_prob_=log_prob)
+
+        self.feature_log_prob_ = log_prob
         self.class_log_prior_ = xp.log(counts / len(X) + self.eps)
         self.classes_ = classes
         return self

@@ -22,7 +22,7 @@ To nie jest zamiennik PyTorcha. Nie dodawaj funkcji „na zapas”.
 - **`docs/PLAN.md`** — fazy, zadania i prompty. Wykonuj tylko zadanie, które dostałeś.
 - **`docs/plans/<ID>.md`** — zaakceptowane plany zadań [PLAN], przekazywane między agentami (sekcja 8).
   Format i cykl życia: `docs/plans/README.md`.
-- **`docs/archive/F0-F1.md`**, **`docs/archive/F2.md`**, **`docs/archive/F3.md`** i **`docs/archive/F4.md`** — zamknięte wpisy z F0–F4: weryfikacje, naprawione K, rozpatrzone Z i stare prompty.
+- **`docs/archive/F0-F1.md`**, **`docs/archive/F2.md`**, **`docs/archive/F3.md`**, **`docs/archive/F4.md`**, **`docs/archive/F5.md`** i **`docs/archive/F6.md`** — zamknięte wpisy z F0–F6: weryfikacje, naprawione K, rozpatrzone Z i stare prompty.
   Nie czytaj ich na starcie. Wyszukaj w nich konkretny numer, gdy prompt albo wpis do niego odsyła.
 - **`docs/REMOTE_GPU.md`** — zdalne GPU (RTX 4090 na RunPod): kroki właściciela i działanie `scripts/remote_gpu.py`.
   Zasady dla agenta są w §4.1.
@@ -140,6 +140,29 @@ python scripts/remote_gpu.py stop F3.13-amp
 - Na podzie wyrocznia PyTorch też jest w wersji CPU, a TF32 jest wyłączone (`CUPY_TF32=0`). Wyniki float32 mieszczą się więc
   w tych samych tolerancjach. `--basetemp` nie jest tam potrzebne.
 
+### 4.2. Skrypty i tempo pracy (D-191)
+
+Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarlearn`. Opcje i format plików: `--help`.
+
+- `python scripts/check.py quick <testy zmienianych modułów> --gpu` w trakcie pracy, przed commitem pośrednim i przed pełną kontrolą. Sprawdza też ruffa.
+  Opcja `--slow` dodaje wolne testy CPU z tych ścieżek. Pierwsze wiersze wyniku podają ścieżkę Pythona ze środowiska `lunarlearn` i katalog logów, więc nie szukaj ich osobno.
+- `python scripts/check.py full` (CPU, wolne CPU, GPU, ruff; ok. 5–6 min, w tle) **raz, na końcu zadania**, na ostatecznym kodzie, przed ostatnim commitem z kodem (D-195).
+  Wyjątek: zmiana w `core/`, `amp/` lub `Trainer` wymaga pełnej kontroli przed każdym commitem z kodem biblioteki. Gdy pełna kontrola wykryje błąd z wcześniejszego commita, napraw go
+  w nowym commicie i powtórz ją. Kod 3 oznacza, że testy GPU się nie wykonały: to nie jest sukces.
+  Nie powtarzaj jej, gdy potem zmieniły się tylko pliki `test_*.py`: wystarczy `check.py quick <te pliki> --gpu`, z `--slow`, jeśli mają wolne testy (D-197). Zmiana w `conftest.py`,
+  pomocnikach testów, `lunarlearn/`, `scripts/` lub `pyproject.toml` wymaga powtórzenia całości. W STATUS.md podaj wynik obu przebiegów.
+  Gdy całe zadanie zmienia tylko `scripts/`, `tests/scripts/` i dokumenty, zamiast pełnej kontroli wystarczy `check.py quick tests/scripts --slow` (D-202): innych testów te pliki nie dotyczą.
+- `python scripts/mutate.py uszkodzenia.toml` do kontroli czułości (§5 pkt 10). Wykryciem jest tylko wynik `detected`.
+  Przy każdym uszkodzeniu wpisz w `tests` plik testów, który powinien je wykryć, a na górze listy cały katalog. Katalog uruchomi się wtedy tylko dla uszkodzeń, których ten plik nie wykrył (D-197).
+  Uruchom w tle i w tym czasie pracuj dalej, np. nad wpisem do STATUS.md albo sondami poza repo. To samo dotyczy pełnej kontroli.
+  `mutate.py` i `check.py full` nie działają jednocześnie: drugi kończy się kodem 2. Najpierw dokończ kontrolę czułości i poprawki testów, potem uruchom pełną kontrolę.
+- `python scripts/context.py status:1/intro plan:F7.1 plan:5.1 --refs` albo `K-829..K-834` wypisuje całe sekcje i wpisy zamiast szukania numerów linii.
+- `python scripts/compare.py HEAD przypadki.py [--device gpu]` mierzy czas i zgodność bitową (§6.1a), najwyżej 5 min. Uruchom w tle, z przypadkami po 1–50 ms. Nic innego nie może wtedy działać.
+- Z dużych dokumentów czytaj wskazane fragmenty, ale zmienianą funkcję i jej wywołania w całości.
+- Niezależne odczyty i wyszukiwania wysyłaj równolegle. Na przebieg w tle czekaj na powiadomienie, nie w pętli `sleep`.
+- Nie powtarzaj testów, jeśli od ostatniego przebiegu nie zmienił się kod, testy ani skrypty. Commit samych dokumentów korzysta z ostatniego przebiegu.
+- Gdy skrypt zawiedzie albo wynik budzi wątpliwości, użyj zwykłego polecenia (np. `pytest`) i zgłoś problem w raporcie.
+
 ## 5. Zasady testowania (najważniejsza sekcja)
 
 1. **Nie zmieniaj testów po to, żeby przeszły.** Nie luzuj tolerancji, nie dodawaj `skip`/`xfail`,
@@ -196,6 +219,8 @@ python scripts/remote_gpu.py stop F3.13-amp
   a dla zbiorów danych `pillow`, `scipy`, `nltk` (extra `data`, D-059).
   Nie dodawaj innych bez zgody właściciela. Zależności opcjonalne importuj leniwie (wewnątrz funkcji
   albo `try/except ImportError` z czytelnym błędem przy użyciu) — biblioteka musi się importować bez nich.
+- **Sumy kontrolne i adresy plików** (D-204). Sumę albo adres wpisywane do kodu sprawdź pełnym pobraniem i policz sumę z pobranego pliku. Nie przepisuj ich z pamięci ani z innego projektu
+  bez sprawdzenia. Jeśli plik jest za duży, zapisz w STATUS.md, że suma jest niesprawdzona, i podaj jej źródło (K-887: zła suma zablokowała działający loader).
 - **Ruff.** Nie zwiększaj liczby problemów `ruff check` w plikach, które zmieniasz; nowe pliki mają być
   czyste. Istniejących problemów poza zakresem nie poprawiaj masowo (np. `--fix`) — część (F841, F821)
   może wskazywać błędy, które mają ujawnić testy; podejrzane miejsca zapisz jako K.
@@ -235,7 +260,7 @@ W zadaniach N, T+N, F i E przyspiesz też kod, którego dotyczy zadanie, jeśli 
 - **Granice.** Zmiana jest lokalna, nie rusza publicznego API ani testów, a kod zostaje co najmniej tak samo czytelny. Komentarz wyjaśnia matematykę
   i to, dlaczego tak jest szybciej. Zachowaj wybór przy remisach, kolejność losowań i przypadki brzegowe. Różnice zaokrągleń są dozwolone
   w tolerancji testów. Sprawdź też pamięć: jedna duża operacja nie może tworzyć tablicy, która nie zmieści się przy realnych danych.
-- **Pomiar** przed i po, na CPU i GPU, skryptem poza repo (mediana z kilku powtórzeń, na GPU z synchronizacją). Zmiana zostaje, gdy na CPU albo GPU
+- **Pomiar** przed i po, na CPU i GPU, przez `scripts/compare.py` (wiele procesów na wersję, bo jeden myli, D-192). Liczy się tylko różnica oznaczona `clear` w dwóch zgodnych przebiegach (D-195). Zmiana zostaje, gdy na CPU albo GPU
   skraca czas o co najmniej ok. 20%, a na drugim urządzeniu nie wydłuża go o ponad 3%. Tabelę przed/po z urządzeniem i wersją kodu zapisz w STATUS.md. Bez zysku cofnij zmianę i zapisz to jednym zdaniem.
 - **Zapisz jako `Z-xxx`, zamiast robić:** zmianę wielu plików lub struktury klas, własne kernele (F8), zmianę wyników przy tym samym ziarnie
   oraz optymalizacje w `core/`, `amp/` i `Trainer`, których prompt nie wymienia (od nich zależy cała biblioteka, a zmierzyło je F4.10).
@@ -265,10 +290,10 @@ Wszystko, co trafia do kodu, jest **po angielsku**: docstringi, komentarze, komu
 ## 7. Koniec zadania — obowiązkowy raport
 
 Zanim skończysz:
-1. Uruchom szybkie testy (`pytest -n 4 --dist loadfile` albo `pytest`, §4) i `ruff check`. Podaj wynik (liczby passed/failed/xfailed).
+1. Uruchom `python scripts/check.py full` (§4.2, tam też wyjątek dla samych skryptów) albo osobno szybkie testy (`pytest -n 4 --dist loadfile`, §4), testy GPU i `ruff check`. Podaj wynik (liczby passed/failed/xfailed).
    Zadanie N albo T+N, które zmienia rdzeń (`core/`, `amp/`) albo `Trainer`, oraz każdy przegląd C uruchamia też wszystkie wolne testy CPU:
    `pytest -m "slow and not gpu and not network"` (ok. 2 min, D-141). Domyślny zestaw ich nie obejmuje, a K-656 wykryły tylko one.
-2. Zaktualizuj `docs/STATUS.md`: §1 (następne zadanie), poziomy modułów, zamknięte/nowe `K-xxx`,
+2. Zaktualizuj `docs/STATUS.md`: §1 (następne zadanie; w wierszu „Testy” zastąp stary wynik nowym, a stary przenieś do „Wcześniejsze wyniki testów” na końcu §1), poziomy modułów, zamknięte/nowe `K-xxx`,
    dziennik decyzji, pytania do właściciela (§4.2, `Q-xxx`) oraz **sugestie zmian planu (§8, `Z-xxx`)**,
    np. „zadanie F3.2 jest za duże — podzielić na…”, „wzorzec błędu X powtarza się w 20 plikach — warto zrobić
    jedno zadanie mechaniczne”. Sugestię, która dotyczy następnego zadania, oznacz statusem `pilna`.

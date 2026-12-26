@@ -1,9 +1,9 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import (
-    Estimator, RegressorMixin, _check_fitted, _check_X, _check_X_y,
+    Estimator, RegressorMixin, _check_finite_state, _check_fitted, _check_X, _check_X_y,
 )
 from lunarlearn.core import Tensor
-from lunarlearn.ml.linear.utils import _center, _diagonal_penalty
+from lunarlearn.ml.linear.utils import _center, _diagonal_penalty, _scale_tiny_columns
 
 
 
@@ -66,7 +66,8 @@ class LinearRegression(Estimator, RegressorMixin):
         Raises
         ------
         ValueError
-            If X or y has a wrong shape, no data, or NaN or infinity, or their lengths differ.
+            If X or y has a wrong shape, no data, or NaN or infinity, or their lengths differ, or
+            if the weights or the intercept come out as NaN or infinity.
         RuntimeError
             If X or y is on another device than the active backend.
         """
@@ -75,6 +76,8 @@ class LinearRegression(Estimator, RegressorMixin):
             X_arr, y_arr = _check_X_y(X, y)
             X_arr, y_arr, X_mean, y_mean = _center(X_arr, y_arr, self.fit_intercept)
 
+            X_arr, factors = _scale_tiny_columns(X_arr)
+
             # Closed form: w = (X^T X)^-1 X^T y
             XtX = X_arr.T @ X_arr
             Xty = X_arr.T @ y_arr
@@ -82,10 +85,12 @@ class LinearRegression(Estimator, RegressorMixin):
             # Add tiny regularization to avoid singular matrix issues
             XtX = XtX + xp.diag(_diagonal_penalty(XtX, 0.0, eps))
 
-            w = xp.linalg.solve(XtX, Xty)
+            w = xp.linalg.solve(XtX, Xty) * factors
 
             # The best intercept for these weights, see _center.
             intercept = y_mean - X_mean @ w
+            # Infinite squares can also give finite, but wrong weights: x^T y / inf = 0.
+            _check_finite_state(self, coef_=w, intercept_=intercept, XtX=XtX)
             self.coef_ = Tensor._from_result(w)
             self.intercept_ = Tensor._from_result(intercept)
 

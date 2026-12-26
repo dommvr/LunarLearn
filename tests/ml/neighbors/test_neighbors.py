@@ -116,6 +116,61 @@ def test_float32_finds_the_same_neighbors(lunar, device, name, offset):
     np.testing.assert_allclose(_output(model, points, method), expected, rtol=0, atol=1e-6)
 
 
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("name", [CLASSIFIER, REGRESSOR])
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("scale", [1.0, 1e-25, 1e19, 1e20, 1e30])
+def test_float32_in_other_units(lunar, scale, device, name):
+    # A unit does not change the order of the distances, but their squares leave the range of
+    # float32 for features above 1e19 or below 1e-22.
+    X, points, y = _data()
+    X, points = single_precision(scale * X), single_precision(scale * points)
+    method = "predict"
+    if name == CLASSIFIER:
+        expected, method = sk.KNeighborsClassifier().fit(X, y), "predict_proba"
+    else:
+        y = np.random.default_rng(1).normal(size=_N)
+        expected = sk.KNeighborsRegressor().fit(X, y)
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    model = _fit(name, X, y, 5)
+    # The mean alone is a query much smaller than the training data.
+    for values in (points, X, X.mean(axis=0, keepdims=True)):
+        np.testing.assert_allclose(
+            _output(model, values, method), getattr(expected, method)(values), rtol=0, atol=1e-6
+        )
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("far", [1e12, 1e25, 1e37])
+def test_far_query_does_not_change_the_others(lunar, far, device):
+    # One factor for the whole batch, chosen for the far query, would turn the squares of the
+    # other ones into 0.
+    X, points, _ = _data()
+    expected = _neighbors(X, points, 5) / 5
+    if device == "gpu":
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    model = _fit(CLASSIFIER, X, np.arange(_N), 5)
+    actual = _output(model, np.concatenate([far * points[:1], points]), "predict_proba")
+    np.testing.assert_allclose(actual[1:], expected, rtol=0, atol=1e-6)
+    assert actual[0].sum() == pytest.approx(1)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize(("train", "query"), [(1.0, 1e25), (1e-20, 1e30), (0.0, 1e10)])
+def test_query_much_larger_than_the_training_data(lunar, train, query):
+    # All samples are then equally far, so any of them can be chosen. NumPy reports infinity in
+    # the distances as a warning.
+    X, points, _ = _data()
+    lunar.set_dtype("float32")
+    model = _fit(CLASSIFIER, train * X, np.arange(_N), 5)
+    probabilities = _output(model, query * points, "predict_proba")
+    np.testing.assert_allclose(probabilities.sum(axis=1), 1, rtol=1e-6)
+
+
 @pytest.mark.parametrize("name", [CLASSIFIER, REGRESSOR])
 @pytest.mark.parametrize("n_neighbors", [0, -2, _N + 1])
 def test_wrong_n_neighbors(lunar, name, n_neighbors):

@@ -1,5 +1,7 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, RegressorMixin, _check_fitted, _check_X, _check_X_y
+from lunarlearn.ml.base import (
+    Estimator, RegressorMixin, _check_finite_state, _check_fitted, _check_X, _check_X_y,
+)
 from lunarlearn.core import Tensor
 
 
@@ -92,7 +94,8 @@ class LinearSVR(Estimator, RegressorMixin):
         Raises
         ------
         ValueError
-            If X or y has a wrong shape, no data, or NaN or infinity, or if their lengths differ.
+            If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ, or
+            if the training diverges, so that the weights become NaN or infinity.
         RuntimeError
             If the data are on another device than the active backend.
         """
@@ -117,6 +120,7 @@ class LinearSVR(Estimator, RegressorMixin):
             if self.fit_intercept:
                 b -= lr * grad_f.sum() / n_samples
 
+        _check_finite_state(self, coef_=w, intercept_=b)
         self.coef_ = w
         self.intercept_ = float(b)
         self.n_features_ = n_features

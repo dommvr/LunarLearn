@@ -3,7 +3,11 @@ import math
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 from lunarlearn.ml.base import ClassifierMixin, Estimator, _check_X_y, _encode_labels
-from lunarlearn.ml.ensemble.utils import _check_model_and_X, _tree_predictions
+from lunarlearn.ml.ensemble.utils import (
+    _check_model_and_X,
+    _tree_predictions,
+    _weighted_importances,
+)
 from lunarlearn.ml.tree import DecisionTreeClassifier
 
 
@@ -55,6 +59,9 @@ class AdaBoostClassifier(Estimator, ClassifierMixin):
         The weights alpha.
     estimator_errors_ : array of shape (len(estimators_),)
         The weighted errors e.
+    feature_importances_ : array of shape (n_features,)
+        Mean of the importances of the trees, weighted by estimator_weights_. The sum is 1 if
+        every tree has a useful split.
     classes_ : array of shape (n_classes,)
         Sorted distinct labels.
     n_classes_ : int
@@ -82,6 +89,7 @@ class AdaBoostClassifier(Estimator, ClassifierMixin):
         self.estimators_: list[DecisionTreeClassifier] | None = None
         self.estimator_weights_ = None  # xp.ndarray shape (M,)
         self.estimator_errors_ = None  # xp.ndarray shape (M,)
+        self.feature_importances_ = None  # xp.ndarray shape (d,)
 
     def fit(self, X: Tensor, y: Tensor):
         """
@@ -158,6 +166,7 @@ class AdaBoostClassifier(Estimator, ClassifierMixin):
         self.estimators_ = estimators
         self.estimator_weights_ = xp.asarray(tree_weights, dtype=backend.DTYPE)
         self.estimator_errors_ = xp.asarray(errors, dtype=backend.DTYPE)
+        self.feature_importances_ = _weighted_importances(estimators, tree_weights)
         return self
 
     def predict_proba(self, X: Tensor) -> Tensor:

@@ -2,8 +2,8 @@ import math
 
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import (
-    ClassifierMixin, Estimator, _check_fitted, _check_X, _check_X_y, _column_mean,
-    _encode_labels,
+    ClassifierMixin, Estimator, _check_finite_state, _check_fitted, _check_X, _check_X_y,
+    _column_mean, _encode_labels,
 )
 from lunarlearn.ml.naive_bayes.utils import _class_members, _posterior
 from lunarlearn.core import Tensor
@@ -100,7 +100,8 @@ class GaussianNB(Estimator, ClassifierMixin):
         ------
         ValueError
             If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ,
-            or if labels are fractional.
+            if labels are fractional, or if a mean or variance comes out as NaN or infinity. A
+            variance of 0 is not an error, see the notes of the class.
         RuntimeError
             If the data are on another device than the active backend.
         """
@@ -122,8 +123,12 @@ class GaussianNB(Estimator, ClassifierMixin):
         prior = counts / len(X)
         total_var = prior @ (var + shift ** 2)  # (d,)
 
-        self.theta_ = mean + shift
-        self.var_ = var + self.eps * total_var.max()
+        theta = mean + shift
+        var += self.eps * total_var.max()
+        _check_finite_state(self, theta_=theta, var_=var)
+
+        self.theta_ = theta
+        self.var_ = var
         self.class_prior_ = prior
         self.classes_ = classes
         return self

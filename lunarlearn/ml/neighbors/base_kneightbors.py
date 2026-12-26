@@ -1,8 +1,13 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import (
-    Estimator, _check_fitted, _check_X, _check_X_y, _column_mean, _squared_distances,
+    Estimator, _check_fitted, _check_X, _check_X_y, _column_mean, _power_of_two,
+    _squared_distances,
 )
 from lunarlearn.core import Tensor
+
+# A query farther than 2**53 times the size of the training data is equally far from all samples
+# even in float64, where the relative precision is 2**-53.
+_FAR_EXPONENT = 53
 
 
 
@@ -39,6 +44,10 @@ class BaseKNeighbors(Estimator):
     The distances are accurate relative to the spread of the training data and not to the size of
     the numbers, so a common offset of all samples does no harm. In float32 neighbors that are
     closer to each other than about 1e-3 of this spread can be mixed up.
+
+    The unit of the features does not matter, also if the squares of the features are outside of
+    the range of the dtype. From a query much farther away than the size of the training data all
+    samples are equally far.
     """
 
     def __init__(self, n_neighbors: int = 5):
@@ -90,6 +99,36 @@ class BaseKNeighbors(Estimator):
         self._store(X, Tensor(y))  # the constructor copies y
         return self
 
+    @staticmethod
+    def _scale(X, X_train):
+        """
+        Divide queries and training data by a power of two near the largest training value.
+
+        In float32 the square of 1e20 is infinite and the square of 1e-25 is 0. All distances would
+        then be equal or NaN. A common factor does not change the order of the distances, and a
+        power of two changes only the exponents of the numbers, so there is no new rounding.
+
+        A query can be much larger than the training data. It is moved closer along its direction,
+        to about 2^53 times the size of the training data. A common factor chosen for this query
+        would turn the squares of all other queries into 0.
+
+        Parameters
+        ----------
+        X : array of shape (n_queries, d)
+        X_train : array of shape (n_samples, d)
+            Both minus the mean of the training data.
+
+        Returns
+        -------
+        X, X_train : arrays of the same shapes
+        """
+        xp = backend.xp
+        # |x| <= max = m * 2^exponent with 1/2 <= m < 1
+        _, exponent = xp.frexp(xp.abs(X_train).max())
+        _, query_exponents = xp.frexp(xp.abs(X).max(axis=1, keepdims=True))  # (n_queries, 1)
+        query_exponents = xp.maximum(exponent, query_exponents - _FAR_EXPONENT)
+        return X * _power_of_two(-query_exponents), X_train * _power_of_two(-exponent)
+
     def _kneighbors_indices(self, X: Tensor):
         """
         Return the indices of the nearest training samples of every query.
@@ -111,7 +150,7 @@ class BaseKNeighbors(Estimator):
         self._check_n_neighbors(len(X_train))  # the attribute can change after fit
 
         X = _check_X(X, X_train.shape[1]) - self.mean_
-        dist_sq = _squared_distances(X, X_train)  # (n_queries, n_samples)
+        dist_sq = _squared_distances(*self._scale(X, X_train))  # (n_queries, n_samples)
 
         # The square root does not change the order, so it is not needed. argpartition puts the k
         # smallest numbers first, without sorting all of them.

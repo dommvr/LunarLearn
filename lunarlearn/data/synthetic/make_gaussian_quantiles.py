@@ -1,6 +1,12 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.data.synthetic.utils import _get_rng
+import numpy as np
 
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.data.synthetic.utils import (
+    _get_rng,
+    _to_active_device,
+    _check_counts,
+    _check_deviations,
+)
 
 
 def make_gaussian_quantiles(
@@ -20,10 +26,19 @@ def make_gaussian_quantiles(
 
     Returns:
         X: (n_samples, n_features), y: (n_samples,)
+
+    The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
+    returned on the active device: floats in `dtype` (backend.DTYPE by default), integers in int64.
+    random_state=None uses backend.SEED, and the global generator is not changed.
+
+    Raises:
+        ValueError: For a wrong number of samples, a negative deviation, n_features < 1, or
+            n_classes < 2.
     """
-    xp = backend.xp
     if dtype is None:
         dtype = backend.DTYPE
+    _check_counts(n_samples=n_samples)
+    _check_deviations(noise=noise)
     if n_features < 1:
         raise ValueError("n_features must be >= 1")
     if n_classes < 2:
@@ -37,16 +52,16 @@ def make_gaussian_quantiles(
     if elliptical:
         A = rng.normal(0.0, 1.0, size=(n_features, n_features)).astype(dtype)
         # Make it a bit better-conditioned by nudging diagonal
-        A = A + (0.5 * xp.eye(n_features, dtype=dtype))
+        A = A + (0.5 * np.eye(n_features, dtype=dtype))
         X = X @ A
 
     if noise and noise > 0:
         X = X + rng.normal(0.0, noise, size=X.shape).astype(dtype)
 
-    s = xp.sum(X * X, axis=1)  # squared radius, shape (n_samples,)
+    s = np.sum(X * X, axis=1)  # squared radius, shape (n_samples,)
 
-    # Compute thresholds at quantiles without relying on xp.quantile quirks:
-    s_sorted = xp.sort(s)
+    # Compute thresholds at quantiles without relying on np.quantile quirks:
+    s_sorted = np.sort(s)
     # thresholds for k=1..n_classes-1 at k/n_classes
     thresholds = []
     for k in range(1, n_classes):
@@ -54,17 +69,17 @@ def make_gaussian_quantiles(
         pos = int(q * (n_samples - 1))
         thresholds.append(s_sorted[pos])
 
-    thresholds = xp.asarray(thresholds, dtype=dtype)
+    thresholds = np.asarray(thresholds, dtype=dtype)
 
     # Digitize manually: count how many thresholds s exceeds
     # y = number of thresholds where s > thr
-    y = xp.zeros((n_samples,), dtype=xp.int64)
+    y = np.zeros((n_samples,), dtype=np.int64)
     for thr in thresholds:
-        y = y + (s > thr).astype(xp.int64)
+        y = y + (s > thr).astype(np.int64)
 
     if shuffle:
         perm = rng.permutation(n_samples)
         X = X[perm]
         y = y[perm]
 
-    return X.astype(dtype), y
+    return _to_active_device((X.astype(dtype), y))

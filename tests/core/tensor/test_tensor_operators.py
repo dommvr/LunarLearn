@@ -10,7 +10,7 @@ from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, check_grad, to_torch
 
 
-@pytest.mark.parametrize("name", ["exp", "log", "sqrt", "tanh", "multiply", "abs"])
+@pytest.mark.parametrize("name", ["exp", "log", "sin", "cos", "sqrt", "tanh", "multiply", "abs"])
 def test_complex_forward_without_grad(lunar, name):
     args = [np.array([[0.3 + 0.7j], [-0.5 - 0.2j]])]
     if name == "multiply":

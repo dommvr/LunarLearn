@@ -1,7 +1,11 @@
 import lunarlearn.core.backend.backend as backend
-from lunarlearn.ml.base import Estimator, ClusterMixin, _check_fitted, _check_X, _column_mean
+from lunarlearn.ml.base import (
+    Estimator, ClusterMixin, _check_finite_state, _check_fitted, _check_X, _column_mean,
+)
 from lunarlearn.ml.cluster.kmeans import KMeans
-from lunarlearn.ml.cluster.utils import _check_n_clusters, _nearest_centers, _shift_threshold
+from lunarlearn.ml.cluster.utils import (
+    _check_n_clusters, _check_spread, _nearest_centers, _shift_threshold,
+)
 from lunarlearn.ml.naive_bayes.utils import _class_members
 from lunarlearn.core import Tensor
 
@@ -110,7 +114,8 @@ class MiniBatchKMeans(Estimator, ClusterMixin):
         ------
         ValueError
             If X is empty, has a wrong shape, or has NaN or infinity, if n_clusters is below 1 or
-            above the number of samples, or if init is unknown.
+            above the number of samples, if init is unknown, or if the squared distances are too
+            large for the dtype.
         RuntimeError
             If X is on another device than the active backend.
         """
@@ -123,6 +128,7 @@ class MiniBatchKMeans(Estimator, ClusterMixin):
 
         mean = _column_mean(X)
         X = X - mean
+        _check_spread(self, X ** 2)
         threshold = _shift_threshold(X, self.tol)
 
         centers = self._init_centers(X)
@@ -161,11 +167,14 @@ class MiniBatchKMeans(Estimator, ClusterMixin):
         stored = centers + mean
         centers = stored - mean
         labels = _nearest_centers(X, centers)
+        inertia = float(((X - centers[labels]) ** 2).sum())
+        # The centers are means of samples, so only the sum in the inertia can still be infinite.
+        _check_finite_state(self, inertia_=inertia)
 
         self.mean_ = mean
         self.cluster_centers_ = stored
         self.labels_ = labels
-        self.inertia_ = float(((X - centers[labels]) ** 2).sum())
+        self.inertia_ = inertia
         self._counts = counts
 
         return self

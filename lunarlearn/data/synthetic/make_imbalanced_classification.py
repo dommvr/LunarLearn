@@ -13,6 +13,12 @@ def make_imbalanced_classification(
     Convenience wrapper around make_classification.
     - For binary: imbalance_ratio is minority class fraction.
     - For multiclass: pass class_weights explicitly.
+
+    The other arguments go to make_classification, which describes the results and their device.
+
+    Raises:
+        ValueError: If imbalance_ratio is outside (0, 0.5), if class_weights is missing for more
+            than two classes, and for the arguments that make_classification rejects.
     """
     if class_weights is None:
         if n_classes == 2:
@@ -27,6 +33,6 @@ def make_imbalanced_classification(
         n_samples=n_samples,
         n_features=n_features,
         n_classes=n_classes,
-        class_weights=class_weights,  # handled via kwargs below
+        class_weights=class_weights,
         **kwargs
     )

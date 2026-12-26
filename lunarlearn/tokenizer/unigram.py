@@ -5,12 +5,40 @@ import re
 from collections import defaultdict
 from .utils import _restore_pattern, compile_pattern
 
+SPECIAL_TOKENS = ("<pad>", "<unk>", "<bos>", "<eos>")
+
 
 class UnigramTokenizer:
     """Learn subword probabilities and encode text with Viterbi segmentation.
 
+    Each piece w has a probability p(w), and a segmentation of a sentence has the
+    product of the probabilities of its pieces. Training starts from the frequent
+    substrings and alternates EM steps with the removal of the least probable pieces.
+
     With a regex pattern, only matched text is retained. Without one, whitespace
     runs become single spaces and leading and trailing whitespace is discarded.
+
+    Parameters
+    ----------
+    vocab_size : int, default=32000
+        Number of pieces to keep. Single characters and special tokens always stay,
+        so the final vocabulary can be larger.
+    max_vocab_mul : int, default=10
+        Training starts from at most ``vocab_size * max_vocab_mul`` substrings.
+    max_len : int, default=10
+        Largest number of characters in a piece.
+    regex_pattern : tuple of (engine, pattern), optional
+        Pattern of the text to keep, e.g. from ``get_regex`` or ``build_regex``.
+    lowercase : bool, default=True
+        Lowercase the text before training and encoding.
+    add_special_tokens : bool, default=True
+        Add ``<pad>``, ``<unk>``, ``<bos>`` and ``<eos>`` to the vocabulary. The same
+        strings inside a text stay ordinary text and are split into other pieces. Without
+        this option they can be ordinary pieces.
+    freq_threshold : int, optional
+        Ignore substrings of two or more characters that occur fewer times than this.
+    prune_ratio : float, default=0.1
+        Largest part of the vocabulary removed by one call of ``prune``.
     """
 
     def __init__(self,
@@ -42,8 +70,8 @@ class UnigramTokenizer:
 
         # 2. Apply regex pattern if provided (token-level segmentation)
         if self.regex is not None:
-            tokens = self.regex.findall(text)
-            text = "".join(tokens)
+            # finditer, because findall returns the groups of a pattern instead of its matches.
+            text = "".join(match.group() for match in self.regex.finditer(text))
         else:
             # Default: keep spaces for visible marker encoding
             text = re.sub(r"\s+", " ", text.strip())
@@ -53,12 +81,25 @@ class UnigramTokenizer:
     
     def _prepare_corpus(self, corpus):
         if isinstance(corpus, str):
-            sentences = re.split(r"[.!?\n]+", corpus)
-            sentences = [s.strip() for s in sentences if s.strip()]
+            # Split after a run of ".", "!" or "?", which stays with its sentence, and
+            # at line ends, which are dropped.
+            sentences = re.split(r"(?<=[.!?])(?![.!?])|[\r\n]+", corpus)
+            # Only spaces are cut off. A tab at the start of a line is an indentation, which a
+            # regex pattern can keep.
+            sentences = [s.strip(" ") for s in sentences if s.strip()]
         else:
             sentences = corpus
         return [self._normalize_text(s) for s in sentences]
     
+    def _reserved_pieces(self):
+        """Return the strings that are never pieces of a text.
+
+        The special tokens have IDs and probabilities too, but only ``add_bos``, ``add_eos``
+        and unknown characters give them. Otherwise the text "<eos>" would become the end
+        token, and ``decode`` would drop it.
+        """
+        return frozenset(SPECIAL_TOKENS) if self.add_special_tokens else frozenset()
+
     def _init_vocab(self, corpus):
         counts = defaultdict(int)
         for sentence in corpus:
@@ -66,6 +107,9 @@ class UnigramTokenizer:
                 for j in range(i + 1, min(i + self.max_len, len(sentence)) + 1):
                     sub = sentence[i:j]
                     counts[sub] += 1
+
+        for tok in self._reserved_pieces():
+            counts.pop(tok, None)
 
         if self.freq_threshold is not None:
             counts = {k: v for k, v in counts.items() if v >= self.freq_threshold}
@@ -76,7 +120,8 @@ class UnigramTokenizer:
             raise ValueError("Empty vocabulary after frequency filtering")
         
         alphabet = {ch for s in corpus for ch in set(s)}
-        for ch in alphabet:
+        # Sorted, because the order of a set of strings differs between processes.
+        for ch in sorted(alphabet):
             if ch not in sorted_counts:
                 sorted_counts[ch] = 1  # tiny count floor
         
@@ -85,11 +130,10 @@ class UnigramTokenizer:
         self.probs = {sym: (1.0 / len(self.id2sym)) for sym in self.id2sym}
 
         if self.add_special_tokens:
-            for tok in ["<pad>", "<unk>", "<bos>", "<eos>"]:
-                if tok not in self.sym2id:
-                    self.sym2id[tok] = len(self.id2sym)
-                    self.id2sym.append(tok)
-                    self.probs[tok] = 1e-8  # tiny mass so they survive until pruning
+            for tok in SPECIAL_TOKENS:
+                self.sym2id[tok] = len(self.id2sym)
+                self.id2sym.append(tok)
+                self.probs[tok] = 1e-8  # tiny mass so they survive until pruning
             # renormalize
             Z = sum(self.probs.values())
             self.probs = {w: p / Z for w, p in self.probs.items()}
@@ -100,53 +144,80 @@ class UnigramTokenizer:
         m = max(arr)
         return m + math.log(sum(math.exp(a - m) for a in arr))
 
-    def forward_logprob(self, sentence):
+    def _forward(self, sentence):
+        """Return the log forward probabilities and the possible last pieces.
+
+        ``forward[j]`` is log alpha_j, where alpha_j sums the probabilities of all
+        segmentations of the first j characters. ``last[j]`` lists (i, piece, share) for
+        every piece s[i:j], where share = alpha_i * p(piece) / alpha_j is the probability
+        that a segmentation of the first j characters ends with this piece.
+        """
         N = len(sentence)
-        logp = [-float("inf")] * (N + 1)
-        logp[0] = 0.0
-        for i in range(1, N + 1):
-            cand = []
-            j0 = max(0, i - self.max_len)
-            for j in range(j0, i):
-                sub = sentence[j:i]
-                if sub in self.probs:
-                    cand.append(logp[j] + math.log(self.probs[sub]))
-            if cand:
-                logp[i] = self._logsumexp_list(cand)
-        return logp[-1]
+        reserved = self._reserved_pieces()
+        forward = [-float("inf")] * (N + 1)
+        forward[0] = 0.0
+        last = [[] for _ in range(N + 1)]
+        for j in range(1, N + 1):
+            pieces = []
+            logps = []
+            for i in range(max(0, j - self.max_len), j):
+                sub = sentence[i:j]
+                if sub in self.probs and sub not in reserved and forward[i] > -float("inf"):
+                    pieces.append((i, sub))
+                    logps.append(forward[i] + math.log(self.probs[sub]))
+            forward[j] = self._logsumexp_list(logps)
+            last[j] = [
+                (i, sub, math.exp(logp - forward[j]))
+                for (i, sub), logp in zip(pieces, logps, strict=True)
+            ]
+        return forward, last
+
+    def forward_logprob(self, sentence):
+        """Return log P(s), where P(s) sums the probabilities of all segmentations.
+
+        The sentence must be normalized, with "▁" in place of each space. Without any
+        segmentation the result is ``-inf``.
+        """
+        return self._forward(sentence)[0][-1]
 
     def forward_backward(self, sentence):
-        N = len(sentence)
-        forward = [0.0] * (N + 1)
-        backward = [0.0] * (N + 1)
-        forward[0] = 1.0
-        backward[N] = 1.0
+        """E step: return the expected piece counts and log P(s) of one sentence.
 
-        # Forward
-        for i in range(1, N + 1):
-            for j in range(max(0, i - self.max_len), i):
-                sub = sentence[j:i]
-                if sub in self.probs:
-                    forward[i] += forward[j] * self.probs[sub]
+        Let alpha_i be the probability of the first i characters, beta_j that of the
+        characters from j on, and P(s) = alpha_N. The piece w = s[i:j] is used with the
+        posterior probability
 
-        # Backward
-        for i in range(N - 1, -1, -1):
-            for j in range(i + 1, min(N, i + self.max_len) + 1):
-                sub = sentence[i:j]
-                if sub in self.probs:
-                    backward[i] += self.probs[sub] * backward[j]
+            alpha_i * p(w) * beta_j / P(s) = gamma_j * alpha_i * p(w) / alpha_j,
 
-        sent_prob = forward[N]
+        where gamma_j = alpha_j * beta_j / P(s) is the probability of a boundary at j.
+        E[c(w)] sums this over all occurrences of w. alpha falls exponentially with the
+        length and would underflow, so the forward pass uses logarithms. The backward
+        pass needs only gamma, which is an ordinary probability.
+
+        Args:
+            sentence (str): Normalized sentence, with "▁" in place of each space.
+
+        Returns:
+            tuple[dict[str, float], float]: Expected counts and log P(s). A sentence
+            without any segmentation gives no counts and ``-inf``.
+        """
+        forward, last = self._forward(sentence)
         expected_counts = defaultdict(float)
-        for i in range(N):
-            for j in range(i + 1, min(N, i + self.max_len) + 1):
-                sub = sentence[i:j]
-                if sub in self.probs:
-                    contrib = (forward[i] * self.probs[sub] * backward[j]) / (sent_prob + 1e-12)
-                    expected_counts[sub] += contrib
+        if forward[-1] == -float("inf"):
+            return expected_counts, forward[-1]
 
-        return expected_counts, math.log(sent_prob + 1e-12)
-    
+        # Every segmentation ends at the last character. A boundary at i is reached from
+        # the pieces that start there: gamma_i = sum over s[i:j] of gamma_j * share.
+        N = len(sentence)
+        boundary = [0.0] * N + [1.0]
+        for j in range(N, 0, -1):
+            for i, sub, share in last[j]:
+                posterior = boundary[j] * share
+                expected_counts[sub] += posterior
+                boundary[i] += posterior
+
+        return expected_counts, forward[-1]
+
     def m_step(self, total_counts, eps=1e-12):
         V = len(total_counts)
         Z = sum(total_counts.values()) + eps * V
@@ -154,7 +225,7 @@ class UnigramTokenizer:
 
         # Keep special tokens sticky with tiny mass
         if self.add_special_tokens:
-            for tok in ("<pad>", "<unk>", "<bos>", "<eos>"):
+            for tok in SPECIAL_TOKENS:
                 if tok not in new_probs:
                     new_probs[tok] = eps  # tiny floor
 
@@ -174,7 +245,7 @@ class UnigramTokenizer:
         
         must_keep = set()
         if self.add_special_tokens:
-            must_keep |= {"<pad>", "<unk>", "<bos>", "<eos>"}
+            must_keep |= set(SPECIAL_TOKENS)
         # keep all length-1 symbols to guarantee segmentability
         must_keep |= {s for s in self.probs if len(s) == 1}
 
@@ -197,7 +268,21 @@ class UnigramTokenizer:
         if Z > 0:
             self.probs = {w: p / Z for w, p in self.probs.items()}
 
-    def train(self, corpus, max_iters=5):
+    def train(self, corpus, max_iters=5, verbose=False):
+        """Learn the pieces and their probabilities with EM.
+
+        Args:
+            corpus (str | Iterable[str]): Sentences. A string is split after ".", "!"
+                and "?", which stay with their sentence, and at line ends, which are
+                not learned. Spaces around a sentence and sentences of whitespace only are
+                dropped, and tabs stay if the regex pattern keeps them. Pass a list to keep
+                line breaks inside sentences.
+            max_iters (int): Largest number of EM steps, each followed by pruning.
+            verbose (bool): Print the log-likelihood and vocabulary size of each step.
+
+        Raises:
+            ValueError: If the corpus gives an empty vocabulary.
+        """
         corpus = self._prepare_corpus(corpus)
         self._init_vocab(corpus)
 
@@ -223,7 +308,8 @@ class UnigramTokenizer:
                 self.prune()
                 self.prune_ratio = old
 
-            print(f"[iter {it+1}] log-likelihood: {total_log_likelihood:.4f}, vocab: {len(self.probs)}")
+            if verbose:
+                print(f"[iter {it+1}] log-likelihood: {total_log_likelihood:.4f}, vocab: {len(self.probs)}")
 
             # Convergence check
             if abs(total_log_likelihood - prev_log_likelihood) < 1e-5:
@@ -231,9 +317,28 @@ class UnigramTokenizer:
             prev_log_likelihood = total_log_likelihood
 
     def encode(self, sentence, add_bos=False, add_eos=False):
-        """Return the most probable token IDs, using Viterbi and optional BOS or EOS IDs."""
+        """Return the most probable token IDs, using Viterbi and optional BOS or EOS IDs.
+
+        Args:
+            sentence (str): Text to encode.
+            add_bos (bool): Put the ``<bos>`` ID first, if special tokens are enabled.
+            add_eos (bool): Put the ``<eos>`` ID last, if special tokens are enabled.
+
+        Returns:
+            list[int]: Token IDs. Each unknown character gives one ``<unk>`` ID. The text
+            of a special token, e.g. "<eos>", gives the IDs of other pieces.
+
+        Raises:
+            RuntimeError: If the tokenizer has not been trained or loaded.
+            ValueError: If a character is unknown and special tokens are disabled.
+        """
+        if not self.probs:
+            raise RuntimeError(
+                "UnigramTokenizer has no vocabulary yet. Call train() or load() before encode()."
+            )
         sentence = self._normalize_text(sentence)
         N = len(sentence)
+        reserved = self._reserved_pieces()
         best_logprob = [-float("inf")] * (N + 1)
         best_logprob[0] = 0.0
         best_seg = [-1] * (N + 1)
@@ -243,12 +348,17 @@ class UnigramTokenizer:
         for i in range(1, N + 1):
             for j in range(max(0, i - self.max_len), i):
                 sub = sentence[j:i]
-                if sub in self.probs:
+                if sub in self.probs and sub not in reserved:
                     logp = best_logprob[j] + math.log(self.probs[sub])
                     if logp > best_logprob[i]:
                         best_logprob[i] = logp
                         best_seg[i] = j
             if best_seg[i] == -1:
+                if not self.add_special_tokens:
+                    raise ValueError(
+                        f"Character {sentence[i - 1]!r} is not in the vocabulary. Train on text that "
+                        "contains it, or use add_special_tokens=True to encode it as <unk>."
+                    )
                 # Consume one unknown character so known pieces after it remain reachable.
                 best_seg[i] = i - 1
                 best_logprob[i] = best_logprob[i - 1] + unknown_logprob
@@ -263,12 +373,12 @@ class UnigramTokenizer:
         tokens.reverse()
 
         # Convert to ids
-        unk_id = self.sym2id.get("<unk>")
-        ids = [self.sym2id.get(tok, unk_id if unk_id is not None else 0) for tok in tokens]
-        if add_bos and "<bos>" in self.sym2id:
-            ids = [self.sym2id["<bos>"]] + ids
-        if add_eos and "<eos>" in self.sym2id:
-            ids = ids + [self.sym2id["<eos>"]]
+        ids = [self.sym2id[tok] if tok in self.sym2id else self.sym2id["<unk>"] for tok in tokens]
+        if self.add_special_tokens:
+            if add_bos and "<bos>" in self.sym2id:
+                ids = [self.sym2id["<bos>"]] + ids
+            if add_eos and "<eos>" in self.sym2id:
+                ids = ids + [self.sym2id["<eos>"]]
         return ids
     
     def encode_batch(self, texts, add_bos=False, add_eos=False):
@@ -282,8 +392,7 @@ class UnigramTokenizer:
         """
         tokens = [self.id2sym[i] if i < len(self.id2sym) else "<unk>" for i in ids]
         if strip_specials and self.add_special_tokens:
-            specials = {"<pad>", "<unk>", "<bos>", "<eos>"}
-            tokens = [t for t in tokens if t not in specials]
+            tokens = [t for t in tokens if t not in SPECIAL_TOKENS]
         # Only the first marker is synthetic. Each subsequent marker encodes a space.
         return "".join(tokens).removeprefix("▁").replace("▁", " ")
     
@@ -291,7 +400,17 @@ class UnigramTokenizer:
         return [self.decode(ids, strip_specials=strip_specials) for ids in batch_ids]
     
     def save(self, path):
-        """Save the vocabulary, piece probabilities and encoding settings to JSON."""
+        """Save the vocabulary, piece probabilities and encoding settings to JSON.
+
+        Raises:
+            RuntimeError: If the tokenizer has not been trained or loaded. An existing file
+                stays unchanged.
+        """
+        # Check before opening the file, because opening it erases an earlier model.
+        if not self.probs:
+            raise RuntimeError(
+                "UnigramTokenizer has no vocabulary yet. Call train() or load() before save()."
+            )
         with open(path, "w", encoding="utf-8") as f:
             json.dump({
                 "vocab_size": self.vocab_size,
@@ -307,7 +426,11 @@ class UnigramTokenizer:
             }, f, ensure_ascii=False)
 
     def load(self, path):
-        """Restore the vocabulary, piece probabilities and encoding settings from JSON."""
+        """Restore the vocabulary, piece probabilities and encoding settings from JSON.
+
+        Older models load unchanged, but should be trained again: their training ignored
+        long sentences and removed ".", "!" and "?" from a corpus given as one string.
+        """
         with open(path, "r", encoding="utf-8") as f:
             obj = json.load(f)
 

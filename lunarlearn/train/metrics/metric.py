@@ -24,7 +24,8 @@ class Metric:
 
     Raises:
         TypeError: If metric or transform has an incompatible type.
-        ValueError: If average is missing, unknown or inapplicable.
+        ValueError: If average is missing, unknown or inapplicable, or if the
+            metric returns a matrix (ConfusionMatrix).
 
     Example:
         >>> from lunarlearn.train.metrics import F1_score, Metric
@@ -36,6 +37,11 @@ class Metric:
             raise TypeError(f"Expected a BaseMetric instance, got {type(metric).__name__}")
         if transform is not None and not callable(transform):
             raise TypeError(f"Expected a callable transform, got {transform!r}")
+        if not metric._is_loggable:
+            raise ValueError(
+                f"{type(metric).__name__} returns a matrix, but Trainer logs one number per metric. "
+                "Call its update() and value() yourself, e.g. in an evaluation loop."
+            )
         averages = ("micro", "macro", "weighted")
         if metric.expect_vector and average not in averages:
             raise ValueError(f"Choose average from {averages} for class scores, got {average!r}")

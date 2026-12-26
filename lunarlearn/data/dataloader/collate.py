@@ -1,74 +1,111 @@
+from itertools import chain
+
 import numpy as np
 
-from lunarlearn.data.dataloader.utils import (_is_np_array,
-                                              _try_stack_np,
-                                              _is_np_scalar, 
-                                              _is_xp_array, 
-                                              _try_stack_any)
-from lunarlearn.core import Tensor
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.amp.amp import _suspend_casting
+from lunarlearn.core import Tensor, ops
+from lunarlearn.data.dataloader.utils import (_is_xp_array,
+                                              _rebuild_sequence,
+                                              _try_stack)
 
+
+
+def _union_keys(batch):
+    """Return the keys of all dicts: those of the first sample, then new ones as they appear."""
+    # A dict keeps the order of insertion. The order of a set changes between Python runs.
+    return list(dict.fromkeys(chain.from_iterable(batch)))
 
 
 def _collate(batch):
     """
-    CPU-first collate:
-      - dict: collate per key
-      - tuple/list: collate per field
+    Default collate function of DataLoader: one batch with the structure of the samples.
+
+    The rule depends on all samples of a field, so their order does not matter:
+      - None in any sample: keep list (optional fields)
+      - dict: collate per key, a missing key counts as None. Keys keep the order of the first
+        sample, new keys of later samples follow.
+      - tuple/list: collate per field, a namedtuple keeps its type
       - strings: keep list
-      - Tensor: keep list (don't guess how to stack your Tensor safely)
-      - np.ndarray: np.stack if possible
-      - scalars (python or np scalar): np.asarray
-      - None: keep list (optional fields)
-      - fallback: keep list
+      - Tensor, NumPy or CuPy arrays: stack along a new batch axis (N, ...) on their device,
+        keeping the dtype. Different shapes stay in a list.
+      - scalars (python or np scalar): NumPy array (N,)
+      - fallback, also for samples of different kinds: keep list
+
+    Raises:
+      ValueError: if tuples or lists of one field have different numbers of elements.
     """
-    if len(batch) == 0:
-        return batch
+    # A batch has only a few types, so checking them is faster than checking every sample.
+    types = set(map(type, batch))
+    # The most common field. The checks below would reach the same line only at the end.
+    if types == {np.ndarray}:
+        return _try_stack(batch)
 
-    first = batch[0]
+    def every(*classes):
+        # A plain loop, because a generator costs more than the check of one or two types.
+        for t in types:
+            if not issubclass(t, classes):
+                return False
+        return True
 
-    # If any element is None, keep as list (optional fields)
-    # (do NOT early-return for whole batch; only for the field we're collating)
-    if first is None:
+    if len(batch) == 0 or type(None) in types:
         return list(batch)
 
     # Dict samples
-    if isinstance(first, dict):
-        out = {}
-        keys = set()
-        for b in batch:
-            if isinstance(b, dict):
-                keys.update(b.keys())
-        for k in keys:
-            out[k] = _collate([b.get(k, None) if isinstance(b, dict) else None for b in batch])
-        return out
+    if every(dict):
+        return {k: _collate([b.get(k, None) for b in batch]) for k in _union_keys(batch)}
 
     # Tuple/list samples (zip fields)
-    if isinstance(first, (tuple, list)):
-        fields = list(zip(*batch))
-        return type(first)(_collate(list(f)) for f in fields)
+    if every(tuple, list):
+        sizes = list(map(len, batch))
+        if len(set(sizes)) > 1:
+            raise ValueError(
+                f"Samples of one batch must have the same number of fields, got {sizes}. "
+                "Convert lists of different lengths to arrays, or pass a collate_fn that pads them."
+            )
+        return _rebuild_sequence(batch[0], [_collate(list(f)) for f in zip(*batch, strict=True)])
 
-    # Strings
-    if isinstance(first, str):
+    # Tensors -> one Tensor, or a list if the shapes differ
+    if every(Tensor):
+        if len({b.shape for b in batch}) > 1:
+            return list(batch)
+        # A batch keeps the dtype of the samples also inside autocast
+        with _suspend_casting():
+            return ops.stack(batch)
+
+    # Strings, also NumPy ones, which are NumPy scalars as well
+    if any(issubclass(t, str) for t in types):
         return list(batch)
-
-    # Tensors: keep as list by default (safe, avoids breaking your Tensor semantics)
-    if isinstance(first, Tensor):
-        return list(batch)
-
-    # NumPy arrays -> stack if possible
-    if _is_np_array(first):
-        return _try_stack_np(batch)
-
-    # xp arrays (already backend arrays) -> try stack via xp
-    if _is_xp_array(first):
-        return _try_stack_any(batch)
 
     # Numeric scalars (python or numpy scalar) -> CPU vector
-    if isinstance(first, (int, float, bool)) or _is_np_scalar(first):
+    if every(int, float, np.generic):
         return np.asarray(batch)
+
+    # NumPy arrays, also together with scalars, or CuPy arrays -> stack if possible
+    if every(int, float, np.generic, np.ndarray) or every(type(batch[0])) and _is_xp_array(batch[0]):
+        return _try_stack(batch)
 
     # Fallback: keep list
     return list(batch)
+
+
+def _stack_field(values):
+    """
+    Stack one field of the samples for the collate_* functions.
+
+    Arrays, numbers and nested lists of one shape become a NumPy array (B, ...), those of
+    different shapes a list of arrays. A field with a Tensor, a string or None in any sample
+    stays a list of the original values.
+    """
+    if any(v is None or isinstance(v, (Tensor, str)) for v in values):
+        return list(values)
+    return _try_stack([np.asarray(v) for v in values])
+
+
+def _host_array(value, dtype):
+    """Return a Tensor, array or list as a NumPy array of the given dtype."""
+    value = value.data if isinstance(value, Tensor) else value
+    return backend.to_device(value, "cpu").astype(dtype, copy=False)
 
 
 def collate_xy_stack(batch):
@@ -78,53 +115,49 @@ def collate_xy_stack(batch):
       X: np.ndarray stacked if possible else list
       Y: np.ndarray stacked if possible else list
     Then you run: batch = to_backend((X,Y), wrap_tensors=...)
+    If tensors appear in x or y, both are returned as lists.
     """
-    xs, ys = zip(*batch)
+    xs, ys = zip(*batch, strict=True)
 
     # If tensors slipped in, treat them as already-decided objects: keep list
-    if isinstance(xs[0], Tensor) or isinstance(ys[0], Tensor):
+    if any(isinstance(v, Tensor) for v in (*xs, *ys)):
         return list(xs), list(ys)
 
-    # X: try stack (fast path)
-    try:
-        X = np.stack([np.asarray(x) for x in xs], axis=0)
-    except Exception:
-        X = [np.asarray(x) for x in xs]
-
-    # Y: stack if possible, else list (ragged)
-    try:
-        Y = np.stack([np.asarray(y) for y in ys], axis=0)
-    except Exception:
-        Y = [np.asarray(y) for y in ys]
-
-    return X, Y
+    return _stack_field(xs), _stack_field(ys)
 
 
 def collate_detection(batch):
+    """
+    CPU-first detection collate.
+
+    Expects samples dict with "image" (or "images"), "boxes": (K,4) and "labels": (K,).
+    K can differ between samples. Boxes and labels can be lists, arrays or Tensors. An image
+    without objects can have boxes=[], which gives boxes of shape (0,4).
+
+    Returns:
+      {
+        "images": (B,C,H,W) np, or list for different sizes or Tensors,
+        "targets": list of B dicts {"boxes": np.float32, "labels": np.int64, ...extra fields}
+      }
+    """
     if len(batch) == 0:
         return {"images": [], "targets": []}
 
     # accept either "image" or "images"
     key_img = "image" if ("image" in batch[0]) else "images"
 
-    first_img = batch[0][key_img]
-
-    # Images
-    if isinstance(first_img, Tensor):
-        images = [b[key_img] for b in batch]  # keep list of Tensors
-    else:
-        try:
-            images = np.stack([np.asarray(b[key_img]) for b in batch], axis=0)
-        except Exception:
-            images = [np.asarray(b[key_img]) for b in batch]
+    images = _stack_field([b[key_img] for b in batch])
 
     # Targets (ragged -> list of dicts)
     targets = []
     for b in batch:
         t = {
-            "boxes": np.asarray(b["boxes"], dtype=np.float32),
-            "labels": np.asarray(b["labels"], dtype=np.int64),
+            "boxes": _host_array(b["boxes"], np.float32),
+            "labels": _host_array(b["labels"], np.int64),
         }
+        # An empty list has no second axis, but code that reads boxes[:, 0] needs it
+        if t["boxes"].shape == (0,):
+            t["boxes"] = t["boxes"].reshape(0, 4)
         # keep optional extra fields per target if present
         for k, v in b.items():
             if k not in (key_img, "boxes", "labels"):
@@ -143,27 +176,9 @@ def collate_segmentation(batch, image_key="image", mask_key="mask"):
     if len(batch) == 0:
         return {"images": [], "masks": []}
 
-    first_img = batch[0][image_key]
-    first_msk = batch[0][mask_key]
-
-    # If tensors appear, keep lists (don't guess stacking)
-    if isinstance(first_img, Tensor):
-        images = [b[image_key] for b in batch]
-    else:
-        imgs = [np.asarray(b[image_key]) for b in batch]
-        try:
-            images = np.stack(imgs, axis=0)
-        except Exception:
-            images = imgs  # ragged fallback
-
-    if isinstance(first_msk, Tensor):
-        masks = [b[mask_key] for b in batch]
-    else:
-        msks = [np.asarray(b[mask_key]) for b in batch]
-        try:
-            masks = np.stack(msks, axis=0)
-        except Exception:
-            masks = msks
+    # Tensors and different sizes stay in lists
+    images = _stack_field([b[image_key] for b in batch])
+    masks = _stack_field([b[mask_key] for b in batch])
 
     return {"images": images, "masks": masks}
 
@@ -178,6 +193,10 @@ def collate_pad_tokens(batch, pad_id=0, label_key="label", ids_key="input_ids"):
         "attention_mask": (B,T) np.int64,
         "labels": ... optional
       }
+
+    Labels are returned if any sample has label_key. Integer labels become (B,) np.int64,
+    floats keep their dtype, and label arrays are stacked to (B, ...). They stay a list if
+    a sample has no label, a label is a Tensor or the shapes differ.
     """
     if len(batch) == 0:
         return {"input_ids": np.zeros((0, 0), dtype=np.int64),
@@ -197,9 +216,10 @@ def collate_pad_tokens(batch, pad_id=0, label_key="label", ids_key="input_ids"):
             ids_list.append(arr)
 
     # If token ids are tensors, return a safe ragged batch
-    if isinstance(ids_list[0], Tensor):
+    has_labels = label_key is not None and any(label_key in b for b in batch)
+    if any(isinstance(ids, Tensor) for ids in ids_list):
         out = {"input_ids": ids_list}
-        if label_key is not None and label_key in batch[0]:
+        if has_labels:
             out["labels"] = [b.get(label_key, None) for b in batch]
         return out
 
@@ -220,24 +240,12 @@ def collate_pad_tokens(batch, pad_id=0, label_key="label", ids_key="input_ids"):
     out = {"input_ids": X, "lengths": lengths, "attention_mask": attention_mask}
 
     # Optional labels
-    if label_key is not None and label_key in batch[0]:
-        labs = [b.get(label_key, None) for b in batch]
-        if any(l is None for l in labs):
-            out["labels"] = labs
-        else:
-            l0 = labs[0]
-            if isinstance(l0, Tensor):
-                out["labels"] = labs  # safe: keep as list
-            else:
-                l0a = np.asarray(l0)
-                if l0a.ndim == 0:
-                    out["labels"] = np.asarray([int(l) for l in labs], dtype=np.int64)
-                else:
-                    # one-hot or multi-target
-                    try:
-                        out["labels"] = np.stack([np.asarray(l) for l in labs], axis=0)
-                    except Exception:
-                        out["labels"] = [np.asarray(l) for l in labs]
+    if has_labels:
+        labels = _stack_field([b.get(label_key, None) for b in batch])
+        # Class numbers of any integer type become int64, one-hot vectors keep their dtype
+        if isinstance(labels, np.ndarray) and labels.ndim == 1 and labels.dtype.kind in "biu":
+            labels = labels.astype(np.int64)
+        out["labels"] = labels
 
     return out
 
@@ -247,27 +255,23 @@ def collate_clip(batch, image_key="image"):
     CPU-first CLIP-style collate.
     Returns:
       {"images": (B,C,H,W) np or list, "text": list[str]}  OR pos/neg lists.
+
+    Each of "text", "text_pos" and "text_neg" is returned if any sample has it, with None for
+    the samples without it. Raises KeyError if no sample has any of them.
     """
     if len(batch) == 0:
         return {"images": [], "text": []}
 
-    first_img = batch[0][image_key]
-    if isinstance(first_img, Tensor):
-        images = [b[image_key] for b in batch]
-    else:
-        imgs = [np.asarray(b[image_key]) for b in batch]
-        try:
-            images = np.stack(imgs, axis=0)
-        except Exception:
-            images = imgs
+    images = _stack_field([b[image_key] for b in batch])
 
     out = {"images": images}
 
-    if "text_pos" in batch[0]:
-        out["text_pos"] = [b["text_pos"] for b in batch]
-        out["text_neg"] = [b["text_neg"] for b in batch]
-    else:
-        out["text"] = [b["text"] for b in batch]
+    for key in ("text", "text_pos", "text_neg"):
+        if any(key in b for b in batch):
+            out[key] = [b.get(key, None) for b in batch]
+
+    if len(out) == 1:
+        raise KeyError(f"No sample has 'text', 'text_pos' or 'text_neg', got the fields {_union_keys(batch)}")
 
     return out
 
@@ -279,12 +283,14 @@ def collate_pad_fields(batch, pad_id=0, keys=("input_ids",), return_mask=True):
 
     Notes:
       - If a particular key is missing or None in any sample, that field is returned as a list.
-      - If the first sample's field is a Tensor, that field is returned as a list (safe).
+      - If a particular key is a Tensor in any sample, that field is returned as a list (safe).
       - All padded fields are np.int64.
+      - All other fields are returned as lists. "lengths" and "attention_mask" of the samples
+        are replaced only if this function creates them: both need a padded field, and the
+        mask also return_mask=True.
     """
     out = {}
     lengths_ref = None
-    maxT_ref = None
 
     for key in keys:
         # gather sequences
@@ -320,7 +326,6 @@ def collate_pad_fields(batch, pad_id=0, keys=("input_ids",), return_mask=True):
         # Use the first successfully padded key as the reference for lengths/mask
         if lengths_ref is None:
             lengths_ref = lengths
-            maxT_ref = T
             if return_mask:
                 mask = np.zeros((len(batch), T), dtype=np.int64)
                 for i, L in enumerate(lengths.tolist()):
@@ -333,15 +338,10 @@ def collate_pad_fields(batch, pad_id=0, keys=("input_ids",), return_mask=True):
 
     # keep other non-token fields as lists (strings, metadata, etc.)
     # use union of keys to be robust
-    keys_all = set()
-    for b in batch:
-        if isinstance(b, dict):
-            keys_all.update(b.keys())
-
-    for k in keys_all:
-        if k in keys or k in ("attention_mask", "lengths"):
+    for k in _union_keys(batch):
+        if k in out:
             continue
-        out[k] = [b.get(k, None) if isinstance(b, dict) else None for b in batch]
+        out[k] = [b.get(k, None) for b in batch]
 
     return out
 
@@ -359,10 +359,7 @@ def collate_lm_next_token(batch, ids_key="input_ids", labels_key="labels"):
         return {"input_ids": np.zeros((0, 0), dtype=np.int64),
                 "labels": np.zeros((0, 0), dtype=np.int64)}
 
-    x0 = batch[0].get(ids_key)
-    y0 = batch[0].get(labels_key)
-
-    if isinstance(x0, Tensor) or isinstance(y0, Tensor):
+    if any(isinstance(b.get(key), Tensor) for b in batch for key in (ids_key, labels_key)):
         return {
             "input_ids": [b.get(ids_key, None) for b in batch],
             "labels": [b.get(labels_key, None) for b in batch],
@@ -371,16 +368,7 @@ def collate_lm_next_token(batch, ids_key="input_ids", labels_key="labels"):
     xs = [np.asarray(b[ids_key], dtype=np.int64).reshape(-1) for b in batch]
     ys = [np.asarray(b[labels_key], dtype=np.int64).reshape(-1) for b in batch]
 
-    try:
-        X = np.stack(xs, axis=0)
-    except Exception:
-        X = xs
-    try:
-        Y = np.stack(ys, axis=0)
-    except Exception:
-        Y = ys
-
-    return {"input_ids": X, "labels": Y}
+    return {"input_ids": _try_stack(xs), "labels": _try_stack(ys)}
 
 
 def collate_seq2seq_pad(batch, pad_id=0, src_key="src", tgt_key="tgt"):
@@ -408,16 +396,13 @@ def collate_seq2seq_pad(batch, pad_id=0, src_key="src", tgt_key="tgt"):
                 "tgt_lengths": np.zeros((0,), dtype=np.int64)}
 
     # Detect tensor inputs
-    if isinstance(batch[0].get(src_key), Tensor) or isinstance(batch[0].get(tgt_key), Tensor):
+    if any(isinstance(b.get(key), Tensor) for b in batch for key in (src_key, tgt_key)):
         out = {
             "src_ids": [b.get(src_key, None) for b in batch],
             "tgt_ids": [b.get(tgt_key, None) for b in batch],
         }
         # keep extra fields
-        keys_all = set()
-        for b in batch:
-            keys_all.update(b.keys())
-        for k in keys_all:
+        for k in _union_keys(batch):
             if k in (src_key, tgt_key):
                 continue
             out[k] = [b.get(k, None) for b in batch]
@@ -452,10 +437,7 @@ def collate_seq2seq_pad(batch, pad_id=0, src_key="src", tgt_key="tgt"):
     }
 
     # keep extra fields
-    keys_all = set()
-    for b in batch:
-        keys_all.update(b.keys())
-    for k in keys_all:
+    for k in _union_keys(batch):
         if k in (src_key, tgt_key):
             continue
         out[k] = [b.get(k, None) for b in batch]
@@ -478,25 +460,9 @@ def collate_video(batch, key="video"):
         return {"video": []} if isinstance(batch, list) else []
 
     if isinstance(batch[0], dict):
-        v0 = batch[0].get(key, None)
+        out = {"video": _stack_field([b[key] for b in batch])}
 
-        if isinstance(v0, Tensor):
-            vids = [b.get(key, None) for b in batch]
-            V = vids
-        else:
-            vids = [np.asarray(b[key]) for b in batch]
-            try:
-                V = np.stack(vids, axis=0)
-            except Exception:
-                V = vids
-
-        out = {"video": V}
-
-        keys_all = set()
-        for b in batch:
-            keys_all.update(b.keys())
-
-        for k in keys_all:
+        for k in _union_keys(batch):
             if k == key:
                 continue
             out[k] = _collate([b.get(k, None) for b in batch])
@@ -504,14 +470,7 @@ def collate_video(batch, key="video"):
         return out
 
     # non-dict samples
-    if isinstance(batch[0], Tensor):
-        return list(batch)
-
-    vids = [np.asarray(v) for v in batch]
-    try:
-        return np.stack(vids, axis=0)
-    except Exception:
-        return vids
+    return _stack_field(batch)
 
 
 def collate_tracking(batch):
@@ -528,7 +487,7 @@ def collate_tracking(batch):
       {
         "video": (B,T,C,H,W) np or list,
         "boxes": (B,T,K,4) np or list,
-        "visible": (B,T,K) np or list (if present),
+        "visible": (B,T,K) np or list (if any sample has it, None for the others),
         "track_ids": from first sample,
         ... extra fields collated
       }
@@ -538,48 +497,21 @@ def collate_tracking(batch):
     if len(batch) == 0:
         return {"video": [], "boxes": [], "track_ids": None}
 
-    v0 = batch[0].get("video")
-    b0 = batch[0].get("boxes")
+    # Tensors and different shapes stay in lists
+    out = {
+        "video": _stack_field([b["video"] for b in batch]),
+        "boxes": _stack_field([b["boxes"] for b in batch]),
+    }
 
-    tensor_mode = isinstance(v0, Tensor) or isinstance(b0, Tensor)
-
-    if tensor_mode:
-        V = [b.get("video", None) for b in batch]
-        B = [b.get("boxes", None) for b in batch]
-    else:
-        vids = [np.asarray(b["video"]) for b in batch]
-        boxes = [np.asarray(b["boxes"]) for b in batch]
-        try:
-            V = np.stack(vids, axis=0)
-        except Exception:
-            V = vids
-        try:
-            B = np.stack(boxes, axis=0)
-        except Exception:
-            B = boxes
-
-    out = {"video": V, "boxes": B}
-
-    if "visible" in batch[0]:
-        vis0 = batch[0].get("visible")
-        if isinstance(vis0, Tensor):
-            out["visible"] = [b.get("visible", None) for b in batch]
-        else:
-            vis = [np.asarray(b["visible"]) for b in batch]
-            try:
-                out["visible"] = np.stack(vis, axis=0)
-            except Exception:
-                out["visible"] = vis
+    # A sample without the optional field gets None
+    if any("visible" in b for b in batch):
+        out["visible"] = _stack_field([b.get("visible", None) for b in batch])
 
     # Usually same for all samples; keep from first
     out["track_ids"] = batch[0].get("track_ids", None)
 
     # keep any extra metadata
-    keys_all = set()
-    for b in batch:
-        keys_all.update(b.keys())
-
-    for k in keys_all:
+    for k in _union_keys(batch):
         if k in ("video", "boxes", "visible", "track_ids"):
             continue
         out[k] = _collate([b.get(k, None) for b in batch])

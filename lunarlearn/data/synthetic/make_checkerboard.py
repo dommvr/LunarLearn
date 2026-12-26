@@ -1,6 +1,14 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.data.synthetic.utils import _get_rng, _flip_labels
+import numpy as np
 
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.data.synthetic.utils import (
+    _get_rng,
+    _flip_labels,
+    _to_active_device,
+    _check_counts,
+    _check_deviations,
+    _check_fraction,
+)
 
 
 def make_checkerboard(
@@ -19,10 +27,20 @@ def make_checkerboard(
     Partition the plane into n_squares x n_squares cells, alternate labels by parity.
     Returns:
         X: (n_samples, 2), y: (n_samples,)
+
+    The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
+    returned on the active device: floats in `dtype` (backend.DTYPE by default), integers in int64.
+    random_state=None uses backend.SEED, and the global generator is not changed.
+
+    Raises:
+        ValueError: For a wrong number of samples, a negative deviation, n_squares < 1, high <= low,
+            or flip_y outside [0, 1].
     """
-    xp = backend.xp
     if dtype is None:
         dtype = backend.DTYPE
+    _check_counts(n_samples=n_samples)
+    _check_deviations(feature_noise=feature_noise)
+    _check_fraction(flip_y=flip_y)
     if n_squares < 1:
         raise ValueError("n_squares must be >= 1")
     if not (high > low):
@@ -37,12 +55,12 @@ def make_checkerboard(
 
     # Map to [0, 1) for indexing
     Xn = (X - low) / (high - low)
-    Xn = xp.clip(Xn, 0.0, 1.0 - xp.finfo(dtype).eps)
+    Xn = np.clip(Xn, 0.0, 1.0 - np.finfo(dtype).eps)
 
-    i = xp.floor(Xn[:, 0] * n_squares).astype(xp.int64)
-    j = xp.floor(Xn[:, 1] * n_squares).astype(xp.int64)
+    i = np.floor(Xn[:, 0] * n_squares).astype(np.int64)
+    j = np.floor(Xn[:, 1] * n_squares).astype(np.int64)
 
-    y = ((i + j) % 2).astype(xp.int64)
+    y = ((i + j) % 2).astype(np.int64)
     y = _flip_labels(y, n_classes=2, flip_y=flip_y, rng=rng)
 
     if shuffle:
@@ -50,4 +68,4 @@ def make_checkerboard(
         X = X[perm]
         y = y[perm]
 
-    return X.astype(dtype), y
+    return _to_active_device((X.astype(dtype), y))

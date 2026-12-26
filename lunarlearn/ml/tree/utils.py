@@ -115,6 +115,12 @@ def _threshold_between(lower: float, upper: float) -> float:
     return threshold if lower <= threshold < upper else lower
 
 
+def _normalize_importances(importances):
+    """Divide a NumPy array (d,) by its sum. Zeros, e.g. of a tree without a split, stay zeros."""
+    total = importances.sum()
+    return importances / total if total > 0 else np.zeros_like(importances)
+
+
 class _TreeNode:
     __slots__ = ("is_leaf", "feature", "threshold", "left", "right", "value")
 

@@ -1,7 +1,11 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 from lunarlearn.ml.base import Estimator, RegressorMixin, _check_X_y
-from lunarlearn.ml.ensemble.utils import _check_model_and_X, _tree_predictions
+from lunarlearn.ml.ensemble.utils import (
+    _check_model_and_X,
+    _gradient_boosting_importances,
+    _tree_predictions,
+)
 from lunarlearn.ml.tree import DecisionTreeRegressor
 
 
@@ -42,6 +46,10 @@ class GradientBoostingRegressor(Estimator, RegressorMixin):
     init_ : float
         First prediction F_0, the mean of y.
     estimators_ : list of DecisionTreeRegressor
+    feature_importances_ : array of shape (n_features,)
+        Decrease of the variance of the residuals by the splits of every feature, averaged
+        over the trees and divided by its sum. Later trees explain smaller residuals and count
+        less. The sum is 1, or 0 if no tree has a useful split.
 
     Examples
     --------
@@ -65,6 +73,7 @@ class GradientBoostingRegressor(Estimator, RegressorMixin):
 
         self.init_: float | None = None
         self.estimators_: list[DecisionTreeRegressor] | None = None
+        self.feature_importances_ = None  # xp.ndarray shape (d,)
 
     def fit(self, X: Tensor, y: Tensor):
         """
@@ -108,6 +117,7 @@ class GradientBoostingRegressor(Estimator, RegressorMixin):
 
         self.init_ = init
         self.estimators_ = estimators
+        self.feature_importances_ = _gradient_boosting_importances(estimators)
         return self
 
     def predict(self, X: Tensor) -> Tensor:

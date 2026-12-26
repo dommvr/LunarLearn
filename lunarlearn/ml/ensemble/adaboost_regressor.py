@@ -3,7 +3,11 @@ import math
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
 from lunarlearn.ml.base import Estimator, RegressorMixin, _check_X_y
-from lunarlearn.ml.ensemble.utils import _check_model_and_X, _tree_predictions
+from lunarlearn.ml.ensemble.utils import (
+    _check_model_and_X,
+    _tree_predictions,
+    _weighted_importances,
+)
 from lunarlearn.ml.tree import DecisionTreeRegressor
 
 
@@ -53,6 +57,9 @@ class AdaBoostRegressor(Estimator, RegressorMixin):
         The trees, at most n_estimators.
     estimator_weights_ : array of shape (len(estimators_),)
         The weights alpha.
+    feature_importances_ : array of shape (n_features,)
+        Mean of the importances of the trees, weighted by estimator_weights_. The sum is 1 if
+        every tree has a useful split.
 
     Notes
     -----
@@ -79,6 +86,7 @@ class AdaBoostRegressor(Estimator, RegressorMixin):
 
         self.estimators_: list[DecisionTreeRegressor] | None = None
         self.estimator_weights_ = None  # xp.ndarray shape (M,)
+        self.feature_importances_ = None  # xp.ndarray shape (d,)
 
     def fit(self, X: Tensor, y: Tensor):
         """
@@ -141,6 +149,7 @@ class AdaBoostRegressor(Estimator, RegressorMixin):
 
         self.estimators_ = estimators
         self.estimator_weights_ = xp.asarray(tree_weights, dtype=backend.DTYPE)
+        self.feature_importances_ = _weighted_importances(estimators, tree_weights)
         return self
 
     def predict(self, X: Tensor) -> Tensor:

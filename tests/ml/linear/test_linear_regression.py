@@ -287,3 +287,68 @@ def test_small_alpha_with_large_features(lunar, fit_intercept):
     for actual, expected in pairs:
         tolerance = 1e-4 * np.abs(expected).max()
         np.testing.assert_allclose(_as_numpy(actual), expected, rtol=0, atol=tolerance)
+
+
+# Squares of features below about 1e-19 are not normal numbers in float32. The CPU still keeps some
+# digits of them, and the GPU replaces them by 0.
+def _tiny_cases():
+    for device in ("cpu", "gpu"):
+        for kind in ("all", "one"):
+            for unit in (1e-17, 1e-19, 1e-20, 1e-21, 1e-22, 1e-23, 1e-30):
+                for fit_intercept in (True, False):
+                    marks = [pytest.mark.gpu] if device == "gpu" else []
+                    yield pytest.param(kind, unit, device, fit_intercept, marks=marks)
+
+
+@pytest.mark.parametrize("name", ["LinearRegression", "RidgeRegression"])
+@pytest.mark.parametrize(("kind", "unit", "device", "fit_intercept"), _tiny_cases())
+def test_tiny_features(lunar, kind, unit, device, name, fit_intercept):
+    # The weights w / u are large, but finite, and the predictions do not depend on the unit u.
+    from lunarlearn.ml import linear
+
+    _use(lunar, device, "float32")
+    units = np.full(4, unit) if kind == "all" else np.array([1.0, unit, 1.0, 1.0])
+    X, y = _correlated(3)
+    reference = sk.LinearRegression(fit_intercept=fit_intercept).fit(X, y)
+    kwargs = {} if name == "LinearRegression" else {"alpha": 0.0}
+    model = getattr(linear, name)(fit_intercept=fit_intercept, **kwargs).fit(X * units, y)
+    predictions = _as_numpy(model.predict(X * units))
+    np.testing.assert_allclose(predictions, reference.predict(X), rtol=0, atol=1e-4)
+    weights = _as_numpy(model.coef_).astype(np.float64) * units
+    np.testing.assert_allclose(weights, reference.coef_, rtol=0, atol=1e-4)
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("unit", [1e-20, 1e-23])
+def test_alpha_of_tiny_features(lunar, unit, device):
+    # alpha is much larger than ||x_j||^2, so w = X^T y / alpha, and the predictions are mean(y).
+    from lunarlearn.ml.linear import RidgeRegression
+
+    _use(lunar, device, "float32")
+    X, y = _correlated(3)
+    # The svd solver ignores singular values below 1e-15.
+    reference = sk.Ridge(alpha=0.1, solver="cholesky").fit(X * unit, y)
+    model = RidgeRegression(alpha=0.1).fit(X * unit, y)
+    tolerance = 1e-5 * np.abs(reference.coef_).max()
+    np.testing.assert_allclose(
+        _as_numpy(model.coef_).astype(np.float64), reference.coef_, rtol=0, atol=tolerance
+    )
+    predictions = _as_numpy(model.predict(X * unit))
+    np.testing.assert_allclose(predictions, reference.predict(X * unit), rtol=0, atol=1e-5)
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("name", ["LinearRegression", "RidgeRegression"])
+def test_tiny_constant_feature_has_no_weight(lunar, name, device):
+    # After centering nothing is left. A rounding error must not grow into a feature.
+    from lunarlearn.ml import linear
+
+    _use(lunar, device, "float32")
+    X, y = _correlated(3)
+    reference = sk.LinearRegression().fit(X, y)
+    kwargs = {} if name == "LinearRegression" else {"alpha": 0.0}
+    X = np.column_stack([X, np.full(len(X), 7e-22)])
+    model = getattr(linear, name)(**kwargs).fit(X, y)
+    assert _as_numpy(model.coef_)[4] == 0
+    predictions = _as_numpy(model.predict(X))
+    np.testing.assert_allclose(predictions, reference.predict(X[:, :4]), rtol=0, atol=2e-5)

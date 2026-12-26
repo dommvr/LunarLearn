@@ -310,3 +310,17 @@ def test_constant_target(lunar, ratio, device):
     coef, intercept = _weights(model)
     np.testing.assert_array_equal(coef, np.zeros(5))
     np.testing.assert_allclose(intercept, 0.7, rtol=1e-7)
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("ratio", [None, 1.0], ids=["lasso", "elastic-lasso"])
+def test_square_of_the_target_outside_float32(lunar, ratio, device):
+    # ||y||^2 is near 1e42. An infinite limit would end the descent after the first pass.
+    _use(lunar, device, "float32")
+    X, y = _correlated()
+    expected = _reference(ratio, 0.003, len(X)).fit(X, y).predict(X)
+    unit = 1e20
+    # Without a penalty on w^2 the weights, the predictions and alpha have the unit of y.
+    model = _model(ratio, 0.003 * unit, tol=1e-5).fit(X, y * unit)
+    predictions = _as_numpy(model.predict(X)).astype(np.float64) / unit
+    np.testing.assert_allclose(predictions, expected, rtol=0, atol=1e-3)

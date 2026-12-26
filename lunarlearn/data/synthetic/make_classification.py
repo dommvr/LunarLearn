@@ -1,6 +1,16 @@
-import lunarlearn.core.backend.backend as backend
-from lunarlearn.data.synthetic.utils import _get_rng, _allocate_counts, _normalize_weights
+from numbers import Integral
 
+import numpy as np
+
+import lunarlearn.core.backend.backend as backend
+from lunarlearn.data.synthetic.utils import (
+    _get_rng,
+    _allocate_counts,
+    _normalize_weights,
+    _to_active_device,
+    _check_counts,
+    _check_fraction,
+)
 
 
 def make_classification(
@@ -20,16 +30,36 @@ def make_classification(
 ):
     """
     Cluster-based synthetic classification data, inspired by sklearn.make_classification.
+    n_features must be a positive integer. The informative, redundant and repeated counts
+    must be nonnegative integers whose sum is at most n_features. Any remaining features
+    are noise. Repetition requires at least one informative or redundant feature.
 
     Returns:
         X: (n_samples, n_features) float array
         y: (n_samples,) int array (0..n_classes-1)
+
+    The values are drawn on the CPU, so a seed gives the same data on CPU and GPU. Arrays are
+    returned on the active device: floats in `dtype` (backend.DTYPE by default), integers in int64.
+    random_state=None uses backend.SEED, and the global generator is not changed.
+
+    Raises:
+        ValueError: For a wrong number of samples, features, classes or clusters, class_weights of a
+            wrong length or with a negative weight, or flip_y outside [0, 1].
     """
-    xp = backend.xp
     if dtype is None:
         dtype = backend.DTYPE
+    _check_counts(n_samples=n_samples)
+    _check_fraction(flip_y=flip_y)
 
-    if n_informative + n_redundant + n_repeated > n_features:
+    for name, count, minimum in (
+        ("n_features", n_features, 1),
+        ("n_informative", n_informative, 0),
+        ("n_redundant", n_redundant, 0),
+        ("n_repeated", n_repeated, 0),
+    ):
+        if not isinstance(count, Integral) or isinstance(count, bool) or count < minimum:
+            raise ValueError(f"{name} must be an integer >= {minimum}, got {count}")
+    if int(n_informative) + int(n_redundant) + int(n_repeated) > n_features:
         raise ValueError("n_informative + n_redundant + n_repeated must be <= n_features")
     if n_classes < 2:
         raise ValueError("n_classes must be >= 2")
@@ -69,10 +99,10 @@ def make_classification(
             Xk = rng.normal(loc=0.0, scale=1.0, size=(nk, n_informative)).astype(dtype)
             Xk = Xk + mean  # broadcast
             X_inf_list.append(Xk)
-            y_list.append(xp.full((nk,), c, dtype=xp.int64))
+            y_list.append(np.full((nk,), c, dtype=np.int64))
 
-    X_inf = xp.concatenate(X_inf_list, axis=0) if X_inf_list else xp.empty((0, n_informative), dtype=dtype)
-    y = xp.concatenate(y_list, axis=0) if y_list else xp.empty((0,), dtype=xp.int64)
+    X_inf = np.concatenate(X_inf_list, axis=0) if X_inf_list else np.empty((0, n_informative), dtype=dtype)
+    y = np.concatenate(y_list, axis=0) if y_list else np.empty((0,), dtype=np.int64)
 
     # Redundant features: linear combos of informative
     X_parts = [X_inf]
@@ -83,21 +113,21 @@ def make_classification(
 
     # Repeated features: duplicates of existing features
     if n_repeated > 0:
-        base = xp.concatenate(X_parts, axis=1)
+        base = np.concatenate(X_parts, axis=1)
         if base.shape[1] == 0:
             raise ValueError("Cannot create repeated features with zero base features")
         idx = rng.randint(0, base.shape[1], size=(n_repeated,))
         X_rep = base[:, idx]
         X_parts.append(X_rep)
 
-    X = xp.concatenate(X_parts, axis=1) if len(X_parts) > 1 else X_parts[0]
+    X = np.concatenate(X_parts, axis=1) if len(X_parts) > 1 else X_parts[0]
 
     # Fill remaining noise features
     n_current = X.shape[1]
     n_noise = n_features - n_current
     if n_noise > 0:
         X_noise = rng.normal(loc=0.0, scale=1.0, size=(X.shape[0], n_noise)).astype(dtype)
-        X = xp.concatenate([X, X_noise], axis=1)
+        X = np.concatenate([X, X_noise], axis=1)
 
     # Shuffle samples and features if requested
     if shuffle:
@@ -114,12 +144,12 @@ def make_classification(
         if n_flip > 0:
             flip_idx = rng.choice(X.shape[0], size=(n_flip,), replace=False)
             # assign to random incorrect class
-            new_y = rng.randint(0, n_classes, size=(n_flip,), dtype=xp.int64)
+            new_y = rng.randint(0, n_classes, size=(n_flip,), dtype=np.int64)
             # ensure different
             same = new_y == y[flip_idx]
             # re-roll where same (one extra try is enough for typical n_classes)
-            if xp.any(same):
+            if np.any(same):
                 new_y[same] = (new_y[same] + 1) % n_classes
             y[flip_idx] = new_y
 
-    return X.astype(dtype), y
+    return _to_active_device((X.astype(dtype), y))

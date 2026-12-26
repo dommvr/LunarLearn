@@ -48,7 +48,7 @@ class _AmpState:
     FP32_FORCE = {
         "zeros", "zeros_like", "ones", "ones_like", "full", "full_like",
         "arange", "eye", "random_normal", "random_uniform",
-        "exp", "log", "sqrt", "erf", "erfc",
+        "exp", "log", "sin", "cos", "sqrt", "erf", "erfc",
         "divide", "power",
         "eq", "ne", "lt", "le", "gt", "ge",
         "logical_add", "logical_or", "logical_xor",
