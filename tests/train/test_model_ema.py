@@ -12,6 +12,7 @@ from lunarlearn.nn.container import Sequential
 from lunarlearn.nn.layers import BatchNorm, Dense
 from lunarlearn.nn.optim.optimizers import SGD, Adam
 from lunarlearn.train.callbacks import Callback, ModelCheckpoint, ModelEMA
+from lunarlearn.train.metrics import F1_score, Metric
 from tests.helpers import assert_close_torch, to_torch
 from tests.train.test_trainer import _LR, _classifier, _data, _linear, _loader
 
@@ -224,3 +225,151 @@ def test_move(lunar, gpu):
     trainer.model.to("cpu")
     ema.copy_to(trainer.model)
     np.testing.assert_array_equal(weight.data, 2)
+
+
+# Cases added by the cross review (F7.3-C)
+
+
+def test_average_weights_restores_after_error():
+    layer = Dense(2)
+    layer(Tensor(np.eye(2)))
+    layer.W.data.fill(1)
+    ema = ModelEMA(0.5)
+    ema.update(layer)
+    layer.W.data.fill(3)
+    with pytest.raises(RuntimeError, match="sampling"), ema.average_weights(layer):
+        np.testing.assert_array_equal(layer.W.data, 1)
+        raise RuntimeError("sampling")
+    np.testing.assert_array_equal(layer.W.data, 3)
+
+
+def test_second_train_call_with_accumulation():
+    # The first batch of the second call completes no step, so it must not count again.
+    trainer, weight, batches = _linear([1, 1, 2, 2])
+    trainer.gradient_options["accumulation_steps"] = 2
+    ema = ModelEMA(0.75)
+    trainer.register_callbacks(ema)
+    trainer.train(batches)
+    trainer.train(batches, epochs=2)
+    param = torch.nn.Parameter(torch.ones(1, dtype=torch.float64))
+    avg = AveragedModel(torch.nn.ParameterList([param]), multi_avg_fn=get_ema_multi_avg_fn(0.75))
+    for grad in (1, 2, 1, 2):
+        param.data -= _LR * grad
+        avg.update_parameters(torch.nn.ParameterList([param]))
+    ema.copy_to(trainer.model)
+    assert_close_torch(weight.data[0], avg.module[0])
+
+
+def test_validation_before_first_step():
+    # Every group is rejected, so validation has no average to install.
+    trainer, weight, _ = _linear([1])
+    x = np.full((1, 1), np.inf)
+    ema = ModelEMA()
+    trainer.register_callbacks(ema)
+    trainer.train([(x, np.zeros(1, dtype=np.int64))], _loader((np.full((1, 1), 2.0), np.zeros(1, dtype=np.int64))))
+    assert trainer.trained_steps == 0
+    assert trainer.history.records[0]["val_loss"] == 2
+    assert weight.data.item() == 1
+
+
+def test_validation_metrics_use_average():
+    trainer, layer = _classifier()
+    trainer.metrics = {"f1": Metric(F1_score(), average="macro")}
+    seen = []
+
+    def forward(x, call=trainer.model.forward):
+        if not trainer.model.training:
+            seen.append(layer.W.data.copy())
+        return call(x)
+
+    trainer.model.forward = forward
+    ema = ModelEMA(0.75)
+    trainer.register_callbacks(ema)
+    batches = _loader(_data(6))
+    trainer.train(batches, batches)
+    with ema.average_weights(trainer.model):
+        assert len(seen) == 2
+        for weights in seen:
+            np.testing.assert_array_equal(weights, layer.W.data)
+
+
+def test_state_is_independent(tmp_path):
+    bn = BatchNorm(1)
+    bn(Tensor(np.arange(8.0).reshape(4, 2)))
+    ema = ModelEMA(0.75)
+    ema.update(bn)
+    lunarlearn.save(ema, tmp_path / "ema")
+    state = ema.state_dict()
+    restored = ModelEMA()
+    restored.load_state_dict(state)
+    expected = {name: getattr(bn, name).data.copy() for name in ("W", "b")}
+    expected.update((name, getattr(bn, name).copy()) for name in ("running_mean", "running_var"))
+    # Neither the source nor the loaded callback may share arrays with the snapshot.
+    for group in (state["weights"], state["buffers"]):
+        for value in group.values():
+            value.fill(-1)
+    from_file = ModelEMA()
+    from_file.load_state_dict(lunarlearn.load(tmp_path / "ema"))
+    for callback in (ema, restored, from_file):
+        for param in bn.parameters():
+            param.data.fill(-2)
+        bn.running_mean.fill(-2)
+        bn.running_var.fill(-2)
+        callback.copy_to(bn)
+        for name, value in expected.items():
+            actual = getattr(bn, name)
+            np.testing.assert_array_equal(actual.data if name in ("W", "b") else actual, value)
+
+
+def test_mismatched_model():
+    model, wider, unbiased = Dense(2), Dense(2), Dense(2, bias=False)
+    # Weights of shape (2, 1) would broadcast silently to (2, 3).
+    x = np.ones((2, 1))
+    model(Tensor(x))
+    wider(Tensor(np.eye(3)))
+    unbiased(Tensor(x))
+    ema = ModelEMA()
+    with pytest.raises(RuntimeError, match="update"):
+        ema.copy_to(model)
+    ema.update(model)
+    before = wider.W.data.copy(), unbiased.W.data.copy()
+    for use in (ema.update, ema.copy_to):
+        with pytest.raises(ValueError, match="shape"):
+            use(wider)
+        with pytest.raises(ValueError, match="names"):
+            use(unbiased)
+    np.testing.assert_array_equal(wider.W.data, before[0])
+    np.testing.assert_array_equal(unbiased.W.data, before[1])
+
+
+def test_loaded_average_follows_model_dtype(lunar):
+    source = Dense(2)
+    source(Tensor(np.eye(2)))
+    ema = ModelEMA(0.75)
+    ema.update(source)
+    lunar.set_dtype("float32")
+    model = Dense(2)
+    model(Tensor(np.eye(2)))
+    ema.update(model)
+    assert {value.dtype for value in ema.state_dict()["weights"].values()} == {np.dtype("float32")}
+
+
+def test_validation_end_order_after_failure():
+    trainer, weight, batches = _linear([1, 2])
+    events = []
+
+    class Failing(Callback):
+        def on_validation_end(self, trainer, **logs):
+            events.append("first")
+            raise RuntimeError("cleanup")
+
+    class Last(Callback):
+        def on_validation_end(self, trainer, **logs):
+            events.append(("last", weight.data.item()))
+
+    trainer.register_hook("on_validation_end", lambda t, epoch: events.append("hook"))
+    trainer.register_callbacks([Failing(), ModelEMA(0.75), Last()])
+    with pytest.raises(RuntimeError, match="cleanup"):
+        trainer.train(batches, batches)
+    # Later handlers still run, in the order of D-124, and the weights are back.
+    assert events == ["hook", "first", ("last", 1 - 3 * _LR)]
