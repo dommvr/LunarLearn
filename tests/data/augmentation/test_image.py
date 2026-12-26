@@ -296,6 +296,18 @@ def test_arguments_that_divide_by_zero(lunar, make, name):
         make()
 
 
+@pytest.mark.parametrize(("make", "name"), [
+    (lambda: RandomZoom(scale=(0, 1)), "scale"),
+    (lambda: RandomAffine(scale=(-1, 1)), "scale"),
+    (lambda: ElasticTransform(sigma=0), "sigma"),
+    (lambda: FakeJPEGArtifacts(block=0), "block"),
+    (lambda: FakeJPEGArtifacts(q=(0, 8)), "q"),
+], ids=["RandomZoom", "RandomAffine", "ElasticTransform", "JPEG-block", "JPEG-q"])
+def test_other_arguments_that_divide_by_zero(lunar, make, name):
+    with pytest.raises(ValueError, match=rf"^{name} must"):
+        make()
+
+
 # ===========================
 # Geometry
 # ===========================
@@ -412,6 +424,49 @@ def test_shear(lunar, draws):
     assert_both_ends(_ends(draws, affine, img), expected)
 
 
+@pytest.mark.parametrize("fraction", [0, 0.2, 1])
+def test_affine_with_all_parameters(lunar, draws, fraction):
+    """The output offset d reads the offset R S d / scale + shift: S and the scale come first."""
+    img, sign = image(3, 7, 10), 2 * fraction - 1
+    draws(fraction)
+    transform = RandomAffine(30, translate=0.1, scale=(0.6, 1.4), shear_deg=25, padding="border")
+    shear = [[1, np.tan(np.deg2rad(25 * sign))], [0, 1]]
+    shift = sign * 0.1 * np.array([10, 7])
+    # The docstring does not say which way a positive angle turns.
+    expected = [
+        around_center(_rotation(a) @ np.array(shear) / (1 + 0.4 * sign), 7, 10, shift)
+        for a in (30 * sign, -30 * sign)
+    ]
+    out = transform(img)
+    assert any(matches(out, torch_warp(img, m, padding="border")) for m in expected)
+
+
+def test_parameters_of_one_transform_are_independent(lunar):
+    """On an image of coordinates the matrix and the shift can be read from the result."""
+    img, n = coordinates(9, 11), 400
+
+    def matrices(transform):
+        """Return the arrays (2, 2, n) with the matrix and (2, n) with the shift."""
+        out = np.stack([transform(img) for _ in range(n)], axis=-1)
+        center = out[:, 4, 5]
+        matrix = np.stack([out[:, 4, 6] - center, out[:, 5, 5] - center], axis=1)
+        return matrix, center - np.array([[5], [4]])
+
+    # Small ranges, so that the 3x3 pixels in the middle never read outside the image.
+    matrix, _ = matrices(RandomShear(20, padding="border"))
+    results = [np.stack([matrix[0, 1], matrix[1, 0]])]
+    matrix, shift = matrices(RandomAffine(20, 0.1, (0.7, 1.3), 15, padding="border"))
+    # The matrix is R(angle) [[1, tan(shear)], [0, 1]] / scale, so its first column is
+    # (cos, sin) / scale up to the sign, and its columns have the product tan(shear) / scale^2.
+    scale = 1 / np.hypot(matrix[0, 0], matrix[1, 0])
+    angle = np.arctan2(matrix[1, 0], matrix[0, 0])
+    shear = np.sum(matrix[:, 0] * matrix[:, 1], axis=0) * scale**2
+    results.append(np.stack([angle, scale, shear, *shift]))
+    for parameters in results:
+        correlation = np.corrcoef(parameters) - np.eye(len(parameters))
+        assert np.abs(correlation).max() < 5 / np.sqrt(n)
+
+
 def test_affine_without_translation_keeps_the_center(lunar):
     img, transform = image(3, 7, 9), RandomAffine(40, translate=0, scale=(0.6, 1.5), shear_deg=20)
     for _ in range(10):
@@ -472,6 +527,14 @@ def test_crop_enlarges_a_small_image(lunar, size, out_size, pad, mode):
         ones = transform(np.ones((1, *size)))
         assert ones.max() == pytest.approx(1)
         assert pad or ones.min() == pytest.approx(1)
+
+
+def test_crop_enlarges_with_the_proportions_kept(lunar):
+    """5x20 needs the factor 16 / 5 to hold 16 rows, so it becomes 16x64 and not 16x20."""
+    out = RandomCropPadResize((16, 8), pad=0)(coordinates(5, 20))
+    # The corners stay in place: 63 steps cover 19 pixels in x, and 15 steps 4 pixels in y.
+    np.testing.assert_allclose(np.diff(out[0], axis=1), 19 / 63, atol=1e-12)
+    np.testing.assert_allclose(np.diff(out[1], axis=0), 4 / 15, atol=1e-12)
 
 
 def test_crop_with_p_0_resizes_the_whole_image(device):
@@ -705,6 +768,36 @@ def test_jpeg_artifacts_depend_on_the_block(lunar):
     assert not np.array_equal(*results)
 
 
+@pytest.mark.parametrize(("size", "block"), [((12, 16), 4), ((10, 13), 4), ((3, 20), 8)], ids=str)
+def test_jpeg_artifacts_of_each_block(device, size, block):
+    """
+    In each block of each channel the differences from the mean are rounded to the step 1 / q.
+
+    Blocks cut by the right and bottom edge use the mean of their real pixels only.
+    """
+    img, q, expected = image(3, *size), 5, np.empty((3, *size))
+    for c in range(3):
+        for y in range(0, size[0], block):
+            for x in range(0, size[1], block):
+                part = img[c, y:y + block, x:x + block]
+                rounded = part.mean() + np.round((part - part.mean()) * q) / q
+                expected[c, y:y + block, x:x + block] = rounded
+    actual = FakeJPEGArtifacts(block, q=(q, q), p=1)(backend.xp.asarray(img, dtype=backend.DTYPE))
+    assert_image(actual, _clip(expected), device=device)
+
+
+def test_jpeg_quality_takes_both_ends(lunar):
+    img = image()
+    expected = {q: FakeJPEGArtifacts(q=(q, q), p=1)(img) for q in (2, 3, 4)}
+    transform, seen = FakeJPEGArtifacts(q=(2, 4), p=1), set()
+    for _ in range(60):
+        out = transform(img)
+        found = [q for q, b in expected.items() if np.array_equal(out, b)]
+        assert len(found) == 1
+        seen.update(found)
+    assert seen == {2, 3, 4}
+
+
 # ===========================
 # Noise and removed pixels
 # ===========================
@@ -802,6 +895,22 @@ def test_grid_mask_share(lunar, ratio):
     for _ in range(20):
         for line in _grid_lines(GridMask(p=1, d=(12, 12), ratio=ratio)(img), img):
             assert line.mean() == ratio
+
+
+def test_grid_mask_offsets_and_period(lunar):
+    """Every period from d, both ends included, and separate offsets for rows and columns."""
+    img, transform = np.ones((1, 40, 40)), GridMask(p=1, d=(4, 6), ratio=0.25)
+    periods, offsets = set(), set()
+    for _ in range(300):
+        # A stripe is int(0.25 d) = 1 pixel wide, so the zeroed lines are d pixels apart.
+        rows, columns = (np.flatnonzero(line) for line in _grid_lines(transform(img), img))
+        assert set(np.diff(rows)) == set(np.diff(columns)) and len(set(np.diff(rows))) == 1
+        periods.add(int(rows[1] - rows[0]))
+        if rows[1] - rows[0] == 4:
+            offsets.add((int(rows[0]), int(columns[0])))
+    assert periods == {4, 5, 6}
+    # About 100 draws of 16 pairs: a pair is missed with the probability (15 / 16)^100 = 0.2%.
+    assert len(offsets) >= 12
 
 
 def test_channel_dropout(device):
@@ -1094,3 +1203,30 @@ def test_mix_has_the_same_values_on_both_devices(lunar, gpu, name):
         actual = MIXES[name](module.asarray(x), module.asarray(y), alpha=1.0)
         for a, b in zip(actual, expected, strict=True):
             assert_image(a, b, device=place)
+
+
+@pytest.mark.parametrize("name", MIXES)
+def test_mix_with_integer_one_hot_labels(device, name):
+    """With num_classes, integer vectors (N, K) are the same labels as the class numbers."""
+    x = backend.xp.asarray(_marked(), dtype=backend.DTYPE)
+    y = backend.xp.asarray(np.eye(K, dtype=np.int64)[CLASSES])
+    with pytest.raises(ValueError, match="num_classes"):
+        MIXES[name](x, y, alpha=1.0)
+    backend.set_seed(2)
+    x2, y2 = MIXES[name](x, y, alpha=1.0, num_classes=K)
+    assert_image(y2, _weights(x2) @ np.eye(K)[CLASSES], device=device, atol=1e-5)
+
+
+@pytest.mark.parametrize("name", MIXES)
+def test_mix_of_regression_targets(lunar, name):
+    """Floating-point targets (N,) have a meaningful mean, so they need no classes."""
+    y = np.linspace(-3, 4, N)
+    x2, y2 = MIXES[name](_marked(), y, alpha=1.0)
+    assert_image(y2, _weights(x2) @ y)
+
+
+@pytest.mark.parametrize("name", MIXES)
+def test_mix_rejects_labels_that_do_not_match_num_classes(lunar, name):
+    for y in (SOFT, np.linspace(0, 1, N), CLASSES[:, None]):
+        with pytest.raises(ValueError, match="num_classes=5"):
+            MIXES[name](_marked(), y, num_classes=K + 1)

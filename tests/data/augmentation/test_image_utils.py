@@ -138,6 +138,16 @@ def test_homography_maps_the_four_points(device, size):
     np.testing.assert_allclose(np.stack([u / scale, v / scale], axis=1), src, atol=1e-5 * size)
 
 
+def test_homography_of_a_large_image_is_solved_in_float64(lunar):
+    """The products x * u reach 4e6 here. In float32 the points would miss by 4e-5 pixel."""
+    size = 2000
+    dst = np.array([(0, 0), (size, 0), (size, size), (0, size)])
+    src = dst + np.random.default_rng(3).uniform(-0.2, 0.2, (4, 2)) * size
+    matrix = _homography_from_4pts(dst.tolist(), src.tolist())
+    u, v, scale = matrix @ np.column_stack([dst, np.ones(4)]).T
+    np.testing.assert_allclose(np.stack([u / scale, v / scale], axis=1), src, rtol=0, atol=1e-8)
+
+
 @pytest.mark.parametrize("dtype", [np.uint8, np.float16, np.float32, np.float64])
 def test_as_float_img(device, dtype):
     """uint8 becomes [0, 1], and every image gets the backend dtype."""

@@ -139,3 +139,23 @@ def test_image_datasets_with_random_transforms(device, tmp_path, kind):
         assert isinstance(x, np.ndarray)
         assert_image(x, expected, device="cpu")
         assert not np.allclose(x, original, atol=0.01)
+
+
+@pytest.mark.gpu
+def test_image_dataset_takes_a_gpu_result_back_to_the_host(lunar, gpu, tmp_path):
+    """A transform of the user may return CuPy, but samples are always in NumPy."""
+    pillow = pytest.importorskip("PIL.Image")
+    pixels = np.random.default_rng(0).integers(0, 256, (6, 8, 3)).astype(np.uint8)
+    (tmp_path / "a").mkdir()
+    pillow.fromarray(pixels).save(tmp_path / "a" / "1.png")
+    csv_file = tmp_path / "list.csv"
+    csv_file.write_text("path,label\na/1.png,0\n")
+    options = {"size": (6, 8), "transform": lambda img: gpu.asarray(img)[:, ::-1]}
+    expected = pixels.transpose(2, 0, 1)[:, ::-1] / 255
+    for dataset in (
+        ImageDataset(str(tmp_path), **options),
+        CSVImageDataset(str(csv_file), str(tmp_path), **options),
+    ):
+        x = dataset[0][0]
+        assert isinstance(x, np.ndarray)
+        np.testing.assert_allclose(x, expected, rtol=0, atol=1e-6)
