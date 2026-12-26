@@ -10,7 +10,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -64,6 +66,59 @@ def output_dir(tool):
     root = Path(tempfile.gettempdir()) / "lunarlearn-tools"
     root.mkdir(exist_ok=True)
     return Path(tempfile.mkdtemp(prefix=f"{tool}-", dir=root))
+
+
+def lock_dir():
+    """Directory of the lock files, shared by all copies of the repository."""
+    return Path(tempfile.gettempdir()) / "lunarlearn-tools" / "running"
+
+
+def _try_lock(file):
+    """Lock an open file. Return False if another process holds the lock."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+@contextmanager
+def running(tool, conflicts):
+    """Register a running script. ToolError if a script from `conflicts` runs now.
+
+    Timings are wrong when tests or another measurement use the machine. The
+    operating system releases a lock when its process ends, also after a kill.
+    """
+    folder = lock_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    # Registered first and checked second: of two scripts started together at least one stops.
+    own = folder / f"{tool}-{os.getpid()}-{time.time_ns()}.lock"
+    with open(own, "a+b") as file:
+        _try_lock(file)
+        try:
+            for other in folder.glob("*.lock"):
+                name = other.name.partition("-")[0]
+                if other == own or name not in conflicts:
+                    continue
+                try:
+                    with open(other, "a+b") as handle:
+                        free = _try_lock(handle)
+                except OSError:
+                    continue
+                if not free:
+                    raise ToolError(f"{name}.py is running now. Wait for it to end: tests and timings "
+                                    "at the same time give wrong timings.")
+                other.unlink(missing_ok=True)
+            yield
+        finally:
+            file.close()
+            own.unlink(missing_ok=True)
 
 
 def one_blas_thread(env=None):

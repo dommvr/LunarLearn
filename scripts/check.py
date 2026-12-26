@@ -3,7 +3,7 @@
     python scripts/check.py quick tests/data/augmentation           # CPU tests of a module
     python scripts/check.py quick tests/data --gpu -n 4             # CPU and GPU tests, 4 CPU processes
     python scripts/check.py quick tests/data -- -k mixup --runxfail # the rest goes to pytest
-    python scripts/check.py full                                    # before a commit
+    python scripts/check.py full                                    # at the end of a task
     python scripts/check.py full --sequential                       # one suite at a time, for timings
 
 `full` runs the default CPU tests, then the slow CPU tests, then `gpu and not
@@ -177,6 +177,16 @@ def main(argv=None):
         print(f"check: {exc}", file=sys.stderr)
         return BROKEN
 
+    try:
+        with devtools.running("check", ("compare",)):
+            return run(args, extra, python, version, out)
+    except devtools.ToolError as exc:
+        print(f"check: {exc}", file=sys.stderr)
+        return BROKEN
+
+
+def run(args, extra, python, version, out):
+    """Run the chosen suites and print the result. Return the exit code."""
     check, before, start = Check(python, out), devtools.code_state(), time.perf_counter()
     print(f"check {args.command}, code {version}", flush=True)
     if args.command == "quick":

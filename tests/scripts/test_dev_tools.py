@@ -51,6 +51,7 @@ def repo(tmp_path, monkeypatch):
     monkeypatch.setattr(devtools, "REPO", root)
     monkeypatch.setattr(devtools, "find_python", lambda: sys.executable)
     monkeypatch.setattr(devtools, "output_dir", lambda tool: make_dir(tmp_path / tool))
+    monkeypatch.setattr(devtools, "lock_dir", lambda: tmp_path / "locks")
     return root
 
 
@@ -299,3 +300,53 @@ def test_compare_does_not_call_noise_a_change():
     assert "NOT CLEAR" in compare.judge_times(noise, noise[1:] + [1.37])
     assert "+100.0%, clear" in compare.judge_times(noise, [2 * t for t in noise])
     assert "-50.0%, clear" in compare.judge_times(noise, [t / 2 for t in noise])
+    # The medians improve, but the fastest process got slower: one measurement of K-829.
+    assert "NOT CLEAR" in compare.judge_times([1.0, 1.5, 1.6, 1.7, 1.7], [1.32, 1.32, 1.33, 1.34, 1.35])
+
+
+def test_only_one_measurement_at_a_time(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(devtools, "lock_dir", lambda: tmp_path)
+    with devtools.running("check", ("compare",)), devtools.running("mutate", ("compare",)):
+        with pytest.raises(devtools.ToolError, match="is running now"):
+            with devtools.running("compare", ("check", "mutate", "compare")):
+                pass
+    # A file left by a killed process holds no lock, so it blocks nothing.
+    (tmp_path / "check-1-1.lock").touch()
+    with devtools.running("compare", ("check", "mutate", "compare")):
+        with pytest.raises(devtools.ToolError, match="compare.py is running now"):
+            with devtools.running("check", ("compare",)):
+                pass
+    assert not list(tmp_path.iterdir())
+
+
+class SlowVersion:
+    """Stands for a version whose process takes a given time on a fake clock."""
+
+    label = "fake"
+
+    def __init__(self, clock, seconds):
+        self.clock, self.seconds = clock, seconds
+
+    def start(self, cases_file, device):
+        self.clock[0] += self.seconds
+        return ["case"]
+
+    def stop(self):
+        pass
+
+
+@pytest.mark.parametrize("seconds, limit, processes", [(1, 100, 8), (10, 130, 6), (30, 100, None)])
+def test_compare_keeps_the_time_limit(seconds, limit, processes, monkeypatch, capsys):
+    clock = [0.0]
+    monkeypatch.setattr(compare, "time", type("Clock", (), {"perf_counter": staticmethod(lambda: clock[0])}))
+    monkeypatch.setattr(compare, "measure", lambda *args: 1.0)
+    monkeypatch.setattr(compare, "results_twice", lambda *args: ([], []))
+    versions = [SlowVersion(clock, seconds), SlowVersion(clock, seconds)]
+    args = type("Args", (), {"processes": 8, "min_ms": 20})
+    if processes is None:
+        with pytest.raises(devtools.ToolError, match="smaller inputs"):
+            compare.compare(versions, None, "cpu", args, devtools.REPO, limit)
+    else:
+        assert compare.compare(versions, None, "cpu", args, devtools.REPO, limit)
+        assert f"of {processes} processes" in capsys.readouterr().out
+    assert clock[0] <= limit

@@ -306,7 +306,16 @@ def main(argv=None):
     parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1), help="copies tested at the same time")
     parser.add_argument("--slack", type=float, default=6, help="timeout as a multiple of the unchanged run (min. 60 s)")
     args = parser.parse_args(argv)
+    try:
+        with devtools.running("mutate", ("compare",)):
+            return run(args, extra)
+    except devtools.ToolError as exc:
+        print(f"mutate: {exc}", file=sys.stderr)
+        return 2
 
+
+def run(args, extra):
+    """Test all faults and print the results. Return the exit code."""
     start, out = time.perf_counter(), None
     try:
         faults = read_faults(args.faults, args.only)
@@ -339,9 +348,6 @@ def main(argv=None):
                 name, (status, detail) = jobs[job].name, job.result()
                 outcomes[name] = status
                 print(f"{status:15} {name}\n{'':15}   {detail}", flush=True)
-    except devtools.ToolError as exc:
-        print(f"mutate: {exc}", file=sys.stderr)
-        return 2
     finally:
         if out:
             shutil.rmtree(out / "template", ignore_errors=True)

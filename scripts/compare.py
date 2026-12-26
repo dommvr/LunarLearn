@@ -24,8 +24,14 @@ every version runs in --processes new processes, one at a time and in turns.
 Each process warms up, repeats short calls in a loop of at least --min-ms,
 synchronizes the GPU before reading the clock, and gives one number, its median.
 The table shows the median and quartiles of these numbers. A difference counts
-as clear only if the quartile ranges do not overlap. To see the noise of the
-machine, compare a commit with itself.
+as clear only if the quartile ranges do not overlap and the fastest processes
+differ in the same direction. One clear result can still be wrong: K-829 gave
+the opposite sign in one run. Decide about code only after two runs that agree.
+
+The whole command ends within --max-minutes. If the cases are slow, it uses
+fewer processes, but at least 4, and stops early if even those do not fit.
+Aim at cases of 1-50 ms: a smaller input shows the same effect. The script
+refuses to start while check.py, mutate.py or another comparison runs.
 
 Results are compared bit by bit after the same seed: values, types, shapes and
 devices. Run nothing else during the measurement.
@@ -47,6 +53,7 @@ import statistics
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 from pathlib import Path
 
@@ -56,6 +63,7 @@ except ImportError:
     import devtools
 
 SEED = 997
+MIN_PROCESSES = 4  # fewer processes do not show how much the speed differs between them
 
 
 # =============================================================================
@@ -151,6 +159,13 @@ class Version:
                 tar.extractall(root, filter="data")
             self.label = sha
         self.process = None
+        self.expired = False
+
+    def expire(self):
+        """End the running worker, because the time is over."""
+        self.expired = True
+        if self.process and self.process.poll() is None:
+            devtools.kill_tree(self.process)
 
     def start(self, cases_file, device):
         """Start the worker and return the names of the cases."""
@@ -164,14 +179,17 @@ class Version:
 
     def ask(self, **request):
         """Send one request and wait for its answer, so only one version works at a time."""
-        self.process.stdin.write(json.dumps(request) + "\n")
-        self.process.stdin.flush()
+        with contextlib.suppress(OSError):  # a stopped worker is reported by answer()
+            self.process.stdin.write(json.dumps(request) + "\n")
+            self.process.stdin.flush()
         return self.answer()
 
     def answer(self):
         line = self.process.stdout.readline()
         if not line:
             self.process.wait()
+            if self.expired:
+                raise devtools.ToolError("--max-minutes is over. Use smaller inputs or fewer cases.")
             text = self.log.read_text(encoding="utf-8", errors="replace").strip()
             raise devtools.ToolError(f"version {self.label} stopped:\n{text}")
         return json.loads(line)
@@ -224,19 +242,24 @@ def difference(old, new):
 
 def measure(version, case, min_ms, samples=5):
     """Return the median time of one call in the running process, in milliseconds."""
-    for _ in range(2):  # caches, lazy layers and GPU kernels
-        version.ask(case=case, loops=1)
-    loops = max(1, min(10_000, round(min_ms / 1000 / max(version.ask(case=case, loops=3), 1e-7))))
+    version.ask(case=case, loops=1)  # caches, lazy layers and GPU kernels
+    seconds = version.ask(case=case, loops=1)
+    if 1000 * seconds < min_ms:
+        seconds = version.ask(case=case, loops=3)
+    loops = max(1, min(10_000, round(min_ms / 1000 / max(seconds, 1e-7))))
     return 1000 * statistics.median(version.ask(case=case, loops=loops) for _ in range(samples))
 
 
 def judge_times(old, new):
     """Return the table text for the times of the old and the new processes."""
     (low, a, high), (new_low, b, new_high) = (statistics.quantiles(t, n=4, method="inclusive") for t in (old, new))
-    clear = low > new_high or new_low > high
+    fastest = min(new) / min(old) - 1
+    clear = (low > new_high and fastest < 0) or (new_low > high and fastest > 0)
+    apart = low > new_high or new_low > high
+    reason = "the fastest processes disagree" if apart else "within the spread of the processes"
     return (f"{a:.4g} ms [{low:.4g}, {high:.4g}] -> {b:.4g} ms [{new_low:.4g}, {new_high:.4g}]   "
-            f"{100 * (b / a - 1):+.1f}%, " + ("clear" if clear else "NOT CLEAR, within the spread of the processes")
-            + f" (fastest process {100 * (min(new) / min(old) - 1):+.1f}%)")
+            f"{100 * (b / a - 1):+.1f}%, " + ("clear" if clear else f"NOT CLEAR, {reason}")
+            + f" (fastest process {100 * fastest:+.1f}%)")
 
 
 def results_twice(version, case, file):
@@ -248,35 +271,64 @@ def results_twice(version, case, file):
     return results
 
 
-def compare(versions, cases_file, device, args, out):
-    """Print the table of one device. Return True if all results are the same."""
-    names, times, results = [], ({}, {}), ({}, {})
-    for turn in range(args.processes):
-        for index in (0, 1) if turn % 2 == 0 else (1, 0):
-            version = versions[index]
-            try:
-                names.append(version.start(cases_file, device))
-                if names[-1] != names[0] or not names[0]:
-                    raise devtools.ToolError(f"the versions must have the same cases, got {names[0]} and {names[-1]}")
-                for case in names[0]:
-                    if turn == 0:
-                        results[index][case] = results_twice(version, case, out / "result.pickle")
-                    times[index].setdefault(case, []).append(measure(version, case, args.min_ms))
-            finally:
-                version.stop()
+def verdict_of(old, new):
+    """Compare the results of two versions, each called twice after the same seed."""
+    if difference(*old) or difference(*new):
+        return "NOT REPEATABLE with the same seed"
+    change = difference(old[0], new[0])
+    return f"DIFFERENT, {change}" if change else "bitwise equal"
 
-    same = True
-    print(f"\n{device}, {versions[0].label} -> {versions[1].label}, median [quartiles] of {args.processes} processes")
+
+def compare(versions, cases_file, device, args, out, seconds):
+    """Print the results and times of one device. Return True if all results are the same."""
+    names, times, results = [], ({}, {}), ({}, {})
+    start = time.perf_counter()
+    print(f"\n{device}, {versions[0].label} -> {versions[1].label}", flush=True)
+
+    def out_of_time():
+        for version in versions:
+            version.expire()
+
+    # Stops a single process that takes too long. The loop below normally ends before.
+    timer = threading.Timer(seconds, out_of_time)
+    timer.daemon = True
+    timer.start()
+    try:
+        for turn in range(args.processes):
+            for index in (0, 1) if turn % 2 == 0 else (1, 0):
+                version = versions[index]
+                try:
+                    names.append(version.start(cases_file, device))
+                    if names[-1] != names[0] or not names[0]:
+                        raise devtools.ToolError(f"the versions must have the same cases, got {names[0]} "
+                                                 f"and {names[-1]}")
+                    for case in names[0]:
+                        if turn == 0:
+                            results[index][case] = results_twice(version, case, out / "result.pickle")
+                        times[index].setdefault(case, []).append(measure(version, case, args.min_ms))
+                finally:
+                    version.stop()
+            if turn == 0:
+                verdicts = {case: verdict_of(results[0][case], results[1][case]) for case in names[0]}
+                for case, verdict in verdicts.items():
+                    print(f"  results of {case}: {verdict}", flush=True)
+            used, done = time.perf_counter() - start, turn + 1
+            print(f"  process {done} of {args.processes} for each version, {used:.0f} s", flush=True)
+            # The first turn also compares results, so this estimate is rather too high.
+            if done < MIN_PROCESSES and used / done * MIN_PROCESSES > seconds:
+                raise devtools.ToolError(
+                    f"{device}: {MIN_PROCESSES} processes would take about {used / done * MIN_PROCESSES:.0f} s, more "
+                    f"than the {seconds:.0f} s left. Use smaller inputs or fewer cases, or raise --max-minutes.")
+            if MIN_PROCESSES <= done < args.processes and used / done * (done + 1) > seconds:
+                print("  stopped here, because the next one would exceed --max-minutes")
+                break
+    finally:
+        timer.cancel()
+
+    print(f"  times, median [quartiles] of {done} processes")
     for case in names[0]:
-        old, new = results[0][case], results[1][case]
-        if difference(*old) or difference(*new):
-            verdict = "NOT REPEATABLE with the same seed"
-        else:
-            change = difference(old[0], new[0])
-            verdict = f"DIFFERENT, {change}" if change else "bitwise equal"
-        same = same and verdict == "bitwise equal"
-        print(f"  {case}\n    time:    {judge_times(times[0][case], times[1][case])}\n    results: {verdict}", flush=True)
-    return same
+        print(f"    {case}\n      {judge_times(times[0][case], times[1][case])}", flush=True)
+    return set(verdicts.values()) == {"bitwise equal"}
 
 
 def main(argv=None):
@@ -295,12 +347,13 @@ def main(argv=None):
     parser.add_argument("cases", help="Python file with the function cases(xp)")
     parser.add_argument("--device", choices=("cpu", "gpu"), action="append", help="may be repeated (default cpu)")
     parser.add_argument("--processes", type=int, default=8, help="processes of each version (default 8)")
+    parser.add_argument("--max-minutes", type=float, default=5, help="time limit of the whole command (default 5)")
     parser.add_argument("--min-ms", type=float, default=20, help="shortest measurement (default 20 ms)")
     args = parser.parse_args(argv)
-    if args.processes < 4:
-        parser.error("--processes must be at least 4, because the speed differs between processes")
+    if args.processes < MIN_PROCESSES:
+        parser.error(f"--processes must be at least {MIN_PROCESSES}, because the speed differs between processes")
 
-    out, versions = None, []
+    out, versions, start = None, [], time.perf_counter()
     try:
         python = devtools.find_python()
         if not os.path.samefile(python, sys.executable):
@@ -309,12 +362,14 @@ def main(argv=None):
         cases_file = Path(args.cases).resolve()
         if not cases_file.is_file():
             raise devtools.ToolError(f"no such file: {args.cases}")
-        out = devtools.output_dir("compare")
-        versions += [Version(args.old, out / "old")]
-        versions += [Version(args.new, out / "new")]
-        same = True
-        for device in dict.fromkeys(args.device or ["cpu"]):
-            same = compare(versions, cases_file, device, args, out) and same
+        with devtools.running("compare", ("check", "mutate", "compare")):
+            out = devtools.output_dir("compare")
+            versions += [Version(args.old, out / "old")]
+            versions += [Version(args.new, out / "new")]
+            same, devices = True, list(dict.fromkeys(args.device or ["cpu"]))
+            for number, device in enumerate(devices):
+                left = 60 * args.max_minutes - (time.perf_counter() - start)
+                same = compare(versions, cases_file, device, args, out, left / (len(devices) - number)) and same
         return 0 if same else 1
     except devtools.ToolError as exc:
         print(f"compare: {exc}", file=sys.stderr)
