@@ -1,11 +1,15 @@
 """Opt-in smoke tests for the URLs selected by the loaders."""
 
+import hashlib
+import tarfile
 import urllib.request
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
 import pytest
 from sklearn import datasets as reference
+from sklearn.datasets._twenty_newsgroups import ARCHIVE
 
 from lunarlearn.data.datasets import datasets
 
@@ -124,3 +128,39 @@ def test_large_file_header(tmp_path, monkeypatch, name, index):
         assert response.status in (200, 206)
         assert response.headers.get_content_type() != "text/html"
         assert response.read(1024)
+
+
+@pytest.mark.xfail(strict=True, reason="K-887")
+def test_20newsgroups(tmp_path, monkeypatch):
+    train = datasets.load_20newsgroups(data_home=tmp_path)
+    path = tmp_path / "20newsgroups" / "20news-bydate.tar.gz"
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == ARCHIVE.checksum
+
+    # The second call and the other subset must be served from the cache.
+    def offline(*args, **kwargs):
+        pytest.fail(f"unexpected network access: {args}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", offline)
+    again = datasets.load_20newsgroups(data_home=tmp_path)
+    assert again[0] == train[0]
+    np.testing.assert_array_equal(again[1], train[1])
+    test = datasets.load_20newsgroups(data_home=tmp_path, subset="test")
+
+    # The archive itself is the oracle: 20news-bydate-<subset>/<class>/<number>.
+    expected = {"train": Counter(), "test": Counter()}
+    with tarfile.open(path) as archive:
+        files = [member for member in archive if member.isfile()]
+        names = sorted({member.name.split("/")[1] for member in files})
+        for member in files:
+            folder, topic, _ = member.name.split("/")
+            text = archive.extractfile(member).read().decode("latin-1")
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+            expected[folder.rsplit("-", 1)[1]][names.index(topic), text] += 1
+    for (texts, y), subset, n in [(train, "train", 11314), (test, "test", 7532)]:
+        assert len(texts) == n and y.shape == (n,) and y.dtype == np.int64
+        np.testing.assert_array_equal(np.unique(y), np.arange(20))
+        assert Counter(zip(y.tolist(), texts, strict=True)) == expected[subset]
+        ds = datasets.load_20newsgroups(
+            data_home=tmp_path, subset=subset, as_dataset=True
+        )
+        assert ds.class_names == names

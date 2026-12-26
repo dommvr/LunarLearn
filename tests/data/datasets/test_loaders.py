@@ -2,7 +2,9 @@
 
 import gzip
 import io
+import os
 import pickle
+import re
 import shutil
 import socket
 import struct
@@ -465,6 +467,140 @@ CASES = {
 }
 
 
+# MD5 of every file, computed from a full download from the loader's address and not
+# copied from the loader (F6.8N, F6.9 and F7.0a, 2026-12-26). Large files without a full
+# download are marked in datasets.py, and their digests come from torchvision 0.20.1.
+# The certificate of files.grouplens.org is rejected (K-886), so ml-100k comes from the
+# Catalyst MovieLens loader and ml-1m has no independent source: the test only protects
+# that digest from edits.
+DIGESTS = {
+    "iris": {"iris.data": "42615765a885ddf54427f12c34a0a070"},
+    "wine": {"wine.data": "3e584720e6718d28509f86f05b7885a1"},
+    "breast_cancer_wisconsin": {"wdbc.data": "c6dd5a2909808f3a901cf00cfd8dfff0"},
+    "digits": {
+        "optdigits.tra": "268ce7771f3f15afbc54402478b1d454",
+        "optdigits.tes": "a0339c30a8a5312a1b6f9e5c719dcce5",
+    },
+    "adult": {
+        "adult.data": "5d7c39d7b8804f071cdd1f2a7c460872",
+        "adult.test": "35238206dfdf7f1fe215bbb874adecdc",
+    },
+    "titanic": {"titanic.csv": "60ac7205eee0ba5045c90b3bba95b1c4"},
+    "california_housing": {"cal_housing.tgz": "130d0eececf165046ec4dc621d121d80"},
+    "diabetes": {
+        "diabetes_data_raw.csv.gz": "a8e967d45d7162dc51982bde4b33d507",
+        "diabetes_target.csv.gz": "1a035fe70b2f8622146613365e30700c",
+    },
+    # One digest for each of the two CSV exports.
+    "ames_housing": {
+        "AmesHousing.csv": (
+            "21967d0075f7252944169a69461dbda6",
+            "070c9abbcd7c023e758de93545492765",
+        )
+    },
+    "20newsgroups": {"20news-bydate.tar.gz": "d6e9e45cb8cb77ec5276dfa6dfc14318"},
+    "sms_spam": {"sms_spam_collection.zip": "ab53f9571d479ee677e7b283a06a661a"},
+    "imdb_reviews": {"aclImdb_v1.tar.gz": "7c2ac02c03563afcf9b574c7e56c153a"},
+    "mnist": {
+        "train-images-idx3-ubyte.gz": "f68b3c2dcbeaaa9fbdd348bbdeb94873",
+        "train-labels-idx1-ubyte.gz": "d53e105ee54ea40749a09fcbcd1e9432",
+        "t10k-images-idx3-ubyte.gz": "9fb629c4189551a2d022fa330f9573f3",
+        "t10k-labels-idx1-ubyte.gz": "ec29112dd5afa0611ce80d1b7f02629c",
+    },
+    "fashion_mnist": {
+        "train-images-idx3-ubyte.gz": "8d4fb7e6c68d591d4c3dfef9ec88bf0d",
+        "train-labels-idx1-ubyte.gz": "25c81989df183df01b3e8a0aad5dffbe",
+        "t10k-images-idx3-ubyte.gz": "bef4ecab320f06d8554ea6380940ec79",
+        "t10k-labels-idx1-ubyte.gz": "bb300cfdad3c16e7a12a480ee83cd310",
+    },
+    "olivetti_faces": {"olivettifaces.mat": "aa1ffbd84a31962b418e672437ea28d3"},
+    "movielens": {
+        "ml-100k.zip": "0e33842e24a9c977be4e0107933c0723",
+        "ml-1m.zip": "c4d9eecfca2ab87c1945afe126590906",
+    },
+    "goodbooks_10k": {"ratings.csv": "3000836fc622c9c6d3ba021ce5a28835"},
+    "cifar10": {"cifar-10-python.tar.gz": "c58f30108f718f92721af3b95e74349a"},
+    "cifar100": {"cifar-100-python.tar.gz": "eb9058c3a382ffc7106e4002c42a8d85"},
+    "svhn": {
+        "train_32x32.mat": "e26dedcc434d2e4c54c9b2d4a06d8373",
+        "extra_32x32.mat": "a93ce644f1a588dc4d68dda5feec44a7",
+        "test_32x32.mat": "eb5a983be6a315427106f1b164d9cef3",
+    },
+    "stl10": {"stl10_binary.tar.gz": "91f7769df0f17e558f3565bffb0c7dfb"},
+    "ag_news": {
+        "train.csv": "b1a00f826fdfbd249f79597b59e1dc12",
+        "test.csv": "d52ea96a97a2d943681189a97654912d",
+    },
+    "tiny_shakespeare": {"input.txt": "6fb458f1232090904fb40fe944165e91"},
+    "oxford_iiit_pet": {
+        "images.tar.gz": "5c4f3ee8e5d25df40f4fd59a7f44e54c",
+        "annotations.tar.gz": "95a8c909bbe2e81eed6a22bccdf3f68f",
+    },
+    "voc2007_detection": {
+        "VOCtrainval_06-Nov-2007.tar": "c52e279531787c972589f7e41ab4ae64",
+        "VOCtest_06-Nov-2007.tar": "b6e924de25625d8de591ea690078ad9f",
+    },
+}
+# Files above 50 MB, which the network tests never download in full.
+LARGE = [
+    ("imdb_reviews", "aclImdb_v1.tar.gz"),
+    ("goodbooks_10k", "ratings.csv"),
+    ("cifar10", "cifar-10-python.tar.gz"),
+    ("cifar100", "cifar-100-python.tar.gz"),
+    ("svhn", "train_32x32.mat"),
+    ("svhn", "extra_32x32.mat"),
+    ("svhn", "test_32x32.mat"),
+    ("stl10", "stl10_binary.tar.gz"),
+    ("oxford_iiit_pet", "images.tar.gz"),
+    ("voc2007_detection", "VOCtrainval_06-Nov-2007.tar"),
+    ("voc2007_detection", "VOCtest_06-Nov-2007.tar"),
+]
+
+
+def _digest_case(name):
+    issue = {"20newsgroups": "K-887", "goodbooks_10k": "K-912"}.get(name)
+    marks = pytest.mark.xfail(strict=True, reason=issue) if issue else ()
+    return pytest.param(name, marks=marks)
+
+
+@pytest.mark.parametrize("name", [_digest_case(name) for name in CASES])
+def test_digests(tmp_path, monkeypatch, name):
+    seen = {}
+
+    def record(path, expected_md5=None, **kwargs):
+        seen[Path(path).name] = expected_md5
+
+    monkeypatch.setattr(datasets, "_download", lambda url, path, **kw: record(path, **kw))
+    monkeypatch.setattr(
+        datasets, "_download_from_mirrors", lambda urls, fn, path, **kw: record(path, **kw)
+    )
+    factory, _, options = CASES[name]
+    factory(tmp_path)
+    # Choose options that request every file of the dataset.
+    calls = {
+        "movielens": [{"version": "100k"}, {"version": "1m"}],
+        "voc2007_detection": [{"subset": "test"}],
+    }.get(name, [options])
+    for kwargs in calls:
+        datasets.load(name, data_home=tmp_path, **kwargs)
+    for digests in seen.values():
+        for digest in digests if isinstance(digests, tuple) else (digests,):
+            assert re.fullmatch("[0-9a-f]{32}", digest or "")
+    assert seen == DIGESTS[name]
+
+
+@pytest.mark.xfail(strict=True, reason="K-911")
+@pytest.mark.parametrize("name,file", LARGE)
+def test_large_file_note(name, file):
+    # AGENTS.md section 6: the code says whether a full download confirmed the digest,
+    # at the end of its line or in a comment directly above.
+    lines = Path(datasets.__file__).read_text(encoding="utf-8").splitlines()
+    (row,) = [i for i, line in enumerate(lines) if DIGESTS[name][file] in line]
+    above = lines[row - 1].strip()
+    note = lines[row].partition("#")[2] + (above if above.startswith("#") else "")
+    assert re.search(r"MD5 (not )?checked on a full download", note)
+
+
 def test_registry():
     assert sorted(CASES) == datasets.list_datasets() == sorted(datasets._DATASETS)
     with pytest.raises(KeyError):
@@ -721,6 +857,18 @@ def test_text_options(tmp_path, dtype):
         load(data_home=tmp_path, block_size=1)
     with pytest.raises(RuntimeError):
         load(data_home=tmp_path, block_size=6)
+
+
+def test_newsgroups_label_order(tmp_path, monkeypatch):
+    # ext4 lists directories in hash order and NTFS by name. Reverse the listing, so
+    # that the alphabetical order of labels does not come from the file system.
+    _news(tmp_path)
+    listdir = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda *a: sorted(listdir(*a), reverse=True))
+    for subset in ("train", "test"):
+        texts, y = datasets.load_20newsgroups(data_home=tmp_path, subset=subset)
+        assert texts == [f"{subset} alt café", f"{subset} sci café"]
+        _equal(y, np.array([0, 1], np.int64))
 
 
 @pytest.mark.parametrize(

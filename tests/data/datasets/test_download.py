@@ -8,6 +8,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from sklearn.datasets._twenty_newsgroups import ARCHIVE
 
 from lunarlearn.data.datasets import datasets, utils
 
@@ -127,6 +128,28 @@ def test_cifar_md5(tmp_path, monkeypatch, calls, number, digest, cached):
         assert path.read_bytes() == b"broken"
     else:
         assert not path.exists()
+
+
+@pytest.mark.xfail(strict=True, reason="K-887")
+def test_20newsgroups_source(tmp_path, monkeypatch):
+    # Both digests belong to one file, 20news-bydate.tar.gz with 14,464,277 bytes,
+    # downloaded in full on 2026-12-26. scikit-learn publishes the SHA-256 (ARCHIVE in
+    # sklearn/datasets/_twenty_newsgroups.py), so the MD5 is right as long as it does.
+    sha256 = "8f1b2514ca22a5ade8fbb9cfa5727df95fa587f4c87b786e15c759fa66d95610"
+    md5 = "d6e9e45cb8cb77ec5276dfa6dfc14318"
+    assert ARCHIVE.checksum == sha256
+    seen = []
+
+    def offline(url, path, *, expected_md5=None, **kwargs):
+        seen.append((url, expected_md5))
+        raise OSError("offline")
+
+    monkeypatch.setattr(utils, "_download", offline)
+    monkeypatch.setattr(datasets, "_download", offline)
+    with pytest.raises((OSError, RuntimeError)):
+        datasets.load_20newsgroups(data_home=tmp_path)
+    home = "https://qwone.com/~jason/20Newsgroups/20news-bydate.tar.gz"
+    assert seen == [(ARCHIVE.url, md5), (home, md5)]
 
 
 @pytest.mark.parametrize("kind", ["tar", "zip"])
