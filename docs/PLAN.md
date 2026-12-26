@@ -522,6 +522,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.2 | T+N | `Trainer`, `accuracy` i metryki: pominięte pozycje, oś klas na końcu, średnia ważona liczbą liczonych pozycji (D-176). Osobne commity: głowica-funkcja poza zapisywanym stanem (D-206), scheduler usunięty z listy traci ręczną rejestrację (D-207) | `torch` CrossEntropy na całej epoce naraz, scikit-learn, przebieg bez przerwy | K-909, K-914, K-915, Z-254, Z-255 | Codex · high, C: Claude Code · high |
 | F7.2a | T+N | `IoU` i `DiceCoefficient` w `Trainer(metrics=…)` po spłaszczeniu pikseli (regresja z F7.2) i `ignore_index` straty jako zwykła liczba (D-209) | scikit-learn, `torch` CrossEntropy | K-916, K-917, Z-256, Z-257 | Codex · medium |
 | F7.3 | F | EMA wag modelu jako callback w `train/callbacks/` (D-176) | `torch.optim.swa_utils.AveragedModel` | — | Codex · high, C: Claude Code · high |
+| F7.3a | T+N | `ModelEMA`: poprawna średnia na GPU, wektor `u` ze `SpectralNorm`, błąd z nazwą leniwej warstwy, szybsza aktualizacja na CPU (D-211) | `torch.optim.swa_utils.AveragedModel` | K-918–K-921, Z-258, Z-259 | Codex · medium |
 | F7.4 | T+N | Wspólne części Transformera: `bias`, `RMSNorm`, SwiGLU, głowa bez dodatkowej warstwy, bias projekcji łatek, maska przyczynowa z bufora | torch, liczby parametrów, M3 bitowo bez zmian | K-888, K-908 (attention, łatki), K-525 (argument), Z-165 | Codex · xhigh, C: Claude Code · high |
 | F7.5 | T+N | ResNet, ResNeXt, RegNet | liczby parametrów i kształty z torchvision, bloki wobec torch | K-233, K-304, K-490–K-494, K-907, Z-101 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.6 | F | `ceil_mode` w poolingu, `kernel_5x5` w Inception V1, GoogLeNet według torchvision (D-103) | torch, 6 624 904 parametrów | K-502–K-504, Z-104 | Codex · high, C: Claude Code · high (opcjonalny) |
@@ -538,8 +539,8 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.17 | T+N | CLIP, DINO, `ConvLSTMClassifier`, skrypty `examples/train_*.py` | torch, wzory z publikacji | K-026, K-904, K-905 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.18 | R | Punkt kontrolny F7 → rozpisanie F8 | | | Claude Code · xhigh, pod RTX 4090 |
 
-**Zależności:** F7.0 pierwsze (krótszy STATUS.md i zapas czasu w zestawie CPU). F7.0a niezależne, po nim propozycja merge. F7.1 → F7.2 → F7.2a → F7.3 (ten sam `Trainer`), wszystkie przed zadaniami, które trenują przez `Trainer`.
-F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.3 → F7.12 i F7.13 (EMA). F7.11 → F7.12 (DDPM używa U-Net). F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
+**Zależności:** F7.0 pierwsze (krótszy STATUS.md i zapas czasu w zestawie CPU). F7.0a niezależne, po nim propozycja merge. F7.1 → F7.2 → F7.2a → F7.3 → F7.3a (`Trainer` i `ModelEMA`), wszystkie przed zadaniami, które trenują przez `Trainer`.
+F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.3a → F7.10, F7.12 i F7.13 (EMA na GPU). F7.11 → F7.12 (DDPM używa U-Net). F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
 
 **Kryterium ukończenia fazy:** każda publiczna klasa i funkcja z `lunarlearn.train.models`, `lunarlearn.train.finetuning` i `lunarlearn.nn.gans` tworzy się z domyślnymi argumentami albo z argumentami z docstringu, spełnia D-203 na CPU i GPU i ma test wobec wyroczni albo własności (co najmniej L1).
 Liczba parametrów zgadza się z torchvision albo publikacją, a odstępstwo opisuje docstring. Do L3 dochodzą ResNet, mały GPT-2, U-Net, DDPM (dane 2D), GAN (mieszanina gaussów) i LoRA. K z tabeli są zamknięte.
@@ -1122,6 +1123,39 @@ Oprócz punktów szablonu sprawdź:
 4. Optymalizatory, które trzymają referencję do `master.data`: po podmianie i powrocie krok jest taki jak bez EMA.
 ```
 
+#### F7.3a — `ModelEMA` na GPU i drobne poprawki (T+N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F7.3a (typ T+N, małe). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-203 (pkt 4), D-210, D-211, K-918–K-921, Z-259 i „Przegląd F7.3-C”.
+Zakres testów: tests/train/test_model_ema.py. Zakres naprawy: lunarlearn/train/callbacks/model_ema.py. `core/`, `amp/`, `Trainer` i `nn/normalization/` bez zmian.
+
+Problem. Na GPU `cupy.fuse` liczy `1 - decay`, wyrażenie z samych skalarów, w float16, a `decay * previous` w pełnej precyzji. Współczynniki nie sumują się do 1: przy 0,999 średnia stałej wagi 1 zbiega do 0,977, a przy 0,9999 maleje do zera (K-918).
+
+Rozstrzygnięte (D-211):
+- K-918: `1 - self.decay` liczy Python, a `_blend(previous, current, decay, rest)` zwraca `decay * previous + rest * current`. Komentarz wyjaśnia, dlaczego `rest` jest osobnym argumentem. Dalej jedno wywołanie kernela na parametr, bez odczytu hosta. Sprawdzone na kopii: 100 kroków z AMP zgadza się z `AveragedModel` do 3,6e-7.
+- K-919: `u` ze `SpectralNorm` jest buforem: kopiowany przy `update`, podmieniany i przywracany w `average_weights`, wpisywany przez `copy_to` i obecny w stanie. Nazwa bufora wynika ze ścieżki parametru.
+- K-920: częściowo leniwy model dalej daje `RuntimeError` (D-203 pkt 4), bo pominięcie warstwy po cichu dałoby niepełną średnią. Komunikat podaje ścieżkę niezainicjalizowanej warstwy i radę: wykonać forward, który jej używa, zainicjalizować ją ręcznie albo usunąć z modelu.
+- K-921: docstring `average_weights` mówi, że wewnątrz bloku nie wolno przenosić modelu przez `to()`. Zachowanie bez zmian.
+
+COMMIT 1 — testy.
+1. `gpu`, float32 i float64: stała waga 1 zostaje równa 1 po 50 aktualizacjach przy `decay` 0,99, 0,999 i 0,9999. Dziś w float32 wychodzi 0,9911, 0,9989 i 0,9951.
+2. `gpu`, float32: 30 zmieniających się wag wobec `AveragedModel` z `get_ema_multi_avg_fn(0.999)`. Zmiany mają być na tyle duże, żeby błąd współczynnika przekraczał tolerancję. Ten sam test na CPU.
+3. `SpectralNorm`: po `copy_to` do drugiego modelu i po zapisie i odczycie EMA wyjście w `eval()` jest takie jak w źródle z zainstalowaną średnią. `average_weights` przywraca `u` bitowo, także po forwardzie w trybie treningu wewnątrz bloku.
+4. Model z nieużywaną leniwą warstwą: `RuntimeError` zawiera jej ścieżkę.
+5. Waga 0-wymiarowa (jak `logit_scale` w CLIP): kilka aktualizacji, zapis, odczyt i dalsze aktualizacje dają wartość ze wzoru.
+Kontrola czułości: `1 - decay` z powrotem w kernelu, `rest` rzutowane na float16, `u` pominięty w `update`, w `copy_to` i w stanie (osobne próby), `u` nieprzywrócony, komunikat bez ścieżki.
+
+COMMIT 2 — naprawa K-918–K-921. Usuń markery xfail. K-921 sprawdź przez odczyt docstringu.
+
+COMMIT 3 — `F7.3a: speed up …` (Z-259, AGENTS.md §6.1a). Na CPU aktualizacja w miejscu: `average *= d`, potem `average += (1 - d) * w`. Orientacyjnie 0,348 → 0,221 ms na 200 tys. wag. GPU zostaje przy jednym kernelu na parametr.
+Pilnuj, żeby średnia nie dzieliła tablicy z modelem ani z oddanym stanem (sprawdza to `test_state_is_independent`). Pomiar przez `scripts/compare.py` na CPU i GPU, dwa zgodne przebiegi `clear`. Bez zysku co najmniej ok. 20% cofnij zmianę i zapisz to jednym zdaniem.
+Zmierz też ponownie krok M1 z EMA i bez niej na GTX 1060, bo wynik z F7.3 (+9,9%) dotyczy błędnego kernela.
+
+`Trainer` się nie zmienia, więc pełna kontrola raz, na końcu.
+```
+
 #### F7.4 — wspólne części Transformera (T+N)
 
 **Agent · effort:** Codex · xhigh
@@ -1426,7 +1460,7 @@ Oprócz punktów szablonu sprawdź:
 **Agent · effort:** Codex · high
 
 ```text
-Zadanie F7.12 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-203, K-902 i K-903. Wymaga F7.3 i F7.11.
+Zadanie F7.12 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-203, K-902 i K-903. Wymaga F7.3a i F7.11.
 Zakres testów: tests/train/models/test_ddpm.py. Zakres naprawy: lunarlearn/train/models/diffusion/ddpm.py.
 
 COMMIT 1 — testy.
@@ -1922,3 +1956,4 @@ Commit: "W{n}: ...".
 | 2026-12-26 | F6.9 — F7 rozpisana na F7.0–F7.18 zamiast szkicu: tabela, zależności, kryterium i prompty z przeglądami C. Krótki punkt kontrolny F7.10 w środku fazy. Do szkicu F8 dopisane trening Faster R-CNN i kary WGAN-GP i R1. Merge po F6 proponowany po F7.0a. | Punkt kontrolny F6. Sonda zoo znalazła K-888–K-910, a kontrakt D-203 rozstrzyga wyjścia modeli, liczby parametrów, `generate`, zamrażanie i straty przed testami (D-129, D-141). Właściciel przyjął wszystkie rekomendacje (D-204). |
 | 2026-12-26 | F7.0a: Z-253. W szkicu F8 małe T+N dla loaderów tekstu: 20 Newsgroups czytane z archiwum, pomiar IMDB i K-913. | Właściciel przyjął Z-253 (D-205). Loader działa poprawnie, a wolne jest tylko pierwsze wywołanie, więc nie blokuje F7. |
 | 2026-12-26 | F7.2-C: Z-256 i Z-257. Nowe F7.2a (T+N) między F7.2 a F7.3: `IoU` i `DiceCoefficient` w `Trainer`, `ignore_index` straty jako `int`. Zależność i metryka `IoU` w prompcie F7.11. | Właściciel przyjął obie propozycje (D-209). K-916 to regresja z F7.2, a F7.11 trenuje segmentację przez `Trainer`. |
+| 2026-12-27 | F7.3-C: Z-258 i Z-259. Nowe F7.3a (T+N) między F7.3 a F7.4: poprawna średnia `ModelEMA` na GPU, `u` ze `SpectralNorm`, komunikat i docstring, szybsza aktualizacja na CPU. Zależności F7.10, F7.12 i F7.13 od F7.3a. | Właściciel przyjął obie propozycje (D-211). K-918 daje na GPU złą średnią przy domyślnym `decay`, a F7.10 trenuje GPT-2 z `ModelEMA` na podzie. |
