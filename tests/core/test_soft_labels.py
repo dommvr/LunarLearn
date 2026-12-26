@@ -8,7 +8,6 @@ without the class axis, and y' = (1 - alpha) * y + alpha / C,
 
 import numpy as np
 import pytest
-import torch
 import torch.nn.functional as F
 
 from tests.core.ops_checks import ops_backend as ops_backend
@@ -113,6 +112,29 @@ def test_layer_takes_every_kind_of_target(ops_backend, kind):
     expected.backward()
     assert_close_torch(actual, expected)
     assert_close_torch(x.grad, ref_x.grad)
+
+
+def test_parameter_as_target(ops_backend):
+    # Soft labels can be learned.
+    from lunarlearn.core import Parameter, ops
+
+    logits, y, _ = _batch("matrix")
+    x, target = _tensor(ops_backend, logits), Parameter(ops_backend.xp.asarray(y))
+    actual = ops.cross_entropy(x, target, epsilon=0)
+    actual.backward()
+    expected, _, ref_y = _torch_loss(logits, y, 1)
+    expected.backward()
+    assert_close_torch(actual, expected)
+    assert_close_torch(target.grad, ref_y.grad)
+
+
+@pytest.mark.parametrize("axis", [None, (0, 1)])
+def test_one_class_axis(ops_backend, axis):
+    from lunarlearn.core import ops
+
+    logits, y, _ = _batch("matrix")
+    with pytest.raises(TypeError):
+        ops.cross_entropy(_tensor(ops_backend, logits), _tensor(ops_backend, y), axis=axis)
 
 
 @pytest.mark.parametrize("smoothing", [0.0, 0.1])

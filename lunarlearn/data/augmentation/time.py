@@ -383,8 +383,7 @@ def timeseries_mixup_batch(X, y, alpha=0.2, num_classes=None):
     With one lambda ~ Beta(alpha, alpha) and one random permutation of the batch:
         X' = lambda X + (1 - lambda) X[perm]
         y' = lambda y + (1 - lambda) y[perm]
-    CrossEntropy takes only class numbers. Train with KLDivergence()(softmax(logits), y'), which
-    has the same gradient as the cross-entropy with the soft labels y'.
+    Train with CrossEntropy()(logits, y'), which takes the mixed labels as class probabilities.
 
     Args:
         X (array or Tensor): Batch (N, C, T) or (N, T). Integers are only cast.

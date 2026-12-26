@@ -1220,7 +1220,10 @@ def test_index_array_must_have_an_integer_dtype(lunar, ops_device, name, dtype):
     call, shape = _INDEXED[name]
     x = lunar.Tensor(np.ones((3, 4)), requires_grad=True)
     index = lunar.backend.backend.xp.asarray(np.reshape([0, 1.5, 1], shape), dtype=dtype)
-    with pytest.raises((IndexError, TypeError), match="integer"):
+    errors = (IndexError, TypeError)
+    if dtype == "float64" and name in ("cross_entropy", "CrossEntropy"):
+        errors = ValueError  # floats are class probabilities, here in the wrong shape (D-189)
+    with pytest.raises(errors, match="integer"):
         call(lunar.ops, x, index)
 
 

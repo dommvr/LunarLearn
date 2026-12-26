@@ -14,8 +14,10 @@ def accuracy(preds: Tensor, targets: Tensor, threshold: float = 0.5) -> float:
             - Multi-class: shape (B, C), or (B, C, ...) for maps.
         targets (Tensor or array): Ground-truth labels.
             - Binary: shape (B,) or (B, 1).
-            - Multi-class: shape (B,) with class indices or (B, C) one-hot.
-              Maps retain the trailing spatial dimensions.
+            - Multi-class: shape (B,) with class indices, or (B, C) one-hot or
+              class probabilities. Maps retain the trailing spatial dimensions.
+              Probabilities count as their most probable class: for the labels
+              of mixup and cutmix the class with the larger share.
         threshold (float, optional): Probability threshold for binary
             classification. Default is 0.5.
 

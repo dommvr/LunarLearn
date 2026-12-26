@@ -4030,22 +4030,60 @@ def nll_loss(log_probs: Tensor, target: Tensor, ignore_index: int | None = None)
     """
     return dispatch_amp("nll_loss", _nll_loss_impl, log_probs, target, ignore_index=ignore_index)
  
+def _soft_cross_entropy(log_probs: Tensor, target: Tensor, axis: int, label_smoothing) -> Tensor:
+    """Average -sum_c y_c log p_c over all positions for class probabilities y."""
+    # astype always copies here, so the caller may reuse the array of the target before backward.
+    probs = ensure_tensor(target, dtype=log_probs.dtype, device=log_probs.device).astype(log_probs.dtype)
+    class_count = log_probs.shape[axis]  # also rejects None and several axes, like class numbers
+    if label_smoothing:
+        probs = (1 - label_smoothing) * probs + label_smoothing / class_count
+    # The sum removes the class axis, so the mean divides by the number of positions n.
+    return -mean(sum(probs * log_probs, axis=axis))
+
 def _cross_entropy_impl(a: Tensor, target: Tensor, axis: int = -1, epsilon: float = 1e-15,
                         ignore_index=None, label_smoothing=0.0) -> Tensor:
     label_smoothing = _own_coefficient(label_smoothing)
     if not 0 <= label_smoothing <= 1:  # also rejects NaN
         raise ValueError(f"label_smoothing must be in the range [0, 1], got {label_smoothing}")
     a = ensure_tensor(a, device=_operand_device(a, target))
-    _array_module(a, target)  # reject operands on different devices
+    xp = _array_module(a, target)  # reject operands on different devices
+    # The dtype tells class numbers from probabilities, also for a list.
+    if isinstance(target, Parameter):
+        target = ensure_tensor(target)
+    elif not hasattr(target, "dtype"):
+        target = xp.asarray(target)
+    soft = target.dtype.kind == "f"
+    if soft:
+        if a.ndim < 2:
+            raise ValueError(f"logits must have at least two axes, got shape {a.shape}")
+        if target.shape != a.shape:
+            raise ValueError(
+                f"target of dtype {target.dtype} holds class probabilities, so it must have the "
+                f"shape of the logits {a.shape}, got {target.shape}. Convert class numbers to an "
+                "integer dtype."
+            )
+        if ignore_index is not None:
+            raise ValueError(
+                f"ignore_index={ignore_index} needs a target with class numbers, but the target "
+                "holds class probabilities"
+            )
+    elif a.ndim > 1 and target.shape == a.shape:
+        raise ValueError(
+            f"target has the shape of the logits {a.shape}, but dtype {target.dtype}. Convert "
+            "one-hot labels to a floating-point dtype, or pass class numbers without the class axis."
+        )
     with _suppress_activation_hooks():
         log_probs = log_softmax(a, axis=axis, epsilon=epsilon)
-        if log_probs.ndim > 1 and axis % log_probs.ndim != 1:
-            # NLL expects the class axis at position 1. Keep all other axes in order.
-            axes = list(range(log_probs.ndim))
-            axes.insert(1, axes.pop(axis))
-            log_probs = transpose(log_probs, axes=tuple(axes))
-        # The NLL loss converts the target and keeps the only copy of the labels for backward.
-        out = _nll_loss_impl(log_probs, target, ignore_index, label_smoothing)
+        if soft:
+            out = _soft_cross_entropy(log_probs, target, axis, label_smoothing)
+        else:
+            if log_probs.ndim > 1 and axis % log_probs.ndim != 1:
+                # NLL expects the class axis at position 1. Keep all other axes in order.
+                axes = list(range(log_probs.ndim))
+                axes.insert(1, axes.pop(axis))
+                log_probs = transpose(log_probs, axes=tuple(axes))
+            # The NLL loss converts the target and keeps the only copy of the labels for backward.
+            out = _nll_loss_impl(log_probs, target, ignore_index, label_smoothing)
     out.grad_fn = "cross_entropy"
     return _apply_activation_hooks(out, a, target)
 
@@ -4065,16 +4103,28 @@ def cross_entropy(a: Tensor, target: Tensor, axis: int = -1, epsilon: float = 1e
     Smoothing moves the share alpha of the target probability evenly to all C classes, so the
     model gains nothing from pushing one probability all the way to 1.
 
+    A floating-point target holds class probabilities instead of labels, e.g. the mixed labels
+    of mixup or the predictions of a teacher model. With n positions, i.e. the size of the
+    logits without the class axis,
+
+        L = -1/n * sum_i sum_c y'_ic log p_ic,    y' = (1 - alpha) y + alpha/C.
+
+    For epsilon = 0 and rows y'_i that sum to 1, the gradient of the logits is (p - y') / n.
+    As in PyTorch, the rows are neither checked nor normalized: a row that sums to 2 counts
+    twice. The target also gets a gradient if it requires one.
+
     Args:
         a (Tensor): Raw logits of shape (N, C, ...) after moving `axis` to position 1.
-        target (Tensor): Integer class indices in [0, C) with the class axis omitted.
+        target (Tensor or array-like): Integer class indices in [0, C) with the class axis
+            omitted, or floating-point class probabilities in the shape of the logits, with
+            the same class axis. The dtype decides which of the two it is.
         axis (int, optional): Class axis. Defaults to -1.
         epsilon (float or array with one element, optional): Offset passed to `log_softmax`.
             Defaults to 1e-15. Later changes of the array have no effect on the gradient.
         ignore_index (int, optional): Label of positions that are left out of the average and
             get no gradient, e.g. the padding of shorter sequences. Any integer is allowed,
             also a negative one or a class in [0, C). Defaults to None, which keeps every
-            position. (The default of PyTorch is -100.)
+            position. (The default of PyTorch is -100.) Not allowed with class probabilities.
         label_smoothing (float, optional): Share alpha in [0, 1] of the target probability
             that is divided evenly among all classes. Defaults to 0.
 
@@ -4084,16 +4134,21 @@ def cross_entropy(a: Tensor, target: Tensor, axis: int = -1, epsilon: float = 1e
 
     Raises:
         TypeError: If `ignore_index` is not an integer.
-        ValueError: If the logits have fewer than two axes, the target shape
-            differs from the logits without the class axis, any target index
-            other than `ignore_index` is outside [0, C), or `label_smoothing`
-            is outside [0, 1].
+        ValueError: If the logits have fewer than two axes, the shape of integer
+            targets differs from the logits without the class axis (also for an
+            integer one-hot target), any target index other than `ignore_index`
+            is outside [0, C), or `label_smoothing` is outside [0, 1]. Also if
+            class probabilities do not have the shape of the logits or come
+            together with `ignore_index`.
 
     Example:
         >>> logits = Tensor([[2.0, 0.0], [0.0, 1.0], [5.0, 5.0]])
         >>> target = Tensor([0, 1, -100], dtype="int64")  # the last position is padding
         >>> round(cross_entropy(logits, target, ignore_index=-100).item(), 4)
         0.2201
+        >>> mixed = Tensor([[0.7, 0.3], [0.0, 1.0], [0.5, 0.5]])  # class probabilities
+        >>> round(cross_entropy(logits, mixed).item(), 4)
+        0.5778
     """
     return dispatch_amp(
         "cross_entropy", _cross_entropy_impl, a, target, axis=axis, epsilon=epsilon,

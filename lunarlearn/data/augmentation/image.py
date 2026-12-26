@@ -988,8 +988,7 @@ def mixup_batch(X, Y, alpha=0.2, num_classes=None):
     With one lambda ~ Beta(alpha, alpha) and one random permutation of the batch:
         X' = lambda X + (1 - lambda) X[perm]
         Y' = lambda Y + (1 - lambda) Y[perm]
-    CrossEntropy takes only class numbers. Train with KLDivergence()(softmax(logits), Y'), which
-    has the same gradient as the cross-entropy with the soft labels Y'.
+    Train with CrossEntropy()(logits, Y'), which takes the mixed labels as class probabilities.
 
     Args:
         X (array or Tensor): Batch (N, ...). uint8 is divided by 255.
@@ -1019,8 +1018,7 @@ def cutmix_batch(X, Y, alpha=1.0, num_classes=None):
     it. The labels therefore use the share of pixels that really stay:
         lambda = 1 - pasted pixels / (H W)
         Y' = lambda Y + (1 - lambda) Y[perm]
-    CrossEntropy takes only class numbers. Train with KLDivergence()(softmax(logits), Y'), which
-    has the same gradient as the cross-entropy with the soft labels Y'.
+    Train with CrossEntropy()(logits, Y'), which takes the mixed labels as class probabilities.
 
     Args:
         X (array or Tensor): Batch of images (N, C, H, W). uint8 is divided by 255.

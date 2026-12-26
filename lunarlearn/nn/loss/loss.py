@@ -124,7 +124,7 @@ class CosineSimilarity(BaseLoss):
 
 
 class CrossEntropy(BaseLoss):
-    """Mean cross-entropy for raw logits and integer class indices.
+    """Mean cross-entropy for raw logits and class indices or class probabilities.
 
     Pass the model's logits directly to this loss, which applies log-softmax
     internally. For class logits z, their maximum m, and target index y, the
@@ -139,13 +139,21 @@ class CrossEntropy(BaseLoss):
     predict it. If every position is ignored, the loss is NaN and the gradient
     is 0, as in PyTorch.
 
+    Floating-point targets in the shape of the logits are class probabilities y,
+    e.g. the labels from ``mixup_batch`` and ``cutmix_batch``. The loss at one
+    position is then ``-sum_c(y_c * log p_c)``, where log p is the log-softmax
+    above, and ``label_smoothing`` first replaces y by (1 - a) y + a / C. The
+    result averages over the positions, not over the classes. As in PyTorch, the
+    rows of y are neither checked nor normalized to the sum 1. A one-hot target
+    gives the same loss as the class indices.
+
     Args:
         axis (int, optional): Class axis in the logits. Defaults to -1.
         eps (float, optional): Offset added to each shifted exponential in
             log-softmax. Defaults to 1e-8. Use 0 for standard cross-entropy.
         ignore_index (int, optional): Label of the positions to leave out. Any
             integer, e.g. -100 or the index of the padding token. Defaults to
-            None, which uses all positions.
+            None, which uses all positions. Only for class indices.
         label_smoothing (float, optional): Share in [0, 1] of the target
             probability that is divided evenly among all classes. Defaults to 0.
 
@@ -163,6 +171,9 @@ class CrossEntropy(BaseLoss):
         >>> targets = Tensor([0, -100], dtype="int64")  # the second position is padding
         >>> round(CrossEntropy(ignore_index=-100)(logits, targets).item(), 6)
         0.126928
+        >>> targets = Tensor([[0.7, 0.3], [0.0, 1.0]])  # class probabilities, e.g. from mixup
+        >>> round(CrossEntropy()(logits, targets).item(), 6)
+        0.710038
     """
 
     def __init__(
@@ -188,7 +199,8 @@ class CrossEntropy(BaseLoss):
             targets (Tensor or array): Integer indices in [0, C), where C is
                 the class count, or equal to ``ignore_index``. The shape is
                 that of the logits with the class axis removed, for example
-                (N,) or (N, H, W).
+                (N,) or (N, H, W). Or floating-point class probabilities in the
+                shape of the logits, with the same class axis.
 
         Returns:
             Tensor: Scalar mean cross-entropy.
@@ -197,7 +209,10 @@ class CrossEntropy(BaseLoss):
             TypeError: If ``ignore_index`` is not an integer.
             ValueError: If the logits have fewer than two axes, the target
                 shape is incorrect, or a class index other than
-                ``ignore_index`` is outside [0, C).
+                ``ignore_index`` is outside [0, C). Also for integer one-hot
+                targets, which must first be converted to a floating-point
+                dtype, and for class probabilities together with
+                ``ignore_index``.
         """
         return ops.cross_entropy(
             predictions,
