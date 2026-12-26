@@ -266,15 +266,47 @@ class BPETokenizer:
         self._trained = True
 
     def _encode_chunk(self, chunk):
+        """Return the IDs of one chunk after all merges, the earliest learned merge first.
+
+        Scanning the chunk again after every merge would take len(chunk) * merges steps.
+        A merge changes only the pairs next to it, so a heap holds all pairs that can be
+        merged, and only two new ones are added after each merge.
+        """
         ids = self._chunk_to_ids(chunk)
-        # Merge IDs increase in training order, so the smallest ID has priority.
-        while len(ids) > 1:
-            pairs = set(zip(ids, ids[1:], strict=False)) & self.merges.keys()
-            if not pairs:
-                break
-            best = min(pairs, key=self.merges.__getitem__)
-            ids = self._merge_once(ids, best, self.merges[best])
-        return ids
+        # Merge IDs increase in training order, so the smallest ID has priority. The position
+        # comes second: of equal pairs the leftmost merges first, e.g. aaa -> (aa) a.
+        heap = [
+            (self.merges[pair], i)
+            for i, pair in enumerate(zip(ids, ids[1:], strict=False))
+            if pair in self.merges
+        ]
+        if not heap:
+            return ids
+        heapq.heapify(heap)
+
+        # Neighbors of every position. A merged symbol stays at its left position, and the
+        # right one becomes None. The last None stands for both ends, because ids[-1] is the
+        # left neighbor of position 0. No pair with None is in merges.
+        n = len(ids)
+        ids.append(None)
+        before = list(range(-1, n))
+        after = list(range(1, n + 1))
+        while heap:
+            merged, left = heapq.heappop(heap)
+            right = after[left]
+            # An earlier merge has used one of the two symbols.
+            if self.merges.get((ids[left], ids[right])) != merged:
+                continue
+            ids[left], ids[right] = merged, None
+            after[left] = after[right]
+            before[after[left]] = left
+            # The new pairs contain the merged symbol, so they were learned later and have
+            # larger IDs. The order is therefore the same as with a scan after each merge.
+            for start, end in ((before[left], left), (left, after[left])):
+                new = self.merges.get((ids[start], ids[end]))
+                if new is not None:
+                    heapq.heappush(heap, (new, start))
+        return [i for i in ids if i is not None]
 
     def encode(self, text: str, add_bos=False, add_eos=False):
         """Encode text as token IDs.
