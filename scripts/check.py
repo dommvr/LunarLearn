@@ -2,11 +2,13 @@
 
     python scripts/check.py quick tests/data/augmentation           # CPU tests of a module
     python scripts/check.py quick tests/data --gpu -n 4             # CPU and GPU tests, 4 CPU processes
+    python scripts/check.py quick tests/scripts --slow              # also the slow CPU tests
     python scripts/check.py quick tests/data -- -k mixup --runxfail # the rest goes to pytest
     python scripts/check.py full                                    # at the end of a task
     python scripts/check.py full --sequential                       # one suite at a time, for timings
 
-`quick` runs the given tests, without the slow ones, and ruff compared with HEAD.
+`quick` runs the given tests, the slow ones only with --slow, and ruff compared
+with HEAD.
 `full` runs the default CPU tests, then the slow CPU tests, then `gpu and not
 slow`, and the same ruff check. It does not start next to mutate.py. The GPU
 tests always use one process. By
@@ -14,8 +16,8 @@ default they run next to the CPU tests, which gives the same results in less
 time. The times of such a run say nothing about the 2-minute limit of the CPU
 tests: measure that with --sequential.
 
-The output is short, but every failure is printed in full. The complete logs
-stay in the directory from the last line. Exit codes:
+The output is short, but every failure is printed in full. The first lines name
+the Python that runs the tests and the directory of the complete logs. Exit codes:
     0  every requested test ran and passed
     1  a test failed, new ruff problems, or files changed during the run
     2  the script could not run the tests
@@ -162,6 +164,7 @@ def main(argv=None):
     quick = commands.add_parser("quick", help="CPU tests of the given files or directories, and ruff")
     quick.add_argument("paths", nargs="+")
     quick.add_argument("--gpu", action="store_true", help="also run the GPU tests of these paths")
+    quick.add_argument("--slow", action="store_true", help="also run the slow CPU tests of these paths")
     quick.add_argument("-n", type=int, default=1, help="CPU test processes (default 1)")
     full = commands.add_parser("full", help="all CPU tests, slow CPU tests, GPU tests and ruff")
     full.add_argument("--sequential", action="store_true", help="CPU first, then GPU, nothing in parallel")
@@ -174,7 +177,6 @@ def main(argv=None):
         for path in getattr(args, "paths", []):
             if not (devtools.REPO / path.split("::")[0]).exists():
                 raise devtools.ToolError(f"no such test path: {path}")
-        out = devtools.output_dir("check")
     except devtools.ToolError as exc:
         print(f"check: {exc}", file=sys.stderr)
         return BROKEN
@@ -182,7 +184,8 @@ def main(argv=None):
     try:
         full = args.command == "full"
         with devtools.running("check full" if full else "check quick", ("compare", "mutate") if full else ("compare",)):
-            return run(args, extra, python, version, out)
+            # Created after the lock, so a refused run leaves no empty directory of logs.
+            return run(args, extra, python, version, devtools.output_dir("check"))
     except devtools.ToolError as exc:
         print(f"check: {exc}", file=sys.stderr)
         return BROKEN
@@ -191,10 +194,12 @@ def main(argv=None):
 def run(args, extra, python, version, out):
     """Run the chosen suites and print the result. Return the exit code."""
     check, before, start = Check(python, out), devtools.code_state(), time.perf_counter()
-    print(f"check {args.command}, code {version}", flush=True)
+    print(f"check {args.command}, code {version}\npython {python}\nlogs {out}", flush=True)
     check.ruff()
     if args.command == "quick":
         cpu = [lambda: check.suite("CPU", FAST, args.paths, args.n, extra)]
+        if args.slow:
+            cpu.append(lambda: check.suite("CPU slow", SLOW, args.paths, args.n, extra))
         gpu = [lambda: check.suite("GPU", GPU, args.paths, 1, extra)] if args.gpu else []
         sequential = False
     else:

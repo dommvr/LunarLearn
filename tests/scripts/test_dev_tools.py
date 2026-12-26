@@ -6,6 +6,8 @@ check.py, mutate.py and compare.py run on a tiny repository with a fake
 
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 from threading import Timer
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -53,7 +55,7 @@ def repo(tmp_path, monkeypatch):
         subprocess.run(["git", *command], cwd=root, check=True, capture_output=True)
     monkeypatch.setattr(devtools, "REPO", root)
     monkeypatch.setattr(devtools, "find_python", lambda: sys.executable)
-    monkeypatch.setattr(devtools, "output_dir", lambda tool: make_dir(tmp_path / tool))
+    monkeypatch.setattr(devtools, "output_dir", lambda tool: Path(tempfile.mkdtemp(prefix=f"{tool}-", dir=tmp_path)))
     monkeypatch.setattr(devtools, "lock_dir", lambda: tmp_path / "locks")
     return root
 
@@ -236,6 +238,27 @@ def test_quick_check_includes_ruff(repo, capsys):
     assert check.main(["quick", "tests/test_unused.py"]) == check.FAILED
     out = capsys.readouterr().out
     assert "1 passed, 0 failed" in out and "tests/test_unused.py:1 F401" in out
+
+
+def test_quick_check_runs_slow_tests_on_request(repo, capsys):
+    write(repo, {"tests/test_long.py": """
+        import pytest
+
+
+        @pytest.mark.slow
+        def test_long():
+            assert False, "slow failure"
+
+
+        def test_short():
+            assert True
+        """})
+    assert check.main(["quick", "tests/test_long.py"]) == check.OK
+    out = capsys.readouterr().out
+    assert f"python {sys.executable}" in out and "CPU slow" not in out
+    assert check.main(["quick", "tests/test_long.py", "--slow"]) == check.FAILED
+    out = capsys.readouterr().out
+    assert "1 passed, 0 failed" in out and "0 passed, 1 failed" in out and "slow failure" in out
 
 
 def test_check_rejects_wrong_arguments(repo):
@@ -472,6 +495,8 @@ def test_only_one_measurement_at_a_time(tmp_path, monkeypatch, capsys):
 
 def test_full_check_and_mutate_do_not_run_together(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(devtools, "lock_dir", lambda: tmp_path)
+    # A refused check must not leave an empty directory that looks like the newest log.
+    monkeypatch.setattr(devtools, "output_dir", lambda tool: pytest.fail("created a directory of logs"))
     with devtools.running("mutate", ()):
         assert check.main(["full"]) == check.BROKEN
         assert "mutate.py is running now" in capsys.readouterr().err
