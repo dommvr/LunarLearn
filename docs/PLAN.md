@@ -499,7 +499,7 @@ Wyniki sondy i pomiary opisuje STATUS.md („Punkt kontrolny F5”, K-737–K-76
 | F6.7 | T, N | `data/synthetic`: 34 generatory i podział interakcji | definicja generatora, `sklearn.datasets.make_*` tam, gdzie jest odpowiednik, zgodność etykiet z danymi | K-030, K-225, K-227–K-229, K-758, K-759, K-853–K-865 | Codex · high, C: Claude Code · high |
 | F6.7S | S | `scripts/devtools.py` — zatrzymanie procesów na Windows | test odmowy taskkill i rzeczywisty timeout w piaskownicy | K-872, Z-249 | Codex · high |
 | F6.7a | T+N | `data/synthetic` — przypadki brzegowe i pamięć | rozkład warunkowy QA, geometria, piksele, wzory i walidacja | K-866–K-871, Z-247, Z-248 | Codex · high, C: Claude Code · high |
-| F6.8 | T, N | `data/datasets`: loadery na lokalnych plikach, MD5, cache, adresy, formaty, `WordNetSynonyms` | małe pliki utworzone w teście, `sklearn.datasets` dla zbiorów z pakietu | K-059, K-442, K-760, Z-059, Z-077, w F6.8N także K-873–K-875 (Z-250) | Codex · high, C: Claude Code · high (opcjonalny) |
+| F6.8 | T, N | `data/datasets`: loadery na lokalnych plikach, MD5, cache, adresy, formaty, `WordNetSynonyms` | małe pliki utworzone w teście, `sklearn.datasets` dla zbiorów z pakietu | K-059, K-442, K-760, Z-059, Z-077, w F6.8N także komunikaty Pillow (Z-251, D-200) i K-873–K-875 (Z-250) | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.9 | R | Punkt kontrolny F6 → rozpisanie F7 | | | Claude Code · xhigh |
 
 **Zależności:** F6.0 pierwsze (krótszy STATUS.md). F6.0a → F6.1 (te same estymatory `ml`, a test kompletności w F6.1 obejmuje `DBSCAN`). F6.1 → F6.1a (te same pliki, K-770 i K-771 dotyczą F6.1). F6.1a idzie przed F6.2 (D-179), ale F6.2 i dalsze zadania od niej nie zależą. F6.3 → F6.4 (te same pliki `utils.py`, statystyki w `DataLoader`). F6.4 → F6.5 (`ApplyToXY`, extra `data` z Pillow). F6.5 → F6.6 (losowanie na hoście w `data/augmentation/utils.py`). F6.6 → F6.6a (docstringi wszystkich funkcji mixup). F6.6b nie zależy od F6.6 ani F6.6a (D-190) i może iść wcześniej, np. gdy przeszkadza regresja K-811.
@@ -1662,7 +1662,8 @@ Kontrola czułości: MD5 pominięte, plik zapisany przed sprawdzeniem, pusty pli
 
 ```text
 Zadanie F6.8N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F6” w §6.
-Napraw: K-059, K-442, K-760 i pozostałe K z xfaili F6.8. Kontrakt: D-173 i prompt F6.8. Zakres zmian: lunarlearn/data/datasets/ i `WordNetSynonyms` w data/augmentation/utils.py.
+Napraw: K-059, K-442, K-760 i pozostałe K z xfaili F6.8. Kontrakt: D-173 i prompt F6.8. Zakres zmian obejmuje lunarlearn/data/datasets/, `WordNetSynonyms` w data/augmentation/utils.py oraz dwa komunikaty w data/dataloader/datasets.py (Z-251, D-200).
+- K-059 (Pillow). W `ImageDataset.__getitem__` i `CSVImageDataset.__getitem__` (data/dataloader/datasets.py:446,582) zachowaj w ImportError polecenie `pip install pillow` i dopisz `pip install "lunarlearn[data]"`. Sprawdź oba warianty w tests/data/dataloader/test_datasets.py i tests/data/datasets/test_loaders.py. Pets i VOC zwracają ścieżki i mają nadal działać bez Pillow.
 - `_download` odrzuca pusty plik przed `os.replace`. MD5 podawaj wszędzie tam, gdzie jest znane. Kontrolę cache robi tylko `_download`, więc usuń z loaderów własne `os.path.exists`. California i MNIST mają osobne pętle po adresach: użyj jednej.
 - Adresy sprawdzone 2026-12-25: California `https://ndownloader.figshare.com/files/5976036`, Olivetti `https://ndownloader.figshare.com/files/5976027` (`.mat`), Titanic `https://api.openml.org/data/download/16826755/phpMYEkMl` (ARFF, 118 039 bajtów). Pobierz każdy raz, policz MD5, wpisz je do kodu i zanotuj w STATUS.md.
 - Titanic: mały czytnik ARFF w utils.py z biblioteką `csv` (`quotechar="'"`). Diabetes: podział po odstępach.
@@ -1696,7 +1697,8 @@ Oprócz punktów szablonu sprawdź:
 2. Przerwania: wyjątek w trakcie pobierania, rozpakowania i zapisu, dwa procesy naraz.
 3. Archiwum ze ścieżką `../` i z dowiązaniem.
 4. Zgodność formatów z plikami, których testy nie pobierają (CIFAR, SVHN, STL-10): porównaj z opisem na stronie zbioru.
-5. K-873–K-875 (D-199): błąd promienia niezależny od ziarna, pominięte scalenia, małe trójkąty i puste kształty w podpisach, a poza tym te same wyniki przy tym samym ziarnie.
+5. K-059 (D-200). Sprawdź oba polecenia instalacji w błędach ImageDataset i CSVImageDataset oraz niezależność Pets i VOC od Pillow.
+6. K-873–K-875 (D-199): błąd promienia niezależny od ziarna, pominięte scalenia, małe trójkąty i puste kształty w podpisach, a poza tym te same wyniki przy tym samym ziarnie.
 ```
 
 #### F6.9 — punkt kontrolny F6 (R)
@@ -1928,3 +1930,4 @@ Commit: "W{n}: ...".
 | 2026-12-26 | Szablon §5.1: przy każdym uszkodzeniu wskazany plik testów, a cały katalog tylko dla niewykrytych. | Właściciel przyjął wnioski z F6.7 (D-197): kontrola czułości 166 uszkodzeń trwała 20,5 min. |
 | 2026-12-26 | F6.7N-C — F6.7S (Z-249) przed F6.7a (Z-247, Z-248), przegląd F6.7a-C i uzupełnienie F6.9. | Właściciel przyjął rekomendacje (D-198). Skrypty są potrzebne już w F6.7a, a oba pomiary dotyczą generatorów. |
 | 2026-12-26 | F6.7a-C: Z-250. K-873–K-875 w F6.8N jako osobna para commitów (testy, naprawa), punkt w F6.8N-C i uzupełnienie F6.9. | Właściciel przyjął rekomendowany wariant (D-199). |
+| 2026-12-26 | F6.8N i przegląd F6.8N-C obejmują dwa komunikaty o braku Pillow (K-059). | Właściciel przyjął Z-251 (D-200). Oba polecenia instalacji pozostają dostępne. |
