@@ -496,7 +496,7 @@ Wyniki sondy i pomiary opisuje STATUS.md („Punkt kontrolny F5”, K-737–K-76
 | F6.6 | T+N | `data/augmentation`: szeregi czasowe, tabele, tekst. Osobne commity w `image.py`: błędy z F6.5N-C (Z-241, D-189) | wzory, NumPy, własności | K-749, K-754, K-755 (szeregi i tabele), K-756, K-829–K-833, K-835–K-851 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.6a | F | Miękkie etykiety w kształcie logitów w `ops.cross_entropy` i `CrossEntropy`, żeby działały z mixup i cutmix (Z-242, D-189). Osobny commit: dwa nieużywane pomocniki w `data/augmentation/utils.py` (Z-244, D-193) | `torch.nn.functional.cross_entropy` | K-834 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.6b | T+N | `tokenizer`: tokeny specjalne w Unigram (Z-231, D-181), błędy z F6.2-C i szybsze kodowanie BPE (Z-232, Z-233, D-182). `data/dataloader`: napisy NumPy w `DictDataset` i błędy z F6.4N-C (Z-237, Z-238, D-185, D-187), szybsza zwykła ścieżka `DataLoader` (Z-239, D-187) | wyliczenie segmentacji, pętla BPE, partie sprzed zmiany, własności | K-780–K-784, K-810–K-815 | Codex · high, C: Claude Code · high (opcjonalny) |
-| F6.7 | T, N | `data/synthetic`: 34 generatory i podział interakcji | definicja generatora, `sklearn.datasets.make_*` tam, gdzie jest odpowiednik, zgodność etykiet z danymi | K-030, K-225, K-227–K-229, K-758, K-759 | Codex · high, C: Claude Code · high |
+| F6.7 | T, N | `data/synthetic`: 34 generatory i podział interakcji | definicja generatora, `sklearn.datasets.make_*` tam, gdzie jest odpowiednik, zgodność etykiet z danymi | K-030, K-225, K-227–K-229, K-758, K-759, K-853–K-865 | Codex · high, C: Claude Code · high |
 | F6.8 | T, N | `data/datasets`: loadery na lokalnych plikach, MD5, cache, adresy, formaty, `WordNetSynonyms` | małe pliki utworzone w teście, `sklearn.datasets` dla zbiorów z pakietu | K-059, K-442, K-760, Z-059, Z-077 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F6.9 | R | Punkt kontrolny F6 → rozpisanie F7 | | | Claude Code · xhigh |
 
@@ -1552,13 +1552,22 @@ Kontrola czułości: szum z wariancją zamiast odchylenia, etykieta przesunięta
 
 ```text
 Zadanie F6.7N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F6” w §6.
-Napraw: K-030, K-225, K-227–K-229, K-758, K-759 i pozostałe K z xfaili F6.7. Kontrakt: D-173 i prompt F6.7. Zakres zmian: lunarlearn/data/synthetic/.
+Napraw: K-030, K-225, K-227–K-229, K-758, K-759 i K-853–K-865 (wszystkie mają xfaile). Przeczytaj w docs/STATUS.md te wpisy, sekcję „F6.7” i D-196. Kontrakt: D-173 i prompt F6.7. Zakres zmian: lunarlearn/data/synthetic/.
 - Generatory liczą w NumPy: `_get_rng` zwraca `np.random.RandomState`, pomocniki używają `np`, a gotowe tablice przenosi na aktywne urządzenie jedna funkcja (`backend.to_device`). Wyniki na GPU przy tym samym ziarnie się zmienią, a na CPU mają zostać takie same, poza naprawianymi błędami. Sprawdź to porównaniem z wersją przed zmianą.
-  Samo to usuwa K-225 i większość odczytów hosta. Pomiar z sondy (CPU / GTX 1060): `make_shapes_shortcut` (100 próbek) 37 / 1355 ms, `make_copy_task` (500) 11 / 666 ms, `make_bars_stripes` (200) 31 / 715 ms.
+  Wyniki CPU zmieniają tylko K-758, K-759 oraz (D-196) K-855 (`flip_y` > 0), K-856 (nieparzyste `max_len`), K-858 (ruch po zderzeniu), K-859, K-860, K-862, K-863 (wąskie plamy), K-864 i K-865 (rozmiar testu). Generatory, które dziś się nie uruchamiają, nie mają z czym się porównać.
+  Samo to usuwa K-225, K-853 i większość odczytów hosta. Pomiar z sondy (CPU / GTX 1060): `make_shapes_shortcut` (100 próbek) 37 / 1355 ms, `make_copy_task` (500) 11 / 666 ms, `make_bars_stripes` (200) 31 / 715 ms.
 - K-227: `_get_rng(random_state)`. K-228: jeden sposób wywołania `_triangle_mask(yy, xx, cy, cx, size, theta, dtype)`, które zwraca (maska, wierzchołki). K-229: odrzuć `pos == n_informative` przed odczytem `inf_sorted[pos]`. Próbne poprawki tych trzech i K-225 działały w sondzie na CPU i GPU, a `make_regression` odtwarzało współczynniki do 1e-6.
 - K-758: `_apply_color` nadpisuje piksele wewnątrz maski. Sprawdź wszystkie wywołania, także te, w których rozjaśnianie jest zamierzone (`_add_watermark` zostaje).
 - K-759: przy „who” losuj liczebności, aż skrajna wartość będzie jedna (przy `max_count=0` ValueError). Przy „How many more” pytaj o osobę, która ma więcej, a różnica 0 jest dozwolona.
 - K-030: eksport `train_test_split_interactions` w `__init__.py` i `__all__` oraz docstring. `_upsample_repeat` jest w utils.py zdefiniowane dwa razy: zostaw jedno.
+- K-854: wspólne pomocniki sprawdzające argumenty w utils.py, ValueError z nazwą i wartością argumentu przed losowaniem. K-855: rysuj z etykiety sprzed szumu, kolejność losowań bez zmian.
+- K-856: otwieraj nawias tylko wtedy, gdy zostaje miejsce na jego zamknięcie i EOS. Dla parzystych `max_len` wynik bez zmian. K-857: jedna osoba porównana ze sobą daje „0” albo „no”.
+- K-858: prędkości wymieniają obiekty, które się zbliżają (`vn > 0`), a oddalające się są tylko rozsuwane. Odbicie od ściany zostaje: obiekt staje na ścianie i zawraca.
+- K-859, K-860: w trackingu ramka kwadratu z połową boku r/√2, `triangle` rysowany jak w `make_bouncing_shapes` z ramką z wierzchołków, nieznany kształt to ValueError. K-861: nieznany kolor to ValueError.
+- K-862: kolory obszarów dodaj do tekstury. K-863: `argmin` z d²/σ² zamiast `argmax` z exp.
+- K-864 (D-196): zamień wzory `d` i `ad`, bo `h` i `v` też nazywają kierunek pasa. `d` biegnie z lewego górnego do prawego dolnego rogu.
+- K-865: rozmiary z `_split_sizes` w data/dataloader/split.py, równe długości wszystkich kolumn i `timestamps`, części zostają na urządzeniu wejścia.
+- Bez zmiany kodu, tylko zdanie w docstringu (D-196): czarny pas na dole i z prawej w tle `lowfreq` i teksturze `blobs`, gdy blok nie dzieli rozmiaru obrazu, jeden środek tłoku na cały zbiór w `make_shapes_detection_occluded`, możliwe całkowite zasłonięcie pierwszego kształtu w `make_shapes_caption`.
 Optymalizacja (AGENTS.md §6.1a), osobny commit: pętle po próbkach w generatorach tabel i sekwencji, jeśli da się je zastąpić bez zmiany kolejności losowań. Generatory obrazów zostają przy pętli po obiektach.
 ```
 
@@ -1567,7 +1576,7 @@ Optymalizacja (AGENTS.md §6.1a), osobny commit: pętle po próbkach w generator
 **Agent · effort:** Claude Code · high
 
 ```text
-Przegląd krzyżowy zadań F6.7 (testy) i F6.7N (naprawa) na gałęzi rework: `data/synthetic`. Zmiany napisał inny agent.
+Przegląd krzyżowy zadań F6.7 (testy) i F6.7N (naprawa) na gałęzi rework: `data/synthetic`. K-853–K-865 znalazły testy F6.7. Zachowania przyjęte w D-196 nie są błędami. Zmiany napisał inny agent.
 Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F6” w §6 i prompty tego zadania.
 Zakres: commity z `git log --oneline --grep="^F6.7:"` i `git log --oneline --grep="^F6.7N:"`.
 
@@ -1642,7 +1651,7 @@ Typ R: nie edytuj kodu biblioteki ani testów.
 
 Dodatkowo:
 - sprawdź kryterium fazy F6 (§4): każda publiczna klasa i funkcja z `lunarlearn.data` i `lunarlearn.tokenizer` uruchomiona na CPU i GPU własnym skryptem poza repo, wynik wobec wyroczni albo własności jako tabela. Protokół sondy opisuje „Punkt kontrolny F5” w STATUS.md;
-- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762, K-763, K-770–K-777, K-779–K-784 i K-787–K-851 są zamknięte, a D-173–D-175, D-177 pkt 1, D-179, D-181–D-185, D-187–D-190, D-193 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
+- sprawdź, czy K-030, K-059, K-225, K-227–K-229, K-442, K-719, K-737–K-762, K-763, K-770–K-777, K-779–K-784, K-787–K-851 i K-853–K-865 są zamknięte, a D-173–D-175, D-177 pkt 1, D-179, D-181–D-185, D-187–D-190, D-193, D-196 i część F6 z D-176 (wszystkie sześć części F6.0a) wdrożone i opisane;
 - jeden przebieg od danych do modelu na CPU i GPU: zbiór ze zdjęciami z dysku, augmentacja, `DataLoader`, mixup, krótki trening małej CNN, oraz tekst, BPE, `PackedSequenceDataset` i mały GPT. Porównaj czas epoki z pomiarami z „Punkt kontrolny F5” (Z-191);
 - sprawdź wynik zmian ziarna: czy przykłady M1–M3 w `examples/` dalej osiągają progi (M1 lokalnie, M2 i M3 tylko, jeśli jest pod);
 - oceń, czy kontrakt D-173 ograniczył liczbę zadań „a”, i czy opcjonalne przeglądy C były potrzebne;
@@ -1857,3 +1866,4 @@ Commit: "W{n}: ...".
 | 2026-12-26 | F6.6: Z-244. K-835–K-851 w tabeli F6, w F6.6-C i na liście F6.9. Usunięcie dwóch nieużywanych pomocników augmentacji jako osobny commit w F6.6a. | Właściciel przyjął Z-244 (D-193). Propozycja wskazywała F6.9, ale zadanie R nie edytuje kodu, a F6.6a i tak zmienia pliki augmentacji. |
 | 2026-12-26 | F6.6b: Z-245. K-852 w szkicu F8 jako osobna para commitów w małym T+N dla K-764. | Właściciel przyjął Z-245 (D-194). To najbliższe zaplanowane T+N, które zmienia rdzeń, a błąd jest drobny i ma obejście. |
 | 2026-12-26 | Pełna kontrola raz na zadanie, na końcu, zamiast przed każdym commitem z kodem (szablony §5.1–§5.3, wstęp fazy F6). Pomiar szybkości wymaga dwóch zgodnych przebiegów. | Właściciel przyjął wnioski z F6.6–F6.6b (D-195): osiem pełnych kontroli w F6.6b dało ok. 34 min bezczynnego czekania. |
+| 2026-12-26 | F6.7: Z-246. K-853–K-865 w tabeli F6, w F6.7N-C, na liście F6.9 i w prompcie F6.7N, razem z listą napraw, które zmieniają wyniki CPU przy tym samym ziarnie. `d` i `ad` w `make_bars_stripes` zamienione. Trzy drobne cechy obrazów tylko opisane w docstringach. | Właściciel przyjął Z-246 zgodnie z rekomendacją (D-196). |
