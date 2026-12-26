@@ -4,12 +4,15 @@ from numbers import Real
 
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
+from lunarlearn.nn.normalization.spectralnorm import SpectralNorm
 
 from .callback import Callback
 
 
-def _blend(previous, current, decay):
-    return decay * previous + (1 - decay) * current
+def _blend(previous, current, decay, rest):
+    # CuPy fuse can round scalar-only 1 - decay to float16, even for
+    # float64 arrays. Pass the Python difference to keep both terms precise.
+    return decay * previous + rest * current
 
 
 @cache
@@ -22,14 +25,22 @@ def _gpu_blend():
 
 def _arrays(model):
     modules = model.named_modules()
-    weights = {name: p.data for name, p, _ in model._named_parameter_members(include_non_trainable=True)}
-    if not weights or any(isinstance(m, BaseLayer) and m._awaiting_initialization() for _, m in modules):
-        raise RuntimeError("ModelEMA needs initialized weights. Run one forward pass first.")
-    buffers = {}
+    weights, buffers = {}, {}
+    for name, param, _ in model._named_parameter_members(include_non_trainable=True):
+        weights[name] = param.data
+        if isinstance(param.normalization, SpectralNorm):
+            buffers[f"{name}.norm.u"] = param.normalization.u.data
     for path, module in modules:
+        if isinstance(module, BaseLayer) and module._awaiting_initialization():
+            raise RuntimeError(
+                f"ModelEMA found an uninitialized layer at {path or '<root>'}. "
+                "Run a forward pass that uses it, initialize it manually or remove it from the model."
+            )
         for name, value in module._named_state_items():
             if backend.is_array(value):
                 buffers[f"{path}.{name}" if path else name] = value
+    if not weights:
+        raise RuntimeError("ModelEMA needs initialized weights. Run one forward pass first.")
     return weights, buffers
 
 
@@ -55,7 +66,7 @@ class ModelEMA(Callback):
 
     The first update copies each unique master weight, including frozen ones.
     Later updates compute d * average + (1 - d) * weight elementwise for
-    parameters of any shape. Array buffers such as BatchNorm statistics are
+    parameters of any shape. BatchNorm statistics and SpectralNorm vectors are
     copied at each update, as in PyTorch AveragedModel(use_buffers=False).
 
     Validation scores drive schedulers, EarlyStopping and ModelCheckpoint.
@@ -100,7 +111,7 @@ class ModelEMA(Callback):
     def update(self, model):
         """Record one optimizer step from an initialized Module.
 
-        Raises RuntimeError before the first forward of a lazy model and
+        Raises RuntimeError if any lazy layer is still uninitialized and
         ValueError if parameter or buffer names or shapes have changed.
         """
         weights, buffers = _arrays(model)
@@ -109,9 +120,10 @@ class ModelEMA(Callback):
         else:
             _match(self._weights, weights)
             _match(self._buffers, buffers)
+            rest = 1 - self.decay
             for name, value in weights.items():
                 blend = _gpu_blend() if backend.device_of(value) == "gpu" else _blend
-                self._weights[name] = blend(self._weights[name], value, self.decay)
+                self._weights[name] = blend(self._weights[name], value, self.decay, rest)
         self._buffers = _copy(buffers)
 
     def _targets(self, model):
@@ -135,6 +147,9 @@ class ModelEMA(Callback):
     @contextmanager
     def average_weights(self, model):
         """Yield the Module with averages installed and restore it even on error.
+
+        Do not move the model with to() inside the block. Restoration writes
+        to the original arrays, which a device transfer can replace.
 
         Use with ema.average_weights(model) for sampling. Raises RuntimeError
         before initialization or update and ValueError for a mismatched model.

@@ -66,7 +66,6 @@ def test_thirty_steps(optimizer, reference):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-918")
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
 @pytest.mark.parametrize("decay", [0.99, 0.999, 0.9999])
 def test_constant_weight(lunar, gpu, dtype, decay):
@@ -85,7 +84,6 @@ def test_constant_weight(lunar, gpu, dtype, decay):
     "cpu",
     pytest.param("gpu", marks=[
         pytest.mark.gpu,
-        pytest.mark.xfail(strict=True, reason="K-918"),
     ]),
 ])
 def test_default_decay(lunar, request, device):
@@ -106,7 +104,6 @@ def test_default_decay(lunar, request, device):
     assert_close_torch(weight.data, avg.module.weight, rtol=2e-6, atol=1e-6)
 
 
-@pytest.mark.xfail(strict=True, reason="K-920")
 def test_unused_lazy_layer():
     model = Sequential(Dense(2))
     model.branch = Module()
@@ -134,7 +131,6 @@ def test_scalar_resume(tmp_path):
     assert model.logit_scale.data.item() == pytest.approx(expected, abs=1e-14)
 
 
-@pytest.mark.xfail(strict=True, reason="K-919")
 def test_spectral_buffer(tmp_path):
     x = Tensor(np.eye(2))
     source, target = [Dense(2, bias=False).set_param("W", normalization=SpectralNorm) for _ in range(2)]
