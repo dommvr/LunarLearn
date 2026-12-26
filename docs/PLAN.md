@@ -695,7 +695,7 @@ Zakres: {moduły/pliki}. Wyrocznia: {torch / sklearn / gradient numeryczny / wz�
    Wykryciem jest tylko `detected`. `NOT DETECTED` oznacza brakujący test. Listę zmian podaj w raporcie.
 5. Jeśli > ~30% testów pada z jednej nowej przyczyny — zatrzymaj się i zgłoś to, zamiast pisać dalej. Nie dotyczy to K
    wymienionych w prompcie: przypadki, które zasłaniają, sprawdź na kopii z tymczasową poprawką.
-6. `python scripts/check.py full`, STATUS.md, commit, raport wg AGENTS.md §7 + tabela: grupa testów → wynik → K-xxx.
+6. `python scripts/check.py full` (raz, przed ostatnim commitem, AGENTS.md §4.2), STATUS.md, commit, raport wg AGENTS.md §7 + tabela: grupa testów → wynik → K-xxx.
 ```
 
 ### 5.2. N — naprawa
@@ -719,8 +719,8 @@ Zasady:
 - W opisie commita wyjaśnij dla każdego K: na czym polegał błąd, dlaczego dawał zły wynik
   (z matematyką, jeśli dotyczy), co zmieniłeś.
 - Po naprawie, w osobnym commicie: drobne optymalizacje kodu z zakresu według AGENTS.md §6.1a (D-147), z pomiarem przed i po
-  przez `scripts/compare.py`. Liczy się tylko różnica oznaczona `clear`.
-Na koniec: `python scripts/check.py full`, STATUS.md (K → naprawione + sha, poziomy modułów),
+  przez `scripts/compare.py`. Liczy się tylko różnica oznaczona `clear` w dwóch zgodnych przebiegach.
+Przed commitem pośrednim: `python scripts/check.py quick <testy z zakresu> --gpu`. Na koniec, raz: `python scripts/check.py full` (AGENTS.md §4.2), STATUS.md (K → naprawione + sha, poziomy modułów),
 commit, raport wg AGENTS.md §7.
 ```
 
@@ -740,7 +740,7 @@ Funkcja: {opis, oczekiwane API w stylu PyTorcha, gdzie ma mieszkać}.
 3. Zaimplementuj czytelnie, w stylu sąsiednich plików, z angielskim docstringiem (wzór, kształty, przykład)
    i komentarzami (AGENTS.md §6.2) → testy zielone → commit „{ID}: implement”.
    Potem drobne optymalizacje według AGENTS.md §6.1a (D-147), z pomiarem przez `scripts/compare.py`, w osobnym commicie.
-4. Eksport w __init__.py, `python scripts/check.py full` przed commitem z kodem, STATUS.md, raport wg AGENTS.md §7.
+4. Eksport w __init__.py, `python scripts/check.py full` raz, przed ostatnim commitem z kodem (AGENTS.md §4.2), STATUS.md, raport wg AGENTS.md §7.
 ```
 
 ### 5.4. C — przegląd krzyżowy (uruchom w drugim agencie)
@@ -919,7 +919,7 @@ Wspólne dla promptów tej fazy:
 - `sklearn`, `torch` i `scipy.stats` tylko w testach. Małe dane. Nowe testy jednego zadania dodają do `pytest -n 4 --dist loadfile` najwyżej ok. 4 s, a przypadek dłuższy niż ok. 2 s oznacz `slow`.
 - Każde T i T+N kończy kontrola czułości (§5.1 pkt 4a). Prompt podaje zmiany, które muszą dać porażkę. W raporcie i STATUS.md podaj listę zepsutych wersji i testów, które je wykryły.
 - Zadanie T+N to jedna sesja i dwa commity z tym samym numerem: najpierw testy bez zmian w kodzie biblioteki, potem naprawa.
-- Na końcu N i T+N uruchom `python scripts/check.py full` (CPU, wolne CPU, GPU i ruff, AGENTS.md §4.2). Uzupełnij angielskie docstringi zmienianych klas: cel, wzór, kształty, zakres wartości, typ i urządzenie wyniku, wyjątki.
+- Na końcu N i T+N uruchom raz `python scripts/check.py full` (CPU, wolne CPU, GPU i ruff). Przed commitami pośrednimi wystarczy `check.py quick` z `--gpu` dla zmienianych modułów (D-195, AGENTS.md §4.2). Uzupełnij angielskie docstringi zmienianych klas: cel, wzór, kształty, zakres wartości, typ i urządzenie wyniku, wyjątki.
 - Optymalizacje (AGENTS.md §6.1a, D-147): osobny commit `<ID>: speed up …`. Czasy w promptach to pomiary z sondy (i5-4460, GTX 1060), a nie kryteria. Punkty bez czasu nie były mierzone, więc rozstrzyga je Twój pomiar.
 
 #### F6.0 — archiwum F5 (S)
@@ -1856,3 +1856,4 @@ Commit: "W{n}: ...".
 | 2026-12-26 | Szablony §5 korzystają ze skryptów `context.py`, `check.py`, `mutate.py` i `compare.py`, tak samo wstęp fazy F6 i prompt F6.9. Prompt F6.6 i F6.6-C: K-829 najpierw zmierzyć w wielu procesach, kod cofnąć tylko przy potwierdzonym spowolnieniu. Zakres kontroli bez zmian, a wolne testy CPU uruchamia teraz każde zadanie, bo obok testów GPU nie wydłużają kontroli. | Właściciel przyjął propozycje i Z-243 (D-192). |
 | 2026-12-26 | F6.6: Z-244. K-835–K-851 w tabeli F6, w F6.6-C i na liście F6.9. Usunięcie dwóch nieużywanych pomocników augmentacji jako osobny commit w F6.6a. | Właściciel przyjął Z-244 (D-193). Propozycja wskazywała F6.9, ale zadanie R nie edytuje kodu, a F6.6a i tak zmienia pliki augmentacji. |
 | 2026-12-26 | F6.6b: Z-245. K-852 w szkicu F8 jako osobna para commitów w małym T+N dla K-764. | Właściciel przyjął Z-245 (D-194). To najbliższe zaplanowane T+N, które zmienia rdzeń, a błąd jest drobny i ma obejście. |
+| 2026-12-26 | Pełna kontrola raz na zadanie, na końcu, zamiast przed każdym commitem z kodem (szablony §5.1–§5.3, wstęp fazy F6). Pomiar szybkości wymaga dwóch zgodnych przebiegów. | Właściciel przyjął wnioski z F6.6–F6.6b (D-195): osiem pełnych kontroli w F6.6b dało ok. 34 min bezczynnego czekania. |

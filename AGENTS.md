@@ -144,11 +144,13 @@ python scripts/remote_gpu.py stop F3.13-amp
 
 Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarlearn`. Opcje i format plików: `--help`.
 
-- `python scripts/check.py quick tests/data [--gpu]` w trakcie pracy. `python scripts/check.py full` (CPU, wolne CPU, GPU, ruff; ok. 5 min, uruchom w tle)
-  przed każdym commitem, który zmienia kod, testy lub skrypty. Kod 3 oznacza, że testy GPU się nie wykonały: to nie jest sukces.
+- `python scripts/check.py quick <testy zmienianych modułów> --gpu` w trakcie pracy i przed commitem pośrednim.
+- `python scripts/check.py full` (CPU, wolne CPU, GPU, ruff; ok. 5–6 min, w tle) **raz, na końcu zadania**, na ostatecznym kodzie, przed ostatnim commitem z kodem (D-195).
+  Wyjątek: zmiana w `core/`, `amp/` lub `Trainer` wymaga pełnej kontroli przed każdym commitem z kodem biblioteki. Gdy pełna kontrola wykryje błąd z wcześniejszego commita, napraw go
+  w nowym commicie i powtórz ją. Kod 3 oznacza, że testy GPU się nie wykonały: to nie jest sukces.
 - `python scripts/mutate.py uszkodzenia.toml` do kontroli czułości (§5 pkt 10). Wykryciem jest tylko wynik `detected`.
 - `python scripts/context.py status:1/intro plan:F6.6 plan:5.1 --refs` albo `K-829..K-834` wypisuje całe sekcje i wpisy zamiast szukania numerów linii.
-- `python scripts/compare.py HEAD przypadki.py [--device gpu]` mierzy czas i zgodność bitową (§6.1a). Nic innego nie może wtedy działać.
+- `python scripts/compare.py HEAD przypadki.py [--device gpu]` mierzy czas i zgodność bitową (§6.1a), najwyżej 5 min. Uruchom w tle, z przypadkami po 1–50 ms. Nic innego nie może wtedy działać.
 - Z dużych dokumentów czytaj wskazane fragmenty, ale zmienianą funkcję i jej wywołania w całości.
 - Niezależne odczyty i wyszukiwania wysyłaj równolegle. Na przebieg w tle czekaj na powiadomienie, nie w pętli `sleep`.
 - Nie powtarzaj testów, jeśli od ostatniego przebiegu nie zmienił się kod, testy ani skrypty. Commit samych dokumentów korzysta z ostatniego przebiegu.
@@ -249,7 +251,7 @@ W zadaniach N, T+N, F i E przyspiesz też kod, którego dotyczy zadanie, jeśli 
 - **Granice.** Zmiana jest lokalna, nie rusza publicznego API ani testów, a kod zostaje co najmniej tak samo czytelny. Komentarz wyjaśnia matematykę
   i to, dlaczego tak jest szybciej. Zachowaj wybór przy remisach, kolejność losowań i przypadki brzegowe. Różnice zaokrągleń są dozwolone
   w tolerancji testów. Sprawdź też pamięć: jedna duża operacja nie może tworzyć tablicy, która nie zmieści się przy realnych danych.
-- **Pomiar** przed i po, na CPU i GPU, przez `scripts/compare.py` (wiele procesów na wersję, bo jeden myli, D-192). Liczy się tylko różnica oznaczona `clear`. Zmiana zostaje, gdy na CPU albo GPU
+- **Pomiar** przed i po, na CPU i GPU, przez `scripts/compare.py` (wiele procesów na wersję, bo jeden myli, D-192). Liczy się tylko różnica oznaczona `clear` w dwóch zgodnych przebiegach (D-195). Zmiana zostaje, gdy na CPU albo GPU
   skraca czas o co najmniej ok. 20%, a na drugim urządzeniu nie wydłuża go o ponad 3%. Tabelę przed/po z urządzeniem i wersją kodu zapisz w STATUS.md. Bez zysku cofnij zmianę i zapisz to jednym zdaniem.
 - **Zapisz jako `Z-xxx`, zamiast robić:** zmianę wielu plików lub struktury klas, własne kernele (F8), zmianę wyników przy tym samym ziarnie
   oraz optymalizacje w `core/`, `amp/` i `Trainer`, których prompt nie wymienia (od nich zależy cała biblioteka, a zmierzyło je F4.10).
