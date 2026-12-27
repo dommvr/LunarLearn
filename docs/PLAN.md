@@ -576,6 +576,12 @@ Testy: `>f4`, `>i8` i `>c8` przez `Tensor` z `dtype` i bez oraz `ArrayDataset`, 
 W kolejnej parze commitów K-928 i K-929 (Z-264, D-216), czyli reguła D-215 dla `Parameter` i `Tensor`. Wczytany gradient ma być niezależną kopią w typie i na urządzeniu wagi. Rzutowanie danych i gradientu tylko „same_kind”, w przeciwnym razie `ValueError` ze ścieżką i oboma typami przed zapisem czegokolwiek. Dziś `W.grad` zostaje w float64 w modelu float32, a `Tensor` bez śledzenia gradientu po cichu obcina ułamki i część urojoną.
 Testy: float64 ↔ float32 wobec PyTorcha, atomowość przy `strict=True` i `strict=False`, bezpośrednie `load_state_dict` obu klas i przez `Module`, CPU i `gpu`.
 
+W ostatniej parze commitów docelowy rozmiar w `ops.upsample` (Z-281, D-231): opcjonalne `size=(H, W)` na końcu podpisu. Dziś jeden całkowity mnożnik obu osi (D-039) nie wystarcza np. do 3×4 → 7×9, więc `_resize` w `train/models/segmentation/deeplab.py` interpoluje po osiach samo.
+- Kontrakt: `size` to dwie dodatnie liczby całkowite (`True` odrzucone, jak w `scale_factor`), działa dla `nearest` i `bilinear` z oboma `align_corners`, także przy zmniejszaniu i dla wymiaru 1. Podanie `size` razem z `scale_factor` daje `ValueError`, jak w PyTorchu. Żeby to wykryć, domyślne `scale_factor` zmienia się z 2 na `None`, a bez obu argumentów mnożnik dalej wynosi 2.
+- Wzory dla osi o długości n → m: `bilinear` z `align_corners=True` bierze pozycję i·(n − 1)/(m − 1), a dla m = 1 pozycję 0. Z `align_corners=False` (i + 0,5)·n/m − 0,5 z obcięciem do [0, n − 1]. `nearest` bierze indeks floor(i·n/m), a backward sumuje gradienty powtórzonych indeksów. Rozbuduj `_linear_resize` i `upsample` w `core/tensor/utils.py`, bez drugiej implementacji.
+- Testy: wynik i gradient wobec `torch.nn.functional.interpolate` i gradient numeryczny, CPU i `gpu`: 3×4 → 7×9, zmniejszanie, ten sam rozmiar, wymiar 1 na wejściu i na wyjściu, błędne `size`, AMP. Dla `scale_factor` wynik i gradient bitowo bez zmian i nie wolniej (`scripts/compare.py`).
+- Potem osobny commit: jedno wywołanie `ops.upsample(x, size=..., mode="bilinear")` zamiast interpolacji w `_resize`. Istniejące testy `tests/train/models/test_segmentation.py` przechodzą bez zmian.
+
 Jeśli wcześniej inne zadanie T+N albo N zmieni `core/tensor/tensor.py`, K-852, K-928 i K-929 trafiają do niego.
 
 Małe zadanie T+N dla loaderów tekstu (Z-253, D-205): `load_20newsgroups` czyta teksty prosto z archiwum zamiast rozpakowywać 18 846 plików. Dekompresja całości trwa 1,3 s, a pierwsze wywołanie z rozpakowaniem ok. 130 s (i5-4460, Windows, STATUS.md, sekcja F7.0a).
@@ -1946,7 +1952,7 @@ Dodatkowo:
   Jeśli mediana przekracza limit, zmierz bezczynność czterech procesów na końcu przebiegu i dopiero na tej podstawie zaproponuj podział długich plików (`test_config`, `test_generate`, `test_ops_b`). Podział zmienia ID testów. Sumę czasów testów podaj tylko diagnostycznie;
 - rozstrzygnij na podstawie pomiarów z F7.10 i F7.16N: D-126 i zakres [PLAN] kerneli CUDA (Z-184). Z F7.10: łodyga 7×7 to poniżej 1% kroku, a im2col i col2im 3×3 od 5% do 17%. Zmierz ponownie modele z konwolucją grupową po F7.10a;
 - rozpisz F8 (nowe funkcje) na podstawie szkicu z §4 i backlogu z STATUS.md §7: tabela i sekcja „Faza F8” w §6 z promptami T, N, F i `<ID>-C`, zadania [PLAN] jako P + E, na końcu punkt kontrolny F8. Zaproponuj podział, jeśli faza wychodzi większa niż ok. 20 zadań.
-  Pierwsze małe zadania to T+N dla rdzenia (K-764, K-852, K-928, K-929) i dwukierunkowe RNN. Pochodne 2. rzędu ([PLAN]) idą przed odmrożeniem regularyzatorów, karami GAN (K-894) i treningiem Faster R-CNN tylko wtedy, gdy one ich potrzebują (Faster R-CNN nie potrzebuje);
+  Pierwsze małe zadania to T+N dla rdzenia (K-764, K-852, K-928, K-929 i `size` w `ops.upsample`, Z-281) i dwukierunkowe RNN. Pochodne 2. rzędu ([PLAN]) idą przed odmrożeniem regularyzatorów, karami GAN (K-894) i treningiem Faster R-CNN tylko wtedy, gdy one ich potrzebują (Faster R-CNN nie potrzebuje);
 - ustal z właścicielem, które przebiegi F8 wymagają poda z RTX 4090, i dopisz to do linii „Agent · effort”;
 - zaproponuj następny merge `rework` → `main` po F7. Sam go nie wykonuj;
 - przypomnij właścicielowi o zadaniach W, które dalej czekają (W1–W7), i o sesjach strony, od których zależą.
@@ -2175,3 +2181,4 @@ Commit: "W{n}: ...".
 | 2026-12-27 | Slot strony `transformer.story-samples` z przykładu TinyStories, eksport w W8. | Polecenie właściciela (D-227). |
 | 2026-12-27 | Nowe F7.10d (S): kolekcja i start szybkiego zestawu CPU. Limit czasu 150 s do końca tego zadania. | Właściciel przyjął Z-279 (D-229). Markery `slow` z F7.10c nie wystarczyły, bo ok. 36–44 s przebiegu to koszt poza testami. |
 | 2026-12-27 | Stały limit szybkiego zestawu CPU: 120 s jako mediana trzech osobnych przebiegów. Poprawione kryterium i wstęp F7, szablon punktu kontrolnego (§5.5) i prompt F7.18, który ocenia też podział długich plików testów. | Właściciel przyjął Z-280 (D-230). Ten sam kod trwa od 113,67 do 147,79 s, więc pojedynczy przebieg nie rozstrzyga. |
+| 2026-12-27 | F7.11: Z-281. `size=(H, W)` w `ops.upsample` w szkicu F8 jako osobna para commitów w małym T+N dla rdzenia, z uproszczeniem `_resize` w `deeplab.py`. Dopisek w prompcie F7.18. Bez zmian w F7. | Właściciel przyjął Z-281 (D-231). Zmiana dotyczy rdzenia, a DeepLab działa z lokalną interpolacją i żadne zadanie F7 jej nie potrzebuje. |
