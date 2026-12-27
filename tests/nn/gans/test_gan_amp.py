@@ -38,7 +38,6 @@ def _build(gpu, ema=False):
     return GAN(g, d, SGD(), SGD(), gamma_gp=0, use_ema=ema, ema_decay=0.5), real
 
 
-@pytest.mark.xfail(strict=True, reason="K-256")
 def test_unscaled_losses(mixed, gpu):
     gan, real = _build(gpu)
     ref = gan.step(real, 2, enable_amp=False)
@@ -64,7 +63,7 @@ def test_scale_per_optimizer(mixed, gpu, monkeypatch):
 
 @pytest.mark.parametrize(
     "role",
-    ["D", pytest.param("G", marks=pytest.mark.xfail(strict=True, reason="K-949"))],
+    ["D", "G"],
 )
 def test_overflow(mixed, gpu, monkeypatch, role):
     gan, real = _build(gpu, ema=True)

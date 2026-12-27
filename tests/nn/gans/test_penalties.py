@@ -16,14 +16,12 @@ def _gan(**kwargs):
     return GAN(Sequential(Dense(2)), Sequential(Dense(1)), SGD(), SGD(), **kwargs)
 
 
-@pytest.mark.xfail(strict=True, reason="K-894")
 def test_default_gamma(lunar):
     assert _gan().gamma_gp == 0.0
 
 
 @pytest.mark.parametrize("loss", ["vanilla", "wasserstein"])
 @pytest.mark.parametrize("mode", ["standard", "r1"])
-@pytest.mark.xfail(strict=True, reason="K-894")
 def test_no_penalty_training(lunar, mode, loss):
     with pytest.raises(NotImplementedError, match=r"(?s)(?=.*SpectralNorm)(?=.*F8)"):
         _gan(loss=loss, gamma_gp=2, mode_gp=mode)
@@ -47,7 +45,6 @@ def _penalty(mode, dispatch, real, fake, enable_amp=False):
 
 @pytest.mark.parametrize("dispatch", [False, True])
 @pytest.mark.parametrize("mode", ["standard", "r1"])
-@pytest.mark.xfail(strict=True, reason="K-894")
 def test_no_silent_penalty(lunar, mode, dispatch):
     x = Tensor(np.ones((3, 1, 2, 2)))
     with pytest.raises(NotImplementedError, match=r"(?s)(?=.*SpectralNorm)(?=.*F8)"):
@@ -76,20 +73,10 @@ def _measure(mode, dispatch, shape, enable_amp):
 @pytest.mark.parametrize(
     "mode,shape",
     [
-        pytest.param(
-            "standard", (3, 2), marks=pytest.mark.xfail(strict=True, reason="K-895")
-        ),
-        pytest.param(
-            "r1", (3, 2), marks=pytest.mark.xfail(strict=True, reason="K-950")
-        ),
-        pytest.param(
-            "standard",
-            (3, 2, 2, 3),
-            marks=pytest.mark.xfail(strict=True, reason="K-950"),
-        ),
-        pytest.param(
-            "r1", (3, 2, 2, 3), marks=pytest.mark.xfail(strict=True, reason="K-950")
-        ),
+        ("standard", (3, 2)),
+        ("r1", (3, 2)),
+        ("standard", (3, 2, 2, 3)),
+        ("r1", (3, 2, 2, 3)),
     ],
 )
 def test_measurement(lunar, mode, dispatch, shape):
@@ -98,7 +85,6 @@ def test_measurement(lunar, mode, dispatch, shape):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("mode", ["r1", "standard"])
-@pytest.mark.xfail(strict=True, reason="K-950")
 # K-255 is hidden until input gradients are available under no_grad.
 def test_penalty_scale(lunar, gpu, monkeypatch, mode):
     backend.use_gpu(warmup=False)

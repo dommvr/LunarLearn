@@ -119,7 +119,6 @@ def test_alternating_sgd(lunar, monkeypatch, mode, d_steps):
                 assert_close_torch(p, q.reshape(p.shape), atol=1e-11, rtol=1e-11)
 
 
-@pytest.mark.xfail(strict=True, reason="K-947")
 def test_discriminator_samples(lunar, monkeypatch):
     norm = BatchNorm1D()
     g = Sequential(norm, Dense(2))
@@ -148,7 +147,6 @@ def test_discriminator_samples(lunar, monkeypatch):
     assert all(ref() is None for *_, ref in calls)
 
 
-@pytest.mark.xfail(strict=True, reason="K-897")
 # K-948 also affects the return to training after averaging.
 def test_lazy_ema(lunar, monkeypatch):
     g = Sequential(Dense(2))
@@ -177,7 +175,7 @@ def test_lazy_ema(lunar, monkeypatch):
 
 @pytest.mark.parametrize(
     "training",
-    [pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-948")), False],
+    [True, False],
 )
 def test_generate(lunar, training):
     g = Sequential(BatchNorm1D(), Dense(2))

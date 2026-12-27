@@ -11,7 +11,6 @@ from tests.train.models import zoo_checks as zoo
 
 
 @pytest.mark.parametrize("default", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-896")
 def test_generator_pyramid(lunar, default):
     model = Generator() if default else Generator(channels=1, base=2)
     base, channels = (64, 3) if default else (2, 1)
@@ -29,7 +28,6 @@ def test_generator_pyramid(lunar, default):
 
 
 @pytest.mark.parametrize("default", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-896")
 def test_discriminator_pyramid(lunar, default):
     model = Discriminator() if default else Discriminator(base=2)
     base = 64 if default else 2
@@ -49,7 +47,6 @@ _MODELS = [
         (6, 8),
         (1, 64, 64),
         id="generator",
-        marks=pytest.mark.xfail(strict=True, reason="K-896"),
     ),
     pytest.param(
         partial(Discriminator, base=2), (16, 1, 64, 64), 1, id="discriminator"
@@ -72,10 +69,7 @@ def test_devices(lunar, gpu, build, shape, output):
 @pytest.mark.parametrize(
     "build",
     [
-        pytest.param(
-            partial(Generator, channels=0),
-            marks=pytest.mark.xfail(strict=True, reason="K-896"),
-        ),
+        partial(Generator, channels=0),
         partial(Generator, base=0),
         partial(Discriminator, base=0),
     ],
