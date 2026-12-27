@@ -525,6 +525,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.3a | T+N | `ModelEMA`: poprawna średnia na GPU, wektor `u` ze `SpectralNorm`, błąd z nazwą leniwej warstwy, szybsza aktualizacja na CPU (D-211) | `torch.optim.swa_utils.AveragedModel` | K-918–K-921, Z-258, Z-259 | Codex · medium |
 | F7.4 | T+N | Wspólne części Transformera: `bias`, `RMSNorm`, SwiGLU, głowa bez dodatkowej warstwy, bias projekcji łatek, maska przyczynowa z bufora | torch, liczby parametrów, M3 bitowo bez zmian | K-888, K-908 (attention, łatki), K-525 (argument), Z-165 | Codex · xhigh, C: Claude Code · high |
 | F7.5 | T+N | ResNet, ResNeXt, RegNet | liczby parametrów i kształty z torchvision, bloki wobec torch | K-233, K-304, K-490–K-494, K-907, Z-101 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F7.5a | T+N | Wczytany bufor zachowuje typ modelu (`Module.load_state_dict`, D-215) | `torch` `load_state_dict` | K-927, Z-263 | Codex · medium |
 | F7.6 | F | `ceil_mode` w poolingu, `kernel_5x5` w Inception V1, GoogLeNet według torchvision (D-103) | torch, 6 624 904 parametrów | K-502–K-504, Z-104 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.7 | T+N | EfficientNet, ConvNeXt, MobileNetV2, VGG, AlexNet | liczby parametrów z torchvision, bloki wobec torch | K-546, K-906, K-908 (ConvNeXt), Z-118 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.8 | T+N | ViT-B/16, DeiT, Swin | liczby parametrów z torchvision i timm, blok wobec torch | K-035, K-525, K-527, K-528, K-908 (ViT, DeiT), K-910 (vision), K-922, K-924, Z-107, Z-108, Z-260 | Codex · high, C: Claude Code · high (opcjonalny) |
@@ -540,7 +541,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.18 | R | Punkt kontrolny F7 → rozpisanie F8 | | | Claude Code · xhigh, pod RTX 4090 |
 
 **Zależności:** F7.0 pierwsze (krótszy STATUS.md i zapas czasu w zestawie CPU). F7.0a niezależne, po nim propozycja merge. F7.1 → F7.2 → F7.2a → F7.3 → F7.3a (`Trainer` i `ModelEMA`), wszystkie przed zadaniami, które trenują przez `Trainer`.
-F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.3a → F7.10, F7.12 i F7.13 (EMA na GPU). F7.11 → F7.12 (DDPM używa U-Net). F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
+F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 → F7.5a → F7.6 (wspólny zestaw testów zoo bez obejścia K-927). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.3a → F7.10, F7.12 i F7.13 (EMA na GPU). F7.11 → F7.12 (DDPM używa U-Net). F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
 
 **Kryterium ukończenia fazy:** każda publiczna klasa i funkcja z `lunarlearn.train.models`, `lunarlearn.train.finetuning` i `lunarlearn.nn.gans` tworzy się z domyślnymi argumentami albo z argumentami z docstringu, spełnia D-203 na CPU i GPU i ma test wobec wyroczni albo własności (co najmniej L1).
 Liczba parametrów zgadza się z torchvision albo publikacją, a odstępstwo opisuje docstring. Do L3 dochodzą ResNet, mały GPT-2, U-Net, DDPM (dane 2D), GAN (mieszanina gaussów) i LoRA. K z tabeli są zamknięte.
@@ -1233,6 +1234,35 @@ Oprócz punktów szablonu sprawdź:
 1. Własny ResNet i RegNet w torch według kodu torchvision (z publikacji i pamięci, bez instalowania): nazwy i kształty wszystkich parametrów w kolejności, nie tylko suma.
 2. 10 kroków SGD na GTX 1060 z `autocast` i bez.
 3. Czy wspólny pomocnik testów naprawdę pada, gdy jeden parametr nie dostaje gradientu albo stan nie zostaje wczytany.
+```
+
+#### F7.5a — typ wczytanych buforów (T+N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F7.5a (typ T+N, małe). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-123, D-215, K-927 i Z-263.
+Zakres testów: tests/nn/test_module_state.py i tests/train/models/zoo_checks.py (tylko usunięcie obejścia). Zakres naprawy: lunarlearn/nn/module.py (`_StateLoad.restore`). `amp/`, `Trainer` i warstwy bez zmian.
+
+Problem. `_StateLoad.restore` wstawia kopię wczytanej tablicy, więc bufor (np. `running_mean` w BatchNorm) dostaje typ ze stanu, a parametr zachowuje typ modelu. Model float32 po wczytaniu stanu float64 liczy w `eval()` w float64. PyTorch kopiuje wartości do istniejącego bufora i zachowuje jego typ.
+
+Rozstrzygnięte (D-215):
+- Wczytana tablica jest rzutowana na typ istniejącego bufora i zostaje niezależną kopią na jego urządzeniu.
+- Rzutowanie tylko „same_kind”: float64 ↔ float32 i int → float działa. Zespolone → rzeczywiste i float → int dają `ValueError` ze ścieżką i oboma typami, przed zapisem czegokolwiek (atomowo, jak błąd kształtu). PyTorch po cichu obciąłby wartości, tu wybieramy błąd.
+- CuPy nie obsługuje `astype(..., casting=...)`. Najpierw `np.can_cast(state.dtype, current.dtype, "same_kind")`, potem zwykłe `astype(current.dtype, copy=True)`.
+Sprawdzone na kopii `633ef89`: tests/nn/test_module_state.py i tests/train przechodzą na CPU, a ich testy stanu i zoo na GPU, także bez obejścia w `zoo_checks.py`.
+
+COMMIT 1 — testy.
+1. `BatchNorm2D` float64 → float32 i float32 → float64, stan wczytany przed pierwszym forwardem i po nim, CPU i `gpu`: typ `running_mean`, `running_var` i wyniku w `eval()` jak w modelu docelowym, wartości jak w torch po `load_state_dict` tego samego stanu. Ten sam typ: wartości bitowo zgodne.
+2. Stan z CPU float64 wczytany do modelu na GPU w float32 i odwrotnie (`gpu`).
+3. Bufor nie dzieli tablicy ze stanem także przy zgodnych typach: zmiana jednego nie zmienia drugiego.
+4. Bufor zespolony i, w małej warstwie testowej, float wczytany do licznika int: `ValueError` ze ścieżką, a wagi i bufory modelu bez zmian, przy `strict=True` i `strict=False`. Stan int do bufora float działa.
+5. Usuń `_single_precision` i komentarz z K-927 z tests/train/models/zoo_checks.py. Testy `test_cpu_and_gpu` w test_resnet.py i test_regnet.py dostają wtedy xfail K-927.
+Kontrola czułości: brak rzutowania, rzutowanie na `backend.DTYPE` zamiast typu bufora, brak kopii przy zgodnych typach, brak kontroli rodzaju typu, kontrola dopiero przy zapisie, pominięte przeniesienie na urządzenie. Jeśli któraś próba nie zmienia zachowania, wyjaśnij dlaczego.
+
+COMMIT 2 — naprawa K-927. Usuń markery xfail. Uzupełnij docstring `load_state_dict` (bufory i parametry zachowują typ i urządzenie modelu, nowy `ValueError`).
+
+To zmiana w rdzeniu modułów: na końcu pełna kontrola. Optymalizacji nie szukaj, wczytanie stanu nie jest w pętli treningu.
 ```
 
 #### F7.6 — `ceil_mode` i GoogLeNet (F)
@@ -1972,3 +2002,4 @@ Commit: "W{n}: ...".
 | 2026-12-26 | F7.2-C: Z-256 i Z-257. Nowe F7.2a (T+N) między F7.2 a F7.3: `IoU` i `DiceCoefficient` w `Trainer`, `ignore_index` straty jako `int`. Zależność i metryka `IoU` w prompcie F7.11. | Właściciel przyjął obie propozycje (D-209). K-916 to regresja z F7.2, a F7.11 trenuje segmentację przez `Trainer`. |
 | 2026-12-27 | F7.3-C: Z-258 i Z-259. Nowe F7.3a (T+N) między F7.3 a F7.4: poprawna średnia `ModelEMA` na GPU, `u` ze `SpectralNorm`, komunikat i docstring, szybsza aktualizacja na CPU. Zależności F7.10, F7.12 i F7.13 od F7.3a. | Właściciel przyjął obie propozycje (D-211). K-918 daje na GPU złą średnią przy domyślnym `decay`, a F7.10 trenuje GPT-2 z `ModelEMA` na podzie. |
 | 2026-12-27 | F7.4-C: Z-260–Z-262. F7.8: K-922 (biasy attention poza karą) i K-924 (Swin z `RMSNorm`). F7.9 i F7.9N: K-926 (zwykły kernel w uwadze krzyżowej) i szybsze dekodowanie kernelem przyczynowym. F7.16 i F7.16N: K-923 (LoRA w attention) i K-925 (BitFit). Bez nowych zadań i zmian kolejności. | Właściciel przyjął propozycje przeglądu F7.4-C (D-213). |
+| 2026-12-27 | F7.5: Z-263. Nowe F7.5a (T+N) między F7.5 a F7.6: wczytany bufor zachowuje typ modelu (K-927). | Właściciel przyjął Z-263 (D-215). Błąd nie zmienia wartości, ale wspólny zestaw testów zoo ma obejście, którego lepiej nie przenosić na kolejne modele. |
