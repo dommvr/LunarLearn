@@ -10,7 +10,8 @@ class InceptionV2Block(Inception):
     This simplifies Szegedy et al., Rethinking the Inception Architecture
     for Computer Vision (2016, Fig. 6). It uses 1x3 then 3x1 and 1x5 then
     5x1 in separate paths in place of single and repeated 7-wide pairs.
-    Pooling defaults to max pooling.
+    Max pooling, the default of the pooling path, is a deviation as well:
+    Inception-v3 and torchvision average there, which pool_type="avg" selects.
 
     Parameters
     ----------

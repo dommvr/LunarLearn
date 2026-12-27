@@ -254,14 +254,12 @@ def test_googlenet_3a(lunar, norm):
     assert block.count_parameters() == kernels + (1 if norm is None else 2) * channels
 
 
-@pytest.mark.xfail(strict=True, reason="Z-104")
 @pytest.mark.parametrize("kernel", [3, 5, 7])
 def test_v1_kernel_5x5(lunar, kernel):
     options = dict(kernel_5x5=kernel)
     _check(_make(InceptionV1Block, **options), (2, 3, 4, 5), options)
 
 
-@pytest.mark.xfail(strict=True, reason="Z-104")
 def test_googlenet_3a_torchvision(lunar):
     block = InceptionV1Block(64, 96, 128, 16, 32, 32, kernel_5x5=3)
     with backend.no_grad():
@@ -270,7 +268,6 @@ def test_googlenet_3a_torchvision(lunar):
     assert block.count_parameters() == kernels + 2 * (64 + 96 + 128 + 16 + 32 + 32)
 
 
-@pytest.mark.xfail(strict=True, reason="Z-104")
 def test_v1_kernel_5x5_argument(lunar):
     parameter = signature(InceptionV1Block).parameters["kernel_5x5"]
     assert parameter.default == 5 and parameter.kind is Parameter.KEYWORD_ONLY
