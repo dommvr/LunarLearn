@@ -78,39 +78,64 @@ def _contains_model_members(value, *, serialized=False):
     )
 
 
-def _collect_modules(module, path, seen, found):
-    """Append (path, module) pairs of a tree to found, depth first, each module once.
+class _TreeWalk:
+    """Collect the modules or the weights of a module tree, depth first, each object once.
 
-    Trainer walks the tree for every batch to collect activity penalties, so
-    this skips plain attributes at once and fills one list instead of passing
-    each module through a generator per level of nesting. Nested functions that
-    call each other would keep found, and so the model, alive until the garbage
-    collector runs.
+    Trainer walks the tree several times for every batch, so this skips plain
+    attributes with one isinstance and fills lists instead of passing each
+    member through a generator per level of nesting. Nested functions that
+    call each other would keep the lists, and so the model, alive until the
+    garbage collector runs. An object of this class is freed at once.
+
+    Args:
+        with_parameters (bool): Collect weights too, not only modules.
+        trainable_only (bool): Skip modules with trainable=False and their
+            children, unless a child is also reachable through another parent.
+
+    Attributes:
+        modules (list): (path, module) pairs.
+        parameters (list): (path, parameter, owner module) triples.
     """
-    if id(module) in seen:
-        return
-    seen.add(id(module))
-    found.append((path, module))
-    for name, value in vars(module).items():
-        if not isinstance(value, (Module, list, tuple)):
-            continue
-        if name == module._child_sequence_name and not isinstance(value, Module):
-            # Paths of a container skip its list: "0" instead of "_layers.0".
-            member_path = path
-        else:
-            member_path = f"{path}.{name}" if path else name
-        _collect_members(value, member_path, (), seen, found)
 
+    def __init__(self, *, with_parameters=False, trainable_only=False):
+        self.kinds = (Module, Parameter, list, tuple) if with_parameters else (Module, list, tuple)
+        self.trainable_only = trainable_only
+        self.seen = set()  # ids of collected modules and parameters
+        self.modules, self.parameters = [], []
 
-def _collect_members(value, path, active, seen, found):
-    """Collect a module or a sequence, unless it encloses itself (its id is in active)."""
-    if isinstance(value, Module):
-        _collect_modules(value, path, seen, found)
-    elif id(value) not in active:
-        active += (id(value),)
-        for i, item in enumerate(value):
-            if isinstance(item, (Module, list, tuple)):
-                _collect_members(item, f"{path}.{i}" if path else str(i), active, seen, found)
+    def module(self, module, path):
+        """Collect a module at a dotted path, then its members in declaration order."""
+        if id(module) in self.seen:
+            return
+        if self.trainable_only and not getattr(module, "trainable", True):
+            return
+        self.seen.add(id(module))
+        self.modules.append((path, module))
+        for name, value in vars(module).items():
+            if not isinstance(value, self.kinds):
+                continue
+            if name == module._child_sequence_name and isinstance(value, (list, tuple)):
+                # Paths of a container skip its list: "0" instead of "_layers.0".
+                member_path = path
+            else:
+                member_path = f"{path}.{name}" if path else name
+            self.member(value, member_path, module, ())
+
+    def member(self, value, path, owner, active):
+        """Collect a module, a parameter or a sequence, unless it encloses itself (its id is in active)."""
+        if isinstance(value, Module):
+            self.module(value, path)
+        elif isinstance(value, Parameter):
+            # Parameters can expose additional weights through normalization.
+            for param_path, param in value.named_parameters(prefix=path):
+                if id(param) not in self.seen:
+                    self.seen.add(id(param))
+                    self.parameters.append((param_path, param, owner))
+        elif id(value) not in active:
+            active += (id(value),)
+            for i, item in enumerate(value):
+                if isinstance(item, self.kinds):
+                    self.member(item, f"{path}.{i}" if path else str(i), owner, active)
 
 
 class _StateLoad:
@@ -432,26 +457,10 @@ class Module(Stateful):
         return None
 
     def _named_parameter_members(self, prefix="", *, include_non_trainable=False):
-        seen_modules, seen_parameters = set(), set()
-
-        def walk(module, path):
-            if id(module) in seen_modules:
-                return
-            if not include_non_trainable and not getattr(module, "trainable", True):
-                return
-            seen_modules.add(id(module))
-            for name, member in module._named_members():
-                member_path = f"{path}.{name}" if path else name
-                if isinstance(member, Module):
-                    yield from walk(member, member_path)
-                else:
-                    # Parameters can expose additional weights through normalization.
-                    for param_path, param in member.named_parameters(prefix=member_path):
-                        if id(param) not in seen_parameters:
-                            seen_parameters.add(id(param))
-                            yield param_path, param, module
-
-        return walk(self, prefix)
+        """Return (path, parameter, owner module) triples in declaration order."""
+        walk = _TreeWalk(with_parameters=True, trainable_only=not include_non_trainable)
+        walk.module(self, prefix)
+        return walk.parameters
 
     def modules(self):
         """Return this module and its unique descendants in traversal order."""
@@ -459,9 +468,9 @@ class Module(Stateful):
 
     def named_modules(self, prefix: str = ""):
         """Return (path, module) pairs, starting with this module at prefix."""
-        found = []
-        _collect_modules(self, prefix, set(), found)
-        return found
+        walk = _TreeWalk()
+        walk.module(self, prefix)
+        return walk.modules
 
     def get_submodule(self, target: str):
         """Return the module at a dotted path, with numeric sequence indices.
