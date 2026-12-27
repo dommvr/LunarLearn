@@ -62,6 +62,11 @@ def _sample(scores, temperature, top_k, top_p):
 # ======================================================
 
 def _check_options(max_new_tokens, temperature, top_k, top_p):
+    """Validate the options and return max_new_tokens and top_k as Python integers.
+
+    NumPy integers have a fixed width: 1 + np.int8(127) wraps to -128 and
+    -np.uint8(3) is 253, so later arithmetic must not use them.
+    """
     if isinstance(max_new_tokens, bool) or not isinstance(max_new_tokens, Integral) or max_new_tokens < 0:
         raise ValueError(f"max_new_tokens must be a nonnegative integer, got {max_new_tokens!r}")
     if not temperature > 0:
@@ -70,6 +75,7 @@ def _check_options(max_new_tokens, temperature, top_k, top_p):
         raise ValueError(f"top_k must be a positive integer or None, got {top_k!r}")
     if not 0 < top_p <= 1:
         raise ValueError(f"top_p must be in the range (0, 1], got {top_p}")
+    return int(max_new_tokens), None if top_k is None else int(top_k)
 
 
 def _check_ids(input_ids):
@@ -113,7 +119,7 @@ def _generate(model, step, input_ids, first, *, max_new_tokens, temperature, top
 
     The remaining arguments and the result are those of _DecoderLM.generate.
     """
-    _check_options(max_new_tokens, temperature, top_k, top_p)
+    max_new_tokens, top_k = _check_options(max_new_tokens, temperature, top_k, top_p)
     length, max_len = first.shape[1], model.transformer.dec_pos_encoding.max_len
     if length + max_new_tokens > max_len:
         raise ValueError(

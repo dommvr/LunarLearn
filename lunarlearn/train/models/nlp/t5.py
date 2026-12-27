@@ -141,9 +141,13 @@ class T5(Module):
 
         Raises:
             ValueError: Before the first forward pass, for invalid options, IDs that
-                are not integers of shape (N, S) or 1 + max_new_tokens > max_len.
+                are not integers of shape (N, S), S > max_len or 1 + max_new_tokens > max_len.
         """
         input_ids = _check_ids(input_ids)
+        # _generate checks the target. The source has a position table of its own.
+        length, max_len = input_ids.shape[1], self.transformer.enc_pos_encoding.max_len
+        if length > max_len:
+            raise ValueError(f"The source has {length} tokens, more than max_len={max_len}. Shorten it.")
         source_mask = make_pad_mask(input_ids, pad_idx)
         source = None
 

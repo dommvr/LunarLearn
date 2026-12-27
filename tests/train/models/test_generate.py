@@ -470,13 +470,10 @@ def test_seeded_batch_sampling_against_full_forward(lunar, kind):
 # NumPy integers and the length of the T5 source (F7.10b)
 # ------------------------------------------------------------------
 
-_K936 = pytest.mark.xfail(strict=True, reason="K-936")
-_K937 = pytest.mark.xfail(strict=True, reason="K-937")
-
 
 @pytest.mark.parametrize("kind", _BUILD)
 @pytest.mark.parametrize("stream", [False, True])
-@pytest.mark.parametrize("dtype", [pytest.param(np.uint8, marks=_K936), np.int8, np.int64])
+@pytest.mark.parametrize("dtype", [np.uint8, np.int8, np.int64])
 def test_numpy_integers(lunar, kind, stream, dtype):
     # -np.uint8(3) is 253, which selected a token outside this vocabulary.
     model = _model(kind, vocab_size=19)
@@ -501,7 +498,6 @@ def test_numpy_length_at_limit(lunar, calls, kind, stream):
     assert not calls
 
 
-@_K936
 @pytest.mark.parametrize("kind", _BUILD)
 @pytest.mark.parametrize("stream", [False, True])
 def test_numpy_length_overflow(lunar, calls, kind, stream):
@@ -532,7 +528,6 @@ def test_longest_source(lunar, stream, new):
     assert (len(out) if stream else out.shape[1] - 1) == new
 
 
-@_K937
 @pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("new", [0, 1])
 def test_source_too_long(lunar, monkeypatch, calls, stream, new):
