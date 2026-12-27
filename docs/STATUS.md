@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-27 — F7.10b wykonane (K-935–K-938 naprawione). Następne F7.10c.
+Ostatnia aktualizacja: 2026-12-27 — F7.10c wykonane (K-939 naprawione, limit 120 s nieosiągnięty, Z-279). Następne F7.11.
 
 ---
 
@@ -14,9 +14,51 @@ Ostatnia aktualizacja: 2026-12-27 — F7.10b wykonane (K-935–K-938 naprawione)
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F7 — zoo modeli** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9) |
-| Następne zadanie | **F7.10c** (T+N, Codex · medium), zakres po połączeniu w D-226. F7.10a i F7.10b wykonane, sekcje niżej, przegląd F7.10a-C opcjonalny. F7.0–F7.10 zrobione. Opcjonalne przeglądy F7.0a-C, F7.5-C, F7.6-C, F7.7-C i F7.8-C pominięte. Kontrakt fazy D-203. Następny pod RTX 4090 dopiero w F7.18. Dla strony czekają W4 (sesje T5 i T7), W5 (T1 i T6) i W6 (T8), poza kolejką. |
+| Następne zadanie | **F7.11** (T+N, Codex · high). Przed nim decyzja właściciela o Z-279 (czas zestawu CPU), nie blokuje. F7.10a–F7.10c wykonane, sekcje niżej, przegląd F7.10a-C opcjonalny. F7.0–F7.10 zrobione. Opcjonalne przeglądy F7.0a-C, F7.5-C, F7.6-C, F7.7-C i F7.8-C pominięte. Kontrakt fazy D-203. Następny pod RTX 4090 dopiero w F7.18. Dla strony czekają W4 (sesje T5 i T7), W5 (T1 i T6) i W6 (T8), poza kolejką. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | F7.10b, i5-4460 i GTX 1060, `a375a79 (clean)`. `check.py full` raz, 372 s. CPU 21 065 passed (154 s równolegle z GPU), wolne CPU 118 passed (136 s), GPU bez slow 12 825 passed (368 s). Wszędzie 0 failed/skipped/xfailed. Ruff 25 w lunarlearn i tests (bez wzrostu), 0 w scripts. Ostatnie pełne `pytest -m gpu` na RTX 4090: F7.10, `996545c`, 12 844 passed, 1 failed (K-939). |
+| Testy | F7.10c, i5-4460 i GTX 1060, `0b0e696 + uncommitted changes` (tylko markery z `c551ad6`). `check.py full` raz, 475 s. CPU 21 058 passed (190 s równolegle z GPU, osobno 125,0 i 141,5 s), wolne CPU 127 passed (185 s), GPU bez slow 12 827 passed (468 s). Wszędzie 0 failed/skipped/xfailed. Ruff 25 w lunarlearn i tests (bez wzrostu), 0 w scripts. Ostatnie pełne `pytest -m gpu` na RTX 4090: F7.10, `996545c`, 12 844 passed, 1 failed (K-939, naprawione w F7.10c, na RTX 4090 jeszcze niepowtórzone). |
+
+### F7.10c — zerowa wariancja w `GaussianNB` i czas zestawu CPU (2026-12-27)
+
+Testy `4efe210`, naprawa `0b0e696`, markery `c551ad6`. Bez nowych K i bez poda. **Limit 120 s nie został osiągnięty** (Z-279).
+
+- **K-939.** Nowy test z 300 zbiorami (losowe stałe, skale i liczności klas) padał na starym kodzie w 297 zbiorach (float32) i 298 (float64), tak samo na i5-4460 i GTX 1060. Po drugim przejściu średniej klasy: 0 z 300 na obu urządzeniach.
+  Na RTX 4090 naprawa była sprawdzona tylko jako prototyp w F7.10. Do powtórzenia przy najbliższym podzie (F7.18).
+- **Sonda poza repo** (250 zbiorów, 4 cechy, przesunięcia do 1e4, CPU i GTX 1060, float32 i float64): stała cecha miała niezerową wariancję w 189–231 zbiorach, teraz w żadnym. Żadna zmienna cecha nie ma wariancji 0.
+  Błąd wariancji nie wzrósł (float32 na CPU 2,2e-6 → 9,1e-7, float64 3,7e-15 bez zmian). Prawdopodobieństwa wobec scikit-learn do 9,8e-4 (float32, przesunięcie 1e4, jak przed zmianą) i 1,3e-11 (float64), predykcje te same.
+- **Koszt `fit`** (`compare.py`, `4efe210` → `0b0e696`, 8 procesów na wersję, float32, dwa przebiegi):
+
+| Przypadek | i5-4460, ms | GTX 1060, ms |
+|---|---|---|
+| 2000×20, 3 klasy | 0,583 → 0,716 i 0,622 → 0,762 (`clear`) | 4,10 → 4,33 (nie `clear`) i 4,00 → 4,33 (`clear`) |
+| 20 000×50, 10 klas | 16,3 → 21,1 i 18,0 → 21,5 (`clear`) | 5,07 → 5,43 (nie `clear`) i 5,05 → 5,48 (`clear`) |
+
+- **Kontrola czułości:** 4 uszkodzenia, wszystkie `detected` przez `test_nonfinite_state.py`: brak drugiego przejścia, poprawka odjęta, poprawka bez dzielenia przez n_k, reszty z danych bez odjętej średniej.
+- **Oznaczone `slow`** (9 przypadków, razem 25 s w przebiegu przed zmianą). Lista testów w repo jest ta sama:
+
+| Test | Czas, s | W szybkim zestawie zostaje |
+|---|---|---|
+| `test_tensor.py::test_accumulation_order_is_deterministic_across_processes` | 8,1 | testy backwardu w tym samym pliku |
+| `test_googlenet.py::test_restore` | 3,2 | `test_training` i pozostałe testy modelu, `check_restore` innych modeli |
+| `test_ops_b.py::test_scatter_repeated_large_forward[cpu]` | 2,2 | mniejsze testy powtórzonych indeksów, wariant `gpu` bez `slow` |
+| `test_logistic_regression.py::test_non_positive_C_turns_the_penalty_off[-1.0-2]`, `[-1.0-3]` | 2,1 i 1,8 | oba przypadki C = 0 |
+| `test_sequences.py::test_qa_distribution_of_the_extreme[who_more]`, `[who_less]` | 1,9 i 2,0 | `test_qa_conditional_distribution` dla obu zadań |
+| `test_resblocks.py::test_resnet_count[BottleneckResBlock…]` | 1,9 | `BasicResBlock` |
+| `test_config.py::test_import_has_no_stdout[missing.yaml]` | 1,8 | wariant bez konfiguracji |
+
+- **Dlaczego nie 28.** Wiele długich czasów to zimny start procesu, a nie praca testu. Kandydatów uruchomiono dwa razy w jednym procesie: `test_optimizer_five_steps_match_torch[sgd]` 8,3 → 0,01 s, `test_thaw_matches_torch[…SGD]` 6,8 → 0,1 s, `test_tied_extrema…` 2,1 → 0,00 s, `test_conv_same[Conv1D…]` 1,7 → 0,00 s.
+  Pierwszy `torch.optim.SGD(...)` importuje `torch._dynamo` (836 modułów, ok. 4 s) w każdym z 4 procesów. Marker przeniósłby ten koszt na następny test. W `test_imports` 12,5 s to jeden podproces strażnika importów. Strażnicy (`test_imports`, `test_import_rules`, `test_backend_guard`, `test_optional_imports`, `test_config`) zostają szybcy.
+- **Czas zestawu szybkiego** (`-n 4 --dist loadfile`, i5-4460, bez innych zadań agenta, w tle Chrome i VS Code właściciela, chwilowo ok. 25–30% CPU):
+
+| Kod | Przebiegi, s | Suma czasu testów, s |
+|---|---|---|
+| przed, 21 065 testów | 127,3 | 365 |
+| po, bez `test_resnet_count` na liście, 21 059 testów | 140,6 | 388 |
+| po, 21 058 testów | 125,0 i 141,5 | 350 i 403 |
+| przed, kopia bez `.git` (stąd 2 błędy testów skryptów), prawdopodobnie zimny cache dysku, tylko orientacyjnie | 157,1 | 413 |
+
+  Rozrzut między przebiegami tego samego kodu (16 s) jest większy niż oczekiwany zysk (25 s procesora, czyli ok. 6 s zegara), więc zysku nie widać wprost.
+  Zestaw wolny (`slow and not gpu and not network`): 118 → 127 testów, czas w ramach `check.py full` 136 s (F7.10b) → 185 s (F7.10c). Komputer był wtedy wolniejszy: testy GPU trwały 468 s zamiast 368 s przy 2 testach więcej, więc różnicy nie można przypisać samym markerom.
 
 ### F7.10b — poprawność modeli językowych (2026-12-27)
 
@@ -1204,6 +1246,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- F7.10b, i5-4460 i GTX 1060, `a375a79 (clean)`. `check.py full` raz, 372 s. CPU 21 065 passed (154 s równolegle z GPU), wolne CPU 118 passed (136 s), GPU bez slow 12 825 passed (368 s). Wszędzie 0 failed/skipped/xfailed. Ruff 25 w lunarlearn i tests (bez wzrostu), 0 w scripts.
 - F7.10a, i5-4460 i GTX 1060, `2afd017 (clean)`. `check.py full` raz, 397 s. CPU 20 825 passed (166 s równolegle z GPU), wolne CPU 118 passed (145 s), GPU bez slow 12 825 passed (392 s). Wszędzie 0 failed/skipped/xfailed. Ruff 25 w lunarlearn i tests (bez wzrostu), 0 w scripts.
 - F7.10, `996545c (clean)`. **i5-4460 i GTX 1060:** CPU 20 825 passed, 138,6 s (`-n 4`, nic obok, limit 120 s przekroczony; pierwszy przebieg 172,6 s), wolne CPU 118 passed (163,6 s, obok GPU), GPU bez slow 12 825 passed (395 s). **RTX 4090, RunPod**, `pytest -m gpu` w częściach: 12 844 passed, 1 failed (K-939), 0 skipped, razem 12 845 testów. 96 z nich dopiero po `setup`, na `99ebb9c (clean)` (od `996545c` zmieniły się tylko dokumenty). Ruff 25 w lunarlearn i tests (bez wzrostu).
 - F7.9N-C, i5-4460 i GTX 1060, `725cd63 + uncommitted changes` (tylko testy). `check.py full` raz, 455 s. CPU 20 825 passed (200 s równolegle z GPU), wolne CPU 118 passed (166 s), GPU bez slow 12 825 passed (450 s). Wszędzie 0 failed/skipped/xfailed. Ruff 25 w lunarlearn i tests (bez wzrostu), 0 w scripts. Pełne `pytest -m gpu` na podzie w F7.10.
@@ -1804,7 +1847,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-936 | naprawione w F7.10b (`3e30850`) | `train/models/nlp/_generation.py:33,118,133` | F7.9N-C. Walidacja akceptuje `Integral`, ale arytmetyka pozostaje w wąskim typie NumPy. Dla T=3 i limitu 24 dodanie `np.int8(127)` zawija koniec pętli i wynik to sam prompt zamiast wyjątku. Przy V=19 i próbkowaniu negacja `np.uint8(3)` jako top_k daje indeks 253 i błąd argpartition. Z-270. |
 | K-937 | naprawione w F7.10b (`3e30850`) | `train/models/nlp/t5.py:146–153` | F7.9N-C. T5 sprawdza przed pętlą tylko długość celu. Przy max_len=2 i źródle długości 3 pierwsze wywołanie enkodera inicjalizuje embedding przed wyjątkiem. Dla zera nowych tokenów brak błędu. F7.9 pkt 5 wymaga kontroli przed pętlą. Z-270. |
 | K-938 | naprawione w F7.10b (`df7ae44`, D-228) | `nn/transformer/transformer.py:100–101`, `nn/transformer/decoder_block.py:69`, `train/callbacks/model_ema.py:34` | F7.10. `ModelEMA` z `GPT2`, `LLaMA`, `BERT` i każdym `Transformer(decoder_only=True)` albo `encoder_only=True` daje w pierwszym kroku `RuntimeError: ModelEMA found an uninitialized layer`. Model tworzy leniwe warstwy, których nigdy nie używa: `enc_pos_encoding` oraz `cross_attn` i `norm2` każdego bloku w dekoderze, `dec_pos_encoding` w enkoderze, w BERT dodatkowo `transformer.linear`. D-211 pkt 3 słusznie zatrzymuje średnią na nieutworzonej warstwie, więc poprawić trzeba `Transformer`. T5, ViT, ResNet, GoogLeNet i MobileNetV2 nie mają takich warstw. Ten sam warunek zepsułby kontrolę leniwego modelu w F7.16N (K-899). |
-| K-939 | otwarte → F7.10c (Z-275) | `ml/naive_bayes/gaussian_nb.py` (`fit`), `tests/ml/test_nonfinite_state.py:553` | F7.10, RTX 4090. `test_zero_variance_of_gaussian_nb[float32-gpu]` pada 3 na 3: wariancja cechy stałej w klasie to 5,7e-14 zamiast 0. To nie wada karty. Średnia klasy zaokrągla się o 1 ulp, a test trafia na wartości, przy których na CPU i GTX 1060 błąd się nie pojawia. W 300 losowych zbiorach wariancja była niezerowa w 145 (CPU float32), 151 (CPU float64), 140 (GTX 1060 float32) i 73 (RTX 4090 float32), a w scikit-learn w 149. Docstring obiecuje zero. Drugie przejście średniej klasy, jak w `_column_mean`, dało 0 we wszystkich zbiorach na trzech urządzeniach. |
+| K-939 | naprawione w F7.10c (`0b0e696`) | `ml/naive_bayes/gaussian_nb.py` (`fit`), `tests/ml/test_nonfinite_state.py:553` | F7.10, RTX 4090. `test_zero_variance_of_gaussian_nb[float32-gpu]` pada 3 na 3: wariancja cechy stałej w klasie to 5,7e-14 zamiast 0. To nie wada karty. Średnia klasy zaokrągla się o 1 ulp, a test trafia na wartości, przy których na CPU i GTX 1060 błąd się nie pojawia. W 300 losowych zbiorach wariancja była niezerowa w 145 (CPU float32), 151 (CPU float64), 140 (GTX 1060 float32) i 73 (RTX 4090 float32), a w scikit-learn w 149. Docstring obiecuje zero. Drugie przejście średniej klasy, jak w `_column_mean`, dało 0 we wszystkich zbiorach na trzech urządzeniach. |
 
 Dodatkowo ruff zgłasza 13× F841 (nieużywane zmienne, stan F3.27) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1826,7 +1869,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`, F3 w `docs/archive/F3.md`, F4 w `docs/archive/F4.md`, F5 w `docs/archive/F5.md`, F6 w `docs/archive/F6.md`.
-Ostatni numer: Z-278.
+Ostatni numer: Z-279.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -1884,7 +1927,8 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-272 | 2026-12-27 | F7.10, Claude Code | **Konwolucje grupowe bez pętli po grupach.** Jedno im2col wszystkich kanałów i jedno mnożenie wsadowe (G, C_out/G, C_in/G·K) @ (G, C_in/G·K, P·N) zamiast G osobnych. Krok na RTX 4090: ConvNeXt-T 7570 → 90 ms, MobileNetV2 3214 → 72 ms, ResNeXt-50 259 → 99 ms. Zmiana jednego pliku, `nn/layers/conv_nd.py`. Rekomendacja: małe N, razem z Z-273 w osobnych commitach. | przyjęta (właściciel, 2026-12-27, D-226) → zrealizowana w F7.10a (`399965b`) |
 | Z-273 | 2026-12-27 | F7.10, Claude Code | **Normalizacje jako jeden węzeł.** `RMSNorm` z własnym wzorem backwardu, `GroupNorm` i `InstanceNorm` przez `_affine_normalize`. Udział `RMSNorm` w kroku LLaMA 8–19%, warstwa szybsza o 32–51%, `GroupNorm` i `InstanceNorm` o 22–51%. Rekomendacja: razem z Z-272. | przyjęta (właściciel, 2026-12-27, D-226) → zrealizowana w F7.10a (`bcfcfbe`) |
 | Z-274 | 2026-12-27 | F7.10, Claude Code | **K-938 i dobór `decay`.** Małe T+N: `Transformer` i `DecoderBlock` nie tworzą warstw, których model nie użyje. Docstring `ModelEMA` podaje regułę 1/(1 − decay) ≤ liczba kroków / 10, bo domyślne 0,999 pogarsza krótkie treningi (1,690 wobec 1,561 po 2000 kroków). Bez nowego argumentu. Reguła trafia też do promptów F7.12 i F7.13. | przyjęta (właściciel, 2026-12-27, D-226) → F7.10b, zrealizowana |
-| Z-275 | 2026-12-27 | F7.10, Claude Code | **K-939 i czas zestawu CPU.** Małe T+N: drugie przejście średniej klasy w `GaussianNB`, a w osobnym commicie marker `slow` dla testów trwających ponad ok. 2 s (28 testów, 116 s procesora), żeby zestaw wrócił poniżej 120 s. | przyjęta (właściciel, 2026-12-27, D-226) → F7.10c |
+| Z-275 | 2026-12-27 | F7.10, Claude Code | **K-939 i czas zestawu CPU.** Małe T+N: drugie przejście średniej klasy w `GaussianNB`, a w osobnym commicie marker `slow` dla testów trwających ponad ok. 2 s (28 testów, 116 s procesora), żeby zestaw wrócił poniżej 120 s. | przyjęta (właściciel, 2026-12-27, D-226) → F7.10c. K-939 zrobione, czas zestawu nie: Z-279 |
 | Z-276 | 2026-12-27 | F7.10, Claude Code | **`setup` na podzie po zmianie zależności.** Środowisko na wolumenie nie miało `pillow`, więc 96 testów GPU na podzie nie działało (uzupełnione 2026-12-27). Propozycja: AGENTS.md §4.1 pozwala uruchomić niezmieniony `setup` także wtedy, gdy na podzie brakuje pakietu z `pyproject.toml`. Najpóźniej przed F7.18. | zrealizowana (właściciel przyjął 2026-12-27, D-226) → AGENTS.md §4.1 |
 | Z-277 | 2026-12-27 | F7.10, Claude Code | **Przykład, który pisze spójne zdania.** Próbki GPT-2 z F7.10 mają poprawne słowa i układ dialogu, ale zdania bez sensu, co przy 0,8 mln parametrów, znakach i Tiny Shakespeare jest oczekiwane. TinyStories z tokenami BPE i modelem kilku milionów parametrów daje według publikacji spójne historie. | przyjęta (właściciel, 2026-12-27, D-227) → szkic F8 |
 | Z-278 | 2026-12-27 | F7.10a, Claude Code | Niepilna. **Pamięć konwolucji grupowych.** Po F7.10a `reshape` w `ConvND.forward` kopiuje kolumny im2col, a graf trzyma obie kopie. Pojedyncza warstwa depthwise 7×7 potrzebuje 190 MB zamiast 76 MB, choć całe modele (ConvNeXt-T, MobileNetV2, ResNeXt-50) zużywają mniej niż przedtem. Jeden węzeł łączący im2col z podziałem na grupy usunąłby kopię i trochę czasu. Rekomendacja: zrobić, gdy zabraknie pamięci przy obrazach 224×224, inaczej zostawić prostszy kod. | otwarta |
+| Z-279 | 2026-12-27 | F7.10c, Claude Code | **Czas zestawu CPU nadal ponad 120 s** (125–142 s). Same markery nie wystarczą: suma czasu testów podzielona przez 4 to 88–101 s, a ok. 36–44 s przebiegu to start, kolekcja i nierówny koniec. Pomysły: (a) każdy z 4 procesów zbiera wszystkie 34 tys. testów (17 s w jednym procesie), z czego 13 tys. odrzuca marker. Zmierzyć, ile da pominięcie parametrów GPU, gdy `-m` je wyklucza. (b) `torch._dynamo` ładuje się przy pierwszym optymalizatorze torch, 4–7 s w każdym procesie. Sprawdzić, czy da się go uniknąć w testach bez zmiany wyników. (c) `test_generate`, `test_config` i `test_ops_b` to po 15–24 s w wielu krótkich testach. Podział plików wyrównałby koniec przebiegu. (d) Limit liczony jako suma czasu testów (np. 400 s), bo czas zegara zależy od programów w tle. Rekomendacja: małe zadanie S z (a) i (b), a limit do tego czasu 150 s. | otwarta |
