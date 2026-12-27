@@ -14,6 +14,8 @@ class PatchEmbedding(BaseLayer):
         Number of features per patch.
     norm : bool, default=True
         Apply layer normalization after projection.
+    bias : bool, default=False
+        Add a learnable offset per embedding feature before normalization.
 
     Raises
     ------
@@ -21,14 +23,14 @@ class PatchEmbedding(BaseLayer):
         If a patch would cover only part of an image window.
     """
 
-    def __init__(self, patch_size: int = 16, emb_dim: int = 768, norm: bool = True):
+    def __init__(self, patch_size: int = 16, emb_dim: int = 768, norm: bool = True, *, bias: bool = False):
         super().__init__(trainable=True)
         self.patch_size = patch_size
         self.grid_h = None
         self.grid_w = None
         self.num_patches = None
         self.emb_dim = emb_dim
-        self.projection = Dense(emb_dim, bias=False)
+        self.projection = Dense(emb_dim, bias=bias)
         self.norm = LayerNorm() if norm else None
 
     def initialize(self, input_shape):

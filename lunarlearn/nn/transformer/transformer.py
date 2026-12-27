@@ -1,5 +1,6 @@
 from lunarlearn.nn.layers import BaseLayer, LayerNorm, Dense, Embedding, PositionalEncoding
 from lunarlearn.nn.container import ModuleList, SharedBlock
+from lunarlearn.nn.transformer._norm import _make_norm
 from lunarlearn.nn.transformer.encoder_block import EncoderBlock
 from lunarlearn.nn.transformer.decoder_block import DecoderBlock
 from lunarlearn.nn.transformer.attention import ScaledDotProductAttention
@@ -8,7 +9,7 @@ from lunarlearn.core import Tensor, ops
 
 
 class Transformer(BaseLayer):
-    """Encode and/or decode token IDs with a tied vocabulary projection.
+    """Encode and/or decode token IDs with a vocabulary projection.
 
     Parameters
     ----------
@@ -17,7 +18,7 @@ class Transformer(BaseLayer):
     n_kv_heads : int or None, default=None
         Decoder KV heads, defaulting to n_heads.
     vocab_size : int, default=32000
-        Number of rows in the shared embedding and output weight W.
+        Number of rows in the embedding and output weights.
     padding_idx : int or None, default=None
         Token excluded from attention keys and lookup gradients.
     max_len, pos_mode : int, str, default=512, "learnable"
@@ -28,7 +29,9 @@ class Transformer(BaseLayer):
     n_enc_layers, n_dec_layers : int, default=6, 6
         Number of blocks in each stack.
     ff_dim, ff_activation : int, str, default=2048, "relu"
-        Feed-forward hidden width and activation.
+        Feed-forward hidden width and activation. For "swiglu", both
+        hidden projections use ff_dim. The optional single Dense head
+        uses swish because the gate belongs to the feed-forward block.
     keep_prob : float, default=1.0
         Dropout keep probability.
     attention, norm : class, default=ScaledDotProductAttention, LayerNorm
@@ -41,6 +44,21 @@ class Transformer(BaseLayer):
         Select a single stack. Both flags cannot be true.
     res_scale : float, default=1.0
         Multiplier for residual branches.
+    bias : bool, default=False
+        Add biases to Q, K, V and attention output projections.
+    final_norm : bool, default=False
+        Normalize hidden states before vocabulary projection without an
+        extra dense layer, as in GPT-2 and LLaMA.
+    output_bias : bool, default=True
+        Add a learned vocabulary bias to the logits.
+    tie_weights : bool, default=True
+        Reuse the token embedding for projection. False learns an independent
+        matrix of shape (vocab_size, d_model).
+
+    Raises
+    ------
+    ValueError
+        If both final_norm and use_output_head are enabled.
     """
 
     def __init__(self,
@@ -63,9 +81,17 @@ class Transformer(BaseLayer):
                  use_output_head=False,
                  encoder_only=False,
                  decoder_only=False,
-                 res_scale=1.0
+                 res_scale=1.0,
+                 *,
+                 bias=False,
+                 final_norm=False,
+                 output_bias=True,
+                 tie_weights=True
                  ):
         super().__init__(trainable=True)
+        if final_norm and use_output_head:
+            raise ValueError("final_norm and use_output_head cannot both be True. Select only one.")
+        self.tie_weights = tie_weights
         self.enc_embedding = Embedding(vocab_size, d_model, padding_idx, keep_prob)
         self.dec_embedding = self.enc_embedding
         self.enc_pos_encoding = PositionalEncoding(d_model, max_len, pos_mode)
@@ -83,7 +109,7 @@ class Transformer(BaseLayer):
                                         norm,
                                         norm_position,
                                         res_scale,
-                                        max_len=max_len)
+                                        max_len=max_len, bias=bias)
             self.encoderblock = ModuleList([SharedBlock(shared_encoder) for _ in range(n_enc_layers)])
         elif not enc_share_weights and not decoder_only:
             self.encoderblock = ModuleList([EncoderBlock(d_model,
@@ -98,7 +124,7 @@ class Transformer(BaseLayer):
                                         norm,
                                         norm_position,
                                         res_scale,
-                                        max_len=max_len) for _ in range(n_enc_layers)])
+                                        max_len=max_len, bias=bias) for _ in range(n_enc_layers)])
         if not encoder_only:
             self.decoderblock = ModuleList([DecoderBlock(d_model,
                                         n_heads,
@@ -115,11 +141,15 @@ class Transformer(BaseLayer):
                                         norm_position,
                                         res_scale,
                                         use_cross_attn=not decoder_only,
-                                        max_len=max_len) for _ in range(n_dec_layers)])
-        self.linear = Dense(vocab_size)
+                                        max_len=max_len, bias=bias) for _ in range(n_dec_layers)])
+        self.linear = Dense(vocab_size, bias=output_bias)
 
         if use_output_head:
-            self.out_head = ModuleList([norm(), Dense(d_model, activation=ff_activation, keep_prob=keep_prob)])
+            activation = "swish" if ff_activation == "swiglu" else ff_activation
+            self.out_head = ModuleList([_make_norm(norm, d_model),
+                                        Dense(d_model, activation=activation, keep_prob=keep_prob)])
+        elif final_norm:
+            self.out_head = _make_norm(norm, d_model)
         else:
             self.out_head = None
 
@@ -127,6 +157,11 @@ class Transformer(BaseLayer):
         self.decoder_only = decoder_only
 
     def _plan_load(self, plan, state, prefix):
+        if not self.tie_weights:
+            # Only the two embeddings alias. The regular loader checks shared
+            # children and restores the independent projection on first use.
+            return super()._plan_load(plan, state, prefix)
+
         # The projection acquires the embedding's Parameter only on the first forward.
         # Check the future alias as well as aliases that already exist.
         names = ("enc_embedding", "dec_embedding", "linear")
@@ -197,7 +232,7 @@ class Transformer(BaseLayer):
         return x, attn_list, new_cache
 
     def forward(self, src: Tensor, tgt: Tensor = None, pad_idx=None, return_attn=False, cache=None, use_cache=False):
-        """Return logits h @ W.T + b, optional attention maps and decoder caches.
+        """Return logits h @ W.T (plus optional bias), optional attention maps and decoder caches.
 
         src contains IDs (B, S). Supply tgt (B, T) for two stacks. In decoder-only
         mode src supplies the target. pad_idx overrides the configured padding
@@ -251,7 +286,7 @@ class Transformer(BaseLayer):
             out = self.out_head(out)
 
         # Let Dense create its bias and shapes and restore deferred state before tying W.
-        if self.linear.W is None:
+        if self.tie_weights and self.linear.W is None:
             self.linear.initialize(out.shape[1:])
             self.linear.W = self.enc_embedding.W
         logits = self.linear(out)

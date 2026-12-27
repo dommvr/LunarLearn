@@ -26,6 +26,8 @@ class SwinTransformer(BaseLayer):
         and disables the final normalization.
     use_head : bool, default=True
         Project mean token features to class logits.
+    patch_bias : bool, default=False
+        Add a patch projection bias before normalization (Liu et al., 2021).
 
     Raises
     ------
@@ -52,7 +54,8 @@ class SwinTransformer(BaseLayer):
                  mlp_ratio=4.0,
                  keep_prob=1.0,
                  norm_layer=LayerNorm,
-                 use_head=True):
+                 use_head=True,
+                 *, patch_bias=False):
         super().__init__(trainable=True)
 
         self.n_classes = n_classes
@@ -64,7 +67,7 @@ class SwinTransformer(BaseLayer):
         self.mlp_ratio = mlp_ratio
 
         # Patch embedding
-        self.patch_embed = ConvPatchEmbedding(patch_size=patch_size, emb_dim=embed_dim)
+        self.patch_embed = ConvPatchEmbedding(patch_size=patch_size, emb_dim=embed_dim, bias=patch_bias)
         self.dropout = Dropout(keep_prob)
         self.layers = None
 

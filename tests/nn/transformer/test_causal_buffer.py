@@ -42,7 +42,6 @@ def test_causal_windows(ops_backend, mixed):
         assert_close_torch(shared, np.tri(length)[None, None], atol=0, rtol=0)
 
 
-@pytest.mark.xfail(strict=True, reason="Z-165")
 def test_kernel_reuses_mask(ops_backend):
     x = Tensor(np.random.randn(1, 2, 3, 4))
     masks.make_causal_mask(3)

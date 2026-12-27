@@ -69,7 +69,6 @@ def _pairs(layer, ref, gradients=False):
 
 
 @pytest.mark.parametrize("kind", ["self", "cross", "pre", "post", "gated"])
-@pytest.mark.xfail(strict=True, reason="K-908")
 def test_five_sgd_steps(device, kind):
     if kind in ("self", "cross"):
         layer = MultiHeadAttention(8, 2, bias=True)
@@ -125,7 +124,6 @@ def test_five_sgd_steps(device, kind):
 
 
 @pytest.mark.parametrize("cross", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-908")
 def test_grouped_bias_cache(device, cross):
     layer = MultiHeadAttention(8, 4, n_kv_heads=2, bias=True)
     x = Tensor(np.random.randn(2, 3, 8), requires_grad=True)
@@ -156,7 +154,6 @@ def test_grouped_bias_cache(device, cross):
             assert_close_torch(a, b if cross else b[:, :, :i+1])
 
 
-@pytest.mark.xfail(strict=True, reason="F7.4 SwiGLU")
 def test_swiglu(lunar):
     layer = FeedForward(13, 5, ff_activation="swiglu", keep_prob=1)
     x = Tensor(np.random.randn(2, 3, 8), requires_grad=True)
@@ -170,7 +167,6 @@ def test_swiglu(lunar):
     _compare(layer, x, out, reference)
 
 
-@pytest.mark.xfail(strict=True, reason="K-888")
 def test_rms_output_head(lunar):
     model = _model("both", norm=RMSNorm, use_output_head=True)
     src, tgt = _ids([[1, 2, 4]]), _ids([[5, 2]])
@@ -182,14 +178,12 @@ def test_rms_output_head(lunar):
     assert all(p.grad is not None for p in model.parameters())
 
 
-@pytest.mark.xfail(strict=True, reason="F7.4 final_norm")
 def test_exclusive_heads(lunar):
     with pytest.raises(ValueError, match="final_norm"):
         _model("decoder", use_output_head=True, final_norm=True)
 
 
 @pytest.mark.parametrize("tied,output_bias", [(False, False), (False, True), (True, False), (True, True)])
-@pytest.mark.xfail(strict=True, reason="K-908")
 def test_decoder_projection(device, tied, output_bias):
     def make():
         return _model("decoder", pos_mode="none", bias=True, n_kv_heads=1, norm=RMSNorm,
@@ -229,7 +223,6 @@ def test_decoder_projection(device, tied, output_bias):
 
 
 @pytest.mark.parametrize("shared", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-908")
 def test_two_stacks(device, shared):
     def make():
         return _model("both", enc_share_weights=shared, bias=True, final_norm=True, tie_weights=False)
@@ -268,7 +261,6 @@ def test_default_decoder_draws(lunar):
     np.testing.assert_array_equal(np.random.randn(8), rng.randn(8))
 
 
-@pytest.mark.xfail(strict=True, reason="F7.4 tie_weights")
 def test_independent_output(lunar):
     def make():
         return _model("encoder", tie_weights=False, output_bias=False, pos_mode="none")
@@ -294,7 +286,6 @@ def test_independent_output(lunar):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-908")
 def test_decoder_from_cpu(lunar, gpu):
     def make():
         return _model("decoder", bias=True, norm=RMSNorm, norm_position="pre",

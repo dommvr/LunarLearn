@@ -21,7 +21,6 @@ def device(ops_backend):
 
 @pytest.mark.parametrize("cls", [PatchEmbedding, ConvPatchEmbedding])
 @pytest.mark.parametrize("norm", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-525")
 def test_patch_bias(device, cls, norm):
     model = cls(2, 5, norm=norm, bias=True)
     x = Tensor(np.random.randn(2, 3, 4, 6), requires_grad=True)
@@ -43,7 +42,6 @@ def test_patch_bias(device, cls, norm):
 
 
 @pytest.mark.parametrize("kind", ["vit", "shared", "swin"])
-@pytest.mark.xfail(strict=True, reason="K-525, K-908")
 def test_patch_models(device, kind):
     def make():
         if kind == "swin":

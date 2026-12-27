@@ -1,4 +1,5 @@
 from lunarlearn.nn.layers import BaseLayer, LayerNorm
+from lunarlearn.nn.transformer._norm import _make_norm
 from lunarlearn.nn.transformer.multihead_attention import MultiHeadAttention
 from lunarlearn.nn.transformer.feedforward import FeedForward
 from lunarlearn.nn.transformer.attention import ScaledDotProductAttention
@@ -34,6 +35,8 @@ class DecoderBlock(BaseLayer):
         Positive length for relative self-attention. Each head learns biases
         for distances from 1 - max_len to max_len - 1. None uses the length
         of the first self-attention call.
+    bias : bool, default=False
+        Add biases to all attention projections.
     """
 
     def __init__(self,
@@ -52,14 +55,17 @@ class DecoderBlock(BaseLayer):
                  norm_position="post",
                  res_scale=1.0,
                  use_cross_attn=True,
-                 max_len=None):
+                 max_len=None,
+                 *, bias=False):
         super().__init__(trainable=True)
-        self.self_attn = MultiHeadAttention(d_model, n_heads, n_kv_heads, attention, pos_mode, att1_keep_prob, max_len=max_len)
-        self.cross_attn = MultiHeadAttention(d_model, n_heads, n_kv_heads, attention, pos_mode, att2_keep_prob)
+        self.self_attn = MultiHeadAttention(d_model, n_heads, n_kv_heads, attention, pos_mode,
+                                            att1_keep_prob, max_len=max_len, bias=bias)
+        self.cross_attn = MultiHeadAttention(d_model, n_heads, n_kv_heads, attention, pos_mode,
+                                             att2_keep_prob, bias=bias)
 
-        self.norm1 = norm(axis=-1)
-        self.norm2 = norm(axis=-1)
-        self.norm3 = norm(axis=-1)
+        self.norm1 = _make_norm(norm, d_model)
+        self.norm2 = _make_norm(norm, d_model)
+        self.norm3 = _make_norm(norm, d_model)
 
         self.feedforward = FeedForward(ff_layer1_nodes, ff_layer2_nodes, ff_activation, ff_keep_prob)
 
