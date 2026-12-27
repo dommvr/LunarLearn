@@ -129,7 +129,7 @@ python scripts/remote_gpu.py stop F3.13-amp
 - **Brak połączenia.** Kod 255 z `check` oznacza brak połączenia. Najpierw odczytaj adres przez MCP i w razie potrzeby
   zapisz go przez `pod --address`. Jeśli kod dalej wynosi 255, nie zmieniaj `~/.ssh/config` i niczego nie instaluj ręcznie.
   Zrób resztę zadania lokalnie, jeśli prompt na to pozwala, zapisz w STATUS.md brakujące przebiegi i zgłoś to właścicielowi.
-  Kod 3 oznacza brak środowiska na podzie: wolno wtedy uruchomić `setup`.
+  Kod 3 oznacza brak środowiska na podzie: wolno wtedy uruchomić `setup`. Wolno też, gdy na podzie brakuje pakietu z `pyproject.toml` (D-226).
 - **Środowisko poda.** Nie instaluj pakietów poza `setup` i nie przenoś na pod kluczy ani haseł. Zmiana środowiska poda
   to zmiana `scripts/remote_gpu_setup.sh` w osobnym zadaniu S, za zgodą właściciela.
 - **Jeden agent naraz.** `sync` podmienia kopię repo na podzie. Zadania w tle działają z własnej kopii

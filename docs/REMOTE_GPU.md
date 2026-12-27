@@ -231,6 +231,7 @@ Zmienne środowiskowe skryptu: `LUNAR_GPU_HOST` (alias SSH, domyślnie `lunarlea
 | `REMOTE HOST IDENTIFICATION HAS CHANGED` | Pod wystartował ponownie, a adres nie został zapisany. Uruchom `pod --address` z bieżącym adresem |
 | `Permission denied (publickey)` | Klucz dodany w RunPod po utworzeniu poda. Utwórz pod od nowa albo dopisz klucz do `/root/.ssh/authorized_keys` |
 | `check` kończy się kodem 3, brak `lunarlearn-env.sh` | Nowy pod albo nowy wolumen. `python scripts/remote_gpu.py setup` |
+| `ModuleNotFoundError` albo testy pominięte z powodu brakującego pakietu | Pakiet doszedł do `pyproject.toml` po ostatnim `setup`. Uruchom `python scripts/remote_gpu.py setup`, gdy nie działają zadania w tle (D-226) |
 | Start poda: 400 „not enough free GPUs on the host machine” | Zatrzymany pod jest przypięty do hosta, a jego karty zajął ktoś inny. Tak jest też z Network Volume (Z-092). Utwórz nowy pod na tym samym wolumenie (§5) i zapisz jego ID i adres |
 | Agent nie widzi narzędzi `runpod` | Serwer niedodany albo wylogowany. Powtórz §3 (`/mcp` w Claude Code, `codex mcp login runpod`) |
 | Zadanie w stanie `killed` | Pod zatrzymano w trakcie albo proces padł bez kodu wyjścia. Przeczytaj `log` |
