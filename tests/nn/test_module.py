@@ -12,6 +12,7 @@ from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.nn.layers.batchnorm import BatchNorm
 from lunarlearn.nn.layers.dense import Dense
 from lunarlearn.nn.module import Module
+from lunarlearn.nn.normalization import WeightNorm
 from tests.helpers import assert_close_torch, to_torch
 
 
@@ -221,6 +222,120 @@ def test_parameters_omit_nontrainable_layers(lunar):
 
     assert list(model.parameters()) == [model.enabled.W]
     assert list(model.named_parameters()) == [("enabled.W", model.enabled.W)]
+
+
+def _weighted_layer(lunar, value=1.0, trainable=True):
+    layer = BaseLayer(trainable=trainable)
+    layer.W = lunar.Parameter([value])
+    return layer
+
+
+@pytest.mark.parametrize("prefix", ["", "net"])
+def test_nested_sequences_have_parameter_paths(lunar, prefix):
+    a, b, c, d = (_weighted_layer(lunar) for _ in range(4))
+    scale, bias = lunar.Parameter([0.5]), lunar.Parameter([0.25])
+    model = Module()
+    # Parameters may lie next to modules, other items keep their index,
+    # and a repeated layer or weight keeps only its first path.
+    model.stages = [(a, [b, 3, scale]), None, [[c], b, scale]]
+    model.bias = bias
+    model.tail = (a, d, bias)
+
+    expected = [
+        ("stages.0.0.W", a.W), ("stages.0.1.0.W", b.W), ("stages.0.1.2", scale),
+        ("stages.2.0.0.W", c.W), ("bias", bias), ("tail.1.W", d.W),
+    ]
+    start = f"{prefix}." if prefix else ""
+    assert model.named_parameters(prefix=prefix) == [(start + name, param) for name, param in expected]
+    layers = [a, b, None, c, None, d]
+    assert model.parameters(with_layer=True) == [
+        {"param": param, "layer": layer} for (_, param), layer in zip(expected, layers, strict=True)
+    ]
+
+
+def test_parameters_end_at_sequence_cycles(lunar):
+    model, first, last = Module(), _weighted_layer(lunar), _weighted_layer(lunar)
+    items = [first]
+    items.extend([items, (items, model), last])
+    model.items = items
+    first.parent = model
+
+    assert model.named_parameters() == [("items.0.W", first.W), ("items.3.W", last.W)]
+    assert first.named_parameters() == [("W", first.W), ("parent.items.3.W", last.W)]
+
+
+def test_child_holding_its_own_list_names_sibling_parameters_first(lunar):
+    model, first, last = Module(), _weighted_layer(lunar), _weighted_layer(lunar)
+    model.items = [first, last]
+    first.siblings = model.items
+    first.offset = lunar.Parameter([0.0])
+
+    # The depth-first walk reaches last through first, before offset and before index 1 of items.
+    assert model.named_parameters() == [
+        ("items.0.W", first.W), ("items.0.siblings.1.W", last.W), ("items.0.offset", first.offset),
+    ]
+
+
+def test_parameters_reflect_later_changes(lunar):
+    model, first, second = Module(), _weighted_layer(lunar), _weighted_layer(lunar)
+    model.items = [first]
+    assert model.named_parameters() == [("items.0.W", first.W)]
+
+    model.items.append(second)
+    first.b = lunar.Parameter([0.0])
+    model.scale = lunar.Parameter([2.0])
+    assert model.named_parameters() == [
+        ("items.0.W", first.W), ("items.0.b", first.b), ("items.1.W", second.W), ("scale", model.scale),
+    ]
+    first.trainable = False
+    del model.scale
+    assert model.named_parameters() == [("items.1.W", second.W)]
+
+
+def test_nontrainable_layer_hides_its_children(lunar):
+    model = Module()
+    model.disabled = _weighted_layer(lunar, trainable=False)
+    model.disabled.child = _weighted_layer(lunar)
+    model.disabled.blocks = [Sequential(_weighted_layer(lunar))]
+    model.active = _weighted_layer(lunar)
+
+    assert model.named_parameters() == [("active.W", model.active.W)]
+    assert model.disabled.parameters() == []
+    # Counting and module paths ignore trainable: four weights of size 1.
+    assert model.count_parameters() == 4
+    assert [name for name, _ in model.named_modules()] == [
+        "", "disabled", "disabled.child", "disabled.blocks.0", "disabled.blocks.0.0", "active",
+    ]
+
+
+def test_layer_under_nontrainable_parent_is_found_through_another_path(lunar):
+    model, shared = Module(), _weighted_layer(lunar)
+    model.disabled = _weighted_layer(lunar, trainable=False)
+    model.disabled.child = shared
+    model.active = _weighted_layer(lunar)
+    model.active.child = shared
+
+    assert model.named_parameters() == [("active.W", model.active.W), ("active.child.W", shared.W)]
+    assert model.count_parameters() == 3
+
+
+def test_weight_norm_scale_follows_its_weight(lunar):
+    first, second = _weighted_layer(lunar, 3.0), _weighted_layer(lunar, 4.0)
+    model = Module()
+    model.blocks = [first, second]
+    first.b = lunar.Parameter([0.0])
+    scale = WeightNorm(first.W).g
+    second.V = first.W
+
+    expected = [
+        ("blocks.0.W", first.W, first), ("blocks.0.W.norm.g", scale, first),
+        ("blocks.0.b", first.b, first), ("blocks.1.W", second.W, second),
+    ]
+    assert model.named_parameters() == [(name, param) for name, param, _ in expected]
+    assert model.named_parameters(with_layer=True) == [
+        (name, {"param": param, "layer": layer}) for name, param, layer in expected
+    ]
+    assert model.count_parameters() == 4
 
 
 def test_modules_collect_each_object_once_and_paths_round_trip(module_tree):
