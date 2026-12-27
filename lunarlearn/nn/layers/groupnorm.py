@@ -1,5 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.amp import amp
+from lunarlearn.nn.layers._normalization import _affine_normalize
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
 
@@ -12,6 +13,9 @@ class GroupNorm(BaseLayer):
 
     Under autocast, normalization and the affine transform use backend.DTYPE
     (normally float32). The input gradient retains the input dtype.
+
+    The layer is one normalization between two reshapes in the autograd graph.
+    An activation hook on its input runs once, on the layer output.
 
     Parameters
     ----------
@@ -90,16 +94,15 @@ class GroupNorm(BaseLayer):
         W = self.W.to_compute()
         b = self.b.to_compute()
 
-        N, n_C = Z.shape[:2]
         G = self.num_groups
-        Z_reshaped = Z.reshape(N, G, n_C // G, *Z.shape[2:])
-        axes = tuple(range(2, Z_reshaped.ndim))
-        mean = ops.mean(Z_reshaped, axis=axes, keepdims=True)
-        var = ops.var(Z_reshaped, axis=axes, keepdims=True)
-        denom = ops.sqrt(var + self.epsilon)
-        inv_denom = 1.0 / denom
-        Z_norm_reshaped = (Z_reshaped - mean) * inv_denom
-        Z_norm = Z_norm_reshaped.reshape(*Z.shape)
-        Z_out = W * Z_norm + b
-
-        return Z_out
+        spatial = Z.shape[2:]
+        param_shape = (1, G, -1, *(1,) * len(spatial))
+        # The reshapes are internal steps, so hooks see only the final result.
+        with ops._suppress_activation_hooks():
+            grouped = Z.reshape(Z.shape[0], G, Z.shape[1] // G, *spatial)  # (N, C, ...) -> (N, G, C/G, ...)
+            Z_out, _, _ = _affine_normalize(
+                grouped, W.reshape(param_shape), b.reshape(param_shape), self.epsilon,
+                axis=tuple(range(2, grouped.ndim)), name="group_norm",
+            )
+            Z_out = Z_out.reshape(Z.shape)
+        return ops._apply_activation_hooks(Z_out, Z, W, b)

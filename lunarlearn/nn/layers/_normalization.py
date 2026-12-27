@@ -1,4 +1,4 @@
-"""The normalization shared by LayerNorm and BatchNorm, as one operation of the graph."""
+"""Normalizations shared by the layers, each as one operation of the graph."""
 
 from lunarlearn.core import Tensor, ops
 from lunarlearn.core.tensor.utils import ensure_tensor, promote_dtype, unbroadcast
@@ -74,3 +74,52 @@ def _affine_normalize(Z, W, b, epsilon, axis=None, mean=None, var=None, name="no
 
     ops._record_backward(out, _backward, Z, W, b)
     return ops._apply_activation_hooks(out, Z, W, b), mean, var
+
+
+def _rms_normalize(Z, W, epsilon, axis):
+    """
+    Compute W * Z / rms with rms = sqrt(mean(Z**2) + epsilon) as one graph node.
+
+    Backward, with x_hat = Z / rms and g = dL/dout * W:
+
+        dL/dW = sum(dL/dout * x_hat)   over the broadcast axes
+        dL/dZ = (g - x_hat * mean(g * x_hat)) / rms
+
+    The second term appears because each value also moves the rms of its group. With n
+    values per group
+
+        d(rms)/dz_j = z_j / (n * rms) = x_hat_j / n,   d(x_hat_i)/d(rms) = -x_hat_i / rms,
+
+    so z_j receives -sum_i(g_i * x_hat_i / rms) * x_hat_j / n = -x_hat_j * mean(g * x_hat) / rms.
+
+    Args:
+        Z (Tensor): Input of any shape.
+        W (Tensor): Scale. It must broadcast to the shape of Z.
+        epsilon (float): Constant added to the mean square, under the root.
+        axis (int or tuple): Axes of one group of values.
+
+    Returns:
+        Tensor: Result in the shape of Z. Activation hooks of Z and W receive it once.
+    """
+    Z = ensure_tensor(Z)
+    xp = ops._array_module(Z, W)
+    dtype = promote_dtype(Z, W)
+    values = Z.data.astype(dtype, copy=False)
+    inv_rms = 1.0 / xp.sqrt((values * values).mean(axis=axis, keepdims=True) + epsilon)
+    x_hat = values * inv_rms
+
+    out = Tensor._from_result(W.data * x_hat, dtype)
+    out.is_leaf = False
+    out.grad_fn = "rms_norm"
+
+    def _backward(grad_out):
+        if Z.requires_grad:
+            g = grad_out * W.data
+            g -= x_hat * (g * x_hat).mean(axis=axis, keepdims=True)
+            g *= inv_rms
+            Z._accumulate_grad(g)
+        if W.requires_grad:
+            W._accumulate_grad(unbroadcast(grad_out * x_hat, W.shape))
+
+    ops._record_backward(out, _backward, Z, W)
+    return ops._apply_activation_hooks(out, Z, W)

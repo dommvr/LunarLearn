@@ -1,7 +1,8 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.amp import amp
+from lunarlearn.nn.layers._normalization import _rms_normalize
 from lunarlearn.nn.layers.base_layer import BaseLayer
-from lunarlearn.core import Tensor, Parameter, ops
+from lunarlearn.core import Tensor, Parameter
 
 
 class RMSNorm(BaseLayer):
@@ -15,6 +16,9 @@ class RMSNorm(BaseLayer):
 
     Under autocast, normalization and the affine transform use backend.DTYPE
     (normally float32). The input gradient retains the input dtype.
+
+    The layer is one operation in the autograd graph, so an activation hook on
+    its input runs once, on the layer output.
 
     Parameters
     ----------
@@ -80,9 +84,4 @@ class RMSNorm(BaseLayer):
         W = self.W.to_compute()
 
         axes = tuple(range(Z.ndim - W.ndim, Z.ndim))
-        rms = ops.sqrt(ops.mean(Z * Z, axis=axes, keepdims=True) + self.epsilon)
-        inv_denom = 1.0 / rms
-        Z_norm = Z * inv_denom
-        Z_out = W * Z_norm
-
-        return Z_out
+        return _rms_normalize(Z, W, self.epsilon, axes)
