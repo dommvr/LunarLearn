@@ -1,3 +1,5 @@
+import numpy as np
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor, ops
 
@@ -84,7 +86,11 @@ def wh_iou(box_wh, anchors_wh, eps=1e-7):
     xp = backend.get_array_module(box_wh, anchors_wh)
     if xp.isnan(box_wh).any() or xp.isnan(anchors_wh).any():
         raise ValueError("Box and anchor dimensions must not contain NaN")
-    w, h = box_wh[0], box_wh[1]
+    return _size_iou(xp, box_wh[0], box_wh[1], anchors_wh, eps)
+
+
+def _size_iou(xp, w, h, anchors_wh, eps):
+    """Broadcast scalar or column widths and heights over all anchors."""
 
     inter_w = xp.minimum(w, anchors_wh[:, 0])
     inter_h = xp.minimum(h, anchors_wh[:, 1])
@@ -103,132 +109,72 @@ def build_targets_per_scale(gt_batch,
                             strides,
                             num_classes,
                             img_size):
-    """
-    Build YOLO-style targets for multiple scales.
+    """Assign each valid box to its best size IoU over all scales.
 
     Args:
-        gt_batch: list of length B. TENSOR!
-            Each element is xp.ndarray of shape (N_i, 5):
-            [class_id, cx, cy, w, h] in *pixels*.
-        anchors_per_scale: list of length S, each (A_s, 2) in pixels.
-        strides: list of length S (e.g. [8,16,32]).
-        num_classes: int.
-        img_size: (img_h, img_w).
+        gt_batch: List of B arrays (N_i, 5) with class, cx, cy, w, h in
+            pixels. None and empty arrays represent images without objects.
+        anchors_per_scale: Arrays (A_s, 2) of pixel widths and heights.
+        strides: Grid spacing in pixels for each scale.
+        num_classes: Number of classes C.
+        img_size: Image height and width in pixels.
 
     Returns:
-        targets_per_scale: list of length S.
-            targets_per_scale[s].shape = (B, A_s, H_s, W_s, 5 + num_classes)
+        One tensor (B, A_s, H_s, W_s, 5+C) per scale on the input device,
+        containing objectness, clipped xyxy coordinates and one-hot classes.
+        The first anchor wins equal IoUs. The last box wins cell collisions.
+        Nonpositive sizes and centers outside the grid are ignored.
+
+    Raises:
+        ValueError: If ground truth or anchor sizes contain NaN.
     """
-    xp = backend.xp
     img_h, img_w = img_size
-    B = len(gt_batch)
-    S = len(anchors_per_scale)
+    batch = [gt for gt in gt_batch if gt is not None and gt.size]
+    inputs = [gt for gt in gt_batch if gt is not None]
+    xp = backend.get_array_module(*(inputs or anchors_per_scale))
+    # Transfer the ragged batch together. Reading even one GPU scalar per box
+    # would force the host to wait for the device at every iteration.
+    rows = xp.concatenate(batch) if batch else xp.empty((0, 5))
+    gt = backend.to_device(rows, "cpu")
+    anchor_xp = backend.get_array_module(*anchors_per_scale)
+    anchors = backend.to_device(anchor_xp.vstack(anchors_per_scale), "cpu")
+    if np.isnan(gt).any() or np.isnan(anchors).any():
+        raise ValueError("Ground truth and anchors must not contain NaN")
 
-    # Precompute feature map sizes per scale
-    Hs = [img_h // stride for stride in strides]
-    Ws = [img_w // stride for stride in strides]
+    counts = [0 if boxes is None else len(boxes) for boxes in gt_batch]
+    images = np.repeat(np.arange(len(gt_batch)), counts)
+    slots = [(s, a) for s, group in enumerate(anchors_per_scale) for a in range(len(group))]
+    targets = [
+        np.zeros((len(gt_batch), len(group), img_h // stride, img_w // stride, 5 + num_classes),
+                 dtype=backend.DTYPE)
+        for group, stride in zip(anchors_per_scale, strides, strict=True)
+    ]
 
-    # Flatten all anchors to pick best anchor over all scales
-    all_anchors = []
-    anchor_scale_index = []
-    anchor_index_in_scale = []
-    for s, anchors_s in enumerate(anchors_per_scale):
-        A_s = anchors_s.shape[0]
-        all_anchors.append(anchors_s)
-        for a in range(A_s):
-            anchor_scale_index.append(s)
-            anchor_index_in_scale.append(a)
-    all_anchors = xp.vstack(all_anchors)  # (A_total, 2)
-    anchor_scale_index = xp.array(anchor_scale_index, dtype=xp.int64)         # (A_total,)
-    anchor_index_in_scale = xp.array(anchor_index_in_scale, dtype=xp.int64)   # (A_total,)
+    # Use double precision for corners, just like Python float arithmetic.
+    classes, cx, cy, w, h = gt.astype(np.float64, copy=False).T
+    valid = (w > 0) & (h > 0) & (cx >= 0) & (cy >= 0) & (cx < img_w) & (cy < img_h)
+    sizes = gt[valid, 3:5].astype(backend.DTYPE, copy=False)
+    ious = _size_iou(np, sizes[:, :1], sizes[:, 1:], anchors, 1e-7)
+    best = ious.argmax(axis=1)
+    corners = np.column_stack((cx - w/2, cy - h/2, cx + w/2, cy + h/2))
+    corners = np.clip(corners, 0, [img_w, img_h, img_w, img_h])
 
-    # Allocate target tensors for each scale
-    targets_per_scale = []
-    for s in range(S):
-        A_s = anchors_per_scale[s].shape[0]
-        H_s = Hs[s]
-        W_s = Ws[s]
-        # shape: (B, A_s, H_s, W_s, 5 + C)
-        t = xp.zeros((B, A_s, H_s, W_s, 5 + num_classes), dtype=backend.DTYPE)
-        targets_per_scale.append(t)
-
-    # Fill targets
-    for b, gt in enumerate(gt_batch):
-        if gt is None or gt.size == 0:
+    # Ordered writes make repeated indices deterministic, including the class.
+    for n, k in zip(np.flatnonzero(valid), best, strict=True):
+        s, a = slots[k]
+        i, j = int(cy[n] / strides[s]), int(cx[n] / strides[s])
+        target = targets[s]
+        if i >= target.shape[2] or j >= target.shape[3]:
             continue
+        cell = target[images[n], a, i, j]
+        cell[0] = 1
+        cell[1:5] = corners[n]
+        cell[5:] = 0
+        cls = int(classes[n])
+        if 0 <= cls < num_classes:
+            cell[5 + cls] = 1
 
-        if xp.isnan(gt).any():
-            raise ValueError("Ground truth must not contain NaN")
-        # gt: (N, 5) -> [cls, cx, cy, w, h]
-        for n in range(gt.shape[0]):
-            cls = int(gt[n, 0])
-            cx = float(gt[n, 1])
-            cy = float(gt[n, 2])
-            w  = float(gt[n, 3])
-            h = float(gt[n, 4])
-
-            # skip weird boxes
-            if w <= 0 or h <= 0:
-                continue
-
-            # clamp centers inside image
-            if cx < 0 or cy < 0 or cx >= img_w or cy >= img_h:
-                continue
-
-            # pick best anchor across all scales
-            box_wh = xp.array([w, h], dtype=backend.DTYPE)
-            ious = wh_iou(box_wh, all_anchors)        # (A_total,)
-            best_idx = int(xp.argmax(ious))
-
-            s = int(anchor_scale_index[best_idx])     # which scale
-            a = int(anchor_index_in_scale[best_idx])  # which anchor in that scale
-
-            stride_s = strides[s]
-            H_s = Hs[s]
-            W_s = Ws[s]
-
-            # Map center to grid cell indices
-            gx = cx / stride_s
-            gy = cy / stride_s
-            j = int(gx)   # col (x)
-            i = int(gy)   # row (y)
-
-            if i < 0 or j < 0 or i >= H_s or j >= W_s:
-                continue  # safety
-
-            # Compute corners in pixels
-            x1 = cx - w / 2.0
-            y1 = cy - h / 2.0
-            x2 = cx + w / 2.0
-            y2 = cy + h / 2.0
-
-            # clamp to image just in case
-            x1 = max(0.0, min(x1, img_w))
-            x2 = max(0.0, min(x2, img_w))
-            y1 = max(0.0, min(y1, img_h))
-            y2 = max(0.0, min(y2, img_h))
-
-            t_s = targets_per_scale[s]
-
-            # objectness
-            t_s[b, a, i, j, 0] = 1.0
-
-            # box
-            t_s[b, a, i, j, 1] = x1
-            t_s[b, a, i, j, 2] = y1
-            t_s[b, a, i, j, 3] = x2
-            t_s[b, a, i, j, 4] = y2
-
-            # The last box in a cell owns the whole target, including its class.
-            t_s[b, a, i, j, 5:] = 0
-            if 0 <= cls < num_classes:
-                t_s[b, a, i, j, 5 + cls] = 1.0
-
-    # Wrap into Tensor if you want
-    targets_per_scale = [Tensor(t, requires_grad=False, dtype=backend.DTYPE)
-                         for t in targets_per_scale]
-
-    return targets_per_scale
+    return [Tensor._from_result(xp.asarray(t)) for t in targets]
 
 
 def _generate_anchors(anchor_sizes, aspect_ratios, feat_stride, feat_h, feat_w):
@@ -402,36 +348,44 @@ def box_iou_xyxy(boxes1, boxes2, eps=1e-7):
 
 
 def nms_xyxy(boxes, scores, iou_thresh):
-    """
-    Vanilla NMS on (x1,y1,x2,y2)
+    """Greedily suppress boxes whose IoU exceeds the threshold.
 
     Args:
-        boxes: (N,4) xp.ndarray
-        scores: (N,) xp.ndarray
+        boxes: Array (N, 4) of xyxy coordinates.
+        scores: Array (N,) of confidence scores.
+        iou_thresh: Maximum overlap to retain, inclusive.
+
     Returns:
-        keep_indices: xp.ndarray of kept indices
+        Int64 indices on the input device in descending score order.
+        Larger indices come first for tied scores.
+
+    Raises:
+        ValueError: If a box contains NaN.
     """
     xp = backend.get_array_module(boxes, scores)
-    if xp.isnan(boxes).any():
+    # Each choice depends on the preceding one. Keep the loop on the host
+    # and reuse areas instead of synchronizing the GPU for every choice.
+    boxes = backend.to_device(boxes, "cpu")
+    scores = backend.to_device(scores, "cpu")
+    if np.isnan(boxes).any():
         raise ValueError("Box coordinates must not contain NaN")
-    if boxes.shape[0] == 0:
-        return xp.array([], dtype=xp.int64)
-
-    order = xp.argsort(scores, kind="stable")[::-1]
+    x1, y1, x2, y2 = boxes.T
+    areas = (x2 - x1) * (y2 - y1)
+    order = np.argsort(scores, kind="stable")[::-1]
     keep = []
-
-    while order.size > 0:
-        i = int(order[0])
+    while order.size:
+        i = order[0]
         keep.append(i)
-        if order.size == 1:
-            break
-
         rest = order[1:]
-        ious = box_iou_xyxy(boxes[i:i+1], boxes[rest])[0]  # (len(rest),)
-        mask = ious <= iou_thresh
-        order = rest[mask]
+        if not rest.size:
+            break
+        width = np.minimum(x2[i], x2[rest]) - np.maximum(x1[i], x1[rest])
+        height = np.minimum(y2[i], y2[rest]) - np.maximum(y1[i], y1[rest])
+        intersection = np.maximum(width, 0.0) * np.maximum(height, 0.0)
+        ious = intersection / (areas[i] + areas[rest] - intersection + 1e-7)
+        order = rest[ious <= iou_thresh]
 
-    return xp.array(keep, dtype=xp.int64)
+    return xp.asarray(keep, dtype=xp.int64)
 
 
 def _clip_boxes_to_image(self, boxes, img_h, img_w):
