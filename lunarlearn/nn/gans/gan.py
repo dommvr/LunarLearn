@@ -129,8 +129,9 @@ class GAN:
         gamma_gp (float): Penalty weight. Only 0.0 (default) is supported until F8:
             training with a penalty needs second-order derivatives. Wrap the
             layers of D in SpectralNorm to limit its slope instead. The default
-            used to be 10.0, but the penalty never reached the weights of D and
-            was skipped without notice for losses other than "wasserstein".
+            used to be 10.0. It was skipped without notice for losses other than
+            "wasserstein", and there the penalty was a constant whose auxiliary
+            backward pass added a wrong gradient to the weights of D.
         use_ema (bool): Track an average of the weights of G, default True.
         ema_decay (float): Coefficient d of the average in [0, 1), default 0.999.
             See ModelEMA for how to match it to the number of steps.
