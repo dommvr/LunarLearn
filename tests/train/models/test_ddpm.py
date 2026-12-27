@@ -305,3 +305,103 @@ def test_eight_gaussians(lunar):
         averaged = _energy(real, samples)
     assert averaged <= 2 * baseline
     assert averaged <= current
+
+
+@pytest.mark.parametrize("shape", [(3, 2), (2, 1, 4, 5)])
+def test_sampling_trajectory(lunar, shape, monkeypatch):
+    draws, states = [], []
+    randn = np.random.randn
+
+    def record(*size):
+        draws.append(randn(*size))
+        return draws[-1].copy()
+
+    def noise(x, t):
+        return 0.8 * np.sin(1.3 * x + 0.1 * t)
+
+    class Predictor(Module):
+        def forward(self, x, t):
+            states.append(x.data.copy())
+            return Tensor(noise(x.data, t.data.reshape(-1, *([1] * (x.ndim - 1)))))
+
+    n = 50
+    ddpm = DDPM(Predictor(), DiffusionSchedule(n))
+    monkeypatch.setattr(np.random, "randn", record)
+    states.append(ddpm.sample(shape).data)
+
+    # The sampler starts from the first draw and uses one new full-shape draw per step.
+    beta, bar, prev, variance = _reference(n)
+    assert len(states) == n + 1 and all(z.shape == shape for z in draws)
+    x = draws[0]
+    for i, t in enumerate(reversed(range(n))):
+        np.testing.assert_allclose(states[i], x, rtol=1e-11, atol=1e-12)
+        # The posterior mean from the reconstructed x0 (Eq. 7), not the library's Eq. 11.
+        x0 = (x - np.sqrt(1 - bar[t]) * noise(x, t)) / np.sqrt(bar[t])
+        x = (np.sqrt(prev[t]) * beta[t] * x0 + np.sqrt(1 - beta[t]) * (1 - prev[t]) * x) / (1 - bar[t])
+        if t > 0:
+            x = x + np.sqrt(variance[t]) * draws[i + 1]
+    np.testing.assert_allclose(states[-1], x, rtol=1e-11, atol=1e-12)
+
+
+def test_modes_after_failed_sampling(lunar):
+    class Broken(_Probe):
+        def forward(self, x, t):
+            raise RuntimeError("broken predictor")
+
+    model = Broken()
+    ddpm = DDPM(model, DiffusionSchedule(3))
+    model.linear.eval()
+    with pytest.raises(RuntimeError, match="broken predictor"):
+        ddpm.sample((3, 2))
+    assert ddpm.training and model.training and not model.linear.training
+    assert backend.is_grad_enabled()
+
+
+def test_loss_noise_distribution(xp):
+    # With x0 = 0 the predictor receives sqrt(1 - bar) * noise.
+    n = 4096
+    model = _Probe()
+    DDPM(model, DiffusionSchedule(5, 0.1, 0.2))(Tensor(xp.zeros((n, 2)), dtype=backend.DTYPE))
+    _, _, _, xt, t = model.calls[0]
+    noise = _host(xt.data) / np.sqrt(1 - _reference(5, 0.1, 0.2)[1][_host(t.data), None])
+    # Five standard errors: 1 / sqrt(n) for means and correlations, sqrt(2 / n) for variances.
+    assert np.abs(noise.mean(axis=0)).max() < 5 / np.sqrt(n)
+    assert np.abs(noise.var(axis=0) - 1).max() < 5 * np.sqrt(2 / n)
+    assert abs(np.mean(noise[:, 0] * noise[:, 1])) < 5 / np.sqrt(n)
+    assert abs(np.mean(noise[1:] * noise[:-1])) < 5 / np.sqrt(n)
+
+
+def test_host_steps(xp):
+    # Plain NumPy steps work for a batch on any device.
+    schedule, steps = DiffusionSchedule(50), np.array([49, 0, 7])
+    x, noise = image(3, 2), image(3, 2)
+    results = []
+    for t in (xp.asarray(steps), steps):
+        backend.set_seed(5)
+        results.append([schedule.q_sample(x, t, noise), schedule.p_sample(lambda x, t: noise, x, t)])
+    for expected, actual in zip(*results, strict=True):
+        np.testing.assert_array_equal(_host(actual.data), _host(expected.data))
+
+
+def test_sample_follows_weight_dtype(lunar):
+    backend.set_dtype("float32")
+    model = _Probe()
+    model.linear(image(3, 2))
+    ddpm = DDPM(model, DiffusionSchedule(3))
+    backend.set_dtype("float64")
+    assert ddpm.sample((3, 2)).dtype == np.float32
+    assert all(x.dtype == np.float32 for _, _, _, x, _ in model.calls)
+
+
+def test_sample_without_weights(xp):
+    class Zero(Module):
+        def forward(self, x, t):
+            return x * 0
+
+    sample = DDPM(Zero(), DiffusionSchedule(3)).sample((3, 2))
+    assert isinstance(sample.data, xp.ndarray) and sample.dtype == backend.DTYPE
+
+
+def test_boolean_step_count(lunar):
+    with pytest.raises(ValueError, match="positive integer"):
+        DiffusionSchedule(True)

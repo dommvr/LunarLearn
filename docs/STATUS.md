@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-27 — F7.10d wykonane, mediana bazowa 116,71 s, limit 120 s jako mediana (Z-280 przyjęta, D-230). F7.11 wykonane, Z-281 przyjęta (D-231, szkic F8). Następne F7.12.
+Ostatnia aktualizacja: 2026-12-27 — F7.10d wykonane, mediana bazowa 116,71 s, limit 120 s jako mediana (Z-280 przyjęta, D-230). F7.11 wykonane, Z-281 przyjęta (D-231, szkic F8). F7.12 wykonane i sprawdzone (F7.12-C, Z-282 i Z-283 czekają na decyzję). Następne F7.13.
 
 ---
 
@@ -14,9 +14,42 @@ Ostatnia aktualizacja: 2026-12-27 — F7.10d wykonane, mediana bazowa 116,71 s, 
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F7 — zoo modeli** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9) |
-| Następne zadanie | **F7.13** (T, Codex · high), GAN. F7.0–F7.12 wykonane. Zalecany F7.12-C (Claude Code), opcjonalne F7.10a-C i F7.11-C. Opcjonalne przeglądy F7.0a-C, F7.5-C, F7.6-C, F7.7-C i F7.8-C pominięte. Kontrakt fazy D-203. Następny pod RTX 4090 dopiero w F7.18. Dla strony czekają W4 (sesje T5 i T7), W5 (T1 i T6) i W6 (T8), poza kolejką. |
+| Następne zadanie | **F7.13** (T, Codex · high), GAN. F7.0–F7.12 wykonane. F7.12-C wykonany (bez uwag blokujących, Z-282 i Z-283 do decyzji). Opcjonalne F7.10a-C i F7.11-C. Opcjonalne przeglądy F7.0a-C, F7.5-C, F7.6-C, F7.7-C i F7.8-C pominięte. Kontrakt fazy D-203. Następny pod RTX 4090 dopiero w F7.18. Dla strony czekają W4 (sesje T5 i T7), W5 (T1 i T6) i W6 (T8), poza kolejką. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | F7.12, i5-4460 i GTX 1060, `5185e2b + uncommitted changes`. `check.py full` 379 s. CPU 21 118 passed (148 s równolegle z GPU), wolne CPU 133 passed (177 s), GPU bez slow 12 852 passed (375 s). Wszędzie 0 failed/skipped/xfailed. Ruff 22 w lunarlearn i tests (bez wzrostu), 0 w scripts. Ostatnie pełne `pytest -m gpu` na RTX 4090 w F7.10, K-939 po naprawie w F7.10c czeka na ponowienie na podzie w F7.18. |
+| Testy | F7.12-C, i5-4460 i GTX 1060, `14f94f4 + uncommitted changes`. `check.py full` 361 s. CPU 21 126 passed (133 s równolegle z GPU), wolne CPU 133 passed (166 s), GPU bez slow 12 855 passed (357 s). Wszędzie 0 failed/skipped/xfailed. Ruff 22 w lunarlearn i tests (bez wzrostu), 0 w scripts. Ostatnie pełne `pytest -m gpu` na RTX 4090 w F7.10, K-939 po naprawie w F7.10c czeka na ponowienie na podzie w F7.18. |
+
+### Przegląd F7.12 (F7.12-C, 2026-12-27)
+
+Commity `5185e2b` i `14f94f4`. W etapie N z testów zniknęły tylko markery xfail. K-902, K-903 i K-940–K-943 naprawione u źródła, opisy commitów i matematyka poprawne. Uwag blokujących brak. Kod biblioteki bez zmian. Nowe K-944, K-945, Z-282 i Z-283.
+
+**Sondy poza repo**, i5-4460 i GTX 1060, kod biblioteki `14f94f4 (clean)`.
+
+- Własny próbnik w NumPy (średnia z równania 7 przez x₀, wariancja a posteriori, ten sam szum z ziarna 7), float64, kształty (5,2), (2,3,4,5) i (4,), T = 1, 2, 50, 64 i 1000. Wszystkie T+1 stany zgodne, największa różnica względna 4,4e-13.
+- Trening 2D z konfiguracji testu L3, ziarna 7, 123 i 2024. Odległość energetyczna próbek EMA od danych, w nawiasie średnia z pięciu par prawdziwych zbiorów. Osiem gaussów 0,120 (0,066), 0,118 (0,072) i 0,105 (0,067). Dwa półksiężyce 0,133 (0,065), 0,126 (0,093) i 0,168 (0,085). EMA lepsza od bieżących wag w 5 z 6 przebiegów, w szóstym 0,168 wobec 0,165.
+- **Wykres pokazał to, czego nie widać w liczbach** (K-944). Zamiast ośmiu skupisk powstaje ciągły pierścień, a półksiężyce są rozmyte. Biblioteka jest poprawna. Dokładny predyktor ε dla tej mieszaniny daje przez ten sam próbnik osiem skupisk, a ten sam MLP trenowany w torch od tych samych wag początkowych daje taki sam pierścień (tabela). Przyczyną jest model z testu.
+- `UNetEpsPredictor(1, filters=16, depth=2)`, `make_shapes` 16×16 bez tła, T=200, float32, GTX 1060. Strata (średnie po 100 krokach) 0,215 → 0,060 po 500 i 0,044 po 1500 krokach. Próbki bez NaN, po 500 krokach plamy w miejscu kształtów. Pula CuPy w próbkowaniu stała od pierwszego do 200. kroku (5,2 MiB używane) i w trzech kolejnych wywołaniach. Krok harmonogramu 1,0 ms wobec 34 ms sieci, więc brak łatwego zysku w `p_sample`.
+- Próbkowanie leniwego U-Net przed pierwszym treningiem działa, nie zmienia statystyk BatchNorm, a wagi dostają potem gradient.
+
+| 2000 próbek, osiem gaussów | MSE szumu | do 3σ od środka | kąt bliżej przerwy niż środka |
+|---|---|---|---|
+| prawdziwe dane | – | 0,994 | 0,025 |
+| dokładny predyktor | 0,2816 | 0,998 | 0,014 |
+| MLP z testu, ziarno 42 | 0,3102 | 0,626 | 0,498 |
+| ten sam MLP w torch | 0,3117 | 0,602 | 0,488 |
+| równomierny pierścień (512 próbek) | – | 0,609 | 0,496 |
+| propozycja Z-282, ziarna 42 i 7 | 0,2956 i 0,2970 | 0,831 i 0,817 | 0,223 i 0,250 |
+
+**Kontrola czułości** przez `mutate.py --gpu`, bez testów slow. Osiem uszkodzeń z promptu 8/8 detected. Z własnych 8 nie zostało wykrytych, a próba bez przywracania trybów po wyjątku była źle zbudowana i została powtórzona. Dopisane 7 testów (8 przypadków CPU, 3 GPU) wykrywa wszystkie dziewięć.
+
+| Uszkodzenie | Dopisany test |
+|---|---|
+| Start próbkowania od zer, szum kroku wspólny dla cech | `test_sampling_trajectory` |
+| Szum w stracie wspólny dla cech albo jednostajny | `test_loss_noise_distribution` |
+| Tryby nieprzywrócone po wyjątku w predyktorze | `test_modes_after_failed_sampling` |
+| t z NumPy nieprzeniesione na GPU | `test_host_steps` |
+| Typ próbek z backendu zamiast z wag | `test_sample_follows_weight_dtype` |
+| Model bez wag zawsze na CPU | `test_sample_without_weights` |
+| `T=True` przyjęte | `test_boolean_step_count` |
 
 ### F7.12 — DDPM (2026-12-27)
 
@@ -1310,6 +1343,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- F7.12, i5-4460 i GTX 1060, `5185e2b + uncommitted changes`. `check.py full` 379 s. CPU 21 118 passed (148 s równolegle z GPU), wolne CPU 133 passed (177 s), GPU bez slow 12 852 passed (375 s). Wszędzie 0 failed/skipped/xfailed. Ruff 22 w lunarlearn i tests (bez wzrostu), 0 w scripts. Ostatnie pełne `pytest -m gpu` na RTX 4090 w F7.10, K-939 po naprawie w F7.10c czeka na ponowienie na podzie w F7.18.
 - F7.11, i5-4460 i GTX 1060, `76ca88b + uncommitted changes`. `check.py full` po rozdzieleniu nazw modułów testów, 398 s. CPU 21 091 passed (142 s równolegle z GPU), wolne CPU 131 passed (180 s), GPU bez slow 12 833 passed (393 s). Wszędzie 0 failed/skipped/xfailed. Ruff 22 w lunarlearn i tests (spadek o 3), 0 w scripts. Ostatnie pełne `pytest -m gpu` na RTX 4090 w F7.10, K-939 po naprawie w F7.10c czeka na ponowienie na podzie w F7.18.
 
 - F7.10d, i5-4460 i GTX 1060, `bbeaa88 + uncommitted changes` (tylko STATUS.md). `check.py full` raz, 398 s. CPU 21 058 passed (154 s równolegle z GPU, osobno mediana 116,71 s), wolne CPU 127 passed (147 s), GPU bez slow 12 827 passed (393 s). Wszędzie 0 failed/skipped/xfailed. Ruff 25 w lunarlearn i tests (bez wzrostu), 0 w scripts. Ostatnie pełne `pytest -m gpu` na RTX 4090: F7.10, `996545c`, 12 844 passed, 1 failed (K-939, naprawione w F7.10c, na RTX 4090 jeszcze niepowtórzone).
@@ -1387,7 +1421,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 | Zoo: nlp | `train/models/nlp/` | Zostaje | L1 (GPT-2 mały: L3) | L4 (GPT-2, LLaMA i BERT: zgodne z torch przez 5 kroków Adama i CPU↔GPU, `generate`: zgodne z pętlą pełnych forwardów i CPU↔GPU), L1 (T5: bez porównania z torch, CPU↔GPU zgodne), trening L3 małego GPT-2 na zadaniu kopiowania i na Tiny Shakespeare (strata walidacji 1,55) | `pretrained=True` zgłasza błąd zgodnie z D-010. F7.9N: liczby parametrów GPT-2 i LLaMA-7B jak w publikacji, BERT bez embeddingu segmentów. T5 ma opisane odstępstwa (Z-268). F7.10: trening GPT-2 na tekście na RTX 4090, F7.10b: `ModelEMA` działa bez obejścia, wspólna waga BERT sprawdzana przy odczycie stanu, `generate` przyjmuje liczby całkowite NumPy. |
 | Zoo: segmentation | `train/models/segmentation/` | Zostaje | L1 (U-Net: L3) | U-Net L3, DeepLabV3+ L2, DeepLabV3 L1 | F7.11. U-Net i DeepLabV3+ zgodne z torch na CPU (wynik i gradienty), zgodność CPU↔GTX 1060 i wznowienie po dwóch krokach na obu urządzeniach. U-Net przekracza 0,80 mIoU na nowych figurach. DeepLabV3 sprawdzony dla różnych rozmiarów wejścia. |
 | Zoo: detection | `train/models/detection/` | Zostaje | L1 | L0 | `FasterRCNN` i publiczne komponenty eksportowane od F1.1 (D-015) Sonda F6.9: YOLOv3 forward, `yolo_decode`, cele i NMS poprawne. Faster R-CNN nie działa (K-892, K-893, F7.14 i F7.15). |
-| Zoo: diffusion, hybrid | `train/models/diffusion/`, `hybrid/` | Zostaje | L1 (DDPM toy: L3) | DDPM 2D L3, UNetEpsPredictor L1, pozostałe L0 | Sonda F6.9: `ConvLSTMClassifier` trenuje. F7.12 potwierdza rozkład normalny, trening z EMA i zgodność U-Net CPU↔GPU. Otwarte K-904 (CLIP, F7.17). |
+| Zoo: diffusion, hybrid | `train/models/diffusion/`, `hybrid/` | Zostaje | L1 (DDPM toy: L3) | DDPM 2D L3 (próg testu za słaby, K-944), UNetEpsPredictor L1, pozostałe L0 | Sonda F6.9: `ConvLSTMClassifier` trenuje. F7.12 potwierdza rozkład normalny, trening z EMA i zgodność U-Net CPU↔GPU. Otwarte K-904 (CLIP, F7.17). |
 | Skrypty treningowe | `examples/train_yolo.py`, `examples/train_clip.py`, `examples/train_dino.py` | Zostaje | — | — | Przeniesione zgodnie z D-011. K-026 otwarte. |
 | DataLoader, splity, collate | `data/dataloader/` | Rdzeń | L3 | L2 częściowo | Podziały i `compute_channel_mean_std` L2, także na GTX 1060: zgodne ze scikit-learn i NumPy w float64 (F6.3). F2.6N potwierdziło partie, typy, shuffle, normalizację, drop_last i domyślny collate. F6.4: wszystkie zbiory i `collate_*` mają testy na CPU i GTX 1060. F6.4N: wszystkie te testy przechodzą na CPU i GTX 1060, partie z tablic bitowo zgodne z poprzednimi, co potwierdził przegląd F6.4N-C. F6.6b: K-810–K-815 naprawione, cała partia naraz także z `PairedDataset` i z kolumn `DictDataset`, bitowo jak przedtem. Otwarte: drobne K-852. |
 | Pobieranie zbiorów | `data/datasets/` | Zostaje | L2 | L4 | F6.8N, 25 loaderów na lokalnych plikach na CPU i GTX 1060. Sieć 22 passed, w tym 12 krótkich odczytów dużych plików. Ograniczenia źródeł w K-885 i K-886. F7.0a: 20 Newsgroups pobiera się i zgadza z archiwum, sumy wszystkich plików mają test i źródło (tabela w sekcji F7.0a). |
@@ -1923,6 +1957,8 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-941 | naprawione w F7.12 (commit po `5185e2b`) | `train/models/diffusion/ddpm.py:208–217` | `sample` tworzy próbki na aktywnym backendzie. Po przełączeniu na CPU predyktor z wagami na GPU dostaje dane z innego urządzenia. Brakuje też trybu ewaluacji i przywrócenia trybów podmodułów. |
 | K-942 | naprawione w F7.12 (commit po `5185e2b`) | `train/models/diffusion/ddpm.py:120` | Dla T=1 jedyny krok ma t=0. Dzielenie przez T−1 daje NaN w całym kanale czasu. |
 | K-943 | naprawione w F7.12 (commit po `5185e2b`) | `train/models/diffusion/ddpm.py:13–17,104–106` | Brak kontroli dodatniego całkowitego T i β z (0,1). Dla T=1,5 błąd typu w linspace, β=0 lub 1 daje dzielenie przez zero, kanał czasu przyjmuje T≤0. |
+| K-944 | otwarte | `tests/train/models/test_ddpm.py:256–307` (`_TimeMLP`, `test_eight_gaussians`) | F7.12-C, błąd testu. Próbki tworzą ciągły pierścień zamiast ośmiu skupisk, a test przechodzi. Odległość energetyczna równomiernego pierścienia od danych (ok. 0,10) mieści się w progu 2× odległość jednej pary prawdziwych zbiorów w 84% z 300 losowań. Ta odległość waha się od 0,046 do 0,128 (kwantyle 5% i 95%), więc na innym ziarnie test może też paść bez błędu. Biblioteka jest poprawna. Propozycja Z-282. |
+| K-945 | otwarte | `train/models/diffusion/ddpm.py:16–20,56–59` | F7.12-C, drobne. `_gather` nie sprawdza, czy t leży w [0, T), choć tak mówi docstring. CuPy zawija indeksy, więc dla T=5 kroki 5 i 7 dają po cichu współczynniki kroków 0 i 2. Na CPU zawijają się tylko ujemne t, a t=5 daje `IndexError`. Ułamkowe t jest obcinane. Własne próbkowanie i strata zawsze podają poprawne t. Propozycja Z-283. |
 
 Dodatkowo ruff zgłasza 13× F841 (nieużywane zmienne, stan F3.27) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1944,7 +1980,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`, F3 w `docs/archive/F3.md`, F4 w `docs/archive/F4.md`, F5 w `docs/archive/F5.md`, F6 w `docs/archive/F6.md`.
-Ostatni numer: Z-281.
+Ostatni numer: Z-283.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -2009,3 +2045,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-279 | 2026-12-27 | F7.10c, Claude Code | **Czas zestawu CPU nadal ponad 120 s** (125–142 s). Same markery nie wystarczą: suma czasu testów podzielona przez 4 to 88–101 s, a ok. 36–44 s przebiegu to start, kolekcja i nierówny koniec. Pomysły: (a) każdy z 4 procesów zbiera wszystkie 34 tys. testów (17 s w jednym procesie), z czego 13 tys. odrzuca marker. Zmierzyć, ile da pominięcie parametrów GPU, gdy `-m` je wyklucza. (b) `torch._dynamo` ładuje się przy pierwszym optymalizatorze torch, 4–7 s w każdym procesie. Sprawdzić, czy da się go uniknąć w testach bez zmiany wyników. (c) `test_generate`, `test_config` i `test_ops_b` to po 15–24 s w wielu krótkich testach. Podział plików wyrównałby koniec przebiegu. (d) Limit liczony jako suma czasu testów (np. 400 s), bo czas zegara zależy od programów w tle. Rekomendacja: małe zadanie S z (a) i (b), a limit do tego czasu 150 s. | przyjęta (właściciel, 2026-12-27, D-229) → F7.10d, pomiary w §1, limit w Z-280 |
 | Z-280 | 2026-12-27 | F7.10d, Codex | **Stały limit szybkiego CPU.** Proponuję 120 s dla mediany trzech osobnych przebiegów pytest na i5-4460 z `-n 4 --dist loadfile`. Po pojedynczym przekroczeniu powtórzyć dwa razy bez innych obciążeń. Mediana 116,71 s, zakres 113,67–147,79 s. Sumę czasów faz testów traktować diagnostycznie, bo wahała się od 321 do 416 s na tym samym kodzie i pomija kolekcję. Podział plików odłożyć do pomiaru bezczynności procesów na końcu. Sam koszt pliku (test_config 20–29 s, test_generate 14–19 s, test_ops_b 12–15 s) nie dowodzi, że opóźnia koniec, a podział zmieni ID. | przyjęta (właściciel, 2026-12-27, D-230) → AGENTS.md §5 pkt 6, PLAN.md: kryterium i wstęp F7, §5.5, F7.18 |
 | Z-281 | 2026-12-27 | F7.11, Codex | **Docelowy rozmiar w `ops.upsample`.** Dziś jeden całkowity mnożnik obu osi nie wystarcza do powiększenia np. 3×4 → 7×9. Proponuję opcjonalne `size=(H, W)` z testami wyniku i gradientów wobec `torch.nn.functional.interpolate` na CPU i GPU, także dla wymiaru 1. Wtedy `segmentation/deeplab.py` może zastąpić lokalną interpolację po osiach jednym wywołaniem. | przyjęta (właściciel, 2026-12-27, D-231) → szkic F8 (małe T+N dla rdzenia), F7.18 |
+| Z-282 | 2026-12-27 | F7.12-C, Claude Code | **Test L3 DDPM, który widzi skupiska (K-944).** Małe zadanie T przed F7.18, bo tam DDPM 2D trenuje się na innym ziarnie, a W7 pokaże te próbki na stronie. W `_TimeMLP` liniowa projekcja punktu na 64, potem trzy warstwy ukryte po 64 z ReLU, a embedding czasu o szerokości 64 dodawany do wejścia każdej z tych trzech warstw. Te same 2000 kroków, Adam 0,003 i EMA 0,99, 14–18 s na i5-4460 przy trzech równoległych przebiegach. Kryteria na 2000 próbek: co najmniej 75% do 3σ od najbliższego środka (jest 82–83%, pierścień ma 61%) i najwyżej 35% próbek o kącie bliższym przerwie niż środkowi (jest 22–25%, pierścień ma 50%). Wartość odniesienia odległości jako średnia z kilku par. Sprawdzić trzy ziarna (na razie 42 i 7). Wymaga zgody właściciela, bo zmienia istniejący test. | nowa |
+| Z-283 | 2026-12-27 | F7.12-C, Claude Code | Niepilna. **Kontrola t i eksport (K-945).** `ValueError` dla t poza [0, T) w publicznych `q_sample`, `p_mean_variance` i `p_sample`. Na GPU to odczyt hosta, więc `sample` i `DDPM.forward`, które same tworzą t, powinny go pomijać. Druga możliwość to samo ostrzeżenie w docstringu o zawijaniu na GPU. Przy okazji eksport `DiffusionSchedule` i `UNetEpsPredictor` z `train/models/diffusion/__init__.py`, bo bez nich nie da się zbudować `DDPM` z publicznego pakietu. | nowa |
