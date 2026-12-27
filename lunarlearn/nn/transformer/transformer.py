@@ -2,7 +2,7 @@ from lunarlearn.nn.layers import BaseLayer, LayerNorm, Dense, Embedding, Positio
 from lunarlearn.nn.container import ModuleList, SharedBlock
 from lunarlearn.nn.transformer._norm import _make_norm
 from lunarlearn.nn.transformer.encoder_block import EncoderBlock
-from lunarlearn.nn.transformer.decoder_block import DecoderBlock
+from lunarlearn.nn.transformer.decoder_block import DecoderBlock, _skip_unused_layers
 from lunarlearn.nn.transformer.attention import ScaledDotProductAttention
 from lunarlearn.nn.transformer.utils.masks import make_pad_mask, make_causal_mask, merge_masks
 from lunarlearn.core import Tensor, ops
@@ -44,7 +44,8 @@ class Transformer(BaseLayer):
     enc_share_weights, use_output_head : bool, default=False
         Share encoder blocks or add normalization and a dense layer before projection.
     encoder_only, decoder_only : bool, default=False
-        Select a single stack. Both flags cannot be true.
+        Select a single stack. Both flags cannot be true. The position layer
+        of the other stack, enc_pos_encoding or dec_pos_encoding, is then None.
     res_scale : float, default=1.0
         Multiplier for residual branches.
     bias : bool, default=False
@@ -97,8 +98,9 @@ class Transformer(BaseLayer):
         self.tie_weights = tie_weights
         self.enc_embedding = Embedding(vocab_size, d_model, padding_idx, keep_prob)
         self.dec_embedding = self.enc_embedding
-        self.enc_pos_encoding = PositionalEncoding(d_model, max_len, pos_mode)
-        self.dec_pos_encoding = PositionalEncoding(d_model, max_len, pos_mode)
+        # A layer that never runs would stay without weights, so do not create it.
+        self.enc_pos_encoding = None if decoder_only else PositionalEncoding(d_model, max_len, pos_mode)
+        self.dec_pos_encoding = None if encoder_only else PositionalEncoding(d_model, max_len, pos_mode)
         if enc_share_weights and not decoder_only:
             shared_encoder = EncoderBlock(d_model,
                                         n_heads,
@@ -160,9 +162,11 @@ class Transformer(BaseLayer):
         self.decoder_only = decoder_only
 
     def _plan_load(self, plan, state, prefix):
-        if not self.tie_weights:
+        _skip_unused_layers(self, plan, state, prefix, ("enc_pos_encoding", "dec_pos_encoding", "linear"))
+        if not self.tie_weights or self.linear is None:
             # Only the two embeddings alias. The regular loader checks shared
             # children and restores the independent projection on first use.
+            # BERT has no projection here, because its head replaces it.
             return super()._plan_load(plan, state, prefix)
 
         # The projection acquires the embedding's Parameter only on the first forward.

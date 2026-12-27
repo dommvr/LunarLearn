@@ -75,6 +75,8 @@ class BERT(Module):
             encoder_only=True,
             bias=True
         )
+        # forward() calls only the encoder, so this projection would never get weights.
+        self.transformer.linear = None
         # Normalize the sum of both embeddings before the first block.
         self.transformer.enc_pos_encoding = ModuleList([self.transformer.enc_pos_encoding, LayerNorm()])
         self.use_mlm_head = use_mlm_head

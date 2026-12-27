@@ -359,10 +359,7 @@ def test_causal_kernel_source_cache(ops_backend, size, mode):
 _POSITIONS = ["sinusoidal", "learnable", "rotary", "alibi", "relative", "none"]
 
 
-@pytest.mark.parametrize("kind", [
-    "both",
-    *[pytest.param(kind, marks=pytest.mark.xfail(strict=True, reason="K-938")) for kind in ("encoder", "decoder")],
-])
+@pytest.mark.parametrize("kind", ["both", "encoder", "decoder"])
 @pytest.mark.parametrize("mode", _POSITIONS)
 @pytest.mark.parametrize("options", [
     dict(norm=LayerNorm, norm_position="post"),
@@ -408,7 +405,6 @@ def test_state_with_unused_layers(lunar, tmp_path, kind, warm, strict):
         np.testing.assert_array_equal(target(ids)[0].data, source(ids)[0].data)
 
 
-@pytest.mark.xfail(strict=True, reason="K-938")
 @pytest.mark.parametrize("kind,path,weight", [
     ("encoder", "dec_pos_encoding", "P"),
     ("decoder", "enc_pos_encoding", "P"),

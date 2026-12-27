@@ -69,6 +69,13 @@ class ModelEMA(Callback):
     parameters of any shape. BatchNorm statistics and SpectralNorm vectors are
     copied at each update, as in PyTorch AveragedModel(use_buffers=False).
 
+    The average remembers about 1 / (1 - d) steps, and after n steps the initial
+    weights still have the share d**n. Choose d so that 1 / (1 - d) is at most
+    about a tenth of the number of steps, for example 0.99 for 2000 steps. The
+    default suits runs of at least 10 000 steps. A small GPT-2 trained for 2000
+    steps reached a validation loss of 1.690 with the default average, which
+    kept 0.999**2000 = 13.5% of the initial weights, and 1.561 without it.
+
     Validation scores drive schedulers, EarlyStopping and ModelCheckpoint.
     Epoch-end snapshots (including best weights) contain training weights.
     Ranger21(use_ema=True) maintains its own average independently. Avoid

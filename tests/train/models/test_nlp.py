@@ -511,10 +511,7 @@ _ONE_STACK = [pytest.param(_GPT2, id="gpt2"), pytest.param(_LLAMA, id="llama"), 
               pytest.param(_NO_MLM, id="nsp")]
 
 
-@pytest.mark.parametrize("build", [
-    *[pytest.param(*p.values, id=p.id, marks=pytest.mark.xfail(strict=True, reason="K-938")) for p in _ONE_STACK],
-    pytest.param(_T5, id="t5"),
-])
+@pytest.mark.parametrize("build", [*_ONE_STACK, pytest.param(_T5, id="t5")])
 def test_no_unused_layers(lunar, build):
     model = build()
     model(tokens(2, 5, V))
@@ -562,7 +559,6 @@ def test_state_with_unused_layers(lunar, build, warm, strict):
     _assert_same_output(target, x, expected)
 
 
-@pytest.mark.xfail(strict=True, reason="K-938")
 @pytest.mark.parametrize("name,weight", [("dec_pos_encoding", "P"), ("linear", "W")])
 @pytest.mark.parametrize("warm", [False, True])
 def test_bert_weights_of_unused_layers(lunar, name, weight, warm):

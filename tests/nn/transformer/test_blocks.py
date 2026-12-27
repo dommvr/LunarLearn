@@ -265,7 +265,7 @@ def test_causal_kernel_cross_attention(device, position, padded):
     _check(out, expected, pairs, layer)
 
 
-@pytest.mark.parametrize("cross", [True, pytest.param(False, marks=pytest.mark.xfail(strict=True, reason="K-938"))])
+@pytest.mark.parametrize("cross", [True, False])
 @pytest.mark.parametrize("position", ["pre", "post"])
 @pytest.mark.parametrize("norm", [LayerNorm, RMSNorm])
 @pytest.mark.parametrize("mode", [None, "rotary", "alibi", "relative"])

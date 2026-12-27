@@ -481,7 +481,6 @@ def test_validation_end_order_after_failure():
     assert events == ["hook", "first", ("last", 1 - 3 * _LR)]
 
 
-@pytest.mark.xfail(strict=True, reason="K-938")
 @pytest.mark.parametrize("build,options", [
     (nlp.GPT2, {}), (nlp.LLaMA, dict(n_kv_heads=2, ff_dim=13)), (nlp.BERT, dict(use_nsp_head=False)),
 ])
