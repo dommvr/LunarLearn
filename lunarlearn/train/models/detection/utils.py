@@ -387,10 +387,10 @@ def _clip_boxes_to_image(boxes, img_h, img_w):
     xp = backend.get_array_module(boxes)
     if xp.isnan(boxes).any():
         raise ValueError("Box coordinates must not contain NaN")
-    x1 = xp.clip(boxes[:, 0], 0, img_w - 1)
-    y1 = xp.clip(boxes[:, 1], 0, img_h - 1)
-    x2 = xp.clip(boxes[:, 2], 0, img_w - 1)
-    y2 = xp.clip(boxes[:, 3], 0, img_h - 1)
+    x1 = xp.clip(boxes[:, 0], 0, img_w)
+    y1 = xp.clip(boxes[:, 1], 0, img_h)
+    x2 = xp.clip(boxes[:, 2], 0, img_w)
+    y2 = xp.clip(boxes[:, 3], 0, img_h)
     return xp.stack([x1, y1, x2, y2], axis=1)
 
 
@@ -399,8 +399,10 @@ def _filter_small_boxes(boxes, min_size):
     x1, y1, x2, y2 = boxes[:, 0], boxes[:, 1], boxes[:, 2], boxes[:, 3]
     ws = x2 - x1
     hs = y2 - y1
-    keep = xp.where((ws >= min_size) & (hs >= min_size))[0]
-    return keep
+    # Empty boxes have zero IoU, so NMS cannot remove them.
+    if min_size == 0:
+        return xp.where((ws > 0) & (hs > 0))[0]
+    return xp.where((ws >= min_size) & (hs >= min_size))[0]
 
 
 # F8: proposal matching and RCNN losses below are unverified training code.
@@ -569,6 +571,11 @@ def _rcnn_inference(class_logits, bbox_deltas, proposals_batch, image_shapes,
             scores = scores[selected]
             boxes = _decode_boxes(props[selected], deltas[rows, cls_id][selected])
             boxes = _clip_boxes_to_image(boxes, *shape)
+            valid = _filter_small_boxes(boxes, 0)
+            if not valid.size:
+                continue
+            if valid.size != len(boxes):
+                boxes, scores = boxes[valid], scores[valid]
             keep = nms_xyxy(boxes, scores, nms_thresh)
             boxes_all.append(boxes[keep])
             scores_all.append(scores[keep])

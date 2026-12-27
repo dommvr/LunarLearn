@@ -56,9 +56,13 @@ class RegionProposalNetwork(BaseLayer):
     For in_channels input channels, place anchors of area size**2 and
     height/width ratio at each cell center spaced feat_stride pixels apart.
     Defaults use five sizes (32 through 512) and three ratios (0.5, 1, 2).
-    Reject sides below min_box_size (0), keep pre_nms_topk (6000) candidates
+    Reject nonpositive sides and sides below min_box_size (default 0).
+    Keep pre_nms_topk (6000) candidates
     and post_nms_topk (1000) survivors at nms_thresh (0.7 IoU).
     Invalid geometry, limits or thresholds raise ValueError.
+
+    Full detector training is not yet implemented. Gradients stop at
+    proposal and detection selection and do not reach box coordinates.
     """
     def __init__(self,
                  in_channels: int,
@@ -139,13 +143,17 @@ class RegionProposalNetwork(BaseLayer):
 
 
 class RoIAlign(BaseLayer):
-    """Single-level RoIAlign (He et al., 2017) with integer pixel centers.
+    """Single-level RoIAlign (He et al., 2017) with centers at half-cell offsets.
 
     output_size (pair of ints, default 7 by 7) gives the bin grid.
     spatial_scale (float, default 1) converts xyxy coordinates to feature
     units. Average sampling_ratio**2 evenly spaced bilinear samples per bin
     (default 1 at the center), extending edge pixels outside the map.
     Nonpositive dimensions, sampling ratio or scale raise ValueError.
+
+    Full detector training is not yet implemented. Gradients flow to
+    features only, never to box coordinates or through proposal or
+    detection selection.
     """
     def __init__(self, output_size=(7, 7), spatial_scale=1.0, sampling_ratio=1):
         super().__init__(trainable=False)
@@ -166,7 +174,9 @@ class RoIAlign(BaseLayer):
         xp = backend.get_array_module(boxes)
         _, height, width, channels = pixels.shape
         r = self.sampling_ratio
-        left, top, right, bottom = (boxes * self.spatial_scale).T
+        # Cell i is centered at (i + 0.5) * stride pixels. Inverting gives
+        # i = pixel * spatial_scale - 0.5, as in aligned RoIAlign.
+        left, top, right, bottom = (boxes * self.spatial_scale - 0.5).T
 
         def axis_grid(start, end, bins, length):
             count = bins * r
@@ -174,7 +184,9 @@ class RoIAlign(BaseLayer):
             pos = start[:, None] + (end - start)[:, None] * fraction
             pos = xp.clip(pos, 0, length - 1)
             low = pos.astype(xp.int32)
-            return low, xp.minimum(low + 1, length - 1), pos - low.astype(pos.dtype)
+            # Keep positions in master precision, even for half-precision features.
+            weight = pos - low.astype(pos.dtype)
+            return low, xp.minimum(low + 1, length - 1), weight.astype(pixels.dtype, copy=False)
 
         y0, y1, dy = axis_grid(top, bottom, self.out_h, height)
         x0, x1, dx = axis_grid(left, right, self.out_w, width)
@@ -202,14 +214,14 @@ class RoIAlign(BaseLayer):
         if len(rois_batch) != features.shape[0]:
             raise ValueError(f"Expected {features.shape[0]} arrays of boxes, got {len(rois_batch)}")
         counts = [len(boxes) for boxes in rois_batch]
-        boxes = xp.concatenate(rois_batch).astype(features.dtype, copy=False)
+        boxes = xp.concatenate(rois_batch).astype(backend.DTYPE, copy=False)
         if xp.isnan(boxes).any():
             raise ValueError("RoI coordinates must not contain NaN")
         batch = xp.concatenate([xp.full(n, i, dtype=xp.int32) for i, n in enumerate(counts)])
         pixels = features.transpose(0, 2, 3, 1)
         # Bound each sampled feature array to about 8 MiB during inference.
         size = self.out_h * self.out_w * self.sampling_ratio**2 * features.shape[1]
-        block = max(1, (8 << 20) // (size * boxes.itemsize))
+        block = max(1, (8 << 20) // (size * features.data.itemsize))
         chunks = [self._sample(pixels, batch[i:i+block], boxes[i:i+block])
                   for i in range(0, max(1, len(boxes)), block)]
         pooled = chunks[0] if len(chunks) == 1 else ops.concatenate(chunks, axis=0)
@@ -284,6 +296,12 @@ class FasterRCNN(Module):
     anchor_sizes, aspect_ratios and feat_stride use the RPN defaults.
     RoIAlign replaces RoI pooling with pool_size (default 7 by 7).
     Invalid channel counts, class counts or geometry raise ValueError.
+
+    Boxes use xyxy pixel coordinates from 0 to W horizontally and 0 to H
+    vertically. Fixed limits are a minimum score of 0.05, per-class NMS
+    at 0.5 IoU and at most 100 detections per image.
+    Full model training is not yet implemented. Gradients do not pass
+    through proposal or detection selection or reach box coordinates.
     """
     def __init__(self,
                  backbone: Module,
