@@ -44,7 +44,7 @@ def test_schedule(xp, n):
 
 
 @pytest.mark.parametrize("shape", [(3, 2), (3, 2, 4, 5)])
-@pytest.mark.parametrize("tensor", [False, pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-902"))])
+@pytest.mark.parametrize("tensor", [False, True])
 def test_forward_diffusion(xp, shape, tensor):
     x, noise = image(*shape), image(*shape)
     t = xp.array([49, 0, 7])
@@ -58,7 +58,6 @@ def test_forward_diffusion(xp, shape, tensor):
 @pytest.mark.parametrize("shape", [(3, 2), (3, 1, 4, 5)])
 @pytest.mark.parametrize("tensor", [False, True])
 # K-902 masks the incorrect reverse mean (K-903).
-@pytest.mark.xfail(strict=True, reason="K-902")
 def test_reverse_posterior(xp, shape, tensor):
     x, eps = image(*shape), image(*shape)
     indices = [7, 49, 0]
@@ -75,7 +74,6 @@ def test_reverse_posterior(xp, shape, tensor):
     np.testing.assert_allclose(_host(var), variance, rtol=4e-4 if xp is not np else 1e-12)
 
 
-@pytest.mark.xfail(strict=True, reason="K-903")
 def test_reverse_coefficients(lunar):
     # A singleton batch broadcasts even with the original gather implementation.
     x = Tensor([[1., 0.]])
@@ -86,7 +84,7 @@ def test_reverse_coefficients(lunar):
     np.testing.assert_allclose(mean.data, expected, rtol=1e-12)
 
 
-@pytest.mark.parametrize("steps", [[0, 0, 0], pytest.param([0, 7, 0], marks=pytest.mark.xfail(strict=True, reason="K-940"))])
+@pytest.mark.parametrize("steps", [[0, 0, 0], [0, 7, 0]])
 def test_reverse_noise(lunar, steps, monkeypatch):
     schedule = DiffusionSchedule(50)
     # Isolate the last-step mask from the schedule's own zero posterior variance.
@@ -108,7 +106,6 @@ class _Probe(Module):
         return self.linear(x)
 
 
-@pytest.mark.xfail(strict=True, reason="K-902")
 def test_noise_loss(xp):
     model = _Probe()
     ddpm = DDPM(model, DiffusionSchedule(5, 0.1, 0.2))
@@ -129,7 +126,6 @@ def test_noise_loss(xp):
 
 
 @pytest.mark.parametrize("training", [True, False])
-@pytest.mark.xfail(strict=True, reason="K-902")
 def test_sample_modes_and_seed(xp, training):
     model = _Probe()
     ddpm = DDPM(model, DiffusionSchedule(4))
@@ -156,7 +152,6 @@ def test_sample_modes_and_seed(xp, training):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-941")
 def test_sample_on_weight_device(lunar, gpu):
     schedule = DiffusionSchedule(3)
     backend.use_gpu(warmup=False)
@@ -169,7 +164,6 @@ def test_sample_on_weight_device(lunar, gpu):
     assert all(x.device == t.device == "gpu" for _, _, _, x, t in model.calls)
 
 
-@pytest.mark.xfail(strict=True, reason="K-902")
 def test_gaussian_sampler(lunar):
     # For X0 ~ N(mu, I), E[noise | Xt] = sqrt(1-bar) * (Xt - sqrt(bar)*mu).
     # At T=1000 the initial mean error at output is bar_T*mu < 0.0001.
@@ -188,7 +182,7 @@ def test_gaussian_sampler(lunar):
     assert abs(samples.var() - 1) < 5 * np.sqrt(2 / (n - 1)) + 0.01
 
 
-@pytest.mark.parametrize("n", [pytest.param(1, marks=pytest.mark.xfail(strict=True, reason="K-942")), 8])
+@pytest.mark.parametrize("n", [1, 8])
 def test_time_channel(xp, n):
     x = image(3, 2, 4, 5)
     times = [0, n // 2, n - 1]
@@ -232,7 +226,6 @@ def test_default_unet(lunar):
 @pytest.mark.parametrize("build", [lambda: TimeChannel(0), lambda: UNetEpsPredictor(T=-1),
                                    lambda: DiffusionSchedule(1.5), lambda: DiffusionSchedule(beta_end=1),
                                    lambda: DiffusionSchedule(beta_start=0)])
-@pytest.mark.xfail(strict=True, reason="K-943")
 def test_invalid_arguments(lunar, build):
     with pytest.raises(ValueError):
         build()
@@ -243,7 +236,6 @@ def _draw(ddpm, n):
     return ddpm.sample((n, 2)).data
 
 
-@pytest.mark.xfail(strict=True, reason="K-902")
 def test_sampling_with_ema(lunar):
     model = _Probe()
     ddpm = DDPM(model, DiffusionSchedule(3))
@@ -283,7 +275,6 @@ def _energy(x, y):
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="K-902")
 def test_eight_gaussians(lunar):
     backend.set_seed(42)
     rng = np.random.default_rng(42)
