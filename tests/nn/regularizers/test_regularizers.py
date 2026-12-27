@@ -328,7 +328,6 @@ def test_recurrent_biases(lunar, cls, weights):
 
 @pytest.mark.parametrize("factory,formula", _PENALTIES[:2])
 @pytest.mark.parametrize("vit", [False, True], ids=["attention", "vit"])
-@pytest.mark.xfail(strict=True, reason="K-922")
 def test_attention_biases(lunar, factory, formula, vit):
     if vit:
         model = VisionTransformer(4, 2, 3, 8, 2, n_layers=1, ff_dim=12, use_output_head=True,

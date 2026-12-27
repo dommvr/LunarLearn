@@ -375,7 +375,6 @@ def test_relative_bias_initialization(lunar):
     (16, 24, 2, "4x6", ["16x16", "16x32"]),
     (19, 32, 1, "9x16", ["16x32", "32x32"]),
 ])
-@pytest.mark.xfail(strict=True, reason="K-528")
 def test_image_size_hint(lunar, h, w, stage, grid, choices):
     model = SwinTransformer(patch_size=2, embed_dim=8, depths=(2, 2), num_heads=(2, 4), window_size=4)
     pattern = rf"{h}x{w}.*stage {stage}.*grid {grid}.*window_size=4.*multiple of 16"
@@ -386,7 +385,6 @@ def test_image_size_hint(lunar, h, w, stage, grid, choices):
         assert choice in str(error.value)
 
 
-@pytest.mark.xfail(strict=True, reason="K-924")
 def test_stage_rmsnorm(device):
     model = _swin(norm_layer=RMSNorm)
     x = Tensor(np.random.randn(2, 3, 8, 8))

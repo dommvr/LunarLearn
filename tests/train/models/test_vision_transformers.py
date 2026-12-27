@@ -17,12 +17,8 @@ from tests.train.models.zoo_checks import check_devices, check_restore, check_tr
 
 _TINY = dict(img_size=6, patch_size=2, d_model=8, n_heads=2, n_layers=2, ff_dim=13, n_classes=5)
 _SMALL = [
-    pytest.param(partial(vision.VIT_B16, **_TINY), (3, 3, 6, 6), id="vit",
-                 marks=pytest.mark.xfail(strict=True, reason="K-910"),
-                 ),
-    pytest.param(partial(vision.DeiT, **_TINY), (3, 3, 6, 6), id="deit",
-                 marks=pytest.mark.xfail(strict=True, reason="K-908"),
-                 ),
+    pytest.param(partial(vision.VIT_B16, **_TINY), (3, 3, 6, 6), id="vit"),
+    pytest.param(partial(vision.DeiT, **_TINY), (3, 3, 6, 6), id="deit"),
     pytest.param(partial(vision.Swin, patch_size=2, n_classes=5, embed_dim=8, depths=(2, 1),
                          num_heads=(2, 4), window_size=2), (3, 3, 8, 8), id="swin"),
 ]
@@ -52,13 +48,11 @@ def test_cpu_and_gpu(lunar, gpu, build, shape):
     (vision.Swin, dict(window_size=0)),
     (vision.Swin, dict(mlp_ratio=0)),
 ])
-@pytest.mark.xfail(strict=True, reason="K-910")
 def test_invalid_arguments(lunar, build, kwargs):
     with pytest.raises(ValueError, match=next(iter(kwargs))):
         build(**kwargs)
 
 
-@pytest.mark.xfail(strict=True, reason="K-035")
 def test_swin_defaults(lunar):
     for name in ("depths", "num_heads"):
         assert isinstance(signature(vision.Swin).parameters[name].default, tuple)
@@ -103,7 +97,6 @@ def _swin_count(swin):
     (vision.DeiTBase, 87_338_192),
     (vision.DeiTSmall, 22_050_664),
 ])
-@pytest.mark.xfail(strict=True, reason="K-908")
 def test_vit_count(lunar, build, count):
     vit = build().vit
     assert vit.img_size == 224 and vit.patch_emb.patch_size == 16
@@ -111,24 +104,18 @@ def test_vit_count(lunar, build, count):
 
 
 @pytest.mark.parametrize("build,count", [(vision.SwinSmall, 49_606_258), (vision.SwinBase, 87_768_224)])
-@pytest.mark.xfail(strict=True, reason="K-527")
 def test_swin_count(lunar, build, count):
     assert _swin_count(build().swin) == count
 
 
-@pytest.mark.xfail(strict=True, reason="K-525")
 def test_swin_patch_bias(lunar):
     assert _swin_count(vision.Swin().swin) == 28_288_354
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("build,count", [
-    pytest.param(vision.DeiTTiny, 5_717_416,
-                 marks=pytest.mark.xfail(strict=True, reason="K-908"),
-                 ),
-    pytest.param(vision.SwinTiny, 28_288_354,
-                 marks=pytest.mark.xfail(strict=True, reason="K-527"),
-                 ),
+    pytest.param(vision.DeiTTiny, 5_717_416),
+    pytest.param(vision.SwinTiny, 28_288_354),
 ])
 def test_imagenet(lunar, build, count):
     backend.set_dtype("float32")
@@ -140,7 +127,6 @@ def test_imagenet(lunar, build, count):
 
 
 # K-528 follows K-527.
-@pytest.mark.xfail(strict=True, reason="K-527")
 def test_swin_tiny_size(lunar):
     model = vision.SwinTiny()
     with pytest.raises(ValueError, match=r"192x192.*stage 1.*grid 48x48.*window_size=7.*multiple of 224.*224x224"):
@@ -174,12 +160,8 @@ def _reference(vit, x, w, distill):
 
 # K-908 follows the duplicate keyword error in VIT_B16.
 @pytest.mark.parametrize("build", [
-    pytest.param(vision.VIT_B16,
-                 marks=pytest.mark.xfail(strict=True, reason="K-910"),
-                 ),
-    pytest.param(vision.DeiT,
-                 marks=pytest.mark.xfail(strict=True, reason="K-908"),
-                 ),
+    pytest.param(vision.VIT_B16),
+    pytest.param(vision.DeiT),
 ])
 @pytest.mark.parametrize("distill", [False, True])
 def test_vit_torch(lunar, build, distill):
@@ -206,7 +188,6 @@ def test_vit_torch(lunar, build, distill):
     np.testing.assert_allclose(predict(model, x).data, expected.numpy(), rtol=1e-10, atol=1e-11)
 
 
-@pytest.mark.xfail(strict=True, reason="K-910")
 def test_vit_options(lunar):
     model = vision.VIT_B16(**_TINY, use_output_head=False, enc_share_weights=True,
                            bias=False, patch_norm=True, patch_bias=False, pos_mode="none")

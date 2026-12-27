@@ -165,7 +165,7 @@ class BaseRegularizer(Stateful):
                     continue
 
             is_bias = name.rsplit(".", 1)[-1] in {
-                "b", "bias", "bxh", "bhh", "bi", "bf", "bo", "bg",
+                "b", "bias", "bq", "bk", "bv", "bxh", "bhh", "bi", "bf", "bo", "bg",
                 "ubi", "ubf", "ubo", "ubg",
                 "bz_ih", "br_ih", "bh_ih", "bz_hh", "br_hh", "bh_hh",
             } or p is getattr(layer, "b", None)
@@ -186,8 +186,9 @@ class BaseRegularizer(Stateful):
 
         Global penalties skip decay_exempt parameters and layers. Biases are
         identified by the layer's b attribute or the final parameter name
-        (b, bias or a recurrent gate bias such as bxh, bi or bz_ih), regardless
-        of rank. Explicit local penalties still apply to these exclusions.
+        (b, bias, attention offsets bq, bk, bv and bo, or recurrent gate
+        biases such as bxh, bi and bz_ih), regardless of rank. Explicit
+        local penalties still apply to these exclusions.
         In override mode parameter settings take precedence over layer settings,
         then global settings. Additive mode sums all applicable penalties.
         """

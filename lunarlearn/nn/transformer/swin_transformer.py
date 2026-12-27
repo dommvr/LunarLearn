@@ -1,6 +1,6 @@
 from lunarlearn.nn.container import ModuleList
 from lunarlearn.nn.layers import BaseLayer, ConvPatchEmbedding, Dropout, PatchMerging, LayerNorm, Dense
-from lunarlearn.nn.transformer.swin_block import SwinBlock
+from lunarlearn.nn.transformer.swin_block import SwinBlock, _swin_norm
 from lunarlearn.core import Tensor, ops
 
 
@@ -23,7 +23,8 @@ class SwinTransformer(BaseLayer):
         Dropout retention probability after patch embedding.
     norm_layer : class or None, default=LayerNorm
         Block and final normalization. None keeps LayerNorm in the blocks
-        and disables the final normalization.
+        and disables the final normalization. RMSNorm uses the current
+        stage width. Other factories are called without arguments.
     use_head : bool, default=True
         Project mean token features to class logits.
     patch_bias : bool, default=False
@@ -32,13 +33,13 @@ class SwinTransformer(BaseLayer):
     Raises
     ------
     ValueError
-        If either side of any stage grid is smaller than window_size
-        or is not a multiple of it.
+        If either image side is not a positive multiple of
+        patch_size * window_size * 2**(len(depths) - 1).
 
     Notes
     -----
-    The patch grid is halved along both axes after each merge, rounding
-    up. Following Liu et al. (2021) and the authors' implementation in
+    Each merge halves the patch grid along both axes, without padding.
+    Following Liu et al. (2021) and the authors' implementation in
     microsoft/Swin-Transformer, alternating blocks shift by half a window
     only when both grid sides exceed the window side. All stages use the
     configured window size, including after a change in image resolution.
@@ -71,7 +72,8 @@ class SwinTransformer(BaseLayer):
         self.dropout = Dropout(keep_prob)
         self.layers = None
 
-        self.norm = norm_layer() if norm_layer is not None else None
+        final_dim = embed_dim * 2 ** (self.num_layers - 1)
+        self.norm = _swin_norm(norm_layer, final_dim) if norm_layer is not None else None
         self.norm_layer = norm_layer if norm_layer is not None else LayerNorm
 
         self.head = None
@@ -103,8 +105,35 @@ class SwinTransformer(BaseLayer):
                 self.layers.append(PatchMerging((H, W), dim))
                 H, W = (H + 1) // 2, (W + 1) // 2
 
+    def _check_image_size(self, height, width):
+        # Each merge doubles the number of pixels represented by a token.
+        patch = self.patch_embed.patch_size
+        multiple = patch * self.window_size * 2 ** (self.num_layers - 1)
+        if all(side > 0 and side % multiple == 0 for side in (height, width)):
+            return
+
+        # Reconstruct the first failing grid, including PatchMerging's
+        # rounding on odd sides, without allocating invalid stages.
+        h, w = height // patch, width // patch
+        for stage in range(1, self.num_layers + 1):
+            if (height % patch or width % patch or not h or not w
+                    or h % self.window_size or w % self.window_size):
+                break
+            if stage < self.num_layers:
+                h, w = (h + 1) // 2, (w + 1) // 2
+
+        def neighbors(side):
+            lower = max(multiple, side // multiple * multiple)
+            return [lower, lower + multiple] if side > lower else [lower]
+
+        choices = ", ".join(f"{a}x{b}" for a in neighbors(height) for b in neighbors(width))
+        raise ValueError(f"Image {height}x{width} is incompatible with stage {stage}, grid {h}x{w}, "
+                         f"window_size={self.window_size}. Each side must be a positive multiple of {multiple}. "
+                         f"Try {choices}.")
+
     def forward(self, x: Tensor) -> Tensor:
         """Map (B, C, H, W) to (B, n_classes) or (B, final_width) without a head."""
+        self._check_image_size(*x.shape[-2:])
         if self.layers is None:
             self.initialize(x.shape)
         else:

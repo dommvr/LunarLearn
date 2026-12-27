@@ -1,8 +1,17 @@
 from lunarlearn.nn.container import ModuleList
 from lunarlearn.nn.layers import BaseLayer, Dense, LayerNorm
+from lunarlearn.nn.layers.rmsnorm import RMSNorm
+from lunarlearn.nn.transformer._norm import _make_norm
 from lunarlearn.nn.transformer.attention import WindowAttention
 from lunarlearn.nn.transformer.utils.masks import _window_partition, get_shifted_window_mask
 from lunarlearn.core import Tensor, ops
+
+
+def _swin_norm(norm_layer, dim):
+    """Pass width to RMSNorm and preserve Swin's no-argument norm factories."""
+    if isinstance(norm_layer, type) and issubclass(norm_layer, RMSNorm):
+        return _make_norm(norm_layer, dim)
+    return norm_layer()
 
 
 class SwinBlock(BaseLayer):
@@ -15,7 +24,8 @@ class SwinBlock(BaseLayer):
     window_size, shift_size : int, defaults 7 and 0
         Window side and cyclic shift along both grid axes, in tokens.
     norm_layer : class, default=LayerNorm
-        Normalization used before each residual branch.
+        Normalization used before each residual branch. RMSNorm takes
+        the token width. Other factories are called without arguments.
     mlp_ratio : float, default=4.0
         Hidden width as a multiple of dim.
 
@@ -40,9 +50,9 @@ class SwinBlock(BaseLayer):
         self.window_size = window_size
         self.shift_size = shift_size
 
-        self.norm1 = norm_layer()
+        self.norm1 = _swin_norm(norm_layer, dim)
         self.attn = WindowAttention(dim, num_heads, window_size)
-        self.norm2 = norm_layer()
+        self.norm2 = _swin_norm(norm_layer, dim)
         self.mlp = ModuleList([Dense(int(dim * mlp_ratio), activation="gelu"), Dense(dim)])
 
     _window_partition = staticmethod(_window_partition)
