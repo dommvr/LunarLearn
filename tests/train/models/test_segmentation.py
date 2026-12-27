@@ -20,7 +20,6 @@ from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 from tests.train.models.zoo_checks import check_devices, check_restore, check_training, image, predict
 
-pytestmark = pytest.mark.xfail(strict=True, reason="K-901")
 MODES = ("bilinear", "transpose")
 SMALL = [
     pytest.param(partial(UNet, filters=4, depth=2, mode=mode), (3, 1, 8, 12), id=mode)
