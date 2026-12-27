@@ -557,6 +557,30 @@ def test_zero_variance_of_gaussian_nb(lunar, request, dtype, device):
     assert np.isfinite(_as_numpy(model.predict_proba(X.tolist()))).all()
 
 
+@pytest.mark.xfail(strict=True, reason="K-939")
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_zero_variance_of_gaussian_nb_for_many_constants(lunar, request, dtype, device):
+    # The sum of n equal numbers divided by n often differs from the number by one rounding step,
+    # depending on the number, on n and on the device. One data set can miss this, 300 cannot.
+    _use(lunar, request, device, dtype)
+    rng = np.random.default_rng(939)
+    wrong = []
+    for i in range(300):
+        counts = rng.integers(2, 60, size=3)
+        codes = rng.permutation(np.repeat([0, 1, 2], counts))
+        X = 10 ** rng.uniform(-3, 3) * rng.normal(size=(len(codes), 3))
+        X[codes == 1, 0] = X[0, 0]  # constant in one class
+        X[:, 1] = X[:3, 1][codes]  # constant in every class
+        model = _fit(_build("naive_bayes.GaussianNB", eps=0.0), X, codes)
+        var = _as_numpy(model.var_)
+        assert (var[[0, 2], 0] > 0).all() and (var[:, 2] > 0).all()
+        constant = [var[1, 0], *var[:, 1]]
+        if np.any(constant):
+            wrong.append((i, counts.tolist(), constant))
+    assert not wrong, f"{len(wrong)} of 300 data sets have a variance above 0, first: {wrong[0]}"
+
+
 # ======================================================
 # Checks and guards that only special data reach
 # ======================================================
