@@ -48,7 +48,6 @@ def test_devices(lunar, gpu):
 
 
 @pytest.mark.parametrize("classes,anchors", [(0, 3), (True, 1)])
-@pytest.mark.xfail(strict=True, reason="K-960")
 def test_invalid_counts(lunar, classes, anchors):
     with pytest.raises(ValueError):
         yolo.YOLOv3(classes, anchors)
@@ -70,7 +69,6 @@ def test_scales(lunar, small_first):
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="K-959")
 def test_coco(lunar):
     backend.set_dtype("float32")
     model = yolo.YOLOv3(80)
@@ -80,7 +78,6 @@ def test_coco(lunar):
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="K-891")
 def test_overfit_shapes(lunar):
     # Mean IoU including misses for data seeds 17, 18, 19 was .935, .854, .759.
     samples = make_shapes_detection(16, 16, max_objects=1, shape_scale=(.3, .45),

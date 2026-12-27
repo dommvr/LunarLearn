@@ -15,8 +15,18 @@ def yolo_decode(pred: Tensor,
     anchors: (A, 2) w,h in pixels (input image scale)
     stride: downsample factor (e.g. 8, 16, 32)
     img_size: (img_h, img_w)
+
+    Returns clipped xyxy boxes (B, AHW, 4), object probabilities (B, AHW)
+    and independent class probabilities (B, AHW, num_classes).
+    Centers are stride * (cell + sigmoid(offset)), sizes are anchor * exp(log_size).
     """
-    xp = backend.xp
+    boxes, obj, cls = _decode_logits(pred, anchors, num_classes, stride, img_size)
+    return boxes, ops.sigmoid(obj), ops.sigmoid(cls)
+
+
+def _decode_logits(pred, anchors, num_classes, stride, img_size):
+    """Decode and clip boxes, retaining raw logits for stable cross-entropy."""
+    xp = backend.get_array_module(pred.data)
     B, C, H, W = pred.shape
     img_h, img_w = img_size
     A = len(anchors)
@@ -57,12 +67,11 @@ def yolo_decode(pred: Tensor,
     boxes = ops.stack([x1, y1, x2, y2], axis=-1)  # (B, A, H, W, 4)
     boxes = boxes.reshape(B, A * H * W, 4)
 
-    obj_scores = ops.sigmoid(to).reshape(B, A * H * W)
-    cls_scores = ops.sigmoid(tcls)
-    cls_scores = cls_scores.transpose(0, 1, 3, 4, 2)          # (B, A, H, W, C)
-    cls_scores = cls_scores.reshape(B, A * H * W, num_classes)
+    obj_logits = to.reshape(B, A * H * W)
+    cls_logits = tcls.transpose(0, 1, 3, 4, 2)          # (B, A, H, W, C)
+    cls_logits = cls_logits.reshape(B, A * H * W, num_classes)
 
-    return boxes, obj_scores, cls_scores
+    return boxes, obj_logits, cls_logits
 
 
 def wh_iou(box_wh, anchors_wh, eps=1e-7):
@@ -70,8 +79,11 @@ def wh_iou(box_wh, anchors_wh, eps=1e-7):
     IoU between a single box (w,h) and multiple anchors (A,2), ignoring center.
     box_wh: (2,)  [w, h]
     anchors_wh: (A,2)
+    Return (A,) intersection / (union + eps). NaN raises ValueError.
     """
-    xp = backend.xp
+    xp = backend.get_array_module(box_wh, anchors_wh)
+    if xp.isnan(box_wh).any() or xp.isnan(anchors_wh).any():
+        raise ValueError("Box and anchor dimensions must not contain NaN")
     w, h = box_wh[0], box_wh[1]
 
     inter_w = xp.minimum(w, anchors_wh[:, 0])
@@ -145,6 +157,8 @@ def build_targets_per_scale(gt_batch,
         if gt is None or gt.size == 0:
             continue
 
+        if xp.isnan(gt).any():
+            raise ValueError("Ground truth must not contain NaN")
         # gt: (N, 5) -> [cls, cx, cy, w, h]
         for n in range(gt.shape[0]):
             cls = int(gt[n, 0])
@@ -205,7 +219,8 @@ def build_targets_per_scale(gt_batch,
             t_s[b, a, i, j, 3] = x2
             t_s[b, a, i, j, 4] = y2
 
-            # class one-hot
+            # The last box in a cell owns the whole target, including its class.
+            t_s[b, a, i, j, 5:] = 0
             if 0 <= cls < num_classes:
                 t_s[b, a, i, j, 5 + cls] = 1.0
 
@@ -355,9 +370,11 @@ def _decode_boxes(anchors, deltas):
 def box_iou_xyxy(boxes1, boxes2, eps=1e-7):
     """
     boxes1: (N,4), boxes2: (M,4)
-    Returns IoU matrix (N,M)
+    Return (N,M) intersection / (union + eps). NaN raises ValueError.
     """
-    xp = backend.xp
+    xp = backend.get_array_module(boxes1, boxes2)
+    if xp.isnan(boxes1).any() or xp.isnan(boxes2).any():
+        raise ValueError("Box coordinates must not contain NaN")
     if boxes1.shape[0] == 0 or boxes2.shape[0] == 0:
         return xp.zeros((boxes1.shape[0], boxes2.shape[0]), dtype=backend.DTYPE)
 
@@ -394,11 +411,13 @@ def nms_xyxy(boxes, scores, iou_thresh):
     Returns:
         keep_indices: xp.ndarray of kept indices
     """
-    xp = backend.xp
+    xp = backend.get_array_module(boxes, scores)
+    if xp.isnan(boxes).any():
+        raise ValueError("Box coordinates must not contain NaN")
     if boxes.shape[0] == 0:
         return xp.array([], dtype=xp.int64)
 
-    order = xp.argsort(scores)[::-1]
+    order = xp.argsort(scores, kind="stable")[::-1]
     keep = []
 
     while order.size > 0:

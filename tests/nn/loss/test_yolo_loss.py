@@ -11,7 +11,7 @@ from tests.helpers import assert_close_torch, check_grad
 
 
 @pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
-@pytest.mark.parametrize("empty", [pytest.param(False, marks=pytest.mark.xfail(strict=True, reason="K-891")), True])
+@pytest.mark.parametrize("empty", [False, True])
 def test_multiscale_components(lunar, device, empty):
     if device == "gpu":
         backend.use_gpu(warmup=False)
@@ -43,7 +43,6 @@ def test_multiscale_components(lunar, device, empty):
 
 
 @pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
-@pytest.mark.xfail(strict=True, reason="K-891")
 def test_wrong_saturated_logits(lunar, device):
     if device == "gpu":
         backend.use_gpu(warmup=False)

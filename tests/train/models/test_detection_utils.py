@@ -35,7 +35,6 @@ def test_fractional_iou(xp):
 
 
 @pytest.mark.parametrize("operation", ["box", "wh", "nms", "targets"])
-@pytest.mark.xfail(strict=True, reason="K-956")
 def test_nan(xp, operation):
     bad = xp.array([[0, 0, np.nan, 2]])
     with pytest.raises(ValueError):
@@ -71,9 +70,7 @@ def test_nms_order_and_threshold(xp):
         np.testing.assert_array_equal(result, expected)
 
 
-def test_random_nms(xp, request):
-    if xp is np:
-        request.node.add_marker(pytest.mark.xfail(strict=True, reason="K-957"))
+def test_random_nms(xp):
     rng = np.random.default_rng(42)
     for _ in range(200):
         n = rng.integers(3, 23)
@@ -108,7 +105,6 @@ def test_targets_and_decode(xp):
     np.testing.assert_allclose(host(cls.data)[0, 9], [.25, .5])
 
 
-@pytest.mark.xfail(strict=True, reason="K-958")
 def test_last_box_replaces_class(xp):
     gt = xp.array([[1, 1, 1, 2, 2], [0, 2, 2, 2, 2]])
     target, = build_targets_per_scale([gt], [xp.array([[2, 2]])], [4], 2, (4, 4))
