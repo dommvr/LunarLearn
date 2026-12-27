@@ -95,7 +95,9 @@ class AveragePool1D(BaseLayer):
         self.initialize(A_prev.shape[1:])
         self.m = A_prev.shape[0]
         f = self.pool_size
-        padded = ops.pad(A_prev, ((0, 0), (0, 0), *self.pad))
+        padded = A_prev
+        if any(map(any, self.pad)):  # Zero widths would only copy the input.
+            padded = ops.pad(A_prev, ((0, 0), (0, 0), *self.pad))
         cols = ops.im2col(padded, f, self.strides)  # (C * f, L_out * N)
 
         # Each channel occupies f consecutive rows. Batch varies fastest in columns.
