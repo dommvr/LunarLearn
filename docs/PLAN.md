@@ -527,15 +527,15 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.5 | T+N | ResNet, ResNeXt, RegNet | liczby parametrów i kształty z torchvision, bloki wobec torch | K-233, K-304, K-490–K-494, K-907, Z-101 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.6 | F | `ceil_mode` w poolingu, `kernel_5x5` w Inception V1, GoogLeNet według torchvision (D-103) | torch, 6 624 904 parametrów | K-502–K-504, Z-104 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.7 | T+N | EfficientNet, ConvNeXt, MobileNetV2, VGG, AlexNet | liczby parametrów z torchvision, bloki wobec torch | K-546, K-906, K-908 (ConvNeXt), Z-118 | Codex · high, C: Claude Code · high (opcjonalny) |
-| F7.8 | T+N | ViT-B/16, DeiT, Swin | liczby parametrów z torchvision i timm, blok wobec torch | K-035, K-525, K-527, K-528, K-908 (ViT, DeiT), K-910 (vision), Z-107, Z-108 | Codex · high, C: Claude Code · high (opcjonalny) |
-| F7.9 | T, N | GPT-2, LLaMA, BERT, T5 i jedno wspólne `generate` | torch, liczby parametrów, generowanie bez cache | K-269, K-417, K-470, K-648, K-888–K-890, K-909 (wyjście), K-910 (`Embedding`), Z-087 | Codex · high, C: Claude Code · high |
+| F7.8 | T+N | ViT-B/16, DeiT, Swin | liczby parametrów z torchvision i timm, blok wobec torch | K-035, K-525, K-527, K-528, K-908 (ViT, DeiT), K-910 (vision), K-922, K-924, Z-107, Z-108, Z-260 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F7.9 | T, N | GPT-2, LLaMA, BERT, T5 i jedno wspólne `generate` | torch, liczby parametrów, generowanie bez cache | K-269, K-417, K-470, K-648, K-888–K-890, K-909 (wyjście), K-910 (`Embedding`), K-926, Z-087, Z-262 | Codex · high, C: Claude Code · high |
 | F7.10 | R | Krótki punkt kontrolny w środku fazy: ResNet-18 na CIFAR-10 i mały GPT-2 do L3, zaległe M2, M3 i pełne `pytest -m gpu`, pomiary Z-170 i Z-176 | progi L3 z promptu | Z-170, Z-176 | Claude Code · xhigh, pod RTX 4090 |
 | F7.11 | T+N | U-Net i DeepLabV3+ | kształty, torch dla bloków, IoU na danych syntetycznych | K-901 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.12 | T+N | DDPM: harmonogram, średnia rozkładu a posteriori, próbkowanie, trening 2D z EMA | wzory z publikacji, rozkład próbek | K-902, K-903 | Codex · high, C: Claude Code · high |
 | F7.13 | T, N | GAN: modele, `GAN.step`, EMA, AMP, kary drugiego rzędu jako `NotImplementedError` | pętla torch, mieszanina gaussów | K-255, K-256, K-894–K-897, Z-066 | Codex · high, C: Claude Code · high |
 | F7.14 | T+N | Detekcja: ramki, NMS i cele na hoście, `YOLOLoss`, YOLOv3 | wzory, prosta pętla NMS, torch BCE z logitami | K-891, Z-191 | Codex · high, C: Claude Code · high |
 | F7.15 | T, N | Faster R-CNN: kotwice, RPN, `RoIAlign` z gradientem, inferencja (trening w F8) | wzór RoIAlign, ręczne ramki, gradient numeryczny | K-892, K-893 | Codex · high, C: Claude Code · high |
-| F7.16 | T, N | Finetuning: LoRA, BitFit, adaptery, prompty. Pomiar kroku z zamrożonym trzonem (D-126) | wzór LoRA, torch, niezmienność zamrożonych wag | K-898–K-900, Z-184 | Codex · high, C: Claude Code · high |
+| F7.16 | T, N | Finetuning: LoRA, BitFit, adaptery, prompty. Pomiar kroku z zamrożonym trzonem (D-126) | wzór LoRA, torch, niezmienność zamrożonych wag | K-898–K-900, K-923, K-925, Z-184 | Codex · high, C: Claude Code · high |
 | F7.17 | T+N | CLIP, DINO, `ConvLSTMClassifier`, skrypty `examples/train_*.py` | torch, wzory z publikacji | K-026, K-904, K-905 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.18 | R | Punkt kontrolny F7 → rozpisanie F8 | | | Claude Code · xhigh, pod RTX 4090 |
 
@@ -1311,8 +1311,9 @@ Oprócz punktów szablonu sprawdź:
 **Agent · effort:** Codex · high
 
 ```text
-Zadanie F7.8 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-106, D-107, D-203, D-204, K-035, K-525, K-527, K-528, K-908, K-910, Z-107 i Z-108. Wymaga F7.4.
-Zakres testów: tests/train/models/, tests/nn/transformer/ (Swin). Zakres naprawy: lunarlearn/train/models/vision/vit_b16.py, deit.py, swin.py i lunarlearn/nn/transformer/swin_transformer.py (tylko K-528).
+Zadanie F7.8 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-106, D-107, D-203, D-204, K-035, K-525, K-527, K-528, K-908, K-910, K-922, K-924, Z-107, Z-108 i D-213. Wymaga F7.4.
+Zakres testów: tests/train/models/, tests/nn/transformer/ (Swin), tests/nn/regularizers/ (K-922). Zakres naprawy: lunarlearn/train/models/vision/vit_b16.py, deit.py, swin.py, lunarlearn/nn/transformer/swin_transformer.py (K-528 i K-924), swin_block.py (tylko K-924)
+i lunarlearn/nn/regularizers/base_regularizer.py (tylko K-922).
 
 COMMIT 1 — testy. Wspólny zestaw z F7.5 oraz:
 1. Liczba parametrów dla 224×224 i 1000 klas: ViT-B/16 i DeiT-B 86 567 656, DeiT-B z tokenem destylacji 87 338 192, DeiT-Ti 5 717 416, DeiT-S 22 050 664 (timm), Swin-T 28 288 354, Swin-S 49 606 258, Swin-B 87 768 224 (torchvision). DeiT-Ti i Swin-T przez utworzenie, większe wzorem albo `slow`.
@@ -1320,13 +1321,17 @@ COMMIT 1 — testy. Wspólny zestaw z F7.5 oraz:
    Wynik modeli zoo: dziś `VIT_B16` i `DeiT` zwracają krotkę (logity, None). Bez destylacji mają zwracać same logity (D-203 pkt 1). Z tokenem destylacji w treningu para (logity klasy, logity destylacji), a w `eval()` ich średnia (Touvron i in. 2021). `VisionTransformer` dalej zwraca parę.
 3. Swin: K-528. `SwinTransformer(patch_size=2, embed_dim=8, depths=(2, 2), num_heads=(2, 4), window_size=4)` na 8×8 i 12×12 (wymagana wielokrotność 16) oraz `SwinTiny()` na 192×192 (wielokrotność 224) dają ValueError z rozmiarem obrazu, etapem, siatką, oknem, wielokrotnością i najbliższymi poprawnymi rozmiarami.
    `SwinTiny()` działa bez argumentów (K-527), forward na 224×224 (`slow`, ok. 2,5 s na CPU w float32).
+4. K-922: globalna kara L1 i L2 na `MultiHeadAttention(bias=True)` z niezerowymi biasami liczy tylko Wq, Wk, Wv i Wo (wartość i gradient wobec torch), jak `test_recurrent_biases`. To samo dla małego ViT: bez biasów attention, łatek i Dense.
+5. K-924: `SwinTransformer(norm_layer=RMSNorm)` z dwoma etapami: forward, niezerowy gradient każdej skali i odczyt do nowego modelu. Szerokość normy rośnie z etapem. `norm_layer=None` i własna klasa normy działają jak dziś.
 
 COMMIT 2 — naprawa.
 - K-908: w ViT i DeiT `bias=True`, `patch_bias=True`, bez normy po łatkach i `norm_position="pre"`. Swin z `patch_bias=True`.
 - Z destylacją `VisionTransformer` ma dwie końcowe normy (`cls_head` i `dist_head`), a DeiT jedną wspólną, stąd 2·d_model parametrów za dużo. Jeśli wspólna norma zmieniłaby format stanu bez destylacji, zatrzymaj się i opisz warianty.
 - K-527: `patch_size=4` domyślnie. K-035: krotki. K-910: ValueError zamiast `assert`, docstringi z publikacją. Dalsze argumenty `**kwargs` przechodzą do `VisionTransformer`.
 - K-528: kontrola na początku `SwinTransformer.forward`. Każdy bok musi być wielokrotnością `patch_size·window_size·2^(etapy−1)`. Błąd w `SwinBlock.forward` zostaje dla bezpośredniego użycia bloku.
-Kontrola czułości: norma po gałęzi, brak ostatniej normy, brak biasu łatek, dodatkowa norma łatek, token klasy na końcu, wielokrotność bez 2^(etapy−1), kontrola tylko wysokości obrazu.
+- K-922 (Z-260): dopisz `bq`, `bk` i `bv` do nazw biasów w `BaseRegularizer._regularizers` i do docstringu `__call__`. `bo` już tam jest.
+- K-924 (Z-261): `SwinBlock` i `SwinTransformer` tworzą `RMSNorm` przez `_make_norm` z F7.4, z szerokością swojego etapu. Domyślny Swin bitowo bez zmian. `_make_norm` podaje innym klasom `axis=-1`, a Swin dziś tworzy normę bez argumentów: klasa normy bez argumentu `axis` ma działać dalej.
+Kontrola czułości: norma po gałęzi, brak ostatniej normy, brak biasu łatek, dodatkowa norma łatek, token klasy na końcu, wielokrotność bez 2^(etapy−1), kontrola tylko wysokości obrazu, brak `bk` na liście biasów, szerokość normy z pierwszego etapu.
 ```
 
 ##### F7.8-C — przegląd krzyżowy (opcjonalny)
@@ -1349,8 +1354,8 @@ Oprócz punktów szablonu sprawdź:
 **Agent · effort:** Codex · high
 
 ```text
-Zadanie F7.9 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-203 (pkt 1, 2, 6), D-204, K-269, K-417, K-470, K-648, K-888–K-890, K-909, K-910 i Z-087. Wymaga F7.2 i F7.4.
-Zakres: lunarlearn/train/models/nlp/ i błąd typu w lunarlearn/nn/layers/embedding.py (K-910) → tests/train/models/test_nlp.py, test_generate.py, tests/nn/layers/.
+Zadanie F7.9 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-203 (pkt 1, 2, 6), D-204, K-269, K-417, K-470, K-648, K-888–K-890, K-909, K-910, K-926, Z-087, Z-262 i D-213. Wymaga F7.2 i F7.4.
+Zakres: lunarlearn/train/models/nlp/, błąd typu w lunarlearn/nn/layers/embedding.py (K-910) i uwaga krzyżowa w `DecoderBlock` (K-926) → tests/train/models/test_nlp.py, test_generate.py, tests/nn/layers/, tests/nn/transformer/.
 
 1. Wspólny zestaw z F7.5 dla GPT2, LLaMA, BERT i T5 w małych konfiguracjach. Domyślny wynik GPT2, LLaMA i T5 to same logity (N, T, V), a krotka `(logits, attn, cache)` tylko przy `use_cache=True` albo `return_attn=True`.
    BERT: obie głowy → słownik `mlm_logits` i `nsp_logits`, jedna głowa → same jej logity, bez głów albo `return_hidden=True` → stany ukryte (N, T, d_model).
@@ -1365,7 +1370,9 @@ Zakres: lunarlearn/train/models/nlp/ i błąd typu w lunarlearn/nn/layers/embedd
    - tryb `train`/`eval` wraca także po wyjątku i przerwanym generatorze, bez grafu gradientu. Przekroczenie `max_len` → ValueError przed pętlą. `temperature` ≤ 0, `top_p` poza (0, 1], `top_k` < 1 → ValueError.
 6. Trening L3 (`slow`): mały GPT-2 na sekwencjach z `make_copy_task`, dokładność ≥ 0,95 na nowych danych, potem `generate` odtwarza cel.
 7. K-910: `Embedding` z tablicą NumPy albo CuPy daje czytelny błąd z radą `Tensor(ids, dtype=int64)` albo ją przyjmuje, jak inne warstwy: ustal z sąsiednich plików.
-Kontrola czułości: cała sekwencja przy cache, pozycje od 0 przy cache, suma top-p ostro większa, sortowanie rosnące, tokeny po `eos`, brak powrotu trybu, projekcja BERT z kopią wagi, dodatkowa warstwa Dense w głowie LLaMA, biasy w LLaMA, norma po gałęzi w GPT-2.
+8. K-926: `Transformer` z dwoma stosami i `attention=CausalScaledDotProductAttention`. Uwaga krzyżowa widzi całe źródło (oprócz paddingu): wynik i gradienty `DecoderBlock` wobec torch, zmiana ostatniego tokenu źródła zmienia logity pierwszej pozycji celu, a dekodowanie z cache po 1 i po 3 tokeny daje wynik pełnego forwardu. Uwaga własna dekodera zostaje przyczynowa.
+9. Z-262: `CausalScaledDotProductAttention` z cache wobec torch dla kroku po jednym tokenie i po kilka, z paddingiem w kluczach i bez, na CPU i GPU. Te testy przechodzą już dziś i chronią optymalizację z F7.9N.
+Kontrola czułości: cała sekwencja przy cache, pozycje od 0 przy cache, suma top-p ostro większa, sortowanie rosnące, tokeny po `eos`, brak powrotu trybu, projekcja BERT z kopią wagi, dodatkowa warstwa Dense w głowie LLaMA, biasy w LLaMA, norma po gałęzi w GPT-2, a na dzisiejszym kernelu: brak maski przyczynowej dla kilku tokenów naraz i pominięty padding przy jednym tokenie.
 ```
 
 #### F7.9N — naprawa modeli NLP i `generate` (N)
@@ -1374,13 +1381,17 @@ Kontrola czułości: cała sekwencja przy cache, pozycje od 0 przy cache, suma t
 
 ```text
 Zadanie F7.9N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F7” w §6.
-Napraw: K-269, K-417, K-470, K-648, K-888 (część LLaMA), K-889, K-890, K-909 (wyjście modeli), K-910 (`Embedding`) i pozostałe K z xfaili F7.9. Kontrakt: D-203 i prompt F7.9. Zakres zmian: lunarlearn/train/models/nlp/ i komunikat w lunarlearn/nn/layers/embedding.py:58.
+Napraw: K-269, K-417, K-470, K-648, K-888 (część LLaMA), K-889, K-890, K-909 (wyjście modeli), K-910 (`Embedding`), K-926 i pozostałe K z xfaili F7.9. Kontrakt: D-203, D-213 i prompt F7.9. Zakres zmian: lunarlearn/train/models/nlp/, komunikat w lunarlearn/nn/layers/embedding.py:58, lunarlearn/nn/transformer/decoder_block.py (K-926)
+i lunarlearn/nn/transformer/attention/causal_scaled_dot_product_attention.py (Z-262).
 - Jedna implementacja `generate` w prywatnym module `train/models/nlp/_generation.py`, której używają GPT2, LLaMA i T5. Wzorem jest generowanie z cache w `examples/03_char_gpt.py`. Próbkowanie na tablicy hosta w NumPy: jeden odczyt logitów ostatniej pozycji na krok, bez `Tensor.__setitem__` (K-648).
 - `pad_idx`, `cache` i `use_cache` podawane po nazwie (K-417). GPT-2: `norm_position="pre"`, `final_norm=True`, `output_bias=False`, `bias=True`. LLaMA: `norm=RMSNorm`, `ff_activation="swiglu"`, `final_norm=True`, `tie_weights=False`, `output_bias=False`, bez dodatkowej warstwy głowy (argumenty z F7.4).
 - BERT (K-269, K-889): stany ukryte bierz z `Transformer.encoder`, bez projekcji na słownik. Projekcja MLM liczy h @ W.T z tym samym parametrem embeddingu, z własnym biasem, także po zapisie i odczycie przed pierwszym forwardem.
 - T5 (K-890): `BaseLayer.__call__` wymaga pozycyjnego wejścia. `generate`: `int64` na wejściu dekodera, trzy wartości z `Transformer.decoder`, projekcja jak w `Transformer.forward`, enkoder liczony raz. `T53B` i `T511B` mają w publikacji 32 i 128 głów po 128 wymiarów, czego `MultiHeadAttention` nie obsługuje: docstring opisuje to odstępstwo.
+- K-926: gdy `attention` jest `CausalScaledDotProductAttention` albo jej podklasą, `DecoderBlock` tworzy `cross_attn` ze zwykłym `ScaledDotProductAttention`. Maska przyczynowa dotyczy tylko pozycji celu, a źródło jest znane w całości (Vaswani i in. 2017). Opisz to w docstringu `DecoderBlock` i `Transformer`. Inne kernele bez zmian.
 - Zmiana domyślnego wyniku z krotki na logity to zmiana publicznego API (D-203): opisz ją w docstringach i sprawdź użycia w `examples/`.
 Optymalizacja (AGENTS.md §6.1a), osobny commit: zmierz `generate` 200 tokenów małego GPT-2 z cache na CPU i GTX 1060 i liczbę odczytów hosta na krok (ma być jeden).
+Z-262, osobny commit `F7.9N: speed up …`: `CausalScaledDotProductAttention` nie tworzy maski przyczynowej, gdy S ≤ start_pos + 1, bo każde zapytanie widzi wtedy wszystkie klucze. Maska paddingu dalej działa. Zmierz przez `scripts/compare.py` 8 tokenów po prefiksie 1024 w samym `MultiHeadAttention`
+(F7.4-C, i5-4460: 9 ms przed F7.4, 40 ms po) i krok całego `Transformer`, na CPU i GTX 1060. Wyniki bitowo bez zmian.
 ```
 
 ##### F7.9N-C — przegląd krzyżowy (zalecany)
@@ -1638,7 +1649,7 @@ Oprócz punktów szablonu sprawdź:
 **Agent · effort:** Codex · high
 
 ```text
-Zadanie F7.16 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-081, D-126, D-203 (pkt 4 i 5), D-204, K-898–K-900 i Z-184.
+Zadanie F7.16 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-081, D-126, D-203 (pkt 4 i 5), D-204, D-213, K-898–K-900, K-923, K-925 i Z-184.
 Zakres: lunarlearn/train/finetuning/ → tests/train/finetuning/. `Head` i `add_head` (puste) usuwa F7.16N, więc ich nie testuj.
 
 1. Wspólne dla `apply_lora`, `apply_bitfit`, `add_adapter` i `add_prompt`:
@@ -1649,11 +1660,12 @@ Zakres: lunarlearn/train/finetuning/ → tests/train/finetuning/. `Head` i `add_
    - `target_modules` bez trafień → ValueError z listą nazw. Modele: MLP, mały GPT-2, BERT i ViT.
 2. LoRA (Hu i in. 2021): W + (α/r)·B·A, B = 0 i A losowe na starcie, wobec tego samego w torch: wynik, gradienty A i B, 5 kroków SGD. Oba układy wag `Dense` i wspólna waga embeddingu.
    K-900: dropout LoRA działa na wejście gałęzi, tylko w treningu. Dziś działa też w `eval()` (błąd po odczycie 0,44 zamiast 0). Rank ≤ 0 albo większy niż mniejszy wymiar → ValueError. Scalenie wag, jeśli API je ma.
-3. BitFit: uczą się tylko biasy, także w normach, jeśli nazywają się `b`. Model bez biasów → ValueError.
+   K-923: dla niezerowego B `forward(x)` jest równy `x @ to_compute()` w układzie attention (x·W) i odpowiednio w układzie `Dense`. Sprawdź też `MultiHeadAttention` z GQA (`Wk` i `Wv` niekwadratowe, dziś ValueError), z biasem i bez. Przy B = 0 i kwadratowych wagach błędu nie widać.
+3. BitFit: uczą się tylko biasy: `b` (także w normach) oraz `bq`, `bk`, `bv` i `bo` w attention (K-925, dziś zamrożone), a także biasy warstw rekurencyjnych. Model bez biasów → ValueError.
 4. Adapter (Houlsby i in. 2019, K-898): wokół attention zwracającej krotkę i `FeedForward`, projekcja w górę zerowa na starcie, argumenty (maska, cache) przechodzą do warstwy.
 5. Prompt (K-898): m uczonych wektorów przed embeddingami każdego wiersza partii, wynik (N, m + T, V) albo z odciętym prefiksem według docstringu, maska paddingu i maska przyczynowa z prefiksem, pozycje. Ustal zachowanie z docstringu i publikacji (Lester i in. 2021) i zapisz je w STATUS.md.
 6. Trening L3 (`slow`): mały model wytrenowany na zadaniu A, potem LoRA na zadaniu B: dokładność na B ≥ 0,95 poziomu pełnego finetuningu przy ≤ 15% uczonych parametrów, a wagi bazowe bez zmian.
-Kontrola czułości: B losowe na starcie, brak α/r, dropout w `eval()`, zamrożenie przez `requires_grad`, pominięte zamrożenie norm, LoRA na leniwym modelu po cichu, prefiks w jednym wierszu partii, adapter bez skrótu.
+Kontrola czułości: B losowe na starcie, brak α/r, dropout w `eval()`, zamrożenie przez `requires_grad`, pominięte zamrożenie norm, LoRA na leniwym modelu po cichu, prefiks w jednym wierszu partii, adapter bez skrótu, transponowane B·A w attention, BitFit bez `bk`.
 ```
 
 #### F7.16N — naprawa finetuningu i pomiar D-126 (N)
@@ -1662,9 +1674,11 @@ Kontrola czułości: B losowe na starcie, brak α/r, dropout w `eval()`, zamroż
 
 ```text
 Zadanie F7.16N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F7” w §6.
-Napraw: K-898–K-900 i pozostałe K z xfaili F7.16. Kontrakt: D-203, D-204 i prompt F7.16. Zakres zmian: lunarlearn/train/finetuning/.
+Napraw: K-898–K-900, K-923, K-925 i pozostałe K z xfaili F7.16. Kontrakt: D-203, D-204, D-213 i prompt F7.16. Zakres zmian: lunarlearn/train/finetuning/.
 - Jeden pomocnik sprawdza, że model ma już wagi, i zamraża przez `Module.freeze()`. Wymiana warstw przez istniejące `get_submodule` i `setattr`.
 - K-900: warstwa zna tryb (`training`), a `ops.dropout` dostaje go jawnie. `named_parameters` i `parameters` mają podpis jak w `Module`. Układ mnożenia według układu wagi warstwy (`transpose_weight`).
+- K-923: dla wagi W o kształcie (wejście, wyjście) w attention poprawka to `(x @ B) @ A`, z B (wejście, r) i A (r, wyjście), zgodnie z `to_compute`. Losowe jest A, a B zerowe.
+- K-925: BitFit rozpoznaje biasy po tych samych nazwach co `BaseRegularizer`. Jeśli wspólna lista wymaga zmiany w `nn/regularizers/base_regularizer.py`, zrób ją bez zmiany działania kar.
 - K-898: adapter rozpakowuje krotkę attention i zwraca ją w tym samym kształcie, `up` ma wagi i bias równe zero. `add_prompt` iteruje po `named_parameters()` jako parach, a prefiks jest powielany na partię.
 - Usuń `Head` i `add_head` razem z `head.py` i eksportem (D-204). To puste klasy bez działania, więc nikt nie mógł ich używać.
 - Parametry nie mogą losować inaczej na CPU i GPU niż reszta biblioteki: użyj inicjalizatorów z `nn/initializations`.
@@ -1957,3 +1971,4 @@ Commit: "W{n}: ...".
 | 2026-12-26 | F7.0a: Z-253. W szkicu F8 małe T+N dla loaderów tekstu: 20 Newsgroups czytane z archiwum, pomiar IMDB i K-913. | Właściciel przyjął Z-253 (D-205). Loader działa poprawnie, a wolne jest tylko pierwsze wywołanie, więc nie blokuje F7. |
 | 2026-12-26 | F7.2-C: Z-256 i Z-257. Nowe F7.2a (T+N) między F7.2 a F7.3: `IoU` i `DiceCoefficient` w `Trainer`, `ignore_index` straty jako `int`. Zależność i metryka `IoU` w prompcie F7.11. | Właściciel przyjął obie propozycje (D-209). K-916 to regresja z F7.2, a F7.11 trenuje segmentację przez `Trainer`. |
 | 2026-12-27 | F7.3-C: Z-258 i Z-259. Nowe F7.3a (T+N) między F7.3 a F7.4: poprawna średnia `ModelEMA` na GPU, `u` ze `SpectralNorm`, komunikat i docstring, szybsza aktualizacja na CPU. Zależności F7.10, F7.12 i F7.13 od F7.3a. | Właściciel przyjął obie propozycje (D-211). K-918 daje na GPU złą średnią przy domyślnym `decay`, a F7.10 trenuje GPT-2 z `ModelEMA` na podzie. |
+| 2026-12-27 | F7.4-C: Z-260–Z-262. F7.8: K-922 (biasy attention poza karą) i K-924 (Swin z `RMSNorm`). F7.9 i F7.9N: K-926 (zwykły kernel w uwadze krzyżowej) i szybsze dekodowanie kernelem przyczynowym. F7.16 i F7.16N: K-923 (LoRA w attention) i K-925 (BitFit). Bez nowych zadań i zmian kolejności. | Właściciel przyjął propozycje przeglądu F7.4-C (D-213). |
