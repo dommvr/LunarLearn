@@ -195,8 +195,9 @@ class Runner:
 
     def environment(self, root):
         """Environment of a test process: the copy comes first on the import path."""
-        return devtools.one_blas_thread({**os.environ, "PYTHONPATH": str(root), "PYTHONDONTWRITEBYTECODE": "1",
-                                         "MUTATE_ORIGIN": str(root / "origin.txt")})
+        env = {**devtools.with_kernel_cache(), "PYTHONPATH": str(root), "PYTHONDONTWRITEBYTECODE": "1",
+               "MUTATE_ORIGIN": str(root / "origin.txt")}
+        return devtools.one_blas_thread(env)
 
     def import_error(self, root, modules):
         """Import the modules from the copy. Return an error text or None."""

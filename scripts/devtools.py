@@ -125,6 +125,23 @@ def running(tool, conflicts):
             own.unlink(missing_ok=True)
 
 
+def with_kernel_cache(env=None):
+    """Return an environment in which CuPy can save its compiled kernels.
+
+    The Codex sandbox may read ~/.cupy but not write to it. On Windows Python's
+    tempfile answers a refused write with another file name, practically forever,
+    so a GPU test would hang at its first new kernel. The directory next to the
+    logs is writable for everyone and stays between runs, so kernels are compiled
+    once. A CUPY_CACHE_DIR that is already set wins.
+    """
+    env = dict(os.environ if env is None else env)
+    if not env.get("CUPY_CACHE_DIR"):
+        cache = Path(tempfile.gettempdir()) / "lunarlearn-tools" / "cupy_cache"
+        cache.mkdir(parents=True, exist_ok=True)
+        env["CUPY_CACHE_DIR"] = str(cache)
+    return env
+
+
 def one_blas_thread(env=None):
     """Return an environment with one BLAS thread, for processes that share the CPU."""
     names = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")

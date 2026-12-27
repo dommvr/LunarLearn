@@ -159,7 +159,12 @@ Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarl
 - `python scripts/context.py status:1/intro plan:F7.1 plan:5.1 --refs` albo `K-829..K-834` wypisuje całe sekcje i wpisy zamiast szukania numerów linii.
 - `python scripts/compare.py HEAD przypadki.py [--device gpu]` mierzy czas i zgodność bitową (§6.1a), najwyżej 5 min. Uruchom w tle, z przypadkami po 1–50 ms. Nic innego nie może wtedy działać.
 - Z dużych dokumentów czytaj wskazane fragmenty, ale zmienianą funkcję i jej wywołania w całości.
-- Niezależne odczyty i wyszukiwania wysyłaj równolegle. Na przebieg w tle czekaj na powiadomienie, nie w pętli `sleep`.
+- Niezależne odczyty i wyszukiwania wysyłaj równolegle. Claude Code: na przebieg w tle czekaj na powiadomienie, nie w pętli `sleep`.
+- **Codex: czekanie na procesy (D-238).** Nie dostajesz powiadomienia o końcu procesu, a każde sprawdzenie wysyła cały kontekst od nowa. Najpierw zrób całą pracę, która nie zależy od wyniku.
+  Potem czekaj jednym długim wywołaniem: `wait` z `yield_time_ms` od 120000 do 300000 albo puste `write_stdin` z `yield_time_ms` 300000. Oba wracają wcześniej, gdy proces się skończy.
+  Nie sprawdzaj postępu krótkimi `wait` ani przez `Get-Process`, `nvidia-smi` i podgląd logów. Przyczyny szukaj dopiero, gdy proces wyraźnie przekroczy swój typowy czas.
+- Testy GPU uruchamiaj przez `check.py` i `mutate.py`: ustawiają `CUPY_CACHE_DIR` na zapisywalny katalog `<temp>/lunarlearn-tools/cupy_cache`. W sandboksie Codexa domyślny `~/.cupy` jest tylko do odczytu
+  i CuPy zawiesza się przy zapisie pierwszego nowego kernela. Przy bezpośrednim `pytest`, sondzie albo `compare.py --device gpu` ustaw tę zmienną sam.
 - Nie powtarzaj testów, jeśli od ostatniego przebiegu nie zmienił się kod, testy ani skrypty. Commit samych dokumentów korzysta z ostatniego przebiegu.
 - Gdy skrypt zawiedzie albo wynik budzi wątpliwości, użyj zwykłego polecenia (np. `pytest`) i zgłoś problem w raporcie.
 
@@ -187,6 +192,8 @@ Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarl
 7. Struktura `tests/` odzwierciedla pakiet: `lunarlearn/nn/layers/dense.py` → `tests/nn/layers/test_dense.py`.
    Dla dużych rodzin (110 operacji, optymalizatory, schedulery) używaj testów tabelarycznych
    (`pytest.mark.parametrize` po rejestrze specyfikacji).
+   Przed utworzeniem pliku testów sprawdź, czy ta nazwa już istnieje (`rg --files tests -g test_nazwa.py`). Jeśli tak, katalog nowego pliku musi mieć `__init__.py`.
+   Inaczej pytest zgłosi `import file mismatch`, ale dopiero w pełnej kontroli (D-238).
 8. Test, który nie przechodzi z powodu znanego, jeszcze nienaprawionego problemu, oznacz
    `@pytest.mark.xfail(strict=True, reason="K-0xx")` **tylko w zadaniu typu T** i dopisz problem do STATUS.md.
    `strict=True` sprawia, że po naprawie test „zaświeci się” i trzeba będzie usunąć xfail.
