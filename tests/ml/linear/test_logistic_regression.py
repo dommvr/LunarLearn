@@ -89,7 +89,7 @@ def test_weights_match_sklearn(lunar, n_classes):
 
 
 @pytest.mark.parametrize("n_classes", [2, 3])
-@pytest.mark.parametrize("C", [0.0, -1.0])
+@pytest.mark.parametrize("C", [0.0, pytest.param(-1.0, marks=pytest.mark.slow)])
 def test_non_positive_C_turns_the_penalty_off(lunar, C, n_classes):
     # The classes overlap, so the likelihood alone has a minimum with finite weights.
     X, y = _data(n_classes)

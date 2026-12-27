@@ -302,6 +302,7 @@ def test_qa_conditional_distribution(task, monkeypatch):
         assert abs(count - len(samples) * p) < 5 * np.sqrt(len(samples) * p * (1 - p))
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("task", ["who_more", "who_less"])
 def test_qa_distribution_of_the_extreme(task, monkeypatch):
     """With 5 people and the limit 2, 5 * 1**4 tuples have the maximum 1 and 5 * 2**4 the maximum 2."""

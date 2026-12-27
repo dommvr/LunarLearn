@@ -44,6 +44,7 @@ def test_training(lunar):
     check_training(_build, (2, 3, SIZE, SIZE), 5)
 
 
+@pytest.mark.slow
 def test_restore(lunar):
     # The comparison is bitwise in any dtype, and float32 halves the time.
     backend.set_dtype("float32")

@@ -346,7 +346,7 @@ def test_mixed_precision_can_be_enabled_in_config(tmp_path):
     _assert_success(result)
 
 
-@pytest.mark.parametrize("config", [None, "missing.yaml"])
+@pytest.mark.parametrize("config", [None, pytest.param("missing.yaml", marks=pytest.mark.slow)])
 def test_import_has_no_stdout(tmp_path, config):
     result = _run("import lunarlearn.core", tmp_path, config, block_cupy=False)
 

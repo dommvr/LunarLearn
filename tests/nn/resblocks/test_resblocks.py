@@ -416,7 +416,7 @@ def test_block_count(lunar, cls, kwargs, c, formula, total):
 
 @pytest.mark.parametrize("cls,depths,expansion,total", [
     (BasicResBlock, (2, 2, 2, 2), 1, 11_689_512),
-    (BottleneckResBlock, (3, 4, 6, 3), 4, 25_557_032),
+    pytest.param(BottleneckResBlock, (3, 4, 6, 3), 4, 25_557_032, marks=pytest.mark.slow),
 ])
 def test_resnet_count(lunar, cls, depths, expansion, total):
     count = 7 * 7 * 3 * 64 + 2 * 64

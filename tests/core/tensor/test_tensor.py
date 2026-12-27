@@ -726,6 +726,7 @@ def test_backward_does_not_mutate_shared_output_gradient(lunar):
     assert_close_torch(upstream, ref_upstream)
 
 
+@pytest.mark.slow
 def test_accumulation_order_is_deterministic_across_processes(lunar):
     # Cancellation makes different accumulation orders observable at float64 precision.
     script = """
