@@ -363,3 +363,245 @@ def test_training_without_proposals(lunar):
     with patch.object(model.rpn, "forward", return_value=([np.empty((0, 4))], None)):
         with pytest.raises(NotImplementedError, match="F8"):
             model(zoo.image(1, 3, 8, 8), [(8, 8)], targets=targets)
+
+
+# F7.15N-C: cases that the tests above did not separate.
+class CellMeans(Module):
+    """Average each 8x8 block, so a feature cell covers exactly its own pixels."""
+    def forward(self, images):
+        n, _, h, w = images.shape
+        return images[:, :1].reshape(n, 1, h // 8, 8, w // 8, 8).mean(axis=(3, 5))
+
+
+def rectangle_detector():
+    """Detect a bright 24x24 square: the RPN fires on its middle cell, both stages move the box."""
+    model = FasterRCNN(CellMeans(), 1, 3, (16,), (1,), 8, (3, 3))
+    model.eval()
+    model.rpn.post_nms_topk = 1
+    model.rpn.head(zoo.image(1, 1, 3, 3))
+    model.head(zoo.image(1, 1, 3, 3))
+    for p in model.parameters():
+        p.data.fill(0)
+
+    def fill(array, values):
+        array[...] = backend.xp.asarray(values, dtype=array.dtype).reshape(array.shape)
+
+    rpn, head = model.rpn.head, model.head
+    # The 3x3 sum is 9 only over the middle cell. The bias leaves one positive logit.
+    rpn.conv.W.data.fill(1)
+    rpn.objectness.W.data.fill(1)
+    fill(rpn.objectness.b.data, [-7.5])
+    # The 16 pixel anchor becomes a 20 pixel proposal, moved right by 2 and up by 2.
+    fill(rpn.bbox_deltas.b.data, [2/16, -2/16, np.log(20/16), np.log(20/16)])
+    # The head moves it back and grows it to 24 pixels, for class 2 only.
+    fill(head.bbox_pred.b.data, [0]*8 + [-2/20, 2/20, np.log(24/20), np.log(24/20)])
+    # Logit 2 is the pooled value of the middle bin, well inside the square, times 6.
+    head.fc1.W.data[0, 4] = head.fc2.W.data[0, 0] = 1
+    head.cls_score.W.data[2, 0] = 6
+    fill(head.cls_score.b.data, [0, -9, 0])
+    return model
+
+
+def detect_rectangles():
+    # The second image is padded: only its top left 40x56 pixels are valid.
+    corners, shapes = [(40, 16), (24, 8)], [(64, 96), (40, 56)]
+    images = np.zeros((2, 3, 64, 96), dtype=np.dtype(backend.DTYPE))
+    for image, (x, y) in zip(images, corners, strict=True):
+        image[:, y:y+24, x:x+24] = 1
+    with backend.no_grad():
+        results = rectangle_detector()(Tensor(backend.xp.asarray(images)), shapes)
+    weights = np.exp([0, -9, 6])
+    for result, (x, y) in zip(results, corners, strict=True):
+        assert_detections(result, [[x, y, x+24, y+24]], [2], weights[2:] / weights.sum())
+
+
+def test_known_rectangle(lunar):
+    detect_rectangles()
+
+
+@pytest.mark.gpu
+def test_known_rectangle_gpu(lunar, gpu):
+    backend.use_gpu(warmup=False)
+    backend.set_dtype("float32")
+    detect_rectangles()
+
+
+def test_rpn_clips_to_each_image(lunar):
+    rpn = RegionProposalNetwork(1, (40,), (1,), nms_thresh=1)
+    rpn.eval()
+    with patch.object(rpn.head, "forward", return_value=(Tensor(np.zeros((2, 1, 1, 1))),
+                                                         Tensor(np.zeros((2, 4, 1, 1))))):
+        first, second = rpn(zoo.image(2, 1, 1, 1), [(20, 26), (11, 15)])
+    # A 40 pixel anchor around (8, 8) spans -12..28.
+    np.testing.assert_array_equal(first, [[0, 0, 25, 19]])
+    np.testing.assert_array_equal(second, [[0, 0, 14, 10]])
+
+
+def test_final_boxes_clip_to_each_image(lunar):
+    boxes = np.array([[-5., -5, 50, 50]])
+    results = utils._rcnn_inference(Tensor(np.array([[0., 5], [0, 5]])), Tensor(np.zeros((2, 8))),
+                                    [boxes, boxes], [(20, 26), (11, 15)])
+    np.testing.assert_array_equal(results[0]["boxes"], [[0, 0, 25, 19]])
+    np.testing.assert_array_equal(results[1]["boxes"], [[0, 0, 14, 10]])
+
+
+def test_rpn_ties_before_nms(lunar):
+    # Equal scores: the limit keeps larger indices, the order that nms_xyxy documents.
+    rpn = RegionProposalNetwork(1, (4,), (1,), pre_nms_topk=2)
+    boxes, = proposals(rpn, np.zeros((1, 1, 1, 4)), np.zeros((1, 4, 1, 4)))
+    np.testing.assert_array_equal(boxes[:, 0], [54, 38])
+
+
+def test_small_boxes_do_not_use_up_the_limit(lunar):
+    # The best cell gives a box below the minimum size, so the second one takes the only slot.
+    rpn = RegionProposalNetwork(1, (4,), (1,), pre_nms_topk=1, min_box_size=3)
+    deltas = np.zeros((1, 4, 1, 2))
+    deltas[0, 2:, 0, 0] = -2
+    boxes, = proposals(rpn, np.array([[[[5., 1.]]]]), deltas)
+    np.testing.assert_array_equal(boxes, [[22, 6, 26, 10]])
+
+
+def test_rpn_nms_threshold(lunar):
+    # The second box moves 15 pixels onto the first: IoU 3/5.
+    deltas = np.zeros((1, 4, 1, 2))
+    deltas[0, 0, 0, 1] = -15 / 4
+    for threshold, count in [(.5, 1), (.65, 2)]:
+        rpn = RegionProposalNetwork(1, (4,), (1,), nms_thresh=threshold)
+        boxes, = proposals(rpn, np.array([[[[2., 1.]]]]), deltas)
+        assert len(boxes) == count
+
+
+def test_roi_blocks(lunar):
+    # 2048 channels and 7x7 bins take 784 KiB per region in float64, so 13 regions need two blocks.
+    boxes = np.random.uniform(0, 6, (13, 2, 2))
+    boxes.sort(axis=1)
+    boxes = boxes.reshape(-1, 4)
+    row = np.random.randn(2, 1, 3, 4)
+    feature = Tensor(np.repeat(row, 2048, axis=1), requires_grad=True)
+    # The first block ends inside the second image.
+    split = [boxes[:7], boxes[7:]]
+    outputs = RoIAlign((7, 7), .5)(feature, split)
+    for actual, image, group in zip(outputs, row, split, strict=True):
+        expected = roi_reference(image, group, (7, 7), .5, 1)
+        for channel in (0, 2047):
+            np.testing.assert_allclose(actual.data[:, channel], expected[:, 0])
+    ops.concatenate(outputs, axis=0).sum().backward()
+    np.testing.assert_allclose(feature.grad.sum(axis=(1, 2, 3)), [7*49*2048, 6*49*2048])
+
+
+def test_nan_rpn_scores(lunar):
+    # The size filter drops every box, so NMS never sees the scores.
+    rpn = RegionProposalNetwork(1, (4,), (1,), min_box_size=5)
+    with pytest.raises(ValueError, match="NaN"):
+        proposals(rpn, np.array([[[[1., np.nan, 2.]]]]), np.zeros((1, 4, 1, 3)))
+
+
+def test_nan_rpn_deltas(lunar):
+    rpn = RegionProposalNetwork(1, (4,), (1,))
+    with pytest.raises(ValueError, match="NaN"):
+        proposals(rpn, np.zeros((1, 1, 1, 1)), np.full((1, 4, 1, 1), np.nan))
+
+
+def test_nan_and_length_of_rois(lunar):
+    layer = RoIAlign((1, 1))
+    with pytest.raises(ValueError, match="NaN"):
+        layer(zoo.image(1, 1, 3, 3), [np.array([[0, 0, np.nan, 2]])])
+    with pytest.raises(ValueError, match="2 arrays"):
+        layer(zoo.image(2, 1, 3, 3), [np.array([[0., 0, 1, 2]])])
+
+
+@pytest.mark.parametrize("bad", ["logits", "deltas"])
+def test_nan_head_outputs(lunar, bad):
+    # Class 2 stays below the score threshold, so only an explicit check sees its offsets.
+    values = {"logits": np.array([[0., 9, -9]]), "deltas": np.zeros((1, 12))}
+    values[bad][0, -1] = np.nan
+    with pytest.raises(ValueError, match="NaN"):
+        utils._rcnn_inference(Tensor(values["logits"]), Tensor(values["deltas"]),
+                              [np.array([[0., 0, 4, 4]])], [(8, 8)])
+
+
+@pytest.mark.parametrize("build", [
+    lambda: RegionProposalNetwork(2, nms_thresh=1.5), lambda: RegionProposalNetwork(2, nms_thresh=np.nan),
+    lambda: RegionProposalNetwork(2, min_box_size=-1), lambda: RegionProposalNetwork(2, post_nms_topk=0),
+    lambda: RoIAlign(spatial_scale=0), lambda: RoIAlign(spatial_scale=np.inf),
+    lambda: RoIAlign(sampling_ratio=0), lambda: FastRCNNHead(2, 3, hidden_dim=0),
+])
+def test_invalid_limits(lunar, build):
+    with pytest.raises(ValueError):
+        build()
+
+
+def test_rpn_training_deferred(lunar):
+    with pytest.raises(NotImplementedError, match="F8"):
+        RegionProposalNetwork(1)(zoo.image(1, 1, 1, 1), (16, 16), targets=[])
+
+
+def test_published_defaults(lunar):
+    # Ren et al. (2015): 6000 and 1000 proposals, IoU 0.7. Detectron: score 0.05, IoU 0.5, 100 boxes.
+    rpn = RegionProposalNetwork(1)
+    assert (rpn.pre_nms_topk, rpn.post_nms_topk, rpn.nms_thresh) == (6000, 1000, .7)
+    # 120 separate boxes of class 1, then pairs around both thresholds.
+    grid = np.array([[20.*(i % 12), 20.*(i // 12), 20.*(i % 12) + 10, 20.*(i // 12) + 10] for i in range(120)])
+
+    def count(boxes, probability):
+        logits = np.tile(np.log([1 - probability, probability]), (len(boxes), 1))
+        result, = utils._rcnn_inference(Tensor(logits), Tensor(np.zeros((len(boxes), 8))), [boxes], [(300, 300)])
+        return len(result["scores"])
+
+    assert count(grid, .9) == 100
+    assert (count(grid[:1], .06), count(grid[:1], .04)) == (1, 0)
+    # Shifts of 3 and 4 pixels in 10 give IoU 7/13 and 6/14.
+    assert (count(grid[:1] + [[0, 0, 0, 0], [3, 0, 3, 0]], .9), count(grid[:1] + [[0, 0, 0, 0], [4, 0, 4, 0]], .9)) == (1, 2)
+
+
+@pytest.mark.gpu
+def test_input_device_over_backend(lunar, gpu):
+    """Arrays stay on the device of the input after the backend switches."""
+    backend.use_gpu(warmup=False)
+    backend.set_dtype("float32")
+    feature = zoo.image(1, 1, 2, 3)
+    scores, deltas = Tensor(gpu.zeros((1, 1, 2, 3), "f4")), Tensor(gpu.zeros((1, 4, 2, 3), "f4"))
+    logits, offsets = Tensor(gpu.asarray([[0, 5]], "f4")), Tensor(gpu.zeros((1, 8), "f4"))
+    box = gpu.asarray([[0, 0, 4, 4]], "f4")
+    rpn = RegionProposalNetwork(1, (4,), (1,))
+    layer = RoIAlign((2, 2))
+    backend.use_cpu()
+    with patch.object(rpn.head, "forward", return_value=(scores, deltas)):
+        boxes, = rpn(feature, (32, 48))
+    assert backend.device_of(boxes) == "gpu" and len(boxes) == 6
+    assert layer(feature, [box])[0].device == "gpu"
+    result, = utils._rcnn_inference(logits, offsets, [box], [(8, 8)])
+    assert {backend.device_of(value) for value in result.values()} == {"gpu"}
+
+    on_host = zoo.image(1, 1, 2, 3)
+    backend.use_gpu(warmup=False)
+    assert layer(on_host, [np.array([[0, 0, 4, 4]], dtype="f4")])[0].device == "cpu"
+
+
+def test_growth_limit(lunar):
+    # Sides grow at most by 1000/16, as in torchvision's BoxCoder. Shrinking is not limited.
+    boxes = utils._decode_boxes(np.array([[0., 0, 2, 4]] * 2), np.array([[0, 0, 9, 9], [0, 0, -9, -9.]]))
+    np.testing.assert_allclose(boxes[:, 2:] - boxes[:, :2], [[125, 250], [2*np.exp(-9), 4*np.exp(-9)]], rtol=1e-9)
+
+
+def test_heads_against_torch(lunar):
+    def weights(layer):
+        # Convolution kernels carry a leading group axis: (1, out, in, h, w).
+        W = layer.W.data
+        return [torch.from_numpy(W[0] if W.ndim == 5 else W), torch.from_numpy(layer.b.data.reshape(-1))]
+
+    x = zoo.image(4, 4, 2, 3)
+    source = torch.from_numpy(x.data)
+    head = RPNHead(5, 2)
+    outputs = head(x)
+    hidden = F.relu(F.conv2d(source, *weights(head.conv), padding=1))
+    for actual, layer in zip(outputs, [head.objectness, head.bbox_deltas], strict=True):
+        np.testing.assert_allclose(actual.data, F.conv2d(hidden, *weights(layer)).numpy(), atol=1e-12)
+
+    head = FastRCNNHead(4, 3, 2, 3, 6)
+    outputs = head(x)
+    hidden = source.flatten(1)
+    for layer in (head.fc1, head.fc2):
+        hidden = F.relu(F.linear(hidden, *weights(layer)))
+    for actual, layer in zip(outputs, [head.cls_score, head.bbox_pred], strict=True):
+        np.testing.assert_allclose(actual.data, F.linear(hidden, *weights(layer)).numpy(), atol=1e-12)
