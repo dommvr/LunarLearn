@@ -2,7 +2,7 @@ from lunarlearn.nn.layers import BaseLayer, LayerNorm
 from lunarlearn.nn.transformer._norm import _make_norm
 from lunarlearn.nn.transformer.multihead_attention import MultiHeadAttention
 from lunarlearn.nn.transformer.feedforward import FeedForward
-from lunarlearn.nn.transformer.attention import ScaledDotProductAttention
+from lunarlearn.nn.transformer.attention import CausalScaledDotProductAttention, ScaledDotProductAttention
 from lunarlearn.core import Tensor
 
 
@@ -24,7 +24,10 @@ class DecoderBlock(BaseLayer):
     ff_activation : str, default="relu"
         Hidden activation.
     attention, norm : class, default=ScaledDotProductAttention, LayerNorm
-        Attention kernel and normalization layer.
+        Attention kernel and normalization layer. With
+        CausalScaledDotProductAttention or its subclass, cross-attention uses
+        ScaledDotProductAttention. The causal mask hides later target
+        positions, but the source is known in full (Vaswani et al., 2017).
     norm_position : str, default="post"
         Use norm(x + s * f(x)) or, for "pre", x + s * f(norm(x)).
     res_scale : float, default=1.0
@@ -60,7 +63,10 @@ class DecoderBlock(BaseLayer):
         super().__init__(trainable=True)
         self.self_attn = MultiHeadAttention(d_model, n_heads, n_kv_heads, attention, pos_mode,
                                             att1_keep_prob, max_len=max_len, bias=bias)
-        self.cross_attn = MultiHeadAttention(d_model, n_heads, n_kv_heads, attention, pos_mode,
+        # Every target position may read the whole source, so a causal kernel must not cut it.
+        causal = isinstance(attention, type) and issubclass(attention, CausalScaledDotProductAttention)
+        cross_attention = ScaledDotProductAttention if causal else attention
+        self.cross_attn = MultiHeadAttention(d_model, n_heads, n_kv_heads, cross_attention, pos_mode,
                                              att2_keep_prob, bias=bias)
 
         self.norm1 = _make_norm(norm, d_model)

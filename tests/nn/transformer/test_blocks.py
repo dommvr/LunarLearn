@@ -243,7 +243,6 @@ def test_block_relative_max_len(lunar, block, max_len, width):
     assert mha.attention.rel_bias.shape == (2, width)
 
 
-@pytest.mark.xfail(strict=True, reason="K-926")
 @pytest.mark.parametrize("position", ["pre", "post"])
 @pytest.mark.parametrize("padded", [False, True])
 def test_causal_kernel_cross_attention(device, position, padded):

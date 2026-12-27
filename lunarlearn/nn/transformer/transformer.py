@@ -35,7 +35,10 @@ class Transformer(BaseLayer):
     keep_prob : float, default=1.0
         Dropout keep probability.
     attention, norm : class, default=ScaledDotProductAttention, LayerNorm
-        Attention kernel and normalization layer.
+        Attention kernel and normalization layer. A causal kernel applies to
+        self-attention only: cross-attention then uses
+        ScaledDotProductAttention, because the source is known in full
+        (Vaswani et al., 2017).
     norm_position : str, default="post"
         Normalize before ("pre") or after ("post") each residual branch.
     enc_share_weights, use_output_head : bool, default=False

@@ -26,19 +26,6 @@ _BUILD = {
 _PROMPT = [[3, 5, 1, 9], [4, 1, 1, 2], [7, 12, 6, 16]]
 
 
-def _xfail(problem):
-    return pytest.mark.xfail(strict=True, reason=problem)
-
-
-def _kinds(problem):
-    """Mark the decoders with the problem that stops their test first and T5 with K-890."""
-    return [pytest.param(kind, marks=_xfail("K-890" if kind == "t5" else problem)) for kind in _BUILD]
-
-
-# K-909 (tuples) stops the tests that start with the reference loop, and K-417 (always
-# a generator, other arguments) those that start with generate. Then follow K-470 (the
-# whole sequence with a cache) and K-648 (item assignment in top-p sampling).
-
 def _ids(values):
     return Tensor(np.asarray(values), dtype=backend.xp.int64)
 
@@ -107,7 +94,7 @@ def calls(monkeypatch):
 # Tokens
 # ------------------------------------------------------------------
 
-@pytest.mark.parametrize("kind", _kinds("K-909"))
+@pytest.mark.parametrize("kind", _BUILD)
 @pytest.mark.parametrize("cached", [True, False])
 def test_greedy(lunar, calls, kind, cached):
     model = _model(kind)
@@ -129,7 +116,6 @@ def test_greedy(lunar, calls, kind, cached):
         assert lengths == ([4] + [1] * 6 if cached else list(range(4, 11)))
 
 
-@_xfail("K-417")
 def test_defaults(lunar):
     model = _BUILD["gpt2"](max_len=60, n_layers=1)
     out = model.generate(_ids([[3, 5]]))
@@ -138,7 +124,6 @@ def test_defaults(lunar):
     assert model.generate(_ids([[3, 5]])).shape == (1, 51)
 
 
-@_xfail("K-890")
 def test_decoder_start(lunar):
     model = _model("t5")
     out = model.generate(_ids(_PROMPT), max_new_tokens=5, decoder_start_id=11)
@@ -146,7 +131,7 @@ def test_decoder_start(lunar):
     assert (out.data[:, 0] == 11).all()
 
 
-@pytest.mark.parametrize("kind", _kinds("K-417"))
+@pytest.mark.parametrize("kind", _BUILD)
 def test_sampling(lunar, kind):
     model = _model(kind)
     options = dict(do_sample=True, temperature=3.0, top_k=5, top_p=0.9)
@@ -173,7 +158,7 @@ def test_sampling(lunar, kind):
         np.testing.assert_array_equal(tokens, outputs[0])
 
 
-@pytest.mark.parametrize("kind", _kinds("K-417"))
+@pytest.mark.parametrize("kind", _BUILD)
 def test_stream(lunar, calls, kind):
     model = _model(kind)
     whole = model.generate(_ids(_PROMPT), max_new_tokens=5)
@@ -209,7 +194,6 @@ def _expected(scores, temperature, top_k, top_p):
     return probs
 
 
-@_xfail("K-909")
 @pytest.mark.parametrize("temperature,top_k,top_p,size", [
     (1.0, None, 1.0, V),
     (2.0, None, 1.0, V),
@@ -238,7 +222,6 @@ def test_distribution(lunar, temperature, top_k, top_p, size):
     assert (np.abs(counts / n - expected) <= margin).all()
 
 
-@_xfail("K-417")
 @pytest.mark.parametrize("top_p,size", [(0.25, 1), (0.5, 2), (0.75, 3), (0.76, 4), (1.0, 4)])
 def test_nucleus_boundary(lunar, top_p, size):
     # Zero weights give four probabilities of exactly 1/4, so their sums reach top_p exactly.
@@ -250,7 +233,7 @@ def test_nucleus_boundary(lunar, top_p, size):
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("kind", _kinds("K-417"))
+@pytest.mark.parametrize("kind", _BUILD)
 @pytest.mark.parametrize("sample", [False, True])
 def test_same_tokens_on_gpu(lunar, gpu, kind, sample):
     model = _model(kind)
@@ -273,7 +256,7 @@ def test_same_tokens_on_gpu(lunar, gpu, kind, sample):
 # End of sequence and padding
 # ------------------------------------------------------------------
 
-@pytest.mark.parametrize("kind", _kinds("K-909"))
+@pytest.mark.parametrize("kind", _BUILD)
 @pytest.mark.parametrize("cached", [True, False])
 @pytest.mark.parametrize("pad", [None, 0])
 def test_end_of_sequence(lunar, calls, kind, cached, pad):
@@ -298,7 +281,6 @@ def test_end_of_sequence(lunar, calls, kind, cached, pad):
         assert len(calls) == new + (kind == "t5")
 
 
-@_xfail("K-417")
 @pytest.mark.parametrize("cached", [True, False])
 def test_left_padding(lunar, cached):
     prompts = [[3, 5, 1, 9], [4, 2], [7]]
@@ -315,7 +297,6 @@ def test_left_padding(lunar, cached):
         np.testing.assert_array_equal(row[-7:], alone[-7:])
 
 
-@_xfail("K-890")
 @pytest.mark.parametrize("cached", [True, False])
 def test_source_padding(lunar, cached):
     model = _model("t5")
@@ -334,7 +315,7 @@ def _modes(model):
     return [module.training for module in model.modules()]
 
 
-@pytest.mark.parametrize("kind", _kinds("K-417"))
+@pytest.mark.parametrize("kind", _BUILD)
 @pytest.mark.parametrize("training", [True, False])
 def test_mode_is_restored(lunar, monkeypatch, kind, training):
     model, ids = _model(kind), _ids(_PROMPT)
@@ -370,7 +351,7 @@ def _run(model, stream, **options):
     return list(out) if stream else out
 
 
-@pytest.mark.parametrize("kind", _kinds("K-417"))
+@pytest.mark.parametrize("kind", _BUILD)
 @pytest.mark.parametrize("stream", [False, True])
 def test_length_limit(lunar, calls, kind, stream):
     model, ids = _model(kind), _ids(_PROMPT)
@@ -384,7 +365,7 @@ def test_length_limit(lunar, calls, kind, stream):
     assert not calls
 
 
-@pytest.mark.parametrize("kind", _kinds("K-417"))
+@pytest.mark.parametrize("kind", _BUILD)
 @pytest.mark.parametrize("name,value", [
     ("temperature", 0), ("temperature", -1.0), ("top_p", 0), ("top_p", 1.1), ("top_p", -0.2), ("top_k", 0), ("top_k", -3),
 ])
@@ -401,7 +382,6 @@ def test_invalid_arguments(lunar, calls, kind, name, value):
 # Training
 # ------------------------------------------------------------------
 
-@_xfail("K-909")
 @pytest.mark.slow
 def test_gpt2_learns_to_copy(lunar):
     backend.set_dtype("float32")

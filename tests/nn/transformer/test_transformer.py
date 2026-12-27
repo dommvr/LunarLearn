@@ -308,7 +308,6 @@ def test_transformer_relative_max_len(lunar, decoder_only, shared):
         np.testing.assert_array_equal(fresh(*args)[0].data, model(*args)[0].data)
 
 
-@pytest.mark.xfail(strict=True, reason="K-926")
 @pytest.mark.parametrize("ops_backend", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)], indirect=True)
 def test_causal_kernel_source(ops_backend):
     if ops_backend.get_device() == "gpu":
@@ -326,7 +325,6 @@ def test_causal_kernel_source(ops_backend):
     assert (changed[:, 3] != logits.numpy()[:, 3]).any()
 
 
-@pytest.mark.xfail(strict=True, reason="K-926")
 @pytest.mark.parametrize("ops_backend", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)], indirect=True)
 @pytest.mark.parametrize("size", [1, 3])
 @pytest.mark.parametrize("mode", ["learnable", "rotary"])

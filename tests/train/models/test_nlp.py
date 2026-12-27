@@ -48,28 +48,15 @@ def _ids(values):
     return Tensor(np.asarray(values), dtype=backend.xp.int64)
 
 
-def _xfail(problem):
-    return pytest.mark.xfail(strict=True, reason=problem)
-
-
-def _language(gpt2="K-909", llama="K-909", t5="K-890"):
-    """Mark every model with the problem that stops its test first."""
-    return [
-        pytest.param(_GPT2, id="gpt2", marks=_xfail(gpt2)),
-        pytest.param(_LLAMA, id="llama", marks=_xfail(llama)),
-        pytest.param(_T5, id="t5", marks=_xfail(t5)),
-    ]
-
-
-# K-269 hides K-889, and K-909 hides the wrong architectures (K-888, K-932, K-933).
-_MLM = pytest.param(partial(_BERT, use_nsp_head=False), id="mlm", marks=_xfail("K-269"))
+_LANGUAGE = [pytest.param(_GPT2, id="gpt2"), pytest.param(_LLAMA, id="llama"), pytest.param(_T5, id="t5")]
+_MLM = pytest.param(partial(_BERT, use_nsp_head=False), id="mlm")
 _MODELS = [
-    pytest.param(_GPT2, (6, V), id="gpt2", marks=_xfail("K-909")),
-    pytest.param(_LLAMA, (6, V), id="llama", marks=_xfail("K-909")),
-    pytest.param(_T5, (6, V), id="t5", marks=_xfail("K-890")),
-    pytest.param(_BothHeads, 6 * V + 2, id="bert", marks=_xfail("K-269")),
-    pytest.param(partial(_BERT, use_nsp_head=False), (6, V), id="mlm", marks=_xfail("K-269")),
-    pytest.param(partial(_BERT, use_mlm_head=False), 2, id="nsp", marks=_xfail("K-909")),
+    pytest.param(_GPT2, (6, V), id="gpt2"),
+    pytest.param(_LLAMA, (6, V), id="llama"),
+    pytest.param(_T5, (6, V), id="t5"),
+    pytest.param(_BothHeads, 6 * V + 2, id="bert"),
+    pytest.param(partial(_BERT, use_nsp_head=False), (6, V), id="mlm"),
+    pytest.param(partial(_BERT, use_mlm_head=False), 2, id="nsp"),
 ]
 
 
@@ -112,11 +99,8 @@ def test_invalid_arguments(lunar, build, name, value):
 
 
 @pytest.mark.parametrize("build,name", [
-    *(pytest.param(build, name, marks=_xfail("K-934")) for build, name in [
-        (_GPT2, "n_layers"), (_LLAMA, "n_layers"), (_BERT, "n_layers"), (_T5, "n_enc_layers"), (_T5, "n_dec_layers"),
-        (_LLAMA, "ff_dim"), (_T5, "ff_dim"),
-    ]),
-    (_LLAMA, "n_kv_heads"),
+    (_GPT2, "n_layers"), (_LLAMA, "n_layers"), (_BERT, "n_layers"), (_T5, "n_enc_layers"), (_T5, "n_dec_layers"),
+    (_LLAMA, "ff_dim"), (_T5, "ff_dim"), (_LLAMA, "n_kv_heads"),
 ])
 def test_invalid_sizes(lunar, build, name):
     with pytest.raises(ValueError, match=name):
@@ -127,7 +111,7 @@ def test_invalid_sizes(lunar, build, name):
 # Outputs
 # ------------------------------------------------------------------
 
-@pytest.mark.parametrize("build", _language())
+@pytest.mark.parametrize("build", _LANGUAGE)
 def test_language_outputs(lunar, build):
     model, x = build(), tokens(2, 5, V)
     logits = predict(model, x)
@@ -145,7 +129,6 @@ def test_language_outputs(lunar, build):
             assert len(cache) == 2
 
 
-@_xfail("K-890")
 def test_t5_target_length(lunar):
     model = _T5()
     source, target = tokens(2, 5, V), tokens(2, 3, V)
@@ -156,12 +139,7 @@ def test_t5_target_length(lunar):
     assert_close_torch(model(source), model(source, source))
 
 
-@pytest.mark.parametrize("mlm,nsp", [
-    pytest.param(True, True, marks=_xfail("K-269")),
-    pytest.param(True, False, marks=_xfail("K-269")),
-    pytest.param(False, True, marks=_xfail("K-909")),
-    pytest.param(False, False, marks=_xfail("K-909")),
-])
+@pytest.mark.parametrize("mlm,nsp", [(True, True), (True, False), (False, True), (False, False)])
 def test_bert_outputs(lunar, mlm, nsp):
     model, x = _BERT(use_mlm_head=mlm, use_nsp_head=nsp), tokens(3, 5, V)
     shapes = {}
@@ -243,7 +221,6 @@ def test_decoder_count_formula(lunar, build):
     assert model.count_parameters() == _decoder_count(model)
 
 
-@_xfail("K-889")
 def test_bert_count_formula(lunar):
     for nsp in (False, True):
         model = _BERT(use_mlm_head=False, use_nsp_head=nsp)
@@ -252,21 +229,18 @@ def test_bert_count_formula(lunar):
 
 
 @pytest.mark.parametrize("build,count", [
-    pytest.param(build, count, marks=_xfail(problem)) for build, count, problem in [
-        (nlp.GPT2, 124_439_808, "K-932"),
-        (partial(nlp.GPT2Small, 50257), 124_439_808, "K-932"),
-        (partial(nlp.GPT2Medium, 50257), 354_823_168, "K-932"),
-        (partial(nlp.GPT2Large, 50257), 774_030_080, "K-932"),
-        (partial(nlp.GPT2XL, 50257), 1_557_611_200, "K-932"),
-        (nlp.LLaMA, 6_738_415_616, "K-888"),
-        (nlp.LLaMA7B, 6_738_415_616, "K-888"),
-    ]
+    (nlp.GPT2, 124_439_808),
+    (partial(nlp.GPT2Small, 50257), 124_439_808),
+    (partial(nlp.GPT2Medium, 50257), 354_823_168),
+    (partial(nlp.GPT2Large, 50257), 774_030_080),
+    (partial(nlp.GPT2XL, 50257), 1_557_611_200),
+    (nlp.LLaMA, 6_738_415_616),
+    (nlp.LLaMA7B, 6_738_415_616),
 ])
 def test_decoder_counts(lunar, build, count):
     assert _decoder_count(build()) == count
 
 
-@_xfail("K-933")
 def test_bert_count(lunar):
     # The published encoder with its pooler has two segment embeddings, which this
     # class omits, and no NSP classifier, whose two outputs are counted here.
@@ -357,7 +331,6 @@ def _scatter(model):
         p.data[...] += backend.xp.asarray(np.random.randn(*p.shape) * 0.2)
 
 
-@_xfail("K-932")
 def test_gpt2_torch(lunar):
     # Radford et al. (2019): normalization moves to the input of each branch, with
     # one more after the last block. The logits reuse the embedding without a bias.
@@ -377,7 +350,6 @@ def test_gpt2_torch(lunar):
     _Twin(model).check_steps(reference, ids)
 
 
-@_xfail("K-888")
 def test_llama_torch(lunar):
     # Touvron et al. (2023), with the grouped KV heads of LLaMA 2.
     model, ids = _LLAMA(), tokens(3, 6, V)
@@ -399,11 +371,7 @@ def test_llama_torch(lunar):
     _Twin(model).check_steps(reference, ids)
 
 
-@pytest.mark.parametrize("mlm,nsp", [
-    pytest.param(True, True, marks=_xfail("K-269")),
-    pytest.param(True, False, marks=_xfail("K-269")),
-    pytest.param(False, True, marks=_xfail("K-933")),
-])
+@pytest.mark.parametrize("mlm,nsp", [(True, True), (True, False), (False, True)])
 def test_bert_torch(lunar, mlm, nsp):
     # Devlin et al. (2019): normalized embeddings, normalization after each residual
     # sum, a tanh pooler of [CLS] and an MLM projection with the embedding matrix.
@@ -437,7 +405,6 @@ def test_bert_torch(lunar, mlm, nsp):
     _Twin(model).check_steps(reference, ids, 0)
 
 
-@_xfail("K-269")
 def test_bert_tied_after_restore(lunar):
     model, x = _BERT(use_nsp_head=False), tokens(2, 5, V)
     model(x)
@@ -463,7 +430,7 @@ def test_bert_tied_after_restore(lunar):
 # Masks and incremental decoding
 # ------------------------------------------------------------------
 
-@pytest.mark.parametrize("build", _language())
+@pytest.mark.parametrize("build", _LANGUAGE)
 def test_no_future_leak(lunar, build):
     model, x = build(), tokens(2, 7, V)
     source = (tokens(2, 5, V),) if isinstance(model, nlp.T5) else ()
@@ -477,7 +444,7 @@ def test_no_future_leak(lunar, build):
         assert (other.data[:, cut:] != logits.data[:, cut:]).any(axis=-1).all()
 
 
-@pytest.mark.parametrize("build", [*_language(), _MLM])
+@pytest.mark.parametrize("build", [*_LANGUAGE, _MLM])
 def test_padding_is_ignored(lunar, build):
     model = build()
     model.eval()
@@ -492,7 +459,7 @@ def test_padding_is_ignored(lunar, build):
     assert_close_torch(out.data[:1, [0, 2, 3]], short.data[:, [0, 2, 3]])
 
 
-@pytest.mark.parametrize("build", _language(gpt2="K-417"))
+@pytest.mark.parametrize("build", _LANGUAGE)
 def test_forward_with_cache(lunar, build):
     model = build()
     model.eval()
@@ -510,7 +477,7 @@ def test_forward_with_cache(lunar, build):
 # Trainer
 # ------------------------------------------------------------------
 
-@pytest.mark.parametrize("build", [*_language(), _MLM])
+@pytest.mark.parametrize("build", [*_LANGUAGE, _MLM])
 def test_trainer(lunar, build):
     model = build()
     x = tokens(4, 6, V)

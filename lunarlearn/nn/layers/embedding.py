@@ -3,6 +3,7 @@ from numbers import Integral
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.core import Tensor, Parameter, ops
+from lunarlearn.core.tensor.utils import ensure_tensor
 
 
 class Embedding(BaseLayer):
@@ -53,7 +54,21 @@ class Embedding(BaseLayer):
         self._apply_param_settings()
 
     def forward(self, x: Tensor) -> Tensor:
-        """Return W[x] with dropout, raising IndexError for IDs outside the vocabulary."""
+        """Return W[x] with dropout.
+
+        Args:
+            x (Tensor or array): Integer IDs of any shape (*). A NumPy or CuPy
+                array gives the same result as a Tensor of its values.
+
+        Returns:
+            Tensor: Selected rows, shape (*, emb_dim).
+
+        Raises:
+            IndexError: For IDs outside [0, vocab_size).
+        """
+        if backend.is_array(x):
+            # Keep the integer dtype, because the default would turn IDs into floats.
+            x = ensure_tensor(x, dtype=x.dtype, like=self.W)
         # Both backends wrap negative indices and CuPy also wraps positive overflow.
         invalid = (x.data < 0) | (x.data >= self.vocab_size)
         if invalid.any():

@@ -75,7 +75,6 @@ def test_index_bounds(device, index):
         Embedding(6, 4, None)(_ids([index]))
 
 
-@pytest.mark.xfail(strict=True, reason="K-910")
 def test_array_input(device):
     # Dense, LayerNorm, Dropout and convolutions also take a plain array of the current device.
     layer = Embedding(6, 4)
