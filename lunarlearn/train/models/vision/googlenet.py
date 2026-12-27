@@ -5,6 +5,9 @@ from lunarlearn.nn.layers import BaseLayer, Conv2D, MaxPool2D, GlobalAveragePool
 from lunarlearn.nn.inception import InceptionV1Block
 from lunarlearn.core import Tensor
 
+# torchvision uses this epsilon in GoogLeNet instead of the usual 1e-5.
+_BATCH_NORM = partial(BatchNorm2D, epsilon=1e-3)
+
 
 class ConvBlock(BaseLayer):
     """Compute activation(norm(conv(x))) for (N, C, H, W) input.
@@ -99,7 +102,7 @@ class GoogLeNet(Module):
 
     def __init__(self,
                  num_classes=1000,
-                 norm_layer=partial(BatchNorm2D, epsilon=1e-3),
+                 norm_layer=_BATCH_NORM,
                  keep_prob=0.8,
                  activation="relu",
                  final_activation=None,
