@@ -6,6 +6,7 @@ import pytest
 
 from lunarlearn.core import Tensor
 from lunarlearn.core.backend import backend
+from lunarlearn.data.dataloader import DataLoader
 from lunarlearn.train.models.detection.utils import (
     box_iou_xyxy, build_targets_per_scale, nms_xyxy, wh_iou, yolo_decode,
 )
@@ -173,3 +174,40 @@ def test_input_device_wins_over_backend(lunar, gpu):
     assert isinstance(nms_xyxy(boxes, xp.ones(1), .5), xp.ndarray)
     assert build_targets_per_scale([gt], anchors, [4], 1, (4, 4))[0].device == "gpu"
     assert yolo_decode(raw, [(2, 2)], 1, 4, (4, 4))[0].device == "gpu"
+
+
+@pytest.mark.parametrize("equal", [False, True])
+@pytest.mark.xfail(strict=True, reason="K-963")
+def test_loader_targets(xp, equal):
+    boxes = xp.array([[0., 2, 2, 2, 2], [1, 6, 6, 4, 4]])
+    rows = [boxes[:1], boxes[1:]] if equal else [boxes[:1], boxes[:0], boxes]
+    dataset = [(np.zeros((1, 8, 8)), host(row)) for row in rows]
+    _, batch = next(iter(DataLoader(dataset, batch_size=len(rows), shuffle=False)))
+    if equal:
+        assert isinstance(batch, Tensor) and batch.shape == (2, 1, 5)
+    else:
+        assert isinstance(batch, list) and all(isinstance(row, Tensor) for row in batch)
+    settings = [xp.array([[2, 2]]), xp.array([[4, 4]])], [4, 8], 2, (8, 8)
+    expected = build_targets_per_scale(rows, *settings)
+    for result, ref in zip(build_targets_per_scale(batch, *settings), expected, strict=True):
+        np.testing.assert_array_equal(host(result.data), host(ref.data))
+
+
+@pytest.mark.xfail(strict=True, reason="K-965")
+def test_nan_scores(xp):
+    boxes = xp.array([[0., 0, 4, 4], [0, 0, 4, 4], [5, 5, 6, 6]])
+    with pytest.raises(ValueError, match="NaN"):
+        nms_xyxy(boxes, xp.array([.9, np.nan, .8]), .5)
+
+
+def test_infinite_scores(xp):
+    boxes = xp.array([[0., 0, 4, 4], [0, 0, 4, 4], [5, 5, 6, 6]])
+    np.testing.assert_array_equal(host(nms_xyxy(boxes, xp.array([.9, np.inf, -np.inf]), .5)), [1, 2])
+
+
+@pytest.mark.xfail(strict=True, reason="K-962")
+def test_decode_size_limit(xp):
+    raw = xp.zeros((1, 6, 1, 1))
+    raw[:, 2:4] = xp.log(xp.array([60., 70.])).reshape(1, 2, 1, 1)
+    boxes, *_ = yolo_decode(Tensor(raw), [(2, 2)], 1, 128, (128, 128))
+    np.testing.assert_allclose(host(boxes.data)[0, 0], [4, 1.5, 124, 126.5])
