@@ -537,7 +537,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.14 | T+N | Detekcja: ramki, NMS i cele na hoście, `YOLOLoss`, YOLOv3 | wzory, prosta pętla NMS, torch BCE z logitami | K-891, Z-191 | Codex · high, C: Claude Code · high |
 | F7.15 | T, N | Faster R-CNN: kotwice, RPN, `RoIAlign` z gradientem, inferencja (trening w F8) | wzór RoIAlign, ręczne ramki, gradient numeryczny | K-892, K-893 | Codex · high, C: Claude Code · high |
 | F7.16 | T, N | Finetuning: LoRA, BitFit, adaptery, prompty. Pomiar kroku z zamrożonym trzonem (D-126) | wzór LoRA, torch, niezmienność zamrożonych wag | K-898–K-900, K-923, K-925, Z-184 | Codex · high, C: Claude Code · high |
-| F7.17 | T+N | CLIP, DINO, `ConvLSTMClassifier`, skrypty `examples/train_*.py` | torch, wzory z publikacji | K-026, K-904, K-905 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F7.17 | T+N | CLIP, DINO, `ConvLSTMClassifier`, skrypty `examples/train_*.py` | torch, wzory z publikacji | K-026, K-904, K-905, K-931, Z-265 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.18 | R | Punkt kontrolny F7 → rozpisanie F8 | | | Claude Code · xhigh, pod RTX 4090 |
 
 **Zależności:** F7.0 pierwsze (krótszy STATUS.md i zapas czasu w zestawie CPU). F7.0a niezależne, po nim propozycja merge. F7.1 → F7.2 → F7.2a → F7.3 → F7.3a (`Trainer` i `ModelEMA`), wszystkie przed zadaniami, które trenują przez `Trainer`.
@@ -1740,7 +1740,7 @@ Oprócz punktów szablonu sprawdź:
 **Agent · effort:** Codex · high
 
 ```text
-Zadanie F7.17 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-011, D-203, K-026, K-904 i K-905. Wymaga F7.8.
+Zadanie F7.17 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-011, D-203, D-219, D-220, K-026, K-904, K-905, K-931 i Z-265. Wymaga F7.8.
 Zakres testów: tests/train/models/test_hybrid.py, test_dino.py, tests/examples (jeśli jest). Zakres naprawy: lunarlearn/train/models/hybrid/, lunarlearn/train/models/vision/dino.py, examples/train_clip.py, train_dino.py, train_yolo.py.
 
 COMMIT 1 — testy.
@@ -1750,8 +1750,10 @@ COMMIT 1 — testy.
    Głowica: MLP, normalizacja l2, potem ostatnia warstwa z `weight_norm`, jak w publikacji. Dziś jest `LayerNorm` i normalizacja po ostatniej warstwie.
 3. `ConvLSTMClassifier`: wspólny zestaw, `return_sequences=True` zwraca logity każdego kroku (N, T, K) (dziś mimo tego argumentu tylko ostatni krok), lista jąder o złej długości → ValueError. Krótki trening na `make_bouncing_shapes` albo prostszych sekwencjach (`slow`).
 4. K-026: każdy skrypt `examples/train_*.py` działa z `--epochs 1` na małych danych syntetycznych bez sieci, w teście `slow` przez podproces.
+5. K-931 (Z-265): sprawdź enkoder obrazu używany przez `examples/train_clip.py` na dwóch różnych obrazach. W `eval()` wynik ma kształt (2, D), a każdy wiersz odpowiada wynikowi dla tego obrazu podanego osobno. Przy dwóch obrazach rozpakowanie tensora jako pary po cichu gubi drugi wiersz.
 
 COMMIT 2 — naprawa. `CLIPLoss`: konstruktor `BaseLoss` nie ma `trainable`, jak K-231. Skrypty przepisz na publiczne API (`Trainer` albo krótka pętla), styl `examples/01_mlp_mnist.py`, z argumentami `--device`, `--epochs` i danymi z `data/synthetic`.
+W `examples/train_clip.py` użyj bezpośrednio tensora cech z `VIT_B16(use_output_head=False)`, bez rozpakowywania go jako pary (K-931, D-219).
 Kontrola czułości: jeden kierunek w `CLIPLoss`, brak normalizacji, nauczyciel z innymi wagami, gradient do nauczyciela, zamienione temperatury, brak centrowania, widok porównany sam ze sobą, ostatni krok zamiast sekwencji.
 ```
 
@@ -2007,3 +2009,4 @@ Commit: "W{n}: ...".
 | 2026-12-27 | F7.4-C: Z-260–Z-262. F7.8: K-922 (biasy attention poza karą) i K-924 (Swin z `RMSNorm`). F7.9 i F7.9N: K-926 (zwykły kernel w uwadze krzyżowej) i szybsze dekodowanie kernelem przyczynowym. F7.16 i F7.16N: K-923 (LoRA w attention) i K-925 (BitFit). Bez nowych zadań i zmian kolejności. | Właściciel przyjął propozycje przeglądu F7.4-C (D-213). |
 | 2026-12-27 | F7.5: Z-263. Nowe F7.5a (T+N) między F7.5 a F7.6: wczytany bufor zachowuje typ modelu (K-927). | Właściciel przyjął Z-263 (D-215). Błąd nie zmienia wartości, ale wspólny zestaw testów zoo ma obejście, którego lepiej nie przenosić na kolejne modele. |
 | 2026-12-27 | F7.5a: Z-264. K-928 i K-929 w szkicu F8 jako osobna para commitów w małym T+N dla K-764 i K-852. Bez zmian w F7. | Właściciel przyjął Z-264 (D-216). Oba błędy są drobne i dotyczą rdzenia, a F7.6 ich nie potrzebuje. |
+| 2026-12-27 | F7.17 obejmuje naprawę K-931 w `examples/train_clip.py` i test zachowania obu wierszy partii dwóch obrazów. | Właściciel przyjął Z-265 (D-220). Po F7.8 enkoder ViT bez destylacji zwraca tensor. |
