@@ -441,3 +441,23 @@ def test_smallest_valid_width(lunar, cls, kwargs, channels, check):
     block = cls(**kwargs)
     assert block(_input(2, channels, 3, 3)).shape == (2, channels, 3, 3)
     assert check(block)
+
+
+# NumPy integers are accepted by Conv2D and Dense, so the blocks take them as well.
+@pytest.mark.parametrize("cls,key", [
+    (BasicResBlock, "filters"),
+    (BasicResBlock, "strides"),
+    (BottleneckResBlock, "expansion"),
+    (ResNeXtBlock, "groups"),
+])
+@pytest.mark.xfail(strict=True, reason="K-494")
+def test_numpy_integer(lunar, cls, key):
+    kwargs = {**BLOCKS[cls], "strides": 2}
+    expected = cls(**kwargs)(_input(2, 4, 4, 4)).shape
+    assert cls(**{**kwargs, key: np.int64(kwargs[key])})(_input(2, 4, 4, 4)).shape == expected
+
+
+@pytest.mark.parametrize("value", [True, np.bool_(True), 8.0, np.float64(8)])
+def test_not_an_integer(lunar, value):
+    with pytest.raises(ValueError, match="filters must be a positive integer"):
+        BasicResBlock(value)
