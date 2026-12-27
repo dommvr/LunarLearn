@@ -543,13 +543,14 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.13b | T+N | Kary aktywacji w precyzji głównej przy AMP, pomiar i ewentualne przyspieszenie `Module.named_modules()` (D-236) | przebieg bez AMP, `compare.py` | K-955, Z-286 | Codex · medium |
 | F7.13c | T+N | Szybsze `Module.named_parameters()` i `parameters()`, wywoływane 3 razy w każdej partii `Trainer` (D-237) | dotychczasowe przejście na losowych grafach, torch (kolejność i nazwy), `compare.py` | Z-287 | Codex · medium |
 | F7.14 | T+N | Detekcja: ramki, NMS i cele na hoście, `YOLOLoss`, YOLOv3 | wzory, prosta pętla NMS, torch BCE z logitami | K-891, Z-191 | Codex · high, C: Claude Code · high |
+| F7.14a | T+N | `YOLOLoss` w precyzji głównej, skończone i niezerowe gradienty skrajnych ramek, cele z `Tensor`, NaN w wynikach NMS (D-240) | torch na ramkach nieprzyciętych, float32 bez `autocast`, gradient numeryczny | K-961–K-965, Z-288 | Codex · high |
 | F7.15 | T, N | Faster R-CNN: kotwice, RPN, `RoIAlign` z gradientem, inferencja (trening w F8) | wzór RoIAlign, ręczne ramki, gradient numeryczny | K-892, K-893 | Codex · high, C: Claude Code · high |
 | F7.16 | T, N | Finetuning: LoRA, BitFit, adaptery, prompty. Pomiar kroku z zamrożonym trzonem (D-126) | wzór LoRA, torch, niezmienność zamrożonych wag | K-898–K-900, K-923, K-925, Z-184 | Codex · high, C: Claude Code · high |
 | F7.17 | T+N | CLIP, DINO, `ConvLSTMClassifier`, skrypty `examples/train_*.py` | torch, wzory z publikacji | K-026, K-904, K-905, K-931, Z-265 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.18 | R | Punkt kontrolny F7 → rozpisanie F8 | | | Claude Code · xhigh, pod RTX 4090 |
 
 **Zależności:** F7.0 pierwsze (krótszy STATUS.md i zapas czasu w zestawie CPU). F7.0a niezależne, po nim propozycja merge. F7.1 → F7.2 → F7.2a → F7.3 → F7.3a (`Trainer` i `ModelEMA`), wszystkie przed zadaniami, które trenują przez `Trainer`.
-F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 → F7.5a → F7.6 (wspólny zestaw testów zoo bez obejścia K-927). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.10 → F7.10a → F7.10b (ten sam plik `transformer.py`). F7.10a najlepiej przed F7.11 (szybsze sploty grupowe i normalizacje w treningach). F7.10b → F7.16 (kontrola leniwego modelu). F7.10c jest niezależne, a czas zestawu mierzy po F7.10a i F7.10b. F7.10c → F7.10d, które nie blokuje F7.11. F7.3a → F7.10, F7.12 i F7.13 (EMA na GPU). F7.11 → F7.12 (DDPM używa U-Net). F7.12 → F7.12a, które nie blokuje F7.13, ale musi być przed F7.18 (trening DDPM na innym ziarnie) i W7. F7.13N → F7.13N-C → F7.13a (ten sam plik `gan.py`) → F7.13b (kary aktywacji, pomiar kroku GAN). F7.13b nie blokuje F7.14, ale musi być przed F7.18 (treningi z AMP). F7.13b → F7.13c (ten sam plik `module.py`), które nie blokuje F7.14, ale musi być przed F7.16 (pomiar kroku z zamrożonym trzonem). F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
+F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 → F7.5a → F7.6 (wspólny zestaw testów zoo bez obejścia K-927). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.10 → F7.10a → F7.10b (ten sam plik `transformer.py`). F7.10a najlepiej przed F7.11 (szybsze sploty grupowe i normalizacje w treningach). F7.14 → F7.14a → F7.15 (ten sam plik `detection/utils.py`). F7.10b → F7.16 (kontrola leniwego modelu). F7.10c jest niezależne, a czas zestawu mierzy po F7.10a i F7.10b. F7.10c → F7.10d, które nie blokuje F7.11. F7.3a → F7.10, F7.12 i F7.13 (EMA na GPU). F7.11 → F7.12 (DDPM używa U-Net). F7.12 → F7.12a, które nie blokuje F7.13, ale musi być przed F7.18 (trening DDPM na innym ziarnie) i W7. F7.13N → F7.13N-C → F7.13a (ten sam plik `gan.py`) → F7.13b (kary aktywacji, pomiar kroku GAN). F7.13b nie blokuje F7.14, ale musi być przed F7.18 (treningi z AMP). F7.13b → F7.13c (ten sam plik `module.py`), które nie blokuje F7.14, ale musi być przed F7.16 (pomiar kroku z zamrożonym trzonem). F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
 
 **Kryterium ukończenia fazy:** każda publiczna klasa i funkcja z `lunarlearn.train.models`, `lunarlearn.train.finetuning` i `lunarlearn.nn.gans` tworzy się z domyślnymi argumentami albo z argumentami z docstringu, spełnia D-203 na CPU i GPU i ma test wobec wyroczni albo własności (co najmniej L1).
 Liczba parametrów zgadza się z torchvision albo publikacją, a odstępstwo opisuje docstring. Do L3 dochodzą ResNet, mały GPT-2, U-Net, DDPM (dane 2D), GAN (mieszanina gaussów) i LoRA. K z tabeli są zamknięte.
@@ -1903,12 +1904,42 @@ Oprócz punktów szablonu sprawdź:
 4. Czy `YOLOLoss` działa z `Trainer` i `DataLoader` z listami ramek różnej długości, a jeśli nie, czy docstring to mówi.
 ```
 
+#### F7.14a — `YOLOLoss` w AMP, skrajne ramki i dane z `DataLoader` (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.14a (typ T+N, małe). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-203 (pkt 7), D-236, D-239, D-240, K-961–K-965, Z-288 i „Przegląd F7.14”. Wymaga F7.14.
+Zakres testów: tests/nn/loss/test_yolo_loss.py, tests/train/models/test_detection_utils.py. Zakres naprawy: `YOLOLoss` w lunarlearn/nn/loss/loss.py oraz `_decode_logits`, `yolo_decode`, `build_targets_per_scale` i `nms_xyxy` w lunarlearn/train/models/detection/utils.py.
+Istniejące testy bez zmian. Bez zmian w `core/`, `amp/` i `Trainer`. Pomocniki Faster R-CNN zostają dla F7.15, a `examples/train_yolo.py` dla F7.17.
+
+COMMIT 1 — testy (xfail z numerem K).
+1. K-961 (`gpu`): w `autocast` cztery składniki straty mają typ float32, a wartości i gradient względem map float16 są takie jak dla tych samych logitów w float32 bez `autocast` (tolerancja uzasadniona zapisem gradientu w float16, w sondzie ok. 3e-4).
+   Obraz 416×416, trzy skale, małe i duże ramki. Skale 1024 i 65536 przez `amp.scale_loss`: gradient skończony. Strata ponad 65504 nie jest `inf`.
+2. K-962: logit rozmiaru 90 w float32 i 720 w float64, w komórce z obiektem i bez obiektu, na CPU i GPU: strata i gradient skończone. Poniżej ograniczenia ramki z `yolo_decode` bez zmian.
+3. K-964: strata wobec własnego wzoru w torch na ramkach nieprzyciętych, dla predykcji wychodzących poza każdy brzeg. Przypadek z przeglądu (cel 4×4 w obrazie 8×8, kotwica 4×4, logarytm rozmiaru 2) ma niezerowy gradient, który zmniejsza ramkę. Ramki w całości w obrazie dają tę samą stratę co dotąd.
+   `yolo_decode` nadal przycina do obrazu. `check_grad` dla ramki częściowo poza obrazem.
+4. K-963: `DataLoader` z domyślnym łączeniem i próbkami o różnej liczbie ramek (także 0) oraz o równej liczbie (wtedy jeden `Tensor`). `build_targets_per_scale` daje te same cele co dla tablic, na CPU i GPU.
+   Krótka pętla z `collate_fn` z docstringu wykonuje krok i zmniejsza stratę.
+5. K-965: NaN w `scores` → `ValueError` na CPU i GPU. `inf` jest dalej dozwolone.
+
+COMMIT 2 — naprawa.
+- K-961: rzutowanie map do precyzji głównej i liczenie z wyłączonym `autocast`, jak dla kar aktywacji (D-236, `BaseRegularizer`). Rzutowanie musi zostać w grafie.
+- K-962: górne ograniczenie logarytmu rozmiaru do log(1000/16), jak w dekodowaniu ramek torchvision, we wspólnym `_decode_logits`. Komentarz: powyżej ograniczenia gradient rozmiaru jest zerem, ale skończonym.
+- K-964: strata używa ramek nieprzyciętych, a przycinanie zostaje tylko w `yolo_decode`. Cele dalej są przycięte do obrazu. Dla obiektu zapisanego z ramką wychodzącą poza obraz IoU nie osiągnie więc 1. Napisz to w docstringu i podaj, że adnotacje powinny leżeć w obrazie.
+- K-963: `build_targets_per_scale` przyjmuje listę tablic, listę `Tensor` albo jeden `Tensor` (B, N, 5). Docstring `YOLOLoss`: strata zwraca krotkę, więc nie działa z `Trainer`, potrzebna jest własna pętla. Pokaż krótki przykład z `collate_fn`.
+- K-965: `ValueError` w `nms_xyxy` i wpis w `Raises`.
+Po naprawie uruchom test L3 `test_overfit_shapes` na ziarnach danych 17, 18 i 19 i podaj średnie IoU w STATUS.md. Progu nie zmieniaj: jeśli ziarno 17 spadnie poniżej 0,7, zatrzymaj się i opisz pomiary.
+Pomiar `compare.py` tylko dla kontroli: `nms_xyxy` i `build_targets_per_scale` nie mogą zwolnić o ponad 3%.
+Kontrola czułości: brak rzutowania, brak wyłączenia `autocast`, rzutowanie poza grafem, brak ograniczenia logarytmu, ograniczenie tylko szerokości, strata z ramek przyciętych, `yolo_decode` bez przycinania, `Tensor` (B, N, 5) potraktowany jako jeden obraz, brak kontroli NaN w `scores`.
+```
+
 #### F7.15 — Faster R-CNN (T)
 
 **Agent · effort:** Codex · high
 
 ```text
-Zadanie F7.15 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-015, D-203 (pkt 7), D-204, K-892 i K-893. Wymaga F7.14.
+Zadanie F7.15 (typ T — tylko testy). Szablon: docs/PLAN.md §5.1 — obowiązuje w całości. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-015, D-203 (pkt 7), D-204, K-892 i K-893. Wymaga F7.14a.
 Zakres: lunarlearn/train/models/detection/faster_rcnn.py i jego pomocniki w utils.py (`_generate_anchors`, `_encode_boxes`, `_decode_boxes`, `_clip_boxes_to_image`, `_filter_small_boxes`, `_rcnn_inference`) → tests/train/models/test_faster_rcnn.py.
 Zakres modelu (D-204): działająca inferencja i `RoIAlign` z gradientem. Trening całego modelu jest w F8: `targets=` daje `NotImplementedError` z tym wyjaśnieniem. `_match_proposals_targets` i `_rcnn_loss` nie są testowane.
 
@@ -2301,3 +2332,4 @@ Commit: "W{n}: ...".
 | 2026-12-27 | F7.13N-C: Z-285. F7.13a rozszerzone o K-953 i K-954, docstring kar i przykład wznowienia `GAN`. Zakres naprawy obejmuje też kary w `nn/gans/utils.py`. | Właściciel przyjął Z-285 (D-235). Te same pliki i testy co K-951 i K-952, więc osobne zadanie nie jest potrzebne. |
 | 2026-12-27 | F7.13a: Z-286. Nowe F7.13b (T+N) między F7.13a a F7.14: kary aktywacji w precyzji głównej (K-955) i pomiar `Module.named_modules()`. Zależność F7.18 od F7.13b. | Właściciel przyjął Z-286 (D-236). Przy największej skali AMP kara daje NaN i skaler pomija krok, a zbieranie kar spowalnia mały krok GAN o 6–7%. |
 | 2026-12-27 | F7.13b: Z-287. Nowe F7.13c (T+N) między F7.13b a F7.14: szybsze `named_parameters()` i `parameters()`. Zależność F7.16 od F7.13c. | Właściciel przyjął Z-287 (D-237). `Trainer` przechodzi drzewo parametrów 3 razy na partię, a F7.16 mierzy krok z zamrożonym trzonem. |
+| 2026-12-27 | F7.14-C: Z-288. Nowe F7.14a (T+N) między F7.14 a F7.15: `YOLOLoss` w precyzji głównej (K-961), skrajne i przycięte ramki (K-962, K-964), `Tensor` z `DataLoader` i opis pracy bez `Trainer` (K-963), NaN w wynikach NMS (K-965). F7.15 wymaga F7.14a. | Właściciel przyjął Z-288 (D-240). Skrajne ramki dają NaN albo zerowy gradient, a F7.15 zmienia ten sam plik. |
