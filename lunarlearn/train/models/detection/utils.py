@@ -20,17 +20,19 @@ def yolo_decode(pred: Tensor,
 
     Returns clipped xyxy boxes (B, AHW, 4), object probabilities (B, AHW)
     and independent class probabilities (B, AHW, num_classes).
-    Centers are stride * (cell + sigmoid(offset)), sizes are anchor * exp(log_size).
+    Centers are stride * (cell + sigmoid(offset)), sizes are anchor * exp(log_size)
+    with log_size capped at log(1000/16).
     """
-    boxes, obj, cls = _decode_logits(pred, anchors, num_classes, stride, img_size)
+    boxes, obj, cls = _decode_logits(pred, anchors, num_classes, stride)
+    img_h, img_w = img_size
+    boxes = ops.clip(boxes, 0.0, [img_w, img_h, img_w, img_h])
     return boxes, ops.sigmoid(obj), ops.sigmoid(cls)
 
 
-def _decode_logits(pred, anchors, num_classes, stride, img_size):
-    """Decode and clip boxes, retaining raw logits for stable cross-entropy."""
+def _decode_logits(pred, anchors, num_classes, stride):
+    """Decode unclipped boxes, retaining raw logits for stable cross-entropy."""
     xp = backend.get_array_module(pred.data)
     B, C, H, W = pred.shape
-    img_h, img_w = img_size
     A = len(anchors)
 
     anchors = xp.array(anchors, dtype=backend.DTYPE)
@@ -53,18 +55,16 @@ def _decode_logits(pred, anchors, num_classes, stride, img_size):
     anchor_w = anchors[:, 0].reshape(1, A, 1, 1)
     anchor_h = anchors[:, 1].reshape(1, A, 1, 1)
 
-    bw = ops.exp(tw) * anchor_w
-    bh = ops.exp(th) * anchor_h
+    # As in torchvision's BoxCoder, cap growth before exp. Above the
+    # limit the size gradient is zero and finite, even for background cells.
+    limit = float(np.log(1000 / 16))
+    bw = ops.exp(ops.clip(tw, None, limit)) * anchor_w
+    bh = ops.exp(ops.clip(th, None, limit)) * anchor_h
 
     x1 = bx - bw / 2.0
     y1 = by - bh / 2.0
     x2 = bx + bw / 2.0
     y2 = by + bh / 2.0
-
-    x1 = ops.clip(x1, 0.0, img_w)
-    x2 = ops.clip(x2, 0.0, img_w)
-    y1 = ops.clip(y1, 0.0, img_h)
-    y2 = ops.clip(y2, 0.0, img_h)
 
     boxes = ops.stack([x1, y1, x2, y2], axis=-1)  # (B, A, H, W, 4)
     boxes = boxes.reshape(B, A * H * W, 4)
@@ -112,8 +112,9 @@ def build_targets_per_scale(gt_batch,
     """Assign each valid box to its best size IoU over all scales.
 
     Args:
-        gt_batch: List of B arrays (N_i, 5) with class, cx, cy, w, h in
-            pixels. None and empty arrays represent images without objects.
+        gt_batch: List of B arrays or tensors (N_i, 5), or one Tensor
+            (B, N, 5). Rows contain class, cx, cy, w, h in pixels.
+            None and empty arrays represent images without objects.
         anchors_per_scale: Arrays (A_s, 2) of pixel widths and heights.
         strides: Grid spacing in pixels for each scale.
         num_classes: Number of classes C.
@@ -129,8 +130,12 @@ def build_targets_per_scale(gt_batch,
         ValueError: If ground truth or anchor sizes contain NaN.
     """
     img_h, img_w = img_size
-    batch = [gt for gt in gt_batch if gt is not None and gt.size]
+    if isinstance(gt_batch, Tensor):
+        gt_batch = gt_batch.data
+    else:
+        gt_batch = [gt.data if isinstance(gt, Tensor) else gt for gt in gt_batch]
     inputs = [gt for gt in gt_batch if gt is not None]
+    batch = [gt for gt in inputs if gt.size]
     xp = backend.get_array_module(*(inputs or anchors_per_scale))
     # Transfer the ragged batch together. Reading even one GPU scalar per box
     # would force the host to wait for the device at every iteration.
@@ -360,7 +365,7 @@ def nms_xyxy(boxes, scores, iou_thresh):
         Larger indices come first for tied scores.
 
     Raises:
-        ValueError: If a box contains NaN.
+        ValueError: If a box or score contains NaN.
     """
     xp = backend.get_array_module(boxes, scores)
     # Each choice depends on the preceding one. Keep the loop on the host
@@ -369,6 +374,8 @@ def nms_xyxy(boxes, scores, iou_thresh):
     scores = backend.to_device(scores, "cpu")
     if np.isnan(boxes).any():
         raise ValueError("Box coordinates must not contain NaN")
+    if np.isnan(scores).any():
+        raise ValueError("NMS scores must not contain NaN")
     x1, y1, x2, y2 = boxes.T
     areas = (x2 - x1) * (y2 - y1)
     order = np.argsort(scores, kind="stable")[::-1]

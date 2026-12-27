@@ -471,7 +471,31 @@ class YOLOLoss(BaseLoss):
 
     This variant uses mean 1 - IoU for localization and independent binary
     cross-entropies on logits. All anchors contribute to objectness. Only
-    positives contribute to localization and classification.
+    positives contribute to localization and classification. IoU uses
+    unclipped predictions so oversized boxes can shrink. Keep annotations
+    inside the image. Targets are clipped, so a prediction matching an
+    out-of-bounds annotation cannot reach IoU 1 against its clipped target.
+    Under autocast the loss runs in master precision.
+
+    The return value is a tuple, so use a custom loop instead of Trainer.
+    For (image, boxes) NumPy samples and a model returning a list of maps::
+
+        import numpy as np
+        from lunarlearn.data.dataloader import DataLoader
+        from lunarlearn.train.models.detection.utils import build_targets_per_scale
+
+        settings = anchors_per_scale, strides, num_classes, img_size
+        loss = YOLOLoss(*settings)
+
+        def collate_fn(batch):
+            images, boxes = zip(*batch, strict=True)
+            return np.stack(images), build_targets_per_scale(boxes, *settings)
+
+        for images, targets in DataLoader(dataset, batch_size=2, collate_fn=collate_fn):
+            model.zero_grad()
+            total, *_ = loss(model(images), targets)
+            total.backward()
+            optimizer.step(model.parameters(with_layer=True))
 
     Args:
         anchors_per_scale (sequence): Pixel widths and heights (A, 2) per scale.
@@ -511,6 +535,17 @@ class YOLOLoss(BaseLoss):
         Raises:
             ValueError: If the number of scales is zero or inconsistent.
         """
+        from lunarlearn.amp import amp
+        from lunarlearn.core.backend import backend
+
+        # Keep the cast in the graph. The loss scale can exceed the half range
+        # before the per-cell means reduce its contribution to each gradient.
+        if amp.STATE.enabled:
+            preds = amp._walk_and_cast(preds, backend.DTYPE, {})
+        with amp._suspend_casting():
+            return self._loss(preds, targets_per_scale)
+
+    def _loss(self, preds, targets_per_scale):
         from lunarlearn.train.models.detection.utils import _decode_logits
 
         if not preds or not (len(preds) == len(targets_per_scale) == len(self.anchors_per_scale) == len(self.strides)):
@@ -519,7 +554,7 @@ class YOLOLoss(BaseLoss):
         for pred, targets, anchors, stride in zip(
             preds, targets_per_scale, self.anchors_per_scale, self.strides, strict=True
         ):
-            boxes, obj, cls = _decode_logits(pred, anchors, self.num_classes, stride, self.img_size)
+            boxes, obj, cls = _decode_logits(pred, anchors, self.num_classes, stride)
             flat = targets.reshape(targets.shape[0], -1, 5 + self.num_classes)
             obj_true = flat[..., 0]
             total_obj_loss += ops.binary_cross_entropy_with_logits(obj, obj_true)

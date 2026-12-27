@@ -177,7 +177,6 @@ def test_input_device_wins_over_backend(lunar, gpu):
 
 
 @pytest.mark.parametrize("equal", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-963")
 def test_loader_targets(xp, equal):
     boxes = xp.array([[0., 2, 2, 2, 2], [1, 6, 6, 4, 4]])
     rows = [boxes[:1], boxes[1:]] if equal else [boxes[:1], boxes[:0], boxes]
@@ -193,7 +192,6 @@ def test_loader_targets(xp, equal):
         np.testing.assert_array_equal(host(result.data), host(ref.data))
 
 
-@pytest.mark.xfail(strict=True, reason="K-965")
 def test_nan_scores(xp):
     boxes = xp.array([[0., 0, 4, 4], [0, 0, 4, 4], [5, 5, 6, 6]])
     with pytest.raises(ValueError, match="NaN"):
@@ -205,7 +203,6 @@ def test_infinite_scores(xp):
     np.testing.assert_array_equal(host(nms_xyxy(boxes, xp.array([.9, np.inf, -np.inf]), .5)), [1, 2])
 
 
-@pytest.mark.xfail(strict=True, reason="K-962")
 def test_decode_size_limit(xp):
     raw = xp.zeros((1, 6, 1, 1))
     raw[:, 2:4] = xp.log(xp.array([60., 70.])).reshape(1, 2, 1, 1)

@@ -93,7 +93,6 @@ def test_inconsistent_scales(lunar, preds, targets, strides):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("scale", [1024, 65536])
-@pytest.mark.xfail(strict=True, reason="K-961")
 def test_amp_maps(lunar, gpu, monkeypatch, scale):
     backend.use_gpu(warmup=False)
     backend.set_dtype("float32")
@@ -126,7 +125,6 @@ def test_amp_maps(lunar, gpu, monkeypatch, scale):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-961")
 def test_amp_large_total(lunar, gpu, monkeypatch):
     backend.use_gpu(warmup=False)
     backend.set_dtype("float32")
@@ -143,7 +141,6 @@ def test_amp_large_total(lunar, gpu, monkeypatch):
 @pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
 @pytest.mark.parametrize("dtype,logit", [("float32", 90), ("float64", 720)])
 @pytest.mark.parametrize("cell", [0, 1], ids=["positive", "background"])
-@pytest.mark.xfail(strict=True, reason="K-962")
 def test_extreme_sizes(lunar, device, dtype, logit, cell):
     if device == "gpu":
         backend.use_gpu(warmup=False)
@@ -161,11 +158,11 @@ def test_extreme_sizes(lunar, device, dtype, logit, cell):
 
 
 @pytest.mark.parametrize("offset", [
-    pytest.param((0, 0), id="all", marks=pytest.mark.xfail(strict=True, reason="K-964")),
-    pytest.param((-2, 0), id="left", marks=pytest.mark.xfail(strict=True, reason="K-964")),
-    pytest.param((2, 0), id="right", marks=pytest.mark.xfail(strict=True, reason="K-964")),
-    pytest.param((0, -2), id="top", marks=pytest.mark.xfail(strict=True, reason="K-964")),
-    pytest.param((0, 2), id="bottom", marks=pytest.mark.xfail(strict=True, reason="K-964")),
+    pytest.param((0, 0), id="all"),
+    pytest.param((-2, 0), id="left"),
+    pytest.param((2, 0), id="right"),
+    pytest.param((0, -2), id="top"),
+    pytest.param((0, 2), id="bottom"),
     pytest.param(None, id="inside"),
 ])
 def test_unclipped_iou(lunar, offset):
