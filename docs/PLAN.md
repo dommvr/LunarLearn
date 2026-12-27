@@ -537,6 +537,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.10d | S | Szybki zestaw CPU: kolekcja bez wykluczonych testów GPU i start bez `torch._dynamo` (D-229) | identyczna lista wybranych testów, mediana czasu z co najmniej 3 przebiegów | Z-279 | Codex · medium |
 | F7.11 | T+N | U-Net i DeepLabV3+ | kształty, torch dla bloków, IoU na danych syntetycznych | K-901 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.12 | T+N | DDPM: harmonogram, średnia rozkładu a posteriori, próbkowanie, trening 2D z EMA | wzory z publikacji, rozkład próbek | K-902, K-903 | Codex · high, C: Claude Code · high |
+| F7.12a | T+N | DDPM: test L3, który wykrywa brak skupisk, kontrola zakresu t, eksport `DiffusionSchedule` i `UNetEpsPredictor` (D-232) | dokładny predyktor mieszaniny, równomierny pierścień jako próba negatywna | K-944, K-945, Z-282, Z-283 | Codex · medium |
 | F7.13 | T, N | GAN: modele, `GAN.step`, EMA, AMP, kary drugiego rzędu jako `NotImplementedError` | pętla torch, mieszanina gaussów | K-255, K-256, K-894–K-897, Z-066 | Codex · high, C: Claude Code · high |
 | F7.14 | T+N | Detekcja: ramki, NMS i cele na hoście, `YOLOLoss`, YOLOv3 | wzory, prosta pętla NMS, torch BCE z logitami | K-891, Z-191 | Codex · high, C: Claude Code · high |
 | F7.15 | T, N | Faster R-CNN: kotwice, RPN, `RoIAlign` z gradientem, inferencja (trening w F8) | wzór RoIAlign, ręczne ramki, gradient numeryczny | K-892, K-893 | Codex · high, C: Claude Code · high |
@@ -545,7 +546,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.18 | R | Punkt kontrolny F7 → rozpisanie F8 | | | Claude Code · xhigh, pod RTX 4090 |
 
 **Zależności:** F7.0 pierwsze (krótszy STATUS.md i zapas czasu w zestawie CPU). F7.0a niezależne, po nim propozycja merge. F7.1 → F7.2 → F7.2a → F7.3 → F7.3a (`Trainer` i `ModelEMA`), wszystkie przed zadaniami, które trenują przez `Trainer`.
-F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 → F7.5a → F7.6 (wspólny zestaw testów zoo bez obejścia K-927). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.10 → F7.10a → F7.10b (ten sam plik `transformer.py`). F7.10a najlepiej przed F7.11 (szybsze sploty grupowe i normalizacje w treningach). F7.10b → F7.16 (kontrola leniwego modelu). F7.10c jest niezależne, a czas zestawu mierzy po F7.10a i F7.10b. F7.10c → F7.10d, które nie blokuje F7.11. F7.3a → F7.10, F7.12 i F7.13 (EMA na GPU). F7.11 → F7.12 (DDPM używa U-Net). F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
+F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 → F7.5a → F7.6 (wspólny zestaw testów zoo bez obejścia K-927). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.10 → F7.10a → F7.10b (ten sam plik `transformer.py`). F7.10a najlepiej przed F7.11 (szybsze sploty grupowe i normalizacje w treningach). F7.10b → F7.16 (kontrola leniwego modelu). F7.10c jest niezależne, a czas zestawu mierzy po F7.10a i F7.10b. F7.10c → F7.10d, które nie blokuje F7.11. F7.3a → F7.10, F7.12 i F7.13 (EMA na GPU). F7.11 → F7.12 (DDPM używa U-Net). F7.12 → F7.12a, które nie blokuje F7.13, ale musi być przed F7.18 (trening DDPM na innym ziarnie) i W7. F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
 
 **Kryterium ukończenia fazy:** każda publiczna klasa i funkcja z `lunarlearn.train.models`, `lunarlearn.train.finetuning` i `lunarlearn.nn.gans` tworzy się z domyślnymi argumentami albo z argumentami z docstringu, spełnia D-203 na CPU i GPU i ma test wobec wyroczni albo własności (co najmniej L1).
 Liczba parametrów zgadza się z torchvision albo publikacją, a odstępstwo opisuje docstring. Do L3 dochodzą ResNet, mały GPT-2, U-Net, DDPM (dane 2D), GAN (mieszanina gaussów) i LoRA. K z tabeli są zamknięte.
@@ -1699,6 +1700,34 @@ Oprócz punktów szablonu sprawdź:
 3. Krótki trening `UNetEpsPredictor` na `make_shapes` 16×16 na GTX 1060: strata spada, próbki bez NaN, pamięć nie rośnie w próbkowaniu.
 ```
 
+#### F7.12a — test skupisk i zakres t w DDPM (T+N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F7.12a (typ T+N, małe). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-203, D-232, K-944, K-945, Z-282, Z-283 i „Przegląd F7.12”.
+Zakres testów: tests/train/models/test_ddpm.py. Zakres naprawy: lunarlearn/train/models/diffusion/ddpm.py i __init__.py w tym katalogu. Właściciel zgodził się na zmianę `_TimeMLP` i `test_eight_gaussians` (D-232). Pozostałe istniejące testy bez zmian.
+
+Problem. `test_eight_gaussians` przechodzi, choć próbki tworzą ciągły pierścień zamiast ośmiu skupisk. Biblioteka jest poprawna: dokładny predyktor ε daje skupiska, a ten sam MLP w torch taki sam pierścień. Za słaby jest model, a odległość energetyczna tego nie widzi.
+
+COMMIT 1 — testy.
+1. `_TimeMLP`: liniowa projekcja punktu na 64, potem trzy warstwy `Dense(64, activation="relu")`. Embedding czasu o szerokości 64 dodawany do wejścia każdej z tych trzech warstw. Wyjście `Dense(2)`. Dane, harmonogram, partia 128, 2000 kroków, Adam 0,003 i EMA 0,99 bez zmian.
+2. Kryteria na 2000 próbkach ze średnich wag: co najmniej 75% w odległości do 3σ (0,36) od najbliższego środka i najwyżej 35% o kącie bliższym środkowi przerwy między modami niż środkowi modu.
+   Pomiary z F7.12-C, ziarna 42 i 7: 83% i 82% oraz 22% i 25%. Równomierny pierścień: 61% i 50%. Prawdziwe dane: 99% i 2,5%.
+3. Odległość energetyczna zostaje z progiem 2×, ale wartość odniesienia to średnia z co najmniej pięciu par prawdziwych zbiorów (jedna para waha się od 0,046 do 0,128). Warunek „średnie wagi nie gorsze niż bieżące” zostaje.
+4. Sprawdź trzy ziarna i wpisz ich wyniki w komentarzu przy progach. Jeśli któreś nie spełnia kryteriów, nie luzuj progów, tylko zatrzymaj się i opisz pomiary. Test najwyżej ok. 30 s na CPU, marker `slow`.
+5. Szybki test samych kryteriów: równomierny pierścień z szumem 0,12 ich nie spełnia, a nowe prawdziwe dane spełniają.
+6. K-945 (xfail): t = −1, t = T i ułamkowe t w partii dają `ValueError` z wartością i zakresem [0, T) w `q_sample`, `p_mean_variance` i `p_sample`, na CPU i `gpu`, dla tablicy i `Tensor`. Całkowite wartości w typie float dalej działają, bo `Tensor([0, 7])` jest zmiennoprzecinkowy.
+7. `from lunarlearn.train.models.diffusion import DDPM, DiffusionSchedule, UNetEpsPredictor` działa, a nazwy są w `__all__`.
+
+COMMIT 2 — naprawa K-945 i eksport.
+- Kontrola tylko w publicznych metodach `DiffusionSchedule`. Na GPU wymaga odczytu hosta, więc `DDPM.forward` i `DDPM.sample`, które same tworzą poprawne t, mają ją pomijać (np. przez wspólny kod wewnętrzny bez kontroli). Jeden odczyt na wywołanie publicznej metody, także w `p_sample`, które liczy średnią przez `p_mean_variance`.
+- `test_reverse_noise` podmienia `p_mean_variance` na instancji i woła `p_sample`. Ma przechodzić bez zmian.
+- Próbki i strata przy tym samym ziarnie bitowo bez zmian. Sprawdź `sample` i `DDPM.forward` przez `scripts/compare.py` na CPU i GPU: bez spowolnienia.
+- Uzupełnij `Raises` w docstringach trzech metod.
+Kontrola czułości: kontrola tylko górnej granicy, tylko dolnej, `<= T` zamiast `< T`, brak kontroli ułamków, brak kontroli w jednej z metod, pominięty embedding czasu w `_TimeMLP` (musi go wykryć nowy test L3, uruchom go osobno na kopii, bo `mutate.py` pomija `slow`).
+```
+
 #### F7.13 — GAN (T)
 
 **Agent · effort:** Codex · high
@@ -2182,3 +2211,4 @@ Commit: "W{n}: ...".
 | 2026-12-27 | Nowe F7.10d (S): kolekcja i start szybkiego zestawu CPU. Limit czasu 150 s do końca tego zadania. | Właściciel przyjął Z-279 (D-229). Markery `slow` z F7.10c nie wystarczyły, bo ok. 36–44 s przebiegu to koszt poza testami. |
 | 2026-12-27 | Stały limit szybkiego zestawu CPU: 120 s jako mediana trzech osobnych przebiegów. Poprawione kryterium i wstęp F7, szablon punktu kontrolnego (§5.5) i prompt F7.18, który ocenia też podział długich plików testów. | Właściciel przyjął Z-280 (D-230). Ten sam kod trwa od 113,67 do 147,79 s, więc pojedynczy przebieg nie rozstrzyga. |
 | 2026-12-27 | F7.11: Z-281. `size=(H, W)` w `ops.upsample` w szkicu F8 jako osobna para commitów w małym T+N dla rdzenia, z uproszczeniem `_resize` w `deeplab.py`. Dopisek w prompcie F7.18. Bez zmian w F7. | Właściciel przyjął Z-281 (D-231). Zmiana dotyczy rdzenia, a DeepLab działa z lokalną interpolacją i żadne zadanie F7 jej nie potrzebuje. |
+| 2026-12-27 | F7.12-C: Z-282 i Z-283. Nowe F7.12a (T+N) między F7.12 a F7.13: test L3 DDPM ze skupiskami (K-944), kontrola zakresu t (K-945) i eksport klas dyfuzji. Zależność F7.18 i W7 od F7.12a. | Właściciel przyjął obie propozycje (D-232). Dotychczasowy test przechodzi także na pierścieniu bez skupisk, a F7.18 i strona korzystają z tego treningu. |
