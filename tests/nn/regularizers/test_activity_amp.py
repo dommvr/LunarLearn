@@ -64,6 +64,7 @@ def _gradients(xp, activation, penalty, enable_amp):
     for value in layer.pop_activity_penalties():
         loss = loss + value
     amp.scale_loss(loss).backward()
+    amp.update_scale()  # Scaling must not continue in the next run without AMP.
     scale = _SCALE if enable_amp else 1
     return xp.concatenate([(p.grad / scale).ravel() for p in layer.parameters()])
 
