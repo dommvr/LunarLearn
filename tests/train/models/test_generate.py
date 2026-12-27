@@ -408,3 +408,58 @@ def test_gpt2_learns_to_copy(lunar):
     prompt = length + 2
     out = model.generate(_ids(tokens[:, :prompt]), max_new_tokens=length + 1).data
     assert (out[:, prompt:] == tokens[:, prompt:]).mean() >= 0.95
+
+
+# ------------------------------------------------------------------
+# Generation contracts clarified in D-223
+# ------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind", _BUILD)
+def test_one_token_over_limit(lunar, calls, kind):
+    model = _model(kind)
+    calls.clear()
+    initial = 1 if kind == "t5" else len(_PROMPT[0])
+    with pytest.raises(ValueError, match="max_len"):
+        model.generate(_ids(_PROMPT), max_new_tokens=MAX_LEN - initial + 1)
+    assert not calls
+
+
+def test_stream_preserves_mixed_modes_between_tokens(lunar):
+    model = _model("gpt2")
+    model.transformer.decoderblock[0].eval()
+    before = _modes(model)
+    assert any(before) and not all(before)
+    stream = model.generate(_ids(_PROMPT), max_new_tokens=2, stream=True)
+    next(stream)
+    assert _modes(model) == before
+    stream.close()
+    assert _modes(model) == before
+
+
+def test_t5_encodes_once_without_decoder_cache(lunar, calls):
+    model = _model("t5")
+    calls.clear()
+    model.generate(_ids(_PROMPT), max_new_tokens=3, use_cache=False)
+    assert [length for length, _, _ in calls] == [4, 1, 2, 3]
+
+
+@pytest.mark.parametrize("kind", _BUILD)
+def test_seeded_batch_sampling_against_full_forward(lunar, kind):
+    model = _model(kind)
+    prompt = [[0, 0, 3, 5], [0, 2, 1, 7], [8, 6, 9, 2]]
+    expected = _start(model, prompt)
+    rng = np.random.RandomState(79)
+    for _ in range(5):
+        chosen = []
+        for row in _scores(model, prompt, expected, pad=0):
+            # One draw per row in descending probability order.
+            probs = _expected(row, 4.0, 9, 0.9)
+            ids = sorted(range(V), key=lambda i: -row[i])
+            chosen.append(rng.choice(ids, p=probs[ids]))
+        expected = np.column_stack((expected, chosen))
+
+    for cached in (True, False):
+        np.random.seed(79)
+        out = model.generate(_ids(prompt), max_new_tokens=5, pad_idx=0, use_cache=cached,
+                             do_sample=True, temperature=4.0, top_k=9, top_p=0.9)
+        np.testing.assert_array_equal(out.data, expected)
