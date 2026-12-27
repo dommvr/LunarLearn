@@ -450,7 +450,6 @@ def test_smallest_valid_width(lunar, cls, kwargs, channels, check):
     (BottleneckResBlock, "expansion"),
     (ResNeXtBlock, "groups"),
 ])
-@pytest.mark.xfail(strict=True, reason="K-494")
 def test_numpy_integer(lunar, cls, key):
     kwargs = {**BLOCKS[cls], "strides": 2}
     expected = cls(**kwargs)(_input(2, 4, 4, 4)).shape

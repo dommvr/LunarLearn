@@ -24,20 +24,16 @@ def _small(**kwargs):
 # Shared checks
 # ------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="K-907")
 def test_training(lunar):
     check_training(_small, (3, 3, 32, 32), 5)
 
 
-# Then K-304.
-@pytest.mark.xfail(strict=True, reason="K-907")
 def test_restore(lunar):
     # The gates and projections do not exist when the state is loaded (K-304).
     check_restore(_small, (3, 3, 32, 32))
 
 
 @pytest.mark.parametrize("training", [True, False])
-@pytest.mark.xfail(strict=True, reason="K-907")
 def test_new_layers_follow_the_mode(lunar, training):
     model = _small()
     if training:
@@ -50,14 +46,12 @@ def test_new_layers_follow_the_mode(lunar, training):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-907")
 def test_cpu_and_gpu(lunar, gpu):
     check_devices(_small, (3, 3, 32, 32))
 
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
-@pytest.mark.xfail(strict=True, reason="K-907")
 def test_gpu_training(ops_backend):
     ops_backend.set_dtype("float32")
     check_training(_small, (3, 3, 32, 32), 5)
@@ -75,7 +69,6 @@ def test_gpu_training(ops_backend):
     (dict(group_width=16), "group_width must divide"),
     (dict(n_classes=0), "nodes"),
 ])
-@pytest.mark.xfail(strict=True, reason="K-907")
 def test_invalid_arguments(lunar, kwargs, match):
     with pytest.raises(ValueError, match=match):
         _small(**kwargs)
@@ -103,14 +96,12 @@ def test_count_formula():
     assert _count((2, 4, 11, 1), (224, 448, 1232, 3024), 112, 1000) == 83_590_140
 
 
-@pytest.mark.xfail(strict=True, reason="K-907")
 def test_small_count(lunar):
     model = _small()
     predict(model, image(1, 3, 16, 16))
     assert model.count_parameters() == _count(DEPTHS, WIDTHS, GROUP_WIDTH, 5)
 
 
-@pytest.mark.xfail(strict=True, reason="K-907")
 def test_default_arguments(lunar):
     model = vision.RegNetY16GF()
     assert [len(stage) for stage in model.trunk] == [2, 4, 11, 1]
@@ -124,7 +115,6 @@ def test_default_arguments(lunar):
 
 # int(round(0.25 * C)) in torchvision, which has no maps with fewer than 32 channels.
 @pytest.mark.parametrize("channels,hidden", [(32, 8), (14, 4), (10, 2), (1, 1)])
-@pytest.mark.xfail(strict=True, reason="K-907")
 def test_gate_width(lunar, channels, hidden):
     block = vision.regnet.RegNetBlock(8, group_width=4)
     assert block(image(2, channels, 4, 4)).shape == (2, 8, 4, 4)
@@ -132,7 +122,6 @@ def test_gate_width(lunar, channels, hidden):
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="K-907")
 def test_regnety_16gf(lunar):
     backend.set_dtype("float32")
     model = vision.RegNetY16GF()
@@ -190,7 +179,6 @@ class _TorchRegNet(nn.Module):
         return self.fc(self.blocks(self.stem(x)).mean((2, 3)))
 
 
-@pytest.mark.xfail(strict=True, reason="K-907")
 def test_three_sgd_steps(lunar):
     model, x = _small(), image(3, 3, 32, 32)
     predict(model, x)

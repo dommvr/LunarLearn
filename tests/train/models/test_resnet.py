@@ -21,12 +21,11 @@ SMALL = {
 }
 # Smallest inputs that leave the last stage a 2x2 map.
 SIZES = {"basic": 64, "bottleneck": 64, "resnext": 64, "basic-no-stem": 16}
-# K-490 stops every model with a stem, K-233 the others. K-492 and K-493 follow.
 KINDS = [
-    pytest.param("basic", marks=pytest.mark.xfail(strict=True, reason="K-490")),
-    pytest.param("bottleneck", marks=pytest.mark.xfail(strict=True, reason="K-490")),
-    pytest.param("resnext", marks=pytest.mark.xfail(strict=True, reason="K-490")),
-    pytest.param("basic-no-stem", marks=pytest.mark.xfail(strict=True, reason="K-233")),
+    pytest.param("basic"),
+    pytest.param("bottleneck"),
+    pytest.param("resnext"),
+    pytest.param("basic-no-stem"),
 ]
 STAGES = ("layer1", "layer2", "layer3", "layer4")
 
@@ -66,7 +65,6 @@ def test_cpu_and_gpu(lunar, gpu, kind):
 @pytest.mark.gpu
 @pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
 @pytest.mark.parametrize("kind", ["basic", "resnext"])
-@pytest.mark.xfail(strict=True, reason="K-490")
 def test_gpu_training(ops_backend, kind):
     ops_backend.set_dtype("float32")
     check_training(lambda: _small(kind), (3, 3, 64, 64), 5)
@@ -76,7 +74,6 @@ def test_gpu_training(ops_backend, kind):
 @pytest.mark.parametrize("cls,depths", [
     (ResNet18, (2, 2, 2, 2)), (ResNet34, (3, 4, 6, 3)), (ResNet50, (3, 4, 6, 3)), (ResNeXt50, (3, 4, 6, 3)),
 ])
-@pytest.mark.xfail(strict=True, reason="K-490")
 def test_default_arguments(lunar, cls, depths):
     model = cls()
     assert tuple(len(getattr(model, name)) for name in STAGES) == depths
@@ -98,7 +95,6 @@ def test_default_arguments(lunar, cls, depths):
     (dict(block=PreActResBlock, zero_init_residual=True), "post-activation"),
     (dict(block=WideResBlock, zero_init_residual=True), "post-activation"),
 ])
-@pytest.mark.xfail(strict=True, reason="K-490")
 def test_invalid_arguments(lunar, kwargs, match):
     with pytest.raises(ValueError, match=match):
         ResNet(**{**dict(block=BasicResBlock, layers=[1, 1, 1, 1], num_classes=5, stem=True), **kwargs})
@@ -136,8 +132,6 @@ def _expected_shapes(size, expansion):
     pytest.param(ResNet50, 4, 25_557_032, marks=pytest.mark.slow),
     pytest.param(ResNeXt50, 4, 25_028_904, marks=pytest.mark.slow),
 ])
-# Then K-492 (64 stem biases) and K-493 (ResNeXt widths).
-@pytest.mark.xfail(strict=True, reason="K-490")
 def test_counts_and_shapes(lunar, cls, expansion, total):
     backend.set_dtype("float32")
     model = cls()
@@ -152,13 +146,11 @@ def test_counts_and_shapes(lunar, cls, expansion, total):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("cls,expansion", [(ResNet18, 1), (ResNet34, 1), (ResNet50, 4), (ResNeXt50, 4)])
-@pytest.mark.xfail(strict=True, reason="K-490")
 def test_shapes_imagenet(lunar, cls, expansion):
     backend.set_dtype("float32")
     assert _stage_outputs(cls(), image(1, 3, 224, 224)) == _expected_shapes(224, expansion)
 
 
-@pytest.mark.xfail(strict=True, reason="K-233")
 def test_without_stem(lunar):
     model = ResNet18(num_classes=5, stem=False)
     assert model.stem is None
@@ -178,8 +170,6 @@ def test_without_stem(lunar):
 
 @pytest.mark.parametrize("kind", ["basic", "bottleneck", "resnext"])
 @pytest.mark.parametrize("zero", [False, True])
-# Then K-491.
-@pytest.mark.xfail(strict=True, reason="K-490")
 def test_zero_init_residual(lunar, kind, zero):
     kwargs = dict(zero_init_residual=True) if zero else {}  # Off by default, as in torchvision.
     model = _small(kind, **kwargs)
@@ -195,8 +185,6 @@ def test_zero_init_residual(lunar, kind, zero):
 @pytest.mark.parametrize("cls,kind", [
     (ResNet18, "norm2"), (ResNet34, "norm2"), (ResNet50, "norm3"), (ResNeXt50, "norm3"),
 ])
-# Then K-491.
-@pytest.mark.xfail(strict=True, reason="K-490")
 def test_variants_pass_zero_init(lunar, cls, kind):
     # Blocks of real models are large, so run one of the first stage only.
     block = cls(zero_init_residual=True).layer1[0]
@@ -205,8 +193,6 @@ def test_variants_pass_zero_init(lunar, cls, kind):
     assert block.norm1.W.data.all()
 
 
-# Then K-491.
-@pytest.mark.xfail(strict=True, reason="K-490")
 def test_zero_init_learns_and_restores(lunar):
     model = _small("bottleneck", zero_init_residual=True)
     x = image(3, 3, 64, 64)

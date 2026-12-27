@@ -26,6 +26,7 @@ from .googlenet import GoogLeNet
 from .mobilenet import MobileNetV2
 from .mobilenet import MobileNetV2_0_5
 from .mobilenet import MobileNetV2_1_0
+from .regnet import RegNet
 from .regnet import RegNetY16GF
 from .resnet import ResNet
 from .resnet import ResNet18
@@ -72,6 +73,7 @@ __all__ = [
     "MobileNetV2",
     "MobileNetV2_0_5",
     "MobileNetV2_1_0",
+    "RegNet",
     "RegNetY16GF",
     "ResNet",
     "ResNet18",
