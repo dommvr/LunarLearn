@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from lunarlearn.core import Tensor, ops
+from lunarlearn.core import Tensor
 from lunarlearn.core.backend import backend
 from lunarlearn.nn import Module
 from lunarlearn.nn.layers import Dense, Embedding
@@ -23,6 +23,46 @@ def xp(ops_backend):
 
 def _host(array):
     return backend.to_device(array, "cpu")
+
+
+@pytest.mark.xfail(strict=True, reason="K-946")
+def test_diffusion_exports():
+    from lunarlearn.train.models import diffusion
+    from lunarlearn.train.models.diffusion import DDPM, DiffusionSchedule, UNetEpsPredictor
+
+    for cls in (DDPM, DiffusionSchedule, UNetEpsPredictor):
+        assert cls.__name__ in diffusion.__all__
+
+
+def _schedule_call(method, t):
+    schedule = DiffusionSchedule(8)
+    x = Tensor([[1., 0.], [0., 1.]])
+    if method == "q_sample":
+        return schedule.q_sample(x, t, x).data
+    if method == "p_sample":
+        backend.set_seed(17)
+        return schedule.p_sample(lambda x, t: x, x, t).data
+    mean, _ = schedule.p_mean_variance(lambda x, t: x, x, t)
+    return mean.data
+
+
+@pytest.mark.parametrize("method", ["q_sample", "p_mean_variance", "p_sample"])
+@pytest.mark.parametrize("tensor", [False, True])
+@pytest.mark.parametrize("bad", [-1, 8, 2.5])
+@pytest.mark.xfail(strict=True, reason="K-945")
+def test_invalid_steps(xp, method, tensor, bad):
+    t = xp.array([0, bad])
+    with pytest.raises(ValueError) as error:
+        _schedule_call(method, Tensor(t) if tensor else t)
+    assert "[0, 8)" in str(error.value)
+    assert str(bad) in str(error.value).replace("[0, 8)", "")
+
+
+@pytest.mark.parametrize("method", ["q_sample", "p_mean_variance", "p_sample"])
+def test_integral_float_steps(xp, method):
+    expected = _host(_schedule_call(method, xp.array([0, 7])))
+    for t in (xp.array([0., 7.]), Tensor([0, 7])):
+        np.testing.assert_array_equal(_host(_schedule_call(method, t)), expected)
 
 
 def _reference(n, start=1e-4, end=0.02):
@@ -256,14 +296,19 @@ def test_sampling_with_ema(lunar):
 class _TimeMLP(Module):
     def __init__(self, steps):
         super().__init__()
-        self.time = Embedding(steps, 16)
-        self.hidden = Dense(64, activation="swish")
-        self.hidden2 = Dense(64, activation="swish")
+        self.time = Embedding(steps, 64)
+        self.project = Dense(64)
+        self.hidden = Dense(64, activation="relu")
+        self.hidden2 = Dense(64, activation="relu")
+        self.hidden3 = Dense(64, activation="relu")
         self.out = Dense(2)
 
     def forward(self, x, t):
-        features = ops.concatenate([x, self.time(t)], axis=1)
-        return self.out(self.hidden2(self.hidden(features)))
+        time = self.time(t)
+        h = self.project(x)
+        for layer in (self.hidden, self.hidden2, self.hidden3):
+            h = layer(h + time)
+        return self.out(h)
 
 
 def _energy(x, y):
@@ -274,12 +319,40 @@ def _energy(x, y):
     return np.sqrt(2 * distance(x, y) - distance(x, x) - distance(y, y))
 
 
+def _centers():
+    angles = np.arange(8) * np.pi / 4
+    return 1.4 * np.stack([np.cos(angles), np.sin(angles)], axis=1)
+
+
+def _cluster_fractions(samples):
+    distances = np.linalg.norm(samples[:, None] - _centers(), axis=-1)
+    # Fold each sector onto [0, pi/4). The middle half is closer to the gap.
+    phase = np.arctan2(samples[:, 1], samples[:, 0]) % (np.pi / 4)
+    return np.mean(distances.min(axis=1) <= 0.36), np.mean(abs(phase - np.pi / 8) < np.pi / 16)
+
+
+# Seeds 42, 7, 123: (within 3 sigma, closer to gap) on 2000 EMA draws:
+# (83.00%, 22.75%), (82.95%, 23.40%), (84.40%, 21.50%).
+_MIN_NEAR = 0.75
+_MAX_GAP = 0.35
+
+
+def test_cluster_fractions():
+    rng = np.random.default_rng(13)
+    angles = rng.uniform(0, 2 * np.pi, 2000)
+    ring = 1.4 * np.column_stack((np.cos(angles), np.sin(angles)))
+    near, gap = _cluster_fractions(ring + rng.normal(0, 0.12, ring.shape))
+    assert near < _MIN_NEAR and gap > _MAX_GAP
+    real = _centers()[rng.integers(8, size=2000)] + rng.normal(0, 0.12, ring.shape)
+    near, gap = _cluster_fractions(real)
+    assert near >= _MIN_NEAR and gap <= _MAX_GAP
+
+
 @pytest.mark.slow
 def test_eight_gaussians(lunar):
     backend.set_seed(42)
     rng = np.random.default_rng(42)
-    angles = np.arange(8) * np.pi / 4
-    centers = 1.4 * np.stack([np.cos(angles), np.sin(angles)], axis=1)
+    centers = _centers()
 
     def data(n):
         return centers[rng.integers(8, size=n)] + rng.normal(0, 0.12, (n, 2))
@@ -296,13 +369,16 @@ def test_eight_gaussians(lunar):
         ema.update(model)
 
     real = data(512)
-    baseline = _energy(real, data(512))
+    baseline = np.mean([_energy(data(512), data(512)) for _ in range(5)])
     live = _draw(ddpm, 512)
     current = _energy(real, live)
     with ema.average_weights(model):
         samples = _draw(ddpm, 512)
         assert not np.array_equal(samples, live)
         averaged = _energy(real, samples)
+        near, gap = _cluster_fractions(_draw(ddpm, 2000))
+    assert near >= _MIN_NEAR
+    assert gap <= _MAX_GAP
     assert averaged <= 2 * baseline
     assert averaged <= current
 
