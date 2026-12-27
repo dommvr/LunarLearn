@@ -557,7 +557,6 @@ def test_zero_variance_of_gaussian_nb(lunar, request, dtype, device):
     assert np.isfinite(_as_numpy(model.predict_proba(X.tolist()))).all()
 
 
-@pytest.mark.xfail(strict=True, reason="K-939")
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
 def test_zero_variance_of_gaussian_nb_for_many_constants(lunar, request, dtype, device):

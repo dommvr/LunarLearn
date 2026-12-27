@@ -116,6 +116,10 @@ class GaussianNB(Estimator, ClassifierMixin):
         mean = _column_mean(X)  # (d,)
         centered = X - mean
         shift = Y.T @ centered / n_k  # (K, d), class means of the centered data
+        # The sum of n_k equal numbers divided by n_k can differ from the number by a rounding
+        # step. A feature that is constant in a class would then have a variance above 0. The
+        # mean of the small remainders corrects the class means, as in _column_mean.
+        shift += Y.T @ (centered - shift[codes]) / n_k
         var = Y.T @ (centered - shift[codes]) ** 2 / n_k  # (K, d)
 
         # The variance of a feature over all samples is the mean variance inside the classes plus
