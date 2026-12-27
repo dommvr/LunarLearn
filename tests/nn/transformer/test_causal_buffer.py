@@ -7,6 +7,7 @@ from torch.nn import functional as F
 
 from lunarlearn.amp import amp
 from lunarlearn.core import Tensor
+from lunarlearn.nn.transformer import MultiHeadAttention
 from lunarlearn.nn.transformer.attention import CausalScaledDotProductAttention
 from lunarlearn.nn.transformer.utils import masks
 from tests.core.ops_checks import ops_backend as ops_backend
@@ -48,3 +49,52 @@ def test_kernel_reuses_mask(ops_backend):
     hits = masks._causal_mask.cache_info().hits
     CausalScaledDotProductAttention()(x, x, x)
     assert masks._causal_mask.cache_info().hits > hits
+
+
+@pytest.mark.parametrize("padded", [False, True])
+@pytest.mark.parametrize("sizes", [(1, 1, 1, 1, 1, 1), (4, 1, 1), (3, 3), (2, 1, 3), (1, 5)])
+def test_cached_steps(ops_backend, sizes, padded):
+    """Compare every decoding step after a prefix with torch, including gradients."""
+    if ops_backend.get_device() == "gpu":
+        ops_backend.set_dtype("float32")
+    xp = ops_backend.xp
+    layer = MultiHeadAttention(8, 2, attention=CausalScaledDotProductAttention, pos_mode="none")
+    x = Tensor(np.random.randn(2, 6, 8))
+    # Padding on the left, inside the sequence and at the current token.
+    keep = np.array([[0, 0, 1, 1, 0, 1], [1, 1, 1, 0, 1, 0]], dtype=bool) if padded else np.ones((2, 6), dtype=bool)
+    layer(x)
+    weights = (layer.Wq, layer.Wk, layer.Wv, layer.Wo)
+    refs = [to_torch(p, requires_grad=True) for p in weights]
+    past = to_torch(x)
+    cache, start = None, 0
+    for size in sizes:
+        end = start + size
+        layer.zero_grad()
+        # Cut the graph of the earlier steps: their keys and values are constants.
+        if cache is not None:
+            cache = tuple(Tensor(a.data) for a in cache)
+        chunk = Tensor(x.data[:, start:end], requires_grad=True)
+        mask = Tensor(xp.asarray(keep[:, None, None, :end])) if padded else None
+        out, probs, cache = layer(chunk, mask=mask, cache=cache, use_cache=True)
+
+        for ref in refs:
+            ref.grad = None
+        new = to_torch(chunk, requires_grad=True)
+        q = new @ refs[0]
+        k, v = (torch.cat([past[:, :start] @ w.detach(), new @ w], dim=1) for w in refs[1:3])
+        q, k, v = (z.unflatten(-1, (2, 4)).transpose(1, 2) for z in (q, k, v))
+        allowed = torch.ones(size, end, dtype=torch.bool).tril(start) & torch.from_numpy(keep[:, None, None, :end])
+        scores = (q @ k.mT / 2).masked_fill(~allowed, -torch.inf)
+        # A padded query without any visible key attends to nothing.
+        attention = scores.softmax(-1).nan_to_num(0) if not allowed.any(-1).all() else scores.softmax(-1)
+        expected = (attention @ v).transpose(1, 2).flatten(2) @ refs[3]
+        assert_close_torch(probs, attention)
+        assert_close_torch(out, expected)
+        if allowed.any(-1).all():
+            grad = torch.randn_like(expected) / 4
+            expected.backward(grad)
+            out.backward(xp.asarray(grad.numpy()))
+            assert_close_torch(chunk.grad, new.grad)
+            for p, ref in zip(weights, refs, strict=True):
+                assert_close_torch(p.grad, ref.grad)
+        start = end

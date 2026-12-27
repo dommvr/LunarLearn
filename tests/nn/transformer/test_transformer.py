@@ -12,6 +12,7 @@ from lunarlearn.core.backend import backend
 from lunarlearn.nn.loss import CrossEntropy
 from lunarlearn.nn.optim.optimizers import Adam
 from lunarlearn.nn.transformer import Transformer
+from lunarlearn.nn.transformer.attention import CausalScaledDotProductAttention
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 from tests.nn.transformer.test_blocks import _check, _copy_affine, _torch_block
@@ -305,3 +306,46 @@ def test_transformer_relative_max_len(lunar, decoder_only, shared):
     for length in (3, 8):
         args = inputs(length)
         np.testing.assert_array_equal(fresh(*args)[0].data, model(*args)[0].data)
+
+
+@pytest.mark.xfail(strict=True, reason="K-926")
+@pytest.mark.parametrize("ops_backend", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)], indirect=True)
+def test_causal_kernel_source(ops_backend):
+    if ops_backend.get_device() == "gpu":
+        ops_backend.set_dtype("float32")
+    model = _model("both", attention=CausalScaledDotProductAttention)
+    target = _ids([[1, 4, 6, 2]])
+    logits, attn, _ = model(_ids([[3, 5, 9, 8]]), target, return_attn=True)
+    other = model(_ids([[3, 5, 9, 7]]), target)[0]
+    # The first target position already sees the last source token.
+    assert (abs(logits - other).numpy()[0, 0] > 1e-4).any()
+    assert (attn["dec_attn"][0]["cross"].numpy() > 0).all()
+    # Later target tokens stay hidden.
+    changed = model(_ids([[3, 5, 9, 8]]), _ids([[1, 4, 6, 3]]))[0].numpy()
+    np.testing.assert_array_equal(changed[:, :3], logits.numpy()[:, :3])
+    assert (changed[:, 3] != logits.numpy()[:, 3]).any()
+
+
+@pytest.mark.xfail(strict=True, reason="K-926")
+@pytest.mark.parametrize("ops_backend", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)], indirect=True)
+@pytest.mark.parametrize("size", [1, 3])
+@pytest.mark.parametrize("mode", ["learnable", "rotary"])
+def test_causal_kernel_source_cache(ops_backend, size, mode):
+    if ops_backend.get_device() == "gpu":
+        ops_backend.set_dtype("float32")
+    model = _model("both", attention=CausalScaledDotProductAttention, padding_idx=0, pos_mode=mode)
+    src = _ids([[3, 5, 9, 0, 0], [4, 1, 9, 8, 2]])
+    tokens = _ids([[2, 7, 3, 5, 7, 2], [4, 1, 9, 8, 3, 6]])
+    # The same weights with an ordinary kernel, whose mask is already causal for the
+    # target, give the reference. Only the encoder must keep the causal kernel.
+    plain = _model("both", padding_idx=0, pos_mode=mode)
+    full = model(src, tokens)[0]
+    plain.encoderblock = model.encoderblock
+    plain(src, tokens)
+    for p, q in zip(plain.parameters(), model.parameters(), strict=True):
+        p.data[...] = q.data
+    assert_close_torch(full, plain(src, tokens)[0])
+    cache = None
+    for start in range(0, 6, size):
+        step, _, cache = model(src, tokens[:, start:start + size], cache=cache, use_cache=True)
+        assert_close_torch(step, full[:, start:start + size])

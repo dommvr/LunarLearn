@@ -75,6 +75,18 @@ def test_index_bounds(device, index):
         Embedding(6, 4, None)(_ids([index]))
 
 
+@pytest.mark.xfail(strict=True, reason="K-910")
+def test_array_input(device):
+    # Dense, LayerNorm, Dropout and convolutions also take a plain array of the current device.
+    layer = Embedding(6, 4)
+    ids = backend.xp.asarray([[1, 5, 2], [0, 1, 1]])
+    out = layer(ids)
+    weight = _leaf(layer.W)
+    _check(out, F.embedding(torch.tensor([[1, 5, 2], [0, 1, 1]]), weight), [(layer.W, weight)])
+    with pytest.raises(IndexError, match=r"6\b"):
+        layer(ids + 1)
+
+
 # A grid of token IDs reaches indexing and backward even before K-294 is fixed.
 def test_negative_grid_index(device):
     with pytest.raises((IndexError, ValueError), match=r"-1\b"):

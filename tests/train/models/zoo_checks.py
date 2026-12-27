@@ -2,6 +2,8 @@
 
 `build` is a function without arguments that returns a new, uninitialized model.
 Every check starts from it, so the lazy initialization is covered as well.
+`shape` is the shape of an image batch, or a function that returns another input,
+for example `partial(tokens, 3, 6, vocab)`.
 """
 
 import pickle
@@ -22,6 +24,15 @@ from tests.helpers import assert_close_torch, to_torch
 def image(*shape):
     """Return a normally distributed input on the current device."""
     return Tensor(np.random.randn(*shape).astype(np.dtype(backend.DTYPE)))
+
+
+def tokens(batch, length, vocab):
+    """Return random int64 token IDs (batch, length) in [0, vocab)."""
+    return Tensor(np.random.randint(vocab, size=(batch, length)), dtype=backend.xp.int64)
+
+
+def _sample(shape):
+    return shape() if callable(shape) else image(*shape)
 
 
 def predict(model, x):
@@ -59,10 +70,13 @@ def assert_same_state(actual, expected, path=""):
 
 
 def check_training(build, shape, classes):
-    """Require raw logits, a nonzero gradient of every parameter and a step that changes them all."""
-    model = build()
-    y = backward(model, image(*shape))
-    assert y.shape == (shape[0], classes)
+    """Require raw logits, a nonzero gradient of every parameter and a step that changes them all.
+
+    `classes` is the number of classes, or the output shape without the batch axis.
+    """
+    model, x = build(), _sample(shape)
+    y = backward(model, x)
+    assert y.shape == (x.shape[0], *(classes if isinstance(classes, tuple) else (classes,)))
     assert y.data.dtype == backend.DTYPE
     # Softmax or sigmoid outputs are never negative.
     assert (y.data < 0).any() and (y.data > 0).any()
@@ -84,7 +98,7 @@ def check_training(build, shape, classes):
 
 def check_restore(build, shape):
     """Load a snapshot taken after two steps into a new model before its first forward."""
-    model, x = build(), image(*shape)
+    model, x = build(), _sample(shape)
     optimizer = SGD(learning_rate=0.01)
     for _ in range(2):
         backward(model, x)
@@ -104,7 +118,7 @@ def check_restore(build, shape):
 
 def check_devices(build, shape, *, rtol=1e-4, atol=1e-5):
     """Compare CPU float64 with GPU float32 for the same weights. Leaves the GPU active."""
-    model, x = build(), image(*shape)
+    model, x = build(), _sample(shape)
     backward(model, x)
     expected = predict(model, x)
     state = model.state_dict()
@@ -113,7 +127,8 @@ def check_devices(build, shape, *, rtol=1e-4, atol=1e-5):
     backend.set_dtype("float32")
     clone = build()
     clone.load_state_dict(state)
-    y = predict(clone, Tensor(x.data.astype(np.float32)).to("gpu"))
+    dtype = np.float32 if x.data.dtype.kind == "f" else x.data.dtype
+    y = predict(clone, Tensor(x.data.astype(dtype), dtype=dtype).to("gpu"))
     assert y.device == "gpu" and y.data.dtype == np.float32
     for name, p in clone.named_parameters():
         assert backend.device_of(p.data) == "gpu" and p.data.dtype == np.float32, name
