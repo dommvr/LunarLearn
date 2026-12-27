@@ -10,7 +10,7 @@ from lunarlearn.core import Tensor
 def _has_weights(state):
     if isinstance(state, dict):
         return any(_has_weights(value) for value in state.values())
-    # A setting read from a file is an array without axes.
+    # The loader also accepts a scalar setting as an array without axes.
     return backend.is_array(state) and state.ndim > 0
 
 

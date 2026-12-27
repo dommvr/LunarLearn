@@ -394,10 +394,14 @@ def _single_stack(kind):
 @pytest.mark.parametrize("strict", [True, False])
 def test_state_with_unused_layers(lunar, tmp_path, kind, warm, strict):
     source, state = _single_stack(kind)
-    # In a file every setting becomes an array without axes.
     lunarlearn.save(state, tmp_path / "state")
     ids = _ids([[3, 5, 1, 0]])
-    for saved in (state, lunarlearn.load(tmp_path / "state")):
+    # The loader also accepts a scalar setting as an array without axes.
+    arrays = {**state}
+    for name in ("enc_pos_encoding", "dec_pos_encoding"):
+        arrays[name] = {key: np.array(value) if isinstance(value, (bool, float)) else value
+                        for key, value in state[name].items()}
+    for saved in (state, lunarlearn.load(tmp_path / "state"), arrays):
         target = _model(kind, padding_idx=0)
         if warm:
             target(ids)
