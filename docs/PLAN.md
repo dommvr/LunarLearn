@@ -549,7 +549,7 @@ F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas)
 
 **Kryterium ukończenia fazy:** każda publiczna klasa i funkcja z `lunarlearn.train.models`, `lunarlearn.train.finetuning` i `lunarlearn.nn.gans` tworzy się z domyślnymi argumentami albo z argumentami z docstringu, spełnia D-203 na CPU i GPU i ma test wobec wyroczni albo własności (co najmniej L1).
 Liczba parametrów zgadza się z torchvision albo publikacją, a odstępstwo opisuje docstring. Do L3 dochodzą ResNet, mały GPT-2, U-Net, DDPM (dane 2D), GAN (mieszanina gaussów) i LoRA. K z tabeli są zamknięte.
-`pytest -n 4 --dist loadfile` mieści się w 2 min (D-175).
+`pytest -n 4 --dist loadfile` mieści się w 120 s (mediana, D-230).
 
 ### F8 — Nowe funkcje  *(szkic)*
 
@@ -783,7 +783,7 @@ Punkt kontrolny po {fazie Fx | zadaniu ID}. Typ R: nie edytuj kodu biblioteki an
 
 1. Przeczytaj docs/STATUS.md, docs/PLAN.md i `git log` od ostatniego punktu kontrolnego.
    Uruchom `python scripts/check.py full --sequential` (oraz pełne `pytest -m gpu` na podzie, jeśli jest) i zbierz statystyki:
-   passed / failed / xfailed per obszar, czas zestawu „CPU” z tego trybu (budżet < 2 min, D-175; dwa tory naraz go zawyżają) oraz
+   passed / failed / xfailed per obszar, czas zestawu „CPU” z tego trybu (budżet 120 s, mediana wg D-230; dwa tory naraz go zawyżają) oraz
    `ruff check lunarlearn --statistics` (trend vs poprzedni punkt kontrolny).
 2. Oceń:
    - co osiągnięto vs kryteria fazy i kamienia milowego;
@@ -914,7 +914,7 @@ Wspólne dla promptów tej fazy:
 - Przegląd C robi zawsze inny agent niż ten, który napisał zmiany. Autora pokazuje stopka commita (`git log --format="%h %s %(trailers:key=Co-Authored-By)"`). Commity bez stopki pisał dotąd Codex. Jeśli autorem jesteś Ty, zatrzymaj się i zgłoś to właścicielowi.
 - Wzorcowe liczby parametrów podają prompty i pochodzą z torchvision, timm albo publikacji. Nie ma ich w środowisku (torchvision i timm nie są zależnościami i ich nie dodawaj). Nie wpisuj liczby policzonej przez testowany kod.
 - Komputer właściciela ma 8 GB RAM i GTX 1060 6 GB. Modeli od ok. 100 mln parametrów nie twórz w testach: ich liczbę parametrów licz wzorem z konfiguracji klasy, a wzór sprawdź na małym wariancie. Obraz 224×224 tylko w testach `slow`, w pozostałych najmniejszy rozmiar, który model przyjmuje.
-- Nowe testy jednego zadania dodają do `pytest -n 4 --dist loadfile` najwyżej ok. 3 s, a przypadek dłuższy niż ok. 2 s oznacz `slow`. Zestaw przekracza 2 min (F7.10c: 125–142 s), do F7.10d obowiązuje limit 150 s (D-229).
+- Nowe testy jednego zadania dodają do `pytest -n 4 --dist loadfile` najwyżej ok. 3 s, a przypadek dłuższy niż ok. 2 s oznacz `slow`. Limit zestawu to 120 s jako mediana trzech osobnych przebiegów (D-230). Po F7.10d mediana wynosi 116,71 s, więc zapas to ok. 3 s na całą resztę fazy. Gdy mediana przekroczy limit, zapisz Z z pomiarami, nie skracaj testów.
 - Trening L3 ma stałe ziarno, próg z promptu i marker `slow`. Najwyżej ok. 60 s na CPU albo GTX 1060. Próg z kilku ziaren podaj w komentarzu.
 - `sklearn` i `torch` tylko w testach. Testy nie łączą się z siecią.
 - Każde T i T+N kończy kontrola czułości (§5.1 pkt 4a). Prompt podaje zmiany, które muszą dać porażkę. W raporcie i STATUS.md podaj listę zepsutych wersji i testów, które je wykryły.
@@ -1942,7 +1942,8 @@ Dodatkowo:
 - na podzie: pełne `pytest -m gpu`, M2 i M3 oraz modele L3 (ResNet-18, mały GPT-2, U-Net, DDPM 2D, GAN, LoRA) na innym ziarnie niż w testach. Najpierw `setup`, jeśli brakuje pakietu z extra `dev` (Z-276).
   Zestaw GPU można podzielić na rozłączne katalogi i uruchomić obok siebie (w F7.10 cztery części w ok. 5 min). Pomiary czasu rób na wolnej karcie. ResNet-18 trenuj z 2 epokami rozgrzewki i cosine co krok (F7.10: 91,86%, bez rozgrzewki 88,66% i 90,19%);
 - oceń, czy kontrakt D-203 i krótki punkt kontrolny F7.10 ograniczyły liczbę zadań „a”, i które opcjonalne przeglądy C pominięto;
-- sprawdź czasy z `python scripts/check.py full --sequential` (zestaw „CPU”: limit 2 min, D-175) i zwykłego `pytest`;
+- sprawdź czasy z `python scripts/check.py full --sequential` (zestaw „CPU”: limit 120 s, D-230) i zwykłego `pytest`. Gdy zestaw CPU przekroczy 120 s, powtórz go osobno dwa razy bez innych obciążeń i oceń medianę.
+  Jeśli mediana przekracza limit, zmierz bezczynność czterech procesów na końcu przebiegu i dopiero na tej podstawie zaproponuj podział długich plików (`test_config`, `test_generate`, `test_ops_b`). Podział zmienia ID testów. Sumę czasów testów podaj tylko diagnostycznie;
 - rozstrzygnij na podstawie pomiarów z F7.10 i F7.16N: D-126 i zakres [PLAN] kerneli CUDA (Z-184). Z F7.10: łodyga 7×7 to poniżej 1% kroku, a im2col i col2im 3×3 od 5% do 17%. Zmierz ponownie modele z konwolucją grupową po F7.10a;
 - rozpisz F8 (nowe funkcje) na podstawie szkicu z §4 i backlogu z STATUS.md §7: tabela i sekcja „Faza F8” w §6 z promptami T, N, F i `<ID>-C`, zadania [PLAN] jako P + E, na końcu punkt kontrolny F8. Zaproponuj podział, jeśli faza wychodzi większa niż ok. 20 zadań.
   Pierwsze małe zadania to T+N dla rdzenia (K-764, K-852, K-928, K-929) i dwukierunkowe RNN. Pochodne 2. rzędu ([PLAN]) idą przed odmrożeniem regularyzatorów, karami GAN (K-894) i treningiem Faster R-CNN tylko wtedy, gdy one ich potrzebują (Faster R-CNN nie potrzebuje);
@@ -2173,3 +2174,4 @@ Commit: "W{n}: ...".
 | 2026-12-27 | Szkic F8: przykład `examples/04_tiny_stories.py` (zadanie F, pod RTX 4090) z loaderem TinyStories i tokenizacją BPE. | Właściciel poprosił o przykład modelu, który pisze sensowne zdania (D-227). Próbki z F7.10 mają poprawne słowa i układ, ale zdania bez sensu. |
 | 2026-12-27 | Slot strony `transformer.story-samples` z przykładu TinyStories, eksport w W8. | Polecenie właściciela (D-227). |
 | 2026-12-27 | Nowe F7.10d (S): kolekcja i start szybkiego zestawu CPU. Limit czasu 150 s do końca tego zadania. | Właściciel przyjął Z-279 (D-229). Markery `slow` z F7.10c nie wystarczyły, bo ok. 36–44 s przebiegu to koszt poza testami. |
+| 2026-12-27 | Stały limit szybkiego zestawu CPU: 120 s jako mediana trzech osobnych przebiegów. Poprawione kryterium i wstęp F7, szablon punktu kontrolnego (§5.5) i prompt F7.18, który ocenia też podział długich plików testów. | Właściciel przyjął Z-280 (D-230). Ten sam kod trwa od 113,67 do 147,79 s, więc pojedynczy przebieg nie rozstrzyga. |
