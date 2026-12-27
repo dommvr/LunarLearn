@@ -273,6 +273,17 @@ def test_sequence_cycles_end(lunar):
     assert first.named_modules() == [("", first), ("parent", model), ("parent.items.3", last)]
 
 
+def test_child_holding_its_own_list_names_siblings_first(lunar):
+    model, first, last = Module(), BaseLayer(), BaseLayer()
+    model.items = [first, last]
+    first.siblings = model.items
+
+    # The depth-first walk reaches last through first before index 1 of items.
+    assert model.named_modules() == [
+        ("", model), ("items.0", first), ("items.0.siblings.1", last),
+    ]
+
+
 def test_modules_reflect_later_changes(lunar):
     model, first, second, third = Module(), BaseLayer(), BaseLayer(), BaseLayer()
     model.items = [first]
