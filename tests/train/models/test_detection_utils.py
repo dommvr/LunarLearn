@@ -109,3 +109,67 @@ def test_last_box_replaces_class(xp):
     gt = xp.array([[1, 1, 1, 2, 2], [0, 2, 2, 2, 2]])
     target, = build_targets_per_scale([gt], [xp.array([[2, 2]])], [4], 2, (4, 4))
     np.testing.assert_array_equal(host(target.data).ravel(), [1, 1, 1, 3, 3, 1, 0])
+
+
+@pytest.mark.parametrize("operation", ["first boxes", "size anchors", "target anchors"])
+def test_nan_in_other_argument(xp, operation):
+    bad = xp.array([[0, 0, np.nan, 2]])
+    with pytest.raises(ValueError, match="NaN"):
+        if operation == "first boxes":
+            box_iou_xyxy(bad, xp.ones((1, 4)))
+        elif operation == "size anchors":
+            wh_iou(xp.ones(2), bad[:, 2:])
+        else:
+            build_targets_per_scale([xp.array([[0, 2, 2, 3, 3]])], [bad[:, 2:]], [4], 1, (8, 8))
+
+
+@pytest.mark.parametrize("row", [
+    [0, 9, 1, 2, 2], [0, 1, 9, 2, 2],    # The 10x10 image leaves a strip outside the 2x2 grid.
+    [0, -1, 1, 2, 2], [0, 1, -1, 2, 2],  # int(-1 / 4) is 0, so truncation alone would accept these.
+    [0, 1, 1, 2, 0], [0, 1, 1, 2, -1],
+])
+def test_ignored_boxes(xp, row):
+    target, = build_targets_per_scale([xp.array([row])], [xp.array([[2, 2]])], [4], 2, (10, 10))
+    assert target.shape == (1, 1, 2, 2, 7)
+    assert not host(target.data).any()
+
+
+@pytest.mark.parametrize("label", [-1, 2])
+def test_unknown_class_keeps_the_box(xp, label):
+    target, = build_targets_per_scale([xp.array([[label, 2, 2, 2, 2]])], [xp.array([[2, 2]])], [4], 2, (4, 4))
+    np.testing.assert_array_equal(host(target.data).ravel(), [1, 1, 1, 3, 3, 0, 0])
+
+
+def test_first_anchor_wins_equal_iou(xp):
+    # Both anchors have IoU 2/4 with the 2x2 box. Equal unions keep the tie exact despite eps.
+    anchors = [xp.array([[1, 2]]), xp.array([[2, 1]])]
+    fine, coarse = build_targets_per_scale([xp.array([[0, 2, 2, 2, 2]])], anchors, [4, 8], 1, (8, 8))
+    assert host(fine.data)[..., 0].sum() == 1
+    assert not host(coarse.data).any()
+
+
+def test_corners_in_double_precision(xp):
+    gt = xp.array([[0, 2.1, 1.7, 1.3, .9]], dtype="float32")
+    target, = build_targets_per_scale([gt], [xp.array([[2, 2]])], [4], 1, (4, 4))
+    _, cx, cy, w, h = host(gt)[0].tolist()
+    np.testing.assert_array_equal(host(target.data).ravel()[1:5], [cx - w/2, cy - h/2, cx + w/2, cy + h/2])
+
+
+def test_decoded_box_is_clipped_to_image(xp):
+    # A 40x40 box around (6, 2) reaches past every edge of the 4x8 image.
+    raw = np.zeros((1, 6, 1, 2))
+    raw[0, 2:4] = np.log(20)
+    boxes, _, _ = yolo_decode(Tensor(raw), [(2, 2)], 1, 4, (4, 8))
+    np.testing.assert_array_equal(host(boxes.data)[0], [[0, 0, 8, 4]] * 2)
+
+
+@pytest.mark.gpu
+def test_input_device_wins_over_backend(lunar, gpu):
+    backend.use_gpu(warmup=False)
+    xp = backend.xp
+    boxes, anchors = xp.array([[0., 0, 2, 2]]), [xp.array([[2., 2]])]
+    gt, raw = xp.array([[0., 2, 2, 2, 2]]), Tensor(np.zeros((1, 6, 1, 1)))
+    backend.use_cpu()
+    assert isinstance(nms_xyxy(boxes, xp.ones(1), .5), xp.ndarray)
+    assert build_targets_per_scale([gt], anchors, [4], 1, (4, 4))[0].device == "gpu"
+    assert yolo_decode(raw, [(2, 2)], 1, 4, (4, 4))[0].device == "gpu"

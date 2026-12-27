@@ -3,6 +3,8 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
+import torch
+import torch.nn.functional as F
 
 from lunarlearn.core import Tensor, ops
 from lunarlearn.core.backend import backend
@@ -13,6 +15,7 @@ from lunarlearn.nn.loss import YOLOLoss
 from lunarlearn.nn.optim.optimizers import Adam
 from lunarlearn.train.models.detection import yolo
 from lunarlearn.train.models.detection.utils import box_iou_xyxy, build_targets_per_scale, nms_xyxy, yolo_decode
+from tests.helpers import assert_close_torch, to_torch
 from tests.train.models import zoo_checks as zoo
 
 
@@ -66,6 +69,49 @@ def test_scales(lunar, small_first):
     strides = [8, 16, 32] if small_first else [32, 16, 8]
     assert [p.shape for p in outputs] == [(1, 7, 32//s, 64//s) for s in strides]
     assert [416 * p.shape[2] // 32 for p in outputs] == ([52, 26, 13] if small_first else [13, 26, 52])
+
+
+def torch_yolo(model, x):
+    """Darknet-53 with three heads, written from Table 1 and Section 2.3 of the YOLOv3 report."""
+    def block(layer, x, stride=1):
+        w = to_torch(layer.conv.W).flatten(0, 1)  # (groups, filters, C, K, K) -> (filters, C, K, K)
+        x = F.conv2d(x, w, stride=stride, padding=w.shape[2] // 2)
+        x = F.batch_norm(x, None, None, to_torch(layer.norm.W).ravel(), to_torch(layer.norm.b).ravel(),
+                         training=True, eps=layer.norm.epsilon)
+        return F.leaky_relu(x, 0.1)
+
+    def head(layer, x):
+        for conv in layer.yolo_conv.layers:
+            x = block(conv, x)
+        wide = block(layer.features, x)
+        pred = F.conv2d(wide, to_torch(layer.pred_conv.W).flatten(0, 1), to_torch(layer.pred_conv.b).ravel())
+        return pred, x
+
+    def upsample(x):
+        return x.repeat_interleave(2, dim=2).repeat_interleave(2, dim=3)
+
+    net = model.backbone
+    x, maps = block(net.stem, x), []
+    for i, repeats in enumerate((1, 2, 8, 8, 4), 1):
+        x = block(getattr(net, f"down{i}"), x, stride=2)
+        stage = list(getattr(net, f"stage{i}"))
+        assert len(stage) == repeats
+        for residual in stage:
+            x = x + block(residual.conv2, block(residual.conv1, x))
+        maps.append(x)
+    large, route = head(model.head_large, maps[4])
+    medium, route = head(model.head_medium, torch.cat([upsample(block(model.conv_upsample1, route)), maps[3]], 1))
+    small, _ = head(model.head_small, torch.cat([upsample(block(model.conv_upsample2, route)), maps[2]], 1))
+    return small, medium, large
+
+
+def test_forward_against_torch(lunar):
+    model = tiny(yolo.YOLOv3)
+    x = zoo.image(2, 3, 64, 96)
+    zoo.predict(model, x)  # Create the lazy weights without touching the running statistics.
+    model.train()
+    for actual, expected in zip(model(x), torch_yolo(model, to_torch(x)), strict=True):
+        assert_close_torch(actual, expected, rtol=1e-6, atol=1e-8)
 
 
 @pytest.mark.slow

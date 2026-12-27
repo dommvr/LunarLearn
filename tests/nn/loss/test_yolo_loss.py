@@ -65,3 +65,21 @@ def test_loss_gradient(lunar):
     loss = YOLOLoss([[(2, 2)]], [4], 2, (4, 8))
     targets = Tensor(np.array([1, .7, 1.4, 2.8, 3.5, 1, 0, 1, 5.3, .7, 7.2, 2.6, 0, 1]).reshape(1, 1, 1, 2, 7))
     check_grad(lambda x: loss([x], [targets])[0], [np.linspace(-.15, .16, 14).reshape(1, 7, 1, 2)])
+
+
+def test_scale_without_objects_adds_only_objectness(lunar):
+    settings = [[(2, 2)], [(4, 4)]], [4, 8], 2, (8, 8)
+    fine, coarse = np.zeros((1, 1, 2, 2, 7)), np.zeros((1, 1, 1, 1, 7))
+    fine[0, 0, 0, 0] = [1, 1, 1, 2, 2, 1, 0]
+    maps = [Tensor(np.zeros((1, 7, n, n))) for n in (2, 1)]
+    _, box, obj, cls = YOLOLoss(*settings)(maps, [Tensor(fine), Tensor(coarse)])
+    # A zero logit costs log 2 per cell. The predicted box has area 4, its target 1.
+    np.testing.assert_allclose([box.item(), obj.item(), cls.item()], [1 - 1/(4+1e-7), 2*np.log(2), np.log(2)])
+
+
+@pytest.mark.parametrize("preds,targets,strides", [(0, 0, 0), (1, 2, 2), (2, 1, 2), (2, 2, 1)])
+def test_inconsistent_scales(lunar, preds, targets, strides):
+    # Zip in the loss would raise its own ValueError, so check the message as well.
+    loss = YOLOLoss([[(2, 2)]] * 2 if preds else [], [4] * strides, 2, (4, 4))
+    with pytest.raises(ValueError, match="per scale"):
+        loss([Tensor(np.zeros((1, 7, 1, 1)))] * preds, [Tensor(np.zeros((1, 1, 1, 1, 7)))] * targets)
