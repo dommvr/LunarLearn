@@ -78,6 +78,41 @@ def _contains_model_members(value, *, serialized=False):
     )
 
 
+def _collect_modules(module, path, seen, found):
+    """Append (path, module) pairs of a tree to found, depth first, each module once.
+
+    Trainer walks the tree for every batch to collect activity penalties, so
+    this skips plain attributes at once and fills one list instead of passing
+    each module through a generator per level of nesting. Nested functions that
+    call each other would keep found, and so the model, alive until the garbage
+    collector runs.
+    """
+    if id(module) in seen:
+        return
+    seen.add(id(module))
+    found.append((path, module))
+    for name, value in vars(module).items():
+        if not isinstance(value, (Module, list, tuple)):
+            continue
+        if name == module._child_sequence_name and not isinstance(value, Module):
+            # Paths of a container skip its list: "0" instead of "_layers.0".
+            member_path = path
+        else:
+            member_path = f"{path}.{name}" if path else name
+        _collect_members(value, member_path, (), seen, found)
+
+
+def _collect_members(value, path, active, seen, found):
+    """Collect a module or a sequence, unless it encloses itself (its id is in active)."""
+    if isinstance(value, Module):
+        _collect_modules(value, path, seen, found)
+    elif id(value) not in active:
+        active += (id(value),)
+        for i, item in enumerate(value):
+            if isinstance(item, (Module, list, tuple)):
+                _collect_members(item, f"{path}.{i}" if path else str(i), active, seen, found)
+
+
 class _StateLoad:
     """Collect writes while checking a whole module tree, then apply them together."""
 
@@ -424,18 +459,9 @@ class Module(Stateful):
 
     def named_modules(self, prefix: str = ""):
         """Return (path, module) pairs, starting with this module at prefix."""
-        seen = set()
-
-        def walk(module, path):
-            if id(module) in seen:
-                return
-            seen.add(id(module))
-            yield path, module
-            for name, member in module._named_members():
-                if isinstance(member, Module):
-                    yield from walk(member, f"{path}.{name}" if path else name)
-
-        return list(walk(self, prefix))
+        found = []
+        _collect_modules(self, prefix, set(), found)
+        return found
 
     def get_submodule(self, target: str):
         """Return the module at a dotted path, with numeric sequence indices.
