@@ -534,6 +534,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.10a | N | Optymalizacje, każda w osobnym commicie: konwolucje grupowe bez pętli po grupach, `RMSNorm`, `GroupNorm` i `InstanceNorm` jako jeden węzeł, krok dekodowania w `Transformer` i kopiowanie prefiksu w `generate` (D-224–D-226) | istniejące testy, dekodowanie bitowo bez zmian, `compare.py` | Z-267, Z-271–Z-273 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.10b | T+N | Poprawność modeli językowych: `Transformer` i BERT bez nieużywanych warstw (`ModelEMA`), wspólna waga BERT przy odczycie stanu, walidacja argumentów `generate` i długości źródła T5 (D-225, D-226) | `AveragedModel`, konflikt kopii, zgodność z int, M3 bitowo bez zmian | K-935–K-938, Z-269, Z-270, Z-274 | Codex · high |
 | F7.10c | T+N | `GaussianNB`: zerowa wariancja stałej cechy na każdej karcie. Osobny commit: marker `slow` dla testów ponad ok. 2 s (limit D-175) | własność z docstringu, czas zestawu CPU | K-939, Z-275 | Codex · medium |
+| F7.10d | S | Szybki zestaw CPU: kolekcja bez wykluczonych testów GPU i start bez `torch._dynamo` (D-229) | identyczna lista wybranych testów, mediana czasu z co najmniej 3 przebiegów | Z-279 | Codex · medium |
 | F7.11 | T+N | U-Net i DeepLabV3+ | kształty, torch dla bloków, IoU na danych syntetycznych | K-901 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.12 | T+N | DDPM: harmonogram, średnia rozkładu a posteriori, próbkowanie, trening 2D z EMA | wzory z publikacji, rozkład próbek | K-902, K-903 | Codex · high, C: Claude Code · high |
 | F7.13 | T, N | GAN: modele, `GAN.step`, EMA, AMP, kary drugiego rzędu jako `NotImplementedError` | pętla torch, mieszanina gaussów | K-255, K-256, K-894–K-897, Z-066 | Codex · high, C: Claude Code · high |
@@ -544,7 +545,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.18 | R | Punkt kontrolny F7 → rozpisanie F8 | | | Claude Code · xhigh, pod RTX 4090 |
 
 **Zależności:** F7.0 pierwsze (krótszy STATUS.md i zapas czasu w zestawie CPU). F7.0a niezależne, po nim propozycja merge. F7.1 → F7.2 → F7.2a → F7.3 → F7.3a (`Trainer` i `ModelEMA`), wszystkie przed zadaniami, które trenują przez `Trainer`.
-F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 → F7.5a → F7.6 (wspólny zestaw testów zoo bez obejścia K-927). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.10 → F7.10a → F7.10b (ten sam plik `transformer.py`). F7.10a najlepiej przed F7.11 (szybsze sploty grupowe i normalizacje w treningach). F7.10b → F7.16 (kontrola leniwego modelu). F7.10c jest niezależne, a czas zestawu mierzy po F7.10a i F7.10b. F7.3a → F7.10, F7.12 i F7.13 (EMA na GPU). F7.11 → F7.12 (DDPM używa U-Net). F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
+F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 → F7.5a → F7.6 (wspólny zestaw testów zoo bez obejścia K-927). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.10 → F7.10a → F7.10b (ten sam plik `transformer.py`). F7.10a najlepiej przed F7.11 (szybsze sploty grupowe i normalizacje w treningach). F7.10b → F7.16 (kontrola leniwego modelu). F7.10c jest niezależne, a czas zestawu mierzy po F7.10a i F7.10b. F7.10c → F7.10d, które nie blokuje F7.11. F7.3a → F7.10, F7.12 i F7.13 (EMA na GPU). F7.11 → F7.12 (DDPM używa U-Net). F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
 
 **Kryterium ukończenia fazy:** każda publiczna klasa i funkcja z `lunarlearn.train.models`, `lunarlearn.train.finetuning` i `lunarlearn.nn.gans` tworzy się z domyślnymi argumentami albo z argumentami z docstringu, spełnia D-203 na CPU i GPU i ma test wobec wyroczni albo własności (co najmniej L1).
 Liczba parametrów zgadza się z torchvision albo publikacją, a odstępstwo opisuje docstring. Do L3 dochodzą ResNet, mały GPT-2, U-Net, DDPM (dane 2D), GAN (mieszanina gaussów) i LoRA. K z tabeli są zamknięte.
@@ -913,7 +914,7 @@ Wspólne dla promptów tej fazy:
 - Przegląd C robi zawsze inny agent niż ten, który napisał zmiany. Autora pokazuje stopka commita (`git log --format="%h %s %(trailers:key=Co-Authored-By)"`). Commity bez stopki pisał dotąd Codex. Jeśli autorem jesteś Ty, zatrzymaj się i zgłoś to właścicielowi.
 - Wzorcowe liczby parametrów podają prompty i pochodzą z torchvision, timm albo publikacji. Nie ma ich w środowisku (torchvision i timm nie są zależnościami i ich nie dodawaj). Nie wpisuj liczby policzonej przez testowany kod.
 - Komputer właściciela ma 8 GB RAM i GTX 1060 6 GB. Modeli od ok. 100 mln parametrów nie twórz w testach: ich liczbę parametrów licz wzorem z konfiguracji klasy, a wzór sprawdź na małym wariancie. Obraz 224×224 tylko w testach `slow`, w pozostałych najmniejszy rozmiar, który model przyjmuje.
-- Nowe testy jednego zadania dodają do `pytest -n 4 --dist loadfile` najwyżej ok. 3 s, a przypadek dłuższy niż ok. 2 s oznacz `slow`. Zestaw jest przy limicie 2 min (F6.9: 122 s).
+- Nowe testy jednego zadania dodają do `pytest -n 4 --dist loadfile` najwyżej ok. 3 s, a przypadek dłuższy niż ok. 2 s oznacz `slow`. Zestaw przekracza 2 min (F7.10c: 125–142 s), do F7.10d obowiązuje limit 150 s (D-229).
 - Trening L3 ma stałe ziarno, próg z promptu i marker `slow`. Najwyżej ok. 60 s na CPU albo GTX 1060. Próg z kilku ziaren podaj w komentarzu.
 - `sklearn` i `torch` tylko w testach. Testy nie łączą się z siecią.
 - Każde T i T+N kończy kontrola czułości (§5.1 pkt 4a). Prompt podaje zmiany, które muszą dać porażkę. W raporcie i STATUS.md podaj listę zepsutych wersji i testów, które je wykryły.
@@ -1593,6 +1594,28 @@ Zmierz `--durations=60` i oznacz `slow` testy ponad ok. 2 s (AGENTS.md §5 pkt 6
 Jeśli to nie wystarczy, zapisz Z z dalszymi pomysłami. W STATUS.md podaj czas zestawu szybkiego i wolnego przed i po oraz listę oznaczonych testów.
 ```
 
+#### F7.10d — start i kolekcja szybkiego zestawu CPU (S)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F7.10d (typ S, tylko testy i ich konfiguracja). Przeczytaj w docs/STATUS.md D-229, Z-279, D-175 i sekcję „F7.10c”. Bez poda.
+Zakres: tests/conftest.py, pomocnicy testów i pyproject.toml. Nie zmieniaj kodu biblioteki, asercji, tolerancji, przypadków ani ich identyfikatorów.
+
+Zestaw `pytest -n 4 --dist loadfile` trwa 125–142 s na i5-4460. Testy zajmują 350–403 s procesora, czyli 88–101 s zegara. Pozostałe ok. 36–44 s to start, kolekcja i nierówny koniec.
+
+NAJPIERW pomiar: czas samej kolekcji (ok. 17 s w jednym procesie), profil kolekcji i czas importów. Zapisz, co naprawdę kosztuje, zanim cokolwiek zmienisz.
+COMMIT 1 — kolekcja. Każdy z 4 procesów zbiera 34 tys. testów, a marker odrzuca z nich 13 tys. Sprawdź, ile daje nietworzenie wariantów `gpu`, gdy wyrażenie `-m` je wyklucza.
+Dowód: lista wybranych testów (`--collect-only -q`) jest identyczna przed i po dla: domyślnego `-m`, `-m gpu`, `-m "gpu and not slow"`, `-m "slow and not gpu and not network"` i `-m ""`. Przy wątpliwym wyrażeniu zbieraj wszystko. Cicho pominięty test jest gorszy niż wolna kolekcja.
+COMMIT 2 — `torch._dynamo`. Pierwszy optymalizator torch ładuje 836 modułów, ok. 4–7 s w każdym procesie. Sprawdź, czy da się tego uniknąć w testach bez zmiany wyników wyroczni.
+Nie zmieniaj wersji torch ani jego plików. Jeśli wymaga to podmiany wewnętrznych funkcji torch, która mogłaby zmienić wyrocznię, zrezygnuj i opisz to.
+Zmianę, która nie daje zysku ponad rozrzut, cofnij i zapisz to jednym zdaniem.
+
+Pomiar: wersje na przemian, co najmniej 3 przebiegi każdej, bez innych zadań. Rozrzut jednego kodu sięga 16 s, więc podaj wszystkie czasy, medianę i sumę czasu testów. Przed pomiarem poproś właściciela o zamknięcie ciężkich programów w tle.
+Cel: mediana poniżej 120 s. Do czasu tego zadania obowiązuje limit 150 s (D-229). Na koniec zaproponuj właścicielowi stały limit w Z. Jeśli cel nieosiągnięty, oceń tam także podział długich plików testów i limit liczony jako suma czasu testów.
+Na koniec `python scripts/check.py full` (raz), STATUS.md, raport wg AGENTS.md §7.
+```
+
 #### F7.11 — U-Net i DeepLabV3+ (T+N)
 
 **Agent · effort:** Codex · high
@@ -2149,3 +2172,4 @@ Commit: "W{n}: ...".
 | 2026-12-27 | F7.10, punkt kontrolny w środku F7. Przyjęte Z-272–Z-276. Małe zadania po F7.10 połączone w trzy: F7.10a (optymalizacje: dawne F7.10a, konwolucje grupowe, normalizacje), F7.10b (modele językowe: dawne F7.10b i F7.10c oraz K-938), F7.10c (K-939 i czas zestawu CPU). Poprawione prompty F7.12, F7.13, F7.16, F7.16N i F7.18 oraz wstęp fazy. | Decyzja właściciela (D-226): mniej osobnych sesji. Trening GPT-2 wykazał, że `ModelEMA` nie działa z modelami o jednym stosie, a pomiary, że konwolucje grupowe są nawet 84× wolniejsze, niż mogą być. |
 | 2026-12-27 | Szkic F8: przykład `examples/04_tiny_stories.py` (zadanie F, pod RTX 4090) z loaderem TinyStories i tokenizacją BPE. | Właściciel poprosił o przykład modelu, który pisze sensowne zdania (D-227). Próbki z F7.10 mają poprawne słowa i układ, ale zdania bez sensu. |
 | 2026-12-27 | Slot strony `transformer.story-samples` z przykładu TinyStories, eksport w W8. | Polecenie właściciela (D-227). |
+| 2026-12-27 | Nowe F7.10d (S): kolekcja i start szybkiego zestawu CPU. Limit czasu 150 s do końca tego zadania. | Właściciel przyjął Z-279 (D-229). Markery `slow` z F7.10c nie wystarczyły, bo ok. 36–44 s przebiegu to koszt poza testami. |

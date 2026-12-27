@@ -181,7 +181,7 @@ Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarl
 5. Małe kształty, stały seed, CPU i float64 domyślnie (fixtures w `tests/conftest.py`). Mixed precision
    testujemy tylko w testach `amp`.
 6. Markery pytest: `slow` (> ~2 s, trening/zbieżność), `gpu` (wymaga CuPy), `network` (pobiera dane).
-   Limit 2 min dotyczy `pytest -n 4 --dist loadfile` (D-175). Zwykły `pytest` trwa ok. 3 min i nie ma limitu.
+   Limit 2 min dotyczy `pytest -n 4 --dist loadfile` (D-175), a do końca F7.10d wynosi 150 s (D-229). Zwykły `pytest` trwa ok. 3 min i nie ma limitu.
 7. Struktura `tests/` odzwierciedla pakiet: `lunarlearn/nn/layers/dense.py` → `tests/nn/layers/test_dense.py`.
    Dla dużych rodzin (110 operacji, optymalizatory, schedulery) używaj testów tabelarycznych
    (`pytest.mark.parametrize` po rejestrze specyfikacji).
