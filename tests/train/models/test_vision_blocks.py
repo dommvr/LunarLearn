@@ -96,15 +96,14 @@ def test_se(lunar, channels, ratio, hidden):
 
 @pytest.mark.parametrize("expand,out,stride,kernel", [
     (1, 8, 1, 3),
-    pytest.param(6, 8, 1, 3, marks=pytest.mark.xfail(strict=True, reason="K-906")),
-    pytest.param(3, 12, 2, 5, marks=pytest.mark.xfail(strict=True, reason="K-906")),
+    pytest.param(6, 8, 1, 3),
+    pytest.param(3, 12, 2, 5),
 ])
 def test_mbconv(lunar, expand, out, stride, kernel):
     block = MBConv(8, out, kernel, stride, expand)
     _check_block(block, _MBConv(8, out, expand, kernel, stride), 8)
 
 
-@pytest.mark.xfail(strict=True, reason="K-906")
 def test_mbconv_gate_width(lunar):
     # Dividing the ratio by 6 first would truncate 60 * (0.3 / 6) to 2.
     block = MBConv(10, 12, expand_ratio=6, se_ratio=0.3)
@@ -113,7 +112,6 @@ def test_mbconv_gate_width(lunar):
 
 
 @pytest.mark.parametrize("scale", [0.2, None])
-@pytest.mark.xfail(strict=True, reason="K-908")
 def test_convnext_block(lunar, scale):
     _check_block(ConvNeXtBlock(4, scale), _ConvNeXtBlock(4, scale), 4)
 
@@ -131,7 +129,6 @@ def test_drop_path_in_eval(lunar, build):
     np.testing.assert_array_equal(y.data, full.data)
 
 
-@pytest.mark.xfail(strict=True, reason="K-546")
 def test_gamma_restore(lunar):
     block = ConvNeXtBlock(4)
     predict(block, image(2, 4, 3, 5))
@@ -141,7 +138,6 @@ def test_gamma_restore(lunar):
     assert clone.gamma.unit_axes == ()
 
 
-@pytest.mark.xfail(strict=True, reason="K-546")
 def test_gamma_ranger_gc(lunar):
     gamma = ConvNeXtBlock(4).gamma
     before = gamma.data.copy()
@@ -151,7 +147,6 @@ def test_gamma_ranger_gc(lunar):
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="K-546")
 def test_gamma_muon(lunar):
     gamma = ConvNeXtBlock(4).gamma
     ref = to_torch(gamma.data.flatten(), requires_grad=True)

@@ -63,7 +63,6 @@ def test_invalid_arguments(lunar, build, kwargs):
     (partial(InvertedResidual, 4, 4), dict(strides=3)),
     (partial(MBConv, 4, 4), dict(strides=3)),
 ])
-@pytest.mark.xfail(strict=True, reason="K-910")
 def test_invalid_architecture(lunar, build, kwargs):
     with pytest.raises(ValueError, match=next(iter(kwargs))):
         build(**kwargs)
@@ -99,7 +98,6 @@ def _mobile_count(model):
     return total + _conv(model.head_conv, c) + 2 * head + (head + 1) * model.fc.nodes
 
 
-@pytest.mark.xfail(strict=True, reason="K-906")
 def test_efficientnet_counts(lunar):
     counts = [_mobile_count(getattr(vision, f"EfficientNetB{i}")()) for i in range(8)]
     assert counts == [5_288_548, 7_794_184, 9_109_994, 12_233_232,
@@ -108,7 +106,6 @@ def test_efficientnet_counts(lunar):
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="K-906")
 def test_efficientnet_small_variants(lunar):
     for build, expected in [(vision.EfficientNetB0, 5_288_548), (vision.EfficientNetB1, 7_794_184)]:
         model = build()
@@ -123,7 +120,6 @@ def test_mobilenet_counts(lunar, build, count):
     assert _mobile_count(build()) == count
 
 
-@pytest.mark.xfail(strict=True, reason="K-906")
 def test_mobilenet_dropout(lunar):
     assert vision.MobileNetV2().dropout.keep_prob == 0.8
     assert vision.MobileNetV2_0_5(dropout_keep=0.65).dropout.keep_prob == 0.65
@@ -149,7 +145,6 @@ def _convnext_count(model):
     (vision.ConvNeXtTiny, 28_589_128), (vision.ConvNeXtSmall, 50_223_688),
     (vision.ConvNeXtBase, 88_591_464), (vision.ConvNeXtLarge, 197_767_336),
 ])
-@pytest.mark.xfail(strict=True, reason="K-908")
 def test_convnext_counts(lunar, build, count):
     assert _convnext_count(build()) == count
 
@@ -194,7 +189,7 @@ def test_classic_counts(lunar, build, count):
 
 @pytest.mark.parametrize("build", [
     vision.VGG11,
-    pytest.param(vision.AlexNet, marks=pytest.mark.xfail(strict=True, reason="K-930")),
+    pytest.param(vision.AlexNet),
 ])
 def test_optional_batch_norm(lunar, build):
     model = build(use_norm=True)

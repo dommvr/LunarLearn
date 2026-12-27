@@ -1,8 +1,29 @@
+import math
+from numbers import Real
+
 from lunarlearn.nn import Module, ModuleList
 from lunarlearn.nn.layers import BaseLayer, Conv2D, BatchNorm2D, GlobalAveragePool2D, Dense, Dropout
 from lunarlearn.core import Tensor
 
 class InvertedResidual(BaseLayer):
+    """Apply a MobileNetV2 linear bottleneck (Sandler et al., 2018).
+
+    The pointwise expansion and depthwise filter use an activation. The
+    projection stays linear. Return F(x) + x for matching shapes and F(x)
+    otherwise. Shape (N, C, H, W) becomes (N, out_channels, ceil(H/s), ceil(W/s)).
+
+    Args:
+        in_channels (int): Input width C.
+        out_channels (int): Projection width.
+        strides (int): Spatial stride s, 1 (default) or 2.
+        expand_ratio (int): Channel multiplier (default 6).
+        norm_layer (callable): Normalization factory (default BatchNorm2D).
+        activation (str): Hidden activation (default "relu6").
+
+    Raises:
+        ValueError: For invalid strides or filter counts.
+    """
+
     def __init__(self,
                  in_channels,
                  out_channels,
@@ -13,7 +34,8 @@ class InvertedResidual(BaseLayer):
         from lunarlearn.nn.activations import get_activation
         super().__init__(trainable=True)
 
-        assert strides in [1, 2], "MobileNetV2 only uses stride 1 or 2 in blocks."
+        if strides not in (1, 2):
+            raise ValueError(f"strides must be 1 or 2, got {strides!r}")
         hidden_dim = int(in_channels * expand_ratio)
         self.use_residual = (strides == 1 and in_channels == out_channels)
 
@@ -50,6 +72,7 @@ class InvertedResidual(BaseLayer):
         self.pw_norm2 = norm_layer()
 
     def forward(self, x: Tensor) -> Tensor:
+        """Project the NCHW input and add the shortcut if shapes match."""
         identity = x
 
         # expansion
@@ -75,10 +98,31 @@ class InvertedResidual(BaseLayer):
 
 
 class MobileNetV2(Module):
+    """Classify images with MobileNetV2 (Sandler et al., 2018).
+
+    Inverted residual blocks feed a pointwise convolution, global mean
+    and linear head. Widths round to multiples of eight. Input shape
+    (N, C, H, W) maps to (N, num_classes).
+
+    Args:
+        num_classes (int): Number of scores per image (default 1000).
+        width_mult (float): Positive width multiplier (default 1).
+        dropout_keep (float): Retention before the classifier (default 0.8,
+            corresponding to a dropout probability of 0.2).
+        norm_layer (callable): Normalization factory (default BatchNorm2D).
+        activation (str): Hidden activation (default "relu6").
+        final_activation (str or None): Output activation (default None for logits).
+        pretrained (bool): Request pretrained weights (default False).
+
+    Raises:
+        ValueError: For invalid width, class count or retention probability.
+        NotImplementedError: If pretrained is True.
+    """
+
     def __init__(self,
                  num_classes=1000,
                  width_mult=1.0,
-                 dropout_keep=0.2,
+                 dropout_keep=0.8,
                  norm_layer=BatchNorm2D,
                  activation="relu6",
                  final_activation=None,
@@ -88,6 +132,9 @@ class MobileNetV2(Module):
 
         from lunarlearn.nn.activations import get_activation
         super().__init__()
+
+        if not isinstance(width_mult, Real) or not math.isfinite(width_mult) or width_mult <= 0:
+            raise ValueError(f"width_mult must be a positive finite number, got {width_mult!r}")
 
         def _make_divisible(v, divisor=8, min_value=None):
             if min_value is None:
@@ -156,6 +203,7 @@ class MobileNetV2(Module):
         self.final_act = get_activation(final_activation)
 
     def forward(self, x: Tensor) -> Tensor:
+        """Return (N, num_classes) scores for a batch of NCHW images."""
         # Stem
         x = self.stem_conv(x)
         x = self.stem_norm(x)
@@ -177,6 +225,8 @@ class MobileNetV2(Module):
 
 
 class MobileNetV2_0_5(MobileNetV2):
+    """Half-width MobileNetV2. See MobileNetV2 for arguments and shapes."""
+
     def __init__(self, num_classes=1000, pretrained=False, **kwargs):
         super().__init__(num_classes=num_classes,
                          width_mult=0.5,
@@ -185,6 +235,8 @@ class MobileNetV2_0_5(MobileNetV2):
 
 
 class MobileNetV2_1_0(MobileNetV2):
+    """Full-width MobileNetV2. See MobileNetV2 for arguments and shapes."""
+
     def __init__(self, num_classes=1000, pretrained=False, **kwargs):
         super().__init__(num_classes=num_classes,
                          width_mult=1.0,
