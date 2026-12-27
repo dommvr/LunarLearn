@@ -1,5 +1,7 @@
 from numbers import Integral, Real
 
+import numpy as np
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn import Module
 from lunarlearn.nn.layers import BaseLayer, BatchNorm2D
@@ -53,6 +55,13 @@ class DiffusionSchedule:
             self.betas * (1.0 - self.alphas_cumprod_prev) / (1.0 - self.alphas_cumprod)
         )
 
+    def _validate_steps(self, t):
+        # Read the batch once, before integer conversion can hide fractional steps.
+        values = backend.to_device(t.data if isinstance(t, Tensor) else t, "cpu")
+        valid = (values >= 0) & (values < self.T) & (values == np.trunc(values))
+        if not valid.all():
+            raise ValueError(f"t must contain integers in [0, {self.T}), got {values[~valid][0]}")
+
     def _gather(self, arr, indices, x):
         """Select one coefficient per example and broadcast over all feature axes."""
         values = backend.to_device(arr, x.device)[indices]
@@ -68,8 +77,14 @@ class DiffusionSchedule:
 
         Returns:
             Tensor: Noisy batch of the same shape.
+
+        Raises:
+            ValueError: If any step is nonintegral or outside [0, T).
         """
-        indices = _indices(t, x0.device)
+        self._validate_steps(t)
+        return self._q_sample(x0, _indices(t, x0.device), noise)
+
+    def _q_sample(self, x0, indices, noise):
         signal = self._gather(self.sqrt_alphas_cumprod, indices, x0)
         scale = self._gather(self.sqrt_one_minus_alphas_cumprod, indices, x0)
         return x0 * signal + noise * scale
@@ -85,7 +100,14 @@ class DiffusionSchedule:
         Returns:
             tuple: Mean tensor shaped like x_t and posterior variance array
             shaped (N, 1, ..., 1), with one singleton per feature axis.
+
+        Raises:
+            ValueError: If any step is nonintegral or outside [0, T).
         """
+        self._validate_steps(t)
+        return self._p_mean_variance(model, x_t, t)
+
+    def _p_mean_variance(self, model, x_t, t):
         eps = model(x_t, t)
         indices = _indices(t, x_t.device)
         beta = self._gather(self.betas, indices, x_t)
@@ -104,10 +126,17 @@ class DiffusionSchedule:
 
         Returns:
             Tensor: Previous batch with the same shape and device as x_t.
+
+        Raises:
+            ValueError: If any step is nonintegral or outside [0, T).
         """
-        xp = backend.get_array_module(x_t.data)
+        # p_mean_variance validates t before invoking the predictor.
         mean, var = self.p_mean_variance(model, x_t, t)
-        active = (_indices(t, x_t.device) != 0).reshape(var.shape)
+        return self._draw(x_t, _indices(t, x_t.device), mean, var)
+
+    def _draw(self, x_t, indices, mean, var):
+        xp = backend.get_array_module(x_t.data)
+        active = (indices != 0).reshape(var.shape)
         noise = xp.random.randn(*x_t.shape).astype(x_t.dtype)
         return mean + noise * (xp.sqrt(var) * active)
 
@@ -220,7 +249,8 @@ class DDPM(Module):
         noise_np = xp.random.randn(*x0.shape)
         noise = Tensor(noise_np, dtype=x0.dtype, device=x0.device)
 
-        x_t = self.schedule.q_sample(x0, t, noise)
+        # Internally generated indices are valid by construction, even on GPU.
+        x_t = self.schedule._q_sample(x0, t_np, noise)
         eps_pred = self.eps_model(x_t, t)
 
         diff = eps_pred - noise
@@ -248,7 +278,9 @@ class DDPM(Module):
                 x = Tensor(xp.random.randn(*shape), dtype=dtype, device=device)
                 for step in reversed(range(self.schedule.T)):
                     t = Tensor(xp.full(shape[0], step, dtype=xp.int64), dtype=xp.int64, device=device)
-                    x = self.schedule.p_sample(self.eps_model, x, t)
+                    # Avoid synchronizing with the host for each known step.
+                    mean, var = self.schedule._p_mean_variance(self.eps_model, x, t)
+                    x = self.schedule._draw(x, t.data, mean, var)
                 return x
         finally:
             for module, training in modes:

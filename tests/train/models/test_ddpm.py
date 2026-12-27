@@ -25,7 +25,6 @@ def _host(array):
     return backend.to_device(array, "cpu")
 
 
-@pytest.mark.xfail(strict=True, reason="K-946")
 def test_diffusion_exports():
     from lunarlearn.train.models import diffusion
     from lunarlearn.train.models.diffusion import DDPM, DiffusionSchedule, UNetEpsPredictor
@@ -49,7 +48,6 @@ def _schedule_call(method, t):
 @pytest.mark.parametrize("method", ["q_sample", "p_mean_variance", "p_sample"])
 @pytest.mark.parametrize("tensor", [False, True])
 @pytest.mark.parametrize("bad", [-1, 8, 2.5])
-@pytest.mark.xfail(strict=True, reason="K-945")
 def test_invalid_steps(xp, method, tensor, bad):
     t = xp.array([0, bad])
     with pytest.raises(ValueError) as error:
