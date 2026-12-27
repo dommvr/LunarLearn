@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-27 — F7.5 zakończone. ResNet, ResNeXt i RegNetY-16GF zgodne z układem torchvision, nowe K-927. Z-263 przyjęta, nowe zadanie F7.5a (D-215).
+Ostatnia aktualizacja: 2026-12-27 — F7.5a zakończone. Wczytany bufor zachowuje typ modelu (K-927, D-215), nowe K-928, K-929 i Z-264.
 
 ---
 
@@ -14,9 +14,30 @@ Ostatnia aktualizacja: 2026-12-27 — F7.5 zakończone. ResNet, ResNeXt i RegNet
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F7 — zoo modeli** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9) |
-| Następne zadanie | **F7.5a** (K-927, D-215), potem F7.6. Przegląd F7.5-C jest opcjonalny. F7.5 zrobione (D-214). F7.4 zrobione (D-212) i sprawdzone w F7.4-C. Z-260–Z-262 przyjęte i wpisane do F7.8, F7.9, F7.9N, F7.16 i F7.16N (D-213). F7.0a-C jest opcjonalny. Kontrakt fazy D-203. Pod RTX 4090 potrzebny dopiero w F7.10. Dla strony czekają W4 (sesje T5 i T7), W5 (T1 i T6) i W6 (T8), poza kolejką. |
+| Następne zadanie | **F7.6**. F7.5a zrobione (K-927, D-215). Przegląd F7.5-C jest opcjonalny. F7.5 zrobione (D-214). F7.4 zrobione (D-212) i sprawdzone w F7.4-C. Z-260–Z-262 przyjęte i wpisane do F7.8, F7.9, F7.9N, F7.16 i F7.16N (D-213). F7.0a-C jest opcjonalny. Kontrakt fazy D-203. Pod RTX 4090 potrzebny dopiero w F7.10. Dla strony czekają W4 (sesje T5 i T7), W5 (T1 i T6) i W6 (T8), poza kolejką. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | F7.5, i5-4460 i GTX 1060, `7c35ac5 + uncommitted changes` (kod jak w `3522315`). `check.py full` raz, 336 s. CPU 20 475 passed (143 s równolegle z GPU), wolne CPU 102 passed (119 s), GPU bez slow 12 721 passed (331 s). Wszędzie 0 failed/skipped/xfailed. Ruff 27 w lunarlearn i tests (bez wzrostu), 0 w scripts. Pełne `pytest -m gpu` na podzie w F7.10. Starsze wyniki w „Wcześniejszych wynikach testów” na końcu §1. |
+| Testy | F7.5a, i5-4460 i GTX 1060, `e80180d + uncommitted changes` (kod jak w `22a03bb`). `check.py full` raz, 353 s. CPU 20 492 passed (141 s równolegle z GPU), wolne CPU 102 passed (133 s), GPU bez slow 12 752 passed (348 s). Wszędzie 0 failed/skipped/xfailed. Ruff 27 w lunarlearn i tests (bez wzrostu), 0 w scripts. Pełne `pytest -m gpu` na podzie w F7.10. Starsze wyniki w „Wcześniejszych wynikach testów” na końcu §1. |
+
+### F7.5a — typ wczytanych buforów (2026-12-27)
+
+Testy `e80180d`, naprawa `22a03bb` (D-215), ten wpis w osobnym commicie. Zamknięte K-927. Nowe K-928, K-929 (oba sprzed zadania, poza zakresem) i Z-264.
+
+- **Naprawa.** `_StateLoad.restore` przenosi tablicę na urządzenie bufora i kopiuje ją w jego typie. Typ sprawdza `np.can_cast(..., "same_kind")` na etapie planu, więc błąd nie zmienia modelu. W warstwie przed pierwszym forwardem typ bufora jest znany dopiero wtedy, więc `ValueError` pojawia się w forwardzie, jak przy złym kształcie, a warstwa zostaje niezainicjalizowana.
+- **Zoo.** `check_devices` wczytuje stan float64 wprost do modelu float32. `_single_precision` usunięte.
+- **Przed naprawą** (`b63ac84 + uncommitted changes`, `test_module_state.py` i `tests/train/models`): CPU 398 passed i 11 xfailed, GPU 33 passed i 22 xfailed.
+- **Optymalizacja (D-147):** nie szukano, zgodnie z promptem.
+
+**Kontrola czułości** na kopiach `b63ac84 + uncommitted changes` z naprawą jako `--patch`, `mutate.py --gpu`. 8/8 `detected` (94 s), siedem na CPU, a ostatnie tylko na GPU, bo na CPU przeniesienie nic nie zmienia.
+
+| Uszkodzenie | Pierwszy test wykrywający |
+|---|---|
+| Brak rzutowania | `test_buffers_keep_model_dtype[float64-float32-cpu-cpu-before]` |
+| Rzutowanie na `backend.DTYPE` | `test_buffers_keep_model_dtype[float64-float32-cpu-cpu-after]` |
+| Brak kopii przy zgodnych typach | `test_loaded_buffers_are_independent[after-cpu]` |
+| Brak kontroli rodzaju typu, kontrola dopiero przy zapisie (2 próby) | `test_lossy_buffer_dtype_is_atomic[1.running_var-complex128-True-cpu]` |
+| Odrzucane tylko zespolone | `test_lossy_buffer_dtype_is_atomic[2.count-float64-True-cpu]` |
+| Rzutowanie tylko „safe” (float64 → float32 odrzucone) | `test_buffers_keep_model_dtype[float64-float32-cpu-cpu-before]` |
+| Pominięte przeniesienie na urządzenie | `test_first_forward_across_devices[cpu-gpu-cnn]` |
 
 ### F7.5 — ResNet, ResNeXt i RegNetY (2026-12-27)
 
@@ -865,6 +886,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- F7.5, i5-4460 i GTX 1060, `7c35ac5 + uncommitted changes` (kod jak w `3522315`). `check.py full` raz, 336 s. CPU 20 475 passed (143 s równolegle z GPU), wolne CPU 102 passed (119 s), GPU bez slow 12 721 passed (331 s). Wszędzie 0 failed/skipped/xfailed. Ruff 27 w lunarlearn i tests (bez wzrostu), 0 w scripts. Pełne `pytest -m gpu` na podzie w F7.10.
 - F7.4-C, i5-4460 i GTX 1060, `261494b + uncommitted changes` (tylko testy). `check.py full` raz, 294 s. CPU 20 403 passed (132 s równolegle z GPU), wolne CPU 94 passed (108 s), GPU bez slow 12 713 passed (290 s). Wszędzie 0 failed/skipped/xfailed. Ruff 27 w lunarlearn i tests (bez wzrostu), 0 w scripts. Pełne `pytest -m gpu` na podzie w F7.10.
 - F7.4, i5-4460 i GTX 1060, `53feef2 + uncommitted changes`. `check.py full` raz, 315 s. CPU 20 399 passed (148 s równolegle z GPU), wolne CPU 94 passed (114 s), GPU bez slow 12 709 passed (311 s). Wszędzie 0 failed/skipped/xfailed. Ruff 27 w lunarlearn i tests (bez wzrostu), 0 w scripts. Pełne `pytest -m gpu` na podzie w F7.10.
 - F7.3a, i5-4460 i GTX 1060, `f6ed704 + uncommitted changes`. `check.py full` raz, 328 s. CPU 20 371 passed (151 s równolegle z GPU), wolne CPU 94 passed (117 s), GPU bez slow 12 685 passed (324 s). Wszędzie 0 failed/skipped/xfailed. Ruff 27 w lunarlearn i tests (bez wzrostu), 0 w scripts. Pełne `pytest -m gpu` na podzie w F7.10.
@@ -1429,7 +1451,9 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-924 | otwarte → F7.8 (D-213) | `nn/transformer/swin_block.py:43`, `swin_transformer.py:74` | F7.4-C, sprzed F7.4. `SwinTransformer(norm_layer=RMSNorm)` daje `TypeError`, jak K-888, bo norma powstaje przez `norm_layer()`. |
 | K-925 | otwarte → F7.16N (D-213) | `train/finetuning/bitfit.py:4` | F7.4-C. BitFit uczy tylko parametrów o nazwie `b`, więc `bq`, `bk`, `bv` i `bo` pozostają zamrożone. Na samym `MultiHeadAttention(bias=True)` nie uczy się nic. |
 | K-926 | otwarte → F7.9N (D-213) | `nn/transformer/decoder_block.py` (`cross_attn`), `multihead_attention.py` (`start_pos`) | F7.4-C, sprzed F7.4 (ten sam wynik na `ea3c0d9`). `Transformer` z dwoma stosami i `CausalScaledDotProductAttention` używa kernela przyczynowego także w uwadze krzyżowej. Pełny forward ucina źródło, a z cache `start_pos` = 0, więc nowy token widzi tylko pierwszy klucz: różnica logitów z cache i bez do 1,07. Decoder-only (GPT-2, LLaMA) działa poprawnie. |
-| K-927 | otwarte → F7.5a (D-215) | `nn/module.py:185` (`_StateLoad.restore`) | F7.5, wcześniejszy błąd. Wczytany bufor zachowuje typ ze stanu, a parametr typ modelu. `BatchNorm2D` w float32 po wczytaniu stanu z float64 ma `W` w float32, ale `running_mean` i `running_var` w float64, więc w `eval()` cały dalszy forward liczy w float64 (sonda na CPU przed pierwszym forwardem i po nim, w teście także na GPU). PyTorch kopiuje do istniejącego bufora i zachowuje jego typ. Wartości są poprawne, traci się czas i pamięć. Stan w tym samym typie działa poprawnie. |
+| K-927 | naprawione w F7.5a `22a03bb` (D-215) | `nn/module.py:185` (`_StateLoad.restore`) | F7.5, wcześniejszy błąd. Wczytany bufor zachowuje typ ze stanu, a parametr typ modelu. `BatchNorm2D` w float32 po wczytaniu stanu z float64 ma `W` w float32, ale `running_mean` i `running_var` w float64, więc w `eval()` cały dalszy forward liczy w float64 (sonda na CPU przed pierwszym forwardem i po nim, w teście także na GPU). PyTorch kopiuje do istniejącego bufora i zachowuje jego typ. Wartości są poprawne, traci się czas i pamięć. Stan w tym samym typie działa poprawnie. **Naprawa:** kopia w typie i na urządzeniu bufora, `ValueError` przed zapisem, gdy rzutowanie nie jest „same_kind”. |
+| K-928 | otwarte → Z-264 | `core/tensor/parameter.py:174`, `core/tensor/tensor.py:270` | F7.5a, wcześniejszy błąd, drobne. Wczytany gradient zachowuje typ ze stanu: `Dense` w float32 po wczytaniu stanu z float64 ma `W` w float32, a `W.grad` w float64 (sonda na CPU). Zwykła pętla czyści gradient przed następnym backward, więc dotyczy to tylko kroku na wczytanym gradiencie. |
+| K-929 | otwarte → Z-264 | `core/tensor/tensor.py:264` (`Tensor._apply_state_dict`) | F7.5a, wcześniejszy błąd, drobne. Bufor typu `Tensor` bez śledzenia gradientu przyjmuje stratne rzutowanie, które D-215 odrzuca dla tablic: 1,7 wczytane do int64 daje po cichu 1, a część urojona znika z ostrzeżeniem NumPy (sonda na CPU). W bibliotece takim buforem jest `u` w `SpectralNorm`, zawsze rzeczywiste. |
 
 Dodatkowo ruff zgłasza 13× F841 (nieużywane zmienne, stan F3.27) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1451,7 +1475,7 @@ kwantyzacja (odmrożenie).
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`, F3 w `docs/archive/F3.md`, F4 w `docs/archive/F4.md`, F5 w `docs/archive/F5.md`, F6 w `docs/archive/F6.md`.
-Ostatni numer: Z-263.
+Ostatni numer: Z-264.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -1497,4 +1521,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-260 | 2026-12-27 | F7.4-C, Claude Code | Przed F7.8, nie blokuje F7.5. **K-922:** dopisać `"bq", "bk", "bv"` do zbioru nazw w `base_regularizer.py` i do docstringu. Sprawdzone na kopii: kara L2 obejmuje wtedy tylko cztery macierze wag. Test jak `test_recurrent_biases`, dla `MultiHeadAttention(bias=True)`. Rekomendacja: dołączyć do F7.8 (T+N) albo małe osobne N. | przyjęta (właściciel, 2026-12-27, D-213) → F7.8 |
 | Z-261 | 2026-12-27 | F7.4-C, Claude Code | Dopisać do promptów. **F7.16 i F7.16N:** K-923 (`forward` wobec `x @ to_compute()` dla niezerowego B, także z GQA) i K-925 (BitFit uczy wszystkich biasów, w tym attention). **F7.8:** K-924 (Swin tworzy normy przez `_make_norm`). | przyjęta (właściciel, 2026-12-27, D-213) → F7.8, F7.16 i F7.16N |
 | Z-262 | 2026-12-27 | F7.4-C, Claude Code | Niepilna, najlepiej przy F7.9N. (a) `CausalScaledDotProductAttention` nie potrzebuje maski, gdy S ≤ start_pos + 1 (krok po jednym tokenie widzi wszystkie klucze). Na kopii, jeden proces, orientacyjnie, i5-4460: krok samego attention przy 1024 kluczach 4,8 → 0,7 ms (przed F7.4 1,1 ms), cały `Transformer` bez zmiany. Testów na tej kopii nie uruchomiono. (b) **K-926:** uwaga krzyżowa ze zwykłym kernelem, gdy podano przyczynowy, albo `ValueError`. Wybór należy do właściciela. | przyjęta (właściciel, 2026-12-27, D-213) → F7.9 i F7.9N |
-| Z-263 | 2026-12-27 | F7.5, Claude Code | Niepilna, nie blokuje F7.6. **K-927:** w `_StateLoad.restore` rzutować wczytaną tablicę na typ istniejącego bufora, jak PyTorch. Małe T+N w rdzeniu (test float64 → float32 i odwrotnie, przed pierwszym forwardem i po nim, CPU i GPU), z pełną kontrolą. Potem usunąć `_single_precision` z `tests/train/models/zoo_checks.py`. | przyjęta (właściciel, 2026-12-27, D-215) → F7.5a |
+| Z-263 | 2026-12-27 | F7.5, Claude Code | Niepilna, nie blokuje F7.6. **K-927:** w `_StateLoad.restore` rzutować wczytaną tablicę na typ istniejącego bufora, jak PyTorch. Małe T+N w rdzeniu (test float64 → float32 i odwrotnie, przed pierwszym forwardem i po nim, CPU i GPU), z pełną kontrolą. Potem usunąć `_single_precision` z `tests/train/models/zoo_checks.py`. | przyjęta (właściciel, 2026-12-27, D-215), zrealizowana w F7.5a |
+| Z-264 | 2026-12-27 | F7.5a, Claude Code | Niepilna, nie blokuje F7.6. **K-928 i K-929:** w `Parameter` i `Tensor` rzutować wczytany gradient na typ wagi i odrzucać stratne rzutowanie danych tą samą regułą „same_kind” co bufory. Zmiana w `core/`, niesprawdzona. Rekomendacja: dołączyć do najbliższego N w rdzeniu (szkic F8, obok K-764 i K-852). | otwarta |
