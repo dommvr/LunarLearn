@@ -7,7 +7,7 @@ from torch.nn import functional as F
 
 from lunarlearn.core import Tensor
 from lunarlearn.core.backend import backend
-from lunarlearn.nn.layers import LayerNorm
+from lunarlearn.nn.layers import LayerNorm, RMSNorm
 from lunarlearn.nn.transformer import SwinBlock, SwinTransformer
 from lunarlearn.nn.transformer.attention import WindowAttention
 from lunarlearn.nn.transformer.utils.masks import get_shifted_window_mask
@@ -367,3 +367,54 @@ def test_relative_bias_initialization(lunar):
     table = layer.relative_bias_table.data
     assert 0.018 < table.std() < 0.022
     assert abs(table.mean()) < 0.002
+
+
+@pytest.mark.parametrize("h,w,stage,grid,choices", [
+    (8, 8, 2, "2x2", ["16x16"]),
+    (12, 12, 1, "6x6", ["16x16"]),
+    (16, 24, 2, "4x6", ["16x16", "16x32"]),
+    (19, 32, 1, "9x16", ["16x32", "32x32"]),
+])
+@pytest.mark.xfail(strict=True, reason="K-528")
+def test_image_size_hint(lunar, h, w, stage, grid, choices):
+    model = SwinTransformer(patch_size=2, embed_dim=8, depths=(2, 2), num_heads=(2, 4), window_size=4)
+    pattern = rf"{h}x{w}.*stage {stage}.*grid {grid}.*window_size=4.*multiple of 16"
+    with pytest.raises(ValueError, match=pattern) as error:
+        model(Tensor(np.ones((1, 3, h, w))))
+    assert model.layers is None and model.patch_embed.proj.W is None
+    for choice in choices:
+        assert choice in str(error.value)
+
+
+@pytest.mark.xfail(strict=True, reason="K-924")
+def test_stage_rmsnorm(device):
+    model = _swin(norm_layer=RMSNorm)
+    x = Tensor(np.random.randn(2, 3, 8, 8))
+    y = model(x)
+    assert y.shape == (2, 3)
+    y.sum().backward()
+    norms = [(model.norm, 16)]
+    for stage, width in [(model.layers[0], 8), (model.layers[2], 16)]:
+        for block in stage:
+            norms.extend([(block.norm1, width), (block.norm2, width)])
+    for layer, width in norms:
+        assert isinstance(layer, RMSNorm) and layer.W.shape == (width,)
+        assert layer.W.grad is not None and device.xp.isfinite(layer.W.grad).all() and layer.W.grad.any()
+        layer.W.data[...] += device.xp.arange(width) / width
+    model.eval()
+    clone = _swin(norm_layer=RMSNorm)
+    assert clone.load_state_dict(model.state_dict()) == ([], [])
+    assert_close_torch(clone(x), model(x), rtol=0, atol=0)
+
+
+def test_norm_without_axis(lunar):
+    class CustomNorm(LayerNorm):
+        def __init__(self):
+            super().__init__()
+
+    model = _swin(norm_layer=CustomNorm)
+    assert model(Tensor(np.ones((1, 3, 8, 8)))).shape == (1, 3)
+    assert isinstance(model.norm, CustomNorm)
+    for stage in (model.layers[0], model.layers[2]):
+        for block in stage:
+            assert isinstance(block.norm1, CustomNorm) and isinstance(block.norm2, CustomNorm)

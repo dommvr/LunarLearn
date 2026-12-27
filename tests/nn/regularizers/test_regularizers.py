@@ -16,6 +16,7 @@ from lunarlearn.nn.layers import GRU, LSTM, RNN, Dense
 from lunarlearn.nn.loss import CrossEntropy
 from lunarlearn.nn.module import Module
 from lunarlearn.nn.optim.optimizers import SGD
+from lunarlearn.nn.transformer import MultiHeadAttention, VisionTransformer
 from lunarlearn.train.trainer import Trainer
 from tests.helpers import assert_close_torch, to_torch
 
@@ -323,6 +324,34 @@ def test_recurrent_biases(lunar, cls, weights):
     assert len(pairs) == len(weights) < len(named)
     expected = 0.17 * sum(w.abs().sum() for _, w in pairs)
     _check(reg.L1(0.17)(model), expected, *pairs)
+
+
+@pytest.mark.parametrize("factory,formula", _PENALTIES[:2])
+@pytest.mark.parametrize("vit", [False, True], ids=["attention", "vit"])
+@pytest.mark.xfail(strict=True, reason="K-922")
+def test_attention_biases(lunar, factory, formula, vit):
+    if vit:
+        model = VisionTransformer(4, 2, 3, 8, 2, n_layers=1, ff_dim=12, use_output_head=True,
+                                  bias=True, patch_bias=True, patch_norm=False, norm_position="pre")
+        model(lunar.Tensor(np.random.randn(2, 3, 4, 4)))
+        block = model.encoder[0]
+        att = block.mhattention
+        weights = [model.cls_encoding.cls_token, model.pos_encoding.P, model.patch_emb.projection.W,
+                   block.norm1.W, block.norm2.W, block.feedforward.dense1.W, block.feedforward.dense2.W,
+                   model.cls_head[0].W, model.cls_head[1].W]
+    else:
+        model = att = MultiHeadAttention(8, 2, bias=True)
+        model(lunar.Tensor(np.random.randn(2, 4, 8)))
+        weights = []
+    weights.extend([att.Wq, att.Wk, att.Wv, att.Wo])
+    biases = [p for p in model.parameters() if all(p is not w for w in weights)]
+    assert len(biases) == (11 if vit else 4)
+    for bias in biases:
+        bias.data[...] = 0.7
+    pairs = [(p, to_torch(p, requires_grad=True)) for p in weights]
+    _check(factory()(model), sum(formula(w) for _, w in pairs), *pairs)
+    for bias in biases:
+        assert bias.grad is None or not bias.grad.any()
 
 
 @pytest.mark.parametrize("mode", ["override", "additive"])

@@ -18,6 +18,21 @@ Ostatnia aktualizacja: 2026-12-27 — F7.7. Pięć rodzin klasyfikatorów obrazu
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
 | Testy | F7.7, i5-4460 i GTX 1060, `50e2dd0 + uncommitted changes` (kod z commita naprawy F7.7). `check.py full` raz, 474 s. CPU 20 594 passed (190 s równolegle z GPU), wolne CPU 115 passed (173 s), GPU bez slow 12 789 passed (469 s). Wszędzie 0 failed/skipped/xfailed. Ruff 27 w lunarlearn i tests (bez wzrostu), 0 w scripts. Pełne `pytest -m gpu` na podzie w F7.10. Starsze wyniki w „Wcześniejszych wynikach testów” na końcu §1. |
 
+### F7.8 — ViT-B/16, DeiT i Swin (2026-12-27)
+
+Etap T, i5-4460 i GTX 1060, `abbc089 + uncommitted changes`. `check.py quick` dla test_vision_transformers.py, test_swin.py i test_regularizers.py z `--slow --gpu` dało 250 passed i 36 xfailed na CPU, 1 passed i 2 xfailed na wolnym CPU oraz 115 passed i 3 xfailed na GPU. Wszędzie 0 failed/skipped. Ruff 27 (+0), scripts 0.
+Wszystkie 41 przypadków z `xfail(strict=True)` najpierw sprawdzono bez markera. K-910 obejmuje także podwójne podanie `patch_size` przez `VIT_B16` i `**kwargs`, co zasłania K-908. K-527 zasłania K-525 i K-528. Dla bazowego zoo `Swin()` wzór daje 28 288 258, brakuje 96 biasów łatek.
+
+Na kopii poza repo z tymczasową poprawką przeszły oba testy `test_imagenet` (224×224, CPU float32). `mutate.py --patch --gpu` (i5-4460, GTX 1060, `abbc089 + uncommitted changes`) potwierdziło 869 passed CPU i 229 passed GPU w trzech katalogach, a potem 9/9 `detected` w 186 s, wszystkie na CPU.
+
+| Celowa zmiana | Pierwszy test, który ją wykrył |
+|---|---|
+| Norma po gałęzi, brak końcowej normy lub token klasy na końcu | `test_vit_torch[False-VIT_B16]` |
+| Brak biasu łatek lub dodatkowa norma łatek | `test_vit_count[VIT_B16-86567656]` |
+| Pominięcie 2^(etapy−1) lub sprawdzenie tylko wysokości | `test_image_size_hint` dla 8×8 i 16×24, odpowiednio |
+| Usunięcie bk z listy biasów | `test_attention_biases[attention-l1]` |
+| Końcowa RMSNorm z szerokością pierwszego etapu | `test_stage_rmsnorm[cpu]` |
+
 ### F7.7 — EfficientNet, ConvNeXt, MobileNetV2, VGG i AlexNet (2026-12-27)
 
 Etap T, i5-4460 i GTX 1060, `2ac742b + uncommitted changes`. `check.py quick` dla dwóch nowych plików z `--slow --gpu`: CPU 21 passed i 24 xfailed, wolne CPU 9 passed i 2 xfailed, GPU 5 passed. 0 failed/skipped. Ruff 27 (+0), scripts 0.
