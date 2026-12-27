@@ -215,12 +215,8 @@ class Transformer(BaseLayer):
         attn_list = []
         x = self.dec_embedding(tgt)
         prefix = cache[0]["self"][0].shape[2] if cache else 0
-        if prefix and self.dec_pos_encoding.mode in ("learnable", "sinusoidal"):
-            # Read absolute positions [prefix, prefix + T) from the same layer.
-            positions = self.dec_pos_encoding(ops.zeros((1, prefix + x.shape[1], x.shape[2]), dtype=x.dtype))
-            x = x + positions[:, prefix:]
-        else:
-            x = self.dec_pos_encoding(x)
+        # The new tokens take absolute positions [prefix, prefix + T).
+        x = self.dec_pos_encoding(x, _start=prefix)
 
         new_cache = []
 
@@ -274,7 +270,8 @@ class Transformer(BaseLayer):
             target_pad = make_pad_mask(tgt, pad_idx)
             if prefix and target_pad is not None:
                 target_pad = ops.concatenate([cache[0]["padding"], target_pad], axis=-1)
-            causal = make_causal_mask(prefix + tgt.shape[1])[:, :, prefix:, :]
+            # A single new token follows all the others, so no key lies in its future.
+            causal = make_causal_mask(prefix + tgt.shape[1])[:, :, prefix:, :] if tgt.shape[1] > 1 else None
             target_mask = merge_masks(target_pad, causal)
             # Cross-attention queries use the same source keys as the encoder.
             cross_mask = src_mask

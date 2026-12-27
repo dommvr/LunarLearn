@@ -151,8 +151,10 @@ class T5(Module):
             nonlocal source
             if source is None:
                 source = self.transformer.encoder(input_ids, mask=source_mask)
-            # Rows are the new positions, columns also include the cached ones.
-            causal = make_causal_mask(tokens.shape[1])[:, :, prefix:]
+            # Rows are the new positions, columns also include the cached ones. A single
+            # new token follows all the others, so no key lies in its future.
+            length = tokens.shape[1]
+            causal = make_causal_mask(length)[:, :, prefix:] if length - prefix > 1 else None
             target_mask = merge_masks(make_pad_mask(tokens, pad_idx), causal)
             hidden, _, cache = self.transformer.decoder(tokens[:, prefix:], mask=(target_mask, source_mask),
                                                         context=source, cache=cache, use_cache=use_cache)
