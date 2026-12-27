@@ -18,6 +18,37 @@ Ostatnia aktualizacja: 2026-12-27 — F7.10c wykonane (K-939 naprawione, limit 1
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
 | Testy | F7.10c, i5-4460 i GTX 1060, `0b0e696 + uncommitted changes` (tylko markery z `c551ad6`). `check.py full` raz, 475 s. CPU 21 058 passed (190 s równolegle z GPU, osobno 125,0 i 141,5 s), wolne CPU 127 passed (185 s), GPU bez slow 12 827 passed (468 s). Wszędzie 0 failed/skipped/xfailed. Ruff 25 w lunarlearn i tests (bez wzrostu), 0 w scripts. Ostatnie pełne `pytest -m gpu` na RTX 4090: F7.10, `996545c`, 12 844 passed, 1 failed (K-939, naprawione w F7.10c, na RTX 4090 jeszcze niepowtórzone). |
 
+### F7.10d — kolekcja i start testów CPU (2026-12-27)
+
+Pomiar przed zmianami (`bbeaa88`, i5-4460, jeden proces). `pytest --collect-only -q` domyślnie 18,45 s (22,48 s z uruchomieniem i zamknięciem procesu), 21 058 z 34 056 testów. Dla filtrów GPU, GPU bez slow, wolne CPU i pustego odpowiednio 15,47 / 17,13 / 16,33 / 15,76 s.
+W osobnym przebiegu cProfile (27,10 s) generowanie przypadków `_genfunctions` zajęło 6,64 s (w tym 3,60 s tworzenie obiektów przez `Function.from_parent` i 2,17 s parametryzacja), porządkowanie według fixtures 2,22 s, odrzucanie według markerów 1,25 s.
+`-X importtime` z wyłączonym przechwytywaniem wyjścia (`-s`, kolekcja 14,73 s) pokazało czasy z zależnościami w kolejności ładowania. Pytest 0,54 s, NumPy 0,23 s, torch 4,39 s, CuPy 0,70 s, sklearn 1,04 s i sklearn.metrics 1,67 s. Czasy profilu i importów pochodzą z różnych procesów i nie sumują się.
+
+**Próba pominięcia GPU.** Wersja B w `pytest_generate_tests` po nadaniu ID usuwała z `metafunc._calls` warianty z markerem gpu przed utworzeniem obiektów Function. Dotyczyło to tylko dwóch dokładnych wyrażeń CPU z tabeli, bez jawnych ID. Dla pozostałych wyrażeń, braku listy i funkcji z samymi wariantami GPU zostawała pełna kolekcja. Porównanie wszystkich wierszy ID z `--collect-only -q` bajt po bajcie w tej samej kolejności dało pięć zgodnych list.
+
+| Filtr | Wybrane A = B | Utworzone A → B | Kolekcja B, s |
+|---|---:|---:|---:|
+| domyślny `not slow and not gpu and not network` | 21 058 | 34 056 → 23 001 | 14,41 |
+| `gpu` | 12 847 | 34 056 → 34 056 | 16,88 |
+| `gpu and not slow` | 12 827 | 34 056 → 34 056 | 18,25 |
+| `slow and not gpu and not network` | 127 | 34 056 → 23 001 | 14,43 |
+| `-m ""` | 34 056 | 34 056 → 34 056 | 15,72 |
+
+**Pomiar naprzemienny** na i5-4460, A = `bbeaa88`, B = prototyp, bez innych zadań agenta. Każdy przebieg `pytest -n 4 --dist loadfile -q` zakończył się wynikiem 21 058 passed. Zewnętrzny pomocnik w procesie głównym mierzył czas do pierwszego `pytest_runtest_logstart` od wywołania pytest i sumował `report.duration` (setup, call, teardown na czterech procesach, bez zaokrąglania składników). Wszystkie czasy w sekundach.
+
+| Wersja | pytest | Cały proces | Do pierwszego testu | Suma testów |
+|---|---:|---:|---:|---:|
+| A1 | 147,79 | 150,34 | 27,30 | 415,94 |
+| B1 | 136,49 | 139,41 | 22,23 | 387,84 |
+| A2 | 116,71 | 119,26 | 19,53 | 332,71 |
+| B2 | 116,88 | 119,36 | 19,16 | 333,52 |
+| A3 | 113,67 | 115,96 | 19,39 | 321,19 |
+| B3 | 114,64 | 116,91 | 19,02 | 324,78 |
+| Mediana A | 116,71 | 119,26 | 19,53 | 332,71 |
+| Mediana B | 116,88 | 119,36 | 19,16 | 333,52 |
+
+Prototyp wycofany, bo przy rozstępie 34,12 s na wersji bazowej mediana zestawu wzrosła o 0,17 s mimo utworzenia o 11 055 obiektów mniej.
+
 ### F7.10c — zerowa wariancja w `GaussianNB` i czas zestawu CPU (2026-12-27)
 
 Testy `4efe210`, naprawa `0b0e696`, markery `c551ad6`. Bez nowych K i bez poda. **Limit 120 s nie został osiągnięty** (Z-279).
