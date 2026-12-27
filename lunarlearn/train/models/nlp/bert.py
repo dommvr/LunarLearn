@@ -97,6 +97,46 @@ class BERT(Module):
                 Dense(2)
             ])
 
+    def _plan_load(self, plan, state, prefix):
+        if self.use_mlm_head and self.mlm_head[-1].W is None:
+            state = self._plan_tied_weight(plan, state, prefix)
+        super()._plan_load(plan, state, prefix)
+
+    def _plan_tied_weight(self, plan, state, prefix):
+        """Check the copies of the shared weight before the first MLM projection ties them.
+
+        Return the state with the weight added to the embedding if only the
+        projection had it, because the first forward pass keeps the embedding.
+        """
+        encoder, head = (state[name] if isinstance(state.get(name), dict) else {} for name in ("transformer", "mlm_head"))
+        index = str(len(self.mlm_head) - 1)
+        embeddings = {name: encoder[name] for name in ("enc_embedding", "dec_embedding")
+                      if isinstance(encoder.get(name), dict)}
+        projection = head[index] if isinstance(head.get(index), dict) else {}
+
+        copies = {f"{prefix}transformer.{name}.W": child for name, child in embeddings.items()}
+        copies[f"{prefix}mlm_head.{index}.W"] = projection
+        weight = None
+        for path, child in copies.items():
+            if "W" in child:
+                weight = child["W"]
+                plan.check_copy((id(self), "W"), path, weight)
+        if weight is None:
+            return state
+
+        # An unused projection has saved only its settings. Its bias and the
+        # tied weight first appear together.
+        if "b" in projection and "W" not in projection:
+            plan.missing.append(f"{prefix}mlm_head.{index}.W")
+        for name, child in embeddings.items():
+            if "W" not in child:
+                plan.missing.append(f"{prefix}transformer.{name}.W")
+                encoder = {**encoder, name: {**child, "W": weight}}
+                state = {**state, "transformer": encoder}
+        if not embeddings and not plan.strict:
+            plan.module(self.transformer.enc_embedding, {"W": weight}, f"{prefix}transformer.enc_embedding")
+        return state
+
     def forward(self, input_ids: Tensor, pad_idx=None, return_hidden=False, return_attn=False):
         """Encode the tokens and apply the enabled heads.
 

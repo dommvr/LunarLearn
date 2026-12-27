@@ -578,7 +578,6 @@ def test_bert_weights_of_unused_layers(lunar, name, weight, warm):
 # ------------------------------------------------------------------
 
 _COPIES = ["transformer.enc_embedding", "transformer.dec_embedding", "mlm_head.3"]
-_K935 = pytest.mark.xfail(strict=True, reason="K-935")
 # A new model, one whose embedding exists but not its projection, and a used one.
 _STAGES = ["new", "hidden", "warm"]
 
@@ -605,7 +604,7 @@ def _assert_tied(model):
     assert model.mlm_head[-1].b is not None
 
 
-@pytest.mark.parametrize("stage", [pytest.param("new", marks=_K935), pytest.param("hidden", marks=_K935), "warm"])
+@pytest.mark.parametrize("stage", _STAGES)
 @pytest.mark.parametrize("strict", [True, False])
 @pytest.mark.parametrize("change", ["value", "setting"])
 def test_bert_conflicting_copies(lunar, stage, strict, change):
@@ -639,7 +638,7 @@ def test_bert_equal_copies(lunar, stage, strict, nsp):
     assert target.mlm_head[-1].W.lr_scale == 0.5
 
 
-@pytest.mark.parametrize("stage", [pytest.param("new", marks=_K935), pytest.param("hidden", marks=_K935), "warm"])
+@pytest.mark.parametrize("stage", _STAGES)
 @pytest.mark.parametrize("removed", [_COPIES[:2], _COPIES[2:]], ids=["projection", "embedding"])
 def test_bert_one_copy(lunar, stage, removed):
     source, target, x = _bert_pair(stage)
@@ -659,7 +658,7 @@ def test_bert_one_copy(lunar, stage, removed):
     _assert_tied(target)
 
 
-@pytest.mark.parametrize("stage", [pytest.param("new", marks=_K935), pytest.param("hidden", marks=_K935), "warm"])
+@pytest.mark.parametrize("stage", _STAGES)
 @pytest.mark.parametrize("whole", [False, True])
 def test_bert_projection_without_embeddings(lunar, stage, whole):
     # The state has no entry of either embedding, or nothing of the encoder at all.
