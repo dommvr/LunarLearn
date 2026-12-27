@@ -12,6 +12,7 @@ from lunarlearn.nn.layers import RMSNorm
 from lunarlearn.nn.optim.optimizers import SGD
 from lunarlearn.nn.transformer import EncoderBlock, FeedForward, MultiHeadAttention
 from lunarlearn.nn.transformer.attention import CausalScaledDotProductAttention
+from lunarlearn.train.finetuning.lora import LoRAParameter
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 from tests.nn.transformer.test_transformer import _ids, _model
@@ -313,3 +314,49 @@ def test_decoder_from_cpu(lunar, gpu):
     assert_close_torch(suffix, expected[:, 2:], atol=0.01, rtol=0.01)
     logits.sum().backward()
     assert all(gpu.isfinite(p.grad).all() for p in model.parameters())
+
+
+@pytest.mark.parametrize("kind", ["encoder", "both"])
+def test_final_norm_other_stacks(device, kind):
+    model = _model(kind, final_norm=True)
+    src, tgt = _ids([[1, 2, 4]]), _ids([[5, 2]])
+    args = (src,) if kind == "encoder" else (src, tgt)
+    model(*args)
+    # Unequal scales and offsets distinguish the final norm from the last block's norm.
+    for p in (model.out_head.W, model.out_head.b, model.linear.b):
+        p.data[...] = device.xp.asarray(np.random.randn(*p.shape))
+    hidden = model.encoder(src)
+    if kind == "both":
+        hidden = model.decoder(tgt, mask=Tensor(np.tri(2)), context=hidden)[0]
+    normed = F.layer_norm(to_torch(hidden), (8,), to_torch(model.out_head.W), to_torch(model.out_head.b), eps=1e-5)
+    expected = F.linear(normed, to_torch(model.enc_embedding.W), to_torch(model.linear.b).flatten())
+    assert_close_torch(model(*args)[0], expected)
+
+
+def test_swiglu_dense_head(device):
+    # The optional head has one projection, so it uses swish without a gate.
+    model = _model("encoder", ff_activation="swiglu", use_output_head=True)
+    ids = _ids([[1, 2, 4]])
+    model(ids)
+    norm, dense = model.out_head
+    dense.b.data[...] = device.xp.asarray(np.random.randn(*dense.b.shape))
+    normed = F.layer_norm(to_torch(model.encoder(ids)), (8,), to_torch(norm.W), to_torch(norm.b), eps=1e-5)
+    hidden = F.silu(F.linear(normed, to_torch(dense.W), to_torch(dense.b).flatten()))
+    expected = F.linear(hidden, to_torch(model.enc_embedding.W), to_torch(model.linear.b).flatten())
+    assert_close_torch(model(ids)[0], expected)
+
+
+def test_lora_with_bias(device):
+    # B starts at zero (Hu et al., 2021), so wrapping a biased projection must not change the output.
+    layer = MultiHeadAttention(8, 2, bias=True)
+    x = Tensor(np.random.randn(2, 3, 8))
+    layer(x)
+    ref = nn.MultiheadAttention(8, 2, batch_first=True, bias=True).to(to_torch(x))
+    ref.in_proj_bias.detach().normal_()
+    ref.out_proj.bias.detach().normal_()
+    for p, target in _pairs(layer, ref):
+        p.data[...] = device.xp.asarray(target.numpy().reshape(p.shape))
+    for name in ("Wq", "Wk", "Wv", "Wo"):
+        setattr(layer, name, LoRAParameter(getattr(layer, name), rank=2))
+    tx = to_torch(x)
+    assert_close_torch(layer(x)[0], ref(tx, tx, tx)[0])
