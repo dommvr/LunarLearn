@@ -127,7 +127,6 @@ def test_nonlinear_measurement(lunar, mode):
     assert value == pytest.approx(ref.item(), rel=1e-9)
 
 
-@pytest.mark.xfail(strict=True, reason="K-953")
 @pytest.mark.parametrize("mode", ["standard", "r1"])
 def test_measurement_with_activity_penalty(lunar, mode):
     hidden = Dense(6, "tanh")
@@ -151,7 +150,6 @@ def test_measurement_with_activity_penalty(lunar, mode):
         np.testing.assert_array_equal(value, expected)
 
 
-@pytest.mark.xfail(strict=True, reason="K-954")
 @pytest.mark.parametrize("dispatch", [False, True])
 def test_missing_fake(lunar, dispatch):
     x = Tensor(np.ones((3, 2)))

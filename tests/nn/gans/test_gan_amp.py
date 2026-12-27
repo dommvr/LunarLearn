@@ -89,7 +89,6 @@ def test_overflow(mixed, gpu, monkeypatch, role):
         assert_same_state(gan.G_ema.state_dict(), ema)
 
 
-@pytest.mark.xfail(strict=True, reason="K-951")
 @pytest.mark.parametrize("role", ["D", "G"])
 # At the largest scale S, d(S * loss)/d(loss) = 65536 is infinite in half precision.
 @pytest.mark.parametrize("scale", [16, 65536])

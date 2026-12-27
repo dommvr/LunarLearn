@@ -37,7 +37,6 @@ def _penalty(role, roles, *outputs):
     return sum(_LAM * y.square().mean() for y in outputs) if role in roles else 0
 
 
-@pytest.mark.xfail(strict=True, reason="K-951")
 @pytest.mark.parametrize("d_steps", [1, 3])
 @pytest.mark.parametrize("roles", ["D", "G", "GD"])
 def test_penalized_sgd(lunar, roles, d_steps):
@@ -71,7 +70,6 @@ def _pending(gan):
     return len(gan.G.pop_activity_penalties()), len(gan.D.pop_activity_penalties())
 
 
-@pytest.mark.xfail(strict=True, reason="K-951")
 def test_stale_penalties(lunar):
     real = Tensor(np.random.randn(5, 2))
     weights = []
@@ -89,7 +87,6 @@ def test_stale_penalties(lunar):
         np.testing.assert_array_equal(p, q)
 
 
-@pytest.mark.xfail(strict=True, reason="K-951")
 # The second call of D scores the samples in the update of D, the third in the update of G.
 @pytest.mark.parametrize("failing_call", [2, 3])
 def test_interrupted_step(lunar, monkeypatch, failing_call):

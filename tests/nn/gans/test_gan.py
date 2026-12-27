@@ -193,21 +193,14 @@ def test_generate(lunar, training):
     np.testing.assert_array_equal(y.data, g(sample_noise(64, 128)).data)
 
 
-
-
-_K952 = pytest.mark.xfail(strict=True, reason="K-952")
-
-
 @pytest.mark.parametrize(
     "truncation,options,drawn",
     [
         (1.0, {}, "normal"),
-        pytest.param(0.5, {}, "truncated_normal", marks=_K952),
-        pytest.param(0.5, {"distribution": "normal"}, "truncated_normal", marks=_K952),
-        pytest.param(
-            0.5, {"distribution": "truncated_normal"}, "truncated_normal", marks=_K952
-        ),
-        pytest.param(0.5, {"distribution": "uniform"}, "uniform", marks=_K952),
+        (0.5, {}, "truncated_normal"),
+        (0.5, {"distribution": "normal"}, "truncated_normal"),
+        (0.5, {"distribution": "truncated_normal"}, "truncated_normal"),
+        (0.5, {"distribution": "uniform"}, "uniform"),
     ],
 )
 def test_generate_noise(lunar, truncation, options, drawn):
@@ -221,7 +214,6 @@ def test_generate_noise(lunar, truncation, options, drawn):
     np.testing.assert_array_equal(y.data, g(sample_noise(9, 3, truncation, drawn)).data)
 
 
-@pytest.mark.xfail(strict=True, reason="K-952")
 def test_generate_unknown_noise(lunar):
     gan = _mode_dependent()
     gan.step(Tensor(np.random.randn(6, 2)), 3)
@@ -324,7 +316,6 @@ def test_options_of_step_and_average(lunar):
     assert gan.G_ema is None
 
 
-@pytest.mark.xfail(strict=True, reason="K-954")
 def test_step_without_gradients(lunar, monkeypatch):
     gan = _mode_dependent()
     real = Tensor(np.random.randn(6, 2))

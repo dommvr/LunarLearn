@@ -1,4 +1,4 @@
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.amp import amp
@@ -18,6 +18,7 @@ from lunarlearn.nn.layers import (
     LeakyReLU,
     Reshape,
 )
+from lunarlearn.nn.layers.base_layer import _activity_penalties_paused
 from lunarlearn.nn.module import Module
 from lunarlearn.train.callbacks.model_ema import ModelEMA
 
@@ -143,6 +144,35 @@ class GAN:
     Raises:
         ValueError: If loss, mode_gp, gamma_gp or ema_decay is invalid.
         NotImplementedError: If gamma_gp is positive.
+
+    Example:
+        GAN has no state of its own, so save its parts together after a step.
+        The loss scaler matters only with mixed precision, and G_ema is None
+        with use_ema=False. The state of the random generators is not included::
+
+            from lunarlearn.amp import amp
+
+            lunarlearn.save(gan.G, "g.npz")
+            lunarlearn.save(gan.D, "d.npz")
+            lunarlearn.save(gan.g_opt.state_dict(gan.G), "g_opt.npz")
+            lunarlearn.save(gan.d_opt.state_dict(gan.D), "d_opt.npz")
+            lunarlearn.save(gan.G_ema, "g_ema.npz")
+            lunarlearn.save(amp.STATE.scaler, "scaler.npz")
+
+        To resume, build an equal GAN and run both lazy networks once, because
+        the optimizers can restore their buffers only for existing weights.
+        Without G_ema the average would silently start again from the current
+        weights::
+
+            with backend.no_grad():
+                gan.D(gan.G(sample_noise(2, z_dim)))
+            gan.G.load_state_dict(lunarlearn.load("g.npz"))
+            gan.D.load_state_dict(lunarlearn.load("d.npz"))
+            gan.g_opt.load_state_dict(lunarlearn.load("g_opt.npz"), gan.G)
+            gan.d_opt.load_state_dict(lunarlearn.load("d_opt.npz"), gan.D)
+            gan.G_ema = ModelEMA()
+            gan.G_ema.load_state_dict(lunarlearn.load("g_ema.npz"))
+            amp.STATE.scaler.load_state_dict(lunarlearn.load("scaler.npz"))
     """
 
     def __init__(self, generator, discriminator, g_opt, d_opt, loss="vanilla", mode_gp="r1", gamma_gp=0.0, use_ema=True, ema_decay=0.999):
@@ -170,10 +200,38 @@ class GAN:
             self.G_ema = ModelEMA(self.ema_decay)
         self.G_ema.update(self.G)
 
+    def _discard_penalties(self):
+        self.G.pop_activity_penalties()
+        self.D.pop_activity_penalties()
+
+    @contextmanager
+    def _discard_penalties_on_error(self):
+        """Leave no pending activity penalties, and so no graph, after an interrupted update."""
+        try:
+            yield
+        except BaseException:
+            self._discard_penalties()
+            raise
+
+    @staticmethod
+    def _backward(loss, net):
+        """Backpropagate loss plus the activity penalties of net, the trained network."""
+        # In half precision the addition would round d(S * loss)/d(loss) = 65536 to infinity.
+        with amp._suspend_casting():
+            for penalty in net.pop_activity_penalties():
+                loss = loss + penalty
+        amp.scale_loss(loss).backward()
+
     def step(self, real_batch, z_dim, d_steps=1, distribution="normal", truncation=1.0, enable_amp=True):
         """Update D d_steps times on the same real batch, then update G once.
 
         Every update draws new noise. Both networks are left in training mode.
+
+        Penalties of layers with an activity_regularizer are added to the loss
+        of the network they belong to, as in Trainer. For D they come from both
+        forward passes, on real samples and on generated ones. The update of G
+        ignores the penalties of D. Penalties pending from forward passes
+        before this call are discarded.
 
         Args:
             real_batch (Tensor): Real samples of shape (N, ...).
@@ -185,20 +243,29 @@ class GAN:
 
         Returns:
             dict: Python floats "d_loss" (last update of D) and "g_loss",
-            without the AMP loss scale.
+            without the AMP loss scale and without activity penalties.
 
         Raises:
             ValueError: If d_steps is less than 1.
+            RuntimeError: If gradients are disabled, for example inside no_grad().
         """
+        if not backend.is_grad_enabled():
+            # backward() without a graph does nothing, so the weights would silently stay the same.
+            raise RuntimeError("GAN.step() needs gradients to train. Call it outside no_grad().")
         if d_steps < 1:
             raise ValueError(f"d_steps must be at least 1, got {d_steps!r}")
         self.G.train()
         self.D.train()
         batch_size = real_batch.shape[0]
 
+        # Penalties of earlier forward passes must not reach the loss (D-135). Once is
+        # enough, because every update below collects all penalties that it creates.
+        # Collecting visits every module, which takes a visible part of a small step.
+        self._discard_penalties()
+
         # === Discriminator ===
         for _ in range(d_steps):
-            with amp.autocast(enabled=enable_amp):
+            with self._discard_penalties_on_error(), amp.autocast(enabled=enable_amp):
                 self.D.zero_grad()
 
                 d_real = self.D(real_batch)
@@ -214,20 +281,22 @@ class GAN:
                     d_loss = d_loss + gradient_penalty(
                         self.D, real_batch, fake if self.mode_gp == "standard" else None,
                         gamma=self.gamma_gp, mode=self.mode_gp, enable_amp=enable_amp)
-                amp.scale_loss(d_loss).backward()
+                self._backward(d_loss, self.D)
                 amp.step_if_ready(self.d_opt, self.D)
                 amp.update_scale()
 
         # === Generator ===
-        with amp.autocast(enabled=enable_amp):
+        with self._discard_penalties_on_error(), amp.autocast(enabled=enable_amp):
             self.G.zero_grad()
 
             z = sample_noise(batch_size, z_dim, truncation=truncation, distribution=distribution)
             fake = self.G(z)
-            d_fake = self.D(fake)
+            # The activity penalties of D belong only to its own loss.
+            with _activity_penalties_paused():
+                d_fake = self.D(fake)
 
             _, g_loss = self.loss(None, d_fake)
-            amp.scale_loss(g_loss).backward()
+            self._backward(g_loss, self.G)
             amp.step_if_ready(self.g_opt, self.G)
             # step_if_ready skips the step after an overflow and records it until
             # update_scale. The record is empty when the loss was not scaled.
@@ -242,23 +311,33 @@ class GAN:
         d_value, g_value = _read_scalars([d_loss.data, g_loss.data])
         return {"d_loss": d_value, "g_loss": g_value}
 
-    def generate(self, n_images=64, z_dim=128, truncation=1.0, use_ema=True, to_img=False, enable_amp=True):
-        """Generate samples from normal noise in evaluation mode, without a graph.
+    def generate(self, n_images=64, z_dim=128, truncation=1.0, use_ema=True, to_img=False, enable_amp=True, distribution="normal"):
+        """Generate samples from random noise in evaluation mode, without a graph.
 
         The training mode of every layer of G is restored, also after an error.
 
         Args:
             n_images (int): Number of samples N, default 64.
             z_dim (int): Number of noise features the generator was trained with.
-            truncation (float): Passed to sample_noise, which ignores it for normal noise.
+            truncation (float): Values t below 1.0 replace normal noise z by
+                t * clip(z, -t, t), which gives more typical but less varied
+                samples. Default 1.0 (no truncation). Ignored for "uniform".
             use_ema (bool): Use the averaged weights if they exist, default True.
             to_img (bool): Convert (N, C, H, W) samples to images, default False.
             enable_amp (bool): Use mixed precision when it is available.
+            distribution (str): "normal" (default), "uniform" on [-1, 1) or
+                "truncated_normal". Use the one G was trained with. With
+                truncation below 1.0, "normal" means "truncated_normal".
 
         Returns:
             Tensor: Raw output of G. With to_img=True, uint8 images (N, H, W, C)
             equal to 255 * (clip(x, -1, 1) + 1) / 2 without the fractional part.
+
+        Raises:
+            ValueError: If distribution is unsupported.
         """
+        if distribution == "normal" and truncation < 1.0:
+            distribution = "truncated_normal"  # The only noise that sample_noise truncates.
         xp = backend.xp
         modes = [(module, module.training) for module in self.G.modules()]
         averaged = use_ema and self.G_ema is not None
@@ -266,7 +345,7 @@ class GAN:
             self.G.eval()
             with (backend.no_grad(), amp.autocast(enabled=enable_amp),
                   self.G_ema.average_weights(self.G) if averaged else nullcontext()):
-                z = sample_noise(n_images, z_dim, truncation, distribution="normal")
+                z = sample_noise(n_images, z_dim, truncation, distribution=distribution)
                 fake = self.G(z)
 
                 if to_img:
