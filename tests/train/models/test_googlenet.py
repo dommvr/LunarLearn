@@ -105,7 +105,6 @@ def _pool_shapes(model, x):
     return shapes, out
 
 
-@pytest.mark.xfail(strict=True, reason="K-502, K-503")
 def test_default_arguments(lunar):
     backend.set_dtype("float32")
     model = GoogLeNet()
@@ -123,7 +122,6 @@ def test_default_arguments(lunar):
     assert [m.keep_prob for m in dropouts] == [0.8]
 
 
-@pytest.mark.xfail(strict=True, reason="K-503")
 def test_smallest_image(lunar):
     # 15 -> 8 -> 4 -> 2 -> 1 -> 1. With 14 the third pool gets 1 cell, and ceil((1 - 3) / 2) + 1 = 0.
     backend.set_dtype("float32")
@@ -141,7 +139,6 @@ def test_shapes_imagenet(lunar):
     assert out.shape == (1, 1000)
 
 
-@pytest.mark.xfail(strict=True, reason="K-503")
 def test_without_normalization(lunar):
     backend.set_dtype("float32")
     model = GoogLeNet(num_classes=5, norm_layer=None)
@@ -208,7 +205,6 @@ class _Beginning(Module):
         return x
 
 
-@pytest.mark.xfail(strict=True, reason="K-502")
 def test_beginning_three_sgd_steps(lunar):
     model, x = _Beginning(), image(3, 3, 16, 16)
     predict(model, x)
@@ -217,7 +213,6 @@ def test_beginning_three_sgd_steps(lunar):
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="K-502")
 def test_three_sgd_steps(lunar):
     # Dropout masks differ between the libraries, so every activation is kept here.
     model, x = GoogLeNet(num_classes=5, keep_prob=1.0), image(3, 3, SIZE, SIZE)
@@ -231,7 +226,6 @@ def test_three_sgd_steps(lunar):
     _twin(model, ref).check_steps(x)
 
 
-@pytest.mark.xfail(strict=True, reason="K-503")
 def test_blocks_follow_the_layout(lunar):
     # Covers stages 4 and 5 without the slow test: widths and kernels in declaration order.
     model = _build()
