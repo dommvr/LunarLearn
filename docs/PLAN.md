@@ -539,7 +539,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.12 | T+N | DDPM: harmonogram, średnia rozkładu a posteriori, próbkowanie, trening 2D z EMA | wzory z publikacji, rozkład próbek | K-902, K-903 | Codex · high, C: Claude Code · high |
 | F7.12a | T+N | DDPM: test L3, który wykrywa brak skupisk, kontrola zakresu t, eksport `DiffusionSchedule` i `UNetEpsPredictor` (D-232) | dokładny predyktor mieszaniny, równomierny pierścień jako próba negatywna | K-944, K-945, Z-282, Z-283 | Codex · medium |
 | F7.13 | T, N | GAN: modele, `GAN.step`, EMA, AMP, kary drugiego rzędu jako `NotImplementedError` | pętla torch, mieszanina gaussów | K-255, K-256, K-894–K-897, Z-066 | Codex · high, C: Claude Code · high |
-| F7.13a | T+N | GAN: kary aktywacji w `GAN.step`, `truncation` i `distribution` w `generate` (D-234) | pętla torch z karą, `sample_noise` z tym samym ziarnem | K-951, K-952, Z-284 | Codex · medium |
+| F7.13a | T+N | GAN: kary aktywacji w `GAN.step`, `truncation` i `distribution` w `generate` (D-234), pomiar kary bez wpisu na listę kar aktywacji, błędy zamiast cichego kroku, opis wznowienia (D-235) | pętla torch z karą, `sample_noise` z tym samym ziarnem, przebieg bez pomiaru | K-951–K-954, Z-284, Z-285 | Codex · medium |
 | F7.14 | T+N | Detekcja: ramki, NMS i cele na hoście, `YOLOLoss`, YOLOv3 | wzory, prosta pętla NMS, torch BCE z logitami | K-891, Z-191 | Codex · high, C: Claude Code · high |
 | F7.15 | T, N | Faster R-CNN: kotwice, RPN, `RoIAlign` z gradientem, inferencja (trening w F8) | wzór RoIAlign, ręczne ramki, gradient numeryczny | K-892, K-893 | Codex · high, C: Claude Code · high |
 | F7.16 | T, N | Finetuning: LoRA, BitFit, adaptery, prompty. Pomiar kroku z zamrożonym trzonem (D-126) | wzór LoRA, torch, niezmienność zamrożonych wag | K-898–K-900, K-923, K-925, Z-184 | Codex · high, C: Claude Code · high |
@@ -1785,8 +1785,8 @@ Oprócz punktów szablonu sprawdź:
 **Agent · effort:** Codex · medium
 
 ```text
-Zadanie F7.13a (typ T+N, małe). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-127, D-135, D-203, D-234, K-951, K-952, Z-284 i sekcję „F7.13N”.
-Zakres testów: tests/nn/gans/. Zakres naprawy: lunarlearn/nn/gans/gan.py. Istniejące testy bez zmian. Bez zmian w `sample_noise`, `core/` i `amp/`.
+Zadanie F7.13a (typ T+N, małe). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-127, D-135, D-203, D-234, D-235, K-951–K-954, Z-284, Z-285 oraz sekcje „F7.13N” i „Przegląd F7.13 i F7.13N”.
+Zakres testów: tests/nn/gans/. Zakres naprawy: lunarlearn/nn/gans/gan.py i kary w lunarlearn/nn/gans/utils.py. Istniejące testy bez zmian. Bez zmian w `sample_noise`, `core/` i `amp/`.
 
 COMMIT 1 — testy.
 1. K-951: warstwa z `activity_regularizer` w D, osobno w G. Wagi D i G po 3 krokach SGD jak w pętli torch, która dodaje karę do straty, dla `d_steps` 1 i 3.
@@ -1795,12 +1795,18 @@ COMMIT 1 — testy.
 3. `d_loss` i `g_loss` to same straty GAN bez kar, tak jak `Trainer` raportuje stratę przed regularyzacją. Marker `gpu`: wagi z karą po kroku z AMP jak bez AMP (w tolerancji), czyli kara jest dodana przed `scale_loss`.
 4. K-952: `generate(truncation=0.5)` daje te same próbki co G w `eval()` na szumie `truncated_normal` z tym samym ziarnem i `truncation`. Przy `truncation=1.0` i domyślnym rozkładzie próbki są bitowo jak dotąd.
    `generate(distribution="uniform")` używa rozkładu jednostajnego, a nieznana nazwa daje `ValueError` i przywraca tryb G.
+5. K-953: D w `train` z warstwą, która ma `activity_regularizer`. Forward D, potem `r1_penalty` albo `standard_penalty` w `no_grad()`, a na końcu `pop_activity_penalties()` i `backward`: jedna kara, wartość straty i gradienty wag takie same jak w przebiegu bez pomiaru.
+6. K-954: `GAN.step` w `no_grad()` daje `RuntimeError` przed pierwszym forwardem, więc wagi, bufory, tryby i `G_ema` są bez zmian. `standard_penalty` i `gradient_penalty(mode="standard")` z `fake=None` w `no_grad()` dają `ValueError` z nazwą argumentu.
+   Przy włączonych gradientach dalej `NotImplementedError`, także bez `fake`.
 
 COMMIT 2 — naprawa.
 - `GAN.step`: na początku każdej aktualizacji D i aktualizacji G odrzuć zaległe kary obu sieci, po forwardzie dodaj do straty kary uczonej sieci przez `pop_activity_penalties()`, a drugiej odrzuć. Wzór: `Trainer` (D-135). Stratę do zwrócenia zapamiętaj przed dodaniem kar. Bez odczytu hosta w pętli `d_steps` (K-256).
 - `generate`: nowy argument `distribution="normal"` na końcu podpisu, żeby nie zmienić argumentów pozycyjnych. Dla "normal" i `truncation` < 1 użyj "truncated_normal". Zmiana próbek przy tym samym ziarnie dla `truncation` < 1 jest zaakceptowana (D-234).
 - Docstringi `step` i `generate`: kary aktywacji, nowy argument i to, że `truncation` nie działa dla "uniform".
-Kontrola czułości: brak odrzucenia kar D w kroku G, kara tylko z jednego forwardu D, kara dodana po `scale_loss`, strata zwracana razem z karą, brak czyszczenia przed krokiem, `truncation` dalej pomijane.
+- `_input_gradient`: forward i `backward` w `_activity_penalties_paused()` z `nn/layers/base_layer.py` (K-953, sprawdzone na kopii). Import z modułu definiującego nie może utworzyć cyklu.
+- Docstringi kar: wynik jest stałą, więc dodany do straty nie zmienia gradientów D. Nie da się tego wykryć w funkcji kary.
+- Docstring `GAN`: przykład zapisu i odczytu G, D, obu optymalizatorów, `G_ema` i skalera AMP, jak w `ModelEMA`. Kolejność jak w `test_resume`: leniwe sieci potrzebują jednego forwardu przed stanem optymalizatorów, a `G_ema` trzeba wczytać ręcznie. Bez `GAN.state_dict()` i innego nowego API (D-235).
+Kontrola czułości: brak odrzucenia kar D w kroku G, kara tylko z jednego forwardu D, kara dodana po `scale_loss`, strata zwracana razem z karą, brak czyszczenia przed krokiem, `truncation` dalej pomijane, pomiar kary bez wstrzymania kar aktywacji, brak kontroli `no_grad()` w `step` i brak kontroli `fake`.
 ```
 
 #### F7.14 — detekcja: ramki, NMS, `YOLOLoss` i YOLOv3 (T+N)
@@ -2237,3 +2243,4 @@ Commit: "W{n}: ...".
 | 2026-12-27 | F7.11: Z-281. `size=(H, W)` w `ops.upsample` w szkicu F8 jako osobna para commitów w małym T+N dla rdzenia, z uproszczeniem `_resize` w `deeplab.py`. Dopisek w prompcie F7.18. Bez zmian w F7. | Właściciel przyjął Z-281 (D-231). Zmiana dotyczy rdzenia, a DeepLab działa z lokalną interpolacją i żadne zadanie F7 jej nie potrzebuje. |
 | 2026-12-27 | F7.12-C: Z-282 i Z-283. Nowe F7.12a (T+N) między F7.12 a F7.13: test L3 DDPM ze skupiskami (K-944), kontrola zakresu t (K-945) i eksport klas dyfuzji. Zależność F7.18 i W7 od F7.12a. | Właściciel przyjął obie propozycje (D-232). Dotychczasowy test przechodzi także na pierścieniu bez skupisk, a F7.18 i strona korzystają z tego treningu. |
 | 2026-12-27 | F7.13N: Z-284. Nowe F7.13a (T+N) między F7.13N-C a F7.14: kary aktywacji w `GAN.step` (K-951), `truncation` i `distribution` w `generate` (K-952). Zależność F7.18 od F7.13a. | Właściciel przyjął Z-284 (D-234). Oba argumenty są dziś po cichu pomijane, a lista kar rośnie w każdym kroku. |
+| 2026-12-27 | F7.13N-C: Z-285. F7.13a rozszerzone o K-953 i K-954, docstring kar i przykład wznowienia `GAN`. Zakres naprawy obejmuje też kary w `nn/gans/utils.py`. | Właściciel przyjął Z-285 (D-235). Te same pliki i testy co K-951 i K-952, więc osobne zadanie nie jest potrzebne. |
