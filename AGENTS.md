@@ -182,7 +182,8 @@ Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarl
    testujemy tylko w testach `amp`.
 6. Markery pytest: `slow` (> ~2 s, trening/zbieżność), `gpu` (wymaga CuPy), `network` (pobiera dane).
    Limit 120 s dotyczy mediany trzech osobnych przebiegów `pytest -n 4 --dist loadfile` na i5-4460, bez innych obciążeń (D-230). Gdy pierwszy przebieg mieści się w limicie, wystarczy.
-   Gdy go przekracza, powtórz jeszcze dwa razy i oceń medianę. Czas CPU z `check.py full` bez `--sequential` jest zawyżony przez testy GPU i nie służy do tej oceny. Zwykły `pytest` trwa ok. 3 min i nie ma limitu.
+   Gdy go przekracza, powtórz jeszcze dwa razy i oceń medianę. Czas CPU z `check.py full` bez `--sequential` jest zawyżony przez testy GPU i nie służy do tej oceny.
+   Limit mierzą tylko punkty kontrolne (R) i zadania dotyczące czasu testów. Pozostałe zadania i przeglądy C nie uruchamiają w tym celu osobnych przebiegów. Zwykły `pytest` trwa ok. 3 min i nie ma limitu.
 7. Struktura `tests/` odzwierciedla pakiet: `lunarlearn/nn/layers/dense.py` → `tests/nn/layers/test_dense.py`.
    Dla dużych rodzin (110 operacji, optymalizatory, schedulery) używaj testów tabelarycznych
    (`pytest.mark.parametrize` po rejestrze specyfikacji).
