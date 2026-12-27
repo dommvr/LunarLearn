@@ -1,5 +1,7 @@
 """Independent NCHW branch graphs with shared numerical inputs and weights."""
 
+from inspect import Parameter, signature
+
 import numpy as np
 import pytest
 import torch
@@ -79,6 +81,8 @@ def _reference(block, x, options):
             z = pool(x, 3, 1, 1)
         layers = iter(m for m in branch.modules() if isinstance(m, (Conv2D, BatchNorm2D)))
         for n, kernel in spec:
+            if cls is InceptionV1Block and kernel == 5:
+                kernel = options.get("kernel_5x5", 5)
             groups = options.get("cardinality", 32) if cls is InceptionResNeXtBlock and kernel == 3 else 1
             z = conv(z, next(layers), n, kernel, groups, bias)
             if cls is not Inception:
@@ -248,3 +252,27 @@ def test_googlenet_3a(lunar, norm):
     kernels = 192 * (64 + 96 + 16 + 32) + 96 * 128 * 9 + 16 * 32 * 25
     channels = 64 + 96 + 128 + 16 + 32 + 32
     assert block.count_parameters() == kernels + (1 if norm is None else 2) * channels
+
+
+@pytest.mark.xfail(strict=True, reason="Z-104")
+@pytest.mark.parametrize("kernel", [3, 5, 7])
+def test_v1_kernel_5x5(lunar, kernel):
+    options = dict(kernel_5x5=kernel)
+    _check(_make(InceptionV1Block, **options), (2, 3, 4, 5), options)
+
+
+@pytest.mark.xfail(strict=True, reason="Z-104")
+def test_googlenet_3a_torchvision(lunar):
+    block = InceptionV1Block(64, 96, 128, 16, 32, 32, kernel_5x5=3)
+    with backend.no_grad():
+        assert block(_input(2, 192, 3, 4)).shape == (2, 256, 3, 4)
+    kernels = 192 * (64 + 96 + 16 + 32) + 96 * 128 * 9 + 16 * 32 * 9
+    assert block.count_parameters() == kernels + 2 * (64 + 96 + 128 + 16 + 32 + 32)
+
+
+@pytest.mark.xfail(strict=True, reason="Z-104")
+def test_v1_kernel_5x5_argument(lunar):
+    parameter = signature(InceptionV1Block).parameters["kernel_5x5"]
+    assert parameter.default == 5 and parameter.kind is Parameter.KEYWORD_ONLY
+    with pytest.raises(ValueError, match="kernel"):
+        _make(InceptionV1Block, kernel_5x5=0)
