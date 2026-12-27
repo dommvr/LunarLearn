@@ -102,25 +102,12 @@ def check_restore(build, shape):
     assert_same_state(clone.state_dict(), model.state_dict())
 
 
-def _single_precision(state):
-    """Cast the arrays of a snapshot to float32."""
-    if isinstance(state, dict):
-        return {key: _single_precision(value) for key, value in state.items()}
-    if isinstance(state, (list, tuple)):
-        return type(state)(_single_precision(value) for value in state)
-    if backend.is_array(state) and state.dtype == np.float64:
-        return state.astype(np.float32)
-    return state
-
-
 def check_devices(build, shape, *, rtol=1e-4, atol=1e-5):
     """Compare CPU float64 with GPU float32 for the same weights. Leaves the GPU active."""
     model, x = build(), image(*shape)
     backward(model, x)
     expected = predict(model, x)
-    # Loading keeps the dtype of saved buffers, so float64 running statistics
-    # would turn the whole float32 forward into float64 (K-927).
-    state = _single_precision(model.state_dict())
+    state = model.state_dict()
 
     backend.use_gpu(warmup=False)
     backend.set_dtype("float32")

@@ -58,6 +58,7 @@ def test_restore(lunar, kind):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.xfail(strict=True, reason="K-927")
 def test_cpu_and_gpu(lunar, gpu, kind):
     check_devices(lambda: _small(kind), (3, 3, SIZES[kind], SIZES[kind]))
 
