@@ -569,7 +569,10 @@ Przed optymalizacjami `core/` małe zadanie T+N dla K-764 (Z-226, D-177): gradie
 Testy: 66 000 elementów, `mean`, `mean_squared_error`, `binary_cross_entropy`, `cross_entropy` i `nll_loss` wobec wzoru, CPU i `gpu`. Dla float32 i float64 wynik bitowo bez zmian i nie wolniej, bo z `mean` korzysta cała biblioteka.
 W tym samym zadaniu, w osobnej parze commitów, K-852 (Z-245, D-194): `Tensor(x, dtype=x.dtype)` z danymi w obcej kolejności bajtów (np. `>f4` z pliku) zgłasza na GPU `ValueError`, więc zbiory z `to_tensor=True` też. `Tensor.__init__` ma zamieniać `dtype` na natywną kolejność bajtów, także na CPU, gdzie `Tensor` zostaje dziś w `>f4`.
 Testy: `>f4`, `>i8` i `>c8` przez `Tensor` z `dtype` i bez oraz `ArrayDataset`, `PairedDataset` i `DictDataset` z `to_tensor=True` w `DataLoader`, CPU i `gpu`: wartości jak dla danych natywnych, a tablica użytkownika bez zmian. Dla typów natywnych tworzenie `Tensor` nie wolniejsze (`scripts/compare.py`), bo korzysta z niego cała biblioteka.
-Jeśli wcześniej inne zadanie T+N albo N zmieni `core/tensor/tensor.py`, K-852 trafia do niego.
+W kolejnej parze commitów K-928 i K-929 (Z-264, D-216), czyli reguła D-215 dla `Parameter` i `Tensor`. Wczytany gradient ma być niezależną kopią w typie i na urządzeniu wagi. Rzutowanie danych i gradientu tylko „same_kind”, w przeciwnym razie `ValueError` ze ścieżką i oboma typami przed zapisem czegokolwiek. Dziś `W.grad` zostaje w float64 w modelu float32, a `Tensor` bez śledzenia gradientu po cichu obcina ułamki i część urojoną.
+Testy: float64 ↔ float32 wobec PyTorcha, atomowość przy `strict=True` i `strict=False`, bezpośrednie `load_state_dict` obu klas i przez `Module`, CPU i `gpu`.
+
+Jeśli wcześniej inne zadanie T+N albo N zmieni `core/tensor/tensor.py`, K-852, K-928 i K-929 trafiają do niego.
 
 Małe zadanie T+N dla loaderów tekstu (Z-253, D-205): `load_20newsgroups` czyta teksty prosto z archiwum zamiast rozpakowywać 18 846 plików. Dekompresja całości trwa 1,3 s, a pierwsze wywołanie z rozpakowaniem ok. 130 s (i5-4460, Windows, STATUS.md, sekcja F7.0a).
 Zmienia to format cache i `TwentyNewsgroupsDataset`, które czyta dziś pliki z katalogu (publiczna klasa z argumentem `root_dir`). W zadaniu najpierw ustal: co z istniejącym katalogiem `raw`, czy klasa nadal przyjmuje katalog i ile pamięci zajmują teksty trzymane w całości. Teksty, etykiety i podział mają zostać te same.
@@ -1783,7 +1786,7 @@ Dodatkowo:
 - sprawdź czasy z `python scripts/check.py full --sequential` (zestaw „CPU”: limit 2 min, D-175) i zwykłego `pytest`;
 - rozstrzygnij na podstawie pomiarów z F7.10 i F7.16N: D-126, Z-170, Z-176, zakres [PLAN] kerneli CUDA (Z-184);
 - rozpisz F8 (nowe funkcje) na podstawie szkicu z §4 i backlogu z STATUS.md §7: tabela i sekcja „Faza F8” w §6 z promptami T, N, F i `<ID>-C`, zadania [PLAN] jako P + E, na końcu punkt kontrolny F8. Zaproponuj podział, jeśli faza wychodzi większa niż ok. 20 zadań.
-  Pierwsze małe zadania to T+N dla rdzenia (K-764, K-852) i dwukierunkowe RNN. Pochodne 2. rzędu ([PLAN]) idą przed odmrożeniem regularyzatorów, karami GAN (K-894) i treningiem Faster R-CNN tylko wtedy, gdy one ich potrzebują (Faster R-CNN nie potrzebuje);
+  Pierwsze małe zadania to T+N dla rdzenia (K-764, K-852, K-928, K-929) i dwukierunkowe RNN. Pochodne 2. rzędu ([PLAN]) idą przed odmrożeniem regularyzatorów, karami GAN (K-894) i treningiem Faster R-CNN tylko wtedy, gdy one ich potrzebują (Faster R-CNN nie potrzebuje);
 - ustal z właścicielem, które przebiegi F8 wymagają poda z RTX 4090, i dopisz to do linii „Agent · effort”;
 - zaproponuj następny merge `rework` → `main` po F7. Sam go nie wykonuj;
 - przypomnij właścicielowi o zadaniach W, które dalej czekają (W1–W7), i o sesjach strony, od których zależą.
@@ -2003,3 +2006,4 @@ Commit: "W{n}: ...".
 | 2026-12-27 | F7.3-C: Z-258 i Z-259. Nowe F7.3a (T+N) między F7.3 a F7.4: poprawna średnia `ModelEMA` na GPU, `u` ze `SpectralNorm`, komunikat i docstring, szybsza aktualizacja na CPU. Zależności F7.10, F7.12 i F7.13 od F7.3a. | Właściciel przyjął obie propozycje (D-211). K-918 daje na GPU złą średnią przy domyślnym `decay`, a F7.10 trenuje GPT-2 z `ModelEMA` na podzie. |
 | 2026-12-27 | F7.4-C: Z-260–Z-262. F7.8: K-922 (biasy attention poza karą) i K-924 (Swin z `RMSNorm`). F7.9 i F7.9N: K-926 (zwykły kernel w uwadze krzyżowej) i szybsze dekodowanie kernelem przyczynowym. F7.16 i F7.16N: K-923 (LoRA w attention) i K-925 (BitFit). Bez nowych zadań i zmian kolejności. | Właściciel przyjął propozycje przeglądu F7.4-C (D-213). |
 | 2026-12-27 | F7.5: Z-263. Nowe F7.5a (T+N) między F7.5 a F7.6: wczytany bufor zachowuje typ modelu (K-927). | Właściciel przyjął Z-263 (D-215). Błąd nie zmienia wartości, ale wspólny zestaw testów zoo ma obejście, którego lepiej nie przenosić na kolejne modele. |
+| 2026-12-27 | F7.5a: Z-264. K-928 i K-929 w szkicu F8 jako osobna para commitów w małym T+N dla K-764 i K-852. Bez zmian w F7. | Właściciel przyjął Z-264 (D-216). Oba błędy są drobne i dotyczą rdzenia, a F7.6 ich nie potrzebuje. |
