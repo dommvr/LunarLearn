@@ -1,5 +1,5 @@
 from lunarlearn.core import ops
-from lunarlearn.nn.regularizers.base_regularizer import ActivityRegularizer
+from lunarlearn.nn.regularizers.base_regularizer import ActivityRegularizer, _master_precision
 
 
 class Activity(ActivityRegularizer):
@@ -37,8 +37,10 @@ class Activity(ActivityRegularizer):
     def activity_loss(self, output, inputs, layer, *args, **kwargs):
         """Return lam * mean(|A|) or lam * mean(A²) for the layer output A.
 
-        Remaining arguments of the layer call (D-136) are ignored.
+        Under autocast the formula uses master precision (D-236). Remaining
+        arguments of the layer call (D-136) are ignored.
         """
-        if self.mode == "l1":
-            return self.lam * ops.mean(ops.abs(output))
-        return self.lam * ops.mean(output ** 2)
+        with _master_precision(output) as output:
+            if self.mode == "l1":
+                return self.lam * ops.mean(ops.abs(output))
+            return self.lam * ops.mean(output ** 2)

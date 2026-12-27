@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from functools import partial
 from math import prod
 
@@ -251,6 +252,24 @@ class BaseRegularizer(Stateful):
         return self.__add__(other)
 
 
+@contextmanager
+def _master_precision(outputs):
+    """Yield layer outputs in master precision and suspend autocast for a penalty formula.
+
+    Backward multiplies the gradient of lam * mean(...) by the loss scale
+    S = 65536, which is infinite in float16 (K-955). Suspending autocast alone
+    would leave a half output in float16, where A² overflows for |A| > 255.
+    Outside autocast the outputs keep their dtype.
+
+    Args:
+        outputs (Tensor | tuple[Tensor, ...]): Layer outputs used by the formula.
+    """
+    if amp.STATE.enabled:
+        outputs = amp._walk_and_cast(outputs, backend.DTYPE, {})
+    with amp._suspend_casting():
+        yield outputs
+
+
 class ActivityRegularizer(BaseRegularizer):
     """
     Base for penalties on layer outputs, set as ``layer.activity_regularizer`` (D-127).
@@ -272,6 +291,12 @@ class ActivityRegularizer(BaseRegularizer):
 
     During the second forward pass of ``Noise(mode="consistency")`` no layer
     collects a penalty, so penalties of child layers count once per call.
+
+    The layer calls ``activity_loss`` inside the caller's autocast. The built-in
+    penalties convert the output to master precision and evaluate their formula
+    without autocast, because the AMP loss scale can overflow float16 gradients
+    of a scalar penalty (D-236). Own subclasses should do the same with
+    ``output.astype(backend.DTYPE)`` inside ``amp.autocast(enabled=False)``.
 
     They are not weight penalties: ``loss`` and ``__call__`` raise TypeError
     instead of returning a silent zero.

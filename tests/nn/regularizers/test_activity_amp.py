@@ -78,7 +78,6 @@ def _gradients(xp, activation, penalty, enable_amp):
     ("softmax", lambda: reg.FisherLogit(_LAM, "sum")),
     ("tanh", _docstring_hook),
 ], ids=["l1", "l2", "additive", "consistency", "fisher-mean", "fisher-sum", "hook"])
-@pytest.mark.xfail(strict=True, reason="K-955")
 def test_gradients_at_largest_scale(mixed, activation, penalty):
     plain = _gradients(mixed, activation, None, True)
     # Without a penalty this scale is safe, so an overflow comes from the penalty.
@@ -103,7 +102,7 @@ def test_gradients_at_largest_scale(mixed, activation, penalty):
 @pytest.mark.parametrize("factor, large_mean", [
     (140.0, False),
     # The mean itself exceeds the float16 range before lam makes it small.
-    pytest.param(1000.0, True, marks=pytest.mark.xfail(strict=True, reason="K-955")),
+    (1000.0, True),
 ], ids=["large-square", "large-mean"])
 def test_square_of_large_half_output(mixed, penalty, factor, large_mean):
     layer = _dense(mixed, factor=factor)
@@ -153,7 +152,6 @@ def test_second_noise_pass_keeps_precision(mixed, monkeypatch, enabled):
     assert dtypes == [(expected, expected)] * 2
 
 
-@pytest.mark.xfail(strict=True, reason="K-955")
 def test_hook_function_gets_master_precision(mixed):
     layer = _dense(mixed, "tanh")
     dtypes = []
