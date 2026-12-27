@@ -541,6 +541,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.13 | T, N | GAN: modele, `GAN.step`, EMA, AMP, kary drugiego rzędu jako `NotImplementedError` | pętla torch, mieszanina gaussów | K-255, K-256, K-894–K-897, Z-066 | Codex · high, C: Claude Code · high |
 | F7.13a | T+N | GAN: kary aktywacji w `GAN.step`, `truncation` i `distribution` w `generate` (D-234), pomiar kary bez wpisu na listę kar aktywacji, błędy zamiast cichego kroku, opis wznowienia (D-235) | pętla torch z karą, `sample_noise` z tym samym ziarnem, przebieg bez pomiaru | K-951–K-954, Z-284, Z-285 | Codex · medium |
 | F7.13b | T+N | Kary aktywacji w precyzji głównej przy AMP, pomiar i ewentualne przyspieszenie `Module.named_modules()` (D-236) | przebieg bez AMP, `compare.py` | K-955, Z-286 | Codex · medium |
+| F7.13c | T+N | Szybsze `Module.named_parameters()` i `parameters()`, wywoływane 3 razy w każdej partii `Trainer` (D-237) | dotychczasowe przejście na losowych grafach, torch (kolejność i nazwy), `compare.py` | Z-287 | Codex · medium |
 | F7.14 | T+N | Detekcja: ramki, NMS i cele na hoście, `YOLOLoss`, YOLOv3 | wzory, prosta pętla NMS, torch BCE z logitami | K-891, Z-191 | Codex · high, C: Claude Code · high |
 | F7.15 | T, N | Faster R-CNN: kotwice, RPN, `RoIAlign` z gradientem, inferencja (trening w F8) | wzór RoIAlign, ręczne ramki, gradient numeryczny | K-892, K-893 | Codex · high, C: Claude Code · high |
 | F7.16 | T, N | Finetuning: LoRA, BitFit, adaptery, prompty. Pomiar kroku z zamrożonym trzonem (D-126) | wzór LoRA, torch, niezmienność zamrożonych wag | K-898–K-900, K-923, K-925, Z-184 | Codex · high, C: Claude Code · high |
@@ -548,7 +549,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.18 | R | Punkt kontrolny F7 → rozpisanie F8 | | | Claude Code · xhigh, pod RTX 4090 |
 
 **Zależności:** F7.0 pierwsze (krótszy STATUS.md i zapas czasu w zestawie CPU). F7.0a niezależne, po nim propozycja merge. F7.1 → F7.2 → F7.2a → F7.3 → F7.3a (`Trainer` i `ModelEMA`), wszystkie przed zadaniami, które trenują przez `Trainer`.
-F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 → F7.5a → F7.6 (wspólny zestaw testów zoo bez obejścia K-927). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.10 → F7.10a → F7.10b (ten sam plik `transformer.py`). F7.10a najlepiej przed F7.11 (szybsze sploty grupowe i normalizacje w treningach). F7.10b → F7.16 (kontrola leniwego modelu). F7.10c jest niezależne, a czas zestawu mierzy po F7.10a i F7.10b. F7.10c → F7.10d, które nie blokuje F7.11. F7.3a → F7.10, F7.12 i F7.13 (EMA na GPU). F7.11 → F7.12 (DDPM używa U-Net). F7.12 → F7.12a, które nie blokuje F7.13, ale musi być przed F7.18 (trening DDPM na innym ziarnie) i W7. F7.13N → F7.13N-C → F7.13a (ten sam plik `gan.py`) → F7.13b (kary aktywacji, pomiar kroku GAN). F7.13b nie blokuje F7.14, ale musi być przed F7.18 (treningi z AMP). F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
+F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 → F7.5a → F7.6 (wspólny zestaw testów zoo bez obejścia K-927). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.10 → F7.10a → F7.10b (ten sam plik `transformer.py`). F7.10a najlepiej przed F7.11 (szybsze sploty grupowe i normalizacje w treningach). F7.10b → F7.16 (kontrola leniwego modelu). F7.10c jest niezależne, a czas zestawu mierzy po F7.10a i F7.10b. F7.10c → F7.10d, które nie blokuje F7.11. F7.3a → F7.10, F7.12 i F7.13 (EMA na GPU). F7.11 → F7.12 (DDPM używa U-Net). F7.12 → F7.12a, które nie blokuje F7.13, ale musi być przed F7.18 (trening DDPM na innym ziarnie) i W7. F7.13N → F7.13N-C → F7.13a (ten sam plik `gan.py`) → F7.13b (kary aktywacji, pomiar kroku GAN). F7.13b nie blokuje F7.14, ale musi być przed F7.18 (treningi z AMP). F7.13b → F7.13c (ten sam plik `module.py`), które nie blokuje F7.14, ale musi być przed F7.16 (pomiar kroku z zamrożonym trzonem). F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
 
 **Kryterium ukończenia fazy:** każda publiczna klasa i funkcja z `lunarlearn.train.models`, `lunarlearn.train.finetuning` i `lunarlearn.nn.gans` tworzy się z domyślnymi argumentami albo z argumentami z docstringu, spełnia D-203 na CPU i GPU i ma test wobec wyroczni albo własności (co najmniej L1).
 Liczba parametrów zgadza się z torchvision albo publikacją, a odstępstwo opisuje docstring. Do L3 dochodzą ResNet, mały GPT-2, U-Net, DDPM (dane 2D), GAN (mieszanina gaussów) i LoRA. K z tabeli są zamknięte.
@@ -1837,6 +1838,32 @@ COMMIT 3 — `F7.13b: speed up …`, tylko jeśli pomiar to uzasadni (AGENTS.md 
 Kontrola czułości: `lam` dalej w float16 (każda klasa osobno), wzór liczony w float16 po wyłączeniu `autocast`, drugi forward `Noise` w precyzji głównej, a po optymalizacji: brak kontroli powtórzeń, zła ścieżka i pominięta zagnieżdżona lista.
 ```
 
+#### F7.13c — szybsze `named_parameters()` (T+N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F7.13c (typ T+N, małe, sama optymalizacja). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-147, D-237, Z-287 i sekcję „F7.13b”.
+Zakres testów: testy `Module` w tests/nn/. Zakres zmian: lunarlearn/nn/module.py. Istniejące testy bez zmian. Bez zmian w `core/`, `amp/`, `Trainer`, optymalizatorach, `nn/normalization/` i `train/finetuning/`.
+Punkt wyjścia (i5-4460, `d610502`, float32): `parameters()` trwa 0,91 ms dla obu sieci DCGAN, 1,40 ms dla GPT-2 z 4 blokami i 0,12 ms dla MLP z 3 warstw. `Trainer` przechodzi drzewo 3 razy na partię (`zero_grad`, skaler, optymalizator).
+
+COMMIT 1 — testy, które przechodzą na obecnym kodzie (bez xfail). Dopisz tylko przypadki, których obecne testy nie obejmują.
+1. Kolejność i nazwy `named_parameters()`: zagnieżdżone listy i krotki, cykl w liście, dziecko trzymające listę, w której samo leży, `prefix`, parametr i moduł dodane po pierwszym wywołaniu.
+2. Współdzielony parametr raz, pod pierwszą ścieżką. Współdzielony moduł raz.
+3. Moduł z `trainable=False` pomija siebie i swoje dzieci w `parameters()`, ale nie w `count_parameters()`. Moduł osiągalny też przez inną, trenowaną warstwę dalej wchodzi do wyniku.
+4. Dodatkowe wagi normalizacji parametru (`WeightNorm`: nazwa z `.norm`) i właściwa warstwa w `with_layer=True`.
+
+COMMIT 2 — `F7.13c: speed up named_parameters()`, tylko jeśli pomiar to uzasadni (AGENTS.md §6.1a).
+- Przyspiesz `_named_parameter_members()`, z którego korzystają `named_parameters()`, `parameters()`, `count_parameters()`, `summary()`, `ModelEMA` i optymalizatory. Wzór: `_collect_modules()` i `_collect_members()` z F7.13b, czyli jedna lista zamiast generatorów i pomijanie zwykłych atrybutów jednym `isinstance`.
+- Funkcje modułu, nie zagnieżdżone: wzajemne odwołania trzymałyby model w pamięci do przebiegu GC. Sprawdź to przy wyłączonym GC.
+- Jeśli da się to zrobić czytelnie, użyj jednego przejścia dla modułów i parametrów zamiast dwóch podobnych par funkcji. Uważaj na różnicę: `named_modules()` nie patrzy na `trainable`.
+- Zachowaj kolejność, nazwy, kontrolę powtórzeń i wywołanie `member.named_parameters(prefix=...)` na każdym parametrze, bo dokłada wagi normalizacji.
+- Bez pamięci podręcznej drzewa i bez zmiany publicznego API. Mniejszej liczby przejść na partię nie rób tutaj: to zmiana w `Trainer` i `amp/`, więc najwyżej propozycja Z.
+- Sonda poza repo: wynik jak ze starego kodu na losowych grafach z cyklami, współdzieleniem, `trainable=False` i `WeightNorm`.
+- `compare.py`: samo `parameters()` i `named_modules()` na DCGAN i małym GPT, krok `GAN.step` i partia `Trainer` z małym MLP, jak w F7.13b, dwa przebiegi na CPU i GPU. Próg 20% dotyczy samego `parameters()`. Pełne kroki i `named_modules()` nie mogą zwolnić o ponad 3%. Bez zysku cofnij zmianę i zapisz to jednym zdaniem.
+Kontrola czułości: brak kontroli powtórzeń parametru i modułu, zła ścieżka, pominięta zagnieżdżona lista i krotka, brak kontroli cyklu, pominięte `trainable`, `trainable` sprawdzane także w `count_parameters()`, pominięte wagi normalizacji, zła warstwa w `with_layer`.
+```
+
 #### F7.14 — detekcja: ramki, NMS, `YOLOLoss` i YOLOv3 (T+N)
 
 **Agent · effort:** Codex · high
@@ -2273,3 +2300,4 @@ Commit: "W{n}: ...".
 | 2026-12-27 | F7.13N: Z-284. Nowe F7.13a (T+N) między F7.13N-C a F7.14: kary aktywacji w `GAN.step` (K-951), `truncation` i `distribution` w `generate` (K-952). Zależność F7.18 od F7.13a. | Właściciel przyjął Z-284 (D-234). Oba argumenty są dziś po cichu pomijane, a lista kar rośnie w każdym kroku. |
 | 2026-12-27 | F7.13N-C: Z-285. F7.13a rozszerzone o K-953 i K-954, docstring kar i przykład wznowienia `GAN`. Zakres naprawy obejmuje też kary w `nn/gans/utils.py`. | Właściciel przyjął Z-285 (D-235). Te same pliki i testy co K-951 i K-952, więc osobne zadanie nie jest potrzebne. |
 | 2026-12-27 | F7.13a: Z-286. Nowe F7.13b (T+N) między F7.13a a F7.14: kary aktywacji w precyzji głównej (K-955) i pomiar `Module.named_modules()`. Zależność F7.18 od F7.13b. | Właściciel przyjął Z-286 (D-236). Przy największej skali AMP kara daje NaN i skaler pomija krok, a zbieranie kar spowalnia mały krok GAN o 6–7%. |
+| 2026-12-27 | F7.13b: Z-287. Nowe F7.13c (T+N) między F7.13b a F7.14: szybsze `named_parameters()` i `parameters()`. Zależność F7.16 od F7.13c. | Właściciel przyjął Z-287 (D-237). `Trainer` przechodzi drzewo parametrów 3 razy na partię, a F7.16 mierzy krok z zamrożonym trzonem. |
