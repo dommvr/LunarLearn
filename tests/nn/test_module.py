@@ -238,6 +238,55 @@ def test_modules_collect_each_object_once_and_paths_round_trip(module_tree):
         assert model.get_submodule(name) is obj
 
 
+def test_modules_follow_declaration_order(module_tree):
+    model, reference, objects = module_tree
+    # A plain Python list adds an index to the path, but no module of its own.
+    names = [name for name, _ in reference.named_modules() if name != "stage.branches"]
+    assert [name for name, _ in model.named_modules()] == names
+    prefixed = [name for name, _ in reference.named_modules(prefix="net") if name != "net.stage.branches"]
+    assert model.named_modules(prefix="net") == [
+        (path, objects[name]) for path, name in zip(prefixed, names, strict=True)
+    ]
+    assert model.modules() == [objects[name] for name in names]
+
+
+def test_nested_sequences_have_index_paths(lunar):
+    a, b, c, d = (BaseLayer() for _ in range(4))
+    model = Module()
+    # Other items keep their index, and a repeated module keeps only its first path.
+    model.stages = [(a, [b, 3]), None, [[c], b]]
+    model.tail = (a, d)
+
+    assert model.named_modules() == [
+        ("", model), ("stages.0.0", a), ("stages.0.1.0", b), ("stages.2.0.0", c), ("tail.1", d),
+    ]
+
+
+def test_sequence_cycles_end(lunar):
+    model, first, last = Module(), BaseLayer(), BaseLayer()
+    items = [first]
+    items.extend([items, (items, model), last])
+    model.items = items
+    first.parent = model
+
+    assert model.named_modules() == [("", model), ("items.0", first), ("items.3", last)]
+    assert first.named_modules() == [("", first), ("parent", model), ("parent.items.3", last)]
+
+
+def test_modules_reflect_later_changes(lunar):
+    model, first, second, third = Module(), BaseLayer(), BaseLayer(), BaseLayer()
+    model.items = [first]
+    assert model.named_modules() == [("", model), ("items.0", first)]
+
+    model.items.append(second)
+    first.child = third
+    assert model.named_modules() == [
+        ("", model), ("items.0", first), ("items.0.child", third), ("items.1", second),
+    ]
+    model.items[0] = third
+    assert model.named_modules() == [("", model), ("items.0", third), ("items.1", second)]
+
+
 def test_empty_module_has_only_itself_and_no_parameters(lunar):
     model, reference = Module(), nn.Module()
     assert model.get_submodule("") is model
