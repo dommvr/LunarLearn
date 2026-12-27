@@ -546,7 +546,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.14a | T+N | `YOLOLoss` w precyzji głównej, skończone i niezerowe gradienty skrajnych ramek, cele z `Tensor`, NaN w wynikach NMS (D-240) | torch na ramkach nieprzyciętych, float32 bez `autocast`, gradient numeryczny | K-961–K-965, Z-288 | Codex · high |
 | F7.15 | T, N | Faster R-CNN: kotwice, RPN, `RoIAlign` z gradientem, inferencja (trening w F8) | wzór RoIAlign, ręczne ramki, gradient numeryczny | K-892, K-893 | Codex · high, C: Claude Code · high |
 | F7.15a | T+N | Faster R-CNN: `RoIAlign` zgodny z kotwicami, bez ramek o zerowym polu, położenia próbek w precyzji głównej, przycinanie do W i H (D-242) | funkcja liniowa położenia, `grid_sample`, ręczne ramki, float32 bez `autocast` | K-970–K-974, Z-289 | Codex · high |
-| F7.16 | T, N | Finetuning: LoRA, BitFit, adaptery, prompty. Pomiar kroku z zamrożonym trzonem (D-126) | wzór LoRA, torch, niezmienność zamrożonych wag | K-898–K-900, K-923, K-925, Z-184 | Codex · high, C: Claude Code · high |
+| F7.16 | T, N | Finetuning: LoRA, BitFit, adaptery, prompty. Pomiar kroku z zamrożonym trzonem (D-126) | wzór LoRA, torch, niezmienność zamrożonych wag | K-898–K-900, K-923, K-925, K-975–K-981, Z-184, Z-290 | Codex · high, C: Claude Code · high |
 | F7.17 | T+N | CLIP, DINO, `ConvLSTMClassifier`, skrypty `examples/train_*.py` | torch, wzory z publikacji | K-026, K-904, K-905, K-931, Z-265 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.18 | R | Punkt kontrolny F7 → rozpisanie F8 | | | Claude Code · xhigh, pod RTX 4090 |
 
@@ -2049,10 +2049,14 @@ Kontrola czułości: B losowe na starcie, brak α/r, dropout w `eval()`, zamroż
 
 ```text
 Zadanie F7.16N (typ N). Szablon: docs/PLAN.md §5.2 — obowiązuje w całości. Przeczytaj też wstęp „Faza F7” w §6.
-Napraw: K-898–K-900, K-923, K-925 i pozostałe K z xfaili F7.16. Kontrakt: D-203, D-204, D-213 i prompt F7.16. Zakres zmian: lunarlearn/train/finetuning/.
+Napraw: K-898–K-900, K-923, K-925 i K-975–K-981 (xfaile F7.16). Kontrakt: D-203, D-204, D-213, D-243, D-244, prompt F7.16 i sekcja „F7.16” w docs/STATUS.md.
+Zakres zmian: lunarlearn/train/finetuning/ oraz, tylko dla K-980, `forward` w lunarlearn/nn/layers/dense.py (D-244).
 - Jeden pomocnik sprawdza, że model ma już wagi, i zamraża przez `Module.freeze()`. Wymiana warstw przez istniejące `get_submodule` i `setattr`.
 - K-900: warstwa zna tryb (`training`), a `ops.dropout` dostaje go jawnie. `named_parameters` i `parameters` mają podpis jak w `Module`. Układ mnożenia według układu wagi warstwy (`transpose_weight`).
 - K-923: dla wagi W o kształcie (wejście, wyjście) w attention poprawka to `(x @ B) @ A`, z B (wejście, r) i A (r, wyjście), zgodnie z `to_compute`. Losowe jest A, a B zerowe.
+- K-980 (D-244): `Dense.forward` rozpoznaje wagę LoRA tak jak `MultiHeadAttention.forward` (import wewnątrz funkcji, bo `train.finetuning` zależy od `nn`) i tylko przy aktywnym dropoucie LoRA (`training` i `keep_prob < 1`) przekazuje jej wejście.
+  Wynik to iloczyn z wagą bazową plus gałąź BA na wejściu po dropoucie, w obu układach `transpose_weight`. Potem bias, aktywacja i dropout warstwy jak dotąd. Bez aktywnego dropoutu LoRA i dla zwykłego `Parameter` zostaje obecna ścieżka z `to_compute()`, z wynikiem bitowo jak przed zmianą. API i stan `Dense` bez zmian.
+  `weight_norm` normalizuje sumę W + (α/r)·BA, więc gałęzi nie da się wtedy policzyć osobno: LoRA z `keep_prob < 1` na takiej warstwie daje `ValueError`, a nie ciche pominięcie dropoutu. Zmierz `Dense` bez LoRA przez `compare.py` (CPU i GTX 1060): nie może zwolnić o ponad 3%.
 - K-925: BitFit rozpoznaje biasy po tych samych nazwach co `BaseRegularizer`. Jeśli wspólna lista wymaga zmiany w `nn/regularizers/base_regularizer.py`, zrób ją bez zmiany działania kar.
 - K-898: adapter rozpakowuje krotkę attention i zwraca ją w tym samym kształcie, `up` ma wagi i bias równe zero. `add_prompt` iteruje po `named_parameters()` jako parach, a prefiks jest powielany na partię.
 - Usuń `Head` i `add_head` razem z `head.py` i eksportem (D-204). To puste klasy bez działania, więc nikt nie mógł ich używać.
@@ -2369,3 +2373,4 @@ Commit: "W{n}: ...".
 | 2026-12-27 | F7.13b: Z-287. Nowe F7.13c (T+N) między F7.13b a F7.14: szybsze `named_parameters()` i `parameters()`. Zależność F7.16 od F7.13c. | Właściciel przyjął Z-287 (D-237). `Trainer` przechodzi drzewo parametrów 3 razy na partię, a F7.16 mierzy krok z zamrożonym trzonem. |
 | 2026-12-27 | F7.14-C: Z-288. Nowe F7.14a (T+N) między F7.14 a F7.15: `YOLOLoss` w precyzji głównej (K-961), skrajne i przycięte ramki (K-962, K-964), `Tensor` z `DataLoader` i opis pracy bez `Trainer` (K-963), NaN w wynikach NMS (K-965). F7.15 wymaga F7.14a. | Właściciel przyjął Z-288 (D-240). Skrajne ramki dają NaN albo zerowy gradient, a F7.15 zmienia ten sam plik. |
 | 2026-12-27 | F7.15N-C: Z-289. Nowe F7.15a (T+N) między F7.15N a F7.16: `RoIAlign` zgodny z kotwicami (K-970), bez pustych ramek (K-971), położenia próbek poza float16 (K-972), docstringi (K-973), przycinanie do W i H (K-974). Trening Faster R-CNN w F8 wymaga F7.15a. | Właściciel przyjął Z-289 (D-242), także zmianę oczekiwanych wartości w wymienionych testach F7.15. Błędne położenie próbek i puste ramki psułyby trening w F8. |
+| 2026-12-28 | F7.16: Z-290. Zakres F7.16N obejmuje też `forward` w `nn/layers/dense.py`, tylko dla dropoutu LoRA (K-980), oraz K-975–K-981 z xfaili F7.16. Bez nowych zadań i zmian kolejności. | Właściciel przyjął Z-290 (D-244). `Dense` używa scalonej wagi z `to_compute()`, które nie zna wejścia, więc bez zmiany warstwy dropout gałęzi BA nie może działać. |
