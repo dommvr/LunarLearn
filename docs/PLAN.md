@@ -531,6 +531,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.8 | T+N | ViT-B/16, DeiT, Swin | liczby parametrów z torchvision i timm, blok wobec torch | K-035, K-525, K-527, K-528, K-908 (ViT, DeiT), K-910 (vision), K-922, K-924, Z-107, Z-108, Z-260 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.9 | T, N | GPT-2, LLaMA, BERT, T5 i jedno wspólne `generate` | torch, liczby parametrów, generowanie bez cache | K-269, K-417, K-470, K-648, K-888–K-890, K-909 (wyjście), K-910 (`Embedding`), K-926, Z-087, Z-262 | Codex · high, C: Claude Code · high |
 | F7.10 | R | Krótki punkt kontrolny w środku fazy: ResNet-18 na CIFAR-10 i mały GPT-2 do L3, zaległe M2, M3 i pełne `pytest -m gpu`, pomiary Z-170 i Z-176 | progi L3 z promptu | Z-170, Z-176 | Claude Code · xhigh, pod RTX 4090 |
+| F7.10a | N | Szybsze dekodowanie w `Transformer`: bez maski (L, L) i pełnej tablicy pozycji w każdym kroku (D-224) | wynik bitowo bez zmian, `compare.py` | Z-267 | Codex · medium |
 | F7.11 | T+N | U-Net i DeepLabV3+ | kształty, torch dla bloków, IoU na danych syntetycznych | K-901 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.12 | T+N | DDPM: harmonogram, średnia rozkładu a posteriori, próbkowanie, trening 2D z EMA | wzory z publikacji, rozkład próbek | K-902, K-903 | Codex · high, C: Claude Code · high |
 | F7.13 | T, N | GAN: modele, `GAN.step`, EMA, AMP, kary drugiego rzędu jako `NotImplementedError` | pętla torch, mieszanina gaussów | K-255, K-256, K-894–K-897, Z-066 | Codex · high, C: Claude Code · high |
@@ -541,7 +542,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.18 | R | Punkt kontrolny F7 → rozpisanie F8 | | | Claude Code · xhigh, pod RTX 4090 |
 
 **Zależności:** F7.0 pierwsze (krótszy STATUS.md i zapas czasu w zestawie CPU). F7.0a niezależne, po nim propozycja merge. F7.1 → F7.2 → F7.2a → F7.3 → F7.3a (`Trainer` i `ModelEMA`), wszystkie przed zadaniami, które trenują przez `Trainer`.
-F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 → F7.5a → F7.6 (wspólny zestaw testów zoo bez obejścia K-927). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.3a → F7.10, F7.12 i F7.13 (EMA na GPU). F7.11 → F7.12 (DDPM używa U-Net). F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
+F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 → F7.5a → F7.6 (wspólny zestaw testów zoo bez obejścia K-927). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.10 → F7.10a (optymalizacja po pomiarach na podzie, nic od niej nie zależy). F7.3a → F7.10, F7.12 i F7.13 (EMA na GPU). F7.11 → F7.12 (DDPM używa U-Net). F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
 
 **Kryterium ukończenia fazy:** każda publiczna klasa i funkcja z `lunarlearn.train.models`, `lunarlearn.train.finetuning` i `lunarlearn.nn.gans` tworzy się z domyślnymi argumentami albo z argumentami z docstringu, spełnia D-203 na CPU i GPU i ma test wobec wyroczni albo własności (co najmniej L1).
 Liczba parametrów zgadza się z torchvision albo publikacją, a odstępstwo opisuje docstring. Do L3 dochodzą ResNet, mały GPT-2, U-Net, DDPM (dane 2D), GAN (mieszanina gaussów) i LoRA. K z tabeli są zamknięte.
@@ -612,6 +613,7 @@ Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4.
 - *Gotowe, gdy:* testy `gpu` porównują forward i backward każdego kernela z wersją podstawową i PyTorchem
   (float32 i float64), a `examples/` ma skrypt porównujący czasy CuPy → `cupy.fuse` → własny kernel.
 Z fazy F7 (D-204): trening Faster R-CNN (dobór próbek RPN i głowicy, straty, `targets=`), który F7.15 zostawia jako `NotImplementedError`. Kary WGAN-GP i R1 w `nn/gans/utils.py` (K-894) po pochodnych 2. rzędu, razem z częścią K-255, której nie domknie F7.13.
+T5 według publikacji (Z-268, D-224): **odłożone, nie rozpisywać jako zadania**, dopóki właściciel nie zdecyduje o wczytywaniu gotowych wag T5 (dziś `pretrained=True` zgłasza błąd, D-010). Zakres: względne pozycje w kubełkach, ReLU, RMSNorm, norma końcowa obu stosów, głowa bez dodatkowej Dense i `d_kv` niezależne od d_model w `MultiHeadAttention` (T5-3B i 11B). Do tego czasu odstępstwa opisuje docstring `T5`.
 O tym, czy D-126 (pomijanie gradientu zamrożonych wag) wchodzi do F8, decyduje pomiar z F7.16, a o kernelach im2col i normalizacjach pomiary z F7.10 (Z-170, Z-176).
 
 ### F9 — Portfolio  *(szkic)*
@@ -1463,6 +1465,26 @@ STATUS.md: poziomy ResNet i GPT-2, tabela wyników z urządzeniem i wersją kodu
 Commit po akceptacji: "plan: checkpoint F7 mid-phase".
 ```
 
+#### F7.10a — szybsze dekodowanie w `Transformer` (N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F7.10a (typ N, małe, sama optymalizacja). Szablon: docs/PLAN.md §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-224, Z-267 i sekcję F7.9N. Wymaga F7.10.
+Zakres zmian: lunarlearn/nn/transformer/transformer.py (`decoder`, `forward`), lunarlearn/nn/layers/positional_encoding.py, maska w kroku `T5.generate` (lunarlearn/train/models/nlp/t5.py). Testów i publicznego API nie zmieniaj.
+
+Problem. Z-262 usunęła zbędną maskę z kernela przyczynowego, ale krok całego `Transformer` nie przyspieszył (F7.9N, 2 warstwy, prefiks 1024: ok. 6,7 ms na i5-4460 i 15 ms na GTX 1060).
+(a) `Transformer.forward` tworzy w każdym kroku maskę (L, L), chociaż przy jednym nowym tokenie wybrany z niej wiersz ma same jedynki. To samo robi `step` w `T5.generate`.
+(b) `Transformer.decoder` tworzy zerowy tensor (1, L, D) i dodaje do niego całą tablicę pozycji, żeby odczytać T ostatnich wierszy.
+
+Najpierw zmierz profilem udział (a) i (b) w kroku, na CPU i GTX 1060. Część bez zysku z AGENTS.md §6.1a pomiń i zapisz to jednym zdaniem.
+1. Przy jednym nowym tokenie (T = 1) nie twórz maski przyczynowej. Zostaje sama maska paddingu, a bez paddingu `None`. Maska paddingu w cache i maska uwagi krzyżowej bez zmian. Przy T > 1 bez zmian.
+2. Pozycje [prefix, prefix + T) odczytaj bezpośrednio z tablicy (`learnable` i `sinusoidal`), bez tensora o długości L. Zachowaj `ValueError` po przekroczeniu `max_len`, typ wyniku, AMP, gradient wyuczonych pozycji i leniwe tworzenie wag po wczytaniu stanu.
+Wyniki bitowo bez zmian: z paddingiem i bez, T = 1 i T > 1, wszystkie tryby pozycji, kernele zwykły, przyczynowy, lokalny i liniowy, CPU i GTX 1060. Jeśli któryś przypadek się różni, zatrzymaj się i opisz różnicę.
+Pomiar przez `scripts/compare.py` w dwóch zgodnych przebiegach: krok po jednym tokenie przy prefiksie 128 i 1024, z paddingiem i bez, oraz `generate` małego GPT-2 (kilkanaście tokenów, żeby przypadek trwał najwyżej ok. 50 ms na CPU).
+Commit: `F7.10a: speed up …`.
+```
+
 #### F7.11 — U-Net i DeepLabV3+ (T+N)
 
 **Agent · effort:** Codex · high
@@ -2013,3 +2035,4 @@ Commit: "W{n}: ...".
 | 2026-12-27 | F7.5: Z-263. Nowe F7.5a (T+N) między F7.5 a F7.6: wczytany bufor zachowuje typ modelu (K-927). | Właściciel przyjął Z-263 (D-215). Błąd nie zmienia wartości, ale wspólny zestaw testów zoo ma obejście, którego lepiej nie przenosić na kolejne modele. |
 | 2026-12-27 | F7.5a: Z-264. K-928 i K-929 w szkicu F8 jako osobna para commitów w małym T+N dla K-764 i K-852. Bez zmian w F7. | Właściciel przyjął Z-264 (D-216). Oba błędy są drobne i dotyczą rdzenia, a F7.6 ich nie potrzebuje. |
 | 2026-12-27 | F7.17 obejmuje naprawę K-931 w `examples/train_clip.py` i test zachowania obu wierszy partii dwóch obrazów. | Właściciel przyjął Z-265 (D-220). Po F7.8 enkoder ViT bez destylacji zwraca tensor. |
+| 2026-12-27 | F7.9N: Z-267 i Z-268. Nowe F7.10a (N) po F7.10: krok dekodowania w `Transformer` bez zbędnej maski i pełnej tablicy pozycji. T5 według publikacji zapisane w szkicu F8 jako odłożone. | Właściciel przyjął rekomendacje (D-224). Optymalizacja nie blokuje F7.10, a pełne T5 jest potrzebne dopiero do gotowych wag. |
