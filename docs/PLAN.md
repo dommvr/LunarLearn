@@ -599,7 +599,7 @@ Według publikacji modele poniżej 10 mln parametrów piszą na nich płynne i s
 - Model: `LLaMA` albo `GPT2` z `train/models/nlp`, rozmiar między wzorcami llama2.c (Karpathy, tinyllamas): 260K (dim 64, 5 warstw, 8 głów, 4 KV, kontekst 512, strata walidacji 1,297) i 15M (dim 288, 6 warstw, 6 głów, kontekst 256, 1,072). Strat nie porównuj wprost, bo zależą od słownika.
   Wybierz rozmiar według pomiaru czasu kroku na RTX 4090, tak żeby trening trwał najwyżej ok. 30 min. Trening przez `Trainer`, AdamW, rozgrzewka i cosine, AMP, `ModelEMA` z `decay` dopasowanym do liczby kroków (D-226).
 - Wynik: strata walidacji i próbki z `generate` (top-p) dla kilku promptów z `Evaluation prompts.yaml` z tego samego repozytorium. Próg L3 ustal z właścicielem przed treningiem (np. 10 próbek, w których właściciel uznaje co najmniej 8 za spójne). W STATUS.md urządzenie, wersja kodu, czas i próbki.
-- Skrypt w stylu `examples/03_char_gpt.py`: argumenty `--device`, `--steps`, `--amp`, `--prompt`, `--max-stories`. Szybki test `slow` przez podproces na małym wycinku danych zapisanym w teście, bez sieci. Kandydat na dane strony (np. obok `transformer.samples`). Slot dopisuje się w specyfikacji strony, nie w tym zadaniu.
+- Skrypt w stylu `examples/03_char_gpt.py`: argumenty `--device`, `--steps`, `--amp`, `--prompt`, `--max-stories`. Szybki test `slow` przez podproces na małym wycinku danych zapisanym w teście, bez sieci. Dane dla strony: slot `transformer.story-samples` (docs/website/README.md §5), eksportuje go W8. Zadanie zapisuje próbki w STATUS.md, a sam JSON slotu tworzy W8.
 
 **Własne kernele CUDA dla wybranych operacji [PLAN]** (D-026). P: Claude Code · xhigh, E: Codex · xhigh.
 Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4.
@@ -655,7 +655,7 @@ Zadania S, które eksportują wyniki LunarLearn do slotów strony (D-048, Z-031)
 | W5 | po F5 (M4); wymaga sesji T1 i T6 | `ml.reference`, `home.milestones` (M4) | Codex · medium |
 | W6 | po F6; wymaga sesji T8 | `data.samples` | Codex · medium |
 | W7 | po F7; wymaga sesji T8 | `generative.ddpm-steps`, `generative.gan-steps`, `detection-segmentation.reference`, `finetuning.lora-history`, `model-zoo.parameters` | Codex · medium |
-| W8 | po F8; wymaga sesji T7 | `cuda-kernels.timings`, `quantization.error` | Codex · medium |
+| W8 | po F8; wymaga sesji T7, a dla `transformer.story-samples` sesji T2 | `cuda-kernels.timings`, `quantization.error`, `transformer.story-samples` (przykład TinyStories, D-227) | Codex · medium |
 | W9 | w F9, przed publikacją; wymaga sesji T3 i T7 | `testing.counts`, `benchmarks.table` (wersja końcowa), przegląd wszystkich slotów | Codex · medium |
 
 Miejsce: skrypty w `examples/website/`, wyniki w `examples/website/data/<slot>.json`. Prompt: §6, „Dane dla strony”.
@@ -2148,3 +2148,4 @@ Commit: "W{n}: ...".
 | 2026-12-27 | F7.9N-C. Dodano pomiar kopiowania prefiksu do F7.10a (Z-271) i dwa zadania T+N po nim. F7.10b obejmuje BERT (Z-269), F7.10c walidację `generate` (Z-270). | Właściciel przyjął Z-269–Z-271 (D-225). Kolejność do F7.10 bez zmian. |
 | 2026-12-27 | F7.10, punkt kontrolny w środku F7. Przyjęte Z-272–Z-276. Małe zadania po F7.10 połączone w trzy: F7.10a (optymalizacje: dawne F7.10a, konwolucje grupowe, normalizacje), F7.10b (modele językowe: dawne F7.10b i F7.10c oraz K-938), F7.10c (K-939 i czas zestawu CPU). Poprawione prompty F7.12, F7.13, F7.16, F7.16N i F7.18 oraz wstęp fazy. | Decyzja właściciela (D-226): mniej osobnych sesji. Trening GPT-2 wykazał, że `ModelEMA` nie działa z modelami o jednym stosie, a pomiary, że konwolucje grupowe są nawet 84× wolniejsze, niż mogą być. |
 | 2026-12-27 | Szkic F8: przykład `examples/04_tiny_stories.py` (zadanie F, pod RTX 4090) z loaderem TinyStories i tokenizacją BPE. | Właściciel poprosił o przykład modelu, który pisze sensowne zdania (D-227). Próbki z F7.10 mają poprawne słowa i układ, ale zdania bez sensu. |
+| 2026-12-27 | Slot strony `transformer.story-samples` z przykładu TinyStories, eksport w W8. | Polecenie właściciela (D-227). |
