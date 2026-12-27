@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+import torch
 
 from lunarlearn.amp import amp
 from lunarlearn.core import Tensor
@@ -95,3 +96,85 @@ def test_penalty_scale(lunar, gpu, monkeypatch, mode):
     for enabled in (True, False):
         _measure(mode, True, (3, 1, 2, 2), enabled)
         assert not amp.STATE.loss_scaled and amp.STATE.scaler.scale == 16
+
+
+@pytest.mark.parametrize("mode", ["standard", "r1"])
+def test_nonlinear_measurement(lunar, mode):
+    # With a curved D the value depends on the points x_i, unlike in _score.
+    disc = Sequential(Dense(6, "tanh"), Dense(1))
+    real, fake = (Tensor(np.random.randn(8, 3)) for _ in range(2))
+    disc(real).mean().backward()
+    weights = [torch.from_numpy(p.data.copy()) for p in disc.parameters()]
+    grads = [p.grad.copy() for p in disc.parameters()]
+    np.random.seed(4)
+    with backend.no_grad():
+        value = gradient_penalty(disc, real, fake, gamma=3.0, mode=mode).item()
+    # A measurement before the optimizer step must not change the update.
+    for p, grad in zip(disc.parameters(), grads, strict=True):
+        np.testing.assert_array_equal(p.grad, grad)
+
+    points = real.data
+    if mode == "standard":
+        np.random.seed(4)
+        eps = np.random.uniform(0, 1, (8, 1))
+        points = eps * real.data + (1 - eps) * fake.data
+    x = torch.from_numpy(points.copy()).requires_grad_()
+    w1, b1, w2, b2 = weights
+    scores = torch.tanh(x @ w1.T + b1.reshape(1, -1)) @ w2.T + b2.reshape(1, -1)
+    norm = torch.autograd.grad(scores.sum(), x)[0].norm(dim=1)
+    ref = 3 * (norm - 1).square().mean() if mode == "standard" else 1.5 * norm.square().mean()
+    assert value == pytest.approx(ref.item(), rel=1e-9)
+
+
+@pytest.mark.parametrize("mode", ["standard", "r1"])
+def test_penalty_enabled_later(lunar, mode):
+    # The constructor rejects gamma_gp > 0, but the attribute stays writable.
+    gan = _gan(mode_gp=mode)
+    gan.gamma_gp = 10.0
+    with pytest.raises(NotImplementedError, match="SpectralNorm"):
+        gan.step(Tensor(np.ones((4, 2))), 3)
+
+
+@pytest.mark.parametrize(
+    "kwargs,message",
+    [
+        ({"mode_gp": "r2"}, "mode_gp"),
+        ({"gamma_gp": -1.0}, "gamma_gp"),
+        ({"gamma_gp": float("nan")}, "gamma_gp"),
+        ({"ema_decay": 1.0}, "decay"),
+    ],
+)
+def test_bad_options(lunar, kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        _gan(**kwargs)
+
+
+def test_unknown_penalty_mode(lunar):
+    with backend.no_grad(), pytest.raises(ValueError, match="mode"):
+        gradient_penalty(_score, Tensor(np.ones((3, 2))), mode="r2")
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("mode", ["r1", "standard"])
+def test_penalty_precision(lunar, gpu, monkeypatch, mode):
+    backend.use_gpu(warmup=False)
+    backend.set_dtype("float32")
+    backend.set_mixed_precision(True)
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    dtypes = []
+
+    def score(x):
+        y = x * 400.0
+        dtypes.append(y.dtype)
+        return y
+
+    x = Tensor(gpu.ones((3, 1), dtype="float32"))
+    expected = 399.0**2 if mode == "standard" else 400.0**2 / 2
+    for enabled in (True, False):
+        with backend.no_grad():
+            value = gradient_penalty(
+                score, x, x, gamma=1.0, mode=mode, enable_amp=enabled
+            )
+        # 400**2 exceeds 65504, the largest half precision number.
+        assert value.item() == pytest.approx(expected)
+    assert dtypes == [np.float16, np.float32]

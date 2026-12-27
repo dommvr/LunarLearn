@@ -104,3 +104,19 @@ def test_live_allocations(mixed, gpu):
     finally:
         if enabled:
             gc.enable()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_generate_precision(mixed, gpu, monkeypatch, enabled):
+    gan, _ = _build(gpu)
+    forward, dtypes = gan.G.forward, []
+
+    def observe(z):
+        y = forward(z)
+        dtypes.append(y.dtype)
+        return y
+
+    monkeypatch.setattr(gan.G, "forward", observe)
+    gan.generate(3, 2, enable_amp=enabled)
+    # Half precision reaches the last layer only under autocast.
+    assert dtypes == [np.float16 if enabled else np.float32]

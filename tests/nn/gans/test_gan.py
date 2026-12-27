@@ -7,15 +7,18 @@ import pytest
 import torch
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
+import lunarlearn
 from lunarlearn.core import Tensor
 from lunarlearn.core.backend import backend
 from lunarlearn.nn.container import Sequential
 from lunarlearn.nn.gans import GAN, sample_noise
-from lunarlearn.nn.layers import BatchNorm1D, Dense, Reshape
-from lunarlearn.nn.optim.optimizers import SGD
+from lunarlearn.nn.layers import BatchNorm1D, Dense, Dropout, LeakyReLU, Reshape
+from lunarlearn.nn.layers.spectralnorm import SpectralNorm
+from lunarlearn.nn.optim.optimizers import SGD, Adam
 from lunarlearn.train.callbacks.model_ema import ModelEMA
 from tests.helpers import assert_close_torch, to_torch
 from tests.nn.gans.test_ganloss import _MODES, _reference
+from tests.train.models.zoo_checks import assert_same_state
 
 
 @pytest.mark.parametrize(
@@ -200,3 +203,124 @@ def test_image_conversion(lunar):
     img = gan.generate(1, 1, to_img=True)
     assert img.dtype == np.uint8 and not img.requires_grad
     np.testing.assert_array_equal(img.data, [[[[0, 191], [0, 255], [127, 255]]]])
+
+
+# ------------------------------------------------------------------
+# Layers that behave differently in training and evaluation
+# ------------------------------------------------------------------
+
+
+def _mode_dependent():
+    """Build networks with BatchNorm, Dropout and SpectralNorm in both roles."""
+    g = Sequential(
+        Dense(8, bias=False), BatchNorm1D(), Dropout(0.7), SpectralNorm(Dense(2))
+    )
+    d = Sequential(
+        SpectralNorm(Dense(8)),
+        BatchNorm1D(),
+        LeakyReLU(alpha=0.2),
+        Dropout(0.7),
+        SpectralNorm(Dense(1)),
+    )
+    return GAN(g, d, Adam(0.01, beta1=0.5), Adam(0.01, beta1=0.5), ema_decay=0.8)
+
+
+def test_step_uses_training_mode(lunar, monkeypatch):
+    gan = _mode_dependent()
+    gan.G.eval()
+    gan.D.eval()
+    calls = []
+
+    def observe(name, net):
+        forward = net.forward
+
+        def wrapped(x):
+            calls.append((name, {m.training for m in net.modules()}))
+            return forward(x)
+
+        monkeypatch.setattr(net, "forward", wrapped)
+
+    observe("G", gan.G)
+    observe("D", gan.D)
+    gan.step(Tensor(np.random.randn(6, 2)), 3, d_steps=2)
+    assert [name for name, _ in calls] == list("DGDDGDGD")
+    assert all(modes == {True} for _, modes in calls)
+    assert all(m.training for net in (gan.G, gan.D) for m in net.modules())
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_generate_leaves_training_state(lunar, monkeypatch, fails):
+    gan = _mode_dependent()
+    for _ in range(3):
+        gan.step(Tensor(np.random.randn(6, 2)), 3)
+    # A frozen BatchNorm in evaluation mode must not return to training.
+    norm = next(m for m in gan.G.modules() if isinstance(m, BatchNorm1D))
+    norm.eval()
+    modes = [m.training for m in gan.G.modules()]
+    assert set(modes) == {True, False}
+    before = gan.G.state_dict()
+    forward = gan.G.forward
+
+    def observe(z):
+        assert not any(m.training for m in gan.G.modules())
+        y = forward(z)
+        if fails:
+            raise RuntimeError("generator failed")
+        return y
+
+    monkeypatch.setattr(gan.G, "forward", observe)
+    if fails:
+        with pytest.raises(RuntimeError, match="generator failed"):
+            gan.generate(5, 3)
+    else:
+        gan.generate(5, 3)
+    assert [m.training for m in gan.G.modules()] == modes
+    assert_same_state(gan.G.state_dict(), before)
+
+
+def test_options_of_step_and_average(lunar):
+    gan = GAN(Sequential(Dense(2)), Sequential(Dense(1)), SGD(), SGD(), use_ema=False)
+    real = Tensor(np.ones((4, 2)))
+    with pytest.raises(ValueError, match="d_steps"):
+        gan.step(real, 3, d_steps=0)
+    gan.step(real, 3)
+    assert gan.G_ema is None
+
+
+def test_resume(lunar, tmp_path):
+    """A run restored from files continues bitwise like an uninterrupted one."""
+    data = [Tensor(x) for x in np.random.randn(6, 8, 2)]
+    gan = _mode_dependent()
+    for real in data[:3]:
+        gan.step(real, 3)
+    states = {
+        "g": gan.G.state_dict(),
+        "d": gan.D.state_dict(),
+        "g_opt": gan.g_opt.state_dict(gan.G),
+        "d_opt": gan.d_opt.state_dict(gan.D),
+        "ema": gan.G_ema.state_dict(),
+    }
+    for name, state in states.items():
+        lunarlearn.save(state, tmp_path / name)
+
+    def finish(gan):
+        np.random.seed(6)
+        losses = [gan.step(real, 3) for real in data[3:]]
+        return losses, gan.generate(5, 3).data
+
+    losses, samples = finish(gan)
+    twin = _mode_dependent()
+    # Optimizer buffers need existing weights, so run lazy networks once.
+    twin.D(twin.G(Tensor(np.ones((2, 3)))))
+    saved = {name: lunarlearn.load(tmp_path / name) for name in states}
+    twin.G.load_state_dict(saved["g"])
+    twin.D.load_state_dict(saved["d"])
+    twin.g_opt.load_state_dict(saved["g_opt"], twin.G)
+    twin.d_opt.load_state_dict(saved["d_opt"], twin.D)
+    twin.G_ema = ModelEMA()
+    twin.G_ema.load_state_dict(saved["ema"])
+    twin_losses, twin_samples = finish(twin)
+    assert twin_losses == losses
+    np.testing.assert_array_equal(twin_samples, samples)
+    for net, other in [(twin.G, gan.G), (twin.D, gan.D), (twin.G_ema, gan.G_ema)]:
+        assert_same_state(net.state_dict(), other.state_dict())
