@@ -6,6 +6,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
+from lunarlearn.amp import amp
 from lunarlearn.core import Tensor, ops
 from lunarlearn.core.backend import backend
 from lunarlearn.nn import Module
@@ -56,10 +57,11 @@ def test_extreme_sizes(lunar, dtype):
     assert boxes[0, 2] - boxes[0, 0] > 4 and boxes[1, 3] - boxes[1, 1] > 4
 
 
+@pytest.mark.xfail(strict=True, reason="K-974")
 def test_clip(lunar):
     boxes = np.array([[-2., 1, 11, 9], [3, -1, 6, 3], [12, 7, 14, 8], [-4, -2, -1, -1]])
     np.testing.assert_array_equal(utils._clip_boxes_to_image(boxes, 6, 10),
-                                  [[0, 1, 9, 5], [3, 0, 6, 3], [9, 5, 9, 5], [0, 0, 0, 0]])
+                                  [[0, 1, 10, 6], [3, 0, 6, 3], [10, 6, 10, 6], [0, 0, 0, 0]])
 
 
 def test_min_size(lunar):
@@ -169,12 +171,12 @@ def test_rpn_empty(lunar):
     assert boxes.shape == (0, 4)
 
 
-# Pixel centers have integer coordinates. Extend the border for samples outside.
+# Cell i is centered at i + 0.5 in feature units. Extend the border for samples outside.
 def roi_reference(feature, boxes, size, scale, samples):
     channels, height, width = feature.shape
     rows, cols = size
     out = np.zeros((len(boxes), channels, rows, cols))
-    for n, (left, top, right, bottom) in enumerate(boxes * scale):
+    for n, (left, top, right, bottom) in enumerate(boxes * scale - .5):
         for i, j in np.ndindex(rows*samples, cols*samples):
             y = top + (bottom-top)*(i+.5)/(rows*samples)
             x = left + (right-left)*(j+.5)/(cols*samples)
@@ -190,24 +192,28 @@ ROIS = [np.array([[.5, .25, 6.5, 5.], [-2., -1, 4, 4], [4, 2, 9, 8]]),
         np.empty((0, 4)), np.array([[0., 0, 8, 6]])]
 
 
+@pytest.mark.xfail(strict=True, reason="K-970")
 def test_roi_linear(lunar):
     y, x = np.indices((4, 5))
     feature = Tensor((3*x + 5*y + 2.)[None, None])
     pooled, = RoIAlign((2, 2))(feature, [np.array([[.25, .5, 3.25, 2.5]])])
-    np.testing.assert_allclose(pooled.data, [[[[10, 14.5], [15, 19.5]]]])
+    np.testing.assert_allclose(pooled.data, [[[[6, 10.5], [11, 15.5]]]])
 
 
+@pytest.mark.xfail(strict=True, reason="K-970")
 def test_roi_grid_sample(lunar):
     feature = zoo.image(1, 2, 4, 5)
-    grid = torch.tensor([[[[-1., -1.], [-.5, -1.], [0., -1.]],
-                          [[-1., 0.], [-.5, 0.], [0., 0.]]]], dtype=torch.double)
-    # Pixel centers (0, 1, 2) x (0, 1.5) on a 5 by 4 map.
-    expected = F.grid_sample(torch.from_numpy(feature.data), grid, align_corners=True, padding_mode="border")
+    # Bin centers (0, 1, 2) x (0, 1.5) in pixel units. With align_corners=False
+    # a pixel coordinate p maps to 2*p/length - 1, including half-pixel borders.
+    grid = torch.tensor([[[[-1., -1.], [-.6, -1.], [-.2, -1.]],
+                          [[-1., -.25], [-.6, -.25], [-.2, -.25]]]], dtype=torch.double)
+    expected = F.grid_sample(torch.from_numpy(feature.data), grid, align_corners=False, padding_mode="border")
     pooled, = RoIAlign((2, 3))(feature, [np.array([[-.5, -.75, 2.5, 2.25]])])
     np.testing.assert_allclose(pooled.data, expected.numpy())
 
 
 @pytest.mark.parametrize("samples", [1, 2])
+@pytest.mark.xfail(strict=True, reason="K-970")
 def test_roi_bins(lunar, samples):
     feature = zoo.image(3, 2, 4, 5)
     kwargs = {} if samples == 1 else {"sampling_ratio": samples}
@@ -224,6 +230,7 @@ def test_roi_gradient(lunar, samples):
 
 
 @pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-970")
 def test_roi_gpu(lunar, gpu):
     data = np.random.randn(3, 2, 4, 5).astype(np.float32)
     backend.use_gpu(warmup=False)
@@ -263,6 +270,7 @@ def assert_detections(result, boxes, labels, scores):
     (.15, .5, 2, [0, 1]), (.55, .5, 10, [0]),
 ])
 # K-966 follows the stale self argument.
+@pytest.mark.xfail(strict=True, reason="K-974")
 def test_class_selection(lunar, threshold, nms, limit, keep):
     # The first two proposals overlap (IoU 9/11). The first survives for both classes.
     boxes = np.array([[0., 0, 10, 10], [1, 0, 11, 10], [12, 4, 20, 12]])
@@ -273,7 +281,7 @@ def test_class_selection(lunar, threshold, nms, limit, keep):
                                     [boxes, boxes[:0], boxes[:1]], [(12, 22), (8, 8), (10, 10)],
                                     score_thresh=threshold, nms_thresh=nms, max_detections=limit)
     assert isinstance(results, list) and len(results) == 3
-    expected = np.array([[14, 4, 21, 11], boxes[0], boxes[1], boxes[0]])
+    expected = np.array([[14, 4, 22, 12], boxes[0], boxes[1], boxes[0]])
     assert_detections(results[0], expected[keep], np.array([2, 1, 1, 2])[keep], np.array([.8, .52, .46, .38])[keep])
     for result in results[1:]:
         assert_detections(result, [], [], [])
@@ -426,6 +434,7 @@ def test_known_rectangle_gpu(lunar, gpu):
     detect_rectangles()
 
 
+@pytest.mark.xfail(strict=True, reason="K-974")
 def test_rpn_clips_to_each_image(lunar):
     rpn = RegionProposalNetwork(1, (40,), (1,), nms_thresh=1)
     rpn.eval()
@@ -433,16 +442,17 @@ def test_rpn_clips_to_each_image(lunar):
                                                          Tensor(np.zeros((2, 4, 1, 1))))):
         first, second = rpn(zoo.image(2, 1, 1, 1), [(20, 26), (11, 15)])
     # A 40 pixel anchor around (8, 8) spans -12..28.
-    np.testing.assert_array_equal(first, [[0, 0, 25, 19]])
-    np.testing.assert_array_equal(second, [[0, 0, 14, 10]])
+    np.testing.assert_array_equal(first, [[0, 0, 26, 20]])
+    np.testing.assert_array_equal(second, [[0, 0, 15, 11]])
 
 
+@pytest.mark.xfail(strict=True, reason="K-974")
 def test_final_boxes_clip_to_each_image(lunar):
     boxes = np.array([[-5., -5, 50, 50]])
     results = utils._rcnn_inference(Tensor(np.array([[0., 5], [0, 5]])), Tensor(np.zeros((2, 8))),
                                     [boxes, boxes], [(20, 26), (11, 15)])
-    np.testing.assert_array_equal(results[0]["boxes"], [[0, 0, 25, 19]])
-    np.testing.assert_array_equal(results[1]["boxes"], [[0, 0, 14, 10]])
+    np.testing.assert_array_equal(results[0]["boxes"], [[0, 0, 26, 20]])
+    np.testing.assert_array_equal(results[1]["boxes"], [[0, 0, 15, 11]])
 
 
 def test_rpn_ties_before_nms(lunar):
@@ -471,6 +481,7 @@ def test_rpn_nms_threshold(lunar):
         assert len(boxes) == count
 
 
+@pytest.mark.xfail(strict=True, reason="K-970")
 def test_roi_blocks(lunar):
     # 2048 channels and 7x7 bins take 784 KiB per region in float64, so 13 regions need two blocks.
     boxes = np.random.uniform(0, 6, (13, 2, 2))
@@ -605,3 +616,118 @@ def test_heads_against_torch(lunar):
         hidden = F.relu(F.linear(hidden, *weights(layer)))
     for actual, layer in zip(outputs, [head.cls_score, head.bbox_pred], strict=True):
         np.testing.assert_allclose(actual.data, F.linear(hidden, *weights(layer)).numpy(), atol=1e-12)
+
+
+@pytest.mark.parametrize("stride", [1, 8, 16])
+@pytest.mark.xfail(strict=True, reason="K-970")
+def test_roi_anchor_centers(lunar, stride):
+    anchors = utils._generate_anchors((stride,), (1,), stride, 5, 7)
+    centers = (anchors[:, :2] + anchors[:, 2:]) / 2
+    feature = Tensor(centers.T.reshape(1, 2, 5, 7))
+    box = np.array([[1., 1., 5.5, 4.]]) * stride
+    pooled, = RoIAlign((2, 3), 1 / stride)(feature, [box])
+    # Each bin spans 1.5 cells. Bilinear interpolation reproduces x and y exactly.
+    x, y = np.meshgrid([1.75, 3.25, 4.75], [1.75, 3.25])
+    np.testing.assert_array_equal(pooled.data[0], np.stack([x, y]) * stride)
+
+
+@pytest.mark.xfail(strict=True, reason="K-970")
+def test_roi_square(lunar):
+    data = np.zeros((1, 1, 5, 5))
+    data[:, :, 1:4, 1:4] = 1
+    pooled, = RoIAlign((3, 3), 1/8)(Tensor(data), [np.array([[8., 8, 32, 32]])])
+    np.testing.assert_array_equal(pooled.data, np.ones((1, 1, 3, 3)))
+
+
+@pytest.mark.xfail(strict=True, reason="K-970")
+def test_roi_border(lunar):
+    # Samples at 0.25 and 1.75 lie beyond the two centers at 0.5 and 1.5.
+    data = np.arange(4.).reshape(1, 1, 2, 2)
+    pooled, = RoIAlign((2, 2))(Tensor(data), [np.array([[-.5, -.5, 2.5, 2.5]])])
+    np.testing.assert_array_equal(pooled.data, data)
+
+
+@pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-972")
+def test_roi_autocast(lunar, gpu, monkeypatch):
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    backend.use_gpu(warmup=False)
+    backend.set_dtype("float32")
+    data = gpu.asarray(np.random.uniform(-1, 1, (1, 4, 64, 64)), dtype=gpu.float16)
+    boxes = gpu.asarray([[5.3, 11.7, 1024, 1019.6], [801.4, 763.8, 999.1, 1024]], dtype=gpu.float32)
+    layer = RoIAlign((7, 7), 1/16)
+    reference, = layer(Tensor(data.astype(gpu.float32)), [boxes])
+    feature = Tensor(data, dtype=gpu.float16, requires_grad=True)
+    lunar.set_mixed_precision(True)
+    with amp.autocast():
+        pooled, = layer(feature, [boxes])
+    assert pooled.dtype == gpu.float16
+    pooled.sum().backward()
+    assert feature.grad.dtype == gpu.float16
+    # For |features| <= 1 allow four half-precision epsilons for rounding
+    # weights, products and sums in two successive linear interpolations.
+    np.testing.assert_allclose(pooled.data.get(), reference.data.get(), rtol=0, atol=4*np.finfo(np.float16).eps)
+
+
+DEVICES = ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)]
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("pre,post", [(1, 4), (4, 1), (4, 4)])
+@pytest.mark.xfail(strict=True, reason="K-971")
+def test_rpn_empty_sides(lunar, request, device, pre, post):
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        backend.use_gpu(warmup=False)
+        backend.set_dtype("float32")
+    rpn = RegionProposalNetwork(1, (12,), (1,), pre_nms_topk=pre, post_nms_topk=post)
+    rpn.eval()
+    # The first anchor spans [2,14] on both axes. The other three start at
+    # 18 on x, y or both and outrank it, even in the padded images.
+    scores = Tensor(np.tile([[1., 4.], [3., 2.]], (3, 1, 1, 1)))
+    deltas = Tensor(np.zeros((3, 4, 2, 2)))
+    with patch.object(rpn.head, "forward", return_value=(scores, deltas)):
+        full, partial, empty = rpn(zoo.image(3, 1, 2, 2), [(32, 32), (12, 12), (1, 1)])
+    for boxes in (full, partial, empty):
+        assert backend.device_of(boxes) == device
+        assert (boxes[:, 2:] > boxes[:, :2]).all()
+    assert full.shape == (min(pre, post), 4)
+    np.testing.assert_array_equal(backend.to_device(partial, "cpu"), [[2, 2, 12, 12]])
+    assert empty.shape == (0, 4)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("axis", [0, 1])
+@pytest.mark.xfail(strict=True, reason="K-971")
+def test_head_empty_sides(lunar, request, device, axis):
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        backend.use_gpu(warmup=False)
+        backend.set_dtype("float32")
+    boxes = backend.xp.asarray([[1, 1, 5, 5], [6, 6, 10, 10]], dtype=backend.DTYPE)
+    logits = Tensor(np.log([[.1, .9], [.2, .8], [.1, .9]]))
+    deltas = np.zeros((3, 8))
+    # Shift the highest scoring foreground box in each image by 4 * 4 pixels.
+    deltas[[0, 2], 4 + axis] = 4
+    first, empty = utils._rcnn_inference(logits, Tensor(deltas), [boxes, boxes[:1]],
+                                         [(16, 16), (12, 12)], max_detections=1)
+    assert_detections(first, [[6, 6, 10, 10]], [1], [.8])
+    assert_detections(empty, [], [], [])
+
+
+@pytest.mark.xfail(strict=True, reason="K-974")
+def test_rectangle_at_corner(lunar):
+    images = np.zeros((1, 3, 64, 96))
+    images[:, :, 40:, 72:] = 1
+    with backend.no_grad():
+        result, = rectangle_detector()(Tensor(images), [(64, 96)])
+    np.testing.assert_allclose(result["boxes"], [[72, 40, 96, 64]], rtol=0, atol=1e-12)
+
+
+@pytest.mark.xfail(strict=True, reason="K-974")
+def test_clip_matches_yolo(lunar):
+    # Zero offsets place a 112x112 anchor at (48,48) for stride 96.
+    boxes, _, _ = utils.yolo_decode(Tensor(np.zeros((1, 6, 1, 1))), [(112, 112)], 1, 96, (64, 96))
+    clipped = utils._clip_boxes_to_image(np.array([[-8., -8, 104, 104]]), 64, 96)
+    np.testing.assert_array_equal(clipped, [[0, 0, 96, 64]])
+    np.testing.assert_array_equal(clipped, boxes.data[0])
