@@ -193,6 +193,43 @@ def test_generate(lunar, training):
     np.testing.assert_array_equal(y.data, g(sample_noise(64, 128)).data)
 
 
+
+
+_K952 = pytest.mark.xfail(strict=True, reason="K-952")
+
+
+@pytest.mark.parametrize(
+    "truncation,options,drawn",
+    [
+        (1.0, {}, "normal"),
+        pytest.param(0.5, {}, "truncated_normal", marks=_K952),
+        pytest.param(0.5, {"distribution": "normal"}, "truncated_normal", marks=_K952),
+        pytest.param(
+            0.5, {"distribution": "truncated_normal"}, "truncated_normal", marks=_K952
+        ),
+        pytest.param(0.5, {"distribution": "uniform"}, "uniform", marks=_K952),
+    ],
+)
+def test_generate_noise(lunar, truncation, options, drawn):
+    g = Sequential(BatchNorm1D(), Dense(2))
+    gan = GAN(g, Sequential(Dense(1)), SGD(), SGD(), use_ema=False)
+    g(Tensor(np.random.randn(6, 3)))
+    np.random.seed(82)
+    y = gan.generate(9, 3, truncation, False, **options)
+    g.eval()
+    np.random.seed(82)
+    np.testing.assert_array_equal(y.data, g(sample_noise(9, 3, truncation, drawn)).data)
+
+
+@pytest.mark.xfail(strict=True, reason="K-952")
+def test_generate_unknown_noise(lunar):
+    gan = _mode_dependent()
+    gan.step(Tensor(np.random.randn(6, 2)), 3)
+    with pytest.raises(ValueError, match="distribution"):
+        gan.generate(5, 3, distribution="laplace")
+    assert all(m.training for m in gan.G.modules())
+
+
 def test_image_conversion(lunar):
     layer = Dense(6)
     g = Sequential(layer, Reshape(-1, 2, 1, 3))
@@ -285,6 +322,27 @@ def test_options_of_step_and_average(lunar):
         gan.step(real, 3, d_steps=0)
     gan.step(real, 3)
     assert gan.G_ema is None
+
+
+@pytest.mark.xfail(strict=True, reason="K-954")
+def test_step_without_gradients(lunar, monkeypatch):
+    gan = _mode_dependent()
+    real = Tensor(np.random.randn(6, 2))
+    gan.step(real, 3)
+    # The rejected call must not even switch the networks to training mode.
+    gan.G.eval()
+    gan.D.eval()
+    parts = (gan.G, gan.D, gan.G_ema)
+    before = [part.state_dict() for part in parts]
+    calls = []
+    for net in (gan.G, gan.D):
+        monkeypatch.setattr(net, "forward", calls.append)
+    with backend.no_grad(), pytest.raises(RuntimeError, match="no_grad"):
+        gan.step(real, 3)
+    assert not calls
+    assert not any(m.training for net in (gan.G, gan.D) for m in net.modules())
+    for part, state in zip(parts, before, strict=True):
+        assert_same_state(part.state_dict(), state)
 
 
 def test_resume(lunar, tmp_path):

@@ -11,6 +11,7 @@ from lunarlearn.nn.container import Sequential
 from lunarlearn.nn.gans import GAN, gradient_penalty, r1_penalty, standard_penalty
 from lunarlearn.nn.layers import Dense
 from lunarlearn.nn.optim.optimizers import SGD
+from lunarlearn.nn.regularizers import Activity
 
 
 def _gan(**kwargs):
@@ -124,6 +125,41 @@ def test_nonlinear_measurement(lunar, mode):
     norm = torch.autograd.grad(scores.sum(), x)[0].norm(dim=1)
     ref = 3 * (norm - 1).square().mean() if mode == "standard" else 1.5 * norm.square().mean()
     assert value == pytest.approx(ref.item(), rel=1e-9)
+
+
+@pytest.mark.xfail(strict=True, reason="K-953")
+@pytest.mark.parametrize("mode", ["standard", "r1"])
+def test_measurement_with_activity_penalty(lunar, mode):
+    hidden = Dense(6, "tanh")
+    hidden.activity_regularizer = Activity(0.5, mode="l2")
+    disc = Sequential(hidden, Dense(1))
+    real, fake = (Tensor(np.random.randn(8, 3)) for _ in range(2))
+
+    def run(measure):
+        disc.zero_grad()
+        loss = disc(real).mean()
+        if measure:
+            with backend.no_grad():
+                gradient_penalty(disc, real, fake, mode=mode)
+        # The measurement is not a part of the loss, so it leaves no penalty.
+        (penalty,) = disc.pop_activity_penalties()
+        loss = loss + penalty
+        loss.backward()
+        return [loss.data.copy(), *(p.grad.copy() for p in disc.parameters())]
+
+    for value, expected in zip(run(True), run(False), strict=True):
+        np.testing.assert_array_equal(value, expected)
+
+
+@pytest.mark.xfail(strict=True, reason="K-954")
+@pytest.mark.parametrize("dispatch", [False, True])
+def test_missing_fake(lunar, dispatch):
+    x = Tensor(np.ones((3, 2)))
+    with backend.no_grad(), pytest.raises(ValueError, match="fake"):
+        _penalty("standard", dispatch, x, None)
+    # With gradients enabled the missing second derivative is the first problem.
+    with pytest.raises(NotImplementedError, match="SpectralNorm"):
+        _penalty("standard", dispatch, x, None)
 
 
 @pytest.mark.parametrize("mode", ["standard", "r1"])

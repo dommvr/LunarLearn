@@ -7,12 +7,13 @@ import pytest
 
 from lunarlearn.amp import amp
 from lunarlearn.amp.loss_scaler import DynamicLossScaler
-from lunarlearn.core import Tensor
+from lunarlearn.core import Tensor, ops
 from lunarlearn.core.backend import backend
 from lunarlearn.nn.container import Sequential
 from lunarlearn.nn.gans import GAN
 from lunarlearn.nn.layers import Dense
 from lunarlearn.nn.optim.optimizers import SGD
+from lunarlearn.nn.regularizers import ActivationHook
 from tests.train.models.zoo_checks import assert_same_state
 
 pytestmark = pytest.mark.gpu
@@ -86,6 +87,32 @@ def test_overflow(mixed, gpu, monkeypatch, role):
         gpu.testing.assert_array_equal(p.data, before)
     if role == "G":
         assert_same_state(gan.G_ema.state_dict(), ema)
+
+
+@pytest.mark.xfail(strict=True, reason="K-951")
+@pytest.mark.parametrize("role", ["D", "G"])
+# At the largest scale S, d(S * loss)/d(loss) = 65536 is infinite in half precision.
+@pytest.mark.parametrize("scale", [16, 65536])
+def test_scaled_activity_penalty(mixed, gpu, role, scale):
+    # Activity multiplies the mean by lam in half precision, which overflows at
+    # S = 65536 (K-955). A factor inside the mean gets gradients divided by its size.
+    penalty = ActivationHook(lambda a: ops.mean(ops.abs(0.25 * a)))
+
+    def train(penalized, enable_amp):
+        mixed.scale = scale
+        gan, real = _build(gpu)
+        gan.g_opt, gan.d_opt = SGD(0.1), SGD(0.1)
+        layer = next(m for m in getattr(gan, role).modules() if isinstance(m, Dense))
+        layer.activity_regularizer = penalty if penalized else None
+        for _ in range(3):
+            gan.step(real, 2, enable_amp=enable_amp)
+        params = [p for net in (gan.G, gan.D) for p in net.parameters()]
+        return gpu.concatenate([p.data.ravel() for p in params])
+
+    expected = train(True, False)
+    assert abs(expected - train(False, False)).max() > 0.01
+    # A penalty added after scaling would be S times too weak.
+    gpu.testing.assert_allclose(train(True, True), expected, rtol=1e-3, atol=2e-4)
 
 
 def test_live_allocations(mixed, gpu):
