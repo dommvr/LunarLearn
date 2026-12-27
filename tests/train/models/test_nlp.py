@@ -7,7 +7,7 @@ import pytest
 import torch
 from torch.nn import functional as F
 
-from lunarlearn.core import Tensor, ops
+from lunarlearn.core import Parameter, Tensor, ops
 from lunarlearn.core.backend import backend
 from lunarlearn.nn import Module
 from lunarlearn.nn.layers import Dense, LayerNorm, PositionalEncoding
@@ -18,7 +18,9 @@ from lunarlearn.train.models import nlp
 from tests.helpers import assert_close_torch, to_torch
 from tests.nn.transformer.test_positional_bias import _rotate
 from tests.nn.transformer.test_vit import _Weights
-from tests.train.models.zoo_checks import check_devices, check_restore, check_training, predict, tokens
+from tests.train.models.zoo_checks import (
+    check_devices, check_restore, check_training, predict, tokens, unused_layer, waiting_layers,
+)
 
 V = 17
 _SIZES = dict(vocab_size=V, d_model=8, n_heads=2, n_layers=2, max_len=12, keep_prob=1.0)
@@ -182,7 +184,8 @@ def _feedforward_count(ff, d):
 
 
 def _embedding_count(net):
-    table, positions = net.enc_embedding, net.dec_pos_encoding
+    table = net.enc_embedding
+    positions = next(m for m in net.modules() if isinstance(m, PositionalEncoding))
     return table.vocab_size * table.emb_dim + (positions.mode == "learnable") * positions.max_len * table.emb_dim
 
 
@@ -497,3 +500,220 @@ def test_trainer(lunar, build):
     assert acc == pytest.approx((scores.argmax(-1) == y)[counted].mean())
     assert loss == pytest.approx(F.cross_entropy(torch.from_numpy(scores[counted]), torch.from_numpy(y[counted])).item(),
                                  rel=1e-6)
+
+
+# ------------------------------------------------------------------
+# Only layers that the model uses (F7.10b)
+# ------------------------------------------------------------------
+
+_NO_MLM = partial(_BERT, use_mlm_head=False)
+_ONE_STACK = [pytest.param(_GPT2, id="gpt2"), pytest.param(_LLAMA, id="llama"), pytest.param(_BERT, id="bert"),
+              pytest.param(_NO_MLM, id="nsp")]
+
+
+@pytest.mark.parametrize("build", [
+    *[pytest.param(*p.values, id=p.id, marks=pytest.mark.xfail(strict=True, reason="K-938")) for p in _ONE_STACK],
+    pytest.param(_T5, id="t5"),
+])
+def test_no_unused_layers(lunar, build):
+    model = build()
+    model(tokens(2, 5, V))
+    assert waiting_layers(model) == []
+
+
+def _old_state(model):
+    """Return the state of a model as saved before F7.10b, with the layers it never used."""
+    state = model.state_dict()
+    net = state["transformer"]
+    if isinstance(model, nlp.BERT):
+        net["dec_pos_encoding"] = unused_layer("PositionalEncoding")
+        net["linear"] = unused_layer("Dense")
+        return state
+    net["enc_pos_encoding"] = unused_layer("PositionalEncoding")
+    for i, block in enumerate(model.transformer.decoderblock):
+        layers = net["decoderblock"][str(i)]
+        layers["cross_attn"] = unused_layer("MultiHeadAttention", attention=unused_layer("ScaledDotProductAttention"))
+        layers["norm2"] = unused_layer(type(block.norm1).__name__)
+    return state
+
+
+def _outputs(model, x):
+    out = predict(model, x)
+    return {"": out} if isinstance(out, Tensor) else out
+
+
+def _assert_same_output(model, x, expected):
+    out = _outputs(model, x)
+    assert out.keys() == expected.keys()
+    for name, value in expected.items():
+        np.testing.assert_array_equal(out[name].data, value.data)
+
+
+@pytest.mark.parametrize("build", _ONE_STACK)
+@pytest.mark.parametrize("warm", [False, True])
+@pytest.mark.parametrize("strict", [True, False])
+def test_state_with_unused_layers(lunar, build, warm, strict):
+    source, x = build(), tokens(2, 5, V)
+    expected = _outputs(source, x)
+    target = build()
+    if warm:
+        predict(target, x)
+    assert target.load_state_dict(_old_state(source), strict=strict) == ([], [])
+    _assert_same_output(target, x, expected)
+
+
+@pytest.mark.xfail(strict=True, reason="K-938")
+@pytest.mark.parametrize("name,weight", [("dec_pos_encoding", "P"), ("linear", "W")])
+@pytest.mark.parametrize("warm", [False, True])
+def test_bert_weights_of_unused_layers(lunar, name, weight, warm):
+    source, target, x = _BERT(), _BERT(), tokens(2, 5, V)
+    source(x)
+    if warm:
+        target(x)
+    state = _old_state(source)
+    state["transformer"][name][weight] = Parameter(np.ones((V, 8))).state_dict()
+    with pytest.raises(KeyError, match=f"transformer.{name}"):
+        target.load_state_dict(state)
+    assert target.load_state_dict(state, strict=False) == ([], [f"transformer.{name}"])
+
+
+# ------------------------------------------------------------------
+# The weight shared by the BERT embedding and its MLM head (F7.10b)
+# ------------------------------------------------------------------
+
+_COPIES = ["transformer.enc_embedding", "transformer.dec_embedding", "mlm_head.3"]
+_K935 = pytest.mark.xfail(strict=True, reason="K-935")
+# A new model, one whose embedding exists but not its projection, and a used one.
+_STAGES = ["new", "hidden", "warm"]
+
+
+def _bert_pair(stage, **kwargs):
+    x = tokens(2, 5, V)
+    source, target = _BERT(**kwargs), _BERT(**kwargs)
+    source(x)
+    _scatter(source)
+    if stage != "new":
+        target(x, return_hidden=stage == "hidden")
+    return source, target, x
+
+
+def _layer(state, path):
+    for name in path.split("."):
+        state = state[name]
+    return state
+
+
+def _assert_tied(model):
+    net = model.transformer
+    assert model.mlm_head[-1].W is net.enc_embedding.W is net.dec_embedding.W
+    assert model.mlm_head[-1].b is not None
+
+
+@pytest.mark.parametrize("stage", [pytest.param("new", marks=_K935), pytest.param("hidden", marks=_K935), "warm"])
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("change", ["value", "setting"])
+def test_bert_conflicting_copies(lunar, stage, strict, change):
+    source, target, _ = _bert_pair(stage)
+    state = source.state_dict()
+    weight = state["mlm_head"]["3"]["W"]
+    if change == "value":
+        weight["master_data"][0, 0] += 1
+    else:
+        weight["frozen"] = True
+    before = target.state_dict()
+    with pytest.raises(ValueError, match="Conflicting") as error:
+        target.load_state_dict(state, strict=strict)
+    assert "mlm_head.3.W" in str(error.value)
+    assert any(f"{path}.W" in str(error.value) for path in _COPIES[:2])
+    np.testing.assert_equal(target.state_dict(), before)
+
+
+@pytest.mark.parametrize("stage", _STAGES)
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("nsp", [True, False])
+def test_bert_equal_copies(lunar, stage, strict, nsp):
+    source, target, x = _bert_pair(stage, use_nsp_head=nsp)
+    source.mlm_head[-1].W.lr_scale = 0.5
+    state = source.state_dict()
+    saved = source.state_dict()
+    assert target.load_state_dict(state, strict=strict) == ([], [])
+    np.testing.assert_equal(state, saved)
+    _assert_same_output(target, x, _outputs(source, x))
+    _assert_tied(target)
+    assert target.mlm_head[-1].W.lr_scale == 0.5
+
+
+@pytest.mark.parametrize("stage", [pytest.param("new", marks=_K935), pytest.param("hidden", marks=_K935), "warm"])
+@pytest.mark.parametrize("removed", [_COPIES[:2], _COPIES[2:]], ids=["projection", "embedding"])
+def test_bert_one_copy(lunar, stage, removed):
+    source, target, x = _bert_pair(stage)
+    expected = _outputs(source, x)
+    state = source.state_dict()
+    for path in removed:
+        del _layer(state, path)["W"]
+    missing = [f"{path}.W" for path in removed]
+    before = target.state_dict()
+    with pytest.raises(KeyError) as error:
+        target.load_state_dict(state)
+    assert all(path in str(error.value) for path in missing)
+    np.testing.assert_equal(target.state_dict(), before)
+    report = target.load_state_dict(state, strict=False)
+    assert (sorted(report[0]), report[1]) == (sorted(missing), [])
+    _assert_same_output(target, x, expected)
+    _assert_tied(target)
+
+
+@pytest.mark.parametrize("stage", [pytest.param("new", marks=_K935), pytest.param("hidden", marks=_K935), "warm"])
+@pytest.mark.parametrize("whole", [False, True])
+def test_bert_projection_without_embeddings(lunar, stage, whole):
+    # The state has no entry of either embedding, or nothing of the encoder at all.
+    source, target, x = _bert_pair(stage)
+    state = source.state_dict()
+    if whole:
+        del state["transformer"]
+        missing = ["transformer"]
+    else:
+        del state["transformer"]["enc_embedding"], state["transformer"]["dec_embedding"]
+        missing = sorted(_COPIES[:2])
+    with pytest.raises(KeyError):
+        target.load_state_dict(state)
+    report = target.load_state_dict(state, strict=False)
+    assert (sorted(report[0]), report[1]) == (missing, [])
+    out = _outputs(target, x)
+    _assert_tied(target)
+    np.testing.assert_array_equal(target.transformer.enc_embedding.W.data, source.mlm_head[-1].W.data)
+    if not whole:
+        np.testing.assert_array_equal(out["mlm_logits"].data, _outputs(source, x)["mlm_logits"].data)
+
+
+@pytest.mark.parametrize("stage", ["new", "warm"])
+def test_bert_embedding_without_head(lunar, stage):
+    source, target, x = _bert_pair(stage)
+    state = source.state_dict()
+    del state["mlm_head"]
+    assert target.load_state_dict(state, strict=False) == (["mlm_head"], [])
+    target(x)
+    _assert_tied(target)
+    np.testing.assert_array_equal(target.mlm_head[-1].W.data, source.transformer.enc_embedding.W.data)
+
+
+def test_bert_state_before_projection(lunar):
+    # A model that only returned hidden states has no projection to save.
+    x = tokens(2, 5, V)
+    source, target = _BERT(), _BERT()
+    source(x, return_hidden=True)
+    assert target.load_state_dict(source.state_dict()) == ([], [])
+    np.testing.assert_array_equal(target(x, return_hidden=True).data, source(x, return_hidden=True).data)
+    target(x)
+    _assert_tied(target)
+
+
+@pytest.mark.parametrize("stage", ["new", "warm"])
+def test_bert_partial_state_without_mlm(lunar, stage):
+    source, target, x = _bert_pair(stage, use_mlm_head=False)
+    state = source.state_dict()
+    del state["transformer"]["dec_embedding"]
+    with pytest.raises(KeyError, match="dec_embedding"):
+        target.load_state_dict(state)
+    assert target.load_state_dict(state, strict=False) == (["transformer.dec_embedding"], [])
+    _assert_same_output(target, x, _outputs(source, x))

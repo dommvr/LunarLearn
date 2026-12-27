@@ -11,10 +11,13 @@ from lunarlearn.core import Parameter, Tensor
 from lunarlearn.nn.container import Sequential
 from lunarlearn.nn.layers import BatchNorm, Dense
 from lunarlearn.nn.module import Module
+from lunarlearn.nn.loss import CrossEntropy
 from lunarlearn.nn.normalization import SpectralNorm
 from lunarlearn.nn.optim.optimizers import SGD, Adam
 from lunarlearn.train.callbacks import Callback, ModelCheckpoint, ModelEMA
+from lunarlearn.train import Trainer
 from lunarlearn.train.metrics import F1_score, Metric
+from lunarlearn.train.models import nlp
 from tests.helpers import assert_close_torch, to_torch
 from tests.train.test_trainer import _LR, _classifier, _data, _linear, _loader
 
@@ -476,3 +479,44 @@ def test_validation_end_order_after_failure():
         trainer.train(batches, batches)
     # Later handlers still run, in the order of D-124, and the weights are back.
     assert events == ["hook", "first", ("last", 1 - 3 * _LR)]
+
+
+@pytest.mark.xfail(strict=True, reason="K-938")
+@pytest.mark.parametrize("build,options", [
+    (nlp.GPT2, {}), (nlp.LLaMA, dict(n_kv_heads=2, ff_dim=13)), (nlp.BERT, dict(use_nsp_head=False)),
+])
+def test_language_models(build, options):
+    # One stack of blocks must not leave a layer that the callback would reject.
+    model = build(vocab_size=11, d_model=8, n_heads=2, n_layers=2, max_len=6, keep_prob=1.0, **options)
+    trainer = Trainer(model, SGD(learning_rate=0.5), CrossEntropy(axis=-1))
+    ids = np.random.randint(11, size=(2, 3, 7))
+    batches = [(Tensor(x[:, :-1], dtype=np.int64), Tensor(x[:, 1:], dtype=np.int64)) for x in ids]
+    history, validated = [], []
+
+    class Record(Callback):
+        def on_batch_end(self, trainer, **logs):
+            history.append([p.data.copy() for p in model.parameters()])
+
+    def forward(x, call=model.forward):
+        if not model.training and history:
+            validated.append([p.data.copy() for p in model.parameters()])
+        return call(x)
+
+    model.forward = forward
+    trainer.register_callbacks([Record(), ModelEMA(0.75)])
+    trainer.train(batches, batches)
+
+    first, second = history
+    net = torch.nn.ParameterList([torch.nn.Parameter(to_torch(p)) for p in first])
+    average = AveragedModel(net, multi_avg_fn=get_ema_multi_avg_fn(0.75))
+    average.update_parameters(net)
+    with torch.no_grad():
+        for p, value in zip(net, second, strict=True):
+            p.copy_(to_torch(value))
+    average.update_parameters(net)
+    assert len(validated) == 2
+    for weights in validated:
+        for value, reference in zip(weights, average.module, strict=True):
+            assert_close_torch(value, reference, atol=1e-14, rtol=1e-14)
+    for p, value in zip(model.parameters(), second, strict=True):
+        np.testing.assert_array_equal(p.data, value)

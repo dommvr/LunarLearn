@@ -14,7 +14,7 @@ from torch import nn
 
 from lunarlearn.core import Tensor
 from lunarlearn.core.backend import backend
-from lunarlearn.nn.layers import Dense
+from lunarlearn.nn.layers import BaseLayer, Dense
 from lunarlearn.nn.layers.batchnorm import BatchNorm
 from lunarlearn.nn.layers.conv_nd import ConvND
 from lunarlearn.nn.optim.optimizers import SGD
@@ -40,6 +40,17 @@ def predict(model, x):
     model.eval()
     with backend.no_grad():
         return model(x)
+
+
+def waiting_layers(model):
+    """Return the paths of layers that no forward pass has initialized."""
+    return [name for name, m in model.named_modules() if isinstance(m, BaseLayer) and m._awaiting_initialization()]
+
+
+def unused_layer(name, **children):
+    """Return the state of a layer that never ran, as saved before F7.10b: settings without weights."""
+    return {"_type": name, **children, "training": True, "lr_scale": 1.0, "frozen": False,
+            "weight_decay_scale": 1.0, "decay_exempt": False}
 
 
 def backward(model, x, seed=0):

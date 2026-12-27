@@ -15,6 +15,7 @@ from lunarlearn.nn.transformer.attention import ScaledDotProductAttention
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 from tests.nn.transformer.test_positional_bias import _alibi, _rotate
+from tests.train.models.zoo_checks import waiting_layers
 
 
 class _Weights:
@@ -216,3 +217,10 @@ def test_vit_overfit(lunar):
 def test_vit_autocast(ops_backend):
     ops_backend.set_dtype("float32")
     _autocast(_classifier(), lambda m, x: m(x)[0])
+
+
+@pytest.mark.parametrize("mode", ["sinusoidal", "learnable", "rotary", "alibi", "relative", "none"])
+def test_no_unused_layers(lunar, mode):
+    model = _vit(pos_mode=mode)
+    model(Tensor(np.random.randn(2, 3, 6, 6)))
+    assert waiting_layers(model) == []

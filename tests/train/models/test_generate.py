@@ -14,6 +14,7 @@ from lunarlearn.nn.loss import CrossEntropy
 from lunarlearn.nn.optim.optimizers import Adam
 from lunarlearn.train import Trainer
 from lunarlearn.train.models import nlp
+from lunarlearn.train.models.nlp import t5
 from tests.train.models.zoo_checks import predict
 
 V, MAX_LEN = 17, 24
@@ -463,3 +464,81 @@ def test_seeded_batch_sampling_against_full_forward(lunar, kind):
         out = model.generate(_ids(prompt), max_new_tokens=5, pad_idx=0, use_cache=cached,
                              do_sample=True, temperature=4.0, top_k=9, top_p=0.9)
         np.testing.assert_array_equal(out.data, expected)
+
+
+# ------------------------------------------------------------------
+# NumPy integers and the length of the T5 source (F7.10b)
+# ------------------------------------------------------------------
+
+_K936 = pytest.mark.xfail(strict=True, reason="K-936")
+_K937 = pytest.mark.xfail(strict=True, reason="K-937")
+
+
+@pytest.mark.parametrize("kind", _BUILD)
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("dtype", [pytest.param(np.uint8, marks=_K936), np.int8, np.int64])
+def test_numpy_integers(lunar, kind, stream, dtype):
+    # -np.uint8(3) is 253, which selected a token outside this vocabulary.
+    model = _model(kind, vocab_size=19)
+    outputs = []
+    for convert in (int, dtype):
+        backend.set_seed(7)
+        out = _run(model, stream, input_ids=_ids(_PROMPT), max_new_tokens=convert(6), do_sample=True,
+                   temperature=3.0, top_k=convert(3))
+        outputs.append(np.concatenate([part.data for part in out], axis=1) if stream else out.data)
+    np.testing.assert_array_equal(*outputs)
+
+
+@pytest.mark.parametrize("kind", _BUILD)
+@pytest.mark.parametrize("stream", [False, True])
+def test_numpy_length_at_limit(lunar, calls, kind, stream):
+    model, used = _model(kind), 1 if kind == "t5" else 4
+    out = _run(model, stream, input_ids=_ids(_PROMPT), max_new_tokens=np.int8(MAX_LEN - used))
+    assert (len(out) if stream else out.shape[1] - used) == MAX_LEN - used
+    calls.clear()
+    with pytest.raises(ValueError, match="max_len"):
+        _run(model, stream, input_ids=_ids(_PROMPT), max_new_tokens=np.int8(MAX_LEN - used + 1))
+    assert not calls
+
+
+@_K936
+@pytest.mark.parametrize("kind", _BUILD)
+@pytest.mark.parametrize("stream", [False, True])
+def test_numpy_length_overflow(lunar, calls, kind, stream):
+    # In int8, 1 + 127 wraps to -128, below every limit.
+    model = _model(kind)
+    calls.clear()
+    with pytest.raises(ValueError, match="max_len"):
+        _run(model, stream, input_ids=_ids(_PROMPT), max_new_tokens=np.int8(127))
+    assert not calls
+
+
+@pytest.mark.parametrize("kind", _BUILD)
+@pytest.mark.parametrize("name", ["max_new_tokens", "top_k"])
+@pytest.mark.parametrize("value", [True, np.True_, 2.0, np.float64(2)])
+def test_not_an_integer(lunar, calls, kind, name, value):
+    options = {"max_new_tokens": 2, "do_sample": True, name: value}
+    for stream in (False, True):
+        with pytest.raises(ValueError, match=name):
+            _run(_BUILD[kind](), stream, input_ids=_ids(_PROMPT), **options)
+    assert not calls
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("new", [0, 1])
+def test_longest_source(lunar, stream, new):
+    model = _BUILD["t5"]()
+    out = _run(model, stream, input_ids=_ids(np.ones((2, MAX_LEN))), max_new_tokens=new, pad_idx=0)
+    assert (len(out) if stream else out.shape[1] - 1) == new
+
+
+@_K937
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("new", [0, 1])
+def test_source_too_long(lunar, monkeypatch, calls, stream, new):
+    # The source has its own limit, although one start token and one new token fit.
+    model = _BUILD["t5"]()
+    monkeypatch.setattr(t5, "make_pad_mask", lambda *args: pytest.fail("mask of a rejected source"))
+    with pytest.raises(ValueError, match="source.*max_len"):
+        _run(model, stream, input_ids=_ids(np.ones((2, MAX_LEN + 1))), max_new_tokens=new, pad_idx=0)
+    assert not calls and model.transformer.enc_embedding.W is None

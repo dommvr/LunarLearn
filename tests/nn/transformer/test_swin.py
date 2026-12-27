@@ -15,6 +15,7 @@ from lunarlearn.nn.transformer.utils.positional_encoding import get_relative_pos
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 from tests.nn.transformer.test_vit import _Weights, _autocast, _compare, _overfit
+from tests.train.models.zoo_checks import waiting_layers
 
 
 @pytest.fixture
@@ -416,3 +417,9 @@ def test_norm_without_axis(lunar):
     for stage in (model.layers[0], model.layers[2]):
         for block in stage:
             assert isinstance(block.norm1, CustomNorm) and isinstance(block.norm2, CustomNorm)
+
+
+def test_no_unused_layers(lunar):
+    model = _swin()
+    model(Tensor(np.random.randn(2, 3, 16, 16)))
+    assert waiting_layers(model) == []
