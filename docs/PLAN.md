@@ -539,6 +539,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.12 | T+N | DDPM: harmonogram, średnia rozkładu a posteriori, próbkowanie, trening 2D z EMA | wzory z publikacji, rozkład próbek | K-902, K-903 | Codex · high, C: Claude Code · high |
 | F7.12a | T+N | DDPM: test L3, który wykrywa brak skupisk, kontrola zakresu t, eksport `DiffusionSchedule` i `UNetEpsPredictor` (D-232) | dokładny predyktor mieszaniny, równomierny pierścień jako próba negatywna | K-944, K-945, Z-282, Z-283 | Codex · medium |
 | F7.13 | T, N | GAN: modele, `GAN.step`, EMA, AMP, kary drugiego rzędu jako `NotImplementedError` | pętla torch, mieszanina gaussów | K-255, K-256, K-894–K-897, Z-066 | Codex · high, C: Claude Code · high |
+| F7.13a | T+N | GAN: kary aktywacji w `GAN.step`, `truncation` i `distribution` w `generate` (D-234) | pętla torch z karą, `sample_noise` z tym samym ziarnem | K-951, K-952, Z-284 | Codex · medium |
 | F7.14 | T+N | Detekcja: ramki, NMS i cele na hoście, `YOLOLoss`, YOLOv3 | wzory, prosta pętla NMS, torch BCE z logitami | K-891, Z-191 | Codex · high, C: Claude Code · high |
 | F7.15 | T, N | Faster R-CNN: kotwice, RPN, `RoIAlign` z gradientem, inferencja (trening w F8) | wzór RoIAlign, ręczne ramki, gradient numeryczny | K-892, K-893 | Codex · high, C: Claude Code · high |
 | F7.16 | T, N | Finetuning: LoRA, BitFit, adaptery, prompty. Pomiar kroku z zamrożonym trzonem (D-126) | wzór LoRA, torch, niezmienność zamrożonych wag | K-898–K-900, K-923, K-925, Z-184 | Codex · high, C: Claude Code · high |
@@ -546,7 +547,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.18 | R | Punkt kontrolny F7 → rozpisanie F8 | | | Claude Code · xhigh, pod RTX 4090 |
 
 **Zależności:** F7.0 pierwsze (krótszy STATUS.md i zapas czasu w zestawie CPU). F7.0a niezależne, po nim propozycja merge. F7.1 → F7.2 → F7.2a → F7.3 → F7.3a (`Trainer` i `ModelEMA`), wszystkie przed zadaniami, które trenują przez `Trainer`.
-F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 → F7.5a → F7.6 (wspólny zestaw testów zoo bez obejścia K-927). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.10 → F7.10a → F7.10b (ten sam plik `transformer.py`). F7.10a najlepiej przed F7.11 (szybsze sploty grupowe i normalizacje w treningach). F7.10b → F7.16 (kontrola leniwego modelu). F7.10c jest niezależne, a czas zestawu mierzy po F7.10a i F7.10b. F7.10c → F7.10d, które nie blokuje F7.11. F7.3a → F7.10, F7.12 i F7.13 (EMA na GPU). F7.11 → F7.12 (DDPM używa U-Net). F7.12 → F7.12a, które nie blokuje F7.13, ale musi być przed F7.18 (trening DDPM na innym ziarnie) i W7. F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
+F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 → F7.5a → F7.6 (wspólny zestaw testów zoo bez obejścia K-927). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.10 → F7.10a → F7.10b (ten sam plik `transformer.py`). F7.10a najlepiej przed F7.11 (szybsze sploty grupowe i normalizacje w treningach). F7.10b → F7.16 (kontrola leniwego modelu). F7.10c jest niezależne, a czas zestawu mierzy po F7.10a i F7.10b. F7.10c → F7.10d, które nie blokuje F7.11. F7.3a → F7.10, F7.12 i F7.13 (EMA na GPU). F7.11 → F7.12 (DDPM używa U-Net). F7.12 → F7.12a, które nie blokuje F7.13, ale musi być przed F7.18 (trening DDPM na innym ziarnie) i W7. F7.13N → F7.13N-C → F7.13a (ten sam plik `gan.py`), które nie blokuje F7.14, ale musi być przed F7.18. F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
 
 **Kryterium ukończenia fazy:** każda publiczna klasa i funkcja z `lunarlearn.train.models`, `lunarlearn.train.finetuning` i `lunarlearn.nn.gans` tworzy się z domyślnymi argumentami albo z argumentami z docstringu, spełnia D-203 na CPU i GPU i ma test wobec wyroczni albo własności (co najmniej L1).
 Liczba parametrów zgadza się z torchvision albo publikacją, a odstępstwo opisuje docstring. Do L3 dochodzą ResNet, mały GPT-2, U-Net, DDPM (dane 2D), GAN (mieszanina gaussów) i LoRA. K z tabeli są zamknięte.
@@ -1779,6 +1780,29 @@ Oprócz punktów szablonu sprawdź:
 4. Zapis i odczyt G, D, optymalizatorów i EMA: wznowiony przebieg jak ciągły.
 ```
 
+#### F7.13a — kary aktywacji i `truncation` w GAN (T+N)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F7.13a (typ T+N, małe). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-127, D-135, D-203, D-234, K-951, K-952, Z-284 i sekcję „F7.13N”.
+Zakres testów: tests/nn/gans/. Zakres naprawy: lunarlearn/nn/gans/gan.py. Istniejące testy bez zmian. Bez zmian w `sample_noise`, `core/` i `amp/`.
+
+COMMIT 1 — testy.
+1. K-951: warstwa z `activity_regularizer` w D, osobno w G. Wagi D i G po 3 krokach SGD jak w pętli torch, która dodaje karę do straty, dla `d_steps` 1 i 3.
+   Kara D liczy się z obu forwardów kroku D (dane prawdziwe i próbki). Krok G dodaje tylko karę G: kara D z tego kroku nie zmienia wag G ani D.
+2. Po każdym `step` listy kar G i D są puste. Kara z forwardu wykonanego przed `step` nie wchodzi do straty. Lista jest pusta także po wyjątku w środku kroku.
+3. `d_loss` i `g_loss` to same straty GAN bez kar, tak jak `Trainer` raportuje stratę przed regularyzacją. Marker `gpu`: wagi z karą po kroku z AMP jak bez AMP (w tolerancji), czyli kara jest dodana przed `scale_loss`.
+4. K-952: `generate(truncation=0.5)` daje te same próbki co G w `eval()` na szumie `truncated_normal` z tym samym ziarnem i `truncation`. Przy `truncation=1.0` i domyślnym rozkładzie próbki są bitowo jak dotąd.
+   `generate(distribution="uniform")` używa rozkładu jednostajnego, a nieznana nazwa daje `ValueError` i przywraca tryb G.
+
+COMMIT 2 — naprawa.
+- `GAN.step`: na początku każdej aktualizacji D i aktualizacji G odrzuć zaległe kary obu sieci, po forwardzie dodaj do straty kary uczonej sieci przez `pop_activity_penalties()`, a drugiej odrzuć. Wzór: `Trainer` (D-135). Stratę do zwrócenia zapamiętaj przed dodaniem kar. Bez odczytu hosta w pętli `d_steps` (K-256).
+- `generate`: nowy argument `distribution="normal"` na końcu podpisu, żeby nie zmienić argumentów pozycyjnych. Dla "normal" i `truncation` < 1 użyj "truncated_normal". Zmiana próbek przy tym samym ziarnie dla `truncation` < 1 jest zaakceptowana (D-234).
+- Docstringi `step` i `generate`: kary aktywacji, nowy argument i to, że `truncation` nie działa dla "uniform".
+Kontrola czułości: brak odrzucenia kar D w kroku G, kara tylko z jednego forwardu D, kara dodana po `scale_loss`, strata zwracana razem z karą, brak czyszczenia przed krokiem, `truncation` dalej pomijane.
+```
+
 #### F7.14 — detekcja: ramki, NMS, `YOLOLoss` i YOLOv3 (T+N)
 
 **Agent · effort:** Codex · high
@@ -2212,3 +2236,4 @@ Commit: "W{n}: ...".
 | 2026-12-27 | Stały limit szybkiego zestawu CPU: 120 s jako mediana trzech osobnych przebiegów. Poprawione kryterium i wstęp F7, szablon punktu kontrolnego (§5.5) i prompt F7.18, który ocenia też podział długich plików testów. | Właściciel przyjął Z-280 (D-230). Ten sam kod trwa od 113,67 do 147,79 s, więc pojedynczy przebieg nie rozstrzyga. |
 | 2026-12-27 | F7.11: Z-281. `size=(H, W)` w `ops.upsample` w szkicu F8 jako osobna para commitów w małym T+N dla rdzenia, z uproszczeniem `_resize` w `deeplab.py`. Dopisek w prompcie F7.18. Bez zmian w F7. | Właściciel przyjął Z-281 (D-231). Zmiana dotyczy rdzenia, a DeepLab działa z lokalną interpolacją i żadne zadanie F7 jej nie potrzebuje. |
 | 2026-12-27 | F7.12-C: Z-282 i Z-283. Nowe F7.12a (T+N) między F7.12 a F7.13: test L3 DDPM ze skupiskami (K-944), kontrola zakresu t (K-945) i eksport klas dyfuzji. Zależność F7.18 i W7 od F7.12a. | Właściciel przyjął obie propozycje (D-232). Dotychczasowy test przechodzi także na pierścieniu bez skupisk, a F7.18 i strona korzystają z tego treningu. |
+| 2026-12-27 | F7.13N: Z-284. Nowe F7.13a (T+N) między F7.13N-C a F7.14: kary aktywacji w `GAN.step` (K-951), `truncation` i `distribution` w `generate` (K-952). Zależność F7.18 od F7.13a. | Właściciel przyjął Z-284 (D-234). Oba argumenty są dziś po cichu pomijane, a lista kar rośnie w każdym kroku. |
