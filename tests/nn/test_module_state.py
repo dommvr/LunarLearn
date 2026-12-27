@@ -1094,8 +1094,8 @@ def _use(device, dtype):
 
 
 _DTYPE_PAIRS = [
-    pytest.param("float64", "float32", marks=pytest.mark.xfail(strict=True, reason="K-927")),
-    pytest.param("float32", "float64", marks=pytest.mark.xfail(strict=True, reason="K-927")),
+    ("float64", "float32"),
+    ("float32", "float64"),
     ("float32", "float32"),
     ("float64", "float64"),
 ]
@@ -1188,7 +1188,6 @@ def _counting_model():
     return Sequential(Dense(2), BatchNorm1D(), _Counter())
 
 
-@pytest.mark.xfail(strict=True, reason="K-927")
 @pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
 @pytest.mark.parametrize("strict", [True, False])
 @pytest.mark.parametrize("path,dtype", [("1.running_var", "complex128"), ("2.count", "float64")])
@@ -1213,7 +1212,6 @@ def test_lossy_buffer_dtype_is_atomic(lunar, device, strict, path, dtype):
     np.testing.assert_equal(_on_cpu(model.state_dict()), before)
 
 
-@pytest.mark.xfail(strict=True, reason="K-927")
 @pytest.mark.parametrize("strict", [True, False])
 def test_lossy_deferred_buffer_dtype(lunar, strict):
     x = Tensor(np.random.randn(4, 3))
@@ -1231,7 +1229,6 @@ def test_lossy_deferred_buffer_dtype(lunar, strict):
         assert target.get_submodule("1").W is None
 
 
-@pytest.mark.xfail(strict=True, reason="K-927")
 @pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
 def test_integer_state_loads_into_buffers(lunar, device):
     _use(device, "float64")

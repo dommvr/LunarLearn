@@ -1,6 +1,8 @@
 from functools import partial
 from reprlib import recursive_repr
 
+import numpy as np
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 from lunarlearn.core.tensor.parameter import Parameter, _restore_setting
@@ -182,7 +184,16 @@ class _StateLoad:
             raise ValueError(f"Cannot load module state into '{path}': initialize the module first")
         if backend.is_array(current):
             _check_state_shape(state, current.shape, path)
-            return backend.to_device(state, backend.device_of(current)).copy()
+            saved = backend.to_device(state, backend.device_of(current))
+            # Like a parameter, a buffer keeps the dtype of the model: float64 statistics
+            # in a float32 layer would turn the rest of the forward pass into float64.
+            # astype would silently drop imaginary parts and fractions, so check the kind first.
+            if not np.can_cast(saved.dtype, current.dtype, "same_kind"):
+                raise ValueError(
+                    f"Cannot load '{path}': casting {saved.dtype} to the buffer dtype {current.dtype} "
+                    "would lose information. Convert the saved array first."
+                )
+            return saved.astype(current.dtype, copy=True)
         if isinstance(state, dict):
             previous = current if isinstance(current, dict) else {}
             result = {k: v for k, v in previous.items() if id(v) in self.active}
@@ -276,6 +287,10 @@ class Module(Stateful):
     def load_state_dict(self, state, strict=True):
         """Restore existing children, parameters, buffers and settings in place.
 
+        Weights and buffers keep the dtype and device of this model. Saved
+        arrays are cast and copied, so a float64 snapshot loads into a float32
+        model and the model never shares memory with the snapshot.
+
         Args:
             state (dict): A snapshot from state_dict(). Absent optional settings
                 such as training, lr_scale and frozen keep their current values.
@@ -289,7 +304,9 @@ class Module(Stateful):
         Raises:
             KeyError: All missing and unexpected paths when strict is True.
             ValueError: In either mode, incompatible module types, shapes, sequence
-                lengths or conflicting copies of a shared weight.
+                lengths or conflicting copies of a shared weight. Also saved
+                values that the model dtype cannot hold: complex for real
+                weights and array buffers, or floating point for integer ones.
 
         Validation precedes writes. Lazy layers check deferred entries when
         initialization determines their names and shapes.

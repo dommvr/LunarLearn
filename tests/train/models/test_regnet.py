@@ -46,7 +46,6 @@ def test_new_layers_follow_the_mode(lunar, training):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-927")
 def test_cpu_and_gpu(lunar, gpu):
     check_devices(_small, (3, 3, 32, 32))
 
