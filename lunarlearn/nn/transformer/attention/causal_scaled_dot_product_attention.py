@@ -13,11 +13,14 @@ class CausalScaledDotProductAttention(ScaledDotProductAttention):
 
     def _forward_with_offset(self, Q, K, V, mask, pos_mode, start_pos):
         T, S = Q.shape[2], K.shape[2]
-        # Query i can attend to key j iff j <= start_pos + i. Reuse the
-        # shared triangle across layers, including rectangular cache windows.
-        end = start_pos + T
-        causal = make_causal_mask(max(S, end))[..., start_pos:end, :S]
         if mask is not None:
             mask = ensure_tensor(mask, like=Q)
-        mask = merge_masks(causal_mask=causal, pad_mask=mask)
+        # Query i can attend to key j iff j <= start_pos + i. If the first query
+        # already sees the last key, as in decoding one token at a time, all
+        # queries see all keys. An (S, S) mask would then only cost time.
+        if S > start_pos + 1:
+            # Reuse the shared triangle across layers, including rectangular cache windows.
+            end = start_pos + T
+            causal = make_causal_mask(max(S, end))[..., start_pos:end, :S]
+            mask = merge_masks(causal_mask=causal, pad_mask=mask)
         return super()._forward_with_offset(Q, K, V, mask, pos_mode, start_pos)
