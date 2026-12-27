@@ -545,12 +545,13 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.14 | T+N | Detekcja: ramki, NMS i cele na hoście, `YOLOLoss`, YOLOv3 | wzory, prosta pętla NMS, torch BCE z logitami | K-891, Z-191 | Codex · high, C: Claude Code · high |
 | F7.14a | T+N | `YOLOLoss` w precyzji głównej, skończone i niezerowe gradienty skrajnych ramek, cele z `Tensor`, NaN w wynikach NMS (D-240) | torch na ramkach nieprzyciętych, float32 bez `autocast`, gradient numeryczny | K-961–K-965, Z-288 | Codex · high |
 | F7.15 | T, N | Faster R-CNN: kotwice, RPN, `RoIAlign` z gradientem, inferencja (trening w F8) | wzór RoIAlign, ręczne ramki, gradient numeryczny | K-892, K-893 | Codex · high, C: Claude Code · high |
+| F7.15a | T+N | Faster R-CNN: `RoIAlign` zgodny z kotwicami, bez ramek o zerowym polu, położenia próbek w precyzji głównej, przycinanie do W i H (D-242) | funkcja liniowa położenia, `grid_sample`, ręczne ramki, float32 bez `autocast` | K-970–K-974, Z-289 | Codex · high |
 | F7.16 | T, N | Finetuning: LoRA, BitFit, adaptery, prompty. Pomiar kroku z zamrożonym trzonem (D-126) | wzór LoRA, torch, niezmienność zamrożonych wag | K-898–K-900, K-923, K-925, Z-184 | Codex · high, C: Claude Code · high |
 | F7.17 | T+N | CLIP, DINO, `ConvLSTMClassifier`, skrypty `examples/train_*.py` | torch, wzory z publikacji | K-026, K-904, K-905, K-931, Z-265 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.18 | R | Punkt kontrolny F7 → rozpisanie F8 | | | Claude Code · xhigh, pod RTX 4090 |
 
 **Zależności:** F7.0 pierwsze (krótszy STATUS.md i zapas czasu w zestawie CPU). F7.0a niezależne, po nim propozycja merge. F7.1 → F7.2 → F7.2a → F7.3 → F7.3a (`Trainer` i `ModelEMA`), wszystkie przed zadaniami, które trenują przez `Trainer`.
-F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 → F7.5a → F7.6 (wspólny zestaw testów zoo bez obejścia K-927). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.10 → F7.10a → F7.10b (ten sam plik `transformer.py`). F7.10a najlepiej przed F7.11 (szybsze sploty grupowe i normalizacje w treningach). F7.14 → F7.14a → F7.15 (ten sam plik `detection/utils.py`). F7.10b → F7.16 (kontrola leniwego modelu). F7.10c jest niezależne, a czas zestawu mierzy po F7.10a i F7.10b. F7.10c → F7.10d, które nie blokuje F7.11. F7.3a → F7.10, F7.12 i F7.13 (EMA na GPU). F7.11 → F7.12 (DDPM używa U-Net). F7.12 → F7.12a, które nie blokuje F7.13, ale musi być przed F7.18 (trening DDPM na innym ziarnie) i W7. F7.13N → F7.13N-C → F7.13a (ten sam plik `gan.py`) → F7.13b (kary aktywacji, pomiar kroku GAN). F7.13b nie blokuje F7.14, ale musi być przed F7.18 (treningi z AMP). F7.13b → F7.13c (ten sam plik `module.py`), które nie blokuje F7.14, ale musi być przed F7.16 (pomiar kroku z zamrożonym trzonem). F7.14 → F7.15 (NMS i kodowanie ramek). F7.8 → F7.17 (DINO i CLIP używają ViT).
+F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas). F7.2a → F7.11 (IoU w `Trainer`). F7.5 → F7.5a → F7.6 (wspólny zestaw testów zoo bez obejścia K-927). F7.5 i F7.9 → F7.10 (modele trenowane na podzie). F7.10 → F7.10a → F7.10b (ten sam plik `transformer.py`). F7.10a najlepiej przed F7.11 (szybsze sploty grupowe i normalizacje w treningach). F7.14 → F7.14a → F7.15 (ten sam plik `detection/utils.py`). F7.10b → F7.16 (kontrola leniwego modelu). F7.10c jest niezależne, a czas zestawu mierzy po F7.10a i F7.10b. F7.10c → F7.10d, które nie blokuje F7.11. F7.3a → F7.10, F7.12 i F7.13 (EMA na GPU). F7.11 → F7.12 (DDPM używa U-Net). F7.12 → F7.12a, które nie blokuje F7.13, ale musi być przed F7.18 (trening DDPM na innym ziarnie) i W7. F7.13N → F7.13N-C → F7.13a (ten sam plik `gan.py`) → F7.13b (kary aktywacji, pomiar kroku GAN). F7.13b nie blokuje F7.14, ale musi być przed F7.18 (treningi z AMP). F7.13b → F7.13c (ten sam plik `module.py`), które nie blokuje F7.14, ale musi być przed F7.16 (pomiar kroku z zamrożonym trzonem). F7.14 → F7.15 (NMS i kodowanie ramek). F7.15N-C → F7.15a, które nie blokuje F7.16, ale musi być przed F7.18 i treningiem Faster R-CNN w F8. F7.8 → F7.17 (DINO i CLIP używają ViT).
 
 **Kryterium ukończenia fazy:** każda publiczna klasa i funkcja z `lunarlearn.train.models`, `lunarlearn.train.finetuning` i `lunarlearn.nn.gans` tworzy się z domyślnymi argumentami albo z argumentami z docstringu, spełnia D-203 na CPU i GPU i ma test wobec wyroczni albo własności (co najmniej L1).
 Liczba parametrów zgadza się z torchvision albo publikacją, a odstępstwo opisuje docstring. Do L3 dochodzą ResNet, mały GPT-2, U-Net, DDPM (dane 2D), GAN (mieszanina gaussów) i LoRA. K z tabeli są zamknięte.
@@ -639,7 +640,7 @@ Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4.
   (`cupy.ElementwiseKernel`, w razie potrzeby `cupy.RawKernel`). Bez nowych zależności, a import bez CuPy ma działać.
 - *Gotowe, gdy:* testy `gpu` porównują forward i backward każdego kernela z wersją podstawową i PyTorchem
   (float32 i float64), a `examples/` ma skrypt porównujący czasy CuPy → `cupy.fuse` → własny kernel.
-Z fazy F7 (D-204): trening Faster R-CNN (dobór próbek RPN i głowicy, straty, `targets=`), który F7.15 zostawia jako `NotImplementedError`. Kary WGAN-GP i R1 w `nn/gans/utils.py` (K-894) po pochodnych 2. rzędu, razem z częścią K-255, której nie domknie F7.13.
+Z fazy F7 (D-204): trening Faster R-CNN (dobór próbek RPN i głowicy, straty, `targets=`), który F7.15 zostawia jako `NotImplementedError`. Wymaga F7.15a. Strata głowicy na wylosowanych ramkach (128 na obraz w publikacji), bo gradient `RoIAlign` z 1000 ramek i `sampling_ratio=2` zajmuje prawie 3 GB (F7.15N-C). Kary WGAN-GP i R1 w `nn/gans/utils.py` (K-894) po pochodnych 2. rzędu, razem z częścią K-255, której nie domknie F7.13.
 T5 według publikacji (Z-268, D-224): **odłożone, nie rozpisywać jako zadania**, dopóki właściciel nie zdecyduje o wczytywaniu gotowych wag T5 (dziś `pretrained=True` zgłasza błąd, D-010). Zakres: względne pozycje w kubełkach, ReLU, RMSNorm, norma końcowa obu stosów, głowa bez dodatkowej Dense i `d_kv` niezależne od d_model w `MultiHeadAttention` (T5-3B i 11B). Do tego czasu odstępstwa opisuje docstring `T5`.
 O tym, czy D-126 (pomijanie gradientu zamrożonych wag) wchodzi do F8, decyduje pomiar z F7.16, a o kernelach im2col i normalizacjach pomiary z F7.10 (Z-170, Z-176).
 
@@ -1984,6 +1985,40 @@ Oprócz punktów szablonu sprawdź:
 4. Czy docstringi jasno mówią, czego model jeszcze nie robi (trening, F8).
 ```
 
+#### F7.15a — Faster R-CNN: położenie próbek, puste ramki i przycinanie (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.15a (typ T+N, małe). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-203 (pkt 7), D-204, D-241, D-242, K-970–K-974, Z-289 i „Przegląd F7.15 i F7.15N”. Wymaga F7.15N-C.
+Zakres testów: tests/train/models/test_faster_rcnn.py. Zakres naprawy: lunarlearn/train/models/detection/faster_rcnn.py oraz `_clip_boxes_to_image`, `_filter_small_boxes` i `_rcnn_inference` w utils.py.
+Bez zmian w `core/`, `amp/`, `Trainer`, kodzie YOLO i `nms_xyxy`. `_match_proposals_targets` i `_rcnn_loss` zostają niezweryfikowane do F8.
+
+D-242 zmienia dwie konwencje, więc wolno zmienić oczekiwane wartości tylko w tych istniejących testach (sonda F7.15N-C pokazała, że tylko one padają po naprawie):
+- K-970: `test_roi_linear`, `test_roi_grid_sample`, `test_roi_bins`, `test_roi_gpu`, `test_roi_blocks` (pomocnik `roi_reference`). `test_roi_gradient` i `test_known_rectangle` przechodzą bez zmian.
+- K-974: `test_clip`, `test_class_selection`, `test_rpn_clips_to_each_image`, `test_final_boxes_clip_to_each_image`.
+Nowe wartości wyprowadź ręcznie z definicji, nie z wyniku kodu. Jeśli po naprawie padnie inny test, zatrzymaj się i opisz przyczynę.
+
+COMMIT 1 — testy (xfail z numerem K, także na zmienionych testach).
+1. K-970: środek komórki i leży w pikselach w (i + 0,5)·krok, tak samo dla kotwic i `RoIAlign`. Test łączący oba miejsca: mapa cech równa współrzędnym środków komórek (z `_generate_anchors`), pula z ramki wewnątrz mapy daje dokładnie położenia środków kubełków w pikselach, osobno x i y, dla skali 1, 1/8 i 1/16.
+   Ramka dokładnie na kwadracie 3×3 komórki daje w puli 3×3 same jedynki. Brzeg: próbki poza środkami skrajnych komórek powielają skrajną wartość, jak dotąd.
+2. K-971: kotwice częściowo i całkowicie poza obrazem, partia z obrazami różnej wielkości, domyślne `min_box_size=0`: żadna propozycja ani wykrycie nie ma zerowego boku, na CPU i GPU. Zerowa szerokość i zerowa wysokość osobno. Puste ramki nie zajmują miejsc w `pre_nms_topk`, `post_nms_topk` i `max_detections`.
+   Ramka z propozycji o dodatnim polu, którą dopiero delty głowicy przesuwają poza obraz, też znika. Obraz, w którym odpadają wszystkie, daje pusty wynik w zwykłym formacie.
+3. K-972 (`gpu`): w `autocast` z `set_mixed_precision(True)` pula z cech float16 równa się puli z tych samych cech zapisanych w float32, z tolerancją wynikającą z zapisu wag i wyniku w float16. Mapa 64×64, krok 16, ramki do 1024 px. Typ wyniku i gradientu bez zmian. Sonda: dziś błąd do 0,09 przy średniej wartości 0,3.
+4. K-974: ramka większa od obrazu daje [0, 0, W, H], a obiekt przy prawym i dolnym brzegu odzyskuje dokładną ramkę (przypadek [72, 40, 96, 64] w obrazie 64×96 z przeglądu, detektor `rectangle_detector`). Ta sama ramka przycięta przez `yolo_decode` ma te same współrzędne.
+
+COMMIT 2 — naprawa.
+- K-970: w `RoIAlign._sample` położenie w komórkach to ramka·`spatial_scale` − 0,5 (`aligned=True` w torchvision). Komentarz z wyprowadzeniem: środek komórki i to (i + 0,5)·krok. Zmień też opis „integer pixel centers” w docstringu. Kotwice bez zmian.
+- K-971: warunek dodatniej szerokości i wysokości niezależnie od `min_box_size`, w jednym miejscu dla RPN i etapu końcowego. Na końcu po przycięciu, a przed NMS. Komentarz: puste ramki mają IoU = 0, więc NMS ich nie usunie.
+- K-972: ramki i położenia w precyzji głównej, a na typ cech rzutowane dopiero ułamkowe wagi. Pilnuj, żeby wynik nie zmienił typu.
+- K-974: przycinanie do W i H.
+- K-973: docstringi `FasterRCNN`, `RegionProposalNetwork` i `RoIAlign` mówią wprost, że trening całego modelu nie jest jeszcze zaimplementowany i że gradient nie przechodzi przez wybór propozycji i wykryć ani do współrzędnych ramek. `FasterRCNN` podaje stałe progi (wynik 0,05, NMS 0,5, najwyżej 100 wykryć) i układ współrzędnych: ramki xyxy w pikselach od 0 do W i H.
+  Docstring opisuje klasę dla użytkownika, więc bez numerów faz i zadań.
+Pomiar `compare.py` tylko dla kontroli: `RoIAlign` z 300 ramkami i cały model nie mogą zwolnić o ponad 3% na CPU ani GTX 1060. Mniej pustych propozycji zmienia liczbę ramek w całym modelu, więc mierz go na wejściu, które daje tę samą liczbę przed i po.
+Kontrola czułości: brak −0,5, −0,5 przed skalowaniem, −0,5 tylko w jednej osi, brak filtra w RPN, brak filtra na końcu, filtr tylko szerokości, filtr po limicie propozycji, położenia w typie cech, wynik w innym typie niż cechy, przycinanie do W−1 tylko w jednej osi.
+W STATUS.md zamknij K-970–K-974 i popraw w sekcji F7.15 zdanie o konwencji całkowitych środków (odsyłacz do D-242).
+```
+
 #### F7.16 — finetuning: LoRA, BitFit, adaptery, prompty (T)
 
 **Agent · effort:** Codex · high
@@ -2333,3 +2368,4 @@ Commit: "W{n}: ...".
 | 2026-12-27 | F7.13a: Z-286. Nowe F7.13b (T+N) między F7.13a a F7.14: kary aktywacji w precyzji głównej (K-955) i pomiar `Module.named_modules()`. Zależność F7.18 od F7.13b. | Właściciel przyjął Z-286 (D-236). Przy największej skali AMP kara daje NaN i skaler pomija krok, a zbieranie kar spowalnia mały krok GAN o 6–7%. |
 | 2026-12-27 | F7.13b: Z-287. Nowe F7.13c (T+N) między F7.13b a F7.14: szybsze `named_parameters()` i `parameters()`. Zależność F7.16 od F7.13c. | Właściciel przyjął Z-287 (D-237). `Trainer` przechodzi drzewo parametrów 3 razy na partię, a F7.16 mierzy krok z zamrożonym trzonem. |
 | 2026-12-27 | F7.14-C: Z-288. Nowe F7.14a (T+N) między F7.14 a F7.15: `YOLOLoss` w precyzji głównej (K-961), skrajne i przycięte ramki (K-962, K-964), `Tensor` z `DataLoader` i opis pracy bez `Trainer` (K-963), NaN w wynikach NMS (K-965). F7.15 wymaga F7.14a. | Właściciel przyjął Z-288 (D-240). Skrajne ramki dają NaN albo zerowy gradient, a F7.15 zmienia ten sam plik. |
+| 2026-12-27 | F7.15N-C: Z-289. Nowe F7.15a (T+N) między F7.15N a F7.16: `RoIAlign` zgodny z kotwicami (K-970), bez pustych ramek (K-971), położenia próbek poza float16 (K-972), docstringi (K-973), przycinanie do W i H (K-974). Trening Faster R-CNN w F8 wymaga F7.15a. | Właściciel przyjął Z-289 (D-242), także zmianę oczekiwanych wartości w wymienionych testach F7.15. Błędne położenie próbek i puste ramki psułyby trening w F8. |
