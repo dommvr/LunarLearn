@@ -13,8 +13,6 @@ from lunarlearn.nn.layers import AveragePool1D, AveragePool2D, MaxPool1D, MaxPoo
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, check_grad, to_torch
 
-pytestmark = pytest.mark.xfail(strict=True, reason="Z-104")
-
 LAYERS = [MaxPool1D, AveragePool1D, MaxPool2D, AveragePool2D]
 TORCH = {
     MaxPool1D: F.max_pool1d, AveragePool1D: F.avg_pool1d,
