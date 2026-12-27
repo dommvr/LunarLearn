@@ -193,24 +193,11 @@ def _generate_anchors(anchor_sizes, aspect_ratios, feat_stride, feat_h, feat_w):
     xp = backend.xp
     sizes = xp.array(anchor_sizes, dtype=backend.DTYPE)          # (S,)
     ratios = xp.array(aspect_ratios, dtype=backend.DTYPE)        # (R,)
-    S = sizes.shape[0]
-    R = ratios.shape[0]
-    A = S * R   # anchors per spatial location
-
-    # base anchor widths/heights for each (size, ratio)
-    # ratio = h / w
-    sizes2 = sizes ** 2.0
-    # widths and heights for each combination (S,R)
-    ws = []
-    hs = []
-    for s2 in sizes2:
-        for r in ratios:
-            w = xp.sqrt(s2 / r)
-            h = xp.sqrt(s2 * r)
-            ws.append(w)
-            hs.append(h)
-    ws = xp.array(ws, dtype=backend.DTYPE)  # (A,)
-    hs = xp.array(hs, dtype=backend.DTYPE)  # (A,)
+    # w*h = size**2 and h/w = ratio. Ratio varies fastest within each size.
+    sizes2 = sizes[:, None] ** 2
+    ws = xp.sqrt(sizes2 / ratios)
+    hs = xp.sqrt(sizes2 * ratios)
+    A = ws.size
 
     # grid of centers in image coordinates
     stride = feat_stride
@@ -242,14 +229,14 @@ def _generate_anchors(anchor_sizes, aspect_ratios, feat_stride, feat_h, feat_w):
     return anchors
 
 
-def _encode_boxes(self, proposals, gt_boxes):
+def _encode_boxes(proposals, gt_boxes):
     """
     Encode ground truth boxes relative to proposals.
     proposals: (N,4) xp array
     gt_boxes:  (N,4) xp array
     Returns: (N,4) deltas (dx,dy,dw,dh)
     """
-    xp = backend.xp
+    xp = backend.get_array_module(proposals, gt_boxes)
     px1, py1, px2, py2 = proposals[:, 0], proposals[:, 1], proposals[:, 2], proposals[:, 3]
     gx1, gy1, gx2, gy2 = gt_boxes[:, 0], gt_boxes[:, 1], gt_boxes[:, 2], gt_boxes[:, 3]
 
@@ -274,7 +261,8 @@ def _encode_boxes(self, proposals, gt_boxes):
 
 def _decode_boxes(anchors, deltas):
     """
-    Decode box deltas relative to anchors.
+    Decode center offsets and log side ratios (Ren et al., 2015, Eq. 2).
+    As in YOLO decoding, limit growth to 1000/16 before exponentiation.
 
     Args:
         anchors: (N, 4) xp.ndarray, (x1, y1, x2, y2)
@@ -283,10 +271,9 @@ def _decode_boxes(anchors, deltas):
     Returns:
         boxes: (N, 4) xp.ndarray (x1, y1, x2, y2)
     """
-    xp = backend.xp
     if isinstance(deltas, Tensor):
-        deltas = deltas.to_compute()
-    # anchors is already xp.ndarray
+        deltas = deltas.data
+    xp = backend.get_array_module(anchors, deltas)
 
     ax1 = anchors[:, 0]
     ay1 = anchors[:, 1]
@@ -306,8 +293,9 @@ def _decode_boxes(anchors, deltas):
     # predicted centers
     px = dx * aw + acx
     py = dy * ah + acy
-    pw = xp.exp(dw) * aw
-    ph = xp.exp(dh) * ah
+    limit = float(np.log(1000 / 16))
+    pw = xp.exp(xp.minimum(dw, limit)) * aw
+    ph = xp.exp(xp.minimum(dh, limit)) * ah
 
     px1 = px - 0.5 * pw
     py1 = py - 0.5 * ph
@@ -395,8 +383,10 @@ def nms_xyxy(boxes, scores, iou_thresh):
     return xp.asarray(keep, dtype=xp.int64)
 
 
-def _clip_boxes_to_image(self, boxes, img_h, img_w):
-    xp = backend.xp
+def _clip_boxes_to_image(boxes, img_h, img_w):
+    xp = backend.get_array_module(boxes)
+    if xp.isnan(boxes).any():
+        raise ValueError("Box coordinates must not contain NaN")
     x1 = xp.clip(boxes[:, 0], 0, img_w - 1)
     y1 = xp.clip(boxes[:, 1], 0, img_h - 1)
     x2 = xp.clip(boxes[:, 2], 0, img_w - 1)
@@ -404,8 +394,8 @@ def _clip_boxes_to_image(self, boxes, img_h, img_w):
     return xp.stack([x1, y1, x2, y2], axis=1)
 
 
-def _filter_small_boxes(self, boxes, min_size):
-    xp = backend.xp
+def _filter_small_boxes(boxes, min_size):
+    xp = backend.get_array_module(boxes)
     x1, y1, x2, y2 = boxes[:, 0], boxes[:, 1], boxes[:, 2], boxes[:, 3]
     ws = x2 - x1
     hs = y2 - y1
@@ -413,7 +403,8 @@ def _filter_small_boxes(self, boxes, min_size):
     return keep
 
 
-def _match_proposals_targets(self, proposals_batch, targets, iou_pos=0.5, iou_neg=0.3):
+# F8: proposal matching and RCNN losses below are unverified training code.
+def _match_proposals_targets(proposals_batch, targets, iou_pos=0.5, iou_neg=0.3):
     """
     Very simple matcher:
         - IoU >= iou_pos -> positive (class = gt label)
@@ -438,13 +429,13 @@ def _match_proposals_targets(self, proposals_batch, targets, iou_pos=0.5, iou_ne
 
     for b, props in enumerate(proposals_batch):
         if isinstance(props, Tensor):
-            props = props.to_compute()
+            props = props.data
         boxes_gt = targets[b]["boxes"]
         labels_gt = targets[b]["labels"]
         if isinstance(boxes_gt, Tensor):
-            boxes_gt = boxes_gt.to_compute()
+            boxes_gt = boxes_gt.data
         if isinstance(labels_gt, Tensor):
-            labels_gt = labels_gt.to_compute()
+            labels_gt = labels_gt.data
 
         N = props.shape[0]
         if boxes_gt.shape[0] == 0 or N == 0:
@@ -454,7 +445,7 @@ def _match_proposals_targets(self, proposals_batch, targets, iou_pos=0.5, iou_ne
             all_reg_tgts.append(xp.zeros((N, 4), dtype=backend.DTYPE))
             continue
 
-        ious = self._box_iou_xyxy(props, boxes_gt)  # (N, M_i)
+        ious = box_iou_xyxy(props, boxes_gt)  # (N, M_i)
         max_iou = ious.max(axis=1)
         gt_idx = ious.argmax(axis=1)
 
@@ -473,7 +464,7 @@ def _match_proposals_targets(self, proposals_batch, targets, iou_pos=0.5, iou_ne
 
             gt_boxes_matched = boxes_gt[gt_ids]          # (P,4)
             props_pos = props[pos_indices]                # (P,4)
-            deltas = self._encode_boxes(props_pos, gt_boxes_matched)  # (P,4)
+            deltas = _encode_boxes(props_pos, gt_boxes_matched)  # (P,4)
             reg_targets[pos_indices] = deltas
 
         # negatives: labels already 0, reg_targets zeros
@@ -489,7 +480,7 @@ def _match_proposals_targets(self, proposals_batch, targets, iou_pos=0.5, iou_ne
     return all_props, all_labels, all_reg_tgts
 
 
-def _rcnn_loss(self, class_logits, bbox_deltas, proposals_batch, targets):
+def _rcnn_loss(class_logits, bbox_deltas, proposals_batch, targets, ce, reg_loss):
     """
     class_logits: (N_total, num_classes)
     bbox_deltas:  (N_total, num_classes*4)
@@ -504,7 +495,7 @@ def _rcnn_loss(self, class_logits, bbox_deltas, proposals_batch, targets):
 
     # classification loss
     cls_labels = Tensor(labels_all, requires_grad=False)
-    cls_loss = self.ce(class_logits, cls_labels)
+    cls_loss = ce(class_logits, cls_labels)
 
     # bbox loss only for positives (labels > 0)
     pos_mask = labels_all > 0
@@ -515,8 +506,8 @@ def _rcnn_loss(self, class_logits, bbox_deltas, proposals_batch, targets):
 
     # gather positive deltas: bbox_deltas (N, num_classes*4)
     N, C4 = bbox_deltas.shape
-    C = self.num_classes
-    bbox_deltas = bbox_deltas.to_compute().reshape(N, C, 4)  # (N, C, 4)
+    C = class_logits.shape[1]
+    bbox_deltas = bbox_deltas.data.reshape(N, C, 4)  # (N, C, 4)
 
     pos_labels = labels_all[pos_idx]  # (P,), each in [1..C-1]
     pos_reg_targets = reg_targets_all[pos_idx]  # (P,4)
@@ -524,7 +515,7 @@ def _rcnn_loss(self, class_logits, bbox_deltas, proposals_batch, targets):
     # pick the deltas corresponding to the GT class for each positive
     # indexes: (P,4)
     pred_pos = []
-    for i, (idx, cls_id) in enumerate(zip(pos_idx, pos_labels)):
+    for i, (idx, cls_id) in enumerate(zip(pos_idx, pos_labels, strict=True)):
         cls_id = int(cls_id)
         pred_pos.append(bbox_deltas[idx, cls_id])  # (4,)
     pred_pos = xp.stack(pred_pos, axis=0)  # (P,4)
@@ -532,138 +523,65 @@ def _rcnn_loss(self, class_logits, bbox_deltas, proposals_batch, targets):
     pred_pos = Tensor(pred_pos, requires_grad=True, dtype=backend.DTYPE)
     target_pos = Tensor(pos_reg_targets, requires_grad=False, dtype=backend.DTYPE)
 
-    reg_loss = self.reg_loss(pred_pos, target_pos)
+    box_loss = reg_loss(pred_pos, target_pos)
 
-    return cls_loss, reg_loss
+    return cls_loss, box_loss
 
 
-def _rcnn_inference(self,
-                    class_logits,
-                    bbox_deltas,
-                    proposals_batch,
-                    image_shapes,
-                    score_thresh=0.05,
-                    nms_thresh=0.5,
-                    max_detections=100):
+def _empty_detection(xp, dtype):
+    return {"boxes": xp.empty((0, 4), dtype=dtype),
+            "scores": xp.empty(0, dtype=dtype),
+            "labels": xp.empty(0, dtype=xp.int64)}
+
+
+def _rcnn_inference(class_logits, bbox_deltas, proposals_batch, image_shapes,
+                    score_thresh=0.05, nms_thresh=0.5, max_detections=100):
+    """Decode (N, C) logits and (N, 4*C) offsets in proposal order.
+
+    Apply stable softmax, skip background class zero and suppress overlaps
+    within each class on the host. Return xyxy boxes, scores and int64 labels
+    per image on the logits' device. NaN coordinates or scores raise ValueError.
     """
-    Turn head outputs into final detections per image.
-
-    Returns:
-        detections: list of dicts:
-            {"boxes": (N_i,4), "scores": (N_i,), "labels": (N_i,)}
-    """
-    xp = backend.xp
-    # softmax over classes
-    # you can also use your Activation("softmax") if you want
-    logits_np = class_logits.to_compute()
-    logits_max = logits_np.max(axis=1, keepdims=True)
-    exp = xp.exp(logits_np - logits_max)
-    probs = exp / xp.sum(exp, axis=1, keepdims=True)  # (N, C)
-
-    N, C = probs.shape
-    assert C == self.num_classes
-
-    # reshape bbox_deltas to (N, C, 4)
-    deltas_np = bbox_deltas.to_compute().reshape(N, C, 4)
-
-    # concatenate all proposals into one big array already in proposals_batch order
-    # we need to reconstruct per-image grouping
-    props_concat = []
-    batch_indices = []
-    for b, props in enumerate(proposals_batch):
-        if isinstance(props, Tensor):
-            props = props.to_compute()
-        Nb = props.shape[0]
-        if Nb == 0:
-            continue
-        props_concat.append(props)
-        batch_indices.extend([b] * Nb)
-    if len(props_concat) == 0:
-        return [{"boxes": xp.zeros((0, 4), dtype=backend.DTYPE),
-                    "scores": xp.zeros((0,), dtype=backend.DTYPE),
-                    "labels": xp.zeros((0,), dtype=xp.int64)} for _ in range(len(proposals_batch))]
-
-    props_concat = xp.concatenate(props_concat, axis=0)  # (N,4)
-    batch_indices = xp.array(batch_indices, dtype=xp.int64)  # (N,)
+    xp = backend.get_array_module(class_logits.data, bbox_deltas.data)
+    logits = backend.to_device(class_logits.data, "cpu")
+    exp = np.exp(logits - logits.max(axis=1, keepdims=True))
+    probs = exp / exp.sum(axis=1, keepdims=True)
+    n, classes = probs.shape
+    deltas = backend.to_device(bbox_deltas.data, "cpu").reshape(n, classes, 4)
+    if np.isnan(probs).any() or np.isnan(deltas).any():
+        raise ValueError("Detection scores and box deltas must not contain NaN")
 
     detections = []
-    B = len(proposals_batch)
-    for b in range(B):
-        # select RoIs belonging to image b
-        mask_b = (batch_indices == b)
-        idx_b = xp.where(mask_b)[0]
-        if idx_b.size == 0:
-            detections.append({
-                "boxes": xp.zeros((0, 4), dtype=backend.DTYPE),
-                "scores": xp.zeros((0,), dtype=backend.DTYPE),
-                "labels": xp.zeros((0,), dtype=xp.int64)
-            })
-            continue
-
-        props_b = props_concat[idx_b]        # (Nb,4)
-        probs_b = probs[idx_b]              # (Nb,C)
-        deltas_b = deltas_np[idx_b]         # (Nb,C,4)
-
-        boxes_all = []
-        scores_all = []
-        labels_all = []
-
-        H_img, W_img = image_shapes[b]
-
-        # per-class decode + NMS (skip background = 0)
-        for cls_id in range(1, self.num_classes):
-            scores_c = probs_b[:, cls_id]  # (Nb,)
-            keep_score = scores_c >= score_thresh
-            idx_keep = xp.where(keep_score)[0]
-            if idx_keep.size == 0:
+    start = 0
+    for props, shape in zip(proposals_batch, image_shapes, strict=True):
+        props = backend.to_device(props.data if isinstance(props, Tensor) else props, "cpu")
+        if np.isnan(props).any():
+            raise ValueError("Proposal coordinates must not contain NaN")
+        # RoIAlign preserves image order, including empty slices.
+        rows = slice(start, start + len(props))
+        start += len(props)
+        boxes_all, scores_all, labels_all = [], [], []
+        for cls_id in range(1, classes):
+            scores = probs[rows, cls_id]
+            selected = scores >= score_thresh
+            if not selected.any():
                 continue
+            scores = scores[selected]
+            boxes = _decode_boxes(props[selected], deltas[rows, cls_id][selected])
+            boxes = _clip_boxes_to_image(boxes, *shape)
+            keep = nms_xyxy(boxes, scores, nms_thresh)
+            boxes_all.append(boxes[keep])
+            scores_all.append(scores[keep])
+            labels_all.append(np.full(keep.size, cls_id, dtype=np.int64))
 
-            scores_c = scores_c[idx_keep]
-            props_c = props_b[idx_keep]
-            deltas_c = deltas_b[idx_keep, cls_id, :]  # (Nc,4)
-
-            boxes_c = self._decode_boxes(props_c, deltas_c)  # (Nc,4)
-
-            # clip to image
-            x1 = xp.clip(boxes_c[:, 0], 0, W_img - 1)
-            y1 = xp.clip(boxes_c[:, 1], 0, H_img - 1)
-            x2 = xp.clip(boxes_c[:, 2], 0, W_img - 1)
-            y2 = xp.clip(boxes_c[:, 3], 0, H_img - 1)
-            boxes_c = xp.stack([x1, y1, x2, y2], axis=1)
-
-            # NMS
-            keep = self._nms_xyxy(boxes_c, scores_c, nms_thresh)
-            boxes_c = boxes_c[keep]
-            scores_c = scores_c[keep]
-            labels_c = xp.full((boxes_c.shape[0],), cls_id, dtype=xp.int64)
-
-            boxes_all.append(boxes_c)
-            scores_all.append(scores_c)
-            labels_all.append(labels_c)
-
-        if len(boxes_all) == 0:
-            detections.append({
-                "boxes": xp.zeros((0, 4), dtype=backend.DTYPE),
-                "scores": xp.zeros((0,), dtype=backend.DTYPE),
-                "labels": xp.zeros((0,), dtype=xp.int64)
-            })
+        if not boxes_all:
+            detections.append(_empty_detection(xp, logits.dtype))
             continue
-
-        boxes_all = xp.concatenate(boxes_all, axis=0)
-        scores_all = xp.concatenate(scores_all, axis=0)
-        labels_all = xp.concatenate(labels_all, axis=0)
-
-        # limit to max_detections
-        if boxes_all.shape[0] > max_detections:
-            order = xp.argsort(scores_all)[::-1][:max_detections]
-            boxes_all = boxes_all[order]
-            scores_all = scores_all[order]
-            labels_all = labels_all[order]
-
+        scores = np.concatenate(scores_all)
+        order = np.argsort(scores, kind="stable")[::-1][:max_detections]
         detections.append({
-            "boxes": boxes_all,
-            "scores": scores_all,
-            "labels": labels_all
+            "boxes": xp.asarray(np.concatenate(boxes_all)[order]),
+            "scores": xp.asarray(scores[order]),
+            "labels": xp.asarray(np.concatenate(labels_all)[order]),
         })
-
     return detections

@@ -33,7 +33,6 @@ TARGETS = np.array([[0., 2, 8, 6], [1, 0, 5, 8]])
 DELTAS = np.array([[.5, -.25, np.log(2), -np.log(2)], [-.25, .25, -np.log(2), np.log(2)]])
 
 
-@pytest.mark.xfail(strict=True, reason="K-892")
 def test_encode_and_roundtrip(lunar):
     encoded = utils._encode_boxes(ANCHORS, TARGETS)
     np.testing.assert_allclose(encoded, DELTAS)
@@ -44,13 +43,11 @@ def test_decode(lunar):
     np.testing.assert_allclose(utils._decode_boxes(ANCHORS, DELTAS), TARGETS)
 
 
-@pytest.mark.xfail(strict=True, reason="K-966")
 def test_decode_tensor(lunar):
     np.testing.assert_allclose(utils._decode_boxes(ANCHORS, Tensor(DELTAS)), TARGETS)
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
-@pytest.mark.xfail(strict=True, reason="K-967")
 def test_extreme_sizes(lunar, dtype):
     with np.errstate(over="ignore"):
         boxes = utils._decode_boxes(ANCHORS.astype(dtype), np.array([[0, 0, 1000, -1000],
@@ -59,14 +56,12 @@ def test_extreme_sizes(lunar, dtype):
     assert boxes[0, 2] - boxes[0, 0] > 4 and boxes[1, 3] - boxes[1, 1] > 4
 
 
-@pytest.mark.xfail(strict=True, reason="K-892")
 def test_clip(lunar):
     boxes = np.array([[-2., 1, 11, 9], [3, -1, 6, 3], [12, 7, 14, 8], [-4, -2, -1, -1]])
     np.testing.assert_array_equal(utils._clip_boxes_to_image(boxes, 6, 10),
                                   [[0, 1, 9, 5], [3, 0, 6, 3], [9, 5, 9, 5], [0, 0, 0, 0]])
 
 
-@pytest.mark.xfail(strict=True, reason="K-892")
 def test_min_size(lunar):
     boxes = np.array([[1., 1, 3, 3], [0, 0, 1.99, 5], [0, 0, 6, 1], [1, 2, 5, 8]])
     np.testing.assert_array_equal(utils._filter_small_boxes(boxes, 2), [0, 3])
@@ -122,7 +117,6 @@ def test_invalid_counts(lunar, build):
                                    lambda: FastRCNNHead(2, 3, pool_h=0),
                                    lambda: RoIAlign((0, 2)),
                                    lambda: FasterRCNN(Backbone(), 1, 3, feat_stride=0)])
-@pytest.mark.xfail(strict=True, reason="K-968")
 def test_invalid_geometry(lunar, build):
     with pytest.raises(ValueError):
         build()
@@ -136,7 +130,6 @@ def proposals(rpn, scores, deltas):
 
 
 # K-893 and K-966 follow the missing anchor arguments.
-@pytest.mark.xfail(strict=True, reason="K-892")
 def test_rpn_alignment(lunar):
     # One image per (row, column, anchor). Distinct deltas also check all four channels.
     rpn = RegionProposalNetwork(1, (4,), (1, 4), pre_nms_topk=1)
@@ -160,7 +153,6 @@ def test_rpn_alignment(lunar):
 
 @pytest.mark.parametrize("pre,post,indices", [(2, 8, [2]), (8, 2, [2, 0]), (8, 8, [2, 0, 3])])
 # K-893 and K-966 follow the missing anchor arguments.
-@pytest.mark.xfail(strict=True, reason="K-892")
 def test_rpn_limits(lunar, pre, post, indices):
     rpn = RegionProposalNetwork(1, (4,), (1,), pre_nms_topk=pre, post_nms_topk=post, nms_thresh=.5)
     scores = np.array([[[[2., 3., 4., 1.]]]])
@@ -171,7 +163,6 @@ def test_rpn_limits(lunar, pre, post, indices):
 
 
 # K-893 and K-966 follow the missing anchor arguments.
-@pytest.mark.xfail(strict=True, reason="K-892")
 def test_rpn_empty(lunar):
     rpn = RegionProposalNetwork(1, (4,), (1,), min_box_size=5)
     boxes, = proposals(rpn, np.ones((1, 1, 1, 1)), np.zeros((1, 4, 1, 1)))
@@ -199,7 +190,6 @@ ROIS = [np.array([[.5, .25, 6.5, 5.], [-2., -1, 4, 4], [4, 2, 9, 8]]),
         np.empty((0, 4)), np.array([[0., 0, 8, 6]])]
 
 
-@pytest.mark.xfail(strict=True, reason="K-893")
 def test_roi_linear(lunar):
     y, x = np.indices((4, 5))
     feature = Tensor((3*x + 5*y + 2.)[None, None])
@@ -207,7 +197,6 @@ def test_roi_linear(lunar):
     np.testing.assert_allclose(pooled.data, [[[[10, 14.5], [15, 19.5]]]])
 
 
-@pytest.mark.xfail(strict=True, reason="K-893")
 def test_roi_grid_sample(lunar):
     feature = zoo.image(1, 2, 4, 5)
     grid = torch.tensor([[[[-1., -1.], [-.5, -1.], [0., -1.]],
@@ -219,7 +208,6 @@ def test_roi_grid_sample(lunar):
 
 
 @pytest.mark.parametrize("samples", [1, 2])
-@pytest.mark.xfail(strict=True, reason="K-893")
 def test_roi_bins(lunar, samples):
     feature = zoo.image(3, 2, 4, 5)
     kwargs = {} if samples == 1 else {"sampling_ratio": samples}
@@ -229,7 +217,6 @@ def test_roi_bins(lunar, samples):
 
 
 @pytest.mark.parametrize("samples", [1, 2])
-@pytest.mark.xfail(strict=True, reason="K-893")
 def test_roi_gradient(lunar, samples):
     kwargs = {} if samples == 1 else {"sampling_ratio": samples}
     layer = RoIAlign((2, 3), .5, **kwargs)
@@ -237,7 +224,6 @@ def test_roi_gradient(lunar, samples):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-893")
 def test_roi_gpu(lunar, gpu):
     data = np.random.randn(3, 2, 4, 5).astype(np.float32)
     backend.use_gpu(warmup=False)
@@ -254,7 +240,6 @@ def test_roi_gpu(lunar, gpu):
 
 
 # K-966 follows the stale self argument.
-@pytest.mark.xfail(strict=True, reason="K-892")
 def test_nan_proposal(lunar):
     with pytest.raises(ValueError, match="NaN"):
         utils._rcnn_inference(Tensor(np.zeros((1, 3))), Tensor(np.zeros((1, 12))),
@@ -278,7 +263,6 @@ def assert_detections(result, boxes, labels, scores):
     (.15, .5, 2, [0, 1]), (.55, .5, 10, [0]),
 ])
 # K-966 follows the stale self argument.
-@pytest.mark.xfail(strict=True, reason="K-892")
 def test_class_selection(lunar, threshold, nms, limit, keep):
     # The first two proposals overlap (IoU 9/11). The first survives for both classes.
     boxes = np.array([[0., 0, 10, 10], [1, 0, 11, 10], [12, 4, 20, 12]])
@@ -336,14 +320,12 @@ def detect(model):
 
 
 # K-893 and K-966 follow the missing anchor arguments.
-@pytest.mark.xfail(strict=True, reason="K-892")
 def test_eval(lunar):
     detect(known_detector())
 
 
 @pytest.mark.gpu
 # K-893 and K-966 follow the missing anchor arguments.
-@pytest.mark.xfail(strict=True, reason="K-892")
 def test_eval_gpu(lunar, gpu):
     model = known_detector()
     detect(model)
@@ -356,7 +338,6 @@ def test_eval_gpu(lunar, gpu):
 
 
 # K-893 and K-966 follow the missing anchor arguments.
-@pytest.mark.xfail(strict=True, reason="K-892")
 def test_no_proposals(lunar):
     model = detector()
     model.rpn.min_box_size = 100
@@ -368,7 +349,6 @@ def test_no_proposals(lunar):
 
 
 # The RPN runs before the missing F8 guard (K-969).
-@pytest.mark.xfail(strict=True, reason="K-892")
 def test_training_deferred(lunar):
     model = detector()
     targets = [{"boxes": ANCHORS, "labels": np.array([1, 2])}]
@@ -376,7 +356,6 @@ def test_training_deferred(lunar):
         model(zoo.image(1, 3, 8, 8), [(8, 8)], targets=targets)
 
 
-@pytest.mark.xfail(strict=True, reason="K-969")
 def test_training_without_proposals(lunar):
     # Isolate the current empty-proposal shortcut from K-892.
     model = detector()
