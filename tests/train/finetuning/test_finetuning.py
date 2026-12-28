@@ -234,3 +234,27 @@ def test_gpu_restore(lunar, gpu, method):
     (out ** 2).sum().backward()
     for p in _trainable(clone, method, "gpt"):
         assert isinstance(p.grad, gpu.ndarray) and gpu.isfinite(p.grad).all()
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_partly_lazy(lunar, method):
+    # D-203 (4): one layer still waiting for its first forward is enough.
+    # Its weights would appear only later, outside the frozen set.
+    model = _MLP()
+    model.embedding(_input("mlp"))
+    assert model.named_parameters()
+    with pytest.raises(RuntimeError, match="(?i)forward"):
+        _apply(model, method)
+    assert not any(p.frozen for p in model.parameters())
+
+
+@pytest.mark.parametrize("training", [False, True])
+@pytest.mark.parametrize("method", METHODS)
+def test_mode_is_kept(lunar, method, training):
+    # New layers take over the mode of the model, so dropout of an adapter
+    # or of a LoRA branch stays off after installing it into an eval model.
+    model, x = _build("gpt"), _input("gpt")
+    model(x)
+    model.train() if training else model.eval()
+    model = _apply(model, method)
+    assert {m.training for m in model.modules()} == {training}

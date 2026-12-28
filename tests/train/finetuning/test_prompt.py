@@ -7,6 +7,7 @@ from lunarlearn.core import Tensor
 from lunarlearn.nn.layers import Embedding
 from lunarlearn.train.finetuning import PromptEmbedding, add_prompt
 from lunarlearn.train.models.nlp import BERT, GPT2
+from lunarlearn.train.models.vision.deit import DeiT
 from tests.helpers import assert_close_torch
 
 
@@ -45,3 +46,41 @@ def test_positions_and_masks(lunar, decoder):
     actual = model(x, pad_idx=0)
     assert actual.shape == (2, 6, 13)
     assert_close_torch(actual, expected)
+
+
+@pytest.mark.parametrize("distilled", [False, True])
+def test_vision_prompt_follows_special_tokens(lunar, distilled):
+    # Jia et al. (2022), VPT-shallow: [CLS, (DIST,) P, patches]. The image
+    # tokens keep their own positions, so removing the prompt rows from the
+    # encoder input gives the input of the original model.
+    model = DeiT(img_size=8, patch_size=4, n_classes=5, d_model=8, n_heads=2, n_layers=1,
+                 distillation=distilled)
+    x = Tensor(np.random.randn(2, 3, 8, 8))
+    model.eval()
+    model(x)
+    tokens = model.vit.cls_encoding(model.vit.patch_emb(x))
+    original = model.vit.pos_encoding(tokens).data.copy()
+    model = add_prompt(model, 3, 8)
+    out = model.vit.pos_encoding(tokens).data
+    prompt = [p for name, p in model.named_parameters() if name.split(".")[-1] == "emb"][0].data
+    special = 2 if distilled else 1
+    assert out.shape == (2, original.shape[1] + 3, 8)
+    np.testing.assert_array_equal(out[:, :special], original[:, :special])
+    np.testing.assert_array_equal(out[:, special:special + 3], np.broadcast_to(prompt, (2, 3, 8)))
+    np.testing.assert_array_equal(out[:, special + 3:], original[:, special:])
+
+
+def test_cached_decoding_keeps_prompt(lunar):
+    # The prefix enters the keys and values of the first cached call. Later
+    # calls pass only new tokens, so the last logits equal one full pass.
+    model = GPT2(vocab_size=13, d_model=8, n_heads=2, n_layers=2, max_len=8, keep_prob=1)
+    ids = np.array([[1, 2, 3], [4, 5, 6]])
+    model(Tensor(ids, dtype=np.int64))
+    model = add_prompt(model, 2, 8)
+    model.eval()
+    full = model(Tensor(np.column_stack((ids, [7, 8])), dtype=np.int64))
+    first, _, cache = model(Tensor(ids, dtype=np.int64), use_cache=True)
+    assert first.shape == (2, 5, 13)
+    step, _, _ = model(Tensor(np.array([[7], [8]]), dtype=np.int64), cache=cache, use_cache=True)
+    assert step.shape == (2, 1, 13)
+    assert_close_torch(step[:, -1], full.data[:, -1])

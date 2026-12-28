@@ -250,3 +250,38 @@ def test_transfer(lunar):
     for p, original in base.items():
         np.testing.assert_array_equal(p.data, original)
     assert accuracy(model, task_b) >= 0.95 * baseline
+
+
+@pytest.mark.parametrize("keep_prob", [0, -0.5, 1.5])
+def test_invalid_keep_prob(lunar, keep_prob):
+    with pytest.raises(ValueError, match="keep_prob"):
+        LoRAParameter(Parameter(np.ones((5, 3))), rank=2, keep_prob=keep_prob)
+
+
+@pytest.mark.parametrize("transposed", [True, False])
+def test_weight_norm(lunar, transposed):
+    # Weight normalization divides W + (alpha/r) BA by its norm, so the
+    # branch has no separate input that dropout could act on (D-244).
+    x = Tensor(np.random.randn(2, 4))
+    layer = Dense(3, transpose_weight=transposed, weight_norm=True, bias=False)
+    layer(x)
+    base = layer.W
+    with pytest.raises(ValueError, match="weight_norm"):
+        apply_lora(layer, rank=2, target_attributes=["W"], keep_prob=0.5)
+    assert layer.W is base and not base.frozen
+    # A factor attached by hand is rejected in the forward pass.
+    layer.W = LoRAParameter(base, rank=2, keep_prob=0.5)
+    layer.W._layer = layer
+    with pytest.raises(ValueError, match="weight_norm"):
+        layer(x)
+    layer.W = base
+    # Without branch dropout the normalized sum is used in both modes.
+    apply_lora(layer, rank=2, alpha=3, target_attributes=["W"])
+    w = layer.W
+    w.B.data[:] = np.random.randn(*w.B.shape)
+    effective = w.param.data + 1.5 * w.B.data @ w.A.data
+    effective = effective / np.linalg.norm(effective, axis=0 if transposed else 1, keepdims=True)
+    expected = x.data @ (effective if transposed else effective.T)
+    for mode in (layer.train, layer.eval):
+        mode()
+        assert_close_torch(layer(x), expected)
