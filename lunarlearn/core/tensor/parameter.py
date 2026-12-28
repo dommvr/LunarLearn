@@ -1,6 +1,6 @@
 import numpy as np
 
-from .tensor import Tensor, _check_state_shape
+from .tensor import Tensor, _check_state_array, _check_state_shape, _copy_state_grad
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 
@@ -107,14 +107,14 @@ class Parameter(Stateful):
     def _validate_state_dict(self, state, path):
         for field in ("master_data", "master_grad"):
             if field in state and not (field == "master_grad" and state[field] is None):
-                _check_state_shape(state[field], self.shape, f"{path}.{field}")
-                _check_real(state[field])
+                _check_state_array(state[field], self.master, f"{path}.{field}")
 
     def load_state_dict(self, state):
         """Restore master weights, gradients and settings from a dict on either device.
 
         Weights and non-None gradients must be real and match the master shape
-        exactly. Invalid values raise ValueError before either array is changed.
+        exactly. Both are copied in the master dtype using NumPy's same_kind
+        rule. Invalid values raise ValueError before either array is changed.
 
         Args:
             state (dict): Any subset of state_dict(), with complete snapshots
@@ -170,8 +170,7 @@ class Parameter(Stateful):
 
         # restore grad, where a saved None clears the gradient from before loading
         if "master_grad" in state:
-            grad = state["master_grad"]
-            self.master.grad = None if grad is None else backend.to_device(grad, self.master.device).copy()
+            self.master.grad = _copy_state_grad(state["master_grad"], self.master)
 
         # load submodules if present and initialized
         if "normalization" in state and self.normalization is not None:

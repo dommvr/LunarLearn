@@ -22,8 +22,8 @@ def _target(kind, dtype):
 @pytest.mark.parametrize("through_module", [False, True])
 @pytest.mark.parametrize("src,dst", [
     ("float32", "float32"),
-    pytest.param("float64", "float32", marks=pytest.mark.xfail(strict=True, reason="K-928")),
-    pytest.param("float32", "float64", marks=pytest.mark.xfail(strict=True, reason="K-928")),
+    ("float64", "float32"),
+    ("float32", "float64"),
 ])
 def test_load_state_arrays(ops_backend, kind, through_module, src, dst):
     from lunarlearn.nn import Module
@@ -54,7 +54,6 @@ def test_load_state_arrays(ops_backend, kind, through_module, src, dst):
         np.testing.assert_array_equal(_as_numpy(actual), expected.detach().numpy())
 
 
-@pytest.mark.xfail(strict=True, reason="K-929")
 @pytest.mark.parametrize("strict", [None, True, False], ids=["direct", "strict", "partial"])
 @pytest.mark.parametrize("kind,dst,src", [
     ("Tensor", "int64", "float64"),

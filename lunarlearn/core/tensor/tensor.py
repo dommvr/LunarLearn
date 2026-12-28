@@ -15,6 +15,25 @@ def _check_state_shape(value, expected, path):
         raise ValueError(f"Cannot load '{path}': expected shape {expected}, got {shape}")
 
 
+def _check_state_array(value, target, path):
+    """Validate a saved array during load planning, before any field is written."""
+    _check_state_shape(value, target.shape, path)
+    source = value.dtype if hasattr(value, "dtype") else np.asarray(value).dtype
+    # CuPy's astype has no casting argument. Check both backends with NumPy.
+    if not np.can_cast(source, target.dtype, "same_kind"):
+        raise ValueError(
+            f"Cannot load '{path}': casting {source} to {target.dtype} would lose information. "
+            "Convert the saved array first."
+        )
+
+
+def _copy_state_grad(grad, target):
+    """Restore a private gradient on the destination tensor's device."""
+    if grad is None:
+        return None
+    return backend.to_device(grad, target.device).astype(target.dtype, copy=True)
+
+
 def _check_real_list(values, dtype):
     """Reject the array of a complex list if a cast to dtype would drop its imaginary parts."""
     # A cast to bool uses both parts, as bool(1j) is True
@@ -257,17 +276,20 @@ class Tensor(Stateful):
     def _validate_state_dict(self, state, path):
         for field in ("data", "grad"):
             if field in state and not (field == "grad" and state[field] is None):
-                _check_state_shape(state[field], self.shape, f"{path}.{field}")
-        if state.get("requires_grad", self.requires_grad) and (
-            np.iscomplexobj(state.get("data")) or np.iscomplexobj(state.get("grad"))
-        ):
-            raise ValueError("Cannot load complex data or gradients into a tensor that tracks gradients.")
+                _check_state_array(state[field], self, f"{path}.{field}")
+        if state.get("requires_grad", self.requires_grad) and self.dtype.kind == "c":
+            raise ValueError(f"Cannot enable gradients for complex tensor '{path}' of dtype {self.dtype}.")
 
     def load_state_dict(self, state):
         """Restore data, gradient and tracking flag from a dict on either device.
 
-        Data and non-None gradients must match the tensor shape exactly.
-        A shape mismatch or complex autograd state raises ValueError before any write.
+        Args:
+            state (dict): Any subset of state_dict(). Data and non-None gradients
+                are copied in the destination dtype. A None gradient clears it.
+
+        Raises:
+            ValueError: Before any write if shapes differ, a cast violates NumPy's
+                same_kind rule or a complex tensor would track gradients.
         """
         self._validate_state_dict(state, "Tensor")
         self._apply_state_dict(state)
@@ -277,8 +299,7 @@ class Tensor(Stateful):
             self.data[...] = backend.to_device(state["data"], self.device)
         if "grad" in state:
             # A saved None clears the gradient from before loading
-            grad = state["grad"]
-            self.grad = None if grad is None else backend.to_device(grad, self.device).copy()
+            self.grad = _copy_state_grad(state["grad"], self)
         if "requires_grad" in state:
             self.requires_grad = state["requires_grad"]
 
