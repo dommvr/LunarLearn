@@ -39,6 +39,26 @@ def test_tensor_creation(lunar, data, dtype, torch_dtype):
     assert_close_torch(actual, expected)
 
 
+@pytest.mark.parametrize("dtype", [">f4", ">i8", ">c8"])
+@pytest.mark.parametrize("explicit", [False, pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-852"))])
+def test_tensor_foreign_byte_order(ops_backend, dtype, explicit):
+    from lunarlearn.core import Tensor
+
+    values = [[1 + 2j, -7j]] if dtype == ">c8" else [[1, -7]]
+    source = np.array(values, dtype=dtype)
+    original = source.tobytes()
+    native = source.astype(source.dtype.newbyteorder("="))
+    # The default real dtype discards imaginary parts, just as for native arrays.
+    actual = Tensor(source, dtype=source.dtype if explicit else None)
+    expected = native if explicit else native.real.astype(ops_backend.DTYPE)
+    assert source.tobytes() == original
+    assert source.dtype == np.dtype(dtype)
+    assert actual.device == ops_backend.get_device()
+    assert actual.dtype.isnative
+    assert actual.dtype == expected.dtype
+    np.testing.assert_array_equal(actual.numpy(), expected)
+
+
 @pytest.mark.parametrize(
     "value,dtype,error",
     [(300, "uint8", OverflowError), (2**40, "int32", OverflowError), (1 + 2j, "float64", TypeError)],
