@@ -547,6 +547,7 @@ Wyniki sondy, liczby parametrów i pomiary opisuje STATUS.md („Punkt kontrolny
 | F7.15 | T, N | Faster R-CNN: kotwice, RPN, `RoIAlign` z gradientem, inferencja (trening w F8) | wzór RoIAlign, ręczne ramki, gradient numeryczny | K-892, K-893 | Codex · high, C: Claude Code · high |
 | F7.15a | T+N | Faster R-CNN: `RoIAlign` zgodny z kotwicami, bez ramek o zerowym polu, położenia próbek w precyzji głównej, przycinanie do W i H (D-242) | funkcja liniowa położenia, `grid_sample`, ręczne ramki, float32 bez `autocast` | K-970–K-974, Z-289 | Codex · high |
 | F7.16 | T, N | Finetuning: LoRA, BitFit, adaptery, prompty. Pomiar kroku z zamrożonym trzonem (D-126) | wzór LoRA, torch, niezmienność zamrożonych wag | K-898–K-900, K-923, K-925, K-975–K-981, Z-184, Z-290 | Codex · high, C: Claude Code · high |
+| F7.16a | T+N | Finetuning: LoRA na zwykłych macierzach `W` w modelach z normami i splotami, `generate` z promptem, docstringi odstępstw od publikacji (D-247) | lista macierzy 2D z modelu, pętla zachłanna przez forward wrappera, publikacje | K-982, K-983, Z-292, Z-293 | Codex · high |
 | F7.17 | T+N | CLIP, DINO, `ConvLSTMClassifier`, skrypty `examples/train_*.py` | torch, wzory z publikacji | K-026, K-904, K-905, K-931, Z-265 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F7.18 | R | Punkt kontrolny F7 → rozpisanie F8 | | | Claude Code · xhigh, pod RTX 4090 |
 
@@ -2094,6 +2095,33 @@ Oprócz punktów szablonu sprawdź:
 4. Powtórz pomiar D-126 na jednym modelu i oceń rekomendację.
 ```
 
+#### F7.16a — finetuning: LoRA na `W`, `generate` z promptem i docstringi (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F7.16a (typ T+N, małe). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F7” w §6 oraz w docs/STATUS.md D-126, D-203 (pkt 4–6), D-243–D-245, D-247, K-982, K-983, Z-292, Z-293 i „Przegląd F7.16 i F7.16N”. Wymaga F7.16N-C.
+Zakres testów: tests/train/finetuning/. Zakres naprawy: lunarlearn/train/finetuning/. Bez zmian w `nn/`, `core/`, `amp/`, `Trainer`, `FreezeManager` i modelach zoo.
+Nie zmieniaj inicjalizacji czynników LoRA ani wyników przy tym samym ziarnie (D-247 pkt 3).
+
+COMMIT 1 — testy (xfail z numerem K). Możesz przy tym usunąć nieaktualne komentarze o K w `test_finetuning.py:81` i `:144` oraz `test_lora.py:175`.
+1. K-982: `apply_lora(..., target_attributes=["W"])` na GPT-2, LLaMA (GQA), BERT, ViT i ResNet-18 (małe rozmiary jak w „Przeglądzie F7.16 i F7.16N”, ResNet na 32×32) po jednym forwardzie.
+   Wyrocznia: przed nałożeniem wypisz z `named_parameters()` parametry o nazwie kończącej się na `W` z dokładnie dwiema osiami, bez powtórzeń tego samego obiektu. Czynniki A i B powstają dokładnie dla nich (wspólna waga embeddingu i głowicy ma jedną parę). Wektory w normach i tensory splotów zostają zwykłymi zamrożonymi parametrami.
+   W `eval()` wynik bitowo jak przed nałożeniem, a po jednym kroku Adama zmieniają się tylko A i B. Nazwy bez żadnej macierzy 2D (np. tylko normy) → ValueError z listą nazw. `LoRAParameter` zbudowany wprost na wektorze nadal daje ValueError.
+2. K-983: `model = add_prompt(GPT2 albo LLaMA, 2, d)` ma `generate` z podpisem jak w `_DecoderLM.generate`. Wynik zachłanny (N, T + nowe), bez miejsc promptu, z `use_cache=True` i `False` równy pętli: argmax ostatniego logitu z `model(tokens)` (forward wrappera, sprawdzony w `test_positions_and_masks`), dopisanie tokenu, powtórzenie.
+   Zmiana P zmienia wynik (ten sam test z innym P). T + n_tokens + max_new_tokens > max_len → ValueError. `model.model.generate(...)` i `model.model(ids)` bez wrappera → RuntimeError z radą, żeby użyć modelu zwróconego przez `add_prompt`. BERT po `add_prompt` działa jak dotąd.
+3. Docstringi (D-247 pkt 2 i 3) nie mają testów.
+
+COMMIT 2 — naprawa.
+- K-982: `apply_lora` pomija dopasowane po nazwie parametry, które nie są macierzą 2D, a ValueError zgłasza tylko wtedy, gdy nie trafi żadna macierz. Bez dopasowania po ścieżkach modułów.
+- K-983: `_PromptedModel.generate` używa `_check_ids` i `_generate` z `train/models/nlp/_generation.py` z własnym krokiem. Wywołanie bez cache dostaje miejsca na prompt jak `forward`, wywołanie z cache przechodzi bez zmian, a wynik nie zawiera miejsc promptu. Limit `max_len` obejmuje n_tokens.
+  Wrapper oznacza każde swoje wywołanie, także z cache, a `_MaskedPrompt` wywołany poza wrapperem zgłasza RuntimeError zamiast cicho pomijać prompt. Jeśli `_generate` wymaga do tego zmiany poza `train/finetuning/`, zatrzymaj się i opisz warianty.
+- Docstringi (Z-292, Z-293, D-247): `apply_lora`, `apply_bitfit`, `add_adapter` i `add_prompt` mówią, że głowica zadania zostaje zamrożona, choć BitFit, Houlsby i VPT ją uczą, i jak ją odmrozić (`model.<głowica>.unfreeze()`). Adapter mówi, że Houlsby uczy też LayerNorm, a tu wariant jest równoległy (D-243).
+  `add_prompt` mówi, że w BERT pozycja 0 (głowica NSP, pooling CLS) to pierwszy wektor promptu, jak w PEFT, a w ViT prompt stoi za tokenami specjalnymi. `apply_lora` i metody zamrażające mówią, że `FreezeManager` z `freeze_until` albo `unfreeze_at` na module po metodzie odmraża także wagi bazowe.
+  `LoRAParameter` opisuje role czynników: w układzie (wyjście, wejście) losowy A działa na wejście, a zerowy B daje wyjście jak u Hu i in.; w układzie (wejście, wyjście), czyli w attention i `Dense(transpose_weight=True)`, zerowy B działa na wejście, a losowy A daje wyjście. Wynik na starcie i rząd poprawki są te same.
+Kontrola czułości: brak pominięcia wektorów i splotów, pominięta jedna z macierzy 2D, osobna para dla wspólnej wagi, prompt pominięty w pierwszym kroku `generate`, prompt wstawiany drugi raz w kroku z cache, limit `max_len` bez n_tokens, miejsca promptu w wyniku `generate`, ciche wywołanie `_MaskedPrompt` poza wrapperem.
+```
+
 #### F7.17 — CLIP, DINO, ConvLSTM i skrypty `examples/` (T+N)
 
 **Agent · effort:** Codex · high
@@ -2388,3 +2416,4 @@ Commit: "W{n}: ...".
 | 2026-12-27 | F7.15N-C: Z-289. Nowe F7.15a (T+N) między F7.15N a F7.16: `RoIAlign` zgodny z kotwicami (K-970), bez pustych ramek (K-971), położenia próbek poza float16 (K-972), docstringi (K-973), przycinanie do W i H (K-974). Trening Faster R-CNN w F8 wymaga F7.15a. | Właściciel przyjął Z-289 (D-242), także zmianę oczekiwanych wartości w wymienionych testach F7.15. Błędne położenie próbek i puste ramki psułyby trening w F8. |
 | 2026-12-28 | F7.16: Z-290. Zakres F7.16N obejmuje też `forward` w `nn/layers/dense.py`, tylko dla dropoutu LoRA (K-980), oraz K-975–K-981 z xfaili F7.16. Bez nowych zadań i zmian kolejności. | Właściciel przyjął Z-290 (D-244). `Dense` używa scalonej wagi z `to_compute()`, które nie zna wejścia, więc bez zmiany warstwy dropout gałęzi BA nie może działać. |
 | 2026-12-28 | F7.16N: Z-291. W szkicu F8 zadanie T+N w rdzeniu: pomijanie gradientu zamrożonych wag z zachowaniem kontraktu D-126, po małym T+N dla rdzenia. Prompt F7.18 rozpisuje je zamiast rozstrzygać D-126. F7 bez zmian. | Właściciel przyjął Z-291 (D-246). Pomiar F7.16N: krok krótszy o 18–22% dla GPT-2 z LoRA i o 44–59% dla ResNet-18 z uczoną głowicą. |
+| 2026-12-28 | F7.16N-C: Z-292 i Z-293. Nowe F7.16a (T+N) między F7.16N-C a F7.17: LoRA na macierzach `W` w modelach z normami i splotami (K-982), `generate` w modelu po `add_prompt` i błąd zamiast cichego pominięcia promptu (K-983), docstringi odstępstw od publikacji i ról czynników LoRA. | Właściciel przyjął rekomendacje Z-292 i Z-293 (wariant 1, D-247). LoRA na `W` pada dziś na każdym modelu zoo, a `generate` po cichu pomija prompt. |
