@@ -20,10 +20,7 @@ class GRU(RecurrentBase):
 
     Args:
         hidden_size (int): Number of hidden units in the GRU cell.
-        return_sequences (bool, optional): If True, returns the full sequence of
-            hidden states (shape: `(batch, timesteps, hidden_size)`).
-            If False, returns only the last hidden state (shape: `(batch, hidden_size)`).
-            Defaults to False.
+        return_sequences (bool): Return all steps instead of terminal states (default False).
         activation (str, optional): Activation function used in candidate hidden state.
             Typically `"tanh"`. Defaults to `"tanh"`.
         w_init (str, optional): Weight initialization strategy (e.g. `"xavier"`, `"he"`, `"uniform"`).
@@ -40,15 +37,40 @@ class GRU(RecurrentBase):
         zero_bias (bool): Initialize ordinary biases to zero (default True).
         bias (bool): Include bias parameters (default True).
 
+        bidirectional (bool): Process both directions with independent weights
+            and recurrent dropout masks (default False).
+
+    For x shaped (B, T, F), each direction applies the same GRUCell equations
+    in its own time order. Following Schuster and Paliwal (1997), the two
+    directions use separate recurrences. We concatenate their hidden states:
+    y[t] = concat(h_forward[t], h_reverse[t]) or, for terminal output,
+    y = concat(h_forward[T-1], h_reverse[0]). All T steps include any padding.
+    Unlike torch.nn.GRU, reset precedes the recurrent product and z weights
+    the candidate: h = (1-z)*h_prev + z*candidate.
+
     Returns:
-        Tensor: Output tensor of shape:
-            - `(batch, timesteps, hidden_size)` if `return_sequences=True`
-            - `(batch, hidden_size)` otherwise
+        Tensor of shape (B, T, D*H) or (B, D*H), where H is hidden_size and
+        D is 1 or 2. With return_state=True, also return h,
+        shaped like initial_state: (B, H) or (2, B, H), forward then reverse.
+
+    Raises:
+        ValueError: For stateful bidirectional use, invalid initial state shape
+            or recurrent_keep_prob outside (0, 1].
+
+    Example:
+        >>> from lunarlearn.core import ops
+        >>> layer = GRU(8, bidirectional=True)
+        >>> y, h = layer(ops.zeros((3, 5, 4)), return_state=True)
+        >>> y.shape, h.shape
+        ((3, 16), (2, 3, 8))
     """
     def __init__(self, hidden_size, return_sequences=False,
                  activation="tanh", w_init="auto", uniform=False, gain=1,
-                 stateful=False, recurrent_keep_prob=1.0, zero_bias=True, bias=True):
-        cell = GRUCell(hidden_size, activation, w_init, uniform, gain,
-                       zero_bias=zero_bias, bias=bias)
-        super().__init__(cell, hidden_size, return_sequences,
-                         stateful=stateful, recurrent_keep_prob=recurrent_keep_prob)
+                 stateful=False, recurrent_keep_prob=1.0, zero_bias=True, bias=True,
+                 bidirectional=False):
+        options = dict(zero_bias=zero_bias, bias=bias)
+        args = (hidden_size, activation, w_init, uniform, gain)
+        cell = GRUCell(*args, **options)
+        reverse = GRUCell(*args, **options) if bidirectional else None
+        super().__init__(cell, hidden_size, return_sequences, stateful=stateful,
+                         recurrent_keep_prob=recurrent_keep_prob, cell_reverse=reverse)
