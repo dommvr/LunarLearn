@@ -2167,13 +2167,17 @@ Oprócz punktów szablonu sprawdź:
 Punkt kontrolny po fazie F7 (zadanie F7.18). Szablon: docs/PLAN.md §5.5 — obowiązuje w całości.
 Typ R: nie edytuj kodu biblioteki ani testów. Pod RTX 4090 tworzy i zatrzymuje właściciel (AGENTS.md §4.1, D-090).
 
+Kolejność (polecenie właściciela): zacznij od pomiaru czasu zestawu CPU, opisanego niżej, na wolnym komputerze. Przed nim wolno tylko odczytać stan poda przez MCP i uruchomić `remote_gpu.py check`.
+Nie uruchamiaj wcześniej `run`, `start`, `setup` ani sond. Po pomiarze i ewentualnych powtórkach napisz właścicielowi krótko, że pomiar CPU się skończył i może korzystać z komputera.
+Potem przejdź do przebiegów na podzie i reszty zadania. Pełnej kontroli nie powtarzaj: `check.py full` z F7.17 przeszedł na tym samym kodzie (`a990acd`, potwierdź to w STATUS.md).
+
 Dodatkowo:
 - sprawdź kryterium fazy F7 (§4) i D-203: każda publiczna klasa i funkcja z `lunarlearn.train.models`, `lunarlearn.train.finetuning` i `lunarlearn.nn.gans` uruchomiona na CPU i GPU własnym skryptem poza repo, wynik jako tabela (konstrukcja, forward, gradienty, krok, zapis i odczyt, liczba parametrów). Protokół sondy opisuje „Punkt kontrolny F6” w STATUS.md;
 - sprawdź, czy K-026, K-035, K-233, K-255, K-256, K-269, K-304, K-417, K-470, K-490–K-494, K-502–K-504, K-525, K-527, K-528, K-546, K-648, K-694–K-696, K-887–K-910 i nowe K z F7 (K-911 i dalsze, w tym K-938 i K-939) są zamknięte albo mają zadanie w F8, a D-103, D-106, D-107, D-152, część F7 z D-176, D-203 i D-204 wdrożone i opisane;
 - na podzie: pełne `pytest -m gpu`, M2 i M3 oraz modele L3 (ResNet-18, mały GPT-2, U-Net, DDPM 2D, GAN, LoRA) na innym ziarnie niż w testach. Najpierw `setup`, jeśli brakuje pakietu z extra `dev` (Z-276).
   Zestaw GPU można podzielić na rozłączne katalogi i uruchomić obok siebie (w F7.10 cztery części w ok. 5 min). Pomiary czasu rób na wolnej karcie. ResNet-18 trenuj z 2 epokami rozgrzewki i cosine co krok (F7.10: 91,86%, bez rozgrzewki 88,66% i 90,19%);
 - oceń, czy kontrakt D-203 i krótki punkt kontrolny F7.10 ograniczyły liczbę zadań „a”, i które opcjonalne przeglądy C pominięto;
-- sprawdź czasy z `python scripts/check.py full --sequential` (zestaw „CPU”: limit 120 s, D-230) i zwykłego `pytest`. Gdy zestaw CPU przekroczy 120 s, powtórz go osobno dwa razy bez innych obciążeń i oceń medianę.
+- sprawdź czasy zestawu CPU `pytest -n 4 --dist loadfile` (limit 120 s, D-230) i zwykłego `pytest`, oba na wolnym komputerze, zamiast `check.py full --sequential`. Gdy zestaw CPU przekroczy 120 s, powtórz go osobno dwa razy bez innych obciążeń i oceń medianę.
   Jeśli mediana przekracza limit, zmierz bezczynność czterech procesów na końcu przebiegu i dopiero na tej podstawie zaproponuj podział długich plików (`test_config`, `test_generate`, `test_ops_b`). Podział zmienia ID testów. Sumę czasów testów podaj tylko diagnostycznie;
 - rozstrzygnij na podstawie pomiarów z F7.10 zakres [PLAN] kerneli CUDA (Z-184). Pomijanie gradientu zamrożonych wag jest już w szkicu F8 (Z-291, D-246), rozpisz je jako zadanie T+N. Z F7.10: łodyga 7×7 to poniżej 1% kroku, a im2col i col2im 3×3 od 5% do 17%. Zmierz ponownie modele z konwolucją grupową po F7.10a;
 - rozpisz F8 (nowe funkcje) na podstawie szkicu z §4 i backlogu z STATUS.md §7: tabela i sekcja „Faza F8” w §6 z promptami T, N, F i `<ID>-C`, zadania [PLAN] jako P + E, na końcu punkt kontrolny F8. Zaproponuj podział, jeśli faza wychodzi większa niż ok. 20 zadań.
