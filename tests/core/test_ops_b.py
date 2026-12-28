@@ -555,6 +555,11 @@ def test_scatter_repeated_forward(ops_backend, repeated_scatter_args):
     assert_close_torch(actual, expected, rtol=0, atol=0)
 
 
+@pytest.mark.parametrize(
+    "ops_backend",
+    [pytest.param("cpu", marks=pytest.mark.slow), pytest.param("gpu", marks=pytest.mark.gpu)],
+    indirect=True,
+)
 def test_scatter_repeated_large_forward(ops_backend):
     from lunarlearn.core.tensor import ops
 

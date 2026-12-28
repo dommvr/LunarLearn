@@ -51,6 +51,37 @@ def test_ssh_command(client, executable, directory, tmp_path, monkeypatch):
     assert f"userknownhostsfile {expected}" in lines
 
 
+@pytest.mark.parametrize("available", [True, False])
+def test_check_host_cpu(available, tmp_path, monkeypatch):
+    bash = _bash()
+    if bash is None:
+        pytest.skip("bash is not installed")
+
+    if available:
+        (tmp_path / "cpuinfo").write_text(
+            "processor : 0\nmodel name\t: AMD EPYC 7352\nprocessor : 1\nmodel name : second CPU\n"
+        )
+    monkeypatch.setattr(remote_gpu, "load_state", lambda: {})
+    monkeypatch.setattr(remote_gpu, "env_prelude", lambda: "set -euo pipefail\n")
+    scripts = []
+    monkeypatch.setattr(remote_gpu, "ssh", lambda script: scripts.append(script) or 0)
+    assert remote_gpu.cmd_check() == 0
+
+    # Run the check locally with stand-ins for the other pod diagnostics.
+    stubs = """
+nvidia-smi() { echo GPU; }
+python() { echo versions; }
+df() { echo disk; }
+"""
+    stubs += "nproc() { echo 13; }\n" if available else "nproc() { return 1; }\n"
+    script = scripts[0].replace("/proc/cpuinfo", "cpuinfo")
+    result = subprocess.run([bash, "-c", stubs + script], cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    expected = "AMD EPYC 7352 | nproc: 13" if available else "unknown | nproc: unknown"
+    assert f"model name: {expected}" in result.stdout.splitlines()
+    assert "versions" in result.stdout.splitlines()
+
+
 def _bash():
     if os.name != "nt":
         return shutil.which("bash")

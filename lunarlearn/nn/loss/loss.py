@@ -1,4 +1,3 @@
-import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor, ops
 
 
@@ -158,6 +157,8 @@ class CrossEntropy(BaseLoss):
             probability that is divided evenly among all classes. Defaults to 0.
 
     Raises:
+        TypeError: If a non-None ``ignore_index`` is not a single integer
+            or is a boolean. The constructor stores valid integers as Python ints.
         ValueError: If ``label_smoothing`` is outside [0, 1].
 
     Example:
@@ -187,7 +188,7 @@ class CrossEntropy(BaseLoss):
             raise ValueError(f"Expected 0 <= label_smoothing <= 1, got {label_smoothing}")
         self.axis = axis
         self.eps = eps
-        self.ignore_index = ignore_index
+        self.ignore_index = ops._integer(ignore_index, "ignore_index")
         self.label_smoothing = label_smoothing
 
     def forward(self, predictions: Tensor, targets: Tensor) -> Tensor:
@@ -466,6 +467,45 @@ class Triplet(BaseLoss):
 
 
 class YOLOLoss(BaseLoss):
+    """Sum per-scale means for YOLOv3 (Redmon and Farhadi, 2018).
+
+    This variant uses mean 1 - IoU for localization and independent binary
+    cross-entropies on logits. All anchors contribute to objectness. Only
+    positives contribute to localization and classification. IoU uses
+    unclipped predictions so oversized boxes can shrink. Keep annotations
+    inside the image. Targets are clipped, so a prediction matching an
+    out-of-bounds annotation cannot reach IoU 1 against its clipped target.
+    Under autocast the loss runs in master precision.
+
+    The return value is a tuple, so use a custom loop instead of Trainer.
+    For (image, boxes) NumPy samples and a model returning a list of maps::
+
+        import numpy as np
+        from lunarlearn.data.dataloader import DataLoader
+        from lunarlearn.train.models.detection.utils import build_targets_per_scale
+
+        settings = anchors_per_scale, strides, num_classes, img_size
+        loss = YOLOLoss(*settings)
+
+        def collate_fn(batch):
+            images, boxes = zip(*batch, strict=True)
+            return np.stack(images), build_targets_per_scale(boxes, *settings)
+
+        for images, targets in DataLoader(dataset, batch_size=2, collate_fn=collate_fn):
+            model.zero_grad()
+            total, *_ = loss(model(images), targets)
+            total.backward()
+            optimizer.step(model.parameters(with_layer=True))
+
+    Args:
+        anchors_per_scale (sequence): Pixel widths and heights (A, 2) per scale.
+        strides (sequence of int): Grid spacing per scale in pixels.
+        num_classes (int): Number of classes C.
+        img_size (tuple): Image height and width in pixels.
+        lambda_box, lambda_obj, lambda_cls (float): Weights of localization,
+            objectness and classification respectively (default 1 each).
+    """
+
     def __init__(self,
                  anchors_per_scale,
                  strides,
@@ -474,11 +514,6 @@ class YOLOLoss(BaseLoss):
                  lambda_box=1.0,
                  lambda_obj=1.0,
                  lambda_cls=1.0):
-        """
-        anchors_per_scale: list of len S, each (A,2)
-        strides: list of len S (8,16,32)
-        img_size: (img_h, img_w)
-        """
         self.anchors_per_scale = anchors_per_scale
         self.strides = strides
         self.num_classes = num_classes
@@ -489,75 +524,52 @@ class YOLOLoss(BaseLoss):
         self.lambda_cls = lambda_cls
 
     def forward(self, preds: list[Tensor], targets_per_scale: list[Tensor]):
+        """Return the weighted total and unweighted box, object and class scalars.
+
+        Args:
+            preds: Raw maps (B, A*(5+C), H, W) in anchor order.
+            targets_per_scale: Encoded tensors (B, A, H, W, 5+C) containing
+                objectness, pixel xyxy and one-hot classes. Convert variable
+                length annotations with build_targets_per_scale first.
+
+        Raises:
+            ValueError: If the number of scales is zero or inconsistent.
         """
-        preds: list of length S, each (B, A*(5+C), H, W)
-        targets_per_scale: list of length S, each (B, A, H, W, 5+C)
-            [..., 0]   = obj (0/1)
-            [..., 1:5] = gt box (x1,y1,x2,y2) in pixels
-            [..., 5:]  = class one-hot
-        """
-        from lunarlearn.train.models.detection.utils import yolo_decode
-        total_box_loss = 0.0
-        total_obj_loss = 0.0
-        total_cls_loss = 0.0
+        from lunarlearn.amp import amp
+        from lunarlearn.core.backend import backend
 
-        for s, pred in enumerate(preds):
-            anchors = self.anchors_per_scale[s]
-            stride = self.strides[s]
-            targets = targets_per_scale[s]  # (B, A, H, W, 5+C)
+        # Keep the cast in the graph. The loss scale can exceed the half range
+        # before the per-cell means reduce its contribution to each gradient.
+        if amp.STATE.enabled:
+            preds = amp._walk_and_cast(preds, backend.DTYPE, {})
+        with amp._suspend_casting():
+            return self._loss(preds, targets_per_scale)
 
-            B, A, H, W, _ = targets.shape
+    def _loss(self, preds, targets_per_scale):
+        from lunarlearn.train.models.detection.utils import _decode_logits
 
-            # decode predictions
-            boxes_pred, obj_pred, cls_pred = yolo_decode(
-                pred,
-                anchors=anchors,
-                num_classes=self.num_classes,
-                stride=stride,
-                img_size=self.img_size
-            )  # boxes_pred: (B, AHW, 4), obj_pred: (B, AHW), cls_pred: (B, AHW, C)
+        if not preds or not (len(preds) == len(targets_per_scale) == len(self.anchors_per_scale) == len(self.strides)):
+            raise ValueError("Provide one prediction, target, anchor group and stride per scale")
+        total_box_loss = total_obj_loss = total_cls_loss = 0.0
+        for pred, targets, anchors, stride in zip(
+            preds, targets_per_scale, self.anchors_per_scale, self.strides, strict=True
+        ):
+            boxes, obj, cls = _decode_logits(pred, anchors, self.num_classes, stride)
+            flat = targets.reshape(targets.shape[0], -1, 5 + self.num_classes)
+            obj_true = flat[..., 0]
+            total_obj_loss += ops.binary_cross_entropy_with_logits(obj, obj_true)
 
-            # flatten targets to match
-            targets_flat = targets.reshape(B, A * H * W, 5 + self.num_classes)
-            obj_true = targets_flat[..., 0]              # (B, N)
-            box_true = targets_flat[..., 1:5]           # (B, N, 4)
-            cls_true = targets_flat[..., 5:]            # (B, N, C)
-
-            # objectness mask
-            pos_mask = obj_true > 0.5                   # (B, N)
-
-            # --- Box loss (IoU over positives only) ---
-            if bool(pos_mask.any()):
-                boxes_pred_pos = boxes_pred[pos_mask]
-                box_true_pos = box_true[pos_mask]
-                box_loss = ops.iou_loss(boxes_pred_pos, box_true_pos)
+            positive = obj_true.data > 0.5
+            if positive.any():
+                total_box_loss += ops.iou_loss(boxes[positive], flat[..., 1:5][positive]).mean()
+                total_cls_loss += ops.binary_cross_entropy_with_logits(cls[positive], flat[..., 5:][positive])
             else:
-                box_loss = Tensor(0.0)
-
-            # --- Objectness loss (BCE over all cells) ---
-            # cast types properly
-            obj_true_float = obj_true.astype(backend.DTYPE)
-            obj_pred_tensor = obj_pred  # already sigmoid outputs
-            obj_loss = ops.binary_cross_entropy(obj_pred_tensor, obj_true_float)
-
-            # --- Class loss (BCE over positives only, multi-label-style) ---
-            if bool(pos_mask.any()):
-                cls_pred_pos = cls_pred[pos_mask]       # (N_pos, C)
-                cls_true_pos = cls_true[pos_mask]       # (N_pos, C), one-hot
-                cls_loss = ops.binary_cross_entropy(cls_pred_pos, cls_true_pos.astype(backend.DTYPE))
-            else:
-                cls_loss = Tensor(0.0)
-
-            total_box_loss += box_loss
-            total_obj_loss += obj_loss
-            total_cls_loss += cls_loss
+                # The mean of an empty set is undefined. This scale contributes zero.
+                zero = Tensor(0.0, device=pred.device, dtype=pred.dtype)
+                total_box_loss += zero
+                total_cls_loss += zero
 
         total_loss = (self.lambda_box * total_box_loss +
                       self.lambda_obj * total_obj_loss +
                       self.lambda_cls * total_cls_loss)
-
-        total_loss.grad_fn = "yolo_loss"
-        total_box_loss.grad_fn = "yolo_loss"
-        total_obj_loss.grad_fn = "yolo_loss"
-        total_cls_loss.grad_fn = "yolo_loss"
         return total_loss, total_box_loss, total_obj_loss, total_cls_loss

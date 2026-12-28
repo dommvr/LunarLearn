@@ -7,9 +7,12 @@ from torch import nn
 
 from lunarlearn.core import Tensor
 from lunarlearn.core.backend import backend
+from lunarlearn.nn.layers import LayerNorm, RMSNorm
 from lunarlearn.nn.transformer import DecoderBlock, EncoderBlock, FeedForward, MultiHeadAttention
+from lunarlearn.nn.transformer.attention import CausalScaledDotProductAttention
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
+from tests.train.models.zoo_checks import waiting_layers
 
 
 @pytest.fixture
@@ -208,7 +211,6 @@ def test_decoder_cache(lunar, mode):
 def test_custom_branches(lunar):
     from functools import partial
 
-    from lunarlearn.nn.layers import LayerNorm
     from lunarlearn.nn.transformer.attention import FlashAttentionLike
 
     layer = DecoderBlock(8, 2, n_kv_heads=1, att1_keep_prob=0.8, att2_keep_prob=0.7,
@@ -240,3 +242,36 @@ def test_block_relative_max_len(lunar, block, max_len, width):
         assert layer.cross_attn.attention.rel_bias is None
         mha = layer.self_attn
     assert mha.attention.rel_bias.shape == (2, width)
+
+
+@pytest.mark.parametrize("position", ["pre", "post"])
+@pytest.mark.parametrize("padded", [False, True])
+def test_causal_kernel_cross_attention(device, position, padded):
+    # The kernel hides later target positions. The source is known in full, so
+    # only its padding is hidden (Vaswani et al., 2017).
+    layer = DecoderBlock(8, 2, ff_layer1_nodes=13, ff_layer2_nodes=8, norm_position=position,
+                         attention=CausalScaledDotProductAttention)
+    x = Tensor(np.random.randn(2, 4, 8), requires_grad=True)
+    memory = Tensor(np.random.randn(2, 6, 8), requires_grad=True)
+    keep = np.array([[1, 1, 1, 1, 0, 0], [1, 1, 0, 1, 1, 1]], dtype=bool)
+    mask = (None, Tensor(keep[:, None, None])) if padded else None
+    out, attn, _ = layer(x, mask=mask, context=memory, return_attn=True)
+    pairs = [(x, to_torch(x, requires_grad=True)), (memory, to_torch(memory, requires_grad=True))]
+    ref = _torch_block(layer, position == "pre", 1., pairs, decoder=True)
+    blocked = torch.ones(4, 4, dtype=torch.bool).triu(1)
+    expected = ref(pairs[0][1], pairs[1][1], tgt_mask=blocked,
+                   memory_key_padding_mask=torch.from_numpy(~keep) if padded else None)
+    assert not np.triu(attn["self"].numpy(), 1).any()
+    _check(out, expected, pairs, layer)
+
+
+@pytest.mark.parametrize("cross", [True, False])
+@pytest.mark.parametrize("position", ["pre", "post"])
+@pytest.mark.parametrize("norm", [LayerNorm, RMSNorm])
+@pytest.mark.parametrize("mode", [None, "rotary", "alibi", "relative"])
+def test_decoder_without_unused_layers(lunar, cross, position, norm, mode):
+    layer = DecoderBlock(8, 2, pos_mode=mode, ff_layer1_nodes=13, ff_layer2_nodes=8, norm=norm,
+                         norm_position=position, use_cross_attn=cross)
+    layer(Tensor(np.random.randn(2, 4, 8)), context=Tensor(np.random.randn(2, 6, 8)) if cross else None)
+    assert waiting_layers(layer) == []
+    assert (layer.cross_attn is not None) == (layer.norm2 is not None) == cross

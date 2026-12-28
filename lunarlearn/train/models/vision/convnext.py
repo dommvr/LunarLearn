@@ -1,3 +1,5 @@
+from numbers import Integral, Real
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn import Module, ModuleList
 from lunarlearn.nn.layers import BaseLayer, Conv2D, LayerNorm, DropPath, Dense, Dropout, GlobalAveragePool2D
@@ -6,6 +8,23 @@ from lunarlearn.core import Tensor, Parameter
 
 
 class ConvNeXtBlock(BaseLayer):
+    """Apply a residual ConvNeXt block (Liu et al., 2022).
+
+    A depthwise 7x7 filter and channel normalization feed two pointwise
+    projections with a 4x expansion. Return x + DropPath(gamma * F(x)).
+    LayerScale has one weight per channel, broadcast across batch and space.
+
+    Args:
+        dim (int): Channel count in the input and output (N, dim, H, W).
+        layer_scale_init_value (float or None): Initial gamma (default 1e-6).
+            None or a nonpositive value disables scaling.
+        keep_prob (float): Residual branch survival probability (default 1).
+        activation (str): Hidden activation (default "gelu", tanh approximation).
+
+    Raises:
+        ValueError: For an invalid channel count or survival probability.
+    """
+
     def __init__(self,
                  dim,
                  layer_scale_init_value=1e-06,
@@ -23,7 +42,7 @@ class ConvNeXtBlock(BaseLayer):
                               strides=1,
                               padding="same",
                               groups=dim,
-                              bias=False)
+                              bias=True)
         self.dw_norm = LayerNorm(epsilon=1e-6, axis=(1,))
 
         # Pointwise conv "MLP": dim -> 4*dim -> dim
@@ -42,12 +61,15 @@ class ConvNeXtBlock(BaseLayer):
         if layer_scale_init_value is not None and layer_scale_init_value > 0.0:
             gamma = layer_scale_init_value * xp.ones((1, dim, 1, 1), dtype=backend.DTYPE)
             self.gamma = Parameter(gamma, requires_grad=True)
+            # Broadcast axes do not turn the channel vector into a matrix (D-111).
+            self.gamma.unit_axes = ()
         else:
             self.gamma = None
 
         self.drop_path = DropPath(keep_prob)
 
     def forward(self, x: Tensor) -> Tensor:
+        """Return an NCHW tensor of the same shape as x."""
         identity = x
 
         # Depthwise
@@ -71,6 +93,15 @@ class ConvNeXtBlock(BaseLayer):
     
 
 class ConvNeXtDownsample(BaseLayer):
+    """Normalize channels and halve spatial resolution (Liu et al., 2022).
+
+    Args:
+        out_channels (int): Filters in the 2x2 stride-2 projection.
+
+    Raises:
+        ValueError: If out_channels is not a positive integer.
+    """
+
     def __init__(self, out_channels):
         super().__init__(trainable=True)
 
@@ -82,11 +113,39 @@ class ConvNeXtDownsample(BaseLayer):
                            bias=True)
         
     def forward(self, x: Tensor) -> Tensor:
+        """Map (N, C, H, W) to (N, out_channels, H // 2, W // 2)."""
         x = self.norm(x)
         x = self.conv(x)
         return x
     
 class ConvNeXt(Module):
+    """Classify images with four ConvNeXt stages (Liu et al., 2022).
+
+    The stem uses nonoverlapping 4x4 patches. Three stride-2 projections
+    give a total stride of 32. This head normalizes each location before
+    global averaging and applies dropout before the linear classifier.
+    Input (N, C, H, W) with H, W >= 32 maps to (N, num_classes).
+
+    Args:
+        in_channels (int): Nominal input width (default 3). The lazy stem
+            infers its actual width from the first input.
+        num_classes (int): Output width (default 1000).
+        depths (sequence of int): Blocks per stage (default (3, 3, 9, 3)).
+        dims (sequence of int): Widths (default (96, 192, 384, 768)).
+        keep_prob_dp (float): Final survival probability (default 1).
+            Survival decreases linearly from 1 across all blocks.
+        layer_scale_init_value (float or None): Initial scale (default 1e-6).
+            None or a nonpositive value disables LayerScale.
+        activation (str): Hidden activation (default "gelu").
+        head_keep_prob (float): Classifier dropout retention (default 0.8).
+        final_activation (str or None): Output activation (default None for logits).
+        pretrained (bool): Request pretrained weights (default False).
+
+    Raises:
+        ValueError: For invalid sizes, stage configurations or probabilities.
+        NotImplementedError: If pretrained is True.
+    """
+
     def __init__(self,
                  in_channels=3,
                  num_classes=1000,
@@ -104,14 +163,20 @@ class ConvNeXt(Module):
         from lunarlearn.nn.activations import get_activation
         super().__init__()
 
-        assert len(depths) == 4 and len(dims) == 4, "ConvNeXt expects 4 stages."
+        for name, values in (("depths", depths), ("dims", dims)):
+            if not isinstance(values, (tuple, list)) or len(values) != 4 or any(
+                not isinstance(v, Integral) or isinstance(v, bool) or v <= 0 for v in values
+            ):
+                raise ValueError(f"{name} must contain four positive integers, got {values!r}")
+        if not isinstance(keep_prob_dp, Real) or not 0 < keep_prob_dp <= 1:
+            raise ValueError(f"keep_prob_dp must be in (0, 1], got {keep_prob_dp!r}")
 
         self.stem = ModuleList([
             Conv2D(filters=dims[0],
                    kernel_size=4,
                    strides=4,
                    padding=0,
-                   bias=False),
+                   bias=True),
             LayerNorm(epsilon=1e-6, axis=(1,))
         ])
 
@@ -156,6 +221,7 @@ class ConvNeXt(Module):
         self.final_act = get_activation(final_activation)
 
     def forward(self, x: Tensor) -> Tensor:
+        """Return (N, num_classes) scores for a batch of NCHW images."""
         x = self.stem(x)
         x = self.stages(x)
 
@@ -168,6 +234,11 @@ class ConvNeXt(Module):
 
 
 class ConvNeXtTiny(ConvNeXt):
+    """ConvNeXt-Tiny with depths (3, 3, 9, 3) and initial width 96.
+
+    See ConvNeXt for arguments and shapes.
+    """
+
     def __init__(self, num_classes=1000, pretrained=False, **kwargs):
         super().__init__(
             num_classes=num_classes,
@@ -181,6 +252,11 @@ class ConvNeXtTiny(ConvNeXt):
 
 
 class ConvNeXtSmall(ConvNeXt):
+    """ConvNeXt-Small with depths (3, 3, 27, 3) and initial width 96.
+
+    See ConvNeXt for arguments and shapes.
+    """
+
     def __init__(self, num_classes=1000, pretrained=False, **kwargs):
         super().__init__(
             num_classes=num_classes,
@@ -194,6 +270,11 @@ class ConvNeXtSmall(ConvNeXt):
 
 
 class ConvNeXtBase(ConvNeXt):
+    """ConvNeXt-Base with depths (3, 3, 27, 3) and initial width 128.
+
+    See ConvNeXt for arguments and shapes.
+    """
+
     def __init__(self, num_classes=1000, pretrained=False, **kwargs):
         super().__init__(
             num_classes=num_classes,
@@ -207,6 +288,11 @@ class ConvNeXtBase(ConvNeXt):
 
 
 class ConvNeXtLarge(ConvNeXt):
+    """ConvNeXt-Large with depths (3, 3, 27, 3) and initial width 192.
+
+    See ConvNeXt for arguments and shapes.
+    """
+
     def __init__(self, num_classes=1000, pretrained=False, **kwargs):
         super().__init__(
             num_classes=num_classes,
@@ -220,6 +306,11 @@ class ConvNeXtLarge(ConvNeXt):
 
 
 class ConvNeXtXLarge(ConvNeXt):
+    """ConvNeXt-XLarge with depths (3, 3, 27, 3) and initial width 256.
+
+    See ConvNeXt for arguments and shapes.
+    """
+
     def __init__(self, num_classes=1000, pretrained=False, **kwargs):
         super().__init__(
             num_classes=num_classes,

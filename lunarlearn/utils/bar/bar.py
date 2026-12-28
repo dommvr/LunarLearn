@@ -22,7 +22,7 @@ class bar:
         has_progress (bool): Whether to display a progress bar (depends on total_batches).
 
     Methods:
-        update(batch_n, acc, loss):
+        update(batch_n, acc, loss, weight=1):
             Updates and redraws the progress bar for the current batch.
             Displays training accuracy, loss, speed, and ETA if possible.
 
@@ -36,22 +36,30 @@ class bar:
         self.epochs = epochs
         self.start_time = time.perf_counter()
         self.updates = 0
+        self.weight_sum = 0
         self.train_acc_sum = 0
         self.train_loss_sum = 0
         self.BAR_LEN = 20
         self.has_progress = bool(total_batches)
 
-    def update(self, batch_n, acc, loss):
-        """Record one batch and display running means and elapsed time."""
+    def update(self, batch_n, acc, loss, weight=1):
+        """Display running means and elapsed time for zero-based batch_n.
+
+        Scalar acc and loss contribute with the given weight (one per batch
+        by default). Zero-weight batches affect timing only. Both means are
+        NaN until the first positive weight.
+        """
         if hasattr(acc, "item"):
             acc = float(acc.item())
         if hasattr(loss, "item"):
             loss = float(loss.item())
 
         self.updates += 1
-        self.train_acc_sum += acc
-        self.train_loss_sum += loss
-        inv_denom = 1.0 / self.updates
+        if weight:
+            self.train_acc_sum += acc * weight
+            self.train_loss_sum += loss * weight
+            self.weight_sum += weight
+        inv_denom = 1.0 / self.weight_sum if self.weight_sum else float("nan")
         avg_acc = self.train_acc_sum * inv_denom
         avg_loss = self.train_loss_sum * inv_denom
 
@@ -93,9 +101,10 @@ class bar:
 
         self.epoch_time = time.perf_counter() - self.start_time
 
-        count = self.total_batches or self.updates
-        self.epoch_avg_acc = self.train_acc_sum / count if count else 0.0
-        self.epoch_avg_loss = self.train_loss_sum / count if count else 0.0
+        count = self.weight_sum
+        empty = float("nan") if self.updates else 0.0
+        self.epoch_avg_acc = self.train_acc_sum / count if count else empty
+        self.epoch_avg_loss = self.train_loss_sum / count if count else empty
 
         val_info = ""
         if val_acc is not None and val_loss is not None:

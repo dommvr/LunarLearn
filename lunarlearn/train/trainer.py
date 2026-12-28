@@ -1,6 +1,7 @@
+from contextlib import ExitStack
 from copy import deepcopy
 from functools import partial
-from numbers import Real
+from numbers import Integral, Real
 
 from lunarlearn.nn.module import _StateLoad
 from lunarlearn.nn.layers.base_layer import BaseLayer
@@ -11,7 +12,7 @@ from lunarlearn.train.scheduler_manager import SchedulerManager
 from lunarlearn.train.gradient_processor import GradientProcessor
 from lunarlearn.utils.loggers import History
 from lunarlearn.utils.bar import bar
-from lunarlearn.train.utils import accuracy
+from lunarlearn.train.utils.utils import accuracy, _accuracy_counts
 from lunarlearn.train.metrics.metric import _configure_metrics, _EpochMetrics
 from lunarlearn.amp import amp
 
@@ -20,10 +21,13 @@ class Trainer:
 
     Args:
         model (Module): Maps inputs of shape (B, ...) to predictions of shape
-            (B, C) for C classes or (B, 1) for binary classification.
+            (B, C), (B, C, H, W) or (B, T, C) for C classes, or (B, 1)
+            for binary classification.
         optimizer (BaseOptimizer): Updates the model's parameters.
         loss_fn (callable): Takes predictions and targets and returns a scalar
-            Tensor containing the mean batch loss.
+            Tensor containing the mean batch loss. Its integer axis (default 1)
+            selects the class dimension. With an integer ignore_index, only other
+            labels contribute to epoch means and classification metrics.
         metrics (dict or None): Optional names mapped to scalar BaseMetric
             instances or Metric specifications. Use Metric for class averages
             and input transforms. Names must avoid history and callback fields
@@ -68,7 +72,6 @@ class Trainer:
         self.grads_logger = None
 
         self.scheduler_manager = SchedulerManager(model, optimizer)
-        self._synced_schedulers = []
         self._sync_schedulers()
 
         # Initialize hooks dictionary
@@ -77,6 +80,8 @@ class Trainer:
             "on_train_end": [],
             "on_epoch_start": [],
             "on_epoch_end": [],
+            "on_validation_start": [],
+            "on_validation_end": [],
             "on_batch_start": [],
             "on_batch_end": []
         }
@@ -104,8 +109,8 @@ class Trainer:
         return ModuleList([self.model, self.deep_supervision])
 
     def _owned_schedulers(self):
-        """Return the schedulers currently attached to the optimizer, the model and the auxiliary
-        heads, including the layers and parameters of both."""
+        """Return the schedulers currently attached to the model, the optimizer and the auxiliary
+        heads, including the layers and parameters of both, in this fixed order."""
         owners = SchedulerManager(self.model, self.optimizer, self.deep_supervision)
         owners.auto_register_all()
         if self.deep_supervision is not None:
@@ -115,16 +120,11 @@ class Trainer:
     def _sync_schedulers(self):
         """Step the schedulers that the owners hold now and drop those they no longer hold.
 
-        A scheduler registered by hand has no owner that could replace it, so it stays.
+        Schedulers registered by hand stay and follow those of the owners. When several set
+        the same attribute, the last one wins, so the order must not depend on how often this
+        method runs. Otherwise saving a snapshot would change the learning rate (K-694).
         """
-        manager = self.scheduler_manager
-        owned = self._owned_schedulers()
-        kept, synced = {id(s) for s in owned}, {id(s) for s in self._synced_schedulers}
-        manual = {id(s) for s in manager.schedulers} - synced
-        manager.schedulers = [s for s in manager.schedulers if id(s) in kept | manual]
-        for scheduler in owned:
-            manager.register(scheduler)
-        self._synced_schedulers = [s for s in owned if id(s) not in manual]
+        self.scheduler_manager._set_owned(self._owned_schedulers())
 
     def _check_epoch_boundary(self):
         if self._epoch_running:
@@ -284,7 +284,8 @@ class Trainer:
 
         Args:
             event (str): on_train_start, on_epoch_start, on_batch_start,
-                on_batch_end, on_epoch_end or on_train_end.
+                on_batch_end, on_validation_start, on_validation_end,
+                on_epoch_end or on_train_end. Validation events receive epoch.
             func (callable): Called as func(trainer, **logs). Epoch and batch
                 indices start at zero. Epoch end includes all history fields
                 with the zero-based epoch index.
@@ -296,11 +297,17 @@ class Trainer:
             raise ValueError(f"Unknown hook event '{event}'")
         self.hooks[event].append(func)
 
-    def _run_hooks(self, event, **kwargs):
-        for func in self.hooks.get(event, []):
-            func(self, **kwargs)
+    def _handlers(self, event):
+        yield from self.hooks[event]
         for callback in self.callbacks:
-            getattr(callback, event)(self, **kwargs)
+            # Callbacks written before validation events may omit both methods.
+            method = getattr(callback, event, None)
+            if method is not None:
+                yield method
+
+    def _run_hooks(self, event, **kwargs):
+        for func in self._handlers(event):
+            func(self, **kwargs)
 
     def register_callbacks(self, callbacks):
         """Replace the registered callbacks with one Callback or an ordered list."""
@@ -363,6 +370,27 @@ class Trainer:
                 module.training = training
             backend._set_rng_state(state)
 
+    def _batch_scores(self, preds, targets, loss, metrics):
+        """Return loss, accuracy and optional position count for epoch reporting."""
+        axis = getattr(self.loss_fn, "axis", 1)
+        ignored = getattr(self.loss_fn, "ignore_index", None)
+        # Custom losses can expose unrelated attributes with these names.
+        if not isinstance(axis, Integral) or isinstance(axis, bool):
+            axis = 1
+        if not isinstance(ignored, Integral) or isinstance(ignored, bool):
+            acc = accuracy(preds, targets, axis=axis)
+            metrics.update(preds, targets, axis)
+            return loss.data.item(), acc, None
+
+        correct, count, valid = _accuracy_counts(preds, targets, 0.5, axis, ignored)
+        # One host transfer for all three scalars, including on an empty batch.
+        xp = backend.get_array_module(loss.data)
+        stats = xp.stack((loss.data.reshape(()), correct, count))
+        batch_loss, hits, weight = backend.to_device(stats, "cpu").tolist()
+        if weight:
+            metrics.update(preds, targets, axis, valid)
+        return batch_loss, hits / weight if weight else float("nan"), int(weight)
+
     def train(self, train_loader, val_loader=None, epochs=1, train_amp=True, eval_amp=True):
         """Train until the total number of completed epochs reaches `epochs`.
 
@@ -390,19 +418,32 @@ class Trainer:
         on_epoch_start. One assigned in on_train_start or on_epoch_start works
         from that epoch, and one assigned later, e.g. in on_batch_end or
         on_epoch_end, from the next. A replaced scheduler stops at the same
-        time. Schedulers added with scheduler_manager.register() stay registered.
+        time. Schedulers added with scheduler_manager.register() stay registered,
+        also after an owner that holds the same scheduler drops it.
+        If several schedulers set the same attribute, the last one wins. The order
+        is: layers, layer optimizers, parameters, parameter optimizers, main
+        optimizer, auxiliary heads, then the schedulers
+        registered by hand in the order of registration.
+        Layers inside an auxiliary head that is a plain function are invisible
+        here: their parameters are not updated and their schedulers do not run.
 
         Each batch contributes one backward pass. Gradients are averaged over
         the actual number of batches in each group, including a short final
-        group. AMP uses one loss scale per group and unscales before clipping.
+        group. This is a mean of batch means even with unequal padding.
+        A fully ignored batch still contributes its zero gradient.
+        AMP uses one loss scale per group and unscales before clipping.
         With AMP, nonfinite gradients of unfrozen parameters discard the
         group and update the scale regardless of nan_inf_policy. If training is interrupted,
         pending gradients are discarded and completed steps stand. Training loss
-        and accuracy in history are arithmetic means of batch values, so a
-        smaller last batch has the same weight as a full batch. The global
+        and accuracy in history average batch means equally by default.
+        With ignore_index, batches are weighted by counted positions.
+        Fully ignored batches contribute nothing to these means, which
+        are NaN if the entire epoch is ignored. The global
         regularizer and the pending activity penalties of this batch's forward
         (D-127) join the loss before scaling and backward, but not the history.
 
+        Validation events surround evaluate() only inside train(). All
+        on_validation_end handlers run even if a handler or evaluation fails.
         An exception interrupting an epoch skips on_epoch_end for that
         epoch and on_train_end for the run. A requested early stop runs both.
 
@@ -493,10 +534,7 @@ class Trainer:
                         else:
                             loss = main_loss
 
-                        acc = accuracy(preds, y)
-                        epoch_metrics.update(preds, y)
-
-                        batch_loss = loss.data.item()
+                        batch_loss, acc, weight = self._batch_scores(preds, y, loss, epoch_metrics)
 
                         # Regularization
                         if self.regularizer is not None:
@@ -513,7 +551,7 @@ class Trainer:
                         if self.grad_processor.step_ready():
                             self._optimizer_step(modules)
 
-                        progress_bar.update(i, acc, batch_loss)
+                        progress_bar.update(i, acc, batch_loss, weight=1 if weight is None else weight)
 
                         self._run_hooks("on_batch_end", epoch=epoch, batch=i, loss=batch_loss, acc=acc)
 
@@ -535,12 +573,18 @@ class Trainer:
                 scores = epoch_metrics.values()
                 val_loss, val_acc = (None, None)
                 if val_loader is not None:
-                    if self.metrics:
-                        validation = self.evaluate(val_loader, enable_amp=eval_amp, return_dict=True)
-                        val_loss, val_acc = validation["loss"], validation["acc"]
-                        scores.update({f"val_{name}": validation[name] for name in self.metrics})
-                    else:
-                        val_loss, val_acc = self.evaluate(val_loader, enable_amp=eval_amp)
+                    with ExitStack() as cleanup:
+                        # ExitStack unwinds in reverse. Preserve hook order even
+                        # when an earlier handler raises before weights are restored.
+                        for end in reversed(list(self._handlers("on_validation_end"))):
+                            cleanup.callback(end, self, epoch=epoch)
+                        self._run_hooks("on_validation_start", epoch=epoch)
+                        if self.metrics:
+                            validation = self.evaluate(val_loader, enable_amp=eval_amp, return_dict=True)
+                            val_loss, val_acc = validation["loss"], validation["acc"]
+                            scores.update({f"val_{name}": validation[name] for name in self.metrics})
+                        else:
+                            val_loss, val_acc = self.evaluate(val_loader, enable_amp=eval_amp)
                 else:
                     scores.update({f"val_{name}": None for name in self.metrics})
 
@@ -574,8 +618,10 @@ class Trainer:
     def evaluate(self, data_loader, enable_amp=True, *, return_dict=False):
         """Measure loss and accuracy without tracking gradients or updating weights.
 
-        Both means weight each batch by its sample count. Evaluation restores
-        each module's previous training mode even if a batch raises an error.
+        Both means weight batches by samples, or by counted positions when
+        ignore_index is set. Both are NaN if all positions are ignored.
+        Evaluation restores each module's previous training mode even
+        if a batch raises an error.
 
         Args:
             data_loader (iterable): Nonempty stream of (X, y) batches with
@@ -587,7 +633,7 @@ class Trainer:
 
         Returns:
             tuple[float, float] or dict[str, float]: Mean loss and accuracy
-            over all samples, plus unprefixed scores in dictionary mode.
+            over counted positions, plus unprefixed scores in dictionary mode.
 
         Raises:
             ValueError: If target shapes are incompatible with predicted classes.
@@ -595,7 +641,8 @@ class Trainer:
         """
         total_loss = 0.0
         total_correct = 0
-        total_samples = 0
+        total_weight = 0
+        weight = None
         metrics = _EpochMetrics(self.metrics if return_dict else {})
 
         modes = [(module, module.training) for module in self.model.modules()]
@@ -606,17 +653,21 @@ class Trainer:
                     with amp.autocast(enabled=enable_amp):
                         preds = self.model(X)
                         loss = self.loss_fn(preds, y)
-                    batch_size = len(y)
-                    total_loss += loss.data.item() * batch_size
-                    total_correct += accuracy(preds, y) * batch_size
-                    metrics.update(preds, y)
-                    total_samples += batch_size
+                    batch_loss, acc, weight = self._batch_scores(preds, y, loss, metrics)
+                    if weight is None:
+                        weight = len(y)
+                    if weight:
+                        total_loss += batch_loss * weight
+                        total_correct += acc * weight
+                        total_weight += weight
         finally:
             for module, training in modes:
                 module.training = training
 
-        mean_loss = total_loss / total_samples
-        mean_acc = total_correct / total_samples
+        if weight is None:
+            raise ZeroDivisionError("Evaluation requires a nonempty loader.")
+        mean_loss = total_loss / total_weight if total_weight else float("nan")
+        mean_acc = total_correct / total_weight if total_weight else float("nan")
         if return_dict:
             return {"loss": mean_loss, "acc": mean_acc, **metrics.values()}
         return mean_loss, mean_acc

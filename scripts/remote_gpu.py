@@ -295,7 +295,7 @@ def cmd_pod(pod_id=None, address=None):
 
 
 def cmd_check(wait=0):
-    """Print what the agent needs to record: GPU, driver, Python, CuPy and running jobs."""
+    """Print what the agent needs to record: GPU, host CPU, driver, Python, CuPy and running jobs."""
     print(f"remote_gpu: {describe_target(load_state())}", file=sys.stderr)
     if wait > 0:
         code = wait_for_ssh(wait)
@@ -305,6 +305,10 @@ def cmd_check(wait=0):
     script = env_prelude() + f"""
 echo "== GPU"
 nvidia-smi --query-gpu=name,driver_version,memory.total,memory.used --format=csv,noheader
+echo "== Host CPU"
+model=$(awk -F ': *' '/^model name[[:space:]]*:/ {{print $2; exit}}' /proc/cpuinfo 2>/dev/null) || model=
+cores=$(nproc 2>/dev/null) || cores=
+echo "model name: ${{model:-unknown}} | nproc: ${{cores:-unknown}}"
 echo "== Python, CuPy and PyTorch"
 python - <<'EOF'
 import sys

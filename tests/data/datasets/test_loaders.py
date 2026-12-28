@@ -936,6 +936,7 @@ def test_voc_second_archive(tmp_path):
     assert targets[0]["image_id"] == "000003"
 
 
+@pytest.mark.slow
 def test_optional_imports():
     subprocess.run(
         [

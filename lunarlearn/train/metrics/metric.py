@@ -19,8 +19,9 @@ class Metric:
             The latter two log their first result, the overall score.
         transform (callable or None): Map detached predictions (B, ...) and
             targets (B, ...) to a tuple of positional update arguments.
-            Defaults to passing both unchanged. For example, return five
-            lists by image for MeanAveragePrecision.
+            For classification with index targets, Trainer passes counted
+            positions as (M, C) and (M,). Other inputs retain their shapes.
+            For example, return five lists by image for MeanAveragePrecision.
 
     Raises:
         TypeError: If metric or transform has an incompatible type.
@@ -78,12 +79,24 @@ class _EpochMetrics:
             metric.reset()
             self.metrics[name] = metric
 
-    def update(self, preds, targets):
+    def update(self, preds, targets, axis=1, valid=None):
         """Accumulate one batch without retaining its computation graph."""
         if not self.metrics:
             return
         with backend.no_grad():
-            inputs = (preds.detach(), targets.detach() if isinstance(targets, Tensor) else targets)
+            if valid is not None or (preds.ndim > 2 and len(targets.shape) == preds.ndim - 1):
+                # Move classes last so each retained position becomes one row.
+                xp = backend.get_array_module(preds.data)
+                rows = xp.moveaxis(preds.data, axis, -1)
+                labels = targets.data if isinstance(targets, Tensor) else targets
+                labels = backend.to_device(labels, preds.device)
+                if valid is not None:
+                    inputs = (Tensor._from_result(rows[valid]), Tensor._from_result(labels[valid]))
+                else:
+                    inputs = (Tensor(rows.reshape(-1, rows.shape[-1]), dtype=rows.dtype),
+                              Tensor(labels.reshape(-1), dtype=labels.dtype))
+            else:
+                inputs = (preds.detach(), targets.detach() if isinstance(targets, Tensor) else targets)
             for name, metric in self.metrics.items():
                 transform = self.specs[name].transform
                 args = inputs if transform is None else transform(*inputs)

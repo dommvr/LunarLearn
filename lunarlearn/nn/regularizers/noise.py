@@ -1,7 +1,7 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor, ops
 from lunarlearn.nn.layers.base_layer import _activity_penalties_paused
-from lunarlearn.nn.regularizers.base_regularizer import ActivityRegularizer
+from lunarlearn.nn.regularizers.base_regularizer import ActivityRegularizer, _master_precision
 
 
 class Noise(ActivityRegularizer):
@@ -29,6 +29,8 @@ class Noise(ActivityRegularizer):
     - Other side effects of a forward pass happen again, such as a new
       dropout mask, another update of BatchNorm running statistics or
       another power iteration of spectral normalization.
+    - Under autocast the second pass uses the compute precision of the first.
+      Only the formula of the penalty uses master precision (D-236).
 
     A call that cannot be repeated raises an error naming the layer:
     TypeError when the output of either pass is not a Tensor (for example
@@ -81,7 +83,8 @@ class Noise(ActivityRegularizer):
             ValueError: In 'consistency', if the second pass returns another shape.
         """
         if self.mode == "additive":
-            return self.lam * ops.mean(ops.abs(output + self._noise_like(output)))
+            with _master_precision(output) as output:
+                return self.lam * ops.mean(ops.abs(output + self._noise_like(output)))
 
         self._check_repeatable(layer, output, "first")
         noisy_inputs = ops.add(inputs, self._noise_like(inputs))
@@ -97,7 +100,8 @@ class Noise(ActivityRegularizer):
                 f"the second forward pass returned shape {tuple(noisy_output.shape)}, the first "
                 f"{tuple(output.shape)}. Use Noise(mode='additive') for this layer."
             )
-        return self.lam * ops.mean((noisy_output - output) ** 2)
+        with _master_precision((noisy_output, output)) as (noisy_output, output):
+            return self.lam * ops.mean((noisy_output - output) ** 2)
 
     @staticmethod
     def _check_repeatable(layer, value, which):

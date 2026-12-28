@@ -234,7 +234,9 @@ def test_trees_of_a_forest_differ(lunar, name):
     assert all(trees[i] != trees[j] for i in range(5) for j in range(i))
 
 
-@pytest.mark.parametrize("name", FORESTS)
+@pytest.mark.parametrize("name", [
+    "RandomForestClassifier", pytest.param("RandomForestRegressor", marks=pytest.mark.slow),
+])
 def test_quality_on_real_data(lunar, name):
     classifies = name == FORESTS[0]
     X, y = (datasets.load_wine if classifies else datasets.load_diabetes)(return_X_y=True)

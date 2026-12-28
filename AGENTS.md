@@ -22,7 +22,7 @@ To nie jest zamiennik PyTorcha. Nie dodawaj funkcji „na zapas”.
 - **`docs/PLAN.md`** — fazy, zadania i prompty. Wykonuj tylko zadanie, które dostałeś.
 - **`docs/plans/<ID>.md`** — zaakceptowane plany zadań [PLAN], przekazywane między agentami (sekcja 8).
   Format i cykl życia: `docs/plans/README.md`.
-- **`docs/archive/F0-F1.md`**, **`docs/archive/F2.md`**, **`docs/archive/F3.md`**, **`docs/archive/F4.md`**, **`docs/archive/F5.md`** i **`docs/archive/F6.md`** — zamknięte wpisy z F0–F6: weryfikacje, naprawione K, rozpatrzone Z i stare prompty.
+- **`docs/archive/F0-F1.md`**, **`docs/archive/F2.md`**, **`docs/archive/F3.md`**, **`docs/archive/F4.md`**, **`docs/archive/F5.md`**, **`docs/archive/F6.md`** i **`docs/archive/F7.md`** — zamknięte wpisy z F0–F7: weryfikacje, naprawione K, rozpatrzone Z i stare prompty.
   Nie czytaj ich na starcie. Wyszukaj w nich konkretny numer, gdy prompt albo wpis do niego odsyła.
 - **`docs/REMOTE_GPU.md`** — zdalne GPU (RTX 4090 na RunPod): kroki właściciela i działanie `scripts/remote_gpu.py`.
   Zasady dla agenta są w §4.1.
@@ -93,7 +93,7 @@ Claude Code może uruchamiać `scripts/remote_gpu.py` zarówno w PowerShellu, ja
 ```bash
 python scripts/remote_gpu.py pod                          # ID poda i zapisany adres SSH
 python scripts/remote_gpu.py pod --address 203.0.113.7 22114   # adres z MCP: publiczne IP i port zmapowany na 22/tcp
-python scripts/remote_gpu.py check --wait 300             # czeka na SSH; połączenie, GPU, wersje, działające zadania
+python scripts/remote_gpu.py check --wait 300             # czeka na SSH; połączenie, GPU, CPU hosta, nproc, wersje, działające zadania
 python scripts/remote_gpu.py run -- pytest -m gpu -q      # sync + komenda; wynik na bieżąco, kod wyjścia jak zdalnie
 python scripts/remote_gpu.py start F3.13-amp -- python examples/03_char_gpt.py --device gpu --amp
 python scripts/remote_gpu.py status                       # zadania w tle i ich stan
@@ -111,7 +111,8 @@ python scripts/remote_gpu.py stop F3.13-amp
   i nie blokuje narzędzia. Nazwa ma postać `<ID zadania>-<wariant>`, np. `F3.13-noamp`, i nie może się powtórzyć.
   `status` i `log` sprawdzaj co kilka minut, nie w ciasnej pętli.
 - **Zapis wyników.** Przy każdym wyniku z GPU w STATUS.md podaj urządzenie (`RTX 4090, RunPod` albo `GTX 1060`)
-  i wersję kodu z `log` (`<sha> (clean)` albo `<sha> + uncommitted changes`). Czasy z różnych kart zapisuj osobno, z oznaczeniem karty.
+  i wersję kodu z `log` (`<sha> (clean)` albo `<sha> + uncommitted changes`). Przy każdym czasie z GPU podaj model procesora hosta, a na podzie także `nproc` z `check`.
+  Czasy z różnych kart zapisuj osobno, z oznaczeniem karty.
 - **Przed przebiegami.** Działasz tylko na podzie o ID z `python scripts/remote_gpu.py pod`. Bez zapisanego ID
   nie szukaj innego poda, tylko zgłoś to właścicielowi.
   1. Odczytaj przez MCP (`get-pod`) stan poda i jego adres: publiczne IP i port publiczny zmapowany na `22/tcp`.
@@ -129,7 +130,7 @@ python scripts/remote_gpu.py stop F3.13-amp
 - **Brak połączenia.** Kod 255 z `check` oznacza brak połączenia. Najpierw odczytaj adres przez MCP i w razie potrzeby
   zapisz go przez `pod --address`. Jeśli kod dalej wynosi 255, nie zmieniaj `~/.ssh/config` i niczego nie instaluj ręcznie.
   Zrób resztę zadania lokalnie, jeśli prompt na to pozwala, zapisz w STATUS.md brakujące przebiegi i zgłoś to właścicielowi.
-  Kod 3 oznacza brak środowiska na podzie: wolno wtedy uruchomić `setup`.
+  Kod 3 oznacza brak środowiska na podzie: wolno wtedy uruchomić `setup`. Wolno też, gdy na podzie brakuje pakietu z `pyproject.toml` (D-226).
 - **Środowisko poda.** Nie instaluj pakietów poza `setup` i nie przenoś na pod kluczy ani haseł. Zmiana środowiska poda
   to zmiana `scripts/remote_gpu_setup.sh` w osobnym zadaniu S, za zgodą właściciela.
 - **Jeden agent naraz.** `sync` podmienia kopię repo na podzie. Zadania w tle działają z własnej kopii
@@ -159,7 +160,12 @@ Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarl
 - `python scripts/context.py status:1/intro plan:F7.1 plan:5.1 --refs` albo `K-829..K-834` wypisuje całe sekcje i wpisy zamiast szukania numerów linii.
 - `python scripts/compare.py HEAD przypadki.py [--device gpu]` mierzy czas i zgodność bitową (§6.1a), najwyżej 5 min. Uruchom w tle, z przypadkami po 1–50 ms. Nic innego nie może wtedy działać.
 - Z dużych dokumentów czytaj wskazane fragmenty, ale zmienianą funkcję i jej wywołania w całości.
-- Niezależne odczyty i wyszukiwania wysyłaj równolegle. Na przebieg w tle czekaj na powiadomienie, nie w pętli `sleep`.
+- Niezależne odczyty i wyszukiwania wysyłaj równolegle. Claude Code: na przebieg w tle czekaj na powiadomienie, nie w pętli `sleep`.
+- **Codex: czekanie na procesy (D-238).** Nie dostajesz powiadomienia o końcu procesu, a każde sprawdzenie wysyła cały kontekst od nowa. Najpierw zrób całą pracę, która nie zależy od wyniku.
+  Potem czekaj jednym długim wywołaniem: `wait` z `yield_time_ms` od 120000 do 300000 albo puste `write_stdin` z `yield_time_ms` 300000. Oba wracają wcześniej, gdy proces się skończy.
+  Nie sprawdzaj postępu krótkimi `wait` ani przez `Get-Process`, `nvidia-smi` i podgląd logów. Przyczyny szukaj dopiero, gdy proces wyraźnie przekroczy swój typowy czas.
+- Testy GPU uruchamiaj przez `check.py` i `mutate.py`: ustawiają `CUPY_CACHE_DIR` na zapisywalny katalog `<temp>/lunarlearn-tools/cupy_cache`. W sandboksie Codexa domyślny `~/.cupy` jest tylko do odczytu
+  i CuPy zawiesza się przy zapisie pierwszego nowego kernela. Przy bezpośrednim `pytest`, sondzie albo `compare.py --device gpu` ustaw tę zmienną sam.
 - Nie powtarzaj testów, jeśli od ostatniego przebiegu nie zmienił się kod, testy ani skrypty. Commit samych dokumentów korzysta z ostatniego przebiegu.
 - Gdy skrypt zawiedzie albo wynik budzi wątpliwości, użyj zwykłego polecenia (np. `pytest`) i zgłoś problem w raporcie.
 
@@ -181,10 +187,14 @@ Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarl
 5. Małe kształty, stały seed, CPU i float64 domyślnie (fixtures w `tests/conftest.py`). Mixed precision
    testujemy tylko w testach `amp`.
 6. Markery pytest: `slow` (> ~2 s, trening/zbieżność), `gpu` (wymaga CuPy), `network` (pobiera dane).
-   Limit 2 min dotyczy `pytest -n 4 --dist loadfile` (D-175). Zwykły `pytest` trwa ok. 3 min i nie ma limitu.
+   Limit 120 s dotyczy mediany trzech osobnych przebiegów `pytest -n 4 --dist loadfile` na i5-4460, bez innych obciążeń (D-230). Gdy pierwszy przebieg mieści się w limicie, wystarczy.
+   Gdy go przekracza, powtórz jeszcze dwa razy i oceń medianę. Czas CPU z `check.py full` bez `--sequential` jest zawyżony przez testy GPU i nie służy do tej oceny.
+   Limit mierzą tylko punkty kontrolne (R) i zadania dotyczące czasu testów. Pozostałe zadania i przeglądy C nie uruchamiają w tym celu osobnych przebiegów. Zwykły `pytest` trwa ok. 3 min i nie ma limitu.
 7. Struktura `tests/` odzwierciedla pakiet: `lunarlearn/nn/layers/dense.py` → `tests/nn/layers/test_dense.py`.
    Dla dużych rodzin (110 operacji, optymalizatory, schedulery) używaj testów tabelarycznych
    (`pytest.mark.parametrize` po rejestrze specyfikacji).
+   Przed utworzeniem pliku testów sprawdź, czy ta nazwa już istnieje (`rg --files tests -g test_nazwa.py`). Jeśli tak, katalog nowego pliku musi mieć `__init__.py`.
+   Inaczej pytest zgłosi `import file mismatch`, ale dopiero w pełnej kontroli (D-238).
 8. Test, który nie przechodzi z powodu znanego, jeszcze nienaprawionego problemu, oznacz
    `@pytest.mark.xfail(strict=True, reason="K-0xx")` **tylko w zadaniu typu T** i dopisz problem do STATUS.md.
    `strict=True` sprawia, że po naprawie test „zaświeci się” i trzeba będzie usunąć xfail.

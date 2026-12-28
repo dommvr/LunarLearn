@@ -6,8 +6,13 @@ class AuxiliaryClassifier(Module):
     """Compute weight * loss_fn(head(activations[level]), y).
 
     level is a layer name or integer position. head is a module or list
-    of layers mapping a batch of features to predictions. loss_fn takes
-    predictions and targets and returns a scalar Tensor. The float weight
+    of layers mapping a batch of features to predictions. It may also be a
+    plain function, e.g. lambda x: layer(x), but Trainer does not see the
+    parameters or schedulers of layers used inside it: it does not update,
+    schedule or save them. Supply the same function and any weights it
+    uses when resuming. Pass the layer itself to train and save it.
+    loss_fn takes predictions and targets and returns a scalar Tensor.
+    The float weight
     defaults to 1.0 and may be updated by scheduler (default None).
     Supply the same loss_fn when resuming. It is omitted from state_dict().
     """
@@ -23,8 +28,11 @@ class AuxiliaryClassifier(Module):
         self.scheduler = scheduler
     
     def _named_state_items(self):
-        # The loss is supplied by the caller, just like the main Trainer loss.
-        return ((name, value) for name, value in super()._named_state_items() if name != "loss_fn")
+        # The caller supplies functions again when resuming training.
+        for name, value in super()._named_state_items():
+            if name == "loss_fn" or (name == "head" and not hasattr(value, "modules")):
+                continue
+            yield name, value
 
     def forward(self, activations, y):
         """Return the weighted scalar loss for a batch of targets y.

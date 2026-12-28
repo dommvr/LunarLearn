@@ -18,7 +18,7 @@ from lunarlearn.nn.layers import (
 from lunarlearn.nn.module import Module
 from lunarlearn.nn.normalization import SpectralNorm, WeightNorm
 from lunarlearn.nn.transformer import MultiHeadAttention, Transformer
-from tests.helpers import assert_close_torch
+from tests.helpers import assert_close_torch, to_torch
 
 
 def _paths(message, *paths):
@@ -1079,3 +1079,166 @@ def test_container_sequential_paths(lunar):
     assert state["num_layers"] == 2
     assert set(dict(model.named_parameters())) == {"0.W", "0.b"}
     assert {"W", "b"} <= state["0"].keys()
+
+
+# =====================================================================
+# F7.5a (D-215): loaded buffers keep the dtype and device of the model
+# =====================================================================
+
+def _use(device, dtype):
+    if device == "gpu":
+        backend.use_gpu(warmup=False)
+    else:
+        backend.use_cpu()
+    backend.set_dtype(dtype)
+
+
+_DTYPE_PAIRS = [
+    ("float64", "float32"),
+    ("float32", "float64"),
+    ("float32", "float32"),
+    ("float64", "float64"),
+]
+_DEVICE_PAIRS = [
+    ("cpu", "cpu"),
+    pytest.param("gpu", "gpu", marks=pytest.mark.gpu),
+    pytest.param("cpu", "gpu", marks=pytest.mark.gpu),
+    pytest.param("gpu", "cpu", marks=pytest.mark.gpu),
+]
+
+
+@pytest.mark.parametrize("warm", [False, True], ids=["before", "after"])
+@pytest.mark.parametrize("start,end", _DEVICE_PAIRS)
+@pytest.mark.parametrize("saved,own", _DTYPE_PAIRS)
+def test_buffers_keep_model_dtype(lunar, saved, own, start, end, warm):
+    values = np.random.randn(4, 3, 2, 2)
+    _use(start, saved)
+    source = BatchNorm2D()
+    source(Tensor(values * [[[2.]], [[3.]], [[5.]]] + 0.1, dtype=saved))
+    state = source.state_dict()
+
+    _use(end, own)
+    x = Tensor(values, dtype=own)
+    target = BatchNorm2D()
+    if warm:
+        target(x)
+    # The dtype of the model decides, not the current default.
+    backend.set_dtype(saved)
+    assert target.load_state_dict(state) == ([], [])
+    backend.set_dtype(own)
+    target.eval()
+    y = target(x)
+
+    ref = nn.BatchNorm2d(3).to(getattr(torch, own))
+    weights = {
+        "weight": state["W"]["master_data"], "bias": state["b"]["master_data"],
+        "running_mean": state["running_mean"], "running_var": state["running_var"],
+    }
+    # torch also casts the saved values to the dtype of its own buffers.
+    ref.load_state_dict({k: to_torch(v).flatten() for k, v in weights.items()}, strict=False)
+    ref.eval()
+    for name in ("running_mean", "running_var"):
+        buffer = getattr(target, name)
+        assert backend.device_of(buffer) == end and buffer.dtype == own, name
+        np.testing.assert_array_equal(
+            backend.to_device(buffer, "cpu").ravel(), getattr(ref, name).numpy(), err_msg=name
+        )
+    assert y.device == end and y.data.dtype == own
+    assert_close_torch(y, ref(to_torch(x)))
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("warm", [False, True], ids=["before", "after"])
+def test_loaded_buffers_are_independent(lunar, device, warm):
+    _use(device, "float64")
+    x = Tensor(np.random.randn(4, 3, 2, 2))
+    source, target = BatchNorm2D(), BatchNorm2D()
+    source(x)
+    if warm:
+        target(x)
+    state = source.state_dict()
+    target.load_state_dict(state)
+    target.eval()
+    target(x)
+    for name in ("running_mean", "running_var"):
+        saved, buffer = state[name], getattr(target, name)
+        expected = saved.copy()
+        buffer += 1
+        np.testing.assert_array_equal(backend.to_device(saved, "cpu"), backend.to_device(expected, "cpu"))
+        saved[...] = -7
+        np.testing.assert_array_equal(backend.to_device(buffer, "cpu"), backend.to_device(expected + 1, "cpu"))
+
+
+def _on_cpu(state):
+    if isinstance(state, dict):
+        return {key: _on_cpu(value) for key, value in state.items()}
+    return backend.to_device(state, "cpu") if backend.is_array(state) else state
+
+
+class _Counter(Module):
+    def __init__(self):
+        super().__init__()
+        self.count = backend.xp.array([3, 5], dtype=np.int64)
+
+    def forward(self, x):
+        return x
+
+
+def _counting_model():
+    return Sequential(Dense(2), BatchNorm1D(), _Counter())
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("path,dtype", [("1.running_var", "complex128"), ("2.count", "float64")])
+def test_lossy_buffer_dtype_is_atomic(lunar, device, strict, path, dtype):
+    _use(device, "float64")
+    model = _counting_model()
+    model(Tensor(np.random.randn(4, 3)))
+    before = _on_cpu(model.state_dict())
+    state = model.state_dict()
+    # Valid entries before and after the wrong one must not be written either.
+    state["0"]["W"]["master_data"][...] = 42
+    state["1"]["running_mean"][...] = 42
+    state["2"]["count"][...] = 42
+    layer, name = path.split(".")
+    own = state[layer][name].dtype
+    state[layer][name] = state[layer][name].astype(dtype)
+    with pytest.raises(ValueError) as error:
+        model.load_state_dict(state, strict=strict)
+    message = str(error.value)
+    _paths(message, path)
+    assert dtype in message and str(own) in message
+    np.testing.assert_equal(_on_cpu(model.state_dict()), before)
+
+
+@pytest.mark.parametrize("strict", [True, False])
+def test_lossy_deferred_buffer_dtype(lunar, strict):
+    x = Tensor(np.random.randn(4, 3))
+    source, target = _counting_model(), _counting_model()
+    source(x)
+    state = source.state_dict()
+    state["1"]["running_var"] = state["1"]["running_var"] + 0j
+    target.load_state_dict(state, strict=strict)
+    target.eval()
+    # The buffer appears in the first forward, so its dtype is known only then.
+    for _ in range(2):
+        with pytest.raises(ValueError) as error:
+            target(x)
+        _paths(str(error.value), "1.running_var")
+        assert target.get_submodule("1").W is None
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+def test_integer_state_loads_into_buffers(lunar, device):
+    _use(device, "float64")
+    model = _counting_model()
+    model(Tensor(np.random.randn(4, 3)))
+    state = model.state_dict()
+    state["1"]["running_mean"] = backend.xp.array([[-2, 7]], dtype=np.int64)
+    state["2"]["count"] = backend.xp.array([8, 9], dtype=np.int32)
+    assert model.load_state_dict(state) == ([], [])
+    mean, count = model.get_submodule("1").running_mean, model.get_submodule("2").count
+    assert mean.dtype == np.float64 and count.dtype == np.int64
+    np.testing.assert_array_equal(backend.to_device(mean, "cpu"), [[-2, 7]])
+    np.testing.assert_array_equal(backend.to_device(count, "cpu"), [8, 9])

@@ -18,7 +18,9 @@ _REQUIRED_ARGUMENTS = {
     "block": BasicResBlock,
     "d_model": 32,
     "depth": 1,
+    "depths": [1, 1],
     "filters": 8,
+    "group_width": 8,
     "final_activation": None,
     "layers": [1, 1, 1, 1],
     "mode": "transpose",
@@ -29,6 +31,7 @@ _REQUIRED_ARGUMENTS = {
     "patch_size": 4,
     "stem": True,
     "vocab_size": 16,
+    "widths": [8, 16],
 }
 
 

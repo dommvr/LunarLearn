@@ -72,7 +72,7 @@ class Check:
                    "-o", f"cache_dir={self.out / 'cache'}"]
         start = time.perf_counter()
         try:
-            code = devtools.run_logged(command, log)
+            code = devtools.run_logged(command, log, env=devtools.with_kernel_cache())
             verdict, text = self.judge(code, junit, log, marker)
         except Exception as exc:  # a crash in a thread must not look like a pass
             verdict, text = BROKEN, f"{type(exc).__name__}: {exc}\n{last_lines(log)}"

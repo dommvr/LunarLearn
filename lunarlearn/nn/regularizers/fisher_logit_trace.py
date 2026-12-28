@@ -1,5 +1,5 @@
 from lunarlearn.core import ops
-from lunarlearn.nn.regularizers.base_regularizer import ActivityRegularizer
+from lunarlearn.nn.regularizers.base_regularizer import ActivityRegularizer, _master_precision
 
 
 class FisherLogit(ActivityRegularizer):
@@ -34,10 +34,12 @@ class FisherLogit(ActivityRegularizer):
         """Return lam * reduce_n(sum_k p_nk (1 - p_nk)) for probabilities p = output.
 
         The penalty has the device and dtype of ``output``, whichever backend
-        is active (D-136). Remaining arguments of the layer call are ignored.
+        is active (D-136), except under autocast, where the formula uses master
+        precision (D-236). Remaining arguments of the layer call are ignored.
         """
-        # A Python scalar takes the device and dtype of output, unlike Tensor(1.0),
-        # which would be created on the active device.
-        per_sample = ops.sum(output * (1.0 - output), axis=-1)  # (N, C) -> (N,)
-        reg = ops.mean(per_sample) if self.reduce == "mean" else ops.sum(per_sample)
-        return reg * self.lam
+        with _master_precision(output) as output:
+            # A Python scalar takes the device and dtype of output, unlike Tensor(1.0),
+            # which would be created on the active device.
+            per_sample = ops.sum(output * (1.0 - output), axis=-1)  # (N, C) -> (N,)
+            reg = ops.mean(per_sample) if self.reduce == "mean" else ops.sum(per_sample)
+            return reg * self.lam

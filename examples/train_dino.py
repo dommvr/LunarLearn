@@ -1,49 +1,47 @@
-def dino_cross_entropy(student, teacher, eps=1e-6):
-    student = ops.log_softmax(student, axis=-1)
-    teacher = ops.softmax(teacher, axis=-1)
-    return -ops.mean(ops.sum(teacher * student, axis=-1))
+"""Train a small DINO student on synthetic shapes without labels.
 
-def dino_loss(student_outs, teacher_outs):
-    loss = 0.0
-    n = len(student_outs)
-    for i in range(n):
-        for j in range(n):
-            if i == j: continue
-            s = ops.log_softmax(student_outs[i], axis=-1)
-            t = ops.softmax(teacher_outs[j], axis=-1)
-            loss += -ops.mean(ops.sum(t * s, axis=-1))
-    return loss / (n * (n - 1))
+    python examples/train_dino.py --epochs 5
+    python examples/train_dino.py --device gpu
+"""
 
-model = DINO(
-    backbone=VisionTransformer(d_model=768, n_layers=12),
-    d_model=768,
-    out_dim=65536,
-    momentum=0.996
-)
+import argparse
 
-optimizer = AdamW(model.parameters(), lr=5e-4, weight_decay=0.05)
+from lunarlearn.core import Tensor, set_seed, use_cpu, use_gpu
+from lunarlearn.data.synthetic import make_shapes
+from lunarlearn.nn.optim.optimizers import Adam
+from lunarlearn.train.models.vision.dino import DINO, dino_loss
 
-for global1, global2, *locals in multi_crop_loader:
-    views = [global1, global2] + locals  # e.g., 2 global + 8 local
 
-    student_outs, teacher_outs = model(views)
+def main():
+    """Train on one fixed synthetic batch per epoch and report the loss."""
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--device", choices=("cpu", "gpu"), default="cpu")
+    parser.add_argument("--epochs", type=int, default=1)
+    args = parser.parse_args()
+    if args.epochs < 1:
+        parser.error("--epochs must be positive")
 
-    # Normalize & temperature
-    student_outs = [ops.l2_normalize(s, axis=1) / 0.1 for s in student_outs]
-    teacher_outs = [ops.l2_normalize(t, axis=1) / 0.1 for t in teacher_outs]
+    if args.device == "gpu":
+        use_gpu()
+    else:
+        use_cpu()
+    set_seed(42)
+    images, _ = make_shapes(8, image_size=16, channels=3, random_state=42)
+    # The teacher sees two global views. Only the student sees the center crop.
+    views = [Tensor(images), Tensor(images[:, :, :, ::-1]), Tensor(images[:, :, 4:12, 4:12])]
+    model = DINO(d_model=32, n_heads=4, n_layers=1, img_size=16, patch_size=4,
+                 hidden_dim=64, bottleneck_dim=16, out_dim=32, use_multi_crop=True)
+    optimizer = Adam(5e-4)
+    for epoch in range(args.epochs):
+        model.zero_grad()
+        # The forward pass applies both temperatures and updates the center.
+        students, teachers = model(views)
+        loss = dino_loss(students, teachers)
+        loss.backward()
+        optimizer.step(model.parameters(with_layer=True))
+        model.update_teacher()
+        print(f"Epoch {epoch + 1}/{args.epochs} | loss={loss.item():.6f}")
 
-    loss = 0.0
-    n = len(teacher_outs)
-    for i in range(n):
-        for j in range(n):
-            if i == j: continue
-            loss += dino_cross_entropy(student_outs[i], teacher_outs[j])
 
-    loss = loss / (n * (n - 1))
-
-    optimizer.zero_grad()
-    loss.backward()
-    optimizer.step()
-
-    model.update_teacher()
-    model.update_center(teacher_outs[0])  # use first global crop
+if __name__ == "__main__":
+    main()

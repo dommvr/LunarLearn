@@ -174,37 +174,27 @@ class ConvND(BaseLayer):
         W = self.W.to_compute()                          # (G, Cout_g, Cin_g, *k)
         b = self.b.to_compute() if self.b is not None else None
 
-        G = self.groups
-        Cin_g = C_in // G
-        Cout_g = self.filters // G
-
         A_pad = ops.pad(A_prev, ((0, 0), (0, 0), *self.pad), mode='constant')
 
-        outputs = []
-        perm = (self.dim + 1, *range(self.dim + 1))
-        for g in range(G):
-            in_start = g * Cin_g
-            in_end = (g + 1) * Cin_g
-            out_start = g * Cout_g
-            out_end = (g + 1) * Cout_g
+        # The channel changes slowest in the rows of X_col, so the rows of one group are
+        # adjacent. A reshape separates the groups, and one batched product replaces a
+        # Python loop with its own im2col, product and transpose for every group.
+        X_col = ops.im2col(A_pad, self.kernel_size, self.strides, self.dilation, groups=1)
+        # X_col: (C_in * prod(k), positions * m)
+        G, Cout_g = W.shape[:2]
+        if G == 1:
+            Z_col = ops.matmul(W.reshape(Cout_g, -1), X_col)    # (filters, positions * m)
+        else:
+            X_col = X_col.reshape(G, -1, X_col.shape[1])        # (G, Cin_g * prod(k), positions * m)
+            Z_col = ops.matmul(W.reshape(G, Cout_g, -1), X_col)  # (G, Cout_g, positions * m)
+            Z_col = Z_col.reshape(self.filters, -1)             # (filters, positions * m)
 
-            A_g = A_pad[:, in_start:in_end]
+        if b is not None:
+            Z_col += b                                          # (filters, 1) broadcast
 
-            # Each slice already contains exactly one group.
-            X_col = ops.im2col(A_g, self.kernel_size, self.strides, self.dilation, groups=1)
-            # X_col: (Cin_g * prod(k), positions * m)
-
-            W_g = W[g].reshape(Cout_g, -1)              # (Cout_g, Cin_g*prod(k))
-            Z_col = ops.matmul(W_g, X_col)              # (Cout_g, positions * m)
-
-            if b is not None:
-                Z_col += b[out_start:out_end]           # (Cout_g, 1) broadcast
-
-            # im2col varies the batch index fastest within each spatial position.
-            Z = Z_col.reshape(Cout_g, *self.out_spatial, m)
-            outputs.append(ops.transpose(Z, perm))       # (m, Cout_g, *out_spatial)
-
-        out = ops.concatenate(outputs, axis=1)
+        # im2col varies the batch index fastest within each spatial position.
+        Z = Z_col.reshape(self.filters, *self.out_spatial, m)
+        out = ops.transpose(Z, (self.dim + 1, *range(self.dim + 1)))  # (m, filters, *out_spatial)
         activation = get_activation(self.activation)
         return activation(out)
 

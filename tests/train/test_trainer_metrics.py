@@ -2,21 +2,27 @@
 
 import numpy as np
 import pytest
-from sklearn.metrics import accuracy_score, f1_score, precision_score, top_k_accuracy_score
+import torch
+from sklearn.metrics import accuracy_score, f1_score, jaccard_score, precision_score, top_k_accuracy_score
 
 import lunarlearn
 from lunarlearn.amp import amp
+from lunarlearn.core import Parameter, Tensor
 from lunarlearn.core.backend import backend
+from lunarlearn.data.dataloader.collate import collate_pad_fields
 from lunarlearn.data.dataloader.dataloader import DataLoader
 from lunarlearn.data.dataloader.datasets import ArrayDataset
 from lunarlearn.nn.container import Sequential
+from lunarlearn.nn.deepsupervision import AuxiliaryClassifier, DeepSupervision
+from lunarlearn.nn.module import Module
 from lunarlearn.nn.layers import Dense, ReLU
 from lunarlearn.nn.loss import CrossEntropy
 from lunarlearn.nn.optim.optimizers import SGD, Adam
+from lunarlearn.nn.transformer.transformer import Transformer
 from lunarlearn.train import Trainer
 from lunarlearn.train.callbacks import Callback, EarlyStopping, ModelCheckpoint
 from lunarlearn.train.metrics import (
-    CorpusBLEU, F1_score, MeanAveragePrecision, Metric, Precision, TopKAccuracy,
+    CorpusBLEU, DiceCoefficient, F1_score, IoU, MeanAveragePrecision, Metric, Precision, TopKAccuracy,
 )
 
 
@@ -293,3 +299,252 @@ def test_dataset_metrics(name):
     batches.clear()
     result = trainer.evaluate(val, return_dict=True)
     assert result[name] == pytest.approx(reference(batches), rel=tol)
+
+
+class _Scale(Module):
+    def __init__(self):
+        super().__init__()
+        self.scale = Parameter([1.0])
+
+    def forward(self, x, return_activations=False, activations_mode=None):
+        scores = x * self.scale
+        return (scores, {"scores": scores}) if return_activations else scores
+
+
+def _check_positions(spatial, axis, ignored, heads=False):
+    rng = np.random.default_rng(42)
+    labels = rng.integers(3, size=(7, *spatial))
+    labels[0] = labels[2:4] = ignored
+    if spatial:
+        labels[0].flat[0] = 2
+    labels[1], labels[4], labels[5], labels[6] = 0, 2, 0, 2
+    scores = rng.normal(size=(*labels.shape, 3))
+    scores[1, ..., 0] += 4
+    scores[6, ..., 0] += 4
+    logits = np.moveaxis(scores, -1, axis)
+    batches = [(Tensor(logits[i:i+2]), Tensor(labels[i:i+2], dtype=int)) for i in range(0, 7, 2)]
+    valid = labels != ignored
+    expected_acc = (scores.argmax(-1)[valid] == labels[valid]).mean()
+    expected_f1 = f1_score(labels[valid], scores.argmax(-1)[valid], average="macro",
+                           labels=range(3), zero_division=0)
+    criterion = torch.nn.CrossEntropyLoss(ignore_index=ignored)
+    x, y = torch.tensor(np.moveaxis(scores, -1, 1)), torch.tensor(labels)
+    expected_loss = criterion(x, y).item()
+
+    def check_inputs(preds, targets):
+        assert preds.shape == (len(targets), 3) and targets.shape == (len(targets),)
+        assert len(targets) and not (targets.numpy() == ignored).any()
+        return preds, targets
+
+    loss = CrossEntropy(axis=axis, ignore_index=ignored, eps=0)
+    metric = Metric(F1_score(), average="macro", transform=check_inputs)
+    trainer = Trainer(_Scale(), SGD(0.1), loss, metrics={"f1": metric})
+    if heads:
+        trainer.deep_supervision = DeepSupervision()
+        for weight in (0.25, 0.5):
+            trainer.deep_supervision.add(AuxiliaryClassifier("scores", lambda z: z, loss, weight))
+    factor = 1.75 if heads else 1
+    trainer.gradient_options["accumulation_steps"] = 4
+    expected = {"loss": expected_loss, "acc": expected_acc, "f1": expected_f1}
+    tol = 2e-3 if backend.is_gpu() else 1e-12
+    assert trainer.evaluate(batches) == pytest.approx((expected_loss, expected_acc), abs=tol)
+    assert trainer.evaluate(batches, return_dict=True) == pytest.approx(expected, abs=tol)
+    trainer.train(batches)
+    expected["loss"] *= factor
+    record = trainer.history.records[0]
+    assert {k: record[k] for k in expected} == pytest.approx(expected, abs=tol)
+    # Even the all-padding batch contributes one (zero) gradient to the group.
+    scale = torch.tensor(1., dtype=x.dtype, requires_grad=True)
+    for a, b in zip(x.split(2), y.split(2), strict=True):
+        (factor * criterion(a * scale, b) / 4).backward()
+    assert trainer.trained_steps == 1
+    assert trainer.model.scale.data.item() == pytest.approx(1 - 0.1 * scale.grad.item(), abs=tol)
+
+
+@pytest.mark.parametrize("spatial,axis", [((), 1), ((2, 2), 1), ((4,), -1)])
+@pytest.mark.parametrize("ignored", [-100, 1])
+def test_position_means(spatial, axis, ignored):
+    _check_positions(spatial, axis, ignored)
+
+
+def test_auxiliary_position_means():
+    _check_positions((), 1, -100, heads=True)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("mixed", [False, True])
+def test_gpu_position_means(gpu, mixed):
+    backend.use_gpu(warmup=False)
+    backend.set_dtype("float32")
+    backend.set_mixed_precision(mixed)
+    _check_positions((4,), -1, 1)
+
+
+def test_only_padding(capsys):
+    trainer = Trainer(_Scale(), SGD(0.1), CrossEntropy(ignore_index=-100))
+    batches = [(Tensor([[1., 2.]]), Tensor([-100], dtype=int))]
+    trainer.train(batches, batches)
+    assert trainer.trained_steps == 1
+    assert trainer.model.scale.data.item() == 1
+    assert 'acc: nan - loss: nan' in capsys.readouterr().out
+    for key in ("loss", "acc", "val_loss", "val_acc"):
+        assert np.isnan(trainer.history.records[0][key])
+
+
+def test_class_last_without_padding():
+    scores = Tensor(np.eye(3)[[[0, 1], [1, 2]]])
+    labels = Tensor([[1, 1], [1, 2]], dtype=int)
+    trainer = Trainer(_Scale(), SGD(0.1), CrossEntropy(axis=-1), metrics={"top1": TopKAccuracy(k=1)})
+    result = trainer.evaluate([(scores, labels)], return_dict=True)
+    assert result["acc"] == result["top1"] == 0.75
+
+
+class _Decoder(Module):
+    def __init__(self, vocab):
+        super().__init__()
+        self.net = Transformer(8, 2, vocab_size=vocab, padding_idx=0, max_len=8, n_dec_layers=1,
+                               ff_dim=12, decoder_only=True)
+        self.outputs = []
+
+    def forward(self, ids):
+        logits, _, _ = self.net(ids)
+        self.outputs.append(logits.numpy().copy())
+        return logits
+
+
+@pytest.mark.parametrize("pad", [0, -100])
+def test_padded_texts(pad):
+    """Texts of different lengths: padding must not count, although each batch pads to its own length."""
+    from lunarlearn.train.metrics import Perplexity
+
+    vocab, rng = 6, np.random.default_rng(3)
+    texts = [rng.integers(1, vocab, size=n) for n in (8, 3, 2, 5, 4)]
+    batches = []
+    for i in range(0, len(texts), 2):
+        part = texts[i:i+2]
+        ids = collate_pad_fields([{"ids": t[:-1]} for t in part], pad_id=0, keys=("ids",))["ids"]
+        labels = collate_pad_fields([{"ids": t[1:]} for t in part], pad_id=pad, keys=("ids",))["ids"]
+        batches.append((Tensor(ids, dtype=int), Tensor(labels, dtype=int)))
+    model = _Decoder(vocab)
+    model(batches[0][0])
+    metrics = {"f1": Metric(F1_score(), average="macro"), "perplexity": Perplexity(eps=0)}
+    trainer = Trainer(model, SGD(0.1), CrossEntropy(ignore_index=pad, eps=0), metrics=metrics)
+    trainer.train(batches, batches)
+
+    labels = np.concatenate([y.numpy().ravel() for _, y in batches])
+    valid = labels != pad
+    assert valid.sum() == sum(len(t) - 1 for t in texts)
+    # Earlier outputs come from the initialization.
+    for prefix, outputs in (("", model.outputs[-6:-3]), ("val_", model.outputs[-3:])):
+        scores = np.concatenate([out.reshape(-1, vocab) for out in outputs])[valid]
+        loss = torch.nn.functional.cross_entropy(torch.tensor(scores), torch.tensor(labels[valid])).item()
+        expected = {
+            "loss": loss,
+            "acc": accuracy_score(labels[valid], scores.argmax(1)),
+            "f1": f1_score(labels[valid], scores.argmax(1), average="macro", labels=range(vocab), zero_division=0),
+            "perplexity": np.exp(loss),
+        }
+        record = trainer.history.records[0]
+        assert {name: record[prefix + name] for name in expected} == pytest.approx(expected, rel=1e-10)
+
+
+@pytest.mark.parametrize("attributes", [
+    {"axis": None}, {"axis": (2, 3)}, {"axis": "mean"}, {"axis": False},
+    {"ignore_index": None}, {"ignore_index": [1]}, {"ignore_index": True}, {"ignore_index": "background"},
+])
+def test_unrelated_loss_attributes(attributes):
+    """Only integers are settings, and bool is not one, although True == 1. Targets may be arrays."""
+    rng = np.random.default_rng(0)
+    scores, labels = rng.normal(size=(5, 3, 2, 2)), rng.integers(3, size=(5, 2, 2))
+    criterion = CrossEntropy(axis=1, eps=0)
+
+    def loss(preds, targets):
+        return criterion(preds, targets)
+
+    vars(loss).update(attributes)
+    batches = [(Tensor(scores[i:i+2]), labels[i:i+2]) for i in range(0, 5, 2)]
+    trainer = Trainer(_Scale(), SGD(0.1), loss, metrics={"micro": Metric(F1_score(), average="micro")})
+    expected_loss = torch.nn.functional.cross_entropy(torch.tensor(scores), torch.tensor(labels)).item()
+    expected_acc = (scores.argmax(1) == labels).mean()
+    result = trainer.evaluate(batches, return_dict=True)
+    assert result == pytest.approx({"loss": expected_loss, "acc": expected_acc, "micro": expected_acc})
+
+
+@pytest.mark.parametrize("ignored", [None, 255, pytest.param(255, marks=pytest.mark.gpu, id="gpu")])
+def test_pixel_metrics(ignored, request):
+    if request.node.get_closest_marker("gpu"):
+        request.getfixturevalue("gpu")
+        backend.use_gpu(warmup=False)
+        backend.set_dtype("float32")
+
+    labels = np.array([[[0, 0], [1, 0]], [[0, 1], [1, 1]], [[2, 1], [2, 2]],
+                       [[1, 2], [0, 1]], [[2, 2], [0, 1]]], dtype=np.uint8)
+    pred = np.array([[[0, 1], [1, 0]], [[0, 0], [1, 1]], [[0, 1], [2, 1]],
+                     [[1, 0], [0, 0]], [[2, 1], [2, 2]]])
+    if ignored is not None:
+        labels[0, 0, 0] = labels[2:4] = ignored
+    logits = np.eye(3)[pred].transpose(0, 3, 1, 2)
+    batches = [(Tensor(logits[i:i+2]), Tensor(labels[i:i+2], dtype=np.uint8)) for i in range(0, 5, 2)]
+    valid = labels != 255
+    metrics, expected = {}, {}
+    for metric, score in ((IoU, jaccard_score), (DiceCoefficient, f1_score)):
+        for average in ("micro", "macro", "weighted"):
+            key = f"{metric.__name__}_{average}"
+            metrics[key] = Metric(metric(), average=average)
+            expected[key] = score(labels[valid], pred[valid], labels=range(3), average=average, zero_division=0)
+
+    trainer = Trainer(_Scale(), SGD(0.0), CrossEntropy(axis=1, ignore_index=ignored), metrics=metrics)
+    trainer.train(batches, batches)
+    record = trainer.history.records[0]
+    for prefix in ("", "val_"):
+        assert {k: record[prefix + k] for k in expected} == pytest.approx(expected, abs=1e-12)
+    result = trainer.evaluate(batches, return_dict=True)
+    assert {k: result[k] for k in expected} == pytest.approx(expected, abs=1e-12)
+
+
+@pytest.mark.parametrize("ignored", [1, np.int64(1), np.array(1)])
+def test_ignore_index_history(ignored):
+    scores = np.array([[3., 0.], [2., 0.], [0., 1.], [2., 0.]])
+    labels = np.array([0, 1, 0, 0], dtype=np.int64)
+    batches = [(Tensor(scores[i:i+2]), Tensor(labels[i:i+2], dtype=int)) for i in (0, 2)]
+    trainer = Trainer(_Scale(), SGD(0.0), CrossEntropy(ignore_index=ignored, eps=0))
+    trainer.train(batches)
+    record = trainer.history.records[0]
+    expected = torch.nn.functional.cross_entropy(torch.tensor(scores), torch.tensor(labels), ignore_index=1)
+    assert record["loss"] == pytest.approx(expected.item(), abs=1e-12)
+    assert record["acc"] == pytest.approx(2 / 3)
+
+
+def test_unlabeled_pixels(capsys):
+    """Label 255 of a uint8 mask, a batch without labels and what callbacks see for it."""
+    rng = np.random.default_rng(5)
+    scores, labels = rng.normal(size=(6, 3, 4, 4)), rng.integers(3, size=(6, 4, 4)).astype(np.uint8)
+    labels[rng.random(labels.shape) < 0.3] = 255
+    labels[2:4] = 255
+    batches = [(Tensor(scores[i:i+2]), Tensor(labels[i:i+2], dtype=np.uint8)) for i in range(0, 6, 2)]
+    trainer = Trainer(_Scale(), SGD(0.0), CrossEntropy(axis=1, ignore_index=255, eps=0),
+                      metrics={"micro": Metric(F1_score(), average="micro")})
+    seen = []
+    trainer.register_hook("on_batch_end", lambda trainer, **logs: seen.append((logs["loss"], logs["acc"])))
+    trainer.train(batches, batches)
+
+    def reference(part):
+        valid = labels[part] != 255
+        loss = torch.nn.functional.cross_entropy(torch.tensor(scores[part]), torch.tensor(labels[part]).long(),
+                                                 ignore_index=255).item()
+        hits = (scores[part].argmax(1) == labels[part])[valid]
+        return loss, hits.mean() if hits.size else np.nan
+
+    np.testing.assert_allclose(seen, [reference(slice(i, i + 2)) for i in range(0, 6, 2)], rtol=1e-12)
+    loss, acc = reference(slice(None))
+    # The running mean after the last batch and the summary of the epoch.
+    assert capsys.readouterr().out.count(f" acc: {acc:.4f} - loss: {loss:.4f}") == 2
+    record = trainer.history.records[0]
+    for prefix in ("", "val_"):
+        assert [record[prefix + name] for name in ("loss", "acc", "micro")] == pytest.approx([loss, acc, acc])
+
+
+def test_evaluate_empty_loader():
+    trainer = Trainer(_Scale(), SGD(0.1), CrossEntropy(ignore_index=-100))
+    with pytest.raises(ZeroDivisionError, match="nonempty"):
+        trainer.evaluate([])

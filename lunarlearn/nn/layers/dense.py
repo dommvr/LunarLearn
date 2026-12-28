@@ -153,16 +153,28 @@ class Dense(BaseLayer):
         if self.W is None:
             self.initialize(A_prev.shape[1:])
 
-        W = self.W.to_compute()
+        # Avoid importing the training package on the ordinary Dense path.
+        branch_dropout = False
+        if type(self.W) is not Parameter:
+            from lunarlearn.train.finetuning.lora import LoRAParameter
 
-        if self.weight_norm:
-            W = ops.l2_normalize(W, axis=0 if self.transpose_weight else 1)
+            if isinstance(self.W, LoRAParameter) and self.W.keep_prob < 1:
+                if self.weight_norm:
+                    raise ValueError("LoRA with weight_norm requires keep_prob=1")
+                branch_dropout = self.training
 
-        if self.transpose_weight:
-            Z = ops.matmul(A_prev, W)
+        if branch_dropout:
+            Z = self.W.forward(A_prev)
         else:
-            Z = ops.matmul(A_prev, W.T)
-        
+            W = self.W.to_compute()
+            if self.weight_norm:
+                W = ops.l2_normalize(W, axis=0 if self.transpose_weight else 1)
+
+            if self.transpose_weight:
+                Z = ops.matmul(A_prev, W)
+            else:
+                Z = ops.matmul(A_prev, W.T)
+
         if self.b is not None:
             b = self.b.to_compute()
             Z += b

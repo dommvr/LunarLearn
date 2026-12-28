@@ -92,7 +92,7 @@ do pliku w repo, który to robi.
 | 1 | `cnn` | CN | Okno przesuwa się po obrazie. Stride, padding i dylatacja. Ten sam krok jako kolumna `im2col`. | B, L | verified | W3 |
 | 1 | `tokenizer` | TK | BPE scala pary w tekście użytkownika. Unigram szuka najlepszego podziału (Viterbi). | B | verified | — |
 | 1 | `attention` | AT | Macierz uwagi dla zdania. Maska, liczba głowic, skalowanie przez √d. | B, L | verified | W3 |
-| 2 | `transformer` | TF | Blok krok po kroku. Kodowanie pozycji: sinusoidalne, rotary, ALiBi. Próbki małego GPT. | B, L | verified | W3 |
+| 2 | `transformer` | TF | Blok krok po kroku. Kodowanie pozycji: sinusoidalne, rotary, ALiBi. Próbki małego GPT na poziomie znaków i modelu z tokenami BPE na TinyStories: co zmienia skala danych, tokenizacja i rozmiar modelu. | B, L | verified | W3, W8 |
 | 2 | `rnn` | RN | Sieć rozwinięta w czasie, bramki LSTM i GRU, zanik gradientu z długością sekwencji | B | verified | — |
 | 3 | `residual-inception` | RI | Przepływ gradientu przez głęboką sieć ze skrótami i bez | B, L | verified | W3 |
 | 3 | `generative` | GE | Dyfuzja i GAN na punktach 2D. Suwak kroku odszumiania. | B, L | not verified | F7, W7 |
@@ -295,6 +295,7 @@ Ostatnia kolumna podaje zadanie, po którym dane można policzyć.
 | `cnn.feature-maps` | filtry i mapy cech wytrenowanej CNN | ten sam model | F3.6 (M2) |
 | `attention.trained-maps` | wagi uwagi wytrenowanego modelu | `examples/03_char_gpt.py` | F3.13 (M3) |
 | `transformer.samples` | tekst generowany na kolejnych etapach treningu | `examples/03_char_gpt.py` | F3.13 (M3) |
+| `transformer.story-samples` | historie z `generate` (top-p) dla kilku promptów, strata walidacji, liczba parametrów, słownik i czas treningu z urządzeniem | `examples/04_tiny_stories.py` (TinyStories, BPE) | F8 (D-227) |
 | `residual-inception.gradient-norms` | norma gradientu według głębokości | ResBlocki i ich wersje bez skrótu | F3.17, F3.18 |
 | `generative.ddpm-steps` | punkty 2D w krokach odszumiania | DDPM na danych 2D | F7 |
 | `generative.gan-steps` | próbki generatora w trakcie treningu | GAN na mieszaninie gaussów | F7 |

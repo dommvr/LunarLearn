@@ -1,3 +1,7 @@
+from numbers import Integral, Real
+
+import numpy as np
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.nn import Module
 from lunarlearn.nn.layers import BaseLayer, BatchNorm2D
@@ -5,14 +9,36 @@ from lunarlearn.train.models.segmentation import UNet
 from lunarlearn.core import Tensor, ops
 
 
+def _steps(T):
+    if isinstance(T, bool) or not isinstance(T, Integral) or T < 1:
+        raise ValueError(f"T must be a positive integer, got {T!r}")
+    return int(T)
+
+
+def _indices(t, device):
+    values = t.data if isinstance(t, Tensor) else t
+    values = backend.to_device(values, device)
+    xp = backend.get_array_module(values)
+    return values.astype(xp.int64, copy=False)
+
+
 class DiffusionSchedule:
-    """
-    Precomputes diffusion coefficients for a simple linear beta schedule.
-    Timesteps: 0..T-1
+    """Precompute a linear beta schedule and reverse posterior variances.
+
+    Args:
+        T (int): Number of steps indexed from zero (default 1000).
+        beta_start (float): First noise variance (default 1e-4).
+        beta_end (float): Last noise variance for T > 1 (default 0.02).
+
+    Raises:
+        ValueError: If T is not a positive integer or a beta is outside (0, 1).
     """
     def __init__(self, T=1000, beta_start=1e-4, beta_end=2e-2):
         xp = backend.xp
-        self.T = T
+        self.T = T = _steps(T)
+        for name, value in (("beta_start", beta_start), ("beta_end", beta_end)):
+            if not isinstance(value, Real) or not 0 < value < 1:
+                raise ValueError(f"{name} must be in (0, 1), got {value!r}")
 
         self.betas = xp.linspace(beta_start, beta_end, T, dtype=backend.DTYPE)
         self.alphas = 1.0 - self.betas
@@ -29,104 +55,135 @@ class DiffusionSchedule:
             self.betas * (1.0 - self.alphas_cumprod_prev) / (1.0 - self.alphas_cumprod)
         )
 
-    def _gather(self, arr, t):
-        xp = backend.xp
-        # arr: (T,), t: (B,)
-        return arr[t.astype(xp.int64)]
+    def _validate_steps(self, t):
+        # Read the batch once, before integer conversion can hide fractional steps.
+        values = backend.to_device(t.data if isinstance(t, Tensor) else t, "cpu")
+        valid = (values >= 0) & (values < self.T) & (values == np.trunc(values))
+        if not valid.all():
+            raise ValueError(f"t must contain integers in [0, {self.T}), got {values[~valid][0]}")
 
-    def q_sample(self, x0: Tensor, t: Tensor, noise: Tensor) -> Tensor:
+    def _gather(self, arr, indices, x):
+        """Select one coefficient per example and broadcast over all feature axes."""
+        values = backend.to_device(arr, x.device)[indices]
+        return values.astype(x.dtype, copy=False).reshape((x.shape[0],) + (1,) * (x.ndim - 1))
+
+    def q_sample(self, x0: Tensor, t, noise: Tensor) -> Tensor:
+        """Diffuse clean samples as sqrt(bar_alpha) * x0 + sqrt(1 - bar_alpha) * noise.
+
+        Args:
+            x0 (Tensor): Clean batch (N, ...).
+            t (Tensor or array): Step indices (N,) in [0, T).
+            noise (Tensor): Standard normal draws shaped like x0.
+
+        Returns:
+            Tensor: Noisy batch of the same shape.
+
+        Raises:
+            ValueError: If any step is nonintegral or outside [0, T).
         """
-        Forward diffusion: q(x_t | x_0)
-        x_t = sqrt(alpha_bar_t) * x0 + sqrt(1 - alpha_bar_t) * noise
+        self._validate_steps(t)
+        return self._q_sample(x0, _indices(t, x0.device), noise)
+
+    def _q_sample(self, x0, indices, noise):
+        signal = self._gather(self.sqrt_alphas_cumprod, indices, x0)
+        scale = self._gather(self.sqrt_one_minus_alphas_cumprod, indices, x0)
+        return x0 * signal + noise * scale
+
+    def p_mean_variance(self, model, x_t: Tensor, t):
+        """Compute the reverse Gaussian parameters (Ho et al., 2020, Eq. 11).
+
+        Args:
+            model (callable): Noise predictor taking (x_t, t).
+            x_t (Tensor): Noisy batch (N, ...).
+            t (Tensor or array): Step indices (N,) in [0, T).
+
+        Returns:
+            tuple: Mean tensor shaped like x_t and posterior variance array
+            shaped (N, 1, ..., 1), with one singleton per feature axis.
+
+        Raises:
+            ValueError: If any step is nonintegral or outside [0, T).
         """
-        sqrt_ab = self._gather(self.sqrt_alphas_cumprod, t)
-        sqrt_omb = self._gather(self.sqrt_one_minus_alphas_cumprod, t)
+        self._validate_steps(t)
+        return self._p_mean_variance(model, x_t, t)
 
-        while sqrt_ab.ndim < x0.ndim:
-            sqrt_ab = sqrt_ab[..., None]
-            sqrt_omb = sqrt_omb[..., None]
+    def _p_mean_variance(self, model, x_t, t):
+        eps = model(x_t, t)
+        indices = _indices(t, x_t.device)
+        beta = self._gather(self.betas, indices, x_t)
+        inv = self._gather(self.sqrt_inv_alphas, indices, x_t)
+        scale = self._gather(self.sqrt_one_minus_alphas_cumprod, indices, x_t)
+        mean = (x_t - eps * (beta / scale)) * inv
+        return mean, self._gather(self.posterior_variance, indices, x_t)
 
-        return sqrt_ab * x0 + sqrt_omb * noise
+    def p_sample(self, model, x_t: Tensor, t) -> Tensor:
+        """Draw one reverse step, returning the mean alone for rows at step zero.
 
-    def p_mean_variance(self, model, x_t: Tensor, t: Tensor) -> tuple[Tensor, Tensor]:
+        Args:
+            model (callable): Noise predictor taking (x_t, t).
+            x_t (Tensor): Noisy batch (N, ...).
+            t (Tensor or array): Step indices (N,) in [0, T).
+
+        Returns:
+            Tensor: Previous batch with the same shape and device as x_t.
+
+        Raises:
+            ValueError: If any step is nonintegral or outside [0, T).
         """
-        Mean/variance of p_theta(x_{t-1} | x_t) using epsilon-predicting model.
-        """
-        eps_theta = model(x_t, t)  # predict noise
-
-        betas_t = self._gather(self.betas, t)
-        sqrt_inv_alpha_t = self._gather(self.sqrt_inv_alphas, t)
-        sqrt_one_minus_ab_t = self._gather(self.sqrt_one_minus_alphas_cumprod, t)
-        alpha_bar_prev_t = self._gather(self.alphas_cumprod_prev, t)
-        alpha_bar_t = self._gather(self.alphas_cumprod, t)
-
-        for arr_name in ["betas_t", "sqrt_inv_alpha_t", "sqrt_one_minus_ab_t",
-                         "alpha_bar_prev_t", "alpha_bar_t"]:
-            arr = locals()[arr_name]
-            while arr.ndim < x_t.ndim:
-                arr = arr[..., None]
-            locals()[arr_name] = arr
-
-        betas_t = locals()["betas_t"]
-        sqrt_inv_alpha_t = locals()["sqrt_inv_alpha_t"]
-        sqrt_one_minus_ab_t = locals()["sqrt_one_minus_ab_t"]
-        alpha_bar_prev_t = locals()["alpha_bar_prev_t"]
-        alpha_bar_t = locals()["alpha_bar_t"]
-
-        coef1 = sqrt_inv_alpha_t * (1.0 - alpha_bar_prev_t) / (1.0 - alpha_bar_t)
-        coef2 = sqrt_inv_alpha_t * betas_t / (1.0 - alpha_bar_t)
-
-        mean = coef1 * x_t - coef2 * eps_theta
-
-        var = self._gather(self.posterior_variance, t)
-        while var.ndim < x_t.ndim:
-            var = var[..., None]
-
-        return mean, var
-
-    def p_sample(self, model, x_t: Tensor, t: Tensor) -> Tensor:
-        """
-        One reverse step: sample x_{t-1} from p_theta(x_{t-1} | x_t).
-        """
-        xp = backend.xp
+        # p_mean_variance validates t before invoking the predictor.
         mean, var = self.p_mean_variance(model, x_t, t)
-        if (t == 0).all():
-            return mean
-        noise = Tensor(xp.random.randn(*x_t.shape), requires_grad=False, dtype=x_t.dtype)
-        return mean + xp.sqrt(var) * noise
-    
+        return self._draw(x_t, _indices(t, x_t.device), mean, var)
+
+    def _draw(self, x_t, indices, mean, var):
+        xp = backend.get_array_module(x_t.data)
+        active = (indices != 0).reshape(var.shape)
+        noise = xp.random.randn(*x_t.shape).astype(x_t.dtype)
+        return mean + noise * (xp.sqrt(var) * active)
+
 
 class TimeChannel(BaseLayer):
-    """
-    Converts scalar timesteps t (B,) into a single extra channel, normalized and
-    broadcast to spatial size of x.
+    """Append a constant image channel with time t / max(T - 1, 1).
+
+    Args:
+        T (int): Number of diffusion steps.
+
+    Raises:
+        ValueError: If T is not a positive integer.
     """
     def __init__(self, T: int):
         super().__init__(trainable=False)
-        self.T = T
+        self.T = _steps(T)
 
     def initialize(self, input_shape):
-        # input_shape is not really used; we depend on x at forward
+        """Defer spatial dimensions to the image received by forward."""
         self.output_shape = None
 
     def forward(self, x: Tensor, t: Tensor) -> Tensor:
-        """
-        x: (B, C, H, W)
-        t: (B,) (int or float)
-        returns: (B, C+1, H, W)
-        """
-        xp = backend.xp
+        """Map images (B, C, H, W) and times (B,) to images (B, C+1, H, W)."""
+        xp = backend.get_array_module(x.data)
         B, _, H, W = x.shape
-        t_norm = (t.astype(backend.DTYPE) / (self.T - 1)).reshape(B, 1, 1, 1)
-        t_map = xp.ones((B, 1, H, W), dtype=backend.DTYPE) * t_norm
-        t_map = Tensor(t_map, requires_grad=False, dtype=x.dtype)
+        # The sole step of a one-step schedule has normalized time zero.
+        times = t.data if isinstance(t, Tensor) else t
+        normalized = backend.to_device(times, x.device).astype(x.dtype) / max(self.T - 1, 1)
+        channel = xp.broadcast_to(normalized.reshape(B, 1, 1, 1), (B, 1, H, W))
+        t_map = Tensor(channel, dtype=x.dtype, device=x.device)
         return ops.concatenate([x, t_map], axis=1)
-    
+
 
 class UNetEpsPredictor(Module):
-    """
-    Wraps your UNet to be used as an epsilon-predictor in DDPM.
-    Adds a time channel to the input and predicts noise with same shape as x.
+    """Predict image noise with a time-conditioned U-Net and linear output.
+
+    Args:
+        in_channels (int): Image channels (default 3).
+        filters (int): Initial U-Net width (default 64).
+        depth (int): Number of downsampling stages (default 4).
+        mode (str): Upsampling mode (default "bilinear").
+        norm_layer (callable): Normalization factory (default BatchNorm2D).
+        activation (str or callable): Hidden activation (default "relu").
+        T (int): Number of diffusion steps (default 1000).
+
+    Raises:
+        ValueError: For invalid U-Net options or a nonpositive or noninteger T.
     """
     def __init__(self,
                  in_channels=3,
@@ -155,17 +212,19 @@ class UNetEpsPredictor(Module):
         )
 
     def forward(self, x: Tensor, t: Tensor) -> Tensor:
-        # concat time channel
+        """Predict noise shaped like x (N, C, H, W) for time indices t (N,)."""
         x_tc = self.time_channel(x, t)
         eps = self.unet(x_tc)
         return eps
-    
+
 
 class DDPM(Module):
-    """
-    Full DDPM model:
-    - `eps_model`: epsilon-predictor (e.g. UNetEpsPredictor)
-    - `schedule`: DiffusionSchedule (betas/alphas, q/p)
+    """Train a noise predictor and sample with a Gaussian reverse process.
+
+    Args:
+        eps_model (Module): Maps a noisy batch (N, ...) and integer times (N,)
+            to predicted noise with the same shape as the batch.
+        schedule (DiffusionSchedule): Forward and reverse coefficients.
     """
     def __init__(self,
                  eps_model: Module,
@@ -175,25 +234,23 @@ class DDPM(Module):
         self.schedule = schedule
 
     def forward(self, x0: Tensor) -> Tensor:
+        """Return scalar mean squared noise error for clean samples x0 (N, ...).
+
+        Each example receives an independent uniform step in [0, T) and
+        standard normal noise. The mean includes all batch and feature axes.
         """
-        Training forward:
-        - sample t ~ Uniform{0..T-1}
-        - sample noise ~ N(0, I)
-        - compute x_t
-        - predict noise
-        - return MSE loss between true noise and predicted noise
-        """
-        xp = backend.xp
+        xp = backend.get_array_module(x0.data)
         B = x0.shape[0]
         T = self.schedule.T
 
         t_np = xp.random.randint(0, T, size=(B,), dtype=xp.int64)
-        t = Tensor(t_np, requires_grad=False, dtype=backend.DTYPE)
+        t = Tensor(t_np, dtype=xp.int64, device=x0.device)
 
         noise_np = xp.random.randn(*x0.shape)
-        noise = Tensor(noise_np, requires_grad=False, dtype=x0.dtype)
+        noise = Tensor(noise_np, dtype=x0.dtype, device=x0.device)
 
-        x_t = self.schedule.q_sample(x0, t, noise)
+        # Internally generated indices are valid by construction, even on GPU.
+        x_t = self.schedule._q_sample(x0, t_np, noise)
         eps_pred = self.eps_model(x_t, t)
 
         diff = eps_pred - noise
@@ -201,19 +258,30 @@ class DDPM(Module):
         return loss
 
     def sample(self, shape) -> Tensor:
-        """
-        Ancestral sampling: x_T ~ N(0, I), then iterate to x_0.
-        shape: (B, C, H, W)
-        """
-        xp = backend.xp
-        B = shape[0]
-        T = self.schedule.T
-        x_np = xp.random.randn(*shape)
-        x_t = Tensor(x_np, requires_grad=False, dtype=backend.DTYPE)
+        """Draw samples by reversing the schedule in evaluation mode without gradients.
 
-        for t_step in reversed(range(T)):
-            t_np = xp.full((B,), t_step, dtype=xp.int64)
-            t = Tensor(t_np, requires_grad=False, dtype=backend.DTYPE)
-            x_t = self.schedule.p_sample(self.eps_model, x_t, t)
+        Args:
+            shape (tuple of int): Batch shape (N, ...), e.g. (N, 2) or (N, C, H, W).
 
-        return x_t
+        Returns:
+            Tensor: Samples on the predictor's device with the requested shape.
+            A predictor without weights uses the current backend.
+        """
+        weight = next(iter(self.eps_model.parameters()), None)
+        xp = backend.xp if weight is None else backend.get_array_module(weight.data)
+        device = backend.get_device() if weight is None else backend.device_of(weight.data)
+        dtype = backend.DTYPE if weight is None else weight.data.dtype
+        modes = [(module, module.training) for module in self.modules()]
+        try:
+            self.eval()
+            with backend.no_grad():
+                x = Tensor(xp.random.randn(*shape), dtype=dtype, device=device)
+                for step in reversed(range(self.schedule.T)):
+                    t = Tensor(xp.full(shape[0], step, dtype=xp.int64), dtype=xp.int64, device=device)
+                    # Avoid synchronizing with the host for each known step.
+                    mean, var = self.schedule._p_mean_variance(self.eps_model, x, t)
+                    x = self.schedule._draw(x, t.data, mean, var)
+                return x
+        finally:
+            for module, training in modes:
+                module.training = training

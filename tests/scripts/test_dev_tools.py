@@ -226,6 +226,7 @@ def test_check_notices_edits_during_the_run(repo, capsys):
     assert "files changed during the run" in capsys.readouterr().out
 
 
+@pytest.mark.slow
 def test_check_ruff_counts_only_new_problems(repo, tmp_path, capsys):
     pytest.importorskip("ruff")
     runner = check.Check(sys.executable, make_dir(tmp_path / "out"))
@@ -399,6 +400,28 @@ def test_mutate_patch_with_xfail(repo, tmp_path, capsys):
     path = faults_file(tmp_path, ("back", "x / 2", "x / 4"))
     assert mutate.main([path, "--patch", str(patch)]) == 0
     assert "detected: 1" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("preset", [None, "chosen"])
+def test_test_processes_get_a_writable_kernel_cache(preset, repo, tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    if preset:
+        monkeypatch.setenv("CUPY_CACHE_DIR", preset)
+    else:
+        monkeypatch.delenv("CUPY_CACHE_DIR", raising=False)
+    expected = preset or str(tmp_path / "lunarlearn-tools" / "cupy_cache")
+    used = []
+
+    def run_logged(command, log, env=None, **_):
+        used.append(env["CUPY_CACHE_DIR"])
+        return 0
+
+    monkeypatch.setattr(devtools, "run_logged", run_logged)
+    check.Check(sys.executable, tmp_path).suite("GPU", check.GPU)
+    assert used == [expected]
+    # `environment` reads nothing from the runner itself.
+    assert mutate.Runner.environment(None, tmp_path)["CUPY_CACHE_DIR"] == expected
+    assert preset or Path(expected).is_dir()
 
 
 def test_mutate_checks_the_origin_of_the_package(tmp_path):

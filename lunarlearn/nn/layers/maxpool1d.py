@@ -1,7 +1,6 @@
 from lunarlearn.nn.layers.base_layer import BaseLayer
-from lunarlearn.nn.layers.maxpool2d import _pool_options
+from lunarlearn.nn.layers.maxpool2d import _pool_geometry, _pool_options
 from lunarlearn.core import Tensor, ops
-from lunarlearn.core.tensor.utils import _window_geometry
 
 
 class MaxPool1D(BaseLayer):
@@ -23,6 +22,11 @@ class MaxPool1D(BaseLayer):
         Symmetric padding p in [0, k // 2] gives (L + 2*p - k) // s + 1
         outputs. 'same' splits k - 1 cells across both sides, with any extra
         cell on the right, giving ceil(L / s).
+    ceil_mode : bool, default=False
+        Round the number of outputs up, to ceil((L + 2*p - k) / s) + 1,
+        so that a partial last window covers the remaining cells. A window that
+        would start in the right padding is left out, as in PyTorch. Requires
+        an integer padding.
 
     Attributes
     ----------
@@ -32,13 +36,16 @@ class MaxPool1D(BaseLayer):
         Output length.
     pad : tuple
         Padding widths ((left, right),).
+        With ceil_mode the second width of a pair includes the cells that a
+        partial last window lacks.
     output_shape : tuple
         Latest (C, L_out), excluding the batch.
 
     Raises
     ------
     ValueError
-        If the window, stride or padding is invalid.
+        If the window, stride, padding or ceil_mode is invalid, or if ceil_mode
+        is used with padding='same'.
 
     Examples
     --------
@@ -46,13 +53,14 @@ class MaxPool1D(BaseLayer):
     >>> MaxPool1D(pool_size=2, strides=2)(x).numpy()
     array([[[3., 6.]]], dtype=float32)
     """
-    def __init__(self, pool_size: int, strides: int, padding=0):
-        pool_size, strides, padding = _pool_options(pool_size, strides, padding)
+    def __init__(self, pool_size: int, strides: int, padding=0, ceil_mode=False):
+        pool_size, strides, padding, ceil_mode = _pool_options(pool_size, strides, padding, ceil_mode)
 
         super().__init__(trainable=False)
         self.pool_size = pool_size
         self.strides = strides
         self.padding = padding
+        self.ceil_mode = ceil_mode
         self.output_shape = None
 
     def initialize(self, input_shape):
@@ -62,8 +70,8 @@ class MaxPool1D(BaseLayer):
 
         self.input_shape = input_shape
         self.n_C, length = input_shape
-        self.pad, (self.n_L,) = _window_geometry(
-            (length,), self.pool_size, self.strides, self.padding
+        self.pad, (self.n_L,) = _pool_geometry(
+            (length,), self.pool_size, self.strides, self.padding, self.ceil_mode
         )
         self.output_shape = (self.n_C, self.n_L)
 
@@ -87,7 +95,9 @@ class MaxPool1D(BaseLayer):
         self.initialize(A_prev.shape[1:])
         self.m = A_prev.shape[0]
         f = self.pool_size
-        padded = ops.pad(A_prev, ((0, 0), (0, 0), *self.pad), constant_values=float("-inf"))
+        padded = A_prev
+        if any(map(any, self.pad)):  # Zero widths would only copy the input.
+            padded = ops.pad(A_prev, ((0, 0), (0, 0), *self.pad), constant_values=float("-inf"))
         cols = ops.im2col(padded, f, self.strides)  # (C * f, L_out * N)
 
         # Each channel occupies f consecutive rows. Batch varies fastest in columns.

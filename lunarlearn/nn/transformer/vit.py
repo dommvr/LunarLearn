@@ -32,6 +32,12 @@ class VisionTransformer(BaseLayer):
         Residual branch multiplier.
     distillation : bool, default=False
         Add a second token with its own optional classifier.
+    bias : bool, default=False
+        Add biases to all attention projections.
+    patch_bias : bool, default=False
+        Add a bias to the patch projection.
+    patch_norm : bool, default=True
+        Normalize each projected patch before adding special tokens.
 
     Raises
     ------
@@ -65,11 +71,15 @@ class VisionTransformer(BaseLayer):
                  use_output_head=False,
                  res_scale=1.0,
                  distillation=False,
+                 *,
+                 bias=False,
+                 patch_bias=False,
+                 patch_norm=True,
                  ):
         super().__init__(trainable=True)
         self.img_size = img_size
         self.pos_mode = pos_mode
-        self.patch_emb = PatchEmbedding(patch_size=patch_size, emb_dim=d_model)
+        self.patch_emb = PatchEmbedding(patch_size=patch_size, emb_dim=d_model, norm=patch_norm, bias=patch_bias)
         grid_size = img_size // patch_size
         num_patches = grid_size ** 2
         self.cls_encoding = ClassEncoding(distillation=distillation)
@@ -88,7 +98,7 @@ class VisionTransformer(BaseLayer):
                                    attention=attention,
                                    norm=norm,
                                    norm_position=norm_position,
-                                   res_scale=res_scale)
+                                   res_scale=res_scale, bias=bias)
             self.encoder = ModuleList([SharedBlock(encoder) for _ in range(n_layers)])
         else:
             self.encoder = ModuleList([EncoderBlock(d_model=d_model,
@@ -102,7 +112,7 @@ class VisionTransformer(BaseLayer):
                                                     attention=attention,
                                                     norm=norm,
                                                     norm_position=norm_position,
-                                                    res_scale=res_scale) for _ in range(n_layers)])
+                                                    res_scale=res_scale, bias=bias) for _ in range(n_layers)])
         
         self.distillation = distillation
         self.use_output_head = use_output_head

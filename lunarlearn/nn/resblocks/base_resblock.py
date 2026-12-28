@@ -1,3 +1,5 @@
+from numbers import Integral
+
 from lunarlearn.nn.layers import BaseLayer
 from lunarlearn.nn.module import Module
 from lunarlearn.core import Tensor
@@ -27,7 +29,7 @@ class BaseResBlock(BaseLayer):
 
     @staticmethod
     def _positive_int(name, value):
-        if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        if not isinstance(value, Integral) or isinstance(value, bool) or value < 1:
             raise ValueError(f"{name} must be a positive integer, got {value!r}")
 
     def __init__(self, filters, strides=1, norm_layer=None, activation="relu", use_shortcut=True):

@@ -1,5 +1,7 @@
-from .ddpm import DDPM
+from .ddpm import DDPM, DiffusionSchedule, UNetEpsPredictor
 
 __all__ = [
-    "DDPM"
+    "DDPM",
+    "DiffusionSchedule",
+    "UNetEpsPredictor",
 ]

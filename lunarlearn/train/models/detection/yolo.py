@@ -1,3 +1,5 @@
+from numbers import Integral
+
 from lunarlearn.nn import Module, ModuleList
 from lunarlearn.nn.layers import BaseLayer, Conv2D, BatchNorm2D
 from lunarlearn.core import Tensor, ops
@@ -166,6 +168,8 @@ class YoloHead(BaseLayer):
         super().__init__(trainable=True)
         self.yolo_conv = YoloConvBlock(out_channels_mid)
 
+        # Keep the narrow route for upsampling. Only the prediction branch widens.
+        self.features = ConvBNAct(filters=2 * out_channels_mid)
         # prediction conv: no BN, no activation
         self.pred_conv = Conv2D(
             filters=num_anchors * (num_classes + 5),
@@ -176,15 +180,26 @@ class YoloHead(BaseLayer):
         )
 
     def forward(self, x: Tensor):
+        """Return raw predictions and the narrower route at the same spatial resolution."""
         x = self.yolo_conv(x)
         route = x
-        pred = self.pred_conv(x)
+        pred = self.pred_conv(self.features(x))
         return pred, route
     
 
 class YOLOv3(Module):
     """
-    YOLOv3-style detector.
+    YOLOv3 detector (Redmon and Farhadi, 2018) with raw prediction maps.
+
+    Args:
+        num_classes (int): Positive number of classes.
+        num_anchors_per_scale (int): Positive number of anchors A (default 3).
+        small_first (bool): Return the finest grid first (default True).
+            False reverses the order.
+
+    Raises:
+        ValueError: If either count is not a positive integer.
+
     Outputs list of 3 prediction tensors:
     [
       P_small:  (B, A*(5+num_classes), H/8,  W/8),
@@ -198,6 +213,9 @@ class YOLOv3(Module):
                  small_first=True):
         super().__init__()
 
+        for name, value in (("num_classes", num_classes), ("num_anchors_per_scale", num_anchors_per_scale)):
+            if isinstance(value, bool) or not isinstance(value, Integral) or value < 1:
+                raise ValueError(f"{name} must be a positive integer, got {value!r}")
         self.num_classes = num_classes
         self.num_anchors_per_scale = num_anchors_per_scale
         self.small_first = small_first
@@ -233,7 +251,7 @@ class YOLOv3(Module):
         )
 
     def forward(self, x: Tensor):
-        # Backbone features
+        """Map (B, 3, H, W) images with H and W divisible by 32 to the three scales."""
         c3, c4, c5 = self.backbone(x)   # (256, 512, 1024)
 
         # Large scale (13x13 for 416 input)

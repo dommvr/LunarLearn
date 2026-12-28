@@ -10,6 +10,10 @@ from lunarlearn.nn.transformer.utils.positional_encoding import _rotate_pairs
 class MultiHeadAttention(BaseLayer):
     """Project queries, keys and values and combine the attended heads.
 
+    With biases, each projection is x @ W + b. Following Vaswani et al.
+    (2017), concatenate the heads before applying the output projection.
+    Grouped-query attention shares K and V across consecutive query heads.
+
     Parameters
     ----------
     d_model : int
@@ -30,6 +34,9 @@ class MultiHeadAttention(BaseLayer):
         In relative self-attention, allocate 2 * max_len - 1 biases per head.
         Larger signed distances use the nearest endpoint. None infers the
         range from the first self-attention call.
+    bias : bool, default=False
+        Add a learned offset per projected feature in Q, K, V and the
+        output, before splitting heads or after recombining them.
 
     Raises
     ------
@@ -38,7 +45,8 @@ class MultiHeadAttention(BaseLayer):
         None nor a positive integer.
     """
 
-    def __init__(self, d_model, num_heads, n_kv_heads=None, attention=ScaledDotProductAttention, pos_mode="sinusoidal", keep_prob=1.0, max_len=None):
+    def __init__(self, d_model, num_heads, n_kv_heads=None, attention=ScaledDotProductAttention,
+                 pos_mode="sinusoidal", keep_prob=1.0, max_len=None, *, bias=False):
         super().__init__(trainable=True)
         if num_heads <= 0 or d_model % num_heads:
             raise ValueError(f"num_heads must be positive and divide d_model={d_model}, got {num_heads}")
@@ -62,13 +70,15 @@ class MultiHeadAttention(BaseLayer):
         self.Wk = None
         self.Wv = None
         self.Wo = None
+        self.bias = bias
+        self.bq = self.bk = self.bv = self.bo = None
 
         self.attention = attention(keep_prob=keep_prob)
         self.pos_mode = pos_mode
         self.max_len = None if max_len is None else int(max_len)
 
     def initialize(self, input_shape):
-        """Create projection weights for input_shape (T, d_model)."""
+        """Create projection weights and optional zero biases for input_shape (T, d_model)."""
         xp = backend.xp
         scale = self.d_model ** -0.5
         Wq = xp.random.randn(self.d_model, self.d_model) * scale
@@ -82,6 +92,16 @@ class MultiHeadAttention(BaseLayer):
         self.Wo = Parameter(Wo, requires_grad=True)
         for weight in (self.Wq, self.Wk, self.Wv, self.Wo):
             weight.unit_axes = (1,)
+
+        if self.bias:
+            # KV offsets belong to the unreplicated heads, including in the cache.
+            kv_width = self.n_kv_heads * self.d_k
+            self.bq = Parameter(xp.zeros(self.d_model, dtype=backend.DTYPE))
+            self.bk = Parameter(xp.zeros(kv_width, dtype=backend.DTYPE))
+            self.bv = Parameter(xp.zeros(kv_width, dtype=backend.DTYPE))
+            self.bo = Parameter(xp.zeros(self.d_model, dtype=backend.DTYPE))
+            for bias in (self.bq, self.bk, self.bv, self.bo):
+                bias.unit_axes = ()
 
         self.output_shape = input_shape
         self._apply_param_settings()
@@ -135,20 +155,22 @@ class MultiHeadAttention(BaseLayer):
         if self.Wq is None:
             self.initialize(x.shape[1:])
 
-        def project(inputs, weight):
+        def project(inputs, weight, bias):
             if isinstance(weight, LoRAParameter):
-                return weight.forward(inputs)
-            return ops.matmul(inputs, weight.to_compute())
+                out = weight.forward(inputs)
+            else:
+                out = ops.matmul(inputs, weight.to_compute())
+            return out if bias is None else out + bias.to_compute()
 
-        Q = self._split_heads(project(x, self.Wq))
+        Q = self._split_heads(project(x, self.Wq, self.bq))
         pos_mode = self.pos_mode if context is None else None
         start_pos = 0
         if context is not None and cache is not None:
             K, V = cache
         else:
             source = x if context is None else context
-            K = self._split_heads(project(source, self.Wk), is_kv=True)
-            V = self._split_heads(project(source, self.Wv), is_kv=True)
+            K = self._split_heads(project(source, self.Wk, self.bk), is_kv=True)
+            V = self._split_heads(project(source, self.Wv, self.bv), is_kv=True)
             if cache is not None:
                 past_K, past_V = cache
                 start_pos = past_K.shape[2]
@@ -179,7 +201,7 @@ class MultiHeadAttention(BaseLayer):
         concat = self._combine_heads(attn_out)
 
         # Final linear projection
-        out = project(concat, self.Wo)
+        out = project(concat, self.Wo, self.bo)
 
         # Optional dropout
         out = ops.dropout(out, self.keep_prob, self.training)

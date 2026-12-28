@@ -35,6 +35,18 @@ _VGG_CONFIGS = {
 
 
 class VGGBlock(BaseLayer):
+    """Apply padded 3x3 convolutions and 2x2 max pooling (Simonyan and Zisserman, 2015).
+
+    Args:
+        out_channels (int): Width of every convolution.
+        num_convs (int): Number of convolutions.
+        use_norm (bool): Use BatchNorm in place of bias (default False).
+        activation (str): Activation after each convolution (default "relu").
+
+    Raises:
+        ValueError: For invalid filters or activation.
+    """
+
     def __init__(self,
                  out_channels,
                  num_convs,
@@ -58,12 +70,35 @@ class VGGBlock(BaseLayer):
         self.pool = MaxPool2D(pool_size=2, strides=2)
 
     def forward(self, x: Tensor) -> Tensor:
+        """Map (N, C, H, W) to (N, out_channels, H // 2, W // 2)."""
         x = self.layers(x)
         x = self.pool(x)
         return x
     
 
 class VGG(Module):
+    """Classify images with VGG (Simonyan and Zisserman, 2015).
+
+    Five pooling stages and three dense layers map (N, C, H, W) to
+    (N, num_classes). The first dense layer takes 512 * (H // 32) * (W // 32)
+    features, so keep that size fixed after initialization. At 224x224 the
+    flattened map is 512x7x7. There is no adaptive resizing.
+
+    Args:
+        arch (str): VGG11, VGG13, VGG16 (default) or VGG19.
+        num_classes (int): Output width (default 1000).
+        use_norm (bool): Replace convolution biases with BatchNorm (default False).
+        fc_hidden (int): Width of both hidden dense layers (default 4096).
+        keep_prob (float): Hidden dropout retention (default 0.5).
+        activation (str): Hidden activation (default "relu").
+        final_activation (str or None): Output activation (default None for logits).
+        pretrained (bool): Request pretrained weights (default False).
+
+    Raises:
+        ValueError: For an unknown architecture, invalid sizes or keep_prob.
+        NotImplementedError: If pretrained is True.
+    """
+
     def __init__(self,
                  arch="VGG16",
                  num_classes=1000,
@@ -140,6 +175,7 @@ class VGG(Module):
         return layers
     
     def forward(self, x: Tensor) -> Tensor:
+        """Return (N, num_classes) scores for NCHW images of at least 32x32."""
         x = self.features(x)
         x = self.flatten(x)
         x = self.fc1(x)
@@ -150,6 +186,8 @@ class VGG(Module):
     
 
 class VGG11(VGG):
+    """VGG-11 (configuration A). See VGG for arguments and shapes."""
+
     def __init__(self, num_classes=1000, pretrained=False, **kwargs):
         super().__init__(arch="VGG11",
                          num_classes=num_classes,
@@ -158,6 +196,8 @@ class VGG11(VGG):
 
 
 class VGG13(VGG):
+    """VGG-13 (configuration B). See VGG for arguments and shapes."""
+
     def __init__(self, num_classes=1000, pretrained=False, **kwargs):
         super().__init__(arch="VGG13",
                          num_classes=num_classes,
@@ -166,6 +206,8 @@ class VGG13(VGG):
 
 
 class VGG16(VGG):
+    """VGG-16 (configuration D). See VGG for arguments and shapes."""
+
     def __init__(self, num_classes=1000, pretrained=False, **kwargs):
         super().__init__(arch="VGG16",
                          num_classes=num_classes,
@@ -174,6 +216,8 @@ class VGG16(VGG):
 
 
 class VGG19(VGG):
+    """VGG-19 (configuration E). See VGG for arguments and shapes."""
+
     def __init__(self, num_classes=1000, pretrained=False, **kwargs):
         super().__init__(arch="VGG19",
                          num_classes=num_classes,

@@ -33,6 +33,10 @@ class InceptionV1Block(Inception):
         norm_layer is None.
     axis : int, default 1
         Concatenation axis. All other dimensions must agree.
+    kernel_5x5 : int, default 5
+        Kernel size of the second convolution in the 5x5 path, with "same"
+        padding. The publication uses 5. torchvision uses 3 by mistake and
+        keeps it so that its pretrained weights still load.
 
     Attributes
     ----------
@@ -50,7 +54,9 @@ class InceptionV1Block(Inception):
         norm_layer=BatchNorm2D,
         activation: str = "relu",
         bias=None,
-        axis=1
+        axis=1,
+        *,
+        kernel_5x5=5
     ):
         if bias is None:
             bias = norm_layer is None
@@ -67,10 +73,10 @@ class InceptionV1Block(Inception):
             Conv2D(filters=f_3x3, kernel_size=3, padding="same", bias=bias)
         ], norm_layer=norm_layer, activation=activation)))
 
-        # Branch 3: 1x1 -> 5x5
+        # Branch 3: 1x1 -> 5x5 (3x3 in torchvision)
         branches.append(ModuleList(self._make_conv_layers([
             Conv2D(filters=f_5x5_reduce, kernel_size=1, padding="same", bias=bias),
-            Conv2D(filters=f_5x5, kernel_size=5, padding="same", bias=bias)
+            Conv2D(filters=f_5x5, kernel_size=kernel_5x5, padding="same", bias=bias)
         ], norm_layer=norm_layer, activation=activation)))
 
         # Branch 4: Pool -> 1x1

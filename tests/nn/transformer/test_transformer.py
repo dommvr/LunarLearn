@@ -7,14 +7,18 @@ import pytest
 import torch
 from torch.nn import functional as F
 
+import lunarlearn
 from lunarlearn.core import Parameter, Tensor
 from lunarlearn.core.backend import backend
+from lunarlearn.nn.layers import LayerNorm, RMSNorm
 from lunarlearn.nn.loss import CrossEntropy
 from lunarlearn.nn.optim.optimizers import Adam
 from lunarlearn.nn.transformer import Transformer
+from lunarlearn.nn.transformer.attention import CausalScaledDotProductAttention
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 from tests.nn.transformer.test_blocks import _check, _copy_affine, _torch_block
+from tests.train.models.zoo_checks import unused_layer, waiting_layers
 
 
 def _model(kind, **kwargs):
@@ -305,3 +309,125 @@ def test_transformer_relative_max_len(lunar, decoder_only, shared):
     for length in (3, 8):
         args = inputs(length)
         np.testing.assert_array_equal(fresh(*args)[0].data, model(*args)[0].data)
+
+
+@pytest.mark.parametrize("ops_backend", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)], indirect=True)
+def test_causal_kernel_source(ops_backend):
+    if ops_backend.get_device() == "gpu":
+        ops_backend.set_dtype("float32")
+    model = _model("both", attention=CausalScaledDotProductAttention)
+    target = _ids([[1, 4, 6, 2]])
+    logits, attn, _ = model(_ids([[3, 5, 9, 8]]), target, return_attn=True)
+    other = model(_ids([[3, 5, 9, 7]]), target)[0]
+    # The first target position already sees the last source token.
+    assert (abs(logits - other).numpy()[0, 0] > 1e-4).any()
+    assert (attn["dec_attn"][0]["cross"].numpy() > 0).all()
+    # Later target tokens stay hidden.
+    changed = model(_ids([[3, 5, 9, 8]]), _ids([[1, 4, 6, 3]]))[0].numpy()
+    np.testing.assert_array_equal(changed[:, :3], logits.numpy()[:, :3])
+    assert (changed[:, 3] != logits.numpy()[:, 3]).any()
+
+
+@pytest.mark.parametrize("ops_backend", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)], indirect=True)
+@pytest.mark.parametrize("size", [1, 3])
+@pytest.mark.parametrize("mode", ["learnable", "rotary"])
+def test_causal_kernel_source_cache(ops_backend, size, mode):
+    if ops_backend.get_device() == "gpu":
+        ops_backend.set_dtype("float32")
+    model = _model("both", attention=CausalScaledDotProductAttention, padding_idx=0, pos_mode=mode)
+    src = _ids([[3, 5, 9, 0, 0], [4, 1, 9, 8, 2]])
+    tokens = _ids([[2, 7, 3, 5, 7, 2], [4, 1, 9, 8, 3, 6]])
+    # The same weights with an ordinary kernel, whose mask is already causal for the
+    # target, give the reference. Only the encoder must keep the causal kernel.
+    plain = _model("both", padding_idx=0, pos_mode=mode)
+    full = model(src, tokens)[0]
+    plain.encoderblock = model.encoderblock
+    plain(src, tokens)
+    for p, q in zip(plain.parameters(), model.parameters(), strict=True):
+        p.data[...] = q.data
+    assert_close_torch(full, plain(src, tokens)[0])
+    cache = None
+    for start in range(0, 6, size):
+        step, _, cache = model(src, tokens[:, start:start + size], cache=cache, use_cache=True)
+        assert_close_torch(step, full[:, start:start + size])
+
+
+# ------------------------------------------------------------------
+# Only layers that the mode uses (F7.10b)
+# ------------------------------------------------------------------
+
+_POSITIONS = ["sinusoidal", "learnable", "rotary", "alibi", "relative", "none"]
+
+
+@pytest.mark.parametrize("kind", ["both", "encoder", "decoder"])
+@pytest.mark.parametrize("mode", _POSITIONS)
+@pytest.mark.parametrize("options", [
+    dict(norm=LayerNorm, norm_position="post"),
+    dict(norm=RMSNorm, norm_position="pre", final_norm=True, tie_weights=False),
+    dict(norm=LayerNorm, norm_position="pre", use_output_head=True, enc_share_weights=True),
+], ids=["post", "rms", "head"])
+def test_no_unused_layers(lunar, kind, mode, options):
+    model = _model(kind, pos_mode=mode, **options)
+    args = (_ids([[3, 5, 1]]),) + ((_ids([[2, 4]]),) if kind == "both" else ())
+    model(*args)
+    assert waiting_layers(model) == []
+
+
+def _single_stack(kind):
+    """Return a used one-stack model and the state that it saved before F7.10b."""
+    model = _model(kind, padding_idx=0)
+    model(_ids([[3, 5, 1]]))
+    state = model.state_dict()
+    if kind == "encoder":
+        state["dec_pos_encoding"] = unused_layer("PositionalEncoding")
+    else:
+        state["enc_pos_encoding"] = unused_layer("PositionalEncoding")
+        for i in range(len(model.decoderblock)):
+            kernel = unused_layer("ScaledDotProductAttention")
+            state["decoderblock"][str(i)]["cross_attn"] = unused_layer("MultiHeadAttention", attention=kernel)
+            state["decoderblock"][str(i)]["norm2"] = unused_layer("LayerNorm")
+    return model, state
+
+
+@pytest.mark.parametrize("kind", ["encoder", "decoder"])
+@pytest.mark.parametrize("warm", [False, True])
+@pytest.mark.parametrize("strict", [True, False])
+def test_state_with_unused_layers(lunar, tmp_path, kind, warm, strict):
+    source, state = _single_stack(kind)
+    lunarlearn.save(state, tmp_path / "state")
+    ids = _ids([[3, 5, 1, 0]])
+    # The loader also accepts a scalar setting as an array without axes.
+    arrays = {**state}
+    for name in ("enc_pos_encoding", "dec_pos_encoding"):
+        arrays[name] = {key: np.array(value) if isinstance(value, (bool, float)) else value
+                        for key, value in state[name].items()}
+    for saved in (state, lunarlearn.load(tmp_path / "state"), arrays):
+        target = _model(kind, padding_idx=0)
+        if warm:
+            target(ids)
+        assert target.load_state_dict(saved, strict=strict) == ([], [])
+        np.testing.assert_array_equal(target(ids)[0].data, source(ids)[0].data)
+
+
+@pytest.mark.parametrize("kind,path,weight", [
+    ("encoder", "dec_pos_encoding", "P"),
+    ("decoder", "enc_pos_encoding", "P"),
+    ("decoder", "decoderblock.0.cross_attn", "Wq"),
+    ("decoder", "decoderblock.0.norm2", "W"),
+])
+@pytest.mark.parametrize("warm", [False, True])
+def test_weights_of_unused_layers(lunar, kind, path, weight, warm):
+    # Weights would be lost, so they are reported before the first forward pass too.
+    _, state = _single_stack(kind)
+    layer = state
+    for name in path.split("."):
+        layer = layer[name]
+    layer[weight] = Parameter(np.ones((2, 8))).state_dict()
+    target = _model(kind, padding_idx=0)
+    if warm:
+        target(_ids([[3, 5, 1]]))
+    before = target.state_dict()
+    with pytest.raises(KeyError, match=path):
+        target.load_state_dict(state)
+    np.testing.assert_equal(target.state_dict(), before)
+    assert target.load_state_dict(state, strict=False) == ([], [path])

@@ -15,6 +15,8 @@ class ConvPatchEmbedding(BaseLayer):
         Number of features per patch.
     norm : bool, default=True
         Apply layer normalization after projection.
+    bias : bool, default=False
+        Add a learnable offset per embedding feature before normalization.
 
     Raises
     ------
@@ -22,11 +24,11 @@ class ConvPatchEmbedding(BaseLayer):
         If a patch would cover only part of an image window.
     """
 
-    def __init__(self, patch_size: int = 4, emb_dim: int = 96, norm: bool = True):
+    def __init__(self, patch_size: int = 4, emb_dim: int = 96, norm: bool = True, *, bias: bool = False):
         super().__init__(trainable=True)
         self.patch_size = patch_size
         self.emb_dim = emb_dim
-        self.proj = Conv2D(emb_dim, kernel_size=patch_size, strides=patch_size, bias=False)
+        self.proj = Conv2D(emb_dim, kernel_size=patch_size, strides=patch_size, bias=bias)
         self.norm = LayerNorm() if norm else None
 
     def forward(self, x: Tensor) -> Tensor:

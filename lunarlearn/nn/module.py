@@ -1,6 +1,8 @@
 from functools import partial
 from reprlib import recursive_repr
 
+import numpy as np
+
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.stateful import Stateful
 from lunarlearn.core.tensor.parameter import Parameter, _restore_setting
@@ -74,6 +76,66 @@ def _contains_model_members(value, *, serialized=False):
         _is_module_state(value)
         or (isinstance(value, dict) and {"master_data", "master_grad", "dtype"} <= value.keys())
     )
+
+
+class _TreeWalk:
+    """Collect the modules or the weights of a module tree, depth first, each object once.
+
+    Trainer walks the tree several times for every batch, so this skips plain
+    attributes with one isinstance and fills lists instead of passing each
+    member through a generator per level of nesting. Nested functions that
+    call each other would keep the lists, and so the model, alive until the
+    garbage collector runs. An object of this class is freed at once.
+
+    Args:
+        with_parameters (bool): Collect weights too, not only modules.
+        trainable_only (bool): Skip modules with trainable=False and their
+            children, unless a child is also reachable through another parent.
+
+    Attributes:
+        modules (list): (path, module) pairs.
+        parameters (list): (path, parameter, owner module) triples.
+    """
+
+    def __init__(self, *, with_parameters=False, trainable_only=False):
+        self.kinds = (Module, Parameter, list, tuple) if with_parameters else (Module, list, tuple)
+        self.trainable_only = trainable_only
+        self.seen = set()  # ids of collected modules and parameters
+        self.modules, self.parameters = [], []
+
+    def module(self, module, path):
+        """Collect a module at a dotted path, then its members in declaration order."""
+        if id(module) in self.seen:
+            return
+        if self.trainable_only and not getattr(module, "trainable", True):
+            return
+        self.seen.add(id(module))
+        self.modules.append((path, module))
+        for name, value in vars(module).items():
+            if not isinstance(value, self.kinds):
+                continue
+            if name == module._child_sequence_name and isinstance(value, (list, tuple)):
+                # Paths of a container skip its list: "0" instead of "_layers.0".
+                member_path = path
+            else:
+                member_path = f"{path}.{name}" if path else name
+            self.member(value, member_path, module, ())
+
+    def member(self, value, path, owner, active):
+        """Collect a module, a parameter or a sequence, unless it encloses itself (its id is in active)."""
+        if isinstance(value, Module):
+            self.module(value, path)
+        elif isinstance(value, Parameter):
+            # Parameters can expose additional weights through normalization.
+            for param_path, param in value.named_parameters(prefix=path):
+                if id(param) not in self.seen:
+                    self.seen.add(id(param))
+                    self.parameters.append((param_path, param, owner))
+        elif id(value) not in active:
+            active += (id(value),)
+            for i, item in enumerate(value):
+                if isinstance(item, self.kinds):
+                    self.member(item, f"{path}.{i}" if path else str(i), owner, active)
 
 
 class _StateLoad:
@@ -182,7 +244,16 @@ class _StateLoad:
             raise ValueError(f"Cannot load module state into '{path}': initialize the module first")
         if backend.is_array(current):
             _check_state_shape(state, current.shape, path)
-            return backend.to_device(state, backend.device_of(current)).copy()
+            saved = backend.to_device(state, backend.device_of(current))
+            # Like a parameter, a buffer keeps the dtype of the model: float64 statistics
+            # in a float32 layer would turn the rest of the forward pass into float64.
+            # astype would silently drop imaginary parts and fractions, so check the kind first.
+            if not np.can_cast(saved.dtype, current.dtype, "same_kind"):
+                raise ValueError(
+                    f"Cannot load '{path}': casting {saved.dtype} to the buffer dtype {current.dtype} "
+                    "would lose information. Convert the saved array first."
+                )
+            return saved.astype(current.dtype, copy=True)
         if isinstance(state, dict):
             previous = current if isinstance(current, dict) else {}
             result = {k: v for k, v in previous.items() if id(v) in self.active}
@@ -276,6 +347,10 @@ class Module(Stateful):
     def load_state_dict(self, state, strict=True):
         """Restore existing children, parameters, buffers and settings in place.
 
+        Weights and buffers keep the dtype and device of this model. Saved
+        arrays are cast and copied, so a float64 snapshot loads into a float32
+        model and the model never shares memory with the snapshot.
+
         Args:
             state (dict): A snapshot from state_dict(). Absent optional settings
                 such as training, lr_scale and frozen keep their current values.
@@ -289,7 +364,9 @@ class Module(Stateful):
         Raises:
             KeyError: All missing and unexpected paths when strict is True.
             ValueError: In either mode, incompatible module types, shapes, sequence
-                lengths or conflicting copies of a shared weight.
+                lengths or conflicting copies of a shared weight. Also saved
+                values that the model dtype cannot hold: complex for real
+                weights and array buffers, or floating point for integer ones.
 
         Validation precedes writes. Lazy layers check deferred entries when
         initialization determines their names and shapes.
@@ -380,26 +457,10 @@ class Module(Stateful):
         return None
 
     def _named_parameter_members(self, prefix="", *, include_non_trainable=False):
-        seen_modules, seen_parameters = set(), set()
-
-        def walk(module, path):
-            if id(module) in seen_modules:
-                return
-            if not include_non_trainable and not getattr(module, "trainable", True):
-                return
-            seen_modules.add(id(module))
-            for name, member in module._named_members():
-                member_path = f"{path}.{name}" if path else name
-                if isinstance(member, Module):
-                    yield from walk(member, member_path)
-                else:
-                    # Parameters can expose additional weights through normalization.
-                    for param_path, param in member.named_parameters(prefix=member_path):
-                        if id(param) not in seen_parameters:
-                            seen_parameters.add(id(param))
-                            yield param_path, param, module
-
-        return walk(self, prefix)
+        """Return (path, parameter, owner module) triples in declaration order."""
+        walk = _TreeWalk(with_parameters=True, trainable_only=not include_non_trainable)
+        walk.module(self, prefix)
+        return walk.parameters
 
     def modules(self):
         """Return this module and its unique descendants in traversal order."""
@@ -407,18 +468,9 @@ class Module(Stateful):
 
     def named_modules(self, prefix: str = ""):
         """Return (path, module) pairs, starting with this module at prefix."""
-        seen = set()
-
-        def walk(module, path):
-            if id(module) in seen:
-                return
-            seen.add(id(module))
-            yield path, module
-            for name, member in module._named_members():
-                if isinstance(member, Module):
-                    yield from walk(member, f"{path}.{name}" if path else name)
-
-        return list(walk(self, prefix))
+        walk = _TreeWalk()
+        walk.module(self, prefix)
+        return walk.modules
 
     def get_submodule(self, target: str):
         """Return the module at a dotted path, with numeric sequence indices.
