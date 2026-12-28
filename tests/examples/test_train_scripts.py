@@ -13,9 +13,9 @@ from tests.train.models import zoo_checks as zoo
 
 @pytest.mark.slow
 @pytest.mark.parametrize("name", [
-    pytest.param("train_clip", marks=pytest.mark.xfail(strict=True, reason="K-904")),  # Then K-026.
-    pytest.param("train_dino", marks=pytest.mark.xfail(strict=True, reason="K-026")),
-    pytest.param("train_yolo", marks=pytest.mark.xfail(strict=True, reason="K-993")),
+    pytest.param("train_clip"),  # Then K-026.
+    pytest.param("train_dino"),
+    pytest.param("train_yolo"),
 ])
 def test_one_epoch(name):
     script = Path(__file__).resolve().parents[2] / "examples" / f"{name}.py"
@@ -27,7 +27,6 @@ def test_one_epoch(name):
     assert math.isfinite(loss) and loss > 0
 
 
-@pytest.mark.xfail(strict=True, reason="K-904")
 def test_clip_image_batch(lunar):
     # K-931 is hidden by the module-level CLIPLoss constructor.
     from examples.train_clip import VIT_B16_Encoder

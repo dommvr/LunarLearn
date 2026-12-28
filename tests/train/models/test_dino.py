@@ -35,13 +35,11 @@ def test_variants(lunar, build):
     {"temperature": 0}, {"teacher_temperature": -.1}, {"momentum": 1.1},
     {"center_momentum": -.01}, {"patch_size": 0}, {"img_size": 15, "patch_size": 4},
 ])
-@pytest.mark.xfail(strict=True, reason="K-992")
 def test_invalid_settings(lunar, kwargs):
     with pytest.raises(ValueError):
         dino.DINO(8, 2, 1, **kwargs)
 
 
-@pytest.mark.xfail(strict=True, reason="K-905")
 def test_update_before_forward(lunar):
     with pytest.raises(RuntimeError, match="forward"):
         dino.DINO(8, 2, 1).update_teacher()
@@ -51,7 +49,6 @@ def branches(model):
     return [(model.backbone, model.teacher_backbone), (model.student_head, model.teacher_head)]
 
 
-@pytest.mark.xfail(strict=True, reason="K-905")
 def test_lazy_teacher(lunar):
     model = tiny()
     assert model.teacher_backbone is model.teacher_head is None
@@ -69,7 +66,6 @@ def test_lazy_teacher(lunar):
             assert not p.frozen and q.frozen and q.requires_grad
 
 
-@pytest.mark.xfail(strict=True, reason="K-905")
 def test_teacher_ema(lunar):
     model = tiny(momentum=.73)
     model(views())
@@ -93,7 +89,6 @@ def unit(x):
 
 
 @pytest.mark.parametrize("norm_last", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-990")
 def test_projection_head(lunar, norm_last):
     head = dino.DINOHead(11, 5, 7, norm_last=norm_last)
     x = zoo.image(3, 8).requires_grad_()
@@ -116,7 +111,6 @@ def test_projection_head(lunar, norm_last):
 
 
 @pytest.mark.parametrize("multi", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-905")
 def test_cross_view_loss(lunar, multi):
     # K-990 and K-991 are hidden by the constructor.
     options = dict(temperature=.18, teacher_temperature=.06) if multi else {}
@@ -154,7 +148,6 @@ def test_cross_view_loss(lunar, multi):
         assert all(p.grad is not None and np.isfinite(p.grad).all() and p.grad.any() for p in student.parameters())
 
 
-@pytest.mark.xfail(strict=True, reason="K-991")
 def test_stop_gradient(lunar):
     students = [zoo.image(2, 5).requires_grad_() for _ in range(2)]
     teachers = [zoo.image(2, 5).requires_grad_() for _ in range(2)]
@@ -174,7 +167,6 @@ def trained():
     return model, crops
 
 
-@pytest.mark.xfail(strict=True, reason="K-905")
 def test_restore(lunar):
     model, crops = trained()
     for student, teacher in branches(model):
@@ -196,7 +188,6 @@ def test_restore(lunar):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-905")
 def test_devices(lunar, gpu):
     model, crops = trained()
     expected = zoo.predict(model, crops)

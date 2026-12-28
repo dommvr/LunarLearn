@@ -81,7 +81,6 @@ def test_no_normalization_and_mask(lunar):
     assert_close_torch(scores, 2 * to_torch(a) @ to_torch(b).T)
 
 
-@pytest.mark.xfail(strict=True, reason="K-985")
 def test_scale_cap(lunar):
     model = clip()
     model.logit_scale.data[...] = 1000  # Cap before exp to avoid overflow in backward.
@@ -92,14 +91,12 @@ def test_scale_cap(lunar):
 
 
 @pytest.mark.parametrize("temp", [0, -1, np.inf])
-@pytest.mark.xfail(strict=True, reason="K-986")
 def test_invalid_temperature(lunar, temp):
     with pytest.raises(ValueError, match="temp"):
         clip(temp=temp)
 
 
 @pytest.mark.parametrize("batch", [1, 5])
-@pytest.mark.xfail(strict=True, reason="K-904")
 def test_symmetric_loss(lunar, batch):
     # K-987 also affects the singleton after construction succeeds.
     scores = zoo.image(batch, batch).requires_grad_()
@@ -114,7 +111,6 @@ def test_symmetric_loss(lunar, batch):
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="K-904")
 def test_match_eight_pairs(lunar):
     # Both directions reached 8/8 for seeds 17, 18 and 19.
     x, y = zoo.image(8, 12), zoo.image(8, 10)
@@ -127,7 +123,6 @@ def test_match_eight_pairs(lunar):
         np.testing.assert_array_equal(scores.data.argmax(axis=1), np.arange(8))
 
 
-@pytest.mark.xfail(strict=True, reason="K-988")
 def test_sequence_logits(lunar):
     model = ConvLSTMClassifier([3], 2, return_sequences=True)
     x = zoo.image(2, 4, 1, 4, 5).requires_grad_()
@@ -152,7 +147,6 @@ def test_single_step_activation(lunar):
 
 
 @pytest.mark.parametrize("kernels", [[3], [3, 3, 3]])
-@pytest.mark.xfail(strict=True, reason="K-989")
 def test_kernel_count(lunar, kernels):
     with pytest.raises(ValueError, match="kernel_size"):
         ConvLSTMClassifier([3, 4], 2, kernel_size=kernels)
