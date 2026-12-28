@@ -568,9 +568,9 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 | F8.0 | S | Archiwum F7. Osobne commity: marker `slow` dla testów dłuższych niż ok. 1,5 s (Z-296), model procesora hosta i `nproc` w `remote_gpu.py check` (Z-294) | wiersze przeniesione 1:1, czas zestawu CPU, test skryptu | Z-294, Z-296 | Codex · medium |
 | F8.1 | T+N | Rdzeń: gradient `mean` i strat dla float16 z ponad 65 504 elementami, `Tensor` z obcą kolejnością bajtów, wczytany gradient i rzutowanie w `load_state_dict` `Parameter` i `Tensor` (D-215), docelowy rozmiar w `ops.upsample` | wzór, torch (`interpolate`, `load_state_dict`), gradient numeryczny, `compare.py` | K-764, K-852, K-928, K-929, Z-226, Z-245, Z-264, Z-281 | Codex · xhigh, C: Claude Code · high |
 | F8.2 | F | Dwukierunkowe `RNN`, `LSTM` i `GRU` (D-176) | `torch.nn.RNN`, `LSTM`, `GRU` z `bidirectional=True` | — | Codex · high, C: Claude Code · high |
-| F8.3 | T+N | Zamrożona waga poza grafem: krótszy backward z zamrożonym trzonem (D-246) | gradient numeryczny, torch z `requires_grad_(False)`, `compare.py` | Z-291 | Codex · xhigh, C: Claude Code · high |
+| F8.3 | T+N | Zamrożona waga poza grafem: krótszy backward z zamrożonym trzonem (D-246) | gradient numeryczny, torch z `requires_grad_(False)`, `compare.py` | Z-291, Z-298 | Codex · xhigh, C: Claude Code · high |
 | F8.4 | T+N | Historia LR w `Trainer`, ramki NumPy w `RoIAlign` na GPU, linia bazowa testu L3 DDPM, skrajne dane w `ml`, FID na GPU, przerwany `fit` pod AMP | wzory LR, przebieg na CPU, scikit-learn w float64, własności | K-766, K-767, K-769, K-778, K-994, K-995, Z-228, Z-230, Z-295 | Codex · high, C: Claude Code · high |
-| F8.5 | N | Optymalizacje, każda w osobnym commicie: `LAMB` i `AdaNorm` bez odczytu hosta, drzewa z `sample_weight` na GPU, k-means++ bez odczytu hosta, `DBSCAN` na CPU | istniejące testy, `compare.py` | Z-180, Z-211, Z-218, Z-227 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F8.5 | N | Optymalizacje, każda w osobnym commicie: `LAMB` i `AdaNorm` bez odczytu hosta, drzewa z `sample_weight` na GPU, k-means++ bez odczytu hosta, `DBSCAN` na CPU | istniejące testy, `compare.py` | Z-180, Z-211, Z-218, Z-227, Z-299 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F8.6 | T+N | Loadery tekstu: 20 Newsgroups (i IMDB, jeśli zysk podobny) czytane z archiwum, kolejność plików niezależna od systemu | teksty, etykiety i podział jak przed zmianą, odwrócone `os.listdir` | K-913, Z-253 | Codex · high |
 | F8.7 | [PLAN] P + E | Kernele CUDA: krok Adama, LayerNorm i BatchNorm, im2col i col2im dla 3×3 i depthwise, ReLU, GELU i softmax jako przykłady (D-026) | wersja CuPy, torch, `scripts/benchmark.py`, `nsys` | Z-170, Z-184, Z-278 | P: Claude Code · xhigh; E: Codex · xhigh, pod RTX 4090; C: Claude Code · xhigh po każdej sesji |
 | F8.8 | F | Trening Faster R-CNN: `targets=`, dobór próbek RPN i głowicy, straty, L3 na syntetycznych kształtach (D-204) | wzory z publikacji, ręczne ramki, pętla torch dla strat | — | Codex · high, C: Claude Code · high |
@@ -623,6 +623,7 @@ Pomiar F7.16N (STATUS.md, sekcja F7.16N (docs/archive/F7.md), kopia z `requires_
   odmrożenie przez `Module.unfreeze()` i `FreezeManager` (krok po odmrożeniu jak w PyTorchu, bez gradientu z okresu zamrożenia), aliasy, AMP z `LossScaler`, `checkpoint`, zapis i odczyt stanu.
   Istniejące testy, które wymagają policzonego gradientu zamrożonej wagi (np. dzielenie przez skalę „także zamrożonych” w `tests/amp/test_loss_scaler.py`), wypisz przed zmianą kodu i poczekaj na decyzję właściciela (AGENTS.md §5 pkt 1).
 - Pomiar przed i po: model z F7.16N (GPT-2 z LoRA, ResNet-18 z uczoną głowicą) oraz M2 i M3 bez zamrożonych wag, które nie mogą zwolnić o ponad 3% (`scripts/compare.py`, CPU i GTX 1060). Pełna kontrola przed każdym commitem z kodem (zmiana w `core/`).
+- Do tego Z-298 (F8.1-C, D-250), osobny commit `F8.3: document nearest indices in upsample` bez zmiany kodu: docstring `ops.upsample` w `core/tensor/ops.py` mówi, że w trybie `nearest` indeks floor(i·n/m) jest liczony dokładnie, a `F.interpolate` liczy go w float32 i dla niektórych par rozmiarów wybiera sąsiedni piksel (pierwsza para 14 → 46, 193 z 16 641 par n, m ≤ 129).
 
 **F8.4 — drobne błędy z F6 i F7.** Zadanie T+N, każdy numer to osobna para commitów. Wyniki na zwykłych danych bitowo bez zmian.
 - K-994 (F7.18): `Trainer` zapisuje w historii `optimizer.learning_rate`, czyli tablicę 0-wymiarową, przez referencję (`train/trainer.py:603` i `add` w `utils/loggers/history.py`). Zmiana w miejscu, np. `opt.learning_rate *= 0.5` w hooku, przepisuje wszystkie wcześniejsze wpisy.
@@ -647,6 +648,7 @@ Do tego Z-218 (D-171): losowanie k-means++ bez odczytu hosta, `_init_centers_kme
 a przy sumie 0 równe prawdopodobieństwa przez `xp.where`. Próba na kopii: `fit` dla k = 50, 20 kroków, 2000×20, GTX 1060 115 → 82 ms, CPU bez zmian. Na CPU losowania zostają te same, na GPU przy tym samym ziarnie są inne (właściciel się zgodził, D-171).
 Do tego Z-227 (D-177): `DBSCAN` na CPU, `_neighbor_blocks` w `ml/cluster/dbscan.py`. Każdy blok liczy (C²).sum od nowa, choć C się nie zmienia. Policzyć raz i podać do `_squared_distances` w `ml/base.py` jako argument opcjonalny.
 Próba na kopii (i5-4460, float32): `fit` 8000×2 873 → 787 ms, 8000×20 629 → 537 ms, 4000×100 437 → 289 ms, GTX 1060 bez zmian, te same etykiety. Próg 20% z AGENTS.md §6.1a jest przekroczony tylko przy wielu cechach, a właściciel przyjął zmianę mimo to.
+Do tego Z-299 (F8.1-C, D-250): `_resize` w `train/models/segmentation/deeplab.py` zwraca wejście bez zmian, gdy rozmiar się nie zmienia (`DeepLabV3Plus` z `depth=2`), zamiast wołać `ops.upsample`. Mniej pracy w forward i backward, a nieskończoność w sąsiednim pikselu nie daje NaN (0·inf). Osobny commit `F8.5: skip DeepLab resize at the same size`. Zostaje bez progu 20% z AGENTS.md §6.1a, bo usuwa też NaN, ale z pomiarem przed i po. Istniejące testy segmentacji przechodzą bez zmian.
 
 **F8.6 — loadery tekstu** (Z-253, D-205). Małe zadanie T+N: `load_20newsgroups` czyta teksty prosto z archiwum zamiast rozpakowywać 18 846 plików. Dekompresja całości trwa 1,3 s, a pierwsze wywołanie z rozpakowaniem ok. 130 s (i5-4460, Windows, STATUS.md, sekcja F7.0a (docs/archive/F7.md)).
 Zmienia to format cache i `TwentyNewsgroupsDataset`, które czyta dziś pliki z katalogu (publiczna klasa z argumentem `root_dir`). W zadaniu najpierw ustal: co z istniejącym katalogiem `raw`, czy klasa nadal przyjmuje katalog i ile pamięci zajmują teksty trzymane w całości. Teksty, etykiety i podział mają zostać te same.
@@ -1127,13 +1129,14 @@ Oprócz punktów szablonu sprawdź:
 **Agent · effort:** Codex · xhigh
 
 ```text
-Zadanie F8.3 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.3 w §4 oraz w docs/STATUS.md D-126, D-246, Z-291, K-976 i pomiar „Koszt gradientów zamrożonych wag” w sekcji F7.16N (docs/archive/F7.md po F8.0).
+Zadanie F8.3 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.3 w §4 oraz w docs/STATUS.md D-126, D-246, D-250, Z-291, Z-298, K-976 i pomiar „Koszt gradientów zamrożonych wag” w sekcji F7.16N (docs/archive/F7.md po F8.0).
 Zakres testów: tests/core/, tests/nn/, tests/amp/, tests/train/finetuning/, tests/train/test_freezemanager.py. Zakres naprawy: lunarlearn/core/tensor/parameter.py i miejsca, w których warstwy czytają wagi poza `to_compute()`.
 
 1. Zanim napiszesz testy, ustal według akapitu w §4, czy warstwy używają wag tylko przez `to_compute()`. Wypisz wyjątki (normalizacje, `SpectralNorm`, wagi rekurencyjne, `Embedding`, inne). Jeśli rozwiązanie wymaga zmian w wielu rodzinach warstw albo w samym autogradzie, zatrzymaj się i zaproponuj [PLAN].
 2. Wypisz istniejące testy, które wymagają policzonego gradientu zamrożonej wagi (np. `tests/amp/test_loss_scaler.py`), i poczekaj na decyzję właściciela przed zmianą kodu (AGENTS.md §5 pkt 1).
 COMMIT 1 — testy według akapitu w §4. COMMIT 2 — naprawa. Potem osobny commit z pomiarem, jeśli naprawa zostawia coś do przyspieszenia.
 Pomiar przed i po według akapitu w §4: GPT-2 z LoRA i ResNet-18 z uczoną głowicą (oczekiwany zysk ok. 18–59%), M2 i M3 bez zamrożonych wag najwyżej 3% wolniej. Tabela z urządzeniem i wersją kodu w STATUS.md.
+Na końcu osobny commit z Z-298 według akapitu w §4: tylko docstring `ops.upsample`, bez zmian w kodzie i testach.
 Kontrola czułości: flaga `frozen` czytana raz przy tworzeniu zamiast przy każdym forwardzie, zamrożona waga dalej w grafie, gradient nie dociera do czynników LoRA przed trzonem, wspólna waga z dwiema flagami, `zero_grad` pomijające zamrożone wagi, krok po odmrożeniu z gradientem z okresu zamrożenia.
 Pełna kontrola przed każdym commitem z kodem biblioteki.
 ```
@@ -1187,12 +1190,13 @@ Oprócz punktów szablonu sprawdź:
 **Agent · effort:** Codex · high
 
 ```text
-Zadanie F8.5 (typ N — optymalizacje, AGENTS.md §6.1a). Szablon: docs/PLAN.md §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.5 w §4 oraz w docs/STATUS.md Z-180, Z-211, Z-218, Z-227, D-164, D-171 i D-177.
-Cztery osobne commity `F8.5: speed up …`, każdy z pomiarem przed i po (`scripts/compare.py`, CPU i GTX 1060, dwa zgodne przebiegi, D-195):
+Zadanie F8.5 (typ N — optymalizacje, AGENTS.md §6.1a). Szablon: docs/PLAN.md §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.5 w §4 oraz w docs/STATUS.md Z-180, Z-211, Z-218, Z-227, Z-299, D-164, D-171, D-177 i D-250.
+Pięć osobnych commitów `F8.5: speed up …`, każdy z pomiarem przed i po (`scripts/compare.py`, CPU i GTX 1060, dwa zgodne przebiegi, D-195):
 1. Z-180: `LAMB` i `AdaNorm` bez odczytu hosta na parametr (współczynnik przez `xp.where`, ten sam wynik przy normie zero i na CPU).
 2. Z-211: `_find_best_split_block` z `sample_weight` na GPU (wagi jako dodatkowy wiersz celów). Wyniki, remisy i kolejność losowań bez zmian.
 3. Z-218: k-means++ bez odczytu hosta (`searchsorted` na sumie skumulowanej w float64). Na CPU te same losowania, na GPU inne przy tym samym ziarnie (D-171).
 4. Z-227: `DBSCAN` liczy (C²).sum raz i podaje ją do `_squared_distances` jako argument opcjonalny. Te same etykiety.
+5. Z-299: `_resize` w DeepLab zwraca wejście przy tym samym rozmiarze (`F8.5: skip DeepLab resize at the same size`). Zostaje bez progu 20%, bo usuwa NaN z 0·inf. Pomiar forward i backward `DeepLabV3Plus` z `depth=2`.
 Zmiana zostaje według progów z AGENTS.md §6.1a (Z-227 przyjęta mimo progu, D-177). Bez zysku cofnij ją i zapisz pomiar jednym zdaniem. Istniejące testy przechodzą bez zmian.
 ```
 
