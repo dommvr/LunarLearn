@@ -1,12 +1,14 @@
 """Lester et al. (2021), section 2: concatenate [P; X] before position encoding."""
 
+from inspect import signature
+
 import numpy as np
 import pytest
 
 from lunarlearn.core import Tensor
 from lunarlearn.nn.layers import Embedding
 from lunarlearn.train.finetuning import PromptEmbedding, add_prompt
-from lunarlearn.train.models.nlp import BERT, GPT2
+from lunarlearn.train.models.nlp import BERT, GPT2, LLaMA
 from lunarlearn.train.models.vision.deit import DeiT
 from tests.helpers import assert_close_torch
 
@@ -84,3 +86,51 @@ def test_cached_decoding_keeps_prompt(lunar):
     step, _, _ = model(Tensor(np.array([[7], [8]]), dtype=np.int64), cache=cache, use_cache=True)
     assert step.shape == (2, 1, 13)
     assert_close_torch(step[:, -1], full.data[:, -1])
+
+
+@pytest.fixture(params=[GPT2, LLaMA])
+def prompted(lunar, request):
+    options = dict(n_kv_heads=2, ff_dim=16) if request.param is LLaMA else {}
+    model = request.param(vocab_size=13, d_model=8, n_heads=4, n_layers=1, max_len=8, keep_prob=1, **options)
+    ids = Tensor([[1, 2, 3], [4, 5, 6]], dtype=np.int64)
+    model.eval()
+    model(ids)
+    return add_prompt(model, 2, 8), ids
+
+
+@pytest.mark.xfail(strict=True, reason="K-983")
+def test_prompt_generate(prompted):
+    model, ids = prompted
+    assert signature(model.generate) == signature(model.model.generate)
+    prompt = model.model.transformer.enc_embedding.emb
+    results = []
+    for sign in (1, -1):
+        prompt.data[:] = sign * np.arange(16).reshape(2, 8)
+        tokens = ids.data
+        for _ in range(3):
+            logits = model(Tensor(tokens, dtype=np.int64))
+            tokens = np.column_stack((tokens, logits.data[:, -1].argmax(axis=1)))
+        results.append(tokens)
+        for cached in (True, False):
+            out = model.generate(ids, max_new_tokens=3, use_cache=cached)
+            assert out.dtype == np.int64
+            np.testing.assert_array_equal(out.data, tokens)
+    assert not np.array_equal(*results)
+
+
+@pytest.mark.xfail(strict=True, reason="K-983")
+def test_prompt_limit(prompted):
+    model, ids = prompted
+    with pytest.raises(ValueError, match="max_len"):
+        model.generate(ids, max_new_tokens=4)
+
+
+@pytest.mark.parametrize("generate", [True, False])
+@pytest.mark.xfail(strict=True, reason="K-983")
+def test_bypass_prompt(prompted, generate):
+    model, ids = prompted
+    with pytest.raises(RuntimeError, match="add_prompt"):
+        if generate:
+            model.model.generate(ids, max_new_tokens=1)
+        else:
+            model.model(ids)

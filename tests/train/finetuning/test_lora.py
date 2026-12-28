@@ -7,7 +7,7 @@ import torch
 from lunarlearn.core import Parameter, Tensor
 from lunarlearn.core.backend import backend
 from lunarlearn.nn import Module
-from lunarlearn.nn.layers import Dense, Embedding
+from lunarlearn.nn.layers import Dense, Embedding, LayerNorm
 from lunarlearn.nn.loss import CrossEntropy
 from lunarlearn.nn.optim.optimizers import SGD, Adam
 from lunarlearn.nn.transformer import MultiHeadAttention
@@ -172,7 +172,6 @@ def test_branch_dropout(lunar, training):
     layer(x)
     apply_lora(layer, rank=2, alpha=2, keep_prob=0.5)
     w = layer.Wq
-    # Symmetric BA isolates dropout from the orientation error K-923.
     w.B.data[:] = w.A.data.T
     layer.train() if training else layer.eval()
     np.random.seed(42)
@@ -285,3 +284,18 @@ def test_weight_norm(lunar, transposed):
     for mode in (layer.train, layer.eval):
         mode()
         assert_close_torch(layer(x), expected)
+
+
+def test_vector_rejected(lunar):
+    with pytest.raises(ValueError):
+        LoRAParameter(Parameter(np.ones(8)), rank=2)
+
+
+@pytest.mark.xfail(strict=True, reason="K-982")
+def test_no_matching_matrix(lunar):
+    norm = LayerNorm()
+    norm(Tensor(np.ones((2, 8))))
+    names = ["W", "b"]
+    with pytest.raises(ValueError) as error:
+        apply_lora(norm, rank=2, target_attributes=names)
+    assert str(names) in str(error.value)

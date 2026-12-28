@@ -11,8 +11,9 @@ from lunarlearn.nn.loss import CrossEntropy
 from lunarlearn.nn.optim.optimizers import Adam
 from lunarlearn.nn.transformer import FeedForward
 from lunarlearn.train import Trainer
-from lunarlearn.train.finetuning import Adapter, add_adapter, add_prompt, apply_bitfit, apply_lora
-from lunarlearn.train.models.nlp import BERT, GPT2
+from lunarlearn.train.finetuning import Adapter, LoRAParameter, add_adapter, add_prompt, apply_bitfit, apply_lora
+from lunarlearn.train.models.nlp import BERT, GPT2, LLaMA
+from lunarlearn.train.models.vision import ResNet18
 from lunarlearn.train.models.vision.vit_b16 import VIT_B16
 from tests.helpers import assert_close_torch
 
@@ -33,6 +34,10 @@ class _MLP(Module):
 def _build(kind):
     if kind == "vit":
         return VIT_B16(img_size=8, patch_size=4, n_classes=13, d_model=8, n_heads=2, n_layers=1)
+    if kind == "resnet":
+        return ResNet18(num_classes=13, stem=True)
+    if kind == "llama":
+        return LLaMA(vocab_size=13, d_model=8, n_heads=4, n_kv_heads=2, n_layers=1, ff_dim=16, max_len=10)
     if kind == "mlp":
         return _MLP()
     sizes = dict(vocab_size=13, d_model=8, n_heads=2, n_layers=1, max_len=10, keep_prob=1)
@@ -40,6 +45,8 @@ def _build(kind):
 
 
 def _input(kind):
+    if kind == "resnet":
+        return Tensor(np.random.randn(1, 3, 32, 32))
     if kind == "vit":
         return Tensor(np.random.randn(2, 3, 8, 8))
     return Tensor([[1, 2, 3], [4, 5, 6]], dtype=backend.xp.int64)
@@ -78,7 +85,6 @@ def test_lazy(lunar, kind, method):
         _apply(model, method)
 
 
-# K-898 prevents the first forward or installation, hiding K-977.
 @pytest.mark.parametrize("method,kind", [
     pytest.param("lora", "mlp"),
     pytest.param("lora", "gpt"),
@@ -141,7 +147,6 @@ def _trainable(model, method, kind):
     return factors
 
 
-# K-925 also hides K-899. K-898 masks freezing and mask/position checks.
 @pytest.mark.parametrize("method,kind", [
     pytest.param("lora", "mlp"),
     pytest.param("lora", "gpt"),
@@ -258,3 +263,42 @@ def test_mode_is_kept(lunar, method, training):
     model.train() if training else model.eval()
     model = _apply(model, method)
     assert {m.training for m in model.modules()} == {training}
+
+
+@pytest.mark.parametrize("kind", ["gpt", "llama", "bert", "vit", "resnet"])
+@pytest.mark.xfail(strict=True, reason="K-982")
+def test_lora_matrix_weights(lunar, kind):
+    model, x = _build(kind), _input(kind)
+    model.eval()
+    expected = model(x).data.copy()
+    named = model.named_parameters()
+    base = {p: p.data.copy() for _, p in named}
+    matrices = {p for name, p in named if name.split(".")[-1] == "W" and len(p.shape) == 2}
+    owners = [(m, m.W) for m in model.modules() if getattr(m, "W", None) in base]
+    apply_lora(model, rank=2, target_attributes=["W"])
+    adapted = {}
+    for module, weight in owners:
+        if weight in matrices:
+            assert isinstance(module.W, LoRAParameter) and module.W.param is weight
+            assert adapted.setdefault(weight, module.W) is module.W
+        else:
+            assert module.W is weight
+    assert matrices and adapted.keys() == matrices
+    factors = {p for w in adapted.values() for p in (w.A, w.B)}
+    assert len(factors) == 2 * len(matrices)
+    assert set(model.parameters()) == base.keys() | factors
+    assert {p for p in model.parameters() if not p.frozen} == factors
+    y = model(x)
+    np.testing.assert_array_equal(y.data, expected)
+    before = {p: p.data.copy() for p in factors}
+    (y * Tensor(np.random.randn(*y.shape))).sum().backward()
+    # B starts at zero, so only weight decay can move A on the first step.
+    optimizer = Adam(0.01)
+    optimizer.enable_weight_decay = True
+    optimizer.weight_decay = 0.1
+    optimizer.step(model.parameters())
+    assert set(optimizer.state) == factors
+    for p, original in base.items():
+        np.testing.assert_array_equal(p.data, original)
+    for p, original in before.items():
+        assert not np.array_equal(p.data, original)
