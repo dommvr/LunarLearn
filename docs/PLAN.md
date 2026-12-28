@@ -563,8 +563,7 @@ Backlog z STATUS.md §7, każda funkcja jako zadanie F (TDD). Na początku dwuki
 odmrożenie regularyzatorów, także `Contractive` (reszta K-398, D-127, podpis `activity_loss` z D-136 pkt 7: K-644, Z-161); kwantyzacja (odmrożenie, K-021).
 Razem z D-008: pełna obsługa kar aktywacji wewnątrz segmentu `checkpoint` (D-136 pkt 1, wariant (b) z Z-157). Rekalkulacja dodaje gradient kary
 do gradientu segmentu zamiast odkładać karę na listę, co wymaga zmiany `checkpoint`. Do tego czasu taka kara daje `NotImplementedError` (F4.9a).
-Optymalizacje z pomiaru F4.10 (D-137 pkt 2, poz. 1–7) wykonują F4.10b–F4.10e jeszcze w F4 (D-138). W F8 zostaje D-126 (pomijanie gradientu zamrożonych wag,
-M1–M3 nie mają zamrożonych parametrów, więc decyduje pomiar z F7, Z-184) oraz zadanie [PLAN] kerneli CUDA poniżej, z wyborem operacji według pomiaru po F4.10e. Każdy krok mierzy
+Optymalizacje z pomiaru F4.10 (D-137 pkt 2, poz. 1–7) wykonują F4.10b–F4.10e jeszcze w F4 (D-138). W F8 zostaje pomijanie gradientu zamrożonych wag (Z-291, D-246, osobne zadanie niżej) oraz zadanie [PLAN] kerneli CUDA poniżej, z wyborem operacji według pomiaru po F4.10e. Każdy krok mierzy
 `scripts/benchmark.py` przed i po: te same kształty, `--profile`, a na podzie `nsys`.
 Do tego Z-180: `LAMB` i `AdaNorm` bez odczytu hosta na parametr. Warunki na normach (`w_norm > 0 and u_norm > 0`, `0 < norm < ema_norm`) to na RTX 4090 ok. 27% kroku przy 200 parametrach po 4k (6,6 z 26 ms i 6,5 z 24 ms, F4.10g).
 Współczynnik liczyć na urządzeniu (`xp.where`), z tym samym wynikiem przy normie zero i na CPU. Zysk będzie mniejszy niż 27%, bo dochodzą małe kernele, a M1–M3 nie używają tych klas, więc o wdrożeniu decyduje pomiar kroku przed i po.
@@ -589,6 +588,20 @@ W ostatniej parze commitów docelowy rozmiar w `ops.upsample` (Z-281, D-231): op
 - Potem osobny commit: jedno wywołanie `ops.upsample(x, size=..., mode="bilinear")` zamiast interpolacji w `_resize`. Istniejące testy `tests/train/models/test_segmentation.py` przechodzą bez zmian.
 
 Jeśli wcześniej inne zadanie T+N albo N zmieni `core/tensor/tensor.py`, K-852, K-928 i K-929 trafiają do niego.
+
+**Pomijanie gradientu zamrożonych wag** (Z-291, D-246). Zadanie T+N w rdzeniu, po małym T+N dla rdzenia powyżej. Rozwija odrzucony w D-126 wariant „szybciej, bo nie liczy gradientu wag”.
+Pomiar F7.16N (STATUS.md, sekcja F7.16N, kopia z `requires_grad=False` na zamrożonych wagach): krok GPT-2 z LoRA krótszy o 22,4% na i5-4460 i 18,2% na GTX 1060, ResNet-18 z uczoną głowicą o 59,1% i 44,5%, bo znika prawie cały backward trzonu.
+- Kontrakt D-126 zostaje: jedynym mechanizmem zamrażania jest `frozen`, `requires_grad` nadal czyta i ustawia `master.requires_grad`, `Module.freeze()` i `FreezeManager` go nie zmieniają, format stanu bez zmian, `zero_grad` czyści gradient także zamrożonych wag.
+  Zmienia się tylko to, że zamrożona waga nie wchodzi do grafu, więc jej `grad` zostaje `None` albo wyzerowany. D-126 dopuszcza liczenie takiego gradientu, ale go nie wymaga.
+- Kierunek do sprawdzenia (uzupełnienie agenta przy wpisywaniu, D-246): `Parameter.to_compute()` dla `frozen` zwraca kopię bez śledzenia gradientu, a flaga jest czytana przy każdym forwardzie, więc odmrożenie działa od następnego kroku.
+  Najpierw ustal, czy warstwy używają wag tylko przez `to_compute()`, czy też przez `master` albo bezpośrednio (np. normalizacje, `SpectralNorm`, wagi rekurencyjne, `Embedding`), i czy `frozen` ustawione na warstwie, które czyta `amp/loss_scaler.py`, różni się od flag parametrów.
+  Jeśli rozwiązanie wymaga zmian w wielu rodzinach warstw albo w samym autogradzie, zatrzymaj się i zaproponuj [PLAN].
+- Gradient po aktywacjach ma dalej docierać do wcześniejszych uczonych parametrów (czynniki LoRA, adaptery, prompty) i do wejścia z `requires_grad=True`. Graf trzonu znika tylko wtedy, gdy nic przed nim nie wymaga gradientu.
+  LoRA: W bazowe zamrożone, A i B ze śledzeniem w sumie W + (α/r)·BA. Wspólna waga (powiązany embedding i głowica, K-976) ma jedną flagę.
+- Testy: CPU i `gpu`, gradient numeryczny i PyTorch (`requires_grad_(False)` na tych samych wagach). Gradient wejścia i uczonych parametrów bitowo albo w tolerancji jak przed zmianą, `grad` zamrożonych wag bez wartości po kroku,
+  odmrożenie przez `Module.unfreeze()` i `FreezeManager` (krok po odmrożeniu jak w PyTorchu, bez gradientu z okresu zamrożenia), aliasy, AMP z `LossScaler`, `checkpoint`, zapis i odczyt stanu.
+  Istniejące testy, które wymagają policzonego gradientu zamrożonej wagi (np. dzielenie przez skalę „także zamrożonych” w `tests/amp/test_loss_scaler.py`), wypisz przed zmianą kodu i poczekaj na decyzję właściciela (AGENTS.md §5 pkt 1).
+- Pomiar przed i po: model z F7.16N (GPT-2 z LoRA, ResNet-18 z uczoną głowicą) oraz M2 i M3 bez zamrożonych wag, które nie mogą zwolnić o ponad 3% (`scripts/compare.py`, CPU i GTX 1060). Pełna kontrola przed każdym commitem z kodem (zmiana w `core/`).
 
 Małe zadanie T+N dla loaderów tekstu (Z-253, D-205): `load_20newsgroups` czyta teksty prosto z archiwum zamiast rozpakowywać 18 846 plików. Dekompresja całości trwa 1,3 s, a pierwsze wywołanie z rozpakowaniem ok. 130 s (i5-4460, Windows, STATUS.md, sekcja F7.0a).
 Zmienia to format cache i `TwentyNewsgroupsDataset`, które czyta dziś pliki z katalogu (publiczna klasa z argumentem `root_dir`). W zadaniu najpierw ustal: co z istniejącym katalogiem `raw`, czy klasa nadal przyjmuje katalog i ile pamięci zajmują teksty trzymane w całości. Teksty, etykiety i podział mają zostać te same.
@@ -642,7 +655,7 @@ Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4.
   (float32 i float64), a `examples/` ma skrypt porównujący czasy CuPy → `cupy.fuse` → własny kernel.
 Z fazy F7 (D-204): trening Faster R-CNN (dobór próbek RPN i głowicy, straty, `targets=`), który F7.15 zostawia jako `NotImplementedError`. Wymaga F7.15a. Strata głowicy na wylosowanych ramkach (128 na obraz w publikacji), bo gradient `RoIAlign` z 1000 ramek i `sampling_ratio=2` zajmuje prawie 3 GB (F7.15N-C). Kary WGAN-GP i R1 w `nn/gans/utils.py` (K-894) po pochodnych 2. rzędu, razem z częścią K-255, której nie domknie F7.13.
 T5 według publikacji (Z-268, D-224): **odłożone, nie rozpisywać jako zadania**, dopóki właściciel nie zdecyduje o wczytywaniu gotowych wag T5 (dziś `pretrained=True` zgłasza błąd, D-010). Zakres: względne pozycje w kubełkach, ReLU, RMSNorm, norma końcowa obu stosów, głowa bez dodatkowej Dense i `d_kv` niezależne od d_model w `MultiHeadAttention` (T5-3B i 11B). Do tego czasu odstępstwa opisuje docstring `T5`.
-O tym, czy D-126 (pomijanie gradientu zamrożonych wag) wchodzi do F8, decyduje pomiar z F7.16, a o kernelach im2col i normalizacjach pomiary z F7.10 (Z-170, Z-176).
+Pomijanie gradientu zamrożonych wag wchodzi do F8 po pomiarze F7.16N (Z-291, D-246). O kernelach im2col i normalizacjach decydują pomiary z F7.10 (Z-170, Z-176).
 
 ### F9 — Portfolio  *(szkic)*
 
@@ -2134,7 +2147,7 @@ Dodatkowo:
 - oceń, czy kontrakt D-203 i krótki punkt kontrolny F7.10 ograniczyły liczbę zadań „a”, i które opcjonalne przeglądy C pominięto;
 - sprawdź czasy z `python scripts/check.py full --sequential` (zestaw „CPU”: limit 120 s, D-230) i zwykłego `pytest`. Gdy zestaw CPU przekroczy 120 s, powtórz go osobno dwa razy bez innych obciążeń i oceń medianę.
   Jeśli mediana przekracza limit, zmierz bezczynność czterech procesów na końcu przebiegu i dopiero na tej podstawie zaproponuj podział długich plików (`test_config`, `test_generate`, `test_ops_b`). Podział zmienia ID testów. Sumę czasów testów podaj tylko diagnostycznie;
-- rozstrzygnij na podstawie pomiarów z F7.10 i F7.16N: D-126 i zakres [PLAN] kerneli CUDA (Z-184). Z F7.10: łodyga 7×7 to poniżej 1% kroku, a im2col i col2im 3×3 od 5% do 17%. Zmierz ponownie modele z konwolucją grupową po F7.10a;
+- rozstrzygnij na podstawie pomiarów z F7.10 zakres [PLAN] kerneli CUDA (Z-184). Pomijanie gradientu zamrożonych wag jest już w szkicu F8 (Z-291, D-246), rozpisz je jako zadanie T+N. Z F7.10: łodyga 7×7 to poniżej 1% kroku, a im2col i col2im 3×3 od 5% do 17%. Zmierz ponownie modele z konwolucją grupową po F7.10a;
 - rozpisz F8 (nowe funkcje) na podstawie szkicu z §4 i backlogu z STATUS.md §7: tabela i sekcja „Faza F8” w §6 z promptami T, N, F i `<ID>-C`, zadania [PLAN] jako P + E, na końcu punkt kontrolny F8. Zaproponuj podział, jeśli faza wychodzi większa niż ok. 20 zadań.
   Pierwsze małe zadania to T+N dla rdzenia (K-764, K-852, K-928, K-929 i `size` w `ops.upsample`, Z-281) i dwukierunkowe RNN. Pochodne 2. rzędu ([PLAN]) idą przed odmrożeniem regularyzatorów, karami GAN (K-894) i treningiem Faster R-CNN tylko wtedy, gdy one ich potrzebują (Faster R-CNN nie potrzebuje);
 - ustal z właścicielem, które przebiegi F8 wymagają poda z RTX 4090, i dopisz to do linii „Agent · effort”;
@@ -2374,3 +2387,4 @@ Commit: "W{n}: ...".
 | 2026-12-27 | F7.14-C: Z-288. Nowe F7.14a (T+N) między F7.14 a F7.15: `YOLOLoss` w precyzji głównej (K-961), skrajne i przycięte ramki (K-962, K-964), `Tensor` z `DataLoader` i opis pracy bez `Trainer` (K-963), NaN w wynikach NMS (K-965). F7.15 wymaga F7.14a. | Właściciel przyjął Z-288 (D-240). Skrajne ramki dają NaN albo zerowy gradient, a F7.15 zmienia ten sam plik. |
 | 2026-12-27 | F7.15N-C: Z-289. Nowe F7.15a (T+N) między F7.15N a F7.16: `RoIAlign` zgodny z kotwicami (K-970), bez pustych ramek (K-971), położenia próbek poza float16 (K-972), docstringi (K-973), przycinanie do W i H (K-974). Trening Faster R-CNN w F8 wymaga F7.15a. | Właściciel przyjął Z-289 (D-242), także zmianę oczekiwanych wartości w wymienionych testach F7.15. Błędne położenie próbek i puste ramki psułyby trening w F8. |
 | 2026-12-28 | F7.16: Z-290. Zakres F7.16N obejmuje też `forward` w `nn/layers/dense.py`, tylko dla dropoutu LoRA (K-980), oraz K-975–K-981 z xfaili F7.16. Bez nowych zadań i zmian kolejności. | Właściciel przyjął Z-290 (D-244). `Dense` używa scalonej wagi z `to_compute()`, które nie zna wejścia, więc bez zmiany warstwy dropout gałęzi BA nie może działać. |
+| 2026-12-28 | F7.16N: Z-291. W szkicu F8 zadanie T+N w rdzeniu: pomijanie gradientu zamrożonych wag z zachowaniem kontraktu D-126, po małym T+N dla rdzenia. Prompt F7.18 rozpisuje je zamiast rozstrzygać D-126. F7 bez zmian. | Właściciel przyjął Z-291 (D-246). Pomiar F7.16N: krok krótszy o 18–22% dla GPT-2 z LoRA i o 44–59% dla ResNet-18 z uczoną głowicą. |
