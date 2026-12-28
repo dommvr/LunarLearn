@@ -14,7 +14,6 @@ from lunarlearn.train.finetuning import apply_bitfit
     (GRUCell, {f"b{gate}_{source}" for gate in "zrh" for source in ("ih", "hh")}),
     (LSTMCell, {f"{prefix}b{gate}" for gate in "ifog" for prefix in ("", "u")}),
 ])
-@pytest.mark.xfail(strict=True, reason="K-925")
 def test_recurrent(lunar, cell, names):
     model = cell(4)
     h = Tensor(np.ones((2, 4)))
@@ -23,7 +22,6 @@ def test_recurrent(lunar, cell, names):
     assert {name for name, p in model.named_parameters() if p.requires_grad and not p.frozen} == names
 
 
-@pytest.mark.xfail(strict=True, reason="K-925")
 def test_attention_offsets(lunar):
     model = MultiHeadAttention(8, 2, bias=True)
     model(Tensor(np.random.randn(2, 3, 8)))
@@ -31,7 +29,6 @@ def test_attention_offsets(lunar):
     assert {n for n, p in model.named_parameters() if p.requires_grad and not p.frozen} == {"bq", "bk", "bv", "bo"}
 
 
-@pytest.mark.xfail(strict=True, reason="K-979")
 def test_no_bias(lunar):
     layer = Dense(3, bias=False)
     layer(Tensor(np.ones((2, 5))))

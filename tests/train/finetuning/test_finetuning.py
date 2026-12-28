@@ -72,7 +72,6 @@ def test_initial_identity(lunar, kind, method):
 
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("method", METHODS)
-@pytest.mark.xfail(strict=True, reason="K-899")
 def test_lazy(lunar, kind, method):
     model = _build(kind)
     with pytest.raises(RuntimeError, match="(?i)forward"):
@@ -81,22 +80,22 @@ def test_lazy(lunar, kind, method):
 
 # K-898 prevents the first forward or installation, hiding K-977.
 @pytest.mark.parametrize("method,kind", [
-    pytest.param("lora", "mlp", marks=pytest.mark.xfail(strict=True, reason="K-977")),
-    pytest.param("lora", "gpt", marks=pytest.mark.xfail(strict=True, reason="K-977")),
-    pytest.param("lora", "bert", marks=pytest.mark.xfail(strict=True, reason="K-977")),
-    pytest.param("lora", "vit", marks=pytest.mark.xfail(strict=True, reason="K-977")),
-    pytest.param("bitfit", "mlp", marks=pytest.mark.xfail(strict=True, reason="K-977")),
-    pytest.param("bitfit", "gpt", marks=pytest.mark.xfail(strict=True, reason="K-977")),
-    pytest.param("bitfit", "bert", marks=pytest.mark.xfail(strict=True, reason="K-977")),
-    pytest.param("bitfit", "vit", marks=pytest.mark.xfail(strict=True, reason="K-977")),
-    pytest.param("adapter", "mlp", marks=pytest.mark.xfail(strict=True, reason="K-977")),
-    pytest.param("adapter", "gpt", marks=pytest.mark.xfail(strict=True, reason="K-898")),
-    pytest.param("adapter", "bert", marks=pytest.mark.xfail(strict=True, reason="K-898")),
-    pytest.param("adapter", "vit", marks=pytest.mark.xfail(strict=True, reason="K-898")),
-    pytest.param("prompt", "mlp", marks=pytest.mark.xfail(strict=True, reason="K-898")),
-    pytest.param("prompt", "gpt", marks=pytest.mark.xfail(strict=True, reason="K-898")),
-    pytest.param("prompt", "bert", marks=pytest.mark.xfail(strict=True, reason="K-898")),
-    pytest.param("prompt", "vit", marks=pytest.mark.xfail(strict=True, reason="K-898")),
+    pytest.param("lora", "mlp"),
+    pytest.param("lora", "gpt"),
+    pytest.param("lora", "bert"),
+    pytest.param("lora", "vit"),
+    pytest.param("bitfit", "mlp"),
+    pytest.param("bitfit", "gpt"),
+    pytest.param("bitfit", "bert"),
+    pytest.param("bitfit", "vit"),
+    pytest.param("adapter", "mlp"),
+    pytest.param("adapter", "gpt"),
+    pytest.param("adapter", "bert"),
+    pytest.param("adapter", "vit"),
+    pytest.param("prompt", "mlp"),
+    pytest.param("prompt", "gpt"),
+    pytest.param("prompt", "bert"),
+    pytest.param("prompt", "vit"),
 ])
 def test_duplicate(lunar, kind, method):
     model = _build(kind)
@@ -109,7 +108,6 @@ def test_duplicate(lunar, kind, method):
 
 
 @pytest.mark.parametrize("method", ["lora", "adapter"])
-@pytest.mark.xfail(strict=True, reason="K-978")
 def test_missing_targets(lunar, method):
     model = _build("gpt")
     model(_input("gpt"))
@@ -145,22 +143,22 @@ def _trainable(model, method, kind):
 
 # K-925 also hides K-899. K-898 masks freezing and mask/position checks.
 @pytest.mark.parametrize("method,kind", [
-    pytest.param("lora", "mlp", marks=pytest.mark.xfail(strict=True, reason="K-899")),
-    pytest.param("lora", "gpt", marks=pytest.mark.xfail(strict=True, reason="K-899")),
-    pytest.param("lora", "bert", marks=pytest.mark.xfail(strict=True, reason="K-899")),
-    pytest.param("lora", "vit", marks=pytest.mark.xfail(strict=True, reason="K-899")),
-    pytest.param("bitfit", "mlp", marks=pytest.mark.xfail(strict=True, reason="K-899")),
-    pytest.param("bitfit", "gpt", marks=pytest.mark.xfail(strict=True, reason="K-925")),
-    pytest.param("bitfit", "bert", marks=pytest.mark.xfail(strict=True, reason="K-925")),
-    pytest.param("bitfit", "vit", marks=pytest.mark.xfail(strict=True, reason="K-925")),
-    pytest.param("adapter", "mlp", marks=pytest.mark.xfail(strict=True, reason="K-898")),
-    pytest.param("adapter", "gpt", marks=pytest.mark.xfail(strict=True, reason="K-898")),
-    pytest.param("adapter", "bert", marks=pytest.mark.xfail(strict=True, reason="K-898")),
-    pytest.param("adapter", "vit", marks=pytest.mark.xfail(strict=True, reason="K-898")),
-    pytest.param("prompt", "mlp", marks=pytest.mark.xfail(strict=True, reason="K-898")),
-    pytest.param("prompt", "gpt", marks=pytest.mark.xfail(strict=True, reason="K-898")),
-    pytest.param("prompt", "bert", marks=pytest.mark.xfail(strict=True, reason="K-898")),
-    pytest.param("prompt", "vit", marks=pytest.mark.xfail(strict=True, reason="K-898")),
+    pytest.param("lora", "mlp"),
+    pytest.param("lora", "gpt"),
+    pytest.param("lora", "bert"),
+    pytest.param("lora", "vit"),
+    pytest.param("bitfit", "mlp"),
+    pytest.param("bitfit", "gpt"),
+    pytest.param("bitfit", "bert"),
+    pytest.param("bitfit", "vit"),
+    pytest.param("adapter", "mlp"),
+    pytest.param("adapter", "gpt"),
+    pytest.param("adapter", "bert"),
+    pytest.param("adapter", "vit"),
+    pytest.param("prompt", "mlp"),
+    pytest.param("prompt", "gpt"),
+    pytest.param("prompt", "bert"),
+    pytest.param("prompt", "vit"),
 ])
 def test_adam_and_restore(lunar, kind, method):
     model, x = _build(kind), _input(kind)
@@ -208,10 +206,10 @@ def test_adam_and_restore(lunar, kind, method):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("method", [
-    pytest.param("lora", marks=pytest.mark.xfail(strict=True, reason="K-900")),
-    pytest.param("bitfit", marks=pytest.mark.xfail(strict=True, reason="K-925")),
-    pytest.param("adapter", marks=pytest.mark.xfail(strict=True, reason="K-898")),
-    pytest.param("prompt", marks=pytest.mark.xfail(strict=True, reason="K-898")),
+    pytest.param("lora"),
+    pytest.param("bitfit"),
+    pytest.param("adapter"),
+    pytest.param("prompt"),
 ])
 def test_gpu_restore(lunar, gpu, method):
     model, x = _build("gpt"), _input("gpt")

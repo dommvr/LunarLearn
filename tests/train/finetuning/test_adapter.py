@@ -11,7 +11,6 @@ from lunarlearn.train.models.nlp import GPT2
 from tests.helpers import assert_close_torch, to_torch
 
 
-@pytest.mark.xfail(strict=True, reason="K-898")
 def test_attention_cache(lunar):
     layer = MultiHeadAttention(4, 2)
     x = Tensor(np.random.randn(2, 1, 4))
@@ -25,7 +24,6 @@ def test_attention_cache(lunar):
 
 
 @pytest.mark.parametrize("targets", [None, ["feedforward"]])
-@pytest.mark.xfail(strict=True, reason="K-981")
 def test_targets(lunar, targets):
     model = GPT2(vocab_size=13, d_model=8, n_heads=2, n_layers=1, max_len=6)
     model(Tensor([[1, 2, 3]], dtype=np.int64))
@@ -39,7 +37,6 @@ def test_targets(lunar, targets):
 
 
 @pytest.mark.parametrize("training", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-898")
 def test_bottleneck(lunar, training):
     layer = FeedForward(7, 4, keep_prob=1)
     x = Tensor(np.random.randn(2, 3, 4))

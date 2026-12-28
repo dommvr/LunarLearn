@@ -11,7 +11,6 @@ from tests.helpers import assert_close_torch
 
 
 @pytest.mark.parametrize("batch,length", [(1, 1), (3, 4)])
-@pytest.mark.xfail(strict=True, reason="K-898")
 def test_prefix_and_gradient(lunar, batch, length):
     ids = Tensor(np.arange(batch * length).reshape(batch, length), dtype=np.int64)
     layer = Embedding(13, 5)
@@ -27,7 +26,6 @@ def test_prefix_and_gradient(lunar, batch, length):
 
 
 @pytest.mark.parametrize("decoder", [True, False])
-@pytest.mark.xfail(strict=True, reason="K-898")
 def test_positions_and_masks(lunar, decoder):
     sizes = dict(vocab_size=13, d_model=8, n_heads=2, n_layers=1, max_len=6, keep_prob=1)
     model = GPT2(**sizes) if decoder else BERT(**sizes, use_nsp_head=False)

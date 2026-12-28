@@ -8,6 +8,13 @@ from lunarlearn.core import Tensor, ops
 from lunarlearn.core.stateful import Stateful
 
 
+_BIAS_NAMES = {
+    "b", "bias", "bq", "bk", "bv", "bxh", "bhh", "bi", "bf", "bo", "bg",
+    "ubi", "ubf", "ubo", "ubg",
+    "bz_ih", "br_ih", "bh_ih", "bz_hh", "br_hh", "bh_hh",
+}
+
+
 def _unit_axes(param):
     """Return axes identifying output units and axes within each unit."""
     ndim = len(param.shape)
@@ -165,11 +172,7 @@ class BaseRegularizer(Stateful):
                     yield p, layer_reg
                     continue
 
-            is_bias = name.rsplit(".", 1)[-1] in {
-                "b", "bias", "bq", "bk", "bv", "bxh", "bhh", "bi", "bf", "bo", "bg",
-                "ubi", "ubf", "ubo", "ubg",
-                "bz_ih", "br_ih", "bh_ih", "bz_hh", "br_hh", "bh_hh",
-            } or p is getattr(layer, "b", None)
+            is_bias = name.rsplit(".", 1)[-1] in _BIAS_NAMES or p is getattr(layer, "b", None)
             exempt = getattr(p, "decay_exempt", False) or getattr(layer, "decay_exempt", False)
             if not is_bias and not exempt:
                 yield p, self

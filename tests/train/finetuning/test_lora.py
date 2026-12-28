@@ -28,13 +28,12 @@ def test_initialization_and_state(lunar):
     assert_close_torch(clone.to_compute(), weight.data + 2 * first.B.data @ first.A.data)
 
 
-@pytest.mark.parametrize("rank", [pytest.param(0, marks=pytest.mark.xfail(strict=True, reason="K-975")), -1, pytest.param(4, marks=pytest.mark.xfail(strict=True, reason="K-975"))])
+@pytest.mark.parametrize("rank", [pytest.param(0), -1, pytest.param(4)])
 def test_invalid_rank(lunar, rank):
     with pytest.raises(ValueError):
         LoRAParameter(Parameter(np.ones((5, 3))), rank=rank)
 
 
-@pytest.mark.xfail(strict=True, reason="K-900")
 def test_parameter_descriptors(lunar):
     w = LoRAParameter(Parameter(np.ones((8, 8))))
     assert w.parameters() == [w.param, w.A, w.B]
@@ -59,7 +58,7 @@ class _Tied(Module):
 
 
 @pytest.mark.parametrize("layout", [
-    "dense", "transposed", pytest.param("tied", marks=pytest.mark.xfail(strict=True, reason="K-976")),
+    "dense", "transposed", pytest.param("tied"),
 ])
 def test_sgd(lunar, layout):
     tied = layout == "tied"
@@ -130,7 +129,6 @@ def test_gpu_dense(lunar, gpu):
 
 
 @pytest.mark.parametrize("transposed", [True, False])
-@pytest.mark.xfail(strict=True, reason="K-923")
 def test_dense_forward(lunar, transposed):
     layer = Dense(3, transpose_weight=transposed, bias=False)
     x = Tensor(np.random.randn(1, 5))
@@ -144,7 +142,6 @@ def test_dense_forward(lunar, transposed):
 
 @pytest.mark.parametrize("bias", [True, False])
 @pytest.mark.parametrize("kv", [1, 2])
-@pytest.mark.xfail(strict=True, reason="K-923")
 def test_attention(lunar, bias, kv):
     x = Tensor(np.random.randn(2, 3, 8))
     layer = MultiHeadAttention(8, 2, n_kv_heads=kv, bias=bias)
@@ -168,7 +165,7 @@ def test_attention(lunar, bias, kv):
         assert_close_torch(w.forward(x), x.data @ w.to_compute().data)
 
 
-@pytest.mark.parametrize("training", [pytest.param(False, marks=pytest.mark.xfail(strict=True, reason="K-900")), True])
+@pytest.mark.parametrize("training", [pytest.param(False), True])
 def test_branch_dropout(lunar, training):
     layer = MultiHeadAttention(4, 2)
     x = Tensor(np.random.randn(2, 3, 4))
@@ -186,7 +183,6 @@ def test_branch_dropout(lunar, training):
 
 
 @pytest.mark.parametrize("transposed", [True, False])
-@pytest.mark.xfail(strict=True, reason="K-980")
 def test_dense_dropout(lunar, transposed):
     layer = Dense(3, transpose_weight=transposed, bias=False)
     x = Tensor(np.random.randn(2, 4))
