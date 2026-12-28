@@ -1626,6 +1626,13 @@ def cumsum(a: Tensor, axis: int = -1) -> Tensor:
     """
     return dispatch_amp("cumsum", _cumsum_impl, a, axis=axis)
 
+def _divide_mean_grad(grad, count):
+    """Divide before broadcasting, keeping counts above 65504 finite in half precision."""
+    if grad.dtype == backend.C_DTYPE:
+        wide = grad.astype(_scatter_sum_dtype(grad.dtype))
+        return (wide / count).astype(grad.dtype)
+    return grad / count
+
 def _mean_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
     a = ensure_tensor(a)
     xp = _array_module(a)
@@ -1646,14 +1653,16 @@ def _mean_impl(a: Tensor, axis=None, keepdims=False) -> Tensor:
             a._accumulate_grad(xp.zeros_like(a.data))
             return
         grad = _restore_reduced_axes(grad_out, axis, keepdims)
-        a._accumulate_grad(xp.broadcast_to(grad / count, a.shape))
+        a._accumulate_grad(xp.broadcast_to(_divide_mean_grad(grad, count), a.shape))
 
     _record_backward(out, _backward, a)
     return _apply_activation_hooks(out, a)
 
 def mean(a: Tensor, axis=None, keepdims=False) -> Tensor:
     """
-    Reduction mean: out = mean(a)
+    Average each group of n values along the reduced axes: sum(a) / n.
+    Each input receives 1/n of the upstream gradient, even when n exceeds
+    the largest finite float16 value.
 
     Args:
         a (Tensor): Input tensor.
@@ -1661,7 +1670,8 @@ def mean(a: Tensor, axis=None, keepdims=False) -> Tensor:
         keepdims (bool): Whether to retain reduced dims.
 
     Returns:
-        Tensor: Mean tensor. Bool and integer inputs give the backend dtype.
+        Tensor: The reduced axes are removed or kept with length 1 if
+        keepdims=True. Bool and integer inputs give the backend dtype.
 
     Raises:
         TypeError: If `axis` contains a value that is not an integer.
@@ -3993,7 +4003,7 @@ def _nll_loss_impl(log_probs: Tensor, target: Tensor, ignore_index=None, label_s
         if label_smoothing:
             grad -= label_smoothing / class_count * grad_out
         if ignore_index is None:
-            grad = grad / classes.size
+            grad = _divide_mean_grad(grad, classes.size)
         else:
             # The maximum avoids 0 / 0, so the gradient is 0 if every position is ignored.
             grad = grad * kept / xp.maximum(count, 1)
@@ -4021,6 +4031,8 @@ def nll_loss(log_probs: Tensor, target: Tensor, ignore_index: int | None = None)
     Returns:
         Tensor: Scalar tensor representing the mean negative log-likelihood loss. If every
         position is ignored, the loss is NaN and the gradient is 0, as in PyTorch.
+        Otherwise each selected entry receives -1/|m| of the upstream gradient.
+        For float16 the divisor is evaluated in the master dtype.
 
     Raises:
         TypeError: If `ignore_index` is not an integer.

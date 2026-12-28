@@ -7,7 +7,6 @@ from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import _as_numpy
 
 
-@pytest.mark.xfail(strict=True, reason="K-764")
 @pytest.mark.parametrize(
     "name, value, loss, derivative",
     [
