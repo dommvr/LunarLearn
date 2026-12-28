@@ -40,7 +40,7 @@ def test_tensor_creation(lunar, data, dtype, torch_dtype):
 
 
 @pytest.mark.parametrize("dtype", [">f4", ">i8", ">c8"])
-@pytest.mark.parametrize("explicit", [False, pytest.param(True, marks=pytest.mark.xfail(strict=True, reason="K-852"))])
+@pytest.mark.parametrize("explicit", [False, True])
 def test_tensor_foreign_byte_order(ops_backend, dtype, explicit):
     from lunarlearn.core import Tensor
 

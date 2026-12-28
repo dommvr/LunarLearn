@@ -136,7 +136,8 @@ class Tensor(Stateful):
             operations only. A real input may produce a complex intermediate, but
             backward cannot propagate through it.
         dtype (str or dtype, optional): Defaults to the input tensor's dtype
-            or the current backend dtype for other inputs.
+            or the current backend dtype for other inputs. Non-native byte
+            orders are converted to native order on both CPU and GPU.
         device (str, optional): 'cpu', 'gpu' or 'cuda'. By default tensors
             and CuPy arrays stay on their device. Host inputs such as lists,
             scalars and NumPy arrays use the current backend.
@@ -175,10 +176,20 @@ class Tensor(Stateful):
             dtype = backend.DTYPE if dtype is None else dtype
             requires_grad = requires_grad and backend.is_grad_enabled()
 
+        # CuPy requires native byte order. Change the destination dtype only,
+        # so the conversion never swaps bytes in a caller's array or view.
+        if isinstance(dtype, str):
+            dtype = np.dtype(dtype)
+        if isinstance(dtype, np.dtype) and not dtype.isnative:
+            dtype = dtype.newbyteorder("=")
+
         if isinstance(data, np.integer):
             # NumPy integer scalars wrap on conversion, Python integers check the range.
             data = int(data)
-        if np.isscalar(data):
+        if backend.is_array(data):
+            # Arrays already carry a dtype and need no scalar or list checks.
+            array = backend.to_device(data, device).astype(dtype)
+        elif np.isscalar(data):
             array = backend.to_device(np.array(data, dtype=dtype), device)
         elif isinstance(data, (tuple, list)) and np.dtype(dtype).kind in "iu":
             array = backend.to_device(_integer_list_array(data, dtype), device)

@@ -130,7 +130,6 @@ def _array(path, **options):
     return ArrayDataset(x, y, **options), _rows(x, y), (x, y)
 
 
-@pytest.mark.xfail(strict=True, reason="K-852")
 @pytest.mark.parametrize("dataset_cls", [ArrayDataset, PairedDataset, DictDataset])
 @pytest.mark.parametrize("dtype", [">f4", ">i8", ">c8"])
 def test_foreign_byte_order_in_loader(device, dataset_cls, dtype):
