@@ -1234,7 +1234,7 @@ Plan powstaje w `docs/plans/F8.7.md`. Sesje E wykonuje Codex z effortem z pliku 
 
 ```text
 Zadanie F8.7 — etap P (planowanie, [PLAN]). Pracujesz w trybie planowania: nie zmieniaj kodu ani testów.
-Szablon: docs/PLAN.md §5.7. Przeczytaj docs/STATUS.md (D-026, D-137, D-138, D-249; Z-170, Z-176, Z-184, Z-278; „Punkt kontrolny F7 (F7.18)”, „Punkt kontrolny F7.10”, „Punkt kontrolny F4”), opis F8.7 w docs/PLAN.md §4, wstęp „Faza F8” w §6, AGENTS.md §8 i docs/plans/README.md.
+Szablon: docs/PLAN.md §5.7. Przeczytaj docs/STATUS.md (D-026, D-137, D-138, D-249; Z-170, Z-176 (docs/archive/F7.md), Z-184, Z-278; „Punkt kontrolny F7 (F7.18)”, „Punkt kontrolny F7.10”, „Punkt kontrolny F4”), opis F8.7 w docs/PLAN.md §4, wstęp „Faza F8” w §6, AGENTS.md §8 i docs/plans/README.md.
 Cel: szybszy krok M2, M3 i modeli z konwolucjami na GPU dzięki kilku własnym kernelom, z czytelną wersją CuPy jako wersją podstawową i punktem odniesienia w testach, oraz materiał edukacyjny o optymalizacji na najniższym poziomie.
 
 Plan ma zawierać:
@@ -1343,7 +1343,7 @@ Plan powstaje w `docs/plans/F8.10.md`. Sesje E wykonuje Codex z effortem z pliku
 
 ```text
 Zadanie F8.10 — etap P (planowanie, [PLAN]). Pracujesz w trybie planowania: nie zmieniaj kodu ani testów.
-Szablon: docs/PLAN.md §5.7. Przeczytaj docs/STATUS.md (D-008, D-127, D-136, D-204; K-014, K-644, K-894), opis F8.10, F8.11 i F8.12 w docs/PLAN.md §4, wstęp „Faza F8” w §6, AGENTS.md §8 i docs/plans/README.md.
+Szablon: docs/PLAN.md §5.7. Przeczytaj docs/STATUS.md (D-008, D-127, D-136, D-204; K-014, K-644, K-894 (docs/archive/F7.md)), opis F8.10, F8.11 i F8.12 w docs/PLAN.md §4, wstęp „Faza F8” w §6, AGENTS.md §8 i docs/plans/README.md.
 Cel: `backward(create_graph=True)` i funkcja w stylu `torch.autograd.grad`, które budują graf gradientu, tak żeby F8.11 (regularyzatory) i F8.12 (kary GAN) mogły różniczkować gradient. Bez `create_graph` backward działa bitowo jak dziś i nie wolniej.
 
 Plan ma zawierać:
@@ -1503,7 +1503,7 @@ Po pomiarze napisz właścicielowi krótko, że pomiar CPU się skończył i mo�
 
 Dodatkowo:
 - sprawdź kryterium fazy F8 (§4): pochodne 2. rzędu wobec torch na losowych grafach z operacji z zakresu planu F8.10, regularyzatory i kary GAN bez `NotImplementedError`, kernele CUDA z zyskiem według planu F8.7, Faster R-CNN i TinyStories na poziomie L3;
-- sprawdź, czy K-014, K-021, K-198, K-475, K-644, K-764, K-766, K-767, K-769, K-778, K-852, K-894, K-913, K-928, K-929, K-994, K-995 i nowe K z F8 są zamknięte albo mają zadanie w F9, a D-008, D-009, D-026, D-136 pkt 1, D-176 (dwukierunkowe RNN), D-246 i D-249 wdrożone i opisane;
+- sprawdź, czy K-014, K-021, K-198, K-475, K-644, K-764, K-766, K-767, K-769, K-778, K-852, K-894 (docs/archive/F7.md), K-913, K-928, K-929, K-994, K-995 i nowe K z F8 są zamknięte albo mają zadanie w F9, a D-008, D-009, D-026, D-136 pkt 1, D-176 (dwukierunkowe RNN), D-246 i D-249 wdrożone i opisane;
 - na podzie: pełne `pytest -m gpu`, M2 i M3 z kernelami i bez nich, trening Faster R-CNN i ResNet-18 na innym ziarnie niż w testach, czas kroku modeli z F7.18 (ConvNeXt-T, MobileNetV2, ResNeXt-50, ResNet-18). Czasy porównuj tylko na podzie z tym samym procesorem hosta (Z-294), inaczej powtórz punkt odniesienia na kodzie z F7.18;
 - sprawdź czasy zestawu CPU `pytest -n 4 --dist loadfile` (limit 120 s, D-230) i zwykłego `pytest`, oba na wolnym komputerze. Gdy zestaw przekroczy 120 s, powtórz go osobno dwa razy i oceń medianę;
 - oceń, które opcjonalne przeglądy C pominięto i czy przydział agentów i effortu się sprawdził, zwłaszcza w zadaniach [PLAN] F8.7 i F8.10;

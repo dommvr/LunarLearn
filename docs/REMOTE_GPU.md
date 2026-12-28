@@ -186,7 +186,7 @@ Pod tworzysz i zatrzymujesz sam (D-090). Agent go nie włącza ani nie zatrzymuj
 | Komenda | Co robi |
 |---|---|
 | `pod [--id ID] [--address IP PORT]` | Pokazuje albo zapisuje ID poda i bieżący adres SSH w `.remote_gpu/state.json`. Nowy adres czyści `.remote_gpu/known_hosts` |
-| `check [--wait SEC]` | Połączenie, GPU i sterownik, wersje Pythona, CuPy i PyTorcha, test mnożenia fp16, wolne miejsce, działające zadania. `--wait` ponawia połączenie co 10 s |
+| `check [--wait SEC]` | Połączenie, GPU i sterownik, model procesora hosta i `nproc`, wersje Pythona, CuPy i PyTorcha, test mnożenia fp16, wolne miejsce, działające zadania. `--wait` ponawia połączenie co 10 s |
 | `setup` | `sync`, potem `scripts/remote_gpu_setup.sh` na podzie. Można powtarzać, bo pomija zrobione kroki i aktualizuje pakiety |
 | `sync` | Kasuje kopię `/workspace/LunarLearn` i wgrywa pliki z `git ls-files --cached --others --exclude-standard`. Pomija `lunarlearn/tekst.txt` |
 | `run -- CMD` | `sync` i komenda w kopii. Wyjście na bieżąco, kod wyjścia jak zdalnie. `--no-sync` pomija sync |
@@ -213,6 +213,10 @@ Układ na podzie (wszystko na trwałym dysku `/workspace`):
 potem `cupy-cuda12x[ctk]` z `cuda-toolkit[nvjitlink]==12.6.2` (biblioteki CUDA z pip, obraz nie potrzebuje toolkitu),
 na końcu `pip install -e ".[dev]"`. CuPy domyślnie nie używa TF32. Plik środowiska ustawia to jawnie, żeby wyniki float32
 mieściły się w tych samych tolerancjach co na GTX 1060.
+
+Przy każdym czasie z GPU zapisz w STATUS.md model procesora hosta, a dla poda także wynik `nproc`.
+Obie wartości podaje `check` w sekcji `Host CPU`. Gdy którejś brakuje, skrypt wypisuje `unknown` i kontynuuje.
+Na tej samej karcie czas kroku może się różnić ponad dwukrotnie zależnie od procesora (F7.18).
 
 **Wątki BLAS na CPU poda (Z-163).** Kontener widzi wszystkie CPU hosta (np. 32), a limit cgroup daje mu czas mniejszej liczby (np. 13,6).
 Bez ograniczenia OpenBLAS uruchamia 32 wątki, które czekają na siebie nawzajem. Przed każdą komendą `check`, `run` i `start` skrypt ustawia więc

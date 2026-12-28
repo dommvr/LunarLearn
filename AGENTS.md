@@ -93,7 +93,7 @@ Claude Code może uruchamiać `scripts/remote_gpu.py` zarówno w PowerShellu, ja
 ```bash
 python scripts/remote_gpu.py pod                          # ID poda i zapisany adres SSH
 python scripts/remote_gpu.py pod --address 203.0.113.7 22114   # adres z MCP: publiczne IP i port zmapowany na 22/tcp
-python scripts/remote_gpu.py check --wait 300             # czeka na SSH; połączenie, GPU, wersje, działające zadania
+python scripts/remote_gpu.py check --wait 300             # czeka na SSH; połączenie, GPU, CPU hosta, nproc, wersje, działające zadania
 python scripts/remote_gpu.py run -- pytest -m gpu -q      # sync + komenda; wynik na bieżąco, kod wyjścia jak zdalnie
 python scripts/remote_gpu.py start F3.13-amp -- python examples/03_char_gpt.py --device gpu --amp
 python scripts/remote_gpu.py status                       # zadania w tle i ich stan
@@ -111,7 +111,8 @@ python scripts/remote_gpu.py stop F3.13-amp
   i nie blokuje narzędzia. Nazwa ma postać `<ID zadania>-<wariant>`, np. `F3.13-noamp`, i nie może się powtórzyć.
   `status` i `log` sprawdzaj co kilka minut, nie w ciasnej pętli.
 - **Zapis wyników.** Przy każdym wyniku z GPU w STATUS.md podaj urządzenie (`RTX 4090, RunPod` albo `GTX 1060`)
-  i wersję kodu z `log` (`<sha> (clean)` albo `<sha> + uncommitted changes`). Czasy z różnych kart zapisuj osobno, z oznaczeniem karty.
+  i wersję kodu z `log` (`<sha> (clean)` albo `<sha> + uncommitted changes`). Przy każdym czasie z GPU podaj model procesora hosta, a na podzie także `nproc` z `check`.
+  Czasy z różnych kart zapisuj osobno, z oznaczeniem karty.
 - **Przed przebiegami.** Działasz tylko na podzie o ID z `python scripts/remote_gpu.py pod`. Bez zapisanego ID
   nie szukaj innego poda, tylko zgłoś to właścicielowi.
   1. Odczytaj przez MCP (`get-pod`) stan poda i jego adres: publiczne IP i port publiczny zmapowany na `22/tcp`.

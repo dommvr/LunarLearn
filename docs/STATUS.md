@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-28 — F8.0 w toku, archiwum F7 w `docs/archive/F7.md`.
+Ostatnia aktualizacja: 2026-12-28 — F8.0 wykonane, Z-294 i Z-296 wdrożone. Następne F8.1.
 
 ---
 
@@ -14,9 +14,9 @@ Ostatnia aktualizacja: 2026-12-28 — F8.0 w toku, archiwum F7 w `docs/archive/F
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F8 — rdzeń, wydajność i pochodne 2. rzędu** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9, F7 w F7.18) |
-| Następne zadanie | **F8.0** w toku. Dalej **F8.1** (małe T+N dla rdzenia). Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
+| Następne zadanie | **F8.1** (T+N, rdzeń, Codex · xhigh). Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. F7.18 (2026-12-28, Claude Code): pod `at5qi4reg1v37a` na tym samym wolumenie, host AMD EPYC 7352 (2,3 GHz, `nproc` 13), więc kroki zależne od hosta 2,2–2,5× wolniejsze niż na wcześniejszych podach z Ryzen 9 7950X (Z-294). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | F8.0, `check.py full` na i5-4460 i GTX 1060, `660e960 + uncommitted changes`. CPU 21 533, wolne CPU 152, GPU 12 970 passed. Mediana CPU 110,69 s. |
+| Testy | F8.0, `check.py full` na i5-4460 i GTX 1060, `660e960 + uncommitted changes`. CPU 21 533, wolne CPU 152, GPU 12 970 passed. Mediana CPU 110,69 s. Po zmianie skryptu 58 szybkich i 11 wolnych testów skryptów passed. |
 
 ### F8.0 — archiwum F7
 
@@ -25,6 +25,7 @@ Ostatnia aktualizacja: 2026-12-28 — F8.0 w toku, archiwum F7 w `docs/archive/F
 - Po uwzględnieniu profilu czterech procesów i pierwszej próby w piaskownicy (dwa błędy odczytu Git, powtórzono jako właściciel) 10 przypadków CPU dostało `slow`. W tym `test_optional_imports` (1,70 s), regresja lasu (1,40 s na czterech procesach) i kontrola Ruff (2,16 s w piaskownicy). `test_import_has_no_stdout[None]` zostaje jako jedyny szybki wariant.
 - `pytest -n 4 --dist loadfile` przed zmianą 139,87 / 147,21 / 143,00 s (mediana **143,00 s**), po zmianie 104,33 / 110,69 / 126,65 s (**110,69 s**, D-230). Duży rozrzut, same markery nie tłumaczą całej różnicy. Przed i po 21 685 testów CPU (21 543 + 142 → 21 533 + 152).
 - i5-4460 i GTX 1060, `660e960 + uncommitted changes`. `quick --slow --gpu` 416 / 28 / 140 passed, `full` 21 533 / 152 / 12 970 passed (CPU / wolne CPU / GPU bez slow, 485 s łącznie). Raporty XML obu wolnych zestawów zawierają wszystkie 10 przypadków. 0 failed/skipped/xfailed. Ruff 11 bez zmian, skrypty 0.
+- Z-294. `remote_gpu.py check` podaje model CPU i `nproc`. Lokalne testy Bash bez SSH obejmują też brak obu danych (`unknown`, kod 0). `cfa5578 + uncommitted changes`, `check.py quick tests/scripts --slow` 58 + 11 passed, 0 failed/skipped/xfailed, Ruff bez zmian (D-202).
 
 ### Punkt kontrolny F7 (F7.18, 2026-12-28)
 
@@ -198,7 +199,7 @@ Claude Code, `50ae617 (clean)`, i5-4460 i GTX 1060. Kod biblioteki i testy bez z
 **Wynik.** Kryterium fazy F6 spełnione poza dwoma zbiorami: 20 Newsgroups nie pobiera się przez zły MD5 (K-887, regresja z F6.8N, naprawa w F7.0a), a MovieLens zatrzymuje certyfikat serwera (K-886). K z listy w prompcie F6.9 są zamknięte, a decyzje wdrożone i opisane.
 M1 potwierdzony: CPU 97,66%, GTX 1060 97,98% (próg 97%).
 
-| Testy | F8.0, `check.py full` na i5-4460 i GTX 1060, `660e960 + uncommitted changes`. CPU 21 533, wolne CPU 152, GPU 12 970 passed. Mediana CPU 110,69 s. |
+| Testy | F6.9 | F5.10 |
 |---|---|---|
 | Szybkie CPU (`check.py full --sequential`) | 20 180 passed, 122 s (limit 120 s) | 16 143 passed |
 | Wolne CPU | 88 passed, 102 s | |
@@ -1236,6 +1237,6 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-278 | 2026-12-27 | F7.10a, Claude Code | Niepilna. **Pamięć konwolucji grupowych.** Po F7.10a `reshape` w `ConvND.forward` kopiuje kolumny im2col, a graf trzyma obie kopie. Pojedyncza warstwa depthwise 7×7 potrzebuje 190 MB zamiast 76 MB, choć całe modele (ConvNeXt-T, MobileNetV2, ResNeXt-50) zużywają mniej niż przedtem. Jeden węzeł łączący im2col z podziałem na grupy usunąłby kopię i trochę czasu. Rekomendacja: zrobić, gdy zabraknie pamięci przy obrazach 224×224, inaczej zostawić prostszy kod. | przyjęta w zmienionej formie (właściciel, 2026-12-28, D-249) → część [PLAN] kerneli F8.7, bez osobnego zadania |
 | Z-281 | 2026-12-27 | F7.11, Codex | **Docelowy rozmiar w `ops.upsample`.** Dziś jeden całkowity mnożnik obu osi nie wystarcza do powiększenia np. 3×4 → 7×9. Proponuję opcjonalne `size=(H, W)` z testami wyniku i gradientów wobec `torch.nn.functional.interpolate` na CPU i GPU, także dla wymiaru 1. Wtedy `segmentation/deeplab.py` może zastąpić lokalną interpolację po osiach jednym wywołaniem. | przyjęta (właściciel, 2026-12-27, D-231) → szkic F8 (małe T+N dla rdzenia); F7.18: F8.1 |
 | Z-291 | 2026-12-28 | F7.16N, Codex | Niepilna. Włączyć do F8 pomijanie gradientów zamrożonych wag przy zachowaniu D-126. Pomiar w §1 pokazuje skrócenie kroku GPT-2 z LoRA o 18–22% i ResNet-18 z uczoną głowicą o 44–59%. Sprawdzić gradienty wejścia i wcześniejszych warstw, aliasy oraz odmrażanie. | przyjęta (właściciel, 2026-12-28) → szkic F8 (D-246); F7.18: F8.3 |
-| Z-294 | 2026-12-28 | F7.18, Claude Code | Niepilna. **Procesor hosta poda w wynikach.** Pod z F7.18 ma AMD EPYC 7352 (2,3 GHz), a wcześniejsze Ryzen 9 7950X, więc kroki zależne od hosta (M3, M2) trwają 2,2–2,5× dłużej przy tej samej karcie. A/B na jednym podzie wykluczyło regresję. `remote_gpu.py check` ma wypisywać model procesora i `nproc`, a STATUS.md podawać je przy każdym czasie z GPU. | przyjęta (właściciel, 2026-12-28, D-249) → F8.0 |
+| Z-294 | 2026-12-28 | F7.18, Claude Code | Niepilna. **Procesor hosta poda w wynikach.** Pod z F7.18 ma AMD EPYC 7352 (2,3 GHz), a wcześniejsze Ryzen 9 7950X, więc kroki zależne od hosta (M3, M2) trwają 2,2–2,5× dłużej przy tej samej karcie. A/B na jednym podzie wykluczyło regresję. `remote_gpu.py check` ma wypisywać model procesora i `nproc`, a STATUS.md podawać je przy każdym czasie z GPU. | przyjęta (właściciel, 2026-12-28, D-249) → wdrożona w F8.0 |
 | Z-295 | 2026-12-28 | F7.18, Claude Code | Niepilna. **Linia bazowa energii w teście L3 DDPM.** `test_eight_gaussians` liczy linię bazową z pięciu par po 512 punktów. Na GPU ziarno 2026 daje wyjątkowo niską linię bazową i energia EMA 0,131 przekracza próg 0,114, choć skupiska są poprawne, a 9 innych przebiegów przechodzi. Uśrednić linię bazową po większej próbie. To zmiana istniejącego testu. | przyjęta (właściciel, 2026-12-28, D-249) → F8.4 |
 | Z-296 | 2026-12-28 | F7.18, Claude Code | Niepilna. **Marker `slow` zamiast podziału plików.** Mediana zestawu CPU 122,85 s przy limicie 120 s. Sonda bezczynności pokazała 3,2–5,6 s bezczynności każdego procesu na końcu, więc podział długich plików nic nie da. Ok. 15 testów trwa ponad 1,5 s, razem ok. 10 s na wyniku. Oznaczyć je `slow`, zostawiając w szybkim zestawie co najmniej jeden przypadek każdego testu. | przyjęta (właściciel, 2026-12-28, D-249) → wdrożona w F8.0 |
