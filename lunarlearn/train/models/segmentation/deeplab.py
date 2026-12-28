@@ -1,4 +1,3 @@
-from lunarlearn.core.backend import backend
 from lunarlearn.nn.activations.activations import get_activation
 from lunarlearn.train.models.segmentation.unet import DoubleConv, DownBlock, _output_activation, _positive
 from lunarlearn.nn import Module, ModuleList
@@ -14,30 +13,7 @@ def _input_size(x, depth):
 
 def _resize(x, size):
     """Match the target pixel centers with bilinear interpolation (align_corners=True)."""
-    height, width = x.shape[2:]
-    if (height, width) == size:
-        return x
-    scale = size[0] // height
-    if (height * scale, width * scale) == size:
-        return ops.upsample(x, scale_factor=scale, mode="bilinear")
-
-    # ops.upsample only accepts one integer scale. For other ratios interpolate
-    # one axis at a time. Tensor indexing accumulates gradients at repeated indices.
-    xp = backend.get_array_module(x.data)
-    for axis, length in enumerate(size, start=2):
-        source = x.shape[axis]
-        if source == length:
-            continue
-        position = xp.linspace(0, source - 1, length, dtype=xp.float64)
-        left = position.astype(xp.int64)
-        right = xp.minimum(left + 1, source - 1)
-        shape = [1] * 4
-        shape[axis] = length
-        weight = Tensor((position - left).reshape(shape), dtype=x.dtype, device=x.device)
-        a = x[:, :, left, :] if axis == 2 else x[:, :, :, left]
-        b = x[:, :, right, :] if axis == 2 else x[:, :, :, right]
-        x = a * (1 - weight) + b * weight
-    return x
+    return ops.upsample(x, size=size, mode="bilinear")
 
 
 class ASPPConv(BaseLayer):
