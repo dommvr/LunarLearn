@@ -13,7 +13,7 @@ i ma trzy poziomy o różnej stabilności:
 
 | Poziom | Stabilność | Kto zmienia |
 |---|---|---|
-| **Fazy** (F0–F9) i **kamienie milowe** (M0–M5) | stałe; kolejność zmieniaj tylko z ważnego powodu | Ty |
+| **Fazy** (F0–F10) i **kamienie milowe** (M0–M5) | stałe; kolejność zmieniaj tylko z ważnego powodu | Ty |
 | **Zadania** w fazie | szczegółowo rozpisane tylko dla bieżącej i następnej fazy; dalsze to szkic | agent proponuje w punkcie kontrolnym, Ty akceptujesz |
 | **Prompty** | szablony (§5) + kolejka gotowych promptów (§6) dla faz rozpisanych szczegółowo | prompty następnej fazy dopisuje punkt kontrolny R |
 
@@ -174,7 +174,7 @@ Kiedy odejść od domyślnego effortu:
 - Agent nie jest sztywny: gdy skończy się limit jednego narzędzia, zadanie może wziąć drugi agent —
   zasady w AGENTS.md są wspólne. Wyjątek: etap P zostaw Claude Code (tryb planowania).
 
-Zadania faz szkicowych (F8 i F9) dostaną agenta i effort przy rozpisywaniu w punkcie kontrolnym (R).
+Zadania faz szkicowych (F9 i F10) dostaną agenta i effort przy rozpisywaniu w punkcie kontrolnym (R).
 
 ---
 
@@ -187,9 +187,9 @@ Zadania faz szkicowych (F8 i F9) dostaną agenta i effort przy rozpisywaniu w pu
 | M2 | Mała CNN na CIFAR-10 ≥ 70% test acc. | F3 |
 | M3 | Mały GPT na poziomie znaków generuje sensowny tekst | F3 |
 | M4 | Estymatory `ml` zgodne ze scikit-learn | F5 |
-| M5 | Portfolio-ready, `rework` → `main` | F9 |
+| M5 | Portfolio-ready, `rework` → `main` | F10 |
 
-Merge `rework` → `main` po M1 wykonano w F2.9, po M3 w F3.14, a po F3 po F3.27 (`f2c9647`), wszystkie na polecenie właściciela (D-078). Merge po F4 wykonano po F5.2a-C (`ee7ed12`), żeby `main` nie dostał K-656 (D-141), a po F5 po F5.10 (`a1a0fe3`, D-175). Merge po F6 proponowany jest po F7.0a, bo naprawia ono K-887 (D-204). Następne merge proponuje punkt kontrolny
+Merge `rework` → `main` po M1 wykonano w F2.9, po M3 w F3.14, a po F3 po F3.27 (`f2c9647`), wszystkie na polecenie właściciela (D-078). Merge po F4 wykonano po F5.2a-C (`ee7ed12`), żeby `main` nie dostał K-656 (D-141), a po F5 po F5.10 (`a1a0fe3`, D-175). Merge po F6 wykonano po F7.0a (`5a23668`), bo naprawia ono K-887 (D-204). Merge po F7 proponuje F7.18 po commicie „plan: checkpoint F7” (D-249). Następne merge proponuje punkt kontrolny
 każdej fazy, a wykonuje je agent dopiero na polecenie właściciela. Praca dalej toczy się na `rework`.
 
 ---
@@ -558,24 +558,43 @@ F7.4 → F7.8 i F7.9 (wspólne bloki). F7.2 → F7.9 i F7.11 (padding, oś klas)
 Liczba parametrów zgadza się z torchvision albo publikacją, a odstępstwo opisuje docstring. Do L3 dochodzą ResNet, mały GPT-2, U-Net, DDPM (dane 2D), GAN (mieszanina gaussów) i LoRA. K z tabeli są zamknięte.
 `pytest -n 4 --dist loadfile` mieści się w 120 s (mediana, D-230).
 
-### F8 — Nowe funkcje  *(szkic)*
+### F8 — Rdzeń, wydajność i pochodne 2. rzędu
 
-Backlog z STATUS.md §7, każda funkcja jako zadanie F (TDD). Na początku dwukierunkowe RNN, LSTM i GRU (D-176), bo to największa luka w warstwach rekurencyjnych: wyrocznia `torch.nn.RNN`, `LSTM` i `GRU` z `bidirectional=True`, na szkielecie `RecurrentBase`. Na końcu: pochodne 2. rzędu (K-014) →
-odmrożenie regularyzatorów, także `Contractive` (reszta K-398, D-127, podpis `activity_loss` z D-136 pkt 7: K-644, Z-161); kwantyzacja (odmrożenie, K-021).
-Razem z D-008: pełna obsługa kar aktywacji wewnątrz segmentu `checkpoint` (D-136 pkt 1, wariant (b) z Z-157). Rekalkulacja dodaje gradient kary
-do gradientu segmentu zamiast odkładać karę na listę, co wymaga zmiany `checkpoint`. Do tego czasu taka kara daje `NotImplementedError` (F4.9a).
-Optymalizacje z pomiaru F4.10 (D-137 pkt 2, poz. 1–7) wykonują F4.10b–F4.10e jeszcze w F4 (D-138). W F8 zostaje pomijanie gradientu zamrożonych wag (Z-291, D-246, osobne zadanie niżej) oraz zadanie [PLAN] kerneli CUDA poniżej, z wyborem operacji według pomiaru po F4.10e. Każdy krok mierzy
-`scripts/benchmark.py` przed i po: te same kształty, `--profile`, a na podzie `nsys`.
-Do tego Z-180: `LAMB` i `AdaNorm` bez odczytu hosta na parametr. Warunki na normach (`w_norm > 0 and u_norm > 0`, `0 < norm < ema_norm`) to na RTX 4090 ok. 27% kroku przy 200 parametrach po 4k (6,6 z 26 ms i 6,5 z 24 ms, F4.10g).
-Współczynnik liczyć na urządzeniu (`xp.where`), z tym samym wynikiem przy normie zero i na CPU. Zysk będzie mniejszy niż 27%, bo dochodzą małe kernele, a M1–M3 nie używają tych klas, więc o wdrożeniu decyduje pomiar kroku przed i po.
-Do tego Z-211 (D-164): szybsze drzewa z `sample_weight` na GPU, `_find_best_split_block` w `ml/tree/base_decision_tree.py`. Dotyczy lasów z bootstrapem i AdaBoostClassifier. W RandomForestRegressor (GTX 1060, 300×10, `max_depth=6`)
-węzeł kosztuje 2,67 ms z wagami wobec 1,93 ms przed F5.6N, gdy drzewa dostawały powielone próbki bez wag. Pomysł do sprawdzenia: wagi jako dodatkowy wiersz celów, żeby jedno wybranie według `order` i jedna suma skumulowana dały S i W razem.
-Wyniki, remisy i kolejność losowań bez zmian. Blok `_BLOCK_SIZE` ma liczyć też ten wiersz. Zmierz `fit` na CPU i GPU, także dla większych danych. Zmiana zostaje według progów z AGENTS.md §6.1a, a bez zysku wystarczy zapis pomiaru.
-Do tego Z-218 (D-171): losowanie k-means++ bez odczytu hosta, `_init_centers_kmeanspp` w `ml/cluster/kmeans.py`. Dziś każde centrum czyta hosta dwa razy (suma i `random.choice`). Zamiast tego suma skumulowana kwadratów odległości w float64 i `searchsorted(cdf, u·cdf[-1], side="right")`,
-a przy sumie 0 równe prawdopodobieństwa przez `xp.where`. Próba na kopii: `fit` dla k = 50, 20 kroków, 2000×20, GTX 1060 115 → 82 ms, CPU bez zmian. Na CPU losowania zostają te same, na GPU przy tym samym ziarnie są inne (właściciel się zgodził, D-171).
-Do tego Z-227 (D-177): `DBSCAN` na CPU, `_neighbor_blocks` w `ml/cluster/dbscan.py`. Każdy blok liczy (C²).sum od nowa, choć C się nie zmienia. Policzyć raz i podać do `_squared_distances` w `ml/base.py` jako argument opcjonalny.
-Próba na kopii (i5-4460, float32): `fit` 8000×2 873 → 787 ms, 8000×20 629 → 537 ms, 4000×100 437 → 289 ms, GTX 1060 bez zmian, te same etykiety. Próg 20% z AGENTS.md §6.1a jest przekroczony tylko przy wielu cechach, a właściciel przyjął zmianę mimo to.
-Przed optymalizacjami `core/` małe zadanie T+N dla K-764 (Z-226, D-177): gradient `mean` i `nll_loss` dla wejścia float16 z ponad 65 504 elementami poza `autocast` jest dziś zerem, bo liczba elementów staje się inf w float16. Dzielić w float32 (`_scatter_sum_dtype`), a wynik zostawić w typie wejścia.
+Zadania w kolejności wykonania, rozpisane w punkcie kontrolnym F7.18 (D-249). „T, N” to dwie sesje i dwa osobne commity, „T+N” jedna sesja i dwa commity. Funkcje z backlogu, które nie wymagają zmian w rdzeniu, przeszły do F9 (Z-297).
+Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.md („Punkt kontrolny F7 (F7.18)”). Pod RTX 4090 mają tylko F8.7 E, F8.14 i F8.15 (D-249). Pozostałe zadania liczą na GTX 1060.
+
+| ID | Typ | Zakres | Wyrocznia | K i Z | Agent · effort |
+|---|---|---|---|---|---|
+| F8.0 | S | Archiwum F7. Osobne commity: marker `slow` dla testów dłuższych niż ok. 1,5 s (Z-296), model procesora hosta i `nproc` w `remote_gpu.py check` (Z-294) | wiersze przeniesione 1:1, czas zestawu CPU, test skryptu | Z-294, Z-296 | Codex · medium |
+| F8.1 | T+N | Rdzeń: gradient `mean` i strat dla float16 z ponad 65 504 elementami, `Tensor` z obcą kolejnością bajtów, wczytany gradient i rzutowanie w `load_state_dict` `Parameter` i `Tensor` (D-215), docelowy rozmiar w `ops.upsample` | wzór, torch (`interpolate`, `load_state_dict`), gradient numeryczny, `compare.py` | K-764, K-852, K-928, K-929, Z-226, Z-245, Z-264, Z-281 | Codex · xhigh, C: Claude Code · high |
+| F8.2 | F | Dwukierunkowe `RNN`, `LSTM` i `GRU` (D-176) | `torch.nn.RNN`, `LSTM`, `GRU` z `bidirectional=True` | — | Codex · high, C: Claude Code · high |
+| F8.3 | T+N | Zamrożona waga poza grafem: krótszy backward z zamrożonym trzonem (D-246) | gradient numeryczny, torch z `requires_grad_(False)`, `compare.py` | Z-291 | Codex · xhigh, C: Claude Code · high |
+| F8.4 | T+N | Historia LR w `Trainer`, ramki NumPy w `RoIAlign` na GPU, linia bazowa testu L3 DDPM, skrajne dane w `ml`, FID na GPU, przerwany `fit` pod AMP | wzory LR, przebieg na CPU, scikit-learn w float64, własności | K-766, K-767, K-769, K-778, K-994, K-995, Z-228, Z-230, Z-295 | Codex · high, C: Claude Code · high |
+| F8.5 | N | Optymalizacje, każda w osobnym commicie: `LAMB` i `AdaNorm` bez odczytu hosta, drzewa z `sample_weight` na GPU, k-means++ bez odczytu hosta, `DBSCAN` na CPU | istniejące testy, `compare.py` | Z-180, Z-211, Z-218, Z-227 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F8.6 | T+N | Loadery tekstu: 20 Newsgroups (i IMDB, jeśli zysk podobny) czytane z archiwum, kolejność plików niezależna od systemu | teksty, etykiety i podział jak przed zmianą, odwrócone `os.listdir` | K-913, Z-253 | Codex · high |
+| F8.7 | [PLAN] P + E | Kernele CUDA: krok Adama, LayerNorm i BatchNorm, im2col i col2im dla 3×3 i depthwise, ReLU, GELU i softmax jako przykłady (D-026) | wersja CuPy, torch, `scripts/benchmark.py`, `nsys` | Z-170, Z-184, Z-278 | P: Claude Code · xhigh; E: Codex · xhigh, pod RTX 4090; C: Claude Code · xhigh po każdej sesji |
+| F8.8 | F | Trening Faster R-CNN: `targets=`, dobór próbek RPN i głowicy, straty, L3 na syntetycznych kształtach (D-204) | wzory z publikacji, ręczne ramki, pętla torch dla strat | — | Codex · high, C: Claude Code · high |
+| F8.9 | T+N | Kary aktywacji wewnątrz segmentu `checkpoint` (D-136 pkt 1, wariant (b)) | przebieg bez `checkpoint` | Z-157 | Codex · xhigh, C: Claude Code · high |
+| F8.10 | [PLAN] P + E | Pochodne 2. rzędu: `create_graph` w backward i gradient gradientu (D-008) | `torch.autograd.grad(create_graph=True)`, różnice skończone gradientu w float64 | K-014 | P: Claude Code · xhigh; E: Codex · xhigh; C: Claude Code · xhigh |
+| F8.11 | T+N | Odmrożenie regularyzatorów `Jacobian`, `HessianTrace` i `Contractive` (D-127, D-136 pkt 7) | `torch.autograd.functional` (`jacobian`, `hvp`), dokładny ślad wobec estymatora Hutchinsona | K-014 (reszta), K-644, Z-161 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F8.12 | T+N | Kary WGAN-GP i R1 z gradientem wag dyskryminatora | pętla torch z `create_graph=True`, mieszanina gaussów | K-894 | Codex · high, C: Claude Code · high |
+| F8.13 | T, N | Kwantyzacja: odmrożenie (D-009) | wzór fake quantization, `torch.fake_quantize_per_tensor_affine`, STE | K-021, K-198, K-475 | Codex · high, C: Claude Code · high (opcjonalny) |
+| F8.14 | F | Przykład `examples/04_tiny_stories.py` i loader `load_tiny_stories` (D-227) | strata walidacji, próbki ocenione przez właściciela | Z-277 | Codex · high, pod RTX 4090 |
+| F8.15 | R | Punkt kontrolny F8 → rozpisanie F9 | | | Claude Code · xhigh, pod RTX 4090 |
+
+**Zależności:** F8.0 pierwsze (krótszy STATUS.md i zestaw CPU w limicie). F8.1 → F8.3 (oba zmieniają rdzeń, F8.3 po małym T+N). F8.2, F8.4, F8.5 i F8.6 nie zależą od siebie ani od F8.3, ale idą przed F8.7, żeby punkt odniesienia kerneli mierzył kod po wszystkich zmianach `core/` poza pochodnymi. F8.3 → F8.7 E (krok z zamrożonym trzonem bez backwardu trzonu). Etap P zadania F8.7 może powstać wcześniej.
+F8.8 wymaga F7.15a (wykonane) i nie potrzebuje pochodnych 2. rzędu. F8.9 → F8.10 (oba zmieniają `checkpoint` i backward). F8.10 → F8.11 i F8.12. F8.13 jest niezależne, ale po F8.10, bo reguła STE w `fake_quantize_4bit` korzysta z silnika backward. F8.7 i F8.10 → F8.14 (najcięższy trening przykładów na kodzie po kernelach). F8.15 ostatnie.
+
+**Kryterium ukończenia fazy:** K z tabeli są zamknięte. Pochodne 2. rzędu zgadzają się z `torch.autograd.grad(create_graph=True)` dla operacji z zakresu planu F8.10, a `Jacobian`, `HessianTrace`, `Contractive`, WGAN-GP i R1 nie zgłaszają `NotImplementedError` i mają test wobec wyroczni.
+Każdy kernel CUDA ma test forwardu i backwardu wobec wersji podstawowej i PyTorcha, a w bibliotece zostaje tylko z zyskiem według planu F8.7. Faster R-CNN i TinyStories osiągają L3. M2 i M3 nie są wolniejsze niż w F7.18 na podzie z tym samym procesorem hosta (Z-294).
+`pytest -n 4 --dist loadfile` mieści się w 120 s (mediana, D-230).
+
+**Opis zadań.**
+
+**F8.0 — archiwum F7 i czas zestawu CPU** (Z-294, Z-296). Mediana trzech przebiegów `pytest -n 4 --dist loadfile` w F7.18 to 122,85 s przy limicie 120 s. Sonda bezczynności pokazała równe obciążenie procesów (na końcu 3,2–5,6 s bezczynności każdego), więc podział długich plików nic nie da.
+Marker `slow` dostaje ok. 15 testów dłuższych niż ok. 1,5 s, a w szybkim zestawie zostaje co najmniej jeden przypadek każdego testu (ok. 10 s zysku). `remote_gpu.py check` wypisuje model procesora hosta i `nproc`, bo pod z F7.18 (AMD EPYC 7352, 2,3 GHz) liczy kroki zależne od hosta 2,2–2,5× wolniej niż wcześniejsze (Ryzen 9 7950X).
+
+**F8.1 — małe T+N dla rdzenia**, przed pozostałymi zmianami `core/`. Najpierw K-764 (Z-226, D-177): gradient `mean` i `nll_loss` dla wejścia float16 z ponad 65 504 elementami poza `autocast` jest dziś zerem, bo liczba elementów staje się inf w float16. Dzielić w float32 (`_scatter_sum_dtype`), a wynik zostawić w typie wejścia.
 Testy: 66 000 elementów, `mean`, `mean_squared_error`, `binary_cross_entropy`, `cross_entropy` i `nll_loss` wobec wzoru, CPU i `gpu`. Dla float32 i float64 wynik bitowo bez zmian i nie wolniej, bo z `mean` korzysta cała biblioteka.
 W tym samym zadaniu, w osobnej parze commitów, K-852 (Z-245, D-194): `Tensor(x, dtype=x.dtype)` z danymi w obcej kolejności bajtów (np. `>f4` z pliku) zgłasza na GPU `ValueError`, więc zbiory z `to_tensor=True` też. `Tensor.__init__` ma zamieniać `dtype` na natywną kolejność bajtów, także na CPU, gdzie `Tensor` zostaje dziś w `>f4`.
 Testy: `>f4`, `>i8` i `>c8` przez `Tensor` z `dtype` i bez oraz `ArrayDataset`, `PairedDataset` i `DictDataset` z `to_tensor=True` w `DataLoader`, CPU i `gpu`: wartości jak dla danych natywnych, a tablica użytkownika bez zmian. Dla typów natywnych tworzenie `Tensor` nie wolniejsze (`scripts/compare.py`), bo korzysta z niego cała biblioteka.
@@ -588,9 +607,10 @@ W ostatniej parze commitów docelowy rozmiar w `ops.upsample` (Z-281, D-231): op
 - Testy: wynik i gradient wobec `torch.nn.functional.interpolate` i gradient numeryczny, CPU i `gpu`: 3×4 → 7×9, zmniejszanie, ten sam rozmiar, wymiar 1 na wejściu i na wyjściu, błędne `size`, AMP. Dla `scale_factor` wynik i gradient bitowo bez zmian i nie wolniej (`scripts/compare.py`).
 - Potem osobny commit: jedno wywołanie `ops.upsample(x, size=..., mode="bilinear")` zamiast interpolacji w `_resize`. Istniejące testy `tests/train/models/test_segmentation.py` przechodzą bez zmian.
 
-Jeśli wcześniej inne zadanie T+N albo N zmieni `core/tensor/tensor.py`, K-852, K-928 i K-929 trafiają do niego.
+**F8.2 — dwukierunkowe RNN, LSTM i GRU** (D-176). To największa luka w warstwach rekurencyjnych. Zadanie F na szkielecie `RecurrentBase` (`nn/layers/recurrent_base.py`), z wyrocznią `torch.nn.RNN`, `LSTM` i `GRU` z `bidirectional=True`.
+Projekt API (argument `bidirectional` w istniejących klasach albo opakowanie warstwy) agent przedstawia według szablonu §5.3. Warunki: wyjścia obu kierunków sklejone na osi cech jak w PyTorchu, `return_sequences`, stan początkowy obu kierunków, `recurrent_keep_prob`, a `stateful` z czytelnym błędem albo opisane w docstringu.
 
-**Pomijanie gradientu zamrożonych wag** (Z-291, D-246). Zadanie T+N w rdzeniu, po małym T+N dla rdzenia powyżej. Rozwija odrzucony w D-126 wariant „szybciej, bo nie liczy gradientu wag”.
+**F8.3 — pomijanie gradientu zamrożonych wag** (Z-291, D-246). Zadanie T+N w rdzeniu, po F8.1. Rozwija odrzucony w D-126 wariant „szybciej, bo nie liczy gradientu wag”.
 Pomiar F7.16N (STATUS.md, sekcja F7.16N, kopia z `requires_grad=False` na zamrożonych wagach): krok GPT-2 z LoRA krótszy o 22,4% na i5-4460 i 18,2% na GTX 1060, ResNet-18 z uczoną głowicą o 59,1% i 44,5%, bo znika prawie cały backward trzonu.
 - Kontrakt D-126 zostaje: jedynym mechanizmem zamrażania jest `frozen`, `requires_grad` nadal czyta i ustawia `master.requires_grad`, `Module.freeze()` i `FreezeManager` go nie zmieniają, format stanu bez zmian, `zero_grad` czyści gradient także zamrożonych wag.
   Zmienia się tylko to, że zamrożona waga nie wchodzi do grafu, więc jej `grad` zostaje `None` albo wyzerowany. D-126 dopuszcza liczenie takiego gradientu, ale go nie wymaga.
@@ -604,10 +624,13 @@ Pomiar F7.16N (STATUS.md, sekcja F7.16N, kopia z `requires_grad=False` na zamro�
   Istniejące testy, które wymagają policzonego gradientu zamrożonej wagi (np. dzielenie przez skalę „także zamrożonych” w `tests/amp/test_loss_scaler.py`), wypisz przed zmianą kodu i poczekaj na decyzję właściciela (AGENTS.md §5 pkt 1).
 - Pomiar przed i po: model z F7.16N (GPT-2 z LoRA, ResNet-18 z uczoną głowicą) oraz M2 i M3 bez zamrożonych wag, które nie mogą zwolnić o ponad 3% (`scripts/compare.py`, CPU i GTX 1060). Pełna kontrola przed każdym commitem z kodem (zmiana w `core/`).
 
-Małe zadanie T+N dla loaderów tekstu (Z-253, D-205): `load_20newsgroups` czyta teksty prosto z archiwum zamiast rozpakowywać 18 846 plików. Dekompresja całości trwa 1,3 s, a pierwsze wywołanie z rozpakowaniem ok. 130 s (i5-4460, Windows, STATUS.md, sekcja F7.0a).
-Zmienia to format cache i `TwentyNewsgroupsDataset`, które czyta dziś pliki z katalogu (publiczna klasa z argumentem `root_dir`). W zadaniu najpierw ustal: co z istniejącym katalogiem `raw`, czy klasa nadal przyjmuje katalog i ile pamięci zajmują teksty trzymane w całości. Teksty, etykiety i podział mają zostać te same.
-IMDB (50 000 plików, `load_imdb_reviews`) najpierw zmierz. Zmień go tak samo tylko wtedy, gdy zysk jest podobny. W tym samym zadaniu K-913: kolejność plików niezależna od systemu (`sorted`), sprawdzona przy odwróconym `os.listdir`, dla obu zbiorów.
-Osobne małe zadanie T+N dla skrajnych danych i przerwanego treningu po F6.1: K-766, K-767, K-769 (Z-228, D-178) i K-778 (Z-230, D-180), w dowolnym miejscu F8. Każdy numer to osobna para commitów. Wyniki na zwykłych danych bitowo bez zmian.
+**F8.4 — drobne błędy z F6 i F7.** Zadanie T+N, każdy numer to osobna para commitów. Wyniki na zwykłych danych bitowo bez zmian.
+- K-994 (F7.18): `Trainer` zapisuje w historii `optimizer.learning_rate`, czyli tablicę 0-wymiarową, przez referencję (`train/trainer.py:603` i `add` w `utils/loggers/history.py`). Zmiana w miejscu, np. `opt.learning_rate *= 0.5` w hooku, przepisuje wszystkie wcześniejsze wpisy.
+  Odtworzone w F7.18: 0,0125, 0,0125, 0,0125 zamiast 0,1, 0,05, 0,025. Stąd `lr: 0.0` w historii treningów ResNet-18 z rozgrzewką w F7.10 i F7.18. Historia ma dostać wartość z chwili wpisu. Schedulery (`setattr`) i skala AMP (liczba) tego problemu nie mają. Zmiana w `Trainer`, więc pełna kontrola przed każdym commitem z kodem.
+- K-995 (F7.18): `RoIAlign` (`train/models/detection/faster_rcnn.py:145`) na GPU z ramkami podanymi jako tablica NumPy zgłasza `TypeError` z wnętrza CuPy. Ma przenieść ramki na urządzenie wejścia albo zgłosić czytelny błąd. Wybór uzasadnij zachowaniem reszty modułu detekcji (cele na hoście, wynik na urządzeniu wejścia, D-203).
+- Z-295 (F7.18, zmiana istniejącego testu za zgodą właściciela, D-249): `test_eight_gaussians` w `tests/train/models/test_ddpm.py` porównuje energię próbek EMA z podwojoną linią bazową z pięciu par po 512 punktów danych. W F7.18 ziarno 2026 na GPU nie spełniło tylko tego warunku (0,131 i 0,132 przy progu 0,114, w float32 i w float64),
+  bo linia bazowa wyszła wyjątkowo niska. Warunki skupisk przeszły, a 7 innych ziaren na GPU i 2 ziarna na CPU spełniają wszystkie warunki. Linię bazową uśrednij po większej próbie, żeby jej rozrzut między ziarnami był mały wobec progu. Próg 2·linia bazowa zostaje. Podaj rozrzut linii bazowej przed i po na tych samych ziarnach.
+Dalej skrajne dane i przerwany trening: K-766, K-767, K-769 (Z-228, D-178) i K-778 (Z-230, D-180).
 - K-766: `StandardScaler`, `Imputer`, `MinMaxScaler` i KNN w float32 kończą dziś `fit` z inf albo NaN dla cech bliskich końca zakresu (od ok. 3e37, `MinMaxScaler` od ok. 3e38). Średnią, która mieści się w zakresie, policzyć poprawnie (`_column_mean` w `ml/base.py`, `valid.mean()` w `imputer.py`), np. skalując kolumny potęgą dwójki, bo to nie zmienia zaokrągleń.
   Gdy wynik dalej się nie mieści, `ValueError` z `_check_finite_state` przed przypisaniem stanu. Przenieść te klasy w `tests/ml/test_nonfinite_state.py` z `WITHOUT_CHECK` do tabeli przypadków. Wyrocznia: scikit-learn w float64. Z `_column_mean` korzystają też `linear`, `cluster`, `decomp` i GaussianNB, więc zmierzyć ich `fit` przed i po.
 - K-767: `GradientBoostingRegressor` z rozbieżnym treningiem (np. `learning_rate=1e3`) zgłasza dziś „y contains NaN, infinity…” z kontroli wejścia kolejnego drzewa. Komunikat ma wskazywać `learning_rate`, poprzedni model zostaje, bez nowego odczytu hosta na drzewo. `GradientBoostingClassifier` nie ma tego problemu (sprawdzone dla `learning_rate` od 1e3 do 1e38).
@@ -615,21 +638,22 @@ Osobne małe zadanie T+N dla skrajnych danych i przerwanego treningu po F6.1: K-
   Test musi sam zapełnić pamięć wartościami NaN, jak `test_constant_data_after_a_failed_computation`. Bez tego błąd nie wychodzi.
 - K-778: `LogisticRegression` pod AMP. Wyjątek w środku kroku, np. z `optimizer.step`, omija `amp.update_scale()`, więc następny `fit` tego samego obiektu zgłasza `RuntimeError`. Zakończyć przerwany krok przez `amp.update_scale()`, gdy `fit` obsługuje wyjątek. Najpierw sprawdzić, czy nie zamyka to kroku AMP użytkownika, w którym wywołano `fit`. Test `gpu`: optymalizator, który zgłasza wyjątek w `step`, potem udany `fit` tego samego obiektu.
 
-**Przykład `examples/04_tiny_stories.py`: mały model językowy, który pisze spójne zdania** (Z-277, D-227). Zadanie F, Codex · high, pod RTX 4090. Najlepiej po pochodnych i kernelach, przed punktem kontrolnym F8, bo trening jest najcięższym przebiegiem przykładów.
-M3 i GPT-2 z F7.10 piszą na Tiny Shakespeare poprawne słowa i układ dialogu, ale zdania bez sensu: 0,8 mln parametrów, znaki zamiast tokenów, 128 znaków kontekstu i ok. 1 MB archaicznego tekstu. TinyStories (Eldan i Li 2023, arXiv:2305.07759) to krótkie bajki ze słownictwem 3–4-latka, napisane przez GPT-3.5 i GPT-4.
-Według publikacji modele poniżej 10 mln parametrów piszą na nich płynne i spójne historie. Przykład pokazuje na stronie, że ta sama biblioteka po zmianie danych, tokenizacji i rozmiaru daje sensowny tekst.
-- Dane: nowy loader `load_tiny_stories` w `data/datasets/datasets.py` na wzór `load_tiny_shakespeare` (cache, `download`, okna, `return_text`), z Hugging Face `roneneldan/TinyStories`, wersja GPT-4: `TinyStoriesV2-GPT4-train.txt` (2 227 753 162 B) i `TinyStoriesV2-GPT4-valid.txt` (22 502 601 B). Historie rozdziela `<|endoftext|>`.
-  Suma pliku walidacyjnego sprawdzona w F7.10 pełnym pobraniem: MD5 `8caebaf671ccbaaafe769409ef7f63c7`, SHA-256 `6874bae9a4c1a4e7edcf0e53b86c17817e9cf881fc75ff2368da457b80c0585d` (zgodna z oid LFS na Hugging Face). Sumy pliku treningowego nikt nie sprawdził: pobierz go w całości na podzie i policz ją z pliku (D-204).
-  Rozważ argument ograniczający liczbę historii, żeby test, CPU i szybki przebieg nie wymagały 2,2 GB. Testy z pobieraniem mają marker `network`.
-- Tokenizacja: `BPETokenizer` z podziałem `get_regex("gpt2")`, `lowercase=False`, słownik ok. 2–4 tys. tokenów, trening `mode="heap"` na fragmencie danych. Pomiar w F7.10 (i5-4460, Tiny Shakespeare, słownik 2048): 300 tys. znaków to 0,4 s treningu i 0,17 s kodowania, ok. 3 znaki na token.
-  Bez wzorca regex cały tekst jest jednym kawałkiem i trening na 1 MB nie skończył się w 100 s, więc wzorzec jest konieczny. Zmierz kodowanie całego pliku treningowego i zapisz tokeny w cache, jeśli trwa długo. Zapisz tokenizer obok modelu (`save`, `load`).
-- Model: `LLaMA` albo `GPT2` z `train/models/nlp`, rozmiar między wzorcami llama2.c (Karpathy, tinyllamas): 260K (dim 64, 5 warstw, 8 głów, 4 KV, kontekst 512, strata walidacji 1,297) i 15M (dim 288, 6 warstw, 6 głów, kontekst 256, 1,072). Strat nie porównuj wprost, bo zależą od słownika.
-  Wybierz rozmiar według pomiaru czasu kroku na RTX 4090, tak żeby trening trwał najwyżej ok. 30 min. Trening przez `Trainer`, AdamW, rozgrzewka i cosine, AMP, `ModelEMA` z `decay` dopasowanym do liczby kroków (D-226).
-- Wynik: strata walidacji i próbki z `generate` (top-p) dla kilku promptów z `Evaluation prompts.yaml` z tego samego repozytorium. Próg L3 ustal z właścicielem przed treningiem (np. 10 próbek, w których właściciel uznaje co najmniej 8 za spójne). W STATUS.md urządzenie, wersja kodu, czas i próbki.
-- Skrypt w stylu `examples/03_char_gpt.py`: argumenty `--device`, `--steps`, `--amp`, `--prompt`, `--max-stories`. Szybki test `slow` przez podproces na małym wycinku danych zapisanym w teście, bez sieci. Dane dla strony: slot `transformer.story-samples` (docs/website/README.md §5), eksportuje go W8. Zadanie zapisuje próbki w STATUS.md, a sam JSON slotu tworzy W8.
+**F8.5 — optymalizacje poza rdzeniem.** Zadanie N, każda zmiana w osobnym commicie `F8.5: speed up …` z pomiarem według AGENTS.md §6.1a. Z-180: `LAMB` i `AdaNorm` bez odczytu hosta na parametr. Warunki na normach (`w_norm > 0 and u_norm > 0`, `0 < norm < ema_norm`) to na RTX 4090 ok. 27% kroku przy 200 parametrach po 4k (6,6 z 26 ms i 6,5 z 24 ms, F4.10g).
+Współczynnik liczyć na urządzeniu (`xp.where`), z tym samym wynikiem przy normie zero i na CPU. Zysk będzie mniejszy niż 27%, bo dochodzą małe kernele, a M1–M3 nie używają tych klas, więc o wdrożeniu decyduje pomiar kroku przed i po.
+Do tego Z-211 (D-164): szybsze drzewa z `sample_weight` na GPU, `_find_best_split_block` w `ml/tree/base_decision_tree.py`. Dotyczy lasów z bootstrapem i AdaBoostClassifier. W RandomForestRegressor (GTX 1060, 300×10, `max_depth=6`)
+węzeł kosztuje 2,67 ms z wagami wobec 1,93 ms przed F5.6N, gdy drzewa dostawały powielone próbki bez wag. Pomysł do sprawdzenia: wagi jako dodatkowy wiersz celów, żeby jedno wybranie według `order` i jedna suma skumulowana dały S i W razem.
+Wyniki, remisy i kolejność losowań bez zmian. Blok `_BLOCK_SIZE` ma liczyć też ten wiersz. Zmierz `fit` na CPU i GPU, także dla większych danych. Zmiana zostaje według progów z AGENTS.md §6.1a, a bez zysku wystarczy zapis pomiaru.
+Do tego Z-218 (D-171): losowanie k-means++ bez odczytu hosta, `_init_centers_kmeanspp` w `ml/cluster/kmeans.py`. Dziś każde centrum czyta hosta dwa razy (suma i `random.choice`). Zamiast tego suma skumulowana kwadratów odległości w float64 i `searchsorted(cdf, u·cdf[-1], side="right")`,
+a przy sumie 0 równe prawdopodobieństwa przez `xp.where`. Próba na kopii: `fit` dla k = 50, 20 kroków, 2000×20, GTX 1060 115 → 82 ms, CPU bez zmian. Na CPU losowania zostają te same, na GPU przy tym samym ziarnie są inne (właściciel się zgodził, D-171).
+Do tego Z-227 (D-177): `DBSCAN` na CPU, `_neighbor_blocks` w `ml/cluster/dbscan.py`. Każdy blok liczy (C²).sum od nowa, choć C się nie zmienia. Policzyć raz i podać do `_squared_distances` w `ml/base.py` jako argument opcjonalny.
+Próba na kopii (i5-4460, float32): `fit` 8000×2 873 → 787 ms, 8000×20 629 → 537 ms, 4000×100 437 → 289 ms, GTX 1060 bez zmian, te same etykiety. Próg 20% z AGENTS.md §6.1a jest przekroczony tylko przy wielu cechach, a właściciel przyjął zmianę mimo to.
 
-**Własne kernele CUDA dla wybranych operacji [PLAN]** (D-026). P: Claude Code · xhigh, E: Codex · xhigh.
-Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4.
+**F8.6 — loadery tekstu** (Z-253, D-205). Małe zadanie T+N: `load_20newsgroups` czyta teksty prosto z archiwum zamiast rozpakowywać 18 846 plików. Dekompresja całości trwa 1,3 s, a pierwsze wywołanie z rozpakowaniem ok. 130 s (i5-4460, Windows, STATUS.md, sekcja F7.0a).
+Zmienia to format cache i `TwentyNewsgroupsDataset`, które czyta dziś pliki z katalogu (publiczna klasa z argumentem `root_dir`). W zadaniu najpierw ustal: co z istniejącym katalogiem `raw`, czy klasa nadal przyjmuje katalog i ile pamięci zajmują teksty trzymane w całości. Teksty, etykiety i podział mają zostać te same.
+IMDB (50 000 plików, `load_imdb_reviews`) najpierw zmierz. Zmień go tak samo tylko wtedy, gdy zysk jest podobny. W tym samym zadaniu K-913: kolejność plików niezależna od systemu (`sorted`), sprawdzona przy odwróconym `os.listdir`, dla obu zbiorów.
+
+**F8.7 — własne kernele CUDA dla wybranych operacji [PLAN]** (D-026, Z-184, Z-278). P: Claude Code · xhigh, E: Codex · xhigh na podzie RTX 4090 (pomiary i `nsys`).
+Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4. Każdy krok mierzy `scripts/benchmark.py` przed i po: te same kształty, `--profile`, a na podzie `nsys`.
 
 - *Cel:* przyspieszenie na GPU i materiał edukacyjny o optymalizacji na najniższym poziomie. Publiczne API
   bez zmian, a czytelna wersja NumPy/CuPy zostaje jako wersja podstawowa i punkt odniesienia w testach.
@@ -647,25 +671,72 @@ Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4.
   na przesunięcie (ok. 7 µs hosta), np. jądro 11 na 1×3×32×32 to 0,84 ms wobec 0,18 ms przed F4.10d. Jeden kernel na całe im2col i jeden na col2im usuwa ten koszt.
   Tańsza opcja dla samego im2col to jedna kopia z widoku krokowego (`sliding_window_view`): 0,07 ms w tym przypadku, ale przy kształtach M2 z jądrem 3 jest wolniejsza
   od wycinków (0,19 wobec 0,13 ms), więc wymaga wyboru według rozmiaru jądra.
-- *Zakres:* ReLU (najprostszy przykład), GELU (forward i backward, jeden węzeł autogradu), krok Adama,
-  softmax (przykład, kiedy kernel szkodzi; w bibliotece tylko wersja szybsza od CuPy).
+- *Pomiar F7.18* (RTX 4090, `64f0c3d`, host AMD EPYC 7352, 224×224, krok bez AMP i z AMP): ConvNeXt-T z partią 8 205 i 216 ms (przed F7.10a 7338 ms), im2col i col2im depthwise 7×7 to 16,8% kroku. MobileNetV2 z partią 16 149 i 171 ms, 3×3 7,4% i 1×1 4,3%.
+  ResNeXt-50 z partią 16 163 i 182 ms, ok. 11%. ResNet-18 z partią 32 68 i 77 ms, 3×3 16,9%, łodyga 7×7 1,2%. M2 22,6 ms i M3 51,6 ms na krok bez AMP, ale host tego poda jest 2,2–2,5× wolniejszy niż w F4.11, więc punkt odniesienia mierzy etap E na swoim podzie przed zmianami.
+- *Zakres (Z-184, rozstrzygnięty w F7.18, D-249), w tej kolejności:* 1) krok Adama i AdamW jako jeden kernel; 2) LayerNorm i BatchNorm, forward i backward; 3) im2col i col2im dla jąder 3×3 i konwolucji depthwise, a w nich Z-278: jeden węzeł łączący im2col z podziałem na grupy bez kopii kolumn
+  (pojedyncza warstwa depthwise 7×7 zajmuje dziś 190 MB zamiast 76 MB); 4) ReLU, GELU (forward i backward, jeden węzeł autogradu) i softmax jako przykłady dydaktyczne, softmax w bibliotece tylko w wersji szybszej od CuPy. Łodyga 7×7 bez kernela (1,2% kroku ResNet-18).
+  Kernel zostaje w bibliotece tylko z zyskiem według progów AGENTS.md §6.1a. Bez zysku zostaje jako przykład w `examples/`.
 - *Do ustalenia w etapie P:* miejsce kodu (propozycja: `core/backend/kernels.py`), sposób wyboru wersji
   w op-ie, przełącznik, zachowanie przy AMP. Kernele kompilowane dopiero przy użyciu
   (`cupy.ElementwiseKernel`, w razie potrzeby `cupy.RawKernel`). Bez nowych zależności, a import bez CuPy ma działać.
 - *Gotowe, gdy:* testy `gpu` porównują forward i backward każdego kernela z wersją podstawową i PyTorchem
   (float32 i float64), a `examples/` ma skrypt porównujący czasy CuPy → `cupy.fuse` → własny kernel.
-Z fazy F7 (D-204): trening Faster R-CNN (dobór próbek RPN i głowicy, straty, `targets=`), który F7.15 zostawia jako `NotImplementedError`. Wymaga F7.15a. Strata głowicy na wylosowanych ramkach (128 na obraz w publikacji), bo gradient `RoIAlign` z 1000 ramek i `sampling_ratio=2` zajmuje prawie 3 GB (F7.15N-C). Kary WGAN-GP i R1 w `nn/gans/utils.py` (K-894) po pochodnych 2. rzędu, razem z częścią K-255, której nie domknie F7.13.
-T5 według publikacji (Z-268, D-224): **odłożone, nie rozpisywać jako zadania**, dopóki właściciel nie zdecyduje o wczytywaniu gotowych wag T5 (dziś `pretrained=True` zgłasza błąd, D-010). Zakres: względne pozycje w kubełkach, ReLU, RMSNorm, norma końcowa obu stosów, głowa bez dodatkowej Dense i `d_kv` niezależne od d_model w `MultiHeadAttention` (T5-3B i 11B). Do tego czasu odstępstwa opisuje docstring `T5`.
-Pomijanie gradientu zamrożonych wag wchodzi do F8 po pomiarze F7.16N (Z-291, D-246). O kernelach im2col i normalizacjach decydują pomiary z F7.10 (Z-170, Z-176).
 
-### F9 — Portfolio  *(szkic)*
+**F8.8 — trening Faster R-CNN** (D-204). Z fazy F7: trening Faster R-CNN (dobór próbek RPN i głowicy, straty, `targets=`), który F7.15 zostawia jako `NotImplementedError`. Wymaga F7.15a (wykonane). Strata głowicy na wylosowanych ramkach (128 na obraz w publikacji), bo gradient `RoIAlign` z 1000 ramek i `sampling_ratio=2` zajmuje prawie 3 GB (F7.15N-C).
+Nie potrzebuje pochodnych 2. rzędu. L3: trening na `make_shapes_detection` z progiem mAP ustalonym w zadaniu na kilku ziarnach, najwyżej ok. 60 s na CPU albo GTX 1060 w teście `slow`.
+
+**F8.9 — kary aktywacji wewnątrz `checkpoint`** (D-136 pkt 1, wariant (b) z Z-157). Pełna obsługa kar aktywacji wewnątrz segmentu `checkpoint`. Rekalkulacja dodaje gradient kary do gradientu segmentu zamiast odkładać karę na listę, co wymaga zmiany `checkpoint`. Do tego czasu taka kara daje `NotImplementedError` (F4.9a).
+Kara jest funkcją aktywacji segmentu, więc jej gradient to zwykły backward i zadanie nie potrzebuje pochodnych 2. rzędu (D-249). Idzie przed F8.10, bo oba zmieniają `checkpoint` i backward.
+
+**F8.10 — pochodne 2. rzędu [PLAN]** (K-014, D-008). P: Claude Code · xhigh, E: Codex · xhigh. Reguły backward liczą dziś na surowych tablicach `xp`, więc gradient nie ma grafu i nie da się go różniczkować. `HessianTrace` ustawia nieistniejące `backend.BACKWARD_CREATE_GRAPH`, a `Jacobian` i kary GAN zgłaszają `NotImplementedError`.
+- *Cel:* `backward(create_graph=True)` i funkcja w stylu `torch.autograd.grad(outputs, inputs, grad_outputs, create_graph)`, które budują graf gradientu z operacji `Tensor`. Bez `create_graph` backward działa jak dziś: bitowo ten sam wynik i nie wolniej, bo korzysta z niego cała biblioteka.
+- *Do ustalenia w etapie P:* które reguły backward dostają wersję na operacjach `Tensor` (co najmniej operacje potrzebne w F8.11 i F8.12: MLP i małe sieci splotowe z typowymi aktywacjami i normalizacjami), czytelny błąd dla pozostałych, zachowanie z AMP i `LossScaler`, `checkpoint`, hookami gradientu i `no_grad`, pamięć grafu, testy tabelaryczne po rejestrze operacji.
+- *Gotowe, gdy:* gradient gradientu (iloczyn Hessianu z wektorem, gradient normy gradientu) zgadza się z `torch.autograd.grad(create_graph=True)` i różnicami skończonymi w float64 dla operacji z zakresu, na CPU i `gpu`, a M1–M3 są bitowo bez zmian i nie wolniejsze (`scripts/compare.py`).
+
+**F8.11 — odmrożenie regularyzatorów** po F8.10: `Jacobian`, `HessianTrace` i `Contractive` (reszta K-398, D-127, podpis `activity_loss` z D-136 pkt 7: K-644, Z-161). Wyrocznia: `torch.autograd.functional.jacobian` i `hvp`, a estymator Hutchinsona przy stałym ziarnie wobec dokładnego śladu na małym modelu.
+
+**F8.12 — kary WGAN-GP i R1** w `nn/gans/utils.py` (K-894) po F8.10. Dziś przy włączonym gradiencie zgłaszają `NotImplementedError` (D-204). Wyrocznia: pętla torch z `create_graph=True` i trening GAN z karą na mieszaninie gaussów. Z AMP norma gradientu wejścia jest liczona po odskalowaniu (K-255, F7.13N).
+
+**F8.13 — kwantyzacja: odmrożenie** (D-009, K-021, K-198, K-475). `quantization/` (ok. 270 linii) jest zamrożone od F0. Zadanie T, N: najpierw testy fake quantization (8 i 4 bity, STE) wobec wzoru i `torch.fake_quantize_per_tensor_affine`, potem naprawa. Dane dla slotu `quantization.error` eksportuje W8.
+
+**F8.14 — przykład `examples/04_tiny_stories.py`: mały model językowy, który pisze spójne zdania** (Z-277, D-227). Zadanie F, Codex · high, pod RTX 4090. Po F8.7 i F8.10, przed punktem kontrolnym F8, bo trening jest najcięższym przebiegiem przykładów.
+M3 i GPT-2 z F7.10 piszą na Tiny Shakespeare poprawne słowa i układ dialogu, ale zdania bez sensu: 0,8 mln parametrów, znaki zamiast tokenów, 128 znaków kontekstu i ok. 1 MB archaicznego tekstu. TinyStories (Eldan i Li 2023, arXiv:2305.07759) to krótkie bajki ze słownictwem 3–4-latka, napisane przez GPT-3.5 i GPT-4.
+Według publikacji modele poniżej 10 mln parametrów piszą na nich płynne i spójne historie. Przykład pokazuje na stronie, że ta sama biblioteka po zmianie danych, tokenizacji i rozmiaru daje sensowny tekst.
+- Dane: nowy loader `load_tiny_stories` w `data/datasets/datasets.py` na wzór `load_tiny_shakespeare` (cache, `download`, okna, `return_text`), z Hugging Face `roneneldan/TinyStories`, wersja GPT-4: `TinyStoriesV2-GPT4-train.txt` (2 227 753 162 B) i `TinyStoriesV2-GPT4-valid.txt` (22 502 601 B). Historie rozdziela `<|endoftext|>`.
+  Suma pliku walidacyjnego sprawdzona w F7.10 pełnym pobraniem: MD5 `8caebaf671ccbaaafe769409ef7f63c7`, SHA-256 `6874bae9a4c1a4e7edcf0e53b86c17817e9cf881fc75ff2368da457b80c0585d` (zgodna z oid LFS na Hugging Face). Sumy pliku treningowego nikt nie sprawdził: pobierz go w całości na podzie i policz ją z pliku (D-204).
+  Rozważ argument ograniczający liczbę historii, żeby test, CPU i szybki przebieg nie wymagały 2,2 GB. Testy z pobieraniem mają marker `network`.
+- Tokenizacja: `BPETokenizer` z podziałem `get_regex("gpt2")`, `lowercase=False`, słownik ok. 2–4 tys. tokenów, trening `mode="heap"` na fragmencie danych. Pomiar w F7.10 (i5-4460, Tiny Shakespeare, słownik 2048): 300 tys. znaków to 0,4 s treningu i 0,17 s kodowania, ok. 3 znaki na token.
+  Bez wzorca regex cały tekst jest jednym kawałkiem i trening na 1 MB nie skończył się w 100 s, więc wzorzec jest konieczny. Zmierz kodowanie całego pliku treningowego i zapisz tokeny w cache, jeśli trwa długo. Zapisz tokenizer obok modelu (`save`, `load`).
+- Model: `LLaMA` albo `GPT2` z `train/models/nlp`, rozmiar między wzorcami llama2.c (Karpathy, tinyllamas): 260K (dim 64, 5 warstw, 8 głów, 4 KV, kontekst 512, strata walidacji 1,297) i 15M (dim 288, 6 warstw, 6 głów, kontekst 256, 1,072). Strat nie porównuj wprost, bo zależą od słownika.
+  Wybierz rozmiar według pomiaru czasu kroku na RTX 4090, tak żeby trening trwał najwyżej ok. 30 min. Trening przez `Trainer`, AdamW, rozgrzewka i cosine, AMP, `ModelEMA` z `decay` dopasowanym do liczby kroków (D-226).
+- Wynik: strata walidacji i próbki z `generate` (top-p) dla kilku promptów z `Evaluation prompts.yaml` z tego samego repozytorium. Próg L3 ustal z właścicielem przed treningiem (np. 10 próbek, w których właściciel uznaje co najmniej 8 za spójne). W STATUS.md urządzenie, wersja kodu, czas i próbki.
+- Skrypt w stylu `examples/03_char_gpt.py`: argumenty `--device`, `--steps`, `--amp`, `--prompt`, `--max-stories`. Szybki test `slow` przez podproces na małym wycinku danych zapisanym w teście, bez sieci. Dane dla strony: slot `transformer.story-samples` (docs/website/README.md §5), eksportuje go W8. Zadanie zapisuje próbki w STATUS.md, a sam JSON slotu tworzy W8.
+
+**F8.15 — punkt kontrolny F8** (R, pod RTX 4090): pełne `pytest -m gpu`, M2 i M3, L3 nowych treningów (Faster R-CNN, TinyStories, kary GAN), pomiar kerneli na tym samym typie hosta co punkt odniesienia F8.7, rozpisanie F9.
+
+T5 według publikacji (Z-268, D-224): **odłożone, nie rozpisywać jako zadania**, dopóki właściciel nie zdecyduje o wczytywaniu gotowych wag T5 (dziś `pretrained=True` zgłasza błąd, D-010). Zakres: względne pozycje w kubełkach, ReLU, RMSNorm, norma końcowa obu stosów, głowa bez dodatkowej Dense i `d_kv` niezależne od d_model w `MultiHeadAttention` (T5-3B i 11B). Do tego czasu odstępstwa opisuje docstring `T5`.
+
+### F9 — Nowe warstwy i ML  *(szkic)*
+
+Funkcje z backlogu STATUS.md §7, które nie zależą od rdzenia F8 (Z-297, D-249). Każda jako zadanie F (TDD) albo T+N. Rozpisze je punkt kontrolny F8.15.
+- `DropConnect`: maska na wagach zamiast na aktywacjach. Wyrocznia: ta sama maska z tym samym ziarnem w NumPy.
+- `Crop2D`: wycinek przestrzenny jako warstwa. Wyrocznia: wycinek NumPy i gradient numeryczny.
+- ConvLSTM 1D i 3D na wzór `ConvLSTM` i `ConvLSTMCell` (dziś tylko 2D, F7.17).
+- Klasa `GradientChecker` (K-018): publiczny odpowiednik pomocnika testów `check_grad` dla użytkownika biblioteki.
+- Hooki obliczeń (compute hooks) i szybsze `zero_grad()`.
+- Łańcuchy Markowa i HMM w `ml`: forward-backward, Viterbi, Baum-Welch. Wyrocznia: pełne wyliczenie po wszystkich ścieżkach na małych przykładach.
+- Zmiana `epsilon` → `eps` (zmiana publicznego API, decyzja właściciela przed zadaniem).
+
+Remapowanie etykiet w `ml` (`_encode_labels`) i Inception Score (`train/metrics/inception_score.py`) już istnieją, więc nie wchodzą do F9.
+
+### F10 — Portfolio  *(szkic)*
 
 README (cel, architektura, przykład w stylu PyTorcha), dokumentacja API, przykłady/notebooki, tabela
-wyników (dokładność i czas vs PyTorch), zmiana nazwy `epsilon`→`eps` jeśli wybrana, merge do `main`,
+wyników (dokładność i czas vs PyTorch), merge do `main`,
 tag wersji. GitHub Actions z szybkimi testami CPU (D-128): przed publikacją, push wykonuje właściciel.
 
 Strona edukacyjna powstaje równolegle z biblioteką, jako osobny projekt według `docs/website/README.md` (D-048).
-F9 obejmuje tylko jej domknięcie: W9, podłączenie ostatnich danych i publikację.
+F10 obejmuje tylko jej domknięcie: W9, podłączenie ostatnich danych i publikację.
 
 ### W — Dane dla strony  *(tor równoległy)*
 
@@ -683,7 +754,7 @@ Zadania S, które eksportują wyniki LunarLearn do slotów strony (D-048, Z-031)
 | W6 | po F6; wymaga sesji T8 | `data.samples` | Codex · medium |
 | W7 | po F7; wymaga sesji T8 | `generative.ddpm-steps`, `generative.gan-steps`, `detection-segmentation.reference`, `finetuning.lora-history`, `model-zoo.parameters` | Codex · medium |
 | W8 | po F8; wymaga sesji T7, a dla `transformer.story-samples` sesji T2 | `cuda-kernels.timings`, `quantization.error`, `transformer.story-samples` (przykład TinyStories, D-227) | Codex · medium |
-| W9 | w F9, przed publikacją; wymaga sesji T3 i T7 | `testing.counts`, `benchmarks.table` (wersja końcowa), przegląd wszystkich slotów | Codex · medium |
+| W9 | w F10, przed publikacją; wymaga sesji T3 i T7 | `testing.counts`, `benchmarks.table` (wersja końcowa), przegląd wszystkich slotów | Codex · medium |
 
 Miejsce: skrypty w `examples/website/`, wyniki w `examples/website/data/<slot>.json`. Prompt: §6, „Dane dla strony”.
 
@@ -2188,10 +2259,525 @@ Dodatkowo:
 Commit po akceptacji: "plan: checkpoint F7".
 ```
 
+### Faza F8
+
+Wspólne dla promptów tej fazy:
+- Zakres, kontrakt i testy każdego zadania opisuje jego akapit w §4 („F8 — Rdzeń, wydajność i pochodne 2. rzędu”, część „Opis zadań”). Prompt go nie powtarza, tylko dodaje kolejność commitów i kontrolę czułości. Akapit z §4 obowiązuje w całości.
+- Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.md („Punkt kontrolny F7 (F7.18)”). Kontrakt D-203 obowiązuje dalej dla modeli zoo, `generate` i zamrażania. Nie projektuj go od nowa.
+- K wymienione w promptach są potwierdzone uruchomieniem w zadaniu, które je zapisało. Nie uruchamiają punktu 5 szablonu §5.1. Zatrzymaj się dopiero przy nowej przyczynie, której prompt nie wymienia.
+- Zmiana w `core/`, `amp/` albo `Trainer`: pełna kontrola przed każdym commitem z kodem biblioteki (AGENTS.md §4.2) i wolne testy CPU w raporcie (AGENTS.md §7). M1–M3 przy tym samym ziarnie na CPU zostają bitowo bez zmian, chyba że prompt mówi inaczej. Czas mierz przez `scripts/compare.py` na CPU i GTX 1060.
+- Nowe testy jednego zadania dodają do `pytest -n 4 --dist loadfile` najwyżej ok. 3 s, a przypadek dłuższy niż ok. 1,5 s oznacz `slow` (Z-296). Limit zestawu to 120 s jako mediana trzech osobnych przebiegów (D-230). Mierzą go tylko F8.0 i F8.15.
+- Trening L3 ma stałe ziarno, próg z promptu albo ustalony na kilku ziarnach (podaj je w komentarzu), marker `slow` i trwa najwyżej ok. 60 s na CPU albo GTX 1060.
+- Każde T i T+N kończy kontrola czułości (§5.1 pkt 4a, `scripts/mutate.py`). Prompt podaje zmiany, które muszą dać porażkę. W raporcie i STATUS.md podaj listę zepsutych wersji i testów, które je wykryły.
+- Zadanie T+N to jedna sesja i co najmniej dwa commity z tym samym numerem: najpierw testy bez zmian w kodzie biblioteki, potem naprawa. Optymalizacje idą osobnym commitem `<ID>: speed up …` (AGENTS.md §6.1a).
+- Przegląd C robi zawsze inny agent niż ten, który napisał zmiany. Autora pokazuje stopka commita (`git log --format="%h %s %(trailers:key=Co-Authored-By)"`). Commity bez stopki pisał dotąd Codex. Jeśli autorem jesteś Ty, zatrzymaj się i zgłoś to właścicielowi (w F7 tę regułę złamano raz, F7.13N i F7.13N-C).
+- Pod RTX 4090 mają tylko F8.7 E, F8.14 i F8.15 (D-249). Przy każdym czasie z poda podaj w STATUS.md model procesora hosta z `remote_gpu.py check` (Z-294), bo kroki zależne od hosta różnią się między podami nawet 2,5×.
+- `sklearn` i `torch` tylko w testach. Testy nie łączą się z siecią poza markerem `network`.
+- Uzupełnij angielskie docstringi zmienianych klas i funkcji: wzór, kształty, wyjątki, publikacja i odstępstwa od niej.
+
+#### F8.0 — archiwum F7, wolne testy i procesor poda (S)
+
+**Agent · effort:** Codex · medium
+
+```text
+Zadanie F8.0 (typ S — porządki, Z-294, Z-296, D-249). Nie zmieniaj kodu biblioteki. Trzy commity.
+Przeczytaj opis F8.0 w docs/PLAN.md §4 i w docs/STATUS.md sekcję „Punkt kontrolny F7 (F7.18)”.
+
+COMMIT 1 — archiwum. Przenieś zamknięte wpisy F7 bez zmian do nowego pliku docs/archive/F7.md, tak jak zrobiło to F7.0 dla F6 (`git log --oneline --grep="^F7.0:"` i docs/archive/F6.md).
+1. Układ docs/archive/F7.md jak w docs/archive/F6.md: tytuł „# Archiwum fazy F7”, wstęp (wpisy przeniesione bez zmian po punkcie kontrolnym F7.18; nie trzeba go czytać na starcie; zajrzyj, gdy prompt albo wpis odsyła do zamkniętego K, Z lub zadania z F7), potem cztery sekcje:
+   - „## STATUS.md §1 — weryfikacje i przeglądy”: sekcje `###` z §1 od „F7.17 — CLIP, DINO, ConvLSTM i skrypty treningowe” do „F7.0 — archiwum F6”, w obecnej kolejności, poza „Punkt kontrolny F7.10”. W STATUS.md §1 zostają: tabela na górze, „Punkt kontrolny F7 (F7.18)”, „Punkt kontrolny F7.10” (pomiary dla F8.7), „Punkt kontrolny F6 (F6.9)” i wszystko pod nim. Wpisy F7 z „Wcześniejsze wyniki testów” też przenieś, zostaw wynik F7.17;
+   - „## STATUS.md §6 — naprawione problemy”: nagłówek tabeli i wszystkie wiersze ze statusem `naprawione (…)`, `naprawione w …` albo `zamknięte`. Wiersze `otwarte`, `częściowo naprawione` i `zamrożone` zostają;
+   - „## STATUS.md §8 — rozpatrzone propozycje”: nagłówek tabeli i wiersze Z, których zadanie jest wykonane albo które odrzucono. Zostają Z, których status wskazuje zadanie jeszcze niewykonane (F8.x, szkice F9 i F10, W). W razie wątpliwości wiersz zostaje;
+   - „## PLAN.md §6 — prompty”: cała sekcja „### Faza F7” z PLAN.md §6, od nagłówka do linii przed „### Faza F8”.
+2. Wpisy przenoś bajt w bajt. Dziennik decyzji (§4), tabele §3 i §4 w PLAN.md oraz §7 PLAN.md zostają.
+3. Skróć wiersze „Następne zadanie” i „Testy” w tabeli STATUS.md §1 oraz linię „Ostatnia aktualizacja” do stanu bieżącego. Usuwaną z nich historię F7 przenieś dosłownie na początek pierwszej sekcji archiwum.
+4. Odesłania: „Prompty zamkniętych faz” w PLAN.md §6 i „Zamknięte wpisy” w STATUS.md §6 i §8 (dopisz „F7 w `docs/archive/F7.md`”), AGENTS.md §2 (archiwa F0–F7). W pozostałej części STATUS.md i PLAN.md dopisz „(docs/archive/F7.md)” tylko tam, gdzie odesłanie przestało działać.
+5. Weryfikacja przed commitem (skrypt w katalogu tymczasowym, poza repo): każda usunięta linia (`git diff`) występuje w docs/archive/F7.md tyle samo razy, poza zmienionymi odesłaniami i skróconymi wierszami z pkt 3; liczba linii otwierających i zamykających bloki kodu w PLAN.md i docs/archive/F7.md jest parzysta;
+   nagłówki „### Faza F8”, „### Dalej” i §7 są na miejscu; `python scripts/context.py plan:F8.1 --refs` działa; `git diff --stat` pokazuje tylko AGENTS.md, docs/STATUS.md, docs/PLAN.md i docs/archive/F7.md. W raporcie podaj liczby linii STATUS.md i PLAN.md przed i po.
+Commit: "F8.0: archive closed F7 entries".
+
+COMMIT 2 — zestaw CPU (Z-296). W F7.18 mediana trzech przebiegów `pytest -n 4 --dist loadfile` wyniosła 122,85 s przy limicie 120 s (D-230). Procesy są obciążone równo, więc podział plików nic nie da.
+1. Zmierz `pytest --durations=0 -p no:randomly` na szybkim zestawie (jeden proces) i oznacz `slow` testy dłuższe niż ok. 1,5 s. Nie zmieniaj ich treści. Z testu sparametryzowanego w szybkim zestawie zostaje co najmniej jeden najtańszy przypadek, a z każdego pliku co najmniej jeden test.
+   Koszt pierwszego importu (np. setup `test_imports` ok. 13 s, pierwszy przypadek optymalizatorów ok. 6 s) to nie czas testu: takich przypadków nie oznaczaj, tylko zapisz w STATUS.md.
+   Lista z F7.18 (i5-4460) jako punkt wyjścia: `test_gradient_hook_result[cpu-none-checkpoint]` 4,58 s, `test_thaw_matches_torch[False-cpu-SGD]` 4,44 s, `test_checkpoint_statistics[True]` 4,11 s, `test_optional_imports` w `tests/data/datasets/test_loaders.py` 3,51 s.
+2. Sprawdź, że wolne testy CPU w `check.py full` i `check.py quick … --slow` je obejmują.
+3. Podaj medianę trzech przebiegów `pytest -n 4 --dist loadfile` przed i po, bez innych programów w tle. Cel: wyraźnie poniżej 120 s (ok. 10 s zysku). Suma testów szybkich i wolnych zostaje taka sama.
+Commit: "F8.0: mark slow tests over 1.5 s".
+
+COMMIT 3 — procesor poda (Z-294). Pod z F7.18 miał AMD EPYC 7352 (2,3 GHz, `nproc` 13), a wcześniejsze Ryzen 9 7950X, więc kroki zależne od hosta były 2,2–2,5× wolniejsze, choć karta ta sama.
+1. `python scripts/remote_gpu.py check` wypisuje model procesora hosta (`model name` z `/proc/cpuinfo` albo `lscpu`) i `nproc` obok GPU i wersji. Brak tej informacji nie zmienia kodu wyjścia.
+2. Test w tests/scripts na wzór istniejących testów `check` (bez prawdziwego SSH).
+3. docs/REMOTE_GPU.md i AGENTS.md §4.1 („Zapis wyników”): przy każdym czasie z GPU podaj też model procesora hosta.
+Uruchom `python scripts/check.py quick tests/scripts --slow` (D-202).
+Commit: "F8.0: print the pod host CPU in remote_gpu check".
+
+STATUS.md: krótka sekcja „### F8.0 — archiwum F7” nad „Punkt kontrolny F7 (F7.18)”, „Następne zadanie” → F8.1, Z-294 i Z-296 → wdrożone.
+```
+
+#### F8.1 — rdzeń: float16, kolejność bajtów, wczytany gradient, rozmiar w `upsample` (T+N)
+
+**Agent · effort:** Codex · xhigh
+
+```text
+Zadanie F8.1 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.1 w §4 oraz w docs/STATUS.md K-764, K-852, K-928, K-929, Z-226, Z-245, Z-264, Z-281, D-039, D-177, D-194, D-215, D-216 i D-231.
+Zakres testów: tests/core/ (pliki operacji, `Tensor`, `Parameter`, `load_state_dict`), tests/data/dataloader/ i tests/train/models/test_segmentation.py. Zakres naprawy: lunarlearn/core/tensor/ (ops.py, tensor.py, parameter.py, utils.py) i `_resize` w lunarlearn/train/models/segmentation/deeplab.py.
+
+Cztery pary commitów (testy, potem naprawa) w tej kolejności, każda według swojego akapitu w §4:
+1. K-764: gradient `mean` i strat dla float16 z ponad 65 504 elementami poza `autocast`.
+2. K-852: `Tensor` z danymi w obcej kolejności bajtów.
+3. K-928 i K-929: wczytany gradient i rzutowanie „same_kind” w `load_state_dict` `Parameter` i `Tensor` (D-215).
+4. Z-281: opcjonalne `size=(H, W)` w `ops.upsample`, potem osobny commit z jednym wywołaniem `ops.upsample` w `_resize` (istniejące testy segmentacji bez zmian).
+Każda para kończy się pełną kontrolą przed commitem naprawy (zmiana w `core/`). Dla float32 i float64 oraz dla `scale_factor` wynik bitowo bez zmian i nie wolniej (`scripts/compare.py`, CPU i GTX 1060).
+
+Kontrola czułości:
+- K-764: dzielenie przez liczbę elementów w float16, wynik zostawiony w float32, poprawka tylko w `mean` bez strat;
+- K-852: zamiana kolejności bajtów tylko na GPU, zmieniona tablica użytkownika, pominięty `DictDataset`;
+- K-928 i K-929: gradient jako widok zamiast kopii, gradient w typie źródła, rzutowanie „unsafe”, zapis części stanu przed błędem przy `strict=False`;
+- Z-281: wzór `align_corners=True` dla m = 1 bez wyjątku, (i + 0,5)·n/m bez −0,5, `nearest` z zaokrągleniem zamiast floor, backward `nearest` bez sumowania powtórzeń, `size` razem z `scale_factor` bez błędu, `True` przyjęte jako rozmiar.
+```
+
+##### F8.1-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F8.1 na gałęzi rework: rdzeń (float16, kolejność bajtów, `load_state_dict`, `upsample`). Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F8” w §6, opis F8.1 w §4 i prompt F8.1.
+Zakres: commity z `git log --oneline --grep="^F8.1:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. `upsample` z `size` na losowych kształtach (n, m od 1 do 9, obie osie, oba tryby, oba `align_corners`) wobec `torch.nn.functional.interpolate`, wynik i gradient, CPU i `gpu`, także pod AMP.
+2. `load_state_dict` z losową mieszanką typów (float16, float32, float64, zespolone, całkowite) i urządzeń: dozwolone rzutowania działają, niedozwolone nie zmieniają niczego.
+3. Czas `mean`, tworzenia `Tensor` i `upsample` ze `scale_factor` przed i po (`scripts/compare.py`), bo korzysta z nich cała biblioteka.
+```
+
+#### F8.2 — dwukierunkowe RNN, LSTM i GRU (F)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F8.2 (typ F — nowa funkcja, TDD). Szablon: docs/PLAN.md §5.3 — obowiązuje w całości, razem z projektem API przedstawionym w rozmowie przed kodem.
+Przeczytaj też wstęp „Faza F8” w §6, opis F8.2 w §4, w docs/STATUS.md D-176 oraz kod lunarlearn/nn/layers/recurrent_base.py, rnn.py, lstm.py, gru.py i tests/nn/layers/test_recurrent.py.
+Zakres: lunarlearn/nn/layers/ (warstwy rekurencyjne), eksport w `__init__.py`, tests/nn/layers/.
+
+1. Projekt API: argument `bidirectional=False` w `RNN`, `LSTM` i `GRU` albo opakowanie warstwy. Podaj warianty z wadami i zaletami, zgodność z zapisem stanu (D-123), z `stateful`, `recurrent_keep_prob`, maską lub długościami sekwencji (jeśli warstwy je obsługują) i z `ConvLSTM`. Poczekaj na akceptację.
+2. Testy wobec `torch.nn.RNN`, `LSTM` i `GRU` z `bidirectional=True` i `batch_first=True`, po przepisaniu wag obu kierunków (`weight_ih_l0_reverse` itd.): wyjście z `return_sequences=True` i `False`, stany końcowe obu kierunków, gradient wejścia i każdego parametru, stan początkowy obu kierunków, CPU float64 i `gpu` float32, jeden przypadek z AMP.
+   Dodatkowo: zapis i odczyt stanu, `Trainer` na małym zadaniu sekwencyjnym, w którym kierunek wsteczny jest potrzebny (np. klasa zależna od pierwszego elementu przy `return_sequences=False`), z progiem ustalonym na kilku ziarnach.
+3. Implementacja na szkielecie `RecurrentBase`, bez drugiej pętli po czasie, jeśli da się użyć tej samej komórki na odwróconej sekwencji. Docstringi: kształty wyjścia (2·hidden_size na osi cech), kolejność stanów, odstępstwa od PyTorcha.
+Kontrola czułości: kierunek wsteczny bez odwrócenia wyjścia z powrotem, zamienione połówki wyjścia, wspólne wagi obu kierunków, stan początkowy podany tylko jednemu kierunkowi, `return_sequences=False` biorące ostatni krok kierunku wstecznego zamiast pierwszego.
+```
+
+##### F8.2-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F8.2 na gałęzi rework: dwukierunkowe RNN, LSTM i GRU. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F8” w §6, opis F8.2 w §4 i prompt F8.2.
+Zakres: commity z `git log --oneline --grep="^F8.2:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Losowe konfiguracje (typ komórki, długość 1–7, `return_sequences`, stan początkowy, `bias`, `recurrent_keep_prob=1`) wobec torch, wynik i gradienty, CPU i `gpu`.
+2. Dwukierunkowa warstwa w `Sequential` z kolejną warstwą rekurencyjną i z `checkpoint`.
+3. Stan zapisany przed F8.2 (warstwa jednokierunkowa) wczytuje się bez zmian.
+```
+
+#### F8.3 — pomijanie gradientu zamrożonych wag (T+N)
+
+**Agent · effort:** Codex · xhigh
+
+```text
+Zadanie F8.3 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.3 w §4 oraz w docs/STATUS.md D-126, D-246, Z-291, K-976 i pomiar „Koszt gradientów zamrożonych wag” w sekcji F7.16N (docs/archive/F7.md po F8.0).
+Zakres testów: tests/core/, tests/nn/, tests/amp/, tests/train/finetuning/, tests/train/test_freezemanager.py. Zakres naprawy: lunarlearn/core/tensor/parameter.py i miejsca, w których warstwy czytają wagi poza `to_compute()`.
+
+1. Zanim napiszesz testy, ustal według akapitu w §4, czy warstwy używają wag tylko przez `to_compute()`. Wypisz wyjątki (normalizacje, `SpectralNorm`, wagi rekurencyjne, `Embedding`, inne). Jeśli rozwiązanie wymaga zmian w wielu rodzinach warstw albo w samym autogradzie, zatrzymaj się i zaproponuj [PLAN].
+2. Wypisz istniejące testy, które wymagają policzonego gradientu zamrożonej wagi (np. `tests/amp/test_loss_scaler.py`), i poczekaj na decyzję właściciela przed zmianą kodu (AGENTS.md §5 pkt 1).
+COMMIT 1 — testy według akapitu w §4. COMMIT 2 — naprawa. Potem osobny commit z pomiarem, jeśli naprawa zostawia coś do przyspieszenia.
+Pomiar przed i po według akapitu w §4: GPT-2 z LoRA i ResNet-18 z uczoną głowicą (oczekiwany zysk ok. 18–59%), M2 i M3 bez zamrożonych wag najwyżej 3% wolniej. Tabela z urządzeniem i wersją kodu w STATUS.md.
+Kontrola czułości: flaga `frozen` czytana raz przy tworzeniu zamiast przy każdym forwardzie, zamrożona waga dalej w grafie, gradient nie dociera do czynników LoRA przed trzonem, wspólna waga z dwiema flagami, `zero_grad` pomijające zamrożone wagi, krok po odmrożeniu z gradientem z okresu zamrożenia.
+Pełna kontrola przed każdym commitem z kodem biblioteki.
+```
+
+##### F8.3-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F8.3 na gałęzi rework: pomijanie gradientu zamrożonych wag. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F8” w §6, opis F8.3 w §4 i prompt F8.3.
+Zakres: commity z `git log --oneline --grep="^F8.3:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Każdy model zoo z D-203 z zamrożonym trzonem i uczoną głowicą: gradient głowicy jak przed zmianą, zamrożone wagi bez gradientu, krok jak w PyTorchu z `requires_grad_(False)` dla ResNet-18 i GPT-2 z LoRA.
+2. Losowe sekwencje zamrażania i odmrażania (`Module.freeze`, `FreezeManager`, `frozen` na parametrze) z AMP i `checkpoint`: wagi po każdym kroku jak w pętli torch.
+3. Kontrakt D-126: `requires_grad` i format stanu bez zmian, `ModelEMA` i wrappery finetuningu działają jak przed zmianą.
+```
+
+#### F8.4 — historia LR, `RoIAlign`, test DDPM i skrajne dane (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F8.4 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.4 w §4 oraz w docs/STATUS.md K-766, K-767, K-769, K-778, K-994, K-995, Z-228, Z-230, Z-295, D-178, D-180 i D-249.
+Każdy numer to osobna para commitów (testy, potem naprawa), w kolejności: K-994, K-995, Z-295, K-766, K-767, K-769, K-778. Wyniki na zwykłych danych bitowo bez zmian.
+- K-994: test zmienia `optimizer.learning_rate` w miejscu w hooku i porównuje historię ze wzorem (0,1, 0,05, 0,025). Zmiana w `Trainer`: pełna kontrola przed commitem naprawy.
+- K-995: ramki NumPy, CuPy i `Tensor` w `RoIAlign` i `FasterRCNN` na `gpu`; wynik jak dla ramek na urządzeniu wejścia albo czytelny błąd, według wyboru uzasadnionego w STATUS.md.
+- Z-295: zmiana istniejącego testu `test_eight_gaussians` za zgodą właściciela (D-249). Nie zmieniaj progów skupisk ani mnożnika 2. W STATUS.md tabela linii bazowej i energii EMA przed i po na ziarnach 2026–2030, 42, 7 i 123, CPU i GTX 1060 (skryptem poza repo; w teście zostaje jedno ziarno).
+- K-766, K-767, K-769, K-778: według akapitu w §4. Z `_column_mean` korzystają też `linear`, `cluster`, `decomp` i GaussianNB, więc zmierz ich `fit` przed i po.
+Kontrola czułości: historia z referencją do tablicy, ramki przeniesione tylko w `RoIAlign` bez `FasterRCNN`, linia bazowa z jednej pary, średnia bez skalowania kolumn, komunikat bez `learning_rate`, `_eigh` z `backend.xp`, `fit` bez `amp.update_scale()` po wyjątku, `update_scale()` zamykające krok AMP użytkownika.
+```
+
+##### F8.4-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F8.4 na gałęzi rework: historia LR w `Trainer`, `RoIAlign`, test DDPM i skrajne dane w `ml`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F8” w §6, opis F8.4 w §4 i prompt F8.4.
+Zakres: commity z `git log --oneline --grep="^F8.4:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Historię `Trainer` z każdym rodzajem schedulera, z `LRFinder`, z zapisem i odczytem stanu oraz ze zmianą LR w miejscu w hooku: wartości jak ze wzoru.
+2. Nowy warunek energii DDPM: czy przepuściłby model, który nie nauczył się rozkładu (np. predyktor szumu równy zero), na tych samych ziarnach.
+3. Cechy w float32 od 1e30 do 3,4e38 dla wszystkich estymatorów z `_column_mean` wobec scikit-learn w float64.
+```
+
+#### F8.5 — optymalizacje poza rdzeniem (N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F8.5 (typ N — optymalizacje, AGENTS.md §6.1a). Szablon: docs/PLAN.md §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.5 w §4 oraz w docs/STATUS.md Z-180, Z-211, Z-218, Z-227, D-164, D-171 i D-177.
+Cztery osobne commity `F8.5: speed up …`, każdy z pomiarem przed i po (`scripts/compare.py`, CPU i GTX 1060, dwa zgodne przebiegi, D-195):
+1. Z-180: `LAMB` i `AdaNorm` bez odczytu hosta na parametr (współczynnik przez `xp.where`, ten sam wynik przy normie zero i na CPU).
+2. Z-211: `_find_best_split_block` z `sample_weight` na GPU (wagi jako dodatkowy wiersz celów). Wyniki, remisy i kolejność losowań bez zmian.
+3. Z-218: k-means++ bez odczytu hosta (`searchsorted` na sumie skumulowanej w float64). Na CPU te same losowania, na GPU inne przy tym samym ziarnie (D-171).
+4. Z-227: `DBSCAN` liczy (C²).sum raz i podaje ją do `_squared_distances` jako argument opcjonalny. Te same etykiety.
+Zmiana zostaje według progów z AGENTS.md §6.1a (Z-227 przyjęta mimo progu, D-177). Bez zysku cofnij ją i zapisz pomiar jednym zdaniem. Istniejące testy przechodzą bez zmian.
+```
+
+##### F8.5-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F8.5 na gałęzi rework: optymalizacje `LAMB`, `AdaNorm`, drzew, k-means++ i `DBSCAN`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F8” w §6, opis F8.5 w §4 i prompt F8.5.
+Zakres: commity z `git log --oneline --grep="^F8.5:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Zgodność wyników przed i po na losowych danych (normy zero w `LAMB` i `AdaNorm`, remisy w drzewach, wszystkie punkty w jednym miejscu w k-means++, punkty szumu w `DBSCAN`), CPU i `gpu`.
+2. Pomiary w STATUS.md: urządzenie, wersja kodu, dwa zgodne przebiegi.
+```
+
+#### F8.6 — loadery tekstu: archiwum i kolejność plików (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F8.6 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.6 w §4 oraz w docs/STATUS.md K-913, Z-253, D-205 i sekcję F7.0a (docs/archive/F7.md po F8.0).
+Zakres testów: tests/data/datasets/. Zakres naprawy: lunarlearn/data/datasets/datasets.py (i utils.py, jeśli trzeba).
+
+1. Najpierw ustal według akapitu w §4: co z istniejącym katalogiem `raw`, czy `TwentyNewsgroupsDataset` nadal przyjmuje katalog i ile pamięci zajmują teksty trzymane w całości. Jeśli zmiana wymaga zmiany publicznego podpisu klasy, przedstaw warianty i poczekaj na decyzję właściciela (AGENTS.md §6).
+COMMIT 1 — testy bez sieci na małym archiwum tar.gz tworzonym w teście: teksty, etykiety i podział jak przy czytaniu z katalogu, kolejność niezależna od `os.listdir` (odwrócona lista przez `monkeypatch`), istniejący cache w starym formacie. Test `network` z pełnym pobraniem zostaje.
+COMMIT 2 — naprawa: 20 Newsgroups czytane z archiwum, `sorted` w obu loaderach (K-913). IMDB zmień tak samo tylko przy podobnym zysku. Pomiar pierwszego wywołania przed i po (dziś ok. 130 s z rozpakowaniem, i5-4460).
+Kontrola czułości: kolejność z `os.listdir`, pominięta część testowa, etykiety według kolejności w archiwum zamiast alfabetycznej, ignorowany stary cache.
+```
+
+#### F8.7 — własne kernele CUDA [PLAN]
+
+Plan powstaje w `docs/plans/F8.7.md`. Sesje E wykonuje Codex z effortem z pliku planu, na podzie RTX 4090. Po każdej sesji przegląd F8.7-C.
+
+##### F8.7-P — plan
+
+**Agent · effort:** Claude Code (Opus) w plan mode · xhigh
+
+```text
+Zadanie F8.7 — etap P (planowanie, [PLAN]). Pracujesz w trybie planowania: nie zmieniaj kodu ani testów.
+Szablon: docs/PLAN.md §5.7. Przeczytaj docs/STATUS.md (D-026, D-137, D-138, D-249; Z-170, Z-176, Z-184, Z-278; „Punkt kontrolny F7 (F7.18)”, „Punkt kontrolny F7.10”, „Punkt kontrolny F4”), opis F8.7 w docs/PLAN.md §4, wstęp „Faza F8” w §6, AGENTS.md §8 i docs/plans/README.md.
+Cel: szybszy krok M2, M3 i modeli z konwolucjami na GPU dzięki kilku własnym kernelom, z czytelną wersją CuPy jako wersją podstawową i punktem odniesienia w testach, oraz materiał edukacyjny o optymalizacji na najniższym poziomie.
+
+Plan ma zawierać:
+- Zakres i kolejność z §4 (Z-184, rozstrzygnięte w F7.18): 1) krok Adama i AdamW; 2) LayerNorm i BatchNorm, forward i backward; 3) im2col i col2im dla 3×3 i depthwise razem z Z-278 (bez kopii kolumn przy podziale na grupy); 4) ReLU, GELU i softmax jako przykłady. Łodyga 7×7 bez kernela.
+- Miejsce kodu (propozycja: `core/backend/kernels.py`), sposób wyboru wersji w op-ie i przełącznik (globalny i w testach), zachowanie przy AMP i dla float16, float32, float64, kompilacja przy pierwszym użyciu (`cupy.ElementwiseKernel`, `cupy.RawKernel`), import bez CuPy, cache kerneli (`CUPY_CACHE_DIR`, AGENTS.md §4.2).
+- Testy `gpu`: forward i backward każdego kernela wobec wersji podstawowej i PyTorcha (float32 i float64, kształty brzegowe, niewyrównane rozmiary), przełącznik wyłączony daje bitowo dawny wynik, M2 i M3 z kernelami w progach kamieni milowych.
+- Pomiar: punkt odniesienia mierzony na początku pierwszej sesji E na podzie (model procesora hosta z `check`, Z-294), `scripts/benchmark.py --profile` i `nsys` przed i po każdym kernelu, reguła pozostawienia kernela według AGENTS.md §6.1a, a bez zysku przeniesienie do `examples/`.
+- Skrypt w `examples/` porównujący czasy CuPy → `cupy.fuse` → własny kernel (dane dla slotu `cuda-kernels.timings`, który eksportuje W8).
+Podział na sesje (sugestia, popraw, jeśli trzeba): sesja 1 — infrastruktura, przełącznik i krok Adama; sesja 2 — LayerNorm i BatchNorm; sesja 3 — im2col i col2im z Z-278; sesja 4 — ReLU, GELU, softmax i skrypt w `examples/`. Każda sesja E: Codex · xhigh, pod RTX 4090.
+Po akceptacji: zapisz plan do docs/plans/F8.7.md, zacommituj sam plik "plan: F8.7 implementation plan". Nie implementuj.
+```
+
+##### F8.7-E — realizacja (powtórz dla każdej sesji planu)
+
+**Agent · effort:** Codex · effort podany przy sesji w docs/plans/F8.7.md, pod RTX 4090
+
+```text
+Zadanie F8.7 — etap E: realizacja planu docs/plans/F8.7.md, sesja {N}. Szablon: docs/PLAN.md §5.8 — obowiązuje w całości. Przeczytaj też wstęp „Faza F8” w §6 i AGENTS.md §4.1.
+Pod tworzy i zatrzymuje właściciel (D-090). Przed przebiegami odczytaj stan poda przez MCP i uruchom `python scripts/remote_gpu.py check --wait 300`. Bez poda zrób część lokalną (GTX 1060) i zgłoś brakujące przebiegi.
+Na podzie uruchom pełne `pytest -m gpu` na końcu sesji, a pomiary rób na wolnej karcie. W STATUS.md przy każdym czasie: karta, model procesora hosta, wersja kodu z `log`.
+```
+
+##### F8.7-C — przegląd krzyżowy (zalecany po każdej sesji)
+
+**Agent · effort:** Claude Code · xhigh
+
+```text
+Przegląd krzyżowy zadania F8.7 (kernele CUDA) na gałęzi rework. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj wstęp „Faza F8” w §6, opis F8.7 w §4 i cały plan docs/plans/F8.7.md. Zakres: ostatnia wykonana sesja planu. Ustal ją po odhaczonych krokach,
+a jej commity znajdź przez `git log --oneline --grep="^F8.7:"`. Jeśli odhaczone są wszystkie sesje — sprawdź całe zadanie i kryterium ukończenia.
+
+Oprócz punktów szablonu sprawdź:
+1. Kernele na losowych kształtach (także rozmiary niepodzielne przez rozmiar bloku, puste osie, wartości skrajne i NaN) wobec wersji podstawowej, forward i backward, float16, float32 i float64.
+2. Przełącznik: wyłączony daje bitowo dawny wynik, import bez CuPy działa, kernele kompilują się dopiero przy użyciu.
+3. Pomiary w STATUS.md: ta sama karta i ten sam procesor hosta przed i po, kernel bez zysku nie został w bibliotece.
+4. Czy zmiany wychodzą poza plan i czy odstępstwa są zapisane w §7 planu.
+```
+
+#### F8.8 — trening Faster R-CNN (F)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F8.8 (typ F — nowa funkcja, TDD). Szablon: docs/PLAN.md §5.3 — obowiązuje w całości, razem z projektem API przedstawionym w rozmowie przed kodem.
+Przeczytaj też wstęp „Faza F8” w §6, opis F8.8 w §4, w docs/STATUS.md D-203, D-204, D-242 oraz sekcje F7.15, F7.15N, F7.15N-C i F7.15a (docs/archive/F7.md po F8.0).
+Zakres: lunarlearn/train/models/detection/ (faster_rcnn.py, utils.py), tests/train/models/test_faster_rcnn.py.
+
+1. Projekt API: `FasterRCNN(images, targets=...)` zwraca słownik strat (RPN: klasyfikacja i regresja, głowica: klasyfikacja i regresja) jak w publikacji i torchvision. Format `targets`, dobór próbek (RPN 256 kotwic na obraz, połowa pozytywnych; głowica 128 ramek, 25% pozytywnych), progi IoU, wagi strat, zachowanie w `eval()`. Poczekaj na akceptację.
+2. Testy: dobór próbek na ręcznych ramkach (liczby i proporcje, ziarno), cele regresji wobec wzoru kodowania ramek z F7.14, straty wobec pętli torch (smooth L1 i entropia krzyżowa na tych samych próbkach), gradient do wszystkich uczonych parametrów, AMP, `gpu`.
+3. L3: trening na `make_shapes_detection` przez `Trainer` albo prostą pętlę, próg mAP ustalony na kilku ziarnach, test `slow` najwyżej ok. 60 s na CPU albo GTX 1060. Pamięć głowicy przy 128 ramkach zamiast 1000 (F7.15N-C) zapisz w STATUS.md.
+Kontrola czułości: próbki bez ograniczenia liczby pozytywnych, cele regresji z zamienionymi osiami, strata regresji liczona też dla negatywnych, brak przycięcia propozycji do obrazu, gradient głowicy przez dobór próbek.
+```
+
+##### F8.8-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F8.8 na gałęzi rework: trening Faster R-CNN. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F8” w §6, opis F8.8 w §4 i prompt F8.8.
+Zakres: commity z `git log --oneline --grep="^F8.8:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Obrazy bez obiektów, z jednym obiektem i z obiektami nakładającymi się, ramki na krawędzi: straty skończone, dobór próbek zgodny z opisem.
+2. Trening L3 na innym ziarnie niż w teście, CPU i `gpu`.
+3. Inferencja po treningu: wynik na urządzeniu wejścia, cele na hoście (D-203).
+```
+
+#### F8.9 — kary aktywacji wewnątrz `checkpoint` (T+N)
+
+**Agent · effort:** Codex · xhigh
+
+```text
+Zadanie F8.9 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.9 w §4 oraz w docs/STATUS.md D-127, D-136 (pkt 1 i 6) i Z-157.
+Zakres testów: tests/nn/regularizers/, tests/core/ (checkpoint). Zakres naprawy: `checkpoint` w lunarlearn/core/tensor/utils.py i `BaseLayer.__call__` w lunarlearn/nn/layers/base_layer.py.
+
+COMMIT 1 — testy: warstwa z `activity_regularizer` wewnątrz segmentu `checkpoint` daje tę samą stratę i te same gradienty co przebieg bez `checkpoint` (CPU float64 i `gpu`, AMP, zagnieżdżone segmenty, kilka kar w jednym segmencie, `CheckpointBlock`). Kara liczy się raz na krok. Dzisiejszy `NotImplementedError` znika.
+COMMIT 2 — naprawa według wariantu (b): rekalkulacja segmentu dodaje gradient kary do gradientu segmentu zamiast odkładać karę na listę. Zachowanie bez kar i bez `checkpoint` bitowo bez zmian.
+Kontrola czułości: kara dodana dwa razy (forward i rekalkulacja), kara pominięta w rekalkulacji, gradient kary bez skali AMP, kara z segmentu zewnętrznego liczona też w wewnętrznym.
+Pełna kontrola przed każdym commitem z kodem biblioteki.
+```
+
+##### F8.9-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F8.9 na gałęzi rework: kary aktywacji wewnątrz `checkpoint`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F8” w §6, opis F8.9 w §4 i prompt F8.9.
+Zakres: commity z `git log --oneline --grep="^F8.9:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Każdy regularyzator aktywacji z `nn/regularizers/` wewnątrz segmentu: wynik jak bez `checkpoint`.
+2. `Trainer`, `LRFinder` i `GAN.step` z karą wewnątrz segmentu: strata w historii zawiera karę raz.
+3. Pamięć `checkpoint` z karą nie rośnie o aktywacje segmentu.
+```
+
+#### F8.10 — pochodne 2. rzędu [PLAN]
+
+Plan powstaje w `docs/plans/F8.10.md`. Sesje E wykonuje Codex z effortem z pliku planu. Po każdej sesji przegląd F8.10-C.
+
+##### F8.10-P — plan
+
+**Agent · effort:** Claude Code (Opus) w plan mode · xhigh
+
+```text
+Zadanie F8.10 — etap P (planowanie, [PLAN]). Pracujesz w trybie planowania: nie zmieniaj kodu ani testów.
+Szablon: docs/PLAN.md §5.7. Przeczytaj docs/STATUS.md (D-008, D-127, D-136, D-204; K-014, K-644, K-894), opis F8.10, F8.11 i F8.12 w docs/PLAN.md §4, wstęp „Faza F8” w §6, AGENTS.md §8 i docs/plans/README.md.
+Cel: `backward(create_graph=True)` i funkcja w stylu `torch.autograd.grad`, które budują graf gradientu, tak żeby F8.11 (regularyzatory) i F8.12 (kary GAN) mogły różniczkować gradient. Bez `create_graph` backward działa bitowo jak dziś i nie wolniej.
+
+Plan ma zawierać:
+- Publiczne API (nazwy, argumenty `create_graph`, `retain_graph`, `grad_outputs`, `allow_unused`) i miejsce kodu. Odrzucone warianty z uzasadnieniem.
+- Sposób, w jaki reguła backward buduje graf: wersja reguły na operacjach `Tensor` obok wersji na tablicach albo jedna reguła z przełącznikiem. Wpływ na czytelność i na 110 operacji z rejestru. Zakres operacji w tym zadaniu (co najmniej potrzebne w F8.11 i F8.12) i czytelny błąd dla pozostałych.
+- Zachowanie z AMP i `LossScaler` (odskalowanie gradientu przed różniczkowaniem), `checkpoint`, hookami gradientu, `no_grad`, akumulacją gradientów, `frozen` (F8.3) i GPU. Pamięć grafu gradientu.
+- Testy tabelaryczne po rejestrze operacji: gradient gradientu wobec `torch.autograd.grad(create_graph=True)` i różnic skończonych gradientu w float64, CPU i `gpu`; iloczyn Hessianu z wektorem i gradient normy gradientu na MLP i małej sieci splotowej; M1–M3 bitowo bez zmian i czas przez `scripts/compare.py`.
+- Punkty stopu: zmiana, która wymaga przepisania większości reguł albo zwalnia zwykły backward ponad 3%.
+Podział na sesje (sugestia, popraw, jeśli trzeba): sesja 1 — silnik, API i operacje elementarne, macierzowe i redukcje (Codex · xhigh); sesja 2 — aktywacje, straty, konwolucje i normalizacje potrzebne w F8.11 i F8.12 (Codex · xhigh); sesja 3 — AMP, `checkpoint`, hooki i pomiar (Codex · xhigh).
+Po akceptacji: zapisz plan do docs/plans/F8.10.md, zacommituj sam plik "plan: F8.10 implementation plan". Nie implementuj.
+```
+
+##### F8.10-E — realizacja (powtórz dla każdej sesji planu)
+
+**Agent · effort:** Codex · effort podany przy sesji w docs/plans/F8.10.md
+
+```text
+Zadanie F8.10 — etap E: realizacja planu docs/plans/F8.10.md, sesja {N}. Szablon: docs/PLAN.md §5.8 — obowiązuje w całości. Przeczytaj też wstęp „Faza F8” w §6.
+Zmiana w `core/`: pełna kontrola przed każdym commitem z kodem biblioteki i wolne testy CPU w raporcie. Uruchamiaj `pytest -m "gpu and not slow"` i testy `slow` z `gpu` z zakresu sesji.
+```
+
+##### F8.10-C — przegląd krzyżowy (zalecany po każdej sesji)
+
+**Agent · effort:** Claude Code · xhigh
+
+```text
+Przegląd krzyżowy zadania F8.10 (pochodne 2. rzędu) na gałęzi rework. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
+Przeczytaj wstęp „Faza F8” w §6, opis F8.10 w §4 i cały plan docs/plans/F8.10.md. Zakres: ostatnia wykonana sesja planu. Ustal ją po odhaczonych krokach,
+a jej commity znajdź przez `git log --oneline --grep="^F8.10:"`. Jeśli odhaczone są wszystkie sesje — sprawdź całe zadanie i kryterium ukończenia.
+
+Oprócz punktów szablonu sprawdź:
+1. Losowe grafy z operacji z zakresu: gradient gradientu wobec torch i różnic skończonych w float64, CPU i `gpu`, także trzeci rząd na jednym przykładzie.
+2. Zwykły backward bez `create_graph`: bitowo ten sam wynik i czas M1–M3 (`scripts/compare.py`).
+3. Operacja spoza zakresu z `create_graph=True` daje czytelny błąd zamiast cichego zera.
+4. Czy zmiany wychodzą poza plan i czy odstępstwa są zapisane w §7 planu.
+```
+
+#### F8.11 — odmrożenie regularyzatorów `Jacobian`, `HessianTrace` i `Contractive` (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F8.11 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.11 w §4, plan docs/plans/F8.10.md oraz w docs/STATUS.md D-008, D-127, D-136 (pkt 7), K-014, K-398, K-644 i Z-161.
+Zakres testów: tests/nn/regularizers/. Zakres naprawy: lunarlearn/nn/regularizers/jacobian.py, hessian_trace.py i contractive.py. Moduły przestają być zamrożone: zaktualizuj listę w STATUS.md.
+
+COMMIT 1 — testy: kara i jej gradient po wagach wobec `torch.autograd.functional.jacobian` i `hvp` na małym MLP i małej sieci splotowej (CPU float64, `gpu` float32); estymator Hutchinsona przy stałym ziarnie wobec dokładnego śladu w tolerancji wynikającej z liczby próbek; `Contractive` z podpisem `activity_loss(output, inputs, layer, *args, **kwargs)` (K-644) na warstwie wywołanej z dodatkowymi argumentami; `Trainer` z każdą karą, z AMP.
+COMMIT 2 — naprawa przez API z F8.10. Usuń odwołanie do nieistniejącego `backend.BACKWARD_CREATE_GRAPH`.
+Kontrola czułości: kara bez gradientu po wagach, ślad bez dzielenia przez liczbę próbek, jakobian względem złego wejścia, `Contractive` z dawnym podpisem.
+```
+
+##### F8.11-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F8.11 na gałęzi rework: regularyzatory `Jacobian`, `HessianTrace` i `Contractive`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F8” w §6, opis F8.11 w §4 i prompt F8.11.
+Zakres: commity z `git log --oneline --grep="^F8.11:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Każda kara wewnątrz `checkpoint` (F8.9) i z AMP: wynik jak bez nich.
+2. Wzory w docstringach wobec publikacji (Rifai i in. 2011 dla `Contractive`, Hutchinson dla śladu).
+```
+
+#### F8.12 — kary WGAN-GP i R1 (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F8.12 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.12 w §4, plan docs/plans/F8.10.md oraz w docs/STATUS.md K-255, K-894, D-204 i sekcje F7.13N i F7.13a (docs/archive/F7.md po F8.0).
+Zakres testów: tests/nn/gans/. Zakres naprawy: lunarlearn/nn/gans/utils.py i gan.py.
+
+COMMIT 1 — testy: `gradient_penalty` (WGAN-GP i R1), `r1_penalty` i `standard_penalty` dają gradient wag dyskryminatora równy pętli torch z `create_graph=True` (CPU float64, `gpu` float32, AMP z S ≠ 1 bez czynnika S²); `GAN.step` z karą wobec pętli torch przez kilka kroków; trening z karą na mieszaninie gaussów (próg jak w teście L3 GAN). Dzisiejszy `NotImplementedError` znika.
+COMMIT 2 — naprawa przez API z F8.10. Poza trybem wasserstein `gamma_gp` nadal pomijane albo czytelny błąd, według docstringu.
+Kontrola czułości: kara bez gradientu wag D, interpolacja WGAN-GP z tym samym ε dla całej partii, norma gradientu przed odskalowaniem AMP, kara R1 na próbkach fałszywych.
+```
+
+##### F8.12-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F8.12 na gałęzi rework: kary WGAN-GP i R1. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F8” w §6, opis F8.12 w §4 i prompt F8.12.
+Zakres: commity z `git log --oneline --grep="^F8.12:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Wszystkie straty GAN z każdą karą, z AMP i bez, wobec pętli torch.
+2. Wznowienie treningu z karą ze stanu (G, D, oba optymalizatory, `G_ema`): wynik jak bez przerwy.
+```
+
+#### F8.13 — kwantyzacja: testy (T)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F8.13 (typ T — pisanie testów, bez zmian w kodzie biblioteki). Szablon: docs/PLAN.md §5.1. Przeczytaj też wstęp „Faza F8” w §6, opis F8.13 w §4 oraz w docs/STATUS.md D-009, K-021, K-198 i K-475.
+Zakres: tests/quantization/ (nowy katalog, nazwy plików według AGENTS.md §5 pkt 7). Moduł lunarlearn/quantization/ przestaje być zamrożony: zaktualizuj listę w STATUS.md.
+
+1. Fake quantization 8-bitowa wobec wzoru i `torch.fake_quantize_per_tensor_affine` (skala, punkt zerowy, zaokrąglenie, przycięcie), gradient STE (1 w zakresie, 0 poza nim) wobec torch.
+2. `fake_quantize_4bit` i `quantize_4bit`: wartości wobec wzoru, gradient STE z włączonym gradientem (K-198, K-475).
+3. `QuantizedModel` i funkcje z `quantization.py`: konstrukcja, forward na CPU i `gpu`, zapis i odczyt stanu, krok optymalizatora z kwantyzacją wag (K-021).
+Znane K oznacz `xfail(strict=True, reason="K-0xx")`. Nowe błędy zapisz jako K i oznacz tak samo.
+Kontrola czułości (na kopii pakietu poza repo, po tymczasowej naprawie K): zaokrąglenie zamiast obcięcia do zakresu, gradient STE równy 1 także poza zakresem, punkt zerowy bez zaokrąglenia.
+```
+
+#### F8.13N — kwantyzacja: naprawa (N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F8.13N (typ N — naprawa, bez zmian w testach poza usunięciem markerów xfail naprawionych K). Szablon: docs/PLAN.md §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.13 w §4 i wpis F8.13 w docs/STATUS.md.
+Zakres: K z markerów xfail w tests/quantization/ (co najmniej K-021, K-198, K-475). Zakres naprawy: lunarlearn/quantization/.
+Reguła STE ma dopisywać gradient do gradientu wejścia jak reszta silnika backward (K-475). Uzupełnij angielskie docstringi modułu: wzory, zakresy, odstępstwa od PyTorcha.
+```
+
+##### F8.13-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadań F8.13 i F8.13N na gałęzi rework: kwantyzacja. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F8” w §6, opis F8.13 w §4 i prompty F8.13 i F8.13N.
+Zakres: commity z `git log --oneline --grep="^F8.13"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Fake quantization na losowych tensorach i zakresach wobec torch, wynik i gradient, CPU i `gpu`.
+2. Trening małego MLP z kwantyzacją wag: strata maleje, a błąd kwantyzacji zgadza się ze wzorem (dane dla slotu `quantization.error`).
+```
+
+#### F8.14 — przykład TinyStories (F)
+
+**Agent · effort:** Codex · high, pod RTX 4090
+
+```text
+Zadanie F8.14 (typ F — nowa funkcja, TDD). Szablon: docs/PLAN.md §5.3 — obowiązuje w całości. Przeczytaj też wstęp „Faza F8” w §6, opis F8.14 w §4 (obowiązuje w całości), w docs/STATUS.md D-204, D-226, D-227 i Z-277 oraz AGENTS.md §4.1.
+Pod tworzy i zatrzymuje właściciel (D-090). Przed przebiegami odczytaj stan poda przez MCP i uruchom `python scripts/remote_gpu.py check --wait 300`. Trening ponad ok. 5 min uruchamiaj przez `start`.
+
+1. Loader `load_tiny_stories` z testami bez sieci na małym pliku zapisanym w teście i testem `network`. Sumę pliku treningowego policz z pełnego pobrania na podzie (D-204).
+2. Tokenizer BPE według §4, z pomiarem treningu i kodowania. Rozmiar modelu wybierz według pomiaru czasu kroku na RTX 4090 tak, żeby trening trwał najwyżej ok. 30 min.
+3. Przed treningiem ustal z właścicielem próg L3 (np. 10 próbek, z których co najmniej 8 uznaje za spójne). Potem trening, strata walidacji i próbki z `generate` (top-p) dla promptów z `Evaluation prompts.yaml`.
+4. Skrypt `examples/04_tiny_stories.py` w stylu `examples/03_char_gpt.py` i szybki test `slow` przez podproces na małym wycinku danych zapisanym w teście, bez sieci.
+STATUS.md: urządzenie, model procesora hosta, wersja kodu, czas, strata i próbki. JSON slotu `transformer.story-samples` tworzy W8, nie to zadanie.
+```
+
+#### F8.15 — punkt kontrolny F8 (R)
+
+**Agent · effort:** Claude Code · xhigh, pod RTX 4090
+
+```text
+Punkt kontrolny po fazie F8 (zadanie F8.15). Szablon: docs/PLAN.md §5.5 — obowiązuje w całości.
+Typ R: nie edytuj kodu biblioteki ani testów. Pod RTX 4090 tworzy i zatrzymuje właściciel (AGENTS.md §4.1, D-090).
+
+Kolejność (jak w F7.18): zacznij od pomiaru czasu zestawu CPU na wolnym komputerze. Przed nim wolno tylko odczytać stan poda przez MCP i uruchomić `remote_gpu.py check`.
+Po pomiarze napisz właścicielowi krótko, że pomiar CPU się skończył i może korzystać z komputera. Pełnej kontroli nie powtarzaj, jeśli ostatnia przeszła na tym samym kodzie (potwierdź to w STATUS.md).
+
+Dodatkowo:
+- sprawdź kryterium fazy F8 (§4): pochodne 2. rzędu wobec torch na losowych grafach z operacji z zakresu planu F8.10, regularyzatory i kary GAN bez `NotImplementedError`, kernele CUDA z zyskiem według planu F8.7, Faster R-CNN i TinyStories na poziomie L3;
+- sprawdź, czy K-014, K-021, K-198, K-475, K-644, K-764, K-766, K-767, K-769, K-778, K-852, K-894, K-913, K-928, K-929, K-994, K-995 i nowe K z F8 są zamknięte albo mają zadanie w F9, a D-008, D-009, D-026, D-136 pkt 1, D-176 (dwukierunkowe RNN), D-246 i D-249 wdrożone i opisane;
+- na podzie: pełne `pytest -m gpu`, M2 i M3 z kernelami i bez nich, trening Faster R-CNN i ResNet-18 na innym ziarnie niż w testach, czas kroku modeli z F7.18 (ConvNeXt-T, MobileNetV2, ResNeXt-50, ResNet-18). Czasy porównuj tylko na podzie z tym samym procesorem hosta (Z-294), inaczej powtórz punkt odniesienia na kodzie z F7.18;
+- sprawdź czasy zestawu CPU `pytest -n 4 --dist loadfile` (limit 120 s, D-230) i zwykłego `pytest`, oba na wolnym komputerze. Gdy zestaw przekroczy 120 s, powtórz go osobno dwa razy i oceń medianę;
+- oceń, które opcjonalne przeglądy C pominięto i czy przydział agentów i effortu się sprawdził, zwłaszcza w zadaniach [PLAN] F8.7 i F8.10;
+- rozpisz F9 (nowe warstwy i ML) na podstawie szkicu z §4 i backlogu z STATUS.md §7: tabela i sekcja „Faza F9” w §6 z promptami, na końcu punkt kontrolny F9. Zmiana `epsilon` → `eps` wymaga decyzji właściciela przed rozpisaniem;
+- ustal z właścicielem, które przebiegi F9 wymagają poda z RTX 4090, i dopisz to do linii „Agent · effort”;
+- zaproponuj następny merge `rework` → `main` po F8. Sam go nie wykonuj;
+- przypomnij właścicielowi o zadaniach W, które dalej czekają (W1–W8), i o sesjach strony, od których zależą.
+Commit po akceptacji: "plan: checkpoint F8".
+```
+
 ### Dalej
 
-Prompty dla fazy F8 dopisze punkt kontrolny F7.18 (wpis wyżej). Jeśli doszedłeś tutaj, a sekcji „Faza F8”
-nie ma — F7.18 nie został wykonany albo nie dokończył zadania.
+Prompty dla fazy F9 dopisze punkt kontrolny F8.15 (wpis wyżej). Jeśli doszedłeś tutaj, a sekcji „Faza F9”
+nie ma — F8.15 nie został wykonany albo nie dokończył zadania.
 
 ### Dane dla strony (tor równoległy, poza kolejką)
 
@@ -2421,3 +3007,4 @@ Commit: "W{n}: ...".
 | 2026-12-28 | F7.16: Z-290. Zakres F7.16N obejmuje też `forward` w `nn/layers/dense.py`, tylko dla dropoutu LoRA (K-980), oraz K-975–K-981 z xfaili F7.16. Bez nowych zadań i zmian kolejności. | Właściciel przyjął Z-290 (D-244). `Dense` używa scalonej wagi z `to_compute()`, które nie zna wejścia, więc bez zmiany warstwy dropout gałęzi BA nie może działać. |
 | 2026-12-28 | F7.16N: Z-291. W szkicu F8 zadanie T+N w rdzeniu: pomijanie gradientu zamrożonych wag z zachowaniem kontraktu D-126, po małym T+N dla rdzenia. Prompt F7.18 rozpisuje je zamiast rozstrzygać D-126. F7 bez zmian. | Właściciel przyjął Z-291 (D-246). Pomiar F7.16N: krok krótszy o 18–22% dla GPT-2 z LoRA i o 44–59% dla ResNet-18 z uczoną głowicą. |
 | 2026-12-28 | F7.16N-C: Z-292 i Z-293. Nowe F7.16a (T+N) między F7.16N-C a F7.17: LoRA na macierzach `W` w modelach z normami i splotami (K-982), `generate` w modelu po `add_prompt` i błąd zamiast cichego pominięcia promptu (K-983), docstringi odstępstw od publikacji i ról czynników LoRA. | Właściciel przyjął rekomendacje Z-292 i Z-293 (wariant 1, D-247). LoRA na `W` pada dziś na każdym modelu zoo, a `generate` po cichu pomija prompt. |
+| 2026-12-28 | F7.18: rozpisana faza F8 „Rdzeń, wydajność i pochodne 2. rzędu” (F8.0–F8.15) w tabeli §4 i §6, z opisami zadań ze szkicu F8. Funkcje z backlogu, które nie wymagają rdzenia, w nowej fazie szkicowej F9 „Nowe warstwy i ML”, portfolio jako F10 (M5 i W9 też w F10). Zakres [PLAN] kerneli CUDA rozstrzygnięty (Z-184, Z-278 w F8.7). Pod RTX 4090 tylko dla F8.7 E, F8.14 i F8.15. Nowe Z-294–Z-297 wpisane do F8.0, F8.4 i podziału faz. Merge `rework` → `main` po F7 zaproponowany. | Punkt kontrolny F7, właściciel przyjął wszystkie rekomendacje (D-249). Szkic F8 miał ok. 22 wpisy z funkcjami z backlogu, więc podzielono go według zależności od rdzenia. Zestaw CPU przekroczył limit (mediana 122,85 s), a sonda bezczynności wykluczyła podział plików, stąd marker `slow` w F8.0. |
