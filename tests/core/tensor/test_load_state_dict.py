@@ -89,3 +89,28 @@ def test_invalid_cast_is_atomic(ops_backend, strict, kind, dst, src, bad_grad):
     np.testing.assert_array_equal(_as_numpy(target.grad), [3, 3])
     for detail in (f"{prefix}.{field}", src, dst):
         assert detail in str(error.value)
+
+
+@pytest.mark.parametrize("kind,src,dst", [
+    ("Tensor", "int64", "float16"),
+    ("Tensor", "float64", "float16"),
+    ("Tensor", "bool", "int32"),
+    ("Tensor", "float32", "complex64"),
+    ("Tensor", "complex128", "complex64"),
+    ("Parameter", "int32", "float32"),
+    ("Parameter", "float16", "float64"),
+])
+def test_same_kind_casts_are_loaded(ops_backend, kind, src, dst):
+    # NumPy's same_kind rule allows these casts, also to a narrower type of the same kind.
+    target, data, grad = _target(kind, dst)
+    values = np.array([3, 0], dtype=src)
+    gradient = np.array([1, 2], dtype=src)
+    if np.dtype(src).kind == "c":
+        values = values + np.array([0.5j, -2j], dtype=src)
+    target.load_state_dict({data: values, grad: gradient})
+
+    for actual, saved in ((target.data, values), (target.grad, gradient)):
+        expected = torch.from_numpy(saved).to(getattr(torch, dst)).numpy()
+        assert isinstance(actual, ops_backend.xp.ndarray)
+        assert actual.dtype == np.dtype(dst)
+        np.testing.assert_array_equal(_as_numpy(actual), expected)

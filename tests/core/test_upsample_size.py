@@ -97,3 +97,24 @@ def test_resize_autocast(lunar, gpu, mode):
     assert x.grad.dtype == np.float32
     assert_close_torch(out, expected, rtol=2**-10, atol=0)
     assert_close_torch(x.grad, ref.grad, rtol=2**-10, atol=0)
+
+
+def test_nearest_half_gradient_sums_in_master_dtype(ops_backend):
+    from lunarlearn.core import Tensor, ops
+
+    # All 4096 outputs read the single input pixel, so its gradient is 4096,
+    # exact in float16. A float16 running sum stops at 2048 because 2048 + 1
+    # rounds back to 2048 (11 significant bits).
+    x = Tensor.ones((1, 1, 1, 1), dtype=np.float16, requires_grad=True)
+    out = ops.upsample(x, size=(1, 4096), mode="nearest")
+    out.backward(ops_backend.xp.ones_like(out.data))
+    assert x.grad.dtype == np.float16
+    np.testing.assert_array_equal(ops_backend.to_device(x.grad, "cpu"), [[[[4096]]]])
+
+
+@pytest.mark.parametrize("mode", ["nearest", "bilinear"])
+def test_resize_rejects_empty_spatial_axes(ops_backend, mode):
+    from lunarlearn.core import Tensor, ops
+
+    with pytest.raises(ValueError, match="empty"):
+        ops.upsample(Tensor.ones((1, 1, 0, 3)), size=(2, 2), mode=mode)

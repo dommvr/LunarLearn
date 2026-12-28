@@ -14,9 +14,43 @@ Ostatnia aktualizacja: 2026-12-28 — F8.1 wykonane. Następny zalecany przeglą
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F8 — rdzeń, wydajność i pochodne 2. rzędu** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9, F7 w F7.18) |
-| Następne zadanie | **F8.1-C** (zalecany, inny agent), potem **F8.2** (dwukierunkowe RNN, LSTM i GRU). Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
+| Następne zadanie | **F8.2** (dwukierunkowe RNN, LSTM i GRU). F8.1-C wykonany. Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. F7.18 (2026-12-28, Claude Code): pod `at5qi4reg1v37a` na tym samym wolumenie, host AMD EPYC 7352 (2,3 GHz, `nproc` 13), więc kroki zależne od hosta 2,2–2,5× wolniejsze niż na wcześniejszych podach z Ryzen 9 7950X (Z-294). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | F8.1, `check.py full` na i5-4460 i GTX 1060, `aaf9189 + uncommitted changes`. CPU 21 619, wolne CPU 152, GPU 13 056 passed. 0 failed/skipped/xfailed. Ruff 11 bez zmian. |
+| Testy | F8.1-C, `check.py full` na i5-4460 i GTX 1060, `0c8d817 + uncommitted changes` (nowe testy przeglądu). CPU 21 636, wolne CPU 152, GPU 13 073 passed. 0 failed/skipped/xfailed. Ruff 11 bez zmian. 480 s. |
+
+### Przegląd F8.1-C
+
+Claude Code, 2026-12-28, zakres `abec570`–`0c8d817` (9 commitów Codexa, bez stopki). GTX 1060 na i5-4460, bez poda (D-249). Poważnych uwag brak. Naprawy usuwają przyczyny, diff testów w commitach naprawy jest pusty, zakres zgodny z promptem.
+
+- **`upsample` z `size` wobec `F.interpolate`.** 1617 losowych przypadków (n, m od 1 do 9 na obu osiach, `nearest` i `bilinear` z oboma `align_corners`, wynik i gradient, float64, rtol = atol = 1e-12) na CPU i GTX 1060: 0 różnic. Pod AMP na GTX 1060 549 przypadków: wynik float16, gradient float32, 0 różnic ponad tolerancję float16.
+- **`nearest` dla większych osi.** Kod liczy dokładne floor(i·n/m) zgodnie z kontraktem z §4. PyTorch mnoży i przez n/m w float32 i dla 193 z 16 641 par n, m ≤ 129 wybiera inny piksel, najmniejsza para 14 → 46. Docstring tego nie mówi (Z-298).
+- **`load_state_dict`.** 1500 losowych przypadków `Tensor` i `Parameter` (float16, float32, float64, complex64, complex128, int32, int64, uint8, bool, cel i źródła na CPU albo GPU, bezpośrednio, `strict=True` i `strict=False` przez Module): 824 dozwolonych rzutowań daje wartości `src.astype(dst)` na urządzeniu celu i niezależną kopię gradientu, 676 niedozwolonych zgłasza `ValueError` bez zmiany danych, gradientu i sąsiedniego parametru.
+- **DeepLab.** Przy `depth=2` w `DeepLabV3Plus` `_resize` dostaje ten sam rozmiar i liczy teraz pełną interpolację zamiast zwrócić wejście. Wartości bez zmian, ale nieskończoność w sąsiednim pikselu daje NaN (0·inf), a forward i backward robią zbędną pracę (Z-299).
+- **Kontrola czułości z promptu.** Uszkodzenie „wynik w float32” (`return wide / count` w `_divide_mean_grad`) jest w tej postaci równoważne: silnik backward rzutuje gradient każdego rodzica na jego typ (`core/tensor/tensor.py:920`), więc żaden test go nie zobaczy. To nie luka testów. Pozostałe 15 uszkodzeń z promptu `detected`.
+
+**Pomiary** (`compare.py 764bb0b 0c8d817`, i5-4460 i GTX 1060, 8 procesów na wersję, dwie serie na urządzenie). Wyniki i gradienty bitowo zgodne. Przypadki: `mean(axis=0)` z backward na 66 000 × 4, 256 konstrukcji `Tensor` z tablicy hosta 1024 elementów, `upsample` ze `scale_factor` z backward (nearest i pół piksela 4 × 8 × 32 × 32 razy 2, rogi 4 × 8 × 11 × 11 razy 3). Mediany w ms, seria 1 / seria 2.
+
+| Przypadek | CPU float32 | CPU float64 | GPU float32 | GPU float64 |
+|---|---|---|---|---|
+| mean | 1,679 → 1,669 / 1,682 → 1,640 | 2,251 → 2,224 / 2,197 → 2,215 | 0,911 → 0,912 / 0,921 → 0,916 | 1,710 → 1,719 / 1,710 → 1,724 |
+| Tensor ×256 | 1,446 → 1,249 / 1,494 → 1,249 | 2,378 → 2,099 / 2,436 → 2,193 | 32,74 → 31,12 / 31,85 → 31,76 | 31,51 → 32,29 / 32,18 → 31,46 |
+| nearest ×2 | 2,416 → 2,415 / 2,445 → 2,446 | 2,419 → 2,500 / 2,365 → 2,418 | 0,393 → 0,399 / 0,410 → 0,400 | 0,398 → 0,402 / 0,402 → 0,409 |
+| bilinear pół piksela ×2 | 8,281 → 8,385 / 8,157 → 8,279 | 11,48 → 11,47 / 11,26 → 11,51 | 2,642 → 2,725 / 2,649 → 2,617 | 2,612 → 2,716 / 2,721 → 2,641 |
+| bilinear rogi ×3 | 1,856 → 1,855 / 1,853 → 1,844 | 2,721 → 2,758 / 2,660 → 2,672 | 2,350 → 2,431 / 2,390 → 2,407 | 2,279 → 2,316 / 2,314 → 2,311 |
+
+`clear` w obu seriach tylko `Tensor` na CPU: −13,6% / −16,4% (float32) i −11,7% / −10,0% (float64), mniej niż −22–25% autora, który mierzył inny przypadek. Jedyne spowolnienie `clear`, GPU rogi float32 +3,4% w serii 1, w serii 2 wyniosło +0,7% w rozrzucie. Brak spowolnienia potwierdzonego dwa razy. Łatwego zysku w zakresie nie znalazłem.
+
+**Dopisane testy** (`F8.1-C`, przechodzą na `0c8d817`). `mutate.py --gpu`: 27 uszkodzeń (16 z promptu, 11 własnych), 21 `detected` na dotychczasowych testach. Niewykryte poza równoważnym z promptu wykrywają nowe testy:
+
+| Uszkodzenie | Nowy test |
+|---|---|
+| `dtype` jako napis (`">f4"`) bez zamiany kolejności bajtów | `test_tensor_foreign_byte_order_string` (tablica, lista, skalar) |
+| Zespolony `Tensor` przyjmuje `requires_grad=True` ze stanu | `test_complex_tensor_rejects_tracking_state` |
+| Odrzucenie dozwolonego rzutowania między rodzajami (int → float) | `test_same_kind_casts_are_loaded` (także float64 → float16, bool → int32, float32 → complex64, complex128 → complex64) |
+| Backward `nearest` z `size` sumuje w float16 | `test_nearest_half_gradient_sums_in_master_dtype` (4096 powtórzeń, float16 staje na 2048) |
+| Brak kontroli pustych osi przy `size` | `test_resize_rejects_empty_spatial_axes` |
+
+Wykryte już przez dotychczasowe testy własne uszkodzenia: gradient na urządzeniu źródła, `Parameter` bez kontroli gradientu, zamienione długości osi w backward biliniowym, backward `nearest` z rozmiarem z listy wywołującego, DeepLab z `align_corners=False`, domyślny mnożnik 3. Nowe K: brak. Nowe Z: Z-298, Z-299.
 
 ### F8.1 — gradienty, kolejność bajtów, stan i interpolacja
 
@@ -708,6 +742,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- F8.1, `check.py full` na i5-4460 i GTX 1060, `aaf9189 + uncommitted changes`. CPU 21 619, wolne CPU 152, GPU 13 056 passed. 0 failed/skipped/xfailed. Ruff 11 bez zmian.
 - F8.0, `check.py full` na i5-4460 i GTX 1060, `660e960 + uncommitted changes`. CPU 21 533, wolne CPU 152, GPU 12 970 passed. Mediana CPU 110,69 s. Po zmianie skryptu 58 szybkich i 11 wolnych testów skryptów passed.
 
 - F7.17, i5-4460 i GTX 1060, `705ad70 + uncommitted changes`. `check.py full` 432 s. CPU 21 543 passed (160 s równolegle z GPU), wolne CPU 142 passed (219 s), GPU bez slow 12 970 passed (427 s). Wszędzie 0 failed/skipped/xfailed. Ruff 11 w lunarlearn i tests (spadek o 4), 0 w scripts. Ostatnie pełne `pytest -m gpu` na RTX 4090 w F7.10, ponowienie po K-939 w F7.18.
@@ -1254,7 +1289,7 @@ Przydział po F7.18 (D-249, Z-297):
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`, F3 w `docs/archive/F3.md`, F4 w `docs/archive/F4.md`, F5 w `docs/archive/F5.md`, F6 w `docs/archive/F6.md`, F7 w `docs/archive/F7.md`.
-Ostatni numer: Z-297.
+Ostatni numer: Z-299.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -1288,3 +1323,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-294 | 2026-12-28 | F7.18, Claude Code | Niepilna. **Procesor hosta poda w wynikach.** Pod z F7.18 ma AMD EPYC 7352 (2,3 GHz), a wcześniejsze Ryzen 9 7950X, więc kroki zależne od hosta (M3, M2) trwają 2,2–2,5× dłużej przy tej samej karcie. A/B na jednym podzie wykluczyło regresję. `remote_gpu.py check` ma wypisywać model procesora i `nproc`, a STATUS.md podawać je przy każdym czasie z GPU. | przyjęta (właściciel, 2026-12-28, D-249) → wdrożona w F8.0 |
 | Z-295 | 2026-12-28 | F7.18, Claude Code | Niepilna. **Linia bazowa energii w teście L3 DDPM.** `test_eight_gaussians` liczy linię bazową z pięciu par po 512 punktów. Na GPU ziarno 2026 daje wyjątkowo niską linię bazową i energia EMA 0,131 przekracza próg 0,114, choć skupiska są poprawne, a 9 innych przebiegów przechodzi. Uśrednić linię bazową po większej próbie. To zmiana istniejącego testu. | przyjęta (właściciel, 2026-12-28, D-249) → F8.4 |
 | Z-296 | 2026-12-28 | F7.18, Claude Code | Niepilna. **Marker `slow` zamiast podziału plików.** Mediana zestawu CPU 122,85 s przy limicie 120 s. Sonda bezczynności pokazała 3,2–5,6 s bezczynności każdego procesu na końcu, więc podział długich plików nic nie da. Ok. 15 testów trwa ponad 1,5 s, razem ok. 10 s na wyniku. Oznaczyć je `slow`, zostawiając w szybkim zestawie co najmniej jeden przypadek każdego testu. | przyjęta (właściciel, 2026-12-28, D-249) → wdrożona w F8.0 |
+| Z-298 | 2026-12-28 | F8.1-C, Claude Code | Niepilna. **Docstring `nearest` w `ops.upsample`.** Dodać zdanie, że indeks floor(i·n/m) jest liczony dokładnie, a `F.interpolate` liczy go w float32 i dla niektórych par różni się o jeden piksel (pierwsza para 14 → 46). Bez zmiany kodu. Do najbliższego zadania, które zmienia `core/tensor/ops.py` (F8.3). | nowa |
+| Z-299 | 2026-12-28 | F8.1-C, Claude Code | Niepilna. **`_resize` w DeepLab bez interpolacji przy tym samym rozmiarze.** `deeplab.py:16` woła `ops.upsample` także, gdy rozmiar się nie zmienia (`DeepLabV3Plus` z `depth=2`). Wrócić do `return x` w tym przypadku: mniej pracy i brak NaN z 0·inf. Do F8.5 (optymalizacje poza rdzeniem). | nowa |

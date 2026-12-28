@@ -59,6 +59,29 @@ def test_tensor_foreign_byte_order(ops_backend, dtype, explicit):
     np.testing.assert_array_equal(actual.numpy(), expected)
 
 
+@pytest.mark.parametrize("data", ["array", "list", "scalar"])
+@pytest.mark.parametrize("dtype", [">f4", ">i8"])
+def test_tensor_foreign_byte_order_string(ops_backend, data, dtype):
+    from lunarlearn.core import Tensor
+
+    # The dtype may also arrive as a string, e.g. from a config file.
+    values = {"array": np.array([1, -7], dtype=dtype), "list": [1, -7], "scalar": -7}[data]
+    actual = Tensor(values, dtype=dtype)
+    assert actual.dtype.isnative
+    assert actual.dtype == np.dtype(dtype).newbyteorder("=")
+    np.testing.assert_array_equal(actual.numpy(), np.asarray(values, dtype=dtype))
+
+
+def test_complex_tensor_rejects_tracking_state(ops_backend):
+    from lunarlearn.core import Tensor
+
+    x = Tensor([1 + 2j, -3j], dtype="complex128")
+    with pytest.raises(ValueError, match="(?i)complex"):
+        x.load_state_dict({"data": np.array([5j, 6.0]), "requires_grad": True})
+    assert x.requires_grad is False
+    np.testing.assert_array_equal(x.numpy(), [1 + 2j, -3j])
+
+
 @pytest.mark.parametrize(
     "value,dtype,error",
     [(300, "uint8", OverflowError), (2**40, "int32", OverflowError), (1 + 2j, "float64", TypeError)],
