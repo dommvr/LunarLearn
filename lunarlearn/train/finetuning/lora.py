@@ -13,8 +13,14 @@ class LoRAParameter(Parameter):
 
     Add (alpha / rank) B A to param, with random A (rank, cols) and zero
     B (rows, rank). Defaults are rank 8, alpha 16 and keep_prob 1. Only
-    the low-rank input receives dropout. Invalid rank or keep probability
-    raises ValueError.
+    the low-rank input receives dropout. A non-matrix parameter, invalid
+    rank or invalid keep probability raises ValueError.
+
+    For (out, in) weights, random A projects the input and zero B produces
+    the output, as in Hu et al. For (in, out) weights in attention and
+    Dense(transpose_weight=True), x passes through zero B and then random A.
+    Both layouts preserve the initial output and give an update of rank at most r,
+    where r is the chosen rank.
     """
 
     def __init__(self, param: Parameter, rank: int = 8, alpha: float = 16.0, keep_prob: float = 1.0):
@@ -104,9 +110,16 @@ def apply_lora(
     """Freeze model and return it with LoRA factors for selected matrix names.
 
     Defaults target attention projections. Use ["W"] for Dense and Embedding.
-    Shared weights share factors. See LoRAParameter for rank, alpha and dropout.
+    Only two-dimensional parameters match, so normalization vectors and
+    convolution kernels are skipped. Shared weights share factors.
+    See LoRAParameter for rank, alpha and dropout.
     Raises RuntimeError before initialization and ValueError for repeated use,
     missing targets or branch dropout with weight normalization.
+
+    The base task head stays frozen even when it receives LoRA factors.
+    To train the full head, call model.<head>.unfreeze() on the base model.
+    A FreezeManager policy with freeze_until or unfreeze_at on a module
+    also unfreezes its base weights when the policy takes effect.
     """
     with _freeze_base(model, "LoRA"):
         weights = {}
@@ -114,7 +127,7 @@ def apply_lora(
         for module in model.modules():
             for attr in target_attributes:
                 param = getattr(module, attr, None)
-                if not isinstance(param, Parameter):
+                if not isinstance(param, Parameter) or len(param.shape) != 2:
                     continue
                 if isinstance(module, Dense) and module.weight_norm and keep_prob < 1:
                     raise ValueError("LoRA with weight_norm requires keep_prob=1 to normalize W + (alpha/rank) BA")

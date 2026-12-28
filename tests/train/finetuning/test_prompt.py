@@ -98,7 +98,6 @@ def prompted(lunar, request):
     return add_prompt(model, 2, 8), ids
 
 
-@pytest.mark.xfail(strict=True, reason="K-983")
 def test_prompt_generate(prompted):
     model, ids = prompted
     assert signature(model.generate) == signature(model.model.generate)
@@ -118,7 +117,6 @@ def test_prompt_generate(prompted):
     assert not np.array_equal(*results)
 
 
-@pytest.mark.xfail(strict=True, reason="K-983")
 def test_prompt_limit(prompted):
     model, ids = prompted
     with pytest.raises(ValueError, match="max_len"):
@@ -126,7 +124,6 @@ def test_prompt_limit(prompted):
 
 
 @pytest.mark.parametrize("generate", [True, False])
-@pytest.mark.xfail(strict=True, reason="K-983")
 def test_bypass_prompt(prompted, generate):
     model, ids = prompted
     with pytest.raises(RuntimeError, match="add_prompt"):

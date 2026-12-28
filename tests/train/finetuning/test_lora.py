@@ -291,7 +291,6 @@ def test_vector_rejected(lunar):
         LoRAParameter(Parameter(np.ones(8)), rank=2)
 
 
-@pytest.mark.xfail(strict=True, reason="K-982")
 def test_no_matching_matrix(lunar):
     norm = LayerNorm()
     norm(Tensor(np.ones((2, 8))))

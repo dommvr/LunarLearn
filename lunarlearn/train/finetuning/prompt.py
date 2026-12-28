@@ -8,6 +8,7 @@ from lunarlearn.nn.layers.base_layer import BaseLayer
 from lunarlearn.nn.layers.embedding import Embedding
 from lunarlearn.nn.module import Module
 from lunarlearn.nn.transformer.vit import VisionTransformer
+from lunarlearn.train.models.nlp._generation import _check_ids, _DecoderLM, _generate
 
 from ._common import _freeze_base
 
@@ -46,17 +47,19 @@ class _VisionPrompt(PromptEmbedding):
         return self._insert(self.layer(x), self.special_tokens)
 
 
-# Only the first call of a cached decoder needs prompt slots. Keep the
-# original IDs local to that call, outside the model and its checkpoints.
+# Mark every wrapper call locally, including steps that reuse cached prompts.
 _prompt_inputs = ContextVar("prompt_inputs", default=None)
 
 
 class _MaskedPrompt(PromptEmbedding):
     def forward(self, x):
         inputs = _prompt_inputs.get()
-        if inputs is None or inputs[0] is not x:
+        if inputs is None or inputs[0] is not self:
+            raise RuntimeError("Use the model returned by add_prompt for forward and generation.")
+        slots = inputs[1]
+        if not slots:
             return self.layer(x)
-        return super().forward(inputs[1])
+        return super().forward(x[:, slots:])
 
 
 class _PromptedModel(Module):
@@ -69,28 +72,76 @@ class _PromptedModel(Module):
         self.n_tokens = n_tokens
         self._finetuning_methods = model._finetuning_methods
 
-    def forward(self, input_ids, pad_idx=None, *args, **kwargs):
-        if kwargs.get("cache"):
-            return self.model(input_ids, pad_idx, *args, **kwargs)
+    def _reserve_slots(self, input_ids, pad_idx):
         padding = self.model.transformer.enc_embedding.padding_idx if pad_idx is None else pad_idx
         xp = backend.get_array_module(input_ids.data)
         slots = xp.full((input_ids.shape[0], self.n_tokens), int(padding == 0), dtype=input_ids.dtype)
-        padded = ops.concatenate([Tensor(slots, dtype=input_ids.dtype), input_ids], axis=1)
-        token = _prompt_inputs.set((padded, input_ids))
+        return ops.concatenate([Tensor(slots, dtype=input_ids.dtype), input_ids], axis=1)
+
+    def _call_model(self, input_ids, pad_idx, *args, **kwargs):
+        slots = 0 if kwargs.get("cache") else self.n_tokens
+        token = _prompt_inputs.set((self.model.transformer.enc_embedding, slots))
         try:
-            return self.model(padded, pad_idx, *args, **kwargs)
+            return self.model(input_ids, pad_idx, *args, **kwargs)
         finally:
             _prompt_inputs.reset(token)
+
+    def forward(self, input_ids, pad_idx=None, *args, **kwargs):
+        """Include prompt positions unless the cache already contains them."""
+        if not kwargs.get("cache"):
+            input_ids = self._reserve_slots(input_ids, pad_idx)
+        return self._call_model(input_ids, pad_idx, *args, **kwargs)
+
+    def generate(self, input_ids, max_new_tokens=50, temperature=1.0, top_k=None, top_p=1.0,
+                 do_sample=False, eos_id=None, pad_idx=None, use_cache=True, stream=False):
+        """Continue integer IDs (N, T) with the learned prompt.
+
+        By default take the largest logit and reuse cached keys and values.
+        Set use_cache=False to recompute the prefix. With do_sample=True,
+        sample from softmax(logits / temperature) filtered by top_k and
+        cumulative probability top_p. eos_id ends a row and pad_idx masks
+        padding and fills finished rows. All defaults match the decoder.
+        Return int64 IDs (N, T + new) or stream new columns (N, 1).
+        Invalid options, malformed IDs or T + n_tokens + max_new_tokens
+        exceeding max_len raise ValueError. Encoder models raise TypeError.
+        """
+        if not isinstance(self.model, _DecoderLM):
+            raise TypeError("Prompted generation requires a decoder such as GPT-2 or LLaMA.")
+        input_ids = _check_ids(input_ids)
+        # Include the slots in the decoder's length check and cache offsets.
+        first = self._reserve_slots(input_ids, pad_idx).numpy()
+
+        def step(tokens, prefix, cache):
+            output = self._call_model(tokens[:, prefix:], pad_idx, cache=cache, use_cache=use_cache)
+            if use_cache:
+                logits, _, cache = output
+                return logits, cache
+            return output, None
+
+        result = _generate(self.model, step, input_ids, first, max_new_tokens=max_new_tokens,
+                           temperature=temperature, top_k=top_k, top_p=top_p, do_sample=do_sample,
+                           eos_id=eos_id, pad_idx=pad_idx, stream=stream)
+        # Streams already contain only generated tokens.
+        return result if stream else result[:, self.n_tokens:]
 
 
 def add_prompt(model, n_tokens, d_model):
     """Freeze model and return a model training n_tokens vectors of width d_model.
 
-    Use the returned wrapper for GPT-2 and BERT. Their masks and positions
+    Use the returned wrapper for GPT-2, LLaMA and BERT. Their masks and positions
     include all n_tokens and their token logits have shape (N, n_tokens + T, V).
+    In BERT, NSP and CLS pooling read the first prompt vector at position
+    zero, as in PEFT. Decoder generate() counts prompts against max_len
+    but omits their slots from returned IDs. Bypassing the wrapper raises
+    RuntimeError at the embedding.
     ViT inserts prompts after the special tokens and keeps (N, K) logits.
     Raises RuntimeError before initialization or ValueError for repeated
     use, invalid dimensions or a missing embedding.
+
+    VPT trains the task head alongside the prompts. Here it stays frozen.
+    To train the full head, call model.<head>.unfreeze() on the base model.
+    A FreezeManager policy with freeze_until or unfreeze_at on a module
+    also unfreezes its base weights when the policy takes effect.
     """
     with _freeze_base(model, "Prompt"):
         for name, module in model.named_modules():

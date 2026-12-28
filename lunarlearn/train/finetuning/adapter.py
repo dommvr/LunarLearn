@@ -55,6 +55,12 @@ def add_adapter(
     Target names match whole path components at the end of a path. See
     Adapter for widths and dropout. Raises RuntimeError for lazy weights
     and ValueError for repeated application or no matching layer.
+
+    Houlsby et al. train LayerNorm and the task head alongside serial
+    adapters. Here both stay frozen and the adapters run in parallel.
+    To train the full head, call model.<head>.unfreeze() on the base model.
+    A FreezeManager policy with freeze_until or unfreeze_at on a module
+    also unfreezes its base weights when the policy takes effect.
     """
     with _freeze_base(model, "Adapter"):
         replacements = []

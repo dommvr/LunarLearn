@@ -266,7 +266,6 @@ def test_mode_is_kept(lunar, method, training):
 
 
 @pytest.mark.parametrize("kind", ["gpt", "llama", "bert", "vit", "resnet"])
-@pytest.mark.xfail(strict=True, reason="K-982")
 def test_lora_matrix_weights(lunar, kind):
     model, x = _build(kind), _input(kind)
     model.eval()
