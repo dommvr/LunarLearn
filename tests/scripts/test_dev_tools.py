@@ -226,6 +226,7 @@ def test_check_notices_edits_during_the_run(repo, capsys):
     assert "files changed during the run" in capsys.readouterr().out
 
 
+@pytest.mark.slow
 def test_check_ruff_counts_only_new_problems(repo, tmp_path, capsys):
     pytest.importorskip("ruff")
     runner = check.Check(sys.executable, make_dir(tmp_path / "out"))

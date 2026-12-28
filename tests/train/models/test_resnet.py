@@ -262,7 +262,9 @@ class _TorchResNet(nn.Module):
         return self.fc(self.blocks(self.stem(x)).mean((2, 3)))
 
 
-@pytest.mark.parametrize("name", KINDS)
+@pytest.mark.parametrize("name", [
+    "basic", "bottleneck", pytest.param("resnext", marks=pytest.mark.slow), "basic-no-stem",
+])
 def test_three_sgd_steps(lunar, name):
     model = _small(name)
     x = image(3, 3, SIZES[name], SIZES[name])

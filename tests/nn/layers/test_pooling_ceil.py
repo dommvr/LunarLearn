@@ -63,7 +63,13 @@ def _check(cls, k, s, p, shape, dtype=None, layer=None):
     assert_close_torch(x.grad, ref.grad)
 
 
-@pytest.mark.parametrize("cls", LAYERS)
+@pytest.mark.parametrize("ops_backend, cls", [
+    ("cpu", MaxPool1D),
+    pytest.param("cpu", AveragePool1D, marks=pytest.mark.slow),
+    pytest.param("cpu", MaxPool2D, marks=pytest.mark.slow),
+    pytest.param("cpu", AveragePool2D, marks=pytest.mark.slow),
+    *(pytest.param("gpu", cls, marks=pytest.mark.gpu) for cls in LAYERS),
+], indirect=["ops_backend"])
 def test_matches_torch(ops_backend, cls):
     checked = partial = dropped = 0
     for k, s, p in GEOMETRY:

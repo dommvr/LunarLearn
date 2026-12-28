@@ -265,7 +265,9 @@ def test_mode_is_kept(lunar, method, training):
     assert {m.training for m in model.modules()} == {training}
 
 
-@pytest.mark.parametrize("kind", ["gpt", "llama", "bert", "vit", "resnet"])
+@pytest.mark.parametrize("kind", [
+    "gpt", "llama", "bert", "vit", pytest.param("resnet", marks=pytest.mark.slow),
+])
 def test_lora_matrix_weights(lunar, kind):
     model, x = _build(kind), _input(kind)
     model.eval()

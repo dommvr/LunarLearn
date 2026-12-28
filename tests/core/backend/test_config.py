@@ -354,6 +354,7 @@ def test_import_has_no_stdout(tmp_path, config):
     assert result.stdout == ""
 
 
+@pytest.mark.slow
 def test_import_applies_config_seed_once(tmp_path):
     (tmp_path / "lunar_config.yaml").write_text("seed: 17\n", encoding="utf-8")
 
@@ -429,6 +430,7 @@ def test_gpu_import_is_silent_and_starts_with_config_seed(tmp_path):
     assert result.stdout == ""
 
 
+@pytest.mark.slow
 def test_packages_and_cpu_backend_work_without_cupy(tmp_path):
     result = _run(
         f"""
