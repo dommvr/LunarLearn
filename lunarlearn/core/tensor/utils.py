@@ -1522,16 +1522,19 @@ def im2col_transpose_grad_from_dout_2d(dout, input_shape, kernel_size, s, output
     return _im2col_transpose_grad(dout, input_shape, kernel_size, s, padding, dilation, groups=1)
 
 
-def _linear_resize(x, axis, size, scale, align_corners, *, backward=False):
-    """Apply one axis of bilinear interpolation or its transpose."""
+def _linear_resize(x, axis, size, scale, align_corners, *, length=None, backward=False):
+    """Interpolate one axis from size to length, or apply the transpose in backward."""
     xp = backend.get_array_module(x)
-    length = size * scale
+    if length is None:
+        length = size * scale
     positions = xp.arange(length, dtype=xp.float64)
     if align_corners:
+        # A single output samples the first input pixel (position zero).
         positions *= (size - 1) / max(length - 1, 1)
     else:
-        # Half-pixel centers extend the edge pixels beyond the image.
-        positions = xp.clip((positions + 0.5) / scale - 0.5, 0, size - 1)
+        # Keep division by the integer scale bitwise identical to the original path.
+        centers = (positions + 0.5) / scale if scale is not None else (positions + 0.5) * size / length
+        positions = xp.clip(centers - 0.5, 0, size - 1)
     left = positions.astype(xp.int64)
     right = xp.minimum(left + 1, size - 1)
     weight = (positions - left).astype(xp.result_type(x.dtype, xp.float32))
@@ -1548,31 +1551,55 @@ def _linear_resize(x, axis, size, scale, align_corners, *, backward=False):
     return xp.moveaxis(result, -1, axis)
 
 
-def upsample(x, scale_factor, mode, align_corners):
-    """Enlarge the two spatial axes of a channels-first array.
+def _nearest_indices(xp, source, size):
+    """Broadcast two index vectors to a grid with source index floor(i * n / m)."""
+    rows = xp.arange(size[0]) * source[0] // size[0]
+    cols = xp.arange(size[1]) * source[1] // size[1]
+    return rows[:, None], cols
+
+
+def upsample(x, scale_factor=None, mode="bilinear", align_corners=True, size=None):
+    """Resize the two spatial axes of a channels-first array.
 
     Args:
         x (ndarray): Input of shape (N, C, H, W).
-        scale_factor (int): Positive integer multiplier for both axes.
-        mode (str): 'nearest' or 'bilinear'.
-        align_corners (bool): Match corner pixel centers in bilinear mode.
+        scale_factor (int, optional): Positive integer multiplier for both axes.
+            Defaults to 2 when size is omitted.
+        mode (str): 'nearest' or 'bilinear' (default).
+        align_corners (bool): Match corner pixel centers in bilinear mode (default True).
+        size (pair of int, optional): Positive output height and width instead of a scale.
 
     Returns:
-        ndarray: Shape (N, C, H * scale_factor, W * scale_factor).
+        ndarray: Shape (N, C, *size) or (N, C, H * scale_factor, W * scale_factor).
 
     Raises:
-        ValueError: If the mode or scale factor is invalid.
+        ValueError: For invalid mode, scale or size, or when both size and scale are given.
     """
     xp = backend.get_array_module(x)
-    # True is an int in Python, but as a scale it is more likely a misplaced align_corners.
-    if isinstance(scale_factor, bool) or not isinstance(scale_factor, (int, np.integer)) or scale_factor < 1:
+    height = width = None
+    if size is not None:
+        if scale_factor is not None:
+            raise ValueError("Specify either size or scale_factor, not both.")
+        if not isinstance(size, (tuple, list)) or len(size) != 2 or any(
+            isinstance(n, bool) or not isinstance(n, (int, np.integer)) or n < 1 for n in size
+        ):
+            raise ValueError(f"size must contain two positive integers, got {size!r}")
+        if min(x.shape[2:]) < 1:
+            raise ValueError(f"Cannot resize empty spatial axes, got shape {x.shape}")
+        height, width = map(int, size)
+    elif scale_factor is None:
+        scale_factor = 2
+    elif isinstance(scale_factor, bool) or not isinstance(scale_factor, (int, np.integer)) or scale_factor < 1:
         raise ValueError(f"scale_factor must be a positive integer, got {scale_factor!r}")
     if mode == "nearest":
+        if size is not None:
+            rows, cols = _nearest_indices(xp, x.shape[2:], (height, width))
+            return x[..., rows, cols]
         data = xp.repeat(x, scale_factor, axis=2)
         return xp.repeat(data, scale_factor, axis=3)
     if mode == "bilinear":
-        data = _linear_resize(x, 2, x.shape[2], scale_factor, align_corners)
-        return _linear_resize(data, 3, x.shape[3], scale_factor, align_corners)
+        data = _linear_resize(x, 2, x.shape[2], scale_factor, align_corners, length=height)
+        return _linear_resize(data, 3, x.shape[3], scale_factor, align_corners, length=width)
     raise ValueError(f"mode must be 'bilinear' or 'nearest', got {mode!r}")
 
 class RecurrentDropout:

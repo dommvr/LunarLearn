@@ -4606,20 +4606,25 @@ def avg_pool2d(a: Tensor, pool_size: int, strides: int, padding: int) -> Tensor:
     """
     return dispatch_amp("avg_pool2d", _avg_pool2d_impl, a, pool_size, strides, padding)
 
-def _upsample_impl(a: Tensor, scale_factor: int = 2, mode: str = "bilinear", align_corners: bool = True) -> Tensor:
-    from lunarlearn.core.tensor.utils import _linear_resize, upsample
+def _upsample_impl(a: Tensor, scale_factor=None, mode="bilinear", align_corners=True, size=None) -> Tensor:
+    from lunarlearn.core.tensor.utils import _linear_resize, _nearest_indices, upsample
     a = ensure_tensor(a)
     if a.ndim != 4:
         raise ValueError(f"upsample expects shape (B, C, H, W), got {a.shape}")
 
     B, C, H, W = a.shape
-    data = upsample(a.data, scale_factor, mode, align_corners)
+    if scale_factor is None and size is None:
+        scale_factor = 2
+    data = upsample(a.data, scale_factor, mode, align_corners, size)
+    # Capture the actual dimensions so later changes to a size list cannot affect backward.
+    height, width = data.shape[2:]
     out = Tensor._from_result(data, a.dtype)
     out.is_leaf = False
     out.grad_fn = "upsample"
 
     out._upsample_config = {
         "scale_factor": scale_factor,
+        "size": (height, width),
         "mode": mode,
         "align_corners": align_corners,
         "in_shape": a.shape
@@ -4629,37 +4634,52 @@ def _upsample_impl(a: Tensor, scale_factor: int = 2, mode: str = "bilinear", ali
         if grad_out is None or not a.requires_grad:
             return
 
-        if mode == "nearest":
+        if mode == "nearest" and scale_factor is None:
+            xp = _array_module(a)
+            rows, cols = _nearest_indices(xp, (H, W), (height, width))
+            # Several output pixels can map to the same input pixel.
+            grad = xp.zeros(a.shape, dtype=_scatter_sum_dtype(grad_out.dtype))
+            xp.add.at(grad, (..., rows, cols), grad_out)
+            grad = grad.astype(grad_out.dtype, copy=False)
+        elif mode == "nearest":
             # Sum both repetition axes before either one disappears.
             grad = grad_out.reshape(B, C, H, scale_factor, W, scale_factor).sum(axis=(3, 5))
         else:
             # Transpose the two interpolation steps in reverse order.
-            grad = _linear_resize(grad_out, 3, W, scale_factor, align_corners, backward=True)
-            grad = _linear_resize(grad, 2, H, scale_factor, align_corners, backward=True)
+            grad = _linear_resize(grad_out, 3, W, scale_factor, align_corners, length=width, backward=True)
+            grad = _linear_resize(grad, 2, H, scale_factor, align_corners, length=height, backward=True)
         a._accumulate_grad(grad)
 
     _record_backward(out, _backward, a)
     return _apply_activation_hooks(out, a)
 
-def upsample(a: Tensor, scale_factor: int = 2, mode: str = "bilinear", align_corners: bool = True) -> Tensor:
-    """Upsample a batch of images along height and width.
+def upsample(a: Tensor, scale_factor: int | None = None, mode: str = "bilinear",
+             align_corners: bool = True, size: tuple[int, int] | None = None) -> Tensor:
+    """Resize a batch of images along height and width.
+
+    On each axis of length n resized to m, nearest uses floor(i * n / m).
+    Its backward sums all gradients mapped to the same input. Bilinear
+    interpolation distributes gradients with the same weights as in forward.
 
     Args:
         a (Tensor): Input of shape (N, C, H, W).
-        scale_factor (int): Positive integer multiplier, default 2. True is not accepted as 1.
-        mode (str): 'nearest' repeats pixels. 'bilinear' (default) interpolates
+        scale_factor (int, optional): Positive integer multiplier, default 2 if size is omitted.
+        mode (str): 'nearest' selects pixels. 'bilinear' (default) interpolates
             linearly along each spatial axis.
         align_corners (bool): In bilinear mode, map output index i to
-            i * (input_size - 1) / (output_size - 1) when True (default).
-            Otherwise use (i + 0.5) / scale_factor - 0.5 with edge replication.
+            i * (n - 1) / (m - 1) when True (default), or zero if m = 1.
+            Otherwise use (i + 0.5) * n / m - 0.5 with edge replication.
+        size (pair of int, optional): Positive output height and width.
 
     Returns:
-        Tensor: Shape (N, C, H * scale_factor, W * scale_factor).
+        Tensor: Shape (N, C, *size) or (N, C, H * scale_factor, W * scale_factor).
 
     Raises:
-        ValueError: If the input rank, mode or scale factor is invalid.
+        ValueError: For invalid rank, mode, scale or size, or if both scale and
+            size are given. Booleans are not valid dimensions or multipliers.
     """
-    return dispatch_amp("upsample", _upsample_impl, a, scale_factor=scale_factor, mode=mode, align_corners=align_corners)
+    return dispatch_amp("upsample", _upsample_impl, a, scale_factor=scale_factor,
+                        mode=mode, align_corners=align_corners, size=size)
 
 def _multinomial_impl(probs: Tensor, num_samples: int = 1) -> Tensor:
     probs = ensure_tensor(probs)
