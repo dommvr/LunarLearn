@@ -574,6 +574,7 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 | F8.5 | N | Optymalizacje, każda w osobnym commicie: `LAMB` i `AdaNorm` bez odczytu hosta, drzewa z `sample_weight` na GPU, k-means++ bez odczytu hosta, `DBSCAN` na CPU | istniejące testy, `compare.py` | Z-180, Z-211, Z-218, Z-227, Z-299 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F8.6 | T+N | Loadery tekstu: 20 Newsgroups (i IMDB, jeśli zysk podobny) czytane z archiwum, kolejność plików niezależna od systemu | teksty, etykiety i podział jak przed zmianą, odwrócone `os.listdir` | K-913, Z-253 | Codex · high |
 | F8.7 | [PLAN] P + E | Kernele CUDA: krok Adama, LayerNorm i BatchNorm, im2col i col2im dla 3×3 i depthwise, fuzje operacji (rotary, GELU, Swish i SwiGLU), ReLU i softmax jako przykłady (D-026) | wersja CuPy, torch, `scripts/benchmark.py`, `nsys` | Z-170, Z-184, Z-278 | P: Claude Code · xhigh; E: Codex · xhigh, pod RTX 4090; C: Claude Code · xhigh po każdej sesji |
+| F8.7a | S | Krótsza kontrola końcowa: `check.py affected` uruchamia testy zależne od zmiany, a przy zmianie rdzenia i w razie wątpliwości komplet. Nowe reguły w AGENTS.md (D-260) | mapa „plik testów → wykonane moduły” z pełnego przebiegu, historia commitów | — | Codex · high, C: Claude Code · high |
 | F8.8 | F | Trening Faster R-CNN: `targets=`, dobór próbek RPN i głowicy, straty, L3 na syntetycznych kształtach (D-204) | wzory z publikacji, ręczne ramki, pętla torch dla strat | — | Codex · high, C: Claude Code · high |
 | F8.9 | T+N | Kary aktywacji wewnątrz segmentu `checkpoint` (D-136 pkt 1, wariant (b)) | przebieg bez `checkpoint` | Z-157 | Codex · xhigh, C: Claude Code · high |
 | F8.10 | [PLAN] P + E | Pochodne 2. rzędu: `create_graph` w backward i gradient gradientu (D-008) | `torch.autograd.grad(create_graph=True)`, różnice skończone gradientu w float64 | K-014 | P: Claude Code · xhigh; E: Codex · xhigh; C: Claude Code · xhigh |
@@ -584,6 +585,7 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 | F8.15 | R | Punkt kontrolny F8 → rozpisanie F9 | | | Claude Code · xhigh, pod RTX 4090 |
 
 **Zależności:** F8.0 pierwsze (krótszy STATUS.md i zestaw CPU w limicie). F8.1 → F8.3 (oba zmieniają rdzeń, F8.3 po małym T+N). F8.4 → F8.4a → F8.5 (F8.4a i F8.5 zmieniają `DBSCAN` i drzewa, najpierw poprawność, potem pomiar szybkości). F8.2, F8.4 i F8.6 nie zależą od siebie ani od F8.3. Wszystkie idą przed F8.7, żeby punkt odniesienia kerneli mierzył kod po wszystkich zmianach `core/` poza pochodnymi. F8.3 → F8.7 E (krok z zamrożonym trzonem bez backwardu trzonu). Etap P zadania F8.7 może powstać wcześniej.
+F8.7a → F8.8 (pierwsze zadanie, które może skorzystać). F8.7a zmienia tylko skrypty, ich testy i reguły, więc może też wejść między sesje F8.7, ale ich nie blokuje i nie zmienia ich weryfikacji (D-259).
 F8.8 wymaga F7.15a (wykonane) i nie potrzebuje pochodnych 2. rzędu. F8.9 → F8.10 (oba zmieniają `checkpoint` i backward). F8.10 → F8.11 i F8.12. F8.13 jest niezależne, ale po F8.10, bo reguła STE w `fake_quantize_4bit` korzysta z silnika backward. F8.7 i F8.10 → F8.14 (najcięższy trening przykładów na kodzie po kernelach). F8.15 ostatnie.
 
 **Kryterium ukończenia fazy:** K z tabeli są zamknięte. Pochodne 2. rzędu zgadzają się z `torch.autograd.grad(create_graph=True)` dla operacji z zakresu planu F8.10, a `Jacobian`, `HessianTrace`, `Contractive`, WGAN-GP i R1 nie zgłaszają `NotImplementedError` i mają test wobec wyroczni.
@@ -702,6 +704,14 @@ Wymaga F1.8 (przełączanie CPU/GPU) i benchmarku z F4. Każdy krok mierzy `scri
   (`cupy.ElementwiseKernel`, w razie potrzeby `cupy.RawKernel`). Bez nowych zależności, a import bez CuPy ma działać.
 - *Gotowe, gdy:* testy `gpu` porównują forward i backward każdego kernela i każdej fuzji z wersją podstawową i PyTorchem
   (float32 i float64), a `examples/` ma skrypt porównujący czasy CuPy → `cupy.fuse` → własny kernel.
+
+**F8.7a — krótsza kontrola końcowa** (D-260). Zadanie S. `check.py full` uruchamia ok. 22 tys. testów CPU i 13 tys. GPU (639 s z `--sequential` na i5-4460 i GTX 1060) także wtedy, gdy zmiana dotyczy jednego modelu, a wynik większości testów nie może się zmienić. Nowe polecenie `python scripts/check.py affected --base <commit>` wybiera testy z importów:
+- *Zmiana* to różnica między `--base` (ostatni commit przed zadaniem) a drzewem roboczym, razem z plikami niezacommitowanymi i nowymi. `--base` jest wymagane, bo samo HEAD pominęłoby commity pośrednie zadania.
+- *Wybór:* pliki testów, które bezpośrednio albo pośrednio (przez inne moduły lub pomocniki testów) importują zmieniony moduł, oraz zmienione pliki testów. Dla nich testy CPU, wolne CPU i GPU bez `slow`. `from pakiet import Nazwa` prowadzi przez `__init__.py` do modułu, który definiuje `Nazwa`, bo inaczej zbiorcze `__init__.py` wskazałyby prawie wszystko. Importy wewnątrz funkcji też się liczą.
+- *Zawsze:* testy całego repo (`tests/test_*.py`), testy zależne od importu, którego nie da się ustalić statycznie (np. `import_module`, `subprocess`), ruff oraz samo zebranie wszystkich testów, które wykrywa kolizje nazw plików i błędy importu.
+- *Komplet zamiast wyboru:* zmiana w `core/`, `amp/`, `Trainer`, wspólnych klasach bazowych, `conftest.py`, `tests/helpers`, `pyproject.toml`, konfiguracji lub samych narzędziach wyboru, plik usunięty albo przeniesiony, plik lub import, którego skrypt nie rozumie, oraz wybór obejmujący większość testów. Skrypt podaje powód. Pomyłka może więc wydłużyć kontrolę, ale nie może po cichu pominąć testów.
+- *Granice:* przegląd C, punkt kontrolny R i kontrola przed merge do `main` zawsze uruchamiają `check.py full`. Przyjęty koszt: błąd pominięty przez wybór wychodzi dopiero wtedy.
+- *Gotowe, gdy:* wybór zawiera wszystkie testy z mapy wykonanych modułów, a na zmianach z historii czas zadań poza rdzeniem spada co najmniej o połowę. Bez takiego zysku reguły zostają bez zmian.
 
 **F8.8 — trening Faster R-CNN** (D-204). Z fazy F7: trening Faster R-CNN (dobór próbek RPN i głowicy, straty, `targets=`), który F7.15 zostawia jako `NotImplementedError`. Wymaga F7.15a (wykonane). Strata głowicy na wylosowanych ramkach (128 na obraz w publikacji), bo gradient `RoIAlign` z 1000 ramek i `sampling_ratio=2` zajmuje prawie 3 GB (F7.15N-C).
 Nie potrzebuje pochodnych 2. rzędu. L3: trening na `make_shapes_detection` z progiem mAP ustalonym w zadaniu na kilku ziarnach, najwyżej ok. 60 s na CPU albo GTX 1060 w teście `slow`.
@@ -1344,6 +1354,53 @@ Weryfikacja na GTX 1060 (D-259). Sesja E jej nie robiła, więc zrób ją tutaj,
 - Krok wolniejszy o ponad 3% albo test, który pada tylko na GTX 1060: zapisz K i propozycję Z, nie naprawiaj.
 ```
 
+#### F8.7a — krótsza kontrola końcowa (S)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F8.7a (typ S — skrypty i reguły testowania, D-260). Nie zmieniaj kodu biblioteki ani istniejących testów poza tests/scripts. Dwa commity.
+Przeczytaj opis F8.7a w docs/PLAN.md §4 (obowiązuje w całości), AGENTS.md §4.2, §5 i §7, w docs/STATUS.md D-191, D-195, D-197, D-202, D-259 i D-260 oraz całe scripts/check.py, scripts/devtools.py i tests/scripts/test_dev_tools.py.
+
+COMMIT 1 — `check.py affected`.
+1. Analiza importów w osobnym module w scripts/, tylko biblioteka standardowa (`ast`), bez importowania `lunarlearn`. Uruchamianie testów, ruff, blokady i kody wyjścia zostają wspólne z `quick` i `full`.
+2. Opcje: `--base <commit>` (wymagane), `--list` (tylko wypisz wybór, bez testów), `--sequential` jak w `full`. Wynik podaje liczbę wybranych plików testów z wszystkich, a przy komplecie powód. Kod 3 zachowuje znaczenie: niewykonane testy GPU to nie sukces.
+   Gdy wybrane pliki nie mają testów `gpu` albo `slow`, to nie jest błąd, ale skrypt to wypisuje.
+3. Testy w tests/scripts na małym sztucznym pakiecie w `tmp_path`: import przez `__init__.py` (także przez dwa poziomy i z `as`), względny, wewnątrz funkcji, `import *`, `import pakiet` z użyciem atrybutu, zależność pośrednia i przez pomocnik testów, cykl importów, zmieniony `__init__.py`,
+   plik nowy, niezacommitowany, usunięty i przeniesiony, każdy powód kompletu, zmiana samych dokumentów.
+4. Sprawdzenie na prawdziwym repo, skryptem w katalogu tymczasowym poza repo:
+   a) Kompletność. Uruchom raz szybkie i wolne testy CPU oraz raz testy GPU bez slow z wtyczką pytest, która przez `sys.monitoring` (Python 3.12, zdarzenie `PY_START`) zapisuje dla każdego pliku testów moduły `lunarlearn`, których funkcje się wykonały. Kod modułu wykonany przy samym imporcie pomiń.
+      Dla każdego modułu wybór po jego zmianie musi zawierać wszystkie pliki testów, które go wykonały. Każdy brak to błąd analizy: popraw regułę ogólną, nie dopisuj wyjątku dla pliku. Testy z podprocesami są poza mapą, więc muszą być na liście „zawsze”.
+   b) Zysk. Dla co najmniej 10 zadań z F6–F8 (np. F7.14, loader, model zoo, `ml`, tokenizer, warstwa, optymalizator) podaj liczbę wybranych plików i czas policzony z czasów plików z pełnego przebiegu. Dwa z nich uruchom naprawdę.
+   Punkt stopu: jeśli w zadaniach poza rdzeniem mediana czasu nie spada co najmniej o połowę, nie rób commita 2. Zapisz wyniki i propozycję Z w STATUS.md i zgłoś to właścicielowi.
+5. Kontrola czułości (`mutate.py` na tests/scripts): pominięte importy w funkcjach, pominięta zależność pośrednia, `__init__.py` nierozwinięty do modułu, nieznany import bez kompletu, pominięte pliki niezacommitowane, usunięty plik bez kompletu.
+Weryfikacja: `python scripts/check.py quick tests/scripts --slow` (D-202) i jeden `check.py full`, bo zmienia się samo narzędzie. Commit: "F8.7a: run only the tests a change can affect".
+
+COMMIT 2 — reguły. Zmień tylko fragmenty o kontroli końcowej:
+1. AGENTS.md §4.2 i §7 pkt 1: zadania N, T, T+N, F i S kończy `check.py affected --base <ostatni commit przed zadaniem>` raz, na ostatecznym kodzie. Skrypt sam przechodzi na komplet, agent nie zawęża wyboru ręcznie.
+   `check.py full` obowiązuje w przeglądach C, punktach kontrolnych R, przed merge do `main` i przed każdym commitem z kodem w `core/`, `amp/` i `Trainer`. D-197 i D-202 zostają. Gdy skrypt zawiedzie, uruchom `full`.
+2. docs/PLAN.md: szablony §5.1, §5.2, §5.3 i §5.8 oraz wstęp „Faza F8” w §6. Szablony §5.4 i §5.5 oraz prompty F8.7-E i F8.7-C zostają bez zmian.
+3. STATUS.md §1, wiersz „Testy”: podaj wynik ostatniej kontroli oraz osobno wynik i commit ostatniego `check.py full`, żeby przegląd wiedział, od kiedy komplet nie był uruchamiany.
+4. STATUS.md: tabela czasów przed i po (karta, procesor, wersja kodu), wynik kompletności i decyzja w dzienniku.
+Commit: "F8.7a: end tasks with the affected tests".
+```
+
+##### F8.7a-C — przegląd krzyżowy (zalecany)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F8.7a na gałęzi rework: `check.py affected` i nowe reguły testowania. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F8” w §6, opis F8.7a w §4 i prompt F8.7a.
+Zakres: commity z `git log --oneline --grep="^F8.7a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Pominięte testy: na kopii poza repo zepsuj po jednej funkcji w co najmniej 6 modułach z różnych pakietów i uruchom komplet testów CPU. Każdy plik z porażką musi być w wyborze `affected --list` dla tego modułu. To najważniejszy punkt.
+2. Przypadki spoza listy autora: nowy eksport w `__init__.py`, import pod `TYPE_CHECKING`, rejestry klas po nazwie, zmiana tylko w teście, `--base` równe HEAD i nieistniejące, zmiana z innego katalogu roboczego.
+3. Czy każda niepewność kończy się kompletem z podanym powodem, a kod 0 nigdy nie oznacza niewykonanych testów.
+4. Czy AGENTS.md, szablony w docs/PLAN.md i STATUS.md mówią to samo i czy D-195, D-197, D-202 i D-259 nie są z nimi sprzeczne.
+```
+
 #### F8.8 — trening Faster R-CNN (F)
 
 **Agent · effort:** Codex · high
@@ -1823,3 +1880,4 @@ Commit: "W{n}: ...".
 | 2026-12-29 | F8.4-C: Z-301, Z-302 i Z-303. Nowe F8.4a (T+N) między F8.4 a F8.5: cele y w drzewach i lasach, `DBSCAN` (K-1000), `MinMaxScaler` na GPU (K-1001), typ AMP w `LogisticRegression` (K-1002). Porównanie EMA z bieżącymi wagami DDPM (K-999) w F8.15. | Właściciel przyjął otwarte propozycje (D-255). F8.4a idzie przed F8.5, bo oba zadania zmieniają `DBSCAN` i drzewa, a pomiar szybkości ma dotyczyć poprawnego kodu. |
 | 2026-12-29 | F8.7: do zakresu doszły fuzje operacji (rotary, GELU, Swish i SwiGLU, warunkowo skalowanie, maska i softmax w attention). GELU przeniesione z przykładów dydaktycznych. Sugerowany podział: 5 sesji i warunkowa szósta zamiast 4. | Polecenie właściciela. Plan łączył kroki tylko wewnątrz pojedynczych operacji, a sonda na GTX 1060 pokazała wyraźny zysk z łączenia sąsiednich. |
 | 2026-12-29 | F8.7: prompty E i C dzielą weryfikację. Pełne testy GPU i A/B na GTX 1060 robi przegląd C, a sesja E uruchamia końcowe testy CPU równolegle z podem. | D-259. Sesja 1 trwała 73 min, z czego 45 min zajęły pełne kontrole i A/B na GTX 1060. |
+| 2026-12-29 | Nowe F8.7a (S) przed F8.8: `check.py affected` i reguły krótszej kontroli końcowej, z przeglądem C. Reguły zmienią się dopiero po sprawdzeniu, że wybór nie pomija testów i daje zysk. | Polecenie właściciela (D-260). Pełna kontrola trwa ok. 8–11 min także przy zmianie jednego modelu. |
