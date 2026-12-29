@@ -206,3 +206,78 @@ def test_affected_runs(repo, monkeypatch, capsys, case):
         assert result == check.INCOMPLETE and "GPU TESTS DID NOT RUN" in out
     else:
         assert result == check.FAILED and "collection fails" in out
+
+
+@pytest.mark.parametrize("path", [
+    "lunarlearn/nn/loss/loss.py", "lunarlearn/train/callbacks/callback.py", "lunarlearn/train/metrics/basemetric.py",
+    "lunarlearn/data/dataloader/datasets.py", "lunarlearn/nn/layers/recurrent_base.py", "examples/demo.py",
+])
+def test_every_shared_name_and_example_needs_the_full_suite(tree, path):
+    write(tree, path)
+    files, total, reason = affected.select({path})
+    assert len(files) == total == 10 and path in reason
+
+
+def test_ambiguous_module_needs_the_full_suite(tree):
+    write(tree, "lunarlearn/pkg/inner.py")
+    files, total, reason = affected.select({LEAF})
+    assert len(files) == total == 10 and "ambiguous" in reason
+
+
+def test_initializer_that_exports_from_another_package(tree):
+    """The definition lies outside the package, so only the export itself leads to the initializer."""
+    initializer = "lunarlearn/facade/__init__.py"
+    write(tree, initializer, "from lunarlearn.pkg.inner.leaf import Value")
+    write(tree, TEST, "from lunarlearn.facade import Value")
+    assert affected.select({initializer}) == ({ROOT, TEST}, 11, None)
+    # A new export must not hide the users of the old one.
+    write(tree, initializer, "from lunarlearn.pkg.inner.leaf import Value\nAdded = 1")
+    assert affected.select({initializer}) == ({ROOT, TEST}, 11, None)
+
+
+@pytest.mark.parametrize("source", [
+    "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from lunarlearn.pkg import Public",
+    "from examples import demo",
+], ids=["type-checking", "example"])
+def test_indirect_ways_to_a_module(tree, source):
+    write(tree, "examples/demo.py", "from lunarlearn.pkg import Public")
+    write(tree, TEST, source)
+    assert affected.select({LEAF}) == ({ROOT, TEST}, 11, None)
+
+
+def test_committed_move_seen_from_another_directory(repo, monkeypatch):
+    """Git pairs a committed move into one rename, which would hide the old path."""
+    write(repo, LEAF, "class Value:\n    pass\n" * 5)
+    commit(repo)
+    (repo / LEAF).rename(repo / "lunarlearn/new.py")
+    commit(repo)
+    monkeypatch.chdir(repo.parent)
+    assert affected.changes("HEAD^") == {LEAF, "lunarlearn/new.py"}
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_affected_requests_every_suite(repo, monkeypatch, shared):
+    """Selected files go to all three suites. A full run uses normal discovery and accepts no empty suite."""
+    suites, locks = [], []
+
+    def suite(self, name, marker, paths=(), workers=1, extra=(), optional=False):
+        suites.append((marker, list(paths), optional))
+        self.codes.append(check.OK)
+
+    running = devtools.running
+
+    def record(tool, conflicts):
+        locks.append((tool, conflicts))
+        return running(tool, ())
+
+    monkeypatch.setattr(check.Check, "suite", suite)
+    monkeypatch.setattr(check.Check, "ruff", lambda self: None)
+    monkeypatch.setattr(devtools, "running", record)
+    monkeypatch.setattr(devtools, "run_logged", lambda *args, **kwargs: 0)
+    monkeypatch.setattr(devtools, "find_python", lambda: sys.executable)
+    monkeypatch.setattr(devtools, "output_dir", lambda tool: repo.parent)
+    write(repo, "lunarlearn/core/new.py" if shared else TEST, "x = 1")
+    assert check.main(["affected", "--base", "HEAD", "--sequential"]) == check.OK
+    paths = [] if shared else [ROOT, TEST]
+    assert suites == [(marker, paths, not shared) for marker in (check.FAST, check.SLOW, check.GPU)]
+    assert locks == [("check full", ("compare", "mutate"))]
