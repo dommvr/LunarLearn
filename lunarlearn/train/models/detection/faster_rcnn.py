@@ -324,7 +324,8 @@ class FasterRCNN(Module):
     Boxes use xyxy pixel coordinates from 0 to W horizontally and 0 to H
     vertically. Fixed limits are a minimum score of 0.05, per-class NMS
     at 0.5 IoU and at most 100 detections per image.
-    Training adds ground truth to the proposals, then draws up to 128
+    Training keeps up to 1000 proposals per image after NMS by default
+    (2000 in Ren et al., 2015). It adds ground truth, then draws up to 128
     regions per image, including at most 32 positives (IoU >= 0.5).
     Sampling uses NumPy without replacement, seeded by backend.set_seed.
     Gradients do not pass through proposal or detection selection
@@ -372,6 +373,7 @@ class FasterRCNN(Module):
         xyxy boxes (M, 4) and integer labels (M,) in [1, num_classes).
         NumPy, CuPy and Tensor inputs are accepted, including M = 0.
         Missing or invalid annotations, sizes or NaN scores raise ValueError.
+        Training with the RPN in evaluation mode also raises ValueError.
 
         Return four equally weighted scalars: loss_objectness (binary CE),
         loss_classifier (CE), loss_rpn_box_reg and loss_box_reg (Smooth L1
@@ -394,6 +396,11 @@ class FasterRCNN(Module):
         ):
             raise ValueError(f"Expected {batch} image sizes inside {(h, w)}, got {image_shapes}")
         if self.training:
+            if not self.rpn.training:
+                raise ValueError(
+                    "FasterRCNN is training but rpn is in eval mode. Call model.rpn.train() "
+                    "to compute proposal losses and use frozen to freeze weights."
+                )
             targets = _training_targets(targets, image_shapes, self.num_classes)
         features = self.backbone(images)
         if self.training:

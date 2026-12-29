@@ -367,7 +367,6 @@ def test_training_requires_targets(lunar):
 
 
 @pytest.mark.parametrize("batch", [1, 2])
-@pytest.mark.xfail(strict=True, reason="K-1007")
 def test_training_requires_rpn_train_mode(lunar, batch):
     model = known_detector()
     model.train()

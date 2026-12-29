@@ -405,7 +405,6 @@ def _filter_small_boxes(boxes, min_size):
     return xp.where((ws >= min_size) & (hs >= min_size))[0]
 
 
-# F8: proposal matching and RCNN losses below are unverified training code.
 def _training_targets(targets, shapes, num_classes=None):
     """Validate one annotation per image and detach it on the host."""
     if not isinstance(targets, (list, tuple)) or len(targets) != len(shapes):
