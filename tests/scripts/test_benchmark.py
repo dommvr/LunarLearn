@@ -7,6 +7,21 @@ import pytest
 from scripts import benchmark
 
 
+@pytest.mark.parametrize("args, expected", [([], "on"), (["--kernels", "off"], "off")])
+def test_kernel_selection_applies_to_measurement_and_json(lunar, tmp_path, monkeypatch, args, expected):
+    seen = []
+
+    def measure(*args):
+        seen.append(benchmark.backend.CUSTOM_KERNELS)
+        return []
+
+    monkeypatch.setattr(benchmark, "run_ops", measure)
+    path = tmp_path / "kernels.json"
+    benchmark.main(["--quick", "--suite", "ops", "--output", str(path), *args])
+    assert seen == [expected == "on"]
+    assert json.loads(path.read_text(encoding="utf-8"))["settings"]["kernels"] == expected
+
+
 def test_quick_mode_writes_complete_json(lunar, tmp_path):
     output = tmp_path / "bench.json"
     benchmark.main(["--quick", "--output", str(output)])

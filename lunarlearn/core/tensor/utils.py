@@ -292,22 +292,22 @@ def _replay_rng(recorded):
         np.random.set_state(current_state)
 
 def _backend_settings():
-    """Capture the device and precision fields managed by _BackendScope."""
+    """Capture the device, precision and kernel choice for recomputation."""
     return (
         backend.xp, backend.USING, backend.DTYPE, backend.C_DTYPE,
-        backend.GLOBAL_DTYPE, backend.MIXED_PRECISION,
+        backend.GLOBAL_DTYPE, backend.MIXED_PRECISION, backend.CUSTOM_KERNELS,
     )
 
 def _set_backend_settings(settings):
     """Restore the fields directly so switching scopes cannot consume a pending seed."""
     (
         backend.xp, backend.USING, backend.DTYPE, backend.C_DTYPE,
-        backend.GLOBAL_DTYPE, backend.MIXED_PRECISION,
+        backend.GLOBAL_DTYPE, backend.MIXED_PRECISION, backend.CUSTOM_KERNELS,
     ) = settings
 
 @contextmanager
 def _replay_backend(settings):
-    """Use the forward device and precision only while recomputing the segment."""
+    """Restore forward settings only while recomputing the segment."""
     previous = _backend_settings()
     try:
         _set_backend_settings(settings)
@@ -374,7 +374,7 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
 
     The gradient is correct only if recomputation repeats the forward pass. For y = x * r
     with a random r, dy/dx = r, so a new draw would give the derivative of another function.
-    Recomputation uses the device, precision and `autocast` settings of the forward pass,
+    Recomputation uses the device, precision, kernel and `autocast` settings of the forward pass,
     wherever `backward()` is called. Draws from `np.random` are repeated
     from a saved state. Draws from `cupy.random` are copied to host memory, e.g. 8 bytes per
     element of a dropout mask. Recording starts when LunarLearn first uses the GPU, including

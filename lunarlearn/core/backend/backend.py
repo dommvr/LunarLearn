@@ -48,6 +48,7 @@ USING = "cpu"                  # "cpu" | "gpu"
 SEED = CONFIG.get("seed", 997)
 _CUPY_SEED_PENDING = False
 _gpu_recorders = ContextVar("gpu_recorders", default=())
+CUSTOM_KERNELS = True
 
 # Dtypes
 DTYPE = _np.float32            # master/FP32
@@ -500,8 +501,37 @@ def apply_config(config: dict) -> None:
 
 
 # ===========================
-# Autograd guards
+# Kernel selection and autograd guards
 # ===========================
+def set_custom_kernels(enabled: bool):
+    """Choose whether supported GPU operations may use custom kernels.
+
+    Args:
+        enabled (bool): False selects the standard CuPy implementation.
+            CPU operations always use NumPy.
+    """
+    global CUSTOM_KERNELS
+    CUSTOM_KERNELS = bool(enabled)
+
+
+@contextmanager
+def custom_kernels(enabled: bool = True):
+    """Temporarily select GPU kernels and restore the previous setting on exit.
+
+    Args:
+        enabled (bool): Allow custom kernels where available. Defaults to True.
+
+    Yields:
+        None. The setting is shared by all threads.
+    """
+    previous = CUSTOM_KERNELS
+    set_custom_kernels(enabled)
+    try:
+        yield
+    finally:
+        set_custom_kernels(previous)
+
+
 def is_grad_enabled() -> bool:
     """Return whether autograd recording is enabled."""
     return AUTOGRAD_ENABLED

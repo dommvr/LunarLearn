@@ -959,6 +959,8 @@ def parse_args(argv=None):
     parser.add_argument("--device", choices=("cpu", "gpu"), action="append",
                         help="Device to measure; repeat for both. Defaults to CPU, and GPU when available.")
     parser.add_argument("--suite", choices=("all", "models", "ops"), default="all")
+    parser.add_argument("--kernels", choices=("on", "off"), default="on",
+                        help="Allow custom GPU kernels (default on) or use standard CuPy.")
     parser.add_argument("--models", nargs="+", choices=sorted(MODELS), default=list(DEFAULT_MODELS),
                         help="Models to measure. m3l is a larger GPT that runs only on request.")
     parser.add_argument("--ops", nargs="+", choices=[*OPS, "adam"], default=None,
@@ -1015,10 +1017,15 @@ def _amp_modes(device, choice):
 def main(argv=None):
     """Run the selected measurements and write one JSON document."""
     args = parse_args(argv)
+    with backend.custom_kernels(args.kernels == "on"):
+        return _measure(args)
+
+
+def _measure(args):
     started = time.perf_counter()
     document = describe_run(args.device)
     document["settings"] = {key: getattr(args, key) for key in (
-        "suite", "models", "ops", "amp", "steps", "warmup", "repeats", "quick", "profile", "casts", "tokens")}
+        "suite", "models", "ops", "amp", "kernels", "steps", "warmup", "repeats", "quick", "profile", "casts", "tokens")}
 
     if args.profile:
         document["models"] = [
