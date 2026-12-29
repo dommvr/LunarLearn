@@ -694,7 +694,6 @@ def test_gradient_check_nonfinite_loss(offset):
 
 
 @pytest.mark.parametrize("freeze", ["module", "weight", "layer"])
-@pytest.mark.xfail("freeze != 'layer'", strict=True, reason="K-997")
 def test_gradient_check_freezing(monkeypatch, freeze):
     first, last = Dense(1), Dense(1)
     model = Sequential(first, last)
