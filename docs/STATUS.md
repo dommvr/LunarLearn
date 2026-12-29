@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-30 — F8.9, kary aktywacji w `checkpoint` oraz K-1007 i K-1008. Następne zadanie F8.7 E, sesja 2 (pod RTX 4090) albo F8.9-C.
+Ostatnia aktualizacja: 2026-12-30 — przegląd F8.9-C (K-1009, K-1010, Z-309). Następne zadanie F8.7 E, sesja 2 (pod RTX 4090) albo F8.10 P.
 
 ---
 
@@ -14,9 +14,9 @@ Ostatnia aktualizacja: 2026-12-30 — F8.9, kary aktywacji w `checkpoint` oraz K
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F8 — rdzeń, wydajność i pochodne 2. rzędu** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9, F7 w F7.18) |
-| Następne zadanie | **F8.7 E, sesja 2**, kroki 4a, 5 i 6 (poprawki kernela Adama, LayerNorm i BatchNorm, Codex · xhigh, pod RTX 4090), potem F8.7-C (D-257). Bez poda **F8.9-C** (Claude Code · high), potem F8.10 P (Claude Code · xhigh). F8.9 zamyka K-1007 i K-1008 z przeglądu F8.8-C (D-266). Przegląd F8.7a-C zrobiony (D-263). Z-306 zrobiona (D-264). Plan `docs/plans/F8.7.md` w realizacji. Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
+| Następne zadanie | **F8.7 E, sesja 2**, kroki 4a, 5 i 6 (poprawki kernela Adama, LayerNorm i BatchNorm, Codex · xhigh, pod RTX 4090), potem F8.7-C (D-257). Bez poda **F8.10 P** (Claude Code · xhigh). Przegląd F8.9-C zrobiony, K-1009 i K-1010 czekają na decyzję (Z-309). F8.9 zamyka K-1007 i K-1008 z przeglądu F8.8-C (D-266). Przegląd F8.7a-C zrobiony (D-263). Z-306 zrobiona (D-264). Plan `docs/plans/F8.7.md` w realizacji. Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. F7.18 (2026-12-28, Claude Code): pod `at5qi4reg1v37a` na tym samym wolumenie, host AMD EPYC 7352 (2,3 GHz, `nproc` 13), więc kroki zależne od hosta 2,2–2,5× wolniejsze niż na wcześniejszych podach z Ryzen 9 7950X (Z-294). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | **Ostatnia kontrola i ostatni komplet** F8.9, commit z tym wpisem (`226852c + uncommitted changes`), `check.py full`, Intel Core i5-4460 i GTX 1060. CPU 21 884, wolne CPU 157, GPU 13 251 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 407 s, CPU równolegle z GPU. |
+| Testy | **Ostatnia kontrola i ostatni komplet** F8.9-C, commit z tym wpisem (`84092a2 + uncommitted changes`), `check.py full`, Intel Core i5-4460 i GTX 1060. CPU 21 890, wolne CPU 157, GPU 13 253 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 434 s, CPU równolegle z GPU. |
 
 ### F8.9 — kary aktywacji w `checkpoint` i tryb RPN (2026-12-29–30)
 
@@ -47,6 +47,39 @@ Codex, CPU Intel Core i5-4460, GPU GTX 1060, bez poda. Poziomy modułów i publi
 | M1 | 14,58 → 14,59 | — |
 | M2 | 10,23 → 10,23 | — |
 | M3 | 6,358 → 6,437 | — |
+
+### Przegląd F8.9-C
+
+Claude Code, 2026-12-30, zakres `ed38e9f`–`84092a2` (4 commity Codexa, bez stopki). Intel Core i5-4460 i GTX 1060, bez poda. **Gradienty i wartości kar są poprawne.** Jedna uwaga średnia (K-1009) i jedna drobna (K-1010), obie dotyczą przypadków spoza testów autora.
+
+- **Każda kara w segmencie.** `Activity` (l1, l2), `Noise` (oba tryby), `ActivationHook` i `FisherLogit` (mean, sum) wobec przebiegu bez `checkpoint`, float64, CPU i GTX 1060, tolerancja względna 1e-10. Osiem układów: Dense (także z wejściem bez gradientu), Conv2D, RNN, Dropout, BatchNorm1D, kara na bloku i w środku, wspólna warstwa wołana cztery razy przez granicę zagnieżdżenia. Kary miały różne wagi w stracie. Wszystko zgodne. `Contractive` dalej zgłasza `NotImplementedError` i nie zostawia kary.
+- **`Trainer`, `LRFinder`, `GAN.step`.** Te same kary, float32, na GTX 1060 z AMP. Historia i wagi jak bez `checkpoint` (różnica najwyżej 8e-9). Karę w historii zapisuje tylko `LRFinder`, raz. `Trainer` i `GAN.step` podają stratę bez kary (kontrakt sprzed F8.9), a raz policzoną karę potwierdzają wagi.
+- **Szum na GPU w `Trainer`.** Z leniwym `CheckpointBlock` losowania różnią się od przebiegu bez niego, bo wstępna inicjalizacja nadaje CuPy nowe ziarno (D-140). Forward i rekalkulacja mają ten sam szum. Po wcześniejszej inicjalizacji różnica wag wynosi 0. To nie jest błąd.
+- **Pamięć** (tabela). Segment z karą trzyma po forwardzie tyle co bez kary.
+- **RPN, zakres, opisy.** Poprawka K-1007 działa przed policzeniem cech. Diff testów w obu naprawach to tylko usunięte markery xfail. Publiczne podpisy bez zmian, opisy commitów poprawne. Osobnych optymalizacji nie było, pomiaru zgodności bitowej autora nie powtarzano.
+- **Czułość.** `mutate.py`, 16 uszkodzeń na testach autora: 9 detected, w tym wszystkie z promptu. Pozostałych 7 i 2 dodatkowe wykrywają nowe testy (9/9).
+
+Pamięć w MiB, osiem warstw Dense(64) w jednym segmencie, partia 4096, float64. CPU przez tracemalloc, GPU przez zajętość puli CuPy.
+
+| Kara | Po forwardzie, `checkpoint`, CPU / GPU | Po forwardzie, bez, CPU / GPU | Szczyt backward CPU, `checkpoint` / bez |
+|---|---|---|---|
+| brak | 2,29 / 2,00 | 80,6 / 80,3 | 88,8 / 86,8 |
+| `Activity` l2 | 2,30 / 2,00 | 96,6 / 96,3 | 120,7 / 116,6 |
+| `Noise` additive | 2,30 / 2,00 | 128,6 / 128,3 | 152,7 / 148,6 |
+| `Noise` consistency | 2,31 / 2,00 | 223,2 / 222,8 | 249,5 / 247,4 |
+| `ActivationHook` | 2,30 / 2,00 | 112,6 / 112,3 | 136,7 / 132,6 |
+| `FisherLogit` | 2,31 / 2,00 | 112,9 / 112,5 | 137,0 / 134,9 |
+
+Na GPU losowania `Noise` zostają dodatkowo w pamięci hosta do backward, jak maski dropout (opisane w docstringu `checkpoint`).
+
+| Dopisany test | Wykrywane uszkodzenia |
+|---|---|
+| `test_utils.py::test_checkpoint_discarded_nested_output` | wejścia odrzuconego wyniku wewnętrznego segmentu pominięte, zależności kar pominięte |
+| `test_utils.py::test_checkpoint_constant_results_with_penalty` | stała kara albo wynik bool włączone do grafu, wejścia dopisane przy stałej karze |
+| `test_utils.py::test_checkpoint_rejects_changed_penalties` | brak kontroli, czy rekalkulacja odtworzyła te same kary |
+| `test_activity_regularizers.py::test_later_penalty_on_an_earlier_layer` | kara dodana po forwardzie wzięta za karę innej warstwy |
+| `test_lr_finder.py::test_checkpointed_penalty_in_history` | kara w historii dwa razy |
+| `test_activity_penalties.py::test_checkpointed_penalties` | rekalkulacja D liczy karę wstrzymaną w aktualizacji G |
 
 ### F8.8 — trening Faster R-CNN (2026-12-29)
 
@@ -1222,6 +1255,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- F8.9, kary aktywacji, `84092a2` (`226852c + uncommitted changes`), `check.py full`, Intel Core i5-4460 i GTX 1060. CPU 21 884, wolne CPU 157, GPU 13 251 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 407 s.
 - F8.9, Faster R-CNN, `4f352f6` (`ed38e9f + uncommitted changes`), `check.py full`, Intel Core i5-4460 i GTX 1060. CPU 21 880, wolne CPU 157, GPU 13 244 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 446 s.
 - F8.8-C, `7cee2c4` (`9316ae3 + uncommitted changes`, tylko nowe testy i dokumenty), `check.py full`, Intel Core i5-4460 i GTX 1060. CPU 21 878, wolne CPU 157, GPU 13 244 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 414 s, CPU równolegle z GPU.
 
@@ -1804,6 +1838,8 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-1006 | naprawione w Z-306 (commit z tym wpisem) | `scripts/check.py` (`Check.ruff`) | F8.7a-C, drobne. Ruff w `affected` porównuje z HEAD, nie z `--base`. Problem z commita pośredniego daje „0 more than HEAD” i kod 0 (sprawdzone na kopii z zacommitowanym F401). |
 | K-1007 | naprawione (F8.9, `4f352f6`) | `train/models/detection/faster_rcnn.py:118,400` | F8.8-C, CPU i GTX 1060, drobne. `model.train()` i `model.rpn.eval()` (np. RPN wyłączone przy dotrenowaniu głowicy): RPN zwraca wtedy samą listę propozycji, a `FasterRCNN.forward` rozpakowuje parę. Objaw: `ValueError: not enough values to unpack` dla jednego obrazu, a dla dwóch mylący błąd `np.concatenate` o liczbie wymiarów. Zamrażanie przez `frozen` (D-203) nie zmienia trybu, więc go to nie dotyczy. Teraz przed liczeniem cech `ValueError` wskazuje `model.rpn.train()` i `frozen`. |
 | K-1008 | naprawione (F8.9, `4f352f6`) | `train/models/detection/utils.py:408`, `faster_rcnn.py` (docstring `FasterRCNN`) | F8.8-C, tekst. Komentarz „proposal matching and RCNN losses below are unverified training code” jest nieaktualny od F8.8. Docstring nie mówi, że trening używa 1000 propozycji po NMS, a publikacja 2000. Komentarz usunięto, docstring uzupełniono. |
+| K-1009 | otwarte (Z-309) | `core/tensor/utils.py:484–487` (`checkpoint`) | F8.9-C, CPU i GTX 1060, średnie. Segment zwraca krotkę, a żadne wejście nie wymaga gradientu, np. `checkpoint(rnn, x, return_state=True)` na danych (RNN, LSTM, GRU). Objaw: wynik ma `requires_grad=False`, więc wagi segmentu nie dostają gradientu, a kara aktywacji nie trafia na listę. Bez błędu. Przyczyna: `TypeError` zależy tylko od argumentów, a nie od wag i zebranych kar. Brak gradientu wag istniał przed F8.9, ale warstwa z karą zgłaszała wtedy `NotImplementedError`. |
+| K-1010 | otwarte (Z-309) | `core/tensor/utils.py:361` (`_checkpoint_forward`) | F8.9-C, CPU i GTX 1060, drobne. Funkcja `ActivationHook` zwraca liczbę zamiast `Tensor` (np. `0.0`, gdy nie ma czego karać): w segmencie `AttributeError: 'float' object has no attribute 'requires_grad'`, bez `checkpoint` działa. Docstring wymaga `Tensor`, więc wystarczy czytelny błąd albo zamiana liczby na stały `Tensor`. |
 
 Dodatkowo ruff zgłasza 13× F841 (nieużywane zmienne, stan F3.27) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1867,3 +1903,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-306 | 2026-12-29 | F8.7a-C, Claude Code | **pilna** (przed F8.8, pierwszym zadaniem z `affected`). **Domknąć ciche przypadki `check.py affected`**, jedno małe S (tylko `scripts/` i `tests/scripts/`, D-202). (1) K-1004: brak różnicy wobec `--base` to kod 2 z podpowiedzią, żeby podać commit sprzed zadania; za zgodą właściciela zmienić `test_affected_runs[empty markers]`. (2) K-1005: teksty zaczynające się od `lunarlearn.` i łańcuchy atrybutów traktować jak importy, `pkgutil`, `os.system`, `exec` i `rglob` jak ładowanie dynamiczne, a import nazwy z pakietu wiązać też z modułami, które jego `__init__.py` importuje dla rejestru. Po zmianie sprawdzić, czy wybór nie urósł. (3) K-1006: Ruff wobec `--base`. (4) Dopisać w D-195 „zmienione przez D-263” i wyjątek `tests/scripts/` w opisie F8.7a w PLAN.md §4. | przyjęta (właściciel, 2026-12-29, D-264) → zrobione |
 | Z-307 | 2026-12-29 | F8.7a-C, Claude Code | **K-984 z nowym dowodem.** W osobnym małym S odtworzyć kod 120 (wiele równoległych startów `run_logged` z wątków) i dopiero po potwierdzeniu przyczyny poprawić `scripts/devtools.py`, np. blokadą wokół `Popen`. Nie zwiększać limitów czasu, bo to nie one zawodzą. | proponowana |
 | Z-308 | 2026-12-29 | F8.8-C, Claude Code | **K-1007 i K-1008** jako dopisek do najbliższego zadania w `train/models/` albo jedno małe T+N. K-1007: gdy `rpn.training` różni się od `model.training`, zgłosić czytelny `ValueError` albo liczyć straty RPN według trybu całego modelu. K-1008: usunąć komentarz i dopisać odstępstwo do docstringu. Nie blokuje F8.9. | przyjęta (właściciel, 2026-12-29, D-266) → F8.9, zrealizowana (`4f352f6`) |
+| Z-309 | 2026-12-30 | F8.9-C, Claude Code | **K-1009 i K-1010** jako jedno małe T+N w `core/tensor/utils.py`, najlepiej przed F8.10 E, które zmienia ten sam kod. K-1009: `TypeError` dla wyniku innego niż `Tensor`, także gdy zebrano kary albo tensory w wyniku zależą od wag. K-1010: kara niebędąca `Tensor` jako stały `Tensor` w `BaseLayer.__call__` albo `TypeError` z nazwą warstwy. Nie blokuje F8.10 P. | nowa |

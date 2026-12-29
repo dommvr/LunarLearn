@@ -4,8 +4,9 @@ import numpy as np
 import pytest
 
 from lunarlearn.core import Tensor
+from lunarlearn.nn.container import Sequential
 from lunarlearn.nn.gans import GAN
-from lunarlearn.nn.layers import Dense
+from lunarlearn.nn.layers import CheckpointBlock, Dense
 from lunarlearn.nn.optim.optimizers import SGD
 from lunarlearn.nn.regularizers import Activity
 from tests.helpers import assert_close_torch, to_torch
@@ -64,6 +65,31 @@ def test_penalized_sgd(lunar, roles, d_steps):
         for net, twin in [(gan.G, gen), (gan.D, disc)]:
             for p, q in zip(net.parameters(), twin.parameters(), strict=True):
                 assert_close_torch(p, q.reshape(p.shape), atol=1e-11, rtol=1e-11)
+
+
+def test_checkpointed_penalties(lunar):
+    """D runs inside a checkpoint also in the update of G, which must ignore its penalty."""
+    gan, gen, disc = _build()
+    gan.G, gan.D = (Sequential(CheckpointBlock(net)) for net in (gan.G, gan.D))
+    real = Tensor(np.random.randn(5, 2))
+    x = to_torch(real)
+    for seed in range(2):
+        np.random.seed(seed)
+        losses = gan.step(real, 3)
+        np.random.seed(seed)
+        r, f = disc(x), disc(gen(to_torch(np.random.randn(5, 3))).detach())
+        d_loss, _ = _reference("vanilla", r, f)
+        _sgd(disc, d_loss + _penalty("D", "GD", r, f))
+        fake = gen(to_torch(np.random.randn(5, 3)))
+        _, g_loss = _reference("vanilla", disc(x), disc(fake))
+        _sgd(gen, g_loss + _penalty("G", "GD", fake))
+        assert losses == pytest.approx(
+            {"d_loss": d_loss.item(), "g_loss": g_loss.item()}, abs=1e-11, rel=1e-11
+        )
+        for net, twin in [(gan.G, gen), (gan.D, disc)]:
+            for p, q in zip(net.parameters(), twin.parameters(), strict=True):
+                assert_close_torch(p, q.reshape(p.shape), atol=1e-11, rtol=1e-11)
+        assert _pending(gan) == (0, 0)
 
 
 def _pending(gan):

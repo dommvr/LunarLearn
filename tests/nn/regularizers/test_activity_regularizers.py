@@ -749,6 +749,24 @@ def test_penalty_added_after_a_nested_checkpoint_forward(kind):
     assert net.hidden.pop_activity_penalties() == []
 
 
+def test_later_penalty_on_an_earlier_layer():
+    """A penalty added after forward is ignored, also in front of one that belongs to the loss."""
+    from lunarlearn.core.tensor import checkpoint
+
+    net = _Net()
+    net.out.activity_regularizer = _INSIDE["l2"]()
+    x = net.data(1)[0]
+    out = checkpoint(net.model, Tensor(x))
+    penalty, = net.model.pop_activity_penalties()
+    net.hidden.activity_regularizer = _INSIDE["l1"]()
+    (out.sum() + penalty).backward()
+    params = net.torch_params()
+    expected = net.head(params, net.layer(params, to_torch(x)))
+    (expected.sum() + 0.5 * expected.square().mean()).backward()
+    for p, ref in zip(net.params, params, strict=True):
+        assert_close_torch(p.grad, ref.grad, **_EXACT)
+
+
 @pytest.mark.parametrize("kind", ["l1", "consistency", "hook"])
 @pytest.mark.parametrize("structure", ["block", "nested"])
 def test_penalty_inside_checkpoint_trainer(without_gc, structure, kind):

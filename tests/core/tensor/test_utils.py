@@ -703,6 +703,86 @@ def test_checkpoint_penalty_branch(lunar, ops_backend):
     assert layer.pop_activity_penalties() == []
 
 
+def test_checkpoint_discarded_nested_output(lunar, ops_backend):
+    """The inner output is unused, but its penalty shares a node with all inputs of the inner segment."""
+    from lunarlearn.core.tensor import checkpoint
+    from lunarlearn.nn.layers import Dense
+    from lunarlearn.nn.regularizers import Activity
+
+    layer = Dense(1, bias=False)
+    layer.initialize((1,))
+    layer.W.data.fill(3)
+    layer.activity_regularizer = Activity(0.5, mode="l2")
+    x = lunar.Tensor([[2.]], requires_grad=True)
+    unused = lunar.Tensor([[5.]], requires_grad=True)
+
+    def inner(v):
+        layer(v)
+        return v * unused
+
+    def segment(v):
+        checkpoint(inner, v)
+        return v * v
+
+    out = checkpoint(segment, x)
+    penalty, = layer.pop_activity_penalties()
+    # L = x^2 + 3 * (w*x)^2 / 2, so dL/dx = 2x + 3 w^2 x and dL/dw = 3 w x^2.
+    (out.sum() + 3 * penalty).backward()
+    assert x.grad.item() == 58 and layer.W.grad.item() == 36
+    assert unused.grad is None or unused.grad.item() == 0
+
+
+def test_checkpoint_constant_results_with_penalty(lunar, ops_backend):
+    """A constant penalty or output stays outside the graph of the other result."""
+    from lunarlearn.core.tensor import checkpoint
+    from lunarlearn.nn.layers import Dense
+    from lunarlearn.nn.regularizers import ActivationHook, Activity
+
+    layer = Dense(1, bias=False)
+    layer.initialize((1,))
+    layer.W.data.fill(3)
+    x = lunar.Tensor([[2.]], requires_grad=True)
+
+    layer.activity_regularizer = ActivationHook(lambda A: A.detach().sum())
+    out = checkpoint(lambda v: checkpoint(layer, v) * v, x)
+    penalty, = layer.pop_activity_penalties()
+    assert penalty.item() == 6 and not penalty.requires_grad
+    (out.sum() + penalty).backward()  # y = w x^2
+    assert x.grad.item() == 12 and layer.W.grad.item() == 4
+
+    # Neither the discarded output nor its constant penalty reaches the loss.
+    layer.W.grad = x.grad = None
+    out = checkpoint(lambda v: (checkpoint(layer, v), v * v)[1], x)
+    penalty, = layer.pop_activity_penalties()
+    (out.sum() + penalty).backward()
+    assert x.grad.item() == 4 and layer.W.grad is None
+
+    layer.activity_regularizer = Activity(0.5, mode="l2")
+    layer.W.grad = x.grad = None
+    mask = checkpoint(lambda v: layer(v) > 0, x)
+    penalty, = layer.pop_activity_penalties()
+    assert mask.dtype == bool and mask.data.all() and not mask.requires_grad
+    penalty.backward()  # p = (w x)^2 / 2
+    assert x.grad.item() == 18 and layer.W.grad.item() == 12
+
+
+def test_checkpoint_rejects_changed_penalties(lunar):
+    """Without the forward's penalty in the replay its gradient would be missing."""
+    from lunarlearn.core.tensor import checkpoint
+    from lunarlearn.nn.layers import Dense
+    from lunarlearn.nn.regularizers import Activity
+
+    layer = Dense(1)
+    layer.initialize((1,))
+    layer.activity_regularizer = Activity(0.5)
+    checkpoint(layer, lunar.Tensor([[2.]]))
+    penalty, = layer.pop_activity_penalties()
+    layer.eval()
+    with pytest.raises(RuntimeError, match="activity penalties"):
+        penalty.backward()
+    assert layer.W.grad is None
+
+
 def test_checkpoint_trains_parameter_initialized_during_forward(lunar):
     from lunarlearn.core.tensor import checkpoint
 
