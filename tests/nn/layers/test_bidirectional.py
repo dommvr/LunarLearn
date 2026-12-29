@@ -112,6 +112,31 @@ def test_bidirectional_gradients(ops_backend, cls, sequences, explicit, dense_gr
     _check_bidirectional(cls, sequences, explicit, dense_gru)
 
 
+@pytest.mark.parametrize("cls", LAYERS)
+@pytest.mark.parametrize("bias,explicit", [(True, False), (False, True)])
+def test_bias_independent_of_initial_state(lunar, cls, bias, explicit):
+    """Cover the bias and initial state pairs that test_bidirectional_gradients leaves out."""
+    layer = cls(4, return_sequences=True, bidirectional=True, bias=bias, zero_bias=False)
+    layer.initialize((5, 3))
+    cells = (layer.cell, layer.cell_reverse)
+    params = [{k: to_torch(v, requires_grad=True) for k, v in cell.named_parameters()} for cell in cells]
+    x = _random(2, 5, 3)
+    initial = [_random(2, 2, 4) for _ in range(2 if cls is LSTM else 1)] if explicit else []
+    refs = [to_torch(t, requires_grad=True) for t in (x, *initial)]
+    state = ref_state = None
+    if explicit:
+        state, ref_state = (tuple(initial), tuple(refs[1:])) if cls is LSTM else (initial[0], refs[1])
+    y, final = layer(x, initial_state=state, return_state=True)
+    expected, end = _oracle(cls, params, refs[0], ref_state, bias, dense_gru=cls is GRU)
+    _compare_and_backward((y, *_tuple(final)), (expected, *_tuple(end)), mixed=False)
+    for value, ref in zip((x, *initial), refs, strict=True):
+        assert_close_torch(value.grad, ref.grad)
+    for cell, p in zip(cells, params, strict=True):
+        assert any(name.startswith(("b", "ub")) for name in p) == bias
+        for name, value in cell.named_parameters():
+            assert_close_torch(value.grad, p[name].grad)
+
+
 @pytest.mark.gpu
 @pytest.mark.parametrize("ops_backend", ["gpu"], indirect=True)
 def test_bidirectional_amp(ops_backend, monkeypatch):
