@@ -633,10 +633,8 @@ def test_noise_and_fisher_penalty_values_in_module_order(mode):
 # =====================================================================
 # 9. Penalties inside a checkpointed segment (K-637, D-136 point 1)
 # =====================================================================
-# The forward pass of checkpoint runs without gradients and recomputation
-# happens during backward, so a penalty inside the segment is unsupported
-# until F8 (D-008). Training forwards with gradients raise before the layer's
-# forward. Evaluation, explicit no_grad() and recomputation add no penalty.
+# The public loss uses the scalar from forward. Only its derivative is
+# recomputed during backward, including for stochastic penalties.
 
 _INSIDE = {
     "l1": lambda: reg.Activity(0.5, mode="l1"),
@@ -670,43 +668,61 @@ def _torch_output(net, x):
     return net.head(params, net.layer(params, to_torch(x)))
 
 
-def _assert_unsupported(info, layer="Dense"):
-    # D-136 point 1: the layer class, the F8 reference and the workaround.
-    message = str(info.value)
-    assert layer in message
-    assert "F8" in message
-    assert "CheckpointBlock" in message
+def _penalized_step(run, net, *, use_amp=False):
+    """Use one batch and return the unscaled loss and all gradients before unscaling."""
+    x = Tensor(net.data(1)[0], requires_grad=True)
+    backend.set_seed(_NOISE_SEED)
+    with amp.autocast(enabled=use_amp):
+        out = run(x)
+        penalty, = net.model.pop_activity_penalties()
+    loss = ops.mean(out ** 2) + penalty
+    scaled = amp.scale_loss(loss)
+    if use_amp:
+        assert scaled.item() == 16 * loss.item()
+        assert penalty.dtype == np.float32
+    scaled.backward()
+    assert net.model.pop_activity_penalties() == []
+    return (out.data, penalty.data, loss.data, x.grad, *(p.grad for p in net.params),
+            backend.xp.random.random(3))
 
 
 @pytest.mark.parametrize("kind", list(_INSIDE))
 @pytest.mark.parametrize("structure", ["block", "nested", "function"])
-def test_penalty_inside_checkpoint_raises(structure, kind):
-    net = _Net()
-    net.hidden.activity_regularizer = _INSIDE[kind]()
-    run = _segment(net, structure)
-    weights = [p.data.copy() for p in net.params]
-    with pytest.raises(NotImplementedError) as info:
-        run(Tensor(net.data(1)[0]))
-    _assert_unsupported(info)
-    assert net.out.pop_activity_penalties() == net.hidden.pop_activity_penalties() == []
-    for p, before in zip(net.params, weights, strict=True):
+@pytest.mark.xfail(strict=True, reason="K-637", raises=NotImplementedError)
+def test_penalty_inside_checkpoint(structure, kind):
+    expected, actual = _Net(), _Net()
+    expected.hidden.activity_regularizer = _INSIDE[kind]()
+    actual.hidden.activity_regularizer = _INSIDE[kind]()
+    reference = _penalized_step(expected.model, expected)
+    result = _penalized_step(_segment(actual, structure), actual)
+    for value, ref in zip(result, reference, strict=True):
+        np.testing.assert_allclose(value, ref, **_EXACT)
+    for p, before in zip(actual.params, actual.initial, strict=True):
         np.testing.assert_array_equal(p.data, before)
 
 
-def test_penalty_inside_checkpoint_raises_before_lazy_forward():
+@pytest.mark.xfail(strict=True, reason="K-637", raises=NotImplementedError)
+def test_penalty_inside_checkpoint_lazy_forward():
     from lunarlearn.core.tensor import checkpoint
 
-    # The error precedes the layer's forward, so a lazy layer stays uninitialized.
     layer = Dense(3, activation="tanh")
     layer.activity_regularizer = reg.Activity(0.5)
-    with pytest.raises(NotImplementedError) as info:
-        checkpoint(layer, Tensor(np.ones((2, 2))))
-    _assert_unsupported(info)
-    assert layer.W is None and not layer.is_initialized()
+    x = np.ones((2, 2))
+    checkpoint(layer, Tensor(x))
+    penalty, = layer.pop_activity_penalties()
+    penalty.backward()
+    w = to_torch(layer.W.data, requires_grad=True)
+    b = to_torch(layer.b.data, requires_grad=True)
+    expected = 0.5 * torch.tanh(F.linear(to_torch(x), w, b.flatten())).abs().mean()
+    expected.backward()
+    assert_close_torch(penalty, expected, **_EXACT)
+    assert_close_torch(layer.W.grad, w.grad, **_EXACT)
+    assert_close_torch(layer.b.grad, b.grad, **_EXACT)
     assert layer.pop_activity_penalties() == []
 
 
 @pytest.mark.parametrize("kind", list(_INSIDE))
+@pytest.mark.xfail(strict=True, reason="K-637", raises=NotImplementedError)
 def test_penalty_added_after_a_nested_checkpoint_forward(kind):
     """Recomputation runs the inner checkpoint forward again, where a new penalty is ignored (Z-160)."""
     from lunarlearn.core.tensor import checkpoint
@@ -729,39 +745,70 @@ def test_penalty_added_after_a_nested_checkpoint_forward(kind):
     for actual, target in zip((x, net.hidden.W, net.hidden.b), (ref, *params[:2]), strict=True):
         assert_close_torch(actual.grad, target.grad, **_EXACT)
 
-    # With the penalty in place, the next forward pass raises at once (D-136).
-    with pytest.raises(NotImplementedError) as info:
-        run(x)
-    _assert_unsupported(info)
+    # The next forward includes the new penalty exactly once.
+    run(x)
+    penalty, = net.hidden.pop_activity_penalties()
+    penalty.backward()
     assert net.hidden.pop_activity_penalties() == []
 
 
 @pytest.mark.parametrize("kind", ["l1", "consistency", "hook"])
 @pytest.mark.parametrize("structure", ["block", "nested"])
-def test_penalty_inside_checkpoint_stops_first_trainer_batch(without_gc, structure, kind):
+@pytest.mark.xfail(strict=True, reason="K-637", raises=NotImplementedError)
+def test_penalty_inside_checkpoint_trainer(without_gc, structure, kind):
     net = _Net()
     net.hidden.activity_regularizer = _INSIDE[kind]()
-    # An earlier layer leaves a pending penalty before the segment raises.
-    first = Dense(2, activation="tanh")
-    first.initialize((2,))
-    recorder = _Recorder()
-    first.activity_regularizer = reg.ActivationHook(recorder)
-    net.model = Sequential(first, _block(net, structure), net.out)
-    params = [*first.parameters(), *net.params]
-    weights = [p.data.copy() for p in params]
-    trainer, observed = _trainer(net)
-    finished = []
-    trainer.register_hook("on_batch_end", lambda trainer, batch, **logs: finished.append(batch))
-    with pytest.raises(NotImplementedError) as info:
-        trainer.train(_loader(*net.data(_STEPS)))
-    _assert_unsupported(info)
-    assert finished == observed == [] and trainer.trained_steps == 0
-    assert len(recorder.penalties) == 1
+    net.model = _segment(net, structure)
+    recorder = _Recorder(_hook_func)
+    net.out.activity_regularizer = reg.ActivationHook(recorder)
+    trainer, observed = _trainer(net, accumulation=2)
+    x, y = net.data(2 * _STEPS)
+    np.random.seed(_NOISE_SEED)
+    trainer.train(_loader(x, y))
+    inside = {
+        "l1": _activity_penalty(0.5, "l1"),
+        "consistency": _noise_penalty(net, 0.5, 0.4, "consistency"),
+        "hook": lambda params, inputs, h, out: _torch_hook_func(h),
+    }[kind]
+
+    def penalty(params, inputs, h, out):
+        return inside(params, inputs, h, out) + _torch_hook_func(out)
+
+    _check(net, trainer, observed, _reference(net, x, y, penalty, accumulation=2))
+    assert len(recorder.penalties) == 2 * _STEPS
     assert net.model.pop_activity_penalties() == []
     assert _alive(recorder.penalties) == []
-    for p, before in zip(params, weights, strict=True):
-        np.testing.assert_array_equal(p.data, before)
-        assert p.grad is None
+
+
+@pytest.mark.xfail(strict=True, reason="K-637", raises=NotImplementedError)
+def test_checkpoint_noise_pauses_child_penalties(without_gc):
+    from lunarlearn.core.tensor import checkpoint
+    from lunarlearn.nn.container import ModuleList
+
+    net = _Net()
+    recorder = _Recorder()
+    net.hidden.activity_regularizer = reg.ActivationHook(recorder)
+    wrapper = ModuleList([net.hidden])
+    wrapper.activity_regularizer = _INSIDE["consistency"]()
+    x = net.data(1)[0]
+    np.random.seed(_NOISE_SEED)
+    out = checkpoint(lambda v: net.out(wrapper(v)), Tensor(x))
+    noise, child = wrapper.pop_activity_penalties()
+    assert _alive(recorder.outputs) == []
+    total = out.sum() + noise + child
+    total.backward()
+    # One child penalty per segment pass, never in the noisy second forward.
+    assert len(recorder.outputs) == 2
+    assert _alive(recorder.outputs) == _alive(recorder.penalties) == []
+    assert wrapper.pop_activity_penalties() == []
+    params, inputs = net.torch_params(), to_torch(x)
+    h = net.layer(params, inputs)
+    ref = net.head(params, h).sum() + 0.5 * h.abs().mean()
+    ref = ref + _noise_penalty(net, 0.5, 0.4, "consistency")(params, inputs, h, None)
+    ref.backward()
+    assert_close_torch(total, ref, **_EXACT)
+    for p, expected in zip(net.params, params, strict=True):
+        assert_close_torch(p.grad, expected.grad, **_EXACT)
 
 
 @pytest.mark.parametrize("kind", ["l1", "consistency", "hook"])
@@ -854,24 +901,18 @@ def test_recomputation_adds_no_penalty(structure, kind):
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("mode", ["additive", "consistency"])
-def test_noise_inside_checkpoint_raises_on_gpu(lunar, gpu, mode):
-    # Today the recomputation draws noise that the forward pass did not record.
-    lunar.use_gpu(warmup=False)
-    lunar.set_dtype("float32")
-    net = _Net()
-    net.hidden.activity_regularizer = reg.Noise(lam=0.5, sigma=0.4, mode=mode)
-    net.model = _segment(net, "block")
-    weights = [p.data.copy() for p in net.params]
-    trainer, _ = _trainer(net)
-    with pytest.raises(NotImplementedError) as info:
-        trainer.train(_loader(*net.data(_STEPS)), train_amp=False)
-    _assert_unsupported(info)
-    assert trainer.trained_steps == 0
-    assert net.model.pop_activity_penalties() == []
-    for p, before in zip(net.params, weights, strict=True):
-        assert isinstance(p.data, gpu.ndarray)
-        gpu.testing.assert_array_equal(p.data, before)
+@pytest.mark.parametrize("mode", ["additive", "consistency", "l2"])
+@pytest.mark.parametrize("use_amp", [False, True])
+@pytest.mark.xfail(strict=True, reason="K-637", raises=NotImplementedError)
+def test_penalty_inside_checkpoint_gpu(gpu_amp, mode, use_amp):
+    expected, actual = _Net(), _Net()
+    expected.hidden.activity_regularizer = _INSIDE[mode]()
+    actual.hidden.activity_regularizer = _INSIDE[mode]()
+    reference = _penalized_step(expected.model, expected, use_amp=use_amp)
+    result = _penalized_step(_segment(actual, "block"), actual, use_amp=use_amp)
+    for value, ref in zip(result, reference, strict=True):
+        assert isinstance(value, gpu_amp.ndarray)
+        gpu_amp.testing.assert_array_equal(value, ref)
 
 
 @pytest.mark.gpu

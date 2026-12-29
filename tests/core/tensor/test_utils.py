@@ -637,6 +637,74 @@ def test_checkpoint_bool_output_does_not_require_grad(lunar):
     assert_close_torch(actual, expected)
 
 
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.xfail(strict=True, reason="K-637", raises=NotImplementedError)
+def test_checkpoint_multiple_penalties(lunar, ops_backend, nested):
+    """The two penalties have different upstream gradients, also across a nested boundary."""
+    from lunarlearn.core.tensor import checkpoint
+    from lunarlearn.nn.layers import Dense
+    from lunarlearn.nn.regularizers import Activity, FisherLogit
+
+    def run(wrapped):
+        first = Dense(2, activation="tanh", bias=False)
+        last = Dense(2, activation="softmax", bias=False)
+        for layer, weights in ((first, [[1., -0.5], [0.25, 1.]]), (last, [[-1., 0.5], [1., 0.]])):
+            layer.initialize((2,))
+            layer.W.data[...] = ops_backend.xp.asarray(weights)
+        first.activity_regularizer = Activity(0.5, mode="l2")
+        last.activity_regularizer = FisherLogit(0.25)
+        x = lunar.Tensor([[0.5, -1.], [1., 2.]], requires_grad=True)
+        seen = []
+        x.register_grad_hook(lambda grad: seen.append(grad.copy()))
+
+        def segment(v):
+            h = first(v)
+            return checkpoint(last, h) if wrapped and nested else last(h)
+
+        y = checkpoint(segment, x * 2) if wrapped else segment(x * 2)
+        a, = first.pop_activity_penalties()
+        b, = last.pop_activity_penalties()
+        loss = y[:, 0].sum() + 3 * a - 2 * b
+        loss.backward()
+        assert first.pop_activity_penalties() == last.pop_activity_penalties() == []
+        assert len(seen) == 1
+        return y.data, a.data, b.data, loss.data, x.grad, first.W.grad, last.W.grad
+
+    expected, actual = run(False), run(True)
+    for result, ref in zip(actual, expected, strict=True):
+        ops_backend.xp.testing.assert_allclose(result, ref, rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.xfail(strict=True, reason="K-637", raises=NotImplementedError)
+def test_checkpoint_penalty_branch(lunar, ops_backend):
+    """A penalty can be the only path to a parameter, even when the main output is unused."""
+    from lunarlearn.core.tensor import checkpoint
+    from lunarlearn.nn.layers import Dense
+    from lunarlearn.nn.regularizers import Activity
+
+    layer = Dense(1, bias=False)
+    layer.initialize((1,))
+    layer.W.data.fill(3)
+    layer.activity_regularizer = Activity(0.5, mode="l2")
+    x = lunar.Tensor([[2.]], requires_grad=True)
+    calls = []
+
+    def segment(v):
+        calls.append(weakref.ref(layer(v)))
+        return v * v
+
+    out = checkpoint(segment, x)
+    penalty, = layer.pop_activity_penalties()
+    assert calls[0]() is None
+    # L = x^2 + (w*x)^2 / 2. Reuse the graph with just the penalty next.
+    (out.sum() + penalty).backward(retain_graph=True)
+    assert x.grad.item() == 22 and layer.W.grad.item() == 12
+    penalty.backward()
+    assert x.grad.item() == 40 and layer.W.grad.item() == 24
+    assert len(calls) == 3 and all(ref() is None for ref in calls)
+    assert layer.pop_activity_penalties() == []
+
+
 def test_checkpoint_trains_parameter_initialized_during_forward(lunar):
     from lunarlearn.core.tensor import checkpoint
 
