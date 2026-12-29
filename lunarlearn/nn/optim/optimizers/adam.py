@@ -1,7 +1,34 @@
 import math
 
 import lunarlearn.core.backend.backend as backend
+from lunarlearn.core.backend import kernels
 from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
+
+
+def _try_adam_kernel(optimizer, param, layer, state):
+    """Update one eligible parameter for Adam or AdamW, otherwise leave it untouched."""
+    data, grad = param.data, param.grad
+    if not kernels.usable(data, grad, state["m"], state["v"]):
+        return False
+
+    # An array decay may require a device read even for the zero check.
+    if optimizer.enable_weight_decay and any(
+        backend.is_array(getattr(source, "weight_decay", None)) for source in (param, layer, optimizer)
+    ):
+        return False
+    decay = optimizer._get_weight_decay(param, layer)
+    if backend.is_array(decay):
+        return False
+
+    # Skip a separate GPU multiply by one for the common unscaled global rate.
+    if (param.base_lr is None and getattr(layer, "base_lr", None) is None
+            and param.lr_scale == 1.0 and getattr(layer, "lr_scale", 1.0) == 1.0):
+        lr = optimizer.learning_rate
+    else:
+        lr = optimizer._get_lr(param, layer)
+    kernels.adam_step(data, grad, state["m"], state["v"], lr, optimizer.beta1, optimizer.beta2,
+                      optimizer.epsilon, decay, state["step"])
+    return True
 
 
 class Adam(BaseOptimizer):
@@ -82,6 +109,9 @@ class Adam(BaseOptimizer):
             state = self.state[param]
             step = state["step"] + 1
             state["step"] = step
+            if _try_adam_kernel(self, param, layer, state):
+                continue
+
             # In-place updates keep both buffers and never store the gradient array itself
             state["m"] *= self.beta1
             state["m"] += (1 - self.beta1) * grad

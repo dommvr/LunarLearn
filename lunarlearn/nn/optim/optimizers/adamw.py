@@ -1,6 +1,7 @@
 import math
 
 import lunarlearn.core.backend.backend as backend
+from lunarlearn.nn.optim.optimizers.adam import _try_adam_kernel
 from lunarlearn.nn.optim.optimizers.base_optimizer import BaseOptimizer
 
 
@@ -71,6 +72,9 @@ class AdamW(BaseOptimizer):
             state = self.state[param]
             step = state["step"] + 1
             state["step"] = step
+            if _try_adam_kernel(self, param, layer, state):
+                continue
+
             # In-place updates keep both buffers and never store the gradient array itself
             state["m"] *= self.beta1
             state["m"] += (1 - self.beta1) * grad

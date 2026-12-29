@@ -18,6 +18,42 @@ Ostatnia aktualizacja: 2026-12-29 — F8.7, etap P wykonany (plan `docs/plans/F8
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. F7.18 (2026-12-28, Claude Code): pod `at5qi4reg1v37a` na tym samym wolumenie, host AMD EPYC 7352 (2,3 GHz, `nproc` 13), więc kroki zależne od hosta 2,2–2,5× wolniejsze niż na wcześniejszych podach z Ryzen 9 7950X (Z-294). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
 | Testy | F8.6, `check.py full` na i5-4460 i GTX 1060, `4efc02a + uncommitted changes`. CPU 21 776, wolne CPU 153, GPU 13 193 passed. 0 failed/skipped/xfailed. Ruff 11 bez zmian. 392 s. |
 
+### F8.7 E, sesja 1 — Adam i AdamW
+
+`5fb772f + uncommitted changes` na obu kartach. Dwie serie A/B, w każdej pięć par procesów na przemian `--kernels off` i `on`, `--models m2 m3 --amp both --ops adam`, domyślne rozgrzewki i powtórzenia. W komórkach Q1 / mediana / Q3 z pięciu median procesów, w ms. Nazwa AMP oznacza trening mieszany.
+
+**RTX 4090, RunPod, AMD Ryzen 9 7950X, nproc 13**, `F8.7-adam`, 16:35:26–16:38:57 UTC, wersja z logu jak wyżej. Wszystkie przedziały rozłączne.
+
+| Krok | 1 off | 1 on | 2 off | 2 on |
+|---|---|---|---|---|
+| Adam 1×1M | 0,0790/0,0790/0,0793 | 0,0197/0,0197/0,0198 | 0,0796/0,0797/0,0798 | 0,0198/0,0198/0,0199 |
+| Adam 50×16k | 2,849/2,854/2,854 | 0,395/0,398/0,398 | 2,832/2,837/2,859 | 0,396/0,399/0,404 |
+| Adam 200×4k | 11,309/11,399/11,429 | 1,548/1,562/1,569 | 11,335/11,342/11,549 | 1,568/1,569/1,575 |
+| M2 | 8,788/8,829/8,890 | 7,578/7,587/7,617 | 8,794/8,805/8,816 | 7,654/7,660/7,663 |
+| M2 AMP | 10,268/10,355/10,368 | 9,020/9,022/9,042 | 10,287/10,292/10,321 | 9,123/9,180/9,183 |
+| M3 | 18,366/18,420/18,471 | 15,334/15,338/15,412 | 18,310/18,353/18,389 | 15,469/15,473/15,542 |
+| M3 AMP | 21,721/21,748/21,890 | 18,686/18,711/18,725 | 21,662/21,734/21,787 | 18,694/18,866/18,894 |
+
+Profil po zmianie, na tej samej RTX 4090 i hoście, bez AMP / z AMP. M2 na krok 648 / 775 uruchomień, suma 4,170 / 4,249 ms, Adam na hoście 0,222 / 0,222 ms. M3 odpowiednio 1361 / 1678, 7,225 / 6,476 ms i 0,429 / 0,430 ms. Spadek o 14 uruchomień na parametr (20 w M2, 50 w M3). Pliki w `/workspace/tmp/f87/adam/`, skrypt A/B w `/workspace/tmp/f87/ab.py` (argument to nowy katalog wyników).
+
+**GTX 1060, Intel Core i5-4460**, `5fb772f + uncommitted changes`.
+
+| Krok | 1 off | 1 on | 2 off | 2 on |
+|---|---|---|---|---|
+| Adam 1×1M | 1,260/1,265/4,364 | 0,315/0,315/0,324 | 1,202/1,213/1,214 | 0,315/0,323/0,334 |
+| Adam 50×16k | 18,90/19,36/21,50 | 2,00/2,04/2,55 | 18,69/18,77/19,24 | 2,07/2,11/2,13 |
+| Adam 200×4k | 77,40/83,24/83,70 | 8,42/8,49/8,92 | 76,96/77,01/77,13 | 8,70/8,86/9,02 |
+| M2 | 75,57/76,12/80,64 | 63,40/66,85/67,90 | 72,69/72,73/77,86 | 63,51/64,88/70,94 |
+| M2 AMP | 86,97/87,35/95,03 | 75,86/83,87/84,10 | 85,17/88,40/88,84 | 75,77/76,16/81,10 |
+| M3 | 130,04/134,48/136,57 | 109,77/112,97/465,69 | 125,10/127,61/142,41 | 104,90/105,43/111,14 |
+| M3 AMP | 154,97/405,19/526,54 | 131,17/139,55/148,78 | 148,80/149,53/149,64 | 129,73/130,63/137,48 |
+
+W pierwszej serii M3 bez AMP przedziały nachodzą na siebie. Dodatkowe 5 par dla samego M3 dało 122,89/123,32/124,86 → 104,45/104,74/105,00 ms bez AMP oraz 475,65/485,95/486,41 → 454,82/456,28/459,36 ms z AMP. Na GTX 1060 czasy M3 z AMP mocno się wahają między seriami, więc porównujemy wyłącznie w obrębie serii.
+
+**D9 spełnione.** Kernel zostaje. Na RTX 4090 Adam krócej o 75–86%, kroki modeli o 10,8–16,7%. Na GTX 1060 żadna mediana nie wzrosła. Przy domyślnej skali globalnej stopy uczenia pomijamy mnożenie przez 1 na GPU. Dla pozostałych ustawień działa `_get_lr`. Przy tablicowym decay, różnych typach albo bez obsługi kerneli zostaje dotychczasowe `step`.
+`quick tests/core/backend tests/nn/optim --gpu --slow` 1155 CPU, 7 wolnych CPU i 286 GPU, 0 failed/skipped/xfailed. Ruff 11 bez zmian. `compare.py 5684988` ponownie bitowo zgodny przy wyłączonych kernelach (jak w kroku 2).
+`mutate.py --gpu` wykrył 5/5. `test_adam_five_steps[shape0-float32-Adam]` wykrył zamianę β₁ z β₂, epsilon pod pierwiastkiem, brak c1 i zapis do kopii. Wariant AdamW wykrył decay po aktualizacji.
+
 ### F8.7 E, sesja 1 — przełącznik
 
 `54e832d + uncommitted changes`, GTX 1060, Intel Core i5-4460. `quick` 191 CPU i 26 GPU. `compare.py 5684988` z wyłączonymi kernelami, 4 procesy na wersję, bitowo zgodne Adam i AdamW na CPU i GPU oraz kroki M1–M3 na CPU (małe kształty benchmarku, logity, strata i wagi).
