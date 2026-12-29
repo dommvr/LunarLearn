@@ -691,3 +691,26 @@ def test_gradient_check_nonfinite_loss(offset):
     model, x, y, loss_fn = _small_gradient_mlp(1.0)
     np.random.seed(42)
     assert gradient_check(model, x, y, lambda pred, target: loss_fn(pred, target) + offset) is False
+
+
+@pytest.mark.parametrize("freeze", ["module", "weight", "layer"])
+@pytest.mark.xfail("freeze != 'layer'", strict=True, reason="K-997")
+def test_gradient_check_freezing(monkeypatch, freeze):
+    first, last = Dense(1), Dense(1)
+    model = Sequential(first, last)
+    x, y = Tensor([[1.0]]), Tensor([[0.0]])
+    model(x)
+    for param in model.parameters():
+        param.data.fill(1)
+    if freeze == "module":
+        first.freeze()
+    elif freeze == "weight":
+        first.W.frozen = True
+    else:
+        first.frozen = True
+
+    assert gradient_check(model, x, y, _loss)
+    # Both weights affect the loss. Disconnect only one trainable weight.
+    weight = first.W if freeze == "layer" else last.W
+    monkeypatch.setattr(weight, "to_compute", lambda: Tensor(weight.data))
+    assert not gradient_check(model, x, y, _loss)
