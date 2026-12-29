@@ -719,7 +719,6 @@ def test_clip_matches_yolo(lunar):
 @pytest.mark.gpu
 @pytest.mark.parametrize("kind", ["numpy", "cupy", "tensor"])
 @pytest.mark.parametrize("detector_path", [False, True])
-@pytest.mark.xfail("kind != 'cupy'", strict=True, reason="K-995")
 def test_proposal_device(lunar, gpu, monkeypatch, kind, detector_path):
     backend.use_gpu(warmup=False)
     backend.set_dtype("float32")

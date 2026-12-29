@@ -142,6 +142,11 @@ class RegionProposalNetwork(BaseLayer):
         return proposals_batch
 
 
+def _proposal_arrays(proposals, device):
+    """Detach (R_i, 4) coordinates and move them to the feature device."""
+    return [backend.to_device(p.data if isinstance(p, Tensor) else p, device) for p in proposals]
+
+
 class RoIAlign(BaseLayer):
     """Single-level RoIAlign (He et al., 2017) with centers at half-cell offsets.
 
@@ -207,12 +212,14 @@ class RoIAlign(BaseLayer):
     def forward(self, features: Tensor, rois_batch):
         """Pool (B, C, H, W) features for a list of (R_i, 4) xyxy arrays.
 
-        Return one (R_i, C, out_h, out_w) Tensor per image, differentiable
+        NumPy, CuPy and Tensor coordinates are detached and moved to the
+        feature device. Return one (R_i, C, out_h, out_w) Tensor per image, differentiable
         with respect to features. Invalid batch lengths or NaNs raise ValueError.
         """
         xp = backend.get_array_module(features.data)
         if len(rois_batch) != features.shape[0]:
             raise ValueError(f"Expected {features.shape[0]} arrays of boxes, got {len(rois_batch)}")
+        rois_batch = _proposal_arrays(rois_batch, features.device)
         counts = [len(boxes) for boxes in rois_batch]
         boxes = xp.concatenate(rois_batch).astype(backend.DTYPE, copy=False)
         if xp.isnan(boxes).any():
@@ -342,12 +349,13 @@ class FasterRCNN(Module):
 
         Return one dict per image with xyxy boxes (R, 4), scores (R,)
         and foreground labels (R,). Passing targets raises NotImplementedError.
+        NumPy, CuPy and Tensor proposals use the feature device for pooling.
         NaN proposals or scores raise ValueError.
         """
         if targets is not None:
             raise NotImplementedError("Faster R-CNN training with targets is planned for F8")
         features = self.backbone(images)
-        proposals = self.rpn(features, image_shapes)
+        proposals = _proposal_arrays(self.rpn(features, image_shapes), features.device)
         if not any(len(p) for p in proposals):
             xp = backend.get_array_module(features.data)
             return [_empty_detection(xp, features.dtype) for _ in proposals]
