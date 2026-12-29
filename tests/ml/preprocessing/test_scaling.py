@@ -423,3 +423,30 @@ def test_messages_show_the_wrong_argument(lunar, name, kwargs):
         getattr(preprocessing, name)(**kwargs).fit(lunar.Tensor(_X))
     for part in [value] if isinstance(value, str) else value:
         assert str(part) in str(info.value)
+
+
+@pytest.mark.parametrize("device", _device_params())
+def test_minmax_reciprocal_near_underflow(lunar, device):
+    _use(lunar, device)
+    ours, reference = _pair("MinMaxScaler")
+    X = np.array([[0], [2e37], [8e37]], dtype=np.float32)
+    expected = reference.fit_transform(X.astype(np.float64))
+    np.testing.assert_allclose(_as_numpy(ours.fit(X).transform(X).data), expected, rtol=2e-6)
+
+
+@pytest.mark.parametrize("device", _device_params(gpu="K-1001"))
+def test_minmax_subnormal_reciprocal(lunar, device):
+    _use(lunar, device)
+    ours, reference = _pair("MinMaxScaler")
+    X = np.array([[0], [2e37], [1e38]], dtype=np.float32)
+    if device == "gpu":
+        previous = np.array([[1, 2], [4, 6]], dtype=np.float32)
+        ours.fit(previous)
+        state = vars(ours).copy()
+        with pytest.raises(ValueError, match="MinMaxScaler.*scale_"):
+            ours.fit(X)
+        assert all(getattr(ours, name) is value for name, value in state.items())
+        np.testing.assert_array_equal(_as_numpy(ours.transform(previous).data), [[0, 0], [1, 1]])
+    else:
+        expected = reference.fit_transform(X.astype(np.float64))
+        np.testing.assert_allclose(_as_numpy(ours.fit(X).transform(X).data), expected, rtol=2e-6)
