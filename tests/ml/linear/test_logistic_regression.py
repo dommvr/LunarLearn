@@ -470,3 +470,36 @@ def test_ctrl_c_during_an_amp_step(lunar, amp):
     _assert_iteration_finished(amp)
     model.optim = SGD
     assert model.fit(X, y).n_iter_ == 2
+
+
+@pytest.mark.gpu
+@pytest.mark.xfail(strict=True, reason="K-1002")
+def test_pending_step_keeps_autocast_dtype(lunar, amp, monkeypatch):
+    from lunarlearn.core import ops
+    from lunarlearn.ml.linear import LogisticRegression
+
+    X, y = _tensors(2)
+    matmul = ops.matmul
+    dtypes = []
+
+    def record(*args, **kwargs):
+        result = matmul(*args, **kwargs)
+        dtypes.append(result.data.dtype)
+        return result
+
+    monkeypatch.setattr(ops, "matmul", record)
+    with amp.autocast(dtype=np.float32):
+        reference = LogisticRegression(max_iter=1).fit(X, y)
+        assert dtypes == [np.float32]
+        state = amp.STATE
+        state.scaler.scale = 512
+        amp.scale_loss(lunar.Tensor([1.0], requires_grad=True).sum()).backward()
+        steps = state.scaler.good_steps
+        model = LogisticRegression(max_iter=1).fit(X, y)
+        assert dtypes == [np.float32, np.float32]
+        assert amp.STATE is state and state.loss_scaled and state.compute_dtype == np.float32
+        assert state.scaler.scale == 512 and state.scaler.good_steps == steps
+        assert not state.unscaled and not state.stepped
+        np.testing.assert_array_equal(_as_numpy(model.W), _as_numpy(reference.W))
+        np.testing.assert_array_equal(_as_numpy(model.b), _as_numpy(reference.b))
+    amp.update_scale()
