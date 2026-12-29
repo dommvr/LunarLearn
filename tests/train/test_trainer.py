@@ -839,3 +839,17 @@ def test_step_on_a_mixed_batch(request, lunar, device, mixed, mix):
     record = trainer.history.records[0]
     assert record["loss"] == pytest.approx(loss.item(), rel=5e-3 if mixed else 1e-5)
     assert record["acc"] == pytest.approx((logits.argmax(1) == labels.argmax(1)).double().mean().item())
+
+
+@pytest.mark.xfail(strict=True, reason="K-994")
+def test_history_snapshots_learning_rate():
+    trainer, _ = _classifier()
+    trainer.optimizer.learning_rate[...] = 0.1
+
+    def halve_rate(sender, **kwargs):
+        sender.optimizer.learning_rate *= 0.5
+
+    trainer.register_hook("on_epoch_end", halve_rate)
+    trainer.train(_loader(_data(3)), epochs=3)
+    rates = [row["lr"] for row in trainer.history.records]
+    np.testing.assert_array_equal(rates, [0.1 * 0.5**epoch for epoch in range(3)])
