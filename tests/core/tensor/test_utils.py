@@ -674,6 +674,101 @@ def test_checkpoint_multiple_penalties(lunar, ops_backend, nested):
         ops_backend.xp.testing.assert_allclose(result, ref, rtol=1e-10, atol=1e-12)
 
 
+@pytest.mark.parametrize("kind", ["RNN", "LSTM", "GRU"])
+@pytest.mark.parametrize("penalized", [False, True])
+@pytest.mark.xfail(strict=True, reason="K-1009")
+def test_checkpoint_rejects_recurrent_state(lunar, ops_backend, kind, penalized):
+    from lunarlearn.core.tensor import checkpoint
+    from lunarlearn.nn import layers
+    from lunarlearn.nn.regularizers import ActivationHook
+
+    layer = getattr(layers, kind)(2)
+    x = lunar.Tensor([[[1., -1.], [0., 2.]]])
+    y, _ = layer(x, return_state=True)
+    assert y.requires_grad and not x.requires_grad
+    if penalized:
+        layer.activity_regularizer = ActivationHook(lambda result: result[0].sum())
+    with pytest.raises(TypeError, match="single Tensor"):
+        checkpoint(layer, x, return_state=True)
+    assert layer.pop_activity_penalties() == []
+
+
+@pytest.mark.parametrize("mode", ["frozen", "eval", "no_grad"])
+def test_checkpoint_constant_state(lunar, ops_backend, mode):
+    from lunarlearn.core.tensor import checkpoint
+    from lunarlearn.nn.layers import RNN
+    from lunarlearn.nn.regularizers import ActivationHook
+
+    x = lunar.Tensor([[[1., -1.], [0., 2.]]])
+    layer = RNN(2)
+    layer(x)
+    if mode != "no_grad":
+        layer.freeze()
+    if mode == "eval":
+        layer.eval()
+    if mode != "frozen":
+        layer.activity_regularizer = ActivationHook(lambda result: result[0].sum())
+    with ops_backend.no_grad() if mode == "no_grad" else nullcontext():
+        expected = layer(x, return_state=True)
+        actual = checkpoint(layer, x, return_state=True)
+        assert checkpoint(lambda v: {"shape": v.shape}, x) == {"shape": x.shape}
+    for result, ref in zip(actual, expected, strict=True):
+        assert not result.requires_grad
+        ops_backend.xp.testing.assert_array_equal(result.data, ref.data)
+    assert layer.pop_activity_penalties() == []
+
+
+@pytest.mark.xfail(strict=True, reason="K-1009")
+def test_checkpoint_rejects_penalty_alone(lunar, ops_backend):
+    from lunarlearn.core.tensor import checkpoint
+    from lunarlearn.nn.layers import Dense
+    from lunarlearn.nn.regularizers import ActivationHook
+
+    layer = Dense(1)
+    layer.initialize((1,))
+    layer.freeze()
+    layer.activity_regularizer = ActivationHook(lambda y: y.sum())
+
+    def segment(x):
+        layer(x)
+        return None
+
+    with pytest.raises(TypeError, match="single Tensor"):
+        checkpoint(segment, lunar.Tensor([[1.]]))
+    assert layer.pop_activity_penalties() == []
+
+
+@pytest.mark.xfail(strict=True, reason="K-1009")
+def test_checkpoint_block_rejects_nested_result(lunar, ops_backend):
+    from lunarlearn.nn.layers import CheckpointBlock
+
+    weight = lunar.Tensor(2., requires_grad=True)
+    block = CheckpointBlock(lambda x: {"state": [None, (x, x * weight)]})
+    with pytest.raises(TypeError, match="single Tensor"):
+        block(lunar.Tensor(1.))
+
+
+@pytest.mark.xfail(strict=True, reason="K-1009")
+def test_checkpoint_rejects_inner_tuple(lunar, ops_backend):
+    from lunarlearn.core.tensor import checkpoint
+
+    weight = lunar.Tensor(2., requires_grad=True)
+
+    def outer(x):
+        y, = checkpoint(lambda v: (v * weight,), x)
+        return y * 3
+
+    with pytest.raises(TypeError, match="single Tensor"):
+        checkpoint(outer, lunar.Tensor(1.)).backward()
+
+
+def test_checkpoint_rejects_tracked_argument_without_tensor_result(lunar, ops_backend):
+    from lunarlearn.core.tensor import checkpoint
+
+    with pytest.raises(TypeError, match="single Tensor"):
+        checkpoint(lambda *, x: None, x=lunar.Tensor(1., requires_grad=True))
+
+
 def test_checkpoint_penalty_branch(lunar, ops_backend):
     """A penalty can be the only path to a parameter, even when the main output is unused."""
     from lunarlearn.core.tensor import checkpoint
