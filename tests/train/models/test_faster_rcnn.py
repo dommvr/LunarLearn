@@ -714,3 +714,34 @@ def test_clip_matches_yolo(lunar):
     clipped = utils._clip_boxes_to_image(np.array([[-8., -8, 104, 104]]), 64, 96)
     np.testing.assert_array_equal(clipped, [[0, 0, 96, 64]])
     np.testing.assert_array_equal(clipped, boxes.data[0])
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("kind", ["numpy", "cupy", "tensor"])
+@pytest.mark.parametrize("detector_path", [False, True])
+@pytest.mark.xfail("kind != 'cupy'", strict=True, reason="K-995")
+def test_proposal_device(lunar, gpu, monkeypatch, kind, detector_path):
+    backend.use_gpu(warmup=False)
+    backend.set_dtype("float32")
+    box = np.array([[10, 2, 14, 6]], dtype=np.float32)
+    proposals = {"numpy": box, "cupy": gpu.asarray(box), "tensor": Tensor(box)}[kind]
+    if detector_path:
+        model = known_detector()
+        monkeypatch.setattr(model.rpn, "forward", lambda features, shapes: [proposals] * 2)
+        pool = model.roi_align.forward
+
+        def check_device(features, boxes):
+            # The detector uses the same proposals for pooling and decoding.
+            assert all(backend.device_of(b) == features.device for b in boxes)
+            return pool(features, boxes)
+
+        monkeypatch.setattr(model.roi_align, "forward", check_device)
+        detect(model)
+    else:
+        features = Tensor(gpu.asarray([[[[0., 1.]]]]), requires_grad=True)
+        out, = RoIAlign((1, 1), 1 / 8)(features, [proposals])
+        assert out.device == "gpu"
+        # (12, 4) is exactly the center of the second feature cell.
+        np.testing.assert_array_equal(out.data.get(), [[[[1.]]]])
+        out.sum().backward()
+        np.testing.assert_array_equal(features.grad.get(), [[[[0., 1.]]]])
