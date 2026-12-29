@@ -31,8 +31,10 @@ class Parameter(Stateful):
       precision alone leaves the copy in the master dtype.
     - Casts grads back to the master dtype during backward
 
-    Gradient tracking belongs to the master tensor. Set `frozen` to skip
-    optimizer updates without changing how autograd tracks the weights.
+    Set `frozen` to skip optimizer updates and detach the master weight
+    in subsequent calls to `to_compute()`. This preserves `requires_grad`
+    and any existing gradient on the master. Direct operations on the
+    master still follow its own gradient flag.
 
     Args:
         data (array-like or Tensor): Initial weights of any shape.
@@ -49,6 +51,7 @@ class Parameter(Stateful):
         if getattr(self.master, "_checkpoint_scope", None) is not None:
             # A lazily initialized master survives the checkpoint's no-grad forward.
             self.master._checkpoint_scope = None
+        self.frozen = False
         self.compute = self._compute_copy()
         self._share_activation_hooks()
 
@@ -63,8 +66,6 @@ class Parameter(Stateful):
         self.base_lr = None
         self.optimizer = None
         self.scheduler = None
-
-        self.frozen = False
 
         self._state_fields = [
             "requires_grad",
@@ -246,13 +247,17 @@ class Parameter(Stateful):
         return params
 
     def _compute_copy(self):
-        """Use the same precision at construction and on every forward pass."""
+        """Copy the weight once, using the current precision and freeze flag."""
         from lunarlearn.amp import amp
 
         if amp.STATE.enabled:
             dtype = amp.STATE.compute_dtype
-            return self.master.astype(backend.C_DTYPE if dtype is None else dtype, copy=False)
-        return self.master.clone()
+            dtype = backend.C_DTYPE if dtype is None else dtype
+            if self.frozen:
+                # Cast the array directly so checkpointing sees no dependency on the master.
+                return Tensor(self.master.data, dtype=dtype, device=self.master.device)
+            return self.master.astype(dtype, copy=False)
+        return self.master.detach() if self.frozen else self.master.clone()
 
     def to_compute(self):
         """Prepare weights for the current forward pass.
@@ -260,8 +265,10 @@ class Parameter(Stateful):
         Active autocast selects its dtype override or the backend compute dtype.
         Outside active autocast the copy keeps the master dtype, even when mixed
         precision is configured. Normalization runs in master precision before
-        casting. Backward accumulates gradients from all copies into `master.grad`
-        in the master dtype.
+        casting. Backward accumulates gradients from unfrozen copies into
+        `master.grad` in the master dtype. A frozen weight is constant for
+        this forward. Inputs and independently trainable normalization
+        parameters can still receive gradients.
 
         Returns:
             Tensor: Compute weights with the master's shape, after optional normalization.
@@ -274,7 +281,7 @@ class Parameter(Stateful):
             # Keep norms and power iteration in master precision. Only the
             # resulting weight participates in the layer's low-precision op.
             with amp._suspend_casting():
-                self.compute = self.normalization(self.master.clone())
+                self.compute = self.normalization(self._compute_copy())
             if amp.STATE.enabled:
                 dtype = amp.STATE.compute_dtype
                 self.compute = self.compute.astype(backend.C_DTYPE if dtype is None else dtype, copy=False)

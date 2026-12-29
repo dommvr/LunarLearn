@@ -388,7 +388,6 @@ def test_two_forwards_one_graph(lunar, cls):
 
 
 @pytest.mark.parametrize("first", [True, False])
-@pytest.mark.xfail(strict=True, reason="K-996")
 def test_frozen_weight_keeps_scale(lunar, first):
     settings = dict(normalization=WeightNorm, frozen=True) if first else dict(frozen=True, normalization=WeightNorm)
     layer = Dense(3).set_param("W", **settings)
@@ -404,7 +403,6 @@ def test_frozen_weight_keeps_scale(lunar, first):
 
 
 @pytest.mark.parametrize("mode", _MODES)
-@pytest.mark.xfail(strict=True, reason="K-996")
 def test_frozen_direction_trainable_scale(lunar, mode, monkeypatch):
     _set_mode(mode, monkeypatch)
     p = Parameter([[3., 4.], [4., -3.]])
@@ -425,7 +423,6 @@ def test_frozen_direction_trainable_scale(lunar, mode, monkeypatch):
     assert p.grad is None
 
 
-@pytest.mark.xfail(strict=True, reason="K-996")
 def test_frozen_spectral_norm_updates_u(lunar):
     p = Parameter([[3., 0.], [0., 1.]])
     norm = SpectralNorm(p)

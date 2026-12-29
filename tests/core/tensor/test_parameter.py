@@ -14,7 +14,6 @@ def test_requires_grad_reads_master(lunar):
     assert p.state_dict()["requires_grad"] is True
 
 
-@pytest.mark.xfail(strict=True, reason="K-996")
 def test_frozen_copy_per_forward(lunar, ops_backend):
     p = lunar.Parameter([2., -3.])
     ref = to_torch(p.data, requires_grad=True)
@@ -37,7 +36,6 @@ def test_frozen_copy_per_forward(lunar, ops_backend):
             assert_close_torch(p.grad, ref.grad)
 
 
-@pytest.mark.xfail(strict=True, reason="K-996")
 def test_restored_frozen_copy_is_independent(lunar, ops_backend):
     p = lunar.Parameter([1., 2.])
     p.frozen = True

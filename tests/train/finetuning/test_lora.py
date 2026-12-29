@@ -58,7 +58,6 @@ class _Tied(Module):
         return self.head(hidden)
 
 
-@pytest.mark.xfail(strict=True, reason="K-996")
 def test_tied_freeze_through_either_owner(ops_backend):
     model = _Tied()
     ids = Tensor([[1, 2, 1]], dtype=np.int64)
@@ -90,7 +89,6 @@ def test_tied_freeze_through_either_owner(ops_backend):
 
 
 @pytest.mark.parametrize("checkpointed", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-996")
 def test_lora_before_frozen_block(ops_backend, checkpointed):
     from lunarlearn.core.tensor import checkpoint
 

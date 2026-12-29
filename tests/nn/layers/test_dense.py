@@ -45,7 +45,6 @@ def _backward(actual, expected):
 
 
 @pytest.mark.parametrize("checkpointed", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-996")
 def test_frozen_dense_input_gradient(lunar, ops_backend, checkpointed):
     from lunarlearn.core.tensor import checkpoint
 

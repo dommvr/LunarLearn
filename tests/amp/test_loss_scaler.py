@@ -507,7 +507,6 @@ def test_amp_frozen_nan_still_unscales_all(lunar, gpu, monkeypatch, freeze_layer
     assert_close_torch(model.head.data, ref)
 
 
-@pytest.mark.xfail(strict=True, reason="K-996")
 def test_frozen_dense_unscales_only_existing_gradients(lunar, ops_backend, monkeypatch):
     from lunarlearn.nn.layers import Dense
     from lunarlearn.nn.optim.optimizers import SGD
