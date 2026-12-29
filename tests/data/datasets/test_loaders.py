@@ -852,6 +852,58 @@ def test_text_options(tmp_path, dtype):
         load(data_home=tmp_path, block_size=6)
 
 
+@pytest.mark.xfail(strict=True, reason="K-913")
+@pytest.mark.parametrize("legacy", [False, True], ids=["archive", "directory"])
+@pytest.mark.parametrize("name", ["20newsgroups", "imdb_reviews"])
+def test_text_file_order(tmp_path, monkeypatch, name, legacy):
+    news = name == "20newsgroups"
+    root = tmp_path / name
+    cache = root / ("raw" if news else "aclImdb")
+    archive = "20news-bydate.tar.gz" if news else "aclImdb_v1.tar.gz"
+    classes = ("alt", "sci") if news else ("neg", "pos")
+    files = {}
+    for split in ("test", "train"):
+        for topic in reversed(classes):
+            for number in ("2", "10"):
+                folder = f"20news-bydate-{split}" if news else split
+                path = f"{folder}/{topic}/{number}" + ("" if news else ".txt")
+                text = f"{split} {topic} {number}\r\ncafé\r"
+                data = text.encode("latin-1" if news else "utf-8")
+                if legacy:
+                    _write(cache, path, data)
+                files[path if news else "aclImdb/" + path] = b"stale" if legacy else data
+    if not news:
+        files["aclImdb/train/unsup/1.txt"] = b"unlabelled"
+        files["aclImdb/test/neg/notes.csv"] = b"metadata"
+    _archive(root, archive, files)
+    listdir = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda *a: sorted(listdir(*a), reverse=True))
+
+    for subset in (("train", "test") if news else ("train", "test", "all")):
+        splits = ("train", "test") if subset == "all" else (subset,)
+        expected = [
+            f"{split} {topic} {number}\ncafé\n"
+            for split in splits
+            for topic in classes
+            for number in ("10", "2")
+        ]
+        texts, labels = datasets.load(name, data_home=tmp_path, subset=subset)
+        assert texts == expected
+        _equal(labels, np.array([0, 0, 1, 1] * len(splits), np.int64))
+        if news:
+            if legacy:
+                ds = datasets.TwentyNewsgroupsDataset(cache, subset)
+            else:
+                ds = datasets.load_20newsgroups(
+                    data_home=tmp_path, subset=subset, as_dataset=True
+                )
+            assert ds.class_names == list(classes)
+            assert [ds[i] for i in range(len(ds))] == [
+                {"text": text, "label": i // 2} for i, text in enumerate(expected)
+            ]
+    assert cache.exists() == legacy
+
+
 def test_newsgroups_label_order(tmp_path, monkeypatch):
     # ext4 lists directories in hash order and NTFS by name. Reverse the listing, so
     # that the alphabetical order of labels does not come from the file system.
