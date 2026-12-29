@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-29 — F8.4a wykonane. Następne zadanie F8.5, opcjonalnie wcześniej F8.4a-C.
+Ostatnia aktualizacja: 2026-12-29 — F8.5 wykonane. Następne zadanie F8.6, opcjonalnie wcześniej F8.5-C.
 
 ---
 
@@ -14,13 +14,13 @@ Ostatnia aktualizacja: 2026-12-29 — F8.4a wykonane. Następne zadanie F8.5, op
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F8 — rdzeń, wydajność i pochodne 2. rzędu** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9, F7 w F7.18) |
-| Następne zadanie | **F8.5**, opcjonalnie wcześniej F8.4a-C. F8.4a wykonane. Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
+| Następne zadanie | **F8.6**, opcjonalnie wcześniej F8.5-C. F8.5 wykonane. Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. F7.18 (2026-12-28, Claude Code): pod `at5qi4reg1v37a` na tym samym wolumenie, host AMD EPYC 7352 (2,3 GHz, `nproc` 13), więc kroki zależne od hosta 2,2–2,5× wolniejsze niż na wcześniejszych podach z Ryzen 9 7950X (Z-294). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | F8.4a, `check.py full` na i5-4460 i GTX 1060, `20804b1 + uncommitted changes` (komentarz DDPM i docstring FreezeManager). CPU 21 772, wolne CPU 153, GPU 13 193 passed. 0 failed/skipped/xfailed. Ruff 11 bez zmian. 516 s. |
+| Testy | F8.5, `check.py full` na i5-4460 i GTX 1060, `b1c28dd + uncommitted changes` (DeepLab). CPU 21 772, wolne CPU 153, GPU 13 193 passed. 0 failed/skipped/xfailed. Ruff 11 bez zmian. 405 s. |
 
 ### F8.5 — optymalizacje poza rdzeniem
 
-`scripts/compare.py`, float32, i5-4460 i GTX 1060, po dwa przebiegi po 5 procesów na wersję. Poniżej mediany w ms przed → po. Z-180, Z-211 i Z-218 mierzone względem `f7f87ad` na `f7f87ad + uncommitted changes` w niezależnych ścieżkach kodu.
+`scripts/compare.py`, float32, i5-4460 i GTX 1060, po dwa przebiegi po 5 procesów na wersję. Poniżej mediany w ms przed → po. Z-180, Z-211 i pierwsza wersja Z-218 mierzone względem `f7f87ad` na `f7f87ad + uncommitted changes` w niezależnych ścieżkach kodu.
 
 - Z-180. Wycofano `xp.where` na GPU dla 200 parametrów po 4096 elementów mimo bitowej zgodności kroku (dwie niezależne kopie stanu, także zerowe wagi i gradient), bo LAMB na GTX 1060 170,6 → 141,4 i 173,2 → 142,3 (−17,1/−17,9%), AdaNorm 155,3 → 137,1 i 160,1 → 141,3 (−11,7/−11,7%) dały `clear` poniżej 20%, a na CPU odpowiednio 10,94 → 10,86 i 11,10 → 10,89 oraz 11,20 → 11,31 i 11,05 → 11,27.
 
@@ -38,6 +38,15 @@ Ostatnia aktualizacja: 2026-12-29 — F8.4a wykonane. Następne zadanie F8.5, op
 | 1600×100 | 41,97 → 35,14 i 40,50 → 35,00 (−16,3/−13,6%, oba `clear`) | 13,15 → 13,70 i 13,02 → 13,11 (+4,1% tylko raz `clear`) |
 
 - `check.py quick --gpu` po poprawkach, `fae69ca + uncommitted changes` (cluster, neighbors, segmentacja). CPU 215, GTX 1060 80 passed, 0 failed/skipped/xfailed. Ruff 11 bez zmian.
+
+- Z-299. `DeepLabV3Plus(depth=2, filters=4, num_classes=3)`, eval, 2×3×32×32, `fae69ca` → `fae69ca + uncommitted changes`. Oddzielny backward na zachowanym grafie, z zerowaniem gradientów. Wyjście i gradienty bitowo zgodne dla skończonych danych. Sonda CPU i GTX 1060 na tej wersji, piksele [[1, 2], [3, inf]]. Interpolacja 2×2 → 2×2 dawała cztery NaN, teraz wynik to wejście i gradient jedynek pozostaje bez zmian. D-250 znosi próg 20%.
+
+| Przebieg | i5-4460, ms | GTX 1060, ms |
+|---|---|---|
+| forward | 11,90 → 11,93 i 11,78 → 11,47 | 28,25 → 26,37 i 27,62 → 26,91 (oba `clear`) |
+| backward | 9,850 → 9,579 i 9,781 → 9,591 (oba `clear`) | 30,31 → 29,25 i 30,45 → 29,97 |
+
+Poziomy weryfikacji bez zmian. Bez zmian testów, nowych K i propozycji Z.
 
 ### F8.4a — skrajne dane i typ obliczeń AMP
 
@@ -959,6 +968,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- F8.4a, `check.py full` na i5-4460 i GTX 1060, `20804b1 + uncommitted changes` (komentarz DDPM i docstring FreezeManager). CPU 21 772, wolne CPU 153, GPU 13 193 passed. 0 failed/skipped/xfailed. Ruff 11 bez zmian. 516 s.
 - F8.4-C, `check.py full` na i5-4460 i GTX 1060, `5c38dd4 + uncommitted changes` (nowe testy przeglądu). CPU 21 755, wolne CPU 153, GPU 13 175 passed. 0 failed/skipped/xfailed. Ruff 11 bez zmian. 495 s.
 - F8.4, `check.py full` na i5-4460 i GTX 1060, `aba182e + uncommitted changes` (kod `1ec7ce7`). CPU 21 740, wolne CPU 153, GPU 13 171 passed. 0 failed/skipped/xfailed. Ruff 11 bez zmian. 471 s. Dodatkowo 2 wolne GPU z zakresu passed (11,18 s).
 - F8.3-C, `check.py full` na i5-4460 i GTX 1060, `7976b82 + uncommitted changes` (nowe testy przeglądu). CPU 21 715, wolne CPU 153, GPU 13 135 passed. 0 failed/skipped/xfailed. Ruff 11 bez zmian. 474 s.
@@ -1563,7 +1573,7 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-295 | 2026-12-28 | F7.18, Claude Code | Niepilna. **Linia bazowa energii w teście L3 DDPM.** `test_eight_gaussians` liczy linię bazową z pięciu par po 512 punktów. Na GPU ziarno 2026 daje wyjątkowo niską linię bazową i energia EMA 0,131 przekracza próg 0,114, choć skupiska są poprawne, a 9 innych przebiegów przechodzi. Uśrednić linię bazową po większej próbie. To zmiana istniejącego testu. | przyjęta (właściciel, 2026-12-28, D-249) → F8.4. Wdrożone w zakresie F8.4 (§1) |
 | Z-296 | 2026-12-28 | F7.18, Claude Code | Niepilna. **Marker `slow` zamiast podziału plików.** Mediana zestawu CPU 122,85 s przy limicie 120 s. Sonda bezczynności pokazała 3,2–5,6 s bezczynności każdego procesu na końcu, więc podział długich plików nic nie da. Ok. 15 testów trwa ponad 1,5 s, razem ok. 10 s na wyniku. Oznaczyć je `slow`, zostawiając w szybkim zestawie co najmniej jeden przypadek każdego testu. | przyjęta (właściciel, 2026-12-28, D-249) → wdrożona w F8.0 |
 | Z-298 | 2026-12-28 | F8.1-C, Claude Code | Niepilna. **Docstring `nearest` w `ops.upsample`.** Dodać zdanie, że indeks floor(i·n/m) jest liczony dokładnie, a `F.interpolate` liczy go w float32 i dla niektórych par różni się o jeden piksel (pierwsza para 14 → 46). Bez zmiany kodu. Do najbliższego zadania, które zmienia `core/tensor/ops.py` (F8.3). | przyjęta (właściciel, 2026-12-28, D-250) → wdrożona w F8.3 |
-| Z-299 | 2026-12-28 | F8.1-C, Claude Code | Niepilna. **`_resize` w DeepLab bez interpolacji przy tym samym rozmiarze.** `deeplab.py:16` woła `ops.upsample` także, gdy rozmiar się nie zmienia (`DeepLabV3Plus` z `depth=2`). Wrócić do `return x` w tym przypadku: mniej pracy i brak NaN z 0·inf. Do F8.5 (optymalizacje poza rdzeniem). | przyjęta (właściciel, 2026-12-28, D-250) → F8.5 |
+| Z-299 | 2026-12-28 | F8.1-C, Claude Code | Niepilna. **`_resize` w DeepLab bez interpolacji przy tym samym rozmiarze.** `deeplab.py:16` woła `ops.upsample` także, gdy rozmiar się nie zmienia (`DeepLabV3Plus` z `depth=2`). Wrócić do `return x` w tym przypadku: mniej pracy i brak NaN z 0·inf. Do F8.5 (optymalizacje poza rdzeniem). | przyjęta (właściciel, 2026-12-28, D-250) → F8.5. F8.5: wdrożona zgodnie z D-250 |
 | Z-300 | 2026-12-29 | F8.3-C, Claude Code | **pilna** (dotyczy F8.4). **`gradient_check` z zamrożonymi wagami.** Dodać K-997 i K-998 do F8.4. Naprawa K-997: pomijać też `param.frozen`, tak jak parametry z `requires_grad=False`. Test: model z zamrożoną warstwą daje `True`, a błędny gradient uczonej warstwy dalej `False`. K-998 to dwa docstringi. | przyjęta (właściciel, 2026-12-29, D-253) → F8.4. Wdrożone w zakresie F8.4 (§1) |
 | Z-301 | 2026-12-29 | F8.4, Codex | **Skrajne cele regresji z K-766.** Osobne T+N dla `ml/tree/decision_tree_regressor.py:70–77` i `ml/ensemble/random_forest_regressor.py:144–147`. Sprawdzić sumy ważone oraz średnią predykcji drzew wobec float64. PLAN F8.4 obejmował cechy X. | zrealizowana w F8.4a (D-255) |
 | Z-302 | 2026-12-29 | F8.4, Codex | **K-999.** Przy kolejnym badaniu DDPM porównać EMA z bieżącymi wagami na kilku wspólnych próbach szumu, żeby ocenić rozrzut różnicy. Zachować obecne asercje do decyzji właściciela. | przyjęta (właściciel, 2026-12-29, D-255) → F8.15 |

@@ -13,6 +13,9 @@ def _input_size(x, depth):
 
 def _resize(x, size):
     """Match the target pixel centers with bilinear interpolation (align_corners=True)."""
+    # At equal sizes even a zero interpolation weight can turn a neighboring infinity into NaN.
+    if x.shape[2:] == size:
+        return x
     return ops.upsample(x, size=size, mode="bilinear")
 
 
