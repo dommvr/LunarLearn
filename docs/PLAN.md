@@ -569,7 +569,7 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 | F8.1 | T+N | Rdzeń: gradient `mean` i strat dla float16 z ponad 65 504 elementami, `Tensor` z obcą kolejnością bajtów, wczytany gradient i rzutowanie w `load_state_dict` `Parameter` i `Tensor` (D-215), docelowy rozmiar w `ops.upsample` | wzór, torch (`interpolate`, `load_state_dict`), gradient numeryczny, `compare.py` | K-764, K-852, K-928, K-929, Z-226, Z-245, Z-264, Z-281 | Codex · xhigh, C: Claude Code · high |
 | F8.2 | F | Dwukierunkowe `RNN`, `LSTM` i `GRU` (D-176) | `torch.nn.RNN`, `LSTM`, `GRU` z `bidirectional=True` | — | Codex · high, C: Claude Code · high |
 | F8.3 | T+N | Zamrożona waga poza grafem: krótszy backward z zamrożonym trzonem (D-246) | gradient numeryczny, torch z `requires_grad_(False)`, `compare.py` | Z-291, Z-298 | Codex · xhigh, C: Claude Code · high |
-| F8.4 | T+N | Historia LR w `Trainer`, ramki NumPy w `RoIAlign` na GPU, linia bazowa testu L3 DDPM, skrajne dane w `ml`, FID na GPU, przerwany `fit` pod AMP | wzory LR, przebieg na CPU, scikit-learn w float64, własności | K-766, K-767, K-769, K-778, K-994, K-995, Z-228, Z-230, Z-295 | Codex · high, C: Claude Code · high |
+| F8.4 | T+N | `gradient_check` z zamrożonymi wagami, historia LR w `Trainer`, ramki NumPy w `RoIAlign` na GPU, linia bazowa testu L3 DDPM, skrajne dane w `ml`, FID na GPU, przerwany `fit` pod AMP | wzory LR, przebieg na CPU, scikit-learn w float64, własności | K-766, K-767, K-769, K-778, K-994, K-995, K-997, K-998, Z-228, Z-230, Z-295, Z-300 | Codex · high, C: Claude Code · high |
 | F8.5 | N | Optymalizacje, każda w osobnym commicie: `LAMB` i `AdaNorm` bez odczytu hosta, drzewa z `sample_weight` na GPU, k-means++ bez odczytu hosta, `DBSCAN` na CPU | istniejące testy, `compare.py` | Z-180, Z-211, Z-218, Z-227, Z-299 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F8.6 | T+N | Loadery tekstu: 20 Newsgroups (i IMDB, jeśli zysk podobny) czytane z archiwum, kolejność plików niezależna od systemu | teksty, etykiety i podział jak przed zmianą, odwrócone `os.listdir` | K-913, Z-253 | Codex · high |
 | F8.7 | [PLAN] P + E | Kernele CUDA: krok Adama, LayerNorm i BatchNorm, im2col i col2im dla 3×3 i depthwise, ReLU, GELU i softmax jako przykłady (D-026) | wersja CuPy, torch, `scripts/benchmark.py`, `nsys` | Z-170, Z-184, Z-278 | P: Claude Code · xhigh; E: Codex · xhigh, pod RTX 4090; C: Claude Code · xhigh po każdej sesji |
@@ -625,7 +625,10 @@ Pomiar F7.16N (STATUS.md, sekcja F7.16N (docs/archive/F7.md), kopia z `requires_
 - Pomiar przed i po: model z F7.16N (GPT-2 z LoRA, ResNet-18 z uczoną głowicą) oraz M2 i M3 bez zamrożonych wag, które nie mogą zwolnić o ponad 3% (`scripts/compare.py`, CPU i GTX 1060). Pełna kontrola przed każdym commitem z kodem (zmiana w `core/`).
 - Do tego Z-298 (F8.1-C, D-250), osobny commit `F8.3: document nearest indices in upsample` bez zmiany kodu: docstring `ops.upsample` w `core/tensor/ops.py` mówi, że w trybie `nearest` indeks floor(i·n/m) jest liczony dokładnie, a `F.interpolate` liczy go w float32 i dla niektórych par rozmiarów wybiera sąsiedni piksel (pierwsza para 14 → 46, 193 z 16 641 par n, m ≤ 129).
 
-**F8.4 — drobne błędy z F6 i F7.** Zadanie T+N, każdy numer to osobna para commitów. Wyniki na zwykłych danych bitowo bez zmian.
+**F8.4 — drobne błędy z F6–F8.** Zadanie T+N, każdy numer to osobna para commitów (K-998 to jeden commit bez testów). Wyniki na zwykłych danych bitowo bez zmian.
+- K-997 (F8.3-C, Z-300, D-253): `gradient_check` (`train/callbacks/gradient_check.py:54`) zwraca od F8.3 `False` dla poprawnego modelu z zamrożoną wagą. Pomija tylko `requires_grad=False`, a brak gradientu (linia 68) porównuje jako 0 z niezerową różnicą skończoną.
+  Ma pomijać też parametry z `frozen`, bo ich gradient nie jest liczony (D-252). Samo `layer.frozen` nie odłącza wag, więc takie parametry dalej sprawdza. Brak gradientu wagi uczonej dalej liczy się jako 0. Docstring mówi, które wagi są pomijane.
+- K-998 (F8.3-C, Z-300): docstringi `Module.freeze` (`nn/module.py:561`) i `FreezeManager` (`train/freezemanager/freezemanager.py:9`) mają mówić, że flaga `requires_grad` się nie zmienia, ale od następnego forwardu gradient zamrożonych wag nie jest liczony. Bez zmian w kodzie.
 - K-994 (F7.18): `Trainer` zapisuje w historii `optimizer.learning_rate`, czyli tablicę 0-wymiarową, przez referencję (`train/trainer.py:603` i `add` w `utils/loggers/history.py`). Zmiana w miejscu, np. `opt.learning_rate *= 0.5` w hooku, przepisuje wszystkie wcześniejsze wpisy.
   Odtworzone w F7.18: 0,0125, 0,0125, 0,0125 zamiast 0,1, 0,05, 0,025. Stąd `lr: 0.0` w historii treningów ResNet-18 z rozgrzewką w F7.10 i F7.18. Historia ma dostać wartość z chwili wpisu. Schedulery (`setattr`) i skala AMP (liczba) tego problemu nie mają. Zmiana w `Trainer`, więc pełna kontrola przed każdym commitem z kodem.
 - K-995 (F7.18): `RoIAlign` (`train/models/detection/faster_rcnn.py:145`) na GPU z ramkami podanymi jako tablica NumPy zgłasza `TypeError` z wnętrza CuPy. Ma przenieść ramki na urządzenie wejścia albo zgłosić czytelny błąd. Wybór uzasadnij zachowaniem reszty modułu detekcji (cele na hoście, wynik na urządzeniu wejścia, D-203).
@@ -1156,18 +1159,19 @@ Oprócz punktów szablonu sprawdź:
 3. Kontrakt D-126: `requires_grad` i format stanu bez zmian, `ModelEMA` i wrappery finetuningu działają jak przed zmianą.
 ```
 
-#### F8.4 — historia LR, `RoIAlign`, test DDPM i skrajne dane (T+N)
+#### F8.4 — `gradient_check`, historia LR, `RoIAlign`, test DDPM i skrajne dane (T+N)
 
 **Agent · effort:** Codex · high
 
 ```text
-Zadanie F8.4 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.4 w §4 oraz w docs/STATUS.md K-766, K-767, K-769, K-778, K-994, K-995, Z-228, Z-230, Z-295, D-178, D-180 i D-249.
-Każdy numer to osobna para commitów (testy, potem naprawa), w kolejności: K-994, K-995, Z-295, K-766, K-767, K-769, K-778. Wyniki na zwykłych danych bitowo bez zmian.
+Zadanie F8.4 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.4 w §4 oraz w docs/STATUS.md K-766, K-767, K-769, K-778, K-994, K-995, K-997, K-998, Z-228, Z-230, Z-295, Z-300, D-178, D-180, D-249, D-252 i D-253.
+Każdy numer to osobna para commitów (testy, potem naprawa), w kolejności: K-997, K-998 (jeden commit, tylko docstringi), K-994, K-995, Z-295, K-766, K-767, K-769, K-778. Wyniki na zwykłych danych bitowo bez zmian.
+- K-997: model z zamrożoną warstwą daje `True` (`Module.freeze` i `frozen` na jednej wadze), a z błędnym gradientem wagi uczonej dalej `False`. Osobny przypadek z samym `layer.frozen`: wagi są dalej sprawdzane.
 - K-994: test zmienia `optimizer.learning_rate` w miejscu w hooku i porównuje historię ze wzorem (0,1, 0,05, 0,025). Zmiana w `Trainer`: pełna kontrola przed commitem naprawy.
 - K-995: ramki NumPy, CuPy i `Tensor` w `RoIAlign` i `FasterRCNN` na `gpu`; wynik jak dla ramek na urządzeniu wejścia albo czytelny błąd, według wyboru uzasadnionego w STATUS.md.
 - Z-295: zmiana istniejącego testu `test_eight_gaussians` za zgodą właściciela (D-249). Nie zmieniaj progów skupisk ani mnożnika 2. W STATUS.md tabela linii bazowej i energii EMA przed i po na ziarnach 2026–2030, 42, 7 i 123, CPU i GTX 1060 (skryptem poza repo; w teście zostaje jedno ziarno).
 - K-766, K-767, K-769, K-778: według akapitu w §4. Z `_column_mean` korzystają też `linear`, `cluster`, `decomp` i GaussianNB, więc zmierz ich `fit` przed i po.
-Kontrola czułości: historia z referencją do tablicy, ramki przeniesione tylko w `RoIAlign` bez `FasterRCNN`, linia bazowa z jednej pary, średnia bez skalowania kolumn, komunikat bez `learning_rate`, `_eigh` z `backend.xp`, `fit` bez `amp.update_scale()` po wyjątku, `update_scale()` zamykające krok AMP użytkownika.
+Kontrola czułości: `gradient_check` bez pomijania zamrożonych wag, pomijający każdą wagę bez gradientu albo wagi warstwy z `layer.frozen`, historia z referencją do tablicy, ramki przeniesione tylko w `RoIAlign` bez `FasterRCNN`, linia bazowa z jednej pary, średnia bez skalowania kolumn, komunikat bez `learning_rate`, `_eigh` z `backend.xp`, `fit` bez `amp.update_scale()` po wyjątku, `update_scale()` zamykające krok AMP użytkownika.
 ```
 
 ##### F8.4-C — przegląd krzyżowy (zalecany)
@@ -1175,7 +1179,7 @@ Kontrola czułości: historia z referencją do tablicy, ramki przeniesione tylko
 **Agent · effort:** Claude Code · high
 
 ```text
-Przegląd krzyżowy zadania F8.4 na gałęzi rework: historia LR w `Trainer`, `RoIAlign`, test DDPM i skrajne dane w `ml`. Zmiany napisał inny agent.
+Przegląd krzyżowy zadania F8.4 na gałęzi rework: `gradient_check` z zamrożonymi wagami, historia LR w `Trainer`, `RoIAlign`, test DDPM i skrajne dane w `ml`. Zmiany napisał inny agent.
 Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F8” w §6, opis F8.4 w §4 i prompt F8.4.
 Zakres: commity z `git log --oneline --grep="^F8.4:"`.
 
@@ -1183,6 +1187,7 @@ Oprócz punktów szablonu sprawdź:
 1. Historię `Trainer` z każdym rodzajem schedulera, z `LRFinder`, z zapisem i odczytem stanu oraz ze zmianą LR w miejscu w hooku: wartości jak ze wzoru.
 2. Nowy warunek energii DDPM: czy przepuściłby model, który nie nauczył się rozkładu (np. predyktor szumu równy zero), na tych samych ziarnach.
 3. Cechy w float32 od 1e30 do 3,4e38 dla wszystkich estymatorów z `_column_mean` wobec scikit-learn w float64.
+4. `gradient_check` na modelach z LoRA, BitFit, adapterem i promptem oraz z `WeightNorm` z zamrożonym kierunkiem i uczonym g: poprawny model daje `True`, błędny gradient każdej uczonej wagi `False`.
 ```
 
 #### F8.5 — optymalizacje poza rdzeniem (N)
@@ -1752,3 +1757,4 @@ Commit: "W{n}: ...".
 | 2026-12-28 | F7.16N: Z-291. W szkicu F8 zadanie T+N w rdzeniu: pomijanie gradientu zamrożonych wag z zachowaniem kontraktu D-126, po małym T+N dla rdzenia. Prompt F7.18 rozpisuje je zamiast rozstrzygać D-126. F7 bez zmian. | Właściciel przyjął Z-291 (D-246). Pomiar F7.16N: krok krótszy o 18–22% dla GPT-2 z LoRA i o 44–59% dla ResNet-18 z uczoną głowicą. |
 | 2026-12-28 | F7.16N-C: Z-292 i Z-293. Nowe F7.16a (T+N) między F7.16N-C a F7.17: LoRA na macierzach `W` w modelach z normami i splotami (K-982), `generate` w modelu po `add_prompt` i błąd zamiast cichego pominięcia promptu (K-983), docstringi odstępstw od publikacji i ról czynników LoRA. | Właściciel przyjął rekomendacje Z-292 i Z-293 (wariant 1, D-247). LoRA na `W` pada dziś na każdym modelu zoo, a `generate` po cichu pomija prompt. |
 | 2026-12-28 | F7.18: rozpisana faza F8 „Rdzeń, wydajność i pochodne 2. rzędu” (F8.0–F8.15) w tabeli §4 i §6, z opisami zadań ze szkicu F8. Funkcje z backlogu, które nie wymagają rdzenia, w nowej fazie szkicowej F9 „Nowe warstwy i ML”, portfolio jako F10 (M5 i W9 też w F10). Zakres [PLAN] kerneli CUDA rozstrzygnięty (Z-184, Z-278 w F8.7). Pod RTX 4090 tylko dla F8.7 E, F8.14 i F8.15. Nowe Z-294–Z-297 wpisane do F8.0, F8.4 i podziału faz. Merge `rework` → `main` po F7 zaproponowany. | Punkt kontrolny F7, właściciel przyjął wszystkie rekomendacje (D-249). Szkic F8 miał ok. 22 wpisy z funkcjami z backlogu, więc podzielono go według zależności od rdzenia. Zestaw CPU przekroczył limit (mediana 122,85 s), a sonda bezczynności wykluczyła podział plików, stąd marker `slow` w F8.0. |
+| 2026-12-29 | F8.3-C: Z-300. F8.4 obejmuje też K-997 (`gradient_check` z zamrożonymi wagami) i K-998 (dwa docstringi), jako pierwsze w kolejności. Bez nowych zadań. | Właściciel przyjął Z-300 (D-253). F8.3 przestał liczyć gradient zamrożonych wag, a `gradient_check` traktuje jego brak jak 0 i odrzuca poprawny model. |
