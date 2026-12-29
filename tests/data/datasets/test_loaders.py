@@ -852,7 +852,6 @@ def test_text_options(tmp_path, dtype):
         load(data_home=tmp_path, block_size=6)
 
 
-@pytest.mark.xfail(strict=True, reason="K-913")
 @pytest.mark.parametrize("legacy", [False, True], ids=["archive", "directory"])
 @pytest.mark.parametrize("name", ["20newsgroups", "imdb_reviews"])
 def test_text_file_order(tmp_path, monkeypatch, name, legacy):

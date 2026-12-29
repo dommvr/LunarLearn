@@ -1,4 +1,6 @@
+import io
 import os
+import tarfile
 import xml.etree.ElementTree as ET
 import math
 import csv
@@ -634,30 +636,69 @@ def load_ames_housing(
     return DatasetBundle(X=X, y=y, description=f"Ames Housing (regression), target={target_col}")
 
 
+def _read_text_archive(path, folders, encoding, *, classes=None, suffix=""):
+    """Read selected folder/class/file entries in one forward pass through gzip."""
+    groups = {folder: {} for folder in folders}
+    with tarfile.open(path, "r:gz") as archive:
+        for member in archive:
+            parts = member.name.rsplit("/", 2)
+            if not member.isfile() or len(parts) != 3:
+                continue
+            folder, topic, name = parts
+            if folder not in groups or not name.endswith(suffix):
+                continue
+            if classes is not None and topic not in classes:
+                continue
+            # Text mode preserves the directory reader's universal newline handling.
+            with io.TextIOWrapper(archive.extractfile(member), encoding=encoding, errors="replace") as f:
+                groups[folder].setdefault(topic, {})[name] = f.read()
+    return groups
+
+
 class TwentyNewsgroupsDataset(Dataset):
     """
-    Map-style dataset returning dict samples:
-      - {"text": str, "label": int}
-      - {"input_ids": list[int] or xp.int64 array, "label": int} if tokenizer is provided
+    Map-style dataset with alphabetical class indices and lexicographic file order.
+
+    Args:
+        root_dir (path-like): Parent of the extracted split directories (lazy reads)
+            or the bydate tar.gz file (selected texts held in memory).
+        subset (str): "train" (default) or "test".
+        tokenizer (optional): Object with encode(text), default None.
+        to_tensor (bool): Base dataset conversion flag, default False.
+
+    Raises:
+        ValueError: If the subset is invalid.
+        RuntimeError: If the requested split is missing.
     """
     def __init__(self, root_dir, subset="train", tokenizer=None, to_tensor=False):
         super().__init__(to_tensor=to_tensor)
         if subset not in ("train", "test"):
-            raise ValueError('subset must be "train" or "test"')
+            raise ValueError(f'subset must be "train" or "test", got {subset!r}')
         self.subset = subset
         self.tokenizer = tokenizer
 
-        base = os.path.join(root_dir, f"20news-bydate-{subset}")
-        if not os.path.isdir(base):
+        folder = f"20news-bydate-{subset}"
+        base = os.path.join(root_dir, folder)
+        self._in_memory = os.path.isfile(root_dir)
+        if self._in_memory:
+            groups = _read_text_archive(root_dir, [folder], "latin-1")[folder]
+            if not groups:
+                raise RuntimeError(f"Missing split {folder} in {root_dir}")
+            self.class_names = sorted(groups)
+        elif os.path.isdir(base):
+            self.class_names = sorted(d for d in os.listdir(base) if os.path.isdir(os.path.join(base, d)))
+        else:
             raise RuntimeError(f"Missing extracted folder: {base}")
 
-        self.class_names = sorted([d for d in os.listdir(base) if os.path.isdir(os.path.join(base, d))])
         self.class_to_idx = {c: i for i, c in enumerate(self.class_names)}
 
         self.samples = []
         for c in self.class_names:
+            if self._in_memory:
+                self.samples.extend((groups[c][fn], self.class_to_idx[c]) for fn in sorted(groups[c]))
+                continue
             cdir = os.path.join(base, c)
-            for fn in os.listdir(cdir):
+            for fn in sorted(os.listdir(cdir)):
                 p = os.path.join(cdir, fn)
                 if os.path.isfile(p):
                     self.samples.append((p, self.class_to_idx[c]))
@@ -666,9 +707,11 @@ class TwentyNewsgroupsDataset(Dataset):
         return len(self.samples)
 
     def __getitem__(self, idx):
-        path, label = self.samples[idx]
-        with open(path, "r", encoding="latin-1", errors="ignore") as f:
-            text = f.read()
+        """Return the integer label with raw text or tokenizer input_ids."""
+        text, label = self.samples[idx]
+        if not self._in_memory:
+            with open(text, "r", encoding="latin-1") as f:
+                text = f.read()
 
         if self.tokenizer is None:
             return {"text": text, "label": int(label)}
@@ -693,8 +736,18 @@ def load_20newsgroups(
     20 Newsgroups (bydate): text multiclass, 20 classes in alphabetical order.
 
     The "train" subset has 11,314 texts and "test" has 7,532. The first call downloads
-    14 MB and unpacks 18,846 small files, which can take a few minutes. Later calls
-    use the cache and need no network.
+    14 MB and reads the selected texts from the cached archive without extracting
+    files. Existing extracted splits under raw/ take precedence.
+
+    Args:
+        return_X_y (bool): Return a pair (default True) or a DatasetBundle.
+        as_dataset (bool): Return a map-style dataset instead (default False).
+        dtype: Unused, default None.
+        shuffle (bool): Shuffle samples, default False.
+        random_state (int or None): Shuffle seed, default None.
+        data_home (path-like or None): Cache root, default user cache.
+        subset (str): "train" (default) or "test".
+        tokenizer (optional): Encoder for dataset samples, default None.
 
     If as_dataset=True:
         returns TwentyNewsgroupsDataset yielding dict samples.
@@ -714,12 +767,15 @@ def load_20newsgroups(
         "https://qwone.com/~jason/20Newsgroups/20news-bydate.tar.gz",
     ]
     tgz_path = os.path.join(ddir, "20news-bydate.tar.gz")
-    # MD5 checked on a full download (F7.0a). The SHA-256 of that file is the one in scikit-learn.
-    _download_from_mirrors(urls, "", tgz_path, expected_md5="d6e9e45cb8cb77ec5276dfa6dfc14318")
-
     raw_dir = os.path.join(ddir, "raw")
-    _extract_tgz(tgz_path, raw_dir)
-    ds = TwentyNewsgroupsDataset(raw_dir, subset=subset, tokenizer=tokenizer if as_dataset else None)
+    if subset not in ("train", "test"):
+        raise ValueError(f'subset must be "train" or "test", got {subset!r}')
+    source = raw_dir
+    if not os.path.isdir(os.path.join(raw_dir, f"20news-bydate-{subset}")):
+        # MD5 checked on a full download (F7.0a). The SHA-256 of that file is the one in scikit-learn.
+        _download_from_mirrors(urls, "", tgz_path, expected_md5="d6e9e45cb8cb77ec5276dfa6dfc14318")
+        source = tgz_path
+    ds = TwentyNewsgroupsDataset(source, subset=subset, tokenizer=tokenizer if as_dataset else None)
     if shuffle:
         _get_rng(random_state).shuffle(ds.samples)
     if as_dataset:
@@ -822,52 +878,57 @@ def load_imdb_reviews(
     data_home=None,
 ):
     """
-    Stanford Large Movie Review Dataset (aclImdb_v1): pos/neg movie reviews.
+    Read the labelled Stanford movie reviews from an extracted cache or tar.gz.
+
+    Args:
+        subset (str): "train" (default), "test" or "all" (train then test).
+        return_X_y (bool): Return a pair (default True) or a DatasetBundle.
+        as_dataset (bool): Return a TextLabelDataset instead (default False).
+        dtype: Unused, default None.
+        shuffle (bool): Shuffle samples, default False.
+        random_state (int or None): Shuffle seed, default None.
+        data_home (path-like or None): Cache root, default user cache.
+
     Returns:
-      X: list[str]
-      y: xp.int64 (0=neg, 1=pos)
+        List of texts and int64 labels of shape (N,) (0=neg, 1=pos), or the
+        requested dataset or bundle. Each split has 25,000 labelled reviews.
+
+    Raises:
+        ValueError: If the subset is invalid.
+        RuntimeError: If the download fails integrity checks.
     """
-    if dtype is None:
-        dtype = np.dtype(backend.DTYPE)
     if subset not in ("train", "test", "all"):
-        raise ValueError("subset must be 'train', 'test', or 'all'")
+        raise ValueError(f"subset must be 'train', 'test', or 'all', got {subset!r}")
 
-    home = get_data_home(data_home)
-    ddir = os.path.join(home, "imdb_reviews")
-    os.makedirs(ddir, exist_ok=True)
-
-    url = "https://ai.stanford.edu/~amaas/data/sentiment/aclImdb_v1.tar.gz"
-    tgz = os.path.join(ddir, "aclImdb_v1.tar.gz")
-    # MD5 checked on a full download (F6.9).
-    _download(url, tgz, expected_md5="7c2ac02c03563afcf9b574c7e56c153a")
-
-    extracted = os.path.join(ddir, "aclImdb")
-    _extract_tgz(tgz, extracted, "aclImdb")
-
-    def _load_split(split_dir):
-        Xs, ys = [], []
-        for label_name, yv in (("neg", 0), ("pos", 1)):
-            p = os.path.join(split_dir, label_name)
-            if not os.path.isdir(p):
-                continue
-            for fn in os.listdir(p):
-                if not fn.endswith(".txt"):
-                    continue
-                fpath = os.path.join(p, fn)
-                with open(fpath, "r", encoding="utf-8", errors="replace") as f:
-                    Xs.append(f.read())
-                ys.append(yv)
-        return Xs, ys
+    ddir = os.path.join(get_data_home(data_home), "imdb_reviews")
+    splits = ("train", "test") if subset == "all" else (subset,)
+    classes = ("neg", "pos")
+    missing = [f"aclImdb/{s}" for s in splits if not os.path.isdir(os.path.join(ddir, "aclImdb", s))]
+    groups = {}
+    if missing:
+        url = "https://ai.stanford.edu/~amaas/data/sentiment/aclImdb_v1.tar.gz"
+        tgz = os.path.join(ddir, "aclImdb_v1.tar.gz")
+        # MD5 checked on a full download (F6.9).
+        _download(url, tgz, expected_md5="7c2ac02c03563afcf9b574c7e56c153a")
+        groups = _read_text_archive(tgz, missing, "utf-8", classes=classes, suffix=".txt")
 
     texts, labels = [], []
-    if subset in ("train", "all"):
-        Xs, ys = _load_split(os.path.join(extracted, "train"))
-        texts += Xs
-        labels += ys
-    if subset in ("test", "all"):
-        Xs, ys = _load_split(os.path.join(extracted, "test"))
-        texts += Xs
-        labels += ys
+    for split in splits:
+        folder = f"aclImdb/{split}"
+        for label, topic in enumerate(classes):
+            if folder in groups:
+                reviews = groups[folder].get(topic, {})
+                texts.extend(reviews[name] for name in sorted(reviews))
+                labels.extend([label] * len(reviews))
+                continue
+            directory = os.path.join(ddir, folder, topic)
+            if not os.path.isdir(directory):
+                continue
+            for name in sorted(os.listdir(directory)):
+                if name.endswith(".txt"):
+                    with open(os.path.join(directory, name), encoding="utf-8", errors="replace") as f:
+                        texts.append(f.read())
+                    labels.append(label)
 
     y = np.asarray(labels, dtype=np.int64)
     if shuffle:
