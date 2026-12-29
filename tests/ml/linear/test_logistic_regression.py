@@ -397,7 +397,6 @@ def test_some_or_no_steps_are_not_an_error(lunar, amp, device):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("outer_step", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-778")
 def test_interrupted_amp_fit(lunar, amp, outer_step):
     from lunarlearn.ml.linear import LogisticRegression
     from lunarlearn.nn.optim.optimizers import SGD
@@ -435,7 +434,6 @@ def test_interrupted_amp_fit(lunar, amp, outer_step):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-778")
 def test_successful_fit_preserves_amp_step(lunar, amp):
     from lunarlearn.ml.linear import LogisticRegression
 
