@@ -366,6 +366,20 @@ def test_training_requires_targets(lunar):
         np.testing.assert_array_equal(actual[key], expected[key])
 
 
+@pytest.mark.parametrize("batch", [1, 2])
+@pytest.mark.xfail(strict=True, reason="K-1007")
+def test_training_requires_rpn_train_mode(lunar, batch):
+    model = known_detector()
+    model.train()
+    model.rpn.eval()
+    targets = [dict(boxes=TARGETS[:1], labels=np.array([2])) for _ in range(batch)]
+    with patch.object(model.backbone, "forward", wraps=model.backbone.forward) as features:
+        with pytest.raises(ValueError, match=r"rpn.*train\(\).*frozen"):
+            model(zoo.image(batch, 3, 8, 8), targets=targets)
+        features.assert_not_called()
+    detect(model)
+
+
 def test_training_without_proposals(lunar):
     model = detector()
     model.rpn.min_box_size = 100
