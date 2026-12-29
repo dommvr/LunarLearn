@@ -177,3 +177,16 @@ def test_divergent_residuals(lunar, request, device, rounds):
     np.testing.assert_array_equal(_as_numpy(model.predict(X)), expected)
     with pytest.raises(ValueError, match="y contains"):
         model.fit(X, [np.inf, 1.])
+
+
+def test_invalid_tree_option_is_not_divergence(lunar, monkeypatch):
+    from lunarlearn.ml.ensemble import GradientBoostingRegressor
+    from lunarlearn.ml.ensemble import gradient_boosting_regressor as module
+
+    def reject(self, X, y):
+        raise ValueError("min_samples_leaf is wrong")
+
+    # The residuals are finite, so the error of the tree must reach the user unchanged.
+    monkeypatch.setattr(module.DecisionTreeRegressor, "fit", reject)
+    with pytest.raises(ValueError, match="^min_samples_leaf is wrong$"):
+        GradientBoostingRegressor(n_estimators=1).fit([[0.0], [1.0]], [-1.0, 1.0])

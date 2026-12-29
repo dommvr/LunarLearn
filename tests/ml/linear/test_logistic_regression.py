@@ -446,3 +446,27 @@ def test_successful_fit_preserves_amp_step(lunar, amp):
     assert not state.unscaled and not state.stepped
     assert state.scaler.good_steps == 0
     amp.update_scale()
+
+
+@pytest.mark.gpu
+def test_ctrl_c_during_an_amp_step(lunar, amp):
+    from lunarlearn.ml.linear import LogisticRegression
+    from lunarlearn.nn.optim.optimizers import SGD
+
+    class Stop(BaseException):
+        """Like KeyboardInterrupt, but it does not stop pytest."""
+
+    class Interrupted(SGD):
+        def step(self, params):
+            raise Stop
+
+    X, y = _tensors(2)
+    model = LogisticRegression(max_iter=2).fit(X, y)
+    weights = model.W
+    model.optim = Interrupted
+    with pytest.raises(Stop):
+        model.fit(X, y)
+    assert model.W is weights
+    _assert_iteration_finished(amp)
+    model.optim = SGD
+    assert model.fit(X, y).n_iter_ == 2

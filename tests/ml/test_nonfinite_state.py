@@ -905,3 +905,23 @@ def test_large_representable_mean(lunar, request, device, name):
         for key in attrs:
             np.testing.assert_allclose(_as_numpy(getattr(model, key)), getattr(ref, key), rtol=2e-6)
     _assert_finite(model)
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("n", [3, 127, 1000])
+def test_means_at_the_end_of_the_range(lunar, request, device, n):
+    from sklearn.preprocessing import StandardScaler
+
+    _use(lunar, request, device)
+    limit = float(np.finfo("f4").max)
+    t = np.linspace(0, 1, n)
+    X = np.column_stack([-limit * (0.8 + 0.2 * t), limit * (2 * t - 1), np.full(n, 3e38), t])
+    X = X.astype("f4").astype("f8")
+    ref = StandardScaler().fit(X)
+    model = _fit(_build("preprocessing.StandardScaler"), X)
+    # The mean of the second column is near 0, so compare with the size of the features.
+    error = np.abs(_as_numpy(model.mean_).astype("f8") - ref.mean_) / np.abs(X).max(axis=0)
+    assert error.max() < 2e-7
+    np.testing.assert_allclose(_as_numpy(model.scale_), ref.scale_, rtol=2e-6)
+    # Scaling by a power of two adds no rounding, so the mean of equal numbers is exact.
+    assert _as_numpy(model.mean_)[2] == X[0, 2]
