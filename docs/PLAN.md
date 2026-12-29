@@ -745,11 +745,11 @@ Według publikacji modele poniżej 10 mln parametrów piszą na nich płynne i s
 
 **F8.15 — punkt kontrolny F8** (R, pod RTX 4090): pełne `pytest -m gpu`, M2 i M3, L3 nowych treningów (Faster R-CNN, TinyStories, kary GAN), pomiar kerneli na tym samym typie hosta co punkt odniesienia F8.7, rozpisanie F9.
 
-T5 według publikacji (Z-268, D-224): **odłożone, nie rozpisywać jako zadania**, dopóki właściciel nie zdecyduje o wczytywaniu gotowych wag T5 (dziś `pretrained=True` zgłasza błąd, D-010). Zakres: względne pozycje w kubełkach, ReLU, RMSNorm, norma końcowa obu stosów, głowa bez dodatkowej Dense i `d_kv` niezależne od d_model w `MultiHeadAttention` (T5-3B i 11B). Do tego czasu odstępstwa opisuje docstring `T5`.
+T5 według publikacji (Z-268, D-224): **odłożone, nie rozpisywać jako zadania**, dopóki właściciel nie zdecyduje o wczytywaniu gotowych wag T5 (dziś `pretrained=True` zgłasza błąd, D-010). Wczytywanie gotowych wag jest od D-262 w szkicu F9. Jeśli F8.15 wybierze w nim T5, T5 według publikacji staje się zadaniem przed wczytaniem jego wag. Zakres: względne pozycje w kubełkach, ReLU, RMSNorm, norma końcowa obu stosów, głowa bez dodatkowej Dense i `d_kv` niezależne od d_model w `MultiHeadAttention` (T5-3B i 11B). Do tego czasu odstępstwa opisuje docstring `T5`.
 
-### F9 — Nowe warstwy i ML  *(szkic)*
+### F9 — Nowe warstwy, ML i narzędzia  *(szkic)*
 
-Funkcje z backlogu STATUS.md §7, które nie zależą od rdzenia F8 (Z-297, D-249). Każda jako zadanie F (TDD) albo T+N. Rozpisze je punkt kontrolny F8.15.
+Funkcje z backlogu STATUS.md §7, które nie zależą od rdzenia F8 (Z-297, D-249), oraz funkcje dopisane przez właściciela 2026-12-29 (D-262). Każda jako zadanie F (TDD) albo T+N. Rozpisze je punkt kontrolny F8.15.
 - `DropConnect`: maska na wagach zamiast na aktywacjach. Wyrocznia: ta sama maska z tym samym ziarnem w NumPy.
 - `Crop2D`: wycinek przestrzenny jako warstwa. Wyrocznia: wycinek NumPy i gradient numeryczny.
 - ConvLSTM 1D i 3D na wzór `ConvLSTM` i `ConvLSTMCell` (dziś tylko 2D, F7.17).
@@ -757,6 +757,17 @@ Funkcje z backlogu STATUS.md §7, które nie zależą od rdzenia F8 (Z-297, D-24
 - Hooki obliczeń (compute hooks) i szybsze `zero_grad()`.
 - Łańcuchy Markowa i HMM w `ml`: forward-backward, Viterbi, Baum-Welch. Wyrocznia: pełne wyliczenie po wszystkich ścieżkach na małych przykładach.
 - Zmiana `epsilon` → `eps` (zmiana publicznego API, decyzja właściciela przed zadaniem).
+
+Dopisane przez właściciela (D-262):
+- **Interpretowalność:** mapy istotności (gradient wejścia, SmoothGrad), Integrated Gradients i Grad-CAM. Wystarczą zwykły backward i hooki aktywacji, bez pochodnych 2. rzędu.
+  Wyrocznia: ten sam wzór w pętli torch na tych samych wagach, aksjomat zupełności Integrated Gradients (suma atrybucji ≈ f(x) − f(baseline), błąd maleje z liczbą kroków), Grad-CAM wobec ręcznego wyliczenia na małej sieci splotowej. Miejsce kodu ustala F8.15 (propozycja: `train/interpret/`).
+- **VAE** w `train/models` obok DDPM: koder z głowicami μ i log σ², reparametryzacja, ELBO. Wyrocznia: KL w postaci zamkniętej wobec wzoru i `torch.distributions.kl_divergence`, gradient przez reparametryzację wobec torch i gradientu numerycznego, L3 na MNIST albo danych syntetycznych (np. strata rekonstrukcji i próbki z rozkładu a priori).
+- **Wczytywanie gotowych wag** (zmienia D-010 dla wybranych modeli). Własny czytnik `safetensors` w NumPy (nagłówek JSON i surowy bufor, bez nowej zależności) i mapowanie nazw wag na moduły zoo. Pierwszy kandydat to GPT-2 small z Hugging Face (`generate` pisze sensowny angielski tekst), potem np. ResNet-18 albo BERT.
+  Listę modeli, los argumentu `pretrained` i T5 według publikacji (Z-268) ustala F8.15 z właścicielem. Sumy i adresy plików według D-204 (pełne pobranie), testy z pobieraniem mają marker `network`, a testy bez sieci używają małego pliku zapisanego w teście.
+  Wyrocznia: logity wobec tej samej architektury w torch z tymi samymi wagami (forward napisany w teście albo zależność testowa za zgodą właściciela).
+- **Zapis dla TensorBoard** jako callback `Trainer`, z własnym zapisem plików zdarzeń, bez pakietu `tensorboard` w bibliotece: rekordy TFRecord z maskowanym CRC32C, protobuf `Event` i `Summary` kodowany ręcznie, skalary, histogramy wag i gradientów (dane jak w `GradsLogger`) oraz obrazy jako PNG przez `zlib`.
+  Wyrocznia: odczyt plików przez `tensorboard` (`EventAccumulator`) jako zależność wyłącznie testowa za zgodą właściciela, wektory testowe CRC32C z RFC 3720 i ręcznie zakodowane bajty małego zdarzenia. W&B poza zakresem.
+- Łańcuchy Markowa i HMM były już w szkicu (wyżej), bez zmian.
 
 Remapowanie etykiet w `ml` (`_encode_labels`) i Inception Score (`train/metrics/inception_score.py`) już istnieją, więc nie wchodzą do F9.
 
@@ -768,6 +779,14 @@ tag wersji. GitHub Actions z szybkimi testami CPU (D-128): przed publikacją, pu
 
 Strona edukacyjna powstaje równolegle z biblioteką, jako osobny projekt według `docs/website/README.md` (D-048).
 F10 obejmuje tylko jej domknięcie: W9, podłączenie ostatnich danych i publikację.
+
+### V2 — po wersji 1  *(lista, nie rozpisywać)*
+
+Funkcje zapisane przez właściciela na wersję 2, po F10 i merge do `main` (D-262). Nie wchodzą do F8–F10 i nie mają jeszcze zadań, planów ani wycen. Zakres i kolejność ustali właściciel po wersji 1.
+- **Reinforcement learning:** nowy pakiet obok `nn` i `ml` (np. `lunarlearn/rl`), mniejszy niż `nn`. Własne proste środowiska (np. GridWorld, CartPole, mała gra), Q-learning, DQN, metody gradientu polityki (REINFORCE, A2C, PPO) i przykład uczenia gry.
+- **Algorytmy genetyczne:** nowy pakiet obok `nn` i `ml`, mniejszy niż `nn`. Selekcja, krzyżowanie, mutacja, elitaryzm, ewolucja różnicowa, neuroewolucja wag sieci `lunarlearn`.
+- **Profilowanie i debugowanie:** publiczny profiler (czas i liczba wywołań operacji, pamięć GPU), wykrywanie pierwszej operacji z NaN albo inf w forward i backward, hooki forward i backward na `Module`.
+- **Trening rozproszony:** data parallel (DDP), czyli uśrednianie gradientów między procesami, podział danych i zapis z jednego procesu. Backend CPU przez wiele procesów oraz GPU przez NCCL (tylko Linux, pod z kilkoma kartami tworzy właściciel).
 
 ### W — Dane dla strony  *(tor równoległy)*
 
@@ -1635,7 +1654,8 @@ Dodatkowo:
 - DDPM (K-999, Z-302), skryptem poza repo: trening z `test_eight_gaussians` na ziarnach 2026–2030, 42, 7 i 123, potem dla każdego modelu energia EMA i bieżących wag na co najmniej 8 wspólnych próbach szumu. Podaj rozrzut różnicy i zaproponuj właścicielowi, czy warunek `averaged <= current` zostaje. Testu nie zmieniaj;
 - sprawdź czasy zestawu CPU `pytest -n 4 --dist loadfile` (limit 120 s, D-230) i zwykłego `pytest`, oba na wolnym komputerze. Gdy zestaw przekroczy 120 s, powtórz go osobno dwa razy i oceń medianę;
 - oceń, które opcjonalne przeglądy C pominięto i czy przydział agentów i effortu się sprawdził, zwłaszcza w zadaniach [PLAN] F8.7 i F8.10;
-- rozpisz F9 (nowe warstwy i ML) na podstawie szkicu z §4 i backlogu z STATUS.md §7: tabela i sekcja „Faza F9” w §6 z promptami, na końcu punkt kontrolny F9. Zmiana `epsilon` → `eps` wymaga decyzji właściciela przed rozpisaniem;
+- rozpisz F9 (nowe warstwy, ML i narzędzia) na podstawie szkicu z §4 i backlogu z STATUS.md §7, razem z funkcjami z D-262 (interpretowalność, VAE, wczytywanie gotowych wag, zapis dla TensorBoard): tabela i sekcja „Faza F9” w §6 z promptami, na końcu punkt kontrolny F9. Zmiana `epsilon` → `eps` wymaga decyzji właściciela przed rozpisaniem;
+- przed rozpisaniem ustal z właścicielem: modele do wczytania gotowych wag, los argumentu `pretrained` (D-010) i czy T5 według publikacji (Z-268) wchodzi do F9; zależności wyłącznie testowe (np. `tensorboard` do odczytu plików zdarzeń) i miejsce kodu interpretowalności. Funkcji z listy V2 nie rozpisuj;
 - ustal z właścicielem, które przebiegi F9 wymagają poda z RTX 4090, i dopisz to do linii „Agent · effort”;
 - zaproponuj następny merge `rework` → `main` po F8. Sam go nie wykonuj;
 - przypomnij właścicielowi o zadaniach W, które dalej czekają (W1–W8), i o sesjach strony, od których zależą.
@@ -1881,3 +1901,4 @@ Commit: "W{n}: ...".
 | 2026-12-29 | F8.7: do zakresu doszły fuzje operacji (rotary, GELU, Swish i SwiGLU, warunkowo skalowanie, maska i softmax w attention). GELU przeniesione z przykładów dydaktycznych. Sugerowany podział: 5 sesji i warunkowa szósta zamiast 4. | Polecenie właściciela. Plan łączył kroki tylko wewnątrz pojedynczych operacji, a sonda na GTX 1060 pokazała wyraźny zysk z łączenia sąsiednich. |
 | 2026-12-29 | F8.7: prompty E i C dzielą weryfikację. Pełne testy GPU i A/B na GTX 1060 robi przegląd C, a sesja E uruchamia końcowe testy CPU równolegle z podem. | D-259. Sesja 1 trwała 73 min, z czego 45 min zajęły pełne kontrole i A/B na GTX 1060. |
 | 2026-12-29 | Nowe F8.7a (S) przed F8.8: `check.py affected` i reguły krótszej kontroli końcowej, z przeglądem C. Reguły zmienią się dopiero po sprawdzeniu, że wybór nie pomija testów i daje zysk. | Polecenie właściciela (D-260). Pełna kontrola trwa ok. 8–11 min także przy zmianie jednego modelu. |
+| 2026-12-29 | Szkic F9 przemianowany na „Nowe warstwy, ML i narzędzia” i rozszerzony o interpretowalność, VAE, wczytywanie gotowych wag (czytnik `safetensors`) i zapis dla TensorBoard z własnym formatem plików zdarzeń. HMM był już w szkicu. Prompt F8.15 rozpisuje te funkcje i ustala przed tym decyzje właściciela, a uwaga o T5 w F8 odsyła do F9. Nowa lista V2 po F10: RL i algorytmy genetyczne jako nowe pakiety, profilowanie i debugowanie, trening rozproszony, bez zadań. | Polecenie właściciela (D-262). Zadania F8 bez zmian zakresu. |
