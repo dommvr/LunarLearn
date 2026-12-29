@@ -86,14 +86,23 @@ class KMeans(Estimator, ClusterMixin):
         return X_arr[idx].copy()
 
     def _init_centers_kmeanspp(self, X_arr: backend.xp.ndarray) -> backend.xp.ndarray:
-        """Return n_clusters samples that are likely to be far from each other."""
+        """Draw (k, d) centers from (n, d) using D^2 sampling (Arthur and Vassilvitskii, 2007).
+
+        Draw uniformly if all distances vanish. GPU draws use inverse transform sampling
+        and can differ from earlier CuPy choice draws with the same seed.
+        """
         xp = backend.xp
         n_samples, n_features = X_arr.shape
 
         centers = xp.empty((self.n_clusters, n_features), dtype=backend.DTYPE)
 
         # pick first center uniformly
-        first_idx = int(xp.random.randint(0, n_samples))
+        gpu = backend.get_device() == "gpu"
+        first_idx = xp.random.randint(0, n_samples)
+        if gpu:
+            # One uniform variate per remaining center. Only the distances depend on earlier draws.
+            draws = xp.random.random(self.n_clusters - 1)
+            uniform = xp.arange(1, n_samples + 1, dtype=xp.float64)
         centers[0] = X_arr[first_idx]
 
         # squared distances to nearest center
@@ -102,16 +111,21 @@ class KMeans(Estimator, ClusterMixin):
         dist_sq = (diff * diff).sum(axis=1)  # (n,)
 
         for c in range(1, self.n_clusters):
-            # Probabilities proportional to D^2. NumPy converts them to float64 and requires the
-            # sum 1, so they are also normalized in float64.
-            probs = dist_sq.astype(xp.float64)
-            dist_sum = float(probs.sum())
-            if dist_sum > 0.0:
-                probs /= dist_sum
+            if gpu:
+                # The last cumulative weight is the normalizer. Keep it and the index on
+                # the device, skipping zero-weight intervals even when the draw is zero.
+                cdf = xp.cumsum(dist_sq, dtype=xp.float64)
+                cdf = xp.where(cdf[-1] > 0, cdf, uniform)
+                next_idx = xp.searchsorted(cdf, draws[c - 1] * cdf[-1], side="right")
             else:
-                probs[:] = 1.0 / n_samples  # every sample is equal to some center
-            # CuPy needs size to use probabilities. NumPy draws the same index with and without it.
-            next_idx = int(xp.random.choice(n_samples, size=1, p=probs)[0])
+                # Preserve NumPy's exact normalization and sequence of draws.
+                probs = dist_sq.astype(xp.float64)
+                dist_sum = float(probs.sum())
+                if dist_sum > 0.0:
+                    probs /= dist_sum
+                else:
+                    probs[:] = 1.0 / n_samples
+                next_idx = xp.random.choice(n_samples, size=1, p=probs)[0]
             centers[c] = X_arr[next_idx]
 
             # update distances to nearest center
