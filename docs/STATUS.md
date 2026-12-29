@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-28 — F8.1 wykonane. Następny zalecany przegląd F8.1-C, potem F8.2.
+Ostatnia aktualizacja: 2026-12-29 — F8.2-C wykonany. Następne zadanie F8.3.
 
 ---
 
@@ -14,9 +14,20 @@ Ostatnia aktualizacja: 2026-12-28 — F8.1 wykonane. Następny zalecany przeglą
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F8 — rdzeń, wydajność i pochodne 2. rzędu** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9, F7 w F7.18) |
-| Następne zadanie | **F8.2-C** (zalecany przegląd krzyżowy przez innego agenta), potem F8.3. Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
+| Następne zadanie | **F8.3** (pomijanie gradientu zamrożonych wag). F8.2-C wykonany. Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. F7.18 (2026-12-28, Claude Code): pod `at5qi4reg1v37a` na tym samym wolumenie, host AMD EPYC 7352 (2,3 GHz, `nproc` 13), więc kroki zależne od hosta 2,2–2,5× wolniejsze niż na wcześniejszych podach z Ryzen 9 7950X (Z-294). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | F8.2, `check.py full` na i5-4460 i GTX 1060, `2bbb360 + uncommitted changes`. CPU 21 660, wolne CPU 153, GPU 13 090 passed. 0 failed/skipped/xfailed. Ruff 11 bez zmian. 395 s. |
+| Testy | F8.2-C, `check.py full` na i5-4460 i GTX 1060, `8af1cde + uncommitted changes` (nowy test przeglądu). CPU 21 663, wolne CPU 153, GPU 13 090 passed. 0 failed/skipped/xfailed. Ruff 11 bez zmian. 396 s. |
+
+### Przegląd F8.2-C
+
+Claude Code, 2026-12-29, zakres `2bbb360`–`8af1cde` (2 commity Codexa, bez stopki). GTX 1060 na i5-4460, bez poda (D-249). Poważnych uwag brak. Implementacja zgodna z D-251, opisy commitów poprawne, API rozszerzone tylko o `bidirectional` i `cell_reverse` (wpis D-251).
+
+- **Losowe konfiguracje wobec torch.** 300 na CPU float64 (rtol 1e-9) i 150 na GTX 1060 float32 (rtol 2e-4): RNN (tanh i relu), LSTM, GRU, T od 1 do 7, B od 1 do 3, `return_sequences`, jawny stan początkowy albo zera, `bias`, tryb train i eval przy `recurrent_keep_prob=1`, losowe wagi straty na wyjściu i stanach końcowych. Wyrocznia: `torch.nn.RNN`/`LSTM` z `bidirectional=True` oraz osobna rekurencja z równań (dla GRU reset-before z gęstą Uh). Wyjścia, stany końcowe i gradienty wejścia, stanów i wszystkich wag obu kierunków zgodne, 0 rozbieżności.
+- **Sequential i checkpoint.** `Sequential` z dwiema warstwami dwukierunkowymi RNN i LSTM zgodny z torch `num_layers=2, bidirectional=True` (wynik i gradienty, CPU i GPU). `Sequential(LSTM bi, GRU bi, Dense)` przez `checkpoint` i `CheckpointBlock` daje ten sam wynik i gradienty co bez nich, także przy `recurrent_keep_prob=0.6` w trybie train.
+- **Stan sprzed F8.2.** RNN (relu, bez biasu), LSTM (`forget_bias=0.5`), GRU stateful z dropoutem i `Sequential(LSTM, GRU, Dense)` zapisane kodem `45f24d8` wczytują się przy HEAD przez `load_state_dict` (strict) z wynikiem `([], [])`, a wyjścia są bitowo równe.
+- **Kontrola czułości.** 5 uszkodzeń z promptu F8.2 i 11 własnych. Bez nowego testu 13/16 `detected`. Nie wykryto kierunku wstecznego bez `activation` (RNN, GRU) i bez `forget_bias` (LSTM): wyrocznie czytają wartości wag z komórek, a testy używają tylko domyślnych opcji. Dopisany `test_reverse_cell_options` (RNN relu i GRU sigmoid wobec rekurencji torch z aktywacją z argumentów konstruktora, LSTM: bf + ubf = `forget_bias` po inicjalizacji). Po nim 16/16 `detected`. Pozostałe własne: wspólna maska dropoutu, stany końcowe w kolejności wstecz–przód, pamięć c wstecz z kierunku przód, brak inicjalizacji `cell_reverse`, niepodwojone `output_shape`, akceptacja `stateful`, utrata przenoszenia stanu jednokierunkowego, pominięty krok wstecz.
+- **Drobne.** (1) `test_bidirectional_gradients` wiąże `bias` z jawnym stanem (`bias = explicit`), więc bias=True z zerowym stanem i bias=False z jawnym nie występują. Sonda losowa je pokryła bez rozbieżności, testu nie zmieniam. (2) `RecurrentBase` sprawdza tylko typ i `hidden_size` komórki `cell_reverse`, nie pozostałe opcje. Kierunki mogą się różnić matematycznie bez błędu, a podklasy tworzą obie komórki z tych samych argumentów, więc bez K.
+- **Optymalizacje.** Kierunki liczą się po kolei, każda komórka przygotowuje wagi raz na sekwencję. Łatwego zysku w zakresie brak (połączenie kierunków w jedno mnożenie zmieniłoby strukturę komórek), bez Z.
 
 ### F8.2 — dwukierunkowe RNN, LSTM i GRU
 
@@ -751,6 +762,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- F8.2, `check.py full` na i5-4460 i GTX 1060, `2bbb360 + uncommitted changes`. CPU 21 660, wolne CPU 153, GPU 13 090 passed. 0 failed/skipped/xfailed. Ruff 11 bez zmian. 395 s.
 - F8.1-C, `check.py full` na i5-4460 i GTX 1060, `0c8d817 + uncommitted changes` (nowe testy przeglądu). CPU 21 636, wolne CPU 152, GPU 13 073 passed. 0 failed/skipped/xfailed. Ruff 11 bez zmian. 480 s.
 - F8.1, `check.py full` na i5-4460 i GTX 1060, `aaf9189 + uncommitted changes`. CPU 21 619, wolne CPU 152, GPU 13 056 passed. 0 failed/skipped/xfailed. Ruff 11 bez zmian.
 - F8.0, `check.py full` na i5-4460 i GTX 1060, `660e960 + uncommitted changes`. CPU 21 533, wolne CPU 152, GPU 12 970 passed. Mediana CPU 110,69 s. Po zmianie skryptu 58 szybkich i 11 wolnych testów skryptów passed.

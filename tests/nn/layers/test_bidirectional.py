@@ -14,7 +14,14 @@ from lunarlearn.core.tensor import RecurrentDropout
 from lunarlearn.nn.layers import GRU, LSTM, RNN, GRUCell, RNNCell, RecurrentBase
 from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
-from tests.nn.layers.test_recurrent import DEVICES, LAYERS, _compare_and_backward, _gru_step, _random, _tuple
+from tests.nn.layers.test_recurrent import (
+    DEVICES,
+    LAYERS,
+    _compare_and_backward,
+    _gru_step,
+    _random,
+    _tuple,
+)
 
 
 def _packed(cls, p, bias):
@@ -151,6 +158,40 @@ def test_reverse_cell_contract(lunar):
     for invalid in (cell, GRUCell(4), RNNCell(3)):
         with pytest.raises(ValueError, match="cell_reverse"):
             RecurrentBase(cell, 4, cell_reverse=invalid)
+
+
+@pytest.mark.parametrize("cls", LAYERS)
+def test_reverse_cell_options(lunar, cls):
+    """Both directions receive every cell option, not only the shared defaults (F8.2-C)."""
+    options = {
+        RNN: dict(activation="relu", bias=False),
+        LSTM: dict(forget_bias=0.3),
+        GRU: dict(activation="sigmoid", bias=False),
+    }[cls]
+    layer = cls(4, return_sequences=True, bidirectional=True, **options)
+    layer.initialize((5, 3))
+    cells = (layer.cell, layer.cell_reverse)
+    if cls is LSTM:
+        # zero_bias=True leaves only the forget offset, split across both biases.
+        for cell in cells:
+            assert_close_torch(cell.bf.data + cell.ubf.data, torch.full((1, 4), 0.3, dtype=torch.float64))
+        return
+    x = _random(2, 5, 3)
+    expected = []
+    for cell, sequence in zip(cells, (to_torch(x), to_torch(x).flip(1)), strict=True):
+        p = {k: to_torch(v) for k, v in cell.named_parameters()}
+        # The activation comes from the constructor arguments, not from the cell under test.
+        h = sequence.new_zeros(2, 4)
+        states = []
+        for step in sequence.unbind(1):
+            if cls is RNN:
+                h = torch.relu(step @ p["Wxh"] + h @ p["Whh"])
+            else:
+                h = _gru_step(p, step, h, activation=torch.sigmoid)
+            states.append(h)
+        steps = torch.stack(states, 1)
+        expected.append(steps if cell is layer.cell else steps.flip(1))
+    assert_close_torch(layer(x), torch.cat(expected, -1))
 
 
 def test_direction_masks(lunar, monkeypatch):
