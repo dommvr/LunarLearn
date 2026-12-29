@@ -48,6 +48,33 @@ def test_restored_frozen_copy_is_independent(lunar, ops_backend):
     assert restored.data[0].item() == 1
 
 
+@pytest.mark.parametrize("override", [None, "float32"])
+def test_frozen_copy_follows_autocast(lunar, ops_backend, monkeypatch, override):
+    from lunarlearn.amp import amp
+
+    lunar.set_mixed_precision(True)
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    monkeypatch.setattr(amp._AmpState, "available", True)
+    p = lunar.Parameter([0.1, -0.3])
+    p.frozen = True
+    expected = to_torch(p.data).to(torch.float32 if override else torch.float16)
+    with amp.autocast(dtype=override):
+        weight = p.to_compute()
+    assert weight.dtype == np.dtype(override or "float16")
+    assert_close_torch(weight, expected, rtol=0, atol=0)
+    assert p.to_compute().dtype == p.data.dtype == np.float64
+
+
+def test_frozen_copy_keeps_activation_hooks(lunar):
+    p = lunar.Parameter([0.1, -0.3])
+    p.frozen = True
+    seen = []
+    p.register_activation_hook(lambda out: seen.append(out.data.copy()))
+    p.to_compute() * 2
+    assert len(seen) == 1
+    assert_close_torch(seen[0], to_torch([0.2, -0.6]))
+
+
 def test_requires_grad_controls_backward(lunar):
     p = lunar.Parameter([[0.5, -2.0]])
     weight = to_torch(p.data)
