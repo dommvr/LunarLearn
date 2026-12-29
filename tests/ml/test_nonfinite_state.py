@@ -156,9 +156,21 @@ _DIVERGING = [
         wrong={"lr": 0.5},
     ),
 ]
+# Subtraction overflows when the one negative sample is far from the mean.
+_EXTREMES = np.ones((60, 2))
+_EXTREMES[0, 0] = -1
+_LIMITS = [
+    Case("preprocessing.StandardScaler", X=_EXTREMES, scale=3e38, methods=("transform",)),
+    Case("preprocessing.MinMaxScaler", X=_EXTREMES, scale=3e38, methods=("transform",)),
+    Case("preprocessing.Imputer", kwargs={"strategy": "constant", "fill_value": 1.0},
+         wrong={"fill_value": np.inf}, methods=("transform",)),
+    Case("neighbors.BaseKNeighbors", _Y, X=_EXTREMES, scale=3e38, methods=()),
+    Case("neighbors.KNNClassifier", _CODES, X=_EXTREMES, scale=3e38, methods=_PROBABILITIES),
+    Case("neighbors.KNNRegressor", _Y, X=_EXTREMES, scale=3e38),
+]
 _CASES = {
     f"{case.path.rpartition('.')[2]}-{kind}": case
-    for kind, cases in (("scale", _SCALED), ("lr", _DIVERGING))
+    for kind, cases in (("scale", _SCALED), ("lr", _DIVERGING), ("limit", _LIMITS))
     for case in cases
 }
 
@@ -174,19 +186,13 @@ WITHOUT_CHECK = {
     "ensemble.RandomForestClassifier": _TREES,
     "ensemble.RandomForestRegressor": _TREES,
     "naive_bayes.BernoulliNB": "it counts samples, so the data have no influence on the size",
-    "neighbors.BaseKNeighbors": "base class of both KNN classes",
-    "neighbors.KNNClassifier": "the state is the data and their mean",
-    "neighbors.KNNRegressor": "the state is the data and their mean",
     "preprocessing.Binarizer": "no state from the values",
-    "preprocessing.Imputer": _FROM_VALUES,
     "preprocessing.LabelEncoder": _NO_ARITHMETIC,
     "preprocessing.MaxAbsScaler": _NO_ARITHMETIC,
-    "preprocessing.MinMaxScaler": _FROM_VALUES,
     "preprocessing.Normalizer": "no state from the values",
     "preprocessing.OneHotEncoder": _NO_ARITHMETIC,
     "preprocessing.PolynomialFeatures": "no state from the values",
     "preprocessing.RobustScaler": _FROM_VALUES,
-    "preprocessing.StandardScaler": "divides by the largest deviation before squaring",
     "tree.DecisionTreeClassifier": _TREES,
     "tree.DecisionTreeRegressor": _TREES,
 }
@@ -237,6 +243,7 @@ def _assert_message(message, model, attributes):
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("name", _CASES)
+@pytest.mark.xfail("name.endswith('-limit')", strict=True, reason="K-766")
 def test_error_names_class_attribute_and_solution(lunar, request, name, device):
     _use(lunar, request, device)
     case = _CASES[name]
@@ -250,11 +257,14 @@ def test_error_names_class_attribute_and_solution(lunar, request, name, device):
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("name", _CASES)
+@pytest.mark.xfail("name.endswith('-limit')", strict=True, reason="K-766")
 def test_new_estimator_stays_not_fitted(lunar, request, name, device):
     _use(lunar, request, device)
     case = _CASES[name]
     model = case.build()
     case.fail(model)
+    if case.path == "neighbors.BaseKNeighbors":
+        assert model.mean_ is model.X_train is model.y_train is None
     for method in case.methods:
         with pytest.raises(RuntimeError, match="not fitted"):
             getattr(model, method)(_floats(case.X))
@@ -263,6 +273,7 @@ def test_new_estimator_stays_not_fitted(lunar, request, name, device):
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("name", _CASES)
+@pytest.mark.xfail("name.endswith('-limit')", strict=True, reason="K-766")
 def test_failed_second_fit_keeps_the_model(lunar, request, name, device):
     _use(lunar, request, device)
     case = _CASES[name]
@@ -862,3 +873,37 @@ def test_estimators_without_a_check_stay_finite(lunar, contract):
             assert np.isfinite(values).all(), name
         for node in getattr(each, "_nodes", []):
             assert np.isfinite(node.value).all()
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("name", ["StandardScaler", "MinMaxScaler", "Imputer", "KNNClassifier", "KNNRegressor"])
+@pytest.mark.xfail("name != 'MinMaxScaler'", strict=True, reason="K-766")
+def test_large_representable_mean(lunar, request, device, name):
+    from sklearn import impute, neighbors, preprocessing
+
+    _use(lunar, request, device)
+    # Quantize once so both implementations see the same inputs.
+    X = np.column_stack([np.linspace(1e37, 3e37, 60), np.arange(60), np.full(60, 3e37)])
+    X = X.astype("f4").astype("f8")
+    if name.startswith("KNN"):
+        classifier = name == "KNNClassifier"
+        y = _CODES if classifier else _Y
+        cls = neighbors.KNeighborsClassifier if classifier else neighbors.KNeighborsRegressor
+        ref = cls(n_neighbors=1, algorithm="kd_tree").fit(X, y)
+        model = _fit(_build("neighbors." + name, n_neighbors=1), X, y)
+        np.testing.assert_allclose(_as_numpy(model.mean_), X.mean(axis=0), rtol=2e-6)
+        np.testing.assert_allclose(_as_numpy(model.predict(X.tolist())), ref.predict(X), rtol=2e-6)
+    else:
+        if name == "Imputer":
+            X[::4, 0] = np.nan
+            ref, attrs = impute.SimpleImputer(), ["statistics_"]
+        elif name == "StandardScaler":
+            ref, attrs = preprocessing.StandardScaler(), ["mean_", "scale_"]
+        else:
+            ref, attrs = preprocessing.MinMaxScaler(), ["data_range_", "scale_"]
+        ref.fit(X)
+        model = _fit(_build("preprocessing." + name), X)
+        for key in attrs:
+            np.testing.assert_allclose(_as_numpy(getattr(model, key)), getattr(ref, key), rtol=2e-6)
+    _assert_finite(model)
