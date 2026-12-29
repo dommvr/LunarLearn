@@ -943,3 +943,91 @@ def overfit_shapes(seed):
 def test_detector_overfit_shapes(lunar):
     # Training mAP@0.5 rounded to 1.000 on data seeds 17, 18 and 19.
     assert overfit_shapes(17) >= .9
+
+
+# F8.8-C: several images, crowded scenes and wrong sizes, which the tests above did not separate.
+def test_rpn_losses_over_images(lunar):
+    # Too few anchors to sample, so a batch loss is the mean over the rows of both images.
+    rpn = RegionProposalNetwork(1, (4,), (1,), feat_stride=8)
+    scores = np.random.randn(2, 1, 2, 3)
+    deltas = np.random.randn(2, 4, 2, 3)
+    shapes = [(16, 24), (16, 16)]
+    targets = [dict(boxes=np.array([[2., 2, 6, 7]]), labels=np.array([1])),
+               dict(boxes=np.array([[1., 9, 6, 14]]), labels=np.array([2]))]
+
+    def losses(images):
+        outputs = Tensor(scores[images]), Tensor(deltas[images])
+        with patch.object(rpn.head, "forward", return_value=outputs):
+            return rpn(zoo.image(len(images), 1, 2, 3), [shapes[i] for i in images],
+                       targets=[targets[i] for i in images])[1]
+
+    first, second, both = losses([0]), losses([1]), losses([0, 1])
+    # All six anchors fit in the first image. The last column starts at x = 18, outside the second.
+    # In each image one anchor is the best and the others do not touch the object.
+    for key, value in both.items():
+        np.testing.assert_allclose(value.data, (6*first[key].data + 4*second[key].data) / 10)
+    # The second object belongs to row 1, column 0.
+    logits = torch.from_numpy(scores[1, 0, :, :2].reshape(-1))
+    expected = F.binary_cross_entropy_with_logits(logits, torch.tensor([0., 0, 1, 0], dtype=torch.double))
+    np.testing.assert_allclose(second["loss_objectness"].data, expected.item())
+
+
+def test_head_losses_over_images(lunar):
+    model = small_detector()
+    images = zoo.image(2, 1, 16, 16)
+    props = [np.array([[1., 1, 8, 8], [10, 10, 15, 15]]), np.array([[0., 8, 6, 16], [8, 0, 14, 5], [9, 1, 13, 4]])]
+    targets = [dict(boxes=np.array([[0., 0, 8, 8]]), labels=np.array([1])),
+               dict(boxes=np.array([[0., 8, 7, 15]]), labels=np.array([3]))]
+
+    def losses(rows):
+        with patch.object(model.rpn, "forward", return_value=([props[i] for i in rows], {})):
+            return model(Tensor(images.data[rows]), targets=[targets[i] for i in rows])
+
+    # Ground truth joins the proposals: three regions in the first image, four in the second.
+    first, second, both = losses([0]), losses([1]), losses([0, 1])
+    assert set(both) == {"loss_classifier", "loss_box_reg"}
+    for key, value in both.items():
+        np.testing.assert_allclose(value.data, (3*first[key].data + 4*second[key].data) / 7)
+    # Without objects every region is background, so only the classifier has a loss.
+    targets[0] = dict(boxes=np.empty((0, 4)), labels=np.empty(0, int))
+    empty = losses([0])
+    assert empty["loss_classifier"].data > 0 and empty["loss_box_reg"].data == 0
+
+
+@pytest.mark.parametrize("shape,total", [((32, 32), 256), (None, 128)])
+def test_background_fills_the_sample(lunar, shape, total):
+    target = dict(boxes=np.array([[0., 0, 10, 10]]), labels=np.array([2]))
+    boxes = np.concatenate([np.repeat([[0., 0, 9, 10]], 3, axis=0), np.repeat([[12., 12, 14, 14]], 300, axis=0)])
+    idx, labels, _ = utils._match_proposals_targets(boxes, target, shape)
+    assert len(idx) == len(np.unique(idx)) == total
+    np.testing.assert_array_equal(np.sort(idx[labels > 0]), [0, 1, 2])
+
+
+def test_overlapping_objects(lunar):
+    # IoU with the objects: (1, .36), (.36, 1), (.64, .5625), (.16, .444) and (.2, .125).
+    target = dict(boxes=np.array([[0., 0, 10, 10], [0, 0, 6, 6]]), labels=np.array([1, 2]))
+    boxes = np.array([[0., 0, 10, 10], [0, 0, 6, 6], [0, 0, 8, 8], [0, 0, 4, 4], [5, 0, 10, 4]])
+    idx, labels, offsets = utils._match_proposals_targets(boxes, target)
+    assert dict(zip(idx, labels, strict=True)) == {0: 1, 1: 2, 2: 1, 3: 0, 4: 0}
+    np.testing.assert_allclose(offsets[idx == 1], np.zeros((1, 4)))
+    np.testing.assert_allclose(offsets[idx == 2], [[1/8, 1/8, np.log(10/8), np.log(10/8)]])
+    # Between the RPN thresholds only the best anchor of an object is positive, for every object.
+    target["boxes"] = np.array([[0., 0, 10, 10], [10, 10, 20, 20]])
+    boxes = np.array([[0., 0, 6, 10], [0, 0, 5, 10], [10, 10, 16, 20], [10, 10, 15, 20], [0, 12, 4, 16]])
+    idx, labels, _ = utils._match_proposals_targets(boxes, target, (20, 20))
+    assert dict(zip(idx, labels, strict=True)) == {0: 1, 2: 1, 4: 0}
+
+
+def test_training_image_sizes(lunar):
+    model = detector()
+    targets = [dict(boxes=np.array([[1., 1, 6, 6]]), labels=np.array([1]))]
+    # The object fits in the batch but not in the unpadded image.
+    with pytest.raises(ValueError, match="inside"):
+        model(zoo.image(1, 3, 8, 8), [(8, 5)], targets)
+    for shapes in ([(9, 8)], [(8, 0)], [(8, 8)] * 2):
+        with pytest.raises(ValueError, match="image sizes"):
+            model(zoo.image(1, 3, 8, 8), shapes, targets)
+    # Three classes with background: 3 is the first invalid label.
+    targets[0]["labels"] = np.array([3])
+    with pytest.raises(ValueError, match="foreground labels"):
+        model(zoo.image(1, 3, 8, 8), targets=targets)

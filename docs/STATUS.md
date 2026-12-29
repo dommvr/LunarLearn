@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-29 — F8.8, trening Faster R-CNN (D-265). Następne zadanie F8.8-C. F8.7 E, sesja 2 pozostaje otwarta.
+Ostatnia aktualizacja: 2026-12-29 — F8.8-C, przegląd treningu Faster R-CNN. Następne zadanie F8.7 E, sesja 2 (pod RTX 4090) albo F8.9.
 
 ---
 
@@ -14,9 +14,9 @@ Ostatnia aktualizacja: 2026-12-29 — F8.8, trening Faster R-CNN (D-265). Nastę
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F8 — rdzeń, wydajność i pochodne 2. rzędu** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9, F7 w F7.18) |
-| Następne zadanie | **F8.8-C** (Claude Code · high). Pozostaje **F8.7 E, sesja 2**, kroki 4a, 5 i 6 (poprawki kernela Adama, LayerNorm i BatchNorm, Codex · xhigh, pod RTX 4090). Potem F8.7-C (D-257). Przegląd F8.7a-C zrobiony (D-263). Z-306 zrobiona (D-264). Plan `docs/plans/F8.7.md` w realizacji. Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
+| Następne zadanie | **F8.7 E, sesja 2**, kroki 4a, 5 i 6 (poprawki kernela Adama, LayerNorm i BatchNorm, Codex · xhigh, pod RTX 4090), potem F8.7-C (D-257). Bez poda można zacząć **F8.9** (Codex · xhigh). Przegląd F8.8-C zrobiony (K-1007, K-1008, Z-308). Przegląd F8.7a-C zrobiony (D-263). Z-306 zrobiona (D-264). Plan `docs/plans/F8.7.md` w realizacji. Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. F7.18 (2026-12-28, Claude Code): pod `at5qi4reg1v37a` na tym samym wolumenie, host AMD EPYC 7352 (2,3 GHz, `nproc` 13), więc kroki zależne od hosta 2,2–2,5× wolniejsze niż na wcześniejszych podach z Ryzen 9 7950X (Z-294). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | **Ostatnia kontrola** F8.8, commit z tym wpisem (`1e4418f + uncommitted changes`), `check.py affected --base 5a6b2c1`, 81/204 plików, Intel Core i5-4460 i GTX 1060. CPU 6911, wolne CPU 94, GPU 3175 passed, 0 failed/skipped/xfailed. Ruff 9 (−2). 281 s. **Ostatni komplet** F8.7a-C, `check.py full`, commit `a607771` (przebieg na `0200015 + uncommitted changes`, tylko nowe testy i dokumenty), Intel Core i5-4460 i GTX 1060. CPU 21 836, wolne CPU 156, GPU 13 242 passed, 0 failed/skipped/xfailed. Ruff 11 bez zmian. 452 s, CPU równolegle z GPU. |
+| Testy | **Ostatnia kontrola i ostatni komplet** F8.8-C, commit z tym wpisem (`9316ae3 + uncommitted changes`, tylko nowe testy i dokumenty), `check.py full`, Intel Core i5-4460 i GTX 1060. CPU 21 878, wolne CPU 157, GPU 13 244 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 414 s, CPU równolegle z GPU. |
 
 ### F8.8 — trening Faster R-CNN (2026-12-29)
 
@@ -44,6 +44,26 @@ API przyjęte przez właściciela (D-265). Testy `1e4418f`, implementacja w comm
 | Regresja także dla tła | `test_sampled_losses_vs_torch[True]` |
 | Brak przycinania propozycji | `test_rpn_clips_to_each_image` |
 | Gradient przez oceny RPN w środkach wybranych ramek przy niezmienionym wyniku w przód | `test_head_gradient_stops_at_selection` |
+
+### Przegląd F8.8-C
+
+Claude Code, 2026-12-29, zakres `1e4418f`–`9316ae3` (2 commity Codexa, bez stopki). i5-4460 (float64) i GTX 1060 (float32), bez poda. **Poważnych uwag brak.** Matematyka strat, dobór próbek i gradienty są poprawne. Dwie drobne uwagi: K-1007 i K-1008.
+
+- **Dobór próbek.** 300 losowych układów na CPU i 300 na GTX 1060 (0–5 obiektów, nakładanie, remisy, kotwice poza obrazem) wobec reguły zapisanej osobno w pętli Pythona: 0 różnic w etykietach i 0 w celach regresji, dla RPN i głowicy.
+- **Przypadki brzegowe.** Bez obiektów, jeden obiekt, trzy zagnieżdżone (dwa identyczne), ramki na krawędziach i na cały obraz, ramka o boku 1e-3 i 1e-6 px, 256 obiektów, partia mieszana z różnymi rozmiarami, obraz 1×1. Na obu urządzeniach straty i gradienty wszystkich parametrów są skończone.
+- **Trening L3 na innych ziarnach.** Pętla z testu, ziarna (dane, model) = (101, 1), (102, 2), (103, 3): mAP@0,5 = 1,000 na CPU i na GTX 1060. 9 obrazów 32×32 z 0–3 obiektami, 300 kroków, ziarna (104, 4): też 1,000 na obu. To dalej zapamiętywanie danych treningowych.
+- **Urządzenia (D-203).** Dopasowanie dostaje i zwraca tablice hosta, także przy celach na GPU. Po treningu wykrycia są na urządzeniu wejścia, również gdy aktywny backend zmieniono na CPU przy wagach i obrazach na GPU. Pod `autocast` cztery straty są w float32.
+- **Pamięć.** Własny pomiar na GTX 1060 dla 128 ramek: 395,9 i 533,7 MiB, tyle samo co w tabeli F8.8. CPU i 1000 ramek nie powtarzano.
+- **Zakres i opis.** Zmiany tylko w plikach z promptu, usunięte trzy testy odroczenia zgodnie z D-265. API zapisane w D-265. Opisy commitów poprawne. Osobnych optymalizacji autor nie robił i nie znaleziono łatwego zysku.
+- **Czułość.** `mutate.py`, 25 uszkodzeń (5 z promptu i 20 własnych). Testy autora wykryły 13, w tym wszystkie 5 z promptu. Z pozostałych 12 nowe testy wykrywają 11. Dwunaste (cele sprawdzane wobec rozmiaru partii) jest równoważne, bo RPN sprawdza je ponownie z rozmiarem obrazu.
+
+| Dopisany test (`test_faster_rcnn.py`) | Wykrywane uszkodzenia |
+|---|---|
+| `test_rpn_losses_over_images` | wiersze RPN zawsze z pierwszego obrazu, kotwice dopasowane w rozmiarze pierwszego obrazu |
+| `test_head_losses_over_images` | ramki albo etykiety przypisane do innego obrazu, zamienione nazwy strat głowicy |
+| `test_background_fills_the_sample` (2) | brak uzupełnienia niedoboru pozytywów tłem |
+| `test_overlapping_objects` | pierwszy zamiast najlepiej dopasowanego obiektu, najlepsza kotwica tylko dla ostatniego obiektu, IoU 0,3–0,5 pomijane w głowicy zamiast tła |
+| `test_training_image_sizes` | brak kontroli `image_shapes`, etykieta równa `num_classes` |
 
 ### F8.7a — wybór testów i przyjęcie reguły (2026-12-29)
 
@@ -1172,6 +1192,8 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- F8.8, `9316ae3` (`1e4418f + uncommitted changes`), `check.py affected --base 5a6b2c1`, 81/204 plików, Intel Core i5-4460 i GTX 1060. CPU 6911, wolne CPU 94, GPU 3175 passed, 0 failed/skipped/xfailed. Ruff 9 (−2). 281 s.
+- F8.7a-C, `check.py full`, commit `a607771` (przebieg na `0200015 + uncommitted changes`, tylko nowe testy i dokumenty), Intel Core i5-4460 i GTX 1060. CPU 21 836, wolne CPU 156, GPU 13 242 passed, 0 failed/skipped/xfailed. Ruff 11 bez zmian. 452 s, CPU równolegle z GPU.
 - Z-306, `5a6b2c1` (przebieg na `a607771 + uncommitted changes`), `check.py quick tests/scripts --slow` (D-202). CPU 129, wolne CPU 14 passed, 0 failed/skipped/xfailed. Ruff 11 bez zmian.
 - F8.7a, `a01d200` (przebieg na `5a58677 + uncommitted changes`). `check.py quick tests/scripts --slow` (D-202). CPU 102, wolne CPU 14 passed, 0 failed/skipped/xfailed. Ruff 11 bez zmian.
 - F8.7a, `5a58677`. `check.py full --sequential` na Intel Core i5-4460 i GTX 1060, `dc0041f + uncommitted changes`. CPU 21 822, wolne CPU 156, GPU 13 242 passed, 0 failed/skipped/xfailed. Ruff 11 bez zmian. 709 s.
@@ -1746,6 +1768,8 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-1004 | naprawione w Z-306 (commit z tym wpisem) | `scripts/check.py` (`selection`), `scripts/affected.py` (`select`) | F8.7a-C. `check.py affected --base HEAD` po commicie, gdy nie ma żadnej różnicy, uruchamia tylko 34 pliki „zawsze” i kończy się `PASSED` z kodem 0, bez ostrzeżenia. Agent, który poda HEAD zamiast commita sprzed zadania, dostaje pozornie poprawną kontrolę końcową. Utrwala to `test_affected_runs[empty markers]` (czyste repo, `--base HEAD`, oczekiwane OK), więc naprawa wymaga zmiany tego testu. |
 | K-1005 | naprawione w Z-306 (commit z tym wpisem) | `scripts/affected.py` (`Imports.__init__`, `Graph.connect`) | F8.7a-C, sztuczne repo. Wybór bez ostrzeżenia pomija test, który dociera do modułu przez: rejestr wypełniany przy imporcie sąsiedniego modułu (także `__subclasses__`), `import lunarlearn` albo `import lunarlearn.pkg` i atrybut modułu, którego `__init__.py` nie importuje, nazwę w tekście (`importorskip`, `monkeypatch.setattr`), `pkgutil`, `os.system`, `exec`, czytanie plików źródłowych (`rglob`), publiczną funkcję biblioteki, która dopiero w środku woła funkcję z `import_module`, oraz nazwę w `__init__.py` jednocześnie zaimportowaną i nadpisaną. D-260 wymaga w takich razach kompletu albo grupy „zawsze”. **Dziś żaden test w repo z tego powodu nie wypada.** Testy skanujące pliki leżą wprost w `tests/`, więc działają zawsze. |
 | K-1006 | naprawione w Z-306 (commit z tym wpisem) | `scripts/check.py` (`Check.ruff`) | F8.7a-C, drobne. Ruff w `affected` porównuje z HEAD, nie z `--base`. Problem z commita pośredniego daje „0 more than HEAD” i kod 0 (sprawdzone na kopii z zacommitowanym F401). |
+| K-1007 | otwarte → Z-308 | `train/models/detection/faster_rcnn.py:118,400` | F8.8-C, CPU i GTX 1060, drobne. `model.train()` i `model.rpn.eval()` (np. RPN wyłączone przy dotrenowaniu głowicy): RPN zwraca wtedy samą listę propozycji, a `FasterRCNN.forward` rozpakowuje parę. Objaw: `ValueError: not enough values to unpack` dla jednego obrazu, a dla dwóch mylący błąd `np.concatenate` o liczbie wymiarów. Zamrażanie przez `frozen` (D-203) nie zmienia trybu, więc go to nie dotyczy. |
+| K-1008 | otwarte → Z-308 | `train/models/detection/utils.py:408`, `faster_rcnn.py` (docstring `FasterRCNN`) | F8.8-C, tekst. Komentarz „proposal matching and RCNN losses below are unverified training code” jest nieaktualny od F8.8. Docstring nie mówi, że trening używa 1000 propozycji po NMS, a publikacja 2000. |
 
 Dodatkowo ruff zgłasza 13× F841 (nieużywane zmienne, stan F3.27) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1808,3 +1832,4 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-305 | 2026-12-29 | F8.7a, Codex | **Zmniejszyć koszt stały przed ponowną oceną D-260.** Zmierzyć osobno koszt startu podprocesów w testach importów i narzędzi. Sprawdzić grupowanie prób o identycznym środowisku z zachowaniem izolacji, wszystkich asercji i wykrywania mutacji. Powtórzyć mapę i pomiar na tych samych 14 zadaniach. | odłożona |
 | Z-306 | 2026-12-29 | F8.7a-C, Claude Code | **pilna** (przed F8.8, pierwszym zadaniem z `affected`). **Domknąć ciche przypadki `check.py affected`**, jedno małe S (tylko `scripts/` i `tests/scripts/`, D-202). (1) K-1004: brak różnicy wobec `--base` to kod 2 z podpowiedzią, żeby podać commit sprzed zadania; za zgodą właściciela zmienić `test_affected_runs[empty markers]`. (2) K-1005: teksty zaczynające się od `lunarlearn.` i łańcuchy atrybutów traktować jak importy, `pkgutil`, `os.system`, `exec` i `rglob` jak ładowanie dynamiczne, a import nazwy z pakietu wiązać też z modułami, które jego `__init__.py` importuje dla rejestru. Po zmianie sprawdzić, czy wybór nie urósł. (3) K-1006: Ruff wobec `--base`. (4) Dopisać w D-195 „zmienione przez D-263” i wyjątek `tests/scripts/` w opisie F8.7a w PLAN.md §4. | przyjęta (właściciel, 2026-12-29, D-264) → zrobione |
 | Z-307 | 2026-12-29 | F8.7a-C, Claude Code | **K-984 z nowym dowodem.** W osobnym małym S odtworzyć kod 120 (wiele równoległych startów `run_logged` z wątków) i dopiero po potwierdzeniu przyczyny poprawić `scripts/devtools.py`, np. blokadą wokół `Popen`. Nie zwiększać limitów czasu, bo to nie one zawodzą. | proponowana |
+| Z-308 | 2026-12-29 | F8.8-C, Claude Code | **K-1007 i K-1008** jako dopisek do najbliższego zadania w `train/models/` albo jedno małe T+N. K-1007: gdy `rpn.training` różni się od `model.training`, zgłosić czytelny `ValueError` albo liczyć straty RPN według trybu całego modelu. K-1008: usunąć komentarz i dopisać odstępstwo do docstringu. Nie blokuje F8.9. | proponowana |
