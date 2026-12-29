@@ -505,3 +505,23 @@ def test_gpu_matches_sklearn(lunar, gpu, name):
         np.testing.assert_allclose(
             _as_numpy(probabilities), expected.predict_proba(points), atol=1e-6
         )
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.parametrize("ends", [(1e37, 3.4e38), (-3.4e38, -1e37), (-3.4e38, 3.4e38)])
+@pytest.mark.xfail(strict=True, reason="K-766")
+def test_large_target_means(lunar, request, device, weighted, ends):
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+    _use(lunar, device)
+    lunar.set_dtype("float32")
+    X = np.arange(60.0)[:, None]
+    y = single_precision(np.linspace(*ends, 60) if ends[0] * ends[1] > 0
+                         else np.repeat(ends, [10, 50]))
+    weights = np.tile([1, 2, 3], 20) if weighted else None
+    model = fit(REGRESSOR, X, y, weights, max_depth=1)
+    expected = sk.DecisionTreeRegressor(max_depth=1).fit(X, y, weights)
+    assert model.root.value == pytest.approx(expected.tree_.value[0, 0, 0], rel=2e-6)
+    assert model.root.threshold == expected.tree_.threshold[0]
+    np.testing.assert_allclose(_as_numpy(model.predict(X).data), expected.predict(X), rtol=2e-6)

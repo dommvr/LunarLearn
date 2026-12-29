@@ -190,3 +190,20 @@ def test_invalid_tree_option_is_not_divergence(lunar, monkeypatch):
     monkeypatch.setattr(module.DecisionTreeRegressor, "fit", reject)
     with pytest.raises(ValueError, match="^min_samples_leaf is wrong$"):
         GradientBoostingRegressor(n_estimators=1).fit([[0.0], [1.0]], [-1.0, 1.0])
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.xfail(strict=True, reason="K-766")
+def test_large_initial_mean(lunar, request, device, sign):
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    X = np.arange(60.0)[:, None]
+    y = sign * np.repeat([1e37, 3.4e38], 30).astype(np.float32).astype(np.float64)
+    options = dict(max_depth=1, n_estimators=3)
+    expected = sk.GradientBoostingRegressor(**options).fit(X, y)
+    model = fit(REGRESSOR, X, y, **options)
+    assert model.init_ == pytest.approx(y.mean(), rel=2e-6)
+    np.testing.assert_allclose(output(model, X), expected.predict(X), rtol=2e-6)

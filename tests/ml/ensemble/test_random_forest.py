@@ -258,3 +258,31 @@ def test_quality_on_real_data(lunar, name):
 # and 0.018 (R^2). The tolerance is 3 to 4 of them. The default max_features has its own test,
 # because its effect on R^2 is smaller than this.
 _QUALITY_TOLERANCE = {FORESTS[0]: 0.04, FORESTS[1]: 0.07}
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("signs", [(1, 1), (-1, -1), (-1, 1)])
+@pytest.mark.xfail(strict=True, reason="K-766")
+def test_large_bootstrap_targets(lunar, request, device, signs):
+    from sklearn.tree import DecisionTreeRegressor
+
+    from lunarlearn.core.backend import backend
+
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    X = np.arange(60.0)[:, None]
+    y = single_precision(np.linspace(1e37, 3.4e38, 60) * np.repeat(signs, 30))
+    # Replay the bootstrap draws for sklearn. A single feature needs no random selection.
+    lunar.set_seed(31)
+    expected = []
+    for _ in range(5):
+        rows = _as_numpy(backend.xp.random.randint(0, len(X), size=len(X)))
+        tree = DecisionTreeRegressor(max_depth=1).fit(X, y, np.bincount(rows, minlength=len(X)))
+        expected.append(tree.predict(X))
+    lunar.set_seed(31)
+    forest = fit("RandomForestRegressor", X, y, n_estimators=5, max_depth=1)
+    for tree, prediction in zip(forest.estimators_, expected, strict=True):
+        np.testing.assert_allclose(output(tree, X), prediction, rtol=2e-6)
+    np.testing.assert_allclose(output(forest, X), np.mean(expected, axis=0), rtol=2e-6)
