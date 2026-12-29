@@ -8,7 +8,8 @@ from lunarlearn.nn.layers import BaseLayer, Conv2D, Flatten, Dense
 from lunarlearn.core import Tensor, ops
 from lunarlearn.train.models.detection.utils import (
     _clip_boxes_to_image, _decode_boxes, _empty_detection, _filter_small_boxes,
-    _generate_anchors, _rcnn_inference, nms_xyxy,
+    _generate_anchors, _match_proposals_targets, _rcnn_inference, _rcnn_loss,
+    _training_targets, nms_xyxy,
 )
 
 
@@ -61,7 +62,9 @@ class RegionProposalNetwork(BaseLayer):
     and post_nms_topk (1000) survivors at nms_thresh (0.7 IoU).
     Invalid geometry, limits or thresholds raise ValueError.
 
-    Full detector training is not yet implemented. Gradients stop at
+    Training samples up to 256 contained anchors per image, at most
+    128 positive (IoU >= 0.7 or best nonzero overlap per object).
+    Remaining anchors below 0.3 IoU are background. Gradients stop at
     proposal and detection selection and do not reach box coordinates.
     """
     def __init__(self,
@@ -105,30 +108,43 @@ class RegionProposalNetwork(BaseLayer):
         """Return one (R_i, 4) xyxy array per image for (B, C, H, W) features.
 
         image_shape is a shared (height, width) or a list of per-image sizes.
-        Passing targets raises NotImplementedError. NaNs raise ValueError.
+        With training targets as in FasterRCNN, return (proposals, losses)
+        with scalar loss_objectness and loss_rpn_box_reg. Invalid targets
+        or NaNs raise ValueError.
         """
-        if targets is not None:
-            raise NotImplementedError("RPN training with targets is planned for F8")
         xp = backend.get_array_module(feature.data)
         B, _, H, W = feature.shape
+        shapes = image_shape if isinstance(image_shape[0], (tuple, list)) else [image_shape] * B
+        training = self.training and targets is not None
+        if training:
+            targets = _training_targets(targets, shapes)
         A = self.num_anchors
         obj_logits, bbox_deltas = self.head(feature)
 
         # Match the anchor grid: (B, A, H, W) -> (B, H, W, A) -> (B, H*W*A).
         # Ranking logits is equivalent to ranking sigmoid probabilities.
-        scores = obj_logits.data.transpose(0, 2, 3, 1).reshape(B, H*W*A)
+        scores = obj_logits if training else obj_logits.data
+        scores = scores.transpose(0, 2, 3, 1).reshape(B, H*W*A)
         # (B, 4A, H, W) -> (B, A, 4, H, W) -> (B, H, W, A, 4) -> (B, H*W*A, 4).
-        deltas = bbox_deltas.data.reshape(B, A, 4, H, W)
+        deltas = bbox_deltas if training else bbox_deltas.data
+        deltas = deltas.reshape(B, A, 4, H, W)
         deltas = deltas.transpose(0, 3, 4, 1, 2).reshape(B, H*W*A, 4)
         anchors = _generate_anchors(self.anchor_sizes, self.aspect_ratios, self.feat_stride, H, W)
 
         # Selection is discrete. Transfer once per batch before sorting and NMS.
-        scores = backend.to_device(scores, "cpu")
-        deltas = backend.to_device(deltas, "cpu")
         anchors = backend.to_device(anchors, "cpu")
+        if training:
+            samples = [_match_proposals_targets(anchors, target, shape)
+                       for target, shape in zip(targets, shapes, strict=True)]
+            indices, labels, offsets = zip(*samples, strict=True)
+            rows = xp.asarray(np.concatenate([i * len(anchors) + idx for i, idx in enumerate(indices)]))
+            cls, reg = _rcnn_loss(scores.reshape(-1)[rows], deltas.reshape(-1, 4)[rows],
+                                  np.concatenate(labels), np.concatenate(offsets))
+            scores, deltas = scores.data, deltas.data
+        scores = backend.to_device(scores, "cpu")
+        deltas = backend.to_device(deltas, "cpu").astype(backend.DTYPE, copy=False)
         if np.isnan(scores).any():
             raise ValueError("Objectness scores must not contain NaN")
-        shapes = image_shape if isinstance(image_shape[0], (tuple, list)) else [image_shape] * B
         proposals_batch = []
         for logits, offsets, shape in zip(scores, deltas, shapes, strict=True):
             boxes = _clip_boxes_to_image(_decode_boxes(anchors, offsets), *shape)
@@ -139,6 +155,8 @@ class RegionProposalNetwork(BaseLayer):
             boxes = boxes[indices]
             keep = nms_xyxy(boxes, logits[indices], self.nms_thresh)
             proposals_batch.append(xp.asarray(boxes[keep[:self.post_nms_topk]]))
+        if training:
+            return proposals_batch, {"loss_objectness": cls, "loss_rpn_box_reg": reg}
         return proposals_batch
 
 
@@ -156,9 +174,8 @@ class RoIAlign(BaseLayer):
     (default 1 at the center), extending edge pixels outside the map.
     Nonpositive dimensions, sampling ratio or scale raise ValueError.
 
-    Full detector training is not yet implemented. Gradients flow to
-    features only, never to box coordinates or through proposal or
-    detection selection.
+    Gradients flow to features only, never to box coordinates or
+    through proposal or detection selection.
     """
     def __init__(self, output_size=(7, 7), spatial_scale=1.0, sampling_ratio=1):
         super().__init__(trainable=False)
@@ -293,7 +310,7 @@ class FastRCNNHead(BaseLayer):
 
 class FasterRCNN(Module):
     """
-    Single-level Faster R-CNN inference (Ren et al., 2015):
+    Single-level Faster R-CNN (Ren et al., 2015):
       - backbone: returns feature map (B, C, H, W)
       - RPN: proposals per image
       - RoIAlign: fixed-size features per proposal
@@ -307,8 +324,11 @@ class FasterRCNN(Module):
     Boxes use xyxy pixel coordinates from 0 to W horizontally and 0 to H
     vertically. Fixed limits are a minimum score of 0.05, per-class NMS
     at 0.5 IoU and at most 100 detections per image.
-    Full model training is not yet implemented. Gradients do not pass
-    through proposal or detection selection or reach box coordinates.
+    Training adds ground truth to the proposals, then draws up to 128
+    regions per image, including at most 32 positives (IoU >= 0.5).
+    Sampling uses NumPy without replacement, seeded by backend.set_seed.
+    Gradients do not pass through proposal or detection selection
+    or reach box coordinates.
     """
     def __init__(self,
                  backbone: Module,
@@ -343,24 +363,59 @@ class FasterRCNN(Module):
 
     def forward(self,
                 images: Tensor,
-                image_shapes: list[tuple[int, int]],
+                image_shapes: list[tuple[int, int]] | None = None,
                 targets=None):
-        """Detect objects in (B, 3, H, W) images with per-image (height, width).
+        """Train or detect on (B, C, H, W) images.
 
-        Return one dict per image with xyxy boxes (R, 4), scores (R,)
-        and foreground labels (R,). Passing targets raises NotImplementedError.
-        NumPy, CuPy and Tensor proposals use the feature device for pooling.
-        NaN proposals or scores raise ValueError.
+        image_shapes lists unpadded (height, width), defaulting to (H, W).
+        Training requires targets, one dict per image with finite in-image
+        xyxy boxes (M, 4) and integer labels (M,) in [1, num_classes).
+        NumPy, CuPy and Tensor inputs are accepted, including M = 0.
+        Missing or invalid annotations, sizes or NaN scores raise ValueError.
+
+        Return four equally weighted scalars: loss_objectness (binary CE),
+        loss_classifier (CE), loss_rpn_box_reg and loss_box_reg (Smooth L1
+        with beta=1/9 on positives only). Divide each sum by the sample count
+        of its stage. Both stages encode (dx/w, dy/h, log(w_gt/w), log(h_gt/h))
+        using center differences and unweighted offsets.
+
+        In eval mode ignore targets and return one dict per image with
+        boxes (R, 4), scores (R,) and foreground labels (R,).
+
+        Example:
+            model.train()
+            sum(model(images, targets=targets).values()).backward()
         """
-        if targets is not None:
-            raise NotImplementedError("Faster R-CNN training with targets is planned for F8")
+        batch, _, h, w = images.shape
+        if image_shapes is None:
+            image_shapes = [(h, w)] * batch
+        if len(image_shapes) != batch or any(
+            not (0 < height <= h and 0 < width <= w) for height, width in image_shapes
+        ):
+            raise ValueError(f"Expected {batch} image sizes inside {(h, w)}, got {image_shapes}")
+        if self.training:
+            targets = _training_targets(targets, image_shapes, self.num_classes)
         features = self.backbone(images)
-        proposals = _proposal_arrays(self.rpn(features, image_shapes), features.device)
-        if not any(len(p) for p in proposals):
-            xp = backend.get_array_module(features.data)
-            return [_empty_detection(xp, features.dtype) for _ in proposals]
+        if self.training:
+            proposals, losses = self.rpn(features, image_shapes, targets=targets)
+            regions, labels, offsets = [], [], []
+            for props, target in zip(proposals, targets, strict=True):
+                boxes = np.concatenate((backend.to_device(props, "cpu"), target["boxes"]))
+                idx, classes, encoded = _match_proposals_targets(boxes, target)
+                regions.append(boxes[idx])
+                labels.append(classes)
+                offsets.append(encoded)
+            proposals = regions
+        else:
+            proposals = _proposal_arrays(self.rpn(features, image_shapes), features.device)
+            if not any(len(p) for p in proposals):
+                xp = backend.get_array_module(features.data)
+                return [_empty_detection(xp, features.dtype) for _ in proposals]
 
         pooled = self.roi_align(features, proposals)
         roi_batch = pooled[0] if len(pooled) == 1 else ops.concatenate(pooled, axis=0)
         class_logits, bbox_deltas = self.head(roi_batch)
+        if self.training:
+            cls, reg = _rcnn_loss(class_logits, bbox_deltas, np.concatenate(labels), np.concatenate(offsets))
+            return {**losses, "loss_classifier": cls, "loss_box_reg": reg}
         return _rcnn_inference(class_logits, bbox_deltas, proposals, image_shapes)

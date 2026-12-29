@@ -406,128 +406,107 @@ def _filter_small_boxes(boxes, min_size):
 
 
 # F8: proposal matching and RCNN losses below are unverified training code.
-def _match_proposals_targets(proposals_batch, targets, iou_pos=0.5, iou_neg=0.3):
+def _training_targets(targets, shapes, num_classes=None):
+    """Validate one annotation per image and detach it on the host."""
+    if not isinstance(targets, (list, tuple)) or len(targets) != len(shapes):
+        raise ValueError(f"Expected targets for {len(shapes)} images")
+
+    def host(value):
+        return backend.to_device(value.data if isinstance(value, Tensor) else value, "cpu")
+
+    result = []
+    for i, (target, (h, w)) in enumerate(zip(targets, shapes, strict=True)):
+        if not isinstance(target, dict) or not {"boxes", "labels"} <= target.keys():
+            raise ValueError(f"targets[{i}] must contain boxes and labels")
+        boxes, labels = host(target["boxes"]), host(target["labels"])
+        if boxes.ndim != 2 or boxes.shape[1] != 4 or boxes.dtype.kind not in "fiu":
+            raise ValueError(f"Expected numeric (M, 4) boxes, got {boxes.shape}, {boxes.dtype}")
+        boxes = boxes.astype(backend.DTYPE, copy=False)
+        if (not np.isfinite(boxes).all() or (boxes[:, :2] < 0).any()
+                or (boxes[:, 2:] > (w, h)).any() or (boxes[:, 2:] <= boxes[:, :2]).any()):
+            raise ValueError(f"targets[{i}] needs finite positive-area xyxy boxes inside {(h, w)}")
+        if labels.shape != (len(boxes),) or labels.dtype.kind not in "iu":
+            raise ValueError(f"Expected {len(boxes)} integer labels, got {labels.shape}, {labels.dtype}")
+        if (labels < 1).any() or (num_classes is not None and (labels >= num_classes).any()):
+            raise ValueError(f"Expected foreground labels starting at 1 within the class range, got {labels}")
+        result.append(dict(boxes=boxes, labels=labels.astype(np.int64, copy=False)))
+    return result
+
+
+def _match_proposals_targets(boxes, target, image_shape=None):
+    """Sample host indices, class IDs and encoded offsets for one image.
+
+    A shape selects RPN matching on fully contained anchors. Otherwise
+    boxes are clipped proposals with ground truth already appended.
     """
-    Very simple matcher:
-        - IoU >= iou_pos -> positive (class = gt label)
-        - IoU <  iou_neg -> negative (class = 0, background)
-        - in (iou_neg, iou_pos) ignored for training
+    rpn = image_shape is not None
+    indices = np.arange(len(boxes))
+    if rpn:
+        h, w = image_shape
+        inside = (boxes[:, :2] >= 0).all(axis=1) & (boxes[:, 2:] <= (w, h)).all(axis=1)
+        indices = indices[inside]
+    gt = target["boxes"]
+    labels = np.zeros(len(indices), dtype=np.int64)
+    if len(gt) and len(indices):
+        # Positive sides guarantee nonzero unions. An epsilon would move
+        # exact threshold ties (e.g. 0.5) into the lower interval.
+        iou = box_iou_xyxy(boxes[indices], gt, eps=0)
+        match = iou.argmax(axis=1)
+        overlap = iou[np.arange(len(indices)), match]
+        if rpn:
+            labels[overlap >= .3] = -1
+            best = (iou == iou.max(axis=0)) & (iou > 0)
+            labels[(overlap >= .7) | best.any(axis=1)] = 1
+        else:
+            positive = overlap >= .5
+            labels[positive] = target["labels"][match[positive]]
 
-    Args:
-        proposals_batch: list of length B, each (N_i,4) xp array
-        targets: list of length B, each dict:
-                {"boxes": (M_i,4), "labels": (M_i,)}
+    def sample(mask, limit):
+        rows = np.flatnonzero(mask)
+        return np.random.choice(rows, limit, replace=False) if len(rows) > limit else rows
 
-    Returns:
-        all_proposals: (N_total,4) xp array
-        all_labels:    (N_total,) xp int64
-        all_reg_targets: (N_total,4) xp array, filled only for positives,
-                            zeros for others (we'll mask with labels>0)
+    pos = sample(labels > 0, 128 if rpn else 32)
+    neg = sample(labels == 0, (256 if rpn else 128) - len(pos))
+    rows = np.concatenate((pos, neg))
+    offsets = np.zeros((len(rows), 4), dtype=backend.DTYPE)
+    if len(pos):
+        offsets[:len(pos)] = _encode_boxes(boxes[indices[pos]], gt[match[pos]])
+    return indices[rows], labels[rows], offsets
+
+
+def _rcnn_loss(logits, deltas, labels, offsets):
+    """Mean classification and positive-only Smooth L1 for either stage.
+
+    RPN has one logit per row, the second stage has K logits and K boxes.
+    Both denominators count all sampled rows across the batch.
     """
-    xp = backend.xp
-    all_props = []
-    all_labels = []
-    all_reg_tgts = []
+    from lunarlearn.amp import amp
 
-    for b, props in enumerate(proposals_batch):
-        if isinstance(props, Tensor):
-            props = props.data
-        boxes_gt = targets[b]["boxes"]
-        labels_gt = targets[b]["labels"]
-        if isinstance(boxes_gt, Tensor):
-            boxes_gt = boxes_gt.data
-        if isinstance(labels_gt, Tensor):
-            labels_gt = labels_gt.data
+    if amp.STATE.enabled:
+        logits, deltas = amp._walk_and_cast((logits, deltas), backend.DTYPE, {})
+    with amp._suspend_casting():
+        n = len(labels)
+        if not n:
+            return logits.sum() * 0, deltas.sum() * 0
+        xp = backend.get_array_module(logits.data)
+        if logits.ndim == 1:
+            cls = ops.binary_cross_entropy_with_logits(logits, xp.asarray(labels, dtype=logits.dtype))
+        else:
+            cls = ops.cross_entropy(logits, xp.asarray(labels), epsilon=0)
 
-        N = props.shape[0]
-        if boxes_gt.shape[0] == 0 or N == 0:
-            # all proposals = background
-            all_props.append(props)
-            all_labels.append(xp.zeros((N,), dtype=xp.int64))
-            all_reg_tgts.append(xp.zeros((N, 4), dtype=backend.DTYPE))
-            continue
-
-        ious = box_iou_xyxy(props, boxes_gt)  # (N, M_i)
-        max_iou = ious.max(axis=1)
-        gt_idx = ious.argmax(axis=1)
-
-        labels = xp.zeros((N,), dtype=xp.int64)  # 0 = background
-        reg_targets = xp.zeros((N, 4), dtype=backend.DTYPE)
-
-        pos_mask = max_iou >= iou_pos
-        neg_mask = max_iou < iou_neg
-        # ignore_mask = (~pos_mask) & (~neg_mask)
-
-        # positives: assign class and bbox targets
-        pos_indices = xp.where(pos_mask)[0]
-        if pos_indices.size > 0:
-            gt_ids = gt_idx[pos_indices]
-            labels[pos_indices] = labels_gt[gt_ids]  # assumes labels_gt in [1..K]
-
-            gt_boxes_matched = boxes_gt[gt_ids]          # (P,4)
-            props_pos = props[pos_indices]                # (P,4)
-            deltas = _encode_boxes(props_pos, gt_boxes_matched)  # (P,4)
-            reg_targets[pos_indices] = deltas
-
-        # negatives: labels already 0, reg_targets zeros
-
-        all_props.append(props)
-        all_labels.append(labels)
-        all_reg_tgts.append(reg_targets)
-
-    all_props = xp.concatenate(all_props, axis=0)       # (N_total, 4)
-    all_labels = xp.concatenate(all_labels, axis=0)     # (N_total,)
-    all_reg_tgts = xp.concatenate(all_reg_tgts, axis=0) # (N_total, 4)
-
-    return all_props, all_labels, all_reg_tgts
-
-
-def _rcnn_loss(class_logits, bbox_deltas, proposals_batch, targets, ce, reg_loss):
-    """
-    class_logits: (N_total, num_classes)
-    bbox_deltas:  (N_total, num_classes*4)
-    proposals_batch: list of (N_i,4) xp arrays
-    targets: list[{"boxes":..., "labels":...}]
-    """
-    xp = backend.xp
-    # match proposals to GTs
-    props_all, labels_all, reg_targets_all = _match_proposals_targets(
-        proposals_batch, targets
-    )  # props_all (N,4) xp, labels_all (N,), reg_targets_all (N,4)
-
-    # classification loss
-    cls_labels = Tensor(labels_all, requires_grad=False)
-    cls_loss = ce(class_logits, cls_labels)
-
-    # bbox loss only for positives (labels > 0)
-    pos_mask = labels_all > 0
-    pos_idx = xp.where(pos_mask)[0]
-    if pos_idx.size == 0:
-        # no positives, just classification loss
-        return cls_loss, Tensor(xp.array(0.0, dtype=backend.DTYPE), requires_grad=False)
-
-    # gather positive deltas: bbox_deltas (N, num_classes*4)
-    N, C4 = bbox_deltas.shape
-    C = class_logits.shape[1]
-    bbox_deltas = bbox_deltas.data.reshape(N, C, 4)  # (N, C, 4)
-
-    pos_labels = labels_all[pos_idx]  # (P,), each in [1..C-1]
-    pos_reg_targets = reg_targets_all[pos_idx]  # (P,4)
-
-    # pick the deltas corresponding to the GT class for each positive
-    # indexes: (P,4)
-    pred_pos = []
-    for i, (idx, cls_id) in enumerate(zip(pos_idx, pos_labels, strict=True)):
-        cls_id = int(cls_id)
-        pred_pos.append(bbox_deltas[idx, cls_id])  # (4,)
-    pred_pos = xp.stack(pred_pos, axis=0)  # (P,4)
-
-    pred_pos = Tensor(pred_pos, requires_grad=True, dtype=backend.DTYPE)
-    target_pos = Tensor(pos_reg_targets, requires_grad=False, dtype=backend.DTYPE)
-
-    box_loss = reg_loss(pred_pos, target_pos)
-
-    return cls_loss, box_loss
+        pos = np.flatnonzero(labels > 0)
+        if not len(pos):
+            return cls, deltas.sum() * 0
+        rows = xp.asarray(pos)
+        if logits.ndim == 1:
+            pred = deltas[rows]
+        else:
+            pred = deltas.reshape(n, logits.shape[1], 4)[rows, xp.asarray(labels[pos])]
+        # Smooth L1 = Huber(beta) / beta. Undo Huber's mean over 4P
+        # coordinates before dividing by the total number of samples.
+        beta = 1/9
+        reg = ops.huber(pred, xp.asarray(offsets[pos]), delta=beta)
+        return cls, reg * (4 * len(pos) / (beta * n))
 
 
 def _empty_detection(xp, dtype):

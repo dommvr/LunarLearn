@@ -896,6 +896,28 @@ def test_head_gradient_stops_at_selection(lunar):
     assert all(p.grad is None for p in model.rpn.parameters())
 
 
+def test_sample_before_pooling(lunar):
+    model = small_detector()
+    targets = [dict(boxes=np.array([[0., 0, 8, 8]]), labels=np.array([3]))]
+    props = np.repeat([[0., 0, 8, 8], [9, 9, 12, 12]], 150, axis=0)
+    with patch.object(model.rpn, "forward", return_value=([props], {})), \
+            patch.object(model.roi_align, "forward", wraps=model.roi_align.forward) as pool:
+        model(zoo.image(1, 1, 16, 16), targets=targets)
+    selected, = pool.call_args.args[1]
+    assert selected.shape == (128, 4)
+    assert (selected[:, 0] == 0).sum() == 32
+
+
+def test_no_valid_anchors(lunar):
+    rpn = RegionProposalNetwork(1, (32,), (1,))
+    targets = [dict(boxes=TARGETS, labels=np.array([1, 2]))]
+    _, losses = rpn(zoo.image(1, 1, 1, 1), (8, 8), targets=targets)
+    assert all(loss.item() == 0 for loss in losses.values())
+    sum(losses.values()).backward()
+    for p in rpn.parameters():
+        np.testing.assert_array_equal(p.grad, np.zeros_like(p.data))
+
+
 def overfit_shapes(seed):
     samples = make_shapes_detection(9, 16, max_objects=1, shape_scale=(.32, .45),
                                     background="none", random_state=seed)
@@ -919,5 +941,5 @@ def overfit_shapes(seed):
 
 @pytest.mark.slow
 def test_detector_overfit_shapes(lunar):
-    # Calibrate mAP@0.5 on data seeds 17, 18 and 19.
-    assert overfit_shapes(17) >= .7
+    # Training mAP@0.5 rounded to 1.000 on data seeds 17, 18 and 19.
+    assert overfit_shapes(17) >= .9
