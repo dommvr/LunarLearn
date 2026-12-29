@@ -5,6 +5,7 @@ import pytest
 import torch
 
 from lunarlearn.core.backend import kernels
+from lunarlearn.nn.layers import Dense
 from lunarlearn.nn.optim.optimizers import Adam, AdamW
 from lunarlearn.nn.optim.schedulers import CosineAnnealing
 from tests.helpers import assert_close_torch, to_torch
@@ -118,3 +119,94 @@ def test_adamw_decays_old_weights_with_host_rate(lunar, gpu, rate):
     kernels.adam_step(p.data, p.grad, gpu.zeros_like(p.data), gpu.zeros_like(p.data),
                       rate, opt.beta1, opt.beta2, opt.epsilon, opt.weight_decay, 1)
     assert_close_torch(p.data, np.array([2.0 * (1 - 0.25 * 0.1) - 0.25 / 1.5]))
+
+
+@pytest.mark.parametrize("optimizer", [Adam, AdamW])
+@pytest.mark.parametrize("param_settings, layer_settings, rate, decay", [
+    ({}, {"lr_scale": 0.5}, 0.05, 0.2),
+    ({}, {"base_lr": 0.03}, 0.03, 0.2),
+    ({"base_lr": 0.04}, {}, 0.04, 0.2),
+    ({"base_lr": 0.04}, {"base_lr": 0.03, "lr_scale": 0.5}, 0.02, 0.2),
+    ({"lr_scale": 0.25}, {"lr_scale": 0.5}, 0.025, 0.2),
+    ({}, {"weight_decay": 0.4}, 0.1, 0.4),
+    ({"weight_decay": 0.6, "weight_decay_scale": 0.5}, {"weight_decay_scale": 0.5}, 0.1, 0.15),
+    ({}, {"decay_exempt": True}, 0.1, 0.0),
+])
+def test_adam_layer_settings(lunar, gpu, monkeypatch, optimizer, param_settings, layer_settings, rate, decay):
+    lunar.use_gpu(warmup=False)
+    values = np.array([1.5, -2.0, 0.25])
+    param, layer = lunar.Parameter(values), Dense(1)
+    for owner, settings in ((param, param_settings), (layer, layer_settings)):
+        for name, value in settings.items():
+            setattr(owner, name, value)
+    opt = optimizer(0.1)
+    opt.enable_weight_decay, opt.weight_decay = True, 0.2
+    # Adam with decoupled decay is AdamW, so one PyTorch class checks both.
+    ref = to_torch(values, requires_grad=True)
+    reference = torch.optim.AdamW([ref], lr=rate, weight_decay=decay)
+    steps = []
+    update = kernels.adam_step
+    monkeypatch.setattr(kernels, "adam_step", lambda *args: (steps.append(True), update(*args)))
+    for scale in (1.0, -0.5, 2.0):
+        gradient = scale * np.array([0.3, -1.0, 2.0])
+        param.grad, ref.grad = gpu.asarray(gradient), to_torch(gradient)
+        opt.step([{"param": param, "layer": layer}])
+        reference.step()
+        assert_close_torch(param.data, ref)
+    assert len(steps) == 3
+
+
+@pytest.mark.parametrize("dtype, large", [("float32", 1e25), ("float64", 1e160)])
+def test_adam_extreme_gradients_and_views(lunar, gpu, dtype, large):
+    # large**2 overflows to inf and (1 / large)**2 underflows to 0. Only the entries that
+    # are NaN or inf in the CuPy path and in PyTorch may be so after the kernel.
+    lunar.use_gpu(warmup=False)
+    lunar.set_dtype(dtype)
+    gradient = np.array([[0.0, 1.0, np.nan], [np.inf, -np.inf, large], [-large, 1 / large, -2.0]], dtype)
+    values = np.arange(9, dtype=dtype).reshape(3, 3) - 4
+    results = []
+    for enabled in (True, False):
+        param = lunar.Parameter(values)
+        # A strided view: the gaps between its elements must stay untouched.
+        memory = gpu.full((6, 6), 7, dtype=dtype)
+        param.data = memory[::2, ::2]
+        param.data[...] = gpu.asarray(values)
+        opt = AdamW(0.1)
+        with lunar.custom_kernels(enabled):
+            for _ in range(3):
+                param.grad = gpu.asfortranarray(gpu.asarray(gradient))
+                opt.step([param])
+        assert (memory[1::2] == 7).all() and (memory[:, 1::2] == 7).all()
+        results.append([gpu.asnumpy(a) for a in (param.data, opt.state[param]["m"], opt.state[param]["v"])])
+    ref = to_torch(values, requires_grad=True)
+    reference = torch.optim.AdamW([ref], lr=0.1)
+    for _ in range(3):
+        ref.grad = to_torch(gradient)
+        reference.step()
+    rtol = 1e-4 if dtype == "float32" else 1e-6
+    for actual, expected in zip(results[0], results[1], strict=True):
+        np.testing.assert_allclose(actual, expected, rtol=rtol, equal_nan=True)
+    np.testing.assert_allclose(results[0][0], ref.detach().numpy(), rtol=rtol, equal_nan=True)
+
+
+def test_adam_host_rate_keeps_double_precision(lunar, gpu):
+    # With a constant gradient of 1 the first step is exactly lr when eps = 0.
+    w = gpu.zeros(1)
+    kernels.adam_step(w, gpu.ones(1), gpu.zeros(1), gpu.zeros(1), 0.1, 0.9, 0.999, 0.0, 0.0, 1)
+    np.testing.assert_allclose(gpu.asnumpy(w), [-0.1], rtol=1e-12)
+
+
+def test_adam_kernel_is_built_once(gpu):
+    assert kernels._adam_kernel() is kernels._adam_kernel()
+
+
+def test_adam_array_decay_scale_uses_reference_path(lunar, gpu, monkeypatch):
+    # The scale turns a plain decay into a float32 array, which the kernel cannot
+    # take next to float64 weights.
+    lunar.use_gpu(warmup=False)
+    monkeypatch.setattr(kernels, "adam_step", lambda *args: pytest.fail("Array decay reached the kernel"))
+    param = lunar.Parameter([2.0])
+    param.weight_decay_scale = gpu.asarray(0.5, dtype="float32")
+    param.grad = gpu.zeros_like(param.data)
+    AdamW(0.1, weight_decay=0.4).step([param])
+    assert_close_torch(param.data, np.array([2.0 * (1 - 0.1 * 0.4 * 0.5)]))
