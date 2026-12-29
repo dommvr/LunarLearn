@@ -9,7 +9,8 @@ class FreezeManager(Callback):
     Freezing blocks optimizer updates and weight decay. The requires_grad
     flag stays unchanged, but from the next forward pass to_compute()
     detaches frozen weights so they receive no gradients. Training mode
-    stays unchanged, so BatchNorm can still update its running statistics. Re-register the same policies when resuming training.
+    stays unchanged, so BatchNorm can still update its running statistics.
+    Re-register the same policies when resuming training.
 
     Args:
         model (Module): Model whose named modules and parameters are targets.
