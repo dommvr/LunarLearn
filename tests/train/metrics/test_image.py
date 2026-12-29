@@ -373,7 +373,6 @@ def test_inception_batches(lunar, device, tensor):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
-@pytest.mark.xfail(strict=True, reason="K-769")
 def test_fid_zero_covariance_after_nan(lunar, gpu, dtype):
     from lunarlearn.train.metrics import FID
     from lunarlearn.train.metrics.utils import _matrix_sqrt

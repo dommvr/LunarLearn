@@ -3,9 +3,10 @@ from lunarlearn.ml.base import (
     ClassifierMixin, Estimator, TransformMixin, _check_finite_state, _check_fitted, _check_X,
     _check_X_y, _column_mean, _encode_labels,
 )
-from lunarlearn.ml.decomp.utils import _check_n_components, _eigh
+from lunarlearn.ml.decomp.utils import _check_n_components
 from lunarlearn.ml.naive_bayes.utils import _class_members, _posterior
 from lunarlearn.core import Tensor
+from lunarlearn.utils.linalg import _eigh
 
 
 

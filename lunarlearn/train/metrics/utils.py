@@ -4,6 +4,7 @@ import lunarlearn.core.backend.backend as backend
 from lunarlearn.core.tensor.tensor import Tensor
 from lunarlearn.core.tensor import ops
 from lunarlearn.train.metrics.basemetric import _BatchMetric, _arrays
+from lunarlearn.utils.linalg import _eigh
 from typing import Tuple, List
 
 
@@ -334,7 +335,7 @@ def _mean_covariance(moments, eps):
 def _matrix_sqrt(mat):
     """Return the symmetric square root of a positive semidefinite matrix."""
     xp = backend.get_array_module(mat)
-    w, v = xp.linalg.eigh((mat + mat.T) / 2)
+    w, v = _eigh((mat + mat.T) / 2)
     # Roundoff may put zero eigenvalues just below zero.
     return (v * xp.sqrt(xp.maximum(w, 0))) @ v.T
 
