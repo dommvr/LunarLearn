@@ -98,11 +98,14 @@ class KMeans(Estimator, ClusterMixin):
 
         # pick first center uniformly
         gpu = backend.get_device() == "gpu"
-        first_idx = xp.random.randint(0, n_samples)
         if gpu:
             # One uniform variate per remaining center. Only the distances depend on earlier draws.
-            draws = xp.random.random(self.n_clusters - 1)
+            # CuPy randint can synchronize during rejection sampling.
+            draws = xp.random.random(self.n_clusters)
+            first_idx = (draws[0] * n_samples).astype(xp.int64)
             uniform = xp.arange(1, n_samples + 1, dtype=xp.float64)
+        else:
+            first_idx = xp.random.randint(0, n_samples)
         centers[0] = X_arr[first_idx]
 
         # squared distances to nearest center
@@ -116,7 +119,7 @@ class KMeans(Estimator, ClusterMixin):
                 # the device, skipping zero-weight intervals even when the draw is zero.
                 cdf = xp.cumsum(dist_sq, dtype=xp.float64)
                 cdf = xp.where(cdf[-1] > 0, cdf, uniform)
-                next_idx = xp.searchsorted(cdf, draws[c - 1] * cdf[-1], side="right")
+                next_idx = xp.searchsorted(cdf, draws[c] * cdf[-1], side="right")
             else:
                 # Preserve NumPy's exact normalization and sequence of draws.
                 probs = dist_sq.astype(xp.float64)

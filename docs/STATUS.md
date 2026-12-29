@@ -26,7 +26,8 @@ Ostatnia aktualizacja: 2026-12-29 — F8.4a wykonane. Następne zadanie F8.5, op
 
 - Z-211. Wycofano dodatkowy wiersz wag w limicie bloku mimo bitowo zgodnych cech, progów i ważności w `DecisionTreeRegressor.fit(max_depth=3)` z wagami, bo dla 300×10 i 4000×32 na GTX 1060 uzyskano odpowiednio 28,57 → 27,87 i 28,63 → 27,29 oraz 30,60 → 29,10 i 30,07 → 30,48 (tylko mały przypadek dwa razy `clear`, −2,4/−4,7%), na CPU 2,091 → 2,081 i 2,102 → 2,083 oraz 32,92 → 33,17 i 33,13 → 32,52.
 
-- Z-218. `KMeans.fit` 2000×20, k=50, n_init=1, max_iter=20. CPU 27,89 → 28,15 i 28,07 → 28,17 (rozrzut), GTX 1060 100,4 → 62,83 i 101,1 → 63,91 (−37,4/−36,8%, oba `clear`). Centra i etykiety bitowo zgodne w obu próbach. CPU zachowuje normalizację i losowanie NumPy, GPU używa sumy skumulowanej float64 i `searchsorted`, więc w innych przypadkach seed może dać inne centra (D-171).
+- Z-218. `KMeans.fit` 2000×20, k=50, n_init=1, max_iter=20. Wersja pośrednia `fae69ca` na GTX 1060 100,4 → 62,83 i 101,1 → 63,91, CPU 27,89 → 28,15 i 28,07 → 28,17. Sonda `cupyx.allow_synchronize(False)` wykryła odczyt hosta wewnątrz CuPy randint przy pierwszym centrum. Po zmianie na jeden wektor losowań jednostajnych sonda przeszła dla próbek identycznych i różnych. Następne centra wybiera `searchsorted` na sumie skumulowanej float64, przy sumie zero rozkład jest jednostajny.
+- Z-218 po poprawce, `f7f87ad` → `fae69ca + uncommitted changes`, te same rozmiary. CPU 27,85 → 28,23 i 28,57 → 28,64 (rozrzut, centra i etykiety bitowo zgodne). GTX 1060 103,0 → 63,82 i 100,8 → 64,83 (−38,0/−35,7%, oba `clear`). Na GPU inne losowanie przy tym samym ziarnie (D-171), powtarzalne, 1932/2000 etykiet innych niż przed zmianą.
 - `check.py quick --gpu` na `f7f87ad + uncommitted changes` po wycofaniu Z-180 i Z-211 (optymalizatory, drzewa, ensemble, KMeans). CPU 1324, GTX 1060 345 passed, 0 failed/skipped/xfailed. Ruff 11 bez zmian.
 
 ### F8.4a — skrajne dane i typ obliczeń AMP
