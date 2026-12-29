@@ -84,7 +84,7 @@ Lokalna karta to GTX 1060 (Pascal, bez Tensor Cores). Cięższe przebiegi idą n
 Agent pracuje lokalnie, a pod służy tylko do uruchamiania komend. `scripts/remote_gpu.py` kopiuje drzewo robocze,
 razem z niezacommitowanymi zmianami, i uruchamia komendę przez SSH. Git, commity i STATUS.md zostają lokalnie.
 **Pod tworzy, zatrzymuje i usuwa tylko właściciel (D-090).** Przed zadaniem z podem właściciel tworzy nowy pod na Network Volume
-ze środowiskiem i zapisuje jego ID i adres. Agent nie włącza i nie zatrzymuje poda. Serwer MCP RunPod (`runpod`) służy mu
+ze środowiskiem i zapisuje jego ID i adres albo podaje je agentowi w wiadomości `[POD]` (niżej). Agent nie włącza i nie zatrzymuje poda. Serwer MCP RunPod (`runpod`) służy mu
 tylko do odczytu stanu i adresu poda. Kroki właściciela i szczegóły: `docs/REMOTE_GPU.md`.
 Nazwy narzędzi MCP sprawdzone przy konfiguracji zapisuje STATUS.md („Środowisko zdalnego GPU”).
 Claude Code może uruchamiać `scripts/remote_gpu.py` zarówno w PowerShellu, jak i w Git Bash (D-096). W Git Bash poprzedź komendę `MSYS_NO_PATHCONV=1`, gdy jej argument zawiera
@@ -113,6 +113,18 @@ python scripts/remote_gpu.py stop F3.13-amp
 - **Zapis wyników.** Przy każdym wyniku z GPU w STATUS.md podaj urządzenie (`RTX 4090, RunPod` albo `GTX 1060`)
   i wersję kodu z `log` (`<sha> (clean)` albo `<sha> + uncommitted changes`). Przy każdym czasie z GPU podaj model procesora hosta, a na podzie także `nproc` z `check`.
   Czasy z różnych kart zapisuj osobno, z oznaczeniem karty.
+- **Wiadomość `[POD]` od właściciela (D-261).** Właściciel podaje nowy pod jedną linią, samą albo razem z promptem zadania:
+  `[POD]: <ID>, ssh root@<IP> -p <PORT> -i <klucz>`. Zanim zaczniesz cokolwiek innego, zapisz podane wartości:
+  1. W `$HOME/.ssh/config`, w bloku `Host lunarlearn-gpu`, zmień tylko `HostName` na `<IP>` i `Port` na `<PORT>`. Resztę bloku i pliku zostaw.
+     `IdentityFile` pozostaje `~/.ssh/runpod_lunarlearn`: ścieżkę po `-i` pomiń, bo to domyślny tekst z konsoli RunPod. Gdy pliku albo bloku brakuje, utwórz go
+     według `docs/REMOTE_GPU.md` §2.
+  2. Uruchom kolejno:
+     `python scripts/remote_gpu.py pod --id <ID>`, `python scripts/remote_gpu.py pod --address <IP> <PORT>` i `python scripts/remote_gpu.py pod`.
+     Sprawdź, że ostatnia komenda wypisuje podane ID i adres.
+  3. Podaj właścicielowi zapisane ID i adres, a potem wykonaj resztę wiadomości. Gdy zawiera samą linię `[POD]`, zakończ: bez `check`, testów, zmian w repo i commita.
+
+  Gdy w linii brakuje ID, IP albo portu, albo adres to proxy `ssh.runpod.io`, niczego nie zapisuj i poproś o poprawną linię. Gdy nie możesz zapisać `~/.ssh/config`
+  (np. w sandboksie), wykonaj pkt 2 i zgłoś to: skrypt korzysta z adresu z `pod --address`, nie z `HostName` i `Port` w configu.
 - **Przed przebiegami.** Działasz tylko na podzie o ID z `python scripts/remote_gpu.py pod`. Bez zapisanego ID
   nie szukaj innego poda, tylko zgłoś to właścicielowi.
   1. Odczytaj przez MCP (`get-pod`) stan poda i jego adres: publiczne IP i port publiczny zmapowany na `22/tcp`.
@@ -128,7 +140,7 @@ python scripts/remote_gpu.py stop F3.13-amp
   tego, np. przez REST API z `curl` albo `runpodctl`. Jeśli pod działa i SSH przechodzi, pracuj dalej. W przeciwnym razie
   zrób resztę lokalnie i zgłoś problem.
 - **Brak połączenia.** Kod 255 z `check` oznacza brak połączenia. Najpierw odczytaj adres przez MCP i w razie potrzeby
-  zapisz go przez `pod --address`. Jeśli kod dalej wynosi 255, nie zmieniaj `~/.ssh/config` i niczego nie instaluj ręcznie.
+  zapisz go przez `pod --address`. Jeśli kod dalej wynosi 255, nie zmieniaj `~/.ssh/config` (wyjątek: wiadomość `[POD]`) i niczego nie instaluj ręcznie.
   Zrób resztę zadania lokalnie, jeśli prompt na to pozwala, zapisz w STATUS.md brakujące przebiegi i zgłoś to właścicielowi.
   Kod 3 oznacza brak środowiska na podzie: wolno wtedy uruchomić `setup`. Wolno też, gdy na podzie brakuje pakietu z `pyproject.toml` (D-226).
 - **Środowisko poda.** Nie instaluj pakietów poza `setup` i nie przenoś na pod kluczy ani haseł. Zmiana środowiska poda

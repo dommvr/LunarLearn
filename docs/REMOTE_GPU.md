@@ -170,7 +170,12 @@ Pod tworzysz i zatrzymujesz sam (D-090). Agent go nie włącza ani nie zatrzymuj
 1. **Nowy pod przed zadaniem.** *Pods → Deploy* w data center wolumenu (EU-RO-1), z Network Volume `77rwos9kxi` jako `/workspace`.
    Pozostałe ustawienia jak w §1 pkt 3. Stary, zatrzymany pod zwykle nie wystartuje, bo jest przypięty do zajętego hosta,
    więc go nie wznawiaj. Usuń go (*Terminate*), żeby nie płacić za jego dysk kontenera. Wolumen zostaje.
-2. **Zapisz ID i adres** nowego poda (*Connect → SSH over exposed TCP*):
+2. **Zapisz ID i adres** nowego poda (*Connect → SSH over exposed TCP*). Najprościej wklej agentowi jedną linię, samą albo przed promptem zadania:
+   ```
+   [POD]: <ID poda>, ssh root@<IP> -p <PORT> -i ~/.ssh/id_ed25519
+   ```
+   Agent poprawi `HostName` i `Port` w `~/.ssh/config` oraz zapisze ID i adres skryptem (AGENTS.md §4.1, D-261). Ścieżkę po `-i` pomija, bo klucz podaje config.
+   Ręcznie zrobisz to samo tak:
    ```powershell
    python scripts/remote_gpu.py pod --id <ID poda>
    python scripts/remote_gpu.py pod --address <IP> <PORT>
