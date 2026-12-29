@@ -473,7 +473,6 @@ def test_ctrl_c_during_an_amp_step(lunar, amp):
 
 
 @pytest.mark.gpu
-@pytest.mark.xfail(strict=True, reason="K-1002")
 def test_pending_step_keeps_autocast_dtype(lunar, amp, monkeypatch):
     from lunarlearn.core import ops
     from lunarlearn.ml.linear import LogisticRegression

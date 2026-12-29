@@ -121,7 +121,8 @@ class LogisticRegression(Estimator, ClassifierMixin):
 
         After any exception an estimator fitted before keeps its model.
         If the caller has a scaled step in progress, fit uses a separate AMP
-        state and restores the caller's step on both success and failure.
+        state with the caller's autocast dtype and the configured initial
+        loss scale. It restores the caller's step on both success and failure.
         """
         # The checked arrays have no graph. A graph of the features would be freed by the first
         # backward, and the second step would fail.
@@ -139,6 +140,7 @@ class LogisticRegression(Estimator, ClassifierMixin):
         caller = amp.STATE
         if caller.loss_scaled:
             amp.STATE = amp._AmpState()
+            amp.STATE.compute_dtype = caller.compute_dtype
         try:
             self._train(X, y, classes, use_amp)
         except BaseException:
