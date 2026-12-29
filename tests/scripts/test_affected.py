@@ -80,6 +80,21 @@ def test_script_and_nested_fixture(tree):
     assert affected.select({LEAF})[2] == "most test files selected"
 
 
+def test_script_subprocesses_do_not_force_unrelated_tests(tree):
+    benchmark = "tests/scripts/test_benchmark.py"
+    tool = "tests/scripts/test_tool.py"
+    script = "scripts/benchmark.py"
+    write(tree, script, "import subprocess\nfrom lunarlearn.pkg import Public")
+    write(tree, benchmark, "from scripts import benchmark")
+    write(tree, tool, "import subprocess")
+    write(tree, TEST, "import subprocess")
+    assert affected.select(set()) == ({ROOT, TEST}, 13, None)
+    assert affected.select({LEAF}) == ({ROOT, TEST, benchmark}, 13, None)
+    assert affected.select({tool}) == ({ROOT, TEST, tool}, 13, None)
+    files, total, reason = affected.select({script})
+    assert len(files) == total == 13 and script in reason
+
+
 def test_library_loader_called_through_test_helper(tree):
     write(tree, "lunarlearn/loader.py",
           "from importlib import import_module\ndef load_type(name): return import_module(name)")

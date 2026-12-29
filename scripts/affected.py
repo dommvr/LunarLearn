@@ -183,7 +183,9 @@ class Graph:
                 parent = parent.rpartition(".")[0]
             if current.startswith("@"):
                 continue
-            if self.imports[current].dynamic:
+            # Script tests launch isolated tools and fake packages. Follow
+            # their real library imports here. Edits to scripts force a full run.
+            if self.imports[current].dynamic and not path.startswith("tests/scripts/"):
                 self.always.add(path)
             pending.extend(self.edges[current] - visited)
 
