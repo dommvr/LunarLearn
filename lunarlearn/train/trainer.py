@@ -466,6 +466,7 @@ class Trainer:
 
         Returns:
             None. Each completed epoch appends a record to `history`.
+            The learning rate is captured before on_epoch_end hooks run.
             Named scores use metric.value() after all batches of each pass.
             Validation keys have a val_ prefix and are None without validation.
 
@@ -593,14 +594,15 @@ class Trainer:
                 metric = val_loss if val_loss is not None else progress_bar.epoch_avg_loss
                 self.scheduler_manager.step(metric=metric)
 
-                # History logging
+                # A hook may mutate the optimizer's scalar array in place.
+                rate = self.optimizer.learning_rate
                 self.history.add(
                     epoch=epoch + 1,
                     loss=progress_bar.epoch_avg_loss,
                     acc=progress_bar.epoch_avg_acc,
                     val_loss=val_loss,
                     val_acc=val_acc,
-                    lr=self.optimizer.learning_rate,
+                    lr=rate.copy() if hasattr(rate, "copy") else rate,
                     time=progress_bar.epoch_time,
                     scale=amp.STATE.scaler.scale,
                     **scores,

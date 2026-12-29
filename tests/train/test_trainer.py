@@ -841,7 +841,6 @@ def test_step_on_a_mixed_batch(request, lunar, device, mixed, mix):
     assert record["acc"] == pytest.approx((logits.argmax(1) == labels.argmax(1)).double().mean().item())
 
 
-@pytest.mark.xfail(strict=True, reason="K-994")
 def test_history_snapshots_learning_rate():
     trainer, _ = _classifier()
     trainer.optimizer.learning_rate[...] = 0.1
