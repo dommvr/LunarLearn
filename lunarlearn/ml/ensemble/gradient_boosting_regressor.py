@@ -1,6 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.core import Tensor
-from lunarlearn.ml.base import Estimator, RegressorMixin, _check_X_y
+from lunarlearn.ml.base import Estimator, RegressorMixin, _check_X_y, _mean_scale
 from lunarlearn.ml.ensemble.utils import (
     _check_model_and_X,
     _gradient_boosting_importances,
@@ -101,7 +101,14 @@ class GradientBoostingRegressor(Estimator, RegressorMixin):
             raise ValueError(f"n_estimators must be > 0, got {self.n_estimators}.")
         X, y = _check_X_y(X, y)
 
-        init = float(y.mean())
+        # Even a finite initial prediction can have an overflowing sum.
+        scale = _mean_scale(y)
+        scaled = y / scale
+        initial = scaled.mean()
+        # Correct the rounding error near the upper limit before restoring units.
+        if float(scale) != 1:
+            initial += (scaled - initial).mean()
+        init = float(initial * scale)
         F = backend.xp.full_like(y, init)  # predictions of the training samples
 
         divergence = (

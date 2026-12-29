@@ -194,7 +194,6 @@ def test_invalid_tree_option_is_not_divergence(lunar, monkeypatch):
 
 @pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
 @pytest.mark.parametrize("sign", [1, -1])
-@pytest.mark.xfail(strict=True, reason="K-766")
 def test_large_initial_mean(lunar, request, device, sign):
     if device == "gpu":
         request.getfixturevalue("gpu")

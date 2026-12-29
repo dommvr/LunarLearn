@@ -510,7 +510,6 @@ def test_gpu_matches_sklearn(lunar, gpu, name):
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("weighted", [False, True])
 @pytest.mark.parametrize("ends", [(1e37, 3.4e38), (-3.4e38, -1e37), (-3.4e38, 3.4e38)])
-@pytest.mark.xfail(strict=True, reason="K-766")
 def test_large_target_means(lunar, request, device, weighted, ends):
     if device == "gpu":
         request.getfixturevalue("gpu")

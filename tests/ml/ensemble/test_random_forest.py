@@ -262,7 +262,6 @@ _QUALITY_TOLERANCE = {FORESTS[0]: 0.04, FORESTS[1]: 0.07}
 
 @pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
 @pytest.mark.parametrize("signs", [(1, 1), (-1, -1), (-1, 1)])
-@pytest.mark.xfail(strict=True, reason="K-766")
 def test_large_bootstrap_targets(lunar, request, device, signs):
     from sklearn.tree import DecisionTreeRegressor
 
@@ -279,7 +278,8 @@ def test_large_bootstrap_targets(lunar, request, device, signs):
     expected = []
     for _ in range(5):
         rows = _as_numpy(backend.xp.random.randint(0, len(X), size=len(X)))
-        tree = DecisionTreeRegressor(max_depth=1).fit(X, y, np.bincount(rows, minlength=len(X)))
+        tree = DecisionTreeRegressor(max_depth=1, random_state=0)
+        tree.fit(X, y, np.bincount(rows, minlength=len(X)))
         expected.append(tree.predict(X))
     lunar.set_seed(31)
     forest = fit("RandomForestRegressor", X, y, n_estimators=5, max_depth=1)
