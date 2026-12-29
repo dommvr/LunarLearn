@@ -18,6 +18,31 @@ Ostatnia aktualizacja: 2026-12-29 — F8.7, etap P wykonany (plan `docs/plans/F8
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. F7.18 (2026-12-28, Claude Code): pod `at5qi4reg1v37a` na tym samym wolumenie, host AMD EPYC 7352 (2,3 GHz, `nproc` 13), więc kroki zależne od hosta 2,2–2,5× wolniejsze niż na wcześniejszych podach z Ryzen 9 7950X (Z-294). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
 | Testy | F8.6, `check.py full` na i5-4460 i GTX 1060, `4efc02a + uncommitted changes`. CPU 21 776, wolne CPU 153, GPU 13 193 passed. 0 failed/skipped/xfailed. Ruff 11 bez zmian. 392 s. |
 
+### F8.7 E, sesja 1 — punkt odniesienia (2026-12-29)
+
+RTX 4090, RunPod `grr20oa4bnr9yy`, AMD Ryzen 9 7950X, `nproc 13`, CuPy 14.3.0, `992f326 (clean)` z logu `F8.7-base` (biblioteka jak w `5684988`). 16:06:13–16:09:41 UTC, karta wolna przed pomiarami.
+Wszystkie pary poniżej bez AMP / z AMP. Mediana kroku w ms z 30 powtórzeń po 5 rozgrzewkach. M2–M3L to mediana z pięciu osobnych procesów. Profile hosta i ślady Nsight z osobnych przebiegów, suma czasów kerneli i liczba uruchomień z `CUPTI_ACTIVITY_KIND_KERNEL` podzielone przez 30.
+
+| Model | Krok | Adam na hoście (ms) | Uruchomienia na krok | Kernele (ms/krok) |
+|---|---:|---:|---:|---:|
+| M2 | 8,788 / 10,210 | 1,418 / 1,416 | 928 / 1055 | 4,482 / 4,551 |
+| M3 | 18,218 / 21,507 | 3,237 / 3,248 | 2061 / 2378 | 7,980 / 7,213 |
+| M3L | 88,370 / 61,645 | — | — | — |
+| ConvNeXt-T, 8 | 82,690 / 83,453 | — | — | — |
+| MobileNetV2, 16 | 63,756 / 71,194 | — | — | — |
+| ResNet-18, 32 | 50,172 / 48,342 | — | — | — |
+
+Na wolumenie `/workspace/tmp/f87/vision.py` (z katalogu repo `PYTHONPATH=$PWD python /workspace/tmp/f87/vision.py`, opcja `--off`) używa `benchmark.time_training`, danych syntetycznych 224×224, 1000 klas i Adama 0,001. Jeden proces. MobileNetV2 z AMP zgłosił 7 przepełnień skalera, pozostałe modele obrazowe 0.
+W `/workspace/tmp/f87/base/` są pliki JSON i ślady. Pierwszy proces Nsight zakończył się kodem 143 po zapisie M2 bez AMP, pozostałe z `--capture-range-end=stop`.
+Z `--suite ops` (ms, 20 powtórzeń) Adam dla 1×1M, 50×16k i 200×4k odpowiednio 0,0831, 2,7532 i 11,0743. Wybrane pary forward + backward z `ops.json` w ms:
+
+| Operacja | Bez AMP | Z AMP |
+|---|---|---|
+| Conv2D M2 conv2 | 0,3110 + 0,2341 | 0,3016 + 0,2259 |
+| LayerNorm M3 | 0,1310 + 0,1657 | 0,1381 + 0,1689 |
+| GELU M3 FFN | 0,2190 + 0,4957 | 0,2802 + 0,4655 |
+| Softmax M3 | 0,1005 + 0,0947 | 0,1027 + 0,0944 |
+
 ### F8.6 — 20 Newsgroups i IMDB (2026-12-29)
 
 Codex, K-913, Z-253, D-205. Testy `4efc02a`, naprawa w kolejnym commicie F8.6. Istniejący katalog podziału w `raw` lub `aclImdb` ma pierwszeństwo, działa też bez archiwum. Loader go nie usuwa ani nie tworzy. Dla brakujących podziałów wystarczy zweryfikowane tar.gz. Jeden przebieg po archiwum, potem sortowanie nazw plików w klasie. IMDB pomija `unsup`, dla `all` zachowuje train przed test. Podpis `TwentyNewsgroupsDataset(root_dir, …)` bez zmian. Z katalogu nadal czyta pliki na żądanie. Dla archiwum trzyma wybrane teksty w pamięci, w `samples` są wtedy teksty z etykietami zamiast ścieżek z etykietami.
