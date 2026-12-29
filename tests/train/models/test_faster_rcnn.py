@@ -1,4 +1,4 @@
-"""Faster R-CNN inference, box geometry and differentiable RoI sampling."""
+"""Faster R-CNN training, inference, box geometry and differentiable RoI sampling."""
 from unittest.mock import patch
 
 import numpy as np
@@ -9,7 +9,11 @@ import torch.nn.functional as F
 from lunarlearn.amp import amp
 from lunarlearn.core import Tensor, ops
 from lunarlearn.core.backend import backend
-from lunarlearn.nn import Module
+from lunarlearn.data.synthetic.make_shapes_detection import make_shapes_detection
+from lunarlearn.nn import Module, ModuleList
+from lunarlearn.nn.layers import Conv2D
+from lunarlearn.nn.optim.optimizers import Adam
+from lunarlearn.train.metrics import MeanAveragePrecision
 from lunarlearn.train.models.detection import FastRCNNHead, FasterRCNN, RegionProposalNetwork, RoIAlign, RPNHead
 from lunarlearn.train.models.detection import utils
 from tests.helpers import check_grad
@@ -350,21 +354,31 @@ def test_no_proposals(lunar):
         assert_detections(result, [], [], [])
 
 
-# The RPN runs before the missing F8 guard (K-969).
-def test_training_deferred(lunar):
-    model = detector()
-    targets = [{"boxes": ANCHORS, "labels": np.array([1, 2])}]
-    with pytest.raises(NotImplementedError, match="F8"):
-        model(zoo.image(1, 3, 8, 8), [(8, 8)], targets=targets)
+def test_training_requires_targets(lunar):
+    images = zoo.image(1, 3, 8, 8)
+    with pytest.raises(ValueError, match="targets"):
+        detector()(images)
+    model = known_detector()
+    with backend.no_grad():
+        expected, = model(images, [(8, 8)])
+        actual, = model(images, targets=[dict(boxes=ANCHORS[:0], labels=np.empty(0, int))])
+    for key in expected:
+        np.testing.assert_array_equal(actual[key], expected[key])
 
 
 def test_training_without_proposals(lunar):
-    # Isolate the current empty-proposal shortcut from K-892.
     model = detector()
-    targets = [{"boxes": ANCHORS, "labels": np.array([1, 2])}]
-    with patch.object(model.rpn, "forward", return_value=([np.empty((0, 4))], None)):
-        with pytest.raises(NotImplementedError, match="F8"):
-            model(zoo.image(1, 3, 8, 8), [(8, 8)], targets=targets)
+    model.rpn.min_box_size = 100
+    for count in (1, 0):
+        target = dict(boxes=TARGETS[:count], labels=np.array([2])[:count])
+        losses = model(zoo.image(1, 3, 8, 8), targets=[target])
+        assert set(losses) == LOSS_KEYS
+        assert (losses["loss_classifier"].data > 0) == bool(count)
+        if not count:
+            assert losses["loss_objectness"].data > 0
+            for key in LOSS_KEYS - {"loss_objectness"}:
+                assert losses[key].data == 0 and losses[key].requires_grad
+        sum(losses.values()).backward()
 
 
 # F7.15N-C: cases that the tests above did not separate.
@@ -533,8 +547,8 @@ def test_invalid_limits(lunar, build):
         build()
 
 
-def test_rpn_training_deferred(lunar):
-    with pytest.raises(NotImplementedError, match="F8"):
+def test_rpn_invalid_batch(lunar):
+    with pytest.raises(ValueError, match="targets"):
         RegionProposalNetwork(1)(zoo.image(1, 1, 1, 1), (16, 16), targets=[])
 
 
@@ -744,3 +758,166 @@ def test_proposal_device(lunar, gpu, monkeypatch, kind, detector_path):
         np.testing.assert_array_equal(out.data.get(), [[[[1.]]]])
         out.sum().backward()
         np.testing.assert_array_equal(features.grad.get(), [[[[0., 1.]]]])
+
+
+LOSS_KEYS = {"loss_objectness", "loss_rpn_box_reg", "loss_classifier", "loss_box_reg"}
+
+
+@pytest.mark.parametrize("boxes,labels", [
+    ([[1, 1, 8, 8]], [0]), ([[1, 1, 8, 8]], [3]), ([[1, 1, 8, 8]], [1.5]),
+    ([[1, 1, 8, 8]], [[1]]), ([[1, 1, 8, 8]], []), ([[1, 1, 8]], [1]),
+    ([[1, 1, 9, 8]], [1]), ([[1, 1, 1, 8]], [1]), ([[1, 4, 3, 2]], [1]),
+    ([[-1, 0, 4, 4]], [1]), ([[1, 1, np.inf, 8]], [1]), ([[1, np.nan, 4, 8]], [1]),
+])
+def test_bad_training_target(lunar, boxes, labels):
+    with pytest.raises(ValueError):
+        detector()(zoo.image(1, 3, 8, 8), targets=[dict(boxes=np.array(boxes), labels=np.array(labels))])
+
+
+@pytest.mark.parametrize("shape,total,positive", [((32, 32), 256, 128), (None, 128, 32)])
+def test_sampling_limits(lunar, shape, total, positive):
+    target = dict(boxes=np.array([[0., 0, 10, 10]]), labels=np.array([2]))
+    candidates = np.repeat([[0., 0, 9, 10], [12, 12, 14, 14]], 300, axis=0)
+
+    def draw(seed):
+        backend.set_seed(seed)
+        idx, labels, _ = utils._match_proposals_targets(candidates, target, shape)
+        assert len(idx) == len(np.unique(idx)) == total
+        assert (idx < 300).sum() == positive
+        np.testing.assert_array_equal(labels, (idx < 300) * (1 if shape else 2))
+        return np.sort(idx)
+
+    np.testing.assert_array_equal(draw(7), draw(7))
+    assert not np.array_equal(draw(7), draw(8))
+
+
+def test_training_iou_and_offsets(lunar):
+    target = dict(boxes=np.array([[0., 0, 10, 10]]), labels=np.array([2]))
+    boxes = np.array([[0., 0, w, 10] for w in [10, 7, 5, 3, 2]])
+    idx, labels, _ = utils._match_proposals_targets(boxes, target, (10, 10))
+    assert dict(zip(idx, labels, strict=True)) == {0: 1, 1: 1, 4: 0}
+    idx, labels, _ = utils._match_proposals_targets(boxes, target)
+    np.testing.assert_array_equal(labels, np.array([2, 2, 2, 0, 0])[idx])
+    # Both best anchors overlap weakly. Outside anchors cannot win, even at higher IoU.
+    candidates = np.array([[0., 2, 4, 10], [0, 2, 4, 10], [-1, 2, 8, 6], [9, 0, 10, 1]])
+    target["boxes"] = TARGETS[:1]
+    idx, labels, offsets = utils._match_proposals_targets(candidates, target, (10, 10))
+    assert dict(zip(idx, labels, strict=True)) == {0: 1, 1: 1, 3: 0}
+    np.testing.assert_allclose(offsets[labels > 0], np.tile(DELTAS[0], (2, 1)))
+    idx, labels, offsets = utils._match_proposals_targets(candidates[[3]], target, (10, 10))
+    np.testing.assert_array_equal(labels, [0])
+
+
+@pytest.mark.parametrize("rpn", [True, False])
+def test_sampled_losses_vs_torch(lunar, rpn):
+    # Independent loop over exactly the sampled rows. Mixed branches of Smooth L1.
+    target = dict(boxes=np.array([[0., 0, 10, 10], [10, 1, 18, 5]]), labels=np.array([2, 1]))
+    boxes = np.repeat([[0., 0, 8, 10], [10, 1, 18, 6], [1, 12, 5, 14]], 180, axis=0)
+    idx, labels, offsets = utils._match_proposals_targets(boxes, target, (20, 20) if rpn else None)
+    expected = [[1/8, 0, np.log(10/8), 0], [0, -.1, 0, np.log(4/5)], [0]*4]
+    np.testing.assert_allclose(offsets, np.array(expected)[idx // 180])
+    n = len(idx)
+    scores = Tensor(np.random.randn(n) if rpn else np.random.randn(n, 3), requires_grad=True)
+    deltas = Tensor(np.random.randn(n, 4 if rpn else 12)*.2, requires_grad=True)
+    cls, reg = utils._rcnn_loss(scores, deltas, labels, offsets)
+    s = torch.tensor(scores.data, requires_grad=True)
+    d = torch.tensor(deltas.data, requires_grad=True)
+    ce = box = 0.
+    for i, label in enumerate(labels):
+        if rpn:
+            ce = ce + F.binary_cross_entropy_with_logits(s[i], s.new_tensor(label))
+        else:
+            ce = ce + F.cross_entropy(s[i], torch.tensor(label))
+        if label:
+            pred = d[i] if rpn else d[i].view(3, 4)[label]
+            box = box + F.smooth_l1_loss(pred, d.new_tensor(offsets[i]), beta=1/9, reduction="sum")
+    np.testing.assert_allclose(cls.data, ce.item()/n, rtol=1e-10)
+    np.testing.assert_allclose(reg.data, box.item()/n, rtol=1e-10)
+    ((ce + box)/n).backward()
+    (cls + reg).backward()
+    for value, reference in [(scores, s), (deltas, d)]:
+        np.testing.assert_allclose(value.grad, reference.grad.numpy(), atol=1e-12)
+
+
+def test_rpn_training_layout(lunar):
+    rpn = RegionProposalNetwork(1, (4, 8), (1,), feat_stride=8)
+    scores = Tensor(np.array([[[[1., 2]], [[3., 4]]]]), requires_grad=True)
+    deltas = Tensor(np.arange(16.).reshape(1, 8, 1, 2)/32, requires_grad=True)
+    target = dict(boxes=np.array([[8., 0, 16, 8]]), labels=np.array([2]))
+    with patch.object(rpn.head, "forward", return_value=(scores, deltas)):
+        (props,), losses = rpn(zoo.image(1, 1, 1, 2), (8, 16), targets=[target])
+    assert len(props) and (props <= [16, 8, 16, 8]).all()
+    ref = F.binary_cross_entropy_with_logits(torch.tensor([1., 2., 3., 4.]), torch.tensor([0., 0., 0., 1.]))
+    np.testing.assert_allclose(losses["loss_objectness"].data, ref.item(), rtol=1e-6)
+    d = torch.tensor([9., 11., 13., 15.])/32
+    reg = F.smooth_l1_loss(d, torch.zeros_like(d), beta=1/9, reduction="sum")/4
+    np.testing.assert_allclose(losses["loss_rpn_box_reg"].data, reg.item(), rtol=1e-6)
+
+
+def small_detector():
+    backbone = ModuleList([Conv2D(8, kernel_size=3, strides=2, padding=1, activation="relu"),
+                           Conv2D(12, kernel_size=3, strides=2, padding=1, activation="relu")])
+    model = FasterRCNN(backbone, 12, 4, (4, 8), (1,), 4, (3, 3))
+    model.head = FastRCNNHead(12, 4, 3, 3, hidden_dim=48)
+    return model
+
+
+@pytest.mark.parametrize("mode", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu),
+                                  pytest.param("amp", marks=pytest.mark.gpu)])
+def test_detector_gradients(lunar, request, monkeypatch, mode):
+    monkeypatch.setattr(amp, "STATE", amp._AmpState())
+    if mode != "cpu":
+        request.getfixturevalue("gpu")
+        backend.use_gpu(warmup=False)
+        backend.set_dtype("float32")
+    model = small_detector()
+    images = zoo.image(2, 1, 16, 16)
+    targets = [dict(boxes=Tensor(TARGETS), labels=Tensor([1, 2], dtype="int64")),
+               dict(boxes=ANCHORS[:0], labels=np.empty(0, int))]
+    lunar.set_mixed_precision(mode == "amp")
+    with amp.autocast(enabled=mode == "amp"):
+        losses = model(images, [(16, 16), (12, 14)], targets)
+    assert set(losses) == LOSS_KEYS
+    for value in losses.values():
+        assert value.device == images.device and value.dtype == backend.DTYPE
+        assert value.shape == () and np.isfinite(value.item())
+    sum(losses.values()).backward()
+    for name, p in model.named_parameters():
+        assert p.grad is not None and backend.xp.isfinite(p.grad).all(), name
+        assert backend.xp.any(p.grad != 0), name
+
+
+def test_head_gradient_stops_at_selection(lunar):
+    model = small_detector()
+    targets = [dict(boxes=TARGETS, labels=np.array([1, 2]))]
+    losses = model(zoo.image(1, 1, 16, 16), targets=targets)
+    (losses["loss_classifier"] + losses["loss_box_reg"]).backward()
+    assert any(p.grad is not None and np.any(p.grad) for p in model.backbone.parameters())
+    assert all(p.grad is None for p in model.rpn.parameters())
+
+
+def overfit_shapes(seed):
+    samples = make_shapes_detection(9, 16, max_objects=1, shape_scale=(.32, .45),
+                                    background="none", random_state=seed)
+    x = Tensor(np.stack([s["image"] for s in samples]))
+    targets = [dict(boxes=s["boxes"], labels=s["labels"] + 1) for s in samples]
+    model = small_detector()
+    model.rpn.post_nms_topk = 12
+    optimizer = Adam(learning_rate=.003)
+    for _ in range(160):
+        model.zero_grad()
+        losses = model(x, targets=targets)
+        sum(losses.values()).backward()
+        optimizer.step(model.parameters(with_layer=True))
+
+    detections = zoo.predict(model, x)
+    score, _ = MeanAveragePrecision(4).compute(
+        [p["boxes"] for p in detections], [p["scores"] for p in detections],
+        [p["labels"] for p in detections], [t["boxes"] for t in targets], [t["labels"] for t in targets])
+    return score
+
+
+@pytest.mark.slow
+def test_detector_overfit_shapes(lunar):
+    # Calibrate mAP@0.5 on data seeds 17, 18 and 19.
+    assert overfit_shapes(17) >= .7
