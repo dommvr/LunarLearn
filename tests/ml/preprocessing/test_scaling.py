@@ -434,7 +434,7 @@ def test_minmax_reciprocal_near_underflow(lunar, device):
     np.testing.assert_allclose(_as_numpy(ours.fit(X).transform(X).data), expected, rtol=2e-6)
 
 
-@pytest.mark.parametrize("device", _device_params(gpu="K-1001"))
+@pytest.mark.parametrize("device", _device_params())
 def test_minmax_subnormal_reciprocal(lunar, device):
     _use(lunar, device)
     ours, reference = _pair("MinMaxScaler")

@@ -247,7 +247,8 @@ class MinMaxScaler(Estimator, TransformMixin):
         ------
         ValueError
             If X is empty, has a wrong shape, or has NaN or infinity,
-            or if the fitted ranges, scales or offsets are not finite.
+            if the fitted ranges, scales or offsets are not finite, or if a nonconstant
+            feature has a scale that underflows to zero.
         RuntimeError
             If X is on another device than the active backend.
         """
@@ -265,6 +266,12 @@ class MinMaxScaler(Estimator, TransformMixin):
             min_offset = f_min - data_min * scale
 
             _check_finite_state(self, data_range_=data_range, scale_=scale, min_=min_offset)
+            # Some devices flush subnormal reciprocals to zero, losing the entire feature.
+            if xp.any((data_range > 0) & (scale == 0)):
+                raise ValueError(
+                    "Fitting MinMaxScaler gave zero in scale_ for a nonconstant feature. "
+                    "Rescale the data or use float64."
+                )
             self.n_features_ = X_arr.shape[1]
             self.data_min_ = data_min.astype(backend.DTYPE, copy=False)
             self.data_max_ = data_max.astype(backend.DTYPE, copy=False)
