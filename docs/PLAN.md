@@ -841,7 +841,7 @@ Zakres: {moduły/pliki}. Wyrocznia: {torch / sklearn / gradient numeryczny / wz�
    Przy każdym uszkodzeniu wskaż w `tests` plik, który powinien je wykryć, a na górze listy cały katalog (AGENTS.md §4.2).
 5. Jeśli > ~30% testów pada z jednej nowej przyczyny — zatrzymaj się i zgłoś to, zamiast pisać dalej. Nie dotyczy to K
    wymienionych w prompcie: przypadki, które zasłaniają, sprawdź na kopii z tymczasową poprawką.
-6. `python scripts/check.py full` (raz, przed ostatnim commitem, AGENTS.md §4.2), STATUS.md, commit, raport wg AGENTS.md §7 + tabela: grupa testów → wynik → K-xxx.
+6. `python scripts/check.py affected --base <ostatni commit przed zadaniem>` (raz, przed ostatnim commitem, AGENTS.md §4.2), STATUS.md, commit, raport wg AGENTS.md §7 + tabela: grupa testów → wynik → K-xxx.
 ```
 
 ### 5.2. N — naprawa
@@ -866,7 +866,7 @@ Zasady:
   (z matematyką, jeśli dotyczy), co zmieniłeś.
 - Po naprawie, w osobnym commicie: drobne optymalizacje kodu z zakresu według AGENTS.md §6.1a (D-147), z pomiarem przed i po
   przez `scripts/compare.py`. Liczy się tylko różnica oznaczona `clear` w dwóch zgodnych przebiegach.
-Przed commitem pośrednim: `python scripts/check.py quick <testy z zakresu> --gpu`. Na koniec, raz: `python scripts/check.py full` (AGENTS.md §4.2), STATUS.md (K → naprawione + sha, poziomy modułów),
+Przed commitem pośrednim: `python scripts/check.py quick <testy z zakresu> --gpu`. Na koniec, raz: `python scripts/check.py affected --base <ostatni commit przed zadaniem>` (AGENTS.md §4.2), STATUS.md (K → naprawione + sha, poziomy modułów),
 commit, raport wg AGENTS.md §7.
 ```
 
@@ -886,7 +886,7 @@ Funkcja: {opis, oczekiwane API w stylu PyTorcha, gdzie ma mieszkać}.
 3. Zaimplementuj czytelnie, w stylu sąsiednich plików, z angielskim docstringiem (wzór, kształty, przykład)
    i komentarzami (AGENTS.md §6.2) → testy zielone → commit „{ID}: implement”.
    Potem drobne optymalizacje według AGENTS.md §6.1a (D-147), z pomiarem przez `scripts/compare.py`, w osobnym commicie.
-4. Eksport w __init__.py, `python scripts/check.py full` raz, przed ostatnim commitem z kodem (AGENTS.md §4.2), STATUS.md, raport wg AGENTS.md §7.
+4. Eksport w __init__.py, `python scripts/check.py affected --base <ostatni commit przed zadaniem>` raz, przed ostatnim commitem z kodem (AGENTS.md §4.2), STATUS.md, raport wg AGENTS.md §7.
 ```
 
 ### 5.4. C — przegląd krzyżowy (uruchom w drugim agencie)
@@ -1025,7 +1025,7 @@ Zasady:
   podejściach → zatrzymaj się: w §7 planu opisz, co się stało i jakie widzisz warianty; status „wstrzymany”;
   commit tylko planu i STATUS.md; zgłoś. Nie obchodź problemu.
 - Obowiązują wszystkie zasady AGENTS.md (zakres, testy §5, styl §6.1, angielskie komentarze i docstringi §6.2).
-Na końcu sesji: `python scripts/check.py full`, STATUS.md. Jeśli to ostatnia sesja planu — status
+Na końcu sesji wykonaj raz `python scripts/check.py affected --base <ostatni commit przed zadaniem>` zgodnie z AGENTS.md §4.2 i uzupełnij STATUS.md. Jeśli to ostatnia sesja planu — status
 „zrealizowany” i uzupełniony §8 Wynik. Raport wg AGENTS.md §7 + które kroki zrobione i co jest następną sesją.
 ```
 
@@ -1055,7 +1055,9 @@ Wspólne dla promptów tej fazy:
 - Zakres, kontrakt i testy każdego zadania opisuje jego akapit w §4 („F8 — Rdzeń, wydajność i pochodne 2. rzędu”, część „Opis zadań”). Prompt go nie powtarza, tylko dodaje kolejność commitów i kontrolę czułości. Akapit z §4 obowiązuje w całości.
 - Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.md („Punkt kontrolny F7 (F7.18)”). Kontrakt D-203 obowiązuje dalej dla modeli zoo, `generate` i zamrażania. Nie projektuj go od nowa.
 - K wymienione w promptach są potwierdzone uruchomieniem w zadaniu, które je zapisało. Nie uruchamiają punktu 5 szablonu §5.1. Zatrzymaj się dopiero przy nowej przyczynie, której prompt nie wymienia.
-- Zmiana w `core/`, `amp/` albo `Trainer`: pełna kontrola przed każdym commitem z kodem biblioteki (AGENTS.md §4.2) i wolne testy CPU w raporcie (AGENTS.md §7). M1–M3 przy tym samym ziarnie na CPU zostają bitowo bez zmian, chyba że prompt mówi inaczej. Czas mierz przez `scripts/compare.py` na CPU i GTX 1060.
+- W N, T, T+N, F i S na ostatecznym kodzie uruchom raz `python scripts/check.py affected --base <ostatni commit przed zadaniem>` (AGENTS.md §4.2, D-263, wyjątki D-197 i D-202). Skrypt sam przechodzi na komplet. Nie zawężaj wyboru ręcznie.
+- W C, R, przed merge do `main` oraz przy awarii `affected` uruchom `python scripts/check.py full`. W F8.7 zachowaj podział weryfikacji z D-259.
+- Przed każdym commitem z kodem w `core/`, `amp/` albo `Trainer` uruchom `python scripts/check.py full` i uwzględnij wolne testy CPU w raporcie (AGENTS.md §7). M1–M3 przy tym samym ziarnie na CPU zostają bitowo bez zmian, chyba że prompt mówi inaczej. Czas mierz przez `scripts/compare.py` na CPU i GTX 1060.
 - Nowe testy jednego zadania dodają do `pytest -n 4 --dist loadfile` najwyżej ok. 3 s, a przypadek dłuższy niż ok. 1,5 s oznacz `slow` (Z-296). Limit zestawu to 120 s jako mediana trzech osobnych przebiegów (D-230). Mierzą go tylko F8.0 i F8.15.
 - Trening L3 ma stałe ziarno, próg z promptu albo ustalony na kilku ziarnach (podaj je w komentarzu), marker `slow` i trwa najwyżej ok. 60 s na CPU albo GTX 1060.
 - Każde T i T+N kończy kontrola czułości (§5.1 pkt 4a, `scripts/mutate.py`). Prompt podaje zmiany, które muszą dać porażkę. W raporcie i STATUS.md podaj listę zepsutych wersji i testów, które je wykryły.

@@ -157,18 +157,22 @@ python scripts/remote_gpu.py stop F3.13-amp
 
 Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarlearn`. Opcje i format plików: `--help`.
 
-- `python scripts/check.py quick <testy zmienianych modułów> --gpu` w trakcie pracy, przed commitem pośrednim i przed pełną kontrolą. Sprawdza też ruffa.
+- `python scripts/check.py quick <testy zmienianych modułów> --gpu` w trakcie pracy, przed commitem pośrednim i przed kontrolą końcową. Sprawdza też ruffa.
   Opcja `--slow` dodaje wolne testy CPU z tych ścieżek. Pierwsze wiersze wyniku podają ścieżkę Pythona ze środowiska `lunarlearn` i katalog logów, więc nie szukaj ich osobno.
-- `python scripts/check.py full` (CPU, wolne CPU, GPU, ruff; ok. 5–6 min, w tle) **raz, na końcu zadania**, na ostatecznym kodzie, przed ostatnim commitem z kodem (D-195).
-  Wyjątek: zmiana w `core/`, `amp/` lub `Trainer` wymaga pełnej kontroli przed każdym commitem z kodem biblioteki. Gdy pełna kontrola wykryje błąd z wcześniejszego commita, napraw go
-  w nowym commicie i powtórz ją. Kod 3 oznacza, że testy GPU się nie wykonały: to nie jest sukces.
-  Nie powtarzaj jej, gdy potem zmieniły się tylko pliki `test_*.py`: wystarczy `check.py quick <te pliki> --gpu`, z `--slow`, jeśli mają wolne testy (D-197). Zmiana w `conftest.py`,
-  pomocnikach testów, `lunarlearn/`, `scripts/` lub `pyproject.toml` wymaga powtórzenia całości. W STATUS.md podaj wynik obu przebiegów.
-  Gdy całe zadanie zmienia tylko `scripts/`, `tests/scripts/` i dokumenty, zamiast pełnej kontroli wystarczy `check.py quick tests/scripts --slow` (D-202): innych testów te pliki nie dotyczą.
+- W zadaniach N, T, T+N, F i S uruchom **raz na ostatecznym kodzie**, przed ostatnim commitem z kodem lub testami,
+  `python scripts/check.py affected --base <ostatni commit przed zadaniem>` (D-263). Zachowaj tę samą bazę po commitach pośrednich.
+  Skrypt zbiera wszystkie testy, uruchamia wybrane szybkie i wolne CPU, GPU bez `slow` oraz Ruff. Sam przechodzi na komplet. Nie zawężaj wyboru ręcznie.
+  Gdy wybór zawiedzie lub budzi wątpliwości, uruchom `python scripts/check.py full` i zgłoś problem. Kod 3 oznacza niewykonane testy GPU i nie jest sukcesem.
+- `python scripts/check.py full` obowiązuje w przeglądach C, punktach kontrolnych R, przed merge do `main` i przed każdym commitem z kodem
+  w `core/`, `amp/` lub `Trainer`. Pełna kontrola na ostatecznym kodzie zastępuje `affected`. W F8.7 obowiązuje podział z D-259.
+- Gdy kontrola końcowa wykryje błąd z wcześniejszego commita, napraw go w nowym commicie i powtórz kontrolę. Jeśli po kontroli zmieniły się tylko
+  pliki `test_*.py`, wystarczy `check.py quick <te pliki> --gpu`, z `--slow`, jeśli mają wolne testy (D-197). Zmiana w `conftest.py`,
+  pomocnikach testów, `lunarlearn/`, `scripts/` lub `pyproject.toml` wymaga ponowienia właściwej kontroli. W STATUS.md podaj wynik obu przebiegów.
+  Gdy całe zadanie zmienia tylko `scripts/`, `tests/scripts/` i dokumenty, wystarczy `python scripts/check.py quick tests/scripts --slow` (D-202).
 - `python scripts/mutate.py uszkodzenia.toml` do kontroli czułości (§5 pkt 10). Wykryciem jest tylko wynik `detected`.
   Przy każdym uszkodzeniu wpisz w `tests` plik testów, który powinien je wykryć, a na górze listy cały katalog. Katalog uruchomi się wtedy tylko dla uszkodzeń, których ten plik nie wykrył (D-197).
-  Uruchom w tle i w tym czasie pracuj dalej, np. nad wpisem do STATUS.md albo sondami poza repo. To samo dotyczy pełnej kontroli.
-  `mutate.py` i `check.py full` nie działają jednocześnie: drugi kończy się kodem 2. Najpierw dokończ kontrolę czułości i poprawki testów, potem uruchom pełną kontrolę.
+  Uruchom w tle i w tym czasie pracuj dalej, np. nad wpisem do STATUS.md albo sondami poza repo. To samo dotyczy kontroli końcowej.
+  `mutate.py` blokuje `check.py affected` i `check.py full` oraz odwrotnie (kod 2). Najpierw dokończ kontrolę czułości i poprawki testów, potem uruchom kontrolę końcową.
 - `python scripts/context.py status:1/intro plan:F7.1 plan:5.1 --refs` albo `K-829..K-834` wypisuje całe sekcje i wpisy zamiast szukania numerów linii.
 - `python scripts/compare.py HEAD przypadki.py [--device gpu]` mierzy czas i zgodność bitową (§6.1a), najwyżej 5 min. Uruchom w tle, z przypadkami po 1–50 ms. Nic innego nie może wtedy działać.
 - Z dużych dokumentów czytaj wskazane fragmenty, ale zmienianą funkcję i jej wywołania w całości.
@@ -179,7 +183,7 @@ Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarl
 - Testy GPU uruchamiaj przez `check.py` i `mutate.py`: ustawiają `CUPY_CACHE_DIR` na zapisywalny katalog `<temp>/lunarlearn-tools/cupy_cache`. W sandboksie Codexa domyślny `~/.cupy` jest tylko do odczytu
   i CuPy zawiesza się przy zapisie pierwszego nowego kernela. Przy bezpośrednim `pytest`, sondzie albo `compare.py --device gpu` ustaw tę zmienną sam.
 - Nie powtarzaj testów, jeśli od ostatniego przebiegu nie zmienił się kod, testy ani skrypty. Commit samych dokumentów korzysta z ostatniego przebiegu.
-- Gdy skrypt zawiedzie albo wynik budzi wątpliwości, użyj zwykłego polecenia (np. `pytest`) i zgłoś problem w raporcie.
+- Gdy zawiedzie `affected`, uruchom `full`. Przy awarii pozostałych skryptów lub wątpliwym wyniku użyj zwykłego polecenia (np. `pytest`) i zgłoś problem w raporcie.
 
 ## 5. Zasady testowania (najważniejsza sekcja)
 
@@ -312,9 +316,10 @@ Wszystko, co trafia do kodu, jest **po angielsku**: docstringi, komentarze, komu
 ## 7. Koniec zadania — obowiązkowy raport
 
 Zanim skończysz:
-1. Uruchom `python scripts/check.py full` (§4.2, tam też wyjątek dla samych skryptów) albo osobno szybkie testy (`pytest -n 4 --dist loadfile`, §4), testy GPU i `ruff check`. Podaj wynik (liczby passed/failed/xfailed).
-   Zadanie N albo T+N, które zmienia rdzeń (`core/`, `amp/`) albo `Trainer`, oraz każdy przegląd C uruchamia też wszystkie wolne testy CPU:
-   `pytest -m "slow and not gpu and not network"` (ok. 2 min, D-141). Domyślny zestaw ich nie obejmuje, a K-656 wykryły tylko one.
+1. W N, T, T+N, F i S uruchom raz na ostatecznym kodzie `python scripts/check.py affected --base <ostatni commit przed zadaniem>` bez ręcznego zawężania (§4.2, D-197 i D-202).
+   Skrypt sam wybiera komplet w razie potrzeby. W C, R, przed merge do `main`, przed każdym commitem z kodem w `core/`, `amp/` lub `Trainer` oraz przy awarii `affected`
+   uruchom `python scripts/check.py full` (obejmuje wszystkie wolne CPU, D-141). W F8.7 stosuj D-259.
+   Podaj liczby passed/failed/xfailed. W wierszu „Testy” w STATUS.md zachowaj osobno wynik i commit ostatniego `check.py full`.
 2. Zaktualizuj `docs/STATUS.md`: §1 (następne zadanie; w wierszu „Testy” zastąp stary wynik nowym, a stary przenieś do „Wcześniejsze wyniki testów” na końcu §1), poziomy modułów, zamknięte/nowe `K-xxx`,
    dziennik decyzji, pytania do właściciela (§4.2, `Q-xxx`) oraz **sugestie zmian planu (§8, `Z-xxx`)**,
    np. „zadanie F3.2 jest za duże — podzielić na…”, „wzorzec błędu X powtarza się w 20 plikach — warto zrobić
