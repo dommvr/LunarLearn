@@ -157,7 +157,6 @@ def test_gpu_matches_sklearn(lunar, gpu, name):
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
 @pytest.mark.parametrize("rounds", [13, 15])
-@pytest.mark.xfail(strict=True, reason="K-767")
 def test_divergent_residuals(lunar, request, device, rounds):
     from lunarlearn.ml.ensemble import GradientBoostingRegressor
 
