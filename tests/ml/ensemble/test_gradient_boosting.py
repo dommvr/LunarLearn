@@ -152,3 +152,29 @@ def test_gpu_matches_sklearn(lunar, gpu, name):
     np.testing.assert_allclose(
         output(model, points, method), getattr(expected, method)(points), rtol=1e-4, atol=1e-5
     )
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("rounds", [13, 15])
+@pytest.mark.xfail(strict=True, reason="K-767")
+def test_divergent_residuals(lunar, request, device, rounds):
+    from lunarlearn.ml.ensemble import GradientBoostingRegressor
+
+    if device == "gpu":
+        request.getfixturevalue("gpu")
+        lunar.use_gpu(warmup=False)
+    lunar.set_dtype("float32")
+    # Two pure leaves: r_m = (1 - lr)**m * y overflows at m=13.
+    X, y = [[0.], [1.]], [-1., 1.]
+    model = GradientBoostingRegressor(n_estimators=rounds).fit(X, y)
+    trees = model.estimators_
+    expected = _as_numpy(model.predict(X))
+    model.learning_rate = 1e3
+    with pytest.raises(ValueError, match="learning_rate"):
+        model.fit(X, y)
+    assert model.estimators_ is trees
+    model.learning_rate = 0.1
+    np.testing.assert_array_equal(_as_numpy(model.predict(X)), expected)
+    with pytest.raises(ValueError, match="y contains"):
+        model.fit(X, [np.inf, 1.])
