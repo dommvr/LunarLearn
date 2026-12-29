@@ -425,7 +425,7 @@ def _power_of_two(exponents):
     return xp.ldexp(xp.ones(exponents.shape, dtype=backend.DTYPE), exponents)
 
 
-def _squared_distances(X, C):
+def _squared_distances(X, C, C_sq=None):
     """
     Return the squared Euclidean distances of all pairs of rows, for centered data.
 
@@ -445,6 +445,8 @@ def _squared_distances(X, C):
     X : array of shape (n, d)
     C : array of shape (m, d)
         Both have the same dtype and were shifted by the same vector.
+    C_sq : array of shape (m,), optional
+        Squared row norms of C. By default they are computed here.
 
     Returns
     -------
@@ -456,7 +458,9 @@ def _squared_distances(X, C):
     distances = X @ C.T  # (n, m)
     distances *= -2
     distances += (X**2).sum(axis=1)[:, None]
-    distances += (C**2).sum(axis=1)
+    if C_sq is None:
+        C_sq = (C**2).sum(axis=1)
+    distances += C_sq
     return xp.maximum(distances, 0, out=distances)  # rounding can give a value below 0
 
 

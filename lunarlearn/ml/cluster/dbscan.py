@@ -3,8 +3,9 @@ import math
 import numpy as np
 
 import lunarlearn.core.backend.backend as backend
+import lunarlearn.ml.base as base
 from lunarlearn.core import Tensor
-from lunarlearn.ml.base import ClusterMixin, Estimator, _check_X, _column_mean, _squared_distances
+from lunarlearn.ml.base import ClusterMixin, Estimator, _check_X, _column_mean
 
 # Largest number of distances in memory at the same time (one row if it is longer). On the CPU a
 # small block stays in the cache. On the GPU every operation has a fixed cost, so a large block is
@@ -191,6 +192,25 @@ def _center_and_scale(X, eps):
     return points, radius**2
 
 
+class _ReferenceRows:
+    """Keep the rows of C (m, d) and their squared norms (m,) together across query blocks."""
+
+    def __init__(self, C):
+        self.rows = C
+        self.squared_norms = (C**2).sum(axis=1)
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __getitem__(self, index):
+        return self.rows[index]
+
+
+def _squared_distances(X, references):
+    """Compare a query block with the same reference rows using their cached norms."""
+    return base._squared_distances(X, references.rows, references.squared_norms)
+
+
 def _neighbor_blocks(X, C, radius_sq):
     """
     Yield (start, mask) for consecutive blocks of rows of X (n, d).
@@ -198,9 +218,10 @@ def _neighbor_blocks(X, C, radius_sq):
     mask (b, m) tells which rows of C (m, d) are neighbors of the rows start, ..., start + b - 1.
     """
     block_size = _GPU_BLOCK_SIZE if backend.get_device() == "gpu" else _CPU_BLOCK_SIZE
-    size = max(1, block_size // len(C))
+    references = _ReferenceRows(C)
+    size = max(1, block_size // len(references))
     for start in range(0, len(X), size):
-        yield start, _squared_distances(X[start : start + size], C) <= radius_sq
+        yield start, _squared_distances(X[start : start + size], references) <= radius_sq
 
 
 def _neighbor_labels(X, C, labels, radius_sq):
