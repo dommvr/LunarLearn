@@ -1309,8 +1309,16 @@ Po akceptacji: zapisz plan do docs/plans/F8.7.md, zacommituj sam plik "plan: F8.
 
 ```text
 Zadanie F8.7 — etap E: realizacja planu docs/plans/F8.7.md, sesja {N}. Szablon: docs/PLAN.md §5.8 — obowiązuje w całości. Przeczytaj też wstęp „Faza F8” w §6 i AGENTS.md §4.1.
-Pod tworzy i zatrzymuje właściciel (D-090). Przed przebiegami odczytaj stan poda przez MCP i uruchom `python scripts/remote_gpu.py check --wait 300`. Bez poda zrób część lokalną (GTX 1060) i zgłoś brakujące przebiegi.
-Na podzie uruchom pełne `pytest -m gpu` na końcu sesji, a pomiary rób na wolnej karcie. W STATUS.md przy każdym czasie: karta, model procesora hosta, wersja kodu z `log`.
+Pod tworzy i zatrzymuje właściciel (D-090). Przed przebiegami odczytaj stan poda przez MCP i uruchom `python scripts/remote_gpu.py check --wait 300`. Bez poda zrób część lokalną i zgłoś brakujące przebiegi.
+Pomiary rób na wolnej karcie. W STATUS.md przy każdym czasie: karta, model procesora hosta, wersja kodu z `log`.
+
+Podział weryfikacji (D-259, zastępuje AGENTS.md §4.2 i §7, wstęp „Faza F8”, szablon §5.8 oraz weryfikację i protokół A/B w planie, także w kroku 4a):
+- Nie uruchamiaj `check.py full` ani A/B na GTX 1060. Zrobi to przegląd F8.7-C. Punkt stopu „ponad 3% wolniej” sprawdzasz tylko na RTX 4090.
+- Przed każdym commitem z kodem uruchom lokalnie `check.py quick` z planu.
+- `compare.py`, a po nim `mutate.py`, uruchom lokalnie w czasie, gdy pod liczy A/B.
+- Na końcu sesji uruchom na podzie przez `start` treningi i pełne `pytest -m gpu`, a równolegle lokalnie `python scripts/check.py quick tests --slow -n 4` (wszystkie testy CPU).
+  Oba na ostatecznym kodzie. Jeśli kod się potem zmieni, powtórz oba.
+- W STATUS.md zapisz, że pełne testy GPU i A/B na GTX 1060 czekają na F8.7-C.
 ```
 
 ##### F8.7-C — przegląd krzyżowy (zalecany po każdej sesji)
@@ -1328,6 +1336,12 @@ Oprócz punktów szablonu sprawdź:
 2. Przełącznik: wyłączony daje bitowo dawny wynik, import bez CuPy działa, kernele kompilują się dopiero przy użyciu.
 3. Pomiary w STATUS.md: ta sama karta i ten sam procesor hosta przed i po, kernel bez zysku nie został w bibliotece.
 4. Czy zmiany wychodzą poza plan i czy odstępstwa są zapisane w §7 planu.
+
+Weryfikacja na GTX 1060 (D-259). Sesja E jej nie robiła, więc zrób ją tutaj, bez poda:
+- `python scripts/check.py full --sequential` na końcu przeglądu.
+- A/B: jedna seria, 5 par osobnych procesów na przemian `benchmark.py --kernels off` i `on`, M2 i M3 bez AMP i z AMP, na wolnej karcie. Drugą serię zrób tylko, gdy przedziały kwartyli się nakładają albo krok zwalnia.
+  Tabelę dopisz do STATUS.md.
+- Krok wolniejszy o ponad 3% albo test, który pada tylko na GTX 1060: zapisz K i propozycję Z, nie naprawiaj.
 ```
 
 #### F8.8 — trening Faster R-CNN (F)
@@ -1808,3 +1822,4 @@ Commit: "W{n}: ...".
 | 2026-12-29 | F8.3-C: Z-300. F8.4 obejmuje też K-997 (`gradient_check` z zamrożonymi wagami) i K-998 (dwa docstringi), jako pierwsze w kolejności. Bez nowych zadań. | Właściciel przyjął Z-300 (D-253). F8.3 przestał liczyć gradient zamrożonych wag, a `gradient_check` traktuje jego brak jak 0 i odrzuca poprawny model. |
 | 2026-12-29 | F8.4-C: Z-301, Z-302 i Z-303. Nowe F8.4a (T+N) między F8.4 a F8.5: cele y w drzewach i lasach, `DBSCAN` (K-1000), `MinMaxScaler` na GPU (K-1001), typ AMP w `LogisticRegression` (K-1002). Porównanie EMA z bieżącymi wagami DDPM (K-999) w F8.15. | Właściciel przyjął otwarte propozycje (D-255). F8.4a idzie przed F8.5, bo oba zadania zmieniają `DBSCAN` i drzewa, a pomiar szybkości ma dotyczyć poprawnego kodu. |
 | 2026-12-29 | F8.7: do zakresu doszły fuzje operacji (rotary, GELU, Swish i SwiGLU, warunkowo skalowanie, maska i softmax w attention). GELU przeniesione z przykładów dydaktycznych. Sugerowany podział: 5 sesji i warunkowa szósta zamiast 4. | Polecenie właściciela. Plan łączył kroki tylko wewnątrz pojedynczych operacji, a sonda na GTX 1060 pokazała wyraźny zysk z łączenia sąsiednich. |
+| 2026-12-29 | F8.7: prompty E i C dzielą weryfikację. Pełne testy GPU i A/B na GTX 1060 robi przegląd C, a sesja E uruchamia końcowe testy CPU równolegle z podem. | D-259. Sesja 1 trwała 73 min, z czego 45 min zajęły pełne kontrole i A/B na GTX 1060. |
