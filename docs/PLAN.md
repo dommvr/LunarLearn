@@ -576,7 +576,7 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 | F8.7 | [PLAN] P + E | Kernele CUDA: krok Adama, LayerNorm i BatchNorm, im2col i col2im dla 3×3 i depthwise, fuzje operacji (rotary, GELU, Swish i SwiGLU), ReLU i softmax jako przykłady (D-026) | wersja CuPy, torch, `scripts/benchmark.py`, `nsys` | Z-170, Z-184, Z-278 | P: Claude Code · xhigh; E: Codex · xhigh, pod RTX 4090; C: Claude Code · xhigh po każdej sesji |
 | F8.7a | S | Krótsza kontrola końcowa: `check.py affected` uruchamia testy zależne od zmiany, a przy zmianie rdzenia i w razie wątpliwości komplet. Nowe reguły w AGENTS.md (D-260) | mapa „plik testów → wykonane moduły” z pełnego przebiegu, historia commitów | — | Codex · high, C: Claude Code · high |
 | F8.8 | F | Trening Faster R-CNN: `targets=`, dobór próbek RPN i głowicy, straty, L3 na syntetycznych kształtach (D-204) | wzory z publikacji, ręczne ramki, pętla torch dla strat | — | Codex · high, C: Claude Code · high |
-| F8.9 | T+N | Kary aktywacji wewnątrz segmentu `checkpoint` (D-136 pkt 1, wariant (b)) | przebieg bez `checkpoint` | Z-157 | Codex · xhigh, C: Claude Code · high |
+| F8.9 | T+N | Kary aktywacji wewnątrz segmentu `checkpoint` (D-136 pkt 1, wariant (b)) | przebieg bez `checkpoint` | Z-157, K-1007, K-1008 (Z-308) | Codex · xhigh, C: Claude Code · high |
 | F8.10 | [PLAN] P + E | Pochodne 2. rzędu: `create_graph` w backward i gradient gradientu (D-008) | `torch.autograd.grad(create_graph=True)`, różnice skończone gradientu w float64 | K-014 | P: Claude Code · xhigh; E: Codex · xhigh; C: Claude Code · xhigh |
 | F8.11 | T+N | Odmrożenie regularyzatorów `Jacobian`, `HessianTrace` i `Contractive` (D-127, D-136 pkt 7) | `torch.autograd.functional` (`jacobian`, `hvp`), dokładny ślad wobec estymatora Hutchinsona | K-014 (reszta), K-644, Z-161 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F8.12 | T+N | Kary WGAN-GP i R1 z gradientem wag dyskryminatora | pętla torch z `create_graph=True`, mieszanina gaussów | K-894 | Codex · high, C: Claude Code · high |
@@ -718,6 +718,7 @@ Nie potrzebuje pochodnych 2. rzędu. L3: trening na `make_shapes_detection` z pr
 
 **F8.9 — kary aktywacji wewnątrz `checkpoint`** (D-136 pkt 1, wariant (b) z Z-157). Pełna obsługa kar aktywacji wewnątrz segmentu `checkpoint`. Rekalkulacja dodaje gradient kary do gradientu segmentu zamiast odkładać karę na listę, co wymaga zmiany `checkpoint`. Do tego czasu taka kara daje `NotImplementedError` (F4.9a).
 Kara jest funkcją aktywacji segmentu, więc jej gradient to zwykły backward i zadanie nie potrzebuje pochodnych 2. rzędu (D-249). Idzie przed F8.10, bo oba zmieniają `checkpoint` i backward.
+Na początku, w osobnych commitach, dwie drobne poprawki Faster R-CNN z przeglądu F8.8-C (Z-308, D-266): czytelny błąd dla `rpn.eval()` w uczonym modelu (K-1007) oraz komentarz i docstring (K-1008).
 
 **F8.10 — pochodne 2. rzędu [PLAN]** (K-014, D-008). P: Claude Code · xhigh, E: Codex · xhigh. Reguły backward liczą dziś na surowych tablicach `xp`, więc gradient nie ma grafu i nie da się go różniczkować. `HessianTrace` ustawia nieistniejące `backend.BACKWARD_CREATE_GRAPH`, a `Jacobian` i kary GAN zgłaszają `NotImplementedError`.
 - *Cel:* `backward(create_graph=True)` i funkcja w stylu `torch.autograd.grad(outputs, inputs, grad_outputs, create_graph)`, które budują graf gradientu z operacji `Tensor`. Bez `create_graph` backward działa jak dziś: bitowo ten sam wynik i nie wolniej, bo korzysta z niego cała biblioteka.
@@ -1457,8 +1458,15 @@ Oprócz punktów szablonu sprawdź:
 **Agent · effort:** Codex · xhigh
 
 ```text
-Zadanie F8.9 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.9 w §4 oraz w docs/STATUS.md D-127, D-136 (pkt 1 i 6) i Z-157.
+Zadanie F8.9 (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.9 w §4 oraz w docs/STATUS.md D-127, D-136 (pkt 1 i 6), D-266, Z-157, K-1007 i K-1008.
 Zakres testów: tests/nn/regularizers/, tests/core/ (checkpoint). Zakres naprawy: `checkpoint` w lunarlearn/core/tensor/utils.py i `BaseLayer.__call__` w lunarlearn/nn/layers/base_layer.py.
+Dodatkowo K-1007 i K-1008: tests/train/models/test_faster_rcnn.py oraz faster_rcnn.py i utils.py w lunarlearn/train/models/detection/.
+
+NAJPIERW K-1007 i K-1008 (Z-308), osobne commity „F8.9: …”, niezależne od kar:
+- test: `model.train()` i `model.rpn.eval()`, partia z jednym i z dwoma obrazami, `ValueError` z nazwą `rpn`. Inferencja po `model.eval()` bez zmian;
+- naprawa: `FasterRCNN.forward` sprawdza przed policzeniem cech, czy w treningu `rpn.training` też jest włączone. Komunikat mówi, żeby włączyć `train()` w RPN, a do zamrażania użyć `frozen` (D-203). Kontrakt D-265 (RPN w eval ignoruje cele) zostaje;
+- K-1008: usuń nieaktualny komentarz „F8: proposal matching …” w utils.py i dopisz w docstringu `FasterRCNN`, że trening używa 1000 propozycji po NMS, a publikacja 2000.
+Do kontroli czułości dodaj usunięcie tego sprawdzenia.
 
 COMMIT 1 — testy: warstwa z `activity_regularizer` wewnątrz segmentu `checkpoint` daje tę samą stratę i te same gradienty co przebieg bez `checkpoint` (CPU float64 i `gpu`, AMP, zagnieżdżone segmenty, kilka kar w jednym segmencie, `CheckpointBlock`). Kara liczy się raz na krok. Dzisiejszy `NotImplementedError` znika.
 COMMIT 2 — naprawa według wariantu (b): rekalkulacja segmentu dodaje gradient kary do gradientu segmentu zamiast odkładać karę na listę. Zachowanie bez kar i bez `checkpoint` bitowo bez zmian.
@@ -1904,3 +1912,4 @@ Commit: "W{n}: ...".
 | 2026-12-29 | F8.7: prompty E i C dzielą weryfikację. Pełne testy GPU i A/B na GTX 1060 robi przegląd C, a sesja E uruchamia końcowe testy CPU równolegle z podem. | D-259. Sesja 1 trwała 73 min, z czego 45 min zajęły pełne kontrole i A/B na GTX 1060. |
 | 2026-12-29 | Nowe F8.7a (S) przed F8.8: `check.py affected` i reguły krótszej kontroli końcowej, z przeglądem C. Reguły zmienią się dopiero po sprawdzeniu, że wybór nie pomija testów i daje zysk. | Polecenie właściciela (D-260). Pełna kontrola trwa ok. 8–11 min także przy zmianie jednego modelu. |
 | 2026-12-29 | Szkic F9 przemianowany na „Nowe warstwy, ML i narzędzia” i rozszerzony o interpretowalność, VAE, wczytywanie gotowych wag (czytnik `safetensors`) i zapis dla TensorBoard z własnym formatem plików zdarzeń. HMM był już w szkicu. Prompt F8.15 rozpisuje te funkcje i ustala przed tym decyzje właściciela, a uwaga o T5 w F8 odsyła do F9. Nowa lista V2 po F10: RL i algorytmy genetyczne jako nowe pakiety, profilowanie i debugowanie, trening rozproszony, bez zadań. | Polecenie właściciela (D-262). Zadania F8 bez zmian zakresu. |
+| 2026-12-29 | F8.8-C: Z-308. F8.9 obejmuje też K-1007 (`rpn.eval()` w uczonym Faster R-CNN) i K-1008 (komentarz i docstring), jako pierwsze w kolejności i w osobnych commitach. Bez nowych zadań. | Właściciel przyjął Z-308 (D-266). F8.9 to najbliższe T+N bez poda i i tak uruchamia pełną kontrolę. |
