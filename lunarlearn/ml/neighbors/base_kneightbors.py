@@ -1,6 +1,6 @@
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import (
-    Estimator, _check_fitted, _check_X, _check_X_y, _column_mean, _power_of_two,
+    Estimator, _check_finite_state, _check_fitted, _check_X, _check_X_y, _column_mean, _power_of_two,
     _squared_distances,
 )
 from lunarlearn.core import Tensor
@@ -67,10 +67,13 @@ class BaseKNeighbors(Estimator):
     def _store(self, X, y: Tensor):
         """Store checked features (n, d) and targets (n,). y must not share memory with the user."""
         self._check_n_neighbors(len(X))
-        self.mean_ = _column_mean(X)
+        mean = _column_mean(X)
         # The difference is a new array, so it is also the copy that makes the model independent
         # of later changes to the data of the user.
-        self.X_train = Tensor._from_result(X - self.mean_)
+        centered = X - mean
+        _check_finite_state(self, mean_=mean, X_train=centered)
+        self.mean_ = mean
+        self.X_train = Tensor._from_result(centered)
         self.y_train = y
 
     def fit(self, X: Tensor, y: Tensor):
@@ -91,7 +94,7 @@ class BaseKNeighbors(Estimator):
         ------
         ValueError
             If X or y has a wrong shape, no data, or NaN or infinity, if their lengths differ,
-            or if n_neighbors is below 1 or above the number of samples.
+            if centering overflows, or if n_neighbors is below 1 or above the number of samples.
         RuntimeError
             If the data are on another device than the active backend.
         """

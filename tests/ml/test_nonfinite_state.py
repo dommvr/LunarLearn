@@ -243,7 +243,6 @@ def _assert_message(message, model, attributes):
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("name", _CASES)
-@pytest.mark.xfail("name.endswith('-limit')", strict=True, reason="K-766")
 def test_error_names_class_attribute_and_solution(lunar, request, name, device):
     _use(lunar, request, device)
     case = _CASES[name]
@@ -257,7 +256,6 @@ def test_error_names_class_attribute_and_solution(lunar, request, name, device):
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("name", _CASES)
-@pytest.mark.xfail("name.endswith('-limit')", strict=True, reason="K-766")
 def test_new_estimator_stays_not_fitted(lunar, request, name, device):
     _use(lunar, request, device)
     case = _CASES[name]
@@ -273,7 +271,6 @@ def test_new_estimator_stays_not_fitted(lunar, request, name, device):
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("name", _CASES)
-@pytest.mark.xfail("name.endswith('-limit')", strict=True, reason="K-766")
 def test_failed_second_fit_keeps_the_model(lunar, request, name, device):
     _use(lunar, request, device)
     case = _CASES[name]
@@ -372,25 +369,27 @@ def test_infinite_square_of_a_single_feature(lunar, request, name, device):
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", _DEVICES)
-def test_infinite_mean_of_gaussian_nb(lunar, request, device):
-    # The exception for a variance of 0 (D-167) does not cover the means.
+def test_infinite_variance_of_gaussian_nb(lunar, request, device):
+    # The means fit in float32, but the within-class variances exceed 1e72.
     _use(lunar, request, device)
     model = _build("naive_bayes.GaussianNB")
     with pytest.raises(ValueError) as info:
         _fit(model, 3e37 * _X / np.abs(_X).max() + 3e38, _CODES)
-    _assert_message(str(info.value), model, ["theta_"])
+    _assert_message(str(info.value), model, ["var_"])
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("name", ["PCA", "LDA", "IncrementalPCA"])
-def test_infinite_mean_before_a_decomposition(lunar, request, name, device):
+def test_overflow_in_decomposition(lunar, request, name, device):
     # LAPACK raises LinAlgError for infinite matrices, and the GPU returns NaN.
     _use(lunar, request, device)
     model = _build(f"decomp.{name}")
     with pytest.raises(ValueError) as info:
         _fit(model, 3e37 * _X / np.abs(_X).max() + 3e38, _CODES if name == "LDA" else None)
-    _assert_message(str(info.value), model, ["mean_", "cov_"])
+    # PCA squares the singular values after centering with a finite mean.
+    attributes = ["explained_variance_"] if name == "PCA" else ["mean_", "cov_"]
+    _assert_message(str(info.value), model, attributes)
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
@@ -878,7 +877,6 @@ def test_estimators_without_a_check_stay_finite(lunar, contract):
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("name", ["StandardScaler", "MinMaxScaler", "Imputer", "KNNClassifier", "KNNRegressor"])
-@pytest.mark.xfail("name != 'MinMaxScaler'", strict=True, reason="K-766")
 def test_large_representable_mean(lunar, request, device, name):
     from sklearn import impute, neighbors, preprocessing
 

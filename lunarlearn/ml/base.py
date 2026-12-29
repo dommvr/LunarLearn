@@ -362,6 +362,18 @@ def _encode_labels(y, classes=None):
 # ======================================================
 # Statistics
 # ======================================================
+def _mean_scale(columns):
+    """Return one power-of-two divisor per row before summing its n values."""
+    xp = backend.xp
+    n = columns.shape[-1]
+    # Leave room for n terms and for the second pass over deviations
+    # up to twice the original magnitude. Ordinary rows stay unchanged.
+    divisor = 1 << (n.bit_length() + 1)
+    limit = xp.finfo(columns.dtype).max / divisor
+    large = (columns.max(axis=-1) > limit) | (columns.min(axis=-1) < -limit)
+    return xp.where(large, divisor, 1).astype(columns.dtype)
+
+
 def _column_mean(X):
     """
     Return the mean of every column of X (n, d) as an array (d,), also for large offsets.
@@ -380,9 +392,11 @@ def _column_mean(X):
     Without it, the mean of a long constant column would differ from the constant.
     """
     columns = X.T.copy()  # (d, n), a copy because the next step changes it in place
+    scale = _mean_scale(columns)
+    columns /= scale[:, None]
     m0 = columns.mean(axis=1)
     columns -= m0[:, None]
-    return m0 + columns.mean(axis=1)
+    return (m0 + columns.mean(axis=1)) * scale
 
 
 # ======================================================

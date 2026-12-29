@@ -2,7 +2,7 @@ import math
 
 import lunarlearn.core.backend.backend as backend
 from lunarlearn.ml.base import (
-    Estimator, TransformMixin, _check_fitted, _check_X, _column_mean,
+    Estimator, TransformMixin, _check_finite_state, _check_fitted, _check_X, _column_mean,
 )
 from lunarlearn.core import Tensor
 
@@ -60,7 +60,8 @@ class StandardScaler(Estimator, TransformMixin):
         Raises
         ------
         ValueError
-            If X is empty, has a wrong shape, or has NaN or infinity.
+            If X is empty, has a wrong shape, or has NaN or infinity,
+            or if the fitted statistics are not finite.
         RuntimeError
             If X is on another device than the active backend.
         """
@@ -104,6 +105,7 @@ class StandardScaler(Estimator, TransformMixin):
             if not self.with_mean:
                 mean = xp.zeros((n_features,), dtype=backend.DTYPE)
 
+            _check_finite_state(self, mean_=mean, scale_=scale)
             self.n_features_ = n_features
             self.mean_ = mean.astype(backend.DTYPE, copy=False)
             self.scale_ = scale.astype(backend.DTYPE, copy=False)
@@ -244,7 +246,8 @@ class MinMaxScaler(Estimator, TransformMixin):
         Raises
         ------
         ValueError
-            If X is empty, has a wrong shape, or has NaN or infinity.
+            If X is empty, has a wrong shape, or has NaN or infinity,
+            or if the fitted ranges, scales or offsets are not finite.
         RuntimeError
             If X is on another device than the active backend.
         """
@@ -261,6 +264,7 @@ class MinMaxScaler(Estimator, TransformMixin):
             scale = (f_max - f_min) / xp.where(data_range == 0, 1, data_range)
             min_offset = f_min - data_min * scale
 
+            _check_finite_state(self, data_range_=data_range, scale_=scale, min_=min_offset)
             self.n_features_ = X_arr.shape[1]
             self.data_min_ = data_min.astype(backend.DTYPE, copy=False)
             self.data_max_ = data_max.astype(backend.DTYPE, copy=False)
