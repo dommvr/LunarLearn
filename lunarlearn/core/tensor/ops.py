@@ -4657,7 +4657,10 @@ def upsample(a: Tensor, scale_factor: int | None = None, mode: str = "bilinear",
              align_corners: bool = True, size: tuple[int, int] | None = None) -> Tensor:
     """Resize a batch of images along height and width.
 
-    On each axis of length n resized to m, nearest uses floor(i * n / m).
+    On each axis of length n resized to m, nearest computes floor(i * n / m)
+    exactly. PyTorch's F.interpolate uses a float32 scale in nearest mode
+    and can select a neighboring pixel. For example, resizing 14 to 46
+    maps output index 23 to input index 7 here and 6 in PyTorch.
     Its backward sums all gradients mapped to the same input. Bilinear
     interpolation distributes gradients with the same weights as in forward.
 
