@@ -347,7 +347,9 @@ def test_cluster_fractions():
 
 
 def _energy_baseline(data):
-    return np.mean([_energy(data(512), data(512)) for _ in range(5)])
+    # Across seeds 2026?2030, 42, 7 and 123, five pairs gave a noisy
+    # estimate. Keep the sample size per pair equal to the EMA draw.
+    return np.mean([_energy(data(512), data(512)) for _ in range(128)])
 
 
 def test_energy_baseline():
