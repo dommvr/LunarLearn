@@ -558,7 +558,11 @@ class Module(Stateful):
         )
 
     def freeze(self):
-        """Block optimizer updates and weight decay without changing gradient tracking or training mode."""
+        """Block optimizer updates and weight decay without changing training mode.
+
+        The requires_grad flag stays unchanged. Starting with the next forward
+        pass, to_compute() detaches frozen weights so they receive no gradients.
+        """
         for p in self.parameters():
             p.frozen = True
 
