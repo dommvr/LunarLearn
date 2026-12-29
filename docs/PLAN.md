@@ -577,6 +577,7 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 | F8.7a | S | Krótsza kontrola końcowa: `check.py affected` uruchamia testy zależne od zmiany, a przy zmianie rdzenia i w razie wątpliwości komplet. Nowe reguły w AGENTS.md (D-260) | mapa „plik testów → wykonane moduły” z pełnego przebiegu, historia commitów | — | Codex · high, C: Claude Code · high |
 | F8.8 | F | Trening Faster R-CNN: `targets=`, dobór próbek RPN i głowicy, straty, L3 na syntetycznych kształtach (D-204) | wzory z publikacji, ręczne ramki, pętla torch dla strat | — | Codex · high, C: Claude Code · high |
 | F8.9 | T+N | Kary aktywacji wewnątrz segmentu `checkpoint` (D-136 pkt 1, wariant (b)) | przebieg bez `checkpoint` | Z-157, K-1007, K-1008 (Z-308) | Codex · xhigh, C: Claude Code · high |
+| F8.9a | T+N | `checkpoint`: wynik inny niż `Tensor` bez cichej utraty gradientu i kar, kara zwrócona jako liczba (D-267) | przebieg bez `checkpoint`, `TypeError` | K-1009, K-1010 (Z-309) | Codex · high, C: Claude Code · high (opcjonalny) |
 | F8.10 | [PLAN] P + E | Pochodne 2. rzędu: `create_graph` w backward i gradient gradientu (D-008) | `torch.autograd.grad(create_graph=True)`, różnice skończone gradientu w float64 | K-014 | P: Claude Code · xhigh; E: Codex · xhigh; C: Claude Code · xhigh |
 | F8.11 | T+N | Odmrożenie regularyzatorów `Jacobian`, `HessianTrace` i `Contractive` (D-127, D-136 pkt 7) | `torch.autograd.functional` (`jacobian`, `hvp`), dokładny ślad wobec estymatora Hutchinsona | K-014 (reszta), K-644, Z-161 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F8.12 | T+N | Kary WGAN-GP i R1 z gradientem wag dyskryminatora | pętla torch z `create_graph=True`, mieszanina gaussów | K-894 | Codex · high, C: Claude Code · high |
@@ -586,7 +587,7 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 
 **Zależności:** F8.0 pierwsze (krótszy STATUS.md i zestaw CPU w limicie). F8.1 → F8.3 (oba zmieniają rdzeń, F8.3 po małym T+N). F8.4 → F8.4a → F8.5 (F8.4a i F8.5 zmieniają `DBSCAN` i drzewa, najpierw poprawność, potem pomiar szybkości). F8.2, F8.4 i F8.6 nie zależą od siebie ani od F8.3. Wszystkie idą przed F8.7, żeby punkt odniesienia kerneli mierzył kod po wszystkich zmianach `core/` poza pochodnymi. F8.3 → F8.7 E (krok z zamrożonym trzonem bez backwardu trzonu). Etap P zadania F8.7 może powstać wcześniej.
 F8.7a → F8.8 (pierwsze zadanie, które może skorzystać). F8.7a zmienia tylko skrypty, ich testy i reguły, więc może też wejść między sesje F8.7, ale ich nie blokuje i nie zmienia ich weryfikacji (D-259).
-F8.8 wymaga F7.15a (wykonane) i nie potrzebuje pochodnych 2. rzędu. F8.9 → F8.10 (oba zmieniają `checkpoint` i backward). F8.10 → F8.11 i F8.12. F8.13 jest niezależne, ale po F8.10, bo reguła STE w `fake_quantize_4bit` korzysta z silnika backward. F8.7 i F8.10 → F8.14 (najcięższy trening przykładów na kodzie po kernelach). F8.15 ostatnie.
+F8.8 wymaga F7.15a (wykonane) i nie potrzebuje pochodnych 2. rzędu. F8.9 → F8.9a → F8.10 E (wszystkie zmieniają `checkpoint`, a F8.10 też backward). Etap P zadania F8.10 nie czeka na F8.9a. F8.10 → F8.11 i F8.12. F8.13 jest niezależne, ale po F8.10, bo reguła STE w `fake_quantize_4bit` korzysta z silnika backward. F8.7 i F8.10 → F8.14 (najcięższy trening przykładów na kodzie po kernelach). F8.15 ostatnie.
 
 **Kryterium ukończenia fazy:** K z tabeli są zamknięte. Pochodne 2. rzędu zgadzają się z `torch.autograd.grad(create_graph=True)` dla operacji z zakresu planu F8.10, a `Jacobian`, `HessianTrace`, `Contractive`, WGAN-GP i R1 nie zgłaszają `NotImplementedError` i mają test wobec wyroczni.
 Każdy kernel CUDA ma test forwardu i backwardu wobec wersji podstawowej i PyTorcha, a w bibliotece zostaje tylko z zyskiem według planu F8.7. Faster R-CNN i TinyStories osiągają L3. M2 i M3 nie są wolniejsze niż w F7.18 na podzie z tym samym procesorem hosta (Z-294).
@@ -719,6 +720,10 @@ Nie potrzebuje pochodnych 2. rzędu. L3: trening na `make_shapes_detection` z pr
 **F8.9 — kary aktywacji wewnątrz `checkpoint`** (D-136 pkt 1, wariant (b) z Z-157). Pełna obsługa kar aktywacji wewnątrz segmentu `checkpoint`. Rekalkulacja dodaje gradient kary do gradientu segmentu zamiast odkładać karę na listę, co wymaga zmiany `checkpoint`. Do tego czasu taka kara daje `NotImplementedError` (F4.9a).
 Kara jest funkcją aktywacji segmentu, więc jej gradient to zwykły backward i zadanie nie potrzebuje pochodnych 2. rzędu (D-249). Idzie przed F8.10, bo oba zmieniają `checkpoint` i backward.
 Na początku, w osobnych commitach, dwie drobne poprawki Faster R-CNN z przeglądu F8.8-C (Z-308, D-266): czytelny błąd dla `rpn.eval()` w uczonym modelu (K-1007) oraz komentarz i docstring (K-1008).
+
+**F8.9a — przypadki brzegowe `checkpoint` po F8.9** (D-267, Z-309 z przeglądu F8.9-C). Dwie małe poprawki, obie w osobnej parze commitów.
+K-1009: segment, który zwraca krotkę (np. `return_state=True` w RNN, LSTM i GRU), a nie ma wejścia z gradientem, po cichu gubi gradient wag i kary aktywacji. Ma zgłaszać `TypeError`, tak jak dziś przy wejściu z gradientem. Obsługa wielu wyjść nie wchodzi w zakres.
+K-1010: kara zwrócona przez `ActivationHook` jako liczba działa w segmencie jak stała, tak samo jak bez `checkpoint`.
 
 **F8.10 — pochodne 2. rzędu [PLAN]** (K-014, D-008). P: Claude Code · xhigh, E: Codex · xhigh. Reguły backward liczą dziś na surowych tablicach `xp`, więc gradient nie ma grafu i nie da się go różniczkować. `HessianTrace` ustawia nieistniejące `backend.BACKWARD_CREATE_GRAPH`, a `Jacobian` i kary GAN zgłaszają `NotImplementedError`.
 - *Cel:* `backward(create_graph=True)` i funkcja w stylu `torch.autograd.grad(outputs, inputs, grad_outputs, create_graph)`, które budują graf gradientu z operacji `Tensor`. Bez `create_graph` backward działa jak dziś: bitowo ten sam wynik i nie wolniej, bo korzysta z niego cała biblioteka.
@@ -1489,6 +1494,36 @@ Oprócz punktów szablonu sprawdź:
 3. Pamięć `checkpoint` z karą nie rośnie o aktywacje segmentu.
 ```
 
+#### F8.9a — przypadki brzegowe `checkpoint` po F8.9 (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F8.9a (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.9a w §4 oraz w docs/STATUS.md K-1009, K-1010, Z-309, D-136 (pkt 1), D-267 i „Przegląd F8.9-C”.
+Zakres testów: tests/core/tensor/test_utils.py i tests/nn/regularizers/test_activity_regularizers.py. Zakres naprawy: `checkpoint` w lunarlearn/core/tensor/utils.py i `BaseLayer.__call__` w lunarlearn/nn/layers/base_layer.py.
+Każdy numer to osobna para commitów (testy, potem naprawa), w kolejności K-1009, K-1010.
+- K-1009: `TypeError` w forwardzie, gdy segment zwraca coś innego niż `Tensor`, a któreś wejście wymaga gradientu (jak dziś), tensory w wyniku (krotka, lista, słownik, także zagnieżdżone) zależą od zewnętrznych tensorów z gradientem albo w segmencie zebrano karę. Po błędzie na listach warstw nie zostaje kara.
+  Przypadki: RNN, LSTM i GRU z `return_state=True` na danych bez gradientu, z karą i bez niej, oraz `CheckpointBlock`. Bez błędu i z tym samym wynikiem jak dziś: zamrożone wagi, tryb eval bez wag z gradientem, `no_grad()`, wynik bez tensorów. Segment zagnieżdżony, który zwraca krotkę: błąd najpóźniej w backward, nigdy cicha utrata gradientu.
+- K-1010: `ActivationHook` zwraca `0.0`, `int` albo skalar NumPy. W segmencie wartość straty i gradienty jak bez `checkpoint`, a kara jest stała. Przypadki: wyjście użyte w stracie, dwie kary w segmencie (jedna stała), segment zagnieżdżony. Inny typ (np. `None`) daje `TypeError` z nazwą warstwy. Poza `checkpoint` zachowanie bez zmian.
+CPU float64 i `gpu`. Zaktualizuj `Raises` w docstringu `checkpoint`. Wyniki segmentów zwracających `Tensor` bitowo bez zmian.
+Kontrola czułości: warunek K-1009 tylko na argumentach (dzisiejszy), bez zależności od wag, bez zebranych kar, tylko pierwszy poziom zagnieżdżenia wyniku; kara liczbowa pominięta, liczona dwa razy, stała kara włączona do grafu.
+Pełna kontrola przed każdym commitem z kodem biblioteki.
+```
+
+##### F8.9a-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F8.9a na gałęzi rework: wynik inny niż `Tensor` i liczbowa kara w `checkpoint`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F8” w §6, opis F8.9a w §4 i prompt F8.9a.
+Zakres: commity z `git log --oneline --grep="^F8.9a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. Każde użycie `checkpoint` i `CheckpointBlock` w lunarlearn/ i examples/: żadne działające wywołanie nie zaczęło zgłaszać `TypeError`.
+2. Po `TypeError` nie zostają kary, zapis RNG ani graf, a następny krok daje wynik jak na świeżym modelu.
+```
+
 #### F8.10 — pochodne 2. rzędu [PLAN]
 
 Plan powstaje w `docs/plans/F8.10.md`. Sesje E wykonuje Codex z effortem z pliku planu. Po każdej sesji przegląd F8.10-C.
@@ -1659,7 +1694,7 @@ Po pomiarze napisz właścicielowi krótko, że pomiar CPU się skończył i mo�
 
 Dodatkowo:
 - sprawdź kryterium fazy F8 (§4): pochodne 2. rzędu wobec torch na losowych grafach z operacji z zakresu planu F8.10, regularyzatory i kary GAN bez `NotImplementedError`, kernele CUDA z zyskiem według planu F8.7, Faster R-CNN i TinyStories na poziomie L3;
-- sprawdź, czy K-014, K-021, K-198, K-475, K-644, K-764, K-766, K-767, K-769, K-778, K-852, K-894 (docs/archive/F7.md), K-913, K-928, K-929, K-994, K-995, K-1000, K-1001, K-1002 i nowe K z F8 są zamknięte albo mają zadanie w F9, a D-008, D-009, D-026, D-136 pkt 1, D-176 (dwukierunkowe RNN), D-246 i D-249 wdrożone i opisane;
+- sprawdź, czy K-014, K-021, K-198, K-475, K-644, K-764, K-766, K-767, K-769, K-778, K-852, K-894 (docs/archive/F7.md), K-913, K-928, K-929, K-994, K-995, K-1000, K-1001, K-1002, K-1009, K-1010 i nowe K z F8 są zamknięte albo mają zadanie w F9, a D-008, D-009, D-026, D-136 pkt 1, D-176 (dwukierunkowe RNN), D-246 i D-249 wdrożone i opisane;
 - na podzie: pełne `pytest -m gpu`, M2 i M3 z kernelami i bez nich, trening Faster R-CNN i ResNet-18 na innym ziarnie niż w testach, czas kroku modeli z F7.18 (ConvNeXt-T, MobileNetV2, ResNeXt-50, ResNet-18). Czasy porównuj tylko na podzie z tym samym procesorem hosta (Z-294), inaczej powtórz punkt odniesienia na kodzie z F7.18;
 - DDPM (K-999, Z-302), skryptem poza repo: trening z `test_eight_gaussians` na ziarnach 2026–2030, 42, 7 i 123, potem dla każdego modelu energia EMA i bieżących wag na co najmniej 8 wspólnych próbach szumu. Podaj rozrzut różnicy i zaproponuj właścicielowi, czy warunek `averaged <= current` zostaje. Testu nie zmieniaj;
 - sprawdź czasy zestawu CPU `pytest -n 4 --dist loadfile` (limit 120 s, D-230) i zwykłego `pytest`, oba na wolnym komputerze. Gdy zestaw przekroczy 120 s, powtórz go osobno dwa razy i oceń medianę;
@@ -1913,3 +1948,4 @@ Commit: "W{n}: ...".
 | 2026-12-29 | Nowe F8.7a (S) przed F8.8: `check.py affected` i reguły krótszej kontroli końcowej, z przeglądem C. Reguły zmienią się dopiero po sprawdzeniu, że wybór nie pomija testów i daje zysk. | Polecenie właściciela (D-260). Pełna kontrola trwa ok. 8–11 min także przy zmianie jednego modelu. |
 | 2026-12-29 | Szkic F9 przemianowany na „Nowe warstwy, ML i narzędzia” i rozszerzony o interpretowalność, VAE, wczytywanie gotowych wag (czytnik `safetensors`) i zapis dla TensorBoard z własnym formatem plików zdarzeń. HMM był już w szkicu. Prompt F8.15 rozpisuje te funkcje i ustala przed tym decyzje właściciela, a uwaga o T5 w F8 odsyła do F9. Nowa lista V2 po F10: RL i algorytmy genetyczne jako nowe pakiety, profilowanie i debugowanie, trening rozproszony, bez zadań. | Polecenie właściciela (D-262). Zadania F8 bez zmian zakresu. |
 | 2026-12-29 | F8.8-C: Z-308. F8.9 obejmuje też K-1007 (`rpn.eval()` w uczonym Faster R-CNN) i K-1008 (komentarz i docstring), jako pierwsze w kolejności i w osobnych commitach. Bez nowych zadań. | Właściciel przyjął Z-308 (D-266). F8.9 to najbliższe T+N bez poda i i tak uruchamia pełną kontrolę. |
+| 2026-12-30 | F8.9-C: Z-309. Nowe F8.9a (T+N, K-1009, K-1010) po F8.9 i przed F8.10 E, z opcjonalnym przeglądem F8.9a-C. | Właściciel przyjął Z-309 (D-267). F8.9 jest zamknięte, a żadne inne zadanie przed F8.10 E nie zmienia `checkpoint`. |
