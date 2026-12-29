@@ -2,6 +2,7 @@
 
 import ast
 import os
+import re
 import sys
 from collections import defaultdict
 from importlib.util import resolve_name
@@ -65,15 +66,36 @@ class Imports:
         self.dynamic = False
         self.references = set()
         self.loaders = set()
+        self.stored = set()     # names bound by an assignment, def or class
+        self.names = set()      # dotted lunarlearn names in strings and attribute chains
+        self.functions = {}     # module-level library function -> names it uses
+        library = path.startswith("lunarlearn/")
         imports_dynamic = False
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 self.defined.add(node.name)
+                self.stored.add(node.name)
+                # Methods are left out: load_state_dict of one class says nothing about the others.
+                if library and node in tree.body and not isinstance(node, ast.ClassDef):
+                    self.functions.setdefault(node.name, set()).update(
+                        getattr(n, "id", None) or getattr(n, "attr", "") for n in ast.walk(node))
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                # monkeypatch.setattr("lunarlearn.x.y", ...) and importorskip name modules in strings.
+                if re.fullmatch(r"lunarlearn(\.\w+)+", node.value):
+                    self.names.add(node.value)
             elif isinstance(node, ast.Attribute):
                 self.references.add(node.attr)
+                if re.fullmatch(r"lunarlearn(\.\w+)+", chain := ast.unparse(node)):
+                    self.names.add(chain)
+                # The code behind a command or a scan of source files is unknown.
+                if not library and node.attr in {"system", "popen", "rglob"}:
+                    self.dynamic = True
+                if library and node.attr == "__subclasses__":
+                    raise ValueError(f"registry of subclasses in {path}")
             elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
                 self.defined.add(node.id)
-            elif isinstance(node, ast.Name) and node.id == "__import__":
+                self.stored.add(node.id)
+            elif isinstance(node, ast.Name) and (node.id == "__import__" or not library and node.id in {"exec", "eval"}):
                 self.dynamic = True
             elif isinstance(node, ast.Name):
                 self.references.add(node.id)
@@ -86,7 +108,7 @@ class Imports:
                     if path.startswith("scripts/") and origin in {"affected", "devtools"}:
                         origin = "scripts." + origin
                     root = origin.split(".")[0]
-                    if root in {"subprocess", "runpy", "multiprocessing"}:
+                    if root in {"subprocess", "runpy", "multiprocessing", "pkgutil"}:
                         self.dynamic = True
                     imports_dynamic |= root == "importlib"
                     self.references.add(alias.name)
@@ -96,6 +118,10 @@ class Imports:
                         self.bindings[key].add((origin, alias.name if source else "*"))
                     elif root not in EXTERNAL:
                         raise ValueError(f"unknown import {origin} in {path}")
+        # An attribute chain also contains its own prefixes. Only the longest one says what is used.
+        self.names = {n for n in self.names if not any(m.startswith(n + ".") for m in self.names)}
+        if library:
+            self.check_registry(tree, path)
         if imports_dynamic:
             # AMP is reachable from every tensor. A loader in a method only
             # executes when called, so track references to that method separately.
@@ -111,6 +137,20 @@ class Imports:
                 self.dynamic = True
 
 
+    def check_registry(self, tree, path):
+        """Refuse modules that register themselves elsewhere: no import leads from a user to them."""
+        for node in tree.body:
+            targets = node.targets if isinstance(node, ast.Assign) else []
+            calls = [node.value] if isinstance(node, ast.Expr) else getattr(node, "decorator_list", [])
+            names = [t.value for t in targets if isinstance(t, ast.Subscript)]
+            for call in calls:
+                func = call.func if isinstance(call, ast.Call) else call
+                if "register" in ast.unparse(func) or isinstance(node, ast.Expr) and isinstance(call, ast.Call):
+                    names.append(func)
+            if any(ast.unparse(n).split(".")[0] in self.bindings for n in names):
+                raise ValueError(f"registration at import time in {path}")
+
+
 class Graph:
     """Index each test by its transitive dependencies, with separate edges for package names."""
 
@@ -122,8 +162,11 @@ class Graph:
         # A library may load a class only in a deserializer. Mark callers of
         # those functions even when they reach them through another module.
         loaders = set().union(*(info.loaders for info in self.imports.values()))
+        calls = [item for info in self.imports.values() for item in info.functions.items()]
+        while more := {name for name, used in calls if used & loaders} - loaders:
+            loaders |= more
         for name, info in self.imports.items():
-            if not name.startswith("lunarlearn.") and loaders & info.references:
+            if name.split(".")[0] != "lunarlearn" and loaders & info.references:
                 info.dynamic = True
         self.edges = defaultdict(set)
         self.always = set()
@@ -132,6 +175,11 @@ class Graph:
             for targets in info.bindings.values():
                 for origin, attr in targets:
                     self.connect(name, origin, attr, set())
+            for dotted in info.names:
+                while dotted not in self.files and "." in dotted:
+                    dotted = dotted.rpartition(".")[0]
+                if dotted in self.files:
+                    self.edges[name].add(dotted)
         for name, path in self.files.items():
             if is_test(path):
                 self.index(name, path)
@@ -161,6 +209,8 @@ class Graph:
             self.edges[user].add("@" + origin)
             for target, symbol in info.bindings[attr]:
                 self.connect(user, target, symbol, seen)
+            if attr in info.stored:  # imported and then replaced, so any import may matter
+                self.edges[user].add(origin)
         elif child not in self.files:
             self.edges[user].add(origin)
 

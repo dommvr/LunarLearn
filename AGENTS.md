@@ -160,7 +160,7 @@ Skrypty działają z każdym Pythonem 3.11+ i same znajdują środowisko `lunarl
 - `python scripts/check.py quick <testy zmienianych modułów> --gpu` w trakcie pracy, przed commitem pośrednim i przed kontrolą końcową. Sprawdza też ruffa.
   Opcja `--slow` dodaje wolne testy CPU z tych ścieżek. Pierwsze wiersze wyniku podają ścieżkę Pythona ze środowiska `lunarlearn` i katalog logów, więc nie szukaj ich osobno.
 - W zadaniach N, T, T+N, F i S uruchom **raz na ostatecznym kodzie**, przed ostatnim commitem z kodem lub testami,
-  `python scripts/check.py affected --base <ostatni commit przed zadaniem>` (D-263). Zachowaj tę samą bazę po commitach pośrednich.
+  `python scripts/check.py affected --base <ostatni commit przed zadaniem>` (D-263). Zachowaj tę samą bazę po commitach pośrednich. Brak różnicy wobec bazy to kod 2.
   Skrypt zbiera wszystkie testy, uruchamia wybrane szybkie i wolne CPU, GPU bez `slow` oraz Ruff. Sam przechodzi na komplet. Nie zawężaj wyboru ręcznie.
   Gdy wybór zawiedzie lub budzi wątpliwości, uruchom `python scripts/check.py full` i zgłoś problem. Kod 3 oznacza niewykonane testy GPU i nie jest sukcesem.
 - `python scripts/check.py full` obowiązuje w przeglądach C, punktach kontrolnych R, przed merge do `main` i przed każdym commitem z kodem

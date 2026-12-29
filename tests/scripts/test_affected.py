@@ -198,7 +198,10 @@ def test_affected_runs(repo, monkeypatch, capsys, case):
     if case == "broken collection":
         write(repo, "tests/unit/test_other1.py", "raise RuntimeError('collection fails')")
         commit(repo)
-    result = check.main(["affected", "--base", "HEAD", "--sequential"])
+    if case == "empty markers":
+        write(repo, "docs/page.md")
+    base = "HEAD^" if case == "broken collection" else "HEAD"
+    result = check.main(["affected", "--base", base, "--sequential"])
     out = capsys.readouterr().out
     if case == "empty markers":
         assert result == check.OK and out.count("no tests matching") == 2
@@ -258,7 +261,7 @@ def test_committed_move_seen_from_another_directory(repo, monkeypatch):
 @pytest.mark.parametrize("shared", [False, True])
 def test_affected_requests_every_suite(repo, monkeypatch, shared):
     """Selected files go to all three suites. A full run uses normal discovery and accepts no empty suite."""
-    suites, locks = [], []
+    suites, locks, bases = [], [], []
 
     def suite(self, name, marker, paths=(), workers=1, extra=(), optional=False):
         suites.append((marker, list(paths), optional))
@@ -271,7 +274,7 @@ def test_affected_requests_every_suite(repo, monkeypatch, shared):
         return running(tool, ())
 
     monkeypatch.setattr(check.Check, "suite", suite)
-    monkeypatch.setattr(check.Check, "ruff", lambda self: None)
+    monkeypatch.setattr(check.Check, "ruff", lambda self, base: bases.append(base))
     monkeypatch.setattr(devtools, "running", record)
     monkeypatch.setattr(devtools, "run_logged", lambda *args, **kwargs: 0)
     monkeypatch.setattr(devtools, "find_python", lambda: sys.executable)
@@ -280,4 +283,39 @@ def test_affected_requests_every_suite(repo, monkeypatch, shared):
     assert check.main(["affected", "--base", "HEAD", "--sequential"]) == check.OK
     paths = [] if shared else [ROOT, TEST]
     assert suites == [(marker, paths, not shared) for marker in (check.FAST, check.SLOW, check.GPU)]
-    assert locks == [("check full", ("compare", "mutate"))]
+    assert locks == [("check full", ("compare", "mutate"))] and bases == ["HEAD"]
+
+
+@pytest.mark.parametrize("extra", [[], ["--list"]])
+def test_no_difference_is_an_error(repo, monkeypatch, capsys, extra):
+    monkeypatch.setattr(devtools, "find_python", lambda: sys.executable)
+    assert check.main(["affected", "--base", "HEAD", *extra]) == check.BROKEN
+    assert "nothing changed since HEAD" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("source", [
+    "import lunarlearn\nx = lunarlearn.pkg.other.Other", "name = 'lunarlearn.pkg.other.Other'",
+    "import pkgutil", "import os\nos.system('x')", "exec('x')", "from pathlib import Path\nPath('.').rglob('*')",
+    "from lunarlearn.wrapper import restore", "from lunarlearn.replaced import Value",
+], ids=["attribute", "string", "pkgutil", "system", "exec", "scan", "loader-wrapper", "replaced-export"])
+def test_uses_without_a_direct_import(tree, source):
+    other = "lunarlearn/pkg/other.py"
+    write(tree, other, "Other = 1")
+    write(tree, "lunarlearn/loader.py",
+          "from importlib import import_module\ndef load_type(name): return import_module(name)")
+    write(tree, "lunarlearn/wrapper.py", "from .loader import load_type\ndef restore(name): return load_type(name)")
+    write(tree, "lunarlearn/replaced/__init__.py",
+          "from ..pkg.inner.leaf import Value\nfrom ..pkg.other import Other\nValue = Other")
+    write(tree, TEST, source)
+    assert affected.select({other}) == ({ROOT, TEST}, 11, None)
+
+
+@pytest.mark.parametrize("source", [
+    "from .registry import TABLE\nTABLE['x'] = 1", "from .registry import register\n@register\nclass A: pass",
+    "from .registry import register\nregister('x')", "def make(base): return base.__subclasses__()",
+])
+def test_registry_needs_the_full_suite(tree, source):
+    write(tree, "lunarlearn/registry.py", "TABLE = {}\ndef register(x): return x")
+    write(tree, "lunarlearn/entry.py", source)
+    files, total, reason = affected.select({LEAF})
+    assert len(files) == total == 10 and "regist" in reason

@@ -12,7 +12,7 @@
 `quick` runs the given tests, the slow ones only with --slow, and ruff compared
 with HEAD.
 `affected` collects all tests and runs the full set of markers on selected
-files. Unknown changes and shared code trigger a full run.
+files. Ruff is compared with --base. No change since --base is an error. Unknown changes and shared code trigger a full run.
 `full` runs the default CPU tests, then the slow CPU tests, then `gpu and not
 slow`, and the same ruff check. It does not start next to mutate.py. The GPU
 tests always use one process. By
@@ -113,12 +113,12 @@ class Check:
             return FAILED, f"{results}. No test ran\n{skipped}"
         return OK, f"{results}\n{skipped}" if skipped else str(results)
 
-    def ruff(self):
-        """Compare the ruff problems of the working tree with HEAD."""
+    def ruff(self, base="HEAD"):
+        """Compare the ruff problems of the working tree with a commit."""
         try:
             now = lint(self.python, devtools.REPO)
             head = self.out / "head"
-            with tarfile.open(fileobj=io.BytesIO(devtools.git("archive", "HEAD"))) as tar:
+            with tarfile.open(fileobj=io.BytesIO(devtools.git("archive", base))) as tar:
                 tar.extractall(head, filter="data")
             before = lint(self.python, head)
             shutil.rmtree(head, ignore_errors=True)
@@ -131,7 +131,7 @@ class Check:
         library = sum(not f.startswith("scripts/") for f, _, _ in now)
         self.codes.append(FAILED if new else OK)
         self.say(f"ruff      {'NOT OK' if new else 'ok':6} {library} problems in lunarlearn tests, "
-                 f"{len(now) - library} in scripts, {sum(new.values())} more than HEAD")
+                 f"{len(now) - library} in scripts, {sum(new.values())} more than {base}")
         if new:
             lines = [f"{f}:{line} {rule}" for f, rule, line in now if (f, rule) in new]
             self.reports.append("===== ruff, files and rules with new problems =====\n" + "\n".join(lines))
@@ -210,7 +210,11 @@ def main(argv=None):
 
 def selection(base, listing=False):
     """Print the decision. None means pytest should use normal full discovery."""
-    files, total, reason = affected.select(affected.changes(base))
+    changed = affected.changes(base)
+    if not changed:
+        raise devtools.ToolError(f"nothing changed since {base}, so there is nothing to check. "
+                                 "Give the last commit before the task as --base.")
+    files, total, reason = affected.select(changed)
     print(f"Selected {len(files)}/{total} test files" + (f" (full: {reason})" if reason else ""), flush=True)
     if listing:
         for path in sorted(files):
@@ -223,7 +227,7 @@ def run(args, extra, python, version, out):
     check, before, start = Check(python, out), devtools.code_state(), time.perf_counter()
     print(f"check {args.command}, code {version}\npython {python}\nlogs {out}", flush=True)
     paths = selection(args.base) if args.command == "affected" else None
-    check.ruff()
+    check.ruff(args.base if args.command == "affected" else "HEAD")
     if args.command == "quick":
         cpu = [lambda: check.suite("CPU", FAST, args.paths, args.n, extra)]
         if args.slow:
