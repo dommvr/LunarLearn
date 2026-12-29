@@ -273,7 +273,6 @@ def test_failed_fit_keeps_the_model(lunar):
 
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("case", ["rounded", "outlier", "tiny", "grid"])
-@pytest.mark.xfail(strict=True, reason="K-1000")
 def test_extreme_coordinates(lunar, request, device, case):
     _use(lunar, request, device)
     values, eps = {

@@ -171,10 +171,19 @@ def _center_and_scale(X, eps):
     """
     xp = backend.xp
     mean = _column_mean(X)
-    _, exponent = math.frexp(float(xp.abs(X - mean).max()))  # one read from the GPU
-    # Factors 2^e and 2^-e in two calls of ldexp, because 2^e alone could overflow.
-    shift = xp.ldexp(xp.rint(xp.ldexp(mean, -exponent)), exponent)
-    points = xp.ldexp(X - shift, -exponent)
+    # Opposite signs can make the distance to the mean larger than the dtype limit.
+    half_span = float(xp.abs(X * 0.5 - mean * 0.5).max())
+    exponent = math.frexp(half_span)[1] + 1 if half_span else 0
+    if exponent >= 0:
+        # Round in units of g: the rounded center itself can be 2^128 in float32.
+        points = xp.ldexp(X, -exponent) - xp.rint(xp.ldexp(mean, -exponent))
+    else:
+        # Scaling up a large constant column would overflow. Once the spacing
+        # reaches g the mean is already on the grid, so leave it unchanged.
+        on_grid = xp.abs(mean) >= math.ldexp(1.0, exponent + xp.finfo(X.dtype).nmant)
+        scaled = xp.ldexp(xp.where(on_grid, 0, mean), -exponent)
+        shift = xp.where(on_grid, mean, xp.ldexp(xp.rint(scaled), exponent))
+        points = xp.ldexp(X - shift, -exponent)
     # All coordinates are now in [-1.5, 1.5], so a radius of 2^49 or more joins everything. The
     # limit keeps its square finite in float32.
     mantissa, eps_exponent = math.frexp(eps)
