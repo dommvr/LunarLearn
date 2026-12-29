@@ -346,6 +346,24 @@ def test_cluster_fractions():
     assert near >= _MIN_NEAR and gap <= _MAX_GAP
 
 
+def _energy_baseline(data):
+    return np.mean([_energy(data(512), data(512)) for _ in range(5)])
+
+
+def test_energy_baseline():
+    # For singletons the energy is sqrt(2 * distance). The first three
+    # pairs give 0, 2, 1 and every further pair gives 1.
+    from itertools import chain, cycle
+
+    offsets = chain([0., 0., 0., 2.], cycle([0., 0.5]))
+
+    def data(n):
+        assert n == 512
+        return np.array([[next(offsets), 0.]])
+
+    assert _energy_baseline(data) == 1
+
+
 @pytest.mark.slow
 def test_eight_gaussians(lunar):
     backend.set_seed(42)
@@ -367,7 +385,7 @@ def test_eight_gaussians(lunar):
         ema.update(model)
 
     real = data(512)
-    baseline = np.mean([_energy(data(512), data(512)) for _ in range(5)])
+    baseline = _energy_baseline(data)
     live = _draw(ddpm, 512)
     current = _energy(real, live)
     with ema.average_weights(model):
