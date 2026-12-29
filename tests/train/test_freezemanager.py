@@ -19,6 +19,7 @@ from lunarlearn.nn.optim.optimizers import SGD, Adam, AdamW, SGDMomentum
 from lunarlearn.train.callbacks import Callback
 from lunarlearn.train.freezemanager import FreezeManager
 from lunarlearn.train.trainer import Trainer
+from tests.core.ops_checks import ops_backend as ops_backend
 from tests.helpers import assert_close_torch, to_torch
 
 
@@ -85,6 +86,45 @@ def test_first_update_excludes_frozen_gradients():
 
 def test_manager_is_callback():
     assert issubclass(FreezeManager, Callback)
+
+
+@pytest.mark.parametrize("clear", ["module", "optimizer"])
+@pytest.mark.parametrize("policy", ["method", "manager"])
+def test_thaw_after_existing_frozen_gradient(ops_backend, clear, policy):
+    layer = Dense(1, bias=False)
+    layer.initialize((2,))
+    p = layer.W
+    ref = to_torch(p.data).requires_grad_(False)
+    optimizer = SGD(learning_rate=0.25)
+    if policy == "method":
+        layer.freeze()
+    else:
+        manager = FreezeManager(layer)
+        manager.add("W", freeze_until=1)
+        manager.step(0)
+    assert p.frozen and p.requires_grad
+    # Explicit master access can still produce gradients during the frozen period.
+    (p.master * 7).sum().backward()
+    optimizer.step(layer.parameters())
+    assert_close_torch(p.data, ref)
+    assert_close_torch(p.grad, torch.full_like(ref, 7))
+    if clear == "module":
+        layer.zero_grad()
+    else:
+        optimizer.zero_grad(layer.parameters(with_layer=True))
+    assert p.grad is None
+    if policy == "method":
+        layer.unfreeze()
+    else:
+        manager.step(1)
+    assert not p.frozen and p.requires_grad
+    ref.requires_grad_(True)
+    x = Tensor([[2., -3.]])
+    layer(x).sum().backward()
+    (to_torch(x) @ ref.T).sum().backward()
+    optimizer.step(layer.parameters())
+    torch.optim.SGD([ref], lr=0.25).step()
+    assert_close_torch(p.data, ref)
 
 
 def test_two_policies_by_name():
