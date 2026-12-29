@@ -340,20 +340,62 @@ def _replay_autocast(enabled, compute_dtype):
         state.depth -= 1
         state.enabled, state.compute_dtype = previous
 
-def _checkpoint_forward(scope, fn, args, kwargs):
-    """Run fn in the given scope and find the differentiable tensors it reads from the outer graph."""
+def _checkpoint_forward(scope, fn, args, kwargs, penalty_layers):
+    """Collect scalar penalties in call order, including those of nested segments."""
+    scope.penalty_layers = penalty_layers
+    scope.penalties = []
+    scope.nested_inputs = []
     token = _checkpoint_scope.set(scope)
     try:
         out = fn(*args, **kwargs)
     finally:
         _checkpoint_scope.reset(token)
+        # Each temporary tensor points to its scope. Leave no reverse references.
+        penalties, nested_inputs = scope.penalties, scope.nested_inputs
+        del scope.penalties, scope.penalty_layers, scope.nested_inputs
 
-    if not isinstance(out, Tensor) or out.dtype.kind not in "fc":
-        return out, ()
+    inputs = _external_inputs(out, scope) if isinstance(out, Tensor) and out.dtype.kind in "fc" else ()
+    if not penalties:
+        return out, inputs, penalties, ()
+    # A penalty may be the only path to a weight or even an entire branch.
+    dependencies = [inputs, *(_external_inputs(p, scope) for _, p in penalties)]
+    inputs = tuple(dict.fromkeys(t for group in (*dependencies, nested_inputs) for t in group))
+    return out, inputs, penalties, dependencies
 
-    # Positional arguments, keyword arguments and captured parameters can all be
-    # dependencies of the same checkpoint.
-    return out, _external_inputs(out, scope)
+
+class _CheckpointOutput(Tensor):
+    """One result of a segment with several outputs (the return value and penalties)."""
+
+    def __init__(self, value, segment, index):
+        super().__init__(value.data, dtype=value.dtype, device=value.device, requires_grad=True)
+        self.is_leaf = False
+        self.grad_fn = "checkpoint"
+        self._prev = (segment,)
+        self._index = index
+
+    def _parent_grads(self, grad):
+        # Tensor._backpropagate combines contributions with + before visiting the
+        # shared segment. Concatenate lists of (output index, gradient) here:
+        # shapes and dtypes may differ, and unused outputs contribute nothing.
+        # This keeps the gradients local to one backward, even with retain_graph.
+        return [(self._prev[0], [(self._index, grad)])]
+
+
+def _checkpoint_gradients(outputs, gradients, boundary):
+    """Seed one reverse pass with dL/dy and each dL/dp, including any loss scaling."""
+    # A single root lets autograd add all paths before a shared activation's
+    # hook runs. This is the VJP of (y, p1, ..., pn) without packing the arrays.
+    root = Tensor(1.0, device=outputs[0].device, requires_grad=True)
+    root.is_leaf = False
+    root._prev = tuple(dict.fromkeys(outputs[i] for i, _ in gradients))
+
+    def distribute(_):
+        for i, grad in gradients:
+            outputs[i]._accumulate_grad(grad)
+
+    root._backward = distribute
+    return root._backpropagate(root.data, stop_at=boundary)
+
 
 def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     """
@@ -387,11 +429,10 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     leaves may then already hold gradients of the interrupted pass. Clear them before another
     `backward()`.
 
-    Activity penalties (`activity_regularizer`) of layers inside `fn` are not supported until
-    F8 (D-008, D-136). The forward pass builds no graph for them, and recomputation comes after
-    the loss. Such a layer raises NotImplementedError in training mode, and recomputation
-    adds no penalty. A penalty on the output of the whole segment, e.g. on a `CheckpointBlock`,
-    works.
+    In training, layers inside `fn` queue their activity penalties once. Include them
+    in the loss via `Module.pop_activity_penalties()` as usual. Backward recomputes
+    the scalars and propagates the sum of the output and penalty contributions in
+    one pass. Keep the regularizers and layer modes unchanged until backward.
 
     Args:
         fn (callable): Function/layer to run with checkpointing.
@@ -408,15 +449,22 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     Raises:
         TypeError: If the function returns a non-Tensor during differentiation.
         RuntimeError: During backward, if recomputation uses different differentiable inputs,
-            changes the output shape, finds a complex intermediate or makes different draws
-            from CuPy's generator.
-        NotImplementedError: In the forward pass, from a layer with an `activity_regularizer`
-            in training mode inside `fn`.
+            changes the output shape or activity penalties, finds a complex intermediate
+            or makes different draws from CuPy's generator.
     """
     outer = _checkpoint_scope.get()
-    if not backend.is_grad_enabled() or (outer is not None and not outer.recomputing):
+    if outer is not None and not outer.recomputing:
         # The forward pass of an outer checkpoint collects the inputs of this segment itself,
         # even under enabled_grad(), where its earlier results have inputs but no graph.
+        start = len(outer.penalties)
+        out = fn(*args, **kwargs)
+        if (len(outer.penalties) > start and isinstance(out, Tensor) and out.dtype.kind in "fc"
+                and any(_external_inputs(p, outer) for _, p in outer.penalties[start:])):
+            # On replay the inner output and its penalties share one node. Even
+            # if the caller discards the output, a penalty reaches all its parents.
+            outer.nested_inputs.extend(_external_inputs(out, outer))
+        return out
+    if not backend.is_grad_enabled():
         return fn(*args, **kwargs)
 
     # Import here because amp imports Tensor
@@ -425,21 +473,37 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     autocast_settings = amp.STATE.enabled, amp.STATE.compute_dtype
     settings = _backend_settings()
     recording = _record_rng() if preserve_rng_state else nullcontext()
+    # During outer replay, an inner checkpoint sees only the remaining calls.
+    # Its scalar outputs join the outer replay graph, never the public queue.
+    expected = None if outer is None else outer.penalty_layers[len(outer.penalties):]
     with backend._grad_mode(False, by_checkpoint=True), recording as recorded_rng:
-        out, inputs = _checkpoint_forward(_CheckpointScope(recomputing=False), fn, args, kwargs)
+        out, inputs, penalties, dependencies = _checkpoint_forward(
+            _CheckpointScope(recomputing=False), fn, args, kwargs, expected
+        )
 
     if not isinstance(out, Tensor):
         if any(isinstance(a, Tensor) and a.requires_grad for a in (*args, *kwargs.values())):
             raise TypeError("checkpoint(fn, ...) currently supports a single Tensor output.")
         return out
 
-    if not inputs:
-        return out.detach()
+    penalty_layers = tuple(layer for layer, _ in penalties)
+    if penalties:
+        segment = Tensor(0.0, device=out.device, requires_grad=bool(inputs))
+        for i, (layer, value) in enumerate(penalties, start=1):
+            penalty = _CheckpointOutput(value, segment, i) if dependencies[i] else value.detach()
+            if outer is None:
+                layer._activity_penalties.append(penalty)
+            else:
+                outer.penalties.append((layer, penalty))
+        out_cp = _CheckpointOutput(out, segment, 0) if dependencies[0] else out.detach()
+    else:
+        if not inputs:
+            return out.detach()
+        out_cp = segment = Tensor(out.data, dtype=out.dtype, device=out.device)
+        segment._inherit_grad(*inputs)
 
-    out_cp = Tensor(out.data, dtype=out.dtype, device=out.device)
-    out_cp._inherit_grad(*inputs)
-    out_cp.is_leaf = False
-    out_cp.grad_fn = "checkpoint"
+    segment.is_leaf = False
+    segment.grad_fn = "checkpoint"
     output_shape = out_cp.shape
 
     def _backward(grad_out):
@@ -447,28 +511,35 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
         try:
             with backend.enabled_grad():
                 with _replay_backend(settings), _replay_rng(recorded_rng), _replay_autocast(*autocast_settings):
-                    re_out, re_inputs = _checkpoint_forward(scope, fn, args, kwargs)
+                    re_out, re_inputs, replay, _ = _checkpoint_forward(scope, fn, args, kwargs, penalty_layers)
                 if not isinstance(re_out, Tensor):
                     raise TypeError("Recomputed output must be a Tensor.")
                 if re_out.shape != output_shape:
                     raise RuntimeError(
                         f"Checkpoint recomputed shape {re_out.shape}, expected {output_shape}."
                     )
+                if tuple(layer for layer, _ in replay) != penalty_layers:
+                    raise RuntimeError("Checkpoint recomputation changed the activity penalties.")
                 boundary = {t for t in inputs if t.requires_grad}
                 if set(re_inputs) != boundary:
                     raise RuntimeError("Checkpoint recomputation used different differentiable inputs.")
-                if re_out.requires_grad:
+                if penalty_layers:
+                    outputs = [re_out, *(value for _, value in replay)]
+                    contributions = _checkpoint_gradients(outputs, grad_out, boundary)
+                elif re_out.requires_grad:
                     contributions = re_out._backpropagate(grad_out, stop_at=boundary)
-                    for parent, contribution in contributions.items():
-                        parent._accumulate_grad(contribution)
+                else:
+                    return
+                for parent, contribution in contributions.items():
+                    parent._accumulate_grad(contribution)
         finally:
             # Another pass recomputes the segment, so this graph is never reused, also if fn
             # raised halfway. The outer backward() releases only its own graph, which ends
             # at the boundary.
             scope.release_graph()
 
-    out_cp._backward = _backward
-    out_cp._prev = inputs
+    segment._backward = _backward
+    segment._prev = inputs
     return out_cp
 
 

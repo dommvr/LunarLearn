@@ -638,7 +638,6 @@ def test_checkpoint_bool_output_does_not_require_grad(lunar):
 
 
 @pytest.mark.parametrize("nested", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-637", raises=NotImplementedError)
 def test_checkpoint_multiple_penalties(lunar, ops_backend, nested):
     """The two penalties have different upstream gradients, also across a nested boundary."""
     from lunarlearn.core.tensor import checkpoint
@@ -675,7 +674,6 @@ def test_checkpoint_multiple_penalties(lunar, ops_backend, nested):
         ops_backend.xp.testing.assert_allclose(result, ref, rtol=1e-10, atol=1e-12)
 
 
-@pytest.mark.xfail(strict=True, reason="K-637", raises=NotImplementedError)
 def test_checkpoint_penalty_branch(lunar, ops_backend):
     """A penalty can be the only path to a parameter, even when the main output is unused."""
     from lunarlearn.core.tensor import checkpoint

@@ -21,13 +21,11 @@ class CheckpointBlock(BaseLayer):
     BatchNorm updates its running statistics twice per step, once in forward
     and once during backward. Initialize weights hidden in closures yourself.
 
-    An ``activity_regularizer`` on a layer inside the block is not supported
-    until F8 (D-008, D-136): the block's forward runs without gradients, so
-    such a layer raises ``NotImplementedError`` in training, and
-    recomputation adds no penalty. Evaluation mode and ``no_grad()`` work. A
-    penalty on the block itself is computed from its output outside the
-    segment and works, for example
-    ``CheckpointBlock(layers).activity_regularizer = Activity(1e-3)``.
+    In training, each layer with an ``activity_regularizer`` contributes
+    one scalar to ``pop_activity_penalties()``. Backward recomputes the
+    penalties with the block and combines their gradients with the output
+    gradient. A penalty on the block itself runs outside the segment.
+    Evaluation mode and explicit ``no_grad()`` collect no penalties.
     """
     def __init__(self, block):
         # Import here because loading the containers also loads the layers package.

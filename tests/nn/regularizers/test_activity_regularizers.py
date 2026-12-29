@@ -688,7 +688,6 @@ def _penalized_step(run, net, *, use_amp=False):
 
 @pytest.mark.parametrize("kind", list(_INSIDE))
 @pytest.mark.parametrize("structure", ["block", "nested", "function"])
-@pytest.mark.xfail(strict=True, reason="K-637", raises=NotImplementedError)
 def test_penalty_inside_checkpoint(structure, kind):
     expected, actual = _Net(), _Net()
     expected.hidden.activity_regularizer = _INSIDE[kind]()
@@ -701,7 +700,6 @@ def test_penalty_inside_checkpoint(structure, kind):
         np.testing.assert_array_equal(p.data, before)
 
 
-@pytest.mark.xfail(strict=True, reason="K-637", raises=NotImplementedError)
 def test_penalty_inside_checkpoint_lazy_forward():
     from lunarlearn.core.tensor import checkpoint
 
@@ -722,7 +720,6 @@ def test_penalty_inside_checkpoint_lazy_forward():
 
 
 @pytest.mark.parametrize("kind", list(_INSIDE))
-@pytest.mark.xfail(strict=True, reason="K-637", raises=NotImplementedError)
 def test_penalty_added_after_a_nested_checkpoint_forward(kind):
     """Recomputation runs the inner checkpoint forward again, where a new penalty is ignored (Z-160)."""
     from lunarlearn.core.tensor import checkpoint
@@ -754,7 +751,6 @@ def test_penalty_added_after_a_nested_checkpoint_forward(kind):
 
 @pytest.mark.parametrize("kind", ["l1", "consistency", "hook"])
 @pytest.mark.parametrize("structure", ["block", "nested"])
-@pytest.mark.xfail(strict=True, reason="K-637", raises=NotImplementedError)
 def test_penalty_inside_checkpoint_trainer(without_gc, structure, kind):
     net = _Net()
     net.hidden.activity_regularizer = _INSIDE[kind]()
@@ -780,7 +776,6 @@ def test_penalty_inside_checkpoint_trainer(without_gc, structure, kind):
     assert _alive(recorder.penalties) == []
 
 
-@pytest.mark.xfail(strict=True, reason="K-637", raises=NotImplementedError)
 def test_checkpoint_noise_pauses_child_penalties(without_gc):
     from lunarlearn.core.tensor import checkpoint
     from lunarlearn.nn.container import ModuleList
@@ -903,7 +898,6 @@ def test_recomputation_adds_no_penalty(structure, kind):
 @pytest.mark.gpu
 @pytest.mark.parametrize("mode", ["additive", "consistency", "l2"])
 @pytest.mark.parametrize("use_amp", [False, True])
-@pytest.mark.xfail(strict=True, reason="K-637", raises=NotImplementedError)
 def test_penalty_inside_checkpoint_gpu(gpu_amp, mode, use_amp):
     expected, actual = _Net(), _Net()
     expected.hidden.activity_regularizer = _INSIDE[mode]()

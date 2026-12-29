@@ -16,18 +16,6 @@ def _has_state(value):
     return isinstance(value, Stateful) or backend.is_array(value)
 
 
-def _recomputing_checkpoint():
-    """Return True while backward recomputes a checkpointed segment.
-
-    Recomputation repeats a forward pass whose loss already exists, so a
-    penalty created there could never be added to it (D-136). The forward
-    pass of a checkpoint nested in a recomputation is part of it and shares
-    its list of tensors (see _CheckpointScope).
-    """
-    scope = _checkpoint_scope.get()
-    return scope is not None and (scope.recomputing or scope._tensors is not None)
-
-
 # False while an activity regularizer runs an auxiliary forward pass of its
 # layer (the second pass of Noise consistency, D-136). A context variable keeps
 # the setting local to the current thread and restores it on exit.
@@ -79,11 +67,9 @@ class BaseLayer(Module):
         ``Noise(mode="consistency")`` no layer collects a penalty.
         ``Module.pop_activity_penalties()`` returns and clears the pending
         penalties, and Trainer adds their sum to the loss before backward.
-        Evaluation mode and ``no_grad()`` compute no penalty. Inside a
-        checkpointed segment (``checkpoint`` or ``CheckpointBlock``) a
-        training call with gradients raises ``NotImplementedError`` before
-        the forward pass, and recomputation during backward adds no penalty
-        (D-136). A penalty on the ``CheckpointBlock`` itself works.
+        Evaluation mode and explicit ``no_grad()`` compute no penalty.
+        Inside a checkpoint the forward pass queues the scalar once.
+        Backward recomputes its gradient together with the segment output.
     frozen : bool
         Skip optimizer updates and weight decay of this layer (D-126).
     """
@@ -275,29 +261,25 @@ class BaseLayer(Module):
 
     def __call__(self, x: Tensor, *args, **kwargs) -> Tensor:
         penalized = self.activity_regularizer is not None and self.training
-        if penalized and backend._CHECKPOINT_NO_GRAD and not _recomputing_checkpoint():
-            # The forward pass of checkpoint builds no graph, so a penalty would
-            # have no gradient, and recomputation during backward comes too late
-            # to add it to the loss (D-136). Fail before the forward runs.
-            raise NotImplementedError(
-                f"{type(self).__name__} has an activity_regularizer inside a checkpointed "
-                "segment. Activity penalties inside checkpoint() or a CheckpointBlock are not "
-                "supported until F8 (D-008). Set the activity_regularizer on the CheckpointBlock "
-                "itself, or run this layer without checkpointing. Evaluation mode and no_grad() "
-                "are unaffected."
-            )
         if self._initialized:
             out = self.forward(x, *args, **kwargs)
         else:
             out = self._run_with_pending_state(self.forward, x, *args, **kwargs)
-        if (penalized and backend.is_grad_enabled() and _collecting_penalties.get()
-                and not _recomputing_checkpoint()):
-            # The single place of the activity penalty (D-127). Keeping the scalar
-            # instead of the output lets the graph go after backward (D-091).
-            # Remaining call arguments let Noise repeat the same call (D-136);
-            # without them this is activity_loss(out, x, self), as before.
+        if (penalized and _collecting_penalties.get()
+                and (backend.is_grad_enabled() or backend._CHECKPOINT_NO_GRAD)):
+            scope = _checkpoint_scope.get()
+            if scope is not None and scope.penalty_layers is not None:
+                # A regularizer installed after forward is absent from this loss.
+                index = len(scope.penalties)
+                if index >= len(scope.penalty_layers) or scope.penalty_layers[index] is not self:
+                    return out
+            # Noise needs the original arguments for its second forward (D-136).
             penalty = self.activity_regularizer.activity_loss(out, x, self, *args, **kwargs)
-            self._activity_penalties.append(penalty)
+            if scope is None:
+                self._activity_penalties.append(penalty)
+            else:
+                # Only checkpoint's original forward publishes pending penalties.
+                scope.penalties.append((self, penalty))
         return out
     
     @recursive_repr()
