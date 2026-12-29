@@ -570,6 +570,7 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 | F8.2 | F | Dwukierunkowe `RNN`, `LSTM` i `GRU` (D-176) | `torch.nn.RNN`, `LSTM`, `GRU` z `bidirectional=True` | — | Codex · high, C: Claude Code · high |
 | F8.3 | T+N | Zamrożona waga poza grafem: krótszy backward z zamrożonym trzonem (D-246) | gradient numeryczny, torch z `requires_grad_(False)`, `compare.py` | Z-291, Z-298 | Codex · xhigh, C: Claude Code · high |
 | F8.4 | T+N | `gradient_check` z zamrożonymi wagami, historia LR w `Trainer`, ramki NumPy w `RoIAlign` na GPU, linia bazowa testu L3 DDPM, skrajne dane w `ml`, FID na GPU, przerwany `fit` pod AMP | wzory LR, przebieg na CPU, scikit-learn w float64, własności | K-766, K-767, K-769, K-778, K-994, K-995, K-997, K-998, Z-228, Z-230, Z-295, Z-300 | Codex · high, C: Claude Code · high |
+| F8.4a | T+N | Reszta skrajnych danych i AMP po F8.4: cele y w drzewach, lasach i boostingu, `DBSCAN` i `MinMaxScaler` blisko końca zakresu float32, typ `autocast` w `LogisticRegression.fit` | scikit-learn w float64, własności, przebieg bez otwartego kroku AMP | K-766 (y), K-1000, K-1001, K-1002, Z-301, Z-303 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F8.5 | N | Optymalizacje, każda w osobnym commicie: `LAMB` i `AdaNorm` bez odczytu hosta, drzewa z `sample_weight` na GPU, k-means++ bez odczytu hosta, `DBSCAN` na CPU | istniejące testy, `compare.py` | Z-180, Z-211, Z-218, Z-227, Z-299 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F8.6 | T+N | Loadery tekstu: 20 Newsgroups (i IMDB, jeśli zysk podobny) czytane z archiwum, kolejność plików niezależna od systemu | teksty, etykiety i podział jak przed zmianą, odwrócone `os.listdir` | K-913, Z-253 | Codex · high |
 | F8.7 | [PLAN] P + E | Kernele CUDA: krok Adama, LayerNorm i BatchNorm, im2col i col2im dla 3×3 i depthwise, ReLU, GELU i softmax jako przykłady (D-026) | wersja CuPy, torch, `scripts/benchmark.py`, `nsys` | Z-170, Z-184, Z-278 | P: Claude Code · xhigh; E: Codex · xhigh, pod RTX 4090; C: Claude Code · xhigh po każdej sesji |
@@ -582,7 +583,7 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 | F8.14 | F | Przykład `examples/04_tiny_stories.py` i loader `load_tiny_stories` (D-227) | strata walidacji, próbki ocenione przez właściciela | Z-277 | Codex · high, pod RTX 4090 |
 | F8.15 | R | Punkt kontrolny F8 → rozpisanie F9 | | | Claude Code · xhigh, pod RTX 4090 |
 
-**Zależności:** F8.0 pierwsze (krótszy STATUS.md i zestaw CPU w limicie). F8.1 → F8.3 (oba zmieniają rdzeń, F8.3 po małym T+N). F8.2, F8.4, F8.5 i F8.6 nie zależą od siebie ani od F8.3, ale idą przed F8.7, żeby punkt odniesienia kerneli mierzył kod po wszystkich zmianach `core/` poza pochodnymi. F8.3 → F8.7 E (krok z zamrożonym trzonem bez backwardu trzonu). Etap P zadania F8.7 może powstać wcześniej.
+**Zależności:** F8.0 pierwsze (krótszy STATUS.md i zestaw CPU w limicie). F8.1 → F8.3 (oba zmieniają rdzeń, F8.3 po małym T+N). F8.4 → F8.4a → F8.5 (F8.4a i F8.5 zmieniają `DBSCAN` i drzewa, najpierw poprawność, potem pomiar szybkości). F8.2, F8.4 i F8.6 nie zależą od siebie ani od F8.3. Wszystkie idą przed F8.7, żeby punkt odniesienia kerneli mierzył kod po wszystkich zmianach `core/` poza pochodnymi. F8.3 → F8.7 E (krok z zamrożonym trzonem bez backwardu trzonu). Etap P zadania F8.7 może powstać wcześniej.
 F8.8 wymaga F7.15a (wykonane) i nie potrzebuje pochodnych 2. rzędu. F8.9 → F8.10 (oba zmieniają `checkpoint` i backward). F8.10 → F8.11 i F8.12. F8.13 jest niezależne, ale po F8.10, bo reguła STE w `fake_quantize_4bit` korzysta z silnika backward. F8.7 i F8.10 → F8.14 (najcięższy trening przykładów na kodzie po kernelach). F8.15 ostatnie.
 
 **Kryterium ukończenia fazy:** K z tabeli są zamknięte. Pochodne 2. rzędu zgadzają się z `torch.autograd.grad(create_graph=True)` dla operacji z zakresu planu F8.10, a `Jacobian`, `HessianTrace`, `Contractive`, WGAN-GP i R1 nie zgłaszają `NotImplementedError` i mają test wobec wyroczni.
@@ -641,6 +642,15 @@ Dalej skrajne dane i przerwany trening: K-766, K-767, K-769 (Z-228, D-178) i K-7
 - K-769: FID na GPU, `_matrix_sqrt` w `train/metrics/utils.py`. Dla zerowej kowariancji `eigh` z cuSOLVER czyta niezainicjowaną pamięć. Przenieść `_eigh` z `ml/decomp/utils.py` do wspólnego miejsca poza `ml` i użyć w obu. FID wybiera `xp` według tablicy, a `_eigh` bierze dziś `backend.xp`, więc to też trzeba zmienić.
   Test musi sam zapełnić pamięć wartościami NaN, jak `test_constant_data_after_a_failed_computation`. Bez tego błąd nie wychodzi.
 - K-778: `LogisticRegression` pod AMP. Wyjątek w środku kroku, np. z `optimizer.step`, omija `amp.update_scale()`, więc następny `fit` tego samego obiektu zgłasza `RuntimeError`. Zakończyć przerwany krok przez `amp.update_scale()`, gdy `fit` obsługuje wyjątek. Najpierw sprawdzić, czy nie zamyka to kroku AMP użytkownika, w którym wywołano `fit`. Test `gpu`: optymalizator, który zgłasza wyjątek w `step`, potem udany `fit` tego samego obiektu.
+
+**F8.4a — reszta skrajnych danych i AMP po F8.4** (Z-301, Z-303, D-255). Zadanie T+N. Wyniki na zwykłych danych bitowo bez zmian. Wynik, który mieści się w zakresie, ma być poprawny, a gdy stan się nie mieści, `ValueError` przed przypisaniem (D-174).
+- K-766, cele y (Z-301): w `ml/tree/decision_tree_regressor.py` (`mean`, zwykła i ważona) i w `predict` lasu (`ml/ensemble/random_forest_regressor.py`, suma po drzewach) suma wychodzi poza zakres, choć średnia się mieści (y od ok. 2,7e37, 60 próbek). Skalować potęgą dwójki jak `_mean_scale` w `ml/base.py`. Sprawdzić też `init = y.mean()` w `GradientBoostingRegressor`:
+  dziś komunikat obwinia `learning_rate`, a przyczyną jest y. Bez nowego odczytu hosta na węzeł. Wyrocznia: scikit-learn w float64.
+- K-1000: `_center_and_scale` w `ml/cluster/dbscan.py`. Zaokrąglona średnia razy g albo `X - mean` wychodzi poza zakres i etykiety są bez wyjątku złe. Liczyć w przeskalowanej jednostce, z zapasem na odejmowanie. Samo `ldexp(X, -e)` nie wystarczy, bo przy małym g przepełni się duża stała kolumna.
+  Punkty na siatce dalej zostają na niej dokładnie (docstring funkcji). Wyrocznia: etykiety scikit-learn w float64, także stała kolumna 3e38 i jedna próbka daleko od reszty.
+- K-1001: `MinMaxScaler.fit` na GPU. Dla rozpiętości od ok. 8,5e37 odwrotność jest subnormalna i GPU ją zeruje. Zgłosić `ValueError` z nazwą `scale_`, gdy `data_range_ > 0`, a `scale_` wyszło 0. Dzielenie w `transform` odpada, bo zmieniłoby wyniki na zwykłych danych. Na CPU wynik jest poprawny i zostaje.
+- K-1002: `LogisticRegression.fit` przy otwartym kroku AMP użytkownika ma przejąć `compute_dtype` z jego stanu. Skala nadal zaczyna się od początkowej, a docstring ma to mówić.
+- Osobny commit bez zmian w działaniu: „2026?2030” w komentarzu `tests/train/models/test_ddpm.py` i zawinięcie długiej linii w docstringu `FreezeManager`.
 
 **F8.5 — optymalizacje poza rdzeniem.** Zadanie N, każda zmiana w osobnym commicie `F8.5: speed up …` z pomiarem według AGENTS.md §6.1a. Z-180: `LAMB` i `AdaNorm` bez odczytu hosta na parametr. Warunki na normach (`w_norm > 0 and u_norm > 0`, `0 < norm < ema_norm`) to na RTX 4090 ok. 27% kroku przy 200 parametrach po 4k (6,6 z 26 ms i 6,5 z 24 ms, F4.10g).
 Współczynnik liczyć na urządzeniu (`xp.where`), z tym samym wynikiem przy normie zero i na CPU. Zysk będzie mniejszy niż 27%, bo dochodzą małe kernele, a M1–M3 nie używają tych klas, więc o wdrożeniu decyduje pomiar kroku przed i po.
@@ -1190,6 +1200,36 @@ Oprócz punktów szablonu sprawdź:
 4. `gradient_check` na modelach z LoRA, BitFit, adapterem i promptem oraz z `WeightNorm` z zamrożonym kierunkiem i uczonym g: poprawny model daje `True`, błędny gradient każdej uczonej wagi `False`.
 ```
 
+#### F8.4a — reszta skrajnych danych i AMP po F8.4 (T+N)
+
+**Agent · effort:** Codex · high
+
+```text
+Zadanie F8.4a (typ T+N). Szablony: docs/PLAN.md §5.1 i §5.2. Przeczytaj też wstęp „Faza F8” w §6, opis F8.4a w §4 oraz w docs/STATUS.md K-766, K-1000, K-1001, K-1002, Z-301, Z-303, D-154, D-174, D-254, D-255 i „Przegląd F8.4-C”.
+Każdy numer to osobna para commitów (testy, potem naprawa), w kolejności: K-1000, K-1001, K-766 (cele y), K-1002. Na końcu jeden commit z poprawkami komentarza i docstringu. Wyniki na zwykłych danych bitowo bez zmian.
+- K-1000: stała kolumna 3e38 obok kolumny o rozpiętości 3e38, jedna próbka −2e38 przy reszcie ok. 2e38, duża stała kolumna obok bardzo małych cech, punkty na siatce. CPU i `gpu`, etykiety jak w scikit-learn w float64.
+- K-1001: rozpiętości 8e37 (wynik jak w scikit-learn) i 1e38 (na `gpu` `ValueError`, na CPU wynik). Poprzedni model zostaje.
+- K-766: y od 1e37 do 3,4e38, dodatnie, ujemne i mieszane, drzewo zwykłe, z `sample_weight` i w lesie z bootstrapem. `GradientBoostingRegressor` z y, którego średnia się mieści. Zwykłe y: te same drzewa i predykcje bitowo.
+- K-1002: `fit` w `autocast(dtype=float32)` z otwartym krokiem i bez niego liczy w tym samym typie, a stan użytkownika zostaje.
+Zmierz `fit` DBSCAN, drzewa i lasu oraz `predict` lasu przed i po (`scripts/compare.py`, CPU i GTX 1060).
+Kontrola czułości: średnia drzewa bez skalowania (zwykła i ważona osobno), suma po drzewach bez skalowania, `DBSCAN` z mnożeniem zaokrąglonej średniej przez g, `X - mean` bez zapasu, brak kontroli `scale_`, nowy stan AMP bez `compute_dtype`.
+```
+
+##### F8.4a-C — przegląd krzyżowy (opcjonalny)
+
+**Agent · effort:** Claude Code · high
+
+```text
+Przegląd krzyżowy zadania F8.4a na gałęzi rework: skrajne cele y w drzewach i lasach, `DBSCAN`, `MinMaxScaler` i typ AMP w `LogisticRegression`. Zmiany napisał inny agent.
+Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076). Przeczytaj też wstęp „Faza F8” w §6, opis F8.4a w §4 i prompt F8.4a.
+Zakres: commity z `git log --oneline --grep="^F8.4a:"`.
+
+Oprócz punktów szablonu sprawdź:
+1. y od 1e30 do 3,4e38 w float32 dla wszystkich regresorów z `ml/tree` i `ml/ensemble` wobec scikit-learn w float64, także z wagami i remisami.
+2. `DBSCAN` na losowych danych z kolumnami o różnych rzędach wielkości (od 1e-30 do 3e38), CPU i `gpu`: etykiety jak w scikit-learn albo `ValueError`, nigdy ciche błędy.
+3. Wyniki na zwykłych danych bitowo jak przed zmianą, CPU i `gpu`.
+```
+
 #### F8.5 — optymalizacje poza rdzeniem (N)
 
 **Agent · effort:** Codex · high
@@ -1512,8 +1552,9 @@ Po pomiarze napisz właścicielowi krótko, że pomiar CPU się skończył i mo�
 
 Dodatkowo:
 - sprawdź kryterium fazy F8 (§4): pochodne 2. rzędu wobec torch na losowych grafach z operacji z zakresu planu F8.10, regularyzatory i kary GAN bez `NotImplementedError`, kernele CUDA z zyskiem według planu F8.7, Faster R-CNN i TinyStories na poziomie L3;
-- sprawdź, czy K-014, K-021, K-198, K-475, K-644, K-764, K-766, K-767, K-769, K-778, K-852, K-894 (docs/archive/F7.md), K-913, K-928, K-929, K-994, K-995 i nowe K z F8 są zamknięte albo mają zadanie w F9, a D-008, D-009, D-026, D-136 pkt 1, D-176 (dwukierunkowe RNN), D-246 i D-249 wdrożone i opisane;
+- sprawdź, czy K-014, K-021, K-198, K-475, K-644, K-764, K-766, K-767, K-769, K-778, K-852, K-894 (docs/archive/F7.md), K-913, K-928, K-929, K-994, K-995, K-1000, K-1001, K-1002 i nowe K z F8 są zamknięte albo mają zadanie w F9, a D-008, D-009, D-026, D-136 pkt 1, D-176 (dwukierunkowe RNN), D-246 i D-249 wdrożone i opisane;
 - na podzie: pełne `pytest -m gpu`, M2 i M3 z kernelami i bez nich, trening Faster R-CNN i ResNet-18 na innym ziarnie niż w testach, czas kroku modeli z F7.18 (ConvNeXt-T, MobileNetV2, ResNeXt-50, ResNet-18). Czasy porównuj tylko na podzie z tym samym procesorem hosta (Z-294), inaczej powtórz punkt odniesienia na kodzie z F7.18;
+- DDPM (K-999, Z-302), skryptem poza repo: trening z `test_eight_gaussians` na ziarnach 2026–2030, 42, 7 i 123, potem dla każdego modelu energia EMA i bieżących wag na co najmniej 8 wspólnych próbach szumu. Podaj rozrzut różnicy i zaproponuj właścicielowi, czy warunek `averaged <= current` zostaje. Testu nie zmieniaj;
 - sprawdź czasy zestawu CPU `pytest -n 4 --dist loadfile` (limit 120 s, D-230) i zwykłego `pytest`, oba na wolnym komputerze. Gdy zestaw przekroczy 120 s, powtórz go osobno dwa razy i oceń medianę;
 - oceń, które opcjonalne przeglądy C pominięto i czy przydział agentów i effortu się sprawdził, zwłaszcza w zadaniach [PLAN] F8.7 i F8.10;
 - rozpisz F9 (nowe warstwy i ML) na podstawie szkicu z §4 i backlogu z STATUS.md §7: tabela i sekcja „Faza F9” w §6 z promptami, na końcu punkt kontrolny F9. Zmiana `epsilon` → `eps` wymaga decyzji właściciela przed rozpisaniem;
@@ -1758,3 +1799,4 @@ Commit: "W{n}: ...".
 | 2026-12-28 | F7.16N-C: Z-292 i Z-293. Nowe F7.16a (T+N) między F7.16N-C a F7.17: LoRA na macierzach `W` w modelach z normami i splotami (K-982), `generate` w modelu po `add_prompt` i błąd zamiast cichego pominięcia promptu (K-983), docstringi odstępstw od publikacji i ról czynników LoRA. | Właściciel przyjął rekomendacje Z-292 i Z-293 (wariant 1, D-247). LoRA na `W` pada dziś na każdym modelu zoo, a `generate` po cichu pomija prompt. |
 | 2026-12-28 | F7.18: rozpisana faza F8 „Rdzeń, wydajność i pochodne 2. rzędu” (F8.0–F8.15) w tabeli §4 i §6, z opisami zadań ze szkicu F8. Funkcje z backlogu, które nie wymagają rdzenia, w nowej fazie szkicowej F9 „Nowe warstwy i ML”, portfolio jako F10 (M5 i W9 też w F10). Zakres [PLAN] kerneli CUDA rozstrzygnięty (Z-184, Z-278 w F8.7). Pod RTX 4090 tylko dla F8.7 E, F8.14 i F8.15. Nowe Z-294–Z-297 wpisane do F8.0, F8.4 i podziału faz. Merge `rework` → `main` po F7 zaproponowany. | Punkt kontrolny F7, właściciel przyjął wszystkie rekomendacje (D-249). Szkic F8 miał ok. 22 wpisy z funkcjami z backlogu, więc podzielono go według zależności od rdzenia. Zestaw CPU przekroczył limit (mediana 122,85 s), a sonda bezczynności wykluczyła podział plików, stąd marker `slow` w F8.0. |
 | 2026-12-29 | F8.3-C: Z-300. F8.4 obejmuje też K-997 (`gradient_check` z zamrożonymi wagami) i K-998 (dwa docstringi), jako pierwsze w kolejności. Bez nowych zadań. | Właściciel przyjął Z-300 (D-253). F8.3 przestał liczyć gradient zamrożonych wag, a `gradient_check` traktuje jego brak jak 0 i odrzuca poprawny model. |
+| 2026-12-29 | F8.4-C: Z-301, Z-302 i Z-303. Nowe F8.4a (T+N) między F8.4 a F8.5: cele y w drzewach i lasach, `DBSCAN` (K-1000), `MinMaxScaler` na GPU (K-1001), typ AMP w `LogisticRegression` (K-1002). Porównanie EMA z bieżącymi wagami DDPM (K-999) w F8.15. | Właściciel przyjął otwarte propozycje (D-255). F8.4a idzie przed F8.5, bo oba zadania zmieniają `DBSCAN` i drzewa, a pomiar szybkości ma dotyczyć poprawnego kodu. |
