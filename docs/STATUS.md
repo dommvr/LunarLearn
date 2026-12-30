@@ -3,7 +3,7 @@
 > Żywy dokument. **Agent czyta go na początku każdego zadania i aktualizuje na końcu** (AGENTS.md §7).
 > Właściciel dopisuje tu decyzje. Szczegółowy plan i prompty: `docs/PLAN.md`.
 
-Ostatnia aktualizacja: 2026-12-30 — przyjęta Z-310 (D-268). Następna jest rewizja F8.7 P po zatrzymaniu sesji 2.
+Ostatnia aktualizacja: 2026-12-30 — przegląd F8.7-C kroku 4a, bez poważnych uwag. Następna jest rewizja F8.7 P po zatrzymaniu sesji 2.
 
 ---
 
@@ -14,9 +14,9 @@ Ostatnia aktualizacja: 2026-12-30 — przyjęta Z-310 (D-268). Następna jest re
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F8 — rdzeń, wydajność i pochodne 2. rzędu** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9, F7 w F7.18) |
-| Następne zadanie | **F8.7 P, rewizja sesji 2** po punkcie stopu §5 (K-1011, przyjęta Z-310, D-268). Właściciel wybrał wariant A w §7 planu. Krok 4a zakończony, krok 5 w drzewie roboczym, plan `docs/plans/F8.7.md` wstrzymany. Następnie dokończenie sesji 2 E (kroki 5 i 6) i F8.7-C. Bez poda **F8.10 P** (Claude Code · xhigh) lub opcjonalny przegląd F8.9a-C (Claude Code · high). F8.9a zrobione przed F8.10 E (D-267). Przegląd F8.9-C zrobiony. F8.9 zamyka K-1007 i K-1008 z przeglądu F8.8-C (D-266). Przegląd F8.7a-C zrobiony (D-263). Z-306 zrobiona (D-264). Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
+| Następne zadanie | **F8.7 P, rewizja sesji 2** po punkcie stopu §5 (K-1011, przyjęta Z-310, D-268). Właściciel wybrał wariant A w §7 planu. Krok 4a zakończony, krok 5 w drzewie roboczym, plan `docs/plans/F8.7.md` wstrzymany. W rewizji uwzględnić Z-311. Krok 4a sprawdzony w F8.7-C. Następnie dokończenie sesji 2 E (kroki 5 i 6) i F8.7-C dla kroku 5. Bez poda **F8.10 P** (Claude Code · xhigh) lub opcjonalny przegląd F8.9a-C (Claude Code · high). F8.9a zrobione przed F8.10 E (D-267). Przegląd F8.9-C zrobiony. F8.9 zamyka K-1007 i K-1008 z przeglądu F8.8-C (D-266). Przegląd F8.7a-C zrobiony (D-263). Z-306 zrobiona (D-264). Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. F7.18 (2026-12-28, Claude Code): pod `at5qi4reg1v37a` na tym samym wolumenie, host AMD EPYC 7352 (2,3 GHz, `nproc` 13), więc kroki zależne od hosta 2,2–2,5× wolniejsze niż na wcześniejszych podach z Ryzen 9 7950X (Z-294). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | **Ostatnia kontrola** F8.7 E, sesja 2, krok 5 przed stopem, `2437751 + uncommitted changes`, `quick`, Intel Core i5-4460 i GTX 1060. CPU 1534, wolne CPU 16, GPU 493 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. **Ostatni komplet** F8.9a `9359015`, `check.py full` na tym samym sprzęcie, CPU 21 913, wolne CPU 157, GPU 13 276 passed, 0 failed/skipped/xfailed. |
+| Testy | **Ostatnia kontrola i ostatni komplet** F8.7-C kroku 4a, `check.py full --sequential` na czystym klonie `82ea9b4 + uncommitted changes` (tylko nowy test, bez kandydata kroku 5), Intel Core i5-4460 i GTX 1060. CPU 21 913, wolne CPU 157, GPU 13 284 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 631 s. |
 
 ### F8.7 E, sesja 2 — skala Adama i normalizacje (2026-12-30)
 
@@ -100,6 +100,33 @@ Dla skali 1 brak rozstrzygnięcia, przedziały kwartylowe nakładają się. Pró
 **Punkt stopu §5** (K-1011, Z-310). Cały krok M2 na RTX 4090 zwolnił o 43,28% i 39,81% bez AMP oraz 32,09% i 31,63% z AMP. Obie serie mają rozłączne kwartyle. Sam BatchNorm nie spełnia D9 w żadnym kierunku. Największa różnica przypada na 128×32×32×32. M3 przyspieszył, ale nie rozstrzyga to o pozostawieniu LayerNorm. Dla 8192×512 backward zyskuje poniżej 20%, dla kształtu z M3 ponad 20%. W rewizji warto jawnie ustalić sposób liczenia mediany po kształtach.
 
 Krok 5 pozostaje **niezacommitowany** w `lunarlearn/core/backend/kernels.py`, `lunarlearn/nn/layers/_normalization.py` i `tests/core/backend/test_kernels.py`. Drzewo robocze zawiera wolniejszy wariant. Krok 6 nie rozpoczął się. Po rewizji i ostatecznej decyzji D9 pozostają profil normalizacji, treningi M2/M3 w obu trybach, komplet GPU na podzie i komplet CPU lokalnie. Pełne testy GPU i A/B na GTX 1060 czekają na F8.7-C (D-259). Poziomy modułów i publiczne API bez zmian. Wszystkie trzy zadania sesji zakończone kodem 0, pod RUNNING pozostawiony właścicielowi (D-090).
+
+### Przegląd F8.7-C, sesja 2, krok 4a (2026-12-30)
+
+Claude Code. Zakres: `2437751` (krok 4a) i zapis zatrzymania `5821c26`, autor Codex. i5-4460 i GTX 1060, bez poda. Kroki 5 i 6 nie są odhaczone, więc nie podlegają odbiorowi. Weryfikacja na czystym klonie `82ea9b4` poza repo, bo drzewo robocze zawiera kandydata kroku 5. Poważnych uwag brak.
+
+- **Kernel wobec wersji podstawowej.** 5283 losowe kroki Adama i AdamW: 0–4 osie (także puste), układ C, Fortran, z krokiem i odwrócony, float32 i float64, gradient float16 i innego typu, NaN, ±inf i wartości skrajne, 7 postaci LR i 9 postaci `lr_scale` na parametrze i warstwie. Kernel użyty w 4408 przypadkach. Wzorce NaN i inf identyczne, gradient nietknięty.
+  Pięć różnic do 6e-8 tylko przy wagach float64 i LR w float32: wersja podstawowa zaokrągla `lr * lr_scale` do float32, kernel liczy dokładniej. Niektóre postacie (np. tablica 0-D NumPy jako LR albo skala) zgłaszają błąd w obu wersjach.
+- **Przełącznik.** `compare.py 5684988 82ea9b4` z wyłączonymi kernelami, Adam i AdamW, float32 i float64, skala 0,5 i 1, CPU i GPU, bitowo równe. Import i krok Adama bez CuPy działają. Kernel nie kompiluje się przy imporcie ani w `use_gpu()`.
+- **K-1003** naprawione u przyczyny, warunek zgodny z D5. Zakres zgodny z planem, odstępstwo dla skali 1 jest w jego §7, opis commita poprawny, publiczne API bez zmian. Pomiary kroku 4a na podzie: ta sama karta i ten sam host.
+- **Krok 4a, GTX 1060**, `compare.py 9359015 82ea9b4`, Adam 50×16k, dwie serie po 6 procesów, wyniki bitowo równe. Skala 0,5: 4,105 → 2,227 i 4,113 → 2,169 ms (−45,8% i −47,3%, oba `clear`). Skala 1: 2,148 → 2,222 ms (+3,5%, `clear`) i 2,116 → 2,187 ms (+3,4%, NOT CLEAR).
+  Według D-195 spowolnienie dla skali 1 nie jest potwierdzone, ale cztery serie (dwie autora) mają ten sam znak. To ok. 0,07 ms na 50 parametrów, przy kroku M3 ok. 100 ms bez znaczenia.
+- **Kontrola czułości** (`mutate.py --gpu`): 4 uszkodzenia z planu i 10 własnych, testy autora wykryły 13. Niewykryte: tablicowa `lr_scale` sprawdzana tylko na parametrze, nie na warstwie. Dopisany `test_adam_layer_array_rate_scale` (wartość z wzoru) je wykrywa.
+
+**A/B na GTX 1060**, Intel Core i5-4460, `82ea9b4` i nowy test. Pięć par osobnych procesów off → on, Q1 / mediana / Q3 z median procesów w ms. Wszystkie przedziały rozłączne, więc drugiej pełnej serii nie było.
+
+| Krok | off | on | Zmiana |
+|---|---|---|---|
+| M2 | 68,24/68,50/68,84 | 60,87/60,90/61,13 | −11,1% |
+| M2 AMP | 80,21/80,92/81,04 | 72,28/72,36/72,51 | −10,6% |
+| M3 po M2 w tym samym procesie | 352,89/353,03/353,66 | 335,07/335,25/335,56 | −5,0% |
+| M3 AMP po M2 w tym samym procesie | 441,47/441,48/443,33 | 422,73/422,79/423,12 | −4,2% |
+| M3, osobny proces | 117,58/118,25/118,56 | 99,65/99,68/100,83 | −15,7% |
+| M3 AMP, osobny proces | 140,48/141,19/141,73 | 123,22/123,66/123,77 | −12,4% |
+
+Do oceny M3 służą wiersze z osobnym procesem (dodatkowe 5 par). M3 liczony po M2 jest ok. 3× wolniejszy z kernelami i bez (K-1012). To nie regresja biblioteki: sam M3 trwa 107–108 ms na `fbdf374` i 108 ms na `82ea9b4`.
+
+**Kandydat kroku 5 (informacyjnie, kod niezacommitowany).** Ok. 14 300 losowych przypadków `_affine_normalize`, forward i backward, float16, float32 i float64, dowolne osie, puste, NaN i inf. Wartości nieskończone w tych samych miejscach. Różnice ponad tolerancję tylko w gradiencie wejścia float32. W przebiegu, który zapisywał rozmiar grupy (5711 przypadków), wszystkie dotyczyły grup z jedną wartością: dokładny gradient i wersja podstawowa dają 0, kernel do 7,9e-5. Zob. Z-311. Wydajności nie mierzono, bo stop z K-1011 obowiązuje.
 
 ### F8.9 — kary aktywacji w `checkpoint` i tryb RPN (2026-12-29–30)
 
@@ -1359,6 +1386,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- F8.7 E, sesja 2, krok 5 przed stopem, `2437751 + uncommitted changes`, `quick`, Intel Core i5-4460 i GTX 1060. CPU 1534, wolne CPU 16, GPU 493 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian.
 - F8.9a K-1010, `9359015` (`aa22d66 + uncommitted changes`), `check.py full`, Intel Core i5-4460 i GTX 1060. CPU 21 913, wolne CPU 157, GPU 13 276 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 511 s.
 - F8.9a K-1009, `a034617` (`fa3e8da + uncommitted changes`), `check.py full`, Intel Core i5-4460 i GTX 1060. CPU 21 903, wolne CPU 157, GPU 13 266 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 510 s.
 - F8.9-C, `0a24398` (`84092a2 + uncommitted changes`), `check.py full`, Intel Core i5-4460 i GTX 1060. CPU 21 890, wolne CPU 157, GPU 13 253 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 434 s.
@@ -1950,6 +1978,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-1009 | naprawione w F8.9a `a034617` (Z-309, D-267) | `core/tensor/utils.py:484–487` (`checkpoint`) | F8.9-C, CPU i GTX 1060, średnie. Segment zwraca krotkę, a żadne wejście nie wymaga gradientu, np. `checkpoint(rnn, x, return_state=True)` na danych (RNN, LSTM, GRU). Objaw: wynik ma `requires_grad=False`, więc wagi segmentu nie dostają gradientu, a kara aktywacji nie trafia na listę. Bez błędu. Przyczyna: `TypeError` zależy tylko od argumentów, a nie od wag i zebranych kar. Brak gradientu wag istniał przed F8.9, ale warstwa z karą zgłaszała wtedy `NotImplementedError`. |
 | K-1010 | naprawione w F8.9a (commit z wpisem) (Z-309, D-267) | `core/tensor/utils.py:361` (`_checkpoint_forward`) | F8.9-C, CPU i GTX 1060, drobne. Funkcja `ActivationHook` zwraca liczbę zamiast `Tensor` (np. `0.0`, gdy nie ma czego karać): w segmencie `AttributeError: 'float' object has no attribute 'requires_grad'`, bez `checkpoint` działa. Docstring wymaga `Tensor`, więc wystarczy czytelny błąd albo zamiana liczby na stały `Tensor`. |
 | K-1011 | otwarte, F8.7 E krok 5, tylko kandydat w drzewie roboczym | `nn/layers/_normalization.py:50,68`, `core/backend/kernels.py:84,110` | Redukcje BatchNorm po osiach (0, 2, 3) w wariancie z kernelami wydłużają krok M2 o 31,6–43,3% na RTX 4090. Dwie zgodne serie, oba tryby AMP, tabela w §1. Stop według §5 planu i D-259. Z-310. |
+| K-1012 | otwarte, narzędzie, drobne | `scripts/benchmark.py`, `--models m2 m3` | F8.7-C, GTX 1060, i5-4460. M3 liczony po M2 w tym samym procesie trwa ok. 353 ms (AMP 441 ms), a w osobnym 118 ms (AMP 141 ms), bez kerneli. Z kernelami tak samo. Sam M3 ma podobny czas na `fbdf374` i `82ea9b4`, więc to nie nowa regresja. Przyczyna niezbadana. Zaniża to względny zysk M3 na tej karcie. Na RTX 4090 nie sprawdzano. Z-312. |
 
 Dodatkowo ruff zgłasza 13× F841 (nieużywane zmienne, stan F3.27) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -2015,3 +2044,5 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-308 | 2026-12-29 | F8.8-C, Claude Code | **K-1007 i K-1008** jako dopisek do najbliższego zadania w `train/models/` albo jedno małe T+N. K-1007: gdy `rpn.training` różni się od `model.training`, zgłosić czytelny `ValueError` albo liczyć straty RPN według trybu całego modelu. K-1008: usunąć komentarz i dopisać odstępstwo do docstringu. Nie blokuje F8.9. | przyjęta (właściciel, 2026-12-29, D-266) → F8.9, zrealizowana (`4f352f6`) |
 | Z-309 | 2026-12-30 | F8.9-C, Claude Code | **K-1009 i K-1010** jako jedno małe T+N w `core/tensor/utils.py`, najlepiej przed F8.10 E, które zmienia ten sam kod. K-1009: `TypeError` dla wyniku innego niż `Tensor`, także gdy zebrano kary albo tensory w wyniku zależą od wag. K-1010: kara niebędąca `Tensor` jako stały `Tensor` w `BaseLayer.__call__` albo `TypeError` z nazwą warstwy. Nie blokuje F8.10 P. | przyjęta (właściciel, 2026-12-30, D-267), zrealizowana w F8.9a |
 | Z-310 | 2026-12-30 | F8.7 E, Codex | **pilna** (K-1011). W rewizji P ograniczyć kandydata do redukcji po ostatniej osi, zachować podstawowy BatchNorm w obu kierunkach i powtórzyć A/B. Doprecyzować agregację zysków D9 po kształtach LayerNorm i moment sprawdzania progu stopu dla całego kroku względem odrzucania kandydatów. | przyjęta (właściciel, 2026-12-30, D-268, Q-59) → rewizja F8.7 P, krok 5 |
+| Z-311 | 2026-12-30 | F8.7-C, Claude Code | **pilna** (rewizja F8.7 P, krok 5). Gradient wejścia w kandydacie `_normalize_grad_kernel` dla grupy z jedną wartością wynosi do 7,9e-5 zamiast 0 w float32, czyli ponad tolerancję planu (atol 1e-5). Prawdopodobna przyczyna (niesprawdzona): kompilator łączy `grad * scale - avg` w FMA, a resztę zaokrąglenia mnoży `inv_std` ≈ 316. Dla `n == 1` użyć wersji podstawowej i dopisać test z losowymi wartościami dla takiej grupy. Obecny przypadek `singleton` tego nie wykrył. | propozycja |
+| Z-312 | 2026-12-30 | F8.7-C, Claude Code | **K-1012.** W A/B na GTX 1060 uruchamiać każdy model i tryb AMP w osobnym procesie (zapis w prompcie F8.7-C). Przyczynę zbadać w osobnym małym S albo w F8.15. | propozycja |

@@ -212,6 +212,17 @@ def test_adam_array_decay_scale_uses_reference_path(lunar, gpu, monkeypatch):
     assert_close_torch(param.data, np.array([2.0 * (1 - 0.1 * 0.4 * 0.5)]))
 
 
+def test_adam_layer_array_rate_scale(lunar, gpu):
+    # A float32 scale stored on the layer cannot be a kernel argument next to float64
+    # weights, so it has to multiply the rate before the kernel, like a parameter scale.
+    lunar.use_gpu(warmup=False)
+    param, layer = lunar.Parameter([2.0]), Dense(1)
+    layer.lr_scale = gpu.asarray(0.5, dtype="float32")
+    param.grad = gpu.ones_like(param.data)
+    AdamW(0.1, epsilon=0.25, weight_decay=0.2).step([{"param": param, "layer": layer}])
+    assert_close_torch(param.data, np.array([2 * (1 - 0.05 * 0.2) - 0.05 / 1.25]))
+
+
 @pytest.mark.parametrize("name", ["beta1", "beta2", "epsilon"])
 def test_adam_array_hyperparameter(lunar, gpu, monkeypatch, name):
     lunar.use_gpu(warmup=False)
