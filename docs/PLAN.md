@@ -578,7 +578,7 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 | F8.8 | F | Trening Faster R-CNN: `targets=`, dobór próbek RPN i głowicy, straty, L3 na syntetycznych kształtach (D-204) | wzory z publikacji, ręczne ramki, pętla torch dla strat | — | Codex · high, C: Claude Code · high |
 | F8.9 | T+N | Kary aktywacji wewnątrz segmentu `checkpoint` (D-136 pkt 1, wariant (b)) | przebieg bez `checkpoint` | Z-157, K-1007, K-1008 (Z-308) | Codex · xhigh, C: Claude Code · high |
 | F8.9a | T+N | `checkpoint`: wynik inny niż `Tensor` bez cichej utraty gradientu i kar, kara zwrócona jako liczba (D-267) | przebieg bez `checkpoint`, `TypeError` | K-1009, K-1010 (Z-309) | Codex · high, C: Claude Code · high (opcjonalny) |
-| F8.10 | [PLAN] P + E | Pochodne 2. rzędu, `create_graph` i gradient gradientu (D-008). Rewizja P kroku 4 według Z-314 i Z-315 (D-273, D-274). | `torch.autograd.grad(create_graph=True)`, różnice skończone gradientu w float64 | K-014, K-1014, K-1015, K-1016 | P: Claude Code · xhigh; E: Codex · xhigh; C: Claude Code · xhigh |
+| F8.10 | [PLAN] P + E | Pochodne 2. rzędu, `create_graph` i gradient gradientu (D-008). K-1014, krok 4 i sesja 2 w jednej sesji E, przekroczenie 3% odkłada krok (D-275). | `torch.autograd.grad(create_graph=True)`, różnice skończone gradientu w float64 | K-014, K-1014, K-1015, K-1016 | P: Claude Code · xhigh; E: Codex · xhigh; C: Claude Code · xhigh |
 | F8.11 | T+N | Odmrożenie regularyzatorów `Jacobian`, `HessianTrace` i `Contractive` (D-127, D-136 pkt 7) | `torch.autograd.functional` (`jacobian`, `hvp`), dokładny ślad wobec estymatora Hutchinsona | K-014 (reszta), K-644, Z-161 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F8.12 | T+N | Kary WGAN-GP i R1 z gradientem wag dyskryminatora | pętla torch z `create_graph=True`, mieszanina gaussów | K-894 | Codex · high, C: Claude Code · high |
 | F8.13 | T, N | Kwantyzacja: odmrożenie (D-009) | wzór fake quantization, `torch.fake_quantize_per_tensor_affine`, STE | K-021, K-198, K-475 | Codex · high, C: Claude Code · high (opcjonalny) |
@@ -1530,7 +1530,7 @@ Oprócz punktów szablonu sprawdź:
 
 #### F8.10 — pochodne 2. rzędu [PLAN]
 
-Plan powstaje w `docs/plans/F8.10.md`. Sesje E wykonuje Codex z effortem z pliku planu. Po każdej sesji przegląd F8.10-C.
+Plan powstaje w `docs/plans/F8.10.md`. Sesje E wykonuje Codex z effortem z pliku planu. Po każdej sesji przegląd F8.10-C. Sesja 2 obejmuje też poprawkę K-1014 i krok 4 (D-275), więc osobnej rewizji P i osobnego przeglądu kroku 4 nie ma.
 
 ##### F8.10-P — plan
 
@@ -1551,26 +1551,32 @@ Podział na sesje (sugestia, popraw, jeśli trzeba): sesja 1 — silnik, API i o
 Po akceptacji: zapisz plan do docs/plans/F8.10.md, zacommituj sam plik "plan: F8.10 implementation plan". Nie implementuj.
 ```
 
-##### F8.10-P — rewizja sesji 1 po zatrzymaniu kroku 4 (Z-314, Z-315, D-273, D-274)
+##### F8.10-E, sesja 2 — K-1014, krok 4 i kroki 5–8 (gotowy prompt, D-275)
 
-**Agent · effort:** Claude Code · xhigh, bez poda
+**Agent · effort:** Codex · xhigh, bez poda
 
 ```text
-Zadanie F8.10 — etap P, rewizja kroku 4 według §5.7. Przeczytaj docs/plans/F8.10.md i wpisy F8.10 E i „Przegląd F8.10-C” w STATUS.md §1, K-1014, K-1015, K-1016, Z-314, Z-315, D-273 i D-274.
-Właściciel przyjął wariant A. Zachowaj D1–D6 i limit 3%. Zostaw niezacommitowany kod i testy kroku 4 w drzewie roboczym.
-Porównaj M3 na CPU po kroku 2, po kroku 3 i z kandydatem kroku 4 względem 1bfc102. Rozdziel czas forwardu i backwardu.
-Regresja jest już w zacommitowanym kroku 3 (`70e4585`, M3 na CPU +9,4% i +8,4%). Pomiarów z przeglądu nie powtarzaj, potrzebny jest tylko kandydat kroku 4 na tej samej maszynie.
-Samo odroczenie `_linear_rule` nie wystarcza (prototyp +7,2% i +6,1%). Zmniejsz liczbę obiektów na węzeł w zwykłym forwardzie i zmierz osobno wpływ `gc`.
-Ustal źródło regresji i zaproponuj poprawkę zgodną z §4 planu F8.10, sprawdzoną prototypem poza repo w dwóch seriach. Dopisz do kroku 4 osobny commit z poprawką kroku 3. Po akceptacji rewizji kolejna sesja E wraca do kroku 4.
+Zadanie F8.10 — etap E: realizacja planu docs/plans/F8.10.md, sesja 2, kroki 4a, 4b, 4, 5, 6, 7 i 8. Szablon: docs/PLAN.md §5.8, z wyjątkami niżej. Przeczytaj też wstęp „Faza F8” w §6,
+w docs/STATUS.md §1 „F8.10 E, sesja 1” i „Przegląd F8.10-C” oraz K-1014, K-1015, K-1016, D-273, D-274 i D-275.
+Niezacommitowane zmiany w pięciu plikach to kandydat kroku 4. To oczekiwany stan, nie powód do zatrzymania. Najpierw zapisz go na lokalnej gałęzi według początku sesji 2 w planie.
+Rewizji P nie ma: poprawkę K-1014 wybierasz sam w kroku 4a, w granicach D1–D6, i nie czekasz na akceptację.
+
+Wyjątek od punktów stopu (D-275): przekroczenie 3% nie przerywa pracy. Krok, który sam zwalnia M1, M2 lub M3 o ponad 3% wobec ostatniego przyjętego commita, odłóż na lokalną gałąź
+według §4 planu „Przekroczenie 3% nie zatrzymuje sesji”, zapisz w §7 i przejdź do następnego. Nie mierz przyrostu wobec 1bfc102, bo krok 3 już go przekracza. Pozostałe punkty stopu z §5 obowiązują.
+
+Przed każdym commitem z kodem biblioteki `python scripts/check.py full` (zastępuje końcowe `affected`), a przed nim dwie serie `compare.py`. Nic innego nie może wtedy działać.
+Kontrolę czułości z kroków 4 i 8 zrób przed ostatnią pełną kontrolą.
+Raport zacznij od: (1) kroków i operacji odłożonych, z gałęzią, pomiarem i przyczyną, (2) kosztu łącznego M1–M3 wobec 1bfc102, (3) stanu K-1014. Potem reszta według AGENTS.md §7. Nie zaczynaj sesji 3.
 ```
 
-##### F8.10-E — realizacja (powtórz dla każdej sesji planu)
+##### F8.10-E — realizacja (sesje 3 i 4)
 
 **Agent · effort:** Codex · effort podany przy sesji w docs/plans/F8.10.md
 
 ```text
 Zadanie F8.10 — etap E: realizacja planu docs/plans/F8.10.md, sesja {N}. Szablon: docs/PLAN.md §5.8 — obowiązuje w całości. Przeczytaj też wstęp „Faza F8” w §6.
 Zmiana w `core/`: pełna kontrola przed każdym commitem z kodem biblioteki i wolne testy CPU w raporcie. Uruchamiaj `pytest -m "gpu and not slow"` i testy `slow` z `gpu` z zakresu sesji.
+Przekroczenie 3% odkłada krok i nie przerywa sesji (D-275, §4 planu). Raport zacznij od kroków odłożonych i kosztu łącznego wobec 1bfc102.
 ```
 
 ##### F8.10-C — przegląd krzyżowy (zalecany po każdej sesji)
@@ -1582,12 +1588,15 @@ Przegląd krzyżowy zadania F8.10 (pochodne 2. rzędu) na gałęzi rework. Zmian
 Szablon: docs/PLAN.md §5.4 — obowiązuje w całości, razem z dopisywaniem testów (D-076).
 Przeczytaj wstęp „Faza F8” w §6, opis F8.10 w §4 i cały plan docs/plans/F8.10.md. Zakres: ostatnia wykonana sesja planu. Ustal ją po odhaczonych krokach,
 a jej commity znajdź przez `git log --oneline --grep="^F8.10:"`. Jeśli odhaczone są wszystkie sesje — sprawdź całe zadanie i kryterium ukończenia.
+Po sesji 2 zakres to kroki 4a, 4b, 4, 5, 6, 7 i 8 razem (D-275). Kroki 1–3 sprawdził przegląd `8c117fc`, więc nie powtarzaj ich poza regresją po kroku 4a.
 
 Oprócz punktów szablonu sprawdź:
 1. Losowe grafy z operacji z zakresu: gradient gradientu wobec torch i różnic skończonych w float64, CPU i `gpu`, także trzeci rząd na jednym przykładzie.
 2. Zwykły backward bez `create_graph`: bitowo ten sam wynik i czas M1–M3 (`scripts/compare.py`).
 3. Operacja spoza zakresu z `create_graph=True` daje czytelny błąd zamiast cichego zera.
 4. Czy zmiany wychodzą poza plan i czy odstępstwa są zapisane w §7 planu.
+5. Kroki odłożone z §7 (D-275): czy gałąź istnieje, kod jest poprawny, a przekroczenie 3% wobec poprzedniego commita się powtarza. Czy reszta zmian nie zależy od odłożonego kodu. Dla każdego zaproponuj: wrócić (i jak obniżyć koszt), przyjąć koszt albo zrezygnować.
+6. Koszt łączny M1–M3 wobec 1bfc102 i to, czy wiele małych przyrostów nie przekracza razem 3%.
 ```
 
 #### F8.11 — odmrożenie regularyzatorów `Jacobian`, `HessianTrace` i `Contractive` (T+N)
@@ -1972,3 +1981,4 @@ Commit: "W{n}: ...".
 | 2026-12-30 | F8.7-C sesji 2 i 3: Z-313. Sesja 4 planu F8.7 zaczyna się od kroku 9a (`epsilon` jako tablica w normalizacji, K-1013). | Właściciel przyjął propozycję (D-272). |
 | 2026-12-30 | F8.10, przyjęta Z-314 (D-273). Dodano prompt rewizji P i warunki wznowienia kroku 4 w planie zadania. | M3 na CPU przekroczył próg 3% w dwóch seriach (K-1014). |
 | 2026-12-30 | F8.10-C kroków 1–3: Z-315 (D-274). Prompt rewizji P i plan F8.10: regresja z kroku 3, poprawka szersza niż odroczenie `_linear_rule`, pomiar przed każdym commitem z nowymi regułami w `ops.py`, K-1015 i K-1016 w kroku 4. | Właściciel przyjął propozycję. Krok 3 zapisano bez pomiaru, a prototyp samego odroczenia dalej przekracza 3%. |
+| 2026-12-30 | F8.10: prompt rewizji P usunięty. Nowy gotowy prompt „F8.10-E, sesja 2” obejmuje K-1014, krok 4 i kroki 5–8, a jeden przegląd F8.10-C sprawdza całość. Przekroczenie 3% odkłada krok na lokalną gałąź zamiast zatrzymywać sesję. | Polecenie właściciela (D-275): jeden prompt dla Codexa i praca bez przerw. Przyrost jest mierzony wobec poprzedniego commita, bo krok 3 już przekracza próg wobec `1bfc102`. |
