@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import partial, wraps
+from numbers import Real
 from reprlib import recursive_repr
 
 import lunarlearn.core.backend.backend as backend
@@ -278,6 +279,15 @@ class BaseLayer(Module):
             if scope is None:
                 self._activity_penalties.append(penalty)
             else:
+                if not isinstance(penalty, Tensor):
+                    if not isinstance(penalty, Real):
+                        raise TypeError(
+                            f"{type(self).__name__} activity penalty in checkpoint must be "
+                            f"a Tensor or real number, got {type(penalty).__name__}."
+                        )
+                    # A numeric hook adds a constant to the loss, with no graph inputs.
+                    device = out.device if isinstance(out, Tensor) else x.device
+                    penalty = Tensor(penalty, device=device)
                 # Only checkpoint's original forward publishes pending penalties.
                 scope.penalties.append((self, penalty))
         return out

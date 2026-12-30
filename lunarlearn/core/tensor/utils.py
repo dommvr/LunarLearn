@@ -454,7 +454,8 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
     In training, layers inside `fn` queue their activity penalties once. Include them
     in the loss via `Module.pop_activity_penalties()` as usual. Backward recomputes
     the scalars and propagates the sum of the output and penalty contributions in
-    one pass. Keep the regularizers and layer modes unchanged until backward.
+    one pass. A real number returned by an activity hook is a constant penalty.
+    Keep the regularizers and layer modes unchanged until backward.
 
     Args:
         fn (callable): Function/layer to run with checkpointing.
@@ -473,6 +474,7 @@ def checkpoint(fn, *args, preserve_rng_state=True, **kwargs):
             gradients, a returned tensor (including in nested tuples, lists or
             dictionaries) depends on external differentiable tensors, or the
             segment collected activity penalties. Explicit no_grad() bypasses this check.
+            Also raised if an activity penalty is neither a Tensor nor a real number.
         RuntimeError: During backward, if recomputation uses different differentiable inputs,
             changes the output shape or activity penalties, finds a complex intermediate
             or makes different draws from CuPy's generator.

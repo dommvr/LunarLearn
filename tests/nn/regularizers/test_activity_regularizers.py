@@ -703,7 +703,6 @@ def test_penalty_inside_checkpoint(structure, kind):
 
 @pytest.mark.parametrize("value", [0.0, 3, np.float32(0.375)])
 @pytest.mark.parametrize("mode", ["single", "mixed", "nested"])
-@pytest.mark.xfail(strict=True, reason="K-1010")
 def test_checkpoint_numeric_hook(ops_backend, value, mode):
     from lunarlearn.core.tensor import checkpoint
 
@@ -744,7 +743,6 @@ def test_checkpoint_numeric_hook(ops_backend, value, mode):
         ops_backend.xp.testing.assert_array_equal(result, expected)
 
 
-@pytest.mark.xfail(strict=True, reason="K-1010")
 def test_checkpoint_invalid_hook_names_layer(ops_backend):
     from lunarlearn.core.tensor import checkpoint
 
