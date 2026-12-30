@@ -13,10 +13,6 @@ from tests.helpers import assert_close_torch, check_grad, to_torch
 
 UNSUPPORTED = {"unary_op", "elementwise_op", "renorm", "scatter", "inv", "det", "svd", "solve", "einsum"}
 PENDING = {
-    "sum", "cumsum", "mean", "max", "min", "var", "std", "logsumexp", "norm", "l2_normalize",
-    "normalize", "normalize_absmax", "flatten", "transpose", "reshape", "pad", "concatenate",
-    "stack", "split", "squeeze", "unsqueeze", "expand_dims", "slice", "flip", "roll", "repeat",
-    "tile", "tril", "expand", "sort", "gather", "matmul", "dot", "trace",
     "tanh", "im2col", "col2im", "im2col_transpose_flat", "col2im_transpose_gather", "avg_pool2d",
     "upsample", "dispatch_amp", "relu", "sigmoid", "softmax", "log_softmax", "log_sigmoid", "elu",
     "mean_absolute_error", "mean_squared_error", "nll_loss", "cross_entropy", "binary_cross_entropy",
@@ -33,7 +29,16 @@ def _cases():
         cases = [case for case in spec.inputs() if case.smooth]
         assert cases, spec.name
         for i, case in enumerate(cases):
-            if i == 0 or case.name == "broadcast":
+            extra = {
+                "matmul": {"vectors", "vector-batch", "batch-vector", "cross-broadcast"},
+                "dot": {"scalar", "higher-rank"},
+                "norm": {"l1", "linf", "min-magnitude", "axes-keepdims"},
+                "pad": {"constant", "reflect"},
+                "transpose": {"permutation"},
+                "split": {"overlapping"},
+                "slice": {"repeated-indices"},
+            }
+            if i == 0 or case.name == "broadcast" or case.name in extra.get(spec.name, ()):
                 yield pytest.param(spec, case, id=f"{spec.name}-{case.name}")
 
 
@@ -158,3 +163,43 @@ def test_unsupported_rule_outside_path(lunar):
     dx, = grad(y, x, create_graph=True)
     assert dx.item() == 9.
     assert grad(dx, z)[0].item() == 6.
+
+
+@pytest.mark.parametrize("order", [3, -1])
+def test_unsupported_norm(lunar, ops_backend, order):
+    x = lunar.Tensor([1., 2.], requires_grad=True)
+    with pytest.raises(NotImplementedError, match="norm"):
+        lunar.autograd.grad(lunar.ops.norm(x, ord=order), x, create_graph=True)
+
+
+def test_zero_norm_rule(lunar, ops_backend):
+    x = lunar.Tensor([0., 1., 2.], requires_grad=True)
+    seed = lunar.Tensor(0.5, requires_grad=True)
+    dx, = lunar.autograd.grad(lunar.ops.norm(x, ord=0), x, seed, create_graph=True)
+    assert_close_torch(dx, np.zeros(3))
+    assert lunar.autograd.grad(dx.sum(), seed)[0].item() == 0
+
+
+def test_linear_adjoint_alternates_and_owns_storage(lunar, ops_backend):
+    x = lunar.Tensor([[1., 2.], [3., 4.]], requires_grad=True)
+    u = lunar.Tensor([2., 3.], requires_grad=True)
+    v = lunar.Tensor([[1., 0.], [2., 4.]], requires_grad=True)
+    grad = lunar.autograd.grad
+    dx, = grad(x.sum(axis=1), x, u, create_graph=True)
+    du, = grad(dx, u, v, create_graph=True)
+    dv, = grad(du, v, u)
+    assert_close_torch(dx, [[2., 2.], [3., 3.]])
+    assert_close_torch(du, [1., 6.])
+    assert_close_torch(dv, dx)
+    dx.data[...] = -1
+    assert_close_torch(u, [2., 3.])
+    assert_close_torch(dv, [[2., 2.], [3., 3.]])
+
+
+def test_repeated_concatenation_and_stack(lunar, ops_backend):
+    x = lunar.Tensor([1., -2.], requires_grad=True)
+    y = lunar.ops.stack([x, x], axis=-1)
+    z = lunar.ops.concatenate([y, y], axis=None)
+    dx, = lunar.autograd.grad((z * z).sum(), x, create_graph=True)
+    assert_close_torch(dx, [8., -16.])
+    assert_close_torch(lunar.autograd.grad(dx.sum(), x)[0], [8., 8.])
