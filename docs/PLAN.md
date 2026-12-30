@@ -578,7 +578,7 @@ Wyniki F7.18 (sonda D-203, pomiary na podzie, czas zestawu CPU) opisuje STATUS.m
 | F8.8 | F | Trening Faster R-CNN: `targets=`, dobór próbek RPN i głowicy, straty, L3 na syntetycznych kształtach (D-204) | wzory z publikacji, ręczne ramki, pętla torch dla strat | — | Codex · high, C: Claude Code · high |
 | F8.9 | T+N | Kary aktywacji wewnątrz segmentu `checkpoint` (D-136 pkt 1, wariant (b)) | przebieg bez `checkpoint` | Z-157, K-1007, K-1008 (Z-308) | Codex · xhigh, C: Claude Code · high |
 | F8.9a | T+N | `checkpoint`: wynik inny niż `Tensor` bez cichej utraty gradientu i kar, kara zwrócona jako liczba (D-267) | przebieg bez `checkpoint`, `TypeError` | K-1009, K-1010 (Z-309) | Codex · high, C: Claude Code · high (opcjonalny) |
-| F8.10 | [PLAN] P + E | Pochodne 2. rzędu: `create_graph` w backward i gradient gradientu (D-008) | `torch.autograd.grad(create_graph=True)`, różnice skończone gradientu w float64 | K-014 | P: Claude Code · xhigh; E: Codex · xhigh; C: Claude Code · xhigh |
+| F8.10 | [PLAN] P + E | Pochodne 2. rzędu, `create_graph` i gradient gradientu (D-008). Rewizja P kroku 4 według Z-314 (D-273). | `torch.autograd.grad(create_graph=True)`, różnice skończone gradientu w float64 | K-014, K-1014 | P: Claude Code · xhigh; E: Codex · xhigh; C: Claude Code · xhigh |
 | F8.11 | T+N | Odmrożenie regularyzatorów `Jacobian`, `HessianTrace` i `Contractive` (D-127, D-136 pkt 7) | `torch.autograd.functional` (`jacobian`, `hvp`), dokładny ślad wobec estymatora Hutchinsona | K-014 (reszta), K-644, Z-161 | Codex · high, C: Claude Code · high (opcjonalny) |
 | F8.12 | T+N | Kary WGAN-GP i R1 z gradientem wag dyskryminatora | pętla torch z `create_graph=True`, mieszanina gaussów | K-894 | Codex · high, C: Claude Code · high |
 | F8.13 | T, N | Kwantyzacja: odmrożenie (D-009) | wzór fake quantization, `torch.fake_quantize_per_tensor_affine`, STE | K-021, K-198, K-475 | Codex · high, C: Claude Code · high (opcjonalny) |
@@ -1551,6 +1551,17 @@ Podział na sesje (sugestia, popraw, jeśli trzeba): sesja 1 — silnik, API i o
 Po akceptacji: zapisz plan do docs/plans/F8.10.md, zacommituj sam plik "plan: F8.10 implementation plan". Nie implementuj.
 ```
 
+##### F8.10-P — rewizja sesji 1 po zatrzymaniu kroku 4 (Z-314, D-273)
+
+**Agent · effort:** Claude Code · xhigh, bez poda
+
+```text
+Zadanie F8.10 — etap P, rewizja kroku 4 według §5.7. Przeczytaj docs/plans/F8.10.md i wpis F8.10 E w STATUS.md §1, K-1014, Z-314 i D-273.
+Właściciel przyjął wariant A. Zachowaj D1–D6 i limit 3%. Zostaw niezacommitowany kod i testy kroku 4 w drzewie roboczym.
+Porównaj M3 na CPU po kroku 2, po kroku 3 i z kandydatem kroku 4 względem 1bfc102. Rozdziel czas forwardu i backwardu.
+Ustal źródło regresji i zaproponuj poprawkę zgodną z §4 planu F8.10. Po akceptacji rewizji kolejna sesja E wraca do kroku 4.
+```
+
 ##### F8.10-E — realizacja (powtórz dla każdej sesji planu)
 
 **Agent · effort:** Codex · effort podany przy sesji w docs/plans/F8.10.md
@@ -1957,3 +1968,4 @@ Commit: "W{n}: ...".
 | 2026-12-30 | F8.7-C kroku 4a: Z-311 i Z-312. Krok 5 planu F8.7 prowadzi grupy z jedną wartością wersją podstawową. Prompt F8.7-C mierzy każdy model i tryb AMP w osobnym procesie. F8.15 bada przyczynę K-1012. | Właściciel przyjął propozycje (D-269). |
 | 2026-12-30 | Jeden przegląd F8.7-C po sesji 3 obejmuje też kroki 5 i 6 sesji 2. Prompt F8.7-C dolicza odhaczone kroki, których nie sprawdził wcześniejszy przegląd. | Polecenie właściciela (D-271), żeby nie robić dwóch osobnych przeglądów. |
 | 2026-12-30 | F8.7-C sesji 2 i 3: Z-313. Sesja 4 planu F8.7 zaczyna się od kroku 9a (`epsilon` jako tablica w normalizacji, K-1013). | Właściciel przyjął propozycję (D-272). |
+| 2026-12-30 | F8.10, przyjęta Z-314 (D-273). Dodano prompt rewizji P i warunki wznowienia kroku 4 w planie zadania. | M3 na CPU przekroczył próg 3% w dwóch seriach (K-1014). |
