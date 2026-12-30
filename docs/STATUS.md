@@ -14,9 +14,92 @@ Ostatnia aktualizacja: 2026-12-30 — F8.9a zamyka K-1009 i K-1010 (D-267). Nast
 | Gałąź robocza | `rework`. F1.8 scalone z `rework-F1.8` w `e8eaf85`. |
 | Punkt powrotu | tag `pre-rework` = commit `d381ff3`, stan `main` sprzed prac. Od F2.9 `main` zawiera `rework` (D-078). Po M3 scalono ponownie na polecenie właściciela: `8a5f45a` (2026-12-18, stan `8f27b83`). Po F3: `f2c9647` (2026-12-20, stan `84ab48d`). Po F4 i F5.2a: `ee7ed12` (2026-12-24, stan `6f0d489`), bez konfliktów. Po F5: `a1a0fe3` (2026-12-25, stan `66ac073`), bez konfliktów. Po F6 i F7.0a: `5a23668` (2026-12-26, stan `501308d`), bez konfliktów, wypchnięte razem z `rework` na polecenie właściciela. |
 | Bieżąca faza | **F8 — rdzeń, wydajność i pochodne 2. rzędu** (F0 zakończona w F0.4, F1 w F1.11 z M0, F2 w F2.9 z M1, F3 w F3.27 z M2 i M3, F4 w F4.11, F5 w F5.10 z M4, F6 w F6.9, F7 w F7.18) |
-| Następne zadanie | **F8.7 E, sesja 2**, kroki 4a, 5 i 6 (poprawki kernela Adama, LayerNorm i BatchNorm, Codex · xhigh, pod RTX 4090), potem F8.7-C (D-257). Bez poda **F8.10 P** (Claude Code · xhigh) lub opcjonalny przegląd F8.9a-C (Claude Code · high). F8.9a zrobione przed F8.10 E (D-267). Przegląd F8.9-C zrobiony. F8.9 zamyka K-1007 i K-1008 z przeglądu F8.8-C (D-266). Przegląd F8.7a-C zrobiony (D-263). Z-306 zrobiona (D-264). Plan `docs/plans/F8.7.md` w realizacji. Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
+| Następne zadanie | **F8.7 P, rewizja sesji 2** po punkcie stopu §5 (K-1011, pilna Z-310, Q-59). Krok 4a zakończony, krok 5 w drzewie roboczym, plan `docs/plans/F8.7.md` wstrzymany. Następnie dokończenie sesji 2 E (kroki 5 i 6) i F8.7-C. Bez poda **F8.10 P** (Claude Code · xhigh) lub opcjonalny przegląd F8.9a-C (Claude Code · high). F8.9a zrobione przed F8.10 E (D-267). Przegląd F8.9-C zrobiony. F8.9 zamyka K-1007 i K-1008 z przeglądu F8.8-C (D-266). Przegląd F8.7a-C zrobiony (D-263). Z-306 zrobiona (D-264). Merge `rework` → `main` po F7 czeka na polecenie właściciela. |
 | Zdalne GPU | RTX 4090 na RunPod przez `scripts/remote_gpu.py`. **Pod tworzy przed zadaniem i zatrzymuje po nim właściciel (D-090).** Agent go nie włącza ani nie zatrzymuje, a przez MCP tylko odczytuje stan i adres (AGENTS.md §4.1). **Zweryfikowane 2026-12-17** (Claude Code) na podzie `a73neha00eocfh` z Network Volume `77rwos9kxi` (EU-RO-1): środowisko zainstalowane na wolumenie (nowy pod nie potrzebuje `setup`), `pytest -m gpu` 4196 passed (1747 s przy pustym cache kerneli; 104 s z cache kerneli na wolumenie, Z-093 zrealizowana), `pytest` 5897 passed, `start`/`status`/`log`/`stop` działają. Skrypt działa w PowerShellu i Git Bash (D-096). F3.27 (2026-12-20, Claude Code): pod `p4rmp0q6ggjqmq` na tym samym wolumenie, `pytest -m gpu` 4521 passed (185,83 s), treningi M2 i M3 przez `start`. F4.10 (2026-12-22, Claude Code): pod `ebr0g4wk4on3kc` na tym samym wolumenie, `nsys` 2026.1 dostępny, CPU poda ma limit 13,6 CPU przy 32 widocznych (Z-163). F4.10a i F4.10b (2026-12-23, Claude Code): ten sam pod. Od F4.10b skrypt sam ogranicza wątki BLAS (na tym podzie do 13). F4.10e (2026-12-23, Claude Code): nowy pod `5zgp8epy64hiki` na tym samym wolumenie. F4.10g (2026-12-24, Claude Code): nowy pod `lpnbteyf51jz3g` na tym samym wolumenie. F7.18 (2026-12-28, Claude Code): pod `at5qi4reg1v37a` na tym samym wolumenie, host AMD EPYC 7352 (2,3 GHz, `nproc` 13), więc kroki zależne od hosta 2,2–2,5× wolniejsze niż na wcześniejszych podach z Ryzen 9 7950X (Z-294). Codex: konfiguracja z `docs/REMOTE_GPU.md` §4.2 wykonana, Codex pracuje na podzie (F3.13, potwierdził właściciel 2026-12-18). Zob. „Środowisko zdalnego GPU (D-087, D-088)”. |
-| Testy | **Ostatnia kontrola i ostatni komplet** F8.9a K-1010, commit z tym wpisem (`aa22d66 + uncommitted changes`), `check.py full`, Intel Core i5-4460 i GTX 1060. CPU 21 913, wolne CPU 157, GPU 13 276 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 511 s. |
+| Testy | **Ostatnia kontrola** F8.7 E, sesja 2, krok 5 przed stopem, `2437751 + uncommitted changes`, `quick`, Intel Core i5-4460 i GTX 1060. CPU 1534, wolne CPU 16, GPU 493 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. **Ostatni komplet** F8.9a `9359015`, `check.py full` na tym samym sprzęcie, CPU 21 913, wolne CPU 157, GPU 13 276 passed, 0 failed/skipped/xfailed. |
+
+### F8.7 E, sesja 2 — skala Adama i normalizacje (2026-12-30)
+
+Codex, D-258 i D-259. RunPod `tw5ipdf7uufelw`, RTX 4090, AMD Ryzen 9 7950X, `nproc 6`, CuPy 14.3.0. Wszystkie godziny UTC. Przed pomiarami karta wolna. W tabelach A/B dwie serie po pięć par osobnych procesów off → on na tym hoście, Q1 / mediana / Q3 z median procesów w ms. AMP oznacza trening mieszany.
+
+**Krok 4a**, commit `2437751`, pomiary i kontrole `9359015 + uncommitted changes`. K-1003 naprawione, Z-304 wdrożona. Dla skal liczbowych wspólna stopa `lr * lr_scale` w kernelu dla decay i aktualizacji. Dla skali tablicowej stopę liczy `_get_lr`. Tablicowe beta lub epsilon pozostają na ścieżce podstawowej.
+
+RTX 4090, Ryzen 9 7950X, `nproc 6`, `F8.7-scale` 00:42:28–00:45:47, wszystkie przedziały rozłączne.
+
+| Krok | 1 off | 1 on | 2 off | 2 on |
+|---|---|---|---|---|
+| Adam 1×1M | 0,0798/0,0798/0,0799 | 0,0213/0,0213/0,0214 | 0,0799/0,0802/0,0805 | 0,0214/0,0242/0,0261 |
+| Adam 50×16k | 2,954/2,989/3,003 | 0,437/0,443/0,445 | 2,974/2,988/3,002 | 0,440/0,441/0,443 |
+| Adam 200×4k | 11,836/11,848/12,127 | 1,729/1,749/1,765 | 11,866/11,943/11,995 | 1,735/1,741/1,763 |
+| M2 | 9,214/9,231/9,401 | 7,984/8,093/8,119 | 9,245/9,295/9,339 | 7,932/7,940/8,006 |
+| M2 AMP | 10,750/10,996/11,091 | 9,560/9,632/9,685 | 10,689/10,738/10,876 | 9,445/9,484/9,512 |
+| M3 | 19,032/19,152/19,266 | 16,343/16,468/16,475 | 19,122/19,242/19,546 | 16,347/16,700/16,755 |
+| M3 AMP | 22,676/22,801/23,029 | 19,874/19,893/20,030 | 22,616/22,618/23,212 | 19,784/19,785/19,893 |
+
+GTX 1060, Intel Core i5-4460, `9359015 + uncommitted changes`. `quick` backend i optymalizatory 1156 CPU, 7 wolnych CPU, 314 GPU passed. `compare.py HEAD` Adam 50×16k, float32, po 5 procesów, z kopią i zerowaniem stanu pierwszego parametru do sprawdzenia wyniku. Wagi i momenty bitowo zgodne, także `off` wobec `5684988` dla obu skal.
+
+| Skala | 1 przed → po (ms) | 2 przed → po (ms) | D-195 |
+|---|---|---|---|
+| 0,5 | 4,957 → 2,534 | 4,967 → 2,588 | clear −48,9% i −47,9% |
+| 1 | 2,411 → 2,699 | 2,528 → 2,616 | NOT CLEAR +11,9% i +3,5%, najszybsze procesy +1,4% i +2,4% |
+
+Dla skali 1 brak rozstrzygnięcia, przedziały kwartylowe nakładają się. Próg stopu z D-259 dotyczy RTX 4090. `mutate.py --gpu` wykrył 4/4. Brak skali w decay i podwójną skalę wykrył `test_adam_five_steps` (AdamW i Adam), skalę warstwy zamiast skali parametru `test_adam_layer_settings`, pominięcie testu tablicowego epsilon `test_adam_array_hyperparameter`.
+
+**Profil Adama** na RTX 4090, Ryzen 9 7950X, `nproc 6`, `9359015 + uncommitted changes`, `F8.7-scaleprof` 00:48:54–00:50:33, `--profile` i Nsight Systems, po 30 kroków. W każdym wierszu off → on.
+
+| Model | Uruchomienia na krok | Suma czasów kerneli (ms) | Optymalizator na hoście (ms) |
+|---|---|---|---|
+| M2 | 928 → 648 | 4,475 → 4,179 | 2,031 → 0,292 |
+| M2 AMP | 1055 → 775 | 4,541 → 4,238 | 2,019 → 0,285 |
+| M3 | 2061 → 1361 | 7,987 → 7,216 | 4,782 → 0,581 |
+| M3 AMP | 2378 → 1678 | 7,213 → 6,421 | 4,711 → 0,603 |
+
+**Krok 5, kandydat**, `2437751 + uncommitted changes`. Średnia z CuPy, jedna redukcja dla wariancji i odwrotności odchylenia, jedna operacja dla wyniku i x_hat. Wstecz suma zespolona łączy dwie średnie. CuPy zwraca tylko pierwszy wynik redukcji, dlatego oba bufory są jawne. W eval gradient wejścia korzysta z podanych statystyk. RMSNorm bez zmian.
+
+- Intel Core i5-4460, GTX 1060, `2437751 + uncommitted changes`. `quick` backend, warstwy i bloki rezydualne 1534 CPU, 16 wolnych CPU, 493 GPU passed. Ruff 9 bez zmian. `compare.py 5684988` z wyłączonymi kernelami, LayerNorm 16×128×128 i BatchNorm2D 32×48×16×16, wyniki i gradienty wejścia, W i b bitowo zgodne.
+- GPU, `mutate.py` 4/4 detected przez `test_affine_normalization[last-shape0-float32]`. Dzielnik n−1, zamiana części rzeczywistej i urojonej, pominięcie projekcji, epsilon poza pierwiastkiem.
+- RTX 4090, Ryzen 9 7950X, `nproc 6`, `2437751 + uncommitted changes`, `F8.7-norm` 00:53:31–00:59:25. Skrypt poza repo `/workspace/tmp/f87/norm-ab.py` rozszerza listę `--ops layernorm` w pamięci o pięć różnych kształtów BatchNorm2D z M2 (partia 128, odpowiednio 32², 16², 16², 8², 4², numer oznacza kanały). ResNet-18 z partią 32 na 224×224 jak w sesji 1. F = forward, B = backward, wartości ujemne w ostatniej kolumnie oznaczają spowolnienie.
+
+| Pomiar | 1 off | 1 on | 2 off | 2 on | Skrócenie (%) |
+|---|---|---|---|---|---|
+| M2 | 9,1483/9,1889/9,1952 | 13,0954/13,1656/13,1711 | 9,2971/9,3953/9,652 | 13,1098/13,1353/13,6297 | -43,28 / -39,81 |
+| M2 AMP | 10,6932/10,7214/10,7952 | 14,1369/14,1615/14,3416 | 10,7156/10,7618/10,7981 | 14,1314/14,1658/14,2926 | -32,09 / -31,63 |
+| M3 | 19,3302/20,219/20,6177 | 15,6115/15,9331/16,0145 | 19,2161/19,2518/19,418 | 15,7202/15,7504/15,7525 | 21,2 / 18,19 |
+| M3 AMP | 22,7251/22,7356/23,0198 | 19,4385/19,5949/19,6956 | 22,6126/22,6881/23,1511 | 19,2239/19,2609/19,3272 | 13,81 / 15,11 |
+| ResNet-18 | 50,1521/50,2782/50,3004 | 83,5419/83,8562/83,9639 | 50,24/50,2649/50,2883 | 83,645/83,6513/83,6832 | -66,78 / -66,42 |
+| ResNet-18 AMP | 48,1959/48,2757/48,3251 | 81,2241/81,2365/81,5064 | 48,2773/48,39/48,5412 | 81,0387/81,0445/81,1336 | -68,28 / -67,48 |
+| M3 64x128x128 F | 0,1379/0,1383/0,1388 | 0,1095/0,1101/0,1103 | 0,1389/0,1397/0,1398 | 0,1076/0,1089/0,1095 | 20,39 / 22,05 |
+| M3 64x128x128 B | 0,173/0,1735/0,1739 | 0,1341/0,1343/0,1347 | 0,1738/0,1742/0,1756 | 0,1317/0,1323/0,1331 | 22,59 / 24,05 |
+| 8192x512 F | 0,1669/0,1675/0,1691 | 0,1183/0,119/0,12 | 0,1699/0,1705/0,1711 | 0,1178/0,1179/0,1204 | 28,96 / 30,85 |
+| 8192x512 B | 0,2933/0,2938/0,2938 | 0,2384/0,2391/0,2401 | 0,294/0,2942/0,2945 | 0,238/0,2381/0,2382 | 18,62 / 19,07 |
+| BN32 F | 0,2716/0,2718/0,2718 | 1,7218/1,7238/1,726 | 0,271/0,2721/0,273 | 1,7165/1,7234/1,7255 | -534,22 / -533,37 |
+| BN32 B | 0,2553/0,2553/0,2557 | 3,171/3,1725/3,1829 | 0,255/0,2556/0,2557 | 3,1689/3,1712/3,1731 | -1142,66 / -1140,69 |
+| BN48 F | 0,176/0,1765/0,1767 | 0,5569/0,5591/0,56 | 0,1747/0,1762/0,1773 | 0,5554/0,5567/0,561 | -216,77 / -215,95 |
+| BN48 B | 0,1902/0,1908/0,1911 | 0,8461/0,8471/0,8493 | 0,1891/0,1907/0,1927 | 0,8459/0,846/0,8463 | -343,97 / -343,63 |
+| BN64 F | 0,1742/0,1751/0,1769 | 0,5012/0,5018/0,5019 | 0,1771/0,1779/0,1787 | 0,4989/0,4994/0,502 | -186,58 / -180,72 |
+| BN64 B | 0,1899/0,1903/0,1907 | 0,8491/0,8496/0,8511 | 0,1916/0,1923/0,1934 | 0,8488/0,8491/0,8497 | -346,45 / -341,55 |
+| BN96 F | 0,1743/0,1763/0,1768 | 0,2153/0,2158/0,2175 | 0,1777/0,1778/0,184 | 0,2157/0,2158/0,2159 | -22,4 / -21,37 |
+| BN96 B | 0,1873/0,189/0,1898 | 0,2588/0,2589/0,2591 | 0,1918/0,1929/0,194 | 0,2581/0,2583/0,2588 | -36,98 / -33,9 |
+| BN128 F | 0,1739/0,1748/0,1762 | 0,1499/0,1507/0,1516 | 0,1752/0,1754/0,1781 | 0,1491/0,1502/0,1507 | 13,79 / 14,37 |
+| BN128 B | 0,1866/0,1867/0,1876 | 0,1597/0,1616/0,1627 | 0,1881/0,1883/0,1898 | 0,1584/0,1588/0,1609 | 13,44 / 15,67 |
+| M3 64x128x128 AMP F | 0,1487/0,1493/0,1494 | 0,121/0,121/0,1216 | 0,15/0,1506/0,1517 | 0,119/0,1196/0,121 | 18,96 / 20,58 |
+| M3 64x128x128 AMP B | 0,1745/0,1763/0,1763 | 0,1368/0,137/0,138 | 0,1771/0,1776/0,1786 | 0,1355/0,1359/0,1371 | 22,29 / 23,48 |
+| 8192x512 AMP F | 0,1739/0,175/0,176 | 0,1305/0,1322/0,1329 | 0,1801/0,1803/0,1829 | 0,1302/0,1303/0,1327 | 24,46 / 27,73 |
+| 8192x512 AMP B | 0,2953/0,2955/0,2957 | 0,2391/0,2396/0,2396 | 0,2953/0,2957/0,2983 | 0,2392/0,2393/0,2394 | 18,92 / 19,07 |
+| BN32 AMP F | 0,247/0,2473/0,2479 | 1,6963/1,6993/1,7011 | 0,2474/0,2477/0,248 | 1,6948/1,696/1,6964 | -587,14 / -584,7 |
+| BN32 AMP B | 0,2571/0,2571/0,2573 | 3,1717/3,1719/3,1745 | 0,2571/0,2572/0,2574 | 3,1712/3,1718/3,1724 | -1133,72 / -1133,2 |
+| BN48 AMP F | 0,1879/0,1883/0,1886 | 0,5682/0,5696/0,5727 | 0,1877/0,1896/0,1933 | 0,5687/0,5706/0,5731 | -202,5 / -200,95 |
+| BN48 AMP B | 0,1943/0,1954/0,1975 | 0,8473/0,8475/0,8491 | 0,1958/0,1974/0,1981 | 0,8473/0,8482/0,8493 | -333,73 / -329,69 |
+| BN64 AMP F | 0,1886/0,1888/0,1897 | 0,5106/0,5118/0,5139 | 0,1894/0,1904/0,1923 | 0,5105/0,5106/0,5124 | -171,08 / -168,17 |
+| BN64 AMP B | 0,1933/0,1945/0,1947 | 0,8509/0,8526/0,8534 | 0,1951/0,1962/0,1967 | 0,8501/0,8507/0,8515 | -338,35 / -333,59 |
+| BN96 AMP F | 0,189/0,1891/0,1893 | 0,2274/0,2281/0,2296 | 0,1888/0,1893/0,1934 | 0,2286/0,229/0,2302 | -20,62 / -20,97 |
+| BN96 AMP B | 0,1941/0,1943/0,1949 | 0,2594/0,2597/0,2603 | 0,1951/0,1954/0,2011 | 0,2599/0,26/0,2601 | -33,66 / -33,06 |
+| BN128 AMP F | 0,187/0,1874/0,1886 | 0,1624/0,1632/0,1635 | 0,1863/0,188/0,1934 | 0,1601/0,162/0,1632 | 12,91 / 13,83 |
+| BN128 AMP B | 0,1921/0,1924/0,194 | 0,1653/0,1659/0,1663 | 0,1911/0,193/0,1956 | 0,1621/0,1633/0,1649 | 13,77 / 15,39 |
+
+**Punkt stopu §5** (K-1011, Z-310). Cały krok M2 na RTX 4090 zwolnił o 43,28% i 39,81% bez AMP oraz 32,09% i 31,63% z AMP. Obie serie mają rozłączne kwartyle. Sam BatchNorm nie spełnia D9 w żadnym kierunku. Największa różnica przypada na 128×32×32×32. M3 przyspieszył, ale nie rozstrzyga to o pozostawieniu LayerNorm. Dla 8192×512 backward zyskuje poniżej 20%, dla kształtu z M3 ponad 20%. W rewizji warto jawnie ustalić sposób liczenia mediany po kształtach.
+
+Krok 5 pozostaje **niezacommitowany** w `lunarlearn/core/backend/kernels.py`, `lunarlearn/nn/layers/_normalization.py` i `tests/core/backend/test_kernels.py`. Drzewo robocze zawiera wolniejszy wariant. Krok 6 nie rozpoczął się. Po rewizji i ostatecznej decyzji D9 pozostają profil normalizacji, treningi M2/M3 w obu trybach, komplet GPU na podzie i komplet CPU lokalnie. Pełne testy GPU i A/B na GTX 1060 czekają na F8.7-C (D-259). Poziomy modułów i publiczne API bez zmian. Wszystkie trzy zadania sesji zakończone kodem 0, pod RUNNING pozostawiony właścicielowi (D-090).
 
 ### F8.9 — kary aktywacji w `checkpoint` i tryb RPN (2026-12-29–30)
 
@@ -1276,6 +1359,7 @@ gr. 6 → F3.20–F3.22 · gr. 7 → F3.23, F3.24 · gr. 8 → F3.25, F3.26 · g
 
 Przeniesione z wiersza „Testy” (D-202), od najnowszego. Do odczytu tylko przy porównaniach.
 
+- F8.9a K-1010, `9359015` (`aa22d66 + uncommitted changes`), `check.py full`, Intel Core i5-4460 i GTX 1060. CPU 21 913, wolne CPU 157, GPU 13 276 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 511 s.
 - F8.9a K-1009, `a034617` (`fa3e8da + uncommitted changes`), `check.py full`, Intel Core i5-4460 i GTX 1060. CPU 21 903, wolne CPU 157, GPU 13 266 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 510 s.
 - F8.9-C, `0a24398` (`84092a2 + uncommitted changes`), `check.py full`, Intel Core i5-4460 i GTX 1060. CPU 21 890, wolne CPU 157, GPU 13 253 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 434 s.
 - F8.9, kary aktywacji, `84092a2` (`226852c + uncommitted changes`), `check.py full`, Intel Core i5-4460 i GTX 1060. CPU 21 884, wolne CPU 157, GPU 13 251 passed, 0 failed/skipped/xfailed. Ruff 9 bez zmian. 407 s.
@@ -1641,7 +1725,7 @@ Status modułu: **Rdzeń** (musi działać, cel L4) · **Zostaje** · **Zamrożo
 
 ### 4.2. Otwarte pytania do właściciela
 
-Brak.
+**Q-59** (F8.7, Z-310). Czy w rewizji kroku 5 ograniczyć pomiar kandydata do redukcji po ostatniej osi i zostawić BatchNorm na ścieżce podstawowej? Alternatywą jest przeniesienie obu normalizacji do przykładu bez zmiany biblioteki.
 
 Rozstrzygnięte: Q-1 → D-007 · Q-2 → D-013 · Q-3 → D-014 · Q-4 → D-015 · Q-5 → D-059 · Q-6 → D-028 · Q-7 → D-031 · Q-8 → D-060 · Q-9 → D-038 · Q-10 → D-041 · Q-11 → D-056 · Q-12 → D-058 ·
 Q-13 → D-070 · Q-14 → D-071 · Q-15 → D-072 · Q-16 → D-073 · Q-17 → D-074 · Q-18 → D-075 · Q-19 → D-076 · Q-20 → D-079 · Q-21 → D-085 · Q-22 → D-086 · Q-23 → D-101 · Q-24 → D-102 · Q-25 → D-105 · Q-26 → D-105 · Q-27 → D-108 · Q-28 → D-109 · Q-29 → D-110 · Q-30 → D-111 · Q-31 → D-112 · Q-32 → D-114 · Q-33 → D-116 · Q-34 → D-117 · Q-35 → D-118 · Q-36 → D-120 · Q-37 → D-121 · Q-38 → D-122 · Q-39 → D-123 · Q-40 → D-124 · Q-41 → D-125 ·
@@ -1856,7 +1940,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-1000 | naprawione w F8.4a, `9867fa6` | `ml/cluster/dbscan.py:173–177` (`_center_and_scale`) | F8.4-C, CPU i GTX 1060, float32. Cechy blisko końca zakresu dają bez wyjątku złe etykiety. Średnia zaokrąglona do wielokrotności potęgi dwójki może wyjść poza zakres: 3e38 / 2^127 = 1,76 zaokrągla się do 2, a 2·2^127 to inf. Druga droga: `X - mean` przepełnia się dla próbki daleko od średniej (−2e38 przy reszcie ok. 2e38), a `frexp(inf)` daje wykładnik 0. |
 | K-1001 | naprawione w F8.4a, `9cf1bc8` | `ml/preprocessing/scaling.py:264` (`MinMaxScaler.fit`) | F8.4-C, GTX 1060, float32, starsze niż F8.4. Dla rozpiętości cechy od ok. 8,5e37 `1 / data_range` jest liczbą subnormalną (poniżej 1,18e-38), a GPU zeruje takie liczby. `scale_ = 0`, `transform` zwraca stałą, bez wyjątku, bo 0 jest skończone. CPU poprawne. |
 | K-1002 | naprawione w F8.4a, `20804b1` | `ml/linear/logistic_regression.py:139–141` (`fit`) | F8.4-C, GTX 1060, skutek `1ec7ce7`. Przy otwartym kroku AMP użytkownika nowy `_AmpState` nie przejmuje `compute_dtype`, więc `fit` w `autocast(dtype=float32)` liczy w float16. Bez otwartego kroku liczy w float32. |
-| K-1003 | otwarte → F8.7, krok 4a (Z-304, D-258) | `core/backend/kernels.py:37–39`, `nn/optim/optimizers/adam.py:29` | F8.7-C, GTX 1060, skutek `fbdf374`, drobne. `optimizer.beta1`, `beta2` albo `epsilon` podmienione na tablicę CuPy innego typu niż wagi: `TypeError: Type is mismatched. b1 float64 float32 T`. Parametry kernela mają typ `T`, a `usable` sprawdza tylko wagi, gradient i momenty. Wersja podstawowa działa. Konstruktor i schedulery ustawiają liczby Pythona, więc dotyczy tylko ręcznego przypisania. |
+| K-1003 | naprawione w F8.7, krok 4a, `2437751` (Z-304, D-258) | `core/backend/kernels.py:37–39`, `nn/optim/optimizers/adam.py:29` | F8.7-C, GTX 1060, skutek `fbdf374`, drobne. `optimizer.beta1`, `beta2` albo `epsilon` podmienione na tablicę CuPy innego typu niż wagi: `TypeError: Type is mismatched. b1 float64 float32 T`. Parametry kernela mają typ `T`, a `usable` sprawdza tylko wagi, gradient i momenty. Wersja podstawowa działa. Konstruktor i schedulery ustawiają liczby Pythona, więc dotyczy tylko ręcznego przypisania. |
 | K-1004 | naprawione w Z-306 (commit z tym wpisem) | `scripts/check.py` (`selection`), `scripts/affected.py` (`select`) | F8.7a-C. `check.py affected --base HEAD` po commicie, gdy nie ma żadnej różnicy, uruchamia tylko 34 pliki „zawsze” i kończy się `PASSED` z kodem 0, bez ostrzeżenia. Agent, który poda HEAD zamiast commita sprzed zadania, dostaje pozornie poprawną kontrolę końcową. Utrwala to `test_affected_runs[empty markers]` (czyste repo, `--base HEAD`, oczekiwane OK), więc naprawa wymaga zmiany tego testu. |
 | K-1005 | naprawione w Z-306 (commit z tym wpisem) | `scripts/affected.py` (`Imports.__init__`, `Graph.connect`) | F8.7a-C, sztuczne repo. Wybór bez ostrzeżenia pomija test, który dociera do modułu przez: rejestr wypełniany przy imporcie sąsiedniego modułu (także `__subclasses__`), `import lunarlearn` albo `import lunarlearn.pkg` i atrybut modułu, którego `__init__.py` nie importuje, nazwę w tekście (`importorskip`, `monkeypatch.setattr`), `pkgutil`, `os.system`, `exec`, czytanie plików źródłowych (`rglob`), publiczną funkcję biblioteki, która dopiero w środku woła funkcję z `import_module`, oraz nazwę w `__init__.py` jednocześnie zaimportowaną i nadpisaną. D-260 wymaga w takich razach kompletu albo grupy „zawsze”. **Dziś żaden test w repo z tego powodu nie wypada.** Testy skanujące pliki leżą wprost w `tests/`, więc działają zawsze. |
 | K-1006 | naprawione w Z-306 (commit z tym wpisem) | `scripts/check.py` (`Check.ruff`) | F8.7a-C, drobne. Ruff w `affected` porównuje z HEAD, nie z `--base`. Problem z commita pośredniego daje „0 more than HEAD” i kod 0 (sprawdzone na kopii z zacommitowanym F401). |
@@ -1864,6 +1948,7 @@ Status: `otwarte` / `naprawione (commit)` / `zamrożone`. Nowe wpisy dodawaj na 
 | K-1008 | naprawione (F8.9, `4f352f6`) | `train/models/detection/utils.py:408`, `faster_rcnn.py` (docstring `FasterRCNN`) | F8.8-C, tekst. Komentarz „proposal matching and RCNN losses below are unverified training code” jest nieaktualny od F8.8. Docstring nie mówi, że trening używa 1000 propozycji po NMS, a publikacja 2000. Komentarz usunięto, docstring uzupełniono. |
 | K-1009 | naprawione w F8.9a `a034617` (Z-309, D-267) | `core/tensor/utils.py:484–487` (`checkpoint`) | F8.9-C, CPU i GTX 1060, średnie. Segment zwraca krotkę, a żadne wejście nie wymaga gradientu, np. `checkpoint(rnn, x, return_state=True)` na danych (RNN, LSTM, GRU). Objaw: wynik ma `requires_grad=False`, więc wagi segmentu nie dostają gradientu, a kara aktywacji nie trafia na listę. Bez błędu. Przyczyna: `TypeError` zależy tylko od argumentów, a nie od wag i zebranych kar. Brak gradientu wag istniał przed F8.9, ale warstwa z karą zgłaszała wtedy `NotImplementedError`. |
 | K-1010 | naprawione w F8.9a (commit z wpisem) (Z-309, D-267) | `core/tensor/utils.py:361` (`_checkpoint_forward`) | F8.9-C, CPU i GTX 1060, drobne. Funkcja `ActivationHook` zwraca liczbę zamiast `Tensor` (np. `0.0`, gdy nie ma czego karać): w segmencie `AttributeError: 'float' object has no attribute 'requires_grad'`, bez `checkpoint` działa. Docstring wymaga `Tensor`, więc wystarczy czytelny błąd albo zamiana liczby na stały `Tensor`. |
+| K-1011 | otwarte, F8.7 E krok 5, tylko kandydat w drzewie roboczym | `nn/layers/_normalization.py:50,68`, `core/backend/kernels.py:84,110` | Redukcje BatchNorm po osiach (0, 2, 3) w wariancie z kernelami wydłużają krok M2 o 31,6–43,3% na RTX 4090. Dwie zgodne serie, oba tryby AMP, tabela w §1. Stop według §5 planu i D-259. Z-310. |
 
 Dodatkowo ruff zgłasza 13× F841 (nieużywane zmienne, stan F3.27) — część może ukrywać błędy (np. policzona wartość, której potem nie użyto). Przejrzeć przy testach danego modułu.
 
@@ -1882,7 +1967,7 @@ Przydział po F7.18 (D-249, Z-297):
 ## 8. Propozycje zmian planu (`Z-xxx`)
 
 Zamknięte wpisy: F0–F1 w `docs/archive/F0-F1.md`, F2 w `docs/archive/F2.md`, F3 w `docs/archive/F3.md`, F4 w `docs/archive/F4.md`, F5 w `docs/archive/F5.md`, F6 w `docs/archive/F6.md`, F7 w `docs/archive/F7.md`.
-Ostatni numer: Z-302.
+Ostatni numer: Z-310.
 
 Agent dopisuje tu każdą sugestię zmiany planu z raportu (AGENTS.md §7), zamiast zostawiać ją tylko
 w rozmowie, która zniknie po zamknięciu czatu. **Agent nie zmienia sam `docs/PLAN.md`** (poza zadaniem R
@@ -1922,9 +2007,10 @@ Statusy: `otwarta` · `pilna` · `przyjęta → <co zmieniono w PLAN.md / AGENTS
 | Z-301 | 2026-12-29 | F8.4, Codex | **Skrajne cele regresji z K-766.** Osobne T+N dla `ml/tree/decision_tree_regressor.py:70–77` i `ml/ensemble/random_forest_regressor.py:144–147`. Sprawdzić sumy ważone oraz średnią predykcji drzew wobec float64. PLAN F8.4 obejmował cechy X. | zrealizowana w F8.4a (D-255) |
 | Z-302 | 2026-12-29 | F8.4, Codex | **K-999.** Przy kolejnym badaniu DDPM porównać EMA z bieżącymi wagami na kilku wspólnych próbach szumu, żeby ocenić rozrzut różnicy. Zachować obecne asercje do decyzji właściciela. | przyjęta (właściciel, 2026-12-29, D-255) → F8.15 |
 | Z-303 | 2026-12-29 | F8.4-C, Claude Code | **K-1000, K-1001 i K-1002** jako jedno małe T+N, najlepiej razem z Z-301. K-1000: liczyć w `_center_and_scale` od razu w jednostce g (`ldexp(X, -e) - rint(ldexp(mean, -e))`), z zapasem na odejmowanie i kontrolą skończoności. K-1001: w `transform` dzielić przez `data_range_` albo zgłosić `ValueError`, gdy `scale_` wychodzi 0. K-1002: przepisać `compute_dtype` do nowego stanu. Przy okazji dwie poprawki tekstu z „Przegląd F8.4-C”. Nie dotyczy F8.5. | zrealizowana w F8.4a (D-255) |
-| Z-304 | 2026-12-29 | F8.7-C, Claude Code | **Dwie małe poprawki kernela Adama** jako krótki pierwszy krok sesji 2, osobny commit. (1) Skala LR jako osobny argument kernela (`lr * lr_scale` w środku), bez mnożenia na GPU w `_get_lr`: przy `lr_scale` różnym od 1 krok 50×16k na GTX 1060 trwa 4,12 zamiast 2,10 ms. Dotyczy np. mniejszego LR dla niższych warstw. (2) K-1003: `float(...)` dla `beta1`, `beta2` i `epsilon` albo wersja podstawowa, gdy są tablicami. | przyjęta (właściciel, 2026-12-29, D-258) → F8.7, krok 4a |
+| Z-304 | 2026-12-29 | F8.7-C, Claude Code | **Dwie małe poprawki kernela Adama** jako krótki pierwszy krok sesji 2, osobny commit. (1) Skala LR jako osobny argument kernela (`lr * lr_scale` w środku), bez mnożenia na GPU w `_get_lr`: przy `lr_scale` różnym od 1 krok 50×16k na GTX 1060 trwa 4,12 zamiast 2,10 ms. Dotyczy np. mniejszego LR dla niższych warstw. (2) K-1003: `float(...)` dla `beta1`, `beta2` i `epsilon` albo wersja podstawowa, gdy są tablicami. | przyjęta (właściciel, 2026-12-29, D-258) → wdrożona w F8.7, krok 4a, `2437751` |
 | Z-305 | 2026-12-29 | F8.7a, Codex | **Zmniejszyć koszt stały przed ponowną oceną D-260.** Zmierzyć osobno koszt startu podprocesów w testach importów i narzędzi. Sprawdzić grupowanie prób o identycznym środowisku z zachowaniem izolacji, wszystkich asercji i wykrywania mutacji. Powtórzyć mapę i pomiar na tych samych 14 zadaniach. | odłożona |
 | Z-306 | 2026-12-29 | F8.7a-C, Claude Code | **pilna** (przed F8.8, pierwszym zadaniem z `affected`). **Domknąć ciche przypadki `check.py affected`**, jedno małe S (tylko `scripts/` i `tests/scripts/`, D-202). (1) K-1004: brak różnicy wobec `--base` to kod 2 z podpowiedzią, żeby podać commit sprzed zadania; za zgodą właściciela zmienić `test_affected_runs[empty markers]`. (2) K-1005: teksty zaczynające się od `lunarlearn.` i łańcuchy atrybutów traktować jak importy, `pkgutil`, `os.system`, `exec` i `rglob` jak ładowanie dynamiczne, a import nazwy z pakietu wiązać też z modułami, które jego `__init__.py` importuje dla rejestru. Po zmianie sprawdzić, czy wybór nie urósł. (3) K-1006: Ruff wobec `--base`. (4) Dopisać w D-195 „zmienione przez D-263” i wyjątek `tests/scripts/` w opisie F8.7a w PLAN.md §4. | przyjęta (właściciel, 2026-12-29, D-264) → zrobione |
 | Z-307 | 2026-12-29 | F8.7a-C, Claude Code | **K-984 z nowym dowodem.** W osobnym małym S odtworzyć kod 120 (wiele równoległych startów `run_logged` z wątków) i dopiero po potwierdzeniu przyczyny poprawić `scripts/devtools.py`, np. blokadą wokół `Popen`. Nie zwiększać limitów czasu, bo to nie one zawodzą. | proponowana |
 | Z-308 | 2026-12-29 | F8.8-C, Claude Code | **K-1007 i K-1008** jako dopisek do najbliższego zadania w `train/models/` albo jedno małe T+N. K-1007: gdy `rpn.training` różni się od `model.training`, zgłosić czytelny `ValueError` albo liczyć straty RPN według trybu całego modelu. K-1008: usunąć komentarz i dopisać odstępstwo do docstringu. Nie blokuje F8.9. | przyjęta (właściciel, 2026-12-29, D-266) → F8.9, zrealizowana (`4f352f6`) |
 | Z-309 | 2026-12-30 | F8.9-C, Claude Code | **K-1009 i K-1010** jako jedno małe T+N w `core/tensor/utils.py`, najlepiej przed F8.10 E, które zmienia ten sam kod. K-1009: `TypeError` dla wyniku innego niż `Tensor`, także gdy zebrano kary albo tensory w wyniku zależą od wag. K-1010: kara niebędąca `Tensor` jako stały `Tensor` w `BaseLayer.__call__` albo `TypeError` z nazwą warstwy. Nie blokuje F8.10 P. | przyjęta (właściciel, 2026-12-30, D-267), zrealizowana w F8.9a |
+| Z-310 | 2026-12-30 | F8.7 E, Codex | **pilna** (K-1011). W rewizji P ograniczyć kandydata do redukcji po ostatniej osi, zachować podstawowy BatchNorm w obu kierunkach i powtórzyć A/B. Doprecyzować agregację zysków D9 po kształtach LayerNorm i moment sprawdzania progu stopu dla całego kroku względem odrzucania kandydatów. | proponowana, Q-59 |
